@@ -313,19 +313,26 @@ func (vals *ValidatorSet) Size() int {
 // Forces recalculation of the set's total voting power.
 // Panics if total voting power is bigger than MaxTotalVotingPower.
 func (vals *ValidatorSet) updateTotalVotingPower() {
+	if err := vals.tryUpdateTotalVotingPower(); err != nil {
+		panic(err)
+	}
+}
+
+// tryUpdateTotalVotingPower recalculates the total voting power of the set.
+// It returns ErrTotalVotingPowerOverflow, leaving the set unchanged, if the total exceeds
+// MaxTotalVotingPower.
+func (vals *ValidatorSet) tryUpdateTotalVotingPower() error {
 	sum := int64(0)
 	for _, val := range vals.Validators {
 		// mind overflow
 		sum = safeAddClip(sum, val.VotingPower)
 		if sum > MaxTotalVotingPower {
-			panic(fmt.Sprintf(
-				"Total voting power should be guarded to not exceed %v; got: %v",
-				MaxTotalVotingPower,
-				sum))
+			return ErrTotalVotingPowerOverflow
 		}
 	}
 
 	vals.totalVotingPower = sum
+	return nil
 }
 
 // TotalVotingPower returns the sum of the voting powers of all validators.
@@ -901,9 +908,13 @@ func ValidatorSetFromProto(vp *tmproto.ValidatorSet) (*ValidatorSet, error) {
 	// power hence we need to recompute it.
 	// FIXME: We should look to remove TotalVotingPower from proto or add it in the validators hash
 	// so we don't have to do this
-	vals.TotalVotingPower()
-
-	return vals, vals.ValidateBasic()
+	if err := vals.ValidateBasic(); err != nil {
+		return vals, err
+	}
+	if err := vals.tryUpdateTotalVotingPower(); err != nil {
+		return nil, err
+	}
+	return vals, nil
 }
 
 // ValidatorSetFromExistingValidators takes an existing array of validators and
@@ -925,7 +936,9 @@ func ValidatorSetFromExistingValidators(valz []*Validator) (*ValidatorSet, error
 		Validators: valz,
 	}
 	vals.Proposer = vals.findPreviousProposer()
-	vals.updateTotalVotingPower()
+	if err := vals.tryUpdateTotalVotingPower(); err != nil {
+		return nil, fmt.Errorf("can't create validator set: %w", err)
+	}
 	sort.Sort(ValidatorsByVotingPower(vals.Validators))
 	return vals, nil
 }
