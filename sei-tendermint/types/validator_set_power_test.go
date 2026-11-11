@@ -39,7 +39,6 @@ func TestValidatorSetFromProtoRejectsInvalidPower(t *testing.T) {
 			pb, err := valSet.ToProto()
 			require.NoError(t, err)
 			pb.Validators[0].VotingPower = power
-			pb.Validators[1].VotingPower = math.MaxInt64
 			_, err = ValidatorSetFromProto(pb)
 			require.Error(t, err)
 		})

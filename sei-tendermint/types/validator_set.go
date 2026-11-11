@@ -909,7 +909,7 @@ func ValidatorSetFromProto(vp *tmproto.ValidatorSet) (*ValidatorSet, error) {
 	// FIXME: We should look to remove TotalVotingPower from proto or add it in the validators hash
 	// so we don't have to do this
 	if err := vals.ValidateBasic(); err != nil {
-		return vals, err
+		return nil, err
 	}
 	if err := vals.tryUpdateTotalVotingPower(); err != nil {
 		return nil, err
@@ -920,7 +920,7 @@ func ValidatorSetFromProto(vp *tmproto.ValidatorSet) (*ValidatorSet, error) {
 // ValidatorSetFromExistingValidators takes an existing array of validators and
 // rebuilds the exact same validator set that corresponds to it without
 // changing the proposer priority or power if any of the validators fail
-// validate basic then an empty set is returned.
+// validate basic, or the total voting power is too high, then it returns an error.
 func ValidatorSetFromExistingValidators(valz []*Validator) (*ValidatorSet, error) {
 	if len(valz) == 0 {
 		return nil, errors.New("validator set is empty")
