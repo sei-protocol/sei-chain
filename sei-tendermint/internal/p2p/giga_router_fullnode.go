@@ -23,6 +23,7 @@ func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key NodeSecretKey, dataS
 	if err := cfg.Verify(); err != nil {
 		return nil, err
 	}
+	validatorAddrs := newValidatorAddrs(dataState)
 	logger.Info("GigaRouter initialized (fullnode)", "validators", len(cfg.ValidatorAddrs), "dial_interval", cfg.DialInterval, "inbound_fullnode_cap", cfg.MaxInboundFullnodePeers, "persistent_peers", len(cfg.PersistentPeerIDs))
 	// A new seed at each start gives each full node, and each restart, its own
 	// sender-to-lane mapping. The seed lives only in memory and is never exposed.
@@ -35,13 +36,14 @@ func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key NodeSecretKey, dataS
 			cfg:                  cfg,
 			key:                  key,
 			data:                 dataState,
-			service:              giga.NewFullNodeService(dataState),
+			service:              giga.NewFullNodeService(dataState, validatorAddrs),
 			poolIn:               giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
 			poolInCommittee:      giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 			poolOut:              giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 			proxies:              utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
 			laneRings:            utils.Some(newLaneRingCache(seed)),
 			signer:               signer,
+			validatorAddrs:       validatorAddrs,
 			inboundFullnodeCount: utils.NewMutex(new(int64)),
 			inboundFullnodeCap:   int64(cfg.MaxInboundFullnodePeers),
 		},
