@@ -23,7 +23,7 @@ func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key NodeSecretKey, dataS
 	if err := cfg.Verify(); err != nil {
 		return nil, err
 	}
-	validatorAddrs := newValidatorAddrs(dataState)
+	validatorAddrs := newValidatorAddrs(dataState, cfg.AllowLocalAddrs)
 	logger.Info("GigaRouter initialized (fullnode)", "validators", len(cfg.ValidatorAddrs), "dial_interval", cfg.DialInterval, "inbound_fullnode_cap", cfg.MaxInboundFullnodePeers, "persistent_peers", len(cfg.PersistentPeerIDs))
 	// A new seed at each start gives each full node, and each restart, its own
 	// sender-to-lane mapping. The seed lives only in memory and is never exposed.
