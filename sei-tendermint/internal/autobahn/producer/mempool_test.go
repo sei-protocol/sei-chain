@@ -759,7 +759,6 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
 	cfg := app.Cfg()
-	cfg.AllowEmptyBlocks = true
 	cfg.BlockInterval = 10 * time.Millisecond
 	env, registry, keys := newTestEnvN(t, rng, 2, cfg, app)
 	a, b := keys[0], keys[1]
@@ -776,12 +775,18 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 			return utils.IgnoreCancel(env.state.Run(ctx))
 		})
 
+		if _, err := env.waitForMempool(ctx); err != nil {
+			return err
+		}
+		addr, nonce := app.NewAccount(rng)
+		if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce)); err != nil {
+			return err
+		}
 		if _, err := availState.Block(ctx, lane0, 0); err != nil {
 			return err
 		}
 
-		addr, _ := app.NewAccount(rng)
-		stuck := env.genTx(rng, addr, app.EvmNonce(addr))
+		stuck := env.genTx(rng, addr, nonce+1)
 		if err := env.state.InsertTx(ctx, stuck); err != nil {
 			return err
 		}
@@ -822,10 +827,13 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if _, err = availState.Block(ctx, got, 0); err != nil {
+		if _, err := env.waitForMempool(ctx); err != nil {
 			return err
 		}
-		err = env.state.InsertTx(ctx, env.genTx(rng, addr, app.EvmNonce(addr)))
+		if err := env.state.InsertTx(ctx, env.genTx(rng, addr, app.EvmNonce(addr))); err != nil {
+			return err
+		}
+		_, err = availState.Block(ctx, got, 0)
 		return err
 	}); err != nil {
 		t.Fatal(err)
