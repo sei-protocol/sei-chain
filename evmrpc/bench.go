@@ -45,6 +45,11 @@ package evmrpc
 // (runtime.Call → evm.Call), so figures are comparable. The precompile
 // control calls pc.Run directly — no CALL frame, no result cache.
 //
+// State mode (bench_state.go): contract, prepare, a.prewarm, pretouch,
+// verify, verifyAfter, diag, view — written for the SLOAD pilot; every round
+// also carries the height each arm was built on, and the response reports
+// the SC store's write mode (memiavl / flatkv) read from the live root store.
+//
 // Pinning: pinCpu >= 0 locks the handling goroutine to its OS thread and
 // sets that thread's affinity to the one vCPU for the duration of the call,
 // restoring the previous mask afterwards. It restricts the measuring
@@ -63,6 +68,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/tracing"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/holiman/uint256"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -110,14 +116,15 @@ func (t *benchTimer) Run(_ *vm.EVM, _, _ common.Address, input []byte, _ *big.In
 type BenchAPI struct {
 	keeper      *keeper.Keeper
 	ctxProvider func(int64) sdk.Context
+	app         benchStoreApp // root multistore handle: SC write mode, SC snapshots (state mode)
 	sem         chan struct{}
 }
 
-func NewBenchAPI(k *keeper.Keeper, ctxProvider func(int64) sdk.Context, maxConcurrent uint64) *BenchAPI {
+func NewBenchAPI(k *keeper.Keeper, ctxProvider func(int64) sdk.Context, maxConcurrent uint64, app benchStoreApp) *BenchAPI {
 	if maxConcurrent == 0 {
 		maxConcurrent = benchDefaultSlots
 	}
-	return &BenchAPI{keeper: k, ctxProvider: ctxProvider, sem: make(chan struct{}, maxConcurrent)}
+	return &BenchAPI{keeper: k, ctxProvider: ctxProvider, app: app, sem: make(chan struct{}, maxConcurrent)}
 }
 
 type BenchArm struct {
@@ -128,6 +135,8 @@ type BenchArm struct {
 	// timed mode only
 	WantOut      hexutil.Bytes `json:"wantOut"`      // expected return data
 	WantTimedGas uint64        `json:"wantTimedGas"` // expected gas1 - gas2 across the two stamps (cold timer address)
+	// state mode only (bench_state.go)
+	Prewarm ethtypes.AccessList `json:"prewarm"` // slots marked warm through AddSlotToAccessList before the call; no read
 }
 
 type BenchPrecompile struct {
@@ -152,13 +161,23 @@ type BenchRequest struct {
 	ItersB     int              `json:"itersB"`
 	Timed      bool             `json:"timed"`      // arms carry their own timing boundary (see header)
 	RoundGapNs float64          `json:"roundGapNs"` // sleep between rounds; 0 = none
+	// state mode (bench_state.go; SLOAD pilot)
+	Contract    *common.Address     `json:"contract"`    // install the arms' code at this real account (code-only override); nil = benchContract
+	Prepare     bool                `json:"prepare"`     // stateDB.Prepare before every call, as a transaction does
+	Pretouch    ethtypes.AccessList `json:"pretouch"`    // read each listed slot once in a throwaway context before the gate
+	Verify      *BenchArm           `json:"verify"`      // separate diagnostic execution: return data must equal its wantOut byte for byte
+	VerifyAfter bool                `json:"verifyAfter"` // run the verify execution after the rounds instead of before
+	Diag        bool                `json:"diag"`        // one counted execution per arm (StateDB-boundary calls, faults, allocs); rounds still run
+	View        string              `json:"view"`        // "" | "check" (check-state cache context, moving tip) | "snapshot" (frozen SC snapshot; error when unavailable)
 }
 
 type BenchRound struct {
-	Round int     `json:"round"`
-	Order string  `json:"order"`
-	NsA   float64 `json:"nsA"`
-	NsB   float64 `json:"nsB"`
+	Round   int     `json:"round"`
+	Order   string  `json:"order"`
+	NsA     float64 `json:"nsA"`
+	NsB     float64 `json:"nsB"`
+	HeightA int64   `json:"heightA"` // height of the state each arm was built on (check view: the node's height at build time)
+	HeightB int64   `json:"heightB"`
 }
 
 type BenchRuntime struct {
@@ -195,6 +214,13 @@ type BenchResponse struct {
 	Sibling   int          `json:"sibling"`
 	WallMs    float64      `json:"wallMs"`
 	GoVer     string       `json:"goVersion"`
+	// state mode
+	Store      *BenchStore        `json:"store,omitempty"`
+	View       string             `json:"view,omitempty"` // "check" or "snapshot@<version>"
+	Pretouched int                `json:"pretouched"`
+	Verify     *BenchVerifyResult `json:"verify,omitempty"`
+	DiagA      *BenchDiagArm      `json:"diagA,omitempty"`
+	DiagB      *BenchDiagArm      `json:"diagB,omitempty"`
 }
 
 func benchRuntime() BenchRuntime {
@@ -226,22 +252,33 @@ func benchRuntime() BenchRuntime {
 
 // newBenchEVM builds an EVM on a cache context of the latest committed state,
 // the way the keeper builds a read-only EVM for static calls, and installs
-// the arm's contracts on its StateDB.
+// the arm's contracts on its StateDB (at benchContract).
 func (api *BenchAPI) newBenchEVM(arm *BenchArm) (*vm.EVM, int64, error) {
-	return api.newBenchEVMTimer(arm, nil)
+	b, err := api.build(arm, nil, benchExecOpts{contract: benchContract})
+	if err != nil {
+		return nil, 0, err
+	}
+	return b.evm, b.height, nil
 }
 
-// newBenchEVMTimer is newBenchEVM with the timing precompile installed at
-// benchTimerAddr (timed mode). The node's custom precompiles are cloned, not
-// modified.
-func (api *BenchAPI) newBenchEVMTimer(arm *BenchArm, tp *benchTimer) (*vm.EVM, int64, error) {
+// build is the one place an EVM is made. A fresh CacheContext of the check
+// state (or the frozen snapshot view), a fresh DBImpl, the node's own block
+// context, chain config and custom precompiles (cloned when the timer is
+// added), the arm's code installed at opts.contract. In diag mode the
+// StateDB handed to the EVM is the counting wrapper.
+func (api *BenchAPI) build(arm *BenchArm, tp *benchTimer, o benchExecOpts) (*benchBuild, error) {
 	sdkCtx := api.ctxProvider(LatestCtxHeight)
+	height := sdkCtx.BlockHeight()
+	if o.view != nil {
+		sdkCtx = sdkCtx.WithMultiStore(o.view.cms)
+		height = o.view.version
+	}
 	cacheCtx, _ := sdkCtx.CacheContext()
 	executionCtx := cacheCtx.WithGasMeter(sdk.NewInfiniteGasMeterWithMultiplier(cacheCtx))
 	stateDB := state.NewDBImpl(executionCtx, api.keeper, true)
 	blockCtx, err := api.keeper.GetVMBlockContext(executionCtx, api.keeper.GetGasPool())
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	sstore := api.keeper.GetSstoreSetGasEIP2200(executionCtx)
 	cfg := types.DefaultChainConfig().EthereumConfigWithSstore(api.keeper.ChainID(executionCtx), &sstore)
@@ -253,15 +290,90 @@ func (api *BenchAPI) newBenchEVMTimer(arm *BenchArm, tp *benchTimer) (*vm.EVM, i
 		}
 		custom[benchTimerAddr] = tp
 	}
-	evm := vm.NewEVM(*blockCtx, stateDB, cfg, vm.Config{}, custom)
-	evm.SetTxContext(vm.TxContext{Origin: benchCaller})
+	b := &benchBuild{db: stateDB, height: height}
+	var db vm.StateDB = stateDB
+	if o.diag {
+		b.cdb = &benchCountingDB{DBImpl: stateDB}
+		db = b.cdb
+	}
+	b.evm = vm.NewEVM(*blockCtx, db, cfg, vm.Config{}, custom)
+	b.evm.SetTxContext(vm.TxContext{Origin: benchCaller})
 	if arm != nil {
 		for addr, code := range arm.Extra {
 			stateDB.SetCode(addr, code)
 		}
-		stateDB.SetCode(benchContract, arm.Code)
+		stateDB.SetCode(o.contract, arm.Code)
 	}
-	return evm, sdkCtx.BlockHeight(), nil
+	return b, nil
+}
+
+// benchExecResult is one execution of one arm.
+type benchExecResult struct {
+	ns     float64 // stamped interval (timer installed) or 0
+	used   uint64
+	g1, g2 uint64
+	out    []byte
+	height int64
+	diag   *BenchDiagArm
+}
+
+// exec builds a fresh EVM for the arm, applies the state-mode preparation,
+// runs the call and returns the stamped interval when a timer was installed.
+// Nothing but the call itself lies between the stamps.
+func (api *BenchAPI) exec(a *BenchArm, o benchExecOpts, timed bool) (benchExecResult, error) {
+	var r benchExecResult
+	var tp *benchTimer
+	if timed {
+		tp = &benchTimer{}
+	}
+	o.prewarm = a.Prewarm
+	b, err := api.build(a, tp, o)
+	if err != nil {
+		return r, err
+	}
+	r.height = b.height
+	b.applyPreparation(o)
+	if b.cdb != nil {
+		b.cdb.c = benchCounts{} // count the call, not the preparation
+	}
+	var f0min, f0maj int64
+	var alloc0 uint64
+	t0 := time.Now()
+	if o.diag {
+		f0min, f0maj = benchFaults()
+		alloc0 = benchAllocBytes()
+	}
+	out, left, err := b.evm.Call(benchCaller, o.contract, a.Calldata, benchGasLimit, uint256.NewInt(0))
+	wall := time.Since(t0)
+	r.out, r.used = out, benchGasLimit-left
+	if o.diag {
+		f1min, f1maj := benchFaults()
+		r.diag = &BenchDiagArm{Counts: b.counts(), MinFlt: f1min - f0min, MajFlt: f1maj - f0maj,
+			AllocBytes: benchAllocBytes() - alloc0, Ns: float64(wall.Nanoseconds()), Height: b.height, GasUsed: r.used}
+	}
+	if err != nil {
+		return r, err
+	}
+	if tp != nil {
+		if tp.n != 2 {
+			return r, fmt.Errorf("timer stamped %d times, want 2", tp.n)
+		}
+		r.ns = float64(tp.t[1].Sub(tp.t[0]).Nanoseconds())
+		r.g1, r.g2 = tp.g[0], tp.g[1]
+		if r.diag != nil {
+			r.diag.Ns = r.ns
+		}
+	}
+	return r, nil
+}
+
+func benchAllocBytes() uint64 {
+	s := []rtmetrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
+	rtmetrics.Read(s)
+	if s[0].Value.Kind() == rtmetrics.KindUint64 {
+		return s[0].Value.Uint64()
+	}
+	return 0
 }
 
 func benchBatch(fn func(), iters int) float64 {
@@ -362,48 +474,106 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 	// fresh StateDB is what a transaction sees; the build is not timed.
 	var runA, runB func() (func(), error)
 	// timed mode: one call = one stamped interval (see the header).
-	var timedA, timedB func() (float64, error)
+	var timedA, timedB func() (float64, int64, error)
+	// state mode preparation (bench_state.go); the defaults reproduce the
+	// pre-state-mode behaviour exactly.
+	opts := benchExecOpts{contract: benchContract, prepare: req.Prepare}
+	if req.Contract != nil {
+		opts.contract = *req.Contract
+	}
+	resp.View = "check"
+	switch req.View {
+	case "", "check":
+	case "snapshot":
+		v, err := api.openSnapshotView()
+		if err != nil {
+			return nil, err
+		}
+		defer v.close()
+		opts.view = v
+		resp.View = fmt.Sprintf("snapshot@%d", v.version)
+	default:
+		return nil, fmt.Errorf("view must be check or snapshot, got %q", req.View)
+	}
+	if req.Contract != nil || req.Prepare || req.Pretouch != nil || req.Verify != nil || req.Diag || req.View != "" {
+		st := api.storeInfo()
+		resp.Store = &st
+	}
+	if len(req.Pretouch) > 0 {
+		n, err := api.pretouch(req.Pretouch, opts)
+		if err != nil {
+			return nil, err
+		}
+		resp.Pretouched = n
+	}
+	verify := func() {
+		if req.Verify == nil {
+			return
+		}
+		r, err := api.exec(req.Verify, opts, false)
+		vr := &BenchVerifyResult{Height: r.height, GasUsed: r.used, OutLen: len(r.out), FirstMismatch: -1}
+		resp.Verify = vr
+		if err != nil {
+			vr.Note = "FAIL verify execution: " + err.Error()
+			return
+		}
+		want := []byte(req.Verify.WantOut)
+		if len(r.out) != len(want) {
+			vr.Note = fmt.Sprintf("FAIL verify: return data %d bytes, want %d", len(r.out), len(want))
+		}
+		for i := 0; i < len(want) && i < len(r.out); i++ {
+			if r.out[i] != want[i] {
+				w := i / 32
+				vr.FirstMismatch = w
+				lo, hi := w*32, (w+1)*32
+				if hi > len(r.out) {
+					hi = len(r.out)
+				}
+				vr.NodeValue = hexutil.Encode(r.out[lo:hi])
+				if hi2 := (w + 1) * 32; hi2 <= len(want) {
+					vr.WantValue = hexutil.Encode(want[lo:hi2])
+				}
+				if vr.Note == "" {
+					vr.Note = fmt.Sprintf("FAIL verify: word %d differs", w)
+				}
+				return
+			}
+		}
+		vr.OK = vr.Note == ""
+	}
+	if !req.VerifyAfter {
+		verify()
+		if resp.Verify != nil && !resp.Verify.OK {
+			resp.GateNote = resp.Verify.Note
+			return resp, nil
+		}
+	}
 	if req.Timed {
 		if req.Precompile != nil || req.A == nil || req.B == nil {
 			return nil, errors.New("timed mode needs arms a and b and no precompile")
 		}
-		exec := func(a *BenchArm) (ns float64, used, g1, g2 uint64, out []byte, err error) {
-			tp := &benchTimer{}
-			evm, _, err := api.newBenchEVMTimer(a, tp)
-			if err != nil {
-				return 0, 0, 0, 0, nil, err
-			}
-			out, left, err := evm.Call(benchCaller, benchContract, a.Calldata, benchGasLimit, uint256.NewInt(0))
-			if err != nil {
-				return 0, benchGasLimit - left, 0, 0, out, err
-			}
-			if tp.n != 2 {
-				return 0, benchGasLimit - left, 0, 0, out, fmt.Errorf("timer stamped %d times, want 2", tp.n)
-			}
-			return float64(tp.t[1].Sub(tp.t[0]).Nanoseconds()), benchGasLimit - left, tp.g[0], tp.g[1], out, nil
-		}
 		check := func(label string, a *BenchArm) (used, timed uint64, note string, ok bool) {
-			_, used, g1, g2, out, err := exec(a)
+			r, err := api.exec(a, opts, true)
 			if err != nil {
-				return used, 0, fmt.Sprintf("FAIL arm %s: %v", label, err), false
+				return r.used, 0, fmt.Sprintf("FAIL arm %s: %v", label, err), false
 			}
-			if string(out) != string(a.WantOut) {
-				return used, g1 - g2, fmt.Sprintf("FAIL arm %s: return data differs from the client's expectation", label), false
+			if string(r.out) != string(a.WantOut) {
+				return r.used, r.g1 - r.g2, fmt.Sprintf("FAIL arm %s: return data differs from the client's expectation", label), false
 			}
-			switch g1 - g2 {
+			switch r.g1 - r.g2 {
 			case a.WantTimedGas:
 			case a.WantTimedGas - 2500:
 				note = "timer address warm in the node (timed-section gas 2500 below the cold expectation)"
 			default:
-				return used, g1 - g2, fmt.Sprintf("FAIL arm %s: timed-section gas %d != analytic %d", label, g1-g2, a.WantTimedGas), false
+				return r.used, r.g1 - r.g2, fmt.Sprintf("FAIL arm %s: timed-section gas %d != analytic %d", label, r.g1-r.g2, a.WantTimedGas), false
 			}
-			return used, g1 - g2, note, true
+			return r.used, r.g1 - r.g2, note, true
 		}
-		_, h, err := api.newBenchEVM(nil)
+		b0, err := api.build(nil, nil, opts)
 		if err != nil {
 			return nil, err
 		}
-		resp.Height = h
+		resp.Height = b0.height
 		var ok bool
 		var noteA, noteB string
 		resp.GasA, resp.TimedGasA, noteA, ok = check("A", req.A)
@@ -416,16 +586,44 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			resp.GateNote = noteB
 			return resp, nil
 		}
-		if req.Gate == "equal" && resp.GasA != resp.GasB {
-			resp.GateNote = fmt.Sprintf("FAIL gas differs by %d (must be equal)", int64(resp.GasA)-int64(resp.GasB))
-			return resp, nil
+		switch req.Gate {
+		case "equal":
+			if resp.GasA != resp.GasB {
+				resp.GateNote = fmt.Sprintf("FAIL gas differs by %d (must be equal)", int64(resp.GasA)-int64(resp.GasB))
+				return resp, nil
+			}
+		case "diff":
+			// the arms must differ by exactly n x opGas, in total and inside the stamps
+			want := uint64(req.N) * req.OpGas
+			if resp.GasA < resp.GasB || resp.GasA-resp.GasB != want {
+				resp.GateNote = fmt.Sprintf("FAIL gas differential %d != %d x %d", int64(resp.GasA)-int64(resp.GasB), req.N, req.OpGas)
+				return resp, nil
+			}
+			if resp.TimedGasA < resp.TimedGasB || resp.TimedGasA-resp.TimedGasB != want {
+				resp.GateNote = fmt.Sprintf("FAIL timed-section gas differential %d != %d x %d", int64(resp.TimedGasA)-int64(resp.TimedGasB), req.N, req.OpGas)
+				return resp, nil
+			}
 		}
 		if noteA != "" {
 			resp.GateNote = noteA
 		}
+		if req.Diag {
+			dopts := opts
+			dopts.diag = true
+			if r, err := api.exec(req.A, dopts, true); err == nil {
+				resp.DiagA = r.diag
+			} else {
+				resp.GateNote = "diag A: " + err.Error()
+			}
+			if r, err := api.exec(req.B, dopts, true); err == nil {
+				resp.DiagB = r.diag
+			} else {
+				resp.GateNote = "diag B: " + err.Error()
+			}
+		}
 		armA, armB := req.A, req.B
-		timedA = func() (float64, error) { ns, _, _, _, _, err := exec(armA); return ns, err }
-		timedB = func() (float64, error) { ns, _, _, _, _, err := exec(armB); return ns, err }
+		timedA = func() (float64, int64, error) { r, err := api.exec(armA, opts, true); return r.ns, r.height, err }
+		timedB = func() (float64, int64, error) { r, err := api.exec(armB, opts, true); return r.ns, r.height, err }
 		runA = func() (func(), error) { return func() {}, nil }
 		runB = runA
 	} else if req.Precompile != nil {
@@ -537,10 +735,10 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 	if req.Timed {
 		resp.ItersA, resp.ItersB = 1, 1
 		for i := 0; i < 3; i++ { // warm calls, as the out-of-process harness does
-			if _, err := timedA(); err != nil {
+			if _, _, err := timedA(); err != nil {
 				return nil, err
 			}
-			if _, err := timedB(); err != nil {
+			if _, _, err := timedB(); err != nil {
 				return nil, err
 			}
 		}
@@ -562,18 +760,18 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 		}
 	}
 	// one timed batch on a fresh EVM; the build is outside the clock
-	batch := func(mk func() (func(), error), iters int) (float64, error) {
+	batch := func(mk func() (func(), error), iters int) (float64, int64, error) {
 		fn, err := mk()
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
-		return benchBatch(fn, iters), nil
+		return benchBatch(fn, iters), resp.Height, nil
 	}
-	batchA := func(iters int) (float64, error) { return batch(runA, iters) }
-	batchB := func(iters int) (float64, error) { return batch(runB, iters) }
+	batchA := func(iters int) (float64, int64, error) { return batch(runA, iters) }
+	batchB := func(iters int) (float64, int64, error) { return batch(runB, iters) }
 	if req.Timed {
-		batchA = func(int) (float64, error) { return timedA() }
-		batchB = func(int) (float64, error) { return timedB() }
+		batchA = func(int) (float64, int64, error) { return timedA() }
+		batchB = func(int) (float64, int64, error) { return timedB() }
 	}
 
 	// ---------- rounds ----------
@@ -590,31 +788,38 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			break
 		}
 		var a, b float64
+		var ha, hb int64
 		var errA, errB error
 		order := "AB"
 		if i%2 == 0 {
-			a, errA = batchA(resp.ItersA)
+			a, ha, errA = batchA(resp.ItersA)
 			if runB != nil {
-				b, errB = batchB(resp.ItersB)
+				b, hb, errB = batchB(resp.ItersB)
 			}
 		} else {
 			order = "BA"
 			if runB != nil {
-				b, errB = batchB(resp.ItersB)
+				b, hb, errB = batchB(resp.ItersB)
 			}
-			a, errA = batchA(resp.ItersA)
+			a, ha, errA = batchA(resp.ItersA)
 		}
 		if errA != nil || errB != nil {
 			resp.GateNote = fmt.Sprintf("stopped at round %d: %v %v", i, errA, errB)
 			break
 		}
-		resp.Rounds = append(resp.Rounds, BenchRound{Round: i, Order: order, NsA: a, NsB: b})
+		resp.Rounds = append(resp.Rounds, BenchRound{Round: i, Order: order, NsA: a, NsB: b, HeightA: ha, HeightB: hb})
 		if req.RoundGapNs > 0 && i+1 < req.Rounds {
 			time.Sleep(time.Duration(req.RoundGapNs))
 		}
 	}
 	resp.WallMs = float64(time.Since(t0).Microseconds()) / 1e3
 	resp.After = benchRuntime()
+	if req.VerifyAfter {
+		verify()
+		if resp.Verify != nil && !resp.Verify.OK && resp.GateNote == "" {
+			resp.GateNote = resp.Verify.Note
+		}
+	}
 	cpu1 := benchCPUTimes()
 	// -1 = unknown (no /proc, or not pinned). JSON cannot carry NaN.
 	resp.BusyPin, resp.BusySib, resp.BusyAll = -1, -1, -1

@@ -210,7 +210,7 @@ func NewEVMHTTPServer(
 		logger.Warn("Enabling debug_benchProgram (measurement-only endpoint; not for validators or shared nodes)")
 		apis = append(apis, rpc.API{
 			Namespace: "debug",
-			Service:   NewBenchAPI(k, ctxProvider, config.MaxConcurrentBenchCalls),
+			Service:   NewBenchAPI(k, ctxProvider, config.MaxConcurrentBenchCalls, app),
 		})
 	}
 	// Test API can only exist on non-live chain IDs.  These APIs instrument certain overrides.
