@@ -52,6 +52,15 @@ func benchSiblingOf(cpu int) int {
 	return -1
 }
 
+// benchFaults returns the process's minor and major page-fault counts.
+func benchFaults() (int64, int64) {
+	var ru unix.Rusage
+	if err := unix.Getrusage(unix.RUSAGE_SELF, &ru); err != nil {
+		return -1, -1
+	}
+	return int64(ru.Minflt), int64(ru.Majflt)
+}
+
 type benchCPUT struct{ busy, total uint64 }
 
 func benchCPUTimes() []benchCPUT {

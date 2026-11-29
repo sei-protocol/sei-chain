@@ -150,3 +150,152 @@ func TestBenchProgramTimedGateFails(t *testing.T) {
 	require.Equal(t, false, r["gateOk"])
 	require.Contains(t, r["gateNote"].(string), "timer stamped 0 times")
 }
+
+// ---------- state mode (bench_state.go; the SLOAD pilot) ----------
+
+// benchStateProg assembles the pilot's program shape: PUSH32 of every key
+// (reverse order, so key 0 is on top), stamp, section, stamp, STOP. The
+// section is [SLOAD POP] x N for the opcode arm and [POP] x N for the
+// control; the control is padded with STOP bytes to the same length.
+func benchStateProg(keys [][32]byte, sload bool, prologue []byte) []byte {
+	stamp := []byte{
+		0x5a,             // GAS
+		0x60, 0x20, 0x52, // PUSH1 32 MSTORE
+		0x60, 0x00, 0x60, 0x00, 0x60, 0x20, 0x60, 0x20, // retLen retOff argsLen argsOff
+		0x61, 0xc1, 0x0c, // PUSH2 timer
+		0x62, 0x01, 0x86, 0xa0, // PUSH3 100000
+		0xfa, 0x50, // STATICCALL POP
+	}
+	var code []byte
+	code = append(code, 0x60, 0x00, 0x60, 0x3f, 0x53) // expand memory to 64 B
+	code = append(code, prologue...)
+	for i := len(keys) - 1; i >= 0; i-- {
+		code = append(code, 0x7f)
+		code = append(code, keys[i][:]...)
+	}
+	code = append(code, stamp...)
+	for range keys {
+		if sload {
+			code = append(code, 0x54)
+		}
+		code = append(code, 0x50)
+	}
+	code = append(code, stamp...)
+	code = append(code, 0x00)
+	if !sload {
+		for range keys {
+			code = append(code, 0x00) // pad to the opcode arm's length
+		}
+	}
+	return code
+}
+
+func TestBenchProgramState(t *testing.T) {
+	const n = 4
+	contract := "0x00000000000000000000000000000000c0de0002"
+	var keys [][32]byte
+	var keyHex []interface{}
+	for i := 0; i < n; i++ {
+		var k [32]byte
+		k[31] = byte(0x10 + i)
+		keys = append(keys, k)
+		keyHex = append(keyHex, "0x"+hex.EncodeToString(k[:]))
+	}
+	sectionCold := n * (2100 + 2)
+	sectionWarm := n * (100 + 2)
+	control := n * 2
+	armA := map[string]interface{}{"code": "0x" + hex.EncodeToString(benchStateProg(keys, true, nil)), "calldata": "0x", "wantOut": "0x", "wantTimedGas": 128 + 2500 + sectionCold}
+	armB := map[string]interface{}{"code": "0x" + hex.EncodeToString(benchStateProg(keys, false, nil)), "calldata": "0x", "wantOut": "0x", "wantTimedGas": 128 + 2500 + control}
+	// verify program: SLOAD every key into memory and return the buffer
+	var vcode []byte
+	vcode = append(vcode, 0x60, 0x00, 0x61, 0x00, byte(n*32+31), 0x53)
+	for i := range keys {
+		vcode = append(vcode, 0x7f)
+		vcode = append(vcode, keys[i][:]...)
+		vcode = append(vcode, 0x54, 0x60, byte(i*32), 0x52)
+	}
+	vcode = append(vcode, 0x60, byte(n*32), 0x60, 0x00, 0xf3)
+	wantOut := make([]byte, n*32) // the address has no storage: every read is zero
+	req := map[string]interface{}{
+		"name": "state/cold", "a": armA, "b": armB, "n": n, "opGas": 2100, "gate": "diff",
+		"rounds": 3, "batchNs": 100000, "pinCpu": -1, "timed": true,
+		"contract": contract, "prepare": true, "diag": true,
+		"pretouch": []interface{}{map[string]interface{}{"address": contract, "storageKeys": keyHex}},
+		"verify":   map[string]interface{}{"code": "0x" + hex.EncodeToString(vcode), "calldata": "0x", "wantOut": "0x" + hex.EncodeToString(wantOut)},
+	}
+	res := sendRequestGoodWithNamespace(t, "debug", "benchProgram", req)
+	require.Nil(t, res["error"], "%v", res)
+	r := res["result"].(map[string]interface{})
+	require.Equal(t, true, r["gateOk"], "%v", r["gateNote"])
+	require.EqualValues(t, n*2100, r["timedGasA"].(float64)-r["timedGasB"].(float64))
+	require.EqualValues(t, n, r["pretouched"])
+	require.Equal(t, "check", r["view"])
+	require.NotNil(t, r["store"])
+	v := r["verify"].(map[string]interface{})
+	require.Equal(t, true, v["ok"], "%v", v)
+	dA := r["diagA"].(map[string]interface{})["counts"].(map[string]interface{})
+	dB := r["diagB"].(map[string]interface{})["counts"].(map[string]interface{})
+	require.EqualValues(t, n, dA["getState"])
+	require.EqualValues(t, n, dA["slotInAccessList"])
+	require.EqualValues(t, n, dA["addSlotToAccessList"])
+	require.EqualValues(t, 0, dB["getState"])
+	require.Len(t, r["rounds"].([]interface{}), 3)
+
+	// warm: the same slots through the access-list interface; the section is 100 per read
+	prewarm := []interface{}{map[string]interface{}{"address": contract, "storageKeys": keyHex}}
+	armA["wantTimedGas"], armA["prewarm"] = 128+2500+sectionWarm, prewarm
+	armB["prewarm"] = prewarm
+	req["name"], req["opGas"], req["diag"], req["pretouch"] = "state/warm", 100, true, nil
+	res = sendRequestGoodWithNamespace(t, "debug", "benchProgram", req)
+	r = res["result"].(map[string]interface{})
+	require.Equal(t, true, r["gateOk"], "%v", r["gateNote"])
+	require.EqualValues(t, n*100, r["timedGasA"].(float64)-r["timedGasB"].(float64))
+	dA = r["diagA"].(map[string]interface{})["counts"].(map[string]interface{})
+	require.EqualValues(t, 0, dA["addSlotToAccessList"], "prewarmed slots must not be added again")
+
+	// read after write: an SSTORE prologue (outside the stamps) in both arms;
+	// the verify program must return the written values
+	var pro []byte
+	want := make([]byte, 0, n*32)
+	for i := range keys {
+		var val [32]byte
+		val[0], val[31] = 0xaa, byte(i+1)
+		pro = append(pro, 0x7f)
+		pro = append(pro, val[:]...)
+		pro = append(pro, 0x7f)
+		pro = append(pro, keys[i][:]...)
+		pro = append(pro, 0x55) // SSTORE
+		want = append(want, val[:]...)
+	}
+	vcode2 := append([]byte{}, vcode[:6]...)
+	vcode2 = append(vcode2, pro...)
+	vcode2 = append(vcode2, vcode[6:]...)
+	armA = map[string]interface{}{"code": "0x" + hex.EncodeToString(benchStateProg(keys, true, pro)), "calldata": "0x", "wantOut": "0x", "wantTimedGas": 128 + 2500 + sectionWarm}
+	armB = map[string]interface{}{"code": "0x" + hex.EncodeToString(benchStateProg(keys, false, pro)), "calldata": "0x", "wantOut": "0x", "wantTimedGas": 128 + 2500 + control}
+	req["name"], req["a"], req["b"], req["diag"] = "state/after-write", armA, armB, false
+	req["verify"] = map[string]interface{}{"code": "0x" + hex.EncodeToString(vcode2), "calldata": "0x", "wantOut": "0x" + hex.EncodeToString(want)}
+	req["verifyAfter"] = true
+	res = sendRequestGoodWithNamespace(t, "debug", "benchProgram", req)
+	r = res["result"].(map[string]interface{})
+	require.Equal(t, true, r["gateOk"], "%v", r["gateNote"])
+	v = r["verify"].(map[string]interface{})
+	require.Equal(t, true, v["ok"], "%v", v)
+
+	// a wrong expectation fails verification with the first differing word
+	req["verify"] = map[string]interface{}{"code": "0x" + hex.EncodeToString(vcode2), "calldata": "0x", "wantOut": "0x" + hex.EncodeToString(make([]byte, n*32))}
+	req["verifyAfter"] = false
+	res = sendRequestGoodWithNamespace(t, "debug", "benchProgram", req)
+	r = res["result"].(map[string]interface{})
+	require.Equal(t, false, r["gateOk"])
+	require.EqualValues(t, 0, r["verify"].(map[string]interface{})["firstMismatch"])
+
+	// the snapshot view is reported, available or not
+	req["verify"], req["view"] = nil, "snapshot"
+	res = sendRequestGoodWithNamespace(t, "debug", "benchProgram", req)
+	if res["error"] == nil {
+		r = res["result"].(map[string]interface{})
+		require.Contains(t, r["view"].(string), "snapshot@")
+	} else {
+		require.Contains(t, res["error"].(map[string]interface{})["message"].(string), "snapshot view")
+	}
+}
