@@ -245,7 +245,7 @@ func (api *BenchAPI) newBenchEVMTimer(arm *BenchArm, tp *benchTimer) (*vm.EVM, i
 	}
 	sstore := api.keeper.GetSstoreSetGasEIP2200(executionCtx)
 	cfg := types.DefaultChainConfig().EthereumConfigWithSstore(api.keeper.ChainID(executionCtx), &sstore)
-	custom := api.keeper.CustomPrecompiles(executionCtx)
+	custom := api.keeper.CustomPrecompiles()
 	if tp != nil {
 		custom = maps.Clone(custom)
 		if custom == nil {
@@ -435,7 +435,7 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 		}
 		resp.Height = h
 		rules := evm.ChainConfig().Rules(evm.Context.BlockNumber, evm.Context.Random != nil, evm.Context.Time)
-		pc, ok := vm.ActivePrecompiledContracts(rules, api.keeper.CustomPrecompiles(api.ctxProvider(LatestCtxHeight)))[req.Precompile.Addr]
+		pc, ok := vm.ActivePrecompiledContracts(rules, api.keeper.CustomPrecompiles())[req.Precompile.Addr]
 		if !ok {
 			resp.GateNote = fmt.Sprintf("FAIL precompile %s not active", req.Precompile.Addr.Hex())
 			return resp, nil
