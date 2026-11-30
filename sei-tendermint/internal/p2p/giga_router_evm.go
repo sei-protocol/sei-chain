@@ -59,6 +59,10 @@ func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.
 	}
 	picker := pickers.ForCommittee(r.data.Anchor().Load().NextHeightEpoch().Committee())
 	for proxies := range r.proxies.RLock() {
+		// A sender whose lane has no client goes to the next reachable lane, and goes
+		// back as soon as its lane has a client again. Neither lane knows the txs that
+		// the sender sent to the other, so a pending nonce read right after a move can
+		// return a stale nonce.
 		reachable := func(v atypes.PublicKey) bool { _, ok := proxies[v]; return ok }
 		if v, ok := picker.Pick(sender, reachable).Get(); ok {
 			return utils.Some(proxies[v])
