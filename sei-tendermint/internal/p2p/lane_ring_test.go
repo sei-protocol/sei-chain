@@ -183,7 +183,10 @@ func TestLaneRing_UnreachableLaneMovesOnlyItsSenders(t *testing.T) {
 	}
 	// An unreachable lane sends each of its senders where the ring without that
 	// lane's validator sends it.
-	require.Equal(t, pickLanes(newLaneRing(seed, committeeWithout(c, down)), senders, allReachable), after)
+	want := pickLanes(newLaneRing(seed, committeeWithout(c, down)), senders, allReachable)
+	for i := range senders {
+		require.Equal(t, want[i], after[i], "sender %v", senders[i])
+	}
 }
 
 func TestLaneRing_UnreachableLanesSendSendersWhereTheRingWithoutThemDoes(t *testing.T) {
