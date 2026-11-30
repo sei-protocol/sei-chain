@@ -297,13 +297,15 @@ func TestLanePickerCache_PreviousCommitteeKeepsItsPicker(t *testing.T) {
 
 func TestLanePickerCache_SimultaneousCallersBuildOnce(t *testing.T) {
 	rng := utils.TestRng()
-	c, _ := atypes.GenCommittee(rng, 100)
+	old, _ := atypes.GenCommittee(rng, 100)
+	c := committeeWithout(old, old.Lanes().At(0).Validator)
 	seed := genLaneSeed(rng)
 	var builds atomic.Int64
 	cache := newLanePickerCache(func(c *atypes.Committee) lanePicker {
 		builds.Add(1)
 		return newLaneRing(seed, c)
 	})
+	cache.ForCommittee(old)
 	gate := make(chan struct{})
 
 	// The callers wait at the gate, so they ask for the new committee together.
@@ -321,7 +323,10 @@ func TestLanePickerCache_SimultaneousCallersBuildOnce(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	require.Equal(t, int64(1), builds.Load())
+	require.Equal(t, int64(2), builds.Load())
+	// The callers that waited for the build kept the old committee's picker.
+	cache.ForCommittee(old)
+	require.Equal(t, int64(2), builds.Load())
 }
 
 func TestLanePickerCache_ConcurrentLookups(t *testing.T) {
