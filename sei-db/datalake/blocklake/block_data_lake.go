@@ -15,8 +15,8 @@ import (
 
 // The names of the data lake stores, in the bucket, of the blocks and of the AppQCs.
 const (
-	blocksStoreName = "blocks"
-	appQCsStoreName = "app_qcs"
+	BlocksStoreName = "blocks"
+	AppQCsStoreName = "app_qcs"
 )
 
 // BlockDataLake writes the block and AppQC records of a block store to a data lake, in a store each keyed by road
@@ -31,11 +31,11 @@ type BlockDataLake struct {
 
 // New opens the stores of the blocks and of the AppQCs in the bucket config names.
 func New(ctx context.Context, config cdkdatalake.DataLakeConfig) (*BlockDataLake, error) {
-	blocks, err := openRecordLake(ctx, config, blocksStoreName)
+	blocks, err := openRecordLake(ctx, config, BlocksStoreName)
 	if err != nil {
 		return nil, err
 	}
-	appQCs, err := openRecordLake(ctx, config, appQCsStoreName)
+	appQCs, err := openRecordLake(ctx, config, AppQCsStoreName)
 	if err != nil {
 		return nil, errors.Join(err, blocks.close())
 	}
