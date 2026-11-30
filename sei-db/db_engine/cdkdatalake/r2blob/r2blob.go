@@ -40,7 +40,7 @@ var accountIDRegex = regexp.MustCompile(`^[a-zA-Z0-9]+$`)
 // URLOpener opens R2 URLs like "r2://my-bucket?account_id=<cloudflare-account-id>", with the
 // credentials in R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 type URLOpener struct {
-	// Sends the bucket's requests. Nil uses the AWS SDK's default client.
+	// HTTPClient sends the bucket's requests. Nil uses the AWS SDK's default client.
 	HTTPClient s3.HTTPClient
 }
 
@@ -60,7 +60,7 @@ func (o *URLOpener) OpenBucketURL(ctx context.Context, u *url.URL) (*blob.Bucket
 		return nil, fmt.Errorf("open bucket %v: %s and %s must be set", u, AccessKeyIDEnv, SecretAccessKeyEnv)
 	}
 
-	// Checksums only where an operation requires them, which is what S3-compatible stores support.
+	// Checksums only where an operation requires them: not every S3-compatible store accepts the SDK's defaults.
 	checksums := aws.RequestChecksumCalculationWhenRequired
 	client := s3.New(s3.Options{
 		Region:                     region,

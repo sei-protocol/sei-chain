@@ -252,7 +252,7 @@ func (c ArchiveConfig) Enabled() bool { return c.ClickHouseAddr != "" }
 // DataLakeConfig is the [giga.data_lake] sub-table: the bucket every data lake of this node keeps its
 // stores in.
 type DataLakeConfig struct {
-	// Enabled opens this node's data lakes in BucketURL.
+	// Enabled copies this node's stores into their data lakes in BucketURL.
 	Enabled bool `mapstructure:"enabled"`
 	// BucketURL names the bucket, such as r2://<bucket>?account_id=<cloudflare-account-id>.
 	BucketURL string `mapstructure:"bucket_url"`

@@ -19,10 +19,10 @@ var logger = seilog.NewLogger("db", "datalake", "blocklake")
 
 // recordKind is a kind of block store record, copied into a data lake store of its own keyed by road height.
 type recordKind struct {
-	// The name of the kind's store in the bucket.
+	// storeName names the kind's store in the bucket.
 	storeName string
 
-	// Returns the bytes the block store holds for the record of a road, once they are durable.
+	// waitForRecord returns the bytes the block store holds for the kind's record of a road, once they are durable.
 	waitForRecord func(store *blockstore.Store, ctx context.Context, road types.RoadHeight) ([]byte, error)
 }
 
@@ -37,19 +37,19 @@ var recordKinds = []recordKind{
 // BlockDataLake copies every block and AppQC record a block store makes durable into a data lake, byte for byte, in
 // one store per record kind keyed by road height. Copying runs in the background and never holds up the block store.
 type BlockDataLake struct {
-	// One per record kind.
+	// mirrors holds a mirror for each record kind.
 	mirrors []*mirror
 
-	// Stops the mirrors.
+	// cancel stops the mirrors.
 	cancel context.CancelFunc
 
-	// Tracks the mirror goroutines.
+	// running tracks the mirror goroutines.
 	running sync.WaitGroup
 }
 
-// New opens a store per record kind in the bucket config names, and starts copying into each the records the block
-// store makes durable. A store resumes at the road after its highest key; an empty one starts at the lowest road the
-// block store retains.
+// New opens a store per record kind in the bucket config names and starts copying the block store's durable records
+// into them. A store resumes at the road after its highest key; an empty one starts at the lowest road the block store
+// retains.
 func New(ctx context.Context, config cdkdatalake.DataLakeConfig, store *blockstore.Store) (*BlockDataLake, error) {
 	mirrors, err := openMirrors(ctx, config, store)
 	if err != nil {
@@ -97,12 +97,17 @@ func closeMirrors(mirrors []*mirror) error {
 
 // mirror copies the records of one kind from the block store into the kind's store.
 type mirror struct {
-	kind  recordKind
+	// kind is the record kind it copies.
+	kind recordKind
+
+	// store is the block store it copies from.
 	store *blockstore.Store
-	lake  datalaketypes.DataLake
+
+	// lake is the kind's store in the data lake.
+	lake datalaketypes.DataLake
 }
 
-// run copies records until ctx ends or a copy fails. A failure stops this kind's copying only.
+// run copies records until ctx ends or a copy fails. A failure is logged and stops this kind's copying only.
 func (m *mirror) run(ctx context.Context) {
 	err := m.copyRecords(ctx)
 	if ctx.Err() == nil {

@@ -96,8 +96,8 @@ func TestWaitForRecordsBelowFirstArePruned(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestWaitForRecordsAfterReopen verifies that a store reopened over existing data serves every
-// stored record at once.
+// TestWaitForRecordsAfterReopen verifies that a store reopened over existing data serves its newest
+// block and AppQC records at once, without a Flush.
 func TestWaitForRecordsAfterReopen(t *testing.T) {
 	cfg := storeConfig(t, t.TempDir())
 	first, err := New(cfg)

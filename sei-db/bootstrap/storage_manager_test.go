@@ -308,8 +308,8 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	}
 }
 
-// TestBlockDataLakeCopiesTheBlockStore pins the wiring: a manager given a data lake copies the blocks its block store
-// holds into it, and Close leaves every copy durable.
+// TestBlockDataLakeCopiesTheBlockStore pins the wiring: a manager given a data lake config copies the blocks its block
+// store holds into the data lake, and Close leaves every copy durable.
 func TestBlockDataLakeCopiesTheBlockStore(t *testing.T) {
 	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
