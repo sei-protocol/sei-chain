@@ -322,7 +322,7 @@ func testState(t *testing.T, rng utils.Rng, stateDir utils.Option[string]) {
 			}
 
 			t.Logf("Push a commit QC.")
-			laneQCs := state.GetLaneQCs((types.ConsensusSpec{Epoch: ep0, CommitQC: prev}).Height()).OrPanic("current consensus height")
+			laneQCs := utils.OrPanic1(state.GetLaneQCs((types.ConsensusSpec{Epoch: ep0, CommitQC: prev}).Height())).OrPanic("current consensus height")
 			qc := types.BuildCommitQC(ep0, keys, prev, laneQCs)
 			if err := state.PushCommitQC(ctx, qc); err != nil {
 				return fmt.Errorf("state.PushCommitQC(): %w", err)
@@ -469,7 +469,7 @@ func TestStateRestartFromPersisted(t *testing.T) {
 				}
 			}
 
-			laneQCs := state.GetLaneQCs((types.ConsensusSpec{Epoch: ep0, CommitQC: prev}).Height()).OrPanic("current consensus height")
+			laneQCs := utils.OrPanic1(state.GetLaneQCs((types.ConsensusSpec{Epoch: ep0, CommitQC: prev}).Height())).OrPanic("current consensus height")
 			qc := types.BuildCommitQC(ep0, keys, prev, laneQCs)
 			if err := state.PushCommitQC(ctx, qc); err != nil {
 				return fmt.Errorf("PushCommitQC: %w", err)
@@ -635,7 +635,7 @@ func TestProductionAfterRestart(t *testing.T) {
 			}
 			// Finalize blocks.
 			prev := utils.None[*types.CommitQC]()
-			laneQCs := producer.GetLaneQCs((types.ConsensusSpec{Epoch: ep, CommitQC: prev}).Height()).OrPanic("current consensus height")
+			laneQCs := utils.OrPanic1(producer.GetLaneQCs((types.ConsensusSpec{Epoch: ep, CommitQC: prev}).Height())).OrPanic("current consensus height")
 			commitQC := types.BuildCommitQC(ep, keys, utils.None[*types.CommitQC](), laneQCs)
 			app = types.NewAppProposal(commitQC.View(), types.GenAppHash(rng))
 			for _, node := range utils.Slice(producer, peer) {
@@ -919,7 +919,7 @@ func TestFullCommitQCAfterMismatchingLaneQC(t *testing.T) {
 				return err
 			}
 		}
-		localQCs := state.GetLaneQCs(state.ConsensusSpec().Load().Height()).OrPanic("current consensus height")
+		localQCs := utils.OrPanic1(state.GetLaneQCs(state.ConsensusSpec().Load().Height())).OrPanic("current consensus height")
 		if err := utils.TestDiff(b1.Header(), localQCs[lane].Header()); err != nil {
 			return err
 		}
@@ -1272,7 +1272,7 @@ func TestBlockVotes_EpochAdvance(t *testing.T) {
 	for _, vote := range oldVotes {
 		require.NoError(t, state.PushVote(ctx, vote))
 	}
-	qcs := state.GetLaneQCs(state.ConsensusSpec().Load().Height()).OrPanic("current consensus height")
+	qcs := utils.OrPanic1(state.GetLaneQCs(state.ConsensusSpec().Load().Height())).OrPanic("current consensus height")
 	require.Equal(t, header, qcs[lane].Header())
 	require.NoError(t, qcs[lane].Verify(registry.MustEpoch(0)))
 
@@ -1292,7 +1292,7 @@ func TestBlockVotes_EpochAdvance(t *testing.T) {
 	for _, vote := range makeLaneVotes(2, newKeys, header) {
 		require.NoError(t, state.PushVote(ctx, vote))
 	}
-	qcs = state.GetLaneQCs(state.ConsensusSpec().Load().Height()).OrPanic("current consensus height")
+	qcs = utils.OrPanic1(state.GetLaneQCs(state.ConsensusSpec().Load().Height())).OrPanic("current consensus height")
 	require.Equal(t, header, qcs[lane].Header())
 	require.NoError(t, qcs[lane].Verify(registry.MustEpoch(2)))
 }
@@ -1438,27 +1438,29 @@ func TestGetLaneQCs(t *testing.T) {
 	state := utils.OrPanic1(NewState(keys[0], newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)}), utils.None[string]()))
 	defer func() { require.NoError(t, state.Close()) }()
 	height := state.ConsensusSpec().Load().Height()
-	require.Empty(t, state.GetLaneQCs(height).OrPanic("current consensus height"))
+	require.Empty(t, utils.OrPanic1(state.GetLaneQCs(height)).OrPanic("current consensus height"))
 
 	lane := state.LocalLane().OrPanic("local lane")
 	header := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
 	for _, vote := range makeLaneVotes(ep.EpochIndex(), keys, header) {
 		require.NoError(t, state.PushVote(ctx, vote))
 	}
-	qcs := state.GetLaneQCs(height).OrPanic("current consensus height")
+	qcs := utils.OrPanic1(state.GetLaneQCs(height)).OrPanic("current consensus height")
 	require.Len(t, qcs, 1)
 	require.Equal(t, header, qcs[lane].Header())
 	require.NoError(t, qcs[lane].Verify(ep))
-	require.False(t, state.GetLaneQCs(height-1).IsPresent())
-	require.False(t, state.GetLaneQCs(height+1).IsPresent())
+	require.False(t, utils.OrPanic1(state.GetLaneQCs(height-1)).IsPresent())
+	future, err := state.GetLaneQCs(height + 1)
+	require.Error(t, err)
+	require.False(t, future.IsPresent())
 
 	// The spec can advance between loading it and collecting lane QCs.
 	spec := state.ConsensusSpec().Load()
 	qc := types.BuildCommitQC(ep, keys, spec.CommitQC, nil)
 	require.NoError(t, state.PushCommitQC(ctx, qc))
 	state.markCommitQCsPersisted(qc)
-	require.False(t, state.GetLaneQCs(spec.Height()).IsPresent())
+	require.False(t, utils.OrPanic1(state.GetLaneQCs(spec.Height())).IsPresent())
 	spec = state.ConsensusSpec().Load()
-	qcs = state.GetLaneQCs(spec.Height()).OrPanic("current consensus height")
+	qcs = utils.OrPanic1(state.GetLaneQCs(spec.Height())).OrPanic("current consensus height")
 	require.Equal(t, header, qcs[lane].Header())
 }
