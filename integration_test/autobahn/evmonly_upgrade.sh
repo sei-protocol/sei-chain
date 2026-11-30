@@ -25,8 +25,7 @@ set -euo pipefail
 
 NODES=4
 # The test mnemonic. Anvil accounts 0 to 3 are the validators' evm_voter keys;
-# account 9 sends the transfers that produce blocks, as Autobahn makes no empty
-# blocks.
+# account 9 sends the transfers used while waiting for chain progress.
 MNEMONIC="test test test test test test test test test test test junk"
 KEY_INDEXES="0 1 2 3 9"
 # The keyring, in sei-node-0, that signs every transaction.
@@ -92,7 +91,31 @@ height() {
   case "$h" in 0x*) echo $((h)) ;; *) echo unreachable ;; esac
 }
 
-# tick sends one transfer, which seals a block, and waits up to 20s for it.
+# proposal_target_height prints the height approximately $1 seconds from now.
+proposal_target_height() {
+  local seconds=$1 h1 h2 t1 t2 delta_blocks delta_ms block_ms
+  h1=$(height 0)
+  t1=$(date +%s%3N)
+  sleep 3
+  h2=$(height 0)
+  t2=$(date +%s%3N)
+  if [ "$h1" = unreachable ] || [ "$h2" = unreachable ]; then
+    echo "cannot sample block production: node 0 is unreachable" >&2
+    return 1
+  fi
+  delta_blocks=$((h2 - h1))
+  delta_ms=$((t2 - t1))
+  # Match upgrade_module/scripts/proposal_target_height.sh's sampling and fallback.
+  if [ "$delta_blocks" -gt 0 ] && [ "$delta_ms" -gt 0 ]; then
+    block_ms=$((delta_ms / delta_blocks))
+    [ "$block_ms" -gt 0 ] || block_ms=1
+  else
+    block_ms=400
+  fi
+  echo $((h2 + seconds * 1000 / block_ms))
+}
+
+# tick sends a transfer and waits up to 20s for the height to advance.
 tick() {
   local before i
   before=$(height 0)
@@ -245,8 +268,7 @@ for i in $KEY_INDEXES; do
 done
 
 log "Sending a teaser transfer so the chain leaves genesis"
-# Autobahn makes no empty blocks, and a node reports no latest block before
-# the first one, so a transfer produces block 1 before anything reads a block.
+# Send a transfer and wait until the node reports a block before reading heights.
 seid_tx key9 tx evm send 0x0000000000000000000000000000000000000001 1 >/dev/null
 for i in $(seq 1 20); do
   [ "$(height 0)" != unreachable ] && break
@@ -260,8 +282,7 @@ node_sh 0 "cd /sei-protocol/sei-chain && export PATH=\$PATH:/usr/local/go/bin &&
 node_sh 0 "cp \$HOME/go/bin/seid /sei-protocol/sei-chain/build/seid-old"
 
 log "Scheduling $TEST_UPGRADE"
-start=$(height 0)
-target=$((start + 40))
+target=$(proposal_target_height 60)
 id=$(submit_upgrade "$TEST_UPGRADE" "$target" docker-run)
 echo "proposal $id plans $TEST_UPGRADE at block $target"
 check "upgrade proposal passes" "$(pass_proposal "$id")" PROPOSAL_STATUS_PASSED
@@ -286,8 +307,7 @@ check "node 3 runs the old binary again" "$(seid_running 3)" yes
 check "node 3 is not past the plan's height" "$([ "$(height 3)" -lt "$target" ] && echo yes || echo no)" yes
 
 log "Ticking to block $target"
-# The plan's height is reached, and the chain halts, only when a transaction
-# produces that block.
+# Wait for the chain to reach the plan's height and halt.
 tick_past $((target - 2))
 tick || true
 sleep 5
@@ -324,7 +344,7 @@ wait_ready 3 || fail "node 3 did not come back"
 
 log "Cancelling a plan before its height"
 tick || fail "no block before the cancel"
-cancelled=$(($(height 0) + 40))
+cancelled=$(proposal_target_height 60)
 id=$(submit_upgrade never-applied "$cancelled" none)
 check "second upgrade proposal passes" "$(pass_proposal "$id")" PROPOSAL_STATUS_PASSED
 check "the second plan is scheduled" "$(plan_name 0)" never-applied
@@ -342,7 +362,7 @@ done
 
 log "Applying minor upgrade $TEST_MINOR_UPGRADE"
 tick || fail "no block before the minor upgrade"
-minor=$(($(height 0) + 40))
+minor=$(proposal_target_height 60)
 id=$(submit_upgrade "$TEST_MINOR_UPGRADE" "$minor" '{"upgradeType":"minor"}')
 check "minor upgrade proposal passes" "$(pass_proposal "$id")" PROPOSAL_STATUS_PASSED
 tick || true

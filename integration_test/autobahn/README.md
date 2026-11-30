@@ -847,11 +847,10 @@ It checks that:
 6. A cancel naming another plan fails, a second plan is cancelled by name
    before its height, and the chain runs past it.
 
-Plan heights are EVM block numbers. Because empty blocks are disabled, an idle
-chain does not reach a plan's height, and does not halt, until a transaction
-produces that block, so the halt can come later than the height suggests. The
-script sends a transaction for each block it needs, starting with the one that
-produces the first block, where gov writes its genesis state.
+Plan heights are EVM block numbers. Like the upgrade module integration tests,
+the script samples block production for three seconds and schedules each plan
+approximately 60 seconds ahead, leaving time for voting and pre-upgrade checks
+while empty blocks continue to advance the chain.
 
 ## Tear down
 
