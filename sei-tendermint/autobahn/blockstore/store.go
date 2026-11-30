@@ -56,11 +56,13 @@ type storeStatus struct {
 	sink utils.Option[RecordSink]
 }
 
-// RecordSink receives the bytes of each block and AppQC record the store writes, once it has written them. A write
-// returns only after the sink returns, so a sink that waits holds up the writer. It must not modify record.
+// RecordSink writes the bytes of each block and AppQC record the store writes, after the store has written them. The
+// store's write returns only after the sink's, so a sink that waits holds up the writer. It must not modify record.
 type RecordSink interface {
-	BlockWritten(road types.RoadHeight, record []byte)
-	AppQCWritten(road types.RoadHeight, record []byte)
+	// WriteBlock writes record, the bytes of the block of road.
+	WriteBlock(road types.RoadHeight, record []byte)
+	// WriteAppQC writes record, the bytes of the AppQC of road.
+	WriteAppQC(road types.RoadHeight, record []byte)
 }
 
 // SuffixRange contains the road cursors restored by startup recovery.
@@ -364,7 +366,7 @@ func (s *Store) WriteBlock(block *types.RoadBlock) error {
 	}
 	// Called with the lock released, since the sink may wait.
 	if recordSink, ok := sink.Get(); ok {
-		recordSink.BlockWritten(height, written)
+		recordSink.WriteBlock(height, written)
 	}
 	return nil
 }
@@ -399,7 +401,7 @@ func (s *Store) WriteAppQC(appQC *types.AppQC) error {
 	}
 	// Called with the lock released, since the sink may wait.
 	if recordSink, ok := sink.Get(); ok {
-		recordSink.AppQCWritten(height, written)
+		recordSink.WriteAppQC(height, written)
 	}
 	return nil
 }

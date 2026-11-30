@@ -68,13 +68,15 @@ func New(ctx context.Context, config cdkdatalake.DataLakeConfig, store *blocksto
 	return lake, nil
 }
 
-// BlockWritten hands the block stream the record of a block the block store wrote.
-func (l *BlockDataLake) BlockWritten(road types.RoadHeight, record []byte) {
+// WriteBlock queues record, the bytes of the block of road, to be written to the blocks store, waiting while the queue
+// is full.
+func (l *BlockDataLake) WriteBlock(road types.RoadHeight, record []byte) {
 	l.blocks.receive(road, record)
 }
 
-// AppQCWritten hands the AppQC stream the record of an AppQC the block store wrote.
-func (l *BlockDataLake) AppQCWritten(road types.RoadHeight, record []byte) {
+// WriteAppQC queues record, the bytes of the AppQC of road, to be written to the AppQCs store, waiting while the queue
+// is full.
+func (l *BlockDataLake) WriteAppQC(road types.RoadHeight, record []byte) {
 	l.appQCs.receive(road, record)
 }
 

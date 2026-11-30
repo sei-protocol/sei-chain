@@ -59,11 +59,11 @@ type recordingSink struct {
 	appQCs []sunkRecord
 }
 
-func (s *recordingSink) BlockWritten(road types.RoadHeight, record []byte) {
+func (s *recordingSink) WriteBlock(road types.RoadHeight, record []byte) {
 	s.blocks = append(s.blocks, sunkRecord{road: road, record: record})
 }
 
-func (s *recordingSink) AppQCWritten(road types.RoadHeight, record []byte) {
+func (s *recordingSink) WriteAppQC(road types.RoadHeight, record []byte) {
 	s.appQCs = append(s.appQCs, sunkRecord{road: road, record: record})
 }
 
