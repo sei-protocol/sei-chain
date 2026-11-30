@@ -97,7 +97,7 @@ func (app *testEVMApp) EvmNextBaseFee() *big.Int            { return testNextBas
 func (app *testEVMApp) EvmGasLimit() uint64                 { return 35_000_000 }
 func (app *testEVMApp) EvmMinGasPrice() *big.Int            { return testMinGasPrice }
 
-func (app *testEVMApp) EvmBlockContext(header BlockRef) (vm.BlockContext, error) {
+func (app *testEVMApp) EvmBlockContext(header BlockRef, _ vm.StateDB) (vm.BlockContext, error) {
 	app.gotHeader = header
 	return vm.BlockContext{BlockNumber: new(big.Int).SetUint64(uint64(header.Height))}, nil
 }
@@ -149,12 +149,13 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 	})
 
 	t.Run("past block call", func(t *testing.T) {
-		header := &ethtypes.Header{Number: big.NewInt(5), Time: 123, ParentHash: common.Hash{9}, BaseFee: big.NewInt(10)}
+		header := &ethtypes.Header{Number: big.NewInt(5), Time: 123, ParentHash: common.Hash{9}, BaseFee: big.NewInt(10), MixDigest: common.Hash{7}}
 
 		// Test: EvmCallAt.
 		got, err := evm.EvmCallAt(t.Context(), msg, header, testOverrides)
 
-		// Verify: the app's result is returned for the message and block passed in.
+		// Verify: the app's result is returned for the message and block passed in, whose mix digest is
+		// its PREVRANDAO.
 		require.NoError(t, err)
 		require.Same(t, testExecutionResult, got)
 		require.Same(t, msg, app.gotMsg)
@@ -164,6 +165,7 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 			Time:       header.Time,
 			ParentHash: header.ParentHash,
 			BaseFee:    header.BaseFee,
+			PrevRandao: header.MixDigest,
 		}, app.gotHeader)
 	})
 
@@ -256,7 +258,7 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 		txs := [][]byte{{1}, {2}}
 
 		// Test: the block context, the state after a block, and the state before a transaction.
-		blockCtx, err := evm.EvmBlockContext(header)
+		blockCtx, err := evm.EvmBlockContext(header, nil)
 		require.NoError(t, err)
 		_, release, err := evm.EvmStateAt(t.Context(), 4)
 		require.NoError(t, err)
@@ -290,7 +292,7 @@ func TestEVMProxyRejectsInvalidHistoricalHeaders(t *testing.T) {
 		require.Error(t, err)
 		_, _, err = evm.EvmCreateAccessListAt(t.Context(), &core.Message{}, header)
 		require.Error(t, err)
-		_, err = evm.EvmBlockContext(header)
+		_, err = evm.EvmBlockContext(header, nil)
 		require.Error(t, err)
 		_, _, err = evm.EvmStateBeforeTx(t.Context(), header, nil)
 		require.Error(t, err)
