@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -229,6 +230,8 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 	closed := make(chan string, 2)
 	rpcServer := ethrpc.NewServer()
 	t.Cleanup(rpcServer.Stop)
+	lanes := &sendProxyService{requests: make(chan hexutil.Bytes, 1)}
+	require.NoError(t, rpcServer.RegisterName("eth", lanes))
 	wsHandler := rpcServer.WebsocketHandler([]string{"*"})
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		opened <- r.URL.Path
@@ -306,6 +309,31 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 			if _, err := utils.Recv(ctx, opened); err != nil {
 				return err
 			}
+		}
+		// A send reaches a validator through the lane client that the full node
+		// dialed. The full node stores that client just after the endpoint opens and
+		// signals nothing, so the send retries until a lane is reachable.
+		raw := utils.OrPanic1(signedEVMStateTestTx(t, 0).MarshalBinary())
+		sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		for {
+			_, err := router.InsertTx(sendCtx, raw)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, abevm.ErrLaneUnavailable) {
+				return err
+			}
+			if err := utils.Sleep(sendCtx, 10*time.Millisecond); err != nil {
+				return fmt.Errorf("no lane became reachable for the send: %w", err)
+			}
+		}
+		got, err := utils.Recv(ctx, lanes.requests)
+		if err != nil {
+			return err
+		}
+		if err := utils.TestDiff(hexutil.Bytes(raw), got); err != nil {
+			return err
 		}
 		first, err := utils.Recv(ctx, subscribed)
 		if err != nil {
