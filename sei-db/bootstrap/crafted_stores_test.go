@@ -94,7 +94,7 @@ func writeLedgerBlock(t *testing.T, rng utils.Rng, blockStore *blockstore.Store,
 	block := autobahn.GenLaneBlock(rng)
 	qc := autobahn.GenFullCommitQCAt(rng, height, 1)
 	qc = autobahn.NewFullCommitQC(qc.QC(), []*autobahn.LaneBlockHeader{block.Header()})
-	require.NoError(t, blockStore.WriteBlock(autobahn.NewRoadBlock(qc, []*autobahn.LaneBlock{block})))
+	require.NoError(t, blockStore.WriteBlock(t.Context(), autobahn.NewRoadBlock(qc, []*autobahn.LaneBlock{block})))
 }
 
 // openStandaloneStateDB opens cfg's state WAL, live state DB and historical state DB outside any storage manager,

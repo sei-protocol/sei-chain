@@ -21,7 +21,7 @@ func TestReadRecordsReturnTheStoredBytes(t *testing.T) {
 	appQCs := []*types.AppQC{appQCForBatch(rng, keys, batches[0]), appQCForBatch(rng, keys, batches[1])}
 	for _, appQC := range appQCs {
 		require.NoError(t, store.WriteAppProposal(appQC.Proposal()))
-		require.NoError(t, store.WriteAppQC(appQC))
+		require.NoError(t, store.WriteAppQC(t.Context(), appQC))
 	}
 	appQC := appQCs[0]
 	road := batches[0].first
@@ -30,7 +30,7 @@ func TestReadRecordsReturnTheStoredBytes(t *testing.T) {
 	require.NoError(t, err)
 	block := types.NewRoadBlock(batches[0].qc, batches[0].blocks)
 	require.Equal(t, encodeBlock(block).Value, blockRecord.OrPanic("stored block"))
-	decoded, err := DecodeBlock(blockRecord.OrPanic("stored block"))
+	decoded, err := decodeBlock(blockRecord.OrPanic("stored block"))
 	require.NoError(t, err)
 	require.Equal(t, block.Header().Hash(), decoded.Header().Hash())
 
@@ -106,7 +106,7 @@ func TestAWriteFailsWhenTheBlockDataLakeFailsIt(t *testing.T) {
 	require.NoError(t, lake.Close())
 	store.SetBlockDataLake(lake)
 
-	require.Error(t, store.WriteBlock(types.NewRoadBlock(batches[0].qc, batches[0].blocks)))
+	require.Error(t, store.WriteBlock(t.Context(), types.NewRoadBlock(batches[0].qc, batches[0].blocks)))
 	stored, err := store.ReadBlockRecord(batches[0].first)
 	require.NoError(t, err)
 	require.True(t, stored.IsPresent(), "the record is in the store")

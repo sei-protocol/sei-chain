@@ -310,9 +310,9 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 	last := qc2.Height()
 
 	db := blockstore.NewTestStore(t)
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc, blocks)))
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc2, blocks2)))
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc3, blocks3)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc, blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc2, blocks2)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc3, blocks3)))
 	require.NoError(t, db.Flush())
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 
@@ -801,7 +801,7 @@ func testStateAtRoad(t *testing.T, registry *epoch.TestRegistry, qc *atypes.Full
 	t.Helper()
 	db := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	utils.OrPanic(db.WriteBlock(atypes.NewRoadBlock(qc, blocks)))
+	utils.OrPanic(db.WriteBlock(t.Context(), atypes.NewRoadBlock(qc, blocks)))
 	utils.OrPanic(db.Flush())
 	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, db)
 	require.NoError(t, err)
