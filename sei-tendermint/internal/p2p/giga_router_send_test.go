@@ -185,7 +185,7 @@ func TestGigaInsertTxFailsWithoutLocalMempool(t *testing.T) {
 	env := newAutobahnFullnodeEnv(t, utils.TestRng())
 	router := env.Router
 	hash, err := router.InsertTx(t.Context(), utils.OrPanic1(tx.MarshalBinary()))
-	require.Error(t, err)
+	require.ErrorIs(t, err, abevm.ErrLaneUnavailable)
 	require.Equal(t, tx.Hash(), hash)
 }
 

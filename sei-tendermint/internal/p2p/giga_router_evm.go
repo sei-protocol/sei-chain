@@ -81,7 +81,7 @@ func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (com
 	}
 	mempool, ok := r.mempool.Get()
 	if !ok {
-		return hash, errors.New("mempool unavailable")
+		return hash, abevm.ErrLaneUnavailable
 	}
 	if err := mempool.InsertTx(ctx, tx); err != nil {
 		return hash, err

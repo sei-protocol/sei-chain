@@ -18,9 +18,9 @@ type RawTx []byte
 // no reachable lane.
 var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local mempool and no reachable lane")
 
-// ErrLaneUnavailable indicates that a call to the EVM RPC of the sender's lane
-// returned no answer that the full node could use. The lane may still have
-// received the call.
+// ErrLaneUnavailable indicates that the full node reached no lane for the sender,
+// or that the call to the lane returned no answer that the full node could use.
+// In the second case the lane may still have received the call.
 var ErrLaneUnavailable = errors.New("the sender's lane is unavailable")
 
 // ResponseInfo describes the application's committed state.
