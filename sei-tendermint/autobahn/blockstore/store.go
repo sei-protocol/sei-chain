@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	littdb "github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt/littbuilder"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -53,14 +53,8 @@ type storeStatus struct {
 	blocks map[types.RoadHeight]*types.RoadBlock
 	// nextDurable is the lowest road whose block is not durable yet.
 	nextDurable types.RoadHeight
-	// dataLakes are the data lakes the store writes its records to.
-	dataLakes utils.Option[dataLakes]
-}
-
-// dataLakes are the data lakes of the store's block records and of its AppQC records, each keyed by road height.
-type dataLakes struct {
-	blocks datalaketypes.DataLake
-	appQCs datalaketypes.DataLake
+	// blockDataLake is the data lake the store writes its block and AppQC records to.
+	blockDataLake utils.Option[*blocklake.BlockDataLake]
 }
 
 // SuffixRange contains the road cursors restored by startup recovery.
@@ -333,7 +327,7 @@ func (s *Store) Close() error {
 
 func (s *Store) WriteBlock(block *types.RoadBlock) error {
 	height := block.QC().Height()
-	var lakes utils.Option[dataLakes]
+	var lake utils.Option[*blocklake.BlockDataLake]
 	var written []byte
 
 	for status := range s.status.Lock() {
@@ -360,11 +354,11 @@ func (s *Store) WriteBlock(block *types.RoadBlock) error {
 		current.NextBlock = height + 1
 		status.suffix = utils.Some(current)
 		status.blocks[height] = block
-		lakes, written = status.dataLakes, record.Value
+		lake, written = status.blockDataLake, record.Value
 	}
 	// Written with the lock released, since the data lake makes the write wait while it is behind.
-	if target, ok := lakes.Get(); ok {
-		if err := target.blocks.Put(context.Background(), uint64(height), written); err != nil {
+	if target, ok := lake.Get(); ok {
+		if err := target.WriteBlock(context.Background(), height, written); err != nil {
 			return fmt.Errorf("write block %d to the data lake: %w", height, err)
 		}
 	}
@@ -373,7 +367,7 @@ func (s *Store) WriteBlock(block *types.RoadBlock) error {
 
 func (s *Store) WriteAppQC(appQC *types.AppQC) error {
 	height := appQC.Proposal().Height()
-	var lakes utils.Option[dataLakes]
+	var lake utils.Option[*blocklake.BlockDataLake]
 	var written []byte
 	for status := range s.status.Lock() {
 		current, ok := status.suffix.Get()
@@ -397,22 +391,22 @@ func (s *Store) WriteAppQC(appQC *types.AppQC) error {
 		current.First = height
 		current.NextAppQC = height + 1
 		status.suffix = utils.Some(current)
-		lakes, written = status.dataLakes, record.Value
+		lake, written = status.blockDataLake, record.Value
 	}
 	// Written with the lock released, since the data lake makes the write wait while it is behind.
-	if target, ok := lakes.Get(); ok {
-		if err := target.appQCs.Put(context.Background(), uint64(height), written); err != nil {
+	if target, ok := lake.Get(); ok {
+		if err := target.WriteAppQC(context.Background(), height, written); err != nil {
 			return fmt.Errorf("write AppQC %d to the data lake: %w", height, err)
 		}
 	}
 	return nil
 }
 
-// SetDataLakes makes the store write each block record it writes from now on to blocks, and each AppQC record to
-// appQCs. A write the data lake fails returns its error, after the record is in the store.
-func (s *Store) SetDataLakes(blocks, appQCs datalaketypes.DataLake) {
+// SetBlockDataLake makes the store write each block and AppQC record it writes from now on to lake. A write the data
+// lake fails returns its error, after the record is in the store.
+func (s *Store) SetBlockDataLake(lake *blocklake.BlockDataLake) {
 	for status := range s.status.Lock() {
-		status.dataLakes = utils.Some(dataLakes{blocks: blocks, appQCs: appQCs})
+		status.blockDataLake = utils.Some(lake)
 	}
 }
 
