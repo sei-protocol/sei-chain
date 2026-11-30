@@ -49,9 +49,9 @@ func (r *GigaRouterCommon) evmBlock(block *atypes.SuperBlock) *abevm.EvmBlock {
 	}
 }
 
-// evmProxy returns the EVM RPC client of the lane that this node assigns to
+// evmProxy returns the EVM RPC client of the lane that this node picks for
 // sender, skipping lanes it has no EVM RPC client for. It returns None on a
-// validator, and on a fullnode that has a client for no lane of the committee.
+// validator, and on a full node that has a client for no lane of the committee.
 func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.Client] {
 	pickers, ok := r.lanePickers.Get()
 	if !ok {
@@ -67,7 +67,8 @@ func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.
 	return utils.None[*ethrpc.Client]()
 }
 
-// InsertTx submits input to the lane of its sender and returns the transaction hash.
+// InsertTx admits input into this validator's mempool, or on a full node forwards
+// it to the lane that the node picks for its sender, and returns the transaction hash.
 func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error) {
 	tx, err := r.signer.ParseTx(input)
 	if err != nil {
@@ -89,7 +90,8 @@ func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (com
 	return hash, nil
 }
 
-// EvmPendingNonce returns the next nonce admitted by the lane of the sender.
+// EvmPendingNonce returns the next nonce of address from this validator's mempool,
+// or on a full node from the lane that the node picks for address.
 func (r *GigaRouterCommon) EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error) {
 	if client, ok := r.evmProxy(address).Get(); ok {
 		var nonce hexutil.Uint64
@@ -120,6 +122,6 @@ func callLane(ctx context.Context, client *ethrpc.Client, result any, method str
 	if _, ok := errors.AsType[ethrpc.Error](err); ok {
 		return err
 	}
-	// Any other error comes from the transport, and its text names the lane's address.
+	// Any other error, from the transport or from decoding the answer, may name the lane's address.
 	return abevm.ErrLaneUnavailable
 }

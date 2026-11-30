@@ -19,7 +19,7 @@ type lanePicker interface {
 	MatchesValidators(c *atypes.Committee) bool
 }
 
-// lanePickerEntry is a lanePicker together with the committee it was built for.
+// lanePickerEntry is a lanePicker together with the committee it serves.
 type lanePickerEntry struct {
 	committee *atypes.Committee
 	picker    lanePicker
@@ -63,8 +63,8 @@ func (p *lanePickerCache) ForCommittee(c *atypes.Committee) lanePicker {
 		return picker
 	}
 	for newPicker := range p.newPicker.Lock() {
-		// A caller that waited for the lock finds the picker that the caller before
-		// it stored, so concurrent callers with one new committee build it once.
+		// A caller that waited for the lock may find c already stored. Storing c
+		// again would replace the previous committee's entry with a copy of c.
 		latest := p.latest.Load()
 		if picker, ok := latest.lookup(c).Get(); ok {
 			return picker

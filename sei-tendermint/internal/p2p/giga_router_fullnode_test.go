@@ -31,15 +31,11 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-// TestGigaRouter_Fullnode covers the construction shape of the non-validator
-// (fullnode) GigaRouter: routing always picks the EVM RPC client of a lane (no
-// local short-circuit because there is no validator key), data + service
-// are constructed but consensus/producer are not, and the read-path
-// passthrough methods source values from the local data.State + genesis
-// doc (no errFullnode-style sentinels). The end-to-end block-sync /
-// executeBlock behaviour is covered by the autobahn integration test
-// where a real validator cluster supplies finalized blocks; this unit
-// test only verifies the construction surface.
+// TestGigaRouter_Fullnode covers the construction shape of the fullnode
+// GigaRouter. Its evmProxy forwards each sender to the EVM RPC client of a
+// reachable lane, the same one on every call, and nowhere when no lane has a
+// client. It builds data and service but not consensus or producer, and its
+// read-path methods take values from the local data.State and genesis doc.
 func TestGigaRouter_Fullnode(t *testing.T) {
 	rng := utils.TestRng()
 	_, validatorKeys := atypes.GenCommittee(rng, 5)
@@ -163,7 +159,7 @@ func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
 	for i := 1; i < committee.Lanes().Len(); i++ {
 		v := committee.Lanes().At(i).Validator
 		laneNumber[v] = uint64(i)
-		clients[v] = newShardProxy(t, &laneNumberService{lane: uint64(i)})
+		clients[v] = newLaneProxy(t, &laneNumberService{lane: uint64(i)})
 	}
 	for proxies := range env.common.proxies.Lock() {
 		for v, client := range clients {

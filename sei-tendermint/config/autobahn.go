@@ -176,8 +176,7 @@ type AutobahnFileConfig struct {
 	// cannot starve the consensus and data loops of CPU.
 	// Absent ⇒ half of GOMAXPROCS (at least 1).
 	MaxConcurrentCheckTx utils.Option[uint64] `json:"max_concurrent_check_tx,omitzero"`
-	// Deprecated: this option has no effect. Validators never forward EVM txs,
-	// and full nodes choose the lane of each sender.
+	// Deprecated: this option has no effect.
 	EnableEvmProxy utils.Option[bool] `json:"enable_evm_proxy,omitzero"`
 	// BlockDB optionally overlays AutobahnBlockDBConfig onto blockstore.DefaultConfig.
 	// Zero value ⇒ blockstore.DefaultConfig unchanged (see AutobahnBlockDBConfig

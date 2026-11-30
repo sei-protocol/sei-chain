@@ -46,10 +46,10 @@ func (s *sendProxyService) SendRawTransaction(ctx context.Context, input hexutil
 func newSendProxy(t *testing.T, hash common.Hash, callErr utils.Option[error]) (*ethrpc.Client, <-chan hexutil.Bytes) {
 	t.Helper()
 	service := &sendProxyService{requests: make(chan hexutil.Bytes, 1), hash: hash, err: callErr}
-	return newShardProxy(t, service), service.requests
+	return newLaneProxy(t, service), service.requests
 }
 
-func newShardProxy[S any](t *testing.T, service S) *ethrpc.Client {
+func newLaneProxy[S any](t *testing.T, service S) *ethrpc.Client {
 	t.Helper()
 	handler := ethrpc.NewServer()
 	require.NoError(t, handler.RegisterName("eth", service))
@@ -171,7 +171,7 @@ func TestGigaLaneTransportErrorHidesLaneAddress(t *testing.T) {
 	}
 }
 
-func TestGigaInsertTxFallsBackToLocalMempool(t *testing.T) {
+func TestGigaInsertTxValidatorAdmitsToLocalMempool(t *testing.T) {
 	tx := signedEVMStateTestTx(t, 0)
 	env := newAutobahnBroadcastEnv(t, utils.TestRng())
 	router := env.Router

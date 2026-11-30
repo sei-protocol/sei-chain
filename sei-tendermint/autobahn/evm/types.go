@@ -14,12 +14,13 @@ import (
 // RawTx is an encoded Ethereum transaction.
 type RawTx []byte
 
-// ErrPendingNonceUnavailable indicates that neither a connected shard owner nor
-// a local mempool can serve the pending nonce.
+// ErrPendingNonceUnavailable indicates that this node has no local mempool and
+// no reachable lane.
 var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local mempool and the sender's lane is not connected")
 
 // ErrLaneUnavailable indicates that a call to the EVM RPC of the sender's lane
-// failed before the lane answered.
+// returned no answer that the full node could use. The lane may still have
+// received the call.
 var ErrLaneUnavailable = errors.New("the sender's lane is unavailable")
 
 // ResponseInfo describes the application's committed state.

@@ -22,7 +22,7 @@ type gigaFullnodeRouter struct {
 func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key NodeSecretKey, dataState *data.State, signer *abevm.Signer) (*gigaFullnodeRouter, error) {
 	logger.Info("GigaRouter initialized (fullnode)", "validators", len(cfg.ValidatorAddrs), "dial_interval", cfg.DialInterval, "inbound_fullnode_cap", cfg.MaxInboundFullnodePeers, "persistent_peers", len(cfg.PersistentPeerIDs))
 	// A new seed at each start gives each full node, and each restart, its own
-	// sender-to-lane mapping. The seed is never stored or exposed.
+	// sender-to-lane mapping. The seed lives only in memory and is never exposed.
 	seed := newLaneSeed()
 	return &gigaFullnodeRouter{
 		GigaRouterCommon: &GigaRouterCommon{

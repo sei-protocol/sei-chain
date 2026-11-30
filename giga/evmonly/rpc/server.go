@@ -99,7 +99,8 @@ type Backend interface {
 	EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs [][]byte) (vm.SeiStateDB, func(), error)
 	EvmTransactionCount(common.Address) uint64
 	EvmNonceAt(address common.Address, height int64) (uint64, error)
-	// EvmPendingNonce returns the next nonce admitted by the lane of the sender.
+	// EvmPendingNonce returns the next nonce of the address, counting the txs that
+	// the node's mempool or the sender's lane admitted.
 	EvmPendingNonce(context.Context, common.Address) (uint64, error)
 }
 

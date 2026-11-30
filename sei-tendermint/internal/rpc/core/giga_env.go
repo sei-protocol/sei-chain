@@ -45,7 +45,8 @@ func (env *GigaEnvironment) BlockByHash(ctx context.Context, hash common.Hash) (
 	return env.Router.BlockByHash(ctx, hash)
 }
 
-// InsertTx submits input to the lane of its sender and returns the transaction hash.
+// InsertTx admits input into this validator's mempool, or on a full node forwards
+// it to the lane that the node picks for its sender, and returns the transaction hash.
 func (env *GigaEnvironment) InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error) {
 	return env.Router.InsertTx(ctx, input)
 }
@@ -55,7 +56,8 @@ func (env *GigaEnvironment) EvmTransactionCount(address common.Address) uint64 {
 	return env.EvmNonce(address)
 }
 
-// EvmPendingNonce returns the next nonce admitted by the lane of the sender.
+// EvmPendingNonce returns the next nonce of address from this validator's mempool,
+// or on a full node from the lane that the node picks for address.
 func (env *GigaEnvironment) EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error) {
 	return env.Router.EvmPendingNonce(ctx, address)
 }

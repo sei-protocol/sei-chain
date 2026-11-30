@@ -24,7 +24,7 @@ const (
 // a committee must fit in 256 lanes. This constant fails to compile otherwise.
 const _ = uint8(atypes.MaxValidators - 1)
 
-// laneSeed is the random per-process value that keys a full node's lane ring.
+// laneSeed is the random value that keys the lane rings of one full node router.
 type laneSeed [32]byte
 
 // newLaneSeed returns a random laneSeed.
@@ -64,7 +64,7 @@ func newLaneRing(seed laneSeed, c *atypes.Committee) *laneRing {
 			buf = append(buf, validator.Bytes()...)
 			buf = binary.BigEndian.AppendUint16(buf, uint16(i)) // nolint: gosec // i < laneRingPointsPerLane
 			h := sha256.Sum256(buf)
-			points = append(points, point{pos: binary.BigEndian.Uint64(h[:]), owner: uint8(owner)}) // nolint: gosec // owner < MaxValidators, checked above
+			points = append(points, point{pos: binary.BigEndian.Uint64(h[:]), owner: uint8(owner)}) // nolint: gosec // owner < MaxValidators by newCommittee, and the constant above makes that fit uint8
 		}
 	}
 	slices.SortFunc(points, func(a, b point) int { return cmp.Compare(a.pos, b.pos) })
