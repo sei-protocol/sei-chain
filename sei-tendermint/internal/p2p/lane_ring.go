@@ -85,6 +85,8 @@ func newLaneRing(seed laneSeed, c *atypes.Committee) *laneRing {
 // committee r was built for, whatever their weights and join epochs.
 func (r *laneRing) MatchesValidators(c *atypes.Committee) bool {
 	lanes := c.Lanes()
+	// Without this check, the loop below matches a committee that adds a key after
+	// the last one, and reads past the end of a committee that lost its last key.
 	if lanes.Len() != len(r.validators) {
 		return false
 	}

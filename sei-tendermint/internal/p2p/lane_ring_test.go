@@ -206,6 +206,15 @@ func TestLaneRing_MatchesOnlyCommitteesWithItsValidators(t *testing.T) {
 	require.False(t, r.MatchesValidators(committeeWithout(c, v)))
 	require.False(t, r.MatchesValidators(committeeWith(c, atypes.GenPublicKey(rng))))
 	require.False(t, r.MatchesValidators(committeeWith(committeeWithout(c, v), atypes.GenPublicKey(rng))))
+
+	// A change at the end of the key order leaves every earlier lane in place.
+	last := c.Lanes().At(c.Lanes().Len() - 1).Validator
+	after := atypes.GenPublicKey(rng)
+	for after.Compare(last) <= 0 {
+		after = atypes.GenPublicKey(rng)
+	}
+	require.False(t, r.MatchesValidators(committeeWith(c, after)))
+	require.False(t, r.MatchesValidators(committeeWithout(c, last)))
 }
 
 func TestLanePickerCache_RebuildsOnlyWhenValidatorsChange(t *testing.T) {
