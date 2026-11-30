@@ -124,11 +124,11 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 func (app *MockApp) RestoreBlockTime(time.Time) {}
 
 func (app *MockApp) Info() *abevm.ResponseInfo {
-	info := *app.app.Info()
 	for state := range app.state.RLock() {
-		info.LastBlockHeight = state.lastBlockHeight
-		info.LastBlockAppHash = slices.Clone(state.lastBlockAppHash)
-		return &info
+		return &abevm.ResponseInfo{
+			LastBlockHeight:  state.lastBlockHeight,
+			LastBlockAppHash: slices.Clone(state.lastBlockAppHash),
+		}
 	}
 	panic("unreachable")
 }
@@ -238,6 +238,8 @@ func (app *MockApp) EvmCreateAccessListAt(context.Context, *ethcore.Message, abe
 }
 
 func (app *MockApp) EvmBaseFee() *big.Int { return new(big.Int) }
+
+func (app *MockApp) EvmNextBaseFee() *big.Int { return new(big.Int) }
 
 // EvmGasLimit returns 0: the mock app does not meter block gas.
 func (app *MockApp) EvmGasLimit() uint64 { return 0 }

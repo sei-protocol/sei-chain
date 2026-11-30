@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"math/big"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/export"
@@ -22,6 +24,8 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -181,13 +185,16 @@ func TestGetBlockByHashReturnsNullForUnknownHash(t *testing.T) {
 func TestGetBlockByHashReturnsTheMatchingBlock(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
 	var gotHash []byte
-	backend := fixedGasLimitBackend(t, 35_000_000, nil)
+	block := &coretypes.ResultBlock{
+		BlockID: tmtypes.BlockID{Hash: blockHash.Bytes()},
+		Block:   &tmtypes.Block{Header: tmtypes.Header{Height: 5, Time: time.Unix(1_700_000_000, 0)}},
+	}
+	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+		return block, nil
+	})
 	backend.blockByHash = func(_ context.Context, req *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
 		gotHash = req.Hash
-		return &coretypes.ResultBlock{
-			BlockID: tmtypes.BlockID{Hash: blockHash.Bytes()},
-			Block:   &tmtypes.Block{Header: tmtypes.Header{Height: 5, Time: time.Unix(1_700_000_000, 0)}},
-		}, nil
+		return block, nil
 	}
 
 	got, err := (&blockAPI{backend: backend, store: evmonly.NewMemoryReceiptStore()}).GetBlockByHash(t.Context(), blockHash, false)
@@ -317,9 +324,7 @@ func TestEncodeBlockFullTxIncludesDecodedTransactionsInOrder(t *testing.T) {
 	require.Equal(t, (*hexutil.Big)(big.NewInt(0)), got["totalDifficulty"])
 }
 
-// TestEncodeBlockDocumentedHeaderGaps pins the header fields
-// gigaRouterCommon.translateGlobalBlock never populates, confirmed by reading
-// that translation rather than assumed.
+// TestEncodeBlockDocumentedHeaderGaps pins zero-valued header fields absent from EvmBlock.
 func TestEncodeBlockDocumentedHeaderGaps(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
@@ -335,12 +340,38 @@ func TestEncodeBlockDocumentedHeaderGaps(t *testing.T) {
 	got, err := (&blockAPI{backend: backend, store: evmonly.NewMemoryReceiptStore()}).GetBlockByNumber(t.Context(), ethrpc.LatestBlockNumber, false)
 
 	require.NoError(t, err)
-	require.Equal(t, common.Hash{}, got["parentHash"])
 	require.Equal(t, common.Hash{}, got["stateRoot"])
 	require.Equal(t, common.Hash{}, got["transactionsRoot"])
 	require.Equal(t, common.Hash{}, got["receiptsRoot"])
 	require.Equal(t, common.Address{}, got["miner"])
 	require.Equal(t, ethtypes.Bloom{}, got["logsBloom"])
+}
+
+func TestEncodeBlockReturnsTheLastBlockIDAsParentHash(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lastBlockID tmtypes.BlockID
+		want        common.Hash
+	}{
+		"empty last block id":    {tmtypes.BlockID{}, common.Hash{}},
+		"nonempty last block id": {tmtypes.BlockID{Hash: common.HexToHash("0x1234").Bytes()}, common.HexToHash("0x1234")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+				return &coretypes.ResultBlock{
+					BlockID: tmtypes.BlockID{Hash: common.HexToHash("0xabcd").Bytes()},
+					Block: &tmtypes.Block{
+						Header:     tmtypes.Header{ChainID: "evmonly-test", Height: 4, Time: time.Unix(1_700_000_000, 0), LastBlockID: tc.lastBlockID},
+						LastCommit: &tmtypes.Commit{},
+					},
+				}, nil
+			})
+
+			got, err := (&blockAPI{backend: backend, store: evmonly.NewMemoryReceiptStore()}).GetBlockByNumber(t.Context(), ethrpc.LatestBlockNumber, false)
+
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got["parentHash"])
+		})
+	}
 }
 
 func TestGetBlockByNumberEndToEnd(t *testing.T) {
@@ -353,7 +384,6 @@ func TestGetBlockByNumberEndToEnd(t *testing.T) {
 	backend.blockByHash = func(context.Context, *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
 		return block, nil
 	}
-	backend.proxy = utils.None[*ethrpc.Client]()
 	handler, err := newHandler(backend, store, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
@@ -605,17 +635,30 @@ func TestGetBlockTransactionCountByHash(t *testing.T) {
 		name     string
 		block    *coretypes.ResultBlock
 		blockErr error
-		want     *hexutil.Uint
-		wantErr  error
+		// heightErr is what the lookup by the found block's height returns.
+		heightErr error
+		want      *hexutil.Uint
+		wantErr   error
 	}{
 		{name: "known hash", block: twoTxBlock, want: &two},
 		// An unknown hash answers null, whether the backend returns an empty or a nil result.
 		{name: "unknown hash, empty result", block: &coretypes.ResultBlock{}},
 		{name: "unknown hash, nil result"},
 		{name: "backend error", blockErr: backendErr, wantErr: backendErr},
+		// A hash answers as its height does: null for a finalized block not yet executed, and an
+		// error for a pruned one.
+		{name: "block above the executed head", block: twoTxBlock, heightErr: fmt.Errorf("%w: 5", coretypes.ErrHeightExceedsChainHead)},
+		{name: "pruned block", block: twoTxBlock, heightErr: coretypes.WrapErrHeightNotAvailable(5, utils.None[int64]()), wantErr: coretypes.ErrHeightNotAvailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := &testBackend{
+				block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+					require.Equal(t, coretypes.Int64(5), *req.Height)
+					if tc.heightErr != nil {
+						return nil, tc.heightErr
+					}
+					return tc.block, nil
+				},
 				blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
 					require.Equal(t, blockHash.Bytes(), []byte(req.Hash))
 					return tc.block, tc.blockErr
@@ -697,7 +740,6 @@ func TestGetBlockTransactionCountEndToEnd(t *testing.T) {
 			}
 			return block, nil
 		},
-		proxy: utils.None[*ethrpc.Client](),
 	}
 	handler, err := newHandler(backend, store, noRPCLimits)
 	require.NoError(t, err)
@@ -812,7 +854,9 @@ func TestGetTransactionByBlockHashAndIndex(t *testing.T) {
 		{name: "backend error", blockErr: backendErr, wantErr: backendErr},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			backend := fixedGasLimitBackend(t, 35_000_000, nil)
+			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+				return tc.block, nil
+			})
 			backend.blockByHash = func(_ context.Context, req *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
 				require.Equal(t, blockHash.Bytes(), []byte(req.Hash))
 				return tc.block, tc.blockErr
@@ -968,7 +1012,6 @@ func TestGetTransactionByBlockAndIndexEndToEnd(t *testing.T) {
 		}
 		return block, nil
 	}
-	backend.proxy = utils.None[*ethrpc.Client]()
 	handler, err := newHandler(backend, store, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
@@ -997,4 +1040,92 @@ func TestGetTransactionByBlockAndIndexEndToEnd(t *testing.T) {
 	var unknownHash map[string]any
 	require.NoError(t, client.CallContext(t.Context(), &unknownHash, "eth_getTransactionByBlockHashAndIndex", common.Hash{9}, "0x0"))
 	require.Nil(t, unknownHash)
+}
+
+// prevRandaoCode is runtime bytecode that returns PREVRANDAO as a 32-byte word.
+var prevRandaoCode = []byte{
+	0x44, 0x60, 0x00, 0x52, // PREVRANDAO, PUSH1 0, MSTORE
+	0x60, 0x20, 0x60, 0x00, 0xf3, // PUSH1 32, PUSH1 0, RETURN
+}
+
+// A block's mixHash is its PREVRANDAO, derived from its time: what a call at that block reads from
+// opcode 0x44. eth_getBlockByNumber, eth_getBlockByHash and newHeads all report it.
+func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
+	const head = 3
+	contract := common.HexToAddress("0x2000000000000000000000000000000000000002")
+	chainConfig := *params.AllDevChainProtocolChanges
+	chainConfig.ChainID = big.NewInt(traceChainID)
+	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig})
+	t.Cleanup(executor.Close)
+	state := evmonly.NewMemoryState()
+	state.SetCode(contract, prevRandaoCode)
+	store := evmonly.NewMemoryStore(state)
+	// The context a call at header's block runs at, taking PREVRANDAO from the mix digest as the
+	// application does.
+	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
+		return evmonly.BlockContext{
+			Number:      header.Number.Uint64(),
+			Time:        header.Time,
+			GasLimit:    traceGasLimit,
+			ChainID:     big.NewInt(traceChainID),
+			BaseFee:     new(big.Int),
+			BlobBaseFee: new(big.Int),
+			ParentHash:  header.ParentHash,
+			PrevRandao:  header.MixDigest,
+		}
+	}
+	executed := utils.NewAtomicSend(atypes.NewExecutedBlocks(atypes.ExecutedBlock{Height: head - 1}))
+	subscribed := make(chan struct{}, 1)
+	backend := pastBlocksBackend(head)
+	backend.chainConfig = func() *params.ChainConfig { return &chainConfig }
+	backend.callAt = func(ctx context.Context, msg *core.Message, header *ethtypes.Header) (*core.ExecutionResult, error) {
+		view := store.OpenView()
+		defer view.Close()
+		return executor.CallAt(ctx, view, blockContext(header), msg, abevm.CallOverrides{})
+	}
+	backend.executedBlocks = func() utils.AtomicRecv[atypes.ExecutedBlocks] {
+		subscribed <- struct{}{}
+		return executed.Subscribe()
+	}
+	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	require.NoError(t, err)
+	t.Cleanup(handler.Stop)
+	server := httptest.NewServer(websocketHandler(handler))
+	t.Cleanup(server.Close)
+	client, err := ethrpc.DialContext(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"))
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+
+	mixHashes := map[common.Hash]int64{}
+	for number := int64(1); number <= head; number++ {
+		var byNumber, byHash struct{ MixHash common.Hash }
+		require.NoError(t, client.CallContext(t.Context(), &byNumber, "eth_getBlockByNumber", hexutil.EncodeBig(big.NewInt(number)), false))
+		require.NoError(t, client.CallContext(t.Context(), &byHash, "eth_getBlockByHash", traceBlockHash(number), false))
+		var called hexutil.Bytes
+		require.NoError(t, client.CallContext(t.Context(), &called, "eth_call", map[string]any{"to": contract}, hexutil.EncodeBig(big.NewInt(number))))
+
+		// Verify: the block responses report the block's PREVRANDAO, which the call at the block read.
+		blockTime := traceBlockTime.Add(time.Duration(number) * time.Second)
+		require.Equal(t, evmonly.PrevRandao(blockTime), byNumber.MixHash, "block %d", number)
+		require.Equal(t, common.BytesToHash(called), byNumber.MixHash, "block %d", number)
+		require.Equal(t, byNumber.MixHash, byHash.MixHash, "block %d", number)
+		mixHashes[byNumber.MixHash] = number
+	}
+	require.Len(t, mixHashes, head, "each block reports its own PREVRANDAO")
+
+	headers := make(chan *ethtypes.Header, 1)
+	sub, err := client.EthSubscribe(t.Context(), headers, "newHeads")
+	require.NoError(t, err)
+	defer sub.Unsubscribe()
+	<-subscribed
+	executed.Store(executed.Load().Push(atypes.ExecutedBlock{Height: head}))
+
+	select {
+	case header := <-headers:
+		// Verify: newHeads reports the head's PREVRANDAO as eth_getBlockByNumber does.
+		require.Equal(t, big.NewInt(head), header.Number)
+		require.Equal(t, int64(head), mixHashes[header.MixDigest])
+	case err := <-sub.Err():
+		t.Fatalf("subscription failed: %v", err)
+	}
 }
