@@ -323,6 +323,9 @@ type gigaBlockCache struct {
 	blockCtx    vm.BlockContext
 	chainConfig *ethparams.ChainConfig
 	baseFee     *big.Int
+	// priorityNormalizer converts EVM gas units to Sei gas units, as the V2
+	// ante handler (gas limit) and msg_server (gas used) do.
+	priorityNormalizer sdk.Dec
 }
 
 func newGigaBlockCache(ctx sdk.Context, keeper *gigaevmkeeper.Keeper) (*gigaBlockCache, error) {
@@ -340,6 +343,8 @@ func newGigaBlockCache(ctx sdk.Context, keeper *gigaevmkeeper.Keeper) (*gigaBloc
 		blockCtx:    *blockCtx,
 		chainConfig: chainConfig,
 		baseFee:     baseFee,
+
+		priorityNormalizer: keeper.GetPriorityNormalizer(ctx),
 	}, nil
 }
 
@@ -1963,8 +1968,10 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 
 	// GasWanted should be set to the transaction's gas limit to match standard executor behavior.
 	// This is critical for LastResultsHash computation which uses Code, Data, GasWanted, and GasUsed.
-	gasWanted := int64(ethTx.Gas())      //nolint:gosec // G115: safe, Gas() won't exceed int64 max
-	gasUsed := int64(execResult.UsedGas) //nolint:gosec // G115: safe, UsedGas won't exceed int64 max
+	// Both are reported in Sei gas units, scaled by PriorityNormalizer like the V2 ante
+	// handler and msg_server; the sum of GasUsed also feeds the EndBlock base fee update.
+	gasWanted := cache.priorityNormalizer.MulInt64(int64(ethTx.Gas())).TruncateInt64()      //nolint:gosec // G115: safe, Gas() won't exceed int64 max
+	gasUsed := cache.priorityNormalizer.MulInt64(int64(execResult.UsedGas)).TruncateInt64() //nolint:gosec // G115: safe, UsedGas won't exceed int64 max
 
 	// Build Data field to match standard executor format.
 	// Standard path wraps MsgEVMTransactionResponse in TxMsgData.
