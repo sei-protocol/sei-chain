@@ -53,14 +53,14 @@ func (r *GigaRouterCommon) evmBlock(block *atypes.SuperBlock) *abevm.EvmBlock {
 // sender, skipping lanes it has no EVM RPC client for. It returns None on a
 // validator, and on a fullnode that has a client for no lane of the committee.
 func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.Client] {
-	lanes, ok := r.lanes.Get()
+	pickers, ok := r.lanePickers.Get()
 	if !ok {
 		return utils.None[*ethrpc.Client]()
 	}
-	assigner := lanes.For(r.data.Anchor().Load().NextHeightEpoch().Committee())
+	picker := pickers.ForCommittee(r.data.Anchor().Load().NextHeightEpoch().Committee())
 	for proxies := range r.proxies.RLock() {
 		reachable := func(v atypes.PublicKey) bool { _, ok := proxies[v]; return ok }
-		if v, ok := assigner.Lane(sender, reachable).Get(); ok {
+		if v, ok := picker.Pick(sender, reachable).Get(); ok {
 			return utils.Some(proxies[v])
 		}
 	}

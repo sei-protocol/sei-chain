@@ -43,13 +43,13 @@ type GigaRouterCommon struct {
 	poolInCommittee *giga.Pool[atypes.PublicKey, rpc.Server[giga.API]]
 	poolOut         *giga.Pool[atypes.PublicKey, rpc.Client[giga.API]]
 	proxies         utils.RWMutex[map[atypes.PublicKey]*ethrpc.Client]
-	// lanes picks the lane that evmProxy forwards each sender's txs to. It is
-	// None on a validator, which admits every EVM tx into its own mempool.
-	lanes    utils.Option[*laneAssignments]
-	mempool  utils.Option[*producer.State]
-	signer   *abevm.Signer
-	gigaSpec gigaHandshakeSpec
-	selfAddr utils.Option[NodeAddress]
+	// lanePickers picks the lane that evmProxy forwards each sender's txs to. It
+	// is None on a validator, which admits every EVM tx into its own mempool.
+	lanePickers utils.Option[*lanePickerCache]
+	mempool     utils.Option[*producer.State]
+	signer      *abevm.Signer
+	gigaSpec    gigaHandshakeSpec
+	selfAddr    utils.Option[NodeAddress]
 
 	// inboundFullnodeCount tracks inbound connections currently served the
 	// block-sync subset. Persistent and block-sync peers do not consume it.

@@ -34,7 +34,7 @@ func newLaneSeed() laneSeed {
 	return s
 }
 
-// laneRing is a laneAssigner that uses consistent hashing. Each lane owns
+// laneRing is a lanePicker that uses consistent hashing. Each lane owns
 // laneRingPointsPerLane points on a ring keyed by a laneSeed, and a sender
 // belongs to the lane of the first point at or after the sender's own ring
 // position.
@@ -81,9 +81,9 @@ func newLaneRing(seed laneSeed, c *atypes.Committee) *laneRing {
 	return r
 }
 
-// Serves reports whether committee c has the same validators as the committee r
-// was built for, whatever their weights and join epochs.
-func (r *laneRing) Serves(c *atypes.Committee) bool {
+// MatchesValidators reports whether committee c has the same validators as the
+// committee r was built for, whatever their weights and join epochs.
+func (r *laneRing) MatchesValidators(c *atypes.Committee) bool {
 	lanes := c.Lanes()
 	if lanes.Len() != len(r.validators) {
 		return false
@@ -107,9 +107,9 @@ func (r *laneRing) senderPosition(sender common.Address) uint64 {
 	return binary.BigEndian.Uint64(h[:])
 }
 
-// Lane returns the validator of the first point at or after the sender's ring
+// Pick returns the validator of the first point at or after the sender's ring
 // position, wrapping at the end, whose validator reachable accepts.
-func (r *laneRing) Lane(sender common.Address, reachable func(atypes.PublicKey) bool) utils.Option[atypes.PublicKey] {
+func (r *laneRing) Pick(sender common.Address, reachable func(atypes.PublicKey) bool) utils.Option[atypes.PublicKey] {
 	start, _ := slices.BinarySearch(r.positions, r.senderPosition(sender))
 	// A lane owns many points, so the walk asks reachable once per lane. The array
 	// covers every uint8 owner index and stays on the stack.
