@@ -85,7 +85,7 @@ func newTestState(t testing.TB, cfg *Config, store *blockstore.Store) *State {
 func writeToBlockStore(t *testing.T, store *blockstore.Store, qcs []*types.FullCommitQC, blockss [][]*types.LaneBlock) {
 	t.Helper()
 	for i, qc := range qcs {
-		utils.OrPanic(store.WriteBlock(types.NewRoadBlock(qc, blockss[i])))
+		utils.OrPanic(store.WriteBlock(t.Context(), types.NewRoadBlock(qc, blockss[i])))
 	}
 	utils.OrPanic(store.Flush())
 }
@@ -95,7 +95,7 @@ func writeAppDataToBlockStore(t testing.TB, rng utils.Rng, store *blockstore.Sto
 	for _, qc := range qcs {
 		appProposal := types.NewAppProposal(qc.QC().View(), types.GenAppHash(rng))
 		utils.OrPanic(store.WriteAppProposal(appProposal))
-		utils.OrPanic(store.WriteAppQC(TestAppQC(keys, appProposal)))
+		utils.OrPanic(store.WriteAppQC(t.Context(), TestAppQC(keys, appProposal)))
 	}
 	utils.OrPanic(store.Flush())
 }
