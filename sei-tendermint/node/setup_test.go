@@ -90,6 +90,30 @@ func makeTestGigaDeps() (*abevm.Proxy, *types.GenesisDoc) {
 	return app, genDoc
 }
 
+func TestLoadAutobahnFileConfig_AcceptsDeprecatedEnableEvmProxy(t *testing.T) {
+	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
+	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
+	want, err := loadAutobahnFileConfig(writeAutobahnConfig(t, fc))
+	require.NoError(t, err)
+
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("enable_evm_proxy=%v", enabled), func(t *testing.T) {
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(utils.OrPanic1(json.Marshal(fc)), &fields))
+			fields["enable_evm_proxy"] = enabled
+			path := filepath.Join(t.TempDir(), "autobahn.json")
+			require.NoError(t, os.WriteFile(path, utils.OrPanic1(json.Marshal(fields)), 0644))
+
+			got, err := loadAutobahnFileConfig(path)
+			require.NoError(t, err)
+			require.Equal(t, utils.Some(enabled), got.EnableEvmProxy)
+			// The key changes no other field of the loaded config.
+			got.EnableEvmProxy = utils.None[bool]()
+			require.Equal(t, want, got)
+		})
+	}
+}
+
 func TestBuildGigaConfig_MissingPersistentStateDir(t *testing.T) {
 	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
