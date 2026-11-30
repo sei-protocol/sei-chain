@@ -10,7 +10,7 @@ import (
 	"gocloud.dev/blob"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 
 	// Importing a driver registers its bucket URL scheme. blob.OpenBucket() rejects a BucketURL whose scheme no
 	// imported driver has registered, so this list is the set of supported schemes: file://, mem://, r2:// and
@@ -26,11 +26,11 @@ import (
 
 var logger = seilog.NewLogger("db", "db-engine", "cdkdatalake")
 
-var _ datalake.DataLake = (*cdkDataLake)(nil)
+var _ datalaketypes.DataLake = (*cdkDataLake)(nil)
 
-// cdkDataLake is a datalake.DataLake backed by a Go CDK blob bucket. Its datalake.DataLake methods run on their
-// callers' goroutines and hand every change to the store's control loop, a goroutine that owns the fields documented
-// as used only by it.
+// cdkDataLake is a datalaketypes.DataLake backed by a Go CDK blob bucket. Its datalaketypes.DataLake methods run on
+// their callers' goroutines and hand every change to the store's control loop, a goroutine that owns the fields
+// documented as used only by it.
 type cdkDataLake struct {
 	// The bucket named by the config. The control loop closes it when it exits.
 	bucket *blob.Bucket
@@ -95,7 +95,7 @@ func NewCDKDataLake(
 	// If true, keys may be skipped. Must match the value the store was first opened with.
 	allowGaps bool,
 	config DataLakeConfig,
-) (datalake.DataLake, error) {
+) (datalaketypes.DataLake, error) {
 	lake, err := newCDKDataLake(ctx, storeName, allowGaps, config)
 	if err != nil {
 		return nil, fmt.Errorf("open data lake: %w", err)
@@ -189,7 +189,7 @@ func newCDKDataLake(
 	return lake, nil
 }
 
-// Put writes value at key. See datalake.DataLake.
+// Put writes value at key. See datalaketypes.DataLake.
 func (s *cdkDataLake) Put(ctx context.Context, key uint64, value []byte) error {
 	if err := s.submitPut(ctx, &putRequest{key: key, value: value, reply: make(chan error, 1)}); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
@@ -197,15 +197,15 @@ func (s *cdkDataLake) Put(ctx context.Context, key uint64, value []byte) error {
 	return nil
 }
 
-// PutStream writes the bytes read from value at key. See datalake.DataLake.
-func (s *cdkDataLake) PutStream(ctx context.Context, key uint64, value datalake.DataLakeStream) error {
+// PutStream writes the bytes read from value at key. See datalaketypes.DataLake.
+func (s *cdkDataLake) PutStream(ctx context.Context, key uint64, value datalaketypes.DataLakeStream) error {
 	if err := s.submitPut(ctx, &putRequest{key: key, stream: value, reply: make(chan error, 1)}); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
 	}
 	return nil
 }
 
-// Get returns the value at key. See datalake.DataLake.
+// Get returns the value at key. See datalaketypes.DataLake.
 func (s *cdkDataLake) Get(ctx context.Context, key uint64) ([]byte, bool, error) {
 	present, err := s.lookup(ctx, key)
 	if err != nil {
@@ -221,7 +221,7 @@ func (s *cdkDataLake) Get(ctx context.Context, key uint64) ([]byte, bool, error)
 	return value, ok, nil
 }
 
-// GetStream returns a reader over the value at key. See datalake.DataLake.
+// GetStream returns a reader over the value at key. See datalaketypes.DataLake.
 func (s *cdkDataLake) GetStream(ctx context.Context, key uint64) (io.ReadCloser, bool, error) {
 	present, err := s.lookup(ctx, key)
 	if err != nil {
@@ -237,7 +237,7 @@ func (s *cdkDataLake) GetStream(ctx context.Context, key uint64) (io.ReadCloser,
 	return value, ok, nil
 }
 
-// Has reports whether key exists. See datalake.DataLake.
+// Has reports whether key exists. See datalaketypes.DataLake.
 func (s *cdkDataLake) Has(ctx context.Context, key uint64) (bool, error) {
 	present, err := s.lookup(ctx, key)
 	if err != nil {
@@ -253,7 +253,7 @@ func (s *cdkDataLake) Has(ctx context.Context, key uint64) (bool, error) {
 	return exists, nil
 }
 
-// Delete removes key. See datalake.DataLake.
+// Delete removes key. See datalaketypes.DataLake.
 func (s *cdkDataLake) Delete(ctx context.Context, key uint64) error {
 	request := &deleteRequest{key: key, reply: make(chan error, 1)}
 	if err := s.send(ctx, request); err != nil {
@@ -269,7 +269,7 @@ func (s *cdkDataLake) Delete(ctx context.Context, key uint64) error {
 	return nil
 }
 
-// PruneBelow removes every key below key. See datalake.DataLake.
+// PruneBelow removes every key below key. See datalaketypes.DataLake.
 func (s *cdkDataLake) PruneBelow(ctx context.Context, key uint64) error {
 	request := &pruneRequest{key: key, reply: make(chan error, 1)}
 	if err := s.send(ctx, request); err != nil {
@@ -285,24 +285,24 @@ func (s *cdkDataLake) PruneBelow(ctx context.Context, key uint64) error {
 	return nil
 }
 
-// GetDurableWatermark returns the durable watermark. See datalake.DataLake.
+// GetDurableWatermark returns the durable watermark. See datalaketypes.DataLake.
 func (s *cdkDataLake) GetDurableWatermark() uint64 {
 	return s.bounds().watermark
 }
 
-// GetDeletionWatermark returns the lowest key whose object may still exist. See datalake.DataLake.
+// GetDeletionWatermark returns the lowest key whose object may still exist. See datalaketypes.DataLake.
 func (s *cdkDataLake) GetDeletionWatermark() uint64 {
 	return s.bounds().deletionWatermark
 }
 
-// GetFirstKey returns the lowest key in the store. See datalake.DataLake.
+// GetFirstKey returns the lowest key in the store. See datalaketypes.DataLake.
 func (s *cdkDataLake) GetFirstKey() (uint64, bool) {
 	bounds := s.bounds()
 	return bounds.firstKey, bounds.firstKeyOK
 }
 
 // Flush blocks until every write accepted before the call is crash durable and its changes to the backing store are
-// complete. See datalake.DataLake.
+// complete. See datalaketypes.DataLake.
 func (s *cdkDataLake) Flush(ctx context.Context) error {
 	request := &flushRequest{reply: make(chan struct{}, 1)}
 	if err := s.send(ctx, request); err != nil {
@@ -314,13 +314,13 @@ func (s *cdkDataLake) Flush(ctx context.Context) error {
 	return nil
 }
 
-// Iterator returns an iterator over the keys below the durable watermark. See datalake.DataLake.
+// Iterator returns an iterator over the keys below the durable watermark. See datalaketypes.DataLake.
 func (s *cdkDataLake) Iterator(
 	ctx context.Context,
 	startKey uint64,
 	prefetchValues bool,
 	reverse bool,
-) (datalake.DataLakeIterator, error) {
+) (datalaketypes.DataLakeIterator, error) {
 	request := &iteratorRequest{reply: make(chan keyTopology, 1)}
 	if err := s.send(ctx, request); err != nil {
 		return nil, fmt.Errorf("create iterator: %w", err)

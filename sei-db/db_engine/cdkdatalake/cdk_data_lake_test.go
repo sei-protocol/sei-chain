@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/stretchr/testify/require"
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
@@ -62,7 +62,7 @@ func testValue(key uint64) []byte {
 }
 
 // putTestKeys writes testValue() at each key.
-func putTestKeys(t *testing.T, lake datalake.DataLake, keys ...uint64) {
+func putTestKeys(t *testing.T, lake datalaketypes.DataLake, keys ...uint64) {
 	for _, key := range keys {
 		require.NoError(t, lake.Put(context.Background(), key, testValue(key)))
 	}
@@ -78,7 +78,7 @@ func keyRange(first uint64, last uint64) []uint64 {
 }
 
 // requireFirstKey checks that the store is not empty and that its lowest key is expected.
-func requireFirstKey(t *testing.T, lake datalake.DataLake, expected uint64) {
+func requireFirstKey(t *testing.T, lake datalaketypes.DataLake, expected uint64) {
 	first, ok := lake.GetFirstKey()
 	require.True(t, ok)
 	require.Equal(t, expected, first)
@@ -804,7 +804,7 @@ func TestCDKDataLakeIteratorOfAnEmptyStore(t *testing.T) {
 }
 
 // iterateTestKeys returns the keys an iterator visits, checking that each value is testValue().
-func iterateTestKeys(t *testing.T, lake datalake.DataLake, startKey uint64, prefetch bool, reverse bool) []uint64 {
+func iterateTestKeys(t *testing.T, lake datalaketypes.DataLake, startKey uint64, prefetch bool, reverse bool) []uint64 {
 	ctx := context.Background()
 	iterator, err := lake.Iterator(ctx, startKey, prefetch, reverse)
 	require.NoError(t, err)
@@ -1118,7 +1118,7 @@ func TestCDKDataLakeReopenKeepsPrunedRange(t *testing.T) {
 	}
 }
 
-// testStream is a datalake.DataLakeStream over a byte slice that records how it was used.
+// testStream is a datalaketypes.DataLakeStream over a byte slice that records how it was used.
 type testStream struct {
 	// The stream's content.
 	data []byte

@@ -9,7 +9,7 @@ import (
 
 	"github.com/sei-protocol/seilog"
 
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -99,7 +99,7 @@ func closeMirrors(mirrors []*mirror) error {
 type mirror struct {
 	kind  recordKind
 	store *blockstore.Store
-	lake  datalake.DataLake
+	lake  datalaketypes.DataLake
 }
 
 // run copies records until ctx ends or a copy fails. A failure stops this kind's copying only.

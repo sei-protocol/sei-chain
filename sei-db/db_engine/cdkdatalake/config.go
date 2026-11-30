@@ -10,7 +10,7 @@ import (
 	"gocloud.dev/blob/fileblob"
 )
 
-// DataLakeConfig configures a datalake.DataLake opened by NewCDKDataLake().
+// DataLakeConfig configures a datalaketypes.DataLake opened by NewCDKDataLake().
 type DataLakeConfig struct {
 	// The Go CDK URL of the bucket holding the store's objects, such as s3://my-bucket. Several stores may share a
 	// bucket, each keeping its objects under its own name.
@@ -49,7 +49,7 @@ type DataLakeConfig struct {
 	PrefetchDepth int
 }
 
-// DefaultDataLakeConfig returns the default configuration for a datalake.DataLake opened by NewCDKDataLake().
+// DefaultDataLakeConfig returns the default configuration for a datalaketypes.DataLake opened by NewCDKDataLake().
 func DefaultDataLakeConfig() DataLakeConfig {
 	return DataLakeConfig{
 		MetadataWriteInterval: time.Second,

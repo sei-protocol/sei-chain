@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 )
 
 var _ objectDeleter = (*bucketWriter)(nil)
@@ -72,7 +72,7 @@ func (w *bucketWriter) Put(key uint64, value []byte) *writeResult {
 }
 
 // PutStream writes the bytes read from stream at key. The writer closes stream when the write finishes.
-func (w *bucketWriter) PutStream(key uint64, stream datalake.DataLakeStream) *writeResult {
+func (w *bucketWriter) PutStream(key uint64, stream datalaketypes.DataLakeStream) *writeResult {
 	result := newWriteResult(key)
 	w.submit(&streamPutWrite{key: key, stream: stream, result: result})
 	return result
