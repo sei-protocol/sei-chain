@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/ch-go"
+	"github.com/ClickHouse/ch-go/proto"
 )
 
 const (
@@ -22,6 +23,9 @@ const (
 	// testServerEnvPassword holds the password of that server's default user.
 	testServerEnvPassword = "SEI_ARCHIVE_TEST_PASSWORD"
 )
+
+// testServerVersion is the ClickHouse version the tests run against, the one production runs.
+const testServerVersion = "26.8.44.3"
 
 // testServerConfig is a test server's configuration: its data in a directory, its native protocol alone on a
 // port of the loopback interface, and the default profile and user, without a password.
@@ -52,23 +56,28 @@ var testServer struct {
 	err error
 }
 
-// RunTests runs a package's tests against a ClickHouse server and returns their exit code: the server
-// SEI_ARCHIVE_TEST_CLICKHOUSE names or, when it is unset, one started from the clickhouse binary and stopped
-// after the tests. A package calls it from its TestMain, as os.Exit(clickhouse.RunTests(m)).
+// RunTests runs a package's tests against a ClickHouse server of testServerVersion and returns their exit code:
+// the server SEI_ARCHIVE_TEST_CLICKHOUSE names or, when it is unset, one started from the clickhouse binary and
+// stopped after the tests. A package calls it from its TestMain, as os.Exit(clickhouse.RunTests(m)).
 func RunTests(m *testing.M) int {
-	if addr := os.Getenv(testServerEnvAddr); addr != "" {
-		testServer.addr, testServer.password = addr, os.Getenv(testServerEnvPassword)
-		return m.Run()
+	addr, password := os.Getenv(testServerEnvAddr), os.Getenv(testServerEnvPassword)
+	var logPath string
+	if addr == "" {
+		var stop func()
+		var err error
+		if addr, logPath, stop, err = startTestServer(); err != nil {
+			testServer.err = err
+			return m.Run()
+		}
+		defer stop()
 	}
-	addr, logPath, stop, err := startTestServer()
-	if err != nil {
+	if err := checkTestServerVersion(addr, password); err != nil {
 		testServer.err = err
 		return m.Run()
 	}
-	defer stop()
-	testServer.addr = addr
+	testServer.addr, testServer.password = addr, password
 	code := m.Run()
-	if code != 0 {
+	if code != 0 && logPath != "" {
 		// Printed with the failed package's output: the server's side of the failure.
 		fmt.Fprintf(os.Stderr, "clickhouse server log:\n%s\n", logExcerpt(logPath))
 	}
@@ -81,9 +90,9 @@ func TestServer(t testing.TB) (addr, password string) {
 	t.Helper()
 	switch {
 	case testServer.err != nil && os.Getenv("CI") != "":
-		t.Fatalf("no ClickHouse server: %v", testServer.err)
+		t.Fatalf("no usable ClickHouse server: %v", testServer.err)
 	case testServer.err != nil:
-		t.Skipf("no ClickHouse server: %v", testServer.err)
+		t.Skipf("no usable ClickHouse server: %v", testServer.err)
 	case testServer.addr == "":
 		t.Fatal("no ClickHouse server: the package's TestMain must call clickhouse.RunTests")
 	}
@@ -196,6 +205,40 @@ func waitTestServer(addr string, exited <-chan struct{}) error {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+// checkTestServerVersion returns an error unless the server at addr is testServerVersion.
+func checkTestServerVersion(addr, password string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), testServerTimeout)
+	defer cancel()
+	c, err := ch.Dial(ctx, ch.Options{Address: addr, Password: password})
+	if err != nil {
+		return fmt.Errorf("connect to clickhouse at %s: %w", addr, err)
+	}
+	defer func() { _ = c.Close() }()
+	var (
+		v       proto.ColStr
+		version string
+	)
+	err = c.Do(ctx, ch.Query{
+		Body:   "SELECT version() AS v",
+		Result: proto.Results{{Name: "v", Data: &v}},
+		OnResult: func(context.Context, proto.Block) error {
+			// A block can hold no rows.
+			if v.Rows() > 0 {
+				version = v.Row(0)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("read the version of clickhouse at %s: %w", addr, err)
+	}
+	if version != testServerVersion {
+		return fmt.Errorf("clickhouse at %s is version %s, but the tests run against %s", addr, version,
+			testServerVersion)
+	}
+	return nil
 }
 
 // ping connects to the server at addr and pings it.
