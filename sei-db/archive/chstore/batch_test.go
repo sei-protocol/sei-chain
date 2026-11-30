@@ -15,13 +15,13 @@ import (
 )
 
 // testBlock returns block number with two transactions: a contract creation that emits one log,
-// and a transaction rejected for a nonce above the sender's.
+// and a reverted transaction.
 func testBlock(number uint64) archive.ExecutedBlock {
 	sender := common.BytesToAddress([]byte{0x5e})
 	contract := common.BytesToAddress([]byte{0xc0, byte(number)})
 	code := []byte{0x60, 0x00, byte(number)}
 	creation := ethtypes.NewTx(&ethtypes.DynamicFeeTx{Nonce: 2 * number, Gas: 100_000, GasFeeCap: big.NewInt(10), Data: code})
-	rejected := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: 1_000 + number, Gas: 21_000, GasPrice: big.NewInt(10), To: &sender})
+	reverted := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: 2*number + 1, Gas: 21_000, GasPrice: big.NewInt(10), To: &sender})
 	lg := &ethtypes.Log{Address: contract, Topics: []common.Hash{{0x70}}, Data: []byte{0xd0}, Index: 0}
 	return archive.ExecutedBlock{
 		Number:     number,
@@ -29,18 +29,18 @@ func testBlock(number uint64) archive.ExecutedBlock {
 		ParentHash: common.BytesToHash([]byte{0xb0, byte(number - 1)}),
 		Time:       1_700_000_000 + number,
 		GasLimit:   10_000_000,
-		GasUsed:    60_000,
+		GasUsed:    81_000,
 		BaseFee:    big.NewInt(7),
 		Txs: []archive.Tx{
 			{Tx: creation, Sender: sender, Receipt: &ethtypes.Receipt{
 				Type: ethtypes.DynamicFeeTxType, Status: 1, TxHash: creation.Hash(), ContractAddress: contract,
 				GasUsed: 60_000, CumulativeGasUsed: 60_000, EffectiveGasPrice: big.NewInt(7), Logs: []*ethtypes.Log{lg}}},
-			{Tx: rejected, Sender: sender, Rejected: true, Receipt: &ethtypes.Receipt{
-				Type: ethtypes.LegacyTxType, TxHash: rejected.Hash(), CumulativeGasUsed: 60_000}},
+			{Tx: reverted, Sender: sender, Receipt: &ethtypes.Receipt{
+				Type: ethtypes.LegacyTxType, TxHash: reverted.Hash(), GasUsed: 21_000, CumulativeGasUsed: 81_000, EffectiveGasPrice: big.NewInt(10)}},
 		},
 		Changes: gigatypes.StateChangeSet{
 			Accounts: []gigatypes.AccountChange{
-				{Address: sender, Account: gigatypes.AccountState{Balance: big.NewInt(900), Nonce: 2*number + 1},
+				{Address: sender, Account: gigatypes.AccountState{Balance: big.NewInt(900), Nonce: 2*number + 2},
 					Prior: gigatypes.AccountState{Balance: big.NewInt(1000), Nonce: 2 * number}},
 				{Address: contract, Account: gigatypes.AccountState{Code: code}},
 			},
@@ -67,7 +67,7 @@ func TestBatchAdd(t *testing.T) {
 	require.Equal(t, proto.ColFixedStr32{block.ParentHash}, blocks.parent)
 	require.Equal(t, int64(1_700_000_003), blocks.time.Row(0).Unix())
 	require.Equal(t, proto.ColUInt32{2}, blocks.txCount)
-	require.Equal(t, proto.ColUInt64{60_000}, blocks.gasUsed)
+	require.Equal(t, proto.ColUInt64{81_000}, blocks.gasUsed)
 	require.Equal(t, proto.ColUInt256{u256(big.NewInt(7))}, blocks.baseFee)
 
 	txs := &b.txRows
@@ -81,7 +81,6 @@ func TestBatchAdd(t *testing.T) {
 	require.Equal(t, proto.ColUInt8{1, 0}, txs.status)
 	require.Equal(t, proto.ColUInt8{1, 0}, txs.hasContract)
 	require.Equal(t, common.BytesToAddress([]byte{0xc0, 3}).Bytes(), txs.contract.Row(0))
-	require.Equal(t, proto.ColUInt8{1, 0}, txs.executed)
 	require.Equal(t, u256(big.NewInt(7)), txs.price[0])
 
 	// The block and every archived transaction are located.
@@ -96,7 +95,7 @@ func TestBatchAdd(t *testing.T) {
 
 	code := []byte{0x60, 0x00, 3}
 	accounts := &b.accountRows
-	require.Equal(t, proto.ColUInt64{7, 0}, accounts.nonce)
+	require.Equal(t, proto.ColUInt64{8, 0}, accounts.nonce)
 	require.Equal(t, proto.ColUInt256{u256(big.NewInt(900)), {}}, accounts.balance)
 	require.Equal(t, proto.ColFixedStr32{ethtypes.EmptyCodeHash, crypto.Keccak256Hash(code)}, accounts.codeHash)
 	require.Equal(t, proto.ColFixedStr32{crypto.Keccak256Hash(code)}, b.codeRows.hash)

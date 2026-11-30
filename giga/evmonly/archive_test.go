@@ -47,7 +47,6 @@ func TestArchiveBlock(t *testing.T) {
 		require.Same(t, block.Txs[i].Transaction(), tx.Tx)
 		require.Equal(t, block.Txs[i].Sender(), tx.Sender)
 		require.Equal(t, result.Receipts[i], tx.Receipt)
-		require.Equal(t, result.Txs[i].Rejected, tx.Rejected)
 	}
 
 	result.Receipts = result.Receipts[:2]

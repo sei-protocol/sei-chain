@@ -18,17 +18,15 @@ import (
 )
 
 type finalizedArchive struct {
-	hashes   []common.Hash
-	indexes  []uint
-	logs     []ethtypes.Log
-	rejected bool
+	hashes  []common.Hash
+	indexes []uint
+	logs    []ethtypes.Log
 }
 
 func (a *finalizedArchive) ArchiveBlock(_ context.Context, block *archive.ExecutedBlock) error {
 	for _, tx := range block.Txs {
 		a.hashes = append(a.hashes, tx.Tx.Hash())
 		a.indexes = append(a.indexes, tx.Receipt.TransactionIndex)
-		a.rejected = a.rejected || tx.Rejected
 		for _, log := range tx.Receipt.Logs {
 			a.logs = append(a.logs, *log)
 		}
@@ -96,7 +94,6 @@ func TestFinalizedBlockOmitsRejectedAttempts(t *testing.T) {
 		}
 		require.Equal(t, []common.Hash{logTx.Hash(), revertTx.Hash(), transfer.Hash()}, history.hashes)
 		require.Equal(t, []uint{0, 1, 2}, history.indexes)
-		require.False(t, history.rejected)
 		require.Len(t, history.logs, 1)
 		require.Zero(t, history.logs[0].TxIndex)
 		require.Zero(t, history.logs[0].Index)

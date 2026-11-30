@@ -160,7 +160,6 @@ func (b *batch) addTx(number uint64, blockHash common.Hash, i int, tx *archive.T
 	r.price.Append(u256(rcpt.EffectiveGasPrice))
 	r.hasContract.Append(boolByte(rcpt.ContractAddress != common.Address{}))
 	r.contract.Append(rcpt.ContractAddress[:])
-	r.executed.Append(boolByte(!tx.Rejected))
 	b.bytes += len(payload)
 	b.txLocatorRows.append(rcpt.TxHash, number<<txIndexBits|uint64(index))
 	for _, lg := range rcpt.Logs {
@@ -284,13 +283,13 @@ func (c *blockColumns) input() proto.Input {
 }
 
 type txColumns struct {
-	number, cumGas, gasUsed               proto.ColUInt64
-	index                                 proto.ColUInt32
-	hash                                  proto.ColFixedStr32
-	sender, contract                      *proto.ColFixedStr
-	txType, status, hasContract, executed proto.ColUInt8
-	payload                               proto.ColStr
-	price                                 proto.ColUInt256
+	number, cumGas, gasUsed     proto.ColUInt64
+	index                       proto.ColUInt32
+	hash                        proto.ColFixedStr32
+	sender, contract            *proto.ColFixedStr
+	txType, status, hasContract proto.ColUInt8
+	payload                     proto.ColStr
+	price                       proto.ColUInt256
 }
 
 func (c *txColumns) input() proto.Input {
@@ -307,7 +306,6 @@ func (c *txColumns) input() proto.Input {
 		{Name: "effective_gas_price", Data: &c.price},
 		{Name: "has_contract_address", Data: &c.hasContract},
 		{Name: "contract_address", Data: c.contract},
-		{Name: "executed", Data: &c.executed},
 	}
 }
 

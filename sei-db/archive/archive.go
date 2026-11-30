@@ -44,6 +44,4 @@ type Tx struct {
 	Tx      *ethtypes.Transaction
 	Sender  common.Address
 	Receipt *ethtypes.Receipt
-	// Rejected reports that the executor did not run the transaction.
-	Rejected bool
 }

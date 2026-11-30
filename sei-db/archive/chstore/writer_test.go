@@ -123,15 +123,13 @@ func TestWrite(t *testing.T) {
 		tableCommits:        4, // a pending and a committed row per batch
 	}, rowCounts(t, cfg))
 
-	require.Equal(t, []uint64{1, 0}, query(t, cfg,
-		"SELECT toUInt64(executed) AS a FROM transactions_receipts WHERE block_number = 2 ORDER BY transaction_index"))
 	// A transaction is found by its hash prefix.
-	executed := testBlock(2).Txs[0].Receipt.TxHash
+	txHash := testBlock(2).Txs[0].Receipt.TxHash
 	require.Equal(t, []uint64{2 << txIndexBits}, query(t, cfg, fmt.Sprintf(
 		"SELECT location AS a FROM transaction_hash_locator WHERE hash_prefix = %d",
-		binary.BigEndian.Uint64(executed[:8]))))
+		binary.BigEndian.Uint64(txHash[:8]))))
 	require.Equal(t, []uint64{900}, query(t, cfg,
-		"SELECT toUInt64(balance) AS a FROM account_changes WHERE block_number = 2 AND nonce = 5"))
+		"SELECT toUInt64(balance) AS a FROM account_changes WHERE block_number = 2 AND nonce = 6"))
 	require.Equal(t, []uint64{0}, query(t, cfg,
 		"SELECT toUInt64(count()) AS a FROM storage_changes WHERE block_number = 2 AND value != repeat('\\0', 32)"+
 			" AND slot = unhex('52'||repeat('00', 31))"))
