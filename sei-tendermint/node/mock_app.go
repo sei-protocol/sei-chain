@@ -124,11 +124,11 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 func (app *MockApp) RestoreBlockTime(time.Time) {}
 
 func (app *MockApp) Info() *abevm.ResponseInfo {
-	info := *app.app.Info()
 	for state := range app.state.RLock() {
-		info.LastBlockHeight = state.lastBlockHeight
-		info.LastBlockAppHash = slices.Clone(state.lastBlockAppHash)
-		return &info
+		return &abevm.ResponseInfo{
+			LastBlockHeight:  state.lastBlockHeight,
+			LastBlockAppHash: slices.Clone(state.lastBlockAppHash),
+		}
 	}
 	panic("unreachable")
 }
@@ -247,7 +247,7 @@ func (app *MockApp) EvmGasLimit() uint64 { return 0 }
 func (app *MockApp) EvmMinGasPrice() *big.Int { return new(big.Int) }
 
 // EvmBlockContext always errors: the mock app keeps no EVM state to trace against.
-func (app *MockApp) EvmBlockContext(abevm.BlockRef) (vm.BlockContext, error) {
+func (app *MockApp) EvmBlockContext(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error) {
 	return vm.BlockContext{}, errMockAppNoExecution
 }
 

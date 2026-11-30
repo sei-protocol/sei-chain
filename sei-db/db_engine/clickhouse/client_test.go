@@ -12,18 +12,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testConfig returns a config for a throwaway database on the ClickHouse server named by
-// SEI_ARCHIVE_TEST_CLICKHOUSE, skipping the test when it is unset.
+func TestMain(m *testing.M) { os.Exit(RunTests(m)) }
+
+// testConfig returns a config for a throwaway database on the package's ClickHouse server.
 func testConfig(t *testing.T) Config {
-	addr := os.Getenv("SEI_ARCHIVE_TEST_CLICKHOUSE")
-	if addr == "" {
-		t.Skip("SEI_ARCHIVE_TEST_CLICKHOUSE is not set")
-	}
+	addr, password := TestServer(t)
 	cfg := Config{
 		Addr:     addr,
 		Database: "sei_clickhouse_test",
 		User:     "default",
-		Password: os.Getenv("SEI_ARCHIVE_TEST_PASSWORD"),
+		Password: password,
 	}
 	drop := []string{"DROP DATABASE IF EXISTS " + cfg.Database + " SYNC"}
 	require.NoError(t, run(context.Background(), cfg.options("default", Options{}), drop))
@@ -63,6 +61,29 @@ func TestClientInsertStoresEveryInsert(t *testing.T) {
 		require.NoError(t, client.Insert(t.Context(), "t", proto.Input{{Name: "x", Data: &x}}))
 	}
 	require.Equal(t, uint64(2), count(t, client, "SELECT count() AS a FROM t"), "a repeated insert is not dropped")
+}
+
+func TestClientInsertIntoATableWithADeduplicationWindowDropsARepeat(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, Migrate(t.Context(), cfg, fstest.MapFS{"migrations/0001_t.sql": {Data: []byte(
+		"CREATE TABLE t (x UInt64) ENGINE = MergeTree PARTITION BY x % 2 ORDER BY x " +
+			"SETTINGS non_replicated_deduplication_window = 10;")}}))
+	client, err := Open(cfg, Options{})
+	require.NoError(t, err)
+	defer client.Close()
+
+	insert := func(values ...uint64) {
+		var x proto.ColUInt64
+		x.AppendArr(values)
+		require.NoError(t, client.Insert(t.Context(), "t", proto.Input{{Name: "x", Data: &x}}))
+	}
+	insert(1, 2)
+	insert(1, 2)
+	require.Equal(t, uint64(2), count(t, client, "SELECT count() AS a FROM t"), "the repeated insert is dropped")
+	insert(1)
+	insert(1, 2, 3)
+	require.Equal(t, uint64(6), count(t, client, "SELECT count() AS a FROM t"),
+		"an insert that differs is stored, however many rows it shares")
 }
 
 func TestClientKeepsTheConnectionAfterAServerException(t *testing.T) {

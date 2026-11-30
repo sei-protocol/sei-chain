@@ -14,7 +14,6 @@ import (
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
@@ -98,7 +97,7 @@ func (app *testEVMApp) EvmNextBaseFee() *big.Int            { return testNextBas
 func (app *testEVMApp) EvmGasLimit() uint64                 { return 35_000_000 }
 func (app *testEVMApp) EvmMinGasPrice() *big.Int            { return testMinGasPrice }
 
-func (app *testEVMApp) EvmBlockContext(header abevm.BlockRef) (vm.BlockContext, error) {
+func (app *testEVMApp) EvmBlockContext(header abevm.BlockRef, _ vm.StateDB) (vm.BlockContext, error) {
 	app.gotHeader = header
 	return vm.BlockContext{BlockNumber: new(big.Int).SetUint64(uint64(header.Height))}, nil
 }
@@ -113,11 +112,11 @@ func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, header abevm.BlockRef
 	return abevm.NewStateHandle(&testStateDB{}, func() {}), nil
 }
 
-func TestEVMEnvironmentServesTheApplication(t *testing.T) {
-	// Setup: an EVMEnvironment around a proxied EVMApplication, as node startup builds it.
+func TestGigaEnvironmentServesTheApplication(t *testing.T) {
+	// Setup: an GigaEnvironment around a proxied EVMApplication, as node startup builds it.
 	app := &testEVMApp{}
 	evm := abevm.NewProxy(app)
-	env := &EVMEnvironment{Environment: &Environment{EVM: utils.Some(evm)}, Proxy: evm}
+	env := &GigaEnvironment{Proxy: evm}
 	msg := &ethcore.Message{GasLimit: 21_000}
 
 	t.Run("call", func(t *testing.T) {
@@ -253,7 +252,7 @@ func TestEVMEnvironmentServesTheApplication(t *testing.T) {
 		txs := [][]byte{{1}, {2}}
 
 		// Test: the block context, the state after a block, and the state before a transaction.
-		blockCtx, blockCtxErr := env.EvmBlockContext(header)
+		blockCtx, blockCtxErr := env.EvmBlockContext(header, nil)
 		_, releaseAt, stateAtErr := env.EvmStateAt(t.Context(), 4)
 		gotHeight := app.gotHeight
 		_, releaseBefore, stateBeforeErr := env.EvmStateBeforeTx(t.Context(), header, txs)

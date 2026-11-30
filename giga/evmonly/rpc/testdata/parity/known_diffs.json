@@ -24,10 +24,7 @@
   {
     "method": "eth_getBalance",
     "path": "result",
-    "params": [
-      "\"0x27f7b8b8b5a4e71e8e9aa671f4e4031e3773303f\"",
-      "\"latest\""
-    ],
+    "params": ["\"0x27f7b8b8b5a4e71e8e9aa671f4e4031e3773303f\"", "\"latest\""],
     "reason": "The coinbase is v2's fee collector (keeper.GetCoinbaseAddress on every chain), which distribution empties every block; the EVM-only executor keeps go-ethereum's coinbase credit."
   },
   {
@@ -40,13 +37,59 @@
   {
     "method": "eth_getBlockByNumber",
     "path": "result.mixHash",
-    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
-    "reason": "v2 reports the block's PREVRANDAO as mixHash; the EVM-only RPC reports zero."
+    "reason": "Both report the block's PREVRANDAO, derived differently from its time: v2 hashes the time's binary encoding, the EVM-only chain hashes its Unix nanoseconds."
   },
   {
     "method": "eth_getBlockByHash",
     "path": "result.mixHash",
-    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
     "reason": "Same as eth_getBlockByNumber result.mixHash."
+  },
+  {
+    "method": "eth_getBlockByNumber",
+    "path": "result.stateRoot",
+    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
+    "reason": "Autobahn does not supply a state root for EvmBlock; EVM-only block responses report the zero hash."
+  },
+  {
+    "method": "eth_getBlockByNumber",
+    "path": "result.miner",
+    "evmOnly": "\"0x0000000000000000000000000000000000000000\"",
+    "reason": "Autobahn does not supply a miner for EvmBlock; EVM-only block responses report the zero address."
+  },
+  {
+    "method": "eth_getBlockByNumber",
+    "path": "result.transactionsRoot",
+    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
+    "reason": "Autobahn does not supply a transaction root for EvmBlock; EVM-only block responses report the zero hash."
+  },
+  {
+    "method": "eth_getBlockByNumber",
+    "path": "result.receiptsRoot",
+    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
+    "reason": "Autobahn does not supply a receipt root for EvmBlock; EVM-only block responses report the zero hash."
+  },
+  {
+    "method": "eth_getBlockByHash",
+    "path": "result.stateRoot",
+    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
+    "reason": "Autobahn does not supply a state root for EvmBlock; EVM-only block responses report the zero hash."
+  },
+  {
+    "method": "eth_getBlockByHash",
+    "path": "result.miner",
+    "evmOnly": "\"0x0000000000000000000000000000000000000000\"",
+    "reason": "Autobahn does not supply a miner for EvmBlock; EVM-only block responses report the zero address."
+  },
+  {
+    "method": "eth_getBlockByHash",
+    "path": "result.transactionsRoot",
+    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
+    "reason": "Autobahn does not supply a transaction root for EvmBlock; EVM-only block responses report the zero hash."
+  },
+  {
+    "method": "eth_getBlockByHash",
+    "path": "result.receiptsRoot",
+    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
+    "reason": "Autobahn does not supply a receipt root for EvmBlock; EVM-only block responses report the zero hash."
   }
 ]
