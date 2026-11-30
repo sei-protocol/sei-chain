@@ -13,14 +13,16 @@ func TestADisabledGigaDataLakeOpensNothing(t *testing.T) {
 	lake, err := NewGigaDataLake(t.Context(), nil, blockstore.NewTestStore(t))
 	require.NoError(t, err)
 	require.Nil(t, lake.blockDataLake)
+	require.Nil(t, lake.appQCDataLake)
 	require.NoError(t, lake.Close())
 }
 
-func TestAnEnabledGigaDataLakeOpensTheBlockDataLake(t *testing.T) {
+func TestAnEnabledGigaDataLakeOpensTheBlockAndAppQCDataLakes(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	lake, err := NewGigaDataLake(t.Context(), &config, blockstore.NewTestStore(t))
 	require.NoError(t, err)
 	require.NotNil(t, lake.blockDataLake)
+	require.NotNil(t, lake.appQCDataLake)
 	require.NoError(t, lake.Close())
 }
 

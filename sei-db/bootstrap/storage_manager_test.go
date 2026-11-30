@@ -2,11 +2,8 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
-	"io"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
@@ -15,7 +12,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
-	"gocloud.dev/blob"
 )
 
 // newHome returns the default config of a fresh home directory, with tweak applied to it.
@@ -321,8 +317,6 @@ func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	manager, err := NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
 	writeLedgerBlock(t, utils.TestRng(), manager.BlockStore(), 4)
-	require.Eventually(t, func() bool { return dataObjectCount(t.Context(), lakeConfig.BucketURL, "blocks") == 4 },
-		time.Minute, time.Millisecond)
 	require.NoError(t, manager.Close())
 
 	blocks, err := cdkdatalake.NewCDKDataLake(t.Context(), "blocks", false, lakeConfig)
@@ -349,30 +343,6 @@ func TestAnInvalidDataLakeConfigIsRefused(t *testing.T) {
 	})
 	_, err := NewGigaStorageManager(t.Context(), cfg)
 	require.ErrorContains(t, err, "data lake config is invalid")
-}
-
-// dataObjectCount returns the number of objects other than its metadata that the data lake store storeName holds
-// in the bucket bucketURL names, or -1 if the bucket cannot be listed.
-func dataObjectCount(ctx context.Context, bucketURL string, storeName string) int {
-	bucket, err := blob.OpenBucket(ctx, bucketURL)
-	if err != nil {
-		return -1
-	}
-	defer func() { _ = bucket.Close() }()
-	count := 0
-	objects := bucket.List(&blob.ListOptions{Prefix: storeName + "/"})
-	for {
-		object, err := objects.Next(ctx)
-		if errors.Is(err, io.EOF) {
-			return count
-		}
-		if err != nil {
-			return -1
-		}
-		if object.Key != storeName+"/metadata" {
-			count++
-		}
-	}
 }
 
 // managerPrunableStores returns the stores manager's prune cycle covers.

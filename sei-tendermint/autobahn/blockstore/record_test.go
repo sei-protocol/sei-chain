@@ -3,6 +3,8 @@ package blockstore
 import (
 	"testing"
 
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -47,52 +49,66 @@ func TestReadRecordsReturnTheStoredBytes(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrPruned)
 }
 
-// sunkRecord is a record a RecordSink received.
-type sunkRecord struct {
-	road   types.RoadHeight
-	record []byte
+// openTestDataLakes opens a data lake for the block records and one for the AppQC records, in a fresh bucket, and
+// closes them when the test finishes.
+func openTestDataLakes(t *testing.T) (blocks, appQCs datalaketypes.DataLake) {
+	t.Helper()
+	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	blocks = utils.OrPanic1(cdkdatalake.NewCDKDataLake(t.Context(), "blocks", false, config))
+	t.Cleanup(func() { utils.OrPanic(blocks.Close()) })
+	appQCs = utils.OrPanic1(cdkdatalake.NewCDKDataLake(t.Context(), "app_qcs", false, config))
+	t.Cleanup(func() { utils.OrPanic(appQCs.Close()) })
+	return blocks, appQCs
 }
 
-// recordingSink is a RecordSink that keeps the records it receives.
-type recordingSink struct {
-	blocks []sunkRecord
-	appQCs []sunkRecord
-}
-
-func (s *recordingSink) WriteBlock(road types.RoadHeight, record []byte) {
-	s.blocks = append(s.blocks, sunkRecord{road: road, record: record})
-}
-
-func (s *recordingSink) WriteAppQC(road types.RoadHeight, record []byte) {
-	s.appQCs = append(s.appQCs, sunkRecord{road: road, record: record})
-}
-
-// storedRecords returns the records read returns for the first road of each batch.
-func storedRecords(
+// requireLakeRecords checks that lake holds, for the first road of each batch, the record read returns for it.
+func requireLakeRecords(
+	t *testing.T,
+	lake datalaketypes.DataLake,
 	batches []batch,
 	read func(types.RoadHeight) (utils.Option[[]byte], error),
-) []sunkRecord {
-	records := make([]sunkRecord, 0, len(batches))
+) {
+	t.Helper()
+	require.NoError(t, lake.Flush(t.Context()))
 	for _, b := range batches {
-		records = append(records, sunkRecord{road: b.first, record: utils.OrPanic1(read(b.first)).OrPanic("stored record")})
+		got, ok, err := lake.Get(t.Context(), uint64(b.first))
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, utils.OrPanic1(read(b.first)).OrPanic("stored record"), got)
 	}
-	return records
 }
 
-func TestRecordSinkReceivesEachRecordWrittenAfterItIsSet(t *testing.T) {
+func TestWritesEachRecordToItsDataLakeOnceSet(t *testing.T) {
 	rng := utils.TestRng()
 	store := newTestStore(t)
 	committee, keys := buildCommittee()
 	batches := generateBatches(committee, keys)
 	writeBatch(t, store, batches[0])
 
-	sink := &recordingSink{}
-	store.SetRecordSink(sink)
+	blocks, appQCs := openTestDataLakes(t)
+	store.SetDataLakes(blocks, appQCs)
 	for _, b := range batches[1:] {
 		writeBatch(t, store, b)
 	}
 	writeAppData(t, store, rng, keys, batches)
 
-	require.Equal(t, storedRecords(batches[1:], store.ReadBlockRecord), sink.blocks)
-	require.Equal(t, storedRecords(batches, store.ReadAppQCRecord), sink.appQCs)
+	requireLakeRecords(t, blocks, batches[1:], store.ReadBlockRecord)
+	requireLakeRecords(t, appQCs, batches, store.ReadAppQCRecord)
+	_, ok, err := blocks.Get(t.Context(), uint64(batches[0].first))
+	require.NoError(t, err)
+	require.False(t, ok, "a block written before the data lakes were set")
+}
+
+func TestAWriteFailsWhenItsDataLakeFailsIt(t *testing.T) {
+	store := newTestStore(t)
+	committee, keys := buildCommittee()
+	batches := generateBatches(committee, keys)
+	blocks, appQCs := openTestDataLakes(t)
+	require.NoError(t, blocks.Close())
+	store.SetDataLakes(blocks, appQCs)
+
+	require.Error(t, store.WriteBlock(types.NewRoadBlock(batches[0].qc, batches[0].blocks)))
+	stored, err := store.ReadBlockRecord(batches[0].first)
+	require.NoError(t, err)
+	require.True(t, stored.IsPresent(), "the record is in the store")
 }

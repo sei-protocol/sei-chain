@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	littdb "github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt/littbuilder"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -52,17 +53,14 @@ type storeStatus struct {
 	blocks map[types.RoadHeight]*types.RoadBlock
 	// nextDurable is the lowest road whose block is not durable yet.
 	nextDurable types.RoadHeight
-	// sink receives the block and AppQC records the store writes.
-	sink utils.Option[RecordSink]
+	// dataLakes are the data lakes the store writes its records to.
+	dataLakes utils.Option[dataLakes]
 }
 
-// RecordSink writes the bytes of each block and AppQC record the store writes, after the store has written them. The
-// store's write returns only after the sink's, so a sink that waits holds up the writer. It must not modify record.
-type RecordSink interface {
-	// WriteBlock writes record, the bytes of the block of road.
-	WriteBlock(road types.RoadHeight, record []byte)
-	// WriteAppQC writes record, the bytes of the AppQC of road.
-	WriteAppQC(road types.RoadHeight, record []byte)
+// dataLakes are the data lakes of the store's block records and of its AppQC records, each keyed by road height.
+type dataLakes struct {
+	blocks datalaketypes.DataLake
+	appQCs datalaketypes.DataLake
 }
 
 // SuffixRange contains the road cursors restored by startup recovery.
@@ -335,7 +333,7 @@ func (s *Store) Close() error {
 
 func (s *Store) WriteBlock(block *types.RoadBlock) error {
 	height := block.QC().Height()
-	var sink utils.Option[RecordSink]
+	var lakes utils.Option[dataLakes]
 	var written []byte
 
 	for status := range s.status.Lock() {
@@ -362,18 +360,20 @@ func (s *Store) WriteBlock(block *types.RoadBlock) error {
 		current.NextBlock = height + 1
 		status.suffix = utils.Some(current)
 		status.blocks[height] = block
-		sink, written = status.sink, record.Value
+		lakes, written = status.dataLakes, record.Value
 	}
-	// Called with the lock released, since the sink may wait.
-	if recordSink, ok := sink.Get(); ok {
-		recordSink.WriteBlock(height, written)
+	// Written with the lock released, since the data lake makes the write wait while it is behind.
+	if target, ok := lakes.Get(); ok {
+		if err := target.blocks.Put(context.Background(), uint64(height), written); err != nil {
+			return fmt.Errorf("write block %d to the data lake: %w", height, err)
+		}
 	}
 	return nil
 }
 
 func (s *Store) WriteAppQC(appQC *types.AppQC) error {
 	height := appQC.Proposal().Height()
-	var sink utils.Option[RecordSink]
+	var lakes utils.Option[dataLakes]
 	var written []byte
 	for status := range s.status.Lock() {
 		current, ok := status.suffix.Get()
@@ -397,19 +397,22 @@ func (s *Store) WriteAppQC(appQC *types.AppQC) error {
 		current.First = height
 		current.NextAppQC = height + 1
 		status.suffix = utils.Some(current)
-		sink, written = status.sink, record.Value
+		lakes, written = status.dataLakes, record.Value
 	}
-	// Called with the lock released, since the sink may wait.
-	if recordSink, ok := sink.Get(); ok {
-		recordSink.WriteAppQC(height, written)
+	// Written with the lock released, since the data lake makes the write wait while it is behind.
+	if target, ok := lakes.Get(); ok {
+		if err := target.appQCs.Put(context.Background(), uint64(height), written); err != nil {
+			return fmt.Errorf("write AppQC %d to the data lake: %w", height, err)
+		}
 	}
 	return nil
 }
 
-// SetRecordSink makes sink receive every block and AppQC record the store writes from now on.
-func (s *Store) SetRecordSink(sink RecordSink) {
+// SetDataLakes makes the store write each block record it writes from now on to blocks, and each AppQC record to
+// appQCs. A write the data lake fails returns its error, after the record is in the store.
+func (s *Store) SetDataLakes(blocks, appQCs datalaketypes.DataLake) {
 	for status := range s.status.Lock() {
-		status.sink = utils.Some(sink)
+		status.dataLakes = utils.Some(dataLakes{blocks: blocks, appQCs: appQCs})
 	}
 }
 

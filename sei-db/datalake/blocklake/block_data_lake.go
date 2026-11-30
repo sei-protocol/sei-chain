@@ -1,4 +1,4 @@
-// Package blocklake writes the records of the Autobahn block store to a data lake.
+// Package blocklake implements the data lakes of the records of the Autobahn block store.
 package blocklake
 
 import (
@@ -7,15 +7,12 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/sei-protocol/seilog"
-
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
-
-var logger = seilog.NewLogger("db", "datalake", "blocklake")
 
 // The names of the data lake stores, in the bucket, of the blocks and of the AppQCs.
 const (
@@ -23,77 +20,125 @@ const (
 	appQCsStoreName = "app_qcs"
 )
 
-var _ blockstore.RecordSink = (*BlockDataLake)(nil)
+var _ datalaketypes.DataLake = (*BlockDataLake)(nil)
 
-// BlockDataLake writes each block and AppQC record to a data lake as the block store writes it, in a store each keyed
-// by road height, as the same bytes. Records the block store wrote while it was not running are read back from the
-// block store. Writing runs in the background, and the block store's writes wait while it falls behind.
+// BlockDataLake is the data lake of one kind of block store record, keyed by road height. Its writes first fill, from
+// the block store, any road below the written one that it lacks, and ignore a road it already holds.
 type BlockDataLake struct {
-	// blocks writes the block records.
-	blocks *stream
+	// DataLake is the store the records are kept in.
+	datalaketypes.DataLake
 
-	// appQCs writes the AppQC records.
-	appQCs *stream
+	// name names the store in the bucket.
+	name string
 
-	// cancel stops the writing.
-	cancel context.CancelFunc
+	// store is the block store whose records it keeps.
+	store *blockstore.Store
 
-	// running tracks the stream goroutines.
-	running sync.WaitGroup
+	// read reads a record of the kind back from the block store.
+	read func(types.RoadHeight) (utils.Option[[]byte], error)
+
+	// mu serializes the writes and guards next.
+	mu sync.Mutex
+
+	// next is the road of the next record to write. It is None before the first write to an empty data lake.
+	next utils.Option[types.RoadHeight]
 }
 
-// New opens the stores of the blocks and of the AppQCs in the bucket config names, and starts writing to them the
-// records store writes. Each store resumes at the road after its highest key; an empty one starts at the lowest road
-// the block store retains.
-func New(ctx context.Context, config cdkdatalake.DataLakeConfig, store *blockstore.Store) (*BlockDataLake, error) {
-	blocks, err := cdkdatalake.NewCDKDataLake(ctx, blocksStoreName, false, config)
+// NewBlockDataLake opens the data lake of the block records of store, in the bucket config names.
+func NewBlockDataLake(
+	ctx context.Context,
+	config cdkdatalake.DataLakeConfig,
+	store *blockstore.Store,
+) (*BlockDataLake, error) {
+	return open(ctx, config, blocksStoreName, store, store.ReadBlockRecord)
+}
+
+// NewAppQCDataLake opens the data lake of the AppQC records of store, in the bucket config names.
+func NewAppQCDataLake(
+	ctx context.Context,
+	config cdkdatalake.DataLakeConfig,
+	store *blockstore.Store,
+) (*BlockDataLake, error) {
+	return open(ctx, config, appQCsStoreName, store, store.ReadAppQCRecord)
+}
+
+// open opens the data lake store named name, of the records of store that read reads.
+func open(
+	ctx context.Context,
+	config cdkdatalake.DataLakeConfig,
+	name string,
+	store *blockstore.Store,
+	read func(types.RoadHeight) (utils.Option[[]byte], error),
+) (*BlockDataLake, error) {
+	lake, err := cdkdatalake.NewCDKDataLake(ctx, name, false, config)
 	if err != nil {
-		return nil, fmt.Errorf("open store %q: %w", blocksStoreName, err)
+		return nil, fmt.Errorf("open store %q: %w", name, err)
 	}
-	appQCs, err := cdkdatalake.NewCDKDataLake(ctx, appQCsStoreName, false, config)
+	next := utils.None[types.RoadHeight]()
+	if _, ok := lake.GetFirstKey(); ok {
+		next = utils.Some(types.RoadHeight(lake.GetDurableWatermark()))
+	}
+	return &BlockDataLake{DataLake: lake, name: name, store: store, read: read, next: next}, nil
+}
+
+// Put writes value as the record of road key, as write does.
+func (l *BlockDataLake) Put(ctx context.Context, key uint64, value []byte) error {
+	_, err := l.write(ctx, types.RoadHeight(key), func() error {
+		return l.DataLake.Put(ctx, key, value)
+	})
+	return err
+}
+
+// PutStream writes the bytes read from value as the record of road key, as write does.
+func (l *BlockDataLake) PutStream(ctx context.Context, key uint64, value datalaketypes.DataLakeStream) error {
+	handedOver, err := l.write(ctx, types.RoadHeight(key), func() error {
+		return l.DataLake.PutStream(ctx, key, value)
+	})
+	if !handedOver {
+		_ = value.Close()
+	}
+	return err
+}
+
+// write writes the record of road with put, after writing from the block store each road below it that the data lake
+// lacks. A road the data lake already holds is not written, since the block store writes a road again when a crash
+// lost it. It reports whether it called put.
+func (l *BlockDataLake) write(ctx context.Context, road types.RoadHeight, put func() error) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// An empty data lake starts at the lowest road the block store retains.
+	next := l.next.Or(l.store.First())
+	if road < next {
+		return false, nil
+	}
+	for ; next < road; next++ {
+		if err := l.writeStored(ctx, next); err != nil {
+			return false, err
+		}
+		l.next = utils.Some(next + 1)
+	}
+	if err := put(); err != nil {
+		return true, err
+	}
+	l.next = utils.Some(road + 1)
+	return true, nil
+}
+
+// writeStored writes the record of road, read back from the block store.
+func (l *BlockDataLake) writeStored(ctx context.Context, road types.RoadHeight) error {
+	stored, err := l.read(road)
+	if errors.Is(err, types.ErrPruned) {
+		return fmt.Errorf("road %d was pruned from the block store before it was written to %q: %w", road, l.name, err)
+	}
 	if err != nil {
-		err = fmt.Errorf("open store %q: %w", appQCsStoreName, err)
-		return nil, errors.Join(err, closeStore(blocksStoreName, blocks))
+		return fmt.Errorf("read road %d for %q: %w", road, l.name, err)
 	}
-	runCtx, cancel := context.WithCancel(context.Background())
-	lake := &BlockDataLake{
-		blocks: newStream("block", blocks, store, store.ReadBlockRecord),
-		appQCs: newStream("AppQC", appQCs, store, store.ReadAppQCRecord),
-		cancel: cancel,
+	value, ok := stored.Get()
+	if !ok {
+		return fmt.Errorf("road %d for %q: %w", road, l.name, types.ErrNotFound)
 	}
-	for _, s := range []*stream{lake.blocks, lake.appQCs} {
-		lake.running.Go(func() { s.run(runCtx) })
-	}
-	store.SetRecordSink(lake)
-	return lake, nil
-}
-
-// WriteBlock queues record, the bytes of the block of road, to be written to the blocks store, waiting while the queue
-// is full.
-func (l *BlockDataLake) WriteBlock(road types.RoadHeight, record []byte) {
-	l.blocks.receive(road, record)
-}
-
-// WriteAppQC queues record, the bytes of the AppQC of road, to be written to the AppQCs store, waiting while the queue
-// is full.
-func (l *BlockDataLake) WriteAppQC(road types.RoadHeight, record []byte) {
-	l.appQCs.receive(road, record)
-}
-
-// Close stops writing, then makes every accepted write crash durable and closes the stores.
-func (l *BlockDataLake) Close() error {
-	l.cancel()
-	l.running.Wait()
-	return errors.Join(
-		closeStore(blocksStoreName, l.blocks.lake),
-		closeStore(appQCsStoreName, l.appQCs.lake),
-	)
-}
-
-// closeStore closes the data lake store named name.
-func closeStore(name string, lake datalaketypes.DataLake) error {
-	if err := lake.Close(); err != nil {
-		return fmt.Errorf("close store %q: %w", name, err)
+	if err := l.DataLake.Put(ctx, uint64(road), value); err != nil {
+		return fmt.Errorf("write road %d to %q: %w", road, l.name, err)
 	}
 	return nil
 }

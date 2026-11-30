@@ -3,6 +3,7 @@ package datalake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
@@ -10,14 +11,17 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 )
 
-// GigaDataLake holds a Giga node's data lakes, one for each store whose records it writes.
+// GigaDataLake holds a Giga node's data lakes.
 type GigaDataLake struct {
-	// blockDataLake is the block store's data lake. It is nil when NewGigaDataLake was given no config.
+	// blockDataLake is the data lake of the block store's blocks. It is nil when NewGigaDataLake was given no config.
 	blockDataLake *blocklake.BlockDataLake
+
+	// appQCDataLake is the data lake of the block store's AppQCs. It is nil when NewGigaDataLake was given no config.
+	appQCDataLake *blocklake.BlockDataLake
 }
 
-// NewGigaDataLake opens a data lake for each store with config and starts writing the store's records to it. A nil
-// config returns a GigaDataLake that writes nothing.
+// NewGigaDataLake opens each data lake with config and has its store write its records to it. A nil config returns a
+// GigaDataLake that opens none.
 func NewGigaDataLake(
 	ctx context.Context,
 	config *cdkdatalake.DataLakeConfig,
@@ -26,20 +30,30 @@ func NewGigaDataLake(
 	if config == nil {
 		return &GigaDataLake{}, nil
 	}
-	blockDataLake, err := blocklake.New(ctx, *config, blockStore)
+	blocks, err := blocklake.NewBlockDataLake(ctx, *config, blockStore)
 	if err != nil {
 		return nil, fmt.Errorf("open block data lake: %w", err)
 	}
-	return &GigaDataLake{blockDataLake: blockDataLake}, nil
+	appQCs, err := blocklake.NewAppQCDataLake(ctx, *config, blockStore)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("open AppQC data lake: %w", err), closeDataLake("block", blocks))
+	}
+	blockStore.SetDataLakes(blocks, appQCs)
+	return &GigaDataLake{blockDataLake: blocks, appQCDataLake: appQCs}, nil
 }
 
-// Close stops writing, then makes every accepted write crash durable and closes the data lakes.
+// Close makes every accepted write crash durable and closes the data lakes.
 func (l *GigaDataLake) Close() error {
 	if l.blockDataLake == nil {
 		return nil
 	}
-	if err := l.blockDataLake.Close(); err != nil {
-		return fmt.Errorf("close block data lake: %w", err)
+	return errors.Join(closeDataLake("block", l.blockDataLake), closeDataLake("AppQC", l.appQCDataLake))
+}
+
+// closeDataLake closes lake, the data lake of the records of kind.
+func closeDataLake(kind string, lake *blocklake.BlockDataLake) error {
+	if err := lake.Close(); err != nil {
+		return fmt.Errorf("close %s data lake: %w", kind, err)
 	}
 	return nil
 }
