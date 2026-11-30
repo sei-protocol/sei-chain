@@ -189,6 +189,14 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		return nil, fmt.Errorf("complete the app hash builder setup at block %d: %w", height, err)
 	}
 
+	timer.SetPhase("data_lake")
+	// Before the garbage collector, which could prune a record the data lake still lacks while it is being written.
+	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore)
+	if err != nil {
+		return nil, fmt.Errorf("open data lake: %w", err)
+	}
+	defer closeOnFailure(&retErr, "data lake", dataLake.Close)
+
 	timer.SetPhase("gc")
 	gc, err := controller.NewStorageGarbageCollector(
 		ctx, cfg.PruningConfig, prunableStores(stateDB, receiptDB, blockStore, hashVault))
@@ -196,13 +204,6 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		return nil, fmt.Errorf("start storage garbage collector: %w", err)
 	}
 	defer closeOnFailure(&retErr, "storage garbage collector", gc.Close)
-
-	timer.SetPhase("data_lake")
-	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore)
-	if err != nil {
-		return nil, fmt.Errorf("open data lake: %w", err)
-	}
-	defer closeOnFailure(&retErr, "data lake", dataLake.Close)
 	if err := createRunningMarker(cfg.RunningMarkerPath); err != nil {
 		return nil, fmt.Errorf("mark the stores as held open: %w", err)
 	}
