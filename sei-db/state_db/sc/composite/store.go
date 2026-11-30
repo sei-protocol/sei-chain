@@ -406,11 +406,8 @@ func (cs *CompositeCommitStore) LoadVersionReadOnly(targetVersion int64) (*Compo
 	return cs.loadVersionReadOnly(targetVersion, false)
 }
 
-// LoadVersionReadOnlyForExport is LoadVersionReadOnly for state-sync snapshot extensions. Under Auto, a height
-// FlatKV can't reach is served memIAVL-only when the migration had not started at the next retained FlatKV
-// snapshot above it, since FlatKV isn't in the AppHash there. Such a snapshot can start before kickoff and
-// reach its extensions after FlatKV was created. Fixed modes create FlatKV at a restart, which ends any
-// snapshot in progress, so their extensions never ask for a height before FlatKV existed.
+// LoadVersionReadOnlyForExport is LoadVersionReadOnly for state-sync snapshot extensions. A height FlatKV can't
+// reach is served memIAVL-only when unreachableBeforeMigration holds, matching what Exporter streams there.
 func (cs *CompositeCommitStore) LoadVersionReadOnlyForExport(targetVersion int64) (*CompositeCommitStore, error) {
 	return cs.loadVersionReadOnly(targetVersion, true)
 }
@@ -444,14 +441,14 @@ func (cs *CompositeCommitStore) loadVersionReadOnly(targetVersion int64, allowPr
 		memIAVLCommitter = loaded
 	}
 
+	preMigration := false
 	if flatKV := cs.loadFlatKV(); flatKV != nil {
 		fkv, err := flatKV.LoadVersionReadOnly(targetVersion)
 		switch {
 		case err == nil:
 			flatKVStore = fkv
-		case allowPreMigration && cs.config.WriteMode == types.Auto &&
-			errors.Is(err, flatkv.ErrVersionUnreachable) && precedesMigration(flatKV, targetVersion):
-			// Before kickoff FlatKV isn't in the AppHash, so memIAVL alone is the full state.
+		case allowPreMigration && unreachableBeforeMigration(cs.config.WriteMode, flatKV, targetVersion, err):
+			preMigration = true
 		default:
 			return nil, fmt.Errorf("failed to load FlatKV version: %w", err)
 		}
@@ -471,7 +468,10 @@ func (cs *CompositeCommitStore) loadVersionReadOnly(targetVersion int64, allowPr
 	if flatKVStore != nil {
 		ro.storeFlatKV(flatKVStore)
 	}
-	if err := ro.resolveCurrentWriteMode(false); err != nil {
+	if preMigration {
+		// Before the migration FlatKV isn't in the AppHash, so memIAVL alone is the full state.
+		ro.storeWriteMode(types.MemiavlOnly)
+	} else if err := ro.resolveCurrentWriteMode(false); err != nil {
 		return nil, fmt.Errorf("failed to resolve effective write mode for read-only handle: %w", err)
 	}
 	if err := ro.buildRouter(); err != nil {
@@ -1622,17 +1622,14 @@ func exportNeedsMetadataGating(mode types.WriteMode) bool {
 
 // exportMigrationState reads the migration metadata as of version, which decides whether each backend is
 // in the AppHash there. FlatKV read-only clones replay the WAL to the target version, so the boundary and
-// version keys reflect historical state, not the live store's.
-//
-// A version FlatKV can't reach is still pre-migration when the migration had not started at the next
-// retained snapshot above it either, because migration status only moves forward. Under Auto this covers
-// every height before kickoff, since FlatKV is created at the kickoff block. Any other unreachable
-// version fails: silently omitting flatkv would produce a consensus-incomplete snapshot,
-// byte-indistinguishable from a legitimate memiavl-only stream.
-func exportMigrationState(flatKV *flatkv.CommitStore, version int64) (started, migrationDone bool, err error) {
+// version keys reflect historical state, not the live store's. A version FlatKV can't reach reports the
+// migration as not started when unreachableBeforeMigration holds, and fails otherwise.
+func exportMigrationState(
+	mode types.WriteMode, flatKV *flatkv.CommitStore, version int64,
+) (started, migrationDone bool, err error) {
 	ro, err := flatKV.LoadVersionReadOnly(version)
 	if err != nil {
-		if errors.Is(err, flatkv.ErrVersionUnreachable) && precedesMigration(flatKV, version) {
+		if unreachableBeforeMigration(mode, flatKV, version, err) {
 			return false, false, nil
 		}
 		return false, false, fmt.Errorf("failed to load flatkv at export version %d: %w", version, err)
@@ -1649,6 +1646,15 @@ func exportMigrationState(flatKV *flatkv.CommitStore, version int64) (started, m
 		return false, false, fmt.Errorf("failed to close export gating handle: %w", closeErr)
 	}
 	return started, migrationDone, nil
+}
+
+// unreachableBeforeMigration reports whether loadErr is FlatKV failing to reach a version that, under mode,
+// precedes the migration, so memIAVL alone is the full state there.
+func unreachableBeforeMigration(mode types.WriteMode, flatKV *flatkv.CommitStore, version int64, loadErr error) bool {
+	// Only these modes bring FlatKV in mid-chain. Elsewhere missing FlatKV history is never pre-migration,
+	// and leaving FlatKV out would produce a consensus-incomplete snapshot.
+	return (mode == types.Auto || mode == types.MigrateEVM) &&
+		errors.Is(loadErr, flatkv.ErrVersionUnreachable) && precedesMigration(flatKV, version)
 }
 
 // precedesMigration reports whether the migration had not started at the oldest FlatKV snapshot above
@@ -1686,7 +1692,7 @@ func (cs *CompositeCommitStore) Exporter(version int64) (types.Exporter, error) 
 	includeFlatKV := flatKV != nil
 
 	if includeFlatKV && exportNeedsMetadataGating(cs.config.WriteMode) {
-		started, migrationDone, err := exportMigrationState(flatKV, version)
+		started, migrationDone, err := exportMigrationState(cs.config.WriteMode, flatKV, version)
 		if err != nil {
 			return nil, err
 		}
