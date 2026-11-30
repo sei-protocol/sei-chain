@@ -19,7 +19,6 @@ import (
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
-	"github.com/sei-protocol/sei-chain/utils"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/sei-protocol/sei-chain/x/evm/types/ethtx"
@@ -71,7 +70,7 @@ func Replay(a *App) {
 		hash := make([]byte, 8)
 		binary.BigEndian.PutUint64(hash, uint64(h)) //nolint:gosec
 		_, err = a.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{
-			Txs:               utils.Map(b.Transactions(), func(tx *ethtypes.Transaction) []byte { return encodeTx(tx, a.GetTxConfig()) }),
+			Txs:               encodeBlockTxs(b, a.GetTxConfig()),
 			DecidedLastCommit: abci.CommitInfo{Votes: []abci.VoteInfo{}},
 			Hash:              hash,
 			Header: &tmproto.Header{
@@ -160,7 +159,7 @@ func BlockTest(a *App, bt *ethtests.BlockTest) {
 		h := int64(i + 1)
 		blockHash := b.Hash()
 		parentHash := b.ParentHash()
-		txs := utils.Map(b.Transactions(), func(tx *ethtypes.Transaction) []byte { return encodeTx(tx, a.GetTxConfig()) })
+		txs := encodeBlockTxs(b, a.GetTxConfig())
 		_, err = a.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{
 			Txs:               txs,
 			Hash:              blockHash[:],
@@ -206,6 +205,18 @@ func BlockTest(a *App, bt *ethtests.BlockTest) {
 	}
 }
 
+// encodeBlockTxs encodes b's transactions, leaving out those encodeTx refuses.
+func encodeBlockTxs(b *ethtypes.Block, txConfig client.TxConfig) [][]byte {
+	txs := make([][]byte, 0, len(b.Transactions()))
+	for _, tx := range b.Transactions() {
+		if bz := encodeTx(tx, txConfig); bz != nil {
+			txs = append(txs, bz)
+		}
+	}
+	return txs
+}
+
+// encodeTx encodes tx as a Sei EVM transaction, or returns nil when it fails Sei's validation.
 func encodeTx(tx *ethtypes.Transaction, txConfig client.TxConfig) []byte {
 	var txData ethtx.TxData
 	var err error
