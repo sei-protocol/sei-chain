@@ -397,7 +397,7 @@ func TestEVMOnlyApplicationDerivesPrevRandaoFromTheFullBlockTime(t *testing.T) {
 		_, _, err = app.EvmEstimateGasAt(t.Context(), callMessage(sender, &checker), 0, block, codeOverride(checker, prevRandaoCheckCode(firstPrevRandao)))
 		require.NoError(t, err)
 
-		blockCtx, err := app.EvmBlockContext(block)
+		blockCtx, err := app.EvmBlockContext(block, nil)
 		require.NoError(t, err)
 		require.Equal(t, firstPrevRandao, *blockCtx.Random)
 		require.Equal(t, uint64(1_700_000_001), blockCtx.Time, "TIMESTAMP stays in whole seconds")
