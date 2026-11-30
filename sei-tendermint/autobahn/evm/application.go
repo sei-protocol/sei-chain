@@ -26,8 +26,8 @@ type Application interface {
 	LastBlockHeight() int64
 	// EvmBlockNumber returns the latest height available for EVM block queries.
 	EvmBlockNumber() int64
-	// BlockTxsHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-	BlockTxsHashes(height int64) (utils.Option[[]common.Hash], error)
+	// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
+	EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error)
 	InitChain(InitConfig) error
 	RestoreBlockTime(time.Time)
 

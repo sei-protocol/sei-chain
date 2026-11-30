@@ -123,8 +123,8 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 
 func (app *MockApp) RestoreBlockTime(time.Time) {}
 
-// BlockTxsHashes returns an empty transaction list.
-func (app *MockApp) BlockTxsHashes(height int64) (utils.Option[[]common.Hash], error) {
+// EvmBlockTxHashes returns an empty transaction list.
+func (app *MockApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
 	if height > app.EvmBlockNumber() {
 		return utils.None[[]common.Hash](), nil
 	}

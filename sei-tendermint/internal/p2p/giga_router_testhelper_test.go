@@ -116,7 +116,7 @@ func (a *testApp) EvmBlockNumber() int64 {
 	return max(0, a.LastBlockHeight())
 }
 
-func (a *testApp) BlockTxsHashes(height int64) (utils.Option[[]common.Hash], error) {
+func (a *testApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
 	for state := range a.state.Lock() {
 		for _, block := range state.Blocks {
 			if utils.Clamp[int64](block.Height) != height {

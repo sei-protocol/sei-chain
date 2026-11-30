@@ -32,7 +32,7 @@ type blockTransactionsApp struct {
 func (*blockTransactionsApp) EvmChainID() uint64     { return 1 }
 func (*blockTransactionsApp) LastBlockHeight() int64 { return 2 }
 func (*blockTransactionsApp) EvmBlockNumber() int64  { return 1 }
-func (a *blockTransactionsApp) BlockTxsHashes(height int64) (utils.Option[[]common.Hash], error) {
+func (a *blockTransactionsApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
 	a.gotHeight = height
 	if a.missing || height > a.EvmBlockNumber() {
 		return utils.None[[]common.Hash](), nil

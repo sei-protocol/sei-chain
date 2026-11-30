@@ -27,7 +27,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-func TestBlockTxsHashes(t *testing.T) {
+func TestEvmBlockTxHashes(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t)
 	require.Zero(t, app.EvmBlockNumber())
 	key, err := crypto.GenerateKey()
@@ -42,20 +42,20 @@ func TestBlockTxsHashes(t *testing.T) {
 	require.NoError(t, store.Flush())
 	proxy := abevm.NewProxy(app)
 	require.Equal(t, int64(3), proxy.EvmBlockNumber())
-	hashes, err := proxy.BlockTxsHashes(1)
+	hashes, err := proxy.EvmBlockTxHashes(1)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{crypto.Keccak256Hash(first)}, hashes.OrPanic("executed block"))
-	hashes, err = proxy.BlockTxsHashes(2)
+	hashes, err = proxy.EvmBlockTxHashes(2)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{crypto.Keccak256Hash(second), crypto.Keccak256Hash(third)}, hashes.OrPanic("executed block"))
-	hashes, err = proxy.BlockTxsHashes(3)
+	hashes, err = proxy.EvmBlockTxHashes(3)
 	require.NoError(t, err)
 	require.Empty(t, hashes.OrPanic("empty block"))
-	hashes, err = proxy.BlockTxsHashes(4)
+	hashes, err = proxy.EvmBlockTxHashes(4)
 	require.NoError(t, err)
 	require.False(t, hashes.IsPresent())
 	require.NoError(t, store.PruneHistory(3))
-	_, err = proxy.BlockTxsHashes(2)
+	_, err = proxy.EvmBlockTxHashes(2)
 	require.ErrorIs(t, err, abevm.ErrPruned)
 	var pruned *abevm.PrunedError
 	require.True(t, errors.As(err, &pruned))
@@ -89,7 +89,7 @@ func TestFinalizeBlockPreservesOrderedTransactions(t *testing.T) {
 				finalizeEVMOnlyTestBlock(t, app, req)
 				require.NoError(t, app.AwaitCommits())
 				require.NoError(t, app.(*evmOnlyApplication).storage.ReceiptDB().Flush())
-				hashes, err := app.BlockTxsHashes(1)
+				hashes, err := app.EvmBlockTxHashes(1)
 				require.NoError(t, err)
 				require.Equal(t, want, hashes.OrPanic("executed block"))
 			})
@@ -97,12 +97,12 @@ func TestFinalizeBlockPreservesOrderedTransactions(t *testing.T) {
 	}
 }
 
-func TestBlockTxsHashesWithoutReceipts(t *testing.T) {
+func TestEvmBlockTxHashesWithoutReceipts(t *testing.T) {
 	config, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
 	config.ReceiptDBConfig.Enable = false
 	app := newEVMOnlyTestAppWithStorage(t, nil, gigaconfig.DefaultConfig.Execution, config)
-	_, err = app.BlockTxsHashes(1)
+	_, err = app.EvmBlockTxHashes(1)
 	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
 	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
@@ -179,7 +179,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, app.AwaitCommits())
 			require.NoError(t, storage.ReceiptDB().Flush())
 			require.Equal(t, uint64(2), app.EvmNonce(crypto.PubkeyToAddress(key.PublicKey)))
-			hashes, err := proxy.BlockTxsHashes(1)
+			hashes, err := proxy.EvmBlockTxHashes(1)
 			require.NoError(t, err)
 			require.Equal(t, []common.Hash{abevm.RawTx(first).Hash(), abevm.RawTx(second).Hash()}, hashes.OrPanic("executed block"))
 			for i, raw := range []abevm.RawTx{first, second} {

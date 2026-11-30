@@ -57,7 +57,7 @@ func (r *GigaRouterCommon) evmBlock(block *atypes.RoadBlock) (utils.Option[*abev
 	if !ok {
 		return utils.None[*abevm.EvmBlock](), fmt.Errorf("invalid block height %d", header.Height())
 	}
-	found, err := r.cfg.App.BlockTxsHashes(height)
+	found, err := r.cfg.App.EvmBlockTxHashes(height)
 	if err != nil {
 		return utils.None[*abevm.EvmBlock](), err
 	}

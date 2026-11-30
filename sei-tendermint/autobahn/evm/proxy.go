@@ -49,10 +49,10 @@ func (app *Proxy) EvmBlockNumber() int64 {
 	return app.app.EvmBlockNumber()
 }
 
-// BlockTxsHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-func (app *Proxy) BlockTxsHashes(height int64) (utils.Option[[]common.Hash], error) {
-	defer proxymetrics.Observe("block_txs_hashes", "sync")()
-	return app.app.BlockTxsHashes(height)
+// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
+func (app *Proxy) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
+	defer proxymetrics.Observe("evm_block_tx_hashes", "sync")()
+	return app.app.EvmBlockTxHashes(height)
 }
 
 func (app *Proxy) InitChain(req InitConfig) error {

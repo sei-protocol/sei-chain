@@ -351,8 +351,8 @@ func (a *evmOnlyApplication) EvmBlockNumber() int64 {
 	return max(0, min(a.LastBlockHeight(), store.LatestVersion()))
 }
 
-// BlockTxsHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-func (a *evmOnlyApplication) BlockTxsHashes(height int64) (result utils.Option[[]common.Hash], err error) {
+// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
+func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (result utils.Option[[]common.Hash], err error) {
 	store := a.storage.ReceiptDB()
 	if store == nil {
 		return utils.None[[]common.Hash](), receiptdb.ErrNotConfigured

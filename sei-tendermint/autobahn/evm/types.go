@@ -60,9 +60,9 @@ type InitConfig struct {
 type FinalizeBlockReq struct {
 	Height types.RoadHeight
 	// Road block timestamp.
-	Time   time.Time
-	Hash   common.Hash
-	Txs    []EvmTx
+	Time time.Time
+	Hash common.Hash
+	Txs  []EvmTx
 	// true if transactions have been already ordered,
 	// false if canonical ordering needs to be applied.
 	TxsOrdered bool

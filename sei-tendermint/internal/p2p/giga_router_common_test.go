@@ -337,7 +337,7 @@ type emptyExecutedBlocksApp struct {
 }
 
 func (a *emptyExecutedBlocksApp) EvmBlockNumber() int64 { return a.height }
-func (a *emptyExecutedBlocksApp) BlockTxsHashes(height int64) (utils.Option[[]common.Hash], error) {
+func (a *emptyExecutedBlocksApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
 	if height > a.height {
 		return utils.None[[]common.Hash](), nil
 	}

@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"math/bits"
 	"slices"
+	"unsafe"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -84,6 +85,9 @@ type CanonicalOrder struct {
 
 // nTipHash orders tips descending and transaction hashes ascending.
 type nTipHash [8]uint64
+
+// The ordering key must have exactly the combined size of a tip and hash.
+var _ [unsafe.Sizeof(nTipHash{})]byte = [unsafe.Sizeof(uint256.Int{}) + unsafe.Sizeof(common.Hash{})]byte{}
 
 func newNTipHash(tip uint256.Int, hash common.Hash) nTipHash {
 	// Complementing the tip reverses unsigned order, including zero, without carries.
