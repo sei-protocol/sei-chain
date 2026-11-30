@@ -96,10 +96,11 @@ func (e *Executor) runBeginBlockers(block BlockContext, stateDB *nativeStateDB, 
 	if len(e.beginBlockers) == 0 {
 		return nil
 	}
-	blockCtx := endBlockContext(block, e.chainConfig(block).ChainID)
+	chainConfig := e.chainConfig(block)
+	blockCtx := endBlockContext(block, chainConfig.ChainID)
 	blockCtx.Replay = replay
 	for _, blocker := range e.beginBlockers {
-		state := &precompileState{db: stateDB}
+		state := &precompileState{db: stateDB, sstoreSetGas: chainConfig.SstoreSetGasEIP2200()}
 		failures, err := blocker.contract.BeginBlock(blockCtx, state)
 		logBeginBlockFailures(block.Number, blocker.address, failures)
 		if err != nil {
