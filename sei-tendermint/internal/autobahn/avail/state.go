@@ -531,13 +531,17 @@ func (s *State) WaitForCapacity(ctx context.Context, lane types.LaneID, toProduc
 }
 
 // GetLaneQCs returns the available lane QCs for a proposal at idx.
-// It returns an empty map if idx is not the current consensus height.
-func (s *State) GetLaneQCs(idx types.RoadHeight) map[types.LaneID]*types.LaneQC {
+// Load ConsensusSpec() first, then call GetLaneQCs with that spec's Height().
+// It returns None if the current height differs from idx, including if the
+// height changed between the two calls. Some with an empty map means the height
+// still matches but no lane QCs are available. Lane QCs are intentionally NOT included
+// in the ConsensusSpec, so that they can be fetched separately for each consensus view.
+func (s *State) GetLaneQCs(idx types.RoadHeight) utils.Option[map[types.LaneID]*types.LaneQC] {
 	laneQCs := map[types.LaneID]*types.LaneQC{}
 	for inner := range s.inner.Lock() {
 		spec := inner.consensusSpec.Load()
 		if spec.Height() != idx {
-			return laneQCs
+			return utils.None[map[types.LaneID]*types.LaneQC]()
 		}
 		for lane := range spec.Epoch.Committee().Lanes().All() {
 			first := types.LaneRangeOpt(spec.CommitQC, lane).Next()
@@ -553,7 +557,7 @@ func (s *State) GetLaneQCs(idx types.RoadHeight) map[types.LaneID]*types.LaneQC 
 			}
 		}
 	}
-	return laneQCs
+	return utils.Some(laneQCs)
 }
 
 // LaneTip is how far one lane's blocks have reached on this node.
