@@ -23,6 +23,9 @@ func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key NodeSecretKey, dataS
 	logger.Info("GigaRouter initialized (fullnode)", "validators", len(cfg.ValidatorAddrs), "dial_interval", cfg.DialInterval, "inbound_fullnode_cap", cfg.MaxInboundFullnodePeers, "persistent_peers", len(cfg.PersistentPeerIDs))
 	// A new seed at each start gives each full node, and each restart, its own
 	// sender-to-lane mapping. The seed lives only in memory and is never exposed.
+	// After a restart most senders map to a new lane, which does not know their
+	// pending txs, so a pending nonce read can return a stale nonce until those
+	// txs commit.
 	seed := newLaneSeed()
 	return &gigaFullnodeRouter{
 		GigaRouterCommon: &GigaRouterCommon{
