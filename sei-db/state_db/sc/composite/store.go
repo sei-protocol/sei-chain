@@ -151,8 +151,8 @@ type CompositeCommitStore struct {
 	// invariant.
 	migrationAdvancedThisCommit bool
 
-	// telemetry reports the write mode and migration batch size gauges. Nil on a derived store, whose
-	// state is not the live store's, and after Close.
+	// telemetry reports the write mode and migration batch size gauges. Nil on a derived store and after
+	// Close.
 	telemetry metric.Registration
 }
 
