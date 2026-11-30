@@ -14,7 +14,6 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/export"
 	"github.com/ethereum/go-ethereum/params"
@@ -1049,8 +1048,8 @@ var prevRandaoCode = []byte{
 	0x60, 0x20, 0x60, 0x00, 0xf3, // PUSH1 32, PUSH1 0, RETURN
 }
 
-// A block's mixHash is the PREVRANDAO it executed at: what a call at that block reads from opcode
-// 0x44. eth_getBlockByNumber, eth_getBlockByHash and newHeads all report it.
+// A block's mixHash is its PREVRANDAO, derived from its time: what a call at that block reads from
+// opcode 0x44. eth_getBlockByNumber, eth_getBlockByHash and newHeads all report it.
 func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	const head = 3
 	contract := common.HexToAddress("0x2000000000000000000000000000000000000002")
@@ -1061,7 +1060,8 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	state := evmonly.NewMemoryState()
 	state.SetCode(contract, prevRandaoCode)
 	store := evmonly.NewMemoryStore(state)
-	// The context each block executed at, with a PREVRANDAO of its own.
+	// The context a call at header's block runs at, taking PREVRANDAO from the mix digest as the
+	// application does.
 	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
 		return evmonly.BlockContext{
 			Number:      header.Number.Uint64(),
@@ -1071,16 +1071,13 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 			BaseFee:     new(big.Int),
 			BlobBaseFee: new(big.Int),
 			ParentHash:  header.ParentHash,
-			PrevRandao:  crypto.Keccak256Hash([]byte("executed"), header.Number.Bytes()),
+			PrevRandao:  header.MixDigest,
 		}
 	}
 	executed := utils.NewAtomicSend(atypes.NewExecutedBlocks(atypes.ExecutedBlock{Height: head - 1}))
 	subscribed := make(chan struct{}, 1)
 	backend := pastBlocksBackend(head)
 	backend.chainConfig = func() *params.ChainConfig { return &chainConfig }
-	backend.blockContext = func(header *ethtypes.Header) (vm.BlockContext, error) {
-		return evmonly.EVMBlockContext(blockContext(header)), nil
-	}
 	backend.callAt = func(ctx context.Context, msg *core.Message, header *ethtypes.Header) (*core.ExecutionResult, error) {
 		view := store.OpenView()
 		defer view.Close()
@@ -1107,7 +1104,9 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 		var called hexutil.Bytes
 		require.NoError(t, client.CallContext(t.Context(), &called, "eth_call", map[string]any{"to": contract}, hexutil.EncodeBig(big.NewInt(number))))
 
-		// Verify: the block responses report what the call at the block read.
+		// Verify: the block responses report the block's PREVRANDAO, which the call at the block read.
+		blockTime := traceBlockTime.Add(time.Duration(number) * time.Second)
+		require.Equal(t, evmonly.PrevRandao(blockTime), byNumber.MixHash, "block %d", number)
 		require.Equal(t, common.BytesToHash(called), byNumber.MixHash, "block %d", number)
 		require.Equal(t, byNumber.MixHash, byHash.MixHash, "block %d", number)
 		mixHashes[byNumber.MixHash] = number

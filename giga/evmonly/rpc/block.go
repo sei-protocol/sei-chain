@@ -221,8 +221,7 @@ func executionHeader(ctx context.Context, backend Backend, store receiptdb.Recei
 	}, nil
 }
 
-// encodeBlock renders block as an eth_getBlockBy* response: headerResponse's
-// fields, with size, uncles, the transactions and, for full transactions,
+// encodeBlock renders block as an eth_getBlockBy* response: headerFields, with size, uncles, the transactions and, for full transactions,
 // totalDifficulty. uncles and totalDifficulty are always their zero value.
 func (api *blockAPI) encodeBlock(ctx context.Context, block *coretypes.ResultBlock, fullTx bool) (map[string]any, error) {
 	number := block.Block.Height
@@ -259,10 +258,7 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *coretypes.ResultBlo
 		return nil, err
 	}
 
-	result, err := headerResponse(api.backend, block, header, gasUsed)
-	if err != nil {
-		return nil, err
-	}
+	result := headerFields(block, header, gasUsed)
 	result["size"] = hexutil.Uint64(block.Block.Size()) //nolint:gosec // G115: block size is positive.
 	result["uncles"] = []common.Hash{}                  // inapplicable to Sei
 	result["transactions"] = transactions
@@ -300,40 +296,19 @@ func encodeHeader(ctx context.Context, backend Backend, store receiptdb.ReceiptS
 	if err != nil {
 		return nil, err
 	}
-	return headerResponse(backend, block, header, gasUsed)
-}
-
-// headerResponse returns the Ethereum JSON header fields of block, whose execution header is header.
-// mixHash is the PREVRANDAO the block executed at. nonce, sha3Uncles, difficulty and extraData are
-// always their zero value, and logsBloom is always zero.
-func headerResponse(backend Backend, block *coretypes.ResultBlock, header *ethtypes.Header, gasUsed uint64) (map[string]any, error) {
-	mixHash, err := prevRandao(backend, header)
-	if err != nil {
-		return nil, err
-	}
-	return headerFields(block, header, mixHash, gasUsed), nil
-}
-
-// prevRandao returns the PREVRANDAO header's block executed at.
-func prevRandao(backend Backend, header *ethtypes.Header) (common.Hash, error) {
-	blockCtx, err := backend.EvmBlockContext(header)
-	if err != nil {
-		return common.Hash{}, fmt.Errorf("block %s context: %w", header.Number, err)
-	}
-	if blockCtx.Random == nil {
-		return common.Hash{}, fmt.Errorf("block %s context has no PREVRANDAO", header.Number)
-	}
-	return *blockCtx.Random, nil
+	return headerFields(block, header, gasUsed), nil
 }
 
 // headerFields returns the Ethereum JSON header fields of block, whose execution header is header.
-func headerFields(block *coretypes.ResultBlock, header *ethtypes.Header, mixHash common.Hash, gasUsed uint64) map[string]any {
+// mixHash is the block's PREVRANDAO. nonce, sha3Uncles, difficulty and extraData are always their
+// zero value, and logsBloom is always zero.
+func headerFields(block *coretypes.ResultBlock, header *ethtypes.Header, gasUsed uint64) map[string]any {
 	return map[string]any{
 		"number":           (*hexutil.Big)(big.NewInt(block.Block.Height)),
 		"hash":             common.BytesToHash(block.BlockID.Hash),
 		"parentHash":       common.BytesToHash(block.Block.LastBlockID.Hash),
 		"nonce":            ethtypes.BlockNonce{}, // inapplicable to Sei
-		"mixHash":          mixHash,
+		"mixHash":          header.MixDigest,
 		"sha3Uncles":       ethtypes.EmptyUncleHash, // inapplicable to Sei
 		"logsBloom":        ethtypes.Bloom{},
 		"stateRoot":        common.BytesToHash(block.Block.AppHash),
