@@ -177,7 +177,7 @@ func randomGenesisDoc() *GenesisDoc {
 		InitialHeight:   1000,
 		Validators:      []GenesisValidator{{pubkey.Address(), pubkey, 10, "myval"}},
 		ConsensusParams: DefaultConsensusParams(),
-		Autobahn:        utils.Some(DefaultAutobahnParams()),
+		Autobahn:        utils.Some(AutobahnParams{}),
 		AppHash:         []byte{1, 2, 3},
 	}
 }

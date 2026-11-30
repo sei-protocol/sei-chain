@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
@@ -28,9 +29,7 @@ func TestAutobahnParamsValidate(t *testing.T) {
 		{"just too long", time.Second, time.Second + time.Nanosecond, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			params := DefaultAutobahnParams()
-			params.ViewTimeout = tc.timeout
-			params.MinRoadBlockInterval = tc.interval
+			params := AutobahnParams{ViewTimeout: utils.Some(tc.timeout), MinRoadBlockInterval: utils.Some(tc.interval)}
 			doc := &GenesisDoc{ChainID: "test-chain", Autobahn: utils.Some(params)}
 			if !tc.valid {
 				require.Error(t, params.Validate())
@@ -48,58 +47,97 @@ func TestAutobahnParamsValidate(t *testing.T) {
 	}
 }
 
-func TestAutobahnParamsIntervalJSON(t *testing.T) {
-	raw := []byte(`{"chain_id":"test-chain","autobahn":{"view_timeout":"1500000000","min_road_block_interval":"500000000"}}`)
-	doc, err := GenesisDocFromJSON(raw)
-	require.NoError(t, err)
-	require.Equal(t, 500*time.Millisecond, doc.Autobahn.OrPanic("expected Autobahn params").MinRoadBlockInterval)
-
-	raw = []byte(`{"chain_id":"test-chain","autobahn":{"view_timeout":"1500000000"}}`)
-	doc, err = GenesisDocFromJSON(raw)
-	require.NoError(t, err)
-	require.Equal(t, time.Duration(0), doc.Autobahn.OrPanic("expected Autobahn params").MinRoadBlockInterval)
-	require.NoError(t, DefaultAutobahnParams().Validate())
+func TestAutobahnParamsPartialJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		raw   string
+		want  AutobahnParams
+		view  time.Duration
+		road  time.Duration
+		epoch atypes.RoadHeight
+		lane  time.Duration
+	}{
+		{"empty", `{}`, AutobahnParams{}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
+		{"view only", `{"view_timeout":"3000000000"}`, AutobahnParams{ViewTimeout: utils.Some(3 * time.Second)}, 3 * time.Second, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
+		{"road only", `{"min_road_block_interval":"500000000"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(500 * time.Millisecond)}, 1500 * time.Millisecond, 500 * time.Millisecond, 108000, 150 * time.Millisecond},
+		{"explicit unlimited", `{"min_road_block_interval":"0"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(time.Duration(0))}, 1500 * time.Millisecond, 0, 108000, 150 * time.Millisecond},
+		{"epoch only", `{"epoch_length":"3"}`, AutobahnParams{EpochLength: utils.Some(atypes.RoadHeight(3))}, 1500 * time.Millisecond, 200 * time.Millisecond, 3, 150 * time.Millisecond},
+		{"lane only", `{"lane_block_interval":"50000000"}`, AutobahnParams{LaneBlockInterval: utils.Some(50 * time.Millisecond)}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 50 * time.Millisecond},
+		{"null fields", `{"view_timeout":null,"min_road_block_interval":null,"epoch_length":null,"lane_block_interval":null}`, AutobahnParams{}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":` + tc.raw + `}`))
+			require.NoError(t, err)
+			params := doc.Autobahn.OrPanic("expected Autobahn params")
+			require.Equal(t, tc.want, params)
+			require.Equal(t, tc.view, params.GetViewTimeout())
+			require.Equal(t, tc.road, params.GetMinRoadBlockInterval())
+			require.Equal(t, tc.epoch, params.GetEpochLength())
+			require.Equal(t, tc.lane, params.GetLaneBlockInterval())
+			require.NoError(t, params.Validate())
+			require.NoError(t, doc.ValidateAndComplete())
+			require.Equal(t, utils.Some(tc.want), doc.Autobahn)
+			encoded, err := json.Marshal(doc)
+			require.NoError(t, err)
+			decoded, err := GenesisDocFromJSON(encoded)
+			require.NoError(t, err)
+			require.Equal(t, doc.Autobahn, decoded.Autobahn)
+		})
+	}
 }
 
-func TestAutobahnParamsLaneBlockInterval(t *testing.T) {
-	// An absent lane_block_interval is filled with the default during validation.
-	doc, err := GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":{"view_timeout":"1500000000"}}`))
-	require.NoError(t, err)
-	require.Equal(t, 150*time.Millisecond, doc.Autobahn.OrPanic("expected Autobahn params").LaneBlockInterval)
-
-	// An explicit value is kept.
-	doc, err = GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":{"view_timeout":"1500000000","lane_block_interval":"50000000"}}`))
-	require.NoError(t, err)
-	require.Equal(t, 50*time.Millisecond, doc.Autobahn.OrPanic("expected Autobahn params").LaneBlockInterval)
-
-	// A negative value is rejected.
-	_, err = GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":{"view_timeout":"1500000000","lane_block_interval":"-1"}}`))
-	require.Error(t, err)
-
-	// Validate rejects a zero interval, since only ValidateAndComplete fills it.
-	unfilled := DefaultAutobahnParams()
-	unfilled.LaneBlockInterval = 0
-	require.Error(t, unfilled.Validate())
+func TestAutobahnParamsInvalidOverrides(t *testing.T) {
+	for _, raw := range []string{
+		`{"view_timeout":"0"}`,
+		`{"view_timeout":"100000000"}`,
+		`{"min_road_block_interval":"-1"}`,
+		`{"epoch_length":"0"}`,
+		`{"epoch_length":"-1"}`,
+		`{"lane_block_interval":"0"}`,
+		`{"lane_block_interval":"-1"}`,
+		`{"view_timeout":1500000000}`,
+		`{"min_road_block_interval":200000000}`,
+		`{"epoch_length":3}`,
+		`{"lane_block_interval":150000000}`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			_, err := GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":` + raw + `}`))
+			require.Error(t, err)
+		})
+	}
 }
 
 func TestAutobahnParamsIntervalEncoding(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		interval time.Duration
-		want     string
+		name   string
+		params AutobahnParams
+		want   string
 	}{
-		{"default interval", DefaultAutobahnParams().MinRoadBlockInterval, `{"view_timeout":"1500000000","min_road_block_interval":"200000000","epoch_length":"108000","lane_block_interval":"150000000"}`},
-		{"unlimited includes zero interval", 0, `{"view_timeout":"1500000000","min_road_block_interval":"0","epoch_length":"108000","lane_block_interval":"150000000"}`},
-		{"limited includes interval", 500 * time.Millisecond, `{"view_timeout":"1500000000","min_road_block_interval":"500000000","epoch_length":"108000","lane_block_interval":"150000000"}`},
+		{"unset fields are omitted", AutobahnParams{}, `{}`},
+		{"road override", AutobahnParams{MinRoadBlockInterval: utils.Some(200 * time.Millisecond)}, `{"min_road_block_interval":"200000000"}`},
+		{"explicit zero is retained", AutobahnParams{MinRoadBlockInterval: utils.Some(time.Duration(0))}, `{"min_road_block_interval":"0"}`},
+		{"all overrides", AutobahnParams{ViewTimeout: utils.Some(1500 * time.Millisecond), MinRoadBlockInterval: utils.Some(500 * time.Millisecond), EpochLength: utils.Some(atypes.RoadHeight(108000)), LaneBlockInterval: utils.Some(150 * time.Millisecond)}, `{"view_timeout":"1500000000","min_road_block_interval":"500000000","epoch_length":"108000","lane_block_interval":"150000000"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			params := DefaultAutobahnParams()
-			params.MinRoadBlockInterval = tc.interval
-			data, err := json.Marshal(params)
+			encoded, err := json.Marshal(tc.params)
 			require.NoError(t, err)
-			require.Equal(t, tc.want, string(data))
+			require.Equal(t, tc.want, string(encoded))
+			var decoded AutobahnParams
+			require.NoError(t, json.Unmarshal(encoded, &decoded))
+			require.Equal(t, tc.params, decoded)
 		})
 	}
+}
+
+func TestAutobahnParamsJSONUpdates(t *testing.T) {
+	params := AutobahnParams{ViewTimeout: utils.Some(3 * time.Second), MinRoadBlockInterval: utils.Some(time.Duration(0))}
+	require.NoError(t, json.Unmarshal([]byte(`{"epoch_length":"3"}`), &params))
+	require.Equal(t, 3*time.Second, params.GetViewTimeout())
+	require.Equal(t, time.Duration(0), params.GetMinRoadBlockInterval())
+	require.Equal(t, atypes.RoadHeight(3), params.GetEpochLength())
+	require.NoError(t, json.Unmarshal([]byte(`{"min_road_block_interval":null}`), &params))
+	require.False(t, params.MinRoadBlockInterval.IsPresent())
+	require.Equal(t, 200*time.Millisecond, params.GetMinRoadBlockInterval())
 }
 
 func TestGenesisPreservesAbsentAutobahn(t *testing.T) {

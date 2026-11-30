@@ -20,7 +20,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -255,9 +254,9 @@ func TestInitChainThenFinalize(t *testing.T) {
 
 // newTestExecutor returns an executor of cfg's app over the blocks store makes
 // durable.
-func newTestExecutor(cfg *GigaRouterCommonConfig, store *blockstore.Store, signer *abevm.Signer) *execution.Executor {
+func newTestExecutor(cfg *GigaRouterCommonConfig, genDoc *tmtypes.GenesisDoc, store *blockstore.Store, signer *abevm.Signer) *execution.Executor {
 	return execution.New(&execution.Config{
-		GenDoc:            cfg.GenDoc,
+		GenDoc:            genDoc,
 		App:               cfg.App,
 		AppHashBuilder:    cfg.AppHashBuilder,
 		BlockStore:        store,
@@ -291,10 +290,4 @@ func checkAppStateExtension(want, got testAppState) error {
 	}
 	want.Blocks = slices.Concat(want.Blocks, extra)
 	return utils.TestDiff(want, got)
-}
-
-func testAutobahnParams() utils.Option[tmtypes.AutobahnParams] {
-	params := tmtypes.DefaultAutobahnParams()
-	params.MinRoadBlockInterval = consensus.TestMinRoadBlockInterval
-	return utils.Some(params)
 }

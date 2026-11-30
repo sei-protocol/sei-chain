@@ -58,7 +58,6 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		InitialHeight:   1,
 		AppState:        testAppStateJSON(rng),
 		ConsensusParams: cp,
-		Autobahn:        testAutobahnParams(),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
 
@@ -80,7 +79,6 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		PersistentStateDir: dir,
 		App:                proxyApp,
 		AppHashBuilder:     newPublishingAppHashBuilder(),
-		GenDoc:             genDoc,
 		EnableEvmProxy:     true,
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
