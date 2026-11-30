@@ -113,7 +113,14 @@ func (env *gigaEvmTestFixture) setEvmProxy(client *ethrpc.Client) {
 
 func newAutobahnEnvWithSigner(t *testing.T, rng utils.Rng, validator bool, app *abevm.Proxy, signer *abevm.Signer) *gigaEvmTestFixture {
 	t.Helper()
-	committee, keys := atypes.GenCommittee(rng, 1)
+	return newAutobahnEnvWithCommittee(t, rng, validator, app, signer, 1)
+}
+
+// newAutobahnEnvWithCommittee returns a router fixture over a genesis committee
+// of n validators. A validator router runs as the first of them.
+func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, app *abevm.Proxy, signer *abevm.Signer, n int) *gigaEvmTestFixture {
+	t.Helper()
+	committee, keys := atypes.GenCommittee(rng, n)
 	valKey := keys[0]
 	nodeKey := NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	genDoc := &types.GenesisDoc{
@@ -128,6 +135,12 @@ func newAutobahnEnvWithSigner(t *testing.T, rng utils.Rng, validator bool, app *
 			Key:      nodeKey.Public(),
 			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
 		},
+	}
+	for _, key := range keys[1:] {
+		addrs[key.Public()] = GigaNodeAddr{
+			Key:      makeKey(rng).Public(),
+			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
+		}
 	}
 	blockStore := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, blockStore.Close()) })

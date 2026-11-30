@@ -3,6 +3,7 @@ package p2p
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -135,6 +138,76 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	rb, err := router.BlockByHash(t.Context(), common.Hash{})
 	require.NoError(t, err)
 	require.False(t, rb.IsPresent())
+}
+
+// laneNumberService answers both forwarded EVM calls with the number of its
+// lane, so a test can tell which lane a call reached.
+type laneNumberService struct{ lane uint64 }
+
+func (s *laneNumberService) SendRawTransaction(context.Context, hexutil.Bytes) (common.Hash, error) {
+	return common.BigToHash(new(big.Int).SetUint64(s.lane)), nil
+}
+
+func (s *laneNumberService) GetTransactionCount(context.Context, common.Address, ethrpc.BlockNumberOrHash) (hexutil.Uint64, error) {
+	return hexutil.Uint64(s.lane), nil
+}
+
+func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
+	rng := utils.TestRng()
+	app := abevm.NewProxy(broadcastEVMApp{})
+	env := newAutobahnEnvWithCommittee(t, rng, false, app, newTestSigner(app.EvmChainID(), 0), 5)
+	committee := env.common.data.Anchor().Load().NextHeightEpoch().Committee()
+	// Every lane but the first has a client that answers with the lane's number.
+	laneNumber := map[atypes.PublicKey]uint64{}
+	clients := map[atypes.PublicKey]*ethrpc.Client{}
+	for i := 1; i < committee.Lanes().Len(); i++ {
+		v := committee.Lanes().At(i).Validator
+		laneNumber[v] = uint64(i)
+		clients[v] = newShardProxy(t, &laneNumberService{lane: uint64(i)})
+	}
+	for proxies := range env.common.proxies.Lock() {
+		for v, client := range clients {
+			proxies[v] = client
+		}
+	}
+	picker := env.common.lanePickers.OrPanic("a full node has lane pickers").ForCommittee(committee)
+	reachable := func(v atypes.PublicKey) bool { _, ok := clients[v]; return ok }
+	signer := ethtypes.LatestSignerForChainID(big.NewInt(1))
+
+	for range 40 {
+		tx := signedEVMStateTestTx(t, 0)
+		sender := utils.OrPanic1(ethtypes.Sender(signer, tx))
+		want := laneNumber[picker.Pick(sender, reachable).OrPanic("no reachable lane")]
+
+		hash, err := env.Router.InsertTx(t.Context(), utils.OrPanic1(tx.MarshalBinary()))
+		require.NoError(t, err)
+		nonce, err := env.Router.EvmPendingNonce(t.Context(), sender)
+		require.NoError(t, err)
+
+		require.Equal(t, want, new(big.Int).SetBytes(hash[:]).Uint64())
+		require.Equal(t, want, nonce)
+	}
+}
+
+func TestGigaFullnode_EachRouterDrawsItsOwnLaneSeed(t *testing.T) {
+	rng := utils.TestRng()
+	first := newAutobahnFullnodeEnv(t, rng).common
+	second := newAutobahnFullnodeEnv(t, rng).common
+	committee, _ := atypes.GenCommittee(rng, 10)
+	senders := genSenders(rng, 1000)
+
+	firstLanes := pickLanes(first.lanePickers.OrPanic("a full node has lane pickers").ForCommittee(committee), senders, allReachable)
+	secondLanes := pickLanes(second.lanePickers.OrPanic("a full node has lane pickers").ForCommittee(committee), senders, allReachable)
+
+	// Routers with independent seeds agree on about 1/10 of the senders, and
+	// routers with one seed agree on all of them.
+	same := 0
+	for i := range senders {
+		if firstLanes[i] == secondLanes[i] {
+			same++
+		}
+	}
+	require.Less(t, float64(same)/float64(len(senders)), 0.3)
 }
 
 func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) {
