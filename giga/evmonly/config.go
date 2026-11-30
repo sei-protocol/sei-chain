@@ -81,7 +81,15 @@ func DefaultChainConfig() *params.ChainConfig {
 	cfg.AmsterdamTime = nil
 	cfg.BogotaTime = nil
 	cfg.UBTTime = nil
-	cfg.SeiCoinbaseReceivesBaseFee = true
-	cfg.SeiSstoreSetGasEIP2200 = new(SstoreSetGas)
+	applySeiRules(&cfg)
 	return &cfg
+}
+
+// applySeiRules sets the rules every EVM-only chain config runs with: the base fee is paid to the
+// coinbase, and a new storage slot costs SstoreSetGas unless cfg sets its own price.
+func applySeiRules(cfg *params.ChainConfig) {
+	cfg.SeiCoinbaseReceivesBaseFee = true
+	if cfg.SeiSstoreSetGasEIP2200 == nil {
+		cfg.SeiSstoreSetGasEIP2200 = new(SstoreSetGas)
+	}
 }
