@@ -299,3 +299,88 @@ func TestBenchProgramState(t *testing.T) {
 		require.Contains(t, res["error"].(map[string]interface{})["message"].(string), "snapshot view")
 	}
 }
+
+// ---------- first-access mode (bench_access.go; the SLOAD cache-miss pilot) ----------
+
+func TestBenchFirstAccess(t *testing.T) {
+	const n = 4
+	contract := "0x00000000000000000000000000000000c0de0003"
+	var keyHex, valHex []interface{}
+	for i := 0; i < n; i++ {
+		var k, v [32]byte
+		k[31] = byte(0x20 + i)
+		v[0], v[31] = 0xbb, byte(i+1)
+		keyHex = append(keyHex, "0x"+hex.EncodeToString(k[:]))
+		valHex = append(valHex, "0x"+hex.EncodeToString(v[:]))
+	}
+	req := map[string]interface{}{
+		"name": "access/cold", "contract": contract, "keys": keyHex,
+		"runs": []interface{}{"B", "F", "B", "R", "B", "W"}, "wValues": valHex,
+		"warm": false, "prepare": true, "view": "check", "traceLevel": 1, "diag": true, "pinCpu": -1,
+	}
+	res := sendRequestGoodWithNamespace(t, "debug", "benchFirstAccess", req)
+	require.Nil(t, res["error"], "%v", res)
+	r := res["result"].(map[string]interface{})
+	require.Nil(t, r["gateNote"], "%v", r["gateNote"])
+	require.Contains(t, r["view"].(string), "check@")
+	require.NotNil(t, r["store"])
+	runs := r["runs"].([]interface{})
+	require.Len(t, runs, 6)
+	zero := "0x" + hex.EncodeToString(make([]byte, 32))
+	for i, want := range []string{"B", "F", "B", "R", "B", "W"} {
+		run := runs[i].(map[string]interface{})
+		require.Equal(t, want, run["run"])
+		require.Nil(t, run["note"], "run %d: %v", i, run["note"])
+		require.Greater(t, run["ns"].(float64), 0.0)
+		counts := run["counts"].(map[string]interface{})
+		switch want {
+		case "B":
+			require.Nil(t, run["values"])
+			require.EqualValues(t, 0, counts["getState"])
+			require.EqualValues(t, 128+2500+n*9, run["timedGas"], "control section")
+		case "F", "R":
+			require.EqualValues(t, n, counts["getState"])
+			require.EqualValues(t, n, counts["addSlotToAccessList"], "protocol-cold: every slot enters the access list")
+			require.EqualValues(t, 128+2500+n*(9+2100), run["timedGas"])
+			vals := run["values"].([]interface{})
+			require.Len(t, vals, n)
+			for _, v := range vals {
+				require.Equal(t, zero, v, "the address has no storage")
+			}
+			tr := run["trace"].(map[string]interface{})
+			require.EqualValues(t, 1, tr["level"])
+			require.EqualValues(t, n, tr["keysNone"].(float64)+tr["keysOne"].(float64)+tr["keysMore"].(float64))
+		case "W":
+			require.EqualValues(t, 2*n, counts["getState"], "SSTORE reads the old value, then the SLOAD")
+			require.EqualValues(t, 128+2500+n*(9+100), run["timedGas"], "written slots are warm")
+			vals := run["values"].([]interface{})
+			for i, v := range vals {
+				require.Equal(t, valHex[i], v)
+			}
+		}
+	}
+
+	// protocol-warm: the slots enter the access list through the interface, no read
+	req["name"], req["warm"], req["runs"] = "access/warm", true, []interface{}{"F", "B"}
+	res = sendRequestGoodWithNamespace(t, "debug", "benchFirstAccess", req)
+	require.Nil(t, res["error"], "%v", res)
+	r = res["result"].(map[string]interface{})
+	require.Nil(t, r["gateNote"], "%v", r["gateNote"])
+	f := r["runs"].([]interface{})[0].(map[string]interface{})
+	require.EqualValues(t, 128+2500+n*(9+100), f["timedGas"])
+	require.EqualValues(t, 0, f["counts"].(map[string]interface{})["addSlotToAccessList"])
+
+	// a sealed view is reported, available or not
+	req["view"] = "sealed"
+	res = sendRequestGoodWithNamespace(t, "debug", "benchFirstAccess", req)
+	if res["error"] == nil {
+		require.Contains(t, res["result"].(map[string]interface{})["view"].(string), "sealed@")
+	} else {
+		require.Contains(t, res["error"].(map[string]interface{})["message"].(string), "sealed view")
+	}
+
+	// bad input
+	req["view"], req["runs"] = "check", []interface{}{"X"}
+	res = sendRequestGoodWithNamespace(t, "debug", "benchFirstAccess", req)
+	require.NotNil(t, res["error"])
+}

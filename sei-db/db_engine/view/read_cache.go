@@ -303,7 +303,12 @@ func (c *readCache) LookupWLocked(
 
 // ResolveUnlocked completes a read classified by LookupWLocked. It submits the DB read when this
 // caller owns scheduling, and may block until the in-flight read completes.
-func (c *readCache) ResolveUnlocked(key []byte, outcome lookupOutcome) ([]byte, bool, error) {
+//
+// probe is the experiment-only read trace's event for this read (read_trace.go), nil when the read is
+// not traced. A traced read that this caller schedules goes through the engine's TracedGet when the
+// tracer's level asks for it and the engine offers one; the engine statistics land on the probe
+// before the result is delivered over the channel, so the reader sees them once the pull returns.
+func (c *readCache) ResolveUnlocked(key []byte, outcome lookupOutcome, probe *ReadEvent) ([]byte, bool, error) {
 	if outcome.immediate {
 		c.metrics.reportCacheHits(1)
 		return outcome.value, outcome.found, nil
@@ -315,14 +320,35 @@ func (c *readCache) ResolveUnlocked(key []byte, outcome lookupOutcome) ([]byte, 
 	if outcome.needsSchedule {
 		entry := outcome.entry
 		ch := outcome.valueChan
-		c.readPool.Submit(func() {
-			value, _, readErr := c.readFromDB(key)
-			entry.injectValueUnlocked(key, ch, readResult{value: value, err: readErr})
-		})
+		var traced types.TracedReader
+		if probe != nil && traceLevel() >= 2 {
+			traced, _ = c.db.(types.TracedReader)
+		}
+		if traced != nil {
+			c.readPool.Submit(func() {
+				value, st, readErr := traced.TracedGet(key)
+				if readErr != nil && errors.Is(readErr, errorutils.ErrNotFound) {
+					value, readErr = nil, nil
+				} else if readErr != nil {
+					readErr = fmt.Errorf("failed to read value from database: %w", readErr)
+				}
+				probe.DB = &st
+				entry.injectValueUnlocked(key, ch, readResult{value: value, err: readErr})
+			})
+		} else {
+			c.readPool.Submit(func() {
+				value, _, readErr := c.readFromDB(key)
+				entry.injectValueUnlocked(key, ch, readResult{value: value, err: readErr})
+			})
+		}
 	}
 
 	result, err := threading.InterruptiblePull(c.ctx, outcome.valueChan)
-	c.metrics.reportCacheMissLatency(time.Since(startTime))
+	wait := time.Since(startTime)
+	c.metrics.reportCacheMissLatency(wait)
+	if probe != nil {
+		probe.Wait = wait
+	}
 	if err != nil {
 		// The pull is interrupted only by ctx cancellation, which means the manager is shutting
 		// down; report the manager's shutdown error per the Close contract.

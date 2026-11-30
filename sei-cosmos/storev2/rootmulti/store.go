@@ -514,6 +514,14 @@ func (rs *Store) CacheMultiStoreForExport(version int64) (types.CacheMultiStore,
 }
 
 // SnapshotSCStore returns an O(1) SC snapshot, or nil when flatkv is engaged.
+// SCStore returns the live state-commit store. Experiment-only surface (the gas-repricing SLOAD
+// cache-miss pilot asserts the composite store's FlatKV accessor on it); never write through it.
+func (rs *Store) SCStore() sctypes.Committer {
+	rs.mtx.RLock()
+	defer rs.mtx.RUnlock()
+	return rs.scStore
+}
+
 func (rs *Store) SnapshotSCStore() sctypes.Committer {
 	rs.mtx.RLock()
 	defer rs.mtx.RUnlock()

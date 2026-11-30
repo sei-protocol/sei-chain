@@ -649,6 +649,13 @@ func (cs *CompositeCommitStore) requirePinnedModeMatchesMigration() error {
 }
 
 // loadFlatKV returns the flatKV backend, or nil when none is open.
+// FlatKV returns the flatkv backend currently engaged, or nil while the store runs on memiavl alone.
+// Experiment-only surface (the gas-repricing SLOAD cache-miss pilot opens a sealed read view on it);
+// the returned store is the live one, not a copy, and must not be written through.
+func (cs *CompositeCommitStore) FlatKV() gigatypes.LiveStateStore {
+	return cs.loadFlatKV()
+}
+
 func (cs *CompositeCommitStore) loadFlatKV() gigatypes.LiveStateStore {
 	if store := cs.flatKV.Load(); store != nil {
 		return *store
