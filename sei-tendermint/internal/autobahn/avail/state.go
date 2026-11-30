@@ -532,16 +532,20 @@ func (s *State) WaitForCapacity(ctx context.Context, lane types.LaneID, toProduc
 
 // GetLaneQCs returns the available lane QCs for a proposal at idx.
 // Load ConsensusSpec() first, then call GetLaneQCs with that spec's Height().
-// It returns None if the current height differs from idx, including if the
-// height changed between the two calls. Some with an empty map means the height
-// still matches but no lane QCs are available. Lane QCs are intentionally NOT included
-// in the ConsensusSpec, so that they can be fetched separately for each consensus view.
-func (s *State) GetLaneQCs(idx types.RoadHeight) utils.Option[map[types.LaneID]*types.LaneQC] {
+// It returns None if the height has advanced past idx between the two calls,
+// and an error if idx is ahead of the current height. Some with an empty map
+// means the height still matches but no lane QCs are available.
+// Lane QCs are intentionally NOT included in the ConsensusSpec, so that they
+// can be fetched separately for each consensus view.
+func (s *State) GetLaneQCs(idx types.RoadHeight) (utils.Option[map[types.LaneID]*types.LaneQC], error) {
 	laneQCs := map[types.LaneID]*types.LaneQC{}
 	for inner := range s.inner.Lock() {
 		spec := inner.consensusSpec.Load()
-		if spec.Height() != idx {
-			return utils.None[map[types.LaneID]*types.LaneQC]()
+		if idx > spec.Height() {
+			return utils.None[map[types.LaneID]*types.LaneQC](), fmt.Errorf("requested road height %d is ahead of consensus height %d", idx, spec.Height())
+		}
+		if idx < spec.Height() {
+			return utils.None[map[types.LaneID]*types.LaneQC](), nil
 		}
 		for lane := range spec.Epoch.Committee().Lanes().All() {
 			first := types.LaneRangeOpt(spec.CommitQC, lane).Next()
@@ -557,7 +561,7 @@ func (s *State) GetLaneQCs(idx types.RoadHeight) utils.Option[map[types.LaneID]*
 			}
 		}
 	}
-	return utils.Some(laneQCs)
+	return utils.Some(laneQCs), nil
 }
 
 // LaneTip is how far one lane's blocks have reached on this node.
