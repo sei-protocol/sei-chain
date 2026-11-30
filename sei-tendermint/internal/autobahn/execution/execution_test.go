@@ -404,17 +404,41 @@ func gasUsedTotal(t *testing.T) float64 {
 	return m.GetCounter().GetValue()
 }
 
+// publishWaitingApp is a recordingApp whose FinalizeBlock at road waitAt first waits until executor
+// has published road published.
+type publishWaitingApp struct {
+	*recordingApp
+	executor  *Executor
+	waitAt    atypes.RoadHeight
+	published atypes.RoadHeight
+}
+
+func (a *publishWaitingApp) FinalizeBlock(
+	ctx context.Context,
+	req abevm.FinalizeBlockReq,
+) (abevm.FinalizeBlockResp, error) {
+	if req.Height == a.waitAt {
+		if err := waitExecuted(ctx, a.executor, a.published); err != nil {
+			return abevm.FinalizeBlockResp{}, err
+		}
+	}
+	return a.recordingApp.FinalizeBlock(ctx, req)
+}
+
 // TestRunCountsGasOnlyAfterFinalization verifies that a block's gas is counted only
 // once the app has finalized it.
 func TestRunCountsGasOnlyAfterFinalization(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 2)
 	require.NoError(t, env.write(0, 2, true))
-	app := newRecordingApp(env.events, 0)
-	for state := range app.state.Lock() {
+	recording := newRecordingApp(env.events, 0)
+	for state := range recording.state.Lock() {
 		state.failFinalizeAt = utils.Some(int64(env.road(1)))
 	}
+	// Road 1 fails only once road 0 is published, so its failure cannot end Run first.
+	app := &publishWaitingApp{recordingApp: recording, waitAt: env.road(1), published: env.road(0)}
 	executor := env.executor(app)
+	app.executor = executor
 	before := gasUsedTotal(t)
 
 	require.ErrorIs(t, executor.Run(t.Context()), errFinalizeFailed)
