@@ -23,40 +23,65 @@ type lanePicker interface {
 type lanePickerEntry struct {
 	committee *atypes.Committee
 	picker    lanePicker
+	// prev is the entry that this entry replaced, with its own prev unset, so a
+	// cache holds at most two pickers.
+	prev *lanePickerEntry
 }
 
-// lanePickerCache holds the lanePicker of the latest committee it was asked
-// about. It is safe for concurrent use.
+// lookup returns the picker of committee c held by e or by the entry e replaced.
+func (e *lanePickerEntry) lookup(c *atypes.Committee) utils.Option[lanePicker] {
+	// e is nil until the cache receives its first committee.
+	if e == nil {
+		return utils.None[lanePicker]()
+	}
+	if e.committee == c {
+		return utils.Some(e.picker)
+	}
+	if e.prev != nil && e.prev.committee == c {
+		return utils.Some(e.prev.picker)
+	}
+	return utils.None[lanePicker]()
+}
+
+// lanePickerCache holds the lanePickers of the latest committee it was asked
+// about and of the committee before it. It is safe for concurrent use.
 type lanePickerCache struct {
-	newPicker func(*atypes.Committee) lanePicker
+	// newPicker runs under its mutex, so the cache builds one picker at a time.
+	newPicker utils.Mutex[func(*atypes.Committee) lanePicker]
 	latest    atomic.Pointer[lanePickerEntry]
 }
 
 // newLanePickerCache returns a lanePickerCache that builds the lanePicker of
 // each committee with newPicker.
 func newLanePickerCache(newPicker func(*atypes.Committee) lanePicker) *lanePickerCache {
-	return &lanePickerCache{newPicker: newPicker}
+	return &lanePickerCache{newPicker: utils.NewMutex(newPicker)}
 }
 
 // ForCommittee returns the lanePicker of committee c.
 func (p *lanePickerCache) ForCommittee(c *atypes.Committee) lanePicker {
-	latest := p.latest.Load()
-	if latest != nil && latest.committee == c {
-		return latest.picker
+	if picker, ok := p.latest.Load().lookup(c).Get(); ok {
+		return picker
 	}
-	next := &lanePickerEntry{committee: c}
-	if latest != nil && latest.picker.MatchesValidators(c) {
-		// A committee with the validators of the latest picker keeps that picker, so
-		// senders keep their lanes and the next lookup takes the pointer fast path.
-		next.picker = latest.picker
-	} else {
-		next.picker = p.newPicker(c)
+	for newPicker := range p.newPicker.Lock() {
+		// A caller that waited for the lock finds the picker that the caller before
+		// it stored, so concurrent callers with one new committee build it once.
+		latest := p.latest.Load()
+		if picker, ok := latest.lookup(c).Get(); ok {
+			return picker
+		}
+		next := &lanePickerEntry{committee: c}
+		if latest != nil {
+			next.prev = &lanePickerEntry{committee: latest.committee, picker: latest.picker}
+		}
+		if latest != nil && latest.picker.MatchesValidators(c) {
+			// A committee with the validators of the latest picker keeps that picker, so
+			// senders keep their lanes and the next lookup takes the pointer fast path.
+			next.picker = latest.picker
+		} else {
+			next.picker = newPicker(c)
+		}
+		p.latest.Store(next)
+		return next.picker
 	}
-	// Concurrent callers that see the same new committee may each build a
-	// picker. The pickers are equal, so whichever Store lands last is correct.
-	// A caller that holds an older committee may replace a newer entry. Each
-	// caller still gets the picker of its own committee, and the next caller
-	// with the newer committee builds again.
-	p.latest.Store(next)
-	return next.picker
+	panic("unreachable")
 }

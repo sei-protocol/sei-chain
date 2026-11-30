@@ -3,6 +3,7 @@ package p2p
 import (
 	"fmt"
 	"math"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -230,18 +231,71 @@ func TestLanePickerCache_RebuildsOnlyWhenValidatorsChange(t *testing.T) {
 	require.Equal(t, []*atypes.Committee{c, changed}, built)
 }
 
+func TestLanePickerCache_PreviousCommitteeKeepsItsPicker(t *testing.T) {
+	rng := utils.TestRng()
+	c1, _ := atypes.GenCommittee(rng, 10)
+	c2 := committeeWithout(c1, c1.Lanes().At(0).Validator)
+	seed := genLaneSeed(rng)
+	var built []*atypes.Committee
+	cache := newLanePickerCache(func(c *atypes.Committee) lanePicker {
+		built = append(built, c)
+		return newLaneRing(seed, c)
+	})
+
+	first := cache.ForCommittee(c1)
+	cache.ForCommittee(c2)
+
+	// A caller that still holds the committee before the latest one gets its
+	// picker without a build.
+	require.Equal(t, first, cache.ForCommittee(c1))
+	require.Equal(t, []*atypes.Committee{c1, c2}, built)
+}
+
+func TestLanePickerCache_SimultaneousCallersBuildOnce(t *testing.T) {
+	rng := utils.TestRng()
+	c, _ := atypes.GenCommittee(rng, 100)
+	seed := genLaneSeed(rng)
+	var builds atomic.Int64
+	cache := newLanePickerCache(func(c *atypes.Committee) lanePicker {
+		builds.Add(1)
+		return newLaneRing(seed, c)
+	})
+	gate := make(chan struct{})
+
+	// The callers wait at the gate, so they ask for the new committee together.
+	err := scope.Parallel(func(s scope.ParallelScope) error {
+		for range 32 {
+			s.Spawn(func() error {
+				if _, _, err := utils.RecvOrClosed(t.Context(), gate); err != nil {
+					return err
+				}
+				cache.ForCommittee(c)
+				return nil
+			})
+		}
+		close(gate)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), builds.Load())
+}
+
 func TestLanePickerCache_ConcurrentLookups(t *testing.T) {
 	rng := utils.TestRng()
 	c1, _ := atypes.GenCommittee(rng, 10)
 	c2 := committeeWithout(c1, c1.Lanes().At(0).Validator)
 	seed := genLaneSeed(rng)
-	cache := newLanePickerCache(func(c *atypes.Committee) lanePicker { return newLaneRing(seed, c) })
+	var builds atomic.Int64
+	cache := newLanePickerCache(func(c *atypes.Committee) lanePicker {
+		builds.Add(1)
+		return newLaneRing(seed, c)
+	})
 	senders := genSenders(rng, 100)
 	want1 := pickLanes(newLaneRing(seed, c1), senders, allReachable)
 	want2 := pickLanes(newLaneRing(seed, c2), senders, allReachable)
 
-	// Lookups alternate between two committees, so the cache keeps being replaced
-	// while other goroutines read it. Each lookup must still use its own committee.
+	// Lookups from eight goroutines alternate between two committees. Each lookup
+	// must use its own committee, and the cache builds each committee once.
 	err := scope.Parallel(func(s scope.ParallelScope) error {
 		for w := range 8 {
 			s.Spawn(func() error {
@@ -260,6 +314,7 @@ func TestLanePickerCache_ConcurrentLookups(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+	require.Equal(t, int64(2), builds.Load())
 }
 
 func BenchmarkLaneRingBuild(b *testing.B) {
