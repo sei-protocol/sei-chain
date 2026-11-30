@@ -469,7 +469,6 @@ func (cs *CompositeCommitStore) loadVersionReadOnly(targetVersion int64, allowPr
 		ro.storeFlatKV(flatKVStore)
 	}
 	if preMigration {
-		// Before the migration FlatKV isn't in the AppHash, so memIAVL alone is the full state.
 		ro.storeWriteMode(types.MemiavlOnly)
 	} else if err := ro.resolveCurrentWriteMode(false); err != nil {
 		return nil, fmt.Errorf("failed to resolve effective write mode for read-only handle: %w", err)
