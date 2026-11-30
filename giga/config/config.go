@@ -945,7 +945,7 @@ password = {{ printf "%q" .Giga.Archive.Password }}
 
 [giga.data_lake]
 # enabled writes this node's records to the data lake at bucket_url: every block and AppQC the block
-# store makes durable, keyed by road height and encoded as the block store encodes them, in its
+# store makes durable, keyed by road height and stored as the bytes the block store holds, in its
 # blocks/ and app_qcs/ directories. Writing runs in the background and never holds up the node, but
 # a node whose bucket cannot be opened refuses to start, so do not enable it on a validator.
 enabled = {{ .Giga.DataLake.Enabled }}

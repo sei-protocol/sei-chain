@@ -12,6 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 var logger = seilog.NewLogger("db", "datalake", "blocklake")
@@ -23,7 +24,7 @@ const (
 )
 
 // BlockDataLake writes the blocks and AppQCs of a block store to a data lake, in a store each keyed by road height,
-// encoded as the block store encodes them. Writing runs in the background and never holds up the block store.
+// as the bytes the block store holds. Writing runs in the background and never holds up the block store.
 type BlockDataLake struct {
 	// store is the block store whose records it writes.
 	store *blockstore.Store
@@ -122,17 +123,11 @@ func (l *BlockDataLake) firstBlockToWrite(ctx context.Context) (types.RoadHeight
 
 // writeBlock writes the block of road once the block store has made it durable.
 func (l *BlockDataLake) writeBlock(ctx context.Context, road types.RoadHeight) error {
-	block, err := l.store.WaitForBlock(ctx, road)
-	if errors.Is(err, types.ErrPruned) {
-		return fmt.Errorf("block %d was pruned from the block store before it was written: %w", road, err)
+	// At the head, WaitForBlock serves the block from memory without reading it.
+	if _, err := l.store.WaitForBlock(ctx, road); err != nil {
+		return readError("block", road, err)
 	}
-	if err != nil {
-		return fmt.Errorf("read block %d: %w", road, err)
-	}
-	if err := l.blocks.Put(ctx, uint64(road), blockstore.EncodeBlock(block)); err != nil {
-		return fmt.Errorf("write block %d: %w", road, err)
-	}
-	return nil
+	return writeRecord(ctx, l.blocks, "block", road, l.store.ReadBlockRecord)
 }
 
 // writeAppQCs writes every AppQC the block store has written from road next on, and returns the road of the next
@@ -147,20 +142,39 @@ func (l *BlockDataLake) writeAppQCs(ctx context.Context, next types.RoadHeight) 
 		next = l.store.First()
 	}
 	for ; next < status.NextAppQC; next++ {
-		appQC, err := l.store.ReadAppQC(next)
-		if errors.Is(err, types.ErrPruned) {
-			return next, fmt.Errorf("AppQC %d was pruned from the block store before it was written: %w", next, err)
-		}
-		if err != nil {
-			return next, fmt.Errorf("read AppQC %d: %w", next, err)
-		}
-		qc, ok := appQC.Get()
-		if !ok {
-			return next, fmt.Errorf("AppQC %d: %w", next, types.ErrNotFound)
-		}
-		if err := l.appQCs.Put(ctx, uint64(next), types.AppQCConv.Marshal(qc)); err != nil {
-			return next, fmt.Errorf("write AppQC %d: %w", next, err)
+		if err := writeRecord(ctx, l.appQCs, "AppQC", next, l.store.ReadAppQCRecord); err != nil {
+			return next, err
 		}
 	}
 	return next, nil
+}
+
+// writeRecord writes to lake, as stored, the record of kind that read returns for road.
+func writeRecord(
+	ctx context.Context,
+	lake datalaketypes.DataLake,
+	kind string,
+	road types.RoadHeight,
+	read func(types.RoadHeight) (utils.Option[[]byte], error),
+) error {
+	record, err := read(road)
+	if err != nil {
+		return readError(kind, road, err)
+	}
+	value, ok := record.Get()
+	if !ok {
+		return fmt.Errorf("%s %d: %w", kind, road, types.ErrNotFound)
+	}
+	if err := lake.Put(ctx, uint64(road), value); err != nil {
+		return fmt.Errorf("write %s %d: %w", kind, road, err)
+	}
+	return nil
+}
+
+// readError describes a failure to read the record of kind at road from the block store.
+func readError(kind string, road types.RoadHeight, err error) error {
+	if errors.Is(err, types.ErrPruned) {
+		return fmt.Errorf("%s %d was pruned from the block store before it was written: %w", kind, road, err)
+	}
+	return fmt.Errorf("read %s %d: %w", kind, road, err)
 }

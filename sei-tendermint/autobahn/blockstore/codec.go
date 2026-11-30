@@ -17,13 +17,8 @@ type record struct {
 	Aliases []*litttypes.SecondaryKey
 }
 
-// EncodeBlock returns the bytes the store keeps for block.
-func EncodeBlock(block *types.RoadBlock) []byte {
-	return encodeBlock(block).Value
-}
-
-// DecodeBlock decodes a road block from the bytes EncodeBlock returns. It returns an error if they are truncated or
-// disagree with the block they hold.
+// DecodeBlock decodes a road block from the bytes ReadBlockRecord returns. It returns an error if they are truncated
+// or disagree with the block they hold.
 func DecodeBlock(value []byte) (*types.RoadBlock, error) {
 	return decodeBlock(value)
 }

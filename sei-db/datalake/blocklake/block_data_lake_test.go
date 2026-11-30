@@ -36,7 +36,8 @@ func waitForRecords(t *testing.T, lake *BlockDataLake, next types.RoadHeight) {
 	}, time.Minute, time.Millisecond)
 }
 
-// requireRecords checks that lake holds exactly the blocks and AppQCs of roads [first, next), each as store encodes it.
+// requireRecords checks that lake holds exactly the blocks and AppQCs of roads [first, next), each as the bytes store
+// holds.
 func requireRecords(t *testing.T, lake *BlockDataLake, store *blockstore.Store, first, next types.RoadHeight) {
 	t.Helper()
 	for name, stored := range map[string]datalaketypes.DataLake{blocksStoreName: lake.blocks, appQCsStoreName: lake.appQCs} {
@@ -46,22 +47,22 @@ func requireRecords(t *testing.T, lake *BlockDataLake, store *blockstore.Store, 
 		require.Equal(t, uint64(next), stored.GetDurableWatermark(), name)
 	}
 	for road := first; road < next; road++ {
-		block, err := store.ReadBlock(road)
+		blockRecord, err := store.ReadBlockRecord(road)
 		require.NoError(t, err)
 		gotBlock, ok, err := lake.blocks.Get(t.Context(), uint64(road))
 		require.NoError(t, err)
 		require.True(t, ok, "block %d", road)
-		require.Equal(t, blockstore.EncodeBlock(block.OrPanic("stored block")), gotBlock, "block %d", road)
+		require.Equal(t, blockRecord.OrPanic("stored block"), gotBlock, "block %d", road)
 		decodedBlock, err := blockstore.DecodeBlock(gotBlock)
 		require.NoError(t, err)
 		require.Equal(t, road, decodedBlock.QC().Height())
 
-		appQC, err := store.ReadAppQC(road)
+		appQCRecord, err := store.ReadAppQCRecord(road)
 		require.NoError(t, err)
 		gotAppQC, ok, err := lake.appQCs.Get(t.Context(), uint64(road))
 		require.NoError(t, err)
 		require.True(t, ok, "AppQC %d", road)
-		require.Equal(t, types.AppQCConv.Marshal(appQC.OrPanic("stored AppQC")), gotAppQC, "AppQC %d", road)
+		require.Equal(t, appQCRecord.OrPanic("stored AppQC"), gotAppQC, "AppQC %d", road)
 		decodedAppQC, err := types.AppQCConv.Unmarshal(gotAppQC)
 		require.NoError(t, err)
 		require.Equal(t, road, decodedAppQC.Proposal().Height())

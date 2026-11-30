@@ -538,6 +538,33 @@ func (s *Store) ReadAppQC(n types.RoadHeight) (utils.Option[*types.AppQC], error
 	return utils.Some(appQC), nil
 }
 
+// ReadBlockRecord returns the bytes the store keeps for the block of road n, which DecodeBlock decodes. Reads below
+// First return ErrPruned.
+func (s *Store) ReadBlockRecord(n types.RoadHeight) (utils.Option[[]byte], error) {
+	return s.readRecord(n, (blockKey{Height: n}).encode())
+}
+
+// ReadAppQCRecord returns the bytes the store keeps for the AppQC of road n, which types.AppQCConv decodes. Reads
+// below First return ErrPruned.
+func (s *Store) ReadAppQCRecord(n types.RoadHeight) (utils.Option[[]byte], error) {
+	return s.readRecord(n, (appQCKey{Height: n}).encode())
+}
+
+// readRecord returns the bytes stored at key, the record of road n.
+func (s *Store) readRecord(n types.RoadHeight, key ledgerKey) (utils.Option[[]byte], error) {
+	if n < s.First() {
+		return utils.None[[]byte](), types.ErrPruned
+	}
+	value, exists, err := s.getRecord(key)
+	if err != nil {
+		return utils.None[[]byte](), fmt.Errorf("s.getRecord(): %w", err)
+	}
+	if !exists {
+		return utils.None[[]byte](), nil
+	}
+	return utils.Some(value), nil
+}
+
 // nextBlock returns the road of the next block to write, or 0 when the store is empty.
 func (s *Store) nextBlock() types.RoadHeight {
 	if current, ok := s.Status().Get(); ok {
