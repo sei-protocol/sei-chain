@@ -75,7 +75,7 @@ func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (com
 	}
 	hash := tx.Hash()
 	if client, ok := r.evmProxy(tx.Sender()).Get(); ok {
-		err := client.CallContext(ctx, &hash, "eth_sendRawTransaction", hexutil.Bytes(input))
+		err := callLane(ctx, client, &hash, "eth_sendRawTransaction", hexutil.Bytes(input))
 		return hash, err
 	}
 	mempool, ok := r.mempool.Get()
@@ -93,7 +93,7 @@ func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (com
 func (r *GigaRouterCommon) EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error) {
 	if client, ok := r.evmProxy(address).Get(); ok {
 		var nonce hexutil.Uint64
-		if err := client.CallContext(ctx, &nonce, "eth_getTransactionCount", address, ethrpc.BlockNumberOrHashWithNumber(ethrpc.PendingBlockNumber)); err != nil {
+		if err := callLane(ctx, client, &nonce, "eth_getTransactionCount", address, ethrpc.BlockNumberOrHashWithNumber(ethrpc.PendingBlockNumber)); err != nil {
 			return 0, err
 		}
 		return uint64(nonce), nil
@@ -103,4 +103,23 @@ func (r *GigaRouterCommon) EvmPendingNonce(ctx context.Context, address common.A
 		return 0, abevm.ErrPendingNonceUnavailable
 	}
 	return mp.EvmNextPendingNonce(address), nil
+}
+
+// callLane calls method on the EVM RPC client of a lane and returns an error
+// that does not identify the lane.
+func callLane(ctx context.Context, client *ethrpc.Client, result any, method string, args ...any) error {
+	err := client.CallContext(ctx, result, method, args...)
+	if err == nil {
+		return nil
+	}
+	// The caller's own cancellation or deadline wins over the transport error it caused.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	// A JSON-RPC error is the lane's answer to the call, such as a nonce rejection.
+	if _, ok := errors.AsType[ethrpc.Error](err); ok {
+		return err
+	}
+	// Any other error comes from the transport, and its text names the lane's address.
+	return abevm.ErrLaneUnavailable
 }

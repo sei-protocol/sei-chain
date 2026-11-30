@@ -146,6 +146,31 @@ func TestGigaInsertTxReturnsProxyErrorWithoutLocalFallback(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestGigaLaneTransportErrorHidesLaneAddress(t *testing.T) {
+	server := ethrpc.NewServer()
+	lane := httptest.NewServer(server.WebsocketHandler([]string{"*"}))
+	laneAddr := lane.Listener.Addr().String()
+	client, err := ethrpc.DialWebsocket(t.Context(), "ws://"+laneAddr, "")
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+	env := newAutobahnProxyEnv(t, utils.TestRng(), false, client)
+	// The lane drops the WebSocket connection after the full node registered its client.
+	server.Stop()
+	lane.CloseClientConnections()
+	lane.Close()
+
+	tx := signedEVMStateTestTx(t, 0)
+	_, sendErr := env.Router.InsertTx(t.Context(), utils.OrPanic1(tx.MarshalBinary()))
+	_, nonceErr := env.Router.EvmPendingNonce(t.Context(), common.Address{1})
+
+	for _, err := range []error{sendErr, nonceErr} {
+		require.ErrorIs(t, err, abevm.ErrLaneUnavailable)
+		// The property under test is the text itself. An RPC caller must not learn
+		// which validator the full node picked for the sender.
+		require.NotContains(t, err.Error(), laneAddr)
+	}
+}
+
 func TestGigaInsertTxFallsBackToLocalMempool(t *testing.T) {
 	tx := signedEVMStateTestTx(t, 0)
 	env := newAutobahnBroadcastEnv(t, utils.TestRng())

@@ -18,6 +18,10 @@ type RawTx []byte
 // a local mempool can serve the pending nonce.
 var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local mempool and the sender's lane is not connected")
 
+// ErrLaneUnavailable indicates that a call to the EVM RPC of the sender's lane
+// failed before the lane answered.
+var ErrLaneUnavailable = errors.New("the sender's lane is unavailable")
+
 // ResponseInfo describes the application's committed state.
 type ResponseInfo struct {
 	LastBlockHeight  int64
