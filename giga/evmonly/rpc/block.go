@@ -413,7 +413,6 @@ func rpcBlock(block *abevm.EvmBlock) *coretypes.ResultBlock {
 		BlockID: tmtypes.BlockID{Hash: block.Hash.Bytes()},
 		Block: &tmtypes.Block{
 			Header: tmtypes.Header{
-				ChainID:     block.ChainID,
 				LastBlockID: parent,
 				Height:      utils.Clamp[int64](block.Height),
 				Time:        block.Time,

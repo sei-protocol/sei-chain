@@ -92,5 +92,4 @@ type EvmBlock struct {
 	Height     types.RoadHeight
 	Time       time.Time
 	Txs        [][]byte
-	ChainID    string
 }

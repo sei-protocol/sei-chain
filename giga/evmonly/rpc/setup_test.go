@@ -123,7 +123,6 @@ func nativeTestBlock(result *coretypes.ResultBlock, err error) (*abevm.EvmBlock,
 		Height:     utils.Clamp[atypes.RoadHeight](result.Block.Height),
 		Time:       result.Block.Time,
 		Txs:        txs,
-		ChainID:    result.Block.ChainID,
 	}, err
 }
 

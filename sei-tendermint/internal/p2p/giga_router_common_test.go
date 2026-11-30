@@ -23,6 +23,7 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
@@ -168,7 +169,6 @@ func newAppHashTestRouter(
 		GenesisTime:     time.Now(),
 		AppState:        testAppStateJSON(rng),
 		ConsensusParams: testGigaConsensusParams(),
-		Autobahn:        testAutobahnParams(),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
 
@@ -181,7 +181,6 @@ func newAppHashTestRouter(
 		DialInterval:       time.Second,
 		ValidatorAddrs:     map[atypes.PublicKey]GigaNodeAddr{key.Public(): {}},
 		PersistentStateDir: t.TempDir(),
-		GenDoc:             genDoc,
 		App:                abevm.NewProxy(app),
 		AppHashBuilder:     hashBuilder,
 	}
@@ -194,7 +193,7 @@ func newAppHashTestRouter(
 		data:   state,
 		signer: signer,
 	}
-	return app, hashBuilder, state, router, newTestExecutor(cfg, db, signer)
+	return app, hashBuilder, state, router, newTestExecutor(cfg, genDoc, db, signer)
 }
 
 // testGenesisEpochs returns a registry whose genesis epochs start at genDoc's initial height with
@@ -297,7 +296,6 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 		InitialHeight:   1,
 		GenesisTime:     time.Now(),
 		ConsensusParams: testGigaConsensusParams(),
-		Autobahn:        testAutobahnParams(),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
 
@@ -322,7 +320,6 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 		DialInterval:       time.Second,
 		ValidatorAddrs:     validatorAddrs,
 		PersistentStateDir: t.TempDir(),
-		GenDoc:             genDoc,
 		App:                abevm.NewProxy(&fixedHeightApp{height: int64(last)}),
 		AppHashBuilder:     newPublishingAppHashBuilder(),
 	}
@@ -335,7 +332,7 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 
 func TestGigaRouterCommon_EvmBlockParentHash(t *testing.T) {
 	rng := utils.TestRng()
-	router := &GigaRouterCommon{cfg: &GigaRouterCommonConfig{GenDoc: &tmtypes.GenesisDoc{ChainID: "test"}}}
+	router := &GigaRouterCommon{cfg: &GigaRouterCommonConfig{}}
 	block := atypes.GenSuperBlock(rng)
 
 	block.ParentHash = utils.None[atypes.RoadBlockHeaderHash]()
@@ -358,7 +355,7 @@ func TestGigaRouterCommon_BlockByNumberLinksConsecutiveRoadBlocks(t *testing.T) 
 	second, secondBlocks := data.TestCommitQCOnLane(ep, keys, utils.Some(first.QC()), ep.Committee().Lanes().At(1))
 	require.NoError(t, state.PushPartialBlock(t.Context(), first, data.TestBlockMap(firstBlocks)))
 	require.NoError(t, state.PushPartialBlock(t.Context(), second, data.TestBlockMap(secondBlocks)))
-	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{GenDoc: &tmtypes.GenesisDoc{ChainID: "test"}}}
+	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{}}
 
 	gotFirst, err := router.BlockByNumber(t.Context(), first.Height())
 	require.NoError(t, err)
@@ -1001,7 +998,6 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		InitialHeight:   1,
 		GenesisTime:     time.Now(),
 		ConsensusParams: testGigaConsensusParams(),
-		Autobahn:        testAutobahnParams(),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
 	db := blockstore.NewTestStore(t)
@@ -1013,7 +1009,6 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		PersistentStateDir:      t.TempDir(),
 		App:                     abevm.NewProxy(&fixedHeightApp{height: 1}),
 		AppHashBuilder:          newPublishingAppHashBuilder(),
-		GenDoc:                  genDoc,
 		MaxInboundFullnodePeers: 3,
 		PersistentPeerIDs: map[tmtypes.NodeID]struct{}{
 			persistentKeys[0].Public().NodeID(): {},
@@ -1150,7 +1145,7 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 	nodeKey := makeKey(rng)
 	localNodeKey := makeKey(rng)
 	localAddr := tcp.TestReserveAddr()
-	genDoc := &tmtypes.GenesisDoc{ChainID: "loopback-evmrpc", InitialHeight: 1, Autobahn: testAutobahnParams()}
+	genDoc := &tmtypes.GenesisDoc{ChainID: "loopback-evmrpc", InitialHeight: 1}
 	require.NoError(t, genDoc.ValidateAndComplete())
 	dir := t.TempDir()
 
@@ -1207,7 +1202,6 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 			DialInterval:       time.Second,
 			App:                abevm.NewProxy(newTestApp(testAppStateJSON(rng))),
 			AppHashBuilder:     newManualAppHashBuilder(),
-			GenDoc:             genDoc,
 			PersistentStateDir: dir,
 			EnableEvmProxy:     true,
 		}
@@ -1220,6 +1214,7 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 			EVMRPC:                 testEVMRPCURL(),
 			ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
 			ProposalTimeout:        time.Hour,
+			MinRoadBlockInterval:   consensus.TestMinRoadBlockInterval,
 			Producer: &producer.Config{
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,

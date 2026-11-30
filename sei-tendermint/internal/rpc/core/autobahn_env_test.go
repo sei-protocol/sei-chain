@@ -13,6 +13,7 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
@@ -96,7 +97,6 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 		PersistentStateDir: t.TempDir(),
 		App:                app,
 		AppHashBuilder:     stubAppHashBuilder{},
-		GenDoc:             genDoc,
 	}
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
 	require.NoError(t, err)
@@ -110,6 +110,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 			ValidatorKey:           valKey,
 			ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
 			ProposalTimeout:        time.Hour,
+			MinRoadBlockInterval:   consensus.TestMinRoadBlockInterval,
 			Producer: &producer.Config{
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,

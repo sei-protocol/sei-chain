@@ -45,7 +45,6 @@ func (r *GigaRouterCommon) evmBlock(block *atypes.SuperBlock) *abevm.EvmBlock {
 		Height:     block.Height,
 		Time:       block.Timestamp,
 		Txs:        block.Txs,
-		ChainID:    r.cfg.GenDoc.ChainID,
 	}
 }
 

@@ -30,7 +30,6 @@ type GigaRouterCommonConfig struct {
 	DialInterval     time.Duration
 	HandshakeTimeout utils.Option[time.Duration]
 	ValidatorAddrs   map[atypes.PublicKey]GigaNodeAddr
-	GenDoc           *types.GenesisDoc
 	// PersistentStateDir is the absolute on-disk root for durable state
 	// (BlockDB, epoch snapshots, and the validator's consensus persister in
 	// sibling subdirs). Required and must already exist.
@@ -64,7 +63,9 @@ type GigaValidatorConfig struct {
 	EVMRPC          url.URL
 	ViewTimeout     func(atypes.View) time.Duration
 	ProposalTimeout time.Duration
-	Producer        *producer.Config
+	// MinRoadBlockInterval is the minimum interval between consensus instances; zero means unlimited.
+	MinRoadBlockInterval time.Duration
+	Producer             *producer.Config
 }
 
 // GigaRouter runs an Autobahn node and provides its shared services.

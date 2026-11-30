@@ -84,7 +84,7 @@ func makeTestGigaDeps() (*abevm.Proxy, *types.GenesisDoc) {
 		ConsensusParams: &types.ConsensusParams{
 			Block: types.BlockParams{MaxGas: testGenesisMaxGas},
 		},
-		Autobahn: utils.Some(types.DefaultAutobahnParams()),
+		Autobahn: utils.Some(types.AutobahnParams{}),
 	}
 	return app, genDoc
 }
@@ -175,9 +175,10 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	nodeKey := makeTestNodeKey([]byte("node1-seed"))
 	valKey := makeTestValidatorKey([]byte("val1-seed"))
 	txMempool, genDoc := makeTestGigaDeps()
-	params := types.DefaultAutobahnParams()
-	params.ViewTimeout = 3 * time.Second
-	params.LaneBlockInterval = 200 * time.Millisecond
+	params := types.AutobahnParams{}
+	params.ViewTimeout = utils.Some(3 * time.Second)
+	params.MinRoadBlockInterval = utils.Some(75 * time.Millisecond)
+	params.LaneBlockInterval = utils.Some(200 * time.Millisecond)
 	genDoc.Autobahn = utils.Some(params)
 
 	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
@@ -189,6 +190,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 
 	assert.Equal(t, 3*time.Second, result.ViewTimeout(atypes.View{}))
 	assert.Equal(t, 3*time.Second, result.ProposalTimeout)
+	assert.Equal(t, 75*time.Millisecond, result.MinRoadBlockInterval)
 	assert.Equal(t, "/tmp/autobahn-state", result.PersistentStateDir)
 
 	// Verify the validator key is derived from the validator-key seed, not the node key.
@@ -204,7 +206,6 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	assert.Equal(t, uint64(1_000), maxTps)
 	assert.Equal(t, 200*time.Millisecond, result.Producer.BlockInterval)
 
-	assert.Equal(t, genDoc, result.GenDoc)
 }
 
 func TestBuildGigaConfig_DefaultLaneBlockInterval(t *testing.T) {
@@ -218,6 +219,7 @@ func TestBuildGigaConfig_DefaultLaneBlockInterval(t *testing.T) {
 	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
 	require.NoError(t, err)
 	assert.Equal(t, 150*time.Millisecond, result.Producer.BlockInterval)
+	assert.Equal(t, 200*time.Millisecond, result.MinRoadBlockInterval)
 }
 
 func TestBuildGigaConfig_NoneMaxTxsPerSecond(t *testing.T) {
