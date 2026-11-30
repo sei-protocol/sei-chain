@@ -402,9 +402,10 @@ func (s *Store) WriteAppQC(appQC *types.AppQC) error {
 	return nil
 }
 
-// SetBlockDataLake makes the store write each block and AppQC record it writes from now on to lake. From then on the
-// store's writes must come from one goroutine at a time, since the data lake takes each kind of record in road order.
-// A write the data lake fails returns its error, after the record is in the store.
+// SetBlockDataLake makes the store write each block and AppQC record it writes from now on to lake, and keep every
+// record lake has not made crash durable when pruning. From then on the store's writes must come from one goroutine
+// at a time, since the data lake takes each kind of record in road order. A write the data lake fails returns its
+// error, after the record is in the store.
 func (s *Store) SetBlockDataLake(lake *blocklake.BlockDataLake) {
 	for status := range s.status.Lock() {
 		status.blockDataLake = utils.Some(lake)

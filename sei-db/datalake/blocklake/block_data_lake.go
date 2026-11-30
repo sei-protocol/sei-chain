@@ -62,6 +62,17 @@ func (l *BlockDataLake) NextAppQC() utils.Option[types.RoadHeight] {
 	return l.appQCs.nextRoad()
 }
 
+// DurableWatermark returns the lowest road whose block or AppQC record may not be crash durable yet. Every record
+// below it is.
+func (l *BlockDataLake) DurableWatermark() types.RoadHeight {
+	return min(l.blocks.durableWatermark(), l.appQCs.durableWatermark())
+}
+
+// Flush makes every accepted write crash durable.
+func (l *BlockDataLake) Flush(ctx context.Context) error {
+	return errors.Join(l.blocks.flush(ctx), l.appQCs.flush(ctx))
+}
+
 // Close waits for an in-flight write, then makes every accepted write crash durable and closes the stores. A later
 // write fails.
 func (l *BlockDataLake) Close() error {
@@ -116,6 +127,19 @@ func (r *recordLake) nextRoad() utils.Option[types.RoadHeight] {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.next
+}
+
+// durableWatermark returns the lowest road whose record may not be crash durable yet.
+func (r *recordLake) durableWatermark() types.RoadHeight {
+	return types.RoadHeight(r.lake.GetDurableWatermark())
+}
+
+// flush makes every accepted write crash durable.
+func (r *recordLake) flush(ctx context.Context) error {
+	if err := r.lake.Flush(ctx); err != nil {
+		return fmt.Errorf("flush store %q: %w", r.name, err)
+	}
+	return nil
 }
 
 // close waits for an in-flight write, then makes every accepted write crash durable and closes the store.

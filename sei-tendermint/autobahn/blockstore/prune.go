@@ -76,6 +76,11 @@ func (s *Store) PruneBefore(blockHeight types.RoadHeight) error {
 		}
 
 		blockHeight = min(blockHeight, current.First)
+		if lake, ok := status.blockDataLake.Get(); ok {
+			// A record the data lake has not made crash durable stays, so that the data lake can be filled from it
+			// after a crash.
+			blockHeight = min(blockHeight, lake.DurableWatermark())
+		}
 
 		s.setPruneWatermark(blockHeight)
 		return nil

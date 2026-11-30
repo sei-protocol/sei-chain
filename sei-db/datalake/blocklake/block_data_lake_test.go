@@ -81,6 +81,20 @@ func TestRefusesAGap(t *testing.T) {
 	require.Equal(t, utils.Some(types.RoadHeight(2)), lake.NextBlock())
 }
 
+func TestDurableWatermarkIsTheLowerOfTheTwoStores(t *testing.T) {
+	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	require.Equal(t, types.RoadHeight(0), lake.DurableWatermark())
+	for road := types.RoadHeight(1); road < 6; road++ {
+		require.NoError(t, lake.WriteBlock(t.Context(), road, testRecord("block", road)))
+	}
+	for road := types.RoadHeight(1); road < 4; road++ {
+		require.NoError(t, lake.WriteAppQC(t.Context(), road, testRecord("AppQC", road)))
+	}
+
+	require.NoError(t, lake.Flush(t.Context()))
+	require.Equal(t, types.RoadHeight(4), lake.DurableWatermark())
+}
+
 func TestResumesAfterTheHighestRoadWhenReopened(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	lake, err := New(t.Context(), config)
