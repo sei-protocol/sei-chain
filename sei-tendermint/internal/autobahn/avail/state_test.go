@@ -469,7 +469,14 @@ func TestStateRestartFromPersisted(t *testing.T) {
 				}
 			}
 
-			laneQCs := utils.OrPanic1(state.GetLaneQCs((types.ConsensusSpec{Epoch: ep0, CommitQC: prev}).Height())).OrPanic("current consensus height")
+			height := (types.ConsensusSpec{Epoch: ep0, CommitQC: prev}).Height()
+			spec, err := state.ConsensusSpec().Wait(ctx, func(spec types.ConsensusSpec) bool {
+				return spec.Height() == height
+			})
+			if err != nil {
+				return fmt.Errorf("wait for consensus height %d: %w", height, err)
+			}
+			laneQCs := utils.OrPanic1(state.GetLaneQCs(spec.Height())).OrPanic("current consensus height")
 			qc := types.BuildCommitQC(ep0, keys, prev, laneQCs)
 			if err := state.PushCommitQC(ctx, qc); err != nil {
 				return fmt.Errorf("PushCommitQC: %w", err)
