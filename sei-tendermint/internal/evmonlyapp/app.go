@@ -433,11 +433,11 @@ func (a *evmOnlyApplication) nextBlockRules() params.Rules {
 }
 
 // nextBlockContext returns the context of the block after the committed one, at the committed
-// block's time and gas limit.
+// block's time and gas limit and the base fee CheckTx prices against.
 func (a *evmOnlyApplication) nextBlockContext() evmonly.BlockContext {
 	for state := range a.cursor.Lock() {
 		number := uint64(state.committed.height + 1) //nolint:gosec // G115: committed heights are not negative.
-		return a.blockContext(number, state.lastBlockTime, state.committed.gasLimit, state.committed.blockHash, common.Hash{})
+		return a.blockContext(number, state.lastBlockTime, state.committed.gasLimit, state.committed.highestScheduledBaseFee(), state.lastPrevRandao, state.committed.blockHash, common.Hash{})
 	}
 	panic("unreachable")
 }

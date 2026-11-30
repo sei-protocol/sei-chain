@@ -1725,6 +1725,12 @@ func TestEVMOnlyApplicationRefusesTxsExecutionRejectsBeforeChargingGas(t *testin
 	})})
 	err = app.InitChain(evmOnlyTestInitChain())
 	require.NoError(t, err)
+	// The last scheduled block runs at the highest base fee, above the next block's.
+	seedEVMOnlyBaseFees(app.(*evmOnlyApplication), 2*evmOnlyMinGasPrice)
+	highestBaseFee := big.NewInt(3 * evmOnlyMinGasPrice)
+	for state := range app.(*evmOnlyApplication).cursor.Lock() {
+		state.committed.baseFees[len(state.committed.baseFees)-1].SetFromBig(highestBaseFee)
+	}
 	chainID := new(big.Int).SetUint64(evmOnlyTestChainID)
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	auth, err := ethtypes.SignSetCode(authority, ethtypes.SetCodeAuthorization{
@@ -1751,11 +1757,15 @@ func TestEVMOnlyApplicationRefusesTxsExecutionRejectsBeforeChargingGas(t *testin
 	create := func(initCodeSize int) ethtypes.TxData {
 		return &ethtypes.DynamicFeeTx{ChainID: chainID, GasTipCap: minPrice, GasFeeCap: feeCap, Gas: 1_000_000, Data: make([]byte, initCodeSize)}
 	}
+	priced := func(feeCap *big.Int) ethtypes.TxData {
+		return &ethtypes.DynamicFeeTx{ChainID: chainID, GasTipCap: minPrice, GasFeeCap: feeCap, Gas: 21_000, To: &recipient, Value: big.NewInt(1)}
+	}
 
 	for _, tc := range []struct {
-		name    string
-		tx      ethtypes.TxData
-		wantErr error
+		name        string
+		tx          ethtypes.TxData
+		wantErr     error
+		wantErrText string
 	}{
 		{name: "tip equal to fee cap", tx: dynamicFee(feeCap)},
 		{name: "tip above fee cap", tx: dynamicFee(new(big.Int).Add(feeCap, big.NewInt(1))), wantErr: ethcore.ErrTipAboveFeeCap},
@@ -1765,6 +1775,8 @@ func TestEVMOnlyApplicationRefusesTxsExecutionRejectsBeforeChargingGas(t *testin
 		{name: "create above the init code limit", tx: create(params.MaxInitCodeSize + 1), wantErr: vm.ErrMaxInitCodeSizeExceeded},
 		{name: "gas at the block gas limit", tx: transfer(blockGasLimit)},
 		{name: "gas above the block gas limit", tx: transfer(blockGasLimit + 1), wantErr: ethcore.ErrGasLimitReached},
+		{name: "fee cap at the highest scheduled base fee", tx: priced(highestBaseFee)},
+		{name: "fee cap below the highest scheduled base fee", tx: priced(new(big.Int).Sub(highestBaseFee, big.NewInt(1))), wantErrText: "insufficient fee"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			signed, err := ethtypes.SignTx(ethtypes.NewTx(tc.tx), ethtypes.LatestSignerForChainID(chainID), sender)
@@ -1772,10 +1784,13 @@ func TestEVMOnlyApplicationRefusesTxsExecutionRejectsBeforeChargingGas(t *testin
 			raw, err := signed.MarshalBinary()
 			require.NoError(t, err)
 			err = admissionError(app, raw)
-			if tc.wantErr == nil {
-				require.NoError(t, err)
-			} else {
+			switch {
+			case tc.wantErr != nil:
 				require.ErrorIs(t, err, tc.wantErr)
+			case tc.wantErrText != "":
+				require.ErrorContains(t, err, tc.wantErrText)
+			default:
+				require.NoError(t, err)
 			}
 		})
 	}
