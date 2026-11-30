@@ -357,7 +357,9 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		// validators are connected and have EVM RPC clients.
 		for range 400 {
 			sender := common.BytesToAddress(utils.GenBytes(rng, common.AddressLength))
-			require.False(t, router.evmProxy(sender).IsPresent())
+			if router.evmProxy(sender).IsPresent() {
+				return fmt.Errorf("validator forwards sender %v", sender)
+			}
 		}
 		return nil
 	})
