@@ -28,16 +28,16 @@ func writeRoads(t *testing.T, rng utils.Rng, store *blockstore.Store, from, to t
 	require.NoError(t, store.Flush())
 }
 
-// waitForCopies waits until lake has made every block and AppQC below next durable.
-func waitForCopies(t *testing.T, lake *BlockDataLake, next types.RoadHeight) {
+// waitForRecords waits until lake has made every block and AppQC below next durable.
+func waitForRecords(t *testing.T, lake *BlockDataLake, next types.RoadHeight) {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		return lake.blocks.GetDurableWatermark() >= uint64(next) && lake.appQCs.GetDurableWatermark() >= uint64(next)
 	}, time.Minute, time.Millisecond)
 }
 
-// requireCopies checks that lake holds exactly the blocks and AppQCs of roads [first, next), each as store encodes it.
-func requireCopies(t *testing.T, lake *BlockDataLake, store *blockstore.Store, first, next types.RoadHeight) {
+// requireRecords checks that lake holds exactly the blocks and AppQCs of roads [first, next), each as store encodes it.
+func requireRecords(t *testing.T, lake *BlockDataLake, store *blockstore.Store, first, next types.RoadHeight) {
 	t.Helper()
 	for name, stored := range map[string]datalaketypes.DataLake{blocksStoreName: lake.blocks, appQCsStoreName: lake.appQCs} {
 		firstKey, ok := stored.GetFirstKey()
@@ -68,7 +68,7 @@ func requireCopies(t *testing.T, lake *BlockDataLake, store *blockstore.Store, f
 	}
 }
 
-func TestCopiesEveryBlockAndAppQC(t *testing.T) {
+func TestWritesEveryBlockAndAppQC(t *testing.T) {
 	rng := utils.TestRng()
 	store := blockstore.NewTestStore(t)
 	writeRoads(t, rng, store, 1, 4)
@@ -78,8 +78,8 @@ func TestCopiesEveryBlockAndAppQC(t *testing.T) {
 	defer func() { require.NoError(t, lake.Close()) }()
 	writeRoads(t, rng, store, 4, 8)
 
-	waitForCopies(t, lake, 8)
-	requireCopies(t, lake, store, 1, 8)
+	waitForRecords(t, lake, 8)
+	requireRecords(t, lake, store, 1, 8)
 }
 
 func TestWaitsForAnEmptyBlockStore(t *testing.T) {
@@ -90,8 +90,8 @@ func TestWaitsForAnEmptyBlockStore(t *testing.T) {
 	defer func() { require.NoError(t, lake.Close()) }()
 
 	writeRoads(t, rng, store, 5, 9)
-	waitForCopies(t, lake, 9)
-	requireCopies(t, lake, store, 5, 9)
+	waitForRecords(t, lake, 9)
+	requireRecords(t, lake, store, 5, 9)
 }
 
 func TestStartsAtTheLowestRetainedRoad(t *testing.T) {
@@ -104,18 +104,18 @@ func TestStartsAtTheLowestRetainedRoad(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 
-	waitForCopies(t, lake, 8)
-	requireCopies(t, lake, store, 5, 8)
+	waitForRecords(t, lake, 8)
+	requireRecords(t, lake, store, 5, 8)
 }
 
-func TestResumesAfterTheHighestCopiedRoad(t *testing.T) {
+func TestResumesAfterTheHighestWrittenRoad(t *testing.T) {
 	rng := utils.TestRng()
 	store := blockstore.NewTestStore(t)
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	writeRoads(t, rng, store, 1, 4)
 	lake, err := New(t.Context(), config, store)
 	require.NoError(t, err)
-	waitForCopies(t, lake, 4)
+	waitForRecords(t, lake, 4)
 	require.NoError(t, lake.Close())
 
 	writeRoads(t, rng, store, 4, 8)
@@ -123,18 +123,18 @@ func TestResumesAfterTheHighestCopiedRoad(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 
-	waitForCopies(t, lake, 8)
-	requireCopies(t, lake, store, 1, 8)
+	waitForRecords(t, lake, 8)
+	requireRecords(t, lake, store, 1, 8)
 }
 
-func TestCopyingStopsAtABlockPrunedBeforeItWasCopied(t *testing.T) {
+func TestWritingStopsAtABlockPrunedBeforeItWasWritten(t *testing.T) {
 	rng := utils.TestRng()
 	store := blockstore.NewTestStore(t)
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	writeRoads(t, rng, store, 1, 4)
 	lake, err := New(t.Context(), config, store)
 	require.NoError(t, err)
-	waitForCopies(t, lake, 4)
+	waitForRecords(t, lake, 4)
 	require.NoError(t, lake.Close())
 
 	writeRoads(t, rng, store, 4, 10)
@@ -144,7 +144,7 @@ func TestCopyingStopsAtABlockPrunedBeforeItWasCopied(t *testing.T) {
 	appQCs, err := cdkdatalake.NewCDKDataLake(t.Context(), appQCsStoreName, false, config)
 	require.NoError(t, err)
 	stopped := &BlockDataLake{store: store, blocks: blocks, appQCs: appQCs}
-	require.ErrorIs(t, stopped.copyRecords(t.Context()), types.ErrPruned)
+	require.ErrorIs(t, stopped.writeRecords(t.Context()), types.ErrPruned)
 	require.Equal(t, uint64(4), blocks.GetDurableWatermark())
 	require.NoError(t, blocks.Close())
 	require.NoError(t, appQCs.Close())

@@ -10,14 +10,14 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 )
 
-// GigaDataLake holds a Giga node's data lakes, one for each store it copies.
+// GigaDataLake holds a Giga node's data lakes, one for each store whose records it writes.
 type GigaDataLake struct {
 	// blockDataLake is the block store's data lake. It is nil when NewGigaDataLake was given no config.
 	blockDataLake *blocklake.BlockDataLake
 }
 
-// NewGigaDataLake opens a data lake for each store with config and starts copying the store into it. A nil config
-// returns a GigaDataLake that copies nothing.
+// NewGigaDataLake opens a data lake for each store with config and starts writing the store's records to it. A nil
+// config returns a GigaDataLake that writes nothing.
 func NewGigaDataLake(
 	ctx context.Context,
 	config *cdkdatalake.DataLakeConfig,
@@ -33,7 +33,7 @@ func NewGigaDataLake(
 	return &GigaDataLake{blockDataLake: blockDataLake}, nil
 }
 
-// Close stops copying, then makes every accepted write crash durable and closes the data lakes.
+// Close stops writing, then makes every accepted write crash durable and closes the data lakes.
 func (l *GigaDataLake) Close() error {
 	if l.blockDataLake == nil {
 		return nil

@@ -308,9 +308,9 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	}
 }
 
-// TestBlockDataLakeCopiesTheBlockStore pins the wiring: a manager given a data lake config copies the blocks its block
-// store holds into the data lake, and Close leaves every copy durable.
-func TestBlockDataLakeCopiesTheBlockStore(t *testing.T) {
+// TestBlockDataLakeWritesTheBlockStore pins the wiring: a manager given a data lake config writes the blocks its block
+// store holds to the data lake, and Close leaves every write durable.
+func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
 		cfg.DataLakeConfig = &lakeConfig
@@ -335,7 +335,7 @@ func TestBlockDataLakeCopiesTheBlockStore(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, appQCs.Close()) }()
 	_, ok = appQCs.GetFirstKey()
-	require.False(t, ok, "the ledger holds no AppQC to copy")
+	require.False(t, ok, "the ledger holds no AppQC to write")
 }
 
 // TestAnInvalidDataLakeConfigIsRefused pins that the data lake config is validated with the rest.

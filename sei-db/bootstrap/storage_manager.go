@@ -47,7 +47,7 @@ type GigaStorageManager struct {
 	// archive is nil when ArchiveConfig is nil.
 	archive archive.ArchivalStore
 
-	// dataLake copies the stores into their data lakes. It copies nothing when DataLakeConfig is nil.
+	// dataLake writes the stores' records to their data lakes. It writes nothing when DataLakeConfig is nil.
 	dataLake *datalake.GigaDataLake
 
 	// stateDB owns the live state DB, the historical state DB and the state WAL they share, along

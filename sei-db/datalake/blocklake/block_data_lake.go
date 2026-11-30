@@ -1,4 +1,4 @@
-// Package blocklake copies the Autobahn block store into a data lake.
+// Package blocklake writes the records of the Autobahn block store to a data lake.
 package blocklake
 
 import (
@@ -22,10 +22,10 @@ const (
 	appQCsStoreName = "app_qcs"
 )
 
-// BlockDataLake copies the blocks and AppQCs of a block store into a data lake, in a store each keyed by road height,
-// encoded as the block store encodes them. Copying runs in the background and never holds up the block store.
+// BlockDataLake writes the blocks and AppQCs of a block store to a data lake, in a store each keyed by road height,
+// encoded as the block store encodes them. Writing runs in the background and never holds up the block store.
 type BlockDataLake struct {
-	// store is the block store it copies.
+	// store is the block store whose records it writes.
 	store *blockstore.Store
 
 	// blocks is the data lake store of the blocks.
@@ -34,15 +34,16 @@ type BlockDataLake struct {
 	// appQCs is the data lake store of the AppQCs.
 	appQCs datalaketypes.DataLake
 
-	// cancel stops the copying.
+	// cancel stops the writing.
 	cancel context.CancelFunc
 
-	// done is closed once the copying has stopped.
+	// done is closed once the writing has stopped.
 	done chan struct{}
 }
 
-// New opens the stores of the blocks and of the AppQCs in the bucket config names and starts copying store into them.
-// Each resumes at the road after its highest key; an empty one starts at the lowest road the block store retains.
+// New opens the stores of the blocks and of the AppQCs in the bucket config names and starts writing the records of
+// store to them. Each resumes at the road after its highest key; an empty one starts at the lowest road the block
+// store retains.
 func New(ctx context.Context, config cdkdatalake.DataLakeConfig, store *blockstore.Store) (*BlockDataLake, error) {
 	blocks, err := cdkdatalake.NewCDKDataLake(ctx, blocksStoreName, false, config)
 	if err != nil {
@@ -59,7 +60,7 @@ func New(ctx context.Context, config cdkdatalake.DataLakeConfig, store *blocksto
 	return lake, nil
 }
 
-// Close stops copying, then makes every accepted write crash durable and closes the stores.
+// Close stops writing, then makes every accepted write crash durable and closes the stores.
 func (l *BlockDataLake) Close() error {
 	l.cancel()
 	<-l.done
@@ -74,37 +75,37 @@ func closeStore(name string, lake datalaketypes.DataLake) error {
 	return nil
 }
 
-// run copies records until ctx ends or a copy fails. A failure is logged and stops the copying.
+// run writes records until ctx ends or a write fails. A failure is logged and stops the writing.
 func (l *BlockDataLake) run(ctx context.Context) {
 	defer close(l.done)
-	err := l.copyRecords(ctx)
+	err := l.writeRecords(ctx)
 	if ctx.Err() == nil {
-		logger.Error("stopped copying the block store to the data lake", "err", err)
+		logger.Error("stopped writing the block store's records to the data lake", "err", err)
 	}
 }
 
-// copyRecords copies each block in road order, and after each block every AppQC the block store has written, until
-// ctx ends or a copy fails.
-func (l *BlockDataLake) copyRecords(ctx context.Context) error {
-	road, err := l.firstBlockToCopy(ctx)
+// writeRecords writes each block in road order, and after each block every AppQC the block store has written, until
+// ctx ends or a write fails.
+func (l *BlockDataLake) writeRecords(ctx context.Context) error {
+	road, err := l.firstBlockToWrite(ctx)
 	if err != nil {
-		return fmt.Errorf("find the first block to copy: %w", err)
+		return fmt.Errorf("find the first block to write: %w", err)
 	}
 	nextAppQC := types.RoadHeight(l.appQCs.GetDurableWatermark())
-	logger.Info("copying the block store to the data lake", "block", road, "appQC", nextAppQC)
+	logger.Info("writing the block store's records to the data lake", "block", road, "appQC", nextAppQC)
 	for ; ; road++ {
-		if err := l.copyBlock(ctx, road); err != nil {
+		if err := l.writeBlock(ctx, road); err != nil {
 			return err
 		}
-		if nextAppQC, err = l.copyAppQCs(ctx, nextAppQC); err != nil {
+		if nextAppQC, err = l.writeAppQCs(ctx, nextAppQC); err != nil {
 			return err
 		}
 	}
 }
 
-// firstBlockToCopy returns the road after the highest key of the blocks store, or, for an empty store, the lowest
+// firstBlockToWrite returns the road after the highest key of the blocks store, or, for an empty store, the lowest
 // road the block store retains once it holds a durable block.
-func (l *BlockDataLake) firstBlockToCopy(ctx context.Context) (types.RoadHeight, error) {
+func (l *BlockDataLake) firstBlockToWrite(ctx context.Context) (types.RoadHeight, error) {
 	if _, ok := l.blocks.GetFirstKey(); ok {
 		return types.RoadHeight(l.blocks.GetDurableWatermark()), nil
 	}
@@ -119,24 +120,24 @@ func (l *BlockDataLake) firstBlockToCopy(ctx context.Context) (types.RoadHeight,
 	}
 }
 
-// copyBlock copies the block of road once the block store has made it durable.
-func (l *BlockDataLake) copyBlock(ctx context.Context, road types.RoadHeight) error {
+// writeBlock writes the block of road once the block store has made it durable.
+func (l *BlockDataLake) writeBlock(ctx context.Context, road types.RoadHeight) error {
 	block, err := l.store.WaitForBlock(ctx, road)
 	if errors.Is(err, types.ErrPruned) {
-		return fmt.Errorf("block %d was pruned from the block store before it was copied: %w", road, err)
+		return fmt.Errorf("block %d was pruned from the block store before it was written: %w", road, err)
 	}
 	if err != nil {
 		return fmt.Errorf("read block %d: %w", road, err)
 	}
 	if err := l.blocks.Put(ctx, uint64(road), blockstore.EncodeBlock(block)); err != nil {
-		return fmt.Errorf("put block %d: %w", road, err)
+		return fmt.Errorf("write block %d: %w", road, err)
 	}
 	return nil
 }
 
-// copyAppQCs copies every AppQC the block store has written from road next on, and returns the road of the next
-// AppQC to copy.
-func (l *BlockDataLake) copyAppQCs(ctx context.Context, next types.RoadHeight) (types.RoadHeight, error) {
+// writeAppQCs writes every AppQC the block store has written from road next on, and returns the road of the next
+// AppQC to write.
+func (l *BlockDataLake) writeAppQCs(ctx context.Context, next types.RoadHeight) (types.RoadHeight, error) {
 	status, ok := l.store.Status().Get()
 	if !ok {
 		return next, nil
@@ -148,7 +149,7 @@ func (l *BlockDataLake) copyAppQCs(ctx context.Context, next types.RoadHeight) (
 	for ; next < status.NextAppQC; next++ {
 		appQC, err := l.store.ReadAppQC(next)
 		if errors.Is(err, types.ErrPruned) {
-			return next, fmt.Errorf("AppQC %d was pruned from the block store before it was copied: %w", next, err)
+			return next, fmt.Errorf("AppQC %d was pruned from the block store before it was written: %w", next, err)
 		}
 		if err != nil {
 			return next, fmt.Errorf("read AppQC %d: %w", next, err)
@@ -158,7 +159,7 @@ func (l *BlockDataLake) copyAppQCs(ctx context.Context, next types.RoadHeight) (
 			return next, fmt.Errorf("AppQC %d: %w", next, types.ErrNotFound)
 		}
 		if err := l.appQCs.Put(ctx, uint64(next), types.AppQCConv.Marshal(qc)); err != nil {
-			return next, fmt.Errorf("put AppQC %d: %w", next, err)
+			return next, fmt.Errorf("write AppQC %d: %w", next, err)
 		}
 	}
 	return next, nil
