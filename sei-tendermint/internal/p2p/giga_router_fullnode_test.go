@@ -195,8 +195,7 @@ func TestGigaFullnode_EachRouterDrawsItsOwnLaneSeed(t *testing.T) {
 	firstLanes := pickLanes(first.lanePickers.OrPanic("a full node has lane pickers").ForCommittee(committee), senders, allReachable)
 	secondLanes := pickLanes(second.lanePickers.OrPanic("a full node has lane pickers").ForCommittee(committee), senders, allReachable)
 
-	// Routers with independent seeds agree on about 1/10 of the senders, and
-	// routers with one seed agree on all of them.
+	// Routers with independent seeds agree on about 1/10 of the senders.
 	same := 0
 	for i := range senders {
 		if firstLanes[i] == secondLanes[i] {
