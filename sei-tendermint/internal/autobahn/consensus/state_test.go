@@ -1420,7 +1420,7 @@ func TestPushPrepareQCRejectsAWrongParent(t *testing.T) {
 	spec := advancingSpec(e.keys, e.reg)
 	view := types.View{Height: spec.Height(), EpochIndex: spec.Epoch.EpochIndex()}
 	prepareQC := func(parentHash utils.Option[types.RoadBlockHeaderHash]) *types.PrepareQC {
-		return makePrepareQC(e.keys, types.ProposalWithParent(spec.Epoch, view, parentHash))
+		return makePrepareQC(e.keys, types.ProposalWithParentHash(spec.Epoch, view, spec.CommitQC, parentHash))
 	}
 	err := scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
 		sc.SpawnBg(func() error { return utils.IgnoreCancel(e.s.runOutputs(ctx)) })
@@ -1447,10 +1447,10 @@ func TestPushPrepareQCRejectsAWrongParent(t *testing.T) {
 // The first road block of the chain names no parent, so a PrepareQC that names a parent is not accepted.
 func TestPushPrepareQCRejectsAParentOnTheFirstRoadBlock(t *testing.T) {
 	e := newLiveEnv(t, utils.TestRng())
-	forged := makePrepareQC(e.keys, types.ProposalWithParent(e.vs.Epoch, e.vs.View(), utils.Some(types.GenRoadBlockHeaderHash(e.rng))))
+	forged := makePrepareQC(e.keys, types.ProposalWithParentHash(e.vs.Epoch, e.vs.View(), e.vs.CommitQC, utils.Some(types.GenRoadBlockHeaderHash(e.rng))))
 	require.ErrorIs(t, e.s.pushPrepareQC(t.Context(), forged), types.ErrParentMismatch)
 	require.False(t, e.inner().CommitVote.IsPresent())
-	honest := makePrepareQC(e.keys, types.ProposalWithParent(e.vs.Epoch, e.vs.View(), utils.None[types.RoadBlockHeaderHash]()))
+	honest := makePrepareQC(e.keys, types.ProposalWithParent(e.vs.Epoch, e.vs.View(), e.vs.CommitQC))
 	require.NoError(t, e.s.pushPrepareQC(t.Context(), honest))
 	require.True(t, e.inner().CommitVote.IsPresent())
 }
@@ -1479,7 +1479,7 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 			sc.SpawnBg(func() error { return utils.IgnoreCancel(state.Run(ctx)) })
 		}
 		sc.SpawnBg(func() error { return utils.IgnoreCancel(RunTestNetwork(ctx, states)) })
-		previous := utils.None[*types.RoadBlockHeader]()
+		previous := utils.None[*types.CommitQC]()
 		for height := types.RoadHeight(1); height <= 3; height++ {
 			ep := registry.MustEpoch(types.EpochIndex((height - 1) / 2))
 			appHash := types.GenAppHash(rng)
@@ -1488,14 +1488,11 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if err := qc.Verify(ep); err != nil {
+				if err := qc.Verify(ep, previous); err != nil {
 					return err
 				}
 				if len(qc.Headers()) != 0 {
 					return fmt.Errorf("road %d contains lane blocks without production", height)
-				}
-				if err := qc.QC().Header().VerifyParent(previous); err != nil {
-					return err
 				}
 				block, err := state.Data().SuperBlock(ctx, height)
 				if err != nil {
@@ -1521,7 +1518,7 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			previous = utils.Some(qc.QC().Header())
+			previous = utils.Some(qc.QC())
 		}
 		return nil
 	}))

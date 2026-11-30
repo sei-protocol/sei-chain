@@ -81,7 +81,7 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 			return err
 		}
 		t.Log("sequence tx1")
-		if _, err := env.state.InsertTx(ctx, tx1.encode()); err != nil {
+		if err := env.state.InsertTx(ctx, tx1); err != nil {
 			return err
 		}
 		height := env.data.Anchor().Load().Epochs[0].RoadRange().First
@@ -94,13 +94,13 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 				height++
 				continue
 			}
-			if err := utils.TestDiff([][]byte{tx1.encode()}, block.Txs); err != nil {
+			if err := utils.TestDiff([][]byte{utils.OrPanic1(tx1.MarshalBinary())}, block.Txs); err != nil {
 				return err
 			}
 			break
 		}
 		t.Log("insert tx2")
-		if _, err := env.state.InsertTx(ctx, tx2.encode()); err != nil {
+		if err := env.state.InsertTx(ctx, tx2); err != nil {
 			return err
 		}
 		// We test evmNextPendingNonce directly instead of InsertTx or EVMNextPendingNonce,
@@ -114,7 +114,7 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 		s.Spawn(func() error {
 			// WARNING: this call is blocking because we made EVMNonce blocking
 			// for test purposes.
-			if got, want := env.state.evmNextPendingNonce(mp, addr), nonce+2; got != want {
+			if got, want := env.state.evmNextPendingNonce(mp, addr).next, nonce+2; got != want {
 				return fmt.Errorf("evmNextPendingNonce() = %v, want %v", got, want)
 			}
 			return nil
@@ -123,7 +123,7 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 		for inner, ctrl := range mp.inner.Lock() {
 			if err := ctrl.WaitUntil(ctx, func() bool {
 				r, ok := inner.evmNonces[addr]
-				return ok && r.first == tx2.Nonce
+				return ok && r.first == tx2.Nonce()
 			}); err != nil {
 				return err
 			}
