@@ -24,23 +24,14 @@ const (
 )
 
 // testServerConfig is a test server's configuration: its data in a directory, its native protocol alone on a
-// port of the loopback interface, a default user without a password, and a small mark cache.
+// port of the loopback interface, and the default profile and user, without a password.
 const testServerConfig = `<clickhouse>
     <logger><level>information</level><console>true</console></logger>
     <listen_host>127.0.0.1</listen_host>
     <tcp_port>%d</tcp_port>
     <path>%s/</path>
-    <mark_cache_size>67108864</mark_cache_size>
-    <users>
-        <default>
-            <password></password>
-            <networks><ip>127.0.0.1</ip></networks>
-            <profile>default</profile>
-            <quota>default</quota>
-        </default>
-    </users>
     <profiles><default/></profiles>
-    <quotas><default/></quotas>
+    <users><default><password/></default></users>
 </clickhouse>
 `
 
