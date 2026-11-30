@@ -15,6 +15,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -46,8 +47,8 @@ type GigaStorageManager struct {
 	// archive is nil when ArchiveConfig is nil.
 	archive archive.ArchivalStore
 
-	// dataLake copies the stores into the data lake. It is nil when DataLakeConfig is nil.
-	dataLake *dataLake
+	// dataLake copies the stores into their data lakes. It copies nothing when DataLakeConfig is nil.
+	dataLake *datalake.GigaDataLake
 
 	// stateDB owns the live state DB, the historical state DB and the state WAL they share, along
 	// with the checkpoint schedule those stores run on.
@@ -197,13 +198,11 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	defer closeOnFailure(&retErr, "storage garbage collector", gc.Close)
 
 	timer.SetPhase("data_lake")
-	lake, err := openDataLake(ctx, cfg, blockStore)
+	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore)
 	if err != nil {
 		return nil, fmt.Errorf("open data lake: %w", err)
 	}
-	if lake != nil {
-		defer closeOnFailure(&retErr, "data lake", lake.Close)
-	}
+	defer closeOnFailure(&retErr, "data lake", dataLake.Close)
 	if err := createRunningMarker(cfg.RunningMarkerPath); err != nil {
 		return nil, fmt.Errorf("mark the stores as held open: %w", err)
 	}
@@ -215,7 +214,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		blockStore:     blockStore,
 		receiptDB:      receiptDB,
 		archive:        archiveStore,
-		dataLake:       lake,
+		dataLake:       dataLake,
 		stateDB:        stateDB,
 		gc:             gc,
 		appHashBuilder: appHashBuilder,
@@ -378,12 +377,10 @@ func (m *GigaStorageManager) Close() error {
 	timer.SetPhase("state_sync_proof_export")
 	// Before the block store, which the export reads.
 	m.stateSyncProofExport.stop()
-	if m.dataLake != nil {
-		timer.SetPhase("data_lake")
-		// Before the stores it reads.
-		if err := m.dataLake.Close(); err != nil {
-			errs = errors.Join(errs, fmt.Errorf("close data lake: %w", err))
-		}
+	timer.SetPhase("data_lake")
+	// Before the stores it reads.
+	if err := m.dataLake.Close(); err != nil {
+		errs = errors.Join(errs, fmt.Errorf("close data lake: %w", err))
 	}
 	timer.SetPhase("gc")
 	if err := m.gc.Close(); err != nil {
