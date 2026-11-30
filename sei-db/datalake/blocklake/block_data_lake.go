@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/sei-protocol/seilog"
 
@@ -17,138 +16,150 @@ import (
 
 var logger = seilog.NewLogger("db", "datalake", "blocklake")
 
-// recordKind is a kind of block store record, copied into a data lake store of its own keyed by road height.
-type recordKind struct {
-	// storeName names the kind's store in the bucket.
-	storeName string
+// The names of the data lake stores, in the bucket, of the blocks and of the AppQCs.
+const (
+	blocksStoreName = "blocks"
+	appQCsStoreName = "app_qcs"
+)
 
-	// waitForRecord returns the bytes the block store holds for the kind's record of a road, once they are durable.
-	waitForRecord func(store *blockstore.Store, ctx context.Context, road types.RoadHeight) ([]byte, error)
-}
-
-// recordKinds are the kinds a BlockDataLake copies.
-var recordKinds = []recordKind{
-	// A block record carries the FullCommitQC that commits it.
-	{storeName: "blocks", waitForRecord: (*blockstore.Store).WaitForBlockRecord},
-	// An AppQC carries the AppProposal it certifies.
-	{storeName: "app_qcs", waitForRecord: (*blockstore.Store).WaitForAppQCRecord},
-}
-
-// BlockDataLake copies every block and AppQC record a block store makes durable into a data lake, byte for byte, in
-// one store per record kind keyed by road height. Copying runs in the background and never holds up the block store.
+// BlockDataLake copies the blocks and AppQCs of a block store into a data lake, in a store each keyed by road height,
+// encoded as the block store encodes them. Copying runs in the background and never holds up the block store.
 type BlockDataLake struct {
-	// mirrors holds a mirror for each record kind.
-	mirrors []*mirror
+	// store is the block store it copies.
+	store *blockstore.Store
 
-	// cancel stops the mirrors.
+	// blocks is the data lake store of the blocks.
+	blocks datalaketypes.DataLake
+
+	// appQCs is the data lake store of the AppQCs.
+	appQCs datalaketypes.DataLake
+
+	// cancel stops the copying.
 	cancel context.CancelFunc
 
-	// running tracks the mirror goroutines.
-	running sync.WaitGroup
+	// done is closed once the copying has stopped.
+	done chan struct{}
 }
 
-// New opens a store per record kind in the bucket config names and starts copying the block store's durable records
-// into them. A store resumes at the road after its highest key; an empty one starts at the lowest road the block store
-// retains.
+// New opens the stores of the blocks and of the AppQCs in the bucket config names and starts copying store into them.
+// Each resumes at the road after its highest key; an empty one starts at the lowest road the block store retains.
 func New(ctx context.Context, config cdkdatalake.DataLakeConfig, store *blockstore.Store) (*BlockDataLake, error) {
-	mirrors, err := openMirrors(ctx, config, store)
+	blocks, err := cdkdatalake.NewCDKDataLake(ctx, blocksStoreName, false, config)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open store %q: %w", blocksStoreName, err)
+	}
+	appQCs, err := cdkdatalake.NewCDKDataLake(ctx, appQCsStoreName, false, config)
+	if err != nil {
+		err = fmt.Errorf("open store %q: %w", appQCsStoreName, err)
+		return nil, errors.Join(err, closeStore(blocksStoreName, blocks))
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
-	lake := &BlockDataLake{mirrors: mirrors, cancel: cancel}
-	for _, m := range mirrors {
-		lake.running.Go(func() { m.run(runCtx) })
-	}
+	lake := &BlockDataLake{store: store, blocks: blocks, appQCs: appQCs, cancel: cancel, done: make(chan struct{})}
+	go lake.run(runCtx)
 	return lake, nil
-}
-
-// openMirrors opens the store of every record kind. A failed call closes the stores it opened.
-func openMirrors(ctx context.Context, config cdkdatalake.DataLakeConfig, store *blockstore.Store) ([]*mirror, error) {
-	mirrors := make([]*mirror, 0, len(recordKinds))
-	for _, kind := range recordKinds {
-		lake, err := cdkdatalake.NewCDKDataLake(ctx, kind.storeName, false, config)
-		if err != nil {
-			err = fmt.Errorf("open store %q: %w", kind.storeName, err)
-			return nil, errors.Join(err, closeMirrors(mirrors))
-		}
-		mirrors = append(mirrors, &mirror{kind: kind, store: store, lake: lake})
-	}
-	return mirrors, nil
 }
 
 // Close stops copying, then makes every accepted write crash durable and closes the stores.
 func (l *BlockDataLake) Close() error {
 	l.cancel()
-	l.running.Wait()
-	return closeMirrors(l.mirrors)
+	<-l.done
+	return errors.Join(closeStore(blocksStoreName, l.blocks), closeStore(appQCsStoreName, l.appQCs))
 }
 
-// closeMirrors closes the store of every mirror.
-func closeMirrors(mirrors []*mirror) error {
-	var err error
-	for _, m := range mirrors {
-		if closeErr := m.lake.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close store %q: %w", m.kind.storeName, closeErr))
-		}
+// closeStore closes the data lake store named name.
+func closeStore(name string, lake datalaketypes.DataLake) error {
+	if err := lake.Close(); err != nil {
+		return fmt.Errorf("close store %q: %w", name, err)
 	}
-	return err
+	return nil
 }
 
-// mirror copies the records of one kind from the block store into the kind's store.
-type mirror struct {
-	// kind is the record kind it copies.
-	kind recordKind
-
-	// store is the block store it copies from.
-	store *blockstore.Store
-
-	// lake is the kind's store in the data lake.
-	lake datalaketypes.DataLake
-}
-
-// run copies records until ctx ends or a copy fails. A failure is logged and stops this kind's copying only.
-func (m *mirror) run(ctx context.Context) {
-	err := m.copyRecords(ctx)
+// run copies records until ctx ends or a copy fails. A failure is logged and stops the copying.
+func (l *BlockDataLake) run(ctx context.Context) {
+	defer close(l.done)
+	err := l.copyRecords(ctx)
 	if ctx.Err() == nil {
-		logger.Error("stopped copying block store records to the data lake", "store", m.kind.storeName, "err", err)
+		logger.Error("stopped copying the block store to the data lake", "err", err)
 	}
 }
 
-// copyRecords copies each durable record in road order, from resumeRoad() on, until ctx ends or a copy fails.
-func (m *mirror) copyRecords(ctx context.Context) error {
-	road, err := m.resumeRoad(ctx)
+// copyRecords copies each block in road order, and after each block every AppQC the block store has written, until
+// ctx ends or a copy fails.
+func (l *BlockDataLake) copyRecords(ctx context.Context) error {
+	road, err := l.firstBlockToCopy(ctx)
 	if err != nil {
-		return fmt.Errorf("find the road to resume at: %w", err)
+		return fmt.Errorf("find the first block to copy: %w", err)
 	}
-	logger.Info("copying block store records to the data lake", "store", m.kind.storeName, "road", road)
+	nextAppQC := types.RoadHeight(l.appQCs.GetDurableWatermark())
+	logger.Info("copying the block store to the data lake", "block", road, "appQC", nextAppQC)
 	for ; ; road++ {
-		record, err := m.kind.waitForRecord(m.store, ctx, road)
-		if errors.Is(err, types.ErrPruned) {
-			return fmt.Errorf("road %d was pruned from the block store before it was copied: %w", road, err)
+		if err := l.copyBlock(ctx, road); err != nil {
+			return err
 		}
-		if err != nil {
-			return fmt.Errorf("read road %d: %w", road, err)
-		}
-		if err := m.lake.Put(ctx, uint64(road), record); err != nil {
-			return fmt.Errorf("put road %d: %w", road, err)
+		if nextAppQC, err = l.copyAppQCs(ctx, nextAppQC); err != nil {
+			return err
 		}
 	}
 }
 
-// resumeRoad returns the road to copy first: the one after the store's highest key, or, for an empty store, the
-// lowest road the block store retains once it holds a durable record of the kind.
-func (m *mirror) resumeRoad(ctx context.Context) (types.RoadHeight, error) {
-	if _, ok := m.lake.GetFirstKey(); ok {
-		return types.RoadHeight(m.lake.GetDurableWatermark()), nil
+// firstBlockToCopy returns the road after the highest key of the blocks store, or, for an empty store, the lowest
+// road the block store retains once it holds a durable block.
+func (l *BlockDataLake) firstBlockToCopy(ctx context.Context) (types.RoadHeight, error) {
+	if _, ok := l.blocks.GetFirstKey(); ok {
+		return types.RoadHeight(l.blocks.GetDurableWatermark()), nil
 	}
 	for {
-		// First is 0 until the block store holds a record, so a store starting above road 0 ends this wait in
+		// First is 0 until the block store holds a block, so a store starting above road 0 ends this wait in
 		// ErrPruned, as pruning past first does.
-		first := m.store.First()
-		_, err := m.kind.waitForRecord(m.store, ctx, first)
+		first := l.store.First()
+		_, err := l.store.WaitForBlock(ctx, first)
 		if !errors.Is(err, types.ErrPruned) {
 			return first, err
 		}
 	}
+}
+
+// copyBlock copies the block of road once the block store has made it durable.
+func (l *BlockDataLake) copyBlock(ctx context.Context, road types.RoadHeight) error {
+	block, err := l.store.WaitForBlock(ctx, road)
+	if errors.Is(err, types.ErrPruned) {
+		return fmt.Errorf("block %d was pruned from the block store before it was copied: %w", road, err)
+	}
+	if err != nil {
+		return fmt.Errorf("read block %d: %w", road, err)
+	}
+	if err := l.blocks.Put(ctx, uint64(road), blockstore.EncodeBlock(block)); err != nil {
+		return fmt.Errorf("put block %d: %w", road, err)
+	}
+	return nil
+}
+
+// copyAppQCs copies every AppQC the block store has written from road next on, and returns the road of the next
+// AppQC to copy.
+func (l *BlockDataLake) copyAppQCs(ctx context.Context, next types.RoadHeight) (types.RoadHeight, error) {
+	status, ok := l.store.Status().Get()
+	if !ok {
+		return next, nil
+	}
+	if _, ok := l.appQCs.GetFirstKey(); !ok {
+		// An empty store starts at the lowest road the block store retains.
+		next = l.store.First()
+	}
+	for ; next < status.NextAppQC; next++ {
+		appQC, err := l.store.ReadAppQC(next)
+		if errors.Is(err, types.ErrPruned) {
+			return next, fmt.Errorf("AppQC %d was pruned from the block store before it was copied: %w", next, err)
+		}
+		if err != nil {
+			return next, fmt.Errorf("read AppQC %d: %w", next, err)
+		}
+		qc, ok := appQC.Get()
+		if !ok {
+			return next, fmt.Errorf("AppQC %d: %w", next, types.ErrNotFound)
+		}
+		if err := l.appQCs.Put(ctx, uint64(next), types.AppQCConv.Marshal(qc)); err != nil {
+			return next, fmt.Errorf("put AppQC %d: %w", next, err)
+		}
+	}
+	return next, nil
 }

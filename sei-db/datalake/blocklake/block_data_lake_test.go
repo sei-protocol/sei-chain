@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -27,36 +28,47 @@ func writeRoads(t *testing.T, rng utils.Rng, store *blockstore.Store, from, to t
 	require.NoError(t, store.Flush())
 }
 
-// waitForCopies waits until every store of lake has made every road below next durable.
+// waitForCopies waits until lake has made every block and AppQC below next durable.
 func waitForCopies(t *testing.T, lake *BlockDataLake, next types.RoadHeight) {
 	t.Helper()
-	for _, m := range lake.mirrors {
-		require.Eventually(t, func() bool { return m.lake.GetDurableWatermark() >= uint64(next) },
-			time.Minute, time.Millisecond, m.kind.storeName)
-	}
+	require.Eventually(t, func() bool {
+		return lake.blocks.GetDurableWatermark() >= uint64(next) && lake.appQCs.GetDurableWatermark() >= uint64(next)
+	}, time.Minute, time.Millisecond)
 }
 
-// requireCopies checks that every store of lake holds exactly roads [first, next), each byte for byte as store holds
-// it.
+// requireCopies checks that lake holds exactly the blocks and AppQCs of roads [first, next), each as store encodes it.
 func requireCopies(t *testing.T, lake *BlockDataLake, store *blockstore.Store, first, next types.RoadHeight) {
 	t.Helper()
-	for _, m := range lake.mirrors {
-		firstKey, ok := m.lake.GetFirstKey()
-		require.True(t, ok, m.kind.storeName)
-		require.Equal(t, uint64(first), firstKey, m.kind.storeName)
-		require.Equal(t, uint64(next), m.lake.GetDurableWatermark(), m.kind.storeName)
-		for road := first; road < next; road++ {
-			want, err := m.kind.waitForRecord(store, t.Context(), road)
-			require.NoError(t, err)
-			got, ok, err := m.lake.Get(t.Context(), uint64(road))
-			require.NoError(t, err)
-			require.True(t, ok, "%s road %d", m.kind.storeName, road)
-			require.Equal(t, want, got, "%s road %d", m.kind.storeName, road)
-		}
+	for name, stored := range map[string]datalaketypes.DataLake{blocksStoreName: lake.blocks, appQCsStoreName: lake.appQCs} {
+		firstKey, ok := stored.GetFirstKey()
+		require.True(t, ok, name)
+		require.Equal(t, uint64(first), firstKey, name)
+		require.Equal(t, uint64(next), stored.GetDurableWatermark(), name)
+	}
+	for road := first; road < next; road++ {
+		block, err := store.ReadBlock(road)
+		require.NoError(t, err)
+		gotBlock, ok, err := lake.blocks.Get(t.Context(), uint64(road))
+		require.NoError(t, err)
+		require.True(t, ok, "block %d", road)
+		require.Equal(t, blockstore.EncodeBlock(block.OrPanic("stored block")), gotBlock, "block %d", road)
+		decodedBlock, err := blockstore.DecodeBlock(gotBlock)
+		require.NoError(t, err)
+		require.Equal(t, road, decodedBlock.QC().Height())
+
+		appQC, err := store.ReadAppQC(road)
+		require.NoError(t, err)
+		gotAppQC, ok, err := lake.appQCs.Get(t.Context(), uint64(road))
+		require.NoError(t, err)
+		require.True(t, ok, "AppQC %d", road)
+		require.Equal(t, types.AppQCConv.Marshal(appQC.OrPanic("stored AppQC")), gotAppQC, "AppQC %d", road)
+		decodedAppQC, err := types.AppQCConv.Unmarshal(gotAppQC)
+		require.NoError(t, err)
+		require.Equal(t, road, decodedAppQC.Proposal().Height())
 	}
 }
 
-func TestCopiesEveryDurableRecordByteForByte(t *testing.T) {
+func TestCopiesEveryBlockAndAppQC(t *testing.T) {
 	rng := utils.TestRng()
 	store := blockstore.NewTestStore(t)
 	writeRoads(t, rng, store, 1, 4)
@@ -115,7 +127,7 @@ func TestResumesAfterTheHighestCopiedRoad(t *testing.T) {
 	requireCopies(t, lake, store, 1, 8)
 }
 
-func TestCopyingStopsAtARoadPrunedBeforeItWasCopied(t *testing.T) {
+func TestCopyingStopsAtABlockPrunedBeforeItWasCopied(t *testing.T) {
 	rng := utils.TestRng()
 	store := blockstore.NewTestStore(t)
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
@@ -127,12 +139,13 @@ func TestCopyingStopsAtARoadPrunedBeforeItWasCopied(t *testing.T) {
 
 	writeRoads(t, rng, store, 4, 10)
 	require.NoError(t, store.PruneBefore(7))
-	for _, kind := range recordKinds {
-		kindLake, err := cdkdatalake.NewCDKDataLake(t.Context(), kind.storeName, false, config)
-		require.NoError(t, err)
-		m := &mirror{kind: kind, store: store, lake: kindLake}
-		require.ErrorIs(t, m.copyRecords(t.Context()), types.ErrPruned, kind.storeName)
-		require.Equal(t, uint64(4), kindLake.GetDurableWatermark(), kind.storeName)
-		require.NoError(t, kindLake.Close())
-	}
+	blocks, err := cdkdatalake.NewCDKDataLake(t.Context(), blocksStoreName, false, config)
+	require.NoError(t, err)
+	appQCs, err := cdkdatalake.NewCDKDataLake(t.Context(), appQCsStoreName, false, config)
+	require.NoError(t, err)
+	stopped := &BlockDataLake{store: store, blocks: blocks, appQCs: appQCs}
+	require.ErrorIs(t, stopped.copyRecords(t.Context()), types.ErrPruned)
+	require.Equal(t, uint64(4), blocks.GetDurableWatermark())
+	require.NoError(t, blocks.Close())
+	require.NoError(t, appQCs.Close())
 }

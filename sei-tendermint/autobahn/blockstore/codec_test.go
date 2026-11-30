@@ -69,6 +69,24 @@ func TestDecodeBlockRejectsInconsistentMetadata(t *testing.T) {
 	}
 }
 
+func TestEncodeBlockReturnsThePersistedBytes(t *testing.T) {
+	rng := utils.TestRng()
+	store := newTestStore(t)
+	lane := types.GenLaneBlock(rng)
+	qc := types.GenFullCommitQCAt(rng, 5, 1)
+	qc = types.NewFullCommitQC(qc.QC(), []*types.LaneBlockHeader{lane.Header()})
+	block := types.NewRoadBlock(qc, []*types.LaneBlock{lane})
+	require.NoError(t, store.WriteBlock(block))
+
+	stored, ok, err := store.getRecord((blockKey{Height: qc.Height()}).encode())
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, stored, EncodeBlock(block))
+	decoded, err := DecodeBlock(stored)
+	require.NoError(t, err)
+	require.Equal(t, block.Header().Hash(), decoded.Header().Hash())
+}
+
 func TestBlockEncodingMatchesPersistedLayout(t *testing.T) {
 	for _, count := range []int{0, 1, 3} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
