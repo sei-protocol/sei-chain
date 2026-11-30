@@ -105,14 +105,13 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	}
 	before := make([]*ethrpc.Client, len(senders))
 	for i, sender := range senders {
-		lane, ok := router.evmProxy(sender).Get()
-		proxyClient := lane.client
+		proxyClient, ok := router.evmProxy(sender).Get()
 		require.True(t, ok)
 		_, known := expectedRemoteClients[proxyClient]
 		require.True(t, known, "evmProxy returned a client of no lane")
 		again, ok := router.evmProxy(sender).Get()
 		require.True(t, ok)
-		require.Equal(t, proxyClient, again.client)
+		require.Equal(t, proxyClient, again)
 		before[i] = proxyClient
 	}
 
@@ -122,8 +121,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	expectedRemoteClients[lateClient] = struct{}{}
 	returnedRemoteClients := map[*ethrpc.Client]struct{}{}
 	for i, sender := range senders {
-		lane, ok := router.evmProxy(sender).Get()
-		proxyClient := lane.client
+		proxyClient, ok := router.evmProxy(sender).Get()
 		require.True(t, ok)
 		if proxyClient != before[i] {
 			require.Equal(t, lateClient, proxyClient)
