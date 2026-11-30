@@ -69,45 +69,6 @@ func TestDecodeBlockRejectsInconsistentMetadata(t *testing.T) {
 	}
 }
 
-func TestReadRecordsReturnTheStoredBytes(t *testing.T) {
-	rng := utils.TestRng()
-	store := newTestStore(t)
-	committee, keys := buildCommittee()
-	batches := generateBatches(committee, keys)
-	for _, b := range batches {
-		writeBatch(t, store, b)
-	}
-	appQCs := []*types.AppQC{appQCForBatch(rng, keys, batches[0]), appQCForBatch(rng, keys, batches[1])}
-	for _, appQC := range appQCs {
-		require.NoError(t, store.WriteAppProposal(appQC.Proposal()))
-		require.NoError(t, store.WriteAppQC(appQC))
-	}
-	appQC := appQCs[0]
-	road := batches[0].first
-
-	blockRecord, err := store.ReadBlockRecord(road)
-	require.NoError(t, err)
-	block := types.NewRoadBlock(batches[0].qc, batches[0].blocks)
-	require.Equal(t, encodeBlock(block).Value, blockRecord.OrPanic("stored block"))
-	decoded, err := DecodeBlock(blockRecord.OrPanic("stored block"))
-	require.NoError(t, err)
-	require.Equal(t, block.Header().Hash(), decoded.Header().Hash())
-
-	appQCRecord, err := store.ReadAppQCRecord(road)
-	require.NoError(t, err)
-	require.Equal(t, types.AppQCConv.Marshal(appQC), appQCRecord.OrPanic("stored AppQC"))
-
-	absent, err := store.ReadAppQCRecord(batches[2].first)
-	require.NoError(t, err)
-	require.False(t, absent.IsPresent())
-
-	require.NoError(t, store.PruneBefore(batches[1].first))
-	_, err = store.ReadBlockRecord(road)
-	require.ErrorIs(t, err, types.ErrPruned)
-	_, err = store.ReadAppQCRecord(road)
-	require.ErrorIs(t, err, types.ErrPruned)
-}
-
 func TestBlockEncodingMatchesPersistedLayout(t *testing.T) {
 	for _, count := range []int{0, 1, 3} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {

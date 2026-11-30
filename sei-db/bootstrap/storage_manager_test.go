@@ -13,6 +13,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 	"gocloud.dev/blob"
 )
@@ -308,8 +309,8 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	}
 }
 
-// TestBlockDataLakeWritesTheBlockStore pins the wiring: a manager given a data lake config writes the blocks its block
-// store holds to the data lake, and Close leaves every write durable.
+// TestBlockDataLakeWritesTheBlockStore pins the wiring: a manager given a data lake config writes each block its
+// block store writes to the data lake, after the blocks written before it opened, and Close leaves every write durable.
 func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
@@ -319,7 +320,8 @@ func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 
 	manager, err := NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { return dataObjectCount(t.Context(), lakeConfig.BucketURL, "blocks") == 3 },
+	writeLedgerBlock(t, utils.TestRng(), manager.BlockStore(), 4)
+	require.Eventually(t, func() bool { return dataObjectCount(t.Context(), lakeConfig.BucketURL, "blocks") == 4 },
 		time.Minute, time.Millisecond)
 	require.NoError(t, manager.Close())
 
@@ -329,7 +331,7 @@ func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	first, ok := blocks.GetFirstKey()
 	require.True(t, ok)
 	require.Equal(t, uint64(1), first)
-	require.Equal(t, uint64(4), blocks.GetDurableWatermark())
+	require.Equal(t, uint64(5), blocks.GetDurableWatermark())
 
 	appQCs, err := cdkdatalake.NewCDKDataLake(t.Context(), "app_qcs", false, lakeConfig)
 	require.NoError(t, err)

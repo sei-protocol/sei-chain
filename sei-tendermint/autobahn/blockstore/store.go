@@ -52,6 +52,15 @@ type storeStatus struct {
 	blocks map[types.RoadHeight]*types.RoadBlock
 	// nextDurable is the lowest road whose block is not durable yet.
 	nextDurable types.RoadHeight
+	// sink receives the block and AppQC records the store writes.
+	sink utils.Option[RecordSink]
+}
+
+// RecordSink receives the bytes of each block and AppQC record the store writes, once it has written them. A write
+// returns only after the sink returns, so a sink that waits holds up the writer. It must not modify record.
+type RecordSink interface {
+	BlockWritten(road types.RoadHeight, record []byte)
+	AppQCWritten(road types.RoadHeight, record []byte)
 }
 
 // SuffixRange contains the road cursors restored by startup recovery.
@@ -324,6 +333,8 @@ func (s *Store) Close() error {
 
 func (s *Store) WriteBlock(block *types.RoadBlock) error {
 	height := block.QC().Height()
+	var sink utils.Option[RecordSink]
+	var written []byte
 
 	for status := range s.status.Lock() {
 		current, ok := status.suffix.Get()
@@ -349,13 +360,19 @@ func (s *Store) WriteBlock(block *types.RoadBlock) error {
 		current.NextBlock = height + 1
 		status.suffix = utils.Some(current)
 		status.blocks[height] = block
-		return nil
+		sink, written = status.sink, record.Value
 	}
-	panic("unreachable")
+	// Called with the lock released, since the sink may wait.
+	if recordSink, ok := sink.Get(); ok {
+		recordSink.BlockWritten(height, written)
+	}
+	return nil
 }
 
 func (s *Store) WriteAppQC(appQC *types.AppQC) error {
 	height := appQC.Proposal().Height()
+	var sink utils.Option[RecordSink]
+	var written []byte
 	for status := range s.status.Lock() {
 		current, ok := status.suffix.Get()
 		if !ok || current.NextAppProposal <= height {
@@ -378,9 +395,20 @@ func (s *Store) WriteAppQC(appQC *types.AppQC) error {
 		current.First = height
 		current.NextAppQC = height + 1
 		status.suffix = utils.Some(current)
-		return nil
+		sink, written = status.sink, record.Value
 	}
-	panic("unreachable")
+	// Called with the lock released, since the sink may wait.
+	if recordSink, ok := sink.Get(); ok {
+		recordSink.AppQCWritten(height, written)
+	}
+	return nil
+}
+
+// SetRecordSink makes sink receive every block and AppQC record the store writes from now on.
+func (s *Store) SetRecordSink(sink RecordSink) {
+	for status := range s.status.Lock() {
+		status.sink = utils.Some(sink)
+	}
 }
 
 func (s *Store) WriteAppProposal(appProposal *types.AppProposal) error {
