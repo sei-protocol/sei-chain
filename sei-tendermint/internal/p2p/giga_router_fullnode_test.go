@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -137,10 +138,14 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 }
 
 // laneNumberService answers both forwarded EVM calls with the number of its
-// lane, so a test can tell which lane a call reached.
-type laneNumberService struct{ lane uint64 }
+// lane, so a test can tell which lane a call reached. It counts the sends it gets.
+type laneNumberService struct {
+	lane  uint64
+	sends atomic.Int64
+}
 
 func (s *laneNumberService) SendRawTransaction(context.Context, hexutil.Bytes) (common.Hash, error) {
+	s.sends.Add(1)
 	return common.BigToHash(new(big.Int).SetUint64(s.lane)), nil
 }
 
@@ -155,11 +160,13 @@ func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
 	committee := env.common.data.Anchor().Load().NextHeightEpoch().Committee()
 	// Every lane but the first has a client that answers with the lane's number.
 	laneNumber := map[atypes.PublicKey]uint64{}
+	services := map[atypes.PublicKey]*laneNumberService{}
 	clients := map[atypes.PublicKey]*ethrpc.Client{}
 	for i := 1; i < committee.Lanes().Len(); i++ {
 		v := committee.Lanes().At(i).Validator
 		laneNumber[v] = uint64(i)
-		clients[v] = newLaneProxy(t, &laneNumberService{lane: uint64(i)})
+		services[v] = &laneNumberService{lane: uint64(i)}
+		clients[v] = newLaneProxy(t, services[v])
 	}
 	for proxies := range env.common.proxies.Lock() {
 		for v, client := range clients {
@@ -170,10 +177,13 @@ func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
 	reachable := func(v atypes.PublicKey) bool { _, ok := clients[v]; return ok }
 	signer := ethtypes.LatestSignerForChainID(big.NewInt(1))
 
+	wantSends := map[atypes.PublicKey]int64{}
 	for range 40 {
 		tx := signedEVMStateTestTx(t, 0)
 		sender := utils.OrPanic1(ethtypes.Sender(signer, tx))
-		want := laneNumber[picker.Pick(sender, reachable).OrPanic("no reachable lane")]
+		lane := picker.Pick(sender, reachable).OrPanic("no reachable lane")
+		want := laneNumber[lane]
+		wantSends[lane]++
 
 		hash, err := env.Router.InsertTx(t.Context(), utils.OrPanic1(tx.MarshalBinary()))
 		require.NoError(t, err)
@@ -182,6 +192,10 @@ func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
 
 		require.Equal(t, want, new(big.Int).SetBytes(hash[:]).Uint64())
 		require.Equal(t, want, nonce)
+	}
+	// Each tx reached its sender's lane and no other lane.
+	for v, service := range services {
+		require.Equal(t, wantSends[v], service.sends.Load(), "sends to lane %d", service.lane)
 	}
 }
 
