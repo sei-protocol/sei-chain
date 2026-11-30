@@ -13,6 +13,10 @@ import (
 )
 
 // laneRingPointsPerLane is the number of points that each lane owns on a laneRing.
+// A lane gets the senders that fall between its points and the points before them,
+// so its share of senders is the share of the ring that those gaps cover. Many
+// points per lane average out the random gaps. With 200 points per lane, the
+// number of senders per lane has a standard deviation of about 7% of the mean.
 const laneRingPointsPerLane = 200
 
 const (
