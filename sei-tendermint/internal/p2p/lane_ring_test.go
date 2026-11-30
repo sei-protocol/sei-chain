@@ -186,6 +186,38 @@ func TestLaneRing_UnreachableLaneMovesOnlyItsSenders(t *testing.T) {
 	require.Equal(t, pickLanes(newLaneRing(seed, committeeWithout(c, down)), senders, allReachable), after)
 }
 
+func TestLaneRing_UnreachableLanesSendSendersWhereTheRingWithoutThemDoes(t *testing.T) {
+	rng := utils.TestRng()
+	const n = 40
+	c, _ := atypes.GenCommittee(rng, n)
+	seed := genLaneSeed(rng)
+	r := newLaneRing(seed, c)
+	senders := genSenders(rng, 20000)
+
+	for _, k := range []int{2, n / 3, n - 1} {
+		t.Run(fmt.Sprintf("down=%d", k), func(t *testing.T) {
+			order := make([]int, n)
+			for i := range order {
+				order[i] = i
+			}
+			rng.Shuffle(n, func(i, j int) { order[i], order[j] = order[j], order[i] })
+			down := map[atypes.PublicKey]bool{}
+			without := c
+			for _, i := range order[:k] {
+				v := c.Lanes().At(i).Validator
+				down[v] = true
+				without = committeeWithout(without, v)
+			}
+			ref := newLaneRing(seed, without)
+			reachable := func(v atypes.PublicKey) bool { return !down[v] }
+
+			for _, s := range senders {
+				require.Equal(t, ref.Pick(s, allReachable), r.Pick(s, reachable))
+			}
+		})
+	}
+}
+
 func TestLaneRing_NoReachableLaneGivesNone(t *testing.T) {
 	rng := utils.TestRng()
 	c, _ := atypes.GenCommittee(rng, 10)
