@@ -59,6 +59,7 @@ type InitConfig struct {
 // FinalizeBlockReq contains a block to execute.
 type FinalizeBlockReq struct {
 	Height types.RoadHeight
+	// Road block timestamp.
 	Time   time.Time
 	Hash   common.Hash
 	Txs    []EvmTx

@@ -9,6 +9,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm/metrics"
 )
 
 /*
@@ -74,7 +76,8 @@ has (nonce 0, tip 4) followed by (nonce 1, tip 10), the tip sequence is
 `5, 4, 10, 1`.
 */
 type CanonicalOrder struct {
-	BaseFee  *big.Int
+	BaseFee *big.Int
+	// Nonces that will be used for execution.
 	GetNonce func(common.Address) uint64
 	Txs      []EvmTx
 }
@@ -109,6 +112,7 @@ func (o CanonicalOrder) Run() []EvmTx {
 	for i, tx := range o.Txs {
 		tip, ok := tx.EffectiveGasTip(o.BaseFee)
 		if !ok {
+			metrics.TxsRejectedInvalidFee.Add(1)
 			continue
 		}
 		keys[i] = newNTipHash(tip, tx.Hash())
@@ -125,16 +129,34 @@ func (o CanonicalOrder) Run() []EvmTx {
 	// Clamp the (-tip,hash) values by sender.
 	last := map[common.Address]int{}
 	next := 0
-	for _, i := range ord {
+	var previousHash common.Hash
+	for pos, i := range ord {
+		hash := o.Txs[i].Hash()
+		// Equal hashes are adjacent in (nonce, -tip, hash) order.
+		if pos > 0 && hash == previousHash {
+			metrics.TxsRejectedDuplicate.Add(1)
+			continue
+		}
+		previousHash = hash
 		s := o.Txs[i].Sender()
 		if j, ok := last[s]; ok {
 			if o.Txs[j].Nonce()+1 != o.Txs[i].Nonce() {
+				if o.Txs[j].Nonce() == o.Txs[i].Nonce() {
+					metrics.TxsRejectedNonceConflict.Add(1)
+				} else {
+					metrics.TxsRejectedNonceGap.Add(1)
+				}
 				continue
 			}
 			if keys[i].Cmp(keys[j]) < 0 {
 				keys[i] = keys[j]
 			}
-		} else if o.GetNonce(s) != o.Txs[i].Nonce() {
+		} else if parentNonce := o.GetNonce(s); parentNonce != o.Txs[i].Nonce() {
+			if o.Txs[i].Nonce() < parentNonce {
+				metrics.TxsRejectedNonceTooLow.Add(1)
+			} else {
+				metrics.TxsRejectedNonceGap.Add(1)
+			}
 			continue
 		}
 		last[s] = i
