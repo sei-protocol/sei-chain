@@ -97,9 +97,10 @@ type AutobahnParams struct {
 // DefaultAutobahnParams returns the default Autobahn genesis parameters.
 func DefaultAutobahnParams() AutobahnParams {
 	return AutobahnParams{
-		ViewTimeout:       1500 * time.Millisecond,
-		EpochLength:       epoch.DefaultEpochLength,
-		LaneBlockInterval: 150 * time.Millisecond,
+		ViewTimeout:          1500 * time.Millisecond,
+		MinRoadBlockInterval: 200 * time.Millisecond,
+		EpochLength:          epoch.DefaultEpochLength,
+		LaneBlockInterval:    150 * time.Millisecond,
 	}
 }
 

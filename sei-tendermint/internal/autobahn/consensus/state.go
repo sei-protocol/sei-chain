@@ -323,7 +323,10 @@ func (s *State) runPropose(ctx context.Context) error {
 			s.myProposal.Store(utils.Some(fullProposal))
 			return nil
 		}
-		laneQCsMap := s.avail.GetLaneQCs(vs.Height())
+		laneQCsMap, ok := s.avail.GetLaneQCs(vs.Height()).Get()
+		if !ok {
+			return nil
+		}
 		// Construct a full proposal.
 		fullProposal, err := types.NewProposal(
 			s.cfg.Key,
