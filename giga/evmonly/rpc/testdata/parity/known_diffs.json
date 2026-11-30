@@ -50,6 +50,18 @@
   },
   {
     "method": "eth_getBlockByNumber",
+    "path": "result.mixHash",
+    "v2": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
+    "reason": "The fixtures were recorded before v2 reported PREVRANDAO in mixHash, so v2's side holds the zero hash; the EVM-only RPC reports the block's PREVRANDAO, derived from its time. Recording the fixtures again removes this difference."
+  },
+  {
+    "method": "eth_getBlockByHash",
+    "path": "result.mixHash",
+    "v2": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
+    "reason": "Same as eth_getBlockByNumber result.mixHash."
+  },
+  {
+    "method": "eth_getBlockByNumber",
     "path": "result.stateRoot",
     "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
     "reason": "Autobahn does not supply a state root for EvmBlock; EVM-only block responses report the zero hash."
