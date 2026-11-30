@@ -40,14 +40,13 @@ func runDownloadObjects(cmd *cobra.Command, args []string) error {
 	var lacking []string
 	for _, dataType := range lakeops.DataTypes() {
 		progress := newProgressPrinter(cmd.ErrOrStderr(), dataType.StoreName+": objects downloaded")
-		result, err := lakeops.DownloadStoreObjects(
+		downloaded, skipped, err := lakeops.DownloadStoreObjects(
 			cmd.Context(), config, dataType.StoreName, args[1], from, to, progress)
 		if err != nil {
 			return err
 		}
-		printf(cmd.ErrOrStderr(), "%s: %d downloaded, %d skipped\n",
-			dataType.Name, result.Downloaded, result.Skipped)
-		if single && result.Downloaded+result.Skipped == 0 {
+		printf(cmd.ErrOrStderr(), "%s: %d downloaded, %d skipped\n", dataType.Name, downloaded, skipped)
+		if single && downloaded+skipped == 0 {
 			lacking = append(lacking, dataType.Name)
 		}
 	}
@@ -86,12 +85,13 @@ func runDownloadObjectsRaw(cmd *cobra.Command, args []string) error {
 	}
 	storeName := args[1]
 	progress := newProgressPrinter(cmd.ErrOrStderr(), storeName+": objects downloaded")
-	result, err := lakeops.DownloadStoreObjects(cmd.Context(), config, storeName, args[2], from, to, progress)
+	downloaded, skipped, err := lakeops.DownloadStoreObjects(
+		cmd.Context(), config, storeName, args[2], from, to, progress)
 	if err != nil {
 		return err
 	}
-	printf(cmd.ErrOrStderr(), "%s: %d downloaded, %d skipped\n", storeName, result.Downloaded, result.Skipped)
-	if single && result.Downloaded+result.Skipped == 0 {
+	printf(cmd.ErrOrStderr(), "%s: %d downloaded, %d skipped\n", storeName, downloaded, skipped)
+	if single && downloaded+skipped == 0 {
 		return fmt.Errorf("store %q has no key %d", storeName, from)
 	}
 	return nil

@@ -7,33 +7,16 @@ import (
 	"sync"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
-
-// KeyRun is a run of consecutive keys.
-type KeyRun struct {
-	// The run's lowest key.
-	First uint64
-
-	// The run's highest key.
-	Last uint64
-}
 
 // GapReport is what FindStoreGaps found in one store.
 type GapReport struct {
-	// The name of the store checked.
-	StoreName string
-
 	// True if the store allows gaps between its keys, so gaps do not apply to it and it was not checked.
 	GapsAllowed bool
 
-	// False if no key of the store lay in the range checked.
-	CheckedAny bool
-
-	// The lowest key checked.
-	CheckedFirst uint64
-
-	// The highest key checked.
-	CheckedLast uint64
+	// The keys checked, or None if no key of the store lay in the range asked for.
+	Checked utils.Option[KeyRun]
 
 	// The first runs of keys whose objects are missing, at most the number requested.
 	Runs []KeyRun
@@ -72,7 +55,6 @@ func FindStoreGaps(
 	maxRuns uint64,
 	progress ProgressReporter,
 ) (report GapReport, err error) {
-	report.StoreName = storeName
 	lake, err := openExistingStore(ctx, config, storeName)
 	if err != nil {
 		return GapReport{}, err
@@ -84,19 +66,19 @@ func FindStoreGaps(
 	}
 	first, nonEmpty := lake.GetFirstKey()
 	highest, _ := lake.GetHighestKey()
-	report.CheckedFirst = max(from, first)
-	report.CheckedLast = min(to, highest)
-	if !nonEmpty || report.CheckedFirst > report.CheckedLast {
+	low := max(from, first)
+	high := min(to, highest)
+	if !nonEmpty || low > high {
 		return report, nil
 	}
-	report.CheckedAny = true
+	report.Checked = utils.Some(KeyRun{First: low, Last: high})
 
-	iterator, err := lake.Iterator(ctx, report.CheckedFirst, false, false)
+	iterator, err := lake.Iterator(ctx, low, false, false)
 	if err != nil {
 		return GapReport{}, fmt.Errorf("iterate store %q: %w", storeName, err)
 	}
 	defer func() { err = errors.Join(err, iterator.Close()) }()
-	total := report.CheckedLast - report.CheckedFirst + 1
+	total := high - low + 1
 	var checkedCount uint64
 	var openRun KeyRun
 	runIsOpen := false
@@ -108,7 +90,7 @@ func FindStoreGaps(
 			if err != nil {
 				return GapReport{}, fmt.Errorf("iterate store %q: %w", storeName, err)
 			}
-			if !ok || iterator.Key() > report.CheckedLast {
+			if !ok || iterator.Key() > high {
 				done = true
 				break
 			}

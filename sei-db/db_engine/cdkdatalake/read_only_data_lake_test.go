@@ -252,9 +252,6 @@ func TestListStoresListsTheStoresWithMetadata(t *testing.T) {
 		putTestKeys(t, writer, 1)
 		require.NoError(t, writer.Close())
 	}
-	neverWritten, err := newCDKDataLake(ctx, "never_written", false, config)
-	require.NoError(t, err)
-	require.NoError(t, neverWritten.Close())
 	bucket, err := blob.OpenBucket(ctx, config.BucketURL)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, bucket.Close()) }()

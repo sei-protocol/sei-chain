@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // prunePollInterval is how often PruneStore checks how far the store's deletes have got.
@@ -20,14 +21,8 @@ type PrunePlan struct {
 	// Whether the store allows gaps between its keys.
 	GapsAllowed bool
 
-	// Whether the store holds any key.
-	NonEmpty bool
-
-	// The store's lowest key. Meaningless unless NonEmpty is true.
-	First uint64
-
-	// The store's highest key. Meaningless unless NonEmpty is true.
-	Highest uint64
+	// The store's lowest and highest key, or None while it holds none.
+	Keys utils.Option[KeyRun]
 
 	// The lowest key kept.
 	Key uint64
@@ -35,7 +30,8 @@ type PrunePlan struct {
 
 // RemovesAnything reports whether the prune removes any key.
 func (p PrunePlan) RemovesAnything() bool {
-	return p.NonEmpty && p.Key > p.First
+	keys, ok := p.Keys.Get()
+	return ok && p.Key > keys.First
 }
 
 // PlanStorePrune returns what pruning the store named storeName below key removes; key is the lowest key kept. A key
@@ -53,17 +49,14 @@ func PlanStorePrune(
 	if !storeRange.Found {
 		return PrunePlan{}, fmt.Errorf("the bucket holds no store named %q", storeName)
 	}
-	if storeRange.NonEmpty && key > storeRange.Highest {
+	if keys, ok := storeRange.Keys.Get(); ok && key > keys.Last {
 		return PrunePlan{}, fmt.Errorf(
-			"%d is above the highest key %d of store %q, which is never pruned",
-			key, storeRange.Highest, storeName)
+			"%d is above the highest key %d of store %q, which is never pruned", key, keys.Last, storeName)
 	}
 	return PrunePlan{
 		StoreName:   storeName,
 		GapsAllowed: storeRange.GapsAllowed,
-		NonEmpty:    storeRange.NonEmpty,
-		First:       storeRange.First,
-		Highest:     storeRange.Highest,
+		Keys:        storeRange.Keys,
 		Key:         key,
 	}, nil
 }
@@ -79,6 +72,7 @@ func PruneStore(
 	if !plan.RemovesAnything() {
 		return nil
 	}
+	keys, _ := plan.Keys.Get()
 	lake, err := cdkdatalake.NewCDKDataLake(ctx, plan.StoreName, plan.GapsAllowed, config)
 	if err != nil {
 		return fmt.Errorf("open store %q for writing: %w", plan.StoreName, err)
@@ -105,7 +99,7 @@ func PruneStore(
 			// The store has stopped; Close() returns why.
 			return nil
 		}
-		progress.ReportProgress(max(watermark, plan.First)-plan.First, plan.Key-plan.First)
+		progress.ReportProgress(max(watermark, keys.First)-keys.First, plan.Key-keys.First)
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("wait for the deletes of store %q: %w", plan.StoreName, ctx.Err())

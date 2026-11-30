@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // RollbackPlan is what RollBackStore removes from one store.
@@ -15,14 +16,8 @@ type RollbackPlan struct {
 	// Whether the store allows gaps between its keys.
 	GapsAllowed bool
 
-	// Whether the store holds any key.
-	NonEmpty bool
-
-	// The store's lowest key. Meaningless unless NonEmpty is true.
-	First uint64
-
-	// The store's highest key. Meaningless unless NonEmpty is true.
-	Highest uint64
+	// The store's lowest and highest key, or None while it holds none.
+	Keys utils.Option[KeyRun]
 
 	// The highest key kept.
 	Key uint64
@@ -30,12 +25,14 @@ type RollbackPlan struct {
 
 // RemovesAnything reports whether the rollback removes any key.
 func (p RollbackPlan) RemovesAnything() bool {
-	return p.NonEmpty && p.Key < p.Highest
+	keys, ok := p.Keys.Get()
+	return ok && p.Key < keys.Last
 }
 
 // EmptiesStore reports whether the rollback removes every key of the store.
 func (p RollbackPlan) EmptiesStore() bool {
-	return p.RemovesAnything() && p.Key < p.First
+	keys, ok := p.Keys.Get()
+	return ok && p.Key < keys.First
 }
 
 // PlanStoreRollback returns what rolling the store named storeName back to key removes: key is the highest key kept,
@@ -56,9 +53,7 @@ func PlanStoreRollback(
 	return RollbackPlan{
 		StoreName:   storeName,
 		GapsAllowed: storeRange.GapsAllowed,
-		NonEmpty:    storeRange.NonEmpty,
-		First:       storeRange.First,
-		Highest:     storeRange.Highest,
+		Keys:        storeRange.Keys,
 		Key:         key,
 	}, nil
 }

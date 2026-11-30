@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/lakeops"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -40,50 +41,57 @@ func runBootstrapLocalStorage(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	var options lakeops.BootstrapOptions
+	from := utils.None[uint64]()
 	if cmd.Flags().Changed("from") {
-		from, err := cmd.Flags().GetUint64("from")
+		first, err := cmd.Flags().GetUint64("from")
 		if err != nil {
 			return fmt.Errorf("read --from: %w", err)
 		}
-		options.From = utils.Some(from)
+		from = utils.Some(first)
 	}
+	to := utils.None[uint64]()
 	if cmd.Flags().Changed("to") {
-		to, err := cmd.Flags().GetUint64("to")
+		last, err := cmd.Flags().GetUint64("to")
 		if err != nil {
 			return fmt.Errorf("read --to: %w", err)
 		}
-		options.To = utils.Some(to)
+		to = utils.Some(last)
 	}
-	if options.SkipBlocks, err = cmd.Flags().GetBool("skip-" + lakeops.BlocksTypeName); err != nil {
+	skipBlocks, err := cmd.Flags().GetBool("skip-" + lakeops.BlocksTypeName)
+	if err != nil {
 		return fmt.Errorf("read --skip-%s: %w", lakeops.BlocksTypeName, err)
 	}
-	if options.SkipAppQCs, err = cmd.Flags().GetBool("skip-" + lakeops.AppQCsTypeName); err != nil {
+	skipAppQCs, err := cmd.Flags().GetBool("skip-" + lakeops.AppQCsTypeName)
+	if err != nil {
 		return fmt.Errorf("read --skip-%s: %w", lakeops.AppQCsTypeName, err)
 	}
-	if options.Resume, err = cmd.Flags().GetBool("resume"); err != nil {
+	resume, err := cmd.Flags().GetBool("resume")
+	if err != nil {
 		return fmt.Errorf("read --resume: %w", err)
 	}
 
 	progress := newProgressPrinter(cmd.ErrOrStderr(), "blocks written")
-	result, err := lakeops.BootstrapLocalStorage(cmd.Context(), config, args[1], options, progress)
+	stateDir := args[1]
+	blocksWritten, appQCsWritten, err := lakeops.BootstrapLocalStorage(
+		cmd.Context(), config, stateDir, from, to, skipBlocks, skipAppQCs, resume, progress)
 	if err != nil {
 		return err
 	}
-	blocks, wroteBlocks := result.Blocks.Get()
-	appQCs, wroteAppQCs := result.AppQCs.Get()
+	blockDBPath := dbutils.GetAutobahnBlockDBPath(stateDir)
+	blocks, wroteBlocks := blocksWritten.Get()
+	appQCs, wroteAppQCs := appQCsWritten.Get()
 	switch {
 	case !wroteBlocks && !wroteAppQCs:
-		printf(cmd.OutOrStdout(), "block DB %s: nothing to write\n", result.BlockDBPath)
+		printf(cmd.OutOrStdout(), "block DB %s: nothing to write\n", blockDBPath)
 	case !wroteAppQCs:
 		printf(cmd.OutOrStdout(), "block DB %s: wrote blocks %s\n",
-			result.BlockDBPath, keySpan(blocks.First, blocks.Last))
+			blockDBPath, keySpan(blocks.First, blocks.Last))
 	case !wroteBlocks:
 		printf(cmd.OutOrStdout(), "block DB %s: wrote AppQCs %s\n",
-			result.BlockDBPath, keySpan(appQCs.First, appQCs.Last))
+			blockDBPath, keySpan(appQCs.First, appQCs.Last))
 	default:
 		printf(cmd.OutOrStdout(), "block DB %s: wrote blocks %s and AppQCs %s\n",
-			result.BlockDBPath, keySpan(blocks.First, blocks.Last), keySpan(appQCs.First, appQCs.Last))
+			blockDBPath, keySpan(blocks.First, blocks.Last), keySpan(appQCs.First, appQCs.Last))
 	}
 	return nil
 }

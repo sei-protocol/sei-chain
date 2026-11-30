@@ -8,7 +8,7 @@ import (
 )
 
 // newRollbackCmd returns the rollback command.
-func newRollbackCmd(env environment) *cobra.Command {
+func newRollbackCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "rollback <bucket> <block>",
 		Short: "Remove every block above <block> from every data type",
@@ -17,12 +17,12 @@ func newRollbackCmd(env environment) *cobra.Command {
 			"Interrupting is safe: running the command again, or the store's next open, finishes the " +
 			"rollback.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(2),
-		RunE: env.runRollback,
+		RunE: runRollback,
 	}
 }
 
 // runRollback runs the rollback command.
-func (env environment) runRollback(cmd *cobra.Command, args []string) error {
+func runRollback(cmd *cobra.Command, args []string) error {
 	config, err := bucketConfig(cmd, args[0])
 	if err != nil {
 		return err
@@ -39,11 +39,11 @@ func (env environment) runRollback(cmd *cobra.Command, args []string) error {
 		}
 		plans = append(plans, plan)
 	}
-	return env.rollBack(cmd, config, plans)
+	return rollBack(cmd, config, plans)
 }
 
 // newRollbackRawCmd returns the rollback-raw command.
-func newRollbackRawCmd(env environment) *cobra.Command {
+func newRollbackRawCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "rollback-raw <bucket> <store> <key>",
 		Short: "Remove every key above <key> from one store",
@@ -52,12 +52,12 @@ func newRollbackRawCmd(env environment) *cobra.Command {
 			"running the command again, or the store's next open, finishes the rollback.\n\n" +
 			bucketArgUsage,
 		Args: cobra.ExactArgs(3),
-		RunE: env.runRollbackRaw,
+		RunE: runRollbackRaw,
 	}
 }
 
 // runRollbackRaw runs the rollback-raw command.
-func (env environment) runRollbackRaw(cmd *cobra.Command, args []string) error {
+func runRollbackRaw(cmd *cobra.Command, args []string) error {
 	config, err := bucketConfig(cmd, args[0])
 	if err != nil {
 		return err
@@ -70,37 +70,38 @@ func (env environment) runRollbackRaw(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return env.rollBack(cmd, config, []lakeops.RollbackPlan{plan})
+	return rollBack(cmd, config, []lakeops.RollbackPlan{plan})
 }
 
 // rollBack prints plans, and once the user approves them, carries them out in order.
-func (env environment) rollBack(
+func rollBack(
 	cmd *cobra.Command,
 	config cdkdatalake.DataLakeConfig,
 	plans []lakeops.RollbackPlan,
 ) error {
 	var storeNames []string
 	for _, plan := range plans {
+		keys, nonEmpty := plan.Keys.Get()
 		switch {
-		case !plan.NonEmpty:
+		case !nonEmpty:
 			printf(cmd.OutOrStdout(), "%s: nothing to roll back; the store is empty\n", plan.StoreName)
 		case !plan.RemovesAnything():
 			printf(cmd.OutOrStdout(), "%s: nothing to roll back; its highest key is %d\n",
-				plan.StoreName, plan.Highest)
+				plan.StoreName, keys.Last)
 		case plan.EmptiesStore():
 			printf(cmd.OutOrStdout(), "%s: removes %s, which empties the store\n",
-				plan.StoreName, keySpan(plan.First, plan.Highest))
+				plan.StoreName, keySpan(keys.First, keys.Last))
 			storeNames = append(storeNames, plan.StoreName)
 		default:
 			printf(cmd.OutOrStdout(), "%s: removes %s, keeps %s\n",
-				plan.StoreName, keySpan(plan.Key+1, plan.Highest), keySpan(plan.First, plan.Key))
+				plan.StoreName, keySpan(plan.Key+1, keys.Last), keySpan(keys.First, plan.Key))
 			storeNames = append(storeNames, plan.StoreName)
 		}
 	}
 	if len(storeNames) == 0 {
 		return nil
 	}
-	approved, err := env.confirmWrite(cmd, config, storeNames)
+	approved, err := confirmWrite(cmd, config, storeNames)
 	if err != nil || !approved {
 		return err
 	}

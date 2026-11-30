@@ -13,8 +13,8 @@ func newLsStoresCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "ls-stores <bucket>",
 		Short: "List the stores in a bucket",
-		Long: "Prints the name of every store in the bucket, one per line. A store that has never been " +
-			"written is not listed.\n\n" + bucketArgUsage,
+		Long: "Prints the name of every store in the bucket, one per line. A store without a metadata " +
+			"object is not listed.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(1),
 		RunE: runLsStores,
 	}

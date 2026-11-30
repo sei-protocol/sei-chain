@@ -49,7 +49,7 @@ func runFindGaps(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		printf(cmd.OutOrStdout(), "%s:\n", dataType.Name)
-		printGapReport(cmd, "  ", report)
+		printGapReport(cmd, dataType.StoreName, "  ", report)
 		if report.MissingCount > 0 {
 			lossy = append(lossy, dataType.Name)
 		}
@@ -97,28 +97,29 @@ func runFindGapsRaw(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	printf(cmd.OutOrStdout(), "store %s:\n", storeName)
-	printGapReport(cmd, "  ", report)
+	printGapReport(cmd, storeName, "  ", report)
 	if report.MissingCount > 0 {
 		return fmt.Errorf("data loss: store %q is missing %s", storeName, plural(report.MissingCount, "object"))
 	}
 	return nil
 }
 
-// printGapReport prints report to stdout, each line starting with indent, and warns on stderr if its store was not
-// checked.
-func printGapReport(cmd *cobra.Command, indent string, report lakeops.GapReport) {
+// printGapReport prints report, about the store named storeName, to stdout, each line starting with indent, and
+// warns on stderr if the store was not checked.
+func printGapReport(cmd *cobra.Command, storeName string, indent string, report lakeops.GapReport) {
 	out := cmd.OutOrStdout()
 	if report.GapsAllowed {
 		printf(cmd.ErrOrStderr(), "warning: store %q allows gaps between its keys, so gaps do not apply to "+
-			"it\n", report.StoreName)
+			"it\n", storeName)
 		printf(out, "%snot checked: the store allows gaps\n", indent)
 		return
 	}
-	if !report.CheckedAny {
+	checked, ok := report.Checked.Get()
+	if !ok {
 		printf(out, "%sno keys in the range\n", indent)
 		return
 	}
-	printf(out, "%schecked keys %s\n", indent, keySpan(report.CheckedFirst, report.CheckedLast))
+	printf(out, "%schecked keys %s\n", indent, keySpan(checked.First, checked.Last))
 	if report.RunCount == 0 {
 		printf(out, "%sno missing keys\n", indent)
 		return

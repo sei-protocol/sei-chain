@@ -18,38 +18,6 @@ import (
 // blockDBFlushInterval is the number of blocks BootstrapLocalStorage writes to the block DB between flushes.
 const blockDBFlushInterval = 1000
 
-// BootstrapOptions selects what BootstrapLocalStorage writes.
-type BootstrapOptions struct {
-	// The first block to write into an empty block DB. None writes from the lowest block every written type holds.
-	// Must be None when Resume is true.
-	From utils.Option[uint64]
-
-	// The last block to write. None writes through the highest block the data lake holds.
-	To utils.Option[uint64]
-
-	// If true, blocks are not written. AppQCs need their blocks, so SkipAppQCs must be true too.
-	SkipBlocks bool
-
-	// If true, AppQCs are not written.
-	SkipAppQCs bool
-
-	// If true, a block DB that already holds blocks is continued from its last block, once its last block and AppQC
-	// are checked to match the data lake's. If false, the block DB must be empty.
-	Resume bool
-}
-
-// BootstrapResult is what BootstrapLocalStorage wrote.
-type BootstrapResult struct {
-	// The path of the block DB written.
-	BlockDBPath string
-
-	// The blocks written, or None if none were.
-	Blocks utils.Option[KeyRun]
-
-	// The AppQCs written, or None if none were.
-	AppQCs utils.Option[KeyRun]
-}
-
 // blockDBInstall is what BootstrapLocalStorage writes to the block DB. Every road below one of the block DB's
 // cursors already has its block, AppProposal or AppQC.
 type blockDBInstall struct {
@@ -77,64 +45,83 @@ type blockDBInstall struct {
 func BootstrapLocalStorage(
 	ctx context.Context,
 	config cdkdatalake.DataLakeConfig,
+	// The node's Autobahn persistent state dir.
 	stateDir string,
-	options BootstrapOptions,
+	// The first block to write into an empty block DB. None writes from the lowest block every written type
+	// holds. Must be None when resume is true.
+	from utils.Option[uint64],
+	// The last block to write. None writes through the highest block the data lake holds.
+	to utils.Option[uint64],
+	// If true, blocks are not written. AppQCs need their blocks, so skipAppQCs must be true too.
+	skipBlocks bool,
+	// If true, AppQCs are not written.
+	skipAppQCs bool,
+	// If true, a block DB that already holds blocks is continued from its last block, once its last block and AppQC
+	// are checked to match the data lake's. If false, the block DB must be empty.
+	resume bool,
 	progress ProgressReporter,
-) (result BootstrapResult, err error) {
-	if options.SkipBlocks && options.SkipAppQCs {
-		return BootstrapResult{}, errors.New("every data type is skipped")
+) (
+	// The blocks written, or None if none were.
+	blocksWritten utils.Option[KeyRun],
+	// The AppQCs written, or None if none were.
+	appQCsWritten utils.Option[KeyRun],
+	err error,
+) {
+	none := utils.None[KeyRun]()
+	if skipBlocks && skipAppQCs {
+		return none, none, errors.New("every data type is skipped")
 	}
-	if options.SkipBlocks {
-		return BootstrapResult{}, errors.New(
+	if skipBlocks {
+		return none, none, errors.New(
 			"AppQCs need their blocks in the block DB, so skipping blocks requires skipping AppQCs")
 	}
-	if _, ok := options.From.Get(); ok && options.Resume {
-		return BootstrapResult{}, errors.New(
+	if _, ok := from.Get(); ok && resume {
+		return none, none, errors.New(
 			"resuming continues from the block DB's last block, so it cannot be given a first block")
 	}
 
 	blocks, err := openExistingStore(ctx, config, blocklake.BlocksStoreName)
 	if err != nil {
-		return BootstrapResult{}, err
+		return none, none, err
 	}
 	defer func() { err = errors.Join(err, blocks.Close()) }()
 	var appQCs *cdkdatalake.ReadOnlyDataLake
-	if !options.SkipAppQCs {
+	if !skipAppQCs {
 		appQCs, err = openExistingStore(ctx, config, blocklake.AppQCsStoreName)
 		if err != nil {
-			return BootstrapResult{}, err
+			return none, none, err
 		}
 		defer func() { err = errors.Join(err, appQCs.Close()) }()
 	}
 
-	result.BlockDBPath = dbutils.GetAutobahnBlockDBPath(stateDir)
-	blockConfig, err := blockstore.DefaultConfig(result.BlockDBPath)
+	blockDBPath := dbutils.GetAutobahnBlockDBPath(stateDir)
+	blockConfig, err := blockstore.DefaultConfig(blockDBPath)
 	if err != nil {
-		return BootstrapResult{}, fmt.Errorf("build the block DB config: %w", err)
+		return none, none, fmt.Errorf("build the block DB config: %w", err)
 	}
 	// As the node opens its block DB.
 	blockConfig.Litt.Fsync = true
 	store, err := blockstore.New(blockConfig)
 	if err != nil {
-		return BootstrapResult{}, fmt.Errorf("open the block DB at %s (is a node running on it?): %w",
-			result.BlockDBPath, err)
+		return none, none, fmt.Errorf("open the block DB at %s (is a node running on it?): %w",
+			blockDBPath, err)
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 
-	install, err := planBlockDBInstall(ctx, result.BlockDBPath, blocks, appQCs, store, options)
+	install, err := planBlockDBInstall(ctx, blockDBPath, blocks, appQCs, store, from, to, resume)
 	if err != nil {
-		return BootstrapResult{}, err
+		return none, none, err
 	}
 	if err := installBlockDB(ctx, blocks, appQCs, store, install, progress); err != nil {
-		return BootstrapResult{}, err
+		return none, none, err
 	}
 	if install.nextBlock <= install.to {
-		result.Blocks = utils.Some(KeyRun{First: install.nextBlock, Last: install.to})
+		blocksWritten = utils.Some(KeyRun{First: install.nextBlock, Last: install.to})
 	}
 	if install.writeAppQCs && install.nextAppQC <= install.lastAppQC {
-		result.AppQCs = utils.Some(KeyRun{First: install.nextAppQC, Last: install.lastAppQC})
+		appQCsWritten = utils.Some(KeyRun{First: install.nextAppQC, Last: install.lastAppQC})
 	}
-	return result, nil
+	return blocksWritten, appQCsWritten, nil
 }
 
 // planBlockDBInstall returns what BootstrapLocalStorage writes to store, the block DB at blockDir, from the blocks
@@ -145,7 +132,12 @@ func planBlockDBInstall(
 	blocks *cdkdatalake.ReadOnlyDataLake,
 	appQCs *cdkdatalake.ReadOnlyDataLake,
 	store *blockstore.Store,
-	options BootstrapOptions,
+	// The first block to write into an empty block DB, or None for the lowest block every written type holds.
+	from utils.Option[uint64],
+	// The last block to write, or None for the highest block the data lake holds.
+	to utils.Option[uint64],
+	// If true, a block DB that already holds blocks is continued from its last block.
+	resume bool,
 ) (blockDBInstall, error) {
 	blocksFirst, ok := blocks.GetFirstKey()
 	if !ok {
@@ -159,11 +151,11 @@ func planBlockDBInstall(
 		appQCsFirst, appQCsNonEmpty = appQCs.GetFirstKey()
 		appQCsHighest, _ = appQCs.GetHighestKey()
 	}
-	to := options.To.Or(blocksHighest)
+	last := to.Or(blocksHighest)
 
 	var install blockDBInstall
 	if status, ok := store.Status().Get(); ok {
-		if !options.Resume {
+		if !resume {
 			return blockDBInstall{}, fmt.Errorf(
 				"the block DB at %s already holds blocks %s; resume to continue from its end",
 				blockDir, keySpan(uint64(store.First()), uint64(status.NextBlock)-1))
@@ -181,18 +173,19 @@ func planBlockDBInstall(
 		if appQCsNonEmpty {
 			defaultFrom = max(defaultFrom, appQCsFirst)
 		}
-		from := options.From.Or(defaultFrom)
-		if from > to {
-			return blockDBInstall{}, fmt.Errorf("the first block %d is above the last block %d", from, to)
+		first := from.Or(defaultFrom)
+		if first > last {
+			return blockDBInstall{}, fmt.Errorf(
+				"the first block %d is above the last block %d", first, last)
 		}
-		install = blockDBInstall{nextBlock: from, nextAppProposal: from, nextAppQC: from}
+		install = blockDBInstall{nextBlock: first, nextAppProposal: first, nextAppQC: first}
 	}
-	install.to = to
+	install.to = last
 	install.writeAppQCs = appQCs != nil
-	if install.nextBlock < blocksFirst || to > blocksHighest {
+	if install.nextBlock < blocksFirst || last > blocksHighest {
 		return blockDBInstall{}, fmt.Errorf(
 			"blocks %s are not all in the data lake, which holds blocks %s",
-			roadSpan(install.nextBlock, to), keySpan(blocksFirst, blocksHighest))
+			roadSpan(install.nextBlock, last), keySpan(blocksFirst, blocksHighest))
 	}
 	if !install.writeAppQCs {
 		return install, nil
@@ -203,7 +196,7 @@ func planBlockDBInstall(
 			"the block DB needs AppQCs from block %d on, but the data lake holds %s",
 			install.nextAppQC, describeAppQCs(appQCsNonEmpty, appQCsFirst, appQCsHighest))
 	}
-	install.lastAppQC = min(to, appQCsHighest)
+	install.lastAppQC = min(last, appQCsHighest)
 	return install, nil
 }
 

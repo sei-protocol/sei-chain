@@ -14,7 +14,7 @@ import (
 )
 
 // newUploadObjectsCmd returns the upload-objects command.
-func newUploadObjectsCmd(env environment) *cobra.Command {
+func newUploadObjectsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "upload-objects <bucket> <in-dir>",
 		Short: "Upload a directory written by download-objects to every data type's store",
@@ -24,14 +24,14 @@ func newUploadObjectsCmd(env environment) *cobra.Command {
 			"at a time, each after the types it depends on. Nothing else may write the bucket's stores " +
 			"meanwhile.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(2),
-		RunE: env.runUploadObjects,
+		RunE: runUploadObjects,
 	}
 	addKeyRangeFlags(cmd, "block")
 	return cmd
 }
 
 // runUploadObjects runs the upload-objects command.
-func (env environment) runUploadObjects(cmd *cobra.Command, args []string) error {
+func runUploadObjects(cmd *cobra.Command, args []string) error {
 	config, err := bucketConfig(cmd, args[0])
 	if err != nil {
 		return err
@@ -58,11 +58,11 @@ func (env environment) runUploadObjects(cmd *cobra.Command, args []string) error
 	if len(plans) == 0 {
 		return fmt.Errorf("%s holds a directory for no data type", inDir)
 	}
-	return env.upload(cmd, config, plans)
+	return upload(cmd, config, plans)
 }
 
 // newUploadObjectsRawCmd returns the upload-objects-raw command.
-func newUploadObjectsRawCmd(env environment) *cobra.Command {
+func newUploadObjectsRawCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "upload-objects-raw <bucket> <store> <in-dir>",
 		Short: "Upload a directory written by download-objects-raw to one store",
@@ -71,7 +71,7 @@ func newUploadObjectsRawCmd(env environment) *cobra.Command {
 			"grows upward: keys it already holds are skipped, so running the command again resumes it. " +
 			"Nothing else may write the store meanwhile.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(3),
-		RunE: env.runUploadObjectsRaw,
+		RunE: runUploadObjectsRaw,
 	}
 	addKeyRangeFlags(cmd, "key")
 	cmd.Flags().Bool("allow-gaps", false,
@@ -80,7 +80,7 @@ func newUploadObjectsRawCmd(env environment) *cobra.Command {
 }
 
 // runUploadObjectsRaw runs the upload-objects-raw command.
-func (env environment) runUploadObjectsRaw(cmd *cobra.Command, args []string) error {
+func runUploadObjectsRaw(cmd *cobra.Command, args []string) error {
 	config, err := bucketConfig(cmd, args[0])
 	if err != nil {
 		return err
@@ -101,11 +101,11 @@ func (env environment) runUploadObjectsRaw(cmd *cobra.Command, args []string) er
 	if err != nil {
 		return err
 	}
-	return env.upload(cmd, config, []lakeops.UploadPlan{plan})
+	return upload(cmd, config, []lakeops.UploadPlan{plan})
 }
 
 // upload prints plans, and once the user approves them, carries them out in order.
-func (env environment) upload(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeops.UploadPlan) error {
+func upload(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeops.UploadPlan) error {
 	storeNames := make([]string, 0, len(plans))
 	anyKeys := false
 	for _, plan := range plans {
@@ -123,7 +123,7 @@ func (env environment) upload(cmd *cobra.Command, config cdkdatalake.DataLakeCon
 	if !anyKeys {
 		return nil
 	}
-	approved, err := env.confirmWrite(cmd, config, storeNames)
+	approved, err := confirmWrite(cmd, config, storeNames)
 	if err != nil || !approved {
 		return err
 	}

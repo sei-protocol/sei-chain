@@ -9,7 +9,7 @@ import (
 )
 
 // newUploadFromLocalStorageCmd returns the upload-from-local-storage command.
-func newUploadFromLocalStorageCmd(env environment) *cobra.Command {
+func newUploadFromLocalStorageCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "upload-from-local-storage <bucket> <state-dir>",
 		Short: "Upload what a node's databases hold that the data lake lacks",
@@ -19,12 +19,12 @@ func newUploadFromLocalStorageCmd(env environment) *cobra.Command {
 			"holds the blocks just above it. The node must be stopped, and nothing else may write the " +
 			"bucket's stores meanwhile.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(2),
-		RunE: env.runUploadFromLocalStorage,
+		RunE: runUploadFromLocalStorage,
 	}
 }
 
 // runUploadFromLocalStorage runs the upload-from-local-storage command.
-func (env environment) runUploadFromLocalStorage(cmd *cobra.Command, args []string) error {
+func runUploadFromLocalStorage(cmd *cobra.Command, args []string) error {
 	config, err := bucketConfig(cmd, args[0])
 	if err != nil {
 		return err
@@ -33,7 +33,7 @@ func (env environment) runUploadFromLocalStorage(cmd *cobra.Command, args []stri
 	if err != nil {
 		return err
 	}
-	if !plan.BlockDBNonEmpty {
+	if len(plan.Stores) == 0 {
 		printf(cmd.OutOrStdout(), "the block DB at %s is empty; nothing to upload\n", plan.BlockDBPath)
 		return nil
 	}
@@ -56,7 +56,7 @@ func (env environment) runUploadFromLocalStorage(cmd *cobra.Command, args []stri
 	if !plan.UploadsAnything() {
 		return nil
 	}
-	approved, err := env.confirmWrite(cmd, config, storeNames)
+	approved, err := confirmWrite(cmd, config, storeNames)
 	if err != nil || !approved {
 		return err
 	}

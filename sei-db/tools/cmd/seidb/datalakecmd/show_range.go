@@ -37,13 +37,14 @@ func runShowRange(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		ranges = append(ranges, storeRange)
+		keys, nonEmpty := storeRange.Keys.Get()
 		switch {
 		case !storeRange.Found:
 			printf(table, "%s\tno store\n", dataType.Name)
-		case !storeRange.NonEmpty:
+		case !nonEmpty:
 			printf(table, "%s\tempty\n", dataType.Name)
 		default:
-			printf(table, "%s\t%d\t%d\n", dataType.Name, storeRange.First, storeRange.Highest)
+			printf(table, "%s\t%d\t%d\n", dataType.Name, keys.First, keys.Last)
 		}
 	}
 	if err := table.Flush(); err != nil {
@@ -92,9 +93,9 @@ func runShowRangeRaw(cmd *cobra.Command, args []string) error {
 	table := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	printf(table, "store\t%s\n", storeName)
 	printf(table, "allows gaps\t%s\n", gapsAllowed)
-	if storeRange.NonEmpty {
-		printf(table, "first\t%d\n", storeRange.First)
-		printf(table, "last\t%d\n", storeRange.Highest)
+	if keys, ok := storeRange.Keys.Get(); ok {
+		printf(table, "first\t%d\n", keys.First)
+		printf(table, "last\t%d\n", keys.Last)
 	} else {
 		printf(table, "keys\tnone; the store is empty\n")
 	}

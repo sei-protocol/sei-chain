@@ -22,8 +22,8 @@ import (
 // parallelismFlag names the flag setting how many requests a command keeps in flight to the bucket.
 const parallelismFlag = "parallelism"
 
-// defaultLiveWriterCheckInterval is how long the live-writer check waits between its two reads of each store.
-const defaultLiveWriterCheckInterval = 3 * time.Second
+// liveWriterCheckInterval is how long the live-writer check waits between its two reads of each store.
+const liveWriterCheckInterval = 3 * time.Second
 
 // progressInterval is the least time between two progress lines.
 const progressInterval = 5 * time.Second
@@ -33,25 +33,8 @@ const bucketArgUsage = "<bucket> is a Go CDK URL: s3://bucket uses the AWS defau
 	"r2://bucket?account_id=<id> uses R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, and file:///path is a local " +
 	"directory."
 
-// environment is what the commands take from the process they run in.
-type environment struct {
-	// Asks the user to approve what a writing command is about to do.
-	confirmation confirmation
-
-	// How long the live-writer check waits between its two reads of each store.
-	liveWriterCheckInterval time.Duration
-}
-
 // DataLakeCmd returns the seidb datalake command.
 func DataLakeCmd() *cobra.Command {
-	return newDataLakeCmd(environment{
-		confirmation:            terminalConfirmation{},
-		liveWriterCheckInterval: defaultLiveWriterCheckInterval,
-	})
-}
-
-// newDataLakeCmd returns the seidb datalake command, running in env.
-func newDataLakeCmd(env environment) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "datalake",
 		Short: "Inspect, move and prune the data a node keeps in a data lake",
@@ -70,14 +53,14 @@ func newDataLakeCmd(env environment) *cobra.Command {
 		newKeyToObjectNameCmd(),
 		newDownloadObjectsCmd(),
 		newDownloadObjectsRawCmd(),
-		newUploadObjectsCmd(env),
-		newUploadObjectsRawCmd(env),
-		newPruneBelowCmd(env),
-		newPruneBelowRawCmd(env),
-		newRollbackCmd(env),
-		newRollbackRawCmd(env),
+		newUploadObjectsCmd(),
+		newUploadObjectsRawCmd(),
+		newPruneBelowCmd(),
+		newPruneBelowRawCmd(),
+		newRollbackCmd(),
+		newRollbackRawCmd(),
 		newBootstrapLocalStorageCmd(),
-		newUploadFromLocalStorageCmd(env),
+		newUploadFromLocalStorageCmd(),
 	)
 	for _, subcommand := range cmd.Commands() {
 		subcommand.SilenceUsage = true
@@ -87,41 +70,13 @@ func newDataLakeCmd(env environment) *cobra.Command {
 	return cmd
 }
 
-// confirmWrite checks that nothing is writing the stores named storeNames, then asks the user to approve the plan the
-// command has printed. It returns false if the user declined.
-func (env environment) confirmWrite(
-	cmd *cobra.Command,
-	config cdkdatalake.DataLakeConfig,
-	storeNames []string,
-) (bool, error) {
-	err := lakeops.CheckNoLiveWriter(cmd.Context(), config, storeNames, env.liveWriterCheckInterval)
-	if err != nil {
+// confirmWrite checks that nothing is writing the stores named storeNames, then asks the user on the terminal to
+// approve the plan the command has printed. It returns false if the user declined, and refuses when standard input is
+// not a terminal.
+func confirmWrite(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, storeNames []string) (bool, error) {
+	if err := lakeops.CheckNoLiveWriter(cmd.Context(), config, storeNames, liveWriterCheckInterval); err != nil {
 		return false, err
 	}
-
-	approved, err := env.confirmation.Confirm(cmd)
-	if err != nil {
-		return false, fmt.Errorf("confirm: %w", err)
-	}
-	if !approved {
-		printf(cmd.OutOrStdout(), "Cancelled; nothing was changed.\n")
-	}
-	return approved, nil
-}
-
-// confirmation asks the user to approve what a writing command is about to do.
-type confirmation interface {
-	// Confirm reports whether the user approved the plan the command has printed.
-	Confirm(cmd *cobra.Command) (bool, error)
-}
-
-var _ confirmation = terminalConfirmation{}
-
-// terminalConfirmation asks the user on the terminal. It refuses when standard input is not a terminal.
-type terminalConfirmation struct{}
-
-// Confirm reports whether the user approved the plan the command has printed.
-func (terminalConfirmation) Confirm(cmd *cobra.Command) (bool, error) {
 	info, err := os.Stdin.Stat()
 	if err != nil {
 		return false, fmt.Errorf("inspect standard input: %w", err)
@@ -135,7 +90,11 @@ func (terminalConfirmation) Confirm(cmd *cobra.Command) (bool, error) {
 		return false, fmt.Errorf("read the answer: %w", err)
 	}
 	answer = strings.ToLower(strings.TrimSpace(answer))
-	return answer == "y" || answer == "yes", nil
+	if answer != "y" && answer != "yes" {
+		printf(cmd.OutOrStdout(), "Cancelled; nothing was changed.\n")
+		return false, nil
+	}
+	return true, nil
 }
 
 // bucketConfig returns the configuration the command opens the bucket named by bucketURL with.

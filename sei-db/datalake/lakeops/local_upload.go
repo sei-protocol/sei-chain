@@ -23,10 +23,7 @@ type LocalUploadPlan struct {
 	// The path of the block DB read.
 	BlockDBPath string
 
-	// False if the block DB holds nothing, so nothing is uploaded.
-	BlockDBNonEmpty bool
-
-	// What is written to each store.
+	// What is written to each store. Empty if the block DB holds nothing.
 	Stores []LocalStoreUpload
 }
 
@@ -81,7 +78,6 @@ func PlanLocalStorageUpload(
 	if !ok {
 		return plan, nil
 	}
-	plan.BlockDBNonEmpty = true
 	first := uint64(store.First())
 	blocks, err := planLocalStoreUpload(ctx, config, blocklake.BlocksStoreName, first, uint64(status.NextBlock))
 	if err != nil {
@@ -108,16 +104,17 @@ func planLocalStoreUpload(
 		return LocalStoreUpload{}, err
 	}
 	upload := LocalStoreUpload{StoreName: storeName, NodeFirst: first, NodeNext: next, UploadFrom: first}
-	if !storeRange.NonEmpty {
+	keys, ok := storeRange.Keys.Get()
+	if !ok {
 		return upload, nil
 	}
-	if storeRange.Highest+1 < first {
+	if keys.Last+1 < first {
 		return LocalStoreUpload{}, fmt.Errorf("the data lake's store %q ends at %d, but the node holds "+
 			"nothing below %d, so %s would be missing from the data lake",
-			storeName, storeRange.Highest, first, keySpan(storeRange.Highest+1, first-1))
+			storeName, keys.Last, first, keySpan(keys.Last+1, first-1))
 	}
-	upload.DataLakeHighest = utils.Some(storeRange.Highest)
-	upload.UploadFrom = storeRange.Highest + 1
+	upload.DataLakeHighest = utils.Some(keys.Last)
+	upload.UploadFrom = keys.Last + 1
 	return upload, nil
 }
 
@@ -164,11 +161,15 @@ func reportLocalUploadProgress(
 			continue
 		}
 		storeRange, err := ReadStoreRange(ctx, config, upload.StoreName)
-		if err != nil || !storeRange.NonEmpty || storeRange.Highest < upload.UploadFrom {
+		if err != nil {
 			// Progress is best effort; the upload itself reports failures.
 			return
 		}
-		progress.ReportProgress(storeRange.Highest-upload.UploadFrom+1, upload.NodeNext-upload.UploadFrom)
+		keys, ok := storeRange.Keys.Get()
+		if !ok || keys.Last < upload.UploadFrom {
+			return
+		}
+		progress.ReportProgress(keys.Last-upload.UploadFrom+1, upload.NodeNext-upload.UploadFrom)
 	}
 }
 

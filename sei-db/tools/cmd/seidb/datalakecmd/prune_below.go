@@ -8,7 +8,7 @@ import (
 )
 
 // newPruneBelowCmd returns the prune-below command.
-func newPruneBelowCmd(env environment) *cobra.Command {
+func newPruneBelowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "prune-below <bucket> <block>",
 		Short: "Remove every block below <block> from every data type",
@@ -18,12 +18,12 @@ func newPruneBelowCmd(env environment) *cobra.Command {
 			"running the command again, or the store's next open, finishes the deletes.\n\n" +
 			bucketArgUsage,
 		Args: cobra.ExactArgs(2),
-		RunE: env.runPruneBelow,
+		RunE: runPruneBelow,
 	}
 }
 
 // runPruneBelow runs the prune-below command.
-func (env environment) runPruneBelow(cmd *cobra.Command, args []string) error {
+func runPruneBelow(cmd *cobra.Command, args []string) error {
 	config, err := bucketConfig(cmd, args[0])
 	if err != nil {
 		return err
@@ -40,11 +40,11 @@ func (env environment) runPruneBelow(cmd *cobra.Command, args []string) error {
 		}
 		plans = append(plans, plan)
 	}
-	return env.prune(cmd, config, plans)
+	return prune(cmd, config, plans)
 }
 
 // newPruneBelowRawCmd returns the prune-below-raw command.
-func newPruneBelowRawCmd(env environment) *cobra.Command {
+func newPruneBelowRawCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "prune-below-raw <bucket> <store> <key>",
 		Short: "Remove every key below <key> from one store",
@@ -53,12 +53,12 @@ func newPruneBelowRawCmd(env environment) *cobra.Command {
 			"Nothing else may write the store meanwhile. Interrupting is safe: running the command " +
 			"again, or the store's next open, finishes the deletes.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(3),
-		RunE: env.runPruneBelowRaw,
+		RunE: runPruneBelowRaw,
 	}
 }
 
 // runPruneBelowRaw runs the prune-below-raw command.
-func (env environment) runPruneBelowRaw(cmd *cobra.Command, args []string) error {
+func runPruneBelowRaw(cmd *cobra.Command, args []string) error {
 	config, err := bucketConfig(cmd, args[0])
 	if err != nil {
 		return err
@@ -71,29 +71,30 @@ func (env environment) runPruneBelowRaw(cmd *cobra.Command, args []string) error
 	if err != nil {
 		return err
 	}
-	return env.prune(cmd, config, []lakeops.PrunePlan{plan})
+	return prune(cmd, config, []lakeops.PrunePlan{plan})
 }
 
 // prune prints plans, and once the user approves them, carries them out in order.
-func (env environment) prune(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeops.PrunePlan) error {
+func prune(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeops.PrunePlan) error {
 	var storeNames []string
 	for _, plan := range plans {
+		keys, nonEmpty := plan.Keys.Get()
 		switch {
-		case !plan.NonEmpty:
+		case !nonEmpty:
 			printf(cmd.OutOrStdout(), "%s: nothing to prune; the store is empty\n", plan.StoreName)
 		case !plan.RemovesAnything():
 			printf(cmd.OutOrStdout(),
-				"%s: nothing to prune; its first key is %d\n", plan.StoreName, plan.First)
+				"%s: nothing to prune; its first key is %d\n", plan.StoreName, keys.First)
 		default:
 			printf(cmd.OutOrStdout(), "%s: removes %s, keeps %s\n",
-				plan.StoreName, keySpan(plan.First, plan.Key-1), keySpan(plan.Key, plan.Highest))
+				plan.StoreName, keySpan(keys.First, plan.Key-1), keySpan(plan.Key, keys.Last))
 			storeNames = append(storeNames, plan.StoreName)
 		}
 	}
 	if len(storeNames) == 0 {
 		return nil
 	}
-	approved, err := env.confirmWrite(cmd, config, storeNames)
+	approved, err := confirmWrite(cmd, config, storeNames)
 	if err != nil || !approved {
 		return err
 	}

@@ -11,18 +11,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 )
 
-// DownloadResult counts what DownloadStoreObjects did in one store.
-type DownloadResult struct {
-	// The name of the store downloaded from.
-	StoreName string
-
-	// The number of objects written to files.
-	Downloaded uint64
-
-	// The number of objects skipped because their file already existed.
-	Skipped uint64
-}
-
 // DownloadStoreObjects writes the object of each key of the store named storeName in [from, to], byte for byte, to
 // outDir/<storeName>/<key>, with the key in plain decimal. A file that already exists is skipped, so calling it again
 // after an interruption resumes it. A file appears under its final name only once it is complete.
@@ -34,11 +22,16 @@ func DownloadStoreObjects(
 	from uint64,
 	to uint64,
 	progress ProgressReporter,
-) (result DownloadResult, err error) {
-	result.StoreName = storeName
+) (
+	// The number of objects written to files.
+	downloaded uint64,
+	// The number of objects skipped because their file already existed.
+	skipped uint64,
+	err error,
+) {
 	lake, err := openExistingStore(ctx, config, storeName)
 	if err != nil {
-		return DownloadResult{}, err
+		return 0, 0, err
 	}
 	defer func() { err = errors.Join(err, lake.Close()) }()
 	first, nonEmpty := lake.GetFirstKey()
@@ -46,16 +39,16 @@ func DownloadStoreObjects(
 	low := max(from, first)
 	high := min(to, highest)
 	if !nonEmpty || low > high {
-		return result, nil
+		return 0, 0, nil
 	}
 
 	dir := filepath.Join(outDir, storeName)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return DownloadResult{}, fmt.Errorf("create %s: %w", dir, err)
+		return 0, 0, fmt.Errorf("create %s: %w", dir, err)
 	}
 	existing, err := keyFiles(dir)
 	if err != nil {
-		return DownloadResult{}, err
+		return 0, 0, err
 	}
 	start := low
 	if !lake.GapsAllowed() {
@@ -64,41 +57,41 @@ func DownloadStoreObjects(
 		for start < high && existing[start] {
 			start++
 		}
-		result.Skipped = start - low
+		skipped = start - low
 	}
 
 	iterator, err := lake.Iterator(ctx, start, true, false)
 	if err != nil {
-		return DownloadResult{}, fmt.Errorf("iterate store %q: %w", storeName, err)
+		return 0, 0, fmt.Errorf("iterate store %q: %w", storeName, err)
 	}
 	defer func() { err = errors.Join(err, iterator.Close()) }()
 	total := high - low + 1
 	for {
 		ok, err := iterator.Next(ctx)
 		if err != nil {
-			return DownloadResult{}, fmt.Errorf("iterate store %q: %w", storeName, err)
+			return 0, 0, fmt.Errorf("iterate store %q: %w", storeName, err)
 		}
 		if !ok || iterator.Key() > high {
-			return result, nil
+			return downloaded, skipped, nil
 		}
 		key := iterator.Key()
 		if existing[key] {
-			result.Skipped++
+			skipped++
 			continue
 		}
 		value, err := iterator.Value(ctx)
 		if err != nil {
-			return DownloadResult{}, fmt.Errorf("read key %d of store %q: %w", key, storeName, err)
+			return 0, 0, fmt.Errorf("read key %d of store %q: %w", key, storeName, err)
 		}
 		name := filepath.Join(dir, strconv.FormatUint(key, 10))
 		if err := os.WriteFile(name+".tmp", value, 0o600); err != nil {
-			return DownloadResult{}, fmt.Errorf("write %s: %w", name, err)
+			return 0, 0, fmt.Errorf("write %s: %w", name, err)
 		}
 		if err := os.Rename(name+".tmp", name); err != nil {
-			return DownloadResult{}, fmt.Errorf("write %s: %w", name, err)
+			return 0, 0, fmt.Errorf("write %s: %w", name, err)
 		}
-		result.Downloaded++
-		progress.ReportProgress(result.Downloaded+result.Skipped, total)
+		downloaded++
+		progress.ReportProgress(downloaded+skipped, total)
 	}
 }
 
