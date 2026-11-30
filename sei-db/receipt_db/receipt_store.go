@@ -13,6 +13,7 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -33,6 +34,9 @@ type ReceiptStore interface {
 	// LatestVersion is the highest block whose receipts are queryable. A write may land after
 	// SetReceipts returns, so a reader follows this rather than the height it last wrote.
 	LatestVersion() int64
+
+	// Head observes the highest block whose receipts are queryable.
+	Head() tmutils.AtomicRecv[int64]
 
 	EarliestVersion() int64
 

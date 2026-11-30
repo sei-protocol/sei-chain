@@ -201,17 +201,16 @@ func (*replayBackend) EvmBlockContext(*ethtypes.Header) (vm.BlockContext, error)
 	return vm.BlockContext{}, errNotReplayed
 }
 
-func (b *replayBackend) EvmBlockNumber() int64 {
-	return utils.Clamp[int64](b.tip.Number)
+func (b *replayBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+	return loadBackendBlock(ctx, b, utils.Some(height))
+}
+
+func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
+	return b.receipts.Head()
 }
 
 func (*replayBackend) GenesisInitialHeight() int64 {
 	return 1
-}
-
-func (b *replayBackend) ExecutedBlocks() utils.AtomicRecv[atypes.ExecutedBlocks] {
-	executed := utils.NewAtomicSend(atypes.NewExecutedBlocks(atypes.ExecutedBlock{Height: atypes.RoadHeight(b.tip.Number)}))
-	return executed.Subscribe()
 }
 
 func (b *replayBackend) EvmCall(ctx context.Context, msg *core.Message, _ abevm.CallOverrides) (*core.ExecutionResult, error) {

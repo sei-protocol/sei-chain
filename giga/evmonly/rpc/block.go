@@ -419,7 +419,7 @@ func loadBackendBlock(ctx context.Context, backend Backend, height utils.Option[
 	found, err := backend.BlockByNumber(ctx, height)
 	if err != nil {
 		if errors.Is(err, abevm.ErrPruned) && !height.IsPresent() {
-			height = utils.Some(backend.EvmBlockNumber())
+			height = utils.Some(backend.EvmBlockNumber().Load())
 		}
 		return nil, translateBlockError(err, height)
 	}

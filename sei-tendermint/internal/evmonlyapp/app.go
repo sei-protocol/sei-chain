@@ -342,13 +342,13 @@ func (a *evmOnlyApplication) LastBlockHeight() int64 {
 	panic("unreachable")
 }
 
-// EvmBlockNumber returns the latest height available for EVM block queries.
-func (a *evmOnlyApplication) EvmBlockNumber() int64 {
-	store := a.storage.ReceiptDB()
-	if store == nil {
-		return 0
+// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[int64] {
+	if store := a.storage.ReceiptDB(); store != nil {
+		return store.Head()
 	}
-	return max(0, min(a.LastBlockHeight(), store.LatestVersion()))
+	head := utils.NewAtomicSend[int64](0)
+	return head.Subscribe()
 }
 
 // EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
@@ -360,7 +360,7 @@ func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (result utils.Option
 	if earliest := store.EarliestVersion(); height < earliest {
 		return utils.None[[]common.Hash](), &abevm.PrunedError{Height: height, Base: utils.Some(earliest)}
 	}
-	if height > a.EvmBlockNumber() {
+	if height > a.EvmBlockNumber().Load() {
 		return utils.None[[]common.Hash](), nil
 	}
 	blockNumber := uint64(height) //nolint:gosec // G115: height is positive.

@@ -52,6 +52,7 @@ func testAppStateJSON(rng utils.Rng) json.RawMessage {
 }
 
 type testApp struct {
+	head utils.AtomicSend[int64]
 	abevm.Application
 	state utils.Watch[*testAppState]
 }
@@ -60,6 +61,7 @@ func newTestApp(genesis []byte) *testApp {
 	var weights abevm.CommitteeWeights
 	utils.OrPanic(json.Unmarshal(genesis, &weights))
 	return &testApp{
+		head: utils.NewAtomicSend[int64](0),
 		state: utils.NewWatch(&testAppState{
 			Txs: map[shaHash]bool{}, Validators: weights, AppHash: sha256.Sum256(genesis),
 		}),
@@ -112,8 +114,8 @@ func (a *testApp) LastBlockHeight() int64 {
 	panic("unreachable")
 }
 
-func (a *testApp) EvmBlockNumber() int64 {
-	return max(0, a.LastBlockHeight())
+func (a *testApp) EvmBlockNumber() utils.AtomicRecv[int64] {
+	return a.head.Subscribe()
 }
 
 func (a *testApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
@@ -172,6 +174,7 @@ func (a *testApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq)
 		for _, tx := range req.Txs {
 			state.Txs[sha256.Sum256(utils.OrPanic1(tx.MarshalBinary()))] = true
 		}
+		a.head.Store(int64(req.Height)) //nolint:gosec // test heights fit int64.
 		logger.Info("FinalizeBlock", "n", req.Height-init.InitialHeight)
 		ctrl.Updated()
 		return abevm.FinalizeBlockResp{}, nil

@@ -125,23 +125,22 @@ func (app *MockApp) RestoreBlockTime(time.Time) {}
 
 // EvmBlockTxHashes returns an empty transaction list.
 func (app *MockApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
-	if height > app.EvmBlockNumber() {
+	if height > app.EvmBlockNumber().Load() {
 		return utils.None[[]common.Hash](), nil
 	}
 	return utils.Some([]common.Hash{}), nil
 }
 
-// EvmBlockNumber returns the latest height available for EVM block queries.
-func (app *MockApp) EvmBlockNumber() int64 {
-	height := app.LastBlockHeight()
+// EvmBlockNumber returns the receipt head, or finalized head without storage.
+func (app *MockApp) EvmBlockNumber() utils.AtomicRecv[int64] {
 	if storage, ok := app.storage.Get(); ok {
-		receipts := storage.ReceiptDB()
-		if receipts == nil {
-			return 0
+		if receipts := storage.ReceiptDB(); receipts != nil {
+			return receipts.Head()
 		}
-		height = min(height, receipts.LatestVersion())
+		head := utils.NewAtomicSend[int64](0)
+		return head.Subscribe()
 	}
-	return max(0, height)
+	return app.finalized
 }
 
 func (app *MockApp) Info() *abevm.ResponseInfo {

@@ -27,9 +27,23 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
+func TestEvmBlockNumberFollowsReceiptHead(t *testing.T) {
+	app := newInitializedEVMOnlyTestApp(t)
+	head := abevm.NewProxy(app).EvmBlockNumber()
+	require.Equal(t, int64(0), head.Load())
+	store := app.(*evmOnlyApplication).storage.ReceiptDB()
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), nil))
+	require.NoError(t, store.Flush())
+	latest, err := head.Wait(t.Context(), func(height int64) bool { return height >= 1 })
+	require.NoError(t, err)
+	require.Equal(t, int64(1), latest)
+	require.Equal(t, int64(0), app.LastBlockHeight())
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
+}
+
 func TestEvmBlockTxHashes(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t)
-	require.Zero(t, app.EvmBlockNumber())
+	require.Zero(t, app.EvmBlockNumber().Load())
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	first := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)
@@ -41,7 +55,7 @@ func TestEvmBlockTxHashes(t *testing.T) {
 	store := app.(*evmOnlyApplication).storage.ReceiptDB()
 	require.NoError(t, store.Flush())
 	proxy := abevm.NewProxy(app)
-	require.Equal(t, int64(3), proxy.EvmBlockNumber())
+	require.Equal(t, int64(3), proxy.EvmBlockNumber().Load())
 	hashes, err := proxy.EvmBlockTxHashes(1)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{crypto.Keccak256Hash(first)}, hashes.OrPanic("executed block"))
@@ -107,7 +121,7 @@ func TestEvmBlockTxHashesWithoutReceipts(t *testing.T) {
 	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
 	require.Equal(t, int64(1), app.LastBlockHeight())
-	require.Zero(t, app.EvmBlockNumber())
+	require.Zero(t, app.EvmBlockNumber().Load())
 }
 
 func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {

@@ -3,22 +3,14 @@ package rpc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math/big"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
-
-// logsRetryInterval is how long a logs subscription waits to poll again when an executed block's
-// receipts are not indexed yet.
-const logsRetryInterval = 100 * time.Millisecond
 
 type subscribeAPI struct {
 	backend Backend
@@ -34,7 +26,7 @@ type logsErrorNotification struct {
 	BlockNumber *hexutil.Uint64 `json:"blockNumber,omitempty"`
 }
 
-// Logs serves eth_subscribe("logs"), pushing each log crit matches as blocks execute, polled
+// Logs serves eth_subscribe("logs"), pushing each log crit matches as receipts are indexed, polled
 // through the same cursor as eth_getFilterChanges. A failed poll pushes a logsErrorNotification;
 // the stream continues only past a block whose logs alone exceed the log caps.
 func (api *subscribeAPI) Logs(ctx context.Context, crit *filters.FilterCriteria) (*ethrpc.Subscription, error) {
@@ -46,7 +38,6 @@ func (api *subscribeAPI) Logs(ctx context.Context, crit *filters.FilterCriteria)
 	if err != nil {
 		return nil, err
 	}
-	executed := api.backend.ExecutedBlocks()
 	connection := ethrpc.PeerInfoFromContext(ctx).RemoteAddr
 	if err := api.limits.acquireLogs(connection); err != nil {
 		return nil, err
@@ -56,7 +47,7 @@ func (api *subscribeAPI) Logs(ctx context.Context, crit *filters.FilterCriteria)
 		// The stream ends on eth_unsubscribe, when the connection drops, or once a bounded query
 		// is delivered, and its slot frees with it.
 		defer api.limits.releaseLogs(connection)
-		api.streamLogs(context.WithoutCancel(ctx), notifier, rpcSub, executed, criteria, cursor)
+		api.streamLogs(context.WithoutCancel(ctx), notifier, rpcSub, criteria, cursor)
 	}()
 	return rpcSub, nil
 }
@@ -85,7 +76,6 @@ func (api *subscribeAPI) streamLogs(
 	ctx context.Context,
 	notifier *ethrpc.Notifier,
 	rpcSub *ethrpc.Subscription,
-	executed utils.AtomicRecv[atypes.ExecutedBlocks],
 	crit filters.FilterCriteria,
 	cursor uint64,
 ) {
@@ -98,8 +88,9 @@ func (api *subscribeAPI) streamLogs(
 	}()
 	ctx, cancel := subscriptionContext(ctx, rpcSub.Err())
 	defer cancel()
+	head := api.store.Head()
 	for {
-		if _, err := executed.Wait(ctx, func(w atypes.ExecutedBlocks) bool { return uint64(w.Latest().Height) >= cursor }); err != nil {
+		if _, err := head.Wait(ctx, func(latest int64) bool { return latest >= 0 && uint64(latest) >= cursor }); err != nil {
 			return
 		}
 		logs, next, err := api.logs.pollLogs(ctx, crit, cursor)
@@ -119,13 +110,6 @@ func (api *subscribeAPI) streamLogs(
 		}
 		if logsExhausted(crit, next) {
 			return
-		}
-		if next == cursor {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(logsRetryInterval):
-			}
 		}
 		cursor = next
 	}
@@ -156,13 +140,12 @@ func newLogsErrorNotification(err error) logsErrorNotification {
 }
 
 // NewHeads serves eth_subscribe("newHeads"), pushing one Ethereum header per
-// block executed after the subscription is created.
+// block indexed after the subscription is created.
 func (api *subscribeAPI) NewHeads(ctx context.Context) (*ethrpc.Subscription, error) {
 	notifier, ok := ethrpc.NotifierFromContext(ctx)
 	if !ok {
 		return nil, ethrpc.ErrNotificationsUnsupported
 	}
-	executed := api.backend.ExecutedBlocks()
 	// A WebSocket peer's address is unique among open connections.
 	connection := ethrpc.PeerInfoFromContext(ctx).RemoteAddr
 	if err := api.limits.acquireNewHeads(connection); err != nil {
@@ -176,10 +159,10 @@ func (api *subscribeAPI) NewHeads(ctx context.Context) (*ethrpc.Subscription, er
 	}()
 	// The cursor is taken before the stream goroutine starts so a block committed
 	// in between is not skipped.
-	last := executed.Load().Latest().Height
+	last := max(api.store.Head().Load(), firstBlockHeight(api.backend)-1)
 	// The request ctx is canceled as soon as eth_subscribe returns; the stream
 	// lives until rpcSub.Err() closes instead.
-	go api.streamHeads(context.WithoutCancel(ctx), notifier, rpcSub, executed, last)
+	go api.streamHeads(context.WithoutCancel(ctx), notifier, rpcSub, last)
 	return rpcSub, nil
 }
 
@@ -187,8 +170,7 @@ func (api *subscribeAPI) streamHeads(
 	ctx context.Context,
 	notifier *ethrpc.Notifier,
 	rpcSub *ethrpc.Subscription,
-	executed utils.AtomicRecv[atypes.ExecutedBlocks],
-	last atypes.RoadHeight,
+	last int64,
 ) {
 	// Unlike request handlers, this goroutine is outside go-ethereum's per-call
 	// recovery, so a panic here must end the subscription rather than the node.
@@ -200,17 +182,13 @@ func (api *subscribeAPI) streamHeads(
 	ctx, cancel := subscriptionContext(ctx, rpcSub.Err())
 	defer cancel()
 	for next := last + 1; ; next++ {
-		window, err := executed.Wait(ctx, func(w atypes.ExecutedBlocks) bool { return w.Latest().Height >= next })
-		if err != nil {
-			return
-		}
-		header, err := api.header(ctx, next, window)
+		header, err := api.header(ctx, next)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return
 			}
-			logger.Error("newHeads: skipping block", "height", next, "err", err)
-			continue
+			logger.Error("newHeads: failed to load block", "height", next, "err", err)
+			return
 		}
 		if err := notifier.Notify(rpcSub.ID, header); err != nil {
 			return
@@ -218,24 +196,15 @@ func (api *subscribeAPI) streamHeads(
 	}
 }
 
-// header renders the header of the block at height. gasUsed is the total the
-// commit recorded while window still holds height; for an older height the
-// receipt store is read instead, yielding zero until its receipts land.
-func (api *subscribeAPI) header(ctx context.Context, height atypes.RoadHeight, window atypes.ExecutedBlocks) (map[string]any, error) {
-	block, err := loadBackendBlock(ctx, api.backend, utils.Some(utils.Clamp[int64](height)))
+// header renders the header of an indexed block.
+func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]any, error) {
+	block, err := api.backend.EvmWaitForBlock(ctx, height)
 	if err != nil {
 		return nil, err
 	}
-	if block == nil {
-		return nil, fmt.Errorf("block %d not found", height)
+	gasUsed, err := blockGasUsed(ctx, api.store, block)
+	if err != nil {
+		return nil, err
 	}
-	committed, ok := window.Get(height)
-	if !ok {
-		gasUsed, err := blockGasUsed(ctx, api.store, block)
-		if err != nil {
-			return nil, err
-		}
-		committed.GasUsed = gasUsed
-	}
-	return encodeHeader(ctx, api.backend, api.store, block, committed.GasUsed)
+	return encodeHeader(ctx, api.backend, api.store, block, gasUsed)
 }

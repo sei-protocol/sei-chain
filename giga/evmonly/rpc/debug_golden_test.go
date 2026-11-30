@@ -404,7 +404,7 @@ func (b *traceReplayBackend) EvmBlockContext(header *ethtypes.Header) (vm.BlockC
 
 func (b *traceReplayBackend) EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 	if height == ethrpc.LatestBlockNumber.Int64() {
-		height = b.EvmBlockNumber()
+		height = b.EvmBlockNumber().Load()
 	}
 	view, err := b.stateAt(height)
 	if err != nil {

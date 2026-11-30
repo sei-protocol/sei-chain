@@ -221,9 +221,6 @@ func (api *filterAPI) blockHash(ctx context.Context, blockNumber uint64) (common
 	if err != nil {
 		return common.Hash{}, fmt.Errorf("read log block %d: %w", blockNumber, err)
 	}
-	if block == nil {
-		return common.Hash{}, fmt.Errorf("log block %d is not finalized", blockNumber)
-	}
 	return block.Hash, nil
 }
 

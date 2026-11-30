@@ -43,8 +43,8 @@ func (app *Proxy) LastBlockHeight() int64 {
 	return app.app.LastBlockHeight()
 }
 
-// EvmBlockNumber returns the latest height available for EVM block queries.
-func (app *Proxy) EvmBlockNumber() int64 {
+// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+func (app *Proxy) EvmBlockNumber() utils.AtomicRecv[int64] {
 	defer proxymetrics.Observe("evm_block_number", "sync")()
 	return app.app.EvmBlockNumber()
 }

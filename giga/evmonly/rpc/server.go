@@ -25,7 +25,6 @@ import (
 	"github.com/sei-protocol/sei-chain/ratelimiter"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -41,7 +40,7 @@ var wsAllowedOrigins = []string{"*"}
 
 var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 
-// Backend submits transactions, reads EVM state and finalized blocks, and publishes new block heights.
+// Backend submits transactions and reads EVM state and finalized blocks.
 type Backend interface {
 	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
 	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.
@@ -55,11 +54,12 @@ type Backend interface {
 	EvmNextBaseFee() *big.Int
 	// EvmBlockContext returns the block context header's block executed at.
 	EvmBlockContext(header *ethtypes.Header) (vm.BlockContext, error)
-	// EvmBlockNumber returns the latest height available for EVM block queries.
-	EvmBlockNumber() int64
+	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+	EvmBlockNumber() utils.AtomicRecv[int64]
+	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.
+	EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error)
 	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.
 	GenesisInitialHeight() int64
-	ExecutedBlocks() utils.AtomicRecv[atypes.ExecutedBlocks]
 	EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	// EvmCallAt executes msg as a read-only call against the committed EVM state after header's
 	// block, in the context that block executed at, with overrides applied.
@@ -164,7 +164,7 @@ type headPinKey struct{}
 // still read live state.
 func pinHeadPerRequest(backend Backend, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		head := sync.OnceValue(backend.EvmBlockNumber)
+		head := sync.OnceValue(func() int64 { return backend.EvmBlockNumber().Load() })
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headPinKey{}, head)))
 	})
 }
@@ -182,7 +182,7 @@ func committedHead(ctx context.Context, backend Backend) int64 {
 	if head, ok := pinnedHead(ctx).Get(); ok {
 		return head
 	}
-	return backend.EvmBlockNumber()
+	return backend.EvmBlockNumber().Load()
 }
 
 // websocketHandler upgrades incoming connections to WebSocket and serves the

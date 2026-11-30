@@ -54,6 +54,13 @@ func newPollFixture(t *testing.T) *pollFixture {
 func (fx *pollFixture) commit(t *testing.T) uint64 {
 	t.Helper()
 	height := fx.head.Add(1)
+	fx.index(t, height)
+	return height
+}
+
+// index writes one contract A log with topic X at height.
+func (fx *pollFixture) index(t *testing.T, height uint64) {
+	t.Helper()
 	hash := filterTxHash(height, 0)
 	require.NoError(t, fx.store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: hash,
@@ -62,7 +69,6 @@ func (fx *pollFixture) commit(t *testing.T) uint64 {
 		}},
 	}}))
 	require.NoError(t, fx.store.SetLatestVersion(int64(height))) //nolint:gosec // test heights are small
-	return height
 }
 
 func logBlocks(logs []*ethtypes.Log) []uint64 {

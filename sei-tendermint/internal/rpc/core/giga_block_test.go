@@ -31,10 +31,13 @@ type blockTransactionsApp struct {
 
 func (*blockTransactionsApp) EvmChainID() uint64     { return 1 }
 func (*blockTransactionsApp) LastBlockHeight() int64 { return 2 }
-func (*blockTransactionsApp) EvmBlockNumber() int64  { return 1 }
+func (*blockTransactionsApp) EvmBlockNumber() utils.AtomicRecv[int64] {
+	head := utils.NewAtomicSend[int64](1)
+	return head.Subscribe()
+}
 func (a *blockTransactionsApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
 	a.gotHeight = height
-	if a.missing || height > a.EvmBlockNumber() {
+	if a.missing || height > a.EvmBlockNumber().Load() {
 		return utils.None[[]common.Hash](), nil
 	}
 	return utils.Some(a.hashes), a.err
@@ -67,7 +70,7 @@ func TestGigaBlocksUseExecutedTransactions(t *testing.T) {
 	}, p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, newTestSigner(1, 0))
 	require.NoError(t, err)
 	env := &GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc}
-	require.Equal(t, int64(1), env.EvmBlockNumber())
+	require.Equal(t, int64(1), env.EvmBlockNumber().Load())
 	require.Equal(t, int64(2), env.LastBlockHeight())
 	for _, height := range []int64{-1, 0} {
 		found, err := env.BlockByNumber(t.Context(), utils.Some(height))

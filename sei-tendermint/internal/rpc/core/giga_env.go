@@ -6,7 +6,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -16,15 +15,18 @@ import (
 type GigaEnvironment struct {
 	*abevm.Proxy
 	Router *p2p.GigaRouterCommon
-	// Executor runs the Autobahn blocks.
-	Executor *execution.Executor
-	GenDoc   *types.GenesisDoc
+	GenDoc *types.GenesisDoc
 }
 
 // BlockByNumber returns a finalized EVM block at height, or the latest servable height when omitted.
 // Future heights return None; pruned or unrepresentable heights return a pruning error.
 func (env *GigaEnvironment) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
 	return env.Router.BlockByNumber(ctx, height)
+}
+
+// EvmWaitForBlock waits for a queryable block at height.
+func (env *GigaEnvironment) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+	return env.Router.EvmWaitForBlock(ctx, height)
 }
 
 // BlockByHash returns the finalized EVM block with hash, or None when unknown.

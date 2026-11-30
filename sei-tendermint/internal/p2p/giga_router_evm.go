@@ -17,7 +17,7 @@ import (
 // BlockByNumber returns a finalized EVM block at height, or the latest servable height when omitted.
 // Future heights return None; pruned or unrepresentable heights return ErrPruned.
 func (r *GigaRouterCommon) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
-	latest := r.cfg.App.EvmBlockNumber()
+	latest := r.cfg.App.EvmBlockNumber().Load()
 	resolved := height.Or(latest)
 	if resolved > latest {
 		return utils.None[*abevm.EvmBlock](), nil
@@ -35,6 +35,25 @@ func (r *GigaRouterCommon) BlockByNumber(ctx context.Context, height utils.Optio
 		return utils.None[*abevm.EvmBlock](), fmt.Errorf("data.RoadBlock(%v): %w", n, err)
 	}
 	return r.evmBlock(block)
+}
+
+// EvmWaitForBlock waits for a queryable block at height.
+func (r *GigaRouterCommon) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+	if _, ok := utils.SafeCast[atypes.RoadHeight](height); !ok {
+		return nil, abevm.ErrPruned
+	}
+	if _, err := r.cfg.App.EvmBlockNumber().Wait(ctx, func(latest int64) bool { return latest >= height }); err != nil {
+		return nil, err
+	}
+	found, err := r.BlockByNumber(ctx, utils.Some(height))
+	if err != nil {
+		return nil, err
+	}
+	block, ok := found.Get()
+	if !ok {
+		return nil, fmt.Errorf("block %d unavailable after waiting for receipt indexing", height)
+	}
+	return block, nil
 }
 
 // BlockByHash returns the finalized EVM block with hash, or None when unknown.

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -36,6 +38,7 @@ var _ receiptdb.ReceiptStore = (*receiptStore)(nil)
 
 type receiptStore struct {
 	db          sstypes.StateStore
+	head        tmutils.AtomicRecv[int64]
 	storeKey    sdk.StoreKey
 	stopPruning chan struct{}
 	pruneWg     sync.WaitGroup
@@ -99,12 +102,15 @@ func NewReceiptStore(config dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) 
 	}
 	rs := &receiptStore{
 		db:          db,
+		head:        db.LatestVersionUpdates(),
 		storeKey:    storeKey,
 		stopPruning: make(chan struct{}),
 	}
 	startReceiptPruning(db, int64(ssConfig.KeepRecent), int64(ssConfig.PruneIntervalSeconds), rs.stopPruning, &rs.pruneWg)
 	return rs, nil
 }
+
+func (s *receiptStore) Head() tmutils.AtomicRecv[int64] { return s.head }
 
 func (s *receiptStore) LatestVersion() int64 {
 	return s.db.GetLatestVersion()

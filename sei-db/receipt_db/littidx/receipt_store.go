@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/sei-protocol/seilog"
 
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
@@ -89,7 +91,7 @@ type littReceiptStore struct {
 	index    dbtypes.KeyValueDB
 	storeKey sdk.StoreKey
 
-	latestVersion atomic.Int64
+	latestVersion tmutils.AtomicSend[int64]
 	// stagedVersion is the head the next write follows: latestVersion, or above it by a block whose
 	// index commit is still in flight when writes are queued.
 	stagedVersion atomic.Int64
@@ -306,7 +308,7 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey)
 			func() int { return len(s.writes) })
 	}
 
-	s.latestVersion.Store(s.readMeta(receiptLatestVersionKey))
+	s.latestVersion = tmutils.NewAtomicSend(s.readMeta(receiptLatestVersionKey))
 	s.stagedVersion.Store(s.latestVersion.Load())
 	s.earliestVersion.Store(s.readMeta(receiptEarliestVersionKey))
 	s.startPruning()
@@ -323,6 +325,8 @@ func (s *littReceiptStore) readMeta(key []byte) int64 {
 }
 
 func (s *littReceiptStore) LatestVersion() int64 { return s.latestVersion.Load() }
+
+func (s *littReceiptStore) Head() tmutils.AtomicRecv[int64] { return s.latestVersion.Subscribe() }
 
 func (s *littReceiptStore) EarliestVersion() int64 { return s.earliestVersion.Load() }
 
