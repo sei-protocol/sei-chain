@@ -685,8 +685,7 @@ func (e *Executor) chainConfig(ctx BlockContext) *params.ChainConfig {
 	} else {
 		cfg.ChainID = big.NewInt(1)
 	}
-	// Sei pays the base fee to the coinbase instead of burning it.
-	cfg.SeiCoinbaseReceivesBaseFee = true
+	applySeiRules(&cfg)
 	return &cfg
 }
 
