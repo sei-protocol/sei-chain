@@ -254,7 +254,7 @@ func (c ArchiveConfig) Enabled() bool { return c.ClickHouseAddr != "" }
 type DataLakeConfig struct {
 	// Enabled copies this node's stores into their data lakes in BucketURL.
 	Enabled bool `mapstructure:"enabled"`
-	// BucketURL names the bucket, such as r2://<bucket>?account_id=<cloudflare-account-id>.
+	// BucketURL is the URL of the bucket. Its scheme selects the storage service.
 	BucketURL string `mapstructure:"bucket_url"`
 }
 
@@ -950,9 +950,9 @@ password = {{ printf "%q" .Giga.Archive.Password }}
 # opened refuses to start, so do not enable it on a validator.
 enabled = {{ .Giga.DataLake.Enabled }}
 
-# bucket_url names the bucket: r2://<bucket>?account_id=<cloudflare-account-id> for Cloudflare R2,
-# which reads the credentials of an R2 API token from R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
-# Each node needs a bucket of its own, or its own path in one: append &prefix=<path>/ to the URL.
+# bucket_url is the URL of the bucket. Its scheme selects the storage service, whose driver takes
+# the credentials from the node's environment. Each node needs a bucket of its own, or its own path
+# in one: add a prefix=<path>/ query parameter to the URL.
 bucket_url = "{{ .Giga.DataLake.BucketURL }}"
 `
 
