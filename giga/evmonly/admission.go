@@ -24,7 +24,7 @@ func CheckStatelessRules(view gigatypes.EVMStateView, chainConfig *params.ChainC
 	// Admission takes transactions ahead of the sender's committed nonce.
 	msg.SkipNonceCheck()
 	stateDB := newNativeStateDB(gigaSnapshotStateReader{snapshot: view})
-	evm := vm.NewEVM(EVMBlockContext(blockCtx), stateDB, chainConfig, vm.Config{})
+	evm := vm.NewEVM(EVMBlockContext(blockCtx, nil), stateDB, chainConfig, vm.Config{})
 	stateDB.SetEVM(evm)
 	evm.SetTxContext(core.NewEVMTxContext(msg))
 	if err := core.NewStateTransition(evm, msg, core.NewGasPool(blockCtx.GasLimit), false, false).StatelessChecks(); err != nil {
