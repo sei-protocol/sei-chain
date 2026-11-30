@@ -80,11 +80,12 @@ func (r *GigaRouterCommon) evmBlock(block *atypes.RoadBlock) (utils.Option[*abev
 		txs[i] = raw
 	}
 	return utils.Some(&abevm.EvmBlock{
-		Hash:    common.Hash(header.Hash()),
-		Height:  header.Height(),
-		Time:    header.Timestamp(),
-		Txs:     txs,
-		ChainID: r.cfg.GenDoc.ChainID,
+		Hash:       common.Hash(header.Hash()),
+		ParentHash: common.Hash(header.ParentHash().Or(atypes.RoadBlockHeaderHash{})),
+		Height:     header.Height(),
+		Time:       header.Timestamp(),
+		Txs:        txs,
+		ChainID:    r.cfg.GenDoc.ChainID,
 	}), nil
 }
 

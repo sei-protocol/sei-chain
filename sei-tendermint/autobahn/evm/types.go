@@ -80,6 +80,8 @@ type BlockRef struct {
 	Height     types.RoadHeight
 	Time       uint64
 	ParentHash common.Hash
+	// BaseFee is the base fee the block ran at.
+	BaseFee *big.Int
 }
 
 // Private alias for private embedding.
@@ -110,11 +112,13 @@ func (tx EvmTxRaw) Raw() RawTx   { return tx.raw }
 
 // EvmBlock contains finalized block data used by EVM RPCs.
 type EvmBlock struct {
-	Hash    common.Hash
-	Height  types.RoadHeight
-	Time    time.Time
-	Txs     []RawTx
-	ChainID string
+	// ParentHash is zero for the first road block.
+	ParentHash common.Hash
+	Hash       common.Hash
+	Height     types.RoadHeight
+	Time       time.Time
+	Txs        []RawTx
+	ChainID    string
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.

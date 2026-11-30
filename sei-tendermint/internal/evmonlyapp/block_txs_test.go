@@ -155,7 +155,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			prepareQC := atypes.BuildPrepareQC(keys, proposal.Proposal().Msg())
 			commitQC := atypes.NewCommitQC([]*atypes.Signed[*atypes.CommitVote]{keys[0].Sign(atypes.NewCommitVote(prepareQC))})
 			qc := atypes.NewFullCommitQC(commitQC, []*atypes.LaneBlockHeader{laneBlock.Header()})
-			require.NoError(t, qc.Verify(ep))
+			require.NoError(t, qc.Verify(ep, utils.None[*atypes.CommitQC]()))
 			blockStore := blockstore.NewTestStore(t)
 			defer func() { require.NoError(t, blockStore.Close()) }()
 			state, err := data.NewState(&data.Config{App: proxy, GenesisTimestamp: time.Unix(1, 0)}, blockStore)

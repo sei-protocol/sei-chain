@@ -64,11 +64,9 @@ func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecor
 	if txResult.Err != nil {
 		stored.VmError = txResult.Err.Error()
 	}
-	// Reward is the tx's priority fee unfiltered: giga's base fee is always zero
-	// (evmOnlyBaseFee), and its admission floor already guarantees a positive effective price.
 	var reward *big.Int
 	if ethReceipt.EffectiveGasPrice != nil {
-		reward = new(big.Int).SetUint64(stored.EffectiveGasPrice)
+		reward = PriorityFee(ethReceipt.EffectiveGasPrice, block.context.BaseFee)
 	}
 	return receipttypes.ReceiptRecord{
 		TxHash: ethReceipt.TxHash, Receipt: stored, Reward: reward,
@@ -114,4 +112,17 @@ const occParallelReceiptThreshold = 64
 
 func newReceiptContext(ctx context.Context, blockHeight int64) sdk.Context {
 	return sdk.NewContext(nil, tmproto.Header{Height: blockHeight}, false).WithContext(ctx)
+}
+
+// PriorityFee returns effectiveGasPrice less baseFee, a nil baseFee counting as zero, or nil when
+// effectiveGasPrice is below baseFee.
+func PriorityFee(effectiveGasPrice, baseFee *big.Int) *big.Int {
+	fee := new(big.Int).Set(effectiveGasPrice)
+	if baseFee != nil {
+		fee.Sub(fee, baseFee)
+	}
+	if fee.Sign() < 0 {
+		return nil
+	}
+	return fee
 }

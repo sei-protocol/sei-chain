@@ -34,7 +34,7 @@ func (*blockTransactionsApp) LastBlockHeight() int64 { return 2 }
 func (*blockTransactionsApp) EvmBlockNumber() int64  { return 1 }
 func (a *blockTransactionsApp) BlockTxsHashes(height int64) (utils.Option[[]common.Hash], error) {
 	a.gotHeight = height
-	if a.missing {
+	if a.missing || height > a.EvmBlockNumber() {
 		return utils.None[[]common.Hash](), nil
 	}
 	return utils.Some(a.hashes), a.err
@@ -57,6 +57,8 @@ func TestGigaBlocksUseExecutedTransactions(t *testing.T) {
 	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), GenesisTimestamp: time.Unix(1, 0)}, blockstore.NewTestStore(t))
 	require.NoError(t, err)
 	require.NoError(t, state.PushPartialBlock(t.Context(), qc, data.TestBlockMap(blocks)))
+	nextQC, nextBlocks := data.TestCommitQCWithPayload(rng, ep, keys, utils.Some(qc.QC()), func() *atypes.Payload { return payload })
+	require.NoError(t, state.PushPartialBlock(t.Context(), nextQC, data.TestBlockMap(nextBlocks)))
 	app := &blockTransactionsApp{hashes: []common.Hash{crypto.Keccak256Hash(raw[2]), crypto.Keccak256Hash(raw[1])}}
 	proxy := abevm.NewProxy(app)
 	genDoc := &types.GenesisDoc{ChainID: "executed-block-test", InitialHeight: 1}
@@ -75,6 +77,10 @@ func TestGigaBlocksUseExecutedTransactions(t *testing.T) {
 	future, err := env.BlockByNumber(t.Context(), utils.Some[int64](2))
 	require.NoError(t, err)
 	require.False(t, future.IsPresent())
+	// A finalized road block remains unavailable by hash until its EVM execution is indexed.
+	futureHash, err := env.BlockByHash(t.Context(), common.Hash(nextQC.Header().Hash()))
+	require.NoError(t, err)
+	require.False(t, futureHash.IsPresent())
 	for _, height := range []int64{0, 2} {
 		found, err := router.Common().BlockByNumber(t.Context(), utils.Some(height))
 		if height == 0 {

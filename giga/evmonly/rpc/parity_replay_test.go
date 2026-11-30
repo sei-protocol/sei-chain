@@ -139,10 +139,11 @@ func fixtureBlock(block parity.Block) *abevm.EvmBlock {
 		txs[i] = abevm.RawTx(tx)
 	}
 	return &abevm.EvmBlock{
-		Hash:   block.Header.Hash,
-		Height: atypes.RoadHeight(block.Header.Number),
-		Time:   block.Header.Time,
-		Txs:    txs,
+		Hash:       block.Header.Hash,
+		ParentHash: block.Header.ParentHash,
+		Height:     atypes.RoadHeight(block.Header.Number),
+		Time:       block.Header.Time,
+		Txs:        txs,
 	}
 }
 
@@ -189,6 +190,10 @@ func (b *replayBackend) EvmBalanceAt(address common.Address, height int64) (uint
 }
 
 func (b *replayBackend) EvmBaseFee() *big.Int {
+	return new(big.Int).Set(b.tip.BaseFee)
+}
+
+func (b *replayBackend) EvmNextBaseFee() *big.Int {
 	return new(big.Int).Set(b.tip.BaseFee)
 }
 

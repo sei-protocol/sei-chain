@@ -359,12 +359,24 @@ func TestEncodeBlockDocumentedHeaderGaps(t *testing.T) {
 	got, err := (&blockAPI{backend: backend, store: evmonly.NewMemoryReceiptStore()}).GetBlockByNumber(t.Context(), ethrpc.LatestBlockNumber, false)
 
 	require.NoError(t, err)
-	require.Equal(t, common.Hash{}, got["parentHash"])
 	require.Equal(t, common.Hash{}, got["stateRoot"])
 	require.Equal(t, common.Hash{}, got["transactionsRoot"])
 	require.Equal(t, common.Hash{}, got["receiptsRoot"])
 	require.Equal(t, common.Address{}, got["miner"])
 	require.Equal(t, ethtypes.Bloom{}, got["logsBloom"])
+}
+
+func TestEncodeBlockReturnsParentHash(t *testing.T) {
+	for _, parentHash := range []common.Hash{{}, common.HexToHash("0x1234")} {
+		t.Run(parentHash.Hex(), func(t *testing.T) {
+			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return &abevm.EvmBlock{Hash: common.HexToHash("0xabcd"), ParentHash: parentHash, Height: 4, Time: time.Unix(1_700_000_000, 0)}, nil
+			})
+			got, err := (&blockAPI{backend: backend, store: evmonly.NewMemoryReceiptStore()}).GetBlockByNumber(t.Context(), ethrpc.LatestBlockNumber, false)
+			require.NoError(t, err)
+			require.Equal(t, parentHash, got["parentHash"])
+		})
+	}
 }
 
 func TestGetBlockByNumberEndToEnd(t *testing.T) {
@@ -624,6 +636,10 @@ func TestGetBlockTransactionCountByHash(t *testing.T) {
 		// An unknown hash answers null.
 		{name: "unknown hash"},
 		{name: "backend error", blockErr: backendErr, wantErr: backendErr},
+		// A hash answers as its height does: null for a finalized block not yet executed, and an
+		// error for a pruned one.
+		{name: "block above the executed head"},
+		{name: "pruned block", blockErr: &abevm.PrunedError{Height: 5}, wantErr: abevm.ErrPruned},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := &testBackend{

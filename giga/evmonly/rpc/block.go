@@ -133,7 +133,14 @@ func (api *blockAPI) transactionAtIndex(ctx context.Context, block *abevm.EvmBlo
 	if !ok {
 		return nil, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
 	}
-	baseFee := api.backend.EvmBaseFee()
+	height, ok := utils.SafeCast[int64](block.Height)
+	if !ok {
+		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+	}
+	baseFee, err := blockBaseFee(ctx, api.backend, api.store, height)
+	if err != nil {
+		return nil, err
+	}
 	chainConfig := api.backend.EvmChainConfig()
 	return api.rpcTransaction(ctx, block, i, blockUnix, baseFee, chainConfig)
 }
@@ -219,37 +226,19 @@ func (api *blockAPI) executionHeader(ctx context.Context, block *abevm.EvmBlock)
 	if !ok {
 		return nil, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
 	}
-	parentHash, err := api.parentHash(ctx, height)
+	gasLimit := api.backend.EvmGasLimit()
+	baseFee, err := blockBaseFee(ctx, api.backend, api.store, height)
 	if err != nil {
 		return nil, err
 	}
-	gasLimit := api.backend.EvmGasLimit()
-	baseFee := api.backend.EvmBaseFee()
 	return &ethtypes.Header{
-		ParentHash: parentHash,
+		ParentHash: block.ParentHash,
 		Number:     new(big.Int).SetUint64(uint64(block.Height)),
 		GasLimit:   gasLimit,
 		Time:       blockUnix,
 		Difficulty: new(big.Int),
-		// Zero rather than nil, so a dynamic-fee transaction is priced at its tip as it executed.
-		BaseFee: baseFee,
+		BaseFee:    baseFee,
 	}, nil
-}
-
-// parentHash returns the hash of the block before height, which a stored block does not carry. It is
-// zero for the chain's first block.
-func (api *blockAPI) parentHash(ctx context.Context, height int64) (common.Hash, error) {
-	if height <= firstBlockHeight(api.backend) {
-		return common.Hash{}, nil
-	}
-	parent, err := api.fetchBlock(ctx, utils.Some(height-1))
-	if err != nil {
-		return common.Hash{}, fmt.Errorf("read the parent of block %d: %w", height, err)
-	}
-	if parent == nil {
-		return common.Hash{}, nil
-	}
-	return parent.Hash, nil
 }
 
 // encodeBlock renders block as an eth_getBlockBy* response. nonce, mixHash,
@@ -266,7 +255,10 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 		return nil, fmt.Errorf("block %d time is negative: %s", number, block.Time)
 	}
 	gasLimit := api.backend.EvmGasLimit()
-	baseFee := api.backend.EvmBaseFee()
+	baseFee, err := blockBaseFee(ctx, api.backend, api.store, number)
+	if err != nil {
+		return nil, err
+	}
 
 	txs := block.Txs
 	transactions := make([]any, len(txs))
@@ -335,13 +327,20 @@ func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, 
 
 // encodeHeader renders block's header in the shape go-ethereum's types.Header
 // decodes.
-func encodeHeader(backend Backend, block *abevm.EvmBlock, gasUsed uint64) (map[string]any, error) {
+func encodeHeader(ctx context.Context, backend Backend, store receiptdb.ReceiptStore, block *abevm.EvmBlock, gasUsed uint64) (map[string]any, error) {
 	blockUnix, ok := utils.SafeCast[uint64](block.Time.Unix())
 	if !ok {
 		return nil, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
 	}
 	gasLimit := backend.EvmGasLimit()
-	baseFee := backend.EvmBaseFee()
+	height, ok := utils.SafeCast[int64](block.Height)
+	if !ok {
+		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+	}
+	baseFee, err := blockBaseFee(ctx, backend, store, height)
+	if err != nil {
+		return nil, err
+	}
 	return headerFields(block, blockUnix, gasLimit, baseFee, gasUsed), nil
 }
 
@@ -350,7 +349,7 @@ func headerFields(block *abevm.EvmBlock, blockUnix, gasLimit uint64, baseFee *bi
 	return map[string]any{
 		"number":           (*hexutil.Big)(new(big.Int).SetUint64(uint64(block.Height))),
 		"hash":             block.Hash,
-		"parentHash":       common.Hash{},
+		"parentHash":       block.ParentHash,
 		"nonce":            ethtypes.BlockNonce{},   // inapplicable to Sei
 		"mixHash":          common.Hash{},           // inapplicable to Sei
 		"sha3Uncles":       ethtypes.EmptyUncleHash, // inapplicable to Sei
