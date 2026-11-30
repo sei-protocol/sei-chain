@@ -72,6 +72,9 @@ type storeBounds struct {
 
 	// False if the store is empty.
 	firstKeyOK bool
+
+	// One above the highest key the store has accepted.
+	nextKey uint64
 }
 
 // iteratorRequest asks the loop for the store's key topology.

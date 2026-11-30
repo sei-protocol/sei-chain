@@ -41,7 +41,7 @@ func RollBackCDKDataLake(
 	storeBucket := newStoreBucket(bucket, storeName)
 	reader := newBucketReader(ctx, storeBucket, config)
 	defer reader.Close()
-	writer := newBucketWriter(ctx, storeBucket, config)
+	writer := newBucketWriter(ctx, storeBucket, config, storeName)
 	defer writer.Close()
 
 	metadata, found, err := loadStoreMetadata(ctx, reader)
