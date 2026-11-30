@@ -954,7 +954,7 @@ enabled = {{ .Giga.DataLake.Enabled }}
 # bucket_url is the URL of the bucket. Its scheme selects the storage service, whose driver takes
 # the credentials from the node's environment. Each node needs a bucket of its own, or its own path
 # in one: add a prefix=<path>/ query parameter to the URL.
-bucket_url = "{{ .Giga.DataLake.BucketURL }}"
+bucket_url = {{ printf "%q" .Giga.DataLake.BucketURL }}
 `
 
 // requireSimulationDeadlines reports the first method that executes EVM code left unbounded: one

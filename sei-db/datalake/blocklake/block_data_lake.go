@@ -62,7 +62,8 @@ func (l *BlockDataLake) NextAppQC() utils.Option[types.RoadHeight] {
 	return l.appQCs.nextRoad()
 }
 
-// Close makes every accepted write crash durable and closes the stores.
+// Close waits for an in-flight write, then makes every accepted write crash durable and closes the stores. A later
+// write fails.
 func (l *BlockDataLake) Close() error {
 	return errors.Join(l.blocks.close(), l.appQCs.close())
 }
@@ -117,8 +118,10 @@ func (r *recordLake) nextRoad() utils.Option[types.RoadHeight] {
 	return r.next
 }
 
-// close makes every accepted write crash durable and closes the store.
+// close waits for an in-flight write, then makes every accepted write crash durable and closes the store.
 func (r *recordLake) close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if err := r.lake.Close(); err != nil {
 		return fmt.Errorf("close store %q: %w", r.name, err)
 	}

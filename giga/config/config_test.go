@@ -156,7 +156,7 @@ func TestConfigTemplateRendersDataLake(t *testing.T) {
 	tmpl := template.Must(template.New("giga").Parse(gigaconfig.ConfigTemplate))
 	want := gigaconfig.DefaultConfig
 	want.DataLake.Enabled = true
-	want.DataLake.BucketURL = "r2://sei-lake?account_id=abc123&prefix=pacific-1/"
+	want.DataLake.BucketURL = `r2://sei-lake?account_id=abc123&prefix=pa"ci\fic-1/`
 	var rendered bytes.Buffer
 	require.NoError(t, tmpl.Execute(&rendered, struct{ Giga gigaconfig.Config }{want}))
 	v := viper.New()
