@@ -24,7 +24,7 @@ import (
 
 func TestGenesisEpochUsesAutobahnEpochLength(t *testing.T) {
 	params := types.AutobahnParams{}
-	params.EpochLength = utils.Some(atypes.RoadHeight(3))
+	params.EpochLength = utils.Some(uint64(3))
 	genDoc := &types.GenesisDoc{InitialHeight: 7, GenesisTime: time.Unix(1, 0), Autobahn: utils.Some(params)}
 	firstRoad, err := genesisFirstRoad(genDoc)
 	require.NoError(t, err)

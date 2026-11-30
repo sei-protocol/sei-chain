@@ -29,7 +29,7 @@ func TestAutobahnParamsValidate(t *testing.T) {
 		{"just too long", time.Second, time.Second + time.Nanosecond, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			params := AutobahnParams{ViewTimeout: utils.Some(tc.timeout), MinRoadBlockInterval: utils.Some(tc.interval)}
+			params := AutobahnParams{ViewTimeout: utils.Some(utils.Duration(tc.timeout)), MinRoadBlockInterval: utils.Some(utils.Duration(tc.interval))}
 			doc := &GenesisDoc{ChainID: "test-chain", Autobahn: utils.Some(params)}
 			if !tc.valid {
 				require.Error(t, params.Validate())
@@ -58,11 +58,11 @@ func TestAutobahnParamsPartialJSON(t *testing.T) {
 		lane  time.Duration
 	}{
 		{"empty", `{}`, AutobahnParams{}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
-		{"view only", `{"view_timeout":"3000000000"}`, AutobahnParams{ViewTimeout: utils.Some(3 * time.Second)}, 3 * time.Second, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
-		{"road only", `{"min_road_block_interval":"500000000"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(500 * time.Millisecond)}, 1500 * time.Millisecond, 500 * time.Millisecond, 108000, 150 * time.Millisecond},
-		{"explicit unlimited", `{"min_road_block_interval":"0"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(time.Duration(0))}, 1500 * time.Millisecond, 0, 108000, 150 * time.Millisecond},
-		{"epoch only", `{"epoch_length":"3"}`, AutobahnParams{EpochLength: utils.Some(atypes.RoadHeight(3))}, 1500 * time.Millisecond, 200 * time.Millisecond, 3, 150 * time.Millisecond},
-		{"lane only", `{"lane_block_interval":"50000000"}`, AutobahnParams{LaneBlockInterval: utils.Some(50 * time.Millisecond)}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 50 * time.Millisecond},
+		{"view only", `{"view_timeout":"3s"}`, AutobahnParams{ViewTimeout: utils.Some(utils.Duration(3 * time.Second))}, 3 * time.Second, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
+		{"road only", `{"min_road_block_interval":"500ms"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(utils.Duration(500 * time.Millisecond))}, 1500 * time.Millisecond, 500 * time.Millisecond, 108000, 150 * time.Millisecond},
+		{"explicit unlimited", `{"min_road_block_interval":"0s"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(utils.Duration(0))}, 1500 * time.Millisecond, 0, 108000, 150 * time.Millisecond},
+		{"epoch only", `{"epoch_length":3}`, AutobahnParams{EpochLength: utils.Some(uint64(3))}, 1500 * time.Millisecond, 200 * time.Millisecond, 3, 150 * time.Millisecond},
+		{"lane only", `{"lane_block_interval":"50ms"}`, AutobahnParams{LaneBlockInterval: utils.Some(utils.Duration(50 * time.Millisecond))}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 50 * time.Millisecond},
 		{"null fields", `{"view_timeout":null,"min_road_block_interval":null,"epoch_length":null,"lane_block_interval":null}`, AutobahnParams{}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,16 +88,16 @@ func TestAutobahnParamsPartialJSON(t *testing.T) {
 
 func TestAutobahnParamsInvalidOverrides(t *testing.T) {
 	for _, raw := range []string{
-		`{"view_timeout":"0"}`,
-		`{"view_timeout":"100000000"}`,
-		`{"min_road_block_interval":"-1"}`,
-		`{"epoch_length":"0"}`,
-		`{"epoch_length":"-1"}`,
-		`{"lane_block_interval":"0"}`,
-		`{"lane_block_interval":"-1"}`,
+		`{"view_timeout":"0s"}`,
+		`{"view_timeout":"100ms"}`,
+		`{"min_road_block_interval":"-1ns"}`,
+		`{"epoch_length":0}`,
+		`{"epoch_length":-1}`,
+		`{"lane_block_interval":"0s"}`,
+		`{"lane_block_interval":"-1ns"}`,
 		`{"view_timeout":1500000000}`,
 		`{"min_road_block_interval":200000000}`,
-		`{"epoch_length":3}`,
+		`{"epoch_length":"3"}`,
 		`{"lane_block_interval":150000000}`,
 	} {
 		t.Run(raw, func(t *testing.T) {
@@ -114,9 +114,9 @@ func TestAutobahnParamsIntervalEncoding(t *testing.T) {
 		want   string
 	}{
 		{"unset fields are omitted", AutobahnParams{}, `{}`},
-		{"road override", AutobahnParams{MinRoadBlockInterval: utils.Some(200 * time.Millisecond)}, `{"min_road_block_interval":"200000000"}`},
-		{"explicit zero is retained", AutobahnParams{MinRoadBlockInterval: utils.Some(time.Duration(0))}, `{"min_road_block_interval":"0"}`},
-		{"all overrides", AutobahnParams{ViewTimeout: utils.Some(1500 * time.Millisecond), MinRoadBlockInterval: utils.Some(500 * time.Millisecond), EpochLength: utils.Some(atypes.RoadHeight(108000)), LaneBlockInterval: utils.Some(150 * time.Millisecond)}, `{"view_timeout":"1500000000","min_road_block_interval":"500000000","epoch_length":"108000","lane_block_interval":"150000000"}`},
+		{"road override", AutobahnParams{MinRoadBlockInterval: utils.Some(utils.Duration(200 * time.Millisecond))}, `{"min_road_block_interval":"200ms"}`},
+		{"explicit zero is retained", AutobahnParams{MinRoadBlockInterval: utils.Some(utils.Duration(0))}, `{"min_road_block_interval":"0s"}`},
+		{"all overrides", AutobahnParams{ViewTimeout: utils.Some(utils.Duration(1500 * time.Millisecond)), MinRoadBlockInterval: utils.Some(utils.Duration(500 * time.Millisecond)), EpochLength: utils.Some(uint64(108000)), LaneBlockInterval: utils.Some(utils.Duration(150 * time.Millisecond))}, `{"view_timeout":"1.5s","min_road_block_interval":"500ms","epoch_length":108000,"lane_block_interval":"150ms"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			encoded, err := json.Marshal(tc.params)
@@ -130,8 +130,8 @@ func TestAutobahnParamsIntervalEncoding(t *testing.T) {
 }
 
 func TestAutobahnParamsJSONUpdates(t *testing.T) {
-	params := AutobahnParams{ViewTimeout: utils.Some(3 * time.Second), MinRoadBlockInterval: utils.Some(time.Duration(0))}
-	require.NoError(t, json.Unmarshal([]byte(`{"epoch_length":"3"}`), &params))
+	params := AutobahnParams{ViewTimeout: utils.Some(utils.Duration(3 * time.Second)), MinRoadBlockInterval: utils.Some(utils.Duration(0))}
+	require.NoError(t, json.Unmarshal([]byte(`{"epoch_length":3}`), &params))
 	require.Equal(t, 3*time.Second, params.GetViewTimeout())
 	require.Equal(t, time.Duration(0), params.GetMinRoadBlockInterval())
 	require.Equal(t, atypes.RoadHeight(3), params.GetEpochLength())

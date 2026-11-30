@@ -178,9 +178,9 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	valKey := makeTestValidatorKey([]byte("val1-seed"))
 	txMempool, genDoc := makeTestGigaDeps()
 	params := types.AutobahnParams{}
-	params.ViewTimeout = utils.Some(3 * time.Second)
-	params.MinRoadBlockInterval = utils.Some(75 * time.Millisecond)
-	params.LaneBlockInterval = utils.Some(200 * time.Millisecond)
+	params.ViewTimeout = utils.Some(utils.Duration(3 * time.Second))
+	params.MinRoadBlockInterval = utils.Some(utils.Duration(75 * time.Millisecond))
+	params.LaneBlockInterval = utils.Some(utils.Duration(200 * time.Millisecond))
 	genDoc.Autobahn = utils.Some(params)
 
 	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)

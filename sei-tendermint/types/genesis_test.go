@@ -50,8 +50,8 @@ func TestGenesisBad(t *testing.T) {
 				`]}`,
 		),
 		// non-positive autobahn view timeout
-		[]byte(`{"chain_id":"mychain","autobahn":{"view_timeout":"0"}}`),
-		[]byte(`{"chain_id":"mychain","autobahn":{"view_timeout":"-1"}}`),
+		[]byte(`{"chain_id":"mychain","autobahn":{"view_timeout":"0s"}}`),
+		[]byte(`{"chain_id":"mychain","autobahn":{"view_timeout":"-1ns"}}`),
 	}
 
 	for _, testCase := range testCases {
