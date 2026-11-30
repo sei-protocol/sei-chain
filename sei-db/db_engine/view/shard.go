@@ -208,17 +208,27 @@ func (s *shard) Get(
 	// overhead to do so with little benefit.
 	updateLru bool,
 ) ([]byte, bool, error) {
-	value, found, pending, done, err := s.attemptFastGetUnlocked(key, version, updateLru)
+	// Experiment-only read trace (read_trace.go): nil unless a tracer is armed and lists this key.
+	probe := traceProbe(key, s.cache.config.Name, version)
+	value, found, pending, done, src, err := s.attemptFastGetUnlocked(key, version, updateLru)
 	if pending != nil {
 		value, err := pending.await(s.ctx, s.shutdownError)
 		if err != nil {
 			return nil, false, fmt.Errorf("get key %x at version %d: %w", key, version, err)
+		}
+		if probe != nil {
+			probe.Outcome = ReadVersionedPending
+			traceFinish(probe, value != nil, len(value))
 		}
 		return value, value != nil, nil
 	}
 	if done {
 		if err != nil {
 			return nil, false, fmt.Errorf("get at version %d: %w", version, err)
+		}
+		if probe != nil {
+			probe.Outcome = src
+			traceFinish(probe, found, len(value))
 		}
 		return value, found, nil
 	}
@@ -248,16 +258,40 @@ func (s *shard) Get(
 			if err != nil {
 				return nil, false, fmt.Errorf("get key %x at version %d: %w", key, version, err)
 			}
+			if probe != nil {
+				probe.Outcome = ReadVersionedPending
+				traceFinish(probe, value != nil, len(value))
+			}
 			return value, value != nil, nil
 		}
 		s.metrics.reportCacheHits(1)
+		if probe != nil {
+			probe.Outcome = ReadVersionedHit
+			traceFinish(probe, entry.value != nil, len(entry.value))
+		}
 		return entry.value, entry.value != nil, nil
 	}
 
 	outcome := s.cache.LookupWLocked(key, updateLru)
 	s.lock.Unlock()
 
-	return s.cache.ResolveUnlocked(key, outcome)
+	if probe != nil {
+		switch {
+		case outcome.immediate && outcome.found:
+			probe.Outcome = ReadCacheHit
+		case outcome.immediate:
+			probe.Outcome = ReadCacheNegativeHit
+		case outcome.needsSchedule:
+			probe.Outcome = ReadMissScheduled
+		default:
+			probe.Outcome = ReadMissCoalesced
+		}
+	}
+	value, found, err = s.cache.ResolveUnlocked(key, outcome, probe)
+	if probe != nil && err == nil {
+		traceFinish(probe, found, len(value))
+	}
+	return value, found, err
 }
 
 // attemptFastGetUnlocked attempts a read while holding only the read lock, reporting done when it
@@ -270,31 +304,35 @@ func (s *shard) attemptFastGetUnlocked(
 	key []byte,
 	version uint64,
 	updateLru bool,
-) (value []byte, found bool, pending *pendingValue, done bool, err error) {
+) (value []byte, found bool, pending *pendingValue, done bool, src ReadOutcome, err error) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
 	if err := s.cache.ErrIfOutOfServiceRLocked(); err != nil {
-		return nil, false, nil, true, fmt.Errorf("key %x: %w", key, err)
+		return nil, false, nil, true, ReadOutcomeUnknown, fmt.Errorf("key %x: %w", key, err)
 	}
 	if err := s.validateVersionRLocked(version); err != nil {
-		return nil, false, nil, true, fmt.Errorf("key %x: %w", key, err)
+		return nil, false, nil, true, ReadOutcomeUnknown, fmt.Errorf("key %x: %w", key, err)
 	}
 
 	if entry, found := s.lookupVersionedRLocked(key, version); found {
 		if entry.pending != nil {
-			return nil, false, entry.pending, false, nil
+			return nil, false, entry.pending, false, ReadVersionedPending, nil
 		}
 		s.metrics.reportCacheHits(1)
-		return entry.value, entry.value != nil, nil, true, nil
+		return entry.value, entry.value != nil, nil, true, ReadVersionedHit, nil
 	}
 
 	value, found, ok := s.cache.AttemptFastLookupRLocked(key, updateLru)
 	if !ok {
-		return nil, false, nil, false, nil
+		return nil, false, nil, false, ReadOutcomeUnknown, nil
 	}
 	s.metrics.reportCacheHits(1)
-	return value, found, nil, true, nil
+	src = ReadCacheHit
+	if !found {
+		src = ReadCacheNegativeHit
+	}
+	return value, found, nil, true, src, nil
 }
 
 // validateVersionRLocked checks that the given version is within the valid range.

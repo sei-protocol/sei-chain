@@ -274,6 +274,11 @@ func (api *BenchAPI) build(arm *BenchArm, tp *benchTimer, o benchExecOpts) (*ben
 		height = o.view.version
 	}
 	cacheCtx, _ := sdkCtx.CacheContext()
+	if o.sealed != nil {
+		// evm-store point reads answered from the sealed flatkv block; the rest stays on the check state
+		cacheCtx = cacheCtx.WithMultiStore(o.sealed.install(cacheCtx.MultiStore()))
+		height = o.sealed.height
+	}
 	executionCtx := cacheCtx.WithGasMeter(sdk.NewInfiniteGasMeterWithMultiplier(cacheCtx))
 	stateDB := state.NewDBImpl(executionCtx, api.keeper, true)
 	blockCtx, err := api.keeper.GetVMBlockContext(executionCtx, api.keeper.GetGasPool())

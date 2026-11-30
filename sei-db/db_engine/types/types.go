@@ -3,6 +3,7 @@ package types
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	dbm "github.com/tendermint/tm-db"
@@ -89,6 +90,33 @@ type KeyValueDB interface {
 }
 
 // Batch is a set of modifications to apply atomically (business-agnostic).
+// ReadStats describes one point read of the storage engine, as a TracedReader reports it. It is an
+// experiment-only surface (the gas-repricing SLOAD cache-miss pilot) and carries whatever the engine
+// can say about where the bytes came from; a field the engine cannot attribute stays zero.
+type ReadStats struct {
+	// Wall time of the engine read itself, excluding queueing in any pool.
+	Duration time.Duration
+	// Bytes of sstable blocks the read loaded (index, filter and data blocks); compressed size.
+	BlockBytes uint64
+	// The subset of BlockBytes that was served from the engine's block cache.
+	BlockBytesInCache uint64
+	// Time spent fetching blocks that missed the block cache (file reads; the OS page cache is not
+	// visible here, so this is "file read", not "physical I/O").
+	BlockReadDuration time.Duration
+	// Points the internal iterators positioned on (memtables and sstables that answered the seek).
+	PointCount uint64
+	// Number of seeks the lookup issued at the interface (1 for a point read).
+	Seeks int
+}
+
+// TracedReader is a KeyValueDB that can answer a point read with ReadStats attached. The read has
+// the same result as Get (a not-found key reports errors.ErrNotFound) but may take a different
+// internal route (an iterator rather than the engine's Get), so a caller must label the timing of
+// such reads as instrumented. Optional: assert for it.
+type TracedReader interface {
+	TracedGet(key []byte) (value []byte, stats ReadStats, err error)
+}
+
 type Batch interface {
 	Set(key, value []byte) error
 	Delete(key []byte) error

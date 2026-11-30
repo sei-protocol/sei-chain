@@ -218,7 +218,8 @@ type benchExecOpts struct {
 	contract common.Address
 	prepare  bool
 	prewarm  ethtypes.AccessList
-	view     *benchView
+	view     *benchView       // frozen SC snapshot (memiavl only); nil = check state
+	sealed   *benchSealedView // flatkv sealed-block view under the evm store key (bench_access.go); nil = check state
 	diag     bool
 }
 
