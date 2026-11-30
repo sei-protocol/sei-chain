@@ -63,6 +63,29 @@ func TestClientInsertStoresEveryInsert(t *testing.T) {
 	require.Equal(t, uint64(2), count(t, client, "SELECT count() AS a FROM t"), "a repeated insert is not dropped")
 }
 
+func TestClientInsertIntoATableWithADeduplicationWindowDropsARepeat(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, Migrate(t.Context(), cfg, fstest.MapFS{"migrations/0001_t.sql": {Data: []byte(
+		"CREATE TABLE t (x UInt64) ENGINE = MergeTree PARTITION BY x % 2 ORDER BY x " +
+			"SETTINGS non_replicated_deduplication_window = 10;")}}))
+	client, err := Open(cfg, Options{})
+	require.NoError(t, err)
+	defer client.Close()
+
+	insert := func(values ...uint64) {
+		var x proto.ColUInt64
+		x.AppendArr(values)
+		require.NoError(t, client.Insert(t.Context(), "t", proto.Input{{Name: "x", Data: &x}}))
+	}
+	insert(1, 2)
+	insert(1, 2)
+	require.Equal(t, uint64(2), count(t, client, "SELECT count() AS a FROM t"), "the repeated insert is dropped")
+	insert(1)
+	insert(1, 2, 3)
+	require.Equal(t, uint64(6), count(t, client, "SELECT count() AS a FROM t"),
+		"an insert that differs is stored, however many rows it shares")
+}
+
 func TestClientKeepsTheConnectionAfterAServerException(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, Migrate(t.Context(), cfg, fstest.MapFS{"migrations/0001_t.sql": {Data: []byte(
