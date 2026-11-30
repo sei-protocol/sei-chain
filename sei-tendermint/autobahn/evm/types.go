@@ -16,7 +16,7 @@ type RawTx []byte
 
 // ErrPendingNonceUnavailable indicates that this node has no local mempool and
 // no reachable lane.
-var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local mempool and the sender's lane is not connected")
+var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local mempool and no reachable lane")
 
 // ErrLaneUnavailable indicates that a call to the EVM RPC of the sender's lane
 // returned no answer that the full node could use. The lane may still have
