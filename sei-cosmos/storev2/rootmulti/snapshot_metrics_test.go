@@ -3,6 +3,7 @@ package rootmulti
 import (
 	"bytes"
 	"context"
+	"sync"
 	"testing"
 
 	protoio "github.com/gogo/protobuf/io"
@@ -11,6 +12,45 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
+
+var (
+	metricReaderOnce sync.Once
+	metricReader     *sdkmetric.ManualReader
+)
+
+// installMetricReader returns a manual reader that receives this package's instruments. It is shared by
+// every test in the package, because the global meter provider forwards instruments created before its
+// first install only to that first provider.
+func installMetricReader() *sdkmetric.ManualReader {
+	metricReaderOnce.Do(func() {
+		metricReader = sdkmetric.NewManualReader()
+		otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(metricReader)))
+	})
+	return metricReader
+}
+
+// collectGauge collects once from reader and returns the value of every data point of the named int64
+// gauge.
+func collectGauge(t *testing.T, reader *sdkmetric.ManualReader, name string) []int64 {
+	t.Helper()
+	var collected metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &collected))
+
+	var values []int64
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != name {
+				continue
+			}
+			gauge, ok := m.Data.(metricdata.Gauge[int64])
+			require.True(t, ok, "unexpected data type %T", m.Data)
+			for _, point := range gauge.DataPoints {
+				values = append(values, point.Value)
+			}
+		}
+	}
+	return values
+}
 
 // collectTotalNumKeys collects once from reader and returns the
 // iavl_total_num_keys value of every store_name data point.
@@ -42,14 +82,7 @@ func collectTotalNumKeys(t *testing.T, reader *sdkmetric.ManualReader) map[strin
 // migration the memiavl evm store is exported empty; a gauge that is never
 // re-recorded keeps exporting its pre-migration value.
 func TestSnapshotReportsZeroKeysForEmptyStore(t *testing.T) {
-	reader := sdkmetric.NewManualReader()
-	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	prev := otel.GetMeterProvider()
-	otel.SetMeterProvider(provider)
-	t.Cleanup(func() {
-		otel.SetMeterProvider(prev)
-		require.NoError(t, provider.Shutdown(context.Background()))
-	})
+	reader := installMetricReader()
 
 	cfg := evmMigratedConfig()
 	evmData := newEVMTestData(0x56)
@@ -66,4 +99,16 @@ func TestSnapshotReportsZeroKeysForEmptyStore(t *testing.T) {
 	require.Contains(t, totals, "evm", "empty memiavl evm store must still be reported")
 	require.Zero(t, totals["evm"])
 	require.Positive(t, totals["flatkv"], "migrated evm keys are reported under flatkv")
+}
+
+func TestCommitReportsWriteModeAndBatchSize(t *testing.T) {
+	reader := installMetricReader()
+
+	store, storeKeys := newTestRootMulti(t, t.TempDir(), evmMigratedConfig())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.SetMigrationBatchSize(7, false))
+	simulateBlock(t, store, storeKeys, 1, newEVMTestData(0x57))
+
+	require.Equal(t, []int64{2}, collectGauge(t, reader, "sc_write_mode"), "evm_migrated is position 2")
+	require.Equal(t, []int64{7}, collectGauge(t, reader, "sc_migration_batch_size"))
 }
