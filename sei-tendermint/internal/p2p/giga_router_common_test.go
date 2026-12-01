@@ -501,8 +501,10 @@ func TestGigaRouterCommon_ValidatorAddrUsesConfiguredBook(t *testing.T) {
 		Key:      makeKey(rng).Public(),
 		HostPort: tcp.HostPort{Hostname: "configured.example", Port: 26656},
 	}
+	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{validator: 1}))
 	router := &GigaRouterCommon{
-		cfg: &GigaRouterCommonConfig{ValidatorAddrs: map[atypes.PublicKey]GigaNodeAddr{validator: configured}},
+		cfg:            &GigaRouterCommonConfig{ValidatorAddrs: map[atypes.PublicKey]GigaNodeAddr{validator: configured}},
+		validatorAddrs: testValidatorAddrs(epochs.state),
 	}
 	got, ok := router.validatorAddr(validator)
 	require.True(t, ok)

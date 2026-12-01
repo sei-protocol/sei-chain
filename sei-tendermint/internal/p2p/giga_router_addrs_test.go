@@ -16,6 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
+	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 // testValidatorAddrs returns an empty address store that reads its Anchor from state.
@@ -37,7 +38,7 @@ func testAddrAnnouncement(rng utils.Rng, key atypes.SecretKey, version uint64, h
 	})
 }
 
-func TestValidatorAddrBookTakesPrecedence(t *testing.T) {
+func TestValidatorAddrGossipTakesPrecedenceOverBook(t *testing.T) {
 	rng := utils.TestRng()
 	member := atypes.GenSecretKey(rng)
 	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{member.Public(): 1}))
@@ -46,6 +47,26 @@ func TestValidatorAddrBookTakesPrecedence(t *testing.T) {
 	book := GigaNodeAddr{Key: makeKey(rng).Public(), HostPort: tcp.HostPort{Hostname: "book.example", Port: 26656}}
 	router := &GigaRouterCommon{
 		cfg:            &GigaRouterCommonConfig{ValidatorAddrs: map[atypes.PublicKey]GigaNodeAddr{member.Public(): book}},
+		validatorAddrs: table,
+	}
+	got, ok := router.validatorAddr(member.Public())
+	require.True(t, ok)
+	require.Equal(t, tcp.HostPort{Hostname: "gossip.example", Port: 26656}, got.HostPort)
+}
+
+func TestValidatorAddrPersistentPeerBookWinsOverGossip(t *testing.T) {
+	rng := utils.TestRng()
+	member := atypes.GenSecretKey(rng)
+	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{member.Public(): 1}))
+	table := testValidatorAddrs(epochs.state)
+	require.True(t, table.Receive(testAddrAnnouncement(rng, member, 1, "gossip.example:26656")))
+	nodeKey := makeKey(rng)
+	book := GigaNodeAddr{Key: nodeKey.Public(), HostPort: tcp.HostPort{Hostname: "book.example", Port: 26656}}
+	router := &GigaRouterCommon{
+		cfg: &GigaRouterCommonConfig{
+			ValidatorAddrs:    map[atypes.PublicKey]GigaNodeAddr{member.Public(): book},
+			PersistentPeerIDs: map[tmtypes.NodeID]struct{}{nodeKey.Public().NodeID(): {}},
+		},
 		validatorAddrs: table,
 	}
 	got, ok := router.validatorAddr(member.Public())

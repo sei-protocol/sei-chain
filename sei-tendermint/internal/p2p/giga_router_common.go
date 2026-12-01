@@ -229,17 +229,19 @@ type memberSession struct {
 	addr   GigaNodeAddr
 }
 
-// validatorAddr returns the dial address of a validator: the configured one, else the gossiped one.
+// validatorAddr returns the dial address of a validator. A configured address whose node is a
+// persistent peer always wins. Otherwise the gossiped address wins, and the configured book is the fallback.
 func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAddr, bool) {
-	// TODO: discuss whether gossiped announcements should take precedence over the configured book.
-	if addr, ok := r.cfg.ValidatorAddrs[validator]; ok {
-		return addr, true
+	configured, hasConfigured := r.cfg.ValidatorAddrs[validator]
+	if hasConfigured {
+		if _, persistent := r.cfg.PersistentPeerIDs[configured.Key.NodeID()]; persistent {
+			return configured, true
+		}
 	}
-	addr, ok := r.validatorAddrs.Addr(validator)
-	if !ok {
-		return GigaNodeAddr{}, false
+	if addr, ok := r.validatorAddrs.Addr(validator); ok {
+		return GigaNodeAddr{Key: NodePublicKey(addr.Key), HostPort: addr.HostPort}, true
 	}
-	return GigaNodeAddr{Key: NodePublicKey(addr.Key), HostPort: addr.HostPort}, true
+	return configured, hasConfigured
 }
 
 // stopStaleSessions stops sessions for validators outside epochs or dialing an
