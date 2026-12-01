@@ -188,9 +188,9 @@ func newTestEnv(t *testing.T, rng utils.Rng, count int) *testEnv {
 }
 
 // write stores blocks [from, to) and, when flush is set, makes them durable.
-func (env *testEnv) write(from, to int, flush bool) error {
+func (env *testEnv) write(ctx context.Context, from, to int, flush bool) error {
 	for _, block := range env.blocks[from:to] {
-		if err := env.store.WriteBlock(block); err != nil {
+		if err := env.store.WriteBlock(ctx, block); err != nil {
 			return err
 		}
 	}
@@ -244,7 +244,7 @@ func TestInitAppStartsAFreshAppAtTheGenesisHeight(t *testing.T) {
 func TestInitAppRestoresTheTipHeaderFromTheBlockStore(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 3)
-	require.NoError(t, env.write(0, 3, true))
+	require.NoError(t, env.write(t.Context(), 0, 3, true))
 	tip := env.road(1)
 	app := newRecordingApp(env.events, int64(tip))
 	vals := abevm.CommitteeWeights{env.keys[0].Public(): 3}
@@ -263,7 +263,7 @@ func TestInitAppRestoresTheTipHeaderFromTheBlockStore(t *testing.T) {
 func TestInitAppFailsWhenTheTipIsPruned(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 1)
-	require.NoError(t, env.write(0, 1, true))
+	require.NoError(t, env.write(t.Context(), 0, 1, true))
 	// A tip of 0 would read as a fresh app.
 	require.True(t, env.road(0) > 1)
 	app := newRecordingApp(env.events, int64(env.road(0))-1)
@@ -283,10 +283,10 @@ func TestRunExecutesOnlyDurableBlocks(t *testing.T) {
 	var executedBeforeFlush int
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
-		if err := env.write(0, 2, true); err != nil {
+		if err := env.write(ctx, 0, 2, true); err != nil {
 			return err
 		}
-		if err := env.write(2, 3, false); err != nil {
+		if err := env.write(ctx, 2, 3, false); err != nil {
 			return err
 		}
 		if err := waitExecuted(ctx, executor, env.road(1)); err != nil {
@@ -308,7 +308,7 @@ func TestRunExecutesOnlyDurableBlocks(t *testing.T) {
 func TestRunReportsEachBlockHashBeforeExecutingIt(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 2)
-	require.NoError(t, env.write(0, 2, true))
+	require.NoError(t, env.write(t.Context(), 0, 2, true))
 	app := newRecordingApp(env.events, 0)
 	executor := env.executor(app)
 
@@ -354,7 +354,7 @@ func TestNewPublishesTheAppTipAsExecuted(t *testing.T) {
 func TestRunReplaysStoredBlocksAfterRestart(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 3)
-	require.NoError(t, env.write(0, 3, true))
+	require.NoError(t, env.write(t.Context(), 0, 3, true))
 	app := newRecordingApp(env.events, int64(env.road(0)))
 	executor := env.executor(app)
 
@@ -387,7 +387,7 @@ func (a *cancelingApp) FinalizeBlock(
 func TestRunCompletesTheBlockInFlightWhenCanceled(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 2)
-	require.NoError(t, env.write(0, 2, true))
+	require.NoError(t, env.write(t.Context(), 0, 2, true))
 	runCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	app := &cancelingApp{recordingApp: newRecordingApp(env.events, 0), cancel: cancel}
@@ -409,7 +409,7 @@ func gasUsedTotal(t *testing.T) float64 {
 func TestRunCountsGasOnlyAfterFinalization(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 2)
-	require.NoError(t, env.write(0, 2, true))
+	require.NoError(t, env.write(t.Context(), 0, 2, true))
 	app := newRecordingApp(env.events, 0)
 	for state := range app.state.Lock() {
 		state.failFinalizeAt = utils.Some(int64(env.road(1)))
@@ -454,7 +454,7 @@ func TestExecutionReusesAndEvictsInjectedSignerCache(t *testing.T) {
 func TestRunEntersTheNextBlockBeforeTheCurrentOneReturns(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 4)
-	require.NoError(t, env.write(0, 4, true))
+	require.NoError(t, env.write(t.Context(), 0, 4, true))
 	app := newRecordingApp(env.events, 0)
 	// The first block finalizes only once the next one has entered FinalizeBlock.
 	for state := range app.state.Lock() {
@@ -474,7 +474,7 @@ func TestRunEntersTheNextBlockBeforeTheCurrentOneReturns(t *testing.T) {
 func TestRunPublishesExecutedBlocksInRoadOrder(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 4)
-	require.NoError(t, env.write(0, 4, true))
+	require.NoError(t, env.write(t.Context(), 0, 4, true))
 	// Starting from a committed tip makes the window contiguous from its first block.
 	app := newRecordingApp(env.events, int64(env.road(0)))
 	for state := range app.state.Lock() {

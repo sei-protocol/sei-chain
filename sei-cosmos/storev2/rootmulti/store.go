@@ -223,6 +223,9 @@ func (rs *Store) Commit(bumpVersion bool) types.CommitID {
 	if err != nil {
 		panic(err)
 	}
+	if mode, ok := sctypes.ChainDistance(sctypes.MemiavlOnly, rs.scStore.GetWriteMode()); ok {
+		storev2Metrics.scWriteMode.Record(context.Background(), int64(mode))
+	}
 
 	// The underlying sc store might be reloaded, reload the store as well.
 	for key := range rs.ckvStores {
@@ -817,6 +820,7 @@ func (rs *Store) SetMigrationBatchSize(batchSize int, allowMigrateCosmos bool) e
 	if err := rs.scStore.SetMigrationBatchSize(batchSize); err != nil {
 		return fmt.Errorf("failed to set SC store migration batch size: %w", err)
 	}
+	storev2Metrics.migrationBatchSize.Record(context.Background(), int64(rs.scStore.GetMigrationBatchSize()))
 	if batchSize <= 0 {
 		rs.migrationSkipLoggedBatchSize = 0
 		return nil

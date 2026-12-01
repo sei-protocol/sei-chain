@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
 )
@@ -74,7 +74,7 @@ func (o *storeBucket) Put(ctx context.Context, key uint64, value []byte) error {
 func (o *storeBucket) PutStream(
 	ctx context.Context,
 	key uint64,
-	stream datalake.DataLakeStream,
+	stream datalaketypes.DataLakeStream,
 	// If true, stream is reset to its first byte before it is read.
 	reset bool,
 ) (
@@ -109,10 +109,10 @@ func (o *storeBucket) PutStream(
 	return false, nil
 }
 
-// streamSource reads a datalake.DataLakeStream and records the first error it returns other than io.EOF.
+// streamSource reads a datalaketypes.DataLakeStream and records the first error it returns other than io.EOF.
 type streamSource struct {
 	// The stream read.
-	stream datalake.DataLakeStream
+	stream datalaketypes.DataLakeStream
 
 	// The stream's first error other than io.EOF.
 	err error

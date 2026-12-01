@@ -67,9 +67,9 @@ func TestNewCompletesTheSeedThatAnEarlierOpenWrote(t *testing.T) {
 
 			store := openPersistedStore(t, persistenceConfig(t, dir))
 			writes := []func() error{
-				func() error { return store.WriteBlock(seed.Block) },
+				func() error { return store.WriteBlock(t.Context(), seed.Block) },
 				func() error { return store.WriteAppProposal(seed.AppQC.Proposal()) },
-				func() error { return store.WriteAppQC(seed.AppQC) },
+				func() error { return store.WriteAppQC(t.Context(), seed.AppQC) },
 			}
 			for _, write := range writes[:tc.written] {
 				require.NoError(t, write())
@@ -100,7 +100,7 @@ func TestNewRefusesASeedForAStoreWithAnotherRoad(t *testing.T) {
 
 			store := openPersistedStore(t, persistenceConfig(t, dir))
 			for _, road := range tc.held {
-				require.NoError(t, store.WriteBlock(blocks[road]))
+				require.NoError(t, store.WriteBlock(t.Context(), blocks[road]))
 			}
 			before := status(t, store)
 			require.NoError(t, store.Flush())
