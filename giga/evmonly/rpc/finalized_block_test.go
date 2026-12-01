@@ -59,10 +59,10 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 			backend := fixedGasLimitBackend(t, blockCtx.GasLimit, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) { return block, nil })
 			backend.blockNumber = func() uint64 { return 1 }
 			backend.chainConfig = func() *params.ChainConfig { return chainConfig }
-			backend.blockContext = func(_ *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
+			backend.blockContext = func(_ abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
 				return evmonly.EVMBlockContext(blockCtx, state), nil
 			}
-			backend.stateBeforeTx = func(ctx context.Context, _ *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+			backend.stateBeforeTx = func(ctx context.Context, _ abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 				view := evmonly.NewMemoryStore(initial).OpenView()
 				state, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true})
 				return state, view.Close, err

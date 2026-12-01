@@ -239,11 +239,11 @@ func (b *traceBackend) StateAtBlock(ctx context.Context, block *ethtypes.Block, 
 // parent with the block's start applied, the genesis alloc and begin blockers included, as the
 // block executed against.
 func (b *traceBackend) blockStartState(ctx context.Context, height int64) (vm.SeiStateDB, tracers.StateReleaseFunc, error) {
-	header, err := b.blocks.executionHeaderAt(ctx, height)
+	block, err := b.blocks.executionBlockAt(ctx, height)
 	if err != nil {
 		return nil, nil, err
 	}
-	stateDB, release, err := b.backend.EvmStateBeforeTx(ctx, header, nil)
+	stateDB, release, err := b.backend.EvmStateBeforeTx(ctx, block, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -282,12 +282,15 @@ func (b *traceBackend) StateAtTransaction(ctx context.Context, block *ethtypes.B
 			return nil, vm.BlockContext{}, nil, nil, err
 		}
 	}
-	header := block.Header()
-	stateDB, release, err := b.backend.EvmStateBeforeTx(ctx, header, stored.Txs[:txIndex])
+	ref, err := executionBlockRef(ctx, b.backend, b.blocks.store, stored)
 	if err != nil {
 		return nil, vm.BlockContext{}, nil, nil, err
 	}
-	blockCtx, err := b.backend.EvmBlockContext(header, stateDB)
+	stateDB, release, err := b.backend.EvmStateBeforeTx(ctx, ref, stored.Txs[:txIndex])
+	if err != nil {
+		return nil, vm.BlockContext{}, nil, nil, err
+	}
+	blockCtx, err := b.backend.EvmBlockContext(ref, stateDB)
 	if err != nil {
 		release()
 		return nil, vm.BlockContext{}, nil, nil, err
@@ -297,8 +300,12 @@ func (b *traceBackend) StateAtTransaction(ctx context.Context, block *ethtypes.B
 }
 
 // GetBlockContext returns the block context block executed at.
-func (b *traceBackend) GetBlockContext(_ context.Context, block *ethtypes.Block, statedb vm.StateDB, _ export.ChainContextBackend) (vm.BlockContext, error) {
-	return b.backend.EvmBlockContext(block.Header(), statedb)
+func (b *traceBackend) GetBlockContext(ctx context.Context, block *ethtypes.Block, statedb vm.StateDB, _ export.ChainContextBackend) (vm.BlockContext, error) {
+	ref, err := b.blocks.executionBlockAt(ctx, block.Number().Int64())
+	if err != nil {
+		return vm.BlockContext{}, err
+	}
+	return b.backend.EvmBlockContext(ref, statedb)
 }
 
 // RPCGasCap is the gas a traced call may use, the same as eth_call's.

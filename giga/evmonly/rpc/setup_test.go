@@ -62,28 +62,28 @@ type testBackend struct {
 	// gotOverrides is the overrides the last call or estimate ran with.
 	gotOverrides abevm.CallOverrides
 
-	callAt                  func(context.Context, *core.Message, *ethtypes.Header) (*core.ExecutionResult, error)
-	estimateGasAt           func(context.Context, *core.Message, uint64, *ethtypes.Header) (uint64, []byte, error)
+	callAt                  func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error)
+	estimateGasAt           func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error)
 	estimateGasAfterCalls   func(context.Context, []*core.Message, *core.Message, uint64) (uint64, []byte, error)
-	estimateGasAfterCallsAt func(context.Context, []*core.Message, *core.Message, uint64, *ethtypes.Header) (uint64, []byte, error)
+	estimateGasAfterCallsAt func(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error)
 	createAccessList        func(context.Context, *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
-	createAccessListAt      func(context.Context, *core.Message, *ethtypes.Header) (ethtypes.AccessList, *core.ExecutionResult, error)
+	createAccessListAt      func(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
 
-	blockContext  func(*ethtypes.Header, vm.StateDB) (vm.BlockContext, error)
+	blockContext  func(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error)
 	stateAt       func(context.Context, int64) (vm.SeiStateDB, func(), error)
-	stateBeforeTx func(context.Context, *ethtypes.Header, []abevm.RawTx) (vm.SeiStateDB, func(), error)
+	stateBeforeTx func(context.Context, abevm.BlockRef, []abevm.RawTx) (vm.SeiStateDB, func(), error)
 }
 
-func (b *testBackend) EvmBlockContext(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
-	return b.blockContext(header, state)
+func (b *testBackend) EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
+	return b.blockContext(block, state)
 }
 
 func (b *testBackend) EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 	return b.stateAt(ctx, height)
 }
 
-func (b *testBackend) EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
-	return b.stateBeforeTx(ctx, header, txs)
+func (b *testBackend) EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+	return b.stateBeforeTx(ctx, block, txs)
 }
 
 func (b *testBackend) InsertTx(ctx context.Context, tx abevm.RawTx) (common.Hash, error) {
@@ -177,14 +177,14 @@ func (b *testBackend) EvmCall(ctx context.Context, msg *core.Message, overrides 
 	return b.call(ctx, msg)
 }
 
-func (b *testBackend) EvmCallAt(ctx context.Context, msg *core.Message, header *ethtypes.Header, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
+func (b *testBackend) EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
 	b.gotOverrides = overrides
-	return b.callAt(ctx, msg, header)
+	return b.callAt(ctx, msg, block)
 }
 
-func (b *testBackend) EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, header *ethtypes.Header, overrides abevm.CallOverrides) (uint64, []byte, error) {
+func (b *testBackend) EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	b.gotOverrides = overrides
-	return b.estimateGasAt(ctx, msg, gasCap, header)
+	return b.estimateGasAt(ctx, msg, gasCap, block)
 }
 
 func (b *testBackend) EvmChainConfig() *params.ChainConfig {
@@ -211,17 +211,17 @@ func (b *testBackend) EvmEstimateGasAfterCalls(ctx context.Context, calls []*cor
 	return b.estimateGasAfterCalls(ctx, calls, msg, gasCap)
 }
 
-func (b *testBackend) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, header *ethtypes.Header, overrides abevm.CallOverrides) (uint64, []byte, error) {
+func (b *testBackend) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	b.gotOverrides = overrides
-	return b.estimateGasAfterCallsAt(ctx, calls, msg, gasCap, header)
+	return b.estimateGasAfterCallsAt(ctx, calls, msg, gasCap, block)
 }
 
 func (b *testBackend) EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	return b.createAccessList(ctx, msg)
 }
 
-func (b *testBackend) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, header *ethtypes.Header) (ethtypes.AccessList, *core.ExecutionResult, error) {
-	return b.createAccessListAt(ctx, msg, header)
+func (b *testBackend) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
+	return b.createAccessListAt(ctx, msg, block)
 }
 
 func (b *testBackend) EvmCode(address common.Address) ([]byte, error) {

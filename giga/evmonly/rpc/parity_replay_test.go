@@ -197,7 +197,7 @@ func (b *replayBackend) EvmNextBaseFee() *big.Int {
 	return new(big.Int).Set(b.tip.BaseFee)
 }
 
-func (*replayBackend) EvmBlockContext(*ethtypes.Header, vm.StateDB) (vm.BlockContext, error) {
+func (*replayBackend) EvmBlockContext(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error) {
 	return vm.BlockContext{}, errNotReplayed
 }
 
@@ -217,11 +217,11 @@ func (b *replayBackend) EvmCall(ctx context.Context, msg *core.Message, _ abevm.
 	return b.executor.Call(ctx, b.tip, msg)
 }
 
-func (*replayBackend) EvmCallAt(context.Context, *core.Message, *ethtypes.Header, abevm.CallOverrides) (*core.ExecutionResult, error) {
+func (*replayBackend) EvmCallAt(context.Context, *core.Message, abevm.BlockRef, abevm.CallOverrides) (*core.ExecutionResult, error) {
 	return nil, errNotReplayed
 }
 
-func (*replayBackend) EvmEstimateGasAt(context.Context, *core.Message, uint64, *ethtypes.Header, abevm.CallOverrides) (uint64, []byte, error) {
+func (*replayBackend) EvmEstimateGasAt(context.Context, *core.Message, uint64, abevm.BlockRef, abevm.CallOverrides) (uint64, []byte, error) {
 	return 0, nil, errNotReplayed
 }
 
@@ -271,7 +271,7 @@ func (b *replayBackend) EvmEstimateGasAfterCalls(ctx context.Context, calls []*c
 	return b.executor.EstimateGasAfterCalls(ctx, b.tip, calls, msg, gasCap)
 }
 
-func (*replayBackend) EvmEstimateGasAfterCallsAt(context.Context, []*core.Message, *core.Message, uint64, *ethtypes.Header, abevm.CallOverrides) (uint64, []byte, error) {
+func (*replayBackend) EvmEstimateGasAfterCallsAt(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef, abevm.CallOverrides) (uint64, []byte, error) {
 	return 0, nil, errNotReplayed
 }
 
@@ -279,7 +279,7 @@ func (b *replayBackend) EvmCreateAccessList(ctx context.Context, msg *core.Messa
 	return b.executor.CreateAccessList(ctx, b.tip, msg)
 }
 
-func (*replayBackend) EvmCreateAccessListAt(context.Context, *core.Message, *ethtypes.Header) (ethtypes.AccessList, *core.ExecutionResult, error) {
+func (*replayBackend) EvmCreateAccessListAt(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	return nil, nil, errNotReplayed
 }
 
@@ -295,7 +295,7 @@ func (*replayBackend) EvmStateAt(context.Context, int64) (vm.SeiStateDB, func(),
 	return nil, nil, errNotReplayed
 }
 
-func (*replayBackend) EvmStateBeforeTx(context.Context, *ethtypes.Header, []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+func (*replayBackend) EvmStateBeforeTx(context.Context, abevm.BlockRef, []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 	return nil, nil, errNotReplayed
 }
 
