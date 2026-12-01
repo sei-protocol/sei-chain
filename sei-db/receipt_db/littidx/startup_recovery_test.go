@@ -45,7 +45,7 @@ func writeBlockLedger(t *testing.T, manager *bootstrap.GigaStorageManager, throu
 		block := autobahn.GenLaneBlock(rng)
 		qc := autobahn.GenFullCommitQCAt(rng, height, 1)
 		qc = autobahn.NewFullCommitQC(qc.QC(), []*autobahn.LaneBlockHeader{block.Header()})
-		require.NoError(t, manager.BlockStore().WriteBlock(autobahn.NewRoadBlock(qc, []*autobahn.LaneBlock{block})))
+		require.NoError(t, manager.BlockStore().WriteBlock(t.Context(), autobahn.NewRoadBlock(qc, []*autobahn.LaneBlock{block})))
 	}
 }
 

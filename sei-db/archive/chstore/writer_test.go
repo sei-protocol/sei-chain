@@ -116,7 +116,7 @@ func TestWrite(t *testing.T) {
 		tableBlocks:         5,
 		tableTxs:            10,
 		tableBlockLocator:   5,
-		tableTxLocator:      5, // each block's executed transaction
+		tableTxLocator:      10,
 		tableLogs:           5,
 		tableAccountChanges: 10,
 		tableAccountHistory: 10,
@@ -126,15 +126,13 @@ func TestWrite(t *testing.T) {
 		tableCommits:        4, // a pending and a committed row per batch
 	}, rowCounts(t, cfg))
 
-	require.Equal(t, []uint64{1, 0}, query(t, cfg,
-		"SELECT toUInt64(executed) AS a FROM transactions_receipts WHERE block_number = 2 ORDER BY transaction_index"))
 	// A transaction is found by its hash prefix.
-	executed := testBlock(2).Txs[0].Receipt.TxHash
+	txHash := testBlock(2).Txs[0].Receipt.TxHash
 	require.Equal(t, []uint64{2 << txIndexBits}, query(t, cfg, fmt.Sprintf(
 		"SELECT location AS a FROM transaction_hash_locator WHERE hash_prefix = %d",
-		binary.BigEndian.Uint64(executed[:8]))))
+		binary.BigEndian.Uint64(txHash[:8]))))
 	require.Equal(t, []uint64{900}, query(t, cfg,
-		"SELECT toUInt64(balance) AS a FROM account_changes WHERE block_number = 2 AND nonce = 5"))
+		"SELECT toUInt64(balance) AS a FROM account_changes WHERE block_number = 2 AND nonce = 6"))
 	require.Equal(t, []uint64{0}, query(t, cfg,
 		"SELECT toUInt64(count()) AS a FROM storage_changes WHERE block_number = 2 AND value != repeat('\\0', 32)"+
 			" AND slot = unhex('52'||repeat('00', 31))"))
@@ -151,7 +149,6 @@ func TestTransactionLocatorAliases(t *testing.T) {
 	number := uint64(1)<<39 | 300
 	block := testBlock(number)
 	block.Time = 1_700_000_000
-	block.Txs[1].Locatable = true
 	b := newBatch()
 	require.NoError(t, b.add(&block))
 	require.NoError(t, w.write(t.Context(), b, time.Now()))
@@ -189,7 +186,7 @@ func TestStateReads(t *testing.T) {
 	// The sender changes in every block, so its newest change at height 3 is block 3's.
 	require.Equal(t, []uint64{3}, query(t, cfg, "SELECT block_number AS a FROM account_history"+
 		" WHERE "+historyKeySQL(sender)+" AND block_number <= 3 ORDER BY block_number DESC LIMIT 1"))
-	require.Equal(t, []uint64{7}, query(t, cfg,
+	require.Equal(t, []uint64{8}, query(t, cfg,
 		"SELECT nonce AS a FROM account_changes WHERE block_number = 3 AND address = "+sender))
 
 	// Everything block 2 changed.
@@ -604,7 +601,7 @@ func requireEachBlockOnce(t *testing.T, cfg clickhouse.Config, last uint64) {
 		{tableBlocks, "block_number", last},
 		{tableTxs, "block_number, transaction_index", 2 * last},
 		{tableBlockLocator, "hash_prefix, block_number", last},
-		{tableTxLocator, "hash_prefix, location", last},
+		{tableTxLocator, "hash_prefix, location", 2 * last},
 		{tableLogs, "block_number, transaction_index, log_index", last},
 		{tableAccountChanges, "block_number, address", 2 * last},
 		{tableAccountHistory, "k_hi, k_lo, block_number", 2 * last},

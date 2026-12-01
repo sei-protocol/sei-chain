@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/sei-protocol/seilog"
 
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
@@ -89,7 +91,7 @@ type littReceiptStore struct {
 	index    dbtypes.KeyValueDB
 	storeKey sdk.StoreKey
 
-	latestVersion atomic.Int64
+	latestVersion tmutils.AtomicSend[int64]
 	// stagedVersion is the head the next write follows: latestVersion, or above it by a block whose
 	// index commit is still in flight when writes are queued.
 	stagedVersion atomic.Int64
@@ -306,7 +308,7 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey)
 			func() int { return len(s.writes) })
 	}
 
-	s.latestVersion.Store(s.readMeta(receiptLatestVersionKey))
+	s.latestVersion = tmutils.NewAtomicSend(s.readMeta(receiptLatestVersionKey))
 	s.stagedVersion.Store(s.latestVersion.Load())
 	s.earliestVersion.Store(s.readMeta(receiptEarliestVersionKey))
 	s.startPruning()
@@ -324,7 +326,46 @@ func (s *littReceiptStore) readMeta(key []byte) int64 {
 
 func (s *littReceiptStore) LatestVersion() int64 { return s.latestVersion.Load() }
 
+func (s *littReceiptStore) Head() tmutils.AtomicRecv[int64] { return s.latestVersion.Subscribe() }
+
 func (s *littReceiptStore) EarliestVersion() int64 { return s.earliestVersion.Load() }
+
+// GetBlockTxHashes returns the retained block's transaction hashes in stored order, or None if absent.
+func (s *littReceiptStore) GetBlockTxHashes(height int64) (result tmutils.Option[[]common.Hash], err error) {
+	if height < 0 || height < s.earliestVersion.Load() || height > s.latestVersion.Load() {
+		return result, nil
+	}
+	blockNumber := uint64(height) //nolint:gosec // height is non-negative.
+	it, found, err := s.receipts.IteratorAt(littPartKey(blockNumber, 0), false)
+	if err != nil {
+		return result, err
+	}
+	if !found {
+		return result, nil
+	}
+	r := &receiptIterator{it: it}
+	defer func() { err = errors.Join(err, r.Close()) }()
+	hashes := []common.Hash{}
+	for {
+		next, err := r.Next()
+		if err != nil {
+			return result, err
+		}
+		if !next || r.BlockNumber() != blockNumber {
+			break
+		}
+		hashes = append(hashes, r.TxHash())
+	}
+	// GC can remove the block while the iterator holds its segment open.
+	if s.belowRetentionFloor(blockNumber) {
+		return result, nil
+	}
+	retained, err := s.receipts.Exists(littPartKey(blockNumber, 0))
+	if err != nil || !retained {
+		return result, err
+	}
+	return tmutils.Some(hashes), nil
+}
 
 func (s *littReceiptStore) SetLatestVersion(version int64) error {
 	if version <= s.latestVersion.Load() {
@@ -587,11 +628,7 @@ func (s *littReceiptStore) awaitIndexCommit() error {
 	return s.writeFailure()
 }
 
-// writeBlock appends one part for the block into litt (the receipts concatenated, each tx hash a
-// secondary key aliasing its receipt's range) and stages the tag keys and the block's stats, with
-// baseFee as its base fee, onto the index batch. It returns the records it wrote, which omits
-// conditional records that yield to a stored receipt. nextPartIndex picks the next free part slot,
-// so a normal block writes part 0 and legacy migration appends.
+// writeBlock appends one block part to LittDB and stages its tag keys and base-fee-aware stats.
 func (s *littReceiptStore) writeBlock(
 	batch dbtypes.Batch,
 	blockNumber uint64,
@@ -599,15 +636,6 @@ func (s *littReceiptStore) writeBlock(
 	records []receipttypes.ReceiptRecord,
 ) ([]receipttypes.ReceiptRecord, error) {
 	sortRecordsByTxIndex(records)
-	// Check physical keys on the writer, including receipts below the retention
-	// floor that LittDB has not collected yet. Reusing those keys is also unsafe.
-	records, err := utils.FilterExistingReceipts(records, func(hash common.Hash) (bool, error) {
-		return s.receipts.Exists(hash[:])
-	})
-	if err != nil {
-		return nil, err
-	}
-
 	s.writePhases.SetPhase("probe_part_index")
 	partIndex, err := s.nextPartIndex(blockNumber)
 	if err != nil {
@@ -643,8 +671,7 @@ func (s *littReceiptStore) writeBlock(
 		partOffset := uint32(len(value)) //nolint:gosec // block regions fit within uint32
 		value = append(value, bz...)
 
-		// LittDB requires unique keys within one Put; conditional duplicates were
-		// already dropped, so this only guards against repeated unconditional records.
+		// LittDB requires unique secondary keys within one Put.
 		if _, exists := indexedHashes[record.TxHash]; exists {
 			continue
 		}

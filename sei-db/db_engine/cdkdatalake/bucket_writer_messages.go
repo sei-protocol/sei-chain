@@ -1,6 +1,6 @@
 package cdkdatalake
 
-import "github.com/sei-protocol/sei-chain/sei-db/datalake"
+import datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 
 // putWrite writes a value held in memory at a key.
 type putWrite struct {
@@ -20,7 +20,7 @@ type streamPutWrite struct {
 	key uint64
 
 	// The value written. Closed when the write finishes.
-	stream datalake.DataLakeStream
+	stream datalaketypes.DataLakeStream
 
 	// Receives the outcome.
 	result *writeResult

@@ -77,13 +77,9 @@ func signedEVMOnlyTestTxFrom(t *testing.T, key *ecdsa.PrivateKey, chainID uint64
 	return raw
 }
 
-func evmOnlyTestBlock(app abevm.Application, height int64, txs ...[]byte) abevm.FinalizeBlockReq {
-	raw := make([]abevm.RawTx, len(txs))
-	for i, tx := range txs {
-		raw[i] = tx
-	}
+func evmOnlyTestBlock(app abevm.Application, height int64, txs ...abevm.RawTx) abevm.FinalizeBlockReq {
 	return abevm.FinalizeBlockReq{
-		Txs:  utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs(raw)),
+		Txs:  utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs(txs)),
 		Hash: common.BytesToHash(crypto.Keccak256(binary.BigEndian.AppendUint64([]byte("block-"), uint64(height)))), //nolint:gosec // G115: test heights are positive.
 
 		Height: atypes.RoadHeight(height),
@@ -764,7 +760,7 @@ func TestEVMOnlyApplicationChecksATxByItsRememberedSender(t *testing.T) {
 	app := abevm.NewProxy(newInitializedEVMOnlyTestApp(t))
 	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID()))}
 	signer := abevm.NewSigner(recoverer, 1024, 1)
-	signer.Remember(abevm.TestEvmTx(decodeEVMOnlyTestTx(t, raw)))
+	signer.Remember(abevm.TestSignedEvmTx(decodeEVMOnlyTestTx(t, raw)))
 
 	decoded := utils.OrPanic1(signer.ParseTx(raw))
 	require.Equal(t, sender, decoded.Sender())
@@ -778,7 +774,7 @@ func TestEVMOnlyApplicationForgetsARememberedSender(t *testing.T) {
 	app := abevm.NewProxy(newInitializedEVMOnlyTestApp(t))
 	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID()))}
 	signer := abevm.NewSigner(recoverer, 1024, 1)
-	remembered := abevm.TestEvmTx(decodeEVMOnlyTestTx(t, raw))
+	remembered := abevm.TestSignedEvmTx(decodeEVMOnlyTestTx(t, raw))
 	signer.Remember(remembered)
 	signer.ForgetTxs([]abevm.EvmTx{remembered})
 
