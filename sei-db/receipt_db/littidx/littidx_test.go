@@ -91,17 +91,32 @@ func TestLittIdxFirstWriteMayStartAboveGenesis(t *testing.T) {
 	require.Equal(t, int64(5000), store.LatestVersion())
 }
 
-// A block written in parts repeats its height, which is not a skip.
-func TestLittIdxAcceptsRepeatedBlock(t *testing.T) {
+// A block's receipts must arrive in one SetReceipts call. A second write of the block is refused, and the
+// first write's receipts, hashes and stats stay as they were.
+func TestLittIdxRefusesASecondWriteOfABlock(t *testing.T) {
 	store, ctx := setupLittIdxSync(t)
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdead")
+	first := litReceipt(1, 0, addr, topic)
+	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{first}))
 
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(1),
-		[]receipttypes.ReceiptRecord{litReceipt(1, 0, addr, topic)}))
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(1),
-		[]receipttypes.ReceiptRecord{litReceipt(1, 1, addr, topic)}))
+	err := store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{litReceipt(1, 1, addr, topic)})
+	require.ErrorContains(t, err, "receipt block 1 was already written")
 	require.Equal(t, int64(1), store.LatestVersion())
+
+	hashes, err := store.GetBlockTxHashes(1)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{first.TxHash}, hashes.OrPanic("stored block"))
+	found, err := store.GetBlockReceipts(1)
+	require.NoError(t, err)
+	records := found.OrPanic("stored block")
+	require.Len(t, records, 1)
+	require.Equal(t, first.Receipt, records[0].Receipt)
+	_, err = store.GetReceiptFromStore(ctx, litTxHash(1, 1))
+	require.ErrorIs(t, err, receiptdb.ErrNotFound)
+	stats, err := store.GetBlockStats(ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), stats.TxCount)
 }
 
 // TestLittIdxWriteBufferBoundsLag pins that the buffer is the back-pressure point: with room for one
@@ -228,9 +243,8 @@ func writeLitBlock(
 	if len(records) == 0 {
 		return
 	}
-	// A write puts its bodies in litt before it commits its log index, so a readable receipt does not
-	// mean a queryable one. LatestVersion does not close that gap either: a block written in parts
-	// does not advance it past the first part. Waiting for the last record's log covers both stages.
+	// A write puts its bodies in LittDB before it commits its log index, so a readable receipt does not
+	// mean a queryable one. Waiting for the last record's log covers both stages.
 	last := records[len(records)-1].TxHash
 	require.Eventually(t, func() bool {
 		//nolint:gosec // small test heights
@@ -419,35 +433,6 @@ func TestLittIdxBlockWideLogIndex(t *testing.T) {
 	require.Equal(t, []uint{0, 0, 1, 2, 2, 2}, []uint{
 		logs[0].TxIndex, logs[1].TxIndex, logs[2].TxIndex, logs[3].TxIndex, logs[4].TxIndex, logs[5].TxIndex,
 	})
-}
-
-// TestLittIdxMultiPart writes one block across two SetReceipts calls (the
-// legacy-migration shape that produces multiple litt parts) and confirms both
-// parts' receipts and logs are visible.
-func TestLittIdxMultiPart(t *testing.T) {
-	store, ctx := setupLittIdx(t, t.TempDir())
-	defer func() { _ = store.Close() }()
-
-	addr := common.HexToAddress("0xabcd")
-	topic := common.HexToHash("0x1111")
-	// Two separate writes for block 4 -> part 0 then part 1.
-	writeLitBlock(t, store, ctx, 4, litReceipt(4, 0, addr, topic))
-	writeLitBlock(t, store, ctx, 4, litReceipt(4, 1, addr, topic))
-
-	for _, txIndex := range []uint32{0, 1} {
-		rcpt, err := store.GetReceiptFromStore(ctx, litTxHash(4, txIndex))
-		require.NoError(t, err)
-		require.Equal(t, uint64(4), rcpt.BlockNumber)
-		require.Equal(t, txIndex, rcpt.TransactionIndex)
-	}
-
-	logs, err := store.FilterLogs(ctx, 4, 4, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
-	require.NoError(t, err)
-	require.Len(t, logs, 2)
-
-	// The second part's write must delete the first's stats entry rather than leave a partial one.
-	_, err = store.GetBlockStats(ctx, 4)
-	require.ErrorIs(t, err, receiptdb.ErrBlockStatsNotSupported)
 }
 
 // TestLittIdxLegacyFallback covers GetReceipt falling back to the legacy KV

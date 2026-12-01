@@ -7,7 +7,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-// A block part's value in LittDB lists the part's transaction hashes, then the lengths of its receipt
+// A block's value in LittDB lists the block's transaction hashes, then the lengths of its receipt
 // records, then the records themselves, all in execution order:
 //
 //	[version:1][count:4 BE][count × txHash:32][count × recordLen:4 BE][records...]
@@ -27,7 +27,7 @@ const (
 	// blockValueRecordLenLen is the width of one uint32 record length.
 	blockValueRecordLenLen = 4
 
-	// blockTxHashesKeySuffix follows a part key to name the secondary key aliasing that part's hash list.
+	// blockTxHashesKeySuffix follows a block key to name the secondary key aliasing that block's hash list.
 	blockTxHashesKeySuffix = 'h'
 )
 
@@ -39,10 +39,10 @@ type blockReceipt struct {
 	record []byte
 }
 
-// blockTxHashesKey is the secondary key aliasing the hash list of one part of a block. Its length is
-// disjoint from both the part keys and the tx-hash secondary keys.
-func blockTxHashesKey(blockNumber uint64, part uint32) []byte {
-	return append(littPartKey(blockNumber, part), blockTxHashesKeySuffix)
+// blockTxHashesKey is the secondary key aliasing the hash list of a block's value. Its 9-byte length is
+// disjoint from both the block keys and the tx-hash secondary keys.
+func blockTxHashesKey(blockNumber uint64) []byte {
+	return append(littBlockKey(blockNumber), blockTxHashesKeySuffix)
 }
 
 // blockTxHashesLen returns the length of a block value's hash-list prefix for count receipts.

@@ -227,7 +227,7 @@ func TestPruneAfterBelowTheRetentionFloorCompletesAfterAnInterruption(t *testing
 	require.Equal(t, int64(3), s.EarliestVersion())
 }
 
-// A write for a block below the head is refused, so the newest part in litt is always the highest block.
+// A write for a block below the head is refused, so the newest block in LittDB is always the highest one.
 func TestWriteRefusesABlockBelowTheHead(t *testing.T) {
 	cfg := littIdxCfg(t.TempDir())
 	cfg.AsyncWriteBuffer = 0
@@ -244,9 +244,9 @@ func TestWriteRefusesABlockBelowTheHead(t *testing.T) {
 	require.ErrorContains(t, err, "below the store's head 2")
 }
 
-// A write to a block above the head that already has a part in litt is refused, leaving the head and
-// litt unchanged.
-func TestWriteRefusesAnOrphanedPartAboveTheHead(t *testing.T) {
+// A write to a block above the head that is already in LittDB is refused, leaving the head and LittDB
+// unchanged.
+func TestWriteRefusesAnOrphanedBlockAboveTheHead(t *testing.T) {
 	cfg := littIdxCfg(t.TempDir())
 	cfg.AsyncWriteBuffer = 0
 	ctx, storeKey := newTestContext()
@@ -256,13 +256,13 @@ func TestWriteRefusesAnOrphanedPartAboveTheHead(t *testing.T) {
 	s := store.(*littReceiptStore)
 
 	require.NoError(t, s.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{crashRecord(1)}))
-	require.NoError(t, s.receipts.Put(littPartKey(2, 0), []byte{}))
+	require.NoError(t, s.receipts.Put(littBlockKey(2), []byte{}))
 
 	err = s.SetReceipts(ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{crashRecord(2)})
 	require.ErrorContains(t, err, "above the store's head 1")
 	require.Equal(t, int64(1), s.LatestVersion())
 
-	exists, err := s.receipts.Exists(littPartKey(2, 1))
+	exists, err := s.receipts.Exists(blockTxHashesKey(2))
 	require.NoError(t, err)
-	require.False(t, exists, "a refused write must not append a second part")
+	require.False(t, exists, "a refused write must not write the block")
 }

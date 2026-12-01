@@ -166,9 +166,7 @@ func prefixSuccessor(prefix []byte) []byte {
 // stageTagKeys writes the tag keys for every log in the block (records already
 // sorted by transaction index) onto the index batch. Values are nil — all
 // information is in the key — so re-staging the same data (crash replay) is
-// idempotent. firstLogIndex is block-wide within a single call; a block split
-// across calls (legacy migration) restarts it per part — harmless, as the RPC
-// layer recomputes log indices from canonical block data.
+// idempotent.
 func (s *littReceiptStore) stageTagKeys(
 	batch dbtypes.Batch,
 	blockNumber uint64,
