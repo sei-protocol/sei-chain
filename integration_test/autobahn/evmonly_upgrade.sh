@@ -95,10 +95,10 @@ height() {
 proposal_target_height() {
   local seconds=$1 h1 h2 t1 t2 delta_blocks delta_ms block_ms
   h1=$(height 0)
-  t1=$(date +%s%3N)
+  t1=$(node_sh 0 'date +%s%3N')
   sleep 3
   h2=$(height 0)
-  t2=$(date +%s%3N)
+  t2=$(node_sh 0 'date +%s%3N')
   if [ "$h1" = unreachable ] || [ "$h2" = unreachable ]; then
     echo "cannot sample block production: node 0 is unreachable" >&2
     return 1
