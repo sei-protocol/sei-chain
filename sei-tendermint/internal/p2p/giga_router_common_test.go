@@ -903,7 +903,7 @@ func testCertifyRoad(ctx context.Context, state *data.State, rng utils.Rng, keys
 	return state.PushAppQC(ctx, data.TestAppQC(keys, vote.Proposal()))
 }
 
-func TestInAnchorEpochsIncludesNextEpoch(t *testing.T) {
+func TestInAnchorIncludesNextEpoch(t *testing.T) {
 	rng := utils.TestRng()
 	commitKey := atypes.GenSecretKey(rng)
 	nextKey := atypes.GenSecretKey(rng)
@@ -911,9 +911,9 @@ func TestInAnchorEpochsIncludesNextEpoch(t *testing.T) {
 	ep2 := testEpoch(2, map[atypes.PublicKey]uint64{commitKey.Public(): 1})
 	ep3 := testEpoch(3, map[atypes.PublicKey]uint64{nextKey.Public(): 1})
 	anchor := data.Anchor{Epochs: [2]*atypes.Epoch{ep2, ep3}}
-	require.True(t, inAnchorEpochs(anchor, commitKey.Public()))
-	require.True(t, inAnchorEpochs(anchor, nextKey.Public()))
-	require.False(t, inAnchorEpochs(anchor, outsiderKey.Public()))
+	require.True(t, giga.InAnchor(anchor, commitKey.Public()))
+	require.True(t, giga.InAnchor(anchor, nextKey.Public()))
+	require.False(t, giga.InAnchor(anchor, outsiderKey.Public()))
 }
 
 func TestGigaRouterCommon_RunPerCommitteeMemberRunsOneSessionPerMember(t *testing.T) {

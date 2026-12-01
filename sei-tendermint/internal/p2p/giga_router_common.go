@@ -235,22 +235,11 @@ func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAd
 	if addr, ok := r.cfg.ValidatorAddrs[validator]; ok {
 		return addr, true
 	}
-	ann, ok := r.validatorAddrs.Get(validator)
+	addr, ok := r.validatorAddrs.Addr(validator)
 	if !ok {
 		return GigaNodeAddr{}, false
 	}
-	// The table verified ann on receipt, and verification parses it, so the parse cannot fail here.
-	return utils.OrPanic1(parseValidatorAddr(ann.Msg())), true
-}
-
-// inAnchorEpochs reports whether validator is a member of an epoch Anchor holds.
-func inAnchorEpochs(anchor data.Anchor, validator atypes.PublicKey) bool {
-	for _, ep := range anchor.Epochs {
-		if ep.Committee().HasReplica(validator) {
-			return true
-		}
-	}
-	return false
+	return GigaNodeAddr{Key: NodePublicKey(addr.Key), HostPort: addr.HostPort}, true
 }
 
 // stopStaleSessions stops sessions for validators outside epochs or dialing an
@@ -376,7 +365,7 @@ func (r *GigaRouterCommon) runUntilMembershipChange(
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error {
 			if _, err := r.data.Anchor().Wait(ctx, func(anchor data.Anchor) bool {
-				return !inAnchorEpochs(anchor, validator)
+				return !giga.InAnchor(anchor, validator)
 			}); err != nil {
 				return utils.IgnoreCancel(err)
 			}
@@ -394,7 +383,7 @@ func (r *GigaRouterCommon) runInboundConn(ctx context.Context, hConn *handshaked
 	if !ok {
 		return fmt.Errorf("not a SeiGiga connection")
 	}
-	if validator, ok := gigaHS.Validator.Get(); ok && inAnchorEpochs(r.data.Anchor().Load(), validator.auth.Key()) {
+	if validator, ok := gigaHS.Validator.Get(); ok && giga.InAnchor(r.data.Anchor().Load(), validator.auth.Key()) {
 		return r.runInboundValidator(ctx, hConn, validator)
 	}
 	return r.runInboundFullnode(ctx, hConn)

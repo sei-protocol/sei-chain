@@ -50,7 +50,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 		return nil, fmt.Errorf("consensus.NewState(): %w", err)
 	}
 	producerState := producer.NewState(cfg.Producer, consensusState, cfg.App)
-	validatorAddrs := newValidatorAddrs(dataState, cfg.AllowLocalAddrs)
+	validatorAddrs := giga.NewValidatorAddrs(dataState, cfg.AllowLocalAddrs)
 	logger.Info("GigaRouter initialized (validator)", "validators", len(cfg.ValidatorAddrs), "dial_interval", cfg.DialInterval, "inbound_fullnode_cap", cfg.MaxInboundFullnodePeers, "persistent_peers", len(cfg.PersistentPeerIDs))
 	return &gigaValidatorRouter{
 		GigaRouterCommon: &GigaRouterCommon{
@@ -101,7 +101,7 @@ func (r *gigaValidatorRouter) runPublishValidatorAddr(ctx context.Context) error
 	var version uint64
 	for {
 		if _, err := r.data.Anchor().Wait(ctx, func(a data.Anchor) bool {
-			return inAnchorEpochs(a, validatorKey)
+			return giga.InAnchor(a, validatorKey)
 		}); err != nil {
 			return err
 		}

@@ -38,8 +38,8 @@ type ValidatorAddrs struct {
 	announced utils.AtomicSend[[]*atypes.SignedValidatorAddrAnnouncement]
 }
 
-// NewValidatorAddrs returns an empty ValidatorAddrs that keeps the announcements verify accepts.
-func NewValidatorAddrs(verify func(*atypes.SignedValidatorAddrAnnouncement) bool) *ValidatorAddrs {
+// newValidatorAddrs returns an empty ValidatorAddrs that keeps the announcements verify accepts.
+func newValidatorAddrs(verify func(*atypes.SignedValidatorAddrAnnouncement) bool) *ValidatorAddrs {
 	return &ValidatorAddrs{
 		verify:    verify,
 		table:     utils.NewMutex(ValidatorAddrSnapshot{}),
@@ -62,10 +62,14 @@ func (a *ValidatorAddrs) HeldVersion(validator atypes.PublicKey) (uint64, bool) 
 	return ann.Msg().Version, true
 }
 
-// Get returns the announcement held for validator.
-func (a *ValidatorAddrs) Get(validator atypes.PublicKey) (*atypes.SignedValidatorAddrAnnouncement, bool) {
+// Addr returns the dial address that the announcement held for validator carries.
+func (a *ValidatorAddrs) Addr(validator atypes.PublicKey) (ValidatorAddr, bool) {
 	ann, ok := a.held.Load()[validator]
-	return ann, ok
+	if !ok {
+		return ValidatorAddr{}, false
+	}
+	// NewValidatorAddrs verifies each announcement by parsing it before it is held, so the parse cannot fail here.
+	return utils.OrPanic1(parseValidatorAddr(ann.Msg())), true
 }
 
 // WatchAnnouncements is a watch on the held announcements, one per validator, in no particular order.
@@ -115,7 +119,7 @@ func (a *ValidatorAddrs) Retain(anchor utils.AtomicRecv[data.Anchor]) {
 		current := anchor.Load()
 		dropped := false
 		for validator := range table {
-			if !inAnchor(current, validator) {
+			if !InAnchor(current, validator) {
 				delete(table, validator)
 				dropped = true
 			}
@@ -128,8 +132,8 @@ func (a *ValidatorAddrs) Retain(anchor utils.AtomicRecv[data.Anchor]) {
 	panic("unreachable")
 }
 
-// inAnchor reports whether validator is a member of an epoch anchor holds.
-func inAnchor(anchor data.Anchor, validator atypes.PublicKey) bool {
+// InAnchor reports whether validator is a member of an epoch anchor holds.
+func InAnchor(anchor data.Anchor, validator atypes.PublicKey) bool {
 	for _, ep := range anchor.Epochs {
 		if ep.Committee().HasReplica(validator) {
 			return true

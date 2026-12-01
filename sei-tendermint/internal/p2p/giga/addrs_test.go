@@ -41,16 +41,9 @@ type testAddrs = ValidatorAddrs
 // testSnapshot is a snapshot of a testAddrs.
 type testSnapshot = ValidatorAddrSnapshot
 
-// newVerified returns a testAddrs that keeps the announcements verify accepts.
-func newVerified(verify func(*types.SignedValidatorAddrAnnouncement) bool) *testAddrs {
-	return NewValidatorAddrs(func(ann *types.SignedValidatorAddrAnnouncement) bool {
-		return verify(ann)
-	})
-}
-
 // newAddrs returns a ValidatorAddrs that accepts every announcement, already holding anns.
 func newAddrs(anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
-	a := newVerified(acceptAll)
+	a := newValidatorAddrs(acceptAll)
 	for _, ann := range anns {
 		_ = a.Receive(ann)
 	}
@@ -59,7 +52,7 @@ func newAddrs(anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
 
 // hasAddr reports whether a holds an announcement of validator.
 func hasAddr(a *testAddrs, validator types.PublicKey) bool {
-	_, ok := a.Get(validator)
+	_, ok := a.Watch().Load()[validator]
 	return ok
 }
 
@@ -165,7 +158,7 @@ func TestValidatorAddrStreamSurvivesRejectedAnnouncement(t *testing.T) {
 		source := addrService(t, anchor, signedAddr(first, 1))
 		rejections := utils.NewAtomicSend(0)
 		sink := addrService(t, anchor)
-		sink.validatorAddrs = newVerified(func(ann *types.SignedValidatorAddrAnnouncement) bool {
+		sink.validatorAddrs = newValidatorAddrs(func(ann *types.SignedValidatorAddrAnnouncement) bool {
 			if ann.Key() != bad.Public() {
 				return true
 			}
@@ -345,7 +338,7 @@ func TestValidatorAddrsVerifiesUnderWriteLock(t *testing.T) {
 	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, other), addrEpoch(1, other)))
 	retained := make(chan struct{})
 	var addrs *ValidatorAddrs
-	addrs = NewValidatorAddrs(func(*types.SignedValidatorAddrAnnouncement) bool {
+	addrs = newValidatorAddrs(func(*types.SignedValidatorAddrAnnouncement) bool {
 		// Retain waits for the lock held by this verification. Without the lock it reads the table
 		// concurrently with the store below, which -race reports.
 		go func() {
@@ -363,7 +356,7 @@ func TestValidatorAddrsVerifiesUnderWriteLock(t *testing.T) {
 func TestValidatorAddrsSkipVerifyForHeldVersion(t *testing.T) {
 	key := types.GenSecretKey(utils.TestRng())
 	verified := 0
-	addrs := NewValidatorAddrs(func(*types.SignedValidatorAddrAnnouncement) bool {
+	addrs := newValidatorAddrs(func(*types.SignedValidatorAddrAnnouncement) bool {
 		verified++
 		return true
 	})
