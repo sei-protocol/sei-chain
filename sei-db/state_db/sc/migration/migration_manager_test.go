@@ -1510,6 +1510,7 @@ func TestBuildRoute_GetProofReturnsNotSupported(t *testing.T) {
 	proof, err := route.proofBuilder("bank", []byte("k"))
 	require.Error(t, err)
 	require.Nil(t, proof)
+	require.ErrorIs(t, err, ErrProofNotSupported)
 	require.Contains(t, err.Error(), "state proofs not supported")
 }
 

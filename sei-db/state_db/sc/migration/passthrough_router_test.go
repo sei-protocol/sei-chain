@@ -117,6 +117,7 @@ func TestPassthroughRouterGetProofWithoutBuilder(t *testing.T) {
 	p, err := r.GetProof("icahost", []byte("k"))
 	require.Error(t, err)
 	require.Nil(t, p)
+	require.ErrorIs(t, err, ErrProofNotSupported)
 	require.Contains(t, err.Error(), "proofs not supported")
 	require.Contains(t, err.Error(), "icahost")
 }
