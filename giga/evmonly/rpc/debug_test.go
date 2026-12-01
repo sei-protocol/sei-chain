@@ -106,7 +106,7 @@ func newTraceChain(t *testing.T) *traceChain {
 	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
 		return evmonly.BlockContext{
 			Number:      header.Number.Uint64(),
-			Time:        header.Time,
+			UnixNano:    header.Time * uint64(time.Second),
 			GasLimit:    traceGasLimit,
 			ChainID:     big.NewInt(traceChainID),
 			BaseFee:     new(big.Int),
@@ -198,7 +198,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig}, evmonly.WithGenesisAlloc(1, alloc))
 	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
 		return evmonly.BlockContext{
-			Number: header.Number.Uint64(), Time: header.Time, GasLimit: traceGasLimit, ChainID: big.NewInt(traceChainID),
+			Number: header.Number.Uint64(), UnixNano: header.Time * uint64(time.Second), GasLimit: traceGasLimit, ChainID: big.NewInt(traceChainID),
 			BaseFee: new(big.Int), BlobBaseFee: new(big.Int), ParentHash: header.ParentHash,
 		}
 	}

@@ -47,7 +47,7 @@ func stakingGenesis(t *testing.T) *MemoryState {
 		}))
 	}
 	genesis := blockContext(big.NewInt(testChainID))
-	genesis.Number, genesis.Time = 0, 0
+	genesis.Number, genesis.UnixNano = 0, 0
 	result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}, withTestState(state)).
 		ExecuteBlock(t.Context(), BlockRequest{Context: genesis})
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestStakingPrecompileThroughExecutor(t *testing.T) {
 	require.Equal(t, seiWei(4), state.GetBalance(staking.NotBondedEscrow), "the unbonding entry waits")
 
 	block.Number++
-	block.Time += 100
+	block.UnixNano += uint64(100 * time.Second)
 	result, err = NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block})
 	require.NoError(t, err)
 	state.ApplyChangeSet(result.ChangeSet)

@@ -1040,7 +1040,7 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
 		return evmonly.BlockContext{
 			Number:      header.Number.Uint64(),
-			Time:        header.Time,
+			UnixNano:    header.Time * uint64(time.Second),
 			GasLimit:    traceGasLimit,
 			ChainID:     big.NewInt(traceChainID),
 			BaseFee:     new(big.Int),

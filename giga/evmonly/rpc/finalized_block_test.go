@@ -37,12 +37,12 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 			receipts := evmonly.NewMemoryReceiptStore()
 			executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: chainConfig, OCCWorkers: workers}, evmonly.WithStore(store), evmonly.WithReceiptStore(receipts))
 			defer executor.Close()
-			blockCtx := evmonly.BlockContext{Number: 1, Time: 1_700_000_000, GasLimit: 1_000_000, ChainID: chainID, BaseFee: new(big.Int), BlobBaseFee: big.NewInt(1), BlockHash: common.Hash{1}}
+			blockCtx := evmonly.BlockContext{Number: 1, UnixNano: 1_700_000_000_000_000_000, GasLimit: 1_000_000, ChainID: chainID, BaseFee: new(big.Int), BlobBaseFee: big.NewInt(1), BlockHash: common.Hash{1}}
 			result, err := executor.ExecuteBlock(t.Context(), evmonly.BlockRequest{Context: blockCtx, Txs: []abevm.RawTx{rawRejected, rawFirst, rawSecond}, TxsOrdered: true})
 			require.NoError(t, err)
 			defer result.Release()
 			require.True(t, result.Txs[0].Rejected)
-			block := &abevm.EvmBlock{Height: 1, Hash: blockCtx.BlockHash, Time: time.Unix(int64(blockCtx.Time), 0)}
+			block := &abevm.EvmBlock{Height: 1, Hash: blockCtx.BlockHash, Time: time.Unix(0, int64(blockCtx.UnixNano))}
 			byHash := map[common.Hash]abevm.RawTx{first.Hash(): rawFirst, second.Hash(): rawSecond, rejected.Hash(): rawRejected}
 			it, err := receipts.IterateReceipts(1)
 			require.NoError(t, err)

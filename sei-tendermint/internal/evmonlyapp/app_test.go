@@ -738,11 +738,11 @@ func TestEVMOnlyApplicationRestoreBlockTimeSeedsBlockTime(t *testing.T) {
 	resumed, ok := app.(*evmOnlyApplication)
 	require.True(t, ok)
 	for state := range resumed.cursor.Lock() {
-		require.Zero(t, state.lastBlockTime, "a resumed app has no block time before RestoreBlockTime")
+		require.Zero(t, state.lastBlockUnixNano, "a resumed app has no block time before RestoreBlockTime")
 	}
 	resumed.RestoreBlockTime(last.Time)
 	for state := range resumed.cursor.Lock() {
-		require.Equal(t, uint64(last.Time.Unix()), state.lastBlockTime) //nolint:gosec // G115: test times are positive.
+		require.Equal(t, uint64(last.Time.UnixNano()), state.lastBlockUnixNano) //nolint:gosec // G115: test times are positive.
 	}
 
 	// Verify: a call after the restart sees the PREVRANDAO the last block executed at.

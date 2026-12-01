@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
@@ -162,7 +163,7 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 		require.Equal(t, testOverrides, app.gotOverrides)
 		require.Equal(t, BlockRef{
 			Height:     atypes.RoadHeight(header.Number.Uint64()),
-			Time:       header.Time,
+			UnixNano:   header.Time * uint64(time.Second),
 			ParentHash: header.ParentHash,
 			BaseFee:    header.BaseFee,
 			PrevRandao: header.MixDigest,
@@ -182,7 +183,7 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 		require.Same(t, msg, app.gotMsg)
 		require.Equal(t, testOverrides, app.gotOverrides)
 		require.Equal(t, uint64(9_000_000), app.gotGasCap)
-		require.Equal(t, BlockRef{Height: atypes.RoadHeight(header.Number.Uint64()), Time: header.Time, ParentHash: header.ParentHash}, app.gotHeader)
+		require.Equal(t, BlockRef{Height: atypes.RoadHeight(header.Number.Uint64()), UnixNano: header.Time * uint64(time.Second), ParentHash: header.ParentHash}, app.gotHeader)
 	})
 
 	t.Run("estimate gas after calls", func(t *testing.T) {
@@ -215,7 +216,7 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 		require.Same(t, msg, app.gotMsg)
 		require.Equal(t, testOverrides, app.gotOverrides)
 		require.Equal(t, uint64(10_000_000), app.gotGasCap)
-		require.Equal(t, BlockRef{Height: atypes.RoadHeight(header.Number.Uint64()), Time: header.Time, ParentHash: header.ParentHash}, app.gotHeader)
+		require.Equal(t, BlockRef{Height: atypes.RoadHeight(header.Number.Uint64()), UnixNano: header.Time * uint64(time.Second), ParentHash: header.ParentHash}, app.gotHeader)
 	})
 
 	t.Run("create access list", func(t *testing.T) {
@@ -240,7 +241,7 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 		require.Equal(t, testAccessList, accessList)
 		require.Same(t, testExecutionResult, result)
 		require.Same(t, msg, app.gotMsg)
-		require.Equal(t, BlockRef{Height: atypes.RoadHeight(header.Number.Uint64()), Time: header.Time, ParentHash: header.ParentHash}, app.gotHeader)
+		require.Equal(t, BlockRef{Height: atypes.RoadHeight(header.Number.Uint64()), UnixNano: header.Time * uint64(time.Second), ParentHash: header.ParentHash}, app.gotHeader)
 	})
 
 	t.Run("execution parameters", func(t *testing.T) {
@@ -271,7 +272,7 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, release)
 		require.Equal(t, header.Number, blockCtx.BlockNumber)
-		require.Equal(t, BlockRef{Height: atypes.RoadHeight(header.Number.Uint64()), Time: header.Time, ParentHash: header.ParentHash}, app.gotHeader)
+		require.Equal(t, BlockRef{Height: atypes.RoadHeight(header.Number.Uint64()), UnixNano: header.Time * uint64(time.Second), ParentHash: header.ParentHash}, app.gotHeader)
 		require.Equal(t, txs, app.gotTxs)
 		release()
 		require.Equal(t, 2, app.released)

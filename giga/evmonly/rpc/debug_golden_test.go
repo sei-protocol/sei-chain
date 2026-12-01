@@ -328,7 +328,7 @@ func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 	first := fixture.Blocks[0]
 	parentCtx := evmOnlyReplayContext(chainID, first)
 	parentCtx.Number--
-	parentCtx.Time--
+	parentCtx.UnixNano -= uint64(time.Second)
 	parentCtx.ParentHash = common.Hash{}
 	parentCtx.BlockHash = first.Header.ParentHash
 	backend := &traceReplayBackend{
@@ -428,9 +428,9 @@ func (b *traceReplayBackend) contextFor(header *ethtypes.Header) (evmonly.BlockC
 	if !ok {
 		return evmonly.BlockContext{}, fmt.Errorf("block %s was not replayed", header.Number)
 	}
-	if header.Time != blockCtx.Time || header.ParentHash != blockCtx.ParentHash || header.BaseFee.Cmp(blockCtx.BaseFee) != 0 {
+	if header.Time != blockCtx.Unix() || header.ParentHash != blockCtx.ParentHash || header.BaseFee.Cmp(blockCtx.BaseFee) != 0 {
 		return evmonly.BlockContext{}, fmt.Errorf("header of block %s (time %d, parent %s, base fee %s) differs from the block replayed (time %d, parent %s, base fee %s)",
-			header.Number, header.Time, header.ParentHash, header.BaseFee, blockCtx.Time, blockCtx.ParentHash, blockCtx.BaseFee)
+			header.Number, header.Time, header.ParentHash, header.BaseFee, blockCtx.Unix(), blockCtx.ParentHash, blockCtx.BaseFee)
 	}
 	return blockCtx, nil
 }

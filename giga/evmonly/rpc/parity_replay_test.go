@@ -120,7 +120,7 @@ func prestateReader(prestate map[common.Address]parity.Account) *evmonly.MemoryS
 func replayBlockContext(chainID uint64, block parity.Block) evmonly.BlockContext {
 	return evmonly.BlockContext{
 		Number:      uint64(block.Header.Number),
-		Time:        uint64(block.Header.Time.Unix()), //nolint:gosec // fixture block times are positive.
+		UnixNano:    uint64(block.Header.Time.UnixNano()), //nolint:gosec // fixture block times are positive.
 		GasLimit:    uint64(block.Execution.GasLimit),
 		ChainID:     new(big.Int).SetUint64(chainID),
 		BaseFee:     block.Execution.BaseFee.ToInt(),

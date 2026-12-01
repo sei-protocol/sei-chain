@@ -264,7 +264,7 @@ func TestEarlySpeculationIsDiscardedForAnotherBlockContext(t *testing.T) {
 	executor.SpeculateEarly(t.Context(), block)
 	waitEarlySpeculation(executor, 1)
 
-	block.Context.Time++
+	block.Context.UnixNano++
 	results := make([]occTxExecution, len(block.Txs))
 	require.Nil(t, executor.reuseEarlySpeculation(t.Context(), OrderedBlock{Context: block.Context, Txs: block.Txs}, nil, results))
 }

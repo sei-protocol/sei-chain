@@ -255,8 +255,9 @@ func executionBlockRef(header *ethtypes.Header) (BlockRef, error) {
 		return BlockRef{}, fmt.Errorf("invalid EVM block number: %v", header.Number)
 	}
 	return BlockRef{
-		Height:     types.RoadHeight(header.Number.Uint64()),
-		Time:       header.Time,
+		Height: types.RoadHeight(header.Number.Uint64()),
+		// A header holds whole seconds, so the block's sub-second time is lost.
+		UnixNano:   header.Time * uint64(time.Second),
 		ParentHash: header.ParentHash,
 		BaseFee:    header.BaseFee,
 		// As in go-ethereum, a post-merge header carries PREVRANDAO in its mix digest.
