@@ -96,8 +96,8 @@ func TestRollbackToVersionRollsBackStateStore(t *testing.T) {
 }
 
 // The default node configuration keeps state store snapshots off, so the state
-// store has nothing to restore from. The command still has to rewind the commit
-// store, which is all it did before the state store could roll back at all.
+// store has nothing to restore from. The rollback is refused unless the caller
+// accepts a state store left ahead.
 func TestRollbackToVersionWithoutStateStoreSnapshots(t *testing.T) {
 	dir := t.TempDir()
 	scCfg := dualWriteConfig()
@@ -114,6 +114,8 @@ func TestRollbackToVersionWithoutStateStoreSnapshots(t *testing.T) {
 	}
 	requireStateStoreCaughtUp(t, store, 5)
 
+	requireRollbackRefused(t, store, 3)
+	store.AllowStateStoreAhead()
 	require.NoError(t, store.RollbackToVersion(3))
 	require.Equal(t, int64(3), store.LastCommitID().Version)
 	require.Equal(t, int64(5), store.ssStore.GetLatestVersion(),
@@ -127,9 +129,8 @@ type nonRollbackableStateStore struct {
 	sstypes.StateStore
 }
 
-// A state store that cannot roll back must not disable the command. Rollback is
-// the recovery path for a node that cannot make progress, and it rewound the
-// commit store alone before the state store could follow at all.
+// A state store with no rollback capability refuses the rollback, and the commit
+// store still rolls back alone once the caller accepts a state store left ahead.
 func TestRollbackToVersionProceedsWhenStateStoreCannotFollow(t *testing.T) {
 	dir := t.TempDir()
 	scCfg := dualWriteConfig()
@@ -148,6 +149,8 @@ func TestRollbackToVersionProceedsWhenStateStoreCannotFollow(t *testing.T) {
 	rollbackable := store.ssStore
 	store.ssStore = nonRollbackableStateStore{rollbackable}
 
+	requireRollbackRefused(t, store, 3)
+	store.AllowStateStoreAhead()
 	require.NoError(t, store.RollbackToVersion(3))
 	require.Equal(t, int64(3), store.LastCommitID().Version,
 		"the commit store must still roll back when the state store cannot follow")
@@ -156,6 +159,43 @@ func TestRollbackToVersionProceedsWhenStateStoreCannotFollow(t *testing.T) {
 
 	store.ssStore = rollbackable
 	require.NoError(t, store.Close())
+}
+
+// A split state store has snapshots to restore from and still cannot roll back,
+// which is the v6.8 default layout.
+func TestRollbackToVersionRefusedWithEVMSplitStateStore(t *testing.T) {
+	dir := t.TempDir()
+	scCfg := dualWriteConfig()
+	ssCfg := seidbconfig.DefaultStateStoreConfig()
+	ssCfg.Enable = true
+	ssCfg.EVMSplit = true
+	ssCfg.SnapshotEnable = true
+	ssCfg.AsyncWriteBuffer = 100
+	ssCfg.KeepRecent = 100000
+
+	store, storeKeys := newTestRootMultiWithSS(t, dir, scCfg, ssCfg)
+	evmData := newEVMTestData(0x1c)
+	for block := 1; block <= 5; block++ {
+		simulateBlock(t, store, storeKeys, block, evmData)
+	}
+	requireStateStoreCaughtUp(t, store, 5)
+
+	err := requireRollbackRefused(t, store, 3)
+	require.ErrorContains(t, err, "evm-ss-split")
+	require.NoError(t, store.Close())
+}
+
+// requireRollbackRefused checks that RollbackToVersion refuses target because the
+// state store cannot follow, and that neither store moved. It returns the error.
+func requireRollbackRefused(t *testing.T, store *Store, target int64) error {
+	t.Helper()
+	commitVersion := store.LastCommitID().Version
+	ssVersion := store.ssStore.GetLatestVersion()
+	err := store.RollbackToVersion(target)
+	require.ErrorIs(t, err, ErrStateStoreCannotFollow)
+	require.Equal(t, commitVersion, store.LastCommitID().Version, "the commit store must not move")
+	require.Equal(t, ssVersion, store.ssStore.GetLatestVersion(), "the state store must not move")
+	return err
 }
 
 // ---------------------------------------------------------------------------

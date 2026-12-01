@@ -22,6 +22,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/snapshots"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/store/rootmulti"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
+	storev2rootmulti "github.com/sei-protocol/sei-chain/sei-cosmos/storev2/rootmulti"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	tmcmd "github.com/sei-protocol/sei-chain/sei-tendermint/cmd/tendermint/commands"
@@ -679,4 +680,38 @@ func TestRollbackPrunesSnapshotsAboveTarget(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.EqualValues(t, 5, list[0].Height)
+}
+
+// refusingStateStoreCMS is a commit multistore whose state store cannot follow a rollback.
+type refusingStateStoreCMS struct {
+	sdk.CommitMultiStore
+	allowed bool
+}
+
+func (c *refusingStateStoreCMS) AllowStateStoreAhead() {
+	c.allowed = true
+}
+
+func (c *refusingStateStoreCMS) RollbackToVersion(target int64) error {
+	if !c.allowed {
+		return storev2rootmulti.ErrStateStoreCannotFollow
+	}
+	return c.CommitMultiStore.RollbackToVersion(target)
+}
+
+func TestRollbackStateStoreCannotFollow(t *testing.T) {
+	app, tempDir := setupTestApp(t, 10)
+	app.cms = &refusingStateStoreCMS{CommitMultiStore: app.cms}
+	cfg := setupTendermintStateDB(t, tempDir, 10)
+
+	err := executeRollback(t, app, cfg, tempDir, "--num-blocks", "3")
+	require.ErrorIs(t, err, storev2rootmulti.ErrStateStoreCannotFollow)
+	require.ErrorContains(t, err, "--allow-stale-state-store")
+	require.Equal(t, int64(10), app.CommitMultiStore().LastCommitID().Version)
+	tmState, err := tmcmd.LoadTendermintState(cfg)
+	require.NoError(t, err)
+	require.Equal(t, int64(10), tmState.LastBlockHeight)
+
+	require.NoError(t, executeRollback(t, app, cfg, tempDir, "--num-blocks", "3", "--allow-stale-state-store"))
+	require.Equal(t, int64(7), app.CommitMultiStore().LastCommitID().Version)
 }

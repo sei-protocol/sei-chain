@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,10 +10,20 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client/flags"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/server/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/snapshots"
+	storev2rootmulti "github.com/sei-protocol/sei-chain/sei-cosmos/storev2/rootmulti"
 	tmcmd "github.com/sei-protocol/sei-chain/sei-tendermint/cmd/tendermint/commands"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/spf13/cobra"
 )
+
+const flagAllowStaleStateStore = "allow-stale-state-store"
+
+// allowStateStoreAhead lets the app's commit multistore roll back while its state store stays ahead.
+func allowStateStoreAhead(app types.Application) {
+	if cms, ok := app.CommitMultiStore().(interface{ AllowStateStoreAhead() }); ok {
+		cms.AllowStateStoreAhead()
+	}
+}
 
 // rollbackTendermintState rolls back the tendermint state by one height.
 // Returns the new height and app hash.
@@ -71,6 +82,10 @@ func rollbackAppState(app types.Application, targetHeight int64) ([]byte, error)
 	fmt.Printf("Attempting to rollback app state to height=%d\n", targetHeight)
 
 	if err := app.CommitMultiStore().RollbackToVersion(targetHeight); err != nil {
+		if errors.Is(err, storev2rootmulti.ErrStateStoreCannotFollow) {
+			return nil, fmt.Errorf("failed to rollback to version: %w; to roll back without the state store, rerun with --%s "+
+				"and rebuild the state store from state sync", err, flagAllowStaleStateStore)
+		}
 		return nil, fmt.Errorf("failed to rollback to version: %w", err)
 	}
 
@@ -106,6 +121,9 @@ restarting Tendermint the node will re-fetch and re-execute the transactions in 
 				nil,
 				ctx.Viper,
 			)
+			if allow, _ := cmd.Flags().GetBool(flagAllowStaleStateStore); allow {
+				allowStateStoreAhead(app)
+			}
 
 			// Get initial app state
 			lastCommit := app.CommitMultiStore().LastCommitID()
@@ -186,6 +204,9 @@ restarting Tendermint the node will re-fetch and re-execute the transactions in 
 	}
 
 	cmd.Flags().Int64P("num-blocks", "n", 1, "number of blocks to rollback")
+	cmd.Flags().Bool(flagAllowStaleStateStore, false,
+		"roll back the commit store and Tendermint even when the state store cannot follow; the state store then serves "+
+			"the discarded blocks' values above the target until it is rebuilt from state sync")
 	cmd.Flags().String(flags.FlagChainID, "sei-chain", "genesis file chain-id, if left blank will use sei")
 	cmd.Flags().String(flags.FlagHome, defaultNodeHome, "The application home directory")
 	return cmd
