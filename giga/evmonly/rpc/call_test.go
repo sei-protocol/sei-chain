@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -18,6 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
@@ -146,7 +149,8 @@ func TestCallPassesThroughNonRevertExecutionError(t *testing.T) {
 	require.ErrorIs(t, err, wantErr)
 }
 
-// pastBlockSelectors are the block selectors naming block 3 of a pastBlocksBackend, and earliest.
+// pastBlockSelectors are the block selectors naming block 3 of a pastBlocksBackend, and earliest and
+// 0x0 naming its first block.
 var pastBlockSelectors = []struct {
 	name       string
 	block      ethrpc.BlockNumberOrHash
@@ -154,7 +158,8 @@ var pastBlockSelectors = []struct {
 }{
 	{name: "number", block: ethrpc.BlockNumberOrHashWithNumber(3), wantNumber: 3},
 	{name: "hash", block: ethrpc.BlockNumberOrHashWithHash(traceBlockHash(3), true), wantNumber: 3},
-	{name: "earliest", block: ethrpc.BlockNumberOrHashWithNumber(ethrpc.EarliestBlockNumber), wantNumber: 0},
+	{name: "earliest", block: ethrpc.BlockNumberOrHashWithNumber(ethrpc.EarliestBlockNumber), wantNumber: 1},
+	{name: "0x0", block: ethrpc.BlockNumberOrHashWithNumber(0), wantNumber: 1},
 }
 
 // requirePastHeader checks header is block number's of a pastBlocksBackend, as it executed.
@@ -167,6 +172,7 @@ func requirePastHeader(t *testing.T, number int64, header *ethtypes.Header) {
 	require.Equal(t, traceBlockTime.Unix()+number, int64(header.Time)) //nolint:gosec // G115: test times are small.
 	require.Equal(t, traceBlockHash(number-1), header.ParentHash)
 	require.Equal(t, uint64(traceGasLimit), header.GasLimit)
+	require.Equal(t, evmonly.PrevRandao(traceBlockTime.Add(time.Duration(number)*time.Second)), header.MixDigest)
 }
 
 // A past block's call runs against the state after that block, in the context it executed at.
@@ -193,6 +199,63 @@ func TestCallRunsAgainstAPastBlock(t *testing.T) {
 	}
 }
 
+// On a chain starting above block 1, a call at earliest runs in the first block's context, whose
+// parent the node does not hold.
+func TestCallRunsAtTheFirstBlockOfALaterChain(t *testing.T) {
+	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	for _, number := range []ethrpc.BlockNumber{ethrpc.EarliestBlockNumber, 0, 3} {
+		t.Run(number.String(), func(t *testing.T) {
+			backend := pastBlocksBackend(5)
+			backend.initialHeight = 3
+			stored := backend.block
+			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				if req.Height != nil && *req.Height < 3 {
+					return nil, abevm.ErrPruned
+				}
+				block, err := stored(ctx, req)
+				if err == nil && block.Height == 3 {
+					block.ParentHash = common.Hash{}
+				}
+				return block, err
+			}
+			backend.callAt = func(_ context.Context, _ *core.Message, header *ethtypes.Header) (*core.ExecutionResult, error) {
+				require.Equal(t, int64(3), header.Number.Int64())
+				require.Equal(t, common.Hash{}, header.ParentHash)
+				return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
+			}
+
+			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(number), nil, nil)
+
+			require.NoError(t, err)
+			require.Equal(t, hexutil.Bytes{0x2a}, got)
+		})
+	}
+}
+
+// The oldest block the block store retains still has its execution header, whose parent hash is the
+// hash of the pruned block before it.
+func TestCallRunsAtTheOldestRetainedBlock(t *testing.T) {
+	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	backend := pastBlocksBackend(5)
+	stored := backend.block
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		if req.Height != nil && *req.Height < 3 {
+			return nil, &abevm.PrunedError{Height: int64(*req.Height), Base: utils.Some(int64(3))}
+		}
+		return stored(ctx, req)
+	}
+	backend.callAt = func(_ context.Context, _ *core.Message, header *ethtypes.Header) (*core.ExecutionResult, error) {
+		require.Equal(t, int64(3), header.Number.Int64())
+		require.Equal(t, traceBlockHash(2), header.ParentHash)
+		return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
+	}
+
+	got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(3), nil, nil)
+
+	require.NoError(t, err)
+	require.Equal(t, hexutil.Bytes{0x2a}, got)
+}
+
 // A block that cannot be resolved, or whose header cannot be read, is refused before anything runs.
 func TestCallRefusesAnUnresolvableBlock(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
@@ -209,7 +272,7 @@ func TestCallRefusesAnUnresolvableBlock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := pastBlocksBackend(5)
 			stored := backend.block
-			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 				if req.Height != nil && *req.Height == 1 {
 					return nil, pruned
 				}

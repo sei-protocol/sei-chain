@@ -14,15 +14,16 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
-func (s *Service) clientStreamFullCommitQCs(ctx context.Context, client rpc.Client[API]) error {
+func (s *Service) clientStreamFullCommitQCs(ctx context.Context, client rpc.Client[API], peer types.PublicKey) error {
 	stream, err := StreamFullCommitQCs.Call(ctx, client)
 	if err != nil {
 		recordFetch(ctx, resFullCommitQC, "open_stream")
 		return fmt.Errorf("client.StreamFullCommitQCs(): %w", err)
 	}
 	defer stream.Close()
+	next := s.data.NextQC()
 	if err := stream.Send(ctx, StreamFullCommitQCsReqConv.Encode(&StreamFullCommitQCsReq{
-		NextBlock: s.data.NextQC(),
+		NextBlock: next,
 	})); err != nil {
 		recordFetch(ctx, resFullCommitQC, "send")
 		return fmt.Errorf("stream.Send(): %w", err)
@@ -38,7 +39,14 @@ func (s *Service) clientStreamFullCommitQCs(ctx context.Context, client rpc.Clie
 			recordFetch(ctx, resFullCommitQC, "decode")
 			return fmt.Errorf("types.CommitQCConv.Decode(): %w", err)
 		}
-		// TODO: add DoS protection (i.e. that only useful state.Data() has been actually sent).
+		if qc.Height() < next {
+			recordFetch(ctx, resFullCommitQC, "out_of_order")
+			return fmt.Errorf("qc.Height() = %v, want >= %v: %w", qc.Height(), next, types.ErrUnexpectedHeight)
+		}
+		if qc.Height() > next {
+			s.reportSkippedFullCommitQCs(ctx, peer, qc.Height())
+		}
+		next = qc.Height() + 1
 		if err := s.data.PushPartialBlock(ctx, qc, nil); err != nil {
 			recordFetch(ctx, resFullCommitQC, "process")
 			return fmt.Errorf("s.PushCommitQC(): %w", err)
@@ -46,6 +54,21 @@ func (s *Service) clientStreamFullCommitQCs(ctx context.Context, client rpc.Clie
 		recordFetch(ctx, resFullCommitQC, "ok")
 	}
 	return ctx.Err()
+}
+
+// reportSkippedFullCommitQCs counts and logs a FullCommitQC stream of peer that skips to the
+// FullCommitQC of road sent. A skip of FullCommitQCs that this node already holds is not reported.
+func (s *Service) reportSkippedFullCommitQCs(ctx context.Context, peer types.PublicKey, sent types.RoadHeight) {
+	need := s.data.NextQC()
+	if need >= sent {
+		return
+	}
+	// A peer skips the FullCommitQCs that it pruned. PushPartialBlock then waits for another peer
+	// to send them, with no error, so this report is the only sign of a node that no peer can serve.
+	recordFetch(ctx, resFullCommitQC, "skipped")
+	// The QC is not verified yet, so the line states what the peer sent and gives no instruction.
+	logger.Warn("A peer skipped FullCommitQCs that this node needs, as a peer that no longer keeps them does; the node waits for another peer to send them",
+		"peer", peer, "need", need, "peer_sent", sent)
 }
 
 func (x *Service) clientStreamAppQCs(ctx context.Context, c rpc.Client[API]) error {
@@ -161,7 +184,7 @@ func (x *Service) runBlockFetcher(ctx context.Context) error {
 				return err
 			}
 			for offset := range qc.Headers() {
-				pos := types.LaneBlockPos{Index: n, Offset: uint64(offset)}
+				pos := types.LaneBlockPos{Height: n, Offset: uint64(offset)}
 				release, err := sem.Acquire(ctx)
 				if err != nil {
 					return err
@@ -218,7 +241,7 @@ func (s *Service) serverStreamFullCommitQCs(ctx context.Context, server rpc.Serv
 				return fmt.Errorf("s.data.QC(): %w", err)
 			}
 			// Don't send the same QC twice.
-			next = qc.QC().Index() + 1
+			next = qc.QC().Height() + 1
 			if err := stream.Send(ctx, types.FullCommitQCConv.Encode(qc)); err != nil {
 				return fmt.Errorf("stream.Send(): %w", err)
 			}
@@ -245,7 +268,7 @@ func (s *Service) serverStreamAppQCs(ctx context.Context, server rpc.Server[API]
 				}
 				return fmt.Errorf("x.validatorState().Data().AppQC(): %w", err)
 			}
-			next = appQC.Proposal().Index() + 1
+			next = appQC.Proposal().Height() + 1
 			if err := stream.Send(ctx, types.AppQCConv.Encode(appQC)); err != nil {
 				return fmt.Errorf("stream.Send(): %w", err)
 			}
@@ -271,11 +294,11 @@ func (x *Service) serverGetBlock(ctx context.Context, server rpc.Server[API]) er
 			// disguise it as "not available".
 			if errors.Is(err, types.ErrPruned) {
 				recordServe(resBlock, "pruned")
-				return stream.Send(ctx, GetBlockRespConv.Encode(utils.None[*types.Block]()))
+				return stream.Send(ctx, GetBlockRespConv.Encode(utils.None[*types.LaneBlock]()))
 			}
 			if errors.Is(err, types.ErrNotFound) {
 				recordServe(resBlock, "not_found")
-				return stream.Send(ctx, GetBlockRespConv.Encode(utils.None[*types.Block]()))
+				return stream.Send(ctx, GetBlockRespConv.Encode(utils.None[*types.LaneBlock]()))
 			}
 			recordServe(resBlock, "store_error")
 			return fmt.Errorf("TryBlock(%d): %w", req.Pos, err)

@@ -6,7 +6,8 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -45,10 +46,10 @@ func (a *nonceOrderingApp) evmNonce(addr common.Address) uint64 {
 	return nonce
 }
 
-func (a *nonceOrderingApp) FinalizeBlock(ctx context.Context, req *proxy.RequestFinalizeBlock) (*proxy.ResponseFinalizeBlock, error) {
+func (a *nonceOrderingApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
 	for gate, ctrl := range a.gate.Lock() {
 		if err := ctrl.WaitUntil(ctx, func() bool { return !gate.pauseFinalizeBlock }); err != nil {
-			return nil, err
+			return abevm.FinalizeBlockResp{}, err
 		}
 	}
 	return a.testApp.FinalizeBlock(ctx, req)
@@ -68,7 +69,7 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 	cfg := app.Cfg()
 	cfg.BlockInterval = 0
 	cfg.MaxTxsPerBlock = 1
-	env := newTestEnv(t, rng, cfg, proxy.NewEVM(app))
+	env := newTestEnv(t, rng, cfg, app)
 	addr, nonce := app.NewAccount(rng)
 	tx1 := env.genTx(rng, addr, nonce)
 	tx2 := env.genTx(rng, addr, nonce+1)
@@ -80,19 +81,19 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 			return err
 		}
 		t.Log("sequence tx1")
-		if _, err := env.state.InsertTx(ctx, tx1.encode()); err != nil {
+		if err := env.state.InsertTx(ctx, tx1); err != nil {
 			return err
 		}
-		index := env.data.Anchor().Load().Epochs[0].RoadRange().First
-		firstBlock, err := env.data.SuperBlock(ctx, index)
+		height := env.data.Anchor().Load().Epochs[0].RoadRange().First
+		firstBlock, err := env.data.RoadBlock(ctx, height)
 		if err != nil {
 			return err
 		}
-		if err := utils.TestDiff([][]byte{tx1.encode()}, firstBlock.Txs); err != nil {
+		if err := utils.TestDiff([][]byte{tx1.Raw()}, firstBlock.Txs()); err != nil {
 			return err
 		}
 		t.Log("insert tx2")
-		if _, err := env.state.InsertTx(ctx, tx2.encode()); err != nil {
+		if err := env.state.InsertTx(ctx, tx2); err != nil {
 			return err
 		}
 		// We test evmNextPendingNonce directly instead of InsertTx or EVMNextPendingNonce,
@@ -106,7 +107,7 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 		s.Spawn(func() error {
 			// WARNING: this call is blocking because we made EVMNonce blocking
 			// for test purposes.
-			if got, want := env.state.evmNextPendingNonce(mp, addr), nonce+2; got != want {
+			if got, want := env.state.evmNextPendingNonce(mp, addr).next, nonce+2; got != want {
 				return fmt.Errorf("evmNextPendingNonce() = %v, want %v", got, want)
 			}
 			return nil
@@ -115,7 +116,7 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 		for inner, ctrl := range mp.inner.Lock() {
 			if err := ctrl.WaitUntil(ctx, func() bool {
 				r, ok := inner.evmNonces[addr]
-				return ok && r.first == tx2.Nonce
+				return ok && r.first == tx2.Nonce()
 			}); err != nil {
 				return err
 			}

@@ -1,76 +1,39 @@
 package core
 
 import (
-	"context"
+	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/holiman/uint256"
 
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
-type evmStateApp struct{ proxy.EVMApplication }
+type evmStateApp struct{ abevm.Application }
 
-func (a evmStateApp) Info() *proxy.ResponseInfo {
-	return &proxy.ResponseInfo{Data: "native-evm", LastBlockHeight: 17, LastBlockAppHash: []byte{42}}
-}
-func (a evmStateApp) LastBlockHeight() int64                        { return 17 }
-func (a evmStateApp) EvmNonce(common.Address) uint64                { return 3 }
-func (a evmStateApp) EvmCommittedNonce(addr common.Address) uint64  { return a.EvmNonce(addr) }
-func (a evmStateApp) EvmBalance(common.Address, []byte) uint256.Int { return *uint256.NewInt(99) }
-func (a evmStateApp) CheckTx(context.Context, *proxy.RequestCheckTxV2) *proxy.ResponseCheckTxV2 {
-	return &proxy.ResponseCheckTxV2{ResponseCheckTx: &proxy.ResponseCheckTx{Code: 7, Log: "rejected", GasWanted: 21000}}
-}
+func (a evmStateApp) EvmChainID() uint64 { return 1 }
 
-func TestEVMEnvironmentReadsStateWithoutABCI(t *testing.T) {
-	app := proxy.NewEVM(evmStateApp{})
-	env := &Environment{EVM: utils.Some(app)}
-	require.False(t, env.App.IsPresent())
-	require.Equal(t, uint64(17), env.EvmBlockNumber())
+func (a evmStateApp) LastBlockHeight() int64 { return 17 }
+func (a evmStateApp) EvmBlockNumber() utils.AtomicRecv[int64] {
+	head := utils.NewAtomicSend[int64](17)
+	return head.Subscribe()
+}
+func (a evmStateApp) EvmNonce(common.Address) uint64               { return 3 }
+func (a evmStateApp) EvmCommittedNonce(addr common.Address) uint64 { return a.EvmNonce(addr) }
+func (a evmStateApp) EvmBalance(common.Address) uint256.Int        { return *uint256.NewInt(99) }
+
+func TestGigaEnvironmentReadsStateWithoutABCI(t *testing.T) {
+	app := abevm.NewProxy(evmStateApp{})
+	env := newAutobahnEnvWithApp(t, false, app)
+	require.Equal(t, int64(17), env.EvmBlockNumber().Load())
 	require.Equal(t, uint64(3), env.EvmTransactionCount(common.Address{1}))
-	require.Equal(t, *uint256.NewInt(99), app.EvmBalance(common.Address{1}, nil))
-	info, err := env.ABCIInfo(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, "native-evm", info.Response.Data)
-	require.Equal(t, int64(17), info.Response.LastBlockHeight)
-	require.Equal(t, []byte{42}, info.Response.LastBlockAppHash)
-	res, err := env.CheckTx(t.Context(), &coretypes.RequestCheckTx{Tx: []byte{1}})
-	require.NoError(t, err)
-	require.Equal(t, uint32(7), res.Code)
-	require.Equal(t, "rejected", res.Log)
-	require.Equal(t, int64(21000), res.GasWanted)
-	_, err = env.ABCIQuery(t.Context(), &coretypes.RequestABCIQuery{})
-	require.Error(t, err)
+	require.Equal(t, *uint256.NewInt(99), app.EvmBalance(common.Address{1}))
 }
 
-// senderCacheApp records senders provided before transaction admission.
-type senderCacheApp struct {
-	evmStateApp
-	senders map[common.Hash]common.Address
-}
-
-func (a *senderCacheApp) RememberEvmSender(hash common.Hash, sender common.Address) {
-	a.senders[hash] = sender
-}
-
-func (a *senderCacheApp) ForgetEvmSender(hash common.Hash) {
-	delete(a.senders, hash)
-}
-
-func TestEVMEnvironmentCachesSendersWithoutABCI(t *testing.T) {
-	app := &senderCacheApp{senders: make(map[common.Hash]common.Address)}
-	env := &EVMEnvironment{Environment: &Environment{}, EVMProxy: proxy.NewEVM(app)}
-	hash := common.Hash{1}
-	sender := common.Address{2}
-
-	env.RememberEvmSender(hash, sender)
-	require.Equal(t, sender, app.senders[hash])
-
-	env.ForgetEvmSender(hash)
-	_, cached := app.senders[hash]
-	require.False(t, cached)
+func newTestSigner(chainID uint64, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
 }

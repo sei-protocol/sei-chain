@@ -1,6 +1,8 @@
 package evmonly
 
 import (
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"context"
 	"math/big"
 	"testing"
@@ -51,7 +53,7 @@ func TestExecutorEstimateGasSurfacesRevertReason(t *testing.T) {
 	deploy := signLegacyTxWithGas(t, key, chainID, 0, nil, big.NewInt(0), initCode(runtime), 300_000)
 	_, err = executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{deploy},
+		Txs:     []abevm.RawTx{deploy},
 	})
 	require.NoError(t, err)
 
@@ -82,7 +84,7 @@ func TestExecutorEstimateGasDoesNotMutateCommittedState(t *testing.T) {
 	deploy := signLegacyTxWithGas(t, key, chainID, 0, nil, big.NewInt(0), initCode(runtime), 300_000)
 	_, err = executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{deploy},
+		Txs:     []abevm.RawTx{deploy},
 	})
 	require.NoError(t, err)
 
@@ -110,7 +112,7 @@ func TestExecutorEstimateGasUsesBlockGasLimitAsUpperBound(t *testing.T) {
 	deploy := signLegacyTxWithGas(t, key, chainID, 0, nil, big.NewInt(0), initCode(runtime), 300_000)
 	_, err = executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{deploy},
+		Txs:     []abevm.RawTx{deploy},
 	})
 	require.NoError(t, err)
 
@@ -141,7 +143,7 @@ func TestExecutorEstimateGasHonorsGasCap(t *testing.T) {
 	deploy := signLegacyTxWithGas(t, key, chainID, 0, nil, big.NewInt(0), initCode(runtime), 300_000)
 	_, err = executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{deploy},
+		Txs:     []abevm.RawTx{deploy},
 	})
 	require.NoError(t, err)
 
@@ -153,11 +155,7 @@ func TestExecutorEstimateGasHonorsGasCap(t *testing.T) {
 	require.ErrorContains(t, err, "gas required exceeds allowance")
 }
 
-func TestExecutorEstimateGasTimesOutOnUnboundedExecution(t *testing.T) {
-	original := callTimeout
-	callTimeout = 20 * time.Millisecond
-	defer func() { callTimeout = original }()
-
+func TestExecutorEstimateGasStopsAtContextDeadline(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
@@ -172,16 +170,18 @@ func TestExecutorEstimateGasTimesOutOnUnboundedExecution(t *testing.T) {
 	deploy := signLegacyTxWithGas(t, key, chainID, 0, nil, big.NewInt(0), initCode(infiniteLoopCode()), 300_000)
 	_, err = executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{deploy},
+		Txs:     []abevm.RawTx{deploy},
 	})
 	require.NoError(t, err)
 
 	msg := callMessage(sender, &contractAddr)
-	msg.GasLimit = 1_000_000_000_000 // far more gas than the shrunk timeout allows spending
+	msg.GasLimit = 1_000_000_000_000 // far more gas than the deadline allows spending
 
-	_, _, err = executor.EstimateGas(t.Context(), blockContext(chainID), msg, 0)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	_, _, err = executor.EstimateGas(ctx, blockContext(chainID), msg, 0)
 
-	require.ErrorContains(t, err, "timeout")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestExecutorEstimateGasReportsCancellationDistinctFromTimeout(t *testing.T) {
@@ -199,7 +199,7 @@ func TestExecutorEstimateGasReportsCancellationDistinctFromTimeout(t *testing.T)
 	deploy := signLegacyTxWithGas(t, key, chainID, 0, nil, big.NewInt(0), initCode(infiniteLoopCode()), 300_000)
 	_, err = executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{deploy},
+		Txs:     []abevm.RawTx{deploy},
 	})
 	require.NoError(t, err)
 
@@ -285,7 +285,7 @@ func TestExecutorEstimateGasContextOpcodesDoNotPanic(t *testing.T) {
 			deploy := signLegacyTxWithGas(t, key, chainID, 0, nil, big.NewInt(0), initCode(tc.runtime), 300_000)
 			_, err = executor.ExecuteBlock(t.Context(), BlockRequest{
 				Context: blockContext(chainID),
-				Txs:     [][]byte{deploy},
+				Txs:     []abevm.RawTx{deploy},
 			})
 			require.NoError(t, err)
 
@@ -346,7 +346,7 @@ func TestExecutorEstimateGasHonorsCoinbaseAndBlobBaseFee(t *testing.T) {
 			deploy := signLegacyTxWithGas(t, key, chainID, 0, nil, big.NewInt(0), initCode(pushReverts(tc.op)), 300_000)
 			_, err = executor.ExecuteBlock(t.Context(), BlockRequest{
 				Context: blockContext(chainID),
-				Txs:     [][]byte{deploy},
+				Txs:     []abevm.RawTx{deploy},
 			})
 			require.NoError(t, err)
 

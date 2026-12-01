@@ -12,10 +12,10 @@ import (
 // are randomized independently to prevent tests from silently passing on
 // zero-value defaults or coupling the two offsets.
 func genFreshEpoch(rng utils.Rng, committee *Committee) *Epoch {
-	first := RoadIndex(rng.Uint64()%1000000) + 1
+	first := RoadHeight(rng.Uint64()%1000000) + 1
 	return NewEpoch(
 		GenEpochIndex(rng),
-		RoadRange{First: first, Next: utils.Max[RoadIndex]()},
+		RoadRange{First: first, Next: utils.Max[RoadHeight]()},
 		committee)
 }
 
@@ -34,16 +34,17 @@ func leaderKey(committee *Committee, keys []SecretKey, view View) SecretKey {
 // Returns the LaneQC and the block header it certifies.
 func makeLaneQC(
 	rng utils.Rng,
-	committee *Committee,
+	epoch *Epoch,
 	keys []SecretKey,
 	lane LaneID,
-	blockNum BlockNumber,
-	parent BlockHeaderHash,
+	height LaneHeight,
+	parent LaneBlockHeaderHash,
 ) *LaneQC {
-	v := NewLaneVote(NewBlock(lane, blockNum, parent, GenPayload(rng)).Header())
+	committee := epoch.Committee()
+	v := NewLaneVote(epoch.EpochIndex(), NewLaneBlock(lane, height, parent, GenPayload(rng)).Header())
 	var votes []*Signed[*LaneVote]
 	for _, k := range TestKeysWithWeight(committee, keys, committee.LaneQuorum()) {
-		votes = append(votes, Sign(k, v))
+		votes = append(votes, k.Sign(v))
 	}
 	return NewLaneQC(votes)
 }
@@ -53,7 +54,7 @@ func makeCommitQCFromProposal(keys []SecretKey, fp *FullProposal) *CommitQC {
 	vote := NewCommitVote(BuildPrepareQC(keys, fp.Proposal().Msg()))
 	var votes []*Signed[*CommitVote]
 	for _, k := range keys {
-		votes = append(votes, Sign(k, vote))
+		votes = append(votes, k.Sign(vote))
 	}
 	return NewCommitQC(votes)
 }
@@ -64,7 +65,7 @@ func TestViewSpecGenesisRoadOrigin(t *testing.T) {
 	ep := NewEpoch(0, RoadRange{First: 7, Next: 108_000}, committee)
 	vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
 
-	require.Equal(t, RoadIndex(7), vs.Index())
+	require.Equal(t, RoadHeight(7), vs.Height())
 }
 
 func TestProposalVerifyAcceptsEmptyTipcut(t *testing.T) {
@@ -73,28 +74,28 @@ func TestProposalVerifyAcceptsEmptyTipcut(t *testing.T) {
 	ep := genFreshEpoch(rng, committee)
 	vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
 
-	empty := &Proposal{viewNumber: vs.View().Number, header: newRoadBlockHeader(vs.View().EpochIndex, vs.View().Index, time.Now(), nil)}
+	empty := &Proposal{viewNumber: vs.View().Number, header: newRoadBlockHeader(vs.View().EpochIndex, vs.View().Height, vs.ParentHeader().Map((*RoadBlockHeader).Hash), time.Now(), nil)}
 	require.Equal(t, uint64(0), empty.Header().NumBlocks())
-	require.NoError(t, empty.Verify(ep))
+	require.NoError(t, empty.Header().Verify(ep))
 
 	proposal, err := NewProposal(leaderKey(committee, keys, vs.View()), vs, vs.NextTimestamp(), nil)
 	require.NoError(t, err)
 	require.NoError(t, proposal.Verify(vs, testViewTimeout))
 	qc := NewFullCommitQC(makeCommitQCFromProposal(keys, proposal), nil)
-	require.NoError(t, qc.Verify(ep))
+	require.NoError(t, qc.Verify(ep, vs.CommitQC))
 	require.NoError(t, FullCommitQCConv.Test(qc))
-	block := NewRoadBlock(qc, nil).SuperBlock()
-	require.Equal(t, qc.Index(), block.Height)
-	require.Equal(t, proposal.Header().Timestamp(), block.Timestamp)
-	require.Zero(t, block.GasWanted)
-	require.Empty(t, block.Txs)
+	block := NewRoadBlock(qc, nil)
+	require.Equal(t, qc.Height(), block.Header().Height())
+	require.Equal(t, proposal.Header().Timestamp(), block.Header().Timestamp())
+	require.Empty(t, block.LaneBlocks())
+	require.Empty(t, block.Txs())
 }
 
 // oneLaneQCMap builds a single LaneQC advancing the first lane.
 func oneLaneQCMap(rng utils.Rng, committee *Committee, keys []SecretKey, vs ViewSpec) map[LaneID]*LaneQC {
 	lane := committee.Lanes().At(0)
 	n := LaneRangeOpt(vs.CommitQC, lane).Next()
-	return map[LaneID]*LaneQC{lane: makeLaneQC(rng, committee, keys, lane, n, BlockHeaderHash{})}
+	return map[LaneID]*LaneQC{lane: makeLaneQC(rng, vs.Epoch, keys, lane, n, LaneBlockHeaderHash{})}
 }
 
 func TestProposalVerifyFreshWithBlocks(t *testing.T) {
@@ -106,7 +107,7 @@ func TestProposalVerifyFreshWithBlocks(t *testing.T) {
 
 	// Produce a LaneQC for the proposer's lane.
 	lane := committee.Lane(proposerKey.Public()).OrPanic("missing lane")
-	laneQC := makeLaneQC(rng, committee, keys, lane, 0, GenBlockHeaderHash(rng))
+	laneQC := makeLaneQC(rng, ep, keys, lane, 0, GenLaneBlockHeaderHash(rng))
 
 	fp := utils.OrPanic1(NewProposal(proposerKey, vs, vs.NextTimestamp(),
 		map[LaneID]*LaneQC{lane: laneQC}))
@@ -121,7 +122,7 @@ func TestNewProposalRejectsLaneRangeLongerThanMaxLaneRangeInProposal(t *testing.
 	proposerKey := leaderKey(committee, keys, vs.View())
 	lane := committee.Lane(proposerKey.Public()).OrPanic("missing lane")
 
-	laneQC := makeLaneQC(rng, committee, keys, lane, MaxLaneRangeInProposal, GenBlockHeaderHash(rng))
+	laneQC := makeLaneQC(rng, ep, keys, lane, MaxLaneRangeInProposal, GenLaneBlockHeaderHash(rng))
 	_, err := NewProposal(
 		proposerKey,
 		vs,
@@ -143,11 +144,11 @@ func TestProposalTimestampStrictlyMonotone(t *testing.T) {
 		proposer0,
 		vs0, time.Now(),
 		map[LaneID]*LaneQC{
-			lane: makeLaneQC(rng, committee, keys, lane, 2, GenBlockHeaderHash(rng)),
+			lane: makeLaneQC(rng, ep, keys, lane, 2, GenLaneBlockHeaderHash(rng)),
 		},
 	))
 	p0 := firstProposal.Proposal().Msg()
-	require.Equal(t, ep.RoadRange().First, p0.Index())
+	require.Equal(t, ep.RoadRange().First, p0.Height())
 	require.Equal(t, uint64(3), p0.Header().NumBlocks())
 
 	commitQC0 := makeCommitQCFromProposal(keys, firstProposal)
@@ -158,12 +159,12 @@ func TestProposalTimestampStrictlyMonotone(t *testing.T) {
 		proposer1,
 		vs1, vs1.ClampTimestamp(time.Now(), testViewTimeout),
 		map[LaneID]*LaneQC{
-			lane: makeLaneQC(rng, committee, keys, lane, 3, GenBlockHeaderHash(rng)),
+			lane: makeLaneQC(rng, ep, keys, lane, 3, GenLaneBlockHeaderHash(rng)),
 		},
 	))
 	p1 := secondProposal.Proposal().Msg()
-	require.Equal(t, p0.Index()+1, p1.Index())
-	require.True(t, p0.Header().Timestamp().Before(p1.Header().Timestamp()), "consecutive SuperBlock timestamps must increase")
+	require.Equal(t, p0.Height()+1, p1.Height())
+	require.True(t, p0.Header().Timestamp().Before(p1.Header().Timestamp()), "consecutive RoadBlock timestamps must increase")
 }
 
 func TestProposalVerifyRejectsNonMonotoneTimestamp(t *testing.T) {
@@ -189,7 +190,7 @@ func TestProposalVerifyRejectsNonMonotoneTimestamp(t *testing.T) {
 		vs0 := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
 		proposer0 := leaderKey(committee, keys, vs0.View())
 		lane := committee.Lane(proposer0.Public()).OrPanic("missing lane")
-		lQC := makeLaneQC(rng, committee, keys, lane, 0, GenBlockHeaderHash(rng))
+		lQC := makeLaneQC(rng, ep, keys, lane, 0, GenLaneBlockHeaderHash(rng))
 
 		fp0a := utils.OrPanic1(NewProposal(
 			proposer0,
@@ -223,7 +224,7 @@ func viewSpecAtNumber(ep *Epoch, keys []SecretKey, n ViewNumber) ViewSpec {
 		return vs
 	}
 	var votes []*FullTimeoutVote
-	timedOut := View{Index: vs.Index(), Number: n - 1, EpochIndex: ep.EpochIndex()}
+	timedOut := View{Height: vs.Height(), Number: n - 1, EpochIndex: ep.EpochIndex()}
 	for _, k := range keys {
 		votes = append(votes, NewFullTimeoutVote(k, timedOut, utils.None[*PrepareQC]()))
 	}
@@ -262,7 +263,7 @@ func TestTimestampRange(t *testing.T) {
 		ranges = append(ranges, r)
 	}
 	late := &FullProposal{
-		proposal:  Sign(leader, &Proposal{viewNumber: p.View().Number, header: newRoadBlockHeader(p.View().EpochIndex, p.View().Index, latest.Add(time.Nanosecond), ranges)}),
+		proposal:  leader.Sign(&Proposal{viewNumber: p.View().Number, header: newRoadBlockHeader(p.View().EpochIndex, p.View().Height, p.header.parentHash, latest.Add(time.Nanosecond), ranges)}),
 		laneQCs:   fp.laneQCs,
 		timeoutQC: fp.timeoutQC,
 	}
@@ -322,7 +323,7 @@ func TestProposalVerifyRejectsWrongProposer(t *testing.T) {
 		}
 	}
 	tamperedFP := &FullProposal{
-		proposal:  Sign(wrongKey, fp.Proposal().Msg()),
+		proposal:  wrongKey.Sign(fp.Proposal().Msg()),
 		laneQCs:   fp.laneQCs,
 		timeoutQC: fp.timeoutQC,
 	}
@@ -342,7 +343,7 @@ func TestProposalVerifyRejectsInconsistentTimeoutQC(t *testing.T) {
 	// Attach a timeoutQC that the ViewSpec doesn't expect.
 	var timeoutVotes []*FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, NewFullTimeoutVote(k, View{Index: 0, Number: 0}, utils.None[*PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, NewFullTimeoutVote(k, View{Height: 0, Number: 0}, utils.None[*PrepareQC]()))
 	}
 	tQC := NewTimeoutQC(timeoutVotes)
 
@@ -374,11 +375,11 @@ func TestProposalVerifyRejectsNonCommitteeLane(t *testing.T) {
 	for _, r := range origProposal.header.laneRanges {
 		tamperedRanges = append(tamperedRanges, r)
 	}
-	tamperedRanges = append(tamperedRanges, NewLaneRange(extraLane, 0, utils.None[*BlockHeader]()))
+	tamperedRanges = append(tamperedRanges, NewLaneRange(extraLane, 0, utils.None[*LaneBlockHeader]()))
 
-	tamperedProposal := &Proposal{viewNumber: origProposal.View().Number, header: newRoadBlockHeader(origProposal.View().EpochIndex, origProposal.View().Index, origProposal.header.timestamp, tamperedRanges)}
+	tamperedProposal := &Proposal{viewNumber: origProposal.View().Number, header: newRoadBlockHeader(origProposal.View().EpochIndex, origProposal.View().Height, origProposal.header.parentHash, origProposal.header.timestamp, tamperedRanges)}
 	maliciousFP := &FullProposal{
-		proposal:  Sign(proposerKey, tamperedProposal),
+		proposal:  proposerKey.Sign(tamperedProposal),
 		laneQCs:   fp.laneQCs,
 		timeoutQC: fp.timeoutQC,
 	}
@@ -410,9 +411,9 @@ func TestProposalVerifyAcceptsImplicitLaneRange(t *testing.T) {
 	}
 	require.True(t, droppedEmpty)
 
-	shortProposal := &Proposal{viewNumber: origP.View().Number, header: newRoadBlockHeader(origP.View().EpochIndex, origP.View().Index, origP.header.timestamp, keptRanges)}
+	shortProposal := &Proposal{viewNumber: origP.View().Number, header: newRoadBlockHeader(origP.View().EpochIndex, origP.View().Height, origP.header.parentHash, origP.header.timestamp, keptRanges)}
 	shortFP := &FullProposal{
-		proposal: Sign(proposerKey, shortProposal),
+		proposal: proposerKey.Sign(shortProposal),
 		laneQCs:  fp.laneQCs,
 	}
 	require.NoError(t, shortFP.Verify(vs, testViewTimeout))
@@ -442,9 +443,9 @@ func TestProposalVerifyAcceptsNonContiguousImplicitRanges(t *testing.T) {
 		keptRanges = append(keptRanges, r)
 	}
 
-	shortProposal := &Proposal{viewNumber: origP.View().Number, header: newRoadBlockHeader(origP.View().EpochIndex, origP.View().Index, origP.header.timestamp, keptRanges)}
+	shortProposal := &Proposal{viewNumber: origP.View().Number, header: newRoadBlockHeader(origP.View().EpochIndex, origP.View().Height, origP.header.parentHash, origP.header.timestamp, keptRanges)}
 	shortFP := &FullProposal{
-		proposal: Sign(proposerKey, shortProposal),
+		proposal: proposerKey.Sign(shortProposal),
 		laneQCs:  fp.laneQCs,
 	}
 	require.NoError(t, shortFP.Verify(vs, testViewTimeout))
@@ -470,7 +471,7 @@ func TestProposalVerifyRejectsLaneRangeFirstMismatch(t *testing.T) {
 		}
 	}
 	require.NotEqual(t, LaneID{}, target)
-	badQC := makeLaneQC(rng, committee, keys, target, 5, GenBlockHeaderHash(rng))
+	badQC := makeLaneQC(rng, ep, keys, target, 5, GenLaneBlockHeaderHash(rng))
 	var tamperedRanges []*LaneRange
 	for _, r := range origP.header.laneRanges {
 		if r.Lane() == target {
@@ -479,13 +480,12 @@ func TestProposalVerifyRejectsLaneRangeFirstMismatch(t *testing.T) {
 			tamperedRanges = append(tamperedRanges, r)
 		}
 	}
-	tamperedProposal := &Proposal{viewNumber: origP.View().Number, header: newRoadBlockHeader(origP.View().EpochIndex, origP.View().Index, origP.header.timestamp, tamperedRanges)}
+	tamperedProposal := &Proposal{viewNumber: origP.View().Number, header: newRoadBlockHeader(origP.View().EpochIndex, origP.View().Height, origP.header.parentHash, origP.header.timestamp, tamperedRanges)}
 	tamperedFP := &FullProposal{
-		proposal: Sign(proposerKey, tamperedProposal),
+		proposal: proposerKey.Sign(tamperedProposal),
 		laneQCs:  map[LaneID]*LaneQC{target: badQC},
 	}
-	err := tamperedFP.Verify(vs, testViewTimeout)
-	require.Error(t, err)
+	require.ErrorIs(t, tamperedFP.Verify(vs, testViewTimeout), ErrParentMismatch)
 }
 
 func TestProposalVerifyRejectsMissingLaneQC(t *testing.T) {
@@ -496,7 +496,7 @@ func TestProposalVerifyRejectsMissingLaneQC(t *testing.T) {
 	proposerKey := leaderKey(committee, keys, vs.View())
 
 	lane := committee.Lane(keys[0].Public()).OrPanic("missing lane")
-	laneQC := makeLaneQC(rng, committee, keys, lane, 0, GenBlockHeaderHash(rng))
+	laneQC := makeLaneQC(rng, ep, keys, lane, 0, GenLaneBlockHeaderHash(rng))
 
 	// Build a valid proposal with a block, then strip the laneQC.
 	fp := utils.OrPanic1(NewProposal(proposerKey, vs, vs.NextTimestamp(),
@@ -510,7 +510,7 @@ func TestProposalVerifyRejectsMissingLaneQC(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestProposalVerifyRejectsLaneQCBlockNumberMismatch(t *testing.T) {
+func TestProposalVerifyRejectsLaneQCHeightMismatch(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := GenCommittee(rng, 4)
 	ep := genFreshEpoch(rng, committee)
@@ -520,12 +520,12 @@ func TestProposalVerifyRejectsLaneQCBlockNumberMismatch(t *testing.T) {
 	lane := committee.Lane(keys[0].Public()).OrPanic("missing lane")
 
 	// Build a valid proposal with a QC certifying block 1 (range [0, 2)).
-	goodQC := makeLaneQC(rng, committee, keys, lane, 1, GenBlockHeaderHash(rng))
+	goodQC := makeLaneQC(rng, ep, keys, lane, 1, GenLaneBlockHeaderHash(rng))
 	fp := utils.OrPanic1(NewProposal(proposerKey, vs, vs.NextTimestamp(),
 		map[LaneID]*LaneQC{lane: goodQC}))
 
 	// Swap in a QC certifying block 0 — range expects block 1.
-	wrongQC := makeLaneQC(rng, committee, keys, lane, 0, GenBlockHeaderHash(rng))
+	wrongQC := makeLaneQC(rng, ep, keys, lane, 0, GenLaneBlockHeaderHash(rng))
 	tamperedFP := &FullProposal{
 		proposal: fp.proposal,
 		laneQCs:  map[LaneID]*LaneQC{lane: wrongQC},
@@ -542,7 +542,7 @@ func TestProposalVerifyRejectsInvalidLaneQCSignature(t *testing.T) {
 	proposerKey := leaderKey(committee, keys, vs.View())
 
 	lane := committee.Lane(keys[0].Public()).OrPanic("missing lane")
-	block := NewBlock(lane, 0, GenBlockHeaderHash(rng), GenPayload(rng))
+	block := NewLaneBlock(lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng))
 	header := block.Header()
 
 	// Build a LaneQC signed by NON-committee keys.
@@ -552,7 +552,7 @@ func TestProposalVerifyRejectsInvalidLaneQCSignature(t *testing.T) {
 	}
 	var badVotes []*Signed[*LaneVote]
 	for _, k := range otherKeys {
-		badVotes = append(badVotes, Sign(k, NewLaneVote(header)))
+		badVotes = append(badVotes, k.Sign(NewLaneVote(ep.EpochIndex(), header)))
 	}
 	badLaneQC := NewLaneQC(badVotes)
 
@@ -579,36 +579,11 @@ func TestProposalVerifyRejectsLaneRangeLongerThanMaxLaneRangeInProposal(t *testi
 	rng := utils.TestRng()
 	committee, keys := GenCommittee(rng, 4)
 	ep := genFreshEpoch(rng, committee)
-	view := View{Index: ep.RoadRange().First, EpochIndex: ep.EpochIndex()}
+	view := View{Height: ep.RoadRange().First, EpochIndex: ep.EpochIndex()}
 	lane := committee.Lane(leaderKey(committee, keys, view).Public()).OrPanic("missing lane")
 	// Bypass NewProposal's check by constructing the proposal directly.
-	oversized := &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Index, time.Now(), []*LaneRange{NewLaneRange(lane, 0, utils.Some(NewBlock(lane, MaxLaneRangeInProposal, GenBlockHeaderHash(rng), GenPayload(rng)).Header()))})}
-	require.Error(t, oversized.Verify(ep))
-}
-
-func makeFullProposal(
-	ep *Epoch,
-	keys []SecretKey,
-	prev utils.Option[*CommitQC],
-	laneQCs map[LaneID]*LaneQC,
-	appQC utils.Option[*AppQC],
-) *FullProposal {
-	committee := ep.Committee()
-	vs := ViewSpec{ConsensusSpec: ConsensusSpec{CommitQC: prev, Epoch: ep}}
-	return utils.OrPanic1(NewProposal(
-		leaderKey(committee, keys, vs.View()),
-		vs, time.Now(),
-		laneQCs,
-	))
-}
-
-func makeCommitQC(keys []SecretKey, fullProposal *FullProposal) *CommitQC {
-	vote := NewCommitVote(BuildPrepareQC(keys, fullProposal.Proposal().Msg()))
-	var votes []*Signed[*CommitVote]
-	for _, k := range keys {
-		votes = append(votes, Sign(k, vote))
-	}
-	return NewCommitQC(votes)
+	oversized := &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), time.Now(), []*LaneRange{NewLaneRange(lane, 0, utils.Some(NewLaneBlock(lane, MaxLaneRangeInProposal, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header()))})}
+	require.Error(t, oversized.Header().Verify(ep))
 }
 
 func TestProposalVerifyRejectsLaneQCHeaderHashMismatch(t *testing.T) {
@@ -621,12 +596,12 @@ func TestProposalVerifyRejectsLaneQCHeaderHashMismatch(t *testing.T) {
 	lane := committee.Lane(proposerKey.Public()).OrPanic("missing lane")
 
 	// Build a valid proposal with a QC for block 0.
-	realQC := makeLaneQC(rng, committee, keys, lane, 0, GenBlockHeaderHash(rng))
+	realQC := makeLaneQC(rng, ep, keys, lane, 0, GenLaneBlockHeaderHash(rng))
 	fp := utils.OrPanic1(NewProposal(proposerKey, vs, vs.NextTimestamp(),
 		map[LaneID]*LaneQC{lane: realQC}))
 
 	// Swap in a different QC for block 0 (different payload → different hash).
-	differentQC := makeLaneQC(rng, committee, keys, lane, 0, GenBlockHeaderHash(rng))
+	differentQC := makeLaneQC(rng, ep, keys, lane, 0, GenLaneBlockHeaderHash(rng))
 	require.NotEqual(t, realQC.Header().Hash(), differentQC.Header().Hash())
 
 	tamperedFP := &FullProposal{
@@ -645,32 +620,32 @@ func TestProposalVerifyValidReproposal(t *testing.T) {
 	vs0 := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
 	leader0 := leaderKey(committee, keys, vs0.View())
 	lane := committee.Lane(committee.Leader(vs0.View())).OrPanic("missing lane")
-	laneQC0 := makeLaneQC(rng, committee, keys, lane, 0, GenBlockHeaderHash(rng))
+	laneQC0 := makeLaneQC(rng, ep, keys, lane, 0, GenLaneBlockHeaderHash(rng))
 	fp0 := utils.OrPanic1(NewProposal(leader0, vs0, vs0.NextTimestamp(),
 		map[LaneID]*LaneQC{lane: laneQC0}))
 
 	// Build a PrepareQC for the proposal at (0, 0).
 	var prepareVotes []*Signed[*PrepareVote]
 	for _, k := range keys {
-		prepareVotes = append(prepareVotes, Sign(k, NewPrepareVote(fp0.Proposal().Msg())))
+		prepareVotes = append(prepareVotes, k.Sign(NewPrepareVote(fp0.Proposal().Msg())))
 	}
 	prepareQC := NewPrepareQC(prepareVotes)
 
 	// Timeout at view (0, 0) with the PrepareQC → forces reproposal at (0, 1).
 	var timeoutVotes []*FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, NewFullTimeoutVote(k, View{Index: ep.RoadRange().First, Number: 0, EpochIndex: ep.EpochIndex()}, utils.Some(prepareQC)))
+		timeoutVotes = append(timeoutVotes, NewFullTimeoutVote(k, View{Height: ep.RoadRange().First, Number: 0, EpochIndex: ep.EpochIndex()}, utils.Some(prepareQC)))
 	}
 	timeoutQC := NewTimeoutQC(timeoutVotes)
 
 	vs1 := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}, TimeoutQC: utils.Some(timeoutQC)}
-	require.Equal(t, View{Index: ep.RoadRange().First, Number: 1, EpochIndex: ep.EpochIndex()}, vs1.View())
+	require.Equal(t, View{Height: ep.RoadRange().First, Number: 1, EpochIndex: ep.EpochIndex()}, vs1.View())
 
 	leader1 := leaderKey(committee, keys, vs1.View())
 	reproposal := utils.OrPanic1(NewProposal(leader1, vs1, time.Now(), oneLaneQCMap(rng, committee, keys, vs1)))
 
-	// Reproposal keeps the locked proposal's timestamp and road index.
-	require.Equal(t, fp0.Proposal().Msg().Index(), reproposal.Proposal().Msg().Index())
+	// Reproposal keeps the locked proposal's timestamp and road height.
+	require.Equal(t, fp0.Proposal().Msg().Height(), reproposal.Proposal().Msg().Height())
 	require.True(t, fp0.Header().Timestamp().Equal(reproposal.Header().Timestamp()))
 	require.NoError(t, reproposal.Verify(vs1, testViewTimeout))
 }
@@ -687,13 +662,13 @@ func TestProposalVerifyRejectsReproposalWithUnnecessaryData(t *testing.T) {
 
 	var prepareVotes []*Signed[*PrepareVote]
 	for _, k := range keys {
-		prepareVotes = append(prepareVotes, Sign(k, NewPrepareVote(fp0.Proposal().Msg())))
+		prepareVotes = append(prepareVotes, k.Sign(NewPrepareVote(fp0.Proposal().Msg())))
 	}
 	prepareQC := NewPrepareQC(prepareVotes)
 
 	var timeoutVotes []*FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, NewFullTimeoutVote(k, View{Index: ep.RoadRange().First, Number: 0, EpochIndex: ep.EpochIndex()}, utils.Some(prepareQC)))
+		timeoutVotes = append(timeoutVotes, NewFullTimeoutVote(k, View{Height: ep.RoadRange().First, Number: 0, EpochIndex: ep.EpochIndex()}, utils.Some(prepareQC)))
 	}
 	timeoutQC := NewTimeoutQC(timeoutVotes)
 
@@ -704,7 +679,7 @@ func TestProposalVerifyRejectsReproposalWithUnnecessaryData(t *testing.T) {
 	reproposal := utils.OrPanic1(NewProposal(leader1, vs1, time.Now(), oneLaneQCMap(rng, committee, keys, vs1)))
 
 	lane := committee.Lane(keys[0].Public()).OrPanic("missing lane")
-	laneQC := makeLaneQC(rng, committee, keys, lane, 0, GenBlockHeaderHash(rng))
+	laneQC := makeLaneQC(rng, ep, keys, lane, 0, GenLaneBlockHeaderHash(rng))
 	tamperedFP := &FullProposal{
 		proposal:  reproposal.proposal,
 		laneQCs:   map[LaneID]*LaneQC{lane: laneQC},
@@ -726,13 +701,13 @@ func TestProposalVerifyRejectsReproposalHashMismatch(t *testing.T) {
 
 	var prepareVotes []*Signed[*PrepareVote]
 	for _, k := range keys {
-		prepareVotes = append(prepareVotes, Sign(k, NewPrepareVote(fp0.Proposal().Msg())))
+		prepareVotes = append(prepareVotes, k.Sign(NewPrepareVote(fp0.Proposal().Msg())))
 	}
 	prepareQC := NewPrepareQC(prepareVotes)
 
 	var timeoutVotes []*FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, NewFullTimeoutVote(k, View{Index: ep.RoadRange().First, Number: 0, EpochIndex: ep.EpochIndex()}, utils.Some(prepareQC)))
+		timeoutVotes = append(timeoutVotes, NewFullTimeoutVote(k, View{Height: ep.RoadRange().First, Number: 0, EpochIndex: ep.EpochIndex()}, utils.Some(prepareQC)))
 	}
 	timeoutQC := NewTimeoutQC(timeoutVotes)
 
@@ -747,9 +722,9 @@ func TestProposalVerifyRejectsReproposalHashMismatch(t *testing.T) {
 	for _, r := range origP.header.laneRanges {
 		ranges = append(ranges, r)
 	}
-	wrongP := &Proposal{viewNumber: origP.View().Number, header: newRoadBlockHeader(origP.View().EpochIndex, origP.View().Index, origP.header.timestamp.Add(time.Millisecond), ranges)}
+	wrongP := &Proposal{viewNumber: origP.View().Number, header: newRoadBlockHeader(origP.View().EpochIndex, origP.View().Height, origP.header.parentHash, origP.header.timestamp.Add(time.Millisecond), ranges)}
 	wrongFP := &FullProposal{
-		proposal:  Sign(leader1, wrongP),
+		proposal:  leader1.Sign(wrongP),
 		timeoutQC: reproposal.timeoutQC,
 	}
 	err := wrongFP.Verify(vs1, testViewTimeout)
@@ -768,7 +743,7 @@ func TestProposalVerifyRejectsInvalidTimeoutQCSignature(t *testing.T) {
 	}
 	var timeoutVotes []*FullTimeoutVote
 	for _, k := range otherKeys {
-		timeoutVotes = append(timeoutVotes, NewFullTimeoutVote(k, View{Index: 0, Number: 0}, utils.None[*PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, NewFullTimeoutVote(k, View{Height: 0, Number: 0}, utils.None[*PrepareQC]()))
 	}
 	badTimeoutQC := NewTimeoutQC(timeoutVotes)
 
@@ -808,17 +783,122 @@ func TestViewLess(t *testing.T) {
 		a, b View
 		want bool
 	}{
-		{View{EpochIndex: 0, Index: 0, Number: 0}, View{EpochIndex: 1, Index: 0, Number: 0}, true},
-		{View{EpochIndex: 1, Index: 0, Number: 0}, View{EpochIndex: 0, Index: 0, Number: 0}, false},
-		{View{EpochIndex: 0, Index: 0, Number: 0}, View{EpochIndex: 0, Index: 1, Number: 0}, true},
-		{View{EpochIndex: 0, Index: 1, Number: 0}, View{EpochIndex: 0, Index: 0, Number: 0}, false},
-		{View{EpochIndex: 0, Index: 0, Number: 0}, View{EpochIndex: 0, Index: 0, Number: 1}, true},
-		{View{EpochIndex: 0, Index: 0, Number: 1}, View{EpochIndex: 0, Index: 0, Number: 0}, false},
-		{View{EpochIndex: 0, Index: 0, Number: 0}, View{EpochIndex: 0, Index: 0, Number: 0}, false},
+		{View{EpochIndex: 0, Height: 0, Number: 0}, View{EpochIndex: 1, Height: 0, Number: 0}, true},
+		{View{EpochIndex: 1, Height: 0, Number: 0}, View{EpochIndex: 0, Height: 0, Number: 0}, false},
+		{View{EpochIndex: 0, Height: 0, Number: 0}, View{EpochIndex: 0, Height: 1, Number: 0}, true},
+		{View{EpochIndex: 0, Height: 1, Number: 0}, View{EpochIndex: 0, Height: 0, Number: 0}, false},
+		{View{EpochIndex: 0, Height: 0, Number: 0}, View{EpochIndex: 0, Height: 0, Number: 1}, true},
+		{View{EpochIndex: 0, Height: 0, Number: 1}, View{EpochIndex: 0, Height: 0, Number: 0}, false},
+		{View{EpochIndex: 0, Height: 0, Number: 0}, View{EpochIndex: 0, Height: 0, Number: 0}, false},
 	}
 	for _, c := range cases {
 		if got := c.a.Less(c.b); got != c.want {
 			t.Errorf("%v.Less(%v) = %v, want %v", c.a, c.b, got, c.want)
 		}
 	}
+}
+
+func TestProposalNamesThePreviousRoadAsParent(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := GenCommittee(rng, 4)
+	ep := genFreshEpoch(rng, committee)
+
+	vs0 := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
+	first := utils.OrPanic1(NewProposal(leaderKey(committee, keys, vs0.View()), vs0, vs0.NextTimestamp(), oneLaneQCMap(rng, committee, keys, vs0)))
+	require.False(t, first.Header().ParentHash().IsPresent())
+	require.NoError(t, first.Verify(vs0, testViewTimeout))
+
+	qc := BuildCommitQC(ep, keys, utils.None[*CommitQC](), nil)
+	vs1 := ViewSpec{ConsensusSpec: ConsensusSpec{CommitQC: utils.Some(qc), Epoch: ep}}
+	second := utils.OrPanic1(NewProposal(leaderKey(committee, keys, vs1.View()), vs1, vs1.NextTimestamp(), oneLaneQCMap(rng, committee, keys, vs1)))
+	require.Equal(t, utils.Some(qc.Header().Hash()), second.Header().ParentHash())
+	require.NoError(t, second.Verify(vs1, testViewTimeout))
+}
+
+func TestProposalVerifyRejectsAWrongParent(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := GenCommittee(rng, 4)
+	ep := genFreshEpoch(rng, committee)
+	qc := BuildCommitQC(ep, keys, utils.None[*CommitQC](), nil)
+	vs := ViewSpec{ConsensusSpec: ConsensusSpec{CommitQC: utils.Some(qc), Epoch: ep}}
+	leader := leaderKey(committee, keys, vs.View())
+	fp := utils.OrPanic1(NewProposal(leader, vs, vs.NextTimestamp(), oneLaneQCMap(rng, committee, keys, vs)))
+	p := fp.Proposal().Msg()
+	var ranges []*LaneRange
+	for _, r := range p.header.laneRanges {
+		ranges = append(ranges, r)
+	}
+	for _, parentHash := range []utils.Option[RoadBlockHeaderHash]{
+		utils.None[RoadBlockHeaderHash](),
+		utils.Some(GenRoadBlockHeaderHash(rng)),
+	} {
+		header := newRoadBlockHeader(p.View().EpochIndex, p.View().Height, parentHash, p.header.timestamp, ranges)
+		bad := &FullProposal{
+			proposal:  leader.Sign(&Proposal{viewNumber: p.View().Number, header: header}),
+			laneQCs:   fp.laneQCs,
+			timeoutQC: fp.timeoutQC,
+		}
+		require.ErrorIs(t, bad.Verify(vs, testViewTimeout), ErrParentMismatch)
+	}
+}
+
+// A proposal for the first road block of the chain names no parent, so one that names a parent is rejected.
+func TestProposalVerifyRejectsAParentOnTheFirstRoadBlock(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := GenCommittee(rng, 4)
+	ep := genFreshEpoch(rng, committee)
+	genesisTimestamp := utils.GenTimestamp(rng)
+	vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep, GenesisTimestamp: genesisTimestamp}}
+	leader := leaderKey(committee, keys, vs.View())
+	honest := utils.OrPanic1(NewProposal(leader, vs, vs.NextTimestamp(), oneLaneQCMap(rng, committee, keys, vs)))
+	require.NoError(t, honest.Verify(vs, testViewTimeout))
+	// A proposal for the same view, built on a CommitQC of the road before the first one.
+	parentEpoch := NewEpoch(ep.EpochIndex(), RoadRange{First: ep.RoadRange().First - 1, Next: ep.RoadRange().Next}, committee)
+	forgedParent := BuildCommitQC(parentEpoch, keys, utils.None[*CommitQC](), nil)
+	forgedVS := ViewSpec{ConsensusSpec: ConsensusSpec{CommitQC: utils.Some(forgedParent), Epoch: ep, GenesisTimestamp: genesisTimestamp}}
+	bad := utils.OrPanic1(NewProposal(leader, forgedVS, vs.NextTimestamp(), oneLaneQCMap(rng, committee, keys, forgedVS)))
+	require.True(t, bad.Header().ParentHash().IsPresent())
+
+	require.ErrorIs(t, bad.Verify(vs, testViewTimeout), ErrParentMismatch)
+}
+
+// A TimeoutQC whose highest PrepareQC locks a header with the wrong parent would make the next leader
+// repropose that header, so TimeoutQC.Verify rejects it.
+func TestTimeoutQCVerifyRejectsALockedHeaderWithAWrongParent(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := GenCommittee(rng, 4)
+	ep := genFreshEpoch(rng, committee)
+	prev := BuildCommitQC(ep, keys, utils.None[*CommitQC](), nil)
+	view := View{Height: prev.Height() + 1, Number: 0, EpochIndex: ep.EpochIndex()}
+	timeoutQC := func(parentHash utils.Option[RoadBlockHeaderHash]) *TimeoutQC {
+		locked := ProposalWithParentHash(ep, view, utils.Some(prev), parentHash)
+		prepareQC := BuildPrepareQC(keys, locked)
+		var votes []*FullTimeoutVote
+		for _, k := range keys {
+			votes = append(votes, NewFullTimeoutVote(k, view, utils.Some(prepareQC)))
+		}
+		return NewTimeoutQC(votes)
+	}
+	require.NoError(t, timeoutQC(utils.Some(prev.Header().Hash())).Verify(ep, utils.Some(prev)))
+	require.ErrorIs(t, timeoutQC(utils.Some(GenRoadBlockHeaderHash(rng))).Verify(ep, utils.Some(prev)), ErrParentMismatch)
+}
+
+// A TimeoutQC for the first road block of the chain cannot lock a header that names a parent.
+func TestTimeoutQCVerifyRejectsALockedParentOnTheFirstRoadBlock(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := GenCommittee(rng, 4)
+	ep := genFreshEpoch(rng, committee)
+	view := View{Height: ep.RoadRange().First, Number: 0, EpochIndex: ep.EpochIndex()}
+	timeoutQC := func(parentHash utils.Option[RoadBlockHeaderHash]) *TimeoutQC {
+		locked := &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, parentHash, utils.GenTimestamp(rng), nil)}
+		prepareQC := BuildPrepareQC(keys, locked)
+		var votes []*FullTimeoutVote
+		for _, k := range keys {
+			votes = append(votes, NewFullTimeoutVote(k, view, utils.Some(prepareQC)))
+		}
+		return NewTimeoutQC(votes)
+	}
+	none := utils.None[*CommitQC]()
+	require.NoError(t, timeoutQC(utils.None[RoadBlockHeaderHash]()).Verify(ep, none))
+	require.ErrorIs(t, timeoutQC(utils.Some(GenRoadBlockHeaderHash(rng))).Verify(ep, none), ErrParentMismatch)
 }

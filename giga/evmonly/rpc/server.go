@@ -8,9 +8,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"sync"
 	"time"
-
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
@@ -19,17 +18,20 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
+	"github.com/sei-protocol/seilog"
 	"golang.org/x/net/netutil"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+	"github.com/sei-protocol/sei-chain/ratelimiter"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	"github.com/sei-protocol/seilog"
 )
 
 const shutdownWait = 5 * time.Second
+
+// deadlinePlane is the plane label this server's exceeded method deadlines are recorded under.
+const deadlinePlane = "evmonly"
 
 // wsAllowedOrigins accepts WebSocket upgrades from any Origin header. WebSocket
 // is exempt from the browser same-origin policy, so this is the only origin
@@ -38,43 +40,49 @@ var wsAllowedOrigins = []string{"*"}
 
 var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 
-// Backend submits transactions, reads committed EVM state and finalized
-// blocks, publishes new block heights, and returns the RPC client for an
-// Autobahn shard owner.
-// EvmProxyEnabled reports whether EvmProxy can ever return a client; when it
-// is false every transaction is broadcast locally without recovering its sender.
+// Backend submits transactions and reads EVM state and finalized blocks.
 type Backend interface {
-	Block(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error)
-	BlockByHash(context.Context, *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error)
-	BroadcastTx(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error)
-	EvmBalance(common.Address, []byte) uint256.Int
+	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
+	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.
+	BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error)
+	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
+	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
+	EvmBalance(address common.Address) uint256.Int
 	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)
 	EvmBaseFee() *big.Int
-	// EvmBlockContext returns the block context header's block executed at.
-	EvmBlockContext(header *ethtypes.Header) (vm.BlockContext, error)
-	EvmBlockNumber() uint64
-	ExecutedBlocks() (utils.AtomicRecv[atypes.ExecutedBlocks], error)
-	EvmCall(ctx context.Context, msg *core.Message, overrides evmonly.CallOverrides) (*core.ExecutionResult, error)
+	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
+	EvmNextBaseFee() *big.Int
+	// EvmBlockContext returns the block context header's block executed at, with BLOCKHASH reading
+	// earlier blocks' hashes from state, the state before the block or any state within it. A nil
+	// state answers only the parent's hash.
+	EvmBlockContext(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error)
+	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+	EvmBlockNumber() utils.AtomicRecv[int64]
+	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.
+	EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error)
+	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.
+	GenesisInitialHeight() int64
+	EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	// EvmCallAt executes msg as a read-only call against the committed EVM state after header's
 	// block, in the context that block executed at, with overrides applied.
-	EvmCallAt(ctx context.Context, msg *core.Message, header *ethtypes.Header, overrides evmonly.CallOverrides) (*core.ExecutionResult, error)
+	EvmCallAt(ctx context.Context, msg *core.Message, header *ethtypes.Header, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	EvmChainConfig() *params.ChainConfig
 	EvmChainID() uint64
-	EvmCode(common.Address) ([]byte, error)
+	EvmCode(address common.Address) ([]byte, error)
 	EvmCodeAt(address common.Address, height int64) ([]byte, error)
 	// EvmEstimateGas returns the lowest gas limit that lets msg succeed with overrides applied,
 	// and any revert data if it still fails at gasCap.
-	EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap uint64, overrides evmonly.CallOverrides) (uint64, []byte, error)
+	EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAt returns the lowest gas limit that lets msg succeed against the committed
 	// EVM state after header's block with overrides applied, and any revert data if it still
 	// fails at gasCap.
-	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, header *ethtypes.Header, overrides evmonly.CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, header *ethtypes.Header, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCalls returns what EvmEstimateGas returns for msg with overrides and then
 	// calls applied to the committed state first, in order.
-	EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, overrides evmonly.CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCallsAt returns what EvmEstimateGasAt returns for msg with overrides and
 	// then calls applied to the committed state after header's block first, in order.
-	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, header *ethtypes.Header, overrides evmonly.CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, header *ethtypes.Header, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmCreateAccessList returns the access list msg touches against the committed state, and
 	// the result of executing msg with that list.
 	EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
@@ -86,23 +94,18 @@ type Backend interface {
 	// EvmMinGasPrice returns the minimum effective gas price this application admits a
 	// transaction at.
 	EvmMinGasPrice() *big.Int
-	EvmProxy(common.Address) utils.Option[*ethrpc.Client]
-	EvmProxyEnabled() bool
-	// RememberEvmSender records the sender recovered for the transaction with this hash, for the
-	// application to use instead of recovering it again.
-	RememberEvmSender(hash common.Hash, sender common.Address)
-	// ForgetEvmSender drops the sender recorded for the transaction with this hash, if any.
-	ForgetEvmSender(hash common.Hash)
-	EvmStorage(common.Address, common.Hash) (common.Hash, error)
+	EvmStorage(address common.Address, key common.Hash) (common.Hash, error)
 	EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error)
 	// EvmStateAt returns the committed EVM state after height, or the latest committed state when
 	// height is ethrpc.LatestBlockNumber, and the function that releases it.
 	EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs) of header's block
 	// executed against, and the function that releases it.
-	EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs [][]byte) (vm.SeiStateDB, func(), error)
-	EvmTransactionCount(common.Address) uint64
+	EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error)
+	EvmTransactionCount(address common.Address) uint64
 	EvmNonceAt(address common.Address, height int64) (uint64, error)
+	// EvmPendingNonce returns the next nonce admitted by the sender's shard.
+	EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error)
 }
 
 // Server serves the EVM-only JSON-RPC API over HTTP and over WebSocket.
@@ -116,7 +119,7 @@ type Server struct {
 
 // Start binds the EVM-only JSON-RPC HTTP listener on port and WebSocket listener on wsPort, on
 // all interfaces, and returns their server enforcing limits.
-func Start(backend Backend, receiptStore receipt.ReceiptStore, port int, wsPort int, limits gigaconfig.RPCConfig) (*Server, error) {
+func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPort int, limits gigaconfig.RPCConfig) (*Server, error) {
 	rpcServer, err := newHandler(backend, receiptStore, limits)
 	if err != nil {
 		return nil, err
@@ -142,7 +145,7 @@ func Start(backend Backend, receiptStore receipt.ReceiptStore, port int, wsPort 
 	return &Server{
 		listener: listener,
 		http: &http.Server{
-			Handler:           rpcServer,
+			Handler:           pinHeadPerRequest(backend, rpcServer),
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 		wsListener: wsListener,
@@ -154,17 +157,52 @@ func Start(backend Backend, receiptStore receipt.ReceiptStore, port int, wsPort 
 	}, nil
 }
 
+// headPinKey is the context key of the servable head a request pins.
+type headPinKey struct{}
+
+// pinHeadPerRequest serves each HTTP request through next with one servable head, read from
+// backend the first time a call in the request needs it. Block, receipt, fee-history, filter and
+// trace lookups in the request resolve current-state tags to that head; state reads at those tags
+// still read live state.
+func pinHeadPerRequest(backend Backend, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		head := sync.OnceValue(func() int64 { return backend.EvmBlockNumber().Load() })
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headPinKey{}, head)))
+	})
+}
+
+// pinnedHead returns the servable head the request carrying ctx pins, if any.
+func pinnedHead(ctx context.Context) utils.Option[int64] {
+	if head, ok := ctx.Value(headPinKey{}).(func() int64); ok {
+		return utils.Some(head())
+	}
+	return utils.None[int64]()
+}
+
+// committedHead returns the servable head the request carrying ctx pins, or else backend's.
+func committedHead(ctx context.Context, backend Backend) int64 {
+	if head, ok := pinnedHead(ctx).Get(); ok {
+		return head
+	}
+	return backend.EvmBlockNumber().Load()
+}
+
 // websocketHandler upgrades incoming connections to WebSocket and serves the
 // same JSON-RPC methods as the HTTP listener over them.
 func websocketHandler(rpcServer *ethrpc.Server) http.Handler {
 	return rpcServer.WebsocketHandler(wsAllowedOrigins)
 }
 
-func newHandler(backend Backend, receiptStore receipt.ReceiptStore, limits gigaconfig.RPCConfig) (*ethrpc.Server, error) {
+func newHandler(backend Backend, receiptStore receiptdb.ReceiptStore, limits gigaconfig.RPCConfig) (*ethrpc.Server, error) {
 	if receiptStore == nil {
 		return nil, errors.New("EVM-only RPC requires a receipt store")
 	}
+	deadlines, err := limits.DeadlineConfig()
+	if err != nil {
+		return nil, err
+	}
 	rpcServer := ethrpc.NewServer()
+	rpcServer.SetDeadlineHook(deadlineHook(ratelimiter.NewDeadlineEnforcer(deadlines)))
 	rpcServer.SetBatchLimits(limits.BatchRequestLimit, limits.BatchResponseMaxSize)
 	rpcServer.SetHTTPBodyLimit(limits.MaxRequestBodyBytes)
 	rpcServer.SetReadLimits(int64(limits.MaxRequestBodyBytes))
@@ -176,7 +214,7 @@ func newHandler(backend Backend, receiptStore receipt.ReceiptStore, limits gigac
 	if err := rpcServer.RegisterName("eth", &txAPI{backend: backend, store: receiptStore}); err != nil {
 		return nil, fmt.Errorf("register EVM-only transaction RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend}); err != nil {
+	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend, store: receiptStore}); err != nil {
 		return nil, fmt.Errorf("register EVM-only state RPC: %w", err)
 	}
 	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, store: receiptStore}); err != nil {
@@ -184,10 +222,10 @@ func newHandler(backend Backend, receiptStore receipt.ReceiptStore, limits gigac
 	}
 	blocks := &blockAPI{backend: backend, store: receiptStore}
 	overrides := newOverrideLimits(limits)
-	if err := rpcServer.RegisterName("eth", &callAPI{backend: backend, blocks: blocks, limits: overrides}); err != nil {
+	if err := rpcServer.RegisterName("eth", &callAPI{backend: backend, store: receiptStore, blocks: blocks, limits: overrides}); err != nil {
 		return nil, fmt.Errorf("register EVM-only call RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &estimateAPI{backend: backend, blocks: blocks, limits: overrides, maxCalls: limits.MaxEstimateGasCalls}); err != nil {
+	if err := rpcServer.RegisterName("eth", &estimateAPI{backend: backend, store: receiptStore, blocks: blocks, limits: overrides, maxCalls: limits.MaxEstimateGasCalls}); err != nil {
 		return nil, fmt.Errorf("register EVM-only estimate RPC: %w", err)
 	}
 	if err := rpcServer.RegisterName("eth", blocks); err != nil {
@@ -216,6 +254,14 @@ func newHandler(backend Backend, receiptStore receipt.ReceiptStore, limits gigac
 		return nil, fmt.Errorf("register EVM-only subscription RPC: %w", err)
 	}
 	return rpcServer, nil
+}
+
+// deadlineHook bounds each method dispatch by enforcer's deadline for that method, and records
+// the dispatches that exceed it.
+func deadlineHook(enforcer *ratelimiter.DeadlineEnforcer) ethrpc.DeadlineHook {
+	return func(ctx context.Context, method string) (context.Context, context.CancelFunc) {
+		return enforcer.WithDeadlineAndRecord(ctx, deadlinePlane, method)
+	}
 }
 
 // Serve handles HTTP and WebSocket requests until either listener stops or

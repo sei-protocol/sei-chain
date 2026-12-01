@@ -6,41 +6,58 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/holiman/uint256"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
 type txSpec struct {
+	SigningKey      [32]byte
 	Address         common.Address
 	Nonce           uint64
 	GasWanted       uint64
 	GasEstimated    uint64
 	RequiredBalance uint64
 	ShouldFail      bool
-	EVMHash         common.Hash
+	ID              common.Hash
 	Payload         [32]byte
 }
 
-func (tx *txSpec) encode() []byte {
-	return utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
+func (tx *txSpec) transaction() *ethtypes.Transaction {
+	encoded := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
+	unsigned := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: tx.Nonce, Gas: tx.GasWanted, Data: encoded})
+	key := utils.OrPanic1(crypto.ToECDSA(tx.SigningKey[:]))
+	return utils.OrPanic1(ethtypes.SignTx(unsigned, ethtypes.LatestSignerForChainID(big.NewInt(1)), key))
 }
 
-func decodeTxSpec(data []byte) (*txSpec, error) {
+func (tx *txSpec) encode() []byte { return utils.OrPanic1(tx.transaction().MarshalBinary()) }
+
+func decodeTxSpec(raw []byte) (*txSpec, error) {
+	tx := new(ethtypes.Transaction)
+	if err := tx.UnmarshalBinary(raw); err != nil {
+		return nil, err
+	}
+	return decodeTxSpecData(tx.Data())
+}
+
+func decodeTxSpecData(data []byte) (*txSpec, error) {
 	var tx txSpec
 	n, err := binary.Decode(data, binary.BigEndian, &tx)
 	if err != nil {
@@ -52,44 +69,38 @@ func decodeTxSpec(data []byte) (*txSpec, error) {
 	return &tx, nil
 }
 
-func (tx *txSpec) asResponse() *proxy.ResponseCheckTxV2 {
-	return &proxy.ResponseCheckTxV2{
-		ResponseCheckTx: &proxy.ResponseCheckTx{
-			Code:         proxy.CodeTypeOK,
-			GasWanted:    int64(tx.GasWanted),
-			GasEstimated: int64(tx.GasEstimated),
-		},
-		IsEVM:              true,
-		EVMNonce:           tx.Nonce,
-		EVMHash:            tx.EVMHash,
-		EVMSenderAddress:   tx.Address,
-		SeiSenderAddress:   tx.Address[:],
-		EVMRequiredBalance: *uint256.NewInt(tx.RequiredBalance),
-	}
+func (tx *txSpec) asResponse() abevm.AdmittedTx {
+	return abevm.AdmittedTx{GasEstimated: tx.GasEstimated}
 }
 
-func (env *testEnv) genTx(rng utils.Rng, addr common.Address, nonce uint64) *txSpec {
+func (env *testEnv) genTx(rng utils.Rng, addr common.Address, nonce uint64) abevm.EvmTxRaw {
+	return env.parseTx(env.genTxSpec(rng, addr, nonce).encode())
+}
+
+func (env *testEnv) genTxSpec(rng utils.Rng, addr common.Address, nonce uint64) *txSpec {
 	gasBase := int(env.state.cfg.MaxGasWantedPerBlock / env.state.cfg.maxTxsPerBlock())
 	gasJitter := min(gasBase, 10)
 	return &txSpec{
-		Address: addr,
-		Nonce:   nonce,
+		Address:    addr,
+		SigningKey: env.accounts.SigningKey(addr),
+		Nonce:      nonce,
 		// We randomize the gas in a way that both gas wanted and tx count limit have a chance of being exercised.
 		GasWanted:    min(env.state.cfg.MaxGasWantedPerBlock, uint64(gasBase-gasJitter+rng.Intn(2*gasJitter))),
 		GasEstimated: uint64(rng.Int63n(int64(env.state.cfg.MaxGasEstimatedPerBlock))),
-		EVMHash:      common.Hash(utils.GenBytes(rng, len(common.Hash{}))),
+		ID:           common.Hash(utils.GenBytes(rng, len(common.Hash{}))),
 		Payload:      [32]byte(utils.GenBytes(rng, 32)),
 	}
 }
 
 type testAppInner struct {
+	keys    map[common.Address][32]byte
 	nonces  map[common.Address]uint64
 	appHash types.AppHash
 }
 
 // Application tracking evm nonces.
 type testApp struct {
-	proxy.EVMApplication
+	abevm.Application
 	inner   utils.Mutex[*testAppInner]
 	checked utils.AtomicSend[uint64]
 }
@@ -98,28 +109,45 @@ func newTestApp() *testApp {
 	return &testApp{
 		checked: utils.NewAtomicSend[uint64](0),
 		inner: utils.NewMutex(&testAppInner{
+			keys:   map[common.Address][32]byte{},
 			nonces: map[common.Address]uint64{},
 		}),
 	}
 }
 
 func (a *testApp) NewAccount(rng utils.Rng) (common.Address, uint64) {
-	addr := common.Address(utils.GenBytes(rng, len(common.Address{})))
+	key := utils.OrPanic1(crypto.ToECDSA(utils.GenBytes(rng, 32)))
+	addr := crypto.PubkeyToAddress(key.PublicKey)
 	nonce := uint64(rng.Intn(10000))
 	for inner := range a.inner.Lock() {
 		inner.nonces[addr] = nonce
+		inner.keys[addr] = [32]byte(crypto.FromECDSA(key))
 	}
 	return addr, nonce
+}
+
+func (a *testApp) SigningKey(addr common.Address) [32]byte {
+	for inner := range a.inner.Lock() {
+		return inner.keys[addr]
+	}
+	panic("unreachable")
+}
+
+type accountApp interface {
+	abevm.Application
+	SigningKey(common.Address) [32]byte
 }
 
 func (a *testApp) Cfg() *Config {
 	return &Config{
 		MaxGasWantedPerBlock:    1000000,
 		MaxGasEstimatedPerBlock: 1000000,
-		MaxTxsPerBlock:          types.MaxTxsPerBlock,
+		MaxTxsPerBlock:          types.MaxTxsPerLaneBlock,
 		BlockInterval:           time.Hour,
 	}
 }
+
+func (a *testApp) EvmChainID() uint64 { return 1 }
 
 func (a *testApp) EvmNonce(addr common.Address) uint64 {
 	for inner := range a.inner.Lock() {
@@ -133,39 +161,33 @@ func (a *testApp) EvmCommittedNonce(addr common.Address) uint64 {
 	return a.EvmNonce(addr)
 }
 
-func (a *testApp) CheckTx(_ context.Context, req *proxy.RequestCheckTxV2) *proxy.ResponseCheckTxV2 {
+func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
 	defer func() {
 		for range a.inner.Lock() {
 			a.checked.Store(a.checked.Load() + 1)
 		}
 	}()
-	tx, err := decodeTxSpec(req.Tx)
+	spec, err := decodeTxSpecData(tx.Data())
 	if err != nil {
-		return &proxy.ResponseCheckTxV2{
-			ResponseCheckTx: &proxy.ResponseCheckTx{
-				Code:      1,
-				Codespace: "some codespace",
-				Log:       err.Error(),
-			},
-		}
+		return abevm.AdmittedTx{}, err
 	}
-	return tx.asResponse()
+	return spec.asResponse(), nil
 }
 
-func (a *testApp) FinalizeBlock(_ context.Context, req *proxy.RequestFinalizeBlock) (*proxy.ResponseFinalizeBlock, error) {
+func (a *testApp) FinalizeBlock(_ context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
 	for inner := range a.inner.Lock() {
 		for _, txRaw := range req.Txs {
-			tx, err := decodeTxSpec(txRaw)
+			tx, err := decodeTxSpecData(txRaw.Data())
 			if err != nil {
-				return nil, fmt.Errorf("decodeTxSpec(): %w", err)
+				return abevm.FinalizeBlockResp{}, fmt.Errorf("decodeTxSpec(): %w", err)
 			}
 			if inner.nonces[tx.Address] == tx.Nonce && !tx.ShouldFail {
 				inner.nonces[tx.Address] += 1
 			}
 		}
-		h := sha256.Sum256(slices.Concat(req.Hash, inner.appHash[:]))
+		h := sha256.Sum256(slices.Concat(req.Hash[:], inner.appHash[:]))
 		inner.appHash = h[:]
-		return &proxy.ResponseFinalizeBlock{AppHash: inner.appHash}, nil
+		return abevm.FinalizeBlockResp{}, nil
 	}
 	panic("unreachable")
 }
@@ -179,7 +201,9 @@ type testEnv struct {
 	state     *State
 	consensus *consensus.State
 	data      *data.State
-	app       *proxy.EVMProxy
+	app       *abevm.Proxy
+	signer    *abevm.Signer
+	accounts  accountApp
 
 	inner           utils.Mutex[*testEnvInner]
 	executionPaused utils.Watch[*bool]
@@ -197,9 +221,9 @@ func (env *testEnv) Run(ctx context.Context) error {
 		firstBlock := env.data.Anchor().Load().Epochs[0].RoadRange().First
 		for i := firstBlock; ; i += 1 {
 			// Wait for the next block to be finalized.
-			b, err := env.data.SuperBlock(ctx, i)
+			b, err := env.data.RoadBlock(ctx, i)
 			if err != nil {
-				return fmt.Errorf("env.data.SuperBlock(): %w", err)
+				return fmt.Errorf("env.data.RoadBlock(): %w", err)
 			}
 
 			qc, err := env.data.QC(ctx, i)
@@ -214,13 +238,13 @@ func (env *testEnv) Run(ctx context.Context) error {
 				}
 			}
 			for offset := range qc.Headers() {
-				laneBlock, err := env.data.Block(ctx, types.LaneBlockPos{Index: i, Offset: uint64(offset)})
+				block, err := env.data.Block(ctx, types.LaneBlockPos{Height: i, Offset: uint64(offset)})
 				if err != nil {
 					return err
 				}
 				// Check that adding first transaction to the previous block would exceed the limit.
 				if laneBlocks > 0 {
-					tx, err := decodeTxSpec(laneBlock.Payload().Txs()[0])
+					tx, err := decodeTxSpec(block.Payload().Txs()[0])
 					if err != nil {
 						return fmt.Errorf("decodeTxSpec(): %w", err)
 					}
@@ -231,7 +255,7 @@ func (env *testEnv) Run(ctx context.Context) error {
 
 				// Check that block does not exceed limits.
 				stats = blockStats{}
-				for _, txRaw := range laneBlock.Payload().Txs() {
+				for _, txRaw := range block.Payload().Txs() {
 					tx, err := decodeTxSpec(txRaw)
 					if err != nil {
 						return fmt.Errorf("decodeTxSpec(): %w", err)
@@ -248,38 +272,50 @@ func (env *testEnv) Run(ctx context.Context) error {
 			}
 
 			// Mark block as executed.
-			resp, err := env.app.FinalizeBlock(ctx, &proxy.RequestFinalizeBlock{Txs: b.Txs, Hash: b.Hash[:]})
+			raw := make([]abevm.RawTx, len(b.Txs()))
+			for i, tx := range b.Txs() {
+				raw[i] = tx
+			}
+			txs := utils.OrPanic1(env.signer.ParseTxs(raw))
+			env.signer.ForgetTxs(txs)
+			_, err = env.app.FinalizeBlock(ctx, abevm.FinalizeBlockReq{Txs: txs, Hash: common.Hash(b.Header().Hash())})
 			if err != nil {
 				return fmt.Errorf("app.FinalizeBlock(): %w", err)
 			}
-			if err := env.data.PushAppHash(ctx, i, resp.AppHash, nil); err != nil {
+			appHash := env.app.Info().LastBlockAppHash
+			if err := env.data.PushAppHash(ctx, i, appHash); err != nil {
 				return err
 			}
 		}
 	}))
 }
 
-func newTestEnv(t testing.TB, rng utils.Rng, cfg *Config, app *proxy.EVMProxy) *testEnv {
+func newTestEnv(t testing.TB, rng utils.Rng, cfg *Config, app accountApp) *testEnv {
 	env, _, _ := newTestEnvN(t, rng, 1, cfg, app)
 	return env
 }
 
-func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app *proxy.EVMProxy) (*testEnv, *epoch.Registry, []types.SecretKey) {
+func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp) (*testEnv, *epoch.TestRegistry, []types.SecretKey) {
 	registry, keys := epoch.GenRegistry(rng, n)
 	store := blockstore.NewTestStore(t)
-	dataState := utils.OrPanic1(data.NewState(&data.Config{Registry: registry}, store))
+	dataState := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
 	consensusState := utils.OrPanic1(consensus.NewState(&consensus.Config{
 		Key:                keys[0],
 		ViewTimeout:        func(types.View) time.Duration { return time.Hour },
 		ProposalTimeout:    time.Hour,
+		MaxRate:            rate.Inf,
 		PersistentStateDir: utils.None[string](),
 	}, dataState))
+	evm := abevm.NewProxy(app)
+	signer := newTestSigner(app.EvmChainID(), 0)
 	return &testEnv{
 		executionPaused: utils.NewWatch(new(bool)),
 		data:            dataState,
 		consensus:       consensusState,
-		state:           NewState(cfg, consensusState, app),
-		app:             app,
+		state:           NewState(cfg, consensusState, evm),
+		app:             evm,
+		signer:          signer,
+		accounts:        app,
 		inner: utils.NewMutex(&testEnvInner{
 			sequenced: map[common.Address][]*txSpec{},
 		}),
@@ -299,7 +335,7 @@ func TestInsertTx_TooLargeTx(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), proxy.NewEVM(app))
+	env := newTestEnv(t, rng, app.Cfg(), app)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -307,13 +343,17 @@ func TestInsertTx_TooLargeTx(t *testing.T) {
 		}
 
 		// Tx with size exceeding block limit.
-		tx := utils.GenBytes(rng, int(types.MaxTxsBytesPerBlock+1))
+		key := utils.OrPanic1(crypto.ToECDSA(utils.GenBytes(rng, 32)))
+		signed := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{
+			Data: utils.GenBytes(rng, int(types.MaxTxsBytesPerLaneBlock+1)),
+		}), ethtypes.LatestSignerForChainID(big.NewInt(1)), key))
+		tx := utils.OrPanic1(signed.MarshalBinary())
 		// Should be rejected by mempool.
-		_, err := env.state.InsertTx(ctx, tx)
+		err := env.state.InsertTx(ctx, env.parseTx(tx))
 		if !errors.Is(err, errTooLarge) {
 			return fmt.Errorf("unexpected error: got %v, want %v", err, errTooLarge)
 		}
-		if len(env.state.UnconfirmedTxs()) != 0 {
+		if pendingTxCount(env.state) != 0 {
 			return fmt.Errorf("expected no unconfirmed transactions")
 		}
 		return nil
@@ -325,7 +365,7 @@ func TestInsertTx_GasWantedExceeded(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
 	cfg := app.Cfg()
-	env := newTestEnv(t, rng, cfg, proxy.NewEVM(app))
+	env := newTestEnv(t, rng, cfg, app)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -334,14 +374,14 @@ func TestInsertTx_GasWantedExceeded(t *testing.T) {
 
 		// Tx with gas wanted exceeding block limit
 		addr, nonce := app.NewAccount(rng)
-		tx := env.genTx(rng, addr, nonce)
+		tx := env.genTxSpec(rng, addr, nonce)
 		tx.GasWanted = cfg.MaxGasWantedPerBlock + 1
 		// Should be rejected by mempool.
-		_, err := env.state.InsertTx(ctx, tx.encode())
+		err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
 		if !errors.Is(err, errTooLarge) {
 			return fmt.Errorf("unexpected error: got %v, want %v", err, errTooLarge)
 		}
-		if len(env.state.UnconfirmedTxs()) != 0 {
+		if pendingTxCount(env.state) != 0 {
 			return fmt.Errorf("expected no unconfirmed transactions")
 		}
 		return nil
@@ -355,7 +395,7 @@ func TestInsertTx_GasEstimatedExceeded(t *testing.T) {
 	cfg := app.Cfg()
 	cfg.MaxGasEstimatedPerBlock = 10000
 	cfg.MaxGasWantedPerBlock = cfg.MaxGasEstimatedPerBlock * 2
-	env := newTestEnv(t, rng, cfg, proxy.NewEVM(app))
+	env := newTestEnv(t, rng, cfg, app)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -364,15 +404,15 @@ func TestInsertTx_GasEstimatedExceeded(t *testing.T) {
 
 		// Tx with gas wanted exceeding block limit
 		addr, nonce := app.NewAccount(rng)
-		tx := env.genTx(rng, addr, nonce)
+		tx := env.genTxSpec(rng, addr, nonce)
 		tx.GasEstimated = cfg.MaxGasEstimatedPerBlock + 1
 		tx.GasWanted = tx.GasEstimated
 		// Should be rejected by mempool.
-		_, err := env.state.InsertTx(ctx, tx.encode())
+		err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
 		if !errors.Is(err, errTooLarge) {
 			return fmt.Errorf("unexpected error: got %v, want %v", err, errTooLarge)
 		}
-		if len(env.state.UnconfirmedTxs()) != 0 {
+		if pendingTxCount(env.state) != 0 {
 			return fmt.Errorf("expected no unconfirmed transactions")
 		}
 		return nil
@@ -383,28 +423,30 @@ func TestInsertTx_AppRejectsTx(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), proxy.NewEVM(app))
+	env := newTestEnv(t, rng, app.Cfg(), app)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
 			return err
 		}
 
-		// Construct tx with invalid encoding.
-		tx := utils.GenBytes(rng, 1)
+		// The Ethereum envelope is valid, but the test app rejects its payload.
+		key := utils.OrPanic1(crypto.ToECDSA(utils.GenBytes(rng, 32)))
+		signed := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{Data: utils.GenBytes(rng, 1)}), ethtypes.LatestSignerForChainID(big.NewInt(1)), key))
+		tx := utils.OrPanic1(signed.MarshalBinary())
 		_, err := decodeTxSpec(tx)
 		if err == nil {
 			return fmt.Errorf("expected an error")
 		}
 		// Should be rejected by app.
-		resp, err := env.state.InsertTx(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if resp.Code == proxy.CodeTypeOK {
+		err = env.state.InsertTx(ctx, env.parseTx(tx))
+		if !errors.Is(err, abevm.ErrTxRejected) {
 			return fmt.Errorf("unexpected successful CheckTx response")
 		}
-		if len(env.state.UnconfirmedTxs()) != 0 {
+		if app.checked.Load() != 1 {
+			return fmt.Errorf("expected application rejection")
+		}
+		if pendingTxCount(env.state) != 0 {
 			return fmt.Errorf("expected no unconfirmed transactions")
 		}
 		return nil
@@ -415,7 +457,7 @@ func TestInsertTx_ConcurrentSequentialNonces(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), proxy.NewEVM(app))
+	env := newTestEnv(t, rng, app.Cfg(), app)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -441,7 +483,7 @@ func TestInsertTx_ConcurrentSequentialNonces(t *testing.T) {
 			for _, account := range accounts {
 				s.Spawn(func() error {
 					for nonce := account.start; nonce < account.start+txCount; nonce++ {
-						if _, err := env.state.InsertTx(ctx, env.genTx(account.rng, account.addr, nonce).encode()); err != nil {
+						if err := env.state.InsertTx(ctx, env.genTx(account.rng, account.addr, nonce)); err != nil {
 							return fmt.Errorf("InsertTx(): %w", err)
 						}
 					}
@@ -466,7 +508,7 @@ func TestInsertTx_BadNonceRejected(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), proxy.NewEVM(app))
+	env := newTestEnv(t, rng, app.Cfg(), app)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -476,21 +518,141 @@ func TestInsertTx_BadNonceRejected(t *testing.T) {
 		addr, nonce := app.NewAccount(rng)
 
 		for _, txNonce := range []uint64{nonce - 1, nonce + 1} {
-			_, err := env.state.InsertTx(ctx, env.genTx(rng, addr, txNonce).encode())
+			err := env.state.InsertTx(ctx, env.genTx(rng, addr, txNonce))
 			if !errors.Is(err, errBadNonce) {
 				return fmt.Errorf("unexpected error: got %v, want %v", err, errBadNonce)
 			}
 		}
-		_, err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce).encode())
+		err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce))
 		if err != nil {
 			return err
 		}
 
 		for _, txNonce := range []uint64{nonce, nonce + 2} {
-			_, err := env.state.InsertTx(ctx, env.genTx(rng, addr, txNonce).encode())
+			err := env.state.InsertTx(ctx, env.genTx(rng, addr, txNonce))
 			if !errors.Is(err, errBadNonce) {
 				return fmt.Errorf("unexpected error: got %v, want %v", err, errBadNonce)
 			}
+		}
+		return nil
+	}))
+}
+
+func TestInsertTx_ResubmissionAlreadyKnown(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnv(t, rng, app.Cfg(), app)
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		if _, err := env.waitForMempool(ctx); err != nil {
+			return err
+		}
+
+		addr, nonce := app.NewAccount(rng)
+		tx := env.genTx(rng, addr, nonce)
+		if err := env.state.InsertTx(ctx, tx); err != nil {
+			return err
+		}
+		if err := env.state.InsertTx(ctx, tx); !errors.Is(err, errAlreadyKnown) {
+			return fmt.Errorf("InsertTx() of the same transaction: got %v, want %v", err, errAlreadyKnown)
+		}
+		// A different transaction at the same nonce is still a bad nonce.
+		if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce)); !errors.Is(err, errBadNonce) {
+			return fmt.Errorf("unexpected error: got %v, want %v", err, errBadNonce)
+		}
+		return nil
+	}))
+}
+
+// waitUntilPruned waits until the transaction nonce leaves its pending range.
+func waitUntilPruned(ctx context.Context, mp *mempool, tx abevm.EvmTx) error {
+	for inner, ctrl := range mp.inner.Lock() {
+		return ctrl.WaitUntil(ctx, func() bool {
+			r, ok := inner.evmNonces[tx.Sender()]
+			return !ok || tx.Nonce() < r.first || tx.Nonce() >= r.next
+		})
+	}
+	panic("unreachable")
+}
+
+// executingCfg returns a config that seals every transaction into its own lane block right away,
+// so it executes and is pruned without further inserts.
+func executingCfg(app *testApp) *Config {
+	cfg := app.Cfg()
+	cfg.BlockInterval = time.Millisecond
+	cfg.MaxTxsPerBlock = 1
+	return cfg
+}
+
+func TestInsertTx_ResendAfterPruneBadNonce(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnv(t, rng, executingCfg(app), app)
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+
+		addr, nonce := app.NewAccount(rng)
+		tx := env.genTx(rng, addr, nonce)
+		if err := env.state.InsertTx(ctx, tx); err != nil {
+			return err
+		}
+		if err := waitUntilPruned(ctx, mp, tx.EvmTx()); err != nil {
+			return err
+		}
+		// Once executed and pruned, the transaction's nonce is spent.
+		if err := env.state.InsertTx(ctx, tx); !errors.Is(err, errBadNonce) {
+			return fmt.Errorf("InsertTx() after pruning: got %v, want %v", err, errBadNonce)
+		}
+		return nil
+	}))
+}
+
+func TestInsertTx_ResendAfterNonceGapAccepted(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnv(t, rng, executingCfg(app), app)
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+
+		addr, nonce := app.NewAccount(rng)
+		failing := env.genTxSpec(rng, addr, nonce)
+		failing.ShouldFail = true
+		next := env.genTxSpec(rng, addr, nonce+1)
+		// Hold execution so both transactions are admitted before the failing one executes.
+		env.pauseExecution()
+		for _, tx := range []*txSpec{failing, next} {
+			if err := env.state.InsertTx(ctx, env.parseTx(tx.encode())); err != nil {
+				return err
+			}
+		}
+		env.resumeExecution()
+		if err := waitUntilPruned(ctx, mp, env.parseTx(failing.encode()).EvmTx()); err != nil {
+			return err
+		}
+		// The failed transaction left a nonce gap, which resets the expected nonce.
+		if got, want := env.state.EvmNextPendingNonce(addr), nonce; got != want {
+			return fmt.Errorf("EvmNextPendingNonce() = %v, want %v", got, want)
+		}
+		// Until the gap is filled, the transaction after it is a bad nonce, not already known.
+		if err := env.state.InsertTx(ctx, env.parseTx(next.encode())); !errors.Is(err, errBadNonce) {
+			return fmt.Errorf("InsertTx() before filling the gap: got %v, want %v", err, errBadNonce)
+		}
+		if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce)); err != nil {
+			return fmt.Errorf("InsertTx() filling the gap: %w", err)
+		}
+		if err := env.state.InsertTx(ctx, env.parseTx(next.encode())); err != nil {
+			return fmt.Errorf("InsertTx() after filling the gap: %w", err)
 		}
 		return nil
 	}))
@@ -510,7 +672,7 @@ func (s *blockStats) Push(tx *txSpec, cfg *Config) bool {
 	s.sizeBytes += uint64(len(tx.encode()))
 	s.gasWanted += tx.GasWanted
 	return s.count <= cfg.MaxTxsPerBlock &&
-		s.sizeBytes <= types.MaxTxsBytesPerBlock &&
+		s.sizeBytes <= types.MaxTxsBytesPerLaneBlock &&
 		s.gasWanted <= cfg.MaxGasWantedPerBlock &&
 		s.gasEstimated <= cfg.MaxGasEstimatedPerBlock
 }
@@ -523,7 +685,7 @@ func TestMempool_HappyPath(t *testing.T) {
 	cfg.MaxTxsPerBlock = 20
 	cfg.MaxGasWantedPerBlock = 100
 	cfg.MaxGasEstimatedPerBlock = 100
-	env := newTestEnv(t, rng, cfg, proxy.NewEVM(app))
+	env := newTestEnv(t, rng, cfg, app)
 	want := utils.NewMutex(map[common.Address][]*txSpec{})
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBgNamed("env", func() error { return env.Run(ctx) })
@@ -534,17 +696,13 @@ func TestMempool_HappyPath(t *testing.T) {
 			// Independent tasks submitting txs for some account.
 			s.Spawn(func() error {
 				// Initialize nonce for random address.
-				addr := common.Address(utils.GenBytes(rng, len(common.Address{})))
-				nonce := uint64(rng.Intn(10000))
-				for inner := range app.inner.Lock() {
-					inner.nonces[addr] = nonce
-				}
+				addr, nonce := app.NewAccount(rng)
 				for range 5 {
 					// Submit a sequence of txs with 1 which will fail to increment nonce.
 					failAt := nonce + uint64(rng.Intn(20))
 					for ; ; nonce += 1 {
 						// Generate tx.
-						tx := env.genTx(rng, addr, nonce)
+						tx := env.genTxSpec(rng, addr, nonce)
 						tx.ShouldFail = nonce == failAt
 
 						if nonce <= failAt {
@@ -552,18 +710,15 @@ func TestMempool_HappyPath(t *testing.T) {
 							if got, want := env.state.EvmNextPendingNonce(tx.Address), nonce; got != want {
 								return fmt.Errorf("EvmNextPendingNonce() = %v, want %v", got, want)
 							}
-							// Insert tx and check response.
-							resp, err := env.state.InsertTx(ctx, tx.encode())
+							// Insert tx.
+							err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
 							if err != nil {
 								return fmt.Errorf("env.state.InsertTx(): %w", err)
-							}
-							if err := utils.TestDiff(&proxy.ResponseCheckTx{GasWanted: int64(tx.GasWanted), GasEstimated: int64(tx.GasEstimated)}, resp); err != nil {
-								return err
 							}
 						} else {
 							// As soon as execution reaches failAt tx (which may be multiple blocks after sequencing it)
 							// the mempool will reset the expected nonce back to the current app state (i.e. to failAt).
-							resp, err := env.state.InsertTx(ctx, tx.encode())
+							err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
 							if errors.Is(err, errBadNonce) {
 								// Check that nonce was reverted to the last executed tx.
 								nonce = failAt
@@ -574,9 +729,6 @@ func TestMempool_HappyPath(t *testing.T) {
 							}
 							if err != nil {
 								return fmt.Errorf("env.state.InsertTx(): %w", err)
-							}
-							if err := utils.TestDiff(&proxy.ResponseCheckTx{GasWanted: int64(tx.GasWanted), GasEstimated: int64(tx.GasEstimated)}, resp); err != nil {
-								return err
 							}
 						}
 						// At this point the tx is expected to be sequenced, no matter if it is executed or not.
@@ -602,76 +754,6 @@ func TestMempool_HappyPath(t *testing.T) {
 	}
 }
 
-func TestMempool_EvmTxByHash(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newTestApp()
-	cfg := app.Cfg()
-	// 1ms interval can seal between InsertTx calls; MaxTxsPerBlock=1 makes
-	// single-tx blocks expected so env.Run's "sealed too early" check stays quiet.
-	cfg.BlockInterval = time.Millisecond
-	cfg.MaxTxsPerBlock = 1
-	env := newTestEnv(t, rng, cfg, proxy.NewEVM(app))
-	addr, nonce := app.NewAccount(rng)
-
-	txs := utils.Slice(
-		env.genTx(rng, addr, nonce),
-		env.genTx(rng, addr, nonce+1),
-	)
-
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBgNamed("env", func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-		for _, tx := range txs {
-			if _, err := env.state.InsertTx(ctx, tx.encode()); err != nil {
-				return err
-			}
-			got, ok := env.state.EvmTxByHash(tx.EVMHash)
-			if !ok {
-				return fmt.Errorf("EvmTxByHash(%v) missing", tx.EVMHash)
-			}
-			if err := utils.TestDiff(tx.encode(), got); err != nil {
-				return err
-			}
-		}
-		for {
-			mp, ok := env.state.mempool.Load().Get()
-			if !ok {
-				break
-			}
-			done := false
-			for m, ctrl := range mp.inner.Lock() {
-				if err := ctrl.WaitUntil(ctx, func() bool {
-					if m.closed {
-						return true
-					}
-					for _, tx := range txs {
-						if _, ok := m.evmTxs[tx.EVMHash]; ok {
-							return false
-						}
-					}
-					return true
-				}); err != nil {
-					return err
-				}
-				done = true
-			}
-			if done {
-				break
-			}
-		}
-		return nil
-	}))
-
-	for _, tx := range txs {
-		_, ok := env.state.EvmTxByHash(tx.EVMHash)
-		require.False(t, ok)
-	}
-	require.Equal(t, nonce+uint64(len(txs)), app.EvmNonce(addr))
-}
-
 func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
@@ -679,7 +761,7 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 	cfg := app.Cfg()
 	cfg.AllowEmptyBlocks = true
 	cfg.BlockInterval = 10 * time.Millisecond
-	env, registry, keys := newTestEnvN(t, rng, 2, cfg, proxy.NewEVM(app))
+	env, registry, keys := newTestEnvN(t, rng, 2, cfg, app)
 	a, b := keys[0], keys[1]
 	availState := env.consensus.Avail()
 
@@ -698,9 +780,9 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 			return err
 		}
 
-		addr := common.Address{1}
+		addr, _ := app.NewAccount(rng)
 		stuck := env.genTx(rng, addr, app.EvmNonce(addr))
-		if _, err := env.state.InsertTx(ctx, stuck.encode()); err != nil {
+		if err := env.state.InsertTx(ctx, stuck); err != nil {
 			return err
 		}
 
@@ -725,8 +807,8 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 			}
 		}
 
-		if _, err := env.state.TryInsertTx(ctx, env.genTx(rng, addr, app.EvmNonce(addr)).encode()); !errors.Is(err, ErrNotProducing) {
-			return fmt.Errorf("TryInsertTx after leave: got %v, want ErrNotProducing", err)
+		if err := env.state.InsertTx(ctx, env.genTx(rng, addr, app.EvmNonce(addr))); !errors.Is(err, ErrNotProducing) {
+			return fmt.Errorf("InsertTx after leave: got %v, want ErrNotProducing", err)
 		}
 
 		if err := registry.TestPushEpoch(1, map[types.PublicKey]uint64{a.Public(): 1, b.Public(): 1}); err != nil {
@@ -743,7 +825,7 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 		if _, err = availState.Block(ctx, got, 0); err != nil {
 			return err
 		}
-		_, err = env.state.InsertTx(ctx, env.genTx(rng, addr, app.EvmNonce(addr)).encode())
+		err = env.state.InsertTx(ctx, env.genTx(rng, addr, app.EvmNonce(addr)))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -754,18 +836,16 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 func TestInsertTx_WithoutSession(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), proxy.NewEVM(app))
+	env := newTestEnv(t, rng, app.Cfg(), app)
 	tx := env.fullTx(rng, app).encode()
-	_, err := env.state.InsertTx(t.Context(), tx)
-	require.ErrorIs(t, err, ErrNotProducing)
-	_, err = env.state.TryInsertTx(t.Context(), tx)
+	err := env.state.InsertTx(t.Context(), env.parseTx(tx))
 	require.ErrorIs(t, err, ErrNotProducing)
 }
 
 // fullTx returns a tx that alone fills a block, so every admitted one seals the previous block.
 func (env *testEnv) fullTx(rng utils.Rng, app *testApp) *txSpec {
 	addr, nonce := app.NewAccount(rng)
-	tx := env.genTx(rng, addr, nonce)
+	tx := env.genTxSpec(rng, addr, nonce)
 	tx.GasWanted = env.state.cfg.MaxGasWantedPerBlock
 	tx.GasEstimated = tx.GasWanted
 	return tx
@@ -775,13 +855,11 @@ func (env *testEnv) fullTx(rng utils.Rng, app *testApp) *txSpec {
 func (env *testEnv) fillMempool(ctx context.Context, rng utils.Rng, app *testApp) error {
 	env.pauseExecution()
 	for range avail.BlocksPerLane + 1 {
-		if _, err := env.state.TryInsertTx(ctx, env.fullTx(rng, app).encode()); err != nil {
+		if err := env.state.InsertTx(ctx, env.parseTx(env.fullTx(rng, app).encode())); err != nil {
 			return err
 		}
 	}
-	if _, err := env.state.TryInsertTx(ctx, env.fullTx(rng, app).encode()); !errors.Is(err, errMempoolFull) {
-		return fmt.Errorf("TryInsertTx on full mempool: got %v, want errMempoolFull", err)
-	}
+
 	return nil
 }
 
@@ -807,7 +885,7 @@ func (env *testEnv) enqueueInserters(ctx context.Context, s scope.Scope, rng uti
 	for range n {
 		tx := env.fullTx(rng, app)
 		s.Spawn(func() error {
-			_, err := env.state.InsertTx(ctx, tx.encode())
+			err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
 			if !errors.Is(err, want) {
 				return fmt.Errorf("InsertTx(): got %v, want %v", err, want)
 			}
@@ -822,7 +900,7 @@ func (env *testEnv) enqueueInserters(ctx context.Context, s scope.Scope, rng uti
 func TestInsertTx_AdmissionAfterExecution(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), proxy.NewEVM(app))
+	env := newTestEnv(t, rng, app.Cfg(), app)
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -840,7 +918,7 @@ func TestInsertTx_AdmissionAfterExecution(t *testing.T) {
 			for range n {
 				tx := env.fullTx(rng, app)
 				s.Spawn(func() error {
-					if _, err := env.state.InsertTx(ctx, tx.encode()); err != nil {
+					if err := env.state.InsertTx(ctx, env.parseTx(tx.encode())); err != nil {
 						return err
 					}
 					return utils.Send(ctx, admitted, tx)
@@ -855,15 +933,8 @@ func TestInsertTx_AdmissionAfterExecution(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				got, ok := env.state.EvmTxByHash(tx.EVMHash)
-				if !ok {
-					if app.EvmNonce(tx.Address) != tx.Nonce+1 {
-						return fmt.Errorf("admitted transaction neither pending nor executed")
-					}
-					continue
-				}
-				if err := utils.TestDiff(tx.encode(), got); err != nil {
-					return err
+				if got, want := env.state.EvmNextPendingNonce(tx.Address), tx.Nonce+1; got != want {
+					return fmt.Errorf("admitted transaction nonce: got %v, want %v", got, want)
 				}
 			}
 			return nil
@@ -878,7 +949,7 @@ func TestInsertTx_AdmissionAfterExecution(t *testing.T) {
 func TestInsertTx_QueuesWithoutRPCAdmission(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), proxy.NewEVM(app))
+	env := newTestEnv(t, rng, app.Cfg(), app)
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -900,4 +971,33 @@ func TestInsertTx_QueuesWithoutRPCAdmission(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+func (a *testApp) Info() *abevm.ResponseInfo {
+	for inner := range a.inner.Lock() {
+		return &abevm.ResponseInfo{LastBlockAppHash: slices.Clone(inner.appHash)}
+	}
+	panic("unreachable")
+}
+
+func newTestSigner(chainID uint64, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+}
+
+func pendingTxCount(s *State) int {
+	mp, ok := s.mempool.Load().Get()
+	if !ok {
+		return 0
+	}
+	for m := range mp.inner.Lock() {
+		if m.closed {
+			return 0
+		}
+		return len(m.nextBlock.rawTxs)
+	}
+	panic("unreachable")
+}
+
+func (env *testEnv) parseTx(raw []byte) abevm.EvmTxRaw {
+	return utils.OrPanic1(env.signer.ParseTx(raw))
 }

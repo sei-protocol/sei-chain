@@ -4,7 +4,7 @@ const {uniq} = require("lodash");
 const hre = require('hardhat');
 const { ethers, upgrades } = hre;
 const { getImplementationAddress } = require('@openzeppelin/upgrades-core');
-const { deployEvmContract, setupSigners, fundAddress, mineTransferBlock, waitForReceipt, waitForCondition } = require("./lib")
+const { deployEvmContract, setupSigners, fundAddress, mineTransferBlock, waitForReceipt, waitForCondition, isEvmOnlyChain, EVM_RPC_URL } = require("./lib")
 const axios = require("axios");
 const { default: BigNumber } = require("bignumber.js");
 
@@ -566,6 +566,10 @@ describe("EVM Test", function () {
       });
 
       it("Should work for BLOBBASEFEE opcode", async function () {
+        // EVM-only's blob base fee is 0, below Ethereum's minimum of 1 (CON-598).
+        if (await isEvmOnlyChain()) {
+          this.skip();
+        }
 
         const blobBaseFee = await evmTester.getBlobBaseFee();
         expect(blobBaseFee).to.deep.equal(BigInt(1));
@@ -625,7 +629,8 @@ describe("EVM Test", function () {
 
       it("Should fail if insufficient gas is provided", async function () {
         const zero = ethers.parseUnits('0', 'ether')
-        // 1 wei << 1 gwei minimum, so pre-flight estimateGas rejects; the await is load-bearing.
+        // 1 wei is below the base fee, so the pre-flight estimateGas refuses the transaction; the
+        // await is load-bearing.
         await expect(owner.sendTransaction({
           to: owner.address,
           gasPrice: 1,
@@ -672,6 +677,11 @@ describe("EVM Test", function () {
         ];
 
         it("Check base fee on the right block", async function () {
+          // EVM-only sets a block's base fee from the gas use of the block KeyBaseFeeLag before it,
+          // two at genesis, so the heavy block's child does not yet run at a raised base fee.
+          if (await isEvmOnlyChain()) {
+            this.skip();
+          }
           await delay()
           // Drive real blocks until base fee decays back to 1 gwei.
           let iterations = 0
@@ -1330,7 +1340,7 @@ describe("EVM Validations ", function() {
         gasLimit: 21000,
         maxFeePerGas: 400000000000})
 
-      const nodeUrl = 'http://localhost:8545';
+      const nodeUrl = EVM_RPC_URL;
       const response = await axios.post(nodeUrl, {
         method: 'eth_sendRawTransaction',
         params: [signedTx],
@@ -1354,7 +1364,7 @@ describe("EVM Validations ", function() {
         gasPrice: 1000000000000,
         gasLimit: 21000})
 
-      const nodeUrl = 'http://localhost:8545';
+      const nodeUrl = EVM_RPC_URL;
       const response = await axios.post(nodeUrl, {
         method: 'eth_sendRawTransaction',
         params: [signedTx],
@@ -1377,7 +1387,7 @@ describe("EVM Validations ", function() {
         gasPrice: 1000000000000,
         gasLimit: 21000})
 
-      const nodeUrl = 'http://localhost:8545';
+      const nodeUrl = EVM_RPC_URL;
       const response = await axios.post(nodeUrl, {
         method: 'eth_sendRawTransaction',
         params: [signedTx],
@@ -1539,6 +1549,10 @@ describe("SSTORE Gas Discrepancy Test", function() {
 
     // Verify we found at least one SSTORE
     expect(sstoreOps.length).to.be.greaterThan(0, "Should find at least one SSTORE operation");
+    // The EVM-only chain charges a cold slot access plus 72,000 for a write to a new slot.
+    if (await isEvmOnlyChain()) {
+      expect(sstoreOps[0].gasCostField).to.equal(2100 + 72000);
+    }
   });
 
   it("should compare gas with callTracer (matches Go auditor)", async function() {
@@ -1573,7 +1587,11 @@ describe("SSTORE Gas Discrepancy Test", function() {
 
   it("should reproduce mismatch by changing param between execution and trace", async function() {
     this.timeout(120000); // 2 minutes for governance proposals
-    
+    // The EVM-only chain serves no Cosmos governance, and the SSTORE gas cost is not a param it governs.
+    if (await isEvmOnlyChain()) {
+      this.skip();
+    }
+
     const { proposeParamChange, passProposal } = require("./lib.js");
     
     // 1. First, ensure param is set to a known high value (72000)

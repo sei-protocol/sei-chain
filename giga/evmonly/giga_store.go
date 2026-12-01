@@ -8,12 +8,12 @@ import (
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
-
-const maxGigaStoreBlockNumber = uint64(1<<63 - 1)
 
 var errMissingStateStore = errors.New("executor requires a state store")
 
@@ -22,21 +22,22 @@ var _ StateReader = gigaSnapshotStateReader{}
 // BlockChangeSetEncoder contributes non-EVM writes that are committed in the
 // same CommitStateChanges call as the block's EVM state changes, so they are
 // durable, rolled back and replayed together with that state. It is called
-// after execution with the block's context and result, which it must treat as
-// immutable. A write to the EVM module fails the commit.
+// after execution with the block's context, the state the block executed
+// against, and the block's result, which it must treat as immutable. A write to
+// the EVM module fails the commit.
 //
 // What it returns must not alias the result, since the commit outlives the block.
-type BlockChangeSetEncoder func(BlockContext, *BlockResult) ([]gigatypes.MiscChange, error)
+type BlockChangeSetEncoder func(BlockContext, StateReader, *BlockResult) ([]gigatypes.MiscChange, error)
 
 func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req PreparedBlock) (*BlockResult, error) {
 	stateStore := e.stateStore
 	if stateStore == nil {
 		return nil, errMissingStateStore
 	}
-	if req.Context.Number > maxGigaStoreBlockNumber {
+	blockNumber, ok := utils.SafeCast[int64](req.Context.Number)
+	if !ok {
 		return nil, fmt.Errorf("giga store block number %d exceeds int64", req.Context.Number)
 	}
-	blockNumber := int64(req.Context.Number) //nolint:gosec // G115: bounded by maxGigaStoreBlockNumber above.
 
 	// Store-backed execution is serialized so two blocks cannot share a stale
 	// snapshot or overlap CommitStateChanges. Callers still submit block heights
@@ -65,23 +66,28 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	// The previous block's commit may still be running, and this view cannot see it: a view "never
 	// observes writes made after the view was opened". The overlay supplies exactly that block's
 	// changes, so execution reads the state its predecessor produced without waiting for the write.
-	var source StateReader = gigaSnapshotStateReader{
+	source := pending.overlay(gigaSnapshotStateReader{
 		snapshot:     snapshot,
 		missingState: e.missingState,
-	}
-	source = pending.overlay(source)
+	})
+
+	ordered := req.orderTxs(source)
 
 	e.blockPhases.SetPhase(phaseExecute)
-	result, err := e.executePreparedBlock(ctx, req, source)
+	result, err := e.executeOrderedBlock(ctx, ordered, source)
 	if err != nil {
 		return nil, err
 	}
-	ok := false
+	ok = false
 	defer func() {
 		if !ok {
 			result.Release()
 		}
 	}()
+	finalized, err := finalizeBlock(ordered, result)
+	if err != nil {
+		return nil, fmt.Errorf("finalize block %d: %w", req.Context.Number, err)
+	}
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -100,7 +106,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	var misc []gigatypes.MiscChange
 	if e.blockChangeSetEncoder != nil {
 		e.blockPhases.SetPhase(phaseEncodeChangesets)
-		misc, err = e.blockChangeSetEncoder(req.Context, result)
+		misc, err = e.blockChangeSetEncoder(req.Context, source, result)
 		if err != nil {
 			return nil, fmt.Errorf("encode block changes for block %d: %w", req.Context.Number, err)
 		}
@@ -110,18 +116,19 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	}
 	if receiptStore := e.receiptStore; receiptStore != nil {
 		e.blockPhases.SetPhase(phaseEncodeReceipts)
-		records, err := e.receiptRecordsParallel(ctx, req.Context.Number, result)
+		records, err := e.receiptRecordsParallel(ctx, finalized)
 		if err != nil {
 			return nil, fmt.Errorf("encode receipts for block %d: %w", req.Context.Number, err)
 		}
 		e.blockPhases.SetPhase(phaseWriteReceipts)
-		if err := receiptStore.SetReceipts(newReceiptContext(ctx, blockNumber), records); err != nil {
+		receiptCtx := receiptdb.WithBlockBaseFee(newReceiptContext(ctx, blockNumber), req.Context.BaseFee)
+		if err := receiptStore.SetReceipts(receiptCtx, records); err != nil {
 			return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
 		}
 	}
 	if receiptHasher := e.receiptHasher; receiptHasher != nil {
 		e.blockPhases.SetPhase(phaseSubmitReceiptHash)
-		if err := receiptHasher.Submit(ctx, req.Context.Number, nonceConsumingReceipts(result)); err != nil {
+		if err := receiptHasher.Submit(ctx, req.Context.Number, finalized.receipts); err != nil {
 			return nil, fmt.Errorf("submit receipts to be hashed for block %d: %w", req.Context.Number, err)
 		}
 	}
@@ -137,6 +144,13 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	if err := e.startPipelineCommit(blockNumber, misc, &result.ChangeSet); err != nil {
 		return nil, fmt.Errorf("commit state changes for block %d: %w", req.Context.Number, err)
 	}
+	// A restart replays blocks the archive may already hold.
+	if store := e.archive; store != nil && req.Context.Number > store.LatestBlock() {
+		if err := store.ArchiveBlock(ctx, archiveBlock(finalized)); err != nil {
+			return nil, fmt.Errorf("archive block %d: %w", req.Context.Number, err)
+		}
+	}
+	logRejectedTxs(ctx, ordered.Context, ordered.Txs, result)
 	ok = true
 	return result, nil
 }
@@ -239,10 +253,12 @@ func (e *Executor) startPipelineCommit(blockNumber int64, misc []gigatypes.MiscC
 		e.pipelineMu.Unlock()
 		return failure
 	}
-	e.pipelineIndex = newPendingIndex(pending)
+	index := newPendingIndex(pending)
+	e.pipelineIndex = index
 	e.pipelineDone = done
 	e.pipelineErr = nil
 	e.pipelineMu.Unlock()
+	e.recordExecutedChanges(uint64(blockNumber), index) //nolint:gosec // blockNumber is non-negative.
 
 	go func() {
 		err := e.stateStore.CommitStateChanges(blockNumber, pending)
@@ -309,6 +325,12 @@ func (r gigaSnapshotStateReader) ReadAccount(addr common.Address) (AccountState,
 // GetState reads addr's slot from the snapshot, whether or not addr has an account there.
 func (r gigaSnapshotStateReader) GetState(addr common.Address, key common.Hash) common.Hash {
 	return r.snapshot.GetStorage(addr, key)
+}
+
+// StoredBalance returns addr's balance in the snapshot, 0 when it has no account row.
+func (r gigaSnapshotStateReader) StoredBalance(addr common.Address) *big.Int {
+	balance := r.snapshot.GetBalance(addr)
+	return new(big.Int).SetBytes(balance[:])
 }
 
 // useMissingState reports whether addr's balance, nonce and code must be served

@@ -315,7 +315,11 @@ func (a *BlockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash rpc.Block
 		}
 		txHashes := typedTxHashesOf(block, msgs)
 		// Place every receipt from one walk; a walk per receipt is quadratic in the block's tx count.
-		positions := evmTxPositions(ctxProvider(height), block, msgs, a.keeper, a.cacheCreationMutex, a.globalBlockCache)
+		sdkCtx, err := ctxAtHeight(ctxProvider, height)
+		if err != nil {
+			return nil, err
+		}
+		positions := evmTxPositions(sdkCtx, block, msgs, a.keeper, a.cacheCreationMutex, a.globalBlockCache)
 
 		// Get tx receipts for all hashes in parallel, with a hard cap on the
 		// goroutine fan-out, so a block with a very large number of txs
@@ -406,15 +410,9 @@ func encodeTmBlock(
 	if err != nil {
 		return nil, err
 	}
-	var baseFeePerGas *big.Int
-	if block.Block.Height > 1 {
-		prevCtx, err := ctxAtHeight(ctxProvider, block.Block.Height-1)
-		if err != nil {
-			return nil, err
-		}
-		baseFeePerGas = k.GetNextBaseFeePerGas(prevCtx).TruncateInt().BigInt()
-	} else {
-		baseFeePerGas = types.DefaultMinFeePerGas.TruncateInt().BigInt()
+	baseFeePerGas, err := pickHeadBaseFee(k.GetNextBaseFeePerGas, ctxProvider, block.Block.Height)
+	if err != nil {
+		return nil, err
 	}
 	chainConfig := types.DefaultChainConfig().EthereumConfig(k.ChainID(ctx))
 	transactions := []any{}

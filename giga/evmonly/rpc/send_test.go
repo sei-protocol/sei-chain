@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -18,20 +19,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
 func TestSendRawTransaction(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
-	var broadcastRaw []byte
+	_, raw := testSignedTransaction(t)
+	returnedHash := common.HexToHash("0x1234")
+	var broadcastRaw abevm.RawTx
 	backend := &testBackend{
-		broadcast: func(_ context.Context, req *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			broadcastRaw = append([]byte(nil), req.Tx...)
-			return &coretypes.ResultBroadcastTx{}, nil
+		insertTx: func(_ context.Context, req abevm.RawTx) (common.Hash, error) {
+			broadcastRaw = append(abevm.RawTx(nil), req...)
+			return returnedHash, nil
 		},
-		proxy: utils.None[*ethrpc.Client](),
 	}
 	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
@@ -44,7 +44,7 @@ func TestSendRawTransaction(t *testing.T) {
 
 	var got common.Hash
 	require.NoError(t, client.CallContext(t.Context(), &got, "eth_sendRawTransaction", hexutil.Bytes(raw)))
-	require.Equal(t, tx.Hash(), got)
+	require.Equal(t, returnedHash, got)
 	require.Equal(t, raw, broadcastRaw)
 
 	var accounts any
@@ -54,180 +54,79 @@ func TestSendRawTransaction(t *testing.T) {
 	require.ErrorContains(t, err, "method status does not exist")
 }
 
-func TestRejectsInvalidTransaction(t *testing.T) {
-	backend := &testBackend{
-		broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			t.Fatal("invalid transaction reached broadcaster")
-			return nil, nil
-		},
-		proxy: utils.None[*ethrpc.Client](),
-	}
-	_, err := newSendAPI(backend, 1).SendRawTransaction(t.Context(), hexutil.Bytes{0x01, 0x02})
-	require.Error(t, err)
-}
-
 func TestReturnsCheckTxRejection(t *testing.T) {
 	_, raw := testSignedTransaction(t)
 	backend := &testBackend{
-		broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			return &coretypes.ResultBroadcastTx{Code: 1, Log: "bad nonce"}, nil
+		insertTx: func(context.Context, abevm.RawTx) (common.Hash, error) {
+			return common.Hash{}, errors.New("bad nonce")
 		},
-		proxy: utils.None[*ethrpc.Client](),
 	}
-	_, err := newSendAPI(backend, 1).SendRawTransaction(t.Context(), raw)
+	_, err := newSendAPI(backend, 1).SendRawTransaction(t.Context(), hexutil.Bytes(raw))
 	require.EqualError(t, err, "bad nonce")
+}
+
+func TestSendRawTransactionWrongChainID(t *testing.T) {
+	chainID := big.NewInt(713700)
+	wrongChainID := big.NewInt(74565)
+	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID), 0, 1)
+	backend := &testBackend{
+		insertTx: func(_ context.Context, raw abevm.RawTx) (common.Hash, error) {
+			_, err := signer.ParseTx(raw)
+			require.ErrorIs(t, err, ethtypes.ErrInvalidChainId)
+			return common.Hash{}, err
+		},
+	}
+	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	require.NoError(t, err)
+	t.Cleanup(handler.Stop)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client, err := ethrpc.DialHTTP(server.URL)
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	for _, txData := range []ethtypes.TxData{
+		&ethtypes.LegacyTx{To: &to, Gas: 21000, GasPrice: big.NewInt(1_000_000_000)},
+		&ethtypes.DynamicFeeTx{ChainID: wrongChainID, To: &to, Gas: 21000, GasFeeCap: big.NewInt(1_000_000_000)},
+	} {
+		tx, err := ethtypes.SignTx(ethtypes.NewTx(txData), ethtypes.LatestSignerForChainID(wrongChainID), key)
+		require.NoError(t, err)
+		raw, err := tx.MarshalBinary()
+		require.NoError(t, err)
+		var hash common.Hash
+		err = client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", hexutil.Bytes(raw))
+		require.EqualError(t, err, "invalid chain-id")
+		var rpcErr ethrpc.Error
+		require.ErrorAs(t, err, &rpcErr)
+		require.Equal(t, -32000, rpcErr.ErrorCode())
+	}
 }
 
 func TestSendRawTransactionBroadcastError(t *testing.T) {
 	_, raw := testSignedTransaction(t)
 	want := errors.New("mempool full")
 	backend := &testBackend{
-		broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			return nil, want
+		insertTx: func(context.Context, abevm.RawTx) (common.Hash, error) {
+			return common.Hash{}, want
 		},
-		proxy: utils.None[*ethrpc.Client](),
 	}
 
-	// Test: BroadcastTx fails.
-	_, err := newSendAPI(backend, 1).SendRawTransaction(t.Context(), raw)
+	// Test: InsertTx fails.
+	_, err := newSendAPI(backend, 1).SendRawTransaction(t.Context(), hexutil.Bytes(raw))
 
 	// Verify: that error is returned as-is.
 	require.ErrorIs(t, err, want)
 }
 
-func TestSendRawTransactionMissingBroadcastResponse(t *testing.T) {
-	_, raw := testSignedTransaction(t)
-	backend := &testBackend{
-		broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			return nil, nil
-		},
-		proxy: utils.None[*ethrpc.Client](),
-	}
-
-	// Test: BroadcastTx returns a nil result without error.
-	_, err := newSendAPI(backend, 1).SendRawTransaction(t.Context(), raw)
-
-	// Verify: treated as a missing response, not a success.
-	require.EqualError(t, err, "missing broadcast response")
-}
-
-func TestSendRawTransactionRejectedWithoutLog(t *testing.T) {
-	_, raw := testSignedTransaction(t)
-	backend := &testBackend{
-		broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			return &coretypes.ResultBroadcastTx{Code: 7}, nil
-		},
-		proxy: utils.None[*ethrpc.Client](),
-	}
-
-	// Test: CheckTx rejection with an empty log.
-	_, err := newSendAPI(backend, 1).SendRawTransaction(t.Context(), raw)
-
-	// Verify: the numeric code is used as the message.
-	require.EqualError(t, err, "transaction rejected with code 7")
-}
-
-// The sender recovered for a locally handled transaction stays remembered only if the
-// transaction is admitted.
-func TestSendRawTransactionKeepsTheSenderOfAnAdmittedTxOnly(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
-	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(tx.ChainId()), tx)
-	require.NoError(t, err)
-	for _, tc := range []struct {
-		code uint32
-		want map[common.Hash]common.Address
-	}{
-		{code: abci.CodeTypeOK, want: map[common.Hash]common.Address{tx.Hash(): sender}},
-		{code: 1, want: map[common.Hash]common.Address{}},
-	} {
-		backend := &testBackend{
-			broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-				return &coretypes.ResultBroadcastTx{Code: tc.code}, nil
-			},
-			proxy:        utils.None[*ethrpc.Client](),
-			proxyEnabled: true,
-		}
-		_, _ = newSendAPI(backend, 1).SendRawTransaction(t.Context(), raw)
-		require.Equal(t, tc.want, backend.senders, "code %d", tc.code)
-	}
-}
-
-func TestSendRawTransactionSurfacesProxyError(t *testing.T) {
-	_, raw := testSignedTransaction(t)
-	remoteHandler := ethrpc.NewServer()
-	require.NoError(t, remoteHandler.RegisterName("eth", &testRemoteSendAPI{
-		sendErr: errors.New("shard owner rejected"),
-	}))
-	t.Cleanup(remoteHandler.Stop)
-	remoteServer := httptest.NewServer(remoteHandler)
-	t.Cleanup(remoteServer.Close)
-	remoteClient, err := ethrpc.DialHTTP(remoteServer.URL)
-	require.NoError(t, err)
-	t.Cleanup(remoteClient.Close)
-	backend := &testBackend{
-		broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			t.Fatal("failed proxy reached local broadcaster")
-			return nil, nil
-		},
-		proxy: utils.Some(remoteClient),
-	}
-
-	// Test: the shard-owner eth_sendRawTransaction call fails.
-	_, err = newSendAPI(backend, 1).SendRawTransaction(t.Context(), raw)
-
-	// Verify: that remote error is returned.
-	require.ErrorContains(t, err, "shard owner rejected")
-}
-
-type testRemoteSendAPI struct {
-	send    func(hexutil.Bytes) common.Hash
-	sendErr error
-}
-
-func (api *testRemoteSendAPI) SendRawTransaction(input hexutil.Bytes) (common.Hash, error) {
-	if api.sendErr != nil {
-		return common.Hash{}, api.sendErr
-	}
-	return api.send(input), nil
-}
-
-func TestProxiesTransactionToShardOwner(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
-	var proxiedRaw hexutil.Bytes
-	remoteHandler := ethrpc.NewServer()
-	require.NoError(t, remoteHandler.RegisterName("eth", &testRemoteSendAPI{
-		send: func(input hexutil.Bytes) common.Hash {
-			proxiedRaw = append(hexutil.Bytes(nil), input...)
-			return tx.Hash()
-		},
-	}))
-	t.Cleanup(remoteHandler.Stop)
-	remoteServer := httptest.NewServer(remoteHandler)
-	t.Cleanup(remoteServer.Close)
-	remoteClient, err := ethrpc.DialHTTP(remoteServer.URL)
-	require.NoError(t, err)
-	t.Cleanup(remoteClient.Close)
-
-	backend := &testBackend{
-		broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			t.Fatal("proxied transaction reached local broadcaster")
-			return nil, nil
-		},
-		proxy: utils.Some(remoteClient),
-	}
-	got, err := newSendAPI(backend, 1).SendRawTransaction(t.Context(), raw)
-	require.NoError(t, err)
-	require.Equal(t, tx.Hash(), got)
-	require.Equal(t, hexutil.Bytes(raw), proxiedRaw)
-}
-
-func testSignedTransaction(t *testing.T) (*ethtypes.Transaction, []byte) {
+func testSignedTransaction(t *testing.T) (*ethtypes.Transaction, abevm.RawTx) {
 	t.Helper()
 	return testSignedTransactionWithNonce(t, 0)
 }
 
 // testSignedTransactionWithNonce varies the nonce so callers can get several distinct hashes.
-func testSignedTransactionWithNonce(t *testing.T, nonce uint64) (*ethtypes.Transaction, []byte) {
+func testSignedTransactionWithNonce(t *testing.T, nonce uint64) (*ethtypes.Transaction, abevm.RawTx) {
 	t.Helper()
 	key, err := crypto.HexToECDSA("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	require.NoError(t, err)
@@ -246,20 +145,6 @@ func testSignedTransactionWithNonce(t *testing.T, nonce uint64) (*ethtypes.Trans
 	return tx, raw
 }
 
-func TestSkipsShardLookupWithoutProxies(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
-	backend := &testBackend{
-		broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			return &coretypes.ResultBroadcastTx{}, nil
-		},
-		proxy: utils.None[*ethrpc.Client](),
-	}
-	got, err := newSendAPI(backend, 1).SendRawTransaction(t.Context(), raw)
-	require.NoError(t, err)
-	require.Equal(t, tx.Hash(), got)
-	require.Zero(t, backend.proxyCalls)
-}
-
 func TestSendConcurrencyLimitSharedByHTTPAndWebsocket(t *testing.T) {
 	_, raw := testSignedTransaction(t)
 	started := make(chan struct{}, 2)
@@ -267,16 +152,15 @@ func TestSendConcurrencyLimitSharedByHTTPAndWebsocket(t *testing.T) {
 	var release sync.Once
 	unblock := func() { release.Do(func() { close(gate) }) }
 	backend := &testBackend{
-		broadcast: func(ctx context.Context, _ *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
+		insertTx: func(ctx context.Context, _ abevm.RawTx) (common.Hash, error) {
 			started <- struct{}{}
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return common.Hash{}, ctx.Err()
 			case <-gate:
-				return &coretypes.ResultBroadcastTx{}, nil
+				return common.Hash{}, nil
 			}
 		},
-		proxy: utils.None[*ethrpc.Client](),
 	}
 	limits := noRPCLimits
 	limits.MaxConcurrentSendCalls = 1
@@ -320,39 +204,51 @@ func TestSendConcurrencyLimitSharedByHTTPAndWebsocket(t *testing.T) {
 }
 
 func TestSendConcurrencySlotReleasedOnError(t *testing.T) {
-	_, raw := testSignedTransaction(t)
-	want := errors.New("broadcast failed")
-	backend := &testBackend{
-		broadcast: func(ctx context.Context, _ *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			return nil, want
-		},
-		proxy: utils.None[*ethrpc.Client](),
-	}
-	api := newSendAPI(backend, 1)
-	_, err := api.SendRawTransaction(t.Context(), nil)
-	require.Error(t, err)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err = api.SendRawTransaction(ctx, raw)
-	require.ErrorIs(t, err, context.Canceled)
-	for range 2 {
-		_, err = api.SendRawTransaction(t.Context(), raw)
+	synctest.Test(t, func(t *testing.T) {
+		_, raw := testSignedTransaction(t)
+		want := errors.New("broadcast failed")
+		block := true
+		backend := &testBackend{
+			insertTx: func(ctx context.Context, input abevm.RawTx) (common.Hash, error) {
+				if len(input) > 0 && block {
+					<-ctx.Done()
+					return common.Hash{}, ctx.Err()
+				}
+				return common.Hash{}, want
+			},
+		}
+		api := newSendAPI(backend, 1)
+		_, err := api.SendRawTransaction(t.Context(), nil)
 		require.ErrorIs(t, err, want)
-	}
+		var callErr error
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			callCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			s.Spawn(func() error {
+				_, callErr = api.SendRawTransaction(callCtx, hexutil.Bytes(raw))
+				return nil
+			})
+			synctest.Wait()
+			cancel()
+			return nil
+		}))
+		require.ErrorIs(t, callErr, context.Canceled)
+		block = false
+		for range 2 {
+			_, err = api.SendRawTransaction(t.Context(), hexutil.Bytes(raw))
+			require.ErrorIs(t, err, want)
+		}
+	})
 }
 
 func TestZeroSendConcurrencyDisablesSubmission(t *testing.T) {
 	_, raw := testSignedTransaction(t)
 	var broadcasts atomic.Int64
 	backend := &testBackend{
-		broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
+		insertTx: func(context.Context, abevm.RawTx) (common.Hash, error) {
 			broadcasts.Add(1)
-			return &coretypes.ResultBroadcastTx{}, nil
+			return common.Hash{}, nil
 		},
-		proxy: utils.None[*ethrpc.Client](),
 	}
 	limits := noRPCLimits
 	limits.MaxConcurrentSendCalls = 0
@@ -370,7 +266,7 @@ func TestZeroSendConcurrencyDisablesSubmission(t *testing.T) {
 	require.NoError(t, err)
 	defer wsClient.Close()
 	for _, client := range []*ethrpc.Client{httpClient, wsClient} {
-		for _, input := range []hexutil.Bytes{raw, {1}} {
+		for _, input := range []hexutil.Bytes{hexutil.Bytes(raw), {1}} {
 			var hash common.Hash
 			err := client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", input)
 			var rpcErr ethrpc.Error

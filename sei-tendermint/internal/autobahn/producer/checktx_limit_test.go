@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"runtime"
 	"testing"
+	"testing/synctest"
 
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -24,28 +25,30 @@ type gatedCheckTx struct {
 type gatedApp struct {
 	*testApp
 	gate utils.Watch[*gatedCheckTx]
+	ctx  context.Context
 }
 
-func newGatedApp() *gatedApp {
+func newGatedApp(ctx context.Context) *gatedApp {
 	return &gatedApp{
 		testApp: newTestApp(),
+		ctx:     ctx,
 		gate:    utils.NewWatch(&gatedCheckTx{}),
 	}
 }
 
-func (a *gatedApp) CheckTx(ctx context.Context, req *proxy.RequestCheckTxV2) *proxy.ResponseCheckTxV2 {
+func (a *gatedApp) CheckTx(req abevm.EvmTx) (abevm.AdmittedTx, error) {
 	for g, ctrl := range a.gate.Lock() {
 		g.inflight += 1
 		g.maxSeen = max(g.maxSeen, g.inflight)
 		ctrl.Updated()
-		err := ctrl.WaitUntil(ctx, func() bool { return g.open })
+		err := ctrl.WaitUntil(a.ctx, func() bool { return g.open })
 		g.inflight -= 1
 		ctrl.Updated()
 		if err != nil {
-			return &proxy.ResponseCheckTxV2{ResponseCheckTx: &proxy.ResponseCheckTx{Code: 1, Log: err.Error()}}
+			return abevm.AdmittedTx{}, err
 		}
 	}
-	return a.testApp.CheckTx(ctx, req)
+	return a.testApp.CheckTx(req)
 }
 
 // waitInflight blocks until exactly n CheckTx calls are in flight.
@@ -76,26 +79,27 @@ func TestInsertTx_BoundsConcurrentCheckTx(t *testing.T) {
 	limit := uint64(2)
 	ctx := t.Context()
 	rng := utils.TestRng()
-	app := newGatedApp()
+	app := newGatedApp(ctx)
 	cfg := app.Cfg()
 	cfg.MaxConcurrentCheckTx = utils.Some(limit)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		env := newTestEnv(t, rng, cfg, proxy.NewEVM(app))
+		defer app.openGate()
+		env := newTestEnv(t, rng, cfg, app)
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
 			return err
 		}
 
 		const m = 6
-		txs := make([][]byte, 0, m)
+		txs := make([]abevm.EvmTxRaw, 0, m)
 		for range m {
 			addr, nonce := app.NewAccount(rng)
-			txs = append(txs, env.genTx(rng, addr, nonce).encode())
+			txs = append(txs, env.genTx(rng, addr, nonce))
 		}
 		if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			for _, tx := range txs {
 				s.Spawn(func() error {
-					_, err := env.state.InsertTx(ctx, tx)
+					err := env.state.InsertTx(ctx, tx)
 					return err
 				})
 			}
@@ -110,7 +114,7 @@ func TestInsertTx_BoundsConcurrentCheckTx(t *testing.T) {
 		if err := utils.TestDiff(limit, app.maxInflight()); err != nil {
 			return err
 		}
-		if err := utils.TestDiff(m, len(env.state.UnconfirmedTxs())); err != nil {
+		if err := utils.TestDiff(m, pendingTxCount(env.state)); err != nil {
 			return err
 		}
 		return nil
@@ -120,101 +124,70 @@ func TestInsertTx_BoundsConcurrentCheckTx(t *testing.T) {
 // Waiters cancelled while queued for a CheckTx permit return ctx error and
 // do not consume a permit, so later inserts still get through.
 func TestInsertTx_CancelledCheckTxWaiterReleasesPermit(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newGatedApp()
-	cfg := app.Cfg()
-	cfg.MaxConcurrentCheckTx = utils.Some[uint64](1)
-	env := newTestEnv(t, rng, cfg, proxy.NewEVM(app))
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-
-		newTx := func() []byte {
-			addr, nonce := app.NewAccount(rng)
-			return env.genTx(rng, addr, nonce).encode()
-		}
-		if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			holder := newTx()
-			s.Spawn(func() error {
-				_, err := env.state.InsertTx(ctx, holder)
-				return err
-			})
-			// The single permit is now held by holder, blocked in CheckTx.
-			if err := app.waitInflight(ctx, 1); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		rng := utils.TestRng()
+		app := newGatedApp(ctx)
+		cfg := app.Cfg()
+		cfg.MaxConcurrentCheckTx = utils.Some[uint64](1)
+		env := newTestEnv(t, rng, cfg, app)
+		require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+			s.SpawnBg(func() error { return env.Run(ctx) })
+			if _, err := env.waitForMempool(ctx); err != nil {
 				return err
 			}
-			waitCtx, cancel := context.WithCancel(ctx)
-			if err := scope.Run(waitCtx, func(ctx context.Context, s scope.Scope) error {
-				for range 4 {
-					tx := newTx()
-					s.Spawn(func() error {
-						_, err := env.state.InsertTx(ctx, tx)
-						if !errors.Is(err, context.Canceled) {
-							return fmt.Errorf("InsertTx() = %v, want context.Canceled", err)
-						}
-						return nil
-					})
+
+			newTx := func() abevm.EvmTxRaw {
+				addr, nonce := app.NewAccount(rng)
+				return env.genTx(rng, addr, nonce)
+			}
+			if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+				defer app.openGate()
+				holder := newTx()
+				s.Spawn(func() error {
+					err := env.state.InsertTx(ctx, holder)
+					return err
+				})
+				// The single permit is now held by holder, blocked in CheckTx.
+				if err := app.waitInflight(ctx, 1); err != nil {
+					return err
 				}
-				cancel()
-				return nil
+				waitCtx, cancel := context.WithCancel(ctx)
+				if err := scope.Run(waitCtx, func(ctx context.Context, s scope.Scope) error {
+					for range 4 {
+						tx := newTx()
+						s.Spawn(func() error {
+							err := env.state.InsertTx(ctx, tx)
+							if !errors.Is(err, context.Canceled) {
+								return fmt.Errorf("InsertTx() = %v, want context.Canceled", err)
+							}
+							return nil
+						})
+					}
+					synctest.Wait()
+					cancel()
+					return nil
+				}); err != nil {
+					return err
+				}
+				app.openGate()
+				// Once holder finishes, a fresh insert must acquire the permit.
+				err := env.state.InsertTx(ctx, newTx())
+				return err
 			}); err != nil {
 				return err
 			}
-			app.openGate()
-			// Once holder finishes, a fresh insert must acquire the permit.
-			_, err := env.state.InsertTx(ctx, newTx())
-			return err
-		}); err != nil {
-			return err
-		}
-		if err := utils.TestDiff(1, app.maxInflight()); err != nil {
-			return err
-		}
-		if err := utils.TestDiff(2, len(env.state.UnconfirmedTxs())); err != nil {
-			return err
-		}
-		return nil
-	}))
-}
-
-// TryInsertTx on a full mempool fails with errMempoolFull without running CheckTx.
-func TestTryInsertTx_FullSkipsCheckTx(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), proxy.NewEVM(app))
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-		if err := env.fillMempool(ctx, rng, app); err != nil {
-			return err
-		}
-
-		// On a full mempool, the capacity error wins over the app's rejection: an invalid tx
-		// gets the retryable errMempoolFull, not the CheckTx response it would get with room.
-		for _, tx := range [][]byte{env.fullTx(rng, app).encode(), {1}} {
-			calls := app.checked.Load()
-			resp, err := env.state.TryInsertTx(ctx, tx)
-			if resp != nil {
-				return fmt.Errorf("expected nil response")
-			}
-			if !errors.Is(err, errMempoolFull) {
-				return fmt.Errorf("unexpected error: got %v, want %v", err, errMempoolFull)
-			}
-			if err := utils.TestDiff(calls, app.checked.Load()); err != nil {
+			if err := utils.TestDiff(1, app.maxInflight()); err != nil {
 				return err
 			}
-		}
-		return nil
-	}))
+			if err := utils.TestDiff(2, pendingTxCount(env.state)); err != nil {
+				return err
+			}
+			return nil
+		}))
+	})
 }
 
-// An absent or zero limit resolves to at least one permit so inserts proceed.
 func TestConfig_MaxConcurrentCheckTxDefault(t *testing.T) {
 	cfg := &Config{}
 	require.True(t, cfg.maxConcurrentCheckTx() >= 1)

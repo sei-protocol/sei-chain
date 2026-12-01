@@ -3,6 +3,8 @@ package evmonly
 // Pins nativeStateDB SELFDESTRUCT semantics against the geth reference executor.
 
 import (
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"math/big"
 	"testing"
 
@@ -29,11 +31,11 @@ func runSelfDestructBehavior(t *testing.T, state *MemoryState, rawTx []byte) sdB
 	t.Helper()
 	cfg := Config{MinGasPrice: big.NewInt(0)}
 	ctx := blockContext(big.NewInt(testChainID))
-	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 	require.NoError(t, err)
 	result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
 		Context: ctx,
-		Txs:     [][]byte{rawTx},
+		Txs:     []abevm.RawTx{rawTx},
 	})
 	require.NoError(t, err)
 	state.ApplyChangeSet(result.ChangeSet)
@@ -73,7 +75,7 @@ func TestEVMOnlySelfDestructSemantics_Behavior(t *testing.T) {
 		requireAddressParity(t, state, run.geth.state, created, slot)
 		requireAddressParity(t, state, run.geth.state, beneficiary)
 		require.Equal(t, ethtypes.ReceiptStatusSuccessful, run.result.Txs[0].Status)
-		require.Equal(t, uint64(108_167), run.result.Txs[0].GasUsed)
+		require.Equal(t, uint64(160_167), run.result.Txs[0].GasUsed)
 		require.Empty(t, state.GetCode(created))
 		require.Equal(t, common.Hash{}, state.GetState(created, slot))
 		require.Equal(t, big.NewInt(0), state.GetBalance(created))
@@ -118,7 +120,7 @@ func TestEVMOnlySelfDestructSemantics_Behavior(t *testing.T) {
 		requireAddressParity(t, state, run.geth.state, created, slot)
 		requireAddressParity(t, state, run.geth.state, sender)
 		gasUsed := run.result.Txs[0].GasUsed
-		require.Equal(t, uint64(80_474), gasUsed)
+		require.Equal(t, uint64(132_474), gasUsed)
 		require.Equal(t, big.NewInt(0), state.GetBalance(created))
 		require.Empty(t, state.GetCode(created))
 		require.Equal(t, uint64(0), state.GetNonce(created))
@@ -139,7 +141,7 @@ func TestEVMOnlySelfDestructSemantics_Behavior(t *testing.T) {
 		requireExecutionParity(t, run.result, run.geth)
 		requireAddressParity(t, state, run.geth.state, created, slot)
 		requireAddressParity(t, state, run.geth.state, beneficiary)
-		require.Equal(t, uint64(108_167), run.result.Txs[0].GasUsed)
+		require.Equal(t, uint64(160_167), run.result.Txs[0].GasUsed)
 		require.Equal(t, big.NewInt(1777), state.GetBalance(beneficiary))
 		require.Equal(t, big.NewInt(0), state.GetBalance(created))
 		require.Empty(t, state.GetCode(created))

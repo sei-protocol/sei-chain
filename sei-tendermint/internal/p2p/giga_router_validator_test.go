@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math/big"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -11,23 +12,27 @@ import (
 	"testing"
 	"time"
 
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	dbm "github.com/tendermint/tm-db"
+	"golang.org/x/time/rate"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
-	dbm "github.com/tendermint/tm-db"
-	"golang.org/x/time/rate"
 )
 
 func TestGigaRouter_FinalizeBlocks(t *testing.T) {
@@ -51,11 +56,13 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 		addrs[cfg.validatorKey.Public()] = cfg.GigaNodeAddr()
 	}
 	genDoc := &types.GenesisDoc{
-		ChainID:       "giga-router-test",
-		InitialHeight: rng.Int63n(100000) + 1,
-		AppState:      testAppStateJSON(rng),
+		ChainID:         "giga-router-test",
+		InitialHeight:   rng.Int63n(100000) + 1,
+		AppState:        testAppStateJSON(rng),
+		ConsensusParams: testGigaConsensusParams(),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
+	registry := testGenesisEpochs(t, genDoc, addrs)
 
 	err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		var apps []*testApp
@@ -67,8 +74,8 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			nodeInfo.ListenAddr = cfg.addr.String()
 			nodeInfo.Network = genDoc.ChainID
 			e := Endpoint{AddrPort: cfg.addr}
-			app := newTestApp()
-			proxyApp := proxy.NewEVM(app)
+			app := newTestApp(genDoc.AppState)
+			proxyApp := abevm.NewProxy(app)
 			// In giga mode the CometBFT handshaker is skipped; the executor
 			// calls InitChain itself on fresh start.
 			dir := t.TempDir()
@@ -94,12 +101,14 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				GenDoc:             genDoc,
 				EnableEvmProxy:     true,
 			}
-			executor := newTestExecutor(&commonCfg, blockStore)
-			dataState, err := BuildDataState(&commonCfg, blockStore)
+			signer := newTestSigner(proxyApp.EvmChainID(), 0)
+			executor := newTestExecutor(&commonCfg, blockStore, signer)
+			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
 			if err != nil {
 				return fmt.Errorf("BuildDataState[%v]: %w", i, err)
 			}
 			giga, err := NewGigaValidatorRouter(&GigaValidatorConfig{
+				EVMRPC:                 testEVMRPCURL(),
 				GigaRouterCommonConfig: commonCfg,
 				ValidatorKey:           cfg.validatorKey,
 				ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
@@ -112,7 +121,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 					BlockInterval:           100 * time.Millisecond,
 					AllowEmptyBlocks:        false,
 				},
-			}, cfg.nodeKey, dataState)
+			}, cfg.nodeKey, dataState, signer)
 			if err != nil {
 				return fmt.Errorf("NewGigaValidatorRouter[%v]: %w", i, err)
 			}
@@ -141,17 +150,18 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			executors = append(executors, executor)
 			var txs [][]byte
 			for range maxTxsPerBlock * blocksPerLane {
-				tx := utils.GenBytes(rng, 100)
+				signed := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{Gas: 1, Data: utils.GenBytes(rng, 100)}), ethtypes.LatestSignerForChainID(big.NewInt(1)), utils.OrPanic1(crypto.ToECDSA(utils.GenBytes(rng, 32)))))
+				tx := utils.OrPanic1(signed.MarshalBinary())
 				txs = append(txs, tx)
 				allTxs = append(allTxs, tx)
 			}
 			s.SpawnNamed(fmt.Sprintf("producer[%v]", i), func() error {
-				v := giga.Mempool().OrPanic("validator giga must have a mempool")
+				v := giga.mempool.OrPanic("validator giga must have a mempool")
 				if err := v.WaitForMempool(ctx); err != nil {
 					return fmt.Errorf("producer.WaitForMempool(): %w", err)
 				}
 				for _, tx := range txs {
-					if _, err := v.InsertTx(ctx, tx); err != nil {
+					if err := v.InsertTx(ctx, utils.OrPanic1(signer.ParseTx(tx))); err != nil {
 						return fmt.Errorf("producer.InsertTx(): %w", err)
 					}
 				}
@@ -174,109 +184,78 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				return fmt.Errorf("state mismatch app[%v]: %w", i, err)
 			}
 		}
-		// Covers GigaRouter.LastCommittedBlockNumber() — after blocks have
-		// been finalized every node should report a non-zero
-		// consensus-committed height through the accessor used by /status.
 		for i, giga := range gigas {
-			committed := giga.LastCommittedBlockNumber()
+			committed := apps[i].LastBlockHeight()
 			if committed <= 0 {
-				return fmt.Errorf("router[%v].LastCommittedBlockNumber(): got %v, want positive", i, committed)
+				return fmt.Errorf("app[%v].LastBlockHeight(): got %v, want positive", i, committed)
 			}
 			// Covers Executor.ExecutedBlocks — the watch behind
 			// eth_subscribe("newHeads"). It must reach the committed height,
 			// and the block it names must be readable via BlockByNumber.
 			executed, err := executors[i].ExecutedBlocks().Wait(ctx, func(w atypes.ExecutedBlocks) bool {
-				return int64(w.Latest().Number) >= committed
+				return int64(w.Latest().Height) >= committed
 			})
 			if err != nil {
 				return fmt.Errorf("executor[%v].ExecutedBlocks().Wait(): %w", i, err)
 			}
-			_, err = giga.BlockByNumber(ctx, executed.Latest().Number)
+			_, err = giga.BlockByNumber(ctx, utils.Some(utils.Clamp[int64](executed.Latest().Height)))
 			if err != nil {
-				return fmt.Errorf("router[%v].BlockByNumber(executed=%v): %w", i, executed.Latest().Number, err)
+				return fmt.Errorf("router[%v].BlockByNumber(executed=%v): %w", i, executed.Latest().Height, err)
 			}
 			// Covers GigaRouter.BlockByNumber — the accessor used by the
-			// Autobahn branch in env.Block to serve /block and evmrpc block
-			// lookups. Fetch the last committed block and verify it carries
-			// the expected height + hash, the right chain id, and that the
-			// payload Txs round-tripped (we just submitted txs).
-			rb, err := giga.BlockByNumber(ctx, atypes.RoadIndex(committed)) //nolint:gosec // committed is positive (validated above)
+			// EVM-only RPC backend. Fetch the last committed block and verify its height and hash.
+			found, err := giga.BlockByNumber(ctx, utils.Some(committed))
 			if err != nil {
 				return fmt.Errorf("router[%v].BlockByNumber(%v): %w", i, committed, err)
 			}
-			if rb.Block == nil {
-				return fmt.Errorf("router[%v].BlockByNumber(%v).Block: unexpected nil", i, committed)
-			}
-			if err := utils.TestDiff(committed, rb.Block.Height); err != nil {
+			rb := found.OrPanic("committed block")
+			if err := utils.TestDiff(atypes.RoadHeight(committed), rb.Height); err != nil { //nolint:gosec // committed is positive.
 				return fmt.Errorf("router[%v].BlockByNumber(%v) height: %w", i, committed, err)
 			}
-			if len(rb.BlockID.Hash) == 0 {
-				return fmt.Errorf("router[%v].BlockByNumber(%v) block hash: expected nonempty", i, committed)
+			if rb.Hash == (common.Hash{}) {
+				return fmt.Errorf("router[%v].BlockByNumber(%v): empty hash", i, committed)
 			}
-			if err := utils.TestDiff(genDoc.ChainID, rb.Block.Header.ChainID); err != nil {
+			if err := utils.TestDiff(genDoc.ChainID, rb.ChainID); err != nil {
 				return fmt.Errorf("router[%v].BlockByNumber(%v) chain id: %w", i, committed, err)
 			}
-			// LastCommit is non-nil with empty Signatures — mirrors
-			// executeBlock's FinalizeBlock(DecidedLastCommit: empty)
-			// so trace replay and production both see "no votes" on
-			// the prior block. ToReqBeginBlock skips the per-val loop
-			// when Signatures is empty, so this is also enough to
-			// avoid the OOB deref the original PR was guarding against.
-			if rb.Block.LastCommit == nil {
-				return fmt.Errorf("router[%v].BlockByNumber(%v) LastCommit: unexpected nil", i, committed)
-			}
-			if len(rb.Block.LastCommit.Signatures) != 0 {
-				return fmt.Errorf("router[%v].BlockByNumber(%v) Signatures: expected empty", i, committed)
-			}
-			// Round-trip the just-fetched block hash back through
-			// BlockByHash and assert we get the same ResultBlock back.
-			var hashKey common.Hash
-			copy(hashKey[:], rb.BlockID.Hash)
-			rbh, err := giga.BlockByHash(ctx, hashKey)
-			if err != nil {
-				return fmt.Errorf("router[%v].BlockByHash(%x): %w", i, rb.BlockID.Hash, err)
-			}
-			if err := utils.TestDiff(rb.BlockID, rbh.BlockID); err != nil {
-				return fmt.Errorf("router[%v].BlockByHash(%x) block ID: %w", i, rb.BlockID.Hash, err)
-			}
-			wantBlock, err := rb.Block.ToProto()
+			// Round-trip the block hash and assert that both lookups return the same EvmBlock.
+			byHash, err := giga.BlockByHash(ctx, rb.Hash)
 			if err != nil {
 				return err
 			}
-			gotBlock, err := rbh.Block.ToProto()
-			if err != nil {
-				return err
+			rbh, ok := byHash.Get()
+			if !ok {
+				return fmt.Errorf("router[%v].BlockByHash(%x): missing block", i, rb.Hash)
 			}
-			if err := utils.TestDiff(wantBlock, gotBlock); err != nil {
-				return fmt.Errorf("router[%v].BlockByHash(%x) ≠ BlockByNumber(%v): %w", i, rb.BlockID.Hash, committed, err)
+			if err := utils.TestDiff(rb, rbh); err != nil {
+				return fmt.Errorf("router[%v].BlockByHash(%x) differs from BlockByNumber(%v): %w", i, rb.Hash, committed, err)
 			}
 		}
 		// Payload.Txs round-trips: for every retained block, the txs the
-		// data layer holds (SuperBlock.Payload.Txs) must equal the txs
+		// data layer holds (RoadBlock.Txs()) must equal the txs
 		// surfaced through BlockByNumber. Iterates the full retain window
 		// rather than a fixed tail so the assertion holds regardless of
 		// where producers placed the test txs. Reaches into giga0.data
 		// directly — internal same-package access.
 		giga0 := gigas[0]
-		latest := giga0.LastCommittedBlockNumber()
+		latest := apps[0].LastBlockHeight()
 		for h := int64(1); h <= latest; h++ {
-			gbn := atypes.RoadIndex(h) //nolint:gosec // h is positive
-			gb, err := giga0.data.SuperBlock(ctx, gbn)
+			gbn := atypes.RoadHeight(h) //nolint:gosec // h is positive
+			gb, err := giga0.data.RoadBlock(ctx, gbn)
 			if err != nil {
 				continue // pruned out of the retain window
 			}
-			rb, err := giga0.BlockByNumber(ctx, gbn)
+			found, err := giga0.BlockByNumber(ctx, utils.Some(h))
 			if err != nil {
 				return fmt.Errorf("router[0].BlockByNumber(%v): %w", h, err)
 			}
-			// Convert rb.Block.Data.Txs ([]types.Tx) back to [][]byte
-			// to compare against gb.Txs directly.
-			rbBytes := make([][]byte, len(rb.Block.Data.Txs))
-			for j, t := range rb.Block.Data.Txs {
-				rbBytes[j] = t
+			rb := found.OrPanic("retained block")
+			txs := make([]abevm.RawTx, len(gb.Txs()))
+			for i, raw := range gb.Txs() {
+				txs[i] = raw
 			}
-			if err := utils.TestDiff(gb.Txs, rbBytes); err != nil {
-				return fmt.Errorf("router[0].BlockByNumber(%v).Block.Data.Txs ≠ data.SuperBlock(%v).Payload.Txs: %w", h, h, err)
+			if err := utils.TestDiff(txs, rb.Txs); err != nil {
+				return fmt.Errorf("router[0].BlockByNumber(%v).Txs differs from data.RoadBlock(%v).Txs: %w", h, h, err)
 			}
 		}
 		return nil
@@ -297,22 +276,20 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 	httpSrv := httptest.NewServer(rpcSrv.WebsocketHandler([]string{"*"}))
 	t.Cleanup(httpSrv.Close)
 	rpcURL := *utils.OrPanic1(url.Parse("ws" + strings.TrimPrefix(httpSrv.URL, "http")))
-	// NewGigaRouter requires EVMRPC on every committee member in both
-	// validator and fullnode modes.
 	for _, validatorKey := range validatorKeys {
 		nodeKey := makeKey(rng)
 		nodeKeys = append(nodeKeys, nodeKey)
 		addrs[validatorKey.Public()] = GigaNodeAddr{
 			Key:      nodeKey.Public(),
 			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
-			EVMRPC:   rpcURL,
 		}
 		urlByValidator[validatorKey.Public()] = rpcURL
 	}
 	genDoc := &types.GenesisDoc{
-		ChainID:       "giga-router-proxy-test",
-		InitialHeight: 1,
-		AppState:      testAppStateJSON(rng),
+		ChainID:         "giga-router-proxy-test",
+		InitialHeight:   1,
+		AppState:        testAppStateJSON(rng),
+		ConsensusParams: testGigaConsensusParams(),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
 
@@ -325,20 +302,22 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 	blockStore, err := blockstore.New(littCfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = blockStore.Close() })
-	app := newTestApp()
+	app := newTestApp(genDoc.AppState)
 	commonCfg := GigaRouterCommonConfig{
 		DialInterval:       time.Second,
 		ValidatorAddrs:     addrs,
 		PersistentStateDir: dir,
-		App:                proxy.NewEVM(app),
+		App:                abevm.NewProxy(app),
 		AppHashBuilder:     newPublishingAppHashBuilder(),
 		GenDoc:             genDoc,
 		EnableEvmProxy:     true,
 	}
-	dataState, err := BuildDataState(&commonCfg, blockStore)
+	registry := testGenesisEpochs(t, genDoc, addrs)
+	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 
 	router, err := NewGigaValidatorRouter(&GigaValidatorConfig{
+		EVMRPC:                 testEVMRPCURL(),
 		GigaRouterCommonConfig: commonCfg,
 		ValidatorKey:           validatorKeys[0],
 		ViewTimeout:            func(atypes.View) time.Duration { return time.Second },
@@ -350,21 +329,21 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 			MaxTxsPerSecond:         utils.None[uint64](),
 			BlockInterval:           time.Second,
 		},
-	}, nodeKeys[0], dataState)
+	}, nodeKeys[0], dataState, newTestSigner(1, 0))
 	require.NoError(t, err)
 
 	localValidator := validatorKeys[0].Public()
 
 	connectedRemote := map[atypes.PublicKey]*ethrpc.Client{}
 	expectedRemoteClients := map[*ethrpc.Client]struct{}{}
-	for validator, addr := range addrs {
+	for validator := range addrs {
 		if validator == localValidator {
 			continue
 		}
 		if len(connectedRemote) >= 3 {
 			break
 		}
-		client := registerEvmProxyForTest(t, router.gigaRouterCommon, validator, addr.EVMRPC)
+		client := registerEvmProxyForTest(t, router.GigaRouterCommon, validator, urlByValidator[validator])
 		connectedRemote[validator] = client
 		expectedRemoteClients[client] = struct{}{}
 	}
@@ -389,9 +368,9 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		seenDisconnected := false
 		for range 400 {
 			sender := common.BytesToAddress(utils.GenBytes(rng, common.AddressLength))
-			shardValidator := router.data.Anchor().Load().NextIndexEpoch().Committee().EvmShard(sender)
+			shardValidator := router.data.Anchor().Load().NextHeightEpoch().Committee().EvmShard(sender)
 
-			proxyClient, ok := router.EvmProxy(sender).Get()
+			proxyClient, ok := router.evmProxy(sender).Get()
 
 			if shardValidator == localValidator {
 				// Self-shard: validator short-circuits to local mempool.
@@ -436,13 +415,14 @@ func TestGigaRouter_RejectsInvalidSelfAddr(t *testing.T) {
 			addr := self.GigaNodeAddr()
 			addr.HostPort = tc.hostPort
 			_, err := NewGigaValidatorRouter(&GigaValidatorConfig{
+				EVMRPC: testEVMRPCURL(),
 				GigaRouterCommonConfig: GigaRouterCommonConfig{
 					ValidatorAddrs: map[atypes.PublicKey]GigaNodeAddr{
 						self.validatorKey.Public(): addr,
 					},
 				},
 				ValidatorKey: self.validatorKey,
-			}, self.nodeKey, nil)
+			}, self.nodeKey, nil, newTestSigner(1, 0))
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.want)
 		})

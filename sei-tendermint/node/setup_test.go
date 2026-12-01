@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -9,16 +10,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -43,7 +47,6 @@ func makeValidator(valSeed, nodeSeed []byte, address string) config.AutobahnVali
 		ValidatorKey: valKey.Public(),
 		NodeKey:      nodeKey.Public(),
 		Address:      hp,
-		EVMRPC:       config.URL{URL: utils.OrPanic1(url.Parse("ws://" + address))},
 	}
 }
 
@@ -59,10 +62,10 @@ func writeAutobahnConfig(t *testing.T, fc *config.AutobahnFileConfig) string {
 func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *config.AutobahnFileConfig {
 	return &config.AutobahnFileConfig{
 		Validators:         validators,
+		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
 		MaxTxsPerBlock:     5_000,
 		MaxTxsPerSecond:    utils.None[uint64](),
 		AllowEmptyBlocks:   false,
-		BlockInterval:      utils.Duration(400 * time.Millisecond),
 		PersistentStateDir: t.TempDir(),
 		DialInterval:       utils.Duration(10 * time.Second),
 		EVMChainID:         713700,
@@ -72,10 +75,10 @@ func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *con
 // testGenesisMaxGas is the gas limit baked into the test genesis doc.
 const testGenesisMaxGas int64 = 50_000_000
 
-type setupEVMApp struct{ proxy.EVMApplication }
+type setupEVMApp struct{ abevm.Application }
 
-func makeTestGigaDeps() (*proxy.EVMProxy, *types.GenesisDoc) {
-	app := proxy.NewEVM(setupEVMApp{})
+func makeTestGigaDeps() (*abevm.Proxy, *types.GenesisDoc) {
+	app := abevm.NewProxy(setupEVMApp{})
 	genDoc := &types.GenesisDoc{
 		ChainID: "test-chain",
 		// Nontrivial InitialHeight so any future code that assumes the
@@ -84,7 +87,7 @@ func makeTestGigaDeps() (*proxy.EVMProxy, *types.GenesisDoc) {
 		ConsensusParams: &types.ConsensusParams{
 			Block: types.BlockParams{MaxGas: testGenesisMaxGas},
 		},
-		Autobahn: types.DefaultAutobahnParams(),
+		Autobahn: utils.Some(types.DefaultAutobahnParams()),
 	}
 	return app, genDoc
 }
@@ -163,10 +166,10 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 
 	fc := &config.AutobahnFileConfig{
 		Validators:         []config.AutobahnValidator{v1, v2, v3},
+		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
 		MaxTxsPerBlock:     5_000,
 		MaxTxsPerSecond:    utils.Some(uint64(1_000)),
 		AllowEmptyBlocks:   true,
-		BlockInterval:      utils.Duration(200 * time.Millisecond),
 		PersistentStateDir: "/tmp/autobahn-state",
 		DialInterval:       utils.Duration(5 * time.Second),
 		EVMChainID:         713700,
@@ -176,7 +179,10 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	nodeKey := makeTestNodeKey([]byte("node1-seed"))
 	valKey := makeTestValidatorKey([]byte("val1-seed"))
 	txMempool, genDoc := makeTestGigaDeps()
-	genDoc.Autobahn.ViewTimeout = 3 * time.Second
+	params := types.DefaultAutobahnParams()
+	params.ViewTimeout = 3 * time.Second
+	params.LaneBlockInterval = 200 * time.Millisecond
+	genDoc.Autobahn = utils.Some(params)
 
 	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
 	require.NoError(t, err)
@@ -204,6 +210,19 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	assert.Equal(t, 200*time.Millisecond, result.Producer.BlockInterval)
 
 	assert.Equal(t, genDoc, result.GenDoc)
+}
+
+func TestBuildGigaConfig_DefaultLaneBlockInterval(t *testing.T) {
+	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
+	cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{v1}))
+	nodeKey := makeTestNodeKey([]byte("node-seed"))
+	valKey := makeTestValidatorKey([]byte("val-seed"))
+	txMempool, genDoc := makeTestGigaDeps()
+	genDoc.Autobahn = utils.None[types.AutobahnParams]()
+
+	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
+	require.NoError(t, err)
+	assert.Equal(t, 150*time.Millisecond, result.Producer.BlockInterval)
 }
 
 func TestBuildGigaConfig_NoneMaxTxsPerSecond(t *testing.T) {
@@ -365,24 +384,40 @@ func TestValidateNodeSetupConfigRejectsAutobahnSeed(t *testing.T) {
 	require.ErrorIs(t, err, errAutobahnSeed)
 }
 
+func TestOpenAutobahnStorageManagerRefusesTheDataLakeOnlyOnAValidator(t *testing.T) {
+	open := func(t *testing.T, nodeMode string) (*bootstrap.GigaStorageManager, error) {
+		dataLake := gigaconfig.DataLakeConfig{Enabled: true, BucketURL: "mem://"}
+		return openAutobahnStorageManager(storageContext(t), t.TempDir(), nodeMode, defaultFileConfig(t, nil),
+			gigaconfig.DefaultConfig.Storage, gigaconfig.DefaultConfig.Archive, dataLake, genesisAt(1),
+			utils.None[ablockstore.Seed]())
+	}
+	t.Run("validator", func(t *testing.T) {
+		_, err := open(t, config.ModeValidator)
+		require.ErrorIs(t, err, errDataLakeOnValidator)
+	})
+	t.Run("full", func(t *testing.T) {
+		manager, err := open(t, config.ModeFull)
+		require.NoError(t, err)
+		require.NoError(t, manager.Close())
+	})
+}
+
 func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 	validator := makeValidator([]byte("autobahn-validator"), []byte("autobahn-node"), "localhost:26660")
 	autobahnConfigFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
 
-	app, manager, err := makeEVMApplication(t.Context(), &config.Config{
+	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: autobahnConfigFile,
 	}, gigaconfig.DefaultConfig, genesisAt(1))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 	require.NotNil(t, manager.BlockStore())
 	require.NotNil(t, manager.StateDB())
-	require.Nil(t, manager.StateDB().UndoSS())
+	require.Nil(t, manager.StateDB().HistoricalStateDB())
 	require.NotNil(t, manager.ReceiptDB())
-	require.Equal(t, "evmonly", app.Info().Data)
 	validators := app.GetValidators()
 	require.Len(t, validators, 1)
-	require.Equal(t, int64(1), validators[0].Power)
-	require.Equal(t, validator.ValidatorKey.Bytes(), validators[0].PubKey.Bytes())
+	require.Equal(t, uint64(1), validators[validator.ValidatorKey])
 }
 
 // Every other RouterOptions construction site substitutes rate.Inf, so this
@@ -453,4 +488,35 @@ func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 			require.Equal(t, utils.Some(tc.wantInbound), opts.MaxConcurrentAccepts)
 		})
 	}
+}
+
+func (setupEVMApp) EvmChainID() uint64 { return 1 }
+
+func TestBuildGigaConfigLocalEVMRPC(t *testing.T) {
+	validator := makeValidator([]byte("local-rpc-validator"), []byte("local-rpc-node"), "localhost:26660")
+	fc := defaultFileConfig(t, []config.AutobahnValidator{validator})
+	fc.EVMRPC = utils.None[config.URL]()
+	cfgFile := writeAutobahnConfig(t, fc)
+	app, genDoc := makeTestGigaDeps()
+	fullnodeCfg, err := buildFullnodeGigaConfig(cfgFile, app, genDoc)
+	require.NoError(t, err)
+	require.False(t, fullnodeCfg.AllowLocalAddrs)
+	_, err = buildValidatorGigaConfig(cfgFile, makeTestNodeKey([]byte("local-rpc-node")),
+		makeTestValidatorKey([]byte("local-rpc-validator")), app, genDoc)
+	require.Error(t, err)
+
+	endpoint := config.URL{URL: utils.OrPanic1(url.Parse("wss://local.example:8546"))}
+	fc.EVMRPC = utils.Some(endpoint)
+	cfgFile = writeAutobahnConfig(t, fc)
+	cfg, err := buildValidatorGigaConfig(cfgFile, makeTestNodeKey([]byte("local-rpc-node")),
+		makeTestValidatorKey([]byte("local-rpc-validator")), app, genDoc)
+	require.NoError(t, err)
+	require.Equal(t, endpoint.String(), cfg.EVMRPC.String())
+	require.False(t, cfg.AllowLocalAddrs)
+}
+
+// storageContext returns the context a test opens Giga storage under. Closing the storage needs its components still
+// running, and t.Context() is cancelled before the cleanup that closes it runs.
+func storageContext(t *testing.T) context.Context {
+	return context.WithoutCancel(t.Context())
 }

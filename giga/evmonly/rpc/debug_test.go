@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math/big"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,16 +21,19 @@ import (
 	tracerlogger "github.com/ethereum/go-ethereum/eth/tracers/logger"
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/evmrpc"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -41,7 +46,8 @@ const (
 
 var (
 	traceRecipient = common.HexToAddress("0x1000000000000000000000000000000000000001")
-	traceBlockTime = time.Unix(1_700_000_000, 0)
+	// A non-zero fraction of a second, so a value derived from whole seconds differs.
+	traceBlockTime = time.Unix(1_700_000_000, 400_000_000)
 )
 
 // traceChain is a two-block chain served to the debug API: block 1 is empty, and block 2 holds two
@@ -49,11 +55,11 @@ var (
 // which stored no receipt, and one with a new hash, which stored a receipt that used no gas.
 type traceChain struct {
 	sender   common.Address
-	blocks   map[int64]*coretypes.ResultBlock
+	blocks   map[int64]*abevm.EvmBlock
 	executed []*ethtypes.Transaction // block 2's transactions that executed, in order
 	rejected *ethtypes.Transaction   // block 2's rejected transaction that stored a receipt
 	backend  *testBackend
-	store    receipt.ReceiptStore
+	store    receiptdb.ReceiptStore
 	// failReads makes reads of traceRecipient from a replayed state's view fail after its replay.
 	failReads bool
 }
@@ -68,16 +74,16 @@ func newTraceChain(t *testing.T) *traceChain {
 	require.NoError(t, err)
 	chain := &traceChain{
 		sender: sender,
-		blocks: map[int64]*coretypes.ResultBlock{
+		blocks: map[int64]*abevm.EvmBlock{
 			1: traceResultBlock(1, nil),
-			2: traceResultBlock(2, tmtypes.Txs{rawFirst, rawDuplicate, rawStale, rawSecond}),
+			2: traceResultBlock(2, []abevm.RawTx{rawFirst, rawDuplicate, rawStale, rawSecond}),
 		},
 		executed: []*ethtypes.Transaction{first, second},
 		rejected: stale,
 		store:    evmonly.NewMemoryReceiptStore(),
 	}
-	stored := func(tx *ethtypes.Transaction, index uint32, gasUsed uint64) receipt.ReceiptRecord {
-		return receipt.ReceiptRecord{TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
+	stored := func(tx *ethtypes.Transaction, index uint32, gasUsed uint64) receipttypes.ReceiptRecord {
+		return receipttypes.ReceiptRecord{TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
 			TxHashHex:        tx.Hash().Hex(),
 			BlockNumber:      2,
 			TransactionIndex: index,
@@ -87,13 +93,13 @@ func newTraceChain(t *testing.T) *traceChain {
 	}
 	ctx := sdk.Context{}.WithContext(t.Context())
 	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(1), nil))
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(2), []receipt.ReceiptRecord{
+	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{
 		stored(first, 0, traceTransfer), stored(stale, 2, 0), stored(second, 3, traceTransfer),
 	}))
 
 	chainConfig := *params.AllDevChainProtocolChanges
 	chainConfig.ChainID = big.NewInt(traceChainID)
-	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig, RejectUnappliableTxs: true})
+	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig})
 	// The state after block 1, which block 2 executed against.
 	base := evmonly.NewMemoryState()
 	base.SetBalance(sender, big.NewInt(1_000_000_000_000_000_000))
@@ -108,30 +114,30 @@ func newTraceChain(t *testing.T) *traceChain {
 			ParentHash:  header.ParentHash,
 		}
 	}
-	replay := func(ctx context.Context, header *ethtypes.Header, txs [][]byte) (vm.SeiStateDB, func(), error) {
+	replay := func(ctx context.Context, header *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 		view := &failingReadView{StateView: evmonly.NewMemoryStore(base).OpenView()}
 		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(header), Txs: txs})
 		view.failing = chain.failReads
 		return stateDB, view.Close, err
 	}
 	chain.backend = &testBackend{
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			height := int64(2)
 			if req.Height != nil {
 				height = int64(*req.Height)
 			}
 			if height <= 0 {
-				return nil, fmt.Errorf("%w: %d", coretypes.ErrZeroOrNegativeHeight, height)
+				return nil, abevm.ErrPruned
 			}
 			block, ok := chain.blocks[height]
 			if !ok {
-				return nil, fmt.Errorf("%w: %d", coretypes.ErrHeightExceedsChainHead, height)
+				return nil, nil
 			}
 			return block, nil
 		},
-		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
+		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 			for _, block := range chain.blocks {
-				if common.BytesToHash(block.BlockID.Hash) == common.BytesToHash(req.Hash) {
+				if block.Hash == common.BytesToHash(req.Hash) {
 					return block, nil
 				}
 			}
@@ -142,8 +148,8 @@ func newTraceChain(t *testing.T) *traceChain {
 		baseFee:     func() *big.Int { return new(big.Int) },
 		chainConfig: func() *params.ChainConfig { return &chainConfig },
 		chainID:     func() uint64 { return traceChainID },
-		blockContext: func(header *ethtypes.Header) (vm.BlockContext, error) {
-			return evmonly.EVMBlockContext(blockContext(header)), nil
+		blockContext: func(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
+			return evmonly.EVMBlockContext(blockContext(header), state), nil
 		},
 		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 			header := chain.header(2)
@@ -155,7 +161,7 @@ func newTraceChain(t *testing.T) *traceChain {
 				// Block 1 is empty, so it left the state block 0 did.
 				return replay(ctx, header, nil)
 			case 2:
-				return replay(ctx, header, chain.blocks[2].Block.Txs.ToSliceOfBytes())
+				return replay(ctx, header, chain.blocks[2].Txs)
 			}
 			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
 		},
@@ -164,9 +170,89 @@ func newTraceChain(t *testing.T) *traceChain {
 	return chain
 }
 
+// newGenesisTraceChain returns a chain whose only funds come from its genesis alloc, which the
+// executor applies at the start of block 1, and whose block 1 spends them. As on the EVM-only node,
+// the committed state after a block holds none of the next block's start.
+func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
+	t.Helper()
+	tx, raw := testSignedTransactionWithNonce(t, 0)
+	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(traceChainID)), tx)
+	require.NoError(t, err)
+	chain := &traceChain{
+		sender:   sender,
+		blocks:   map[int64]*abevm.EvmBlock{1: traceResultBlock(1, []abevm.RawTx{raw})},
+		executed: []*ethtypes.Transaction{tx},
+		store:    evmonly.NewMemoryReceiptStore(),
+	}
+	ctx := sdk.Context{}.WithContext(t.Context())
+	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{{
+		TxHash: tx.Hash(),
+		Receipt: &evmtypes.Receipt{
+			TxHashHex: tx.Hash().Hex(), BlockNumber: 1, From: sender.Hex(), GasUsed: traceTransfer,
+		},
+	}}))
+
+	chainConfig := *params.AllDevChainProtocolChanges
+	chainConfig.ChainID = big.NewInt(traceChainID)
+	alloc := map[common.Address]evmonly.GenesisAccount{sender: {Balance: uint256.NewInt(1_000_000_000_000_000_000)}}
+	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig}, evmonly.WithGenesisAlloc(1, alloc))
+	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
+		return evmonly.BlockContext{
+			Number: header.Number.Uint64(), Time: header.Time, GasLimit: traceGasLimit, ChainID: big.NewInt(traceChainID),
+			BaseFee: new(big.Int), BlobBaseFee: new(big.Int), ParentHash: header.ParentHash,
+		}
+	}
+	// genesis is the state before block 1: empty, since the alloc lands at block 1's start.
+	genesis := evmonly.NewMemoryStore(evmonly.NewMemoryState())
+	replay := func(ctx context.Context, header *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+		view := genesis.OpenView()
+		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(header), Txs: txs})
+		return stateDB, view.Close, err
+	}
+	chain.backend = &testBackend{
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			height := int64(1)
+			if req.Height != nil {
+				height = int64(*req.Height)
+			}
+			if height <= 0 {
+				return nil, abevm.ErrPruned
+			}
+			block, ok := chain.blocks[height]
+			if !ok {
+				return nil, nil
+			}
+			return block, nil
+		},
+		blockByHash: func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+			return chain.blocks[1], nil
+		},
+		blockNumber: func() uint64 { return 1 },
+		gasLimit:    func() uint64 { return traceGasLimit },
+		baseFee:     func() *big.Int { return new(big.Int) },
+		chainConfig: func() *params.ChainConfig { return &chainConfig },
+		chainID:     func() uint64 { return traceChainID },
+		blockContext: func(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
+			return evmonly.EVMBlockContext(blockContext(header), state), nil
+		},
+		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
+			switch height {
+			case 0:
+				view := genesis.OpenView()
+				return executor.ViewState(view), view.Close, nil
+			case 1, ethrpc.LatestBlockNumber.Int64():
+				return replay(ctx, chain.header(1), chain.blocks[1].Txs)
+			}
+			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
+		},
+		stateBeforeTx: replay,
+	}
+	return chain, tx
+}
+
 // dynamicFeeTransfer signs, with testSignedTransaction's key, a dynamic-fee transfer of 1 wei to
 // traceRecipient whose fee cap is above its tip, so it pays its tip only at a zero base fee.
-func dynamicFeeTransfer(t *testing.T, nonce uint64) (*ethtypes.Transaction, []byte) {
+func dynamicFeeTransfer(t *testing.T, nonce uint64) (*ethtypes.Transaction, abevm.RawTx) {
 	t.Helper()
 	key, err := crypto.HexToECDSA("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	require.NoError(t, err)
@@ -186,13 +272,13 @@ func dynamicFeeTransfer(t *testing.T, nonce uint64) (*ethtypes.Transaction, []by
 }
 
 // traceResultBlock returns the stored block at height, whose hash is its height.
-func traceResultBlock(height int64, txs tmtypes.Txs) *coretypes.ResultBlock {
-	return &coretypes.ResultBlock{
-		BlockID: tmtypes.BlockID{Hash: traceBlockHash(height).Bytes()},
-		Block: &tmtypes.Block{
-			Header: tmtypes.Header{Height: height, Time: traceBlockTime.Add(time.Duration(height) * time.Second)},
-			Data:   tmtypes.Data{Txs: txs},
-		},
+func traceResultBlock(height int64, txs []abevm.RawTx) *abevm.EvmBlock {
+	return &abevm.EvmBlock{
+		Hash:       traceBlockHash(height),
+		ParentHash: traceBlockHash(height - 1),
+		Height:     atypes.RoadHeight(height), //nolint:gosec // fixture heights are positive.
+		Time:       traceBlockTime.Add(time.Duration(height) * time.Second),
+		Txs:        txs,
 	}
 }
 
@@ -336,10 +422,41 @@ func TestDebugTraceBlock(t *testing.T) {
 		})
 	}
 
-	t.Run("block 1, whose parent block 0 is not stored", func(t *testing.T) {
-		var got []json.RawMessage
-		require.NoError(t, client.CallContext(t.Context(), &got, "debug_traceBlockByNumber", ethrpc.BlockNumber(1), tracer("callTracer")))
-		require.Empty(t, got)
+	// earliest and 0x0 name block 1, the earliest block an unpruned store retains.
+	for _, number := range []ethrpc.BlockNumber{1, ethrpc.EarliestBlockNumber, 0} {
+		t.Run(fmt.Sprintf("block 1, whose parent block 0 is not stored, as %s", number), func(t *testing.T) {
+			var got []json.RawMessage
+			require.NoError(t, client.CallContext(t.Context(), &got, "debug_traceBlockByNumber", number, tracer("callTracer")))
+			require.Empty(t, got)
+		})
+	}
+
+	t.Run("earliest on a chain starting at block 2, whose parent is not stored", func(t *testing.T) {
+		chain.backend.initialHeight = 2
+		first := chain.blocks[1]
+		delete(chain.blocks, 1)
+		secondID := chain.blocks[2].ParentHash
+		chain.blocks[2].ParentHash = common.Hash{}
+		defer func() {
+			chain.backend.initialHeight = 0
+			chain.blocks[1] = first
+			chain.blocks[2].ParentHash = secondID
+		}()
+		var got []struct {
+			TxHash common.Hash `json:"txHash"`
+			Error  string      `json:"error"`
+		}
+		require.NoError(t, client.CallContext(t.Context(), &got, "debug_traceBlockByNumber", ethrpc.EarliestBlockNumber, tracer("callTracer")))
+		hashes := make([]common.Hash, len(got))
+		for i, result := range got {
+			hashes[i] = result.TxHash
+			require.Empty(t, result.Error)
+		}
+		require.Equal(t, want, hashes)
+
+		var none json.RawMessage
+		err := client.CallContext(t.Context(), &none, "debug_traceBlockByNumber", ethrpc.BlockNumber(1), tracer("callTracer"))
+		require.ErrorContains(t, err, errBlockNotFound.Error(), "a block before the chain's first")
 	})
 
 	t.Run("block whose receipts are not indexed", func(t *testing.T) {
@@ -349,6 +466,32 @@ func TestDebugTraceBlock(t *testing.T) {
 		var got json.RawMessage
 		err := client.CallContext(t.Context(), &got, "debug_traceBlockByNumber", ethrpc.BlockNumber(3), tracer("callTracer"))
 		require.ErrorContains(t, err, errTraceBlockNotIndexed.Error())
+	})
+
+	// A block trace runs each transaction on the state it executed against, as a transaction trace
+	// does: here block 1 spends funds its genesis alloc credits at the block's start.
+	t.Run("block whose start funds its transactions", func(t *testing.T) {
+		chain, tx := newGenesisTraceChain(t)
+		client := chain.client(t, noRPCLimits)
+		var single callFrame
+		require.NoError(t, client.CallContext(t.Context(), &single, "debug_traceTransaction", tx.Hash(), tracer("callTracer")))
+		require.Empty(t, single.Error)
+		for _, tc := range []struct {
+			method string
+			arg    any
+		}{
+			{method: "debug_traceBlockByNumber", arg: ethrpc.BlockNumber(1)},
+			{method: "debug_traceBlockByHash", arg: traceBlockHash(1)},
+		} {
+			var got []struct {
+				Result callFrame `json:"result"`
+				Error  string    `json:"error"`
+			}
+			require.NoError(t, client.CallContext(t.Context(), &got, tc.method, tc.arg, tracer("callTracer")))
+			require.Len(t, got, 1, tc.method)
+			require.Empty(t, got[0].Error, tc.method)
+			require.Equal(t, single, got[0].Result, tc.method)
+		}
 	})
 }
 
@@ -648,14 +791,29 @@ func TestDebugTraceTransactionSurfacesBlockReadError(t *testing.T) {
 	errBlockDown := errors.New("block store down")
 	hash := common.HexToHash("0x01")
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipt.ReceiptRecord{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipttypes.ReceiptRecord{
 		{TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 9, GasUsed: 21_000, CumulativeGasUsed: 21_000}},
 	}))
-	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, errBlockDown
 	}}
 	api := newDebugAPI(backend, store, gigaconfig.RPCConfig{})
 
 	_, err := api.TraceTransaction(t.Context(), hash, nil)
 	require.ErrorIs(t, err, errBlockDown)
+}
+
+// TestTraceMethodsMatchDebugAPI holds gigaconfig.TraceMethods, which config validation requires a
+// deadline for, to the debug_trace* methods debugAPI serves.
+func TestTraceMethodsMatchDebugAPI(t *testing.T) {
+	api := reflect.TypeOf(&debugAPI{})
+	var served []string
+	for i := range api.NumMethod() {
+		name := api.Method(i).Name
+		if strings.HasPrefix(name, "Trace") {
+			served = append(served, "debug_"+strings.ToLower(name[:1])+name[1:])
+		}
+	}
+	require.NotEmpty(t, served)
+	require.ElementsMatch(t, served, gigaconfig.TraceMethods())
 }

@@ -5,8 +5,8 @@ import "errors"
 // ErrNotFound indicates that requested data is not yet available.
 var ErrNotFound = errors.New("not found")
 
-// ErrUnexpectedIndex indicates a repeated, skipped, stale, or unrepresentable write index.
-var ErrUnexpectedIndex = errors.New("unexpected road index")
+// ErrUnexpectedHeight indicates a repeated, skipped, stale, or unrepresentable write height.
+var ErrUnexpectedHeight = errors.New("unexpected road height")
 
 // ErrMissingQC indicates that an application proposal has no stored CommitQC.
 var ErrMissingQC = errors.New("missing CommitQC")
@@ -18,5 +18,8 @@ var ErrMissingAppProposal = errors.New("missing AppProposal")
 // The floor is re-derived on reopen, so hidden records may become readable again.
 var ErrPruned = errors.New("pruned: below retention watermark")
 
-// ErrQCBlocksMismatch indicates inconsistent SuperBlock metadata, hash, or lane blocks.
+// ErrQCBlocksMismatch indicates inconsistent RoadBlock metadata, hash, or lane blocks.
 var ErrQCBlocksMismatch = errors.New("QC blocks do not match headers")
+
+// ErrParentMismatch indicates a road block header that does not follow the road block before it.
+var ErrParentMismatch = errors.New("road block parent mismatch")

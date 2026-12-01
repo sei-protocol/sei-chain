@@ -7,8 +7,10 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,9 +49,7 @@ func TestOpenFreshHome(t *testing.T) {
 	require.NotNil(t, manager.ReceiptDB())
 	require.NotNil(t, historicalStateDB(manager))
 
-	scVersion, err := manager.StateDB().SC().GetLatestVersion()
-	require.NoError(t, err)
-	require.Zero(t, scVersion)
+	require.Zero(t, manager.StateDB().LiveStateDB().Version())
 	require.Zero(t, historicalStateDB(manager).GetLatestVersion())
 	require.Zero(t, manager.ReceiptDB().LatestVersion())
 }
@@ -62,10 +62,8 @@ func TestOpenFreshHome(t *testing.T) {
 func TestOpenLoadsTheCommitStore(t *testing.T) {
 	manager, _ := openManager(t, nil)
 
-	version, err := manager.StateDB().SC().GetLatestVersion()
-	require.NoError(t, err)
-	require.Zero(t, version, "a fresh home is at genesis, but the version must be readable")
-	require.NotNil(t, manager.StateDB().SC().Name(), "a loaded store answers as a prunable store")
+	require.Zero(t, manager.StateDB().LiveStateDB().Version(), "a fresh home is at genesis")
+	require.NotNil(t, manager.StateDB().LiveStateDB().Name(), "a loaded store answers as a prunable store")
 }
 
 // TestReceiptsDisabled pins that Enable is what decides whether the receipt store is opened at
@@ -92,10 +90,8 @@ func TestReceiptsDisabledRefusesAStoreWithHistory(t *testing.T) {
 
 	// The refusal releases everything it opened: the same home opens once receipts are enabled again.
 	cfg.ReceiptDBConfig.Enable = true
-	second, err := NewGigaStorageManager(t.Context(), cfg)
-	require.NoError(t, err)
-	require.Equal(t, int64(2), second.ReceiptDB().LatestVersion())
-	require.NoError(t, second.Close())
+	second := startManager(t, cfg)
+	require.Zero(t, second.ReceiptDB().LatestVersion(), "receipts written with no state roll back to block 0")
 }
 
 // TestHistoricalStateDBDisabledRefusesAStoreWithHistory pins that a node cannot run with the historical
@@ -146,7 +142,7 @@ func TestStateStoreDisabled(t *testing.T) {
 
 	require.NotNil(t, manager.StateDB().CheckpointScheduler(),
 		"SC still needs the schedule that replaces its own interval")
-	require.True(t, manager.StateDB().SC().ExternalPruning())
+	require.True(t, manager.StateDB().LiveStateDB().ExternalPruning())
 
 	names := make([]string, 0, 5)
 	for _, store := range managerPrunableStores(manager) {
@@ -250,7 +246,7 @@ func TestStateDBCommitsToWALAndLiveSC(t *testing.T) {
 	commitBlock(t, manager, 1, changes)
 	historicalStateDB(manager).WaitForPendingWrites()
 
-	require.Equal(t, int64(1), manager.StateDB().SC().Version())
+	require.Equal(t, int64(1), manager.StateDB().LiveStateDB().Version())
 	require.Equal(t, int64(1), historicalStateDB(manager).GetLatestVersion(),
 		"a committed block must advance the EVM state store even when it carries no EVM keys")
 	ok, first, last, err := manager.StateDB().WAL().GetStoredRange()
@@ -282,7 +278,7 @@ func TestStateDBCommitsEVMChangesToSS(t *testing.T) {
 func TestEveryStoreJoinsThePruneCycle(t *testing.T) {
 	manager, _ := openManager(t, nil)
 
-	require.True(t, manager.StateDB().SC().ExternalPruning())
+	require.True(t, manager.StateDB().LiveStateDB().ExternalPruning())
 	require.True(t, historicalStateDB(manager).ExternalPruning())
 
 	names := make([]string, 0, 6)
@@ -292,7 +288,7 @@ func TestEveryStoreJoinsThePruneCycle(t *testing.T) {
 	// The three state stores arrive as one group, from the StateDB that owns them. Order carries no
 	// meaning to the collector: it fixes both cut lines as a minimum over every store before pruning
 	// any of them.
-	require.Equal(t, []string{"FlatKV", "StateWAL", "EVM SS undo", "ReceiptDB", "BlockDB", "AppHashVault"}, names)
+	require.Equal(t, []string{"FlatKV", "StateWAL", "SS undo", "ReceiptDB", "BlockDB", "AppHashVault"}, names)
 }
 
 // TestPrunableStoresOmitsDisabledReceipts pins that a store that was never opened is not offered
@@ -307,6 +303,46 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	for _, store := range stores {
 		require.NotEqual(t, "ReceiptDB", store.Name())
 	}
+}
+
+// TestBlockDataLakeWritesTheBlockStore pins the wiring: a manager given a data lake config writes each block its
+// block store writes to the data lake, after the blocks written before it opened, and Close leaves every write durable.
+func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
+	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
+		cfg.DataLakeConfig = &lakeConfig
+	})
+	writeBlockLedger(t, cfg, 3)
+
+	manager, err := NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	writeLedgerBlock(t, utils.TestRng(), manager.BlockStore(), 4)
+	require.NoError(t, manager.Close())
+
+	blocks, err := cdkdatalake.NewCDKDataLake(t.Context(), "blocks", false, lakeConfig)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, blocks.Close()) }()
+	first, ok := blocks.GetFirstKey()
+	require.True(t, ok)
+	require.Equal(t, uint64(1), first)
+	require.Equal(t, uint64(5), blocks.GetDurableWatermark())
+
+	appQCs, err := cdkdatalake.NewCDKDataLake(t.Context(), "app_qcs", false, lakeConfig)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, appQCs.Close()) }()
+	_, ok = appQCs.GetFirstKey()
+	require.False(t, ok, "the ledger holds no AppQC to write")
+}
+
+// TestAnInvalidDataLakeConfigIsRefused pins that the data lake config is validated with the rest.
+func TestAnInvalidDataLakeConfigIsRefused(t *testing.T) {
+	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
+		lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+		lakeConfig.BucketURL = ""
+		cfg.DataLakeConfig = &lakeConfig
+	})
+	_, err := NewGigaStorageManager(t.Context(), cfg)
+	require.ErrorContains(t, err, "data lake config is invalid")
 }
 
 // managerPrunableStores returns the stores manager's prune cycle covers.

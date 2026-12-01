@@ -11,11 +11,10 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
-	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	receiptpkg "github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
-	tmbytes "github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // These mirror the legacy evmrpc defaults for evm.max_blocks_for_log and
@@ -34,6 +33,8 @@ var (
 	errLogRangeInverted   = errors.New("eth_getLogs fromBlock is after toBlock")
 	errLogRangePruned     = errors.New("eth_getLogs block is pruned")
 	errLogRangeNotIndexed = errors.New("eth_getLogs block is not yet indexed")
+	// errUnknownBlock is go-ethereum's error for a blockHash filter naming a block it does not have.
+	errUnknownBlock = errors.New("unknown block")
 )
 
 // invalidParamsError is a JSON-RPC error reporting that the request's
@@ -53,7 +54,7 @@ func (e *invalidParamsError) Unwrap() error {
 
 type filterAPI struct {
 	backend Backend
-	store   receiptpkg.ReceiptStore
+	store   receiptdb.ReceiptStore
 	filters *filterRegistry
 	// maxBlockFilterHashes caps the unpolled blocks a block filter may fall behind by; zero
 	// disables the cap.
@@ -78,8 +79,8 @@ func (api *filterAPI) GetLogs(ctx context.Context, crit filters.FilterCriteria) 
 // rangeLogs returns the logs crit's addresses and topics match in the indexed blocks fromBlock
 // through toBlock, within the per-query log caps.
 func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria, fromBlock, toBlock uint64) ([]*ethtypes.Log, error) {
-	budget := receiptpkg.NewLogBudget(maxLogsPerQuery, receiptpkg.DefaultMaxLogBytes)
-	logs, err := api.store.FilterLogs(receiptContext(receiptpkg.WithStrictTopicCount(ctx)), fromBlock, toBlock, crit, budget)
+	budget := logfilter.NewLogBudget(maxLogsPerQuery, logfilter.DefaultMaxLogBytes)
+	logs, err := api.store.FilterLogs(receiptContext(logfilter.WithStrictTopicCount(ctx)), fromBlock, toBlock, crit, budget)
 	if err != nil {
 		return nil, fmt.Errorf("filter logs: %w", err)
 	}
@@ -101,19 +102,20 @@ func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria
 // range within the heights the receipt store has indexed.
 func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCriteria) (uint64, uint64, error) {
 	if crit.BlockHash != nil {
-		block, err := api.backend.BlockByHash(ctx, &coretypes.RequestBlockByHash{Hash: tmbytes.HexBytes(crit.BlockHash.Bytes())})
+		found, err := api.backend.BlockByHash(ctx, *crit.BlockHash)
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, translateBlockError(err, utils.None[int64]())
 		}
-		if block == nil || block.Block == nil {
-			return 0, 0, fmt.Errorf("block %s not found", crit.BlockHash)
+		block, ok := found.Get()
+		if !ok {
+			return 0, 0, errUnknownBlock
 		}
-		height := uint64(block.Block.Height) //nolint:gosec // block heights are positive
-		earliest, latest := indexedRange(api.backend, api.store)
+		height := uint64(block.Height)
+		earliest, latest := indexedRange(ctx, api.backend, api.store)
 		return height, height, checkIndexed(height, height, earliest, latest)
 	}
 
-	earliest, latest := indexedRange(api.backend, api.store)
+	earliest, latest := indexedRange(ctx, api.backend, api.store)
 	fromBlock, err := resolveLogBound(crit.FromBlock, earliest, latest)
 	if err != nil {
 		return 0, 0, err
@@ -131,13 +133,13 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 // indexedRange returns the inclusive height range the receipt store can
 // answer for: from its retention floor to the lower of the committed head and
 // the last block whose receipts it has indexed.
-func indexedRange(backend Backend, store receiptpkg.ReceiptStore) (uint64, uint64) {
-	latest := backend.EvmBlockNumber()
-	if stored := store.LatestVersion(); stored >= 0 && uint64(stored) < latest { //nolint:gosec // stored is non-negative
-		latest = uint64(stored) //nolint:gosec // stored is non-negative
+func indexedRange(ctx context.Context, backend Backend, store receiptdb.ReceiptStore) (uint64, uint64) {
+	latest := committedHead(ctx, backend)
+	if stored := store.LatestVersion(); stored >= 0 {
+		latest = min(latest, stored)
 	}
-	earliest := uint64(earliestRetainedHeight(store)) //nolint:gosec // never below earliestCommittedHeight
-	return earliest, latest
+	earliest := uint64(earliestRetainedHeight(backend, store)) //nolint:gosec // never below the first block
+	return earliest, utils.Clamp[uint64](latest)
 }
 
 // checkIndexed reports whether [fromBlock, toBlock] lies within
@@ -152,17 +154,18 @@ func checkIndexed(fromBlock, toBlock, earliest, latest uint64) error {
 	return nil
 }
 
-// resolveLogBound maps a filter bound to a height: nil and head tags are latest,
-// "earliest" and 0x0 are the retention floor, other numbers pass through.
+// resolveLogBound maps a filter bound to a height: an omitted bound or a head tag is latest,
+// earliest and 0x0 are the retention floor, and a height passes through.
 func resolveLogBound(bound *big.Int, earliest, latest uint64) (uint64, error) {
-	if bound != nil && bound.IsInt64() && (bound.Int64() == ethrpc.EarliestBlockNumber.Int64() || bound.Sign() == 0) {
-		return earliest, nil
+	kind, err := classifyFilterBound(bound)
+	if err != nil {
+		return 0, err
 	}
-	if bound == nil || bound.Sign() < 0 {
+	switch kind {
+	case headBlock:
 		return latest, nil
-	}
-	if !bound.IsUint64() || bound.Uint64() > math.MaxInt64 {
-		return 0, &invalidParamsError{error: fmt.Errorf("eth_getLogs block number %s exceeds int64", bound)}
+	case earliestBlock:
+		return earliest, nil
 	}
 	return bound.Uint64(), nil
 }
@@ -213,15 +216,17 @@ func (api *filterAPI) blockHash(ctx context.Context, blockNumber uint64) (common
 	if blockNumber > math.MaxInt64 {
 		return common.Hash{}, fmt.Errorf("log block number %d exceeds int64", blockNumber)
 	}
-	height := coretypes.Int64(blockNumber)
-	block, err := api.backend.Block(ctx, &coretypes.RequestBlockInfo{Height: &height})
+	height := int64(blockNumber)
+	// TODO: Use a header-only backend lookup for the road header hash. loadBackendBlock
+	// rebuilds the EVM block, walking receipts in GetBlockTxHashes and hashing every
+	// lane transaction in evmBlock. pollBlockHashes pays this cost for every block;
+	// eth_getLogs and log filter polls pay it for each block with logs, so hash lookup
+	// cost grows with block size instead of just block count.
+	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
 	if err != nil {
 		return common.Hash{}, fmt.Errorf("read log block %d: %w", blockNumber, err)
 	}
-	if block == nil || block.Block == nil {
-		return common.Hash{}, fmt.Errorf("log block %d is not finalized", blockNumber)
-	}
-	return common.BytesToHash(block.BlockID.Hash), nil
+	return block.Hash, nil
 }
 
 // firstLogIndex returns the block-wide index of txHash's first log. Stored

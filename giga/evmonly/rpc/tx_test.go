@@ -3,7 +3,6 @@ package rpc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"math/big"
 	"net/http/httptest"
@@ -21,10 +20,10 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -37,12 +36,46 @@ func TestGetTransactionCountCurrentState(t *testing.T) {
 		ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber),
 		ethrpc.BlockNumberOrHashWithNumber(ethrpc.SafeBlockNumber),
 		ethrpc.BlockNumberOrHashWithNumber(ethrpc.FinalizedBlockNumber),
-		ethrpc.BlockNumberOrHashWithNumber(ethrpc.PendingBlockNumber),
 	} {
 		got, err := api.GetTransactionCount(t.Context(), address, tag)
 		require.NoError(t, err)
 		require.Equal(t, hexutil.Uint64(7), *got)
 	}
+}
+
+func TestGetTransactionCountPending(t *testing.T) {
+	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	pending := ethrpc.BlockNumberOrHashWithNumber(ethrpc.PendingBlockNumber)
+	t.Run("backend nonce", func(t *testing.T) {
+		ctx := t.Context()
+		api := &txAPI{backend: &testBackend{
+			transactionCount: func(common.Address) uint64 {
+				t.Fatal("pending nonce read committed state")
+				return 0
+			},
+			pendingNonce: func(gotCtx context.Context, got common.Address) (uint64, error) {
+				require.Equal(t, ctx, gotCtx)
+				require.Equal(t, address, got)
+				return 5, nil
+			},
+		}}
+		got, err := api.GetTransactionCount(ctx, address, pending)
+		require.NoError(t, err)
+		require.Equal(t, hexutil.Uint64(5), *got)
+	})
+	t.Run("backend error", func(t *testing.T) {
+		want := errors.New("nonce unavailable")
+		api := &txAPI{backend: &testBackend{
+			transactionCount: func(common.Address) uint64 {
+				t.Fatal("failed pending nonce read committed state")
+				return 0
+			},
+			pendingNonce: func(context.Context, common.Address) (uint64, error) { return 0, want },
+		}}
+		got, err := api.GetTransactionCount(t.Context(), address, pending)
+		require.ErrorIs(t, err, want)
+		require.Nil(t, got)
+	})
 }
 
 func TestGetTransactionCountReadsNumberedBlocksFromHistory(t *testing.T) {
@@ -59,7 +92,7 @@ func TestGetTransactionCountReadsNumberedBlocksFromHistory(t *testing.T) {
 		},
 	}}
 
-	for height, want := range map[ethrpc.BlockNumber]hexutil.Uint64{ethrpc.EarliestBlockNumber: 0, 8: 8, 9: 9} {
+	for height, want := range map[ethrpc.BlockNumber]hexutil.Uint64{ethrpc.EarliestBlockNumber: 1, 0: 1, 8: 8, 9: 9} {
 		got, err := api.GetTransactionCount(t.Context(), address, ethrpc.BlockNumberOrHashWithNumber(height))
 		require.NoError(t, err)
 		require.Equal(t, want, *got, "block %d", height)
@@ -94,7 +127,7 @@ func TestGetTransactionReceipt(t *testing.T) {
 	topic := common.HexToHash("0x4567")
 	bloom := ethtypes.Bloom{9}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: txHash,
 		Receipt: &evmtypes.Receipt{
 			TxType:            uint32(ethtypes.DynamicFeeTxType),
@@ -118,15 +151,11 @@ func TestGetTransactionReceipt(t *testing.T) {
 	}}))
 
 	backend := &testBackend{
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			require.NotNil(t, req.Height)
 			require.Equal(t, coretypes.Int64(7), *req.Height)
-			return &coretypes.ResultBlock{
-				BlockID: tmtypes.BlockID{Hash: blockHash.Bytes()},
-				Block:   &tmtypes.Block{},
-			}, nil
+			return &abevm.EvmBlock{Hash: blockHash}, nil
 		},
-		proxy: utils.None[*ethrpc.Client](),
 	}
 	handler, err := newHandler(backend, store, noRPCLimits)
 	require.NoError(t, err)
@@ -186,7 +215,7 @@ func TestGetTransactionReceipt(t *testing.T) {
 func TestGetTransactionReceiptReturnsNullBeforeBlockCommit(t *testing.T) {
 	txHash := common.Hash{1}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: txHash,
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:   txHash.Hex(),
@@ -194,8 +223,8 @@ func TestGetTransactionReceiptReturnsNullBeforeBlockCommit(t *testing.T) {
 		},
 	}}))
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
-			return nil, fmt.Errorf("%w: 7", coretypes.ErrHeightExceedsChainHead)
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return nil, nil
 		},
 	}
 
@@ -237,7 +266,7 @@ func TestGetTransactionByHash(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
 	blockTime := time.Unix(1_700_000_000, 0)
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        tx.Hash().Hex(),
@@ -249,15 +278,13 @@ func TestGetTransactionByHash(t *testing.T) {
 
 	chainConfig := testChainConfig(chainID)
 	backend := &testBackend{
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			require.NotNil(t, req.Height)
 			require.Equal(t, coretypes.Int64(9), *req.Height)
-			return &coretypes.ResultBlock{
-				BlockID: tmtypes.BlockID{Hash: blockHash.Bytes()},
-				Block: &tmtypes.Block{
-					Header: tmtypes.Header{Time: blockTime},
-					Data:   tmtypes.Data{Txs: tmtypes.Txs{[]byte("some other transaction"), raw}},
-				},
+			return &abevm.EvmBlock{
+				Hash: blockHash,
+				Time: blockTime,
+				Txs:  []abevm.RawTx{abevm.RawTx("some other transaction"), raw},
 			}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },
@@ -307,7 +334,7 @@ func TestGetTransactionByHashPatchesFromWhenSenderDoesNotRecover(t *testing.T) {
 	require.NoError(t, err)
 
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        tx.Hash().Hex(),
@@ -318,13 +345,11 @@ func TestGetTransactionByHashPatchesFromWhenSenderDoesNotRecover(t *testing.T) {
 	}}))
 	chainConfig := testChainConfig(big.NewInt(713700))
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
-			return &coretypes.ResultBlock{
-				BlockID: tmtypes.BlockID{Hash: common.HexToHash("0xabcd").Bytes()},
-				Block: &tmtypes.Block{
-					Header: tmtypes.Header{Time: time.Unix(1_700_000_000, 0)},
-					Data:   tmtypes.Data{Txs: tmtypes.Txs{raw}},
-				},
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return &abevm.EvmBlock{
+				Hash: common.HexToHash("0xabcd"),
+				Time: time.Unix(1_700_000_000, 0),
+				Txs:  []abevm.RawTx{raw},
 			}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },
@@ -340,7 +365,7 @@ func TestGetTransactionByHashPatchesFromWhenSenderDoesNotRecover(t *testing.T) {
 
 func TestGetTransactionByHashReturnsNullForUnknownHash(t *testing.T) {
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			t.Fatal("block lookup reached for an unknown hash")
 			return nil, nil
 		},
@@ -353,7 +378,7 @@ func TestGetTransactionByHashReturnsNullForUnknownHash(t *testing.T) {
 func TestGetTransactionByHashReturnsNullBeforeBlockCommit(t *testing.T) {
 	txHash := common.Hash{1}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: txHash,
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:   txHash.Hex(),
@@ -361,8 +386,8 @@ func TestGetTransactionByHashReturnsNullBeforeBlockCommit(t *testing.T) {
 		},
 	}}))
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
-			return nil, fmt.Errorf("%w: 7", coretypes.ErrHeightExceedsChainHead)
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return nil, nil
 		},
 	}
 
@@ -378,7 +403,7 @@ func TestGetTransactionByHashEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	blockHash := common.HexToHash("0xabcd")
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        tx.Hash().Hex(),
@@ -389,13 +414,11 @@ func TestGetTransactionByHashEndToEnd(t *testing.T) {
 	}}))
 	chainConfig := testChainConfig(big.NewInt(713700))
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
-			return &coretypes.ResultBlock{
-				BlockID: tmtypes.BlockID{Hash: blockHash.Bytes()},
-				Block: &tmtypes.Block{
-					Header: tmtypes.Header{Time: time.Unix(1_700_000_000, 0)},
-					Data:   tmtypes.Data{Txs: tmtypes.Txs{raw}},
-				},
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return &abevm.EvmBlock{
+				Hash: blockHash,
+				Time: time.Unix(1_700_000_000, 0),
+				Txs:  []abevm.RawTx{raw},
 			}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },
@@ -435,7 +458,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 	txHash := common.Hash{1}
 	// Setup: one real receipt so overflow/lookup cases have something to find.
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: txHash,
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:   txHash.Hex(),
@@ -510,7 +533,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 		want := errors.New("block store unavailable")
 		api := &txAPI{
 			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 					return nil, want
 				},
 			},
@@ -529,7 +552,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 	t.Run("nil block", func(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 					return nil, nil
 				},
 			},
@@ -548,7 +571,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        tx.Hash().Hex(),
@@ -561,10 +584,8 @@ func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T
 	t.Run("index exceeds block txs", func(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
-					return &coretypes.ResultBlock{
-						Block: &tmtypes.Block{Data: tmtypes.Data{Txs: tmtypes.Txs{raw}}},
-					}, nil
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+					return &abevm.EvmBlock{Txs: []abevm.RawTx{raw}}, nil
 				},
 			},
 			store: store,
@@ -581,12 +602,10 @@ func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T
 	t.Run("undecodable tx bytes", func(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
-					return &coretypes.ResultBlock{
-						Block: &tmtypes.Block{
-							Header: tmtypes.Header{Height: 4},
-							Data:   tmtypes.Data{Txs: tmtypes.Txs{[]byte("not-an-rlp-tx"), []byte("x"), []byte("y"), []byte("z")}},
-						},
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+					return &abevm.EvmBlock{
+						Height: 4,
+						Txs:    []abevm.RawTx{abevm.RawTx("not-an-rlp-tx"), abevm.RawTx("x"), abevm.RawTx("y"), abevm.RawTx("z")},
 					}, nil
 				},
 			},
@@ -605,7 +624,7 @@ func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T
 func TestGetTransactionByHashSurfacesBackendErrors(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        tx.Hash().Hex(),
@@ -617,13 +636,8 @@ func TestGetTransactionByHashSurfacesBackendErrors(t *testing.T) {
 	t.Run("negative block time", func(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
-					return &coretypes.ResultBlock{
-						Block: &tmtypes.Block{
-							Header: tmtypes.Header{Time: time.Unix(-1, 0)},
-							Data:   tmtypes.Data{Txs: tmtypes.Txs{raw}},
-						},
-					}, nil
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+					return &abevm.EvmBlock{Time: time.Unix(-1, 0), Txs: []abevm.RawTx{raw}}, nil
 				},
 				chainConfig: func() *params.ChainConfig { return testChainConfig(big.NewInt(713700)) },
 			},
@@ -645,7 +659,7 @@ func TestGetTransactionReceiptIncludesContractAddressAndSkipsNilLogs(t *testing.
 	blockHash := common.HexToHash("0xabcd")
 	created := common.HexToAddress("0x4000000000000000000000000000000000000004")
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: txHash,
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        txHash.Hex(),
@@ -657,11 +671,8 @@ func TestGetTransactionReceiptIncludesContractAddressAndSkipsNilLogs(t *testing.
 	}}))
 	api := &txAPI{
 		backend: &testBackend{
-			block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
-				return &coretypes.ResultBlock{
-					BlockID: tmtypes.BlockID{Hash: blockHash.Bytes()},
-					Block:   &tmtypes.Block{},
-				}, nil
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return &abevm.EvmBlock{Hash: blockHash}, nil
 			},
 		},
 		store: store,
@@ -679,17 +690,17 @@ func TestGetTransactionReceiptIncludesContractAddressAndSkipsNilLogs(t *testing.
 func TestTransactionErrorMethods(t *testing.T) {
 	failed, succeeded, unfinalized := common.Hash{1}, common.Hash{2}, common.Hash{3}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
 		{TxHash: failed, Receipt: &evmtypes.Receipt{TxHashHex: failed.Hex(), BlockNumber: 7, VmError: "execution reverted"}},
 		{TxHash: succeeded, Receipt: &evmtypes.Receipt{TxHashHex: succeeded.Hex(), BlockNumber: 7}},
 		{TxHash: unfinalized, Receipt: &evmtypes.Receipt{TxHashHex: unfinalized.Hex(), BlockNumber: 8}},
 	}))
 	backend := &testBackend{
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			if *req.Height > 7 {
-				return nil, fmt.Errorf("%w: %d", coretypes.ErrHeightExceedsChainHead, *req.Height)
+				return nil, nil
 			}
-			return &coretypes.ResultBlock{Block: &tmtypes.Block{}}, nil
+			return &abevm.EvmBlock{}, nil
 		},
 	}
 	handler, err := newHandler(backend, store, noRPCLimits)
@@ -720,7 +731,7 @@ func TestTransactionErrorMethods(t *testing.T) {
 			var vmError string
 			err := client.CallContext(t.Context(), &vmError, "eth_getVMError", tc.hash)
 			if tc.notFound {
-				require.ErrorContains(t, err, receipt.ErrNotFound.Error())
+				require.ErrorContains(t, err, receiptdb.ErrNotFound.Error())
 				return
 			}
 			require.NoError(t, err)

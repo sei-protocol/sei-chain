@@ -269,7 +269,7 @@ func TestSubmitParamChangeRejectsUndeclaredParams(t *testing.T) {
 }
 
 func TestOfflineModesAreRefused(t *testing.T) {
-	for _, flag := range []string{"--generate-only", "--dry-run", "--offline"} {
+	for _, flag := range []string{"--generate-only", "--offline"} {
 		r := newTestRoot(t)
 		stub := newRPCStub(t)
 		require.ErrorContains(t, r.run("", args("tx gov vote 1 yes "+flag, txArgs(stub)...)...), flag+" is not supported on an EVM-only chain; use --node")

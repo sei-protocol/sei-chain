@@ -2,6 +2,7 @@ package evmonly
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"math/big"
 	"sync"
@@ -15,11 +16,15 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // Executor runs raw EVM transactions against snapshots from a giga store.
@@ -34,8 +39,9 @@ type Executor struct {
 	customContracts map[common.Address]vm.CustomPrecompiledContract
 	storeMu         sync.Mutex
 	stateStore      gigatypes.StateDB
-	receiptStore    receipt.ReceiptStore
+	receiptStore    receiptdb.ReceiptStore
 	receiptHasher   *receipthash.ReceiptHasher
+	archive         archive.ArchivalStore
 	// Optional: nil commits only the block's EVM state changes.
 	blockChangeSetEncoder BlockChangeSetEncoder
 	// blockEncoderReadsStore is false only for an encoder registered as
@@ -44,6 +50,13 @@ type Executor struct {
 	missingState           StateReader
 	genesis                genesisAlloc
 	closed                 atomic.Bool
+
+	// speculationSlots bounds how many early-speculation transactions run at once, across blocks.
+	// Nil when early speculation is off.
+	speculationSlots *utils.Semaphore
+	speculation      utils.Mutex[*speculationState]
+	// lastExecuted is the number of the last block whose commit has started.
+	lastExecuted atomic.Uint64
 
 	// Breaks a store-backed block into its stages. That path is serialized by storeMu, so one timer
 	// serves the executor.
@@ -76,19 +89,19 @@ func WithMissingAccountState(state StateReader) Option {
 	}
 }
 
-// WithGenesisAlloc credits each account its balance in alloc at the start of
-// block height, before any begin blocker runs. NewExecutor panics if it is
-// combined with WithMissingAccountState, whose balances the alloc would be
-// credited on top of.
-func WithGenesisAlloc(height uint64, alloc map[common.Address]*uint256.Int) Option {
+// WithGenesisAlloc sets up each account in alloc, and every protocol account,
+// at the start of block height, the chain's initial height. NewExecutor panics
+// if alloc sets a protocol account, or credits a balance and is combined with
+// WithMissingAccountState, whose balances it would be credited on top of.
+func WithGenesisAlloc(height uint64, alloc map[common.Address]GenesisAccount) Option {
 	return func(e *Executor) {
 		e.genesis = newGenesisAlloc(height, alloc)
 	}
 }
 
 // WithStoreIndependentBlockChangeSetEncoder registers an encoder that reads only
-// the block context and result. Encoding then overlaps the previous block's
-// commit. An encoder that touches the store must use WithBlockChangeSetEncoder.
+// its arguments. Encoding then overlaps the previous block's commit. An encoder
+// that touches the store must use WithBlockChangeSetEncoder.
 func WithStoreIndependentBlockChangeSetEncoder(encoder BlockChangeSetEncoder) Option {
 	return func(e *Executor) {
 		e.blockChangeSetEncoder = encoder
@@ -106,7 +119,8 @@ func WithBlockChangeSetEncoder(encoder BlockChangeSetEncoder) Option {
 }
 
 // NewExecutor constructs an EVM-only executor. Call Close to disable future OCC
-// execution on this executor.
+// execution on this executor. It panics if a custom precompile is registered at a
+// protocol account.
 func NewExecutor(cfg Config, opts ...Option) *Executor {
 	e := &Executor{
 		cfg:             cfg.WithDefaults(),
@@ -122,8 +136,20 @@ func NewExecutor(cfg Config, opts ...Option) *Executor {
 	for _, opt := range opts {
 		opt(e)
 	}
-	if len(e.genesis.accounts) > 0 && e.missingState != nil {
-		panic("a genesis alloc cannot be combined with a missing account state")
+	if e.genesis.creditsBalance() && e.missingState != nil {
+		panic("a genesis alloc that credits a balance cannot be combined with a missing account state")
+	}
+	for addr := range ProtocolAccounts() {
+		if _, ok := e.customContracts[addr]; ok {
+			panic(fmt.Sprintf("custom precompile registered at protocol account %s", addr))
+		}
+	}
+	if e.cfg.EarlySpeculationWorkers > 0 && e.stateStore != nil && e.occPool != nil {
+		e.speculationSlots = utils.NewSemaphore(e.cfg.EarlySpeculationWorkers)
+		e.speculation = utils.NewMutex(&speculationState{
+			blocks:        map[uint64]*earlySpeculation{},
+			recentChanges: map[uint64]*pendingIndex{},
+		})
 	}
 	return e
 }
@@ -135,6 +161,7 @@ func (e *Executor) Close() {
 		return
 	}
 	e.closed.Store(true)
+	e.stopEarlySpeculation()
 	// A block holding storeMu may still start a background commit, so wait it out before awaiting.
 	// A commit failure is kept for the next AwaitCommits rather than reported here.
 	e.storeMu.Lock()
@@ -172,13 +199,42 @@ func (e *Executor) MarkWaitingForBlock() {
 	e.blockPhases.SetPhase(phaseWaitingForBlock)
 }
 
+// WarmAccounts reads the committed accounts of the senders and recipients in txs.
+func (e *Executor) WarmAccounts(ctx context.Context, txs []abevm.EvmTx) {
+	if e.stateStore == nil || len(txs) == 0 {
+		return
+	}
+	view := e.stateStore.OpenView()
+	if view == nil {
+		return
+	}
+	defer view.Close()
+	workers := min(len(txs), max(1, e.cfg.ParseWorkers))
+	chunk := (len(txs) + workers - 1) / workers
+	var wg sync.WaitGroup
+	for start := 0; start < len(txs); start += chunk {
+		wg.Go(func() {
+			for _, tx := range txs[start:min(start+chunk, len(txs))] {
+				if ctx.Err() != nil {
+					return
+				}
+				view.ReadAccount(tx.Sender())
+				if to := tx.To(); to != nil {
+					view.ReadAccount(*to)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
 // ExecuteBlock prepares and executes a block, and returns once its state is committed.
 //
 // It is the synchronous entry point. A caller feeding blocks continuously should prepare and
 // execute in separate stages instead, where ExecutePreparedBlock leaves the commit running behind
 // the next block rather than waiting for it here.
 func (e *Executor) ExecuteBlock(ctx context.Context, req BlockRequest) (*BlockResult, error) {
-	prepared, err := e.PrepareBlock(ctx, req)
+	prepared, err := e.PrepareBlock(req)
 	if err != nil {
 		return nil, err
 	}
@@ -193,41 +249,46 @@ func (e *Executor) ExecuteBlock(ctx context.Context, req BlockRequest) (*BlockRe
 	return result, nil
 }
 
-func (e *Executor) PrepareBlock(ctx context.Context, req BlockRequest) (PreparedBlock, error) {
-	decoded, err := e.DecodeBlock(ctx, req)
-	if err != nil {
-		return PreparedBlock{}, err
-	}
-	return e.RecoverSenders(ctx, decoded)
-}
-
-// DecodeBlock decodes and validates req's transactions, leaving their senders unresolved.
-func (e *Executor) DecodeBlock(ctx context.Context, req BlockRequest) (DecodedBlock, error) {
+// PrepareBlock decodes and validates req's transactions and resolves their senders.
+func (e *Executor) PrepareBlock(req BlockRequest) (PreparedBlock, error) {
 	if err := validateBlockContext(e.chainConfig(req.Context), req.Context); err != nil {
-		return DecodedBlock{}, err
+		return PreparedBlock{}, err
 	}
-	if len(req.Senders) != 0 && len(req.Senders) != len(req.Txs) {
-		return DecodedBlock{}, fmt.Errorf("block request has %d senders for %d txs", len(req.Senders), len(req.Txs))
-	}
-	txs, err := decodeBlockTxs(ctx, req.Txs, e.cfg.ParseWorkers)
-	if err != nil {
-		return DecodedBlock{}, err
-	}
-	return DecodedBlock{context: req.Context, txs: txs, senders: req.Senders}, nil
-}
-
-// RecoverSenders resolves every transaction's sender in b, recovering it from the signature unless
-// b carries an already verified sender for it.
-func (e *Executor) RecoverSenders(ctx context.Context, b DecodedBlock) (PreparedBlock, error) {
-	signer := ethtypes.MakeSigner(e.chainConfig(b.context), new(big.Int).SetUint64(b.context.Number), b.context.Time)
-	parsed, err := resolveBlockSenders(ctx, b.txs, signer, b.senders, e.cfg.ParseWorkers)
+	signer := ethtypes.MakeSigner(e.chainConfig(req.Context), new(big.Int).SetUint64(req.Context.Number), req.Context.Time)
+	resolved, err := abevm.NewSigner(signer, 0, e.cfg.ParseWorkers).ParseTxs(req.Txs)
 	if err != nil {
 		return PreparedBlock{}, err
 	}
-	return PreparedBlock{
-		Context: b.context,
-		Txs:     parsed,
-	}, nil
+	return PreparedBlock{Context: req.Context, Txs: resolved, TxsOrdered: req.TxsOrdered}, nil
+}
+
+// PrepareDecodedBlock validates transactions with verified senders for block and prepares them for execution.
+func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, txs []abevm.EvmTx) (PreparedBlock, error) {
+	if err := validateBlockContext(e.chainConfig(block), block); err != nil {
+		return PreparedBlock{}, err
+	}
+	signer := abevm.NewSigner(ethtypes.MakeSigner(e.chainConfig(block), new(big.Int).SetUint64(block.Number), block.Time), 0, e.cfg.ParseWorkers)
+	for i, tx := range txs {
+		if err := validateSupportedTx(tx.Transaction()); err != nil {
+			return PreparedBlock{}, fmt.Errorf("parse tx %d: %w", i, err)
+		}
+		if err := signer.Admits(tx.Transaction()); err != nil {
+			return PreparedBlock{}, fmt.Errorf("parse tx %d: %w", i, err)
+		}
+	}
+	return PreparedBlock{Context: block, Txs: txs}, nil
+}
+
+func (b PreparedBlock) orderTxs(source StateReader) OrderedBlock {
+	txs := b.Txs
+	if !b.TxsOrdered {
+		txs = abevm.CanonicalOrder{
+			BaseFee:  b.Context.BaseFee,
+			GetNonce: source.GetNonce,
+			Txs:      txs,
+		}.Run()
+	}
+	return OrderedBlock{Context: b.Context, Txs: txs}
 }
 
 func (e *Executor) ExecutePreparedBlock(ctx context.Context, req PreparedBlock) (*BlockResult, error) {
@@ -247,12 +308,12 @@ func (e *Executor) ExecutePreparedBlock(ctx context.Context, req PreparedBlock) 
 	return result, nil
 }
 
-func (e *Executor) executePreparedBlock(ctx context.Context, req PreparedBlock, source StateReader) (*BlockResult, error) {
-	begin, err := e.runBeginBlockers(req.Context, source, false)
+func (e *Executor) executeOrderedBlock(ctx context.Context, req OrderedBlock, source StateReader) (*BlockResult, error) {
+	begin, err := e.runBlockStart(req.Context, source, false)
 	if err != nil {
 		return nil, err
 	}
-	result, err := e.executeBlockTxs(ctx, req, newPendingOverlay(source, &begin))
+	result, err := e.executeBlockTxs(ctx, req, newPendingOverlay(source, &begin), &begin)
 	if err != nil {
 		return nil, err
 	}
@@ -264,12 +325,14 @@ func (e *Executor) executePreparedBlock(ctx context.Context, req PreparedBlock, 
 	return result, nil
 }
 
-func (e *Executor) executeBlockTxs(ctx context.Context, req PreparedBlock, source StateReader) (*BlockResult, error) {
+// executeBlockTxs executes req's transactions against source, which already holds begin, the
+// writes the block's begin blockers made.
+func (e *Executor) executeBlockTxs(ctx context.Context, req OrderedBlock, source StateReader, begin *StateChangeSet) (*BlockResult, error) {
 	if len(req.Txs) == 0 {
 		return e.acquireBlockResult(ctx, 0)
 	}
 	if e.useOCC(len(req.Txs)) {
-		return e.executeBlockOCC(ctx, req, source)
+		return e.executeBlockOCC(ctx, req, source, begin)
 	}
 	return e.executeBlockSequential(ctx, req, source)
 }
@@ -319,12 +382,12 @@ func (e *Executor) releaseStateDB(stateDB *nativeStateDB) {
 	e.stateDBPool.Put(stateDB)
 }
 
-func (e *Executor) executeBlockSequential(ctx context.Context, req PreparedBlock, source StateReader) (*BlockResult, error) {
+func (e *Executor) executeBlockSequential(ctx context.Context, req OrderedBlock, source StateReader) (*BlockResult, error) {
 	chainConfig := e.chainConfig(req.Context)
 
 	stateDB := e.acquireStateDB(source)
 	defer e.releaseStateDB(stateDB)
-	blockCtx := EVMBlockContext(req.Context)
+	blockCtx := EVMBlockContext(req.Context, source)
 	evm := vm.NewEVMWithCustomPrecompiles(blockCtx, stateDB, chainConfig, vm.Config{}, e.customContracts)
 	stateDB.SetEVM(evm)
 
@@ -350,7 +413,7 @@ func (e *Executor) executeBlockSequential(ctx context.Context, req PreparedBlock
 		}
 		txResult, receipt, err := e.executeTx(evm, stateDB, gasPool, req.Context, p, txIndex, txIndexUint, baseFee)
 		if err != nil {
-			return nil, fmt.Errorf("execute tx %d %s: %w", txIndex, p.Tx.Hash(), err)
+			return nil, fmt.Errorf("execute tx %d %s: %w", txIndex, p.Transaction().Hash(), err)
 		}
 		txResult.CumulativeGasUsed = result.GasUsed + txResult.GasUsed
 		receipt.CumulativeGasUsed = txResult.CumulativeGasUsed
@@ -371,20 +434,20 @@ func (e *Executor) executeTx(
 	stateDB *nativeStateDB,
 	gasPool *core.GasPool,
 	block BlockContext,
-	p PreparedTx,
+	p abevm.EvmTx,
 	txIndex int,
 	txIndexUint uint,
 	baseFee *big.Int,
 ) (TxResult, *ethtypes.Receipt, error) {
-	tx := p.Tx
+	tx := p.Transaction()
 	if err := validateSupportedTx(tx); err != nil {
-		return TxResult{Hash: tx.Hash(), Sender: p.Sender, To: tx.To(), Err: err}, nil, err
+		return TxResult{Hash: tx.Hash(), Sender: p.Sender(), To: tx.To(), Err: err}, nil, err
 	}
 	if !e.cfg.DisableGasPriceCheck && e.cfg.MinGasPrice != nil {
 		// MinGasPrice is block-validity policy; unlike EVM call failures, it
 		// does not produce a receipt for an otherwise invalid block.
 		if EffectiveGasPrice(tx, baseFee).Cmp(e.cfg.MinGasPrice) < 0 {
-			return TxResult{Hash: tx.Hash(), Sender: p.Sender, To: tx.To(), Err: errInsufficientGasPrice},
+			return TxResult{Hash: tx.Hash(), Sender: p.Sender(), To: tx.To(), Err: errInsufficientGasPrice},
 				nil,
 				errInsufficientGasPrice
 		}
@@ -392,7 +455,8 @@ func (e *Executor) executeTx(
 
 	msg, err := transactionToPreparedMessage(p, baseFee)
 	if err != nil {
-		return e.unappliableTx(p, block, txIndexUint, baseFee, err)
+		txResult, receipt := rejectedTx(p, block, txIndexUint, baseFee, err)
+		return txResult, receipt, nil
 	}
 	if e.cfg.DisableNonceCheck {
 		msg.SkipNonceCheck()
@@ -407,15 +471,14 @@ func (e *Executor) executeTx(
 	execResult, err := core.ApplyMessage(evm, msg, gasPool)
 	// Read before any revert: RevertToSnapshot restores the recorded error too.
 	if stateErr := stateDB.Error(); stateErr != nil {
-		return TxResult{Hash: tx.Hash(), Sender: p.Sender, To: tx.To(), Err: stateErr}, nil, stateErr
+		return TxResult{Hash: tx.Hash(), Sender: p.Sender(), To: tx.To(), Err: stateErr}, nil, stateErr
 	}
 	if err != nil {
-		if e.cfg.RejectUnappliableTxs {
-			stateDB.RevertToSnapshot(snapshot)
-			stateDB.clearSnapshots()
-			gasPool.Set(poolSnapshot)
-		}
-		return e.unappliableTx(p, block, txIndexUint, baseFee, err)
+		stateDB.RevertToSnapshot(snapshot)
+		stateDB.clearSnapshots()
+		gasPool.Set(poolSnapshot)
+		txResult, receipt := rejectedTx(p, block, txIndexUint, baseFee, err)
+		return txResult, receipt, nil
 	}
 	stateDB.clearSnapshots()
 	stateDB.Finalise(evm.GetRules())
@@ -444,7 +507,7 @@ func (e *Executor) executeTx(
 		TransactionIndex:  txIndexUint,
 	}
 	if tx.To() == nil {
-		receipt.ContractAddress = crypto.CreateAddress(p.Sender, tx.Nonce())
+		receipt.ContractAddress = crypto.CreateAddress(p.Sender(), tx.Nonce())
 	}
 	if tx.Type() == ethtypes.BlobTxType {
 		// Currently unreachable because blob txs are rejected until block-level
@@ -456,7 +519,7 @@ func (e *Executor) executeTx(
 
 	txResult := TxResult{
 		Hash:              tx.Hash(),
-		Sender:            p.Sender,
+		Sender:            p.Sender(),
 		To:                tx.To(),
 		ContractAddress:   receipt.ContractAddress,
 		Status:            status,
@@ -468,32 +531,16 @@ func (e *Executor) executeTx(
 	return txResult, receipt, nil
 }
 
-// unappliableTx returns the outcome for a transaction that cannot be applied: err, failing
-// the block, or a failed receipt when RejectUnappliableTxs is set.
-func (e *Executor) unappliableTx(
-	p PreparedTx,
-	block BlockContext,
-	txIndexUint uint,
-	baseFee *big.Int,
-	err error,
-) (TxResult, *ethtypes.Receipt, error) {
-	if !e.cfg.RejectUnappliableTxs {
-		return TxResult{Hash: p.Tx.Hash(), Sender: p.Sender, To: p.Tx.To(), Err: err}, nil, err
-	}
-	txResult, receipt := rejectedTx(p, block, txIndexUint, baseFee, err)
-	return txResult, receipt, nil
-}
-
 // rejectedTx builds the failed, zero-gas receipt and result for a transaction the
 // executor did not run.
 func rejectedTx(
-	p PreparedTx,
+	p abevm.EvmTx,
 	block BlockContext,
 	txIndexUint uint,
 	baseFee *big.Int,
 	cause error,
 ) (TxResult, *ethtypes.Receipt) {
-	tx := p.Tx
+	tx := p.Transaction()
 	receipt := &ethtypes.Receipt{
 		Type:              tx.Type(),
 		Status:            ethtypes.ReceiptStatusFailed,
@@ -506,7 +553,7 @@ func rejectedTx(
 	receipt.Bloom = ethtypes.CreateBloom(receipt)
 	return TxResult{
 		Hash:              tx.Hash(),
-		Sender:            p.Sender,
+		Sender:            p.Sender(),
 		To:                tx.To(),
 		Status:            ethtypes.ReceiptStatusFailed,
 		EffectiveGasPrice: new(big.Int).Set(receipt.EffectiveGasPrice),
@@ -515,30 +562,30 @@ func rejectedTx(
 	}, receipt
 }
 
-func transactionToPreparedMessage(p PreparedTx, baseFee *big.Int) (*core.Message, error) {
-	tx := p.Tx
+func transactionToPreparedMessage(p abevm.EvmTx, baseFee *big.Int) (*core.Message, error) {
+	tx := p.Transaction()
 	gasPrice, overflow := uint256.FromBig(tx.GasPrice())
 	if overflow {
-		return nil, fmt.Errorf("%w: address %v, gasPrice bit length: %d", core.ErrFeeCapVeryHigh, p.Sender.Hex(), tx.GasPrice().BitLen())
+		return nil, fmt.Errorf("%w: address %v, gasPrice bit length: %d", core.ErrFeeCapVeryHigh, p.Sender().Hex(), tx.GasPrice().BitLen())
 	}
 	gasFeeCap, overflow := uint256.FromBig(tx.GasFeeCap())
 	if overflow {
-		return nil, fmt.Errorf("%w: address %v, maxFeePerGas bit length: %d", core.ErrFeeCapVeryHigh, p.Sender.Hex(), tx.GasFeeCap().BitLen())
+		return nil, fmt.Errorf("%w: address %v, maxFeePerGas bit length: %d", core.ErrFeeCapVeryHigh, p.Sender().Hex(), tx.GasFeeCap().BitLen())
 	}
 	gasTipCap, overflow := uint256.FromBig(tx.GasTipCap())
 	if overflow {
-		return nil, fmt.Errorf("%w: address %v, maxPriorityFeePerGas bit length: %d", core.ErrTipVeryHigh, p.Sender.Hex(), tx.GasTipCap().BitLen())
+		return nil, fmt.Errorf("%w: address %v, maxPriorityFeePerGas bit length: %d", core.ErrTipVeryHigh, p.Sender().Hex(), tx.GasTipCap().BitLen())
 	}
 	value, overflow := uint256.FromBig(tx.Value())
 	if overflow {
-		return nil, fmt.Errorf("%w: address %v, value exceeds 256 bits", core.ErrInsufficientFunds, p.Sender.Hex())
+		return nil, fmt.Errorf("%w: address %v, value exceeds 256 bits", core.ErrInsufficientFunds, p.Sender().Hex())
 	}
 	blobGasFeeCap, overflow := uint256.FromBig(tx.BlobGasFeeCap())
 	if overflow {
-		return nil, fmt.Errorf("%w: address %v, blobGasFeeCap exceeds 256 bits", core.ErrFeeCapVeryHigh, p.Sender.Hex())
+		return nil, fmt.Errorf("%w: address %v, blobGasFeeCap exceeds 256 bits", core.ErrFeeCapVeryHigh, p.Sender().Hex())
 	}
 	msg := &core.Message{
-		From:                  p.Sender,
+		From:                  p.Sender(),
 		Nonce:                 tx.Nonce(),
 		GasLimit:              tx.Gas(),
 		GasPrice:              gasPrice,
@@ -558,21 +605,22 @@ func transactionToPreparedMessage(p PreparedTx, baseFee *big.Int) (*core.Message
 	return msg, nil
 }
 
+// HistoryReader reads the EIP-2935 history storage contract's slots.
+type HistoryReader interface {
+	GetState(common.Address, common.Hash) common.Hash
+}
+
 // EVMBlockContext returns the go-ethereum block context the executor runs a block with context ctx
-// at. BLOCKHASH answers only for the parent block.
-func EVMBlockContext(ctx BlockContext) vm.BlockContext {
+// at. BLOCKHASH answers from ctx.ParentHash and the EIP-2935 history storage history holds; a nil
+// history answers only the parent.
+func EVMBlockContext(ctx BlockContext, history HistoryReader) vm.BlockContext {
 	prevRandao := ctx.PrevRandao
 	baseFee := cloneOptionalBig(ctx.BaseFee)
 	blobBaseFee := cloneOptionalBig(ctx.BlobBaseFee)
 	return vm.BlockContext{
 		CanTransfer: core.CanTransfer,
 		Transfer:    core.Transfer,
-		GetHash: func(n uint64) common.Hash {
-			if ctx.Number > 0 && n == ctx.Number-1 {
-				return ctx.ParentHash
-			}
-			return common.Hash{}
-		},
+		GetHash:     newBlockHashes(ctx, history).get,
 		Coinbase:    ctx.Coinbase,
 		GasLimit:    ctx.GasLimit,
 		BlockNumber: new(big.Int).SetUint64(ctx.Number),
@@ -582,6 +630,55 @@ func EVMBlockContext(ctx BlockContext) vm.BlockContext {
 		BlobBaseFee: blobBaseFee,
 		Random:      &prevRandao,
 	}
+}
+
+// blockHashWindow is how many blocks back BLOCKHASH answers, as on V2 and Ethereum.
+const blockHashWindow = 256
+
+// blockHashes answers BLOCKHASH for the block with context ctx, reading each hash from history at
+// most once. It is safe for concurrent use.
+type blockHashes struct {
+	ctx     BlockContext
+	history HistoryReader
+	read    [blockHashWindow]atomic.Pointer[common.Hash]
+}
+
+func newBlockHashes(ctx BlockContext, history HistoryReader) *blockHashes {
+	return &blockHashes{ctx: ctx, history: history}
+}
+
+// get returns the hash of block n: zero unless n is one of the blockHashWindow blocks before ctx's.
+func (b *blockHashes) get(n uint64) common.Hash {
+	if n >= b.ctx.Number || b.ctx.Number-n > blockHashWindow {
+		return common.Hash{}
+	}
+	read := &b.read[b.ctx.Number-n-1]
+	if hash := read.Load(); hash != nil {
+		return *hash
+	}
+	hash := b.lookup(n)
+	read.Store(&hash)
+	return hash
+}
+
+// lookup returns the hash of block n, a block within blockHashWindow before ctx's. The parent comes
+// from ctx when ctx sets it, every other block from history. A block's history is fixed from its
+// start: only the system call at block start writes the contract's storage.
+func (b *blockHashes) lookup(n uint64) common.Hash {
+	if n == b.ctx.Number-1 && b.ctx.ParentHash != (common.Hash{}) {
+		return b.ctx.ParentHash
+	}
+	if b.history == nil {
+		return common.Hash{}
+	}
+	return b.history.GetState(params.HistoryStorageAddress, historySlot(n))
+}
+
+// historySlot returns the EIP-2935 history storage slot holding the hash of block n.
+func historySlot(n uint64) common.Hash {
+	var slot common.Hash
+	binary.BigEndian.PutUint64(slot[common.HashLength-8:], n%params.HistoryServeWindow)
+	return slot
 }
 
 type unresolvedCustomPrecompile struct{}
@@ -628,8 +725,7 @@ func (e *Executor) chainConfig(ctx BlockContext) *params.ChainConfig {
 	} else {
 		cfg.ChainID = big.NewInt(1)
 	}
-	// Sei pays the base fee to the coinbase instead of burning it.
-	cfg.SeiCoinbaseReceivesBaseFee = true
+	applySeiRules(&cfg)
 	return &cfg
 }
 

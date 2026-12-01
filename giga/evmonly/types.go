@@ -9,7 +9,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // BlockExecutor is the Cosmos-free block execution boundary for the EVM-only path.
@@ -22,7 +22,7 @@ type BlockExecutor interface {
 // of ordered block execution.
 type PreparedBlockExecutor interface {
 	BlockExecutor
-	PrepareBlock(context.Context, BlockRequest) (PreparedBlock, error)
+	PrepareBlock(BlockRequest) (PreparedBlock, error)
 	ExecutePreparedBlock(context.Context, PreparedBlock) (*BlockResult, error)
 }
 
@@ -40,39 +40,26 @@ type ResultSink interface {
 	StoreBlockResult(ctx context.Context, height uint64, result *BlockResult, release func()) error
 }
 
-// BlockRequest contains all consensus/runtime inputs needed to execute a block.
-// Txs must be raw Ethereum transaction RLP bytes. Senders, when non-empty, is
-// aligned with Txs and holds the sender of every transaction whose signature
-// the caller has already verified against the executor's chain ID; PrepareBlock
-// uses those instead of recovering them. Transactions whose slot is None are
-// recovered as usual.
+// BlockRequest contains raw transactions and their execution context.
 type BlockRequest struct {
 	Context BlockContext
-	Txs     [][]byte
-	Senders []utils.Option[common.Address]
+	Txs     []abevm.RawTx
+	// TxsOrdered preserves the supplied transaction order when true.
+	TxsOrdered bool
 }
 
-// DecodedBlock is a block whose transactions are decoded and validated but whose senders are not
-// yet resolved. Only DecodeBlock builds one.
-type DecodedBlock struct {
-	context BlockContext
-	txs     []*ethtypes.Transaction
-	// senders is either empty or aligned with txs.
-	senders []utils.Option[common.Address]
-}
-
-// PreparedBlock contains decoded transactions with recovered senders, as returned by PrepareBlock
-// or RecoverSenders. ExecutePreparedBlock trusts it unchanged and does not recover senders again.
+// PreparedBlock contains decoded transactions with verified senders and their ordering policy.
 type PreparedBlock struct {
 	Context BlockContext
-	Txs     []PreparedTx
+	Txs     []abevm.EvmTx
+	// TxsOrdered preserves the supplied transaction order when true.
+	TxsOrdered bool
 }
 
-// PreparedTx is the stateless per-transaction work needed before EVM execution.
-// Sender is trusted data recovered by PrepareBlock.
-type PreparedTx struct {
-	Tx     *ethtypes.Transaction
-	Sender common.Address
+// OrderedBlock contains execution candidates with verified senders in execution order.
+type OrderedBlock struct {
+	Context BlockContext
+	Txs     []abevm.EvmTx
 }
 
 // BlockContext contains block-constant EVM execution data.
@@ -89,7 +76,7 @@ type BlockContext struct {
 	PrevRandao  common.Hash
 }
 
-// BlockResult is the executor output consumed by the new runtime boundary.
+// BlockResult contains execution attempts and the state changes produced by a block.
 type BlockResult struct {
 	// The block's state changes. Never modified once the block has executed, so a holder may keep it
 	// after the result is released.
