@@ -431,8 +431,8 @@ message SignedChallenge {
 // ValidatorAddrAnnouncement advertises where a committee member can be dialed. It is the content
 // of a SignedValidatorAddrAnnouncement payload. Versions are monotonic per validator; a newer
 // version replaces an older one. Fields may be added but never renumbered or removed: a node
-// reads the fields it knows and relays the payload unchanged. The max_count and max_size bounds
-// are wire limits: a node on an older version rejects a payload that exceeds them and ends its
+// reads the fields it knows and relays the payload unchanged. The max_size bounds are wire
+// limits: a node on an older version rejects a payload that exceeds them and ends its
 // connection, so a bound can be raised only once the nodes that enforce the old one have upgraded.
 message ValidatorAddrAnnouncement {
   option (wireguard.sized) = true;
@@ -440,16 +440,6 @@ message ValidatorAddrAnnouncement {
   optional string node_key = 2 [(wireguard.max_size) = 128]; // required
   // 260 fits the longest host:port: a 253-char DNS name + ":" + a 5-digit port.
   optional string host_port = 3 [(wireguard.max_size) = 260]; // required
-  // Other endpoints the validator advertises. Dialing uses host_port only.
-  repeated ValidatorEndpoint endpoints = 4 [(wireguard.max_count) = 8]; // optional
-}
-
-// ValidatorEndpoint is a named endpoint a validator advertises alongside its dial address.
-message ValidatorEndpoint {
-  option (hashable.hashable) = true;
-  option (wireguard.sized) = true;
-  optional string name = 1 [(wireguard.max_size) = 64]; // required
-  optional string host_port = 2 [(wireguard.max_size) = 260]; // required
 }
 
 // SignedValidatorAddrAnnouncement carries an encoded ValidatorAddrAnnouncement and the signature
@@ -457,8 +447,9 @@ message ValidatorEndpoint {
 // receiver does not know still verifies and is relayed unchanged.
 message SignedValidatorAddrAnnouncement {
   option (wireguard.sized) = true;
-  // 3072 fits the largest ValidatorAddrAnnouncement: 8 endpoints of 64-byte names and 260-byte host:ports.
-  optional bytes payload = 1 [(wireguard.max_size) = 3072]; // required
+  // 512 fits the largest ValidatorAddrAnnouncement (about 405 bytes: a 128-byte node_key and a
+  // 260-byte host_port, each with its length prefix) and leaves room for fields added later.
+  optional bytes payload = 1 [(wireguard.max_size) = 512]; // required
   optional Signature sig = 2; // required
 }
 

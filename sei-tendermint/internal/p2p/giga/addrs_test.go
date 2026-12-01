@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -415,10 +416,6 @@ func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 // A message the protocol does not allow is a violation: the server side returns it, which closes the
 // connection.
 func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
-	nineEndpoints := make([]types.ValidatorEndpoint, 9)
-	for i := range nineEndpoints {
-		nineEndpoints[i] = types.ValidatorEndpoint{Name: "rpc", HostPort: "10.0.0.1:8545"}
-	}
 	rng := utils.TestRng()
 	member, outsider := types.GenSecretKey(rng), types.GenSecretKey(rng)
 	anchor := addrAnchor(addrEpoch(0, member), addrEpoch(1, types.GenSecretKey(rng)))
@@ -426,8 +423,10 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	changed := signedAddr(member, 1).Msg()
 	changed.Version = 2
 	badSig.Payload = types.ValidatorAddrAnnouncementConv.Marshal(changed)
-	tooManyEndpoints := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	tooManyEndpoints.Payload = types.ValidatorAddrAnnouncementConv.Marshal(types.ValidatorAddrAnnouncement{Endpoints: nineEndpoints})
+	oversizedHostPort := signedAddr(member, 1).Msg()
+	oversizedHostPort.HostPort = strings.Repeat("h", 261)
+	tooLong := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
+	tooLong.Payload = types.ValidatorAddrAnnouncementConv.Marshal(oversizedHostPort)
 	for _, tc := range []struct {
 		name string
 		msgs []*apb.ValidatorAddrMsg
@@ -438,7 +437,7 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 		{name: "wrong epoch", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), annMsg(1, signedAddr(member, 1))}},
 		{name: "signer not in the epoch", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(outsider, 1))}},
 		{name: "bad signature", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badSig}}},
-		{name: "unmarshal failure", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: tooManyEndpoints}}},
+		{name: "unmarshal failure", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: tooLong}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
