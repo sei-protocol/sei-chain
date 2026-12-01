@@ -1,4 +1,4 @@
-package datalake
+package types
 
 import "io"
 

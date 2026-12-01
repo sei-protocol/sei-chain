@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	"go.opentelemetry.io/otel/attribute"
+
+	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 )
 
 var _ objectDeleter = (*bucketWriter)(nil)
@@ -39,12 +42,17 @@ type bucketWriter struct {
 
 	// Receives a value when a write finishes, unless it already holds one.
 	finished chan struct{}
+
+	// Times how long producers wait for room on queue.
+	queueMeter *commonmetrics.QueueMeter
 }
 
 // newBucketWriter returns a writer whose writes run under ctx, with config.WriterCount goroutines and room for
-// config.WorkBufferSize writes waiting for one.
-func newBucketWriter(ctx context.Context, storeBucket *storeBucket, config DataLakeConfig) *bucketWriter {
+// config.WorkBufferSize writes waiting for one. storeName labels the writer's queue metrics.
+func newBucketWriter(ctx context.Context, storeBucket *storeBucket, config DataLakeConfig, storeName string) *bucketWriter {
 	ctx, cancel := context.WithCancel(ctx)
+	queueMeter := commonmetrics.NewQueueMeter(
+		cdkDataLakeMeter, "cdk_datalake_writer", attribute.String("store", storeName))
 	w := &bucketWriter{
 		storeBucket:  storeBucket,
 		config:       config,
@@ -53,6 +61,7 @@ func newBucketWriter(ctx context.Context, storeBucket *storeBucket, config DataL
 		cancel:       cancel,
 		firstFailure: make(chan error, 1),
 		finished:     make(chan struct{}, 1),
+		queueMeter:   queueMeter,
 	}
 	for range config.WriterCount {
 		w.goroutineCount.Add(1)
@@ -61,6 +70,7 @@ func newBucketWriter(ctx context.Context, storeBucket *storeBucket, config DataL
 			w.writerGoroutine()
 		}()
 	}
+	queueMeter.SampleDepth(ctx, metricsSampleIntervalSeconds, func() int { return len(w.queue) })
 	return w
 }
 
@@ -72,7 +82,7 @@ func (w *bucketWriter) Put(key uint64, value []byte) *writeResult {
 }
 
 // PutStream writes the bytes read from stream at key. The writer closes stream when the write finishes.
-func (w *bucketWriter) PutStream(key uint64, stream datalake.DataLakeStream) *writeResult {
+func (w *bucketWriter) PutStream(key uint64, stream datalaketypes.DataLakeStream) *writeResult {
 	result := newWriteResult(key)
 	w.submit(&streamPutWrite{key: key, stream: stream, result: result})
 	return result
@@ -123,7 +133,7 @@ func (w *bucketWriter) Close() {
 // submit queues write for a writer goroutine, waiting while the queue is full.
 func (w *bucketWriter) submit(write any) {
 	w.unfinished.Add(1)
-	w.queue <- write
+	commonmetrics.Send(w.queueMeter, w.queue, write)
 }
 
 // writerGoroutine finishes queued writes until the writer is closed, failing without performing them once the

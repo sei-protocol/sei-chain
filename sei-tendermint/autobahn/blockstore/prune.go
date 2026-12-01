@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -66,6 +67,7 @@ func (s *Store) gcFilter(key []byte, _ bool) (bool, error) {
 }
 
 func (s *Store) PruneBefore(blockHeight types.RoadHeight) error {
+	var lake utils.Option[*blocklake.BlockDataLake]
 	for status := range s.status.Lock() {
 
 		current, ok := status.suffix.Get()
@@ -76,11 +78,16 @@ func (s *Store) PruneBefore(blockHeight types.RoadHeight) error {
 		}
 
 		blockHeight = min(blockHeight, current.First)
-
-		s.setPruneWatermark(blockHeight)
-		return nil
+		lake = status.blockDataLake
 	}
-	panic("unreachable")
+	// Asked with the lock released, since the data lake answers only once its queue has room.
+	if target, ok := lake.Get(); ok {
+		// A record the data lake has not made crash durable stays, so that the data lake can be filled from it
+		// after a crash.
+		blockHeight = min(blockHeight, target.DurableWatermark())
+	}
+	s.setPruneWatermark(blockHeight)
+	return nil
 }
 
 // setPruneWatermark raises the floor below which reads return ErrPruned to n, and

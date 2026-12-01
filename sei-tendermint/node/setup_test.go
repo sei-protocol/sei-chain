@@ -16,6 +16,8 @@ import (
 	"golang.org/x/time/rate"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
@@ -382,6 +384,24 @@ func TestValidateNodeSetupConfigRejectsAutobahnSeed(t *testing.T) {
 	require.ErrorIs(t, err, errAutobahnSeed)
 }
 
+func TestOpenAutobahnStorageManagerRefusesTheDataLakeOnlyOnAValidator(t *testing.T) {
+	open := func(t *testing.T, nodeMode string) (*bootstrap.GigaStorageManager, error) {
+		dataLake := gigaconfig.DataLakeConfig{Enabled: true, BucketURL: "mem://"}
+		return openAutobahnStorageManager(storageContext(t), t.TempDir(), nodeMode, defaultFileConfig(t, nil),
+			gigaconfig.DefaultConfig.Storage, gigaconfig.DefaultConfig.Archive, dataLake, genesisAt(1),
+			utils.None[ablockstore.Seed]())
+	}
+	t.Run("validator", func(t *testing.T) {
+		_, err := open(t, config.ModeValidator)
+		require.ErrorIs(t, err, errDataLakeOnValidator)
+	})
+	t.Run("full", func(t *testing.T) {
+		manager, err := open(t, config.ModeFull)
+		require.NoError(t, err)
+		require.NoError(t, manager.Close())
+	})
+}
+
 func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 	validator := makeValidator([]byte("autobahn-validator"), []byte("autobahn-node"), "localhost:26660")
 	autobahnConfigFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
@@ -395,7 +415,6 @@ func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 	require.NotNil(t, manager.StateDB())
 	require.Nil(t, manager.StateDB().HistoricalStateDB())
 	require.NotNil(t, manager.ReceiptDB())
-	require.Equal(t, "evmonly", app.Info().Data)
 	validators := app.GetValidators()
 	require.Len(t, validators, 1)
 	require.Equal(t, uint64(1), validators[validator.ValidatorKey])

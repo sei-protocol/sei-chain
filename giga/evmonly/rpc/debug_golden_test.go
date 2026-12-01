@@ -23,6 +23,8 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -309,8 +311,8 @@ type traceReplayBackend struct {
 	parent   *coretypes.ResultBlock
 }
 
-// replayForTrace executes an empty block and then fixture's blocks from its prestate, as an EVM-only
-// node executes them: at a zero base fee with a zero coinbase.
+// replayForTrace executes an empty block and then fixture's blocks from its prestate on an EVM-only
+// executor, at the contexts evmOnlyReplayContext returns.
 func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 	t.Helper()
 	chainID := uint64(fixture.ChainID)
@@ -368,8 +370,7 @@ func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 	return backend
 }
 
-// evmOnlyReplayContext returns the context v2 executed block at, with the zero base fee and coinbase
-// an EVM-only node executes every block with.
+// evmOnlyReplayContext returns the context v2 executed block at, with a zero base fee and coinbase.
 func evmOnlyReplayContext(chainID uint64, block parity.Block) evmonly.BlockContext {
 	blockCtx := replayBlockContext(chainID, block)
 	blockCtx.BaseFee = new(big.Int)
@@ -390,19 +391,19 @@ func (b *traceReplayBackend) client(t *testing.T) *ethrpc.Client {
 	return client
 }
 
-func (b *traceReplayBackend) Block(ctx context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
-	if req.Height != nil && int64(*req.Height) == b.parent.Block.Height {
-		return b.parent, nil
+func (b *traceReplayBackend) BlockByNumber(ctx context.Context, height utils.Option[int64]) (*abevm.EvmBlock, error) {
+	if h, ok := height.Get(); ok && h == b.parent.Block.Height {
+		return nativeTestBlock(b.parent, nil)
 	}
-	return b.replayBackend.Block(ctx, req)
+	return b.replayBackend.BlockByNumber(ctx, height)
 }
 
-func (b *traceReplayBackend) EvmBlockContext(header *ethtypes.Header) (vm.BlockContext, error) {
+func (b *traceReplayBackend) EvmBlockContext(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
 	blockCtx, err := b.contextFor(header)
 	if err != nil {
 		return vm.BlockContext{}, err
 	}
-	return evmonly.EVMBlockContext(blockCtx), nil
+	return evmonly.EVMBlockContext(blockCtx, state), nil
 }
 
 func (b *traceReplayBackend) EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {

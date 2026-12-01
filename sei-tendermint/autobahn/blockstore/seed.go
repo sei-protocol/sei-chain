@@ -1,6 +1,7 @@
 package blockstore
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -26,8 +27,10 @@ func (s *Store) seed(seed Seed) error {
 	if status.NextAppQC > road {
 		return nil
 	}
+	// No data lake is set while the store opens, so the writes never wait on one.
+	ctx := context.Background()
 	if status.NextBlock == road {
-		if err := s.WriteBlock(seed.Block); err != nil {
+		if err := s.WriteBlock(ctx, seed.Block); err != nil {
 			return fmt.Errorf("s.WriteBlock(): %w", err)
 		}
 	}
@@ -36,7 +39,7 @@ func (s *Store) seed(seed Seed) error {
 			return fmt.Errorf("s.WriteAppProposal(): %w", err)
 		}
 	}
-	if err := s.WriteAppQC(seed.AppQC); err != nil {
+	if err := s.WriteAppQC(ctx, seed.AppQC); err != nil {
 		return fmt.Errorf("s.WriteAppQC(): %w", err)
 	}
 	// The caller removes the restore files after New returns, so the seed must be durable by then.

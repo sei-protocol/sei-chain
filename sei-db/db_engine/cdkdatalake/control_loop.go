@@ -126,6 +126,7 @@ func (s *cdkDataLake) currentBounds() storeBounds {
 		deletionWatermark: deletionWatermark,
 		firstKey:          first,
 		firstKeyOK:        ok,
+		nextKey:           s.nextKey,
 	}
 }
 

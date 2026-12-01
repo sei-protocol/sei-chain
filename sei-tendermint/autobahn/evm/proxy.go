@@ -150,6 +150,11 @@ func (app *Proxy) EvmBaseFee() *big.Int {
 	return app.app.EvmBaseFee()
 }
 
+func (app *Proxy) EvmNextBaseFee() *big.Int {
+	defer proxymetrics.Observe("evm_next_base_fee", "sync")()
+	return app.app.EvmNextBaseFee()
+}
+
 func (app *Proxy) EvmGasLimit() uint64 {
 	defer proxymetrics.Observe("evm_gas_limit", "sync")()
 	return app.app.EvmGasLimit()
@@ -160,13 +165,13 @@ func (app *Proxy) EvmMinGasPrice() *big.Int {
 	return app.app.EvmMinGasPrice()
 }
 
-func (app *Proxy) EvmBlockContext(header *ethtypes.Header) (vm.BlockContext, error) {
+func (app *Proxy) EvmBlockContext(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
 	defer proxymetrics.Observe("evm_block_context", "sync")()
 	block, err := executionBlockRef(header)
 	if err != nil {
 		return vm.BlockContext{}, err
 	}
-	return app.app.EvmBlockContext(block)
+	return app.app.EvmBlockContext(block, state)
 }
 
 func (app *Proxy) EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
@@ -236,7 +241,14 @@ func executionBlockRef(header *ethtypes.Header) (BlockRef, error) {
 	if header.Number == nil || !header.Number.IsInt64() || header.Number.Sign() < 0 {
 		return BlockRef{}, fmt.Errorf("invalid EVM block number: %v", header.Number)
 	}
-	return BlockRef{Height: types.RoadHeight(header.Number.Uint64()), Time: header.Time, ParentHash: header.ParentHash}, nil
+	return BlockRef{
+		Height:     types.RoadHeight(header.Number.Uint64()),
+		Time:       header.Time,
+		ParentHash: header.ParentHash,
+		BaseFee:    header.BaseFee,
+		// As in go-ethereum, a post-merge header carries PREVRANDAO in its mix digest.
+		PrevRandao: header.MixDigest,
+	}, nil
 }
 
 // EpochRegistry returns the wrapped application's retained epoch window.

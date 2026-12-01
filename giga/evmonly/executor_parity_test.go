@@ -509,7 +509,7 @@ func TestExecutorCallOpcodeCorpusMatchesGeth(t *testing.T) {
 			target := common.BigToAddress(big.NewInt(int64(0x130 + i)))
 			state := NewMemoryState()
 			state.SetBalance(sender, big.NewInt(1_000_000_000_000))
-			state.SetCode(caller, callOpcodeRuntime(tc.op, target, successSlot))
+			state.SetCode(caller, callOpcodeRuntime(tc.op, target, 100_000, successSlot))
 			state.SetCode(target, storeCode(targetSlot, targetValue))
 			rawTx := signLegacyTxWithGasPrice(t, key, chainID, 0, &caller, big.NewInt(0), nil, 500_000, big.NewInt(1))
 
@@ -558,7 +558,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	state.SetBalance(sender, big.NewInt(1_000_000_000_000))
 	state.SetBalance(contract, contractBalance)
 	state.SetCode(contract, environmentRuntime(ctx.Number-1, slots))
-	rawTx := signLegacyTxWithGasPrice(t, key, chainID, 0, &contract, big.NewInt(0), nil, 500_000, big.NewInt(20))
+	rawTx := signLegacyTxWithGasPrice(t, key, chainID, 0, &contract, big.NewInt(0), nil, 1_000_000, big.NewInt(20))
 	cfg := Config{MinGasPrice: big.NewInt(0)}
 
 	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
@@ -909,6 +909,42 @@ func TestExecutorOCCDeterministicAcrossRuns(t *testing.T) {
 	}
 }
 
+// A block with a parent records its parent hash in the history storage contract, and BLOCKHASH
+// answers from it, as the reference processor does.
+func TestExecutorHistoryStorageMatchesGeth(t *testing.T) {
+	chainID := big.NewInt(testChainID)
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	recorder := testAddress(0xd3)
+	state := NewMemoryState()
+	state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
+	state.SetCode(recorder, blockHashRecorderCode)
+	state.SetNonce(params.HistoryStorageAddress, 1)
+	state.SetCode(params.HistoryStorageAddress, params.HistoryStorageCode)
+	state.SetState(params.HistoryStorageAddress, historySlot(8), historyTestHash(8))
+	ctx := blockContext(chainID)
+	ctx.Number = 10
+	ctx.ParentHash = historyTestHash(9)
+	rawTxs := [][]byte{
+		signLegacyTx(t, key, chainID, 0, &recorder, big.NewInt(0), common.BigToHash(big.NewInt(9)).Bytes()),
+		signLegacyTx(t, key, chainID, 1, &recorder, big.NewInt(0), common.BigToHash(big.NewInt(8)).Bytes()),
+	}
+	cfg := Config{MinGasPrice: big.NewInt(0)}
+
+	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, rawTxs)
+	require.NoError(t, err)
+	execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: ctx, Txs: rawTxs})
+	require.NoError(t, err)
+	state.ApplyChangeSet(execResult.ChangeSet)
+
+	requireExecutionParity(t, execResult, gethResult)
+	requireAddressParity(t, state, gethResult.state, params.HistoryStorageAddress, historySlot(8), historySlot(9))
+	requireAddressParity(t, state, gethResult.state, recorder, common.BigToHash(big.NewInt(8)), common.BigToHash(big.NewInt(9)))
+	require.Equal(t, historyTestHash(9), state.GetState(params.HistoryStorageAddress, historySlot(9)))
+	require.Equal(t, historyTestHash(8), state.GetState(recorder, common.BigToHash(big.NewInt(8))))
+}
+
 func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, ctx BlockContext, rawTxs [][]byte) (*gethReferenceResult, error) {
 	t.Helper()
 	chainConfig := chainConfigForTest(cfg, ctx)
@@ -916,7 +952,10 @@ func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, c
 		return nil, err
 	}
 	stateDB := newGethStateFromMemory(t, initial)
-	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(ctx), stateDB, chainConfig, vm.Config{}, nil)
+	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(ctx, stateDB), stateDB, chainConfig, vm.Config{}, nil)
+	if ctx.ParentHash != (common.Hash{}) && chainConfig.IsPrague(new(big.Int).SetUint64(ctx.Number), ctx.Time) {
+		core.ProcessParentBlockHash(ctx.ParentHash, evm, nil)
+	}
 	gasPool := core.NewGasPool(ctx.GasLimit)
 	baseFee := cloneOptionalBig(ctx.BaseFee)
 	signer := ethtypes.MakeSigner(chainConfig, new(big.Int).SetUint64(ctx.Number), ctx.Time)
@@ -1106,7 +1145,7 @@ func logRuntime(data common.Hash, topics []common.Hash) []byte {
 	return append(code, 0xa0+byte(len(topics)), 0x00)
 }
 
-func callOpcodeRuntime(op byte, target common.Address, successSlot common.Hash) []byte {
+func callOpcodeRuntime(op byte, target common.Address, callGas uint64, successSlot common.Hash) []byte {
 	code := appendPush1(nil, 0)
 	code = appendPush1(code, 0)
 	code = appendPush1(code, 0)
@@ -1115,7 +1154,7 @@ func callOpcodeRuntime(op byte, target common.Address, successSlot common.Hash) 
 		code = appendPush1(code, 0)
 	}
 	code = appendPush20(code, target)
-	code = appendPush2(code, 0xffff)
+	code = appendPushUint64(code, callGas)
 	code = append(code, op)
 	code = appendPush32(code, successSlot)
 	return append(code, 0x55, 0x00)

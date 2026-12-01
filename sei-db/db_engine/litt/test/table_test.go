@@ -388,8 +388,8 @@ func garbageCollectionTest(t *testing.T, tableBuilder *tableBuilder) {
 
 		// Once in a while, change the TTL. To avoid introducing test flakiness, only decrease the TTL
 		// (increasing the TTL risks causing the expected deletions as tracked by this test to get out
-		// of sync with what the table is doing)
-		if rand.BoolWithProbability(0.01) {
+		// of sync with what the table is doing), and never to zero, which disables expiry.
+		if ttlSeconds > 1 && rand.BoolWithProbability(0.01) {
 			ttlSeconds -= 1
 			ttl = time.Duration(ttlSeconds) * time.Second
 			err = table.SetTTL(ttl)
