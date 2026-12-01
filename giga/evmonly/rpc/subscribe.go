@@ -3,6 +3,7 @@ package rpc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -146,6 +147,10 @@ func (api *subscribeAPI) NewHeads(ctx context.Context) (*ethrpc.Subscription, er
 	if !ok {
 		return nil, ethrpc.ErrNotificationsUnsupported
 	}
+	client, ok := ethrpc.ClientFromContext(ctx)
+	if !ok {
+		return nil, ethrpc.ErrNotificationsUnsupported
+	}
 	// A WebSocket peer's address is unique among open connections.
 	connection := ethrpc.PeerInfoFromContext(ctx).RemoteAddr
 	if err := api.limits.acquireNewHeads(connection); err != nil {
@@ -162,7 +167,12 @@ func (api *subscribeAPI) NewHeads(ctx context.Context) (*ethrpc.Subscription, er
 	last := max(api.store.Head().Load(), firstBlockHeight(api.backend)-1)
 	// The request ctx is canceled as soon as eth_subscribe returns; the stream
 	// lives until rpcSub.Err() closes instead.
-	go api.streamHeads(context.WithoutCancel(ctx), notifier, rpcSub, last)
+	go func() {
+		if err := api.streamHeads(context.WithoutCancel(ctx), notifier, rpcSub, last); err != nil {
+			logger.Error("newHeads: stream failed; closing connection", "subscription", rpcSub.ID, "err", err)
+			client.Close()
+		}
+	}()
 	return rpcSub, nil
 }
 
@@ -171,27 +181,25 @@ func (api *subscribeAPI) streamHeads(
 	notifier *ethrpc.Notifier,
 	rpcSub *ethrpc.Subscription,
 	last int64,
-) {
-	// Unlike request handlers, this goroutine is outside go-ethereum's per-call
-	// recovery, so a panic here must end the subscription rather than the node.
-	defer func() {
-		if r := recover(); r != nil {
-			logger.Error("newHeads: stream panicked", "subscription", rpcSub.ID, "panic", r)
-		}
-	}()
+) (err error) {
 	ctx, cancel := subscriptionContext(ctx, rpcSub.Err())
 	defer cancel()
+	// This goroutine is outside go-ethereum's per-call recovery.
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("stream panicked: %v", r)
+		}
+		if ctx.Err() != nil {
+			err = nil
+		}
+	}()
 	for next := last + 1; ; next++ {
 		header, err := api.header(ctx, next)
 		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return
-			}
-			logger.Error("newHeads: failed to load block", "height", next, "err", err)
-			return
+			return fmt.Errorf("load header at height %d: %w", next, err)
 		}
 		if err := notifier.Notify(rpcSub.ID, header); err != nil {
-			return
+			return fmt.Errorf("send header at height %d: %w", next, err)
 		}
 	}
 }

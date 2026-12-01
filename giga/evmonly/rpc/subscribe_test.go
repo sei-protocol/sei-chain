@@ -27,7 +27,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
-func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.ReceiptStore) (<-chan *ethtypes.Header, ethereum.Subscription) {
+func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.ReceiptStore) (<-chan *ethtypes.Header, ethereum.Subscription, *ethclient.Client) {
 	t.Helper()
 	backend.blockNumberUpdates = store.Head
 	waitForBlock := backend.waitForEvmBlock
@@ -52,7 +52,7 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Rece
 	sub, err := client.SubscribeNewHead(t.Context(), headers)
 	require.NoError(t, err)
 	t.Cleanup(sub.Unsubscribe)
-	return headers, sub
+	return headers, sub, client
 }
 
 // New heads follow receipt publication, without an executed-block notification.
@@ -68,7 +68,7 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 		}
 		return block, nil
 	})
-	headers, sub := subscribeTestHeads(t, backend, store)
+	headers, sub, _ := subscribeTestHeads(t, backend, store)
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
 	select {
 	case header := <-headers:
@@ -101,7 +101,7 @@ func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 		}
 		return nil, fmt.Errorf("unexpected height %d", *req.Height)
 	})
-	headers, sub := subscribeTestHeads(t, backend, store)
+	headers, sub, _ := subscribeTestHeads(t, backend, store)
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(8), append(records7, records8...)))
 	for _, want := range []struct {
 		height int64
@@ -139,7 +139,7 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 					return nil, ctx.Err()
 				}
 			}
-			headers, sub := subscribeTestHeads(t, backend, store)
+			headers, sub, _ := subscribeTestHeads(t, backend, store)
 			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
 			require.Equal(t, int64(7), <-waiting)
 			if cancelWhileWaiting {
@@ -154,6 +154,42 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 			case err := <-sub.Err():
 				t.Fatalf("subscription failed: %v", err)
 			}
+		})
+	}
+}
+
+func TestNewHeadsFailureClosesConnection(t *testing.T) {
+	for _, failure := range []string{"load", "receipt read", "encode", "panic"} {
+		t.Run(failure, func(t *testing.T) {
+			memory := evmonly.NewMemoryReceiptStore()
+			require.NoError(t, memory.SetLatestVersion(6))
+			var store receiptdb.ReceiptStore = memory
+			block := &abevm.EvmBlock{Height: 7, Time: time.Unix(1, 0)}
+			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return block, nil
+			})
+			switch failure {
+			case "load":
+				backend.waitForEvmBlock = func(context.Context, int64) (*abevm.EvmBlock, error) {
+					return nil, fmt.Errorf("block load failed")
+				}
+			case "receipt read":
+				store = failingBlockStatsStore{ReceiptStore: memory}
+			case "encode":
+				block.Time = time.Unix(-1, 0)
+			case "panic":
+				backend.waitForEvmBlock = func(context.Context, int64) (*abevm.EvmBlock, error) {
+					panic("block load panicked")
+				}
+			}
+			_, sub, client := subscribeTestHeads(t, backend, store)
+			// An unrelated subscription must also see the connection close.
+			logs, err := client.SubscribeFilterLogs(t.Context(), ethereum.FilterQuery{}, make(chan ethtypes.Log))
+			require.NoError(t, err)
+			defer logs.Unsubscribe()
+			require.NoError(t, memory.SetLatestVersion(7))
+			require.Error(t, <-sub.Err())
+			require.Error(t, <-logs.Err())
 		})
 	}
 }
