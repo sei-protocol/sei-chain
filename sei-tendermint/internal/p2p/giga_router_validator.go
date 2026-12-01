@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -93,9 +94,13 @@ func (r *gigaValidatorRouter) Run(ctx context.Context) error {
 	})
 }
 
+// ownAddrRefresh is how long a validator waits before it publishes its address again with a new
+// version, so peers see that it is still alive.
+const ownAddrRefresh = 10 * time.Minute
+
 // runPublishValidatorAddr publishes this validator's signed address announcement each time it
-// enters an Anchor epoch, and again whenever the table holds a higher version of it. Its entry is
-// dropped from the table once it leaves, by runPerCommitteeMember.
+// enters an Anchor epoch, again whenever the table holds a higher version of it, and again every
+// ownAddrRefresh. Its entry is dropped from the table once it leaves, by runPerCommitteeMember.
 func (r *gigaValidatorRouter) runPublishValidatorAddr(ctx context.Context) error {
 	validatorKey := r.validatorKey.OrPanic("validator key")
 	var version uint64
@@ -135,16 +140,24 @@ func (r *gigaValidatorRouter) runPublishValidatorAddr(ctx context.Context) error
 	}
 }
 
-// awaitOwnAddrSuperseded waits until the table drops this validator's announcement or holds a version
-// above published. It returns the held version, or 0 when the announcement was dropped and the caller
-// should publish again from the Anchor.
+// awaitOwnAddrSuperseded waits until the table drops this validator's announcement, holds a version
+// above published, or ownAddrRefresh passes. It returns the held version, or 0 when the announcement
+// was dropped and the caller should publish again from the Anchor. After a refresh it returns
+// published, so the caller publishes above it.
 func (r *gigaValidatorRouter) awaitOwnAddrSuperseded(ctx context.Context, published uint64) (uint64, error) {
 	addrs := r.validatorAddrs.Watch()
 	validatorKey := r.validatorKey.OrPanic("validator key")
-	if _, err := addrs.Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool {
-		ann, ok := held[validatorKey]
-		return !ok || ann.Msg().Version > published
-	}); err != nil {
+	err := utils.WithTimeout(ctx, ownAddrRefresh, func(ctx context.Context) error {
+		_, err := addrs.Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool {
+			ann, ok := held[validatorKey]
+			return !ok || ann.Msg().Version > published
+		})
+		return err
+	})
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return published, nil
+	}
+	if err != nil {
 		return 0, err
 	}
 	ann, ok := addrs.Load()[validatorKey]

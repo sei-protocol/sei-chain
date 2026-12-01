@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -227,6 +228,44 @@ func TestGigaValidatorRouter_RepublishesAboveHigherOwnVersion(t *testing.T) {
 			addr, ok := gossipedAddr(table, key.Public())
 			if !ok || addr.HostPort.Hostname != "self.example" {
 				return fmt.Errorf("own address after republish = %v, %v; want self.example", addr.HostPort, ok)
+			}
+			return nil
+		})
+		require.NoError(t, err)
+	})
+}
+
+// A validator whose announcement nothing supersedes publishes a higher version once ownAddrRefresh passes.
+func TestGigaValidatorRouter_RefreshesOwnAddrAfterInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		key := atypes.GenSecretKey(rng)
+		epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{key.Public(): 1}))
+		table := testValidatorAddrs(epochs.state)
+		router := testPublishingRouter(t, epochs.state, table, key, makeKey(rng), tcp.HostPort{Hostname: "self.example", Port: 26656})
+		err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.SpawnBg(func() error { return utils.IgnoreCancel(router.runPublishValidatorAddr(ctx)) })
+			start := time.Now()
+			held, err := table.Watch().Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool {
+				_, ok := held[key.Public()]
+				return ok
+			})
+			if err != nil {
+				return err
+			}
+			first := held[key.Public()].Msg().Version
+			held, err = table.Watch().Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool {
+				ann, ok := held[key.Public()]
+				return ok && ann.Msg().Version > first
+			})
+			if err != nil {
+				return err
+			}
+			if elapsed := time.Since(start); elapsed != 10*time.Minute {
+				return fmt.Errorf("refresh after %v, want 10m0s", elapsed)
+			}
+			if got := held[key.Public()].Msg().Version; got <= first {
+				return fmt.Errorf("refreshed version = %d, want above %d", got, first)
 			}
 			return nil
 		})
