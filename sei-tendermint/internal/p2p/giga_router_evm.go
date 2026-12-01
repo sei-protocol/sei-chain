@@ -64,9 +64,7 @@ func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.
 		// the sender sent to the other, so a pending nonce read right after a move can
 		// return a stale nonce.
 		reachable := func(v atypes.PublicKey) bool { _, ok := proxies[v]; return ok }
-		if v, ok := picker.Pick(sender, reachable).Get(); ok {
-			return utils.Some(proxies[v])
-		}
+		return picker.Pick(sender, reachable).Map(func(v atypes.PublicKey) *ethrpc.Client { return proxies[v] })
 	}
 	return utils.None[*ethrpc.Client]()
 }
