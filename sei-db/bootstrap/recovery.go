@@ -323,3 +323,16 @@ func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first uint6
 	}
 	return exporter, nil
 }
+
+// openArchiveReader opens a reader of the history archive, returning nil when no archive is configured.
+func openArchiveReader(cfg *config.GigaStorageConfig) (archive.ArchivalReader, error) {
+	if cfg.ArchiveConfig == nil {
+		return nil, nil
+	}
+	reader, err := chstore.OpenReader(*cfg.ArchiveConfig)
+	if err != nil {
+		// Returned as a nil reader, not a reader holding a nil *chstore.Reader.
+		return nil, err
+	}
+	return reader, nil
+}

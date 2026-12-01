@@ -14,6 +14,7 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -23,7 +24,12 @@ import (
 type txAPI struct {
 	backend Backend
 	store   receiptdb.ReceiptStore
+	// history serves the transactions store does not hold. It is nil when the node has none.
+	history archive.ArchivalReader
 }
+
+// errHistoryUnavailable is the error a client sees when history could not answer.
+var errHistoryUnavailable = errors.New("history archive unavailable")
 
 // GetTransactionCount returns the address nonce in the committed EVM state after block. The pending
 // tag returns the next nonce the sender's transactions are admitted at instead.
@@ -61,13 +67,16 @@ func (api *txAPI) GetTransactionReceipt(ctx context.Context, hash common.Hash) (
 }
 
 // GetTransactionByHash returns hash's transaction as committed in a finalized
-// block, decoded from the block's raw transaction bytes, or nil if hash is
-// unknown or its block is not yet finalized. This server tracks no local
-// mempool, so unlike a full Ethereum node it never returns a pending result.
+// block, from the node's own stores or, when they do not hold it, from history.
+// It returns nil when neither holds it. This server tracks no local mempool, so
+// unlike a full Ethereum node it never returns a pending result.
 func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*export.RPCTransaction, error) {
 	stored, block, err := api.lookupFinalizedTx(ctx, hash)
-	if err != nil || stored == nil {
+	if err != nil {
 		return nil, err
+	}
+	if stored == nil {
+		return api.historyTransactionByHash(ctx, hash)
 	}
 	if int(stored.TransactionIndex) >= len(block.Txs) {
 		return nil, fmt.Errorf("receipt transaction index %d exceeds block %d transaction count %d",
@@ -89,6 +98,29 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	result := export.NewRPCTransaction(ethtx, block.Hash, stored.BlockNumber, blockUnix,
 		uint64(stored.TransactionIndex), baseFee, chainConfig)
 	replaceFrom(result, stored)
+	return result, nil
+}
+
+// historyTransactionByHash returns hash's transaction from history, or nil when history holds none or
+// the node has none.
+func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash) (*export.RPCTransaction, error) {
+	if api.history == nil {
+		return nil, nil
+	}
+	tx, err := api.history.TransactionByHash(ctx, hash)
+	if errors.Is(err, archive.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		// The cause names the archive's internals, so only the log carries it.
+		logger.Error("read transaction from history", "hash", hash, "err", err)
+		return nil, errHistoryUnavailable
+	}
+	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockTime, uint64(tx.Index),
+		tx.BaseFee, api.backend.EvmChainConfig())
+	if result.From == (common.Address{}) {
+		result.From = tx.Sender
+	}
 	return result, nil
 }
 

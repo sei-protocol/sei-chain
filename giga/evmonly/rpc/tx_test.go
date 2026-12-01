@@ -20,6 +20,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -394,6 +395,69 @@ func TestGetTransactionByHashReturnsNullBeforeBlockCommit(t *testing.T) {
 	got, err := (&txAPI{backend: backend, store: store}).GetTransactionByHash(t.Context(), txHash)
 
 	require.NoError(t, err)
+	require.Nil(t, got)
+}
+
+// testHistory is a history holding txs, or failing every read with err when it is set.
+type testHistory struct {
+	txs map[common.Hash]*archive.Transaction
+	err error
+}
+
+func (h *testHistory) TransactionByHash(_ context.Context, hash common.Hash) (*archive.Transaction, error) {
+	if h.err != nil {
+		return nil, h.err
+	}
+	tx, ok := h.txs[hash]
+	if !ok {
+		return nil, archive.ErrNotFound
+	}
+	return tx, nil
+}
+
+func (h *testHistory) Close() error { return nil }
+
+func TestGetTransactionByHashReadsHistoryForATransactionTheNodeDoesNotHold(t *testing.T) {
+	tx, _ := testSignedTransaction(t)
+	chainID := big.NewInt(713700)
+	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(chainID), tx)
+	require.NoError(t, err)
+	blockHash := common.HexToHash("0xabcd")
+	chainConfig := testChainConfig(chainID)
+	api := &txAPI{
+		backend: &testBackend{
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				t.Fatal("block lookup reached for a hash the node does not hold")
+				return nil, nil
+			},
+			chainConfig: func() *params.ChainConfig { return chainConfig },
+		},
+		store: evmonly.NewMemoryReceiptStore(),
+		history: &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
+			Tx: tx, Sender: sender, Index: 1, BlockNumber: 9, BlockHash: blockHash, BlockTime: 1_700_000_000,
+			BaseFee: big.NewInt(1_000_000_000),
+		}}},
+	}
+
+	got, err := api.GetTransactionByHash(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	require.Equal(t, export.NewRPCTransaction(tx, blockHash, 9, 1_700_000_000, 1, big.NewInt(1_000_000_000), chainConfig), got)
+	require.Equal(t, sender, got.From)
+
+	got, err = api.GetTransactionByHash(t.Context(), common.Hash{9})
+	require.NoError(t, err)
+	require.Nil(t, got, "a hash history does not hold either")
+}
+
+func TestGetTransactionByHashHidesAHistoryFailure(t *testing.T) {
+	api := &txAPI{
+		backend: &testBackend{},
+		store:   evmonly.NewMemoryReceiptStore(),
+		history: &testHistory{err: errors.New("connect to clickhouse 10.0.0.1:9000: connection refused")},
+	}
+	got, err := api.GetTransactionByHash(t.Context(), common.Hash{9})
+	require.ErrorIs(t, err, errHistoryUnavailable)
+	require.NotContains(t, err.Error(), "10.0.0.1")
 	require.Nil(t, got)
 }
 

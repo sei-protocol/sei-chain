@@ -660,3 +660,17 @@ func TestOpenArchiveRefusesARollbackWindowShorterThanItsLag(t *testing.T) {
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "rollback window")
 }
+
+func TestOpenArchiveReaderOpensOnlyAConfiguredArchive(t *testing.T) {
+	reader, err := openArchiveReader(&config.GigaStorageConfig{})
+	require.NoError(t, err)
+	require.Nil(t, reader)
+
+	// The reader connects only when a read needs it, so nothing has to listen here.
+	reader, err = openArchiveReader(&config.GigaStorageConfig{
+		ArchiveConfig: &clickhouse.Config{Addr: "127.0.0.1:1", Database: "archive"},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, reader)
+	require.NoError(t, reader.Close())
+}
