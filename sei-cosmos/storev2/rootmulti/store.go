@@ -820,7 +820,7 @@ func (rs *Store) SetMigrationBatchSize(batchSize int, allowMigrateCosmos bool) e
 	if err := rs.scStore.SetMigrationBatchSize(batchSize); err != nil {
 		return fmt.Errorf("failed to set SC store migration batch size: %w", err)
 	}
-	storev2Metrics.migrationBatchSize.Record(context.Background(), int64(batchSize))
+	storev2Metrics.migrationBatchSize.Record(context.Background(), int64(rs.scStore.GetMigrationBatchSize()))
 	if batchSize <= 0 {
 		rs.migrationSkipLoggedBatchSize = 0
 		return nil

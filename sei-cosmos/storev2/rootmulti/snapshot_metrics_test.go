@@ -11,6 +11,8 @@ import (
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	sctypes "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/types"
 )
 
 var (
@@ -111,4 +113,18 @@ func TestCommitReportsWriteModeAndBatchSize(t *testing.T) {
 
 	require.Equal(t, []int64{2}, collectGauge(t, reader, "sc_write_mode"), "evm_migrated is position 2")
 	require.Equal(t, []int64{7}, collectGauge(t, reader, "sc_migration_batch_size"))
+}
+
+func TestWriteModeValuesAreStable(t *testing.T) {
+	for mode, want := range map[sctypes.WriteMode]int{
+		sctypes.MemiavlOnly:   0,
+		sctypes.MigrateEVM:    1,
+		sctypes.EVMMigrated:   2,
+		sctypes.MigrateCosmos: 3,
+		sctypes.FlatKVOnly:    4,
+	} {
+		got, ok := sctypes.ChainDistance(sctypes.MemiavlOnly, mode)
+		require.True(t, ok, mode)
+		require.Equal(t, want, got, "sc_write_mode value for %s is a dashboard contract", mode)
+	}
 }
