@@ -86,7 +86,7 @@ func Route(root *cobra.Command) {
 		tree.PersistentFlags().String(FlagEVMRPC, DefaultEVMRPC, "EVM JSON-RPC endpoint of an EVM-only (giga) chain; --node uses the Tendermint RPC instead")
 		if path[0] == "tx" {
 			tree.PersistentFlags().Uint64(FlagGasFeeCap, 0, "Gas price in wei of an EVM transaction; 0 uses the node's suggested price")
-			tree.PersistentFlags().Float64(FlagGasAdjustment, 0, fmt.Sprintf("Factor the gas estimate of an EVM transaction is multiplied by; 0 uses %v", defaultGasAdjustment))
+			tree.PersistentFlags().Float64(FlagGasAdjustment, 0, fmt.Sprintf("Factor the gas estimate of an EVM transaction is multiplied by, ignored when --gas is a number; 0 uses %v", defaultGasAdjustment))
 		}
 		wrapTree(tree)
 	}

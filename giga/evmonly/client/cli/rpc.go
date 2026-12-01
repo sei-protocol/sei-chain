@@ -81,7 +81,7 @@ func (c *evmClient) requireEVMOnly(ctx context.Context, url string) error {
 	case err == nil:
 		return nil
 	case isRevert(err), errors.Is(err, errUnpack):
-		return fmt.Errorf("%s is not an EVM-only chain; use --%s for a chain with a Tendermint RPC", url, flags.FlagNode)
+		return fmt.Errorf("%s is not an EVM-only chain, or has EVM governance off; use --%s for a chain with a Tendermint RPC", url, flags.FlagNode)
 	default:
 		return fmt.Errorf("%s: %w", url, err)
 	}

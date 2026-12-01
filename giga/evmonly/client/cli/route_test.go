@@ -82,7 +82,7 @@ func TestNonEVMOnlyChainIsRefused(t *testing.T) {
 		stub.on("param(string,string)", func([]any) ([]any, error) { return nil, errors.New(revert) })
 		for _, words := range []string{"q gov proposal 1", "q upgrade plan", "tx gov vote 1 yes --from " + testKey} {
 			err := newTestRoot(t).run("", args(words, "--evm-rpc", stub.url)...)
-			require.ErrorContains(t, err, stub.url+" is not an EVM-only chain; use --node", words)
+			require.ErrorContains(t, err, stub.url+" is not an EVM-only chain, or has EVM governance off; use --node", words)
 		}
 		require.Empty(t, stub.sent)
 	}

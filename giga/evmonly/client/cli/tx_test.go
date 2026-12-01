@@ -276,3 +276,27 @@ func TestOfflineModesAreRefused(t *testing.T) {
 		require.Zero(t, stub.requests)
 	}
 }
+
+func TestGasFlagsSetTheGasLimit(t *testing.T) {
+	for _, tc := range []struct {
+		flags []string
+		gas   uint64
+	}{
+		{[]string{"--gas", "auto"}, uint64(float64(testEstimate) * defaultGasAdjustment)},
+		{[]string{"--gas-adjustment", "2"}, 2 * testEstimate},
+		{[]string{"--gas", "50000", "--gas-adjustment", "2"}, 50000},
+	} {
+		r := newTestRoot(t)
+		stub := newRPCStub(t)
+		require.NoError(t, r.run("", args("tx gov vote 1 yes", append(txArgs(stub), tc.flags...)...)...), tc.flags)
+		require.Equal(t, tc.gas, stub.sentTx().Gas(), tc.flags)
+	}
+}
+
+func TestNegativeGasAdjustmentFails(t *testing.T) {
+	r := newTestRoot(t)
+	stub := newRPCStub(t)
+	err := r.run("", args("tx gov vote 1 yes --gas-adjustment=-2", txArgs(stub)...)...)
+	require.ErrorContains(t, err, "--gas-adjustment must not be negative")
+	require.Empty(t, stub.sent)
+}

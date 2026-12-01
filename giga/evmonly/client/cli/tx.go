@@ -354,6 +354,9 @@ func readTxOpts(cmd *cobra.Command) (txOpts, error) {
 	}
 	if flagChanged(cmd, FlagGasAdjustment) {
 		o.gasAdjustment, _ = cmd.Flags().GetFloat64(FlagGasAdjustment)
+		if o.gasAdjustment < 0 {
+			return o, fmt.Errorf("--%s must not be negative", FlagGasAdjustment)
+		}
 	}
 	if flagChanged(cmd, FlagGasFeeCap) {
 		feeCap, err := cmd.Flags().GetUint64(FlagGasFeeCap)
