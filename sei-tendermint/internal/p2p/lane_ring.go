@@ -71,7 +71,11 @@ func newLaneRing(seed laneSeed, c *atypes.Committee) *laneRing {
 			points = append(points, point{pos: binary.BigEndian.Uint64(h[:]), owner: uint8(owner)}) // nolint: gosec // owner < MaxValidators by newCommittee, and the constant above makes that fit uint8
 		}
 	}
-	slices.SortFunc(points, func(a, b point) int { return cmp.Compare(a.pos, b.pos) })
+	// Owner indexes follow validator key order, so two points at one position keep
+	// their order when a rebuild for a changed committee shifts the indexes.
+	slices.SortFunc(points, func(a, b point) int {
+		return cmp.Or(cmp.Compare(a.pos, b.pos), cmp.Compare(a.owner, b.owner))
+	})
 	r := &laneRing{
 		seed:       seed,
 		validators: validators,
