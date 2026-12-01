@@ -262,12 +262,23 @@ func (r *bucketReader) perform(read any) {
 // performGet reads the value at read.key.
 func (r *bucketReader) performGet(read *getRead) {
 	for retries := 0; ; retries++ {
-		value, found, err := r.storeBucket.Get(r.ctx, read.key)
+		object, found, err := r.storeBucket.Get(r.ctx, read.key)
 		retry, failure := r.retryAfter(fmt.Sprintf("read of key %d", read.key), err, retries)
-		if !retry {
-			read.result.complete(value, found, failure)
+		if retry {
+			continue
+		}
+		if failure != nil || !found {
+			read.result.complete(nil, found, failure)
 			return
 		}
+		// Outside the retry loop, since a malformed object reads the same on every attempt.
+		value, err := DeserializeDataObject(object)
+		if err != nil {
+			read.result.complete(nil, false, fmt.Errorf("read of key %d: %w", read.key, err))
+			return
+		}
+		read.result.complete(value, true, nil)
+		return
 	}
 }
 
@@ -275,13 +286,24 @@ func (r *bucketReader) performGet(read *getRead) {
 func (r *bucketReader) performStream(read *streamRead) {
 	defer close(read.done)
 	for retries := 0; ; retries++ {
-		var err error
-		read.stream, read.found, err = r.storeBucket.GetStream(r.ctx, read.key)
+		stream, found, err := r.storeBucket.GetStream(r.ctx, read.key)
 		retry, failure := r.retryAfter(fmt.Sprintf("stream read of key %d", read.key), err, retries)
-		if !retry {
+		if retry {
+			continue
+		}
+		if failure != nil || !found {
 			read.err = failure
 			return
 		}
+		// Outside the retry loop, since a malformed object reads the same on every attempt.
+		if err := readDataObjectHeader(stream); err != nil {
+			_ = stream.Close()
+			read.err = fmt.Errorf("stream read of key %d: %w", read.key, err)
+			return
+		}
+		read.stream = stream
+		read.found = true
+		return
 	}
 }
 

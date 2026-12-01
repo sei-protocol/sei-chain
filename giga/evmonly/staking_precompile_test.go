@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -60,8 +62,8 @@ func stakingRegistry() precompiles.Registry {
 	return precompiles.NewStaticRegistry(map[common.Address]precompiles.Contract{staking.Address: staking.Precompile{}}, staking.Address)
 }
 
-// executeStakingBlock runs txs in block on state, requiring each to succeed and
-// log its event, applies the result, and moves block on to the next.
+// executeStakingBlock runs txs in block on state, requiring each to succeed with
+// a staking event as its last log, applies the result, and moves block on to the next.
 func executeStakingBlock(t *testing.T, state *MemoryState, cfg Config, block *BlockContext, closing utils.Option[uint64], txs ...abevm.RawTx) *BlockResult {
 	t.Helper()
 	block.ClosingEpoch = closing
@@ -70,7 +72,9 @@ func executeStakingBlock(t *testing.T, state *MemoryState, cfg Config, block *Bl
 	for i, tx := range result.Txs {
 		require.NoError(t, tx.Err, "tx %d", i)
 		require.Equal(t, uint64(1), tx.Status, "tx %d", i)
-		require.Len(t, result.Receipts[i].Logs, 1, "tx %d logs its event", i)
+		logs := result.Receipts[i].Logs
+		require.NotEmpty(t, logs, "tx %d logs", i)
+		require.Equal(t, staking.Address, logs[len(logs)-1].Address, "tx %d logs its staking event last", i)
 	}
 	state.ApplyChangeSet(result.ChangeSet)
 	block.Number++
@@ -94,8 +98,11 @@ func TestStakingPrecompileThroughExecutor(t *testing.T) {
 	cfg := Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}
 	block := blockContext(chainID)
 
-	executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](0),
+	result := executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](0),
 		signLegacyTxWithGasPrice(t, key, chainID, 0, &to, seiWei(10), delegate, 2_000_000, big.NewInt(0)))
+	// The delegate carries value, so EIP-7708 logs its transfer ahead of the staking event.
+	require.Len(t, result.Receipts[0].Logs, 2)
+	require.Equal(t, ethtypes.EthTransferLog(sender, to, uint256.MustFromBig(seiWei(10))).Topics, result.Receipts[0].Logs[0].Topics)
 	require.Equal(t, seiWei(90), state.GetBalance(sender))
 	require.Zero(t, state.GetBalance(staking.Address).Sign())
 	require.Equal(t, seiWei(10), state.GetBalance(staking.StagedEscrow), "staged in epoch 0, the delegation waits for the end of epoch 1")

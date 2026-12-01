@@ -503,7 +503,7 @@ func TestResolveSourceRejects(t *testing.T) {
 		"s3 with empty key":        {from: "s3://bucket/", want: errNotS3URL},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := resolveSource(t.Context(), tg, tc.from, tc.height, tc.region)
+			_, err := resolveSource(t.Context(), tg, tc.from, tc.height, tc.region, io.Discard)
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
@@ -516,7 +516,7 @@ func TestResolveSourceReadsALocalFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, p.archive(t, testChainID, height), 0o600))
 	tg := freshHome(t)
 
-	src, err := resolveSource(t.Context(), tg, path, 0, "")
+	src, err := resolveSource(t.Context(), tg, path, 0, "", io.Discard)
 	require.NoError(t, err)
 	require.NoError(t, runImport(t.Context(), tg, src, io.Discard))
 
