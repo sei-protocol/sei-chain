@@ -428,10 +428,13 @@ message SignedChallenge {
   optional Signature sig = 2; // required
 }
 
-// ValidatorAddrAnnouncement advertises where a committee member can be dialed.
-// Versions are monotonic per validator; a newer version replaces an older one.
+// ValidatorAddrAnnouncement advertises where a committee member can be dialed. It is the content
+// of a SignedValidatorAddrAnnouncement payload. Versions are monotonic per validator; a newer
+// version replaces an older one. Fields may be added but never renumbered or removed: a node
+// reads the fields it knows and relays the payload unchanged. The max_count and max_size bounds
+// are wire limits: a node on an older version rejects a payload that exceeds them and ends its
+// connection, so a bound can be raised only once the nodes that enforce the old one have upgraded.
 message ValidatorAddrAnnouncement {
-  option (hashable.hashable) = true;
   option (wireguard.sized) = true;
   optional uint64 version = 1; // required
   optional string node_key = 2 [(wireguard.max_size) = 128]; // required
@@ -449,9 +452,13 @@ message ValidatorEndpoint {
   optional string host_port = 2 [(wireguard.max_size) = 260]; // required
 }
 
+// SignedValidatorAddrAnnouncement carries an encoded ValidatorAddrAnnouncement and the signature
+// over those exact bytes. Receivers verify the bytes as received, so a payload with fields the
+// receiver does not know still verifies and is relayed unchanged.
 message SignedValidatorAddrAnnouncement {
   option (wireguard.sized) = true;
-  optional ValidatorAddrAnnouncement msg = 1; // required
+  // 3072 fits the largest ValidatorAddrAnnouncement: 8 endpoints of 64-byte names and 260-byte host:ports.
+  optional bytes payload = 1 [(wireguard.max_size) = 3072]; // required
   optional Signature sig = 2; // required
 }
 

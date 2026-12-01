@@ -16,12 +16,15 @@ func addrNodeKey(rng utils.Rng) string {
 	return "node:" + ed25519.TestSecretKey(utils.GenBytes(rng, 32)).Public().String()
 }
 
-// tamperedAddr returns ann with HostPort replaced on the wire. The signature still covers the
-// original message, so it no longer verifies against the decoded one.
+// tamperedAddr returns ann with HostPort replaced in its payload on the wire. The signature still
+// covers the original payload, so it no longer verifies against the decoded one.
 func tamperedAddr(t *testing.T, ann *atypes.SignedValidatorAddrAnnouncement, hostPort string) *atypes.SignedValidatorAddrAnnouncement {
 	t.Helper()
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(ann)
-	*raw.Msg.HostPort = hostPort
+	msg, err := atypes.ValidatorAddrAnnouncementConv.Unmarshal(raw.Payload)
+	require.NoError(t, err)
+	msg.HostPort = hostPort
+	raw.Payload = atypes.ValidatorAddrAnnouncementConv.Marshal(msg)
 	out, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
 	return out

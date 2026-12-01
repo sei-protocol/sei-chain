@@ -2,9 +2,13 @@ package types
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
@@ -135,8 +139,74 @@ func TestSignedValidatorAddrAnnouncement_RejectsChangedVersion(t *testing.T) {
 	rng := utils.TestRng()
 	signed := GenSecretKey(rng).SignValidatorAddr(testAnnouncement())
 	p := SignedValidatorAddrAnnouncementConv.Encode(signed)
-	p.Msg.Version = new(uint64(8))
+	changed := testAnnouncement()
+	changed.Version = 8
+	p.Payload = ValidatorAddrAnnouncementConv.Marshal(changed)
 	got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
 	require.NoError(t, err)
 	require.Error(t, got.VerifySig())
+}
+
+// payloadWithUnknownField encodes msg and appends a field number that no version of this code defines.
+func payloadWithUnknownField(msg ValidatorAddrAnnouncement) []byte {
+	payload := ValidatorAddrAnnouncementConv.Marshal(msg)
+	payload = protowire.AppendTag(payload, 99, protowire.VarintType)
+	return protowire.AppendVarint(payload, 7)
+}
+
+func TestSignedValidatorAddrAnnouncement_VerifiesAndRelaysUnknownPayloadFields(t *testing.T) {
+	rng := utils.TestRng()
+	key := GenSecretKey(rng)
+	msg := testAnnouncement(ValidatorEndpoint{Name: "rpc", HostPort: "10.0.0.1:8545"})
+	payload := payloadWithUnknownField(msg)
+	raw := &pb.SignedValidatorAddrAnnouncement{
+		Payload: payload,
+		Sig:     SignatureConv.Encode(key.signValidatorAddrPayload(payload)),
+	}
+	got, err := SignedValidatorAddrAnnouncementConv.Decode(raw)
+	require.NoError(t, err)
+	require.NoError(t, got.VerifySig())
+	require.Equal(t, key.Public(), got.Key())
+	require.Equal(t, msg, got.Msg())
+	require.Equal(t, payload, SignedValidatorAddrAnnouncementConv.Encode(got).Payload)
+}
+
+func TestSignedValidatorAddrAnnouncement_RejectsChangedPayloadBytes(t *testing.T) {
+	rng := utils.TestRng()
+	signed := GenSecretKey(rng).SignValidatorAddr(testAnnouncement())
+	p := SignedValidatorAddrAnnouncementConv.Encode(signed)
+	p.Payload = payloadWithUnknownField(testAnnouncement())
+	got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
+	require.NoError(t, err)
+	require.Error(t, got.VerifySig())
+}
+
+// An unknown field counts toward the payload bound, so the payload can exceed it while every known field
+// is within its own bound.
+func TestSignedValidatorAddrAnnouncement_RejectsOversizedPayload(t *testing.T) {
+	rng := utils.TestRng()
+	key := GenSecretKey(rng)
+	payload := protowire.AppendTag(ValidatorAddrAnnouncementConv.Marshal(testAnnouncement()), 99, protowire.BytesType)
+	payload = protowire.AppendBytes(payload, make([]byte, 3100))
+	raw := &pb.SignedValidatorAddrAnnouncement{
+		Payload: payload,
+		Sig:     SignatureConv.Encode(key.signValidatorAddrPayload(payload)),
+	}
+	_, err := protoutils.Unmarshal[*pb.SignedValidatorAddrAnnouncement](protoutils.Marshal(raw))
+	require.Error(t, err)
+}
+
+func TestSignedValidatorAddrAnnouncement_AcceptsLargestPayload(t *testing.T) {
+	rng := utils.TestRng()
+	endpoints := make([]ValidatorEndpoint, 8)
+	for i := range endpoints {
+		endpoints[i] = ValidatorEndpoint{Name: strings.Repeat("n", 64), HostPort: strings.Repeat("h", 260)}
+	}
+	msg := testAnnouncement(endpoints...)
+	msg.NodeKey = strings.Repeat("k", 128)
+	msg.HostPort = strings.Repeat("h", 260)
+	signed := GenSecretKey(rng).SignValidatorAddr(msg)
+	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
+	require.NoError(t, err)
+	require.NoError(t, got.VerifySig())
 }

@@ -1,11 +1,11 @@
 package types
 
 import (
+	"crypto/sha256"
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -47,20 +47,16 @@ var ValidatorEndpointConv = protoutils.Conv[ValidatorEndpoint, *pb.ValidatorEndp
 var validatorAddrTag = utils.OrPanic1(ed25519.NewTag("sei_giga_validator_addr"))
 
 // SignedValidatorAddrAnnouncement is an announcement with the signature of the validator that made it.
+// The signature covers the payload bytes as they were signed, so an announcement is relayed byte for byte.
 type SignedValidatorAddrAnnouncement struct {
 	utils.ReadOnly
-	msg  ValidatorAddrAnnouncement
-	hash hashable.Hash[*pb.ValidatorAddrAnnouncement]
-	sig  *Signature
+	msg     ValidatorAddrAnnouncement
+	payload []byte
+	sig     *Signature
 }
 
 // Msg returns the announcement.
 func (m *SignedValidatorAddrAnnouncement) Msg() ValidatorAddrAnnouncement { return m.msg }
-
-// Hash returns the hash of the announcement's canonical encoding.
-func (m *SignedValidatorAddrAnnouncement) Hash() hashable.Hash[*pb.ValidatorAddrAnnouncement] {
-	return m.hash
-}
 
 // Sig returns the signature of the announcement.
 func (m *SignedValidatorAddrAnnouncement) Sig() *Signature { return m.sig }
@@ -68,32 +64,31 @@ func (m *SignedValidatorAddrAnnouncement) Sig() *Signature { return m.sig }
 // Key returns the key that signed the announcement.
 func (m *SignedValidatorAddrAnnouncement) Key() PublicKey { return m.sig.key }
 
-// VerifySig verifies the signature over the announcement.
+// VerifySig verifies the signature over the payload bytes.
 func (m *SignedValidatorAddrAnnouncement) VerifySig() error {
-	return m.sig.key.key.VerifyWithTag(validatorAddrTag, m.hash[:], m.sig.sig)
+	hash := sha256.Sum256(m.payload)
+	return m.sig.key.key.VerifyWithTag(validatorAddrTag, hash[:], m.sig.sig)
 }
 
 // SignValidatorAddr signs an announcement.
 func (k SecretKey) SignValidatorAddr(msg ValidatorAddrAnnouncement) *SignedValidatorAddrAnnouncement {
-	hash := hashValidatorAddr(msg)
-	return &SignedValidatorAddrAnnouncement{
-		msg:  msg,
-		hash: hash,
-		sig: &Signature{
-			key: k.Public(),
-			sig: k.key.SignWithTag(validatorAddrTag, hash[:]),
-		},
+	payload := ValidatorAddrAnnouncementConv.Marshal(msg)
+	return &SignedValidatorAddrAnnouncement{msg: msg, payload: payload, sig: k.signValidatorAddrPayload(payload)}
+}
+
+// signValidatorAddrPayload signs payload, the encoded announcement, with the validator tag.
+func (k SecretKey) signValidatorAddrPayload(payload []byte) *Signature {
+	hash := sha256.Sum256(payload)
+	return &Signature{key: k.Public(), sig: k.key.SignWithTag(validatorAddrTag, hash[:])}
+}
+
+// newSignedValidatorAddr pairs payload with sig after decoding payload into the announcement.
+func newSignedValidatorAddr(payload []byte, sig *Signature) (*SignedValidatorAddrAnnouncement, error) {
+	msg, err := ValidatorAddrAnnouncementConv.Unmarshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("payload: %w", err)
 	}
-}
-
-// hashValidatorAddr hashes the canonical encoding of msg.
-func hashValidatorAddr(msg ValidatorAddrAnnouncement) hashable.Hash[*pb.ValidatorAddrAnnouncement] {
-	return hashable.ToHash(ValidatorAddrAnnouncementConv.Encode(msg))
-}
-
-// newSignedValidatorAddr pairs msg with sig, hashing msg as it is re-encoded.
-func newSignedValidatorAddr(msg ValidatorAddrAnnouncement, sig *Signature) *SignedValidatorAddrAnnouncement {
-	return &SignedValidatorAddrAnnouncement{msg: msg, hash: hashValidatorAddr(msg), sig: sig}
+	return &SignedValidatorAddrAnnouncement{msg: msg, payload: payload, sig: sig}, nil
 }
 
 // ValidatorAddrAnnouncementConv is a protobuf converter for ValidatorAddrAnnouncement.
@@ -133,20 +128,19 @@ var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *
 var SignedValidatorAddrAnnouncementConv = protoutils.Conv[*SignedValidatorAddrAnnouncement, *pb.SignedValidatorAddrAnnouncement]{
 	Encode: func(m *SignedValidatorAddrAnnouncement) *pb.SignedValidatorAddrAnnouncement {
 		return &pb.SignedValidatorAddrAnnouncement{
-			Msg: ValidatorAddrAnnouncementConv.Encode(m.msg),
-			Sig: SignatureConv.Encode(m.sig),
+			Payload: m.payload,
+			Sig:     SignatureConv.Encode(m.sig),
 		}
 	},
 	Decode: func(m *pb.SignedValidatorAddrAnnouncement) (*SignedValidatorAddrAnnouncement, error) {
-		msg, err := ValidatorAddrAnnouncementConv.DecodeReq(m.Msg)
-		if err != nil {
-			return nil, fmt.Errorf("msg: %w", err)
+		if len(m.Payload) == 0 {
+			return nil, fmt.Errorf("payload: missing")
 		}
 		sig, err := SignatureConv.DecodeReq(m.Sig)
 		if err != nil {
 			return nil, fmt.Errorf("sig: %w", err)
 		}
-		return newSignedValidatorAddr(msg, sig), nil
+		return newSignedValidatorAddr(m.Payload, sig)
 	},
 }
 
