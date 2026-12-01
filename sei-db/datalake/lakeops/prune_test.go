@@ -53,13 +53,18 @@ func TestPruneStoreDeletesEveryKeyBelow(t *testing.T) {
 	requireObjectsExist(t, config, "store", true, keysFrom(5, 20)...)
 }
 
-func TestPruneStoreThatRemovesNothingLeavesTheBucketUntouched(t *testing.T) {
+func TestPruneStoreThatRemovesNothingStillRecoversTheStore(t *testing.T) {
 	config := newTestBucket(t)
 	writeStore(t, config, "store", false, keysFrom(3, 9)...)
-	before := directoryContents(t, bucketDir(config))
+	// Only the store's open-time recovery deletes an object above a gap past the durable watermark.
+	writeObject(t, config, "store", 12, testValue(12))
 
-	require.NoError(t, PruneStore(context.Background(), config, planPrune(t, config, 3), NoProgress{}))
-	require.Equal(t, before, directoryContents(t, bucketDir(config)))
+	plan := planPrune(t, config, 3)
+	require.False(t, plan.RemovesAnything())
+	require.NoError(t, PruneStore(context.Background(), config, plan, NoProgress{}))
+	requireObjectsExist(t, config, "store", false, 12)
+	requireStoreKeys(t, config, "store", someKeys(3, 9))
+	requireObjectsExist(t, config, "store", true, keysFrom(3, 9)...)
 }
 
 func TestPruneStoreOfAStoreWithGaps(t *testing.T) {

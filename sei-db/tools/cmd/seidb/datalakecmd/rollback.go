@@ -79,8 +79,9 @@ func rollBack(
 	config cdkdatalake.DataLakeConfig,
 	plans []lakeops.RollbackPlan,
 ) error {
-	var storeNames []string
+	storeNames := make([]string, 0, len(plans))
 	for _, plan := range plans {
+		storeNames = append(storeNames, plan.StoreName)
 		keys, nonEmpty := plan.Keys.Get()
 		switch {
 		case !nonEmpty:
@@ -91,29 +92,25 @@ func rollBack(
 		case plan.EmptiesStore():
 			printf(cmd.OutOrStdout(), "%s: removes %s, which empties the store\n",
 				plan.StoreName, keySpan(keys.First, keys.Last))
-			storeNames = append(storeNames, plan.StoreName)
 		default:
 			printf(cmd.OutOrStdout(), "%s: removes %s, keeps %s\n",
 				plan.StoreName, keySpan(plan.Key+1, keys.Last), keySpan(keys.First, plan.Key))
-			storeNames = append(storeNames, plan.StoreName)
 		}
-	}
-	if len(storeNames) == 0 {
-		return nil
 	}
 	approved, err := confirmWrite(cmd, config, storeNames)
 	if err != nil || !approved {
 		return err
 	}
 	for _, plan := range plans {
-		if !plan.RemovesAnything() {
-			continue
+		if plan.RemovesAnything() {
+			printf(cmd.ErrOrStderr(), "%s: rolling back to %d\n", plan.StoreName, plan.Key)
 		}
-		printf(cmd.ErrOrStderr(), "%s: rolling back to %d\n", plan.StoreName, plan.Key)
 		if err := lakeops.RollBackStore(cmd.Context(), config, plan); err != nil {
 			return err
 		}
-		printf(cmd.ErrOrStderr(), "%s: rolled back to %d\n", plan.StoreName, plan.Key)
+		if plan.RemovesAnything() {
+			printf(cmd.ErrOrStderr(), "%s: rolled back to %d\n", plan.StoreName, plan.Key)
+		}
 	}
 	return nil
 }

@@ -58,10 +58,18 @@ func PlanStoreRollback(
 	}, nil
 }
 
-// RollBackStore removes every key of plan's store above plan's key. Nothing else may write the store meanwhile. If
-// interrupted, calling it again or the store's next open finishes the rollback.
+// RollBackStore finishes any interrupted rollback of plan's store, then removes every key above plan's key. Nothing
+// else may write the store meanwhile. If interrupted, calling it again or the store's next open finishes the rollback.
 func RollBackStore(ctx context.Context, config cdkdatalake.DataLakeConfig, plan RollbackPlan) error {
 	if !plan.RemovesAnything() {
+		// Opening the store as its writer finishes an interrupted rollback, as when a node opens the store.
+		lake, err := cdkdatalake.NewCDKDataLake(ctx, plan.StoreName, plan.GapsAllowed, config)
+		if err != nil {
+			return fmt.Errorf("open store %q for writing: %w", plan.StoreName, err)
+		}
+		if err := lake.Close(); err != nil {
+			return fmt.Errorf("close store %q: %w", plan.StoreName, err)
+		}
 		return nil
 	}
 	// The rollback keeps every key strictly below its watermark.

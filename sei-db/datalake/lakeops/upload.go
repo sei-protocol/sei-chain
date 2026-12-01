@@ -154,8 +154,8 @@ func requireNoGaps(
 	return nil
 }
 
-// UploadStore writes the keys of plan to its store, through the store's own writer, which keeps the store's
-// metadata. Nothing else may write the store meanwhile.
+// UploadStore finishes any interrupted rollback or prune of plan's store, then writes the keys of plan to it, through
+// the store's own writer, which keeps the store's metadata. Nothing else may write the store meanwhile.
 func UploadStore(
 	ctx context.Context,
 	config cdkdatalake.DataLakeConfig,

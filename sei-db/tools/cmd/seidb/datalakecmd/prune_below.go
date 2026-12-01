@@ -76,8 +76,9 @@ func runPruneBelowRaw(cmd *cobra.Command, args []string) error {
 
 // prune prints plans, and once the user approves them, carries them out in order.
 func prune(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeops.PrunePlan) error {
-	var storeNames []string
+	storeNames := make([]string, 0, len(plans))
 	for _, plan := range plans {
+		storeNames = append(storeNames, plan.StoreName)
 		keys, nonEmpty := plan.Keys.Get()
 		switch {
 		case !nonEmpty:
@@ -88,25 +89,20 @@ func prune(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeop
 		default:
 			printf(cmd.OutOrStdout(), "%s: removes %s, keeps %s\n",
 				plan.StoreName, keySpan(keys.First, plan.Key-1), keySpan(plan.Key, keys.Last))
-			storeNames = append(storeNames, plan.StoreName)
 		}
-	}
-	if len(storeNames) == 0 {
-		return nil
 	}
 	approved, err := confirmWrite(cmd, config, storeNames)
 	if err != nil || !approved {
 		return err
 	}
 	for _, plan := range plans {
-		if !plan.RemovesAnything() {
-			continue
-		}
 		progress := newProgressPrinter(cmd.ErrOrStderr(), plan.StoreName+": keys deleted")
 		if err := lakeops.PruneStore(cmd.Context(), config, plan, progress); err != nil {
 			return err
 		}
-		printf(cmd.ErrOrStderr(), "%s: pruned below %d\n", plan.StoreName, plan.Key)
+		if plan.RemovesAnything() {
+			printf(cmd.ErrOrStderr(), "%s: pruned below %d\n", plan.StoreName, plan.Key)
+		}
 	}
 	return nil
 }

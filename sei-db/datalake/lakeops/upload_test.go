@@ -161,6 +161,22 @@ func TestUploadStoreWritesThePlannedKeys(t *testing.T) {
 	require.Equal(t, testValues(keysFrom(1, 8)...), storeValues(t, config, "store"))
 }
 
+func TestUploadStoreWithNoKeysStillRecoversTheStore(t *testing.T) {
+	config := newTestBucket(t)
+	writeStore(t, config, "store", false, keysFrom(1, 5)...)
+	dir := t.TempDir()
+	writeKeyFiles(t, dir, "store", keysFrom(1, 5)...)
+	// Only the store's open-time recovery deletes an object above a gap past the durable watermark.
+	writeObject(t, config, "store", 8, testValue(8))
+
+	plan := planUpload(t, config, dir, 0, ^uint64(0), utils.None[bool]())
+	require.Empty(t, plan.Keys)
+	require.NoError(t, UploadStore(context.Background(), config, plan, NoProgress{}))
+	requireObjectsExist(t, config, "store", false, 8)
+	requireStoreKeys(t, config, "store", someKeys(1, 5))
+	require.Equal(t, testValues(keysFrom(1, 5)...), storeValues(t, config, "store"))
+}
+
 func TestDownloadThenUploadReproducesEveryStore(t *testing.T) {
 	ctx := context.Background()
 	source := newTestBucket(t)

@@ -16,8 +16,9 @@ func newUploadFromLocalStorageCmd() *cobra.Command {
 		Long: "Uploads every data type the databases under <state-dir>, the node's Autobahn persistent state " +
 			"dir (persistent_state_dir), hold above the data lake's highest block, as the node does when " +
 			"it starts. It only adds above the data lake's top, and refuses when the node no longer " +
-			"holds the blocks just above it. The node must be stopped, and nothing else may write the " +
-			"bucket's stores meanwhile.\n\n" + bucketArgUsage,
+			"holds the blocks just above it. It first finishes any interrupted rollback or prune of each " +
+			"store, even when it uploads nothing. The node must be stopped, and nothing else may write " +
+			"the bucket's stores meanwhile.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(2),
 		RunE: runUploadFromLocalStorage,
 	}
@@ -35,11 +36,8 @@ func runUploadFromLocalStorage(cmd *cobra.Command, args []string) error {
 	}
 	if len(plan.Stores) == 0 {
 		printf(cmd.OutOrStdout(), "the block DB at %s is empty; nothing to upload\n", plan.BlockDBPath)
-		return nil
 	}
-	storeNames := make([]string, 0, len(plan.Stores))
 	for _, upload := range plan.Stores {
-		storeNames = append(storeNames, upload.StoreName)
 		lakeEnd := "is empty"
 		if highest, ok := upload.DataLakeHighest.Get(); ok {
 			lakeEnd = fmt.Sprintf("ends at %d", highest)
@@ -53,8 +51,11 @@ func runUploadFromLocalStorage(cmd *cobra.Command, args []string) error {
 			upload.StoreName, lakeEnd, keySpan(upload.NodeFirst, upload.NodeNext-1),
 			keySpan(upload.UploadFrom, upload.NodeNext-1))
 	}
-	if !plan.UploadsAnything() {
-		return nil
+	// The upload opens the store of every data type, whatever the block DB holds.
+	dataTypes := lakeops.DataTypes()
+	storeNames := make([]string, 0, len(dataTypes))
+	for _, dataType := range dataTypes {
+		storeNames = append(storeNames, dataType.StoreName)
 	}
 	approved, err := confirmWrite(cmd, config, storeNames)
 	if err != nil || !approved {

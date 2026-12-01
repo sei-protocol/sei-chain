@@ -21,8 +21,9 @@ func newUploadObjectsCmd() *cobra.Command {
 		Long: "Uploads the files <in-dir>/<store>/<block> that download-objects writes, through each store's " +
 			"own writer, so every store keeps its own metadata. A store only grows upward: blocks it " +
 			"already holds are skipped, so running the command again resumes it. Data types upload one " +
-			"at a time, each after the types it depends on. Nothing else may write the bucket's stores " +
-			"meanwhile.\n\n" + bucketArgUsage,
+			"at a time, each after the types it depends on. It first finishes any interrupted " +
+			"rollback or prune of each store, even when it uploads nothing. Nothing else may write the " +
+			"bucket's stores meanwhile.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(2),
 		RunE: runUploadObjects,
 	}
@@ -69,7 +70,8 @@ func newUploadObjectsRawCmd() *cobra.Command {
 		Long: "Uploads the files <in-dir>/<store>/<key> that download-objects-raw writes to the store named " +
 			"<store>, through the store's own writer, so the store keeps its own metadata. A store only " +
 			"grows upward: keys it already holds are skipped, so running the command again resumes it. " +
-			"Nothing else may write the store meanwhile.\n\n" + bucketArgUsage,
+			"It first finishes any interrupted rollback or prune of the store, even when it uploads " +
+			"nothing. Nothing else may write the store meanwhile.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(3),
 		RunE: runUploadObjectsRaw,
 	}
@@ -107,7 +109,6 @@ func runUploadObjectsRaw(cmd *cobra.Command, args []string) error {
 // upload prints plans, and once the user approves them, carries them out in order.
 func upload(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeops.UploadPlan) error {
 	storeNames := make([]string, 0, len(plans))
-	anyKeys := false
 	for _, plan := range plans {
 		storeNames = append(storeNames, plan.StoreName)
 		if len(plan.Keys) == 0 {
@@ -115,13 +116,9 @@ func upload(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeo
 				plan.StoreName, plural(plan.Skipped, "key"))
 			continue
 		}
-		anyKeys = true
 		printf(cmd.OutOrStdout(), "%s: uploads %s from %s, skipping %s the store already holds\n",
 			plan.StoreName, plural(uint64(len(plan.Keys)), "key"),
 			keySpan(plan.Keys[0], plan.Keys[len(plan.Keys)-1]), plural(plan.Skipped, "key"))
-	}
-	if !anyKeys {
-		return nil
 	}
 	approved, err := confirmWrite(cmd, config, storeNames)
 	if err != nil || !approved {

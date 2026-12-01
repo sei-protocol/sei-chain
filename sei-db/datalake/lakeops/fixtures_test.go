@@ -182,11 +182,6 @@ func directoryContents(t *testing.T, dir string) map[string][]byte {
 	return contents
 }
 
-// bucketDir returns the directory a test bucket keeps its objects in.
-func bucketDir(config cdkdatalake.DataLakeConfig) string {
-	return config.BucketURL[len("file://"):]
-}
-
 // writeKeyFiles writes testValue(key) to dir/storeName/<key> for each of keys, as DownloadStoreObjects names files.
 func writeKeyFiles(t *testing.T, dir string, storeName string, keys ...uint64) {
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, storeName), 0o750))

@@ -119,3 +119,21 @@ func TestUploadLocalStorageUploadsTheNodesBytes(t *testing.T) {
 		require.Equal(t, appQC.OrPanic("AppQC"), appQCs[uint64(road)], "AppQC %d", road)
 	}
 }
+
+func TestUploadLocalStorageThatUploadsNothingStillRecoversTheStores(t *testing.T) {
+	config := newTestBucket(t)
+	stateDir := t.TempDir()
+	writeLocalRoads(t, utils.TestRng(), stateDir, 1, 6)
+	uploadLocal(t, config, stateDir)
+	// Only a store's open-time recovery deletes an object above a gap past the durable watermark.
+	writeObject(t, config, blocklake.BlocksStoreName, 8, testValue(8))
+	writeObject(t, config, blocklake.AppQCsStoreName, 8, testValue(8))
+
+	plan := planLocalUpload(t, config, stateDir)
+	require.False(t, plan.UploadsAnything())
+	require.NoError(t, UploadLocalStorage(context.Background(), config, plan, NoProgress{}))
+	for _, storeName := range []string{blocklake.BlocksStoreName, blocklake.AppQCsStoreName} {
+		requireObjectsExist(t, config, storeName, false, 8)
+		requireStoreKeys(t, config, storeName, someKeys(1, 5))
+	}
+}

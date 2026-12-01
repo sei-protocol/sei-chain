@@ -118,17 +118,15 @@ func planLocalStoreUpload(
 	return upload, nil
 }
 
-// UploadLocalStorage carries out plan: it uploads what the node's databases hold above the data lake's highest key,
-// as the node does when it starts. The node must be stopped, and nothing else may write the stores meanwhile.
+// UploadLocalStorage carries out plan: it finishes any interrupted rollback or prune of the data lake's stores, then
+// uploads what the node's databases hold above the data lake's highest key, as the node does when it starts. The node
+// must be stopped, and nothing else may write the stores meanwhile.
 func UploadLocalStorage(
 	ctx context.Context,
 	config cdkdatalake.DataLakeConfig,
 	plan LocalUploadPlan,
 	progress ProgressReporter,
 ) (err error) {
-	if !plan.UploadsAnything() {
-		return nil
-	}
 	store, err := openLocalBlockDB(plan.BlockDBPath)
 	if err != nil {
 		return err

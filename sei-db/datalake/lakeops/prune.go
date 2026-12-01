@@ -61,18 +61,15 @@ func PlanStorePrune(
 	}, nil
 }
 
-// PruneStore removes every key of plan's store below plan's key, and returns once their objects are deleted. Nothing
-// else may write the store meanwhile. If interrupted, the store's next open finishes the deletes.
+// PruneStore finishes any interrupted rollback or prune of plan's store, then removes every key below plan's key, and
+// returns once their objects are deleted. Nothing else may write the store meanwhile. If interrupted, calling it
+// again or the store's next open finishes the deletes.
 func PruneStore(
 	ctx context.Context,
 	config cdkdatalake.DataLakeConfig,
 	plan PrunePlan,
 	progress ProgressReporter,
 ) (err error) {
-	if !plan.RemovesAnything() {
-		return nil
-	}
-	keys, _ := plan.Keys.Get()
 	lake, err := cdkdatalake.NewCDKDataLake(ctx, plan.StoreName, plan.GapsAllowed, config)
 	if err != nil {
 		return fmt.Errorf("open store %q for writing: %w", plan.StoreName, err)
@@ -82,6 +79,11 @@ func PruneStore(
 			err = errors.Join(err, fmt.Errorf("close store %q: %w", plan.StoreName, closeErr))
 		}
 	}()
+	if !plan.RemovesAnything() {
+		// Opening the store finished an interrupted rollback, and closing it finishes an interrupted prune.
+		return nil
+	}
+	keys, _ := plan.Keys.Get()
 	if err := lake.PruneBelow(ctx, plan.Key); err != nil {
 		return fmt.Errorf("prune store %q: %w", plan.StoreName, err)
 	}
