@@ -10,6 +10,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -94,9 +95,13 @@ func TestFinalizedBlockOmitsRejectedAttempts(t *testing.T) {
 		}
 		require.Equal(t, []common.Hash{logTx.Hash(), revertTx.Hash(), transfer.Hash()}, history.hashes)
 		require.Equal(t, []uint{0, 1, 2}, history.indexes)
-		require.Len(t, history.logs, 1)
+		// The logger's log, then the EIP-7708 transfer log of the value transfer.
+		require.Len(t, history.logs, 2)
 		require.Zero(t, history.logs[0].TxIndex)
 		require.Zero(t, history.logs[0].Index)
+		require.Equal(t, params.SystemAddress, history.logs[1].Address)
+		require.Equal(t, uint(2), history.logs[1].TxIndex)
+		require.Equal(t, uint(1), history.logs[1].Index)
 		// Diagnostics still describe attempts in their input positions.
 		require.Equal(t, uint(3), result.Receipts[3].TransactionIndex)
 		require.Equal(t, uint(3), result.Receipts[3].Logs[0].TxIndex)

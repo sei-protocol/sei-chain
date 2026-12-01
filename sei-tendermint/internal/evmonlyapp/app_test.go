@@ -572,6 +572,87 @@ func TestEVMOnlyApplicationRejectsWrongChain(t *testing.T) {
 	require.ErrorIs(t, admissionError(app, raw), ethtypes.ErrInvalidChainId)
 }
 
+// The executor refuses a tx over the EIP-7825 cap once Osaka is scheduled, so admission has to as well.
+func TestEVMOnlyApplicationAppliesTheEIP7825GasCap(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	chainID := new(big.Int).SetUint64(evmOnlyTestChainID)
+	for _, tc := range []struct {
+		name      string
+		osakaTime *uint64
+		gas       uint64
+		ok        bool
+	}{
+		{name: "at_cap", osakaTime: new(uint64), gas: params.MaxTxGas, ok: true},
+		{name: "over_cap", osakaTime: new(uint64), gas: params.MaxTxGas + 1},
+		{name: "over_cap_osaka_unscheduled", gas: params.MaxTxGas + 1, ok: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newInitializedEVMOnlyTestApp(t)
+			app.(*evmOnlyApplication).chainConfig.OsakaTime = tc.osakaTime
+			tx := ethtypes.NewTx(&ethtypes.LegacyTx{
+				Gas:      tc.gas,
+				GasPrice: big.NewInt(evmOnlyMinGasPrice),
+				To:       &recipient,
+			})
+			signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(chainID), key)
+			require.NoError(t, err)
+			raw, err := signed.MarshalBinary()
+			require.NoError(t, err)
+
+			_, checkErr := app.CheckTx(utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTx(raw)).EvmTx())
+
+			if tc.ok {
+				require.NoError(t, checkErr)
+			} else {
+				require.ErrorIs(t, checkErr, ethcore.ErrGasLimitTooHigh)
+			}
+		})
+	}
+}
+
+func TestEVMOnlyApplicationAppliesTheInitCodeLimit(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	chainID := new(big.Int).SetUint64(evmOnlyTestChainID)
+	future := uint64(math.MaxUint64)
+	for _, tc := range []struct {
+		name             string
+		seiAmsterdamTime *uint64
+		size             int
+		ok               bool
+	}{
+		{name: "at_amsterdam_limit", seiAmsterdamTime: new(uint64), size: params.MaxInitCodeSizeAmsterdam, ok: true},
+		{name: "over_amsterdam_limit", seiAmsterdamTime: new(uint64), size: params.MaxInitCodeSizeAmsterdam + 1},
+		{name: "at_shanghai_limit_before_fork", seiAmsterdamTime: &future, size: params.MaxInitCodeSize, ok: true},
+		{name: "over_shanghai_limit_before_fork", seiAmsterdamTime: &future, size: params.MaxInitCodeSize + 1},
+		{name: "over_shanghai_limit_unscheduled", size: params.MaxInitCodeSize + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newInitializedEVMOnlyTestApp(t)
+			app.(*evmOnlyApplication).chainConfig.SeiAmsterdamTime = tc.seiAmsterdamTime
+			tx := ethtypes.NewTx(&ethtypes.LegacyTx{
+				Gas:      2_000_000, // covers the EIP-7623 floor on the largest initcode
+				GasPrice: big.NewInt(evmOnlyMinGasPrice),
+				Data:     make([]byte, tc.size),
+			})
+			signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(chainID), key)
+			require.NoError(t, err)
+			raw, err := signed.MarshalBinary()
+			require.NoError(t, err)
+
+			_, checkErr := app.CheckTx(utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTx(raw)).EvmTx())
+
+			if tc.ok {
+				require.NoError(t, checkErr)
+			} else {
+				require.ErrorIs(t, checkErr, vm.ErrMaxInitCodeSizeExceeded)
+			}
+		})
+	}
+}
+
 // A dynamic-fee tx pays the base fee plus at most its tip, so it is admitted on
 // that price, not on tx.GasPrice(), its fee cap. A zero tip pays the base fee,
 // which a node whose floor is above the base fee refuses.
@@ -1719,7 +1800,10 @@ func TestEVMOnlyApplicationRefusesTxsExecutionRejectsBeforeChargingGas(t *testin
 	app := newEVMOnlyTestAppWithAlloc(t, GenesisAlloc{InitialHeight: 1, Accounts: balanceAlloc(map[common.Address]*uint256.Int{
 		crypto.PubkeyToAddress(sender.PublicKey): new(uint256.Int).Lsh(uint256.NewInt(1), 70),
 	})})
-	err = app.InitChain(evmOnlyTestInitChain())
+	// A block gas limit under the EIP-7825 cap, so the block limit is the one a tx can exceed.
+	initChain := evmOnlyTestInitChain()
+	initChain.GasLimit = params.MaxTxGas / 2
+	err = app.InitChain(initChain)
 	require.NoError(t, err)
 	// The last scheduled block runs at the highest base fee, above the next block's.
 	seedEVMOnlyBaseFees(app.(*evmOnlyApplication), 2*evmOnlyMinGasPrice)
@@ -1746,12 +1830,12 @@ func TestEVMOnlyApplicationRefusesTxsExecutionRejectsBeforeChargingGas(t *testin
 		}
 	}
 
-	blockGasLimit := evmOnlyTestInitChain().GasLimit
+	blockGasLimit := initChain.GasLimit
 	transfer := func(gas uint64) ethtypes.TxData {
 		return &ethtypes.DynamicFeeTx{ChainID: chainID, GasTipCap: minPrice, GasFeeCap: feeCap, Gas: gas, To: &recipient, Value: big.NewInt(1)}
 	}
 	create := func(initCodeSize int) ethtypes.TxData {
-		return &ethtypes.DynamicFeeTx{ChainID: chainID, GasTipCap: minPrice, GasFeeCap: feeCap, Gas: 1_000_000, Data: make([]byte, initCodeSize)}
+		return &ethtypes.DynamicFeeTx{ChainID: chainID, GasTipCap: minPrice, GasFeeCap: feeCap, Gas: 2_000_000, Data: make([]byte, initCodeSize)}
 	}
 	priced := func(feeCap *big.Int) ethtypes.TxData {
 		return &ethtypes.DynamicFeeTx{ChainID: chainID, GasTipCap: minPrice, GasFeeCap: feeCap, Gas: 21_000, To: &recipient, Value: big.NewInt(1)}
@@ -1767,8 +1851,8 @@ func TestEVMOnlyApplicationRefusesTxsExecutionRejectsBeforeChargingGas(t *testin
 		{name: "tip above fee cap", tx: dynamicFee(new(big.Int).Add(feeCap, big.NewInt(1))), wantErr: ethcore.ErrTipAboveFeeCap},
 		{name: "set-code with an authorization", tx: setCode([]ethtypes.SetCodeAuthorization{auth})},
 		{name: "set-code with an empty auth list", tx: setCode(nil), wantErr: ethcore.ErrEmptyAuthList},
-		{name: "create at the init code limit", tx: create(params.MaxInitCodeSize)},
-		{name: "create above the init code limit", tx: create(params.MaxInitCodeSize + 1), wantErr: vm.ErrMaxInitCodeSizeExceeded},
+		{name: "create at the init code limit", tx: create(params.MaxInitCodeSizeAmsterdam)},
+		{name: "create above the init code limit", tx: create(params.MaxInitCodeSizeAmsterdam + 1), wantErr: vm.ErrMaxInitCodeSizeExceeded},
 		{name: "gas at the block gas limit", tx: transfer(blockGasLimit)},
 		{name: "gas above the block gas limit", tx: transfer(blockGasLimit + 1), wantErr: ethcore.ErrGasLimitReached},
 		{name: "fee cap at the highest scheduled base fee", tx: priced(highestBaseFee)},
