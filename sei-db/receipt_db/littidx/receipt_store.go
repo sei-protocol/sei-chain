@@ -330,41 +330,70 @@ func (s *littReceiptStore) Head() tmutils.AtomicRecv[int64] { return s.latestVer
 
 func (s *littReceiptStore) EarliestVersion() int64 { return s.earliestVersion.Load() }
 
-// GetBlockTxHashes returns the retained block's transaction hashes in stored order, or None if absent.
-func (s *littReceiptStore) GetBlockTxHashes(height int64) (result tmutils.Option[[]common.Hash], err error) {
-	if height < 0 || height < s.earliestVersion.Load() || height > s.latestVersion.Load() {
-		return result, nil
+// GetBlockTxHashes returns the retained block's transaction hashes in execution order, or None if the block is not
+// retained. Giga does not support a block written across more than one SetReceipts() call; for such a block this
+// reports only the first call's hashes.
+func (s *littReceiptStore) GetBlockTxHashes(height int64) (tmutils.Option[[]common.Hash], error) {
+	if height < 0 || !s.retainsBlock(uint64(height)) { //nolint:gosec // height is non-negative.
+		return tmutils.None[[]common.Hash](), nil
 	}
 	blockNumber := uint64(height) //nolint:gosec // height is non-negative.
-	it, found, err := s.receipts.IteratorAt(littPartKey(blockNumber, 0), false)
+	bz, exists, err := s.receipts.Get(blockTxHashesKey(blockNumber, 0))
 	if err != nil {
-		return result, err
+		return tmutils.None[[]common.Hash](), fmt.Errorf("read tx hashes for block %d: %w", blockNumber, err)
 	}
-	if !found {
-		return result, nil
+	if !exists {
+		return tmutils.None[[]common.Hash](), nil
 	}
-	r := &receiptIterator{it: it}
-	defer func() { err = errors.Join(err, r.Close()) }()
-	hashes := []common.Hash{}
-	for {
-		next, err := r.Next()
-		if err != nil {
-			return result, err
-		}
-		if !next || r.BlockNumber() != blockNumber {
-			break
-		}
-		hashes = append(hashes, r.TxHash())
-	}
-	// GC can remove the block while the iterator holds its segment open.
-	if s.belowRetentionFloor(blockNumber) {
-		return result, nil
-	}
-	retained, err := s.receipts.Exists(littPartKey(blockNumber, 0))
-	if err != nil || !retained {
-		return result, err
+	hashes, err := deserializeBlockTxHashes(bz)
+	if err != nil {
+		return tmutils.None[[]common.Hash](), fmt.Errorf("decode tx hashes for block %d: %w", blockNumber, err)
 	}
 	return tmutils.Some(hashes), nil
+}
+
+// GetBlockReceipts returns the retained block's receipts in execution order, or None if the block is not
+// retained. Giga does not support a block written across more than one SetReceipts() call; for such a block this
+// reports only the first call's receipts.
+func (s *littReceiptStore) GetBlockReceipts(blockNumber uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
+	if !s.retainsBlock(blockNumber) {
+		return tmutils.None[[]receipttypes.ReceiptRecord](), nil
+	}
+	value, exists, err := s.receipts.Get(littPartKey(blockNumber, 0))
+	if err != nil {
+		return tmutils.None[[]receipttypes.ReceiptRecord](),
+			fmt.Errorf("read receipts for block %d: %w", blockNumber, err)
+	}
+	if !exists {
+		return tmutils.None[[]receipttypes.ReceiptRecord](), nil
+	}
+	receipts, err := deserializeBlockValue(value)
+	if err != nil {
+		return tmutils.None[[]receipttypes.ReceiptRecord](),
+			fmt.Errorf("decode receipts for block %d: %w", blockNumber, err)
+	}
+	records := make([]receipttypes.ReceiptRecord, len(receipts))
+	for i, receipt := range receipts {
+		data, err := decodeReceiptData(receipt.record)
+		if err != nil {
+			return tmutils.None[[]receipttypes.ReceiptRecord](),
+				fmt.Errorf("decode receipt %s: %w", receipt.txHash, err)
+		}
+		// gogoproto Unmarshal copies all byte and string fields, so it is safe over LittDB's shared buffer.
+		var parsed types.Receipt
+		if err := parsed.Unmarshal(data.Body); err != nil {
+			return tmutils.None[[]receipttypes.ReceiptRecord](),
+				fmt.Errorf("unmarshal receipt %s: %w", receipt.txHash, err)
+		}
+		records[i] = receipttypes.ReceiptRecord{TxHash: receipt.txHash, Receipt: &parsed}
+	}
+	return tmutils.Some(records), nil
+}
+
+// retainsBlock reports whether blockNumber lies within the store's retention floor and head.
+func (s *littReceiptStore) retainsBlock(blockNumber uint64) bool {
+	head := s.latestVersion.Load()
+	return head > 0 && blockNumber <= uint64(head) && !s.belowRetentionFloor(blockNumber) //nolint:gosec // head > 0
 }
 
 func (s *littReceiptStore) SetLatestVersion(version int64) error {
@@ -544,8 +573,8 @@ func (s *littReceiptStore) writeReceipts(
 
 	blockNumbers, receiptsByBlock := groupReceiptRecordsByBlock(receipts)
 	if len(blockNumbers) == 0 {
-		// A block that produced no receipts is still written, as a part with no receipts in it.
-		// The part key is what a walk positions at.
+		// A block that produced no receipts is still written, as a part with no receipts in it, so the
+		// block reads find it.
 		blockNumbers = []uint64{uint64(height)} //nolint:gosec // height is non-negative
 	}
 	if err := s.requireNoSkippedBlock(blockNumbers); err != nil {
@@ -645,44 +674,48 @@ func (s *littReceiptStore) writeBlock(
 		return nil, err
 	}
 
-	// The part value is the (metadata-prefixed) receipts concatenated; each tx
-	// hash is a secondary key aliasing its receipt's sub-range, which is how
-	// every read fetches a receipt — the value is never read whole, so no
-	// framing is needed. Each aliased range is a full receiptData record
-	// ([version][blockNumber][offset][length][body], see codec.go), so a read
-	// recovers both the block-store location of the tx and the receipt body.
 	s.writePhases.SetPhase("encode_values")
-	value := make([]byte, 0)
-	secondaryKeys := make([]*litttypes.SecondaryKey, 0, len(records))
+	receipts := make([]blockReceipt, 0, len(records))
 	indexedHashes := make(map[common.Hash]struct{}, len(records))
 	for _, record := range records {
+		if _, exists := indexedHashes[record.TxHash]; exists {
+			// LittDB requires unique secondary keys within one Put, so a repeated hash would have no key
+			// of its own and its record could never be read.
+			continue
+		}
+		indexedHashes[record.TxHash] = struct{}{}
 		body, err := record.MarshaledReceipt()
 		if err != nil {
 			return nil, err
 		}
-		bz := encodeReceiptData(receiptData{
-			Header: TxHeader{
-				BlockNumber: blockNumber,
-				Offset:      record.TxOffset,
-				Length:      record.TxLength,
-			},
-			Body: body,
+		receipts = append(receipts, blockReceipt{
+			txHash: record.TxHash,
+			record: encodeReceiptData(receiptData{
+				Header: TxHeader{
+					BlockNumber: blockNumber,
+					Offset:      record.TxOffset,
+					Length:      record.TxLength,
+				},
+				Body: body,
+			}),
 		})
-		partOffset := uint32(len(value)) //nolint:gosec // block regions fit within uint32
-		value = append(value, bz...)
+	}
+	value, recordOffsets := serializeBlockValue(receipts)
 
-		// LittDB requires unique secondary keys within one Put.
-		if _, exists := indexedHashes[record.TxHash]; exists {
-			continue
-		}
-		indexedHashes[record.TxHash] = struct{}{}
-
+	// One secondary key aliases the part's hash list, and each tx hash aliases its own receipt record.
+	secondaryKeys := make([]*litttypes.SecondaryKey, 0, 1+len(receipts))
+	secondaryKeys = append(secondaryKeys, &litttypes.SecondaryKey{
+		Key:    blockTxHashesKey(blockNumber, partIndex),
+		Offset: 0,
+		Length: blockTxHashesLen(len(receipts)),
+	})
+	for i, receipt := range receipts {
 		txHash := make([]byte, common.HashLength)
-		copy(txHash, record.TxHash[:])
+		copy(txHash, receipt.txHash[:])
 		secondaryKeys = append(secondaryKeys, &litttypes.SecondaryKey{
 			Key:    txHash,
-			Offset: partOffset,
-			Length: uint32(len(bz)), //nolint:gosec // receipt sizes fit within uint32
+			Offset: recordOffsets[i],
+			Length: uint32(len(receipt.record)), //nolint:gosec // receipt sizes fit within uint32
 		})
 	}
 
@@ -722,9 +755,8 @@ func (s *littReceiptStore) stageBlockStats(
 }
 
 // requireNoSkippedBlock refuses a write that would leave a block unrecorded between the store's
-// head and this write. A walk positions at a block's part key, so a block that never reached the
-// store makes a walk starting there restart from the oldest receipt. blockNumbers must be sorted
-// ascending.
+// head and this write, where the block reads would report it absent despite its lying within the
+// store's range. blockNumbers must be sorted ascending.
 //
 // Contiguity is the caller's to maintain, and Giga's startup convergence is what maintains it, so a
 // refusal here reports a broken invariant rather than a store that has fallen behind the chain.

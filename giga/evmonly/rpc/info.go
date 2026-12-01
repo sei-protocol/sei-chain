@@ -322,11 +322,10 @@ func (api *infoAPI) recomputeBlockStats(ctx context.Context, height int64, rewar
 	return stats, nil
 }
 
-// receiptRecordsForHeight answers height's receipts via IterateReceipts when the store supports
-// it — each one already scoped to height by the iterator's own BlockNumber, not trusted from a
-// tx-hash lookup — falling back to decoding the block and fetching receipts by hash otherwise.
+// receiptRecordsForHeight answers height's receipts from the store's one-block read when the store
+// supports it, falling back to decoding the block and fetching receipts by hash otherwise.
 func (api *infoAPI) receiptRecordsForHeight(ctx context.Context, height int64) ([]receipttypes.ReceiptRecord, error) {
-	records, err := receiptRecordsFromIterator(ctx, api.store, height)
+	records, err := storedBlockReceiptRecords(api.store, height)
 	if !errors.Is(err, receiptdb.ErrRangeQueryNotSupported) {
 		return records, err
 	}
@@ -343,40 +342,26 @@ func (api *infoAPI) receiptRecordsForHeight(ctx context.Context, height int64) (
 // blockReceiptRecords returns the receipts stored for block, in transaction
 // index order.
 func blockReceiptRecords(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) ([]receipttypes.ReceiptRecord, error) {
-	records, err := receiptRecordsFromIterator(ctx, store, utils.Clamp[int64](block.Height))
+	records, err := storedBlockReceiptRecords(store, utils.Clamp[int64](block.Height))
 	if errors.Is(err, receiptdb.ErrRangeQueryNotSupported) {
 		return receiptRecordsFromBlock(ctx, store, block)
 	}
 	return records, err
 }
 
-// receiptRecordsFromIterator answers height's receipts by walking IterateReceipts from height,
-// stopping at the first receipt belonging to a later block (or immediately, for an empty block).
-func receiptRecordsFromIterator(ctx context.Context, store receiptdb.ReceiptStore, height int64) ([]receipttypes.ReceiptRecord, error) {
-	it, err := store.IterateReceipts(uint64(height)) //nolint:gosec // G115: height is positive here.
+// storedBlockReceiptRecords answers height's receipts from the store's one-block read. A block the
+// store does not retain has no records.
+func storedBlockReceiptRecords(store receiptdb.ReceiptStore, height int64) ([]receipttypes.ReceiptRecord, error) {
+	found, err := store.GetBlockReceipts(uint64(height)) //nolint:gosec // G115: height is positive here.
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
 	}
-	defer func() { _ = it.Close() }()
-	var records []receipttypes.ReceiptRecord
-	for {
-		ok, err := it.Next()
-		if err != nil {
-			return nil, fmt.Errorf("iterate receipts for block %d: %w", height, err)
-		}
-		if !ok || it.BlockNumber() != uint64(height) { //nolint:gosec // G115: height is positive here.
-			return records, nil
-		}
-		stored, err := it.Receipt()
-		if err != nil {
-			return nil, fmt.Errorf("decode receipt for block %d: %w", height, err)
-		}
-		records = append(records, receiptRecordFor(it.TxHash(), stored))
-	}
+	records, _ := found.Get()
+	return records, nil
 }
 
 // receiptRecordsFromBlock answers block's receipts by decoding its body and fetching each
-// transaction's receipt by hash, for a store whose IterateReceipts is unsupported.
+// transaction's receipt by hash, for a store that cannot read a block's receipts at once.
 func receiptRecordsFromBlock(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) ([]receipttypes.ReceiptRecord, error) {
 	height := utils.Clamp[int64](block.Height)
 	records := make([]receipttypes.ReceiptRecord, 0, len(block.Txs))

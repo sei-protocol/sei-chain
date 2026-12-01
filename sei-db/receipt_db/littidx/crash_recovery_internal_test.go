@@ -56,7 +56,7 @@ func requireStoredRange(t *testing.T, dir string, lowest, highest uint64) {
 }
 
 // replayAndRequireEachBlockOnce writes blocks [from, through], then checks that every block in
-// [1, through] has block stats and is returned exactly once by GetReceipt, FilterLogs and IterateReceipts.
+// [1, through] has block stats and is returned exactly once by GetReceipt, FilterLogs and GetBlockReceipts.
 func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, through uint64) {
 	t.Helper()
 	ctx, _ := newTestContext()
@@ -85,19 +85,14 @@ func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, thro
 	}
 	require.Equal(t, want, logBlocks)
 
-	it, err := s.IterateReceipts(1)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, it.Close()) }()
-	var walked []uint64
-	for {
-		ok, err := it.Next()
-		require.NoError(t, err)
-		if !ok {
-			break
-		}
-		walked = append(walked, it.BlockNumber())
+	for block := uint64(1); block <= through; block++ {
+		found, err := s.GetBlockReceipts(block)
+		require.NoErrorf(t, err, "block %d", block)
+		records, ok := found.Get()
+		require.Truef(t, ok, "block %d must be stored", block)
+		require.Lenf(t, records, 1, "block %d must hold its receipt once", block)
+		require.Equal(t, crashRecord(block).TxHash, records[0].TxHash)
 	}
-	require.Equal(t, want, walked, "a walk must visit every block once, in order")
 }
 
 // When the index lost commits that litt kept, recovery deletes those receipts from litt. Otherwise

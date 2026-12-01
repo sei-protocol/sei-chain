@@ -433,9 +433,6 @@ func TestLittIdxMultiPart(t *testing.T) {
 	// Two separate writes for block 4 -> part 0 then part 1.
 	writeLitBlock(t, store, ctx, 4, litReceipt(4, 0, addr, topic))
 	writeLitBlock(t, store, ctx, 4, litReceipt(4, 1, addr, topic))
-	block, err := store.GetBlockTxHashes(4)
-	require.NoError(t, err)
-	require.Equal(t, []common.Hash{litTxHash(4, 0), litTxHash(4, 1)}, block.OrPanic("stored multipart block"))
 
 	for _, txIndex := range []uint32{0, 1} {
 		rcpt, err := store.GetReceiptFromStore(ctx, litTxHash(4, txIndex))
@@ -609,18 +606,13 @@ func TestLittIdxDuplicateHashPreservesExecutedReceipt(t *testing.T) {
 	require.Equal(t, []byte{0xde, 0xad}, logs[0].Data)
 	require.Equal(t, other.TxHash, logs[1].TxHash)
 
-	it, err := store.IterateReceipts(1)
+	found, err := store.GetBlockReceipts(1)
 	require.NoError(t, err)
-	defer func() { require.NoError(t, it.Close()) }()
-	for _, record := range []receipttypes.ReceiptRecord{original, other} {
-		ok, err := it.Next()
-		require.NoError(t, err)
-		require.True(t, ok)
-		got, err := it.Receipt()
-		require.NoError(t, err)
-		require.Equal(t, record.Receipt, got)
+	records, ok := found.Get()
+	require.True(t, ok)
+	require.Len(t, records, 2)
+	for i, record := range []receipttypes.ReceiptRecord{original, other} {
+		require.Equal(t, record.TxHash, records[i].TxHash)
+		require.Equal(t, record.Receipt, records[i].Receipt)
 	}
-	ok, err := it.Next()
-	require.NoError(t, err)
-	require.False(t, ok)
 }
