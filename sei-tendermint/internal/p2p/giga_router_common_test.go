@@ -346,6 +346,23 @@ func (a *emptyExecutedBlocksApp) EvmBlockTxHashes(height int64) (utils.Option[[]
 	return utils.Some([]common.Hash{}), nil
 }
 
+func TestGigaRouterCommon_BlockByNumberWithoutReceiptHead(t *testing.T) {
+	rng := utils.TestRng()
+	committee, _ := atypes.GenCommittee(rng, 3)
+	state, _ := testDataState(t, committee)
+	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
+		App: abevm.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(int64(0))}),
+	}}
+
+	block, err := router.BlockByNumber(t.Context(), utils.None[int64]())
+	require.NoError(t, err)
+	require.False(t, block.IsPresent())
+
+	block, err = router.BlockByNumber(t.Context(), utils.Some(int64(0)))
+	require.True(t, errors.Is(err, abevm.ErrPruned))
+	require.False(t, block.IsPresent())
+}
+
 // The block RPC of a later road block names the previous road block as its parent, and that of the
 // first road block names none.
 func TestGigaRouterCommon_BlockByNumberLinksConsecutiveRoadBlocks(t *testing.T) {

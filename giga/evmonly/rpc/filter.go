@@ -217,6 +217,11 @@ func (api *filterAPI) blockHash(ctx context.Context, blockNumber uint64) (common
 		return common.Hash{}, fmt.Errorf("log block number %d exceeds int64", blockNumber)
 	}
 	height := int64(blockNumber)
+	// TODO: Use a header-only backend lookup for the road header hash. loadBackendBlock
+	// rebuilds the EVM block, walking receipts in GetBlockTxHashes and hashing every
+	// lane transaction in evmBlock. pollBlockHashes pays this cost for every block;
+	// eth_getLogs and log filter polls pay it for each block with logs, so hash lookup
+	// cost grows with block size instead of just block count.
 	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
 	if err != nil {
 		return common.Hash{}, fmt.Errorf("read log block %d: %w", blockNumber, err)

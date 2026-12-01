@@ -19,6 +19,9 @@ import (
 func (r *GigaRouterCommon) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
 	latest := r.cfg.App.EvmBlockNumber().Load()
 	resolved := height.Or(latest)
+	if !height.IsPresent() && resolved <= 0 {
+		return utils.None[*abevm.EvmBlock](), nil
+	}
 	if resolved > latest {
 		return utils.None[*abevm.EvmBlock](), nil
 	}

@@ -7,6 +7,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,8 +42,13 @@ func TestGetBlockTxHashesDoesNotReadReceiptValues(t *testing.T) {
 		{TxHash: firstHash, Receipt: first},
 	}))
 	require.NoError(t, s.Flush())
-	s.receipts = unreadableReceiptValues{Table: s.receipts}
-	block, err := s.GetBlockTxHashes(7)
+	// Keep the running store's table unchanged: its background flusher reads it too.
+	reader := &littReceiptStore{
+		receipts:      unreadableReceiptValues{Table: s.receipts},
+		latestVersion: utils.NewAtomicSend(s.LatestVersion()),
+	}
+	reader.earliestVersion.Store(s.EarliestVersion())
+	block, err := reader.GetBlockTxHashes(7)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{firstHash, lastHash}, block.OrPanic("stored block"))
 }
