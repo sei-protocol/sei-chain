@@ -74,7 +74,7 @@ func TestEvmBlockTxHashes(t *testing.T) {
 	var pruned *abevm.PrunedError
 	require.True(t, errors.As(err, &pruned))
 	require.Equal(t, int64(2), pruned.Height)
-	require.Equal(t, utils.Some[int64](3), pruned.Base)
+	require.False(t, pruned.Base.IsPresent())
 }
 
 func TestEvmBlockTxHashesDistinguishesMissingFromEmpty(t *testing.T) {

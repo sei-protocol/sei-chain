@@ -357,9 +357,6 @@ func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (utils.Option[[]comm
 	if store == nil {
 		return utils.None[[]common.Hash](), receiptdb.ErrNotConfigured
 	}
-	if earliest := store.EarliestVersion(); height < earliest {
-		return utils.None[[]common.Hash](), &abevm.PrunedError{Height: height, Base: utils.Some(earliest)}
-	}
 	if height > a.EvmBlockNumber().Load() {
 		return utils.None[[]common.Hash](), nil
 	}
