@@ -122,9 +122,8 @@ func (r *laneRing) senderPosition(sender common.Address) uint64 {
 func (r *laneRing) Pick(sender common.Address, reachable func(atypes.PublicKey) bool) utils.Option[atypes.PublicKey] {
 	start, _ := slices.BinarySearch(r.positions, r.senderPosition(sender))
 	// A lane owns many points, so the walk asks reachable once per lane and stops
-	// after it asked every lane. The array covers every uint8 owner index and
-	// stays on the stack.
-	var tried [1 << 8]bool
+	// after it asked every lane.
+	tried := make([]bool, len(r.validators))
 	untried := len(r.validators)
 	for n := 0; untried > 0 && n < len(r.positions); n++ {
 		owner := r.owners[(start+n)%len(r.positions)]
