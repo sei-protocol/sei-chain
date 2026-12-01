@@ -120,11 +120,10 @@ func (r *gigaValidatorRouter) runPublishValidatorAddr(ctx context.Context) error
 			anchor := r.data.Anchor().Load()
 			if !r.publishValidatorAddr(version) {
 				// A refusal leaves the table unchanged, and re-entry does not change it either, so the retry
-				// waits for the Anchor's epoch indices to change.
-				indices := func(a data.Anchor) [2]atypes.EpochIndex {
-					return [2]atypes.EpochIndex{a.Epochs[0].EpochIndex(), a.Epochs[1].EpochIndex()}
-				}
-				if _, err := r.data.Anchor().Wait(ctx, func(a data.Anchor) bool { return indices(a) != indices(anchor) }); err != nil {
+				// waits for the Anchor's first epoch index to change. The second epoch's index is always the
+				// first plus one, so it adds nothing to the comparison.
+				firstIndex := func(a data.Anchor) atypes.EpochIndex { return a.Epochs[0].EpochIndex() }
+				if _, err := r.data.Anchor().Wait(ctx, func(a data.Anchor) bool { return firstIndex(a) != firstIndex(anchor) }); err != nil {
 					return err
 				}
 				break
