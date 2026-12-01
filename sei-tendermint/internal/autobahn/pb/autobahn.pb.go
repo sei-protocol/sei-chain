@@ -2924,8 +2924,12 @@ func (x *SignedChallenge) GetSig() *Signature {
 	return nil
 }
 
-// ValidatorAddrAnnouncement advertises where a committee member can be dialed.
-// Versions are monotonic per validator; a newer version replaces an older one.
+// ValidatorAddrAnnouncement advertises where a committee member can be dialed. It is the content
+// of a SignedValidatorAddrAnnouncement payload. Versions are monotonic per validator; a newer
+// version replaces an older one. Fields may be added but never renumbered or removed: a node
+// reads the fields it knows and relays the payload unchanged. The max_count and max_size bounds
+// are wire limits: a node on an older version rejects a payload that exceeds them and ends its
+// connection, so a bound can be raised only once the nodes that enforce the old one have upgraded.
 type ValidatorAddrAnnouncement struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Version *uint64                `protobuf:"varint,1,opt,name=version,proto3,oneof" json:"version,omitempty"`               // required
@@ -3049,10 +3053,14 @@ func (x *ValidatorEndpoint) GetHostPort() string {
 	return ""
 }
 
+// SignedValidatorAddrAnnouncement carries an encoded ValidatorAddrAnnouncement and the signature
+// over those exact bytes. Receivers verify the bytes as received, so a payload with fields the
+// receiver does not know still verifies and is relayed unchanged.
 type SignedValidatorAddrAnnouncement struct {
-	state         protoimpl.MessageState     `protogen:"open.v1"`
-	Msg           *ValidatorAddrAnnouncement `protobuf:"bytes,1,opt,name=msg,proto3,oneof" json:"msg,omitempty"` // required
-	Sig           *Signature                 `protobuf:"bytes,2,opt,name=sig,proto3,oneof" json:"sig,omitempty"` // required
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 3072 fits the largest ValidatorAddrAnnouncement: 8 endpoints of 64-byte names and 260-byte host:ports.
+	Payload       []byte     `protobuf:"bytes,1,opt,name=payload,proto3,oneof" json:"payload,omitempty"` // required
+	Sig           *Signature `protobuf:"bytes,2,opt,name=sig,proto3,oneof" json:"sig,omitempty"`         // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3087,9 +3095,9 @@ func (*SignedValidatorAddrAnnouncement) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{50}
 }
 
-func (x *SignedValidatorAddrAnnouncement) GetMsg() *ValidatorAddrAnnouncement {
+func (x *SignedValidatorAddrAnnouncement) GetPayload() []byte {
 	if x != nil {
-		return x.Msg
+		return x.Payload
 	}
 	return nil
 }
@@ -3452,12 +3460,12 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\x03msg\x18\x01 \x01(\v2\x13.autobahn.ChallengeH\x00R\x03msg\x88\x01\x01\x12*\n" +
 	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x06\n" +
 	"\x04_msgB\x06\n" +
-	"\x04_sig\"\x86\x02\n" +
+	"\x04_sig\"\x80\x02\n" +
 	"\x19ValidatorAddrAnnouncement\x12\x1d\n" +
 	"\aversion\x18\x01 \x01(\x04H\x00R\aversion\x88\x01\x01\x12'\n" +
 	"\bnode_key\x18\x02 \x01(\tB\a؈\xe2\xab\f\x80\x01H\x01R\anodeKey\x88\x01\x01\x12)\n" +
 	"\thost_port\x18\x03 \x01(\tB\a؈\xe2\xab\f\x84\x02H\x02R\bhostPort\x88\x01\x01\x12A\n" +
-	"\tendpoints\x18\x04 \x03(\v2\x1b.autobahn.ValidatorEndpointB\x06Ј\xe2\xab\f\bR\tendpoints:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\n" +
+	"\tendpoints\x18\x04 \x03(\v2\x1b.autobahn.ValidatorEndpointB\x06Ј\xe2\xab\f\bR\tendpoints:\x06\xe8\x88\xe2\xab\f\x01B\n" +
 	"\n" +
 	"\b_versionB\v\n" +
 	"\t_node_keyB\f\n" +
@@ -3468,11 +3476,12 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\thost_port\x18\x02 \x01(\tB\a؈\xe2\xab\f\x84\x02H\x01R\bhostPort\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\a\n" +
 	"\x05_nameB\f\n" +
 	"\n" +
-	"_host_port\"\xa1\x01\n" +
-	"\x1fSignedValidatorAddrAnnouncement\x12:\n" +
-	"\x03msg\x18\x01 \x01(\v2#.autobahn.ValidatorAddrAnnouncementH\x00R\x03msg\x88\x01\x01\x12*\n" +
-	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x06\n" +
-	"\x04_msgB\x06\n" +
+	"_host_port\"\x91\x01\n" +
+	"\x1fSignedValidatorAddrAnnouncement\x12&\n" +
+	"\apayload\x18\x01 \x01(\fB\a؈\xe2\xab\f\x80\x18H\x00R\apayload\x88\x01\x01\x12*\n" +
+	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\n" +
+	"\n" +
+	"\b_payloadB\x06\n" +
 	"\x04_sig\"\xa4\x01\n" +
 	"\x10ValidatorAddrMsg\x12\x19\n" +
 	"\x05epoch\x18\x01 \x01(\x04H\x00R\x05epoch\x88\x01\x01\x12R\n" +
@@ -3628,14 +3637,13 @@ var file_autobahn_autobahn_proto_depIdxs = []int32{
 	46, // 76: autobahn.SignedChallenge.msg:type_name -> autobahn.Challenge
 	8,  // 77: autobahn.SignedChallenge.sig:type_name -> autobahn.Signature
 	49, // 78: autobahn.ValidatorAddrAnnouncement.endpoints:type_name -> autobahn.ValidatorEndpoint
-	48, // 79: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.ValidatorAddrAnnouncement
-	8,  // 80: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
-	50, // 81: autobahn.ValidatorAddrMsg.announcement:type_name -> autobahn.SignedValidatorAddrAnnouncement
-	82, // [82:82] is the sub-list for method output_type
-	82, // [82:82] is the sub-list for method input_type
-	82, // [82:82] is the sub-list for extension type_name
-	82, // [82:82] is the sub-list for extension extendee
-	0,  // [0:82] is the sub-list for field type_name
+	8,  // 79: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
+	50, // 80: autobahn.ValidatorAddrMsg.announcement:type_name -> autobahn.SignedValidatorAddrAnnouncement
+	81, // [81:81] is the sub-list for method output_type
+	81, // [81:81] is the sub-list for method input_type
+	81, // [81:81] is the sub-list for extension type_name
+	81, // [81:81] is the sub-list for extension extendee
+	0,  // [0:81] is the sub-list for field type_name
 }
 
 func init() { file_autobahn_autobahn_proto_init() }
