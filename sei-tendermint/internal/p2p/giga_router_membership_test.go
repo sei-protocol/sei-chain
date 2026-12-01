@@ -35,7 +35,7 @@ func newJoinTestNode(t *testing.T, cfg *testNodeCfg, ep *atypes.Epoch, book map[
 	listener, err := tcp.Listen(cfg.addr)
 	require.NoError(t, err)
 	epochs := newSettledEpochs(t, ep)
-	addrs := newValidatorAddrs(epochs.state, true)
+	addrs := giga.NewValidatorAddrs(epochs.state, true)
 	return &joinTestNode{
 		cfg:      cfg,
 		listener: listener,

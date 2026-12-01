@@ -23,7 +23,7 @@ func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key NodeSecretKey, dataS
 	if err := cfg.Verify(); err != nil {
 		return nil, err
 	}
-	validatorAddrs := newValidatorAddrs(dataState, cfg.AllowLocalAddrs)
+	validatorAddrs := giga.NewValidatorAddrs(dataState, cfg.AllowLocalAddrs)
 	logger.Info("GigaRouter initialized (fullnode)", "validators", len(cfg.ValidatorAddrs), "dial_interval", cfg.DialInterval, "inbound_fullnode_cap", cfg.MaxInboundFullnodePeers, "persistent_peers", len(cfg.PersistentPeerIDs))
 	return &gigaFullnodeRouter{
 		GigaRouterCommon: &GigaRouterCommon{
