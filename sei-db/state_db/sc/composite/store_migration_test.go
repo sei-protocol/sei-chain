@@ -1698,6 +1698,63 @@ func TestComposite_PinnedSteadyStateModes_RefuseInFlightMigration(t *testing.T) 
 	require.Equal(t, types.MigrateEVM, cs.loadWriteMode(), "sanity: the migration is still in flight")
 }
 
+// TestComposite_PinnedMemiavlOnly_RefusesMigratedStore opens stores at each migration state with a
+// memiavl_only pin. Every store that has started a migration must refuse to load, and a store that
+// never started one must load.
+func TestComposite_PinnedMemiavlOnly_RefusesMigratedStore(t *testing.T) {
+	pinned := pinnedConfig(types.MemiavlOnly)
+	const refused = `write mode is pinned to "memiavl_only" but the flatkv directory`
+
+	t.Run("not_started", func(t *testing.T) {
+		dir := t.TempDir()
+		workload := newMigrationWorkload(0x3E10)
+		cs := openAutoStore(t, dir, 8)
+		runBlocks(t, cs, workload, 5)
+		require.NoError(t, cs.Close())
+
+		require.NoError(t, loadLatestError(t, dir, pinned))
+	})
+
+	t.Run("evm_in_flight", func(t *testing.T) {
+		dir := t.TempDir()
+		workload := newMigrationWorkload(0x3E11)
+		cs := openAutoStore(t, dir, 8)
+		for i := 0; i < 12; i++ {
+			commitRecorded(t, cs, workload.generateBlock(6, 0, 0, 4, 0))
+		}
+		require.NoError(t, cs.SetWriteMode(types.MigrateEVM))
+		commitRecorded(t, cs, workload.generateBlock(2, 2, 1, 0, 0))
+		require.NoError(t, cs.Close())
+
+		require.ErrorContains(t, loadLatestError(t, dir, pinned), refused)
+	})
+
+	t.Run("evm_migrated", func(t *testing.T) {
+		dir := t.TempDir()
+		workload := newMigrationWorkload(0x3E12)
+		cs := openAutoStore(t, dir, 8)
+		for i := 0; i < 12; i++ {
+			commitRecorded(t, cs, workload.generateBlock(6, 0, 0, 4, 0))
+		}
+		require.NoError(t, cs.SetWriteMode(types.MigrateEVM))
+		runUntilAtMigrationVersion(t, cs, workload, migration.Version1_MigrateEVM, 400)
+		require.NoError(t, cs.Close())
+
+		require.ErrorContains(t, loadLatestError(t, dir, pinned), refused)
+	})
+
+	t.Run("flatkv_only", func(t *testing.T) {
+		dir := t.TempDir()
+		workload := newMigrationWorkload(0x3E13)
+		cs := openAutoStore(t, dir, 8)
+		walkToMigrateCosmos(t, cs, workload)
+		commitUntilAtMigrationVersion(t, cs, workload, migration.Version2_FlatKVOnly, 800)
+		require.NoError(t, cs.Close())
+
+		require.ErrorContains(t, loadLatestError(t, dir, pinned), refused)
+	})
+}
+
 // TestComposite_PinnedMigrationModes_MatchPersistedState opens stores at each persisted migration
 // state with each migration-mode pin. A pin refuses to load only when the persisted state lies past
 // its own completion; every earlier state loads, because a store pinned from genesis writes no

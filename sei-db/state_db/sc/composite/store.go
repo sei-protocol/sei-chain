@@ -538,14 +538,17 @@ func (cs *CompositeCommitStore) resolveCurrentWriteMode(closeIdleFlatKV bool) er
 }
 
 // requirePinnedModeMatchesMigration returns an error when the configured
-// write mode cannot serve the migration state persisted in flatkv. A
-// steady-state pin must match the persisted state exactly. A migration-mode
-// pin is refused only when the persisted state lies past its own completion.
-// A store whose history began in flatkv carries no migration metadata and
-// derives MemiavlOnly, so that state is accepted for any pin.
+// write mode cannot serve the migration state on disk. A memiavl_only pin is
+// refused when a flatkv directory exists. Any other steady-state pin must
+// match the state persisted in flatkv exactly, and a migration-mode pin is
+// refused only when that state lies past its own completion. A store whose
+// history began in flatkv carries no migration metadata and derives
+// MemiavlOnly, so that state is accepted for those pins.
 func (cs *CompositeCommitStore) requirePinnedModeMatchesMigration() error {
 	pinned := cs.config.WriteMode
 	switch pinned {
+	case types.MemiavlOnly:
+		return cs.requireNoFlatKVForMemiavlOnlyPin()
 	case types.EVMMigrated, types.FlatKVOnly, types.MigrateEVM, types.MigrateCosmos:
 	default:
 		return nil
@@ -576,6 +579,19 @@ func (cs *CompositeCommitStore) requirePinnedModeMatchesMigration() error {
 		"write mode is pinned to %q but the persisted migration state is %q; "+
 			"set state-commit.sc-write-mode-enable-auto = true to follow the migration",
 		pinned, persisted)
+}
+
+// requireNoFlatKVForMemiavlOnlyPin returns an error when a store pinned to memiavl_only has a flatkv
+// directory, which exists only on a node that has started a migration.
+func (cs *CompositeCommitStore) requireNoFlatKVForMemiavlOnlyPin() error {
+	dir := cs.config.FlatKVConfig.DataDir
+	if !utils.DirExists(dir) {
+		return nil
+	}
+	return fmt.Errorf(
+		"write mode is pinned to %q but the flatkv directory %s exists, so this node has started a migration; "+
+			"set state-commit.sc-write-mode-enable-auto = true to follow the migration",
+		types.MemiavlOnly, dir)
 }
 
 // loadFlatKV returns the flatKV backend, or nil when none is open.
