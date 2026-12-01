@@ -352,7 +352,7 @@ func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[int64] {
 }
 
 // EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (result utils.Option[[]common.Hash], err error) {
+func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
 	store := a.storage.ReceiptDB()
 	if store == nil {
 		return utils.None[[]common.Hash](), receiptdb.ErrNotConfigured
@@ -363,23 +363,14 @@ func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (result utils.Option
 	if height > a.EvmBlockNumber().Load() {
 		return utils.None[[]common.Hash](), nil
 	}
-	blockNumber := uint64(height) //nolint:gosec // G115: height is positive.
-	it, err := store.IterateReceipts(blockNumber)
+	hashes, err := store.GetBlockTxHashes(height)
 	if err != nil {
 		return utils.None[[]common.Hash](), err
 	}
-	defer func() { err = errors.Join(err, it.Close()) }()
-	hashes := []common.Hash{}
-	for {
-		next, err := it.Next()
-		if err != nil {
-			return utils.None[[]common.Hash](), err
-		}
-		if !next || it.BlockNumber() != blockNumber {
-			return utils.Some(hashes), nil
-		}
-		hashes = append(hashes, it.TxHash())
+	if !hashes.IsPresent() {
+		return utils.None[[]common.Hash](), &abevm.PrunedError{Height: height}
 	}
+	return hashes, nil
 }
 
 // EvmGasLimit returns the gas limit of the most recently committed block.

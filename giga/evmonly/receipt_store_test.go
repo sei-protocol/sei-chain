@@ -65,7 +65,9 @@ func TestMemoryReceiptStoreMovesReceiptsAndRecordsEmptyBlocks(t *testing.T) {
 	stored, err := store.GetReceipt(newReceiptContext(t.Context(), 8), txHash)
 	require.NoError(t, err)
 	require.Equal(t, uint64(8), stored.BlockNumber)
-	require.NotContains(t, store.blocks, uint64(7))
+	block7, err := store.GetBlockTxHashes(7)
+	require.NoError(t, err)
+	require.Empty(t, block7.OrPanic("stored empty block"))
 	require.Equal(t, int64(8), store.LatestVersion())
 
 	// Block 7 lost its only receipt to the move: its stats must read as a real, empty block, not
@@ -164,19 +166,23 @@ func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
 	require.Equal(t, uint64(2), stats.TotalGasUsed)
 }
 
-// TestMemoryReceiptStorePruneHistoryRemovesOrphanedBlockStats verifies a stats entry with no
-// matching s.blocks entry (an empty block) is still removed by pruning, not leaked.
-func TestMemoryReceiptStorePruneHistoryRemovesOrphanedBlockStats(t *testing.T) {
+func TestMemoryReceiptStorePruneHistoryRemovesEmptyBlocks(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 3), nil)) // empty block
-	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 4),
-		[]receipttypes.ReceiptRecord{{TxHash: common.Hash{1}, Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{1}.Hex(), BlockNumber: 4}}}))
-	require.NotContains(t, store.blocks, uint64(3), "sanity: an empty block has no blocks entry")
-	require.Contains(t, store.blockStats, uint64(3), "sanity: an empty block still has a stats entry")
+	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 4), []receipttypes.ReceiptRecord{{TxHash: common.Hash{1}, Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{1}.Hex(), BlockNumber: 4}}}))
+	block3, err := store.GetBlockTxHashes(3)
+	require.NoError(t, err)
+	require.Empty(t, block3.OrPanic("stored empty block"))
+	_, err = store.GetBlockStats(newReceiptContext(t.Context(), 3), 3)
+	require.NoError(t, err)
 
 	require.NoError(t, store.PruneHistory(4))
 
-	require.NotContains(t, store.blockStats, uint64(3))
+	block3, err = store.GetBlockTxHashes(3)
+	require.NoError(t, err)
+	require.False(t, block3.IsPresent())
+	_, err = store.GetBlockStats(newReceiptContext(t.Context(), 3), 3)
+	require.ErrorIs(t, err, receiptdb.ErrNotFound)
 }
 
 func TestMemoryReceiptStoreHonorsCanceledContext(t *testing.T) {

@@ -40,6 +40,11 @@ type ReceiptStore interface {
 
 	EarliestVersion() int64
 
+	// GetBlockTxHashes returns a block's transaction hashes in stored order. A stored empty
+	// block returns Some(empty); an unrecorded or pruned block returns None. A backend that
+	// cannot query by block returns ErrRangeQueryNotSupported.
+	GetBlockTxHashes(height int64) (tmutils.Option[[]common.Hash], error)
+
 	GetReceipt(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error)
 
 	GetReceiptFromStore(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error)

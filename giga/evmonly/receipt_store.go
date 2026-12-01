@@ -1,8 +1,10 @@
 package evmonly
 
 import (
+	"cmp"
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 	"sync"
 
@@ -68,6 +70,31 @@ func (s *MemoryReceiptStore) EarliestVersion() int64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.earliestVersion
+}
+
+// GetBlockTxHashes returns the retained block's transaction hashes in execution order, or None if absent.
+func (s *MemoryReceiptStore) GetBlockTxHashes(height int64) (tutils.Option[[]common.Hash], error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if height < 0 || height < s.earliestVersion || height > s.latestVersion.Load() {
+		return tutils.None[[]common.Hash](), nil
+	}
+	blockNumber := uint64(height) //nolint:gosec // height is non-negative.
+	block, stored := s.blocks[blockNumber]
+	if !stored {
+		return tutils.None[[]common.Hash](), nil
+	}
+	hashes := make([]common.Hash, 0, len(block))
+	for hash := range block {
+		hashes = append(hashes, hash)
+	}
+	slices.SortFunc(hashes, func(a, b common.Hash) int {
+		if order := cmp.Compare(block[a].TransactionIndex, block[b].TransactionIndex); order != 0 {
+			return order
+		}
+		return a.Cmp(b)
+	})
+	return tutils.Some(hashes), nil
 }
 
 // SetLatestVersion advances the greatest block height recorded by the store.
@@ -210,11 +237,15 @@ func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes
 	if err := receiptContextError(ctx); err != nil {
 		return err
 	}
+	for blockNumber := range stats {
+		if s.blocks[blockNumber] == nil {
+			s.blocks[blockNumber] = make(map[common.Hash]*evmtypes.Receipt)
+		}
+	}
 	for _, record := range stored {
 		if previous, ok := s.byTxHash[record.TxHash]; ok {
 			delete(s.blocks[previous.blockNumber], record.TxHash)
 			if len(s.blocks[previous.blockNumber]) == 0 {
-				delete(s.blocks, previous.blockNumber)
 				// A block a moved receipt vacates entirely gets a real, zero-stat entry.
 				s.blockStats[previous.blockNumber] = receipttypes.BlockStats{}
 			} else {

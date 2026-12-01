@@ -116,6 +116,11 @@ func (s *receiptStore) LatestVersion() int64 {
 	return s.db.GetLatestVersion()
 }
 
+// GetBlockTxHashes returns ErrRangeQueryNotSupported.
+func (s *receiptStore) GetBlockTxHashes(_ int64) (tmutils.Option[[]common.Hash], error) {
+	return tmutils.None[[]common.Hash](), receiptdb.ErrRangeQueryNotSupported
+}
+
 func (s *receiptStore) SetLatestVersion(version int64) error {
 	return s.db.SetLatestVersion(version)
 }

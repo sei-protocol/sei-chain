@@ -330,6 +330,43 @@ func (s *littReceiptStore) Head() tmutils.AtomicRecv[int64] { return s.latestVer
 
 func (s *littReceiptStore) EarliestVersion() int64 { return s.earliestVersion.Load() }
 
+// GetBlockTxHashes returns the retained block's transaction hashes in stored order, or None if absent.
+func (s *littReceiptStore) GetBlockTxHashes(height int64) (result tmutils.Option[[]common.Hash], err error) {
+	if height < 0 || height < s.earliestVersion.Load() || height > s.latestVersion.Load() {
+		return result, nil
+	}
+	blockNumber := uint64(height) //nolint:gosec // height is non-negative.
+	it, found, err := s.receipts.IteratorAt(littPartKey(blockNumber, 0), false)
+	if err != nil {
+		return result, err
+	}
+	if !found {
+		return result, nil
+	}
+	r := &receiptIterator{it: it}
+	defer func() { err = errors.Join(err, r.Close()) }()
+	hashes := []common.Hash{}
+	for {
+		next, err := r.Next()
+		if err != nil {
+			return result, err
+		}
+		if !next || r.BlockNumber() != blockNumber {
+			break
+		}
+		hashes = append(hashes, r.TxHash())
+	}
+	// GC can remove the block while the iterator holds its segment open.
+	if s.belowRetentionFloor(blockNumber) {
+		return result, nil
+	}
+	retained, err := s.receipts.Exists(littPartKey(blockNumber, 0))
+	if err != nil || !retained {
+		return result, err
+	}
+	return tmutils.Some(hashes), nil
+}
+
 func (s *littReceiptStore) SetLatestVersion(version int64) error {
 	if version <= s.latestVersion.Load() {
 		return nil

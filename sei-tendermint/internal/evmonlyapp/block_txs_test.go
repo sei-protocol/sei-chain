@@ -77,6 +77,28 @@ func TestEvmBlockTxHashes(t *testing.T) {
 	require.Equal(t, utils.Some[int64](3), pruned.Base)
 }
 
+func TestEvmBlockTxHashesDistinguishesMissingFromEmpty(t *testing.T) {
+	app := newUndoLogEVMOnlyTestAppAt(t, 5)
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 5))
+	store := app.storage.ReceiptDB()
+	require.NoError(t, store.Flush())
+	hashes, err := app.EvmBlockTxHashes(5)
+	require.NoError(t, err)
+	require.Empty(t, hashes.OrPanic("stored empty block"))
+	_, err = app.EvmBlockTxHashes(4)
+	require.ErrorIs(t, err, abevm.ErrPruned)
+	pinner, ok := store.(receiptdb.VersionPinner)
+	require.True(t, ok)
+	require.NoError(t, pinner.SetLatestVersion(6))
+	_, err = app.EvmBlockTxHashes(6)
+	require.ErrorIs(t, err, abevm.ErrPruned)
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 6))
+	require.NoError(t, store.Flush())
+	hashes, err = app.EvmBlockTxHashes(6)
+	require.NoError(t, err)
+	require.Empty(t, hashes.OrPanic("stored empty block"))
+}
+
 func TestFinalizeBlockPreservesOrderedTransactions(t *testing.T) {
 	for _, workers := range []int{1, 4} {
 		for _, ordered := range []bool{false, true} {
