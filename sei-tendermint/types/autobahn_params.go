@@ -8,38 +8,39 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 )
 
 // AutobahnParams contains optional overrides for Autobahn's genesis parameters.
 type AutobahnParams struct {
-	ViewTimeout utils.Option[utils.Duration] `json:"view_timeout,omitzero"`
+	ViewTimeout utils.Option[jsonutil.Duration] `json:"view_timeout,omitzero"`
 	// MinRoadBlockInterval is the minimum interval between this validator's
 	// consensus instances. An explicit zero means unlimited.
-	MinRoadBlockInterval utils.Option[utils.Duration] `json:"min_road_block_interval,omitzero"`
+	MinRoadBlockInterval utils.Option[jsonutil.Duration] `json:"min_road_block_interval,omitzero"`
 	// EpochLength is the number of road blocks per epoch.
-	EpochLength utils.Option[uint64] `json:"epoch_length,omitzero"`
+	EpochLength utils.Option[jsonutil.Uint64] `json:"epoch_length,omitzero"`
 	// LaneBlockInterval is the delay after which a non-full lane block is produced.
-	LaneBlockInterval utils.Option[utils.Duration] `json:"lane_block_interval,omitzero"`
+	LaneBlockInterval utils.Option[jsonutil.Duration] `json:"lane_block_interval,omitzero"`
 }
 
 // GetViewTimeout returns the configured view timeout, or 1500 ms when unset.
 func (p AutobahnParams) GetViewTimeout() time.Duration {
-	return p.ViewTimeout.Or(utils.Duration(1500 * time.Millisecond)).Duration()
+	return p.ViewTimeout.Or(jsonutil.Duration(1500 * time.Millisecond)).Duration()
 }
 
 // GetMinRoadBlockInterval returns the configured road interval, or 200 ms when unset.
 func (p AutobahnParams) GetMinRoadBlockInterval() time.Duration {
-	return p.MinRoadBlockInterval.Or(utils.Duration(200 * time.Millisecond)).Duration()
+	return p.MinRoadBlockInterval.Or(jsonutil.Duration(200 * time.Millisecond)).Duration()
 }
 
 // GetEpochLength returns the configured epoch length, or the default epoch length when unset.
 func (p AutobahnParams) GetEpochLength() atypes.RoadHeight {
-	return atypes.RoadHeight(p.EpochLength.Or(uint64(epoch.DefaultEpochLength)))
+	return atypes.RoadHeight(p.EpochLength.Or(jsonutil.Uint64(epoch.DefaultEpochLength)))
 }
 
 // GetLaneBlockInterval returns the configured lane interval, or 150 ms when unset.
 func (p AutobahnParams) GetLaneBlockInterval() time.Duration {
-	return p.LaneBlockInterval.Or(utils.Duration(150 * time.Millisecond)).Duration()
+	return p.LaneBlockInterval.Or(jsonutil.Duration(150 * time.Millisecond)).Duration()
 }
 
 // Validate checks the effective Autobahn parameters and their timing constraints.
