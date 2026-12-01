@@ -123,6 +123,26 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 
 func (app *MockApp) RestoreBlockTime(time.Time) {}
 
+// EvmBlockTxHashes returns an empty transaction list.
+func (app *MockApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
+	if height > app.EvmBlockNumber().Load() {
+		return utils.None[[]common.Hash](), nil
+	}
+	return utils.Some([]common.Hash{}), nil
+}
+
+// EvmBlockNumber returns the receipt head, or finalized head without storage.
+func (app *MockApp) EvmBlockNumber() utils.AtomicRecv[int64] {
+	if storage, ok := app.storage.Get(); ok {
+		if receipts := storage.ReceiptDB(); receipts != nil {
+			return receipts.Head()
+		}
+		head := utils.NewAtomicSend[int64](0)
+		return head.Subscribe()
+	}
+	return app.finalized
+}
+
 func (app *MockApp) Info() *abevm.ResponseInfo {
 	for state := range app.state.RLock() {
 		return &abevm.ResponseInfo{
@@ -257,7 +277,7 @@ func (app *MockApp) EvmStateAt(context.Context, int64) (*abevm.StateHandle, erro
 }
 
 // EvmStateBeforeTx always errors: the mock app keeps no EVM state to trace against.
-func (app *MockApp) EvmStateBeforeTx(context.Context, abevm.BlockRef, [][]byte) (*abevm.StateHandle, error) {
+func (app *MockApp) EvmStateBeforeTx(context.Context, abevm.BlockRef, []abevm.RawTx) (*abevm.StateHandle, error) {
 	return nil, errMockAppNoExecution
 }
 

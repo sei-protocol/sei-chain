@@ -2,13 +2,10 @@ package core
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/ethereum/go-ethereum/common"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -18,26 +15,18 @@ import (
 type GigaEnvironment struct {
 	*abevm.Proxy
 	Router *p2p.GigaRouterCommon
-	// Executor runs the Autobahn blocks.
-	Executor *execution.Executor
-	GenDoc   *types.GenesisDoc
+	GenDoc *types.GenesisDoc
 }
 
-// BlockByNumber returns the finalized EVM block at height, or the latest executed height when omitted.
-func (env *GigaEnvironment) BlockByNumber(ctx context.Context, height utils.Option[int64]) (*abevm.EvmBlock, error) {
-	var heightPtr *int64
-	if h, ok := height.Get(); ok {
-		heightPtr = &h
-	}
-	resolved, err := resolveHeight(env.LastBlockHeight(), heightPtr)
-	if err != nil {
-		return nil, err
-	}
-	roadHeight, ok := utils.SafeCast[atypes.RoadHeight](resolved)
-	if !ok {
-		return nil, fmt.Errorf("invalid height %d", resolved)
-	}
-	return env.Router.BlockByNumber(ctx, roadHeight)
+// BlockByNumber returns a finalized EVM block at height, or the latest servable height when omitted.
+// Future heights return None; pruned or unrepresentable heights return a pruning error.
+func (env *GigaEnvironment) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
+	return env.Router.BlockByNumber(ctx, height)
+}
+
+// EvmWaitForBlock waits for a queryable block at height.
+func (env *GigaEnvironment) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+	return env.Router.EvmWaitForBlock(ctx, height)
 }
 
 // BlockByHash returns the finalized EVM block with hash, or None when unknown.
@@ -60,11 +49,6 @@ func (env *GigaEnvironment) EvmTransactionCount(address common.Address) uint64 {
 // or on a full node from the lane that the node picks for address.
 func (env *GigaEnvironment) EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error) {
 	return env.Router.EvmPendingNonce(ctx, address)
-}
-
-// EvmBlockNumber returns the height of the most recently committed block.
-func (env *GigaEnvironment) EvmBlockNumber() uint64 {
-	return utils.Clamp[uint64](env.LastBlockHeight())
 }
 
 // GenesisInitialHeight returns the height of the chain's first block.

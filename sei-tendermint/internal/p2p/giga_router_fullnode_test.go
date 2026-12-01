@@ -271,7 +271,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 					return err
 				}
 				return utils.IgnoreAfterCancel(ctx, utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, peerScope scope.Scope) error {
-					peerScope.SpawnBg(func() error { return c.Run(ctx) })
+					peerScope.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, c.Run(ctx)) })
 					peerURL := endpoint
 					peerURL.Path = fmt.Sprintf("/%d", i)
 					hConn, err := handshake(ctx, c, handshakeSpec{

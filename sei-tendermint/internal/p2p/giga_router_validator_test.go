@@ -196,16 +196,17 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			if err != nil {
 				return fmt.Errorf("executor[%v].ExecutedBlocks().Wait(): %w", i, err)
 			}
-			_, err = giga.BlockByNumber(ctx, executed.Latest().Height)
+			_, err = giga.BlockByNumber(ctx, utils.Some(utils.Clamp[int64](executed.Latest().Height)))
 			if err != nil {
 				return fmt.Errorf("router[%v].BlockByNumber(executed=%v): %w", i, executed.Latest().Height, err)
 			}
 			// Covers GigaRouter.BlockByNumber — the accessor used by the
 			// EVM-only RPC backend. Fetch the last committed block and verify its height and hash.
-			rb, err := giga.BlockByNumber(ctx, atypes.RoadHeight(committed)) //nolint:gosec // committed is positive.
+			found, err := giga.BlockByNumber(ctx, utils.Some(committed))
 			if err != nil {
 				return fmt.Errorf("router[%v].BlockByNumber(%v): %w", i, committed, err)
 			}
+			rb := found.OrPanic("committed block")
 			if err := utils.TestDiff(atypes.RoadHeight(committed), rb.Height); err != nil { //nolint:gosec // committed is positive.
 				return fmt.Errorf("router[%v].BlockByNumber(%v) height: %w", i, committed, err)
 			}
@@ -229,7 +230,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			}
 		}
 		// Payload.Txs round-trips: for every retained block, the txs the
-		// data layer holds (SuperBlock.Payload.Txs) must equal the txs
+		// data layer holds (RoadBlock.Txs()) must equal the txs
 		// surfaced through BlockByNumber. Iterates the full retain window
 		// rather than a fixed tail so the assertion holds regardless of
 		// where producers placed the test txs. Reaches into giga0.data
@@ -238,16 +239,21 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 		latest := apps[0].LastBlockHeight()
 		for h := int64(1); h <= latest; h++ {
 			gbn := atypes.RoadHeight(h) //nolint:gosec // h is positive
-			gb, err := giga0.data.SuperBlock(ctx, gbn)
+			gb, err := giga0.data.RoadBlock(ctx, gbn)
 			if err != nil {
 				continue // pruned out of the retain window
 			}
-			rb, err := giga0.BlockByNumber(ctx, gbn)
+			found, err := giga0.BlockByNumber(ctx, utils.Some(h))
 			if err != nil {
 				return fmt.Errorf("router[0].BlockByNumber(%v): %w", h, err)
 			}
-			if err := utils.TestDiff(gb.Txs, rb.Txs); err != nil {
-				return fmt.Errorf("router[0].BlockByNumber(%v).Txs differs from data.SuperBlock(%v).Txs: %w", h, h, err)
+			rb := found.OrPanic("retained block")
+			txs := make([]abevm.RawTx, len(gb.Txs()))
+			for i, raw := range gb.Txs() {
+				txs[i] = raw
+			}
+			if err := utils.TestDiff(txs, rb.Txs); err != nil {
+				return fmt.Errorf("router[0].BlockByNumber(%v).Txs differs from data.RoadBlock(%v).Txs: %w", h, h, err)
 			}
 		}
 		return nil

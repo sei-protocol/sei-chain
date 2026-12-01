@@ -32,10 +32,10 @@ func TestRecoveryAfterGenesisEpochsPruned(t *testing.T) {
 			full := types.NewFullCommitQC(qc, []*types.LaneBlockHeader{blocks[0].Header()})
 			store := blockstore.NewTestStore(t)
 			t.Cleanup(func() { _ = store.Close() })
-			require.NoError(t, store.WriteBlock(types.NewRoadBlock(full, blocks)))
+			require.NoError(t, store.WriteBlock(t.Context(), types.NewRoadBlock(full, blocks)))
 			app := types.NewAppProposal(qc.View(), types.GenAppHash(rng))
 			require.NoError(t, store.WriteAppProposal(app))
-			require.NoError(t, store.WriteAppQC(data.TestAppQC(keys, app)))
+			require.NoError(t, store.WriteAppQC(t.Context(), data.TestAppQC(keys, app)))
 			require.NoError(t, store.Flush())
 			for idx := range 2 {
 				_, err := registry.Epoch(types.EpochIndex(idx))

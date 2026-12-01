@@ -55,6 +55,8 @@ import (
 // must be a positive integer derived from this value; tests assert via errors.Is.
 var ErrGenesisMaxGasInvalid = errors.New("genesis consensus_params.block.max_gas must be > 0")
 
+var errDataLakeOnValidator = errors.New("the data lake is not supported in validator mode")
+
 type closer func() error
 
 func makeCloser(cs []closer) closer {
@@ -411,7 +413,9 @@ func resolvePersistentStateDir(rootDir, dir string) (string, error) {
 
 // openAutobahnStorageManager opens the Giga storage set in Autobahn's
 // persistent-state directory, laid out for nodeMode unless storage pins a mode,
-// with the history archive when archiveConfig enables one. The BlockDB opens with seed.
+// with the history archive when archiveConfig enables one and the data lake
+// when dataLake enables it. The BlockDB opens with seed. It returns
+// errDataLakeOnValidator for a validator with the data lake enabled.
 func openAutobahnStorageManager(
 	ctx context.Context,
 	rootDir string,
@@ -419,9 +423,13 @@ func openAutobahnStorageManager(
 	fc *config.AutobahnFileConfig,
 	storage gigaconfig.StorageConfig,
 	archiveConfig gigaconfig.ArchiveConfig,
+	dataLake gigaconfig.DataLakeConfig,
 	genDoc *types.GenesisDoc,
 	seed utils.Option[ablockstore.Seed],
 ) (*bootstrap.GigaStorageManager, error) {
+	if dataLake.Enabled && nodeMode == config.ModeValidator {
+		return nil, errDataLakeOnValidator
+	}
 	directory, err := resolvePersistentStateDir(rootDir, fc.PersistentStateDir)
 	if err != nil {
 		return nil, err
@@ -448,6 +456,10 @@ func openAutobahnStorageManager(
 			User:     archiveConfig.User,
 			Password: archiveConfig.Password,
 		}
+	}
+	if dataLake.Enabled {
+		lakeConfig := seidbconfig.DefaultDataLakeConfig(dataLake.BucketURL)
+		storageConfig.DataLakeConfig = &lakeConfig
 	}
 	return bootstrap.NewGigaStorageManager(ctx, storageConfig)
 }

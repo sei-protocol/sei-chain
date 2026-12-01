@@ -149,7 +149,7 @@ type iterEntry struct {
 	qc *types.FullCommitQC
 
 	// blk is the block at the position; nil when no block is persisted there.
-	blk *types.SuperBlock
+	blk *types.RoadBlock
 
 	// appQC is the AppQC at the position; nil when no AppQC is persisted there.
 	appQC *types.AppQC
@@ -173,7 +173,7 @@ func drainSuffix(t *testing.T, db *Store) []iterEntry {
 	for _, group := range suffix.Blocks {
 		qc := group.QC()
 		if qc.Height() >= floor {
-			entries = append(entries, iterEntry{n: qc.Height(), qc: qc, blk: group.SuperBlock()})
+			entries = append(entries, iterEntry{n: qc.Height(), qc: qc, blk: group})
 		}
 	}
 	for _, appQC := range suffix.AppQCs {
@@ -225,7 +225,7 @@ func testStatus(t *testing.T, build builder) {
 	db, o := openFresh(t, build)
 	defer func() { _ = db.Close() }()
 
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(batches[0].qc, batches[0].blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(batches[0].qc, batches[0].blocks)))
 	tips := status(t, db)
 	require.Equal(t, batches[0].first, tips.First)
 	require.Equal(t, batches[0].next, tips.NextBlock)
@@ -262,7 +262,7 @@ func assertTipsMatchPresent(t *testing.T, db *Store) {
 	if tips.NextBlock > tips.First {
 		blk, err := db.ReadBlock(tips.NextBlock - 1)
 		require.NoError(t, err)
-		require.True(t, blk.IsPresent(), "NextBlock must point past a readable SuperBlock")
+		require.True(t, blk.IsPresent(), "NextBlock must point past a readable RoadBlock")
 	}
 
 	if tips.NextBlock > tips.First {
@@ -391,7 +391,7 @@ func testAppQCByHeight(t *testing.T, build builder) {
 	}
 	for _, appQC := range appQCs {
 		require.NoError(t, db.WriteAppProposal(appQC.Proposal()))
-		require.NoError(t, db.WriteAppQC(appQC))
+		require.NoError(t, db.WriteAppQC(t.Context(), appQC))
 	}
 
 	for _, appQC := range appQCs {
@@ -469,7 +469,7 @@ func testFirstQCSetsFloor(t *testing.T, build builder) {
 	db, o := openFresh(t, build)
 	defer func() { _ = db.Close() }()
 
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(start.qc, start.blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(start.qc, start.blocks)))
 	check := func(db *Store) {
 		t.Helper()
 		require.Equal(t, start.first, db.First())
@@ -495,8 +495,8 @@ func testReadSuffix(t *testing.T, build builder) {
 	writeAll(t, db, batches[:2])
 	appQC := appQCForBatch(utils.TestRngFromSeed(testSeed+400), keys, batches[0])
 	require.NoError(t, db.WriteAppProposal(appQC.Proposal()))
-	require.NoError(t, db.WriteAppQC(appQC))
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(batches[2].qc, batches[2].blocks)))
+	require.NoError(t, db.WriteAppQC(t.Context(), appQC))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(batches[2].qc, batches[2].blocks)))
 
 	suffix, err := db.ReadSuffix()
 	require.NoError(t, err)
@@ -518,11 +518,11 @@ func testWriteOrderRejected(t *testing.T, build builder) {
 	db, _ := openFresh(t, build)
 	defer func() { _ = db.Close() }()
 	b0 := batches[0]
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(b0.qc, b0.blocks)))
-	require.ErrorIs(t, db.WriteBlock(types.NewRoadBlock(b0.qc, b0.blocks)), types.ErrUnexpectedHeight)
-	require.ErrorIs(t, db.WriteBlock(types.NewRoadBlock(batches[2].qc, batches[2].blocks)), types.ErrUnexpectedHeight)
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b0.qc, b0.blocks)))
+	require.ErrorIs(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b0.qc, b0.blocks)), types.ErrUnexpectedHeight)
+	require.ErrorIs(t, db.WriteBlock(t.Context(), types.NewRoadBlock(batches[2].qc, batches[2].blocks)), types.ErrUnexpectedHeight)
 	assertBlocksReadable(t, db, batches[:1])
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(batches[1].qc, batches[1].blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(batches[1].qc, batches[1].blocks)))
 	assertBlocksReadable(t, db, batches[:2])
 }
 
@@ -549,8 +549,8 @@ func testWriteAppProposalOrderRejected(t *testing.T, build builder) {
 	err := db.WriteAppProposal(appProposalForBatch(rng, b0))
 	require.ErrorIs(t, err, types.ErrMissingQC, "AppProposal before CommitQC must fail")
 
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(b0.qc, b0.blocks)))
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(b1.qc, b1.blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b0.qc, b0.blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b1.qc, b1.blocks)))
 	err = db.WriteAppProposal(appProposalForBatch(rng, b1))
 	require.ErrorIs(t, err, types.ErrUnexpectedHeight, "first AppProposal must start at retained QC floor")
 
@@ -560,7 +560,7 @@ func testWriteAppProposalOrderRejected(t *testing.T, build builder) {
 	err = db.WriteAppProposal(appProposal0)
 	require.ErrorIs(t, err, types.ErrUnexpectedHeight, "duplicate AppProposal write must fail")
 
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(b2.qc, b2.blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b2.qc, b2.blocks)))
 	err = db.WriteAppProposal(appProposalForBatch(rng, b2))
 	require.ErrorIs(t, err, types.ErrUnexpectedHeight, "AppProposal gap must fail")
 
@@ -580,28 +580,28 @@ func testWriteAppQCOrderRejected(t *testing.T, build builder) {
 	b1 := batches[1]
 	b2 := batches[2]
 
-	err := db.WriteAppQC(appQCForBatch(rng, keys, b0))
+	err := db.WriteAppQC(t.Context(), appQCForBatch(rng, keys, b0))
 	require.ErrorIs(t, err, types.ErrMissingAppProposal, "AppQC before CommitQC must fail")
 
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(b0.qc, b0.blocks)))
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(b1.qc, b1.blocks)))
-	err = db.WriteAppQC(appQCForBatch(rng, keys, b1))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b0.qc, b0.blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b1.qc, b1.blocks)))
+	err = db.WriteAppQC(t.Context(), appQCForBatch(rng, keys, b1))
 	require.ErrorIs(t, err, types.ErrMissingAppProposal, "AppQC requires its AppProposal")
 
 	require.NoError(t, db.WriteAppProposal(appProposalForBatch(rng, b0)))
 	appQC0 := appQCForBatch(rng, keys, b0)
-	require.NoError(t, db.WriteAppQC(appQC0))
+	require.NoError(t, db.WriteAppQC(t.Context(), appQC0))
 
-	err = db.WriteAppQC(appQC0)
+	err = db.WriteAppQC(t.Context(), appQC0)
 	require.ErrorIs(t, err, types.ErrUnexpectedHeight, "duplicate AppQC write must fail")
 
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(b2.qc, b2.blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b2.qc, b2.blocks)))
 	require.NoError(t, db.WriteAppProposal(appProposalForBatch(rng, b1)))
 	require.NoError(t, db.WriteAppProposal(appProposalForBatch(rng, b2)))
-	err = db.WriteAppQC(appQCForBatch(rng, keys, b2))
+	err = db.WriteAppQC(t.Context(), appQCForBatch(rng, keys, b2))
 	require.ErrorIs(t, err, types.ErrUnexpectedHeight, "AppQC gap must fail")
 
-	require.NoError(t, db.WriteAppQC(appQCForBatch(rng, keys, b1)))
+	require.NoError(t, db.WriteAppQC(t.Context(), appQCForBatch(rng, keys, b1)))
 	tips := status(t, db)
 	require.Equal(t, b1.next, tips.NextAppQC)
 }
@@ -629,12 +629,12 @@ func testWriteOrderRejectedAfterRestart(t *testing.T, build builder) {
 	last := head[len(head)-1]
 
 	// A reopened store rejects an already-persisted QC and its blocks.
-	err := db.WriteBlock(types.NewRoadBlock(last.qc, last.blocks))
+	err := db.WriteBlock(t.Context(), types.NewRoadBlock(last.qc, last.blocks))
 	require.ErrorIs(t, err, types.ErrUnexpectedHeight)
 
 	// The contiguous continuation is accepted — this succeeds only if the cursors
 	// were recovered to their exact pre-restart values.
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(tail.qc, tail.blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(tail.qc, tail.blocks)))
 
 	// All data, written on both sides of the restart, reads back.
 	assertBlocksReadable(t, db, batches)
@@ -683,7 +683,7 @@ func testResumeAfterRestart(t *testing.T, build builder) {
 
 	// The recovered QC's upper bound is exactly where the continuation begins;
 	// writing the next contiguous batch must be accepted.
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(tail.qc, tail.blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(tail.qc, tail.blocks)))
 
 	assertBlocksReadable(t, db, batches)
 	assertQCsReadable(t, db, committee, batches)
@@ -726,13 +726,13 @@ func recoverLastAppQC(t *testing.T, db *Store) (*types.AppQC, bool) {
 	return nil, false
 }
 
-// testWriteEmptyQC verifies that an empty QC persists a SuperBlock and advances the road.
+// testWriteEmptyQC verifies that an empty QC persists a RoadBlock and advances the road.
 func testWriteEmptyQC(t *testing.T, build builder) {
 	rng := utils.TestRng()
 	db, reopen := openFresh(t, build)
 	defer func() { _ = db.Close() }()
 	qc := types.GenFullCommitQCAt(rng, 0, 0)
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc, nil)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc, nil)))
 	require.Equal(t, types.RoadHeight(1), status(t, db).NextBlock)
 	db = restart(t, reopen, db)
 	block, err := db.ReadBlock(qc.Height())
@@ -745,19 +745,19 @@ func testWriteEmptyQC(t *testing.T, build builder) {
 	require.True(t, byHash.IsPresent())
 	committee, keys := buildCommittee()
 	b := generateBatches(committee, keys)[1]
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(b.qc, b.blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b.qc, b.blocks)))
 	require.Equal(t, b.next, status(t, db).NextBlock)
 }
 
 // --- shared assertions ---
 
-func assertSuperBlocksEqual(t *testing.T, want, got *types.SuperBlock) {
+func assertRoadBlocksEqual(t *testing.T, want, got *types.RoadBlock) {
 	t.Helper()
-	require.Equal(t, want.Hash, got.Hash)
-	require.Equal(t, want.Height, got.Height)
-	require.True(t, want.Timestamp.Equal(got.Timestamp))
-	require.Equal(t, want.GasWanted, got.GasWanted)
-	require.Equal(t, want.Txs, got.Txs)
+	require.Equal(t, types.FullCommitQCConv.Encode(want.QC()), types.FullCommitQCConv.Encode(got.QC()))
+	require.Len(t, got.LaneBlocks(), len(want.LaneBlocks()))
+	for i, block := range want.LaneBlocks() {
+		require.Equal(t, types.LaneBlockConv.Encode(block), types.LaneBlockConv.Encode(got.LaneBlocks()[i]))
+	}
 }
 
 func assertBlocksReadable(t *testing.T, db *Store, batches []batch) {
@@ -771,19 +771,19 @@ func assertBlocksReadable(t *testing.T, db *Store, batches []batch) {
 			require.Equal(t, block.Payload().Txs(), got.Payload().Txs())
 			alias, err := db.ReadBlockByHash(types.RoadBlockHeaderHash(block.Header().Hash()))
 			require.NoError(t, err)
-			require.False(t, alias.IsPresent(), "lane block hashes must not index SuperBlocks")
+			require.False(t, alias.IsPresent(), "lane block hashes must not index RoadBlocks")
 		}
 		missing, err := db.ReadLaneBlock(types.LaneBlockPos{Height: b.first, Offset: uint64(len(b.blocks))})
 		require.NoError(t, err)
 		require.False(t, missing.IsPresent())
-		for i, blk := range b.superBlocks() {
+		for i, blk := range b.roadBlocks() {
 			n := b.first + gbn(i)
 
 			byNum, err := db.ReadBlock(n)
 			require.NoError(t, err)
 			got, ok := byNum.Get()
 			require.True(t, ok, "block %d should exist", n)
-			assertSuperBlocksEqual(t, blk, got.SuperBlock())
+			assertRoadBlocksEqual(t, blk, got)
 			require.Equal(t, types.FullCommitQCConv.Encode(b.qc), types.FullCommitQCConv.Encode(got.QC()))
 			require.Len(t, got.LaneBlocks(), len(b.blocks))
 			for offset, block := range b.blocks {
@@ -794,7 +794,7 @@ func assertBlocksReadable(t *testing.T, db *Store, batches []batch) {
 			require.NoError(t, err)
 			bwn, ok := byHash.Get()
 			require.True(t, ok, "block by hash should exist")
-			assertSuperBlocksEqual(t, blk, bwn.SuperBlock())
+			assertRoadBlocksEqual(t, blk, bwn)
 			require.Equal(t, n, bwn.QC().Height(), "block %d hash lookup should return its number", n)
 		}
 	}
@@ -852,7 +852,7 @@ const (
 
 var genesisTime = time.Unix(1_700_000_000, 0)
 
-// batch is a SuperBlock at First with its CommitQC and ordered lane blocks.
+// batch is a RoadBlock at First with its CommitQC and ordered lane blocks.
 // Next is First+1.
 type batch struct {
 	first  types.RoadHeight
@@ -869,7 +869,7 @@ func gbn(i int) types.RoadHeight {
 // writeAll persists every batch's QC atomically with its blocks.
 func writeAll(t *testing.T, db *Store, batches []batch) {
 	for _, b := range batches {
-		require.NoError(t, db.WriteBlock(types.NewRoadBlock(b.qc, b.blocks)))
+		require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b.qc, b.blocks)))
 	}
 }
 
@@ -879,7 +879,7 @@ func writeAppData(t *testing.T, db *Store, rng utils.Rng, keys []types.SecretKey
 	for _, b := range batches {
 		appQC := appQCForBatch(rng, keys, b)
 		require.NoError(t, db.WriteAppProposal(appQC.Proposal()))
-		require.NoError(t, db.WriteAppQC(appQC))
+		require.NoError(t, db.WriteAppQC(t.Context(), appQC))
 	}
 }
 
@@ -964,9 +964,9 @@ func testAppQC(keys []types.SecretKey, proposal *types.AppProposal) *types.AppQC
 	return types.NewAppQC(votes)
 }
 
-// superBlocks returns the execution unit represented by this batch.
-func (b batch) superBlocks() []*types.SuperBlock {
-	return []*types.SuperBlock{types.NewRoadBlock(b.qc, b.blocks).SuperBlock()}
+// roadBlocks returns the execution unit represented by this batch.
+func (b batch) roadBlocks() []*types.RoadBlock {
+	return []*types.RoadBlock{types.NewRoadBlock(b.qc, b.blocks)}
 }
 
 func testSuffixSnapshot(t *testing.T, build builder) {
@@ -1001,7 +1001,7 @@ func TestFailedFirstWriteKeepsStoreEmpty(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	store.table = failingWriteTable{Table: store.table, err: failure}
-	err = store.WriteBlock(types.NewRoadBlock(types.GenFullCommitQCAt(rng, 42, 0), nil))
+	err = store.WriteBlock(t.Context(), types.NewRoadBlock(types.GenFullCommitQCAt(rng, 42, 0), nil))
 	require.ErrorIs(t, err, failure)
 	require.False(t, store.Status().IsPresent())
 	require.Zero(t, store.First())
@@ -1061,7 +1061,7 @@ func storageBlocks(rng utils.Rng, count, lanes int) []*types.RoadBlock {
 func writeStorageBlocks(t *testing.T, store *Store, blocks []*types.RoadBlock) {
 	t.Helper()
 	for _, block := range blocks {
-		require.NoError(t, store.WriteBlock(block))
+		require.NoError(t, store.WriteBlock(t.Context(), block))
 	}
 }
 
@@ -1072,7 +1072,7 @@ func writeStorageAppData(t *testing.T, store *Store, rng utils.Rng, blocks []*ty
 		proposal := types.NewAppProposal(block.QC().QC().View(), types.GenAppHash(rng))
 		require.NoError(t, store.WriteAppProposal(proposal))
 		qc := types.NewAppQC([]*types.Signed[*types.AppVote]{key.Sign(types.NewAppVote(proposal))})
-		require.NoError(t, store.WriteAppQC(qc))
+		require.NoError(t, store.WriteAppQC(t.Context(), qc))
 	}
 }
 

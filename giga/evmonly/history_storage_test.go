@@ -216,7 +216,7 @@ func TestBlockHashOpcodeReadsHistoryStorageInABlock(t *testing.T) {
 		ctx := blockContext(chainID)
 		ctx.Number = 10
 		ctx.ParentHash = historyTestHash(9)
-		txs := make([][]byte, len(queries))
+		txs := make([]abevm.RawTx, len(queries))
 		for i, n := range queries {
 			txs[i] = signLegacyTx(t, keys[i], chainID, 0, &recorder, big.NewInt(0), common.BigToHash(new(big.Int).SetUint64(n)).Bytes())
 		}

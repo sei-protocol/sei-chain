@@ -102,7 +102,7 @@ func TestRecoveryRejectsMissingFirstCommittedBlock(t *testing.T) {
 	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
 	dir := t.TempDir()
 	db := newTestBlockStore(t, dir)
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc, blocks[1:])))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc, blocks[1:])))
 	require.NoError(t, db.Flush())
 	require.NoError(t, db.Close())
 	db = newTestBlockStore(t, dir)
@@ -126,7 +126,7 @@ func TestRecoveryLeavesAppTipBelowPruneFloorUnreadable(t *testing.T) {
 
 	state, err := NewState(&Config{App: abevm.TestEpochApp(registry)}, db)
 	require.NoError(t, err)
-	_, err = state.SuperBlock(t.Context(), qc1.Height())
+	_, err = state.RoadBlock(t.Context(), qc1.Height())
 	require.ErrorIs(t, err, types.ErrPruned)
 }
 
@@ -197,7 +197,7 @@ func TestRecoveryAfterPruning(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrPruned)
 	_, err = state2.QC(t.Context(), qc1.Height())
 	require.ErrorIs(t, err, types.ErrPruned)
-	_, err = state2.SuperBlock(t.Context(), qc1.Height())
+	_, err = state2.RoadBlock(t.Context(), qc1.Height())
 	require.ErrorIs(t, err, types.ErrPruned)
 	for n := qc2.Height(); n < qc3.Height()+1; n++ {
 		got, err := state2.TryBlock(types.LaneBlockPos{Height: n})
@@ -215,8 +215,8 @@ func TestRecoveryRejectsIncompleteQC(t *testing.T) {
 	qc2, blocks2 := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
 	dir := t.TempDir()
 	db := newTestBlockStore(t, dir)
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc1, blocks1)))
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc2, blocks2[:len(blocks2)-1])))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc1, blocks1)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc2, blocks2[:len(blocks2)-1])))
 	require.NoError(t, db.Flush())
 	require.NoError(t, db.Close())
 	db = newTestBlockStore(t, dir)
@@ -280,7 +280,7 @@ func TestRecoveryRejectsQCWithoutBlocks(t *testing.T) {
 	qc, _ := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
 	dir := t.TempDir()
 	db := newTestBlockStore(t, dir)
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc, nil)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc, nil)))
 	require.NoError(t, db.Flush())
 	require.NoError(t, db.Close())
 	db = newTestBlockStore(t, dir)
@@ -303,7 +303,7 @@ func TestRunPersistSeedsFromRecoveryFloor(t *testing.T) {
 
 	// First WriteBlock on an empty DB may start past genesis (crash / partial retain).
 	db1 := newTestBlockStore(t, dir)
-	require.NoError(t, db1.WriteBlock(types.NewRoadBlock(qc2, blocks2)))
+	require.NoError(t, db1.WriteBlock(t.Context(), types.NewRoadBlock(qc2, blocks2)))
 	require.NoError(t, db1.Flush())
 	require.NoError(t, db1.Close())
 
@@ -337,7 +337,7 @@ func TestRecoveryBlockGap(t *testing.T) {
 	db := newTestBlockStore(t, t.TempDir())
 	mid := len(blocks) / 2
 	gapped := append(slices.Clone(blocks[:mid]), blocks[mid+1:]...)
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc, gapped)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc, gapped)))
 	_, err := NewState(&Config{App: abevm.TestEpochApp(registry)}, db)
 	require.ErrorIs(t, err, types.ErrQCBlocksMismatch)
 }

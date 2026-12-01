@@ -28,7 +28,7 @@ func blockBaseFee(ctx context.Context, backend Backend, store receiptdb.ReceiptS
 // the latest committed block, and the latest committed block's otherwise. It is exact for those two
 // blocks, and stands in for an older block whose stats hold no base fee.
 func unrecordedBaseFee(backend Backend, height int64) *big.Int {
-	if height > 0 && uint64(height) > backend.EvmBlockNumber() {
+	if height > 0 && height > backend.EvmBlockNumber().Load() {
 		return backend.EvmNextBaseFee()
 	}
 	return backend.EvmBaseFee()

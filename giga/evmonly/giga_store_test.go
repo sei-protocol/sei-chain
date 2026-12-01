@@ -10,6 +10,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -241,7 +243,7 @@ func TestExecutorCommitsGigaStoreStateChanges(t *testing.T) {
 	)
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockCtx,
-		Txs:     [][]byte{rawTx},
+		Txs:     []abevm.RawTx{rawTx},
 	})
 
 	require.NoError(t, err)
@@ -266,7 +268,7 @@ func TestExecutorCommitsGigaStoreStateChanges(t *testing.T) {
 func TestExecutorGigaStoreSnapshotFeedsOCCExecution(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	snapshot := newMemoryGigaSnapshot(8)
-	rawTxs := make([][]byte, 0, 2)
+	rawTxs := make([]abevm.RawTx, 0, 2)
 	recipients := make([]common.Address, 0, 2)
 	for i := range 2 {
 		key, err := crypto.GenerateKey()
@@ -374,7 +376,7 @@ func TestExecutorGigaStoreFailuresDoNotCommitPartialState(t *testing.T) {
 		require.Equal(t, BlockResultPoolStats{Capacity: 1, Available: 1}, executor.ResultPoolStats())
 	})
 
-	t.Run("execution error", func(t *testing.T) {
+	t.Run("block validity error", func(t *testing.T) {
 		chainID := big.NewInt(testChainID)
 		key, err := crypto.GenerateKey()
 		require.NoError(t, err)
@@ -384,7 +386,7 @@ func TestExecutorGigaStoreFailuresDoNotCommitPartialState(t *testing.T) {
 		store := &recordingGigaStore{snapshot: snapshot}
 		encodeCalls := 0
 		executor := NewExecutor(
-			Config{MinGasPrice: big.NewInt(0)},
+			Config{MinGasPrice: big.NewInt(1)},
 			withTestStores(store, NewMemoryReceiptStore()),
 			WithBlockChangeSetEncoder(func(BlockContext, StateReader, *BlockResult) ([]gigatypes.MiscChange, error) {
 				encodeCalls++
@@ -394,10 +396,10 @@ func TestExecutorGigaStoreFailuresDoNotCommitPartialState(t *testing.T) {
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 			Context: blockContext(chainID),
-			Txs:     [][]byte{rawTx},
+			Txs:     []abevm.RawTx{rawTx},
 		})
 
-		require.Error(t, err)
+		require.ErrorIs(t, err, errInsufficientGasPrice)
 		require.Nil(t, result)
 		require.Zero(t, encodeCalls)
 		require.Empty(t, store.commits)
@@ -448,7 +450,7 @@ func TestExecutorGigaStoreFailuresDoNotCommitPartialState(t *testing.T) {
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 			Context: blockContext(chainID),
-			Txs:     [][]byte{rawTx},
+			Txs:     []abevm.RawTx{rawTx},
 		})
 
 		require.ErrorIs(t, err, commitErr)
@@ -464,7 +466,7 @@ func TestExecutorGigaStoreFailuresDoNotCommitPartialState(t *testing.T) {
 		store := &recordingGigaStore{snapshot: snapshot}
 		executor := NewExecutor(Config{}, withTestStores(store, NewMemoryReceiptStore()))
 		blockCtx := blockContext(big.NewInt(testChainID))
-		blockCtx.Number = maxGigaStoreBlockNumber + 1
+		blockCtx.Number = uint64(utils.Max[int64]()) + 1
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: blockCtx})
 
