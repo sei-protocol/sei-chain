@@ -95,6 +95,13 @@ func TestCompositeHistoricalReadBelowFlatKVFloorErrorsWithoutPanic(t *testing.T)
 	require.NoError(t, exp.Close())
 	require.NotContains(t, moduleNamesOf(items), keys.FlatKVStoreKey)
 
+	// Snapshot extensions open the same memiavl-only state.
+	ro, err := cs.LoadVersionReadOnlyForExport(target)
+	require.NoError(t, err)
+	require.Nil(t, ro.loadFlatKV())
+	require.False(t, hasLatticeHash(ro))
+	require.NoError(t, ro.Close())
+
 	for _, reachable := range []int64{rollbackFloorKickoff - 1, rollbackFloorKickoff, cs.Version()} {
 		ro, err := cs.LoadVersionReadOnly(reachable)
 		require.NoError(t, err, "version %d must stay reachable", reachable)

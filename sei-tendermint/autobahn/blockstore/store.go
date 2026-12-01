@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	littdb "github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt/littbuilder"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -52,6 +53,8 @@ type storeStatus struct {
 	blocks map[types.RoadHeight]*types.RoadBlock
 	// nextDurable is the lowest road whose block is not durable yet.
 	nextDurable types.RoadHeight
+	// blockDataLake is the data lake the store writes its block and AppQC records to.
+	blockDataLake utils.Option[*blocklake.BlockDataLake]
 }
 
 // SuffixRange contains the road cursors restored by startup recovery.
@@ -322,8 +325,12 @@ func (s *Store) Close() error {
 	return nil
 }
 
-func (s *Store) WriteBlock(block *types.RoadBlock) error {
+// WriteBlock writes block, the next block of the store. With a data lake set, it then writes the record to the data
+// lake, waiting while the data lake is behind until ctx is done.
+func (s *Store) WriteBlock(ctx context.Context, block *types.RoadBlock) error {
 	height := block.QC().Height()
+	var lake utils.Option[*blocklake.BlockDataLake]
+	var written []byte
 
 	for status := range s.status.Lock() {
 		current, ok := status.suffix.Get()
@@ -349,13 +356,23 @@ func (s *Store) WriteBlock(block *types.RoadBlock) error {
 		current.NextBlock = height + 1
 		status.suffix = utils.Some(current)
 		status.blocks[height] = block
-		return nil
+		lake, written = status.blockDataLake, record.Value
 	}
-	panic("unreachable")
+	// Written with the lock released, since the data lake makes the write wait while it is behind.
+	if target, ok := lake.Get(); ok {
+		if err := target.WriteBlock(ctx, height, written); err != nil {
+			return fmt.Errorf("write block %d to the data lake: %w", height, err)
+		}
+	}
+	return nil
 }
 
-func (s *Store) WriteAppQC(appQC *types.AppQC) error {
+// WriteAppQC writes appQC, the next AppQC of the store. With a data lake set, it then writes the record to the data
+// lake, waiting while the data lake is behind until ctx is done.
+func (s *Store) WriteAppQC(ctx context.Context, appQC *types.AppQC) error {
 	height := appQC.Proposal().Height()
+	var lake utils.Option[*blocklake.BlockDataLake]
+	var written []byte
 	for status := range s.status.Lock() {
 		current, ok := status.suffix.Get()
 		if !ok || current.NextAppProposal <= height {
@@ -378,9 +395,25 @@ func (s *Store) WriteAppQC(appQC *types.AppQC) error {
 		current.First = height
 		current.NextAppQC = height + 1
 		status.suffix = utils.Some(current)
-		return nil
+		lake, written = status.blockDataLake, record.Value
 	}
-	panic("unreachable")
+	// Written with the lock released, since the data lake makes the write wait while it is behind.
+	if target, ok := lake.Get(); ok {
+		if err := target.WriteAppQC(ctx, height, written); err != nil {
+			return fmt.Errorf("write AppQC %d to the data lake: %w", height, err)
+		}
+	}
+	return nil
+}
+
+// SetBlockDataLake makes the store write each block and AppQC record it writes from now on to lake, and keep every
+// record lake has not made crash durable when pruning. From then on the store's writes must come from one goroutine
+// at a time, since the data lake takes each kind of record in road order. A write the data lake fails returns its
+// error, after the record is in the store.
+func (s *Store) SetBlockDataLake(lake *blocklake.BlockDataLake) {
+	for status := range s.status.Lock() {
+		status.blockDataLake = utils.Some(lake)
+	}
 }
 
 func (s *Store) WriteAppProposal(appProposal *types.AppProposal) error {
@@ -536,6 +569,32 @@ func (s *Store) ReadAppQC(n types.RoadHeight) (utils.Option[*types.AppQC], error
 		return utils.None[*types.AppQC](), fmt.Errorf("types.AppQCConv.Unmarshal(): %w", err)
 	}
 	return utils.Some(appQC), nil
+}
+
+// ReadBlockRecord returns the bytes the store keeps for the block of road n. Reads below First return ErrPruned.
+func (s *Store) ReadBlockRecord(n types.RoadHeight) (utils.Option[[]byte], error) {
+	return s.readRecord(n, (blockKey{Height: n}).encode())
+}
+
+// ReadAppQCRecord returns the bytes the store keeps for the AppQC of road n, which types.AppQCConv decodes. Reads
+// below First return ErrPruned.
+func (s *Store) ReadAppQCRecord(n types.RoadHeight) (utils.Option[[]byte], error) {
+	return s.readRecord(n, (appQCKey{Height: n}).encode())
+}
+
+// readRecord returns the bytes stored at key, the record of road n.
+func (s *Store) readRecord(n types.RoadHeight, key ledgerKey) (utils.Option[[]byte], error) {
+	if n < s.First() {
+		return utils.None[[]byte](), types.ErrPruned
+	}
+	value, exists, err := s.getRecord(key)
+	if err != nil {
+		return utils.None[[]byte](), fmt.Errorf("s.getRecord(): %w", err)
+	}
+	if !exists {
+		return utils.None[[]byte](), nil
+	}
+	return utils.Some(value), nil
 }
 
 // nextBlock returns the road of the next block to write, or 0 when the store is empty.

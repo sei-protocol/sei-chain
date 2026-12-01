@@ -59,18 +59,18 @@ type occSpeculativeRunner struct {
 	blockCtx    vm.BlockContext
 }
 
-func newOCCSpeculativeRunner(e *Executor, context BlockContext, txs []abevm.EvmTx) occSpeculativeRunner {
+func newOCCSpeculativeRunner(e *Executor, context BlockContext, txs []abevm.EvmTx, source HistoryReader) occSpeculativeRunner {
 	return occSpeculativeRunner{
 		executor:    e,
 		context:     context,
 		txs:         txs,
 		chainConfig: e.chainConfig(context),
-		blockCtx:    EVMBlockContext(context),
+		blockCtx:    EVMBlockContext(context, source),
 	}
 }
 
 func (e *Executor) executeBlockOCC(ctx context.Context, req OrderedBlock, source StateReader, begin *StateChangeSet) (*BlockResult, error) {
-	runner := newOCCSpeculativeRunner(e, req.Context, req.Txs)
+	runner := newOCCSpeculativeRunner(e, req.Context, req.Txs, source)
 	workers := min(e.cfg.OCCWorkers, len(req.Txs))
 	executionPool := e.occPool
 

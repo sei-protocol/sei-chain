@@ -52,8 +52,10 @@ type Backend interface {
 	EvmBaseFee() *big.Int
 	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
 	EvmNextBaseFee() *big.Int
-	// EvmBlockContext returns the block context header's block executed at.
-	EvmBlockContext(header *ethtypes.Header) (vm.BlockContext, error)
+	// EvmBlockContext returns the block context header's block executed at, with BLOCKHASH reading
+	// earlier blocks' hashes from state, the state before the block or any state within it. A nil
+	// state answers only the parent's hash.
+	EvmBlockContext(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error)
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
 	EvmBlockNumber() utils.AtomicRecv[int64]
 	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.

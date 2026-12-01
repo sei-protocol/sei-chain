@@ -150,6 +150,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 			return nil, fmt.Errorf("archive block %d: %w", req.Context.Number, err)
 		}
 	}
+	logRejectedTxs(ctx, ordered.Context, ordered.Txs, result)
 	ok = true
 	return result, nil
 }

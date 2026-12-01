@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -213,11 +214,11 @@ func (api *blockAPI) executionHeaderAt(ctx context.Context, height int64) (*etht
 	if block == nil {
 		return nil, fmt.Errorf("%w: %d", errBlockNotFound, height)
 	}
-	return api.executionHeader(ctx, block)
+	return executionHeader(ctx, api.backend, api.store, block)
 }
 
 // executionHeader returns block's header with the fields its execution context reads.
-func (api *blockAPI) executionHeader(ctx context.Context, block *abevm.EvmBlock) (*ethtypes.Header, error) {
+func executionHeader(ctx context.Context, backend Backend, store receiptdb.ReceiptStore, block *abevm.EvmBlock) (*ethtypes.Header, error) {
 	height, ok := utils.SafeCast[int64](block.Height)
 	if !ok {
 		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
@@ -226,8 +227,8 @@ func (api *blockAPI) executionHeader(ctx context.Context, block *abevm.EvmBlock)
 	if !ok {
 		return nil, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
 	}
-	gasLimit := api.backend.EvmGasLimit()
-	baseFee, err := blockBaseFee(ctx, api.backend, api.store, height)
+	gasLimit := backend.EvmGasLimit()
+	baseFee, err := blockBaseFee(ctx, backend, store, height)
 	if err != nil {
 		return nil, err
 	}
@@ -238,27 +239,22 @@ func (api *blockAPI) executionHeader(ctx context.Context, block *abevm.EvmBlock)
 		Time:       blockUnix,
 		Difficulty: new(big.Int),
 		BaseFee:    baseFee,
+		MixDigest:  evmonly.PrevRandao(block.Time),
 	}, nil
 }
 
-// encodeBlock renders block as an eth_getBlockBy* response. nonce, mixHash,
-// sha3Uncles, difficulty, extraData, uncles, and totalDifficulty are always
-// their zero value; unlike evmrpc's v2 encoder, mixHash does not report PREVRANDAO.
+// encodeBlock renders block as an eth_getBlockBy* response.
 // logsBloom is always zero; receipt blooms are not aggregated here.
 func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, fullTx bool) (map[string]any, error) {
 	number, ok := utils.SafeCast[int64](block.Height)
 	if !ok {
 		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
 	}
-	blockUnix, ok := utils.SafeCast[uint64](block.Time.Unix())
-	if !ok {
-		return nil, fmt.Errorf("block %d time is negative: %s", number, block.Time)
-	}
-	gasLimit := api.backend.EvmGasLimit()
-	baseFee, err := blockBaseFee(ctx, api.backend, api.store, number)
+	header, err := executionHeader(ctx, api.backend, api.store, block)
 	if err != nil {
 		return nil, err
 	}
+	blockUnix, baseFee := header.Time, header.BaseFee
 
 	txs := block.Txs
 	transactions := make([]any, len(txs))
@@ -287,7 +283,7 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 		return nil, err
 	}
 
-	result := headerFields(block, blockUnix, gasLimit, baseFee, gasUsed)
+	result := headerFields(block, header, gasUsed)
 	var size uint64
 	for _, raw := range txs {
 		size += uint64(len(raw)) //nolint:gosec // G115: transaction lengths are non-negative.
@@ -328,43 +324,34 @@ func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, 
 // encodeHeader renders block's header in the shape go-ethereum's types.Header
 // decodes.
 func encodeHeader(ctx context.Context, backend Backend, store receiptdb.ReceiptStore, block *abevm.EvmBlock, gasUsed uint64) (map[string]any, error) {
-	blockUnix, ok := utils.SafeCast[uint64](block.Time.Unix())
-	if !ok {
-		return nil, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
-	}
-	gasLimit := backend.EvmGasLimit()
-	height, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	baseFee, err := blockBaseFee(ctx, backend, store, height)
+	header, err := executionHeader(ctx, backend, store, block)
 	if err != nil {
 		return nil, err
 	}
-	return headerFields(block, blockUnix, gasLimit, baseFee, gasUsed), nil
+	return headerFields(block, header, gasUsed), nil
 }
 
 // headerFields returns the Ethereum JSON header fields of block.
-func headerFields(block *abevm.EvmBlock, blockUnix, gasLimit uint64, baseFee *big.Int, gasUsed uint64) map[string]any {
+func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64) map[string]any {
 	return map[string]any{
 		"number":           (*hexutil.Big)(new(big.Int).SetUint64(uint64(block.Height))),
 		"hash":             block.Hash,
 		"parentHash":       block.ParentHash,
-		"nonce":            ethtypes.BlockNonce{},   // inapplicable to Sei
-		"mixHash":          common.Hash{},           // inapplicable to Sei
+		"nonce":            ethtypes.BlockNonce{}, // inapplicable to Sei
+		"mixHash":          header.MixDigest,
 		"sha3Uncles":       ethtypes.EmptyUncleHash, // inapplicable to Sei
 		"logsBloom":        ethtypes.Bloom{},
 		"stateRoot":        common.Hash{},
 		"miner":            common.Address{},
 		"difficulty":       (*hexutil.Big)(big.NewInt(0)), // inapplicable to Sei
 		"extraData":        hexutil.Bytes{},               // inapplicable to Sei
-		"gasLimit":         hexutil.Uint64(gasLimit),
+		"gasLimit":         hexutil.Uint64(header.GasLimit),
 		"gasUsed":          hexutil.Uint64(gasUsed),
-		"timestamp":        hexutil.Uint64(blockUnix),
+		"timestamp":        hexutil.Uint64(header.Time),
 		"milliTimestamp":   hexutil.Uint64(block.Time.UnixMilli()), //nolint:gosec // G115: block timestamps are positive.
 		"transactionsRoot": common.Hash{},
 		"receiptsRoot":     common.Hash{},
-		"baseFeePerGas":    (*hexutil.Big)(baseFee),
+		"baseFeePerGas":    (*hexutil.Big)(header.BaseFee),
 	}
 }
 

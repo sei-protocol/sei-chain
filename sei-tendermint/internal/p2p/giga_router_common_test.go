@@ -311,9 +311,9 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 	last := qc2.Height()
 
 	db := blockstore.NewTestStore(t)
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc, blocks)))
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc2, blocks2)))
-	require.NoError(t, db.WriteBlock(types.NewRoadBlock(qc3, blocks3)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc, blocks)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc2, blocks2)))
+	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(qc3, blocks3)))
 	require.NoError(t, db.Flush())
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 
@@ -865,7 +865,7 @@ func testStateAtRoad(t *testing.T, registry *epoch.TestRegistry, qc *atypes.Full
 	t.Helper()
 	db := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	utils.OrPanic(db.WriteBlock(atypes.NewRoadBlock(qc, blocks)))
+	utils.OrPanic(db.WriteBlock(t.Context(), atypes.NewRoadBlock(qc, blocks)))
 	utils.OrPanic(db.Flush())
 	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, db)
 	require.NoError(t, err)
@@ -1349,7 +1349,7 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 				return err
 			}
 			return utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, serverScope scope.Scope) error {
-				serverScope.SpawnBg(func() error { return c.Run(ctx) })
+				serverScope.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, c.Run(ctx)) })
 				hConn, err := handshake(ctx, c, handshakeSpec{
 					NodeKey: peerKey,
 					Giga: utils.Some(gigaHandshakeSpec{
@@ -1362,7 +1362,7 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 					return err
 				}
 				server := rpc.NewServer[giga.API]()
-				serverScope.SpawnBg(func() error { return server.Run(ctx, hConn.conn) })
+				serverScope.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, server.Run(ctx, hConn.conn)) })
 				_, _, err = utils.RecvOrClosed(ctx, disconnect)
 				return err
 			}))

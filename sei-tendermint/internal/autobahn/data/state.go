@@ -793,7 +793,7 @@ func (s *State) runPersist(ctx context.Context, writeAppProposal func(*types.App
 		}
 		// Persist complete QC groups before their app records.
 		for _, block := range blocks {
-			if err := s.blockStore.WriteBlock(block); err != nil {
+			if err := s.blockStore.WriteBlock(ctx, block); err != nil {
 				return fmt.Errorf("write block %d: %w", block.QC().Height(), err)
 			}
 		}
@@ -803,7 +803,7 @@ func (s *State) runPersist(ctx context.Context, writeAppProposal func(*types.App
 			}
 		}
 		for _, appQC := range appQCs {
-			if err := s.blockStore.WriteAppQC(appQC); err != nil {
+			if err := s.blockStore.WriteAppQC(ctx, appQC); err != nil {
 				return fmt.Errorf("write AppQC %d: %w", appQC.Proposal().Height(), err)
 			}
 		}

@@ -15,7 +15,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -113,7 +115,7 @@ func signedEVMOnlyTestCreateTxWithInitCode(t *testing.T, chainID uint64, initCod
 	tx := ethtypes.NewTx(&ethtypes.LegacyTx{
 		Nonce:    0,
 		GasPrice: big.NewInt(evmOnlyMinGasPrice),
-		Gas:      100_000,
+		Gas:      200_000,
 		Data:     initCode,
 	})
 	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), key)
@@ -725,6 +727,8 @@ func TestEVMOnlyApplicationRestoreBlockTimeSeedsBlockTime(t *testing.T) {
 	var last abevm.FinalizeBlockReq
 	for height := range int64(blocks) {
 		last = evmOnlyTestBlock(app, height+1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, uint64(height))) //nolint:gosec // G115: test heights are positive.
+		// A fraction of a second, which the restored PREVRANDAO must keep.
+		last.Time = last.Time.Add(250 * time.Millisecond)
 		finalizeEVMOnlyTestBlock(t, app, last)
 	}
 
@@ -740,6 +744,13 @@ func TestEVMOnlyApplicationRestoreBlockTimeSeedsBlockTime(t *testing.T) {
 	for state := range resumed.cursor.Lock() {
 		require.Equal(t, uint64(last.Time.Unix()), state.lastBlockTime) //nolint:gosec // G115: test times are positive.
 	}
+
+	// Verify: a call after the restart sees the PREVRANDAO the last block executed at.
+	contract := common.HexToAddress("0x2000000000000000000000000000000000000002")
+	result, err := resumed.EvmCall(t.Context(), callMessage(common.Address{}, &contract), codeOverride(contract, prevRandaoCode))
+	require.NoError(t, err)
+	require.NoError(t, result.Err)
+	require.Equal(t, evmonly.PrevRandao(last.Time).Bytes(), result.Return())
 }
 
 // A restarted node must resume from the height and app hash its storage holds,
@@ -1320,7 +1331,7 @@ func installEVMExecutorEncoder(app *evmOnlyApplication, encode evmonly.BlockChan
 		if previous, ok := slot.Get(); ok {
 			previous.Close()
 		}
-		executor := app.newExecutor()
+		executor := app.newExecutor(utils.Some(int64(evmOnlyTestInitChain().InitialHeight))) //nolint:gosec // G115: a test height.
 		evmonly.WithStoreIndependentBlockChangeSetEncoder(encode)(executor)
 		*slot = utils.Some(executor)
 		app.settler.Store(utils.Some(executor))
@@ -1696,6 +1707,87 @@ func TestEVMOnlyApplicationAdmitsOnlyTxsWhoseGasCoversIntrinsicGas(t *testing.T)
 			raw, err := signed.MarshalBinary()
 			require.NoError(t, err)
 			require.Equal(t, tc.ok, admissionError(app, raw) == nil)
+		})
+	}
+}
+
+func TestEVMOnlyApplicationRefusesTxsExecutionRejectsBeforeChargingGas(t *testing.T) {
+	sender, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	authority, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	app := newEVMOnlyTestAppWithAlloc(t, GenesisAlloc{InitialHeight: 1, Accounts: balanceAlloc(map[common.Address]*uint256.Int{
+		crypto.PubkeyToAddress(sender.PublicKey): new(uint256.Int).Lsh(uint256.NewInt(1), 70),
+	})})
+	err = app.InitChain(evmOnlyTestInitChain())
+	require.NoError(t, err)
+	// The last scheduled block runs at the highest base fee, above the next block's.
+	seedEVMOnlyBaseFees(app.(*evmOnlyApplication), 2*evmOnlyMinGasPrice)
+	highestBaseFee := big.NewInt(3 * evmOnlyMinGasPrice)
+	for state := range app.(*evmOnlyApplication).cursor.Lock() {
+		state.committed.baseFees[len(state.committed.baseFees)-1].SetFromBig(highestBaseFee)
+	}
+	chainID := new(big.Int).SetUint64(evmOnlyTestChainID)
+	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	auth, err := ethtypes.SignSetCode(authority, ethtypes.SetCodeAuthorization{
+		ChainID: *uint256.MustFromBig(chainID),
+		Address: common.HexToAddress("0x2000000000000000000000000000000000000002"),
+	})
+	require.NoError(t, err)
+	minPrice := big.NewInt(evmOnlyMinGasPrice)
+	feeCap := big.NewInt(100 * evmOnlyMinGasPrice)
+	dynamicFee := func(tip *big.Int) ethtypes.TxData {
+		return &ethtypes.DynamicFeeTx{ChainID: chainID, GasTipCap: tip, GasFeeCap: feeCap, Gas: 21_000, To: &recipient, Value: big.NewInt(1)}
+	}
+	setCode := func(auths []ethtypes.SetCodeAuthorization) ethtypes.TxData {
+		return &ethtypes.SetCodeTx{
+			ChainID: uint256.MustFromBig(chainID), GasTipCap: uint256.MustFromBig(minPrice), GasFeeCap: uint256.MustFromBig(feeCap),
+			Gas: 100_000, To: recipient, Value: new(uint256.Int), AuthList: auths,
+		}
+	}
+
+	blockGasLimit := evmOnlyTestInitChain().GasLimit
+	transfer := func(gas uint64) ethtypes.TxData {
+		return &ethtypes.DynamicFeeTx{ChainID: chainID, GasTipCap: minPrice, GasFeeCap: feeCap, Gas: gas, To: &recipient, Value: big.NewInt(1)}
+	}
+	create := func(initCodeSize int) ethtypes.TxData {
+		return &ethtypes.DynamicFeeTx{ChainID: chainID, GasTipCap: minPrice, GasFeeCap: feeCap, Gas: 1_000_000, Data: make([]byte, initCodeSize)}
+	}
+	priced := func(feeCap *big.Int) ethtypes.TxData {
+		return &ethtypes.DynamicFeeTx{ChainID: chainID, GasTipCap: minPrice, GasFeeCap: feeCap, Gas: 21_000, To: &recipient, Value: big.NewInt(1)}
+	}
+
+	for _, tc := range []struct {
+		name        string
+		tx          ethtypes.TxData
+		wantErr     error
+		wantErrText string
+	}{
+		{name: "tip equal to fee cap", tx: dynamicFee(feeCap)},
+		{name: "tip above fee cap", tx: dynamicFee(new(big.Int).Add(feeCap, big.NewInt(1))), wantErr: ethcore.ErrTipAboveFeeCap},
+		{name: "set-code with an authorization", tx: setCode([]ethtypes.SetCodeAuthorization{auth})},
+		{name: "set-code with an empty auth list", tx: setCode(nil), wantErr: ethcore.ErrEmptyAuthList},
+		{name: "create at the init code limit", tx: create(params.MaxInitCodeSize)},
+		{name: "create above the init code limit", tx: create(params.MaxInitCodeSize + 1), wantErr: vm.ErrMaxInitCodeSizeExceeded},
+		{name: "gas at the block gas limit", tx: transfer(blockGasLimit)},
+		{name: "gas above the block gas limit", tx: transfer(blockGasLimit + 1), wantErr: ethcore.ErrGasLimitReached},
+		{name: "fee cap at the highest scheduled base fee", tx: priced(highestBaseFee)},
+		{name: "fee cap below the highest scheduled base fee", tx: priced(new(big.Int).Sub(highestBaseFee, big.NewInt(1))), wantErrText: "insufficient fee"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signed, err := ethtypes.SignTx(ethtypes.NewTx(tc.tx), ethtypes.LatestSignerForChainID(chainID), sender)
+			require.NoError(t, err)
+			raw, err := signed.MarshalBinary()
+			require.NoError(t, err)
+			err = admissionError(app, raw)
+			switch {
+			case tc.wantErr != nil:
+				require.ErrorIs(t, err, tc.wantErr)
+			case tc.wantErrText != "":
+				require.ErrorContains(t, err, tc.wantErrText)
+			default:
+				require.NoError(t, err)
+			}
 		})
 	}
 }
