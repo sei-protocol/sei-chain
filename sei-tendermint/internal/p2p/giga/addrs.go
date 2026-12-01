@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -31,9 +30,10 @@ func (s ValidatorAddrSnapshot) Same(other ValidatorAddrSnapshot) bool {
 // ValidatorAddrs holds the newest verified address announcement of each validator.
 type ValidatorAddrs struct {
 	verify func(*atypes.SignedValidatorAddrAnnouncement) bool
-	// writes serializes Receive and Retain, which publish modified copies of held. verify runs under it.
-	writes sync.Mutex
-	held   utils.AtomicSend[ValidatorAddrSnapshot]
+	// table is the working copy of the held entries. Receive and Retain update it under its lock, and
+	// verify runs under the same lock. Readers never see table: publish hands them a clone.
+	table utils.Mutex[ValidatorAddrSnapshot]
+	held  utils.AtomicSend[ValidatorAddrSnapshot]
 	// announced is the announcements in held, published with it.
 	announced utils.AtomicSend[[]*atypes.SignedValidatorAddrAnnouncement]
 }
@@ -42,6 +42,7 @@ type ValidatorAddrs struct {
 func NewValidatorAddrs(verify func(*atypes.SignedValidatorAddrAnnouncement) bool) *ValidatorAddrs {
 	return &ValidatorAddrs{
 		verify:    verify,
+		table:     utils.NewMutex(ValidatorAddrSnapshot{}),
 		held:      utils.NewAtomicSend(ValidatorAddrSnapshot{}),
 		announced: utils.NewAtomicSend([]*atypes.SignedValidatorAddrAnnouncement{}),
 	}
@@ -72,13 +73,14 @@ func (a *ValidatorAddrs) WatchAnnouncements() utils.AtomicRecv[[]*atypes.SignedV
 	return a.announced.Subscribe()
 }
 
-// publish stores next as the held entries and the announcements they carry.
-func (a *ValidatorAddrs) publish(next ValidatorAddrSnapshot) {
-	anns := make([]*atypes.SignedValidatorAddrAnnouncement, 0, len(next))
-	for _, ann := range next {
+// publish sends a clone of table to the watches, and the announcements it carries.
+func (a *ValidatorAddrs) publish(table ValidatorAddrSnapshot) {
+	snapshot := maps.Clone(table)
+	anns := make([]*atypes.SignedValidatorAddrAnnouncement, 0, len(snapshot))
+	for _, ann := range snapshot {
 		anns = append(anns, ann)
 	}
-	a.held.Store(next)
+	a.held.Store(snapshot)
 	a.announced.Store(anns)
 }
 
@@ -86,40 +88,54 @@ func (a *ValidatorAddrs) publish(next ValidatorAddrSnapshot) {
 // validator. It reports whether the table holds ann or a newer announcement of its validator
 // afterwards, so false means verify refused ann.
 func (a *ValidatorAddrs) Receive(ann *atypes.SignedValidatorAddrAnnouncement) bool {
-	a.writes.Lock()
-	defer a.writes.Unlock()
-	held := a.held.Load()
-	// A version already held is not verified again: the held entry passed verification when it was
-	// stored.
-	if old, ok := held[ann.Key()]; ok && old.Msg().Version >= ann.Msg().Version {
+	for table := range a.table.Lock() {
+		// A version already held is not verified again: the held entry passed verification when it was
+		// stored.
+		if old, ok := table[ann.Key()]; ok && old.Msg().Version >= ann.Msg().Version {
+			return true
+		}
+		// Verification runs under the lock so that Retain cannot run between it and the store: an
+		// announcement admitted against an Anchor is then kept or dropped by the next Retain, never
+		// left behind after it.
+		if !a.verify(ann) {
+			return false
+		}
+		table[ann.Key()] = ann
+		a.publish(table)
 		return true
 	}
-	// Verification runs under the lock so that Retain cannot run between it and the store: an
-	// announcement admitted against an Anchor is then kept or dropped by the next Retain, never
-	// left behind after it.
-	if !a.verify(ann) {
-		return false
-	}
-	next := maps.Clone(held)
-	next[ann.Key()] = ann
-	a.publish(next)
-	return true
+	panic("unreachable")
 }
 
-// Retain drops the entries of the validators keep rejects.
-func (a *ValidatorAddrs) Retain(keep func(atypes.PublicKey) bool) {
-	a.writes.Lock()
-	defer a.writes.Unlock()
-	held := a.held.Load()
-	next := make(ValidatorAddrSnapshot, len(held))
-	for validator, entry := range held {
-		if keep(validator) {
-			next[validator] = entry
+// Retain drops the entries of the validators that are in neither epoch of the Anchor it reads.
+func (a *ValidatorAddrs) Retain(anchor utils.AtomicRecv[data.Anchor]) {
+	for table := range a.table.Lock() {
+		// The Anchor is read under the lock, the same as verify, so an entry Receive admits against a newer
+		// Anchor is not dropped for an older one.
+		current := anchor.Load()
+		dropped := false
+		for validator := range table {
+			if !inAnchor(current, validator) {
+				delete(table, validator)
+				dropped = true
+			}
+		}
+		if dropped {
+			a.publish(table)
+		}
+		return
+	}
+	panic("unreachable")
+}
+
+// inAnchor reports whether validator is a member of an epoch anchor holds.
+func inAnchor(anchor data.Anchor, validator atypes.PublicKey) bool {
+	for _, ep := range anchor.Epochs {
+		if ep.Committee().HasReplica(validator) {
+			return true
 		}
 	}
-	if len(next) < len(held) {
-		a.publish(next)
-	}
+	return false
 }
 
 // validatorAddrInterval is the period over which a stream's receive budget refills by one table.

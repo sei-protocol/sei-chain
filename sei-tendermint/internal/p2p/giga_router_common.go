@@ -322,9 +322,7 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 			// departed members are dropped even when no session was ever started.
 			// The Anchor is read when Retain runs, not the one this pass started with: stopStaleSessions
 			// may have waited while the Anchor moved, and Receive admits against the Anchor at its own time.
-			r.validatorAddrs.Retain(func(validator atypes.PublicKey) bool {
-				return inAnchorEpochs(r.data.Anchor().Load(), validator)
-			})
+			r.validatorAddrs.Retain(r.data.Anchor())
 			for _, ep := range epochs {
 				for lane := range ep.Committee().Lanes().All() {
 					validator := lane.Validator

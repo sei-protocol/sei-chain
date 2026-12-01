@@ -270,15 +270,18 @@ func TestValidatorAddrsKeepNewestVersion(t *testing.T) {
 	require.Equal(t, uint64(2), versionOf(addrs, key.Public()))
 }
 
-// Retain drops the announcements of the validators it rejects, and publishes a new snapshot only then.
+// Retain drops the announcements of the validators in neither epoch of the Anchor, and publishes a new
+// snapshot only then.
 func TestValidatorAddrsRetain(t *testing.T) {
 	rng := utils.TestRng()
-	stay, leave := types.GenSecretKey(rng), types.GenSecretKey(rng)
+	stay, leave, other := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
 	addrs := newAddrs(signedAddr(stay, 1), signedAddr(leave, 1))
 	before := addrs.Watch().Load()
-	addrs.Retain(func(types.PublicKey) bool { return true })
+	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, stay, leave), addrEpoch(1, other)))
+	addrs.Retain(anchors.Subscribe())
 	require.True(t, before.Same(addrs.Watch().Load()))
-	addrs.Retain(func(validator types.PublicKey) bool { return validator == stay.Public() })
+	anchors.Store(addrAnchor(addrEpoch(0, stay), addrEpoch(1, other)))
+	addrs.Retain(anchors.Subscribe())
 	require.False(t, before.Same(addrs.Watch().Load()))
 	require.True(t, hasAddr(addrs, stay.Public()))
 	require.False(t, hasAddr(addrs, leave.Public()))
@@ -333,19 +336,27 @@ func TestValidatorAddrsReachValidatorsAndFullNodes(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// verify runs while writes is held, so Retain cannot run between an announcement's verification and its store.
+// verify runs under the table lock, so Retain cannot run between an announcement's verification and its
+// store. A Retain started during verification finishes only after the announcement is stored, and drops it.
 func TestValidatorAddrsVerifiesUnderWriteLock(t *testing.T) {
+	rng := utils.TestRng()
+	key, other := types.GenSecretKey(rng), types.GenSecretKey(rng)
+	// The Anchor admits neither key, so Retain drops whatever it finds in the table.
+	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, other), addrEpoch(1, other)))
+	retained := make(chan struct{})
 	var addrs *ValidatorAddrs
-	unlocked := false
 	addrs = NewValidatorAddrs(func(*types.SignedValidatorAddrAnnouncement) bool {
-		if addrs.writes.TryLock() {
-			addrs.writes.Unlock()
-			unlocked = true
-		}
+		// Retain waits for the lock held by this verification. Without the lock it reads the table
+		// concurrently with the store below, which -race reports.
+		go func() {
+			addrs.Retain(anchors.Subscribe())
+			close(retained)
+		}()
 		return true
 	})
-	require.NoError(t, receiveOK(addrs, signedAddr(types.GenSecretKey(utils.TestRng()), 1)))
-	require.False(t, unlocked, "verify ran without writes held")
+	require.NoError(t, receiveOK(addrs, signedAddr(key, 1)))
+	<-retained
+	require.False(t, hasAddr(addrs, key.Public()), "Retain ran before the store")
 }
 
 // A version already held is not verified again.
@@ -380,7 +391,10 @@ func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 			if err := waitAddrs(ctx, sink.validatorAddrs, 1); err != nil {
 				return err
 			}
-			sink.validatorAddrs.Retain(func(validator types.PublicKey) bool { return validator != dropped.Public() })
+			// The sink's table drops dropped, which the Anchor below no longer admits. The stream's own Anchor is
+			// unchanged, so the stream keeps running.
+			withoutDropped := utils.NewAtomicSend(addrAnchor(addrEpoch(0, marker), addrEpoch(1, types.GenSecretKey(rng))))
+			sink.validatorAddrs.Retain(withoutDropped.Subscribe())
 			// The stream delivers in order, so once the marker has arrived anything the source would
 			// have resent before it has been received.
 			if err := receiveOK(source.validatorAddrs, signedAddr(marker, 1)); err != nil {
