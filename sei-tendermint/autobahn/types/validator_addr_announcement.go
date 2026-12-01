@@ -150,75 +150,29 @@ var SignedValidatorAddrAnnouncementConv = protoutils.Conv[*SignedValidatorAddrAn
 	},
 }
 
-// ValidatorAddrAck tells a peer that the sender holds Version of Validator's announcement.
-type ValidatorAddrAck struct {
-	Validator PublicKey
-	Version   uint64
+// ValidatorAddrMsg is one message on a validator address stream, which carries the announcements
+// of the members of one epoch. Announcement is absent only in the hello that opens the stream.
+type ValidatorAddrMsg struct {
+	Epoch        EpochIndex
+	Announcement utils.Option[*SignedValidatorAddrAnnouncement]
 }
 
-// ValidatorAddrAckConv is a protobuf converter for ValidatorAddrAck.
-var ValidatorAddrAckConv = protoutils.Conv[ValidatorAddrAck, *pb.ValidatorAddrAck]{
-	Encode: func(m ValidatorAddrAck) *pb.ValidatorAddrAck {
-		return &pb.ValidatorAddrAck{
-			Validator: PublicKeyConv.Encode(m.Validator),
-			Version:   new(m.Version),
-		}
-	},
-	Decode: func(m *pb.ValidatorAddrAck) (ValidatorAddrAck, error) {
-		validator, err := PublicKeyConv.DecodeReq(m.Validator)
-		if err != nil {
-			return ValidatorAddrAck{}, fmt.Errorf("validator: %w", err)
-		}
-		if m.Version == nil {
-			return ValidatorAddrAck{}, fmt.Errorf("version: missing")
-		}
-		return ValidatorAddrAck{Validator: validator, Version: *m.Version}, nil
-	},
-}
-
-// ValidatorAddrMsg is one message on the validator address stream: a ValidatorAddrAnnouncementMsg
-// or a ValidatorAddrAck.
-type ValidatorAddrMsg interface {
-	asValidatorAddrMsg() *pb.ValidatorAddrMsg
-}
-
-// ValidatorAddrAnnouncementMsg is a signed announcement as a ValidatorAddrMsg.
-type ValidatorAddrAnnouncementMsg struct {
-	Ann *SignedValidatorAddrAnnouncement
-}
-
-func (m ValidatorAddrAnnouncementMsg) asValidatorAddrMsg() *pb.ValidatorAddrMsg {
-	return &pb.ValidatorAddrMsg{T: &pb.ValidatorAddrMsg_Announcement{Announcement: SignedValidatorAddrAnnouncementConv.Encode(m.Ann)}}
-}
-
-func (m ValidatorAddrAck) asValidatorAddrMsg() *pb.ValidatorAddrMsg {
-	return &pb.ValidatorAddrMsg{T: &pb.ValidatorAddrMsg_Ack{Ack: ValidatorAddrAckConv.Encode(m)}}
-}
-
-// ValidatorAddrMsgConv is a protobuf converter for ValidatorAddrMsg. Decode rejects a message with
-// no variant set, and any variant whose contents do not decode.
+// ValidatorAddrMsgConv is a protobuf converter for ValidatorAddrMsg.
 var ValidatorAddrMsgConv = protoutils.Conv[ValidatorAddrMsg, *pb.ValidatorAddrMsg]{
 	Encode: func(m ValidatorAddrMsg) *pb.ValidatorAddrMsg {
-		return m.asValidatorAddrMsg()
+		return &pb.ValidatorAddrMsg{
+			Epoch:        new(uint64(m.Epoch)),
+			Announcement: SignedValidatorAddrAnnouncementConv.EncodeOpt(m.Announcement),
+		}
 	},
 	Decode: func(m *pb.ValidatorAddrMsg) (ValidatorAddrMsg, error) {
-		switch t := m.T.(type) {
-		case *pb.ValidatorAddrMsg_Announcement:
-			ann, err := SignedValidatorAddrAnnouncementConv.DecodeReq(t.Announcement)
-			if err != nil {
-				return nil, fmt.Errorf("announcement: %w", err)
-			}
-			return ValidatorAddrAnnouncementMsg{Ann: ann}, nil
-		case *pb.ValidatorAddrMsg_Ack:
-			ack, err := ValidatorAddrAckConv.DecodeReq(t.Ack)
-			if err != nil {
-				return nil, fmt.Errorf("ack: %w", err)
-			}
-			return ack, nil
-		case nil:
-			return nil, fmt.Errorf("empty")
-		default:
-			return nil, fmt.Errorf("unknown ValidatorAddrMsg type: %T", t)
+		if m.Epoch == nil {
+			return ValidatorAddrMsg{}, fmt.Errorf("epoch: missing")
 		}
+		ann, err := SignedValidatorAddrAnnouncementConv.DecodeOpt(m.Announcement)
+		if err != nil {
+			return ValidatorAddrMsg{}, fmt.Errorf("announcement: %w", err)
+		}
+		return ValidatorAddrMsg{Epoch: EpochIndex(*m.Epoch), Announcement: ann}, nil
 	},
 }

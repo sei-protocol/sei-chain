@@ -5,6 +5,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	pb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
@@ -58,11 +59,12 @@ var StreamAppQCs = rpc.Register[API](5, "stream_app_qcs",
 	rpc.Msg[*apb.AppQC]{MsgSize: 30 * kB, Window: 20},
 )
 
-// The accept rate is per connection. Each stream gets a fresh receive burst, so this interval bounds how
-// often a peer can refill it.
+// One stream carries the announcements of the members of one Anchor epoch, so a connection runs at most
+// one stream per Anchor epoch at a time. The accept rate is per connection. Each stream gets a fresh
+// receive burst, so this interval bounds how often a peer can refill it.
 var StreamValidatorAddrs = rpc.Register[API](9, "stream_validator_addrs",
-	rpc.Limit{Rate: rate.Every(10 * time.Second), Concurrent: 1},
-	// Both directions carry announcements and acks: each end sends its own table.
+	rpc.Limit{Rate: rate.Every(10 * time.Second), Concurrent: uint64(len(data.Anchor{}.Epochs))},
+	// Both directions carry announcements: each end sends its own table.
 	rpc.Msg[*apb.ValidatorAddrMsg]{MsgSize: 4 * kB, Window: 64},
 	rpc.Msg[*apb.ValidatorAddrMsg]{MsgSize: 4 * kB, Window: 64},
 )

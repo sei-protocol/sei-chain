@@ -13,6 +13,7 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -89,7 +90,7 @@ func (a *ValidatorAddrs) Receive(ann *atypes.SignedValidatorAddrAnnouncement) bo
 	defer a.writes.Unlock()
 	held := a.held.Load()
 	// A version already held is not verified again: the held entry passed verification when it was
-	// stored, and peers repeat their whole table every interval.
+	// stored.
 	if old, ok := held[ann.Key()]; ok && old.Msg().Version >= ann.Msg().Version {
 		return true
 	}
@@ -121,30 +122,17 @@ func (a *ValidatorAddrs) Retain(keep func(atypes.PublicKey) bool) {
 	}
 }
 
-// validatorAddrInterval is how often a stream pushes the full table. An announcement a peer refused
-// reaches it within one interval.
+// validatorAddrInterval is the period over which a stream's receive budget refills by one table.
 const validatorAddrInterval = 10 * time.Second
 
-// validatorAddrTableBound is the most announcements a table holds: one for each possible member
-// of each Anchor epoch.
-const validatorAddrTableBound = len(data.Anchor{}.Epochs) * atypes.MaxValidators
+// validatorAddrRate is the refill rate of a stream's receive budget: one announcement per member of an
+// epoch's largest possible committee per validatorAddrInterval. Messages beyond the budget are held
+// back, not read: the receiver waits for a token before it reads.
+var validatorAddrRate = rate.Every(validatorAddrInterval / atypes.MaxValidators)
 
-// validatorAddrRotationBound is the most announcements a table holds during an epoch rotation, when
-// the departing epoch's members remain until Retain runs.
-const validatorAddrRotationBound = validatorAddrTableBound + atypes.MaxValidators
-
-// validatorAddrRate is the refill rate of a stream's receive budget: two rotation-sized tables per
-// validatorAddrInterval, one for announcements and one for the acks a peer sends back for them.
-// Messages beyond the budget are held back, not read: the receiver waits for a token before it reads.
-//
-// A connection serves one stream at a time and accepts at most one per interval, and each stream
-// starts with a full validatorAddrBurst, so a peer that reopens its stream every interval is admitted
-// about twice the per-interval budget.
-var validatorAddrRate = rate.Every(validatorAddrInterval / time.Duration(2*validatorAddrRotationBound))
-
-// validatorAddrBurst is the most messages a stream admits at once: the peer's rotation-sized table plus
-// the acks for ours.
-const validatorAddrBurst = 2 * validatorAddrRotationBound
+// validatorAddrBurst is the most messages a stream admits at once: the hello and one announcement
+// per member of an epoch's largest possible committee.
+const validatorAddrBurst = 1 + atypes.MaxValidators
 
 // validatorAddrStream is a validator address stream as seen from either end of a connection.
 type validatorAddrStream = rpc.Stream[*apb.ValidatorAddrMsg, *apb.ValidatorAddrMsg]
@@ -153,256 +141,200 @@ type validatorAddrStream = rpc.Stream[*apb.ValidatorAddrMsg, *apb.ValidatorAddrM
 // connection is closed for it.
 var errValidatorAddrViolation = errors.New("validator address protocol violation")
 
-// serverStreamValidatorAddrs serves each validator address stream a dialing peer opens. A stream that
-// fails ends only itself, so the serve loop keeps accepting the peer's next one, unless the peer
-// violated the protocol.
-func (x *Service) serverStreamValidatorAddrs(ctx context.Context, server rpc.Server[API]) (err error) {
-	defer func() { err = endValidatorAddrExchange(ctx, err) }()
-	return StreamValidatorAddrs.Serve(ctx, server, func(ctx context.Context, stream validatorAddrStream) (err error) {
-		defer func() { err = endValidatorAddrExchange(ctx, err) }()
-		return x.exchangeValidatorAddrs(ctx, stream)
+// errEpochLeftAnchor marks the end of the Anchor's retention of the epoch a stream carries.
+var errEpochLeftAnchor = errors.New("epoch left the anchor")
+
+// serverStreamValidatorAddrs serves the validator address streams the peer opens: one for each epoch
+// in the peer's Anchor. Any stream failure other than the peer closing its end ends the connection.
+func (x *Service) serverStreamValidatorAddrs(ctx context.Context, server rpc.Server[API]) error {
+	return StreamValidatorAddrs.Serve(ctx, server, func(ctx context.Context, stream validatorAddrStream) error {
+		return endEpochStream(x.serveEpochValidatorAddrs(ctx, stream))
 	})
 }
 
-// clientStreamValidatorAddrs runs the stream to the peer that was dialed. Once it ends it is not
-// reopened until the next connection.
-func (x *Service) clientStreamValidatorAddrs(ctx context.Context, client rpc.Client[API]) (err error) {
-	defer func() { err = endValidatorAddrExchange(ctx, err) }()
+// serveEpochValidatorAddrs serves the stream a peer opened, for the epoch its hello names.
+func (x *Service) serveEpochValidatorAddrs(ctx context.Context, stream validatorAddrStream) error {
+	limiter := rate.NewLimiter(validatorAddrRate, validatorAddrBurst)
+	hello, err := recvValidatorAddrMsg(ctx, stream, limiter)
+	if err != nil {
+		return err
+	}
+	if hello.Announcement.IsPresent() {
+		return fmt.Errorf("%w: the first message carries an announcement", errValidatorAddrViolation)
+	}
+	return x.exchangeValidatorAddrs(ctx, stream, hello.Epoch, limiter)
+}
+
+// clientStreamValidatorAddrs runs the validator address stream for each epoch in the Anchor, opening
+// it when the epoch enters the Anchor. A stream that ends is not reopened. Any stream failure
+// other than the peer closing its end ends the connection.
+func (x *Service) clientStreamValidatorAddrs(ctx context.Context, client rpc.Client[API]) error {
+	anchor := x.data.Anchor()
+	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		opened := map[atypes.EpochIndex]bool{}
+		for {
+			current, err := anchor.Wait(ctx, func(a data.Anchor) bool {
+				for _, epoch := range a.Epochs {
+					if !opened[epoch.EpochIndex()] {
+						return true
+					}
+				}
+				return false
+			})
+			if err != nil {
+				return err
+			}
+			for _, epoch := range current.Epochs {
+				index := epoch.EpochIndex()
+				if opened[index] {
+					continue
+				}
+				opened[index] = true
+				s.Spawn(func() error { return endEpochStream(x.openEpochValidatorAddrs(ctx, client, index)) })
+			}
+		}
+	})
+}
+
+// openEpochValidatorAddrs opens the stream for epoch index to the peer that was dialed.
+func (x *Service) openEpochValidatorAddrs(ctx context.Context, client rpc.Client[API], index atypes.EpochIndex) error {
 	stream, err := StreamValidatorAddrs.Call(ctx, client)
 	if err != nil {
 		return fmt.Errorf("client.StreamValidatorAddrs(): %w", err)
 	}
 	defer stream.Close()
-	return x.exchangeValidatorAddrs(ctx, stream)
+	hello := atypes.ValidatorAddrMsg{Epoch: index}
+	if err := stream.Send(ctx, atypes.ValidatorAddrMsgConv.Encode(hello)); err != nil {
+		return fmt.Errorf("stream.Send(): %w", err)
+	}
+	limiter := rate.NewLimiter(validatorAddrRate, validatorAddrBurst)
+	return x.exchangeValidatorAddrs(ctx, stream, index, limiter)
 }
 
-// endValidatorAddrExchange returns a protocol violation, which closes the connection. Any other error
-// is logged and returns nil, so only the gossip exchange ends.
-func endValidatorAddrExchange(ctx context.Context, err error) error {
-	if errors.Is(err, errValidatorAddrViolation) {
+// endEpochStream returns nil for a stream that ended because its epoch left an Anchor, here or at the
+// peer, and err otherwise. Every stream's result passes through it exactly once.
+func endEpochStream(err error) error {
+	if errors.Is(err, mux.ErrRemoteClosed) || errors.Is(err, errEpochLeftAnchor) {
+		return nil
+	}
+	return err
+}
+
+// exchangeValidatorAddrs runs both directions of the stream for epoch index until one of them fails or
+// the epoch leaves the Anchor. It returns nil at once if the Anchor has already moved past the epoch.
+func (x *Service) exchangeValidatorAddrs(ctx context.Context, stream validatorAddrStream, index atypes.EpochIndex, limiter *rate.Limiter) error {
+	anchor := x.data.Anchor()
+	// Nothing is sent or read before the local Anchor holds the epoch. A peer behind us waits the same way
+	// before it reads, so what we send is never refused for want of the epoch. This is why nothing is
+	// retransmitted.
+	current, err := anchor.Wait(ctx, func(a data.Anchor) bool {
+		return a.Epoch(index).IsPresent() || a.Epochs[0].EpochIndex() > index
+	})
+	if err != nil {
 		return err
 	}
-	if err != nil && ctx.Err() == nil {
-		logger.Warn("validator address exchange ended", "err", err)
+	epoch, ok := current.Epoch(index).Get()
+	if !ok {
+		return nil
 	}
-	// Gossip is not needed for consensus, so the scope running the exchange keeps its consensus streams.
-	return nil
-}
-
-// peerHolds is one stream's record of what the peer holds: the newest version of each validator the
-// peer sent us or acked, the acks owed to it, and the announcements queued to send it.
-type peerHolds struct {
-	state utils.Watch[*peerState]
-}
-
-// peerState is guarded by peerHolds.state.
-type peerState struct {
-	// versions are the newest version of each validator the peer sent or acked. Entries stay after
-	// Retain drops their validator, until the stream closes.
-	versions map[atypes.PublicKey]uint64
-	// acks are the versions the peer sent that are owed an ack, until the next flush.
-	acks map[atypes.PublicKey]uint64
-	// queued are the announcements to send the peer, one per validator, until the next flush.
-	queued map[atypes.PublicKey]*atypes.SignedValidatorAddrAnnouncement
-}
-
-func newPeerHolds() *peerHolds {
-	return &peerHolds{
-		state: utils.NewWatch(&peerState{
-			versions: map[atypes.PublicKey]uint64{},
-			acks:     map[atypes.PublicKey]uint64{},
-			queued:   map[atypes.PublicKey]*atypes.SignedValidatorAddrAnnouncement{},
-		}),
-	}
-}
-
-// received offers ann to accept and, if accept takes it, notes that the peer sent ann and owes it an ack,
-// including when the peer resends a version it already sent.
-func (p *peerHolds) received(ann *atypes.SignedValidatorAddrAnnouncement, accept func() bool) {
-	for s, ctrl := range p.state.Lock() {
-		if !accept() {
-			return
-		}
-		key, version := ann.Key(), ann.Msg().Version
-		s.versions[key] = max(s.versions[key], version)
-		s.acks[key] = max(s.acks[key], version)
-		ctrl.Updated()
-	}
-}
-
-// queue queues each announcement in anns that the peer does not hold, replacing any queued announcement
-// of the same validator.
-func (p *peerHolds) queue(anns []*atypes.SignedValidatorAddrAnnouncement) {
-	for s, ctrl := range p.state.Lock() {
-		queued := false
-		for _, ann := range anns {
-			key, version := ann.Key(), ann.Msg().Version
-			if held, ok := s.versions[key]; ok && held >= version {
-				continue
-			}
-			s.queued[key] = ann
-			queued = true
-		}
-		if queued {
-			ctrl.Updated()
-		}
-	}
-}
-
-// takeQueued returns the queued announcements the peer still does not hold, and clears the queue.
-func (p *peerHolds) takeQueued() []*atypes.SignedValidatorAddrAnnouncement {
-	for s := range p.state.Lock() {
-		anns := make([]*atypes.SignedValidatorAddrAnnouncement, 0, len(s.queued))
-		for key, ann := range s.queued {
-			if held, ok := s.versions[key]; ok && held >= ann.Msg().Version {
-				continue
-			}
-			anns = append(anns, ann)
-		}
-		clear(s.queued)
-		return anns
-	}
-	panic("unreachable")
-}
-
-// awaitWork returns once an ack or an announcement is queued, or once ctx ends.
-func (p *peerHolds) awaitWork(ctx context.Context) error {
-	for s, ctrl := range p.state.Lock() {
-		return ctrl.WaitUntil(ctx, func() bool { return len(s.acks) > 0 || len(s.queued) > 0 })
-	}
-	panic("unreachable")
-}
-
-// acked notes that the peer holds version of validator. An ack is not itself acked.
-func (p *peerHolds) acked(validator atypes.PublicKey, version uint64) {
-	for s := range p.state.Lock() {
-		s.versions[validator] = max(s.versions[validator], version)
-	}
-}
-
-// takeAcks returns the acks owed since the last call.
-func (p *peerHolds) takeAcks() []atypes.ValidatorAddrAck {
-	for s := range p.state.Lock() {
-		acks := make([]atypes.ValidatorAddrAck, 0, len(s.acks))
-		for validator, version := range s.acks {
-			acks = append(acks, atypes.ValidatorAddrAck{Validator: validator, Version: version})
-		}
-		clear(s.acks)
-		return acks
-	}
-	panic("unreachable")
-}
-
-// encodeAnnouncement wraps ann as a message on the validator address stream.
-func encodeAnnouncement(ann *atypes.SignedValidatorAddrAnnouncement) *apb.ValidatorAddrMsg {
-	return atypes.ValidatorAddrMsgConv.Encode(atypes.ValidatorAddrAnnouncementMsg{Ann: ann})
-}
-
-// encodeAck wraps ack as a message on the validator address stream.
-func encodeAck(ack atypes.ValidatorAddrAck) *apb.ValidatorAddrMsg {
-	return atypes.ValidatorAddrMsgConv.Encode(ack)
-}
-
-// exchangeValidatorAddrs runs both directions of the stream until one of them fails.
-func (x *Service) exchangeValidatorAddrs(ctx context.Context, stream validatorAddrStream) error {
-	peer := newPeerHolds()
-	recv := rate.NewLimiter(validatorAddrRate, validatorAddrBurst)
+	// sent is the newest version of each validator the peer is known to hold on this stream, because we
+	// sent it or the peer did. It dies with the stream.
+	sent := utils.NewMutex(map[atypes.PublicKey]uint64{})
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.Spawn(func() error { return x.queueValidatorAddrs(ctx, peer) })
-		s.Spawn(func() error { return x.sendValidatorAddrs(ctx, stream, peer) })
-		s.Spawn(func() error { return x.receiveValidatorAddrs(ctx, stream, peer, recv) })
+		s.Spawn(func() error {
+			_, err := anchor.Wait(ctx, func(a data.Anchor) bool { return !a.Epoch(index).IsPresent() })
+			if err != nil {
+				return err
+			}
+			return errEpochLeftAnchor
+		})
+		s.Spawn(func() error { return x.sendValidatorAddrs(ctx, stream, epoch, &sent) })
+		s.Spawn(func() error { return x.receiveValidatorAddrs(ctx, stream, epoch, &sent, limiter) })
 		return nil
 	})
 }
 
-// queueValidatorAddrs queues the announcements the peer does not hold. Each validatorAddrInterval starts
-// with the whole table, which resends announcements the peer has not acked, such as ones it refused.
-// Within an interval, a table change queues only the announcements whose version it has not queued.
-func (x *Service) queueValidatorAddrs(ctx context.Context, peer *peerHolds) error {
-	watch := x.validatorAddrs.WatchAnnouncements()
-	for {
-		intervalCtx, cancel := context.WithTimeout(ctx, validatorAddrInterval)
-		queued := map[atypes.PublicKey]uint64{}
-		// Iter calls the function with the current set, then with each newer set, and returns when intervalCtx ends.
-		_ = watch.Iter(intervalCtx, func(_ context.Context, anns []*atypes.SignedValidatorAddrAnnouncement) error {
-			changed := make([]*atypes.SignedValidatorAddrAnnouncement, 0, len(anns))
-			for _, ann := range anns {
-				key, version := ann.Key(), ann.Msg().Version
-				if v, ok := queued[key]; ok && v >= version {
-					continue
-				}
-				queued[key] = version
-				changed = append(changed, ann)
+// sendValidatorAddrs sends the peer each announcement of a member of epoch that the table holds and the
+// peer is not known to hold, as the table changes.
+func (x *Service) sendValidatorAddrs(ctx context.Context, stream validatorAddrStream, epoch *atypes.Epoch, sent *utils.Mutex[map[atypes.PublicKey]uint64]) error {
+	return x.validatorAddrs.WatchAnnouncements().Iter(ctx, func(_ context.Context, anns []*atypes.SignedValidatorAddrAnnouncement) error {
+		// The context Iter passes ends once the table changes again, which must not drop the sends that remain
+		// for this snapshot, so sends use ctx.
+		for _, ann := range anns {
+			if !epoch.Committee().HasReplica(ann.Key()) || peerHolds(sent, ann) {
+				continue
 			}
-			peer.queue(changed)
-			return nil
-		})
-		cancel()
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-	}
-}
-
-// sendValidatorAddrs sends the acks and queued announcements as they arrive.
-func (x *Service) sendValidatorAddrs(ctx context.Context, stream validatorAddrStream, peer *peerHolds) error {
-	for {
-		if err := peer.awaitWork(ctx); err != nil {
-			return err
-		}
-		if err := sendAcks(ctx, stream, peer); err != nil {
-			return err
-		}
-		for _, ann := range peer.takeQueued() {
-			if err := stream.Send(ctx, encodeAnnouncement(ann)); err != nil {
+			msg := atypes.ValidatorAddrMsg{Epoch: epoch.EpochIndex(), Announcement: utils.Some(ann)}
+			if err := stream.Send(ctx, atypes.ValidatorAddrMsgConv.Encode(msg)); err != nil {
 				return fmt.Errorf("stream.Send(): %w", err)
 			}
+			noteHeld(sent, ann)
 		}
-	}
+		return nil
+	})
 }
 
-// sendAcks sends every ack owed to the peer.
-func sendAcks(ctx context.Context, stream validatorAddrStream, peer *peerHolds) error {
-	for _, ack := range peer.takeAcks() {
-		if err := stream.Send(ctx, encodeAck(ack)); err != nil {
-			return fmt.Errorf("stream.Send(): %w", err)
-		}
-	}
-	return nil
-}
-
-// receiveValidatorAddrs hands each announcement from the peer to the table and records each ack. It
-// waits for a token before each read, so a peer beyond validatorAddrRate is held back by the stream's
-// flow control rather than having messages discarded.
-func (x *Service) receiveValidatorAddrs(ctx context.Context, stream validatorAddrStream, peer *peerHolds, limiter *rate.Limiter) error {
+// receiveValidatorAddrs hands each announcement from the peer to the table. It waits for a token before
+// each read, so a peer beyond validatorAddrRate is held back by the stream's flow control rather than
+// having messages discarded.
+func (x *Service) receiveValidatorAddrs(ctx context.Context, stream validatorAddrStream, epoch *atypes.Epoch, sent *utils.Mutex[map[atypes.PublicKey]uint64], limiter *rate.Limiter) error {
 	for {
-		if err := limiter.Wait(ctx); err != nil {
+		msg, err := recvValidatorAddrMsg(ctx, stream, limiter)
+		if err != nil {
 			return err
 		}
-		raw, err := stream.Recv(ctx)
-		if errors.Is(err, rpc.ErrMalformedMsg) {
+		ann, ok := msg.Announcement.Get()
+		if !ok {
+			return fmt.Errorf("%w: announcement missing", errValidatorAddrViolation)
+		}
+		if msg.Epoch != epoch.EpochIndex() {
+			return fmt.Errorf("%w: epoch %v on the stream of epoch %v", errValidatorAddrViolation, msg.Epoch, epoch.EpochIndex())
+		}
+		if !epoch.Committee().HasReplica(ann.Key()) {
+			return fmt.Errorf("%w: signer is not a member of epoch %v", errValidatorAddrViolation, epoch.EpochIndex())
+		}
+		if err := ann.VerifySig(); err != nil {
 			return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 		}
-		if err != nil {
-			return fmt.Errorf("stream.Recv(): %w", err)
-		}
-		msg, err := atypes.ValidatorAddrMsgConv.Decode(raw)
-		if err != nil {
-			return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
-		}
-		switch msg := msg.(type) {
-		case atypes.ValidatorAddrAnnouncementMsg:
-			// The record is written under the same lock that covers the table offer, so queueValidatorAddrs
-			// cannot see the new table entry before the record names this peer as its source.
-			peer.received(msg.Ann, func() bool { return x.validatorAddrs.Receive(msg.Ann) })
-		case atypes.ValidatorAddrAck:
-			// An ack is honored only for a version this table holds. A peer that acks more than
-			// this node holds would otherwise suppress versions this node could send it.
-			if held, ok := x.validatorAddrs.HeldVersion(msg.Validator); ok && msg.Version <= held {
-				peer.acked(msg.Validator, msg.Version)
-			}
-		default:
-			return fmt.Errorf("%w: unknown message type %T", errValidatorAddrViolation, msg)
-		}
+		// The peer holds ann, so it is noted before the table sees it: sendValidatorAddrs then does not
+		// echo it back. If the table refuses ann, nothing is lost: the peer's version is final.
+		noteHeld(sent, ann)
+		x.validatorAddrs.Receive(ann)
+	}
+}
+
+// recvValidatorAddrMsg returns the next message on the stream once limiter allows a read. A message that
+// does not decode is a protocol violation.
+func recvValidatorAddrMsg(ctx context.Context, stream validatorAddrStream, limiter *rate.Limiter) (atypes.ValidatorAddrMsg, error) {
+	if err := limiter.Wait(ctx); err != nil {
+		return atypes.ValidatorAddrMsg{}, err
+	}
+	raw, err := stream.Recv(ctx)
+	if errors.Is(err, rpc.ErrMalformedMsg) {
+		return atypes.ValidatorAddrMsg{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
+	}
+	if err != nil {
+		return atypes.ValidatorAddrMsg{}, fmt.Errorf("stream.Recv(): %w", err)
+	}
+	msg, err := atypes.ValidatorAddrMsgConv.Decode(raw)
+	if err != nil {
+		return atypes.ValidatorAddrMsg{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
+	}
+	return msg, nil
+}
+
+// peerHolds reports whether the peer is known to hold ann or a newer announcement of its validator.
+func peerHolds(sent *utils.Mutex[map[atypes.PublicKey]uint64], ann *atypes.SignedValidatorAddrAnnouncement) bool {
+	for held := range sent.Lock() {
+		version, ok := held[ann.Key()]
+		return ok && version >= ann.Msg().Version
+	}
+	panic("unreachable")
+}
+
+// noteHeld records that the peer holds ann.
+func noteHeld(sent *utils.Mutex[map[atypes.PublicKey]uint64], ann *atypes.SignedValidatorAddrAnnouncement) {
+	for held := range sent.Lock() {
+		held[ann.Key()] = max(held[ann.Key()], ann.Msg().Version)
 	}
 }
