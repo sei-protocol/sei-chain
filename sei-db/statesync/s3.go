@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -27,11 +29,18 @@ const unmatchedVersion = `"00000000000000000000000000000000"`
 // errConditionsIgnored is the error of a bucket that writes an object whose If-Match is not met.
 var errConditionsIgnored = errors.New("the bucket ignores If-Match, which the archive upload needs")
 
+// ErrUnsignedDenied is the error of an unsigned request that S3 refuses. Without s3:ListBucket, S3
+// refuses a key that has no object as it refuses a key it does not grant.
+var ErrUnsignedDenied = errors.New("the bucket refused an unsigned request: it grants no public read of the key, or has no object at it")
+
 // S3Store is an ObjectStore in one S3 bucket.
 type S3Store struct {
 	bucket   string
 	client   *s3.Client
 	uploader *transfermanager.Client
+	// unsigned is the error of the AWS SDK default chain when the store sends unsigned requests,
+	// and nil when it signs them.
+	unsigned error
 }
 
 var _ ObjectStore = (*S3Store)(nil)
@@ -40,11 +49,19 @@ var _ ObjectStore = (*S3Store)(nil)
 // and the region from region, or from the AWS SDK default configuration when region is empty. It
 // returns an error when neither gives a region.
 func NewS3Store(ctx context.Context, bucket, region string) (*S3Store, error) {
-	return newS3Store(ctx, bucket, region)
+	return newS3Store(ctx, bucket, region, false)
 }
 
-// newS3Store is NewS3Store with options for the S3 client.
-func newS3Store(ctx context.Context, bucket, region string, clientOpts ...func(*s3.Options)) (*S3Store, error) {
+// NewS3ReadStore is NewS3Store for downloads from a bucket that may grant public read. When the AWS
+// SDK default chain gives no credentials, the store sends unsigned requests, and Unsigned reports
+// why.
+func NewS3ReadStore(ctx context.Context, bucket, region string) (*S3Store, error) {
+	return newS3Store(ctx, bucket, region, true)
+}
+
+// newS3Store is NewS3Store, or NewS3ReadStore when allowUnsigned is set, with options for the S3
+// client.
+func newS3Store(ctx context.Context, bucket, region string, allowUnsigned bool, clientOpts ...func(*s3.Options)) (*S3Store, error) {
 	if bucket == "" {
 		return nil, errors.New("s3 bucket is empty")
 	}
@@ -59,11 +76,34 @@ func newS3Store(ctx context.Context, bucket, region string, clientOpts ...func(*
 	if cfg.Region == "" {
 		return nil, fmt.Errorf("s3 bucket %s: no AWS region is configured", bucket)
 	}
+	var unsigned error
+	if allowUnsigned {
+		if unsigned, err = unsignIfNoCredentials(ctx, &cfg); err != nil {
+			return nil, err
+		}
+	}
 	client := s3.NewFromConfig(cfg, clientOpts...)
 	uploader := transfermanager.New(client, func(o *transfermanager.Options) {
 		o.FailTimeout = abortTimeout
 	})
-	return &S3Store{bucket: bucket, client: client, uploader: uploader}, nil
+	return &S3Store{bucket: bucket, client: client, uploader: uploader, unsigned: unsigned}, nil
+}
+
+// unsignIfNoCredentials makes cfg send unsigned requests when its credentials provider gives no
+// credentials, and returns the error of that provider. It returns nil, and leaves cfg as it is,
+// when the provider gives credentials. It returns an error only when ctx is done.
+func unsignIfNoCredentials(ctx context.Context, cfg *aws.Config) (unsigned error, err error) {
+	if cfg.Credentials == nil {
+		unsigned = errors.New("no AWS credentials provider")
+	} else if _, unsigned = cfg.Credentials.Retrieve(ctx); unsigned == nil {
+		return nil, nil
+	}
+	// A canceled lookup says nothing about the credentials, so it does not fall back.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cfg.Credentials = aws.AnonymousCredentials{}
+	return unsigned, nil
 }
 
 // Put uploads the object at key, in parts when it is large.
@@ -128,7 +168,7 @@ func (s *S3Store) Get(ctx context.Context, key string) (io.ReadCloser, ObjectInf
 		if errors.As(err, &noKey) {
 			return nil, ObjectInfo{}, fmt.Errorf("%s: %w", s.url(key), ErrObjectNotFound)
 		}
-		return nil, ObjectInfo{}, fmt.Errorf("download %s: %w", s.url(key), err)
+		return nil, ObjectInfo{}, s.requestError("download", key, err)
 	}
 	return out.Body, ObjectInfo{Version: aws.ToString(out.ETag), Modified: aws.ToTime(out.LastModified)}, nil
 }
@@ -144,9 +184,25 @@ func (s *S3Store) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 		if errors.As(err, &notFound) {
 			return ObjectInfo{}, fmt.Errorf("%s: %w", s.url(key), ErrObjectNotFound)
 		}
-		return ObjectInfo{}, fmt.Errorf("stat %s: %w", s.url(key), err)
+		return ObjectInfo{}, s.requestError("stat", key, err)
 	}
 	return ObjectInfo{Version: aws.ToString(out.ETag), Modified: aws.ToTime(out.LastModified)}, nil
+}
+
+// requestError returns the error of a failed op on the object at key. It wraps
+// ErrUnsignedDenied when the store sends unsigned requests and S3 answers 403 Forbidden.
+func (s *S3Store) requestError(op, key string, err error) error {
+	var resp *awshttp.ResponseError
+	if s.unsigned != nil && errors.As(err, &resp) && resp.HTTPStatusCode() == http.StatusForbidden {
+		return fmt.Errorf("%s %s: %w: %w", op, s.url(key), ErrUnsignedDenied, err)
+	}
+	return fmt.Errorf("%s %s: %w", op, s.url(key), err)
+}
+
+// Unsigned returns the error of the AWS SDK default chain when the store sends unsigned requests,
+// and nil when it signs them.
+func (s *S3Store) Unsigned() error {
+	return s.unsigned
 }
 
 // Region returns the AWS region of the store.

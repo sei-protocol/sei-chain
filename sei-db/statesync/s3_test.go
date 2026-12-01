@@ -32,11 +32,14 @@ type fakeS3 struct {
 	conflicts        int
 	// uploads holds the multipart uploads that are started and not aborted.
 	uploads map[string]bool
+	// signed holds, for each request in order, whether it carried an Authorization header.
+	signed []bool
 }
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.signed = append(f.signed, r.Header.Get("Authorization") != "")
 	if f.deny[r.Method] {
 		writeS3Error(w, http.StatusForbidden, "AccessDenied")
 		return
@@ -123,6 +126,19 @@ func isolateAWSConfig(t *testing.T) {
 	t.Setenv("AWS_SESSION_TOKEN", "")
 }
 
+// removeAWSCredentials leaves the AWS SDK default chain with no credentials: no static keys, no web
+// identity, no container endpoint, and no EC2 instance metadata.
+func removeAWSCredentials(t *testing.T) {
+	for _, name := range []string{
+		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+		"AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN",
+		"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+	} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+}
+
 func newFakeS3Store(t *testing.T) *S3Store {
 	t.Helper()
 	store, _ := newFakeS3StoreWith(t)
@@ -134,10 +150,23 @@ func newFakeS3Store(t *testing.T) *S3Store {
 func newFakeS3StoreWith(t *testing.T, opts ...func(*s3.Options)) (*S3Store, *fakeS3) {
 	t.Helper()
 	isolateAWSConfig(t)
+	return startFakeS3(t, false, opts...)
+}
+
+// newFakeS3ReadStore returns a store of NewS3ReadStore on a new fakeS3, and the fakeS3. It takes the
+// credentials of the environment as the test leaves it.
+func newFakeS3ReadStore(t *testing.T) (*S3Store, *fakeS3) {
+	t.Helper()
+	return startFakeS3(t, true)
+}
+
+// startFakeS3 returns an S3Store on a new fakeS3, and the fakeS3.
+func startFakeS3(t *testing.T, allowUnsigned bool, opts ...func(*s3.Options)) (*S3Store, *fakeS3) {
+	t.Helper()
 	fake := &fakeS3{objects: map[string]memObject{}, deny: map[string]bool{}, uploads: map[string]bool{}}
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
-	store, err := newS3Store(t.Context(), testBucket, "eu-central-1", func(o *s3.Options) {
+	store, err := newS3Store(t.Context(), testBucket, "eu-central-1", allowUnsigned, func(o *s3.Options) {
 		o.BaseEndpoint = aws.String(srv.URL)
 		o.UsePathStyle = true
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
@@ -333,4 +362,81 @@ func TestNewS3StoreNeedsABucket(t *testing.T) {
 	_, err := NewS3Store(t.Context(), "", "eu-central-1")
 
 	require.Error(t, err)
+}
+
+func TestS3ReadStoreSignsWithCredentials(t *testing.T) {
+	isolateAWSConfig(t)
+	store, fake := newFakeS3ReadStore(t)
+	fake.objects["k"] = memObject{data: []byte("v"), version: `"1"`, modified: time.Now()}
+
+	body, _, err := store.Get(t.Context(), "k")
+	require.NoError(t, err)
+	require.NoError(t, body.Close())
+
+	require.NoError(t, store.Unsigned())
+	require.Equal(t, []bool{true}, fake.signed)
+}
+
+func TestS3ReadStoreWithoutCredentialsSendsUnsignedRequests(t *testing.T) {
+	isolateAWSConfig(t)
+	removeAWSCredentials(t)
+	store, fake := newFakeS3ReadStore(t)
+	fake.objects["k"] = memObject{data: []byte("v"), version: `"1"`, modified: time.Now()}
+
+	body, _, err := store.Get(t.Context(), "k")
+	require.NoError(t, err)
+	data, err := io.ReadAll(body)
+	require.NoError(t, err)
+	require.NoError(t, body.Close())
+
+	require.Equal(t, "v", string(data))
+	require.Error(t, store.Unsigned())
+	require.Equal(t, []bool{false}, fake.signed)
+}
+
+func TestS3ReadStoreReportsARefusedUnsignedRequest(t *testing.T) {
+	isolateAWSConfig(t)
+	removeAWSCredentials(t)
+	store, fake := newFakeS3ReadStore(t)
+	fake.deny[http.MethodGet] = true
+
+	_, _, err := store.Get(t.Context(), "k")
+
+	require.ErrorIs(t, err, ErrUnsignedDenied)
+	require.ErrorContains(t, err, "AccessDenied")
+}
+
+func TestS3StoreDoesNotReportASignedRefusalAsUnsigned(t *testing.T) {
+	store, fake := newFakeS3StoreWith(t)
+	fake.deny[http.MethodGet] = true
+
+	_, _, err := store.Get(t.Context(), "k")
+
+	require.ErrorContains(t, err, "AccessDenied")
+	require.NotErrorIs(t, err, ErrUnsignedDenied)
+}
+
+func TestS3StoreWithoutCredentialsSendsNothing(t *testing.T) {
+	isolateAWSConfig(t)
+	removeAWSCredentials(t)
+	store, fake := startFakeS3(t, false)
+
+	_, _, err := store.Get(t.Context(), "k")
+
+	require.Error(t, err)
+	require.NoError(t, store.Unsigned())
+	require.Empty(t, fake.signed)
+	_, err = store.CredentialSource(t.Context())
+	require.Error(t, err)
+}
+
+func TestNewS3ReadStoreDoesNotFallBackWhenTheContextIsDone(t *testing.T) {
+	isolateAWSConfig(t)
+	removeAWSCredentials(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := NewS3ReadStore(ctx, testBucket, "eu-central-1")
+
+	require.ErrorIs(t, err, context.Canceled)
 }
