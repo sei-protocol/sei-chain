@@ -1,11 +1,14 @@
 package evmonly
 
 import (
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +26,7 @@ func TestGenesisAllocCreditsOnlyItsHeight(t *testing.T) {
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: ctx})
 		require.NoError(t, err)
 		if number == 1 {
-			require.Len(t, result.ChangeSet.Accounts, 2)
+			require.Len(t, result.ChangeSet.Accounts, 2+len(ProtocolAccounts()))
 		} else {
 			require.Empty(t, result.ChangeSet.Accounts, "block %d credits nothing", number)
 		}
@@ -40,6 +43,19 @@ func TestGenesisAllocRefusesMissingAccountState(t *testing.T) {
 	})
 }
 
+func TestGenesisAllocRefusesAProtocolAccount(t *testing.T) {
+	alloc := WithGenesisAlloc(1, map[common.Address]GenesisAccount{params.HistoryStorageAddress: {Balance: uint256.NewInt(5)}})
+	require.Panics(t, func() {
+		NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(NewMemoryState()), alloc)
+	})
+}
+
+func TestGenesisAllocWithoutBalancesAcceptsMissingAccountState(t *testing.T) {
+	require.NotPanics(t, func() {
+		NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(NewMemoryState()), WithMissingAccountState(NewMemoryState()), WithGenesisAlloc(1, nil))
+	})
+}
+
 func TestGenesisAllocFundsItsBlocksTransactions(t *testing.T) {
 	key, err := crypto.HexToECDSA(behaviorAnvilKey0)
 	require.NoError(t, err)
@@ -49,7 +65,7 @@ func TestGenesisAllocFundsItsBlocksTransactions(t *testing.T) {
 	executor := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(NewMemoryState()),
 		WithGenesisAlloc(1, map[common.Address]GenesisAccount{sender: {Balance: uint256.NewInt(behaviorSenderFunds)}}))
 
-	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(big.NewInt(testChainID)), Txs: [][]byte{tx}})
+	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(big.NewInt(testChainID)), Txs: []abevm.RawTx{tx}})
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), result.Txs[0].Status, result.Txs[0].Err)
 }

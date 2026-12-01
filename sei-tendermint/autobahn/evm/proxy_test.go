@@ -25,7 +25,7 @@ type testEVMApp struct {
 	gotGasCap    uint64
 	gotHeader    BlockRef
 	gotHeight    int64
-	gotTxs       [][]byte
+	gotTxs       []RawTx
 	gotOverrides CallOverrides
 	released     int
 }
@@ -97,7 +97,7 @@ func (app *testEVMApp) EvmNextBaseFee() *big.Int            { return testNextBas
 func (app *testEVMApp) EvmGasLimit() uint64                 { return 35_000_000 }
 func (app *testEVMApp) EvmMinGasPrice() *big.Int            { return testMinGasPrice }
 
-func (app *testEVMApp) EvmBlockContext(header BlockRef) (vm.BlockContext, error) {
+func (app *testEVMApp) EvmBlockContext(header BlockRef, _ vm.StateDB) (vm.BlockContext, error) {
 	app.gotHeader = header
 	return vm.BlockContext{BlockNumber: new(big.Int).SetUint64(uint64(header.Height))}, nil
 }
@@ -107,7 +107,7 @@ func (app *testEVMApp) EvmStateAt(_ context.Context, height int64) (*StateHandle
 	return NewStateHandle(&testStateDB{}, func() { app.released++ }), nil
 }
 
-func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, header BlockRef, txs [][]byte) (*StateHandle, error) {
+func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, header BlockRef, txs []RawTx) (*StateHandle, error) {
 	app.gotHeader, app.gotTxs = header, txs
 	return NewStateHandle(&testStateDB{}, func() { app.released++ }), nil
 }
@@ -255,10 +255,10 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 
 	t.Run("trace reads", func(t *testing.T) {
 		header := &ethtypes.Header{Number: big.NewInt(5), Time: 123, ParentHash: common.Hash{9}}
-		txs := [][]byte{{1}, {2}}
+		txs := []RawTx{{1}, {2}}
 
 		// Test: the block context, the state after a block, and the state before a transaction.
-		blockCtx, err := evm.EvmBlockContext(header)
+		blockCtx, err := evm.EvmBlockContext(header, nil)
 		require.NoError(t, err)
 		_, release, err := evm.EvmStateAt(t.Context(), 4)
 		require.NoError(t, err)
@@ -292,7 +292,7 @@ func TestEVMProxyRejectsInvalidHistoricalHeaders(t *testing.T) {
 		require.Error(t, err)
 		_, _, err = evm.EvmCreateAccessListAt(t.Context(), &core.Message{}, header)
 		require.Error(t, err)
-		_, err = evm.EvmBlockContext(header)
+		_, err = evm.EvmBlockContext(header, nil)
 		require.Error(t, err)
 		_, _, err = evm.EvmStateBeforeTx(t.Context(), header, nil)
 		require.Error(t, err)

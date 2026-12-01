@@ -15,6 +15,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -45,6 +46,9 @@ type GigaStorageManager struct {
 
 	// archive is nil when ArchiveConfig is nil.
 	archive archive.ArchivalStore
+
+	// dataLake writes the stores' records to their data lakes. It writes nothing when DataLakeConfig is nil.
+	dataLake *datalake.GigaDataLake
 
 	// stateDB owns the live state DB, the historical state DB and the state WAL they share, along
 	// with the checkpoint schedule those stores run on.
@@ -185,6 +189,14 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		return nil, fmt.Errorf("complete the app hash builder setup at block %d: %w", height, err)
 	}
 
+	timer.SetPhase("data_lake")
+	// Before the garbage collector, which could prune a record the data lake still lacks while it is being written.
+	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore)
+	if err != nil {
+		return nil, fmt.Errorf("open data lake: %w", err)
+	}
+	defer closeOnFailure(&retErr, "data lake", dataLake.Close)
+
 	timer.SetPhase("gc")
 	gc, err := controller.NewStorageGarbageCollector(
 		ctx, cfg.PruningConfig, prunableStores(stateDB, receiptDB, blockStore, hashVault))
@@ -203,6 +215,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		blockStore:     blockStore,
 		receiptDB:      receiptDB,
 		archive:        archiveStore,
+		dataLake:       dataLake,
 		stateDB:        stateDB,
 		gc:             gc,
 		appHashBuilder: appHashBuilder,
@@ -365,6 +378,11 @@ func (m *GigaStorageManager) Close() error {
 	timer.SetPhase("state_sync_proof_export")
 	// Before the block store, which the export reads.
 	m.stateSyncProofExport.stop()
+	timer.SetPhase("data_lake")
+	// Before the stores it reads.
+	if err := m.dataLake.Close(); err != nil {
+		errs = errors.Join(errs, fmt.Errorf("close data lake: %w", err))
+	}
 	timer.SetPhase("gc")
 	if err := m.gc.Close(); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("close storage garbage collector: %w", err))

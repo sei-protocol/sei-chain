@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/cockroachdb/pebble/v2/bloom"
 	"github.com/cockroachdb/pebble/v2/sstable"
@@ -74,7 +76,7 @@ type Database struct {
 	earliestVersion   atomic.Int64
 	earliestVersionMu sync.Mutex
 	// Latest version for db
-	latestVersion atomic.Int64
+	latestVersion tmutils.AtomicSend[int64]
 	// descending indicates whether this DB uses descending-version MVCC
 	// encoding (fresh DBs created by this build) or the legacy
 	// ascending-version encoding (DBs created by the previous build). The
@@ -225,7 +227,7 @@ func OpenDB(dataDir string, config config.StateStoreConfig) (*Database, error) {
 		asyncWriteWG:     sync.WaitGroup{},
 		config:           config,
 		earliestVersion:  atomic.Int64{},
-		latestVersion:    atomic.Int64{},
+		latestVersion:    tmutils.NewAtomicSend(latestVersion),
 		descending:       descending,
 		pendingChanges:   make(chan VersionedChangesets, config.AsyncWriteBuffer),
 		dbName:           dbName,
@@ -233,7 +235,6 @@ func OpenDB(dataDir string, config config.StateStoreConfig) (*Database, error) {
 		pendingChangesQueue: seidbmetrics.NewQueueMeter(
 			meter, "pebble_pending_changes", attribute.String("db", dbName)),
 	}
-	database.latestVersion.Store(latestVersion)
 	database.earliestVersion.Store(earliestVersion)
 
 	if config.KeepRecent < 0 {
@@ -503,14 +504,19 @@ func (db *Database) SetLatestVersion(version int64) error {
 	if version < 0 {
 		return fmt.Errorf("version must be non-negative")
 	}
-	db.latestVersion.Store(version)
 	var ts [VersionSize]byte
 	binary.LittleEndian.PutUint64(ts[:], uint64(version))
 	err := db.storage.Set([]byte(latestVersionKey), ts[:], defaultWriteOpts)
 	if err == nil {
+		db.latestVersion.Store(version)
 		db.operationMetrics.AddWrite(1)
 	}
 	return err
+}
+
+// LatestVersionUpdates observes the highest version available for reads.
+func (db *Database) LatestVersionUpdates() tmutils.AtomicRecv[int64] {
+	return db.latestVersion.Subscribe()
 }
 
 func (db *Database) GetLatestVersion() int64 {

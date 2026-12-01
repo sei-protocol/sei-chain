@@ -43,7 +43,7 @@ func TestEVMOnlyApplicationReplaysTheStateBeforeEachTransaction(t *testing.T) {
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	first := evmOnlyTestBlock(app, 1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0))
 	finalizeEVMOnlyTestBlock(t, app, first)
-	block := [][]byte{
+	block := []abevm.RawTx{
 		signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 1),
 		// A spent nonce: the block rejects it, so it changes nothing.
 		signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 1),
@@ -96,8 +96,11 @@ func TestEVMOnlyApplicationRebuildsABlockContext(t *testing.T) {
 	first := evmOnlyTestBlock(app, 1, oneEVMOnlyTestTx(t))
 	finalizeEVMOnlyTestBlock(t, app, first)
 	header := traceTestHeader(2, first.Hash)
+	parent, err := app.EvmStateAt(t.Context(), 1)
+	require.NoError(t, err)
+	defer parent.Close()
 
-	got, err := app.EvmBlockContext(header)
+	got, err := app.EvmBlockContext(header, parent)
 
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), got.BlockNumber.Uint64())

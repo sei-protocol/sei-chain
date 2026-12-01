@@ -14,7 +14,7 @@ func TestBucketWriterPutsDeletesAndWritesMetadata(t *testing.T) {
 	ctx := context.Background()
 	config := DefaultTestDataLakeConfig(t.TempDir())
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(ctx, storeBucket, config)
+	writer := newBucketWriter(ctx, storeBucket, config, "test")
 	defer writer.Close()
 
 	var puts []*writeResult
@@ -57,7 +57,7 @@ func TestBucketWriterRetriesTransientFailures(t *testing.T) {
 	})
 	config.WriterCount = 1
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), storeBucket, config)
+	writer := newBucketWriter(context.Background(), storeBucket, config, "test")
 	defer writer.Close()
 
 	require.NoError(t, writer.Put(1, testValue(1)).Wait())
@@ -75,7 +75,7 @@ func TestBucketWriterReportsPermanentFailures(t *testing.T) {
 		return nil
 	})
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), storeBucket, config)
+	writer := newBucketWriter(context.Background(), storeBucket, config, "test")
 	defer writer.Close()
 
 	err := writer.Put(1, testValue(1)).Wait()
@@ -96,7 +96,7 @@ func TestBucketWriterRestartsStreamsOnRetry(t *testing.T) {
 		return nil
 	})
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), storeBucket, config)
+	writer := newBucketWriter(context.Background(), storeBucket, config, "test")
 	defer writer.Close()
 
 	value := []byte(strings.Repeat("snapshot", 1000))
@@ -113,7 +113,7 @@ func TestBucketWriterRestartsStreamsOnRetry(t *testing.T) {
 func TestBucketWriterDoesNotRetryStreamFailures(t *testing.T) {
 	config := DefaultTestDataLakeConfig(t.TempDir())
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), storeBucket, config)
+	writer := newBucketWriter(context.Background(), storeBucket, config, "test")
 	defer writer.Close()
 
 	stream := newTestStream([]byte("value"))
@@ -135,7 +135,7 @@ func TestBucketWriterCloseAbandonsUnfinishedOperations(t *testing.T) {
 	})
 	config.WriterCount = 1
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), storeBucket, config)
+	writer := newBucketWriter(context.Background(), storeBucket, config, "test")
 
 	running := newTestStream([]byte("running"))
 	queued := newTestStream([]byte("queued"))

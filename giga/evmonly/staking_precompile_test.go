@@ -14,6 +14,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -61,7 +62,7 @@ func stakingRegistry() precompiles.Registry {
 
 // executeStakingBlock runs txs in block on state, requiring each to succeed and
 // log its event, applies the result, and moves block on to the next.
-func executeStakingBlock(t *testing.T, state *MemoryState, cfg Config, block *BlockContext, closing utils.Option[uint64], txs ...[]byte) *BlockResult {
+func executeStakingBlock(t *testing.T, state *MemoryState, cfg Config, block *BlockContext, closing utils.Option[uint64], txs ...abevm.RawTx) *BlockResult {
 	t.Helper()
 	block.ClosingEpoch = closing
 	result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: *block, Txs: txs})
@@ -126,18 +127,18 @@ func TestStakingPrecompileOCCMatchesSequential(t *testing.T) {
 		keys[i] = key
 	}
 	to := staking.Address
-	sign := func(i int, value *big.Int, method string, args ...interface{}) []byte {
+	sign := func(i int, value *big.Int, method string, args ...interface{}) abevm.RawTx {
 		data, err := staking.ABI.Pack(method, args...)
 		require.NoError(t, err)
 		tx := signLegacyTxWithGasPrice(t, keys[i], chainID, nonces[i], &to, value, data, 2_000_000, big.NewInt(0))
 		nonces[i]++
 		return tx
 	}
-	var delegations [][]byte
+	var delegations []abevm.RawTx
 	for i := range keys {
 		delegations = append(delegations, sign(i, seiWei(int64(5+i)), staking.DelegateMethod, []common.Address{stakingVal1, stakingVal2}[i%2]))
 	}
-	txs := [][]byte{
+	txs := []abevm.RawTx{
 		sign(0, nil, staking.UndelegateMethod, stakingVal1, seiWei(2)),
 		sign(1, nil, staking.UndelegateMethod, stakingVal2, seiWei(3)),
 		sign(2, seiWei(3), staking.DelegateMethod, stakingVal1),

@@ -84,11 +84,17 @@ func writeBlockLedger(t *testing.T, cfg *config.GigaStorageConfig, through uint6
 	defer func() { require.NoError(t, blockStore.Close()) }()
 	rng := utils.TestRng()
 	for height := autobahn.RoadHeight(1); height <= autobahn.RoadHeight(through); height++ {
-		block := autobahn.GenLaneBlock(rng)
-		qc := autobahn.GenFullCommitQCAt(rng, height, 1)
-		qc = autobahn.NewFullCommitQC(qc.QC(), []*autobahn.LaneBlockHeader{block.Header()})
-		require.NoError(t, blockStore.WriteBlock(autobahn.NewRoadBlock(qc, []*autobahn.LaneBlock{block})))
+		writeLedgerBlock(t, rng, blockStore, height)
 	}
+}
+
+// writeLedgerBlock writes a finalized block of road height to blockStore.
+func writeLedgerBlock(t *testing.T, rng utils.Rng, blockStore *blockstore.Store, height autobahn.RoadHeight) {
+	t.Helper()
+	block := autobahn.GenLaneBlock(rng)
+	qc := autobahn.GenFullCommitQCAt(rng, height, 1)
+	qc = autobahn.NewFullCommitQC(qc.QC(), []*autobahn.LaneBlockHeader{block.Header()})
+	require.NoError(t, blockStore.WriteBlock(t.Context(), autobahn.NewRoadBlock(qc, []*autobahn.LaneBlock{block})))
 }
 
 // openStandaloneStateDB opens cfg's state WAL, live state DB and historical state DB outside any storage manager,

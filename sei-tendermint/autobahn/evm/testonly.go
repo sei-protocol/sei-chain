@@ -10,8 +10,13 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// TestEvmTx parses a signed test transaction with the signer for its chain.
-func TestEvmTx(tx *ethtypes.Transaction) EvmTx {
+// TestEvmTx returns a transaction fixture with the given sender.
+func TestEvmTx(tx *ethtypes.Transaction, sender common.Address) EvmTx {
+	return EvmTx{tx: tx, sender: sender}
+}
+
+// TestSignedEvmTx parses a signed test transaction with the signer for its chain.
+func TestSignedEvmTx(tx *ethtypes.Transaction) EvmTx {
 	signer := NewSigner(ethtypes.LatestSignerForChainID(tx.ChainId()), 0, 1)
 	return utils.OrPanic1(signer.ParseTx(utils.OrPanic1(tx.MarshalBinary()))).EvmTx()
 }

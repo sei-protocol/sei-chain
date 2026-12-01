@@ -8,14 +8,13 @@ import (
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
-
-const maxGigaStoreBlockNumber = uint64(1<<63 - 1)
 
 var errMissingStateStore = errors.New("executor requires a state store")
 
@@ -37,10 +36,10 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	if stateStore == nil {
 		return nil, errMissingStateStore
 	}
-	if req.Context.Number > maxGigaStoreBlockNumber {
+	blockNumber, ok := utils.SafeCast[int64](req.Context.Number)
+	if !ok {
 		return nil, fmt.Errorf("giga store block number %d exceeds int64", req.Context.Number)
 	}
-	blockNumber := int64(req.Context.Number) //nolint:gosec // G115: bounded by maxGigaStoreBlockNumber above.
 
 	// Store-backed execution is serialized so two blocks cannot share a stale
 	// snapshot or overlap CommitStateChanges. Callers still submit block heights
@@ -69,23 +68,28 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	// The previous block's commit may still be running, and this view cannot see it: a view "never
 	// observes writes made after the view was opened". The overlay supplies exactly that block's
 	// changes, so execution reads the state its predecessor produced without waiting for the write.
-	var source StateReader = gigaSnapshotStateReader{
+	source := pending.overlay(gigaSnapshotStateReader{
 		snapshot:     snapshot,
 		missingState: e.missingState,
-	}
-	source = pending.overlay(source)
+	})
+
+	ordered := req.orderTxs(source)
 
 	e.blockPhases.SetPhase(phaseExecute)
-	result, err := e.executePreparedBlock(ctx, req, source)
+	result, err := e.executeOrderedBlock(ctx, ordered, source)
 	if err != nil {
 		return nil, err
 	}
-	ok := false
+	ok = false
 	defer func() {
 		if !ok {
 			result.Release()
 		}
 	}()
+	finalized, err := finalizeBlock(ordered, result)
+	if err != nil {
+		return nil, fmt.Errorf("finalize block %d: %w", req.Context.Number, err)
+	}
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -119,7 +123,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	}
 	if receiptStore := e.receiptStore; receiptStore != nil {
 		e.blockPhases.SetPhase(phaseEncodeReceipts)
-		records, err := e.receiptRecordsParallel(ctx, req.Context.Number, req.Context.BaseFee, result)
+		records, err := e.receiptRecordsParallel(ctx, finalized)
 		if err != nil {
 			return nil, fmt.Errorf("encode receipts for block %d: %w", req.Context.Number, err)
 		}
@@ -131,7 +135,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	}
 	if receiptHasher := e.receiptHasher; receiptHasher != nil {
 		e.blockPhases.SetPhase(phaseSubmitReceiptHash)
-		if err := receiptHasher.Submit(ctx, req.Context.Number, nonceConsumingReceipts(result)); err != nil {
+		if err := receiptHasher.Submit(ctx, req.Context.Number, finalized.receipts); err != nil {
 			return nil, fmt.Errorf("submit receipts to be hashed for block %d: %w", req.Context.Number, err)
 		}
 	}
@@ -149,14 +153,11 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	}
 	// A restart replays blocks the archive may already hold.
 	if store := e.archive; store != nil && req.Context.Number > store.LatestBlock() {
-		block, err := archiveBlock(req, result)
-		if err != nil {
-			return nil, fmt.Errorf("encode archive block %d: %w", req.Context.Number, err)
-		}
-		if err := store.ArchiveBlock(ctx, block); err != nil {
+		if err := store.ArchiveBlock(ctx, archiveBlock(finalized)); err != nil {
 			return nil, fmt.Errorf("archive block %d: %w", req.Context.Number, err)
 		}
 	}
+	logRejectedTxs(ctx, ordered.Context, ordered.Txs, result)
 	ok = true
 	return result, nil
 }

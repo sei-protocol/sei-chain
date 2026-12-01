@@ -34,12 +34,6 @@ type Config struct {
 	// they finish async persistence. Pool exhaustion allocates an unpooled result
 	// instead of blocking block execution.
 	BlockResultPoolSize int
-	// RejectUnappliableTxs records a transaction that fails ApplyMessage's
-	// pre-checks (spent nonce, insufficient funds, block gas exhausted) as a
-	// failed receipt with zero gas and no state change, instead of failing the
-	// block. Off by default, which keeps geth's rule that such a block is invalid.
-	// Unlike DisableNonceCheck, the transaction does not run.
-	RejectUnappliableTxs bool
 }
 
 func DefaultConfig() Config {
@@ -65,7 +59,11 @@ func (c Config) WithDefaults() Config {
 // no key controls it and no contract can be deployed to it.
 var FeeCollectorAddress = crypto.CreateAddress(common.BytesToAddress([]byte{1}), 42)
 
-// DefaultChainConfig returns params.AllDevChainProtocolChanges through Prague, with the base fee paid to the coinbase.
+// SstoreSetGas is the gas an SSTORE charges to write a storage slot from zero to non-zero.
+const SstoreSetGas uint64 = 72_000
+
+// DefaultChainConfig returns params.AllDevChainProtocolChanges through Prague, with the base fee paid to the
+// coinbase and SstoreSetGas charged for a new storage slot.
 func DefaultChainConfig() *params.ChainConfig {
 	cfg := *params.AllDevChainProtocolChanges
 	cfg.OsakaTime = nil
@@ -77,6 +75,15 @@ func DefaultChainConfig() *params.ChainConfig {
 	cfg.AmsterdamTime = nil
 	cfg.BogotaTime = nil
 	cfg.UBTTime = nil
-	cfg.SeiCoinbaseReceivesBaseFee = true
+	applySeiRules(&cfg)
 	return &cfg
+}
+
+// applySeiRules sets the rules every EVM-only chain config runs with: the base fee is paid to the
+// coinbase, and a new storage slot costs SstoreSetGas unless cfg sets its own price.
+func applySeiRules(cfg *params.ChainConfig) {
+	cfg.SeiCoinbaseReceivesBaseFee = true
+	if cfg.SeiSstoreSetGasEIP2200 == nil {
+		cfg.SeiSstoreSetGasEIP2200 = new(SstoreSetGas)
+	}
 }

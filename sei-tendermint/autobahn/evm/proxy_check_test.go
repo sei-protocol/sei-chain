@@ -102,20 +102,20 @@ func TestParseTxChecksChainBeforeSender(t *testing.T) {
 	tx := signedProxyTestTx(0)
 	raw := utils.OrPanic1(tx.MarshalBinary())
 	sender := proxyTestSender(tx)
-	app.Remember(TestEvmTx(tx))
+	app.Remember(TestSignedEvmTx(tx))
 	oversized := new(big.Int).Lsh(big.NewInt(1), 64)
 	oversized.Add(oversized, big.NewInt(1))
 	for _, wrongChain := range []*big.Int{big.NewInt(2), oversized} {
 		invalid, err := ethtypes.SignTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: wrongChain}), ethtypes.LatestSignerForChainID(wrongChain), key)
 		require.NoError(t, err)
 		invalidRaw := utils.OrPanic1(invalid.MarshalBinary())
-		app.Remember(TestEvmTx(invalid))
+		app.Remember(TestSignedEvmTx(invalid))
 		_, err = app.ParseTx(invalidRaw)
 		require.Error(t, err)
 		require.ErrorIs(t, err, ethtypes.ErrInvalidChainId)
 		for _, workers := range []int{1, 4} {
 			batch := newTestSigner(1, workers)
-			batch.Remember(TestEvmTx(invalid))
+			batch.Remember(TestSignedEvmTx(invalid))
 			_, err := batch.ParseTxs([]RawTx{raw, invalidRaw})
 			require.Error(t, err)
 			require.ErrorIs(t, err, ethtypes.ErrInvalidChainId)
@@ -155,7 +155,7 @@ func TestParseTxsPreservesOrder(t *testing.T) {
 		app := newTestSigner(1, workers)
 		for i := range raw {
 			if i%2 == 0 {
-				app.Remember(TestEvmTx(transactions[i]))
+				app.Remember(TestSignedEvmTx(transactions[i]))
 			}
 		}
 		for _, count := range []int{0, 1, minTxsPerHashWorker - 1, minTxsPerHashWorker, minTxsPerHashWorker + 1, len(raw)} {
@@ -191,7 +191,7 @@ func BenchmarkParseTxs(b *testing.B) {
 					tx := signedProxyTestTx(uint64(i))
 					raw[i] = utils.OrPanic1(tx.MarshalBinary())
 					if cached {
-						app.Remember(TestEvmTx(tx))
+						app.Remember(TestSignedEvmTx(tx))
 					}
 				}
 				b.ReportAllocs()

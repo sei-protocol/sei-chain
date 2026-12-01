@@ -2,7 +2,6 @@ package chstore
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -18,26 +17,46 @@ const (
 	writeTimeout = time.Minute
 	// writerConns is the number of data tables, which a write inserts at once.
 	writerConns = 10
+	// deduplicationWindow is the least non_replicated_deduplication_window a table the writer retries
+	// into must keep, as migration 0001 sets it.
+	deduplicationWindow = 1000
 )
 
 // writer writes batches to the archive. It is not safe for concurrent use.
 type writer struct {
+	cfg    clickhouse.Config
 	client *clickhouse.Client
 }
 
 // newWriter returns a writer of the archive in cfg.
 func newWriter(cfg clickhouse.Config) (*writer, error) {
-	client, err := clickhouse.Open(cfg, clickhouse.Options{
+	client, err := openClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &writer{cfg: cfg, client: client}, nil
+}
+
+// openClient returns a client of the archive in cfg, which connects when a statement needs it.
+func openClient(cfg clickhouse.Config) (*clickhouse.Client, error) {
+	return clickhouse.Open(cfg, clickhouse.Options{
 		Name:     "sei-archive",
 		MaxConns: writerConns,
 		// ClickHouse answers an INSERT only once its parts are written, which can take longer than
 		// ch-go's default 3s; each write attempt is bounded by its context instead.
 		ReadTimeout: writeTimeout,
 	})
+}
+
+// reconnect replaces the writer's connections with new ones. It must not run while a statement does.
+func (w *writer) reconnect() error {
+	client, err := openClient(w.cfg)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return &writer{client: client}, nil
+	w.client.Close()
+	w.client = client
+	return nil
 }
 
 // close closes the writer's connections.
@@ -45,54 +64,59 @@ func (w *writer) close() {
 	w.client.Close()
 }
 
-// errInterruptedBatch reports that the newest batch was interrupted after its pending row and before
-// its committed row, so its tables may hold some of its rows.
-var errInterruptedBatch = errors.New("archive batch was interrupted before its commit")
+// interruptedBatch is a batch whose pending row has no committed row.
+type interruptedBatch struct {
+	first, last uint64
+	// at is the time its pending row records.
+	at time.Time
+}
 
-// nextBlock returns the block after the newest committed row, or 0 when archive_commits is empty. It
-// fails with errInterruptedBatch when the newest batch has a pending row and no committed row.
-func (w *writer) nextBlock(ctx context.Context) (uint64, error) {
+// nextBlock returns the block the archive expects next, or 0 when archive_commits is empty. When the
+// newest batch was interrupted before its commit, it returns that batch's first block and the batch.
+func (w *writer) nextBlock(ctx context.Context) (uint64, *interruptedBatch, error) {
 	var (
 		starts, ends proto.ColUInt64
 		committed    proto.ColBool
+		written      = new(proto.ColDateTime64).WithPrecision(proto.PrecisionMilli)
 		found        bool
-		start, end   uint64
+		newest       interruptedBatch
 		isCommitted  bool
 	)
 	err := w.client.Do(ctx, ch.Query{
 		// The newest batch's committed row sorts before its pending row, which has the same end_block.
-		Body: "SELECT start_block, end_block, committed FROM " + tableCommits +
+		Body: "SELECT start_block, end_block, committed, written_at FROM " + tableCommits +
 			" ORDER BY end_block DESC, committed DESC LIMIT 1",
 		Result: proto.Results{
 			{Name: "start_block", Data: &starts},
 			{Name: "end_block", Data: &ends},
 			{Name: "committed", Data: &committed},
+			{Name: "written_at", Data: written},
 		},
 		OnResult: func(context.Context, proto.Block) error {
 			if !found && ends.Rows() > 0 {
-				found, start, end, isCommitted = true, starts[0], ends[0], committed[0]
+				found, isCommitted = true, committed[0]
+				newest = interruptedBatch{first: starts[0], last: ends[0], at: written.Row(0)}
 			}
 			return nil
 		},
 	})
 	if err != nil {
-		return 0, fmt.Errorf("read %s: %w", tableCommits, err)
+		return 0, nil, fmt.Errorf("read %s: %w", tableCommits, err)
 	}
 	if !found {
-		return 0, nil
+		return 0, nil, nil
 	}
 	if !isCommitted {
-		return 0, fmt.Errorf("%w: blocks %d-%d must be removed from every table before archiving resumes",
-			errInterruptedBatch, start, end)
+		return newest.first, &newest, nil
 	}
-	return end + 1, nil
+	return newest.last + 1, nil, nil
 }
 
 // write inserts a pending row for b, then b's rows into every data table, then the committed row that
-// marks its blocks complete. A write that fails leaves b pending, and writing b again inserts the rows
-// it already stored a second time.
-func (w *writer) write(ctx context.Context, b *batch) error {
-	if err := w.insertCommit(ctx, b.first, b.last, false); err != nil {
+// marks its blocks complete; at is the time both rows record. A write that fails leaves b pending.
+// Writing b again with the same at stores only the parts the failed write did not.
+func (w *writer) write(ctx context.Context, b *batch, at time.Time) error {
+	if err := w.insertCommit(ctx, b.first, b.last, false, at); err != nil {
 		return fmt.Errorf("mark blocks %d-%d pending: %w", b.first, b.last, err)
 	}
 	// One table's failure does not cancel the others: ch-go does not interrupt a read blocked on
@@ -112,10 +136,53 @@ func (w *writer) write(ctx context.Context, b *batch) error {
 	if err := g.Wait(); err != nil {
 		return err
 	}
-	if err := w.insertCommit(ctx, b.first, b.last, true); err != nil {
+	if err := w.insertCommit(ctx, b.first, b.last, true, at); err != nil {
 		return fmt.Errorf("commit blocks %d-%d: %w", b.first, b.last, err)
 	}
 	return nil
+}
+
+// checkDeduplication fails unless every table the writer retries into keeps a deduplication window of
+// at least deduplicationWindow.
+func (w *writer) checkDeduplication(ctx context.Context) error {
+	var (
+		names   proto.ColStr
+		windows proto.ColUInt64
+		kept    = map[string]uint64{}
+	)
+	err := w.client.Do(ctx, ch.Query{
+		Body: `SELECT name, toUInt64OrZero(extract(engine_full, 'non_replicated_deduplication_window = (\\d+)'))
+			AS dedup_window FROM system.tables WHERE database = currentDatabase()`,
+		Result: proto.Results{{Name: "name", Data: &names}, {Name: "dedup_window", Data: &windows}},
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range names.Rows() {
+				kept[names.Row(i)] = windows[i]
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("read the archive's deduplication windows: %w", err)
+	}
+	for _, table := range retriedTables() {
+		if window := kept[table]; window < deduplicationWindow {
+			return fmt.Errorf("table %s keeps a deduplication window of %d parts, so a retried write would store "+
+				"rows twice; it needs ALTER TABLE %s MODIFY SETTING non_replicated_deduplication_window = %d",
+				table, window, table, deduplicationWindow)
+		}
+	}
+	return nil
+}
+
+// retriedTables returns the tables the writer retries inserts into.
+func retriedTables() []string {
+	tables := newBatch().tables()
+	names := make([]string, 0, len(tables)+1)
+	names = append(names, tableCommits)
+	for _, t := range tables {
+		names = append(names, t.name)
+	}
+	return names
 }
 
 // claimChain records chainID in the metadata of an empty archive, and refuses an archive whose metadata records
@@ -182,26 +249,26 @@ func (w *writer) insertMeta(ctx context.Context, chainID uint64) error {
 func (w *writer) recordStart(ctx context.Context, first uint64) error {
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
-	if err := w.insertCommit(ctx, first, first-1, true); err != nil {
+	if err := w.insertCommit(ctx, first, first-1, true, time.Now()); err != nil {
 		return fmt.Errorf("record the archive's start at block %d: %w", first, err)
 	}
 	return nil
 }
 
-// insertCommit records blocks first through last in archive_commits, as committed or as pending.
-func (w *writer) insertCommit(ctx context.Context, first, last uint64, committed bool) error {
+// insertCommit records blocks first through last in archive_commits, as committed or as pending, at at.
+func (w *writer) insertCommit(ctx context.Context, first, last uint64, committed bool, at time.Time) error {
 	var start, end proto.ColUInt64
 	var flag proto.ColBool
-	at := new(proto.ColDateTime64).WithPrecision(proto.PrecisionMilli)
+	written := new(proto.ColDateTime64).WithPrecision(proto.PrecisionMilli)
 	start.Append(first)
 	end.Append(last)
 	flag.Append(committed)
-	at.Append(time.Now())
+	written.Append(at)
 	row := proto.Input{
 		{Name: "start_block", Data: &start},
 		{Name: "end_block", Data: &end},
 		{Name: "committed", Data: &flag},
-		{Name: "written_at", Data: at},
+		{Name: "written_at", Data: written},
 	}
 	return w.client.Insert(ctx, tableCommits, row)
 }
