@@ -21,23 +21,18 @@ const (
 func collectBoundaryLabels(t *testing.T, reader *sdkmetric.ManualReader) []string {
 	t.Helper()
 
-	var collected metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &collected))
-
 	var labels []string
-	for _, scope := range collected.ScopeMetrics {
-		for _, m := range scope.Metrics {
-			if m.Name != boundarySnapshotInstrument {
-				continue
-			}
-			gauge, ok := m.Data.(metricdata.Gauge[int64])
-			require.True(t, ok, "unexpected data type %T", m.Data)
-			for _, point := range gauge.DataPoints {
-				require.Equal(t, int64(1), point.Value)
-				label, ok := point.Attributes.Value("boundary_hex")
-				require.True(t, ok, "data point has no boundary_hex attribute")
-				labels = append(labels, label.AsString())
-			}
+	for _, m := range collectMetrics(t, reader) {
+		if m.Name != boundarySnapshotInstrument {
+			continue
+		}
+		gauge, ok := m.Data.(metricdata.Gauge[int64])
+		require.True(t, ok, "unexpected data type %T", m.Data)
+		for _, point := range gauge.DataPoints {
+			require.Equal(t, int64(1), point.Value)
+			label, ok := point.Attributes.Value("boundary_hex")
+			require.True(t, ok, "data point has no boundary_hex attribute")
+			labels = append(labels, label.AsString())
 		}
 	}
 	return labels
@@ -76,8 +71,10 @@ func collectBoundaryInfo(t *testing.T, reader *sdkmetric.ManualReader) []string 
 		require.True(t, ok, "unexpected data type %T", m.Data)
 		for _, point := range gauge.DataPoints {
 			require.Equal(t, int64(1), point.Value)
-			phase, _ := point.Attributes.Value("migration_phase")
-			status, _ := point.Attributes.Value("status")
+			phase, ok := point.Attributes.Value("migration_phase")
+			require.True(t, ok, "data point has no migration_phase attribute")
+			status, ok := point.Attributes.Value("status")
+			require.True(t, ok, "data point has no status attribute")
 			module, _ := point.Attributes.Value("module")
 			infos = append(infos, phase.AsString()+"/"+status.AsString()+"/"+module.AsString())
 		}
@@ -116,6 +113,7 @@ func collectPhases(t *testing.T, reader *sdkmetric.ManualReader) map[string][]st
 	return phases
 }
 
+// collectMetrics collects once from reader and returns the metrics of every scope.
 func collectMetrics(t *testing.T, reader *sdkmetric.ManualReader) []metricdata.Metrics {
 	t.Helper()
 
@@ -153,6 +151,7 @@ func TestBoundarySnapshotStopsAfterClose(t *testing.T) {
 
 	m.SetBoundary(NewMigrationBoundary("evm", []byte{0x01}))
 	require.Len(t, collectBoundaryLabels(t, reader), 1)
+	require.Len(t, collectBoundaryInfo(t, reader), 1)
 
 	m.Close()
 	require.Empty(t, collectBoundaryLabels(t, reader))
@@ -170,6 +169,10 @@ func TestBoundaryInfoReportsStatusAndModule(t *testing.T) {
 
 	m.SetBoundary(NewMigrationBoundary("staking", []byte{0x21}))
 	require.Equal(t, []string{"cosmos/in_progress/staking"}, collectBoundaryInfo(t, reader))
+
+	m.SetBoundary(MigrationBoundaryComplete)
+	require.Equal(t, []string{"cosmos/complete/"}, collectBoundaryInfo(t, reader),
+		"the final batch sets the complete boundary before the target version")
 
 	m.SetVersion(Version2_FlatKVOnly)
 	require.Equal(t, []string{"cosmos/complete/"}, collectBoundaryInfo(t, reader))
@@ -197,13 +200,23 @@ func TestMigrationInstrumentsReportTheirPhase(t *testing.T) {
 			})
 			m.RecordApplyDuration(time.Millisecond)
 
-			phases := collectPhases(t, reader)
-			require.Equal(t, []string{""}, phases[boundarySnapshotInstrument])
-			delete(phases, boundarySnapshotInstrument)
-			require.Len(t, phases, 11)
-			for name, got := range phases {
-				require.Equal(t, []string{tc.phase}, got, name)
+			want := map[string][]string{boundarySnapshotInstrument: {""}}
+			for _, name := range []string{
+				"seidb_migration_keys_migrated_total",
+				"seidb_migration_key_bytes_migrated_total",
+				"seidb_migration_value_bytes_migrated_total",
+				"seidb_migration_batches_total",
+				"seidb_migration_original_pairs_routed_old_db_total",
+				"seidb_migration_original_pairs_routed_new_db_total",
+				"seidb_migration_old_db_pairs_written_total",
+				"seidb_migration_new_db_pairs_written_total",
+				"seidb_migration_apply_change_sets_duration_seconds",
+				"seidb_migration_version",
+				boundaryInfoInstrument,
+			} {
+				want[name] = []string{tc.phase}
 			}
+			require.Equal(t, want, collectPhases(t, reader))
 		})
 	}
 }
