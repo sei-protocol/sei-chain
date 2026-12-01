@@ -404,6 +404,7 @@ func TestS3ReadStoreReportsARefusedUnsignedRequest(t *testing.T) {
 
 	require.ErrorIs(t, err, ErrUnsignedDenied)
 	require.ErrorContains(t, err, "AccessDenied")
+	require.ErrorContains(t, err, store.Unsigned().Error())
 }
 
 func TestS3StoreDoesNotReportASignedRefusalAsUnsigned(t *testing.T) {

@@ -53,8 +53,8 @@ func NewS3Store(ctx context.Context, bucket, region string) (*S3Store, error) {
 }
 
 // NewS3ReadStore is NewS3Store for downloads from a bucket that may grant public read. When the AWS
-// SDK default chain gives no credentials, the store sends unsigned requests, and Unsigned reports
-// why.
+// SDK default chain gives no credentials, the store sends unsigned requests and Unsigned reports
+// why; Get and Stat of a key with no object then return ErrUnsignedDenied, not ErrObjectNotFound.
 func NewS3ReadStore(ctx context.Context, bucket, region string) (*S3Store, error) {
 	return newS3Store(ctx, bucket, region, true)
 }
@@ -189,12 +189,13 @@ func (s *S3Store) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 	return ObjectInfo{Version: aws.ToString(out.ETag), Modified: aws.ToTime(out.LastModified)}, nil
 }
 
-// requestError returns the error of a failed op on the object at key. It wraps
-// ErrUnsignedDenied when the store sends unsigned requests and S3 answers 403 Forbidden.
+// requestError returns the error of a failed op on the object at key. When the store sends
+// unsigned requests and S3 answers 403 Forbidden, it wraps ErrUnsignedDenied and names the error of
+// the AWS SDK default chain.
 func (s *S3Store) requestError(op, key string, err error) error {
 	var resp *awshttp.ResponseError
 	if s.unsigned != nil && errors.As(err, &resp) && resp.HTTPStatusCode() == http.StatusForbidden {
-		return fmt.Errorf("%s %s: %w: %w", op, s.url(key), ErrUnsignedDenied, err)
+		return fmt.Errorf("%s %s: %w; requests are unsigned because the AWS SDK found no credentials (%v): %w", op, s.url(key), ErrUnsignedDenied, s.unsigned, err)
 	}
 	return fmt.Errorf("%s %s: %w", op, s.url(key), err)
 }
