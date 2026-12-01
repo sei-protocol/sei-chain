@@ -2,6 +2,7 @@ package rootmulti
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"math"
@@ -46,6 +47,10 @@ var (
 
 	_ types.CommitMultiStore = (*Store)(nil)
 	_ types.Queryable        = (*Store)(nil)
+
+	// ErrStateStoreCannotFollow is returned by RollbackToVersion when the state store cannot roll
+	// back to the target and AllowStateStoreAhead was not called.
+	ErrStateStoreCannotFollow = stderrors.New("state store cannot roll back with the commit store")
 )
 
 type Store struct {
@@ -68,6 +73,8 @@ type Store struct {
 	subspaceLimits   query.Limits
 
 	snapshotSCStoreWarnOnce sync.Once
+
+	allowStateStoreAhead bool
 
 	// migrationSkipLoggedBatchSize is the batch size whose skipped migration kick-off was last
 	// logged. SetMigrationBatchSize runs every block, so the skip is logged once per batch size.
@@ -1008,11 +1015,9 @@ func (rs *Store) RollbackToVersion(target int64) error {
 		return fmt.Errorf("rollback height target %d exceeds max uint32", target)
 	}
 	// Whether the state store can follow is settled before the commit store
-	// moves. A state store that can follow and then fails mid-rollback is an
-	// error, but one that cannot follow at all must not disable the command:
-	// rollback is what an operator reaches for when the node cannot make
-	// progress, and it rewound SC and Tendermint alone before SS could follow
-	// at all. That outcome is now announced instead of silent.
+	// moves, so a refusal leaves every layer where it was. A state store left
+	// ahead serves the discarded fork's values for every height above the
+	// target, so it happens only when the caller asked for it.
 	var ssRollback seidbtypes.Rollbackable
 	if rs.ssStore != nil {
 		var reason error
@@ -1027,6 +1032,9 @@ func (rs *Store) RollbackToVersion(target int64) error {
 			}
 		}
 		if reason != nil {
+			if !rs.allowStateStoreAhead {
+				return fmt.Errorf("%w to version %d: %w", ErrStateStoreCannotFollow, target, reason)
+			}
 			ssRollback = nil
 			warnStateStoreStaysAhead(target, rs.ssStore.GetLatestVersion(), reason)
 		}
@@ -1055,6 +1063,12 @@ func (rs *Store) RollbackToVersion(target int64) error {
 		rs.adoptSCCommitInfo()
 	}
 	return nil
+}
+
+// AllowStateStoreAhead lets RollbackToVersion roll back the commit store when the state store
+// cannot follow, leaving the state store at its current version.
+func (rs *Store) AllowStateStoreAhead() {
+	rs.allowStateStoreAhead = true
 }
 
 // warnStateStoreStaysAhead tells the operator that only part of the node moved.
