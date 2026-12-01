@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -113,8 +114,8 @@ func (n *joinTestNode) serveConn(ctx context.Context, c tcp.Conn) error {
 	})
 }
 
-// dialMember keeps an outbound connection to validator at addr. A dial that ends is retried only once
-// the node's Anchor or address table has changed since the attempt began.
+// dialMember keeps an outbound connection to validator at addr. A dial that ends is retried after
+// DialInterval, or sooner once the node's Anchor or address table has changed since the attempt began.
 func (n *joinTestNode) dialMember(ctx context.Context, validator atypes.PublicKey, addr GigaNodeAddr) error {
 	for {
 		anchor := n.epochs.state.Anchor().Load()
@@ -123,7 +124,13 @@ func (n *joinTestNode) dialMember(ctx context.Context, validator atypes.PublicKe
 			return n.router.service.RunClient(ctx, client, validator, true)
 		})
 		logger.Info("test member outbound connection ended", "node", n.cfg.nodeKey.Public(), "validator", validator, "err", err)
-		if err := n.waitChanged(ctx, anchor, snapshot); err != nil {
+		err = utils.WithTimeout(ctx, n.router.cfg.DialInterval, func(ctx context.Context) error {
+			return n.waitChanged(ctx, anchor, snapshot)
+		})
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			continue
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -226,11 +233,13 @@ func TestGigaRouter_MemberJoinsAndLeavesOverTCP(t *testing.T) {
 				return fmt.Errorf("after leave: %w", err)
 			}
 		}
-		// The members that stay keep their connections to each other.
-		if err := nodeA.expectConnected(c, true); err != nil {
+		// The members that stay keep their connections to each other. A duplicate connection between
+		// two members can drop and redial, so this waits for the outbound connection rather than
+		// reading it once.
+		if err := nodeA.router.poolOut.WaitFor(ctx, c); err != nil {
 			return err
 		}
-		if err := nodeC.expectConnected(a, true); err != nil {
+		if err := nodeC.router.poolOut.WaitFor(ctx, a); err != nil {
 			return err
 		}
 		return nil
