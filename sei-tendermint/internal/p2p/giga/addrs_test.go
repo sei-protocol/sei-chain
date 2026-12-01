@@ -2,8 +2,9 @@ package giga
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -75,6 +77,43 @@ func signedAddr(key types.SecretKey, version uint64) *types.SignedValidatorAddrA
 	})
 }
 
+// addrEpoch returns the epoch with index whose committee is keys.
+func addrEpoch(index types.EpochIndex, keys ...types.SecretKey) *types.Epoch {
+	weights := map[types.PublicKey]uint64{}
+	for _, key := range keys {
+		weights[key.Public()] = 1
+	}
+	roads := types.RoadRange{First: types.RoadHeight(index), Next: types.RoadHeight(index) + 1}
+	return types.NewEpoch(index, roads, utils.OrPanic1(types.NewCommittee(weights)))
+}
+
+// addrAnchor returns the Anchor of the epochs cur and next.
+func addrAnchor(cur, next *types.Epoch) data.Anchor {
+	return data.Anchor{Epochs: [2]*types.Epoch{cur, next}}
+}
+
+// addrService returns a Service whose Anchor is anchor and whose table accepts every announcement,
+// holding anns. Call it inside synctest.Test for a test that runs in one.
+func addrService(t *testing.T, anchor data.Anchor, anns ...*types.SignedValidatorAddrAnnouncement) *Service {
+	t.Helper()
+	registry, err := epoch.TestGenesisRegistry(anchor.Epochs[0].Committee(), 1, epoch.DefaultEpochLength)
+	require.NoError(t, err)
+	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t))
+	require.NoError(t, err)
+	data.TestSetAnchor(state, anchor)
+	return &Service{data: state, validatorAddrs: newAddrs(anns...)}
+}
+
+// helloMsg is the message that opens the stream of epoch index.
+func helloMsg(index types.EpochIndex) *apb.ValidatorAddrMsg {
+	return types.ValidatorAddrMsgConv.Encode(types.ValidatorAddrMsg{Epoch: index})
+}
+
+// annMsg is the message that carries ann on the stream of epoch index.
+func annMsg(index types.EpochIndex, ann *types.SignedValidatorAddrAnnouncement) *apb.ValidatorAddrMsg {
+	return types.ValidatorAddrMsgConv.Encode(types.ValidatorAddrMsg{Epoch: index, Announcement: utils.Some(ann)})
+}
+
 // pipe returns the server and client ends of an in-memory connection, both already running.
 func pipe(ctx context.Context, s scope.Scope) (rpc.Server[API], rpc.Client[API]) {
 	serverConn, clientConn := conn.NewTestConn()
@@ -85,14 +124,14 @@ func pipe(ctx context.Context, s scope.Scope) (rpc.Server[API], rpc.Client[API])
 	return server, client
 }
 
-// startStream connects a listener holding listener to a dialer holding dialer.
-func startStream(ctx context.Context, s scope.Scope, listener, dialer *testAddrs) {
+// startStream connects a listener to a dialer.
+func startStream(ctx context.Context, s scope.Scope, listener, dialer *Service) {
 	server, client := pipe(ctx, s)
 	s.SpawnBg(func() error {
-		return utils.IgnoreAfterCancel(ctx, (&Service{validatorAddrs: listener}).serverStreamValidatorAddrs(ctx, server))
+		return utils.IgnoreAfterCancel(ctx, listener.serverStreamValidatorAddrs(ctx, server))
 	})
 	s.SpawnBg(func() error {
-		return utils.IgnoreAfterCancel(ctx, (&Service{validatorAddrs: dialer}).clientStreamValidatorAddrs(ctx, client))
+		return utils.IgnoreAfterCancel(ctx, dialer.clientStreamValidatorAddrs(ctx, client))
 	})
 }
 
@@ -100,17 +139,18 @@ func startStream(ctx context.Context, s scope.Scope, listener, dialer *testAddrs
 func TestValidatorAddrStreamRelaysFullTable(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
-	const maxTable = len(data.Anchor{}.Epochs) * types.MaxValidators
+	keys0 := rng.GenSliceN(types.MaxValidators, types.GenSecretKey)
+	keys1 := rng.GenSliceN(types.MaxValidators, types.GenSecretKey)
 	var anns []*types.SignedValidatorAddrAnnouncement
-	for i := range maxTable {
-		anns = append(anns, signedAddr(types.GenSecretKey(rng), uint64(i+1)))
+	for i, key := range append(keys0, keys1...) {
+		anns = append(anns, signedAddr(key, uint64(i+1)))
 	}
-	source := newAddrs(anns...)
-	sink := newAddrs()
+	anchor := addrAnchor(addrEpoch(0, keys0...), addrEpoch(1, keys1...))
+	source := addrService(t, anchor, anns...)
+	sink := addrService(t, anchor)
 	err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		startStream(ctx, s, source, sink)
-		_, err := sink.Watch().Wait(ctx, func(s testSnapshot) bool { return len(s) >= len(anns) })
-		return err
+		return waitAddrs(ctx, sink.validatorAddrs, len(anns))
 	})
 	require.NoError(t, err)
 }
@@ -121,9 +161,11 @@ func TestValidatorAddrStreamSurvivesRejectedAnnouncement(t *testing.T) {
 		ctx := t.Context()
 		rng := utils.TestRng()
 		first, bad, last := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
-		source := newAddrs(signedAddr(first, 1))
+		anchor := addrAnchor(addrEpoch(0, first, bad, last), addrEpoch(1, types.GenSecretKey(rng)))
+		source := addrService(t, anchor, signedAddr(first, 1))
 		rejections := utils.NewAtomicSend(0)
-		sink := newVerified(func(ann *types.SignedValidatorAddrAnnouncement) bool {
+		sink := addrService(t, anchor)
+		sink.validatorAddrs = newVerified(func(ann *types.SignedValidatorAddrAnnouncement) bool {
 			if ann.Key() != bad.Public() {
 				return true
 			}
@@ -132,24 +174,23 @@ func TestValidatorAddrStreamSurvivesRejectedAnnouncement(t *testing.T) {
 		})
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)
-			if _, err := sink.Watch().Wait(ctx, func(s testSnapshot) bool { return len(s) > 0 }); err != nil {
+			if err := waitAddrs(ctx, sink.validatorAddrs, 1); err != nil {
 				return err
 			}
-			if err := receiveOK(source, signedAddr(bad, 1)); err != nil {
+			if err := receiveOK(source.validatorAddrs, signedAddr(bad, 1)); err != nil {
 				return err
 			}
 			if _, err := rejections.Subscribe().Wait(ctx, func(n int) bool { return n > 0 }); err != nil {
 				return err
 			}
-			if err := receiveOK(source, signedAddr(last, 1)); err != nil {
+			if err := receiveOK(source.validatorAddrs, signedAddr(last, 1)); err != nil {
 				return err
 			}
-			_, err := sink.Watch().Wait(ctx, func(s testSnapshot) bool { return len(s) > 1 })
-			return err
+			return waitAddrs(ctx, sink.validatorAddrs, 2)
 		})
 		require.NoError(t, err)
-		require.True(t, hasAddr(sink, last.Public()))
-		require.False(t, hasAddr(sink, bad.Public()))
+		require.True(t, hasAddr(sink.validatorAddrs, last.Public()))
+		require.False(t, hasAddr(sink.validatorAddrs, bad.Public()))
 	})
 }
 
@@ -158,21 +199,22 @@ func TestValidatorAddrStreamSurvivesRejectedAnnouncement(t *testing.T) {
 func TestValidatorAddrStreamSendsFullTableOnEveryConnection(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
+	keys := rng.GenSliceN(3, types.GenSecretKey)
 	var anns []*types.SignedValidatorAddrAnnouncement
-	for i := range 3 {
-		anns = append(anns, signedAddr(types.GenSecretKey(rng), uint64(i+1)))
+	for i, key := range keys {
+		anns = append(anns, signedAddr(key, uint64(i+1)))
 	}
-	source := newAddrs(anns...)
+	anchor := addrAnchor(addrEpoch(0, keys...), addrEpoch(1, types.GenSecretKey(rng)))
+	source := addrService(t, anchor, anns...)
 	for range 2 {
-		sink := newAddrs()
+		sink := addrService(t, anchor)
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)
-			_, err := sink.Watch().Wait(ctx, func(s testSnapshot) bool { return len(s) >= len(anns) })
-			return err
+			return waitAddrs(ctx, sink.validatorAddrs, len(anns))
 		})
 		require.NoError(t, err)
 		for _, ann := range anns {
-			require.True(t, hasAddr(sink, ann.Key()))
+			require.True(t, hasAddr(sink.validatorAddrs, ann.Key()))
 		}
 	}
 }
@@ -183,29 +225,29 @@ func TestValidatorAddrOfflinePeerReceivesMissedUpdatesOnReconnect(t *testing.T) 
 	ctx := t.Context()
 	rng := utils.TestRng()
 	known, joiner := types.GenSecretKey(rng), types.GenSecretKey(rng)
-	source := newAddrs(signedAddr(known, 1))
-	sink := newAddrs()
+	anchor := addrAnchor(addrEpoch(0, known, joiner), addrEpoch(1, types.GenSecretKey(rng)))
+	source := addrService(t, anchor, signedAddr(known, 1))
+	sink := addrService(t, anchor)
 	err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		startStream(ctx, s, source, sink)
-		_, err := sink.Watch().Wait(ctx, func(s testSnapshot) bool { return len(s) > 0 })
-		return err
+		return waitAddrs(ctx, sink.validatorAddrs, 1)
 	})
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), versionOf(sink, known.Public()))
+	require.Equal(t, uint64(1), versionOf(sink.validatorAddrs, known.Public()))
 
 	// The sink is offline here: no stream connects it to the source.
-	require.NoError(t, receiveOK(source, signedAddr(known, 2)))
-	require.NoError(t, receiveOK(source, signedAddr(joiner, 1)))
+	require.NoError(t, receiveOK(source.validatorAddrs, signedAddr(known, 2)))
+	require.NoError(t, receiveOK(source.validatorAddrs, signedAddr(joiner, 1)))
 
 	err = scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		startStream(ctx, s, source, sink)
-		_, err := sink.Watch().Wait(ctx, func(testSnapshot) bool {
-			return versionOf(sink, known.Public()) == 2 && hasAddr(sink, joiner.Public())
+		_, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool {
+			return versionOf(sink.validatorAddrs, known.Public()) == 2 && hasAddr(sink.validatorAddrs, joiner.Public())
 		})
 		return err
 	})
 	require.NoError(t, err)
-	require.Equal(t, uint64(2), versionOf(sink, known.Public()))
+	require.Equal(t, uint64(2), versionOf(sink.validatorAddrs, known.Public()))
 }
 
 // versionOf returns the held announcement version of validator in a, or 0 if a holds none.
@@ -306,7 +348,7 @@ func TestValidatorAddrsVerifiesUnderWriteLock(t *testing.T) {
 	require.False(t, unlocked, "verify ran without writes held")
 }
 
-// A version already held is not verified again, so a peer repeating its table costs no verification.
+// A version already held is not verified again.
 func TestValidatorAddrsSkipVerifyForHeldVersion(t *testing.T) {
 	key := types.GenSecretKey(utils.TestRng())
 	verified := 0
@@ -322,65 +364,70 @@ func TestValidatorAddrsSkipVerifyForHeldVersion(t *testing.T) {
 	require.Equal(t, 2, verified)
 }
 
-// An entry the receiver dropped, and that it had acked, is not resent on the same stream: the sender
-// records the ack. It returns once a new connection starts, which sends the full table.
-func TestValidatorAddrDroppedAckedEntryReturnsOnReconnect(t *testing.T) {
+// An entry the receiver dropped is not resent on the same stream, because the sender knows the peer
+// held it. It returns once a new connection starts, which sends the full table.
+func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		rng := utils.TestRng()
-		dropped, marker, nextMarker := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
-		source := newAddrs(signedAddr(dropped, 1))
-		sink := newAddrs()
-		var absentAfterPass bool
+		dropped, marker := types.GenSecretKey(rng), types.GenSecretKey(rng)
+		anchor := addrAnchor(addrEpoch(0, dropped, marker), addrEpoch(1, types.GenSecretKey(rng)))
+		source := addrService(t, anchor, signedAddr(dropped, 1))
+		sink := addrService(t, anchor)
+		var absentAfterMarker bool
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)
-			if err := waitAddrs(ctx, sink, 1); err != nil {
+			if err := waitAddrs(ctx, sink.validatorAddrs, 1); err != nil {
 				return err
 			}
-			sink.Retain(func(validator types.PublicKey) bool { return validator != dropped.Public() })
-			// Each marker is sent in the next full push, which the stream delivers in order, so the
-			// second marker arriving means the push before it has been fully received.
-			if err := receiveOK(source, signedAddr(marker, 1)); err != nil {
+			sink.validatorAddrs.Retain(func(validator types.PublicKey) bool { return validator != dropped.Public() })
+			// The stream delivers in order, so once the marker has arrived anything the source would
+			// have resent before it has been received.
+			if err := receiveOK(source.validatorAddrs, signedAddr(marker, 1)); err != nil {
 				return err
 			}
-			if _, err := sink.Watch().Wait(ctx, func(s testSnapshot) bool { return hasAddr(sink, marker.Public()) }); err != nil {
+			if _, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, marker.Public()) }); err != nil {
 				return err
 			}
-			if err := receiveOK(source, signedAddr(nextMarker, 1)); err != nil {
-				return err
-			}
-			if _, err := sink.Watch().Wait(ctx, func(s testSnapshot) bool { return hasAddr(sink, nextMarker.Public()) }); err != nil {
-				return err
-			}
-			absentAfterPass = versionOf(sink, dropped.Public()) == 0
+			synctest.Wait()
+			absentAfterMarker = !hasAddr(sink.validatorAddrs, dropped.Public())
 			return nil
 		})
 		require.NoError(t, err)
-		require.True(t, absentAfterPass)
+		require.True(t, absentAfterMarker)
 
 		err = scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)
-			_, err := sink.Watch().Wait(ctx, func(testSnapshot) bool { return versionOf(sink, dropped.Public()) == 1 })
+			_, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return versionOf(sink.validatorAddrs, dropped.Public()) == 1 })
 			return err
 		})
 		require.NoError(t, err)
 	})
 }
 
-// A message that does not decode, or has no known type, is a protocol violation: the server side
-// returns it, which closes the connection.
+// A message the protocol does not allow is a violation: the server side returns it, which closes the
+// connection.
 func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	nineEndpoints := make([]*apb.ValidatorEndpoint, 9)
 	for i := range nineEndpoints {
 		nineEndpoints[i] = &apb.ValidatorEndpoint{Name: new("rpc"), HostPort: new("10.0.0.1:8545")}
 	}
+	rng := utils.TestRng()
+	member, outsider := types.GenSecretKey(rng), types.GenSecretKey(rng)
+	anchor := addrAnchor(addrEpoch(0, member), addrEpoch(1, types.GenSecretKey(rng)))
+	badSig := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
+	badSig.Msg.Version = new(uint64(2))
 	for _, tc := range []struct {
 		name string
-		msg  *apb.ValidatorAddrMsg
+		msgs []*apb.ValidatorAddrMsg
 	}{
-		{name: "unknown type", msg: &apb.ValidatorAddrMsg{}},
-		{name: "undecodable ack", msg: &apb.ValidatorAddrMsg{T: &apb.ValidatorAddrMsg_Ack{Ack: &apb.ValidatorAddrAck{}}}},
-		{name: "unmarshal failure", msg: &apb.ValidatorAddrMsg{T: &apb.ValidatorAddrMsg_Announcement{Announcement: &apb.SignedValidatorAddrAnnouncement{
+		{name: "missing epoch", msgs: []*apb.ValidatorAddrMsg{{}}},
+		{name: "first message carries an announcement", msgs: []*apb.ValidatorAddrMsg{annMsg(0, signedAddr(member, 1))}},
+		{name: "announcement missing", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), helloMsg(0)}},
+		{name: "wrong epoch", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), annMsg(1, signedAddr(member, 1))}},
+		{name: "signer not in the epoch", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(outsider, 1))}},
+		{name: "bad signature", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badSig}}},
+		{name: "unmarshal failure", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: &apb.SignedValidatorAddrAnnouncement{
 			Msg: &apb.ValidatorAddrAnnouncement{Endpoints: nineEndpoints},
 		}}}},
 	} {
@@ -390,22 +437,24 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 				err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 					server, client := pipe(ctx, s)
 					serverErr := utils.NewAtomicSend[error](nil)
+					service := addrService(t, anchor)
 					s.SpawnBg(func() error {
-						serverErr.Store((&Service{validatorAddrs: newAddrs()}).serverStreamValidatorAddrs(ctx, server))
+						serverErr.Store(service.serverStreamValidatorAddrs(ctx, server))
 						return nil
 					})
 					stream, err := StreamValidatorAddrs.Call(ctx, client)
 					if err != nil {
 						return err
 					}
-					if err := stream.Send(ctx, tc.msg); err != nil {
-						return err
+					for _, msg := range tc.msgs {
+						if err := stream.Send(ctx, msg); err != nil {
+							return err
+						}
 					}
-					got, err := serverErr.Wait(ctx, func(err error) bool { return err != nil })
-					if err != nil {
-						return err
-					}
-					require.ErrorIs(t, got, errValidatorAddrViolation)
+					// Once every goroutine is blocked the server has either failed the stream or is waiting for
+					// a message that will not come.
+					synctest.Wait()
+					require.ErrorIs(t, serverErr.Load(), errValidatorAddrViolation)
 					return nil
 				})
 				require.NoError(t, err)
@@ -414,238 +463,372 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	}
 }
 
-// peerMsg is one message a recording peer received: an announcement, or an ack.
-type peerMsg struct {
-	validator types.PublicKey
-	version   uint64
-	ack       bool
-}
-
-// recordingPeerWith serves a stream that sends first and then the messages in extra, and records every
-// message the other side sends it.
-func recordingPeerWith(ctx context.Context, s scope.Scope, ack bool, first []*types.SignedValidatorAddrAnnouncement, extra []*apb.ValidatorAddrMsg) (*utils.AtomicSend[[]peerMsg], rpc.Client[API]) {
-	return recordingPeerAfterAck(ctx, s, ack, first, extra, nil)
-}
-
-// recordingPeerAfterAck is recordingPeerWith that also sends the messages in afterAck once, when the
-// first ack arrives. With ack set, it acks each announcement it receives for the first time.
-func recordingPeerAfterAck(ctx context.Context, s scope.Scope, ack bool, first []*types.SignedValidatorAddrAnnouncement, extra, afterAck []*apb.ValidatorAddrMsg) (*utils.AtomicSend[[]peerMsg], rpc.Client[API]) {
-	received := utils.NewAtomicSend([]peerMsg{})
-	server, client := pipe(ctx, s)
-	s.SpawnBg(func() error {
-		return utils.IgnoreAfterCancel(ctx, StreamValidatorAddrs.Serve(ctx, server, func(ctx context.Context, stream validatorAddrStream) error {
-			seen := map[types.PublicKey]uint64{}
-			for _, ann := range first {
-				seen[ann.Key()] = max(seen[ann.Key()], ann.Msg().Version)
-				if err := stream.Send(ctx, encodeAnnouncement(ann)); err != nil {
-					return err
-				}
-			}
-			for _, msg := range extra {
-				if err := stream.Send(ctx, msg); err != nil {
-					return err
-				}
-			}
-			sentAfterAck := false
-			for {
-				raw, err := stream.Recv(ctx)
-				if err != nil {
-					return err
-				}
-				switch t := raw.T.(type) {
-				case *apb.ValidatorAddrMsg_Announcement:
-					ann, err := types.SignedValidatorAddrAnnouncementConv.Decode(t.Announcement)
-					if err != nil {
-						return err
-					}
-					received.Store(append(received.Load(), peerMsg{validator: ann.Key(), version: ann.Msg().Version}))
-					if fresh := seen[ann.Key()] < ann.Msg().Version; ack && fresh {
-						seen[ann.Key()] = ann.Msg().Version
-						ackMsg := types.ValidatorAddrAck{Validator: ann.Key(), Version: ann.Msg().Version}
-						if err := stream.Send(ctx, encodeAck(ackMsg)); err != nil {
-							return err
-						}
-					}
-				case *apb.ValidatorAddrMsg_Ack:
-					ack, err := types.ValidatorAddrAckConv.Decode(t.Ack)
-					if err != nil {
-						return err
-					}
-					received.Store(append(received.Load(), peerMsg{validator: ack.Validator, version: ack.Version, ack: true}))
-					if !sentAfterAck {
-						sentAfterAck = true
-						for _, msg := range afterAck {
-							if err := stream.Send(ctx, msg); err != nil {
-								return err
-							}
-						}
-					}
-				}
-			}
-		}))
-	})
-	return &received, client
-}
-
-// A resent announcement is acked again, so an ack lost on the way reaches the sender on the next push.
-func TestValidatorAddrResentAnnouncementIsAckedAgain(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		key := types.GenSecretKey(utils.TestRng())
-		sink := newAddrs()
-		var received *utils.AtomicSend[[]peerMsg]
-		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			var client rpc.Client[API]
-			received, client = recordingPeerAfterAck(ctx, s, false, nil, []*apb.ValidatorAddrMsg{
-				encodeAnnouncement(signedAddr(key, 1)),
-			}, []*apb.ValidatorAddrMsg{
-				encodeAnnouncement(signedAddr(key, 1)),
-			})
-			s.SpawnBg(func() error {
-				return utils.IgnoreAfterCancel(ctx, (&Service{validatorAddrs: sink}).clientStreamValidatorAddrs(ctx, client))
-			})
-			_, err := received.Wait(ctx, func(msgs []peerMsg) bool {
-				acks := 0
-				for _, m := range msgs {
-					if m.ack && m.validator == key.Public() && m.version == 1 {
-						acks++
-					}
-				}
-				return acks >= 2
-			})
-			return err
-		})
-		require.NoError(t, err)
-	})
-}
-
-// An ack for a validator the source does not yet hold does not suppress that validator's later push.
-// The marker follows the ack on the stream, so once the source holds it the ack has been processed.
-func TestValidatorAddrAckForUnheldEntryDoesNotSuppressPush(t *testing.T) {
+// A server holds a stream for an epoch its Anchor does not have yet, and exchanges nothing on it until
+// the Anchor does.
+func TestValidatorAddrServerWaitsForItsAnchor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		rng := utils.TestRng()
-		unheld, marker := types.GenSecretKey(rng), types.GenSecretKey(rng)
-		source := newAddrs()
-		var received *utils.AtomicSend[[]peerMsg]
+		now, next, future := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
+		ep1, ep2 := addrEpoch(1, next), addrEpoch(2, future)
+		server := addrService(t, addrAnchor(addrEpoch(0, now), ep1))
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			var client rpc.Client[API]
-			received, client = recordingPeerWith(ctx, s, false, nil, []*apb.ValidatorAddrMsg{
-				encodeAck(types.ValidatorAddrAck{Validator: unheld.Public(), Version: 1}),
-				encodeAnnouncement(signedAddr(marker, 1)),
-			})
+			serverEnd, client := pipe(ctx, s)
+			serverErr := utils.NewAtomicSend[error](nil)
 			s.SpawnBg(func() error {
-				return utils.IgnoreAfterCancel(ctx, (&Service{validatorAddrs: source}).clientStreamValidatorAddrs(ctx, client))
+				serverErr.Store(server.serverStreamValidatorAddrs(ctx, serverEnd))
+				return nil
 			})
-			if err := waitAddrs(ctx, source, 1); err != nil {
+			stream, err := StreamValidatorAddrs.Call(ctx, client)
+			if err != nil {
 				return err
 			}
-			if err := receiveOK(source, signedAddr(unheld, 1)); err != nil {
+			if err := stream.Send(ctx, helloMsg(2)); err != nil {
 				return err
 			}
-			_, err := received.Wait(ctx, func(msgs []peerMsg) bool {
-				return slices.ContainsFunc(msgs, func(m peerMsg) bool {
-					return m.validator == unheld.Public() && !m.ack && m.version == 1
-				})
-			})
-			return err
-		})
-		require.NoError(t, err)
-	})
-}
-
-// An ack for a version above the one the source holds does not suppress that version's later push.
-// The marker follows the ack on the stream, so once the source holds it the ack has been processed.
-func TestValidatorAddrAckAboveHeldVersionDoesNotSuppressNewer(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		rng := utils.TestRng()
-		key, marker := types.GenSecretKey(rng), types.GenSecretKey(rng)
-		source := newAddrs(signedAddr(key, 1))
-		var received *utils.AtomicSend[[]peerMsg]
-		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			var client rpc.Client[API]
-			received, client = recordingPeerWith(ctx, s, false, nil, []*apb.ValidatorAddrMsg{
-				encodeAck(types.ValidatorAddrAck{Validator: key.Public(), Version: 9}),
-				encodeAnnouncement(signedAddr(marker, 1)),
-			})
-			s.SpawnBg(func() error {
-				return utils.IgnoreAfterCancel(ctx, (&Service{validatorAddrs: source}).clientStreamValidatorAddrs(ctx, client))
-			})
-			if err := waitAddrs(ctx, source, 2); err != nil {
-				return err
-			}
-			if err := receiveOK(source, signedAddr(key, 2)); err != nil {
-				return err
-			}
-			_, err := received.Wait(ctx, func(msgs []peerMsg) bool {
-				return slices.ContainsFunc(msgs, func(m peerMsg) bool {
-					return m.validator == key.Public() && !m.ack && m.version == 2
-				})
-			})
-			return err
-		})
-		require.NoError(t, err)
-	})
-}
-
-// receivedVersions returns the versions of the announcements, or of the acks when ack is set, that the
-// peer received about validator.
-func receivedVersions(msgs []peerMsg, validator types.PublicKey, ack bool) []uint64 {
-	var versions []uint64
-	for _, msg := range msgs {
-		if msg.validator == validator && msg.ack == ack {
-			versions = append(versions, msg.version)
-		}
-	}
-	return versions
-}
-
-// An announcement the peer sent us is acked to it once, and is not sent back to it.
-func TestValidatorAddrIsAckedOnceNotSentBack(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		key := types.GenSecretKey(utils.TestRng())
-		sink := newAddrs()
-		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			received, client := recordingPeerWith(ctx, s, true, []*types.SignedValidatorAddrAnnouncement{signedAddr(key, 1)}, nil)
-			s.SpawnBg(func() error {
-				return utils.IgnoreAfterCancel(ctx, (&Service{validatorAddrs: sink}).clientStreamValidatorAddrs(ctx, client))
-			})
-			if _, err := received.Wait(ctx, func(msgs []peerMsg) bool { return len(receivedVersions(msgs, key.Public(), true)) == 1 }); err != nil {
+			if err := stream.Send(ctx, annMsg(2, signedAddr(future, 1))); err != nil {
 				return err
 			}
 			synctest.Wait()
-			msgs := received.Load()
-			require.Equal(t, []uint64{1}, receivedVersions(msgs, key.Public(), true))
-			require.Empty(t, receivedVersions(msgs, key.Public(), false))
+			require.False(t, hasAddr(server.validatorAddrs, future.Public()))
+			require.NoError(t, serverErr.Load())
+
+			data.TestSetAnchor(server.data, addrAnchor(ep1, ep2))
+			synctest.Wait()
+			require.True(t, hasAddr(server.validatorAddrs, future.Public()))
+			require.NoError(t, serverErr.Load())
 			return nil
 		})
 		require.NoError(t, err)
 	})
 }
 
-// A newer version of an entry the peer sent us is sent back to it.
-func TestValidatorAddrNewerVersionIsSentDespiteRecord(t *testing.T) {
+// A server closes the stream of an epoch its Anchor has passed, without failing the connection.
+func TestValidatorAddrServerClosesStreamOfPassedEpoch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		key := types.GenSecretKey(utils.TestRng())
-		sink := newAddrs()
+		rng := utils.TestRng()
+		server := addrService(t, addrAnchor(addrEpoch(1, types.GenSecretKey(rng)), addrEpoch(2, types.GenSecretKey(rng))))
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			received, client := recordingPeerWith(ctx, s, false, []*types.SignedValidatorAddrAnnouncement{signedAddr(key, 2)}, nil)
+			serverEnd, client := pipe(ctx, s)
+			serverErr := utils.NewAtomicSend[error](nil)
 			s.SpawnBg(func() error {
-				return utils.IgnoreAfterCancel(ctx, (&Service{validatorAddrs: sink}).clientStreamValidatorAddrs(ctx, client))
+				serverErr.Store(server.serverStreamValidatorAddrs(ctx, serverEnd))
+				return nil
 			})
-			if err := waitAddrs(ctx, sink, 1); err != nil {
+			stream, err := StreamValidatorAddrs.Call(ctx, client)
+			if err != nil {
 				return err
 			}
-			if err := receiveOK(sink, signedAddr(key, 3)); err != nil {
+			if err := stream.Send(ctx, helloMsg(0)); err != nil {
 				return err
 			}
-			_, err := received.Wait(ctx, func(msgs []peerMsg) bool {
-				return slices.Contains(receivedVersions(msgs, key.Public(), false), 3)
+			_, err = stream.Recv(ctx)
+			require.ErrorIs(t, err, mux.ErrRemoteClosed)
+			synctest.Wait()
+			require.NoError(t, serverErr.Load())
+			return nil
+		})
+		require.NoError(t, err)
+	})
+}
+
+// The streams follow the Anchor: a stream opens for an epoch that enters it, and the stream of an epoch
+// that leaves it stops carrying announcements.
+func TestValidatorAddrStreamsFollowAnchor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		rng := utils.TestRng()
+		a, b, c, d := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
+		// a is only in epoch 0, d only in epoch 2.
+		ep0, ep1, ep2 := addrEpoch(0, a, b), addrEpoch(1, b, c), addrEpoch(2, c, d)
+		source := addrService(t, addrAnchor(ep0, ep1), signedAddr(a, 1), signedAddr(d, 1))
+		sink := addrService(t, addrAnchor(ep0, ep1))
+		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+			startStream(ctx, s, source, sink)
+			if err := waitAddrs(ctx, sink.validatorAddrs, 1); err != nil {
+				return err
+			}
+			synctest.Wait()
+			require.False(t, hasAddr(sink.validatorAddrs, d.Public()))
+
+			data.TestSetAnchor(source.data, addrAnchor(ep1, ep2))
+			data.TestSetAnchor(sink.data, addrAnchor(ep1, ep2))
+			if _, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, d.Public()) }); err != nil {
+				return err
+			}
+
+			if err := receiveOK(source.validatorAddrs, signedAddr(a, 2)); err != nil {
+				return err
+			}
+			synctest.Wait()
+			require.Equal(t, uint64(1), versionOf(sink.validatorAddrs, a.Public()))
+			return nil
+		})
+		require.NoError(t, err)
+	})
+}
+
+// A listener whose Anchor moves past an epoch closes that epoch's stream without failing the dialer, whose
+// Anchor still holds the epoch. The dialer's other streams keep carrying announcements.
+func TestValidatorAddrDialerSurvivesListenerPassingEpoch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		rng := utils.TestRng()
+		a, b, c := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
+		ep0, ep1, ep2 := addrEpoch(0, a, b), addrEpoch(1, b, c), addrEpoch(2, c)
+		source := addrService(t, addrAnchor(ep0, ep1), signedAddr(b, 1))
+		sink := addrService(t, addrAnchor(ep0, ep1))
+		dialerReturned := utils.NewAtomicSend(false)
+		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+			server, client := pipe(ctx, s)
+			s.SpawnBg(func() error {
+				return utils.IgnoreAfterCancel(ctx, source.serverStreamValidatorAddrs(ctx, server))
 			})
+			s.SpawnBg(func() error {
+				_ = sink.clientStreamValidatorAddrs(ctx, client)
+				dialerReturned.Store(true)
+				return nil
+			})
+			if err := waitAddrs(ctx, sink.validatorAddrs, 1); err != nil {
+				return err
+			}
+
+			data.TestSetAnchor(source.data, addrAnchor(ep1, ep2))
+			synctest.Wait()
+			require.False(t, dialerReturned.Load(), "the dialer ended its streams when the listener closed one")
+
+			if err := receiveOK(source.validatorAddrs, signedAddr(b, 2)); err != nil {
+				return err
+			}
+			_, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return versionOf(sink.validatorAddrs, b.Public()) == 2 })
 			return err
+		})
+		require.NoError(t, err)
+	})
+}
+
+// peerMsg is one message a recording peer received: the hello that opened a stream, or an announcement.
+type peerMsg struct {
+	epoch     types.EpochIndex
+	hello     bool
+	validator types.PublicKey
+	version   uint64
+}
+
+// recordingPeer serves the validator address streams of a dialing Service. Each stream must open with a
+// hello, after which the peer sends the messages reply returns for the hello's epoch, and records every
+// message it receives.
+func recordingPeer(ctx context.Context, s scope.Scope, reply func(types.EpochIndex) []*apb.ValidatorAddrMsg) (*utils.AtomicSend[[]peerMsg], rpc.Client[API]) {
+	var mu sync.Mutex
+	received := utils.NewAtomicSend([]peerMsg{})
+	record := func(msg peerMsg) {
+		mu.Lock()
+		defer mu.Unlock()
+		received.Store(append(received.Load(), msg))
+	}
+	server, client := pipe(ctx, s)
+	s.SpawnBg(func() error {
+		return utils.IgnoreAfterCancel(ctx, StreamValidatorAddrs.Serve(ctx, server, func(ctx context.Context, stream validatorAddrStream) error {
+			raw, err := stream.Recv(ctx)
+			if err != nil {
+				return err
+			}
+			hello, err := types.ValidatorAddrMsgConv.Decode(raw)
+			if err != nil {
+				return err
+			}
+			if hello.Announcement.IsPresent() {
+				return fmt.Errorf("the first message carries an announcement")
+			}
+			record(peerMsg{epoch: hello.Epoch, hello: true})
+			for _, msg := range reply(hello.Epoch) {
+				if err := stream.Send(ctx, msg); err != nil {
+					return err
+				}
+			}
+			for {
+				raw, err := stream.Recv(ctx)
+				if errors.Is(err, mux.ErrRemoteClosed) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				msg, err := types.ValidatorAddrMsgConv.Decode(raw)
+				if err != nil {
+					return err
+				}
+				ann, ok := msg.Announcement.Get()
+				if !ok {
+					return fmt.Errorf("announcement missing")
+				}
+				record(peerMsg{epoch: msg.Epoch, validator: ann.Key(), version: ann.Msg().Version})
+			}
+		}))
+	})
+	return &received, client
+}
+
+// helloEpochs returns the epochs of the hellos msgs holds, in order.
+func helloEpochs(msgs []peerMsg) []types.EpochIndex {
+	var epochs []types.EpochIndex
+	for _, msg := range msgs {
+		if msg.hello {
+			epochs = append(epochs, msg.epoch)
+		}
+	}
+	return epochs
+}
+
+// announcedVersions returns the versions of validator that msgs holds announcements of, in order.
+func announcedVersions(msgs []peerMsg, validator types.PublicKey) []uint64 {
+	var versions []uint64
+	for _, msg := range msgs {
+		if !msg.hello && msg.validator == validator {
+			versions = append(versions, msg.version)
+		}
+	}
+	return versions
+}
+
+// A dialer opens one stream for each epoch in its Anchor, and another when the Anchor moves to a new epoch.
+func TestValidatorAddrDialerOpensOneStreamPerAnchorEpoch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		rng := utils.TestRng()
+		ep0, ep1, ep2 := addrEpoch(0, types.GenSecretKey(rng)), addrEpoch(1, types.GenSecretKey(rng)), addrEpoch(2, types.GenSecretKey(rng))
+		dialer := addrService(t, addrAnchor(ep0, ep1))
+		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+			received, client := recordingPeer(ctx, s, func(types.EpochIndex) []*apb.ValidatorAddrMsg { return nil })
+			s.SpawnBg(func() error {
+				return utils.IgnoreAfterCancel(ctx, dialer.clientStreamValidatorAddrs(ctx, client))
+			})
+			if _, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool { return len(helloEpochs(msgs)) >= 2 }); err != nil {
+				return err
+			}
+			synctest.Wait()
+			require.ElementsMatch(t, []types.EpochIndex{0, 1}, helloEpochs(received.Load()))
+
+			data.TestSetAnchor(dialer.data, addrAnchor(ep1, ep2))
+			if _, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool { return len(helloEpochs(msgs)) >= 3 }); err != nil {
+				return err
+			}
+			synctest.Wait()
+			require.ElementsMatch(t, []types.EpochIndex{0, 1, 2}, helloEpochs(received.Load()))
+			return nil
+		})
+		require.NoError(t, err)
+	})
+}
+
+// An announcement the peer sent us is not sent back to it, but a newer version of it is, and each version
+// is sent once.
+func TestValidatorAddrIsNotSentBackToPeer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		rng := utils.TestRng()
+		key := types.GenSecretKey(rng)
+		anchor := addrAnchor(addrEpoch(0, key), addrEpoch(1, types.GenSecretKey(rng)))
+		sink := addrService(t, anchor)
+		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+			received, client := recordingPeer(ctx, s, func(index types.EpochIndex) []*apb.ValidatorAddrMsg {
+				if index != 0 {
+					return nil
+				}
+				return []*apb.ValidatorAddrMsg{annMsg(0, signedAddr(key, 2))}
+			})
+			s.SpawnBg(func() error {
+				return utils.IgnoreAfterCancel(ctx, sink.clientStreamValidatorAddrs(ctx, client))
+			})
+			if err := waitAddrs(ctx, sink.validatorAddrs, 1); err != nil {
+				return err
+			}
+			synctest.Wait()
+			require.Empty(t, announcedVersions(received.Load(), key.Public()))
+
+			if err := receiveOK(sink.validatorAddrs, signedAddr(key, 2)); err != nil {
+				return err
+			}
+			if err := receiveOK(sink.validatorAddrs, signedAddr(key, 3)); err != nil {
+				return err
+			}
+			_, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool { return len(announcedVersions(msgs, key.Public())) > 0 })
+			if err != nil {
+				return err
+			}
+			synctest.Wait()
+			require.Equal(t, []uint64{3}, announcedVersions(received.Load(), key.Public()))
+			return nil
+		})
+		require.NoError(t, err)
+	})
+}
+
+// A validator that is a member of both Anchor epochs is sent once on each epoch's stream, and no more.
+func TestValidatorAddrMemberOfBothEpochsIsSentOnEachStream(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		rng := utils.TestRng()
+		a, b, c := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
+		anchor := addrAnchor(addrEpoch(0, a, b), addrEpoch(1, b, c))
+		sink := addrService(t, anchor, signedAddr(a, 1), signedAddr(b, 1), signedAddr(c, 1))
+		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+			received, client := recordingPeer(ctx, s, func(types.EpochIndex) []*apb.ValidatorAddrMsg { return nil })
+			s.SpawnBg(func() error {
+				return utils.IgnoreAfterCancel(ctx, sink.clientStreamValidatorAddrs(ctx, client))
+			})
+			if _, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool { return len(msgs) >= 2+4 }); err != nil {
+				return err
+			}
+			synctest.Wait()
+			var epochsOfB, epochsOfA, epochsOfC []types.EpochIndex
+			for _, msg := range received.Load() {
+				switch {
+				case msg.hello:
+				case msg.validator == a.Public():
+					epochsOfA = append(epochsOfA, msg.epoch)
+				case msg.validator == b.Public():
+					epochsOfB = append(epochsOfB, msg.epoch)
+				case msg.validator == c.Public():
+					epochsOfC = append(epochsOfC, msg.epoch)
+				}
+			}
+			require.Equal(t, []types.EpochIndex{0}, epochsOfA)
+			require.ElementsMatch(t, []types.EpochIndex{0, 1}, epochsOfB)
+			require.Equal(t, []types.EpochIndex{1}, epochsOfC)
+			return nil
+		})
+		require.NoError(t, err)
+	})
+}
+
+// A table entry is sent to the peer once, and is not repeated.
+func TestValidatorAddrAnnouncementIsSentOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		rng := utils.TestRng()
+		key, other := types.GenSecretKey(rng), types.GenSecretKey(rng)
+		anchor := addrAnchor(addrEpoch(0, key, other), addrEpoch(1, types.GenSecretKey(rng)))
+		sink := addrService(t, anchor, signedAddr(key, 1))
+		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+			received, client := recordingPeer(ctx, s, func(types.EpochIndex) []*apb.ValidatorAddrMsg { return nil })
+			s.SpawnBg(func() error {
+				return utils.IgnoreAfterCancel(ctx, sink.clientStreamValidatorAddrs(ctx, client))
+			})
+			if _, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool { return len(announcedVersions(msgs, key.Public())) > 0 }); err != nil {
+				return err
+			}
+			// A table change that leaves the entry as it was republishes the table, which must not resend it.
+			if err := receiveOK(sink.validatorAddrs, signedAddr(other, 1)); err != nil {
+				return err
+			}
+			if _, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool { return len(announcedVersions(msgs, other.Public())) > 0 }); err != nil {
+				return err
+			}
+			synctest.Wait()
+			require.Equal(t, []uint64{1}, announcedVersions(received.Load(), key.Public()))
+			return nil
 		})
 		require.NoError(t, err)
 	})
@@ -657,56 +840,28 @@ func TestValidatorAddrSurplusIsHeldBackWithoutEndingStream(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		rng := utils.TestRng()
-		var flood []*types.SignedValidatorAddrAnnouncement
-		for range 2 * validatorAddrBurst {
-			flood = append(flood, signedAddr(types.GenSecretKey(rng), 1))
-		}
-		marker := types.GenSecretKey(rng)
-		sink := newAddrs()
+		key, marker := types.GenSecretKey(rng), types.GenSecretKey(rng)
+		anchor := addrAnchor(addrEpoch(0, key, marker), addrEpoch(1, types.GenSecretKey(rng)))
+		const flood = 2 * validatorAddrBurst
+		sink := addrService(t, anchor)
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			server, client := pipe(ctx, s)
-			s.SpawnBg(func() error {
-				return utils.IgnoreAfterCancel(ctx, StreamValidatorAddrs.Serve(ctx, server, func(ctx context.Context, stream validatorAddrStream) error {
-					for _, ann := range flood {
-						if err := stream.Send(ctx, encodeAnnouncement(ann)); err != nil {
-							return err
-						}
-					}
-					if err := stream.Send(ctx, encodeAnnouncement(signedAddr(marker, 1))); err != nil {
-						return err
-					}
-					<-ctx.Done()
+			_, client := recordingPeer(ctx, s, func(index types.EpochIndex) []*apb.ValidatorAddrMsg {
+				if index != 0 {
 					return nil
-				}))
+				}
+				var msgs []*apb.ValidatorAddrMsg
+				for i := range flood {
+					msgs = append(msgs, annMsg(0, signedAddr(key, uint64(i+1))))
+				}
+				return append(msgs, annMsg(0, signedAddr(marker, 1)))
 			})
 			s.SpawnBg(func() error {
-				return utils.IgnoreAfterCancel(ctx, (&Service{validatorAddrs: sink}).clientStreamValidatorAddrs(ctx, client))
+				return utils.IgnoreAfterCancel(ctx, sink.clientStreamValidatorAddrs(ctx, client))
 			})
-			_, err := sink.Watch().Wait(ctx, func(s testSnapshot) bool { _, ok := s[marker.Public()]; return ok })
+			_, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, marker.Public()) })
 			return err
 		})
 		require.NoError(t, err)
-		require.Len(t, sink.Watch().Load(), len(flood)+1)
-	})
-}
-
-// An announcement the peer has not acked is resent on the next interval.
-func TestValidatorAddrUnackedAnnouncementIsResentNextInterval(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		key := types.GenSecretKey(utils.TestRng())
-		sink := newAddrs(signedAddr(key, 1))
-		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			received, client := recordingPeerWith(ctx, s, false, nil, nil)
-			s.SpawnBg(func() error {
-				return utils.IgnoreAfterCancel(ctx, (&Service{validatorAddrs: sink}).clientStreamValidatorAddrs(ctx, client))
-			})
-			// The second send can only come from the next interval's full push.
-			_, err := received.Wait(ctx, func(msgs []peerMsg) bool {
-				return len(receivedVersions(msgs, key.Public(), false)) >= 2
-			})
-			return err
-		})
-		require.NoError(t, err)
+		require.Equal(t, uint64(flood), versionOf(sink.validatorAddrs, key.Public()))
 	})
 }

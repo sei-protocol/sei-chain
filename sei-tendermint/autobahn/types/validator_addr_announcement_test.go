@@ -94,34 +94,31 @@ func TestValidatorAddrAnnouncementConv_RejectsEndpointMissingFields(t *testing.T
 	}
 }
 
-func TestValidatorAddrMsgConv_RoundTripsEachVariant(t *testing.T) {
+func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
 	rng := utils.TestRng()
 	for range 10 {
-		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrAnnouncementMsg{
-			Ann: GenSecretKey(rng).SignValidatorAddr(testAnnouncement(ValidatorEndpoint{Name: "rpc", HostPort: "10.0.0.1:8545"})),
-		}))
-		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrAck{
-			Validator: GenPublicKey(rng),
-			Version:   rng.Uint64(),
+		epoch := EpochIndex(rng.Uint64())
+		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{Epoch: epoch}))
+		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{
+			Epoch: epoch,
+			Announcement: utils.Some(GenSecretKey(rng).SignValidatorAddr(
+				testAnnouncement(ValidatorEndpoint{Name: "rpc", HostPort: "10.0.0.1:8545"}),
+			)),
 		}))
 	}
 }
 
-func TestValidatorAddrMsgConv_RejectsEmptyMessage(t *testing.T) {
+func TestValidatorAddrMsgConv_RejectsMissingEpoch(t *testing.T) {
 	_, err := ValidatorAddrMsgConv.Decode(&pb.ValidatorAddrMsg{})
 	require.Error(t, err)
 }
 
-func TestValidatorAddrMsgConv_RejectsUndecodableVariants(t *testing.T) {
-	for name, msg := range map[string]*pb.ValidatorAddrMsg{
-		"ack":          {T: &pb.ValidatorAddrMsg_Ack{Ack: &pb.ValidatorAddrAck{}}},
-		"announcement": {T: &pb.ValidatorAddrMsg_Announcement{Announcement: &pb.SignedValidatorAddrAnnouncement{}}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := ValidatorAddrMsgConv.Decode(msg)
-			require.Error(t, err)
-		})
-	}
+func TestValidatorAddrMsgConv_RejectsUndecodableAnnouncement(t *testing.T) {
+	_, err := ValidatorAddrMsgConv.Decode(&pb.ValidatorAddrMsg{
+		Epoch:        new(uint64(0)),
+		Announcement: &pb.SignedValidatorAddrAnnouncement{},
+	})
+	require.Error(t, err)
 }
 
 func TestSignedValidatorAddrAnnouncement_VerifiesAfterRoundTrip(t *testing.T) {
