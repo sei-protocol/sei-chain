@@ -2,9 +2,7 @@ package utils
 
 import (
 	"context"
-	"encoding"
 	"errors"
-	"strconv"
 	"sync/atomic"
 	"time"
 )
@@ -114,44 +112,6 @@ func WaitForWithTimeout(ctx context.Context, interval, timeout time.Duration, ch
 		case <-ticker.C:
 		}
 	}
-}
-
-// Duration is a wrapper type around time.Duration that supports JSON marshaling/unmarshaling.
-// nolint:recvcheck
-type Duration time.Duration
-
-// MarshalText implements json.TextMarshaler interface to convert Duration to JSON string.
-func (d Duration) MarshalText() ([]byte, error) {
-	return []byte(time.Duration(d).String()), nil
-}
-
-// UnmarshalText decodes a duration string or an integer nanosecond count.
-func (d *Duration) UnmarshalText(b []byte) error {
-	// Accept unitless nanoseconds for backward compatibility with time.Duration
-	// fields encoded using the JSON ",string" tag.
-	if nanos, err := strconv.ParseInt(string(b), 10, 64); err == nil {
-		*d = Duration(nanos)
-		return nil
-	}
-	tmp, err := time.ParseDuration(string(b))
-	if err != nil {
-		return err
-	}
-	*d = Duration(tmp)
-	return nil
-}
-
-var _ encoding.TextMarshaler = Zero[Duration]()
-var _ encoding.TextUnmarshaler = (*Duration)(nil)
-
-// Duration returns the underlying time.Duration value.
-func (d Duration) Duration() time.Duration {
-	return time.Duration(d)
-}
-
-// Seconds returns the underlying time.Duration value in seconds.
-func (d Duration) Seconds() float64 {
-	return time.Duration(d).Seconds()
 }
 
 // Once is an idempotent signal.

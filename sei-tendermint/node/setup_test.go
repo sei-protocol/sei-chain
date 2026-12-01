@@ -24,6 +24,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -66,7 +67,7 @@ func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *con
 		MaxTxsPerBlock:     5_000,
 		MaxTxsPerSecond:    utils.None[uint64](),
 		PersistentStateDir: t.TempDir(),
-		DialInterval:       utils.Duration(10 * time.Second),
+		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         713700,
 	}
 }
@@ -109,8 +110,8 @@ func TestBuildGigaConfig_BlockDBOverrides(t *testing.T) {
 	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
 	fc.PersistentStateDir = "data/autobahn"
 	fc.BlockDB = config.AutobahnBlockDBConfig{
-		Retention: utils.Some(utils.Duration(30 * time.Second)),
-		GCPeriod:  utils.Some(utils.Duration(5 * time.Second)),
+		Retention: utils.Some(jsonutil.Duration(30 * time.Second)),
+		GCPeriod:  utils.Some(jsonutil.Duration(5 * time.Second)),
 	}
 	cfgFile := writeAutobahnConfig(t, fc)
 	nodeKey := makeTestNodeKey([]byte("node-seed"))
@@ -169,7 +170,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 		MaxTxsPerBlock:     5_000,
 		MaxTxsPerSecond:    utils.Some(uint64(1_000)),
 		PersistentStateDir: "/tmp/autobahn-state",
-		DialInterval:       utils.Duration(5 * time.Second),
+		DialInterval:       jsonutil.Duration(5 * time.Second),
 		EVMChainID:         713700,
 	}
 	cfgFile := writeAutobahnConfig(t, fc)
@@ -178,9 +179,9 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	valKey := makeTestValidatorKey([]byte("val1-seed"))
 	txMempool, genDoc := makeTestGigaDeps()
 	params := types.AutobahnParams{}
-	params.ViewTimeout = utils.Some(utils.Duration(3 * time.Second))
-	params.MinRoadBlockInterval = utils.Some(utils.Duration(75 * time.Millisecond))
-	params.LaneBlockInterval = utils.Some(utils.Duration(200 * time.Millisecond))
+	params.ViewTimeout = utils.Some(jsonutil.Duration(3 * time.Second))
+	params.MinRoadBlockInterval = utils.Some(jsonutil.Duration(75 * time.Millisecond))
+	params.LaneBlockInterval = utils.Some(jsonutil.Duration(200 * time.Millisecond))
 	genDoc.Autobahn = utils.Some(params)
 
 	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
