@@ -331,11 +331,11 @@ func TestRunReportsEachBlockHashBeforeExecutingIt(t *testing.T) {
 		require.True(t, at[finalize(0)] < at[finalize(1)])
 	}
 	for i, req := range app.finalized() {
-		want := env.blocks[i].SuperBlock()
-		require.Equal(t, want.Height, req.Height)
-		require.True(t, want.Timestamp.Equal(req.Time))
-		require.Equal(t, common.Hash(want.Hash), req.Hash)
-		require.Equal(t, len(want.Txs), len(req.Txs))
+		want := env.blocks[i]
+		require.Equal(t, want.Header().Height(), req.Height)
+		require.True(t, want.Header().Timestamp().Equal(req.Time))
+		require.Equal(t, common.Hash(want.Header().Hash()), req.Hash)
+		require.Equal(t, len(want.Txs()), len(req.Txs))
 	}
 }
 
@@ -434,20 +434,20 @@ func TestExecutionReusesAndEvictsInjectedSignerCache(t *testing.T) {
 	executor := env.executorWithSigner(app, abevm.NewSigner(recoverer, 1024, 1))
 	_, err := executor.initApp(t.Context())
 	require.NoError(t, err)
-	block := env.blocks[0].SuperBlock()
-	require.NotEmpty(t, block.Txs)
-	raw := block.Txs[0]
+	block := env.blocks[0]
+	require.NotEmpty(t, block.Txs())
+	raw := block.Txs()[0]
 	verified, err := executor.cfg.Signer.ParseTx(raw)
 	require.NoError(t, err)
 	executor.cfg.Signer.Remember(verified.EvmTx())
 	_, err = executor.executeBlock(t.Context(), block)
 	require.NoError(t, err)
 	require.Equal(t, verified.Sender(), app.finalized()[0].Txs[0].Sender())
-	require.Equal(t, uint64(len(block.Txs)), recoverer.Calls.Load())
+	require.Equal(t, uint64(len(block.Txs())), recoverer.Calls.Load())
 	reparsed, err := executor.cfg.Signer.ParseTx(raw)
 	require.NoError(t, err)
 	require.Equal(t, verified.Sender(), reparsed.Sender())
-	require.Equal(t, uint64(len(block.Txs)+1), recoverer.Calls.Load())
+	require.Equal(t, uint64(len(block.Txs())+1), recoverer.Calls.Load())
 }
 
 // The next block's FinalizeBlock is entered while the current one is still inside it.

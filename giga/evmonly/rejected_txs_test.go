@@ -6,13 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 func TestTxRejectionReasonMapsGethErrors(t *testing.T) {
@@ -73,13 +77,13 @@ func captureRejectedTxLogs(t *testing.T, level slog.Level) func() []map[string]a
 }
 
 // rejectionTestBlock returns a block of three transactions in which the last two were rejected.
-func rejectionTestBlock() (BlockContext, []PreparedTx, *BlockResult) {
+func rejectionTestBlock() (BlockContext, []abevm.EvmTx, *BlockResult) {
 	block := BlockContext{Number: 7, GasLimit: 100}
-	var txs []PreparedTx
+	var txs []abevm.EvmTx
 	var results []TxResult
 	for nonce, err := range []error{nil, core.ErrGasLimitReached, core.ErrNonceTooHigh} {
 		tx := types.NewTx(&types.LegacyTx{Nonce: uint64(nonce), Gas: 40})
-		txs = append(txs, PreparedTx{Tx: tx, Sender: common.Address{1}})
+		txs = append(txs, abevm.TestEvmTx(tx, common.Address{1}))
 		results = append(results, TxResult{Hash: tx.Hash(), Sender: common.Address{1}, Err: err, Rejected: err != nil})
 	}
 	return block, txs, &BlockResult{Txs: results, GasUsed: 30}
@@ -131,4 +135,30 @@ func TestLogRejectedTxsIsQuietWithoutRejections(t *testing.T) {
 	logs := captureRejectedTxLogs(t, slog.LevelDebug)
 	logRejectedTxs(t.Context(), BlockContext{Number: 7}, nil, &BlockResult{Txs: []TxResult{{}}})
 	require.Empty(t, logs())
+}
+
+func TestExecutorLogsRejectionsInExecutionOrder(t *testing.T) {
+	logs := captureRejectedTxLogs(t, slog.LevelDebug)
+	chainID := big.NewInt(testChainID)
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	recipient := testAddress(0xa1)
+	first := signLegacyTxWithGas(t, key, chainID, 0, &recipient, new(big.Int), nil, 50_000)
+	second := signLegacyTxWithGas(t, key, chainID, 1, &recipient, new(big.Int), nil, 60_000)
+	executor := NewExecutor(Config{}, withTestState(NewMemoryState()))
+	defer executor.Close()
+	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
+		Context: blockContext(chainID), Txs: []abevm.RawTx{second, first},
+	})
+	require.NoError(t, err)
+	defer result.Release()
+	require.Len(t, result.Txs, 2)
+	lines := logs()
+	require.Len(t, lines, 3)
+	for i := range result.Txs {
+		require.True(t, result.Txs[i].Rejected)
+		require.Equal(t, result.Txs[i].Hash.Hex(), lines[i]["hash"])
+		require.InDelta(t, i, lines[i]["nonce"], 0)
+		require.InDelta(t, 50_000+i*10_000, lines[i]["gas_limit"], 0)
+	}
 }

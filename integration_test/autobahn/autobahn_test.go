@@ -38,6 +38,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/cmd/evmonly-loadtest/scenarios"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // clusterEVMChainID is the EVM chain ID docker/localnode passes to gen-autobahn-config.
@@ -817,7 +818,7 @@ func testEVMOnlyLoad(t *testing.T) {
 	assertEVMOnlyTransactionErrors(t, rpcCtx, clients, block.Txs[0])
 }
 
-func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	want := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 200), big.NewInt(1))
 	for nodeIndex, client := range clients {
@@ -838,7 +839,7 @@ func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.
 // assertEVMOnlyTransactionCount checks eth_getTransactionCount against every
 // node: each transfer's sender starts at nonce 0 and sends exactly one
 // transaction, so its committed nonce should now be 1.
-func assertEVMOnlyTransactionCount(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyTransactionCount(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(clusterEVMChainID))
 	for nodeIndex, client := range clients {
@@ -890,7 +891,7 @@ func assertEVMOnlyBlockNumber(t *testing.T, ctx context.Context, clients []*ethr
 	}
 }
 
-func assertEVMOnlyReceipts(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyReceipts(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	for nodeIndex, client := range clients {
 		tx := new(ethtypes.Transaction)

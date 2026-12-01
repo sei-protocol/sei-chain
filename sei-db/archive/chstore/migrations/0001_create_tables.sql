@@ -66,7 +66,6 @@ PARTITION BY intDiv(block_number, 10000000)
 ORDER BY block_number
 SETTINGS index_granularity = 1024, auto_statistics_types = '', non_replicated_deduplication_window = 1000;
 
--- executed is 0 for a transaction that is in its block but never ran.
 CREATE TABLE IF NOT EXISTS transactions_receipts
 (
     block_number            UInt64 CODEC(Delta, ZSTD(1)),
@@ -80,8 +79,7 @@ CREATE TABLE IF NOT EXISTS transactions_receipts
     gas_used                UInt64 CODEC(ZSTD(1)),
     effective_gas_price     UInt256 CODEC(ZSTD(1)),
     has_contract_address    UInt8,
-    contract_address        FixedString(20) CODEC(ZSTD(1)),
-    executed                UInt8
+    contract_address        FixedString(20) CODEC(ZSTD(1))
 )
 ENGINE = MergeTree
 PARTITION BY intDiv(block_number, 10000000)

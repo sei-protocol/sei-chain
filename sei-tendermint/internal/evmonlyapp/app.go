@@ -33,6 +33,7 @@ import (
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -216,18 +217,13 @@ func (a *evmOnlyApplication) newExecutor(initialHeight utils.Option[int64]) *evm
 		opts = append(opts, evmonly.WithGenesisAlloc(uint64(height), accounts.Or(nil))) //nolint:gosec // G115: positive.
 	}
 	return evmonly.NewExecutor(evmonly.Config{
+		DisableGasPriceCheck:    true,
 		ChainConfig:             a.chainConfig,
 		OCCWorkers:              workersOrGOMAXPROCS(a.execution.OCCWorkers),
 		ParseWorkers:            workersOrGOMAXPROCS(a.execution.ParseWorkers),
 		EarlySpeculationWorkers: a.execution.EarlySpeculationWorkers,
-		// The block's base fee is the only price rule: a transaction whose fee cap is below
-		// it is unappliable, and so recorded as a failed receipt.
-		DisableGasPriceCheck: true,
-		// Autobahn orders transactions without validating them, so a block can hold one
-		// the executor cannot apply; failing the block would halt every validator.
-		RejectUnappliableTxs: true,
-		BlockResultPoolSize:  a.execution.BlockResultPoolSize,
-		CustomPrecompiles:    a.customPrecompiles.Or(nil),
+		BlockResultPoolSize:     a.execution.BlockResultPoolSize,
+		CustomPrecompiles:       a.customPrecompiles.Or(nil),
 	}, opts...)
 }
 
@@ -360,6 +356,34 @@ func (a *evmOnlyApplication) LastBlockHeight() int64 {
 	panic("unreachable")
 }
 
+// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[int64] {
+	if store := a.storage.ReceiptDB(); store != nil {
+		return store.Head()
+	}
+	head := utils.NewAtomicSend[int64](0)
+	return head.Subscribe()
+}
+
+// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
+func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
+	store := a.storage.ReceiptDB()
+	if store == nil {
+		return utils.None[[]common.Hash](), receiptdb.ErrNotConfigured
+	}
+	if height > a.EvmBlockNumber().Load() {
+		return utils.None[[]common.Hash](), nil
+	}
+	hashes, err := store.GetBlockTxHashes(height)
+	if err != nil {
+		return utils.None[[]common.Hash](), err
+	}
+	if !hashes.IsPresent() {
+		return utils.None[[]common.Hash](), &abevm.PrunedError{Height: height}
+	}
+	return hashes, nil
+}
+
 // EvmGasLimit returns the gas limit of the most recently committed block.
 // This application never changes it after InitChain, so it is also the gas
 // limit of every earlier committed block.
@@ -401,7 +425,7 @@ func (a *evmOnlyApplication) checkStatelessRules(tx abevm.EvmTx) error {
 	// Admitting such a tx lets the same bytes be included repeatedly without payment.
 	view := a.storage.StateDB().OpenView()
 	defer view.Close()
-	return evmonly.CheckStatelessRules(view, a.chainConfig, a.nextBlockContext(), evmonly.PreparedTx{Tx: tx.Transaction(), Sender: tx.Sender()})
+	return evmonly.CheckStatelessRules(view, a.chainConfig, a.nextBlockContext(), tx)
 }
 
 // checkGasCoversIntrinsic refuses tx when its gas limit is below the intrinsic gas, or the EIP-7623
@@ -906,12 +930,13 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	}
 	// Prepared before this block's turn, so it overlaps the previous block's execution.
 	parentHash, parentKnown := a.startBlock(height, blockHash)
+	executor.WarmAccounts(ctx, req.Txs)
 	prepared, err := executor.PrepareDecodedBlock(ctx,
 		a.blockContext(number, timestamp, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, parentHash, blockHash), req.Txs)
 	if err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
-	executor.WarmAccounts(ctx, prepared)
+	prepared.TxsOrdered = req.TxsOrdered
 	if parentKnown {
 		executor.SpeculateEarly(ctx, prepared)
 	}

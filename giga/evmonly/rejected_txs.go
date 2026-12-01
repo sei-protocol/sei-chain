@@ -9,6 +9,8 @@ import (
 	"github.com/sei-protocol/seilog"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var rejectedTxLogger = seilog.NewLogger("giga", "evmonly", "rejected")
@@ -59,7 +61,7 @@ func txRejectionReason(err error) string {
 // logRejectedTxs logs one summary line for a block that rejected any transactions, and each
 // rejected transaction at debug level. txs are the block's transactions, in the order of
 // result.Txs.
-func logRejectedTxs(ctx context.Context, block BlockContext, txs []PreparedTx, result *BlockResult) {
+func logRejectedTxs(ctx context.Context, block BlockContext, txs []abevm.EvmTx, result *BlockResult) {
 	debug := rejectedTxLogger.Enabled(ctx, slog.LevelDebug)
 	rejections := make(map[string]int, len(txRejectionReasons))
 	rejected := 0
@@ -75,8 +77,8 @@ func logRejectedTxs(ctx context.Context, block BlockContext, txs []PreparedTx, r
 				"height", block.Number,
 				"hash", tx.Hash,
 				"sender", tx.Sender,
-				"nonce", txs[i].Tx.Nonce(),
-				"gas_limit", txs[i].Tx.Gas(),
+				"nonce", txs[i].Nonce(),
+				"gas_limit", txs[i].Gas(),
 				"reason", reason,
 				"err", tx.Err,
 			)

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
@@ -757,4 +759,13 @@ func TestPollLogsReturnsToBlockAfterNarrowing(t *testing.T) {
 	logs, _, err = fixture.fetcher.PollLogsForTest(fixture.ctx, crit, cursor)
 	require.NoError(t, err)
 	require.Empty(t, logs, "the filter is exhausted once toBlock has been returned")
+}
+
+func (s *rangeCapReceiptStore) Head() tmutils.AtomicRecv[int64] {
+	head := tmutils.NewAtomicSend(s.LatestVersion())
+	return head.Subscribe()
+}
+
+func (s *rangeCapReceiptStore) GetBlockTxHashes(int64) (tmutils.Option[[]common.Hash], error) {
+	return tmutils.None[[]common.Hash](), nil
 }

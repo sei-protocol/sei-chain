@@ -433,6 +433,9 @@ func TestLittIdxMultiPart(t *testing.T) {
 	// Two separate writes for block 4 -> part 0 then part 1.
 	writeLitBlock(t, store, ctx, 4, litReceipt(4, 0, addr, topic))
 	writeLitBlock(t, store, ctx, 4, litReceipt(4, 1, addr, topic))
+	block, err := store.GetBlockTxHashes(4)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{litTxHash(4, 0), litTxHash(4, 1)}, block.OrPanic("stored multipart block"))
 
 	for _, txIndex := range []uint32{0, 1} {
 		rcpt, err := store.GetReceiptFromStore(ctx, litTxHash(4, txIndex))
