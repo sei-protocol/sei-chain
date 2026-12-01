@@ -23,9 +23,9 @@ type lanePicker interface {
 type lanePickerEntry struct {
 	epoch  atypes.EpochIndex
 	picker lanePicker
-	// prev is the entry that this entry replaced, with its own prev unset, so a
-	// cache holds at most two pickers.
-	prev *lanePickerEntry
+	// prev is the entry that this entry replaced, with its own prev set to None,
+	// so a cache holds at most two pickers.
+	prev utils.Option[*lanePickerEntry]
 }
 
 // lookup returns the picker of epoch held by e or by the entry e replaced.
@@ -37,8 +37,8 @@ func (e *lanePickerEntry) lookup(epoch atypes.EpochIndex) utils.Option[lanePicke
 	if e.epoch == epoch {
 		return utils.Some(e.picker)
 	}
-	if e.prev != nil && e.prev.epoch == epoch {
-		return utils.Some(e.prev.picker)
+	if prev, ok := e.prev.Get(); ok && prev.epoch == epoch {
+		return utils.Some(prev.picker)
 	}
 	return utils.None[lanePicker]()
 }
@@ -71,7 +71,7 @@ func (p *lanePickerCache) ForEpoch(e *atypes.Epoch) lanePicker {
 		}
 		next := &lanePickerEntry{epoch: e.EpochIndex()}
 		if latest != nil {
-			next.prev = &lanePickerEntry{epoch: latest.epoch, picker: latest.picker}
+			next.prev = utils.Some(&lanePickerEntry{epoch: latest.epoch, picker: latest.picker})
 		}
 		if latest != nil && latest.picker.MatchesValidators(e.Committee()) {
 			// An epoch with the validators of the latest picker keeps that picker, so
