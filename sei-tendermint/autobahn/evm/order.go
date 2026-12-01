@@ -104,7 +104,7 @@ func (a nTipHash) Cmp(b nTipHash) int {
 	for i := range a {
 		if a[i] != b[i] {
 			_, borrow := bits.Sub64(a[i], b[i], 0)
-			return 1 - 2*int(borrow)
+			return 1 - 2*int(borrow) //nolint:gosec // G115: bits.Sub64 returns a borrow of 0 or 1.
 		}
 	}
 	return 0

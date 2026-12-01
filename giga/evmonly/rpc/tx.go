@@ -82,7 +82,7 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	if !ok {
 		return nil, fmt.Errorf("block %d time is negative: %s", stored.BlockNumber, block.Time)
 	}
-	baseFee, err := blockBaseFee(ctx, api.backend, api.store, int64(stored.BlockNumber))
+	baseFee, err := blockBaseFee(ctx, api.backend, api.store, int64(stored.BlockNumber)) //nolint:gosec // G115: lookupFinalizedTx rejects block numbers above MaxInt64.
 	if err != nil {
 		return nil, err
 	}
