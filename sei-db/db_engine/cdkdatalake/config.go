@@ -51,12 +51,13 @@ type DataLakeConfig struct {
 
 // DefaultDataLakeConfig returns the default configuration for a datalaketypes.DataLake opened by NewCDKDataLake().
 func DefaultDataLakeConfig() DataLakeConfig {
+	// Each queued write holds its whole value, so the queues are sized for memory rather than throughput.
 	return DataLakeConfig{
 		MetadataWriteInterval: time.Second,
 		WriterCount:           16,
 		ReaderCount:           16,
-		WorkBufferSize:        1024,
-		RequestBufferSize:     1024,
+		WorkBufferSize:        64,
+		RequestBufferSize:     64,
 		DeletesPerCycle:       8,
 		RetryBackoff:          time.Second,
 		InfiniteRetries:       false,

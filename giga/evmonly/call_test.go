@@ -426,3 +426,35 @@ func TestExecutorCallRejectsZeroGasLimit(t *testing.T) {
 	// Verify: rejected before a snapshot is opened.
 	require.ErrorIs(t, err, errInvalidBlockGasLimit)
 }
+
+// A call executed against a caller-supplied chain config charges SstoreSetGas for a write to a new
+// slot when the config leaves the price unset, and the config's own price when it sets one.
+func TestExecutorCallChargesConfiguredSstoreSetGas(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		price *uint64
+		want  uint64
+	}{
+		{name: "unset", price: nil, want: SstoreSetGas},
+		{name: "explicit", price: new(uint64(30_000)), want: 30_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chainID := big.NewInt(testChainID)
+			sender := common.HexToAddress("0x1000")
+			contract := common.HexToAddress("0x2000")
+			state := NewMemoryState()
+			state.SetCode(contract, storeCode(testHash(0x11), testHash(0x22)))
+			chainConfig := *DefaultChainConfig()
+			chainConfig.SeiSstoreSetGasEIP2200 = tc.price
+			executor := NewExecutor(Config{ChainConfig: &chainConfig}, withTestState(state))
+
+			result, err := executor.Call(t.Context(), blockContext(chainID), callMessage(sender, &contract))
+
+			require.NoError(t, err)
+			require.NoError(t, result.Err)
+			// Intrinsic gas, the runtime's two PUSH32s, the cold slot access, and the write to a new slot.
+			require.Equal(t, params.TxGas+2*3+params.ColdSloadCostEIP2929+tc.want, result.UsedGas)
+			require.Equal(t, tc.price, chainConfig.SeiSstoreSetGasEIP2200)
+		})
+	}
+}

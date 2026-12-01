@@ -346,7 +346,7 @@ func installBlock(
 	if uint64(block.QC().Height()) != road {
 		return fmt.Errorf("the object of block %d holds block %d", road, block.QC().Height())
 	}
-	if err := store.WriteBlock(block); err != nil {
+	if err := store.WriteBlock(ctx, block); err != nil {
 		return fmt.Errorf("write block %d: %w", road, err)
 	}
 	return nil
@@ -378,7 +378,7 @@ func installAppQC(
 			return fmt.Errorf("write AppProposal %d: %w", road, err)
 		}
 	}
-	if err := store.WriteAppQC(appQC); err != nil {
+	if err := store.WriteAppQC(ctx, appQC); err != nil {
 		return fmt.Errorf("write AppQC %d: %w", road, err)
 	}
 	return nil

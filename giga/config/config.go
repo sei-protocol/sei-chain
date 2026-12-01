@@ -252,7 +252,8 @@ func (c ArchiveConfig) Enabled() bool { return c.ClickHouseAddr != "" }
 // DataLakeConfig is the [giga.data_lake] sub-table: the bucket every data lake of this node keeps its
 // stores in.
 type DataLakeConfig struct {
-	// Enabled writes the records of this node's stores to their data lakes in BucketURL.
+	// Enabled writes the records of this node's stores to their data lakes in BucketURL. A validator refuses to
+	// start with it set.
 	Enabled bool `mapstructure:"enabled"`
 	// BucketURL is the URL of the bucket. Its scheme selects the storage service.
 	BucketURL string `mapstructure:"bucket_url"`
@@ -948,7 +949,7 @@ password = {{ printf "%q" .Giga.Archive.Password }}
 # store writes, keyed by road height and stored as the bytes the block store holds, in its blocks/
 # and app_qcs/ directories. Writing runs in the background, but the node slows to the data lake's
 # pace when it falls behind and stops when it fails, and a node whose bucket cannot be opened
-# refuses to start, so do not enable it on a validator.
+# refuses to start. A validator refuses to start with it enabled.
 enabled = {{ .Giga.DataLake.Enabled }}
 
 # bucket_url is the URL of the bucket. Its scheme selects the storage service, whose driver takes

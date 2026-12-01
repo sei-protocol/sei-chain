@@ -202,10 +202,10 @@ func writeRoads(t *testing.T, rng utils.Rng, store *blockstore.Store, from types
 		laneBlock := types.GenLaneBlock(rng)
 		qc := types.GenFullCommitQCAt(rng, road, 1)
 		qc = types.NewFullCommitQC(qc.QC(), []*types.LaneBlockHeader{laneBlock.Header()})
-		require.NoError(t, store.WriteBlock(types.NewRoadBlock(qc, []*types.LaneBlock{laneBlock})))
+		require.NoError(t, store.WriteBlock(t.Context(), types.NewRoadBlock(qc, []*types.LaneBlock{laneBlock})))
 		appProposal := types.GenAppProposalAt(rng, road)
 		require.NoError(t, store.WriteAppProposal(appProposal))
-		require.NoError(t, store.WriteAppQC(types.GenAppQCFor(rng, appProposal)))
+		require.NoError(t, store.WriteAppQC(t.Context(), types.GenAppQCFor(rng, appProposal)))
 	}
 	require.NoError(t, store.Flush())
 }

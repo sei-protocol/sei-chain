@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/sei-protocol/seilog"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"gocloud.dev/blob"
 
+	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 
@@ -84,6 +88,15 @@ type cdkDataLake struct {
 
 	// Writes the store's metadata and tracks which metadata is durable. Used only by the control loop.
 	metadataManager *metadataManager
+
+	// Labels every measurement for this store.
+	store metric.MeasurementOption
+
+	// Times how long producers wait for room on requests.
+	requestQueue *commonmetrics.QueueMeter
+
+	// Cancels the periodic metrics sampling started with the store.
+	metricsCancel context.CancelFunc
 }
 
 // NewCDKDataLake opens the store named storeName in the bucket named by config. Before returning, it finishes an
@@ -140,7 +153,7 @@ func newCDKDataLake(
 	}()
 
 	// Recovery's writes run under ctx, so that ending ctx stops them.
-	recoveryWriter := newBucketWriter(ctx, storeBucket, config)
+	recoveryWriter := newBucketWriter(ctx, storeBucket, config, storeName)
 	defer recoveryWriter.Close()
 	state, err := recoverState(ctx, reader, recoveryWriter, allowGaps)
 	if err != nil {
@@ -161,13 +174,17 @@ func newCDKDataLake(
 	if key, _, ok := keys.PeekFront(); ok {
 		firstUnprunedKey = key
 	}
-	writer := newBucketWriter(context.Background(), storeBucket, config)
+	writer := newBucketWriter(context.Background(), storeBucket, config, storeName)
 	var deleter deleter
 	if metadata.AllowGaps() {
 		deleter = newGappedDeleter(writer, keys, metadata, state.danglingKeys)
 	} else {
 		deleter = newContiguousDeleter(writer, metadata)
 	}
+	store := storeAttrs(storeName)
+	requestQueue := commonmetrics.NewQueueMeter(
+		cdkDataLakeMeter, "cdk_datalake_request", attribute.String("store", storeName))
+	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	lake = &cdkDataLake{
 		bucket:                     bucket,
 		writer:                     writer,
@@ -184,7 +201,15 @@ func newCDKDataLake(
 		putOperations:              structures.NewDeque[*writeResult](),
 		metadataManager: newMetadataManager(
 			writer, deleter, config.MetadataWriteInterval, metadata),
+		store:         store,
+		requestQueue:  requestQueue,
+		metricsCancel: metricsCancel,
 	}
+	requestQueue.SampleDepth(metricsCtx, metricsSampleIntervalSeconds, func() int { return len(lake.requests) })
+	commonmetrics.StartPeriodicSampling(metricsCtx, metricsSampleIntervalSeconds, func() {
+		b := lake.bounds()
+		reportWatermarks(store, b.nextKey, b.watermark)
+	})
 	go lake.run()
 	return lake, nil
 }
@@ -347,12 +372,17 @@ func (s *cdkDataLake) Close() error {
 	// The send fails only once the control loop has exited, which the wait below covers.
 	_ = s.send(context.Background(), &closeRequest{})
 	<-s.done
+	if s.metricsCancel != nil {
+		s.metricsCancel()
+	}
 	return s.closeErr
 }
 
 // submitPut hands request to the control loop and returns its outcome. It closes request.stream if the put is never
 // queued, or if the control loop stops without handling it.
 func (s *cdkDataLake) submitPut(ctx context.Context, request *putRequest) error {
+	started := time.Now()
+	defer func() { recordPutCall(s.store, time.Since(started)) }()
 	if err := s.send(ctx, request); err != nil {
 		if request.stream != nil {
 			_ = request.stream.Close()
@@ -419,13 +449,31 @@ func (s *cdkDataLake) bounds() storeBounds {
 // send queues request for the control loop.
 func (s *cdkDataLake) send(ctx context.Context, request any) error {
 	select {
+	case <-s.done:
+		return s.stoppedError()
+	default:
+	}
+	select {
 	case s.requests <- request:
 		return nil
 	case <-s.done:
 		return s.stoppedError()
-	case <-ctx.Done():
-		return fmt.Errorf("wait for the control loop: %w", ctx.Err())
+	default:
 	}
+	// The buffer is full: time how long the caller waits for room.
+	return s.requestQueue.SendVia(
+		func() bool { return false },
+		func() error {
+			select {
+			case s.requests <- request:
+				return nil
+			case <-s.done:
+				return s.stoppedError()
+			case <-ctx.Done():
+				return fmt.Errorf("wait for the control loop: %w", ctx.Err())
+			}
+		},
+	)
 }
 
 // stoppedError describes why the control loop has exited. It may be called only once done is closed.

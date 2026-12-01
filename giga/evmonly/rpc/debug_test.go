@@ -45,7 +45,8 @@ const (
 
 var (
 	traceRecipient = common.HexToAddress("0x1000000000000000000000000000000000000001")
-	traceBlockTime = time.Unix(1_700_000_000, 0)
+	// A non-zero fraction of a second, so a value derived from whole seconds differs.
+	traceBlockTime = time.Unix(1_700_000_000, 400_000_000)
 )
 
 // traceChain is a two-block chain served to the debug API: block 1 is empty, and block 2 holds two
@@ -146,8 +147,8 @@ func newTraceChain(t *testing.T) *traceChain {
 		baseFee:     func() *big.Int { return new(big.Int) },
 		chainConfig: func() *params.ChainConfig { return &chainConfig },
 		chainID:     func() uint64 { return traceChainID },
-		blockContext: func(header *ethtypes.Header) (vm.BlockContext, error) {
-			return evmonly.EVMBlockContext(blockContext(header)), nil
+		blockContext: func(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
+			return evmonly.EVMBlockContext(blockContext(header), state), nil
 		},
 		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 			header := chain.header(2)
@@ -230,8 +231,8 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		baseFee:     func() *big.Int { return new(big.Int) },
 		chainConfig: func() *params.ChainConfig { return &chainConfig },
 		chainID:     func() uint64 { return traceChainID },
-		blockContext: func(header *ethtypes.Header) (vm.BlockContext, error) {
-			return evmonly.EVMBlockContext(blockContext(header)), nil
+		blockContext: func(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
+			return evmonly.EVMBlockContext(blockContext(header), state), nil
 		},
 		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 			switch height {

@@ -325,7 +325,9 @@ func (s *Store) Close() error {
 	return nil
 }
 
-func (s *Store) WriteBlock(block *types.RoadBlock) error {
+// WriteBlock writes block, the next block of the store. With a data lake set, it then writes the record to the data
+// lake, waiting while the data lake is behind until ctx is done.
+func (s *Store) WriteBlock(ctx context.Context, block *types.RoadBlock) error {
 	height := block.QC().Height()
 	var lake utils.Option[*blocklake.BlockDataLake]
 	var written []byte
@@ -358,14 +360,16 @@ func (s *Store) WriteBlock(block *types.RoadBlock) error {
 	}
 	// Written with the lock released, since the data lake makes the write wait while it is behind.
 	if target, ok := lake.Get(); ok {
-		if err := target.WriteBlock(context.Background(), height, written); err != nil {
+		if err := target.WriteBlock(ctx, height, written); err != nil {
 			return fmt.Errorf("write block %d to the data lake: %w", height, err)
 		}
 	}
 	return nil
 }
 
-func (s *Store) WriteAppQC(appQC *types.AppQC) error {
+// WriteAppQC writes appQC, the next AppQC of the store. With a data lake set, it then writes the record to the data
+// lake, waiting while the data lake is behind until ctx is done.
+func (s *Store) WriteAppQC(ctx context.Context, appQC *types.AppQC) error {
 	height := appQC.Proposal().Height()
 	var lake utils.Option[*blocklake.BlockDataLake]
 	var written []byte
@@ -395,16 +399,17 @@ func (s *Store) WriteAppQC(appQC *types.AppQC) error {
 	}
 	// Written with the lock released, since the data lake makes the write wait while it is behind.
 	if target, ok := lake.Get(); ok {
-		if err := target.WriteAppQC(context.Background(), height, written); err != nil {
+		if err := target.WriteAppQC(ctx, height, written); err != nil {
 			return fmt.Errorf("write AppQC %d to the data lake: %w", height, err)
 		}
 	}
 	return nil
 }
 
-// SetBlockDataLake makes the store write each block and AppQC record it writes from now on to lake. From then on the
-// store's writes must come from one goroutine at a time, since the data lake takes each kind of record in road order.
-// A write the data lake fails returns its error, after the record is in the store.
+// SetBlockDataLake makes the store write each block and AppQC record it writes from now on to lake, and keep every
+// record lake has not made crash durable when pruning. From then on the store's writes must come from one goroutine
+// at a time, since the data lake takes each kind of record in road order. A write the data lake fails returns its
+// error, after the record is in the store.
 func (s *Store) SetBlockDataLake(lake *blocklake.BlockDataLake) {
 	for status := range s.status.Lock() {
 		status.blockDataLake = utils.Some(lake)
@@ -566,8 +571,7 @@ func (s *Store) ReadAppQC(n types.RoadHeight) (utils.Option[*types.AppQC], error
 	return utils.Some(appQC), nil
 }
 
-// ReadBlockRecord returns the bytes the store keeps for the block of road n, which DecodeBlock decodes. Reads below
-// First return ErrPruned.
+// ReadBlockRecord returns the bytes the store keeps for the block of road n. Reads below First return ErrPruned.
 func (s *Store) ReadBlockRecord(n types.RoadHeight) (utils.Option[[]byte], error) {
 	return s.readRecord(n, (blockKey{Height: n}).encode())
 }
