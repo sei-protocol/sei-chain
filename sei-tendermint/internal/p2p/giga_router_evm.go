@@ -57,7 +57,7 @@ func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.
 	if !ok {
 		return utils.None[*ethrpc.Client]()
 	}
-	picker := pickers.ForCommittee(r.data.Anchor().Load().NextHeightEpoch().Committee())
+	picker := pickers.ForEpoch(r.data.Anchor().Load().NextHeightEpoch())
 	for proxies := range r.proxies.RLock() {
 		// A sender whose lane has no client goes to the next reachable lane, and goes
 		// back as soon as its lane has a client again. Neither lane knows the txs that

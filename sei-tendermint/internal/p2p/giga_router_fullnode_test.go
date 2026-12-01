@@ -158,7 +158,8 @@ func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
 	rng := utils.TestRng()
 	app := abevm.NewProxy(broadcastEVMApp{})
 	env := newAutobahnEnvWithCommittee(t, rng, false, app, newTestSigner(app.EvmChainID(), 0), 5)
-	committee := env.common.data.Anchor().Load().NextHeightEpoch().Committee()
+	epoch := env.common.data.Anchor().Load().NextHeightEpoch()
+	committee := epoch.Committee()
 	// Every lane but the first has a client that answers with the lane's number.
 	laneNumber := map[atypes.PublicKey]uint64{}
 	services := map[atypes.PublicKey]*laneNumberService{}
@@ -174,7 +175,7 @@ func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
 			proxies[v] = client
 		}
 	}
-	picker := env.common.lanePickers.OrPanic("a full node has lane pickers").ForCommittee(committee)
+	picker := env.common.lanePickers.OrPanic("a full node has lane pickers").ForEpoch(epoch)
 	reachable := func(v atypes.PublicKey) bool { _, ok := clients[v]; return ok }
 	signer := ethtypes.LatestSignerForChainID(big.NewInt(1))
 
@@ -205,10 +206,11 @@ func TestGigaFullnode_EachRouterDrawsItsOwnLaneSeed(t *testing.T) {
 	first := newAutobahnFullnodeEnv(t, rng).common
 	second := newAutobahnFullnodeEnv(t, rng).common
 	committee, _ := atypes.GenCommittee(rng, 10)
+	epoch := atypes.GenEpochWithCommittee(rng, committee)
 	senders := genSenders(rng, 1000)
 
-	firstLanes := pickLanes(first.lanePickers.OrPanic("a full node has lane pickers").ForCommittee(committee), senders, allReachable)
-	secondLanes := pickLanes(second.lanePickers.OrPanic("a full node has lane pickers").ForCommittee(committee), senders, allReachable)
+	firstLanes := pickLanes(first.lanePickers.OrPanic("a full node has lane pickers").ForEpoch(epoch), senders, allReachable)
+	secondLanes := pickLanes(second.lanePickers.OrPanic("a full node has lane pickers").ForEpoch(epoch), senders, allReachable)
 
 	// Routers with independent seeds agree on about 1/10 of the senders.
 	same := 0
