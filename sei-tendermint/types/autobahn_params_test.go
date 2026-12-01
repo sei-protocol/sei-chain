@@ -58,6 +58,7 @@ func TestAutobahnParamsPartialJSON(t *testing.T) {
 		lane  time.Duration
 	}{
 		{"empty", `{}`, AutobahnParams{}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
+		{"legacy view timeout", `{"view_timeout":"1500000000"}`, AutobahnParams{ViewTimeout: utils.Some(utils.Duration(1500 * time.Millisecond))}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
 		{"view only", `{"view_timeout":"3s"}`, AutobahnParams{ViewTimeout: utils.Some(utils.Duration(3 * time.Second))}, 3 * time.Second, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
 		{"road only", `{"min_road_block_interval":"500ms"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(utils.Duration(500 * time.Millisecond))}, 1500 * time.Millisecond, 500 * time.Millisecond, 108000, 150 * time.Millisecond},
 		{"explicit unlimited", `{"min_road_block_interval":"0s"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(utils.Duration(0))}, 1500 * time.Millisecond, 0, 108000, 150 * time.Millisecond},

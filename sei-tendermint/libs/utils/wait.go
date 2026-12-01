@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding"
 	"errors"
+	"strconv"
 	"sync/atomic"
 	"time"
 )
@@ -124,8 +125,14 @@ func (d Duration) MarshalText() ([]byte, error) {
 	return []byte(time.Duration(d).String()), nil
 }
 
-// UnmarshalText implements json.TextUnmarshaler.
+// UnmarshalText decodes a duration string or an integer nanosecond count.
 func (d *Duration) UnmarshalText(b []byte) error {
+	// Accept unitless nanoseconds for backward compatibility with time.Duration
+	// fields encoded using the JSON ",string" tag.
+	if nanos, err := strconv.ParseInt(string(b), 10, 64); err == nil {
+		*d = Duration(nanos)
+		return nil
+	}
 	tmp, err := time.ParseDuration(string(b))
 	if err != nil {
 		return err
