@@ -15,7 +15,7 @@ func TestBucketReaderRetriesTransientFailures(t *testing.T) {
 	ctx := context.Background()
 	faulty, config := newFaultyBucket(t)
 	storeBucket := openTestStoreBucket(t, config, "store")
-	require.NoError(t, storeBucket.Put(ctx, 1, testValue(1)))
+	require.NoError(t, storeBucket.Put(ctx, 1, SerializeDataObject(testValue(1))))
 
 	failures := 0
 	faulty.SetHook(func(_ context.Context, op string, _ string) error {
@@ -40,7 +40,7 @@ func TestBucketReaderGetStreamReturnsWhenItsContextEnds(t *testing.T) {
 	ctx := context.Background()
 	faulty, config := newFaultyBucket(t)
 	storeBucket := openTestStoreBucket(t, config, "store")
-	require.NoError(t, storeBucket.Put(ctx, 1, testValue(1)))
+	require.NoError(t, storeBucket.Put(ctx, 1, SerializeDataObject(testValue(1))))
 
 	faulty.SetHook(func(hookCtx context.Context, op string, _ string) error {
 		if op == "read" {
@@ -64,7 +64,7 @@ func TestBucketReaderIteratorWithOrphansRetriesTransientFailures(t *testing.T) {
 	storeBucket := openTestStoreBucket(t, config, "store")
 	keyCount := uint64(2*listPageSize + listPageSize/2)
 	for key := uint64(1); key <= keyCount; key++ {
-		require.NoError(t, storeBucket.Put(ctx, key, nil))
+		require.NoError(t, storeBucket.Put(ctx, key, SerializeDataObject(nil)))
 	}
 
 	lists := 0
@@ -107,7 +107,7 @@ func TestBucketReaderIteratorWithOrphansReportsPermanentFailures(t *testing.T) {
 	ctx := context.Background()
 	faulty, config := newFaultyBucket(t)
 	storeBucket := openTestStoreBucket(t, config, "store")
-	require.NoError(t, storeBucket.Put(ctx, 1, nil))
+	require.NoError(t, storeBucket.Put(ctx, 1, SerializeDataObject(nil)))
 	faulty.SetHook(func(_ context.Context, op string, _ string) error {
 		if op == "list" {
 			return &injectedError{code: gcerrors.PermissionDenied}
