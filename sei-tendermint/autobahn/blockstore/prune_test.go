@@ -348,7 +348,7 @@ func testPruneWithAppQCNeverEmpties(t *testing.T, build builder) {
 	for _, b := range batches[:3] {
 		appQC := appQCForBatch(rng, keys, b)
 		require.NoError(t, db.WriteAppProposal(appQC.Proposal()))
-		require.NoError(t, db.WriteAppQC(appQC))
+		require.NoError(t, db.WriteAppQC(t.Context(), appQC))
 	}
 
 	latestApp := batches[2]
@@ -403,7 +403,7 @@ func testPruneAfterRestart(t *testing.T, build builder) {
 	for _, b := range batches[:3] {
 		appQC := appQCForBatch(rng, keys, b)
 		require.NoError(t, db.WriteAppProposal(appQC.Proposal()))
-		require.NoError(t, db.WriteAppQC(appQC))
+		require.NoError(t, db.WriteAppQC(t.Context(), appQC))
 	}
 
 	db = restart(t, o, db)

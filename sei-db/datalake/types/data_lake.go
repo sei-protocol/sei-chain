@@ -1,4 +1,5 @@
-package datalake
+// Package types defines the interfaces of a data lake.
+package types
 
 import (
 	"context"
