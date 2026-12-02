@@ -16,6 +16,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
+	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
@@ -47,6 +48,66 @@ type AutobahnValidator struct {
 	// governance, read at every start. Required for every validator when
 	// evm_governance is set, and forbidden otherwise.
 	EVMVoter utils.Option[common.Address] `json:"evm_voter,omitzero"`
+	// EVMStake is this validator's stake when EVM-only staking starts, with
+	// validator_key as its consensus key. Required for every validator when
+	// evm_staking is set, and forbidden otherwise.
+	EVMStake utils.Option[EVMGenesisStake] `json:"evm_stake,omitzero"`
+}
+
+// EVMGenesisStake is a validator's stake when EVM-only staking starts. Amounts
+// are wei, whole usei, and the operator's balance pays the self-delegation.
+type EVMGenesisStake struct {
+	Operator          common.Address `json:"operator"`
+	SelfDelegation    *big.Int       `json:"self_delegation"`
+	MinSelfDelegation *big.Int       `json:"min_self_delegation"`
+}
+
+// EVMStaking enables the EVM-only staking precompile, whose bonded set becomes
+// the committee. It requires evm_governance. The chain's first block writes
+// Params and every validator's evm_stake into state, so later edits to them
+// have no effect. A node refuses to start when staking would refuse that
+// genesis or leave a validator unbonded, or when evm_alloc is set and does not
+// pay a validator's self-delegation.
+type EVMStaking struct {
+	// Params are staking's genesis params. Absent ⇒ the staking precompile's
+	// DefaultParams.
+	Params utils.Option[EVMStakingParams] `json:"params,omitzero"`
+}
+
+// EVMStakingParams are staking's genesis params. unbonding_time is a duration
+// string such as "504h", max_voting_power_ratio is a 1e18-scaled decimal, and
+// max_voting_power_enforcement_threshold is consensus power.
+type EVMStakingParams struct {
+	UnbondingTime                      utils.Duration `json:"unbonding_time"`
+	MaxValidators                      uint32         `json:"max_validators"`
+	MaxEntries                         uint32         `json:"max_entries"`
+	MaxVotingPowerRatio                *big.Int       `json:"max_voting_power_ratio"`
+	MaxVotingPowerEnforcementThreshold *big.Int       `json:"max_voting_power_enforcement_threshold"`
+}
+
+// NewEVMStakingParams returns p as config params.
+func NewEVMStakingParams(p chainparams.Staking) EVMStakingParams {
+	return EVMStakingParams{
+		UnbondingTime:                      period(p.UnbondingTime),
+		MaxValidators:                      p.MaxValidators,
+		MaxEntries:                         p.MaxEntries,
+		MaxVotingPowerRatio:                p.MaxVotingPowerRatio,
+		MaxVotingPowerEnforcementThreshold: p.MaxVotingPowerEnforcementThreshold,
+	}
+}
+
+// Staking returns p as staking's params, failing on a negative unbonding time.
+func (p EVMStakingParams) Staking() (chainparams.Staking, error) {
+	if p.UnbondingTime < 0 {
+		return chainparams.Staking{}, fmt.Errorf("unbonding_time %s is negative", p.UnbondingTime.Duration())
+	}
+	return chainparams.Staking{
+		UnbondingTime:                      uint64(p.UnbondingTime), //nolint:gosec // checked non-negative
+		MaxValidators:                      p.MaxValidators,
+		MaxEntries:                         p.MaxEntries,
+		MaxVotingPowerRatio:                p.MaxVotingPowerRatio,
+		MaxVotingPowerEnforcementThreshold: p.MaxVotingPowerEnforcementThreshold,
+	}, nil
 }
 
 // EVMGovernance enables the EVM-only gov precompile. The chain's first block
@@ -192,6 +253,10 @@ type AutobahnFileConfig struct {
 	// start and kept nowhere else, so this section and every evm_voter must be
 	// identical on every node; a node that differs forks at its next tally.
 	EVMGovernance utils.Option[EVMGovernance] `json:"evm_governance,omitzero"`
+	// EVMStaking enables the EVM-only staking precompile, starting from every
+	// validator's evm_stake. Like evm_governance, this section and every
+	// evm_stake must be identical on every node.
+	EVMStaking utils.Option[EVMStaking] `json:"evm_staking,omitzero"`
 	// EVMAlloc, when set, is each listed EVM account's balance, nonce, code and
 	// storage at the chain's initial height, and every other account starts
 	// empty. Absent ⇒ every account the state holds nothing for has 2^200 wei.
@@ -297,6 +362,9 @@ func (fc *AutobahnFileConfig) Validate() error {
 	if err := fc.validateEVMGovernance(); err != nil {
 		return fmt.Errorf("evm_governance: %w", err)
 	}
+	if err := fc.validateEVMStaking(); err != nil {
+		return fmt.Errorf("evm_staking: %w", err)
+	}
 	return nil
 }
 
@@ -332,6 +400,39 @@ func (fc *AutobahnFileConfig) validateEVMGovernance() error {
 			return fmt.Errorf("validator %s evm_voter %s is shared with another validator", v.ValidatorKey, voter)
 		}
 		voters[voter] = true
+	}
+	return nil
+}
+
+// validateEVMStaking checks that evm_staking comes with evm_governance and
+// valid params, and that every validator has an evm_stake exactly when
+// evm_staking is set.
+func (fc *AutobahnFileConfig) validateEVMStaking() error {
+	stakingConfig, enabled := fc.EVMStaking.Get()
+	if !enabled {
+		for _, v := range fc.Validators {
+			if v.EVMStake.IsPresent() {
+				return fmt.Errorf("validator %s sets evm_stake without evm_staking", v.ValidatorKey)
+			}
+		}
+		return nil
+	}
+	if !fc.EVMGovernance.IsPresent() {
+		return errors.New("needs evm_governance")
+	}
+	if p, ok := stakingConfig.Params.Get(); ok {
+		params, err := p.Staking()
+		if err != nil {
+			return err
+		}
+		if err := params.Validate(); err != nil {
+			return err
+		}
+	}
+	for _, v := range fc.Validators {
+		if !v.EVMStake.IsPresent() {
+			return fmt.Errorf("validator %s is missing evm_stake", v.ValidatorKey)
+		}
 	}
 	return nil
 }

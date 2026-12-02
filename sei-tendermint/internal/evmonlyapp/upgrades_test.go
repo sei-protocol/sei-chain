@@ -18,6 +18,7 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -104,7 +105,7 @@ func upgradeTestApp(t *testing.T, home string, withTestUpgrade bool) upgradeTest
 	params := gov.DefaultParams()
 	params.VotingPeriod = uint64(4 * time.Second)
 	params.ExpeditedVotingPeriod = uint64(2 * time.Second)
-	registry := newGovRegistry(params, 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, handlers)
+	registry := newGovRegistry(params, 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, utils.None[staking.Genesis](), handlers)
 	storage := openEVMOnlyTestStorageAt(t, home)
 	app, err := NewEVMOnlyApplication(evmOnlyTestChainID, storage, openEVMOnlyTestEpochs(t, storage, nil, 1), gigaconfig.DefaultConfig.Execution, utils.Some(registry), utils.None[GenesisAlloc](), utils.Some(home))
 	require.NoError(t, err)

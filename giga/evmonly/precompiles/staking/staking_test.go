@@ -2,9 +2,11 @@ package staking
 
 import (
 	"bytes"
+	"math"
 	"math/big"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -344,6 +346,64 @@ func TestAddGenesisValidatorRejectsReuse(t *testing.T) {
 	g.SelfDelegation = big.NewInt(1)
 	require.ErrorIs(t, h.staking.AddGenesisValidator(h.block(), h.state, g), errInvalidGenesis)
 	require.ErrorIs(t, Precompile{}.AddGenesisValidator(h.block(), newMemState(), g), errStakingNotWritten)
+}
+
+func TestGenesisValidateRejectsWhatItsWriteWould(t *testing.T) {
+	g := Genesis{Params: testParams, Validators: []GenesisValidator{
+		{Operator: val1, ConsensusPubkey: common.HexToHash("0x01"), SelfDelegation: sei(10), MinSelfDelegation: sei(1)},
+		{Operator: val2, ConsensusPubkey: common.HexToHash("0x02"), SelfDelegation: sei(5), MinSelfDelegation: sei(1)},
+	}}
+	require.NoError(t, g.Validate())
+
+	for name, tc := range map[string]struct {
+		edit func(*Genesis)
+		want error
+	}{
+		"invalid params":         {func(g *Genesis) { g.Params.MaxEntries = 0 }, nil},
+		"an invalid validator":   {func(g *Genesis) { g.Validators[1].SelfDelegation = weiPerUsei }, errInvalidGenesis},
+		"a shared operator":      {func(g *Genesis) { g.Validators[1].Operator = val1 }, errValidatorExists},
+		"a shared consensus key": {func(g *Genesis) { g.Validators[1].ConsensusPubkey = common.HexToHash("0x01") }, errPubkeyExists},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := Genesis{Params: g.Params, Validators: slices.Clone(g.Validators)}
+			tc.edit(&bad)
+			err := bad.Validate()
+			require.Error(t, err)
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestWriteGenesisBondsItsValidatorsAtTheNextEndBlock(t *testing.T) {
+	h := &harness{t: t, state: newMemState(), time: startTime, callGas: math.MaxUint64}
+	h.fund(val1, sei(10))
+	h.fund(val2, sei(5))
+	g := Genesis{Params: testParams, Validators: []GenesisValidator{
+		{Operator: val1, ConsensusPubkey: common.HexToHash("0x01"), SelfDelegation: sei(10), MinSelfDelegation: sei(1)},
+		{Operator: val2, ConsensusPubkey: common.HexToHash("0x02"), SelfDelegation: sei(5), MinSelfDelegation: sei(1)},
+	}}
+	require.NoError(t, h.staking.WriteGenesis(h.block(), h.state, g))
+	require.True(t, HasParams(h.state))
+	require.Equal(t, testParams.UnbondingTime, chainparams.ReadStaking(h.state).UnbondingTime)
+	require.Equal(t, testParams.MaxValidators, h.store().params().MaxValidators, "staking applies the genesis params")
+	require.False(t, h.store().started())
+
+	h.endBlock()
+	require.Empty(t, h.failures)
+	require.True(t, h.store().started())
+	for _, v := range g.Validators {
+		got, ok := h.store().validator(v.Operator)
+		require.True(t, ok)
+		require.True(t, got.bonded())
+		require.Equal(t, v.SelfDelegation, got.tokens)
+	}
+
+	again := &harness{t: t, state: newMemState(), time: startTime, callGas: math.MaxUint64}
+	again.fund(val1, sei(10))
+	g.Validators[1].Operator = val1
+	require.ErrorIs(t, again.staking.WriteGenesis(again.block(), again.state, g), errValidatorExists)
 }
 
 func TestGenesisWritesFailOnceStakingHasBondedASet(t *testing.T) {

@@ -51,6 +51,50 @@ func HasParams(state precompiles.State) bool {
 	return chainparams.HasStaking(state)
 }
 
+// Genesis is the state staking starts with: its params and the validators it
+// first bonds.
+type Genesis struct {
+	Params     chainparams.Staking
+	Validators []GenesisValidator
+}
+
+// Validate checks g's params and each of its validators, and that no two
+// validators share an operator or a consensus key.
+func (g Genesis) Validate() error {
+	if err := g.Params.Validate(); err != nil {
+		return err
+	}
+	operators := make(map[common.Address]bool, len(g.Validators))
+	pubkeys := make(map[common.Hash]bool, len(g.Validators))
+	for _, v := range g.Validators {
+		if err := v.check(); err != nil {
+			return err
+		}
+		if operators[v.Operator] {
+			return fmt.Errorf("%w: %s", errValidatorExists, v.Operator)
+		}
+		if pubkeys[v.ConsensusPubkey] {
+			return fmt.Errorf("%w: %s", errPubkeyExists, v.ConsensusPubkey)
+		}
+		operators[v.Operator], pubkeys[v.ConsensusPubkey] = true, true
+	}
+	return nil
+}
+
+// WriteGenesis writes g's params and adds its validators in order, as SetParams
+// and AddGenesisValidator do.
+func (p Precompile) WriteGenesis(block precompiles.BlockContext, state precompiles.State, g Genesis) error {
+	if err := SetParams(state, g.Params); err != nil {
+		return err
+	}
+	for _, v := range g.Validators {
+		if err := p.AddGenesisValidator(block, state, v); err != nil {
+			return fmt.Errorf("genesis validator %s: %w", v.Operator, err)
+		}
+	}
+	return nil
+}
+
 // GenesisValidator is a validator staking starts with. Amounts are wei, whole
 // usei.
 type GenesisValidator struct {

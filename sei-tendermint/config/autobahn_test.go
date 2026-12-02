@@ -17,6 +17,9 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -191,6 +194,93 @@ func TestEVMGovernanceParams_PeriodsAreDurationStrings(t *testing.T) {
 	got, err := NewEVMGovernanceParams(want).Gov()
 	require.NoError(t, err)
 	require.Equal(t, want, got)
+}
+
+// testSei returns n SEI in wei.
+func testSei(n int64) *big.Int {
+	return new(big.Int).Mul(big.NewInt(n), big.NewInt(1_000_000_000_000_000_000))
+}
+
+// stakedAutobahnFileConfig is governedAutobahnFileConfig with evm_staking at
+// its default params, and its two validators holding distinct keys and staking
+// 30 and 20 SEI from operators 0xa1 and 0xa2.
+func stakedAutobahnFileConfig() AutobahnFileConfig {
+	fc := governedAutobahnFileConfig()
+	for i := range fc.Validators {
+		fc.Validators[i].ValidatorKey = atypes.SecretKeyFromED25519(ed25519.TestSecretKey([]byte{byte(i)})).Public()
+		fc.Validators[i].EVMStake = utils.Some(EVMGenesisStake{
+			Operator:          common.BigToAddress(big.NewInt(int64(0xa1 + i))),
+			SelfDelegation:    testSei(int64(30 - 10*i)),
+			MinSelfDelegation: testSei(1),
+		})
+	}
+	fc.EVMStaking = utils.Some(EVMStaking{})
+	return fc
+}
+
+func TestAutobahnFileConfig_ValidateEVMStaking(t *testing.T) {
+	valid := stakedAutobahnFileConfig()
+	require.NoError(t, valid.Validate())
+
+	for name, tc := range map[string]struct {
+		edit func(*AutobahnFileConfig)
+		want string
+	}{
+		"stake without staking": {func(fc *AutobahnFileConfig) { fc.EVMStaking = utils.None[EVMStaking]() }, "sets evm_stake without evm_staking"},
+		"staking without governance": {func(fc *AutobahnFileConfig) {
+			fc.EVMGovernance = utils.None[EVMGovernance]()
+			for i := range fc.Validators {
+				fc.Validators[i].EVMVoter = utils.None[common.Address]()
+			}
+		}, "needs evm_governance"},
+		"missing stake": {func(fc *AutobahnFileConfig) { fc.Validators[1].EVMStake = utils.None[EVMGenesisStake]() }, "missing evm_stake"},
+		"invalid params": {func(fc *AutobahnFileConfig) {
+			params := NewEVMStakingParams(staking.DefaultParams())
+			params.MaxEntries = 0
+			fc.EVMStaking = utils.Some(EVMStaking{Params: utils.Some(params)})
+		}, "max_entries"},
+		"negative unbonding time": {func(fc *AutobahnFileConfig) {
+			params := NewEVMStakingParams(staking.DefaultParams())
+			params.UnbondingTime = utils.Duration(-time.Hour)
+			fc.EVMStaking = utils.Some(EVMStaking{Params: utils.Some(params)})
+		}, "unbonding_time"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fc := stakedAutobahnFileConfig()
+			tc.edit(&fc)
+			require.ErrorContains(t, fc.Validate(), tc.want)
+		})
+	}
+}
+
+func TestEVMStakingParams_RoundTrip(t *testing.T) {
+	want := staking.DefaultParams()
+	got, err := NewEVMStakingParams(want).Staking()
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+func TestAutobahnFileConfig_EVMStakingJSON(t *testing.T) {
+	plain, err := json.Marshal(governedAutobahnFileConfig())
+	require.NoError(t, err)
+	require.NotContains(t, string(plain), "evm_staking")
+	require.NotContains(t, string(plain), "evm_stake")
+
+	want := stakedAutobahnFileConfig()
+	want.EVMStaking = utils.Some(EVMStaking{Params: utils.Some(NewEVMStakingParams(staking.DefaultParams()))})
+	encoded, err := json.Marshal(want)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"unbonding_time":"504h0m0s"`)
+	require.Contains(t, string(encoded), `"self_delegation":30000000000000000000`)
+	var got AutobahnFileConfig
+	require.NoError(t, json.Unmarshal(encoded, &got))
+	require.NoError(t, got.Validate())
+	require.Equal(t, want.EVMStaking, got.EVMStaking)
+	require.Equal(t, want.Validators[1].EVMStake, got.Validators[1].EVMStake)
+
+	var defaulted AutobahnFileConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_staking":{}}`), &defaulted))
+	require.Equal(t, utils.Some(EVMStaking{}), defaulted.EVMStaking, "an empty evm_staking enables staking at its default params")
 }
 
 func TestAutobahnFileConfig_EVMAllocJSON(t *testing.T) {

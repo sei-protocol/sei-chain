@@ -20,6 +20,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // genNodeDir writes the files gen-autobahn-config reads for one node, plus
@@ -105,6 +106,65 @@ func TestGenAutobahnConfigRejectsBadFlags(t *testing.T) {
 	} {
 		_, err := runGenAutobahnConfig(t, args...)
 		require.Error(t, err, name)
+	}
+}
+
+// genStakingNodeDir is genNodeDir with voter and, when operator is set, an
+// evm_stake_operator.txt holding it.
+func genStakingNodeDir(t *testing.T, name, voter, operator string) string {
+	t.Helper()
+	dir := genNodeDir(t, name, voter)
+	if operator != "" {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "evm_stake_operator.txt"), []byte(operator+"\n"), 0o600))
+	}
+	return dir
+}
+
+func TestGenAutobahnConfigWithEVMStaking(t *testing.T) {
+	voters := []string{"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}
+	operators := []string{"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "0x90F79bf6EB2c4f870365E785982E1f101E93b906"}
+	cfg, err := runGenAutobahnConfig(t,
+		"--evm-governance-voting-period", "40s",
+		"--evm-staking-self-delegation-sei", "25",
+		genStakingNodeDir(t, "node0", voters[0], operators[0]), genStakingNodeDir(t, "node1", voters[1], operators[1]))
+	require.NoError(t, err)
+
+	require.Equal(t, utils.Some(config.EVMStaking{}), cfg.EVMStaking, "staking runs at its default params")
+	for i, v := range cfg.Validators {
+		require.Equal(t, utils.Some(config.EVMGenesisStake{
+			Operator:          common.HexToAddress(operators[i]),
+			SelfDelegation:    new(big.Int).Mul(big.NewInt(25), big.NewInt(1e18)),
+			MinSelfDelegation: big.NewInt(1e18),
+		}), v.EVMStake)
+	}
+	require.NoError(t, cfg.Validate())
+}
+
+func TestGenAutobahnConfigWithoutEVMStaking(t *testing.T) {
+	cfg, err := runGenAutobahnConfig(t, "--evm-governance-voting-period", "40s",
+		genStakingNodeDir(t, "node0", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"))
+	require.NoError(t, err)
+	require.False(t, cfg.EVMStaking.IsPresent())
+	require.False(t, cfg.Validators[0].EVMStake.IsPresent(), "evm_stake_operator.txt is ignored without staking")
+}
+
+func TestGenAutobahnConfigRejectsBadStakingFlags(t *testing.T) {
+	const voter, operator = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"missing operator file": {[]string{"--evm-governance-voting-period", "40s", "--evm-staking-self-delegation-sei", "25",
+			genStakingNodeDir(t, "node0", voter, "")}, "evm_stake_operator.txt"},
+		"bad operator": {[]string{"--evm-governance-voting-period", "40s", "--evm-staking-self-delegation-sei", "25",
+			genStakingNodeDir(t, "node0", voter, "not-an-address")}, "is not an address"},
+		"staking without governance": {[]string{"--evm-staking-self-delegation-sei", "25",
+			genStakingNodeDir(t, "node0", "", operator)}, "needs evm_governance"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := runGenAutobahnConfig(t, tc.args...)
+			require.ErrorContains(t, err, tc.want)
+		})
 	}
 }
 
