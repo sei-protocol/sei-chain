@@ -228,6 +228,11 @@ func (r *runner) runSend(ctx context.Context, conn conn.Conn) error {
 					}
 				}
 			}
+			// TODO(gprusak): this is counterintuitive asymmetric behavior:
+			// * tryPrune in runRecv follows immediately remote close
+			// * tryPrune in runSend happens with a delay (local close happens in Stream.close() call).
+			// As a result runRecv might still be sending frames on behalf of a pruned stream.
+			// Ownership of r.inner.streams should be clearer.
 			if f.Header.GetClose() {
 				for inner := range r.inner.RLock() {
 					if s, ok := inner.streams[id]; ok {
