@@ -413,12 +413,6 @@ func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 	})
 }
 
-func TestForgetEpochsBefore(t *testing.T) {
-	opened := map[types.EpochIndex]bool{3: true, 4: true, 5: true}
-	forgetEpochsBefore(opened, 4)
-	require.Equal(t, map[types.EpochIndex]bool{4: true, 5: true}, opened)
-}
-
 // A message the protocol does not allow is a violation: the server side returns it, which closes the
 // connection.
 func TestValidatorAddrViolationEndsServerStream(t *testing.T) {

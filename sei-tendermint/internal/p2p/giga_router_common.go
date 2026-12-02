@@ -229,11 +229,13 @@ type memberSession struct {
 	addr   GigaNodeAddr
 }
 
-// validatorAddr returns the dial address of a validator. A configured address whose node is a
-// persistent peer always wins. Otherwise the gossiped address wins, and the configured book is the fallback.
+// validatorAddr returns the dial address of a validator: the configured address if its node is a
+// persistent peer, otherwise the gossiped address, otherwise the configured address.
 func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAddr, bool) {
 	configured, hasConfigured := r.cfg.ValidatorAddrs[validator]
 	if hasConfigured {
+		// The operator pinned a persistent peer by node ID, so its address stands even when the
+		// validator announces another.
 		if _, persistent := r.cfg.PersistentPeerIDs[configured.Key.NodeID()]; persistent {
 			return configured, true
 		}
@@ -284,7 +286,8 @@ func (r *GigaRouterCommon) stopStaleSessions(
 func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		live := map[atypes.PublicKey]*memberSession{}
-		// unaddressed holds the members already reported as having no known address.
+		// unaddressed holds the members the previous pass reported as having no known address. Each pass
+		// replaces it with the members still without one, so a member that left the epochs is forgotten.
 		unaddressed := map[atypes.PublicKey]struct{}{}
 		// End all sessions before the scope waits for them.
 		defer func() {
@@ -316,6 +319,7 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 			// The Anchor is read when Retain runs, not the one this pass started with: stopStaleSessions
 			// may have waited while the Anchor moved, and Receive admits against the Anchor at its own time.
 			r.validatorAddrs.Retain(r.data.Anchor())
+			stillUnaddressed := map[atypes.PublicKey]struct{}{}
 			for _, ep := range epochs {
 				for lane := range ep.Committee().Lanes().All() {
 					validator := lane.Validator
@@ -326,11 +330,10 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 					if !ok {
 						if _, reported := unaddressed[validator]; !reported {
 							logger.Warn("committee member has no known address; not dialing yet", "validator", validator)
-							unaddressed[validator] = struct{}{}
 						}
+						stillUnaddressed[validator] = struct{}{}
 						continue
 					}
-					delete(unaddressed, validator)
 					taskCtx, cancel := context.WithCancel(ctx)
 					done := make(chan struct{})
 					live[validator] = &memberSession{cancel: cancel, done: done, addr: addr}
@@ -345,6 +348,7 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 					})
 				}
 			}
+			unaddressed = stillUnaddressed
 			if err := utils.WaitAny(ctx, func() bool {
 				return r.data.Anchor().Load().NextHeightEpoch().EpochIndex() != commitEpoch.EpochIndex() ||
 					epochOf(r.data.Anchor().Load()) != epochOf(anchor) ||
