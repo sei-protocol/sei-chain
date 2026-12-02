@@ -50,11 +50,10 @@ func newTestStateWith(
 		key = pick(registry, keys)
 	}
 	s := utils.OrPanic1(NewState(&Config{
-		SpecLimiter:     TestSpecLimiter(),
-		Key:             key,
-		ViewTimeout:     timeout.Or(hourTimeout),
-		ProposalTimeout: time.Hour,
-
+		SpecLimiter:        TestSpecLimiter(),
+		Key:                key,
+		ViewTimeout:        timeout.Or(hourTimeout),
+		ProposalTimeout:    time.Hour,
 		PersistentStateDir: utils.None[string](),
 	}, newTestDataState(t, registry)))
 	return s, keys, registry
@@ -242,11 +241,10 @@ func TestNewStateRejectsNonPositiveProposalTimeout(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 3)
 	for _, timeout := range []time.Duration{0, -time.Millisecond} {
 		_, err := NewState(&Config{
-			SpecLimiter:     TestSpecLimiter(),
-			Key:             keys[0],
-			ViewTimeout:     hourTimeout,
-			ProposalTimeout: timeout,
-
+			SpecLimiter:        TestSpecLimiter(),
+			Key:                keys[0],
+			ViewTimeout:        hourTimeout,
+			ProposalTimeout:    timeout,
 			PersistentStateDir: utils.None[string](),
 		}, newTestDataState(t, registry))
 		require.Error(t, err)
@@ -1225,11 +1223,10 @@ func TestVoteTimeoutPrepareQC_PersistedRestart(t *testing.T) {
 
 	makeCfg := func() *Config {
 		return &Config{
-			SpecLimiter:     TestSpecLimiter(),
-			Key:             keys[0],
-			ViewTimeout:     func(types.View) time.Duration { return time.Hour },
-			ProposalTimeout: time.Hour,
-
+			SpecLimiter:        TestSpecLimiter(),
+			Key:                keys[0],
+			ViewTimeout:        func(types.View) time.Duration { return time.Hour },
+			ProposalTimeout:    time.Hour,
 			PersistentStateDir: utils.Some(dir),
 		}
 	}

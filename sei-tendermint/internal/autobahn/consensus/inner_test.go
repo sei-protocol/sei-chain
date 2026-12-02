@@ -1090,11 +1090,10 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 	wantErr := errors.New("disk on fire")
 	pers := utils.Some[persist.Persister[*pb.PersistedInner]](failPersister[*pb.PersistedInner]{err: wantErr})
 	cs, err := newState(&Config{
-		SpecLimiter:     TestSpecLimiter(),
-		Key:             keys[0],
-		ViewTimeout:     func(types.View) time.Duration { return time.Hour },
-		ProposalTimeout: time.Hour,
-
+		SpecLimiter:        TestSpecLimiter(),
+		Key:                keys[0],
+		ViewTimeout:        func(types.View) time.Duration { return time.Hour },
+		ProposalTimeout:    time.Hour,
 		PersistentStateDir: utils.Some(dir),
 	}, ds, pers, utils.None[*pb.PersistedInner]())
 	require.NoError(t, err)

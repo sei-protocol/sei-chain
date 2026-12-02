@@ -49,10 +49,9 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 				_, err := allowedSpec.Wait(ctx, func(height types.RoadHeight) bool { return spec.Height() <= height })
 				return err
 			},
-			Key:             key,
-			ViewTimeout:     viewTimeout,
-			ProposalTimeout: time.Hour,
-
+			Key:                key,
+			ViewTimeout:        viewTimeout,
+			ProposalTimeout:    time.Hour,
 			PersistentStateDir: utils.None[string](),
 		}, ds))
 		t.Cleanup(func() { require.NoError(t, state.Close()) })

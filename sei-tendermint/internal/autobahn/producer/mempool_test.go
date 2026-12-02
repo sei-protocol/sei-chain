@@ -303,10 +303,9 @@ func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp
 		SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
 			return consensusState.Avail().TestWaitForLaneQCs(ctx, spec)
 		},
-		Key:             keys[0],
-		ViewTimeout:     func(types.View) time.Duration { return time.Hour },
-		ProposalTimeout: time.Hour,
-
+		Key:                keys[0],
+		ViewTimeout:        func(types.View) time.Duration { return time.Hour },
+		ProposalTimeout:    time.Hour,
 		PersistentStateDir: utils.None[string](),
 	}, dataState))
 	evm := abevm.NewProxy(app)
