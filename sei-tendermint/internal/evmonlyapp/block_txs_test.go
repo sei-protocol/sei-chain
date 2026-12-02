@@ -9,10 +9,13 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	evmonlyrpc "github.com/sei-protocol/sei-chain/giga/evmonly/rpc"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -22,6 +25,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
+	rpccore "github.com/sei-protocol/sei-chain/sei-tendermint/internal/rpc/core"
+	tmnet "github.com/sei-protocol/sei-chain/sei-tendermint/libs/net"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -226,8 +231,9 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			_, err = storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), rejectedTx.Hash())
 			require.ErrorIs(t, err, receiptdb.ErrNotFound)
 
+			genDoc := &types.GenesisDoc{ChainID: "reordered-block-test", InitialHeight: 1}
 			router, err := p2p.NewGigaFullnodeRouter(&p2p.GigaRouterCommonConfig{
-				App: proxy, GenDoc: &types.GenesisDoc{ChainID: "reordered-block-test", InitialHeight: 1},
+				App: proxy, GenDoc: genDoc,
 				AppHashBuilder: storage.AppHashBuilder(), PersistentStateDir: t.TempDir(),
 			}, p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, signer)
 			require.NoError(t, err)
@@ -239,6 +245,10 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			byHash, err := router.Common().BlockByHash(t.Context(), byNumber.Hash)
 			require.NoError(t, err)
 			require.Equal(t, byNumber, byHash.OrPanic("executed block"))
+			requireRPCBlockGasMatchesListedReceipts(t, &rpccore.GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc},
+				storage.ReceiptDB(), response.GasUsed,
+				[]common.Hash{abevm.RawTx(first).Hash(), abevm.RawTx(second).Hash()},
+				[]common.Hash{abevm.RawTx(afterGap).Hash(), rejectedTx.Hash()})
 
 			finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
 			require.NoError(t, app.AwaitCommits())
@@ -248,5 +258,73 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.ErrorIs(t, err, abevm.ErrPruned)
 			require.False(t, pruned.IsPresent())
 		})
+	}
+}
+
+// requireRPCBlockGasMatchesListedReceipts serves env's block 1 over the EVM-only JSON-RPC and
+// requires it to list executed in order, with a header gasUsed of gasUsed that equals the sum of
+// the listed transactions' receipts, each at its receipt's index, and dropped to be null by hash.
+func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvironment, receipts receiptdb.ReceiptStore, gasUsed uint64, executed, dropped []common.Hash) {
+	t.Helper()
+	port, err := tmnet.GetFreePort()
+	require.NoError(t, err)
+	wsPort, err := tmnet.GetFreePort()
+	require.NoError(t, err)
+	server, err := evmonlyrpc.Start(env, receipts, port, wsPort, gigaconfig.DefaultConfig.RPC)
+	require.NoError(t, err)
+	go func() { _ = server.Serve(t.Context()) }()
+	defer server.Stop()
+	client, err := ethrpc.DialHTTP(fmt.Sprintf("http://127.0.0.1:%d", port))
+	require.NoError(t, err)
+	defer client.Close()
+
+	var block struct {
+		GasUsed      hexutil.Uint64 `json:"gasUsed"`
+		Transactions []struct {
+			Hash             common.Hash    `json:"hash"`
+			TransactionIndex hexutil.Uint64 `json:"transactionIndex"`
+		} `json:"transactions"`
+	}
+	require.NoError(t, client.CallContext(t.Context(), &block, "eth_getBlockByNumber", "0x1", true))
+	require.Len(t, block.Transactions, len(executed))
+	var listedGas uint64
+	for i, listed := range block.Transactions {
+		require.Equal(t, executed[i], listed.Hash)
+		require.Equal(t, hexutil.Uint64(i), listed.TransactionIndex)
+		var receipt struct {
+			GasUsed          hexutil.Uint64 `json:"gasUsed"`
+			TransactionIndex hexutil.Uint64 `json:"transactionIndex"`
+		}
+		require.NoError(t, client.CallContext(t.Context(), &receipt, "eth_getTransactionReceipt", listed.Hash))
+		require.Equal(t, hexutil.Uint64(i), receipt.TransactionIndex)
+		listedGas += uint64(receipt.GasUsed)
+		var byHash, atIndex struct {
+			Hash common.Hash `json:"hash"`
+		}
+		require.NoError(t, client.CallContext(t.Context(), &byHash, "eth_getTransactionByHash", listed.Hash))
+		require.Equal(t, listed.Hash, byHash.Hash)
+		require.NoError(t, client.CallContext(t.Context(), &atIndex, "eth_getTransactionByBlockNumberAndIndex", "0x1", hexutil.Uint(i)))
+		require.Equal(t, listed.Hash, atIndex.Hash)
+	}
+	require.Equal(t, gasUsed, listedGas)
+	require.Equal(t, hexutil.Uint64(listedGas), block.GasUsed)
+
+	var count hexutil.Uint
+	require.NoError(t, client.CallContext(t.Context(), &count, "eth_getBlockTransactionCountByNumber", "0x1"))
+	require.Equal(t, hexutil.Uint(len(executed)), count)
+	var blockReceipts []struct {
+		GasUsed hexutil.Uint64 `json:"gasUsed"`
+	}
+	require.NoError(t, client.CallContext(t.Context(), &blockReceipts, "eth_getBlockReceipts", "0x1"))
+	require.Len(t, blockReceipts, len(executed))
+	var receiptsGas uint64
+	for _, receipt := range blockReceipts {
+		receiptsGas += uint64(receipt.GasUsed)
+	}
+	require.Equal(t, listedGas, receiptsGas)
+	for _, hash := range dropped {
+		var missing map[string]any
+		require.NoError(t, client.CallContext(t.Context(), &missing, "eth_getTransactionByHash", hash))
+		require.Nil(t, missing)
 	}
 }
