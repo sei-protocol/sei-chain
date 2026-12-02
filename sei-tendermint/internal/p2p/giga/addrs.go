@@ -191,11 +191,13 @@ func (x *Service) serveEpochValidatorAddrs(ctx context.Context, stream validator
 func (x *Service) clientStreamValidatorAddrs(ctx context.Context, client rpc.Client[API]) error {
 	anchor := x.data.Anchor()
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		opened := map[atypes.EpochIndex]bool{}
+		// next is the lowest epoch index whose stream is not opened yet. The Anchor's epochs are
+		// consecutive and only move forward, so every epoch below next has been opened.
+		var next atypes.EpochIndex
 		for {
 			current, err := anchor.Wait(ctx, func(a data.Anchor) bool {
 				for _, epoch := range a.Epochs {
-					if !opened[epoch.EpochIndex()] {
+					if epoch.EpochIndex() >= next {
 						return true
 					}
 				}
@@ -206,25 +208,14 @@ func (x *Service) clientStreamValidatorAddrs(ctx context.Context, client rpc.Cli
 			}
 			for _, epoch := range current.Epochs {
 				index := epoch.EpochIndex()
-				if opened[index] {
+				if index < next {
 					continue
 				}
-				opened[index] = true
+				next = index + 1
 				s.Spawn(func() error { return endEpochStream(x.openEpochValidatorAddrs(ctx, client, index)) })
 			}
-			forgetEpochsBefore(opened, current.Epochs[0].EpochIndex())
 		}
 	})
-}
-
-// forgetEpochsBefore removes from opened the epochs below first, the first epoch of the Anchor. The
-// Anchor only moves forward, so such an epoch never returns and its record is no longer needed.
-func forgetEpochsBefore(opened map[atypes.EpochIndex]bool, first atypes.EpochIndex) {
-	for index := range opened {
-		if index < first {
-			delete(opened, index)
-		}
-	}
 }
 
 // openEpochValidatorAddrs opens the stream for epoch index to the peer that was dialed.
