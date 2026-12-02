@@ -91,13 +91,15 @@ type EVMStaking struct {
 // EVMStakingParams are staking's genesis params. unbonding_time is a duration
 // string such as "504h". max_voting_power_ratio, scaled by 1e18, and
 // max_voting_power_enforcement_threshold, in consensus power, are hex strings
-// like evm_alloc balances.
+// like evm_alloc balances. Every field is required.
 type EVMStakingParams struct {
-	UnbondingTime                      utils.Duration `json:"unbonding_time"`
-	MaxValidators                      uint32         `json:"max_validators"`
-	MaxEntries                         uint32         `json:"max_entries"`
-	MaxVotingPowerRatio                hexutil.U256   `json:"max_voting_power_ratio"`
-	MaxVotingPowerEnforcementThreshold hexutil.U256   `json:"max_voting_power_enforcement_threshold"`
+	UnbondingTime       utils.Duration `json:"unbonding_time"`
+	MaxValidators       uint32         `json:"max_validators"`
+	MaxEntries          uint32         `json:"max_entries"`
+	MaxVotingPowerRatio hexutil.U256   `json:"max_voting_power_ratio"`
+	// MaxVotingPowerEnforcementThreshold is None when the config leaves it
+	// out. Zero is a valid threshold, so a missing one cannot read as zero.
+	MaxVotingPowerEnforcementThreshold utils.Option[hexutil.U256] `json:"max_voting_power_enforcement_threshold,omitzero"`
 }
 
 // NewEVMStakingParams returns p as config params. It panics when p's ratio or
@@ -108,21 +110,26 @@ func NewEVMStakingParams(p chainparams.Staking) EVMStakingParams {
 		MaxValidators:                      p.MaxValidators,
 		MaxEntries:                         p.MaxEntries,
 		MaxVotingPowerRatio:                hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerRatio)),
-		MaxVotingPowerEnforcementThreshold: hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerEnforcementThreshold)),
+		MaxVotingPowerEnforcementThreshold: utils.Some(hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerEnforcementThreshold))),
 	}
 }
 
-// Staking returns p as staking's params, failing on a negative unbonding time.
+// Staking returns p as staking's params, failing on a negative unbonding time
+// or a missing enforcement threshold.
 func (p EVMStakingParams) Staking() (chainparams.Staking, error) {
 	if p.UnbondingTime < 0 {
 		return chainparams.Staking{}, fmt.Errorf("unbonding_time %s is negative", p.UnbondingTime.Duration())
+	}
+	threshold, ok := p.MaxVotingPowerEnforcementThreshold.Get()
+	if !ok {
+		return chainparams.Staking{}, errors.New("max_voting_power_enforcement_threshold is missing")
 	}
 	return chainparams.Staking{
 		UnbondingTime:                      uint64(p.UnbondingTime), //nolint:gosec // checked non-negative
 		MaxValidators:                      p.MaxValidators,
 		MaxEntries:                         p.MaxEntries,
 		MaxVotingPowerRatio:                (*uint256.Int)(&p.MaxVotingPowerRatio).ToBig(),
-		MaxVotingPowerEnforcementThreshold: (*uint256.Int)(&p.MaxVotingPowerEnforcementThreshold).ToBig(),
+		MaxVotingPowerEnforcementThreshold: (*uint256.Int)(&threshold).ToBig(),
 	}, nil
 }
 

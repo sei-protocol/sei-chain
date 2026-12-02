@@ -255,6 +255,11 @@ func TestAutobahnFileConfig_ValidateEVMStaking(t *testing.T) {
 			params.MaxEntries = 0
 			fc.EVMStaking = utils.Some(EVMStaking{Params: utils.Some(params)})
 		}, "max_entries"},
+		"missing enforcement threshold": {func(fc *AutobahnFileConfig) {
+			params := NewEVMStakingParams(staking.DefaultParams())
+			params.MaxVotingPowerEnforcementThreshold = utils.None[hexutil.U256]()
+			fc.EVMStaking = utils.Some(EVMStaking{Params: utils.Some(params)})
+		}, "max_voting_power_enforcement_threshold is missing"},
 		"negative unbonding time": {func(fc *AutobahnFileConfig) {
 			params := NewEVMStakingParams(staking.DefaultParams())
 			params.UnbondingTime = utils.Duration(-time.Hour)
@@ -294,6 +299,17 @@ func TestAutobahnFileConfig_EVMStakingJSON(t *testing.T) {
 	require.NoError(t, got.Validate())
 	require.Equal(t, want.EVMStaking, got.EVMStaking)
 	require.Equal(t, want.Validators[1].EVMStake, got.Validators[1].EVMStake)
+
+	params := `{"unbonding_time":"504h","max_validators":35,"max_entries":7,"max_voting_power_ratio":"0x2c68af0bb140000"`
+	var unset AutobahnFileConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_staking":{"params":`+params+`}}}`), &unset))
+	_, err = unset.EVMStaking.OrPanic("evm_staking is set").Params.OrPanic("params are set").Staking()
+	require.Error(t, err, "a params object without the enforcement threshold is refused")
+	var zero AutobahnFileConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_staking":{"params":`+params+`,"max_voting_power_enforcement_threshold":"0x0"}}}`), &zero))
+	staked, err := zero.EVMStaking.OrPanic("evm_staking is set").Params.OrPanic("params are set").Staking()
+	require.NoError(t, err)
+	require.Equal(t, 0, staked.MaxVotingPowerEnforcementThreshold.Sign(), "a zero enforcement threshold is a threshold")
 
 	var decimal AutobahnFileConfig
 	require.Error(t, json.Unmarshal([]byte(`{"validators":[{"evm_stake":{"self_delegation":30000000000000000000}}]}`), &decimal), "an amount is a hex string")
