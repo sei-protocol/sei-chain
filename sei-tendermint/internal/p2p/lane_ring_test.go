@@ -67,11 +67,11 @@ func committeeWithWeightsPlusOne(c *atypes.Committee) *atypes.Committee {
 
 func allReachable(atypes.PublicKey) bool { return true }
 
-// pickLanes returns the lane that p picks for each sender.
-func pickLanes(p lanePicker, senders []common.Address, reachable func(atypes.PublicKey) bool) []atypes.PublicKey {
+// pickLanes returns the lane that r picks for each sender.
+func pickLanes(r *laneRing, senders []common.Address, reachable func(atypes.PublicKey) bool) []atypes.PublicKey {
 	lanes := make([]atypes.PublicKey, len(senders))
 	for i, s := range senders {
-		lanes[i] = p.Pick(s, reachable).OrPanic("no reachable lane")
+		lanes[i] = r.Pick(s, reachable).OrPanic("no reachable lane")
 	}
 	return lanes
 }
@@ -257,14 +257,14 @@ func epochOf(index atypes.EpochIndex, c *atypes.Committee) *atypes.Epoch {
 	return atypes.NewEpoch(index, atypes.RoadRange{}, c)
 }
 
-func TestLanePickerCache_RebuildsOnlyWhenValidatorsChange(t *testing.T) {
+func TestLaneRingCache_RebuildsOnlyWhenValidatorsChange(t *testing.T) {
 	rng := utils.TestRng()
 	c, _ := atypes.GenCommittee(rng, 10)
 	reweighted := committeeWithWeightsPlusOne(c)
 	changed := committeeWithout(c, c.Lanes().At(0).Validator)
 	seed := genLaneSeed(rng)
 	var built []*atypes.Committee
-	cache := newLanePickerCache(func(c *atypes.Committee) lanePicker {
+	cache := newLaneRingCache(func(c *atypes.Committee) *laneRing {
 		built = append(built, c)
 		return newLaneRing(seed, c)
 	})
@@ -281,13 +281,13 @@ func TestLanePickerCache_RebuildsOnlyWhenValidatorsChange(t *testing.T) {
 	require.Equal(t, []*atypes.Committee{c, changed}, built)
 }
 
-func TestLanePickerCache_PreviousEpochKeepsItsPicker(t *testing.T) {
+func TestLaneRingCache_PreviousEpochKeepsItsRing(t *testing.T) {
 	rng := utils.TestRng()
 	c1, _ := atypes.GenCommittee(rng, 10)
 	c2 := committeeWithout(c1, c1.Lanes().At(0).Validator)
 	seed := genLaneSeed(rng)
 	var built []*atypes.Committee
-	cache := newLanePickerCache(func(c *atypes.Committee) lanePicker {
+	cache := newLaneRingCache(func(c *atypes.Committee) *laneRing {
 		built = append(built, c)
 		return newLaneRing(seed, c)
 	})
@@ -295,20 +295,20 @@ func TestLanePickerCache_PreviousEpochKeepsItsPicker(t *testing.T) {
 	first := cache.ForEpoch(epochOf(0, c1))
 	cache.ForEpoch(epochOf(1, c2))
 
-	// A caller that still holds the epoch before the latest one gets its picker
+	// A caller that still holds the epoch before the latest one gets its ring
 	// without a build.
 	require.Equal(t, first, cache.ForEpoch(epochOf(0, c1)))
 	require.Equal(t, []*atypes.Committee{c1, c2}, built)
 }
 
-func TestLanePickerCache_SimultaneousCallersBuildOnce(t *testing.T) {
+func TestLaneRingCache_SimultaneousCallersBuildOnce(t *testing.T) {
 	rng := utils.TestRng()
 	oldCommittee, _ := atypes.GenCommittee(rng, 100)
 	old := epochOf(0, oldCommittee)
 	e := epochOf(1, committeeWithout(oldCommittee, oldCommittee.Lanes().At(0).Validator))
 	seed := genLaneSeed(rng)
 	var builds atomic.Int64
-	cache := newLanePickerCache(func(c *atypes.Committee) lanePicker {
+	cache := newLaneRingCache(func(c *atypes.Committee) *laneRing {
 		builds.Add(1)
 		return newLaneRing(seed, c)
 	})
@@ -331,19 +331,19 @@ func TestLanePickerCache_SimultaneousCallersBuildOnce(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(2), builds.Load())
-	// The callers that waited for the build kept the old epoch's picker.
+	// The callers that waited for the build kept the old epoch's ring.
 	cache.ForEpoch(old)
 	require.Equal(t, int64(2), builds.Load())
 }
 
-func TestLanePickerCache_ConcurrentLookups(t *testing.T) {
+func TestLaneRingCache_ConcurrentLookups(t *testing.T) {
 	rng := utils.TestRng()
 	c1, _ := atypes.GenCommittee(rng, 10)
 	c2 := committeeWithout(c1, c1.Lanes().At(0).Validator)
 	e1, e2 := epochOf(0, c1), epochOf(1, c2)
 	seed := genLaneSeed(rng)
 	var builds atomic.Int64
-	cache := newLanePickerCache(func(c *atypes.Committee) lanePicker {
+	cache := newLaneRingCache(func(c *atypes.Committee) *laneRing {
 		builds.Add(1)
 		return newLaneRing(seed, c)
 	})

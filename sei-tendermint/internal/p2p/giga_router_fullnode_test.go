@@ -174,7 +174,7 @@ func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
 			proxies[v] = client
 		}
 	}
-	picker := env.common.lanePickers.OrPanic("a full node has lane pickers").ForEpoch(epoch)
+	ring := env.common.laneRings.OrPanic("a full node has lane rings").ForEpoch(epoch)
 	reachable := func(v atypes.PublicKey) bool { _, ok := clients[v]; return ok }
 	signer := ethtypes.LatestSignerForChainID(big.NewInt(1))
 
@@ -182,7 +182,7 @@ func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
 	for range 40 {
 		tx := signedEVMStateTestTx(t, 0)
 		sender := utils.OrPanic1(ethtypes.Sender(signer, tx))
-		lane := picker.Pick(sender, reachable).OrPanic("no reachable lane")
+		lane := ring.Pick(sender, reachable).OrPanic("no reachable lane")
 		want := laneNumber[lane]
 		wantSends[lane]++
 
@@ -208,8 +208,8 @@ func TestGigaFullnode_EachRouterDrawsItsOwnLaneSeed(t *testing.T) {
 	epoch := atypes.GenEpochWithCommittee(rng, committee)
 	senders := genSenders(rng, 1000)
 
-	firstLanes := pickLanes(first.lanePickers.OrPanic("a full node has lane pickers").ForEpoch(epoch), senders, allReachable)
-	secondLanes := pickLanes(second.lanePickers.OrPanic("a full node has lane pickers").ForEpoch(epoch), senders, allReachable)
+	firstLanes := pickLanes(first.laneRings.OrPanic("a full node has lane rings").ForEpoch(epoch), senders, allReachable)
+	secondLanes := pickLanes(second.laneRings.OrPanic("a full node has lane rings").ForEpoch(epoch), senders, allReachable)
 
 	// Routers with independent seeds agree on about 1/10 of the senders.
 	same := 0

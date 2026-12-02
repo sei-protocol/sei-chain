@@ -38,10 +38,10 @@ func newLaneSeed() laneSeed {
 	return s
 }
 
-// laneRing is a lanePicker that uses consistent hashing. Each lane owns
-// laneRingPointsPerLane points on a ring keyed by a laneSeed, and a sender
+// laneRing picks the lane of an EVM sender with consistent hashing. Each lane
+// owns laneRingPointsPerLane points on a ring keyed by a laneSeed, and a sender
 // belongs to the lane of the first point at or after the sender's own ring
-// position.
+// position. A laneRing is immutable and safe for concurrent use.
 type laneRing struct {
 	seed       laneSeed
 	validators []atypes.PublicKey

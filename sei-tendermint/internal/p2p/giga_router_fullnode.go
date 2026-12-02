@@ -37,7 +37,7 @@ func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key NodeSecretKey, dataS
 			poolInCommittee:      giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 			poolOut:              giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 			proxies:              utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
-			lanePickers:          utils.Some(newLanePickerCache(func(c *atypes.Committee) lanePicker { return newLaneRing(seed, c) })),
+			laneRings:            utils.Some(newLaneRingCache(func(c *atypes.Committee) *laneRing { return newLaneRing(seed, c) })),
 			signer:               signer,
 			inboundFullnodeCount: utils.NewMutex(new(int64)),
 			inboundFullnodeCap:   int64(cfg.MaxInboundFullnodePeers),

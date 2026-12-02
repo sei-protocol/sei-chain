@@ -114,18 +114,18 @@ func (r *GigaRouterCommon) evmBlock(block *atypes.RoadBlock) (utils.Option[*abev
 // sender, skipping lanes it has no EVM RPC client for. It returns None on a
 // validator, and on a full node that has a client for no lane of the committee.
 func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.Client] {
-	pickers, ok := r.lanePickers.Get()
+	rings, ok := r.laneRings.Get()
 	if !ok {
 		return utils.None[*ethrpc.Client]()
 	}
-	picker := pickers.ForEpoch(r.data.Anchor().Load().NextHeightEpoch())
+	ring := rings.ForEpoch(r.data.Anchor().Load().NextHeightEpoch())
 	for proxies := range r.proxies.RLock() {
 		// A sender whose lane has no client goes to the next reachable lane, and goes
 		// back as soon as its lane has a client again. Neither lane knows the txs that
 		// the sender sent to the other, so a pending nonce read right after a move can
 		// return a stale nonce.
 		reachable := func(v atypes.PublicKey) bool { _, ok := proxies[v]; return ok }
-		return picker.Pick(sender, reachable).Map(func(v atypes.PublicKey) *ethrpc.Client { return proxies[v] })
+		return ring.Pick(sender, reachable).Map(func(v atypes.PublicKey) *ethrpc.Client { return proxies[v] })
 	}
 	panic("unreachable")
 }
