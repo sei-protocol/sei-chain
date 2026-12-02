@@ -221,15 +221,17 @@ type benchExecOpts struct {
 	view     *benchView       // frozen SC snapshot (memiavl only); nil = check state
 	sealed   *benchSealedView // flatkv sealed-block view under the evm store key (bench_access.go); nil = check state
 	diag     bool
+	txMode   bool // deliver-transaction DBImpl variant (code memo on); see build
 }
 
 // benchBuild is one freshly built EVM: a fresh cache context (or the snapshot
 // view), a fresh DBImpl, the arm's code installed at opts.contract.
 type benchBuild struct {
-	evm    *vm.EVM
-	db     *state.DBImpl
-	cdb    *benchCountingDB // non-nil in diag mode
-	height int64
+	evm      *vm.EVM
+	db       *state.DBImpl
+	cdb      *benchCountingDB // non-nil in diag mode
+	codeMemo bool             // the DBImpl's deliver-tx code memo is enabled
+	height   int64
 }
 
 func (b *benchBuild) counts() benchCounts {

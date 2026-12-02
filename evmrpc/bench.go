@@ -61,6 +61,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"reflect"
 	"runtime"
 	rtmetrics "runtime/metrics"
 	"time"
@@ -72,6 +73,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/holiman/uint256"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/version"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
@@ -169,6 +171,7 @@ type BenchRequest struct {
 	VerifyAfter bool                `json:"verifyAfter"` // run the verify execution after the rounds instead of before
 	Diag        bool                `json:"diag"`        // one counted execution per arm (StateDB-boundary calls, faults, allocs); rounds still run
 	View        string              `json:"view"`        // "" | "check" (check-state cache context, moving tip) | "snapshot" (frozen SC snapshot; error when unavailable)
+	TxMode      bool                `json:"txMode"`      // build the StateDB as a deliver transaction does (simulation=false: deliver-tx code memo on); writes still land in the discarded overlay
 }
 
 type BenchRound struct {
@@ -214,6 +217,10 @@ type BenchResponse struct {
 	Sibling   int          `json:"sibling"`
 	WallMs    float64      `json:"wallMs"`
 	GoVer     string       `json:"goVersion"`
+	Mode      string       `json:"mode"`         // "simulation" (the eth_call variant) | "tx" (deliver-transaction variant, txMode)
+	CodeMemo  bool         `json:"codeMemo"`     // the gate build's DBImpl had its deliver-tx code memo enabled (inspected, not inferred)
+	BuildVer  string       `json:"buildVersion"` // sei-cosmos/version.Version of the running binary (ldflags)
+	BuildRev  string       `json:"buildCommit"`  // sei-cosmos/version.Commit of the running binary (ldflags)
 	// state mode
 	Store      *BenchStore        `json:"store,omitempty"`
 	View       string             `json:"view,omitempty"` // "check" or "snapshot@<version>"
@@ -280,7 +287,11 @@ func (api *BenchAPI) build(arm *BenchArm, tp *benchTimer, o benchExecOpts) (*ben
 		height = o.sealed.height
 	}
 	executionCtx := cacheCtx.WithGasMeter(sdk.NewInfiniteGasMeterWithMultiplier(cacheCtx))
-	stateDB := state.NewDBImpl(executionCtx, api.keeper, true)
+	// simulation=true is the eth_call variant (no deliver-tx code memo);
+	// txMode builds the deliver-transaction variant (simulation=false, memo
+	// on). Neither Finalize nor SetBalance is ever called here, and the cache
+	// context is discarded, so the deliver variant commits nothing either.
+	stateDB := state.NewDBImpl(executionCtx, api.keeper, !o.txMode)
 	blockCtx, err := api.keeper.GetVMBlockContext(executionCtx, api.keeper.GetGasPool())
 	if err != nil {
 		return nil, err
@@ -295,14 +306,14 @@ func (api *BenchAPI) build(arm *BenchArm, tp *benchTimer, o benchExecOpts) (*ben
 		}
 		custom[benchTimerAddr] = tp
 	}
-	b := &benchBuild{db: stateDB, height: height}
+	b := &benchBuild{db: stateDB, height: height, codeMemo: benchCodeMemoEnabled(stateDB)}
 	var db vm.StateDB = stateDB
 	if o.diag {
 		b.cdb = &benchCountingDB{DBImpl: stateDB}
 		db = b.cdb
 	}
 	b.evm = vm.NewEVM(*blockCtx, db, cfg, vm.Config{}, custom)
-	b.evm.SetTxContext(vm.TxContext{Origin: benchCaller})
+	b.evm.SetTxContext(vm.TxContext{Origin: benchCaller, GasPrice: new(big.Int)}) // GasPrice set: opGasprice dereferences it
 	if arm != nil {
 		for addr, code := range arm.Extra {
 			stateDB.SetCode(addr, code)
@@ -310,6 +321,14 @@ func (api *BenchAPI) build(arm *BenchArm, tp *benchTimer, o benchExecOpts) (*ben
 		stateDB.SetCode(o.contract, arm.Code)
 	}
 	return b, nil
+}
+
+// benchCodeMemoEnabled reports whether the DBImpl carries its deliver-tx
+// code memo (the unexported codeCache map is non-nil). Read through reflect
+// so the state package is not modified for a measurement-only endpoint.
+func benchCodeMemoEnabled(db *state.DBImpl) bool {
+	f := reflect.ValueOf(db).Elem().FieldByName("codeCache")
+	return f.IsValid() && f.Kind() == reflect.Map && !f.IsNil()
 }
 
 // benchExecResult is one execution of one arm.
@@ -452,7 +471,11 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 		deadline = d
 	}
 
-	resp := &BenchResponse{Name: req.Name, PinCPU: req.PinCPU, Sibling: -1, GoVer: runtime.Version()}
+	resp := &BenchResponse{Name: req.Name, PinCPU: req.PinCPU, Sibling: -1, GoVer: runtime.Version(),
+		Mode: "simulation", BuildVer: version.Version, BuildRev: version.Commit}
+	if req.TxMode {
+		resp.Mode = "tx"
+	}
 
 	// ---------- pin ----------
 	if req.PinCPU >= 0 {
@@ -482,7 +505,7 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 	var timedA, timedB func() (float64, int64, error)
 	// state mode preparation (bench_state.go); the defaults reproduce the
 	// pre-state-mode behaviour exactly.
-	opts := benchExecOpts{contract: benchContract, prepare: req.Prepare}
+	opts := benchExecOpts{contract: benchContract, prepare: req.Prepare, txMode: req.TxMode}
 	if req.Contract != nil {
 		opts.contract = *req.Contract
 	}
@@ -579,6 +602,7 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			return nil, err
 		}
 		resp.Height = b0.height
+		resp.CodeMemo = b0.codeMemo
 		var ok bool
 		var noteA, noteB string
 		resp.GasA, resp.TimedGasA, noteA, ok = check("A", req.A)

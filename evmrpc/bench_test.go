@@ -384,3 +384,42 @@ func TestBenchFirstAccess(t *testing.T) {
 	res = sendRequestGoodWithNamespace(t, "debug", "benchFirstAccess", req)
 	require.NotNil(t, res["error"])
 }
+
+// txMode builds the deliver-transaction DBImpl variant: the response reports
+// mode "tx" and an enabled code memo; the default stays the simulation variant.
+func TestBenchProgramTxMode(t *testing.T) {
+	const k = 16
+	stamp := []byte{
+		0x5a, 0x60, 0x20, 0x52,
+		0x60, 0x00, 0x60, 0x00, 0x60, 0x20, 0x60, 0x20,
+		0x61, 0xc1, 0x0c, 0x62, 0x01, 0x86, 0xa0, 0xfa, 0x50,
+	}
+	var code []byte
+	code = append(code, 0x60, 0x00, 0x60, 0x3f, 0x53)
+	code = append(code, stamp...)
+	for i := 0; i < k; i++ {
+		code = append(code, 0x5b)
+	}
+	code = append(code, stamp...)
+	code = append(code, 0x00)
+	arm := map[string]interface{}{"code": "0x" + hex.EncodeToString(code), "calldata": "0x", "gas": 0,
+		"wantOut": "0x", "wantTimedGas": 128 + 2500 + k}
+	for _, tx := range []bool{false, true} {
+		req := map[string]interface{}{
+			"name": "txmode", "a": arm, "b": arm, "n": k, "opGas": 1, "gate": "equal",
+			"rounds": 2, "batchNs": 100000, "pinCpu": -1, "timed": true, "prepare": true, "txMode": tx,
+		}
+		res := sendRequestGoodWithNamespace(t, "debug", "benchProgram", req)
+		require.Nil(t, res["error"], "%v", res)
+		r := res["result"].(map[string]interface{})
+		require.Equal(t, true, r["gateOk"], "%v", r["gateNote"])
+		if tx {
+			require.Equal(t, "tx", r["mode"])
+			require.Equal(t, true, r["codeMemo"])
+		} else {
+			require.Equal(t, "simulation", r["mode"])
+			require.Equal(t, false, r["codeMemo"])
+		}
+		require.NotEmpty(t, r["goVersion"])
+	}
+}
