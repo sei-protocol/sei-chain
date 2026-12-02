@@ -6,6 +6,8 @@ import (
 	"io"
 	"testing"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
@@ -433,8 +435,8 @@ func (f *fakeReceiptStore) GetBlockStats(sdk.Context, uint64) (receipttypes.Bloc
 	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
 }
 
-func (f *fakeReceiptStore) IterateReceipts(uint64) (receiptdb.ReceiptIterator, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
+func (f *fakeReceiptStore) GetBlockReceipts(uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
+	return tmutils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
 }
 
 func (f *fakeReceiptStore) Close() error { return nil }
@@ -569,4 +571,13 @@ func TestBlockByHashOrNullForJSONRPC(t *testing.T) {
 		_, err := blockByHashOrNullForJSONRPC(t.Context(), c, wm, []byte{0xdd}, 0)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	})
+}
+
+func (f *fakeReceiptStore) Head() tmutils.AtomicRecv[int64] {
+	head := tmutils.NewAtomicSend(f.LatestVersion())
+	return head.Subscribe()
+}
+
+func (f *fakeReceiptStore) GetBlockTxHashes(int64) (tmutils.Option[[]common.Hash], error) {
+	return tmutils.None[[]common.Hash](), nil
 }

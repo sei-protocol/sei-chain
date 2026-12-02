@@ -1502,12 +1502,12 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 				if len(qc.Headers()) != 0 {
 					return fmt.Errorf("road %d contains lane blocks without production", height)
 				}
-				block, err := state.Data().SuperBlock(ctx, height)
+				block, err := state.Data().RoadBlock(ctx, height)
 				if err != nil {
 					return err
 				}
-				if len(block.Txs) != 0 || block.GasWanted != 0 {
-					return fmt.Errorf("road %d contains transactions or gas without production", height)
+				if len(block.Txs()) != 0 {
+					return fmt.Errorf("road %d contains transactions without production", height)
 				}
 				if err := state.Data().PushAppHash(ctx, height, appHash); err != nil {
 					return err

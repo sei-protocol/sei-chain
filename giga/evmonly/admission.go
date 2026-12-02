@@ -8,13 +8,14 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // CheckStatelessRules refuses p when the checks execution runs before charging gas would reject it in
 // a block at blockCtx, reading the sender's account from view. It does not check the nonce, or the gas
 // that other transactions in the block reserve.
-func CheckStatelessRules(view gigatypes.EVMStateView, chainConfig *params.ChainConfig, blockCtx BlockContext, p PreparedTx) error {
-	if err := validateSupportedTx(p.Tx); err != nil {
+func CheckStatelessRules(view gigatypes.EVMStateView, chainConfig *params.ChainConfig, blockCtx BlockContext, p abevm.EvmTx) error {
+	if err := validateSupportedTx(p.Transaction()); err != nil {
 		return err
 	}
 	msg, err := transactionToPreparedMessage(p, blockCtx.BaseFee)

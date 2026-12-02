@@ -11,7 +11,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/export"
@@ -19,9 +18,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 // revertData ABI-encodes reason the same way a Solidity `require(false, reason)`
@@ -162,17 +161,17 @@ var pastBlockSelectors = []struct {
 	{name: "0x0", block: ethrpc.BlockNumberOrHashWithNumber(0), wantNumber: 1},
 }
 
-// requirePastHeader checks header is block number's of a pastBlocksBackend, as it executed.
-func requirePastHeader(t *testing.T, number int64, header *ethtypes.Header) {
+// requirePastBlock checks ref is block number's of a pastBlocksBackend, as it executed.
+func requirePastBlock(t *testing.T, number int64, ref abevm.BlockRef) {
 	t.Helper()
-	require.Equal(t, number, header.Number.Int64())
+	require.Equal(t, number, int64(ref.Height)) //nolint:gosec // G115: test heights are small.
 	if number == 0 {
 		return
 	}
-	require.Equal(t, traceBlockTime.Unix()+number, int64(header.Time)) //nolint:gosec // G115: test times are small.
-	require.Equal(t, traceBlockHash(number-1), header.ParentHash)
-	require.Equal(t, uint64(traceGasLimit), header.GasLimit)
-	require.Equal(t, evmonly.PrevRandao(traceBlockTime.Add(time.Duration(number)*time.Second)), header.MixDigest)
+	executedAt := traceBlockTime.Add(time.Duration(number) * time.Second)
+	require.Equal(t, uint64(executedAt.UnixNano()), ref.UnixNano, "the block's own nanoseconds") //nolint:gosec // G115: test times are positive.
+	require.Equal(t, traceBlockHash(number-1), ref.ParentHash)
+	require.Equal(t, evmonly.PrevRandao(executedAt), ref.PrevRandao)
 }
 
 // A past block's call runs against the state after that block, in the context it executed at.
@@ -185,9 +184,9 @@ func TestCallRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's call ran against the latest state")
 				return nil, nil
 			}
-			backend.callAt = func(_ context.Context, msg *core.Message, header *ethtypes.Header) (*core.ExecutionResult, error) {
+			backend.callAt = func(_ context.Context, msg *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
 				require.Equal(t, &to, msg.To)
-				requirePastHeader(t, tc.wantNumber, header)
+				requirePastBlock(t, tc.wantNumber, ref)
 				return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 			}
 
@@ -208,19 +207,19 @@ func TestCallRunsAtTheFirstBlockOfALaterChain(t *testing.T) {
 			backend := pastBlocksBackend(5)
 			backend.initialHeight = 3
 			stored := backend.block
-			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 				if req.Height != nil && *req.Height < 3 {
-					return nil, coretypes.WrapErrHeightNotAvailable(int64(*req.Height), utils.Some(int64(3)))
+					return nil, abevm.ErrPruned
 				}
 				block, err := stored(ctx, req)
-				if err == nil && block.Block.Height == 3 {
-					block.Block.LastBlockID = tmtypes.BlockID{}
+				if err == nil && block.Height == 3 {
+					block.ParentHash = common.Hash{}
 				}
 				return block, err
 			}
-			backend.callAt = func(_ context.Context, _ *core.Message, header *ethtypes.Header) (*core.ExecutionResult, error) {
-				require.Equal(t, int64(3), header.Number.Int64())
-				require.Equal(t, common.Hash{}, header.ParentHash)
+			backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
+				require.Equal(t, int64(3), int64(ref.Height))
+				require.Equal(t, common.Hash{}, ref.ParentHash)
 				return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 			}
 
@@ -238,15 +237,15 @@ func TestCallRunsAtTheOldestRetainedBlock(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	backend := pastBlocksBackend(5)
 	stored := backend.block
-	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		if req.Height != nil && *req.Height < 3 {
-			return nil, coretypes.WrapErrHeightNotAvailable(int64(*req.Height), utils.Some(int64(3)))
+			return nil, &abevm.PrunedError{Height: int64(*req.Height), Base: utils.Some(int64(3))}
 		}
 		return stored(ctx, req)
 	}
-	backend.callAt = func(_ context.Context, _ *core.Message, header *ethtypes.Header) (*core.ExecutionResult, error) {
-		require.Equal(t, int64(3), header.Number.Int64())
-		require.Equal(t, traceBlockHash(2), header.ParentHash)
+	backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
+		require.Equal(t, int64(3), int64(ref.Height))
+		require.Equal(t, traceBlockHash(2), ref.ParentHash)
 		return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 	}
 
@@ -272,13 +271,13 @@ func TestCallRefusesAnUnresolvableBlock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := pastBlocksBackend(5)
 			stored := backend.block
-			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 				if req.Height != nil && *req.Height == 1 {
 					return nil, pruned
 				}
 				return stored(ctx, req)
 			}
-			backend.callAt = func(context.Context, *core.Message, *ethtypes.Header) (*core.ExecutionResult, error) {
+			backend.callAt = func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
 				t.Fatal("an unresolvable block's call reached the backend")
 				return nil, nil
 			}

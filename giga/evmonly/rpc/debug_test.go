@@ -31,8 +31,9 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -54,7 +55,7 @@ var (
 // which stored no receipt, and one with a new hash, which stored a receipt that used no gas.
 type traceChain struct {
 	sender   common.Address
-	blocks   map[int64]*coretypes.ResultBlock
+	blocks   map[int64]*abevm.EvmBlock
 	executed []*ethtypes.Transaction // block 2's transactions that executed, in order
 	rejected *ethtypes.Transaction   // block 2's rejected transaction that stored a receipt
 	backend  *testBackend
@@ -73,9 +74,9 @@ func newTraceChain(t *testing.T) *traceChain {
 	require.NoError(t, err)
 	chain := &traceChain{
 		sender: sender,
-		blocks: map[int64]*coretypes.ResultBlock{
+		blocks: map[int64]*abevm.EvmBlock{
 			1: traceResultBlock(1, nil),
-			2: traceResultBlock(2, tmtypes.Txs{rawFirst, rawDuplicate, rawStale, rawSecond}),
+			2: traceResultBlock(2, []abevm.RawTx{rawFirst, rawDuplicate, rawStale, rawSecond}),
 		},
 		executed: []*ethtypes.Transaction{first, second},
 		rejected: stale,
@@ -98,45 +99,45 @@ func newTraceChain(t *testing.T) *traceChain {
 
 	chainConfig := *params.AllDevChainProtocolChanges
 	chainConfig.ChainID = big.NewInt(traceChainID)
-	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig, RejectUnappliableTxs: true})
+	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig})
 	// The state after block 1, which block 2 executed against.
 	base := evmonly.NewMemoryState()
 	base.SetBalance(sender, big.NewInt(1_000_000_000_000_000_000))
-	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
+	blockContext := func(ref abevm.BlockRef) evmonly.BlockContext {
 		return evmonly.BlockContext{
-			Number:      header.Number.Uint64(),
-			Time:        header.Time,
+			Number:      uint64(ref.Height),
+			UnixNano:    ref.UnixNano,
 			GasLimit:    traceGasLimit,
 			ChainID:     big.NewInt(traceChainID),
 			BaseFee:     new(big.Int),
 			BlobBaseFee: new(big.Int),
-			ParentHash:  header.ParentHash,
+			ParentHash:  ref.ParentHash,
 		}
 	}
-	replay := func(ctx context.Context, header *ethtypes.Header, txs [][]byte) (vm.SeiStateDB, func(), error) {
+	replay := func(ctx context.Context, ref abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 		view := &failingReadView{StateView: evmonly.NewMemoryStore(base).OpenView()}
-		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(header), Txs: txs})
+		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(ref), Txs: txs})
 		view.failing = chain.failReads
 		return stateDB, view.Close, err
 	}
 	chain.backend = &testBackend{
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			height := int64(2)
 			if req.Height != nil {
 				height = int64(*req.Height)
 			}
 			if height <= 0 {
-				return nil, fmt.Errorf("%w: %d", coretypes.ErrZeroOrNegativeHeight, height)
+				return nil, abevm.ErrPruned
 			}
 			block, ok := chain.blocks[height]
 			if !ok {
-				return nil, fmt.Errorf("%w: %d", coretypes.ErrHeightExceedsChainHead, height)
+				return nil, nil
 			}
 			return block, nil
 		},
-		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
+		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 			for _, block := range chain.blocks {
-				if common.BytesToHash(block.BlockID.Hash) == common.BytesToHash(req.Hash) {
+				if block.Hash == common.BytesToHash(req.Hash) {
 					return block, nil
 				}
 			}
@@ -147,20 +148,20 @@ func newTraceChain(t *testing.T) *traceChain {
 		baseFee:     func() *big.Int { return new(big.Int) },
 		chainConfig: func() *params.ChainConfig { return &chainConfig },
 		chainID:     func() uint64 { return traceChainID },
-		blockContext: func(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
-			return evmonly.EVMBlockContext(blockContext(header), state), nil
+		blockContext: func(ref abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
+			return evmonly.EVMBlockContext(blockContext(ref), state), nil
 		},
 		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
-			header := chain.header(2)
+			ref := chain.blockRef(2)
 			if height == ethrpc.LatestBlockNumber.Int64() {
 				height = int64(chain.backend.blockNumber()) //nolint:gosec // G115: a test height fits in int64.
 			}
 			switch height {
 			case 0, 1:
 				// Block 1 is empty, so it left the state block 0 did.
-				return replay(ctx, header, nil)
+				return replay(ctx, ref, nil)
 			case 2:
-				return replay(ctx, header, chain.blocks[2].Block.Txs.ToSliceOfBytes())
+				return replay(ctx, ref, chain.blocks[2].Txs)
 			}
 			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
 		},
@@ -179,7 +180,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 	require.NoError(t, err)
 	chain := &traceChain{
 		sender:   sender,
-		blocks:   map[int64]*coretypes.ResultBlock{1: traceResultBlock(1, tmtypes.Txs{raw})},
+		blocks:   map[int64]*abevm.EvmBlock{1: traceResultBlock(1, []abevm.RawTx{raw})},
 		executed: []*ethtypes.Transaction{tx},
 		store:    evmonly.NewMemoryReceiptStore(),
 	}
@@ -194,36 +195,36 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 	chainConfig := *params.AllDevChainProtocolChanges
 	chainConfig.ChainID = big.NewInt(traceChainID)
 	alloc := map[common.Address]evmonly.GenesisAccount{sender: {Balance: uint256.NewInt(1_000_000_000_000_000_000)}}
-	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig, RejectUnappliableTxs: true}, evmonly.WithGenesisAlloc(1, alloc))
-	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
+	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig}, evmonly.WithGenesisAlloc(1, alloc))
+	blockContext := func(ref abevm.BlockRef) evmonly.BlockContext {
 		return evmonly.BlockContext{
-			Number: header.Number.Uint64(), Time: header.Time, GasLimit: traceGasLimit, ChainID: big.NewInt(traceChainID),
-			BaseFee: new(big.Int), BlobBaseFee: new(big.Int), ParentHash: header.ParentHash,
+			Number: uint64(ref.Height), UnixNano: ref.UnixNano, GasLimit: traceGasLimit, ChainID: big.NewInt(traceChainID),
+			BaseFee: new(big.Int), BlobBaseFee: new(big.Int), ParentHash: ref.ParentHash,
 		}
 	}
 	// genesis is the state before block 1: empty, since the alloc lands at block 1's start.
 	genesis := evmonly.NewMemoryStore(evmonly.NewMemoryState())
-	replay := func(ctx context.Context, header *ethtypes.Header, txs [][]byte) (vm.SeiStateDB, func(), error) {
+	replay := func(ctx context.Context, ref abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 		view := genesis.OpenView()
-		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(header), Txs: txs})
+		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(ref), Txs: txs})
 		return stateDB, view.Close, err
 	}
 	chain.backend = &testBackend{
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			height := int64(1)
 			if req.Height != nil {
 				height = int64(*req.Height)
 			}
 			if height <= 0 {
-				return nil, fmt.Errorf("%w: %d", coretypes.ErrZeroOrNegativeHeight, height)
+				return nil, abevm.ErrPruned
 			}
 			block, ok := chain.blocks[height]
 			if !ok {
-				return nil, fmt.Errorf("%w: %d", coretypes.ErrHeightExceedsChainHead, height)
+				return nil, nil
 			}
 			return block, nil
 		},
-		blockByHash: func(context.Context, *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
+		blockByHash: func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 			return chain.blocks[1], nil
 		},
 		blockNumber: func() uint64 { return 1 },
@@ -231,8 +232,8 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		baseFee:     func() *big.Int { return new(big.Int) },
 		chainConfig: func() *params.ChainConfig { return &chainConfig },
 		chainID:     func() uint64 { return traceChainID },
-		blockContext: func(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
-			return evmonly.EVMBlockContext(blockContext(header), state), nil
+		blockContext: func(ref abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
+			return evmonly.EVMBlockContext(blockContext(ref), state), nil
 		},
 		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 			switch height {
@@ -240,7 +241,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 				view := genesis.OpenView()
 				return executor.ViewState(view), view.Close, nil
 			case 1, ethrpc.LatestBlockNumber.Int64():
-				return replay(ctx, chain.header(1), chain.blocks[1].Block.Txs.ToSliceOfBytes())
+				return replay(ctx, chain.blockRef(1), chain.blocks[1].Txs)
 			}
 			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
 		},
@@ -251,7 +252,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 
 // dynamicFeeTransfer signs, with testSignedTransaction's key, a dynamic-fee transfer of 1 wei to
 // traceRecipient whose fee cap is above its tip, so it pays its tip only at a zero base fee.
-func dynamicFeeTransfer(t *testing.T, nonce uint64) (*ethtypes.Transaction, []byte) {
+func dynamicFeeTransfer(t *testing.T, nonce uint64) (*ethtypes.Transaction, abevm.RawTx) {
 	t.Helper()
 	key, err := crypto.HexToECDSA("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	require.NoError(t, err)
@@ -270,19 +271,14 @@ func dynamicFeeTransfer(t *testing.T, nonce uint64) (*ethtypes.Transaction, []by
 	return tx, raw
 }
 
-// traceResultBlock returns the stored block at height, whose hash is its height and whose last block
-// id is the hash of the block before it.
-func traceResultBlock(height int64, txs tmtypes.Txs) *coretypes.ResultBlock {
-	return &coretypes.ResultBlock{
-		BlockID: tmtypes.BlockID{Hash: traceBlockHash(height).Bytes()},
-		Block: &tmtypes.Block{
-			Header: tmtypes.Header{
-				Height:      height,
-				Time:        traceBlockTime.Add(time.Duration(height) * time.Second),
-				LastBlockID: tmtypes.BlockID{Hash: traceBlockHash(height - 1).Bytes()},
-			},
-			Data: tmtypes.Data{Txs: txs},
-		},
+// traceResultBlock returns the stored block at height, whose hash is its height.
+func traceResultBlock(height int64, txs []abevm.RawTx) *abevm.EvmBlock {
+	return &abevm.EvmBlock{
+		Hash:       traceBlockHash(height),
+		ParentHash: traceBlockHash(height - 1),
+		Height:     atypes.RoadHeight(height), //nolint:gosec // fixture heights are positive.
+		Time:       traceBlockTime.Add(time.Duration(height) * time.Second),
+		Txs:        txs,
 	}
 }
 
@@ -290,11 +286,11 @@ func traceBlockHash(height int64) common.Hash {
 	return common.BigToHash(big.NewInt(height))
 }
 
-// header returns the header the chain executed block height at.
-func (c *traceChain) header(height int64) *ethtypes.Header {
-	return &ethtypes.Header{
-		Number:     big.NewInt(height),
-		Time:       uint64(traceBlockTime.Add(time.Duration(height) * time.Second).Unix()), //nolint:gosec // G115: positive.
+// blockRef returns the execution context the chain executed block height at.
+func (c *traceChain) blockRef(height int64) abevm.BlockRef {
+	return abevm.BlockRef{
+		Height:     atypes.RoadHeight(height),                                                  //nolint:gosec // G115: test heights are positive.
+		UnixNano:   uint64(traceBlockTime.Add(time.Duration(height) * time.Second).UnixNano()), //nolint:gosec // G115: positive.
 		ParentHash: traceBlockHash(height - 1),
 	}
 }
@@ -439,12 +435,12 @@ func TestDebugTraceBlock(t *testing.T) {
 		chain.backend.initialHeight = 2
 		first := chain.blocks[1]
 		delete(chain.blocks, 1)
-		secondID := chain.blocks[2].Block.LastBlockID
-		chain.blocks[2].Block.LastBlockID = tmtypes.BlockID{}
+		secondID := chain.blocks[2].ParentHash
+		chain.blocks[2].ParentHash = common.Hash{}
 		defer func() {
 			chain.backend.initialHeight = 0
 			chain.blocks[1] = first
-			chain.blocks[2].Block.LastBlockID = secondID
+			chain.blocks[2].ParentHash = secondID
 		}()
 		var got []struct {
 			TxHash common.Hash `json:"txHash"`
@@ -798,7 +794,7 @@ func TestDebugTraceTransactionSurfacesBlockReadError(t *testing.T) {
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipttypes.ReceiptRecord{
 		{TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 9, GasUsed: 21_000, CumulativeGasUsed: 21_000}},
 	}))
-	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, errBlockDown
 	}}
 	api := newDebugAPI(backend, store, gigaconfig.RPCConfig{})

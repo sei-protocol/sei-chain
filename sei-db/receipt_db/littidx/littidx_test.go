@@ -91,17 +91,32 @@ func TestLittIdxFirstWriteMayStartAboveGenesis(t *testing.T) {
 	require.Equal(t, int64(5000), store.LatestVersion())
 }
 
-// A block written in parts repeats its height, which is not a skip.
-func TestLittIdxAcceptsRepeatedBlock(t *testing.T) {
+// A block's receipts must arrive in one SetReceipts call. A second write of the block is refused, and the
+// first write's receipts, hashes and stats stay as they were.
+func TestLittIdxRefusesASecondWriteOfABlock(t *testing.T) {
 	store, ctx := setupLittIdxSync(t)
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdead")
+	first := litReceipt(1, 0, addr, topic)
+	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{first}))
 
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(1),
-		[]receipttypes.ReceiptRecord{litReceipt(1, 0, addr, topic)}))
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(1),
-		[]receipttypes.ReceiptRecord{litReceipt(1, 1, addr, topic)}))
+	err := store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{litReceipt(1, 1, addr, topic)})
+	require.ErrorContains(t, err, "receipt block 1 was already written")
 	require.Equal(t, int64(1), store.LatestVersion())
+
+	hashes, err := store.GetBlockTxHashes(1)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{first.TxHash}, hashes.OrPanic("stored block"))
+	found, err := store.GetBlockReceipts(1)
+	require.NoError(t, err)
+	records := found.OrPanic("stored block")
+	require.Len(t, records, 1)
+	require.Equal(t, first.Receipt, records[0].Receipt)
+	_, err = store.GetReceiptFromStore(ctx, litTxHash(1, 1))
+	require.ErrorIs(t, err, receiptdb.ErrNotFound)
+	stats, err := store.GetBlockStats(ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), stats.TxCount)
 }
 
 // TestLittIdxWriteBufferBoundsLag pins that the buffer is the back-pressure point: with room for one
@@ -228,9 +243,8 @@ func writeLitBlock(
 	if len(records) == 0 {
 		return
 	}
-	// A write puts its bodies in litt before it commits its log index, so a readable receipt does not
-	// mean a queryable one. LatestVersion does not close that gap either: a block written in parts
-	// does not advance it past the first part. Waiting for the last record's log covers both stages.
+	// A write puts its bodies in LittDB before it commits its log index, so a readable receipt does not
+	// mean a queryable one. Waiting for the last record's log covers both stages.
 	last := records[len(records)-1].TxHash
 	require.Eventually(t, func() bool {
 		//nolint:gosec // small test heights
@@ -421,35 +435,6 @@ func TestLittIdxBlockWideLogIndex(t *testing.T) {
 	})
 }
 
-// TestLittIdxMultiPart writes one block across two SetReceipts calls (the
-// legacy-migration shape that produces multiple litt parts) and confirms both
-// parts' receipts and logs are visible.
-func TestLittIdxMultiPart(t *testing.T) {
-	store, ctx := setupLittIdx(t, t.TempDir())
-	defer func() { _ = store.Close() }()
-
-	addr := common.HexToAddress("0xabcd")
-	topic := common.HexToHash("0x1111")
-	// Two separate writes for block 4 -> part 0 then part 1.
-	writeLitBlock(t, store, ctx, 4, litReceipt(4, 0, addr, topic))
-	writeLitBlock(t, store, ctx, 4, litReceipt(4, 1, addr, topic))
-
-	for _, txIndex := range []uint32{0, 1} {
-		rcpt, err := store.GetReceiptFromStore(ctx, litTxHash(4, txIndex))
-		require.NoError(t, err)
-		require.Equal(t, uint64(4), rcpt.BlockNumber)
-		require.Equal(t, txIndex, rcpt.TransactionIndex)
-	}
-
-	logs, err := store.FilterLogs(ctx, 4, 4, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
-	require.NoError(t, err)
-	require.Len(t, logs, 2)
-
-	// The second part's write must delete the first's stats entry rather than leave a partial one.
-	_, err = store.GetBlockStats(ctx, 4)
-	require.ErrorIs(t, err, receiptdb.ErrBlockStatsNotSupported)
-}
-
 // TestLittIdxLegacyFallback covers GetReceipt falling back to the legacy KV
 // store for a receipt that predates this backend (absent from litt).
 func TestLittIdxLegacyFallback(t *testing.T) {
@@ -573,51 +558,15 @@ func TestLittIdxFilterLogsParallelOrder(t *testing.T) {
 	}
 }
 
-func TestLittIdxDuplicateHashPreservesExecutedReceipt(t *testing.T) {
+func TestLittIdxRefusesABlockThatRepeatsATxHash(t *testing.T) {
 	store, ctx := setupLittIdxSync(t)
 	addr := common.HexToAddress("0xabc")
-	original := litReceipt(1, 0, addr, common.HexToHash("0xdead"))
-	original.Receipt.Status = uint32(ethtypes.ReceiptStatusSuccessful)
-	other := litReceipt(1, 1, addr, common.HexToHash("0xdead"))
-	stale := litReceipt(1, 2, addr)
-	stale.TxHash = original.TxHash
-	stale.Receipt.TxHashHex = original.TxHash.Hex()
-	stale.Receipt.Status = uint32(ethtypes.ReceiptStatusFailed)
-	stale.Receipt.GasUsed = 0
-	stale.Receipt.Logs = nil
-	stale.Receipt.VmError = "nonce too low"
-	require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{stale, other, original}))
+	first := litReceipt(1, 0, addr)
+	repeat := litReceipt(1, 1, addr)
+	repeat.TxHash = first.TxHash
+	repeat.Receipt.TxHashHex = first.TxHash.Hex()
 
-	got, err := store.GetReceipt(ctx, original.TxHash)
-	require.NoError(t, err)
-	require.Equal(t, original.Receipt, got)
-	got, err = store.GetReceipt(ctx, other.TxHash)
-	require.NoError(t, err)
-	require.Equal(t, other.Receipt, got)
-
-	logs, err := store.FilterLogs(ctx, 1, 1, filters.FilterCriteria{
-		Addresses: []common.Address{addr},
-		Topics:    [][]common.Hash{{common.HexToHash("0xdead")}},
-	}, nil)
-	require.NoError(t, err)
-	require.Len(t, logs, 2)
-	require.Equal(t, original.TxHash, logs[0].TxHash)
-	require.Equal(t, uint(0), logs[0].TxIndex)
-	require.Equal(t, []byte{0xde, 0xad}, logs[0].Data)
-	require.Equal(t, other.TxHash, logs[1].TxHash)
-
-	it, err := store.IterateReceipts(1)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, it.Close()) }()
-	for _, record := range []receipttypes.ReceiptRecord{original, other} {
-		ok, err := it.Next()
-		require.NoError(t, err)
-		require.True(t, ok)
-		got, err := it.Receipt()
-		require.NoError(t, err)
-		require.Equal(t, record.Receipt, got)
-	}
-	ok, err := it.Next()
-	require.NoError(t, err)
-	require.False(t, ok)
+	err := store.SetReceipts(ctx, []receipttypes.ReceiptRecord{first, repeat})
+	require.ErrorContains(t, err, "duplicate key")
+	require.Equal(t, int64(0), store.LatestVersion())
 }

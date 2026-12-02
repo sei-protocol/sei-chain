@@ -16,6 +16,7 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	seiversion "github.com/sei-protocol/sei-chain/sei-cosmos/version"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -442,7 +443,7 @@ func openAutobahnStorageManager(
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
-	blockConfig, err := fc.BlockDB.LittBlockConfig(filepath.Join(directory, "blockdb"))
+	blockConfig, err := fc.BlockDB.LittBlockConfig(dbutils.GetAutobahnBlockDBPath(directory))
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn block DB config: %w", err)
 	}

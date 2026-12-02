@@ -40,7 +40,8 @@ Appending a name to `app/upgradenames/tags` moves the upgrade boundary this buil
 that failure is the review prompt: state what the upgrade changes and what it may
 not, rather than carrying the previous release's cases forward or deleting them.
 Read [`upgradetest/AGENTS.md`](upgradetest/AGENTS.md) before adding an upgrade
-name, and before changing an upgrade handler.
+name, and before changing an upgrade handler. EVM-only (Giga) upgrade names live
+separately in `app/upgradenames/giga_tags`.
 
 Create the v6.7 definition with
 `make new-upgrade-test FROM=v6.6 TO=v6.7`; do not hand-name its build tag.

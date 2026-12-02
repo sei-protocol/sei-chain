@@ -35,29 +35,13 @@
     "reason": "For an unknown hash v2 returns a 'block not found' error; the EVM-only RPC returns null, as go-ethereum does."
   },
   {
-    "method": "eth_getTransactionReceipt",
-    "path": "result.to",
-    "v2": "<absent>",
-    "evmOnly": "null",
-    "reason": "For a contract creation v2 omits to; the EVM-only RPC sets it to null, as go-ethereum does."
-  },
-  {
-    "method": "eth_getBlockReceipts",
-    "path": "result[*].to",
-    "v2": "<absent>",
-    "evmOnly": "null",
-    "reason": "Same as eth_getTransactionReceipt result.to."
-  },
-  {
     "method": "eth_getBlockByNumber",
     "path": "result.mixHash",
-    "v2": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
-    "reason": "The fixtures were recorded before v2 reported PREVRANDAO in mixHash, so v2's side holds the zero hash; the EVM-only RPC reports the block's PREVRANDAO, derived from its time. Recording the fixtures again removes this difference."
+    "reason": "Both report the block's PREVRANDAO, derived differently from its time: v2 hashes the time's binary encoding, the EVM-only chain hashes its Unix nanoseconds."
   },
   {
     "method": "eth_getBlockByHash",
     "path": "result.mixHash",
-    "v2": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
     "reason": "Same as eth_getBlockByNumber result.mixHash."
   },
   {

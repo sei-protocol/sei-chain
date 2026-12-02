@@ -34,10 +34,12 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/cmd/evmonly-loadtest/scenarios"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // clusterEVMChainID is the EVM chain ID docker/localnode passes to gen-autobahn-config.
@@ -816,7 +818,7 @@ func testEVMOnlyLoad(t *testing.T) {
 	assertEVMOnlyTransactionErrors(t, rpcCtx, clients, block.Txs[0])
 }
 
-func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	want := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 200), big.NewInt(1))
 	for nodeIndex, client := range clients {
@@ -837,7 +839,7 @@ func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.
 // assertEVMOnlyTransactionCount checks eth_getTransactionCount against every
 // node: each transfer's sender starts at nonce 0 and sends exactly one
 // transaction, so its committed nonce should now be 1.
-func assertEVMOnlyTransactionCount(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyTransactionCount(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(clusterEVMChainID))
 	for nodeIndex, client := range clients {
@@ -889,7 +891,7 @@ func assertEVMOnlyBlockNumber(t *testing.T, ctx context.Context, clients []*ethr
 	}
 }
 
-func assertEVMOnlyReceipts(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyReceipts(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	for nodeIndex, client := range clients {
 		tx := new(ethtypes.Transaction)
@@ -1249,11 +1251,21 @@ func assertEVMOnlyBlockQueries(t *testing.T, ctx context.Context, clients []*eth
 			t.Fatalf("node %d block %d reports gasUsed %d, its receipts sum to %d", nodeIndex, height, block.GasUsed, gasUsed)
 		}
 
-		var logs []json.RawMessage
+		// EIP-7708: each value transfer logs one Transfer from the system address.
+		var logs []struct {
+			Address         common.Address `json:"address"`
+			Topics          []common.Hash  `json:"topics"`
+			TransactionHash common.Hash    `json:"transactionHash"`
+		}
 		logsRaw := call("eth_getLogs", map[string]any{"fromBlock": height, "toBlock": height})
 		decodeEVMOnlyResult(t, nodeIndex, "eth_getLogs", logsRaw, &logs)
-		if logs == nil || len(logs) != 0 {
-			t.Fatalf("node %d eth_getLogs over transfer block %d = %s, want []", nodeIndex, height, logsRaw)
+		if len(logs) != len(block.Transactions) {
+			t.Fatalf("node %d eth_getLogs over transfer block %d returned %d logs, want one per transaction (%d)", nodeIndex, height, len(logs), len(block.Transactions))
+		}
+		for i, l := range logs {
+			if l.Address != params.SystemAddress || len(l.Topics) != 3 || l.Topics[0] != params.EthTransferLogEvent || l.TransactionHash != block.Transactions[i] {
+				t.Fatalf("node %d eth_getLogs over transfer block %d log %d = %+v, want the EIP-7708 transfer log of %s", nodeIndex, height, i, l, block.Transactions[i])
+			}
 		}
 
 		var history struct {

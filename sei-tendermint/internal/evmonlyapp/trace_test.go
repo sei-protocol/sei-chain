@@ -3,6 +3,7 @@ package evmonlyapp
 import (
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -19,7 +20,7 @@ import (
 func traceTestHeader(height int64, parentHash common.Hash) abevm.BlockRef {
 	return abevm.BlockRef{
 		Height:     atypes.RoadHeight(height),
-		Time:       uint64(evmOnlyTestBlockTime(height).Unix()), //nolint:gosec // G115: test times are positive.
+		UnixNano:   uint64(evmOnlyTestBlockTime(height).Unix()) * uint64(time.Second), //nolint:gosec // G115: test times are positive.
 		ParentHash: parentHash,
 		BaseFee:    big.NewInt(evmOnlyGenesisMinFeePerGas),
 		PrevRandao: evmonly.PrevRandao(evmOnlyTestBlockTime(height)),
@@ -43,7 +44,7 @@ func TestEVMOnlyApplicationReplaysTheStateBeforeEachTransaction(t *testing.T) {
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	first := evmOnlyTestBlock(app, 1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0))
 	finalizeEVMOnlyTestBlock(t, app, first)
-	block := [][]byte{
+	block := []abevm.RawTx{
 		signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 1),
 		// A spent nonce: the block rejects it, so it changes nothing.
 		signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 1),
@@ -104,7 +105,8 @@ func TestEVMOnlyApplicationRebuildsABlockContext(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), got.BlockNumber.Uint64())
-	require.Equal(t, header.Time, got.Time)
+	require.Equal(t, header.UnixNano/uint64(time.Second), got.Time)
+	require.Equal(t, header.UnixNano, got.SeiTimeNano)
 	require.Equal(t, uint64(30_000_000), got.GasLimit)
 	require.Equal(t, evmonly.FeeCollectorAddress, got.Coinbase)
 	require.Equal(t, header.BaseFee, got.BaseFee)

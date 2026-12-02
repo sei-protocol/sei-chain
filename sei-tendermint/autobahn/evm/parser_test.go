@@ -23,7 +23,7 @@ func TestParsePreparedTxUsesKnownSender(t *testing.T) {
 	recipient := testAddress(0xc1)
 	rawTx := signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(1), nil)
 	tx := decodeTx(t, rawTx)
-	knownTx := TestEvmTx(tx)
+	knownTx := TestSignedEvmTx(tx)
 
 	t.Run("known sender is used without recovery", func(t *testing.T) {
 		recoverer := &TestCountingSigner{Signer: signer}
@@ -43,14 +43,14 @@ func TestParsePreparedTxUsesKnownSender(t *testing.T) {
 	t.Run("known sender is ignored for a tx from another chain", func(t *testing.T) {
 		otherChain := big.NewInt(testChainID + 1)
 		otherRaw := signLegacyTx(t, key, otherChain, 0, &recipient, big.NewInt(1), nil)
-		_, err := parsePreparedTx(otherRaw, signer, utils.Some(TestEvmTx(decodeTx(t, otherRaw))))
+		_, err := parsePreparedTx(otherRaw, signer, utils.Some(TestSignedEvmTx(decodeTx(t, otherRaw))))
 		require.ErrorIs(t, err, ethtypes.ErrInvalidChainId)
 	})
 
 	t.Run("known sender is ignored for a type the signer does not support", func(t *testing.T) {
 		legacyOnly := ethtypes.NewEIP155Signer(chainID)
 		dynamicRaw := signDynamicFeeTx(t, key, chainID, 0, &recipient, big.NewInt(1), nil)
-		_, err := parsePreparedTx(dynamicRaw, legacyOnly, utils.Some(TestEvmTx(decodeTx(t, dynamicRaw))))
+		_, err := parsePreparedTx(dynamicRaw, legacyOnly, utils.Some(TestSignedEvmTx(decodeTx(t, dynamicRaw))))
 		require.ErrorIs(t, err, ethtypes.ErrTxTypeNotSupported)
 	})
 
@@ -74,7 +74,7 @@ func TestParseBlockTxsMixesKnownAndRecoveredSenders(t *testing.T) {
 		senders[i] = crypto.PubkeyToAddress(key.PublicKey)
 		raws[i] = signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(1), nil)
 		if i%2 == 0 {
-			known[i] = utils.Some(TestEvmTx(decodeTx(t, raws[i])))
+			known[i] = utils.Some(TestSignedEvmTx(decodeTx(t, raws[i])))
 		}
 	}
 	for _, workers := range []int{1, 4} {
@@ -101,7 +101,7 @@ func TestParseBlockTxsProcessesMultipleClaims(t *testing.T) {
 		senders[i] = crypto.PubkeyToAddress(key.PublicKey)
 		raws[i] = signLegacyTx(t, key, chainID, uint64(i), &recipient, big.NewInt(1), nil)
 		if i%2 == 0 {
-			known[i] = utils.Some(TestEvmTx(decodeTx(t, raws[i])))
+			known[i] = utils.Some(TestSignedEvmTx(decodeTx(t, raws[i])))
 		}
 	}
 
@@ -121,7 +121,7 @@ func BenchmarkParsePreparedTx(b *testing.B) {
 	require.NoError(b, err)
 	recipient := testAddress(0xc6)
 	rawTx := signLegacyTx(b, key, chainID, 0, &recipient, big.NewInt(1), nil)
-	known := utils.Some(TestEvmTx(decodeTx(b, rawTx)))
+	known := utils.Some(TestSignedEvmTx(decodeTx(b, rawTx)))
 
 	b.Run("recover", func(b *testing.B) {
 		for b.Loop() {
@@ -196,7 +196,7 @@ func TestSignerOptionalCache(t *testing.T) {
 			recoverer := &TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(tx.ChainId())}
 			signer := NewSigner(recoverer, capacity, 4)
 			require.Equal(t, capacity > 0, signer.cache.IsPresent())
-			signer.Remember(TestEvmTx(tx))
+			signer.Remember(TestSignedEvmTx(tx))
 			parsed, err := signer.ParseTx(raw)
 			require.NoError(t, err)
 			require.Equal(t, sender, parsed.Sender())

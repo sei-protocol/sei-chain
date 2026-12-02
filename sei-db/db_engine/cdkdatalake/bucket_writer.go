@@ -84,7 +84,7 @@ func (w *bucketWriter) Put(key uint64, value []byte) *writeResult {
 // PutStream writes the bytes read from stream at key. The writer closes stream when the write finishes.
 func (w *bucketWriter) PutStream(key uint64, stream datalaketypes.DataLakeStream) *writeResult {
 	result := newWriteResult(key)
-	w.submit(&streamPutWrite{key: key, stream: stream, result: result})
+	w.submit(&streamPutWrite{key: key, stream: newDataObjectPutStream(stream), result: result})
 	return result
 }
 
@@ -186,8 +186,9 @@ func (w *bucketWriter) abandon(write any) {
 
 // performPut writes write.value at write.key.
 func (w *bucketWriter) performPut(write *putWrite) error {
+	object := SerializeDataObject(write.value)
 	for retries := 0; ; retries++ {
-		err := w.storeBucket.Put(w.ctx, write.key, write.value)
+		err := w.storeBucket.Put(w.ctx, write.key, object)
 		retry, failure := w.retryAfter(fmt.Sprintf("put of key %d", write.key), err, retries)
 		if !retry {
 			return failure

@@ -262,6 +262,6 @@ func buildGenEVMGovernance(votingPeriod time.Duration, startingProposalID uint64
 	return utils.Some(config.EVMGovernance{
 		Params:             config.NewEVMGovernanceParams(params),
 		StartingProposalID: startingProposalID,
-		AppliedUpgrades:    upgradenames.Release(),
+		AppliedUpgrades:    upgradenames.Giga(),
 	}), nil
 }

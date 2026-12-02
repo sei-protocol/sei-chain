@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/sei-protocol/seilog"
 
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
@@ -53,15 +55,15 @@ var logger = seilog.NewLogger("db", "receipt-db", "littidx")
 // its stores onto one height at startup — and refuses a write that skips a block
 // or lands below the head (see requireNoSkippedBlock and requireNoBlockBelowHead).
 //
-// Receipt bytes live in litt's immutable append-only segments — large values
+// Receipt bytes live in LittDB's immutable append-only segments — large values
 // never enter LSM compaction, and expired data is reclaimed by dropping whole
-// segments. Each tx hash is a litt secondary key aliasing its receipt's byte
-// range, so eth_getTransactionReceipt is one litt lookup with no separate
-// index. A block is written as one or more litt "parts" (block + part index ->
-// the part's receipts concatenated); a block normally has one part, but legacy
-// receipt migration can flush a block across several SetReceipts calls, each
-// appending a new immutable part. A block that produced no receipts writes one
-// empty part, so every block the store accepted has a key of its own.
+// segments. Each block is one LittDB value under its block number, holding the
+// block's tx hashes and receipts (see block_value.go). Each tx hash is a
+// secondary key aliasing its receipt's byte range, so eth_getTransactionReceipt
+// is one LittDB lookup with no separate index. A block's receipts are written in
+// one SetReceipts() call, and a second write of the same block is refused. A block
+// that produced no receipts is written too, so every block the store accepted
+// has a key of its own.
 //
 // The pebble index holds the tag keys (tag_index.go) plus version
 // metadata (m:latest / m:earliest).
@@ -89,7 +91,7 @@ type littReceiptStore struct {
 	index    dbtypes.KeyValueDB
 	storeKey sdk.StoreKey
 
-	latestVersion atomic.Int64
+	latestVersion tmutils.AtomicSend[int64]
 	// stagedVersion is the head the next write follows: latestVersion, or above it by a block whose
 	// index commit is still in flight when writes are queued.
 	stagedVersion atomic.Int64
@@ -170,38 +172,41 @@ const (
 	// any block count, since how much history this store keeps is decided by the
 	// retention floor that gcFilter enforces.
 	littRetentionTime = time.Hour
-
-	littPartCountLen = 4
 )
 
-// littPartKey identifies one part of a block's receipts in litt. Its 12-byte
-// length is disjoint from the 32-byte tx-hash secondary keys.
-func littPartKey(blockNumber uint64, part uint32) []byte {
-	key := make([]byte, blockNumLen+littPartCountLen)
-	binary.BigEndian.PutUint64(key, blockNumber)
-	binary.BigEndian.PutUint32(key[blockNumLen:], part)
-	return key
+// littBlockKey is the primary LittDB key of a block's value: its block number. Its 8-byte length is disjoint
+// from the tx-hash and hash-list secondary keys.
+func littBlockKey(blockNumber uint64) []byte {
+	return encodeBlockNumber(blockNumber)
+}
+
+// decodeBlockKey returns the block a primary LittDB key names (see littBlockKey()).
+func decodeBlockKey(key []byte) (uint64, error) {
+	if len(key) != blockNumLen {
+		return 0, fmt.Errorf("unexpected primary receipt key length %d (want %d)", len(key), blockNumLen)
+	}
+	return decodeBlockNumber(key), nil
 }
 
 // gcFilter reports whether litt may reclaim key, making the retention floor a precondition so the
 // per-table TTL can only ever reclaim what the floor has already released.
 //
-// Only primary part keys gate; tx-hash secondaries alias a body in their own segment, so the body's
-// part key is what holds that segment back. A floor of 0 means none has been established yet and
+// Only primary block keys gate; secondaries alias part of their block's value in its own segment, so the
+// block key is what holds that segment back. A floor of 0 means none has been established yet and
 // blocks everything.
 func (s *littReceiptStore) gcFilter(key []byte, isPrimaryKey bool) (bool, error) {
 	if !isPrimaryKey {
 		return true, nil
 	}
-	if len(key) != blockNumLen+littPartCountLen {
-		return false, fmt.Errorf("unexpected primary receipt key length %d (want %d)",
-			len(key), blockNumLen+littPartCountLen)
+	blockNumber, err := decodeBlockKey(key)
+	if err != nil {
+		return false, err
 	}
 	floor := s.earliestVersion.Load()
 	if floor <= 0 {
 		return false, nil
 	}
-	return binary.BigEndian.Uint64(key[:blockNumLen]) < uint64(floor), nil //nolint:gosec // guarded positive above
+	return blockNumber < uint64(floor), nil //nolint:gosec // guarded positive above
 }
 
 // NewReceiptStore opens the receipt store in config.DBDirectory. storeKey names the legacy KV store
@@ -306,7 +311,7 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey)
 			func() int { return len(s.writes) })
 	}
 
-	s.latestVersion.Store(s.readMeta(receiptLatestVersionKey))
+	s.latestVersion = tmutils.NewAtomicSend(s.readMeta(receiptLatestVersionKey))
 	s.stagedVersion.Store(s.latestVersion.Load())
 	s.earliestVersion.Store(s.readMeta(receiptEarliestVersionKey))
 	s.startPruning()
@@ -324,7 +329,73 @@ func (s *littReceiptStore) readMeta(key []byte) int64 {
 
 func (s *littReceiptStore) LatestVersion() int64 { return s.latestVersion.Load() }
 
+func (s *littReceiptStore) Head() tmutils.AtomicRecv[int64] { return s.latestVersion.Subscribe() }
+
 func (s *littReceiptStore) EarliestVersion() int64 { return s.earliestVersion.Load() }
+
+// GetBlockTxHashes returns the retained block's transaction hashes in execution order, or None if the block is not
+// retained.
+func (s *littReceiptStore) GetBlockTxHashes(height int64) (tmutils.Option[[]common.Hash], error) {
+	if height < 0 || !s.retainsBlock(uint64(height)) { //nolint:gosec // height is non-negative.
+		return tmutils.None[[]common.Hash](), nil
+	}
+	blockNumber := uint64(height) //nolint:gosec // height is non-negative.
+	bz, exists, err := s.receipts.Get(blockTxHashesKey(blockNumber))
+	if err != nil {
+		return tmutils.None[[]common.Hash](), fmt.Errorf("read tx hashes for block %d: %w", blockNumber, err)
+	}
+	if !exists {
+		return tmutils.None[[]common.Hash](), nil
+	}
+	hashes, err := deserializeBlockTxHashes(bz)
+	if err != nil {
+		return tmutils.None[[]common.Hash](), fmt.Errorf("decode tx hashes for block %d: %w", blockNumber, err)
+	}
+	return tmutils.Some(hashes), nil
+}
+
+// GetBlockReceipts returns the retained block's receipts in execution order, or None if the block is not
+// retained.
+func (s *littReceiptStore) GetBlockReceipts(blockNumber uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
+	if !s.retainsBlock(blockNumber) {
+		return tmutils.None[[]receipttypes.ReceiptRecord](), nil
+	}
+	value, exists, err := s.receipts.Get(littBlockKey(blockNumber))
+	if err != nil {
+		return tmutils.None[[]receipttypes.ReceiptRecord](),
+			fmt.Errorf("read receipts for block %d: %w", blockNumber, err)
+	}
+	if !exists {
+		return tmutils.None[[]receipttypes.ReceiptRecord](), nil
+	}
+	receipts, err := deserializeBlockValue(value)
+	if err != nil {
+		return tmutils.None[[]receipttypes.ReceiptRecord](),
+			fmt.Errorf("decode receipts for block %d: %w", blockNumber, err)
+	}
+	records := make([]receipttypes.ReceiptRecord, len(receipts))
+	for i, receipt := range receipts {
+		data, err := decodeReceiptData(receipt.record)
+		if err != nil {
+			return tmutils.None[[]receipttypes.ReceiptRecord](),
+				fmt.Errorf("decode receipt %s: %w", receipt.txHash, err)
+		}
+		// gogoproto Unmarshal copies all byte and string fields, so it is safe over LittDB's shared buffer.
+		var parsed types.Receipt
+		if err := parsed.Unmarshal(data.Body); err != nil {
+			return tmutils.None[[]receipttypes.ReceiptRecord](),
+				fmt.Errorf("unmarshal receipt %s: %w", receipt.txHash, err)
+		}
+		records[i] = receipttypes.ReceiptRecord{TxHash: receipt.txHash, Receipt: &parsed}
+	}
+	return tmutils.Some(records), nil
+}
+
+// retainsBlock reports whether blockNumber lies within the store's retention floor and head.
+func (s *littReceiptStore) retainsBlock(blockNumber uint64) bool {
+	head := s.latestVersion.Load()
+	return head > 0 && blockNumber <= uint64(head) && !s.belowRetentionFloor(blockNumber) //nolint:gosec // head > 0
+}
 
 func (s *littReceiptStore) SetLatestVersion(version int64) error {
 	if version <= s.latestVersion.Load() {
@@ -503,8 +574,8 @@ func (s *littReceiptStore) writeReceipts(
 
 	blockNumbers, receiptsByBlock := groupReceiptRecordsByBlock(receipts)
 	if len(blockNumbers) == 0 {
-		// A block that produced no receipts is still written, as a part with no receipts in it.
-		// The part key is what a walk positions at.
+		// A block that produced no receipts is still written, with no receipts in it, so the block reads
+		// find it.
 		blockNumbers = []uint64{uint64(height)} //nolint:gosec // height is non-negative
 	}
 	if err := s.requireNoSkippedBlock(blockNumbers); err != nil {
@@ -587,11 +658,7 @@ func (s *littReceiptStore) awaitIndexCommit() error {
 	return s.writeFailure()
 }
 
-// writeBlock appends one part for the block into litt (the receipts concatenated, each tx hash a
-// secondary key aliasing its receipt's range) and stages the tag keys and the block's stats, with
-// baseFee as its base fee, onto the index batch. It returns the records it wrote, which omits
-// conditional records that yield to a stored receipt. nextPartIndex picks the next free part slot,
-// so a normal block writes part 0 and legacy migration appends.
+// writeBlock appends one block's value to LittDB and stages its tag keys and base-fee-aware stats.
 func (s *littReceiptStore) writeBlock(
 	batch dbtypes.Batch,
 	blockNumber uint64,
@@ -599,69 +666,52 @@ func (s *littReceiptStore) writeBlock(
 	records []receipttypes.ReceiptRecord,
 ) ([]receipttypes.ReceiptRecord, error) {
 	sortRecordsByTxIndex(records)
-	// Check physical keys on the writer, including receipts below the retention
-	// floor that LittDB has not collected yet. Reusing those keys is also unsafe.
-	records, err := utils.FilterExistingReceipts(records, func(hash common.Hash) (bool, error) {
-		return s.receipts.Exists(hash[:])
-	})
-	if err != nil {
+	s.writePhases.SetPhase("require_unwritten_block")
+	if err := s.requireUnwrittenBlock(blockNumber); err != nil {
 		return nil, err
 	}
 
-	s.writePhases.SetPhase("probe_part_index")
-	partIndex, err := s.nextPartIndex(blockNumber)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.requireNoOrphanedParts(blockNumber, partIndex); err != nil {
-		return nil, err
-	}
-
-	// The part value is the (metadata-prefixed) receipts concatenated; each tx
-	// hash is a secondary key aliasing its receipt's sub-range, which is how
-	// every read fetches a receipt — the value is never read whole, so no
-	// framing is needed. Each aliased range is a full receiptData record
-	// ([version][blockNumber][offset][length][body], see codec.go), so a read
-	// recovers both the block-store location of the tx and the receipt body.
 	s.writePhases.SetPhase("encode_values")
-	value := make([]byte, 0)
-	secondaryKeys := make([]*litttypes.SecondaryKey, 0, len(records))
-	indexedHashes := make(map[common.Hash]struct{}, len(records))
+	receipts := make([]blockReceipt, 0, len(records))
 	for _, record := range records {
 		body, err := record.MarshaledReceipt()
 		if err != nil {
 			return nil, err
 		}
-		bz := encodeReceiptData(receiptData{
-			Header: TxHeader{
-				BlockNumber: blockNumber,
-				Offset:      record.TxOffset,
-				Length:      record.TxLength,
-			},
-			Body: body,
+		receipts = append(receipts, blockReceipt{
+			txHash: record.TxHash,
+			record: encodeReceiptData(receiptData{
+				Header: TxHeader{
+					BlockNumber: blockNumber,
+					Offset:      record.TxOffset,
+					Length:      record.TxLength,
+				},
+				Body: body,
+			}),
 		})
-		partOffset := uint32(len(value)) //nolint:gosec // block regions fit within uint32
-		value = append(value, bz...)
+	}
+	value, recordOffsets := serializeBlockValue(receipts)
 
-		// LittDB requires unique keys within one Put; conditional duplicates were
-		// already dropped, so this only guards against repeated unconditional records.
-		if _, exists := indexedHashes[record.TxHash]; exists {
-			continue
-		}
-		indexedHashes[record.TxHash] = struct{}{}
-
+	// One secondary key aliases the block's hash list, and each tx hash aliases its own receipt record.
+	secondaryKeys := make([]*litttypes.SecondaryKey, 0, 1+len(receipts))
+	secondaryKeys = append(secondaryKeys, &litttypes.SecondaryKey{
+		Key:    blockTxHashesKey(blockNumber),
+		Offset: 0,
+		Length: blockTxHashesLen(len(receipts)),
+	})
+	for i, receipt := range receipts {
 		txHash := make([]byte, common.HashLength)
-		copy(txHash, record.TxHash[:])
+		copy(txHash, receipt.txHash[:])
 		secondaryKeys = append(secondaryKeys, &litttypes.SecondaryKey{
 			Key:    txHash,
-			Offset: partOffset,
-			Length: uint32(len(bz)), //nolint:gosec // receipt sizes fit within uint32
+			Offset: recordOffsets[i],
+			Length: uint32(len(receipt.record)), //nolint:gosec // receipt sizes fit within uint32
 		})
 	}
 
 	s.writePhases.SetPhase("litt_put")
-	if err := s.receipts.Put(littPartKey(blockNumber, partIndex), value, secondaryKeys...); err != nil {
-		return nil, err
+	if err := s.receipts.Put(littBlockKey(blockNumber), value, secondaryKeys...); err != nil {
+		return nil, fmt.Errorf("write receipt block %d: %w", blockNumber, err)
 	}
 
 	s.writePhases.SetPhase("stage_tag_keys")
@@ -670,34 +720,28 @@ func (s *littReceiptStore) writeBlock(
 	}
 
 	s.writePhases.SetPhase("stage_block_stats")
-	if err := s.stageBlockStats(batch, blockNumber, partIndex, baseFee, records); err != nil {
+	if err := s.stageBlockStats(batch, blockNumber, baseFee, records); err != nil {
 		return nil, err
 	}
 	return records, nil
 }
 
 // stageBlockStats stages the block's aggregate stats, with baseFee as its base fee, onto the index
-// batch. A block written across multiple parts (legacy migration) has no aggregate any single call
-// can compute, so a later part deletes whatever an earlier part wrote instead.
+// batch.
 func (s *littReceiptStore) stageBlockStats(
 	batch dbtypes.Batch,
 	blockNumber uint64,
-	partIndex uint32,
 	baseFee *big.Int,
 	records []receipttypes.ReceiptRecord,
 ) error {
-	if partIndex > 0 {
-		return batch.Delete(blockStatsKey(blockNumber))
-	}
 	stats := receiptmetrics.ComputeBlockStats(records, s.rewardPercentiles)
 	stats.BaseFee = baseFee
 	return batch.Set(blockStatsKey(blockNumber), encodeBlockStats(stats))
 }
 
 // requireNoSkippedBlock refuses a write that would leave a block unrecorded between the store's
-// head and this write. A walk positions at a block's part key, so a block that never reached the
-// store makes a walk starting there restart from the oldest receipt. blockNumbers must be sorted
-// ascending.
+// head and this write, where the block reads would report it absent despite its lying within the
+// store's range. blockNumbers must be sorted ascending.
 //
 // Contiguity is the caller's to maintain, and Giga's startup convergence is what maintains it, so a
 // refusal here reports a broken invariant rather than a store that has fallen behind the chain.
@@ -721,7 +765,7 @@ func (s *littReceiptStore) requireNoSkippedBlock(blockNumbers []uint64) error {
 }
 
 // requireNoBlockBelowHead refuses a write for a block below the store's head. Recovery takes the newest
-// part in litt as the litt head, which holds only while blocks are written in ascending order.
+// block in LittDB as the LittDB head, which holds only while blocks are written in ascending order.
 // blockNumbers must be sorted ascending.
 func (s *littReceiptStore) requireNoBlockBelowHead(blockNumbers []uint64) error {
 	head := s.stagedVersion.Load()
@@ -731,31 +775,24 @@ func (s *littReceiptStore) requireNoBlockBelowHead(blockNumbers []uint64) error 
 	return fmt.Errorf("receipt write for block %d is below the store's head %d", blockNumbers[0], head)
 }
 
-// requireNoOrphanedParts returns an error if a block above the store's head already has parts in litt.
-// Those parts come from a write whose index commit was lost; another part would store the block twice.
-// Startup recovery deletes them.
-func (s *littReceiptStore) requireNoOrphanedParts(blockNumber uint64, existingParts uint32) error {
-	head := s.stagedVersion.Load()
-	if existingParts == 0 || int64(blockNumber) <= head { //nolint:gosec // block heights fit within int64
+// requireUnwrittenBlock returns an error if LittDB already holds blockNumber. A block's receipts must arrive in
+// one SetReceipts() call. A block above the store's head comes from a write whose index commit was lost, and
+// startup recovery deletes it.
+func (s *littReceiptStore) requireUnwrittenBlock(blockNumber uint64) error {
+	exists, err := s.receipts.Exists(littBlockKey(blockNumber))
+	if err != nil {
+		return fmt.Errorf("check whether receipt block %d was written: %w", blockNumber, err)
+	}
+	if !exists {
 		return nil
 	}
-	return fmt.Errorf("receipt block %d already has %d part(s) above the store's head %d; "+
-		"restart the node so recovery can remove them", blockNumber, existingParts, head)
-}
-
-// nextPartIndex returns the number of parts already written for the block,
-// probing litt from part 0 until a gap. A brand-new block returns 0 after one
-// Exists; blocks normally have exactly one part.
-func (s *littReceiptStore) nextPartIndex(blockNumber uint64) (uint32, error) {
-	for part := uint32(0); ; part++ {
-		exists, err := s.receipts.Exists(littPartKey(blockNumber, part))
-		if err != nil {
-			return 0, err
-		}
-		if !exists {
-			return part, nil
-		}
+	head := s.stagedVersion.Load()
+	if int64(blockNumber) > head { //nolint:gosec // block heights fit within int64
+		return fmt.Errorf("receipt block %d is already in LittDB above the store's head %d; "+
+			"restart the node so recovery can remove it", blockNumber, head)
 	}
+	return fmt.Errorf("receipt block %d was already written; a block's receipts must arrive in one "+
+		"SetReceipts() call", blockNumber)
 }
 
 // FilterLogs answers eth_getLogs via the tag index. Both bounds inclusive; for

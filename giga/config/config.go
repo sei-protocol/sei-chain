@@ -915,7 +915,9 @@ enabled = {{ .Giga.StateSync.Enabled }}
 # snapshot_bucket is the S3 bucket of the giga state sync snapshots of this chain:
 # giga-state-sync/<chain-id>/<height>.tar, with the height in 20 digits, and
 # giga-state-sync/<chain-id>/latest.txt, which holds the newest height. seid statesync import and
-# seid statesync check read it. The AWS credentials come from the AWS SDK default chain.
+# seid statesync check read it. The AWS credentials come from the AWS SDK default chain. When the
+# chain finds none, seid statesync import sends unsigned requests, which a bucket that grants
+# public read answers.
 snapshot_bucket = "{{ .Giga.StateSync.SnapshotBucket }}"
 # snapshot_region is the AWS region of snapshot_bucket. Empty uses the region of the AWS SDK
 # default configuration.

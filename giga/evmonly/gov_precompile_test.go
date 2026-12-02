@@ -15,6 +15,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -59,7 +60,7 @@ func TestGovPrecompileThroughExecutor(t *testing.T) {
 	vote, err := govABI.Pack(gov.VoteMethod, uint64(1), gov.OptionYes)
 	require.NoError(t, err)
 	to := gov.Address
-	txs := [][]byte{
+	txs := []abevm.RawTx{
 		signLegacyTxWithGasPrice(t, key, chainID, 0, &to, usei(10), submit, 3_000_000, big.NewInt(1)),
 		signLegacyTxWithGasPrice(t, key, chainID, 1, &to, big.NewInt(0), vote, 3_000_000, big.NewInt(1)),
 	}
@@ -87,7 +88,7 @@ func TestGovPrecompileThroughExecutor(t *testing.T) {
 	// An empty block at the end of the voting period passes the proposal.
 	afterVoting := new(big.Int).Set(state.GetBalance(sender))
 	block.Number++
-	block.Time += 100
+	block.UnixNano += uint64(100 * time.Second)
 	result, err = NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block})
 	require.NoError(t, err)
 	state.ApplyChangeSet(result.ChangeSet)
@@ -141,7 +142,7 @@ func TestGovPrecompileOCCMatchesSequential(t *testing.T) {
 		keys[i] = key
 	}
 	to := gov.Address
-	var txs [][]byte
+	var txs []abevm.RawTx
 	send := func(i int, value *big.Int, method string, args ...interface{}) {
 		data, err := gov.ABI.Pack(method, args...)
 		require.NoError(t, err)
@@ -170,7 +171,7 @@ func TestGovPrecompileOCCMatchesSequential(t *testing.T) {
 		require.NoError(t, gov.SetParams(genesisState{state}, params))
 		registry := precompiles.NewStaticRegistry(map[common.Address]precompiles.Contract{gov.Address: gov.Precompile{}}, gov.Address)
 		result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), OCCWorkers: workers, CustomPrecompiles: registry}, withTestState(state)).
-			ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(chainID), Txs: txs})
+			ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(chainID), Txs: txs, TxsOrdered: true})
 		require.NoError(t, err)
 		return result
 	}
@@ -206,7 +207,7 @@ func TestRetiredGovMethodRefundsGasAndValue(t *testing.T) {
 		MinGasPrice:       big.NewInt(0),
 		CustomPrecompiles: precompiles.NewStaticRegistry(map[common.Address]precompiles.Contract{gov.Address: gov.Precompile{}}, gov.Address),
 	}
-	result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(chainID), Txs: [][]byte{tx}})
+	result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(chainID), Txs: []abevm.RawTx{tx}})
 	require.NoError(t, err)
 	got := result.Txs[0]
 	require.Equal(t, uint64(0), got.Status)
@@ -270,7 +271,7 @@ func TestCallcodeDepositIsRejected(t *testing.T) {
 	submit, err := gov.ABI.Pack(gov.SubmitTextProposalMethod, "t", "d", false)
 	require.NoError(t, err)
 	to := gov.Address
-	txs := [][]byte{
+	txs := []abevm.RawTx{
 		signLegacyTxWithGasPrice(t, key, chainID, 0, &to, usei(1), submit, 3_000_000, big.NewInt(1)),
 		signLegacyTxWithGasPrice(t, key, chainID, 1, &caller, big.NewInt(0), nil, 1_000_000, big.NewInt(1)),
 	}
@@ -315,14 +316,14 @@ func TestGovDropsAFullBlockOfProposalsInOneEndBlock(t *testing.T) {
 
 	block := blockContext(chainID)
 	block.GasLimit = uint64(tmtypes.DefaultBlockParams().MaxGas) //nolint:gosec // MaxGas is positive
-	probe, err := NewExecutor(cfg, withTestState(newState())).ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: [][]byte{submit(0, 2_000_000)}})
+	probe, err := NewExecutor(cfg, withTestState(newState())).ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: []abevm.RawTx{submit(0, 2_000_000)}})
 	require.NoError(t, err)
 	// The pool must hold each tx's declared gas before it runs, so declaring
 	// the probe's cost lets all n fit whatever each one uses.
 	gas := probe.Txs[0].GasUsed
 	n := block.GasLimit / gas
 	state := newState()
-	txs := make([][]byte, n)
+	txs := make([]abevm.RawTx, n)
 	for i := range txs {
 		txs[i] = submit(uint64(i), gas)
 	}
@@ -334,7 +335,7 @@ func TestGovDropsAFullBlockOfProposalsInOneEndBlock(t *testing.T) {
 	state.ApplyChangeSet(res.ChangeSet)
 
 	block.Number++
-	block.Time += 60
+	block.UnixNano += uint64(60 * time.Second)
 	res, err = NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block})
 	require.NoError(t, err)
 	state.ApplyChangeSet(res.ChangeSet)
