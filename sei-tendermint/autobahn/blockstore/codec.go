@@ -100,8 +100,8 @@ func consumeValue(value []byte) ([]byte, []byte, error) {
 	return value[:length], value[length:], nil
 }
 
-// decodeBlock decodes a road block and validates its stored height and hash.
-func decodeBlock(value []byte) (*types.RoadBlock, error) {
+// DecodeBlock decodes a road block and validates its stored height and hash.
+func DecodeBlock(value []byte) (*types.RoadBlock, error) {
 	if len(value) < 8 {
 		return nil, fmt.Errorf("truncated road height")
 	}
