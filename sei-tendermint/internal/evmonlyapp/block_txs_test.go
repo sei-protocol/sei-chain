@@ -24,7 +24,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 func TestEvmBlockTxHashes(t *testing.T) {
@@ -213,7 +212,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.ErrorIs(t, err, receiptdb.ErrNotFound)
 
 			router, err := p2p.NewGigaFullnodeRouter(&p2p.GigaRouterCommonConfig{
-				App: proxy, GenDoc: &types.GenesisDoc{ChainID: "reordered-block-test", InitialHeight: 1},
+				App:            proxy,
 				AppHashBuilder: storage.AppHashBuilder(), PersistentStateDir: t.TempDir(),
 			}, p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, signer)
 			require.NoError(t, err)

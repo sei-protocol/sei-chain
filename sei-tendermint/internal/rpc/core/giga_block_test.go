@@ -66,7 +66,7 @@ func TestGigaBlocksUseExecutedTransactions(t *testing.T) {
 	proxy := abevm.NewProxy(app)
 	genDoc := &types.GenesisDoc{ChainID: "executed-block-test", InitialHeight: 1}
 	router, err := p2p.NewGigaFullnodeRouter(&p2p.GigaRouterCommonConfig{
-		App: proxy, GenDoc: genDoc, AppHashBuilder: stubAppHashBuilder{}, PersistentStateDir: t.TempDir(),
+		App: proxy, AppHashBuilder: stubAppHashBuilder{}, PersistentStateDir: t.TempDir(),
 	}, p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, newTestSigner(1, 0))
 	require.NoError(t, err)
 	env := &GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc}
@@ -101,7 +101,6 @@ func TestGigaBlocksUseExecutedTransactions(t *testing.T) {
 	require.Equal(t, int64(1), app.gotHeight)
 	require.Equal(t, common.Hash(qc.Header().Hash()), byNumber.Hash)
 	require.Equal(t, qc.Header().Timestamp(), byNumber.Time)
-	require.Equal(t, genDoc.ChainID, byNumber.ChainID)
 	latest, err := env.BlockByNumber(t.Context(), utils.None[int64]())
 	require.NoError(t, err)
 	require.Equal(t, byNumber, latest.OrPanic("latest block"))

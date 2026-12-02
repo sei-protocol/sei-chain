@@ -1479,7 +1479,7 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 			sc.SpawnBg(func() error { return utils.IgnoreCancel(state.Run(ctx)) })
 		}
 		sc.SpawnBg(func() error { return utils.IgnoreCancel(RunTestNetwork(ctx, states)) })
-		previous := utils.None[*types.RoadBlockHeader]()
+		previous := utils.None[*types.CommitQC]()
 		for height := types.RoadHeight(1); height <= 3; height++ {
 			ep := registry.MustEpoch(types.EpochIndex((height - 1) / 2))
 			appHash := types.GenAppHash(rng)
@@ -1488,21 +1488,18 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if err := qc.Verify(ep); err != nil {
+				if err := qc.Verify(ep, previous); err != nil {
 					return err
 				}
 				if len(qc.Headers()) != 0 {
 					return fmt.Errorf("road %d contains lane blocks without production", height)
 				}
-				if err := qc.QC().Header().VerifyParent(previous); err != nil {
-					return err
-				}
-				block, err := state.Data().SuperBlock(ctx, height)
+				block, err := state.Data().RoadBlock(ctx, height)
 				if err != nil {
 					return err
 				}
-				if len(block.Txs) != 0 || block.GasWanted != 0 {
-					return fmt.Errorf("road %d contains transactions or gas without production", height)
+				if len(block.Txs()) != 0 {
+					return fmt.Errorf("road %d contains transactions without production", height)
 				}
 				if err := state.Data().PushAppHash(ctx, height, appHash); err != nil {
 					return err
@@ -1521,7 +1518,7 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			previous = utils.Some(qc.QC().Header())
+			previous = utils.Some(qc.QC())
 		}
 		return nil
 	}))

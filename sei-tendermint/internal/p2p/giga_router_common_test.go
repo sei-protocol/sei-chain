@@ -398,7 +398,7 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 					app.head.Store(height)
 				}
 				router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
-					App:    abevm.NewProxy(app),
+					App: abevm.NewProxy(app),
 				}}
 				require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 					waitCtx, cancel := context.WithCancel(ctx)
