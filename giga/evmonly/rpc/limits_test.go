@@ -19,8 +19,6 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // serveWebsocket serves a handler enforcing limits over WebSocket, returning
@@ -45,10 +43,7 @@ type rpcResponse struct {
 }
 
 func TestWebsocketSubscriptionLimits(t *testing.T) {
-	executed := utils.NewAtomicSend(atypes.NewExecutedBlocks(atypes.ExecutedBlock{Height: 6}))
-	backend := &testBackend{executedBlocks: func() (utils.AtomicRecv[atypes.ExecutedBlocks], error) {
-		return executed.Subscribe(), nil
-	}}
+	backend := &testBackend{}
 	url := serveWebsocket(t, backend, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxSubscriptionsNewHead: 3, MaxSubscriptionsPerConnection: 2})
 	dial := func() *ethrpc.Client {
 		client, err := ethrpc.DialWebsocket(t.Context(), url, "")
@@ -95,8 +90,7 @@ func TestWebsocketSubscriptionLimits(t *testing.T) {
 	// Closing a connection frees all of its slots: c takes both of a's.
 	a.Close()
 	eventuallySubscribe(c)
-	_, err = subscribe(c)
-	require.NoError(t, err)
+	eventuallySubscribe(c)
 	_, err = subscribe(c)
 	require.ErrorContains(t, err, errNewHeadsSubscriptionLimit.Error())
 }

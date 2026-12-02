@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -21,6 +23,10 @@ type Application interface {
 	Info() *ResponseInfo
 	EpochRegistry() (*atypes.EpochRegistry, error)
 	LastBlockHeight() int64
+	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+	EvmBlockNumber() utils.AtomicRecv[int64]
+	// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
+	EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error)
 	InitChain(InitConfig) error
 	RestoreBlockTime(time.Time)
 
@@ -83,19 +89,23 @@ type Application interface {
 	// EvmChainConfig returns the EVM chain configuration transactions execute
 	// against.
 	EvmChainConfig() *params.ChainConfig
-	// EvmBaseFee returns the base fee every block executes at.
+	// EvmBaseFee returns the base fee the most recently committed block ran at.
 	EvmBaseFee() *big.Int
+	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
+	EvmNextBaseFee() *big.Int
 	// EvmGasLimit returns the gas limit of the most recently committed block.
 	EvmGasLimit() uint64
 	// EvmMinGasPrice returns the minimum effective gas price a transaction is
 	// admitted at.
 	EvmMinGasPrice() *big.Int
-	// EvmBlockContext returns the block context block executed at.
-	EvmBlockContext(block BlockRef) (vm.BlockContext, error)
+	// EvmBlockContext returns the block context block executed at, with BLOCKHASH reading earlier
+	// blocks' hashes from state, the state before block or any state within it. A nil state
+	// answers only the parent's hash.
+	EvmBlockContext(block BlockRef, state vm.StateDB) (vm.BlockContext, error)
 	// EvmStateAt returns the committed EVM state after height, or the latest
 	// committed state when height is rpc.LatestBlockNumber, held until the returned handle is closed.
 	EvmStateAt(ctx context.Context, height int64) (*StateHandle, error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs)
 	// of block executed against, held until the returned handle is closed.
-	EvmStateBeforeTx(ctx context.Context, block BlockRef, txs [][]byte) (*StateHandle, error)
+	EvmStateBeforeTx(ctx context.Context, block BlockRef, txs []RawTx) (*StateHandle, error)
 }

@@ -15,8 +15,8 @@ import (
 
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -25,15 +25,15 @@ type txAPI struct {
 	store   receiptdb.ReceiptStore
 }
 
-// errPendingNonceUnavailable is returned for the pending tag when this node has no local mempool
-// and the lane its transactions are forwarded to is not connected.
-var errPendingNonceUnavailable = errors.New("pending nonce unavailable: no local mempool and the sender's lane is not connected")
-
 // GetTransactionCount returns the address nonce in the committed EVM state after block. The pending
 // tag returns the next nonce the sender's transactions are admitted at instead.
 func (api *txAPI) GetTransactionCount(ctx context.Context, address common.Address, block ethrpc.BlockNumberOrHash) (*hexutil.Uint64, error) {
 	if number, ok := block.Number(); ok && number == ethrpc.PendingBlockNumber {
-		return api.pendingTransactionCount(ctx, address)
+		nonce, err := api.backend.EvmPendingNonce(ctx, address)
+		if err != nil {
+			return nil, err
+		}
+		return (*hexutil.Uint64)(&nonce), nil
 	}
 	height, latest, err := stateHeight(ctx, api.backend, api.store, block)
 	if err != nil {
@@ -51,31 +51,13 @@ func (api *txAPI) GetTransactionCount(ctx context.Context, address common.Addres
 	return (*hexutil.Uint64)(&nonce), nil
 }
 
-// pendingTransactionCount returns the nonce at the lane the sender's transactions go to. When this
-// node forwards the sender, the lane answers, as it does for eth_sendRawTransaction; otherwise the
-// local mempool does.
-func (api *txAPI) pendingTransactionCount(ctx context.Context, address common.Address) (*hexutil.Uint64, error) {
-	if client, ok := api.backend.EvmProxy(address).Get(); ok {
-		var nonce hexutil.Uint64
-		if err := client.CallContext(ctx, &nonce, "eth_getTransactionCount", address, ethrpc.BlockNumberOrHashWithNumber(ethrpc.PendingBlockNumber)); err != nil {
-			return nil, err
-		}
-		return &nonce, nil
-	}
-	nonce, ok := api.backend.EvmPendingNonce(address).Get()
-	if !ok {
-		return nil, errPendingNonceUnavailable
-	}
-	return (*hexutil.Uint64)(&nonce), nil
-}
-
 // GetTransactionReceipt returns the finalized Ethereum receipt for hash.
 func (api *txAPI) GetTransactionReceipt(ctx context.Context, hash common.Hash) (map[string]any, error) {
 	stored, block, err := api.lookupFinalizedTx(ctx, hash)
 	if err != nil || stored == nil {
 		return nil, err
 	}
-	return encodeReceipt(hash, stored, common.BytesToHash(block.BlockID.Hash)), nil
+	return encodeReceipt(hash, stored, block.Hash), nil
 }
 
 // GetTransactionByHash returns hash's transaction as committed in a finalized
@@ -87,24 +69,24 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	if err != nil || stored == nil {
 		return nil, err
 	}
-	if int(stored.TransactionIndex) >= len(block.Block.Txs) {
+	if int(stored.TransactionIndex) >= len(block.Txs) {
 		return nil, fmt.Errorf("receipt transaction index %d exceeds block %d transaction count %d",
-			stored.TransactionIndex, stored.BlockNumber, len(block.Block.Txs))
+			stored.TransactionIndex, stored.BlockNumber, len(block.Txs))
 	}
-	ethtx, err := decodeBlockTx(block.Block.Txs[stored.TransactionIndex], block.Block.Height, int(stored.TransactionIndex))
+	ethtx, err := decodeBlockTx(block.Txs[stored.TransactionIndex], utils.Clamp[int64](block.Height), int(stored.TransactionIndex))
 	if err != nil {
 		return nil, err
 	}
 	chainConfig := api.backend.EvmChainConfig()
-	blockUnix, ok := utils.SafeCast[uint64](block.Block.Time.Unix())
+	blockUnix, ok := utils.SafeCast[uint64](block.Time.Unix())
 	if !ok {
-		return nil, fmt.Errorf("block %d time is negative: %s", stored.BlockNumber, block.Block.Time)
+		return nil, fmt.Errorf("block %d time is negative: %s", stored.BlockNumber, block.Time)
 	}
-	baseFee := api.backend.EvmBaseFee()
-	// TODO: If the EVM-only base fee becomes dynamic, read the fee for
-	// stored.BlockNumber here or persist it with the receipt. Using the current
-	// fee would misreport a historical transaction's effective gas price.
-	result := export.NewRPCTransaction(ethtx, common.BytesToHash(block.BlockID.Hash), stored.BlockNumber, blockUnix,
+	baseFee, err := blockBaseFee(ctx, api.backend, api.store, int64(stored.BlockNumber)) //nolint:gosec // G115: lookupFinalizedTx rejects block numbers above MaxInt64.
+	if err != nil {
+		return nil, err
+	}
+	result := export.NewRPCTransaction(ethtx, block.Hash, stored.BlockNumber, blockUnix,
 		uint64(stored.TransactionIndex), baseFee, chainConfig)
 	replaceFrom(result, stored)
 	return result, nil
@@ -136,7 +118,7 @@ func (api *txAPI) GetTransactionErrorByHash(ctx context.Context, hash common.Has
 // lookupFinalizedTx resolves hash's stored receipt and finalized block. It
 // returns a nil receipt with a nil error when hash is unknown or its block is
 // not yet finalized.
-func (api *txAPI) lookupFinalizedTx(ctx context.Context, hash common.Hash) (*evmtypes.Receipt, *coretypes.ResultBlock, error) {
+func (api *txAPI) lookupFinalizedTx(ctx context.Context, hash common.Hash) (*evmtypes.Receipt, *abevm.EvmBlock, error) {
 	stored, err := api.store.GetReceipt(receiptContext(ctx), hash)
 	if errors.Is(err, receiptdb.ErrNotFound) {
 		return nil, nil, nil
@@ -151,15 +133,15 @@ func (api *txAPI) lookupFinalizedTx(ctx context.Context, hash common.Hash) (*evm
 		return nil, nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
 	}
 
-	height := coretypes.Int64(stored.BlockNumber)
-	block, err := api.backend.Block(ctx, &coretypes.RequestBlockInfo{Height: &height})
-	if errors.Is(err, coretypes.ErrHeightExceedsChainHead) {
+	height := int64(stored.BlockNumber)
+	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
+	if errors.Is(err, errBlockAboveHead) {
 		return nil, nil, nil
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("read receipt block %d: %w", stored.BlockNumber, err)
 	}
-	if block == nil || block.Block == nil {
+	if block == nil {
 		return nil, nil, nil
 	}
 	return stored, block, nil
@@ -176,7 +158,7 @@ func replaceFrom(tx *export.RPCTransaction, stored *evmtypes.Receipt) {
 
 // decodeBlockTx decodes the raw transaction bytes stored at index in block
 // blockNumber, identifying the failing position in the returned error.
-func decodeBlockTx(raw []byte, blockNumber int64, index int) (*ethtypes.Transaction, error) {
+func decodeBlockTx(raw abevm.RawTx, blockNumber int64, index int) (*ethtypes.Transaction, error) {
 	ethtx := new(ethtypes.Transaction)
 	if err := ethtx.UnmarshalBinary(raw); err != nil {
 		return nil, fmt.Errorf("decode transaction at block %d index %d: %w", blockNumber, index, err)

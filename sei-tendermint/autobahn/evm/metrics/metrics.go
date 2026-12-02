@@ -11,8 +11,10 @@ const (
 
 //go:generate go run ../../../scripts/metricsgen -struct=Metrics
 
-// Metrics contains application method timing metrics.
+// Metrics contains application timing and transaction rejection metrics.
 type Metrics struct {
 	// Timing for each ABCI method.
 	MethodTiming tmprometheus.HistogramVec `metrics_buckets:".0001,.0004,.002,.009,.02,.1,.65,2,6,25" metrics_labels:"method, type"`
+	// Transaction occurrences excluded during canonical ordering, by reason.
+	TxsRejected tmprometheus.CounterIntVec `metrics_name:"txs_rejected_total" metrics_labels:"reason"`
 }

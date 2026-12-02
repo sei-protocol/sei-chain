@@ -9,7 +9,6 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/params"
-	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
@@ -17,7 +16,6 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -34,27 +32,25 @@ var noRPCLimits = gigaconfig.RPCConfig{
 }
 
 type testBackend struct {
-	balance          func(common.Address) uint256.Int
-	baseFee          func() *big.Int
-	block            func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error)
-	blockByHash      func(context.Context, *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error)
-	blockNumber      func() uint64
-	broadcast        func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error)
-	call             func(context.Context, *core.Message) (*core.ExecutionResult, error)
-	chainConfig      func() *params.ChainConfig
-	chainID          func() uint64
-	code             func(common.Address) ([]byte, error)
-	estimateGas      func(context.Context, *core.Message, uint64) (uint64, []byte, error)
-	gasLimit         func() uint64
-	minGasPrice      func() *big.Int
-	proxy            utils.Option[*ethrpc.Client]
-	proxyCalls       int
-	proxyEnabled     bool // reports proxies as enabled even when proxy is None.
-	senders          map[common.Hash]common.Address
-	storage          func(common.Address, common.Hash) (common.Hash, error)
-	executedBlocks   func() (utils.AtomicRecv[atypes.ExecutedBlocks], error)
-	transactionCount func(common.Address) uint64
-	pendingNonce     func(common.Address) utils.Option[uint64]
+	blockNumberUpdates func() utils.AtomicRecv[int64]
+	waitForEvmBlock    func(context.Context, int64) (*abevm.EvmBlock, error)
+	balance            func(common.Address) uint256.Int
+	baseFee            func() *big.Int
+	block              func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error)
+	blockByHash        func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error)
+	blockNumber        func() uint64
+	insertTx           func(context.Context, abevm.RawTx) (common.Hash, error)
+	call               func(context.Context, *core.Message) (*core.ExecutionResult, error)
+	chainConfig        func() *params.ChainConfig
+	chainID            func() uint64
+	code               func(common.Address) ([]byte, error)
+	estimateGas        func(context.Context, *core.Message, uint64) (uint64, []byte, error)
+	gasLimit           func() uint64
+	minGasPrice        func() *big.Int
+	nextBaseFee        func() *big.Int
+	storage            func(common.Address, common.Hash) (common.Hash, error)
+	transactionCount   func(common.Address) uint64
+	pendingNonce       func(context.Context, common.Address) (uint64, error)
 	// initialHeight is the genesis InitialHeight GenesisInitialHeight reports.
 	initialHeight int64
 
@@ -73,37 +69,47 @@ type testBackend struct {
 	createAccessList        func(context.Context, *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
 	createAccessListAt      func(context.Context, *core.Message, *ethtypes.Header) (ethtypes.AccessList, *core.ExecutionResult, error)
 
-	blockContext  func(*ethtypes.Header) (vm.BlockContext, error)
+	blockContext  func(*ethtypes.Header, vm.StateDB) (vm.BlockContext, error)
 	stateAt       func(context.Context, int64) (vm.SeiStateDB, func(), error)
-	stateBeforeTx func(context.Context, *ethtypes.Header, [][]byte) (vm.SeiStateDB, func(), error)
+	stateBeforeTx func(context.Context, *ethtypes.Header, []abevm.RawTx) (vm.SeiStateDB, func(), error)
 }
 
-func (b *testBackend) EvmBlockContext(header *ethtypes.Header) (vm.BlockContext, error) {
-	return b.blockContext(header)
+func (b *testBackend) EvmBlockContext(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
+	return b.blockContext(header, state)
 }
 
 func (b *testBackend) EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 	return b.stateAt(ctx, height)
 }
 
-func (b *testBackend) EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs [][]byte) (vm.SeiStateDB, func(), error) {
+func (b *testBackend) EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 	return b.stateBeforeTx(ctx, header, txs)
 }
 
-func (b *testBackend) ExecutedBlocks() (utils.AtomicRecv[atypes.ExecutedBlocks], error) {
-	return b.executedBlocks()
+func (b *testBackend) InsertTx(ctx context.Context, tx abevm.RawTx) (common.Hash, error) {
+	return b.insertTx(ctx, tx)
 }
 
-func (b *testBackend) BroadcastTx(ctx context.Context, req *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-	return b.broadcast(ctx, req)
+func (b *testBackend) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
+	req := &coretypes.RequestBlockInfo{}
+	if h, ok := height.Get(); ok {
+		value := coretypes.Int64(h)
+		req.Height = &value
+	}
+	result, err := b.block(ctx, req)
+	return optionalTestBlock(result, err)
 }
 
-func (b *testBackend) Block(ctx context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
-	return b.block(ctx, req)
+func (b *testBackend) BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error) {
+	result, err := b.blockByHash(ctx, &coretypes.RequestBlockByHash{Hash: hash.Bytes()})
+	return optionalTestBlock(result, err)
 }
 
-func (b *testBackend) BlockByHash(ctx context.Context, req *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
-	return b.blockByHash(ctx, req)
+func optionalTestBlock(block *abevm.EvmBlock, err error) (utils.Option[*abevm.EvmBlock], error) {
+	if err != nil || block == nil {
+		return utils.None[*abevm.EvmBlock](), err
+	}
+	return utils.Some(block), nil
 }
 
 func (b *testBackend) EvmBalance(address common.Address) uint256.Int {
@@ -126,12 +132,40 @@ func (b *testBackend) EvmNonceAt(address common.Address, height int64) (uint64, 
 	return b.transactionCountAt(address, height)
 }
 
+// EvmBaseFee answers baseFee, or zero when the test sets none.
 func (b *testBackend) EvmBaseFee() *big.Int {
+	if b.baseFee == nil {
+		return new(big.Int)
+	}
 	return b.baseFee()
 }
 
-func (b *testBackend) EvmBlockNumber() uint64 {
-	return b.blockNumber()
+// EvmNextBaseFee answers nextBaseFee, or EvmBaseFee when the test sets none.
+func (b *testBackend) EvmNextBaseFee() *big.Int {
+	if b.nextBaseFee == nil {
+		return b.EvmBaseFee()
+	}
+	return b.nextBaseFee()
+}
+
+func (b *testBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+	if b.waitForEvmBlock != nil {
+		return b.waitForEvmBlock(ctx, height)
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (b *testBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
+	if b.blockNumberUpdates != nil {
+		return b.blockNumberUpdates()
+	}
+	var height int64
+	if b.blockNumber != nil {
+		height = utils.Clamp[int64](b.blockNumber())
+	}
+	head := utils.NewAtomicSend(height)
+	return head.Subscribe()
 }
 
 func (b *testBackend) GenesisInitialHeight() int64 {
@@ -202,26 +236,6 @@ func (b *testBackend) EvmMinGasPrice() *big.Int {
 	return b.minGasPrice()
 }
 
-func (b *testBackend) EvmProxy(common.Address) utils.Option[*ethrpc.Client] {
-	b.proxyCalls++
-	return b.proxy
-}
-
-func (b *testBackend) RememberEvmSender(hash common.Hash, sender common.Address) {
-	if b.senders == nil {
-		b.senders = map[common.Hash]common.Address{}
-	}
-	b.senders[hash] = sender
-}
-
-func (b *testBackend) ForgetEvmSender(hash common.Hash) {
-	delete(b.senders, hash)
-}
-
-func (b *testBackend) EvmProxyEnabled() bool {
-	return b.proxyEnabled || b.proxy.IsPresent()
-}
-
 func (b *testBackend) EvmStorage(address common.Address, key common.Hash) (common.Hash, error) {
 	return b.storage(address, key)
 }
@@ -230,11 +244,11 @@ func (b *testBackend) EvmTransactionCount(address common.Address) uint64 {
 	return b.transactionCount(address)
 }
 
-func (b *testBackend) EvmPendingNonce(address common.Address) utils.Option[uint64] {
+func (b *testBackend) EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error) {
 	if b.pendingNonce == nil {
-		return utils.None[uint64]()
+		return 0, abevm.ErrPendingNonceUnavailable
 	}
-	return b.pendingNonce(address)
+	return b.pendingNonce(ctx, address)
 }
 
 // stubReceiptStore overrides GetReceipt on an otherwise real store so tests can

@@ -25,9 +25,7 @@ import (
 	"github.com/sei-protocol/sei-chain/ratelimiter"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
 const shutdownWait = 5 * time.Second
@@ -42,31 +40,35 @@ var wsAllowedOrigins = []string{"*"}
 
 var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 
-// Backend submits transactions, reads committed EVM state and finalized
-// blocks, publishes new block heights, and returns the RPC client for an
-// Autobahn shard owner.
-// EvmProxyEnabled reports whether EvmProxy can ever return a client; when it
-// is false every transaction is broadcast locally without recovering its sender.
+// Backend submits transactions and reads EVM state and finalized blocks.
 type Backend interface {
-	Block(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error)
-	BlockByHash(context.Context, *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error)
-	BroadcastTx(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error)
-	EvmBalance(common.Address) uint256.Int
+	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
+	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.
+	BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error)
+	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
+	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
+	EvmBalance(address common.Address) uint256.Int
 	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)
 	EvmBaseFee() *big.Int
-	// EvmBlockContext returns the block context header's block executed at.
-	EvmBlockContext(header *ethtypes.Header) (vm.BlockContext, error)
-	EvmBlockNumber() uint64
+	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
+	EvmNextBaseFee() *big.Int
+	// EvmBlockContext returns the block context header's block executed at, with BLOCKHASH reading
+	// earlier blocks' hashes from state, the state before the block or any state within it. A nil
+	// state answers only the parent's hash.
+	EvmBlockContext(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error)
+	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+	EvmBlockNumber() utils.AtomicRecv[int64]
+	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.
+	EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error)
 	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.
 	GenesisInitialHeight() int64
-	ExecutedBlocks() (utils.AtomicRecv[atypes.ExecutedBlocks], error)
 	EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	// EvmCallAt executes msg as a read-only call against the committed EVM state after header's
 	// block, in the context that block executed at, with overrides applied.
 	EvmCallAt(ctx context.Context, msg *core.Message, header *ethtypes.Header, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	EvmChainConfig() *params.ChainConfig
 	EvmChainID() uint64
-	EvmCode(common.Address) ([]byte, error)
+	EvmCode(address common.Address) ([]byte, error)
 	EvmCodeAt(address common.Address, height int64) ([]byte, error)
 	// EvmEstimateGas returns the lowest gas limit that lets msg succeed with overrides applied,
 	// and any revert data if it still fails at gasCap.
@@ -92,26 +94,18 @@ type Backend interface {
 	// EvmMinGasPrice returns the minimum effective gas price this application admits a
 	// transaction at.
 	EvmMinGasPrice() *big.Int
-	EvmProxy(common.Address) utils.Option[*ethrpc.Client]
-	EvmProxyEnabled() bool
-	// RememberEvmSender records the sender recovered for the transaction with this hash, for the
-	// application to use instead of recovering it again.
-	RememberEvmSender(hash common.Hash, sender common.Address)
-	// ForgetEvmSender drops the sender recorded for the transaction with this hash, if any.
-	ForgetEvmSender(hash common.Hash)
-	EvmStorage(common.Address, common.Hash) (common.Hash, error)
+	EvmStorage(address common.Address, key common.Hash) (common.Hash, error)
 	EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error)
 	// EvmStateAt returns the committed EVM state after height, or the latest committed state when
 	// height is ethrpc.LatestBlockNumber, and the function that releases it.
 	EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs) of header's block
 	// executed against, and the function that releases it.
-	EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs [][]byte) (vm.SeiStateDB, func(), error)
-	EvmTransactionCount(common.Address) uint64
+	EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error)
+	EvmTransactionCount(address common.Address) uint64
 	EvmNonceAt(address common.Address, height int64) (uint64, error)
-	// EvmPendingNonce returns the nonce the local mempool admits next for address, or None when
-	// this node has no local mempool.
-	EvmPendingNonce(common.Address) utils.Option[uint64]
+	// EvmPendingNonce returns the next nonce admitted by the sender's shard.
+	EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error)
 }
 
 // Server serves the EVM-only JSON-RPC API over HTTP and over WebSocket.
@@ -163,34 +157,34 @@ func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPor
 	}, nil
 }
 
-// headPinKey is the context key of the committed head a request pins.
+// headPinKey is the context key of the servable head a request pins.
 type headPinKey struct{}
 
-// pinHeadPerRequest serves each HTTP request through next with one committed head, read from
+// pinHeadPerRequest serves each HTTP request through next with one servable head, read from
 // backend the first time a call in the request needs it. Block, receipt, fee-history, filter and
 // trace lookups in the request resolve current-state tags to that head; state reads at those tags
 // still read live state.
 func pinHeadPerRequest(backend Backend, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		head := sync.OnceValue(backend.EvmBlockNumber)
+		head := sync.OnceValue(func() int64 { return backend.EvmBlockNumber().Load() })
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headPinKey{}, head)))
 	})
 }
 
-// pinnedHead returns the committed head the request carrying ctx pins, if any.
-func pinnedHead(ctx context.Context) utils.Option[uint64] {
-	if head, ok := ctx.Value(headPinKey{}).(func() uint64); ok {
+// pinnedHead returns the servable head the request carrying ctx pins, if any.
+func pinnedHead(ctx context.Context) utils.Option[int64] {
+	if head, ok := ctx.Value(headPinKey{}).(func() int64); ok {
 		return utils.Some(head())
 	}
-	return utils.None[uint64]()
+	return utils.None[int64]()
 }
 
-// committedHead returns the committed head the request carrying ctx pins, or else backend's.
-func committedHead(ctx context.Context, backend Backend) uint64 {
+// committedHead returns the servable head the request carrying ctx pins, or else backend's.
+func committedHead(ctx context.Context, backend Backend) int64 {
 	if head, ok := pinnedHead(ctx).Get(); ok {
 		return head
 	}
-	return backend.EvmBlockNumber()
+	return backend.EvmBlockNumber().Load()
 }
 
 // websocketHandler upgrades incoming connections to WebSocket and serves the

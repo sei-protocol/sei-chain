@@ -755,8 +755,9 @@ tag, `Number` and `GasLimit` are the actual current committed values, and
 `blockhash(current-1)` and further back are unavailable (only the current
 block's own hash is tracked outside of block execution). At a past block,
 `Number` and `Time` are that block's, `GasLimit` is the current limit, and
-`blockhash` answers only for its parent. `Coinbase` is always the zero address
-(this application never sets one, even for committed blocks). A view function
+`blockhash` answers only for its parent. `Coinbase` is always the fee
+collector, `0x27F7B8B8B5A4e71E8E9aA671f4e4031E3773303F`, the account every block
+pays its fees to. A view function
 that depends on an unavailable value reads a placeholder rather than a real
 value.
 
@@ -775,8 +776,9 @@ cast block --rpc-url http://127.0.0.1:8545 0xYOUR_BLOCK_HASH
 A height above the current chain head or `earliest` (this executor's first
 committed height is 1, not 0) returns `null`, matching
 `eth_getTransactionByHash`'s treatment of an unknown hash. A height the node
-has since pruned returns an error. `nonce`, `mixHash`, `sha3Uncles`,
-`difficulty`, `extraData`, `uncles`, and `totalDifficulty` are always their
+has since pruned returns an error. `mixHash` is the PREVRANDAO the block's
+transactions read, as after the Merge. `nonce`, `sha3Uncles`, `difficulty`,
+`extraData`, `uncles`, and `totalDifficulty` are always their
 Ethereum-inapplicable zero value, matching `eth_getBlockByNumber` on the
 regular (non-EVM-only) RPC. `logsBloom` is always empty, unlike the regular
 RPC, which aggregates it from a receipt per transaction. `gasUsed` and the

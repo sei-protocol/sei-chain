@@ -1,6 +1,6 @@
 package cdkdatalake
 
-import "github.com/sei-protocol/sei-chain/sei-db/datalake"
+import datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 
 // putRequest asks the loop to accept a put.
 type putRequest struct {
@@ -11,7 +11,7 @@ type putRequest struct {
 	value []byte
 
 	// The value, for a stream put. The loop closes it if the put is rejected.
-	stream datalake.DataLakeStream
+	stream datalaketypes.DataLakeStream
 
 	// Receives nil once the put is accepted, or the reason it was rejected.
 	reply chan error
@@ -72,6 +72,9 @@ type storeBounds struct {
 
 	// False if the store is empty.
 	firstKeyOK bool
+
+	// One above the highest key the store has accepted.
+	nextKey uint64
 }
 
 // iteratorRequest asks the loop for the store's key topology.

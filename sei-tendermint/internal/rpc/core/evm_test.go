@@ -14,7 +14,6 @@ import (
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
@@ -27,7 +26,7 @@ type testEVMApp struct {
 	gotGasCap    uint64
 	gotHeader    abevm.BlockRef
 	gotHeight    int64
-	gotTxs       [][]byte
+	gotTxs       []abevm.RawTx
 	gotOverrides abevm.CallOverrides
 }
 
@@ -38,6 +37,7 @@ var (
 	testAccessList      = ethtypes.AccessList{{Address: common.Address{0x01}, StorageKeys: []common.Hash{{0x02}}}}
 	testChainConfig     = &params.ChainConfig{ChainID: big.NewInt(713700)}
 	testBaseFee         = big.NewInt(7)
+	testNextBaseFee     = big.NewInt(8)
 	testMinGasPrice     = big.NewInt(1_000_000_000)
 	testOverrides       = abevm.CallOverrides{State: export.StateOverride{common.Address{1}: {}}}
 )
@@ -93,10 +93,11 @@ func (app *testEVMApp) EvmCommittedNonce(common.Address) uint64 { return 6 }
 func (app *testEVMApp) EvmChainID() uint64                  { return 713700 }
 func (app *testEVMApp) EvmChainConfig() *params.ChainConfig { return testChainConfig }
 func (app *testEVMApp) EvmBaseFee() *big.Int                { return testBaseFee }
+func (app *testEVMApp) EvmNextBaseFee() *big.Int            { return testNextBaseFee }
 func (app *testEVMApp) EvmGasLimit() uint64                 { return 35_000_000 }
 func (app *testEVMApp) EvmMinGasPrice() *big.Int            { return testMinGasPrice }
 
-func (app *testEVMApp) EvmBlockContext(header abevm.BlockRef) (vm.BlockContext, error) {
+func (app *testEVMApp) EvmBlockContext(header abevm.BlockRef, _ vm.StateDB) (vm.BlockContext, error) {
 	app.gotHeader = header
 	return vm.BlockContext{BlockNumber: new(big.Int).SetUint64(uint64(header.Height))}, nil
 }
@@ -106,16 +107,16 @@ func (app *testEVMApp) EvmStateAt(_ context.Context, height int64) (*abevm.State
 	return abevm.NewStateHandle(&testStateDB{}, func() {}), nil
 }
 
-func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, header abevm.BlockRef, txs [][]byte) (*abevm.StateHandle, error) {
+func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, header abevm.BlockRef, txs []abevm.RawTx) (*abevm.StateHandle, error) {
 	app.gotHeader, app.gotTxs = header, txs
 	return abevm.NewStateHandle(&testStateDB{}, func() {}), nil
 }
 
-func TestEVMEnvironmentServesTheApplication(t *testing.T) {
-	// Setup: an EVMEnvironment around a proxied EVMApplication, as node startup builds it.
+func TestGigaEnvironmentServesTheApplication(t *testing.T) {
+	// Setup: an GigaEnvironment around a proxied EVMApplication, as node startup builds it.
 	app := &testEVMApp{}
 	evm := abevm.NewProxy(app)
-	env := &EVMEnvironment{Environment: &Environment{EVM: utils.Some(evm)}, Proxy: evm}
+	env := &GigaEnvironment{Proxy: evm}
 	msg := &ethcore.Message{GasLimit: 21_000}
 
 	t.Run("call", func(t *testing.T) {
@@ -248,10 +249,10 @@ func TestEVMEnvironmentServesTheApplication(t *testing.T) {
 
 	t.Run("trace reads", func(t *testing.T) {
 		header := &ethtypes.Header{Number: big.NewInt(5)}
-		txs := [][]byte{{1}, {2}}
+		txs := []abevm.RawTx{{1}, {2}}
 
 		// Test: the block context, the state after a block, and the state before a transaction.
-		blockCtx, blockCtxErr := env.EvmBlockContext(header)
+		blockCtx, blockCtxErr := env.EvmBlockContext(header, nil)
 		_, releaseAt, stateAtErr := env.EvmStateAt(t.Context(), 4)
 		gotHeight := app.gotHeight
 		_, releaseBefore, stateBeforeErr := env.EvmStateBeforeTx(t.Context(), header, txs)

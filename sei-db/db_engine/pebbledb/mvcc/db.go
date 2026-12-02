@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/cockroachdb/pebble/v2/bloom"
 	"github.com/cockroachdb/pebble/v2/sstable"
@@ -32,8 +34,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	"github.com/sei-protocol/sei-chain/sei-db/wal"
 )
-
-var _ types.ContextIteratorStore = (*Database)(nil)
 
 var logger = seilog.NewLogger("db", "db-engine", "pebbledb", "mvcc")
 
@@ -66,11 +66,7 @@ const (
 	maxConcurrentCompactions = 4
 )
 
-var (
-	_ types.StateStore = (*Database)(nil)
-
-	defaultWriteOpts = pebble.NoSync
-)
+var defaultWriteOpts = pebble.NoSync
 
 type Database struct {
 	storage      *pebble.DB
@@ -80,7 +76,7 @@ type Database struct {
 	earliestVersion   atomic.Int64
 	earliestVersionMu sync.Mutex
 	// Latest version for db
-	latestVersion atomic.Int64
+	latestVersion tmutils.AtomicSend[int64]
 	// descending indicates whether this DB uses descending-version MVCC
 	// encoding (fresh DBs created by this build) or the legacy
 	// ascending-version encoding (DBs created by the previous build). The
@@ -192,7 +188,7 @@ func newPebbleOptions(config config.StateStoreConfig, cache *pebble.Cache) *pebb
 	return opts
 }
 
-func OpenDB(dataDir string, config config.StateStoreConfig) (types.StateStore, error) {
+func OpenDB(dataDir string, config config.StateStoreConfig) (*Database, error) {
 	cache := pebble.NewCache(1024 * 1024 * 32)
 	defer cache.Unref()
 
@@ -231,7 +227,7 @@ func OpenDB(dataDir string, config config.StateStoreConfig) (types.StateStore, e
 		asyncWriteWG:     sync.WaitGroup{},
 		config:           config,
 		earliestVersion:  atomic.Int64{},
-		latestVersion:    atomic.Int64{},
+		latestVersion:    tmutils.NewAtomicSend(latestVersion),
 		descending:       descending,
 		pendingChanges:   make(chan VersionedChangesets, config.AsyncWriteBuffer),
 		dbName:           dbName,
@@ -239,7 +235,6 @@ func OpenDB(dataDir string, config config.StateStoreConfig) (types.StateStore, e
 		pendingChangesQueue: seidbmetrics.NewQueueMeter(
 			meter, "pebble_pending_changes", attribute.String("db", dbName)),
 	}
-	database.latestVersion.Store(latestVersion)
 	database.earliestVersion.Store(earliestVersion)
 
 	if config.KeepRecent < 0 {
@@ -439,7 +434,13 @@ func (db *Database) mvccEncode(key []byte, version int64) []byte {
 // decodeVersion decodes an on-disk MVCC version using the encoding matching
 // this Database's mode.
 func (db *Database) decodeVersion(vBz []byte) (int64, error) {
-	if db.descending {
+	return decodeMVCCVersion(vBz, db.descending)
+}
+
+// decodeMVCCVersion decodes an on-disk MVCC version written in the descending
+// encoding when descending is set, and in the ascending one otherwise.
+func decodeMVCCVersion(vBz []byte, descending bool) (int64, error) {
+	if descending {
 		return decodeUint64Descending(vBz)
 	}
 	return decodeUint64Ascending(vBz)
@@ -503,14 +504,19 @@ func (db *Database) SetLatestVersion(version int64) error {
 	if version < 0 {
 		return fmt.Errorf("version must be non-negative")
 	}
-	db.latestVersion.Store(version)
 	var ts [VersionSize]byte
 	binary.LittleEndian.PutUint64(ts[:], uint64(version))
 	err := db.storage.Set([]byte(latestVersionKey), ts[:], defaultWriteOpts)
 	if err == nil {
+		db.latestVersion.Store(version)
 		db.operationMetrics.AddWrite(1)
 	}
 	return err
+}
+
+// LatestVersionUpdates observes the highest version available for reads.
+func (db *Database) LatestVersionUpdates() tmutils.AtomicRecv[int64] {
+	return db.latestVersion.Subscribe()
 }
 
 func (db *Database) GetLatestVersion() int64 {
@@ -528,19 +534,9 @@ func (db *Database) GetLatestVersion() int64 {
 //   - If both markers are absent the DB is fresh; we write the descending
 //     marker and return descending mode.
 func detectMVCCMode(db *pebble.DB) (bool, error) {
-	if _, closer, err := db.Get([]byte(descendingMVCCMarkerKey)); err == nil {
-		_ = closer.Close()
-		return true, nil
-	} else if !errors.Is(err, pebble.ErrNotFound) {
-		return false, fmt.Errorf("reading descending-MVCC marker: %w", err)
-	}
-
-	if _, closer, err := db.Get([]byte(latestVersionKey)); err == nil {
-		_ = closer.Close()
-		// Legacy DB: no marker, has data. Open in ascending mode.
-		return false, nil
-	} else if !errors.Is(err, pebble.ErrNotFound) {
-		return false, fmt.Errorf("reading latest version marker: %w", err)
+	descending, fresh, err := readMVCCMode(db)
+	if err != nil || !fresh {
+		return descending, err
 	}
 
 	// Fresh DB: mark it and use descending mode.
@@ -548,6 +544,26 @@ func detectMVCCMode(db *pebble.DB) (bool, error) {
 		return false, fmt.Errorf("writing descending-MVCC marker: %w", err)
 	}
 	return true, nil
+}
+
+// readMVCCMode reports which MVCC encoding db uses, without writing to it. fresh
+// is true for a DB carrying neither the descending marker nor a latest version.
+func readMVCCMode(db *pebble.DB) (descending, fresh bool, err error) {
+	if _, closer, err := db.Get([]byte(descendingMVCCMarkerKey)); err == nil {
+		_ = closer.Close()
+		return true, false, nil
+	} else if !errors.Is(err, pebble.ErrNotFound) {
+		return false, false, fmt.Errorf("reading descending-MVCC marker: %w", err)
+	}
+
+	if _, closer, err := db.Get([]byte(latestVersionKey)); err == nil {
+		_ = closer.Close()
+		// Legacy DB: no marker, has data. Open in ascending mode.
+		return false, false, nil
+	} else if !errors.Is(err, pebble.ErrNotFound) {
+		return false, false, fmt.Errorf("reading latest version marker: %w", err)
+	}
+	return false, true, nil
 }
 
 func retrieveLatestVersion(db *pebble.DB) (int64, error) {

@@ -17,13 +17,14 @@ import (
 
 var errTraceGenesis = errors.New("block 0 has no parent state to trace against")
 
-// EvmBlockContext returns the EVM execution context of block.
-func (a *evmOnlyApplication) EvmBlockContext(block abevm.BlockRef) (vm.BlockContext, error) {
+// EvmBlockContext returns the EVM execution context of block, with BLOCKHASH reading earlier blocks'
+// hashes from state.
+func (a *evmOnlyApplication) EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
 	number, err := blockNumber(block)
 	if err != nil {
 		return vm.BlockContext{}, err
 	}
-	return evmonly.EVMBlockContext(a.traceBlockContext(number, block)), nil
+	return evmonly.EVMBlockContext(a.traceBlockContext(number, block), state), nil
 }
 
 // EvmStateAt returns the committed state after height, or the latest committed state for
@@ -36,7 +37,7 @@ func (a *evmOnlyApplication) EvmStateAt(ctx context.Context, height int64) (*abe
 
 // EvmStateBeforeTx returns the state before transaction len(txs) in block, after replaying txs.
 // The caller must close the returned handle.
-func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs [][]byte) (*abevm.StateHandle, error) {
+func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (*abevm.StateHandle, error) {
 	number, err := blockNumber(block)
 	if err != nil {
 		return nil, err
@@ -45,17 +46,17 @@ func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.B
 		return nil, errTraceGenesis
 	}
 	parent := int64(number - 1) //nolint:gosec // G115: blockNumber bounds number to int64.
-	req := evmonly.BlockRequest{Context: a.traceBlockContext(number, block), Txs: txs}
+	req := evmonly.BlockRequest{Context: a.traceBlockContext(number, block), Txs: txs, TxsOrdered: true}
 	return a.openTraceState(parent, func(executor *evmonly.Executor, view gigatypes.StateView) (vm.SeiStateDB, error) {
 		return executor.ReplayState(ctx, view, req)
 	})
 }
 
-// traceBlockContext returns the context block executed at. The block hash, which
+// traceBlockContext returns the context block executed at, at its base fee. The block hash, which
 // only stamps receipts, is left zero.
 func (a *evmOnlyApplication) traceBlockContext(number uint64, block abevm.BlockRef) evmonly.BlockContext {
 	// The gas limit is fixed at InitChain, so the committed one is every block's.
-	return a.blockContext(number, block.Time, a.EvmGasLimit(), block.ParentHash, common.Hash{})
+	return a.blockContext(number, block.Time, a.EvmGasLimit(), block.BaseFee, block.PrevRandao, block.ParentHash, common.Hash{})
 }
 
 // openTraceState opens the committed EVM state after height, or the latest committed state when

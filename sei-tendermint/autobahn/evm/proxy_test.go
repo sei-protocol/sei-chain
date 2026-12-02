@@ -25,7 +25,7 @@ type testEVMApp struct {
 	gotGasCap    uint64
 	gotHeader    BlockRef
 	gotHeight    int64
-	gotTxs       [][]byte
+	gotTxs       []RawTx
 	gotOverrides CallOverrides
 	released     int
 }
@@ -37,6 +37,7 @@ var (
 	testAccessList      = ethtypes.AccessList{{Address: common.Address{0x01}, StorageKeys: []common.Hash{{0x02}}}}
 	testChainConfig     = &params.ChainConfig{ChainID: big.NewInt(713700)}
 	testBaseFee         = big.NewInt(7)
+	testNextBaseFee     = big.NewInt(8)
 	testMinGasPrice     = big.NewInt(1_000_000_000)
 	testOverrides       = CallOverrides{State: export.StateOverride{common.Address{1}: {}}}
 )
@@ -92,10 +93,11 @@ func (app *testEVMApp) EvmCommittedNonce(common.Address) uint64 { return 6 }
 func (app *testEVMApp) EvmChainID() uint64                  { return 713700 }
 func (app *testEVMApp) EvmChainConfig() *params.ChainConfig { return testChainConfig }
 func (app *testEVMApp) EvmBaseFee() *big.Int                { return testBaseFee }
+func (app *testEVMApp) EvmNextBaseFee() *big.Int            { return testNextBaseFee }
 func (app *testEVMApp) EvmGasLimit() uint64                 { return 35_000_000 }
 func (app *testEVMApp) EvmMinGasPrice() *big.Int            { return testMinGasPrice }
 
-func (app *testEVMApp) EvmBlockContext(header BlockRef) (vm.BlockContext, error) {
+func (app *testEVMApp) EvmBlockContext(header BlockRef, _ vm.StateDB) (vm.BlockContext, error) {
 	app.gotHeader = header
 	return vm.BlockContext{BlockNumber: new(big.Int).SetUint64(uint64(header.Height))}, nil
 }
@@ -105,7 +107,7 @@ func (app *testEVMApp) EvmStateAt(_ context.Context, height int64) (*StateHandle
 	return NewStateHandle(&testStateDB{}, func() { app.released++ }), nil
 }
 
-func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, header BlockRef, txs [][]byte) (*StateHandle, error) {
+func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, header BlockRef, txs []RawTx) (*StateHandle, error) {
 	app.gotHeader, app.gotTxs = header, txs
 	return NewStateHandle(&testStateDB{}, func() { app.released++ }), nil
 }
@@ -147,17 +149,24 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 	})
 
 	t.Run("past block call", func(t *testing.T) {
-		header := &ethtypes.Header{Number: big.NewInt(5), Time: 123, ParentHash: common.Hash{9}}
+		header := &ethtypes.Header{Number: big.NewInt(5), Time: 123, ParentHash: common.Hash{9}, BaseFee: big.NewInt(10), MixDigest: common.Hash{7}}
 
 		// Test: EvmCallAt.
 		got, err := evm.EvmCallAt(t.Context(), msg, header, testOverrides)
 
-		// Verify: the app's result is returned for the message and block passed in.
+		// Verify: the app's result is returned for the message and block passed in, whose mix digest is
+		// its PREVRANDAO.
 		require.NoError(t, err)
 		require.Same(t, testExecutionResult, got)
 		require.Same(t, msg, app.gotMsg)
 		require.Equal(t, testOverrides, app.gotOverrides)
-		require.Equal(t, BlockRef{Height: atypes.RoadHeight(header.Number.Uint64()), Time: header.Time, ParentHash: header.ParentHash}, app.gotHeader)
+		require.Equal(t, BlockRef{
+			Height:     atypes.RoadHeight(header.Number.Uint64()),
+			Time:       header.Time,
+			ParentHash: header.ParentHash,
+			BaseFee:    header.BaseFee,
+			PrevRandao: header.MixDigest,
+		}, app.gotHeader)
 	})
 
 	t.Run("past block gas estimate", func(t *testing.T) {
@@ -235,20 +244,21 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 	})
 
 	t.Run("execution parameters", func(t *testing.T) {
-		// Verify: chain ID, chain config, base fee, gas limit and min gas price come from the app.
+		// Verify: chain ID, chain config, base fees, gas limit and min gas price come from the app.
 		require.Equal(t, uint64(713700), evm.EvmChainID())
 		require.Same(t, testChainConfig, evm.EvmChainConfig())
 		require.Same(t, testBaseFee, evm.EvmBaseFee())
+		require.Same(t, testNextBaseFee, evm.EvmNextBaseFee())
 		require.Equal(t, uint64(35_000_000), evm.EvmGasLimit())
 		require.Same(t, testMinGasPrice, evm.EvmMinGasPrice())
 	})
 
 	t.Run("trace reads", func(t *testing.T) {
 		header := &ethtypes.Header{Number: big.NewInt(5), Time: 123, ParentHash: common.Hash{9}}
-		txs := [][]byte{{1}, {2}}
+		txs := []RawTx{{1}, {2}}
 
 		// Test: the block context, the state after a block, and the state before a transaction.
-		blockCtx, err := evm.EvmBlockContext(header)
+		blockCtx, err := evm.EvmBlockContext(header, nil)
 		require.NoError(t, err)
 		_, release, err := evm.EvmStateAt(t.Context(), 4)
 		require.NoError(t, err)
@@ -282,7 +292,7 @@ func TestEVMProxyRejectsInvalidHistoricalHeaders(t *testing.T) {
 		require.Error(t, err)
 		_, _, err = evm.EvmCreateAccessListAt(t.Context(), &core.Message{}, header)
 		require.Error(t, err)
-		_, err = evm.EvmBlockContext(header)
+		_, err = evm.EvmBlockContext(header, nil)
 		require.Error(t, err)
 		_, _, err = evm.EvmStateBeforeTx(t.Context(), header, nil)
 		require.Error(t, err)

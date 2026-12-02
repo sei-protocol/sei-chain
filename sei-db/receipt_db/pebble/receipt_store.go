@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -24,6 +26,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/utils"
+	sstypes "github.com/sei-protocol/sei-chain/sei-db/state_db/ss/types"
 	"github.com/sei-protocol/sei-chain/sei-db/wal"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/sei-protocol/seilog"
@@ -34,8 +37,8 @@ var logger = seilog.NewLogger("db", "receipt-db", "pebble")
 var _ receiptdb.ReceiptStore = (*receiptStore)(nil)
 
 type receiptStore struct {
-	writeMu     sync.Mutex
-	db          seidbtypes.StateStore
+	db          sstypes.StateStore
+	head        tmutils.AtomicRecv[int64]
 	storeKey    sdk.StoreKey
 	stopPruning chan struct{}
 	pruneWg     sync.WaitGroup
@@ -99,6 +102,7 @@ func NewReceiptStore(config dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) 
 	}
 	rs := &receiptStore{
 		db:          db,
+		head:        db.LatestVersionUpdates(),
 		storeKey:    storeKey,
 		stopPruning: make(chan struct{}),
 	}
@@ -106,8 +110,15 @@ func NewReceiptStore(config dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) 
 	return rs, nil
 }
 
+func (s *receiptStore) Head() tmutils.AtomicRecv[int64] { return s.head }
+
 func (s *receiptStore) LatestVersion() int64 {
 	return s.db.GetLatestVersion()
+}
+
+// GetBlockTxHashes returns ErrRangeQueryNotSupported.
+func (s *receiptStore) GetBlockTxHashes(_ int64) (tmutils.Option[[]common.Hash], error) {
+	return tmutils.None[[]common.Hash](), receiptdb.ErrRangeQueryNotSupported
 }
 
 func (s *receiptStore) SetLatestVersion(version int64) error {
@@ -153,24 +164,6 @@ func (s *receiptStore) GetReceiptFromStore(_ sdk.Context, txHash common.Hash) (*
 }
 
 func (s *receiptStore) SetReceipts(ctx sdk.Context, receipts []receipttypes.ReceiptRecord) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	var err error
-	drained := false
-	receipts, err = utils.FilterExistingReceipts(receipts, func(hash common.Hash) (bool, error) {
-		// A conditional read must see every previously queued write.
-		if !drained {
-			if waiter, ok := s.db.(seidbtypes.PendingWriteWaiter); ok {
-				waiter.WaitForPendingWrites()
-			}
-			drained = true
-		}
-		value, err := s.db.Get(types.ReceiptStoreKey, s.db.GetLatestVersion(), types.ReceiptKey(hash))
-		return value != nil, err
-	})
-	if err != nil {
-		return err
-	}
 	pairs := make([]*proto.KVPair, 0, len(receipts))
 	for _, record := range receipts {
 		if record.Receipt == nil {
@@ -261,7 +254,7 @@ func (s *receiptStore) Close() error {
 	return err
 }
 
-func recoverReceiptStore(changelogPath string, db seidbtypes.StateStore) error {
+func recoverReceiptStore(changelogPath string, db sstypes.StateStore) error {
 	ssLatestVersion := db.GetLatestVersion()
 	logger.Info("Recovering from changelog with latest receipt version", "changelog-path", changelogPath, "version", ssLatestVersion)
 	streamHandler, err := wal.NewChangelogWAL(changelogPath, wal.Config{})
@@ -314,7 +307,7 @@ func recoverReceiptStore(changelogPath string, db seidbtypes.StateStore) error {
 	return nil
 }
 
-func startReceiptPruning(db seidbtypes.StateStore, keepRecent int64, pruneInterval int64, stopCh <-chan struct{}, wg *sync.WaitGroup) {
+func startReceiptPruning(db sstypes.StateStore, keepRecent int64, pruneInterval int64, stopCh <-chan struct{}, wg *sync.WaitGroup) {
 	if keepRecent <= 0 || pruneInterval <= 0 {
 		return
 	}

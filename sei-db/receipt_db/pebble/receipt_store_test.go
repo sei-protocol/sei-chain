@@ -268,4 +268,8 @@ func TestReceiptIteratorUnsupportedByPebble(t *testing.T) {
 	it, err := store.IterateReceipts(0)
 	require.ErrorIs(t, err, receiptdb.ErrRangeQueryNotSupported)
 	require.Nil(t, it)
+
+	block, err := store.GetBlockTxHashes(0)
+	require.ErrorIs(t, err, receiptdb.ErrRangeQueryNotSupported)
+	require.False(t, block.IsPresent())
 }
