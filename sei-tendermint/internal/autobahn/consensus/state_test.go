@@ -1411,10 +1411,10 @@ func TestNewStateRejectsInvalidMaxRate(t *testing.T) {
 			registry, keys := epoch.GenRegistry(rng, 3)
 			_, err := NewState(&Config{
 				AllowEmptyProposal: true,
-				Key: keys[0],
-				ViewTimeout: hourTimeout,
-				ProposalTimeout: time.Hour,
-				MaxRate: limit,
+				Key:                keys[0],
+				ViewTimeout:        hourTimeout,
+				ProposalTimeout:    time.Hour,
+				MaxRate:            limit,
 			}, newTestDataState(t, registry))
 			require.Error(t, err)
 		})

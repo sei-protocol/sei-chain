@@ -46,11 +46,11 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 			ds = isolated
 		}
 		state := utils.OrPanic1(NewState(&Config{
-			AllowEmptyProposal: true,
-			Key: key,
-			ViewTimeout: viewTimeout,
-			ProposalTimeout: time.Hour,
-			MaxRate: rate.Every(TestMinRoadBlockInterval),
+			AllowEmptyProposal: false,
+			Key:                key,
+			ViewTimeout:        viewTimeout,
+			ProposalTimeout:    time.Hour,
+			MaxRate:            rate.Inf,
 			PersistentStateDir: utils.None[string](),
 		}, ds))
 		t.Cleanup(func() { require.NoError(t, state.Close()) })

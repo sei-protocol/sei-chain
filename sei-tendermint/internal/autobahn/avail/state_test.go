@@ -1454,9 +1454,9 @@ func TestGetLaneQCs(t *testing.T) {
 					// AllowEmptyProposal needs to be respected.
 					sc.Spawn(func() error {
 						qcs := utils.OrPanic1(state.GetLaneQCs(ctx, height)).OrPanic("current consensus height")
-						if gotEmpty,wantEmpty := (len(qcs) == 0), allowEmptyProposal; gotEmpty != wantEmpty {
-							return fmt.Errorf("len(GetLaneQCs()) = %v, wantEmpty = %v", len(qcs),wantEmpty)
-						}	
+						if gotEmpty, wantEmpty := (len(qcs) == 0), allowEmptyProposal; gotEmpty != wantEmpty {
+							return fmt.Errorf("len(GetLaneQCs()) = %v, wantEmpty = %v", len(qcs), wantEmpty)
+						}
 						return nil
 					})
 					synctest.Wait()
@@ -1465,12 +1465,12 @@ func TestGetLaneQCs(t *testing.T) {
 						if err := state.PushVote(ctx, vote); err != nil {
 							return fmt.Errorf("PushVote: %w", err)
 						}
-					}	
+					}
 					return nil
 				}))
 				// After votes are collected LaneQC should be returned.
 				qcs := utils.OrPanic1(state.GetLaneQCs(ctx, height)).OrPanic("current consensus height")
-				utils.OrPanic(utils.TestDiff(header,qcs[lane].Header()))
+				utils.OrPanic(utils.TestDiff(header, qcs[lane].Header()))
 				utils.OrPanic(qcs[lane].Verify(ep))
 			})
 		})
