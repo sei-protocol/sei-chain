@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -201,45 +202,59 @@ func (api *blockAPI) fetchBlock(ctx context.Context, height utils.Option[int64])
 	return block, nil
 }
 
-// executionHeaderAt returns the header of the block at height with the fields its execution context
-// reads. Block 0, which no store holds, carries only its number.
-func (api *blockAPI) executionHeaderAt(ctx context.Context, height int64) (*ethtypes.Header, error) {
+// executionBlockAt returns the execution context of the block at height. Block 0, which no store
+// holds, carries only its number and a zero base fee.
+func (api *blockAPI) executionBlockAt(ctx context.Context, height int64) (abevm.BlockRef, error) {
 	if height == 0 {
-		return preChainBlock(0).Header(), nil
+		return abevm.BlockRef{BaseFee: new(big.Int)}, nil
 	}
 	block, err := api.fetchBlock(ctx, utils.Some(height))
 	if err != nil {
-		return nil, err
+		return abevm.BlockRef{}, err
 	}
 	if block == nil {
-		return nil, fmt.Errorf("%w: %d", errBlockNotFound, height)
+		return abevm.BlockRef{}, fmt.Errorf("%w: %d", errBlockNotFound, height)
 	}
-	return executionHeader(ctx, api.backend, api.store, block)
+	return executionBlockRef(ctx, api.backend, api.store, block)
+}
+
+// executionBlockRef returns the execution context block executed at.
+func executionBlockRef(ctx context.Context, backend Backend, store receiptdb.ReceiptStore, block *abevm.EvmBlock) (abevm.BlockRef, error) {
+	height, ok := utils.SafeCast[int64](block.Height)
+	if !ok {
+		return abevm.BlockRef{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+	}
+	unixNano, ok := utils.SafeCast[uint64](block.Time.UnixNano())
+	if !ok {
+		return abevm.BlockRef{}, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
+	}
+	baseFee, err := blockBaseFee(ctx, backend, store, height)
+	if err != nil {
+		return abevm.BlockRef{}, err
+	}
+	return abevm.BlockRef{
+		Height:     block.Height,
+		UnixNano:   unixNano,
+		ParentHash: block.ParentHash,
+		BaseFee:    baseFee,
+		PrevRandao: evmonly.PrevRandao(block.Time),
+	}, nil
 }
 
 // executionHeader returns block's header with the fields its execution context reads.
 func executionHeader(ctx context.Context, backend Backend, store receiptdb.ReceiptStore, block *abevm.EvmBlock) (*ethtypes.Header, error) {
-	height, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	blockUnix, ok := utils.SafeCast[uint64](block.Time.Unix())
-	if !ok {
-		return nil, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
-	}
-	gasLimit := backend.EvmGasLimit()
-	baseFee, err := blockBaseFee(ctx, backend, store, height)
+	ref, err := executionBlockRef(ctx, backend, store, block)
 	if err != nil {
 		return nil, err
 	}
 	return &ethtypes.Header{
-		ParentHash: block.ParentHash,
-		Number:     new(big.Int).SetUint64(uint64(block.Height)),
-		GasLimit:   gasLimit,
-		Time:       blockUnix,
+		ParentHash: ref.ParentHash,
+		Number:     new(big.Int).SetUint64(uint64(ref.Height)),
+		GasLimit:   backend.EvmGasLimit(),
+		Time:       ref.UnixNano / uint64(time.Second),
 		Difficulty: new(big.Int),
-		BaseFee:    baseFee,
-		MixDigest:  evmonly.PrevRandao(block.Time),
+		BaseFee:    ref.BaseFee,
+		MixDigest:  ref.PrevRandao,
 	}, nil
 }
 

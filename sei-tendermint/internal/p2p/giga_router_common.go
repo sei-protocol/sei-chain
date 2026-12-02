@@ -92,9 +92,6 @@ func BuildDataState(
 
 // Validate returns an error when cfg cannot back a data.State.
 func (cfg *GigaRouterCommonConfig) Validate() error {
-	if cfg.GenDoc.InitialHeight < 1 {
-		return fmt.Errorf("GenDoc.InitialHeight = %v, want >=1", cfg.GenDoc.InitialHeight)
-	}
 	if cfg.DialInterval <= 0 {
 		return fmt.Errorf("GigaRouterCommonConfig.DialInterval = %v, want > 0", cfg.DialInterval)
 	}

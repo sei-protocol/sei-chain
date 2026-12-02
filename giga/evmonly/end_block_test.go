@@ -98,7 +98,7 @@ func TestEndBlockerSeesTheBlockAndCommitsItsWrites(t *testing.T) {
 		endBlockRecorder{address: firstEndBlocker, payee: payee, pay: big.NewInt(5)},
 	)}
 	block := blockContext(big.NewInt(testChainID))
-	block.Time = 77
+	block.UnixNano = 77_000_000_123
 	result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: []abevm.RawTx{tx0, tx1}})
 	require.NoError(t, err)
 	for _, tx := range result.Txs {
@@ -124,7 +124,7 @@ func TestEndBlockerSeesTheBlockAndCommitsItsWrites(t *testing.T) {
 	state.ApplyChangeSet(result.ChangeSet)
 	require.Equal(t, big.NewInt(2), state.GetState(firstEndBlocker, observedSlot).Big())
 	require.Equal(t, big.NewInt(1), state.GetState(firstEndBlocker, blocksSlot).Big())
-	require.Equal(t, big.NewInt(77_000_000_000), state.GetState(firstEndBlocker, timeSlot).Big(), "the block time in nanoseconds")
+	require.Equal(t, big.NewInt(77_000_000_123), state.GetState(firstEndBlocker, timeSlot).Big(), "the block time in nanoseconds")
 	require.Equal(t, big.NewInt(15), state.GetBalance(payee))
 }
 

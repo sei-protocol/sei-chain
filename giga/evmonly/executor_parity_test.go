@@ -434,7 +434,7 @@ func TestExecutorLogOpcodeCorpusMatchesGeth(t *testing.T) {
 			key, err := crypto.GenerateKey()
 			require.NoError(t, err)
 			sender := crypto.PubkeyToAddress(key.PublicKey)
-			contract := common.BigToAddress(big.NewInt(int64(0x100 + topicCount)))
+			contract := common.BigToAddress(big.NewInt(int64(0x200 + topicCount)))
 			topics := make([]common.Hash, topicCount)
 			for i := range topics {
 				topics[i] = common.BigToHash(big.NewInt(int64(0x700 + i)))
@@ -556,7 +556,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	slots := environmentSlots()
 	ctx := blockContext(chainID)
 	ctx.Number = 99
-	ctx.Time = 12345
+	ctx.UnixNano = 12345_000_000_678
 	ctx.GasLimit = 9_000_000
 	ctx.BaseFee = big.NewInt(11)
 	ctx.BlobBaseFee = big.NewInt(13)
@@ -586,7 +586,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	requireAddressParity(t, state, gethResult.state, contract, slots.all()...)
 	require.Equal(t, ctx.ParentHash, state.GetState(contract, slots.blockHash))
 	require.Equal(t, common.BytesToHash(ctx.Coinbase.Bytes()), state.GetState(contract, slots.coinbase))
-	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.Time)), state.GetState(contract, slots.timestamp))
+	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.Unix())), state.GetState(contract, slots.timestamp))
 	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.Number)), state.GetState(contract, slots.number))
 	require.Equal(t, ctx.PrevRandao, state.GetState(contract, slots.prevRandao))
 	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.GasLimit)), state.GetState(contract, slots.gasLimit))
@@ -972,12 +972,12 @@ func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, c
 	}
 	stateDB := newGethStateFromMemory(t, initial)
 	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(ctx, stateDB), stateDB, chainConfig, vm.Config{}, nil)
-	if ctx.ParentHash != (common.Hash{}) && chainConfig.IsPrague(new(big.Int).SetUint64(ctx.Number), ctx.Time) {
+	if ctx.ParentHash != (common.Hash{}) && chainConfig.IsPrague(new(big.Int).SetUint64(ctx.Number), ctx.Unix()) {
 		core.ProcessParentBlockHash(ctx.ParentHash, evm, nil)
 	}
 	gasPool := core.NewGasPool(ctx.GasLimit)
 	baseFee := cloneOptionalBig(ctx.BaseFee)
-	signer := ethtypes.MakeSigner(chainConfig, new(big.Int).SetUint64(ctx.Number), ctx.Time)
+	signer := ethtypes.MakeSigner(chainConfig, new(big.Int).SetUint64(ctx.Number), ctx.Unix())
 	result := &gethReferenceResult{}
 
 	for txIndex, rawTx := range rawTxs {

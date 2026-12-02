@@ -26,17 +26,22 @@ import (
 )
 
 // testAppliedUpgrades are the upgrade names test chains start past.
-var testAppliedUpgrades = upgradenames.Release()
+var testAppliedUpgrades = upgradenames.Giga()
 
 func TestEVMOnlyApplicationRecordsAppliedUpgradesAtTheFirstBlock(t *testing.T) {
-	app := newGovEVMOnlyTestApp(t, gov.DefaultParams(), 0)
-	out, err := precompileCall(t, app, upgrade.Address, upgrade.ABI, upgrade.AppliedPlanMethod, upgradenames.Latest())
+	applied := append(upgradenames.Giga(), testUpgradeName)
+	handlers := upgradeHandlers()
+	handlers[testUpgradeName] = nil
+	registry := newGovRegistry(gov.DefaultParams(), 0, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: applied}, handlers)
+	app := newEVMOnlyTestAppWithRegistry(t, registry)
+
+	out, err := precompileCall(t, app, upgrade.Address, upgrade.ABI, upgrade.AppliedPlanMethod, applied[len(applied)-1])
 	require.NoError(t, err)
 	require.Equal(t, uint64(0), out[0].(uint64))
 
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
-	for _, name := range testAppliedUpgrades {
+	for _, name := range applied {
 		out, err := precompileCall(t, app, upgrade.Address, upgrade.ABI, upgrade.AppliedPlanMethod, name)
 		require.NoError(t, err)
 		require.Equal(t, uint64(1), out[0].(uint64), name)
@@ -50,32 +55,31 @@ func TestEVMOnlyApplicationRecordsAppliedUpgradesAtTheFirstBlock(t *testing.T) {
 	}).Height)
 }
 
-func TestUpgradeHandlersCoverEveryReleaseName(t *testing.T) {
+func TestUpgradeHandlersCoverEveryGigaName(t *testing.T) {
+	giga := upgradenames.Giga()
 	handlers := upgradeHandlers()
-	want := len(upgradenames.Release())
+	want := len(giga)
 	if testUpgradeHandler {
 		want += 2
 	}
 	require.Equal(t, want, len(handlers))
-	for _, name := range upgradenames.Release() {
+	for _, name := range giga {
 		_, ok := handlers[name]
 		require.True(t, ok, name)
 	}
 	for name := range releaseMigrations {
-		require.True(t, slices.Contains(upgradenames.Release(), name), "migration %q is for a release name", name)
+		require.True(t, slices.Contains(giga, name), "migration %q is for a Giga release name", name)
 	}
+	require.False(t, slices.Contains(giga, testUpgradeName))
+	require.False(t, slices.Contains(giga, testMinorUpgradeName))
 }
 
-func TestReleaseNamesFollowTheUpgradeNameRule(t *testing.T) {
-	// Genesis records it as applied, so gov never schedules it.
-	const exempt = "1.0.5beta upgrade"
-	for _, name := range upgradenames.Release() {
-		if name != exempt {
-			require.NoError(t, upgrade.ValidateName(name), name)
-		}
+func TestGigaNamesFollowTheUpgradeNameRule(t *testing.T) {
+	giga := upgradenames.Giga()
+	require.NoError(t, upgrade.CheckGenesisNames(giga))
+	for _, name := range giga {
+		require.NoError(t, upgrade.ValidateName(name), name)
 	}
-	require.True(t, slices.Contains(upgradenames.Release(), exempt))
-	require.Error(t, upgrade.ValidateName(exempt))
 }
 
 // upgradeTestNode is an app over storage at home whose gov electorate is
@@ -106,7 +110,7 @@ func upgradeTestApp(t *testing.T, home string, withTestUpgrade bool) upgradeTest
 	params.ExpeditedVotingPeriod = uint64(2 * time.Second)
 	registry := newGovRegistry(params, 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, handlers)
 	storage := openEVMOnlyTestStorageAt(t, home)
-	app, err := NewEVMOnlyApplication(evmOnlyTestChainID, nil, storage, openEVMOnlyTestEpochs(t, storage, nil, 1), gigaconfig.DefaultConfig.Execution, utils.Some(registry), utils.None[GenesisAlloc](), utils.Some(home))
+	app, err := NewEVMOnlyApplication(evmOnlyTestChainID, storage, openEVMOnlyTestEpochs(t, storage, nil, 1), gigaconfig.DefaultConfig.Execution, utils.Some(registry), utils.None[GenesisAlloc](), utils.Some(home))
 	require.NoError(t, err)
 	return upgradeTestNode{app: app, storage: storage}
 }

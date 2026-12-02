@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"math/big"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/tracing"
@@ -98,6 +97,7 @@ func (p registeredCustomPrecompile) RunAndCalculateGas(
 		ReadOnly:      readOnly,
 		DelegateCall:  isFromDelegateCall,
 		GasRemaining:  start,
+		Gas:           state,
 		Block:         precompileBlockContext(evm),
 		State:         state,
 		Logs:          state,
@@ -130,22 +130,17 @@ func materializeAccount(db vm.StateDB, addr common.Address) {
 func precompileBlockContext(evm *vm.EVM) precompiles.BlockContext {
 	block := precompiles.BlockContext{
 		Number:      evm.Context.BlockNumber.Uint64(),
-		UnixNano:    unixNano(evm.Context.Time),
+		UnixNano:    evm.Context.SeiTimeNano,
 		ChainID:     cloneOptionalBig(evm.ChainConfig().ChainID),
 		BaseFee:     cloneOptionalBig(evm.Context.BaseFee),
 		BlobBaseFee: cloneOptionalBig(evm.Context.BlobBaseFee),
 		Coinbase:    evm.Context.Coinbase,
+		GasLimit:    evm.Context.GasLimit,
 	}
 	if evm.Context.Random != nil {
 		block.PrevRandao = *evm.Context.Random
 	}
 	return block
-}
-
-// unixNano converts a block time in Unix seconds to Unix nanoseconds.
-// TODO(CON-572): pass the block's own nanoseconds once vm.BlockContext has them.
-func unixNano(seconds uint64) uint64 {
-	return seconds * uint64(time.Second)
 }
 
 // precompileState exposes the calling EVM's StateDB to a custom precompile, so
@@ -166,8 +161,9 @@ type precompileState struct {
 }
 
 var (
-	_ precompiles.State   = (*precompileState)(nil)
-	_ precompiles.LogSink = (*precompileState)(nil)
+	_ precompiles.State    = (*precompileState)(nil)
+	_ precompiles.LogSink  = (*precompileState)(nil)
+	_ precompiles.GasMeter = (*precompileState)(nil)
 )
 
 func (s *precompileState) GetBalance(addr common.Address) *big.Int {
@@ -240,6 +236,11 @@ func (s *precompileState) Snapshot() int {
 
 func (s *precompileState) RevertToSnapshot(id int) {
 	s.db.RevertToSnapshot(id)
+}
+
+// UseGas pays gas as a storage access does, failing the call when it cannot.
+func (s *precompileState) UseGas(gas uint64) bool {
+	return s.err == nil && s.charge(gas)
 }
 
 func (s *precompileState) AddLog(log *ethtypes.Log) {

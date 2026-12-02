@@ -83,8 +83,9 @@ type AdmittedTx struct {
 
 // BlockRef contains the execution context of a historical EVM block.
 type BlockRef struct {
-	Height     types.RoadHeight
-	Time       uint64
+	Height types.RoadHeight
+	// UnixNano is the block time in Unix nanoseconds.
+	UnixNano   uint64
 	ParentHash common.Hash
 	// BaseFee is the base fee the block ran at.
 	BaseFee *big.Int
@@ -126,7 +127,6 @@ type EvmBlock struct {
 	Height     types.RoadHeight
 	Time       time.Time
 	Txs        []RawTx
-	ChainID    string
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.

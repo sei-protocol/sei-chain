@@ -80,7 +80,6 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		PersistentStateDir: dir,
 		App:                proxyApp,
 		AppHashBuilder:     newPublishingAppHashBuilder(),
-		GenDoc:             genDoc,
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
 	dataState, err := BuildDataState(cfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)

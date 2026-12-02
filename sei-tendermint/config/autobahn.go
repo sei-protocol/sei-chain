@@ -20,6 +20,7 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
@@ -65,16 +66,16 @@ type EVMGovernance struct {
 // EVMGovernanceParams are gov's genesis params. Periods are duration strings
 // such as "48h", deposits are wei, and ratios are 1e18-scaled decimals.
 type EVMGovernanceParams struct {
-	VotingPeriod          utils.Duration `json:"voting_period"`
-	ExpeditedVotingPeriod utils.Duration `json:"expedited_voting_period"`
-	MinDeposit            *big.Int       `json:"min_deposit"`
-	MaxDepositPeriod      utils.Duration `json:"max_deposit_period"`
-	MinExpeditedDeposit   *big.Int       `json:"min_expedited_deposit"`
-	Quorum                uint64         `json:"quorum"`
-	Threshold             uint64         `json:"threshold"`
-	VetoThreshold         uint64         `json:"veto_threshold"`
-	ExpeditedQuorum       uint64         `json:"expedited_quorum"`
-	ExpeditedThreshold    uint64         `json:"expedited_threshold"`
+	VotingPeriod          jsonutil.Duration `json:"voting_period"`
+	ExpeditedVotingPeriod jsonutil.Duration `json:"expedited_voting_period"`
+	MinDeposit            *big.Int          `json:"min_deposit"`
+	MaxDepositPeriod      jsonutil.Duration `json:"max_deposit_period"`
+	MinExpeditedDeposit   *big.Int          `json:"min_expedited_deposit"`
+	Quorum                uint64            `json:"quorum"`
+	Threshold             uint64            `json:"threshold"`
+	VetoThreshold         uint64            `json:"veto_threshold"`
+	ExpeditedQuorum       uint64            `json:"expedited_quorum"`
+	ExpeditedThreshold    uint64            `json:"expedited_threshold"`
 }
 
 // NewEVMGovernanceParams returns p as config params.
@@ -94,8 +95,8 @@ func NewEVMGovernanceParams(p gov.Params) EVMGovernanceParams {
 }
 
 // period returns ns nanoseconds as a Duration, capped at the longest one.
-func period(ns uint64) utils.Duration {
-	return utils.Duration(min(ns, math.MaxInt64)) //nolint:gosec // capped at MaxInt64
+func period(ns uint64) jsonutil.Duration {
+	return jsonutil.Duration(min(ns, math.MaxInt64)) //nolint:gosec // capped at MaxInt64
 }
 
 // Gov returns p as gov's params, failing on a negative period or params gov
@@ -112,7 +113,7 @@ func (p EVMGovernanceParams) Gov() (gov.Params, error) {
 	}
 	for _, d := range []struct {
 		name string
-		v    utils.Duration
+		v    jsonutil.Duration
 		ns   *uint64
 	}{
 		{"voting_period", p.VotingPeriod, &params.VotingPeriod},
@@ -144,27 +145,26 @@ type AutobahnBlockDBConfig struct {
 	// Retention is the failsafe minimum age before pruned records may be
 	// reclaimed. Primary knob for worst-case disk after PruneBefore advances.
 	// Absent ⇒ blockstore.DefaultConfig Retention.
-	Retention utils.Option[utils.Duration] `json:"retention"`
+	Retention utils.Option[jsonutil.Duration] `json:"retention"`
 	// GCPeriod is how often GC runs once data is eligible (reclaim latency).
 	// Absent ⇒ blockstore.DefaultConfig / LittDB GCPeriod.
-	GCPeriod utils.Option[utils.Duration] `json:"gc_period"`
+	GCPeriod utils.Option[jsonutil.Duration] `json:"gc_period"`
 }
 
 // AutobahnFileConfig is the JSON structure of the autobahn config file.
 type AutobahnFileConfig struct {
 	// EVMRPC is this validator's advertised WebSocket RPC endpoint. Fullnodes omit it.
-	EVMRPC           utils.Option[URL]    `json:"evmrpc,omitzero"`
-	Validators       []AutobahnValidator  `json:"validators"`
-	MaxTxsPerBlock   uint64               `json:"max_txs_per_block"`
-	MaxTxsPerSecond  utils.Option[uint64] `json:"max_txs_per_second"`
-	AllowEmptyBlocks bool                 `json:"allow_empty_blocks"`
+	EVMRPC          utils.Option[URL]    `json:"evmrpc,omitzero"`
+	Validators      []AutobahnValidator  `json:"validators"`
+	MaxTxsPerBlock  uint64               `json:"max_txs_per_block"`
+	MaxTxsPerSecond utils.Option[uint64] `json:"max_txs_per_second"`
 	// PersistentStateDir is the on-disk root for Autobahn's durable state
 	// (Giga storage, BlockDB, hashvault, epoch snapshots, and the validator's
 	// consensus persister, each in a subdirectory). A relative path is
 	// resolved against the node's home dir. Required: every Autobahn node
 	// runs on on-disk storage.
-	PersistentStateDir string         `json:"persistent_state_dir"`
-	DialInterval       utils.Duration `json:"dial_interval"`
+	PersistentStateDir string            `json:"persistent_state_dir"`
+	DialInterval       jsonutil.Duration `json:"dial_interval"`
 	// MaxInboundFullnodePeers caps concurrent inbound block-sync from
 	// non-committee peers, applied on both validators and fullnodes (relay
 	// fullnodes serving downstream block-sync are subject to the same

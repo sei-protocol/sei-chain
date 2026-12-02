@@ -21,7 +21,6 @@ import (
 type Application interface {
 	// Application state and initialization.
 	Info() *ResponseInfo
-	GetValidators() CommitteeWeights
 	EpochRegistry() (*atypes.EpochRegistry, error)
 	LastBlockHeight() int64
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.

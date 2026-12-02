@@ -78,7 +78,7 @@ func (e *Executor) runBlockStart(block BlockContext, source StateReader, replay 
 // nothing before Prague or when block.ParentHash is zero, which marks a block without a parent.
 func (e *Executor) storeParentHash(block BlockContext, stateDB *nativeStateDB) error {
 	chainConfig := e.chainConfig(block)
-	if block.ParentHash == (common.Hash{}) || !chainConfig.IsPrague(new(big.Int).SetUint64(block.Number), block.Time) {
+	if block.ParentHash == (common.Hash{}) || !chainConfig.IsPrague(new(big.Int).SetUint64(block.Number), block.Unix()) {
 		return nil
 	}
 	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(block, stateDB), stateDB, chainConfig, vm.Config{}, e.customContracts)

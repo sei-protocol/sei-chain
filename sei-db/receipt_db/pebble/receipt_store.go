@@ -163,6 +163,8 @@ func (s *receiptStore) GetReceiptFromStore(_ sdk.Context, txHash common.Hash) (*
 	return &r, nil
 }
 
+// SetReceipts writes the block's receipts at ctx's block height. A block written again after a restart, as when the
+// node replays it, is accepted.
 func (s *receiptStore) SetReceipts(ctx sdk.Context, receipts []receipttypes.ReceiptRecord) error {
 	pairs := make([]*proto.KVPair, 0, len(receipts))
 	for _, record := range receipts {
@@ -229,10 +231,9 @@ func (s *receiptStore) GetBlockStats(_ sdk.Context, _ uint64) (receipttypes.Bloc
 	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
 }
 
-// IterateReceipts is not supported by the pebble backend: receipts are keyed by tx hash, so
-// there is no block-ordered walk to offer. Returns ErrRangeQueryNotSupported.
-func (s *receiptStore) IterateReceipts(_ uint64) (receiptdb.ReceiptIterator, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
+// GetBlockReceipts returns ErrRangeQueryNotSupported.
+func (s *receiptStore) GetBlockReceipts(_ uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
+	return tmutils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
 }
 
 func (s *receiptStore) Flush() error {
