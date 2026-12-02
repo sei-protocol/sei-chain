@@ -43,18 +43,13 @@ func requireTransaction(t *testing.T, block archive.ExecutedBlock, index uint32,
 func TestTransactionByHash(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, migrate(t.Context(), cfg))
-	// Both transactions of each block are locatable, so both payload encodings are read back: the
-	// typed envelope of transaction 0 and the RLP list of the legacy transaction 1.
-	b := newBatch()
-	for n := uint64(1); n <= 3; n++ {
-		block := testBlock(n)
-		block.Txs[1].Locatable = true
-		require.NoError(t, b.add(&block))
-	}
-	// Block 4 runs block 1's first transaction again, rejected for its stale nonce.
+	// Each block holds a typed transaction and a legacy one, so both payload encodings are read back:
+	// the typed envelope and the RLP list.
+	b := testBatch(t, 1, 3)
+	// Block 4 holds block 1's first transaction again.
 	replayed := testBlock(1).Txs[0]
 	replay := testBlock(4)
-	replay.Txs[1] = archive.Tx{Tx: replayed.Tx, Sender: replayed.Sender, Rejected: true, Locatable: true,
+	replay.Txs[1] = archive.Tx{Tx: replayed.Tx, Sender: replayed.Sender,
 		Receipt: &ethtypes.Receipt{Type: replayed.Tx.Type(), TxHash: replayed.Tx.Hash(), CumulativeGasUsed: 60_000}}
 	require.NoError(t, b.add(&replay))
 	require.NoError(t, testWriter(t, cfg).write(t.Context(), b, time.Now()))
@@ -73,7 +68,7 @@ func TestTransactionByHash(t *testing.T) {
 	require.Equal(t, uint64(1), got.BlockNumber, "a hash found twice resolves to the earliest")
 }
 
-func TestTransactionByHashFindsOnlyCommittedLocatableTransactions(t *testing.T) {
+func TestTransactionByHashFindsOnlyCommittedTransactions(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, migrate(t.Context(), cfg))
 	w := testWriter(t, cfg)
@@ -87,8 +82,6 @@ func TestTransactionByHashFindsOnlyCommittedLocatableTransactions(t *testing.T) 
 	writePart(t, w, interrupted, at, tableBlocks, tableTxs, tableTxLocator)
 	_, err = r.TransactionByHash(t.Context(), common.Hash{0x99})
 	require.ErrorIs(t, err, archive.ErrNotFound, "an unknown hash")
-	_, err = r.TransactionByHash(t.Context(), testBlock(1).Txs[1].Receipt.TxHash)
-	require.ErrorIs(t, err, archive.ErrNotFound, "a transaction that is not locatable")
 	_, err = r.TransactionByHash(t.Context(), testBlock(3).Txs[0].Receipt.TxHash)
 	require.ErrorIs(t, err, archive.ErrNotFound, "a block above the newest commit")
 
