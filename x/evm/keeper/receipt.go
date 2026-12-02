@@ -107,36 +107,26 @@ func (k *Keeper) GetReceiptWithRetry(goCtx context.Context, ctx sdk.Context, txH
 	return nil, lastErr
 }
 
-//	MockReceipt sets a data structure that stores EVM specific transaction metadata.
+// MockReceipt writes rcpt to the receipt store as txHash's receipt, and returns once it is readable. Tests use it
+// to seed receipts without executing a block.
 //
-// this is currently used by a number of tests to set receipts at the moment
+// Each call is its own write, so several calls at one height write that block in pieces. Production never does
+// this, not every receipt store accepts it, and no store will after Cosmos is removed.
 func (k *Keeper) MockReceipt(ctx sdk.Context, txHash common.Hash, rcpt *types.Receipt) error {
-	fmt.Printf("MOCK RECEIPT height=%d, tx=%s\n", ctx.BlockHeight(), txHash.Hex())
-	if err := k.SetTransientReceipt(ctx, txHash, rcpt); err != nil {
-		return err
+	if k.receiptStore == nil {
+		return fmt.Errorf("mock receipt %s: %w", txHash.Hex(), receiptdb.ErrNotConfigured)
 	}
-	if err := k.FlushTransientReceipts(ctx); err != nil {
-		return err
+	records := []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}
+	if err := k.receiptStore.SetReceipts(ctx, records); err != nil {
+		return fmt.Errorf("write mock receipt %s: %w", txHash.Hex(), err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, err := k.GetReceipt(ctx, txHash); err == nil {
-			return nil
-		} else if err != nil && !errors.Is(err, receiptdb.ErrNotFound) {
-			return err
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("%w: after async flush", receiptdb.ErrNotFound)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if err := k.receiptStore.Flush(); err != nil {
+		return fmt.Errorf("flush mock receipt %s: %w", txHash.Hex(), err)
 	}
+	return nil
 }
 
 func (k *Keeper) FlushTransientReceipts(ctx sdk.Context) error {
-	return k.flushTransientReceipts(ctx)
-}
-
-func (k *Keeper) FlushTransientReceiptsAsync(ctx sdk.Context) error {
 	return k.flushTransientReceipts(ctx)
 }
 
@@ -164,11 +154,8 @@ func (k *Keeper) flushTransientReceipts(ctx sdk.Context) error {
 	defer func() { _ = iter.Close() }()
 	records := make([]receipttypes.ReceiptRecord, 0)
 
-	// TransientReceiptStore is recreated on commit meaning it will only contain receipts for a single block at a time
-	// and will never flush a subset of block's receipts.
-	// However in our test suite it can happen that the transient store can contain receipts from different blocks
-	// and we need to account for that.
-	cumulativeGasUsedPerBlock := make(map[uint64]uint64)
+	// The transient store is reset at every commit, so it holds exactly one block's receipts.
+	var cumulativeGasUsed uint64
 	for ; iter.Valid(); iter.Next() {
 		rcpt := &types.Receipt{}
 		if err := rcpt.Unmarshal(iter.Value()); err != nil {
@@ -176,8 +163,8 @@ func (k *Keeper) flushTransientReceipts(ctx sdk.Context) error {
 		}
 
 		if !isLegacyReceipt(ctx, rcpt) {
-			cumulativeGasUsedPerBlock[rcpt.BlockNumber] += rcpt.GasUsed
-			rcpt.CumulativeGasUsed = cumulativeGasUsedPerBlock[rcpt.BlockNumber]
+			cumulativeGasUsed += rcpt.GasUsed
+			rcpt.CumulativeGasUsed = cumulativeGasUsed
 		}
 
 		txHash := types.TransientReceiptKey(iter.Key()).TransactionHash()

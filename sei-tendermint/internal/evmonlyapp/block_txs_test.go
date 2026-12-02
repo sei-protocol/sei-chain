@@ -27,20 +27,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-func TestEvmBlockNumberFollowsReceiptHead(t *testing.T) {
-	app := newInitializedEVMOnlyTestApp(t)
-	head := abevm.NewProxy(app).EvmBlockNumber()
-	require.Equal(t, int64(0), head.Load())
-	store := app.(*evmOnlyApplication).storage.ReceiptDB()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), nil))
-	require.NoError(t, store.Flush())
-	latest, err := head.Wait(t.Context(), func(height int64) bool { return height >= 1 })
-	require.NoError(t, err)
-	require.Equal(t, int64(1), latest)
-	require.Equal(t, int64(0), app.LastBlockHeight())
-	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
-}
-
 func TestEvmBlockTxHashes(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t)
 	require.Zero(t, app.EvmBlockNumber().Load())

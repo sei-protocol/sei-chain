@@ -99,7 +99,7 @@ func executeBlocks(t *testing.T, manager *bootstrap.GigaStorageManager, ctx sdk.
 }
 
 // requireEveryReceiptOnce checks that every block in [1, through] has block stats and is returned exactly
-// once by GetReceipt, FilterLogs and IterateReceipts.
+// once by GetReceipt, FilterLogs and GetBlockReceipts.
 func requireEveryReceiptOnce(t *testing.T, store receiptdb.ReceiptStore, ctx sdk.Context, through uint64) {
 	t.Helper()
 	var want []uint64
@@ -121,19 +121,14 @@ func requireEveryReceiptOnce(t *testing.T, store receiptdb.ReceiptStore, ctx sdk
 	}
 	require.Equal(t, want, logBlocks)
 
-	it, err := store.IterateReceipts(1)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, it.Close()) }()
-	var walked []uint64
-	for {
-		ok, err := it.Next()
-		require.NoError(t, err)
-		if !ok {
-			break
-		}
-		walked = append(walked, it.BlockNumber())
+	for block := uint64(1); block <= through; block++ {
+		found, err := store.GetBlockReceipts(block)
+		require.NoErrorf(t, err, "block %d", block)
+		records, ok := found.Get()
+		require.Truef(t, ok, "block %d must be stored", block)
+		require.Lenf(t, records, 1, "block %d must hold its receipt once", block)
+		require.Equal(t, litTxHash(block, 0), records[0].TxHash)
 	}
-	require.Equal(t, want, walked, "a walk must visit every block once, in order")
 }
 
 // After a crash leaves litt and the index at different heads, startup recovery rolls the node's state
