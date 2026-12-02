@@ -15,7 +15,9 @@ import (
 type AutobahnParams struct {
 	ViewTimeout utils.Option[jsonutil.Duration] `json:"view_timeout,omitzero"`
 	// MinRoadBlockInterval is the minimum interval between this validator's
-	// consensus instances. An explicit zero means unlimited.
+	// consensus instances. An explicit zero means that consensus is rate limited
+	// solely by network latency. Set to zero if your chain is truly decentralized
+	// (i.e. less than 2/3 nodes are run in the same geographical region).
 	MinRoadBlockInterval utils.Option[jsonutil.Duration] `json:"min_road_block_interval,omitzero"`
 	// EpochLength is the number of road blocks per epoch.
 	EpochLength utils.Option[jsonutil.Uint64] `json:"epoch_length,omitzero"`
