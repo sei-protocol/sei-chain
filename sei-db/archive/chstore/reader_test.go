@@ -2,6 +2,8 @@ package chstore
 
 import (
 	"math/big"
+	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -101,6 +103,43 @@ func TestTransactionByHashWithoutClickHouse(t *testing.T) {
 	_, err := r.TransactionByHash(t.Context(), common.Hash{1})
 	require.Error(t, err)
 	require.NotErrorIs(t, err, archive.ErrNotFound)
+}
+
+func TestTransactionByHashGivesUpOnAServerThatDoesNotAnswer(t *testing.T) {
+	// The listener accepts connections and never answers them.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	var (
+		mu    sync.Mutex
+		conns []net.Conn
+	)
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+		}
+	}()
+	r := testReader(t, clickhouse.Config{Addr: ln.Addr().String(), Database: "sei_archive_test"})
+
+	start := time.Now()
+	_, err = r.TransactionByHash(t.Context(), common.Hash{1})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, archive.ErrNotFound)
+	// ch-go's own read timeout is 3s.
+	require.Less(t, time.Since(start), lookupTimeout+time.Second)
 }
 
 func TestBigFromU256(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
@@ -15,6 +16,13 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
+)
+
+const (
+	// readerConns is how many lookups a reader runs at once. Further lookups wait for one to end.
+	readerConns = 8
+	// lookupTimeout bounds one lookup, its wait for a connection included.
+	lookupTimeout = 2 * time.Second
 )
 
 // transactionByHashQuery returns the earliest transaction with hash {hash} that transaction_hash_locator
@@ -44,7 +52,7 @@ var _ archive.ArchivalReader = (*Reader)(nil)
 
 // OpenReader returns a reader of the archive in cfg, which connects when a read needs it.
 func OpenReader(cfg clickhouse.Config) (*Reader, error) {
-	client, err := clickhouse.Open(cfg, clickhouse.Options{Name: "sei-archive-reader"})
+	client, err := clickhouse.Open(cfg, clickhouse.Options{Name: "sei-archive-reader", MaxConns: readerConns})
 	if err != nil {
 		return nil, err
 	}
@@ -58,8 +66,10 @@ func (r *Reader) Close() error {
 }
 
 // TransactionByHash returns the earliest committed transaction found by hash, or archive.ErrNotFound
-// when there is none.
+// when there is none. It gives up after lookupTimeout.
 func (r *Reader) TransactionByHash(ctx context.Context, hash common.Hash) (*archive.Transaction, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
 	tx, err := r.findTransaction(ctx, hash)
 	if err != nil {
 		return nil, err

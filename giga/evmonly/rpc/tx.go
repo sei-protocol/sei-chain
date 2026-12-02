@@ -28,9 +28,6 @@ type txAPI struct {
 	history archive.ArchivalReader
 }
 
-// errHistoryUnavailable is the error a client sees when history could not answer.
-var errHistoryUnavailable = errors.New("history archive unavailable")
-
 // GetTransactionCount returns the address nonce in the committed EVM state after block. The pending
 // tag returns the next nonce the sender's transactions are admitted at instead.
 func (api *txAPI) GetTransactionCount(ctx context.Context, address common.Address, block ethrpc.BlockNumberOrHash) (*hexutil.Uint64, error) {
@@ -67,16 +64,21 @@ func (api *txAPI) GetTransactionReceipt(ctx context.Context, hash common.Hash) (
 }
 
 // GetTransactionByHash returns hash's transaction as committed in a finalized
-// block, from the node's own stores or, when they do not hold it, from history.
-// It returns nil when neither holds it. This server tracks no local mempool, so
-// unlike a full Ethereum node it never returns a pending result.
+// block, from the node's own stores or, when they hold no receipt for it, from
+// history. It returns nil when neither holds it or its block is not yet
+// finalized. This server tracks no local mempool, so unlike a full Ethereum
+// node it never returns a pending result.
 func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*export.RPCTransaction, error) {
-	stored, block, err := api.lookupFinalizedTx(ctx, hash)
+	stored, err := api.lookupReceipt(ctx, hash)
 	if err != nil {
 		return nil, err
 	}
 	if stored == nil {
 		return api.historyTransactionByHash(ctx, hash)
+	}
+	block, err := api.finalizedBlock(ctx, stored)
+	if err != nil || block == nil {
+		return nil, err
 	}
 	if int(stored.TransactionIndex) >= len(block.Txs) {
 		return nil, fmt.Errorf("receipt transaction index %d exceeds block %d transaction count %d",
@@ -91,7 +93,7 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	if !ok {
 		return nil, fmt.Errorf("block %d time is negative: %s", stored.BlockNumber, block.Time)
 	}
-	baseFee, err := blockBaseFee(ctx, api.backend, api.store, int64(stored.BlockNumber)) //nolint:gosec // G115: lookupFinalizedTx rejects block numbers above MaxInt64.
+	baseFee, err := blockBaseFee(ctx, api.backend, api.store, int64(stored.BlockNumber)) //nolint:gosec // G115: finalizedBlock rejects block numbers above MaxInt64.
 	if err != nil {
 		return nil, err
 	}
@@ -101,20 +103,22 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	return result, nil
 }
 
-// historyTransactionByHash returns hash's transaction from history, or nil when history holds none or
-// the node has none.
+// historyTransactionByHash returns hash's transaction from history, or nil when the node has no history or
+// history holds no such transaction. It returns the request's error once the request has ended.
 func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash) (*export.RPCTransaction, error) {
 	if api.history == nil {
 		return nil, nil
 	}
 	tx, err := api.history.TransactionByHash(ctx, hash)
-	if errors.Is(err, archive.ErrNotFound) {
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		// A read cut short by the request can fail with a connection error rather than the request's own.
+		return nil, ctx.Err()
+	case errors.Is(err, archive.ErrNotFound):
 		return nil, nil
-	}
-	if err != nil {
-		// The cause names the archive's internals, so only the log carries it.
-		logger.Error("read transaction from history", "hash", hash, "err", err)
-		return nil, errHistoryUnavailable
+	default:
+		return nil, fmt.Errorf("read transaction from history: %w", err)
 	}
 	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockTime, uint64(tx.Index),
 		tx.BaseFee, api.backend.EvmChainConfig())
@@ -151,32 +155,49 @@ func (api *txAPI) GetTransactionErrorByHash(ctx context.Context, hash common.Has
 // returns a nil receipt with a nil error when hash is unknown or its block is
 // not yet finalized.
 func (api *txAPI) lookupFinalizedTx(ctx context.Context, hash common.Hash) (*evmtypes.Receipt, *abevm.EvmBlock, error) {
+	stored, err := api.lookupReceipt(ctx, hash)
+	if err != nil || stored == nil {
+		return nil, nil, err
+	}
+	block, err := api.finalizedBlock(ctx, stored)
+	if err != nil || block == nil {
+		return nil, nil, err
+	}
+	return stored, block, nil
+}
+
+// lookupReceipt returns hash's stored receipt, or nil when the store holds none.
+func (api *txAPI) lookupReceipt(ctx context.Context, hash common.Hash) (*evmtypes.Receipt, error) {
 	stored, err := api.store.GetReceipt(receiptContext(ctx), hash)
 	if errors.Is(err, receiptdb.ErrNotFound) {
-		return nil, nil, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("read transaction receipt: %w", err)
+		return nil, fmt.Errorf("read transaction receipt: %w", err)
 	}
 	if stored == nil {
-		return nil, nil, errors.New("receipt store returned a nil receipt")
+		return nil, errors.New("receipt store returned a nil receipt")
 	}
-	if stored.BlockNumber > math.MaxInt64 {
-		return nil, nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
-	}
+	return stored, nil
+}
 
+// finalizedBlock returns the block of stored's transaction, or nil when that block is not yet finalized.
+func (api *txAPI) finalizedBlock(ctx context.Context, stored *evmtypes.Receipt) (*abevm.EvmBlock, error) {
+	if stored.BlockNumber > math.MaxInt64 {
+		return nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
+	}
 	height := int64(stored.BlockNumber)
 	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
 	if errors.Is(err, errBlockAboveHead) {
-		return nil, nil, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("read receipt block %d: %w", stored.BlockNumber, err)
+		return nil, fmt.Errorf("read receipt block %d: %w", stored.BlockNumber, err)
 	}
 	if block == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
-	return stored, block, nil
+	return block, nil
 }
 
 // replaceFrom patches a decoded transaction's From field from its stored

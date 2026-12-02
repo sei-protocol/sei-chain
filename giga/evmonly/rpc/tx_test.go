@@ -398,13 +398,16 @@ func TestGetTransactionByHashReturnsNullBeforeBlockCommit(t *testing.T) {
 	require.Nil(t, got)
 }
 
-// testHistory is a history holding txs, or failing every read with err when it is set.
+// testHistory is a history holding txs, or failing every read with err when it is set. reads counts the
+// reads it served.
 type testHistory struct {
-	txs map[common.Hash]*archive.Transaction
-	err error
+	txs   map[common.Hash]*archive.Transaction
+	err   error
+	reads int
 }
 
 func (h *testHistory) TransactionByHash(_ context.Context, hash common.Hash) (*archive.Transaction, error) {
+	h.reads++
 	if h.err != nil {
 		return nil, h.err
 	}
@@ -449,15 +452,55 @@ func TestGetTransactionByHashReadsHistoryForATransactionTheNodeDoesNotHold(t *te
 	require.Nil(t, got, "a hash history does not hold either")
 }
 
-func TestGetTransactionByHashHidesAHistoryFailure(t *testing.T) {
+func TestGetTransactionByHashLeavesHistoryAloneForATransactionAwaitingFinalization(t *testing.T) {
+	txHash := common.Hash{1}
+	store := evmonly.NewMemoryReceiptStore()
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+		TxHash:  txHash,
+		Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 7},
+	}}))
+	history := &testHistory{}
+	api := &txAPI{
+		backend: &testBackend{
+			// No block at height 7 yet: it is above the committed head.
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return nil, nil
+			},
+		},
+		store:   store,
+		history: history,
+	}
+
+	got, err := api.GetTransactionByHash(t.Context(), txHash)
+
+	require.NoError(t, err)
+	require.Nil(t, got)
+	require.Zero(t, history.reads)
+}
+
+func TestGetTransactionByHashReportsAHistoryFailure(t *testing.T) {
+	down := errors.New("connection refused")
+	api := &txAPI{backend: &testBackend{}, store: evmonly.NewMemoryReceiptStore(), history: &testHistory{err: down}}
+
+	got, err := api.GetTransactionByHash(t.Context(), common.Hash{9})
+
+	require.ErrorIs(t, err, down)
+	require.ErrorContains(t, err, "read transaction from history")
+	require.Nil(t, got)
+}
+
+func TestGetTransactionByHashReturnsTheRequestErrorWhenTheRequestEnds(t *testing.T) {
 	api := &txAPI{
 		backend: &testBackend{},
 		store:   evmonly.NewMemoryReceiptStore(),
-		history: &testHistory{err: errors.New("connect to clickhouse 10.0.0.1:9000: connection refused")},
+		history: &testHistory{err: errors.New("use of closed network connection")},
 	}
-	got, err := api.GetTransactionByHash(t.Context(), common.Hash{9})
-	require.ErrorIs(t, err, errHistoryUnavailable)
-	require.NotContains(t, err.Error(), "10.0.0.1")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	got, err := api.GetTransactionByHash(ctx, common.Hash{9})
+
+	require.ErrorIs(t, err, context.Canceled)
 	require.Nil(t, got)
 }
 
