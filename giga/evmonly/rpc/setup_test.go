@@ -286,51 +286,19 @@ func (hashOnlyReceiptStore) GetBlockStats(sdk.Context, uint64) (receipttypes.Blo
 	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
 }
 
-func (hashOnlyReceiptStore) IterateReceipts(uint64) (receiptdb.ReceiptIterator, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
+func (hashOnlyReceiptStore) GetBlockReceipts(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+	return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
 }
 
-// stubIteratingReceiptStore overrides IterateReceipts on an otherwise real store, so tests can
-// exercise the iterator path without a real block-ordered backend.
-type stubIteratingReceiptStore struct {
+// stubBlockReceiptsStore overrides GetBlockReceipts on an otherwise real store, so tests can control
+// the one-block read.
+type stubBlockReceiptsStore struct {
 	receiptdb.ReceiptStore
-	iterate func(startBlock uint64) (receiptdb.ReceiptIterator, error)
+	blockReceipts func(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
 }
 
-func (s stubIteratingReceiptStore) IterateReceipts(startBlock uint64) (receiptdb.ReceiptIterator, error) {
-	return s.iterate(startBlock)
-}
-
-// fakeReceiptEntry is one row a fakeReceiptIterator replays.
-type fakeReceiptEntry struct {
-	blockNumber uint64
-	txHash      common.Hash
-	receipt     *evmtypes.Receipt
-}
-
-// fakeReceiptIterator replays a fixed list of entries as a receiptdb.ReceiptIterator.
-type fakeReceiptIterator struct {
-	entries []fakeReceiptEntry
-	i       int
-}
-
-func (it *fakeReceiptIterator) Next() (bool, error) {
-	it.i++
-	return it.i <= len(it.entries), nil
-}
-
-func (it *fakeReceiptIterator) BlockNumber() uint64 {
-	return it.entries[it.i-1].blockNumber
-}
-
-func (it *fakeReceiptIterator) TxHash() common.Hash {
-	return it.entries[it.i-1].txHash
-}
-
-func (it *fakeReceiptIterator) Receipt() (*evmtypes.Receipt, error) {
-	return it.entries[it.i-1].receipt, nil
-}
-
-func (it *fakeReceiptIterator) Close() error {
-	return nil
+func (s stubBlockReceiptsStore) GetBlockReceipts(
+	blockNumber uint64,
+) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+	return s.blockReceipts(blockNumber)
 }

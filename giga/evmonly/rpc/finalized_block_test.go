@@ -44,17 +44,11 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 			require.True(t, result.Txs[0].Rejected)
 			block := &abevm.EvmBlock{Height: 1, Hash: blockCtx.BlockHash, Time: time.Unix(0, int64(blockCtx.UnixNano))}
 			byHash := map[common.Hash]abevm.RawTx{first.Hash(): rawFirst, second.Hash(): rawSecond, rejected.Hash(): rawRejected}
-			it, err := receipts.IterateReceipts(1)
+			hashes, err := receipts.GetBlockTxHashes(1)
 			require.NoError(t, err)
-			for {
-				next, err := it.Next()
-				require.NoError(t, err)
-				if !next || it.BlockNumber() != 1 {
-					break
-				}
-				block.Txs = append(block.Txs, byHash[it.TxHash()])
+			for _, hash := range hashes.OrPanic("stored block") {
+				block.Txs = append(block.Txs, byHash[hash])
 			}
-			require.NoError(t, it.Close())
 			require.Equal(t, []abevm.RawTx{rawFirst, rawSecond}, block.Txs)
 			backend := fixedGasLimitBackend(t, blockCtx.GasLimit, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) { return block, nil })
 			backend.blockNumber = func() uint64 { return 1 }
