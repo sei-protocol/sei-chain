@@ -29,7 +29,7 @@ type lanePickerEntry struct {
 }
 
 // lookup returns the picker of epoch held by e or by the entry e replaced.
-func (e *lanePickerEntry) lookup(epoch atypes.EpochIndex) utils.Option[lanePicker] {
+func lookup(e *lanePickerEntry, epoch atypes.EpochIndex) utils.Option[lanePicker] {
 	// e is nil until the cache receives its first epoch.
 	if e == nil {
 		return utils.None[lanePicker]()
@@ -59,14 +59,14 @@ func newLanePickerCache(newPicker func(*atypes.Committee) lanePicker) *lanePicke
 
 // ForEpoch returns the lanePicker of the committee of epoch e.
 func (p *lanePickerCache) ForEpoch(e *atypes.Epoch) lanePicker {
-	if picker, ok := p.latest.Load().lookup(e.EpochIndex()).Get(); ok {
+	if picker, ok := lookup(p.latest.Load(), e.EpochIndex()).Get(); ok {
 		return picker
 	}
 	for newPicker := range p.newPicker.Lock() {
 		// A caller that waited for the lock may find e already stored. Storing e
 		// again would replace the previous epoch's entry with a copy of e.
 		latest := p.latest.Load()
-		if picker, ok := latest.lookup(e.EpochIndex()).Get(); ok {
+		if picker, ok := lookup(latest, e.EpochIndex()).Get(); ok {
 			return picker
 		}
 		next := &lanePickerEntry{epoch: e.EpochIndex()}
