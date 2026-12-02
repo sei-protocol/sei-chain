@@ -3,7 +3,6 @@ package p2p
 import (
 	"fmt"
 	"math"
-	"sync/atomic"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -263,42 +262,33 @@ func TestLaneRingCache_RebuildsOnlyWhenValidatorsChange(t *testing.T) {
 	reweighted := committeeWithWeightsPlusOne(c)
 	changed := committeeWithout(c, c.Lanes().At(0).Validator)
 	seed := genLaneSeed(rng)
-	var built []*atypes.Committee
-	cache := newLaneRingCache(func(c *atypes.Committee) *laneRing {
-		built = append(built, c)
-		return newLaneRing(seed, c)
-	})
+	cache := newLaneRingCache(seed)
 
 	// An epoch builds once, also when the caller passes another Epoch object for
 	// it, and a next epoch with the same validators and other weights reuses that
 	// build.
 	first := cache.ForEpoch(epochOf(0, c))
-	require.Equal(t, first, cache.ForEpoch(epochOf(0, c)))
-	require.Equal(t, first, cache.ForEpoch(epochOf(1, reweighted)))
-	require.Equal(t, []*atypes.Committee{c}, built)
+	require.Equal(t, newLaneRing(seed, c), first)
+	require.True(t, first == cache.ForEpoch(epochOf(0, c)), "epoch 0 was built again")
+	require.True(t, first == cache.ForEpoch(epochOf(1, reweighted)), "same validators got a new ring")
 	// An epoch with other validators builds again.
-	cache.ForEpoch(epochOf(2, changed))
-	require.Equal(t, []*atypes.Committee{c, changed}, built)
+	require.Equal(t, newLaneRing(seed, changed), cache.ForEpoch(epochOf(2, changed)))
 }
 
 func TestLaneRingCache_PreviousEpochKeepsItsRing(t *testing.T) {
 	rng := utils.TestRng()
 	c1, _ := atypes.GenCommittee(rng, 10)
 	c2 := committeeWithout(c1, c1.Lanes().At(0).Validator)
-	seed := genLaneSeed(rng)
-	var built []*atypes.Committee
-	cache := newLaneRingCache(func(c *atypes.Committee) *laneRing {
-		built = append(built, c)
-		return newLaneRing(seed, c)
-	})
+	cache := newLaneRingCache(genLaneSeed(rng))
 
 	first := cache.ForEpoch(epochOf(0, c1))
-	cache.ForEpoch(epochOf(1, c2))
+	second := cache.ForEpoch(epochOf(1, c2))
+	require.True(t, first != second, "other validators reused the ring")
 
 	// A caller that still holds the epoch before the latest one gets its ring
 	// without a build.
-	require.Equal(t, first, cache.ForEpoch(epochOf(0, c1)))
-	require.Equal(t, []*atypes.Committee{c1, c2}, built)
+	require.True(t, first == cache.ForEpoch(epochOf(0, c1)), "previous epoch was built again")
+	require.True(t, second == cache.ForEpoch(epochOf(1, c2)), "latest epoch was built again")
 }
 
 func TestLaneRingCache_SimultaneousCallersBuildOnce(t *testing.T) {
@@ -306,23 +296,19 @@ func TestLaneRingCache_SimultaneousCallersBuildOnce(t *testing.T) {
 	oldCommittee, _ := atypes.GenCommittee(rng, 100)
 	old := epochOf(0, oldCommittee)
 	e := epochOf(1, committeeWithout(oldCommittee, oldCommittee.Lanes().At(0).Validator))
-	seed := genLaneSeed(rng)
-	var builds atomic.Int64
-	cache := newLaneRingCache(func(c *atypes.Committee) *laneRing {
-		builds.Add(1)
-		return newLaneRing(seed, c)
-	})
-	cache.ForEpoch(old)
+	cache := newLaneRingCache(genLaneSeed(rng))
+	oldRing := cache.ForEpoch(old)
 	gate := make(chan struct{})
+	got := make([]*laneRing, 32)
 
 	// The callers wait at the gate, so they ask for the new epoch together.
 	err := scope.Parallel(func(s scope.ParallelScope) error {
-		for range 32 {
+		for i := range got {
 			s.Spawn(func() error {
 				if _, _, err := utils.RecvOrClosed(t.Context(), gate); err != nil {
 					return err
 				}
-				cache.ForEpoch(e)
+				got[i] = cache.ForEpoch(e)
 				return nil
 			})
 		}
@@ -330,10 +316,12 @@ func TestLaneRingCache_SimultaneousCallersBuildOnce(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	require.Equal(t, int64(2), builds.Load())
+	// Each build returns a new ring to its caller, so one ring means one build.
+	for i, r := range got {
+		require.True(t, r == got[0], "caller %d got another ring", i)
+	}
 	// The callers that waited for the build kept the old epoch's ring.
-	cache.ForEpoch(old)
-	require.Equal(t, int64(2), builds.Load())
+	require.True(t, oldRing == cache.ForEpoch(old), "old epoch was built again")
 }
 
 func TestLaneRingCache_ConcurrentLookups(t *testing.T) {
@@ -342,26 +330,27 @@ func TestLaneRingCache_ConcurrentLookups(t *testing.T) {
 	c2 := committeeWithout(c1, c1.Lanes().At(0).Validator)
 	e1, e2 := epochOf(0, c1), epochOf(1, c2)
 	seed := genLaneSeed(rng)
-	var builds atomic.Int64
-	cache := newLaneRingCache(func(c *atypes.Committee) *laneRing {
-		builds.Add(1)
-		return newLaneRing(seed, c)
-	})
+	cache := newLaneRingCache(seed)
 	senders := genSenders(rng, 100)
 	want1 := pickLanes(newLaneRing(seed, c1), senders, allReachable)
 	want2 := pickLanes(newLaneRing(seed, c2), senders, allReachable)
+	const workers = 8
+	rings := make([]map[atypes.EpochIndex]map[*laneRing]bool, workers)
 
 	// Lookups from eight goroutines alternate between two epochs. Each lookup
 	// must use its own epoch's committee, and the cache builds each epoch once.
 	err := scope.Parallel(func(s scope.ParallelScope) error {
-		for w := range 8 {
+		for w := range workers {
+			rings[w] = map[atypes.EpochIndex]map[*laneRing]bool{e1.EpochIndex(): {}, e2.EpochIndex(): {}}
 			s.Spawn(func() error {
 				for i, sender := range senders {
 					e, want := e1, want1
 					if (i+w)%2 == 1 {
 						e, want = e2, want2
 					}
-					if got := cache.ForEpoch(e).Pick(sender, allReachable).OrPanic("no lane"); got != want[i] {
+					r := cache.ForEpoch(e)
+					rings[w][e.EpochIndex()][r] = true
+					if got := r.Pick(sender, allReachable).OrPanic("no lane"); got != want[i] {
 						return fmt.Errorf("sender %d: lane %v, want %v", i, got, want[i])
 					}
 				}
@@ -371,7 +360,17 @@ func TestLaneRingCache_ConcurrentLookups(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	require.Equal(t, int64(2), builds.Load())
+	// Each build returns a new ring to its caller, so one ring per epoch means one
+	// build per epoch.
+	for _, e := range []*atypes.Epoch{e1, e2} {
+		seen := map[*laneRing]bool{}
+		for _, perWorker := range rings {
+			for r := range perWorker[e.EpochIndex()] {
+				seen[r] = true
+			}
+		}
+		require.Equal(t, 1, len(seen), "rings of epoch %v", e.EpochIndex())
+	}
 }
 
 func BenchmarkLaneRingBuild(b *testing.B) {

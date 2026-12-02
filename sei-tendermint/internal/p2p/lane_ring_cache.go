@@ -34,15 +34,15 @@ func lookup(e *laneRingEntry, epoch atypes.EpochIndex) utils.Option[*laneRing] {
 // laneRingCache holds the laneRings of the latest epoch it was asked about and
 // of the epoch before it. It is safe for concurrent use.
 type laneRingCache struct {
-	// newRing runs under its mutex, so the cache builds one ring at a time.
-	newRing utils.Mutex[func(*atypes.Committee) *laneRing]
-	latest  atomic.Pointer[laneRingEntry]
+	// seed is read under its mutex, so the cache builds one ring at a time.
+	seed   utils.Mutex[laneSeed]
+	latest atomic.Pointer[laneRingEntry]
 }
 
 // newLaneRingCache returns a laneRingCache that builds the laneRing of each
-// epoch's committee with newRing.
-func newLaneRingCache(newRing func(*atypes.Committee) *laneRing) *laneRingCache {
-	return &laneRingCache{newRing: utils.NewMutex(newRing)}
+// epoch's committee for seed.
+func newLaneRingCache(seed laneSeed) *laneRingCache {
+	return &laneRingCache{seed: utils.NewMutex(seed)}
 }
 
 // ForEpoch returns the laneRing of the committee of epoch e.
@@ -50,7 +50,7 @@ func (p *laneRingCache) ForEpoch(e *atypes.Epoch) *laneRing {
 	if ring, ok := lookup(p.latest.Load(), e.EpochIndex()).Get(); ok {
 		return ring
 	}
-	for newRing := range p.newRing.Lock() {
+	for seed := range p.seed.Lock() {
 		// A caller that waited for the lock may find e already stored. Storing e
 		// again would replace the previous epoch's entry with a copy of e.
 		latest := p.latest.Load()
@@ -66,7 +66,7 @@ func (p *laneRingCache) ForEpoch(e *atypes.Epoch) *laneRing {
 			// senders keep their lanes.
 			next.ring = latest.ring
 		} else {
-			next.ring = newRing(e.Committee())
+			next.ring = newLaneRing(seed, e.Committee())
 		}
 		p.latest.Store(next)
 		return next.ring
