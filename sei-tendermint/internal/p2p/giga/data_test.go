@@ -77,7 +77,8 @@ func newTestEnv(registry *epoch.TestRegistry) *testEnv {
 // Call AddNode BEFORE Run.
 func (e *testEnv) AddNode(t testing.TB, key types.SecretKey) *testNode {
 	n := newTestNode(t, e.registry, &consensus.Config{
-		Key: key,
+		AllowEmptyProposal: true,
+		Key:                key,
 		ViewTimeout: func(view types.View) time.Duration {
 			if _, ok := e.nodes[e.committee.Leader(view)]; ok {
 				return time.Hour

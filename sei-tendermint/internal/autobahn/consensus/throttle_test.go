@@ -21,10 +21,11 @@ func TestConsensusMaxRate(t *testing.T) {
 		states := make([]*State, len(keys))
 		for i, key := range keys {
 			state, err := NewState(&Config{
-				Key:             key,
-				ViewTimeout:     hourTimeout,
-				ProposalTimeout: time.Hour,
-				MaxRate:         1,
+				AllowEmptyProposal: true,
+				Key:                key,
+				ViewTimeout:        hourTimeout,
+				ProposalTimeout:    time.Hour,
+				MaxRate:            1,
 			}, newTestDataState(t, registry))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, state.Close()) })

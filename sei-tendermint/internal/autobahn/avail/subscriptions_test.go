@@ -23,7 +23,7 @@ func TestSubscribeLaneProposals_WrongValidatorPanics(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 2)
 	a, b := keys[0], keys[1]
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
-	state := utils.OrPanic1(NewState(a, ds, utils.None[string]()))
+	state := utils.OrPanic1(NewState(&Config{Key: a, PersistentStateDir: utils.None[string](), AllowEmptyProposal: true}, ds))
 
 	defer func() {
 		if recover() == nil {
@@ -37,7 +37,7 @@ func TestSubscribeLaneProposals_WaitsForPersistence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 1)
-		state := utils.OrPanic1(NewState(keys[0], newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)}), utils.None[string]()))
+		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string](), AllowEmptyProposal: true}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})))
 		defer func() { require.NoError(t, state.Close()) }()
 		lane := state.LocalLane().OrPanic("genesis")
 		var blocks []*types.Signed[*types.LaneProposal]
@@ -75,7 +75,7 @@ func TestSubscribeLaneProposals_StayLeaveRejoin(t *testing.T) {
 	a, b := keys[0], keys[1]
 	peer := a.Public()
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
-	state := utils.OrPanic1(NewState(a, ds, utils.None[string]()))
+	state := utils.OrPanic1(NewState(&Config{Key: a, PersistentStateDir: utils.None[string](), AllowEmptyProposal: true}, ds))
 
 	lane0 := state.LocalLane().OrPanic("genesis")
 	got, err := state.WaitForNextLane(ctx, peer, utils.None[types.LaneID]())
@@ -181,7 +181,7 @@ func TestLaneRevoteOnEpochAdvance(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 1)
-	state := utils.OrPanic1(NewState(keys[0], newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)}), utils.None[string]()))
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string](), AllowEmptyProposal: true}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})))
 	defer func() { _ = state.Close() }()
 	lane := state.LocalLane().OrPanic("lane")
 	var headers []*types.LaneBlockHeader
@@ -230,7 +230,7 @@ func TestSubscribeLaneVotes_PreviousAndCurrentEpochs(t *testing.T) {
 				registry, keys := epoch.GenRegistry(rng, 2)
 				keys = append(keys, types.GenSecretKey(rng))
 				require.NoError(t, registry.TestPushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1, keys[2].Public(): 1}))
-				state := utils.OrPanic1(NewState(keys[tc.voter], newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)}), utils.None[string]()))
+				state := utils.OrPanic1(NewState(&Config{Key: keys[tc.voter], PersistentStateDir: utils.None[string](), AllowEmptyProposal: true}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})))
 				defer func() { require.NoError(t, state.Close()) }()
 				lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("staying lane")
 				first := testSignedBlock(keys[0], lane, 0, types.LaneBlockHeaderHash{}, rng)
@@ -315,7 +315,7 @@ func TestBlock_WaitForFutureLane(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rng := utils.TestRng()
-				state := utils.OrPanic1(NewState(joiner, ds, utils.None[string]()))
+				state := utils.OrPanic1(NewState(&Config{Key: joiner, PersistentStateDir: utils.None[string](), AllowEmptyProposal: true}, ds))
 				defer func() { require.NoError(t, state.Close()) }()
 				want := joiner.Sign(types.NewLaneProposal(types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))))
 				require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {

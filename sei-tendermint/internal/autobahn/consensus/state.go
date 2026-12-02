@@ -27,8 +27,12 @@ type ViewTimeoutFunc = func(types.View) time.Duration
 
 // Config holds the configuration for the consensus state.
 type Config struct {
-	Key         types.SecretKey
-	ViewTimeout ViewTimeoutFunc
+	// AllowEmptyProposal permits constructing proposals without lane QCs.
+	// It affects only proposal construction; validation accepts empty proposals regardless.
+	// Setting it to false is for tests only.
+	AllowEmptyProposal bool
+	Key                types.SecretKey
+	ViewTimeout        ViewTimeoutFunc
 	// Limits the number of consensus instances/s this validator should participate in.
 	// This effectively limits the rate of finalized RoadBlocks, which has following consequences (under uniform traffic):
 	// * expected avg e2e latency of tx finalization increased by up to 1/(2*cfg.MaxRate)
@@ -128,7 +132,7 @@ func newState(
 	if cfg.ProposalTimeout <= 0 {
 		return nil, fmt.Errorf("ProposalTimeout must be greater than 0, got %v", cfg.ProposalTimeout)
 	}
-	availState, err := avail.NewState(cfg.Key, data, cfg.PersistentStateDir)
+	availState, err := avail.NewState(&avail.Config{Key: cfg.Key, PersistentStateDir: cfg.PersistentStateDir, AllowEmptyProposal: cfg.AllowEmptyProposal}, data)
 	if err != nil {
 		return nil, fmt.Errorf("avail.NewState: %w", err)
 	}
@@ -323,7 +327,7 @@ func (s *State) runPropose(ctx context.Context) error {
 			s.myProposal.Store(utils.Some(fullProposal))
 			return nil
 		}
-		laneQCs, err := s.avail.GetLaneQCs(vs.Height())
+		laneQCs, err := s.avail.GetLaneQCs(ctx, vs.Height())
 		if err != nil {
 			return fmt.Errorf("s.avail.GetLaneQCs(): %w", err)
 		}

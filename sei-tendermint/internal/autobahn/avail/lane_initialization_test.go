@@ -103,7 +103,7 @@ func TestRestartAcceptsFinalRoadCommitQC(t *testing.T) {
 	ep := registry.MustEpoch(0)
 	// Anchor: LastRoad(0)-1. The restored spec must point to LastRoad(0), still in epoch 0.
 	ds := newTestDataStateAtRoad(t, rng, registry, keys, registry.LastRoad(0)-1)
-	state, err := NewState(keys[0], ds, utils.None[string]())
+	state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string](), AllowEmptyProposal: true}, ds)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, state.Close()) })
 	spec := state.ConsensusSpec().Load()

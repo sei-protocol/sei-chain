@@ -42,7 +42,7 @@ func newTestDataState(t testing.TB, registry *epoch.TestRegistry) *data.State {
 func newTestAvail(t *testing.T, registry *epoch.TestRegistry, key types.SecretKey) (*data.State, *avail.State) {
 	t.Helper()
 	ds := newTestDataState(t, registry)
-	av, err := avail.NewState(key, ds, utils.None[string]())
+	av, err := avail.NewState(&avail.Config{Key: key, PersistentStateDir: utils.None[string](), AllowEmptyProposal: true}, ds)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = av.Close() })
 	return ds, av
@@ -245,7 +245,7 @@ func TestRestore_BoundaryCatchUpSpecCoversWAL(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 4)
 
 	ds := newTestDataState(t, registry)
-	av, err := avail.NewState(keys[0], ds, utils.None[string]())
+	av, err := avail.NewState(&avail.Config{Key: keys[0], PersistentStateDir: utils.None[string](), AllowEmptyProposal: true}, ds)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = av.Close() })
 
@@ -1092,6 +1092,7 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 	wantErr := errors.New("disk on fire")
 	pers := utils.Some[persist.Persister[*pb.PersistedInner]](failPersister[*pb.PersistedInner]{err: wantErr})
 	cs, err := newState(&Config{
+		AllowEmptyProposal: true,
 		Key:                keys[0],
 		ViewTimeout:        func(types.View) time.Duration { return time.Hour },
 		ProposalTimeout:    time.Hour,
@@ -1111,10 +1112,11 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 func newConsensusState(t *testing.T, registry *epoch.TestRegistry, key types.SecretKey) *State {
 	t.Helper()
 	s, err := NewState(&Config{
-		Key:             key,
-		ViewTimeout:     func(types.View) time.Duration { return time.Hour },
-		ProposalTimeout: time.Hour,
-		MaxRate:         rate.Every(TestMinRoadBlockInterval),
+		AllowEmptyProposal: true,
+		Key:                key,
+		ViewTimeout:        func(types.View) time.Duration { return time.Hour },
+		ProposalTimeout:    time.Hour,
+		MaxRate:            rate.Every(TestMinRoadBlockInterval),
 	}, newTestDataState(t, registry))
 	require.NoError(t, err)
 	return s

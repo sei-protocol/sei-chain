@@ -53,6 +53,7 @@ func newTestStateWith(
 		key = pick(registry, keys)
 	}
 	s := utils.OrPanic1(NewState(&Config{
+		AllowEmptyProposal: true,
 		Key:                key,
 		ViewTimeout:        timeout.Or(hourTimeout),
 		ProposalTimeout:    time.Hour,
@@ -244,6 +245,7 @@ func TestNewStateRejectsNonPositiveProposalTimeout(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 3)
 	for _, timeout := range []time.Duration{0, -time.Millisecond} {
 		_, err := NewState(&Config{
+			AllowEmptyProposal: true,
 			Key:                keys[0],
 			ViewTimeout:        hourTimeout,
 			ProposalTimeout:    timeout,
@@ -1226,6 +1228,7 @@ func TestVoteTimeoutPrepareQC_PersistedRestart(t *testing.T) {
 
 	makeCfg := func() *Config {
 		return &Config{
+			AllowEmptyProposal: true,
 			Key:                keys[0],
 			ViewTimeout:        func(types.View) time.Duration { return time.Hour },
 			ProposalTimeout:    time.Hour,
@@ -1407,7 +1410,11 @@ func TestNewStateRejectsInvalidMaxRate(t *testing.T) {
 			rng := utils.TestRng()
 			registry, keys := epoch.GenRegistry(rng, 3)
 			_, err := NewState(&Config{
-				Key: keys[0], ViewTimeout: hourTimeout, ProposalTimeout: time.Hour, MaxRate: limit,
+				AllowEmptyProposal: true,
+				Key: keys[0],
+				ViewTimeout: hourTimeout,
+				ProposalTimeout: time.Hour,
+				MaxRate: limit,
 			}, newTestDataState(t, registry))
 			require.Error(t, err)
 		})
@@ -1467,7 +1474,8 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 	var states []*State
 	for _, key := range keys {
 		state := utils.OrPanic1(NewState(&Config{
-			Key: key, ViewTimeout: hourTimeout, ProposalTimeout: time.Hour, MaxRate: rate.Every(TestMinRoadBlockInterval),
+			AllowEmptyProposal: true,
+			Key:                key, ViewTimeout: hourTimeout, ProposalTimeout: time.Hour, MaxRate: rate.Every(TestMinRoadBlockInterval),
 		}, newTestDataState(t, registry)))
 		defer func() { require.NoError(t, state.Close()) }()
 		states = append(states, state)

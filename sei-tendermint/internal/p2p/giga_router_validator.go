@@ -49,6 +49,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 		return nil, fmt.Errorf("local validator %v address: %w", validatorKey, err)
 	}
 	consensusState, err := consensus.NewState(&consensus.Config{
+		AllowEmptyProposal: true,
 		Key:                cfg.ValidatorKey,
 		ViewTimeout:        cfg.ViewTimeout,
 		ProposalTimeout:    cfg.ProposalTimeout,
