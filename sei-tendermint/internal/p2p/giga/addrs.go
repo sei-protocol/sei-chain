@@ -212,8 +212,19 @@ func (x *Service) clientStreamValidatorAddrs(ctx context.Context, client rpc.Cli
 				opened[index] = true
 				s.Spawn(func() error { return endEpochStream(x.openEpochValidatorAddrs(ctx, client, index)) })
 			}
+			forgetEpochsBefore(opened, current.Epochs[0].EpochIndex())
 		}
 	})
+}
+
+// forgetEpochsBefore removes from opened the epochs below first, the first epoch of the Anchor. The
+// Anchor only moves forward, so such an epoch never returns and its record is no longer needed.
+func forgetEpochsBefore(opened map[atypes.EpochIndex]bool, first atypes.EpochIndex) {
+	for index := range opened {
+		if index < first {
+			delete(opened, index)
+		}
+	}
 }
 
 // openEpochValidatorAddrs opens the stream for epoch index to the peer that was dialed.
