@@ -323,10 +323,13 @@ func (s *State) runPropose(ctx context.Context) error {
 			s.myProposal.Store(utils.Some(fullProposal))
 			return nil
 		}
-		// Wait for laneQCs.
-		laneQCsMap, err := s.avail.WaitForLaneQCs(ctx, vs.Height())
+		laneQCs, err := s.avail.GetLaneQCs(vs.Height())
 		if err != nil {
-			return fmt.Errorf("s.avail.WaitForLaneQCs(): %w", err)
+			return fmt.Errorf("s.avail.GetLaneQCs(): %w", err)
+		}
+		laneQCsMap, ok := laneQCs.Get()
+		if !ok {
+			return nil
 		}
 		// Construct a full proposal.
 		fullProposal, err := types.NewProposal(
@@ -336,7 +339,7 @@ func (s *State) runPropose(ctx context.Context) error {
 			laneQCsMap,
 		)
 		if err != nil {
-			return fmt.Errorf("s.avail.WaitForProposal(): %w", err)
+			return fmt.Errorf("types.NewProposal(): %w", err)
 		}
 		s.myProposal.Store(utils.Some(fullProposal))
 		return nil

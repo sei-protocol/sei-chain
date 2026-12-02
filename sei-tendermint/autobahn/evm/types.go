@@ -122,7 +122,6 @@ type EvmBlock struct {
 	Height     types.RoadHeight
 	Time       time.Time
 	Txs        []RawTx
-	ChainID    string
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.

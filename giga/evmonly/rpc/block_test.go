@@ -351,10 +351,9 @@ func TestEncodeBlockDocumentedHeaderGaps(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return &abevm.EvmBlock{
-			Hash:    blockHash,
-			Height:  4,
-			Time:    time.Unix(1_700_000_000, 0),
-			ChainID: "evmonly-test",
+			Hash:   blockHash,
+			Height: 4,
+			Time:   time.Unix(1_700_000_000, 0),
 		}, nil
 	})
 
