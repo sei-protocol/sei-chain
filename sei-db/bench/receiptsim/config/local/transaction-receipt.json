@@ -1,0 +1,13 @@
+{
+  "Comment": "Short local run: 10 GetReceipt() clients reading random transactions from the last 100 blocks.",
+  "TransactionsPerBlock": 2000,
+  "MaxTps": 20000,
+  "SetupBlocks": 500,
+  "RetentionBlocks": 2000,
+  "PruneIntervalSeconds": 60,
+  "DataDir": "/tmp/receiptsim",
+  "MaxRuntimeSeconds": 120,
+  "CannedRandomSize": 16777216,
+  "TransactionReceiptClients": 10,
+  "TransactionReceiptLookbackBlocks": 100
+}

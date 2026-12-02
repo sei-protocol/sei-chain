@@ -1,0 +1,12 @@
+{
+  "Comment": "Long run on a node with large disks, until interrupted: 10 GetBlockReceipts() clients reading every block from the tip.",
+  "TransactionsPerBlock": 2000,
+  "MaxTps": 100000,
+  "SetupBlocks": 100000,
+  "RetentionBlocks": 100000,
+  "PruneIntervalSeconds": 300,
+  "DataDir": "data",
+  "MaxRuntimeSeconds": 0,
+  "ConsoleUpdateIntervalSeconds": 10,
+  "BlockReceiptsClients": 10
+}

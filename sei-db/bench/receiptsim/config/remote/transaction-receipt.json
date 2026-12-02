@@ -1,0 +1,13 @@
+{
+  "Comment": "Long run on a node with large disks, until interrupted: 10 GetReceipt() clients reading random transactions from the last 100 blocks.",
+  "TransactionsPerBlock": 2000,
+  "MaxTps": 100000,
+  "SetupBlocks": 100000,
+  "RetentionBlocks": 100000,
+  "PruneIntervalSeconds": 300,
+  "DataDir": "data",
+  "MaxRuntimeSeconds": 0,
+  "ConsoleUpdateIntervalSeconds": 10,
+  "TransactionReceiptClients": 10,
+  "TransactionReceiptLookbackBlocks": 100
+}

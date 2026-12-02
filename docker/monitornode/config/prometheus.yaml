@@ -15,6 +15,13 @@ scrape_configs:
       - targets: ['host.docker.internal:9697']
     scrape_interval: 5s
 
+  # The receiptsim receipt store benchmark, at its default MetricsAddr. It serves the receipt store's
+  # own LittDB and log index pebble instruments alongside its own.
+  - job_name: 'receiptsim'
+    static_configs:
+      - targets: ['host.docker.internal:9699']
+    scrape_interval: 5s
+
   # evmonly-loadtest, which defaults to this port rather than the 9090 gigasim uses. It serves the
   # storage stack's OTel instruments alongside its own counters, so the phase timers behind a slow
   # block arrive on the same scrape.
