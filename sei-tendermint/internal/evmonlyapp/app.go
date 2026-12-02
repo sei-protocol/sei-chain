@@ -32,6 +32,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -601,7 +602,7 @@ func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Ad
 }
 
 // evmStateAt opens the committed EVM state after height: the settled view when it stands at height,
-// and the state store's history otherwise. It fails when neither holds that height.
+// and the state store's history otherwise. It fails with abevm.ErrPruned when neither holds that height.
 func (a *evmOnlyApplication) evmStateAt(height int64) (gigatypes.StateView, error) {
 	// The newest block is read from the settled view, since the state store applies blocks behind it.
 	view := a.openSettledView()
@@ -611,13 +612,32 @@ func (a *evmOnlyApplication) evmStateAt(height int64) (gigatypes.StateView, erro
 	view.Close()
 	view, ok := a.storage.StateDB().OpenViewAt(height)
 	if !ok {
-		return nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
+		return nil, fmt.Errorf("the EVM state after block %d is not held by this node: %w", height, abevm.ErrPruned)
 	}
 	return view, nil
 }
 
-// EvmNonceAt returns address's nonce in the committed EVM state after height.
+// EvmNonceAt returns address's nonce in the committed EVM state after height, from the archive when this
+// node no longer holds height.
 func (a *evmOnlyApplication) EvmNonceAt(address common.Address, height int64) (uint64, error) {
+	nonce, err := a.localNonceAt(address, height)
+	if !a.archiveServes(err) {
+		return nonce, err
+	}
+	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
+	if errors.Is(err, archive.ErrUnchanged) {
+		// The account holds after height what it holds after the archive's newest block.
+		nonce, err := a.localNonceAt(address, utils.Clamp[int64](newest))
+		return nonce, unchangedError(height, err)
+	}
+	if err != nil {
+		return 0, archiveError(height, err)
+	}
+	return account.Nonce, nil
+}
+
+// localNonceAt returns address's nonce in the committed EVM state after height that this node holds.
+func (a *evmOnlyApplication) localNonceAt(address common.Address, height int64) (uint64, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return 0, err
@@ -626,8 +646,27 @@ func (a *evmOnlyApplication) EvmNonceAt(address common.Address, height int64) (u
 	return view.GetNonce(evmOnlyStoreAddress(address)), nil
 }
 
-// EvmBalanceAt returns address's balance in the committed EVM state after height.
+// EvmBalanceAt returns address's balance in the committed EVM state after height, from the archive when
+// this node no longer holds height.
 func (a *evmOnlyApplication) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
+	balance, err := a.localBalanceAt(address, height)
+	if !a.archiveServes(err) {
+		return balance, err
+	}
+	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
+	if errors.Is(err, archive.ErrUnchanged) {
+		// The account holds after height what it holds after the archive's newest block.
+		balance, err := a.localBalanceAt(address, utils.Clamp[int64](newest))
+		return balance, unchangedError(height, err)
+	}
+	if err != nil {
+		return uint256.Int{}, archiveError(height, err)
+	}
+	return *new(uint256.Int).SetBytes(account.Balance[:]), nil
+}
+
+// localBalanceAt returns address's balance in the committed EVM state after height that this node holds.
+func (a *evmOnlyApplication) localBalanceAt(address common.Address, height int64) (uint256.Int, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return uint256.Int{}, err
@@ -637,8 +676,34 @@ func (a *evmOnlyApplication) EvmBalanceAt(address common.Address, height int64) 
 }
 
 // EvmCodeAt returns the contract code at address in the committed EVM state after height, or nil when
-// the account held none.
+// the account held none, from the archive when this node no longer holds height.
 func (a *evmOnlyApplication) EvmCodeAt(address common.Address, height int64) ([]byte, error) {
+	code, err := a.localCodeAt(address, height)
+	if !a.archiveServes(err) {
+		return code, err
+	}
+	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
+	if errors.Is(err, archive.ErrUnchanged) {
+		// The account holds after height what it holds after the archive's newest block.
+		code, err := a.localCodeAt(address, utils.Clamp[int64](newest))
+		return code, unchangedError(height, err)
+	}
+	if err != nil {
+		return nil, archiveError(height, err)
+	}
+	if account.CodeHash == gigatypes.EmptyCodeHash {
+		return nil, nil
+	}
+	code, err = a.storage.ArchiveReader().Code(context.Background(), account.CodeHash)
+	if err != nil {
+		return nil, fmt.Errorf("read the code of %s after block %d from the archive: %w", address, height, err)
+	}
+	return code, nil
+}
+
+// localCodeAt returns the contract code at address in the committed EVM state after height that this node
+// holds, or nil when the account held none.
+func (a *evmOnlyApplication) localCodeAt(address common.Address, height int64) ([]byte, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return nil, err
@@ -648,14 +713,64 @@ func (a *evmOnlyApplication) EvmCodeAt(address common.Address, height int64) ([]
 }
 
 // EvmStorageAt returns the value at key in address's storage in the committed EVM state after height,
-// or the zero hash when the slot was unset.
+// or the zero hash when the slot was unset, from the archive when this node no longer holds height.
 func (a *evmOnlyApplication) EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
+	value, err := a.localStorageAt(address, key, height)
+	if !a.archiveServes(err) {
+		return value, err
+	}
+	value, newest, err := a.storage.ArchiveReader().StorageAt(context.Background(), evmOnlyStoreAddress(address), key, utils.Clamp[uint64](height))
+	if errors.Is(err, archive.ErrUnchanged) {
+		// The slot holds after height what it holds after the archive's newest block.
+		value, err := a.localStorageAt(address, key, utils.Clamp[int64](newest))
+		return value, unchangedError(height, err)
+	}
+	if err != nil {
+		return common.Hash{}, archiveError(height, err)
+	}
+	return value, nil
+}
+
+// localStorageAt returns the value at key in address's storage in the committed EVM state after height that
+// this node holds, or the zero hash when the slot was unset.
+func (a *evmOnlyApplication) localStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return common.Hash{}, err
 	}
 	defer view.Close()
 	return view.GetStorage(evmOnlyStoreAddress(address), key), nil
+}
+
+// archiveServes reports whether the archive serves a state read that failed on this node with err: an
+// archive is configured, the chain has a genesis alloc, and this node no longer holds the height read.
+func (a *evmOnlyApplication) archiveServes(err error) bool {
+	// Without a genesis alloc, an account the store holds nothing for has a balance the archive does not
+	// record, so the archive's accounts can differ from this node's.
+	return a.storage.ArchiveReader() != nil && a.alloc.IsPresent() && errors.Is(err, abevm.ErrPruned)
+}
+
+// archiveError returns err, from reading the state after height from the archive, as callers see it.
+func archiveError(height int64, err error) error {
+	if errors.Is(err, archive.ErrNotFound) {
+		return heldNeither(height, abevm.ErrPruned)
+	}
+	return fmt.Errorf("read the EVM state after block %d from the archive: %w", height, err)
+}
+
+// unchangedError returns err, from reading this node's state after the archive's newest block for the state
+// after height, as callers see it.
+func unchangedError(height int64, err error) error {
+	if err == nil {
+		return nil
+	}
+	return heldNeither(height, err)
+}
+
+// heldNeither returns the error for the state after height, which neither this node nor the archive holds,
+// with cause.
+func heldNeither(height int64, cause error) error {
+	return fmt.Errorf("the EVM state after block %d is held neither by this node nor by the archive: %w", height, cause)
 }
 
 // EvmMinGasPrice returns the minimum effective gas price this application admits a transaction

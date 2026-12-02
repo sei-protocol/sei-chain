@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"time"
@@ -13,9 +14,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/holiman/uint256"
+	"github.com/zeebo/blake3"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
 const (
@@ -42,6 +45,41 @@ const blockHeaderQuery = `SELECT block_hash, toUnixTimestamp(block_time) AS time
 FROM ` + tableBlocks + `
 WHERE block_number = {number:UInt64}
 LIMIT 1`
+
+// committedRangeQuery returns the first and newest blocks the archive has committed, each 0 when it has
+// committed none.
+const committedRangeQuery = `SELECT
+    toUInt64(ifNull((SELECT start_block FROM ` + tableCommits + ` WHERE committed ORDER BY end_block LIMIT 1), 0)) AS first,
+    toUInt64(ifNull((SELECT end_block FROM ` + tableCommits + ` WHERE committed ORDER BY end_block DESC LIMIT 1), 0)) AS head`
+
+// keyChangesQuery returns, for the key {k_hi}, {k_lo} of the history table it is formatted with, the newest
+// block at or below {block} in which the key changed, and the oldest block after {block} and at or below
+// {head} in which it changed, each 0 when there is none.
+const keyChangesQuery = `SELECT
+    toUInt64(ifNull((SELECT block_number FROM %[1]s WHERE k_hi = {k_hi:UInt64} AND k_lo = {k_lo:UInt64}
+        AND block_number <= {block:UInt64} ORDER BY block_number DESC LIMIT 1), 0)) AS changed,
+    toUInt64(ifNull((SELECT block_number FROM %[1]s WHERE k_hi = {k_hi:UInt64} AND k_lo = {k_lo:UInt64}
+        AND block_number > {block:UInt64} AND block_number <= {head:UInt64} ORDER BY block_number LIMIT 1), 0)) AS later`
+
+var (
+	accountChangesQuery = fmt.Sprintf(keyChangesQuery, tableAccountHistory)
+	storageChangesQuery = fmt.Sprintf(keyChangesQuery, tableStorageHistory)
+)
+
+// accountQuery returns the state of account {address} that block {block} left.
+const accountQuery = `SELECT nonce, balance, code_hash
+FROM ` + tableAccountChanges + `
+WHERE block_number = {block:UInt64} AND address = unhex({address:String})
+LIMIT 1`
+
+// storageQuery returns the value of slot {slot} of account {address} that block {block} left.
+const storageQuery = `SELECT value
+FROM ` + tableStorageChanges + `
+WHERE block_number = {block:UInt64} AND address = unhex({address:String}) AND slot = unhex({slot:String})
+LIMIT 1`
+
+// codeQuery returns the bytecode whose hash is {hash}.
+const codeQuery = `SELECT code FROM ` + tableCode + ` WHERE code_hash = unhex({hash:String}) LIMIT 1`
 
 // Reader reads the blocks the archive has committed. It is safe for concurrent use.
 type Reader struct {
@@ -166,4 +204,214 @@ func (r *Reader) readBlockHeader(ctx context.Context, tx *archive.Transaction) e
 // bigFromU256 returns v as a big.Int.
 func bigFromU256(v proto.UInt256) *big.Int {
 	return (&uint256.Int{v.Low.Low, v.Low.High, v.High.Low, v.High.High}).ToBig()
+}
+
+// AccountAt returns addr's account after block, and the newest block the archive holds. It returns
+// archive.ErrUnchanged when no block the archive holds changed the account, and archive.ErrNotFound when the
+// archive does not hold block or the account's state after it. It gives up after lookupTimeout.
+func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	changed, newest, err := r.changeAt(ctx, accountChangesQuery, historyKey(addr[:]), block)
+	if err != nil {
+		return gigatypes.Account{}, newest, err
+	}
+	account, err := r.readAccount(ctx, addr, changed)
+	return account, newest, err
+}
+
+// StorageAt returns the value at slot in addr's storage after block, and the newest block the archive holds.
+// It fails as AccountAt does, and gives up after lookupTimeout.
+func (r *Reader) StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	changed, newest, err := r.changeAt(ctx, storageChangesQuery, historyKey(addr[:], slot[:]), block)
+	if err != nil {
+		return common.Hash{}, newest, err
+	}
+	value, err := r.readStorage(ctx, addr, slot, changed)
+	return value, newest, err
+}
+
+// Code returns the bytecode whose hash is codeHash, or archive.ErrNotFound when the archive holds none. It
+// gives up after lookupTimeout.
+func (r *Reader) Code(ctx context.Context, codeHash common.Hash) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	var (
+		code  proto.ColStr
+		out   []byte
+		found bool
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:       codeQuery,
+		Parameters: ch.Parameters(map[string]any{"hash": hex.EncodeToString(codeHash[:])}),
+		Result:     proto.Results{{Name: "code", Data: &code}},
+		OnResult: func(context.Context, proto.Block) error {
+			if !found && code.Rows() > 0 {
+				found = true
+				// The column reuses its buffer for the next block of rows.
+				out = append([]byte{}, code.RowBytes(0)...)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read code %s from the archive: %w", codeHash, err)
+	}
+	if !found {
+		return nil, archive.ErrNotFound
+	}
+	return out, nil
+}
+
+// stateKey is the key a history table derives from the account or slot it records the changes of.
+type stateKey struct {
+	hi, lo uint64
+}
+
+// historyKey returns the key a history table derives from identity: the first 16 bytes of BLAKE3(identity),
+// as two big-endian halves.
+func historyKey(identity ...[]byte) stateKey {
+	h := blake3.New()
+	for _, part := range identity {
+		_, _ = h.Write(part)
+	}
+	sum := h.Sum(nil)
+	return stateKey{hi: binary.BigEndian.Uint64(sum[:8]), lo: binary.BigEndian.Uint64(sum[8:16])}
+}
+
+// changeAt returns the newest block at or below block in which k changed, as the history table of query
+// records it, and the newest block the archive holds. It returns archive.ErrUnchanged or archive.ErrNotFound
+// as AccountAt does.
+func (r *Reader) changeAt(ctx context.Context, query string, k stateKey, block uint64) (uint64, uint64, error) {
+	// The committed range is read before the key's changes. Every change at or below its head is then visible,
+	// and a batch committed in between lies above the head, so it cannot make a changed key read as unchanged.
+	committed, err := r.uint64Row(ctx, committedRangeQuery, nil, "first", "head")
+	if err != nil {
+		return 0, 0, fmt.Errorf("read the blocks the archive has committed: %w", err)
+	}
+	first, head := committed[0], committed[1]
+	if block < first || block > head {
+		return 0, head, archive.ErrNotFound
+	}
+	changes, err := r.uint64Row(ctx, query, map[string]any{"k_hi": k.hi, "k_lo": k.lo, "block": block, "head": head},
+		"changed", "later")
+	if err != nil {
+		return 0, head, fmt.Errorf("read the changes around block %d from the archive: %w", block, err)
+	}
+	switch changed, later := changes[0], changes[1]; {
+	case changed != 0:
+		return changed, head, nil
+	case later == 0:
+		return 0, head, archive.ErrUnchanged
+	default:
+		// The state changed after block, so the state after block is the one before the archive's first block.
+		return 0, head, archive.ErrNotFound
+	}
+}
+
+// uint64Row returns the one row of the UInt64 columns names that body selects when run with params.
+func (r *Reader) uint64Row(ctx context.Context, body string, params map[string]any, names ...string) ([]uint64, error) {
+	columns := make([]proto.ColUInt64, len(names))
+	results := make(proto.Results, len(names))
+	for i, name := range names {
+		results[i] = proto.ResultColumn{Name: name, Data: &columns[i]}
+	}
+	var row []uint64
+	err := r.client.Do(ctx, ch.Query{
+		Body:       body,
+		Parameters: ch.Parameters(params),
+		Result:     results,
+		OnResult: func(context.Context, proto.Block) error {
+			// The row is copied out before the columns take the next block of rows.
+			if row == nil && columns[0].Rows() > 0 {
+				row = make([]uint64, len(columns))
+				for i := range columns {
+					row[i] = columns[i][0]
+				}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, errors.New("the query returned no row")
+	}
+	return row, nil
+}
+
+// readAccount returns addr's state that block left, which block must have changed.
+func (r *Reader) readAccount(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, error) {
+	var (
+		nonce    proto.ColUInt64
+		balance  proto.ColUInt256
+		codeHash proto.ColFixedStr32
+		account  gigatypes.Account
+		found    bool
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:       accountQuery,
+		Parameters: ch.Parameters(map[string]any{"block": block, "address": hex.EncodeToString(addr[:])}),
+		Result: proto.Results{
+			{Name: "nonce", Data: &nonce},
+			{Name: "balance", Data: &balance},
+			{Name: "code_hash", Data: &codeHash},
+		},
+		OnResult: func(context.Context, proto.Block) error {
+			if !found && nonce.Rows() > 0 {
+				found = true
+				account = gigatypes.Account{Balance: hashFromU256(balance[0]), Nonce: nonce[0], CodeHash: codeHash[0]}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return gigatypes.Account{}, fmt.Errorf("read account %s after block %d from the archive: %w", addr, block, err)
+	}
+	if !found {
+		// The change was of another account with the same key.
+		return gigatypes.Account{}, fmt.Errorf("the archive lists a change of account %s in block %d but holds none", addr, block)
+	}
+	return account, nil
+}
+
+// readStorage returns the value of slot in addr's storage that block left, which block must have changed.
+func (r *Reader) readStorage(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, error) {
+	var (
+		values proto.ColFixedStr32
+		value  common.Hash
+		found  bool
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body: storageQuery,
+		Parameters: ch.Parameters(map[string]any{
+			"block":   block,
+			"address": hex.EncodeToString(addr[:]),
+			"slot":    hex.EncodeToString(slot[:]),
+		}),
+		Result: proto.Results{{Name: "value", Data: &values}},
+		OnResult: func(context.Context, proto.Block) error {
+			if !found && values.Rows() > 0 {
+				found = true
+				value = values[0]
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("read slot %s of %s after block %d from the archive: %w", slot, addr, block, err)
+	}
+	if !found {
+		// The change was of another slot with the same key.
+		return common.Hash{}, fmt.Errorf("the archive lists a change of slot %s of %s in block %d but holds none", slot, addr, block)
+	}
+	return value, nil
+}
+
+// hashFromU256 returns v as a 256-bit big-endian value.
+func hashFromU256(v proto.UInt256) common.Hash {
+	return (&uint256.Int{v.Low.Low, v.Low.High, v.High.Low, v.High.High}).Bytes32()
 }

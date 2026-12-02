@@ -1,6 +1,7 @@
 package chstore
 
 import (
+	"fmt"
 	"math/big"
 	"net"
 	"sync"
@@ -9,10 +10,12 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
 // testReader returns a reader of the archive in cfg, closed when the test ends.
@@ -139,4 +142,133 @@ func TestBigFromU256(t *testing.T) {
 	for _, v := range []*big.Int{new(big.Int), big.NewInt(7), new(big.Int).Lsh(big.NewInt(3), 200)} {
 		require.Zero(t, v.Cmp(bigFromU256(u256(v))), "%s", v)
 	}
+}
+
+// contractOf returns the contract that block n deploys, changing it in no other block.
+func contractOf(n uint64) gigatypes.AccountChange {
+	return testBlock(n).Changes.Accounts[1]
+}
+
+func TestAccountAt(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	w := testWriter(t, cfg)
+	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 3), time.Now()))
+	// Block 4 stops after its account rows, before its commit.
+	writePart(t, w, testBatch(t, 4, 4), time.Now(), tableAccountHistory, tableAccountChanges)
+	r := testReader(t, cfg)
+
+	// The sender changes in every block.
+	sender := testBlock(1).Changes.Accounts[0].Address
+	got, newest, err := r.AccountAt(t.Context(), sender, 2)
+	require.NoError(t, err)
+	require.Equal(t, gigatypes.Account{Balance: common.BigToHash(big.NewInt(900)), Nonce: 6, CodeHash: ethtypes.EmptyCodeHash}, got)
+	require.Equal(t, uint64(3), newest, "the newest committed block")
+
+	got, _, err = r.AccountAt(t.Context(), contractOf(1).Address, 3)
+	require.NoError(t, err)
+	require.Equal(t, gigatypes.Account{CodeHash: crypto.Keccak256Hash(contractOf(1).Account.Code)}, got,
+		"the state block 1 left")
+
+	_, _, err = r.AccountAt(t.Context(), contractOf(3).Address, 2)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a state from before the archive, changed later")
+
+	// An account never changed, or changed only past the newest commit.
+	for _, addr := range []common.Address{{0x99}, contractOf(4).Address} {
+		_, newest, err = r.AccountAt(t.Context(), addr, 2)
+		require.ErrorIs(t, err, archive.ErrUnchanged, "%s", addr)
+		require.Equal(t, uint64(3), newest)
+	}
+
+	for _, block := range []uint64{0, 4} {
+		_, _, err = r.AccountAt(t.Context(), sender, block)
+		require.ErrorIs(t, err, archive.ErrNotFound, "block %d is outside the archive", block)
+	}
+}
+
+func TestAccountAtFailsOnAChangeOfAnotherAccountWithTheSameKey(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	require.NoError(t, testWriter(t, cfg).write(t.Context(), testBatch(t, 1, 3), time.Now()))
+	// A change in block 2 of an account whose key is the contract's leaves only a history row under the key.
+	contract := contractOf(1)
+	exec(t, cfg, cfg.Database, fmt.Sprintf("INSERT INTO %s (address, block_number) VALUES (unhex('%x'), 2)",
+		tableAccountHistory, contract.Address[:]))
+	r := testReader(t, cfg)
+
+	_, _, err := r.AccountAt(t.Context(), contract.Address, 3)
+	require.ErrorContains(t, err, "lists a change of account")
+	require.NotErrorIs(t, err, archive.ErrNotFound)
+}
+
+func TestAccountAtAroundTheArchivesFirstBlock(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	w := testWriter(t, cfg)
+	r := testReader(t, cfg)
+	sender := testBlock(5).Changes.Accounts[0].Address
+	_, _, err := r.AccountAt(t.Context(), sender, 5)
+	require.ErrorIs(t, err, archive.ErrNotFound, "an empty archive")
+
+	// The archive starts at block 5, as an exporter opening it records.
+	require.NoError(t, w.recordStart(t.Context(), 5))
+	require.NoError(t, w.write(t.Context(), testBatch(t, 5, 6), time.Now()))
+	_, _, err = r.AccountAt(t.Context(), sender, 4)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block before the archive's first")
+	got, newest, err := r.AccountAt(t.Context(), sender, 5)
+	require.NoError(t, err)
+	require.Equal(t, uint64(12), got.Nonce, "the nonce block 5 left")
+	require.Equal(t, uint64(6), newest)
+}
+
+func TestStorageAtFailsOnAChangeOfAnotherSlotWithTheSameKey(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	require.NoError(t, testWriter(t, cfg).write(t.Context(), testBatch(t, 1, 3), time.Now()))
+	// A change in block 2 of a slot whose key is this one's leaves only a history row under the key.
+	written := testBlock(1).Changes.Storage[0]
+	exec(t, cfg, cfg.Database, fmt.Sprintf("INSERT INTO %s (address, slot, block_number) VALUES (unhex('%x'), unhex('%x'), 2)",
+		tableStorageHistory, written.Address[:], written.Key[:]))
+	r := testReader(t, cfg)
+
+	_, _, err := r.StorageAt(t.Context(), written.Address, written.Key, 3)
+	require.ErrorContains(t, err, "lists a change of slot")
+	require.NotErrorIs(t, err, archive.ErrNotFound)
+}
+
+func TestStorageAt(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	require.NoError(t, testWriter(t, cfg).write(t.Context(), testBatch(t, 1, 3), time.Now()))
+	r := testReader(t, cfg)
+	// Block n writes slot 0x51 of its contract and clears slot 0x52.
+	written, cleared := testBlock(1).Changes.Storage[0], testBlock(1).Changes.Storage[1]
+
+	got, _, err := r.StorageAt(t.Context(), written.Address, written.Key, 3)
+	require.NoError(t, err)
+	require.Equal(t, written.Value, got)
+	got, _, err = r.StorageAt(t.Context(), cleared.Address, cleared.Key, 3)
+	require.NoError(t, err)
+	require.Zero(t, got, "a cleared slot")
+
+	later := testBlock(3).Changes.Storage[0]
+	_, _, err = r.StorageAt(t.Context(), later.Address, later.Key, 2)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a value from before the archive, changed later")
+	_, newest, err := r.StorageAt(t.Context(), written.Address, common.Hash{0x99}, 2)
+	require.ErrorIs(t, err, archive.ErrUnchanged)
+	require.Equal(t, uint64(3), newest)
+}
+
+func TestCode(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	require.NoError(t, testWriter(t, cfg).write(t.Context(), testBatch(t, 1, 1), time.Now()))
+	r := testReader(t, cfg)
+	code := contractOf(1).Account.Code
+
+	got, err := r.Code(t.Context(), crypto.Keccak256Hash(code))
+	require.NoError(t, err)
+	require.Equal(t, code, got)
+	_, err = r.Code(t.Context(), common.Hash{0x99})
+	require.ErrorIs(t, err, archive.ErrNotFound)
 }
