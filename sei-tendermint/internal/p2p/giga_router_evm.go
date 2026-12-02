@@ -127,7 +127,7 @@ func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.
 		reachable := func(v atypes.PublicKey) bool { _, ok := proxies[v]; return ok }
 		return picker.Pick(sender, reachable).Map(func(v atypes.PublicKey) *ethrpc.Client { return proxies[v] })
 	}
-	return utils.None[*ethrpc.Client]()
+	panic("unreachable")
 }
 
 // InsertTx admits input into this validator's mempool, or on a full node forwards
