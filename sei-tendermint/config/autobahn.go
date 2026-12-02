@@ -54,12 +54,26 @@ type AutobahnValidator struct {
 	EVMStake utils.Option[EVMGenesisStake] `json:"evm_stake,omitzero"`
 }
 
-// EVMGenesisStake is a validator's stake when EVM-only staking starts. Amounts
-// are wei, whole usei, and the operator's balance pays the self-delegation.
+// EVMGenesisStake is a validator's stake when EVM-only staking starts, paid
+// from the operator's balance. Amounts are wei in whole usei, written as hex
+// strings like evm_alloc balances.
 type EVMGenesisStake struct {
 	Operator          common.Address `json:"operator"`
-	SelfDelegation    *big.Int       `json:"self_delegation"`
-	MinSelfDelegation *big.Int       `json:"min_self_delegation"`
+	SelfDelegation    hexutil.U256   `json:"self_delegation"`
+	MinSelfDelegation hexutil.U256   `json:"min_self_delegation"`
+}
+
+// validate requires an operator and positive amounts.
+func (s EVMGenesisStake) validate() error {
+	switch {
+	case s.Operator == (common.Address{}):
+		return errors.New("operator is the zero address")
+	case (*uint256.Int)(&s.SelfDelegation).IsZero():
+		return errors.New("self_delegation must be positive")
+	case (*uint256.Int)(&s.MinSelfDelegation).IsZero():
+		return errors.New("min_self_delegation must be positive")
+	}
+	return nil
 }
 
 // EVMStaking enables the EVM-only staking precompile, whose bonded set becomes
@@ -75,24 +89,26 @@ type EVMStaking struct {
 }
 
 // EVMStakingParams are staking's genesis params. unbonding_time is a duration
-// string such as "504h", max_voting_power_ratio is a 1e18-scaled decimal, and
-// max_voting_power_enforcement_threshold is consensus power.
+// string such as "504h". max_voting_power_ratio, scaled by 1e18, and
+// max_voting_power_enforcement_threshold, in consensus power, are hex strings
+// like evm_alloc balances.
 type EVMStakingParams struct {
 	UnbondingTime                      utils.Duration `json:"unbonding_time"`
 	MaxValidators                      uint32         `json:"max_validators"`
 	MaxEntries                         uint32         `json:"max_entries"`
-	MaxVotingPowerRatio                *big.Int       `json:"max_voting_power_ratio"`
-	MaxVotingPowerEnforcementThreshold *big.Int       `json:"max_voting_power_enforcement_threshold"`
+	MaxVotingPowerRatio                hexutil.U256   `json:"max_voting_power_ratio"`
+	MaxVotingPowerEnforcementThreshold hexutil.U256   `json:"max_voting_power_enforcement_threshold"`
 }
 
-// NewEVMStakingParams returns p as config params.
+// NewEVMStakingParams returns p as config params. It panics when p's ratio or
+// threshold is negative or does not fit in 256 bits.
 func NewEVMStakingParams(p chainparams.Staking) EVMStakingParams {
 	return EVMStakingParams{
 		UnbondingTime:                      period(p.UnbondingTime),
 		MaxValidators:                      p.MaxValidators,
 		MaxEntries:                         p.MaxEntries,
-		MaxVotingPowerRatio:                p.MaxVotingPowerRatio,
-		MaxVotingPowerEnforcementThreshold: p.MaxVotingPowerEnforcementThreshold,
+		MaxVotingPowerRatio:                hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerRatio)),
+		MaxVotingPowerEnforcementThreshold: hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerEnforcementThreshold)),
 	}
 }
 
@@ -105,8 +121,8 @@ func (p EVMStakingParams) Staking() (chainparams.Staking, error) {
 		UnbondingTime:                      uint64(p.UnbondingTime), //nolint:gosec // checked non-negative
 		MaxValidators:                      p.MaxValidators,
 		MaxEntries:                         p.MaxEntries,
-		MaxVotingPowerRatio:                p.MaxVotingPowerRatio,
-		MaxVotingPowerEnforcementThreshold: p.MaxVotingPowerEnforcementThreshold,
+		MaxVotingPowerRatio:                (*uint256.Int)(&p.MaxVotingPowerRatio).ToBig(),
+		MaxVotingPowerEnforcementThreshold: (*uint256.Int)(&p.MaxVotingPowerEnforcementThreshold).ToBig(),
 	}, nil
 }
 
@@ -406,7 +422,7 @@ func (fc *AutobahnFileConfig) validateEVMGovernance() error {
 
 // validateEVMStaking checks that evm_staking comes with evm_governance and
 // valid params, and that every validator has an evm_stake exactly when
-// evm_staking is set.
+// evm_staking is set, each with an operator and positive amounts.
 func (fc *AutobahnFileConfig) validateEVMStaking() error {
 	stakingConfig, enabled := fc.EVMStaking.Get()
 	if !enabled {
@@ -430,8 +446,12 @@ func (fc *AutobahnFileConfig) validateEVMStaking() error {
 		}
 	}
 	for _, v := range fc.Validators {
-		if !v.EVMStake.IsPresent() {
+		stake, ok := v.EVMStake.Get()
+		if !ok {
 			return fmt.Errorf("validator %s is missing evm_stake", v.ValidatorKey)
+		}
+		if err := stake.validate(); err != nil {
+			return fmt.Errorf("validator %s evm_stake: %w", v.ValidatorKey, err)
 		}
 	}
 	return nil

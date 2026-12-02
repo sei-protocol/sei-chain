@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
@@ -48,7 +50,7 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 	require.False(t, ok, "no evm_staking, no staking")
 
 	for i, operator := range []common.Address{common.HexToAddress("0xb1"), common.HexToAddress("0xb2")} {
-		fc.Validators[i].EVMStake = utils.Some(config.EVMGenesisStake{Operator: operator, SelfDelegation: big.NewInt(1e18), MinSelfDelegation: big.NewInt(1e18)})
+		fc.Validators[i].EVMStake = utils.Some(config.EVMGenesisStake{Operator: operator, SelfDelegation: seiAmount(1), MinSelfDelegation: seiAmount(1)})
 	}
 	fc.EVMStaking = utils.Some(config.EVMStaking{})
 	registry, err = evmOnlyCustomPrecompiles(fc, validators, nil)
@@ -120,8 +122,8 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 	staked := func() *config.AutobahnFileConfig {
 		return &config.AutobahnFileConfig{
 			Validators: []config.AutobahnValidator{
-				{ValidatorKey: first, EVMStake: utils.Some(config.EVMGenesisStake{Operator: firstOperator, SelfDelegation: sei(30), MinSelfDelegation: sei(1)})},
-				{ValidatorKey: second, EVMStake: utils.Some(config.EVMGenesisStake{Operator: secondOperator, SelfDelegation: sei(20), MinSelfDelegation: sei(1)})},
+				{ValidatorKey: first, EVMStake: utils.Some(config.EVMGenesisStake{Operator: firstOperator, SelfDelegation: seiAmount(30), MinSelfDelegation: seiAmount(1)})},
+				{ValidatorKey: second, EVMStake: utils.Some(config.EVMGenesisStake{Operator: secondOperator, SelfDelegation: seiAmount(20), MinSelfDelegation: seiAmount(1)})},
 			},
 			EVMStaking: utils.Some(config.EVMStaking{}),
 		}
@@ -169,12 +171,12 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 		"shared validator key": {func(fc *config.AutobahnFileConfig) { fc.Validators[1].ValidatorKey = first }, "validator already exists for this consensus key"},
 		"no consensus power": {func(fc *config.AutobahnFileConfig) {
 			setStake(fc, 1, func(s *config.EVMGenesisStake) {
-				s.SelfDelegation, s.MinSelfDelegation = big.NewInt(1e12), big.NewInt(1e12)
+				s.SelfDelegation, s.MinSelfDelegation = hexutil.U256(*uint256.NewInt(1e12)), hexutil.U256(*uint256.NewInt(1e12))
 			})
 		}, "worth no consensus power"},
 		"more validators than bond": {func(fc *config.AutobahnFileConfig) {
 			withParams(fc, func(p *chainparams.Staking) { p.MaxValidators = 1 })
-		}, "more than max_validators 1 bonds"},
+		}, "more genesis validators than max_validators bonds"},
 		"alloc short of a self-delegation": {func(fc *config.AutobahnFileConfig) {
 			fc.EVMAlloc = utils.Some(map[common.Address]config.EVMGenesisAccount{
 				firstOperator:  stakingTestAccount(sei(30)),

@@ -348,7 +348,7 @@ func TestAddGenesisValidatorRejectsReuse(t *testing.T) {
 	require.ErrorIs(t, Precompile{}.AddGenesisValidator(h.block(), newMemState(), g), errStakingNotWritten)
 }
 
-func TestGenesisValidateRejectsWhatItsWriteWould(t *testing.T) {
+func TestGenesisValidateRejectsAnInvalidGenesis(t *testing.T) {
 	g := Genesis{Params: testParams, Validators: []GenesisValidator{
 		{Operator: val1, ConsensusPubkey: common.HexToHash("0x01"), SelfDelegation: sei(10), MinSelfDelegation: sei(1)},
 		{Operator: val2, ConsensusPubkey: common.HexToHash("0x02"), SelfDelegation: sei(5), MinSelfDelegation: sei(1)},
@@ -359,10 +359,11 @@ func TestGenesisValidateRejectsWhatItsWriteWould(t *testing.T) {
 		edit func(*Genesis)
 		want error
 	}{
-		"invalid params":         {func(g *Genesis) { g.Params.MaxEntries = 0 }, nil},
-		"an invalid validator":   {func(g *Genesis) { g.Validators[1].SelfDelegation = weiPerUsei }, errInvalidGenesis},
-		"a shared operator":      {func(g *Genesis) { g.Validators[1].Operator = val1 }, errValidatorExists},
-		"a shared consensus key": {func(g *Genesis) { g.Validators[1].ConsensusPubkey = common.HexToHash("0x01") }, errPubkeyExists},
+		"invalid params":            {func(g *Genesis) { g.Params.MaxEntries = 0 }, nil},
+		"an invalid validator":      {func(g *Genesis) { g.Validators[1].SelfDelegation = weiPerUsei }, errInvalidGenesis},
+		"a shared operator":         {func(g *Genesis) { g.Validators[1].Operator = val1 }, errValidatorExists},
+		"a shared consensus key":    {func(g *Genesis) { g.Validators[1].ConsensusPubkey = common.HexToHash("0x01") }, errPubkeyExists},
+		"more validators than bond": {func(g *Genesis) { g.Params.MaxValidators = 1 }, errGenesisUnbonded},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := Genesis{Params: g.Params, Validators: slices.Clone(g.Validators)}

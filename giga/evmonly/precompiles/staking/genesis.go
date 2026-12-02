@@ -17,6 +17,7 @@ var (
 	errValidatorExists   = errors.New("validator already exists for this operator")
 	errPubkeyExists      = errors.New("validator already exists for this consensus key")
 	errInvalidGenesis    = errors.New("invalid genesis validator")
+	errGenesisUnbonded   = errors.New("more genesis validators than max_validators bonds")
 	errStakingNotWritten = errors.New("staking's params must be written before its validators")
 	errStakingStarted    = errors.New("staking has bonded a set")
 )
@@ -58,11 +59,15 @@ type Genesis struct {
 	Validators []GenesisValidator
 }
 
-// Validate checks g's params and each of its validators, and that no two
-// validators share an operator or a consensus key.
+// Validate checks g's params and each of its validators, that no two
+// validators share an operator or a consensus key, and that the first bonded
+// set holds every validator.
 func (g Genesis) Validate() error {
 	if err := g.Params.Validate(); err != nil {
 		return err
+	}
+	if len(g.Validators) > int(g.Params.MaxValidators) {
+		return fmt.Errorf("%w: %d validators, max_validators %d", errGenesisUnbonded, len(g.Validators), g.Params.MaxValidators)
 	}
 	operators := make(map[common.Address]bool, len(g.Validators))
 	pubkeys := make(map[common.Hash]bool, len(g.Validators))

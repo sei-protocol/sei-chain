@@ -197,8 +197,8 @@ func TestEVMGovernanceParams_PeriodsAreDurationStrings(t *testing.T) {
 }
 
 // testSei returns n SEI in wei.
-func testSei(n int64) *big.Int {
-	return new(big.Int).Mul(big.NewInt(n), big.NewInt(1_000_000_000_000_000_000))
+func testSei(n int64) hexutil.U256 {
+	return hexutil.U256(*new(uint256.Int).Mul(uint256.NewInt(uint64(n)), uint256.NewInt(1_000_000_000_000_000_000))) //nolint:gosec // test amounts are positive
 }
 
 // stakedAutobahnFileConfig is governedAutobahnFileConfig with evm_staking at
@@ -218,6 +218,13 @@ func stakedAutobahnFileConfig() AutobahnFileConfig {
 	return fc
 }
 
+// setEVMStake applies edit to validator i's evm_stake.
+func setEVMStake(fc *AutobahnFileConfig, i int, edit func(*EVMGenesisStake)) {
+	stake := fc.Validators[i].EVMStake.OrPanic("validator stakes")
+	edit(&stake)
+	fc.Validators[i].EVMStake = utils.Some(stake)
+}
+
 func TestAutobahnFileConfig_ValidateEVMStaking(t *testing.T) {
 	valid := stakedAutobahnFileConfig()
 	require.NoError(t, valid.Validate())
@@ -234,6 +241,15 @@ func TestAutobahnFileConfig_ValidateEVMStaking(t *testing.T) {
 			}
 		}, "needs evm_governance"},
 		"missing stake": {func(fc *AutobahnFileConfig) { fc.Validators[1].EVMStake = utils.None[EVMGenesisStake]() }, "missing evm_stake"},
+		"no operator": {func(fc *AutobahnFileConfig) {
+			setEVMStake(fc, 1, func(s *EVMGenesisStake) { s.Operator = common.Address{} })
+		}, "operator is the zero address"},
+		"no self-delegation": {func(fc *AutobahnFileConfig) {
+			setEVMStake(fc, 1, func(s *EVMGenesisStake) { s.SelfDelegation = hexutil.U256{} })
+		}, "self_delegation must be positive"},
+		"no minimum self-delegation": {func(fc *AutobahnFileConfig) {
+			setEVMStake(fc, 1, func(s *EVMGenesisStake) { s.MinSelfDelegation = hexutil.U256{} })
+		}, "min_self_delegation must be positive"},
 		"invalid params": {func(fc *AutobahnFileConfig) {
 			params := NewEVMStakingParams(staking.DefaultParams())
 			params.MaxEntries = 0
@@ -271,12 +287,16 @@ func TestAutobahnFileConfig_EVMStakingJSON(t *testing.T) {
 	encoded, err := json.Marshal(want)
 	require.NoError(t, err)
 	require.Contains(t, string(encoded), `"unbonding_time":"504h0m0s"`)
-	require.Contains(t, string(encoded), `"self_delegation":30000000000000000000`)
+	require.Contains(t, string(encoded), `"self_delegation":"0x1a055690d9db80000"`)
+	require.Contains(t, string(encoded), `"max_voting_power_ratio":"0x2c68af0bb140000"`)
 	var got AutobahnFileConfig
 	require.NoError(t, json.Unmarshal(encoded, &got))
 	require.NoError(t, got.Validate())
 	require.Equal(t, want.EVMStaking, got.EVMStaking)
 	require.Equal(t, want.Validators[1].EVMStake, got.Validators[1].EVMStake)
+
+	var decimal AutobahnFileConfig
+	require.Error(t, json.Unmarshal([]byte(`{"validators":[{"evm_stake":{"self_delegation":30000000000000000000}}]}`), &decimal), "an amount is a hex string")
 
 	var defaulted AutobahnFileConfig
 	require.NoError(t, json.Unmarshal([]byte(`{"evm_staking":{}}`), &defaulted))
