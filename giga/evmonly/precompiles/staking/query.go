@@ -226,31 +226,21 @@ func packValidator(s store, method *abi.Method, op common.Address) ([]byte, erro
 // validatorData returns v, op's stored validator, with its description and
 // commission. A description field that does not decode reads as empty.
 func validatorData(s store, op common.Address, v validator) Validator {
-	base := validatorBase(op)
-	str := func(m member) string {
-		value, _ := s.String(at(base, m))
-		return value
-	}
+	c := s.commission(op)
 	return Validator{
-		Operator:        op,
-		ConsensusPubkey: v.consensusPubkey,
-		Jailed:          v.jailed,
-		Status:          v.status,
-		Tokens:          v.tokens,
-		DelegatorShares: v.delegatorShares,
-		Description: Description{
-			Moniker:         str(validatorMoniker),
-			Identity:        str(validatorIdentity),
-			Website:         str(validatorWebsite),
-			SecurityContact: str(validatorSecurityContact),
-			Details:         str(validatorDetails),
-		},
+		Operator:                op,
+		ConsensusPubkey:         v.consensusPubkey,
+		Jailed:                  v.jailed,
+		Status:                  v.status,
+		Tokens:                  v.tokens,
+		DelegatorShares:         v.delegatorShares,
+		Description:             s.description(op),
 		UnbondingHeight:         v.unbondingHeight,
 		UnbondingTime:           v.unbondingTime,
-		CommissionRate:          s.Uint256(at(base, validatorCommissionRate)),
-		CommissionMaxRate:       s.Uint256(at(base, validatorCommissionMaxRate)),
-		CommissionMaxChangeRate: s.Uint256(at(base, validatorCommissionMaxChange)),
-		CommissionUpdateTime:    s.Uint64(at(base, validatorCommissionUpdate), validatorCommissionUpdate.offset),
+		CommissionRate:          c.rate,
+		CommissionMaxRate:       c.maxRate,
+		CommissionMaxChangeRate: c.maxChangeRate,
+		CommissionUpdateTime:    c.updateTime,
 		MinSelfDelegation:       v.minSelfDelegation,
 	}
 }

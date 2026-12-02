@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -484,15 +485,18 @@ func requireReverts(t *testing.T, err error, want error, msgAndArgs ...interface
 // operations' and leave it no fewer than zero shares, each escrow holds the
 // tokens and balances it should, and the power index holds every unjailed
 // validator in order.
-// delegators are every account that may delegate.
+// delegators are every account that may delegate, and every operator of a
+// validator created since genesis, whether or not it still exists.
 func (h *harness) requireInvariants(delegators ...common.Address) {
 	t, s := h.t, h.store()
 	delegators = append(delegators, val1, val2, val3)
+	ops := slices.Clone(delegators)
 	bonded, notBonded := new(big.Int), new(big.Int)
 	var unjailed []common.Address
 	set := s.validatorSet()
 	for i := uint64(0); i < set.Len(); i++ {
 		op := solstorage.MemberAddress(set.At(i))
+		require.Contains(t, ops, op, "validator %s is passed to requireInvariants", op)
 		v := h.validator(op)
 		shares := new(big.Int)
 		var delegating []common.Address
@@ -515,7 +519,7 @@ func (h *harness) requireInvariants(delegators ...common.Address) {
 		require.Equal(t, op, s.validatorByPubkey(v.consensusPubkey))
 	}
 	for _, d := range delegators {
-		for _, op := range []common.Address{val1, val2, val3} {
+		for _, op := range ops {
 			for _, e := range must(s.unbondingEntries(d, op)) {
 				notBonded.Add(notBonded, e.balance)
 			}
@@ -527,13 +531,13 @@ func (h *harness) requireInvariants(delegators ...common.Address) {
 	totals, inbound, stagedTokens := h.stagedTotals()
 	require.Equal(t, stagedTokens.String(), h.state.GetBalance(StagedEscrow).String(), "the staged escrow holds the staged delegations' tokens")
 	for _, d := range delegators {
-		for _, op := range []common.Address{val1, val2, val3} {
+		for _, op := range ops {
 			want, staged := totals[[2]common.Address{d, op}], s.stagedDelegation(d, op)
 			require.Equal(t, formatStaged(want), formatStaged(staged), "%s's staged totals for %s", d, op)
 			require.LessOrEqual(t, staged.sharesOut.Cmp(h.shares(d, op)), 0, "%s stages no more shares out of %s than it holds", d, op)
 		}
 	}
-	for _, op := range []common.Address{val1, val2, val3} {
+	for _, op := range ops {
 		require.Equal(t, inbound[op], s.stagedInbound(op), "the staged operations moving stake to %s", op)
 	}
 

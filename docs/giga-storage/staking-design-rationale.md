@@ -425,6 +425,21 @@ through `stagedQueue` itself, filtered by delegator. Its page key is a queue
 index rather than an offset, so a walk that spans the end of an epoch resumes at
 the first operation still staged instead of skipping some.
 
+A validator is created when `createValidator` is called: its record is
+written at once, unbonded and holding no tokens, and its self-delegation is
+staged as a delegate. A record with no tokens has no power and is never bonded,
+so it changes nothing a projection counts, and its stake arrives through the
+staged queue, so the snapshot taken at the end of the epoch it is created in
+counts it. Since the record exists from the call, a second create for the same
+operator or consensus key is refused at once, with no pending-create state, and
+delegations to the new validator can be staged behind its self-delegation.
+`stagedInbound` keeps the record until the self-delegation takes effect; if that
+is dropped, its tokens are refunded and the validator is removed unless another
+staged delegation names it. `editValidator` changes the description, commission
+and minimum self-delegation at once, since none of them is stake or power. At
+most twice as many validators as a committee holds may exist, which bounds how
+far an epoch's end, unmetered, moves a validator through the power index.
+
 ### Where the structures don't carry over
 
 Each of these is a place where slot storage, or a deliberate simplification,

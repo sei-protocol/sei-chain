@@ -435,3 +435,48 @@ func TestEVMOnlyStakingUndelegatingAWholeStakeDropsTheValidatorFromTheCommittee(
 	_, ok := c.delegation(c.opB.address, c.opB.address)
 	require.False(t, ok, "the end of epoch 1 applies the undelegation")
 }
+
+// TestEVMOnlyStakingCreatedValidatorWeighsInTwoEpochsLater creates a validator
+// whose consensus key no node's autobahn config lists. Its weight enters the
+// committee though no node can dial it, since nodes find a committee member's
+// address only in their autobahn config.
+func TestEVMOnlyStakingCreatedValidatorWeighsInTwoEpochsLater(t *testing.T) {
+	c := newStakingTestChain(t)
+	created := makeValidator([]byte("staking-validator-created"), []byte("staking-node-created"), "localhost:26662")
+	key := [32]byte(created.ValidatorKey.Bytes())
+	percent := func(n int64) *big.Int { return new(big.Int).Mul(big.NewInt(n), big.NewInt(10_000_000_000_000_000)) }
+	c.finalizeThrough(3)
+
+	c.finalize(c.stakingTx(c.delegator, sei(25), staking.CreateValidatorMethod, // road 4, epoch 1
+		key, staking.Description{Moniker: "created"}, percent(10), percent(20), percent(1), sei(1)))
+	out, err := c.query(staking.ValidatorMethod, c.delegator.address)
+	require.NoError(t, err, "the validator exists once its call runs")
+	v := *abi.ConvertType(out[0], new(staking.Validator)).(*staking.Validator)
+	require.Equal(t, common.Hash(key), v.ConsensusPubkey)
+	require.Equal(t, uint8(1), v.Status, "unbonded")
+	require.Zero(t, v.Tokens.Sign(), "holding no stake until its self-delegation takes effect")
+	staged := c.stagedOperations(c.delegator.address)
+	require.Len(t, staged, 1)
+	require.Equal(t, uint64(2), staged[0].Epoch)
+	require.Equal(t, sei(25), staged[0].Amount)
+
+	c.finalize(c.stakingTx(c.delegator, nil, staking.EditValidatorMethod, // road 5
+		staking.Description{Moniker: "renamed"}, abi.MaxUint256, new(big.Int)))
+	out, err = c.query(staking.ValidatorMethod, c.delegator.address)
+	require.NoError(t, err)
+	require.Equal(t, "renamed", abi.ConvertType(out[0], new(staking.Validator)).(*staking.Validator).Description.Moniker, "an edit takes effect at once")
+
+	c.finalizeThrough(6)
+	require.Equal(t, c.weights(30, 20), c.committee(2))
+	want := c.weights(30, 20)
+	want[created.ValidatorKey] = 25
+	require.Equal(t, want, c.committee(3), "the end of epoch 1 derives epoch 3 with the created validator")
+
+	c.finalizeThrough(9)
+	out, err = c.query(staking.ValidatorMethod, c.delegator.address)
+	require.NoError(t, err)
+	v = *abi.ConvertType(out[0], new(staking.Validator)).(*staking.Validator)
+	require.Equal(t, uint8(3), v.Status, "the end of epoch 2 bonds it")
+	require.Equal(t, sei(25), v.Tokens)
+	require.Equal(t, want, c.committee(4))
+}

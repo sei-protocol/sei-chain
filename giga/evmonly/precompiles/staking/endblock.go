@@ -52,9 +52,10 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 	var failures []error
 	var hookErr error
 	p = p.recordingHookErrors(&hookErr)
-	// Delegations, the validator set and the params staking applies change only
+	// Delegations, validators' stake and the params staking applies change only
 	// when an epoch closes, so no block between two epochs' ends moves what the
-	// first one's snapshot projected.
+	// first one's snapshot projected. A validator created in between holds no
+	// stake until its staged self-delegation takes effect.
 	if epoch, ok := block.ClosingEpoch.Get(); ok {
 		p.closeEpoch(block, s, epoch, &failures)
 	} else if !s.started() {

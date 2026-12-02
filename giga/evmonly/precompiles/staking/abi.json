@@ -5,6 +5,37 @@
       {
         "indexed": true,
         "internalType": "address",
+        "name": "validator",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes32",
+        "name": "consensusPubkey",
+        "type": "bytes32"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint64",
+        "name": "epoch",
+        "type": "uint64"
+      }
+    ],
+    "name": "CreateValidator",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
         "name": "delegator",
         "type": "address"
       },
@@ -28,6 +59,31 @@
       }
     ],
     "name": "Delegate",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "validator",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "commissionRate",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "minSelfDelegation",
+        "type": "uint256"
+      }
+    ],
+    "name": "EditValidator",
     "type": "event"
   },
   {
@@ -97,6 +153,121 @@
     ],
     "name": "Undelegate",
     "type": "event"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "consensusPubkey",
+        "type": "bytes32"
+      },
+      {
+        "components": [
+          {
+            "internalType": "string",
+            "name": "moniker",
+            "type": "string"
+          },
+          {
+            "internalType": "string",
+            "name": "identity",
+            "type": "string"
+          },
+          {
+            "internalType": "string",
+            "name": "website",
+            "type": "string"
+          },
+          {
+            "internalType": "string",
+            "name": "securityContact",
+            "type": "string"
+          },
+          {
+            "internalType": "string",
+            "name": "details",
+            "type": "string"
+          }
+        ],
+        "internalType": "struct IStaking.Description",
+        "name": "description",
+        "type": "tuple"
+      },
+      {
+        "internalType": "uint256",
+        "name": "commissionRate",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "commissionMaxRate",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "commissionMaxChangeRate",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "minSelfDelegation",
+        "type": "uint256"
+      }
+    ],
+    "name": "createValidator",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "success",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "payable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "string",
+        "name": "pubKeyHex",
+        "type": "string"
+      },
+      {
+        "internalType": "string",
+        "name": "moniker",
+        "type": "string"
+      },
+      {
+        "internalType": "string",
+        "name": "commissionRate",
+        "type": "string"
+      },
+      {
+        "internalType": "string",
+        "name": "commissionMaxRate",
+        "type": "string"
+      },
+      {
+        "internalType": "string",
+        "name": "commissionMaxChangeRate",
+        "type": "string"
+      },
+      {
+        "internalType": "uint256",
+        "name": "minSelfDelegation",
+        "type": "uint256"
+      }
+    ],
+    "name": "createValidator",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "success",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "payable",
+    "type": "function"
   },
   {
     "inputs": [
@@ -675,6 +846,91 @@
       }
     ],
     "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "string",
+        "name": "moniker",
+        "type": "string"
+      },
+      {
+        "internalType": "string",
+        "name": "commissionRate",
+        "type": "string"
+      },
+      {
+        "internalType": "uint256",
+        "name": "minSelfDelegation",
+        "type": "uint256"
+      }
+    ],
+    "name": "editValidator",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "success",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "components": [
+          {
+            "internalType": "string",
+            "name": "moniker",
+            "type": "string"
+          },
+          {
+            "internalType": "string",
+            "name": "identity",
+            "type": "string"
+          },
+          {
+            "internalType": "string",
+            "name": "website",
+            "type": "string"
+          },
+          {
+            "internalType": "string",
+            "name": "securityContact",
+            "type": "string"
+          },
+          {
+            "internalType": "string",
+            "name": "details",
+            "type": "string"
+          }
+        ],
+        "internalType": "struct IStaking.Description",
+        "name": "description",
+        "type": "tuple"
+      },
+      {
+        "internalType": "uint256",
+        "name": "commissionRate",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "minSelfDelegation",
+        "type": "uint256"
+      }
+    ],
+    "name": "editValidator",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "success",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "nonpayable",
     "type": "function"
   },
   {

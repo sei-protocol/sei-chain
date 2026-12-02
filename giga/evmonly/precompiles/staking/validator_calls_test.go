@@ -1,0 +1,476 @@
+package staking
+
+import (
+	"errors"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/stretchr/testify/require"
+
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/dec"
+)
+
+var (
+	dave = common.HexToAddress("0x00000000000000000000000000000000000da7e0")
+	erin = common.HexToAddress("0x00000000000000000000000000000000000e1210")
+)
+
+// day is one day in nanoseconds.
+const day = uint64(24 * time.Hour)
+
+// testDescription is the description createArgsFor gives.
+var testDescription = Description{
+	Moniker:         "moniker",
+	Identity:        "identity",
+	Website:         "https://example.com",
+	SecurityContact: "security@example.com",
+	Details:         "details",
+}
+
+// keepDescription keeps every field of a validator's description.
+var keepDescription = Description{doNotModify, doNotModify, doNotModify, doNotModify, doNotModify}
+
+// percent returns n percent, 1e18-scaled.
+func percent(n int64) *big.Int {
+	return new(big.Int).Mul(big.NewInt(n), new(big.Int).Div(dec.One(), big.NewInt(100)))
+}
+
+// createArgs are createValidator's arguments.
+type createArgs struct {
+	pubkey                       common.Hash
+	description                  Description
+	rate, maxRate, maxChangeRate *big.Int
+	minSelf                      *big.Int
+}
+
+// createArgsFor returns createValidator's arguments for op: op's address as its
+// consensus key, testDescription, a 10% commission rate of at most 20% that
+// changes by at most 1%, and a minimum self-delegation of 1 SEI.
+func createArgsFor(op common.Address) createArgs {
+	return createArgs{
+		pubkey:        common.BytesToHash(op[:]),
+		description:   testDescription,
+		rate:          percent(10),
+		maxRate:       percent(20),
+		maxChangeRate: percent(1),
+		minSelf:       sei(1),
+	}
+}
+
+// createCall runs createValidator as op with value and a's arguments.
+func (h *harness) createCall(op common.Address, opts callOpts, a createArgs) error {
+	return h.call(op, opts, CreateValidatorMethod, [32]byte(a.pubkey), a.description, a.rate, a.maxRate, a.maxChangeRate, a.minSelf)
+}
+
+// stageCreate funds op with self and creates op's validator with a's
+// arguments, staging self as its self-delegation.
+func (h *harness) stageCreate(op common.Address, self *big.Int, a createArgs) error {
+	h.fund(op, self)
+	return h.createCall(op, callOpts{value: self}, a)
+}
+
+// edit runs editValidator as op.
+func (h *harness) edit(op common.Address, d Description, rate, minSelf *big.Int) error {
+	return h.call(op, callOpts{}, EditValidatorMethod, d, rate, minSelf)
+}
+
+func (h *harness) validatorRecord(op common.Address) Validator {
+	v, err := queryAs[Validator](h, ValidatorMethod, op)
+	require.NoError(h.t, err)
+	return v
+}
+
+// requireRemoved checks that op has no validator and no index names it.
+func (h *harness) requireRemoved(op common.Address) {
+	s := h.store()
+	_, ok := s.validator(op)
+	require.False(h.t, ok, "%s has no validator", op)
+	require.Zero(h.t, s.validatorByPubkey(common.BytesToHash(op[:])), "%s's consensus key is free", op)
+	require.NotContains(h.t, h.powerIndex(), op)
+}
+
+func TestCreateValidatorStagesItsSelfDelegation(t *testing.T) {
+	h := newHarness(t, testParams)
+	var hooks hookLog
+	h.staking.Hooks = loggingHooks{&hooks}
+	created := h.time
+	require.NoError(t, h.stageCreate(dave, sei(25), createArgsFor(dave)))
+
+	require.Equal(t, hookLog{"AfterValidatorCreated " + dave.Hex()}, hooks)
+	require.Equal(t, Validator{
+		Operator:                dave,
+		ConsensusPubkey:         common.BytesToHash(dave[:]),
+		Status:                  statusUnbonded,
+		Tokens:                  unpackedZero,
+		DelegatorShares:         unpackedZero,
+		Description:             testDescription,
+		CommissionRate:          percent(10),
+		CommissionMaxRate:       percent(20),
+		CommissionMaxChangeRate: percent(1),
+		CommissionUpdateTime:    created,
+		MinSelfDelegation:       sei(1),
+	}, h.validatorRecord(dave), "the validator exists at once, holding no stake")
+	require.Equal(t, dave, h.store().validatorByPubkey(common.BytesToHash(dave[:])))
+	require.Equal(t, []common.Address{val1, val2, val3, dave}, h.powerIndex())
+	require.Equal(t, sei(25), h.state.GetBalance(StagedEscrow))
+	require.Zero(t, h.state.GetBalance(dave).Sign())
+	require.Equal(t, []StagedOperation{
+		{Epoch: 1, Kind: stagedDelegate, Delegator: dave, Validator: dave, Amount: sei(25), Shares: unpackedZero},
+	}, queryAll[StagedOperation](h, StagedOperationsMethod, dave), "the self-delegation is staged as a delegate")
+
+	log := h.state.logs[len(h.state.logs)-1]
+	require.Equal(t, []common.Hash{ABI.Events[CreateValidatorEvent].ID, addressTopic(dave)}, log.Topics)
+	data, err := ABI.Events[CreateValidatorEvent].Inputs.NonIndexed().Unpack(log.Data)
+	require.NoError(t, err)
+	require.Equal(t, []interface{}{[32]byte(common.BytesToHash(dave[:])), sei(25), uint64(1)}, data)
+	h.requireInvariants(dave)
+
+	hooks = nil
+	h.endEpoch(0)
+	require.Empty(t, h.failures)
+	require.Equal(t, []BondedValidator{
+		{Operator: val1, ConsensusPubkey: common.BytesToHash(val1[:]), Power: 30},
+		{Operator: dave, ConsensusPubkey: common.BytesToHash(dave[:]), Power: 25},
+	}, must(EpochValidators(h.state)), "the end of the epoch it is created in snapshots it")
+	require.Equal(t, []validatorPower{{val1, 30}, {val2, 20}}, h.lastValidators(), "it is not bonded yet")
+	require.Empty(t, hooks)
+
+	h.endEpoch(1)
+	require.Empty(t, h.failures)
+	require.Equal(t, []validatorPower{{val1, 30}, {dave, 25}}, h.lastValidators(), "the next epoch's end bonds it, outranking val2")
+	require.Equal(t, statusUnbonding, h.validator(val2).status)
+	require.Equal(t, dec.FromInt(sei(25)), h.shares(dave, dave))
+	require.Equal(t, hookLog{
+		"BeforeDelegationCreated " + dave.Hex() + " " + dave.Hex(),
+		"AfterDelegationModified " + dave.Hex() + " " + dave.Hex(),
+		"AfterValidatorBonded " + dave.Hex(),
+		"AfterValidatorBeginUnbonding " + val2.Hex(),
+	}, hooks)
+	require.Zero(t, h.state.GetBalance(StagedEscrow).Sign())
+	h.requireInvariants(dave)
+}
+
+func TestACreatedValidatorBelowTheBondedSetStaysUnbonded(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(5), createArgsFor(dave)))
+	h.endEpoch(0)
+	h.endEpoch(1)
+	require.Equal(t, []validatorPower{{val1, 30}, {val2, 20}}, h.lastValidators())
+	v := h.validator(dave)
+	require.Equal(t, statusUnbonded, v.status)
+	require.Equal(t, sei(5), v.tokens)
+	require.Equal(t, sei(15), h.state.GetBalance(NotBondedEscrow), "its tokens join val3's in the not-bonded escrow")
+	require.Equal(t, []common.Address{val1, val2, val3, dave}, h.powerIndex())
+	h.requireInvariants(dave)
+}
+
+func TestCreateValidatorRejectsBadCalls(t *testing.T) {
+	long := func(n int) string { return strings.Repeat("x", n) }
+	for name, tc := range map[string]struct {
+		self *big.Int
+		edit func(*createArgs)
+		want error
+	}{
+		"no consensus key":             {sei(1), func(a *createArgs) { a.pubkey = common.Hash{} }, errNoConsensusKey},
+		"no minimum":                   {sei(1), func(a *createArgs) { a.minSelf = new(big.Int) }, errMinSelfDelegationNotPositive},
+		"a minimum of part of a usei":  {sei(1), func(a *createArgs) { a.minSelf = big.NewInt(1) }, errInvalidAmount},
+		"a value of part of a usei":    {new(big.Int).Add(sei(1), big.NewInt(1)), func(*createArgs) {}, errInvalidAmount},
+		"a value below the minimum":    {sei(1), func(a *createArgs) { a.minSelf = sei(2) }, errSelfDelegationBelowMinimum},
+		"a value worth no power":       {new(big.Int).Sub(sei(1), weiPerUsei), func(a *createArgs) { a.minSelf = weiPerUsei }, errSelfDelegationPowerless},
+		"an empty description":         {sei(1), func(a *createArgs) { a.description = Description{} }, errEmptyDescription},
+		"a long moniker":               {sei(1), func(a *createArgs) { a.description.Moniker = long(71) }, errDescriptionTooLong},
+		"a long identity":              {sei(1), func(a *createArgs) { a.description.Identity = long(3001) }, errDescriptionTooLong},
+		"a long website":               {sei(1), func(a *createArgs) { a.description.Website = long(141) }, errDescriptionTooLong},
+		"a long security contact":      {sei(1), func(a *createArgs) { a.description.SecurityContact = long(141) }, errDescriptionTooLong},
+		"long details":                 {sei(1), func(a *createArgs) { a.description.Details = long(281) }, errDescriptionTooLong},
+		"a max rate above one":         {sei(1), func(a *createArgs) { a.maxRate = new(big.Int).Add(dec.One(), big.NewInt(1)) }, errCommissionHuge},
+		"a rate above the max":         {sei(1), func(a *createArgs) { a.rate = percent(21) }, errCommissionGTMaxRate},
+		"a change rate above the max":  {sei(1), func(a *createArgs) { a.maxChangeRate = percent(21) }, errCommissionChangeRateGTMaxRate},
+		"a rate above a zero max rate": {sei(1), func(a *createArgs) { a.maxRate, a.maxChangeRate = new(big.Int), new(big.Int) }, errCommissionGTMaxRate},
+		"a change rate above zero max": {sei(1), func(a *createArgs) { a.rate, a.maxRate = new(big.Int), new(big.Int) }, errCommissionChangeRateGTMaxRate},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, testParams)
+			a := createArgsFor(dave)
+			tc.edit(&a)
+			requireReverts(t, h.stageCreate(dave, tc.self, a), tc.want)
+			h.requireRemoved(dave)
+			h.requireInvariants(dave)
+		})
+	}
+
+	h := newHarness(t, testParams)
+	requireReverts(t, h.createCall(dave, callOpts{}, createArgsFor(dave)), errInvalidAmount, "no value")
+	h.fund(dave, sei(1))
+	require.ErrorIs(t, h.createCall(dave, callOpts{value: sei(1), readOnly: true}, createArgsFor(dave)), errStaticCall)
+	require.ErrorIs(t, h.createCall(dave, callOpts{value: sei(1), delegateCall: true}, createArgsFor(dave)), errDelegateCall)
+	require.ErrorIs(t, h.stageCreate(val1, sei(1), createArgsFor(dave)), errValidatorExists, "val1 has a validator")
+	require.ErrorIs(t, h.stageCreate(dave, sei(1), createArgsFor(val1)), errPubkeyExists, "val1's key is taken")
+	h.requireRemoved(dave)
+	h.requireInvariants(dave)
+}
+
+func TestCreateValidatorAcceptsTheLongestDescription(t *testing.T) {
+	h := newHarness(t, testParams)
+	a := createArgsFor(dave)
+	a.description = Description{
+		Moniker:         strings.Repeat("m", maxMonikerLength),
+		Identity:        strings.Repeat("i", maxIdentityLength),
+		Website:         strings.Repeat("w", maxWebsiteLength),
+		SecurityContact: strings.Repeat("s", maxSecurityContactLength),
+		Details:         strings.Repeat("d", maxDetailsLength),
+	}
+	a.rate, a.maxRate, a.maxChangeRate = dec.One(), dec.One(), dec.One()
+	require.NoError(t, h.stageCreate(dave, sei(1), a))
+	require.Equal(t, a.description, h.validatorRecord(dave).Description)
+	require.Equal(t, dec.One(), h.validatorRecord(dave).CommissionRate)
+}
+
+func TestCreateValidatorKeepsTheVotingPowerRatio(t *testing.T) {
+	params := testParams
+	params.MaxVotingPowerRatio = new(big.Int).Div(dec.One(), big.NewInt(2))
+	params.MaxVotingPowerEnforcementThreshold = big.NewInt(1)
+	h := newHarness(t, params)
+	require.ErrorIs(t, h.stageCreate(dave, sei(51), createArgsFor(dave)), errExceedMaxVotingPower, "51 of 101")
+	h.requireRemoved(dave)
+	require.NoError(t, h.stageCreate(dave, sei(50), createArgsFor(dave)), "50 of 100")
+	h.requireInvariants(dave)
+}
+
+func TestCreateValidatorWaitsForTheFirstBondedSet(t *testing.T) {
+	h := newGenesisHarness(t, testParams)
+	require.ErrorIs(t, h.stageCreate(dave, sei(1), createArgsFor(dave)), errNotStarted)
+	require.ErrorIs(t, h.edit(val1, testDescription, keepCommissionRate, new(big.Int)), errNotStarted)
+}
+
+func TestAPendingCreateBlocksASecondOne(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(5), createArgsFor(dave)))
+	other := createArgsFor(dave)
+	other.pubkey = common.HexToHash("0x01")
+	require.ErrorIs(t, h.stageCreate(dave, sei(5), other), errValidatorExists, "dave's validator exists before its self-delegation")
+	require.ErrorIs(t, h.stageCreate(erin, sei(5), createArgsFor(dave)), errPubkeyExists, "so does its key")
+	require.NoError(t, h.stageCreate(erin, sei(5), createArgsFor(erin)))
+	h.requireInvariants(dave, erin)
+}
+
+func TestDelegationsToAValidatorPendingCreationFollowItsSelfDelegation(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(10), createArgsFor(dave)))
+	require.ErrorIs(t, h.stageUndelegate(dave, dave, sei(1)), errNoDelegation, "the self-delegation is not in effect")
+	require.NoError(t, h.stageDelegate(alice, dave, sei(5)))
+	require.NoError(t, h.stageRedelegate(val2, val2, dave, sei(1)), "a redelegation into it waits for the stake to arrive")
+	require.Equal(t, []common.Address{dave, alice, val2}, delegatorsOf(queryAll[StagedOperation](h, StagedOperationsMethod, common.Address{})))
+	h.requireInvariants(alice, dave)
+
+	h.endEpoch(0)
+	h.endEpoch(1)
+	require.Empty(t, h.failures)
+	require.Equal(t, dec.FromInt(sei(10)), h.shares(dave, dave), "the self-delegation sets the exchange rate")
+	require.Equal(t, dec.FromInt(sei(5)), h.shares(alice, dave))
+	require.Equal(t, dec.FromInt(sei(1)), h.shares(val2, dave))
+	require.Equal(t, sei(16), h.validator(dave).tokens)
+	h.requireInvariants(alice, dave)
+}
+
+func TestADroppedSelfDelegationIsRefundedAndItsValidatorRemoved(t *testing.T) {
+	h := newHarness(t, testParams)
+	var hooks hookLog
+	h.staking.Hooks = loggingHooks{&hooks}
+	require.NoError(t, h.stageCreate(dave, sei(40), createArgsFor(dave)), "40 of 90 meets no cap")
+	// The cap the end of epoch 0 adopts refuses the self-delegation when it takes
+	// effect at the end of epoch 1.
+	h.govern("MaxVotingPower", new(big.Int).Div(dec.One(), big.NewInt(3)))
+	hooks = nil
+
+	h.endEpoch(0)
+	require.Empty(t, h.failures)
+	require.Equal(t, []common.Address{val1, val2}, bondedOperators(must(EpochValidators(h.state))), "the snapshot leaves out the self-delegation that will be dropped")
+
+	h.endEpoch(1)
+	require.Len(t, h.failures, 1)
+	require.ErrorIs(t, h.failures[0], precompiles.ErrDegraded)
+	require.ErrorIs(t, h.failures[0], errExceedMaxVotingPower)
+	require.Equal(t, sei(40), h.state.GetBalance(dave), "dave's self-delegation comes back")
+	h.requireRemoved(dave)
+	require.Equal(t, hookLog{"AfterValidatorRemoved " + dave.Hex()}, hooks)
+	require.Equal(t, []validatorPower{{val1, 30}, {val2, 20}}, h.lastValidators())
+	h.requireInvariants(dave)
+
+	require.NoError(t, h.stageCreate(dave, sei(20), createArgsFor(dave)), "dave and its key are free again")
+	h.requireInvariants(dave)
+}
+
+func TestADroppedSelfDelegationKeepsAValidatorOthersDelegateTo(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(40), createArgsFor(dave)))
+	require.NoError(t, h.stageDelegate(alice, dave, sei(5)))
+	h.govern("MaxVotingPower", new(big.Int).Div(dec.One(), big.NewInt(3)))
+	h.endEpoch(0)
+	h.endEpoch(1)
+	require.Len(t, h.failures, 1)
+	require.ErrorIs(t, h.failures[0], errExceedMaxVotingPower)
+	require.Equal(t, sei(40), h.state.GetBalance(dave))
+	v := h.validator(dave)
+	require.Equal(t, sei(5), v.tokens, "alice's delegation takes effect without the self-delegation")
+	_, found := h.store().delegation(dave, dave)
+	require.False(t, found)
+	require.Equal(t, dec.FromInt(sei(5)), h.shares(alice, dave))
+	h.requireInvariants(alice, dave)
+}
+
+func TestCreateValidatorStopsAtTheMostValidators(t *testing.T) {
+	h := newHarness(t, testParams)
+	ops := make([]common.Address, 0, maxValidatorRecords)
+	for i := 3; i < maxValidatorRecords; i++ {
+		op := common.BigToAddress(big.NewInt(int64(0x10000 + i)))
+		ops = append(ops, op)
+		require.NoError(t, h.stageCreate(op, sei(1), createArgsFor(op)))
+	}
+	require.Equal(t, uint64(maxValidatorRecords), h.store().validatorSet().Len())
+	require.ErrorIs(t, h.stageCreate(dave, sei(1), createArgsFor(dave)), errTooManyValidators)
+	h.requireRemoved(dave)
+	h.requireInvariants(ops...)
+}
+
+func TestAFailingCreateHookFailsTheCall(t *testing.T) {
+	h := newHarness(t, testParams)
+	errHook := errors.New("hook failed")
+	h.staking.Hooks = failingHook{afterValidatorCreated: errHook}
+	require.ErrorIs(t, h.stageCreate(dave, sei(5), createArgsFor(dave)), errHook)
+	h.requireRemoved(dave)
+	h.requireInvariants(dave)
+}
+
+func TestEditValidatorReplacesTheDescriptionAtOnce(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(10), createArgsFor(dave)))
+	var hooks hookLog
+	h.staking.Hooks = loggingHooks{&hooks}
+	edit := Description{Moniker: "renamed", Identity: doNotModify, SecurityContact: doNotModify, Details: doNotModify}
+	require.NoError(t, h.edit(dave, edit, keepCommissionRate, new(big.Int)))
+
+	got := h.validatorRecord(dave)
+	require.Equal(t, Description{
+		Moniker:         "renamed",
+		Identity:        testDescription.Identity,
+		SecurityContact: testDescription.SecurityContact,
+		Details:         testDescription.Details,
+	}, got.Description, "a field that is not "+doNotModify+" replaces the stored one, even when empty")
+	require.Equal(t, percent(10), got.CommissionRate)
+	require.Equal(t, sei(1), got.MinSelfDelegation)
+	require.Empty(t, hooks, "only a commission change calls BeforeValidatorModified")
+
+	log := h.state.logs[len(h.state.logs)-1]
+	require.Equal(t, []common.Hash{ABI.Events[EditValidatorEvent].ID, addressTopic(dave)}, log.Topics)
+	data, err := ABI.Events[EditValidatorEvent].Inputs.NonIndexed().Unpack(log.Data)
+	require.NoError(t, err)
+	require.Equal(t, []interface{}{percent(10), sei(1)}, data)
+
+	require.NoError(t, h.edit(dave, keepDescription, keepCommissionRate, new(big.Int)))
+	require.Equal(t, got, h.validatorRecord(dave), "keeping every field changes nothing")
+	h.requireInvariants(dave)
+}
+
+func TestEditValidatorChangesTheCommissionRateOnceADay(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(10), createArgsFor(dave)))
+	var hooks hookLog
+	h.staking.Hooks = loggingHooks{&hooks}
+
+	require.ErrorIs(t, h.edit(dave, keepDescription, percent(11), new(big.Int)), errCommissionUpdateTime, "the rate was set at creation")
+	h.time += day - second
+	require.ErrorIs(t, h.edit(dave, keepDescription, percent(11), new(big.Int)), errCommissionUpdateTime)
+	h.time += second
+	require.NoError(t, h.edit(dave, keepDescription, percent(11), new(big.Int)))
+	got := h.validatorRecord(dave)
+	require.Equal(t, percent(11), got.CommissionRate)
+	require.Equal(t, h.time, got.CommissionUpdateTime)
+	require.Equal(t, hookLog{"BeforeValidatorModified " + dave.Hex()}, hooks)
+	require.ErrorIs(t, h.edit(dave, keepDescription, percent(11), new(big.Int)), errCommissionUpdateTime)
+
+	h.time += day
+	require.ErrorIs(t, h.edit(dave, keepDescription, percent(21), new(big.Int)), errCommissionGTMaxRate)
+	require.ErrorIs(t, h.edit(dave, keepDescription, percent(13), new(big.Int)), errCommissionGTMaxChangeRate, "a rise of 2%")
+	require.NoError(t, h.edit(dave, keepDescription, percent(12), new(big.Int)))
+	h.time += day
+	require.NoError(t, h.edit(dave, keepDescription, new(big.Int), new(big.Int)), "a fall is not bounded by the max change rate")
+	require.Zero(t, h.validatorRecord(dave).CommissionRate.Sign())
+
+	require.ErrorIs(t, h.edit(val1, keepDescription, percent(1), new(big.Int)), errCommissionGTMaxRate, "a genesis validator's max rate is zero")
+	h.requireInvariants(dave)
+}
+
+func TestEditValidatorRaisesTheMinimumSelfDelegation(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(10), createArgsFor(dave)))
+	require.ErrorIs(t, h.edit(dave, keepDescription, keepCommissionRate, sei(2)), errSelfDelegationBelowMinimum, "it holds no tokens yet")
+	h.endEpoch(0)
+	h.endEpoch(1)
+
+	require.ErrorIs(t, h.edit(dave, keepDescription, keepCommissionRate, sei(1)), errMinSelfDelegationDecreased, "the minimum stays")
+	require.ErrorIs(t, h.edit(dave, keepDescription, keepCommissionRate, new(big.Int).Sub(sei(1), weiPerUsei)), errMinSelfDelegationDecreased)
+	require.ErrorIs(t, h.edit(dave, keepDescription, keepCommissionRate, new(big.Int).Add(sei(10), weiPerUsei)), errSelfDelegationBelowMinimum)
+	require.NoError(t, h.edit(dave, keepDescription, keepCommissionRate, sei(10)), "as much as its tokens")
+	require.Equal(t, sei(10), h.validator(dave).minSelfDelegation)
+
+	require.NoError(t, h.delegate(alice, dave, sei(5)))
+	require.NoError(t, h.edit(dave, keepDescription, keepCommissionRate, sei(15)), "its tokens count every delegator's stake, as x/staking's do")
+	require.NoError(t, h.edit(dave, keepDescription, keepCommissionRate, new(big.Int)), "zero keeps the minimum")
+	require.Equal(t, sei(15), h.validatorRecord(dave).MinSelfDelegation)
+	h.requireInvariants(alice, dave)
+}
+
+func TestEditValidatorRejectsBadCalls(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(10), createArgsFor(dave)))
+	before := h.validatorRecord(dave)
+
+	require.ErrorIs(t, h.edit(alice, testDescription, keepCommissionRate, new(big.Int)), errNoValidatorFound)
+	requireReverts(t, h.edit(dave, Description{}, keepCommissionRate, new(big.Int)), errEmptyDescription)
+	requireReverts(t, h.edit(dave, Description{Details: strings.Repeat("x", maxDetailsLength+1)}, keepCommissionRate, new(big.Int)), errDescriptionTooLong)
+	requireReverts(t, h.edit(dave, keepDescription, new(big.Int).Add(dec.One(), big.NewInt(1)), new(big.Int)), errCommissionHuge)
+	requireReverts(t, h.edit(dave, keepDescription, keepCommissionRate, big.NewInt(1)), errInvalidAmount)
+	h.fund(dave, sei(1))
+	require.ErrorIs(t, h.call(dave, callOpts{value: sei(1)}, EditValidatorMethod, keepDescription, keepCommissionRate, new(big.Int)), errNonPayable)
+	require.ErrorIs(t, h.call(dave, callOpts{readOnly: true}, EditValidatorMethod, keepDescription, keepCommissionRate, new(big.Int)), errStaticCall)
+	require.ErrorIs(t, h.call(dave, callOpts{delegateCall: true}, EditValidatorMethod, keepDescription, keepCommissionRate, new(big.Int)), errDelegateCall)
+
+	h.time += day
+	errHook := errors.New("hook failed")
+	h.staking.Hooks = failingHook{beforeValidatorModified: errHook}
+	require.ErrorIs(t, h.edit(dave, Description{Moniker: "renamed"}, percent(11), new(big.Int)), errHook, "a failing hook fails the call")
+	require.Equal(t, before, h.validatorRecord(dave), "nothing changes")
+	h.requireInvariants(dave)
+}
+
+func TestGenesisValidatorsCountTowardTheMostValidators(t *testing.T) {
+	g := Genesis{Params: testParams}
+	for i := range maxValidatorRecords + 1 {
+		op := common.BigToAddress(big.NewInt(int64(0x10000 + i)))
+		g.Validators = append(g.Validators, GenesisValidator{Operator: op, ConsensusPubkey: common.BytesToHash(op[:]), SelfDelegation: sei(1), MinSelfDelegation: sei(1)})
+	}
+	require.ErrorIs(t, g.Validate(), errTooManyValidators)
+	g.Validators = g.Validators[:maxValidatorRecords]
+	require.NoError(t, g.Validate())
+}
+
+func delegatorsOf(ops []StagedOperation) []common.Address {
+	out := make([]common.Address, len(ops))
+	for i, op := range ops {
+		out[i] = op.Delegator
+	}
+	return out
+}
+
+func bondedOperators(set []BondedValidator) []common.Address {
+	out := make([]common.Address, len(set))
+	for i, v := range set {
+		out[i] = v.Operator
+	}
+	return out
+}

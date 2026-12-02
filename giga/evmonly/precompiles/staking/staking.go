@@ -3,20 +3,25 @@
 // storage at Address. It applies its own copy of the params precompile's
 // staking subspace.
 //
-// It serves delegate, redelegate and undelegate, and queries of validators,
-// delegations, unbonding delegations, staged operations, the pool and its
-// params. A delegate, redelegate or undelegate is staged when called and takes
-// effect at the end of the epoch after the one it is called in. Delegations,
-// the validator set and the params staking applies change only at an epoch's
-// end, where EndBlock applies the staged operations due, updates the bonded
-// set, completes matured validators, adopts the params precompile's staking
-// params and snapshots the bonded set; every EndBlock completes matured
-// unbondings and redelegations. Unlike x/staking, it never jails a validator,
-// so an operator may hold less than its minimum self-delegation; a validator
-// finishes unbonding at the first epoch's end after its unbonding time; a
-// param change takes effect at the first epoch's end after it is made; its
-// queues are first-in first-out, so an entry never completes before one queued
-// ahead of it; and it does not slash unbonding or redelegation entries.
+// It serves createValidator, editValidator, delegate, redelegate and
+// undelegate, and queries of validators, delegations, unbonding delegations,
+// staged operations, the pool and its params. A delegate, redelegate or
+// undelegate is staged when called and takes effect at the end of the epoch
+// after the one it is called in. createValidator creates its validator when
+// called, holding no stake, and stages its self-delegation as a delegate;
+// editValidator takes effect when called. Delegations, validators' stake, the
+// bonded set and the params staking applies change only at an epoch's end,
+// where EndBlock applies the staged operations due, updates the bonded set,
+// completes matured validators, adopts the params precompile's staking params
+// and snapshots the bonded set; every EndBlock completes matured unbondings and
+// redelegations. Unlike x/staking, it never jails a validator, so an operator
+// may hold less than its minimum self-delegation; a validator finishes
+// unbonding at the first epoch's end after its unbonding time; a param change
+// takes effect at the first epoch's end after it is made; its queues are
+// first-in first-out, so an entry never completes before one queued ahead of
+// it; it does not slash unbonding or redelegation entries; a validator is
+// created only with a self-delegation worth consensus power, and only while
+// fewer than maxValidatorRecords exist; and it has no minimum commission rate.
 package staking
 
 import (
@@ -49,6 +54,8 @@ var ABI = func() abi.ABI {
 var (
 	// Each is found by signature: ABI suffixes every overload of a name but the
 	// first solc lists, and solc, not this package, picks that order.
+	CreateValidatorMethod      = methodNamed("createValidator(bytes32,(string,string,string,string,string),uint256,uint256,uint256,uint256)")
+	EditValidatorMethod        = methodNamed("editValidator((string,string,string,string,string),uint256,uint256)")
 	DelegateMethod             = methodNamed("delegate(address)")
 	RedelegateMethod           = methodNamed("redelegate(address,address,uint256)")
 	UndelegateMethod           = methodNamed("undelegate(address,uint256)")
@@ -77,9 +84,11 @@ func methodNamed(sig string) string {
 
 // Events.
 const (
-	DelegateEvent   = "Delegate"
-	RedelegateEvent = "Redelegate"
-	UndelegateEvent = "Undelegate"
+	CreateValidatorEvent = "CreateValidator"
+	EditValidatorEvent   = "EditValidator"
+	DelegateEvent        = "Delegate"
+	RedelegateEvent      = "Redelegate"
+	UndelegateEvent      = "Undelegate"
 )
 
 const authzUnsupported = "staking authorizations are not supported"
@@ -103,6 +112,9 @@ var retiredMethods = map[string]string{
 	"unbondingDelegation(address,string)":                        "unbondingDelegation(address,string) is not supported; use unbondingDelegation(address,address) with the validator's operator address",
 	"delegatorValidator(address,string)":                         "delegatorValidator(address,string) is not supported; use delegatorValidator(address,address) with the validator's operator address",
 	"historicalInfo(int64)":                                      "historicalInfo(int64) is not supported; staking keeps no historical info",
+
+	"createValidator(string,string,string,string,string,uint256)": "createValidator(string,string,string,string,string,uint256) is not supported; use createValidator(bytes32,(string,string,string,string,string),uint256,uint256,uint256,uint256) with a 32-byte ed25519 consensus key, 1e18-scaled commission rates and a minimum self-delegation in wei",
+	"editValidator(string,string,uint256)":                        "editValidator(string,string,uint256) is not supported; use editValidator((string,string,string,string,string),uint256,uint256) with a 1e18-scaled commission rate and a minimum self-delegation in wei",
 }
 
 // Flat per-call gas, as V2's pcommon.DefaultGasCost prices it from the
@@ -213,6 +225,10 @@ func (p Precompile) Run(ctx *precompiles.Context, input []byte) ([]byte, error) 
 	}
 
 	switch method.Name {
+	case CreateValidatorMethod:
+		return p.createValidatorCall(ctx, s, method, args)
+	case EditValidatorMethod:
+		return p.editValidatorCall(ctx, s, method, args)
 	case DelegateMethod:
 		return p.delegateCall(ctx, s, method, args)
 	case RedelegateMethod:
@@ -234,12 +250,17 @@ func methodOf(input []byte) (*abi.Method, error) {
 	return method, nil
 }
 
-// argChecks range-check each method's arguments, and delegate's value, before
-// it reads state. A failure reverts the call with the error's message.
+// argChecks range-check each method's arguments, and the value of delegate and
+// createValidator, before it reads state. A failure reverts the call with the
+// error's message.
 var argChecks = map[string]func(ctx *precompiles.Context, args []interface{}) error{
-	DelegateMethod:   func(ctx *precompiles.Context, _ []interface{}) error { return checkAmount(ctx.ApparentValue) },
-	RedelegateMethod: func(_ *precompiles.Context, args []interface{}) error { return checkAmount(args[2].(*big.Int)) },
-	UndelegateMethod: func(_ *precompiles.Context, args []interface{}) error { return checkAmount(args[1].(*big.Int)) },
+	CreateValidatorMethod: func(ctx *precompiles.Context, args []interface{}) error {
+		return createValidatorArgsOf(ctx, args).check()
+	},
+	EditValidatorMethod: func(_ *precompiles.Context, args []interface{}) error { return editValidatorArgsOf(args).check() },
+	DelegateMethod:      func(ctx *precompiles.Context, _ []interface{}) error { return checkAmount(ctx.ApparentValue) },
+	RedelegateMethod:    func(_ *precompiles.Context, args []interface{}) error { return checkAmount(args[2].(*big.Int)) },
+	UndelegateMethod:    func(_ *precompiles.Context, args []interface{}) error { return checkAmount(args[1].(*big.Int)) },
 	ValidatorsMethod: func(_ *precompiles.Context, args []interface{}) error {
 		if err := checkStatusFilter(args[0].(uint8)); err != nil {
 			return err
