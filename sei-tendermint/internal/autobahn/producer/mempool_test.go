@@ -14,7 +14,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -299,11 +298,14 @@ func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp
 	registry, keys := epoch.GenRegistry(rng, n)
 	store := blockstore.NewTestStore(t)
 	dataState := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
-	consensusState := utils.OrPanic1(consensus.NewState(&consensus.Config{
+	var consensusState *consensus.State
+	consensusState = utils.OrPanic1(consensus.NewState(&consensus.Config{
+		SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
+			return consensusState.Avail().TestWaitForLaneQCs(ctx, spec)
+		},
 		Key:                keys[0],
 		ViewTimeout:        func(types.View) time.Duration { return time.Hour },
 		ProposalTimeout:    time.Hour,
-		MaxRate:            rate.Every(consensus.TestMinRoadBlockInterval),
 		PersistentStateDir: utils.None[string](),
 	}, dataState))
 	evm := abevm.NewProxy(app)
