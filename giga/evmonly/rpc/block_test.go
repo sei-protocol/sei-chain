@@ -1036,16 +1036,16 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	store := evmonly.NewMemoryStore(state)
 	// The context a call at header's block runs at, taking PREVRANDAO from the mix digest as the
 	// application does.
-	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
+	blockContext := func(ref abevm.BlockRef) evmonly.BlockContext {
 		return evmonly.BlockContext{
-			Number:      header.Number.Uint64(),
-			Time:        header.Time,
+			Number:      uint64(ref.Height),
+			UnixNano:    ref.UnixNano,
 			GasLimit:    traceGasLimit,
 			ChainID:     big.NewInt(traceChainID),
 			BaseFee:     new(big.Int),
 			BlobBaseFee: new(big.Int),
-			ParentHash:  header.ParentHash,
-			PrevRandao:  header.MixDigest,
+			ParentHash:  ref.ParentHash,
+			PrevRandao:  ref.PrevRandao,
 		}
 	}
 	receipts := evmonly.NewMemoryReceiptStore()
@@ -1053,10 +1053,10 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	subscribed := make(chan struct{}, 1)
 	backend := pastBlocksBackend(head)
 	backend.chainConfig = func() *params.ChainConfig { return &chainConfig }
-	backend.callAt = func(ctx context.Context, msg *core.Message, header *ethtypes.Header) (*core.ExecutionResult, error) {
+	backend.callAt = func(ctx context.Context, msg *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
 		view := store.OpenView()
 		defer view.Close()
-		return executor.CallAt(ctx, view, blockContext(header), msg, abevm.CallOverrides{})
+		return executor.CallAt(ctx, view, blockContext(ref), msg, abevm.CallOverrides{})
 	}
 	backend.blockNumberUpdates = receipts.Head
 	backend.waitForEvmBlock = func(ctx context.Context, height int64) (*abevm.EvmBlock, error) {

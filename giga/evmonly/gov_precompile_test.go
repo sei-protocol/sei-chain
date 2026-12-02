@@ -88,7 +88,7 @@ func TestGovPrecompileThroughExecutor(t *testing.T) {
 	// An empty block at the end of the voting period passes the proposal.
 	afterVoting := new(big.Int).Set(state.GetBalance(sender))
 	block.Number++
-	block.Time += 100
+	block.UnixNano += uint64(100 * time.Second)
 	result, err = NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block})
 	require.NoError(t, err)
 	state.ApplyChangeSet(result.ChangeSet)
@@ -335,7 +335,7 @@ func TestGovDropsAFullBlockOfProposalsInOneEndBlock(t *testing.T) {
 	state.ApplyChangeSet(res.ChangeSet)
 
 	block.Number++
-	block.Time += 60
+	block.UnixNano += uint64(60 * time.Second)
 	res, err = NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block})
 	require.NoError(t, err)
 	state.ApplyChangeSet(res.ChangeSet)

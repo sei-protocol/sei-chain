@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -137,7 +138,7 @@ func (s *occScenario) genesis() *MemoryState {
 func (s *occScenario) block(t testing.TB, number uint64) BlockRequest {
 	ctx := blockContext(s.chainID)
 	ctx.Number = number
-	ctx.Time = number
+	ctx.UnixNano = number * uint64(time.Second)
 	// A long block needs more than the default limit to fit its transfers.
 	ctx.GasLimit = max(ctx.GasLimit, uint64(s.profile.blockTxs)*2*params.TxGas) //nolint:gosec // the block size is positive.
 	txs := make([]abevm.RawTx, 0, s.profile.blockTxs)

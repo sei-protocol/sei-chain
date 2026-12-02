@@ -658,9 +658,9 @@ func TestBlockContextTimestampIsDeterministic(t *testing.T) {
 	cfg, err := parseConfig([]string{"--metrics-addr=", "--blocks=1"})
 	require.NoError(t, err)
 
-	require.Equal(t, defaultGenesisTimestamp+10, scenarios.BlockContext(scenarioConfig(cfg), 10).Time)
-	require.Equal(t, scenarios.BlockContext(scenarioConfig(cfg), 10).Time, scenarios.BlockContext(scenarioConfig(cfg), 10).Time)
-	require.Less(t, scenarios.BlockContext(scenarioConfig(cfg), 10).Time, scenarios.BlockContext(scenarioConfig(cfg), 11).Time)
+	require.Equal(t, defaultGenesisTimestamp+10, scenarios.BlockContext(scenarioConfig(cfg), 10).Unix())
+	require.Equal(t, scenarios.BlockContext(scenarioConfig(cfg), 10).Unix(), scenarios.BlockContext(scenarioConfig(cfg), 10).Unix())
+	require.Less(t, scenarios.BlockContext(scenarioConfig(cfg), 10).Unix(), scenarios.BlockContext(scenarioConfig(cfg), 11).Unix())
 }
 
 func TestQueueSizeDefaultPersistQueueOverflowValidation(t *testing.T) {

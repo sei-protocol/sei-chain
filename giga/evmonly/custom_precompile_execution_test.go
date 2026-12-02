@@ -2,19 +2,24 @@ package evmonly
 
 import (
 	"crypto/ecdsa"
+	"fmt"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/export"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 var registeredPrecompileAddress = common.HexToAddress("0x0000000000000000000000000000000000001006")
@@ -60,6 +65,106 @@ func TestRegisteredCustomPrecompileRuns(t *testing.T) {
 	require.Equal(t, params.TxGas+params.TxDataNonZeroGasEIP2028+1_000+params.ColdSloadCostEIP2929+SstoreSetGas, result.Txs[0].GasUsed)
 	state.ApplyChangeSet(result.ChangeSet)
 	require.Equal(t, common.BytesToHash([]byte{0x2a}), state.GetState(registeredPrecompileAddress, common.Hash{}))
+}
+
+// blockTimeRecorder writes the block time it sees, in Unix nanoseconds, to its storage slot 0.
+type blockTimeRecorder struct{}
+
+func (blockTimeRecorder) RequiredGas([]byte) uint64 { return 1_000 }
+
+func (blockTimeRecorder) Run(ctx *precompiles.Context, _ []byte) ([]byte, error) {
+	ctx.State.SetState(ctx.Address, common.Hash{}, common.BigToHash(new(big.Int).SetUint64(ctx.Block.UnixNano)))
+	return nil, nil
+}
+
+func TestRegisteredCustomPrecompileSeesNanosecondBlockTime(t *testing.T) {
+	chainID := big.NewInt(testChainID)
+	key, err := crypto.HexToECDSA(behaviorAnvilKey0)
+	require.NoError(t, err)
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+
+	state := NewMemoryState()
+	state.SetBalance(sender, big.NewInt(behaviorSenderFunds))
+	raw := signLegacyTxWithGasPrice(t, key, chainID, 0, &registeredPrecompileAddress, big.NewInt(0), nil, 100_000, big.NewInt(1))
+
+	block := blockContext(chainID)
+	block.UnixNano = 1_700_000_000_123_456_789
+	registry := precompiles.NewStaticRegistry(map[common.Address]precompiles.Contract{
+		registeredPrecompileAddress: blockTimeRecorder{},
+	})
+	result, err := NewExecutor(Config{
+		MinGasPrice:       big.NewInt(0),
+		CustomPrecompiles: registry,
+	}, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: []abevm.RawTx{raw}})
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), result.Txs[0].Status)
+	state.ApplyChangeSet(result.ChangeSet)
+	require.Equal(t, big.NewInt(1_700_000_000_123_456_789), state.GetState(registeredPrecompileAddress, common.Hash{}).Big())
+}
+
+// blockTimeChecker fails unless the block time it sees, in Unix nanoseconds, is want.
+type blockTimeChecker struct{ want uint64 }
+
+func (blockTimeChecker) RequiredGas([]byte) uint64 { return 1_000 }
+
+func (c blockTimeChecker) Run(ctx *precompiles.Context, _ []byte) ([]byte, error) {
+	if ctx.Block.UnixNano != c.want {
+		return nil, fmt.Errorf("block time %d, want %d", ctx.Block.UnixNano, c.want)
+	}
+	return nil, nil
+}
+
+func TestEstimateGasCustomPrecompileSeesNanosecondBlockTime(t *testing.T) {
+	chainID := big.NewInt(testChainID)
+	sender := testAddress(0xa1)
+	state := NewMemoryState()
+	state.SetBalance(sender, big.NewInt(behaviorSenderFunds))
+
+	block := blockContext(chainID)
+	block.UnixNano = 1_700_000_000_123_456_789
+	registry := precompiles.NewStaticRegistry(map[common.Address]precompiles.Contract{
+		registeredPrecompileAddress: blockTimeChecker{want: block.UnixNano},
+	})
+	executor := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: registry},
+		withTestStores(NewMemoryStore(state), NewMemoryReceiptStore()))
+
+	_, _, err := executor.EstimateGas(t.Context(), block, callMessage(sender, &registeredPrecompileAddress), 0)
+	require.NoError(t, err)
+}
+
+// A block time override reaches a precompile under eth_call and eth_estimateGas as that whole second,
+// in nanoseconds, replacing the block's own sub-second time.
+func TestCallOverrideTimeReachesCustomPrecompile(t *testing.T) {
+	chainID := big.NewInt(testChainID)
+	sender := testAddress(0xa1)
+	state := NewMemoryState()
+	state.SetBalance(sender, big.NewInt(behaviorSenderFunds))
+	store := NewMemoryStore(state)
+
+	block := blockContext(chainID)
+	block.UnixNano = 1_700_000_000_123_456_789
+	overridden := hexutil.Uint64(1_800_000_000)
+	overrides := abevm.CallOverrides{Block: utils.Some(export.BlockOverrides{Time: &overridden})}
+	registry := precompiles.NewStaticRegistry(map[common.Address]precompiles.Contract{
+		registeredPrecompileAddress: blockTimeChecker{want: uint64(overridden) * uint64(time.Second)},
+	})
+	executor := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: registry},
+		withTestStores(store, NewMemoryReceiptStore()))
+
+	t.Run("eth_call", func(t *testing.T) {
+		view := store.OpenView()
+		defer view.Close()
+		result, err := executor.CallAt(t.Context(), view, block, callMessage(sender, &registeredPrecompileAddress), overrides)
+		require.NoError(t, err)
+		require.NoError(t, result.Err)
+	})
+
+	t.Run("eth_estimateGas", func(t *testing.T) {
+		view := store.OpenView()
+		defer view.Close()
+		_, _, err := executor.EstimateGasAt(t.Context(), view, block, callMessage(sender, &registeredPrecompileAddress), 0, overrides)
+		require.NoError(t, err)
+	})
 }
 
 // slotReader reads its storage slots 0 through input[0]-1, then slot 0 again.

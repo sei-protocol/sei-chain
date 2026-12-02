@@ -254,7 +254,7 @@ func (e *Executor) PrepareBlock(req BlockRequest) (PreparedBlock, error) {
 	if err := validateBlockContext(e.chainConfig(req.Context), req.Context); err != nil {
 		return PreparedBlock{}, err
 	}
-	signer := ethtypes.MakeSigner(e.chainConfig(req.Context), new(big.Int).SetUint64(req.Context.Number), req.Context.Time)
+	signer := ethtypes.MakeSigner(e.chainConfig(req.Context), new(big.Int).SetUint64(req.Context.Number), req.Context.Unix())
 	resolved, err := abevm.NewSigner(signer, 0, e.cfg.ParseWorkers).ParseTxs(req.Txs)
 	if err != nil {
 		return PreparedBlock{}, err
@@ -267,7 +267,7 @@ func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, 
 	if err := validateBlockContext(e.chainConfig(block), block); err != nil {
 		return PreparedBlock{}, err
 	}
-	signer := abevm.NewSigner(ethtypes.MakeSigner(e.chainConfig(block), new(big.Int).SetUint64(block.Number), block.Time), 0, e.cfg.ParseWorkers)
+	signer := abevm.NewSigner(ethtypes.MakeSigner(e.chainConfig(block), new(big.Int).SetUint64(block.Number), block.Unix()), 0, e.cfg.ParseWorkers)
 	for i, tx := range txs {
 		if err := validateSupportedTx(tx.Transaction()); err != nil {
 			return PreparedBlock{}, fmt.Errorf("parse tx %d: %w", i, err)
@@ -624,7 +624,8 @@ func EVMBlockContext(ctx BlockContext, history HistoryReader) vm.BlockContext {
 		Coinbase:    ctx.Coinbase,
 		GasLimit:    ctx.GasLimit,
 		BlockNumber: new(big.Int).SetUint64(ctx.Number),
-		Time:        ctx.Time,
+		Time:        ctx.Unix(),
+		SeiTimeNano: ctx.UnixNano,
 		Difficulty:  new(big.Int),
 		BaseFee:     baseFee,
 		BlobBaseFee: blobBaseFee,
@@ -740,7 +741,7 @@ func validateBlockContext(chainConfig *params.ChainConfig, ctx BlockContext) err
 	if ctx.GasLimit == 0 {
 		return errInvalidBlockGasLimit
 	}
-	if !chainConfig.IsCancun(new(big.Int).SetUint64(ctx.Number), ctx.Time) {
+	if !chainConfig.IsCancun(new(big.Int).SetUint64(ctx.Number), ctx.Unix()) {
 		return errPreCancunBlock
 	}
 	if ctx.BaseFee == nil {

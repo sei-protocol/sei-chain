@@ -85,7 +85,7 @@ type GasMeter interface {
 // BlockContext is the block data custom precompiles may read.
 type BlockContext struct {
 	Number      uint64
-	UnixNano    uint64 // block time in Unix nanoseconds, a whole second until CON-572
+	UnixNano    uint64 // block time in Unix nanoseconds
 	ChainID     *big.Int
 	BaseFee     *big.Int
 	BlobBaseFee *big.Int
