@@ -17,12 +17,6 @@ type record struct {
 	Aliases []*litttypes.SecondaryKey
 }
 
-// DecodeBlock decodes a road block from the bytes ReadBlockRecord returns. It returns an error if they are truncated
-// or disagree with the block they hold.
-func DecodeBlock(value []byte) (*types.RoadBlock, error) {
-	return decodeBlock(value)
-}
-
 // encodeBlock encodes a complete road block with QC, hash, and lane-block aliases.
 // It panics if the encoded record exceeds the uint32 size limit.
 func encodeBlock(block *types.RoadBlock) record {
@@ -106,8 +100,8 @@ func consumeValue(value []byte) ([]byte, []byte, error) {
 	return value[:length], value[length:], nil
 }
 
-// decodeBlock decodes a road block and validates its stored height and hash.
-func decodeBlock(value []byte) (*types.RoadBlock, error) {
+// DecodeBlock decodes a road block and validates its stored height and hash.
+func DecodeBlock(value []byte) (*types.RoadBlock, error) {
 	if len(value) < 8 {
 		return nil, fmt.Errorf("truncated road height")
 	}
