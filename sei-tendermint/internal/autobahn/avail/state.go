@@ -35,10 +35,6 @@ type Config struct {
 	Key types.SecretKey
 	// PersistentStateDir is None when persistence is disabled for tests.
 	PersistentStateDir utils.Option[string]
-	// AllowEmptyProposal permits constructing proposals without lane QCs.
-	// It affects only proposal construction; validation accepts empty proposals regardless.
-	// Setting it to false is for tests only.
-	AllowEmptyProposal bool
 }
 
 // State represents the Data Availability Plane and Ordered Event Log.
@@ -540,45 +536,44 @@ func (s *State) WaitForCapacity(ctx context.Context, lane types.LaneID, toProduc
 	return nil
 }
 
-// GetLaneQCs returns lane QCs for a proposal at idx, or None if idx is stale.
-// It returns an error if idx is ahead of the current consensus height.
-// Unless AllowEmptyProposal is set, it waits until at least one QC is available or idx becomes stale.
-func (s *State) GetLaneQCs(ctx context.Context, idx types.RoadHeight) (utils.Option[map[types.LaneID]*types.LaneQC], error) {
-	none := utils.None[map[types.LaneID]*types.LaneQC]()
-	// Lane QCs are intentionally NOT included in the ConsensusSpec, so that they
-	// can be fetched separately for each consensus view.
-	for inner, ctrl := range s.inner.Lock() {
-		for {
-			spec := inner.consensusSpec.Load()
-			if idx > spec.Height() {
-				return none, fmt.Errorf("requested road height %d is ahead of consensus height %d", idx, spec.Height())
-			}
-			if idx < spec.Height() {
-				return none, nil
-			}
-			laneQCs := map[types.LaneID]*types.LaneQC{}
-			for lane := range spec.Epoch.Committee().Lanes().All() {
-				first := types.LaneRangeOpt(spec.CommitQC, lane).Next()
-				votes := inner.lanes[lane].votes[spec.Epoch.EpochIndex()]
-				for i := range types.LaneHeight(types.MaxLaneRangeInProposal) {
-					if entry, ok := votes.q[first+i]; ok {
-						if qc, ok := entry.qc.Get(); ok {
-							laneQCs[lane] = qc
-							continue
-						}
-					}
-					break
+// GetLaneQCs returns the available lane QCs for a proposal at idx.
+// Load ConsensusSpec() first, then call GetLaneQCs with that spec's Height().
+// It returns None if the height has advanced past idx between the two calls,
+// and an error if idx is ahead of the current height. Some with an empty map
+// means the height still matches but no lane QCs are available.
+// Lane QCs are intentionally NOT included in the ConsensusSpec, so that they
+// can be fetched separately for each consensus view.
+func (s *State) GetLaneQCs(idx types.RoadHeight) (utils.Option[map[types.LaneID]*types.LaneQC], error) {
+	laneQCs := map[types.LaneID]*types.LaneQC{}
+	for inner := range s.inner.Lock() {
+		spec := inner.consensusSpec.Load()
+		if idx > spec.Height() {
+			return utils.None[map[types.LaneID]*types.LaneQC](), fmt.Errorf("requested road height %d is ahead of consensus height %d", idx, spec.Height())
+		}
+		if idx < spec.Height() {
+			return utils.None[map[types.LaneID]*types.LaneQC](), nil
+		}
+		laneQCs = inner.laneQCs(spec)
+	}
+	return utils.Some(laneQCs), nil
+}
+
+func (i *inner) laneQCs(spec types.ConsensusSpec) map[types.LaneID]*types.LaneQC {
+	laneQCs := map[types.LaneID]*types.LaneQC{}
+	for lane := range spec.Epoch.Committee().Lanes().All() {
+		first := types.LaneRangeOpt(spec.CommitQC, lane).Next()
+		votes := i.lanes[lane].votes[spec.Epoch.EpochIndex()]
+		for i := range types.LaneHeight(types.MaxLaneRangeInProposal) {
+			if entry, ok := votes.q[first+i]; ok {
+				if qc, ok := entry.qc.Get(); ok {
+					laneQCs[lane] = qc
+					continue
 				}
 			}
-			if s.cfg.AllowEmptyProposal || len(laneQCs) > 0 {
-				return utils.Some(laneQCs), nil
-			}
-			if err := ctrl.Wait(ctx); err != nil {
-				return none, err
-			}
+			break
 		}
 	}
-	panic("unreachable")
+	return laneQCs
 }
 
 // LaneTip is how far one lane's blocks have reached on this node.

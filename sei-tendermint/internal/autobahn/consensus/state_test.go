@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"testing"
 	"time"
-
-	"golang.org/x/time/rate"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -53,11 +50,11 @@ func newTestStateWith(
 		key = pick(registry, keys)
 	}
 	s := utils.OrPanic1(NewState(&Config{
-		AllowEmptyProposal: true,
-		Key:                key,
-		ViewTimeout:        timeout.Or(hourTimeout),
-		ProposalTimeout:    time.Hour,
-		MaxRate:            rate.Every(TestMinRoadBlockInterval),
+		SpecLimiter:     TestSpecLimiter(),
+		Key:             key,
+		ViewTimeout:     timeout.Or(hourTimeout),
+		ProposalTimeout: time.Hour,
+
 		PersistentStateDir: utils.None[string](),
 	}, newTestDataState(t, registry)))
 	return s, keys, registry
@@ -245,11 +242,11 @@ func TestNewStateRejectsNonPositiveProposalTimeout(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 3)
 	for _, timeout := range []time.Duration{0, -time.Millisecond} {
 		_, err := NewState(&Config{
-			AllowEmptyProposal: true,
-			Key:                keys[0],
-			ViewTimeout:        hourTimeout,
-			ProposalTimeout:    timeout,
-			MaxRate:            rate.Every(TestMinRoadBlockInterval),
+			SpecLimiter:     TestSpecLimiter(),
+			Key:             keys[0],
+			ViewTimeout:     hourTimeout,
+			ProposalTimeout: timeout,
+
 			PersistentStateDir: utils.None[string](),
 		}, newTestDataState(t, registry))
 		require.Error(t, err)
@@ -1228,11 +1225,11 @@ func TestVoteTimeoutPrepareQC_PersistedRestart(t *testing.T) {
 
 	makeCfg := func() *Config {
 		return &Config{
-			AllowEmptyProposal: true,
-			Key:                keys[0],
-			ViewTimeout:        func(types.View) time.Duration { return time.Hour },
-			ProposalTimeout:    time.Hour,
-			MaxRate:            rate.Every(TestMinRoadBlockInterval),
+			SpecLimiter:     TestSpecLimiter(),
+			Key:             keys[0],
+			ViewTimeout:     func(types.View) time.Duration { return time.Hour },
+			ProposalTimeout: time.Hour,
+
 			PersistentStateDir: utils.Some(dir),
 		}
 	}
@@ -1404,23 +1401,6 @@ func gathered(t *testing.T, name string, labels map[string]string) int64 {
 	return 0
 }
 
-func TestNewStateRejectsInvalidMaxRate(t *testing.T) {
-	for _, limit := range []rate.Limit{0, -1, rate.Limit(math.NaN()), rate.Limit(math.Inf(1))} {
-		t.Run(fmt.Sprint(limit), func(t *testing.T) {
-			rng := utils.TestRng()
-			registry, keys := epoch.GenRegistry(rng, 3)
-			_, err := NewState(&Config{
-				AllowEmptyProposal: true,
-				Key:                keys[0],
-				ViewTimeout:        hourTimeout,
-				ProposalTimeout:    time.Hour,
-				MaxRate:            limit,
-			}, newTestDataState(t, registry))
-			require.Error(t, err)
-		})
-	}
-}
-
 // A replica signs a CommitVote for a PrepareQC only when its header names the tip CommitQC as parent.
 func TestPushPrepareQCRejectsAWrongParent(t *testing.T) {
 	e := newLiveEnv(t, utils.TestRng())
@@ -1474,8 +1454,8 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 	var states []*State
 	for _, key := range keys {
 		state := utils.OrPanic1(NewState(&Config{
-			AllowEmptyProposal: true,
-			Key:                key, ViewTimeout: hourTimeout, ProposalTimeout: time.Hour, MaxRate: rate.Every(TestMinRoadBlockInterval),
+			SpecLimiter: TestSpecLimiter(),
+			Key:         key, ViewTimeout: hourTimeout, ProposalTimeout: time.Hour,
 		}, newTestDataState(t, registry)))
 		defer func() { require.NoError(t, state.Close()) }()
 		states = append(states, state)

@@ -58,7 +58,7 @@ func TestConsensusSpecAdvancesOnlyAfterPersistence(t *testing.T) {
 	defer func() { require.NoError(t, store.Close()) }()
 	ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store)
 	require.NoError(t, err)
-	state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string](), AllowEmptyProposal: true}, ds)
+	state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, state.Close()) }()
 	ep := ds.Anchor().Load().Epochs[0]
