@@ -2,12 +2,12 @@ package rpc
 
 import (
 	"context"
-	"math/big"
 	"testing"
 	"time"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
+	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -28,7 +28,9 @@ func TestTraceBackendReplaysAtTheBlockNanoseconds(t *testing.T) {
 	}
 	traces := newTraceBackend(backend, &blockAPI{backend: backend}, nil)
 	block := func(height int64) *ethtypes.Block {
-		return ethtypes.NewBlockWithHeader(&ethtypes.Header{Number: big.NewInt(height)})
+		served, err := traces.forCalls().BlockByNumber(t.Context(), ethrpc.BlockNumber(height))
+		require.NoError(t, err)
+		return served
 	}
 
 	_, err := traces.GetBlockContext(t.Context(), block(3), nil, nil)

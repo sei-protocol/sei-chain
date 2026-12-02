@@ -18,6 +18,7 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -162,9 +163,24 @@ func (b *traceBackend) ethBlock(ctx context.Context, block *abevm.EvmBlock) (*et
 	if err != nil {
 		return nil, err
 	}
+	// The tracer hands this block back for each transaction, so the header carries the block time
+	// in nanoseconds in Nonce, which a header leaves zero after the merge, for tracedBlockRef.
+	header.Nonce = ethtypes.EncodeNonce(uint64(block.Time.UnixNano())) //nolint:gosec // G115: executionHeader rejects a negative time.
 	eth := ethtypes.NewBlockWithHeader(header).WithBody(ethtypes.Body{Transactions: txs})
 	eth.OverwriteHash(block.Hash)
 	return eth, nil
+}
+
+// tracedBlockRef returns the execution context of block, a block ethBlock served.
+func tracedBlockRef(block *ethtypes.Block) abevm.BlockRef {
+	header := block.Header()
+	return abevm.BlockRef{
+		Height:     atypes.RoadHeight(header.Number.Uint64()),
+		UnixNano:   header.Nonce.Uint64(),
+		ParentHash: header.ParentHash,
+		BaseFee:    header.BaseFee,
+		PrevRandao: header.MixDigest,
+	}
 }
 
 // executedTxs returns the transactions of block that executed, in execution order, read from its
@@ -282,10 +298,7 @@ func (b *traceBackend) StateAtTransaction(ctx context.Context, block *ethtypes.B
 			return nil, vm.BlockContext{}, nil, nil, err
 		}
 	}
-	ref, err := executionBlockRef(ctx, b.backend, b.blocks.store, stored)
-	if err != nil {
-		return nil, vm.BlockContext{}, nil, nil, err
-	}
+	ref := tracedBlockRef(block)
 	stateDB, release, err := b.backend.EvmStateBeforeTx(ctx, ref, stored.Txs[:txIndex])
 	if err != nil {
 		return nil, vm.BlockContext{}, nil, nil, err
@@ -300,12 +313,8 @@ func (b *traceBackend) StateAtTransaction(ctx context.Context, block *ethtypes.B
 }
 
 // GetBlockContext returns the block context block executed at.
-func (b *traceBackend) GetBlockContext(ctx context.Context, block *ethtypes.Block, statedb vm.StateDB, _ export.ChainContextBackend) (vm.BlockContext, error) {
-	ref, err := b.blocks.executionBlockAt(ctx, block.Number().Int64())
-	if err != nil {
-		return vm.BlockContext{}, err
-	}
-	return b.backend.EvmBlockContext(ref, statedb)
+func (b *traceBackend) GetBlockContext(_ context.Context, block *ethtypes.Block, statedb vm.StateDB, _ export.ChainContextBackend) (vm.BlockContext, error) {
+	return b.backend.EvmBlockContext(tracedBlockRef(block), statedb)
 }
 
 // RPCGasCap is the gas a traced call may use, the same as eth_call's.
