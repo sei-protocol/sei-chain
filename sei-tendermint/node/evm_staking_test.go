@@ -172,6 +172,23 @@ func (c *stakingTestChain) stakingTx(from testAccount, value *big.Int, method st
 	return raw
 }
 
+// transferTx returns from's signed transfer of value wei to to.
+func (c *stakingTestChain) transferTx(from testAccount, to common.Address, value *big.Int) []byte {
+	c.t.Helper()
+	tx, err := ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{
+		Nonce:    c.nonces[from.address],
+		GasPrice: big.NewInt(stakingTestGasPrice),
+		Gas:      21_000,
+		To:       &to,
+		Value:    value,
+	}), c.ethSigner, from.key)
+	require.NoError(c.t, err)
+	c.nonces[from.address]++
+	raw, err := tx.MarshalBinary()
+	require.NoError(c.t, err)
+	return raw
+}
+
 // signedStakingTx returns from's call of staking's method at nonce, sending
 // value, signed with signer.
 func signedStakingTx(t *testing.T, signer ethtypes.Signer, from testAccount, nonce uint64, value *big.Int, method string, args ...any) []byte {
@@ -313,6 +330,20 @@ func TestEVMOnlyStakingStartsFromTheAutobahnConfig(t *testing.T) {
 	require.Equal(t, c.weights(1, 1), c.committee(0), "the configured validators commit epoch 0")
 	require.Equal(t, c.weights(1, 1), c.committee(1), "and epoch 1")
 	require.Equal(t, c.weights(30, 20), c.committee(2), "the end of epoch 0 derives epoch 2 from staking")
+}
+
+func TestEVMOnlyStakingTakesSelfDelegationsBeforeTheFirstBlocksTransactions(t *testing.T) {
+	c := newStakingTestChain(t)
+	recipient := common.HexToAddress("0xdead")
+	// A holds 31 SEI at genesis, 30 of them its self-delegation.
+	c.finalize(c.transferTx(c.opA, recipient, sei(5)))
+
+	out, err := c.query(staking.ValidatorsMethod, uint8(3), []byte{})
+	require.NoError(t, err)
+	require.Len(t, *abi.ConvertType(out[0], new([]staking.Validator)).(*[]staking.Validator), 2,
+		"the first block bonds both validators whatever its transactions spend")
+	require.Zero(t, c.balance(recipient).Sign(), "A's transfer met only the 1 SEI left after its self-delegation")
+	require.Equal(t, sei(1), c.balance(c.opA.address))
 }
 
 func TestEVMOnlyStakingDelegateWeighsInTwoEpochsLater(t *testing.T) {

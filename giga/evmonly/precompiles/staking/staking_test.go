@@ -406,6 +406,25 @@ func TestWriteGenesisBondsItsValidatorsAtTheNextEndBlock(t *testing.T) {
 	require.ErrorIs(t, again.staking.WriteGenesis(again.block(), again.state, g), errValidatorExists)
 }
 
+func TestGenesisWrittenInABlockIgnoresTheVotingPowerCap(t *testing.T) {
+	params := testParams
+	params.MaxVotingPowerRatio = new(big.Int).Div(dec.One(), big.NewInt(2))
+	h := &harness{t: t, state: newMemState(), time: startTime, number: 1, callGas: math.MaxUint64}
+	h.fund(val1, sei(30))
+	h.fund(val2, sei(20))
+	g := Genesis{Params: params, Validators: []GenesisValidator{
+		{Operator: val1, ConsensusPubkey: common.HexToHash("0x01"), SelfDelegation: sei(30), MinSelfDelegation: sei(1)},
+		{Operator: val2, ConsensusPubkey: common.HexToHash("0x02"), SelfDelegation: sei(20), MinSelfDelegation: sei(1)},
+	}}
+	require.NoError(t, h.staking.WriteGenesis(h.block(), h.state, g),
+		"nothing is bonded yet, so a genesis validator holds no share of a bonded set")
+
+	h.endBlock()
+	require.Empty(t, h.failures)
+	require.True(t, h.store().started())
+	require.ErrorIs(t, h.delegate(alice, val1, sei(1)), errExceedMaxVotingPower, "once a set is bonded, the cap holds: 31 of 51")
+}
+
 func TestGenesisWritesFailOnceStakingHasBondedASet(t *testing.T) {
 	h := newHarness(t, testParams)
 	h.fund(bob, sei(10))

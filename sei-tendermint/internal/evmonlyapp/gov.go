@@ -40,21 +40,18 @@ func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov
 }
 
 func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], handlers map[string]upgrade.Handler) precompiles.Registry {
-	stakingContract := staking.Precompile{}
 	contracts := map[common.Address]precompiles.Contract{
 		gov.Address: govPrecompile{
 			Precompile:         gov.Precompile{Electorate: electorate},
 			params:             params,
 			startingProposalID: startingProposalID,
 			appliedUpgrades:    slices.Clone(upgrades.Applied),
-			staking:            stakingContract,
-			stakingGenesis:     stakingGenesis,
 		},
 		chainparams.Address: paramsPrecompile{},
 		upgrade.Address:     upgrade.Precompile{Handlers: handlers, SkipHeights: slices.Clone(upgrades.SkipHeights)},
 	}
-	if stakingGenesis.IsPresent() {
-		contracts[staking.Address] = stakingContract
+	if genesis, ok := stakingGenesis.Get(); ok {
+		contracts[staking.Address] = stakingPrecompile{genesis: genesis}
 	}
 	return precompiles.NewStaticRegistry(contracts, registered(contracts, endBlockOrder)...).
 		WithBeginBlockers(registered(contracts, beginBlockOrder)...)
@@ -78,7 +75,7 @@ var (
 	// V2's BeginBlock (app/legacyabci/begin_block.go): upgrade, distribution,
 	// slashing, evidence, staking. Upgrade stays first, so a halt or an
 	// upgrade's handler comes before any other precompile's begin block.
-	beginBlockOrder = []common.Address{upgrade.Address}
+	beginBlockOrder = []common.Address{upgrade.Address, staking.Address}
 	// V2's EndBlock (app/legacyabci/end_block.go): gov, then staking. Gov
 	// tallies against the bonded set the block began with, and staking then
 	// applies the block's changes to that set.
@@ -91,10 +88,6 @@ type govPrecompile struct {
 	params             gov.Params
 	startingProposalID uint64
 	appliedUpgrades    []string
-	// staking is the contract the registry runs at staking.Address, and
-	// stakingGenesis is the state the first block writes for it when it runs.
-	staking        staking.Precompile
-	stakingGenesis utils.Option[staking.Genesis]
 }
 
 func (g govPrecompile) Run(ctx *precompiles.Context, input []byte) ([]byte, error) {
@@ -107,7 +100,7 @@ func (g govPrecompile) Run(ctx *precompiles.Context, input []byte) ([]byte, erro
 func (g govPrecompile) EndBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
 	if !gov.HasParams(state) {
 		for _, write := range g.genesisWriters() {
-			if err := write(block, state); err != nil {
+			if err := write(state, block.Number); err != nil {
 				return nil, err
 			}
 		}
@@ -115,8 +108,8 @@ func (g govPrecompile) EndBlock(block precompiles.BlockContext, state precompile
 	return g.Precompile.EndBlock(block, state)
 }
 
-// genesisWriter writes one precompile's genesis state at block.
-type genesisWriter func(block precompiles.BlockContext, state precompiles.State) error
+// genesisWriter writes one precompile's genesis state, recorded at height.
+type genesisWriter func(state precompiles.State, height uint64) error
 
 // genesisWriters returns the genesis writers gov's first EndBlock runs, in
 // order.
@@ -124,11 +117,11 @@ type genesisWriter func(block precompiles.BlockContext, state precompiles.State)
 // TODO(evmonly-initchain-genesis): run these from InitChain, at the chain's
 // initial height, instead of gov's first EndBlock.
 func (g govPrecompile) genesisWriters() []genesisWriter {
-	return []genesisWriter{g.writeGovGenesis, writeEVMGenesis, g.writeUpgradeGenesis, g.writeStakingGenesis}
+	return []genesisWriter{g.writeGovGenesis, writeEVMGenesis, g.writeUpgradeGenesis}
 }
 
 // writeGovGenesis writes gov's params and, when set, its starting proposal ID.
-func (g govPrecompile) writeGovGenesis(_ precompiles.BlockContext, state precompiles.State) error {
+func (g govPrecompile) writeGovGenesis(state precompiles.State, _ uint64) error {
 	if err := gov.SetParams(state, g.params); err != nil {
 		return err
 	}
@@ -139,24 +132,36 @@ func (g govPrecompile) writeGovGenesis(_ precompiles.BlockContext, state precomp
 }
 
 // writeEVMGenesis writes evmOnlyGenesisEVMParams as the evm params.
-func writeEVMGenesis(_ precompiles.BlockContext, state precompiles.State) error {
+func writeEVMGenesis(state precompiles.State, _ uint64) error {
 	return chainparams.WriteEVM(state, evmOnlyGenesisEVMParams)
 }
 
 // writeUpgradeGenesis records the upgrades the chain starts past as applied
-// at block's height.
-func (g govPrecompile) writeUpgradeGenesis(block precompiles.BlockContext, state precompiles.State) error {
-	return upgrade.WriteGenesis(state, g.appliedUpgrades, block.Number)
+// at height.
+func (g govPrecompile) writeUpgradeGenesis(state precompiles.State, height uint64) error {
+	return upgrade.WriteGenesis(state, g.appliedUpgrades, height)
 }
 
-// writeStakingGenesis writes staking's params and genesis validators, when the
-// registry runs staking.
-func (g govPrecompile) writeStakingGenesis(block precompiles.BlockContext, state precompiles.State) error {
-	genesis, ok := g.stakingGenesis.Get()
-	if !ok {
-		return nil
+// stakingPrecompile is staking with the genesis it writes at the chain's first
+// BeginBlock.
+type stakingPrecompile struct {
+	staking.Precompile
+	genesis staking.Genesis
+}
+
+var _ precompiles.BeginBlocker = stakingPrecompile{}
+
+// BeginBlock writes genesis at the start of the chain's first block, before
+// that block's transactions can spend an operator's self-delegation.
+//
+// TODO(evmonly-initchain-genesis): write genesis from InitChain instead.
+func (p stakingPrecompile) BeginBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
+	// Gov writes its genesis at the end of the chain's first block, so a block
+	// that begins before gov has params is the first.
+	if gov.HasParams(state) || staking.HasParams(state) {
+		return nil, nil
 	}
-	return g.staking.WriteGenesis(block, state, genesis)
+	return nil, p.WriteGenesis(block, state, p.genesis)
 }
 
 // paramsPrecompile is the params precompile, refusing calls until the first

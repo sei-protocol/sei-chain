@@ -58,7 +58,7 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 	_, ok = r.Get(staking.Address)
 	require.True(t, ok)
 	require.Equal(t, []common.Address{gov.Address, staking.Address}, r.EndBlockers(), "staking ends each block after gov")
-	require.Equal(t, []common.Address{upgrade.Address}, r.BeginBlockers())
+	require.Equal(t, []common.Address{upgrade.Address, staking.Address}, r.BeginBlockers(), "staking begins each block after upgrade")
 
 	fc.Validators[1].EVMStake = utils.None[config.EVMGenesisStake]()
 	_, err = evmOnlyCustomPrecompiles(fc, validators, nil)
