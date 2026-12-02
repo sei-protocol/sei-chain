@@ -217,6 +217,7 @@ func TestExecutorPooledResultRelease(t *testing.T) {
 	sink.releases[0]()
 	first.Release()
 
+	req.Context.Number = 2
 	second, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	require.Same(t, first, second)
@@ -248,7 +249,9 @@ func TestExecutorPooledResultLeavesAReleasedChangeSetIntact(t *testing.T) {
 	want := StateChangeSet{Accounts: slices.Clone(held.Accounts), Storage: slices.Clone(held.Storage)}
 	first.Release()
 
-	second, err := executor.ExecuteBlock(t.Context(), transfer(0xa9, 11))
+	next := transfer(0xa9, 11)
+	next.Context.Number = 2
+	second, err := executor.ExecuteBlock(t.Context(), next)
 	require.NoError(t, err)
 	require.Same(t, first, second, "the second block must reuse the pooled result")
 	require.Equal(t, want, held)
@@ -281,6 +284,7 @@ func TestExecutorPooledResultReleaseIsConcurrentIdempotent(t *testing.T) {
 	}
 	wg.Wait()
 
+	req.Context.Number = 2
 	next, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	require.Same(t, result, next)
@@ -304,6 +308,7 @@ func TestExecutorPooledResultExhaustionAllocatesWithoutBlocking(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, BlockResultPoolStats{Capacity: 1}, executor.ResultPoolStats())
 
+	req.Context.Number = 2
 	overflow, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	require.NotSame(t, pooled, overflow)

@@ -356,8 +356,7 @@ func storedBlockReceiptRecords(store receiptdb.ReceiptStore, height int64) ([]re
 	if err != nil {
 		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
 	}
-	records, _ := found.Get()
-	return records, nil
+	return found.Or(nil), nil
 }
 
 // receiptRecordsFromBlock answers block's receipts by decoding its body and fetching each

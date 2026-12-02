@@ -558,46 +558,15 @@ func TestLittIdxFilterLogsParallelOrder(t *testing.T) {
 	}
 }
 
-func TestLittIdxDuplicateHashPreservesExecutedReceipt(t *testing.T) {
+func TestLittIdxRefusesABlockThatRepeatsATxHash(t *testing.T) {
 	store, ctx := setupLittIdxSync(t)
 	addr := common.HexToAddress("0xabc")
-	original := litReceipt(1, 0, addr, common.HexToHash("0xdead"))
-	original.Receipt.Status = uint32(ethtypes.ReceiptStatusSuccessful)
-	other := litReceipt(1, 1, addr, common.HexToHash("0xdead"))
-	stale := litReceipt(1, 2, addr)
-	stale.TxHash = original.TxHash
-	stale.Receipt.TxHashHex = original.TxHash.Hex()
-	stale.Receipt.Status = uint32(ethtypes.ReceiptStatusFailed)
-	stale.Receipt.GasUsed = 0
-	stale.Receipt.Logs = nil
-	stale.Receipt.VmError = "nonce too low"
-	require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{stale, other, original}))
+	first := litReceipt(1, 0, addr)
+	repeat := litReceipt(1, 1, addr)
+	repeat.TxHash = first.TxHash
+	repeat.Receipt.TxHashHex = first.TxHash.Hex()
 
-	got, err := store.GetReceipt(ctx, original.TxHash)
-	require.NoError(t, err)
-	require.Equal(t, original.Receipt, got)
-	got, err = store.GetReceipt(ctx, other.TxHash)
-	require.NoError(t, err)
-	require.Equal(t, other.Receipt, got)
-
-	logs, err := store.FilterLogs(ctx, 1, 1, filters.FilterCriteria{
-		Addresses: []common.Address{addr},
-		Topics:    [][]common.Hash{{common.HexToHash("0xdead")}},
-	}, nil)
-	require.NoError(t, err)
-	require.Len(t, logs, 2)
-	require.Equal(t, original.TxHash, logs[0].TxHash)
-	require.Equal(t, uint(0), logs[0].TxIndex)
-	require.Equal(t, []byte{0xde, 0xad}, logs[0].Data)
-	require.Equal(t, other.TxHash, logs[1].TxHash)
-
-	found, err := store.GetBlockReceipts(1)
-	require.NoError(t, err)
-	records, ok := found.Get()
-	require.True(t, ok)
-	require.Len(t, records, 2)
-	for i, record := range []receipttypes.ReceiptRecord{original, other} {
-		require.Equal(t, record.TxHash, records[i].TxHash)
-		require.Equal(t, record.Receipt, records[i].Receipt)
-	}
+	err := store.SetReceipts(ctx, []receipttypes.ReceiptRecord{first, repeat})
+	require.ErrorContains(t, err, "duplicate key")
+	require.Equal(t, int64(0), store.LatestVersion())
 }

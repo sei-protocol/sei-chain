@@ -163,6 +163,8 @@ func (s *receiptStore) GetReceiptFromStore(_ sdk.Context, txHash common.Hash) (*
 	return &r, nil
 }
 
+// SetReceipts writes the block's receipts at ctx's block height. A block written again after a restart, as when the
+// node replays it, is accepted.
 func (s *receiptStore) SetReceipts(ctx sdk.Context, receipts []receipttypes.ReceiptRecord) error {
 	pairs := make([]*proto.KVPair, 0, len(receipts))
 	for _, record := range receipts {

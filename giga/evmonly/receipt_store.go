@@ -177,7 +177,8 @@ func (s *MemoryReceiptStore) Flush() error {
 	return nil
 }
 
-// SetReceipts stores caller-owned copies of receipt records.
+// SetReceipts stores caller-owned copies of receipt records. It refuses a write for a block the store already holds,
+// leaving the store unchanged.
 func (s *MemoryReceiptStore) SetReceipts(ctx sdk.Context, records []receipttypes.ReceiptRecord) error {
 	if err := receiptContextError(ctx); err != nil {
 		return err
@@ -265,9 +266,13 @@ func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes
 		return err
 	}
 	for blockNumber := range stats {
-		if s.blocks[blockNumber] == nil {
-			s.blocks[blockNumber] = make(map[common.Hash]*evmtypes.Receipt)
+		if s.blocks[blockNumber] != nil {
+			return fmt.Errorf("receipt block %d was already written; a block's receipts must arrive in one "+
+				"SetReceipts() call", blockNumber)
 		}
+	}
+	for blockNumber := range stats {
+		s.blocks[blockNumber] = make(map[common.Hash]*evmtypes.Receipt)
 	}
 	for _, record := range stored {
 		if previous, ok := s.byTxHash[record.TxHash]; ok {
@@ -292,11 +297,6 @@ func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes
 		}
 	}
 	for blockNumber, blockStats := range stats {
-		if len(stored) == 0 {
-			if _, exists := s.blockStats[blockNumber]; exists {
-				continue
-			}
-		}
 		s.blockStats[blockNumber] = blockStats
 	}
 

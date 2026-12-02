@@ -61,7 +61,7 @@ var logger = seilog.NewLogger("db", "receipt-db", "littidx")
 // block's tx hashes and receipts (see block_value.go). Each tx hash is a
 // secondary key aliasing its receipt's byte range, so eth_getTransactionReceipt
 // is one LittDB lookup with no separate index. A block's receipts are written in
-// one SetReceipts call, and a second write of the same block is refused. A block
+// one SetReceipts() call, and a second write of the same block is refused. A block
 // that produced no receipts is written too, so every block the store accepted
 // has a key of its own.
 //
@@ -673,14 +673,7 @@ func (s *littReceiptStore) writeBlock(
 
 	s.writePhases.SetPhase("encode_values")
 	receipts := make([]blockReceipt, 0, len(records))
-	indexedHashes := make(map[common.Hash]struct{}, len(records))
 	for _, record := range records {
-		if _, exists := indexedHashes[record.TxHash]; exists {
-			// LittDB requires unique secondary keys within one Put, so a repeated hash would have no key
-			// of its own and its record could never be read.
-			continue
-		}
-		indexedHashes[record.TxHash] = struct{}{}
 		body, err := record.MarshaledReceipt()
 		if err != nil {
 			return nil, err
@@ -718,7 +711,7 @@ func (s *littReceiptStore) writeBlock(
 
 	s.writePhases.SetPhase("litt_put")
 	if err := s.receipts.Put(littBlockKey(blockNumber), value, secondaryKeys...); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("write receipt block %d: %w", blockNumber, err)
 	}
 
 	s.writePhases.SetPhase("stage_tag_keys")
