@@ -24,6 +24,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
@@ -116,7 +117,7 @@ Output is written to the file specified by --output.`,
 				MaxTxsPerBlock: 2_000,
 				// node/setup.go rootifies a relative path against cfg.RootDir at load time.
 				PersistentStateDir: persistentStateDir,
-				DialInterval:       utils.Duration(10 * time.Second),
+				DialInterval:       jsonutil.Duration(10 * time.Second),
 				EVMChainID:         evmChainID,
 			}
 			if rawURL, _ := cmd.Flags().GetString("evmrpc"); rawURL != "" {
@@ -226,14 +227,14 @@ func buildGenBlockDBConfig(retention, gcPeriod string) (config.AutobahnBlockDBCo
 		if err != nil {
 			return config.AutobahnBlockDBConfig{}, fmt.Errorf("--blockdb-retention: %w", err)
 		}
-		bdb.Retention = utils.Some(utils.Duration(d))
+		bdb.Retention = utils.Some(jsonutil.Duration(d))
 	}
 	if gcPeriod != "" {
 		d, err := time.ParseDuration(gcPeriod)
 		if err != nil {
 			return config.AutobahnBlockDBConfig{}, fmt.Errorf("--blockdb-gc-period: %w", err)
 		}
-		bdb.GCPeriod = utils.Some(utils.Duration(d))
+		bdb.GCPeriod = utils.Some(jsonutil.Duration(d))
 	}
 	if err := bdb.Validate(); err != nil {
 		return config.AutobahnBlockDBConfig{}, fmt.Errorf("block_db: %w", err)

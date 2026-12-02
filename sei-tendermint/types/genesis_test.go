@@ -50,8 +50,8 @@ func TestGenesisBad(t *testing.T) {
 				`]}`,
 		),
 		// non-positive autobahn view timeout
-		[]byte(`{"chain_id":"mychain","autobahn":{"view_timeout":"0"}}`),
-		[]byte(`{"chain_id":"mychain","autobahn":{"view_timeout":"-1"}}`),
+		[]byte(`{"chain_id":"mychain","autobahn":{"view_timeout":"0s"}}`),
+		[]byte(`{"chain_id":"mychain","autobahn":{"view_timeout":"-1ns"}}`),
 	}
 
 	for _, testCase := range testCases {
@@ -177,7 +177,7 @@ func randomGenesisDoc() *GenesisDoc {
 		InitialHeight:   1000,
 		Validators:      []GenesisValidator{{pubkey.Address(), pubkey, 10, "myval"}},
 		ConsensusParams: DefaultConsensusParams(),
-		Autobahn:        utils.Some(DefaultAutobahnParams()),
+		Autobahn:        utils.Some(AutobahnParams{}),
 		AppHash:         []byte{1, 2, 3},
 	}
 }
