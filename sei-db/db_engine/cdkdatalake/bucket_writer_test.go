@@ -39,9 +39,11 @@ func TestBucketWriterPutsDeletesAndWritesMetadata(t *testing.T) {
 	for key := uint64(1); key <= 20; key++ {
 		requireObjectExists(t, storeBucket, key, key > 10)
 	}
-	value, ok, err := storeBucket.Get(ctx, 15)
+	object, ok, err := storeBucket.Get(ctx, 15)
 	require.NoError(t, err)
 	require.True(t, ok)
+	value, err := DeserializeDataObject(object)
+	require.NoError(t, err)
 	require.Equal(t, testValue(15), value)
 }
 
@@ -104,9 +106,11 @@ func TestBucketWriterRestartsStreamsOnRetry(t *testing.T) {
 	require.NoError(t, writer.PutStream(1, stream).Wait())
 	require.Equal(t, 2, stream.resets)
 	require.True(t, stream.closed)
-	stored, ok, err := storeBucket.Get(context.Background(), 1)
+	object, ok, err := storeBucket.Get(context.Background(), 1)
 	require.NoError(t, err)
 	require.True(t, ok)
+	stored, err := DeserializeDataObject(object)
+	require.NoError(t, err)
 	require.Equal(t, value, stored)
 }
 

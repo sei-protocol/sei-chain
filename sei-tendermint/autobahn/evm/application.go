@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -19,9 +21,12 @@ import (
 type Application interface {
 	// Application state and initialization.
 	Info() *ResponseInfo
-	GetValidators() CommitteeWeights
 	EpochRegistry() (*atypes.EpochRegistry, error)
 	LastBlockHeight() int64
+	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+	EvmBlockNumber() utils.AtomicRecv[int64]
+	// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
+	EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error)
 	InitChain(InitConfig) error
 	RestoreBlockTime(time.Time)
 
@@ -102,5 +107,5 @@ type Application interface {
 	EvmStateAt(ctx context.Context, height int64) (*StateHandle, error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs)
 	// of block executed against, held until the returned handle is closed.
-	EvmStateBeforeTx(ctx context.Context, block BlockRef, txs [][]byte) (*StateHandle, error)
+	EvmStateBeforeTx(ctx context.Context, block BlockRef, txs []RawTx) (*StateHandle, error)
 }

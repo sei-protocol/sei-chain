@@ -16,28 +16,21 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// logsSubscriptionFixture serves a pollFixture over WebSocket, with an executed-blocks watch the
-// test advances alongside the fixture's head.
+// logsSubscriptionFixture serves a pollFixture over WebSocket.
 type logsSubscriptionFixture struct {
 	*pollFixture
-	executed utils.AtomicSend[atypes.ExecutedBlocks]
-	client   *ethclient.Client
+	client *ethclient.Client
 }
 
 func newLogsSubscriptionFixture(t *testing.T, limits gigaconfig.RPCConfig) *logsSubscriptionFixture {
 	t.Helper()
 	fx := &logsSubscriptionFixture{
 		pollFixture: newPollFixture(t),
-		executed:    utils.NewAtomicSend(atypes.NewExecutedBlocks(atypes.ExecutedBlock{Height: 9})),
 	}
 	backend := fx.api.backend.(*testBackend)
-	backend.executedBlocks = func() utils.AtomicRecv[atypes.ExecutedBlocks] {
-		return fx.executed.Subscribe()
-	}
+	backend.blockNumberUpdates = fx.store.Head
 	handler, err := newHandler(backend, fx.store, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
@@ -47,14 +40,6 @@ func newLogsSubscriptionFixture(t *testing.T, limits gigaconfig.RPCConfig) *logs
 	require.NoError(t, err)
 	t.Cleanup(fx.client.Close)
 	return fx
-}
-
-// execute commits the next block and publishes it as executed.
-func (fx *logsSubscriptionFixture) execute(t *testing.T) uint64 {
-	t.Helper()
-	height := fx.commit(t)
-	fx.executed.Store(fx.executed.Load().Push(atypes.ExecutedBlock{Height: atypes.RoadHeight(height)}))
-	return height
 }
 
 // receiveLogBlocks returns the blocks of the next n logs sub delivers.
@@ -100,7 +85,7 @@ func TestLogsSubscriptionStreamsMatchingLogs(t *testing.T) {
 			t.Cleanup(sub.Unsubscribe)
 
 			require.Equal(t, append([]uint64{}, tc.history...), receiveLogBlocks(t, sub, logs, len(tc.history)))
-			height := fx.execute(t)
+			height := fx.commit(t)
 			if tc.live {
 				require.Equal(t, []uint64{height}, receiveLogBlocks(t, sub, logs, 1))
 				return
@@ -121,11 +106,35 @@ func TestLogsSubscriptionWaitsForIndexedReceipts(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(sub.Unsubscribe)
 
-	// Block 10 executes before its receipts are indexed.
-	fx.executed.Store(fx.executed.Load().Push(atypes.ExecutedBlock{Height: 10}))
-	time.Sleep(2 * logsRetryInterval)
-	fx.commit(t)
+	// Block 10 commits before its receipts are indexed.
+	fx.head.Store(10)
+	fx.index(t, 10)
 	require.Equal(t, []uint64{10}, receiveLogBlocks(t, sub, logs, 1))
+}
+
+func TestLogsSubscriptionCatchesUpFromReceiptHead(t *testing.T) {
+	fx := newLogsSubscriptionFixture(t, noRPCLimits)
+	logs := make(chan ethtypes.Log, 3)
+	sub, err := fx.client.SubscribeFilterLogs(t.Context(), ethereum.FilterQuery{}, logs)
+	require.NoError(t, err)
+	defer sub.Unsubscribe()
+
+	for range 3 {
+		fx.commit(t)
+	}
+	require.Equal(t, []uint64{10, 11, 12}, receiveLogBlocks(t, sub, logs, 3))
+}
+
+func TestLogsSubscriptionFollowsReceiptsBeforeApplicationCommit(t *testing.T) {
+	fx := newLogsSubscriptionFixture(t, noRPCLimits)
+	logs := make(chan ethtypes.Log, 1)
+	sub, err := fx.client.SubscribeFilterLogs(t.Context(), ethereum.FilterQuery{}, logs)
+	require.NoError(t, err)
+	defer sub.Unsubscribe()
+
+	fx.index(t, 10)
+	require.Equal(t, []uint64{10}, receiveLogBlocks(t, sub, logs, 1))
+	require.Equal(t, uint64(9), fx.head.Load())
 }
 
 func TestLogsSubscriptionRefusals(t *testing.T) {

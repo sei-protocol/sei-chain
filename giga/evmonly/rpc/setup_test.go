@@ -16,7 +16,6 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -33,24 +32,25 @@ var noRPCLimits = gigaconfig.RPCConfig{
 }
 
 type testBackend struct {
-	balance          func(common.Address) uint256.Int
-	baseFee          func() *big.Int
-	block            func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error)
-	blockByHash      func(context.Context, *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error)
-	blockNumber      func() uint64
-	insertTx         func(context.Context, abevm.RawTx) (common.Hash, error)
-	call             func(context.Context, *core.Message) (*core.ExecutionResult, error)
-	chainConfig      func() *params.ChainConfig
-	chainID          func() uint64
-	code             func(common.Address) ([]byte, error)
-	estimateGas      func(context.Context, *core.Message, uint64) (uint64, []byte, error)
-	gasLimit         func() uint64
-	minGasPrice      func() *big.Int
-	nextBaseFee      func() *big.Int
-	storage          func(common.Address, common.Hash) (common.Hash, error)
-	executedBlocks   func() utils.AtomicRecv[atypes.ExecutedBlocks]
-	transactionCount func(common.Address) uint64
-	pendingNonce     func(context.Context, common.Address) (uint64, error)
+	blockNumberUpdates func() utils.AtomicRecv[int64]
+	waitForEvmBlock    func(context.Context, int64) (*abevm.EvmBlock, error)
+	balance            func(common.Address) uint256.Int
+	baseFee            func() *big.Int
+	block              func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error)
+	blockByHash        func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error)
+	blockNumber        func() uint64
+	insertTx           func(context.Context, abevm.RawTx) (common.Hash, error)
+	call               func(context.Context, *core.Message) (*core.ExecutionResult, error)
+	chainConfig        func() *params.ChainConfig
+	chainID            func() uint64
+	code               func(common.Address) ([]byte, error)
+	estimateGas        func(context.Context, *core.Message, uint64) (uint64, []byte, error)
+	gasLimit           func() uint64
+	minGasPrice        func() *big.Int
+	nextBaseFee        func() *big.Int
+	storage            func(common.Address, common.Hash) (common.Hash, error)
+	transactionCount   func(common.Address) uint64
+	pendingNonce       func(context.Context, common.Address) (uint64, error)
 	// initialHeight is the genesis InitialHeight GenesisInitialHeight reports.
 	initialHeight int64
 
@@ -71,7 +71,7 @@ type testBackend struct {
 
 	blockContext  func(*ethtypes.Header, vm.StateDB) (vm.BlockContext, error)
 	stateAt       func(context.Context, int64) (vm.SeiStateDB, func(), error)
-	stateBeforeTx func(context.Context, *ethtypes.Header, [][]byte) (vm.SeiStateDB, func(), error)
+	stateBeforeTx func(context.Context, *ethtypes.Header, []abevm.RawTx) (vm.SeiStateDB, func(), error)
 }
 
 func (b *testBackend) EvmBlockContext(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
@@ -82,26 +82,22 @@ func (b *testBackend) EvmStateAt(ctx context.Context, height int64) (vm.SeiState
 	return b.stateAt(ctx, height)
 }
 
-func (b *testBackend) EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs [][]byte) (vm.SeiStateDB, func(), error) {
+func (b *testBackend) EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 	return b.stateBeforeTx(ctx, header, txs)
-}
-
-func (b *testBackend) ExecutedBlocks() utils.AtomicRecv[atypes.ExecutedBlocks] {
-	return b.executedBlocks()
 }
 
 func (b *testBackend) InsertTx(ctx context.Context, tx abevm.RawTx) (common.Hash, error) {
 	return b.insertTx(ctx, tx)
 }
 
-func (b *testBackend) BlockByNumber(ctx context.Context, height utils.Option[int64]) (*abevm.EvmBlock, error) {
+func (b *testBackend) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
 	req := &coretypes.RequestBlockInfo{}
 	if h, ok := height.Get(); ok {
 		value := coretypes.Int64(h)
 		req.Height = &value
 	}
 	result, err := b.block(ctx, req)
-	return nativeTestBlock(result, err)
+	return optionalTestBlock(result, err)
 }
 
 func (b *testBackend) BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error) {
@@ -109,26 +105,7 @@ func (b *testBackend) BlockByHash(ctx context.Context, hash common.Hash) (utils.
 	return optionalTestBlock(result, err)
 }
 
-func nativeTestBlock(result *coretypes.ResultBlock, err error) (*abevm.EvmBlock, error) {
-	if result == nil || result.Block == nil {
-		return nil, err
-	}
-	txs := make([][]byte, len(result.Block.Txs))
-	for i, tx := range result.Block.Txs {
-		txs[i] = tx
-	}
-	return &abevm.EvmBlock{
-		Hash:       common.BytesToHash(result.BlockID.Hash),
-		ParentHash: common.BytesToHash(result.Block.LastBlockID.Hash),
-		Height:     utils.Clamp[atypes.RoadHeight](result.Block.Height),
-		Time:       result.Block.Time,
-		Txs:        txs,
-		ChainID:    result.Block.ChainID,
-	}, err
-}
-
-func optionalTestBlock(result *coretypes.ResultBlock, err error) (utils.Option[*abevm.EvmBlock], error) {
-	block, err := nativeTestBlock(result, err)
+func optionalTestBlock(block *abevm.EvmBlock, err error) (utils.Option[*abevm.EvmBlock], error) {
 	if err != nil || block == nil {
 		return utils.None[*abevm.EvmBlock](), err
 	}
@@ -171,12 +148,24 @@ func (b *testBackend) EvmNextBaseFee() *big.Int {
 	return b.nextBaseFee()
 }
 
-// EvmBlockNumber answers blockNumber, or zero when the test sets none.
-func (b *testBackend) EvmBlockNumber() uint64 {
-	if b.blockNumber == nil {
-		return 0
+func (b *testBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+	if b.waitForEvmBlock != nil {
+		return b.waitForEvmBlock(ctx, height)
 	}
-	return b.blockNumber()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (b *testBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
+	if b.blockNumberUpdates != nil {
+		return b.blockNumberUpdates()
+	}
+	var height int64
+	if b.blockNumber != nil {
+		height = utils.Clamp[int64](b.blockNumber())
+	}
+	head := utils.NewAtomicSend(height)
+	return head.Subscribe()
 }
 
 func (b *testBackend) GenesisInitialHeight() int64 {

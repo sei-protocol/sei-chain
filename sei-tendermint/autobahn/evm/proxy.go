@@ -16,6 +16,7 @@ import (
 
 	proxymetrics "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm/metrics"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // ErrTxRejected identifies a transaction rejected during decoding or admission.
@@ -32,14 +33,21 @@ func (app *Proxy) Info() *ResponseInfo {
 	return app.app.Info()
 }
 
-func (app *Proxy) GetValidators() CommitteeWeights {
-	defer proxymetrics.Observe("get_validators", "sync")()
-	return app.app.GetValidators()
-}
-
 func (app *Proxy) LastBlockHeight() int64 {
 	defer proxymetrics.Observe("last_block_height", "sync")()
 	return app.app.LastBlockHeight()
+}
+
+// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+func (app *Proxy) EvmBlockNumber() utils.AtomicRecv[int64] {
+	defer proxymetrics.Observe("evm_block_number", "sync")()
+	return app.app.EvmBlockNumber()
+}
+
+// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
+func (app *Proxy) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
+	defer proxymetrics.Observe("evm_block_tx_hashes", "sync")()
+	return app.app.EvmBlockTxHashes(height)
 }
 
 func (app *Proxy) InitChain(req InitConfig) error {
@@ -183,7 +191,7 @@ func (app *Proxy) EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, 
 	return state, state.Close, nil
 }
 
-func (app *Proxy) EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs [][]byte) (vm.SeiStateDB, func(), error) {
+func (app *Proxy) EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs []RawTx) (vm.SeiStateDB, func(), error) {
 	defer proxymetrics.Observe("evm_state_before_tx", "sync")()
 	block, err := executionBlockRef(header)
 	if err != nil {

@@ -11,6 +11,8 @@ import (
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/sei-protocol/seilog"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
@@ -46,7 +48,8 @@ const MaxLag = 2 * maxBatchBlocks
 // copies each block into the current batch as it arrives and writes filled batches in the
 // background.
 type Exporter struct {
-	writer *writer
+	writer  *writer
+	metrics *exporterMetrics
 	// Two batches take turns: one fills while the other is written. full hands the filled one to
 	// writeBatches, and free returns it written and reset.
 	full      chan *batch
@@ -82,6 +85,11 @@ var _ archive.ArchivalStore = (*Exporter)(nil)
 // interrupted before its commit is expected again, and written with the same blocks. An empty archive
 // records first as its start before StartExporter returns.
 func StartExporter(ctx context.Context, cfg clickhouse.Config, chainID, first uint64) (*Exporter, error) {
+	return startExporter(ctx, cfg, chainID, first, otel.Meter(meterName))
+}
+
+// startExporter is StartExporter recording the exporter's metrics in meter.
+func startExporter(ctx context.Context, cfg clickhouse.Config, chainID, first uint64, meter metric.Meter) (*Exporter, error) {
 	if chainID == 0 {
 		return nil, errors.New("an archive needs an EVM chain ID")
 	}
@@ -116,6 +124,7 @@ func StartExporter(ctx context.Context, cfg clickhouse.Config, chainID, first ui
 	}
 	e := &Exporter{
 		writer:      w,
+		metrics:     newExporterMetrics(meter),
 		full:        make(chan *batch),
 		free:        make(chan *batch, 1),
 		stop:        make(chan struct{}),
@@ -127,7 +136,7 @@ func StartExporter(ctx context.Context, cfg clickhouse.Config, chainID, first ui
 	if interrupted != nil {
 		e.resendTo = interrupted.last
 	}
-	e.latest.Store(next - 1)
+	e.setLatest(next - 1)
 	e.free <- newBatch()
 	go e.writeBatches()
 	go e.flushPeriodically()
@@ -193,20 +202,23 @@ func (e *Exporter) Close() error {
 		close(e.full)
 		<-e.done
 		e.writer.close()
+		e.metrics.close()
 	})
 	return e.writeFailure()
 }
 
-// flush hands the current batch to the writer, waiting while it writes the previous one. The
-// caller holds mu.
+// flush hands the current batch to the writer, waiting while it writes the previous one, and records
+// the wait. The caller holds mu.
 func (e *Exporter) flush() {
 	if e.cur.blocks == 0 {
 		return
 	}
+	e.metrics.startWait()
 	// Not cancellable: the blocks in cur are already accepted, and the writer hands a batch back once it
 	// is written or given up on.
 	e.full <- e.cur
 	e.cur = <-e.free
+	e.metrics.endWait()
 }
 
 // flushPeriodically hands the current batch to the writer every flushInterval, until Close. A
@@ -260,7 +272,7 @@ func (e *Exporter) writeBatch(b *batch) error {
 	for attempt := 1; ; attempt++ {
 		err := e.attemptBatch(b, at, attempt)
 		if err == nil {
-			e.latest.Store(b.last)
+			e.setLatest(b.last)
 			if attempt > 1 {
 				logger.Info("archive batch committed after a retry", "from", b.first, "to", b.last, "attempts", attempt)
 			} else {
@@ -268,6 +280,7 @@ func (e *Exporter) writeBatch(b *batch) error {
 			}
 			return nil
 		}
+		e.metrics.writeFailures.Add(context.Background(), 1)
 		if unrecoverable(err) {
 			// Writing it again would fail again.
 			return err
@@ -283,8 +296,8 @@ func (e *Exporter) writeBatch(b *batch) error {
 	}
 }
 
-// attemptBatch makes attempt number attempt, bounded by writeTimeout, to write b. A retry first replaces
-// the writer's connections.
+// attemptBatch makes attempt number attempt, bounded by writeTimeout, to write b, and records how long a
+// successful write took. A retry first replaces the writer's connections.
 func (e *Exporter) attemptBatch(b *batch, at time.Time, attempt int) error {
 	if attempt > 1 {
 		// The failure may have broken the idle connections too, as a ClickHouse restart does.
@@ -294,7 +307,18 @@ func (e *Exporter) attemptBatch(b *batch, at time.Time, attempt int) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	return e.writer.write(ctx, b, at)
+	start := time.Now()
+	if err := e.writer.write(ctx, b, at); err != nil {
+		return err
+	}
+	e.metrics.writeDuration.Record(context.Background(), time.Since(start).Seconds())
+	return nil
+}
+
+// setLatest records block as the newest block the archive has committed.
+func (e *Exporter) setLatest(block uint64) {
+	e.latest.Store(block)
+	e.metrics.committedBlock.Record(context.Background(), int64(block)) //nolint:gosec // block numbers are far below 2^63
 }
 
 // unrecoverable reports whether err is a ClickHouse error that persists until the archive's schema, the

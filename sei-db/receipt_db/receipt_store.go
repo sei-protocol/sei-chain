@@ -13,6 +13,7 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -34,7 +35,15 @@ type ReceiptStore interface {
 	// SetReceipts returns, so a reader follows this rather than the height it last wrote.
 	LatestVersion() int64
 
+	// Head observes the highest block whose receipts are queryable.
+	Head() tmutils.AtomicRecv[int64]
+
 	EarliestVersion() int64
+
+	// GetBlockTxHashes returns a block's transaction hashes in stored order. A stored empty
+	// block returns Some(empty); an unrecorded or pruned block returns None. A backend that
+	// cannot query by block returns ErrRangeQueryNotSupported.
+	GetBlockTxHashes(height int64) (tmutils.Option[[]common.Hash], error)
 
 	GetReceipt(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error)
 
