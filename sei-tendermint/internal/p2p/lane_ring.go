@@ -19,9 +19,11 @@ import (
 // number of senders per lane has a standard deviation of about 7% of the mean.
 const laneRingPointsPerLane = 200
 
-const (
-	laneRingPointTag  = "lane-ring-point"
-	laneRingSenderTag = "lane-ring-sender"
+// The hash inputs of ring points and of senders start with these tags. Each tag
+// is a hash of its name, so no tag is a prefix of another.
+var (
+	laneRingPointTag  = sha256.Sum256([]byte("lane-ring-point"))
+	laneRingSenderTag = sha256.Sum256([]byte("lane-ring-sender"))
 )
 
 // A laneRing stores each point's owner as a uint8 index into its validators, so
@@ -63,7 +65,7 @@ func newLaneRing(seed laneSeed, c *atypes.Committee) *laneRing {
 		validator := lanes.At(owner).Validator
 		validators = append(validators, validator)
 		for i := range laneRingPointsPerLane {
-			buf = append(buf[:0], laneRingPointTag...)
+			buf = append(buf[:0], laneRingPointTag[:]...)
 			buf = append(buf, seed[:]...)
 			buf = append(buf, validator.Bytes()...)
 			buf = binary.BigEndian.AppendUint16(buf, uint16(i)) // nolint: gosec // i < laneRingPointsPerLane
@@ -110,7 +112,7 @@ func (r *laneRing) MatchesValidators(c *atypes.Committee) bool {
 // senderPosition returns the ring position of sender.
 func (r *laneRing) senderPosition(sender common.Address) uint64 {
 	var buf [len(laneRingSenderTag) + len(laneSeed{}) + common.AddressLength]byte
-	n := copy(buf[:], laneRingSenderTag)
+	n := copy(buf[:], laneRingSenderTag[:])
 	n += copy(buf[n:], r.seed[:])
 	copy(buf[n:], sender[:])
 	h := sha256.Sum256(buf[:])
