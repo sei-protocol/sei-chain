@@ -33,6 +33,8 @@ var (
 	errInvalidStatus            = errors.New("invalid validator status")
 )
 
+// delegateCall stages delegating the call's value to a validator, holding the
+// value in StagedEscrow until it takes effect.
 func (p Precompile) delegateCall(ctx *precompiles.Context, s store, method *abi.Method, args []interface{}) ([]byte, error) {
 	op := args[0].(common.Address)
 	v, ok := s.validator(op)
@@ -40,60 +42,89 @@ func (p Precompile) delegateCall(ctx *precompiles.Context, s store, method *abi.
 		return nil, fmt.Errorf("%w: %s", errNoValidatorFound, op)
 	}
 	amount := new(big.Int).Set(ctx.ApparentValue)
-	shares, err := p.delegate(ctx.Block, s, s.params(), ctx.Caller, op, &v, amount, statusUnbonded, ctx.Address)
+	if err := checkDelegation(ctx.Block, s.lastTotalPower(), s.params(), &v, amount); err != nil {
+		return nil, err
+	}
+	if err := transfer(s.State, ctx.Address, StagedEscrow, amount); err != nil {
+		return nil, err
+	}
+	epoch, err := stage(ctx, s, stagedOperation{kind: stagedDelegate, delegator: ctx.Caller, validator: op, amount: amount})
 	if err != nil {
 		return nil, err
 	}
-	if err := emit(ctx, DelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(op)}, amount, shares); err != nil {
+	if err := emit(ctx, DelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(op)}, amount, epoch); err != nil {
 		return nil, err
 	}
 	return method.Outputs.Pack(true)
 }
 
+// undelegateCall stages undelegating shares of the caller's delegation.
 func (p Precompile) undelegateCall(ctx *precompiles.Context, s store, method *abi.Method, args []interface{}) ([]byte, error) {
 	op, amount := args[0].(common.Address), args[1].(*big.Int)
-	shares, err := validateUnbondAmount(s, ctx.Caller, op, amount)
+	v, shares, err := validateUnbondAmount(s, ctx.Caller, op, amount)
 	if err != nil {
 		return nil, err
 	}
-	returned, completionTime, err := p.undelegate(ctx.Block, s, s.params(), ctx.Caller, op, shares)
+	// MaxEntries is checked only here. Entries mature between the projection
+	// that counts this undelegation and the epoch's end that applies it, so a
+	// check at both could leave out of the snapshot one that then takes effect.
+	if err := checkUnbondingEntries(s, s.params(), ctx.Caller, op, s.stagedDelegation(ctx.Caller, op)); err != nil {
+		return nil, err
+	}
+	epoch, err := stage(ctx, s, stagedOperation{kind: stagedUndelegate, delegator: ctx.Caller, validator: op, amount: shares})
 	if err != nil {
 		return nil, err
 	}
-	if err := emit(ctx, UndelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(op)}, returned, completionTime); err != nil {
+	if err := emit(ctx, UndelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(op)}, v.unbondedTokens(shares), epoch); err != nil {
 		return nil, err
 	}
 	return method.Outputs.Pack(true)
 }
 
+// redelegateCall stages moving shares of the caller's delegation to another
+// validator.
 func (p Precompile) redelegateCall(ctx *precompiles.Context, s store, method *abi.Method, args []interface{}) ([]byte, error) {
 	src, dst, amount := args[0].(common.Address), args[1].(common.Address), args[2].(*big.Int)
-	shares, err := validateUnbondAmount(s, ctx.Caller, src, amount)
+	srcValidator, shares, err := validateUnbondAmount(s, ctx.Caller, src, amount)
 	if err != nil {
 		return nil, err
 	}
-	returned, completionTime, err := p.redelegate(ctx.Block, s, s.params(), ctx.Caller, src, dst, shares)
+	params, staged := s.params(), s.stagedDelegation(ctx.Caller, src)
+	_, dstValidator, err := checkRedelegation(s, ctx.Caller, src, dst, staged)
 	if err != nil {
 		return nil, err
 	}
-	if err := emit(ctx, RedelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(src), addressTopic(dst)}, returned, completionTime); err != nil {
+	// MaxEntries is checked only here, as for an undelegation.
+	if err := checkRedelegationEntries(s, params, ctx.Caller, src, dst, staged); err != nil {
+		return nil, err
+	}
+	tokens := srcValidator.unbondedTokens(shares)
+	if tokens.Sign() == 0 {
+		return nil, errTinyRedelegationAmount
+	}
+	if err := checkDelegation(ctx.Block, s.lastTotalPower(), params, &dstValidator, tokens); err != nil {
+		return nil, err
+	}
+	epoch, err := stage(ctx, s, stagedOperation{kind: stagedRedelegate, delegator: ctx.Caller, validator: src, dstValidator: dst, amount: shares})
+	if err != nil {
+		return nil, err
+	}
+	if err := emit(ctx, RedelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(src), addressTopic(dst)}, tokens, epoch); err != nil {
 		return nil, err
 	}
 	return method.Outputs.Pack(true)
 }
 
 // delegate adds amount to delegator's delegation to op's validator v and
-// returns the shares it issues, as x/staking's Delegate does. The tokens come
-// from the balance of from, or, when from is the zero address, from the escrow
-// of a validator whose status was tokenSrc.
+// returns the shares it issues, as x/staking's Delegate does, checking the
+// voting power ratio against bondedPower. The tokens come from the balance of
+// from, or, when from is the zero address, from the escrow of a validator whose
+// status was tokenSrc.
 func (p Precompile) delegate(
-	block precompiles.BlockContext, s store, params chainparams.Staking,
+	block precompiles.BlockContext, s store, params chainparams.Staking, bondedPower *big.Int,
 	delegator, op common.Address, v *validator, amount *big.Int, tokenSrc uint8, from common.Address,
 ) (*big.Int, error) {
-	if v.invalidExRate() {
-		return nil, errExRateInvalid
-	}
-	if err := checkVotingPowerRatio(block, s, params, v, amount); err != nil {
+	if err := checkDelegation(block, bondedPower, params, v, amount); err != nil {
 		return nil, err
 	}
 	shares, found := s.delegation(delegator, op)
@@ -126,11 +157,21 @@ func (p Precompile) delegate(
 	return issued, p.hooks().AfterDelegationModified(block, s.State, delegator, op)
 }
 
+// checkDelegation fails when amount may not be delegated to v, as x/staking's
+// Delegate checks before it moves any tokens, with bondedPower the bonded set's
+// power.
+func checkDelegation(block precompiles.BlockContext, bondedPower *big.Int, params chainparams.Staking, v *validator, amount *big.Int) error {
+	if v.invalidExRate() {
+		return errExRateInvalid
+	}
+	return checkVotingPowerRatio(block, bondedPower, params, v, amount)
+}
+
 // checkVotingPowerRatio fails when delegating amount to v would take v past the
-// max voting power ratio of the bonded set's power, once that power reaches the
-// enforcement threshold, as x/staking's Delegate checks.
-func checkVotingPowerRatio(block precompiles.BlockContext, s store, params chainparams.Staking, v *validator, amount *big.Int) error {
-	newTotalPower := new(big.Int).Add(s.lastTotalPower(), consensusPower(amount))
+// max voting power ratio of bondedPower, the bonded set's power, once that
+// power reaches the enforcement threshold, as x/staking's Delegate checks.
+func checkVotingPowerRatio(block precompiles.BlockContext, bondedPower *big.Int, params chainparams.Staking, v *validator, amount *big.Int) error {
+	newTotalPower := new(big.Int).Add(bondedPower, consensusPower(amount))
 	if block.Number == 0 || newTotalPower.Sign() == 0 || newTotalPower.Cmp(params.MaxVotingPowerEnforcementThreshold) < 0 {
 		return nil
 	}
@@ -142,32 +183,77 @@ func checkVotingPowerRatio(block precompiles.BlockContext, s store, params chain
 	return nil
 }
 
-// validateUnbondAmount returns the shares of delegator's delegation to op that
-// amount of tokens is worth, as x/staking's ValidateUnbondAmount does, failing
-// when they are more than the delegation holds.
-func validateUnbondAmount(s store, delegator, op common.Address, amount *big.Int) (*big.Int, error) {
+// validateUnbondAmount returns op's validator and the shares of delegator's
+// delegation to op that amount of tokens is worth, as x/staking's
+// ValidateUnbondAmount does, failing when they are more than the delegation
+// holds beyond the shares it has staged to take away.
+func validateUnbondAmount(s store, delegator, op common.Address, amount *big.Int) (validator, *big.Int, error) {
 	v, ok := s.validator(op)
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", errNoValidatorFound, op)
+		return validator{}, nil, fmt.Errorf("%w: %s", errNoValidatorFound, op)
 	}
 	delegated, ok := s.delegation(delegator, op)
 	if !ok {
-		return nil, errNoDelegation
+		return validator{}, nil, errNoDelegation
 	}
 	shares, err := v.sharesFromTokens(amount)
 	if err != nil {
-		return nil, err
+		return validator{}, nil, err
 	}
-	if shares.Cmp(delegated) > 0 {
-		return nil, errInvalidShares
+	if shares.Cmp(new(big.Int).Sub(delegated, s.stagedDelegation(delegator, op).sharesOut)) > 0 {
+		return validator{}, nil, errInvalidShares
 	}
-	return shares, nil
+	return v, shares, nil
+}
+
+// checkUnbondingEntries fails when delegator's unbonding from op, with the
+// undelegations it has staged, holds MaxEntries entries, as x/staking's
+// Undelegate checks.
+func checkUnbondingEntries(s store, params chainparams.Staking, delegator, op common.Address, staged stagedDelegation) error {
+	if s.unbondingEntryCount(delegator, op)+staged.undelegations >= uint64(params.MaxEntries) {
+		return errMaxUnbondingEntries
+	}
+	return nil
+}
+
+// checkRedelegation fails as x/staking's BeginRedelegation does before it moves
+// any stake, other than on MaxEntries, counting the redelegations staged into
+// src, and returns src's and dst's validators.
+func checkRedelegation(
+	s store, delegator, src, dst common.Address, staged stagedDelegation,
+) (srcValidator, dstValidator validator, err error) {
+	if src == dst {
+		return validator{}, validator{}, errSelfRedelegation
+	}
+	dstValidator, ok := s.validator(dst)
+	if !ok {
+		return validator{}, validator{}, fmt.Errorf("%w: %s", errBadRedelegationValidator, dst)
+	}
+	srcValidator, ok = s.validator(src)
+	if !ok {
+		return validator{}, validator{}, fmt.Errorf("%w: %s", errBadRedelegationValidator, src)
+	}
+	if s.receivingRedelegations(src, delegator).Sign() > 0 || staged.redelegationsIn > 0 {
+		return validator{}, validator{}, errTransitiveRedelegation
+	}
+	return srcValidator, dstValidator, nil
+}
+
+// checkRedelegationEntries fails when delegator's redelegations from src to
+// dst, with the redelegations it has staged out of src, hold MaxEntries
+// entries, as x/staking's BeginRedelegation checks.
+func checkRedelegationEntries(s store, params chainparams.Staking, delegator, src, dst common.Address, staged stagedDelegation) error {
+	entries := new(big.Int).Add(s.redelegationEntryCount(delegator, src, dst), new(big.Int).SetUint64(staged.redelegationsOut))
+	if entries.Cmp(new(big.Int).SetUint64(uint64(params.MaxEntries))) >= 0 {
+		return errMaxRedelegationEntries
+	}
+	return nil
 }
 
 // unbond takes shares from delegator's delegation to op and returns the tokens
 // they were worth, as x/staking's Unbond does, except that an operator whose
 // self-delegation falls below its minimum is not jailed. The tokens stay in
-// op's escrow. An unbonded validator left with no shares is removed.
+// op's escrow. A validator it leaves vacant is removed.
 func (p Precompile) unbond(block precompiles.BlockContext, s store, delegator, op common.Address, shares *big.Int) (*big.Int, error) {
 	delegated, ok := s.delegation(delegator, op)
 	if !ok {
@@ -201,26 +287,22 @@ func (p Precompile) unbond(block precompiles.BlockContext, s store, delegator, o
 	if err != nil {
 		return nil, err
 	}
-	if v.delegatorShares.Sign() == 0 && v.status == statusUnbonded {
-		if err := p.removeValidator(block, s, op, v); err != nil {
-			return nil, err
-		}
+	if err := p.removeIfVacant(block, s, op, v); err != nil {
+		return nil, err
 	}
 	return amount, nil
 }
 
 // undelegate unbonds shares of delegator's delegation to op into a new
 // unbonding entry, paid one unbonding period from now, as x/staking's
-// Undelegate does. It returns the entry's balance and completion time.
+// Undelegate does, except that MaxEntries is left to the call that staged it.
+// It returns the entry's balance and completion time.
 func (p Precompile) undelegate(
 	block precompiles.BlockContext, s store, params chainparams.Staking, delegator, op common.Address, shares *big.Int,
 ) (*big.Int, uint64, error) {
 	v, ok := s.validator(op)
 	if !ok {
 		return nil, 0, fmt.Errorf("%w: %s", errNoValidatorFound, op)
-	}
-	if s.unbondingEntryCount(delegator, op) >= uint64(params.MaxEntries) {
-		return nil, 0, errMaxUnbondingEntries
 	}
 	amount, err := p.unbond(block, s, delegator, op, shares)
 	if err != nil {
@@ -250,31 +332,18 @@ func (p Precompile) undelegate(
 }
 
 // redelegate moves shares of delegator's delegation to src into a delegation
-// to dst, as x/staking's BeginRedelegation does, and queues the redelegation
-// entry unless src is unbonded and still exists once the shares leave it. It
-// returns the tokens moved and the entry's completion time, or 0 for no entry.
+// to dst, as x/staking's BeginRedelegation does except that MaxEntries is left
+// to the call that staged it, checking the voting power ratio against
+// bondedPower, and queues the redelegation entry unless src is unbonded and
+// still exists once the shares leave it. It returns the tokens moved and the
+// entry's completion time, or 0 for no entry.
 func (p Precompile) redelegate(
-	block precompiles.BlockContext, s store, params chainparams.Staking, delegator, src, dst common.Address, shares *big.Int,
+	block precompiles.BlockContext, s store, params chainparams.Staking, bondedPower *big.Int, delegator, src, dst common.Address, shares *big.Int,
 ) (*big.Int, uint64, error) {
-	if src == dst {
-		return nil, 0, errSelfRedelegation
+	srcValidator, dstValidator, err := checkRedelegation(s, delegator, src, dst, stagedDelegation{})
+	if err != nil {
+		return nil, 0, err
 	}
-	dstValidator, ok := s.validator(dst)
-	if !ok {
-		return nil, 0, fmt.Errorf("%w: %s", errBadRedelegationValidator, dst)
-	}
-	srcValidator, ok := s.validator(src)
-	if !ok {
-		return nil, 0, fmt.Errorf("%w: %s", errBadRedelegationValidator, src)
-	}
-	if s.receivingRedelegations(src, delegator).Sign() > 0 {
-		return nil, 0, errTransitiveRedelegation
-	}
-	entries := s.redelegationEntryCount(delegator, src, dst)
-	if entries.Cmp(new(big.Int).SetUint64(uint64(params.MaxEntries))) >= 0 {
-		return nil, 0, errMaxRedelegationEntries
-	}
-
 	amount, err := p.unbond(block, s, delegator, src, shares)
 	if err != nil {
 		return nil, 0, err
@@ -282,7 +351,7 @@ func (p Precompile) redelegate(
 	if amount.Sign() == 0 {
 		return nil, 0, errTinyRedelegationAmount
 	}
-	sharesDst, err := p.delegate(block, s, params, delegator, dst, &dstValidator, amount, srcValidator.status, common.Address{})
+	sharesDst, err := p.delegate(block, s, params, bondedPower, delegator, dst, &dstValidator, amount, srcValidator.status, common.Address{})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -305,6 +374,7 @@ func (p Precompile) redelegate(
 	s.SetAddressAt(at(e, redelegationQueueDstValidator), redelegationQueueDstValidator.offset, dst)
 	s.SetUint256(at(e, redelegationQueueInitialBalance), amount)
 	s.SetUint256(at(e, redelegationQueueSharesDst), sharesDst)
+	entries := s.redelegationEntryCount(delegator, src, dst)
 	s.setRedelegationEntryCount(delegator, src, dst, entries.Add(entries, big.NewInt(1)))
 	received := s.receivingRedelegations(dst, delegator)
 	s.setReceivingRedelegations(dst, delegator, received.Add(received, big.NewInt(1)))

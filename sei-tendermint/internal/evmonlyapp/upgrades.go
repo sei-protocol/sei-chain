@@ -13,17 +13,17 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 )
 
-// releaseMigrations are the handlers, by upgrade name, of the releases that
-// change EVM-only state.
+// releaseMigrations are the handlers, by upgrade name, of the Giga releases
+// that change EVM-only state.
 var releaseMigrations = map[string]upgrade.Handler{}
 
-// upgradeHandlers returns a handler for every upgrade name this build ships,
-// and for testUpgradeName and testMinorUpgradeName in a build with the
+// upgradeHandlers returns a handler for every Giga upgrade name this build
+// ships, and for testUpgradeName and testMinorUpgradeName in a build with the
 // giga_test_upgrade tag. A name without a releaseMigrations entry gets a nil
 // handler, which changes no EVM-only state.
 func upgradeHandlers() map[string]upgrade.Handler {
 	handlers := map[string]upgrade.Handler{}
-	for _, name := range upgradenames.Release() {
+	for _, name := range upgradenames.Giga() {
 		handlers[name] = nil
 	}
 	maps.Copy(handlers, releaseMigrations)

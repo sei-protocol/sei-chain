@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
@@ -53,7 +54,6 @@ type evmOnlyApplication struct {
 	storage     *bootstrap.GigaStorageManager
 	// epochRegistry is the epoch registry each executed block advances.
 	epochRegistry *EpochRegistry
-	validators    abevm.CommitteeWeights
 	// customPrecompiles are the native contracts every executor runs.
 	customPrecompiles utils.Option[precompiles.Registry]
 	// alloc, when set, funds the chain at its initial height, and every
@@ -131,7 +131,6 @@ var _ abevm.Application = (*evmOnlyApplication)(nil)
 // durable cursor, so Info reports the stored height and InitChain is refused.
 func NewEVMOnlyApplication(
 	chainID uint64,
-	validators abevm.CommitteeWeights,
 	storage *bootstrap.GigaStorageManager,
 	epochRegistry *EpochRegistry,
 	execution gigaconfig.ExecutionConfig,
@@ -162,7 +161,6 @@ func NewEVMOnlyApplication(
 		minGasPrice:       new(big.Int).SetUint64(execution.MinGasPrice),
 		storage:           storage,
 		epochRegistry:     epochRegistry,
-		validators:        maps.Clone(validators),
 		customPrecompiles: customPrecompiles,
 		alloc:             alloc,
 		upgradeInfoPath:   homeDir.Map(upgradeInfoPath),
@@ -236,6 +234,7 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 	block evmonly.BlockContext,
 	execState evmonly.StateReader,
 	result *evmonly.BlockResult,
+	after func() precompiles.State,
 ) ([]gigatypes.MiscChange, error) {
 	height, ok := utils.SafeCast[int64](block.Number)
 	if !ok {
@@ -250,7 +249,9 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 		if block.BaseFee == nil || block.BaseFee.Cmp(baseFee.ToBig()) != 0 {
 			return nil, fmt.Errorf("EVM-only block %d executed at base fee %v, not its scheduled %s", height, block.BaseFee, &baseFee)
 		}
-		epochChanges, err := a.epochRegistry.Changes(atypes.RoadHeight(block.Number))
+		epochChanges, err := a.epochRegistry.Changes(atypes.RoadHeight(block.Number), func() (map[atypes.PublicKey]uint64, error) {
+			return stakingWeights(after())
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -395,14 +396,13 @@ func (a *evmOnlyApplication) EvmGasLimit() uint64 {
 	panic("unreachable")
 }
 
-func (a *evmOnlyApplication) GetValidators() abevm.CommitteeWeights {
-	return maps.Clone(a.validators)
-}
-
 func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
 	// TODO(evmonly-production): close the gap between admission and block validity
 	// before accepting arbitrary traffic; this test app assumes executable load-test transactions.
 	if err := a.checkAdmissionPolicy(tx); err != nil {
+		return abevm.AdmittedTx{}, err
+	}
+	if err := a.checkTxLimits(tx.Transaction()); err != nil {
 		return abevm.AdmittedTx{}, err
 	}
 	if tx.Gas() > math.MaxInt64 {
@@ -418,6 +418,26 @@ func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
 		return abevm.AdmittedTx{}, err
 	}
 	return abevm.AdmittedTx{GasEstimated: tx.Gas()}, nil
+}
+
+// checkTxLimits refuses tx when its gas limit exceeds the EIP-7825 cap or its initcode exceeds the
+// committed block's size limit.
+func (a *evmOnlyApplication) checkTxLimits(tx *ethtypes.Transaction) error {
+	// Gated on Osaka being scheduled rather than active: a tx admitted before
+	// the fork can land in a block after it, where the executor refuses it.
+	if a.chainConfig.OsakaTime != nil && tx.Gas() > params.MaxTxGas {
+		return fmt.Errorf("%w (cap: %d, tx: %d)", ethcore.ErrGasLimitTooHigh, params.MaxTxGas, tx.Gas())
+	}
+	if tx.To() == nil {
+		// The committed block's rules, not the next block's: a limit a fork raises
+		// stays at its old value until a block past the fork commits, so an admitted
+		// transaction is valid in the next block on either side of it.
+		rules := a.committedRules()
+		if err := vm.CheckMaxInitCodeSize(&rules, uint64(len(tx.Data()))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkStatelessRules refuses tx when execution in the next block would reject it before charging
@@ -513,6 +533,14 @@ func (a *evmOnlyApplication) checkAdmissionPolicy(tx abevm.EvmTx) error {
 		return fmt.Errorf("insufficient fee: effective gas price is below %s", minGasPrice)
 	}
 	return nil
+}
+
+// committedRules returns the fork rules of the most recently committed block.
+func (a *evmOnlyApplication) committedRules() params.Rules {
+	for state := range a.cursor.Lock() {
+		return a.chainConfig.Rules(big.NewInt(state.committed.height), true, state.lastBlockUnixNano/uint64(time.Second))
+	}
+	panic("unreachable")
 }
 
 func evmOnlyStoreAddress(address common.Address) gigatypes.Address {
@@ -956,7 +984,14 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 			return abevm.FinalizeBlockResp{}, err
 		}
 		a.finalizePhases.SetPhase(finalizePhaseExecute)
-		prepared.Context = a.blockContext(number, unixNano, parent.gasLimit, parent.nextBaseFee(), prevRandao, parent.blockHash, blockHash)
+		block := a.blockContext(number, unixNano, parent.gasLimit, parent.nextBaseFee(), prevRandao, parent.blockHash, blockHash)
+		if epoch, ok := a.epochRegistry.EpochOf(atypes.RoadHeight(number)).Get(); ok {
+			block.Epoch = utils.Some(uint64(epoch))
+		}
+		if epoch, ok := a.epochRegistry.ClosingEpoch(atypes.RoadHeight(number)).Get(); ok {
+			block.ClosingEpoch = utils.Some(uint64(epoch))
+		}
+		prepared.Context = block
 		result, err := executor.ExecutePreparedBlock(ctx, prepared)
 		// Closed while executor is held: a deferred Reset would run after the next block's turn starts.
 		a.finalizePhases.Reset()
