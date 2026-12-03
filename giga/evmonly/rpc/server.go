@@ -277,6 +277,11 @@ func (s *Server) Serve(ctx context.Context) error {
 	return err
 }
 
+// Addr returns the address the HTTP JSON-RPC listener is bound to.
+func (s *Server) Addr() net.Addr {
+	return s.listener.Addr()
+}
+
 // Stop closes the EVM-only JSON-RPC listener and active server.
 func (s *Server) Stop() {
 	s.rpc.Stop()
