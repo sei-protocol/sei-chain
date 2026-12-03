@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // sigDomainPrefix starts the ed25519 context string of every SigDomain.
@@ -14,7 +13,6 @@ const sigDomainPrefix = "sei_giga_autobahn/"
 // SigDomain is the signing domain of one chain. Autobahn messages and QCs signed under one
 // SigDomain do not verify under another.
 type SigDomain struct {
-	utils.ReadOnly
 	chainID string
 	tag     ed25519.Tag
 }
