@@ -238,6 +238,28 @@ func TestRecoveryRejectsIncompleteFirstBlockAfterPruning(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrQCBlocksMismatch)
 }
 
+// TestRecoveryRejectsARoadOfAnotherChain verifies that recovery checks the stored road blocks under
+// the configured signing domain, both at the first road height and when the parent is pruned.
+func TestRecoveryRejectsARoadOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ep0 := registry.MustEpoch(0)
+	qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
+	qc2, blocks2 := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
+	other := utils.OrPanic1(types.NewSigDomain("other"))
+	for name, road := range map[string]*types.RoadBlock{
+		"first road":    types.NewRoadBlock(qc1, blocks1),
+		"parent pruned": types.NewRoadBlock(qc2, blocks2),
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newTestStore(t)
+			writeToBlockStore(t, store, []*types.FullCommitQC{road.QC()}, [][]*types.LaneBlock{road.LaneBlocks()})
+			_, err := NewState(&Config{App: abevm.TestEpochApp(registry), SigDomain: other}, store)
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestRecoveryAfterPruneNoGC(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)

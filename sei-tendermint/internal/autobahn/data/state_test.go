@@ -1809,3 +1809,23 @@ func TestLoadFromBlockStoreRejectsAStoredRoadWithTheWrongParent(t *testing.T) {
 	_, err := NewState(&Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
 	require.ErrorIs(t, err, types.ErrParentMismatch)
 }
+
+func TestNewStateRequiresASigDomain(t *testing.T) {
+	registry, _ := epoch.GenRegistry(utils.TestRng(), 3)
+	_, err := NewState(&Config{App: abevm.TestEpochApp(registry)}, newTestStore(t))
+	require.Error(t, err)
+}
+
+func TestPushPartialBlockRejectsARoadOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ep := registry.MustEpoch(0)
+	qc, blocks := TestCommitQCOnLane(ep, keys, utils.None[*types.CommitQC](), ep.Committee().Lanes().At(0))
+	other := utils.OrPanic1(types.NewSigDomain("other"))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: other}, newTestStore(t))
+	require.Error(t, state.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks)))
+	require.Equal(t, ep.RoadRange().First, state.NextQC())
+
+	own := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	require.NoError(t, own.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks)))
+}

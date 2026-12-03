@@ -1440,3 +1440,28 @@ func TestPushCommitQCRejectsAWrongParentAfterTheAnchor(t *testing.T) {
 	require.ErrorIs(t, state.PushCommitQC(t.Context(), bad), types.ErrParentMismatch)
 	require.Equal(t, anchorHeight+1, nextRoad(state))
 }
+
+func TestNewStateRejectsAKeyOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, _ := epoch.GenRegistry(rng, 4)
+	other := utils.OrPanic1(types.NewSigDomain("other"))
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+	_, err := NewState(types.GenSecretKeyIn(rng, other), ds, utils.None[string]())
+	require.Error(t, err)
+}
+
+func TestPushCommitQCRejectsAQCOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 4)
+	ep := registry.MustEpoch(0)
+	other := utils.OrPanic1(types.NewSigDomain("other"))
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
+	state := utils.OrPanic1(NewState(types.GenSecretKeyIn(rng, other), ds, utils.None[string]()))
+	qc := types.CommitQCAt(ep, keys)
+	require.Error(t, state.PushCommitQC(t.Context(), qc))
+	require.Equal(t, ep.RoadRange().First, nextRoad(state))
+
+	ownData := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+	own := utils.OrPanic1(NewState(keys[0], ownData, utils.None[string]()))
+	require.NoError(t, own.PushCommitQC(t.Context(), qc))
+}

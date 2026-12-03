@@ -65,6 +65,23 @@ func TestVerifyAcceptsAProofAboveTheFirstRoad(t *testing.T) {
 	require.NoError(t, proof.Verify(types.TestSigDomain, epoch))
 }
 
+func TestVerifyAcceptsAProofOfItsSigDomain(t *testing.T) {
+	rng := utils.TestRng()
+	domain := utils.OrPanic1(types.NewSigDomain("other"))
+	keys := rng.GenSliceN(4, func(rng utils.Rng) types.SecretKey { return types.GenSecretKeyIn(rng, domain) })
+	weights := map[types.PublicKey]uint64{}
+	for _, k := range keys {
+		weights[k.Public()] = 1
+	}
+	epoch := types.GenEpochWithCommittee(rng, utils.OrPanic1(types.NewCommittee(weights)))
+	encoded, err := EncodeWithKeysForTesting(rng, epoch, keys, []byte{1, 2, 3})
+	require.NoError(t, err)
+	proof, err := Decode(encoded, epoch.RoadRange().First)
+	require.NoError(t, err)
+
+	require.NoError(t, proof.Verify(domain, epoch))
+}
+
 func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := types.GenCommittee(rng, 4)

@@ -182,6 +182,28 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestHandshakeRejectsValidatorAuthOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	nodeKey := makeKey(rng)
+	validatorKey := atypes.GenSecretKey(rng)
+	err := handshakeAgainst(t,
+		handshakeSpec{
+			NodeKey:   nodeKey,
+			IsServer:  true,
+			SigDomain: utils.OrPanic1(atypes.NewSigDomain("other")),
+		},
+		func(ctx context.Context, sc *conn.SecretConnection) error {
+			claim := validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: false})
+			return writeHandshake(ctx, sc, handshakeSpec{
+				NodeKey:  nodeKey,
+				Giga:     utils.Some(gigaHandshakeSpec{}),
+				IsServer: false,
+			},
+				utils.Some(claim))
+		})
+	require.Error(t, err)
+}
+
 func TestHandshakeRejectsDifferentChallenge(t *testing.T) {
 	rng := utils.TestRng()
 	nodeKey := makeKey(rng)
