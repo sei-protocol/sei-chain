@@ -62,9 +62,23 @@ type ReceiptsimConfig struct {
 	// If true, the store records its litt_* instruments on the metrics endpoint.
 	LittMetricsEnabled bool
 
+	// The size in bytes of LittDB's write cache for receipts, which holds recently written values. 0 disables it.
+	LittWriteCacheSize uint64
+
+	// The size in bytes of LittDB's read cache for receipts, which holds recently read values. 0 disables it.
+	LittReadCacheSize uint64
+
 	// The directory holding the receipt store. A run over a directory that already holds one resumes after its
 	// newest block.
 	DataDir string
+
+	// If true, delete the contents of DataDir before opening the store. A DataDir that holds files the benchmark
+	// did not create is refused.
+	CleanDataOnStart bool
+
+	// If true, delete the contents of DataDir once the store closes at the end of the run. A DataDir that holds
+	// files the benchmark did not create is refused.
+	CleanDataOnExit bool
 
 	// The seed for the random number generator. Changing it over an existing data directory makes every
 	// GetReceipt() of the older blocks count as an error.
@@ -116,7 +130,11 @@ func DefaultReceiptsimConfig() *ReceiptsimConfig {
 		AsyncWriteBuffer:                 storeDefaults.AsyncWriteBuffer,
 		LogFilterParallelism:             storeDefaults.LogFilterParallelism,
 		LittMetricsEnabled:               true,
+		LittWriteCacheSize:               0,
+		LittReadCacheSize:                0,
 		DataDir:                          "data",
+		CleanDataOnStart:                 false,
+		CleanDataOnExit:                  false,
 		Seed:                             1337,
 		CannedRandomSize:                 64 * 1024 * 1024,
 		MaxRuntimeSeconds:                0,
@@ -134,10 +152,6 @@ func (c *ReceiptsimConfig) Validate() error {
 	if c.TransactionsPerBlock < 1 || c.TransactionsPerBlock > txIDBlockStride {
 		return fmt.Errorf("TransactionsPerBlock must be in [1, %d] (got %d)",
 			txIDBlockStride, c.TransactionsPerBlock)
-	}
-	if c.LogsClients > 0 && c.TransactionsPerBlock > filterLogsMaxLogs {
-		return fmt.Errorf("TransactionsPerBlock must not exceed the %d logs one FilterLogs() call may return "+
-			"when LogsClients is set (got %d)", filterLogsMaxLogs, c.TransactionsPerBlock)
 	}
 	if c.MaxTps < 0 {
 		return fmt.Errorf("MaxTps must not be negative (got %v)", c.MaxTps)
@@ -203,6 +217,8 @@ func (c *ReceiptsimConfig) ReceiptStoreConfig() dbconfig.ReceiptStoreConfig {
 	config.PruneIntervalSeconds = c.PruneIntervalSeconds
 	config.LogFilterParallelism = c.LogFilterParallelism
 	config.LittMetricsEnabled = c.LittMetricsEnabled
+	config.LittWriteCacheSize = c.LittWriteCacheSize
+	config.LittReadCacheSize = c.LittReadCacheSize
 	return config
 }
 

@@ -277,6 +277,8 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey)
 	// single shard: flushing one file is cheaper; sharding mainly helps across multiple disks
 	tableConfig.ShardingFactor = 1
 	tableConfig.GCFilter = s.gcFilter
+	tableConfig.WriteCacheSize = cfg.LittWriteCacheSize
+	tableConfig.ReadCacheSize = cfg.LittReadCacheSize
 	receipts, err := values.BuildTable(tableConfig)
 	if err != nil {
 		_ = values.Close()

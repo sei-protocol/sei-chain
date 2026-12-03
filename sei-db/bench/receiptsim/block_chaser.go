@@ -14,10 +14,6 @@ import (
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// filterLogsMaxLogs is the most logs one FilterLogs() call may return: the cap giga's eth_getLogs handler sets
-// (giga/evmonly/rpc/filter.go).
-const filterLogsMaxLogs = 10_000
-
 // blockChaser follows the store's head, issuing one kind of block read against every block in order from the head
 // it started at. Its goroutine owns every field.
 type blockChaser struct {
@@ -129,7 +125,9 @@ func (c *blockChaser) read() (int, bool, error) {
 		return len(records), retained, err
 	case queryLogs:
 		ctx := sdk.Context{}.WithContext(logfilter.WithStrictTopicCount(c.ctx))
-		budget := logfilter.NewLogBudget(filterLogsMaxLogs, logfilter.DefaultMaxLogBytes)
+		// Giga's eth_getLogs handler also caps a query at 10,000 logs (giga/evmonly/rpc/filter.go), fewer
+		// than a large block holds. The client reads every log of a block, so it keeps only the byte budget.
+		budget := logfilter.NewLogBudgetBytesOnly(logfilter.DefaultMaxLogBytes)
 		logs, err := c.store.FilterLogs(ctx, c.next, c.next, filters.FilterCriteria{}, budget)
 		// FilterLogs() clamps to the retention floor, so a pruned block reads as one without logs.
 		retained := c.next >= uint64(c.store.EarliestVersion()) //nolint:gosec // G115 - non-negative

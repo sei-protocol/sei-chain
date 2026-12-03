@@ -1,13 +1,15 @@
 {
-  "Comment": "Long run on a node with large disks, until interrupted: 10 GetReceipt() clients reading random transactions from the last 100 blocks.",
-  "TransactionsPerBlock": 2000,
+  "Comment": "100k TPS in blocks of 50,000 receipts (2 blocks/s), until interrupted: 10 GetReceipt() clients reading random transactions from the last 10 blocks. Starts from an empty store and deletes it on exit.",
+  "TransactionsPerBlock": 50000,
   "MaxTps": 100000,
-  "SetupBlocks": 100000,
-  "RetentionBlocks": 100000,
+  "SetupBlocks": 1,
+  "RetentionBlocks": 7200,
   "PruneIntervalSeconds": 300,
   "DataDir": "data",
+  "CleanDataOnStart": true,
+  "CleanDataOnExit": true,
   "MaxRuntimeSeconds": 0,
   "ConsoleUpdateIntervalSeconds": 10,
   "TransactionReceiptClients": 10,
-  "TransactionReceiptLookbackBlocks": 100
+  "TransactionReceiptLookbackBlocks": 10
 }

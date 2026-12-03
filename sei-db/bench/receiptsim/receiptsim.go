@@ -42,10 +42,14 @@ type Receiptsim struct {
 }
 
 // NewReceiptsim opens the receipt store in config.DataDir, writes the setup blocks, and starts the writer and the
-// clients. The benchmark runs until ctx ends, the store fails, or config.MaxRuntimeSeconds pass.
+// clients. It replaces config.DataDir with its absolute path. The benchmark runs until ctx ends, the store fails, or
+// config.MaxRuntimeSeconds pass.
 func NewReceiptsim(ctx context.Context, config *ReceiptsimConfig, metrics *ReceiptsimMetrics) (*Receiptsim, error) {
 	if err := config.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+	if err := prepareDataDir(config); err != nil {
+		return nil, fmt.Errorf("prepare the data directory: %w", err)
 	}
 	fmt.Printf("Opening the receipt store in %s.\n", config.DataDir)
 	// Giga opens the store with no legacy receipt store to fall back to, and so does the benchmark.
@@ -114,8 +118,8 @@ func startClients(
 		config.BlockTxHashesClients)
 }
 
-// run prints reports until the benchmark stops, then stops the writer and clients, prints the summary and closes
-// the store.
+// run prints reports until the benchmark stops, then stops the writer and clients, prints the summary, closes the
+// store and applies CleanDataOnExit.
 func (s *Receiptsim) run(ctx context.Context) {
 	defer close(s.done)
 	s.waitForStop(ctx)
@@ -127,6 +131,12 @@ func (s *Receiptsim) run(ctx context.Context) {
 	}
 	s.summary = s.reporter.ReportSummary()
 	s.failure = errors.Join(s.failure, closeStore(s.store))
+	if s.config.CleanDataOnExit {
+		fmt.Printf("CleanDataOnExit is enabled.\n")
+		if err := cleanDataDir(s.config.DataDir); err != nil {
+			s.failure = errors.Join(s.failure, fmt.Errorf("clean on exit: %w", err))
+		}
+	}
 }
 
 // waitForStop prints a report every console interval until ctx ends or config.MaxRuntimeSeconds pass.

@@ -14,25 +14,29 @@ a run can measure one read in isolation, or several at once.
 defaults in `DefaultReceiptsimConfig()`, and `ReceiptsimConfig` documents every field. Ctrl-C stops the run and
 prints the summary; a second Ctrl-C exits without closing the store.
 
-A run over a data directory that already holds a store resumes after its newest block. The `local` configs share
-`/tmp/receiptsim`, so setup happens once across them.
+Every config sets `CleanDataOnStart` and `CleanDataOnExit`: a run starts from an empty store and deletes it once
+Ctrl-C has stopped the run. A second Ctrl-C skips the delete, and the next run's start does it instead. The
+benchmark only empties a directory it created, which a `.receiptsim` file marks, and refuses one that held other
+files first. With both off, a run over a data directory that already holds a store resumes after its newest block.
 
 ## Experiments
 
-Each config gives one kind of client a count and leaves the others at 0.
+Each config gives one kind of client a count and leaves the others at 0. Each `remote` config has a `-write-cache`
+twin that gives LittDB an 8 GiB write cache (`LittWriteCacheSize`).
 
 | Config                     | Store method         | Each read                                                                  |
 |----------------------------|----------------------|----------------------------------------------------------------------------|
 | `block-receipts.json`      | `GetBlockReceipts()` | the next block, from the head the client started at                        |
 | `logs.json`                | `FilterLogs()`       | every log of the next block, with empty criteria                           |
-| `block-tx-hashes.json`     | `GetBlockTxHashes()` | the next block, from the head the client started at                        |
 | `transaction-receipt.json` | `GetReceipt()`       | a random transaction in the last `TransactionReceiptLookbackBlocks` blocks |
 
 - **Block clients** start at the head and read every block in order. A client that has caught up waits for the
   next block, so every client wakes together when one lands, as clients chasing the tip of a chain do.
 - **`GetReceipt()` clients** issue reads back to back, with no wait between them.
-- **`FilterLogs()`** is called as giga's `eth_getLogs` handler calls it: a single-block range, a budget of 10,000
-  logs and 64 MiB, and strict topic counting.
+- **`FilterLogs()`** is called as giga's `eth_getLogs` handler calls it, with a single-block range, a 64 MiB budget
+  and strict topic counting, but without the handler's cap of 10,000 logs, which a larger block exceeds. The 64 MiB
+  budget fits blocks of up to about 215,000 transactions.
+- **`GetBlockTxHashes()`** has a client kind, `BlockTxHashesClients`, but no config.
 
 A run with every client count at 0 measures the writer alone.
 

@@ -1,0 +1,15 @@
+{
+  "Comment": "100k TPS in blocks of 50,000 receipts (2 blocks/s), until interrupted: 10 FilterLogs() clients reading every log of every block from the tip. With an 8 GiB LittDB write cache. Starts from an empty store and deletes it on exit.",
+  "TransactionsPerBlock": 50000,
+  "MaxTps": 100000,
+  "SetupBlocks": 1,
+  "RetentionBlocks": 7200,
+  "PruneIntervalSeconds": 300,
+  "LittWriteCacheSize": 8589934592,
+  "DataDir": "data",
+  "CleanDataOnStart": true,
+  "CleanDataOnExit": true,
+  "MaxRuntimeSeconds": 0,
+  "ConsoleUpdateIntervalSeconds": 10,
+  "LogsClients": 10
+}
