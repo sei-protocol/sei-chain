@@ -191,8 +191,8 @@ func (x *Service) serveEpochValidatorAddrs(ctx context.Context, stream validator
 func (x *Service) clientStreamValidatorAddrs(ctx context.Context, client rpc.Client[API]) error {
 	anchor := x.data.Anchor()
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		// next is the lowest epoch index whose stream is not opened yet. The Anchor's epochs are
-		// consecutive and only move forward, so every epoch below next has been opened.
+		// next is the lowest epoch index whose stream is not opened yet. Anchors only move forward, so
+		// every epoch below next has been opened or has left the Anchor.
 		var next atypes.EpochIndex
 		for {
 			current, err := anchor.Wait(ctx, func(a data.Anchor) bool {
