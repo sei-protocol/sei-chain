@@ -261,10 +261,18 @@ func benchRuntime() BenchRuntime {
 // the way the keeper builds a read-only EVM for static calls, and installs
 // the arm's contracts on its StateDB (at benchContract).
 func (api *BenchAPI) newBenchEVM(arm *BenchArm) (*vm.EVM, int64, error) {
-	b, err := api.build(arm, nil, benchExecOpts{contract: benchContract})
+	return api.newBenchEVMOpts(arm, benchExecOpts{contract: benchContract})
+}
+
+// newBenchEVMOpts is newBenchEVM with the request's state-mode options
+// (txMode, prepare, contract) applied, so the batch-timed (non-timed) path
+// can build the deliver-transaction DBImpl variant too.
+func (api *BenchAPI) newBenchEVMOpts(arm *BenchArm, o benchExecOpts) (*vm.EVM, int64, error) {
+	b, err := api.build(arm, nil, o)
 	if err != nil {
 		return nil, 0, err
 	}
+	b.applyPreparation(o)
 	return b.evm, b.height, nil
 }
 
@@ -691,11 +699,16 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			return func() { pc.Run(evm, benchCaller, addr, in, new(big.Int), false, false, nil) }, nil
 		}
 	} else {
-		evmA, h, err := api.newBenchEVM(req.A)
+		evmA, h, err := api.newBenchEVMOpts(req.A, opts)
 		if err != nil {
 			return nil, err
 		}
 		resp.Height = h
+		if req.TxMode { // report the memo state of a build made the way the batches are
+			if bb, err := api.build(req.A, nil, opts); err == nil {
+				resp.CodeMemo = bb.codeMemo
+			}
+		}
 		once := func(evm *vm.EVM, a *BenchArm) (uint64, error) {
 			_, left, err := evm.Call(benchCaller, benchContract, a.Calldata, benchGasLimit, uint256.NewInt(0))
 			return benchGasLimit - left, err
@@ -712,7 +725,7 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 		}
 		armA := req.A
 		runA = func() (func(), error) {
-			evm, _, err := api.newBenchEVM(armA)
+			evm, _, err := api.newBenchEVMOpts(armA, opts)
 			if err != nil {
 				return nil, err
 			}
@@ -720,7 +733,7 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			return func() { evm.Call(benchCaller, benchContract, cd, benchGasLimit, uint256.NewInt(0)) }, nil
 		}
 		if req.B != nil {
-			evmB, _, err := api.newBenchEVM(req.B)
+			evmB, _, err := api.newBenchEVMOpts(req.B, opts)
 			if err != nil {
 				return nil, err
 			}
@@ -748,7 +761,7 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			}
 			armB := req.B
 			runB = func() (func(), error) {
-				evm, _, err := api.newBenchEVM(armB)
+				evm, _, err := api.newBenchEVMOpts(armB, opts)
 				if err != nil {
 					return nil, err
 				}
