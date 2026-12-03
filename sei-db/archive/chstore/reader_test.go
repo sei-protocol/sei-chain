@@ -18,10 +18,12 @@ import (
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
-// testReader returns a reader of the archive in cfg, closed when the test ends.
-func testReader(t *testing.T, cfg clickhouse.Config) *Reader {
+// testReader returns a reader of the archive in cfg whose newest committed block is head, closed when the
+// test ends.
+func testReader(t *testing.T, cfg clickhouse.Config, head uint64) *Reader {
 	r, err := OpenReader(cfg)
 	require.NoError(t, err)
+	r.SetHead(head)
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	return r
 }
@@ -56,7 +58,7 @@ func TestTransactionByHash(t *testing.T) {
 		Receipt: &ethtypes.Receipt{Type: replayed.Tx.Type(), TxHash: replayed.Tx.Hash(), CumulativeGasUsed: 60_000}}
 	require.NoError(t, b.add(&replay))
 	require.NoError(t, testWriter(t, cfg).write(t.Context(), b, time.Now()))
-	r := testReader(t, cfg)
+	r := testReader(t, cfg, 4)
 
 	for n := uint64(1); n <= 3; n++ {
 		block := testBlock(n)
@@ -75,11 +77,12 @@ func TestTransactionByHashFindsOnlyCommittedTransactions(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, migrate(t.Context(), cfg))
 	w := testWriter(t, cfg)
-	r := testReader(t, cfg)
+	r := testReader(t, cfg, 0)
 	_, err := r.TransactionByHash(t.Context(), testBlock(1).Txs[0].Receipt.TxHash)
 	require.ErrorIs(t, err, archive.ErrNotFound, "an empty archive")
 
 	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 2), time.Now()))
+	r.SetHead(2)
 	// Block 3 stops after its rows, before its commit, as a crash part way leaves it.
 	interrupted, at := testBatch(t, 3, 3), time.Now()
 	writePart(t, w, interrupted, at, tableBlocks, tableTxs, tableTxLocator)
@@ -89,13 +92,14 @@ func TestTransactionByHashFindsOnlyCommittedTransactions(t *testing.T) {
 	require.ErrorIs(t, err, archive.ErrNotFound, "a block above the newest commit")
 
 	require.NoError(t, w.write(t.Context(), interrupted, at))
+	r.SetHead(3)
 	got, err := r.TransactionByHash(t.Context(), testBlock(3).Txs[0].Receipt.TxHash)
 	require.NoError(t, err, "once committed")
 	requireTransaction(t, testBlock(3), 0, got)
 }
 
 func TestTransactionByHashWithoutClickHouse(t *testing.T) {
-	r := testReader(t, clickhouse.Config{Addr: "127.0.0.1:1", Database: "sei_archive_test"})
+	r := testReader(t, clickhouse.Config{Addr: "127.0.0.1:1", Database: "sei_archive_test"}, 1)
 	_, err := r.TransactionByHash(t.Context(), common.Hash{1})
 	require.Error(t, err)
 	require.NotErrorIs(t, err, archive.ErrNotFound)
@@ -128,7 +132,7 @@ func TestTransactionByHashGivesUpOnAServerThatDoesNotAnswer(t *testing.T) {
 			mu.Unlock()
 		}
 	}()
-	r := testReader(t, clickhouse.Config{Addr: ln.Addr().String(), Database: "sei_archive_test"})
+	r := testReader(t, clickhouse.Config{Addr: ln.Addr().String(), Database: "sei_archive_test"}, 1)
 
 	start := time.Now()
 	_, err = r.TransactionByHash(t.Context(), common.Hash{1})
@@ -156,7 +160,7 @@ func TestAccountAt(t *testing.T) {
 	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 3), time.Now()))
 	// Block 4 stops after its account rows, before its commit.
 	writePart(t, w, testBatch(t, 4, 4), time.Now(), tableAccountHistory, tableAccountChanges)
-	r := testReader(t, cfg)
+	r := testReader(t, cfg, 3)
 
 	// The sender changes in every block.
 	sender := testBlock(1).Changes.Accounts[0].Address
@@ -194,7 +198,7 @@ func TestAccountAtFailsOnAChangeOfAnotherAccountWithTheSameKey(t *testing.T) {
 	contract := contractOf(1)
 	exec(t, cfg, cfg.Database, fmt.Sprintf("INSERT INTO %s (address, block_number) VALUES (unhex('%x'), 2)",
 		tableAccountHistory, contract.Address[:]))
-	r := testReader(t, cfg)
+	r := testReader(t, cfg, 3)
 
 	_, _, err := r.AccountAt(t.Context(), contract.Address, 3)
 	require.ErrorContains(t, err, "lists a change of account")
@@ -205,7 +209,7 @@ func TestAccountAtAroundTheArchivesFirstBlock(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, migrate(t.Context(), cfg))
 	w := testWriter(t, cfg)
-	r := testReader(t, cfg)
+	r := testReader(t, cfg, 0)
 	sender := testBlock(5).Changes.Accounts[0].Address
 	_, _, err := r.AccountAt(t.Context(), sender, 5)
 	require.ErrorIs(t, err, archive.ErrNotFound, "an empty archive")
@@ -213,6 +217,7 @@ func TestAccountAtAroundTheArchivesFirstBlock(t *testing.T) {
 	// The archive starts at block 5, as an exporter opening it records.
 	require.NoError(t, w.recordStart(t.Context(), 5))
 	require.NoError(t, w.write(t.Context(), testBatch(t, 5, 6), time.Now()))
+	r.SetHead(6)
 	_, _, err = r.AccountAt(t.Context(), sender, 4)
 	require.ErrorIs(t, err, archive.ErrNotFound, "a block before the archive's first")
 	got, newest, err := r.AccountAt(t.Context(), sender, 5)
@@ -229,7 +234,7 @@ func TestStorageAtFailsOnAChangeOfAnotherSlotWithTheSameKey(t *testing.T) {
 	written := testBlock(1).Changes.Storage[0]
 	exec(t, cfg, cfg.Database, fmt.Sprintf("INSERT INTO %s (address, slot, block_number) VALUES (unhex('%x'), unhex('%x'), 2)",
 		tableStorageHistory, written.Address[:], written.Key[:]))
-	r := testReader(t, cfg)
+	r := testReader(t, cfg, 3)
 
 	_, _, err := r.StorageAt(t.Context(), written.Address, written.Key, 3)
 	require.ErrorContains(t, err, "lists a change of slot")
@@ -240,7 +245,7 @@ func TestStorageAt(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, migrate(t.Context(), cfg))
 	require.NoError(t, testWriter(t, cfg).write(t.Context(), testBatch(t, 1, 3), time.Now()))
-	r := testReader(t, cfg)
+	r := testReader(t, cfg, 3)
 	// Block n writes slot 0x51 of its contract and clears slot 0x52.
 	written, cleared := testBlock(1).Changes.Storage[0], testBlock(1).Changes.Storage[1]
 
@@ -263,7 +268,7 @@ func TestCode(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, migrate(t.Context(), cfg))
 	require.NoError(t, testWriter(t, cfg).write(t.Context(), testBatch(t, 1, 1), time.Now()))
-	r := testReader(t, cfg)
+	r := testReader(t, cfg, 1)
 	code := contractOf(1).Account.Code
 
 	got, err := r.Code(t.Context(), crypto.Keccak256Hash(code))

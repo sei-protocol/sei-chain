@@ -653,25 +653,18 @@ func TestOpenArchiveRefusesARollbackWindowShorterThanItsLag(t *testing.T) {
 		AppHashBuilderConfig: &builder.AppHashBuilderConfig{ChainID: 713715},
 		PruningConfig:        &config.StorageGarbageCollectorConfig{RollbackWindow: chstore.MaxLag - 1},
 	}
-	_, err := openArchive(t.Context(), cfg, 1)
+	_, _, err := openArchive(t.Context(), cfg, 1)
 	require.ErrorContains(t, err, "rollback window")
 
 	cfg.PruningConfig.RollbackWindow = chstore.MaxLag
-	_, err = openArchive(t.Context(), cfg, 1)
+	_, _, err = openArchive(t.Context(), cfg, 1)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "rollback window")
 }
 
-func TestOpenArchiveReaderOpensOnlyAConfiguredArchive(t *testing.T) {
-	reader, err := openArchiveReader(&config.GigaStorageConfig{})
+func TestOpenArchiveOpensNothingWithoutAnArchive(t *testing.T) {
+	store, reader, err := openArchive(t.Context(), &config.GigaStorageConfig{}, 1)
 	require.NoError(t, err)
+	require.Nil(t, store)
 	require.Nil(t, reader)
-
-	// The reader connects only when a read needs it, so nothing has to listen here.
-	reader, err = openArchiveReader(&config.GigaStorageConfig{
-		ArchiveConfig: &clickhouse.Config{Addr: "127.0.0.1:1", Database: "archive"},
-	})
-	require.NoError(t, err)
-	require.NotNil(t, reader)
-	require.NoError(t, reader.Close())
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"sync/atomic"
 	"time"
 
 	"github.com/ClickHouse/ch-go"
@@ -29,14 +30,14 @@ const (
 )
 
 // transactionByHashQuery returns the earliest transaction with hash {hash} that transaction_hash_locator
-// places at or below the archive's newest committed block. The rows above that block belong to a batch
-// interrupted before its commit.
+// places at or below block {head}, the archive's newest committed block. The rows above that block belong to
+// a batch not yet committed.
 const transactionByHashQuery = `SELECT block_number, transaction_index, sender, transaction_payload
 FROM ` + tableTxs + `
 WHERE (block_number, transaction_index) IN (
         SELECT block_number, transaction_index FROM ` + tableTxLocator + ` WHERE hash_prefix = {prefix:UInt64})
   AND transaction_hash = unhex({hash:String})
-  AND block_number <= (SELECT end_block FROM ` + tableCommits + ` WHERE committed ORDER BY end_block DESC LIMIT 1)
+  AND block_number <= {head:UInt64}
 ORDER BY block_number, transaction_index
 LIMIT 1`
 
@@ -46,11 +47,9 @@ FROM ` + tableBlocks + `
 WHERE block_number = {number:UInt64}
 LIMIT 1`
 
-// committedRangeQuery returns the first and newest blocks the archive has committed, each 0 when it has
-// committed none.
-const committedRangeQuery = `SELECT
-    toUInt64(ifNull((SELECT start_block FROM ` + tableCommits + ` WHERE committed ORDER BY end_block LIMIT 1), 0)) AS first,
-    toUInt64(ifNull((SELECT end_block FROM ` + tableCommits + ` WHERE committed ORDER BY end_block DESC LIMIT 1), 0)) AS head`
+// firstBlockQuery returns the archive's first block, or 0 when it has recorded no start.
+const firstBlockQuery = `SELECT
+    toUInt64(ifNull((SELECT start_block FROM ` + tableCommits + ` WHERE committed ORDER BY end_block LIMIT 1), 0)) AS first`
 
 // accountChangesQuery returns the newest block at or below {block} that changed account {address}, and the
 // oldest block after {block} and at or below {head} that changed it, each 0 when there is none.
@@ -99,11 +98,16 @@ const codeQuery = `SELECT code FROM ` + tableCode + ` WHERE code_hash = unhex({h
 // Reader reads the blocks the archive has committed. It is safe for concurrent use.
 type Reader struct {
 	client *clickhouse.Client
+	// head is the newest block the archive has committed, as SetHead last recorded it.
+	head atomic.Uint64
+	// first is the archive's first block, or 0 until a read finds the archive's start.
+	first atomic.Uint64
 }
 
 var _ archive.ArchivalReader = (*Reader)(nil)
 
-// OpenReader returns a reader of the archive in cfg, which connects when a read needs it.
+// OpenReader returns a reader of the archive in cfg, which connects when a read needs it. It reads no block
+// until SetHead records one.
 func OpenReader(cfg clickhouse.Config) (*Reader, error) {
 	client, err := clickhouse.Open(cfg, clickhouse.Options{Name: "sei-archive-reader", MaxConns: readerConns})
 	if err != nil {
@@ -111,6 +115,9 @@ func OpenReader(cfg clickhouse.Config) (*Reader, error) {
 	}
 	return &Reader{client: client}, nil
 }
+
+// SetHead records block as the newest block the archive has committed. The reader reads no block above it.
+func (r *Reader) SetHead(block uint64) { r.head.Store(block) }
 
 // Close closes the reader's connections.
 func (r *Reader) Close() error {
@@ -148,6 +155,7 @@ func (r *Reader) findTransaction(ctx context.Context, hash common.Hash) (*archiv
 		Parameters: ch.Parameters(map[string]any{
 			"prefix": binary.BigEndian.Uint64(hash[:8]),
 			"hash":   hex.EncodeToString(hash[:]),
+			"head":   r.head.Load(),
 		}),
 		Result: proto.Results{
 			{Name: "block_number", Data: &number},
@@ -287,13 +295,13 @@ func (r *Reader) Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
 // name changed, as the history table of query records it, and the newest block the archive holds. It returns
 // archive.ErrUnchanged or archive.ErrNotFound as AccountAt does.
 func (r *Reader) changeAt(ctx context.Context, query string, key map[string]any, block uint64) (uint64, uint64, error) {
-	// The committed range is read before the key's changes. Every change at or below its head is then visible,
-	// and a batch committed in between lies above the head, so it cannot make a changed key read as unchanged.
-	committed, err := r.uint64Row(ctx, committedRangeQuery, nil, "first", "head")
+	// The head is read before the key's changes. Every change at or below it is then visible, and a batch
+	// committed in between lies above it, so it cannot make a changed key read as unchanged.
+	head := r.head.Load()
+	first, err := r.firstBlock(ctx)
 	if err != nil {
-		return 0, 0, fmt.Errorf("read the blocks the archive has committed: %w", err)
+		return 0, head, err
 	}
-	first, head := committed[0], committed[1]
 	if block < first || block > head {
 		return 0, head, archive.ErrNotFound
 	}
@@ -312,6 +320,20 @@ func (r *Reader) changeAt(ctx context.Context, query string, key map[string]any,
 		// The state changed after block, so the state after block is the one before the archive's first block.
 		return 0, head, archive.ErrNotFound
 	}
+}
+
+// firstBlock returns the archive's first block, or 0 when it has recorded no start. It reads it from the
+// archive until it finds one.
+func (r *Reader) firstBlock(ctx context.Context) (uint64, error) {
+	if first := r.first.Load(); first != 0 {
+		return first, nil
+	}
+	row, err := r.uint64Row(ctx, firstBlockQuery, nil, "first")
+	if err != nil {
+		return 0, fmt.Errorf("read the archive's first block: %w", err)
+	}
+	r.first.Store(row[0])
+	return row[0], nil
 }
 
 // uint64Row returns the one row of the UInt64 columns names that body selects when run with params.
