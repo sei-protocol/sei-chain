@@ -148,6 +148,10 @@ type AutobahnBlockDBConfig struct {
 	// GCPeriod is how often GC runs once data is eligible (reclaim latency).
 	// Absent ⇒ blockstore.DefaultConfig / LittDB GCPeriod.
 	GCPeriod utils.Option[utils.Duration] `json:"gc_period"`
+	// WriteCacheSize is the size in bytes of BlockDB's write cache, which serves
+	// recently written records from memory. 0 disables it.
+	// Absent ⇒ blockstore.DefaultConfig WriteCacheSize.
+	WriteCacheSize utils.Option[uint64] `json:"write_cache_size"`
 }
 
 // AutobahnFileConfig is the JSON structure of the autobahn config file.
@@ -362,6 +366,9 @@ func (c AutobahnBlockDBConfig) LittBlockConfig(dir string) (blockstore.Config, e
 	}
 	if p, ok := c.GCPeriod.Get(); ok {
 		cfg.Litt.GCPeriod = p.Duration()
+	}
+	if size, ok := c.WriteCacheSize.Get(); ok {
+		cfg.WriteCacheSize = size
 	}
 	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
 	cfg.Litt.Fsync = true

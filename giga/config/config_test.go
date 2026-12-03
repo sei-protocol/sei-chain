@@ -171,6 +171,7 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{
 		"giga.storage.mode":                         "full",
 		"giga.storage.receipts":                     "false",
+		"giga.storage.receipt_write_cache_bytes":    "1048576",
 		"giga.storage.rollback_window":              "250",
 		"giga.storage.lookback_window":              "-1",
 		"giga.storage.prune_interval":               "90s",
@@ -224,6 +225,7 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		Storage: gigaconfig.StorageConfig{
 			Mode:                    gigaconfig.StorageModeFull,
 			Receipts:                false,
+			ReceiptWriteCacheBytes:  1 << 20,
 			RollbackWindow:          250,
 			LookbackWindow:          -1,
 			PruneInterval:           90 * time.Second,

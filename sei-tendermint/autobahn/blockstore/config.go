@@ -28,6 +28,10 @@ type Config struct {
 	// Default: 1h.
 	RetentionTime time.Duration
 
+	// WriteCacheSize is the size in bytes of the block table's LittDB write cache, which serves recently
+	// written records from memory. 0 disables it.
+	WriteCacheSize uint64
+
 	// Seed is the records of the road that the store starts at. New writes them to a store
 	// that holds no record of another road. Optional.
 	Seed utils.Option[Seed]
@@ -41,8 +45,9 @@ func DefaultConfig(dir string) (*Config, error) {
 		return nil, fmt.Errorf("littdb.DefaultConfig(): %w", err)
 	}
 	return &Config{
-		Litt:          littConfig,
-		RetentionTime: time.Hour,
+		Litt:           littConfig,
+		RetentionTime:  time.Hour,
+		WriteCacheSize: 2 << 30,
 	}, nil
 }
 
