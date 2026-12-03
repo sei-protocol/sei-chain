@@ -11,7 +11,7 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
-	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
+	pb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -155,7 +155,7 @@ var validatorAddrRate = rate.Every(validatorAddrInterval / atypes.MaxValidators)
 const validatorAddrBurst = 1 + atypes.MaxValidators
 
 // validatorAddrStream is a validator address stream as seen from either end of a connection.
-type validatorAddrStream = rpc.Stream[*apb.ValidatorAddrMsg, *apb.ValidatorAddrMsg]
+type validatorAddrStream = rpc.Stream[*pb.ValidatorAddrMsg, *pb.ValidatorAddrMsg]
 
 // errValidatorAddrViolation marks a message from the peer that the protocol does not allow. The peer's
 // connection is closed for it.
@@ -225,8 +225,8 @@ func (x *Service) openEpochValidatorAddrs(ctx context.Context, client rpc.Client
 		return fmt.Errorf("client.StreamValidatorAddrs(): %w", err)
 	}
 	defer stream.Close()
-	hello := atypes.ValidatorAddrMsg{Epoch: index}
-	if err := stream.Send(ctx, atypes.ValidatorAddrMsgConv.Encode(hello)); err != nil {
+	hello := ValidatorAddrMsg{Epoch: index}
+	if err := stream.Send(ctx, ValidatorAddrMsgConv.Encode(hello)); err != nil {
 		return fmt.Errorf("stream.Send(): %w", err)
 	}
 	limiter := rate.NewLimiter(validatorAddrRate, validatorAddrBurst)
@@ -286,8 +286,8 @@ func (x *Service) sendValidatorAddrs(ctx context.Context, stream validatorAddrSt
 			if !epoch.Committee().HasReplica(ann.Key()) || peerHolds(sent, ann) {
 				continue
 			}
-			msg := atypes.ValidatorAddrMsg{Epoch: epoch.EpochIndex(), Announcement: utils.Some(ann)}
-			if err := stream.Send(ctx, atypes.ValidatorAddrMsgConv.Encode(msg)); err != nil {
+			msg := ValidatorAddrMsg{Epoch: epoch.EpochIndex(), Announcement: utils.Some(ann)}
+			if err := stream.Send(ctx, ValidatorAddrMsgConv.Encode(msg)); err != nil {
 				return fmt.Errorf("stream.Send(): %w", err)
 			}
 			noteHeld(sent, ann)
@@ -327,20 +327,20 @@ func (x *Service) receiveValidatorAddrs(ctx context.Context, stream validatorAdd
 
 // recvValidatorAddrMsg returns the next message on the stream once limiter allows a read. A message that
 // does not decode is a protocol violation.
-func recvValidatorAddrMsg(ctx context.Context, stream validatorAddrStream, limiter *rate.Limiter) (atypes.ValidatorAddrMsg, error) {
+func recvValidatorAddrMsg(ctx context.Context, stream validatorAddrStream, limiter *rate.Limiter) (ValidatorAddrMsg, error) {
 	if err := limiter.Wait(ctx); err != nil {
-		return atypes.ValidatorAddrMsg{}, err
+		return ValidatorAddrMsg{}, err
 	}
 	raw, err := stream.Recv(ctx)
 	if errors.Is(err, rpc.ErrMalformedMsg) {
-		return atypes.ValidatorAddrMsg{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
+		return ValidatorAddrMsg{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
 	if err != nil {
-		return atypes.ValidatorAddrMsg{}, fmt.Errorf("stream.Recv(): %w", err)
+		return ValidatorAddrMsg{}, fmt.Errorf("stream.Recv(): %w", err)
 	}
-	msg, err := atypes.ValidatorAddrMsgConv.Decode(raw)
+	msg, err := ValidatorAddrMsgConv.Decode(raw)
 	if err != nil {
-		return atypes.ValidatorAddrMsg{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
+		return ValidatorAddrMsg{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
 	return msg, nil
 }

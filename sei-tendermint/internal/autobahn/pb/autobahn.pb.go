@@ -3061,61 +3061,6 @@ func (x *SignedValidatorAddrAnnouncement) GetSig() *Signature {
 	return nil
 }
 
-// ValidatorAddrMsg is one message on a validator address stream. A stream carries the
-// announcements of the members of one epoch. The first message of the dialing end names
-// the epoch and has no announcement; every other message carries one.
-type ValidatorAddrMsg struct {
-	state         protoimpl.MessageState           `protogen:"open.v1"`
-	Epoch         *uint64                          `protobuf:"varint,1,opt,name=epoch,proto3,oneof" json:"epoch,omitempty"`              // required
-	Announcement  *SignedValidatorAddrAnnouncement `protobuf:"bytes,2,opt,name=announcement,proto3,oneof" json:"announcement,omitempty"` // optional
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ValidatorAddrMsg) Reset() {
-	*x = ValidatorAddrMsg{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[50]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ValidatorAddrMsg) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ValidatorAddrMsg) ProtoMessage() {}
-
-func (x *ValidatorAddrMsg) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[50]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ValidatorAddrMsg.ProtoReflect.Descriptor instead.
-func (*ValidatorAddrMsg) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{50}
-}
-
-func (x *ValidatorAddrMsg) GetEpoch() uint64 {
-	if x != nil && x.Epoch != nil {
-		return *x.Epoch
-	}
-	return 0
-}
-
-func (x *ValidatorAddrMsg) GetAnnouncement() *SignedValidatorAddrAnnouncement {
-	if x != nil {
-		return x.Announcement
-	}
-	return nil
-}
-
 var File_autobahn_autobahn_proto protoreflect.FileDescriptor
 
 const file_autobahn_autobahn_proto_rawDesc = "" +
@@ -3427,12 +3372,7 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\x03msg\x18\x01 \x01(\v2#.autobahn.ValidatorAddrAnnouncementH\x00R\x03msg\x88\x01\x01\x12*\n" +
 	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x06\n" +
 	"\x04_msgB\x06\n" +
-	"\x04_sig\"\xa4\x01\n" +
-	"\x10ValidatorAddrMsg\x12\x19\n" +
-	"\x05epoch\x18\x01 \x01(\x04H\x00R\x05epoch\x88\x01\x01\x12R\n" +
-	"\fannouncement\x18\x02 \x01(\v2).autobahn.SignedValidatorAddrAnnouncementH\x01R\fannouncement\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\b\n" +
-	"\x06_epochB\x0f\n" +
-	"\r_announcementBGZEgithub.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pbb\x06proto3"
+	"\x04_sigBGZEgithub.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pbb\x06proto3"
 
 var (
 	file_autobahn_autobahn_proto_rawDescOnce sync.Once
@@ -3446,7 +3386,7 @@ func file_autobahn_autobahn_proto_rawDescGZIP() []byte {
 	return file_autobahn_autobahn_proto_rawDescData
 }
 
-var file_autobahn_autobahn_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
+var file_autobahn_autobahn_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_autobahn_autobahn_proto_goTypes = []any{
 	(*Timestamp)(nil),                       // 0: autobahn.Timestamp
 	(*Duration)(nil),                        // 1: autobahn.Duration
@@ -3498,11 +3438,10 @@ var file_autobahn_autobahn_proto_goTypes = []any{
 	(*SignedChallenge)(nil),                 // 47: autobahn.SignedChallenge
 	(*ValidatorAddrAnnouncement)(nil),       // 48: autobahn.ValidatorAddrAnnouncement
 	(*SignedValidatorAddrAnnouncement)(nil), // 49: autobahn.SignedValidatorAddrAnnouncement
-	(*ValidatorAddrMsg)(nil),                // 50: autobahn.ValidatorAddrMsg
-	nil,                                     // 51: autobahn.TransactionHeader.PropertiesEntry
+	nil,                                     // 50: autobahn.TransactionHeader.PropertiesEntry
 }
 var file_autobahn_autobahn_proto_depIdxs = []int32{
-	51, // 0: autobahn.TransactionHeader.properties:type_name -> autobahn.TransactionHeader.PropertiesEntry
+	50, // 0: autobahn.TransactionHeader.properties:type_name -> autobahn.TransactionHeader.PropertiesEntry
 	2,  // 1: autobahn.TransactionHeader.timestamps:type_name -> autobahn.TransactionTimestamps
 	3,  // 2: autobahn.Transaction.header:type_name -> autobahn.TransactionHeader
 	6,  // 3: autobahn.LaneID.validator:type_name -> autobahn.PublicKey
@@ -3583,12 +3522,11 @@ var file_autobahn_autobahn_proto_depIdxs = []int32{
 	8,  // 78: autobahn.SignedChallenge.sig:type_name -> autobahn.Signature
 	48, // 79: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.ValidatorAddrAnnouncement
 	8,  // 80: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
-	49, // 81: autobahn.ValidatorAddrMsg.announcement:type_name -> autobahn.SignedValidatorAddrAnnouncement
-	82, // [82:82] is the sub-list for method output_type
-	82, // [82:82] is the sub-list for method input_type
-	82, // [82:82] is the sub-list for extension type_name
-	82, // [82:82] is the sub-list for extension extendee
-	0,  // [0:82] is the sub-list for field type_name
+	81, // [81:81] is the sub-list for method output_type
+	81, // [81:81] is the sub-list for method input_type
+	81, // [81:81] is the sub-list for extension type_name
+	81, // [81:81] is the sub-list for extension extendee
+	0,  // [0:81] is the sub-list for field type_name
 }
 
 func init() { file_autobahn_autobahn_proto_init() }
@@ -3643,14 +3581,13 @@ func file_autobahn_autobahn_proto_init() {
 	file_autobahn_autobahn_proto_msgTypes[47].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[48].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[49].OneofWrappers = []any{}
-	file_autobahn_autobahn_proto_msgTypes[50].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_autobahn_autobahn_proto_rawDesc), len(file_autobahn_autobahn_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   52,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

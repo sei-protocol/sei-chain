@@ -59,31 +59,6 @@ func TestValidatorAddrAnnouncement_RoundTripsAsMsg(t *testing.T) {
 	require.Equal(t, Msg(want), got)
 }
 
-func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
-	rng := utils.TestRng()
-	for range 10 {
-		epoch := EpochIndex(rng.Uint64())
-		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{Epoch: epoch}))
-		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{
-			Epoch:        epoch,
-			Announcement: utils.Some(GenSecretKey(rng).Sign(testAnnouncement())),
-		}))
-	}
-}
-
-func TestValidatorAddrMsgConv_RejectsMissingEpoch(t *testing.T) {
-	_, err := ValidatorAddrMsgConv.Decode(&pb.ValidatorAddrMsg{})
-	require.Error(t, err)
-}
-
-func TestValidatorAddrMsgConv_RejectsUndecodableAnnouncement(t *testing.T) {
-	_, err := ValidatorAddrMsgConv.Decode(&pb.ValidatorAddrMsg{
-		Epoch:        new(uint64(0)),
-		Announcement: &pb.SignedValidatorAddrAnnouncement{},
-	})
-	require.Error(t, err)
-}
-
 func TestSignedValidatorAddrAnnouncement_VerifiesAfterRoundTrip(t *testing.T) {
 	rng := utils.TestRng()
 	key := GenSecretKey(rng)

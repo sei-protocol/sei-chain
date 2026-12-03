@@ -5,7 +5,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // ValidatorAddrAnnouncement is a validator's advertisement of where it can be dialed.
@@ -63,32 +62,5 @@ var SignedValidatorAddrAnnouncementConv = protoutils.Conv[*SignedValidatorAddrAn
 			return nil, fmt.Errorf("sig: %w", err)
 		}
 		return newSigned(msg, sig), nil
-	},
-}
-
-// ValidatorAddrMsg is one message on a validator address stream, which carries the announcements
-// of the members of one epoch. Announcement is absent only in the hello that opens the stream.
-type ValidatorAddrMsg struct {
-	Epoch        EpochIndex
-	Announcement utils.Option[*SignedValidatorAddrAnnouncement]
-}
-
-// ValidatorAddrMsgConv is a protobuf converter for ValidatorAddrMsg.
-var ValidatorAddrMsgConv = protoutils.Conv[ValidatorAddrMsg, *pb.ValidatorAddrMsg]{
-	Encode: func(m ValidatorAddrMsg) *pb.ValidatorAddrMsg {
-		return &pb.ValidatorAddrMsg{
-			Epoch:        new(uint64(m.Epoch)),
-			Announcement: SignedValidatorAddrAnnouncementConv.EncodeOpt(m.Announcement),
-		}
-	},
-	Decode: func(m *pb.ValidatorAddrMsg) (ValidatorAddrMsg, error) {
-		if m.Epoch == nil {
-			return ValidatorAddrMsg{}, fmt.Errorf("epoch: missing")
-		}
-		ann, err := SignedValidatorAddrAnnouncementConv.DecodeOpt(m.Announcement)
-		if err != nil {
-			return ValidatorAddrMsg{}, fmt.Errorf("announcement: %w", err)
-		}
-		return ValidatorAddrMsg{Epoch: EpochIndex(*m.Epoch), Announcement: ann}, nil
 	},
 }
