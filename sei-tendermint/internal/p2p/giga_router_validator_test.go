@@ -141,6 +141,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 					MaxAcceptRate:            rate.Inf,
 					MaxDialRate:              rate.Limit(30),
 					Giga:                     utils.Some[GigaRouter](giga),
+					SigDomain:                domain,
 				},
 			)
 			if err != nil {

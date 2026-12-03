@@ -1111,6 +1111,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		MaxAcceptRate:            rate.Inf,
 		MaxDialRate:              rate.Inf,
 		Giga:                     utils.Some[GigaRouter](router),
+		SigDomain:                state.SigDomain(),
 	})
 	require.NoError(t, err)
 

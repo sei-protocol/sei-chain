@@ -289,6 +289,7 @@ func makeRouterOptions() *RouterOptions {
 		ResolveTimeout:   utils.Some(time.Hour),
 		DialTimeout:      utils.Some(time.Hour),
 		HandshakeTimeout: utils.Some(time.Hour),
+		SigDomain:        atypes.TestSigDomain,
 	}
 }
 

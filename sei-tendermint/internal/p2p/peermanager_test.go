@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -109,6 +110,7 @@ func TestRouterOptions(t *testing.T) {
 			BlockSyncPeers:     ids,
 			UnconditionalPeers: ids,
 			PrivatePeers:       ids,
+			SigDomain:          atypes.TestSigDomain,
 		}
 	}
 	optsOk := makeOpts(rng)
@@ -126,6 +128,8 @@ func TestRouterOptions(t *testing.T) {
 	optsMissingMaxDialRate.MaxDialRate = 0
 	optsMissingMaxAcceptRate := makeOpts(rng)
 	optsMissingMaxAcceptRate.MaxAcceptRate = 0
+	optsEmptySigDomain := makeOpts(rng)
+	optsEmptySigDomain.SigDomain = atypes.SigDomain{}
 	testcases := map[string]struct {
 		options RouterOptions
 		ok      bool
@@ -134,6 +138,7 @@ func TestRouterOptions(t *testing.T) {
 		"valid":                  {optsOk, true},
 		"missing MaxDialRate":    {optsMissingMaxDialRate, false},
 		"missing MaxAcceptRate":  {optsMissingMaxAcceptRate, false},
+		"empty SigDomain":        {optsEmptySigDomain, false},
 		"bad PersistentPeers":    {optsBadPersistent, false},
 		"bad BootstrapPeers":     {optsBadBootstrap, false},
 		"bad BlockSyncPeers":     {optsBadBlockSync, false},

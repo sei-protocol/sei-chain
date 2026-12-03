@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -55,7 +56,7 @@ type RouterOptions struct {
 	Giga utils.Option[GigaRouter]
 
 	// SigDomain is the signing domain of the chain, under which the Router checks the Giga validator
-	// claim of a peer. With the empty SigDomain, the Router rejects every such claim.
+	// claim of a peer. It must not be empty.
 	SigDomain atypes.SigDomain
 
 	// Local endpoint to listen for p2p connections on.
@@ -146,6 +147,9 @@ func (o *RouterOptions) Validate() error {
 	}
 	if o.MaxAcceptRate <= 0 {
 		return fmt.Errorf("MaxAcceptRate = %v, want > 0", o.MaxAcceptRate)
+	}
+	if o.SigDomain.ChainID() == "" {
+		return errors.New("SigDomain is empty")
 	}
 	for _, addr := range o.BootstrapPeers {
 		if err := addr.Validate(); err != nil {

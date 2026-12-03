@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
@@ -16,7 +17,7 @@ import (
 // pins these to rate.Inf and node setup derives them from config, so nothing
 // else exercises the unset case.
 func TestRouterOptionsRequirePacingRates(t *testing.T) {
-	var o RouterOptions
+	o := RouterOptions{SigDomain: atypes.TestSigDomain}
 	require.Error(t, o.Validate())
 
 	o.MaxDialRate = rate.Every(10 * time.Second)
