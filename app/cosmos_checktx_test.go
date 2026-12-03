@@ -378,6 +378,32 @@ func TestCheckPubKeysRejectsInvalidNestedMultisigKey(t *testing.T) {
 	}
 }
 
+// TestCheckPubKeysRefusesNewMultisigKey checks a multisig's transaction against its account,
+// which is refused without storing the key while the account has none, and accepted once the
+// account holds the multisig key.
+func TestCheckPubKeysRefusesNewMultisigKey(t *testing.T) {
+	testApp := app.Setup(t, false, false, false)
+	ctx := testApp.NewContext(false, tmproto.Header{Height: 1, ChainID: "sei-test", Time: time.Now().UTC()})
+	signedTx, addr := buildNestedMultisigTx(t, ctx)
+	acc := testApp.AccountKeeper.NewAccountWithAddress(ctx, addr)
+	require.NoError(t, acc.SetAccountNumber(0))
+	testApp.AccountKeeper.SetAccount(ctx, acc)
+
+	_, err := anteante.CheckPubKeys(ctx, signedTx, testApp.AccountKeeper, authtypes.DefaultParams())
+	require.ErrorIs(t, err, sdkerrors.ErrNewMultisigDisabled)
+	require.Contains(t, err.Error(), addr.String())
+	require.Nil(t, testApp.AccountKeeper.GetAccount(ctx, addr).GetPubKey())
+
+	pubKeys, err := signedTx.(authsigning.SigVerifiableTx).GetPubKeys()
+	require.NoError(t, err)
+	acc = testApp.AccountKeeper.GetAccount(ctx, addr)
+	require.NoError(t, acc.SetPubKey(pubKeys[0]))
+	testApp.AccountKeeper.SetAccount(ctx, acc)
+
+	_, err = anteante.CheckPubKeys(ctx, signedTx, testApp.AccountKeeper, authtypes.DefaultParams())
+	require.NoError(t, err)
+}
+
 func buildNestedMultisigTx(t *testing.T, ctx sdk.Context, malformedPubKeys ...cryptotypes.PubKey) (sdk.Tx, sdk.AccAddress) {
 	t.Helper()
 
