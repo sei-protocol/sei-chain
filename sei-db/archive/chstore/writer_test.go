@@ -15,7 +15,6 @@ import (
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/stretchr/testify/require"
-	"github.com/zeebo/blake3"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 )
@@ -199,38 +198,6 @@ func TestStateReads(t *testing.T) {
 func historyKeySQL(identity string) string {
 	return "k_hi = reinterpretAsUInt64(reverse(substring(BLAKE3(" + identity + "), 1, 8)))" +
 		" AND k_lo = reinterpretAsUInt64(reverse(substring(BLAKE3(" + identity + "), 9, 8)))"
-}
-
-// TestHistoryKeys checks that the history tables key an account by the first 16 bytes of
-// BLAKE3(address) and a slot by those of BLAKE3(address || slot), as two big-endian halves, so a
-// reader outside ClickHouse can compute the key.
-func TestHistoryKeys(t *testing.T) {
-	cfg := testConfig(t)
-	require.NoError(t, migrate(t.Context(), cfg))
-	w := testWriter(t, cfg)
-	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 3), time.Now()))
-
-	key := func(identity ...[]byte) (hi, lo uint64) {
-		h := blake3.New()
-		for _, part := range identity {
-			_, _ = h.Write(part)
-		}
-		sum := h.Sum(nil)
-		return binary.BigEndian.Uint64(sum[:8]), binary.BigEndian.Uint64(sum[8:16])
-	}
-
-	// The sender changes in every block.
-	block := testBlock(1)
-	sender := block.Changes.Accounts[0].Address
-	hi, lo := key(sender[:])
-	require.Equal(t, []uint64{1, 2, 3}, query(t, cfg, fmt.Sprintf(
-		"SELECT block_number AS a FROM account_history WHERE k_hi = %d AND k_lo = %d ORDER BY block_number", hi, lo)))
-
-	// Block 1's contract writes slot 0x51 in block 1 only.
-	written := block.Changes.Storage[0]
-	hi, lo = key(written.Address[:], written.Key[:])
-	require.Equal(t, []uint64{1}, query(t, cfg, fmt.Sprintf(
-		"SELECT block_number AS a FROM storage_history WHERE k_hi = %d AND k_lo = %d ORDER BY block_number", hi, lo)))
 }
 
 func TestFailedWriteLeavesItsBatchPending(t *testing.T) {

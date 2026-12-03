@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"time"
 
@@ -14,7 +15,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/holiman/uint256"
-	"github.com/zeebo/blake3"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
@@ -52,19 +52,34 @@ const committedRangeQuery = `SELECT
     toUInt64(ifNull((SELECT start_block FROM ` + tableCommits + ` WHERE committed ORDER BY end_block LIMIT 1), 0)) AS first,
     toUInt64(ifNull((SELECT end_block FROM ` + tableCommits + ` WHERE committed ORDER BY end_block DESC LIMIT 1), 0)) AS head`
 
-// keyChangesQuery returns, for the key {k_hi}, {k_lo} of the history table it is formatted with, the newest
-// block at or below {block} in which the key changed, and the oldest block after {block} and at or below
-// {head} in which it changed, each 0 when there is none.
-const keyChangesQuery = `SELECT
-    toUInt64(ifNull((SELECT block_number FROM %[1]s WHERE k_hi = {k_hi:UInt64} AND k_lo = {k_lo:UInt64}
-        AND block_number <= {block:UInt64} ORDER BY block_number DESC LIMIT 1), 0)) AS changed,
-    toUInt64(ifNull((SELECT block_number FROM %[1]s WHERE k_hi = {k_hi:UInt64} AND k_lo = {k_lo:UInt64}
-        AND block_number > {block:UInt64} AND block_number <= {head:UInt64} ORDER BY block_number LIMIT 1), 0)) AS later`
+// accountChangesQuery returns the newest block at or below {block} that changed account {address}, and the
+// oldest block after {block} and at or below {head} that changed it, each 0 when there is none.
+const accountChangesQuery = `WITH
+    BLAKE3(unhex({address:String})) AS key,
+    reinterpretAsUInt64(reverse(substring(key, 1, 8))) AS key_hi,
+    reinterpretAsUInt64(reverse(substring(key, 9, 8))) AS key_lo
+SELECT
+    toUInt64(ifNull((SELECT block_number FROM ` + tableAccountHistory + `
+        WHERE k_hi = key_hi AND k_lo = key_lo AND block_number <= {block:UInt64}
+        ORDER BY block_number DESC LIMIT 1), 0)) AS changed,
+    toUInt64(ifNull((SELECT block_number FROM ` + tableAccountHistory + `
+        WHERE k_hi = key_hi AND k_lo = key_lo AND block_number > {block:UInt64} AND block_number <= {head:UInt64}
+        ORDER BY block_number LIMIT 1), 0)) AS later`
 
-var (
-	accountChangesQuery = fmt.Sprintf(keyChangesQuery, tableAccountHistory)
-	storageChangesQuery = fmt.Sprintf(keyChangesQuery, tableStorageHistory)
-)
+// storageChangesQuery returns the newest block at or below {block} that changed slot {slot} of account
+// {address}, and the oldest block after {block} and at or below {head} that changed it, each 0 when there is
+// none.
+const storageChangesQuery = `WITH
+    BLAKE3(concat(unhex({address:String}), unhex({slot:String}))) AS key,
+    reinterpretAsUInt64(reverse(substring(key, 1, 8))) AS key_hi,
+    reinterpretAsUInt64(reverse(substring(key, 9, 8))) AS key_lo
+SELECT
+    toUInt64(ifNull((SELECT block_number FROM ` + tableStorageHistory + `
+        WHERE k_hi = key_hi AND k_lo = key_lo AND block_number <= {block:UInt64}
+        ORDER BY block_number DESC LIMIT 1), 0)) AS changed,
+    toUInt64(ifNull((SELECT block_number FROM ` + tableStorageHistory + `
+        WHERE k_hi = key_hi AND k_lo = key_lo AND block_number > {block:UInt64} AND block_number <= {head:UInt64}
+        ORDER BY block_number LIMIT 1), 0)) AS later`
 
 // accountQuery returns the state of account {address} that block {block} left.
 const accountQuery = `SELECT nonce, balance, code_hash
@@ -212,7 +227,7 @@ func bigFromU256(v proto.UInt256) *big.Int {
 func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	changed, newest, err := r.changeAt(ctx, accountChangesQuery, historyKey(addr[:]), block)
+	changed, newest, err := r.changeAt(ctx, accountChangesQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, block)
 	if err != nil {
 		return gigatypes.Account{}, newest, err
 	}
@@ -225,7 +240,10 @@ func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block uint6
 func (r *Reader) StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	changed, newest, err := r.changeAt(ctx, storageChangesQuery, historyKey(addr[:], slot[:]), block)
+	changed, newest, err := r.changeAt(ctx, storageChangesQuery, map[string]any{
+		"address": hex.EncodeToString(addr[:]),
+		"slot":    hex.EncodeToString(slot[:]),
+	}, block)
 	if err != nil {
 		return common.Hash{}, newest, err
 	}
@@ -265,26 +283,10 @@ func (r *Reader) Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
 	return out, nil
 }
 
-// stateKey is the key a history table derives from the account or slot it records the changes of.
-type stateKey struct {
-	hi, lo uint64
-}
-
-// historyKey returns the key a history table derives from identity: the first 16 bytes of BLAKE3(identity),
-// as two big-endian halves.
-func historyKey(identity ...[]byte) stateKey {
-	h := blake3.New()
-	for _, part := range identity {
-		_, _ = h.Write(part)
-	}
-	sum := h.Sum(nil)
-	return stateKey{hi: binary.BigEndian.Uint64(sum[:8]), lo: binary.BigEndian.Uint64(sum[8:16])}
-}
-
-// changeAt returns the newest block at or below block in which k changed, as the history table of query
-// records it, and the newest block the archive holds. It returns archive.ErrUnchanged or archive.ErrNotFound
-// as AccountAt does.
-func (r *Reader) changeAt(ctx context.Context, query string, k stateKey, block uint64) (uint64, uint64, error) {
+// changeAt returns the newest block at or below block in which the account or slot that key's parameters
+// name changed, as the history table of query records it, and the newest block the archive holds. It returns
+// archive.ErrUnchanged or archive.ErrNotFound as AccountAt does.
+func (r *Reader) changeAt(ctx context.Context, query string, key map[string]any, block uint64) (uint64, uint64, error) {
 	// The committed range is read before the key's changes. Every change at or below its head is then visible,
 	// and a batch committed in between lies above the head, so it cannot make a changed key read as unchanged.
 	committed, err := r.uint64Row(ctx, committedRangeQuery, nil, "first", "head")
@@ -295,8 +297,9 @@ func (r *Reader) changeAt(ctx context.Context, query string, k stateKey, block u
 	if block < first || block > head {
 		return 0, head, archive.ErrNotFound
 	}
-	changes, err := r.uint64Row(ctx, query, map[string]any{"k_hi": k.hi, "k_lo": k.lo, "block": block, "head": head},
-		"changed", "later")
+	params := map[string]any{"block": block, "head": head}
+	maps.Copy(params, key)
+	changes, err := r.uint64Row(ctx, query, params, "changed", "later")
 	if err != nil {
 		return 0, head, fmt.Errorf("read the changes around block %d from the archive: %w", block, err)
 	}
