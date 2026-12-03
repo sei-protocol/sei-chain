@@ -28,7 +28,8 @@ import (
 )
 
 const (
-	testChainID    = "chain-a"
+	// testChainID is the chain ID of atypes.TestSigDomain, the signing domain of the proof fixtures.
+	testChainID    = "test"
 	testEVMChainID = 713700
 )
 

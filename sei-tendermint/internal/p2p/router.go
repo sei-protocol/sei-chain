@@ -230,9 +230,10 @@ func (r *Router) acceptPeersRoutine(ctx context.Context) error {
 						pexAddrs = r.Advertise(MaxPexAddrs)
 					}
 					spec := handshakeSpec{
-						NodeKey:  r.privKey,
-						IsServer: true,
-						SelfAddr: r.options.SelfAddress,
+						NodeKey:   r.privKey,
+						IsServer:  true,
+						SelfAddr:  r.options.SelfAddress,
+						SigDomain: r.options.SigDomain,
 						// Listener has to send pex data, so that dialer can learn about more peers in
 						// case listener does not have capacity for new connections.
 						// Dialer also could potentially send pex data, but there is no benefit from doing so:
@@ -305,9 +306,10 @@ func (r *Router) dialPeersRoutine(ctx context.Context) error {
 					err = utils.WithOptTimeout(ctx, r.options.HandshakeTimeout, func(ctx context.Context) error {
 						var err error
 						hConn, err = handshake(ctx, tcpConn, handshakeSpec{
-							NodeKey:  r.privKey,
-							IsServer: false,
-							SelfAddr: r.options.SelfAddress,
+							NodeKey:   r.privKey,
+							IsServer:  false,
+							SelfAddr:  r.options.SelfAddress,
+							SigDomain: r.options.SigDomain,
 						})
 						if err != nil {
 							return fmt.Errorf("handshake(): %w", err)

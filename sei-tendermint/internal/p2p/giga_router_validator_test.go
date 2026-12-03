@@ -42,7 +42,11 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 
 	ctx := t.Context()
 	rng := utils.TestRng()
-	_, keys := atypes.GenCommittee(rng, 4)
+	// The validator keys sign under the domain of the genesis chain ID, which is not
+	// atypes.TestSigDomain, so a node that verifies under any other domain finalizes nothing.
+	chainID := "giga-router-test"
+	domain := utils.OrPanic1(atypes.NewSigDomain(chainID))
+	keys := rng.GenSliceN(4, func(rng utils.Rng) atypes.SecretKey { return atypes.GenSecretKeyIn(rng, domain) })
 	var cfgs []*testNodeCfg
 	for _, key := range keys {
 		cfgs = append(cfgs, &testNodeCfg{
@@ -56,7 +60,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 		addrs[cfg.validatorKey.Public()] = cfg.GigaNodeAddr()
 	}
 	genDoc := &types.GenesisDoc{
-		ChainID:         "giga-router-test",
+		ChainID:         chainID,
 		InitialHeight:   rng.Int63n(100000) + 1,
 		AppState:        testAppStateJSON(rng),
 		ConsensusParams: testGigaConsensusParams(),
@@ -286,7 +290,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		urlByValidator[validatorKey.Public()] = rpcURL
 	}
 	genDoc := &types.GenesisDoc{
-		ChainID:         "giga-router-proxy-test",
+		ChainID:         atypes.TestSigDomain.ChainID(),
 		InitialHeight:   1,
 		AppState:        testAppStateJSON(rng),
 		ConsensusParams: testGigaConsensusParams(),

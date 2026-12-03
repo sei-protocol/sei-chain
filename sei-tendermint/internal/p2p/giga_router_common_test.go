@@ -164,7 +164,7 @@ func newAppHashTestRouter(
 ) (*testApp, *manualAppHashBuilder, *data.State, *GigaRouterCommon, *execution.Executor) {
 	t.Helper()
 	genDoc := &tmtypes.GenesisDoc{
-		ChainID:         "apphash-test",
+		ChainID:         atypes.TestSigDomain.ChainID(),
 		InitialHeight:   1,
 		GenesisTime:     time.Now(),
 		AppState:        testAppStateJSON(rng),
@@ -293,7 +293,7 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 	validatorAddrs := map[atypes.PublicKey]GigaNodeAddr{key.Public(): {}}
 
 	genDoc := &tmtypes.GenesisDoc{
-		ChainID:         "restart-tip-test",
+		ChainID:         atypes.TestSigDomain.ChainID(),
 		InitialHeight:   1,
 		GenesisTime:     time.Now(),
 		ConsensusParams: testGigaConsensusParams(),
@@ -453,7 +453,7 @@ func testDataState(t *testing.T, committee *atypes.Committee) (*data.State, *epo
 	require.NoError(t, err)
 	db := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, db)
+	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: atypes.TestSigDomain}, db)
 	require.NoError(t, err)
 	return state, registry
 }
@@ -884,7 +884,7 @@ func testStateAtRoad(t *testing.T, registry *epoch.TestRegistry, qc *atypes.Full
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	utils.OrPanic(db.WriteBlock(t.Context(), atypes.NewRoadBlock(qc, blocks)))
 	utils.OrPanic(db.Flush())
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, db)
+	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: atypes.TestSigDomain}, db)
 	require.NoError(t, err)
 	return state
 }
@@ -1045,9 +1045,12 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 	listener, err := tcp.Listen(addr)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, listener.Close()) })
+	committee, _ := atypes.GenCommittee(rng, 1)
+	dataState, _ := testDataState(t, committee)
 	router := &GigaRouterCommon{
-		cfg: &GigaRouterCommonConfig{HandshakeTimeout: utils.Some(100 * time.Millisecond)},
-		key: makeKey(rng),
+		cfg:  &GigaRouterCommonConfig{HandshakeTimeout: utils.Some(100 * time.Millisecond)},
+		key:  makeKey(rng),
+		data: dataState,
 	}
 
 	err = scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -1076,7 +1079,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 	persistentKeys := []NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validator := atypes.GenSecretKey(rng)
 	genDoc := &tmtypes.GenesisDoc{
-		ChainID:         "persistent-peer-cap",
+		ChainID:         atypes.TestSigDomain.ChainID(),
 		InitialHeight:   1,
 		GenesisTime:     time.Now(),
 		ConsensusParams: testGigaConsensusParams(),
@@ -1228,7 +1231,7 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 	nodeKey := makeKey(rng)
 	localNodeKey := makeKey(rng)
 	localAddr := tcp.TestReserveAddr()
-	genDoc := &tmtypes.GenesisDoc{ChainID: "loopback-evmrpc", InitialHeight: 1}
+	genDoc := &tmtypes.GenesisDoc{ChainID: atypes.TestSigDomain.ChainID(), InitialHeight: 1}
 	require.NoError(t, genDoc.ValidateAndComplete())
 	dir := t.TempDir()
 
@@ -1263,7 +1266,8 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 						ValidatorKey: utils.Some(validatorKey),
 						EVMRPC:       endpoint,
 					}),
-					IsServer: true,
+					IsServer:  true,
+					SigDomain: atypes.TestSigDomain,
 				})
 				if err != nil {
 					return utils.IgnoreCancel(err)
@@ -1352,9 +1356,12 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 	listener, err := tcp.Listen(addr)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, listener.Close()) })
+	committee, _ := atypes.GenCommittee(rng, 1)
+	dataState, _ := testDataState(t, committee)
 	router := &GigaRouterCommon{
 		cfg:     &GigaRouterCommonConfig{DialInterval: time.Second, AllowLocalAddrs: true},
 		key:     localKey,
+		data:    dataState,
 		poolOut: giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 		proxies: utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
 	}

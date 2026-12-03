@@ -9,6 +9,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -48,7 +49,7 @@ func TestVerifyRestoreProofReturnsTheSignedAppHash(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	appHash, err := VerifyRestoreProof(checkpoint, 5, fixture.Proof)
+	appHash, err := VerifyRestoreProof(atypes.TestSigDomain, checkpoint, 5, fixture.Proof)
 	require.NoError(t, err)
 	require.Equal(t, fixture.AppHash, appHash)
 }
@@ -59,7 +60,7 @@ func TestVerifyRestoreProofRejectsAProofOfAnotherCommittee(t *testing.T) {
 	other := utils.OrPanic1(GenStateSyncProofFixture(rng, 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	_, err := VerifyRestoreProof(checkpoint, 5, other.Proof)
+	_, err := VerifyRestoreProof(atypes.TestSigDomain, checkpoint, 5, other.Proof)
 	require.Error(t, err)
 }
 
@@ -67,7 +68,7 @@ func TestVerifyRestoreProofRejectsARoadOutsideTheRegistry(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	_, err := VerifyRestoreProof(checkpoint, 4, fixture.Proof)
+	_, err := VerifyRestoreProof(atypes.TestSigDomain, checkpoint, 4, fixture.Proof)
 	require.Error(t, err)
 }
 
@@ -76,7 +77,7 @@ func TestVerifyRestoreProofRejectsACheckpointWithoutTheNextEpoch(t *testing.T) {
 	short := withoutNextEpoch(t, fixture)
 	checkpoint := checkpointWithRow(t, short.Module, short.Key, short.Value)
 
-	_, err := VerifyRestoreProof(checkpoint, 5, fixture.Proof)
+	_, err := VerifyRestoreProof(atypes.TestSigDomain, checkpoint, 5, fixture.Proof)
 	require.ErrorIs(t, err, errRestoreNeedsNextEpoch)
 }
 
@@ -84,7 +85,7 @@ func TestVerifyRestoreProofRejectsACheckpointWithoutARegistry(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, "bank", []byte("balance"), []byte{1})
 
-	_, err := VerifyRestoreProof(checkpoint, 5, fixture.Proof)
+	_, err := VerifyRestoreProof(atypes.TestSigDomain, checkpoint, 5, fixture.Proof)
 	require.Error(t, err)
 }
 

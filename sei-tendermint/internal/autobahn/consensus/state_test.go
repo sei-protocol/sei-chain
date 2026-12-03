@@ -866,7 +866,7 @@ func TestRunPropose(t *testing.T) {
 			if p.View() != e.vs.View() {
 				return fmt.Errorf("proposal view %v, want %v", p.View(), e.vs.View())
 			}
-			if err := p.Verify(e.vs, e.s.cfg.ProposalTimeout); err != nil {
+			if err := p.Verify(types.TestSigDomain, e.vs, e.s.cfg.ProposalTimeout); err != nil {
 				return fmt.Errorf("proposal.Verify(): %w", err)
 			}
 			return nil
@@ -912,7 +912,7 @@ func TestRunPropose(t *testing.T) {
 			if !p.TimeoutQC().IsPresent() {
 				return fmt.Errorf("reproposal missing TimeoutQC")
 			}
-			if err := p.Verify(vs, e.s.cfg.ProposalTimeout); err != nil {
+			if err := p.Verify(types.TestSigDomain, vs, e.s.cfg.ProposalTimeout); err != nil {
 				return fmt.Errorf("proposal.Verify(): %w", err)
 			}
 			return nil

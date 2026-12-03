@@ -94,9 +94,17 @@ func GenPublicKey(rng utils.Rng) PublicKey {
 	return GenSecretKey(rng).Public()
 }
 
-// GenSecretKey generates a random SecretKey.
+// TestSigDomain is the signing domain of the keys that GenSecretKey generates.
+var TestSigDomain = utils.OrPanic1(NewSigDomain("test"))
+
+// GenSecretKey generates a random SecretKey that signs under TestSigDomain.
 func GenSecretKey(rng utils.Rng) SecretKey {
-	return SecretKey{key: ed25519.TestSecretKey(utils.GenBytes(rng, 32))}
+	return GenSecretKeyIn(rng, TestSigDomain)
+}
+
+// GenSecretKeyIn generates a random SecretKey that signs under domain.
+func GenSecretKeyIn(rng utils.Rng, domain SigDomain) SecretKey {
+	return SecretKey{key: ed25519.TestSecretKey(utils.GenBytes(rng, 32)), domain: domain}
 }
 
 // GenCommittee generates a random Committee of the given size.
@@ -134,9 +142,9 @@ func TestKeysWithWeight(c *Committee, keys []SecretKey, minWeight uint64) []Secr
 }
 
 // TestSecretKey creates a SecretKey for testing purposes.
-// It uses NodeID as the seed of the secret key.
+// It uses NodeID as the seed of the secret key and signs under TestSigDomain.
 func TestSecretKey(nodeID NodeID) SecretKey {
-	return SecretKey{key: ed25519.TestSecretKey([]byte(nodeID))}
+	return SecretKey{key: ed25519.TestSecretKey([]byte(nodeID)), domain: TestSigDomain}
 }
 
 // GenLaneID generates a random LaneID (random validator, random joined).

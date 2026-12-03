@@ -33,7 +33,7 @@ func TestGenesisEpochUsesAutobahnEpochLength(t *testing.T) {
 }
 
 func genesisAt(initialHeight int64) *types.GenesisDoc {
-	return &types.GenesisDoc{InitialHeight: initialHeight}
+	return &types.GenesisDoc{ChainID: atypes.TestSigDomain.ChainID(), InitialHeight: initialHeight}
 }
 
 func TestResolveGigaStorageMode(t *testing.T) {

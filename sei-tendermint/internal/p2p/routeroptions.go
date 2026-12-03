@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -52,6 +53,10 @@ type RouterOptions struct {
 	// NewGigaFullnodeRouter based on cfg.Mode. BlockDB lifecycle is owned
 	// by nodeImpl, not the Router.
 	Giga utils.Option[GigaRouter]
+
+	// SigDomain is the signing domain of the chain, under which the Router checks the Giga validator
+	// claim of a peer. With the zero SigDomain, the Router rejects every such claim.
+	SigDomain atypes.SigDomain
 
 	// Local endpoint to listen for p2p connections on.
 	// SelfAddress should point to this endpoint.

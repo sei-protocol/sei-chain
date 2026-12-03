@@ -18,7 +18,7 @@ func TestLaneTipsTrackHeldWithLaneQCAndCommittedBlocks(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 3)
 	state := utils.OrPanic1(NewState(
 		keys[0],
-		newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)}),
+		newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}),
 		utils.None[string](),
 	))
 	lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")

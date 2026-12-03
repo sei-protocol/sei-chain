@@ -54,7 +54,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	cp := testGigaConsensusParams()
 	cp.Block.MaxGas = 12345
 	genDoc := &types.GenesisDoc{
-		ChainID:         "giga-router-fullnode-test",
+		ChainID:         atypes.TestSigDomain.ChainID(),
 		InitialHeight:   1,
 		AppState:        testAppStateJSON(rng),
 		ConsensusParams: cp,

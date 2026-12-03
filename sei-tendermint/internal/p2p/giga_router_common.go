@@ -60,6 +60,7 @@ func (r *GigaRouterCommon) Common() *GigaRouterCommon { return r }
 
 func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpec {
 	spec.Giga = utils.Some(r.gigaSpec)
+	spec.SigDomain = r.data.SigDomain()
 	if r.selfAddr.IsPresent() {
 		spec.SelfAddr = r.selfAddr
 	}
@@ -81,7 +82,11 @@ func BuildDataState(
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	ds, err := data.NewState(&data.Config{App: app, GenesisTimestamp: genesisTimestamp}, blockStore)
+	domain, err := atypes.NewSigDomain(cfg.GenDoc.ChainID)
+	if err != nil {
+		return nil, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
+	}
+	ds, err := data.NewState(&data.Config{App: app, GenesisTimestamp: genesisTimestamp, SigDomain: domain}, blockStore)
 	if err != nil {
 		return nil, fmt.Errorf("data.NewState: %w", err)
 	}
@@ -196,10 +201,11 @@ func (r *GigaRouterCommon) dialAndRunConn(
 		s.SpawnBg(func() error { return tcpConn.Run(ctx) })
 		hConn, err := utils.WithOptTimeout1(ctx, r.cfg.HandshakeTimeout, func(ctx context.Context) (*handshakedConn, error) {
 			return handshake(ctx, tcpConn, handshakeSpec{
-				NodeKey:  r.key,
-				IsServer: false,
-				SelfAddr: r.selfAddr,
-				Giga:     utils.Some(r.gigaSpec),
+				NodeKey:   r.key,
+				IsServer:  false,
+				SelfAddr:  r.selfAddr,
+				Giga:      utils.Some(r.gigaSpec),
+				SigDomain: r.data.SigDomain(),
 			})
 		})
 		if err != nil {

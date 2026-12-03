@@ -269,9 +269,9 @@ func (m *FullProposal) TimeoutQC() utils.Option[*TimeoutQC] {
 	return m.timeoutQC
 }
 
-// Verify checks the FullProposal against vs.
+// Verify checks the FullProposal against vs, with signatures checked under domain.
 // Timestamps outside TimestampRange(viewTimeout) are rejected.
-func (m *FullProposal) Verify(vs ViewSpec, viewTimeout time.Duration) error {
+func (m *FullProposal) Verify(domain SigDomain, vs ViewSpec, viewTimeout time.Duration) error {
 	c := vs.Epoch.Committee()
 	return scope.Parallel(func(s scope.ParallelScope) error {
 		// Does the view match?
@@ -288,7 +288,7 @@ func (m *FullProposal) Verify(vs ViewSpec, viewTimeout time.Duration) error {
 			return fmt.Errorf("proposer %q, want %q", got, want)
 		}
 		// Verify the proposer's signature.
-		if err := m.proposal.VerifySig(); err != nil {
+		if err := m.proposal.VerifySig(domain); err != nil {
 			return fmt.Errorf("proposal signature: %w", err)
 		}
 		// Does the proposal, new or reproposed, follow the previous road block?
@@ -302,7 +302,7 @@ func (m *FullProposal) Verify(vs ViewSpec, viewTimeout time.Duration) error {
 		// Verify timeoutQC.
 		if tQC, ok := m.timeoutQC.Get(); ok {
 			s.Spawn(func() error {
-				if err := tQC.Verify(vs.Epoch, vs.CommitQC); err != nil {
+				if err := tQC.Verify(domain, vs.Epoch, vs.CommitQC); err != nil {
 					return fmt.Errorf("timeoutQC: %w", err)
 				}
 				return nil
@@ -335,7 +335,7 @@ func (m *FullProposal) Verify(vs ViewSpec, viewTimeout time.Duration) error {
 					return fmt.Errorf("qc[%v].Header().Hash() = %v, want %v", r.Lane(), got, want)
 				}
 				s.Spawn(func() error {
-					if err := qc.Verify(vs.Epoch); err != nil {
+					if err := qc.Verify(domain, vs.Epoch); err != nil {
 						return fmt.Errorf("qc[%v]: %w", r.Lane(), err)
 					}
 					return nil

@@ -80,9 +80,9 @@ func TestProposalVerifyAcceptsEmptyTipcut(t *testing.T) {
 
 	proposal, err := NewProposal(leaderKey(committee, keys, vs.View()), vs, vs.NextTimestamp(), nil)
 	require.NoError(t, err)
-	require.NoError(t, proposal.Verify(vs, testViewTimeout))
+	require.NoError(t, proposal.Verify(TestSigDomain, vs, testViewTimeout))
 	qc := NewFullCommitQC(makeCommitQCFromProposal(keys, proposal), nil)
-	require.NoError(t, qc.Verify(ep, vs.CommitQC))
+	require.NoError(t, qc.Verify(TestSigDomain, ep, vs.CommitQC))
 	require.NoError(t, FullCommitQCConv.Test(qc))
 	block := NewRoadBlock(qc, nil)
 	require.Equal(t, qc.Height(), block.Header().Height())
@@ -111,7 +111,7 @@ func TestProposalVerifyFreshWithBlocks(t *testing.T) {
 
 	fp := utils.OrPanic1(NewProposal(proposerKey, vs, vs.NextTimestamp(),
 		map[LaneID]*LaneQC{lane: laneQC}))
-	require.NoError(t, fp.Verify(vs, testViewTimeout))
+	require.NoError(t, fp.Verify(TestSigDomain, vs, testViewTimeout))
 }
 
 func TestNewProposalRejectsLaneRangeLongerThanMaxLaneRangeInProposal(t *testing.T) {
@@ -176,11 +176,11 @@ func TestProposalVerifyRejectsNonMonotoneTimestamp(t *testing.T) {
 		vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep, GenesisTimestamp: genesisTimestamp}}
 		k := leaderKey(committee, keys, vs.View())
 		fp := utils.OrPanic1(NewProposal(k, vs, genesisTimestamp, oneLaneQCMap(rng, committee, keys, vs)))
-		require.NoError(t, fp.Verify(vs, testViewTimeout))
+		require.NoError(t, fp.Verify(TestSigDomain, vs, testViewTimeout))
 
 		vsLater := vs
 		vsLater.GenesisTimestamp = fp.Header().Timestamp().Add(time.Nanosecond)
-		require.Error(t, fp.Verify(vsLater, testViewTimeout))
+		require.Error(t, fp.Verify(TestSigDomain, vsLater, testViewTimeout))
 	})
 
 	t.Run("wrt previous proposal", func(t *testing.T) {
@@ -213,8 +213,8 @@ func TestProposalVerifyRejectsNonMonotoneTimestamp(t *testing.T) {
 			oneLaneQCMap(rng, committee, keys, vs1a),
 		))
 
-		require.NoError(t, fp1a.Verify(vs1a, testViewTimeout))
-		require.Error(t, fp1a.Verify(vs1b, testViewTimeout))
+		require.NoError(t, fp1a.Verify(TestSigDomain, vs1a, testViewTimeout))
+		require.Error(t, fp1a.Verify(TestSigDomain, vs1b, testViewTimeout))
 	})
 }
 
@@ -255,7 +255,7 @@ func TestTimestampRange(t *testing.T) {
 	require.True(t, ts.Equal(latest))
 	fp := utils.OrPanic1(NewProposal(leader, vs, ts, oneLaneQCMap(rng, committee, keys, vs)))
 	require.True(t, fp.Header().Timestamp().Equal(ts))
-	require.NoError(t, fp.Verify(vs, testViewTimeout))
+	require.NoError(t, fp.Verify(TestSigDomain, vs, testViewTimeout))
 
 	p := fp.Proposal().Msg()
 	var ranges []*LaneRange
@@ -267,7 +267,7 @@ func TestTimestampRange(t *testing.T) {
 		laneQCs:   fp.laneQCs,
 		timeoutQC: fp.timeoutQC,
 	}
-	require.Error(t, late.Verify(vs, testViewTimeout))
+	require.Error(t, late.Verify(TestSigDomain, vs, testViewTimeout))
 }
 
 func TestProposalVerifyRejectsViewMismatch(t *testing.T) {
@@ -279,12 +279,12 @@ func TestProposalVerifyRejectsViewMismatch(t *testing.T) {
 	vs0 := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
 	leader0 := leaderKey(committee, keys, vs0.View())
 	fp := utils.OrPanic1(NewProposal(leader0, vs0, vs0.NextTimestamp(), oneLaneQCMap(rng, committee, keys, vs0)))
-	require.NoError(t, fp.Verify(vs0, testViewTimeout))
+	require.NoError(t, fp.Verify(TestSigDomain, vs0, testViewTimeout))
 
 	// Verify it against a different ViewSpec (view 1, 0).
 	commitQC := makeCommitQCFromProposal(keys, fp)
 	vs1 := ViewSpec{ConsensusSpec: ConsensusSpec{CommitQC: utils.Some(commitQC), Epoch: ep}}
-	err := fp.Verify(vs1, testViewTimeout)
+	err := fp.Verify(TestSigDomain, vs1, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -301,7 +301,7 @@ func TestProposalVerifyRejectsForgedSignature(t *testing.T) {
 
 	// Graft fp1's signature onto fp2 (different content).
 	fp2.proposal.sig = fp1.proposal.sig
-	err := fp2.Verify(vs, testViewTimeout)
+	err := fp2.Verify(TestSigDomain, vs, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -327,7 +327,7 @@ func TestProposalVerifyRejectsWrongProposer(t *testing.T) {
 		laneQCs:   fp.laneQCs,
 		timeoutQC: fp.timeoutQC,
 	}
-	err := tamperedFP.Verify(vs, testViewTimeout)
+	err := tamperedFP.Verify(TestSigDomain, vs, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -352,7 +352,7 @@ func TestProposalVerifyRejectsInconsistentTimeoutQC(t *testing.T) {
 		laneQCs:   fp.laneQCs,
 		timeoutQC: utils.Some(tQC),
 	}
-	err := tamperedFP.Verify(vs, testViewTimeout)
+	err := tamperedFP.Verify(TestSigDomain, vs, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -383,7 +383,7 @@ func TestProposalVerifyRejectsNonCommitteeLane(t *testing.T) {
 		laneQCs:   fp.laneQCs,
 		timeoutQC: fp.timeoutQC,
 	}
-	err := maliciousFP.Verify(vs, testViewTimeout)
+	err := maliciousFP.Verify(TestSigDomain, vs, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -416,7 +416,7 @@ func TestProposalVerifyAcceptsImplicitLaneRange(t *testing.T) {
 		proposal: proposerKey.Sign(shortProposal),
 		laneQCs:  fp.laneQCs,
 	}
-	require.NoError(t, shortFP.Verify(vs, testViewTimeout))
+	require.NoError(t, shortFP.Verify(TestSigDomain, vs, testViewTimeout))
 }
 
 func TestProposalVerifyAcceptsNonContiguousImplicitRanges(t *testing.T) {
@@ -448,7 +448,7 @@ func TestProposalVerifyAcceptsNonContiguousImplicitRanges(t *testing.T) {
 		proposal: proposerKey.Sign(shortProposal),
 		laneQCs:  fp.laneQCs,
 	}
-	require.NoError(t, shortFP.Verify(vs, testViewTimeout))
+	require.NoError(t, shortFP.Verify(TestSigDomain, vs, testViewTimeout))
 }
 
 func TestProposalVerifyRejectsLaneRangeFirstMismatch(t *testing.T) {
@@ -485,7 +485,7 @@ func TestProposalVerifyRejectsLaneRangeFirstMismatch(t *testing.T) {
 		proposal: proposerKey.Sign(tamperedProposal),
 		laneQCs:  map[LaneID]*LaneQC{target: badQC},
 	}
-	require.ErrorIs(t, tamperedFP.Verify(vs, testViewTimeout), ErrParentMismatch)
+	require.ErrorIs(t, tamperedFP.Verify(TestSigDomain, vs, testViewTimeout), ErrParentMismatch)
 }
 
 func TestProposalVerifyRejectsMissingLaneQC(t *testing.T) {
@@ -506,7 +506,7 @@ func TestProposalVerifyRejectsMissingLaneQC(t *testing.T) {
 		proposal: fp.proposal,
 		laneQCs:  map[LaneID]*LaneQC{},
 	}
-	err := tamperedFP.Verify(vs, testViewTimeout)
+	err := tamperedFP.Verify(TestSigDomain, vs, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -530,7 +530,7 @@ func TestProposalVerifyRejectsLaneQCHeightMismatch(t *testing.T) {
 		proposal: fp.proposal,
 		laneQCs:  map[LaneID]*LaneQC{lane: wrongQC},
 	}
-	err := tamperedFP.Verify(vs, testViewTimeout)
+	err := tamperedFP.Verify(TestSigDomain, vs, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -559,7 +559,7 @@ func TestProposalVerifyRejectsInvalidLaneQCSignature(t *testing.T) {
 	fp := utils.OrPanic1(NewProposal(proposerKey, vs, vs.NextTimestamp(),
 		map[LaneID]*LaneQC{lane: badLaneQC}))
 
-	err := fp.Verify(vs, testViewTimeout)
+	err := fp.Verify(TestSigDomain, vs, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -608,7 +608,7 @@ func TestProposalVerifyRejectsLaneQCHeaderHashMismatch(t *testing.T) {
 		proposal: fp.proposal,
 		laneQCs:  map[LaneID]*LaneQC{lane: differentQC},
 	}
-	err := tamperedFP.Verify(vs, testViewTimeout)
+	err := tamperedFP.Verify(TestSigDomain, vs, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -647,7 +647,7 @@ func TestProposalVerifyValidReproposal(t *testing.T) {
 	// Reproposal keeps the locked proposal's timestamp and road height.
 	require.Equal(t, fp0.Proposal().Msg().Height(), reproposal.Proposal().Msg().Height())
 	require.True(t, fp0.Header().Timestamp().Equal(reproposal.Header().Timestamp()))
-	require.NoError(t, reproposal.Verify(vs1, testViewTimeout))
+	require.NoError(t, reproposal.Verify(TestSigDomain, vs1, testViewTimeout))
 }
 
 func TestProposalVerifyRejectsReproposalWithUnnecessaryData(t *testing.T) {
@@ -685,7 +685,7 @@ func TestProposalVerifyRejectsReproposalWithUnnecessaryData(t *testing.T) {
 		laneQCs:   map[LaneID]*LaneQC{lane: laneQC},
 		timeoutQC: reproposal.timeoutQC,
 	}
-	err := tamperedFP.Verify(vs1, testViewTimeout)
+	err := tamperedFP.Verify(TestSigDomain, vs1, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -727,7 +727,7 @@ func TestProposalVerifyRejectsReproposalHashMismatch(t *testing.T) {
 		proposal:  leader1.Sign(wrongP),
 		timeoutQC: reproposal.timeoutQC,
 	}
-	err := wrongFP.Verify(vs1, testViewTimeout)
+	err := wrongFP.Verify(TestSigDomain, vs1, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -752,7 +752,7 @@ func TestProposalVerifyRejectsInvalidTimeoutQCSignature(t *testing.T) {
 
 	fp := utils.OrPanic1(NewProposal(leader, vs, vs.NextTimestamp(), oneLaneQCMap(rng, committee, keys, vs)))
 
-	err := fp.Verify(vs, testViewTimeout)
+	err := fp.Verify(TestSigDomain, vs, testViewTimeout)
 	require.Error(t, err)
 }
 
@@ -806,13 +806,13 @@ func TestProposalNamesThePreviousRoadAsParent(t *testing.T) {
 	vs0 := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
 	first := utils.OrPanic1(NewProposal(leaderKey(committee, keys, vs0.View()), vs0, vs0.NextTimestamp(), oneLaneQCMap(rng, committee, keys, vs0)))
 	require.False(t, first.Header().ParentHash().IsPresent())
-	require.NoError(t, first.Verify(vs0, testViewTimeout))
+	require.NoError(t, first.Verify(TestSigDomain, vs0, testViewTimeout))
 
 	qc := BuildCommitQC(ep, keys, utils.None[*CommitQC](), nil)
 	vs1 := ViewSpec{ConsensusSpec: ConsensusSpec{CommitQC: utils.Some(qc), Epoch: ep}}
 	second := utils.OrPanic1(NewProposal(leaderKey(committee, keys, vs1.View()), vs1, vs1.NextTimestamp(), oneLaneQCMap(rng, committee, keys, vs1)))
 	require.Equal(t, utils.Some(qc.Header().Hash()), second.Header().ParentHash())
-	require.NoError(t, second.Verify(vs1, testViewTimeout))
+	require.NoError(t, second.Verify(TestSigDomain, vs1, testViewTimeout))
 }
 
 func TestProposalVerifyRejectsAWrongParent(t *testing.T) {
@@ -838,7 +838,7 @@ func TestProposalVerifyRejectsAWrongParent(t *testing.T) {
 			laneQCs:   fp.laneQCs,
 			timeoutQC: fp.timeoutQC,
 		}
-		require.ErrorIs(t, bad.Verify(vs, testViewTimeout), ErrParentMismatch)
+		require.ErrorIs(t, bad.Verify(TestSigDomain, vs, testViewTimeout), ErrParentMismatch)
 	}
 }
 
@@ -851,7 +851,7 @@ func TestProposalVerifyRejectsAParentOnTheFirstRoadBlock(t *testing.T) {
 	vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep, GenesisTimestamp: genesisTimestamp}}
 	leader := leaderKey(committee, keys, vs.View())
 	honest := utils.OrPanic1(NewProposal(leader, vs, vs.NextTimestamp(), oneLaneQCMap(rng, committee, keys, vs)))
-	require.NoError(t, honest.Verify(vs, testViewTimeout))
+	require.NoError(t, honest.Verify(TestSigDomain, vs, testViewTimeout))
 	// A proposal for the same view, built on a CommitQC of the road before the first one.
 	parentEpoch := NewEpoch(ep.EpochIndex(), RoadRange{First: ep.RoadRange().First - 1, Next: ep.RoadRange().Next}, committee)
 	forgedParent := BuildCommitQC(parentEpoch, keys, utils.None[*CommitQC](), nil)
@@ -859,7 +859,7 @@ func TestProposalVerifyRejectsAParentOnTheFirstRoadBlock(t *testing.T) {
 	bad := utils.OrPanic1(NewProposal(leader, forgedVS, vs.NextTimestamp(), oneLaneQCMap(rng, committee, keys, forgedVS)))
 	require.True(t, bad.Header().ParentHash().IsPresent())
 
-	require.ErrorIs(t, bad.Verify(vs, testViewTimeout), ErrParentMismatch)
+	require.ErrorIs(t, bad.Verify(TestSigDomain, vs, testViewTimeout), ErrParentMismatch)
 }
 
 // A TimeoutQC whose highest PrepareQC locks a header with the wrong parent would make the next leader
@@ -879,8 +879,8 @@ func TestTimeoutQCVerifyRejectsALockedHeaderWithAWrongParent(t *testing.T) {
 		}
 		return NewTimeoutQC(votes)
 	}
-	require.NoError(t, timeoutQC(utils.Some(prev.Header().Hash())).Verify(ep, utils.Some(prev)))
-	require.ErrorIs(t, timeoutQC(utils.Some(GenRoadBlockHeaderHash(rng))).Verify(ep, utils.Some(prev)), ErrParentMismatch)
+	require.NoError(t, timeoutQC(utils.Some(prev.Header().Hash())).Verify(TestSigDomain, ep, utils.Some(prev)))
+	require.ErrorIs(t, timeoutQC(utils.Some(GenRoadBlockHeaderHash(rng))).Verify(TestSigDomain, ep, utils.Some(prev)), ErrParentMismatch)
 }
 
 // A TimeoutQC for the first road block of the chain cannot lock a header that names a parent.
@@ -899,6 +899,6 @@ func TestTimeoutQCVerifyRejectsALockedParentOnTheFirstRoadBlock(t *testing.T) {
 		return NewTimeoutQC(votes)
 	}
 	none := utils.None[*CommitQC]()
-	require.NoError(t, timeoutQC(utils.None[RoadBlockHeaderHash]()).Verify(ep, none))
-	require.ErrorIs(t, timeoutQC(utils.Some(GenRoadBlockHeaderHash(rng))).Verify(ep, none), ErrParentMismatch)
+	require.NoError(t, timeoutQC(utils.None[RoadBlockHeaderHash]()).Verify(TestSigDomain, ep, none))
+	require.ErrorIs(t, timeoutQC(utils.Some(GenRoadBlockHeaderHash(rng))).Verify(TestSigDomain, ep, none), ErrParentMismatch)
 }

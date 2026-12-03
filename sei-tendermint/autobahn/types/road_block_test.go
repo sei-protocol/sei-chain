@@ -67,7 +67,7 @@ func TestRoadBlockVerify(t *testing.T) {
 				ep = NewEpoch(ep.EpochIndex(), roads, committee)
 			}
 			qc := NewFullCommitQC(commitQC, headers)
-			err := NewRoadBlock(qc, blocks).Verify(ep, utils.None[*CommitQC]())
+			err := NewRoadBlock(qc, blocks).Verify(TestSigDomain, ep, utils.None[*CommitQC]())
 			switch variant {
 			case "valid":
 				require.NoError(t, err)
@@ -205,7 +205,7 @@ func TestRoadBlockTransactionsInHeaderOrder(t *testing.T) {
 	}
 	qc := BuildCommitQC(ep, keys, utils.None[*CommitQC](), laneQCs)
 	fullQC := NewFullCommitQC(qc, headers)
-	require.NoError(t, fullQC.Verify(ep, utils.None[*CommitQC]()))
+	require.NoError(t, fullQC.Verify(TestSigDomain, ep, utils.None[*CommitQC]()))
 	block := NewRoadBlock(fullQC, blocks)
 	require.Equal(t, qc.Height(), block.Header().Height())
 	require.Equal(t, qc.Header().Timestamp(), block.Header().Timestamp())
@@ -275,12 +275,12 @@ func TestRoadBlockVerifyChecksParentUnlessSkipped(t *testing.T) {
 	}
 	block := signedBy(keys)
 
-	require.NoError(t, block.Verify(ep, utils.Some(parent)))
-	require.ErrorIs(t, block.Verify(ep, utils.None[*CommitQC]()), ErrParentMismatch)
-	require.NoError(t, block.VerifyWithoutParent(ep))
+	require.NoError(t, block.Verify(TestSigDomain, ep, utils.Some(parent)))
+	require.ErrorIs(t, block.Verify(TestSigDomain, ep, utils.None[*CommitQC]()), ErrParentMismatch)
+	require.NoError(t, block.VerifyWithoutParent(TestSigDomain, ep))
 
 	_, otherKeys := GenCommittee(rng, 3)
-	require.Error(t, signedBy(otherKeys).VerifyWithoutParent(ep))
+	require.Error(t, signedBy(otherKeys).VerifyWithoutParent(TestSigDomain, ep))
 }
 
 func TestRoadBlockHeaderVerifyWithParent(t *testing.T) {

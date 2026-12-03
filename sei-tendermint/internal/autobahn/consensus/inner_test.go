@@ -36,7 +36,7 @@ func newTestBlockStore(t *testing.T, dir string) *blockstore.Store {
 
 func newTestDataState(t testing.TB, registry *epoch.TestRegistry) *data.State {
 	store := blockstore.NewTestStore(t)
-	return utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
+	return utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store))
 }
 
 func newTestAvail(t *testing.T, registry *epoch.TestRegistry, key types.SecretKey) (*data.State, *avail.State) {
@@ -89,7 +89,7 @@ func loadInner(t *testing.T, dir string, registry *epoch.TestRegistry, keys []ty
 			}
 		}
 	}
-	return newInner(persisted, av.ConsensusSpec().Load(), keys[0].Public())
+	return newInner(persisted, av.ConsensusSpec().Load(), types.TestSigDomain, keys[0].Public())
 }
 
 // alignAvailToTip pushes CommitQCs from the genesis road through tipIndex
@@ -151,7 +151,7 @@ func TestNewInnerEmpty(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 1)
 	_, av := newTestAvail(t, registry, keys[0])
-	i, err := newInner(utils.None[*pb.PersistedInner](), av.ConsensusSpec().Load(), keys[0].Public())
+	i, err := newInner(utils.None[*pb.PersistedInner](), av.ConsensusSpec().Load(), types.TestSigDomain, keys[0].Public())
 	require.NoError(t, err)
 	require.False(t, i.PrepareVote.IsPresent(), "prepareVote should be None")
 	require.False(t, i.CommitVote.IsPresent(), "commitVote should be None")
@@ -185,7 +185,7 @@ func TestNewInner_RejectsWALAheadOfSpec(t *testing.T) {
 	persisted := persistedInner{PrepareVote: utils.Some(vote)}
 
 	genesis := types.ConsensusSpec{CommitQC: utils.None[*types.CommitQC](), Epoch: ep0}
-	_, err := newInner(utils.Some(encodeWal(persistedTip, &persisted)), genesis, keys[0].Public())
+	_, err := newInner(utils.Some(encodeWal(persistedTip, &persisted)), genesis, types.TestSigDomain, keys[0].Public())
 	require.ErrorIs(t, err, ErrAvailBehindConsensus)
 }
 
@@ -203,7 +203,7 @@ func TestNewInner_SpecAheadDiscardsWAL(t *testing.T) {
 	spec := advancingSpec(keys, registry)
 	require.Greater(t, spec.Height(), ep0.RoadRange().First)
 
-	i, err := newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, keys[0].Public())
+	i, err := newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, types.TestSigDomain, keys[0].Public())
 	require.NoError(t, err)
 	require.Equal(t, spec.Height(), i.Height)
 	require.Equal(t, spec.Height(), i.View().Height)
@@ -222,7 +222,7 @@ func TestNewInnerRejectsAStoredPrepareQCWithAWrongParent(t *testing.T) {
 			Height:    spec.Height(),
 			PrepareQC: utils.Some(makePrepareQC(keys, types.ProposalWithParentHash(spec.Epoch, view, spec.CommitQC, parentHash))),
 		}
-		return newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, keys[0].Public())
+		return newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, types.TestSigDomain, keys[0].Public())
 	}
 	for _, wrong := range []utils.Option[types.RoadBlockHeaderHash]{
 		utils.None[types.RoadBlockHeaderHash](),
@@ -289,7 +289,7 @@ func TestRestore_BoundaryCatchUpSpecCoversWAL(t *testing.T) {
 	persistedTip := spec.CommitQC
 	persisted := persistedInner{PrepareVote: utils.Some(vote)}
 
-	i, err := newInner(utils.Some(encodeWal(persistedTip, &persisted)), spec, keys[0].Public())
+	i, err := newInner(utils.Some(encodeWal(persistedTip, &persisted)), spec, types.TestSigDomain, keys[0].Public())
 	require.NoError(t, err)
 	require.Equal(t, last+1, i.View().Height)
 	require.Equal(t, types.EpochIndex(1), i.spec.Epoch.EpochIndex())
@@ -1001,7 +1001,7 @@ func TestNewInnerCurrentViewPrepareQCOk(t *testing.T) {
 
 	// Should succeed - current view prepareQC is valid
 	wal := encodeWal(spec.CommitQC, &persistedInner{PrepareQC: utils.Some(prepareQC)})
-	i, err := newInner(utils.Some(wal), spec, keys[0].Public())
+	i, err := newInner(utils.Some(wal), spec, types.TestSigDomain, keys[0].Public())
 	require.NoError(t, err)
 	require.True(t, i.PrepareQC.IsPresent(), "current view prepareQC should be loaded")
 }
@@ -1053,7 +1053,7 @@ func TestNewInnerPrepareQCIncludedInTimeoutVote(t *testing.T) {
 
 	// Load state
 	wal := encodeWal(spec.CommitQC, &persistedInner{PrepareQC: utils.Some(prepareQC)})
-	i, err := newInner(utils.Some(wal), spec, voteKey.Public())
+	i, err := newInner(utils.Some(wal), spec, types.TestSigDomain, voteKey.Public())
 	require.NoError(t, err)
 	require.True(t, i.PrepareQC.IsPresent(), "prepareQC should be loaded")
 
@@ -1062,7 +1062,7 @@ func TestNewInnerPrepareQCIncludedInTimeoutVote(t *testing.T) {
 	timeoutVote := types.NewFullTimeoutVote(voteKey, currentView, i.PrepareQC)
 
 	// The timeoutVote should pass verification (which checks prepareQC is correctly included)
-	err = timeoutVote.Verify(ep0)
+	err = timeoutVote.Verify(types.TestSigDomain, ep0)
 	require.NoError(t, err, "timeoutVote with loaded prepareQC should verify")
 
 	// Verify the loaded prepareQC matches what we persisted
@@ -1084,7 +1084,7 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 4)
 	store := newTestBlockStore(t, filepath.Join(dir, "blockdb"))
-	ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store)
+	ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
 	if err != nil {
 		t.Fatalf("data.NewState: %v", err)
 	}

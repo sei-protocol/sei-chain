@@ -239,18 +239,18 @@ func (b *RoadBlock) Txs() [][]byte {
 
 // Verify runs VerifyWithoutParent and then checks that the RoadBlock follows parent, the CommitQC of
 // the previous road block, or None for the first road block of the chain.
-func (b *RoadBlock) Verify(ep *Epoch, parent utils.Option[*CommitQC]) error {
-	if err := b.VerifyWithoutParent(ep); err != nil {
+func (b *RoadBlock) Verify(domain SigDomain, ep *Epoch, parent utils.Option[*CommitQC]) error {
+	if err := b.VerifyWithoutParent(domain, ep); err != nil {
 		return err
 	}
 	return b.Header().verifyParent(ep, parent)
 }
 
-// VerifyWithoutParent checks the FullCommitQC of the RoadBlock against ep without a parent, and
-// checks that the lane blocks of the RoadBlock are the ones that the FullCommitQC finalizes, in
-// header order. It does not check that the RoadBlock follows the previous road block.
-func (b *RoadBlock) VerifyWithoutParent(ep *Epoch) error {
-	if err := b.qc.verifyWithoutParent(ep); err != nil {
+// VerifyWithoutParent checks the FullCommitQC of the RoadBlock against ep under domain, and checks
+// that the lane blocks of the RoadBlock are the ones that the FullCommitQC finalizes, in header
+// order. It does not check that the RoadBlock follows the previous road block.
+func (b *RoadBlock) VerifyWithoutParent(domain SigDomain, ep *Epoch) error {
+	if err := b.qc.verifyWithoutParent(domain, ep); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
 	return b.verifyBlocks()

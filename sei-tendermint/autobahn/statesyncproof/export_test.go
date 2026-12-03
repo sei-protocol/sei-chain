@@ -220,8 +220,8 @@ func TestExporterProofSurvivesLossOfUnflushedRecords(t *testing.T) {
 	require.True(t, bytes.Equal(written, got))
 	proof, err := Decode(got, env.height)
 	require.NoError(t, err)
-	require.NoError(t, proof.RoadBlock().VerifyWithoutParent(env.epoch))
-	require.NoError(t, proof.AppQC().Verify(env.epoch.Committee()))
+	require.NoError(t, proof.RoadBlock().VerifyWithoutParent(types.TestSigDomain, env.epoch))
+	require.NoError(t, proof.AppQC().Verify(types.TestSigDomain, env.epoch.Committee()))
 	require.Equal(t, failures, exportFailureCount(t))
 	require.Equal(t, inconsistent, inconsistentRecordCount(t))
 }

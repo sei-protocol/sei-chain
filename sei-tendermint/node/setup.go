@@ -605,9 +605,9 @@ func pacingRate(key string, interval time.Duration) (rate.Limit, error) {
 	return rate.Every(interval), nil
 }
 
-// p2pRouterOptions returns the router's connection budget and pacing, derived
-// from the p2p config.
-func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []types.NodeID) (*p2p.RouterOptions, error) {
+// p2pRouterOptions returns the router's connection budget and pacing, derived from the p2p config,
+// and the signing domain of the genesis chain ID of genDoc.
+func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []types.NodeID, genDoc *types.GenesisDoc) (*p2p.RouterOptions, error) {
 	// MaxConnections defaults to 64
 	maxConns := 64
 	if cfg.P2P.MaxConnections > 0 {
@@ -637,6 +637,10 @@ func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []type
 	if err != nil {
 		return nil, err
 	}
+	sigDomain, err := atypes.NewSigDomain(genDoc.ChainID)
+	if err != nil {
+		return nil, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
+	}
 	return &p2p.RouterOptions{
 		Endpoint:                      ep,
 		MaxIncomingConnectionAttempts: utils.Some(cfg.P2P.MaxIncomingConnectionAttempts),
@@ -650,6 +654,7 @@ func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []type
 		MaxOutbound:                   utils.Some(maxOutbound),
 		MaxConcurrentAccepts:          utils.Some(maxInbound),
 		Connection:                    connection,
+		SigDomain:                     sigDomain,
 	}, nil
 }
 
@@ -657,7 +662,7 @@ func createRouter(
 	ctx context.Context,
 	nodeInfoProducer func() *types.NodeInfo,
 	nodeKey types.NodeKey,
-	validatorKey utils.Option[atypes.SecretKey],
+	validatorKey utils.Option[crypto.PrivKey],
 	cfg *config.Config,
 	app utils.Option[*abevm.Proxy],
 	signer utils.Option[*abevm.Signer],
@@ -678,7 +683,7 @@ func createRouter(
 		privatePeerIDs = append(privatePeerIDs, types.NodeID(id))
 	}
 
-	options, err := p2pRouterOptions(cfg, ep, privatePeerIDs)
+	options, err := p2pRouterOptions(cfg, ep, privatePeerIDs, genDoc)
 	if err != nil {
 		return nil, closer, noneDB, err
 	}
@@ -732,8 +737,12 @@ func createRouter(
 		if !ok {
 			return nil, closer, noneDB, fmt.Errorf("autobahn requires a storage manager")
 		}
+		// The key signs under the genesis domain that the plain router verifies peer claims under.
+		gigaValidatorKey := validatorKey.Map(func(key crypto.PrivKey) atypes.SecretKey {
+			return atypes.SecretKeyFromED25519(key, options.SigDomain)
+		})
 		giga, err := buildGigaRouter(
-			ctx, cfg, nodeKey, validatorKey, proxyApp, signer.OrPanic("Autobahn requires a transaction signer"), genDoc,
+			ctx, cfg, nodeKey, gigaValidatorKey, proxyApp, signer.OrPanic("Autobahn requires a transaction signer"), genDoc,
 			manager.BlockStore(), manager.AppHashBuilder(),
 			options.PersistentPeers,
 			start,

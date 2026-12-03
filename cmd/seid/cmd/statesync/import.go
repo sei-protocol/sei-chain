@@ -108,7 +108,11 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 		return err
 	}
 	_, _ = fmt.Fprintf(stderr, "Rewrote %d rows, %d bytes in %s\n", m.RowCount, m.StateBytes, time.Since(start).Round(time.Millisecond))
-	appHash, err := node.VerifyRestoreProof(checkpoint, m.Height, proof)
+	domain, err := atypes.NewSigDomain(t.chainID)
+	if err != nil {
+		return fmt.Errorf("signing domain of the genesis chain ID: %w", err)
+	}
+	appHash, err := node.VerifyRestoreProof(domain, checkpoint, m.Height, proof)
 	if err != nil {
 		return fmt.Errorf("verify the archived state sync proof file: %w", err)
 	}

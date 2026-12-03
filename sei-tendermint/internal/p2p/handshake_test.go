@@ -31,6 +31,7 @@ func handshakePair(
 		handles[i] = s.Spawn1(func() (*handshakedConn, error) {
 			spec := specs[i]
 			spec.IsServer = i == 0
+			spec.SigDomain = atypes.TestSigDomain
 			return handshake(ctx, c, spec)
 		})
 	}
@@ -160,9 +161,10 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 
 	err := handshakeAgainst(t,
 		handshakeSpec{
-			SelfAddr: utils.Some(selfAddr),
-			NodeKey:  nodeKey,
-			IsServer: true,
+			SelfAddr:  utils.Some(selfAddr),
+			NodeKey:   nodeKey,
+			IsServer:  true,
+			SigDomain: atypes.TestSigDomain,
 		},
 		func(ctx context.Context, sc *conn.SecretConnection) error {
 			claim := validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: false})
@@ -186,8 +188,9 @@ func TestHandshakeRejectsDifferentChallenge(t *testing.T) {
 	validatorKey := atypes.GenSecretKey(rng)
 	err := handshakeAgainst(t,
 		handshakeSpec{
-			NodeKey:  nodeKey,
-			IsServer: true,
+			NodeKey:   nodeKey,
+			IsServer:  true,
+			SigDomain: atypes.TestSigDomain,
 		},
 		func(ctx context.Context, sc *conn.SecretConnection) error {
 			challenge := sc.Challenge()
@@ -265,7 +268,8 @@ func TestHandshakeValidatorLoopback(t *testing.T) {
 					ValidatorKey: utils.Some(validatorKey),
 					EVMRPC:       testEVMRPCURL(),
 				}),
-				IsServer: isServer,
+				IsServer:  isServer,
+				SigDomain: atypes.TestSigDomain,
 			}
 			err := handshakeAgainst(t, spec,
 				func(ctx context.Context, sc *conn.SecretConnection) error {
