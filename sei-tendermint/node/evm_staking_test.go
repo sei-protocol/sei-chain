@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"encoding/binary"
 	"math/big"
@@ -45,6 +46,11 @@ var stakingTestDelegatorFunds = sei(1_000)
 // sei returns n SEI in wei.
 func sei(n int64) *big.Int {
 	return new(big.Int).Mul(big.NewInt(n), big.NewInt(1_000_000_000_000_000_000))
+}
+
+// seiAmount returns n SEI in wei, as an autobahn config amount.
+func seiAmount(n int64) hexutil.U256 {
+	return hexutil.U256(*uint256.MustFromBig(sei(n)))
 }
 
 // testAccount is an EVM account with a key to sign for it.
@@ -94,8 +100,8 @@ func newStakingTestChain(t *testing.T) *stakingTestChain {
 	}
 	c.a.EVMVoter = utils.Some(common.HexToAddress("0xc1"))
 	c.b.EVMVoter = utils.Some(common.HexToAddress("0xc2"))
-	c.a.EVMStake = utils.Some(config.EVMGenesisStake{Operator: c.opA.address, SelfDelegation: sei(30), MinSelfDelegation: sei(1)})
-	c.b.EVMStake = utils.Some(config.EVMGenesisStake{Operator: c.opB.address, SelfDelegation: sei(20), MinSelfDelegation: sei(1)})
+	c.a.EVMStake = utils.Some(config.EVMGenesisStake{Operator: c.opA.address, SelfDelegation: seiAmount(30), MinSelfDelegation: seiAmount(1)})
+	c.b.EVMStake = utils.Some(config.EVMGenesisStake{Operator: c.opB.address, SelfDelegation: seiAmount(20), MinSelfDelegation: seiAmount(1)})
 
 	fc := defaultFileConfig(t, []config.AutobahnValidator{c.a, c.b})
 	fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
@@ -213,17 +219,18 @@ func signedStakingTx(t *testing.T, signer ethtypes.Signer, from testAccount, non
 // query runs a read-only call of staking's method against the current state.
 func (c *stakingTestChain) query(method string, args ...any) ([]any, error) {
 	c.t.Helper()
-	return stakingQuery(c.t, c.app, method, args...)
+	return stakingQuery(c.t.Context(), c.app, method, args...)
 }
 
 // stakingQuery runs a read-only call of staking's method against app's current
 // state.
-func stakingQuery(t *testing.T, app abevm.Application, method string, args ...any) ([]any, error) {
-	t.Helper()
+func stakingQuery(ctx context.Context, app abevm.Application, method string, args ...any) ([]any, error) {
 	input, err := staking.ABI.Pack(method, args...)
-	require.NoError(t, err)
+	if err != nil {
+		return nil, err
+	}
 	to := staking.Address
-	result, err := app.EvmCall(t.Context(), &ethcore.Message{
+	result, err := app.EvmCall(ctx, &ethcore.Message{
 		To:        &to,
 		GasLimit:  1_000_000,
 		GasPrice:  new(uint256.Int),
@@ -232,7 +239,9 @@ func stakingQuery(t *testing.T, app abevm.Application, method string, args ...an
 		Value:     new(uint256.Int),
 		Data:      input,
 	}, abevm.CallOverrides{})
-	require.NoError(t, err)
+	if err != nil {
+		return nil, err
+	}
 	if result.Err != nil {
 		return nil, result.Err
 	}
@@ -252,16 +261,19 @@ func (c *stakingTestChain) delegation(delegator, validator common.Address) (stak
 // stagedOperations returns delegator's operations still staged.
 func (c *stakingTestChain) stagedOperations(delegator common.Address) []staking.StagedOperation {
 	c.t.Helper()
-	return stagedOperations(c.t, c.app, delegator)
+	staged, err := stagedOperations(c.t.Context(), c.app, delegator)
+	require.NoError(c.t, err)
+	return staged
 }
 
 // stagedOperations returns delegator's operations still staged in app's
 // current state.
-func stagedOperations(t *testing.T, app abevm.Application, delegator common.Address) []staking.StagedOperation {
-	t.Helper()
-	out, err := stakingQuery(t, app, staking.StagedOperationsMethod, delegator, []byte{})
-	require.NoError(t, err)
-	return *abi.ConvertType(out[0], new([]staking.StagedOperation)).(*[]staking.StagedOperation)
+func stagedOperations(ctx context.Context, app abevm.Application, delegator common.Address) ([]staking.StagedOperation, error) {
+	out, err := stakingQuery(ctx, app, staking.StagedOperationsMethod, delegator, []byte{})
+	if err != nil {
+		return nil, err
+	}
+	return *abi.ConvertType(out[0], new([]staking.StagedOperation)).(*[]staking.StagedOperation), nil
 }
 
 // balance returns addr's balance in the current state.

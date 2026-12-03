@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"sync"
 	"testing"
 	"time"
 
@@ -36,9 +35,6 @@ const stakingNetworkEpochLength atypes.RoadHeight = 30
 // stakingNetworkSelfDelegation is each validator's self-delegation at genesis, in SEI.
 const stakingNetworkSelfDelegation = 25
 
-// stakingNetworkTimeout bounds each wait on the staking test network.
-const stakingNetworkTimeout = 2 * time.Minute
-
 // stakingNetworkValidator is one validator of an in-process Autobahn network,
 // built from its autobahn config as makeNode builds a validator.
 type stakingNetworkValidator struct {
@@ -47,9 +43,11 @@ type stakingNetworkValidator struct {
 	app      abevm.Application
 	router   *p2p.GigaRouterCommon
 	blocks   *ablockstore.Store
-	// stop stops the validator and closes its storage. It returns the first
-	// error the validator failed with.
-	stop func() error
+	// firstRoad is the first road of epoch 0.
+	firstRoad atypes.RoadHeight
+	// run runs the validator's p2p router, consensus and execution until ctx
+	// is done.
+	run func(ctx context.Context) error
 }
 
 // stakingNetwork is four validators that run consensus over TCP on localhost,
@@ -62,10 +60,10 @@ type stakingNetwork struct {
 	ethSigner ethtypes.Signer
 }
 
-// startStakingNetwork writes one autobahn config per validator, builds each
-// validator's application, router and executor as makeNode does, and runs
-// them until the test ends.
-func startStakingNetwork(t *testing.T) *stakingNetwork {
+// newStakingNetwork writes one autobahn config per validator and builds each
+// validator's application, router and executor as makeNode does. Each
+// validator's storage closes when the test ends.
+func newStakingNetwork(t *testing.T) *stakingNetwork {
 	t.Helper()
 	net := &stakingNetwork{delegator: newTestAccount(t, "staking-network-delegator")}
 	alloc := map[common.Address]config.EVMGenesisAccount{
@@ -87,8 +85,8 @@ func startStakingNetwork(t *testing.T) *stakingNetwork {
 			EVMVoter:     utils.Some(common.BigToAddress(big.NewInt(int64(0xc0 + i)))),
 			EVMStake: utils.Some(config.EVMGenesisStake{
 				Operator:          v.operator.address,
-				SelfDelegation:    sei(stakingNetworkSelfDelegation),
-				MinSelfDelegation: sei(1),
+				SelfDelegation:    seiAmount(stakingNetworkSelfDelegation),
+				MinSelfDelegation: seiAmount(1),
 			}),
 		})
 		alloc[v.operator.address] = stakingTestAccount(sei(stakingNetworkSelfDelegation + 1))
@@ -122,15 +120,15 @@ func startStakingNetwork(t *testing.T) *stakingNetwork {
 		cfg.Mode = config.ModeValidator
 		cfg.P2P.ListenAddress = "tcp://" + entries[i].Address.String()
 		cfg.AutobahnConfigFile = writeAutobahnConfig(t, fc)
-		startStakingNetworkValidator(t, v, cfg, nodeKeys[i], genDoc)
+		buildStakingNetworkValidator(t, v, cfg, nodeKeys[i], genDoc)
 	}
 	net.ethSigner = ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(net.validators[0].app.EvmChainID()))
 	return net
 }
 
-// startStakingNetworkValidator builds v's application, router and executor
-// from cfg as makeNode does, and runs them until v stops.
-func startStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg *config.Config, nodeKey types.NodeKey, genDoc *types.GenesisDoc) {
+// buildStakingNetworkValidator builds v's application, router and executor
+// from cfg as makeNode does. v's storage closes when the test ends.
+func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg *config.Config, nodeKey types.NodeKey, genDoc *types.GenesisDoc) {
 	t.Helper()
 	app, manager, start, err := makeEVMApplication(storageContext(t), cfg, gigaconfig.DefaultConfig, genDoc)
 	require.NoError(t, err)
@@ -139,70 +137,117 @@ func startStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	nodeInfo, err := makeNodeInfo(cfg, nodeKey, nil, genDoc, version.Consensus{Block: version.BlockProtocol}, false)
 	require.NoError(t, err)
 	memDB := func(*config.DBContext) (dbm.DB, error) { return dbm.NewMemDB(), nil }
-	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	router, peerCloser, _, err := createRouter(
-		ctx, func() *types.NodeInfo { return &nodeInfo }, nodeKey, utils.Some(v.key), cfg,
+		t.Context(), func() *types.NodeInfo { return &nodeInfo }, nodeKey, utils.Some(v.key), cfg,
 		utils.Some(proxy), utils.Some(signer), genDoc, memDB, utils.Some(manager), gigaconfig.StateSyncConfig{}, start,
 	)
 	require.NoError(t, err)
+	// As closeGigaStorage does: settle the commits in flight, then close storage.
+	t.Cleanup(func() { require.NoError(t, errors.Join(app.AwaitCommits(), manager.Close(), peerCloser())) })
 	giga := router.Giga().OrPanic("an Autobahn validator has a giga router")
 	executor := buildExecutor(proxy, signer, genDoc, manager, gigaconfig.DefaultConfig.Execution.MaxBlocksInFlight)
+	registry, err := app.EpochRegistry()
+	require.NoError(t, err)
+	first, err := registry.Epoch(0)
+	require.NoError(t, err)
 
-	done := make(chan error, 1)
-	go func() {
-		done <- scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+	v.app, v.router, v.blocks, v.firstRoad = app, giga.Common(), manager.BlockStore(), first.RoadRange().First
+	v.run = func(ctx context.Context) error {
+		return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			s.SpawnBgNamed("p2p", func() error { return utils.IgnoreCancel(router.Run(ctx)) })
 			s.SpawnNamed("giga", func() error { return utils.IgnoreCancel(giga.Run(ctx)) })
 			s.SpawnNamed("execution", func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
 			return nil
 		})
-	}()
-	v.app, v.router, v.blocks = app, giga.Common(), manager.BlockStore()
-	v.stop = sync.OnceValue(func() error {
-		cancel()
-		runErr := <-done
-		// As closeGigaStorage does: settle the commits in flight, then close storage.
-		return errors.Join(runErr, app.AwaitCommits(), manager.Close(), peerCloser())
-	})
-	t.Cleanup(func() { require.NoError(t, v.stop()) })
+	}
+}
+
+// runningValidator is a validator running in a scope.
+type runningValidator struct {
+	cancel  context.CancelFunc
+	stopped scope.JoinHandle[struct{}]
+}
+
+// start runs v in s until ctx is done or the returned validator stops.
+func (v *stakingNetworkValidator) start(ctx context.Context, s scope.Scope) runningValidator {
+	ctx, cancel := context.WithCancel(ctx)
+	stopped := s.Spawn1(func() (struct{}, error) { return struct{}{}, v.run(ctx) })
+	return runningValidator{cancel: cancel, stopped: stopped}
+}
+
+// stop stops the validator and waits until it has.
+func (r runningValidator) stop(ctx context.Context) error {
+	r.cancel()
+	_, err := r.stopped.Join(ctx)
+	return err
+}
+
+// waitForBlock waits until v has executed EVM block height.
+func (v *stakingNetworkValidator) waitForBlock(ctx context.Context, height atypes.RoadHeight) error {
+	_, err := v.app.EvmBlockNumber().Wait(ctx, func(head int64) bool { return atypes.RoadHeight(head) >= height }) //nolint:gosec // block numbers are non-negative
+	return err
 }
 
 // commitQC returns the commit QC of road in v's block store, waiting until
 // consensus has committed it.
-func (v *stakingNetworkValidator) commitQC(t *testing.T, road atypes.RoadHeight) *atypes.FullCommitQC {
-	t.Helper()
-	var qc *atypes.FullCommitQC
-	waitUntil(t, fmt.Sprintf("consensus to commit road %d", road), func() bool {
-		stored, err := v.blocks.ReadQC(road)
-		require.NoError(t, err)
-		var ok bool
-		qc, ok = stored.Get()
-		return ok
-	})
-	return qc
+func (v *stakingNetworkValidator) commitQC(ctx context.Context, road atypes.RoadHeight) (*atypes.FullCommitQC, error) {
+	block, err := v.blocks.WaitForBlock(ctx, road)
+	if err != nil {
+		return nil, err
+	}
+	return block.QC(), nil
 }
 
 // committedRoad returns the newest road v's consensus has committed.
-func (v *stakingNetworkValidator) committedRoad(t *testing.T) atypes.RoadHeight {
-	t.Helper()
+func (v *stakingNetworkValidator) committedRoad() (atypes.RoadHeight, error) {
 	status, ok := v.blocks.Status().Get()
-	require.True(t, ok, "the block store holds a committed road")
-	return status.NextBlock - 1
+	if !ok {
+		return 0, errors.New("the block store holds no committed road")
+	}
+	return status.NextBlock - 1, nil
 }
 
 // epoch returns epoch index of v's epoch registry, the epochs consensus runs
-// on, waiting until the registry holds it.
-func (v *stakingNetworkValidator) epoch(t *testing.T, index atypes.EpochIndex) *atypes.Epoch {
-	t.Helper()
-	var e *atypes.Epoch
-	waitUntil(t, fmt.Sprintf("the epoch registry to hold epoch %d", index), func() bool {
-		registry, err := v.app.EpochRegistry()
-		require.NoError(t, err)
-		var lookupErr error
-		e, lookupErr = registry.Epoch(index)
-		return lookupErr == nil
-	})
-	return e
+// on, once v has executed the road that derives it.
+func (v *stakingNetworkValidator) epoch(ctx context.Context, index atypes.EpochIndex) (*atypes.Epoch, error) {
+	// Epochs 0 and 1 are genesis epochs, and the last road of epoch e-2
+	// derives epoch e.
+	if index >= 2 {
+		if err := v.waitForBlock(ctx, v.firstRoad+atypes.RoadHeight(index-1)*stakingNetworkEpochLength-1); err != nil {
+			return nil, err
+		}
+	}
+	registry, err := v.app.EpochRegistry()
+	if err != nil {
+		return nil, err
+	}
+	return registry.Epoch(index)
+}
+
+// checkCommittee returns an error unless epoch index of v's epoch registry has
+// a committee of weights.
+func (v *stakingNetworkValidator) checkCommittee(ctx context.Context, index atypes.EpochIndex, weights map[atypes.PublicKey]uint64) error {
+	e, err := v.epoch(ctx, index)
+	if err != nil {
+		return err
+	}
+	return utils.TestDiff(weights, committeeWeights(e))
+}
+
+// stagedOperations returns delegator's staged operations in v's state, waiting
+// until it has one.
+func (v *stakingNetworkValidator) stagedOperations(ctx context.Context, delegator common.Address) ([]staking.StagedOperation, error) {
+	var staged []staking.StagedOperation
+	var queryErr error
+	// The block that stages it is not known in advance, and committed state
+	// trails the receipt head, so each new block reads the state again.
+	if _, err := v.app.EvmBlockNumber().Wait(ctx, func(int64) bool {
+		staged, queryErr = stagedOperations(ctx, v.app, delegator)
+		return queryErr != nil || len(staged) > 0
+	}); err != nil {
+		return nil, err
+	}
+	return staged, queryErr
 }
 
 // weights returns each validator's key weighted by weight[i].
@@ -224,68 +269,121 @@ func committeeWeights(e *atypes.Epoch) map[atypes.PublicKey]uint64 {
 }
 
 // withWeights returns e with a committee of weights in place of its own.
-func withWeights(t *testing.T, e *atypes.Epoch, weights map[atypes.PublicKey]uint64) *atypes.Epoch {
-	t.Helper()
+func withWeights(e *atypes.Epoch, weights map[atypes.PublicKey]uint64) (*atypes.Epoch, error) {
 	committee, err := atypes.NewCommittee(weights)
-	require.NoError(t, err)
-	return atypes.NewEpoch(e.EpochIndex(), e.RoadRange(), committee)
+	if err != nil {
+		return nil, err
+	}
+	return atypes.NewEpoch(e.EpochIndex(), e.RoadRange(), committee), nil
 }
 
-// waitUntil waits until cond holds, failing the test after stakingNetworkTimeout.
-func waitUntil(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(stakingNetworkTimeout)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for %s", stakingNetworkTimeout, what)
-		}
-		time.Sleep(20 * time.Millisecond)
+// checkCertifiedOnlyBy returns an error unless road's commit QC in v's block
+// store verifies against its epoch, whose committee must be want, and against
+// none of others.
+func (v *stakingNetworkValidator) checkCertifiedOnlyBy(ctx context.Context, road atypes.RoadHeight, want map[atypes.PublicKey]uint64, others map[string]map[atypes.PublicKey]uint64) error {
+	qc, err := v.commitQC(ctx, road)
+	if err != nil {
+		return err
 	}
+	parent, err := v.commitQC(ctx, road-1)
+	if err != nil {
+		return err
+	}
+	e, err := v.epoch(ctx, qc.QC().View().EpochIndex)
+	if err != nil {
+		return err
+	}
+	if err := utils.TestDiff(want, committeeWeights(e)); err != nil {
+		return fmt.Errorf("its epoch's committee: %w", err)
+	}
+	if err := qc.Verify(e, utils.Some(parent.QC())); err != nil {
+		return fmt.Errorf("does not verify against its epoch: %w", err)
+	}
+	for name, weights := range others {
+		other, err := withWeights(e, weights)
+		if err != nil {
+			return err
+		}
+		if qc.Verify(other, utils.Some(parent.QC())) == nil {
+			return fmt.Errorf("holds a quorum of the %s", name)
+		}
+	}
+	return nil
 }
 
 func TestEVMOnlyStakingDelegationChangesTheCommitteeConsensusRunsOn(t *testing.T) {
-	net := startStakingNetwork(t)
+	net := newStakingNetwork(t)
 	a := net.validators[0]
-
+	delegation := signedStakingTx(t, net.ethSigner, net.delegator, 0, sei(300), staking.DelegateMethod, a.operator.address)
 	configured := net.weights(1, 1, 1, 1)
-	require.Equal(t, configured, committeeWeights(a.epoch(t, 0)), "consensus starts on the configured validators at unit weight")
 	genesis := net.weights(25, 25, 25, 25)
-	require.Equal(t, genesis, committeeWeights(a.epoch(t, 2)), "from epoch 2, consensus runs on the genesis stakes")
-	a.commitQC(t, a.epoch(t, 2).RoadRange().First)
-
-	// The delegator stakes 300 SEI with A through A's router, while consensus runs.
-	_, err := a.router.InsertTx(t.Context(), signedStakingTx(t, net.ethSigner, net.delegator, 0, sei(300), staking.DelegateMethod, a.operator.address))
-	require.NoError(t, err)
-	var staged []staking.StagedOperation
-	waitUntil(t, "the delegation to be staged", func() bool {
-		staged = stagedOperations(t, a.app, net.delegator.address)
-		return len(staged) > 0
-	})
-	// An operation staged for epoch e takes effect at e's end, and the end of
-	// epoch e-1 derives epoch e+1's committee from a snapshot that counts it.
-	effective := atypes.EpochIndex(staged[0].Epoch + 1)
 	delegated := net.weights(325, 25, 25, 25)
-	require.Equal(t, genesis, committeeWeights(a.epoch(t, effective-1)), "the epoch before was derived without the delegation")
-	require.Equal(t, delegated, committeeWeights(a.epoch(t, effective)), "epoch %d is derived with it", effective)
-	for i, v := range net.validators[1:] {
-		require.Equal(t, delegated, committeeWeights(v.epoch(t, effective)), "validator %d derives the same committee", i+1)
-	}
-	a.commitQC(t, a.epoch(t, effective).RoadRange().First)
 
-	// Under the delegated weights A alone holds a commit quorum, so consensus
-	// keeps committing once the others stop, and every QC it then certifies
-	// verifies only against the delegated committee.
-	for _, v := range net.validators[1:] {
-		require.NoError(t, v.stop())
-	}
-	from := a.committedRoad(t) + 1
-	for road := from; road < from+2*stakingNetworkEpochLength; road++ {
-		qc := a.commitQC(t, road)
-		parent := a.commitQC(t, road-1).QC()
-		e := a.epoch(t, qc.QC().View().EpochIndex)
-		require.Equal(t, delegated, committeeWeights(e), "road %d", road)
-		require.NoError(t, qc.Verify(e, utils.Some(parent)), "road %d is certified by A alone under the delegated committee", road)
-		require.Error(t, qc.Verify(withWeights(t, e, genesis), utils.Some(parent)), "road %d holds no quorum of the genesis stakes", road)
-		require.Error(t, qc.Verify(withWeights(t, e, configured), utils.Some(parent)), "road %d holds no quorum of the configured validators", road)
-	}
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		running := make([]runningValidator, len(net.validators))
+		for i, v := range net.validators {
+			running[i] = v.start(ctx, s)
+		}
+
+		if err := a.checkCommittee(ctx, 0, configured); err != nil {
+			return fmt.Errorf("consensus starts on the configured validators at unit weight: %w", err)
+		}
+		if err := a.checkCommittee(ctx, 2, genesis); err != nil {
+			return fmt.Errorf("from epoch 2, consensus runs on the genesis stakes: %w", err)
+		}
+		second, err := a.epoch(ctx, 2)
+		if err != nil {
+			return err
+		}
+		if _, err := a.commitQC(ctx, second.RoadRange().First); err != nil {
+			return err
+		}
+
+		// The delegator stakes 300 SEI with A through A's router, while consensus runs.
+		if _, err := a.router.InsertTx(ctx, delegation); err != nil {
+			return err
+		}
+		staged, err := a.stagedOperations(ctx, net.delegator.address)
+		if err != nil {
+			return err
+		}
+		// An operation staged for epoch e takes effect at e's end, and the end of
+		// epoch e-1 derives epoch e+1's committee from a snapshot that counts it.
+		effective := atypes.EpochIndex(staged[0].Epoch + 1)
+		if err := a.checkCommittee(ctx, effective-1, genesis); err != nil {
+			return fmt.Errorf("epoch %d is derived without the delegation: %w", effective-1, err)
+		}
+		for i, v := range net.validators {
+			if err := v.checkCommittee(ctx, effective, delegated); err != nil {
+				return fmt.Errorf("validator %d derives epoch %d with the delegation: %w", i, effective, err)
+			}
+		}
+		delegatedEpoch, err := a.epoch(ctx, effective)
+		if err != nil {
+			return err
+		}
+		if _, err := a.commitQC(ctx, delegatedEpoch.RoadRange().First); err != nil {
+			return err
+		}
+
+		// Under the delegated weights A alone holds a commit quorum, so consensus
+		// keeps committing once the others stop, and every QC it then certifies
+		// verifies only against the delegated committee.
+		for _, v := range running[1:] {
+			if err := v.stop(ctx); err != nil {
+				return err
+			}
+		}
+		last, err := a.committedRoad()
+		if err != nil {
+			return err
+		}
+		others := map[string]map[atypes.PublicKey]uint64{"genesis stakes": genesis, "configured validators": configured}
+		for road := last + 1; road <= last+2*stakingNetworkEpochLength; road++ {
+			if err := a.checkCertifiedOnlyBy(ctx, road, delegated, others); err != nil {
+				return fmt.Errorf("road %d, certified by A alone: %w", road, err)
+			}
+		}
+		return running[0].stop(ctx)
+	}))
 }

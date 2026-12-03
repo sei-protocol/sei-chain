@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/sei-protocol/seilog"
 	"go.opentelemetry.io/otel/sdk/trace"
 
@@ -290,9 +291,9 @@ func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.Co
 
 // evmOnlyStakingGenesis returns the staking genesis evm_staking describes, with
 // each validator staking its evm_stake under its validator_key, or None when
-// evm_staking is absent. It fails when staking would refuse that genesis, when
-// it would leave a validator unbonded, or when evm_alloc is set and does not
-// pay a validator's self-delegation.
+// evm_staking is absent. It fails when staking's Genesis.Validate refuses that
+// genesis, or when evm_alloc is set and does not pay a validator's
+// self-delegation.
 func evmOnlyStakingGenesis(fc *config.AutobahnFileConfig) (utils.Option[staking.Genesis], error) {
 	stakingConfig, ok := fc.EVMStaking.Get()
 	if !ok {
@@ -314,17 +315,14 @@ func evmOnlyStakingGenesis(fc *config.AutobahnFileConfig) (utils.Option[staking.
 		genesis.Validators = append(genesis.Validators, staking.GenesisValidator{
 			Operator:          stake.Operator,
 			ConsensusPubkey:   common.BytesToHash(v.ValidatorKey.Bytes()),
-			SelfDelegation:    stake.SelfDelegation,
-			MinSelfDelegation: stake.MinSelfDelegation,
+			SelfDelegation:    (*uint256.Int)(&stake.SelfDelegation).ToBig(),
+			MinSelfDelegation: (*uint256.Int)(&stake.MinSelfDelegation).ToBig(),
 		})
 	}
+	// Validate also requires every validator to bond at the first block, so the
+	// committee staking derives starts as the configured one.
 	if err := genesis.Validate(); err != nil {
 		return utils.None[staking.Genesis](), err
-	}
-	// Every configured validator bonds at the first block, so the committee
-	// staking derives starts as the configured one.
-	if len(genesis.Validators) > int(genesis.Params.MaxValidators) {
-		return utils.None[staking.Genesis](), fmt.Errorf("%d validators stake, more than max_validators %d bonds", len(genesis.Validators), genesis.Params.MaxValidators)
 	}
 	if err := checkEVMAllocPaysSelfDelegations(fc, genesis.Validators); err != nil {
 		return utils.None[staking.Genesis](), err

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/app/upgradenames"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -196,15 +197,15 @@ func readGenAddress(dir, file string) (common.Address, error) {
 }
 
 // weiPerSei is the wei in one SEI.
-var weiPerSei = big.NewInt(1_000_000_000_000_000_000)
+var weiPerSei = uint256.NewInt(1_000_000_000_000_000_000)
 
 // genEVMStake returns operator's stake of selfDelegationSei whole SEI, with a
 // minimum self-delegation of 1 SEI.
 func genEVMStake(operator common.Address, selfDelegationSei uint64) config.EVMGenesisStake {
 	return config.EVMGenesisStake{
 		Operator:          operator,
-		SelfDelegation:    new(big.Int).Mul(new(big.Int).SetUint64(selfDelegationSei), weiPerSei),
-		MinSelfDelegation: new(big.Int).Set(weiPerSei),
+		SelfDelegation:    hexutil.U256(*new(uint256.Int).Mul(uint256.NewInt(selfDelegationSei), weiPerSei)),
+		MinSelfDelegation: hexutil.U256(*weiPerSei),
 	}
 }
 
@@ -299,6 +300,6 @@ func buildGenEVMGovernance(votingPeriod time.Duration, startingProposalID uint64
 	return utils.Some(config.EVMGovernance{
 		Params:             config.NewEVMGovernanceParams(params),
 		StartingProposalID: startingProposalID,
-		AppliedUpgrades:    upgradenames.Release(),
+		AppliedUpgrades:    upgradenames.Giga(),
 	}), nil
 }

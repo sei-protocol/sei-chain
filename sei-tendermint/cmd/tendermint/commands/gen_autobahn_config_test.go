@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 
 	"github.com/sei-protocol/sei-chain/app/upgradenames"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/cmd/tendermint/commands/preinstalls"
@@ -76,7 +78,7 @@ func TestGenAutobahnConfigWithEVMGovernance(t *testing.T) {
 	require.Equal(t, 40*time.Second, governance.Params.MaxDepositPeriod.Duration())
 	require.Equal(t, 20*time.Second, governance.Params.ExpeditedVotingPeriod.Duration())
 	require.Equal(t, uint64(500), governance.StartingProposalID)
-	require.Equal(t, upgradenames.Release(), governance.AppliedUpgrades)
+	require.Equal(t, upgradenames.Giga(), governance.AppliedUpgrades)
 	for i, v := range cfg.Validators {
 		voter, ok := v.EVMVoter.Get()
 		require.True(t, ok)
@@ -133,8 +135,8 @@ func TestGenAutobahnConfigWithEVMStaking(t *testing.T) {
 	for i, v := range cfg.Validators {
 		require.Equal(t, utils.Some(config.EVMGenesisStake{
 			Operator:          common.HexToAddress(operators[i]),
-			SelfDelegation:    new(big.Int).Mul(big.NewInt(25), big.NewInt(1e18)),
-			MinSelfDelegation: big.NewInt(1e18),
+			SelfDelegation:    hexutil.U256(*new(uint256.Int).Mul(uint256.NewInt(25), uint256.NewInt(1e18))),
+			MinSelfDelegation: hexutil.U256(*uint256.NewInt(1e18)),
 		}), v.EVMStake)
 	}
 	require.NoError(t, cfg.Validate())

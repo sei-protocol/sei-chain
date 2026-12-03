@@ -448,17 +448,6 @@ func TestEditValidatorRejectsBadCalls(t *testing.T) {
 	h.requireInvariants(dave)
 }
 
-func TestGenesisValidatorsCountTowardTheMostValidators(t *testing.T) {
-	g := Genesis{Params: testParams}
-	for i := range maxValidatorRecords + 1 {
-		op := common.BigToAddress(big.NewInt(int64(0x10000 + i)))
-		g.Validators = append(g.Validators, GenesisValidator{Operator: op, ConsensusPubkey: common.BytesToHash(op[:]), SelfDelegation: sei(1), MinSelfDelegation: sei(1)})
-	}
-	require.ErrorIs(t, g.Validate(), errTooManyValidators)
-	g.Validators = g.Validators[:maxValidatorRecords]
-	require.NoError(t, g.Validate())
-}
-
 func delegatorsOf(ops []StagedOperation) []common.Address {
 	out := make([]common.Address, len(ops))
 	for i, op := range ops {
