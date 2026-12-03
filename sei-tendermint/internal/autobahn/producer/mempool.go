@@ -101,12 +101,14 @@ func newMempool(capacity uint64, lane types.LaneID, n types.LaneHeight) *mempool
 		senderSem:   newSemaphoreStripe(1000),
 		insertTxSem: utils.NewSemaphore(1),
 		inner: utils.NewWatch(&mempoolInner{
-			capacity:  capacity,
-			lane:      lane,
-			first:     n,
-			next:      n,
-			blocks:    map[types.LaneHeight]*blockSpec{},
-			nextBlock: &blockSpec{},
+			capacity:      capacity,
+			lane:          lane,
+			first:         n,
+			next:          n,
+			blocks:        map[types.LaneHeight]*blockSpec{},
+			nextBlock:     &blockSpec{},
+			pendingRanges: map[common.Address]pendingRange{},
+			pendingTxs:    map[pendingNonce]*pendingTx{},
 		}),
 	}
 }
@@ -153,13 +155,16 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 			delete(m.blocks, m.first)
 			m.first += 1
 			for _, tx := range b.txs {
-				delete(m.pendingTxs, tx.pendingNonce)
-				r := m.pendingRanges[tx.addr]
-				r.first += 1
-				if r.first == r.next {
-					delete(m.pendingRanges, tx.addr)
-				} else {
-					m.pendingRanges[tx.addr] = r
+				if m.pendingTxs[tx.pendingNonce] == tx {
+					delete(m.pendingTxs, tx.pendingNonce)
+					if r, ok := m.pendingRanges[tx.addr]; ok && r.first == tx.nonce {
+						r.first += 1
+						if r.first == r.next {
+							delete(m.pendingRanges, tx.addr)
+						} else {
+							m.pendingRanges[tx.addr] = r
+						}
+					}
 				}
 			}
 		}
@@ -206,7 +211,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if gasWanted > s.cfg.MaxGasWantedPerBlock {
 		return errGasLimit
 	}
-	tipCap := *uint256.MustFromBig(tx.GasTipCap())
+	tipCap := tx.GasTipCap()
 	// Serialize the insertions by sender.
 	release, err := mp.senderSem.Acquire(ctx, tx.Sender())
 	if err != nil {
@@ -278,7 +283,10 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 			return ErrNotProducing
 		}
 		// If prefix of the pending range was pruned, update it.
-		if oldRange, ok := m.pendingRanges[tx.Sender()]; ok && oldRange.next == r.next {
+		if oldRange, ok := m.pendingRanges[tx.Sender()]; !ok {
+			// The whole snapshotted range was pruned while waiting for capacity.
+			r.first = r.next
+		} else if oldRange.next == r.next {
 			r = oldRange
 		}
 		// If this tx is overriding the old one, check that old one was not pruned yet.
@@ -306,19 +314,17 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		b.gasWanted += tx.Gas()
 		b.sizeBytes += tx.Size()
 		b.rawTxs = append(b.rawTxs, tx.Raw())
-		// Register pending tx.
-		p := &pendingTx{
-			pendingNonce: pendingNonce{addr: tx.Sender(), nonce: tx.Nonce()},
-			hash:         tx.Hash(),
-			tipCap:       tipCap,
-		}
-		m.pendingTxs[p.pendingNonce] = p
-		if p.nonce == r.next {
+		key := pendingNonce{addr: tx.Sender(), nonce: tx.Nonce()}
+		if key.nonce == r.next {
+			p := &pendingTx{pendingNonce: key, hash: tx.Hash(), tipCap: tipCap}
+			m.pendingTxs[key] = p
 			r.next += 1
-			m.pendingRanges[p.addr] = r
-			// Note that we don't track overriding txs,
-			// since they are sequenced best effort.
+			m.pendingRanges[key.addr] = r
 			b.txs = append(b.txs, p)
+		} else {
+			// Replacements share the original occurrence's lifetime and are sequenced best effort.
+			p := m.pendingTxs[key]
+			p.hash, p.tipCap = tx.Hash(), tipCap
 		}
 	}
 	return nil

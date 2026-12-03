@@ -102,6 +102,13 @@ type EvmTx struct {
 
 func (tx EvmTx) Sender() common.Address { return tx.sender }
 
+// GasTipCap returns the transaction's gas tip cap.
+func (tx EvmTx) GasTipCap() uint256.Int {
+	// Signer decodes the transaction, ensuring non-negative fees, then checks the tip cap's bit length.
+	// It is therefore in [0, 2^256), so MustFromBig succeeds without changing its value.
+	return *uint256.MustFromBig(tx.tx.GasTipCap())
+}
+
 // Transaction returns the underlying Ethereum transaction for read-only use.
 func (tx EvmTx) Transaction() *ethtypes.Transaction { return tx.tx }
 

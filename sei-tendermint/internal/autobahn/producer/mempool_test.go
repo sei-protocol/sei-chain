@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -33,6 +34,7 @@ type txSpec struct {
 	Address         common.Address
 	Nonce           uint64
 	GasWanted       uint64
+	GasPrice        uint64
 	GasEstimated    uint64
 	RequiredBalance uint64
 	ShouldFail      bool
@@ -42,7 +44,7 @@ type txSpec struct {
 
 func (tx *txSpec) transaction() *ethtypes.Transaction {
 	encoded := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
-	unsigned := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: tx.Nonce, Gas: tx.GasWanted, Data: encoded})
+	unsigned := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: tx.Nonce, Gas: tx.GasWanted, GasPrice: new(big.Int).SetUint64(tx.GasPrice), Data: encoded})
 	key := utils.OrPanic1(crypto.ToECDSA(tx.SigningKey[:]))
 	return utils.OrPanic1(ethtypes.SignTx(unsigned, ethtypes.LatestSignerForChainID(big.NewInt(1)), key))
 }
@@ -171,7 +173,9 @@ func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	if err != nil {
 		return abevm.CheckTxResp{}, err
 	}
-	return spec.asResponse(), nil
+	resp := spec.asResponse()
+	resp.CurrentNonce = a.EvmNonce(tx.Sender())
+	return resp, nil
 }
 
 func (a *testApp) FinalizeBlock(_ context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
@@ -350,8 +354,8 @@ func TestInsertTx_TooLargeTx(t *testing.T) {
 		tx := utils.OrPanic1(signed.MarshalBinary())
 		// Should be rejected by mempool.
 		err := env.state.InsertTx(ctx, env.parseTx(tx))
-		if !errors.Is(err, errTooLarge) {
-			return fmt.Errorf("unexpected error: got %v, want %v", err, errTooLarge)
+		if !errors.Is(err, errOversizedData) {
+			return fmt.Errorf("unexpected error: got %v, want %v", err, errOversizedData)
 		}
 		if pendingTxCount(env.state) != 0 {
 			return fmt.Errorf("expected no unconfirmed transactions")
@@ -378,8 +382,8 @@ func TestInsertTx_GasWantedExceeded(t *testing.T) {
 		tx.GasWanted = cfg.MaxGasWantedPerBlock + 1
 		// Should be rejected by mempool.
 		err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
-		if !errors.Is(err, errTooLarge) {
-			return fmt.Errorf("unexpected error: got %v, want %v", err, errTooLarge)
+		if !errors.Is(err, errGasLimit) {
+			return fmt.Errorf("unexpected error: got %v, want %v", err, errGasLimit)
 		}
 		if pendingTxCount(env.state) != 0 {
 			return fmt.Errorf("expected no unconfirmed transactions")
@@ -409,8 +413,8 @@ func TestInsertTx_GasEstimatedExceeded(t *testing.T) {
 		tx.GasWanted = tx.GasEstimated
 		// Should be rejected by mempool.
 		err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
-		if !errors.Is(err, errTooLarge) {
-			return fmt.Errorf("unexpected error: got %v, want %v", err, errTooLarge)
+		if !errors.Is(err, errGasLimit) {
+			return fmt.Errorf("unexpected error: got %v, want %v", err, errGasLimit)
 		}
 		if pendingTxCount(env.state) != 0 {
 			return fmt.Errorf("expected no unconfirmed transactions")
@@ -517,10 +521,13 @@ func TestInsertTx_BadNonceRejected(t *testing.T) {
 
 		addr, nonce := app.NewAccount(rng)
 
-		for _, txNonce := range []uint64{nonce - 1, nonce + 1} {
-			err := env.state.InsertTx(ctx, env.genTx(rng, addr, txNonce))
-			if !errors.Is(err, errBadNonce) {
-				return fmt.Errorf("unexpected error: got %v, want %v", err, errBadNonce)
+		for _, tc := range []struct {
+			nonce uint64
+			err   error
+		}{{nonce - 1, errNonceTooLow}, {nonce + 1, errNonceTooHigh}} {
+			err := env.state.InsertTx(ctx, env.genTx(rng, addr, tc.nonce))
+			if !errors.Is(err, tc.err) {
+				return fmt.Errorf("unexpected error: got %v, want %v", err, tc.err)
 			}
 		}
 		err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce))
@@ -528,10 +535,13 @@ func TestInsertTx_BadNonceRejected(t *testing.T) {
 			return err
 		}
 
-		for _, txNonce := range []uint64{nonce, nonce + 2} {
-			err := env.state.InsertTx(ctx, env.genTx(rng, addr, txNonce))
-			if !errors.Is(err, errBadNonce) {
-				return fmt.Errorf("unexpected error: got %v, want %v", err, errBadNonce)
+		for _, tc := range []struct {
+			nonce uint64
+			err   error
+		}{{nonce, errReplaceUnderpriced}, {nonce + 2, errNonceTooHigh}} {
+			err := env.state.InsertTx(ctx, env.genTx(rng, addr, tc.nonce))
+			if !errors.Is(err, tc.err) {
+				return fmt.Errorf("unexpected error: got %v, want %v", err, tc.err)
 			}
 		}
 		return nil
@@ -557,9 +567,128 @@ func TestInsertTx_ResubmissionAlreadyKnown(t *testing.T) {
 		if err := env.state.InsertTx(ctx, tx); !errors.Is(err, errAlreadyKnown) {
 			return fmt.Errorf("InsertTx() of the same transaction: got %v, want %v", err, errAlreadyKnown)
 		}
-		// A different transaction at the same nonce is still a bad nonce.
-		if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce)); !errors.Is(err, errBadNonce) {
-			return fmt.Errorf("unexpected error: got %v, want %v", err, errBadNonce)
+		// A different transaction at the same nonce needs a higher tip.
+		if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce)); !errors.Is(err, errReplaceUnderpriced) {
+			return fmt.Errorf("unexpected error: got %v, want %v", err, errReplaceUnderpriced)
+		}
+		return nil
+	}))
+}
+
+// sealPendingBlock seals the pending block and waits until it is published.
+func (env *testEnv) sealPendingBlock(ctx context.Context, mp *mempool) error {
+	var lane types.LaneID
+	var n types.LaneHeight
+	for m, ctrl := range mp.inner.Lock() {
+		lane, n = m.lane, m.next
+		m.SealBlock()
+		ctrl.Updated()
+	}
+	_, err := env.consensus.Avail().Block(ctx, lane, n)
+	return err
+}
+
+func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnv(t, rng, app.Cfg(), app)
+	env.pauseExecution()
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+		addr, nonce := app.NewAccount(rng)
+		var first types.LaneHeight
+		for m := range mp.inner.Lock() {
+			first = m.first
+		}
+		for _, n := range []uint64{nonce, nonce + 1} {
+			if err := env.state.InsertTx(ctx, env.genTx(rng, addr, n)); err != nil {
+				return err
+			}
+			if err := env.sealPendingBlock(ctx, mp); err != nil {
+				return err
+			}
+		}
+		// Simulate pruning a transaction that did not advance the committed nonce.
+		env.state.pruneMempool(mp, first+1)
+		var last abevm.EvmTxRaw
+		for _, n := range []uint64{nonce, nonce + 1} {
+			spec := env.genTxSpec(rng, addr, n)
+			spec.GasPrice = 1
+			last = env.parseTx(spec.encode())
+			if err := env.state.InsertTx(ctx, last); err != nil {
+				return err
+			}
+			if err := env.sealPendingBlock(ctx, mp); err != nil {
+				return err
+			}
+		}
+		env.state.pruneMempool(mp, first+2)
+		if got := env.state.EvmNextPendingNonce(addr); got != nonce+2 {
+			return fmt.Errorf("pruning older range changed pending nonce: got %v, want %v", got, nonce+2)
+		}
+		if err := env.state.InsertTx(ctx, last); !errors.Is(err, errAlreadyKnown) {
+			return fmt.Errorf("pruning older range removed pending transaction: got %v, want %v", err, errAlreadyKnown)
+		}
+		env.state.pruneMempool(mp, first+4)
+		for m := range mp.inner.Lock() {
+			if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 {
+				return fmt.Errorf("pruning latest range left pending entries")
+			}
+		}
+		return nil
+	}))
+}
+
+func TestInsertTx_HigherTipReplacement(t *testing.T) {
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnv(t, rng, app.Cfg(), app)
+	env.pauseExecution()
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+		addr, nonce := app.NewAccount(rng)
+		var first types.LaneHeight
+		for m := range mp.inner.Lock() {
+			first = m.first
+		}
+		var want [][]byte
+		var latest abevm.EvmTxRaw
+		for _, price := range []uint64{1, 2} {
+			spec := env.genTxSpec(rng, addr, nonce)
+			spec.GasPrice = price
+			latest = env.parseTx(spec.encode())
+			if err := env.state.InsertTx(ctx, latest); err != nil {
+				return err
+			}
+			want = append(want, latest.Raw())
+		}
+		if got := env.state.EvmNextPendingNonce(addr); got != nonce+1 {
+			return fmt.Errorf("replacement advanced pending nonce: got %v, want %v", got, nonce+1)
+		}
+		if err := env.state.InsertTx(ctx, latest); !errors.Is(err, errAlreadyKnown) {
+			return fmt.Errorf("replacement resubmission: got %v, want %v", err, errAlreadyKnown)
+		}
+		for m := range mp.inner.Lock() {
+			if err := utils.TestDiff(want, m.nextBlock.rawTxs); err != nil {
+				return err
+			}
+		}
+		if err := env.sealPendingBlock(ctx, mp); err != nil {
+			return err
+		}
+		env.state.pruneMempool(mp, first+1)
+		for m := range mp.inner.Lock() {
+			if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 {
+				return fmt.Errorf("pruning original occurrence left replacement tracking")
+			}
 		}
 		return nil
 	}))
@@ -569,7 +698,7 @@ func TestInsertTx_ResubmissionAlreadyKnown(t *testing.T) {
 func waitUntilPruned(ctx context.Context, mp *mempool, tx abevm.EvmTx) error {
 	for inner, ctrl := range mp.inner.Lock() {
 		return ctrl.WaitUntil(ctx, func() bool {
-			r, ok := inner.evmNonces[tx.Sender()]
+			r, ok := inner.pendingRanges[tx.Sender()]
 			return !ok || tx.Nonce() < r.first || tx.Nonce() >= r.next
 		})
 	}
@@ -606,8 +735,8 @@ func TestInsertTx_ResendAfterPruneBadNonce(t *testing.T) {
 			return err
 		}
 		// Once executed and pruned, the transaction's nonce is spent.
-		if err := env.state.InsertTx(ctx, tx); !errors.Is(err, errBadNonce) {
-			return fmt.Errorf("InsertTx() after pruning: got %v, want %v", err, errBadNonce)
+		if err := env.state.InsertTx(ctx, tx); !errors.Is(err, errNonceTooLow) {
+			return fmt.Errorf("InsertTx() after pruning: got %v, want %v", err, errNonceTooLow)
 		}
 		return nil
 	}))
@@ -640,13 +769,17 @@ func TestInsertTx_ResendAfterNonceGapAccepted(t *testing.T) {
 		if err := waitUntilPruned(ctx, mp, env.parseTx(failing.encode()).EvmTx()); err != nil {
 			return err
 		}
+		// Wait for the suffix to leave pending tracking before resubmitting it.
+		if err := waitUntilPruned(ctx, mp, env.parseTx(next.encode()).EvmTx()); err != nil {
+			return err
+		}
 		// The failed transaction left a nonce gap, which resets the expected nonce.
 		if got, want := env.state.EvmNextPendingNonce(addr), nonce; got != want {
 			return fmt.Errorf("EvmNextPendingNonce() = %v, want %v", got, want)
 		}
 		// Until the gap is filled, the transaction after it is a bad nonce, not already known.
-		if err := env.state.InsertTx(ctx, env.parseTx(next.encode())); !errors.Is(err, errBadNonce) {
-			return fmt.Errorf("InsertTx() before filling the gap: got %v, want %v", err, errBadNonce)
+		if err := env.state.InsertTx(ctx, env.parseTx(next.encode())); !errors.Is(err, errNonceTooHigh) {
+			return fmt.Errorf("InsertTx() before filling the gap: got %v, want %v", err, errNonceTooHigh)
 		}
 		if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce)); err != nil {
 			return fmt.Errorf("InsertTx() filling the gap: %w", err)
@@ -693,17 +826,19 @@ func TestMempool_HappyPath(t *testing.T) {
 			return err
 		}
 		for range 10 {
+			taskRng := rng.Split()
 			// Independent tasks submitting txs for some account.
 			s.Spawn(func() error {
 				// Initialize nonce for random address.
-				addr, nonce := app.NewAccount(rng)
-				for range 5 {
+				addr, nonce := app.NewAccount(taskRng)
+				for round := range 5 {
 					// Submit a sequence of txs with 1 which will fail to increment nonce.
-					failAt := nonce + uint64(rng.Intn(20))
+					failAt := nonce + uint64(taskRng.Intn(20))
 					for ; ; nonce += 1 {
 						// Generate tx.
-						tx := env.genTxSpec(rng, addr, nonce)
+						tx := env.genTxSpec(taskRng, addr, nonce)
 						tx.ShouldFail = nonce == failAt
+						tx.GasPrice = uint64(round + 1) // Recovery attempts must outbid pending transactions from earlier rounds.
 
 						if nonce <= failAt {
 							// Check that nonce is as expected.
@@ -719,7 +854,7 @@ func TestMempool_HappyPath(t *testing.T) {
 							// As soon as execution reaches failAt tx (which may be multiple blocks after sequencing it)
 							// the mempool will reset the expected nonce back to the current app state (i.e. to failAt).
 							err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
-							if errors.Is(err, errBadNonce) {
+							if errors.Is(err, errNonceTooHigh) {
 								// Check that nonce was reverted to the last executed tx.
 								nonce = failAt
 								if got, want := env.state.EvmNextPendingNonce(tx.Address), nonce; got != want {
@@ -879,9 +1014,8 @@ func (env *testEnv) resumeExecution() {
 	}
 }
 
-// enqueueInserters starts calls and waits until each has completed CheckTx.
+// enqueueInserters starts calls and waits until they are durably blocked.
 func (env *testEnv) enqueueInserters(ctx context.Context, s scope.Scope, rng utils.Rng, app *testApp, n int, want error) error {
-	checked := app.checked.Load()
 	for range n {
 		tx := env.fullTx(rng, app)
 		s.Spawn(func() error {
@@ -892,85 +1026,89 @@ func (env *testEnv) enqueueInserters(ctx context.Context, s scope.Scope, rng uti
 			return nil
 		})
 	}
-	_, err := app.checked.Wait(ctx, func(got uint64) bool { return got >= checked+uint64(n) })
-	return err
+	synctest.Wait()
+	return nil
 }
 
 // Resuming execution frees capacity for waiting transactions.
 func TestInsertTx_AdmissionAfterExecution(t *testing.T) {
-	rng := utils.TestRng()
-	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), app)
-	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-
-		err := env.fillMempool(ctx, rng, app)
-		if err != nil {
-			return err
-		}
-		const n = 5
-		if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			admitted := make(chan *txSpec, n)
-			checked := app.checked.Load()
-			for range n {
-				tx := env.fullTx(rng, app)
-				s.Spawn(func() error {
-					if err := env.state.InsertTx(ctx, env.parseTx(tx.encode())); err != nil {
-						return err
-					}
-					return utils.Send(ctx, admitted, tx)
-				})
-			}
-			if _, err := app.checked.Wait(ctx, func(got uint64) bool { return got >= checked+n }); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		app := newTestApp()
+		env := newTestEnv(t, rng, app.Cfg(), app)
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.SpawnBg(func() error { return env.Run(ctx) })
+			if _, err := env.waitForMempool(ctx); err != nil {
 				return err
 			}
-			env.resumeExecution()
-			for range n {
-				tx, err := utils.Recv(ctx, admitted)
-				if err != nil {
-					return err
+
+			err := env.fillMempool(ctx, rng, app)
+			if err != nil {
+				return err
+			}
+			const n = 5
+			if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+				admitted := make(chan *txSpec, n)
+				for range n {
+					tx := env.fullTx(rng, app)
+					s.Spawn(func() error {
+						if err := env.state.InsertTx(ctx, env.parseTx(tx.encode())); err != nil {
+							return err
+						}
+						return utils.Send(ctx, admitted, tx)
+					})
 				}
-				if got, want := env.state.EvmNextPendingNonce(tx.Address), tx.Nonce+1; got != want {
-					return fmt.Errorf("admitted transaction nonce: got %v, want %v", got, want)
+				synctest.Wait()
+				if len(admitted) != 0 {
+					return fmt.Errorf("transaction admitted while mempool was full")
 				}
+				env.resumeExecution()
+				for range n {
+					tx, err := utils.Recv(ctx, admitted)
+					if err != nil {
+						return err
+					}
+					if got, want := env.state.EvmNextPendingNonce(tx.Address), tx.Nonce+1; got != want {
+						return fmt.Errorf("admitted transaction nonce: got %v, want %v", got, want)
+					}
+				}
+				return nil
+			}); err != nil {
+				return err
 			}
 			return nil
-		}); err != nil {
-			return err
-		}
-		return nil
-	}))
+		}))
+	})
 }
 
 // InsertTx queues callers beyond the EVM RPC's default concurrency limit.
 func TestInsertTx_QueuesWithoutRPCAdmission(t *testing.T) {
-	rng := utils.TestRng()
-	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), app)
-	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-
-		err := env.fillMempool(ctx, rng, app)
-		if err != nil {
-			return err
-		}
-		if err := utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			if err := env.enqueueInserters(ctx, s, rng, app, 4097, context.Canceled); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		app := newTestApp()
+		env := newTestEnv(t, rng, app.Cfg(), app)
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.SpawnBg(func() error { return env.Run(ctx) })
+			if _, err := env.waitForMempool(ctx); err != nil {
 				return err
 			}
-			s.Cancel(context.Canceled)
+
+			err := env.fillMempool(ctx, rng, app)
+			if err != nil {
+				return err
+			}
+			if err := utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+				if err := env.enqueueInserters(ctx, s, rng, app, 4097, context.Canceled); err != nil {
+					return err
+				}
+				s.Cancel(context.Canceled)
+				return nil
+			})); err != nil {
+				return err
+			}
 			return nil
-		})); err != nil {
-			return err
-		}
-		return nil
-	}))
+		}))
+	})
 }
 
 func (a *testApp) Info() *abevm.ResponseInfo {
