@@ -278,38 +278,39 @@ func withWeights(e *atypes.Epoch, weights map[atypes.PublicKey]uint64) (*atypes.
 	return atypes.NewEpoch(e.EpochIndex(), e.RoadRange(), committee), nil
 }
 
-// checkCertifiedOnlyBy returns an error unless road's commit QC in v's block
-// store verifies against its epoch, whose committee must be want, and against
-// none of others.
-func (v *stakingNetworkValidator) checkCertifiedOnlyBy(ctx context.Context, road atypes.RoadHeight, want map[atypes.PublicKey]uint64, others map[string]map[atypes.PublicKey]uint64) error {
+// quorumsHeld returns the names of the committees in others that road's
+// commit QC in v's block store holds a quorum of. It returns an error unless
+// the QC verifies against its epoch, whose committee must be want.
+func (v *stakingNetworkValidator) quorumsHeld(ctx context.Context, road atypes.RoadHeight, want map[atypes.PublicKey]uint64, others map[string]map[atypes.PublicKey]uint64) ([]string, error) {
 	qc, err := v.commitQC(ctx, road)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	parent, err := v.commitQC(ctx, road-1)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	e, err := v.epoch(ctx, qc.QC().View().EpochIndex)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := utils.TestDiff(want, committeeWeights(e)); err != nil {
-		return fmt.Errorf("its epoch's committee: %w", err)
+		return nil, fmt.Errorf("its epoch's committee: %w", err)
 	}
 	if err := qc.Verify(e, utils.Some(parent.QC())); err != nil {
-		return fmt.Errorf("does not verify against its epoch: %w", err)
+		return nil, fmt.Errorf("does not verify against its epoch: %w", err)
 	}
+	var held []string
 	for name, weights := range others {
 		other, err := withWeights(e, weights)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if qc.Verify(other, utils.Some(parent.QC())) == nil {
-			return fmt.Errorf("holds a quorum of the %s", name)
+			held = append(held, name)
 		}
 	}
-	return nil
+	return held, nil
 }
 
 func TestEVMOnlyStakingDelegationChangesTheCommitteeConsensusRunsOn(t *testing.T) {
@@ -368,8 +369,9 @@ func TestEVMOnlyStakingDelegationChangesTheCommitteeConsensusRunsOn(t *testing.T
 		}
 
 		// Under the delegated weights A alone holds a commit quorum, so consensus
-		// keeps committing once the others stop, and every QC it then certifies
-		// verifies only against the delegated committee.
+		// keeps committing once the others stop, until it has certified two
+		// epochs of roads that hold no quorum of the genesis or configured
+		// committees.
 		for _, v := range running[1:] {
 			if err := v.stop(ctx); err != nil {
 				return err
@@ -380,9 +382,19 @@ func TestEVMOnlyStakingDelegationChangesTheCommitteeConsensusRunsOn(t *testing.T
 			return err
 		}
 		others := map[string]map[atypes.PublicKey]uint64{"genesis stakes": genesis, "configured validators": configured}
-		for road := last + 1; road <= last+2*stakingNetworkEpochLength; road++ {
-			if err := a.checkCertifiedOnlyBy(ctx, road, delegated, others); err != nil {
-				return fmt.Errorf("road %d, certified by A alone: %w", road, err)
+		var alone atypes.RoadHeight
+		for road := last + 1; alone < 2*stakingNetworkEpochLength; road++ {
+			held, err := a.quorumsHeld(ctx, road, delegated, others)
+			if err != nil {
+				return fmt.Errorf("road %d: %w", road, err)
+			}
+			// The others vote on a road once they hold the previous road's commit
+			// QC, so the roads A commits right after the stop can still carry
+			// votes they cast before it.
+			if len(held) > 0 {
+				alone = 0
+			} else {
+				alone++
 			}
 		}
 		return running[0].stop(ctx)
