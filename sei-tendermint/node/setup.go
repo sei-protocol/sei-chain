@@ -299,7 +299,7 @@ func buildValidatorGigaConfig(
 // operator misconfiguration is visible at startup.
 //
 // blockStore backs the returned router for its lifetime. The caller closes it.
-// The data state of the router verifies under sigDomain.
+// The data state of the router verifies under the signing domain of the genesis chain ID.
 // A fullnode finishes the pending restore that start names.
 func buildGigaRouter(
 	ctx context.Context,
@@ -309,7 +309,6 @@ func buildGigaRouter(
 	app *abevm.Proxy,
 	signer *abevm.Signer,
 	genDoc *types.GenesisDoc,
-	sigDomain atypes.SigDomain,
 	blockStore *ablockstore.Store,
 	appHashBuilder builder.AppHashBuilder,
 	persistentPeers []p2p.NodeAddress,
@@ -318,6 +317,10 @@ func buildGigaRouter(
 	_, validatorAddrs, err := loadAutobahnCommittee(cfg.AutobahnConfigFile)
 	if err != nil {
 		return nil, err
+	}
+	sigDomain, err := atypes.NewSigDomain(genDoc.ChainID)
+	if err != nil {
+		return nil, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
 	}
 	if valKey, ok := validatorKey.Get(); ok {
 		_, inAddressBook := validatorAddrs[valKey.Public()]
@@ -742,14 +745,13 @@ func createRouter(
 		if !ok {
 			return nil, closer, noneDB, fmt.Errorf("autobahn requires a storage manager")
 		}
-		// The key signs, and the data state verifies, under the genesis domain that the plain router
-		// verifies peer claims under.
+		// The key signs under the genesis domain that the plain router verifies peer claims under.
 		gigaValidatorKey := validatorKey.Map(func(key crypto.PrivKey) atypes.SecretKey {
 			return atypes.SecretKeyFromED25519(key, options.SigDomain)
 		})
 		giga, err := buildGigaRouter(
 			ctx, cfg, nodeKey, gigaValidatorKey, proxyApp, signer.OrPanic("Autobahn requires a transaction signer"), genDoc,
-			options.SigDomain, manager.BlockStore(), manager.AppHashBuilder(),
+			manager.BlockStore(), manager.AppHashBuilder(),
 			options.PersistentPeers,
 			start,
 		)
