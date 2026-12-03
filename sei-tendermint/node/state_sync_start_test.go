@@ -177,6 +177,18 @@ func TestReadStateSyncStartRefusesAProofOfAnotherCommittee(t *testing.T) {
 	require.FileExists(t, s.layout.RestoreMarkerFile)
 }
 
+func TestReadStateSyncStartRefusesAProofOfAnotherChain(t *testing.T) {
+	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 1))
+	s := newStateSyncStartTest(t)
+	s.genDoc.ChainID = "other"
+	s.restore(t, fixture)
+	s.writeProof(t, fixture.Proof)
+
+	_, err := s.readStart(t)
+	require.Error(t, err)
+	require.FileExists(t, s.layout.RestoreMarkerFile)
+}
+
 func TestReadStateSyncStartRefusesACheckpointWithoutTheNextEpoch(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 1))
 	s := newStateSyncStartTest(t)

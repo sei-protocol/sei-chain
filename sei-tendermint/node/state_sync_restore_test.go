@@ -64,6 +64,14 @@ func TestVerifyRestoreProofRejectsAProofOfAnotherCommittee(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestVerifyRestoreProofRejectsAProofOfAnotherChain(t *testing.T) {
+	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
+	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
+
+	_, err := VerifyRestoreProof(utils.OrPanic1(atypes.NewSigDomain("other")), checkpoint, 5, fixture.Proof)
+	require.Error(t, err)
+}
+
 func TestVerifyRestoreProofRejectsARoadOutsideTheRegistry(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)

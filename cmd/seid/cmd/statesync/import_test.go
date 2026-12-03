@@ -240,6 +240,19 @@ func TestImportRejectsAProofOfAnotherCommittee(t *testing.T) {
 	requireUntouched(t, tg)
 }
 
+func TestImportRejectsAProofOfAnotherChain(t *testing.T) {
+	p := newProducer(t)
+	height := p.commit(t, 1)
+	tg := freshHome(t)
+	tg.chainID = "chain-b"
+	tg.genDoc.ChainID = tg.chainID
+
+	err := runImport(t.Context(), tg, bytesSource(p.archive(t, tg.chainID, height)), io.Discard)
+
+	require.ErrorContains(t, err, "verify the archived state sync proof file")
+	requireUntouched(t, tg)
+}
+
 // changeOneRow changes the value of one data row of the checkpoint in dir, and leaves its
 // metadata as it is.
 func changeOneRow(t *testing.T, dir string) {

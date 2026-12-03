@@ -420,6 +420,31 @@ func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 	require.Equal(t, uint64(1), validators[validator.ValidatorKey])
 }
 
+// TestCreateRouterUsesTheGenesisSigDomain builds a validator router on a chain whose ID is not the
+// chain ID of atypes.TestSigDomain. createRouter fails when the validator key and the data state
+// hold different signing domains.
+func TestCreateRouterUsesTheGenesisSigDomain(t *testing.T) {
+	valSeed, nodeSeed := []byte("router-validator"), []byte("router-node")
+	validator := makeValidator(valSeed, nodeSeed, "localhost:26660")
+	cfg := config.DefaultConfig()
+	cfg.RootDir = t.TempDir()
+	cfg.Mode = config.ModeValidator
+	cfg.AutobahnConfigFile = writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
+	_, genDoc := makeTestGigaDeps()
+	app, manager, start, err := makeEVMApplication(storageContext(t), cfg, gigaconfig.DefaultConfig, genDoc)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, manager.Close()) }()
+	nodeInfo := types.NodeInfo{}
+
+	_, closer, _, err := createRouter(t.Context(), func() *types.NodeInfo { return &nodeInfo },
+		makeTestNodeKey(nodeSeed), utils.Some(ed25519.TestSecretKey(valSeed)), cfg,
+		utils.Some(abevm.NewProxy(app)), utils.Some(newTestSigner(app.EvmChainID(), 0)), genDoc,
+		config.DefaultDBProvider, utils.Some(manager), gigaconfig.StateSyncConfig{}, start)
+	defer func() { require.NoError(t, closer()) }()
+
+	require.NoError(t, err)
+}
+
 // Every other RouterOptions construction site substitutes rate.Inf, so this
 // derivation is the only place the production accept rate is exercised.
 func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
