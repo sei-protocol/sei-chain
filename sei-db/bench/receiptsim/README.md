@@ -7,7 +7,7 @@ a run can measure one read in isolation, or several at once.
 ## Running
 
 ```bash
-./run.sh config/local/logs.json
+./run.sh config/logs.json
 ```
 
 `run.sh` builds the binary into `bin/` and runs it with the config file. Fields the file leaves out keep the
@@ -21,8 +21,9 @@ files first. With both off, a run over a data directory that already holds a sto
 
 ## Experiments
 
-Each config gives one kind of client a count and leaves the others at 0. Each `remote` config has a `-write-cache`
-twin that gives LittDB an 8 GiB write cache (`LittWriteCacheSize`).
+Each config gives one kind of client a count and leaves the others at 0, and has a `-write-cache` twin that gives
+LittDB an 8 GiB write cache (`LittWriteCacheSize`). `debug.json` is a short local smoke run with two clients of
+every kind, to edit as needed.
 
 | Config                     | Store method         | Each read                                                                  |
 |----------------------------|----------------------|----------------------------------------------------------------------------|
@@ -36,7 +37,7 @@ twin that gives LittDB an 8 GiB write cache (`LittWriteCacheSize`).
 - **`FilterLogs()`** is called as giga's `eth_getLogs` handler calls it, with a single-block range, a 64 MiB budget
   and strict topic counting, but without the handler's cap of 10,000 logs, which a larger block exceeds. The 64 MiB
   budget fits blocks of up to about 215,000 transactions.
-- **`GetBlockTxHashes()`** has a client kind, `BlockTxHashesClients`, but no config.
+- **`GetBlockTxHashes()`** has a client kind, `BlockTxHashesClients`, but no config of its own.
 
 A run with every client count at 0 measures the writer alone.
 
