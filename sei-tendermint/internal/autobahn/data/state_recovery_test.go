@@ -2,9 +2,12 @@ package data
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
@@ -255,7 +258,8 @@ func TestRecoveryRejectsARoadOfAnotherChain(t *testing.T) {
 			store := newTestStore(t)
 			writeToBlockStore(t, store, []*types.FullCommitQC{road.QC()}, [][]*types.LaneBlock{road.LaneBlocks()})
 			_, err := NewState(&Config{App: abevm.TestEpochApp(registry), SigDomain: other}, store)
-			require.Error(t, err)
+			_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
+			require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
 		})
 	}
 }

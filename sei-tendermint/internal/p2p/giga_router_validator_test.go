@@ -43,7 +43,8 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	// The validator keys sign under the domain of the genesis chain ID, which is not
-	// atypes.TestSigDomain, so a node that verifies under any other domain finalizes nothing.
+	// atypes.TestSigDomain, so a node that verifies consensus votes under any other domain
+	// finalizes nothing.
 	chainID := "giga-router-test"
 	domain := utils.OrPanic1(atypes.NewSigDomain(chainID))
 	keys := rng.GenSliceN(4, func(rng utils.Rng) atypes.SecretKey { return atypes.GenSecretKeyIn(rng, domain) })

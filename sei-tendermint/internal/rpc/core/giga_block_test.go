@@ -64,7 +64,7 @@ func TestGigaBlocksUseExecutedTransactions(t *testing.T) {
 	require.NoError(t, state.PushPartialBlock(t.Context(), nextQC, data.TestBlockMap(nextBlocks)))
 	app := &blockTransactionsApp{hashes: []common.Hash{crypto.Keccak256Hash(raw[2]), crypto.Keccak256Hash(raw[1])}}
 	proxy := abevm.NewProxy(app)
-	genDoc := &types.GenesisDoc{ChainID: atypes.TestSigDomain.ChainID(), InitialHeight: 1}
+	genDoc := &types.GenesisDoc{ChainID: "executed-block-test", InitialHeight: 1}
 	router, err := p2p.NewGigaFullnodeRouter(&p2p.GigaRouterCommonConfig{
 		App: proxy, GenDoc: genDoc, AppHashBuilder: stubAppHashBuilder{}, PersistentStateDir: t.TempDir(),
 	}, p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, newTestSigner(1, 0))

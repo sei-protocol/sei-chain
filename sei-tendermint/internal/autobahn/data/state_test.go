@@ -9,6 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -1823,7 +1825,9 @@ func TestPushPartialBlockRejectsARoadOfAnotherChain(t *testing.T) {
 	qc, blocks := TestCommitQCOnLane(ep, keys, utils.None[*types.CommitQC](), ep.Committee().Lanes().At(0))
 	other := utils.OrPanic1(types.NewSigDomain("other"))
 	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: other}, newTestStore(t))
-	require.Error(t, state.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks)))
+	err := state.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks))
+	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
+	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
 	require.Equal(t, ep.RoadRange().First, state.NextQC())
 
 	own := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))

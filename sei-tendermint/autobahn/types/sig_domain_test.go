@@ -1,9 +1,11 @@
 package types
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
@@ -18,6 +20,13 @@ func inDomain(domain SigDomain, keys ...SecretKey) []SecretKey {
 		out[i] = SecretKeyFromED25519(k.key, domain)
 	}
 	return out
+}
+
+// requireBadSig checks that err reports a signature that does not verify.
+func requireBadSig(t *testing.T, err error) {
+	t.Helper()
+	_, ok := errors.AsType[ed25519.ErrBadSig](err)
+	require.True(t, ok, "want ed25519.ErrBadSig, got %v", err)
 }
 
 func TestNewSigDomainRejectsBadChainIDs(t *testing.T) {
@@ -39,12 +48,13 @@ func TestVerifySigRejectsZeroSigDomain(t *testing.T) {
 func TestSignPanicsForZeroSigDomain(t *testing.T) {
 	rng := utils.TestRng()
 	key := SecretKeyFromED25519(GenSecretKey(rng).key, SigDomain{})
+	vote := GenLaneVote(rng)
 	defer func() {
 		if recover() == nil {
 			t.Fatal("expected panic")
 		}
 	}()
-	key.Sign(GenLaneVote(rng))
+	key.Sign(vote)
 }
 
 // requireSignatureBoundToDomain checks that a signature of msg verifies only under the domain of
@@ -54,23 +64,30 @@ func requireSignatureBoundToDomain[T Msg](t *testing.T, key SecretKey, msg T) {
 	here := key.Sign(msg)
 	there := inDomain(otherSigDomain, key)[0].Sign(msg)
 	require.NoError(t, here.VerifySig(TestSigDomain))
-	require.Error(t, here.VerifySig(otherSigDomain))
+	requireBadSig(t, here.VerifySig(otherSigDomain))
 	require.NoError(t, there.VerifySig(otherSigDomain))
-	require.Error(t, there.VerifySig(TestSigDomain))
+	requireBadSig(t, there.VerifySig(TestSigDomain))
 	require.Equal(t, here.Hash(), there.Hash())
 }
 
 func TestSignatureIsBoundToSigDomain(t *testing.T) {
-	rng := utils.TestRng()
-	key := GenSecretKey(rng)
-	t.Run("LaneProposal", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GenLaneProposal(rng)) })
-	t.Run("LaneVote", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GenLaneVote(rng)) })
-	t.Run("AppVote", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GenAppVote(rng)) })
-	t.Run("Proposal", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GenProposal(rng)) })
-	t.Run("PrepareVote", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GenPrepareVote(rng)) })
-	t.Run("CommitVote", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GenCommitVote(rng)) })
-	t.Run("TimeoutVote", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GenTimeoutVote(rng)) })
-	t.Run("Challenge", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GetChallenge(rng)) })
+	key := GenSecretKey(utils.TestRng())
+	t.Run("LaneProposal", func(t *testing.T) {
+		requireSignatureBoundToDomain(t, key, GenLaneProposal(utils.TestRng()))
+	})
+	t.Run("LaneVote", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GenLaneVote(utils.TestRng())) })
+	t.Run("AppVote", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GenAppVote(utils.TestRng())) })
+	t.Run("Proposal", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GenProposal(utils.TestRng())) })
+	t.Run("PrepareVote", func(t *testing.T) {
+		requireSignatureBoundToDomain(t, key, GenPrepareVote(utils.TestRng()))
+	})
+	t.Run("CommitVote", func(t *testing.T) {
+		requireSignatureBoundToDomain(t, key, GenCommitVote(utils.TestRng()))
+	})
+	t.Run("TimeoutVote", func(t *testing.T) {
+		requireSignatureBoundToDomain(t, key, GenTimeoutVote(utils.TestRng()))
+	})
+	t.Run("Challenge", func(t *testing.T) { requireSignatureBoundToDomain(t, key, GetChallenge(utils.TestRng())) })
 }
 
 func TestVerifyIsBoundToSigDomain(t *testing.T) {
@@ -80,6 +97,10 @@ func TestVerifyIsBoundToSigDomain(t *testing.T) {
 	view := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First}
 	proposal := ProposalAt(ep, view)
 	none := utils.None[*CommitQC]()
+	// prev and next give a TimeoutQC and a timeout vote a PrepareQC signed under otherSigDomain.
+	prev := utils.Some(CommitQCAt(ep, keys))
+	next := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First + 1}
+	locked := BuildPrepareQC(other, ProposalWithParent(ep, next, prev))
 
 	t.Run("LaneQC", func(t *testing.T) {
 		rng := utils.TestRng()
@@ -87,44 +108,47 @@ func TestVerifyIsBoundToSigDomain(t *testing.T) {
 		vote := NewLaneVote(ep.EpochIndex(), NewLaneBlock(lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
 		qc := NewLaneQC([]*Signed[*LaneVote]{other[0].Sign(vote)})
 		require.NoError(t, qc.Verify(otherSigDomain, ep))
-		require.Error(t, qc.Verify(TestSigDomain, ep))
+		requireBadSig(t, qc.Verify(TestSigDomain, ep))
 	})
 	t.Run("PrepareQC", func(t *testing.T) {
 		qc := BuildPrepareQC(other, proposal)
 		require.NoError(t, qc.Verify(otherSigDomain, ep, none))
-		require.Error(t, qc.Verify(TestSigDomain, ep, none))
+		requireBadSig(t, qc.Verify(TestSigDomain, ep, none))
 	})
 	t.Run("CommitQC", func(t *testing.T) {
 		vote := NewCommitVote(BuildPrepareQC(other, proposal))
 		qc := NewCommitQC([]*Signed[*CommitVote]{other[0].Sign(vote)})
 		require.NoError(t, qc.Verify(otherSigDomain, ep, none))
-		require.Error(t, qc.Verify(TestSigDomain, ep, none))
+		requireBadSig(t, qc.Verify(TestSigDomain, ep, none))
 	})
 	t.Run("AppQC", func(t *testing.T) {
 		rng := utils.TestRng()
 		vote := NewAppVote(NewAppProposal(view, GenAppHash(rng)))
 		qc := NewAppQC([]*Signed[*AppVote]{other[0].Sign(vote)})
 		require.NoError(t, qc.Verify(otherSigDomain, ep.Committee()))
-		require.Error(t, qc.Verify(TestSigDomain, ep.Committee()))
+		requireBadSig(t, qc.Verify(TestSigDomain, ep.Committee()))
 	})
 	t.Run("TimeoutQC", func(t *testing.T) {
-		prev := utils.Some(CommitQCAt(ep, keys))
-		next := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First + 1}
-		qc := NewTimeoutQC([]*FullTimeoutVote{NewFullTimeoutVote(other[0], next, utils.None[*PrepareQC]())})
+		qc := NewTimeoutQC([]*FullTimeoutVote{NewFullTimeoutVote(other[0], next, utils.Some(locked))})
 		require.NoError(t, qc.Verify(otherSigDomain, ep, prev))
-		require.Error(t, qc.Verify(TestSigDomain, ep, prev))
+		requireBadSig(t, qc.Verify(TestSigDomain, ep, prev))
 	})
 	t.Run("FullTimeoutVote", func(t *testing.T) {
-		vote := NewFullTimeoutVote(other[0], view, utils.None[*PrepareQC]())
+		vote := NewFullTimeoutVote(other[0], next, utils.Some(locked))
 		require.NoError(t, vote.Verify(otherSigDomain, ep))
-		require.Error(t, vote.Verify(TestSigDomain, ep))
+		requireBadSig(t, vote.Verify(TestSigDomain, ep))
 	})
 	t.Run("FullProposal", func(t *testing.T) {
 		rng := utils.TestRng()
-		vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: genFreshEpoch(rng, ep.Committee())}}
+		fresh := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: genFreshEpoch(rng, ep.Committee())}}
+		var votes []*FullTimeoutVote
+		for _, k := range other {
+			votes = append(votes, NewFullTimeoutVote(k, fresh.View(), utils.None[*PrepareQC]()))
+		}
+		vs := ViewSpec{ConsensusSpec: fresh.ConsensusSpec, TimeoutQC: utils.Some(NewTimeoutQC(votes))}
 		fp := utils.OrPanic1(NewProposal(leaderKey(ep.Committee(), other, vs.View()), vs, vs.NextTimestamp(), nil))
 		require.NoError(t, fp.Verify(otherSigDomain, vs, testViewTimeout))
-		require.Error(t, fp.Verify(TestSigDomain, vs, testViewTimeout))
+		requireBadSig(t, fp.Verify(TestSigDomain, vs, testViewTimeout))
 	})
 	t.Run("RoadBlock", func(t *testing.T) {
 		p, blocks := ProposalAtBlocks(ep, view, 1)
@@ -132,6 +156,6 @@ func TestVerifyIsBoundToSigDomain(t *testing.T) {
 		qc := NewFullCommitQC(NewCommitQC([]*Signed[*CommitVote]{other[0].Sign(vote)}), []*LaneBlockHeader{blocks[0].Header()})
 		block := NewRoadBlock(qc, blocks)
 		require.NoError(t, block.VerifyWithoutParent(otherSigDomain, ep))
-		require.Error(t, block.VerifyWithoutParent(TestSigDomain, ep))
+		requireBadSig(t, block.VerifyWithoutParent(TestSigDomain, ep))
 	})
 }

@@ -1079,7 +1079,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 	persistentKeys := []NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validator := atypes.GenSecretKey(rng)
 	genDoc := &tmtypes.GenesisDoc{
-		ChainID:         atypes.TestSigDomain.ChainID(),
+		ChainID:         "persistent-peer-cap",
 		InitialHeight:   1,
 		GenesisTime:     time.Now(),
 		ConsensusParams: testGigaConsensusParams(),
@@ -1231,7 +1231,7 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 	nodeKey := makeKey(rng)
 	localNodeKey := makeKey(rng)
 	localAddr := tcp.TestReserveAddr()
-	genDoc := &tmtypes.GenesisDoc{ChainID: atypes.TestSigDomain.ChainID(), InitialHeight: 1}
+	genDoc := &tmtypes.GenesisDoc{ChainID: "loopback-evmrpc", InitialHeight: 1}
 	require.NoError(t, genDoc.ValidateAndComplete())
 	dir := t.TempDir()
 

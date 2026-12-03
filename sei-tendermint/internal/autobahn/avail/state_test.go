@@ -8,6 +8,8 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -1458,7 +1460,9 @@ func TestPushCommitQCRejectsAQCOfAnotherChain(t *testing.T) {
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
 	state := utils.OrPanic1(NewState(types.GenSecretKeyIn(rng, other), ds, utils.None[string]()))
 	qc := types.CommitQCAt(ep, keys)
-	require.Error(t, state.PushCommitQC(t.Context(), qc))
+	err := state.PushCommitQC(t.Context(), qc)
+	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
+	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
 	require.Equal(t, ep.RoadRange().First, nextRoad(state))
 
 	ownData := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
