@@ -252,53 +252,47 @@ func TestDispatcherCleanupKeepsNewerCall(t *testing.T) {
 func TestDispatcherRejectsResponseForReplacedCall(t *testing.T) {
 	ts := dispatcherSetup(t)
 	peer := ts.AddPeer(t)
-	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+	block, err := mockLBResp(t.Context(), peer.NodeID, 2, time.Now()).block.ToProto()
+	require.NoError(t, err)
+	var olderErr error
+	newer, err := scope.Run1(t.Context(), func(ctx context.Context, s scope.Scope) (*types.LightBlock, error) {
 		olderCtx, cancelOlder := context.WithCancel(ctx)
 		defer cancelOlder()
 		older := s.Spawn1(func() (struct{}, error) {
-			if _, err := ts.dispatcher.LightBlock(olderCtx, 1, peer.NodeID); !errors.Is(err, context.Canceled) {
-				return struct{}{}, fmt.Errorf("older LightBlock() = %v, want %v", err, context.Canceled)
-			}
+			_, olderErr = ts.dispatcher.LightBlock(olderCtx, 1, peer.NodeID)
 			return struct{}{}, nil
 		})
 		if _, err := peer.blockCh.Recv(ctx); err != nil {
-			return fmt.Errorf("blockCh.Recv(): %w", err)
+			return nil, err
 		}
-		// Look up the older call as Respond does before decoding, then let a newer call replace it meanwhile.
+		// The older request times out while Respond decodes its response, and a newer request replaces it.
 		olderCh, ok := ts.dispatcher.pendingCall(peer.NodeID)
 		if !ok {
-			return errors.New("pendingCall(): no pending call")
+			return nil, errors.New("pendingCall(): no pending call")
 		}
 		cancelOlder()
 		if _, err := older.Join(ctx); err != nil {
-			return fmt.Errorf("older LightBlock() join: %w", err)
+			return nil, err
 		}
 		newer := s.Spawn1(func() (*types.LightBlock, error) {
 			return ts.dispatcher.LightBlock(ctx, 2, peer.NodeID)
 		})
 		if _, err := peer.blockCh.Recv(ctx); err != nil {
-			return fmt.Errorf("blockCh.Recv(): %w", err)
+			return nil, err
 		}
 		if ts.dispatcher.takeCall(peer.NodeID, olderCh) {
-			return errors.New("takeCall() handed the newer call to a response for the older one")
-		}
-		block, err := mockLBResp(ctx, peer.NodeID, 2, time.Now()).block.ToProto()
-		if err != nil {
-			return fmt.Errorf("ToProto(): %w", err)
+			return nil, errors.New("the older response took the newer call")
 		}
 		if err := ts.dispatcher.Respond(ctx, block, peer.NodeID); err != nil {
-			return fmt.Errorf("Respond(): %w", err)
+			return nil, err
 		}
-		lb, err := newer.Join(ctx)
-		if err != nil {
-			return fmt.Errorf("newer LightBlock() join: %w", err)
-		}
-		if lb == nil || lb.Height != 2 {
-			return fmt.Errorf("newer LightBlock() = %v, want block at height 2", lb)
-		}
-		return nil
+		return newer.Join(ctx)
 	})
 	require.NoError(t, err)
+	assert.ErrorIs(t, olderErr, context.Canceled)
+	if assert.NotNil(t, newer) {
+		assert.Equal(t, int64(2), newer.Height)
+	}
 }
 
 func TestDispatcherKeepsCallAfterMalformedResponse(t *testing.T) {
