@@ -177,14 +177,14 @@ func (s store) historicalRewards(val common.Address, period uint64) historicalRe
 	base := historicalBase(val, period)
 	return historicalRewards{
 		cumulativeRewardRatio: s.Uint256(at(base, historicalCumulativeRewardRatio)),
-		referenceCount:        uint32(s.Uint64(at(base, historicalReferenceCount), historicalReferenceCount.offset)), //nolint:gosec // the slot holds a uint32
+		referenceCount:        s.Uint32(at(base, historicalReferenceCount), historicalReferenceCount.offset),
 	}
 }
 
 func (s store) setHistoricalRewards(val common.Address, period uint64, h historicalRewards) {
 	base := historicalBase(val, period)
 	s.SetUint256(at(base, historicalCumulativeRewardRatio), h.cumulativeRewardRatio)
-	s.SetUint64(at(base, historicalReferenceCount), historicalReferenceCount.offset, uint64(h.referenceCount))
+	s.SetUint32(at(base, historicalReferenceCount), historicalReferenceCount.offset, h.referenceCount)
 }
 
 func (s store) deleteHistoricalRewards(val common.Address, period uint64) {
