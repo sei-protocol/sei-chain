@@ -24,6 +24,7 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -116,8 +117,7 @@ func newStakingTestChain(t *testing.T) *stakingTestChain {
 	})
 
 	genDoc := &types.GenesisDoc{InitialHeight: 1, Autobahn: utils.Some(types.AutobahnParams{
-		ViewTimeout: types.DefaultAutobahnParams().ViewTimeout,
-		EpochLength: stakingTestEpochLength,
+		EpochLength: utils.Some(jsonutil.Uint64(stakingTestEpochLength)),
 	})}
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: writeAutobahnConfig(t, fc),

@@ -11,7 +11,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
@@ -171,9 +170,9 @@ func TestHandlerServesStateAtABlockHash(t *testing.T) {
 	wantHeight := func(height int64) {
 		require.Equal(t, int64(3), height)
 	}
-	wantHeader := func(header *ethtypes.Header) {
-		require.Equal(t, int64(3), header.Number.Int64())
-		require.Equal(t, traceBlockHash(2), header.ParentHash)
+	wantBlock := func(ref abevm.BlockRef) {
+		require.Equal(t, int64(3), int64(ref.Height))
+		require.Equal(t, traceBlockHash(2), ref.ParentHash)
 	}
 	backend.balanceAt = func(_ common.Address, height int64) (uint256.Int, error) {
 		wantHeight(height)
@@ -191,12 +190,12 @@ func TestHandlerServesStateAtABlockHash(t *testing.T) {
 		wantHeight(height)
 		return 0x33, nil
 	}
-	backend.callAt = func(_ context.Context, _ *core.Message, header *ethtypes.Header) (*core.ExecutionResult, error) {
-		wantHeader(header)
+	backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
+		wantBlock(ref)
 		return &core.ExecutionResult{ReturnData: []byte{0x34}}, nil
 	}
-	backend.estimateGasAt = func(_ context.Context, _ *core.Message, _ uint64, header *ethtypes.Header) (uint64, []byte, error) {
-		wantHeader(header)
+	backend.estimateGasAt = func(_ context.Context, _ *core.Message, _ uint64, ref abevm.BlockRef) (uint64, []byte, error) {
+		wantBlock(ref)
 		return 0x35, nil, nil
 	}
 	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)

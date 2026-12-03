@@ -1165,7 +1165,7 @@ func TestFlushSurvivesHardKill(t *testing.T) {
 		for i := range blocks {
 			value, err := os.ReadFile(filepath.Join(dir, "input-"+strconv.Itoa(i)+".block"))
 			require.NoError(t, err)
-			blocks[i], err = decodeBlock(value)
+			blocks[i], err = DecodeBlock(value)
 			require.NoError(t, err)
 		}
 		runCrashChild(t, blocks)

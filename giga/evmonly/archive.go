@@ -16,7 +16,7 @@ func archiveBlock(block finalizedBlock) *archive.ExecutedBlock {
 		Number:     block.context.Number,
 		Hash:       block.context.BlockHash,
 		ParentHash: block.context.ParentHash,
-		Time:       block.context.Time,
+		Time:       block.context.Unix(),
 		GasLimit:   block.context.GasLimit,
 		GasUsed:    block.gasUsed,
 		BaseFee:    block.context.BaseFee,

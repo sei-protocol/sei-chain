@@ -52,7 +52,7 @@ func newStoreBucket(bucket *blob.Bucket, storeName string) *storeBucket {
 
 // dataObjectKey returns the name of the object holding key.
 func (o *storeBucket) dataObjectKey(key uint64) string {
-	return fmt.Sprintf("%s%0*d", o.prefix, inverseKeyLength, math.MaxUint64-key)
+	return o.prefix + ObjectName(key)
 }
 
 // metadataObjectKey returns the name of the store's metadata object.

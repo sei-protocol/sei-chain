@@ -98,11 +98,11 @@ type evmOnlyCursorState struct {
 	// started holds the hash of each block above committed whose FinalizeBlock
 	// has started, so a block prepared before its turn knows its parent's hash.
 	started map[int64]common.Hash
-	// lastBlockTime is the Time of the most recently finalized block, used by
-	// EvmCall to reproduce that block's execution context for a read-only call.
-	lastBlockTime uint64
-	// pendingBlockTime is the timestamp of the block being finalized.
-	pendingBlockTime uint64
+	// lastBlockUnixNano is the time, in Unix nanoseconds, of the most recently finalized block,
+	// used by EvmCall to reproduce that block's execution context for a read-only call.
+	lastBlockUnixNano uint64
+	// pendingBlockUnixNano is the time, in Unix nanoseconds, of the block being finalized.
+	pendingBlockUnixNano uint64
 	// lastPrevRandao is the PREVRANDAO of the most recently finalized block.
 	lastPrevRandao common.Hash
 	// pendingPrevRandao is the PREVRANDAO of the block being finalized.
@@ -267,7 +267,7 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 			baseFees:  state.committed.nextBaseFees(baseFeeRules, result.GasUsed, block.GasLimit),
 		}
 		state.pending = utils.Some(next)
-		state.pendingBlockTime = block.Time
+		state.pendingBlockUnixNano = block.UnixNano
 		state.pendingPrevRandao = block.PrevRandao
 		changes := append([]gigatypes.MiscChange{next.miscChange(), a.chainIDMiscChange()}, epochChanges...)
 		if alloc, ok := a.alloc.Get(); ok && height == alloc.InitialHeight {
@@ -341,11 +341,12 @@ func (a *evmOnlyApplication) Info() *abevm.ResponseInfo {
 
 // RestoreBlockTime sets the committed block time, and the PREVRANDAO derived from it, after restart.
 func (a *evmOnlyApplication) RestoreBlockTime(blockTime time.Time) {
-	if blockTime.Unix() < 0 {
+	unixNano, ok := utils.SafeCast[uint64](blockTime.UnixNano())
+	if !ok {
 		return
 	}
 	for state := range a.cursor.Lock() {
-		state.lastBlockTime = uint64(blockTime.Unix()) //nolint:gosec // The timestamp is non-negative above.
+		state.lastBlockUnixNano = unixNano
 		state.lastPrevRandao = evmonly.PrevRandao(blockTime)
 	}
 }
@@ -481,7 +482,7 @@ func (a *evmOnlyApplication) checkGasCoversIntrinsic(tx *ethtypes.Transaction, s
 func (a *evmOnlyApplication) nextBlockRules() params.Rules {
 	next := a.nextBlockContext()
 	// Every block's context sets PrevRandao, so the executor always runs post-merge rules.
-	return a.chainConfig.Rules(new(big.Int).SetUint64(next.Number), true, next.Time)
+	return a.chainConfig.Rules(new(big.Int).SetUint64(next.Number), true, next.Unix())
 }
 
 // nextBlockContext returns the context of the block after the committed one, at the committed
@@ -489,7 +490,7 @@ func (a *evmOnlyApplication) nextBlockRules() params.Rules {
 func (a *evmOnlyApplication) nextBlockContext() evmonly.BlockContext {
 	for state := range a.cursor.Lock() {
 		number := uint64(state.committed.height + 1) //nolint:gosec // G115: committed heights are not negative.
-		return a.blockContext(number, state.lastBlockTime, state.committed.gasLimit, state.committed.highestScheduledBaseFee(), state.lastPrevRandao, state.committed.blockHash, common.Hash{})
+		return a.blockContext(number, state.lastBlockUnixNano, state.committed.gasLimit, state.committed.highestScheduledBaseFee(), state.lastPrevRandao, state.committed.blockHash, common.Hash{})
 	}
 	panic("unreachable")
 }
@@ -537,7 +538,7 @@ func (a *evmOnlyApplication) checkAdmissionPolicy(tx abevm.EvmTx) error {
 // committedRules returns the fork rules of the most recently committed block.
 func (a *evmOnlyApplication) committedRules() params.Rules {
 	for state := range a.cursor.Lock() {
-		return a.chainConfig.Rules(big.NewInt(state.committed.height), true, state.lastBlockTime)
+		return a.chainConfig.Rules(big.NewInt(state.committed.height), true, state.lastBlockUnixNano/uint64(time.Second))
 	}
 	panic("unreachable")
 }
@@ -741,10 +742,10 @@ func (a *evmOnlyApplication) scheduledBaseFee(height int64) *big.Int {
 
 // blockContext returns the context this application executes a block at. Its coinbase is
 // evmonly.FeeCollectorAddress and its blob base fee is zero.
-func (a *evmOnlyApplication) blockContext(number, timestamp, gasLimit uint64, baseFee *big.Int, prevRandao, parentHash, blockHash common.Hash) evmonly.BlockContext {
+func (a *evmOnlyApplication) blockContext(number, unixNano, gasLimit uint64, baseFee *big.Int, prevRandao, parentHash, blockHash common.Hash) evmonly.BlockContext {
 	return evmonly.BlockContext{
 		Number:      number,
-		Time:        timestamp,
+		UnixNano:    unixNano,
 		GasLimit:    gasLimit,
 		ChainID:     new(big.Int).Set(a.chainID),
 		Coinbase:    evmonly.FeeCollectorAddress,
@@ -795,7 +796,7 @@ func (a *evmOnlyApplication) committedBlockContext(action string) (evmonly.Block
 			return evmonly.BlockContext{}, fmt.Errorf("EVM-only committed height exceeds uint64: %d", state.committed.height)
 		}
 		// ParentHash is left zero.
-		return a.blockContext(number, state.lastBlockTime, state.committed.gasLimit, state.committed.baseFee(), state.lastPrevRandao, common.Hash{}, state.committed.blockHash), nil
+		return a.blockContext(number, state.lastBlockUnixNano, state.committed.gasLimit, state.committed.baseFee(), state.lastPrevRandao, common.Hash{}, state.committed.blockHash), nil
 	}
 	panic("unreachable")
 }
@@ -946,7 +947,7 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 		return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block height must be positive and fit in int64: %d", req.Height)
 	}
 	number := uint64(req.Height)
-	timestamp, ok := utils.SafeCast[uint64](req.Time.Unix())
+	unixNano, ok := utils.SafeCast[uint64](req.Time.UnixNano())
 	if !ok {
 		return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block timestamp is negative: %s", req.Time)
 	}
@@ -960,7 +961,7 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	parentHash, parentKnown := a.startBlock(height, blockHash)
 	executor.WarmAccounts(ctx, req.Txs)
 	prepared, err := executor.PrepareDecodedBlock(ctx,
-		a.blockContext(number, timestamp, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, parentHash, blockHash), req.Txs)
+		a.blockContext(number, unixNano, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, parentHash, blockHash), req.Txs)
 	if err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
@@ -983,7 +984,7 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 			return abevm.FinalizeBlockResp{}, err
 		}
 		a.finalizePhases.SetPhase(finalizePhaseExecute)
-		block := a.blockContext(number, timestamp, parent.gasLimit, parent.nextBaseFee(), prevRandao, parent.blockHash, blockHash)
+		block := a.blockContext(number, unixNano, parent.gasLimit, parent.nextBaseFee(), prevRandao, parent.blockHash, blockHash)
 		if epoch, ok := a.epochRegistry.EpochOf(atypes.RoadHeight(number)).Get(); ok {
 			block.Epoch = utils.Some(uint64(epoch))
 		}
@@ -1064,7 +1065,7 @@ func (a *evmOnlyApplication) finishBlock(height int64) error {
 			return fmt.Errorf("EVM-only block %d finalized without staging its cursor", height)
 		}
 		state.committed = pending
-		state.lastBlockTime = state.pendingBlockTime
+		state.lastBlockUnixNano = state.pendingBlockUnixNano
 		state.lastPrevRandao = state.pendingPrevRandao
 		state.pending = utils.None[evmOnlyCursor]()
 		delete(state.started, height)
