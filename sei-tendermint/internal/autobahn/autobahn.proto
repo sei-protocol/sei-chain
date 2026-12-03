@@ -433,9 +433,9 @@ message SignedChallenge {
 
 // ValidatorAddrAnnouncement advertises where a committee member can be dialed. Versions are
 // monotonic per validator; a newer version replaces an older one. It is signed as a Msg, so the
-// signature covers exactly the fields defined here. A node ignores a field it does not define and
-// refuses the announcement of a signer whose signature covers one, so adding a field needs a
-// coordinated upgrade.
+// signature covers exactly the fields defined here. A new field goes in a new Msg variant, which a
+// node that does not know it fails to decode. A field added to the existing variant is dropped on
+// decode, so the announcement signed over it is refused.
 message ValidatorAddrAnnouncement {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
@@ -445,10 +445,10 @@ message ValidatorAddrAnnouncement {
   optional string host_port = 3 [(wireguard.max_size) = 260]; // required
 }
 
-// SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of the
-// validator that made it.
+// SignedValidatorAddrAnnouncement is the Msg a validator signed to announce its dial address,
+// with the signature. Msg is a validator_addr_announcement variant; a node refuses any other.
 message SignedValidatorAddrAnnouncement {
   option (wireguard.sized) = true;
-  optional ValidatorAddrAnnouncement msg = 1; // required
+  optional Msg msg = 1; // required
   optional Signature sig = 2; // required
 }

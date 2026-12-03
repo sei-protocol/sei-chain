@@ -2943,9 +2943,9 @@ func (x *SignedChallenge) GetSig() *Signature {
 
 // ValidatorAddrAnnouncement advertises where a committee member can be dialed. Versions are
 // monotonic per validator; a newer version replaces an older one. It is signed as a Msg, so the
-// signature covers exactly the fields defined here. A node ignores a field it does not define and
-// refuses the announcement of a signer whose signature covers one, so adding a field needs a
-// coordinated upgrade.
+// signature covers exactly the fields defined here. A new field goes in a new Msg variant, which a
+// node that does not know it fails to decode. A field added to the existing variant is dropped on
+// decode, so the announcement signed over it is refused.
 type ValidatorAddrAnnouncement struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Version *uint64                `protobuf:"varint,1,opt,name=version,proto3,oneof" json:"version,omitempty"`               // required
@@ -3007,12 +3007,12 @@ func (x *ValidatorAddrAnnouncement) GetHostPort() string {
 	return ""
 }
 
-// SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of the
-// validator that made it.
+// SignedValidatorAddrAnnouncement is the Msg a validator signed to announce its dial address,
+// with the signature. Msg is a validator_addr_announcement variant; a node refuses any other.
 type SignedValidatorAddrAnnouncement struct {
-	state         protoimpl.MessageState     `protogen:"open.v1"`
-	Msg           *ValidatorAddrAnnouncement `protobuf:"bytes,1,opt,name=msg,proto3,oneof" json:"msg,omitempty"` // required
-	Sig           *Signature                 `protobuf:"bytes,2,opt,name=sig,proto3,oneof" json:"sig,omitempty"` // required
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Msg           *Msg                   `protobuf:"bytes,1,opt,name=msg,proto3,oneof" json:"msg,omitempty"` // required
+	Sig           *Signature             `protobuf:"bytes,2,opt,name=sig,proto3,oneof" json:"sig,omitempty"` // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3047,7 +3047,7 @@ func (*SignedValidatorAddrAnnouncement) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{49}
 }
 
-func (x *SignedValidatorAddrAnnouncement) GetMsg() *ValidatorAddrAnnouncement {
+func (x *SignedValidatorAddrAnnouncement) GetMsg() *Msg {
 	if x != nil {
 		return x.Msg
 	}
@@ -3367,9 +3367,9 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\b_versionB\v\n" +
 	"\t_node_keyB\f\n" +
 	"\n" +
-	"_host_port\"\xa1\x01\n" +
-	"\x1fSignedValidatorAddrAnnouncement\x12:\n" +
-	"\x03msg\x18\x01 \x01(\v2#.autobahn.ValidatorAddrAnnouncementH\x00R\x03msg\x88\x01\x01\x12*\n" +
+	"_host_port\"\x8b\x01\n" +
+	"\x1fSignedValidatorAddrAnnouncement\x12$\n" +
+	"\x03msg\x18\x01 \x01(\v2\r.autobahn.MsgH\x00R\x03msg\x88\x01\x01\x12*\n" +
 	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x06\n" +
 	"\x04_msgB\x06\n" +
 	"\x04_sigBGZEgithub.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pbb\x06proto3"
@@ -3520,7 +3520,7 @@ var file_autobahn_autobahn_proto_depIdxs = []int32{
 	7,  // 76: autobahn.EpochMember.lane_id:type_name -> autobahn.LaneID
 	46, // 77: autobahn.SignedChallenge.msg:type_name -> autobahn.Challenge
 	8,  // 78: autobahn.SignedChallenge.sig:type_name -> autobahn.Signature
-	48, // 79: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.ValidatorAddrAnnouncement
+	30, // 79: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.Msg
 	8,  // 80: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
 	81, // [81:81] is the sub-list for method output_type
 	81, // [81:81] is the sub-list for method input_type

@@ -12,11 +12,13 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
+	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	pb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux"
@@ -420,9 +422,13 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	member, outsider := types.GenSecretKey(rng), types.GenSecretKey(rng)
 	anchor := addrAnchor(addrEpoch(0, member), addrEpoch(1, types.GenSecretKey(rng)))
 	badSig := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	badSig.Msg.Version = new(uint64(2))
+	badSig.Msg.GetValidatorAddrAnnouncement().Version = new(uint64(2))
 	tooLong := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	tooLong.Msg.HostPort = new(strings.Repeat("h", 261))
+	tooLong.Msg.GetValidatorAddrAnnouncement().HostPort = new(strings.Repeat("h", 261))
+	// A Msg variant that a newer version defines: this version cannot read it.
+	unknownVariant := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
+	unknownVariant.Msg = &apb.Msg{}
+	unknownVariant.Msg.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 7))
 	for _, tc := range []struct {
 		name string
 		msgs []*pb.ValidatorAddrMsg
@@ -434,6 +440,7 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 		{name: "signer not in the epoch", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(outsider, 1))}},
 		{name: "bad signature", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badSig}}},
 		{name: "unmarshal failure", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: tooLong}}},
+		{name: "unknown message variant", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: unknownVariant}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
