@@ -3,7 +3,6 @@ package producer
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -12,12 +11,11 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer/metrics"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/deque"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/im"
 )
 
 var errTooLarge = errors.New("transaction too large")
 var errBadNonce = errors.New("bad nonce")
+var errTipTooLow = errors.New("too low tip")
 
 // errAlreadyKnown indicates a transaction held in its sender's current nonce range.
 var errAlreadyKnown = errors.New("already known") // Match geth's txpool.ErrAlreadyKnown for Ethereum clients.
@@ -30,7 +28,6 @@ type blockSpec struct {
 	rawTxs       [][]byte
 	txs          []*pendingTx
 }
-
 
 // mempool is one produce session. State.mempool publishes it; nil means idle.
 type mempool struct {
@@ -54,6 +51,7 @@ type pendingNonce struct {
 }
 
 type pendingTx struct {
+	pendingNonce
 	hash common.Hash
 	tipCap uint256.Int
 }
@@ -105,7 +103,15 @@ func (s *State) EvmNextPendingNonce(addr common.Address) uint64 {
 	if !ok {
 		return s.app.EvmNonce(addr)
 	}
-	return s.evmNextPendingNonce(mp, addr).next
+	var mr utils.Option[pendingRange]
+	for m := range mp.inner.Lock() {
+		mr = utils.MapAt(m.pendingRanges,addr)
+	}
+	appNonce := s.app.EvmCommittedNonce(addr)
+	if r,ok := mr.Get(); ok && r.first <= appNonce && appNonce <= r.next {
+		return r.next
+	}
+	return appNonce
 }
 
 // Removes txs from mempool assigned to lane blocks <n.
@@ -120,16 +126,13 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 			delete(m.blocks, m.first)
 			m.first += 1
 			for _, tx := range b.txs {
-				// evmNonces entry could be overridden in case
-				// pending txs were invalidated, and new pending txs were added.
-				if r, ok := m.evmNonces[tx.addr]; ok && r.id == tx.nonceRangeID {
-					// blocks are constructed in nonce order, so
-					// nonce of tx is tx.nonceRange.first at this point.
-					r.first += 1
-					r.hashes.PopFront()
-					if r.Len() == 0 {
-						delete(m.evmNonces, tx.addr)
-					}
+				delete(m.pendingTxs, tx.pendingNonce)
+				r := m.pendingRanges[tx.addr]
+				r.first += 1
+				if r.first == r.next {
+					delete(m.pendingRanges,tx.addr)
+				} else {
+					m.pendingRanges[tx.addr] = r
 				}
 			}
 		}
@@ -182,12 +185,27 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		return err
 	}
 	defer release()
-	// Consult chain state.	
+	var mr utils.Option[pendingRange]
+	for m := range mp.inner.Lock() {
+		if oldTx,ok := m.pendingTxs[pendingNonce{tx.Sender(),tx.Nonce()}]; ok {
+			// Detect duplicates.
+			if oldTx.hash == tx.Hash() {
+				return errAlreadyKnown
+			}
+			// If we already have a tx with the same nonce, new tx has to have higher tip.
+			if newCap := tx.GasTipCap(); !oldTx.tipCap.Lt(&newCap) {
+				return errTipTooLow
+			}
+		}
+		// Read the current range of pending txs..
+		mr = utils.MapAt(m.pendingRanges,tx.Sender())
+	}
+	// Verify new tx against the chain state. 
 	resp, err := s.checkTx(ctx, tx.EvmTx())
 	if err != nil {
 		return err
 	}
-	// Normalize the gas estimate.
+	// Check the estimated gas. 
 	gasEstimated := resp.GasEstimated
 	if gasEstimated < minTxGas || gasEstimated > gasWanted {
 		gasEstimated = gasWanted
@@ -195,11 +213,14 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if gasEstimated > s.cfg.MaxGasEstimatedPerBlock {
 		return errTooLarge
 	}
-	// Cheap check if tx is insertable.
-	for m := range mp.inner.Lock() {
-		if err:=m.canInsert(tx,resp.CurrentNonce); err!=nil {
-			return err
-		}
+	// If app nonce is outside of the pending range, reset the pending range (tracking is off). 
+	r,ok := mr.Get()
+	if !ok || resp.CurrentNonce < r.first || r.next < resp.CurrentNonce {
+		r = pendingRange{first:resp.CurrentNonce,next:resp.CurrentNonce}
+	}
+	// If the new tx is outside of the pending range, we cannot insert. 
+	if tx.Nonce() < r.first || r.next < tx.Nonce() {
+		return errBadNonce
 	}
 	// Rate limiting for incoming transactions.
 	// This is lane throughput throttling, so it comes after tx validation.
@@ -225,15 +246,16 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if m.closed {
 			return ErrNotProducing
 		}
-		// Check again if tx is insertable: we serialize insertions per sender,
-		// so all that can happen is that prefix of the pendingRange gets pruned,
-		// which makes overriding (higher tipCap) txs obsolete. 
-		if err:=m.canInsert(tx,resp.CurrentNonce); err!=nil {
-			return err
+		// If prefix of the pending range was pruned, update it.
+		if oldRange,ok := m.pendingRanges[tx.Sender()]; ok && oldRange.next==r.next {
+			r = oldRange
 		}
-		p := &pendingTx{}		
-		// TODO insert
-
+		// If this tx is overriding the old one, check that old one was not pruned yet.
+		// We already checked the tipCap, and since we are serializing txs from each sender, we don't need to recheck.
+		if tx.Nonce() < r.first {
+			return errBadNonce
+		}
+		
 		// If any limit would be exceeded, then construct a payload.
 		// Note that we use subtraction in a way avoiding arithmetic overflows.
 		ok := s.cfg.maxTxsPerBlock()-uint64(len(m.nextBlock.txs)) >= 1
@@ -253,7 +275,21 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		b.gasWanted += tx.Gas()
 		b.sizeBytes += tx.Size()
 		b.rawTxs = append(b.rawTxs, tx.Raw())
-		b.txs = append(b.txs, p)
+		// Register pending tx.
+		p := &pendingTx{
+			addr: tx.Sender(),
+			nonce: tx.Nonce(),
+			hash: tx.Hash(),
+			tipCap: tx.GasTipCap(),
+		}
+		m.pendingTxs[p.pendingNonce] = p
+		if p.nonce == r.next {
+			r.next += 1
+			m.pendingRanges[p.addr] = r
+			// Note that we don't track overriding txs,
+			// since they are sequenced best effort.
+			b.txs = append(b.txs, p)
+		}
 	}
 	return nil
 }
