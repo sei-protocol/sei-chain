@@ -212,8 +212,8 @@ func TestDispatcherCleanupKeepsNewerCall(t *testing.T) {
 			return fmt.Errorf("blockCh.Recv(): %w", err)
 		}
 		// Claim the older call as Respond does, so that its cleanup runs after the newer call is dispatched.
-		olderCh, ok := ts.dispatcher.takeCall(peer.NodeID)
-		if !ok {
+		olderCh, ok := ts.dispatcher.pendingCall(peer.NodeID)
+		if !ok || !ts.dispatcher.takeCall(peer.NodeID, olderCh) {
 			return errors.New("takeCall(): no pending call")
 		}
 		newer := s.Spawn1(func() (*types.LightBlock, error) {
@@ -229,6 +229,58 @@ func TestDispatcherCleanupKeepsNewerCall(t *testing.T) {
 			return fmt.Errorf("older LightBlock() join: %w", err)
 		} else if lb == nil || lb.Height != 1 {
 			return fmt.Errorf("older LightBlock() = %v, want block at height 1", lb)
+		}
+		block, err := mockLBResp(ctx, peer.NodeID, 2, time.Now()).block.ToProto()
+		if err != nil {
+			return fmt.Errorf("ToProto(): %w", err)
+		}
+		if err := ts.dispatcher.Respond(ctx, block, peer.NodeID); err != nil {
+			return fmt.Errorf("Respond(): %w", err)
+		}
+		lb, err := newer.Join(ctx)
+		if err != nil {
+			return fmt.Errorf("newer LightBlock() join: %w", err)
+		}
+		if lb == nil || lb.Height != 2 {
+			return fmt.Errorf("newer LightBlock() = %v, want block at height 2", lb)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+}
+
+func TestDispatcherRejectsResponseForReplacedCall(t *testing.T) {
+	ts := dispatcherSetup(t)
+	peer := ts.AddPeer(t)
+	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		olderCtx, cancelOlder := context.WithCancel(ctx)
+		defer cancelOlder()
+		older := s.Spawn1(func() (struct{}, error) {
+			if _, err := ts.dispatcher.LightBlock(olderCtx, 1, peer.NodeID); !errors.Is(err, context.Canceled) {
+				return struct{}{}, fmt.Errorf("older LightBlock() = %v, want %v", err, context.Canceled)
+			}
+			return struct{}{}, nil
+		})
+		if _, err := peer.blockCh.Recv(ctx); err != nil {
+			return fmt.Errorf("blockCh.Recv(): %w", err)
+		}
+		// Look up the older call as Respond does before decoding, then let a newer call replace it meanwhile.
+		olderCh, ok := ts.dispatcher.pendingCall(peer.NodeID)
+		if !ok {
+			return errors.New("pendingCall(): no pending call")
+		}
+		cancelOlder()
+		if _, err := older.Join(ctx); err != nil {
+			return fmt.Errorf("older LightBlock() join: %w", err)
+		}
+		newer := s.Spawn1(func() (*types.LightBlock, error) {
+			return ts.dispatcher.LightBlock(ctx, 2, peer.NodeID)
+		})
+		if _, err := peer.blockCh.Recv(ctx); err != nil {
+			return fmt.Errorf("blockCh.Recv(): %w", err)
+		}
+		if ts.dispatcher.takeCall(peer.NodeID, olderCh) {
+			return errors.New("takeCall() handed the newer call to a response for the older one")
 		}
 		block, err := mockLBResp(ctx, peer.NodeID, 2, time.Now()).block.ToProto()
 		if err != nil {
