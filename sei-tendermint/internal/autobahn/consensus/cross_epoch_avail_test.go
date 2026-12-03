@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
@@ -39,6 +37,7 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 		}
 		return 0
 	}
+	allowedSpec := utils.NewAtomicSend(types.RoadHeight(0))
 	var states []*State
 	for i, key := range keys {
 		ds := shared
@@ -46,7 +45,13 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 			ds = isolated
 		}
 		state := utils.OrPanic1(NewState(&Config{
-			Key: key, ViewTimeout: viewTimeout, ProposalTimeout: time.Hour, MaxRate: rate.Inf,
+			SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
+				_, err := allowedSpec.Wait(ctx, func(height types.RoadHeight) bool { return spec.Height() <= height })
+				return err
+			},
+			Key:                key,
+			ViewTimeout:        viewTimeout,
+			ProposalTimeout:    time.Hour,
 			PersistentStateDir: utils.None[string](),
 		}, ds))
 		t.Cleanup(func() { require.NoError(t, state.Close()) })
@@ -85,6 +90,10 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 					if _, err := av.ProduceLocalBlock(lane, av.NextBlock(lane), types.GenPayload(rng)); err != nil {
 						return err
 					}
+					if err := byzantine.Avail().TestWaitForLaneQCs(ctx, byzantine.Avail().ConsensusSpec().Load()); err != nil {
+						return err
+					}
+					allowedSpec.Store(road)
 					// Byzantine node is guaranteed to get CommitQC.
 					qc, err := byzantine.Avail().CommitQC(ctx, road)
 					if err != nil {

@@ -139,8 +139,8 @@ func (s *rangeCapReceiptStore) FilterLogs(_ sdk.Context, fromBlock, toBlock uint
 	return out, nil
 }
 
-func (s *rangeCapReceiptStore) IterateReceipts(uint64) (receiptdb.ReceiptIterator, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
+func (s *rangeCapReceiptStore) GetBlockReceipts(uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
+	return tmutils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
 }
 
 func (s *rangeCapReceiptStore) Close() error { return nil }

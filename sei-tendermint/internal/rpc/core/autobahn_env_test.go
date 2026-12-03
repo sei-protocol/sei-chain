@@ -99,11 +99,10 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 		PersistentStateDir: t.TempDir(),
 		App:                app,
 		AppHashBuilder:     stubAppHashBuilder{},
-		GenDoc:             genDoc,
 	}
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
 	require.NoError(t, err)
-	dataState, err := p2p.BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	dataState, err := p2p.BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, genDoc.ChainID)
 	require.NoError(t, err)
 	var giga p2p.GigaRouter
 	if validator {
@@ -113,6 +112,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 			ValidatorKey:           valKey,
 			ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
 			ProposalTimeout:        time.Hour,
+			MinRoadBlockInterval:   50 * time.Millisecond,
 			Producer: &producer.Config{
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,

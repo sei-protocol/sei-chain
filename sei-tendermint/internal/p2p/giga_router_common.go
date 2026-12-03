@@ -68,8 +68,8 @@ func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpe
 }
 
 // BuildDataState validates the common config and returns an initialised data.State backed by
-// blockStore. app supplies the epoch window, and genesisTimestamp is the
-// timestamp of the first proposal.
+// blockStore. app supplies the epoch window, genesisTimestamp is the timestamp of the first
+// proposal, and chainID is the genesis chain ID that sets the signing domain.
 //
 // Whoever opened blockStore must close it after giga.Run returns, or immediately
 // if construction of the GigaRouter fails. data.State never closes it.
@@ -78,11 +78,12 @@ func BuildDataState(
 	blockStore *ablockstore.Store,
 	app *abevm.Proxy,
 	genesisTimestamp time.Time,
+	chainID string,
 ) (*data.State, error) {
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.Verify(); err != nil {
 		return nil, err
 	}
-	domain, err := atypes.NewSigDomain(cfg.GenDoc.ChainID)
+	domain, err := atypes.NewSigDomain(chainID)
 	if err != nil {
 		return nil, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
 	}
@@ -91,26 +92,6 @@ func BuildDataState(
 		return nil, fmt.Errorf("data.NewState: %w", err)
 	}
 	return ds, nil
-}
-
-// Validate returns an error when cfg cannot back a data.State.
-func (cfg *GigaRouterCommonConfig) Validate() error {
-	if cfg.GenDoc.InitialHeight < 1 {
-		return fmt.Errorf("GenDoc.InitialHeight = %v, want >=1", cfg.GenDoc.InitialHeight)
-	}
-	if cfg.DialInterval <= 0 {
-		return fmt.Errorf("GigaRouterCommonConfig.DialInterval = %v, want > 0", cfg.DialInterval)
-	}
-	if cfg.MaxInboundFullnodePeers < 0 || cfg.MaxInboundFullnodePeers > maxInboundFullnodePeers {
-		return fmt.Errorf("GigaRouterCommonConfig.MaxInboundFullnodePeers = %v, want 0..%v", cfg.MaxInboundFullnodePeers, maxInboundFullnodePeers)
-	}
-	if cfg.PersistentStateDir == "" {
-		return errors.New("GigaRouterCommonConfig.PersistentStateDir is required")
-	}
-	if cfg.AppHashBuilder == nil {
-		return errors.New("GigaRouterCommonConfig.AppHashBuilder is required")
-	}
-	return nil
 }
 
 // runPushAppHashes pushes the app hash of each executed block to the data layer,

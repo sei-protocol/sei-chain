@@ -204,7 +204,6 @@ func makeEVMApplication(
 	logger.Info("Autobahn EVM-only execution enabled with disk-backed Giga storage")
 	app, err := evmonlyapp.NewEVMOnlyApplication(
 		committee.EVMChainID,
-		validators,
 		storage,
 		epochs,
 		giga.Execution,
@@ -235,7 +234,7 @@ func genesisFirstRoad(genDoc *tmtypes.GenesisDoc) (atypes.RoadHeight, error) {
 
 // genesisEpochLength returns the number of roads in each epoch genDoc configures.
 func genesisEpochLength(genDoc *tmtypes.GenesisDoc) atypes.RoadHeight {
-	return genDoc.Autobahn.Or(tmtypes.DefaultAutobahnParams()).EpochLength
+	return genDoc.GetAutobahn().GetEpochLength()
 }
 
 // evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height, or None when it

@@ -16,6 +16,7 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	seiversion "github.com/sei-protocol/sei-chain/sei-cosmos/version"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -259,31 +260,31 @@ func buildValidatorGigaConfig(
 	if !ok {
 		return nil, fmt.Errorf("local validator evmrpc URL is required")
 	}
-	params := genDoc.Autobahn.Or(types.DefaultAutobahnParams())
+	params := genDoc.GetAutobahn()
 	return &p2p.GigaValidatorConfig{
 		GigaRouterCommonConfig: p2p.GigaRouterCommonConfig{
-			AllowLocalAddrs:         false,
-			DialInterval:            time.Duration(fc.DialInterval),
-			ValidatorAddrs:          validatorAddrs,
-			PersistentStateDir:      fc.PersistentStateDir,
-			App:                     app,
-			GenDoc:                  genDoc,
+			AllowLocalAddrs:    false,
+			DialInterval:       time.Duration(fc.DialInterval),
+			ValidatorAddrs:     validatorAddrs,
+			PersistentStateDir: fc.PersistentStateDir,
+			App:                app,
+
 			MaxInboundFullnodePeers: resolveMaxInboundFullnodePeers(fc.MaxInboundFullnodePeers),
 			EnableEvmProxy:          fc.GetEnableEvmProxy(),
 		},
 		ValidatorKey: validatorKey,
 		EVMRPC:       *endpoint.URL,
 		ViewTimeout: func(atypes.View) time.Duration {
-			return params.ViewTimeout
+			return params.GetViewTimeout()
 		},
-		ProposalTimeout: params.ViewTimeout,
+		ProposalTimeout:      params.GetViewTimeout(),
+		MinRoadBlockInterval: params.GetMinRoadBlockInterval(),
 		Producer: &producer.Config{
 			MaxGasWantedPerBlock:    genDoc.ConsensusParams.Block.MaxGasWantedUint64(),
 			MaxGasEstimatedPerBlock: genDoc.ConsensusParams.Block.MaxGasUint64(),
 			MaxTxsPerBlock:          fc.MaxTxsPerBlock,
 			MaxTxsPerSecond:         fc.MaxTxsPerSecond,
-			AllowEmptyBlocks:        fc.AllowEmptyBlocks,
-			BlockInterval:           params.LaneBlockInterval,
+			BlockInterval:           params.GetLaneBlockInterval(),
 			MaxConcurrentCheckTx:    fc.MaxConcurrentCheckTx,
 		},
 	}, nil
@@ -349,7 +350,7 @@ func buildGigaRouter(
 		valCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 		valCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 		logger.Info("Autobahn: starting as validator", "validators", len(valCfg.ValidatorAddrs))
-		dataState, err := p2p.BuildDataState(&valCfg.GigaRouterCommonConfig, blockStore, app, genDoc.GenesisTime)
+		dataState, err := p2p.BuildDataState(&valCfg.GigaRouterCommonConfig, blockStore, app, genDoc.GenesisTime, genDoc.ChainID)
 		if err != nil {
 			return nil, err
 		}
@@ -372,7 +373,7 @@ func buildGigaRouter(
 	fnCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 	fnCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 	logger.Info("Autobahn: starting as fullnode", "mode", cfg.Mode, "validators", len(validatorAddrs))
-	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, genDoc.GenesisTime, start)
+	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, genDoc.InitialHeight, genDoc.GenesisTime, genDoc.ChainID, start)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +443,7 @@ func openAutobahnStorageManager(
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
-	blockConfig, err := fc.BlockDB.LittBlockConfig(filepath.Join(directory, "blockdb"))
+	blockConfig, err := fc.BlockDB.LittBlockConfig(dbutils.GetAutobahnBlockDBPath(directory))
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn block DB config: %w", err)
 	}
@@ -582,12 +583,12 @@ func buildFullnodeGigaConfig(
 		return nil, err
 	}
 	return &p2p.GigaRouterCommonConfig{
-		AllowLocalAddrs:         false,
-		DialInterval:            time.Duration(fc.DialInterval),
-		ValidatorAddrs:          validatorAddrs,
-		PersistentStateDir:      fc.PersistentStateDir,
-		App:                     app,
-		GenDoc:                  genDoc,
+		AllowLocalAddrs:    false,
+		DialInterval:       time.Duration(fc.DialInterval),
+		ValidatorAddrs:     validatorAddrs,
+		PersistentStateDir: fc.PersistentStateDir,
+		App:                app,
+
 		MaxInboundFullnodePeers: resolveMaxInboundFullnodePeers(fc.MaxInboundFullnodePeers),
 	}, nil
 }

@@ -146,12 +146,11 @@ func newAutobahnRoutingEnv(t *testing.T, rng utils.Rng, validator bool, app *abe
 		PersistentStateDir: t.TempDir(),
 		App:                app,
 		AppHashBuilder:     newManualAppHashBuilder(),
-		GenDoc:             genDoc,
 		EnableEvmProxy:     true,
 	}
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
 	require.NoError(t, err)
-	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, genDoc.ChainID)
 	require.NoError(t, err)
 	var giga GigaRouter
 	var common *GigaRouterCommon
@@ -162,6 +161,7 @@ func newAutobahnRoutingEnv(t *testing.T, rng utils.Rng, validator bool, app *abe
 			ValidatorKey:           valKey,
 			ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
 			ProposalTimeout:        time.Hour,
+			MinRoadBlockInterval:   50 * time.Millisecond,
 			Producer: &producer.Config{
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,

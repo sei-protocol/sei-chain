@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"math/big"
 	"net/netip"
 	"net/url"
@@ -74,13 +73,6 @@ func (a *testApp) EvmNonce(common.Address) uint64 { return 0 }
 
 // EvmCommittedNonce matches EvmNonce: the test app has no commit in flight.
 func (a *testApp) EvmCommittedNonce(addr common.Address) uint64 { return a.EvmNonce(addr) }
-
-func (a *testApp) GetValidators() abevm.CommitteeWeights {
-	for state := range a.state.Lock() {
-		return maps.Clone(state.Validators)
-	}
-	panic("unreachable")
-}
 
 func (a *testApp) Info() *abevm.ResponseInfo {
 	for state := range a.state.Lock() {
@@ -262,9 +254,9 @@ func TestInitChainThenFinalize(t *testing.T) {
 
 // newTestExecutor returns an executor of cfg's app over the blocks store makes
 // durable.
-func newTestExecutor(cfg *GigaRouterCommonConfig, store *blockstore.Store, signer *abevm.Signer) *execution.Executor {
+func newTestExecutor(cfg *GigaRouterCommonConfig, genDoc *tmtypes.GenesisDoc, store *blockstore.Store, signer *abevm.Signer) *execution.Executor {
 	return execution.New(&execution.Config{
-		GenDoc:            cfg.GenDoc,
+		GenDoc:            genDoc,
 		App:               cfg.App,
 		AppHashBuilder:    cfg.AppHashBuilder,
 		BlockStore:        store,
@@ -285,4 +277,17 @@ func newTestSigner(chainID uint64, workers int) *abevm.Signer {
 
 func testEVMRPCURL() url.URL {
 	return url.URL{Scheme: "ws", Host: "127.0.0.1:1"}
+}
+
+// checkAppStateExtension checks that got extends want with the same block history and app hash chain.
+func checkAppStateExtension(want, got testAppState) error {
+	if len(got.Blocks) < len(want.Blocks) {
+		return fmt.Errorf("got %d blocks, want at least %d", len(got.Blocks), len(want.Blocks))
+	}
+	extra := got.Blocks[len(want.Blocks):]
+	for _, block := range extra {
+		want.AppHash = sha256.Sum256(slices.Concat(block.Hash[:], want.AppHash[:]))
+	}
+	want.Blocks = slices.Concat(want.Blocks, extra)
+	return utils.TestDiff(want, got)
 }

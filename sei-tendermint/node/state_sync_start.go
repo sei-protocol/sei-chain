@@ -171,7 +171,9 @@ func buildFullnodeDataState(
 	ctx context.Context,
 	cfg *p2p.GigaRouterCommonConfig,
 	blockStore *ablockstore.Store,
+	initialHeight int64,
 	genesisTimestamp time.Time,
+	chainID string,
 	start stateSyncStart,
 ) (*data.State, error) {
 	road, pending := start.pendingRestore.Get()
@@ -180,9 +182,9 @@ func buildFullnodeDataState(
 			return nil, fmt.Errorf("the pending giga state sync restore of %d: %w; run seid statesync import again", road, err)
 		}
 	} else if start.enabled {
-		warnUnseededStart(cfg, blockStore)
+		warnUnseededStart(cfg, blockStore, initialHeight)
 	}
-	dataState, err := p2p.BuildDataState(cfg, blockStore, cfg.App, genesisTimestamp)
+	dataState, err := p2p.BuildDataState(cfg, blockStore, cfg.App, genesisTimestamp, chainID)
 	if err != nil {
 		return nil, err
 	}
@@ -224,13 +226,13 @@ func requireSeededBlockStore(
 	return nil
 }
 
-// warnUnseededStart logs a warning when blockStore is empty while cfg.App is past genesis.
-func warnUnseededStart(cfg *p2p.GigaRouterCommonConfig, blockStore *ablockstore.Store) {
+// warnUnseededStart logs a warning when blockStore is empty and cfg.App has reached initialHeight.
+func warnUnseededStart(cfg *p2p.GigaRouterCommonConfig, blockStore *ablockstore.Store, initialHeight int64) {
 	if blockStore.Status().IsPresent() {
 		return
 	}
 	appHeight := cfg.App.LastBlockHeight()
-	if appHeight < cfg.GenDoc.InitialHeight {
+	if appHeight < initialHeight {
 		return
 	}
 	// Without a seed the node fetches blocks from genesis, and once every peer has pruned them

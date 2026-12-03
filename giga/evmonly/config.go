@@ -62,17 +62,17 @@ var FeeCollectorAddress = crypto.CreateAddress(common.BytesToAddress([]byte{1}),
 // SstoreSetGas is the gas an SSTORE charges to write a storage slot from zero to non-zero.
 const SstoreSetGas uint64 = 72_000
 
-// DefaultChainConfig returns params.AllDevChainProtocolChanges through Prague, with the base fee paid to the
-// coinbase and SstoreSetGas charged for a new storage slot.
+// DefaultChainConfig returns params.AllDevChainProtocolChanges through Osaka plus Sei's Amsterdam subset,
+// with the base fee paid to the coinbase and SstoreSetGas charged for a new storage slot.
 func DefaultChainConfig() *params.ChainConfig {
 	cfg := *params.AllDevChainProtocolChanges
-	cfg.OsakaTime = nil
 	cfg.BPO1Time = nil
 	cfg.BPO2Time = nil
 	cfg.BPO3Time = nil
 	cfg.BPO4Time = nil
 	cfg.BPO5Time = nil
 	cfg.AmsterdamTime = nil
+	cfg.SeiAmsterdamTime = cfg.OsakaTime
 	cfg.BogotaTime = nil
 	cfg.UBTTime = nil
 	applySeiRules(&cfg)

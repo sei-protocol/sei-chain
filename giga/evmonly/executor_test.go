@@ -217,6 +217,7 @@ func TestExecutorPooledResultRelease(t *testing.T) {
 	sink.releases[0]()
 	first.Release()
 
+	req.Context.Number = 2
 	second, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	require.Same(t, first, second)
@@ -248,7 +249,9 @@ func TestExecutorPooledResultLeavesAReleasedChangeSetIntact(t *testing.T) {
 	want := StateChangeSet{Accounts: slices.Clone(held.Accounts), Storage: slices.Clone(held.Storage)}
 	first.Release()
 
-	second, err := executor.ExecuteBlock(t.Context(), transfer(0xa9, 11))
+	next := transfer(0xa9, 11)
+	next.Context.Number = 2
+	second, err := executor.ExecuteBlock(t.Context(), next)
 	require.NoError(t, err)
 	require.Same(t, first, second, "the second block must reuse the pooled result")
 	require.Equal(t, want, held)
@@ -281,6 +284,7 @@ func TestExecutorPooledResultReleaseIsConcurrentIdempotent(t *testing.T) {
 	}
 	wg.Wait()
 
+	req.Context.Number = 2
 	next, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	require.Same(t, result, next)
@@ -304,6 +308,7 @@ func TestExecutorPooledResultExhaustionAllocatesWithoutBlocking(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, BlockResultPoolStats{Capacity: 1}, executor.ResultPoolStats())
 
+	req.Context.Number = 2
 	overflow, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	require.NotSame(t, pooled, overflow)
@@ -1292,6 +1297,7 @@ func TestExecutorReceiptAndLogMetadata(t *testing.T) {
 	require.Equal(t, ctx.BlockHash, result.Receipts[0].BlockHash)
 	require.Equal(t, new(big.Int).SetUint64(ctx.Number), result.Receipts[0].BlockNumber)
 	require.Equal(t, result.Txs[0].GasUsed, result.Receipts[0].CumulativeGasUsed)
+	require.Len(t, result.Receipts[0].Logs, 1, "EIP-7708 transfer log")
 
 	require.Equal(t, emitLogTx.Hash(), result.Receipts[1].TxHash)
 	require.Equal(t, uint(1), result.Receipts[1].TransactionIndex)
@@ -1303,7 +1309,7 @@ func TestExecutorReceiptAndLogMetadata(t *testing.T) {
 	require.Equal(t, ctx.BlockHash, log.BlockHash)
 	require.Equal(t, emitLogTx.Hash(), log.TxHash)
 	require.Equal(t, uint(1), log.TxIndex)
-	require.Equal(t, uint(0), log.Index)
+	require.Equal(t, uint(1), log.Index)
 
 	state.ApplyChangeSet(result.ChangeSet)
 	require.Equal(t, big.NewInt(3), state.GetBalance(recipient))
@@ -2757,7 +2763,7 @@ func signBlobTxWithFees(
 func blockContext(chainID *big.Int) BlockContext {
 	return BlockContext{
 		Number:      1,
-		Time:        1,
+		UnixNano:    1_000_000_000,
 		GasLimit:    30_000_000,
 		ChainID:     chainID,
 		BaseFee:     big.NewInt(0),

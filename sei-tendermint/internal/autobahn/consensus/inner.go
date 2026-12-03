@@ -159,8 +159,8 @@ func (s *State) pushSpec(ctx context.Context, spec types.ConsensusSpec) error {
 	if specViewHeight <= s.innerRecv.Load().spec.Height() {
 		return nil
 	}
-	if err := s.specLimiter.Wait(ctx); err != nil {
-		return err
+	if err := s.cfg.SpecLimiter(ctx, spec); err != nil {
+		return fmt.Errorf("SpecLimiter: %w", err)
 	}
 
 	for iSend := range s.inner.Lock() {

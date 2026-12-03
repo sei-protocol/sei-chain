@@ -53,6 +53,36 @@ func TestMemoryReceiptStoreIndexesOwnedReceiptCopies(t *testing.T) {
 	require.Equal(t, int64(5), store.LatestVersion())
 }
 
+func TestMemoryReceiptStoreRefusesASecondWriteOfABlock(t *testing.T) {
+	store := NewMemoryReceiptStore()
+	first := receipttypes.ReceiptRecord{
+		TxHash:  common.Hash{1},
+		Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{1}.Hex(), BlockNumber: 7, GasUsed: 21_000},
+	}
+	second := receipttypes.ReceiptRecord{
+		TxHash:  common.Hash{2},
+		Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{2}.Hex(), BlockNumber: 7, GasUsed: 30_000},
+	}
+	ctx := newReceiptContext(t.Context(), 7)
+	require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{first}))
+	stats, err := store.GetBlockStats(ctx, 7)
+	require.NoError(t, err)
+
+	err = store.SetReceipts(ctx, []receipttypes.ReceiptRecord{second})
+	require.ErrorContains(t, err, "receipt block 7 was already written")
+	err = store.SetReceipts(ctx, nil)
+	require.ErrorContains(t, err, "receipt block 7 was already written")
+
+	hashes, err := store.GetBlockTxHashes(7)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{first.TxHash}, hashes.OrPanic("stored block"))
+	_, err = store.GetReceipt(ctx, second.TxHash)
+	require.ErrorIs(t, err, receiptdb.ErrNotFound)
+	statsAfter, err := store.GetBlockStats(ctx, 7)
+	require.NoError(t, err)
+	require.Equal(t, stats, statsAfter)
+}
+
 func TestMemoryReceiptStoreMovesReceiptsAndRecordsEmptyBlocks(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	txHash := common.Hash{1}
