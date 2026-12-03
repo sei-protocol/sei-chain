@@ -26,6 +26,9 @@ export const FILTER_LIMITS = {
 /** Sei's staking precompile address (used by precompile-call fixtures). */
 export const STAKING_PRECOMPILE_ADDRESS = '0x0000000000000000000000000000000000001005';
 
+/** Sei's Addr precompile address: getEvmAddr / getSeiAddr map between associated addresses. */
+export const ADDR_PRECOMPILE_ADDRESS = '0x0000000000000000000000000000000000001004';
+
 /** The all-zero 20-byte address. */
 export const ZERO_ADDRESS = '0x' + '0'.repeat(40);
 

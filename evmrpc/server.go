@@ -129,7 +129,6 @@ func NewEVMHTTPServer(
 			TipFn:        func() int64 { return ctxProvider(LatestCtxHeight).BlockHeight() },
 		})
 	}
-	seiLegacyAllowlist := BuildSeiLegacyEnabledSet(config.EnabledLegacySeiApis)
 
 	// DB semaphore aligned with worker count
 	dbReadSemaphore := make(chan struct{}, workerCount)
@@ -186,10 +185,6 @@ func NewEVMHTTPServer(
 			),
 		},
 		{
-			Namespace: SeiNamespace,
-			Service:   NewAssociationAPI(tmClient, k, ctxProvider, ConnectionTypeHTTP, watermarks),
-		},
-		{
 			Namespace: "txpool",
 			Service:   NewTxPoolAPI(tmClient, k, ctxProvider, txConfigProvider, &TxPoolConfig{maxNumTxs: int(config.MaxTxPoolTxs)}, ConnectionTypeHTTP), //nolint:gosec
 		},
@@ -207,7 +202,6 @@ func NewEVMHTTPServer(
 		CorsAllowedOrigins: strings.Split(config.CORSOrigins, ","),
 		Vhosts:             []string{"*"},
 		DenyList:           config.DenyList,
-		SeiLegacyAllowlist: seiLegacyAllowlist,
 	}
 	httpConfig.batchItemLimit = config.BatchRequestLimit
 	httpConfig.batchResponseSizeLimit = config.BatchResponseMaxSize

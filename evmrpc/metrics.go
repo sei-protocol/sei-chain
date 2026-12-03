@@ -38,7 +38,6 @@ const (
 	errorClassPanic              = "panic"
 	errorClassExecutionReverted  = "execution_reverted"
 	errorClassEVMNotSupported    = "evm_not_supported"
-	errorClassSeiLegacyDisabled  = "sei_legacy_disabled"
 	errorClassAssociationMissing = "association_missing"
 	errorClassLogQueryRefused    = "log_query_refused"
 	errorClassJSONRPCError       = "jsonrpc_error"
@@ -102,6 +101,10 @@ var (
 	}
 )
 
+// internalErrorCode is the JSON-RPC error code (-32603, internal error) a panicking handler is
+// counted under.
+const internalErrorCode = -32603
+
 // rpcJSONCoder matches errors serialized by go-ethereum rpc with a JSON-RPC error code.
 type rpcJSONCoder interface {
 	ErrorCode() int
@@ -121,10 +124,6 @@ func classifyRPCMetricError(err error, panicked bool) (errorClass string, jsonrp
 	var notSup *ErrEVMNotSupported
 	if errors.As(err, &notSup) {
 		return errorClassEVMNotSupported, bucketJSONRPCCode(int64(notSup.ErrorCode()))
-	}
-	var legacy *errSeiLegacyNotEnabled
-	if errors.As(err, &legacy) {
-		return errorClassSeiLegacyDisabled, bucketJSONRPCCode(int64(legacy.ErrorCode()))
 	}
 	var refused *errLogQueryRefused
 	if errors.As(err, &refused) {

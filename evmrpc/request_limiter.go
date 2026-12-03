@@ -83,7 +83,7 @@ func (l *requestSizeLimiter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			outcome:     &outcome,
 		}
 		r.Body = budgetWrapped
-		// Deferred so a panic anywhere in the inner handler chain (legacy gate,
+		// Deferred so a panic anywhere in the inner handler chain (bodyBuffer,
 		// gzip/vhost/cors wrappers) still releases the reserved bytes instead of
 		// leaking them from the shared max_concurrent_request_bytes semaphore.
 		defer func() {
