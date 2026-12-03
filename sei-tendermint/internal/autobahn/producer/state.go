@@ -53,7 +53,6 @@ type State struct {
 	mempool         utils.AtomicSend[utils.Option[*mempool]] // None when not producing
 	consensus       *consensus.State
 	checkTxSem      *utils.Semaphore // bounds CheckTx calls.
-	insertTxSem     *utils.Semaphore // bounds InsertTx calls waiting for mempool capacity.
 	insertTxLimiter *rate.Limiter
 }
 
@@ -72,7 +71,6 @@ func NewState(cfg *Config, consensus *consensus.State, app *abevm.Proxy) *State 
 		mempool:         utils.NewAtomicSend(utils.None[*mempool]()),
 		consensus:       consensus,
 		checkTxSem:      utils.NewSemaphore(cfg.maxConcurrentCheckTx()),
-		insertTxSem:     utils.NewSemaphore(1),
 		insertTxLimiter: rate.NewLimiter(limit, burst),
 	}
 }

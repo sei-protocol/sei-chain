@@ -3,9 +3,13 @@ package producer
 import (
 	"context"
 	"errors"
+	"hash/maphash"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/core/txpool"
+	"github.com/holiman/uint256"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -13,12 +17,12 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-var errTooLarge = errors.New("transaction too large")
-var errBadNonce = errors.New("bad nonce")
-var errTipTooLow = errors.New("too low tip")
-
-// errAlreadyKnown indicates a transaction held in its sender's current nonce range.
-var errAlreadyKnown = errors.New("already known") // Match geth's txpool.ErrAlreadyKnown for Ethereum clients.
+var errGasLimit = txpool.ErrGasLimit
+var errOversizedData = txpool.ErrOversizedData
+var errNonceTooLow = core.ErrNonceTooLow
+var errNonceTooHigh = core.ErrNonceTooHigh
+var errReplaceUnderpriced = txpool.ErrReplaceUnderpriced
+var errAlreadyKnown = txpool.ErrAlreadyKnown
 var ErrNotProducing = errors.New("not producing")
 
 type blockSpec struct {
@@ -29,50 +33,73 @@ type blockSpec struct {
 	txs          []*pendingTx
 }
 
-// mempool is one produce session. State.mempool publishes it; nil means idle.
-type mempool struct {
-	insertTxSem [1000]*utils.Semaphore
-	inner utils.Watch[*mempoolInner]
+// semaphoreStripe serializes callers whose sender addresses hash to the same semaphore.
+type semaphoreStripe struct {
+	sems []*utils.Semaphore
+	seed maphash.Seed
 }
 
-func (m *mempool) insertTxSemAcquire(ctx context.Context, addr common.Address) (release func(), _ error) {
- // TODO	
- return func(){},nil
+func newSemaphoreStripe(size int) *semaphoreStripe {
+	if size <= 0 {
+		panic("semaphore stripe size must be positive")
+	}
+	s := &semaphoreStripe{
+		sems: make([]*utils.Semaphore, size),
+		seed: maphash.MakeSeed(),
+	}
+	for i := range s.sems {
+		s.sems[i] = utils.NewSemaphore(1)
+	}
+	return s
+}
+
+func (s *semaphoreStripe) Acquire(ctx context.Context, addr common.Address) (func(), error) {
+	stripe := maphash.Comparable(s.seed, addr) % uint64(len(s.sems))
+	return s.sems[stripe].Acquire(ctx)
+}
+
+// mempool is one produce session. State.mempool publishes it; nil means idle.
+type mempool struct {
+	senderSem   *semaphoreStripe
+	insertTxSem *utils.Semaphore // bounds InsertTx calls waiting for mempool capacity.
+	inner       utils.Watch[*mempoolInner]
 }
 
 // range [first,next) of pending txs in lane + mempool
 type pendingRange struct {
-	first  uint64
-	next   uint64
+	first uint64
+	next  uint64
 }
 type pendingNonce struct {
-	addr common.Address
+	addr  common.Address
 	nonce uint64
 }
 
 type pendingTx struct {
 	pendingNonce
-	hash common.Hash
+	hash   common.Hash
 	tipCap uint256.Int
 }
 
 // mempoolInner is the lock-protected session state. The Watch value is fixed for
 // the session; closed ends the session without replacing that pointer.
 type mempoolInner struct {
-	closed           bool
-	capacity         uint64
-	lane             types.LaneID
-	first            types.LaneHeight
-	next             types.LaneHeight
-	blocks           map[types.LaneHeight]*blockSpec
-	nextBlock        *blockSpec
-	
+	closed    bool
+	capacity  uint64
+	lane      types.LaneID
+	first     types.LaneHeight
+	next      types.LaneHeight
+	blocks    map[types.LaneHeight]*blockSpec
+	nextBlock *blockSpec
+
 	pendingRanges map[common.Address]pendingRange // ranges of pending txs by sender.
 	pendingTxs    map[pendingNonce]*pendingTx
 }
 
 func newMempool(capacity uint64, lane types.LaneID, n types.LaneHeight) *mempool {
 	return &mempool{
+		senderSem:   newSemaphoreStripe(1000),
+		insertTxSem: utils.NewSemaphore(1),
 		inner: utils.NewWatch(&mempoolInner{
 			capacity:  capacity,
 			lane:      lane,
@@ -105,10 +132,10 @@ func (s *State) EvmNextPendingNonce(addr common.Address) uint64 {
 	}
 	var mr utils.Option[pendingRange]
 	for m := range mp.inner.Lock() {
-		mr = utils.MapAt(m.pendingRanges,addr)
+		mr = utils.MapAt(m.pendingRanges, addr)
 	}
 	appNonce := s.app.EvmCommittedNonce(addr)
-	if r,ok := mr.Get(); ok && r.first <= appNonce && appNonce <= r.next {
+	if r, ok := mr.Get(); ok && r.first <= appNonce && appNonce <= r.next {
 		return r.next
 	}
 	return appNonce
@@ -130,7 +157,7 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 				r := m.pendingRanges[tx.addr]
 				r.first += 1
 				if r.first == r.next {
-					delete(m.pendingRanges,tx.addr)
+					delete(m.pendingRanges, tx.addr)
 				} else {
 					m.pendingRanges[tx.addr] = r
 				}
@@ -173,54 +200,58 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		return ErrNotProducing
 	}
 	if tx.Size() > types.MaxTxsBytesPerLaneBlock {
-		return errTooLarge
+		return errOversizedData
 	}
 	gasWanted := tx.Gas()
 	if gasWanted > s.cfg.MaxGasWantedPerBlock {
-		return errTooLarge
+		return errGasLimit
 	}
+	tipCap := *uint256.MustFromBig(tx.GasTipCap())
 	// Serialize the insertions by sender.
-	release,err := mp.insertTxSemAcquire(ctx,tx.Sender())
-	if err!=nil {
+	release, err := mp.senderSem.Acquire(ctx, tx.Sender())
+	if err != nil {
 		return err
 	}
 	defer release()
 	var mr utils.Option[pendingRange]
 	for m := range mp.inner.Lock() {
-		if oldTx,ok := m.pendingTxs[pendingNonce{tx.Sender(),tx.Nonce()}]; ok {
+		if oldTx, ok := m.pendingTxs[pendingNonce{tx.Sender(), tx.Nonce()}]; ok {
 			// Detect duplicates.
 			if oldTx.hash == tx.Hash() {
 				return errAlreadyKnown
 			}
 			// If we already have a tx with the same nonce, new tx has to have higher tip.
-			if newCap := tx.GasTipCap(); !oldTx.tipCap.Lt(&newCap) {
-				return errTipTooLow
+			if !oldTx.tipCap.Lt(&tipCap) {
+				return errReplaceUnderpriced
 			}
 		}
-		// Read the current range of pending txs..
-		mr = utils.MapAt(m.pendingRanges,tx.Sender())
+		// Read the current range of pending txs.
+		mr = utils.MapAt(m.pendingRanges, tx.Sender())
 	}
-	// Verify new tx against the chain state. 
+	// Verify new tx against the chain state.
 	resp, err := s.checkTx(ctx, tx.EvmTx())
 	if err != nil {
 		return err
 	}
-	// Check the estimated gas. 
+	// Check the estimated gas.
 	gasEstimated := resp.GasEstimated
 	if gasEstimated < minTxGas || gasEstimated > gasWanted {
 		gasEstimated = gasWanted
 	}
 	if gasEstimated > s.cfg.MaxGasEstimatedPerBlock {
-		return errTooLarge
+		return errGasLimit
 	}
-	// If app nonce is outside of the pending range, reset the pending range (tracking is off). 
-	r,ok := mr.Get()
+	// If app nonce is outside of the pending range, reset the pending range (tracking has derailed).
+	r, ok := mr.Get()
 	if !ok || resp.CurrentNonce < r.first || r.next < resp.CurrentNonce {
-		r = pendingRange{first:resp.CurrentNonce,next:resp.CurrentNonce}
+		r = pendingRange{first: resp.CurrentNonce, next: resp.CurrentNonce}
 	}
-	// If the new tx is outside of the pending range, we cannot insert. 
-	if tx.Nonce() < r.first || r.next < tx.Nonce() {
-		return errBadNonce
+	// If the new tx is outside of the pending range, we cannot insert.
+	if tx.Nonce() < r.first {
+		return errNonceTooLow
+	}
+	if r.next < tx.Nonce() {
+		return errNonceTooHigh
 	}
 	// Rate limiting for incoming transactions.
 	// This is lane throughput throttling, so it comes after tx validation.
@@ -233,7 +264,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	// it gets CPU heavy to wake all of them every time mempool gets updated.
 	// Therefore we guard the inner mutex with a semaphore which wakes 1 task at a time.
 	// It is ok, because all waiting insertTx calls wait on exactly the same condition (capacity).
-	release, err = s.insertTxSem.Acquire(ctx)
+	release, err = mp.insertTxSem.Acquire(ctx)
 	if err != nil {
 		return err
 	}
@@ -247,15 +278,15 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 			return ErrNotProducing
 		}
 		// If prefix of the pending range was pruned, update it.
-		if oldRange,ok := m.pendingRanges[tx.Sender()]; ok && oldRange.next==r.next {
+		if oldRange, ok := m.pendingRanges[tx.Sender()]; ok && oldRange.next == r.next {
 			r = oldRange
 		}
 		// If this tx is overriding the old one, check that old one was not pruned yet.
 		// We already checked the tipCap, and since we are serializing txs from each sender, we don't need to recheck.
 		if tx.Nonce() < r.first {
-			return errBadNonce
+			return errNonceTooLow
 		}
-		
+
 		// If any limit would be exceeded, then construct a payload.
 		// Note that we use subtraction in a way avoiding arithmetic overflows.
 		ok := s.cfg.maxTxsPerBlock()-uint64(len(m.nextBlock.txs)) >= 1
@@ -277,10 +308,9 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		b.rawTxs = append(b.rawTxs, tx.Raw())
 		// Register pending tx.
 		p := &pendingTx{
-			addr: tx.Sender(),
-			nonce: tx.Nonce(),
-			hash: tx.Hash(),
-			tipCap: tx.GasTipCap(),
+			pendingNonce: pendingNonce{addr: tx.Sender(), nonce: tx.Nonce()},
+			hash:         tx.Hash(),
+			tipCap:       tipCap,
 		}
 		m.pendingTxs[p.pendingNonce] = p
 		if p.nonce == r.next {
@@ -297,14 +327,20 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 // insertTxResult returns the metric label for an insertion outcome.
 func insertTxResult(err error) string {
 	switch {
-	case errors.Is(err, errTooLarge):
-		return "too_large"
+	case errors.Is(err, errGasLimit):
+		return "gas_limit"
+	case errors.Is(err, errOversizedData):
+		return "oversized_data"
 	case errors.Is(err, ErrNotProducing):
 		return "not_producing"
 	case errors.Is(err, errAlreadyKnown):
 		return "already_known"
-	case errors.Is(err, errBadNonce):
-		return "bad_nonce"
+	case errors.Is(err, errReplaceUnderpriced):
+		return "underpriced"
+	case errors.Is(err, errNonceTooLow):
+		return "nonce_too_low"
+	case errors.Is(err, errNonceTooHigh):
+		return "nonce_too_high"
 	case errors.Is(err, abevm.ErrTxRejected):
 		return "rejected"
 	case err != nil:

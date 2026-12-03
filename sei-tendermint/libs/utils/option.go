@@ -13,7 +13,7 @@ type Option[T any] struct {
 
 // MapAt returns m[k] as an Option[V], instead of (V,bool)
 func MapAt[K comparable, V any](m map[K]V, k K) Option[V] {
-	if v,ok := m[k]; ok {
+	if v, ok := m[k]; ok {
 		return Some(v)
 	}
 	return None[V]()
