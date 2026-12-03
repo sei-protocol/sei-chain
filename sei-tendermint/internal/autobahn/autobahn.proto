@@ -301,6 +301,9 @@ message Msg {
 
     // P2P authentication
     Challenge challenge = 13;
+
+    // Validator addresses
+    ValidatorAddrAnnouncement validator_addr_announcement = 14;
   }
 }
 
@@ -428,13 +431,13 @@ message SignedChallenge {
   optional Signature sig = 2; // required
 }
 
-// ValidatorAddrAnnouncement advertises where a committee member can be dialed. It is the content
-// of a SignedValidatorAddrAnnouncement payload. Versions are monotonic per validator; a newer
-// version replaces an older one. Fields may be added but never renumbered or removed: a node
-// reads the fields it knows and relays the payload unchanged. The max_size bounds are wire
-// limits: a node on an older version rejects a payload that exceeds them and ends its
-// connection, so a bound can be raised only once the nodes that enforce the old one have upgraded.
+// ValidatorAddrAnnouncement advertises where a committee member can be dialed. Versions are
+// monotonic per validator; a newer version replaces an older one. It is signed as a Msg, so the
+// signature covers exactly the fields defined here. A node ignores a field it does not define and
+// refuses the announcement of a signer whose signature covers one, so adding a field needs a
+// coordinated upgrade.
 message ValidatorAddrAnnouncement {
+  option (hashable.hashable) = true;
   option (wireguard.sized) = true;
   optional uint64 version = 1; // required
   optional string node_key = 2 [(wireguard.max_size) = 128]; // required
@@ -442,14 +445,11 @@ message ValidatorAddrAnnouncement {
   optional string host_port = 3 [(wireguard.max_size) = 260]; // required
 }
 
-// SignedValidatorAddrAnnouncement carries an encoded ValidatorAddrAnnouncement and the signature
-// over those exact bytes. Receivers verify the bytes as received, so a payload with fields the
-// receiver does not know still verifies and is relayed unchanged.
+// SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of the
+// validator that made it.
 message SignedValidatorAddrAnnouncement {
   option (wireguard.sized) = true;
-  // 512 fits the largest ValidatorAddrAnnouncement (about 405 bytes: a 128-byte node_key and a
-  // 260-byte host_port, each with its length prefix) and leaves room for fields added later.
-  optional bytes payload = 1 [(wireguard.max_size) = 512]; // required
+  optional ValidatorAddrAnnouncement msg = 1; // required
   optional Signature sig = 2; // required
 }
 

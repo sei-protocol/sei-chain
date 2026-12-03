@@ -1778,6 +1778,7 @@ type Msg struct {
 	//	*Msg_TimeoutVote
 	//	*Msg_AppVote
 	//	*Msg_Challenge
+	//	*Msg_ValidatorAddrAnnouncement
 	T             isMsg_T `protobuf_oneof:"t"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1892,6 +1893,15 @@ func (x *Msg) GetChallenge() *Challenge {
 	return nil
 }
 
+func (x *Msg) GetValidatorAddrAnnouncement() *ValidatorAddrAnnouncement {
+	if x != nil {
+		if x, ok := x.T.(*Msg_ValidatorAddrAnnouncement); ok {
+			return x.ValidatorAddrAnnouncement
+		}
+	}
+	return nil
+}
+
 type isMsg_T interface {
 	isMsg_T()
 }
@@ -1932,6 +1942,11 @@ type Msg_Challenge struct {
 	Challenge *Challenge `protobuf:"bytes,13,opt,name=challenge,proto3,oneof"`
 }
 
+type Msg_ValidatorAddrAnnouncement struct {
+	// Validator addresses
+	ValidatorAddrAnnouncement *ValidatorAddrAnnouncement `protobuf:"bytes,14,opt,name=validator_addr_announcement,json=validatorAddrAnnouncement,proto3,oneof"`
+}
+
 func (*Msg_LaneProposalV2) isMsg_T() {}
 
 func (*Msg_LaneVoteV3) isMsg_T() {}
@@ -1947,6 +1962,8 @@ func (*Msg_TimeoutVote) isMsg_T() {}
 func (*Msg_AppVote) isMsg_T() {}
 
 func (*Msg_Challenge) isMsg_T() {}
+
+func (*Msg_ValidatorAddrAnnouncement) isMsg_T() {}
 
 type SignedProposal struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2924,12 +2941,11 @@ func (x *SignedChallenge) GetSig() *Signature {
 	return nil
 }
 
-// ValidatorAddrAnnouncement advertises where a committee member can be dialed. It is the content
-// of a SignedValidatorAddrAnnouncement payload. Versions are monotonic per validator; a newer
-// version replaces an older one. Fields may be added but never renumbered or removed: a node
-// reads the fields it knows and relays the payload unchanged. The max_size bounds are wire
-// limits: a node on an older version rejects a payload that exceeds them and ends its
-// connection, so a bound can be raised only once the nodes that enforce the old one have upgraded.
+// ValidatorAddrAnnouncement advertises where a committee member can be dialed. Versions are
+// monotonic per validator; a newer version replaces an older one. It is signed as a Msg, so the
+// signature covers exactly the fields defined here. A node ignores a field it does not define and
+// refuses the announcement of a signer whose signature covers one, so adding a field needs a
+// coordinated upgrade.
 type ValidatorAddrAnnouncement struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Version *uint64                `protobuf:"varint,1,opt,name=version,proto3,oneof" json:"version,omitempty"`               // required
@@ -2991,15 +3007,12 @@ func (x *ValidatorAddrAnnouncement) GetHostPort() string {
 	return ""
 }
 
-// SignedValidatorAddrAnnouncement carries an encoded ValidatorAddrAnnouncement and the signature
-// over those exact bytes. Receivers verify the bytes as received, so a payload with fields the
-// receiver does not know still verifies and is relayed unchanged.
+// SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of the
+// validator that made it.
 type SignedValidatorAddrAnnouncement struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// 512 fits the largest ValidatorAddrAnnouncement (about 405 bytes: a 128-byte node_key and a
-	// 260-byte host_port, each with its length prefix) and leaves room for fields added later.
-	Payload       []byte     `protobuf:"bytes,1,opt,name=payload,proto3,oneof" json:"payload,omitempty"` // required
-	Sig           *Signature `protobuf:"bytes,2,opt,name=sig,proto3,oneof" json:"sig,omitempty"`         // required
+	state         protoimpl.MessageState     `protogen:"open.v1"`
+	Msg           *ValidatorAddrAnnouncement `protobuf:"bytes,1,opt,name=msg,proto3,oneof" json:"msg,omitempty"` // required
+	Sig           *Signature                 `protobuf:"bytes,2,opt,name=sig,proto3,oneof" json:"sig,omitempty"` // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3034,9 +3047,9 @@ func (*SignedValidatorAddrAnnouncement) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{49}
 }
 
-func (x *SignedValidatorAddrAnnouncement) GetPayload() []byte {
+func (x *SignedValidatorAddrAnnouncement) GetMsg() *ValidatorAddrAnnouncement {
 	if x != nil {
-		return x.Payload
+		return x.Msg
 	}
 	return nil
 }
@@ -3309,7 +3322,7 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\f_epoch_indexB\t\n" +
 	"\a_heightB\v\n" +
 	"\t_app_hashJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\n" +
-	"road_indexR\rglobal_numberR\fglobal_firstR\vglobal_next\"\xc8\x04\n" +
+	"road_indexR\rglobal_numberR\fglobal_firstR\vglobal_next\"\xaf\x05\n" +
 	"\x03Msg\x12?\n" +
 	"\x10lane_proposal_v2\x18\n" +
 	" \x01(\v2\x13.autobahn.LaneBlockH\x00R\x0elaneProposalV2\x126\n" +
@@ -3320,7 +3333,8 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\x0ecommit_vote_v2\x18\t \x01(\v2\x14.autobahn.CommitVoteH\x00R\fcommitVoteV2\x12:\n" +
 	"\ftimeout_vote\x18\x06 \x01(\v2\x15.autobahn.TimeoutVoteH\x00R\vtimeoutVote\x122\n" +
 	"\bapp_vote\x18\a \x01(\v2\x15.autobahn.AppProposalH\x00R\aappVote\x123\n" +
-	"\tchallenge\x18\r \x01(\v2\x13.autobahn.ChallengeH\x00R\tchallenge:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\x03\n" +
+	"\tchallenge\x18\r \x01(\v2\x13.autobahn.ChallengeH\x00R\tchallenge\x12e\n" +
+	"\x1bvalidator_addr_announcement\x18\x0e \x01(\v2#.autobahn.ValidatorAddrAnnouncementH\x00R\x19validatorAddrAnnouncement:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\x03\n" +
 	"\x01tJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\v\x10\fR\rlane_proposalR\tlane_voteR\flane_vote_v2R\fprepare_voteR\vcommit_vote\"e\n" +
 	"\x0eSignedProposal\x12$\n" +
 	"\x03msg\x18\x01 \x01(\v2\x12.autobahn.ProposalR\x03msg\x12%\n" +
@@ -3399,21 +3413,20 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\x03msg\x18\x01 \x01(\v2\x13.autobahn.ChallengeH\x00R\x03msg\x88\x01\x01\x12*\n" +
 	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x06\n" +
 	"\x04_msgB\x06\n" +
-	"\x04_sig\"\xbd\x01\n" +
+	"\x04_sig\"\xc3\x01\n" +
 	"\x19ValidatorAddrAnnouncement\x12\x1d\n" +
 	"\aversion\x18\x01 \x01(\x04H\x00R\aversion\x88\x01\x01\x12'\n" +
 	"\bnode_key\x18\x02 \x01(\tB\a؈\xe2\xab\f\x80\x01H\x01R\anodeKey\x88\x01\x01\x12)\n" +
-	"\thost_port\x18\x03 \x01(\tB\a؈\xe2\xab\f\x84\x02H\x02R\bhostPort\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\n" +
+	"\thost_port\x18\x03 \x01(\tB\a؈\xe2\xab\f\x84\x02H\x02R\bhostPort\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\n" +
 	"\n" +
 	"\b_versionB\v\n" +
 	"\t_node_keyB\f\n" +
 	"\n" +
-	"_host_port\"\x91\x01\n" +
-	"\x1fSignedValidatorAddrAnnouncement\x12&\n" +
-	"\apayload\x18\x01 \x01(\fB\a؈\xe2\xab\f\x80\x04H\x00R\apayload\x88\x01\x01\x12*\n" +
-	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\n" +
-	"\n" +
-	"\b_payloadB\x06\n" +
+	"_host_port\"\xa1\x01\n" +
+	"\x1fSignedValidatorAddrAnnouncement\x12:\n" +
+	"\x03msg\x18\x01 \x01(\v2#.autobahn.ValidatorAddrAnnouncementH\x00R\x03msg\x88\x01\x01\x12*\n" +
+	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x06\n" +
+	"\x04_msgB\x06\n" +
 	"\x04_sig\"\xa4\x01\n" +
 	"\x10ValidatorAddrMsg\x12\x19\n" +
 	"\x05epoch\x18\x01 \x01(\x04H\x00R\x05epoch\x88\x01\x01\x12R\n" +
@@ -3537,43 +3550,45 @@ var file_autobahn_autobahn_proto_depIdxs = []int32{
 	24, // 45: autobahn.Msg.timeout_vote:type_name -> autobahn.TimeoutVote
 	29, // 46: autobahn.Msg.app_vote:type_name -> autobahn.AppProposal
 	46, // 47: autobahn.Msg.challenge:type_name -> autobahn.Challenge
-	17, // 48: autobahn.SignedProposal.msg:type_name -> autobahn.Proposal
-	8,  // 49: autobahn.SignedProposal.sig:type_name -> autobahn.Signature
-	18, // 50: autobahn.SignedPrepareVote.msg:type_name -> autobahn.PrepareVote
-	8,  // 51: autobahn.SignedPrepareVote.sig:type_name -> autobahn.Signature
-	19, // 52: autobahn.SignedCommitVote.msg:type_name -> autobahn.CommitVote
-	8,  // 53: autobahn.SignedCommitVote.sig:type_name -> autobahn.Signature
-	24, // 54: autobahn.SignedTimeoutVote.msg:type_name -> autobahn.TimeoutVote
-	8,  // 55: autobahn.SignedTimeoutVote.sig:type_name -> autobahn.Signature
-	29, // 56: autobahn.SignedAppVote.msg:type_name -> autobahn.AppProposal
-	8,  // 57: autobahn.SignedAppVote.sig:type_name -> autobahn.Signature
-	11, // 58: autobahn.SignedLaneBlock.msg:type_name -> autobahn.LaneBlock
-	8,  // 59: autobahn.SignedLaneBlock.sig:type_name -> autobahn.Signature
-	12, // 60: autobahn.SignedLaneVote.msg:type_name -> autobahn.LaneVote
-	8,  // 61: autobahn.SignedLaneVote.sig:type_name -> autobahn.Signature
-	29, // 62: autobahn.SignedAppProposal.msg:type_name -> autobahn.AppProposal
-	8,  // 63: autobahn.SignedAppProposal.sig:type_name -> autobahn.Signature
-	20, // 64: autobahn.ConsensusMsg.proposal:type_name -> autobahn.FullProposal
-	32, // 65: autobahn.ConsensusMsg.prepare_vote_v3:type_name -> autobahn.SignedPrepareVote
-	33, // 66: autobahn.ConsensusMsg.commit_vote_v3:type_name -> autobahn.SignedCommitVote
-	26, // 67: autobahn.ConsensusMsg.timeout_vote:type_name -> autobahn.FullTimeoutVote
-	25, // 68: autobahn.ConsensusMsg.timeout_qc:type_name -> autobahn.TimeoutQC
-	44, // 69: autobahn.Committee.members:type_name -> autobahn.EpochMember
-	40, // 70: autobahn.Epoch.committee:type_name -> autobahn.Committee
-	23, // 71: autobahn.StateSyncProof.commit_qc:type_name -> autobahn.FullCommitQC
-	11, // 72: autobahn.StateSyncProof.blocks:type_name -> autobahn.LaneBlock
-	28, // 73: autobahn.StateSyncProof.app_qc:type_name -> autobahn.AppQC
-	41, // 74: autobahn.EpochRegistry.epochs:type_name -> autobahn.Epoch
-	7,  // 75: autobahn.EpochMember.lane_id:type_name -> autobahn.LaneID
-	46, // 76: autobahn.SignedChallenge.msg:type_name -> autobahn.Challenge
-	8,  // 77: autobahn.SignedChallenge.sig:type_name -> autobahn.Signature
-	8,  // 78: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
-	49, // 79: autobahn.ValidatorAddrMsg.announcement:type_name -> autobahn.SignedValidatorAddrAnnouncement
-	80, // [80:80] is the sub-list for method output_type
-	80, // [80:80] is the sub-list for method input_type
-	80, // [80:80] is the sub-list for extension type_name
-	80, // [80:80] is the sub-list for extension extendee
-	0,  // [0:80] is the sub-list for field type_name
+	48, // 48: autobahn.Msg.validator_addr_announcement:type_name -> autobahn.ValidatorAddrAnnouncement
+	17, // 49: autobahn.SignedProposal.msg:type_name -> autobahn.Proposal
+	8,  // 50: autobahn.SignedProposal.sig:type_name -> autobahn.Signature
+	18, // 51: autobahn.SignedPrepareVote.msg:type_name -> autobahn.PrepareVote
+	8,  // 52: autobahn.SignedPrepareVote.sig:type_name -> autobahn.Signature
+	19, // 53: autobahn.SignedCommitVote.msg:type_name -> autobahn.CommitVote
+	8,  // 54: autobahn.SignedCommitVote.sig:type_name -> autobahn.Signature
+	24, // 55: autobahn.SignedTimeoutVote.msg:type_name -> autobahn.TimeoutVote
+	8,  // 56: autobahn.SignedTimeoutVote.sig:type_name -> autobahn.Signature
+	29, // 57: autobahn.SignedAppVote.msg:type_name -> autobahn.AppProposal
+	8,  // 58: autobahn.SignedAppVote.sig:type_name -> autobahn.Signature
+	11, // 59: autobahn.SignedLaneBlock.msg:type_name -> autobahn.LaneBlock
+	8,  // 60: autobahn.SignedLaneBlock.sig:type_name -> autobahn.Signature
+	12, // 61: autobahn.SignedLaneVote.msg:type_name -> autobahn.LaneVote
+	8,  // 62: autobahn.SignedLaneVote.sig:type_name -> autobahn.Signature
+	29, // 63: autobahn.SignedAppProposal.msg:type_name -> autobahn.AppProposal
+	8,  // 64: autobahn.SignedAppProposal.sig:type_name -> autobahn.Signature
+	20, // 65: autobahn.ConsensusMsg.proposal:type_name -> autobahn.FullProposal
+	32, // 66: autobahn.ConsensusMsg.prepare_vote_v3:type_name -> autobahn.SignedPrepareVote
+	33, // 67: autobahn.ConsensusMsg.commit_vote_v3:type_name -> autobahn.SignedCommitVote
+	26, // 68: autobahn.ConsensusMsg.timeout_vote:type_name -> autobahn.FullTimeoutVote
+	25, // 69: autobahn.ConsensusMsg.timeout_qc:type_name -> autobahn.TimeoutQC
+	44, // 70: autobahn.Committee.members:type_name -> autobahn.EpochMember
+	40, // 71: autobahn.Epoch.committee:type_name -> autobahn.Committee
+	23, // 72: autobahn.StateSyncProof.commit_qc:type_name -> autobahn.FullCommitQC
+	11, // 73: autobahn.StateSyncProof.blocks:type_name -> autobahn.LaneBlock
+	28, // 74: autobahn.StateSyncProof.app_qc:type_name -> autobahn.AppQC
+	41, // 75: autobahn.EpochRegistry.epochs:type_name -> autobahn.Epoch
+	7,  // 76: autobahn.EpochMember.lane_id:type_name -> autobahn.LaneID
+	46, // 77: autobahn.SignedChallenge.msg:type_name -> autobahn.Challenge
+	8,  // 78: autobahn.SignedChallenge.sig:type_name -> autobahn.Signature
+	48, // 79: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.ValidatorAddrAnnouncement
+	8,  // 80: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
+	49, // 81: autobahn.ValidatorAddrMsg.announcement:type_name -> autobahn.SignedValidatorAddrAnnouncement
+	82, // [82:82] is the sub-list for method output_type
+	82, // [82:82] is the sub-list for method input_type
+	82, // [82:82] is the sub-list for extension type_name
+	82, // [82:82] is the sub-list for extension extendee
+	0,  // [0:82] is the sub-list for field type_name
 }
 
 func init() { file_autobahn_autobahn_proto_init() }
@@ -3611,6 +3626,7 @@ func file_autobahn_autobahn_proto_init() {
 		(*Msg_TimeoutVote)(nil),
 		(*Msg_AppVote)(nil),
 		(*Msg_Challenge)(nil),
+		(*Msg_ValidatorAddrAnnouncement)(nil),
 	}
 	file_autobahn_autobahn_proto_msgTypes[39].OneofWrappers = []any{
 		(*ConsensusMsg_Proposal)(nil),

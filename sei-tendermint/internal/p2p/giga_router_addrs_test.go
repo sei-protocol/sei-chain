@@ -31,7 +31,7 @@ func gossipedAddr(addrs *giga.ValidatorAddrs, validator atypes.PublicKey) (GigaN
 
 // testAddrAnnouncement returns a valid announcement of key at version, pointing at host:port.
 func testAddrAnnouncement(rng utils.Rng, key atypes.SecretKey, version uint64, hostPort string) *atypes.SignedValidatorAddrAnnouncement {
-	return key.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
+	return key.Sign(atypes.ValidatorAddrAnnouncement{
 		Version:  version,
 		NodeKey:  makeKey(rng).Public().String(),
 		HostPort: hostPort,

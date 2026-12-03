@@ -16,15 +16,12 @@ func addrNodeKey(rng utils.Rng) string {
 	return "node:" + ed25519.TestSecretKey(utils.GenBytes(rng, 32)).Public().String()
 }
 
-// tamperedAddr returns ann with HostPort replaced in its payload on the wire. The signature still
-// covers the original payload, so it no longer verifies against the decoded one.
+// tamperedAddr returns ann with HostPort replaced on the wire. The signature still covers the
+// original announcement, so it no longer verifies against the decoded one.
 func tamperedAddr(t *testing.T, ann *atypes.SignedValidatorAddrAnnouncement, hostPort string) *atypes.SignedValidatorAddrAnnouncement {
 	t.Helper()
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(ann)
-	msg, err := atypes.ValidatorAddrAnnouncementConv.Unmarshal(raw.Payload)
-	require.NoError(t, err)
-	msg.HostPort = hostPort
-	raw.Payload = atypes.ValidatorAddrAnnouncementConv.Marshal(msg)
+	raw.Msg.HostPort = new(hostPort)
 	out, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
 	return out
@@ -45,7 +42,7 @@ func TestValidatorAddrVerification(t *testing.T) {
 		if edit != nil {
 			edit(&msg)
 		}
-		return key.SignValidatorAddr(msg)
+		return key.Sign(msg)
 	}
 	for _, tc := range []struct {
 		name    string
@@ -118,7 +115,7 @@ func TestValidatorAddrVerificationAcceptsEitherAnchorEpoch(t *testing.T) {
 	outsider := atypes.GenSecretKey(rng)
 	anchor := addrAnchor(addrEpoch(1, current), addrEpoch(2, joiner))
 	signed := func(key atypes.SecretKey) *atypes.SignedValidatorAddrAnnouncement {
-		return key.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
+		return key.Sign(atypes.ValidatorAddrAnnouncement{
 			Version:  1,
 			NodeKey:  addrNodeKey(rng),
 			HostPort: "member.example:26656",

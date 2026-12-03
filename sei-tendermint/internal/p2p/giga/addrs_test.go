@@ -64,7 +64,7 @@ func waitAddrs(ctx context.Context, a *testAddrs, n int) error {
 }
 
 func signedAddr(key types.SecretKey, version uint64) *types.SignedValidatorAddrAnnouncement {
-	return key.SignValidatorAddr(types.ValidatorAddrAnnouncement{
+	return key.Sign(types.ValidatorAddrAnnouncement{
 		Version:  version,
 		NodeKey:  "node:ed25519:public:unused",
 		HostPort: "validator.example:26656",
@@ -420,13 +420,9 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	member, outsider := types.GenSecretKey(rng), types.GenSecretKey(rng)
 	anchor := addrAnchor(addrEpoch(0, member), addrEpoch(1, types.GenSecretKey(rng)))
 	badSig := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	changed := signedAddr(member, 1).Msg()
-	changed.Version = 2
-	badSig.Payload = types.ValidatorAddrAnnouncementConv.Marshal(changed)
-	oversizedHostPort := signedAddr(member, 1).Msg()
-	oversizedHostPort.HostPort = strings.Repeat("h", 261)
+	badSig.Msg.Version = new(uint64(2))
 	tooLong := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	tooLong.Payload = types.ValidatorAddrAnnouncementConv.Marshal(oversizedHostPort)
+	tooLong.Msg.HostPort = new(strings.Repeat("h", 261))
 	for _, tc := range []struct {
 		name string
 		msgs []*apb.ValidatorAddrMsg
