@@ -15,9 +15,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
 )
 
-// maxValidatorRecords is the most validators that may exist.
-const maxValidatorRecords = 2 * int(chainparams.MaxBondedValidators)
-
 // The longest description fields x/staking allows, in bytes.
 const (
 	maxMonikerLength         = 70
@@ -41,7 +38,6 @@ var (
 	errCreateValidatorDisabled       = errors.New("validator creation is disabled")
 	errValidatorExists               = errors.New("validator already exists for this operator")
 	errPubkeyExists                  = errors.New("validator already exists for this consensus key")
-	errTooManyValidators             = errors.New("too many validators")
 	errNoOperator                    = errors.New("no operator")
 	errNoConsensusKey                = errors.New("no consensus key")
 	errMinSelfDelegationNotPositive  = errors.New("minimum self-delegation must be positive")
@@ -143,19 +139,14 @@ func (p Precompile) createValidatorCall(ctx *precompiles.Context, s store, metho
 	return method.Outputs.Pack(true)
 }
 
-// createValidator creates op's validator, unbonded and holding no stake, with
-// consensus key pubkey, minimum self-delegation minSelf, description d and
-// commission c, as x/staking's CreateValidator does before it delegates, and
-// returns it. It fails when maxValidatorRecords validators exist, or when op or
-// pubkey already has a validator.
+// createValidator creates op's validator, unbonded, holding no stake and not
+// ranked, with consensus key pubkey, minimum self-delegation minSelf,
+// description d and commission c, as x/staking's CreateValidator does before it
+// delegates, and returns it. It fails when op or pubkey already has a
+// validator.
 func (p Precompile) createValidator(
 	block precompiles.BlockContext, s store, op common.Address, pubkey common.Hash, minSelf *big.Int, d Description, c commission,
 ) (validator, error) {
-	// The validators an epoch's end moves through the power index, which it
-	// does unmetered, are bounded by how many can exist.
-	if s.validatorSet().Len() >= uint64(maxValidatorRecords) {
-		return validator{}, fmt.Errorf("%w: %d exist", errTooManyValidators, maxValidatorRecords)
-	}
 	if _, ok := s.validator(op); ok {
 		return validator{}, fmt.Errorf("%w: %s", errValidatorExists, op)
 	}
@@ -177,7 +168,6 @@ func (p Precompile) createValidator(
 	s.setCommission(op, c)
 	s.validatorSet().Add(solstorage.AddressKey(op))
 	s.setValidatorByPubkey(pubkey, op)
-	s.powerIndex().insert(op, new(big.Int))
 	return v, p.hooks().AfterValidatorCreated(block, s.State, op)
 }
 
@@ -273,7 +263,7 @@ func checkNewValidator(op common.Address, pubkey common.Hash, self, minSelf *big
 	}
 	// Run takes calls only once an EndBlock has bonded a set with power, which
 	// genesis validators are the only way into, and a validator with no power is
-	// never bonded and only lengthens the power index.
+	// never ranked, so never bonded.
 	if consensusPower(self).Sign() == 0 {
 		return errSelfDelegationPowerless
 	}

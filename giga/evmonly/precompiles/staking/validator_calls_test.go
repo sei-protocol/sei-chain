@@ -115,7 +115,7 @@ func TestCreateValidatorStagesItsSelfDelegation(t *testing.T) {
 		MinSelfDelegation:       sei(1),
 	}, h.validatorRecord(dave), "the validator exists at once, holding no stake")
 	require.Equal(t, dave, h.store().validatorByPubkey(common.BytesToHash(dave[:])))
-	require.Equal(t, []common.Address{val1, val2, val3, dave}, h.powerIndex())
+	require.Equal(t, []common.Address{val1, val2, val3}, h.powerIndex(), "it is ranked once its self-delegation takes effect")
 	require.Equal(t, sei(25), h.state.GetBalance(StagedEscrow))
 	require.Zero(t, h.state.GetBalance(dave).Sign())
 	require.Equal(t, []StagedOperation{
@@ -142,6 +142,7 @@ func TestCreateValidatorStagesItsSelfDelegation(t *testing.T) {
 	h.endEpoch(1)
 	require.Empty(t, h.failures)
 	require.Equal(t, []validatorPower{{val1, 30}, {dave, 25}}, h.lastValidators(), "the next epoch's end bonds it, outranking val2")
+	require.Equal(t, []common.Address{val1, dave, val2, val3}, h.powerIndex())
 	require.Equal(t, statusUnbonding, h.validator(val2).status)
 	require.Equal(t, dec.FromInt(sei(25)), h.shares(dave, dave))
 	require.Equal(t, hookLog{
@@ -341,18 +342,86 @@ func TestADroppedSelfDelegationKeepsAValidatorOthersDelegateTo(t *testing.T) {
 	h.requireInvariants(alice, dave)
 }
 
-func TestCreateValidatorStopsAtTheMostValidators(t *testing.T) {
-	h := newHarness(t, testParams)
-	ops := make([]common.Address, 0, maxValidatorRecords)
-	for i := 3; i < maxValidatorRecords; i++ {
-		op := common.BigToAddress(big.NewInt(int64(0x10000 + i)))
+// fillPowerIndex creates validators self-delegating 2 SEI each until the power
+// index is full once their self-delegations take effect, ends the epochs that
+// apply them, and returns their operators in address order. The last of them is
+// the last ranked validator.
+func (h *harness) fillPowerIndex() []common.Address {
+	n := maxRankedValidators - uint64(len(h.powerIndex()))
+	ops := make([]common.Address, 0, n)
+	for i := range n {
+		op := common.BigToAddress(new(big.Int).SetUint64(0x10000 + i))
 		ops = append(ops, op)
-		require.NoError(t, h.stageCreate(op, sei(1), createArgsFor(op)))
+		require.NoError(h.t, h.stageCreate(op, sei(2), createArgsFor(op)))
 	}
-	require.Equal(t, uint64(maxValidatorRecords), h.store().validatorSet().Len())
-	require.ErrorIs(t, h.stageCreate(dave, sei(1), createArgsFor(dave)), errTooManyValidators)
-	h.requireRemoved(dave)
-	h.requireInvariants(ops...)
+	h.endTwoEpochs()
+	require.Len(h.t, h.powerIndex(), int(maxRankedValidators))
+	require.Equal(h.t, ops[len(ops)-1], h.powerIndex()[maxRankedValidators-1])
+	return ops
+}
+
+// endTwoEpochs ends the epoch in progress and the next, so that what was staged
+// before takes effect, requiring no failures.
+func (h *harness) endTwoEpochs() {
+	h.endCurrentEpoch()
+	require.Empty(h.t, h.failures)
+	h.endCurrentEpoch()
+	require.Empty(h.t, h.failures)
+}
+
+func TestAFullPowerIndexRanksOnlyAValidatorThatOutranksItsLast(t *testing.T) {
+	h := newHarness(t, testParams)
+	ops := h.fillPowerIndex()
+	last := ops[len(ops)-1]
+	require.NoError(t, h.stageCreate(dave, sei(2), createArgsFor(dave)), "a full power index refuses no validator")
+	require.NoError(t, h.stageCreate(erin, sei(3), createArgsFor(erin)))
+	h.endTwoEpochs()
+
+	index := h.powerIndex()
+	require.Len(t, index, int(maxRankedValidators))
+	require.Contains(t, index, erin, "erin outranks the last ranked validator and takes its place")
+	require.NotContains(t, index, last)
+	require.False(t, h.validator(last).ranked)
+	require.Equal(t, sei(2), h.validator(last).tokens, "the validator that leaves the index keeps its stake")
+	require.NotContains(t, index, dave, "dave ties the last ranked validators on power and loses on address")
+	require.Equal(t, sei(2), h.validator(dave).tokens)
+	require.Equal(t, statusUnbonded, h.validator(dave).status)
+	h.requireInvariants(append(ops, dave, erin)...)
+
+	require.NoError(t, h.stageUndelegate(last, last, sei(2)))
+	h.endTwoEpochs()
+	h.requireRemoved(last)
+	require.Len(t, h.powerIndex(), int(maxRankedValidators), "removing an unranked validator leaves the index as it was")
+	h.requireInvariants(append(ops, dave, erin)...)
+}
+
+func TestAnUnrankedValidatorIsRankedOnceItsStakeOutranksTheLast(t *testing.T) {
+	h := newHarness(t, testParams)
+	ops := h.fillPowerIndex()
+	require.NoError(t, h.stageCreate(dave, sei(2), createArgsFor(dave)))
+	h.endTwoEpochs()
+	require.False(t, h.validator(dave).ranked)
+
+	require.NoError(t, h.stageDelegate(alice, dave, sei(1)))
+	h.endTwoEpochs()
+	require.True(t, h.validator(dave).ranked)
+	require.Contains(t, h.powerIndex(), dave)
+	require.False(t, h.validator(ops[len(ops)-1]).ranked, "dave takes the last ranked validator's place")
+	h.requireInvariants(append(ops, alice, dave)...)
+}
+
+func TestABondedValidatorThatLeavesTheIndexBeginsUnbonding(t *testing.T) {
+	h := newHarness(t, testParams)
+	ops := h.fillPowerIndex()
+	require.NoError(t, h.stageUndelegate(val2, val2, sei(19)))
+	require.NoError(t, h.stageCreate(erin, sei(3), createArgsFor(erin)))
+	h.endTwoEpochs()
+
+	v := h.validator(val2)
+	require.False(t, v.ranked, "val2 falls to last place, which erin takes")
+	require.Equal(t, statusUnbonding, v.status)
+	require.Equal(t, []validatorPower{{val1, 30}, {val3, 10}}, h.lastValidators())
+	h.requireInvariants(append(ops, erin)...)
 }
 
 func TestAFailingCreateHookFailsTheCall(t *testing.T) {

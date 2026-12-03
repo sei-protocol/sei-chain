@@ -16,11 +16,12 @@ import (
 )
 
 var (
-	errNoBondedPower       = errors.New("the bonded set would have no power")
-	errJailedInPowerIndex  = errors.New("jailed validator in the power index")
-	errUnknownValidator    = errors.New("validator in the bonded set or power index does not exist")
-	errPowerOverflow       = errors.New("consensus power does not fit 64 bits")
-	errRedelegationCounted = errors.New("redelegation entry was not counted")
+	errNoBondedPower        = errors.New("the bonded set would have no power")
+	errJailedInPowerIndex   = errors.New("jailed validator in the power index")
+	errUnrankedInPowerIndex = errors.New("unranked validator in the power index")
+	errUnknownValidator     = errors.New("validator in the bonded set or power index does not exist")
+	errPowerOverflow        = errors.New("consensus power does not fit 64 bits")
+	errRedelegationCounted  = errors.New("redelegation entry was not counted")
 )
 
 // endBlockBudget bounds the work one EndBlock does on each of the unbonding,
@@ -169,6 +170,8 @@ func (p Precompile) applyBondedSet(block precompiles.BlockContext, s store, para
 			return fmt.Errorf("%w: %s", errUnknownValidator, op)
 		case v.jailed:
 			return fmt.Errorf("%w: %s", errJailedInPowerIndex, op)
+		case !v.ranked:
+			return fmt.Errorf("%w: %s", errUnrankedInPowerIndex, op)
 		}
 		power := consensusPower(v.tokens)
 		if power.Sign() == 0 {

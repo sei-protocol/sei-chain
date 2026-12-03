@@ -166,7 +166,11 @@ interface IStaking {
     /// may hold at most 70 bytes of moniker, 3,000 of identity, 140 of website,
     /// 140 of securityContact and 280 of details. Commission rates are
     /// 1e18-scaled: the max rate is at most 1e18, and the rate and the max
-    /// change rate are at most the max rate. At most 200 validators may exist.
+    /// change rate are at most the max rate. When its self-delegation takes
+    /// effect the validator is ranked for the bonded set if fewer than 200
+    /// validators are ranked or it outranks the last of them, which then stops
+    /// being ranked. An unranked validator is never bonded, and is ranked the
+    /// same way when its stake next changes.
     function createValidator(
         bytes32 consensusPubkey,
         Description calldata description,

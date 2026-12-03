@@ -20,9 +20,10 @@
 // takes effect at the first epoch's end after it is made; its queues are
 // first-in first-out, so an entry never completes before one queued ahead of
 // it; it does not slash unbonding or redelegation entries; a validator is
-// created only while CreateValidatorEnabled is on, only with a self-delegation
-// worth consensus power, and only while fewer than maxValidatorRecords exist;
-// and it has no minimum commission rate.
+// created only while CreateValidatorEnabled is on and only with a
+// self-delegation worth consensus power; its power index ranks at most
+// maxRankedValidators validators, and an unranked one is never bonded; and it
+// has no minimum commission rate.
 package staking
 
 import (

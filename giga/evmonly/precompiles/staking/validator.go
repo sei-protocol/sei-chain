@@ -9,10 +9,14 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/dec"
+	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
 )
 
-// powerIndex is StakingStorage.validatorsByPower: every unjailed validator,
+// maxRankedValidators is the most validators the power index holds.
+const maxRankedValidators = 2 * uint64(chainparams.MaxBondedValidators)
+
+// powerIndex is StakingStorage.validatorsByPower: the ranked validators,
 // highest consensus power first, ties to the lower address, as x/staking's
 // power index iterates. Each operation takes the indexed power of the
 // validator it moves, so it never reads that validator's tokens.
@@ -133,16 +137,63 @@ func (p powerIndex) move(op common.Address, from, to *big.Int) error {
 	return nil
 }
 
-// setTokensAndShares stores v as op's validator with tokens and shares,
-// reordering it in the power index unless it is jailed.
+// setTokensAndShares stores v as op's validator with tokens and shares. A
+// ranked v moves to its new place in the power index, and an unranked one that
+// is not jailed is ranked if rank admits it.
 func (s store) setTokensAndShares(op common.Address, v *validator, tokens, shares *big.Int) error {
-	if !v.jailed {
+	switch {
+	case v.ranked:
 		if err := s.powerIndex().move(op, consensusPower(v.tokens), consensusPower(tokens)); err != nil {
 			return err
 		}
+	case !v.jailed:
+		ranked, err := s.rank(op, consensusPower(tokens))
+		if err != nil {
+			return err
+		}
+		v.ranked = ranked
 	}
 	v.tokens, v.delegatorShares = tokens, shares
 	s.setValidator(op, *v)
+	return nil
+}
+
+// rank adds op, which the power index does not hold, to it at power, and
+// reports whether it did. It does so when power is positive and either fewer
+// than maxRankedValidators are ranked or op ranks before the last of them,
+// which then stops being ranked.
+func (s store) rank(op common.Address, power *big.Int) (bool, error) {
+	if power.Sign() == 0 {
+		return false, nil
+	}
+	index := s.powerIndex()
+	// The cap bounds how far an epoch's end, unmetered, moves a validator
+	// through the index. Taking the last place rather than refusing op means
+	// small validators filling the index shut out nobody with more stake.
+	if n := index.len(); n >= maxRankedValidators {
+		last := index.at(n - 1)
+		if !ranksBefore(power, op, s.validatorPower(last), last) {
+			return false, nil
+		}
+		if err := s.unrank(last); err != nil {
+			return false, err
+		}
+	}
+	index.insert(op, power)
+	return true, nil
+}
+
+// unrank takes op's validator, which must be ranked, out of the power index.
+func (s store) unrank(op common.Address) error {
+	v, ok := s.validator(op)
+	if !ok {
+		return fmt.Errorf("%w: %s", errUnknownValidator, op)
+	}
+	if err := s.powerIndex().remove(op, consensusPower(v.tokens)); err != nil {
+		return err
+	}
+	v.ranked = false
+	s.setValidator(op, v)
 	return nil
 }
 
@@ -184,7 +235,7 @@ func (p Precompile) removeValidator(block precompiles.BlockContext, s store, op 
 	if v.status != statusUnbonded || v.tokens.Sign() != 0 {
 		return fmt.Errorf("%w: removing %s with status %d and %s tokens", errInvalidTransition, op, v.status, v.tokens)
 	}
-	if !v.jailed {
+	if v.ranked {
 		if err := s.powerIndex().remove(op, consensusPower(v.tokens)); err != nil {
 			return err
 		}

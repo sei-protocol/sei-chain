@@ -484,8 +484,8 @@ func requireReverts(t *testing.T, err error, want error, msgAndArgs ...interface
 // requireInvariants checks that each validator's shares are its delegations'
 // shares, each delegation's and validator's staged totals are its staged
 // operations' and leave it no fewer than zero shares, each escrow holds the
-// tokens and balances it should, and the power index holds every unjailed
-// validator in order.
+// tokens and balances it should, and the power index holds the ranked
+// validators, none of them jailed and at most maxRankedValidators, in order.
 // delegators are every account that may delegate, and every operator of a
 // validator created since genesis, whether or not it still exists.
 func (h *harness) requireInvariants(delegators ...common.Address) {
@@ -493,7 +493,7 @@ func (h *harness) requireInvariants(delegators ...common.Address) {
 	delegators = append(delegators, val1, val2, val3)
 	ops := slices.Clone(delegators)
 	bonded, notBonded := new(big.Int), new(big.Int)
-	var unjailed []common.Address
+	var ranked []common.Address
 	set := s.validatorSet()
 	for i := uint64(0); i < set.Len(); i++ {
 		op := solstorage.MemberAddress(set.At(i))
@@ -514,8 +514,9 @@ func (h *harness) requireInvariants(delegators ...common.Address) {
 		} else {
 			notBonded.Add(notBonded, v.tokens)
 		}
-		if !v.jailed {
-			unjailed = append(unjailed, op)
+		if v.ranked {
+			require.False(t, v.jailed, "ranked %s is not jailed", op)
+			ranked = append(ranked, op)
 		}
 		require.Equal(t, op, s.validatorByPubkey(v.consensusPubkey))
 	}
@@ -543,7 +544,8 @@ func (h *harness) requireInvariants(delegators ...common.Address) {
 	}
 
 	index := h.powerIndex()
-	require.ElementsMatch(t, unjailed, index, "the power index holds every unjailed validator")
+	require.ElementsMatch(t, ranked, index, "the power index holds the ranked validators")
+	require.LessOrEqual(t, uint64(len(index)), maxRankedValidators)
 	for i := 1; i < len(index); i++ {
 		a, b := index[i-1], index[i]
 		require.True(t, ranksBefore(s.validatorPower(a), a, s.validatorPower(b), b), "the power index is in rank order: %v", index)
