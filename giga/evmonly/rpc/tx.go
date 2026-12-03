@@ -103,8 +103,9 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	return result, nil
 }
 
-// historyTransactionByHash returns hash's transaction from history, or nil when the node has no history or
-// history holds no such transaction. It returns the request's error once the request has ended.
+// historyTransactionByHash returns hash's transaction from history, or nil when the node has no history,
+// history holds no such transaction, or holds it in a block above the committed head. It returns the
+// request's error once the request has ended.
 func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash) (*export.RPCTransaction, error) {
 	if api.history == nil {
 		return nil, nil
@@ -119,6 +120,10 @@ func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash
 		return nil, nil
 	default:
 		return nil, fmt.Errorf("read transaction from history: %w", err)
+	}
+	if tx.BlockNumber > utils.Clamp[uint64](committedHead(ctx, api.backend)) {
+		// A restarted node executes again blocks history already holds.
+		return nil, nil
 	}
 	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockTime, uint64(tx.Index),
 		tx.BaseFee, api.backend.EvmChainConfig())

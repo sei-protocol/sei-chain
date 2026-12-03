@@ -433,6 +433,7 @@ func TestGetTransactionByHashReadsHistoryForATransactionTheNodeDoesNotHold(t *te
 				t.Fatal("block lookup reached for a hash the node does not hold")
 				return nil, nil
 			},
+			blockNumber: func() uint64 { return 9 },
 			chainConfig: func() *params.ChainConfig { return chainConfig },
 		},
 		store: evmonly.NewMemoryReceiptStore(),
@@ -476,6 +477,33 @@ func TestGetTransactionByHashLeavesHistoryAloneForATransactionAwaitingFinalizati
 	require.NoError(t, err)
 	require.Nil(t, got)
 	require.Zero(t, history.reads)
+}
+
+func TestGetTransactionByHashLeavesOutATransactionAboveTheCommittedHead(t *testing.T) {
+	tx, _ := testSignedTransaction(t)
+	chainConfig := testChainConfig(big.NewInt(713700))
+	head := uint64(8)
+	api := &txAPI{
+		backend: &testBackend{
+			blockNumber: func() uint64 { return head },
+			chainConfig: func() *params.ChainConfig { return chainConfig },
+		},
+		store: evmonly.NewMemoryReceiptStore(),
+		history: &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
+			Tx: tx, Index: 0, BlockNumber: 9, BlockHash: common.Hash{0xb9}, BaseFee: big.NewInt(1_000_000_000),
+		}}},
+	}
+
+	// A restarted node executes again blocks history already holds.
+	got, err := api.GetTransactionByHash(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	require.Nil(t, got)
+
+	head = 9
+	got, err = api.GetTransactionByHash(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	require.NotNil(t, got, "once the node has executed the block again")
+	require.Equal(t, big.NewInt(9), got.BlockNumber.ToInt())
 }
 
 func TestGetTransactionByHashReportsAHistoryFailure(t *testing.T) {
