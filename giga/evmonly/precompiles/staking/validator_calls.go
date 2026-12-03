@@ -38,6 +38,7 @@ const commissionUpdatePeriod = uint64(24 * time.Hour)
 var keepCommissionRate = abi.MaxUint256
 
 var (
+	errCreateValidatorDisabled       = errors.New("validator creation is disabled")
 	errValidatorExists               = errors.New("validator already exists for this operator")
 	errPubkeyExists                  = errors.New("validator already exists for this consensus key")
 	errTooManyValidators             = errors.New("too many validators")
@@ -110,6 +111,22 @@ func (a createValidatorArgs) check() error {
 // createValidatorCall creates the caller's validator and stages its
 // self-delegation of the call's value, as delegateCall stages a delegation.
 func (p Precompile) createValidatorCall(ctx *precompiles.Context, s store, method *abi.Method, args []interface{}) ([]byte, error) {
+	// Creation stays off until a validator created here can take part in
+	// consensus. It joins the committee two epochs later, but nodes dial only
+	// the members their static autobahn config lists, so nobody dials it and
+	// its weight never votes. Once such weight passes a third of a committee no
+	// quorum forms again, and it cannot be unbonded out, since a committee
+	// changes only through blocks the chain executes. Any funded account could
+	// cause that, so governance turns creation on only once committee members
+	// can be found without that config.
+	//
+	// The param is read as it stands, not from the copy staking adopts at an
+	// epoch's end, so that turning creation off takes effect at once. The gate
+	// only refuses calls, so a change mid-epoch leaves what is already staged,
+	// and the epoch's projection, as they were.
+	if !chainparams.CreateValidatorEnabled(s.State) {
+		return nil, errCreateValidatorDisabled
+	}
 	a := createValidatorArgsOf(ctx, args)
 	v, err := p.createValidator(ctx.Block, s, a.operator, a.pubkey, a.minSelf, a.description, a.commission)
 	if err != nil {

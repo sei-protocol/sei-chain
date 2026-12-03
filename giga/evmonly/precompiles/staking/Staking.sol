@@ -158,8 +158,10 @@ interface IStaking {
     /// self-delegation. If the self-delegation can no longer be made when it
     /// takes effect, msg.value is refunded, and the validator is removed unless
     /// a delegation staged to it is still to take effect.
-    /// @dev consensusPubkey is an ed25519 key no other validator has.
-    /// msg.value must be at least minSelfDelegation and worth at least one unit
+    /// @dev Reverts while the params precompile's staking param
+    /// CreateValidatorEnabled is off, as it is at genesis unless the genesis
+    /// config turns it on. consensusPubkey is an ed25519 key no other
+    /// validator has. msg.value must be at least minSelfDelegation and worth at least one unit
     /// of consensus power. A description needs a field that is not empty, and
     /// may hold at most 70 bytes of moniker, 3,000 of identity, 140 of website,
     /// 140 of securityContact and 280 of details. Commission rates are

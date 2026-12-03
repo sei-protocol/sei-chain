@@ -247,6 +247,24 @@ func TestCreateValidatorWaitsForTheFirstBondedSet(t *testing.T) {
 	require.ErrorIs(t, h.edit(val1, testDescription, keepCommissionRate, new(big.Int)), errNotStarted)
 }
 
+func TestCreateValidatorFollowsCreateValidatorEnabledAsItStands(t *testing.T) {
+	params := testParams
+	params.CreateValidatorEnabled = false
+	h := newHarness(t, params)
+	h.validator(val1)
+	require.ErrorIs(t, h.stageCreate(dave, sei(1), createArgsFor(dave)), errCreateValidatorDisabled, "genesis validators are created while creation is off")
+	h.requireRemoved(dave)
+
+	h.govern("CreateValidatorEnabled", big.NewInt(1))
+	require.NoError(t, h.stageCreate(dave, sei(1), createArgsFor(dave)), "turning creation on acts before the epoch ends")
+
+	h.govern("CreateValidatorEnabled", new(big.Int))
+	require.ErrorIs(t, h.stageCreate(erin, sei(1), createArgsFor(erin)), errCreateValidatorDisabled, "so does turning it off")
+	h.requireRemoved(erin)
+	require.NoError(t, h.edit(dave, testDescription, keepCommissionRate, new(big.Int)), "an existing validator is still edited")
+	h.requireInvariants(dave)
+}
+
 func TestAPendingCreateBlocksASecondOne(t *testing.T) {
 	h := newHarness(t, testParams)
 	require.NoError(t, h.stageCreate(dave, sei(5), createArgsFor(dave)))

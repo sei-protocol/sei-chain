@@ -27,13 +27,14 @@ var (
 )
 
 // parityParams bond three validators, unbond over thirty seconds, allow three
-// entries, and cap a validator at half the bonded power.
+// entries, cap a validator at half the bonded power, and allow createValidator.
 var parityParams = chainparams.Staking{
 	UnbondingTime:                      30 * second,
 	MaxValidators:                      3,
 	MaxEntries:                         3,
 	MaxVotingPowerRatio:                new(big.Int).Div(dec.One(), big.NewInt(2)),
 	MaxVotingPowerEnforcementThreshold: big.NewInt(1),
+	CreateValidatorEnabled:             true,
 }
 
 // newParityPair starts val1 to val4 self-delegating 30, 25, 20 and 15 SEI, with

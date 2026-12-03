@@ -1,7 +1,7 @@
 // Package staking is the EVM-only staking precompile. Its ABI is Staking.sol
 // and its state is docs/giga-storage/StakingStorage.sol, held as contract
 // storage at Address. It applies its own copy of the params precompile's
-// staking subspace.
+// staking subspace, except CreateValidatorEnabled, which it reads as it stands.
 //
 // It serves createValidator, editValidator, delegate, redelegate and
 // undelegate, and queries of validators, delegations, unbonding delegations,
@@ -20,8 +20,9 @@
 // takes effect at the first epoch's end after it is made; its queues are
 // first-in first-out, so an entry never completes before one queued ahead of
 // it; it does not slash unbonding or redelegation entries; a validator is
-// created only with a self-delegation worth consensus power, and only while
-// fewer than maxValidatorRecords exist; and it has no minimum commission rate.
+// created only while CreateValidatorEnabled is on, only with a self-delegation
+// worth consensus power, and only while fewer than maxValidatorRecords exist;
+// and it has no minimum commission rate.
 package staking
 
 import (

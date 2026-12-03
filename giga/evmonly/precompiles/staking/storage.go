@@ -95,7 +95,8 @@ func at(base common.Hash, m member) common.Hash {
 	return solstorage.Offset(base, m.slot)
 }
 
-// params returns the params staking applies.
+// params returns the params staking applies, all but CreateValidatorEnabled,
+// which createValidatorCall reads from the params precompile.
 func (s store) params() chainparams.Staking {
 	base := solstorage.Slot(slotParams)
 	return chainparams.Staking{

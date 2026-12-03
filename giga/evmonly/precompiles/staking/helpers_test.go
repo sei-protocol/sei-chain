@@ -144,14 +144,15 @@ func sei(n int64) *big.Int {
 	return new(big.Int).Mul(big.NewInt(n), powerReduction)
 }
 
-// testParams bond two validators, unbond over 100 seconds, and leave the
-// voting power ratio unenforced.
+// testParams bond two validators, unbond over 100 seconds, leave the voting
+// power ratio unenforced, and allow createValidator.
 var testParams = chainparams.Staking{
 	UnbondingTime:                      100 * second,
 	MaxValidators:                      2,
 	MaxEntries:                         7,
 	MaxVotingPowerRatio:                dec.One(),
 	MaxVotingPowerEnforcementThreshold: new(big.Int),
+	CreateValidatorEnabled:             true,
 }
 
 // testGasLimit is the gas limit of the harness's blocks.

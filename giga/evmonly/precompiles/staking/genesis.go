@@ -27,6 +27,9 @@ func DefaultParams() chainparams.Staking {
 		MaxEntries:                         7,
 		MaxVotingPowerRatio:                big.NewInt(200_000_000_000_000_000),
 		MaxVotingPowerEnforcementThreshold: big.NewInt(1_000_000),
+		// Off until committee members can be found without the static autobahn
+		// config: see the gate in createValidatorCall.
+		CreateValidatorEnabled: false,
 	}
 }
 

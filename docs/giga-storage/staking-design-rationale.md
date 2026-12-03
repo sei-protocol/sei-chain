@@ -440,6 +440,17 @@ and minimum self-delegation at once, since none of them is stake or power. At
 most twice as many validators as a committee holds may exist, which bounds how
 far an epoch's end, unmetered, moves a validator through the power index.
 
+`createValidator` is refused while the params precompile's staking param
+`CreateValidatorEnabled` is off, as it is at genesis. A created validator joins
+the committee, but nodes dial only the members their static autobahn config
+lists, so nobody dials it and its weight never votes. More than a third of a
+committee's weight held that way stops every quorum for good, since a committee
+changes only through blocks the chain executes, so creation stays off until
+committee members can be found without that config. Staking reads the param as
+it stands rather than from the copy it adopts at an epoch's end, so turning
+creation off acts at once; the gate only refuses calls, so flipping it leaves
+what is staged, and the projection, as they were.
+
 ### Where the structures don't carry over
 
 Each of these is a place where slot storage, or a deliberate simplification,
