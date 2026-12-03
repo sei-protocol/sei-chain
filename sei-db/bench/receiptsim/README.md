@@ -7,7 +7,7 @@ a run can measure one read in isolation, or several at once.
 ## Running
 
 ```bash
-./run.sh config/logs.json
+./run.sh config/eth_getLogs.json
 ```
 
 `run.sh` builds the binary into `bin/` and runs it with the config file. Fields the file leaves out keep the
@@ -25,11 +25,11 @@ Each config gives one kind of client a count and leaves the others at 0, and has
 LittDB an 8 GiB write cache (`LittWriteCacheSize`). `debug.json` is a short local smoke run with two clients of
 every kind, to edit as needed.
 
-| Config                     | Store method         | Each read                                                                  |
-|----------------------------|----------------------|----------------------------------------------------------------------------|
-| `block-receipts.json`      | `GetBlockReceipts()` | the next block, from the head the client started at                        |
-| `logs.json`                | `FilterLogs()`       | every log of the next block, with empty criteria                           |
-| `transaction-receipt.json` | `GetReceipt()`       | a random transaction in the last `TransactionReceiptLookbackBlocks` blocks |
+| Config                           | Store method         | Each read                                                                  |
+|----------------------------------|----------------------|----------------------------------------------------------------------------|
+| `eth_getBlockReceipts.json`      | `GetBlockReceipts()` | the next block, from the head the client started at                        |
+| `eth_getLogs.json`               | `FilterLogs()`       | every log of the next block, with empty criteria                           |
+| `eth_getTransactionReceipt.json` | `GetReceipt()`       | a random transaction in the last `TransactionReceiptLookbackBlocks` blocks |
 
 - **Block clients** start at the head and read every block in order. A client that has caught up waits for the
   next block, so every client wakes together when one lands, as clients chasing the tip of a chain do.
