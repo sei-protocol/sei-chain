@@ -8,12 +8,15 @@ import (
 	"math/big"
 	"runtime/debug"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/sei-protocol/seilog"
 	"go.opentelemetry.io/otel/sdk/trace"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -199,7 +202,7 @@ func makeEVMApplication(
 	}
 	customPrecompiles, err := evmOnlyCustomPrecompiles(committee, validators, giga.Execution.UnsafeSkipUpgrades)
 	if err != nil {
-		return nil, nil, stateSyncStart{}, fmt.Errorf("load EVM-only governance: %w", err)
+		return nil, nil, stateSyncStart{}, fmt.Errorf("load EVM-only governance and staking: %w", err)
 	}
 	logger.Info("Autobahn EVM-only execution enabled with disk-backed Giga storage")
 	app, err := evmonlyapp.NewEVMOnlyApplication(
@@ -261,7 +264,8 @@ func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeig
 
 // evmOnlyCustomPrecompiles returns the gov precompile registry when the
 // committee sets evm_governance, with each validator's evm_voter voting at that
-// validator's power, skipping upgrade plans at skipUpgradeHeights.
+// validator's power, skipping upgrade plans at skipUpgradeHeights, and running
+// staking from its evm_staking genesis when that is set.
 func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, skipUpgradeHeights []uint64) (utils.Option[precompiles.Registry], error) {
 	governance, ok := fc.EVMGovernance.Get()
 	if !ok {
@@ -275,10 +279,74 @@ func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.Co
 	if err != nil {
 		return utils.None[precompiles.Registry](), err
 	}
+	stakingGenesis, err := evmOnlyStakingGenesis(fc)
+	if err != nil {
+		return utils.None[precompiles.Registry](), err
+	}
 	return utils.Some(evmonlyapp.NewGovRegistry(params, governance.StartingProposalID, electorate, evmonlyapp.GovUpgrades{
 		Applied:     governance.AppliedUpgrades,
 		SkipHeights: skipUpgradeHeights,
-	})), nil
+	}, stakingGenesis)), nil
+}
+
+// evmOnlyStakingGenesis returns the staking genesis evm_staking describes, with
+// each validator staking its evm_stake under its validator_key, or None when
+// evm_staking is absent. It fails when staking's Genesis.Validate refuses that
+// genesis, or when evm_alloc is set and does not pay a validator's
+// self-delegation.
+func evmOnlyStakingGenesis(fc *config.AutobahnFileConfig) (utils.Option[staking.Genesis], error) {
+	stakingConfig, ok := fc.EVMStaking.Get()
+	if !ok {
+		return utils.None[staking.Genesis](), nil
+	}
+	genesis := staking.Genesis{Params: staking.DefaultParams(), Validators: make([]staking.GenesisValidator, 0, len(fc.Validators))}
+	if p, ok := stakingConfig.Params.Get(); ok {
+		params, err := p.Staking()
+		if err != nil {
+			return utils.None[staking.Genesis](), err
+		}
+		genesis.Params = params
+	}
+	for _, v := range fc.Validators {
+		stake, ok := v.EVMStake.Get()
+		if !ok {
+			return utils.None[staking.Genesis](), fmt.Errorf("validator %s is missing evm_stake", v.ValidatorKey)
+		}
+		genesis.Validators = append(genesis.Validators, staking.GenesisValidator{
+			Operator:          stake.Operator,
+			ConsensusPubkey:   common.BytesToHash(v.ValidatorKey.Bytes()),
+			SelfDelegation:    (*uint256.Int)(&stake.SelfDelegation).ToBig(),
+			MinSelfDelegation: (*uint256.Int)(&stake.MinSelfDelegation).ToBig(),
+		})
+	}
+	// Validate also requires every validator to bond at the first block, so the
+	// committee staking derives starts as the configured one.
+	if err := genesis.Validate(); err != nil {
+		return utils.None[staking.Genesis](), err
+	}
+	if err := checkEVMAllocPaysSelfDelegations(fc, genesis.Validators); err != nil {
+		return utils.None[staking.Genesis](), err
+	}
+	return utils.Some(genesis), nil
+}
+
+// checkEVMAllocPaysSelfDelegations requires, when fc sets evm_alloc, that it
+// gives each validator's operator at least its self-delegation.
+func checkEVMAllocPaysSelfDelegations(fc *config.AutobahnFileConfig, validators []staking.GenesisValidator) error {
+	alloc, ok := fc.EVMGenesisAlloc().Get()
+	if !ok {
+		return nil
+	}
+	for _, v := range validators {
+		balance := new(big.Int)
+		if b := alloc[v.Operator].Balance; b != nil {
+			balance = b.ToBig()
+		}
+		if balance.Cmp(v.SelfDelegation) < 0 {
+			return fmt.Errorf("operator %s holds %s wei in evm_alloc, less than its self_delegation %s", v.Operator, balance, v.SelfDelegation)
+		}
+	}
+	return nil
 }
 
 func evmOnlyGenesisElectorate(fc *config.AutobahnFileConfig, weights abevm.CommitteeWeights) (gov.GenesisElectorate, error) {
