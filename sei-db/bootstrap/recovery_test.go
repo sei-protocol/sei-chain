@@ -650,7 +650,7 @@ func TestOpenArchiveRefusesARollbackWindowShorterThanItsLag(t *testing.T) {
 	cfg := &config.GigaStorageConfig{
 		// Nothing listens here, so an archive that passes the check fails to connect instead.
 		ArchiveConfig:        &clickhouse.Config{Addr: "127.0.0.1:1", Database: "archive"},
-		AppHashBuilderConfig: &builder.AppHashBuilderConfig{ChainID: 713715},
+		AppHashBuilderConfig: &builder.AppHashBuilderConfig{ChainID: 713715, GigaActivationHeight: 1},
 		PruningConfig:        &config.StorageGarbageCollectorConfig{RollbackWindow: chstore.MaxLag - 1},
 	}
 	_, _, err := openArchive(t.Context(), cfg, 1)

@@ -316,7 +316,7 @@ func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first uint6
 		return nil, nil, fmt.Errorf("the rollback window of %d blocks is shorter than the %d blocks the archive can "+
 			"trail the node by, so a node could not roll back to the archive after a crash", window, chstore.MaxLag)
 	}
-	reader, err := chstore.OpenReader(*cfg.ArchiveConfig)
+	reader, err := chstore.OpenReader(*cfg.ArchiveConfig, cfg.AppHashBuilderConfig.GigaActivationHeight)
 	if err != nil {
 		return nil, nil, err
 	}

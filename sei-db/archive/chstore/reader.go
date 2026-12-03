@@ -51,34 +51,25 @@ LIMIT 1`
 const firstBlockQuery = `SELECT
     toUInt64(ifNull((SELECT start_block FROM ` + tableCommits + ` WHERE committed ORDER BY end_block LIMIT 1), 0)) AS first`
 
-// accountChangesQuery returns the newest block at or below {block} that changed account {address}, and the
-// oldest block after {block} and at or below {head} that changed it, each 0 when there is none.
-const accountChangesQuery = `WITH
+// accountChangeQuery returns the newest block at or below {block} that changed account {address}, or 0 when
+// there is none.
+const accountChangeQuery = `WITH
     BLAKE3(unhex({address:String})) AS key,
     reinterpretAsUInt64(reverse(substring(key, 1, 8))) AS key_hi,
     reinterpretAsUInt64(reverse(substring(key, 9, 8))) AS key_lo
-SELECT
-    toUInt64(ifNull((SELECT block_number FROM ` + tableAccountHistory + `
-        WHERE k_hi = key_hi AND k_lo = key_lo AND block_number <= {block:UInt64}
-        ORDER BY block_number DESC LIMIT 1), 0)) AS changed,
-    toUInt64(ifNull((SELECT block_number FROM ` + tableAccountHistory + `
-        WHERE k_hi = key_hi AND k_lo = key_lo AND block_number > {block:UInt64} AND block_number <= {head:UInt64}
-        ORDER BY block_number LIMIT 1), 0)) AS later`
+SELECT toUInt64(ifNull((SELECT block_number FROM ` + tableAccountHistory + `
+    WHERE k_hi = key_hi AND k_lo = key_lo AND block_number <= {block:UInt64}
+    ORDER BY block_number DESC LIMIT 1), 0)) AS changed`
 
-// storageChangesQuery returns the newest block at or below {block} that changed slot {slot} of account
-// {address}, and the oldest block after {block} and at or below {head} that changed it, each 0 when there is
-// none.
-const storageChangesQuery = `WITH
+// storageChangeQuery returns the newest block at or below {block} that changed slot {slot} of account
+// {address}, or 0 when there is none.
+const storageChangeQuery = `WITH
     BLAKE3(concat(unhex({address:String}), unhex({slot:String}))) AS key,
     reinterpretAsUInt64(reverse(substring(key, 1, 8))) AS key_hi,
     reinterpretAsUInt64(reverse(substring(key, 9, 8))) AS key_lo
-SELECT
-    toUInt64(ifNull((SELECT block_number FROM ` + tableStorageHistory + `
-        WHERE k_hi = key_hi AND k_lo = key_lo AND block_number <= {block:UInt64}
-        ORDER BY block_number DESC LIMIT 1), 0)) AS changed,
-    toUInt64(ifNull((SELECT block_number FROM ` + tableStorageHistory + `
-        WHERE k_hi = key_hi AND k_lo = key_lo AND block_number > {block:UInt64} AND block_number <= {head:UInt64}
-        ORDER BY block_number LIMIT 1), 0)) AS later`
+SELECT toUInt64(ifNull((SELECT block_number FROM ` + tableStorageHistory + `
+    WHERE k_hi = key_hi AND k_lo = key_lo AND block_number <= {block:UInt64}
+    ORDER BY block_number DESC LIMIT 1), 0)) AS changed`
 
 // accountQuery returns the state of account {address} that block {block} left.
 const accountQuery = `SELECT nonce, balance, code_hash
@@ -98,6 +89,8 @@ const codeQuery = `SELECT code FROM ` + tableCode + ` WHERE code_hash = unhex({h
 // Reader reads the blocks the archive has committed. It is safe for concurrent use.
 type Reader struct {
 	client *clickhouse.Client
+	// chainFirst is the chain's first block.
+	chainFirst uint64
 	// head is the newest block the archive has committed, as SetHead last recorded it.
 	head atomic.Uint64
 	// first is the archive's first block, or 0 until a read finds the archive's start.
@@ -106,14 +99,14 @@ type Reader struct {
 
 var _ archive.ArchivalReader = (*Reader)(nil)
 
-// OpenReader returns a reader of the archive in cfg, which connects when a read needs it. It reads no block
-// until SetHead records one.
-func OpenReader(cfg clickhouse.Config) (*Reader, error) {
+// OpenReader returns a reader of the archive in cfg of a chain whose first block is chainFirst, which connects
+// when a read needs it. It reads no block until SetHead records one.
+func OpenReader(cfg clickhouse.Config, chainFirst uint64) (*Reader, error) {
 	client, err := clickhouse.Open(cfg, clickhouse.Options{Name: "sei-archive-reader", MaxConns: readerConns})
 	if err != nil {
 		return nil, err
 	}
-	return &Reader{client: client}, nil
+	return &Reader{client: client, chainFirst: chainFirst}, nil
 }
 
 // SetHead records block as the newest block the archive has committed. The reader reads no block above it.
@@ -230,17 +223,20 @@ func bigFromU256(v proto.UInt256) *big.Int {
 }
 
 // AccountAt returns addr's account after block, and the newest block the archive holds. It returns
-// archive.ErrUnchanged when no block the archive holds changed the account, and archive.ErrNotFound when the
-// archive does not hold block or the account's state after it. It gives up after lookupTimeout.
+// archive.ErrUnchanged or archive.ErrNotFound as archive.ArchivalReader's AccountAt does, and gives up after
+// lookupTimeout.
 func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	changed, newest, err := r.changeAt(ctx, accountChangesQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, block)
+	changed, head, err := r.changeAt(ctx, accountChangeQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, block)
 	if err != nil {
-		return gigatypes.Account{}, newest, err
+		return gigatypes.Account{}, head, err
+	}
+	if changed == 0 {
+		return gigatypes.Account{CodeHash: gigatypes.EmptyCodeHash}, head, nil
 	}
 	account, err := r.readAccount(ctx, addr, changed)
-	return account, newest, err
+	return account, head, err
 }
 
 // StorageAt returns the value at slot in addr's storage after block, and the newest block the archive holds.
@@ -248,15 +244,15 @@ func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block uint6
 func (r *Reader) StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	changed, newest, err := r.changeAt(ctx, storageChangesQuery, map[string]any{
+	changed, head, err := r.changeAt(ctx, storageChangeQuery, map[string]any{
 		"address": hex.EncodeToString(addr[:]),
 		"slot":    hex.EncodeToString(slot[:]),
 	}, block)
-	if err != nil {
-		return common.Hash{}, newest, err
+	if err != nil || changed == 0 {
+		return common.Hash{}, head, err
 	}
 	value, err := r.readStorage(ctx, addr, slot, changed)
-	return value, newest, err
+	return value, head, err
 }
 
 // Code returns the bytecode whose hash is codeHash, or archive.ErrNotFound when the archive holds none. It
@@ -292,11 +288,10 @@ func (r *Reader) Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
 }
 
 // changeAt returns the newest block at or below block in which the account or slot that key's parameters
-// name changed, as the history table of query records it, and the newest block the archive holds. It returns
-// archive.ErrUnchanged or archive.ErrNotFound as AccountAt does.
+// name changed, as the history table of query records it, and the newest block the archive holds. It returns 0
+// when the state after block is the empty one the chain started with, and archive.ErrUnchanged or
+// archive.ErrNotFound as AccountAt does.
 func (r *Reader) changeAt(ctx context.Context, query string, key map[string]any, block uint64) (uint64, uint64, error) {
-	// The head is read before the key's changes. Every change at or below it is then visible, and a batch
-	// committed in between lies above it, so it cannot make a changed key read as unchanged.
 	head := r.head.Load()
 	first, err := r.firstBlock(ctx)
 	if err != nil {
@@ -305,21 +300,36 @@ func (r *Reader) changeAt(ctx context.Context, query string, key map[string]any,
 	if block < first || block > head {
 		return 0, head, archive.ErrNotFound
 	}
-	params := map[string]any{"block": block, "head": head}
-	maps.Copy(params, key)
-	changes, err := r.uint64Row(ctx, query, params, "changed", "later")
+	changed, err := r.newestChange(ctx, query, key, block)
+	if changed != 0 || err != nil {
+		return changed, head, err
+	}
+	if first == r.chainFirst {
+		// The archive holds every change since the chain started with no state.
+		return 0, head, nil
+	}
+	// The state after block is the one from before the archive's first block. It is known only when no block up
+	// to the head changed it either, as it is then the state after the head.
+	latest, err := r.newestChange(ctx, query, key, head)
 	if err != nil {
-		return 0, head, fmt.Errorf("read the changes around block %d from the archive: %w", block, err)
+		return 0, head, err
 	}
-	switch changed, later := changes[0], changes[1]; {
-	case changed != 0:
-		return changed, head, nil
-	case later == 0:
+	if latest == 0 {
 		return 0, head, archive.ErrUnchanged
-	default:
-		// The state changed after block, so the state after block is the one before the archive's first block.
-		return 0, head, archive.ErrNotFound
 	}
+	return 0, head, archive.ErrNotFound
+}
+
+// newestChange returns the newest block at or below block in which the account or slot that key's parameters
+// name changed, as the history table of query records it, or 0 when there is none.
+func (r *Reader) newestChange(ctx context.Context, query string, key map[string]any, block uint64) (uint64, error) {
+	params := map[string]any{"block": block}
+	maps.Copy(params, key)
+	row, err := r.uint64Row(ctx, query, params, "changed")
+	if err != nil {
+		return 0, fmt.Errorf("read the newest change up to block %d from the archive: %w", block, err)
+	}
+	return row[0], nil
 }
 
 // firstBlock returns the archive's first block, or 0 when it has recorded no start. It reads it from the

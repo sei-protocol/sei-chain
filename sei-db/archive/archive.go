@@ -29,7 +29,8 @@ type ArchivalStore interface {
 var (
 	// ErrNotFound reports that an archive does not hold what was read.
 	ErrNotFound = errors.New("not found in the archive")
-	// ErrUnchanged reports that no block an archive holds changed the state read.
+	// ErrUnchanged reports that no block an archive holds changed the state read, in an archive that starts after
+	// the chain's first block.
 	ErrUnchanged = errors.New("unchanged in the archive")
 )
 
@@ -39,9 +40,9 @@ type ArchivalReader interface {
 	// committed none. A hash found at several locations resolves to the earliest.
 	TransactionByHash(ctx context.Context, hash common.Hash) (*Transaction, error)
 	// AccountAt returns addr's account after block, and the newest block the archive holds. It returns
-	// ErrUnchanged when no block the archive holds changed the account, which then holds after block what it
-	// holds after the newest one, and ErrNotFound when the archive does not hold block or the account's state
-	// after it.
+	// ErrUnchanged when the archive starts after the chain's first block and no block it holds changed the
+	// account, which then holds after block what it holds after the newest one. It returns ErrNotFound when the
+	// archive does not hold block or the account's state after it.
 	AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error)
 	// StorageAt returns the value at slot in addr's storage after block, the zero hash for a cleared slot, and
 	// the newest block the archive holds. It fails as AccountAt does.

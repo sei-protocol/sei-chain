@@ -18,10 +18,10 @@ import (
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
-// testReader returns a reader of the archive in cfg whose newest committed block is head, closed when the
-// test ends.
+// testReader returns a reader of the archive in cfg of a chain whose first block is 1, with head as the newest
+// committed block, closed when the test ends.
 func testReader(t *testing.T, cfg clickhouse.Config, head uint64) *Reader {
-	r, err := OpenReader(cfg)
+	r, err := OpenReader(cfg, 1)
 	require.NoError(t, err)
 	r.SetHead(head)
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
@@ -174,13 +174,12 @@ func TestAccountAt(t *testing.T) {
 	require.Equal(t, gigatypes.Account{CodeHash: crypto.Keccak256Hash(contractOf(1).Account.Code)}, got,
 		"the state block 1 left")
 
-	_, _, err = r.AccountAt(t.Context(), contractOf(3).Address, 2)
-	require.ErrorIs(t, err, archive.ErrNotFound, "a state from before the archive, changed later")
-
-	// An account never changed, or changed only past the newest commit.
-	for _, addr := range []common.Address{{0x99}, contractOf(4).Address} {
-		_, newest, err = r.AccountAt(t.Context(), addr, 2)
-		require.ErrorIs(t, err, archive.ErrUnchanged, "%s", addr)
+	// The archive starts at the chain's first block, so an account first changed later, never changed, or
+	// changed only past the newest commit is the empty account the chain started with.
+	for _, addr := range []common.Address{contractOf(3).Address, {0x99}, contractOf(4).Address} {
+		got, newest, err = r.AccountAt(t.Context(), addr, 2)
+		require.NoError(t, err, "%s", addr)
+		require.Equal(t, gigatypes.Account{CodeHash: ethtypes.EmptyCodeHash}, got, "%s", addr)
 		require.Equal(t, uint64(3), newest)
 	}
 
@@ -224,6 +223,14 @@ func TestAccountAtAroundTheArchivesFirstBlock(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(12), got.Nonce, "the nonce block 5 left")
 	require.Equal(t, uint64(6), newest)
+
+	// The archive starts after the chain's first block, so it holds an account's state before its first block
+	// only when no block it holds changed the account.
+	_, newest, err = r.AccountAt(t.Context(), common.Address{0x99}, 5)
+	require.ErrorIs(t, err, archive.ErrUnchanged, "an account no block of the archive changed")
+	require.Equal(t, uint64(6), newest)
+	_, _, err = r.AccountAt(t.Context(), contractOf(6).Address, 5)
+	require.ErrorIs(t, err, archive.ErrNotFound, "an account the archive changes only after block 5")
 }
 
 func TestStorageAtFailsOnAChangeOfAnotherSlotWithTheSameKey(t *testing.T) {
@@ -257,10 +264,12 @@ func TestStorageAt(t *testing.T) {
 	require.Zero(t, got, "a cleared slot")
 
 	later := testBlock(3).Changes.Storage[0]
-	_, _, err = r.StorageAt(t.Context(), later.Address, later.Key, 2)
-	require.ErrorIs(t, err, archive.ErrNotFound, "a value from before the archive, changed later")
-	_, newest, err := r.StorageAt(t.Context(), written.Address, common.Hash{0x99}, 2)
-	require.ErrorIs(t, err, archive.ErrUnchanged)
+	got, _, err = r.StorageAt(t.Context(), later.Address, later.Key, 2)
+	require.NoError(t, err)
+	require.Zero(t, got, "a slot first changed later")
+	got, newest, err := r.StorageAt(t.Context(), written.Address, common.Hash{0x99}, 2)
+	require.NoError(t, err)
+	require.Zero(t, got, "a slot never changed")
 	require.Equal(t, uint64(3), newest)
 }
 

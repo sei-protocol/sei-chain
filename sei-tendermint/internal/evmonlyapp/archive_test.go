@@ -2,13 +2,16 @@ package evmonlyapp
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"errors"
+	"math/big"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/ClickHouse/ch-go"
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
@@ -17,6 +20,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
+	"github.com/sei-protocol/sei-chain/sei-db/archive/chstore"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -38,15 +42,28 @@ func dropArchiveTestDatabase(t *testing.T, cfg clickhouse.Config) {
 	require.NoError(t, client.Do(context.Background(), ch.Query{Body: "DROP DATABASE IF EXISTS " + archiveTestDatabase + " SYNC"}))
 }
 
-// newArchivedTestApp returns an initialized application of a chain with alloc, which writes its blocks to an
-// empty archive on the package's ClickHouse server and holds the state after its newest block only.
-func newArchivedTestApp(t *testing.T, alloc utils.Option[GenesisAlloc]) *evmOnlyApplication {
+// emptyArchiveTestConfig returns the config of an empty archive on the package's ClickHouse server, which is
+// dropped when the test ends.
+func emptyArchiveTestConfig(t *testing.T) clickhouse.Config {
 	t.Helper()
 	addr, password := clickhouse.TestServer(t)
 	archiveConfig := clickhouse.Config{Addr: addr, Database: archiveTestDatabase, User: "default", Password: password}
 	dropArchiveTestDatabase(t, archiveConfig)
 	t.Cleanup(func() { dropArchiveTestDatabase(t, archiveConfig) })
+	return archiveConfig
+}
 
+// newArchivedTestApp returns an initialized application of a chain with alloc, which writes its blocks to an
+// empty archive on the package's ClickHouse server and holds the state after its newest block only.
+func newArchivedTestApp(t *testing.T, alloc utils.Option[GenesisAlloc]) *evmOnlyApplication {
+	t.Helper()
+	return openArchivedTestApp(t, emptyArchiveTestConfig(t), alloc)
+}
+
+// openArchivedTestApp returns an initialized application of a chain with alloc, which writes its blocks to the
+// archive in archiveConfig and holds the state after its newest block only.
+func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, alloc utils.Option[GenesisAlloc]) *evmOnlyApplication {
+	t.Helper()
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
 	storageConfig.EVMChainID = evmOnlyTestChainID
@@ -65,6 +82,25 @@ func newArchivedTestApp(t *testing.T, alloc utils.Option[GenesisAlloc]) *evmOnly
 	t.Cleanup(func() { closeEVMOnlyTestApp(t, app, storage) })
 	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
 	return app.(*evmOnlyApplication)
+}
+
+// signedArchiveTestTx signs key's transaction nonce, which sends 1 wei to to, or to the contract that data
+// creates when to is nil.
+func signedArchiveTestTx(t *testing.T, key *ecdsa.PrivateKey, nonce uint64, to *common.Address, data []byte) []byte {
+	t.Helper()
+	tx := ethtypes.NewTx(&ethtypes.LegacyTx{
+		Nonce:    nonce,
+		GasPrice: big.NewInt(evmOnlyMinGasPrice),
+		Gas:      200_000,
+		To:       to,
+		Value:    big.NewInt(1),
+		Data:     data,
+	})
+	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evmOnlyTestChainID)), key)
+	require.NoError(t, err)
+	raw, err := signed.MarshalBinary()
+	require.NoError(t, err)
+	return raw
 }
 
 // awaitArchive waits until app's archive holds every block up to block.
@@ -133,7 +169,7 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 		require.Equal(t, want.value, value, "contract slot after block %d", height)
 	}
 
-	// No block changed this account, so it holds after block 1 what it holds after the archive's newest block.
+	// No block changed this account, so it holds after block 1 the empty state the chain started with.
 	nonce, err := app.EvmNonceAt(common.Address{0xaa}, 1)
 	require.NoError(t, err)
 	require.Zero(t, nonce)
@@ -144,6 +180,94 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 	_, err = app.EvmBalanceAt(sender, 0)
 	require.ErrorIs(t, err, abevm.ErrPruned)
 	require.ErrorContains(t, err, "the EVM state after block 0 is held neither by this node nor by the archive")
+}
+
+// An account or slot that a block after height first sets holds after height, as the archive serves it, the
+// empty state the chain started with.
+func TestStateFirstSetAfterAPrunedHeightIsEmptyThere(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	app := newArchivedTestApp(t, utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+		sender: {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
+	}}))
+	funded, contract, slot := common.Address{0xf0}, crypto.CreateAddress(sender, 2), common.BigToHash(big.NewInt(2))
+	// Sets slot to 1, then deploys evmOnlyTestInitCode's contract.
+	initCode := append([]byte{0x60, 0x01, 0x60, 0x02, 0x55}, evmOnlyTestInitCode...)
+
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)))
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2,
+		signedArchiveTestTx(t, key, 1, &funded, nil),
+		signedArchiveTestTx(t, key, 2, nil, initCode)))
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
+	awaitArchive(t, app, 3)
+
+	// Block 2 set them.
+	balance, err := app.EvmBalanceAt(funded, 2)
+	require.NoError(t, err)
+	require.Equal(t, *uint256.NewInt(1), balance)
+	code, err := app.EvmCodeAt(contract, 2)
+	require.NoError(t, err)
+	require.Equal(t, []byte{0xfe}, code)
+	value, err := app.EvmStorageAt(contract, slot, 2)
+	require.NoError(t, err)
+	require.Equal(t, common.BigToHash(big.NewInt(1)), value)
+
+	balance, err = app.EvmBalanceAt(funded, 1)
+	require.NoError(t, err)
+	require.Zero(t, balance.Sign(), "a balance first credited in block 2")
+	nonce, err := app.EvmNonceAt(contract, 1)
+	require.NoError(t, err)
+	require.Zero(t, nonce, "an account created in block 2")
+	code, err = app.EvmCodeAt(contract, 1)
+	require.NoError(t, err)
+	require.Nil(t, code, "a contract created in block 2")
+	value, err = app.EvmStorageAt(contract, slot, 1)
+	require.NoError(t, err)
+	require.Zero(t, value, "a slot first set in block 2")
+}
+
+// An archive that starts after the chain's first block does not hold the state before that block. It serves
+// what no block it holds changed from this node's state after its newest block.
+func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	contract, slot, funded := common.Address{0xc0}, common.Hash{0x02}, common.Address{0xf0}
+	archiveConfig := emptyArchiveTestConfig(t)
+	// The archive starts at block 3, as one enabled on a node that has executed blocks 1 and 2 does.
+	exporter, err := chstore.StartExporter(t.Context(), archiveConfig, evmOnlyTestChainID, 3, nil)
+	require.NoError(t, err)
+	require.NoError(t, exporter.Close())
+	app := openArchivedTestApp(t, archiveConfig, utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+		sender:   {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
+		contract: genesisTestContract(),
+	}}))
+
+	for height := int64(1); height <= 3; height++ {
+		tx := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, uint64(height-1)) //nolint:gosec // G115: test heights are positive.
+		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, height, tx))
+	}
+	senderNonce := app.EvmNonce(sender)
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 4, signedArchiveTestTx(t, key, 3, &funded, nil)))
+	awaitArchive(t, app, 4)
+
+	nonce, err := app.EvmNonceAt(sender, 3)
+	require.NoError(t, err)
+	require.Equal(t, senderNonce, nonce, "a nonce block 3 changed")
+
+	code, err := app.EvmCodeAt(contract, 3)
+	require.NoError(t, err)
+	require.Equal(t, genesisTestCode, code, "code no block the archive holds changed")
+	value, err := app.EvmStorageAt(contract, slot, 3)
+	require.NoError(t, err)
+	require.Equal(t, common.Hash{0x01}, value, "a slot no block the archive holds changed")
+
+	_, err = app.EvmBalanceAt(funded, 3)
+	require.ErrorIs(t, err, abevm.ErrPruned, "a balance first credited in block 4, after the archive's first block")
+	require.ErrorContains(t, err, "the EVM state after block 3 is held neither by this node nor by the archive")
+	_, err = app.EvmNonceAt(sender, 2)
+	require.ErrorIs(t, err, abevm.ErrPruned, "a block before the archive's first")
 }
 
 // Without a genesis alloc, every account the store holds nothing for has evmOnlyBaseBalance, which the archive
