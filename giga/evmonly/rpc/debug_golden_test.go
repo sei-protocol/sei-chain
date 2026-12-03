@@ -328,7 +328,7 @@ func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 	first := fixture.Blocks[0]
 	parentCtx := evmOnlyReplayContext(chainID, first)
 	parentCtx.Number--
-	parentCtx.Time--
+	parentCtx.UnixNano -= uint64(time.Second)
 	parentCtx.ParentHash = common.Hash{}
 	parentCtx.BlockHash = first.Header.ParentHash
 	backend := &traceReplayBackend{
@@ -394,8 +394,8 @@ func (b *traceReplayBackend) BlockByNumber(ctx context.Context, height utils.Opt
 	return b.replayBackend.BlockByNumber(ctx, height)
 }
 
-func (b *traceReplayBackend) EvmBlockContext(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
-	blockCtx, err := b.contextFor(header)
+func (b *traceReplayBackend) EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
+	blockCtx, err := b.contextFor(block)
 	if err != nil {
 		return vm.BlockContext{}, err
 	}
@@ -413,24 +413,24 @@ func (b *traceReplayBackend) EvmStateAt(ctx context.Context, height int64) (vm.S
 	return b.executor.ViewState(view), view.Close, nil
 }
 
-func (b *traceReplayBackend) EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
-	blockCtx, err := b.contextFor(header)
+func (b *traceReplayBackend) EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+	blockCtx, err := b.contextFor(block)
 	if err != nil {
 		return nil, nil, err
 	}
-	return b.replayState(ctx, header.Number.Int64()-1, evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true})
+	return b.replayState(ctx, int64(block.Height)-1, evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true}) //nolint:gosec // G115: replayed heights are small.
 }
 
-// contextFor returns the context header's block executed with. It refuses a header whose fields an
+// contextFor returns the context block executed with. It refuses a reference whose fields an
 // EVM-only node builds the context from differ from that block's.
-func (b *traceReplayBackend) contextFor(header *ethtypes.Header) (evmonly.BlockContext, error) {
-	blockCtx, ok := b.contexts[header.Number.Uint64()]
+func (b *traceReplayBackend) contextFor(block abevm.BlockRef) (evmonly.BlockContext, error) {
+	blockCtx, ok := b.contexts[uint64(block.Height)]
 	if !ok {
-		return evmonly.BlockContext{}, fmt.Errorf("block %s was not replayed", header.Number)
+		return evmonly.BlockContext{}, fmt.Errorf("block %d was not replayed", block.Height)
 	}
-	if header.Time != blockCtx.Time || header.ParentHash != blockCtx.ParentHash || header.BaseFee.Cmp(blockCtx.BaseFee) != 0 {
-		return evmonly.BlockContext{}, fmt.Errorf("header of block %s (time %d, parent %s, base fee %s) differs from the block replayed (time %d, parent %s, base fee %s)",
-			header.Number, header.Time, header.ParentHash, header.BaseFee, blockCtx.Time, blockCtx.ParentHash, blockCtx.BaseFee)
+	if block.UnixNano != blockCtx.UnixNano || block.ParentHash != blockCtx.ParentHash || block.BaseFee.Cmp(blockCtx.BaseFee) != 0 {
+		return evmonly.BlockContext{}, fmt.Errorf("block %d (time %d, parent %s, base fee %s) differs from the block replayed (time %d, parent %s, base fee %s)",
+			block.Height, block.UnixNano, block.ParentHash, block.BaseFee, blockCtx.UnixNano, blockCtx.ParentHash, blockCtx.BaseFee)
 	}
 	return blockCtx, nil
 }

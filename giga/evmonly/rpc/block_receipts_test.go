@@ -17,6 +17,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -213,7 +214,7 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 		},
 		blockNumber: func() uint64 { return 9 },
 	}
-	iterateErr := errors.New("receipt iterator unavailable")
+	blockReadErr := errors.New("block receipts unavailable")
 	readErr := errors.New("receipt read failed")
 
 	for _, tc := range []struct {
@@ -222,11 +223,12 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 		wantErr error
 	}{
 		{
-			name: "iterator error",
-			store: stubIteratingReceiptStore{ReceiptStore: memory, iterate: func(uint64) (receiptdb.ReceiptIterator, error) {
-				return nil, iterateErr
-			}},
-			wantErr: iterateErr,
+			name: "block read error",
+			store: stubBlockReceiptsStore{ReceiptStore: memory,
+				blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+					return utils.None[[]receipttypes.ReceiptRecord](), blockReadErr
+				}},
+			wantErr: blockReadErr,
 		},
 		{
 			name:    "by-hash fallback read error",

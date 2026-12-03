@@ -53,7 +53,7 @@ func TestEVMOnlyApplicationRefusesAnAllocSettingAProtocolAccount(t *testing.T) {
 	}}
 
 	_, err = NewEVMOnlyApplication(
-		evmOnlyTestChainID, nil, storage,
+		evmOnlyTestChainID, storage,
 		openEVMOnlyTestEpochs(t, storage, nil, 1),
 		gigaconfig.DefaultConfig.Execution,
 		utils.None[precompiles.Registry](),

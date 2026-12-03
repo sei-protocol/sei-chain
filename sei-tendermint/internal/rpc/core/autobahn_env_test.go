@@ -99,7 +99,6 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 		PersistentStateDir: t.TempDir(),
 		App:                app,
 		AppHashBuilder:     stubAppHashBuilder{},
-		GenDoc:             genDoc,
 	}
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
 	require.NoError(t, err)
@@ -113,6 +112,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 			ValidatorKey:           valKey,
 			ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
 			ProposalTimeout:        time.Hour,
+			MinRoadBlockInterval:   50 * time.Millisecond,
 			Producer: &producer.Config{
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,

@@ -203,6 +203,7 @@ Staking:
 |---|---|---|
 | `0x11` | last validator power | `lastValidators` (array, one slot per bonded validator) |
 | `0x12` | last total power | `lastTotalPower` |
+| none | the bonded set the latest epoch end projected | `epochValidators` (see *The epoch snapshot*) |
 | `0x21` | validators | `validators` (+ set) |
 | `0x22` | validator by consensus address | `validatorsByConsensusPubkey`, keyed by the key itself |
 | `0x23` | validators by power | `validatorsByPower` (sorted array) |
@@ -211,6 +212,9 @@ Staking:
 | `0x32`, `0x33` | unbonding delegations and their index | `unbondingDelegations`; the index is not carried over |
 | `0x34`–`0x36` | redelegations and their indexes | `redelegationEntryCounts` and `redelegationsByValDst`; entries live in the redelegation queue, and `0x35` is not carried over |
 | `0x41`–`0x43` | unbonding, redelegation, validator queues | three queues |
+| none | delegates, undelegates and redelegates waiting for their epoch's end | `currentEpoch`, `stagedQueue`, `stagedDelegations` and `stagedInbound` (see *Staged operations*) |
+| none | the work staged during the current epoch, which prices the next call | `stagedWork` (see *Staged operations*) |
+| none | the params staking applies | `params`, a copy of the params precompile's staking params (see *Staged operations*) |
 | `0x50` | historical info | not carried over (see below) |
 
 Distribution: prefixes `0x00`–`0x08` map one to one onto the nine state
@@ -289,6 +293,138 @@ that cost is small.
   every node, follow tx reverts and snapshots, and be rebuilt after state sync.
 - **Ordered flatkv keys**, V2's approach exactly. See *Prefix walks*.
 
+### The epoch snapshot
+
+V2 hands CometBFT a new validator set every block. Autobahn changes its
+committee once per epoch: on an epoch's last block, the app derives the
+committee two epochs ahead and writes it to the epoch registry.
+
+So at the end of an epoch's last block, EndBlock records in `epochValidators`,
+with each member's consensus key, the bonded set as it will be once the
+operations still staged take effect, and once the block has run the app derives
+the committee from it: the committee that serves a block in epoch E is the
+snapshot taken at the end of epoch E−2, or the configured validators until
+staking has taken one. The operations that snapshot counts
+take effect at the end of E−1, so the committee matches the delegations during
+E (see *Staged operations*). The snapshot is committed state, so every node
+reads the same one, and a node that state-syncs gets it too. The app tells
+EndBlock, from its epoch registry, which epoch each block is in and whether it
+closes it, so staking never needs the epoch length.
+
+Staking keeps only the latest snapshot: the app reads it in the block that takes
+it, and from then on the epoch registry holds the committee. A snapshot that
+fails leaves the one before it in place, and the keys are copied so that one
+still reads after a member has been removed. Rewards, which need the committee
+that served a block, would take it from the app rather than from staking.
+
+### Staged operations
+
+Staking treats an epoch as its unit: a delegate, undelegate or redelegate
+called during epoch T takes effect at the end of epoch T+1, so delegations hold
+still through every epoch and change only at its end. V2 applies each at once.
+
+A call checks the operation as V2 would at that block and queues it in
+`stagedQueue`, a first-in first-out queue like the others, under the epoch it
+waits for: `currentEpoch` plus one. Each EndBlock sets `currentEpoch` to the
+epoch the next block is in: the one after the epoch the block closes, whether or
+not the snapshot is taken, or else the block's own. A call reads it from
+storage, since the EVM's block context has no place for the epoch, and staking
+refuses calls until its first EndBlock has set it. At the end of each epoch,
+EndBlock applies the operations due, in the order they were called, through the
+same code V2's messages run, then updates the bonded set, completes the
+validators whose unbonding period is over and adopts the params precompile's
+staking params. Nothing else changes a delegation, the validator set or the
+params staking applies: EndBlock on any other block only completes unbonding
+and redelegation entries, which change none of them. So a validator finishes
+unbonding at the first epoch's end after its unbonding time, and a param change
+takes effect at the first epoch's end after the proposal passes, where V2 does
+both at once. Before staking has bonded a set, any EndBlock bonds the genesis
+validators, as V2 does at genesis, and once it has, its genesis writes of params
+and validators fail.
+
+EndBlock then projects the snapshot: it applies the operations still staged,
+those called during the epoch now ending, takes the bonded set they would
+produce, and reverts them, calling no hooks. So the snapshot taken at the end of
+T counts the operations called during T, and the committee of T+2, derived from
+it, changes in the same epoch as the delegations. Snapshotting the bonded set as
+it is would count each change one epoch late, and for that epoch part of a
+validator's voting power would be stake already unbonding, which staking does
+not slash.
+
+The projection is exact. Nothing between the ends of T and T+1 changes a
+delegation, the validator set or the params staking applies, so the operations
+it applies meet the same state, under the same params, when they take effect,
+and one that will be dropped then is left out of it too. Validators finish
+unbonding after the operations due and before the projection for the same
+reason. `stagedInbound` counts, for each validator, the delegates and
+redelegates staged to it, and a validator is not removed while that count is
+above zero, even once it is unbonded with no shares, so an operation finds its
+validator as the projection did. Unbonding and redelegation entries do mature in
+between, so `maxEntries`, which counts them, is checked only when an
+undelegation or redelegation is called; one already staged takes effect even if
+`maxEntries` has since been lowered. The projection calls no hooks, so a hook
+must not fail. An error a hook returns, or a state access it fails, fails the
+block, which halts the chain until an upgrade fixes the hook: dropping the
+operation would leave the committee holding power no stake backs, and making it
+without the hook would leave rewards out of step with stake unnoticed.
+
+The params need the same, so staking applies its own copy, `params`, rather
+than the params precompile's. A proposal can change those in any block, and a
+lower max voting power ratio or max validators in effect by the end of T+1 would
+apply the operations under other rules than the projection did: a delegation the
+snapshot counted could be dropped, and the committee would hold power no stake
+backs. Staking adopts the params precompile's at each epoch's end, after the
+validators finish unbonding and before the projection. A change made during T+1
+is adopted at its end, so it first shapes the snapshot taken there and then the
+end of T+2 that snapshot projects, as an operation called during T+1 does.
+Genesis writes both.
+
+Every operation staged during an epoch takes effect at the end of the next,
+however many there are, and the projection counts every one, so neither runs
+under EndBlock's budget. The calls pay for that work instead. `stagedWork`
+counts the work staged during the current epoch, one unit per delegation an
+operation changes, so a redelegation is two. The first 10,000 units an epoch
+stages cost nothing extra. Past them each unit charges 100,000 gas through the
+call's gas meter, doubling every 2,000 units up to a quarter of the block's gas
+limit, so no operation needs more than half a block. From there the gas an
+epoch can spend bounds its work: with a base fee that rises once blocks use more
+than half their gas limit, about two units fit a block before block space gets
+dearer, so an epoch of 108,000 blocks stages about 240,000 units at most for
+the price of every block's target gas. An epoch's end applies one epoch's
+operations and projects the next's, so it does at most twice that.
+
+The tokens a delegate sends wait in `StagedEscrow`, apart from any validator's,
+and count toward no power until the delegation takes effect. Stake an
+undelegate or redelegate takes stays with its validator, and keeps counting,
+until then; the unbonding or redelegation period begins only when it takes
+effect.
+
+Because the operations a delegation has staged have not changed it yet, a call
+has to count them to be checked as V2 checks it: `stagedDelegations` holds, for
+each delegation, the shares staged to leave it and how many undelegations,
+redelegations out and redelegations in are staged, in two slots that are zero
+again once everything staged has taken effect. A call may not stage away shares
+already staged away, its undelegations count toward `maxEntries`, a staged
+redelegation into a validator blocks one out of it as a redelegation in progress
+does, and redelegations staged out of a validator count toward `maxEntries` for
+every destination, since they are not counted per destination.
+
+What can still change between the call and its epoch's end is what other
+operations, and the validators finishing unbonding before them, do, and the
+params, since a call is checked against those staking applies and the end of
+the epoch it is called in can adopt new ones. A delegation can reach the max
+voting power ratio once others ahead of it take effect, as it is checked against
+the bonded set's power as they leave it, not as last stored, or once the ratio
+is lowered. An operation that then fails is dropped and reported: a
+delegation's tokens go back to its delegator, the stake an undelegation or
+redelegation would have moved stays where it is, and a validator kept only for
+the stake it would have moved is removed.
+
+The other queries show a delegation as it stands, so `stagedOperations` pages
+through `stagedQueue` itself, filtered by delegator. Its page key is a queue
+index rather than an offset, so a walk that spans the end of an epoch resumes at
+the first operation still staged instead of skipping some.
+
 ### Where the structures don't carry over
 
 Each of these is a place where slot storage, or a deliberate simplification,
@@ -302,13 +438,12 @@ explicit enumeration set, and each set adds two or three slot writes whenever a
 member joins or leaves. The draft keeps three:
 
 - `delegationsByDelegator`, which gov's tally walks for each voter.
-- `delegationsByValidator`, which V2's staking precompile serves to contracts
-  as `validatorDelegations`. Its members are found only through the delegations
-  themselves, so it could not be filled after launch, and it is kept from the
-  start for a later method to page through.
-- `validatorSet`, every validator record. Nothing on chain walks it while
-  `validatorsByPower` holds the unjailed validators, so whether it stays is
-  open.
+- `delegationsByValidator`, which `validatorDelegations` pages through, as V2's
+  staking precompile serves it to contracts. Its members are found only through
+  the delegations themselves, so it could not be filled after launch.
+- `validatorSet`, every validator record, which `validators` pages through.
+  Nothing else walks it while `validatorsByPower` holds the unjailed
+  validators, so whether it stays is open.
 
 V2's other walks have no on-chain reader in giga:
 
@@ -355,9 +490,9 @@ clamped:
 - A redelegation from an unbonding validator. V2 completes it when that
   validator finishes unbonding. The clamp moves it to the completion time of the
   entry queued before it, up to one unbonding period from now. The stake moves
-  at once either way, so the entry only holds the delegator to the chaining rule
-  and `maxEntries` for longer, by at most the time since the source began
-  unbonding.
+  when the redelegation takes effect either way, so the entry only holds the
+  delegator to the chaining rule and `maxEntries` for longer, by at most the
+  time since the source began unbonding.
 - Every new entry after governance shortens `unbondingTime`, which waits behind
   older ones rather than overtaking them.
 
@@ -428,8 +563,8 @@ A possible sequence:
 1. **At the cutover height, copy everything per validator in one go**:
    validator records, power, the validator queue, every per-validator rewards
    record, slash events, the community pool, signing info and missed blocks,
-   params and escrow balances. This is about a hundred validators' worth of
-   state.
+   params, both the params precompile's and staking's copy, and escrow
+   balances. This is about a hundred validators' worth of state.
 2. **Sweep the per-delegation state over the following blocks.** Staking's
    EndBlock copies V2 records in V2 key order, a budgeted number per block, and
    saves its position in `migrationCursor`. Delegations first, each with its F1
@@ -501,7 +636,19 @@ of a million state writes per epoch.
 - The fee pot is for the rewards design to define. Giga's coinbase and base fee
   are zero today.
 - Minting belongs to the rewards design. pacific-1's release schedule is empty.
-- Power and the bonded set are read from staking, not copied.
+- Power and the bonded set are read, not copied: the committee that served a
+  block from the app, which holds it in the epoch registry, and delegations
+  from staking.
+- A block's rewards go only to the committee that served it, split by committee
+  power, and within each member among its delegators by the shares they hold,
+  as in V2. Both hold still through an epoch, and they match: committee power
+  is the snapshot taken two epochs before, which counts the operations that take
+  effect at the end of the epoch before, and delegations change only at epoch
+  ends (see *Staged operations*). A delegation's rewards are settled before every change to it,
+  through staking's delegation hooks, so staking keeps no history of past
+  delegations. Validators outside the committee earn nothing, as jailed
+  validators earn nothing in V2. A member with no delegator shares left cannot
+  pay its part to anyone, and V2 sends such a part to the community pool.
 - `communityTax` and the proposer reward params stay in distribution's params
   (all zero on pacific-1).
 
@@ -579,8 +726,6 @@ Known gaps that need an owner or a decision.
   on vesting accounts. Giga has no vesting accounts; what happens when a
   vesting delegator undelegates is undecided.
 - **Bank balances and escrow funding** at cutover belong to the bank migration.
-- **Dynamic validator sets in autobahn.** The giga application returns the
-  genesis validator set today, and validator updates have nowhere to go.
 - **Validator operations through authz.** Some operators run validator
   operations through authz grants, which the giga precompiles would not
   support.

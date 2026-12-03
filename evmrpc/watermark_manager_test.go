@@ -435,8 +435,8 @@ func (f *fakeReceiptStore) GetBlockStats(sdk.Context, uint64) (receipttypes.Bloc
 	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
 }
 
-func (f *fakeReceiptStore) IterateReceipts(uint64) (receiptdb.ReceiptIterator, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
+func (f *fakeReceiptStore) GetBlockReceipts(uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
+	return tmutils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
 }
 
 func (f *fakeReceiptStore) Close() error { return nil }

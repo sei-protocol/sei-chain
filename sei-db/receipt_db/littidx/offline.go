@@ -2,7 +2,6 @@ package littidx
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -80,8 +79,8 @@ func GetRange(cfg dbconfig.ReceiptStoreConfig) (ok bool, lowestBlock uint64, hig
 	return true, lowestBlock, highestBlock, nil
 }
 
-// newestOrOldestBlock returns the block of the newest receipt part in litt when newest is true, or of the
-// oldest when it is false. ok is false if litt holds no receipts.
+// newestOrOldestBlock returns the newest block in LittDB when newest is true, or the oldest when it is false.
+// ok is false if LittDB holds no receipts.
 func newestOrOldestBlock(littConfig *litt.Config, newest bool) (block uint64, ok bool, err error) {
 	it, err := offline.NewIterator(littConfig, littReceiptTableName, newest)
 	if err != nil {
@@ -202,11 +201,11 @@ func rollBackLitt(
 			return false, fmt.Errorf("unexpected table %q under the receipt littdb", tableName)
 		}
 		if !isPrimary {
-			// Secondary keys are tx-hash aliases and carry no height, so they are never rollback points.
-			// Every group has a primary, so this never suppresses a whole table.
+			// Secondary keys alias part of a block's value and carry no height, so they are never rollback
+			// points. Every group has a primary, so this never suppresses a whole table.
 			return false, nil
 		}
-		height, err := decodePartKeyHeight(key)
+		height, err := decodeBlockKey(key)
 		if err != nil {
 			return false, err
 		}
@@ -242,9 +241,9 @@ func rollBackIndex(index dbtypes.KeyValueDB, highestBlockToKeep uint64) error {
 	return nil
 }
 
-// firstPrimaryKeyHeight advances it to the first primary key found and decodes the block height from its
-// littPartKey encoding. Secondary keys (tx-hash aliases) carry no height and are skipped. ok is false if
-// the iterator has no primary keys at all.
+// firstPrimaryKeyHeight advances it to the first primary key found and returns the block it names (see
+// littBlockKey()). Secondary keys carry no height and are skipped. ok is false if the iterator has no primary
+// keys at all.
 func firstPrimaryKeyHeight(it litt.Iterator) (height uint64, ok bool, err error) {
 	for {
 		hasNext, err := it.Next()
@@ -261,21 +260,12 @@ func firstPrimaryKeyHeight(it litt.Iterator) (height uint64, ok bool, err error)
 		if !isPrimary {
 			continue
 		}
-		height, err = decodePartKeyHeight(key)
+		height, err = decodeBlockKey(key)
 		if err != nil {
 			return 0, false, err
 		}
 		return height, true, nil
 	}
-}
-
-// decodePartKeyHeight decodes the block height encoded in a receipts-table primary key (see littPartKey).
-func decodePartKeyHeight(key []byte) (uint64, error) {
-	if len(key) != blockNumLen+littPartCountLen {
-		return 0, fmt.Errorf("unexpected primary receipt key length %d (want %d)",
-			len(key), blockNumLen+littPartCountLen)
-	}
-	return binary.BigEndian.Uint64(key[:blockNumLen]), nil
 }
 
 // readMetaOffline reads a version-metadata key directly from the receipt index, without a live store.
