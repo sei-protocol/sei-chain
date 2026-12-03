@@ -21,7 +21,7 @@ func addrNodeKey(rng utils.Rng) string {
 func tamperedAddr(t *testing.T, ann *atypes.SignedValidatorAddrAnnouncement, hostPort string) *atypes.SignedValidatorAddrAnnouncement {
 	t.Helper()
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(ann)
-	raw.Msg.GetValidatorAddrAnnouncement().HostPort = new(hostPort)
+	raw.Msg.HostPort = new(hostPort)
 	out, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
 	return out

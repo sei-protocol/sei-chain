@@ -48,18 +48,14 @@ var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *
 var SignedValidatorAddrAnnouncementConv = protoutils.Conv[*SignedValidatorAddrAnnouncement, *pb.SignedValidatorAddrAnnouncement]{
 	Encode: func(m *SignedValidatorAddrAnnouncement) *pb.SignedValidatorAddrAnnouncement {
 		return &pb.SignedValidatorAddrAnnouncement{
-			Msg: MsgConv.Encode(m.Msg()),
+			Msg: ValidatorAddrAnnouncementConv.Encode(m.Msg()),
 			Sig: SignatureConv.Encode(m.Sig()),
 		}
 	},
 	Decode: func(m *pb.SignedValidatorAddrAnnouncement) (*SignedValidatorAddrAnnouncement, error) {
-		decoded, err := MsgConv.DecodeReq(m.Msg)
+		msg, err := ValidatorAddrAnnouncementConv.DecodeReq(m.Msg)
 		if err != nil {
 			return nil, fmt.Errorf("msg: %w", err)
-		}
-		msg, ok := decoded.(ValidatorAddrAnnouncement)
-		if !ok {
-			return nil, fmt.Errorf("msg: got %T, want ValidatorAddrAnnouncement", decoded)
 		}
 		sig, err := SignatureConv.DecodeReq(m.Sig)
 		if err != nil {

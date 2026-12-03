@@ -73,7 +73,7 @@ func TestSignedValidatorAddrAnnouncement_VerifiesAfterRoundTrip(t *testing.T) {
 func TestSignedValidatorAddrAnnouncement_RejectsChangedVersion(t *testing.T) {
 	rng := utils.TestRng()
 	p := SignedValidatorAddrAnnouncementConv.Encode(GenSecretKey(rng).Sign(testAnnouncement()))
-	p.Msg.GetValidatorAddrAnnouncement().Version = new(uint64(8))
+	p.Msg.Version = new(uint64(8))
 	got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
 	require.NoError(t, err)
 	require.Error(t, got.VerifySig())
@@ -90,33 +90,13 @@ func TestSignedValidatorAddrAnnouncement_DropsUnknownFieldOnDecode(t *testing.T)
 	rng := utils.TestRng()
 	signed := GenSecretKey(rng).Sign(testAnnouncement())
 	p := SignedValidatorAddrAnnouncementConv.Encode(signed)
-	p.Msg.GetValidatorAddrAnnouncement().ProtoReflect().SetUnknown(unknownField())
+	p.Msg.ProtoReflect().SetUnknown(unknownField())
 	raw := protoutils.Marshal(p)
 	// Guards the setup: the wire bytes must differ from the announcement without the unknown field.
 	require.NotEqual(t, SignedValidatorAddrAnnouncementConv.Marshal(signed), raw)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(raw)
 	require.NoError(t, err)
 	require.NoError(t, got.VerifySig())
-}
-
-// A Msg variant this version does not define does not decode, so a node refuses a variant added by a
-// newer version rather than reading it as something else.
-func TestSignedValidatorAddrAnnouncement_RejectsUnknownVariant(t *testing.T) {
-	rng := utils.TestRng()
-	p := SignedValidatorAddrAnnouncementConv.Encode(GenSecretKey(rng).Sign(testAnnouncement()))
-	p.Msg = &pb.Msg{}
-	p.Msg.ProtoReflect().SetUnknown(unknownField())
-	_, err := SignedValidatorAddrAnnouncementConv.Decode(p)
-	require.Error(t, err)
-}
-
-// Only the announcement variant is an announcement: a signed message of another variant is refused.
-func TestSignedValidatorAddrAnnouncement_RejectsOtherVariant(t *testing.T) {
-	rng := utils.TestRng()
-	p := SignedValidatorAddrAnnouncementConv.Encode(GenSecretKey(rng).Sign(testAnnouncement()))
-	p.Msg = MsgConv.Encode(Challenge{})
-	_, err := SignedValidatorAddrAnnouncementConv.Decode(p)
-	require.Error(t, err)
 }
 
 // The largest known fields fit their bounds.
