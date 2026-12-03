@@ -14,5 +14,6 @@
   "LogsClients": 2,
   "TransactionReceiptClients": 2,
   "BlockTxHashesClients": 2,
-  "TransactionReceiptLookbackBlocks": 10
+  "TransactionReceiptLookbackBlocks": 10,
+  "SkipToHead": true
 }

@@ -83,7 +83,7 @@ func newBlockWriter(
 		metrics:              metrics,
 	}
 	if err := w.writeSetupBlocks(config.SetupBlocks); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("write the setup blocks: %w", err)
 	}
 	if config.MaxTps > 0 {
 		// The burst is one block, since the writer waits for a whole block's transactions at once.
@@ -127,7 +127,7 @@ func (w *blockWriter) writeSetupBlocks(setupBlocks uint64) error {
 			return fmt.Errorf("setup interrupted at block %d: %w", w.nextBlock, err)
 		}
 		if err := w.writeBlock(); err != nil {
-			return err
+			return fmt.Errorf("write a setup block: %w", err)
 		}
 		if time.Since(lastProgress) >= setupProgressInterval {
 			lastProgress = time.Now()
@@ -156,7 +156,7 @@ func (w *blockWriter) run() error {
 			return nil
 		}
 		if err := w.writeBlock(); err != nil {
-			return err
+			return fmt.Errorf("write a block: %w", err)
 		}
 	}
 }
@@ -166,7 +166,7 @@ func (w *blockWriter) run() error {
 func (w *blockWriter) writeBlock() error {
 	records, err := buildBlockReceipts(w.rand, w.nextBlock, w.transactionsPerBlock, w.erc20Contracts)
 	if err != nil {
-		return err
+		return fmt.Errorf("build block %d's receipts: %w", w.nextBlock, err)
 	}
 	//nolint:gosec // G115 - block heights fit within int64
 	ctx := sdk.NewContext(nil, tmproto.Header{Height: int64(w.nextBlock)}, false)

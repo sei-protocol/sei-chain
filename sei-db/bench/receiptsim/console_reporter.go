@@ -52,6 +52,9 @@ type reportSample struct {
 
 	// Each kind's errors, by kind.
 	queryErrors [queryKindCount]uint64
+
+	// Each kind's skipped blocks, by kind.
+	blocksSkipped [queryKindCount]uint64
 }
 
 // RunSummary is what a run measured after setup.
@@ -151,6 +154,7 @@ func (r *consoleReporter) sample() reportSample {
 	for kind, stats := range r.stats {
 		sample.queryLatencies[kind] = stats.Latencies()
 		sample.queryErrors[kind], _ = stats.Errors()
+		sample.blocksSkipped[kind] = stats.Skipped()
 	}
 	return sample
 }
@@ -186,12 +190,18 @@ func (r *consoleReporter) print(
 			continue
 		}
 		latencies := to.queryLatencies[kind].Since(from.queryLatencies[kind])
-		fmt.Printf("  %-16s x%d | %s queries/s | %s | lag max %d | errors %d\n",
+		skipped := ""
+		if kind != queryTransactionReceipt {
+			skipped = fmt.Sprintf(" | skipped %s",
+				skippedShare(to.blocksSkipped[kind]-from.blocksSkipped[kind], latencies.Count()))
+		}
+		fmt.Printf("  %-16s x%d | %s queries/s | %s | lag max %d%s | errors %d\n",
 			kind,
 			clients,
 			perSecond(latencies.Count(), seconds),
 			formatLatencies(latencies),
 			lags[kind],
+			skipped,
 			to.queryErrors[kind]-from.queryErrors[kind])
 	}
 }
@@ -202,6 +212,14 @@ func perSecond(count uint64, seconds float64) string {
 		return "0"
 	}
 	return utils.FormatNumberFloat64(float64(count)/seconds, 1)
+}
+
+// skippedShare formats the share of blocks skipped rather than read, as a percentage.
+func skippedShare(skipped uint64, reads uint64) string {
+	if skipped+reads == 0 {
+		return "0.0%"
+	}
+	return fmt.Sprintf("%.1f%%", 100*float64(skipped)/float64(skipped+reads))
 }
 
 // formatLatencies formats the percentiles of latencies.

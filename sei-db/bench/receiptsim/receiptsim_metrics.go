@@ -26,6 +26,9 @@ type ReceiptsimMetrics struct {
 	// How many blocks a client trailed the head by when it last issued a query, labeled by query.
 	clientLagBlocks metric.Int64Gauge
 
+	// Blocks a client skipped, never reading them, to reach the head, labeled by query.
+	blocksSkippedTotal metric.Int64Counter
+
 	// Blocks written to the store.
 	blocksWrittenTotal metric.Int64Counter
 
@@ -60,6 +63,11 @@ func NewReceiptsimMetrics() *ReceiptsimMetrics {
 		metric.WithDescription("Blocks a client trailed the head by when it last issued a read"),
 		metric.WithUnit("{count}"),
 	)
+	blocksSkippedTotal, _ := meter.Int64Counter(
+		"receiptsim_blocks_skipped_total",
+		metric.WithDescription("Blocks a client skipped, never reading them, to reach the head"),
+		metric.WithUnit("{block}"),
+	)
 	blocksWrittenTotal, _ := meter.Int64Counter(
 		"receiptsim_blocks_written_total",
 		metric.WithDescription("Blocks written to the receipt store"),
@@ -86,6 +94,7 @@ func NewReceiptsimMetrics() *ReceiptsimMetrics {
 		querySeconds:         querySeconds,
 		queryErrorsTotal:     queryErrorsTotal,
 		clientLagBlocks:      clientLagBlocks,
+		blocksSkippedTotal:   blocksSkippedTotal,
 		blocksWrittenTotal:   blocksWrittenTotal,
 		receiptsWrittenTotal: receiptsWrittenTotal,
 		writeCallSeconds:     writeCallSeconds,
@@ -122,6 +131,15 @@ func (m *ReceiptsimMetrics) ReportLag(
 	lag uint64,
 ) {
 	m.clientLagBlocks.Record(context.Background(), clampToInt64(lag), query)
+}
+
+// ReportSkipped records blocks a client skipped to reach the head.
+func (m *ReceiptsimMetrics) ReportSkipped(
+	// The query kind's attributes, from QueryAttributes().
+	query metric.MeasurementOption,
+	blocks uint64,
+) {
+	m.blocksSkippedTotal.Add(context.Background(), clampToInt64(blocks), query)
 }
 
 // ReportBlockWritten records a block handed to the store.

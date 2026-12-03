@@ -31,8 +31,11 @@ every kind, to edit as needed.
 | `eth_getLogs.json`               | `FilterLogs()`       | every log of the next block, with empty criteria                           |
 | `eth_getTransactionReceipt.json` | `GetReceipt()`       | a random transaction in the last `TransactionReceiptLookbackBlocks` blocks |
 
-- **Block clients** start at the head and read every block in order. A client that has caught up waits for the
-  next block, so every client wakes together when one lands, as clients chasing the tip of a chain do.
+- **Block clients** start at the head. A client that has caught up waits for the next block, so every client
+  wakes together when one lands, as clients chasing the tip of a chain do. `SkipToHead` picks what one slower than
+  the chain does:
+  - **true, tip following:** after each read it reads the newest block, skipping those written in the meantime.
+  - **false, catch-up:** it reads every block in order, falling further behind.
 - **`GetReceipt()` clients** issue reads back to back, with no wait between them.
 - **`FilterLogs()`** is called as giga's `eth_getLogs` handler calls it, with a single-block range, a 64 MiB budget
   and strict topic counting, but without the handler's cap of 10,000 logs, which a larger block exceeds. The 64 MiB
@@ -48,11 +51,14 @@ the whole run after setup:
 
 ```
 [    10s] head 1,523 | 10.0 blocks/s | 20,000.0 receipts/s | SetReceipts() p50 2.1µs ... max 33.5µs
-  FilterLogs       x10 | 100.0 queries/s | p50 125.2µs p90 287.1µs p99 467.6µs p99.9 596.8µs max 690.8µs | lag max 0 | errors 0
+  FilterLogs       x10 | 100.0 queries/s | p50 125.2µs p90 287.1µs p99 467.6µs p99.9 596.8µs max 690.8µs | lag max 0 | skipped 0.0% | errors 0
 ```
 
 - **Percentiles** come from log-scaled buckets about 5% wide, so each overstates the true value by at most that.
-- **lag max** is the furthest any client of the kind trailed the head when it issued a read.
+- **lag max** is the furthest any client of the kind trailed the head when it issued a read. With `SkipToHead` on,
+  that is the most blocks a client skipped at once.
+- **skipped** is the share of blocks the kind's clients skipped rather than read: 80% means each read every 5th
+  block. It is always 0% with `SkipToHead` off.
 - **errors** counts reads whose result did not match what was written: a missing block or receipt, or the wrong
   number of receipts, logs or hashes. The summary prints the first of each kind. Any error means the figures do
   not measure the reads they claim to. A store failure stops the run instead.
@@ -67,6 +73,7 @@ console's, whose lowest is 10µs.
 - `receiptsim_query_seconds{query}`
 - `receiptsim_query_errors_total{query}`
 - `receiptsim_client_lag_blocks{query}`
+- `receiptsim_blocks_skipped_total{query}`
 - `receiptsim_blocks_written_total`
 - `receiptsim_receipts_written_total`
 - `receiptsim_write_call_seconds`

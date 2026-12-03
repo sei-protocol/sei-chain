@@ -107,7 +107,8 @@ func startClients(
 ) {
 	for _, kind := range []queryKind{queryBlockReceipts, queryLogs, queryBlockTxHashes} {
 		for range config.clientCount(kind) {
-			newBlockChaser(ctx, group, kind, store, config.TransactionsPerBlock, stats[kind])
+			newBlockChaser(
+				ctx, group, kind, store, config.TransactionsPerBlock, config.SkipToHead, stats[kind])
 		}
 	}
 	for range config.TransactionReceiptClients {

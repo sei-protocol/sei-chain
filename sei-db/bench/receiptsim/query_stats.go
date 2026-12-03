@@ -43,6 +43,9 @@ type queryStats struct {
 	// The furthest a client trailed the head since the last TakeMaxLag(), in blocks.
 	maxLag atomic.Uint64
 
+	// The number of blocks clients skipped to reach the head.
+	skipped atomic.Uint64
+
 	// The kind's metric attributes.
 	attributes metric.MeasurementOption
 
@@ -89,6 +92,13 @@ func (s *queryStats) RecordLag(lag uint64) {
 	s.metrics.ReportLag(s.attributes, lag)
 }
 
+// RecordSkipped records blocks a client skipped, never reading them, to reach the head. A client records 0 for each
+// read that skipped nothing.
+func (s *queryStats) RecordSkipped(blocks uint64) {
+	s.skipped.Add(blocks)
+	s.metrics.ReportSkipped(s.attributes, blocks)
+}
+
 // RecordError records a query whose result did not match what was written.
 func (s *queryStats) RecordError(err error) {
 	s.errors.Add(1)
@@ -108,6 +118,11 @@ func (s *queryStats) Errors() (uint64, error) {
 		return s.errors.Load(), *first
 	}
 	return s.errors.Load(), nil
+}
+
+// Skipped returns the number of blocks clients skipped to reach the head.
+func (s *queryStats) Skipped() uint64 {
+	return s.skipped.Load()
 }
 
 // TakeMaxLag returns the furthest a client trailed the head since the previous call.

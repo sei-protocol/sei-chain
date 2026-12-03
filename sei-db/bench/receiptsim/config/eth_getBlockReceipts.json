@@ -10,5 +10,6 @@
   "CleanDataOnExit": true,
   "MaxRuntimeSeconds": 0,
   "ConsoleUpdateIntervalSeconds": 10,
-  "BlockReceiptsClients": 10
+  "BlockReceiptsClients": 10,
+  "SkipToHead": true
 }

@@ -53,6 +53,11 @@ type ReceiptsimConfig struct {
 	// How many of the most recent blocks a GetReceipt() client chooses its transactions from.
 	TransactionReceiptLookbackBlocks uint64
 
+	// If true, a GetBlockReceipts(), FilterLogs() or GetBlockTxHashes() client reads the newest block next,
+	// skipping the blocks written during its previous read. If false, it reads every block in order, falling behind
+	// the head when its reads are slower than the writer.
+	SkipToHead bool
+
 	// The number of blocks the store queues before a write blocks. 0 writes synchronously.
 	AsyncWriteBuffer int
 
@@ -127,6 +132,7 @@ func DefaultReceiptsimConfig() *ReceiptsimConfig {
 		TransactionReceiptClients:        0,
 		BlockTxHashesClients:             0,
 		TransactionReceiptLookbackBlocks: 100,
+		SkipToHead:                       true,
 		AsyncWriteBuffer:                 storeDefaults.AsyncWriteBuffer,
 		LogFilterParallelism:             storeDefaults.LogFilterParallelism,
 		LittMetricsEnabled:               true,

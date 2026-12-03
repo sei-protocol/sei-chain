@@ -11,5 +11,6 @@
   "CleanDataOnExit": true,
   "MaxRuntimeSeconds": 0,
   "ConsoleUpdateIntervalSeconds": 10,
-  "LogsClients": 10
+  "LogsClients": 10,
+  "SkipToHead": true
 }

@@ -375,7 +375,7 @@
         "type": "prometheus",
         "uid": "PBFA97CFB590B2093"
       },
-      "description": "Blocks a client trailed the head by when it last issued a read.",
+      "description": "Blocks a client trailed the head by when it last issued a read. With SkipToHead, the blocks it skipped to reach the head.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -442,6 +442,73 @@
         "type": "prometheus",
         "uid": "PBFA97CFB590B2093"
       },
+      "description": "Share of blocks a block client skipped rather than read: 80% means it read every 5th block. Always 0 with SkipToHead off.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "pointSize": 4,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            }
+          },
+          "mappings": [],
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PBFA97CFB590B2093"
+          },
+          "editorMode": "code",
+          "expr": "sum by (query) (rate(receiptsim_blocks_skipped_total[$__rate_interval])) / (sum by (query) (rate(receiptsim_blocks_skipped_total[$__rate_interval])) + sum by (query) (rate(receiptsim_query_seconds_count{query!=\"GetReceipt\"}[$__rate_interval])))",
+          "legendFormat": "{{query}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Blocks skipped by query",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 15
+      },
+      "id": 9
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PBFA97CFB590B2093"
+      },
       "description": "From metrics.LatencyBuckets, whose lowest bucket is 10\u00b5s, so faster reads show as 10\u00b5s. The console's percentiles are finer.",
       "fieldConfig": {
         "defaults": {
@@ -499,10 +566,10 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 0,
+        "x": 12,
         "y": 15
       },
-      "id": 9
+      "id": 10
     },
     {
       "datasource": {
@@ -566,10 +633,10 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 15
+        "x": 0,
+        "y": 23
       },
-      "id": 10
+      "id": 11
     },
     {
       "datasource": {
@@ -633,10 +700,10 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 0,
+        "x": 12,
         "y": 23
       },
-      "id": 11
+      "id": 12
     },
     {
       "datasource": {
@@ -700,10 +767,10 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 23
+        "x": 0,
+        "y": 31
       },
-      "id": 12
+      "id": 13
     },
     {
       "collapsed": false,
@@ -711,9 +778,9 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 39
       },
-      "id": 13,
+      "id": 14,
       "panels": [],
       "title": "Writer",
       "type": "row"
@@ -781,9 +848,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 32
+        "y": 40
       },
-      "id": 14
+      "id": 15
     },
     {
       "datasource": {
@@ -848,9 +915,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 32
+        "y": 40
       },
-      "id": 15
+      "id": 16
     },
     {
       "datasource": {
@@ -926,9 +993,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 40
+        "y": 48
       },
-      "id": 16
+      "id": 17
     },
     {
       "datasource": {
@@ -993,9 +1060,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 40
+        "y": 48
       },
-      "id": 17
+      "id": 18
     },
     {
       "datasource": {
@@ -1060,9 +1127,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 48
+        "y": 56
       },
-      "id": 18
+      "id": 19
     },
     {
       "datasource": {
@@ -1127,9 +1194,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 48
+        "y": 56
       },
-      "id": 19
+      "id": 20
     },
     {
       "collapsed": false,
@@ -1137,9 +1204,9 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 56
+        "y": 64
       },
-      "id": 20,
+      "id": 21,
       "panels": [],
       "title": "LittDB",
       "type": "row"
@@ -1218,9 +1285,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 57
+        "y": 65
       },
-      "id": 21
+      "id": 22
     },
     {
       "datasource": {
@@ -1296,9 +1363,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 57
+        "y": 65
       },
-      "id": 22
+      "id": 23
     },
     {
       "datasource": {
@@ -1374,9 +1441,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 65
+        "y": 73
       },
-      "id": 23
+      "id": 24
     },
     {
       "datasource": {
@@ -1441,9 +1508,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 65
+        "y": 73
       },
-      "id": 24
+      "id": 25
     },
     {
       "datasource": {
@@ -1508,9 +1575,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 73
+        "y": 81
       },
-      "id": 25
+      "id": 26
     },
     {
       "datasource": {
@@ -1575,9 +1642,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 73
+        "y": 81
       },
-      "id": 26
+      "id": 27
     },
     {
       "datasource": {
@@ -1642,9 +1709,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 81
+        "y": 89
       },
-      "id": 27
+      "id": 28
     },
     {
       "datasource": {
@@ -1720,9 +1787,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 81
+        "y": 89
       },
-      "id": 28
+      "id": 29
     },
     {
       "collapsed": false,
@@ -1730,9 +1797,9 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 89
+        "y": 97
       },
-      "id": 29,
+      "id": 30,
       "panels": [],
       "title": "Log index pebble",
       "type": "row"
@@ -1800,9 +1867,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 90
+        "y": 98
       },
-      "id": 30
+      "id": 31
     },
     {
       "datasource": {
@@ -1867,9 +1934,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 90
+        "y": 98
       },
-      "id": 31
+      "id": 32
     },
     {
       "datasource": {
@@ -1945,9 +2012,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 98
+        "y": 106
       },
-      "id": 32
+      "id": 33
     },
     {
       "datasource": {
@@ -2012,9 +2079,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 98
+        "y": 106
       },
-      "id": 33
+      "id": 34
     },
     {
       "collapsed": false,
@@ -2022,9 +2089,9 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 106
+        "y": 114
       },
-      "id": 34,
+      "id": 35,
       "panels": [],
       "title": "Host",
       "type": "row"
@@ -2103,9 +2170,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 107
+        "y": 115
       },
-      "id": 35
+      "id": 36
     },
     {
       "datasource": {
@@ -2181,9 +2248,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 107
+        "y": 115
       },
-      "id": 36
+      "id": 37
     },
     {
       "datasource": {
@@ -2259,9 +2326,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 115
+        "y": 123
       },
-      "id": 37
+      "id": 38
     },
     {
       "datasource": {
@@ -2337,9 +2404,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 115
+        "y": 123
       },
-      "id": 38
+      "id": 39
     },
     {
       "datasource": {
@@ -2404,9 +2471,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 123
+        "y": 131
       },
-      "id": 39
+      "id": 40
     }
   ],
   "preload": false,

@@ -32,6 +32,9 @@ type blockChaser struct {
 	// The number of receipts in every block, which each read's result must match.
 	transactionsPerBlock int
 
+	// If true, the client reads the newest block next rather than the one after its last read.
+	skipToHead bool
+
 	// The next block to read.
 	next uint64
 
@@ -48,6 +51,8 @@ func newBlockChaser(
 	store receiptdb.ReceiptStore,
 	// The number of receipts in every block.
 	transactionsPerBlock int,
+	// If true, the client skips to the newest block after each read instead of reading every block.
+	skipToHead bool,
 	stats *queryStats,
 ) *blockChaser {
 	c := &blockChaser{
@@ -56,6 +61,7 @@ func newBlockChaser(
 		store:                store,
 		head:                 store.Head(),
 		transactionsPerBlock: transactionsPerBlock,
+		skipToHead:           skipToHead,
 		next:                 uint64(max(store.LatestVersion(), 1)), //nolint:gosec // G115 - positive
 		stats:                stats,
 	}
@@ -71,9 +77,17 @@ func (c *blockChaser) run() error {
 		if err != nil {
 			return nil
 		}
-		c.stats.RecordLag(uint64(head) - c.next) //nolint:gosec // G115 - head reached c.next
+		behind := uint64(head) - c.next //nolint:gosec // G115 - head reached c.next
+		c.stats.RecordLag(behind)
+		if c.skipToHead {
+			// Tip following: the blocks written during the previous read are never read.
+			c.stats.RecordSkipped(behind)
+			c.next = uint64(head) //nolint:gosec // G115 - head reached c.next
+		} else {
+			c.stats.RecordSkipped(0)
+		}
 		if err := c.readNextBlock(); err != nil {
-			return err
+			return fmt.Errorf("%s client: %w", c.kind, err)
 		}
 	}
 	return nil
@@ -121,21 +135,30 @@ func (c *blockChaser) read() (int, bool, error) {
 	switch c.kind {
 	case queryBlockReceipts:
 		found, err := c.store.GetBlockReceipts(c.next)
+		if err != nil {
+			return 0, false, fmt.Errorf("get block receipts: %w", err)
+		}
 		records, retained := found.Get()
-		return len(records), retained, err
+		return len(records), retained, nil
 	case queryLogs:
 		ctx := sdk.Context{}.WithContext(logfilter.WithStrictTopicCount(c.ctx))
 		// Giga's eth_getLogs handler also caps a query at 10,000 logs (giga/evmonly/rpc/filter.go), fewer
 		// than a large block holds. The client reads every log of a block, so it keeps only the byte budget.
 		budget := logfilter.NewLogBudgetBytesOnly(logfilter.DefaultMaxLogBytes)
 		logs, err := c.store.FilterLogs(ctx, c.next, c.next, filters.FilterCriteria{}, budget)
+		if err != nil {
+			return 0, false, fmt.Errorf("filter logs: %w", err)
+		}
 		// FilterLogs() clamps to the retention floor, so a pruned block reads as one without logs.
 		retained := c.next >= uint64(c.store.EarliestVersion()) //nolint:gosec // G115 - non-negative
-		return len(logs), retained, err
+		return len(logs), retained, nil
 	case queryBlockTxHashes:
 		found, err := c.store.GetBlockTxHashes(int64(c.next)) //nolint:gosec // G115 - fits within int64
+		if err != nil {
+			return 0, false, fmt.Errorf("get block tx hashes: %w", err)
+		}
 		hashes, retained := found.Get()
-		return len(hashes), retained, err
+		return len(hashes), retained, nil
 	}
 	panic(fmt.Sprintf("query kind %s does not read a block", c.kind))
 }

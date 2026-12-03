@@ -65,7 +65,7 @@ func newTransactionReceiptClient(
 func (c *transactionReceiptClient) run() error {
 	for c.ctx.Err() == nil {
 		if err := c.readRandomReceipt(); err != nil {
-			return err
+			return fmt.Errorf("GetReceipt client: %w", err)
 		}
 	}
 	return nil
