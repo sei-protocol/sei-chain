@@ -161,7 +161,7 @@ func (k SecretKey) String() string {
 // GoString returns a log-safe representation of the secret key.
 func (k SecretKey) GoString() string { return k.String() }
 
-// Sign signs a message under the domain of the key. It panics for a key with the zero SigDomain.
+// Sign signs a message under the domain of the key. It panics for a key with the empty SigDomain.
 func (k SecretKey) Sign[T Msg](msg T) *Signed[T] {
 	tag := utils.OrPanic1(k.domain.checkTag())
 	hMsg := NewHashed(msg)

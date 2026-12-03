@@ -55,7 +55,7 @@ type RouterOptions struct {
 	Giga utils.Option[GigaRouter]
 
 	// SigDomain is the signing domain of the chain, under which the Router checks the Giga validator
-	// claim of a peer. With the zero SigDomain, the Router rejects every such claim.
+	// claim of a peer. With the empty SigDomain, the Router rejects every such claim.
 	SigDomain atypes.SigDomain
 
 	// Local endpoint to listen for p2p connections on.

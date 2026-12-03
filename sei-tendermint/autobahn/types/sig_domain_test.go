@@ -39,13 +39,13 @@ func TestNewSigDomainRejectsBadChainIDs(t *testing.T) {
 	require.Equal(t, "pacific-1", domain.ChainID())
 }
 
-func TestVerifySigRejectsZeroSigDomain(t *testing.T) {
+func TestVerifySigRejectsEmptySigDomain(t *testing.T) {
 	rng := utils.TestRng()
 	signed := GenSecretKey(rng).Sign(GenLaneVote(rng))
-	require.ErrorIs(t, signed.VerifySig(SigDomain{}), errZeroSigDomain)
+	require.ErrorIs(t, signed.VerifySig(SigDomain{}), errEmptySigDomain)
 }
 
-func TestSignPanicsForZeroSigDomain(t *testing.T) {
+func TestSignPanicsForEmptySigDomain(t *testing.T) {
 	rng := utils.TestRng()
 	key := SecretKeyFromED25519(GenSecretKey(rng).key, SigDomain{})
 	vote := GenLaneVote(rng)
