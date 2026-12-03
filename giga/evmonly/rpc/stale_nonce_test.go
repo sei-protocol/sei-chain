@@ -17,6 +17,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -106,10 +107,10 @@ func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
 	// Block 10 replays the transaction twice and records no stats, so fee history recomputes
 	// it from the block body.
 	require.NoError(t, memory.SetLatestVersion(10))
-	store := stubIteratingReceiptStore{
+	store := stubBlockReceiptsStore{
 		ReceiptStore: memory,
-		iterate: func(uint64) (receiptdb.ReceiptIterator, error) {
-			return nil, receiptdb.ErrRangeQueryNotSupported
+		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+			return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
 		},
 	}
 	block := &abevm.EvmBlock{

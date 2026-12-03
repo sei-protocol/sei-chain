@@ -2,9 +2,12 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"time"
+
+	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -30,7 +33,6 @@ type GigaRouterCommonConfig struct {
 	DialInterval     time.Duration
 	HandshakeTimeout utils.Option[time.Duration]
 	ValidatorAddrs   map[atypes.PublicKey]GigaNodeAddr
-	GenDoc           *types.GenesisDoc
 	// PersistentStateDir is the absolute on-disk root for durable state
 	// (BlockDB, epoch snapshots, and the validator's consensus persister in
 	// sibling subdirs). Required and must already exist.
@@ -64,7 +66,57 @@ type GigaValidatorConfig struct {
 	EVMRPC          url.URL
 	ViewTimeout     func(atypes.View) time.Duration
 	ProposalTimeout time.Duration
-	Producer        *producer.Config
+	// MinRoadBlockInterval is the minimum interval between consensus instances; zero means unlimited.
+	MinRoadBlockInterval time.Duration
+	Producer             *producer.Config
+}
+
+// Verify checks the shared Giga router configuration.
+func (cfg *GigaRouterCommonConfig) Verify() error {
+	if cfg.DialInterval <= 0 {
+		return fmt.Errorf("GigaRouterCommonConfig.DialInterval = %v, want > 0", cfg.DialInterval)
+	}
+	if timeout, ok := cfg.HandshakeTimeout.Get(); ok && timeout <= 0 {
+		return fmt.Errorf("GigaRouterCommonConfig.HandshakeTimeout = %v, want > 0", timeout)
+	}
+	if cfg.MaxInboundFullnodePeers < 0 || cfg.MaxInboundFullnodePeers > maxInboundFullnodePeers {
+		return fmt.Errorf("GigaRouterCommonConfig.MaxInboundFullnodePeers = %v, want 0..%v", cfg.MaxInboundFullnodePeers, maxInboundFullnodePeers)
+	}
+	if cfg.PersistentStateDir == "" {
+		return errors.New("GigaRouterCommonConfig.PersistentStateDir is required")
+	}
+	return nil
+}
+
+// Verify checks the validator and shared Giga router configuration.
+func (cfg *GigaValidatorConfig) Verify() error {
+	if err := cfg.GigaRouterCommonConfig.Verify(); err != nil {
+		return err
+	}
+	validatorKey := cfg.ValidatorKey.Public()
+	self, ok := cfg.ValidatorAddrs[validatorKey]
+	if !ok {
+		return fmt.Errorf("local validator %v has no configured giga address", validatorKey)
+	}
+	if err := utils.CheckRPCURL(cfg.EVMRPC); err != nil {
+		return fmt.Errorf("local validator %v evmrpc: %w", validatorKey, err)
+	}
+	selfAddr := NodeAddress{NodeID: self.Key.NodeID(), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
+	// An invalid local address makes every peer reject our giga claim.
+	if err := selfAddr.Validate(); err != nil {
+		return fmt.Errorf("local validator %v address: %w", validatorKey, err)
+	}
+	if cfg.ProposalTimeout <= 0 {
+		return fmt.Errorf("GigaValidatorConfig.ProposalTimeout = %v, want > 0", cfg.ProposalTimeout)
+	}
+	if cfg.MinRoadBlockInterval < 0 {
+		return fmt.Errorf("GigaValidatorConfig.MinRoadBlockInterval = %v, want >= 0", cfg.MinRoadBlockInterval)
+	}
+	maxRate := rate.Every(cfg.MinRoadBlockInterval)
+	if !(0 < maxRate && maxRate <= rate.Inf) {
+		return fmt.Errorf("maxRate must be positive and finite (or rate.Inf), got %v", maxRate)
+	}
+	return nil
 }
 
 // GigaRouter runs an Autobahn node and provides its shared services.

@@ -16,7 +16,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 type gigaValidatorRouter struct {
@@ -29,31 +28,20 @@ type gigaValidatorRouter struct {
 // data.State. The caller owns the BlockDB that backs dataState (see BuildDataState);
 // close it if this constructor returns an error.
 func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataState *data.State, signer *abevm.Signer) (*gigaValidatorRouter, error) {
-	validatorKey := cfg.ValidatorKey.Public()
-	self, ok := cfg.ValidatorAddrs[validatorKey]
-	if !ok {
-		return nil, fmt.Errorf("local validator %v has no configured giga address", validatorKey)
+	if err := cfg.Verify(); err != nil {
+		return nil, err
 	}
+	validatorKey := cfg.ValidatorKey.Public()
+	self := cfg.ValidatorAddrs[validatorKey]
 	if self.Key != key.Public() {
 		return nil, fmt.Errorf("local validator node key = %v, want %v", self.Key, key.Public())
 	}
-	if err := utils.CheckRPCURL(cfg.EVMRPC); err != nil {
-		return nil, fmt.Errorf("local validator %v evmrpc: %w", validatorKey, err)
-	}
-	selfAddr := NodeAddress{
-		NodeID:   key.Public().NodeID(),
-		Hostname: self.HostPort.Hostname,
-		Port:     self.HostPort.Port,
-	}
-	// An invalid local address makes every peer reject our giga claim.
-	if err := selfAddr.Validate(); err != nil {
-		return nil, fmt.Errorf("local validator %v address: %w", validatorKey, err)
-	}
+	selfAddr := NodeAddress{NodeID: key.Public().NodeID(), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
 	consensusState, err := consensus.NewState(&consensus.Config{
+		SpecLimiter:        consensus.NewRateSpecLimiter(rate.Every(cfg.MinRoadBlockInterval)),
 		Key:                cfg.ValidatorKey,
 		ViewTimeout:        cfg.ViewTimeout,
 		ProposalTimeout:    cfg.ProposalTimeout,
-		MaxRate:            rate.Every(cfg.GenDoc.Autobahn.Or(types.DefaultAutobahnParams()).MinRoadBlockInterval),
 		PersistentStateDir: utils.Some(cfg.PersistentStateDir),
 	}, dataState)
 	if err != nil {

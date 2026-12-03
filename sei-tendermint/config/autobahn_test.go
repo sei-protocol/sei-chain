@@ -21,6 +21,7 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 )
 
 func TestURLJSONReencode(t *testing.T) {
@@ -60,7 +61,7 @@ func validAutobahnFileConfig() AutobahnFileConfig {
 	return AutobahnFileConfig{
 		Validators:     []AutobahnValidator{{}},
 		MaxTxsPerBlock: 1,
-		DialInterval:   utils.Duration(time.Second),
+		DialInterval:   jsonutil.Duration(time.Second),
 		EVMChainID:     713700,
 
 		PersistentStateDir: "autobahn",
@@ -109,8 +110,8 @@ func TestAutobahnBlockDBConfig_LittBlockConfig(t *testing.T) {
 		wantGCPeriod  = 3 * time.Second
 	)
 	cfg, err := (AutobahnBlockDBConfig{
-		Retention: utils.Some(utils.Duration(wantRetention)),
-		GCPeriod:  utils.Some(utils.Duration(wantGCPeriod)),
+		Retention: utils.Some(jsonutil.Duration(wantRetention)),
+		GCPeriod:  utils.Some(jsonutil.Duration(wantGCPeriod)),
 	}).LittBlockConfig(dir)
 	require.NoError(t, err)
 	require.Equal(t, wantRetention, cfg.RetentionTime)
@@ -153,7 +154,7 @@ func TestAutobahnFileConfig_ValidateEVMGovernance(t *testing.T) {
 		},
 		"negative period": func(fc *AutobahnFileConfig) {
 			g, _ := fc.EVMGovernance.Get()
-			g.Params.MaxDepositPeriod = utils.Duration(-time.Hour)
+			g.Params.MaxDepositPeriod = jsonutil.Duration(-time.Hour)
 			fc.EVMGovernance = utils.Some(g)
 		},
 	} {

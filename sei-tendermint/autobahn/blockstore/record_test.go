@@ -30,7 +30,7 @@ func TestReadRecordsReturnTheStoredBytes(t *testing.T) {
 	require.NoError(t, err)
 	block := types.NewRoadBlock(batches[0].qc, batches[0].blocks)
 	require.Equal(t, encodeBlock(block).Value, blockRecord.OrPanic("stored block"))
-	decoded, err := decodeBlock(blockRecord.OrPanic("stored block"))
+	decoded, err := DecodeBlock(blockRecord.OrPanic("stored block"))
 	require.NoError(t, err)
 	require.Equal(t, block.Header().Hash(), decoded.Header().Hash())
 

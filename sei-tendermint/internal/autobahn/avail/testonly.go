@@ -147,3 +147,14 @@ func TestAdvanceToEpoch(ctx context.Context, state *State, keys []types.SecretKe
 	}
 	return nil
 }
+
+// TestWaitForLaneQCs waits for a lane QC or for spec to become stale.
+func (s *State) TestWaitForLaneQCs(ctx context.Context, spec types.ConsensusSpec) error {
+	for inner, ctrl := range s.inner.Lock() {
+		return ctrl.WaitUntil(ctx, func() bool {
+			current := inner.consensusSpec.Load()
+			return current.Height() != spec.Height() || len(inner.laneQCs(current)) > 0
+		})
+	}
+	panic("unreachable")
+}

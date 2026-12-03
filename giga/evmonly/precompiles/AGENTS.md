@@ -7,9 +7,7 @@ same result from the same block, so each rule below is a consensus rule.
 - Read and write chain state only through `ctx.State` and emit logs only through
   `ctx.Logs`; anything else is invisible to OCC conflict detection.
 - Read block data only from `ctx.Block` (`Number`, `UnixNano`, `ChainID`, fees,
-  `Coinbase`, `PrevRandao`). Keep times and periods in nanoseconds. `UnixNano`
-  is a whole second until CON-572 lands; depend on neither that nor sub-second
-  resolution.
+  `Coinbase`, `PrevRandao`). Keep times and periods in nanoseconds.
 - Read and write nothing off-chain: no files, network, environment, wall clock,
   or randomness.
 - A storage read after a failure, such as running out of gas, returns zero and
