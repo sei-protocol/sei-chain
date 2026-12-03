@@ -22,6 +22,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
@@ -101,17 +102,17 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 		InitialHeight:   1,
 		ConsensusParams: params,
 		Autobahn: utils.Some(types.AutobahnParams{
-			ViewTimeout:       500 * time.Millisecond,
-			EpochLength:       stakingNetworkEpochLength,
-			LaneBlockInterval: 50 * time.Millisecond,
+			ViewTimeout:          utils.Some(jsonutil.Duration(500 * time.Millisecond)),
+			MinRoadBlockInterval: utils.Some(jsonutil.Duration(50 * time.Millisecond)),
+			EpochLength:          utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
+			LaneBlockInterval:    utils.Some(jsonutil.Duration(50 * time.Millisecond)),
 		}),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
 
 	for i, v := range net.validators {
 		fc := defaultFileConfig(t, entries)
-		fc.AllowEmptyBlocks = true
-		fc.DialInterval = utils.Duration(100 * time.Millisecond)
+		fc.DialInterval = jsonutil.Duration(100 * time.Millisecond)
 		fc.EnableEvmProxy = utils.Some(false)
 		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
 		fc.EVMStaking = utils.Some(config.EVMStaking{})

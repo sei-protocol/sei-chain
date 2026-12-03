@@ -94,10 +94,10 @@ type EVMStaking struct {
 // max_voting_power_enforcement_threshold, in consensus power, are hex strings
 // like evm_alloc balances. Every field is required.
 type EVMStakingParams struct {
-	UnbondingTime       utils.Duration `json:"unbonding_time"`
-	MaxValidators       uint32         `json:"max_validators"`
-	MaxEntries          uint32         `json:"max_entries"`
-	MaxVotingPowerRatio hexutil.U256   `json:"max_voting_power_ratio"`
+	UnbondingTime       jsonutil.Duration `json:"unbonding_time"`
+	MaxValidators       uint32            `json:"max_validators"`
+	MaxEntries          uint32            `json:"max_entries"`
+	MaxVotingPowerRatio hexutil.U256      `json:"max_voting_power_ratio"`
 	// MaxVotingPowerEnforcementThreshold is None when the config leaves it
 	// out. Zero is a valid threshold, so a missing one cannot read as zero.
 	MaxVotingPowerEnforcementThreshold utils.Option[hexutil.U256] `json:"max_voting_power_enforcement_threshold,omitzero"`

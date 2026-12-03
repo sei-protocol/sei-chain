@@ -263,7 +263,7 @@ func TestAutobahnFileConfig_ValidateEVMStaking(t *testing.T) {
 		}, "max_voting_power_enforcement_threshold is missing"},
 		"negative unbonding time": {func(fc *AutobahnFileConfig) {
 			params := NewEVMStakingParams(staking.DefaultParams())
-			params.UnbondingTime = utils.Duration(-time.Hour)
+			params.UnbondingTime = jsonutil.Duration(-time.Hour)
 			fc.EVMStaking = utils.Some(EVMStaking{Params: utils.Some(params)})
 		}, "unbonding_time"},
 	} {
