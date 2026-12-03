@@ -28,7 +28,6 @@ type GigaStorageConfig struct {
 	BUDHasherConfig      *bud.BUDHasherConfig             // required
 	ArchiveConfig        *clickhouse.Config               // optional; nil disables the archive
 	DataLakeConfig       *cdkdatalake.DataLakeConfig      // optional; nil disables every data lake
-	EVMChainID           uint64                           // the EVM chain whose blocks the stores hold
 	// The file present while a node holds these stores open. Empty disables it.
 	RunningMarkerPath string
 }
