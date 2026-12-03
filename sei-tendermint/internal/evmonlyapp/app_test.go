@@ -366,11 +366,13 @@ func newEVMOnlyTestAppWithStorage(
 	return app
 }
 
-// openEVMOnlyTestStorage opens Giga storage that outlives the test body: the
-// last block's commit may still be landing when it ends, and it is settled from
-// a cleanup, which runs after t.Context() is cancelled.
+// openEVMOnlyTestStorage opens Giga storage on chain evmOnlyTestChainID that
+// outlives the test body: the last block's commit may still be landing when it
+// ends, and it is settled from a cleanup, which runs after t.Context() is
+// cancelled.
 func openEVMOnlyTestStorage(t *testing.T, storageConfig *seidbconfig.GigaStorageConfig) *bootstrap.GigaStorageManager {
 	t.Helper()
+	storageConfig.AppHashBuilderConfig.ChainID = evmOnlyTestChainID
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	storage, err := bootstrap.NewGigaStorageManager(ctx, storageConfig)

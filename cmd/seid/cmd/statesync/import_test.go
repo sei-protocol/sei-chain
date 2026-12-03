@@ -55,7 +55,7 @@ func TestImportInstallsTheLayoutOfAStoreAtThatHeight(t *testing.T) {
 	requireCurrent(t, tg.layout.FlatKVDir, snapshot)
 	requireNoLockFile(t, filepath.Join(tg.layout.FlatKVDir, snapshot))
 
-	cfg, err := node.FlatKVConfig(tg.layout, tg.mode, tg.storage, tg.genDoc)
+	cfg, err := node.FlatKVConfig(tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID)
 	require.NoError(t, err)
 	s, err := flatkv.OpenLiveStateDB(t.Context(), cfg)
 	require.NoError(t, err)
@@ -213,7 +213,7 @@ func TestRewriteAcceptsAnArchiveOfAnOlderPebbleFormat(t *testing.T) {
 	m.PebbleFormatMajorVersion = pebbledb.FormatMajorVersion - 1
 	require.GreaterOrEqual(t, m.PebbleFormatMajorVersion, pebble.FormatMinSupported)
 	tg := freshHome(t)
-	flatKV, err := node.FlatKVConfig(tg.layout, tg.mode, tg.storage, tg.genDoc)
+	flatKV, err := node.FlatKVConfig(tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID)
 	require.NoError(t, err)
 
 	checkpoint, err := rewriteCheckpoint(t.Context(), staged, m, flatKV, filepath.Join(t.TempDir(), "flatkv"))
