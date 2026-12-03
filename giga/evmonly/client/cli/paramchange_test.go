@@ -51,6 +51,17 @@ func TestDistributionParamChangesRoundTrip(t *testing.T) {
 	require.JSONEq(t, `"`+common.HexToAddress("0xda0da").Hex()+`"`, v2[1].Value, "a checksummed address")
 }
 
+func TestAddressParamAcceptsEachCase(t *testing.T) {
+	for _, s := range []string{
+		"0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed",
+		"0x5AAEB6053F3E94C9B9A09F33669435E7EF1BEAED",
+		"0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+	} {
+		_, err := flatChanges([]v2ParamChange{{Subspace: "distribution", Key: "daoaddress", Value: json.RawMessage(`"` + s + `"`)}})
+		require.NoError(t, err, "%s: one case, or a matching EIP-55 checksum", s)
+	}
+}
+
 func TestFlatChangesRejects(t *testing.T) {
 	for name, c := range map[string]struct {
 		changes []v2ParamChange
@@ -72,6 +83,8 @@ func TestFlatChangesRejects(t *testing.T) {
 		"string bool":        {[]v2ParamChange{{Subspace: "distribution", Key: "withdrawaddrenabled", Value: json.RawMessage(`"true"`)}}, "want true or false"},
 		"short address":      {[]v2ParamChange{{Subspace: "distribution", Key: "daoaddress", Value: json.RawMessage(`"0xda0da"`)}}, "20-byte hex address"},
 		"unprefixed address": {[]v2ParamChange{{Subspace: "distribution", Key: "daoaddress", Value: json.RawMessage(`"00000000000000000000000000000000000da0da"`)}}, "0x-prefixed"},
+		"null bool":          {[]v2ParamChange{{Subspace: "distribution", Key: "withdrawaddrenabled", Value: json.RawMessage(`null`)}}, "not null"},
+		"bad checksum":       {[]v2ParamChange{{Subspace: "distribution", Key: "daoaddress", Value: json.RawMessage(`"0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD"`)}}, "EIP-55 checksum"},
 		"none":               {nil, "no param changes"},
 	} {
 		_, err := flatChanges(c.changes)

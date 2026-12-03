@@ -236,11 +236,16 @@ func parseIntValue(raw json.RawMessage) (*big.Int, error) {
 }
 
 func parseBoolValue(raw json.RawMessage) (*big.Int, error) {
-	var b bool
+	// json.Unmarshal leaves a plain bool false on null, which would turn a
+	// missing value into a change.
+	var b *bool
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return nil, fmt.Errorf("want true or false: %w", err)
 	}
-	if b {
+	if b == nil {
+		return nil, errors.New("want true or false, not null")
+	}
+	if *b {
 		return big.NewInt(1), nil
 	}
 	return new(big.Int), nil
@@ -253,6 +258,12 @@ func parseAddressValue(raw json.RawMessage) (*big.Int, error) {
 	}
 	if !strings.HasPrefix(s, "0x") || !common.IsHexAddress(s) {
 		return nil, fmt.Errorf("address %q: want a 0x-prefixed 20-byte hex address", s)
+	}
+	// Mixed case carries an EIP-55 checksum, so a mistyped digit is refused
+	// rather than sending funds to an address nobody controls.
+	digits := s[2:]
+	if digits != strings.ToLower(digits) && digits != strings.ToUpper(digits) && s != common.HexToAddress(s).Hex() {
+		return nil, fmt.Errorf("address %q: EIP-55 checksum does not match", s)
 	}
 	return new(big.Int).SetBytes(common.HexToAddress(s).Bytes()), nil
 }
