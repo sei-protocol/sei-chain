@@ -55,7 +55,7 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 	if t.mode == tmcfg.ModeValidator {
 		return errors.New("import is for fullnodes; this home is configured as a validator")
 	}
-	flatKV, err := node.FlatKVConfig(t.layout, t.mode, t.storage, t.genDoc)
+	flatKV, err := node.FlatKVConfig(t.layout, t.mode, t.storage, t.genDoc, t.evmChainID)
 	if err != nil {
 		return fmt.Errorf("build the FlatKV config of the node: %w", err)
 	}
@@ -263,7 +263,8 @@ func installRestore(
 	if err := stop(importStepProofInstalled); err != nil {
 		return err
 	}
-	if err := node.WriteRestoredAppHash(t.layout, t.mode, t.storage, t.genDoc, height, appHash); err != nil {
+	if err := node.WriteRestoredAppHash(
+		t.layout, t.mode, t.storage, t.genDoc, t.evmChainID, height, appHash); err != nil {
 		return err
 	}
 	if err := stop(importStepAnchorStored); err != nil {

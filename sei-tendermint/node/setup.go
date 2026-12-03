@@ -439,7 +439,7 @@ func openAutobahnStorageManager(
 	if err := removeStoppedImport(autobahnLayout(directory)); err != nil {
 		return nil, err
 	}
-	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc)
+	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc, fc.EVMChainID)
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
@@ -450,7 +450,6 @@ func openAutobahnStorageManager(
 	blockConfig.Seed = seed
 	storageConfig.BlockDBConfig = &blockConfig
 	storageConfig.RunningMarkerPath = filepath.Join(directory, "node_running")
-	storageConfig.EVMChainID = fc.EVMChainID
 	if archiveConfig.Enabled() {
 		storageConfig.ArchiveConfig = &clickhouse.Config{
 			Addr:     archiveConfig.ClickHouseAddr,
@@ -486,11 +485,14 @@ func buildGigaStorageConfig(
 	nodeMode string,
 	storage gigaconfig.StorageConfig,
 	genDoc *types.GenesisDoc,
+	// The EVM chain ID that every app hash commits to.
+	evmChainID uint64,
 ) (*seidbconfig.GigaStorageConfig, error) {
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(directory)
 	if err != nil {
 		return nil, err
 	}
+	storageConfig.AppHashBuilderConfig.ChainID = evmChainID
 	activationHeight, err := gigaActivationHeight(genDoc)
 	if err != nil {
 		return nil, err

@@ -41,15 +41,18 @@ func TestGetReceiptWithRetry(t *testing.T) {
 	require.NotNil(t, err)
 	require.Equal(t, "receipt not found", err.Error())
 
-	// Then test successful retry
+	// Then test successful retry. The writer is joined before the test returns: GetReceiptWithRetry can
+	// see the receipt before MockReceipt has finished, and the keeper is shared with later tests.
+	mockErr := make(chan error, 1)
 	go func() {
 		time.Sleep(300 * time.Millisecond)
-		k.MockReceipt(ctx, txHash, &types.Receipt{TxHashHex: txHash.Hex()})
+		mockErr <- k.MockReceipt(ctx, txHash, &types.Receipt{TxHashHex: txHash.Hex()})
 	}()
 
 	r, err := k.GetReceiptWithRetry(t.Context(), ctx, txHash, 3)
 	require.Nil(t, err)
 	require.Equal(t, txHash.Hex(), r.TxHashHex)
+	require.NoError(t, <-mockErr)
 }
 
 func TestGetReceiptWithRetryCancelledContext(t *testing.T) {

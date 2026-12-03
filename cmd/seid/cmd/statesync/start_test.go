@@ -184,7 +184,8 @@ func writeAnchor(t *testing.T, home fullnodeHome, height int64, appHash [32]byte
 	t.Helper()
 	tg := home.target
 	require.NoError(t, os.RemoveAll(tg.layout.AppHashVaultDir))
-	require.NoError(t, node.WriteRestoredAppHash(tg.layout, tg.mode, tg.storage, tg.genDoc, height, appHash))
+	require.NoError(t, node.WriteRestoredAppHash(
+		tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID, height, appHash))
 }
 
 // TestAStartRefusesARestoreAnchorThatTheAppQCDoesNotSign starts a restored home whose restore

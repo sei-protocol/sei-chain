@@ -60,6 +60,9 @@ func writeAutobahnConfig(t *testing.T, fc *config.AutobahnFileConfig) string {
 	return path
 }
 
+// testEVMChainID is the EVM chain ID that defaultFileConfig() sets.
+const testEVMChainID = 713700
+
 func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *config.AutobahnFileConfig {
 	return &config.AutobahnFileConfig{
 		Validators:         validators,
@@ -68,7 +71,7 @@ func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *con
 		MaxTxsPerSecond:    utils.None[uint64](),
 		PersistentStateDir: t.TempDir(),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
-		EVMChainID:         713700,
+		EVMChainID:         testEVMChainID,
 	}
 }
 
