@@ -288,6 +288,11 @@ func (s *littReceiptStore) blockLogs(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if len(groups) == 0 {
+		// No address or topic narrows the candidates, so every log-bearing receipt would be one. One read
+		// of the block's value replaces a point read per transaction.
+		return s.wholeBlockLogs(ctx, block, crit, budget)
+	}
 	candidates, err := s.blockTagCandidates(block, groups)
 	if err != nil {
 		return nil, err
@@ -405,22 +410,85 @@ func (s *littReceiptStore) candidateBlockLogs(
 		if err := stored.Unmarshal(data.Body); err != nil {
 			return nil, err
 		}
-		for _, rawLog := range stored.Logs {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if budget.Tripped() {
-				return nil, budget.Err()
-			}
-			lg := logfilter.ConvertLog(rawLog, stored, uint(ref.firstLogIndex))
-			if !logfilter.MatchLogForQuery(ctx, lg, crit) {
-				continue
-			}
-			if err := budget.Reserve(lg); err != nil {
-				return nil, err
-			}
-			logs = append(logs, lg)
+		logs, err = appendReceiptLogs(ctx, logs, stored, uint(ref.firstLogIndex), crit, budget)
+		if err != nil {
+			return nil, err
 		}
+	}
+	return logs, nil
+}
+
+// wholeBlockLogs reads every receipt of the block from its block value, in execution order, and applies the exact
+// logfilter.MatchLogForQuery predicate. A block whose value litt TTL GC has reclaimed has no logs.
+func (s *littReceiptStore) wholeBlockLogs(
+	ctx context.Context,
+	block uint64,
+	crit filters.FilterCriteria,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	if budget.Tripped() {
+		return nil, budget.Err()
+	}
+	value, exists, err := s.receipts.Get(littBlockKey(block))
+	if err != nil {
+		return nil, fmt.Errorf("read receipts for block %d: %w", block, err)
+	}
+	if !exists {
+		return nil, nil
+	}
+	receipts, err := deserializeBlockValue(value)
+	if err != nil {
+		return nil, fmt.Errorf("decode receipts for block %d: %w", block, err)
+	}
+
+	var logs []*ethtypes.Log
+	// Logs are numbered block-wide, as stageTagKeys() numbers them in the tag keys.
+	firstLogIndex := uint(0)
+	for _, receipt := range receipts {
+		data, err := decodeReceiptData(receipt.record)
+		if err != nil {
+			return nil, fmt.Errorf("decode receipt %s: %w", receipt.txHash, err)
+		}
+		// gogoproto Unmarshal copies all byte and string fields, so it is safe over LittDB's shared buffer.
+		stored := &types.Receipt{}
+		if err := stored.Unmarshal(data.Body); err != nil {
+			return nil, fmt.Errorf("unmarshal receipt %s: %w", receipt.txHash, err)
+		}
+		logs, err = appendReceiptLogs(ctx, logs, stored, firstLogIndex, crit, budget)
+		if err != nil {
+			return nil, err
+		}
+		firstLogIndex += uint(len(stored.Logs))
+	}
+	return logs, nil
+}
+
+// appendReceiptLogs appends the logs of stored that crit matches to logs, charging each to budget. Its only errors
+// are ctx's and the budget's, returned as they are: the RPC layer shows the budget's message to the caller.
+func appendReceiptLogs(
+	ctx context.Context,
+	logs []*ethtypes.Log,
+	stored *types.Receipt,
+	// The block-wide index of the receipt's first log.
+	firstLogIndex uint,
+	crit filters.FilterCriteria,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	for _, rawLog := range stored.Logs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if budget.Tripped() {
+			return nil, budget.Err()
+		}
+		lg := logfilter.ConvertLog(rawLog, stored, firstLogIndex)
+		if !logfilter.MatchLogForQuery(ctx, lg, crit) {
+			continue
+		}
+		if err := budget.Reserve(lg); err != nil {
+			return nil, err
+		}
+		logs = append(logs, lg)
 	}
 	return logs, nil
 }

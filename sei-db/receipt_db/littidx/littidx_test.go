@@ -395,8 +395,9 @@ func TestLittIdxMultiLogReceipt(t *testing.T) {
 	}
 }
 
-// TestLittIdxBlockWideLogIndex verifies firstLogIndex accumulates across
-// transactions, so logs are numbered block-wide rather than per-transaction.
+// TestLittIdxBlockWideLogIndex verifies logs are numbered block-wide rather than
+// per-transaction, both by the tag index and by a filterless query, which reads the
+// block's value instead.
 func TestLittIdxBlockWideLogIndex(t *testing.T) {
 	store, ctx := setupLittIdx(t, t.TempDir())
 	defer func() { _ = store.Close() }()
@@ -433,6 +434,10 @@ func TestLittIdxBlockWideLogIndex(t *testing.T) {
 	require.Equal(t, []uint{0, 0, 1, 2, 2, 2}, []uint{
 		logs[0].TxIndex, logs[1].TxIndex, logs[2].TxIndex, logs[3].TxIndex, logs[4].TxIndex, logs[5].TxIndex,
 	})
+
+	unfiltered, err := store.FilterLogs(ctx, 8, 8, filters.FilterCriteria{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, logs, unfiltered)
 }
 
 // TestLittIdxLegacyFallback covers GetReceipt falling back to the legacy KV
