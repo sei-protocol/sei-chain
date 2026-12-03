@@ -69,8 +69,8 @@ func decodeTxSpecData(data []byte) (*txSpec, error) {
 	return &tx, nil
 }
 
-func (tx *txSpec) asResponse() abevm.AdmittedTx {
-	return abevm.AdmittedTx{GasEstimated: tx.GasEstimated}
+func (tx *txSpec) asResponse() abevm.CheckTxResp {
+	return abevm.CheckTxResp{GasEstimated: tx.GasEstimated}
 }
 
 func (env *testEnv) genTx(rng utils.Rng, addr common.Address, nonce uint64) abevm.EvmTxRaw {
@@ -161,7 +161,7 @@ func (a *testApp) EvmCommittedNonce(addr common.Address) uint64 {
 	return a.EvmNonce(addr)
 }
 
-func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
+func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	defer func() {
 		for range a.inner.Lock() {
 			a.checked.Store(a.checked.Load() + 1)
@@ -169,7 +169,7 @@ func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
 	}()
 	spec, err := decodeTxSpecData(tx.Data())
 	if err != nil {
-		return abevm.AdmittedTx{}, err
+		return abevm.CheckTxResp{}, err
 	}
 	return spec.asResponse(), nil
 }

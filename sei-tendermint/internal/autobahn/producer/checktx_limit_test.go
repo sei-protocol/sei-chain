@@ -36,7 +36,7 @@ func newGatedApp(ctx context.Context) *gatedApp {
 	}
 }
 
-func (a *gatedApp) CheckTx(req abevm.EvmTx) (abevm.AdmittedTx, error) {
+func (a *gatedApp) CheckTx(req abevm.EvmTx) (abevm.CheckTxResp, error) {
 	for g, ctrl := range a.gate.Lock() {
 		g.inflight += 1
 		g.maxSeen = max(g.maxSeen, g.inflight)
@@ -45,7 +45,7 @@ func (a *gatedApp) CheckTx(req abevm.EvmTx) (abevm.AdmittedTx, error) {
 		g.inflight -= 1
 		ctrl.Updated()
 		if err != nil {
-			return abevm.AdmittedTx{}, err
+			return abevm.CheckTxResp{}, err
 		}
 	}
 	return a.testApp.CheckTx(req)

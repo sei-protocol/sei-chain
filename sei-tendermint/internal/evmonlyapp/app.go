@@ -395,28 +395,34 @@ func (a *evmOnlyApplication) EvmGasLimit() uint64 {
 	panic("unreachable")
 }
 
-func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
+func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	// TODO(evmonly-production): close the gap between admission and block validity
 	// before accepting arbitrary traffic; this test app assumes executable load-test transactions.
 	if err := a.checkAdmissionPolicy(tx); err != nil {
-		return abevm.AdmittedTx{}, err
+		return abevm.CheckTxResp{}, err
 	}
 	if err := a.checkTxLimits(tx.Transaction()); err != nil {
-		return abevm.AdmittedTx{}, err
+		return abevm.CheckTxResp{}, err
 	}
 	if tx.Gas() > math.MaxInt64 {
-		return abevm.AdmittedTx{}, errors.New("transaction gas limit exceeds int64")
+		return abevm.CheckTxResp{}, errors.New("transaction gas limit exceeds int64")
 	}
-	if err := a.checkStatelessRules(tx); err != nil {
-		return abevm.AdmittedTx{}, err
+	view := a.storage.StateDB().OpenView()
+	defer view.Close()
+	if err := a.checkStatelessRules(view, tx); err != nil {
+		return abevm.CheckTxResp{}, err
 	}
 	if err := a.checkGasCoversIntrinsic(tx.Transaction(), tx.Sender()); err != nil {
-		return abevm.AdmittedTx{}, err
+		return abevm.CheckTxResp{}, err
 	}
-	if err := a.checkSenderCanPay(tx.Transaction(), tx.Sender()); err != nil {
-		return abevm.AdmittedTx{}, err
+	if err := a.checkSenderCanPay(view, tx.Transaction(), tx.Sender()); err != nil {
+		return abevm.CheckTxResp{}, err
 	}
-	return abevm.AdmittedTx{GasEstimated: tx.Gas()}, nil
+	return abevm.CheckTxResp{
+		GasEstimated:  tx.Gas(),
+		CurrentNonce:  view.GetNonce(evmOnlyStoreAddress(tx.Sender())),
+		CurrentHeight: view.GetBlockHeight(),
+	}, nil
 }
 
 // checkTxLimits refuses tx when its gas limit exceeds the EIP-7825 cap or its initcode exceeds the
@@ -441,10 +447,8 @@ func (a *evmOnlyApplication) checkTxLimits(tx *ethtypes.Transaction) error {
 
 // checkStatelessRules refuses tx when execution in the next block would reject it before charging
 // gas or advancing the nonce, judged against the committed state.
-func (a *evmOnlyApplication) checkStatelessRules(tx abevm.EvmTx) error {
+func (a *evmOnlyApplication) checkStatelessRules(view gigatypes.StateView, tx abevm.EvmTx) error {
 	// Admitting such a tx lets the same bytes be included repeatedly without payment.
-	view := a.storage.StateDB().OpenView()
-	defer view.Close()
 	return evmonly.CheckStatelessRules(view, a.chainConfig, a.nextBlockContext(), tx)
 }
 
@@ -496,23 +500,20 @@ func (a *evmOnlyApplication) nextBlockContext() evmonly.BlockContext {
 
 // checkSenderCanPay refuses tx when sender's committed balance does not cover its gas limit at its fee
 // cap plus its value. Before the alloc's block commits, a sender holds its alloc.
-func (a *evmOnlyApplication) checkSenderCanPay(tx *ethtypes.Transaction, sender common.Address) error {
+func (a *evmOnlyApplication) checkSenderCanPay(view gigatypes.StateView, tx *ethtypes.Transaction, sender common.Address) error {
 	cost, overflow := uint256.FromBig(tx.Cost())
 	if overflow {
 		return errors.New("ethereum transaction cost exceeds 256 bits")
 	}
-	balance := a.admissionBalance(sender)
+	balance := a.admissionBalance(view, sender)
 	if balance.Lt(cost) {
 		return fmt.Errorf("insufficient funds for gas * price + value: address %s have %s want %s", sender, balance.Dec(), cost.Dec())
 	}
 	return nil
 }
 
-// admissionBalance returns sender's balance in the latest committed state, which is its alloc until
-// that state holds the alloc's block.
-func (a *evmOnlyApplication) admissionBalance(sender common.Address) uint256.Int {
-	view := a.storage.StateDB().OpenView()
-	defer view.Close()
+// admissionBalance returns sender's balance in view, or its alloc before the alloc's block commits.
+func (a *evmOnlyApplication) admissionBalance(view gigatypes.StateView, sender common.Address) uint256.Int {
 	if alloc, ok := a.alloc.Get(); ok && view.GetBlockHeight() < alloc.InitialHeight {
 		if account, ok := alloc.Accounts[sender]; ok && account.Balance != nil {
 			return *account.Balance
