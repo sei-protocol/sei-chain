@@ -212,6 +212,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.ErrorIs(t, err, receiptdb.ErrNotFound)
 
 			router, err := p2p.NewGigaFullnodeRouter(&p2p.GigaRouterCommonConfig{
+				DialInterval:   time.Second,
 				App:            proxy,
 				AppHashBuilder: storage.AppHashBuilder(), PersistentStateDir: t.TempDir(),
 			}, p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, signer)

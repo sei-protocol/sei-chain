@@ -22,7 +22,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
@@ -111,7 +110,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				ValidatorKey:           cfg.validatorKey,
 				ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
 				ProposalTimeout:        time.Hour,
-				MinRoadBlockInterval:   consensus.TestMinRoadBlockInterval,
+				MinRoadBlockInterval:   50 * time.Millisecond,
 				Producer: &producer.Config{
 					MaxGasWantedPerBlock:    txGasUsed * maxTxsPerBlock,
 					MaxGasEstimatedPerBlock: txGasUsed * maxTxsPerBlock,
@@ -318,7 +317,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		ValidatorKey:           validatorKeys[0],
 		ViewTimeout:            func(atypes.View) time.Duration { return time.Second },
 		ProposalTimeout:        time.Hour,
-		MinRoadBlockInterval:   consensus.TestMinRoadBlockInterval,
+		MinRoadBlockInterval:   50 * time.Millisecond,
 		Producer: &producer.Config{
 			MaxGasWantedPerBlock:    1,
 			MaxGasEstimatedPerBlock: 1,
@@ -373,13 +372,6 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 }
 
 func TestGigaRouter_RejectsInvalidSelfAddr(t *testing.T) {
-	rng := utils.TestRng()
-	_, validatorKeys := atypes.GenCommittee(rng, 1)
-	self := &testNodeCfg{
-		validatorKey: validatorKeys[0],
-		nodeKey:      makeKey(rng),
-		addr:         tcp.TestReserveAddr(),
-	}
 	for _, tc := range []struct {
 		name     string
 		hostPort tcp.HostPort
@@ -389,17 +381,12 @@ func TestGigaRouter_RejectsInvalidSelfAddr(t *testing.T) {
 		{"empty hostname", tcp.HostPort{Port: 26656}, "missing hostname"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr := self.GigaNodeAddr()
+			rng := utils.TestRng()
+			cfg, key := testGigaValidatorConfig(t, rng)
+			addr := cfg.ValidatorAddrs[cfg.ValidatorKey.Public()]
 			addr.HostPort = tc.hostPort
-			_, err := NewGigaValidatorRouter(&GigaValidatorConfig{
-				EVMRPC: testEVMRPCURL(),
-				GigaRouterCommonConfig: GigaRouterCommonConfig{
-					ValidatorAddrs: map[atypes.PublicKey]GigaNodeAddr{
-						self.validatorKey.Public(): addr,
-					},
-				},
-				ValidatorKey: self.validatorKey,
-			}, self.nodeKey, nil, newTestSigner(1, 0))
+			cfg.ValidatorAddrs[cfg.ValidatorKey.Public()] = addr
+			_, err := NewGigaValidatorRouter(cfg, key, nil, newTestSigner(1, 0))
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.want)
 		})

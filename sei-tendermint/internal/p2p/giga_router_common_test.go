@@ -517,17 +517,13 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 	dummy := atypes.GenSecretKey(rng)
 	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{validatorKey.Public(): 1}))
 	app := abevm.NewProxy(newTestApp(testAppStateJSON(rng)))
-	router, err := NewGigaFullnodeRouter(&GigaRouterCommonConfig{
-		App:                     app,
-		ValidatorAddrs:          map[atypes.PublicKey]GigaNodeAddr{},
-		MaxInboundFullnodePeers: 10,
-	}, localKey, epochs.state, newTestSigner(1, 0))
+	cfg := testGigaCommonConfig(t, app)
+	cfg.MaxInboundFullnodePeers = 10
+	router, err := NewGigaFullnodeRouter(&cfg, localKey, epochs.state, newTestSigner(1, 0))
 	require.NoError(t, err)
-	cappedRouter, err := NewGigaFullnodeRouter(&GigaRouterCommonConfig{
-		App:                     app,
-		ValidatorAddrs:          map[atypes.PublicKey]GigaNodeAddr{},
-		MaxInboundFullnodePeers: 0,
-	}, localKey, epochs.state, newTestSigner(1, 0))
+	cappedCfg := cfg
+	cappedCfg.MaxInboundFullnodePeers = 0
+	cappedRouter, err := NewGigaFullnodeRouter(&cappedCfg, localKey, epochs.state, newTestSigner(1, 0))
 	require.NoError(t, err)
 	gigaAddr := NodeAddress{NodeID: localKey.Public().NodeID(), Hostname: "giga.example", Port: 26656}
 	joinerKey := makeKey(rng)
@@ -1198,9 +1194,8 @@ func TestGigaRouterCommon_EvmProxyRejectsLocalAddrs(t *testing.T) {
 			rng := utils.TestRng()
 			committee, keys := atypes.GenCommittee(rng, 1)
 			state, _ := testDataState(t, committee)
-			router, err := NewGigaFullnodeRouter(&GigaRouterCommonConfig{
-				App: abevm.NewProxy(newTestApp(testAppStateJSON(rng))),
-			}, makeKey(rng), state, newTestSigner(1, 0))
+			cfg := testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng))))
+			router, err := NewGigaFullnodeRouter(&cfg, makeKey(rng), state, newTestSigner(1, 0))
 			require.NoError(t, err)
 			require.NoError(t, router.runEvmProxy(t.Context(), validatorHandshake{
 				auth:   keys[0].Sign(atypes.Challenge{}),

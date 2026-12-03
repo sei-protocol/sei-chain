@@ -4,14 +4,18 @@ import (
 	"context"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
-// TestMinRoadBlockInterval is the consensus interval used by general test fixtures.
-const TestMinRoadBlockInterval = 50 * time.Millisecond
+// TestSpecLimiter returns a fresh consensus limiter with a 50 ms interval.
+func TestSpecLimiter() SpecLimiterFunc {
+	return NewRateSpecLimiter(rate.Every(50 * time.Millisecond))
+}
 
 func RunTestConn(ctx context.Context, from *State, to *State) error {
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {

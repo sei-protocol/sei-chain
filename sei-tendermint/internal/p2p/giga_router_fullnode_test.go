@@ -255,12 +255,10 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 		disconnect = append(disconnect, make(chan struct{}))
 		addrs[key.Public()] = GigaNodeAddr{Key: nodeKey.Public(), HostPort: tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()}}
 	}
-	router, err := NewGigaFullnodeRouter(&GigaRouterCommonConfig{
-		ValidatorAddrs:  addrs,
-		AllowLocalAddrs: true,
-		DialInterval:    time.Second,
-		App:             abevm.NewProxy(newTestApp(testAppStateJSON(rng))),
-	}, makeKey(rng), state, newTestSigner(1, 0))
+	cfg := testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng))))
+	cfg.ValidatorAddrs = addrs
+	cfg.AllowLocalAddrs = true
+	router, err := NewGigaFullnodeRouter(&cfg, makeKey(rng), state, newTestSigner(1, 0))
 	require.NoError(t, err)
 	subscribed := make(chan int, 2)
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {

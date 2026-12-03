@@ -85,19 +85,12 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 			return err
 		}
 		height := env.data.Anchor().Load().Epochs[0].RoadRange().First
-		for {
-			block, err := env.data.RoadBlock(ctx, height)
-			if err != nil {
-				return err
-			}
-			if len(block.Txs()) == 0 {
-				height++
-				continue
-			}
-			if err := utils.TestDiff([][]byte{tx1.Raw()}, block.Txs()); err != nil {
-				return err
-			}
-			break
+		block, err := env.data.RoadBlock(ctx, height)
+		if err != nil {
+			return err
+		}
+		if err := utils.TestDiff([][]byte{tx1.Raw()}, block.Txs()); err != nil {
+			return err
 		}
 		t.Log("insert tx2")
 		if err := env.state.InsertTx(ctx, tx2); err != nil {

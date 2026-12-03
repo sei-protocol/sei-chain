@@ -30,6 +30,13 @@ var (
 	consMeters = consmetrics.Get()
 )
 
+// Config holds the configuration for the availability state.
+type Config struct {
+	Key types.SecretKey
+	// PersistentStateDir is None when persistence is disabled for tests.
+	PersistentStateDir utils.Option[string]
+}
+
 // State represents the Data Availability Plane and Ordered Event Log.
 // Although it resides in a sub-package, it serves as the "source of truth" for:
 // - Block data: storing and disseminating raw transaction payloads (lanes).
@@ -42,22 +49,22 @@ var (
 //
 // Lane maps and WALs are retained while either anchor epoch contains that LaneID.
 type State struct {
-	key   types.SecretKey
+	cfg   *Config
 	data  *data.State
 	inner utils.Watch[*inner]
 	spec  utils.AtomicRecv[types.ConsensusSpec]
 
 	// persisters groups all disk persistence components.
-	// Always initialized: real when stateDir is set, no-op otherwise.
+	// Always initialized: real when PersistentStateDir is set, no-op otherwise.
 	persisters *persisters
 }
 
 func (s *State) PublicKey() types.PublicKey {
-	return s.key.Public()
+	return s.cfg.Key.Public()
 }
 
 func (s *State) LocalLane() utils.Option[types.LaneID] {
-	return s.Lane(s.key.Public())
+	return s.Lane(s.cfg.Key.Public())
 }
 
 func (s *State) Lane(pk types.PublicKey) utils.Option[types.LaneID] {
@@ -65,7 +72,7 @@ func (s *State) Lane(pk types.PublicKey) utils.Option[types.LaneID] {
 }
 
 func (s *State) WaitForLocalLane(ctx context.Context) (types.LaneID, error) {
-	return s.WaitForNextLane(ctx, s.key.Public(), utils.None[types.LaneID]())
+	return s.WaitForNextLane(ctx, s.cfg.Key.Public(), utils.None[types.LaneID]())
 }
 
 func (s *State) WaitUntilClosed(ctx context.Context, lane types.LaneID) error {
@@ -112,10 +119,9 @@ func loadPersistedState(dir utils.Option[string]) (*loadedState, *persisters, er
 }
 
 // NewState constructs a new availability state.
-// stateDir is None when persistence is disabled (testing only); a no-op
-// persist goroutine still runs to bump cursors without disk I/O.
-func NewState(key types.SecretKey, data *data.State, stateDir utils.Option[string]) (_ *State, err error) {
-	loaded, pers, err := loadPersistedState(stateDir)
+func NewState(cfg *Config, data *data.State) (_ *State, err error) {
+	// With persistence disabled, a no-op persist goroutine still bumps cursors.
+	loaded, pers, err := loadPersistedState(cfg.PersistentStateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +136,7 @@ func NewState(key types.SecretKey, data *data.State, stateDir utils.Option[strin
 		return nil, fmt.Errorf("sync lane WALs to memory set: %w", err)
 	}
 	return &State{
-		key:        key,
+		cfg:        cfg,
 		data:       data,
 		inner:      utils.NewWatch(inner),
 		spec:       inner.consensusSpec.Subscribe(),
@@ -547,21 +553,27 @@ func (s *State) GetLaneQCs(idx types.RoadHeight) (utils.Option[map[types.LaneID]
 		if idx < spec.Height() {
 			return utils.None[map[types.LaneID]*types.LaneQC](), nil
 		}
-		for lane := range spec.Epoch.Committee().Lanes().All() {
-			first := types.LaneRangeOpt(spec.CommitQC, lane).Next()
-			votes := inner.lanes[lane].votes[spec.Epoch.EpochIndex()]
-			for i := range types.LaneHeight(types.MaxLaneRangeInProposal) {
-				if entry, ok := votes.q[first+i]; ok {
-					if qc, ok := entry.qc.Get(); ok {
-						laneQCs[lane] = qc
-						continue
-					}
-				}
-				break
-			}
-		}
+		laneQCs = inner.laneQCs(spec)
 	}
 	return utils.Some(laneQCs), nil
+}
+
+func (i *inner) laneQCs(spec types.ConsensusSpec) map[types.LaneID]*types.LaneQC {
+	laneQCs := map[types.LaneID]*types.LaneQC{}
+	for lane := range spec.Epoch.Committee().Lanes().All() {
+		first := types.LaneRangeOpt(spec.CommitQC, lane).Next()
+		votes := i.lanes[lane].votes[spec.Epoch.EpochIndex()]
+		for i := range types.LaneHeight(types.MaxLaneRangeInProposal) {
+			if entry, ok := votes.q[first+i]; ok {
+				if qc, ok := entry.qc.Get(); ok {
+					laneQCs[lane] = qc
+					continue
+				}
+			}
+			break
+		}
+	}
+	return laneQCs
 }
 
 // LaneTip is how far one lane's blocks have reached on this node.
@@ -603,8 +615,8 @@ func (s *State) LaneTips() map[types.LaneID]LaneTip {
 // ProduceLocalBlock appends a new block to the producers lane.
 // Fails in case there is not enough capacity in the lane, or it is not the next block expected.
 func (s *State) ProduceLocalBlock(lane types.LaneID, n types.LaneHeight, payload *types.Payload) (*types.Signed[*types.LaneProposal], error) {
-	if lane.Validator != s.key.Public() {
-		return nil, fmt.Errorf("ProduceLocalBlock: lane validator %v != local %v", lane.Validator, s.key.Public())
+	if lane.Validator != s.cfg.Key.Public() {
+		return nil, fmt.Errorf("ProduceLocalBlock: lane validator %v != local %v", lane.Validator, s.cfg.Key.Public())
 	}
 	var result *types.Signed[*types.LaneProposal]
 	for inner, ctrl := range s.inner.Lock() {
@@ -619,7 +631,7 @@ func (s *State) ProduceLocalBlock(lane types.LaneID, n types.LaneHeight, payload
 			return nil, fmt.Errorf("unexpected block number: got %v, want %v", n, ls.blocks.next)
 		}
 		parent := ls.lastHash.Or(types.LaneBlockHeaderHash{})
-		result = s.key.Sign(types.NewLaneProposal(types.NewLaneBlock(lane, ls.blocks.next, parent, payload)))
+		result = s.cfg.Key.Sign(types.NewLaneProposal(types.NewLaneBlock(lane, ls.blocks.next, parent, payload)))
 		ls.blocks.pushBack(result)
 		ls.lastHash = utils.Some(result.Msg().Block().Header().Hash())
 		ctrl.Updated()
