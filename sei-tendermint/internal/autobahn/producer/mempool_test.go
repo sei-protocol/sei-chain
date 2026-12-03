@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -754,6 +755,118 @@ func TestMempool_HappyPath(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A lane block that the session did not produce (the validator lost its lane WAL and the network
+// holds blocks it signed earlier) gets finalized. The session ends, and the next one produces on top
+// of the lane instead of failing the producer.
+func TestProducer_LaneAdvancesWithoutSession(t *testing.T) {
+	rng := utils.TestRng()
+	app := newTestApp()
+	cfg := app.Cfg()
+	// MaxTxsPerBlock=1 makes single-tx blocks expected, so env.Run's "sealed too early" check stays quiet.
+	cfg.BlockInterval = time.Millisecond
+	cfg.MaxTxsPerBlock = 1
+	env := newTestEnv(t, rng, cfg, app)
+	foreignAddr, foreignNonce := app.NewAccount(rng)
+	foreign := env.genTxSpec(rng, foreignAddr, foreignNonce)
+	addr, nonce := app.NewAccount(rng)
+	tx := env.genTxSpec(rng, addr, nonce)
+
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBgNamed("env", func() error { return env.Run(ctx) })
+		first, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+		availState := env.consensus.Avail()
+		payload, err := types.PayloadBuilder{
+			CreatedAt:         time.Now(),
+			TotalGasWanted:    foreign.GasWanted,
+			TotalGasEstimated: foreign.GasEstimated,
+			Txs:               [][]byte{foreign.encode()},
+		}.Build()
+		if err != nil {
+			return err
+		}
+		if _, err := availState.ProduceLocalBlock(availState.LocalLane().OrPanic("genesis"), 0, payload); err != nil {
+			return err
+		}
+
+		// The session is replaced once the foreign block is executed.
+		next, err := env.state.mempool.Wait(ctx, func(mp utils.Option[*mempool]) bool {
+			m, ok := mp.Get()
+			return ok && m != first
+		})
+		if err != nil {
+			return err
+		}
+		if err := env.state.InsertTx(ctx, env.parseTx(tx.encode())); err != nil {
+			return err
+		}
+		// The tx is sealed into the first block of the session, so it has executed once that block is pruned.
+		for m, ctrl := range next.OrPanic("active session").inner.Lock() {
+			start := m.first
+			return ctrl.WaitUntil(ctx, func() bool { return m.closed || m.first > start })
+		}
+		return nil
+	}))
+	require.Equal(t, foreignNonce+1, app.EvmNonce(foreignAddr))
+	require.Equal(t, nonce+1, app.EvmNonce(addr))
+}
+
+// A session that finds blocks of its lane executed beyond its own next block is not replaced
+// until the lane has caught up with the executed blocks.
+func TestProducer_StaleSessionWaitsForLaneToReachExecuted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		app := newTestApp()
+		env, _, keys := newTestEnvN(t, rng, 2, app.Cfg(), app)
+		availState := env.consensus.Avail()
+		lane := availState.LocalLane().OrPanic("genesis")
+		epoch := env.data.Anchor().Load().Epochs[0]
+
+		require.NoError(t, utils.IgnoreCancel(scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.SpawnBgNamed("data", func() error { return env.data.Run(ctx) })
+			s.SpawnBgNamed("consensus", func() error { return env.consensus.Run(ctx) })
+			s.SpawnBgNamed("producer", func() error { return env.state.Run(ctx) })
+			stale, err := env.waitForMempool(ctx)
+			if err != nil {
+				return err
+			}
+
+			// A block of the local lane is finalized and executed without the lane having produced it.
+			fullQC, blocks := data.TestCommitQCOnLane(epoch, keys, utils.None[*types.CommitQC](), lane)
+			if err := env.data.PushPartialBlock(ctx, fullQC, data.TestBlockMap(blocks)); err != nil {
+				return err
+			}
+			hash := types.GenAppHash(rng)
+			if err := env.data.PushAppHash(ctx, fullQC.QC().Height(), hash); err != nil {
+				return err
+			}
+			synctest.Wait()
+			if got := env.state.mempool.Load(); got.IsPresent() {
+				return fmt.Errorf("session started while the lane is behind the executed blocks")
+			}
+
+			// The lane reaches the executed blocks once their AppQC is certified.
+			appQC := data.TestAppQC(keys, types.NewAppProposal(fullQC.QC().View(), hash))
+			if err := env.data.PushAppQC(ctx, appQC); err != nil {
+				return err
+			}
+			next, err := env.waitForMempool(ctx)
+			if err != nil {
+				return err
+			}
+			if next == stale {
+				return fmt.Errorf("session was not replaced")
+			}
+			for m := range next.inner.Lock() {
+				return utils.TestDiff(types.LaneHeight(1), m.first)
+			}
+			return nil
+		})))
+	})
 }
 
 func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {

@@ -21,6 +21,9 @@ import (
 // SubscribeLaneProposals.Recv after that lane's maps are dropped.
 var ErrLaneClosed = errors.New("lane closed")
 
+// ErrBlockOutOfSequence is returned by ProduceLocalBlock when the lane's next block is not the requested one.
+var ErrBlockOutOfSequence = errors.New("block out of sequence")
+
 // BlocksPerLane is the number of unpruned blocks every node holds per lane, in memory and in the
 // block WAL. It also bounds the sealed blocks a producer's mempool holds until they execute locally.
 const BlocksPerLane = 6 * types.MaxLaneRangeInProposal
@@ -628,7 +631,7 @@ func (s *State) ProduceLocalBlock(lane types.LaneID, n types.LaneHeight, payload
 			return nil, fmt.Errorf("lane full")
 		}
 		if ls.blocks.next != n {
-			return nil, fmt.Errorf("unexpected block number: got %v, want %v", n, ls.blocks.next)
+			return nil, fmt.Errorf("%w: got %v, want %v", ErrBlockOutOfSequence, n, ls.blocks.next)
 		}
 		parent := ls.lastHash.Or(types.LaneBlockHeaderHash{})
 		result = s.cfg.Key.Sign(types.NewLaneProposal(types.NewLaneBlock(lane, ls.blocks.next, parent, payload)))

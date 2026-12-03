@@ -13,8 +13,11 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+	"github.com/sei-protocol/seilog"
 	"golang.org/x/time/rate"
 )
+
+var logger = seilog.NewLogger("tendermint", "internal", "autobahn", "producer")
 
 // Config is the config of the block scope.
 type Config struct {
@@ -89,15 +92,23 @@ func (s *State) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-
-		// WaitUntilClosed ends the session; runMempool is background and torn down with it.
-		if err := scope.Run(ctx, func(ctx context.Context, sc scope.Scope) error {
-			sc.SpawnBg(func() error {
-				return utils.IgnoreCancel(s.runMempool(ctx, availState, lane))
-			})
-			return availState.WaitUntilClosed(ctx, lane)
-		}); err != nil {
+		// Closing the lane ends the session, which cancels its background tasks.
+		err = utils.IgnoreCancel(s.runMempool(ctx, availState, lane))
+		stale, isStale := errors.AsType[errSessionStale](err)
+		if err != nil && !isStale {
 			return err
+		}
+		executed, known := stale.executed.Get()
+		if isStale {
+			logger.Warn("lane blocks were finalized that this node did not produce, restarting produce session",
+				"lane", lane.String(), "executed", executed, "executedKnown", known)
+		}
+		// A new session would be stale again until the lane reaches what was executed.
+		if known {
+			// Block(executed-1) is served, or reported pruned, exactly once the next block is at least executed.
+			if _, err := availState.Block(ctx, lane, executed-1); err != nil && !errors.Is(err, types.ErrPruned) {
+				return err
+			}
 		}
 	}
 	return ctx.Err()
@@ -124,7 +135,9 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 				if toExecute, err = dataState.WaitUntilExecuted(ctx, lane, toExecute); err != nil {
 					return err
 				}
-				s.pruneMempool(mp, toExecute)
+				if err := s.pruneMempool(mp, toExecute); err != nil {
+					return err
+				}
 			}
 		})
 		scope.SpawnBg(func() error {
@@ -164,11 +177,13 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 					}
 					b, ok := m.blocks[toProduce]
 					if !ok {
-						// Block number tracking should always be in sync between avail state and mempool:
+						// Block number tracking is in sync between avail state and mempool:
 						// * mempool keeps blocks until they are executed.
 						// * blocks can be executed only after they are included in the lane.
 						// * lane is populated from the mempool.
-						return fmt.Errorf("mempool mismatched block production")
+						// It is not in sync only if the lane was executed beyond what this session produced
+						// (see errSessionStale).
+						return errSessionStale{}
 					}
 					var err error
 					payload, err = types.PayloadBuilder{
@@ -185,6 +200,10 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 				if _, err := availState.ProduceLocalBlock(lane, toProduce, payload); err != nil {
 					if errors.Is(err, avail.ErrLaneClosed) {
 						return nil
+					}
+					// The lane advanced without this session (see errSessionStale).
+					if errors.Is(err, avail.ErrBlockOutOfSequence) {
+						return errSessionStale{}
 					}
 					return fmt.Errorf("availState.ProduceLocalBlock(): %w", err)
 				}

@@ -23,6 +23,15 @@ var errBadNonce = errors.New("bad nonce")
 var errAlreadyKnown = errors.New("already known") // Match geth's txpool.ErrAlreadyKnown for Ethereum clients.
 var ErrNotProducing = errors.New("not producing")
 
+// errSessionStale reports that the local lane no longer follows the mempool of a produce
+// session: blocks of the lane were finalized that this session did not produce.
+// executed is the lane height the finalized blocks reach, when known.
+type errSessionStale struct {
+	executed utils.Option[types.LaneHeight]
+}
+
+func (e errSessionStale) Error() string { return "produce session is stale" }
+
 type pendingTx struct {
 	addr         common.Address
 	nonceRangeID nonceRangeID
@@ -172,14 +181,20 @@ func (s *State) EvmNextPendingNonce(addr common.Address) uint64 {
 	return s.evmNextPendingNonce(mp, addr).next
 }
 
-// Removes txs from mempool assigned to lane blocks <n.
-func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
+// pruneMempool removes txs from mempool assigned to lane blocks <n.
+// It returns errSessionStale when n is beyond the blocks the session has sequenced.
+func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) error {
 	for m, ctrl := range mp.inner.Lock() {
 		if m.closed || n < m.first {
-			return
+			return nil
+		}
+		if n > m.next {
+			return errSessionStale{executed: utils.Some(n)}
 		}
 		ctrl.Updated()
-		for m.first < min(n, m.next) {
+		// Blocks below n are dropped as executed even if this session produced them differently.
+		// The executed chain supersedes an equivocating local block, and the txs in it are not re-admitted.
+		for m.first < n {
 			b := m.blocks[m.first]
 			delete(m.blocks, m.first)
 			m.first += 1
@@ -197,11 +212,8 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 				}
 			}
 		}
-		// n > m.next shouldn't really happen,
-		// because local mempool is the only source of local lane blocks,
-		// but we handle it gracefully anyway.
-		m.next = max(m.next, n)
 	}
+	return nil
 }
 
 // WaitForMempool waits until an active produce session is available or ctx is canceled.
