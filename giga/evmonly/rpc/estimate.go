@@ -108,12 +108,12 @@ func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg
 		}
 		return api.backend.EvmEstimateGasAfterCalls(ctx, calls, msg, defaultCallGasCap, overrides)
 	}
-	header, err := api.blocks.executionHeaderAt(ctx, height)
+	block, err := api.blocks.executionBlockAt(ctx, height)
 	if err != nil {
 		return 0, nil, err
 	}
 	if len(calls) == 0 {
-		return api.backend.EvmEstimateGasAt(ctx, msg, defaultCallGasCap, header, overrides)
+		return api.backend.EvmEstimateGasAt(ctx, msg, defaultCallGasCap, block, overrides)
 	}
-	return api.backend.EvmEstimateGasAfterCallsAt(ctx, calls, msg, defaultCallGasCap, header, overrides)
+	return api.backend.EvmEstimateGasAfterCallsAt(ctx, calls, msg, defaultCallGasCap, block, overrides)
 }

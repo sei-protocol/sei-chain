@@ -17,6 +17,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -527,10 +528,10 @@ func TestFeeHistoryErrorsWhenTheBlockIsAboveLatest(t *testing.T) {
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, nil
 	}
-	api := &infoAPI{backend: backend, store: stubIteratingReceiptStore{
+	api := &infoAPI{backend: backend, store: stubBlockReceiptsStore{
 		ReceiptStore: store,
-		iterate: func(uint64) (receiptdb.ReceiptIterator, error) {
-			return nil, receiptdb.ErrRangeQueryNotSupported
+		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+			return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
 		},
 	}}
 
@@ -567,10 +568,10 @@ func TestFeeHistoryRewardFromStoredPercentiles(t *testing.T) {
 	require.Equal(t, []*big.Int{big.NewInt(100), big.NewInt(100), big.NewInt(100)}, toBigInts(result.Reward[0]))
 }
 
-// TestFeeHistoryRecomputesViaIterateReceiptsWhenSupported verifies the recompute path prefers
-// IterateReceipts over decoding the block and fetching receipts one at a time: backend.block is
-// left nil, so a fall-through to that path would panic.
-func TestFeeHistoryRecomputesViaIterateReceiptsWhenSupported(t *testing.T) {
+// TestFeeHistoryRecomputesViaBlockReadWhenSupported verifies the recompute path prefers the store's
+// one-block read over decoding the block and fetching receipts one at a time: backend.block is left
+// nil, so a fall-through to that path would panic.
+func TestFeeHistoryRecomputesViaBlockReadWhenSupported(t *testing.T) {
 	baseStore := evmonly.NewMemoryReceiptStore()
 	tx, _ := testSignedTransaction(t)
 	receiptRecord := &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 999}
@@ -579,12 +580,11 @@ func TestFeeHistoryRecomputesViaIterateReceiptsWhenSupported(t *testing.T) {
 		Receipt: receiptRecord,
 		Reward:  big.NewInt(999),
 	}}))
-	store := stubIteratingReceiptStore{
+	store := stubBlockReceiptsStore{
 		ReceiptStore: baseStore,
-		iterate: func(uint64) (receiptdb.ReceiptIterator, error) {
-			return &fakeReceiptIterator{entries: []fakeReceiptEntry{
-				{blockNumber: 1, txHash: tx.Hash(), receipt: receiptRecord},
-			}}, nil
+		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+			records := []receipttypes.ReceiptRecord{{TxHash: tx.Hash(), Receipt: receiptRecord}}
+			return utils.Some(records), nil
 		},
 	}
 	api := &infoAPI{backend: testInfoBackend(1000, 1_000_000_000), store: store}

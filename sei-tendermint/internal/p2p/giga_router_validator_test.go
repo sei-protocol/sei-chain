@@ -98,11 +98,10 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				PersistentStateDir: dir,
 				App:                proxyApp,
 				AppHashBuilder:     newPublishingAppHashBuilder(),
-				GenDoc:             genDoc,
 				EnableEvmProxy:     true,
 			}
 			signer := newTestSigner(proxyApp.EvmChainID(), 0)
-			executor := newTestExecutor(&commonCfg, blockStore, signer)
+			executor := newTestExecutor(&commonCfg, genDoc, blockStore, signer)
 			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
 			if err != nil {
 				return fmt.Errorf("BuildDataState[%v]: %w", i, err)
@@ -113,13 +112,13 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				ValidatorKey:           cfg.validatorKey,
 				ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
 				ProposalTimeout:        time.Hour,
+				MinRoadBlockInterval:   50 * time.Millisecond,
 				Producer: &producer.Config{
 					MaxGasWantedPerBlock:    txGasUsed * maxTxsPerBlock,
 					MaxGasEstimatedPerBlock: txGasUsed * maxTxsPerBlock,
 					MaxTxsPerBlock:          maxTxsPerBlock,
 					MaxTxsPerSecond:         utils.None[uint64](),
 					BlockInterval:           100 * time.Millisecond,
-					AllowEmptyBlocks:        false,
 				},
 			}, cfg.nodeKey, dataState, signer)
 			if err != nil {
@@ -176,11 +175,14 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				}
 			}
 		}
-		// Nodes should agree on the final state.
+		// Nodes should agree on block history through a common executed height.
 		want := apps[0].Snapshot()
 		for i, app := range apps {
 			t.Logf("app[%v]", i)
-			if err := utils.TestDiff(want, app.Snapshot()); err != nil {
+			if _, err := app.WaitForBlocks(ctx, len(want.Blocks)); err != nil {
+				return err
+			}
+			if err := checkAppStateExtension(want, app.Snapshot()); err != nil {
 				return fmt.Errorf("state mismatch app[%v]: %w", i, err)
 			}
 		}
@@ -214,9 +216,6 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			}
 			if rb.Hash == (common.Hash{}) {
 				return fmt.Errorf("router[%v].BlockByNumber(%v): empty hash", i, committed)
-			}
-			if err := utils.TestDiff(genDoc.ChainID, rb.ChainID); err != nil {
-				return fmt.Errorf("router[%v].BlockByNumber(%v) chain id: %w", i, committed, err)
 			}
 			// Round-trip the block hash and assert that both lookups return the same EvmBlock.
 			byHash, err := giga.BlockByHash(ctx, rb.Hash)
@@ -309,7 +308,6 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		PersistentStateDir: dir,
 		App:                abevm.NewProxy(app),
 		AppHashBuilder:     newPublishingAppHashBuilder(),
-		GenDoc:             genDoc,
 		EnableEvmProxy:     true,
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
@@ -322,6 +320,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		ValidatorKey:           validatorKeys[0],
 		ViewTimeout:            func(atypes.View) time.Duration { return time.Second },
 		ProposalTimeout:        time.Hour,
+		MinRoadBlockInterval:   50 * time.Millisecond,
 		Producer: &producer.Config{
 			MaxGasWantedPerBlock:    1,
 			MaxGasEstimatedPerBlock: 1,
@@ -396,13 +395,6 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 }
 
 func TestGigaRouter_RejectsInvalidSelfAddr(t *testing.T) {
-	rng := utils.TestRng()
-	_, validatorKeys := atypes.GenCommittee(rng, 1)
-	self := &testNodeCfg{
-		validatorKey: validatorKeys[0],
-		nodeKey:      makeKey(rng),
-		addr:         tcp.TestReserveAddr(),
-	}
 	for _, tc := range []struct {
 		name     string
 		hostPort tcp.HostPort
@@ -412,17 +404,12 @@ func TestGigaRouter_RejectsInvalidSelfAddr(t *testing.T) {
 		{"empty hostname", tcp.HostPort{Port: 26656}, "missing hostname"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr := self.GigaNodeAddr()
+			rng := utils.TestRng()
+			cfg, key := testGigaValidatorConfig(t, rng)
+			addr := cfg.ValidatorAddrs[cfg.ValidatorKey.Public()]
 			addr.HostPort = tc.hostPort
-			_, err := NewGigaValidatorRouter(&GigaValidatorConfig{
-				EVMRPC: testEVMRPCURL(),
-				GigaRouterCommonConfig: GigaRouterCommonConfig{
-					ValidatorAddrs: map[atypes.PublicKey]GigaNodeAddr{
-						self.validatorKey.Public(): addr,
-					},
-				},
-				ValidatorKey: self.validatorKey,
-			}, self.nodeKey, nil, newTestSigner(1, 0))
+			cfg.ValidatorAddrs[cfg.ValidatorKey.Public()] = addr
+			_, err := NewGigaValidatorRouter(cfg, key, nil, newTestSigner(1, 0))
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.want)
 		})

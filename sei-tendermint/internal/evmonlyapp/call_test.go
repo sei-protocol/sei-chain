@@ -385,7 +385,7 @@ func TestEVMOnlyApplicationDerivesPrevRandaoFromTheFullBlockTime(t *testing.T) {
 		// The reference the RPC builds for the first block, carrying its base fee and PREVRANDAO.
 		block := abevm.BlockRef{
 			Height:     1,
-			Time:       uint64(first.Time.Unix()), //nolint:gosec // G115: test times are positive.
+			UnixNano:   uint64(first.Time.Unix()) * uint64(time.Second), //nolint:gosec // G115: test times are positive.
 			BaseFee:    big.NewInt(evmOnlyGenesisMinFeePerGas),
 			PrevRandao: firstPrevRandao,
 		}
