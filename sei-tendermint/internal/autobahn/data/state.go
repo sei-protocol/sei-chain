@@ -188,8 +188,8 @@ type State struct {
 // The caller owns blockStore and must close it after State.Run returns (nodeImpl
 // owns this in production); State never closes it.
 func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
-	if cfg.SigDomain.ChainID() == "" {
-		return nil, errors.New("Config.SigDomain is not set")
+	if err := cfg.SigDomain.Validate(); err != nil {
+		return nil, fmt.Errorf("Config.SigDomain: %w", err)
 	}
 	inner, err := loadFromBlockStore(cfg, blockStore)
 	if err != nil {

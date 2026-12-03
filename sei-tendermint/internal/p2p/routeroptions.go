@@ -1,7 +1,6 @@
 package p2p
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -148,8 +147,8 @@ func (o *RouterOptions) Validate() error {
 	if o.MaxAcceptRate <= 0 {
 		return fmt.Errorf("MaxAcceptRate = %v, want > 0", o.MaxAcceptRate)
 	}
-	if o.SigDomain.ChainID() == "" {
-		return errors.New("SigDomain is empty")
+	if err := o.SigDomain.Validate(); err != nil {
+		return fmt.Errorf("SigDomain: %w", err)
 	}
 	for _, addr := range o.BootstrapPeers {
 		if err := addr.Validate(); err != nil {
