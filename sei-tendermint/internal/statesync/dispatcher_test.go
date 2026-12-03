@@ -212,8 +212,8 @@ func TestDispatcherCleanupKeepsNewerCall(t *testing.T) {
 			return fmt.Errorf("blockCh.Recv(): %w", err)
 		}
 		// Claim the older call as Respond does, so that its cleanup runs after the newer call is dispatched.
-		olderCall, ok := ts.dispatcher.pendingCall(peer.NodeID)
-		if !ok || !ts.dispatcher.takeCall(peer.NodeID, olderCall) {
+		olderCh, _, ok := ts.dispatcher.pendingCall(peer.NodeID)
+		if !ok || !ts.dispatcher.takeCall(peer.NodeID, olderCh) {
 			return errors.New("takeCall(): no pending call")
 		}
 		newer := s.Spawn1(func() (*types.LightBlock, error) {
@@ -222,7 +222,7 @@ func TestDispatcherCleanupKeepsNewerCall(t *testing.T) {
 		if _, err := peer.blockCh.Recv(ctx); err != nil {
 			return fmt.Errorf("blockCh.Recv(): %w", err)
 		}
-		if err := utils.Send(ctx, olderCall.answerCh, mockLBResp(ctx, peer.NodeID, 1, time.Now()).block); err != nil {
+		if err := utils.Send(ctx, olderCh, mockLBResp(ctx, peer.NodeID, 1, time.Now()).block); err != nil {
 			return fmt.Errorf("Send(): %w", err)
 		}
 		if lb, err := older.Join(ctx); err != nil {
@@ -266,7 +266,7 @@ func TestDispatcherRejectsResponseForReplacedCall(t *testing.T) {
 			return nil, err
 		}
 		// The older request times out while Respond decodes its response, and a newer request replaces it.
-		olderCall, ok := ts.dispatcher.pendingCall(peer.NodeID)
+		olderCh, _, ok := ts.dispatcher.pendingCall(peer.NodeID)
 		if !ok {
 			return nil, errors.New("pendingCall(): no pending call")
 		}
@@ -280,7 +280,7 @@ func TestDispatcherRejectsResponseForReplacedCall(t *testing.T) {
 		if _, err := peer.blockCh.Recv(ctx); err != nil {
 			return nil, err
 		}
-		if ts.dispatcher.takeCall(peer.NodeID, olderCall) {
+		if ts.dispatcher.takeCall(peer.NodeID, olderCh) {
 			return nil, errors.New("the older response took the newer call")
 		}
 		if err := ts.dispatcher.Respond(ctx, block, peer.NodeID); err != nil {

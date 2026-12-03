@@ -30,11 +30,11 @@ type Dispatcher struct {
 	requestCh *p2p.Channel[*pb.Message]
 
 	// all pending calls that have been dispatched and are awaiting an answer
-	calls utils.Mutex[map[types.NodeID]call]
+	calls utils.Mutex[map[types.NodeID]lightBlockCall]
 }
 
-// call is a light block request to a peer awaiting a response.
-type call struct {
+// lightBlockCall is a light block request awaiting a response.
+type lightBlockCall struct {
 	height   int64
 	answerCh chan *types.LightBlock
 }
@@ -42,7 +42,7 @@ type call struct {
 func NewDispatcher(requestChannel *p2p.Channel[*pb.Message]) *Dispatcher {
 	return &Dispatcher{
 		requestCh: requestChannel,
-		calls:     utils.NewMutex(map[types.NodeID]call{}),
+		calls:     utils.NewMutex(map[types.NodeID]lightBlockCall{}),
 	}
 }
 
@@ -59,9 +59,9 @@ func (d *Dispatcher) LightBlock(ctx context.Context, height int64, peer types.No
 	// clean up the call after a response is returned
 	defer func() {
 		for calls := range d.calls.Lock() {
-			if c, ok := calls[peer]; ok && c.answerCh == callCh {
+			if call, ok := calls[peer]; ok && call.answerCh == callCh {
 				delete(calls, peer)
-				close(callCh)
+				close(call.answerCh)
 			}
 		}
 	}()
@@ -93,7 +93,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, peer types.NodeID, height int
 			close(ch)
 			return ch, ErrPeerAlreadyBusy
 		}
-		calls[peer] = call{height: height, answerCh: ch}
+		calls[peer] = lightBlockCall{height: height, answerCh: ch}
 
 		// send request
 		d.requestCh.Send(wrap(&pb.LightBlockRequest{Height: uint64(height)}), peer) //nolint:gosec // height is a validated positive block height
@@ -108,7 +108,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, peer types.NodeID, height int
 // A light block at a height other than the one requested is rejected as unsolicited.
 func (d *Dispatcher) Respond(ctx context.Context, lb *tmproto.LightBlock, peer types.NodeID) error {
 	// check that the response came from a request
-	c, ok := d.pendingCall(peer)
+	answerCh, height, ok := d.pendingCall(peer)
 	if !ok {
 		// this can also happen if the response came in after the timeout
 		return ErrUnsolicitedResponse
@@ -122,31 +122,31 @@ func (d *Dispatcher) Respond(ctx context.Context, lb *tmproto.LightBlock, peer t
 		if block, err = types.LightBlockFromProto(lb); err != nil {
 			return err
 		}
-		if block.Height != c.height {
+		if block.Height != height {
 			return ErrUnsolicitedResponse
 		}
 	}
 
-	if !d.takeCall(peer, c) {
+	if !d.takeCall(peer, answerCh) {
 		return ErrUnsolicitedResponse
 	}
-	return utils.Send(ctx, c.answerCh, block)
+	return utils.Send(ctx, answerCh, block)
 }
 
-// pendingCall returns the call to peer awaiting a response.
-func (d *Dispatcher) pendingCall(peer types.NodeID) (call, bool) {
+// pendingCall returns the answer channel and requested height of the call to peer awaiting a response.
+func (d *Dispatcher) pendingCall(peer types.NodeID) (chan *types.LightBlock, int64, bool) {
 	for calls := range d.calls.Lock() {
-		c, ok := calls[peer]
-		return c, ok
+		call, ok := calls[peer]
+		return call.answerCh, call.height, ok
 	}
 	panic("unreachable")
 }
 
-// takeCall removes the call to peer if it is still c,
+// takeCall removes the call to peer if it is still the one answered on answerCh,
 // so that each call receives at most one response and only its own.
-func (d *Dispatcher) takeCall(peer types.NodeID, c call) bool {
+func (d *Dispatcher) takeCall(peer types.NodeID, answerCh chan *types.LightBlock) bool {
 	for calls := range d.calls.Lock() {
-		if calls[peer] != c {
+		if calls[peer].answerCh != answerCh {
 			return false
 		}
 		delete(calls, peer)
