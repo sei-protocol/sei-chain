@@ -17,26 +17,48 @@ type cachedTable struct {
 	// The base table to wrap.
 	base litt.ManagedTable
 	// This cache holds values that were recently written to the table.
-	writeCache util.Cache[string, []byte]
+	writeCache util.Cache[string, cacheEntry]
 	// This cache holds values that were recently read from the base table.
-	readCache util.Cache[string, []byte]
+	readCache util.Cache[string, cacheEntry]
 	// Metrics for the table.
 	metrics *metrics.LittDBMetrics
+}
+
+// cacheEntry is a value held in one of a cachedTable's caches.
+type cacheEntry struct {
+	value []byte
+	// Whether value is a secondary key's slice of its primary key's value, so it costs nothing beyond the key.
+	secondary bool
 }
 
 // NewCachedTable creates wrapper around a table that caches recently written and read values.
 func NewCachedTable(
 	base litt.ManagedTable,
-	writeCache util.Cache[string, []byte],
-	readCache util.Cache[string, []byte],
+	// The write cache's size in bytes. A written value counts once, however many secondary keys alias it.
+	writeCacheSize uint64,
+	// The read cache's size in bytes.
+	readCacheSize uint64,
 	metrics *metrics.LittDBMetrics,
 ) litt.ManagedTable {
+	writeCache := util.NewFIFOCache[string, cacheEntry](
+		writeCacheSize, cacheEntryWeight, metrics.GetWriteCacheMetrics())
+	readCache := util.NewFIFOCache[string, cacheEntry](
+		readCacheSize, cacheEntryWeight, metrics.GetReadCacheMetrics())
 	return &cachedTable{
 		base:       base,
-		writeCache: writeCache,
-		readCache:  readCache,
+		writeCache: util.NewThreadSafeCache(writeCache),
+		readCache:  util.NewThreadSafeCache(readCache),
 		metrics:    metrics,
 	}
+}
+
+// cacheEntryWeight returns the bytes an entry counts toward its cache's size: its key, plus its value unless the
+// value is a secondary key's slice of a primary key's value.
+func cacheEntryWeight(key string, entry cacheEntry) uint64 {
+	if entry.secondary {
+		return uint64(len(key)) //nolint:gosec // lengths non-negative
+	}
+	return uint64(len(key) + len(entry.value)) //nolint:gosec // lengths non-negative
 }
 
 func (c *cachedTable) KeyCount() uint64 {
@@ -56,9 +78,10 @@ func (c *cachedTable) Put(key []byte, value []byte, secondaryKeys ...*types.Seco
 	if err != nil {
 		return fmt.Errorf("failed to put entry into base table: %w", err)
 	}
-	c.writeCache.Put(string(key), value)
+	c.writeCache.Put(string(key), cacheEntry{value: value})
 	for _, sk := range secondaryKeys {
-		c.writeCache.Put(string(sk.Key), value[sk.Offset:sk.Offset+sk.Length])
+		secondaryEntry := cacheEntry{value: value[sk.Offset : sk.Offset+sk.Length], secondary: true}
+		c.writeCache.Put(string(sk.Key), secondaryEntry)
 	}
 	return nil
 }
@@ -69,9 +92,10 @@ func (c *cachedTable) PutBatch(batch []*types.PutRequest) error {
 		return err
 	}
 	for _, req := range batch {
-		c.writeCache.Put(util.UnsafeBytesToString(req.Key), req.Value)
+		c.writeCache.Put(util.UnsafeBytesToString(req.Key), cacheEntry{value: req.Value})
 		for _, sk := range req.SecondaryKeys {
-			c.writeCache.Put(util.UnsafeBytesToString(sk.Key), req.Value[sk.Offset:sk.Offset+sk.Length])
+			secondaryEntry := cacheEntry{value: req.Value[sk.Offset : sk.Offset+sk.Length], secondary: true}
+			c.writeCache.Put(util.UnsafeBytesToString(sk.Key), secondaryEntry)
 		}
 	}
 	return nil
@@ -91,15 +115,16 @@ func (c *cachedTable) Get(key []byte) (value []byte, exists bool, err error) {
 
 	stringKey := util.UnsafeBytesToString(key)
 
-	if value, exists = c.writeCache.Get(stringKey); exists {
+	var entry cacheEntry
+	if entry, exists = c.writeCache.Get(stringKey); exists {
 		// The value was recently written.
 		hot = true
-		return value, exists, nil
+		return entry.value, exists, nil
 	}
-	if value, exists = c.readCache.Get(stringKey); exists {
+	if entry, exists = c.readCache.Get(stringKey); exists {
 		// The value was recently read.
 		hot = true
-		return value, exists, nil
+		return entry.value, exists, nil
 	}
 
 	value, exists, err = c.base.Get(key)
@@ -107,7 +132,7 @@ func (c *cachedTable) Get(key []byte) (value []byte, exists bool, err error) {
 		return value, exists, fmt.Errorf("failed to get entry from base table: %w", err)
 	}
 	if exists && value != nil {
-		c.readCache.Put(stringKey, value)
+		c.readCache.Put(stringKey, cacheEntry{value: value})
 	}
 
 	return value, exists, nil
