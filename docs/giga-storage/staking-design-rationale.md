@@ -236,7 +236,8 @@ validators are left out), up to the cap described below, in V2's order:
 descending by consensus power, ties to the lower address. Because it is
 committed state, the index is the same on every node, survives restarts and
 state sync without a rebuild, and can be copied from V2's `0x23` range in order
-at cutover, with each copied validator marked `ranked`.
+at cutover. A validator's `unranked` flag is stored negated, so a copied record,
+like any whose flag was never written, reads as ranked.
 
 Slots cannot keep keys sorted for free, so the index is an `address[]` that the
 precompile keeps in order. When a validator's power changes, its old position is

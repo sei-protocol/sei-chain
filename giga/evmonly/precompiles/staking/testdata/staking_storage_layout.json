@@ -906,7 +906,7 @@
         {
           "astId": 410,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
-          "label": "ranked",
+          "label": "unranked",
           "offset": 2,
           "slot": "1",
           "type": "t_bool"

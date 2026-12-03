@@ -16,7 +16,7 @@ contract StakingStorageHarness is StakingStorage {
         v.consensusPubkey = pubkey;
         v.jailed = true;
         v.status = 2;
-        v.ranked = true;
+        v.unranked = true;
         v.tokens = 31e18;
         v.delegatorShares = 32e36;
         v.description.moniker = "a moniker long enough to spill past one storage word";
