@@ -43,6 +43,15 @@ func ResolveAutobahnLayout(conf *config.Config) (AutobahnLayout, error) {
 	return autobahnLayout(psd), nil
 }
 
+// ResolveAutobahnEVMChainID returns the EVM chain ID that the autobahn config file of conf sets.
+func ResolveAutobahnEVMChainID(conf *config.Config) (uint64, error) {
+	fc, _, err := loadAutobahnCommittee(conf.AutobahnConfigFile)
+	if err != nil {
+		return 0, fmt.Errorf("load the autobahn config: %w", err)
+	}
+	return fc.EVMChainID, nil
+}
+
 // autobahnLayout returns the Autobahn layout of the persistent state dir psd.
 func autobahnLayout(psd string) AutobahnLayout {
 	return AutobahnLayout{
@@ -66,14 +75,15 @@ func RemoveImportStaging(layout AutobahnLayout) error {
 }
 
 // FlatKVConfig returns the FlatKV config that a node in mode, with the [giga.storage] settings
-// storage and the genesis genDoc, opens the FlatKV store of layout with.
+// storage, the genesis genDoc and the EVM chain ID evmChainID, opens the FlatKV store of layout with.
 func FlatKVConfig(
 	layout AutobahnLayout,
 	mode string,
 	storage gigaconfig.StorageConfig,
 	genDoc *types.GenesisDoc,
+	evmChainID uint64,
 ) (*flatkvconfig.Config, error) {
-	storageConfig, err := buildGigaStorageConfig(layout.PersistentStateDir, mode, storage, genDoc)
+	storageConfig, err := buildGigaStorageConfig(layout.PersistentStateDir, mode, storage, genDoc, evmChainID)
 	if err != nil {
 		return nil, err
 	}

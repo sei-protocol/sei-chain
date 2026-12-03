@@ -97,6 +97,7 @@ func (e *Executor) EstimateGasAfterCallsAt(ctx context.Context, view gigatypes.E
 		State:             stateDB,
 		ErrorRatio:        estimateGasErrorRatio,
 		BlobBaseFee:       estimateBlobBaseFee(blockCtx, overrides),
+		SeiTimeNano:       evmCtx.SeiTimeNano,
 		CustomPrecompiles: e.customContracts,
 	}
 	estimate, revert, err := gasestimator.Estimate(ctx, resolveBlobGasFeeCap(msg), opts, gasCap)
@@ -178,7 +179,7 @@ func buildEstimateHeader(ctx BlockContext) *ethtypes.Header {
 		Coinbase:   ctx.Coinbase,
 		Number:     new(big.Int).SetUint64(ctx.Number),
 		GasLimit:   ctx.GasLimit,
-		Time:       ctx.Time,
+		Time:       ctx.Unix(),
 		Difficulty: new(big.Int),
 		MixDigest:  ctx.PrevRandao,
 		BaseFee:    cloneOptionalBig(ctx.BaseFee),

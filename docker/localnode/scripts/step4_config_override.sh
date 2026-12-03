@@ -190,6 +190,10 @@ if [ "$AUTOBAHN" = "true" ]; then
   if [ -n "$EVM_GOVERNANCE_VOTING_PERIOD" ]; then
     GOVERNANCE_FLAGS="--evm-governance-voting-period $EVM_GOVERNANCE_VOTING_PERIOD"
   fi
+  # EVM staking needs EVM governance, and reads each node's evm_stake_operator.txt.
+  if [ -n "$EVM_STAKING_SELF_DELEGATION_SEI" ]; then
+    GOVERNANCE_FLAGS="$GOVERNANCE_FLAGS --evm-staking-self-delegation-sei $EVM_STAKING_SELF_DELEGATION_SEI"
+  fi
   # contracts/test/lib.js and integration_test/autobahn sign for this EVM chain ID.
   # EVM_ALLOC is the genesis accounts JSON; EVM_PREINSTALLS picks the standard
   # contracts added to it, defaulting to all of them when EVM_ALLOC funds an

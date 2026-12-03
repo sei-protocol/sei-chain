@@ -68,11 +68,11 @@ func (api *callAPI) execute(ctx context.Context, msg *core.Message, height int64
 	if latest {
 		return api.backend.EvmCall(ctx, msg, overrides)
 	}
-	header, err := api.blocks.executionHeaderAt(ctx, height)
+	block, err := api.blocks.executionBlockAt(ctx, height)
 	if err != nil {
 		return nil, err
 	}
-	return api.backend.EvmCallAt(ctx, msg, header, overrides)
+	return api.backend.EvmCallAt(ctx, msg, block, overrides)
 }
 
 // newRevertError builds the JSON-RPC error for a reverted call: code 3 with
