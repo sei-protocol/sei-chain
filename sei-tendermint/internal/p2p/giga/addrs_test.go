@@ -17,8 +17,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
-	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	pb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -99,13 +99,13 @@ func addrService(t *testing.T, anchor data.Anchor, anns ...*types.SignedValidato
 }
 
 // helloMsg is the message that opens the stream of epoch index.
-func helloMsg(index types.EpochIndex) *apb.ValidatorAddrMsg {
-	return types.ValidatorAddrMsgConv.Encode(types.ValidatorAddrMsg{Epoch: index})
+func helloMsg(index types.EpochIndex) *pb.ValidatorAddrMsg {
+	return ValidatorAddrMsgConv.Encode(ValidatorAddrMsg{Epoch: index})
 }
 
 // annMsg is the message that carries ann on the stream of epoch index.
-func annMsg(index types.EpochIndex, ann *types.SignedValidatorAddrAnnouncement) *apb.ValidatorAddrMsg {
-	return types.ValidatorAddrMsgConv.Encode(types.ValidatorAddrMsg{Epoch: index, Announcement: utils.Some(ann)})
+func annMsg(index types.EpochIndex, ann *types.SignedValidatorAddrAnnouncement) *pb.ValidatorAddrMsg {
+	return ValidatorAddrMsgConv.Encode(ValidatorAddrMsg{Epoch: index, Announcement: utils.Some(ann)})
 }
 
 // pipe returns the server and client ends of an in-memory connection, both already running.
@@ -425,15 +425,15 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	tooLong.Msg.HostPort = new(strings.Repeat("h", 261))
 	for _, tc := range []struct {
 		name string
-		msgs []*apb.ValidatorAddrMsg
+		msgs []*pb.ValidatorAddrMsg
 	}{
-		{name: "missing epoch", msgs: []*apb.ValidatorAddrMsg{{}}},
-		{name: "first message carries an announcement", msgs: []*apb.ValidatorAddrMsg{annMsg(0, signedAddr(member, 1))}},
-		{name: "announcement missing", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), helloMsg(0)}},
-		{name: "wrong epoch", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), annMsg(1, signedAddr(member, 1))}},
-		{name: "signer not in the epoch", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(outsider, 1))}},
-		{name: "bad signature", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badSig}}},
-		{name: "unmarshal failure", msgs: []*apb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: tooLong}}},
+		{name: "missing epoch", msgs: []*pb.ValidatorAddrMsg{{}}},
+		{name: "first message carries an announcement", msgs: []*pb.ValidatorAddrMsg{annMsg(0, signedAddr(member, 1))}},
+		{name: "announcement missing", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), helloMsg(0)}},
+		{name: "wrong epoch", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), annMsg(1, signedAddr(member, 1))}},
+		{name: "signer not in the epoch", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(outsider, 1))}},
+		{name: "bad signature", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badSig}}},
+		{name: "unmarshal failure", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: tooLong}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -623,7 +623,7 @@ type peerMsg struct {
 // recordingPeer serves the validator address streams of a dialing Service. Each stream must open with a
 // hello, after which the peer sends the messages reply returns for the hello's epoch, and records every
 // message it receives.
-func recordingPeer(ctx context.Context, s scope.Scope, reply func(types.EpochIndex) []*apb.ValidatorAddrMsg) (*utils.AtomicSend[[]peerMsg], rpc.Client[API]) {
+func recordingPeer(ctx context.Context, s scope.Scope, reply func(types.EpochIndex) []*pb.ValidatorAddrMsg) (*utils.AtomicSend[[]peerMsg], rpc.Client[API]) {
 	var mu sync.Mutex
 	received := utils.NewAtomicSend([]peerMsg{})
 	record := func(msg peerMsg) {
@@ -638,7 +638,7 @@ func recordingPeer(ctx context.Context, s scope.Scope, reply func(types.EpochInd
 			if err != nil {
 				return err
 			}
-			hello, err := types.ValidatorAddrMsgConv.Decode(raw)
+			hello, err := ValidatorAddrMsgConv.Decode(raw)
 			if err != nil {
 				return err
 			}
@@ -659,7 +659,7 @@ func recordingPeer(ctx context.Context, s scope.Scope, reply func(types.EpochInd
 				if err != nil {
 					return err
 				}
-				msg, err := types.ValidatorAddrMsgConv.Decode(raw)
+				msg, err := ValidatorAddrMsgConv.Decode(raw)
 				if err != nil {
 					return err
 				}
@@ -704,7 +704,7 @@ func TestValidatorAddrDialerOpensOneStreamPerAnchorEpoch(t *testing.T) {
 		ep0, ep1, ep2 := addrEpoch(0, types.GenSecretKey(rng)), addrEpoch(1, types.GenSecretKey(rng)), addrEpoch(2, types.GenSecretKey(rng))
 		dialer := addrService(t, addrAnchor(ep0, ep1))
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			received, client := recordingPeer(ctx, s, func(types.EpochIndex) []*apb.ValidatorAddrMsg { return nil })
+			received, client := recordingPeer(ctx, s, func(types.EpochIndex) []*pb.ValidatorAddrMsg { return nil })
 			s.SpawnBg(func() error {
 				return utils.IgnoreAfterCancel(ctx, dialer.clientStreamValidatorAddrs(ctx, client))
 			})
@@ -736,11 +736,11 @@ func TestValidatorAddrIsNotSentBackToPeer(t *testing.T) {
 		anchor := addrAnchor(addrEpoch(0, key), addrEpoch(1, types.GenSecretKey(rng)))
 		sink := addrService(t, anchor)
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			received, client := recordingPeer(ctx, s, func(index types.EpochIndex) []*apb.ValidatorAddrMsg {
+			received, client := recordingPeer(ctx, s, func(index types.EpochIndex) []*pb.ValidatorAddrMsg {
 				if index != 0 {
 					return nil
 				}
-				return []*apb.ValidatorAddrMsg{annMsg(0, signedAddr(key, 2))}
+				return []*pb.ValidatorAddrMsg{annMsg(0, signedAddr(key, 2))}
 			})
 			s.SpawnBg(func() error {
 				return utils.IgnoreAfterCancel(ctx, sink.clientStreamValidatorAddrs(ctx, client))
@@ -778,7 +778,7 @@ func TestValidatorAddrMemberOfBothEpochsIsSentOnEachStream(t *testing.T) {
 		anchor := addrAnchor(addrEpoch(0, a, b), addrEpoch(1, b, c))
 		sink := addrService(t, anchor, signedAddr(a, 1), signedAddr(b, 1), signedAddr(c, 1))
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			received, client := recordingPeer(ctx, s, func(types.EpochIndex) []*apb.ValidatorAddrMsg { return nil })
+			received, client := recordingPeer(ctx, s, func(types.EpochIndex) []*pb.ValidatorAddrMsg { return nil })
 			s.SpawnBg(func() error {
 				return utils.IgnoreAfterCancel(ctx, sink.clientStreamValidatorAddrs(ctx, client))
 			})
@@ -816,7 +816,7 @@ func TestValidatorAddrAnnouncementIsSentOnce(t *testing.T) {
 		anchor := addrAnchor(addrEpoch(0, key, other), addrEpoch(1, types.GenSecretKey(rng)))
 		sink := addrService(t, anchor, signedAddr(key, 1))
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			received, client := recordingPeer(ctx, s, func(types.EpochIndex) []*apb.ValidatorAddrMsg { return nil })
+			received, client := recordingPeer(ctx, s, func(types.EpochIndex) []*pb.ValidatorAddrMsg { return nil })
 			s.SpawnBg(func() error {
 				return utils.IgnoreAfterCancel(ctx, sink.clientStreamValidatorAddrs(ctx, client))
 			})
@@ -849,11 +849,11 @@ func TestValidatorAddrSurplusIsHeldBackWithoutEndingStream(t *testing.T) {
 		const flood = 2 * validatorAddrBurst
 		sink := addrService(t, anchor)
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			_, client := recordingPeer(ctx, s, func(index types.EpochIndex) []*apb.ValidatorAddrMsg {
+			_, client := recordingPeer(ctx, s, func(index types.EpochIndex) []*pb.ValidatorAddrMsg {
 				if index != 0 {
 					return nil
 				}
-				var msgs []*apb.ValidatorAddrMsg
+				var msgs []*pb.ValidatorAddrMsg
 				for i := range flood {
 					msgs = append(msgs, annMsg(0, signedAddr(key, uint64(i+1))))
 				}
