@@ -120,12 +120,11 @@ func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.
 	}
 	ring := rings.ForEpoch(r.data.Anchor().Load().NextHeightEpoch())
 	for proxies := range r.proxies.RLock() {
-		// A sender whose lane has no client goes to the next reachable lane, and goes
+		// A sender whose lane has no client goes to the next lane that has one, and goes
 		// back as soon as its lane has a client again. Neither lane knows the txs that
 		// the sender sent to the other, so a pending nonce read right after a move can
 		// return a stale nonce.
-		reachable := func(v atypes.PublicKey) bool { _, ok := proxies[v]; return ok }
-		return ring.Pick(sender, reachable).Map(func(v atypes.PublicKey) *ethrpc.Client { return proxies[v] })
+		return ring.Pick(sender, proxies).Map(func(v atypes.PublicKey) *ethrpc.Client { return proxies[v] })
 	}
 	panic("unreachable")
 }

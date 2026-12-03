@@ -64,15 +64,25 @@ func committeeWithWeightsPlusOne(c *atypes.Committee) *atypes.Committee {
 	return utils.OrPanic1(atypes.NewCommittee(weights))
 }
 
-func allReachable(atypes.PublicKey) bool { return true }
-
-// pickLanes returns the lane that r picks for each sender.
-func pickLanes(r *laneRing, senders []common.Address, reachable func(atypes.PublicKey) bool) []atypes.PublicKey {
-	lanes := make([]atypes.PublicKey, len(senders))
-	for i, s := range senders {
-		lanes[i] = r.Pick(s, reachable).OrPanic("no reachable lane")
+// lanesOf returns the validators of c, except down, as a lane map for Pick.
+func lanesOf(c *atypes.Committee, down ...atypes.PublicKey) map[atypes.PublicKey]struct{} {
+	lanes := map[atypes.PublicKey]struct{}{}
+	for lane := range c.Lanes().All() {
+		lanes[lane.Validator] = struct{}{}
+	}
+	for _, v := range down {
+		delete(lanes, v)
 	}
 	return lanes
+}
+
+// pickLanes returns the lane that r picks for each sender among lanes.
+func pickLanes(r *laneRing, senders []common.Address, lanes map[atypes.PublicKey]struct{}) []atypes.PublicKey {
+	picked := make([]atypes.PublicKey, len(senders))
+	for i, s := range senders {
+		picked[i] = r.Pick(s, lanes).OrPanic("no lane in lanes")
+	}
+	return picked
 }
 
 func TestLaneRing_SameInputsGiveSameLane(t *testing.T) {
@@ -81,9 +91,9 @@ func TestLaneRing_SameInputsGiveSameLane(t *testing.T) {
 	seed := genLaneSeed(rng)
 	senders := genSenders(rng, 1000)
 
-	got := pickLanes(newLaneRing(seed, c), senders, allReachable)
+	got := pickLanes(newLaneRing(seed, c), senders, lanesOf(c))
 
-	require.Equal(t, got, pickLanes(newLaneRing(seed, c), senders, allReachable))
+	require.Equal(t, got, pickLanes(newLaneRing(seed, c), senders, lanesOf(c)))
 }
 
 func TestLaneRing_SeedsMapSendersIndependently(t *testing.T) {
@@ -92,8 +102,8 @@ func TestLaneRing_SeedsMapSendersIndependently(t *testing.T) {
 	c, _ := atypes.GenCommittee(rng, n)
 	senders := genSenders(rng, 20000)
 
-	a := pickLanes(newLaneRing(genLaneSeed(rng), c), senders, allReachable)
-	b := pickLanes(newLaneRing(genLaneSeed(rng), c), senders, allReachable)
+	a := pickLanes(newLaneRing(genLaneSeed(rng), c), senders, lanesOf(c))
+	b := pickLanes(newLaneRing(genLaneSeed(rng), c), senders, lanesOf(c))
 
 	// Independent mappings agree on about 1/n of the senders.
 	same := 0
@@ -112,7 +122,7 @@ func TestLaneRing_SpreadsSendersEvenly(t *testing.T) {
 			c, _ := atypes.GenCommittee(rng, n)
 			senders := genSenders(rng, 200000)
 
-			lanes := pickLanes(newLaneRing(genLaneSeed(rng), c), senders, allReachable)
+			lanes := pickLanes(newLaneRing(genLaneSeed(rng), c), senders, lanesOf(c))
 
 			counts := map[atypes.PublicKey]int{}
 			for _, l := range lanes {
@@ -136,8 +146,8 @@ func TestLaneRing_LeavingValidatorMovesOnlyItsSenders(t *testing.T) {
 	senders := genSenders(rng, 20000)
 	gone := c.Lanes().At(7).Validator
 
-	before := pickLanes(newLaneRing(seed, c), senders, allReachable)
-	after := pickLanes(newLaneRing(seed, committeeWithout(c, gone)), senders, allReachable)
+	before := pickLanes(newLaneRing(seed, c), senders, lanesOf(c))
+	after := pickLanes(newLaneRing(seed, committeeWithout(c, gone)), senders, lanesOf(c, gone))
 
 	for i := range senders {
 		if before[i] != gone {
@@ -153,8 +163,8 @@ func TestLaneRing_JoiningValidatorTakesSendersOnlyForItself(t *testing.T) {
 	senders := genSenders(rng, 20000)
 	joined := atypes.GenPublicKey(rng)
 
-	before := pickLanes(newLaneRing(seed, c), senders, allReachable)
-	after := pickLanes(newLaneRing(seed, committeeWith(c, joined)), senders, allReachable)
+	before := pickLanes(newLaneRing(seed, c), senders, lanesOf(c))
+	after := pickLanes(newLaneRing(seed, committeeWith(c, joined)), senders, lanesOf(committeeWith(c, joined)))
 
 	for i := range senders {
 		if after[i] != joined {
@@ -171,8 +181,8 @@ func TestLaneRing_UnreachableLaneMovesOnlyItsSenders(t *testing.T) {
 	senders := genSenders(rng, 20000)
 	down := c.Lanes().At(3).Validator
 
-	before := pickLanes(r, senders, allReachable)
-	after := pickLanes(r, senders, func(v atypes.PublicKey) bool { return v != down })
+	before := pickLanes(r, senders, lanesOf(c))
+	after := pickLanes(r, senders, lanesOf(c, down))
 
 	for i := range senders {
 		require.NotEqual(t, down, after[i])
@@ -182,7 +192,7 @@ func TestLaneRing_UnreachableLaneMovesOnlyItsSenders(t *testing.T) {
 	}
 	// An unreachable lane sends each of its senders where the ring without that
 	// lane's validator sends it.
-	want := pickLanes(newLaneRing(seed, committeeWithout(c, down)), senders, allReachable)
+	want := pickLanes(newLaneRing(seed, committeeWithout(c, down)), senders, lanesOf(c, down))
 	for i := range senders {
 		require.Equal(t, want[i], after[i], "sender %v", senders[i])
 	}
@@ -203,29 +213,29 @@ func TestLaneRing_UnreachableLanesSendSendersWhereTheRingWithoutThemDoes(t *test
 				order[i] = i
 			}
 			rng.Shuffle(n, func(i, j int) { order[i], order[j] = order[j], order[i] })
-			down := map[atypes.PublicKey]bool{}
+			var down []atypes.PublicKey
 			without := c
 			for _, i := range order[:k] {
 				v := c.Lanes().At(i).Validator
-				down[v] = true
+				down = append(down, v)
 				without = committeeWithout(without, v)
 			}
 			ref := newLaneRing(seed, without)
-			reachable := func(v atypes.PublicKey) bool { return !down[v] }
+			up := lanesOf(c, down...)
 
 			for _, s := range senders {
-				require.Equal(t, ref.Pick(s, allReachable), r.Pick(s, reachable))
+				require.Equal(t, ref.Pick(s, up), r.Pick(s, up))
 			}
 		})
 	}
 }
 
-func TestLaneRing_NoReachableLaneGivesNone(t *testing.T) {
+func TestLaneRing_NoLaneInLanesGivesNone(t *testing.T) {
 	rng := utils.TestRng()
 	c, _ := atypes.GenCommittee(rng, 10)
 	r := newLaneRing(genLaneSeed(rng), c)
 
-	got := r.Pick(genSenders(rng, 1)[0], func(atypes.PublicKey) bool { return false })
+	got := r.Pick(genSenders(rng, 1)[0], map[atypes.PublicKey]struct{}{})
 
 	require.False(t, got.IsPresent())
 }
@@ -332,8 +342,10 @@ func TestLaneRingCache_ConcurrentLookups(t *testing.T) {
 	seed := genLaneSeed(rng)
 	cache := newLaneRingCache(seed)
 	senders := genSenders(rng, 100)
-	want1 := pickLanes(newLaneRing(seed, c1), senders, allReachable)
-	want2 := pickLanes(newLaneRing(seed, c2), senders, allReachable)
+	// lanes holds every lane of both epochs, because c2 is c1 without one validator.
+	lanes := lanesOf(c1)
+	want1 := pickLanes(newLaneRing(seed, c1), senders, lanes)
+	want2 := pickLanes(newLaneRing(seed, c2), senders, lanes)
 	const workers = 8
 	rings := make([]map[atypes.EpochIndex]map[*laneRing]bool, workers)
 
@@ -350,7 +362,7 @@ func TestLaneRingCache_ConcurrentLookups(t *testing.T) {
 					}
 					r := cache.ForEpoch(e)
 					rings[w][e.EpochIndex()][r] = true
-					if got := r.Pick(sender, allReachable).OrPanic("no lane"); got != want[i] {
+					if got := r.Pick(sender, lanes).OrPanic("no lane"); got != want[i] {
 						return fmt.Errorf("sender %d: lane %v, want %v", i, got, want[i])
 					}
 				}
@@ -407,16 +419,16 @@ func BenchmarkLaneLookup(b *testing.B) {
 			{"third-down", n / 3},
 			{"all-but-one-down", n - 1},
 		} {
-			down := map[atypes.PublicKey]bool{}
+			var down []atypes.PublicKey
 			for i := range dc.nDown {
-				down[c.Lanes().At(i).Validator] = true
+				down = append(down, c.Lanes().At(i).Validator)
 			}
-			reachable := func(v atypes.PublicKey) bool { return !down[v] }
+			up := lanesOf(c, down...)
 			b.Run(fmt.Sprintf("ring-%s/N=%d", dc.name, n), func(b *testing.B) {
 				b.ReportAllocs()
 				i := 0
 				for b.Loop() {
-					r.Pick(senders[i%len(senders)], reachable)
+					r.Pick(senders[i%len(senders)], up)
 					i++
 				}
 			})

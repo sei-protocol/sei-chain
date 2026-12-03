@@ -120,11 +120,11 @@ func (r *laneRing) senderPosition(sender common.Address) uint64 {
 }
 
 // Pick returns the validator of the first point at or after the sender's ring
-// position, wrapping at the end, whose validator reachable accepts.
-func (r *laneRing) Pick(sender common.Address, reachable func(atypes.PublicKey) bool) utils.Option[atypes.PublicKey] {
+// position, wrapping at the end, whose validator has an entry in lanes.
+func (r *laneRing) Pick[V any](sender common.Address, lanes map[atypes.PublicKey]V) utils.Option[atypes.PublicKey] {
 	start, _ := slices.BinarySearch(r.positions, r.senderPosition(sender))
-	// A lane owns many points, so the walk asks reachable once per lane and stops
-	// after it asked every lane.
+	// A lane owns many points, so the walk checks each lane once and stops after it
+	// checked every lane.
 	tried := make([]bool, len(r.validators))
 	untried := len(r.validators)
 	for n := 0; untried > 0 && n < len(r.positions); n++ {
@@ -134,7 +134,8 @@ func (r *laneRing) Pick(sender common.Address, reachable func(atypes.PublicKey) 
 		}
 		tried[owner] = true
 		untried--
-		if v := r.validators[owner]; reachable(v) {
+		v := r.validators[owner]
+		if _, ok := lanes[v]; ok {
 			return utils.Some(v)
 		}
 	}
