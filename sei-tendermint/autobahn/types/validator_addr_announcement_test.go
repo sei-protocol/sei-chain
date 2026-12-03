@@ -52,6 +52,13 @@ func TestValidatorAddrAnnouncementConv_RejectsMissingFields(t *testing.T) {
 	}
 }
 
+func TestValidatorAddrAnnouncement_RoundTripsAsMsg(t *testing.T) {
+	want := testAnnouncement()
+	got, err := MsgConv.Unmarshal(MsgConv.Marshal(want))
+	require.NoError(t, err)
+	require.Equal(t, Msg(want), got)
+}
+
 func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
 	rng := utils.TestRng()
 	for range 10 {
@@ -59,7 +66,7 @@ func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
 		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{Epoch: epoch}))
 		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{
 			Epoch:        epoch,
-			Announcement: utils.Some(GenSecretKey(rng).SignValidatorAddr(testAnnouncement())),
+			Announcement: utils.Some(GenSecretKey(rng).Sign(testAnnouncement())),
 		}))
 	}
 }
@@ -80,81 +87,45 @@ func TestValidatorAddrMsgConv_RejectsUndecodableAnnouncement(t *testing.T) {
 func TestSignedValidatorAddrAnnouncement_VerifiesAfterRoundTrip(t *testing.T) {
 	rng := utils.TestRng()
 	key := GenSecretKey(rng)
-	signed := key.SignValidatorAddr(testAnnouncement())
+	signed := key.Sign(testAnnouncement())
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
 	require.NoError(t, err)
 	require.Equal(t, key.Public(), got.Key())
+	require.Equal(t, testAnnouncement(), got.Msg())
 	require.NoError(t, got.VerifySig())
 }
 
 func TestSignedValidatorAddrAnnouncement_RejectsChangedVersion(t *testing.T) {
 	rng := utils.TestRng()
-	signed := GenSecretKey(rng).SignValidatorAddr(testAnnouncement())
-	p := SignedValidatorAddrAnnouncementConv.Encode(signed)
-	changed := testAnnouncement()
-	changed.Version = 8
-	p.Payload = ValidatorAddrAnnouncementConv.Marshal(changed)
+	p := SignedValidatorAddrAnnouncementConv.Encode(GenSecretKey(rng).Sign(testAnnouncement()))
+	p.Msg.Version = new(uint64(8))
 	got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
 	require.NoError(t, err)
 	require.Error(t, got.VerifySig())
 }
 
-// payloadWithUnknownField encodes msg and appends a field number that no version of this code defines.
-func payloadWithUnknownField(msg ValidatorAddrAnnouncement) []byte {
-	payload := ValidatorAddrAnnouncementConv.Marshal(msg)
-	payload = protowire.AppendTag(payload, 99, protowire.VarintType)
-	return protowire.AppendVarint(payload, 7)
-}
-
-func TestSignedValidatorAddrAnnouncement_VerifiesAndRelaysUnknownPayloadFields(t *testing.T) {
+// A field this version does not define is not part of the signed hash and is not relayed: the
+// announcement verifies on the fields it knows and encodes again without the extra one.
+func TestSignedValidatorAddrAnnouncement_DropsUnknownFieldOnDecode(t *testing.T) {
 	rng := utils.TestRng()
-	key := GenSecretKey(rng)
-	msg := testAnnouncement()
-	payload := payloadWithUnknownField(msg)
-	raw := &pb.SignedValidatorAddrAnnouncement{
-		Payload: payload,
-		Sig:     SignatureConv.Encode(key.signValidatorAddrPayload(payload)),
-	}
-	got, err := SignedValidatorAddrAnnouncementConv.Decode(raw)
+	signed := GenSecretKey(rng).Sign(testAnnouncement())
+	p := SignedValidatorAddrAnnouncementConv.Encode(signed)
+	p.Msg.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 7))
+	raw := protoutils.Marshal(p)
+	require.NotEqual(t, SignedValidatorAddrAnnouncementConv.Marshal(signed), raw)
+	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(raw)
 	require.NoError(t, err)
 	require.NoError(t, got.VerifySig())
-	require.Equal(t, key.Public(), got.Key())
-	require.Equal(t, msg, got.Msg())
-	require.Equal(t, payload, SignedValidatorAddrAnnouncementConv.Encode(got).Payload)
+	require.Equal(t, SignedValidatorAddrAnnouncementConv.Marshal(signed), SignedValidatorAddrAnnouncementConv.Marshal(got))
 }
 
-func TestSignedValidatorAddrAnnouncement_RejectsChangedPayloadBytes(t *testing.T) {
-	rng := utils.TestRng()
-	signed := GenSecretKey(rng).SignValidatorAddr(testAnnouncement())
-	p := SignedValidatorAddrAnnouncementConv.Encode(signed)
-	p.Payload = payloadWithUnknownField(testAnnouncement())
-	got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
-	require.NoError(t, err)
-	require.Error(t, got.VerifySig())
-}
-
-// An unknown field counts toward the payload bound, so the payload can exceed it while every known field
-// is within its own bound.
-func TestSignedValidatorAddrAnnouncement_RejectsOversizedPayload(t *testing.T) {
-	rng := utils.TestRng()
-	key := GenSecretKey(rng)
-	payload := protowire.AppendTag(ValidatorAddrAnnouncementConv.Marshal(testAnnouncement()), 99, protowire.BytesType)
-	payload = protowire.AppendBytes(payload, make([]byte, 512))
-	raw := &pb.SignedValidatorAddrAnnouncement{
-		Payload: payload,
-		Sig:     SignatureConv.Encode(key.signValidatorAddrPayload(payload)),
-	}
-	_, err := protoutils.Unmarshal[*pb.SignedValidatorAddrAnnouncement](protoutils.Marshal(raw))
-	require.Error(t, err)
-}
-
-// The largest known fields fit the payload bound with room to spare.
+// The largest known fields fit their bounds.
 func TestSignedValidatorAddrAnnouncement_AcceptsLargestKnownFields(t *testing.T) {
 	rng := utils.TestRng()
 	msg := testAnnouncement()
 	msg.NodeKey = strings.Repeat("k", 128)
 	msg.HostPort = strings.Repeat("h", 260)
-	signed := GenSecretKey(rng).SignValidatorAddr(msg)
+	signed := GenSecretKey(rng).Sign(msg)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
 	require.NoError(t, err)
 	require.NoError(t, got.VerifySig())

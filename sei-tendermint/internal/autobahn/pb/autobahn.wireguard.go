@@ -176,11 +176,11 @@ func (*ValidatorAddrAnnouncement) MaxSize() int {
 }
 
 func (*SignedValidatorAddrAnnouncement) MaxSize() int {
-	return 619
+	return 512
 }
 
 func (*ValidatorAddrMsg) MaxSize() int {
-	return 633
+	return 526
 }
 
 func init() {
@@ -394,6 +394,7 @@ func init() {
 		6:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*TimeoutVote]())},
 		7:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppProposal]())},
 		13: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Challenge]())},
+		14: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddrAnnouncement]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.SignedProposal.
@@ -511,7 +512,7 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.SignedValidatorAddrAnnouncement.
 	runtime.MustRegister[*SignedValidatorAddrAnnouncement](runtime.Schema{
-		1: {MaxCount: 1, MaxSize: 512},
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddrAnnouncement]())},
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
 	})
 

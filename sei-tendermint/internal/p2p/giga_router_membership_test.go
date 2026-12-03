@@ -64,7 +64,7 @@ func newJoinTestNode(t *testing.T, cfg *testNodeCfg, ep *atypes.Epoch, book map[
 
 // announce receives this node's own address announcement, which gossip then carries to its peers.
 func (n *joinTestNode) announce() error {
-	ann := n.cfg.validatorKey.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
+	ann := n.cfg.validatorKey.Sign(atypes.ValidatorAddrAnnouncement{
 		Version:  1,
 		NodeKey:  n.cfg.nodeKey.Public().String(),
 		HostPort: tcp.HostPort{Hostname: n.cfg.addr.Addr().String(), Port: n.cfg.addr.Port()}.String(),
