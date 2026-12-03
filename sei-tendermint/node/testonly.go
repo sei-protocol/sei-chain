@@ -72,9 +72,13 @@ func BuildFullnodeRouterForTesting(
 	}
 	defer func() { retErr = errors.Join(retErr, manager.Close()) }()
 	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID())), 1024, giga.Execution.ParseWorkers)
+	sigDomain, err := atypes.NewSigDomain(genDoc.ChainID)
+	if err != nil {
+		return none, 0, err
+	}
 	_, err = buildGigaRouter(
 		ctx, conf, types.GenNodeKey(), utils.None[atypes.SecretKey](), abevm.NewProxy(app), signer, genDoc,
-		manager.BlockStore(), manager.AppHashBuilder(), nil, start,
+		sigDomain, manager.BlockStore(), manager.AppHashBuilder(), nil, start,
 	)
 	if err != nil {
 		return none, 0, err

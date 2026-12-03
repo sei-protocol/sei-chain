@@ -69,7 +69,7 @@ func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpe
 
 // BuildDataState validates the common config and returns an initialised data.State backed by
 // blockStore. app supplies the epoch window, genesisTimestamp is the timestamp of the first
-// proposal, and chainID is the genesis chain ID that sets the signing domain.
+// proposal, and domain is the signing domain that the data state verifies under.
 //
 // Whoever opened blockStore must close it after giga.Run returns, or immediately
 // if construction of the GigaRouter fails. data.State never closes it.
@@ -78,14 +78,10 @@ func BuildDataState(
 	blockStore *ablockstore.Store,
 	app *abevm.Proxy,
 	genesisTimestamp time.Time,
-	chainID string,
+	domain atypes.SigDomain,
 ) (*data.State, error) {
 	if err := cfg.Verify(); err != nil {
 		return nil, err
-	}
-	domain, err := atypes.NewSigDomain(chainID)
-	if err != nil {
-		return nil, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
 	}
 	ds, err := data.NewState(&data.Config{App: app, GenesisTimestamp: genesisTimestamp, SigDomain: domain}, blockStore)
 	if err != nil {
