@@ -105,7 +105,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, peer types.NodeID, height int
 // Respond allows the underlying process which receives requests on the
 // requestCh to respond with the respective light block. A nil response is used to
 // represent that the receiver of the request does not have a light block at that height.
-// A light block at any other height than the one requested is rejected as unsolicited.
+// A light block at a height other than the one requested is rejected as unsolicited.
 func (d *Dispatcher) Respond(ctx context.Context, lb *tmproto.LightBlock, peer types.NodeID) error {
 	// check that the response came from a request
 	c, ok := d.pendingCall(peer)
