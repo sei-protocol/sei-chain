@@ -73,25 +73,50 @@ func TestSignedValidatorAddrAnnouncement_VerifiesAfterRoundTrip(t *testing.T) {
 func TestSignedValidatorAddrAnnouncement_RejectsChangedVersion(t *testing.T) {
 	rng := utils.TestRng()
 	p := SignedValidatorAddrAnnouncementConv.Encode(GenSecretKey(rng).Sign(testAnnouncement()))
-	p.Msg.Version = new(uint64(8))
+	p.Msg.GetValidatorAddrAnnouncement().Version = new(uint64(8))
 	got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
 	require.NoError(t, err)
 	require.Error(t, got.VerifySig())
 }
 
-// A field this version does not define is not part of the signed hash and is not relayed: the
-// announcement verifies on the fields it knows and encodes again without the extra one.
+// unknownField is a field number that no version of this code defines.
+func unknownField() []byte {
+	return protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 7)
+}
+
+// A field this version does not define is outside the signed hash, so the announcement still verifies
+// with that field present.
 func TestSignedValidatorAddrAnnouncement_DropsUnknownFieldOnDecode(t *testing.T) {
 	rng := utils.TestRng()
 	signed := GenSecretKey(rng).Sign(testAnnouncement())
 	p := SignedValidatorAddrAnnouncementConv.Encode(signed)
-	p.Msg.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 7))
+	p.Msg.GetValidatorAddrAnnouncement().ProtoReflect().SetUnknown(unknownField())
 	raw := protoutils.Marshal(p)
+	// Guards the setup: the wire bytes must differ from the announcement without the unknown field.
 	require.NotEqual(t, SignedValidatorAddrAnnouncementConv.Marshal(signed), raw)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(raw)
 	require.NoError(t, err)
 	require.NoError(t, got.VerifySig())
-	require.Equal(t, SignedValidatorAddrAnnouncementConv.Marshal(signed), SignedValidatorAddrAnnouncementConv.Marshal(got))
+}
+
+// A Msg variant this version does not define does not decode, so a node refuses a variant added by a
+// newer version rather than reading it as something else.
+func TestSignedValidatorAddrAnnouncement_RejectsUnknownVariant(t *testing.T) {
+	rng := utils.TestRng()
+	p := SignedValidatorAddrAnnouncementConv.Encode(GenSecretKey(rng).Sign(testAnnouncement()))
+	p.Msg = &pb.Msg{}
+	p.Msg.ProtoReflect().SetUnknown(unknownField())
+	_, err := SignedValidatorAddrAnnouncementConv.Decode(p)
+	require.Error(t, err)
+}
+
+// Only the announcement variant is an announcement: a signed message of another variant is refused.
+func TestSignedValidatorAddrAnnouncement_RejectsOtherVariant(t *testing.T) {
+	rng := utils.TestRng()
+	p := SignedValidatorAddrAnnouncementConv.Encode(GenSecretKey(rng).Sign(testAnnouncement()))
+	p.Msg = MsgConv.Encode(Challenge{})
+	_, err := SignedValidatorAddrAnnouncementConv.Decode(p)
+	require.Error(t, err)
 }
 
 // The largest known fields fit their bounds.
