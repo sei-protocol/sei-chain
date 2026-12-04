@@ -89,9 +89,9 @@ func readStateSyncStart(
 		return stateSyncStart{}, fmt.Errorf("the pending giga state sync restore of %d on this home is incomplete; run seid statesync import again: %w", road, err)
 	}
 	checkpoint := filepath.Join(storageConfig.FlatKVConfig.DataDir, flatkv.SnapshotDirName(int64(road))) //nolint:gosec // a marked road fits in int64.
-	domain, err := atypes.NewSigDomain(genDoc.ChainID)
+	domain, err := genesisSigDomain(genDoc)
 	if err != nil {
-		return stateSyncStart{}, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
+		return stateSyncStart{}, err
 	}
 	seed, err := readRestoreSeed(domain, p2p.RestoreProofFile(psd), checkpoint, road)
 	if err != nil {

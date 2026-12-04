@@ -318,9 +318,9 @@ func buildGigaRouter(
 	if err != nil {
 		return nil, err
 	}
-	domain, err := atypes.NewSigDomain(genDoc.ChainID)
+	domain, err := genesisSigDomain(genDoc)
 	if err != nil {
-		return nil, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
+		return nil, err
 	}
 	if valKey, ok := validatorKey.Get(); ok {
 		_, inAddressBook := validatorAddrs[valKey.Public()]
@@ -573,6 +573,15 @@ func genesisMaxGas(genDoc *types.GenesisDoc) (uint64, error) {
 	return uint64(genDoc.ConsensusParams.Block.MaxGas), nil //nolint:gosec // validated > 0 above
 }
 
+// genesisSigDomain returns the signing domain of the chain ID of genDoc.
+func genesisSigDomain(genDoc *types.GenesisDoc) (atypes.SigDomain, error) {
+	domain, err := atypes.NewSigDomain(genDoc.ChainID)
+	if err != nil {
+		return atypes.SigDomain{}, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
+	}
+	return domain, nil
+}
+
 // buildFullnodeGigaConfig assembles the common config for a fullnode
 // GigaRouter. No consensus/producer/mempool — fullnodes pull blocks rather
 // than producing them and forward every EVM tx to the shard owner.
@@ -645,9 +654,9 @@ func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []type
 	if err != nil {
 		return nil, err
 	}
-	domain, err := atypes.NewSigDomain(genDoc.ChainID)
+	domain, err := genesisSigDomain(genDoc)
 	if err != nil {
-		return nil, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
+		return nil, err
 	}
 	return &p2p.RouterOptions{
 		Endpoint:                      ep,
