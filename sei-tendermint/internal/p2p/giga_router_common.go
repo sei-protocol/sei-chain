@@ -331,9 +331,9 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 			}
 			// Gossiped addresses are kept only for Anchor members, so entries for
 			// departed members are dropped even when no session was ever started.
-			// The Anchor is read when Retain runs, not the one this pass started with: stopStaleSessions
+			// The Anchor is read when DropNonMembers runs, not the one this pass started with: stopStaleSessions
 			// may have waited while the Anchor moved, and Receive admits against the Anchor at its own time.
-			r.validatorAddrs.Retain(r.data.Anchor())
+			r.validatorAddrs.DropNonMembers()
 			now := time.Now()
 			// Bounds the map to starts within the last DialInterval, so departed members do not
 			// accumulate. pacedSessionStart gives the same answer without these entries.

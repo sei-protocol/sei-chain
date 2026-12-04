@@ -25,14 +25,11 @@ import (
 )
 
 // acceptAll is a verify function that accepts every announcement.
-func acceptAll(*types.SignedValidatorAddrAnnouncement) bool { return true }
+func acceptAll(*types.Epoch, *types.SignedValidatorAddrAnnouncement) error { return nil }
 
-// receiveOK stores ann in a and returns an error if a refuses it.
+// receiveOK admits ann to a on the first epoch of a's Anchor, and returns an error if a refuses it.
 func receiveOK(a *testAddrs, ann *types.SignedValidatorAddrAnnouncement) error {
-	if !a.Receive(ann) {
-		return fmt.Errorf("refused announcement of %v", ann.Key())
-	}
-	return nil
+	return a.Receive(a.anchor.Load().Epochs[0], ann)
 }
 
 // testAddrs is a ValidatorAddrs.
@@ -41,13 +38,22 @@ type testAddrs = ValidatorAddrs
 // testSnapshot is a snapshot of a testAddrs.
 type testSnapshot = ValidatorAddrSnapshot
 
-// newAddrs returns a ValidatorAddrs that accepts every announcement, already holding anns.
-func newAddrs(anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
-	a := newValidatorAddrs(acceptAll)
+// newAddrsOn returns a ValidatorAddrs that reads its Anchor from anchor, accepts every announcement, and
+// already holds anns.
+func newAddrsOn(anchor utils.AtomicRecv[data.Anchor], anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
+	a := newValidatorAddrs(anchor, acceptAll)
 	for _, ann := range anns {
-		_ = a.Receive(ann)
+		_ = receiveOK(a, ann)
 	}
 	return a
+}
+
+// newAddrs returns a ValidatorAddrs whose Anchor has no members, accepts every announcement, and already
+// holds anns.
+func newAddrs(anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
+	rng := utils.TestRng()
+	anchor := utils.NewAtomicSend(addrAnchor(addrEpoch(0, types.GenSecretKey(rng)), addrEpoch(1, types.GenSecretKey(rng))))
+	return newAddrsOn(anchor.Subscribe(), anns...)
 }
 
 // hasAddr reports whether a holds an announcement of validator.
@@ -65,7 +71,7 @@ func waitAddrs(ctx context.Context, a *testAddrs, n int) error {
 func signedAddr(key types.SecretKey, version uint64) *types.SignedValidatorAddrAnnouncement {
 	return key.Sign(types.ValidatorAddrAnnouncement{
 		Version:  version,
-		NodeKey:  "node:ed25519:public:unused",
+		NodeKey:  addrNodeKey(utils.TestRng()),
 		HostPort: "validator.example:26656",
 	})
 }
@@ -85,8 +91,8 @@ func addrAnchor(cur, next *types.Epoch) data.Anchor {
 	return data.Anchor{Epochs: [2]*types.Epoch{cur, next}}
 }
 
-// addrService returns a Service whose Anchor is anchor and whose table accepts every announcement,
-// holding anns. Call it inside synctest.Test for a test that runs in one.
+// addrService returns a Service whose Anchor is anchor and whose table verifies announcements as
+// NewValidatorAddrs does, holding anns. Call it inside synctest.Test for a test that runs in one.
 func addrService(t *testing.T, anchor data.Anchor, anns ...*types.SignedValidatorAddrAnnouncement) *Service {
 	t.Helper()
 	registry, err := epoch.TestGenesisRegistry(anchor.Epochs[0].Committee(), 1, epoch.DefaultEpochLength)
@@ -94,7 +100,21 @@ func addrService(t *testing.T, anchor data.Anchor, anns ...*types.SignedValidato
 	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t))
 	require.NoError(t, err)
 	data.TestSetAnchor(state, anchor)
-	return &Service{data: state, validatorAddrs: newAddrs(anns...)}
+	addrs := NewValidatorAddrs(state, true)
+	for _, ann := range anns {
+		require.NoError(t, admit(addrs, anchor, ann))
+	}
+	return &Service{data: state, validatorAddrs: addrs}
+}
+
+// admit receives ann on the first epoch of anchor that has its signer.
+func admit(a *testAddrs, anchor data.Anchor, ann *types.SignedValidatorAddrAnnouncement) error {
+	for _, epoch := range anchor.Epochs {
+		if epoch != nil && epoch.Committee().HasReplica(ann.Key()) {
+			return a.Receive(epoch, ann)
+		}
+	}
+	return fmt.Errorf("signer %v is in neither epoch of the Anchor", ann.Key())
 }
 
 // helloMsg is the message that opens the stream of epoch index.
@@ -158,12 +178,12 @@ func TestValidatorAddrStreamSurvivesRejectedAnnouncement(t *testing.T) {
 		source := addrService(t, anchor, signedAddr(first, 1))
 		rejections := utils.NewAtomicSend(0)
 		sink := addrService(t, anchor)
-		sink.validatorAddrs = newValidatorAddrs(func(ann *types.SignedValidatorAddrAnnouncement) bool {
+		sink.validatorAddrs = newValidatorAddrs(sink.data.Anchor(), func(_ *types.Epoch, ann *types.SignedValidatorAddrAnnouncement) error {
 			if ann.Key() != bad.Public() {
-				return true
+				return nil
 			}
 			rejections.Store(rejections.Load() + 1)
-			return false
+			return fmt.Errorf("%w: test refusal", errValidatorAddrRefused)
 		})
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)
@@ -263,18 +283,18 @@ func TestValidatorAddrsKeepNewestVersion(t *testing.T) {
 	require.Equal(t, uint64(2), versionOf(addrs, key.Public()))
 }
 
-// Retain drops the announcements of the validators in neither epoch of the Anchor, and publishes a new
+// DropNonMembers drops the announcements of the validators in neither epoch of the Anchor, and publishes a new
 // snapshot only then.
-func TestValidatorAddrsRetain(t *testing.T) {
+func TestValidatorAddrsDropNonMembers(t *testing.T) {
 	rng := utils.TestRng()
 	stay, leave, other := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
-	addrs := newAddrs(signedAddr(stay, 1), signedAddr(leave, 1))
-	before := addrs.Watch().Load()
 	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, stay, leave), addrEpoch(1, other)))
-	addrs.Retain(anchors.Subscribe())
+	addrs := newAddrsOn(anchors.Subscribe(), signedAddr(stay, 1), signedAddr(leave, 1))
+	before := addrs.Watch().Load()
+	addrs.DropNonMembers()
 	require.True(t, before.Same(addrs.Watch().Load()))
 	anchors.Store(addrAnchor(addrEpoch(0, stay), addrEpoch(1, other)))
-	addrs.Retain(anchors.Subscribe())
+	addrs.DropNonMembers()
 	require.False(t, before.Same(addrs.Watch().Load()))
 	require.True(t, hasAddr(addrs, stay.Public()))
 	require.False(t, hasAddr(addrs, leave.Public()))
@@ -288,14 +308,14 @@ func TestValidatorAddrsReachValidatorsAndFullNodes(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 2)
 	env := newTestEnv(registry)
 	v1, v2 := env.AddNode(t, keys[0]), env.AddNode(t, keys[1])
-	validatorAddrs1 := newAddrs(signedAddr(keys[0], 1))
-	validatorAddrs2 := newAddrs(signedAddr(keys[1], 1))
+	validatorAddrs1 := newAddrsOn(v1.data.Anchor(), signedAddr(keys[0], 1))
+	validatorAddrs2 := newAddrsOn(v2.data.Anchor(), signedAddr(keys[1], 1))
 	v1.service = NewService(v1.consensus, validatorAddrs1)
 	v2.service = NewService(v2.consensus, validatorAddrs2)
 	newFullNode := func() (*data.State, *testAddrs, *Service) {
 		dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t))
 		require.NoError(t, err)
-		addrs := newAddrs()
+		addrs := newAddrsOn(dataState.Anchor())
 		return dataState, addrs, NewFullNodeService(dataState, addrs)
 	}
 	fullData1, fullAddrs1, full1 := newFullNode()
@@ -329,43 +349,55 @@ func TestValidatorAddrsReachValidatorsAndFullNodes(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// verify runs under the table lock, so Retain cannot run between an announcement's verification and its
-// store. A Retain started during verification finishes only after the announcement is stored, and drops it.
-func TestValidatorAddrsVerifiesUnderWriteLock(t *testing.T) {
+// An announcement for an epoch that has left the Anchor is refused and not stored, even when verification
+// passes, so an entry cannot outlive the DropNonMembers that would have dropped it.
+func TestValidatorAddrsRefusesEpochThatLeftAnchor(t *testing.T) {
 	rng := utils.TestRng()
-	key, other := types.GenSecretKey(rng), types.GenSecretKey(rng)
-	// The Anchor admits neither key, so Retain drops whatever it finds in the table.
-	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, other), addrEpoch(1, other)))
-	retained := make(chan struct{})
-	var addrs *ValidatorAddrs
-	addrs = newValidatorAddrs(func(*types.SignedValidatorAddrAnnouncement) bool {
-		// Retain waits for the lock held by this verification. Without the lock it reads the table
-		// concurrently with the store below, which -race reports.
-		go func() {
-			addrs.Retain(anchors.Subscribe())
-			close(retained)
-		}()
-		return true
-	})
-	require.NoError(t, receiveOK(addrs, signedAddr(key, 1)))
-	<-retained
-	require.False(t, hasAddr(addrs, key.Public()), "Retain ran before the store")
+	key, next := types.GenSecretKey(rng), types.GenSecretKey(rng)
+	left := addrEpoch(0, key)
+	anchors := utils.NewAtomicSend(addrAnchor(left, addrEpoch(1, next)))
+	addrs := newValidatorAddrs(anchors.Subscribe(), acceptAll)
+	anchors.Store(addrAnchor(addrEpoch(1, next), addrEpoch(2, types.GenSecretKey(rng))))
+	addrs.DropNonMembers()
+	require.ErrorIs(t, addrs.Receive(left, signedAddr(key, 1)), errEpochLeftAnchor)
+	require.False(t, hasAddr(addrs, key.Public()))
 }
 
-// A version already held is not verified again.
-func TestValidatorAddrsSkipVerifyForHeldVersion(t *testing.T) {
+// Every announcement is verified, including a repeat of a version already held.
+func TestValidatorAddrsVerifiesEveryAnnouncement(t *testing.T) {
 	key := types.GenSecretKey(utils.TestRng())
 	verified := 0
-	addrs := newValidatorAddrs(func(*types.SignedValidatorAddrAnnouncement) bool {
+	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, key), addrEpoch(1, types.GenSecretKey(utils.TestRng()))))
+	addrs := newValidatorAddrs(anchors.Subscribe(), func(*types.Epoch, *types.SignedValidatorAddrAnnouncement) error {
 		verified++
-		return true
+		return nil
 	})
 	require.NoError(t, receiveOK(addrs, signedAddr(key, 1)))
 	require.NoError(t, receiveOK(addrs, signedAddr(key, 1)))
 	require.NoError(t, receiveOK(addrs, signedAddr(key, 1)))
-	require.Equal(t, 1, verified)
+	require.Equal(t, 3, verified)
 	require.NoError(t, receiveOK(addrs, signedAddr(key, 2)))
-	require.Equal(t, 2, verified)
+	require.Equal(t, 4, verified)
+}
+
+// A repeat of a held version that fails verification is a violation, not a silent no-op: the held entry
+// does not vouch for the repeat.
+func TestValidatorAddrsHeldVersionForgeryIsViolation(t *testing.T) {
+	rng := utils.TestRng()
+	member, other := types.GenSecretKey(rng), types.GenSecretKey(rng)
+	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, member), addrEpoch(1, other)))
+	addrs := newValidatorAddrs(anchors.Subscribe(), func(epoch *types.Epoch, ann *types.SignedValidatorAddrAnnouncement) error {
+		_, err := verifyValidatorAddr(epoch, ann, true)
+		return err
+	})
+	ep0, ep1 := anchors.Load().Epochs[0], anchors.Load().Epochs[1]
+	held := signedAddr(member, 1)
+	require.NoError(t, addrs.Receive(ep0, held))
+
+	forged := tamperedAddr(t, held, "evil.example:26656")
+	require.ErrorIs(t, addrs.Receive(ep0, forged), errValidatorAddrViolation)
+	require.ErrorIs(t, addrs.Receive(ep1, held), errValidatorAddrViolation)
+	require.Equal(t, "validator.example:26656", addrs.Watch().Load()[member.Public()].Msg().HostPort)
 }
 
 // An entry the receiver dropped is not resent on the same stream, because the sender knows the peer
@@ -378,6 +410,9 @@ func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 		anchor := addrAnchor(addrEpoch(0, dropped, marker), addrEpoch(1, types.GenSecretKey(rng)))
 		source := addrService(t, anchor, signedAddr(dropped, 1))
 		sink := addrService(t, anchor)
+		// The sink's Anchor is moved on its own, so the stream's Anchor stays the same.
+		sinkAnchors := utils.NewAtomicSend(anchor)
+		sink.validatorAddrs = newValidatorAddrs(sinkAnchors.Subscribe(), acceptAll)
 		var absentAfterMarker bool
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)
@@ -386,8 +421,8 @@ func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 			}
 			// The sink's table drops dropped, which the Anchor below no longer admits. The stream's own Anchor is
 			// unchanged, so the stream keeps running.
-			withoutDropped := utils.NewAtomicSend(addrAnchor(addrEpoch(0, marker), addrEpoch(1, types.GenSecretKey(rng))))
-			sink.validatorAddrs.Retain(withoutDropped.Subscribe())
+			sinkAnchors.Store(addrAnchor(addrEpoch(0, marker), addrEpoch(1, types.GenSecretKey(rng))))
+			sink.validatorAddrs.DropNonMembers()
 			// The stream delivers in order, so once the marker has arrived anything the source would
 			// have resent before it has been received.
 			if err := receiveOK(source.validatorAddrs, signedAddr(marker, 1)); err != nil {
@@ -416,12 +451,13 @@ func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 // connection.
 func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	rng := utils.TestRng()
-	member, outsider := types.GenSecretKey(rng), types.GenSecretKey(rng)
-	anchor := addrAnchor(addrEpoch(0, member), addrEpoch(1, types.GenSecretKey(rng)))
+	member, joiner, outsider := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
+	anchor := addrAnchor(addrEpoch(0, member), addrEpoch(1, joiner))
 	badSig := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
 	badSig.Msg.Version = new(uint64(2))
 	tooLong := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
 	tooLong.Msg.HostPort = new(strings.Repeat("h", 261))
+	forgedRepeat := tamperedAddr(t, signedAddr(member, 1), "evil.example:26656")
 	for _, tc := range []struct {
 		name string
 		msgs []*pb.ValidatorAddrMsg
@@ -431,8 +467,10 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 		{name: "announcement missing", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), helloMsg(0)}},
 		{name: "wrong epoch", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), annMsg(1, signedAddr(member, 1))}},
 		{name: "signer not in the epoch", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(outsider, 1))}},
+		{name: "signer in the other epoch", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(joiner, 1))}},
 		{name: "bad signature", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badSig}}},
 		{name: "unmarshal failure", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: tooLong}}},
+		{name: "forged repeat of a held version", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(member, 1)), annMsg(0, forgedRepeat)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -545,7 +583,7 @@ func TestValidatorAddrStreamsFollowAnchor(t *testing.T) {
 		a, b, c, d := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
 		// a is only in epoch 0, d only in epoch 2.
 		ep0, ep1, ep2 := addrEpoch(0, a, b), addrEpoch(1, b, c), addrEpoch(2, c, d)
-		source := addrService(t, addrAnchor(ep0, ep1), signedAddr(a, 1), signedAddr(d, 1))
+		source := addrService(t, addrAnchor(ep0, ep1), signedAddr(a, 1))
 		sink := addrService(t, addrAnchor(ep0, ep1))
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)
@@ -555,13 +593,22 @@ func TestValidatorAddrStreamsFollowAnchor(t *testing.T) {
 			synctest.Wait()
 			require.False(t, hasAddr(sink.validatorAddrs, d.Public()))
 
-			data.TestSetAnchor(source.data, addrAnchor(ep1, ep2))
+			// The sink's Anchor passes epoch 0, so its stream for epoch 0 ends. The source still holds epoch 0,
+			// so it admits a's new version, which the sink must not receive on that stream.
 			data.TestSetAnchor(sink.data, addrAnchor(ep1, ep2))
-			if _, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, d.Public()) }); err != nil {
+			synctest.Wait()
+			if err := receiveOK(source.validatorAddrs, signedAddr(a, 2)); err != nil {
 				return err
 			}
+			synctest.Wait()
+			require.Equal(t, uint64(1), versionOf(sink.validatorAddrs, a.Public()))
 
-			if err := receiveOK(source.validatorAddrs, signedAddr(a, 2)); err != nil {
+			// The source's Anchor passes epoch 0 and enters epoch 2, where d is a member.
+			data.TestSetAnchor(source.data, addrAnchor(ep1, ep2))
+			if err := admit(source.validatorAddrs, addrAnchor(ep1, ep2), signedAddr(d, 1)); err != nil {
+				return err
+			}
+			if _, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, d.Public()) }); err != nil {
 				return err
 			}
 			synctest.Wait()

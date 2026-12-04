@@ -29,9 +29,11 @@ func (s ValidatorAddrSnapshot) Same(other ValidatorAddrSnapshot) bool {
 
 // ValidatorAddrs holds the newest verified address announcement of each validator.
 type ValidatorAddrs struct {
-	verify func(*atypes.SignedValidatorAddrAnnouncement) bool
-	// table is the working copy of the held entries. Receive and Retain update it under its lock, and
-	// verify runs under the same lock. Readers never see table: publish hands them a clone.
+	anchor utils.AtomicRecv[data.Anchor]
+	// verify checks an announcement against the epoch it was received on.
+	verify func(*atypes.Epoch, *atypes.SignedValidatorAddrAnnouncement) error
+	// table is the working copy of the held entries. Receive and DropNonMembers update it under its lock.
+	// Readers never see table: publish hands them a clone.
 	table utils.Mutex[ValidatorAddrSnapshot]
 	held  utils.AtomicSend[ValidatorAddrSnapshot]
 	// announced is the announcements in held, published with it.
@@ -39,8 +41,12 @@ type ValidatorAddrs struct {
 }
 
 // newValidatorAddrs returns an empty ValidatorAddrs that keeps the announcements verify accepts.
-func newValidatorAddrs(verify func(*atypes.SignedValidatorAddrAnnouncement) bool) *ValidatorAddrs {
+func newValidatorAddrs(
+	anchor utils.AtomicRecv[data.Anchor],
+	verify func(*atypes.Epoch, *atypes.SignedValidatorAddrAnnouncement) error,
+) *ValidatorAddrs {
 	return &ValidatorAddrs{
+		anchor:    anchor,
 		verify:    verify,
 		table:     utils.NewMutex(ValidatorAddrSnapshot{}),
 		held:      utils.NewAtomicSend(ValidatorAddrSnapshot{}),
@@ -88,35 +94,45 @@ func (a *ValidatorAddrs) publish(table ValidatorAddrSnapshot) {
 	a.announced.Store(anns)
 }
 
-// Receive stores ann if verify accepts it and it is newer than the held announcement of its
-// validator. It reports whether the table holds ann or a newer announcement of its validator
-// afterwards, so false means verify refused ann.
-func (a *ValidatorAddrs) Receive(ann *atypes.SignedValidatorAddrAnnouncement) bool {
+// Receive stores ann, announced on epoch, if it verifies and is newer than the held announcement of
+// its validator. It returns nil when the table holds ann or a newer announcement of its validator
+// afterwards. A protocol violation wraps errValidatorAddrViolation, a refusal wraps
+// errValidatorAddrRefused, and errEpochLeftAnchor reports that epoch is no longer in the Anchor.
+func (a *ValidatorAddrs) Receive(epoch *atypes.Epoch, ann *atypes.SignedValidatorAddrAnnouncement) error {
+	// Every announcement is verified, including one whose version is already held: a repeat is a new
+	// message, and its signature and epoch membership are checked on arrival. The check runs outside the
+	// lock, since the epoch's committee does not change.
+	if err := a.verify(epoch, ann); err != nil {
+		return err
+	}
+	// A version already held is not stored again. This read is lock-free, so the version is checked
+	// again under the lock before the store.
+	if held, ok := a.held.Load()[ann.Key()]; ok && held.Msg().Version >= ann.Msg().Version {
+		return nil
+	}
 	for table := range a.table.Lock() {
-		// A version already held is not verified again: the held entry passed verification when it was
-		// stored.
-		if old, ok := table[ann.Key()]; ok && old.Msg().Version >= ann.Msg().Version {
-			return true
+		// DropNonMembers runs under this lock too. An epoch that has left the Anchor is refused here, so an
+		// entry stored from it is never left behind after the DropNonMembers that drops its validator.
+		if !a.anchor.Load().Epoch(epoch.EpochIndex()).IsPresent() {
+			return errEpochLeftAnchor
 		}
-		// Verification runs under the lock so that Retain cannot run between it and the store: an
-		// announcement admitted against an Anchor is then kept or dropped by the next Retain, never
-		// left behind after it.
-		if !a.verify(ann) {
-			return false
+		if old, ok := table[ann.Key()]; ok && old.Msg().Version >= ann.Msg().Version {
+			return nil
 		}
 		table[ann.Key()] = ann
 		a.publish(table)
-		return true
+		return nil
 	}
 	panic("unreachable")
 }
 
-// Retain drops the entries of the validators that are in neither epoch of the Anchor it reads.
-func (a *ValidatorAddrs) Retain(anchor utils.AtomicRecv[data.Anchor]) {
+// DropNonMembers drops the entries of the validators that are in neither epoch of the Anchor the table
+// verifies against.
+func (a *ValidatorAddrs) DropNonMembers() {
 	for table := range a.table.Lock() {
-		// The Anchor is read under the lock, the same as verify, so an entry Receive admits against a newer
+		// The Anchor is read under the lock, the same as Receive, so an entry Receive admits against a newer
 		// Anchor is not dropped for an older one.
-		current := anchor.Load()
+		current := a.anchor.Load()
 		dropped := false
 		for validator := range table {
 			if !InAnchor(current, validator) {
@@ -160,6 +176,10 @@ type validatorAddrStream = rpc.Stream[*pb.ValidatorAddrMsg, *pb.ValidatorAddrMsg
 // errValidatorAddrViolation marks a message from the peer that the protocol does not allow. The peer's
 // connection is closed for it.
 var errValidatorAddrViolation = errors.New("validator address protocol violation")
+
+// errValidatorAddrRefused marks an announcement that verifies but names no usable address. It is dropped,
+// and the peer's connection stays open.
+var errValidatorAddrRefused = errors.New("validator address refused")
 
 // errEpochLeftAnchor marks the end of the Anchor's retention of the epoch a stream carries.
 var errEpochLeftAnchor = errors.New("epoch left the anchor")
@@ -312,16 +332,16 @@ func (x *Service) receiveValidatorAddrs(ctx context.Context, stream validatorAdd
 		if msg.Epoch != epoch.EpochIndex() {
 			return fmt.Errorf("%w: epoch %v on the stream of epoch %v", errValidatorAddrViolation, msg.Epoch, epoch.EpochIndex())
 		}
-		if !epoch.Committee().HasReplica(ann.Key()) {
-			return fmt.Errorf("%w: signer is not a member of epoch %v", errValidatorAddrViolation, epoch.EpochIndex())
-		}
-		if err := ann.VerifySig(); err != nil {
-			return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
-		}
 		// The peer holds ann, so it is noted before the table sees it: sendValidatorAddrs then does not
-		// echo it back. If the table refuses ann, nothing is lost: the peer's version is final.
+		// echo it back. The table verifies ann after the note. An ann that fails verification closes the
+		// stream, which discards the note, and a refused one is final at the peer, so nothing is lost.
 		noteHeld(sent, ann)
-		x.validatorAddrs.Receive(ann)
+		switch err := x.validatorAddrs.Receive(epoch, ann); {
+		case errors.Is(err, errValidatorAddrRefused):
+			logger.Debug("dropped validator address announcement", "validator", ann.Key(), "version", ann.Msg().Version, "err", err)
+		case err != nil:
+			return err
+		}
 	}
 }
 
