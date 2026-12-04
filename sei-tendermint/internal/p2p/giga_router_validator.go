@@ -96,7 +96,8 @@ func (r *gigaValidatorRouter) Run(ctx context.Context) error {
 }
 
 // ownAddrRefresh is how long a validator waits before it publishes its address again with a new
-// version, so peers see that it is still alive.
+// version. The new version reaches a peer whose table dropped or missed the entry, which a live
+// stream does not resend at the same version.
 const ownAddrRefresh = 10 * time.Minute
 
 // runPublishValidatorAddr publishes this validator's signed address announcement each time it
@@ -168,8 +169,9 @@ func (r *gigaValidatorRouter) awaitOwnAddrSuperseded(ctx context.Context, publis
 }
 
 // publishValidatorAddr signs this validator's address announcement at version and offers it to the
-// table, under the first Anchor epoch that has this validator as a member, the same as any
-// announcement from a peer. It reports whether the table holds the announcement afterwards.
+// table under the first Anchor epoch that has this validator as a member. It returns false when the
+// table refuses the announcement, and true otherwise, including when the table already holds a newer
+// version and stores nothing.
 func (r *gigaValidatorRouter) publishValidatorAddr(version uint64) bool {
 	ann := r.signValidatorAddr(version)
 	for _, epoch := range r.data.Anchor().Load().Epochs {

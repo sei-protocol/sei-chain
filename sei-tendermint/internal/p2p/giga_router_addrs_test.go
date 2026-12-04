@@ -8,12 +8,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/stretchr/testify/require"
-
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -127,10 +126,13 @@ func TestGigaRouterCommon_RunPerCommitteeMemberDialsGossipedMember(t *testing.T)
 				return ctx.Err()
 			}))
 		})
-		require.NoError(t, testReceive(validatorAddrs, epochs.state, testAddrAnnouncement(rng, keyB, 1, "b.example:26656")))
+		if err := testReceive(validatorAddrs, epochs.state, testAddrAnnouncement(rng, keyB, 1, "b.example:26656")); err != nil {
+			return err
+		}
 		addr := <-dialed
-		require.Equal(t, "b.example", addr.HostPort.Hostname)
-		require.Equal(t, uint16(26656), addr.HostPort.Port)
+		if err := utils.TestDiff(tcp.HostPort{Hostname: "b.example", Port: 26656}, addr.HostPort); err != nil {
+			return err
+		}
 
 		epochs.store(testEpoch(2, map[atypes.PublicKey]uint64{a: 1}))
 		<-stopped
@@ -163,13 +165,18 @@ func TestGigaRouterCommon_RunPerCommitteeMemberRedialsChangedAddress(t *testing.
 				return ctx.Err()
 			}))
 		})
-		require.NoError(t, testReceive(validatorAddrs, epochs.state, testAddrAnnouncement(rng, keyB, 1, "b1.example:26656")))
-		require.Equal(t, "b1.example", (<-dialed).HostPort.Hostname)
+		if err := testReceive(validatorAddrs, epochs.state, testAddrAnnouncement(rng, keyB, 1, "b1.example:26656")); err != nil {
+			return err
+		}
+		if err := utils.TestDiff("b1.example", (<-dialed).HostPort.Hostname); err != nil {
+			return err
+		}
 
-		require.NoError(t, testReceive(validatorAddrs, epochs.state, testAddrAnnouncement(rng, keyB, 2, "b2.example:26656")))
+		if err := testReceive(validatorAddrs, epochs.state, testAddrAnnouncement(rng, keyB, 2, "b2.example:26656")); err != nil {
+			return err
+		}
 		<-stopped
-		require.Equal(t, "b2.example", (<-dialed).HostPort.Hostname)
-		return nil
+		return utils.TestDiff("b2.example", (<-dialed).HostPort.Hostname)
 	})
 	require.NoError(t, err)
 }
@@ -199,13 +206,21 @@ func TestGigaRouterCommon_RunPerCommitteeMemberPacesRedials(t *testing.T) {
 		})
 		// The first session starts after this instant, so no later dial can precede start+interval.
 		start := time.Now()
-		require.NoError(t, testReceive(validatorAddrs, epochs.state, testAddrAnnouncement(rng, keyB, 1, "b1.example:26656")))
-		require.Equal(t, "b1.example", (<-dialed).host)
+		if err := testReceive(validatorAddrs, epochs.state, testAddrAnnouncement(rng, keyB, 1, "b1.example:26656")); err != nil {
+			return err
+		}
+		if err := utils.TestDiff("b1.example", (<-dialed).host); err != nil {
+			return err
+		}
 		for version := uint64(2); version <= 4; version++ {
-			require.NoError(t, testReceive(validatorAddrs, epochs.state, testAddrAnnouncement(rng, keyB, version, fmt.Sprintf("b%d.example:26656", version))))
+			if err := testReceive(validatorAddrs, epochs.state, testAddrAnnouncement(rng, keyB, version, fmt.Sprintf("b%d.example:26656", version))); err != nil {
+				return err
+			}
 		}
 		second := <-dialed
-		require.GreaterOrEqual(t, second.at.Sub(start), interval)
+		if gap := second.at.Sub(start); gap < interval {
+			return fmt.Errorf("second dial %v after the first session started, want at least %v", gap, interval)
+		}
 		// The member settles on the latest address. The flips arrive inside the first window and the
 		// cancelled sessions hand their slot on, so the last dial is one interval after the first, not
 		// one per flip.
@@ -213,7 +228,9 @@ func TestGigaRouterCommon_RunPerCommitteeMemberPacesRedials(t *testing.T) {
 		for last.host != "b4.example" {
 			last = <-dialed
 		}
-		require.Less(t, last.at.Sub(start), 2*interval)
+		if gap := last.at.Sub(start); gap >= 2*interval {
+			return fmt.Errorf("last dial %v after the first session started, want less than %v", gap, 2*interval)
+		}
 		return nil
 	})
 	require.NoError(t, err)

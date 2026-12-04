@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -20,8 +20,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
-	"github.com/stretchr/testify/require"
 )
 
 // acceptAll is a verify function that accepts every announcement.
@@ -495,7 +495,9 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 					// Once every goroutine is blocked the server has either failed the stream or is waiting for
 					// a message that will not come.
 					synctest.Wait()
-					require.ErrorIs(t, serverErr.Load(), errValidatorAddrViolation)
+					if err := serverErr.Load(); !errors.Is(err, errValidatorAddrViolation) {
+						return fmt.Errorf("server stream ended with %v, want a violation", err)
+					}
 					return nil
 				})
 				require.NoError(t, err)
@@ -531,14 +533,19 @@ func TestValidatorAddrServerWaitsForItsAnchor(t *testing.T) {
 				return err
 			}
 			synctest.Wait()
-			require.False(t, hasAddr(server.validatorAddrs, future.Public()))
-			require.NoError(t, serverErr.Load())
+			if hasAddr(server.validatorAddrs, future.Public()) {
+				return errors.New("the server admitted an announcement before its Anchor had the epoch")
+			}
+			if err := serverErr.Load(); err != nil {
+				return err
+			}
 
 			data.TestSetAnchor(server.data, addrAnchor(ep1, ep2))
 			synctest.Wait()
-			require.True(t, hasAddr(server.validatorAddrs, future.Public()))
-			require.NoError(t, serverErr.Load())
-			return nil
+			if !hasAddr(server.validatorAddrs, future.Public()) {
+				return errors.New("the server did not admit the announcement once its Anchor had the epoch")
+			}
+			return serverErr.Load()
 		})
 		require.NoError(t, err)
 	})
@@ -565,10 +572,11 @@ func TestValidatorAddrServerClosesStreamOfPassedEpoch(t *testing.T) {
 				return err
 			}
 			_, err = stream.Recv(ctx)
-			require.ErrorIs(t, err, mux.ErrRemoteClosed)
+			if !errors.Is(err, mux.ErrRemoteClosed) {
+				return fmt.Errorf("client stream ended with %v, want %v", err, mux.ErrRemoteClosed)
+			}
 			synctest.Wait()
-			require.NoError(t, serverErr.Load())
-			return nil
+			return serverErr.Load()
 		})
 		require.NoError(t, err)
 	})
@@ -591,7 +599,9 @@ func TestValidatorAddrStreamsFollowAnchor(t *testing.T) {
 				return err
 			}
 			synctest.Wait()
-			require.False(t, hasAddr(sink.validatorAddrs, d.Public()))
+			if hasAddr(sink.validatorAddrs, d.Public()) {
+				return errors.New("the sink holds d before any stream carried it")
+			}
 
 			// The sink's Anchor passes epoch 0, so its stream for epoch 0 ends. The source still holds epoch 0,
 			// so it admits a's new version, which the sink must not receive on that stream.
@@ -601,7 +611,9 @@ func TestValidatorAddrStreamsFollowAnchor(t *testing.T) {
 				return err
 			}
 			synctest.Wait()
-			require.Equal(t, uint64(1), versionOf(sink.validatorAddrs, a.Public()))
+			if got := versionOf(sink.validatorAddrs, a.Public()); got != 1 {
+				return fmt.Errorf("sink holds a at version %d after its epoch 0 stream ended, want 1", got)
+			}
 
 			// The source's Anchor passes epoch 0 and enters epoch 2, where d is a member.
 			data.TestSetAnchor(source.data, addrAnchor(ep1, ep2))
@@ -612,8 +624,7 @@ func TestValidatorAddrStreamsFollowAnchor(t *testing.T) {
 				return err
 			}
 			synctest.Wait()
-			require.Equal(t, uint64(1), versionOf(sink.validatorAddrs, a.Public()))
-			return nil
+			return utils.TestDiff(uint64(1), versionOf(sink.validatorAddrs, a.Public()))
 		})
 		require.NoError(t, err)
 	})
@@ -646,7 +657,9 @@ func TestValidatorAddrDialerSurvivesListenerPassingEpoch(t *testing.T) {
 
 			data.TestSetAnchor(source.data, addrAnchor(ep1, ep2))
 			synctest.Wait()
-			require.False(t, dialerReturned.Load(), "the dialer ended its streams when the listener closed one")
+			if dialerReturned.Load() {
+				return errors.New("the dialer ended its streams when the listener closed one")
+			}
 
 			if err := receiveOK(source.validatorAddrs, signedAddr(b, 2)); err != nil {
 				return err
@@ -670,12 +683,13 @@ type peerMsg struct {
 // hello, after which the peer sends the messages reply returns for the hello's epoch, and records every
 // message it receives.
 func recordingPeer(ctx context.Context, s scope.Scope, reply func(types.EpochIndex) []*pb.ValidatorAddrMsg) (*utils.AtomicSend[[]peerMsg], rpc.Client[API]) {
-	var mu sync.Mutex
 	received := utils.NewAtomicSend([]peerMsg{})
+	// The streams of the peer record concurrently, so each append holds the lock across its Load and Store.
+	guard := utils.NewMutex(&received)
 	record := func(msg peerMsg) {
-		mu.Lock()
-		defer mu.Unlock()
-		received.Store(append(received.Load(), msg))
+		for log := range guard.Lock() {
+			log.Store(append(log.Load(), msg))
+		}
 	}
 	server, client := pipe(ctx, s)
 	s.SpawnBg(func() error {
@@ -731,6 +745,11 @@ func helloEpochs(msgs []peerMsg) []types.EpochIndex {
 	return epochs
 }
 
+// sameEpochs returns an error unless got holds the epochs of want, in any order.
+func sameEpochs(want, got []types.EpochIndex) error {
+	return utils.TestDiff(slices.Sorted(slices.Values(want)), slices.Sorted(slices.Values(got)))
+}
+
 // announcedVersions returns the versions of validator that msgs holds announcements of, in order.
 func announcedVersions(msgs []peerMsg, validator types.PublicKey) []uint64 {
 	var versions []uint64
@@ -758,15 +777,16 @@ func TestValidatorAddrDialerOpensOneStreamPerAnchorEpoch(t *testing.T) {
 				return err
 			}
 			synctest.Wait()
-			require.ElementsMatch(t, []types.EpochIndex{0, 1}, helloEpochs(received.Load()))
+			if err := sameEpochs([]types.EpochIndex{0, 1}, helloEpochs(received.Load())); err != nil {
+				return err
+			}
 
 			data.TestSetAnchor(dialer.data, addrAnchor(ep1, ep2))
 			if _, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool { return len(helloEpochs(msgs)) >= 3 }); err != nil {
 				return err
 			}
 			synctest.Wait()
-			require.ElementsMatch(t, []types.EpochIndex{0, 1, 2}, helloEpochs(received.Load()))
-			return nil
+			return sameEpochs([]types.EpochIndex{0, 1, 2}, helloEpochs(received.Load()))
 		})
 		require.NoError(t, err)
 	})
@@ -795,7 +815,9 @@ func TestValidatorAddrIsNotSentBackToPeer(t *testing.T) {
 				return err
 			}
 			synctest.Wait()
-			require.Empty(t, announcedVersions(received.Load(), key.Public()))
+			if sent := announcedVersions(received.Load(), key.Public()); len(sent) > 0 {
+				return fmt.Errorf("the announcement was sent back to its sender at versions %v", sent)
+			}
 
 			if err := receiveOK(sink.validatorAddrs, signedAddr(key, 2)); err != nil {
 				return err
@@ -808,8 +830,7 @@ func TestValidatorAddrIsNotSentBackToPeer(t *testing.T) {
 				return err
 			}
 			synctest.Wait()
-			require.Equal(t, []uint64{3}, announcedVersions(received.Load(), key.Public()))
-			return nil
+			return utils.TestDiff([]uint64{3}, announcedVersions(received.Load(), key.Public()))
 		})
 		require.NoError(t, err)
 	})
@@ -844,10 +865,13 @@ func TestValidatorAddrMemberOfBothEpochsIsSentOnEachStream(t *testing.T) {
 					epochsOfC = append(epochsOfC, msg.epoch)
 				}
 			}
-			require.Equal(t, []types.EpochIndex{0}, epochsOfA)
-			require.ElementsMatch(t, []types.EpochIndex{0, 1}, epochsOfB)
-			require.Equal(t, []types.EpochIndex{1}, epochsOfC)
-			return nil
+			if err := utils.TestDiff([]types.EpochIndex{0}, epochsOfA); err != nil {
+				return err
+			}
+			if err := sameEpochs([]types.EpochIndex{0, 1}, epochsOfB); err != nil {
+				return err
+			}
+			return utils.TestDiff([]types.EpochIndex{1}, epochsOfC)
 		})
 		require.NoError(t, err)
 	})
@@ -877,8 +901,7 @@ func TestValidatorAddrAnnouncementIsSentOnce(t *testing.T) {
 				return err
 			}
 			synctest.Wait()
-			require.Equal(t, []uint64{1}, announcedVersions(received.Load(), key.Public()))
-			return nil
+			return utils.TestDiff([]uint64{1}, announcedVersions(received.Load(), key.Public()))
 		})
 		require.NoError(t, err)
 	})
