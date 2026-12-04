@@ -116,11 +116,8 @@ func TestBlockHeightOverflow(t *testing.T) {
 	require.Nil(t, tx)
 	require.EqualError(t, err, wantErr)
 
-	gasUsed, err := blockGasUsed(t.Context(), nil, block)
+	gasUsed, logsBloom, err := blockTotals(t.Context(), nil, block)
 	require.Zero(t, gasUsed)
-	require.EqualError(t, err, wantErr)
-
-	logsBloom, err := blockLogsBloom(t.Context(), nil, block)
 	require.Zero(t, logsBloom)
 	require.EqualError(t, err, wantErr)
 
@@ -1175,4 +1172,27 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 			require.Equal(t, want, byHash["logsBloom"])
 		}
 	}
+
+	// A block without stored stats reads its receipts once for both its gas total and its bloom.
+	counting := &statslessCountingStore{ReceiptStore: store}
+	byNumber, err := (&blockAPI{backend: backend, store: counting}).GetBlockByNumber(t.Context(), 9, false)
+	require.NoError(t, err)
+	require.Equal(t, hexutil.Uint64(43_500), byNumber["gasUsed"])
+	require.Equal(t, want, byNumber["logsBloom"])
+	require.Equal(t, 1, counting.blockReads)
+}
+
+// statslessCountingStore records no block stats and counts its one-block receipt reads.
+type statslessCountingStore struct {
+	receiptdb.ReceiptStore
+	blockReads int
+}
+
+func (*statslessCountingStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
+	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
+}
+
+func (s *statslessCountingStore) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+	s.blockReads++
+	return s.ReceiptStore.GetBlockReceipts(blockNumber)
 }

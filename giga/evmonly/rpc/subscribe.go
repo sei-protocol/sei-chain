@@ -210,11 +210,7 @@ func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	gasUsed, err := blockGasUsed(ctx, api.store, block)
-	if err != nil {
-		return nil, err
-	}
-	logsBloom, err := blockLogsBloom(ctx, api.store, block)
+	gasUsed, logsBloom, err := blockTotals(ctx, api.store, block)
 	if err != nil {
 		return nil, err
 	}

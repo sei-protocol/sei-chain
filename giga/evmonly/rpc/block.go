@@ -18,6 +18,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -293,11 +294,7 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 			transactions[i] = ethtx.Hash()
 		}
 	}
-	gasUsed, err := blockGasUsed(ctx, api.store, block)
-	if err != nil {
-		return nil, err
-	}
-	logsBloom, err := blockLogsBloom(ctx, api.store, block)
+	gasUsed, logsBloom, err := blockTotals(ctx, api.store, block)
 	if err != nil {
 		return nil, err
 	}
@@ -387,57 +384,48 @@ func receiptFor(ctx context.Context, store receiptdb.ReceiptStore, hash common.H
 	return stored, nil
 }
 
-// blockGasUsed returns block's stored gas total, falling back to summing its receipts.
-// It is zero when the store does not cover block.
-func blockGasUsed(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) (uint64, error) {
-	// The total covers this lane's block; superblocks merging lanes would need a
-	// combined total instead.
+// blockTotals returns block's gas total and the union of its receipts' logs blooms, taking the gas
+// total from the block's stored stats when it has them. Both are zero when the store does not cover block.
+func blockTotals(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) (uint64, ethtypes.Bloom, error) {
+	// The totals cover this lane's block; superblocks merging lanes would need
+	// combined totals instead.
 	height, ok := utils.SafeCast[int64](block.Height)
 	if !ok {
-		return 0, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+		return 0, ethtypes.Bloom{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
 	}
 	if store == nil || height > store.LatestVersion() || height < store.EarliestVersion() {
-		return 0, nil
+		return 0, ethtypes.Bloom{}, nil
 	}
 	stats, err := store.GetBlockStats(receiptContext(ctx), uint64(height)) //nolint:gosec // G115: height is positive here.
-	if err == nil {
-		return stats.TotalGasUsed, nil
-	}
-	if errors.Is(err, receiptdb.ErrNotFound) {
+	statsRecorded := err == nil
+	switch {
+	case statsRecorded, errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
+	case errors.Is(err, receiptdb.ErrNotFound):
 		// Pruned between the version check and the read.
-		return 0, nil
-	}
-	if !errors.Is(err, receiptdb.ErrBlockStatsNotSupported) {
-		return 0, fmt.Errorf("read block stats for block %d: %w", height, err)
+		return 0, ethtypes.Bloom{}, nil
+	default:
+		return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", height, err)
 	}
 	records, err := blockReceiptRecords(ctx, store, block)
 	if err != nil {
-		return 0, err
+		return 0, ethtypes.Bloom{}, err
 	}
-	return receiptmetrics.ComputeBlockStats(records, nil).TotalGasUsed, nil
+	gasUsed := stats.TotalGasUsed
+	if !statsRecorded {
+		gasUsed = receiptmetrics.ComputeBlockStats(records, nil).TotalGasUsed
+	}
+	return gasUsed, logsBloom(records), nil
 }
 
-// blockLogsBloom returns the union of the logs blooms of block's receipts. It is zero when the
-// store does not cover block.
-func blockLogsBloom(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) (ethtypes.Bloom, error) {
-	height, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return ethtypes.Bloom{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	if store == nil || height > store.LatestVersion() || height < store.EarliestVersion() {
-		return ethtypes.Bloom{}, nil
-	}
-	records, err := blockReceiptRecords(ctx, store, block)
-	if err != nil {
-		return ethtypes.Bloom{}, err
-	}
+// logsBloom returns the union of records' logs blooms.
+func logsBloom(records []receipttypes.ReceiptRecord) ethtypes.Bloom {
 	var bloom ethtypes.Bloom
 	for _, record := range records {
 		if record.Receipt != nil {
 			bitutil.ORBytes(bloom[:], bloom[:], record.Receipt.LogsBloom)
 		}
 	}
-	return bloom, nil
+	return bloom
 }
 
 // loadBackendBlock returns a block or an error identifying an invalid, future, or pruned height.
