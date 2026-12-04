@@ -6,9 +6,10 @@ import "gogoproto/gogo.proto";
 option go_package = "github.com/sei-protocol/sei-chain/x/evm/types";
 
 message DeferredInfo {
+  reserved 3;
+  reserved "tx_bloom";
   uint32 tx_index = 1;
   bytes tx_hash = 2;
-  bytes tx_bloom = 3;
   string surplus = 4 [
     (gogoproto.customtype) = "github.com/sei-protocol/sei-chain/sei-cosmos/types.Int",
     (gogoproto.nullable) = false

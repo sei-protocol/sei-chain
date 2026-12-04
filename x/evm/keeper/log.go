@@ -39,11 +39,6 @@ func (k *Keeper) SetEvmOnlyBlockBloom(ctx sdk.Context, blooms []ethtypes.Bloom) 
 	store.Set(types.EvmOnlyBlockBloomPrefix, BloomsToBytes(blooms))
 }
 
-func (k *Keeper) SetBlockBloom(ctx sdk.Context, blooms []ethtypes.Bloom) {
-	store := ctx.KVStore(k.storeKey)
-	store.Set(types.BlockBloomPrefix, BloomsToBytes(blooms))
-}
-
 func BloomsToBytes(blooms []ethtypes.Bloom) []byte {
 	blockBloom := make([]byte, ethtypes.BloomByteLength)
 	for _, bloom := range blooms {

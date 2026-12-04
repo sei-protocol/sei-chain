@@ -44,6 +44,12 @@ import (
 // constants rather than height-gated, so they switch on when validators restart
 // on v6.9 at the upgrade height. The cross-version test runs an Osaka opcode
 // (CLZ) and a Sei Amsterdam opcode (DUPN) on the same node before and after.
+//
+// With the same switch-over, the v6.9 binary stops writing the full block bloom
+// at EndBlock and stops translating a Cosmos transaction's CosmWasm events into
+// a receipt. No RPC method on v6.9 serves either. Both change what EndBlock
+// commits but no store or module version, and the x/evm keeper and app receipt
+// tests cover them.
 
 const (
 	v69UpgradeName       = "v6.9"

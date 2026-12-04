@@ -9,13 +9,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	authsigning "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/signing"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	wasmtypes "github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm/types"
 	"github.com/sei-protocol/sei-chain/utils"
 	"github.com/sei-protocol/sei-chain/x/evm/artifacts/cw1155"
 	evmkeeper "github.com/sei-protocol/sei-chain/x/evm/keeper"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 var ERC20ApprovalTopic = common.HexToHash("0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925")
@@ -39,8 +37,14 @@ func getOwnerEventKey(contractAddr string, tokenID string) string {
 	return fmt.Sprintf("%s-%s", contractAddr, tokenID)
 }
 
-func (app *App) AddCosmosEventsToEVMReceiptIfApplicable(ctx sdk.Context, tx sdk.Tx, checksum [32]byte, response sdk.DeliverTxHookInput) {
+// AddCosmosEventsToEVMReceiptIfApplicable appends to an EVM transaction's receipt the logs that its
+// CosmWasm events translate to on the EVM pointers of the contracts that emitted them. It does
+// nothing for a Cosmos transaction.
+func (app *App) AddCosmosEventsToEVMReceiptIfApplicable(ctx sdk.Context, _ sdk.Tx, _ [32]byte, response sdk.DeliverTxHookInput) {
 	// hooks will only be called if DeliverTx is successful
+	if response.EvmTxInfo == nil {
+		return
+	}
 	wasmEvents := GetEventsOfType(response, wasmtypes.WasmModuleEventType)
 	if len(wasmEvents) == 0 {
 		return
@@ -105,43 +109,18 @@ func (app *App) AddCosmosEventsToEVMReceiptIfApplicable(ctx sdk.Context, tx sdk.
 	if len(logs) == 0 {
 		return
 	}
-	txHash := common.BytesToHash(checksum[:])
-	if response.EvmTxInfo != nil {
-		txHash = common.HexToHash(response.EvmTxInfo.TxHash)
+	txHash := common.HexToHash(response.EvmTxInfo.TxHash)
+	r, err := app.EvmKeeper.GetTransientReceipt(wasmToEvmEventCtx, txHash, uint64(ctx.TxIndex())) //nolint:gosec
+	if err != nil {
+		return
 	}
-	var bloom ethtypes.Bloom
-	if r, err := app.EvmKeeper.GetTransientReceipt(wasmToEvmEventCtx, txHash, uint64(ctx.TxIndex())); err == nil && r != nil { //nolint:gosec
-		r.Logs = append(r.Logs, utils.Map(logs, evmkeeper.ConvertSyntheticEthLog)...)
-		for i, l := range r.Logs {
-			l.Index = uint32(i) //nolint:gosec
-		}
-		bloom = ethtypes.CreateBloom(&ethtypes.Receipt{Logs: evmkeeper.GetLogsForTx(r, 0)})
-		r.LogsBloom = bloom[:]
-		_ = app.EvmKeeper.SetTransientReceipt(wasmToEvmEventCtx, txHash, r)
-	} else {
-		bloom = ethtypes.CreateBloom(&ethtypes.Receipt{Logs: logs})
-		receipt := &evmtypes.Receipt{
-			TxType:           evmtypes.ShellEVMTxType,
-			TxHashHex:        txHash.Hex(),
-			GasUsed:          ctx.GasMeter().GasConsumed(),
-			BlockNumber:      uint64(ctx.BlockHeight()), //nolint:gosec
-			TransactionIndex: uint32(ctx.TxIndex()),     //nolint:gosec
-			Logs:             utils.Map(logs, evmkeeper.ConvertSyntheticEthLog),
-			LogsBloom:        bloom[:],
-			Status:           uint32(ethtypes.ReceiptStatusSuccessful), // we don't create shell receipt for failed Cosmos tx since there is no event anyway
-		}
-		sigTx, ok := tx.(authsigning.SigVerifiableTx)
-		if ok && len(sigTx.GetSigners()) > 0 {
-			// use the first signer as the `from`
-			receipt.From = app.EvmKeeper.GetEVMAddressOrDefault(wasmToEvmEventCtx, sigTx.GetSigners()[0]).Hex()
-		}
-		_ = app.EvmKeeper.SetTransientReceipt(wasmToEvmEventCtx, txHash, receipt)
+	r.Logs = append(r.Logs, utils.Map(logs, evmkeeper.ConvertSyntheticEthLog)...)
+	for i, l := range r.Logs {
+		l.Index = uint32(i) //nolint:gosec
 	}
-	if d, found := app.EvmKeeper.GetEVMTxDeferredInfo(ctx); found {
-		app.EvmKeeper.AppendToEvmTxDeferredInfo(wasmToEvmEventCtx, bloom, txHash, d.Surplus)
-	} else {
-		app.EvmKeeper.AppendToEvmTxDeferredInfo(wasmToEvmEventCtx, bloom, txHash, sdk.ZeroInt())
-	}
+	bloom := ethtypes.CreateBloom(&ethtypes.Receipt{Logs: evmkeeper.GetLogsForTx(r, 0)})
+	r.LogsBloom = bloom[:]
+	_ = app.EvmKeeper.SetTransientReceipt(wasmToEvmEventCtx, txHash, r)
 }
 
 func (app *App) translateCW20Event(ctx sdk.Context, wasmEvent abci.Event, pointerAddr common.Address, contractAddr string) (res []*ethtypes.Log) {

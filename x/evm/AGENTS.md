@@ -79,8 +79,8 @@ Key design choices:
 
 Rather than finalizing everything during transaction execution, some work is deferred to `EndBlock`:
 
-- **Deferred info** — each EVM tx records its bloom filter, fee surplus, and any error to a transient store.
-- **End-of-block aggregation** — surplus is collected across all transactions, failed receipts are written, and block-level bloom filters are composed.
+- **Deferred info** — each EVM tx records its fee surplus and any error to a transient store.
+- **End-of-block aggregation** — surplus is collected across all transactions, failed receipts are written, and the block-level bloom is composed from the block's receipts.
 
 <!-- TODO: why is processing deferred rather than done inline? what are the benefits? -->
 
@@ -158,13 +158,13 @@ Payable precompiles suppress transfer events to avoid double-counting when value
 
 - Receipts are built from StateDB logs, bloom filters, gas usage, and contract addresses.
 - Within a block, receipts live in transient storage and are flushed to a dedicated receipt store at the end.
-- Block-level bloom filters are maintained for efficient log filtering. A separate EVM-only bloom excludes CW-originated logs.
+- One block-level bloom, over the logs of the block's receipts, is stored for log filtering.
 
 ### Synthetic Receipts and Logs
-There are several types of synthetic receipts/logs on Sei.
-- **CW->EVM** - if a Cosmos transaction calls an EVM contract, a synthetic receipt is created to carry any logs emitted on the EVM side.
-- **CW Pointee** - if a Cosmos transaction calls a CosmWasm contract that has an EVM pointer, a synthetic receipt is created and synthetic logs are emitted to represent activities from EVM lens.
-- **EVM->CW** - if an EVM transaction calls a CosmWasm contract that has an EVM pointer, synthetic logs are emitted and stored on the EVM transaction's receipt.
+- **CW->EVM** - if a Cosmos transaction calls an EVM contract, a synthetic receipt keyed by the Cosmos transaction's hash carries the logs emitted on the EVM side. When the Cosmos-side call was itself made by an EVM transaction through the wasmd precompile, those logs move onto that EVM transaction's receipt instead.
+- **EVM->CW** - if an EVM transaction calls a CosmWasm contract that has an EVM pointer, the contract's events are translated into synthetic logs on the pointer and stored on the EVM transaction's receipt.
+
+A Cosmos transaction's CosmWasm events are not translated, so calling a contract that has an EVM pointer gives it no receipt. No RPC method serves the receipts of Cosmos transactions.
 
 ### Receipts for Failure Scenarios
 
