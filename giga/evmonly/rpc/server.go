@@ -27,6 +27,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/ratelimiter"
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -120,10 +121,24 @@ type Server struct {
 	rpc        *ethrpc.Server
 }
 
+// Option configures the EVM-only JSON-RPC API.
+type Option func(*handlerOptions)
+
+// handlerOptions holds what the Options passed to Start set.
+type handlerOptions struct {
+	history archive.ArchivalReader
+}
+
+// WithHistory serves the finalized transactions the node's own stores do not hold from history. A nil
+// history serves none.
+func WithHistory(history archive.ArchivalReader) Option {
+	return func(o *handlerOptions) { o.history = history }
+}
+
 // Start binds the EVM-only JSON-RPC HTTP listener on port and WebSocket listener on wsPort, on
 // all interfaces, and returns their server enforcing limits.
-func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPort int, limits gigaconfig.RPCConfig) (*Server, error) {
-	rpcServer, err := newHandler(backend, receiptStore, limits)
+func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPort int, limits gigaconfig.RPCConfig, opts ...Option) (*Server, error) {
+	rpcServer, err := newHandler(backend, receiptStore, limits, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -251,9 +266,13 @@ func websocketHandler(rpcServer *ethrpc.Server) http.Handler {
 	return rpcServer.WebsocketHandler(wsAllowedOrigins)
 }
 
-func newHandler(backend Backend, receiptStore receiptdb.ReceiptStore, limits gigaconfig.RPCConfig) (*ethrpc.Server, error) {
+func newHandler(backend Backend, receiptStore receiptdb.ReceiptStore, limits gigaconfig.RPCConfig, opts ...Option) (*ethrpc.Server, error) {
 	if receiptStore == nil {
 		return nil, errors.New("EVM-only RPC requires a receipt store")
+	}
+	var options handlerOptions
+	for _, opt := range opts {
+		opt(&options)
 	}
 	deadlines, err := limits.DeadlineConfig()
 	if err != nil {
@@ -269,7 +288,7 @@ func newHandler(backend Backend, receiptStore receiptdb.ReceiptStore, limits gig
 	if err := rpcServer.RegisterName("eth", newSendAPI(backend, limits.MaxConcurrentSendCalls)); err != nil {
 		return nil, fmt.Errorf("register EVM-only send RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &txAPI{backend: backend, store: receiptStore}); err != nil {
+	if err := rpcServer.RegisterName("eth", &txAPI{backend: backend, store: receiptStore, history: options.history}); err != nil {
 		return nil, fmt.Errorf("register EVM-only transaction RPC: %w", err)
 	}
 	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend, store: receiptStore}); err != nil {
