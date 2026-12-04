@@ -9,9 +9,10 @@ var Address = common.HexToAddress("0x0000000000000000000000000000000000001013")
 
 // Top-level slots of docs/giga-storage/ParamsStorage.sol.
 const (
-	slotGov     = 0
-	slotStaking = 16
-	slotEVM     = 27
+	slotGov          = 0
+	slotStaking      = 16
+	slotEVM          = 27
+	slotDistribution = 37
 )
 
 // member is a struct member's position relative to the struct's base slot.
@@ -49,4 +50,10 @@ var (
 	evmMaxDynamicBaseFeeDownwardAdjustment = member{1, 0}
 	evmMinFeePerGas                        = member{2, 0}
 	evmBaseFeeLag                          = member{3, 0}
+)
+
+// ParamsStorage.Distribution members.
+var (
+	distributionWithdrawAddrEnabled = member{0, 0}
+	distributionDAOAddress          = member{0, 1}
 )

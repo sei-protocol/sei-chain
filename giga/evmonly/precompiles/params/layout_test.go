@@ -43,7 +43,7 @@ func TestLayoutMatchesForge(t *testing.T) {
 	for _, e := range layout.Storage {
 		got[e.Label] = member{slot: mustUint(t, e.Slot), offset: e.Offset}
 	}
-	require.Equal(t, map[string]member{"gov": {slotGov, 0}, "staking": {slotStaking, 0}, "evm": {slotEVM, 0}}, got)
+	require.Equal(t, map[string]member{"gov": {slotGov, 0}, "staking": {slotStaking, 0}, "evm": {slotEVM, 0}, "distribution": {slotDistribution, 0}}, got)
 
 	structs := map[string]map[string]member{
 		"Gov": {
@@ -74,8 +74,13 @@ func TestLayoutMatchesForge(t *testing.T) {
 			"baseFeeLag":                          evmBaseFeeLag,
 			"__gap":                               {4, 0},
 		},
+		"Distribution": {
+			"withdrawAddrEnabled": distributionWithdrawAddrEnabled,
+			"daoAddress":          distributionDAOAddress,
+			"__gap":               {1, 0},
+		},
 	}
-	subspaceOf := map[string]*subspace{"Gov": &govSubspace, "Staking": &stakingSubspace, "EVM": &evmSubspace}
+	subspaceOf := map[string]*subspace{"Gov": &govSubspace, "Staking": &stakingSubspace, "EVM": &evmSubspace, "Distribution": &distributionSubspace}
 	seen := 0
 	for typeID, typ := range layout.Types {
 		name, ok := strings.CutPrefix(typeID, "t_struct(")
@@ -117,6 +122,9 @@ func TestLayoutCoversEveryDeclaredParam(t *testing.T) {
 		&evmSubspace: {
 			evmMaxDynamicBaseFeeUpwardAdjustment: true, evmMaxDynamicBaseFeeDownwardAdjustment: true,
 			evmMinFeePerGas: true, evmBaseFeeLag: true,
+		},
+		&distributionSubspace: {
+			distributionWithdrawAddrEnabled: true, distributionDAOAddress: true,
 		},
 	} {
 		for _, p := range ss.params {
@@ -170,4 +178,8 @@ func TestReadsCompilerWrites(t *testing.T) {
 		MinFeePerGas:                        new(big.Int).Mul(big.NewInt(1_000_000_000), decOne),
 		BaseFeeLag:                          3,
 	}, evmFrom(evmSubspace.read(s)))
+	require.Equal(t, Distribution{
+		WithdrawAddrEnabled: true,
+		DAOAddress:          common.HexToAddress("0x00000000000000000000000000000000000da0da"),
+	}, distributionFrom(distributionSubspace.read(s)))
 }
