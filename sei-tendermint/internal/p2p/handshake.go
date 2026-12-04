@@ -20,7 +20,10 @@ import (
 // handshakeMsgMaxSize is the maximum encoded size accepted for a Handshake message.
 const handshakeMsgMaxSize = 1024 * 1024
 
-var errMissingValidatorAuth = errors.New("missing validator_auth")
+var (
+	errMissingValidatorAuth   = errors.New("missing validator_auth")
+	errMissingExpectedNodeKey = errors.New("gigaHandshake.ExpectedNodeKey missing")
+)
 
 func init() {
 	if m := (&pb.Handshake{}).MaxSize(); m > handshakeMsgMaxSize {
@@ -32,6 +35,8 @@ func init() {
 type gigaHandshakeSpec struct {
 	ValidatorKey utils.Option[atypes.SecretKey]
 	EVMRPC       url.URL
+	// ExpectedNodeKey is the node key of the peer being dialed. Set only by a dialer.
+	ExpectedNodeKey utils.Option[NodePublicKey]
 }
 
 type handshakedConn struct {
@@ -45,6 +50,18 @@ type handshakeSpec struct {
 	SelfAddr utils.Option[NodeAddress]
 	PexAddrs []NodeAddress
 	Giga     utils.Option[gigaHandshakeSpec]
+}
+
+// checkExpectedNodeKey returns an error unless the dialer named self as the node it expects.
+func checkExpectedNodeKey(giga gigaHandshake, self NodePublicKey) error {
+	want, ok := giga.ExpectedNodeKey.Get()
+	if !ok {
+		return errMissingExpectedNodeKey
+	}
+	if want != self {
+		return fmt.Errorf("gigaHandshake.ExpectedNodeKey = %v, this node is %v", want, self)
+	}
+	return nil
 }
 
 func handshake(
@@ -64,6 +81,7 @@ func handshake(
 				PexAddrs: spec.PexAddrs,
 				Giga: spec.Giga.Map(func(gs gigaHandshakeSpec) gigaHandshake {
 					return gigaHandshake{
+						ExpectedNodeKey: gs.ExpectedNodeKey,
 						Validator: gs.ValidatorKey.Map(func(key atypes.SecretKey) validatorHandshake {
 							return validatorHandshake{
 								auth: key.Sign(atypes.Challenge{
@@ -101,6 +119,15 @@ func handshake(
 			}
 		}
 		if giga, ok := msg.Giga.Get(); ok {
+			// Only the node reached checks the claim. A dialer checks the key it proved
+			// against its expectation in dialAndRunConn, after this handshake returns.
+			if spec.IsServer {
+				// Runs before the caller registers the connection. A dialer that expected
+				// another node would otherwise displace this node's live connection to the peer.
+				if err := checkExpectedNodeKey(giga, spec.NodeKey.Public()); err != nil {
+					return nil, err
+				}
+			}
 			if validator, ok := giga.Validator.Get(); ok {
 				if validator.auth.Msg() != (atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: !spec.IsServer}) {
 					return nil, fmt.Errorf("handshakeMsg.auth: challenge mismatch")

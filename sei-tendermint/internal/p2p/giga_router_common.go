@@ -179,11 +179,13 @@ func (r *GigaRouterCommon) dialAndRunConn(
 		}
 		s.SpawnBg(func() error { return tcpConn.Run(ctx) })
 		hConn, err := utils.WithOptTimeout1(ctx, r.cfg.HandshakeTimeout, func(ctx context.Context) (*handshakedConn, error) {
+			gigaSpec := r.gigaSpec
+			gigaSpec.ExpectedNodeKey = utils.Some(expectedNodeKey)
 			return handshake(ctx, tcpConn, handshakeSpec{
 				NodeKey:  r.key,
 				IsServer: false,
 				SelfAddr: r.selfAddr,
-				Giga:     utils.Some(r.gigaSpec),
+				Giga:     utils.Some(gigaSpec),
 			})
 		})
 		if err != nil {
