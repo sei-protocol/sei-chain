@@ -316,7 +316,7 @@ func defaultStorageConfig() StorageConfig {
 	return StorageConfig{
 		Mode:                    StorageModeAuto,
 		Receipts:                true,
-		ReceiptWriteCacheBytes:  8 << 30,
+		ReceiptWriteCacheBytes:  0,
 		RollbackWindow:          gc.RollbackWindow,
 		LookbackWindow:          gc.LookbackWindow,
 		PruneInterval:           gc.PruneInterval,

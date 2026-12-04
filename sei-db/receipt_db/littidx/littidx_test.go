@@ -280,6 +280,54 @@ func TestLittIdxReadWrite(t *testing.T) {
 	require.Equal(t, int64(2), store.LatestVersion())
 }
 
+// TestLittIdxWriteCache reads a block back through every read path while it is still in LittDB's write cache.
+func TestLittIdxWriteCache(t *testing.T) {
+	storeKey := storetypes.NewKVStoreKey("evm")
+	tkey := storetypes.NewTransientStoreKey("evm_transient")
+	ctx := testutil.DefaultContext(storeKey, tkey).WithBlockHeight(1)
+	cfg := dbconfig.DefaultReceiptStoreConfig()
+	cfg.DBDirectory = t.TempDir()
+	cfg.KeepRecent = 0
+	cfg.LittWriteCacheSize = 1 << 20
+
+	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	addr := common.HexToAddress("0xabcd")
+	topic := common.HexToHash("0x1111")
+	records := []receipttypes.ReceiptRecord{litReceipt(1, 0, addr, topic), litReceipt(1, 1, addr, topic)}
+	writeLitBlock(t, store, ctx, 1, records...)
+
+	for _, record := range records {
+		got, err := store.GetReceiptFromStore(ctx, record.TxHash)
+		require.NoError(t, err)
+		require.Equal(t, record.Receipt, got)
+	}
+
+	hashes, err := store.GetBlockTxHashes(1)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{records[0].TxHash, records[1].TxHash}, hashes.OrPanic("stored block"))
+
+	found, err := store.GetBlockReceipts(1)
+	require.NoError(t, err)
+	blockRecords := found.OrPanic("stored block")
+	require.Len(t, blockRecords, len(records))
+	for i, record := range records {
+		require.Equal(t, record.Receipt, blockRecords[i].Receipt)
+	}
+
+	unfiltered, err := store.FilterLogs(ctx, 1, 1, filters.FilterCriteria{}, nil)
+	require.NoError(t, err)
+	require.Len(t, unfiltered, len(records))
+	for i, record := range records {
+		require.Equal(t, record.TxHash, unfiltered[i].TxHash)
+	}
+	filtered, err := store.FilterLogs(ctx, 1, 1, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	require.NoError(t, err)
+	require.Equal(t, unfiltered, filtered)
+}
+
 func TestLittIdxFilterLogs(t *testing.T) {
 	store, ctx := setupLittIdx(t, t.TempDir())
 	defer func() { _ = store.Close() }()

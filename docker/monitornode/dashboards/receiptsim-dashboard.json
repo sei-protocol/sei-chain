@@ -2158,8 +2158,8 @@
             "uid": "PBFA97CFB590B2093"
           },
           "editorMode": "code",
-          "expr": "rate(process_cpu_seconds_total{job=\"receiptsim\"}[$__rate_interval])",
-          "legendFormat": "receiptsim (cores)",
+          "expr": "rate(process_cpu_seconds_total{job=\"receiptsim\"}[$__rate_interval]) / scalar(count(node_cpu_seconds_total{mode=\"idle\"}))",
+          "legendFormat": "receiptsim",
           "range": true,
           "refId": "B"
         }

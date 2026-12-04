@@ -62,11 +62,6 @@ func littTagBlockKey(blockNumber uint64) []byte {
 	return key
 }
 
-// littTagKindKey bounds a single (block, kind) keyspace.
-func littTagKindKey(blockNumber uint64, kind byte) []byte {
-	return append(littTagBlockKey(blockNumber), kind)
-}
-
 // littTagTagKey is the scan prefix for one (block, kind+tag).
 func littTagTagKey(blockNumber uint64, kindTag []byte) []byte {
 	return append(littTagBlockKey(blockNumber), kindTag...)
@@ -303,24 +298,13 @@ func (s *littReceiptStore) blockLogs(
 	return s.candidateBlockLogs(ctx, candidates, crit, budget)
 }
 
-// blockTagCandidates returns the block's candidate transactions. With no
-// criteria groups it scans the address keyspace (every log-bearing tx has an
-// address tag). Otherwise it scans exactly one tag's keys per (group, tag) —
-// the index iterator has no SeekGE, so a tight bounded scan is the
-// seek-equivalent — and intersects: a tx survives only if some tag of every
-// group named it.
+// blockTagCandidates returns the block's transactions that some tag of every group names. groups must not be empty.
 func (s *littReceiptStore) blockTagCandidates(blockNumber uint64, groups [][][]byte) (map[uint32]littTagRef, error) {
-	if len(groups) == 0 {
-		set := make(map[uint32]littTagRef)
-		err := s.scanTagRange(
-			littTagKindKey(blockNumber, tagKindAddress), littTagKindKey(blockNumber, tagKindAddress+1), set)
-		return set, err
-	}
-
 	groupSets := make([]map[uint32]littTagRef, len(groups))
 	for gi, group := range groups {
 		set := make(map[uint32]littTagRef)
 		for _, tag := range group {
+			// The index iterator has no SeekGE, so a scan bounded to the tag's prefix stands in for a seek.
 			prefix := littTagTagKey(blockNumber, tag)
 			if err := s.scanTagRange(prefix, prefixSuccessor(prefix), set); err != nil {
 				return nil, err

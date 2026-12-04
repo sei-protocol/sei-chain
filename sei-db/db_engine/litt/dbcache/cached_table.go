@@ -10,6 +10,9 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt/util"
 )
 
+// cacheEntryOverhead is the estimated memory, in bytes, that a cache entry costs beyond its key and value.
+const cacheEntryOverhead = 150 // map slot ~75, insertionRecord 48, key boxed into any 16, queue slot ~12
+
 var _ litt.ManagedTable = &cachedTable{}
 
 // cachedTable wraps a table and adds caching functionality.
@@ -27,7 +30,7 @@ type cachedTable struct {
 // cacheEntry is a value held in one of a cachedTable's caches.
 type cacheEntry struct {
 	value []byte
-	// Whether value is a secondary key's slice of its primary key's value, so it costs nothing beyond the key.
+	// Whether value is a secondary key's slice of its primary key's value, which the primary key's entry counts.
 	secondary bool
 }
 
@@ -52,13 +55,13 @@ func NewCachedTable(
 	}
 }
 
-// cacheEntryWeight returns the bytes an entry counts toward its cache's size: its key, plus its value unless the
-// value is a secondary key's slice of a primary key's value.
+// cacheEntryWeight returns the bytes an entry counts toward its cache's size: cacheEntryOverhead and its key, plus its
+// value unless the value is a secondary key's slice of a primary key's value.
 func cacheEntryWeight(key string, entry cacheEntry) uint64 {
 	if entry.secondary {
-		return uint64(len(key)) //nolint:gosec // lengths non-negative
+		return uint64(cacheEntryOverhead + len(key)) //nolint:gosec // lengths non-negative
 	}
-	return uint64(len(key) + len(entry.value)) //nolint:gosec // lengths non-negative
+	return uint64(cacheEntryOverhead + len(key) + len(entry.value)) //nolint:gosec // lengths non-negative
 }
 
 func (c *cachedTable) KeyCount() uint64 {

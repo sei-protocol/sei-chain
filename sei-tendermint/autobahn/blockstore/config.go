@@ -47,7 +47,7 @@ func DefaultConfig(dir string) (*Config, error) {
 	return &Config{
 		Litt:           littConfig,
 		RetentionTime:  time.Hour,
-		WriteCacheSize: 2 << 30,
+		WriteCacheSize: 0,
 	}, nil
 }
 
