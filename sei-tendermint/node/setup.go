@@ -754,7 +754,7 @@ func createRouter(
 		if !ok {
 			return nil, closer, noneDB, fmt.Errorf("autobahn requires a storage manager")
 		}
-		// The key signs under the genesis domain that the plain router verifies peer claims under.
+		// The key signs under options.SigDomain, the signing domain of the genesis chain ID, under which every Router checks Giga validator claims.
 		gigaValidatorKey := privValKey.Map(func(key crypto.PrivKey) atypes.SecretKey {
 			return atypes.SecretKeyFromED25519(key, options.SigDomain)
 		})
