@@ -1,7 +1,6 @@
 package keeper
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,7 +18,7 @@ func useTestKeeperMetrics(t *testing.T) *sdkmetric.ManualReader {
 	wasmKeeperMetrics = newKeeperMetrics(provider.Meter("wasm_keeper"))
 	t.Cleanup(func() {
 		wasmKeeperMetrics = previous
-		require.NoError(t, provider.Shutdown(context.Background()))
+		require.NoError(t, provider.Shutdown(t.Context()))
 	})
 	return reader
 }
@@ -28,7 +27,7 @@ func useTestKeeperMetrics(t *testing.T) *sdkmetric.ManualReader {
 func int64Histogram(t *testing.T, reader *sdkmetric.ManualReader, name string) metricdata.HistogramDataPoint[int64] {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
+	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, scope := range rm.ScopeMetrics {
 		for _, m := range scope.Metrics {
 			if m.Name != name {
