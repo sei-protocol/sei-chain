@@ -23,11 +23,6 @@ var keymapBuilders = map[keymap.KeymapType]keymap.BuildKeymap{
 	keymap.UnsafePebbleDBKeymapType: keymap.NewUnsafePebbleDBKeymap,
 }
 
-// cacheWeight is a function that calculates the weight of a cache entry.
-func cacheWeight(key string, value []byte) uint64 {
-	return uint64(len(key) + len(value)) //nolint:gosec // lengths non-negative
-}
-
 // Look for a table's keymap directory in the provided segment paths.
 func FindKeymapLocation(
 	rootPaths []string,
@@ -223,15 +218,7 @@ func buildTable(
 		return nil, fmt.Errorf("error creating table: %w", err)
 	}
 
-	writeCache := util.NewFIFOCache[string, []byte](
-		tableConfig.WriteCacheSize, cacheWeight, metrics.GetWriteCacheMetrics())
-	writeCache = util.NewThreadSafeCache(writeCache)
-
-	readCache := util.NewFIFOCache[string, []byte](
-		tableConfig.ReadCacheSize, cacheWeight, metrics.GetReadCacheMetrics())
-	readCache = util.NewThreadSafeCache(readCache)
-
-	cachedTable := dbcache.NewCachedTable(table, writeCache, readCache, metrics)
+	cachedTable := dbcache.NewCachedTable(table, tableConfig.WriteCacheSize, tableConfig.ReadCacheSize, metrics)
 
 	return cachedTable, nil
 }

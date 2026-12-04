@@ -18,13 +18,14 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 func TestGenesisEpochUsesAutobahnEpochLength(t *testing.T) {
-	params := types.DefaultAutobahnParams()
-	params.EpochLength = 3
+	params := types.AutobahnParams{}
+	params.EpochLength = utils.Some(jsonutil.Uint64(3))
 	genDoc := &types.GenesisDoc{InitialHeight: 7, GenesisTime: time.Unix(1, 0), Autobahn: utils.Some(params)}
 	firstRoad, err := genesisFirstRoad(genDoc)
 	require.NoError(t, err)
@@ -54,18 +55,22 @@ func TestBuildGigaStorageConfigDefaultsMatchAutobahnStorageConfig(t *testing.T) 
 	dir := t.TempDir()
 	want, err := seidbconfig.AutobahnStorageConfig(dir)
 	require.NoError(t, err)
-	got, err := buildGigaStorageConfig(dir, config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(1))
+	got, err := buildGigaStorageConfig(
+		dir, config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(1), testEVMChainID)
 	require.NoError(t, err)
 	require.Equal(t, want.SSConfig.Enable, got.SSConfig.Enable)
 	require.Equal(t, want.ReceiptDBConfig.Enable, got.ReceiptDBConfig.Enable)
 	require.Equal(t, want.PruningConfig, got.PruningConfig)
 	require.Equal(t, want.CheckpointConfig, got.CheckpointConfig)
 	require.Equal(t, uint64(1), got.AppHashBuilderConfig.GigaActivationHeight)
+	require.Equal(t, uint64(testEVMChainID), got.AppHashBuilderConfig.ChainID)
 
-	higher, err := buildGigaStorageConfig(t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(5))
+	higher, err := buildGigaStorageConfig(
+		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(5), testEVMChainID)
 	require.NoError(t, err)
 	require.Equal(t, uint64(5), higher.AppHashBuilderConfig.GigaActivationHeight)
-	_, err = buildGigaStorageConfig(t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(0))
+	_, err = buildGigaStorageConfig(
+		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(0), testEVMChainID)
 	require.Error(t, err)
 }
 
@@ -73,29 +78,31 @@ func TestBuildGigaStorageConfigAppliesSection(t *testing.T) {
 	storage := gigaconfig.StorageConfig{
 		Mode:                    gigaconfig.StorageModeAuto,
 		Receipts:                true,
+		ReceiptWriteCacheBytes:  1 << 20,
 		RollbackWindow:          42,
 		LookbackWindow:          7,
 		PruneInterval:           time.Second,
 		CheckpointTimeInterval:  time.Minute,
 		CheckpointBlockInterval: 9,
 	}
-	got, err := buildGigaStorageConfig(t.TempDir(), config.ModeFull, storage, genesisAt(1))
+	got, err := buildGigaStorageConfig(t.TempDir(), config.ModeFull, storage, genesisAt(1), testEVMChainID)
 	require.NoError(t, err)
 	require.True(t, got.SSConfig.Enable)
 	require.True(t, got.ReceiptDBConfig.Enable)
+	require.Equal(t, uint64(1<<20), got.ReceiptDBConfig.LittWriteCacheSize)
 	require.Equal(t, uint64(42), got.PruningConfig.RollbackWindow)
 	require.Equal(t, int64(7), got.PruningConfig.LookbackWindow)
 	require.Equal(t, time.Second, got.PruningConfig.PruneInterval)
 	require.Equal(t, time.Minute, got.CheckpointConfig.TimeInterval)
 	require.Equal(t, int64(9), got.CheckpointConfig.BlockInterval)
 
-	got, err = buildGigaStorageConfig(t.TempDir(), config.ModeValidator, storage, genesisAt(1))
+	got, err = buildGigaStorageConfig(t.TempDir(), config.ModeValidator, storage, genesisAt(1), testEVMChainID)
 	require.NoError(t, err)
 	require.False(t, got.SSConfig.Enable)
 	require.True(t, got.ReceiptDBConfig.Enable)
 
 	storage.Receipts = false
-	got, err = buildGigaStorageConfig(t.TempDir(), config.ModeFull, storage, genesisAt(1))
+	got, err = buildGigaStorageConfig(t.TempDir(), config.ModeFull, storage, genesisAt(1), testEVMChainID)
 	require.NoError(t, err)
 	require.True(t, got.SSConfig.Enable)
 	require.False(t, got.ReceiptDBConfig.Enable)

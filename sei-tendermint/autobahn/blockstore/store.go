@@ -106,6 +106,7 @@ func New(config *Config) (*Store, error) {
 	// across several tables, would void this.
 	tableConfig := littdb.DefaultTableConfig(tableName)
 	tableConfig.TTL = config.RetentionTime
+	tableConfig.WriteCacheSize = config.WriteCacheSize
 	tableConfig.GCFilter = s.gcFilter
 	tableConfig.ShardingFactor = 1 // DO NOT CHANGE!!
 	table, err := db.BuildTable(tableConfig)
@@ -265,9 +266,9 @@ func (s *Store) readSuffix() (Suffix, error) {
 			}
 			switch key.kind {
 			case kindBlock:
-				block, err := decodeBlock(value)
+				block, err := DecodeBlock(value)
 				if err != nil {
-					return Suffix{}, fmt.Errorf("decodeBlock(): %w", err)
+					return Suffix{}, fmt.Errorf("DecodeBlock(): %w", err)
 				}
 				suffix.Blocks = append(suffix.Blocks, block)
 			case kindAppQC:
@@ -484,9 +485,9 @@ func (s *Store) ReadBlock(n types.RoadHeight) (utils.Option[*types.RoadBlock], e
 	if !exists {
 		return utils.None[*types.RoadBlock](), nil
 	}
-	block, err := decodeBlock(value)
+	block, err := DecodeBlock(value)
 	if err != nil {
-		return utils.None[*types.RoadBlock](), fmt.Errorf("decodeBlock(): %w", err)
+		return utils.None[*types.RoadBlock](), fmt.Errorf("DecodeBlock(): %w", err)
 	}
 	return utils.Some(block), nil
 }
@@ -503,9 +504,9 @@ func (s *Store) ReadBlockByHash(hash types.RoadBlockHeaderHash) (utils.Option[*t
 	if len(value) >= 8 && types.RoadHeight(binary.BigEndian.Uint64(value)) < s.First() {
 		return utils.None[*types.RoadBlock](), nil
 	}
-	block, err := decodeBlock(value)
+	block, err := DecodeBlock(value)
 	if err != nil {
-		return utils.None[*types.RoadBlock](), fmt.Errorf("decodeBlock(): %w", err)
+		return utils.None[*types.RoadBlock](), fmt.Errorf("DecodeBlock(): %w", err)
 	}
 	if block.QC().Height() < s.First() {
 		return utils.None[*types.RoadBlock](), nil

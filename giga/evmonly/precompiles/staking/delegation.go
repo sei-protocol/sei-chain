@@ -168,11 +168,14 @@ func checkDelegation(block precompiles.BlockContext, bondedPower *big.Int, param
 }
 
 // checkVotingPowerRatio fails when delegating amount to v would take v past the
-// max voting power ratio of bondedPower, the bonded set's power, once that
-// power reaches the enforcement threshold, as x/staking's Delegate checks.
+// max voting power ratio of the bonded set's power, bondedPower, once that power
+// reaches the enforcement threshold, as x/staking's Delegate checks. At genesis,
+// block 0 or before anything is bonded, it checks nothing.
 func checkVotingPowerRatio(block precompiles.BlockContext, bondedPower *big.Int, params chainparams.Staking, v *validator, amount *big.Int) error {
 	newTotalPower := new(big.Int).Add(bondedPower, consensusPower(amount))
-	if block.Number == 0 || newTotalPower.Sign() == 0 || newTotalPower.Cmp(params.MaxVotingPowerEnforcementThreshold) < 0 {
+	// Staking writes its genesis inside the chain's first block, where nothing
+	// is bonded yet and every genesis validator would be all of the power.
+	if block.Number == 0 || bondedPower.Sign() == 0 || newTotalPower.Cmp(params.MaxVotingPowerEnforcementThreshold) < 0 {
 		return nil
 	}
 	validatorPower := consensusPower(new(big.Int).Add(v.tokens, amount))

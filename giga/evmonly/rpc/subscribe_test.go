@@ -58,7 +58,7 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Rece
 // New heads follow receipt publication, without an executed-block notification.
 func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 	block, _, _, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
-	records, err := receiptRecordsFromIterator(t.Context(), prepared, 7)
+	records, err := storedBlockReceiptRecords(prepared, 7)
 	require.NoError(t, err)
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetLatestVersion(6))
@@ -84,9 +84,9 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 	block7, _, _, prepared7 := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
 	block8, _, _, prepared8 := multiTxBlock(t, 8, common.HexToHash("0xabce"), time.Unix(1_700_000_001, 0))
-	records7, err := receiptRecordsFromIterator(t.Context(), prepared7, 7)
+	records7, err := storedBlockReceiptRecords(prepared7, 7)
 	require.NoError(t, err)
-	records8, err := receiptRecordsFromIterator(t.Context(), prepared8, 8)
+	records8, err := storedBlockReceiptRecords(prepared8, 8)
 	require.NoError(t, err)
 	block8.Txs = block8.Txs[:1]
 	records8 = records8[:1]
@@ -121,7 +121,7 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 	for _, cancelWhileWaiting := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelWhileWaiting), func(t *testing.T) {
 			block, _, _, prepared := multiTxBlock(t, 7, common.Hash{7}, time.Unix(1_700_000_000, 0))
-			records, err := receiptRecordsFromIterator(t.Context(), prepared, 7)
+			records, err := storedBlockReceiptRecords(prepared, 7)
 			require.NoError(t, err)
 			store := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, store.SetLatestVersion(6))

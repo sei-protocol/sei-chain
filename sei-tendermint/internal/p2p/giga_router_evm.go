@@ -107,7 +107,6 @@ func (r *GigaRouterCommon) evmBlock(block *atypes.RoadBlock) (utils.Option[*abev
 		Height:     header.Height(),
 		Time:       header.Timestamp(),
 		Txs:        txs,
-		ChainID:    r.cfg.GenDoc.ChainID,
 	}), nil
 }
 

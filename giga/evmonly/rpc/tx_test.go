@@ -20,8 +20,10 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -394,6 +396,153 @@ func TestGetTransactionByHashReturnsNullBeforeBlockCommit(t *testing.T) {
 	got, err := (&txAPI{backend: backend, store: store}).GetTransactionByHash(t.Context(), txHash)
 
 	require.NoError(t, err)
+	require.Nil(t, got)
+}
+
+// testHistory is a history holding txs, or failing every read with err when it is set. reads counts the
+// reads it served.
+type testHistory struct {
+	txs   map[common.Hash]*archive.Transaction
+	err   error
+	reads int
+}
+
+func (h *testHistory) TransactionByHash(_ context.Context, hash common.Hash) (*archive.Transaction, error) {
+	h.reads++
+	if h.err != nil {
+		return nil, h.err
+	}
+	tx, ok := h.txs[hash]
+	if !ok {
+		return nil, archive.ErrNotFound
+	}
+	return tx, nil
+}
+
+// AccountAt, StorageAt and Code hold no state: state reads do not go through this API.
+func (h *testHistory) AccountAt(context.Context, common.Address, uint64) (gigatypes.Account, uint64, error) {
+	return gigatypes.Account{}, 0, archive.ErrNotFound
+}
+
+func (h *testHistory) StorageAt(context.Context, common.Address, common.Hash, uint64) (common.Hash, uint64, error) {
+	return common.Hash{}, 0, archive.ErrNotFound
+}
+
+func (h *testHistory) Code(context.Context, common.Hash) ([]byte, error) {
+	return nil, archive.ErrNotFound
+}
+
+func (h *testHistory) Close() error { return nil }
+
+func TestGetTransactionByHashReadsHistoryForATransactionTheNodeDoesNotHold(t *testing.T) {
+	tx, _ := testSignedTransaction(t)
+	chainID := big.NewInt(713700)
+	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(chainID), tx)
+	require.NoError(t, err)
+	blockHash := common.HexToHash("0xabcd")
+	chainConfig := testChainConfig(chainID)
+	api := &txAPI{
+		backend: &testBackend{
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				t.Fatal("block lookup reached for a hash the node does not hold")
+				return nil, nil
+			},
+			blockNumber: func() uint64 { return 9 },
+			chainConfig: func() *params.ChainConfig { return chainConfig },
+		},
+		store: evmonly.NewMemoryReceiptStore(),
+		history: &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
+			Tx: tx, Sender: sender, Index: 1, BlockNumber: 9, BlockHash: blockHash, BlockTime: 1_700_000_000,
+			BaseFee: big.NewInt(1_000_000_000),
+		}}},
+	}
+
+	got, err := api.GetTransactionByHash(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	require.Equal(t, export.NewRPCTransaction(tx, blockHash, 9, 1_700_000_000, 1, big.NewInt(1_000_000_000), chainConfig), got)
+	require.Equal(t, sender, got.From)
+
+	got, err = api.GetTransactionByHash(t.Context(), common.Hash{9})
+	require.NoError(t, err)
+	require.Nil(t, got, "a hash history does not hold either")
+}
+
+func TestGetTransactionByHashLeavesHistoryAloneForATransactionAwaitingFinalization(t *testing.T) {
+	txHash := common.Hash{1}
+	store := evmonly.NewMemoryReceiptStore()
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+		TxHash:  txHash,
+		Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 7},
+	}}))
+	history := &testHistory{}
+	api := &txAPI{
+		backend: &testBackend{
+			// No block at height 7 yet: it is above the committed head.
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return nil, nil
+			},
+		},
+		store:   store,
+		history: history,
+	}
+
+	got, err := api.GetTransactionByHash(t.Context(), txHash)
+
+	require.NoError(t, err)
+	require.Nil(t, got)
+	require.Zero(t, history.reads)
+}
+
+func TestGetTransactionByHashLeavesOutATransactionAboveTheCommittedHead(t *testing.T) {
+	tx, _ := testSignedTransaction(t)
+	chainConfig := testChainConfig(big.NewInt(713700))
+	head := uint64(8)
+	api := &txAPI{
+		backend: &testBackend{
+			blockNumber: func() uint64 { return head },
+			chainConfig: func() *params.ChainConfig { return chainConfig },
+		},
+		store: evmonly.NewMemoryReceiptStore(),
+		history: &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
+			Tx: tx, Index: 0, BlockNumber: 9, BlockHash: common.Hash{0xb9}, BaseFee: big.NewInt(1_000_000_000),
+		}}},
+	}
+
+	// A restarted node executes again blocks history already holds.
+	got, err := api.GetTransactionByHash(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	require.Nil(t, got)
+
+	head = 9
+	got, err = api.GetTransactionByHash(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	require.NotNil(t, got, "once the node has executed the block again")
+	require.Equal(t, big.NewInt(9), got.BlockNumber.ToInt())
+}
+
+func TestGetTransactionByHashReportsAHistoryFailure(t *testing.T) {
+	down := errors.New("connection refused")
+	api := &txAPI{backend: &testBackend{}, store: evmonly.NewMemoryReceiptStore(), history: &testHistory{err: down}}
+
+	got, err := api.GetTransactionByHash(t.Context(), common.Hash{9})
+
+	require.ErrorIs(t, err, down)
+	require.ErrorContains(t, err, "read transaction from history")
+	require.Nil(t, got)
+}
+
+func TestGetTransactionByHashReturnsTheRequestErrorWhenTheRequestEnds(t *testing.T) {
+	api := &txAPI{
+		backend: &testBackend{},
+		store:   evmonly.NewMemoryReceiptStore(),
+		history: &testHistory{err: errors.New("use of closed network connection")},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	got, err := api.GetTransactionByHash(ctx, common.Hash{9})
+
+	require.ErrorIs(t, err, context.Canceled)
 	require.Nil(t, got)
 }
 

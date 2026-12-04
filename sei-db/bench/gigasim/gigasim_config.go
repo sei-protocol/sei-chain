@@ -321,6 +321,9 @@ func (c *GigasimConfig) gasUsedBy(transactions int) int64 {
 	return int64(transactions) * gas
 }
 
+// gigasimChainID is the EVM chain ID that the app hashes of a gigasim run commit to.
+const gigasimChainID = 713715
+
 // storageConfig builds the config the storage manager opens every database from. DataDir must already
 // be resolved to an absolute path, since every store's location is derived from it.
 func (c *GigasimConfig) storageConfig() (*config.GigaStorageConfig, error) {
@@ -329,6 +332,7 @@ func (c *GigasimConfig) storageConfig() (*config.GigaStorageConfig, error) {
 		return nil, fmt.Errorf("failed to build the storage config: %w", err)
 	}
 
+	storage.AppHashBuilderConfig.ChainID = gigasimChainID
 	storage.SSConfig.Enable = c.EnableSS
 	storage.ReceiptDBConfig.Enable = c.EnableReceiptStore
 
