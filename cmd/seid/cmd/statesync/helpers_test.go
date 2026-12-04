@@ -21,17 +21,16 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
 	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/node"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-const (
-	// testChainID is the chain ID of atypes.TestSigDomain, the signing domain of the proof fixtures.
-	testChainID    = "test"
-	testEVMChainID = 713700
-)
+const testEVMChainID = 713700
+
+var testChainID = atypes.TestSigDomain.ChainID()
 
 var errStopped = errors.New("stopped by the test")
 
