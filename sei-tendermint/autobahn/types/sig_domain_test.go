@@ -11,13 +11,15 @@ import (
 func TestNewSigDomainRejectsBadChainIDs(t *testing.T) {
 	_, err := NewSigDomain("")
 	require.Error(t, err)
-	_, err = NewSigDomain(strings.Repeat("x", 255-len(sigDomainPrefix)))
-	require.NoError(t, err)
 	_, err = NewSigDomain(strings.Repeat("x", 256-len(sigDomainPrefix)))
 	require.Error(t, err)
-	domain, err := NewSigDomain("pacific-1")
+}
+
+func TestNewSigDomainAcceptsTheLongestChainID(t *testing.T) {
+	chainID := strings.Repeat("x", 255-len(sigDomainPrefix))
+	domain, err := NewSigDomain(chainID)
 	require.NoError(t, err)
-	require.Equal(t, "pacific-1", domain.ChainID())
+	require.Equal(t, chainID, domain.ChainID())
 }
 
 func TestValidateRejectsEmptySigDomain(t *testing.T) {
