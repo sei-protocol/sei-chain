@@ -24,10 +24,10 @@ var (
 		0.000025, 0.000050, 0.0001, 0.0005, 0.001, 0.0025, 0.005, 0.010, 0.020, 0.050, 0.075, 0.1, 0.25, 0.5, 1, 10,
 	)
 
-	// queryGasBuckets (gas units) for smart query gas consumption, spanning well past the
-	// default SmartQueryGasLimit of 300k.
+	// queryGasBuckets (SDK gas) for the runtime gas of a smart query, from a trivial query
+	// (~100s) up to queries run inside a transaction, which the tx gas limit bounds.
 	queryGasBuckets = metric.WithExplicitBucketBoundaries(
-		1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000,
+		50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000,
 		500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000,
 	)
 
@@ -116,6 +116,7 @@ func recordContractQueryRawDuration(ctx context.Context, start time.Time) {
 	wasmKeeperMetrics.contractQueryRawDuration.Record(ctx, time.Since(start).Seconds())
 }
 
+// recordContractQuerySmartGasUsed records the SDK gas a smart query's contract execution used.
 func recordContractQuerySmartGasUsed(ctx context.Context, gasUsed uint64) {
 	wasmKeeperMetrics.contractQuerySmartGasUsed.Record(ctx, int64(gasUsed)) //nolint:gosec
 }
