@@ -163,6 +163,68 @@ func TestGigaRouterCommon_RunPerCommitteeMemberRedialsChangedAddress(t *testing.
 	require.NoError(t, err)
 }
 
+// A member that announces a new address in quick succession is dialed again no sooner than DialInterval
+// after its first dial, and not at every address it announced.
+func TestGigaRouterCommon_RunPerCommitteeMemberPacesRedials(t *testing.T) {
+	rng := utils.TestRng()
+	keyB := atypes.GenSecretKey(rng)
+	b := keyB.Public()
+	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{b: 1}))
+	validatorAddrs := testValidatorAddrs(epochs.state)
+	const interval = 500 * time.Millisecond
+	router := &GigaRouterCommon{cfg: &GigaRouterCommonConfig{DialInterval: interval}, data: epochs.state, validatorAddrs: validatorAddrs}
+	type dial struct {
+		host string
+		at   time.Time
+	}
+	dialed := make(chan dial, 8)
+	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error {
+			return utils.IgnoreCancel(router.runPerCommitteeMember(ctx, false, func(ctx context.Context, _ atypes.PublicKey, addr GigaNodeAddr) error {
+				dialed <- dial{host: addr.HostPort.Hostname, at: time.Now()}
+				<-ctx.Done()
+				return ctx.Err()
+			}))
+		})
+		// The first session starts after this instant, so no later dial can precede start+interval.
+		start := time.Now()
+		require.True(t, validatorAddrs.Receive(testAddrAnnouncement(rng, keyB, 1, "b1.example:26656")))
+		require.Equal(t, "b1.example", (<-dialed).host)
+		for version := uint64(2); version <= 4; version++ {
+			require.True(t, validatorAddrs.Receive(testAddrAnnouncement(rng, keyB, version, fmt.Sprintf("b%d.example:26656", version))))
+		}
+		second := <-dialed
+		require.GreaterOrEqual(t, second.at.Sub(start), interval)
+		// The member settles on the latest address. The flips arrive inside the first window and the
+		// cancelled sessions hand their slot on, so the last dial is one interval after the first, not
+		// one per flip.
+		last := second
+		for last.host != "b4.example" {
+			last = <-dialed
+		}
+		require.Less(t, last.at.Sub(start), 2*interval)
+		return nil
+	})
+	require.NoError(t, err)
+}
+
+func TestPacedSessionStart(t *testing.T) {
+	now := time.Now()
+	const interval = 10 * time.Second
+	for name, tc := range map[string]struct{ prev, want time.Time }{
+		"no previous session":                  {prev: time.Time{}, want: now},
+		"previous began long ago":              {prev: now.Add(-time.Hour), want: now},
+		"previous began just now":              {prev: now.Add(-time.Second), want: now.Add(9 * time.Second)},
+		"previous began exactly one interval":  {prev: now.Add(-interval), want: now},
+		"previous has not begun, slot passes":  {prev: now.Add(3 * time.Second), want: now.Add(3 * time.Second)},
+		"previous begins now, next is delayed": {prev: now, want: now.Add(interval)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, pacedSessionStart(tc.prev, now, interval))
+		})
+	}
+}
+
 // testPublishingRouter returns a validator router that publishes key's announcement of nodeKey at hp into table.
 func testPublishingRouter(t *testing.T, state *data.State, table *giga.ValidatorAddrs, key atypes.SecretKey, nodeKey NodeSecretKey, hp tcp.HostPort) *gigaValidatorRouter {
 	t.Helper()
