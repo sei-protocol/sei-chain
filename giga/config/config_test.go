@@ -13,6 +13,8 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/ratelimiter"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/testutil/configtest"
 )
 
@@ -36,6 +38,9 @@ func TestDefaultsMatchTheStorageDefaults(t *testing.T) {
 	require.Equal(t, gc.PruneInterval, s.PruneInterval)
 	require.Equal(t, cp.TimeInterval, s.CheckpointTimeInterval)
 	require.Equal(t, cp.BlockInterval, s.CheckpointBlockInterval)
+	require.Equal(t, blockstore.DefaultRetentionTime, s.BlockDBRetention)
+	require.Equal(t, litt.DefaultConfigNoPaths().GCPeriod, s.BlockDBGCPeriod)
+	require.Zero(t, s.BlockDBWriteCacheBytes)
 }
 
 // TestRPCDefaultsMatchTheV2EVMRPC holds the [giga.rpc] limits to the v2 EVM RPC's defaults, so
@@ -171,11 +176,15 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{
 		"giga.storage.mode":                         "full",
 		"giga.storage.receipts":                     "false",
+		"giga.storage.receipt_write_cache_bytes":    "1048576",
 		"giga.storage.rollback_window":              "250",
 		"giga.storage.lookback_window":              "-1",
 		"giga.storage.prune_interval":               "90s",
 		"giga.storage.checkpoint_time_interval":     "1h",
 		"giga.storage.checkpoint_block_interval":    "5000",
+		"giga.storage.block_db_retention":           "30s",
+		"giga.storage.block_db_gc_period":           "5s",
+		"giga.storage.block_db_write_cache_bytes":   "2097152",
 		"giga.execution.min_gas_price":              "7",
 		"giga.execution.occ_workers":                "3",
 		"giga.execution.parse_workers":              "2",
@@ -224,11 +233,15 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		Storage: gigaconfig.StorageConfig{
 			Mode:                    gigaconfig.StorageModeFull,
 			Receipts:                false,
+			ReceiptWriteCacheBytes:  1 << 20,
 			RollbackWindow:          250,
 			LookbackWindow:          -1,
 			PruneInterval:           90 * time.Second,
 			CheckpointTimeInterval:  time.Hour,
 			CheckpointBlockInterval: 5000,
+			BlockDBRetention:        30 * time.Second,
+			BlockDBGCPeriod:         5 * time.Second,
+			BlockDBWriteCacheBytes:  2 << 20,
 		},
 		Execution: gigaconfig.ExecutionConfig{
 			MinGasPrice:             7,
@@ -307,6 +320,10 @@ func TestReadConfigRejectsUnusableValues(t *testing.T) {
 		"empty result pool":               {"giga.execution.block_result_pool_size": "0"},
 		"non-numeric gas price":           {"giga.execution.min_gas_price": "cheap"},
 		"negative block interval":         {"giga.storage.checkpoint_block_interval": "-1"},
+		"zero block db retention":         {"giga.storage.block_db_retention": "0s"},
+		"negative block db retention":     {"giga.storage.block_db_retention": "-1s"},
+		"zero block db gc period":         {"giga.storage.block_db_gc_period": "0s"},
+		"negative block db gc period":     {"giga.storage.block_db_gc_period": "-1s"},
 		"evm rpc port zero":               {"giga.execution.evm_rpc_port": "0"},
 		"evm rpc port too high":           {"giga.execution.evm_rpc_port": "65536"},
 		"evm ws port zero":                {"giga.execution.evm_ws_port": "0"},
