@@ -11,20 +11,6 @@ import (
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
-func (k *Keeper) GetBlockBloom(ctx sdk.Context) (res ethtypes.Bloom) {
-	store := ctx.KVStore(k.storeKey)
-	bz := store.Get(types.BlockBloomPrefix)
-	if bz != nil {
-		res.SetBytes(bz)
-		return
-	}
-	cutoff := k.GetLegacyBlockBloomCutoffHeight(ctx)
-	if cutoff == 0 || ctx.BlockHeight() < cutoff {
-		res = k.GetLegacyBlockBloom(ctx, ctx.BlockHeight())
-	}
-	return
-}
-
 func (k *Keeper) GetEvmOnlyBlockBloom(ctx sdk.Context) (res ethtypes.Bloom) {
 	store := ctx.KVStore(k.storeKey)
 	bz := store.Get(types.EvmOnlyBlockBloomPrefix)

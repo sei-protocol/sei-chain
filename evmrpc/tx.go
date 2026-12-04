@@ -2,7 +2,6 @@ package evmrpc
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -25,7 +24,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
-	wasmtypes "github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm/types"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -135,7 +133,7 @@ func getTransactionReceipt(
 			}
 		}
 	}
-	result, err = encodeReceipt(ctxProvider, t.txConfigProvider, receipt, t.keeper, block, false, t.globalBlockCache, t.cacheCreationMutex)
+	result, err = encodeReceipt(ctxProvider, t.txConfigProvider, receipt, t.keeper, block, t.globalBlockCache, t.cacheCreationMutex)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -281,9 +279,6 @@ func (t *TransactionAPI) GetTransactionByHash(ctx context.Context, hash common.H
 	if !found {
 		return nil, nil
 	}
-	if ethtx == nil {
-		return nil, errors.New("transaction is not an EVM transaction and thus cannot be represented in _getTransaction* endpoints")
-	}
 	return t.encodeRPCTransaction(ctx, ethtx, block, uint32(txIndex)) //nolint:gosec
 }
 
@@ -337,7 +332,7 @@ func (t *TransactionAPI) getTransactionWithBlock(ctx context.Context, block *cor
 		return nil, err
 	}
 	ctxProvider := withRequestContext(ctx, t.ctxProvider)
-	msgs, err := filterTransactions(t.keeper, ctxProvider, t.txConfigProvider, block, false, t.cacheCreationMutex, t.globalBlockCache)
+	msgs, err := filterTransactions(t.keeper, ctxProvider, t.txConfigProvider, block, t.cacheCreationMutex, t.globalBlockCache)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -348,12 +343,7 @@ func (t *TransactionAPI) getTransactionWithBlock(ctx context.Context, block *cor
 		// Ethereum JSON-RPC: eth_getTransactionByBlock*AndIndex returns null when the index has no transaction.
 		return nil, nil
 	}
-	msg := msgs[txIndex]
-	evmTx, ok := msg.msg.(*types.MsgEVMTransaction)
-	if !ok {
-		return nil, errors.New("transaction is not an EVM transaction and thus cannot be represented in _getTransaction* endpoints")
-	}
-	ethtx, _ := evmTx.AsTransaction()
+	ethtx, _ := msgs[txIndex].msg.AsTransaction()
 
 	return t.encodeRPCTransaction(ctx, ethtx, block, txIndex)
 }
@@ -422,7 +412,7 @@ func (t *TransactionAPI) Sign(ctx context.Context, addr common.Address, data hex
 }
 
 func (t *TransactionAPI) getFilteredMsgs(ctx context.Context, block *coretypes.ResultBlock) ([]indexedMsg, error) {
-	msgs, err := filterTransactions(t.keeper, withRequestContext(ctx, t.ctxProvider), t.txConfigProvider, block, false, t.cacheCreationMutex, t.globalBlockCache)
+	msgs, err := filterTransactions(t.keeper, withRequestContext(ctx, t.ctxProvider), t.txConfigProvider, block, t.cacheCreationMutex, t.globalBlockCache)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -446,12 +436,9 @@ func getEthTxForTxBz(tx tmtypes.Tx, decoder sdk.TxDecoder) *ethtypes.Transaction
 	return ethtx
 }
 
-// receipt.TransactionIndex represents the index of the transaction among ALL transactions in the block.
-// This function returns the index if irrelevant transactions are excluded.
-// Specifically, if includeSynthetic is false, all Cosmos transactions are excluded. If includeSynthetic is true,
-// Cosmos transactions without a receipt (i.e. Cosmos transactions that don't touch CW20/721/1155) are excluded.
-// It also returns the log index offset, which always includes all logs of relevant transactions, regardless of
-// whether logs themselves are synthetic or not.
+// GetEvmTxIndex returns the position, among the transactions in msgs that have a receipt, of the block
+// transaction at txIndex: its index there, its EVM transaction, and the number of logs in the receipts
+// before it. found is false when no such transaction is at txIndex.
 func GetEvmTxIndex(ctx sdk.Context, block *coretypes.ResultBlock, msgs []indexedMsg, txIndex uint32, k *keeper.Keeper, cacheCreationMutex *sync.Mutex, globalBlockCache BlockCache) (index int, found bool, etx *ethtypes.Transaction, logIndexOffset int) {
 	position, found := evmTxPositions(ctx, block, msgs, k, cacheCreationMutex, globalBlockCache)[int(txIndex)]
 	if !found {
@@ -474,16 +461,8 @@ func evmTxPositions(ctx sdk.Context, block *coretypes.ResultBlock, msgs []indexe
 	positions := make(map[int]evmTxPosition, len(msgs))
 	var evmTxIndex, logIndex int
 	for _, msg := range msgs {
-		var etx *ethtypes.Transaction
-		var txHash common.Hash
-		switch m := msg.msg.(type) {
-		case *types.MsgEVMTransaction:
-			etx, _ = m.AsTransaction()
-			txHash = etx.Hash()
-		case *wasmtypes.MsgExecuteContract:
-			txHash = common.Hash(sha256.Sum256(block.Block.Txs[msg.index]))
-		}
-		receipt, ok := getOrSetCachedReceipt(cacheCreationMutex, globalBlockCache, ctx, k, block, txHash)
+		etx, _ := msg.msg.AsTransaction()
+		receipt, ok := getOrSetCachedReceipt(cacheCreationMutex, globalBlockCache, ctx, k, block, etx.Hash())
 		if !ok {
 			continue
 		}
@@ -503,11 +482,10 @@ func encodeReceipt(
 	receipt *types.Receipt,
 	k *keeper.Keeper,
 	block *coretypes.ResultBlock,
-	includeSynthetic bool,
 	globalBlockCache BlockCache,
 	cacheCreationMutex *sync.Mutex,
 ) (map[string]any, error) {
-	msgs, err := filterTransactions(k, ctxProvider, txConfigProvider, block, includeSynthetic, cacheCreationMutex, globalBlockCache)
+	msgs, err := filterTransactions(k, ctxProvider, txConfigProvider, block, cacheCreationMutex, globalBlockCache)
 	if err != nil {
 		return nil, err
 	}
@@ -553,7 +531,7 @@ func encodeReceiptAt(receipt *types.Receipt, block *coretypes.ResultBlock, posit
 		"effectiveGasPrice": (*hexutil.Big)(big.NewInt(int64(receipt.EffectiveGasPrice))), // nolint:gosec
 		"status":            hexutil.Uint(receipt.Status),
 	}
-	if etx != nil && receipt.From == "" {
+	if receipt.From == "" {
 		from, err := rpcutils.RecoverEVMSender(etx, block.Block.Height, block.Block.Time.Unix())
 		if err == nil {
 			fields["from"] = from

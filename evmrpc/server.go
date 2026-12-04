@@ -175,7 +175,6 @@ func NewEVMHTTPServer(
 				txConfigProvider,
 				&FilterConfig{timeout: config.FilterTimeout, maxLog: config.MaxLogNoBlock, maxLogBytes: config.MaxLogBytes, maxBlock: config.MaxBlocksForLog, maxFilters: config.MaxFilters, maxBlockFilterHashes: config.MaxBlockFilterHashes, largeQueryRPS: config.LargeLogQueryRPS},
 				ConnectionTypeHTTP,
-				EthNamespace,
 				dbReadSemaphore,
 				globalBlockCache,
 				cacheCreationMutex,
