@@ -246,6 +246,19 @@ func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAd
 	return configured, hasConfigured
 }
 
+// pacedSessionStart returns when a member's new session may begin its tasks: interval after the
+// member's previous session began (the zero time if none), or that session's own start if it has
+// not begun yet.
+func pacedSessionStart(prev, now time.Time, interval time.Duration) time.Time {
+	if prev.After(now) {
+		return prev
+	}
+	if next := prev.Add(interval); next.After(now) {
+		return next
+	}
+	return now
+}
+
 // stopStaleSessions stops sessions for validators outside epochs or dialing an
 // address that is no longer current.
 func (r *GigaRouterCommon) stopStaleSessions(
@@ -289,6 +302,8 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 		// unaddressed holds the members the previous pass reported as having no known address. Each pass
 		// replaces it with the members still without one, so a member that left the epochs is forgotten.
 		unaddressed := map[atypes.PublicKey]struct{}{}
+		// sessionStart holds when each member's latest session began, or is due to begin, its tasks.
+		sessionStart := map[atypes.PublicKey]time.Time{}
 		// End all sessions before the scope waits for them.
 		defer func() {
 			for _, session := range live {
@@ -319,6 +334,14 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 			// The Anchor is read when Retain runs, not the one this pass started with: stopStaleSessions
 			// may have waited while the Anchor moved, and Receive admits against the Anchor at its own time.
 			r.validatorAddrs.Retain(r.data.Anchor())
+			now := time.Now()
+			// Bounds the map to starts within the last DialInterval, so departed members do not
+			// accumulate. pacedSessionStart gives the same answer without these entries.
+			for validator, start := range sessionStart {
+				if !start.Add(r.cfg.DialInterval).After(now) {
+					delete(sessionStart, validator)
+				}
+			}
 			stillUnaddressed := map[atypes.PublicKey]struct{}{}
 			for _, ep := range epochs {
 				for lane := range ep.Committee().Lanes().All() {
@@ -337,9 +360,18 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 					taskCtx, cancel := context.WithCancel(ctx)
 					done := make(chan struct{})
 					live[validator] = &memberSession{cancel: cancel, done: done, addr: addr}
+					// A member can announce a new address faster than DialInterval, and every node would
+					// otherwise dial the announced host at once. A session stopped before it begins hands
+					// its slot to the next, so the schedule does not drift.
+					startAt := pacedSessionStart(sessionStart[validator], now, r.cfg.DialInterval)
+					sessionStart[validator] = startAt
 					s.SpawnNamed(addr.String(), func() error {
 						defer close(done)
 						return utils.IgnoreCancel(scope.Run(taskCtx, func(ctx context.Context, ms scope.Scope) error {
+							// A session stopped while it waits never dials.
+							if err := utils.SleepUntil(ctx, startAt); err != nil {
+								return err
+							}
 							for _, task := range tasks {
 								ms.Spawn(func() error { return task(ctx, validator, addr) })
 							}
