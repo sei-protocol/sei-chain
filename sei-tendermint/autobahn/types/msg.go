@@ -83,8 +83,8 @@ func SecretKeyFromED25519(key ed25519.SecretKey, domain SigDomain) SecretKey {
 	return SecretKey{key: key, domain: domain}
 }
 
-// Domain returns the signing domain of the key.
-func (k SecretKey) Domain() SigDomain { return k.domain }
+// SigDomain returns the signing domain of the key.
+func (k SecretKey) SigDomain() SigDomain { return k.domain }
 
 // Public returns the public key corresponding to the secret key.
 func (k SecretKey) Public() PublicKey {

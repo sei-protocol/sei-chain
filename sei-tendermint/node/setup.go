@@ -318,7 +318,7 @@ func buildGigaRouter(
 	if err != nil {
 		return nil, err
 	}
-	sigDomain, err := atypes.NewSigDomain(genDoc.ChainID)
+	domain, err := atypes.NewSigDomain(genDoc.ChainID)
 	if err != nil {
 		return nil, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
 	}
@@ -355,7 +355,7 @@ func buildGigaRouter(
 		valCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 		valCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 		logger.Info("Autobahn: starting as validator", "validators", len(valCfg.ValidatorAddrs))
-		dataState, err := p2p.BuildDataState(&valCfg.GigaRouterCommonConfig, blockStore, app, genDoc.GenesisTime, sigDomain)
+		dataState, err := p2p.BuildDataState(&valCfg.GigaRouterCommonConfig, blockStore, app, genDoc.GenesisTime, domain)
 		if err != nil {
 			return nil, err
 		}
@@ -378,7 +378,7 @@ func buildGigaRouter(
 	fnCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 	fnCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 	logger.Info("Autobahn: starting as fullnode", "mode", cfg.Mode, "validators", len(validatorAddrs))
-	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, genDoc.InitialHeight, genDoc.GenesisTime, sigDomain, start)
+	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, genDoc.InitialHeight, genDoc.GenesisTime, domain, start)
 	if err != nil {
 		return nil, err
 	}
@@ -645,7 +645,7 @@ func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []type
 	if err != nil {
 		return nil, err
 	}
-	sigDomain, err := atypes.NewSigDomain(genDoc.ChainID)
+	domain, err := atypes.NewSigDomain(genDoc.ChainID)
 	if err != nil {
 		return nil, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
 	}
@@ -662,7 +662,7 @@ func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []type
 		MaxOutbound:                   utils.Some(maxOutbound),
 		MaxConcurrentAccepts:          utils.Some(maxInbound),
 		Connection:                    connection,
-		SigDomain:                     sigDomain,
+		SigDomain:                     domain,
 	}, nil
 }
 

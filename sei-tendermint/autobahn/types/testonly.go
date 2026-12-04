@@ -113,11 +113,11 @@ func RequireBadSig(t *testing.T, err error) {
 
 // GenSecretKey generates a random SecretKey that signs under TestSigDomain.
 func GenSecretKey(rng utils.Rng) SecretKey {
-	return GenSecretKeyIn(rng, TestSigDomain)
+	return GenSecretKeyInDomain(rng, TestSigDomain)
 }
 
-// GenSecretKeyIn generates a random SecretKey that signs under domain.
-func GenSecretKeyIn(rng utils.Rng, domain SigDomain) SecretKey {
+// GenSecretKeyInDomain generates a random SecretKey that signs under domain.
+func GenSecretKeyInDomain(rng utils.Rng, domain SigDomain) SecretKey {
 	return SecretKey{key: ed25519.TestSecretKey(utils.GenBytes(rng, 32)), domain: domain}
 }
 

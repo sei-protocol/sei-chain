@@ -1438,7 +1438,7 @@ func TestNewStateRejectsAKeyOfAnotherChain(t *testing.T) {
 	registry, _ := epoch.GenRegistry(rng, 4)
 	other := types.OtherTestSigDomain
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
-	_, err := NewState(&Config{Key: types.GenSecretKeyIn(rng, other), PersistentStateDir: utils.None[string]()}, ds)
+	_, err := NewState(&Config{Key: types.GenSecretKeyInDomain(rng, other), PersistentStateDir: utils.None[string]()}, ds)
 	require.Error(t, err)
 }
 
@@ -1448,7 +1448,7 @@ func TestPushCommitQCRejectsAQCOfAnotherChain(t *testing.T) {
 	ep := registry.MustEpoch(0)
 	other := types.OtherTestSigDomain
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
-	state := utils.OrPanic1(NewState(&Config{Key: types.GenSecretKeyIn(rng, other), PersistentStateDir: utils.None[string]()}, ds))
+	state := utils.OrPanic1(NewState(&Config{Key: types.GenSecretKeyInDomain(rng, other), PersistentStateDir: utils.None[string]()}, ds))
 	qc := types.CommitQCAt(ep, keys)
 	err := state.PushCommitQC(t.Context(), qc)
 	types.RequireBadSig(t, err)
@@ -1501,7 +1501,7 @@ func TestNewStateRejectsAPersistedCommitQCOfAnotherChain(t *testing.T) {
 
 	other := types.OtherTestSigDomain
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
-	_, err = NewState(&Config{Key: types.GenSecretKeyIn(rng, other), PersistentStateDir: utils.Some(dir)}, ds)
+	_, err = NewState(&Config{Key: types.GenSecretKeyInDomain(rng, other), PersistentStateDir: utils.Some(dir)}, ds)
 	types.RequireBadSig(t, err)
 }
 

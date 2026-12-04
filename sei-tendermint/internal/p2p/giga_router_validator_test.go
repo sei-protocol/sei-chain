@@ -47,7 +47,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 	// finalizes nothing.
 	chainID := "giga-router-test"
 	domain := utils.OrPanic1(atypes.NewSigDomain(chainID))
-	keys := rng.GenSliceN(4, func(rng utils.Rng) atypes.SecretKey { return atypes.GenSecretKeyIn(rng, domain) })
+	keys := rng.GenSliceN(4, func(rng utils.Rng) atypes.SecretKey { return atypes.GenSecretKeyInDomain(rng, domain) })
 	var cfgs []*testNodeCfg
 	for _, key := range keys {
 		cfgs = append(cfgs, &testNodeCfg{

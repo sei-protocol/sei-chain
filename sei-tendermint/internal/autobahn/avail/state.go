@@ -120,7 +120,7 @@ func loadPersistedState(dir utils.Option[string]) (*loadedState, *persisters, er
 
 // NewState constructs a new availability state.
 func NewState(cfg *Config, data *data.State) (_ *State, err error) {
-	if got, want := cfg.Key.Domain(), data.SigDomain(); got != want {
+	if got, want := cfg.Key.SigDomain(), data.SigDomain(); got != want {
 		return nil, fmt.Errorf("validator key signs under %v, but the data state verifies under %v", got, want)
 	}
 	// With persistence disabled, a no-op persist goroutine still bumps cursors.
