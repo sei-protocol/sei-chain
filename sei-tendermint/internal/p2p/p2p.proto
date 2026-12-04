@@ -64,6 +64,9 @@ message Handshake {
 message GigaHandshake {
   option (wireguard.sized) = true;
   optional ValidatorHandshake validator = 1; // optional
+  // The node key the dialer expects at this address. The node reached refuses the connection
+  // during the handshake when this is missing or not its own key, before the caller registers it.
+  optional NodePublicKey expected_node_key = 2; // required from a dialer
 }
 
 message ValidatorHandshake {

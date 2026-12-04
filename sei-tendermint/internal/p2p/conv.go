@@ -94,19 +94,27 @@ type handshakeMsg struct {
 }
 
 type gigaHandshake struct {
-	Validator utils.Option[validatorHandshake]
+	Validator       utils.Option[validatorHandshake]
+	ExpectedNodeKey utils.Option[NodePublicKey]
 }
 
 var gigaHandshakeConv = protoutils.Conv[gigaHandshake, *pb.GigaHandshake]{
 	Encode: func(m gigaHandshake) *pb.GigaHandshake {
-		return &pb.GigaHandshake{Validator: validatorHandshakeConv.EncodeOpt(m.Validator)}
+		return &pb.GigaHandshake{
+			Validator:       validatorHandshakeConv.EncodeOpt(m.Validator),
+			ExpectedNodeKey: nodePublicKeyConv.EncodeOpt(m.ExpectedNodeKey),
+		}
 	},
 	Decode: func(p *pb.GigaHandshake) (gigaHandshake, error) {
 		validator, err := validatorHandshakeConv.DecodeOpt(p.Validator)
 		if err != nil {
 			return gigaHandshake{}, fmt.Errorf("validator: %w", err)
 		}
-		return gigaHandshake{Validator: validator}, nil
+		expectedNodeKey, err := nodePublicKeyConv.DecodeOpt(p.ExpectedNodeKey)
+		if err != nil {
+			return gigaHandshake{}, fmt.Errorf("expected_node_key: %w", err)
+		}
+		return gigaHandshake{Validator: validator, ExpectedNodeKey: expectedNodeKey}, nil
 	},
 }
 

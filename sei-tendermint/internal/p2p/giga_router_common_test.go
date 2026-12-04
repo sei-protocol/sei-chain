@@ -540,8 +540,9 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 			{
 				NodeKey: joinerKey,
 				Giga: utils.Some(gigaHandshakeSpec{
-					ValidatorKey: utils.Some(dummy),
-					EVMRPC:       testEVMRPCURL(),
+					ValidatorKey:    utils.Some(dummy),
+					EVMRPC:          testEVMRPCURL(),
+					ExpectedNodeKey: utils.Some(localKey.Public()),
 				}),
 			},
 		})
@@ -562,8 +563,9 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 				SelfAddr: utils.Some(selfAddr),
 				NodeKey:  peerKey,
 				Giga: utils.Some(gigaHandshakeSpec{
-					ValidatorKey: utils.Some(validatorKey),
-					EVMRPC:       testEVMRPCURL(),
+					ValidatorKey:    utils.Some(validatorKey),
+					EVMRPC:          testEVMRPCURL(),
+					ExpectedNodeKey: utils.Some(localKey.Public()),
 				}),
 			},
 		})
@@ -1145,8 +1147,10 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 				return nil
 			})
 			hConn, err := handshake(connCtx, tcpConn, handshakeSpec{
-				NodeKey:  peer,
-				Giga:     utils.Some(gigaHandshakeSpec{}),
+				NodeKey: peer,
+				Giga: utils.Some(gigaHandshakeSpec{
+					ExpectedNodeKey: utils.Some(localKey.Public()),
+				}),
 				IsServer: false,
 			})
 			if err != nil {
