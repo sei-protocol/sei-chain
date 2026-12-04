@@ -328,15 +328,15 @@ func makeNode(
 	// Pass the local key when autobahn is on; setup.go's
 	// buildGigaRouter picks validator-vs-fullnode by cfg.Mode and
 	// uses the key to check that a validator-mode node is in the committee.
-	gigaValidatorKey := utils.None[crypto.PrivKey]()
+	privValKey := utils.None[crypto.PrivKey]()
 	if gigaEnabled {
-		gigaValidatorKey = utils.Some(filePrivval.Key.PrivKey)
+		privValKey = utils.Some(filePrivval.Key.PrivKey)
 	}
 	router, peerCloser, _, err := createRouter(
 		ctx,
 		node.NodeInfo,
 		nodeKey,
-		gigaValidatorKey,
+		privValKey,
 		cfg,
 		evmApp,
 		evmSigner,

@@ -670,7 +670,7 @@ func createRouter(
 	ctx context.Context,
 	nodeInfoProducer func() *types.NodeInfo,
 	nodeKey types.NodeKey,
-	validatorKey utils.Option[crypto.PrivKey],
+	privValKey utils.Option[crypto.PrivKey],
 	cfg *config.Config,
 	app utils.Option[*abevm.Proxy],
 	signer utils.Option[*abevm.Signer],
@@ -746,7 +746,7 @@ func createRouter(
 			return nil, closer, noneDB, fmt.Errorf("autobahn requires a storage manager")
 		}
 		// The key signs under the genesis domain that the plain router verifies peer claims under.
-		gigaValidatorKey := validatorKey.Map(func(key crypto.PrivKey) atypes.SecretKey {
+		gigaValidatorKey := privValKey.Map(func(key crypto.PrivKey) atypes.SecretKey {
 			return atypes.SecretKeyFromED25519(key, options.SigDomain)
 		})
 		giga, err := buildGigaRouter(
