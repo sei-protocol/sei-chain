@@ -11,8 +11,6 @@ import (
 )
 
 var (
-	meter = otel.Meter("wasm_keeper")
-
 	// contractLatencyBuckets (seconds) for contract instantiate/execute/migrate/sudo latency.
 	contractLatencyBuckets = metric.WithExplicitBucketBoundaries(
 		0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 10.0,
@@ -31,15 +29,23 @@ var (
 		500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000,
 	)
 
-	wasmKeeperMetrics = struct {
-		contractInstantiateDuration metric.Float64Histogram
-		contractExecuteDuration     metric.Float64Histogram
-		contractMigrateDuration     metric.Float64Histogram
-		contractSudoDuration        metric.Float64Histogram
-		contractQuerySmartDuration  metric.Float64Histogram
-		contractQueryRawDuration    metric.Float64Histogram
-		contractQuerySmartGasUsed   metric.Int64Histogram
-	}{
+	wasmKeeperMetrics = newKeeperMetrics(otel.Meter("wasm_keeper"))
+)
+
+// keeperMetrics holds the OTel instruments the wasm keeper records to.
+type keeperMetrics struct {
+	contractInstantiateDuration metric.Float64Histogram
+	contractExecuteDuration     metric.Float64Histogram
+	contractMigrateDuration     metric.Float64Histogram
+	contractSudoDuration        metric.Float64Histogram
+	contractQuerySmartDuration  metric.Float64Histogram
+	contractQueryRawDuration    metric.Float64Histogram
+	contractQuerySmartGasUsed   metric.Int64Histogram
+}
+
+// newKeeperMetrics returns the wasm keeper instruments created on meter.
+func newKeeperMetrics(meter metric.Meter) *keeperMetrics {
+	return &keeperMetrics{
 		contractInstantiateDuration: must(meter.Float64Histogram(
 			"wasm_contract_instantiate_duration",
 			metric.WithDescription("Duration of wasm contract instantiate operations"),
@@ -83,7 +89,7 @@ var (
 			queryGasBuckets,
 		)),
 	}
-)
+}
 
 func must[V any](v V, err error) V {
 	if err != nil {
