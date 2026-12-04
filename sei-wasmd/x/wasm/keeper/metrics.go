@@ -24,6 +24,13 @@ var (
 		0.000025, 0.000050, 0.0001, 0.0005, 0.001, 0.0025, 0.005, 0.010, 0.020, 0.050, 0.075, 0.1, 0.25, 0.5, 1, 10,
 	)
 
+	// queryGasBuckets (gas units) for smart query gas consumption, spanning well past the
+	// default SmartQueryGasLimit of 300k.
+	queryGasBuckets = metric.WithExplicitBucketBoundaries(
+		1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000,
+		500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000,
+	)
+
 	wasmKeeperMetrics = struct {
 		contractInstantiateDuration metric.Float64Histogram
 		contractExecuteDuration     metric.Float64Histogram
@@ -73,6 +80,7 @@ var (
 			"wasm_contract_query_smart_gas_used",
 			metric.WithDescription("Gas used by wasm contract smart query invocations"),
 			metric.WithUnit("{gas}"),
+			queryGasBuckets,
 		)),
 	}
 )
