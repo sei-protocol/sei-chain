@@ -239,18 +239,15 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	}
 	defer release()
 	var mr utils.Option[pendingRange]
+	var previous utils.Option[pendingTx]
 	for m := range mp.inner.Lock() {
-		if oldTx, ok := m.pendingTxs[pendingNonce{tx.Sender(), tx.Nonce()}]; ok {
-			// Detect duplicates.
-			if oldTx.hash == tx.Hash() {
-				return errAlreadyKnown
-			}
-			if gethIsUnderpriced(&oldTx.tipCap, &tipCap) {
-				return errReplaceUnderpriced
-			}
-		}
 		// Read the current range of pending txs.
-		mr = utils.MapAt(m.pendingRanges, tx.Sender())
+		if r, ok := m.pendingRanges[tx.Sender()]; ok {
+			mr = utils.Some(r)
+		}
+		if oldTx, ok := m.pendingTxs[pendingNonce{tx.Sender(), tx.Nonce()}]; ok {
+			previous = utils.Some(*oldTx)
+		}
 	}
 	// Verify new tx against the chain state.
 	resp, err := s.checkTx(ctx, tx.EvmTx())
@@ -276,6 +273,15 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	}
 	if r.next < tx.Nonce() {
 		return errNonceTooHigh
+	}
+	// Only transactions inside the current range are duplicates or replacements.
+	if oldTx, ok := previous.Get(); ok && tx.Nonce() < r.next {
+		if oldTx.hash == tx.Hash() {
+			return errAlreadyKnown
+		}
+		if gethIsUnderpriced(&oldTx.tipCap, &tipCap) {
+			return errReplaceUnderpriced
+		}
 	}
 	// Rate limiting for incoming transactions.
 	// This is lane throughput throttling, so it comes after tx validation.

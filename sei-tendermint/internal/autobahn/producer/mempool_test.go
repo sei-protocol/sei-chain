@@ -650,6 +650,58 @@ func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
 	}))
 }
 
+func TestInsertTx_StaleSuffixAfterNonceGap(t *testing.T) {
+	for _, sameTx := range []bool{true, false} {
+		t.Run(fmt.Sprintf("same_tx=%t", sameTx), func(t *testing.T) {
+			rng := utils.TestRng()
+			app := newTestApp()
+			env := newTestEnv(t, rng, app.Cfg(), app)
+			env.pauseExecution()
+			require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+				s.SpawnBg(func() error { return env.Run(ctx) })
+				mp, err := env.waitForMempool(ctx)
+				if err != nil {
+					return err
+				}
+				addr, nonce := app.NewAccount(rng)
+				var first types.LaneHeight
+				for m := range mp.inner.Lock() {
+					first = m.first
+				}
+				suffix := env.genTxSpec(rng, addr, nonce+1)
+				suffix.GasPrice = 100
+				for _, tx := range []abevm.EvmTxRaw{env.genTx(rng, addr, nonce), env.parseTx(suffix.encode())} {
+					if err := env.state.InsertTx(ctx, tx); err != nil {
+						return err
+					}
+					if err := env.sealPendingBlock(ctx, mp); err != nil {
+						return err
+					}
+				}
+				// Simulate pruning the failed prefix while its suffix remains tracked.
+				env.state.pruneMempool(mp, first+1)
+				if !sameTx {
+					suffix.GasPrice = 0
+				}
+				tx := env.parseTx(suffix.encode())
+				if err := env.state.InsertTx(ctx, tx); !errors.Is(err, errNonceTooHigh) {
+					return fmt.Errorf("resubmission before gap repair: got %v, want %v", err, errNonceTooHigh)
+				}
+				if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce)); err != nil {
+					return fmt.Errorf("gap repair: %w", err)
+				}
+				if err := env.state.InsertTx(ctx, tx); err != nil {
+					return fmt.Errorf("resubmission after gap repair: %w", err)
+				}
+				if err := env.state.InsertTx(ctx, tx); !errors.Is(err, errAlreadyKnown) {
+					return fmt.Errorf("resubmission in current range: got %v, want %v", err, errAlreadyKnown)
+				}
+				return nil
+			}))
+		})
+	}
+}
+
 func TestGethIsUnderpriced(t *testing.T) {
 	maxTip := new(uint256.Int).SetAllOne()
 	additionOverflowTip := new(uint256.Int).Div(maxTip, uint256.NewInt(10))
