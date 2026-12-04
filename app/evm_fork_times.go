@@ -13,8 +13,14 @@ func applyEVMForkTimes(appOpts servertypes.AppOptions) error {
 	if err != nil {
 		return err
 	}
-	forkTimes.Apply()
-	gigaevmtypes.OsakaTime = forkTimes.OsakaTime
-	gigaevmtypes.SeiAmsterdamTime = forkTimes.SeiAmsterdamTime
+	// Unchanged times are left unwritten so apps built concurrently in one
+	// process, as tests do, do not race on these package values.
+	if forkTimes.OsakaTime != evmtypes.OsakaTime || forkTimes.SeiAmsterdamTime != evmtypes.SeiAmsterdamTime {
+		forkTimes.Apply()
+	}
+	if forkTimes.OsakaTime != gigaevmtypes.OsakaTime || forkTimes.SeiAmsterdamTime != gigaevmtypes.SeiAmsterdamTime {
+		gigaevmtypes.OsakaTime = forkTimes.OsakaTime
+		gigaevmtypes.SeiAmsterdamTime = forkTimes.SeiAmsterdamTime
+	}
 	return nil
 }
