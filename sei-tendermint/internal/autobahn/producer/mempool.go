@@ -29,8 +29,12 @@ type blockSpec struct {
 	gasEstimated uint64
 	gasWanted    uint64
 	sizeBytes    uint64
-	rawTxs       [][]byte
-	txs          []*pendingTx
+	txs          [][]byte
+	trackedTxs   []*pendingTx
+}
+
+func (b *blockSpec) txCount() int {
+	return len(b.txs)
 }
 
 // semaphoreStripe serializes callers whose sender addresses hash to the same semaphore.
@@ -114,11 +118,11 @@ func newMempool(capacity uint64, lane types.LaneID, n types.LaneHeight) *mempool
 }
 
 func (m *mempoolInner) IsFull() bool {
-	return uint64(m.next-m.first) >= m.capacity && len(m.nextBlock.txs) > 0
+	return uint64(m.next-m.first) >= m.capacity && m.nextBlock.txCount() > 0
 }
 
 func (m *mempoolInner) CanSealBlock(allowEmpty bool) bool {
-	return uint64(m.next-m.first) < m.capacity && (allowEmpty || len(m.nextBlock.txs) > 0)
+	return uint64(m.next-m.first) < m.capacity && (allowEmpty || m.nextBlock.txCount() > 0)
 }
 
 func (m *mempoolInner) SealBlock() {
@@ -154,7 +158,7 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 			b := m.blocks[m.first]
 			delete(m.blocks, m.first)
 			m.first += 1
-			for _, tx := range b.txs {
+			for _, tx := range b.trackedTxs {
 				if m.pendingTxs[tx.pendingNonce] == tx {
 					delete(m.pendingTxs, tx.pendingNonce)
 					if r, ok := m.pendingRanges[tx.addr]; ok && r.first == tx.nonce {
@@ -297,14 +301,14 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 
 		// If any limit would be exceeded, then construct a payload.
 		// Note that we use subtraction in a way avoiding arithmetic overflows.
-		ok := s.cfg.maxTxsPerBlock()-uint64(len(m.nextBlock.txs)) >= 1
+		ok := s.cfg.maxTxsPerBlock()-uint64(m.nextBlock.txCount()) >= 1
 		ok = ok && types.MaxTxsBytesPerLaneBlock-m.nextBlock.sizeBytes >= tx.Size()
 		ok = ok && s.cfg.MaxGasWantedPerBlock-m.nextBlock.gasWanted >= gasWanted
 		ok = ok && s.cfg.MaxGasEstimatedPerBlock-m.nextBlock.gasEstimated >= gasEstimated
 		if !ok {
 			m.SealBlock()
 		}
-		if len(m.nextBlock.txs) == 0 {
+		if m.nextBlock.txCount() == 0 {
 			// We notify that we start a new block.
 			ctrl.Updated()
 		}
@@ -313,14 +317,14 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		b.gasEstimated += gasEstimated
 		b.gasWanted += tx.Gas()
 		b.sizeBytes += tx.Size()
-		b.rawTxs = append(b.rawTxs, tx.Raw())
+		b.txs = append(b.txs, tx.Raw())
 		key := pendingNonce{addr: tx.Sender(), nonce: tx.Nonce()}
 		if key.nonce == r.next {
 			p := &pendingTx{pendingNonce: key, hash: tx.Hash(), tipCap: tipCap}
 			m.pendingTxs[key] = p
 			r.next += 1
 			m.pendingRanges[key.addr] = r
-			b.txs = append(b.txs, p)
+			b.trackedTxs = append(b.trackedTxs, p)
 		} else {
 			// Replacements share the original occurrence's lifetime and are sequenced best effort.
 			p := m.pendingTxs[key]

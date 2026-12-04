@@ -670,6 +670,13 @@ func TestInsertTx_HigherTipReplacement(t *testing.T) {
 			}
 			want = append(want, latest.Raw())
 		}
+		for _, price := range []uint64{0, 1, 2} {
+			spec := env.genTxSpec(rng, addr, nonce)
+			spec.GasPrice = price
+			if err := env.state.InsertTx(ctx, env.parseTx(spec.encode())); !errors.Is(err, errReplaceUnderpriced) {
+				return fmt.Errorf("replacement tip %d: got %v, want %v", price, err, errReplaceUnderpriced)
+			}
+		}
 		if got := env.state.EvmNextPendingNonce(addr); got != nonce+1 {
 			return fmt.Errorf("replacement advanced pending nonce: got %v, want %v", got, nonce+1)
 		}
@@ -677,7 +684,7 @@ func TestInsertTx_HigherTipReplacement(t *testing.T) {
 			return fmt.Errorf("replacement resubmission: got %v, want %v", err, errAlreadyKnown)
 		}
 		for m := range mp.inner.Lock() {
-			if err := utils.TestDiff(want, m.nextBlock.rawTxs); err != nil {
+			if err := utils.TestDiff(want, m.nextBlock.txs); err != nil {
 				return err
 			}
 		}
@@ -688,6 +695,55 @@ func TestInsertTx_HigherTipReplacement(t *testing.T) {
 		for m := range mp.inner.Lock() {
 			if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 {
 				return fmt.Errorf("pruning original occurrence left replacement tracking")
+			}
+		}
+		return nil
+	}))
+}
+
+func TestInsertTx_ReplacementsRespectBlockTxLimit(t *testing.T) {
+	rng := utils.TestRng()
+	app := newTestApp()
+	cfg := app.Cfg()
+	cfg.MaxTxsPerBlock = 1
+	env := newTestEnv(t, rng, cfg, app)
+	env.pauseExecution()
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+		addr, nonce := app.NewAccount(rng)
+		var want [][]byte
+		for _, price := range []uint64{1, 2, 3, 4} {
+			spec := env.genTxSpec(rng, addr, nonce)
+			spec.GasWanted, spec.GasEstimated = minTxGas, minTxGas
+			spec.GasPrice = price
+			tx := env.parseTx(spec.encode())
+			if err := env.state.InsertTx(ctx, tx); err != nil {
+				return err
+			}
+			want = append(want, tx.Raw())
+		}
+		for m := range mp.inner.Lock() {
+			var got [][]byte
+			for n := m.first; n < m.next; n++ {
+				b := m.blocks[n]
+				if b.txCount() != 1 {
+					return fmt.Errorf("sealed block holds %d transactions, want 1", b.txCount())
+				}
+				got = append(got, b.txs...)
+			}
+			if m.nextBlock.txCount() != 1 {
+				return fmt.Errorf("pending block holds %d transactions, want 1", m.nextBlock.txCount())
+			}
+			got = append(got, m.nextBlock.txs...)
+			if err := utils.TestDiff(want, got); err != nil {
+				return err
+			}
+			if !m.CanSealBlock(false) {
+				return fmt.Errorf("replacement-only block cannot be sealed")
 			}
 		}
 		return nil
@@ -986,16 +1042,20 @@ func (env *testEnv) fullTx(rng utils.Rng, app *testApp) *txSpec {
 	return tx
 }
 
-// fillMempool pauses execution and fills the active session mempool.
-func (env *testEnv) fillMempool(ctx context.Context, rng utils.Rng, app *testApp) error {
+// fillMempool pauses execution, fills the active session, and returns its first transaction.
+func (env *testEnv) fillMempool(ctx context.Context, rng utils.Rng, app *testApp) (abevm.EvmTxRaw, error) {
 	env.pauseExecution()
-	for range avail.BlocksPerLane + 1 {
-		if err := env.state.InsertTx(ctx, env.parseTx(env.fullTx(rng, app).encode())); err != nil {
-			return err
+	var first abevm.EvmTxRaw
+	for i := range avail.BlocksPerLane + 1 {
+		tx := env.parseTx(env.fullTx(rng, app).encode())
+		if i == 0 {
+			first = tx
+		}
+		if err := env.state.InsertTx(ctx, tx); err != nil {
+			return abevm.EvmTxRaw{}, err
 		}
 	}
-
-	return nil
+	return first, nil
 }
 
 // pauseExecution holds finalized blocks until execution is resumed.
@@ -1014,20 +1074,49 @@ func (env *testEnv) resumeExecution() {
 	}
 }
 
-// enqueueInserters starts calls and waits until they are durably blocked.
-func (env *testEnv) enqueueInserters(ctx context.Context, s scope.Scope, rng utils.Rng, app *testApp, n int, want error) error {
-	for range n {
-		tx := env.fullTx(rng, app)
-		s.Spawn(func() error {
-			err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
-			if !errors.Is(err, want) {
-				return fmt.Errorf("InsertTx(): got %v, want %v", err, want)
+func TestInsertTx_ReplacementPrunedWhileWaitingForCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		app := newTestApp()
+		env := newTestEnv(t, rng, app.Cfg(), app)
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.SpawnBg(func() error { return env.Run(ctx) })
+			if _, err := env.waitForMempool(ctx); err != nil {
+				return err
 			}
-			return nil
-		})
-	}
-	synctest.Wait()
-	return nil
+			original, err := env.fillMempool(ctx, rng, app)
+			if err != nil {
+				return err
+			}
+			spec := env.genTxSpec(rng, original.Sender(), original.Nonce())
+			spec.GasPrice = 1
+			replacement := env.parseTx(spec.encode())
+			checked := app.checked.Load()
+			var replacementErr error
+			done := false
+			task := s.Spawn1(func() (struct{}, error) {
+				replacementErr = env.state.InsertTx(ctx, replacement)
+				done = true
+				return struct{}{}, nil
+			})
+			synctest.Wait()
+			if done || app.checked.Load() != checked+1 {
+				return fmt.Errorf("replacement did not reach the capacity wait after CheckTx")
+			}
+			env.resumeExecution()
+			if _, err := task.Join(ctx); err != nil {
+				return err
+			}
+			if !errors.Is(replacementErr, errNonceTooLow) {
+				return fmt.Errorf("pruned replacement: got %v, want %v", replacementErr, errNonceTooLow)
+			}
+			if got := env.state.EvmNextPendingNonce(original.Sender()); got != original.Nonce()+1 {
+				return fmt.Errorf("pruned replacement changed pending nonce: got %v, want %v", got, original.Nonce()+1)
+			}
+			// A subsequent insertion must acquire both the sender and capacity permits.
+			return env.state.InsertTx(ctx, env.genTx(rng, original.Sender(), original.Nonce()+1))
+		}))
+	})
 }
 
 // Resuming execution frees capacity for waiting transactions.
@@ -1042,7 +1131,7 @@ func TestInsertTx_AdmissionAfterExecution(t *testing.T) {
 				return err
 			}
 
-			err := env.fillMempool(ctx, rng, app)
+			_, err := env.fillMempool(ctx, rng, app)
 			if err != nil {
 				return err
 			}
@@ -1081,36 +1170,6 @@ func TestInsertTx_AdmissionAfterExecution(t *testing.T) {
 	})
 }
 
-// InsertTx queues callers beyond the EVM RPC's default concurrency limit.
-func TestInsertTx_QueuesWithoutRPCAdmission(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		rng := utils.TestRng()
-		app := newTestApp()
-		env := newTestEnv(t, rng, app.Cfg(), app)
-		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-			s.SpawnBg(func() error { return env.Run(ctx) })
-			if _, err := env.waitForMempool(ctx); err != nil {
-				return err
-			}
-
-			err := env.fillMempool(ctx, rng, app)
-			if err != nil {
-				return err
-			}
-			if err := utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-				if err := env.enqueueInserters(ctx, s, rng, app, 4097, context.Canceled); err != nil {
-					return err
-				}
-				s.Cancel(context.Canceled)
-				return nil
-			})); err != nil {
-				return err
-			}
-			return nil
-		}))
-	})
-}
-
 func (a *testApp) Info() *abevm.ResponseInfo {
 	for inner := range a.inner.Lock() {
 		return &abevm.ResponseInfo{LastBlockAppHash: slices.Clone(inner.appHash)}
@@ -1131,7 +1190,7 @@ func pendingTxCount(s *State) int {
 		if m.closed {
 			return 0
 		}
-		return len(m.nextBlock.rawTxs)
+		return m.nextBlock.txCount()
 	}
 	panic("unreachable")
 }

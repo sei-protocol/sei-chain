@@ -174,7 +174,7 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 						CreatedAt:         time.Now(),
 						TotalGasWanted:    b.gasWanted,
 						TotalGasEstimated: b.gasEstimated,
-						Txs:               b.rawTxs,
+						Txs:               b.txs,
 					}.Build()
 					if err != nil {
 						// This should never happen: we construct the payload from correctly sized data.

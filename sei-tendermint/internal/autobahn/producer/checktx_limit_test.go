@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -185,6 +186,121 @@ func TestInsertTx_CancelledCheckTxWaiterReleasesPermit(t *testing.T) {
 			}
 			return nil
 		}))
+	})
+}
+
+func TestInsertTx_CancelledSenderWaiterReleasesPermit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		app := newGatedApp(t.Context())
+		cfg := app.Cfg()
+		cfg.MaxConcurrentCheckTx = utils.Some[uint64](2)
+		env := newTestEnv(t, rng, cfg, app)
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			defer app.openGate()
+			s.SpawnBg(func() error { return env.Run(ctx) })
+			if _, err := env.waitForMempool(ctx); err != nil {
+				return err
+			}
+			addr, nonce := app.NewAccount(rng)
+			tx := env.genTx(rng, addr, nonce)
+			holder := s.Spawn1(func() (struct{}, error) {
+				return struct{}{}, env.state.InsertTx(ctx, tx)
+			})
+			synctest.Wait()
+			for g := range app.gate.Lock() {
+				if g.inflight != 1 {
+					return fmt.Errorf("ongoing holder checks: got %d, want 1", g.inflight)
+				}
+			}
+			waitCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			next := env.genTx(rng, addr, nonce+1)
+			var waiterErr error
+			done := false
+			waiter := s.Spawn1(func() (struct{}, error) {
+				waiterErr = env.state.InsertTx(waitCtx, next)
+				done = true
+				return struct{}{}, nil
+			})
+			synctest.Wait()
+			if done || app.maxInflight() != 1 {
+				return fmt.Errorf("same-sender waiter was not blocked before CheckTx")
+			}
+			cancel()
+			synctest.Wait()
+			if !done {
+				return fmt.Errorf("cancelled sender waiter did not return")
+			}
+			if _, err := waiter.Join(ctx); err != nil {
+				return err
+			}
+			if !errors.Is(waiterErr, context.Canceled) {
+				return fmt.Errorf("cancelled sender waiter: got %v, want context.Canceled", waiterErr)
+			}
+			app.openGate()
+			if _, err := holder.Join(ctx); err != nil {
+				return err
+			}
+			if err := env.state.InsertTx(ctx, next); err != nil {
+				return err
+			}
+			return utils.TestDiff(1, app.maxInflight())
+		}))
+	})
+}
+
+type senderSerialApp struct {
+	*testApp
+	ongoing   atomic.Int64
+	calls     atomic.Int64
+	rejection error
+}
+
+func (a *senderSerialApp) CheckTx(abevm.EvmTx) (abevm.CheckTxResp, error) {
+	a.calls.Add(1)
+	ongoing := a.ongoing.Add(1)
+	defer a.ongoing.Add(-1)
+	// synctest.Wait cannot run concurrently in the same bubble.
+	if ongoing != 1 {
+		return abevm.CheckTxResp{}, fmt.Errorf("concurrent CheckTx calls for one sender: %d", ongoing)
+	}
+	synctest.Wait()
+	if got := a.ongoing.Load(); got != 1 {
+		return abevm.CheckTxResp{}, fmt.Errorf("ongoing CheckTx calls: got %d, want 1", got)
+	}
+	return abevm.CheckTxResp{}, a.rejection
+}
+
+func TestInsertTx_SerializesSameSender(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		rejection := errors.New("test admission rejection")
+		app := &senderSerialApp{testApp: newTestApp(), rejection: rejection}
+		cfg := app.Cfg()
+		const calls = 20
+		cfg.MaxConcurrentCheckTx = utils.Some[uint64](calls)
+		env := newTestEnv(t, rng, cfg, app)
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.SpawnBg(func() error { return env.Run(ctx) })
+			if _, err := env.waitForMempool(ctx); err != nil {
+				return err
+			}
+			addr, nonce := app.NewAccount(rng)
+			tx := env.genTx(rng, addr, nonce)
+			for range calls {
+				s.Spawn(func() error {
+					// Rejection leaves the nonce slot empty, so every caller reaches CheckTx.
+					if err := env.state.InsertTx(ctx, tx); !errors.Is(err, rejection) {
+						return fmt.Errorf("InsertTx(): got %v, want %w", err, rejection)
+					}
+					return nil
+				})
+			}
+			return nil
+		}))
+		require.Equal(t, int64(calls), app.calls.Load())
+		require.Equal(t, int64(0), app.ongoing.Load())
 	})
 }
 

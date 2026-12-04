@@ -419,9 +419,8 @@ func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) 
 		return abevm.CheckTxResp{}, err
 	}
 	return abevm.CheckTxResp{
-		GasEstimated:  tx.Gas(),
-		CurrentNonce:  view.GetNonce(evmOnlyStoreAddress(tx.Sender())),
-		CurrentHeight: view.GetBlockHeight(),
+		GasEstimated: tx.Gas(),
+		CurrentNonce: view.GetNonce(evmOnlyStoreAddress(tx.Sender())),
 	}, nil
 }
 

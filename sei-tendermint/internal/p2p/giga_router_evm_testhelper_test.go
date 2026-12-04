@@ -63,7 +63,7 @@ func (a *senderCacheApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	if err, ok := a.checkErr.Get(); ok {
 		return abevm.CheckTxResp{}, err
 	}
-	return abevm.CheckTxResp{CurrentNonce: a.EvmNonce(tx.Sender()), CurrentHeight: a.LastBlockHeight()}, nil
+	return abevm.CheckTxResp{CurrentNonce: a.EvmNonce(tx.Sender())}, nil
 }
 
 type broadcastEVMApp struct{ abevm.Application }

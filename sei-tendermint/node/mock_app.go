@@ -163,7 +163,6 @@ func (app *MockApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	}
 	for state := range app.state.RLock() {
 		resp.CurrentNonce = state.nextNonce[tx.Sender()]
-		resp.CurrentHeight = state.lastBlockHeight
 	}
 	return resp, nil
 }
