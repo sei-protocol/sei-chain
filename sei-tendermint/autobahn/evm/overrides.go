@@ -1,7 +1,10 @@
 package evm
 
 import (
+	"fmt"
+	"math"
 	"math/big"
+	"time"
 
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/export"
@@ -16,11 +19,19 @@ type CallOverrides struct {
 	Block utils.Option[export.BlockOverrides]
 }
 
-// BlockContext returns the block context with the block overrides applied.
+// BlockContext returns the block context with the block overrides applied. An overridden time sets
+// the nanosecond block time to that whole second.
 func (o CallOverrides) BlockContext(evmCtx vm.BlockContext) (vm.BlockContext, error) {
 	if block, ok := o.Block.Get(); ok {
 		if err := block.Apply(&evmCtx); err != nil {
 			return vm.BlockContext{}, err
+		}
+		if block.Time != nil {
+			seconds := uint64(*block.Time)
+			if seconds > math.MaxUint64/uint64(time.Second) {
+				return vm.BlockContext{}, fmt.Errorf("block time override %d is past the latest representable block time", seconds)
+			}
+			evmCtx.SeiTimeNano = seconds * uint64(time.Second)
 		}
 	}
 	return evmCtx, nil

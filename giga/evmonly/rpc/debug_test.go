@@ -103,20 +103,20 @@ func newTraceChain(t *testing.T) *traceChain {
 	// The state after block 1, which block 2 executed against.
 	base := evmonly.NewMemoryState()
 	base.SetBalance(sender, big.NewInt(1_000_000_000_000_000_000))
-	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
+	blockContext := func(ref abevm.BlockRef) evmonly.BlockContext {
 		return evmonly.BlockContext{
-			Number:      header.Number.Uint64(),
-			Time:        header.Time,
+			Number:      uint64(ref.Height),
+			UnixNano:    ref.UnixNano,
 			GasLimit:    traceGasLimit,
 			ChainID:     big.NewInt(traceChainID),
 			BaseFee:     new(big.Int),
 			BlobBaseFee: new(big.Int),
-			ParentHash:  header.ParentHash,
+			ParentHash:  ref.ParentHash,
 		}
 	}
-	replay := func(ctx context.Context, header *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+	replay := func(ctx context.Context, ref abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 		view := &failingReadView{StateView: evmonly.NewMemoryStore(base).OpenView()}
-		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(header), Txs: txs})
+		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(ref), Txs: txs})
 		view.failing = chain.failReads
 		return stateDB, view.Close, err
 	}
@@ -148,20 +148,20 @@ func newTraceChain(t *testing.T) *traceChain {
 		baseFee:     func() *big.Int { return new(big.Int) },
 		chainConfig: func() *params.ChainConfig { return &chainConfig },
 		chainID:     func() uint64 { return traceChainID },
-		blockContext: func(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
-			return evmonly.EVMBlockContext(blockContext(header), state), nil
+		blockContext: func(ref abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
+			return evmonly.EVMBlockContext(blockContext(ref), state), nil
 		},
 		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
-			header := chain.header(2)
+			ref := chain.blockRef(2)
 			if height == ethrpc.LatestBlockNumber.Int64() {
 				height = int64(chain.backend.blockNumber()) //nolint:gosec // G115: a test height fits in int64.
 			}
 			switch height {
 			case 0, 1:
 				// Block 1 is empty, so it left the state block 0 did.
-				return replay(ctx, header, nil)
+				return replay(ctx, ref, nil)
 			case 2:
-				return replay(ctx, header, chain.blocks[2].Txs)
+				return replay(ctx, ref, chain.blocks[2].Txs)
 			}
 			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
 		},
@@ -196,17 +196,17 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 	chainConfig.ChainID = big.NewInt(traceChainID)
 	alloc := map[common.Address]evmonly.GenesisAccount{sender: {Balance: uint256.NewInt(1_000_000_000_000_000_000)}}
 	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig}, evmonly.WithGenesisAlloc(1, alloc))
-	blockContext := func(header *ethtypes.Header) evmonly.BlockContext {
+	blockContext := func(ref abevm.BlockRef) evmonly.BlockContext {
 		return evmonly.BlockContext{
-			Number: header.Number.Uint64(), Time: header.Time, GasLimit: traceGasLimit, ChainID: big.NewInt(traceChainID),
-			BaseFee: new(big.Int), BlobBaseFee: new(big.Int), ParentHash: header.ParentHash,
+			Number: uint64(ref.Height), UnixNano: ref.UnixNano, GasLimit: traceGasLimit, ChainID: big.NewInt(traceChainID),
+			BaseFee: new(big.Int), BlobBaseFee: new(big.Int), ParentHash: ref.ParentHash,
 		}
 	}
 	// genesis is the state before block 1: empty, since the alloc lands at block 1's start.
 	genesis := evmonly.NewMemoryStore(evmonly.NewMemoryState())
-	replay := func(ctx context.Context, header *ethtypes.Header, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+	replay := func(ctx context.Context, ref abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 		view := genesis.OpenView()
-		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(header), Txs: txs})
+		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(ref), Txs: txs})
 		return stateDB, view.Close, err
 	}
 	chain.backend = &testBackend{
@@ -232,8 +232,8 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		baseFee:     func() *big.Int { return new(big.Int) },
 		chainConfig: func() *params.ChainConfig { return &chainConfig },
 		chainID:     func() uint64 { return traceChainID },
-		blockContext: func(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
-			return evmonly.EVMBlockContext(blockContext(header), state), nil
+		blockContext: func(ref abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
+			return evmonly.EVMBlockContext(blockContext(ref), state), nil
 		},
 		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 			switch height {
@@ -241,7 +241,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 				view := genesis.OpenView()
 				return executor.ViewState(view), view.Close, nil
 			case 1, ethrpc.LatestBlockNumber.Int64():
-				return replay(ctx, chain.header(1), chain.blocks[1].Txs)
+				return replay(ctx, chain.blockRef(1), chain.blocks[1].Txs)
 			}
 			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
 		},
@@ -286,11 +286,11 @@ func traceBlockHash(height int64) common.Hash {
 	return common.BigToHash(big.NewInt(height))
 }
 
-// header returns the header the chain executed block height at.
-func (c *traceChain) header(height int64) *ethtypes.Header {
-	return &ethtypes.Header{
-		Number:     big.NewInt(height),
-		Time:       uint64(traceBlockTime.Add(time.Duration(height) * time.Second).Unix()), //nolint:gosec // G115: positive.
+// blockRef returns the execution context the chain executed block height at.
+func (c *traceChain) blockRef(height int64) abevm.BlockRef {
+	return abevm.BlockRef{
+		Height:     atypes.RoadHeight(height),                                                  //nolint:gosec // G115: test heights are positive.
+		UnixNano:   uint64(traceBlockTime.Add(time.Duration(height) * time.Second).UnixNano()), //nolint:gosec // G115: positive.
 		ParentHash: traceBlockHash(height - 1),
 	}
 }

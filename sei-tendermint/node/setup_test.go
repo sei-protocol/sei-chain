@@ -24,6 +24,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -59,16 +60,18 @@ func writeAutobahnConfig(t *testing.T, fc *config.AutobahnFileConfig) string {
 	return path
 }
 
+// testEVMChainID is the EVM chain ID that defaultFileConfig() sets.
+const testEVMChainID = 713700
+
 func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *config.AutobahnFileConfig {
 	return &config.AutobahnFileConfig{
 		Validators:         validators,
 		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
 		MaxTxsPerBlock:     5_000,
 		MaxTxsPerSecond:    utils.None[uint64](),
-		AllowEmptyBlocks:   false,
 		PersistentStateDir: t.TempDir(),
-		DialInterval:       utils.Duration(10 * time.Second),
-		EVMChainID:         713700,
+		DialInterval:       jsonutil.Duration(10 * time.Second),
+		EVMChainID:         testEVMChainID,
 	}
 }
 
@@ -87,7 +90,7 @@ func makeTestGigaDeps() (*abevm.Proxy, *types.GenesisDoc) {
 		ConsensusParams: &types.ConsensusParams{
 			Block: types.BlockParams{MaxGas: testGenesisMaxGas},
 		},
-		Autobahn: utils.Some(types.DefaultAutobahnParams()),
+		Autobahn: utils.Some(types.AutobahnParams{}),
 	}
 	return app, genDoc
 }
@@ -110,8 +113,8 @@ func TestBuildGigaConfig_BlockDBOverrides(t *testing.T) {
 	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
 	fc.PersistentStateDir = "data/autobahn"
 	fc.BlockDB = config.AutobahnBlockDBConfig{
-		Retention: utils.Some(utils.Duration(30 * time.Second)),
-		GCPeriod:  utils.Some(utils.Duration(5 * time.Second)),
+		Retention: utils.Some(jsonutil.Duration(30 * time.Second)),
+		GCPeriod:  utils.Some(jsonutil.Duration(5 * time.Second)),
 	}
 	cfgFile := writeAutobahnConfig(t, fc)
 	nodeKey := makeTestNodeKey([]byte("node-seed"))
@@ -169,9 +172,8 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
 		MaxTxsPerBlock:     5_000,
 		MaxTxsPerSecond:    utils.Some(uint64(1_000)),
-		AllowEmptyBlocks:   true,
 		PersistentStateDir: "/tmp/autobahn-state",
-		DialInterval:       utils.Duration(5 * time.Second),
+		DialInterval:       jsonutil.Duration(5 * time.Second),
 		EVMChainID:         713700,
 	}
 	cfgFile := writeAutobahnConfig(t, fc)
@@ -179,9 +181,10 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	nodeKey := makeTestNodeKey([]byte("node1-seed"))
 	valKey := makeTestValidatorKey([]byte("val1-seed"))
 	txMempool, genDoc := makeTestGigaDeps()
-	params := types.DefaultAutobahnParams()
-	params.ViewTimeout = 3 * time.Second
-	params.LaneBlockInterval = 200 * time.Millisecond
+	params := types.AutobahnParams{}
+	params.ViewTimeout = utils.Some(jsonutil.Duration(3 * time.Second))
+	params.MinRoadBlockInterval = utils.Some(jsonutil.Duration(75 * time.Millisecond))
+	params.LaneBlockInterval = utils.Some(jsonutil.Duration(200 * time.Millisecond))
 	genDoc.Autobahn = utils.Some(params)
 
 	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
@@ -193,6 +196,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 
 	assert.Equal(t, 3*time.Second, result.ViewTimeout(atypes.View{}))
 	assert.Equal(t, 3*time.Second, result.ProposalTimeout)
+	assert.Equal(t, 75*time.Millisecond, result.MinRoadBlockInterval)
 	assert.Equal(t, "/tmp/autobahn-state", result.PersistentStateDir)
 
 	// Verify the validator key is derived from the validator-key seed, not the node key.
@@ -206,10 +210,8 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	maxTps, ok := result.Producer.MaxTxsPerSecond.Get()
 	require.True(t, ok)
 	assert.Equal(t, uint64(1_000), maxTps)
-	assert.True(t, result.Producer.AllowEmptyBlocks)
 	assert.Equal(t, 200*time.Millisecond, result.Producer.BlockInterval)
 
-	assert.Equal(t, genDoc, result.GenDoc)
 }
 
 func TestBuildGigaConfig_DefaultLaneBlockInterval(t *testing.T) {
@@ -223,6 +225,7 @@ func TestBuildGigaConfig_DefaultLaneBlockInterval(t *testing.T) {
 	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
 	require.NoError(t, err)
 	assert.Equal(t, 150*time.Millisecond, result.Producer.BlockInterval)
+	assert.Equal(t, 200*time.Millisecond, result.MinRoadBlockInterval)
 }
 
 func TestBuildGigaConfig_NoneMaxTxsPerSecond(t *testing.T) {

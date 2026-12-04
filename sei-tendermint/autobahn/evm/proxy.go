@@ -97,21 +97,13 @@ func (app *Proxy) EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap 
 	return app.app.EvmEstimateGas(ctx, msg, gasCap, overrides)
 }
 
-func (app *Proxy) EvmCallAt(ctx context.Context, msg *core.Message, header *ethtypes.Header, overrides CallOverrides) (*core.ExecutionResult, error) {
+func (app *Proxy) EvmCallAt(ctx context.Context, msg *core.Message, block BlockRef, overrides CallOverrides) (*core.ExecutionResult, error) {
 	defer proxymetrics.Observe("evm_call_at", "sync")()
-	block, err := executionBlockRef(header)
-	if err != nil {
-		return nil, err
-	}
 	return app.app.EvmCallAt(ctx, msg, block, overrides)
 }
 
-func (app *Proxy) EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, header *ethtypes.Header, overrides CallOverrides) (uint64, []byte, error) {
+func (app *Proxy) EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block BlockRef, overrides CallOverrides) (uint64, []byte, error) {
 	defer proxymetrics.Observe("evm_estimate_gas_at", "sync")()
-	block, err := executionBlockRef(header)
-	if err != nil {
-		return 0, nil, err
-	}
 	return app.app.EvmEstimateGasAt(ctx, msg, gasCap, block, overrides)
 }
 
@@ -120,12 +112,8 @@ func (app *Proxy) EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Me
 	return app.app.EvmEstimateGasAfterCalls(ctx, calls, msg, gasCap, overrides)
 }
 
-func (app *Proxy) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, header *ethtypes.Header, overrides CallOverrides) (uint64, []byte, error) {
+func (app *Proxy) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block BlockRef, overrides CallOverrides) (uint64, []byte, error) {
 	defer proxymetrics.Observe("evm_estimate_gas_after_calls_at", "sync")()
-	block, err := executionBlockRef(header)
-	if err != nil {
-		return 0, nil, err
-	}
 	return app.app.EvmEstimateGasAfterCallsAt(ctx, calls, msg, gasCap, block, overrides)
 }
 
@@ -134,12 +122,8 @@ func (app *Proxy) EvmCreateAccessList(ctx context.Context, msg *core.Message) (e
 	return app.app.EvmCreateAccessList(ctx, msg)
 }
 
-func (app *Proxy) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, header *ethtypes.Header) (ethtypes.AccessList, *core.ExecutionResult, error) {
+func (app *Proxy) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	defer proxymetrics.Observe("evm_create_access_list_at", "sync")()
-	block, err := executionBlockRef(header)
-	if err != nil {
-		return nil, nil, err
-	}
 	return app.app.EvmCreateAccessListAt(ctx, msg, block)
 }
 
@@ -173,12 +157,8 @@ func (app *Proxy) EvmMinGasPrice() *big.Int {
 	return app.app.EvmMinGasPrice()
 }
 
-func (app *Proxy) EvmBlockContext(header *ethtypes.Header, state vm.StateDB) (vm.BlockContext, error) {
+func (app *Proxy) EvmBlockContext(block BlockRef, state vm.StateDB) (vm.BlockContext, error) {
 	defer proxymetrics.Observe("evm_block_context", "sync")()
-	block, err := executionBlockRef(header)
-	if err != nil {
-		return vm.BlockContext{}, err
-	}
 	return app.app.EvmBlockContext(block, state)
 }
 
@@ -191,12 +171,8 @@ func (app *Proxy) EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, 
 	return state, state.Close, nil
 }
 
-func (app *Proxy) EvmStateBeforeTx(ctx context.Context, header *ethtypes.Header, txs []RawTx) (vm.SeiStateDB, func(), error) {
+func (app *Proxy) EvmStateBeforeTx(ctx context.Context, block BlockRef, txs []RawTx) (vm.SeiStateDB, func(), error) {
 	defer proxymetrics.Observe("evm_state_before_tx", "sync")()
-	block, err := executionBlockRef(header)
-	if err != nil {
-		return nil, nil, err
-	}
 	state, err := app.app.EvmStateBeforeTx(ctx, block, txs)
 	if err != nil {
 		return nil, nil, err
@@ -242,21 +218,6 @@ func (app *Proxy) EvmNonceAt(addr common.Address, height int64) (uint64, error) 
 func (app *Proxy) EvmStorageAt(addr common.Address, key common.Hash, height int64) (common.Hash, error) {
 	defer proxymetrics.Observe("evm_storage_at", "sync")()
 	return app.app.EvmStorageAt(addr, key, height)
-}
-
-// executionBlockRef validates the header fields consumed by EVM execution.
-func executionBlockRef(header *ethtypes.Header) (BlockRef, error) {
-	if header.Number == nil || !header.Number.IsInt64() || header.Number.Sign() < 0 {
-		return BlockRef{}, fmt.Errorf("invalid EVM block number: %v", header.Number)
-	}
-	return BlockRef{
-		Height:     types.RoadHeight(header.Number.Uint64()),
-		Time:       header.Time,
-		ParentHash: header.ParentHash,
-		BaseFee:    header.BaseFee,
-		// As in go-ethereum, a post-merge header carries PREVRANDAO in its mix digest.
-		PrevRandao: header.MixDigest,
-	}, nil
 }
 
 // EpochRegistry returns the wrapped application's retained epoch window.

@@ -121,8 +121,8 @@ func (m *mempoolInner) IsFull() bool {
 	return uint64(m.next-m.first) >= m.capacity && m.nextBlock.txCount() > 0
 }
 
-func (m *mempoolInner) CanSealBlock(allowEmpty bool) bool {
-	return uint64(m.next-m.first) < m.capacity && (allowEmpty || m.nextBlock.txCount() > 0)
+func (m *mempoolInner) CanSealBlock() bool {
+	return uint64(m.next-m.first) < m.capacity && m.nextBlock.txCount() > 0
 }
 
 func (m *mempoolInner) SealBlock() {

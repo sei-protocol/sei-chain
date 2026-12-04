@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/big"
 	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -66,7 +67,7 @@ type OrderedBlock struct {
 // BlockContext contains block-constant EVM execution data.
 type BlockContext struct {
 	Number      uint64
-	Time        uint64
+	UnixNano    uint64
 	GasLimit    uint64
 	ChainID     *big.Int
 	BaseFee     *big.Int
@@ -80,6 +81,11 @@ type BlockContext struct {
 	// ClosingEpoch is the consensus epoch this block is the last block of, if
 	// it is one.
 	ClosingEpoch utils.Option[uint64]
+}
+
+// Unix returns the block time in whole Unix seconds, the resolution the EVM sees.
+func (c BlockContext) Unix() uint64 {
+	return c.UnixNano / uint64(time.Second)
 }
 
 // BlockResult contains execution attempts and the state changes produced by a block.

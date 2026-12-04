@@ -19,6 +19,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 func TestCreateAccessListEndToEnd(t *testing.T) {
@@ -177,9 +178,9 @@ func TestCreateAccessListRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's access list was built against the latest state")
 				return nil, nil, nil
 			}
-			backend.createAccessListAt = func(_ context.Context, msg *core.Message, header *ethtypes.Header) (ethtypes.AccessList, *core.ExecutionResult, error) {
+			backend.createAccessListAt = func(_ context.Context, msg *core.Message, ref abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
 				require.Equal(t, &to, msg.To)
-				requirePastHeader(t, tc.wantNumber, header)
+				requirePastBlock(t, tc.wantNumber, ref)
 				return accessList, &core.ExecutionResult{UsedGas: 30_000}, nil
 			}
 
@@ -202,11 +203,11 @@ func TestEstimateGasAfterCallsRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's estimate ran against the latest state")
 				return 0, nil, nil
 			}
-			backend.estimateGasAfterCallsAt = func(_ context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, header *ethtypes.Header) (uint64, []byte, error) {
+			backend.estimateGasAfterCallsAt = func(_ context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, ref abevm.BlockRef) (uint64, []byte, error) {
 				require.Len(t, calls, 1)
 				require.Equal(t, &to, msg.To)
 				require.Equal(t, uint64(defaultCallGasCap), gasCap)
-				requirePastHeader(t, tc.wantNumber, header)
+				requirePastBlock(t, tc.wantNumber, ref)
 				return 30_000, nil, nil
 			}
 			api := &estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}

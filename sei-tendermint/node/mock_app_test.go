@@ -246,6 +246,7 @@ func TestMockAppCommitAdvancesTheEpochRegistry(t *testing.T) {
 	t.Cleanup(cancel)
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	storageConfig.AppHashBuilderConfig.ChainID = testEVMChainID
 	storage, err := bootstrap.NewGigaStorageManager(ctx, storageConfig)
 	require.NoError(t, err)
 	t.Cleanup(func() {

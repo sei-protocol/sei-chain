@@ -45,6 +45,6 @@ func TestArchiveBlockRefusesBlocksAfterAFailedWrite(t *testing.T) {
 }
 
 func TestStartExporterRefusesAZeroChainID(t *testing.T) {
-	_, err := StartExporter(t.Context(), clickhouse.Config{}, 0, 1)
+	_, err := StartExporter(t.Context(), clickhouse.Config{}, 0, 1, nil)
 	require.ErrorContains(t, err, "an archive needs an EVM chain ID")
 }

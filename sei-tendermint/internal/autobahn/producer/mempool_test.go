@@ -15,7 +15,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -303,11 +302,14 @@ func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp
 	registry, keys := epoch.GenRegistry(rng, n)
 	store := blockstore.NewTestStore(t)
 	dataState := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
-	consensusState := utils.OrPanic1(consensus.NewState(&consensus.Config{
+	var consensusState *consensus.State
+	consensusState = utils.OrPanic1(consensus.NewState(&consensus.Config{
+		SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
+			return consensusState.Avail().TestWaitForLaneQCs(ctx, spec)
+		},
 		Key:                keys[0],
 		ViewTimeout:        func(types.View) time.Duration { return time.Hour },
 		ProposalTimeout:    time.Hour,
-		MaxRate:            rate.Inf,
 		PersistentStateDir: utils.None[string](),
 	}, dataState))
 	evm := abevm.NewProxy(app)
@@ -742,7 +744,7 @@ func TestInsertTx_ReplacementsRespectBlockTxLimit(t *testing.T) {
 			if err := utils.TestDiff(want, got); err != nil {
 				return err
 			}
-			if !m.CanSealBlock(false) {
+			if !m.CanSealBlock() {
 				return fmt.Errorf("replacement-only block cannot be sealed")
 			}
 		}
@@ -950,7 +952,6 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
 	cfg := app.Cfg()
-	cfg.AllowEmptyBlocks = true
 	cfg.BlockInterval = 10 * time.Millisecond
 	env, registry, keys := newTestEnvN(t, rng, 2, cfg, app)
 	a, b := keys[0], keys[1]
@@ -967,12 +968,18 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 			return utils.IgnoreCancel(env.state.Run(ctx))
 		})
 
+		if _, err := env.waitForMempool(ctx); err != nil {
+			return err
+		}
+		addr, nonce := app.NewAccount(rng)
+		if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce)); err != nil {
+			return err
+		}
 		if _, err := availState.Block(ctx, lane0, 0); err != nil {
 			return err
 		}
 
-		addr, _ := app.NewAccount(rng)
-		stuck := env.genTx(rng, addr, app.EvmNonce(addr))
+		stuck := env.genTx(rng, addr, nonce+1)
 		if err := env.state.InsertTx(ctx, stuck); err != nil {
 			return err
 		}
@@ -1013,10 +1020,13 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if _, err = availState.Block(ctx, got, 0); err != nil {
+		if _, err := env.waitForMempool(ctx); err != nil {
 			return err
 		}
-		err = env.state.InsertTx(ctx, env.genTx(rng, addr, app.EvmNonce(addr)))
+		if err := env.state.InsertTx(ctx, env.genTx(rng, addr, app.EvmNonce(addr))); err != nil {
+			return err
+		}
+		_, err = availState.Block(ctx, got, 0)
 		return err
 	}); err != nil {
 		t.Fatal(err)
