@@ -76,14 +76,9 @@ type TestAppOpts struct {
 	EnableGiga     bool
 	EnableGigaOCC  bool
 	ReceiptBackend string
-	// Extra holds app.toml keys the test sets, taking precedence over the others.
-	Extra map[string]interface{}
 }
 
 func (t TestAppOpts) Get(s string) interface{} {
-	if v, ok := t.Extra[s]; ok {
-		return v
-	}
 	if s == "chain-id" {
 		return "sei-test"
 	}

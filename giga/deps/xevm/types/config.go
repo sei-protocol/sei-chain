@@ -11,11 +11,6 @@ import (
 var CancunTime int64 = 0
 var PragueTime int64 = 0
 
-// OsakaTime and SeiAmsterdamTime activate Osaka and Sei's Amsterdam subset (EIP-7708,
-// 7954, 8024, 8246) with the v6.9 binary; -1 disables.
-var OsakaTime int64 = 0
-var SeiAmsterdamTime int64 = 0
-
 /*
 *
 XXBlock/Time fields indicate upgrade heights/timestamps. For example, a BerlinBlock
@@ -25,7 +20,7 @@ A value of 0 means the upgrade is included in the genesis of the EVM, which will
 case on Sei for all versions up to Cancun. Still, we want to keep these fields in the
 config for backward compatibility with the official EVM lib.
 */
-func (cc ChainConfig) EthereumConfig(chainID *big.Int) *params.ChainConfig {
+func (socc ChainConfig) EthereumConfig(chainID *big.Int) *params.ChainConfig {
 	return &params.ChainConfig{
 		ChainID:                chainID,
 		SeiSstoreSetGasEIP2200: func() *uint64 { u := cc.SeiSstoreSetGasEip2200; return &u }(),
@@ -63,20 +58,23 @@ func (cc ChainConfig) EthereumConfigWithSstore(chainID *big.Int, sstoreSetGasEIP
 	return cfg
 }
 
+// DefaultChainConfig returns the chain config with every fork this binary
+// supports active from genesis. Keeper.ChainConfig substitutes the activation times a
+// chain recorded.
 func DefaultChainConfig() ChainConfig {
 	return ChainConfig{
 		CancunTime:             CancunTime,
 		PragueTime:             PragueTime,
-		OsakaTime:              OsakaTime,
-		SeiAmsterdamTime:       SeiAmsterdamTime,
+		OsakaTime:              0,
+		SeiAmsterdamTime:       0,
 		VerkleTime:             -1,
 		SeiSstoreSetGasEip2200: DefaultSeiSstoreSetGasEIP2200,
 	}
 }
 
 // EthereumRules returns the go-ethereum fork rules active at blockTime.
-func EthereumRules(blockTime int64) params.Rules {
-	return DefaultChainConfig().EthereumConfig(nil).Rules(utils.Big0, true, uint64(blockTime)) //nolint:gosec
+func (cc ChainConfig) EthereumRules(blockTime int64) params.Rules {
+	return cc.EthereumConfig(nil).Rules(utils.Big0, true, uint64(blockTime)) //nolint:gosec
 }
 
 func getUpgradeTimestamp(i int64) *uint64 {
