@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -1043,42 +1044,32 @@ func TestTxMempool_CheckTxRejectionReasons(t *testing.T) {
 	}
 }
 
-// blockingCheckTxApp signals started from each CheckTx and blocks it until release is closed.
-type blockingCheckTxApp struct {
-	*application
-	started chan struct{}
-	release chan struct{}
-}
+// syncCheckTxApp makes each CheckTx wait until all other goroutines in the synctest bubble are blocked.
+type syncCheckTxApp struct{ *application }
 
-func (app *blockingCheckTxApp) CheckTx(ctx context.Context, req *abci.RequestCheckTxV2) *abci.ResponseCheckTxV2 {
-	app.started <- struct{}{}
-	<-app.release
+func (app *syncCheckTxApp) CheckTx(ctx context.Context, req *abci.RequestCheckTxV2) *abci.ResponseCheckTxV2 {
+	synctest.Wait()
 	return app.application.CheckTx(ctx, req)
 }
 
 func TestTxMempool_CheckTxOfTxBeingChecked(t *testing.T) {
-	app := &blockingCheckTxApp{
-		application: &application{Application: kvstore.NewApplication()},
-		started:     make(chan struct{}),
-		release:     make(chan struct{}),
-	}
-	txmp := setup(TestConfig(), proxy.New(app), NopTxConstraintsFetcher)
-	tx := types.Tx("sender-0=key=1")
+	synctest.Test(t, func(t *testing.T) {
+		app := &syncCheckTxApp{&application{Application: kvstore.NewApplication()}}
+		txmp := setup(TestConfig(), proxy.New(app), NopTxConstraintsFetcher)
+		tx := types.Tx("sender-0=key=1")
 
-	var resentErr error
-	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-		s.Spawn(func() error {
-			_, err := txmp.CheckTx(ctx, tx)
-			return err
-		})
-		if _, err := utils.Recv(ctx, app.started); err != nil {
-			return err
-		}
-		defer close(app.release)
-		_, resentErr = txmp.CheckTx(ctx, tx)
-		return nil
-	}))
-	require.Equal(t, types.ErrTxInCache, resentErr)
+		var errs [2]error
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			for i := range errs {
+				s.Spawn(func() error {
+					_, errs[i] = txmp.CheckTx(ctx, tx)
+					return nil
+				})
+			}
+			return nil
+		}))
+		require.ElementsMatch(t, []error{nil, types.ErrTxInCache}, errs[:])
+	})
 }
 
 func TestBlockFailedTxTrackerClearedOnSuccess(t *testing.T) {
