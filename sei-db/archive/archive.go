@@ -39,6 +39,17 @@ type ArchivalReader interface {
 	// TransactionByHash returns the transaction found by hash, or ErrNotFound when the archive has
 	// committed none. A hash found at several locations resolves to the earliest.
 	TransactionByHash(ctx context.Context, hash common.Hash) (*Transaction, error)
+	// ReceiptByHash returns the transaction found by hash with its receipt, which holds its logs, its block
+	// number and hash and its index in the block, or ErrNotFound when the archive has committed none. A hash
+	// found at several locations resolves to the earliest.
+	ReceiptByHash(ctx context.Context, hash common.Hash) (*Tx, error)
+	// BlockByNumber returns the block numbered number, or ErrNotFound when the archive has committed none.
+	BlockByNumber(ctx context.Context, number uint64) (*Block, error)
+	// BlockByHash returns the block found by hash, or ErrNotFound when the archive has committed none.
+	BlockByHash(ctx context.Context, hash common.Hash) (*Block, error)
+	// BlockHeader returns the block numbered number without its transactions, or ErrNotFound when the archive
+	// has committed none.
+	BlockHeader(ctx context.Context, number uint64) (*Block, error)
 	// AccountAt returns addr's account after block, and the newest block the archive holds. It returns
 	// ErrUnchanged when the archive starts after the chain's first block and no block it holds changed the
 	// account, which then holds after block what it holds after the newest one. It returns ErrNotFound when the
@@ -64,6 +75,19 @@ type Transaction struct {
 	// BlockTime is the block's unix time in seconds.
 	BlockTime uint64
 	BaseFee   *big.Int
+}
+
+// Block is a block an archive has committed.
+type Block struct {
+	Number     uint64
+	Hash       common.Hash
+	ParentHash common.Hash
+	// Time is the block's unix time in seconds.
+	Time    uint64
+	GasUsed uint64
+	BaseFee *big.Int
+	// Txs holds the canonical encoding of each of the block's transactions, in the block's order.
+	Txs [][]byte
 }
 
 // ExecutedBlock is a block and the result of executing it, as an archive stores it.

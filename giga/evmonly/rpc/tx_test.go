@@ -399,12 +399,26 @@ func TestGetTransactionByHashReturnsNullBeforeBlockCommit(t *testing.T) {
 	require.Nil(t, got)
 }
 
-// testHistory is a history holding txs, or failing every read with err when it is set. reads counts the
-// reads it served.
+// testHistory is a history holding txs and receipts, or failing every read with err when it is set. reads
+// counts the reads it served.
 type testHistory struct {
-	txs   map[common.Hash]*archive.Transaction
-	err   error
-	reads int
+	archive.ArchivalReader
+	txs      map[common.Hash]*archive.Transaction
+	receipts map[common.Hash]*archive.Tx
+	err      error
+	reads    int
+}
+
+func (h *testHistory) ReceiptByHash(_ context.Context, hash common.Hash) (*archive.Tx, error) {
+	h.reads++
+	if h.err != nil {
+		return nil, h.err
+	}
+	tx, ok := h.receipts[hash]
+	if !ok {
+		return nil, archive.ErrNotFound
+	}
+	return tx, nil
 }
 
 func (h *testHistory) TransactionByHash(_ context.Context, hash common.Hash) (*archive.Transaction, error) {
@@ -543,6 +557,124 @@ func TestGetTransactionByHashReturnsTheRequestErrorWhenTheRequestEnds(t *testing
 	got, err := api.GetTransactionByHash(ctx, common.Hash{9})
 
 	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, got)
+}
+
+// archivedReceipt returns tx, sent by sender, as history holds it, at index 1 of block 9 with hash blockHash.
+func archivedReceipt(tx *ethtypes.Transaction, sender common.Address, blockHash common.Hash) *archive.Tx {
+	lg := &ethtypes.Log{Address: common.Address{0x30}, Topics: []common.Hash{{0x45}}, Data: []byte{4, 5, 6},
+		BlockNumber: 9, BlockHash: blockHash, TxHash: tx.Hash(), TxIndex: 1, Index: 3}
+	receipt := &ethtypes.Receipt{Type: tx.Type(), Status: ethtypes.ReceiptStatusSuccessful,
+		CumulativeGasUsed: 43_000, GasUsed: 21_000, EffectiveGasPrice: big.NewInt(17), TxHash: tx.Hash(),
+		BlockNumber: big.NewInt(9), BlockHash: blockHash, TransactionIndex: 1, Logs: []*ethtypes.Log{lg}}
+	receipt.Bloom = ethtypes.CreateBloom(receipt)
+	return &archive.Tx{Tx: tx, Sender: sender, Receipt: receipt}
+}
+
+func TestGetTransactionReceiptReadsHistoryForATransactionTheNodeDoesNotHold(t *testing.T) {
+	tx, _ := testSignedTransaction(t)
+	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(713700)), tx)
+	require.NoError(t, err)
+	blockHash := common.HexToHash("0xabcd")
+	archived := archivedReceipt(tx, sender, blockHash)
+	api := &txAPI{
+		backend: &testBackend{
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				t.Fatal("block lookup reached for a hash the node does not hold")
+				return nil, nil
+			},
+			blockNumber: func() uint64 { return 9 },
+		},
+		store:   evmonly.NewMemoryReceiptStore(),
+		history: &testHistory{receipts: map[common.Hash]*archive.Tx{tx.Hash(): archived}},
+	}
+
+	got, err := api.GetTransactionReceipt(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{
+		"blockHash":         blockHash,
+		"blockNumber":       hexutil.Uint64(9),
+		"contractAddress":   (*common.Address)(nil),
+		"cumulativeGasUsed": hexutil.Uint64(43_000),
+		"effectiveGasPrice": (*hexutil.Big)(big.NewInt(17)),
+		"from":              sender,
+		"gasUsed":           hexutil.Uint64(21_000),
+		"logs":              archived.Receipt.Logs,
+		"logsBloom":         archived.Receipt.Bloom,
+		"status":            hexutil.Uint64(ethtypes.ReceiptStatusSuccessful),
+		"to":                tx.To(),
+		"transactionHash":   tx.Hash(),
+		"transactionIndex":  hexutil.Uint64(1),
+		"type":              hexutil.Uint64(ethtypes.LegacyTxType),
+	}, got)
+
+	got, err = api.GetTransactionReceipt(t.Context(), common.Hash{9})
+	require.NoError(t, err)
+	require.Nil(t, got, "a hash history does not hold either")
+}
+
+func TestGetTransactionReceiptLeavesHistoryAloneForATransactionAwaitingFinalization(t *testing.T) {
+	txHash := common.Hash{1}
+	store := evmonly.NewMemoryReceiptStore()
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+		TxHash:  txHash,
+		Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 7},
+	}}))
+	history := &testHistory{}
+	api := &txAPI{
+		backend: &testBackend{
+			// No block at height 7 yet: it is above the committed head.
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return nil, nil
+			},
+		},
+		store:   store,
+		history: history,
+	}
+
+	got, err := api.GetTransactionReceipt(t.Context(), txHash)
+
+	require.NoError(t, err)
+	require.Nil(t, got)
+	require.Zero(t, history.reads)
+}
+
+func TestGetTransactionReceiptLeavesOutAReceiptAboveTheCommittedHead(t *testing.T) {
+	tx, _ := testSignedTransaction(t)
+	head := uint64(8)
+	api := &txAPI{
+		backend: &testBackend{blockNumber: func() uint64 { return head }},
+		store:   evmonly.NewMemoryReceiptStore(),
+		history: &testHistory{receipts: map[common.Hash]*archive.Tx{
+			tx.Hash(): archivedReceipt(tx, common.Address{0x5e}, common.Hash{0xb9}),
+		}},
+	}
+
+	// A restarted node executes again blocks history already holds.
+	got, err := api.GetTransactionReceipt(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	require.Nil(t, got)
+
+	head = 9
+	got, err = api.GetTransactionReceipt(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	require.Equal(t, hexutil.Uint64(9), got["blockNumber"], "once the node has executed the block again")
+}
+
+func TestGetTransactionReceiptReportsAHistoryFailure(t *testing.T) {
+	down := errors.New("connection refused")
+	api := &txAPI{backend: &testBackend{}, store: evmonly.NewMemoryReceiptStore(), history: &testHistory{err: down}}
+
+	got, err := api.GetTransactionReceipt(t.Context(), common.Hash{9})
+	require.ErrorIs(t, err, down)
+	require.ErrorContains(t, err, "read transaction receipt from history")
+	require.Nil(t, got)
+
+	api.history = &testHistory{err: errors.New("use of closed network connection")}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	got, err = api.GetTransactionReceipt(ctx, common.Hash{9})
+	require.ErrorIs(t, err, context.Canceled, "a read the request ended reports the request's end")
 	require.Nil(t, got)
 }
 

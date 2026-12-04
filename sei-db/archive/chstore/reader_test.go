@@ -142,6 +142,173 @@ func TestTransactionByHashGivesUpOnAServerThatDoesNotAnswer(t *testing.T) {
 	require.Less(t, time.Since(start), lookupTimeout+time.Second)
 }
 
+// requireReceipt requires that got is transaction index of block with its receipt.
+func requireReceipt(t *testing.T, block archive.ExecutedBlock, index uint, got *archive.Tx) {
+	t.Helper()
+	want := block.Txs[index]
+	wantBytes, err := want.Tx.MarshalBinary()
+	require.NoError(t, err)
+	gotBytes, err := got.Tx.MarshalBinary()
+	require.NoError(t, err)
+	require.Equal(t, wantBytes, gotBytes)
+	require.Equal(t, want.Sender, got.Sender)
+
+	wantReceipt := *want.Receipt
+	wantReceipt.BlockNumber = new(big.Int).SetUint64(block.Number)
+	wantReceipt.BlockHash = block.Hash
+	wantReceipt.TransactionIndex = index
+	wantReceipt.Logs = nil
+	for _, lg := range want.Receipt.Logs {
+		lg := *lg
+		lg.BlockNumber, lg.BlockHash, lg.TxHash, lg.TxIndex = block.Number, block.Hash, want.Receipt.TxHash, index
+		wantReceipt.Logs = append(wantReceipt.Logs, &lg)
+	}
+	wantReceipt.Bloom = ethtypes.CreateBloom(&wantReceipt)
+	gotReceipt := *got.Receipt
+	require.Zero(t, wantReceipt.EffectiveGasPrice.Cmp(gotReceipt.EffectiveGasPrice), "effective gas price %s", gotReceipt.EffectiveGasPrice)
+	gotReceipt.EffectiveGasPrice = wantReceipt.EffectiveGasPrice
+	require.Equal(t, wantReceipt, gotReceipt)
+}
+
+func TestReceiptByHash(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	// Each block holds a typed transaction that creates a contract and logs, and a reverted legacy one, so both
+	// payload encodings are read back: the typed envelope and the RLP list.
+	b := testBatch(t, 1, 3)
+	// Block 4 holds block 1's first transaction again.
+	replayed := testBlock(1).Txs[0]
+	replay := testBlock(4)
+	replay.Txs[1] = archive.Tx{Tx: replayed.Tx, Sender: replayed.Sender,
+		Receipt: &ethtypes.Receipt{Type: replayed.Tx.Type(), TxHash: replayed.Tx.Hash(), CumulativeGasUsed: 60_000}}
+	require.NoError(t, b.add(&replay))
+	require.NoError(t, testWriter(t, cfg).write(t.Context(), b, time.Now()))
+	r := testReader(t, cfg, 4)
+
+	for n := uint64(1); n <= 3; n++ {
+		block := testBlock(n)
+		for i := range block.Txs {
+			got, err := r.ReceiptByHash(t.Context(), block.Txs[i].Receipt.TxHash)
+			require.NoError(t, err, "block %d transaction %d", n, i)
+			requireReceipt(t, block, uint(i), got) //nolint:gosec // two transactions
+		}
+		got, err := r.ReceiptByHash(t.Context(), block.Txs[0].Receipt.TxHash)
+		require.NoError(t, err)
+		require.True(t, ethtypes.BloomLookup(got.Receipt.Bloom, block.Txs[0].Receipt.Logs[0].Address), "the bloom holds the log")
+	}
+	got, err := r.ReceiptByHash(t.Context(), replayed.Tx.Hash())
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), got.Receipt.BlockNumber.Uint64(), "a hash found twice resolves to the earliest")
+	require.Len(t, got.Receipt.Logs, 1, "with the earliest's logs")
+}
+
+func TestReceiptByHashFindsOnlyCommittedTransactions(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	w := testWriter(t, cfg)
+	r := testReader(t, cfg, 0)
+	_, err := r.ReceiptByHash(t.Context(), testBlock(1).Txs[0].Receipt.TxHash)
+	require.ErrorIs(t, err, archive.ErrNotFound, "an empty archive")
+
+	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 2), time.Now()))
+	r.SetHead(2)
+	// Block 3 stops after its rows, before its commit, as a crash part way leaves it.
+	interrupted, at := testBatch(t, 3, 3), time.Now()
+	writePart(t, w, interrupted, at, tableBlocks, tableTxs, tableTxLocator)
+	_, err = r.ReceiptByHash(t.Context(), common.Hash{0x99})
+	require.ErrorIs(t, err, archive.ErrNotFound, "an unknown hash")
+	_, err = r.ReceiptByHash(t.Context(), testBlock(3).Txs[0].Receipt.TxHash)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block above the newest commit")
+
+	require.NoError(t, w.write(t.Context(), interrupted, at))
+	r.SetHead(3)
+	got, err := r.ReceiptByHash(t.Context(), testBlock(3).Txs[0].Receipt.TxHash)
+	require.NoError(t, err, "once committed")
+	requireReceipt(t, testBlock(3), 0, got)
+}
+
+// requireBlock requires that got is block.
+func requireBlock(t *testing.T, block archive.ExecutedBlock, got *archive.Block) {
+	t.Helper()
+	require.Equal(t, block.Number, got.Number)
+	require.Equal(t, block.Hash, got.Hash)
+	require.Equal(t, block.ParentHash, got.ParentHash)
+	require.Equal(t, block.Time, got.Time)
+	require.Equal(t, block.GasUsed, got.GasUsed)
+	require.Zero(t, block.BaseFee.Cmp(got.BaseFee), "base fee %s", got.BaseFee)
+	require.Len(t, got.Txs, len(block.Txs))
+	for i, tx := range block.Txs {
+		want, err := tx.Tx.MarshalBinary()
+		require.NoError(t, err)
+		require.Equal(t, want, got.Txs[i], "transaction %d", i)
+	}
+}
+
+func TestBlockByNumberAndHash(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	b := testBatch(t, 1, 3)
+	empty := testBlock(4)
+	empty.Txs, empty.GasUsed = nil, 0
+	require.NoError(t, b.add(&empty))
+	require.NoError(t, testWriter(t, cfg).write(t.Context(), b, time.Now()))
+	r := testReader(t, cfg, 4)
+
+	// Every test block's hash has the same first eight bytes, so a read by hash tells them apart by the full hash.
+	for _, block := range []archive.ExecutedBlock{testBlock(1), testBlock(2), testBlock(3), empty} {
+		got, err := r.BlockByNumber(t.Context(), block.Number)
+		require.NoError(t, err, "block %d", block.Number)
+		requireBlock(t, block, got)
+		got, err = r.BlockByHash(t.Context(), block.Hash)
+		require.NoError(t, err, "block %d by hash", block.Number)
+		requireBlock(t, block, got)
+		got, err = r.BlockHeader(t.Context(), block.Number)
+		require.NoError(t, err, "header of block %d", block.Number)
+		header := block
+		header.Txs = nil
+		requireBlock(t, header, got)
+	}
+	_, err := r.BlockByNumber(t.Context(), 5)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block the archive does not hold")
+	_, err = r.BlockHeader(t.Context(), 5)
+	require.ErrorIs(t, err, archive.ErrNotFound, "the header of a block the archive does not hold")
+	_, err = r.BlockByHash(t.Context(), common.Hash{0x99})
+	require.ErrorIs(t, err, archive.ErrNotFound, "an unknown hash")
+	_, err = r.BlockByHash(t.Context(), common.BytesToHash([]byte{0xb0, 9}))
+	require.ErrorIs(t, err, archive.ErrNotFound, "an unknown hash with a known prefix")
+}
+
+func TestBlockReadsFindOnlyCommittedBlocks(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	w := testWriter(t, cfg)
+	r := testReader(t, cfg, 0)
+	_, err := r.BlockByNumber(t.Context(), 1)
+	require.ErrorIs(t, err, archive.ErrNotFound, "an empty archive")
+
+	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 2), time.Now()))
+	r.SetHead(2)
+	// Block 3 stops after its header, before its transactions and its commit, as a crash part way leaves it.
+	interrupted, at := testBatch(t, 3, 3), time.Now()
+	writePart(t, w, interrupted, at, tableBlocks, tableBlockLocator)
+	_, err = r.BlockByNumber(t.Context(), 3)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block above the newest commit")
+	_, err = r.BlockByHash(t.Context(), testBlock(3).Hash)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block above the newest commit, by hash")
+	_, err = r.BlockHeader(t.Context(), 3)
+	require.ErrorIs(t, err, archive.ErrNotFound, "the header of a block above the newest commit")
+
+	r.SetHead(3)
+	_, err = r.BlockByNumber(t.Context(), 3)
+	require.ErrorContains(t, err, "lists 2 transactions but holds 0", "a committed block missing its transactions")
+	require.NotErrorIs(t, err, archive.ErrNotFound)
+
+	require.NoError(t, w.write(t.Context(), interrupted, at))
+	got, err := r.BlockByNumber(t.Context(), 3)
+	require.NoError(t, err, "once committed")
+	requireBlock(t, testBlock(3), got)
+}
+
 func TestBigFromU256(t *testing.T) {
 	for _, v := range []*big.Int{new(big.Int), big.NewInt(7), new(big.Int).Lsh(big.NewInt(3), 200)} {
 		require.Zero(t, v.Cmp(bigFromU256(u256(v))), "%s", v)
