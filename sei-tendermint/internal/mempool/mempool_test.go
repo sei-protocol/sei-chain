@@ -23,6 +23,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -1040,6 +1041,44 @@ func TestTxMempool_CheckTxRejectionReasons(t *testing.T) {
 			require.Equal(t, 1, txmp.Size())
 		})
 	}
+}
+
+// blockingCheckTxApp signals started from each CheckTx and blocks it until release is closed.
+type blockingCheckTxApp struct {
+	*application
+	started chan struct{}
+	release chan struct{}
+}
+
+func (app *blockingCheckTxApp) CheckTx(ctx context.Context, req *abci.RequestCheckTxV2) *abci.ResponseCheckTxV2 {
+	app.started <- struct{}{}
+	<-app.release
+	return app.application.CheckTx(ctx, req)
+}
+
+func TestTxMempool_CheckTxOfTxBeingChecked(t *testing.T) {
+	app := &blockingCheckTxApp{
+		application: &application{Application: kvstore.NewApplication()},
+		started:     make(chan struct{}),
+		release:     make(chan struct{}),
+	}
+	txmp := setup(TestConfig(), proxy.New(app), NopTxConstraintsFetcher)
+	tx := types.Tx("sender-0=key=1")
+
+	var resentErr error
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.Spawn(func() error {
+			_, err := txmp.CheckTx(ctx, tx)
+			return err
+		})
+		if _, err := utils.Recv(ctx, app.started); err != nil {
+			return err
+		}
+		defer close(app.release)
+		_, resentErr = txmp.CheckTx(ctx, tx)
+		return nil
+	}))
+	require.Equal(t, types.ErrTxInCache, resentErr)
 }
 
 func TestBlockFailedTxTrackerClearedOnSuccess(t *testing.T) {
