@@ -17,6 +17,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -129,18 +130,10 @@ func TestBuildAutobahnBlockDBConfig_ZeroKeepsDefaults(t *testing.T) {
 	littCfg, err := buildAutobahnBlockDBConfig(dir, gigaconfig.StorageConfig{})
 	require.NoError(t, err)
 	require.NotNil(t, littCfg.Litt)
-	assert.Equal(t, time.Hour, littCfg.RetentionTime)
-	assert.Equal(t, 10*time.Second, littCfg.Litt.GCPeriod)
+	assert.Equal(t, ablockstore.DefaultRetentionTime, littCfg.RetentionTime)
+	assert.Equal(t, litt.DefaultConfigNoPaths().GCPeriod, littCfg.Litt.GCPeriod)
 	assert.Zero(t, littCfg.WriteCacheSize)
 	assert.True(t, littCfg.Litt.Fsync)
-}
-
-func TestBuildAutobahnBlockDBConfig_RejectsNegative(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "blockdb")
-	_, err := buildAutobahnBlockDBConfig(dir, gigaconfig.StorageConfig{BlockDBRetention: -time.Second})
-	require.Error(t, err)
-	_, err = buildAutobahnBlockDBConfig(dir, gigaconfig.StorageConfig{BlockDBGCPeriod: -time.Second})
-	require.Error(t, err)
 }
 
 func TestBuildGigaConfig_EmptyPathErrors(t *testing.T) {

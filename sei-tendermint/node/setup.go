@@ -468,12 +468,6 @@ func openAutobahnStorageManager(
 // buildAutobahnBlockDBConfig returns blockstore.DefaultConfig(dir) with the
 // [giga.storage] BlockDB overrides applied. Fsync is always forced on.
 func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (ablockstore.Config, error) {
-	if storage.BlockDBRetention < 0 {
-		return ablockstore.Config{}, fmt.Errorf("%s: must be >= 0, got %s", gigaconfig.FlagStorageBlockDBRetention, storage.BlockDBRetention)
-	}
-	if storage.BlockDBGCPeriod < 0 {
-		return ablockstore.Config{}, fmt.Errorf("%s: must be >= 0, got %s", gigaconfig.FlagStorageBlockDBGCPeriod, storage.BlockDBGCPeriod)
-	}
 	cfg, err := ablockstore.DefaultConfig(dir)
 	if err != nil {
 		return ablockstore.Config{}, fmt.Errorf("blockstore.DefaultConfig: %w", err)

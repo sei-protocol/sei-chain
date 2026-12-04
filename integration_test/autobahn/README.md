@@ -187,7 +187,7 @@ The operational EVM-only configuration is:
 | View timeout | `1500ms` (`"1500000000"` nanoseconds in genesis) |
 | Empty blocks | disabled |
 | Persistent state directory | `data/autobahn` under each node home |
-| BlockDB minimum retention age | `1h` (`[giga.storage]` in `app.toml`) |
+| BlockDB minimum retention age | `30s` (`[giga.storage]` in `app.toml`) |
 
 The node binary is `seid`. Each node first runs the normal `seid init` and
 genesis scripts, then deployment points `autobahn-config-file` at the generated
