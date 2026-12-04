@@ -54,12 +54,7 @@ func TestSignPanicsForEmptySigDomain(t *testing.T) {
 	rng := utils.TestRng()
 	key := SecretKeyFromED25519(GenSecretKey(rng).key, SigDomain{})
 	vote := GenLaneVote(rng)
-	defer func() {
-		if recover() == nil {
-			t.Fatal("expected panic")
-		}
-	}()
-	key.Sign(vote)
+	require.Panics(t, func() { key.Sign(vote) })
 }
 
 // requireSignatureBoundToDomain checks that a signature of msg verifies only under the domain of
