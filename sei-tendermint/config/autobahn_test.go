@@ -105,7 +105,7 @@ func TestAutobahnFileConfig_ValidateMaxConcurrentCheckTx(t *testing.T) {
 
 func TestAutobahnFileConfig_IgnoresLegacyBlockDB(t *testing.T) {
 	fc := validAutobahnFileConfig()
-	require.NoError(t, json.Unmarshal([]byte(`{"block_db":{"retention":"30s","gc_period":"5s"}}`), &fc))
+	require.NoError(t, json.Unmarshal([]byte(`{"block_db":{"retention":"30s","gc_period":"5s","write_cache_size":1048576}}`), &fc))
 	require.NoError(t, fc.Validate())
 }
 

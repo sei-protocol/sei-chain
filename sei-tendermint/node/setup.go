@@ -469,10 +469,10 @@ func openAutobahnStorageManager(
 // [giga.storage] BlockDB overrides applied. Fsync is always forced on.
 func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (ablockstore.Config, error) {
 	if storage.BlockDBRetention < 0 {
-		return ablockstore.Config{}, fmt.Errorf("%s: must be positive, got %s", gigaconfig.FlagStorageBlockDBRetention, storage.BlockDBRetention)
+		return ablockstore.Config{}, fmt.Errorf("%s: must be >= 0, got %s", gigaconfig.FlagStorageBlockDBRetention, storage.BlockDBRetention)
 	}
 	if storage.BlockDBGCPeriod < 0 {
-		return ablockstore.Config{}, fmt.Errorf("%s: must be positive, got %s", gigaconfig.FlagStorageBlockDBGCPeriod, storage.BlockDBGCPeriod)
+		return ablockstore.Config{}, fmt.Errorf("%s: must be >= 0, got %s", gigaconfig.FlagStorageBlockDBGCPeriod, storage.BlockDBGCPeriod)
 	}
 	cfg, err := ablockstore.DefaultConfig(dir)
 	if err != nil {
@@ -484,6 +484,7 @@ func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (a
 	if storage.BlockDBGCPeriod > 0 {
 		cfg.Litt.GCPeriod = storage.BlockDBGCPeriod
 	}
+	cfg.WriteCacheSize = storage.BlockDBWriteCacheBytes
 	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
 	cfg.Litt.Fsync = true
 	return *cfg, nil
@@ -531,6 +532,7 @@ func buildGigaStorageConfig(
 		storageConfig.WithFullNodeMode()
 	}
 	storageConfig.ReceiptDBConfig.Enable = storage.Receipts
+	storageConfig.ReceiptDBConfig.LittWriteCacheSize = storage.ReceiptWriteCacheBytes
 	if seidVersion := seiversion.Version; seidVersion != "" {
 		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
 	}
