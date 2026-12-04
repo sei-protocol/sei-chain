@@ -130,6 +130,9 @@ func TestWrite(t *testing.T) {
 	require.Equal(t, []uint64{2 << txIndexBits}, query(t, cfg, fmt.Sprintf(
 		"SELECT location AS a FROM transaction_hash_locator WHERE hash_prefix = %d",
 		binary.BigEndian.Uint64(txHash[:8]))))
+	// A block's time is kept to the nanosecond.
+	require.Equal(t, []uint64{testBlock(2).UnixNano}, query(t, cfg,
+		"SELECT toUInt64(toUnixTimestamp64Nano(block_time)) AS a FROM blocks WHERE block_number = 2"))
 	require.Equal(t, []uint64{900}, query(t, cfg,
 		"SELECT toUInt64(balance) AS a FROM account_changes WHERE block_number = 2 AND nonce = 6"))
 	require.Equal(t, []uint64{0}, query(t, cfg,
@@ -147,7 +150,7 @@ func TestTransactionLocatorAliases(t *testing.T) {
 	// A block number above 2^32, so a decoding that keeps only 32 bits fails.
 	number := uint64(1)<<39 | 300
 	block := testBlock(number)
-	block.Time = 1_700_000_000
+	block.UnixNano = 1_700_000_000 * uint64(time.Second)
 	b := newBatch()
 	require.NoError(t, b.add(&block))
 	require.NoError(t, w.write(t.Context(), b, time.Now()))
