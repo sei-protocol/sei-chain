@@ -106,19 +106,16 @@ func TestAutobahnFileConfig_ValidateMaxConcurrentCheckTx(t *testing.T) {
 func TestAutobahnBlockDBConfig_LittBlockConfig(t *testing.T) {
 	dir := t.TempDir()
 	const (
-		wantRetention      = 2 * time.Hour
-		wantGCPeriod       = 3 * time.Second
-		wantWriteCacheSize = uint64(1 << 20)
+		wantRetention = 2 * time.Hour
+		wantGCPeriod  = 3 * time.Second
 	)
 	cfg, err := (AutobahnBlockDBConfig{
-		Retention:      utils.Some(jsonutil.Duration(wantRetention)),
-		GCPeriod:       utils.Some(jsonutil.Duration(wantGCPeriod)),
-		WriteCacheSize: utils.Some(wantWriteCacheSize),
+		Retention: utils.Some(jsonutil.Duration(wantRetention)),
+		GCPeriod:  utils.Some(jsonutil.Duration(wantGCPeriod)),
 	}).LittBlockConfig(dir)
 	require.NoError(t, err)
 	require.Equal(t, wantRetention, cfg.RetentionTime)
 	require.Equal(t, wantGCPeriod, cfg.Litt.GCPeriod)
-	require.Equal(t, wantWriteCacheSize, cfg.WriteCacheSize)
 	require.True(t, cfg.Litt.Fsync)
 }
 
