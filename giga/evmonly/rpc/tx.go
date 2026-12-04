@@ -69,11 +69,11 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	if err != nil || stored == nil {
 		return nil, err
 	}
-	if int(stored.TransactionIndex) >= len(block.Txs) {
-		return nil, fmt.Errorf("receipt transaction index %d exceeds block %d transaction count %d",
-			stored.TransactionIndex, stored.BlockNumber, len(block.Txs))
+	raw, err := receiptBlockTx(stored, block)
+	if err != nil {
+		return nil, err
 	}
-	ethtx, err := decodeBlockTx(block.Txs[stored.TransactionIndex], utils.Clamp[int64](block.Height), int(stored.TransactionIndex))
+	ethtx, err := decodeBlockTx(raw, utils.Clamp[int64](block.Height), int(stored.TransactionIndex))
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +90,20 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 		uint64(stored.TransactionIndex), baseFee, chainConfig)
 	replaceFrom(result, stored)
 	return result, nil
+}
+
+// GetRawTransactionByHash returns the binary encoding of hash's transaction as committed in a
+// finalized block, or nil if hash is unknown or its block is not yet finalized.
+func (api *txAPI) GetRawTransactionByHash(ctx context.Context, hash common.Hash) (hexutil.Bytes, error) {
+	stored, block, err := api.lookupFinalizedTx(ctx, hash)
+	if err != nil || stored == nil {
+		return nil, err
+	}
+	raw, err := receiptBlockTx(stored, block)
+	if err != nil {
+		return nil, err
+	}
+	return hexutil.Bytes(raw), nil
 }
 
 // GetVMError returns the EVM error hash's transaction failed with, or "" when it
@@ -145,6 +159,15 @@ func (api *txAPI) lookupFinalizedTx(ctx context.Context, hash common.Hash) (*evm
 		return nil, nil, nil
 	}
 	return stored, block, nil
+}
+
+// receiptBlockTx returns the raw transaction at stored's index in block.
+func receiptBlockTx(stored *evmtypes.Receipt, block *abevm.EvmBlock) (abevm.RawTx, error) {
+	if int(stored.TransactionIndex) >= len(block.Txs) {
+		return nil, fmt.Errorf("receipt transaction index %d exceeds block %d transaction count %d",
+			stored.TransactionIndex, stored.BlockNumber, len(block.Txs))
+	}
+	return block.Txs[stored.TransactionIndex], nil
 }
 
 // replaceFrom patches a decoded transaction's From field from its stored

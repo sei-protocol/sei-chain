@@ -380,11 +380,13 @@ tail -f build/generated/logs/seid-0.log
 ```
 
 The EVM-only JSON-RPC serves these methods over HTTP (port 8545 by default) and
-WebSocket (port 8546 by default):
+WebSocket (port 8546 by default). An HTTP request body may be gzip-compressed
+(`Content-Encoding: gzip`); the request size limit applies to the decompressed
+body.
 
 - Transactions: `eth_sendRawTransaction` (used by `sei-load` and
   `cast publish`), `eth_getTransactionReceipt`, `eth_getTransactionByHash`,
-  and `eth_getTransactionByBlockNumberAndIndex` /
+  `eth_getRawTransactionByHash`, and `eth_getTransactionByBlockNumberAndIndex` /
   `eth_getTransactionByBlockHashAndIndex`, which return the transaction at a
   position in a block exactly as the full-transaction block lists it.
   `eth_getVMError` and `eth_getTransactionErrorByHash` return the EVM error a

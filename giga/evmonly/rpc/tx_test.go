@@ -760,3 +760,44 @@ func TestTransactionErrorMethodsSurfaceStoreErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestGetRawTransactionByHash(t *testing.T) {
+	tx, raw := testSignedTransaction(t)
+	pendingHash := common.Hash{1}
+	store := evmonly.NewMemoryReceiptStore()
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
+		{TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 4, TransactionIndex: 1}},
+		{TxHash: pendingHash, Receipt: &evmtypes.Receipt{TxHashHex: pendingHash.Hex(), BlockNumber: 7}},
+	}))
+	txs := []abevm.RawTx{abevm.RawTx("some other transaction"), raw}
+	api := &txAPI{
+		backend: &testBackend{
+			block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				if *req.Height == 7 {
+					return nil, nil
+				}
+				return &abevm.EvmBlock{Height: 4, Txs: txs}, nil
+			},
+		},
+		store: store,
+	}
+
+	got, err := api.GetRawTransactionByHash(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	want, err := tx.MarshalBinary()
+	require.NoError(t, err)
+	require.Equal(t, hexutil.Bytes(want), got)
+
+	got, err = api.GetRawTransactionByHash(t.Context(), common.Hash{9})
+	require.NoError(t, err)
+	require.Nil(t, got, "an unknown hash returns null")
+
+	got, err = api.GetRawTransactionByHash(t.Context(), pendingHash)
+	require.NoError(t, err)
+	require.Nil(t, got, "a transaction whose block is not finalized returns null")
+
+	txs = txs[:1]
+	got, err = api.GetRawTransactionByHash(t.Context(), tx.Hash())
+	require.Nil(t, got)
+	require.ErrorContains(t, err, "exceeds block 4 transaction count 1")
+}

@@ -2,12 +2,14 @@
 package rpc
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
 	"math/big"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -144,7 +146,7 @@ func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPor
 	return &Server{
 		listener: listener,
 		http: &http.Server{
-			Handler:           pinHeadPerRequest(backend, rpcServer),
+			Handler:           httpHandler(backend, rpcServer),
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 		wsListener: wsListener,
@@ -154,6 +156,11 @@ func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPor
 		},
 		rpc: rpcServer,
 	}, nil
+}
+
+// httpHandler returns the handler the HTTP listener serves rpcServer's methods through.
+func httpHandler(backend Backend, rpcServer *ethrpc.Server) http.Handler {
+	return pinHeadPerRequest(backend, decompressGzipBodies(rpcServer))
 }
 
 // headPinKey is the context key of the servable head a request pins.
@@ -167,6 +174,28 @@ func pinHeadPerRequest(backend Backend, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		head := sync.OnceValue(func() int64 { return backend.EvmBlockNumber().Load() })
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headPinKey{}, head)))
+	})
+}
+
+// decompressGzipBodies serves a request with a gzip-encoded body through next with that body
+// decompressed. It rejects a body that is not gzip. The JSON-RPC server's body limit applies to the
+// decompressed body.
+func decompressGzipBodies(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.EqualFold(strings.TrimSpace(r.Header.Get("Content-Encoding")), "gzip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		body, err := gzip.NewReader(r.Body)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("invalid gzip request body: %v", err), http.StatusBadRequest)
+			return
+		}
+		defer func() { _ = body.Close() }()
+		decompressed := r.Clone(r.Context())
+		decompressed.Header.Del("Content-Encoding")
+		decompressed.Body = body
+		next.ServeHTTP(w, decompressed)
 	})
 }
 
