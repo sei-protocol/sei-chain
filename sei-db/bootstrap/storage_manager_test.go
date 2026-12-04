@@ -19,6 +19,7 @@ func newHome(t *testing.T, tweak func(*config.GigaStorageConfig)) *config.GigaSt
 	t.Helper()
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 	if tweak != nil {
 		tweak(cfg)
 	}
@@ -119,6 +120,7 @@ func TestHistoricalStateDBDisabledRefusesAStoreWithHistory(t *testing.T) {
 func TestReceiptsDisabledTakesAnEmptyStore(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 	first, err := NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
 	require.NoError(t, first.Close())
@@ -169,6 +171,7 @@ func TestStateStoreDisabledNeedsNoEVMDirectory(t *testing.T) {
 func TestReopenAfterClose(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 
 	first, err := NewGigaStorageManager(context.Background(), cfg)
 	require.NoError(t, err)
@@ -189,6 +192,7 @@ func TestReopenAfterClose(t *testing.T) {
 func TestCloseOnAPartialOpen(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 
 	broken := *cfg
 	broken.ReceiptDBConfig.DBDirectory = "" // NewReceiptStore refuses an unset directory
@@ -206,6 +210,7 @@ func TestCloseOnAPartialOpen(t *testing.T) {
 func TestCloseOnAFailureBeforeAnyStoreOpens(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 
 	broken := *cfg
 	broken.BlockDBConfig = brokenBlockDBConfig(cfg)
@@ -225,6 +230,7 @@ func TestAnInvalidConfigIsRefusedBeforeAnyStoreOpens(t *testing.T) {
 	home := t.TempDir()
 	cfg, err := config.DefaultGigaStorageConfig(home)
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 	cfg.PruningConfig = nil
 
 	_, err = NewGigaStorageManager(context.Background(), cfg)

@@ -1,18 +1,24 @@
 package evmonlyapp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	evmonlyrpc "github.com/sei-protocol/sei-chain/giga/evmonly/rpc"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -22,8 +28,11 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
+	rpccore "github.com/sei-protocol/sei-chain/sei-tendermint/internal/rpc/core"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 func TestEvmBlockTxHashes(t *testing.T) {
@@ -211,6 +220,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			_, err = storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), rejectedTx.Hash())
 			require.ErrorIs(t, err, receiptdb.ErrNotFound)
 
+			genDoc := &types.GenesisDoc{ChainID: "reordered-block-test", InitialHeight: 1}
 			router, err := p2p.NewGigaFullnodeRouter(&p2p.GigaRouterCommonConfig{
 				DialInterval:   time.Second,
 				App:            proxy,
@@ -225,6 +235,10 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			byHash, err := router.Common().BlockByHash(t.Context(), byNumber.Hash)
 			require.NoError(t, err)
 			require.Equal(t, byNumber, byHash.OrPanic("executed block"))
+			requireRPCBlockGasMatchesListedReceipts(t, &rpccore.GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc},
+				storage.ReceiptDB(), response.GasUsed,
+				[]common.Hash{abevm.RawTx(first).Hash(), abevm.RawTx(second).Hash()},
+				[]common.Hash{abevm.RawTx(afterGap).Hash(), rejectedTx.Hash()})
 
 			finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
 			require.NoError(t, app.AwaitCommits())
@@ -235,4 +249,117 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.False(t, pruned.IsPresent())
 		})
 	}
+}
+
+// rpcTx is a transaction or block entry as the JSON-RPC serves it.
+type rpcTx struct {
+	Hash             common.Hash    `json:"hash"`
+	TransactionIndex hexutil.Uint64 `json:"transactionIndex"`
+}
+
+// rpcReceipt is a receipt as the JSON-RPC serves it.
+type rpcReceipt struct {
+	GasUsed          hexutil.Uint64 `json:"gasUsed"`
+	TransactionIndex hexutil.Uint64 `json:"transactionIndex"`
+}
+
+// blockRPCResult is what the EVM-only JSON-RPC serves for block 1 and its transactions.
+type blockRPCResult struct {
+	block struct {
+		GasUsed      hexutil.Uint64 `json:"gasUsed"`
+		Transactions []rpcTx        `json:"transactions"`
+	}
+	receipts        []rpcReceipt
+	byHash, atIndex []rpcTx
+	count           hexutil.Uint
+	blockReceipts   []rpcReceipt
+	dropped         []map[string]any
+}
+
+// requireRPCBlockGasMatchesListedReceipts serves env's block 1 over the EVM-only JSON-RPC and
+// requires it to list executed in order, with a header gasUsed of gasUsed that equals the sum of
+// the listed transactions' receipts, each at its receipt's index, and dropped to be null by hash.
+func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvironment, receipts receiptdb.ReceiptStore, gasUsed uint64, executed, dropped []common.Hash) {
+	t.Helper()
+	got, err := fetchBlockOverRPC(t.Context(), env, receipts, dropped)
+	require.NoError(t, err)
+
+	require.Len(t, got.block.Transactions, len(executed))
+	var listedGas uint64
+	for i, listed := range got.block.Transactions {
+		require.Equal(t, executed[i], listed.Hash)
+		require.Equal(t, hexutil.Uint64(i), listed.TransactionIndex)
+		require.Equal(t, hexutil.Uint64(i), got.receipts[i].TransactionIndex)
+		listedGas += uint64(got.receipts[i].GasUsed)
+		require.Equal(t, listed.Hash, got.byHash[i].Hash)
+		require.Equal(t, listed.Hash, got.atIndex[i].Hash)
+	}
+	require.Equal(t, gasUsed, listedGas)
+	require.Equal(t, hexutil.Uint64(listedGas), got.block.GasUsed)
+	require.Equal(t, hexutil.Uint(len(executed)), got.count)
+	require.Len(t, got.blockReceipts, len(executed))
+	var receiptsGas uint64
+	for _, receipt := range got.blockReceipts {
+		receiptsGas += uint64(receipt.GasUsed)
+	}
+	require.Equal(t, listedGas, receiptsGas)
+	for _, missing := range got.dropped {
+		require.Nil(t, missing)
+	}
+}
+
+// fetchBlockOverRPC starts the EVM-only JSON-RPC on env and queries block 1, its listed
+// transactions, and each of dropped by hash.
+func fetchBlockOverRPC(ctx context.Context, env *rpccore.GigaEnvironment, receipts receiptdb.ReceiptStore, dropped []common.Hash) (blockRPCResult, error) {
+	server, err := evmonlyrpc.Start(env, receipts, 0, 0, gigaconfig.DefaultConfig.RPC)
+	if err != nil {
+		return blockRPCResult{}, err
+	}
+	return scope.Run1(ctx, func(ctx context.Context, s scope.Scope) (blockRPCResult, error) {
+		s.SpawnBg(func() error {
+			if err := server.Serve(ctx); !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		})
+		defer server.Stop()
+		client, err := ethrpc.DialHTTP(fmt.Sprintf("http://127.0.0.1:%d", server.Addr().(*net.TCPAddr).Port))
+		if err != nil {
+			return blockRPCResult{}, err
+		}
+		defer client.Close()
+
+		var got blockRPCResult
+		if err := client.CallContext(ctx, &got.block, "eth_getBlockByNumber", "0x1", true); err != nil {
+			return got, err
+		}
+		n := len(got.block.Transactions)
+		got.receipts = make([]rpcReceipt, n)
+		got.byHash = make([]rpcTx, n)
+		got.atIndex = make([]rpcTx, n)
+		for i, listed := range got.block.Transactions {
+			if err := client.CallContext(ctx, &got.receipts[i], "eth_getTransactionReceipt", listed.Hash); err != nil {
+				return got, err
+			}
+			if err := client.CallContext(ctx, &got.byHash[i], "eth_getTransactionByHash", listed.Hash); err != nil {
+				return got, err
+			}
+			if err := client.CallContext(ctx, &got.atIndex[i], "eth_getTransactionByBlockNumberAndIndex", "0x1", hexutil.Uint(i)); err != nil {
+				return got, err
+			}
+		}
+		if err := client.CallContext(ctx, &got.count, "eth_getBlockTransactionCountByNumber", "0x1"); err != nil {
+			return got, err
+		}
+		if err := client.CallContext(ctx, &got.blockReceipts, "eth_getBlockReceipts", "0x1"); err != nil {
+			return got, err
+		}
+		got.dropped = make([]map[string]any, len(dropped))
+		for i, hash := range dropped {
+			if err := client.CallContext(ctx, &got.dropped[i], "eth_getTransactionByHash", hash); err != nil {
+				return got, err
+			}
+		}
+		return got, nil
+	})
 }

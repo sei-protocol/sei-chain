@@ -437,8 +437,11 @@ func CheckPubKeys(ctx sdk.Context, tx sdk.Tx, accountKeeper authkeeper.AccountKe
 		}
 		// Normal CheckTx/DeliverTx callers already validate provided pubkeys in
 		// CosmosStatelessChecks. Revalidate here as a defensive guard because the
-		// next step persists this pubkey to account state.
+		// pubkey is persisted to account state below.
 		if err := validatePubKey(pk, nil, 0); err != nil {
+			return nil, err
+		}
+		if err := authante.RefuseNewMultisig(acc, pk); err != nil {
 			return nil, err
 		}
 		err = acc.SetPubKey(pk)
