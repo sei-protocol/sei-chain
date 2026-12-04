@@ -185,7 +185,7 @@ func newAppHashTestRouter(
 		AppHashBuilder:     hashBuilder,
 	}
 	registry := testGenesisEpochs(t, genDoc, cfg.ValidatorAddrs)
-	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime, atypes.TestSigDomain)
 	require.NoError(t, err)
 	signer := newTestSigner(cfg.App.EvmChainID(), 0)
 	router := &GigaRouterCommon{
@@ -323,7 +323,7 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 		App:                abevm.NewProxy(&fixedHeightApp{height: int64(last)}),
 		AppHashBuilder:     newPublishingAppHashBuilder(),
 	}
-	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime, atypes.TestSigDomain)
 	require.NoError(t, err)
 	got, err := state.TryBlock(atypes.LaneBlockPos{Height: last})
 	require.NoError(t, err)
@@ -446,11 +446,17 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 
 func testDataState(t *testing.T, committee *atypes.Committee) (*data.State, *epoch.TestRegistry) {
 	t.Helper()
+	return testDataStateInDomain(t, committee, atypes.TestSigDomain)
+}
+
+// testDataStateInDomain returns a data state of a genesis registry of committee that verifies under domain.
+func testDataStateInDomain(t *testing.T, committee *atypes.Committee, domain atypes.SigDomain) (*data.State, *epoch.TestRegistry) {
+	t.Helper()
 	registry, err := epoch.TestGenesisRegistry(committee, 1, epoch.DefaultEpochLength)
 	require.NoError(t, err)
 	db := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, db)
+	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: domain}, db)
 	require.NoError(t, err)
 	return state, registry
 }
@@ -877,7 +883,7 @@ func testStateAtRoad(t *testing.T, registry *epoch.TestRegistry, qc *atypes.Full
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	utils.OrPanic(db.WriteBlock(t.Context(), atypes.NewRoadBlock(qc, blocks)))
 	utils.OrPanic(db.Flush())
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, db)
+	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: atypes.TestSigDomain}, db)
 	require.NoError(t, err)
 	return state
 }
@@ -1038,9 +1044,12 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 	listener, err := tcp.Listen(addr)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, listener.Close()) })
+	committee, _ := atypes.GenCommittee(rng, 1)
+	dataState, _ := testDataState(t, committee)
 	router := &GigaRouterCommon{
-		cfg: &GigaRouterCommonConfig{HandshakeTimeout: utils.Some(100 * time.Millisecond)},
-		key: makeKey(rng),
+		cfg:  &GigaRouterCommonConfig{HandshakeTimeout: utils.Some(100 * time.Millisecond)},
+		key:  makeKey(rng),
+		data: dataState,
 	}
 
 	err = scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -1060,6 +1069,81 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 	// often reports EOF before handshake returns the deadline.
 	if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, io.EOF) {
 		t.Fatalf("dialAndRunConn() = %v, want context.DeadlineExceeded or io.EOF", err)
+	}
+}
+
+// The outbound dial checks the validator claim of the dialed peer under the domain of the data state.
+func TestGigaRouterCommon_OutboundDialChecksValidatorClaimUnderTheDataStateDomain(t *testing.T) {
+	other := atypes.OtherTestSigDomain
+	for name, tc := range map[string]struct {
+		claimDomain atypes.SigDomain
+		wantDialed  bool
+	}{
+		"same chain":    {claimDomain: other, wantDialed: true},
+		"another chain": {claimDomain: atypes.TestSigDomain, wantDialed: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rng := utils.TestRng()
+			validatorKey := atypes.GenSecretKeyInDomain(rng, tc.claimDomain)
+			peerKey := makeKey(rng)
+			addr := tcp.TestReserveAddr()
+			listener, err := tcp.Listen(addr)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, listener.Close()) }()
+			committee, _ := atypes.GenCommittee(rng, 1)
+			dataState, _ := testDataStateInDomain(t, committee, other)
+			router := &GigaRouterCommon{
+				cfg:     &GigaRouterCommonConfig{},
+				key:     makeKey(rng),
+				data:    dataState,
+				poolOut: giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
+				proxies: utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+			}
+			dialed := make(chan struct{})
+			err = scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+				s.SpawnBg(func() error {
+					c, err := listener.AcceptOrClose(ctx)
+					if err != nil {
+						return utils.IgnoreAfterCancel(ctx, err)
+					}
+					// Only the verdict of the dial is asserted, so the errors of the dialed peer are dropped.
+					s.SpawnBg(func() error { _ = c.Run(ctx); return nil })
+					hConn, err := handshake(ctx, c, handshakeSpec{
+						NodeKey:   peerKey,
+						IsServer:  true,
+						Giga:      utils.Some(gigaHandshakeSpec{ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
+						SigDomain: other,
+					})
+					if err == nil {
+						_ = rpc.NewServer[giga.API]().Run(ctx, hConn.conn)
+					}
+					return nil
+				})
+				s.SpawnBg(func() error {
+					return utils.IgnoreAfterCancel(ctx, router.dialAndRunConn(ctx, validatorKey.Public(), peerKey.Public(),
+						tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
+						func(ctx context.Context, _ rpc.Client[giga.API]) error {
+							close(dialed)
+							<-ctx.Done()
+							return ctx.Err()
+						}))
+				})
+				_, _, err := utils.RecvOrClosed(ctx, dialed)
+				return err
+			})
+			if tc.wantDialed {
+				require.NoError(t, err)
+				return
+			}
+			// The error type is not asserted: when the handshake fails, the connection pump of the dial
+			// can report a broken pipe before the bad signature.
+			require.Error(t, err)
+			select {
+			case <-dialed:
+				t.Fatal("dialAndRunConn() ran the client of a peer whose validator claim is of another chain")
+			default:
+			}
+		})
 	}
 }
 
@@ -1091,7 +1175,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		},
 	}
 	registry := testGenesisEpochs(t, genDoc, cfg.ValidatorAddrs)
-	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime, utils.OrPanic1(atypes.NewSigDomain(genDoc.ChainID)))
 	require.NoError(t, err)
 	router, err := NewGigaFullnodeRouter(cfg, localKey, state, newTestSigner(cfg.App.EvmChainID(), 0))
 	require.NoError(t, err)
@@ -1108,6 +1192,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		MaxAcceptRate:            rate.Inf,
 		MaxDialRate:              rate.Inf,
 		Giga:                     utils.Some[GigaRouter](router),
+		SigDomain:                state.SigDomain(),
 	})
 	require.NoError(t, err)
 
@@ -1254,7 +1339,8 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 						ValidatorKey: utils.Some(validatorKey),
 						EVMRPC:       endpoint,
 					}),
-					IsServer: true,
+					IsServer:  true,
+					SigDomain: atypes.TestSigDomain,
 				})
 				if err != nil {
 					return utils.IgnoreCancel(err)
@@ -1343,9 +1429,12 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 	listener, err := tcp.Listen(addr)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, listener.Close()) })
+	committee, _ := atypes.GenCommittee(rng, 1)
+	dataState, _ := testDataState(t, committee)
 	router := &GigaRouterCommon{
 		cfg:     &GigaRouterCommonConfig{DialInterval: time.Second, AllowLocalAddrs: true},
 		key:     localKey,
+		data:    dataState,
 		poolOut: giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 		proxies: utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
 	}

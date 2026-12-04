@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -52,6 +53,11 @@ type RouterOptions struct {
 	// NewGigaFullnodeRouter based on cfg.Mode. BlockDB lifecycle is owned
 	// by nodeImpl, not the Router.
 	Giga utils.Option[GigaRouter]
+
+	// SigDomain is the signing domain of the chain, under which the Router checks the Giga validator
+	// claim of a peer. It must not be empty, and it must equal the signing domain of the data state of
+	// Giga when Giga is present.
+	SigDomain atypes.SigDomain
 
 	// Local endpoint to listen for p2p connections on.
 	// SelfAddress should point to this endpoint.
@@ -141,6 +147,14 @@ func (o *RouterOptions) Validate() error {
 	}
 	if o.MaxAcceptRate <= 0 {
 		return fmt.Errorf("MaxAcceptRate = %v, want > 0", o.MaxAcceptRate)
+	}
+	if err := o.SigDomain.Validate(); err != nil {
+		return fmt.Errorf("SigDomain: %w", err)
+	}
+	if giga, ok := o.Giga.Get(); ok {
+		if want := giga.Common().sigDomain(); o.SigDomain != want {
+			return fmt.Errorf("SigDomain = %v, want %v, the signing domain of the Giga data state", o.SigDomain, want)
+		}
 	}
 	for _, addr := range o.BootstrapPeers {
 		if err := addr.Validate(); err != nil {

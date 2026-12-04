@@ -20,20 +20,20 @@ var errRestoreNeedsNextEpoch = errors.New("the epoch registry of the FlatKV chec
 // VerifyRestoreProof returns the app hash that the AppQC of the state sync proof file proof signs
 // for road height. It returns an error unless the epoch registry of the FlatKV checkpoint in
 // checkpointDir holds the epoch of height and the epoch after it, and proof verifies against the
-// epoch of height.
-func VerifyRestoreProof(checkpointDir string, height int64, proof []byte) ([32]byte, error) {
+// epoch of height under domain.
+func VerifyRestoreProof(domain atypes.SigDomain, checkpointDir string, height int64, proof []byte) ([32]byte, error) {
 	if height < 1 {
 		return [32]byte{}, fmt.Errorf("checkpoint height %d is not positive", height)
 	}
-	_, appHash, err := verifyRestoreProof(checkpointDir, atypes.RoadHeight(height), proof)
+	_, appHash, err := verifyRestoreProof(domain, checkpointDir, atypes.RoadHeight(height), proof)
 	return appHash, err
 }
 
 // verifyRestoreProof returns the state sync proof file proof of road and the app hash that its
 // AppQC signs. It returns an error unless the epoch registry of the FlatKV checkpoint in
 // checkpointDir holds the epoch of road and the epoch after it, and proof verifies against the
-// epoch of road.
-func verifyRestoreProof(checkpointDir string, road atypes.RoadHeight, proof []byte) (*statesyncproof.Proof, [32]byte, error) {
+// epoch of road under domain.
+func verifyRestoreProof(domain atypes.SigDomain, checkpointDir string, road atypes.RoadHeight, proof []byte) (*statesyncproof.Proof, [32]byte, error) {
 	registry, err := evmonlyapp.ReadCheckpointEpochRegistry(checkpointDir)
 	if err != nil {
 		return nil, [32]byte{}, err
@@ -42,7 +42,7 @@ func verifyRestoreProof(checkpointDir string, road atypes.RoadHeight, proof []by
 	if _, ok := registry.ForAnchor(road); !ok {
 		return nil, [32]byte{}, fmt.Errorf("%w; import a checkpoint of another height", errRestoreNeedsNextEpoch)
 	}
-	return statesyncproof.DecodeAndVerify(registry, proof, road)
+	return statesyncproof.DecodeAndVerify(domain, registry, proof, road)
 }
 
 // ErrBelowGigaActivation is returned for a restore height below the giga activation height, which

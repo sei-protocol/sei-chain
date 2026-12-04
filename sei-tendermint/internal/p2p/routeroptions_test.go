@@ -6,6 +6,9 @@ import (
 
 	"golang.org/x/time/rate"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
@@ -16,7 +19,7 @@ import (
 // pins these to rate.Inf and node setup derives them from config, so nothing
 // else exercises the unset case.
 func TestRouterOptionsRequirePacingRates(t *testing.T) {
-	var o RouterOptions
+	o := RouterOptions{SigDomain: atypes.TestSigDomain}
 	require.Error(t, o.Validate())
 
 	o.MaxDialRate = rate.Every(10 * time.Second)
@@ -35,4 +38,23 @@ func TestRouterOptionsRequirePacingRates(t *testing.T) {
 	o.MaxAcceptRate = rate.Every(0)
 	require.Equal(t, rate.Inf, o.maxAcceptRate())
 	require.NoError(t, o.Validate())
+}
+
+func TestRouterOptionsRequireTheSigDomainOfTheGigaDataState(t *testing.T) {
+	rng := utils.TestRng()
+	committee, _ := atypes.GenCommittee(rng, 1)
+	state, _ := testDataState(t, committee)
+	cfg := testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng))))
+	giga, err := NewGigaFullnodeRouter(&cfg, makeKey(rng), state, newTestSigner(1, 0))
+	require.NoError(t, err)
+	o := RouterOptions{
+		MaxDialRate:   rate.Inf,
+		MaxAcceptRate: rate.Inf,
+		Giga:          utils.Some[GigaRouter](giga),
+		SigDomain:     state.SigDomain(),
+	}
+	require.NoError(t, o.Validate())
+
+	o.SigDomain = atypes.OtherTestSigDomain
+	require.Error(t, o.Validate())
 }

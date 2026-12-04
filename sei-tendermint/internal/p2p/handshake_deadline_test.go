@@ -9,6 +9,7 @@ import (
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -44,6 +45,7 @@ func TestRouter_InboundNodeInfoBoundedByHandshakeDeadline(t *testing.T) {
 			MaxDialRate:              rate.Every(10 * time.Second),
 			// Short, so the test fails fast rather than waiting out the 10s default.
 			HandshakeTimeout: utils.Some(100 * time.Millisecond),
+			SigDomain:        atypes.TestSigDomain,
 		},
 	)
 	require.NoError(t, err)

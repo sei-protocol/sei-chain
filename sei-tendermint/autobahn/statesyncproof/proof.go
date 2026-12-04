@@ -41,16 +41,16 @@ func (p *Proof) AppQC() *types.AppQC {
 }
 
 // Verify returns an error unless the AppQC is for the road block, the road block verifies against
-// ep, and a quorum of the committee of ep signed the AppQC.
-func (p *Proof) Verify(ep *types.Epoch) error {
+// ep, and a quorum of the committee of ep signed the AppQC. Signatures are checked under domain.
+func (p *Proof) Verify(domain types.SigDomain, ep *types.Epoch) error {
 	if err := p.appQC.Proposal().Verify(p.block.QC().QC()); err != nil {
 		return fmt.Errorf("AppQC does not match road block: %w", err)
 	}
 	// A restoring node holds no road block before this one, so it has no parent to check against.
-	if err := p.block.VerifyWithoutParent(ep); err != nil {
+	if err := p.block.VerifyWithoutParent(domain, ep); err != nil {
 		return fmt.Errorf("road block: %w", err)
 	}
-	if err := p.appQC.Verify(ep.Committee()); err != nil {
+	if err := p.appQC.Verify(domain, ep.Committee()); err != nil {
 		return fmt.Errorf("AppQC: %w", err)
 	}
 	return nil

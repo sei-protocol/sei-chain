@@ -141,7 +141,7 @@ func newState(
 		return nil, fmt.Errorf("avail.NewState: %w", err)
 	}
 
-	initialInner, err := newInner(persistedData, availState.ConsensusSpec().Load(), cfg.Key.Public())
+	initialInner, err := newInner(persistedData, availState.ConsensusSpec().Load(), data.SigDomain(), cfg.Key.Public())
 	if err != nil {
 		_ = availState.Close()
 		return nil, fmt.Errorf("newInner: %w", err)
@@ -280,7 +280,7 @@ func (s *State) PushPrepareVote(ctx context.Context, vote *types.Signed[*types.P
 		if err := verifyVoteEpoch(ep, vote.Key(), view); err != nil {
 			return err
 		}
-		if err := vote.VerifySig(); err != nil {
+		if err := vote.VerifySig(s.sigDomain()); err != nil {
 			return fmt.Errorf("vote.VerifySig(): %w", err)
 		}
 		return nil
@@ -296,7 +296,7 @@ func (s *State) PushCommitVote(ctx context.Context, vote *types.Signed[*types.Co
 		if err := verifyVoteEpoch(ep, vote.Key(), view); err != nil {
 			return err
 		}
-		if err := vote.VerifySig(); err != nil {
+		if err := vote.VerifySig(s.sigDomain()); err != nil {
 			return fmt.Errorf("vote.VerifySig(): %w", err)
 		}
 		return nil
@@ -307,7 +307,7 @@ func (s *State) PushCommitVote(ctx context.Context, vote *types.Signed[*types.Co
 // A vote from an earlier epoch is ignored.
 func (s *State) PushTimeoutVote(ctx context.Context, vote *types.FullTimeoutVote) error {
 	return s.pushPhaseVote(ctx, vote.View().EpochIndex, &s.timeoutVotes, func(ep *types.Epoch) error {
-		if err := vote.Verify(ep); err != nil {
+		if err := vote.Verify(s.sigDomain(), ep); err != nil {
 			return fmt.Errorf("vote.Verify(): %w", err)
 		}
 		return nil
@@ -317,6 +317,9 @@ func (s *State) PushTimeoutVote(ctx context.Context, vote *types.FullTimeoutVote
 // Data is the underlying data state.
 func (s *State) Data() *data.State   { return s.avail.Data() }
 func (s *State) Avail() *avail.State { return s.avail }
+
+// sigDomain returns the signing domain under which the State checks every signature.
+func (s *State) sigDomain() types.SigDomain { return s.avail.Data().SigDomain() }
 
 // Constructs new proposals.
 func (s *State) runPropose(ctx context.Context) error {

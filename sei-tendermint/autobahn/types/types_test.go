@@ -163,7 +163,7 @@ func TestNewTimeoutQC_MixedPrepareQCs(t *testing.T) {
 	if got.View() != view {
 		t.Fatalf("LatestPrepareQC.View() = %v, want %v", got.View(), view)
 	}
-	if err := tqc.Verify(ep, utils.None[*CommitQC]()); err != nil {
+	if err := tqc.Verify(TestSigDomain, ep, utils.None[*CommitQC]()); err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
 }
@@ -185,7 +185,7 @@ func TestNewTimeoutQC_AllNone(t *testing.T) {
 	if tqc.LatestPrepareQC().IsPresent() {
 		t.Fatal("LatestPrepareQC should be None when no vote carries one")
 	}
-	if err := tqc.Verify(ep, utils.None[*CommitQC]()); err != nil {
+	if err := tqc.Verify(TestSigDomain, ep, utils.None[*CommitQC]()); err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
 }
@@ -220,7 +220,7 @@ func TestTimeoutQCVerify_HighestPrepareQCSelected(t *testing.T) {
 	if got.View() != wantView {
 		t.Fatalf("LatestPrepareQC.View() = %v, want %v", got.View(), wantView)
 	}
-	if err := tqc.Verify(ep, utils.None[*CommitQC]()); err != nil {
+	if err := tqc.Verify(TestSigDomain, ep, utils.None[*CommitQC]()); err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
 }

@@ -73,8 +73,8 @@ func (m *FullTimeoutVote) View() View {
 	return m.vote.Msg().View()
 }
 
-// Verify verifies the FullTimeoutVote against the epoch.
-func (m *FullTimeoutVote) Verify(ep *Epoch) error {
+// Verify verifies the FullTimeoutVote against the epoch, with signatures checked under domain.
+func (m *FullTimeoutVote) Verify(domain SigDomain, ep *Epoch) error {
 	if err := m.vote.Msg().Verify(ep); err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func (m *FullTimeoutVote) Verify(ep *Epoch) error {
 	if !c.HasReplica(m.vote.Key()) {
 		return fmt.Errorf("%q is not a replica", m.vote.Key())
 	}
-	if err := m.vote.VerifySig(); err != nil {
+	if err := m.vote.VerifySig(domain); err != nil {
 		return err
 	}
 	if want, ok := m.vote.Msg().latestPrepareQCView().Get(); ok {
@@ -94,7 +94,7 @@ func (m *FullTimeoutVote) Verify(ep *Epoch) error {
 		// If it is, we can skip duplicated verification.
 		// A timeout vote can arrive before its parent CommitQC, so the parent is not checked here.
 		// TimeoutQC.Verify checks it for the PrepareQC that the reproposal re-signs.
-		if err := pQC.verifyWithoutParent(ep); err != nil {
+		if err := pQC.verifyWithoutParent(domain, ep); err != nil {
 			return fmt.Errorf("latestPrepareQC: %w", err)
 		}
 		if got := pQC.View(); got != want {
@@ -149,10 +149,11 @@ func (m *TimeoutQC) LatestPrepareQC() utils.Option[*PrepareQC] {
 	return m.latestPrepareQC
 }
 
-// Verify verifies the TimeoutQC against the epoch and the previous CommitQC.
+// Verify verifies the TimeoutQC against the epoch and the previous CommitQC, with signatures
+// checked under domain.
 // Verifying TimeoutQC should NOT require previous TimeoutQC,
 // since observing prior TimeoutQCs is not required in the pb.
-func (m *TimeoutQC) Verify(ep *Epoch, prev utils.Option[*CommitQC]) error {
+func (m *TimeoutQC) Verify(domain SigDomain, ep *Epoch, prev utils.Option[*CommitQC]) error {
 	view := m.View()
 	if err := m.votes[0].Msg().Verify(ep); err != nil {
 		return err
@@ -174,7 +175,7 @@ func (m *TimeoutQC) Verify(ep *Epoch, prev utils.Option[*CommitQC]) error {
 		if !c.HasReplica(v.Key()) {
 			return fmt.Errorf("%q is not a replica", v.Key())
 		}
-		if err := v.VerifySig(); err != nil {
+		if err := v.VerifySig(domain); err != nil {
 			return err
 		}
 	}
@@ -202,7 +203,7 @@ func (m *TimeoutQC) Verify(ep *Epoch, prev utils.Option[*CommitQC]) error {
 			return fmt.Errorf("latestPrepareQC view number mismatch, got %v, want %v", got, want)
 		}
 		// The reproposal re-signs this header, so it must follow the previous road block.
-		if err := pQC.Verify(ep, prev); err != nil {
+		if err := pQC.Verify(domain, ep, prev); err != nil {
 			return fmt.Errorf("latestPrepareQC: %w", err)
 		}
 	} else {

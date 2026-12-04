@@ -47,7 +47,7 @@ func TestVerifyAcceptsAProofOfTheEpochCommittee(t *testing.T) {
 	proof, err := Decode(encoded, epoch.RoadRange().First)
 	require.NoError(t, err)
 
-	require.NoError(t, proof.Verify(epoch))
+	require.NoError(t, proof.Verify(types.TestSigDomain, epoch))
 }
 
 func TestVerifyAcceptsAProofAboveTheFirstRoad(t *testing.T) {
@@ -62,7 +62,21 @@ func TestVerifyAcceptsAProofAboveTheFirstRoad(t *testing.T) {
 	proof, err := Decode(encoded, qc.Height())
 	require.NoError(t, err)
 
-	require.NoError(t, proof.Verify(epoch))
+	require.NoError(t, proof.Verify(types.TestSigDomain, epoch))
+}
+
+func TestVerifyAcceptsAProofOfItsSigDomain(t *testing.T) {
+	rng := utils.TestRng()
+	domain := types.OtherTestSigDomain
+	committee, keys := types.GenCommittee(rng, 4)
+	keys = types.KeysInDomain(domain, keys...)
+	epoch := types.GenEpochWithCommittee(rng, committee)
+	encoded, err := EncodeWithKeysForTesting(rng, epoch, keys, []byte{1, 2, 3})
+	require.NoError(t, err)
+	proof, err := Decode(encoded, epoch.RoadRange().First)
+	require.NoError(t, err)
+
+	require.NoError(t, proof.Verify(domain, epoch))
 }
 
 func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
@@ -75,7 +89,7 @@ func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
 	require.NoError(t, err)
 	other, _ := types.GenCommittee(rng, 4)
 
-	require.Error(t, proof.Verify(types.NewEpoch(epoch.EpochIndex(), epoch.RoadRange(), other)))
+	require.Error(t, proof.Verify(types.TestSigDomain, types.NewEpoch(epoch.EpochIndex(), epoch.RoadRange(), other)))
 }
 
 func TestVerifyRejectsAnAppQCBelowQuorum(t *testing.T) {
@@ -89,7 +103,7 @@ func TestVerifyRejectsAnAppQCBelowQuorum(t *testing.T) {
 	proof, err := Decode(encoded, epoch.RoadRange().First)
 	require.NoError(t, err)
 
-	require.Error(t, proof.Verify(epoch))
+	require.Error(t, proof.Verify(types.TestSigDomain, epoch))
 }
 
 func TestVerifyRejectsAnAppQCOfAnotherView(t *testing.T) {
@@ -103,7 +117,7 @@ func TestVerifyRejectsAnAppQCOfAnotherView(t *testing.T) {
 			// Decode rejects this file, so the proof is built directly.
 			proof := &Proof{block: types.NewRoadBlock(qc, blocks), appQC: appQC}
 
-			require.ErrorContains(t, proof.Verify(epoch), "AppQC does not match road block")
+			require.ErrorContains(t, proof.Verify(types.TestSigDomain, epoch), "AppQC does not match road block")
 		})
 	}
 }

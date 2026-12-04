@@ -14,13 +14,15 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-// stateSyncStartTest is a fullnode home and its giga config, with the switch on.
+// stateSyncStartTest is a fullnode home, its giga config with the switch on, and its genesis.
 type stateSyncStartTest struct {
 	conf   *config.Config
 	giga   gigaconfig.Config
 	layout AutobahnLayout
+	genDoc *types.GenesisDoc
 }
 
 func newStateSyncStartTest(t *testing.T) *stateSyncStartTest {
@@ -30,7 +32,7 @@ func newStateSyncStartTest(t *testing.T) *stateSyncStartTest {
 	giga.StateSync.Enabled = true
 	layout, err := ResolveAutobahnLayout(conf)
 	require.NoError(t, err)
-	return &stateSyncStartTest{conf: conf, giga: giga, layout: layout}
+	return &stateSyncStartTest{conf: conf, giga: giga, layout: layout, genDoc: genesisAt(1)}
 }
 
 // readStart runs readStateSyncStart on the home, as makeEVMApplication does.
@@ -38,7 +40,7 @@ func (s *stateSyncStartTest) readStart(t *testing.T) (stateSyncStart, error) {
 	t.Helper()
 	fc, _, err := loadAutobahnCommittee(s.conf.AutobahnConfigFile)
 	require.NoError(t, err)
-	return readStateSyncStart(s.conf, fc, s.giga, genesisAt(1))
+	return readStateSyncStart(s.conf, fc, s.giga, s.genDoc)
 }
 
 // mark writes the state sync restore marker for height and the restore anchor of height.
@@ -46,7 +48,7 @@ func (s *stateSyncStartTest) mark(t *testing.T, height int64) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(s.layout.RestoreMarkerFile, []byte(strconv.FormatInt(height, 10)+"\n"), 0o600))
 	require.NoError(t, WriteRestoredAppHash(
-		s.layout, s.conf.Mode, s.giga.Storage, genesisAt(1), testEVMChainID, height, [32]byte{1}))
+		s.layout, s.conf.Mode, s.giga.Storage, s.genDoc, testEVMChainID, height, [32]byte{1}))
 }
 
 // restore leaves the home as an import of road 1 leaves it, except for the state sync proof file:
@@ -173,6 +175,18 @@ func TestReadStateSyncStartRefusesAProofOfAnotherCommittee(t *testing.T) {
 
 	_, err := s.readStart(t)
 	require.Error(t, err)
+	require.FileExists(t, s.layout.RestoreMarkerFile)
+}
+
+func TestReadStateSyncStartRefusesAProofOfAnotherChain(t *testing.T) {
+	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 1))
+	s := newStateSyncStartTest(t)
+	s.genDoc.ChainID = "other"
+	s.restore(t, fixture)
+	s.writeProof(t, fixture.Proof)
+
+	_, err := s.readStart(t)
+	atypes.RequireBadSig(t, err)
 	require.FileExists(t, s.layout.RestoreMarkerFile)
 }
 

@@ -14,6 +14,7 @@ import (
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -288,6 +289,7 @@ func makeRouterOptions() *RouterOptions {
 		ResolveTimeout:   utils.Some(time.Hour),
 		DialTimeout:      utils.Some(time.Hour),
 		HandshakeTimeout: utils.Some(time.Hour),
+		SigDomain:        atypes.TestSigDomain,
 	}
 }
 
@@ -483,6 +485,72 @@ func TestRouter_dialPeer_Retry(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRouter_AcceptsGigaValidatorAuthOfItsSigDomain(t *testing.T) {
+	for _, routerDials := range []bool{true, false} {
+		t.Run(fmt.Sprintf("routerDials=%v", routerDials), func(t *testing.T) {
+			rng := utils.TestRng()
+			domain := atypes.OtherTestSigDomain
+			validatorKey := atypes.GenSecretKeyInDomain(rng, domain)
+			if err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+				opts := makeRouterOptions()
+				opts.SigDomain = domain
+				r := makeRouterWithOptions(rng, opts)
+				s.SpawnBg(func() error { return utils.IgnoreCancel(r.Run(ctx)) })
+				if err := r.WaitForStart(ctx); err != nil {
+					return err
+				}
+				sub := r.peerManager.Subscribe()
+
+				x := makeRouter(rng)
+				var conn tcp.Conn
+				if routerDials {
+					listener, err := tcp.Listen(x.Endpoint().AddrPort)
+					if err != nil {
+						return fmt.Errorf("tcp.Listen(): %w", err)
+					}
+					defer listener.Close()
+					if err := r.AddAddrs(TestAddress(x).NodeID, utils.Slice(TestAddress(x))); err != nil {
+						return fmt.Errorf("r.AddAddrs(): %w", err)
+					}
+					if conn, err = listener.AcceptOrClose(ctx); err != nil {
+						return fmt.Errorf("listener.AcceptOrClose(): %w", err)
+					}
+				} else {
+					var err error
+					if conn, err = tcp.Dial(ctx, r.Endpoint().AddrPort); err != nil {
+						return fmt.Errorf("tcp.Dial(): %w", err)
+					}
+				}
+				s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, conn.Run(ctx)) })
+				hConn, err := handshake(ctx, conn, handshakeSpec{
+					NodeKey:  x.privKey,
+					IsServer: routerDials,
+					Giga: utils.Some(gigaHandshakeSpec{
+						ValidatorKey: utils.Some(validatorKey),
+						EVMRPC:       testEVMRPCURL(),
+					}),
+				})
+				if err != nil {
+					return fmt.Errorf("handshake(): %w", err)
+				}
+				if _, err := exchangeNodeInfo(ctx, hConn, *x.nodeInfoProducer()); err != nil {
+					return fmt.Errorf("exchangeNodeInfo(): %w", err)
+				}
+				update, err := sub.Recv(ctx)
+				if err != nil {
+					return fmt.Errorf("sub.Recv(): %w", err)
+				}
+				if err := utils.TestDiff(TestAddress(x).NodeID, update.NodeID); err != nil {
+					return err
+				}
+				return utils.TestDiff(PeerStatusUp, update.Status)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

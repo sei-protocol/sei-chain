@@ -13,6 +13,7 @@ import (
 	"github.com/gogo/protobuf/proto"
 	gogotypes "github.com/gogo/protobuf/types"
 	dto "github.com/prometheus/client_model/go"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -310,6 +311,7 @@ func (n *TestNetwork) MakeNode(t *testing.T, opts TestNodeOptions) *TestNode {
 		MaxDialRate:              rate.Limit(30.),
 		MaxInbound:               opts.MaxConnected,
 		MaxOutbound:              opts.MaxConnected,
+		SigDomain:                atypes.TestSigDomain,
 	}
 	if opts.SelfAddress {
 		routerOpts.SelfAddress = utils.Some(endpoint.NodeAddress(nodeID))

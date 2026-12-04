@@ -75,8 +75,8 @@ type loadedState struct {
 	blocks    map[types.LaneID][]persist.LoadedBlock
 }
 
-// newInner restores WAL records under the anchor's epochs.
-func newInner(anchor data.Anchor, genesisTimestamp time.Time, loaded *loadedState) (*inner, error) {
+// newInner restores WAL records under the anchor's epochs, checking signatures under domain.
+func newInner(anchor data.Anchor, genesisTimestamp time.Time, domain types.SigDomain, loaded *loadedState) (*inner, error) {
 	first := anchor.NextHeight()
 	epoch := anchor.EpochAt(first).OrPanic("anchor first road epoch")
 	roads := newQueue[types.RoadHeight, *road]()
@@ -100,7 +100,7 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, loaded *loadedStat
 		if !ok {
 			return nil, fmt.Errorf("persisted commitQC %d is outside anchor epochs", qc.Height())
 		}
-		if err := qc.Verify(ep, i.lastCommitQC()); err != nil {
+		if err := qc.Verify(domain, ep, i.lastCommitQC()); err != nil {
 			return nil, fmt.Errorf("persisted commitQC %d verify: %w", qc.Height(), err)
 		}
 		i.roads.pushBack(newRoad(qc, ep))

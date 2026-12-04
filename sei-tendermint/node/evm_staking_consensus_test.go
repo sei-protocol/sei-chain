@@ -39,11 +39,13 @@ const stakingNetworkSelfDelegation = 25
 // stakingNetworkValidator is one validator of an in-process Autobahn network,
 // built from its autobahn config as makeNode builds a validator.
 type stakingNetworkValidator struct {
-	key      atypes.SecretKey
+	key      ed25519.SecretKey
 	operator testAccount
 	app      abevm.Application
 	router   *p2p.GigaRouterCommon
 	blocks   *ablockstore.Store
+	// sigDomain is the signing domain of the genesis chain.
+	sigDomain atypes.SigDomain
 	// firstRoad is the first road of epoch 0.
 	firstRoad atypes.RoadHeight
 	// run runs the validator's p2p router, consensus and execution until ctx
@@ -74,13 +76,13 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 	var nodeKeys []types.NodeKey
 	for i := range 4 {
 		v := &stakingNetworkValidator{
-			key:      atypes.SecretKeyFromED25519(ed25519.TestSecretKey(fmt.Appendf(nil, "staking-network-validator-%d", i))),
+			key:      ed25519.TestSecretKey(fmt.Appendf(nil, "staking-network-validator-%d", i)),
 			operator: newTestAccount(t, fmt.Sprintf("staking-network-operator-%d", i)),
 		}
 		nodeKey := makeTestNodeKey(fmt.Appendf(nil, "staking-network-node-%d", i))
 		addr := tcp.TestReserveAddr()
 		entries = append(entries, config.AutobahnValidator{
-			ValidatorKey: v.key.Public(),
+			ValidatorKey: v.public(),
 			NodeKey:      p2p.NodeSecretKey(nodeKey).Public(),
 			Address:      tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
 			EVMVoter:     utils.Some(common.BigToAddress(big.NewInt(int64(0xc0 + i)))),
@@ -152,7 +154,11 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	first, err := registry.Epoch(0)
 	require.NoError(t, err)
 
+	sigDomain, err := atypes.NewSigDomain(genDoc.ChainID)
+	require.NoError(t, err)
+
 	v.app, v.router, v.blocks, v.firstRoad = app, giga.Common(), manager.BlockStore(), first.RoadRange().First
+	v.sigDomain = sigDomain
 	v.run = func(ctx context.Context) error {
 		return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			s.SpawnBgNamed("p2p", func() error { return utils.IgnoreCancel(router.Run(ctx)) })
@@ -161,6 +167,11 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 			return nil
 		})
 	}
+}
+
+// public returns the Autobahn public key of v.
+func (v *stakingNetworkValidator) public() atypes.PublicKey {
+	return utils.OrPanic1(atypes.PublicKeyFromBytes(v.key.Public().Bytes()))
 }
 
 // runningValidator is a validator running in a scope.
@@ -255,7 +266,7 @@ func (v *stakingNetworkValidator) stagedOperations(ctx context.Context, delegato
 func (net *stakingNetwork) weights(weight ...uint64) map[atypes.PublicKey]uint64 {
 	weights := map[atypes.PublicKey]uint64{}
 	for i, v := range net.validators {
-		weights[v.key.Public()] = weight[i]
+		weights[v.public()] = weight[i]
 	}
 	return weights
 }
@@ -297,7 +308,7 @@ func (v *stakingNetworkValidator) quorumsHeld(ctx context.Context, road atypes.R
 	if err := utils.TestDiff(want, committeeWeights(e)); err != nil {
 		return nil, fmt.Errorf("its epoch's committee: %w", err)
 	}
-	if err := qc.Verify(e, utils.Some(parent.QC())); err != nil {
+	if err := qc.Verify(v.sigDomain, e, utils.Some(parent.QC())); err != nil {
 		return nil, fmt.Errorf("does not verify against its epoch: %w", err)
 	}
 	var held []string
@@ -306,7 +317,7 @@ func (v *stakingNetworkValidator) quorumsHeld(ctx context.Context, road atypes.R
 		if err != nil {
 			return nil, err
 		}
-		if qc.Verify(other, utils.Some(parent.QC())) == nil {
+		if qc.Verify(v.sigDomain, other, utils.Some(parent.QC())) == nil {
 			held = append(held, name)
 		}
 	}

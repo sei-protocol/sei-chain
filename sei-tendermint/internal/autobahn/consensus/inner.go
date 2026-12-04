@@ -60,7 +60,7 @@
 //   - TimeoutQC.View().Height != Index
 //   - WAL Index ahead of ConsensusSpec: ErrAvailBehindConsensus
 //   - Spec ahead of WAL Index: advance to spec, discard per-view WAL state
-//   - Equal Index: keep WAL votes/QCs if persistedInner.Verify(spec, self) passes
+//   - Equal Index: keep WAL votes/QCs if persistedInner.Verify(domain, spec, self) passes
 //     (e.g. reject future-view votes, TimeoutQC height ≠ spec.Height(),
 //     bad signatures, CommitVote without PrepareQC)
 //
@@ -112,11 +112,12 @@ func (i inner) View() types.View {
 // newInner restores consensus state from avail's ConsensusSpec. The tip CommitQC
 // and next-view epoch always come from the spec. The WAL is kept only for
 // same-view votes / TimeoutQC / PrepareQC when Index matches spec.Height(); local
-// votes must be signed by self. Returns ErrAvailBehindConsensus when WAL Index
-// is ahead of the spec.
+// votes must be signed by self, and all signatures are checked under domain.
+// Returns ErrAvailBehindConsensus when WAL Index is ahead of the spec.
 func newInner(
 	loaded utils.Option[*pb.PersistedInner],
 	spec types.ConsensusSpec,
+	domain types.SigDomain,
 	self types.PublicKey,
 ) (inner, error) {
 	var persisted persistedInner
@@ -138,7 +139,7 @@ func newInner(
 
 	if specViewHeight == persistedViewHeight {
 		// Same view: keep WAL votes / view QCs; CommitQC+epoch from the spec.
-		if err := persisted.Verify(spec, self); err != nil {
+		if err := persisted.Verify(domain, spec, self); err != nil {
 			return inner{}, err
 		}
 		logger.Info("restored consensus state", "state", innerProtoConv.Encode(&persisted))
@@ -194,7 +195,7 @@ func (s *State) pushTimeoutQC(ctx context.Context, qc *types.TimeoutQC) error {
 		return nil
 	}
 	// Verify checks the invariant: TimeoutQC.View().Height == CommitQC.Height + 1
-	if err := qc.Verify(i.spec.Epoch, i.spec.CommitQC); err != nil {
+	if err := qc.Verify(s.sigDomain(), i.spec.Epoch, i.spec.CommitQC); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
 	var leader types.PublicKey
@@ -229,7 +230,7 @@ func (s *State) pushProposal(ctx context.Context, proposal *types.FullProposal) 
 	if vs.View() != proposal.View() {
 		return nil
 	}
-	if err := proposal.Verify(vs, s.cfg.ProposalTimeout); err != nil {
+	if err := proposal.Verify(s.sigDomain(), vs, s.cfg.ProposalTimeout); err != nil {
 		return fmt.Errorf("proposal.Verify(): %w", err)
 	}
 	// Update.
@@ -256,7 +257,7 @@ func (s *State) pushPrepareQC(ctx context.Context, qc *types.PrepareQC) error {
 	if vs.View() != qc.View() {
 		return nil
 	}
-	if err := qc.Verify(vs.Epoch, vs.CommitQC); err != nil {
+	if err := qc.Verify(s.sigDomain(), vs.Epoch, vs.CommitQC); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
 	// Update.

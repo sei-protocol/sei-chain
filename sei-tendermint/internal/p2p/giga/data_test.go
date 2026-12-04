@@ -38,7 +38,7 @@ func defaultViewTimeout(view types.View) time.Duration { return time.Hour }
 func newTestNode(t testing.TB, registry *epoch.TestRegistry, cfg *consensus.Config) *testNode {
 	cfg.PersistentStateDir = utils.None[string]()
 	store := blockstore.NewTestStore(t)
-	dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store)
+	dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
 	if err != nil {
 		panic(fmt.Sprintf("data.NewState: %v", err))
 	}

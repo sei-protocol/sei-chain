@@ -42,7 +42,12 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 
 	ctx := t.Context()
 	rng := utils.TestRng()
-	_, keys := atypes.GenCommittee(rng, 4)
+	// The validator keys sign under the domain of the genesis chain ID, which is not
+	// atypes.TestSigDomain, so a node that verifies consensus votes under any other domain
+	// finalizes nothing.
+	chainID := "giga-router-test"
+	domain := utils.OrPanic1(atypes.NewSigDomain(chainID))
+	keys := rng.GenSliceN(4, func(rng utils.Rng) atypes.SecretKey { return atypes.GenSecretKeyInDomain(rng, domain) })
 	var cfgs []*testNodeCfg
 	for _, key := range keys {
 		cfgs = append(cfgs, &testNodeCfg{
@@ -56,7 +61,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 		addrs[cfg.validatorKey.Public()] = cfg.GigaNodeAddr()
 	}
 	genDoc := &types.GenesisDoc{
-		ChainID:         "giga-router-test",
+		ChainID:         chainID,
 		InitialHeight:   rng.Int63n(100000) + 1,
 		AppState:        testAppStateJSON(rng),
 		ConsensusParams: testGigaConsensusParams(),
@@ -101,7 +106,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			}
 			signer := newTestSigner(proxyApp.EvmChainID(), 0)
 			executor := newTestExecutor(&commonCfg, genDoc, blockStore, signer)
-			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, domain)
 			if err != nil {
 				return fmt.Errorf("BuildDataState[%v]: %w", i, err)
 			}
@@ -135,6 +140,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 					MaxAcceptRate:            rate.Inf,
 					MaxDialRate:              rate.Limit(30),
 					Giga:                     utils.Some[GigaRouter](giga),
+					SigDomain:                domain,
 				},
 			)
 			if err != nil {
@@ -309,7 +315,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		EnableEvmProxy:     true,
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
-	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, atypes.TestSigDomain)
 	require.NoError(t, err)
 
 	router, err := NewGigaValidatorRouter(&GigaValidatorConfig{

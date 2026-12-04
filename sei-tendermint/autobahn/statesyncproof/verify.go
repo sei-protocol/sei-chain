@@ -8,8 +8,9 @@ import (
 )
 
 // DecodeAndVerify decodes the state sync proof file data of road and verifies it against the epoch of
-// road in registry. It returns the proof and the app hash that its AppQC signs.
-func DecodeAndVerify(registry *types.EpochRegistry, data []byte, road types.RoadHeight) (*Proof, [32]byte, error) {
+// road in registry, with signatures checked under domain. It returns the proof and the app hash that
+// its AppQC signs.
+func DecodeAndVerify(domain types.SigDomain, registry *types.EpochRegistry, data []byte, road types.RoadHeight) (*Proof, [32]byte, error) {
 	ep, err := epochOfRoad(registry, road)
 	if err != nil {
 		return nil, [32]byte{}, err
@@ -18,7 +19,7 @@ func DecodeAndVerify(registry *types.EpochRegistry, data []byte, road types.Road
 	if err != nil {
 		return nil, [32]byte{}, fmt.Errorf("decode the state sync proof file of road %d: %w", road, err)
 	}
-	if err := proof.Verify(ep); err != nil {
+	if err := proof.Verify(domain, ep); err != nil {
 		return nil, [32]byte{}, fmt.Errorf("verify the state sync proof file of road %d against epoch %d: %w", road, ep.EpochIndex(), err)
 	}
 	appHash := proof.AppQC().Proposal().AppHash()

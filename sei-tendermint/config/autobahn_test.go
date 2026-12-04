@@ -198,7 +198,7 @@ func testSei(n int64) hexutil.U256 {
 func stakedAutobahnFileConfig() AutobahnFileConfig {
 	fc := governedAutobahnFileConfig()
 	for i := range fc.Validators {
-		fc.Validators[i].ValidatorKey = atypes.SecretKeyFromED25519(ed25519.TestSecretKey([]byte{byte(i)})).Public()
+		fc.Validators[i].ValidatorKey = atypes.SecretKeyFromED25519(ed25519.TestSecretKey([]byte{byte(i)}), atypes.TestSigDomain).Public()
 		fc.Validators[i].EVMStake = utils.Some(EVMGenesisStake{
 			Operator:          common.BigToAddress(big.NewInt(int64(0xa1 + i))),
 			SelfDelegation:    testSei(int64(30 - 10*i)),

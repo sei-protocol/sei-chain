@@ -13,8 +13,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-var autobahnTag = utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
-
 // Msg is the interface for all messages signable by a stream node.
 type Msg interface{ asMsg() *pb.Msg }
 
@@ -74,13 +72,19 @@ func NewHashed[T Msg](msg T) *Hashed[T] {
 	}
 }
 
-// SecretKey is the secret key of the validator.
-type SecretKey struct{ key ed25519.SecretKey }
-
-// SecretKeyFromED25519 constructs a SecretKey from an ed25519.SecretKey.
-func SecretKeyFromED25519(key ed25519.SecretKey) SecretKey {
-	return SecretKey{key: key}
+// SecretKey is the secret key of the validator, bound to the signing domain of its chain.
+type SecretKey struct {
+	key    ed25519.SecretKey
+	domain SigDomain
 }
+
+// SecretKeyFromED25519 constructs a SecretKey that signs under domain.
+func SecretKeyFromED25519(key ed25519.SecretKey, domain SigDomain) SecretKey {
+	return SecretKey{key: key, domain: domain}
+}
+
+// SigDomain returns the signing domain of the key.
+func (k SecretKey) SigDomain() SigDomain { return k.domain }
 
 // Public returns the public key corresponding to the secret key.
 func (k SecretKey) Public() PublicKey {
@@ -157,14 +161,15 @@ func (k SecretKey) String() string {
 // GoString returns a log-safe representation of the secret key.
 func (k SecretKey) GoString() string { return k.String() }
 
-// Sign signs a message.
+// Sign signs a message under the domain of the key. It panics for a key with the empty SigDomain.
 func (k SecretKey) Sign[T Msg](msg T) *Signed[T] {
+	tag := utils.OrPanic1(k.domain.checkTag())
 	hMsg := NewHashed(msg)
 	return &Signed[T]{
 		hashed: hMsg,
 		sig: &Signature{
 			key: k.Public(),
-			sig: k.key.SignWithTag(autobahnTag, hMsg.hash[:]),
+			sig: k.key.SignWithTag(tag, hMsg.hash[:]),
 		},
 	}
 }
@@ -195,13 +200,17 @@ func (m *Signed[T]) Sig() *Signature { return m.sig }
 // Key returns the key whish signed the message.
 func (m *Signed[T]) Key() PublicKey { return m.sig.key }
 
-// VerifySig verifies the cryptographic signature.
-func (m *Signed[T]) VerifySig() error {
-	return m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig)
+// VerifySig verifies the cryptographic signature under domain.
+func (m *Signed[T]) VerifySig(domain SigDomain) error {
+	tag, err := domain.checkTag()
+	if err != nil {
+		return err
+	}
+	return m.sig.key.key.VerifyWithTag(tag, m.hashed.hash[:], m.sig.sig)
 }
 
-// verifyQC verifies a slice of signatures and checks if they form a quorum.
-func (m *Hashed[T]) verifyQC(c *Committee, quorumWeight uint64, sigs []*Signature) error {
+// verifyQC verifies a slice of signatures under domain and checks if they form a quorum.
+func (m *Hashed[T]) verifyQC(domain SigDomain, c *Committee, quorumWeight uint64, sigs []*Signature) error {
 	done := map[PublicKey]struct{}{}
 	weight := uint64(0)
 	for _, sig := range sigs {
@@ -214,7 +223,7 @@ func (m *Hashed[T]) verifyQC(c *Committee, quorumWeight uint64, sigs []*Signatur
 		if !c.HasReplica(sm.Key()) {
 			return fmt.Errorf("%q is not a replica", sm.Key())
 		}
-		if err := sm.VerifySig(); err != nil {
+		if err := sm.VerifySig(domain); err != nil {
 			return err
 		}
 	}

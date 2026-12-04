@@ -14,6 +14,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/node"
@@ -237,6 +238,19 @@ func TestImportRejectsAProofOfAnotherCommittee(t *testing.T) {
 	err = runImport(t.Context(), tg, bytesSource(archive), io.Discard)
 
 	require.ErrorContains(t, err, "verify the archived state sync proof file")
+	requireUntouched(t, tg)
+}
+
+func TestImportRejectsAProofOfAnotherChain(t *testing.T) {
+	p := newProducer(t)
+	height := p.commit(t, 1)
+	tg := freshHome(t)
+	tg.chainID = "chain-b"
+	tg.genDoc.ChainID = tg.chainID
+
+	err := runImport(t.Context(), tg, bytesSource(p.archive(t, tg.chainID, height)), io.Discard)
+
+	atypes.RequireBadSig(t, err)
 	requireUntouched(t, tg)
 }
 

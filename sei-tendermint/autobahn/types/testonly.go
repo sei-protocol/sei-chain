@@ -2,9 +2,11 @@ package types
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
+	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -16,6 +18,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
 // testViewTimeout is the genesis view timeout. The accepted range is
@@ -94,9 +97,37 @@ func GenPublicKey(rng utils.Rng) PublicKey {
 	return GenSecretKey(rng).Public()
 }
 
-// GenSecretKey generates a random SecretKey.
+// TestSigDomain is the signing domain of the keys that GenSecretKey generates.
+var TestSigDomain = utils.OrPanic1(NewSigDomain("test"))
+
+// OtherTestSigDomain is the signing domain of a second test chain, different from TestSigDomain.
+var OtherTestSigDomain = utils.OrPanic1(NewSigDomain("other"))
+
+// RequireBadSig fails the test unless err reports a signature that does not verify. Call it from
+// the main test goroutine only.
+func RequireBadSig(t *testing.T, err error) {
+	t.Helper()
+	_, ok := errors.AsType[ed25519.ErrBadSig](err)
+	require.True(t, ok, "want ed25519.ErrBadSig, got %v", err)
+}
+
+// GenSecretKey generates a random SecretKey that signs under TestSigDomain.
 func GenSecretKey(rng utils.Rng) SecretKey {
-	return SecretKey{key: ed25519.TestSecretKey(utils.GenBytes(rng, 32))}
+	return GenSecretKeyInDomain(rng, TestSigDomain)
+}
+
+// GenSecretKeyInDomain generates a random SecretKey that signs under domain.
+func GenSecretKeyInDomain(rng utils.Rng, domain SigDomain) SecretKey {
+	return SecretKey{key: ed25519.TestSecretKey(utils.GenBytes(rng, 32)), domain: domain}
+}
+
+// KeysInDomain returns keys with the same ed25519 keys as keys, bound to domain.
+func KeysInDomain(domain SigDomain, keys ...SecretKey) []SecretKey {
+	out := make([]SecretKey, len(keys))
+	for i, k := range keys {
+		out[i] = SecretKeyFromED25519(k.key, domain)
+	}
+	return out
 }
 
 // GenCommittee generates a random Committee of the given size.
@@ -134,9 +165,9 @@ func TestKeysWithWeight(c *Committee, keys []SecretKey, minWeight uint64) []Secr
 }
 
 // TestSecretKey creates a SecretKey for testing purposes.
-// It uses NodeID as the seed of the secret key.
+// It uses NodeID as the seed of the secret key and signs under TestSigDomain.
 func TestSecretKey(nodeID NodeID) SecretKey {
-	return SecretKey{key: ed25519.TestSecretKey([]byte(nodeID))}
+	return SecretKey{key: ed25519.TestSecretKey([]byte(nodeID)), domain: TestSigDomain}
 }
 
 // GenLaneID generates a random LaneID (random validator, random joined).

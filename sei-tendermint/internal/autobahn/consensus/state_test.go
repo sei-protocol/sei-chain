@@ -10,6 +10,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
@@ -869,7 +871,7 @@ func TestRunPropose(t *testing.T) {
 				if got := p.Header().NumBlocks() > 0; got != withLaneQC {
 					return fmt.Errorf("proposal has lane blocks = %v, want %v", got, withLaneQC)
 				}
-				if err := p.Verify(e.vs, e.s.cfg.ProposalTimeout); err != nil {
+				if err := p.Verify(types.TestSigDomain, e.vs, e.s.cfg.ProposalTimeout); err != nil {
 					return fmt.Errorf("proposal.Verify(): %w", err)
 				}
 				return nil
@@ -916,7 +918,7 @@ func TestRunPropose(t *testing.T) {
 			if !p.TimeoutQC().IsPresent() {
 				return fmt.Errorf("reproposal missing TimeoutQC")
 			}
-			if err := p.Verify(vs, e.s.cfg.ProposalTimeout); err != nil {
+			if err := p.Verify(types.TestSigDomain, vs, e.s.cfg.ProposalTimeout); err != nil {
 				return fmt.Errorf("proposal.Verify(): %w", err)
 			}
 			return nil
@@ -1473,7 +1475,7 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if err := qc.Verify(ep, previous); err != nil {
+				if err := qc.Verify(types.TestSigDomain, ep, previous); err != nil {
 					return err
 				}
 				if len(qc.Headers()) != 0 {
@@ -1507,4 +1509,39 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	other := types.OtherTestSigDomain
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: other}, blockstore.NewTestStore(t)))
+	s := utils.OrPanic1(NewState(&Config{
+		SpecLimiter:        TestSpecLimiter(),
+		Key:                types.KeysInDomain(other, keys...)[0],
+		ViewTimeout:        hourTimeout,
+		ProposalTimeout:    time.Hour,
+		PersistentStateDir: utils.None[string](),
+	}, ds))
+	vs := s.myView.Load()
+	p := types.GenProposalForEpoch(rng, vs.Epoch, vs.View())
+	for name, push := range map[string]func() error{
+		"PrepareVote": func() error { return s.PushPrepareVote(ctx, keys[1].Sign(types.NewPrepareVote(p))) },
+		"CommitVote": func() error {
+			return s.PushCommitVote(ctx, keys[1].Sign(types.NewCommitVote(types.BuildPrepareQC(keys, p))))
+		},
+		"TimeoutVote": func() error {
+			return s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(keys[1], vs.View(), utils.None[*types.PrepareQC]()))
+		},
+		"Proposal":  func() error { return s.PushProposal(ctx, makeFullProposal(rng, keys, vs, true)) },
+		"PrepareQC": func() error { return s.pushPrepareQC(ctx, makePrepareQC(keys, p)) },
+		"TimeoutQC": func() error {
+			return s.PushTimeoutQC(ctx, makeTimeoutQC(keys, vs.View(), utils.None[*types.PrepareQC]()))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			types.RequireBadSig(t, push())
+		})
+	}
 }
