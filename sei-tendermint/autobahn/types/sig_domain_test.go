@@ -129,7 +129,7 @@ func TestVerifyIsBoundToSigDomain(t *testing.T) {
 			votes = append(votes, NewFullTimeoutVote(k, fresh.View(), utils.None[*PrepareQC]()))
 		}
 		vs := ViewSpec{ConsensusSpec: fresh.ConsensusSpec, TimeoutQC: utils.Some(NewTimeoutQC(votes))}
-		fp := utils.OrPanic1(NewProposal(leaderKey(ep.Committee(), other, vs.View()), vs, vs.NextTimestamp(), nil))
+		fp := utils.OrPanic1(NewProposal(leaderKey(ep.Committee(), other, vs.View()), vs, vs.NextTimestamp(), oneBlockLaneQCMap(vs, other)))
 		require.NoError(t, fp.Verify(OtherTestSigDomain, vs, testViewTimeout))
 		RequireBadSig(t, fp.Verify(TestSigDomain, vs, testViewTimeout))
 	})
