@@ -191,14 +191,7 @@ func buildCachedMemKeyDiskTable(
 		return nil, err
 	}
 
-	writeCache := util.NewFIFOCache[string, []byte](500, func(k string, v []byte) uint64 {
-		return uint64(len(k) + len(v))
-	}, nil)
-	readCache := util.NewFIFOCache[string, []byte](500, func(k string, v []byte) uint64 {
-		return uint64(len(k) + len(v))
-	}, nil)
-
-	return dbcache.NewCachedTable(baseTable, writeCache, readCache, nil), nil
+	return dbcache.NewCachedTable(baseTable, 500, 500, nil), nil
 }
 
 func buildCachedPebbleDBKeyDiskTable(
@@ -211,14 +204,7 @@ func buildCachedPebbleDBKeyDiskTable(
 		return nil, err
 	}
 
-	writeCache := util.NewFIFOCache[string, []byte](500, func(k string, v []byte) uint64 {
-		return uint64(len(k) + len(v))
-	}, nil)
-	readCache := util.NewFIFOCache[string, []byte](500, func(k string, v []byte) uint64 {
-		return uint64(len(k) + len(v))
-	}, nil)
-
-	return dbcache.NewCachedTable(baseTable, writeCache, readCache, nil), nil
+	return dbcache.NewCachedTable(baseTable, 500, 500, nil), nil
 }
 
 func randomTableOperationsTest(t *testing.T, tableBuilder *tableBuilder) {

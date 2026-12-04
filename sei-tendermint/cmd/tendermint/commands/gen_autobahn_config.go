@@ -60,8 +60,6 @@ Output is written to the file specified by --output.`,
 			if persistentStateDir == "" {
 				return fmt.Errorf("persistent-state-dir is required")
 			}
-			blockDBRetention, _ := cmd.Flags().GetString("blockdb-retention")
-			blockDBGCPeriod, _ := cmd.Flags().GetString("blockdb-gc-period")
 			governancePeriod, _ := cmd.Flags().GetDuration("evm-governance-voting-period")
 			startingProposalID, _ := cmd.Flags().GetUint64("evm-governance-starting-proposal-id")
 			governance, err := buildGenEVMGovernance(governancePeriod, startingProposalID)
@@ -136,11 +134,6 @@ Output is written to the file specified by --output.`,
 				}
 				cfg.EVMRPC = utils.Some(endpoint)
 			}
-			blockDB, err := buildGenBlockDBConfig(blockDBRetention, blockDBGCPeriod)
-			if err != nil {
-				return err
-			}
-			cfg.BlockDB = blockDB
 			cfg.EVMGovernance = governance
 			if selfDelegationSei > 0 {
 				cfg.EVMStaking = utils.Some(config.EVMStaking{})
@@ -171,11 +164,6 @@ Output is written to the file specified by --output.`,
 	cmd.Flags().String("evmrpc", "", "local validator WebSocket EVM RPC URL; omit for fullnodes")
 	cmd.Flags().Uint64("evm-chain-id", 0, "EIP-155 chain ID of the EVM-only chain (required)")
 	cmd.Flags().String("persistent-state-dir", "data/autobahn", "directory to persist autobahn consensus state and BlockDB across restarts; relative paths are resolved against the node's --home dir")
-	// Default 30s: this helper is used by docker/local clusters, not production
-	// node bring-up. Pass --blockdb-retention= (empty) to omit block_db and keep
-	// littblock's production default (24h).
-	cmd.Flags().String("blockdb-retention", "30s", "BlockDB retention TTL written into block_db (default 30s for local/docker); pass empty to omit and keep littblock's 24h default")
-	cmd.Flags().String("blockdb-gc-period", "", "optional BlockDB GC period (e.g. 10s); omit to keep littblock default")
 	cmd.Flags().Duration("evm-governance-voting-period", 0, "enable EVM governance with x/gov's default params, this voting and deposit period (at least 2s) and half of it for expedited voting, reading each node's evm_voter.txt; 0 disables it")
 	cmd.Flags().Uint64("evm-governance-starting-proposal-id", 0, "id of the first EVM governance proposal; 0 means 1")
 	cmd.Flags().Uint64("evm-staking-self-delegation-sei", 0, "enable EVM staking at its default params, each validator self-delegating this many whole SEI from the operator in its node's evm_stake_operator.txt, with a 1 SEI minimum; needs --evm-governance-voting-period; 0 disables it")
@@ -255,30 +243,6 @@ func buildGenEVMAlloc(path, level string, chainID uint64) (utils.Option[map[comm
 		return none, nil
 	}
 	return utils.Some(alloc), nil
-}
-
-// buildGenBlockDBConfig builds optional block_db overrides from gen-autobahn-config flags.
-// Empty duration strings leave BlockDB as the zero value (omitted from JSON).
-func buildGenBlockDBConfig(retention, gcPeriod string) (config.AutobahnBlockDBConfig, error) {
-	var bdb config.AutobahnBlockDBConfig
-	if retention != "" {
-		d, err := time.ParseDuration(retention)
-		if err != nil {
-			return config.AutobahnBlockDBConfig{}, fmt.Errorf("--blockdb-retention: %w", err)
-		}
-		bdb.Retention = utils.Some(jsonutil.Duration(d))
-	}
-	if gcPeriod != "" {
-		d, err := time.ParseDuration(gcPeriod)
-		if err != nil {
-			return config.AutobahnBlockDBConfig{}, fmt.Errorf("--blockdb-gc-period: %w", err)
-		}
-		bdb.GCPeriod = utils.Some(jsonutil.Duration(d))
-	}
-	if err := bdb.Validate(); err != nil {
-		return config.AutobahnBlockDBConfig{}, fmt.Errorf("block_db: %w", err)
-	}
-	return bdb, nil
 }
 
 // buildGenEVMGovernance returns x/gov's default params with votingPeriod as the
