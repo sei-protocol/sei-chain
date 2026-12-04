@@ -464,6 +464,10 @@ func New(
 	cdc := encodingConfig.Amino
 	interfaceRegistry := encodingConfig.InterfaceRegistry
 
+	if err := applyEVMForkTimes(appOpts); err != nil {
+		panic(fmt.Sprintf("error reading evm fork times due to %s", err))
+	}
+
 	bAppOptions, stateStore := SetupSeiDB(homePath, appOpts, baseAppOptions)
 
 	bApp := baseapp.NewBaseApp(AppName, db, encodingConfig.TxConfig.TxDecoder(), tmConfig, appOpts, bAppOptions...)
