@@ -91,12 +91,13 @@ than twice the archived checkpoint.`,
 
 // target is the node home that import acts on.
 type target struct {
-	layout    node.AutobahnLayout
-	chainID   string
-	mode      string
-	genDoc    *tmtypes.GenesisDoc
-	storage   gigaconfig.StorageConfig
-	stateSync gigaconfig.StateSyncConfig
+	layout     node.AutobahnLayout
+	chainID    string
+	evmChainID uint64
+	mode       string
+	genDoc     *tmtypes.GenesisDoc
+	storage    gigaconfig.StorageConfig
+	stateSync  gigaconfig.StateSyncConfig
 }
 
 func resolveTarget(cmd *cobra.Command) (target, error) {
@@ -125,13 +126,18 @@ func resolveTargetFromConfig(cfg *tmcfg.Config, opts gigaconfig.AppOptions) (tar
 	if err != nil {
 		return target{}, fmt.Errorf("resolve the Autobahn layout: %w", err)
 	}
+	evmChainID, err := node.ResolveAutobahnEVMChainID(cfg)
+	if err != nil {
+		return target{}, fmt.Errorf("resolve the EVM chain ID: %w", err)
+	}
 	return target{
-		layout:    layout,
-		chainID:   genDoc.ChainID,
-		mode:      cfg.Mode,
-		genDoc:    genDoc,
-		storage:   gigaCfg.Storage,
-		stateSync: gigaCfg.StateSync,
+		layout:     layout,
+		chainID:    genDoc.ChainID,
+		evmChainID: evmChainID,
+		mode:       cfg.Mode,
+		genDoc:     genDoc,
+		storage:    gigaCfg.Storage,
+		stateSync:  gigaCfg.StateSync,
 	}, nil
 }
 

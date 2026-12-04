@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	"github.com/sei-protocol/sei-chain/sei-db/archive/chstore"
@@ -648,9 +649,9 @@ func TestOpenDBWithoutRecoveryOnAFreshHome(t *testing.T) {
 func TestOpenArchiveRefusesARollbackWindowShorterThanItsLag(t *testing.T) {
 	cfg := &config.GigaStorageConfig{
 		// Nothing listens here, so an archive that passes the check fails to connect instead.
-		ArchiveConfig: &clickhouse.Config{Addr: "127.0.0.1:1", Database: "archive"},
-		EVMChainID:    713715,
-		PruningConfig: &config.StorageGarbageCollectorConfig{RollbackWindow: chstore.MaxLag - 1},
+		ArchiveConfig:        &clickhouse.Config{Addr: "127.0.0.1:1", Database: "archive"},
+		AppHashBuilderConfig: &builder.AppHashBuilderConfig{ChainID: 713715},
+		PruningConfig:        &config.StorageGarbageCollectorConfig{RollbackWindow: chstore.MaxLag - 1},
 	}
 	_, err := openArchive(t.Context(), cfg, 1)
 	require.ErrorContains(t, err, "rollback window")
@@ -659,4 +660,18 @@ func TestOpenArchiveRefusesARollbackWindowShorterThanItsLag(t *testing.T) {
 	_, err = openArchive(t.Context(), cfg, 1)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "rollback window")
+}
+
+func TestOpenArchiveReaderOpensOnlyAConfiguredArchive(t *testing.T) {
+	reader, err := openArchiveReader(&config.GigaStorageConfig{})
+	require.NoError(t, err)
+	require.Nil(t, reader)
+
+	// The reader connects only when a read needs it, so nothing has to listen here.
+	reader, err = openArchiveReader(&config.GigaStorageConfig{
+		ArchiveConfig: &clickhouse.Config{Addr: "127.0.0.1:1", Database: "archive"},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, reader)
+	require.NoError(t, reader.Close())
 }
