@@ -152,7 +152,7 @@ func (o *RouterOptions) Validate() error {
 		return fmt.Errorf("SigDomain: %w", err)
 	}
 	if giga, ok := o.Giga.Get(); ok {
-		if want := giga.Common().data.SigDomain(); o.SigDomain != want {
+		if want := giga.Common().sigDomain(); o.SigDomain != want {
 			return fmt.Errorf("SigDomain = %v, want %v, the signing domain of the Giga data state", o.SigDomain, want)
 		}
 	}

@@ -58,6 +58,9 @@ type GigaRouterCommon struct {
 // Common returns the shared router services.
 func (r *GigaRouterCommon) Common() *GigaRouterCommon { return r }
 
+// sigDomain returns the signing domain of the Giga data state.
+func (r *GigaRouterCommon) sigDomain() atypes.SigDomain { return r.data.SigDomain() }
+
 func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpec {
 	spec.Giga = utils.Some(r.gigaSpec)
 	if r.selfAddr.IsPresent() {
@@ -181,7 +184,7 @@ func (r *GigaRouterCommon) dialAndRunConn(
 				IsServer:  false,
 				SelfAddr:  r.selfAddr,
 				Giga:      utils.Some(r.gigaSpec),
-				SigDomain: r.data.SigDomain(),
+				SigDomain: r.sigDomain(),
 			})
 		})
 		if err != nil {
