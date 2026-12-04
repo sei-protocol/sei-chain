@@ -86,11 +86,11 @@ func methodNamed(sig string) string {
 
 // Events.
 const (
-	CreateValidatorEvent = "CreateValidator"
-	EditValidatorEvent   = "EditValidator"
-	DelegateEvent        = "Delegate"
-	RedelegateEvent      = "Redelegate"
-	UndelegateEvent      = "Undelegate"
+	ValidatorCreatedEvent = "ValidatorCreated"
+	ValidatorEditedEvent  = "ValidatorEdited"
+	DelegateEvent         = "Delegate"
+	RedelegateEvent       = "Redelegate"
+	UndelegateEvent       = "Undelegate"
 )
 
 const authzUnsupported = "staking authorizations are not supported"

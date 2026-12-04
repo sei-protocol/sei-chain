@@ -121,13 +121,19 @@ interface IStaking {
     /// validator. It takes effect at the end of epoch.
     event Undelegate(address indexed delegator, address indexed validator, uint256 amount, uint64 epoch);
 
-    /// @notice The caller created its validator with consensusPubkey and staged
-    /// self-delegating amount, which takes effect at the end of epoch.
-    event CreateValidator(address indexed validator, bytes32 consensusPubkey, uint256 amount, uint64 epoch);
+    /// @notice The caller created its validator with consensusPubkey and moniker
+    /// and staged self-delegating amount, which takes effect at the end of epoch.
+    event ValidatorCreated(
+        address indexed validator,
+        bytes32 consensusPubkey,
+        string moniker,
+        uint256 amount,
+        uint64 epoch
+    );
 
-    /// @notice The caller edited its validator, which now has commissionRate and
-    /// minSelfDelegation.
-    event EditValidator(address indexed validator, uint256 commissionRate, uint256 minSelfDelegation);
+    /// @notice The caller edited its validator, which now has moniker,
+    /// commissionRate and minSelfDelegation.
+    event ValidatorEdited(address indexed validator, string moniker, uint256 commissionRate, uint256 minSelfDelegation);
 
     /// @notice Delegates msg.value to validator at the end of the epoch after
     /// this one. Until then staking holds msg.value, and a delegation that can no

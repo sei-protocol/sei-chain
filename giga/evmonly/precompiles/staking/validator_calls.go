@@ -133,7 +133,7 @@ func (p Precompile) createValidatorCall(ctx *precompiles.Context, s store, metho
 	if err != nil {
 		return nil, err
 	}
-	if err := emit(ctx, CreateValidatorEvent, []common.Hash{addressTopic(a.operator)}, a.pubkey, amount, epoch); err != nil {
+	if err := emit(ctx, ValidatorCreatedEvent, []common.Hash{addressTopic(a.operator)}, a.pubkey, a.description.Moniker, amount, epoch); err != nil {
 		return nil, err
 	}
 	return method.Outputs.Pack(true)
@@ -232,12 +232,13 @@ func (p Precompile) editValidatorCall(ctx *precompiles.Context, s store, method 
 		v.minSelfDelegation = a.minSelf
 	}
 
-	if err := s.setDescription(op, s.description(op).edited(a.description)); err != nil {
+	d := s.description(op).edited(a.description)
+	if err := s.setDescription(op, d); err != nil {
 		return nil, err
 	}
 	s.setCommission(op, c)
 	s.setValidator(op, v)
-	if err := emit(ctx, EditValidatorEvent, []common.Hash{addressTopic(op)}, c.rate, v.minSelfDelegation); err != nil {
+	if err := emit(ctx, ValidatorEditedEvent, []common.Hash{addressTopic(op)}, d.Moniker, c.rate, v.minSelfDelegation); err != nil {
 		return nil, err
 	}
 	return method.Outputs.Pack(true)

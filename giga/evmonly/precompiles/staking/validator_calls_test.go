@@ -123,10 +123,10 @@ func TestCreateValidatorStagesItsSelfDelegation(t *testing.T) {
 	}, queryAll[StagedOperation](h, StagedOperationsMethod, dave), "the self-delegation is staged as a delegate")
 
 	log := h.state.logs[len(h.state.logs)-1]
-	require.Equal(t, []common.Hash{ABI.Events[CreateValidatorEvent].ID, addressTopic(dave)}, log.Topics)
-	data, err := ABI.Events[CreateValidatorEvent].Inputs.NonIndexed().Unpack(log.Data)
+	require.Equal(t, []common.Hash{ABI.Events[ValidatorCreatedEvent].ID, addressTopic(dave)}, log.Topics)
+	data, err := ABI.Events[ValidatorCreatedEvent].Inputs.NonIndexed().Unpack(log.Data)
 	require.NoError(t, err)
-	require.Equal(t, []interface{}{[32]byte(common.BytesToHash(dave[:])), sei(25), uint64(1)}, data)
+	require.Equal(t, []interface{}{[32]byte(common.BytesToHash(dave[:])), testDescription.Moniker, sei(25), uint64(1)}, data)
 	h.requireInvariants(dave)
 
 	hooks = nil
@@ -453,13 +453,16 @@ func TestEditValidatorReplacesTheDescriptionAtOnce(t *testing.T) {
 	require.Empty(t, hooks, "only a commission change calls BeforeValidatorModified")
 
 	log := h.state.logs[len(h.state.logs)-1]
-	require.Equal(t, []common.Hash{ABI.Events[EditValidatorEvent].ID, addressTopic(dave)}, log.Topics)
-	data, err := ABI.Events[EditValidatorEvent].Inputs.NonIndexed().Unpack(log.Data)
+	require.Equal(t, []common.Hash{ABI.Events[ValidatorEditedEvent].ID, addressTopic(dave)}, log.Topics)
+	data, err := ABI.Events[ValidatorEditedEvent].Inputs.NonIndexed().Unpack(log.Data)
 	require.NoError(t, err)
-	require.Equal(t, []interface{}{percent(10), sei(1)}, data)
+	require.Equal(t, []interface{}{"renamed", percent(10), sei(1)}, data)
 
 	require.NoError(t, h.edit(dave, keepDescription, keepCommissionRate, new(big.Int)))
 	require.Equal(t, got, h.validatorRecord(dave), "keeping every field changes nothing")
+	data, err = ABI.Events[ValidatorEditedEvent].Inputs.NonIndexed().Unpack(h.state.logs[len(h.state.logs)-1].Data)
+	require.NoError(t, err)
+	require.Equal(t, []interface{}{"renamed", percent(10), sei(1)}, data, "the event carries the moniker the validator has, not "+doNotModify)
 	h.requireInvariants(dave)
 }
 
