@@ -12,6 +12,8 @@ import (
 
 	"github.com/sei-protocol/sei-chain/ratelimiter"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 )
 
 // AppOptions is the flat key-value view a section reader consumes. servertypes.AppOptions
@@ -59,6 +61,13 @@ type StorageConfig struct {
 	CheckpointTimeInterval time.Duration `mapstructure:"checkpoint_time_interval"`
 	// CheckpointBlockInterval places checkpoints on multiples of itself; 0 disables the rule.
 	CheckpointBlockInterval int64 `mapstructure:"checkpoint_block_interval"`
+	// BlockDBRetention is the failsafe minimum age before pruned BlockDB records may be reclaimed.
+	BlockDBRetention time.Duration `mapstructure:"block_db_retention"`
+	// BlockDBGCPeriod is how often BlockDB garbage collection runs once data is eligible.
+	BlockDBGCPeriod time.Duration `mapstructure:"block_db_gc_period"`
+	// BlockDBWriteCacheBytes is the size of BlockDB's LittDB write cache, which serves recently
+	// written records from memory. 0 disables it.
+	BlockDBWriteCacheBytes uint64 `mapstructure:"block_db_write_cache_bytes"`
 }
 
 // ExecutionConfig is the [giga.execution] sub-table: how the EVM-only executor runs blocks.
@@ -322,6 +331,9 @@ func defaultStorageConfig() StorageConfig {
 		PruneInterval:           gc.PruneInterval,
 		CheckpointTimeInterval:  cp.TimeInterval,
 		CheckpointBlockInterval: cp.BlockInterval,
+		BlockDBRetention:        blockstore.DefaultRetentionTime,
+		BlockDBGCPeriod:         litt.DefaultConfigNoPaths().GCPeriod,
+		BlockDBWriteCacheBytes:  0,
 	}
 }
 
@@ -335,6 +347,9 @@ const (
 	FlagStoragePruneInterval             = "giga.storage.prune_interval"
 	FlagStorageCheckpointTimeInterval    = "giga.storage.checkpoint_time_interval"
 	FlagStorageCheckpointBlockInterval   = "giga.storage.checkpoint_block_interval"
+	FlagStorageBlockDBRetention          = "giga.storage.block_db_retention"
+	FlagStorageBlockDBGCPeriod           = "giga.storage.block_db_gc_period"
+	FlagStorageBlockDBWriteCacheBytes    = "giga.storage.block_db_write_cache_bytes"
 	FlagExecutionMinGasPrice             = "giga.execution.min_gas_price"
 	FlagExecutionOCCWorkers              = "giga.execution.occ_workers"
 	FlagExecutionParseWorkers            = "giga.execution.parse_workers"
@@ -421,6 +436,21 @@ func ReadConfig(opts AppOptions) (Config, error) {
 	if v := opts.Get(FlagStorageCheckpointBlockInterval); v != nil {
 		if cfg.Storage.CheckpointBlockInterval, err = cast.ToInt64E(v); err != nil {
 			return cfg, fmt.Errorf("%s: %w", FlagStorageCheckpointBlockInterval, err)
+		}
+	}
+	if v := opts.Get(FlagStorageBlockDBRetention); v != nil {
+		if cfg.Storage.BlockDBRetention, err = cast.ToDurationE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagStorageBlockDBRetention, err)
+		}
+	}
+	if v := opts.Get(FlagStorageBlockDBGCPeriod); v != nil {
+		if cfg.Storage.BlockDBGCPeriod, err = cast.ToDurationE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagStorageBlockDBGCPeriod, err)
+		}
+	}
+	if v := opts.Get(FlagStorageBlockDBWriteCacheBytes); v != nil {
+		if cfg.Storage.BlockDBWriteCacheBytes, err = cast.ToUint64E(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagStorageBlockDBWriteCacheBytes, err)
 		}
 	}
 	if v := opts.Get(FlagExecutionMinGasPrice); v != nil {
@@ -659,6 +689,14 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagStorageCheckpointBlockInterval,
 			c.Storage.CheckpointBlockInterval)
 	}
+	if c.Storage.BlockDBRetention <= 0 {
+		return fmt.Errorf("%s: must be positive, got %s", FlagStorageBlockDBRetention,
+			c.Storage.BlockDBRetention)
+	}
+	if c.Storage.BlockDBGCPeriod <= 0 {
+		return fmt.Errorf("%s: must be positive, got %s", FlagStorageBlockDBGCPeriod,
+			c.Storage.BlockDBGCPeriod)
+	}
 	if c.Execution.OCCWorkers < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagExecutionOCCWorkers, c.Execution.OCCWorkers)
 	}
@@ -793,6 +831,16 @@ checkpoint_time_interval = "{{ .Giga.Storage.CheckpointTimeInterval }}"
 
 # checkpoint_block_interval places checkpoints on multiples of itself; 0 disables the rule.
 checkpoint_block_interval = {{ .Giga.Storage.CheckpointBlockInterval }}
+
+# block_db_retention is the failsafe minimum age before pruned BlockDB records may be reclaimed.
+block_db_retention = "{{ .Giga.Storage.BlockDBRetention }}"
+
+# block_db_gc_period is how often BlockDB garbage collection runs once data is eligible.
+block_db_gc_period = "{{ .Giga.Storage.BlockDBGCPeriod }}"
+
+# block_db_write_cache_bytes is the size of BlockDB's LittDB write cache, which serves
+# recently written records from memory. 0 disables it.
+block_db_write_cache_bytes = {{ .Giga.Storage.BlockDBWriteCacheBytes }}
 
 [giga.execution]
 # min_gas_price is the lowest effective gas price, in wei, this node admits a transaction at.
