@@ -13,7 +13,6 @@ import (
 	kmultisig "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/multisig"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/secp256k1"
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
-	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types/multisig"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
@@ -442,8 +441,8 @@ func CheckPubKeys(ctx sdk.Context, tx sdk.Tx, accountKeeper authkeeper.AccountKe
 		if err := validatePubKey(pk, nil, 0); err != nil {
 			return nil, err
 		}
-		if _, ok := pk.(multisig.PubKey); ok {
-			return nil, sdkerrors.Wrapf(sdkerrors.ErrNewMultisigDisabled, "signer %s", signers[i])
+		if err := authante.RefuseNewMultisig(acc, pk); err != nil {
+			return nil, err
 		}
 		err = acc.SetPubKey(pk)
 		if err != nil {

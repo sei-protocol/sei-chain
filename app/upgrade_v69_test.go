@@ -52,10 +52,11 @@ import (
 //
 // The v6.9 binary also refuses to store a multisig public key on an account that
 // has none, so a native multisig that has never signed cannot send its first
-// transaction, while one whose key is already stored keeps signing. The refusal
-// is a binary constant too. The cross-version test registers a multisig on v6.8
-// and has it sign again on v6.9, where a second multisig, funded on v6.8 but
-// never used, is refused.
+// transaction, while one whose key is already stored keeps signing. The Solo
+// precompile likewise refuses a claim signed by a multisig whose key is not
+// stored. The refusal is a binary constant too. The cross-version test registers
+// a multisig on v6.8 and has it sign again on v6.9, where a second multisig,
+// funded on v6.8 but never used, is refused.
 
 const (
 	v69UpgradeName       = "v6.9"
