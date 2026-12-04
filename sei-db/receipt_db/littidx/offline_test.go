@@ -198,7 +198,8 @@ func TestOfflinePruneAfterNoOp(t *testing.T) {
 }
 
 // TestOfflinePruneAfterBelowRetentionFloor verifies that PruneAfter below the retention floor lowers the
-// floor to the target, so the receipts rewritten above it are served.
+// floor to the block after the target, so the store advertises no block it lacks and serves the receipts
+// rewritten above the target.
 func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 	dir := t.TempDir()
 	storeKey := storetypes.NewKVStoreKey("evm")
@@ -227,7 +228,7 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.Equal(t, int64(3), store.LatestVersion())
-	require.Equal(t, int64(3), store.EarliestVersion(), "the floor must drop to the target")
+	require.Equal(t, int64(4), store.EarliestVersion(), "the floor must drop to the block after the target")
 	writeLitBlock(t, store, ctx, 4, litReceipt(4, 0, addr, topic))
 	r, err := store.GetReceiptFromStore(ctx, litTxHash(4, 0))
 	require.NoError(t, err)
@@ -329,7 +330,7 @@ func TestOfflinePruneAfterRefusesBelowOldestReceipt(t *testing.T) {
 
 // TestOfflinePruneAfterBelowFirstWrittenBlock verifies that a store whose first write set its
 // retention floor rolls back below that block by discarding every receipt, as a pruned store does,
-// and accepts the next block afterwards.
+// advertises no block at or below the target, and accepts the next block afterwards.
 func TestOfflinePruneAfterBelowFirstWrittenBlock(t *testing.T) {
 	dir := t.TempDir()
 	store, ctx := setupLittIdx(t, dir)
@@ -351,7 +352,7 @@ func TestOfflinePruneAfterBelowFirstWrittenBlock(t *testing.T) {
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.Equal(t, int64(lowest-1), store.LatestVersion())
-	require.Equal(t, int64(lowest-1), store.EarliestVersion(), "the floor drops to the target")
+	require.Equal(t, int64(lowest), store.EarliestVersion(), "the floor drops to the block after the target")
 	writeLitBlock(t, store, ctx, lowest, litReceipt(lowest, 0, addr, topic))
 	r, err := store.GetReceiptFromStore(ctx, litTxHash(lowest, 0))
 	require.NoError(t, err)
