@@ -33,8 +33,8 @@ type blockSpec struct {
 	trackedTxs   []*pendingTx
 }
 
-func (b *blockSpec) txCount() int {
-	return len(b.txs)
+func (b *blockSpec) txCount() uint64 {
+	return uint64(len(b.txs))
 }
 
 // semaphoreStripe serializes callers whose sender addresses hash to the same semaphore.
@@ -198,6 +198,22 @@ func (s *State) checkTx(ctx context.Context, tx abevm.EvmTx) (abevm.CheckTxResp,
 	return s.app.CheckTx(tx)
 }
 
+// gethIsUnderpriced reports whether a replacement tip fails geth's 10% bump rule.
+func gethIsUnderpriced(old, new *uint256.Int) bool {
+	if !old.Lt(new) {
+		return true
+	}
+	// delta >= floor(old/10) is equivalent to delta*10 + 9 >= old.
+	// Overflow in either operation makes the replacement sufficiently priced.
+	var bump uint256.Int
+	bump.Sub(new, old)
+	if _, overflow := bump.MulOverflow(&bump, uint256.NewInt(10)); overflow {
+		return false
+	}
+	_, overflow := bump.AddOverflow(&bump, uint256.NewInt(9))
+	return !overflow && bump.Lt(old)
+}
+
 // InsertTx inserts tx into the mempool, waiting for capacity when full.
 // Concurrent calls waiting for capacity are admitted in arrival order.
 func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
@@ -229,8 +245,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 			if oldTx.hash == tx.Hash() {
 				return errAlreadyKnown
 			}
-			// If we already have a tx with the same nonce, new tx has to have higher tip.
-			if !oldTx.tipCap.Lt(&tipCap) {
+			if gethIsUnderpriced(&oldTx.tipCap, &tipCap) {
 				return errReplaceUnderpriced
 			}
 		}
@@ -301,7 +316,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 
 		// If any limit would be exceeded, then construct a payload.
 		// Note that we use subtraction in a way avoiding arithmetic overflows.
-		ok := s.cfg.maxTxsPerBlock()-uint64(m.nextBlock.txCount()) >= 1
+		ok := s.cfg.maxTxsPerBlock()-m.nextBlock.txCount() >= 1
 		ok = ok && types.MaxTxsBytesPerLaneBlock-m.nextBlock.sizeBytes >= tx.Size()
 		ok = ok && s.cfg.MaxGasWantedPerBlock-m.nextBlock.gasWanted >= gasWanted
 		ok = ok && s.cfg.MaxGasEstimatedPerBlock-m.nextBlock.gasEstimated >= gasEstimated

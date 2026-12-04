@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -42,8 +43,12 @@ type txSpec struct {
 }
 
 func (tx *txSpec) transaction() *ethtypes.Transaction {
+	return tx.transactionWithGasPrice(new(big.Int).SetUint64(tx.GasPrice))
+}
+
+func (tx *txSpec) transactionWithGasPrice(price *big.Int) *ethtypes.Transaction {
 	encoded := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
-	unsigned := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: tx.Nonce, Gas: tx.GasWanted, GasPrice: new(big.Int).SetUint64(tx.GasPrice), Data: encoded})
+	unsigned := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: tx.Nonce, Gas: tx.GasWanted, GasPrice: price, Data: encoded})
 	key := utils.OrPanic1(crypto.ToECDSA(tx.SigningKey[:]))
 	return utils.OrPanic1(ethtypes.SignTx(unsigned, ethtypes.LatestSignerForChainID(big.NewInt(1)), key))
 }
@@ -645,6 +650,33 @@ func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
 	}))
 }
 
+func TestGethIsUnderpriced(t *testing.T) {
+	maxTip := new(uint256.Int).SetAllOne()
+	additionOverflowTip := new(uint256.Int).Div(maxTip, uint256.NewInt(10))
+	additionOverflowTip.AddUint64(additionOverflowTip, 1)
+	for _, tc := range []struct {
+		old, new *uint256.Int
+		want     bool
+	}{
+		{uint256.NewInt(0), uint256.NewInt(0), true},
+		{uint256.NewInt(0), uint256.NewInt(1), false},
+		{uint256.NewInt(9), uint256.NewInt(9), true},
+		{uint256.NewInt(9), uint256.NewInt(10), false},
+		{uint256.NewInt(19), uint256.NewInt(20), false},
+		{uint256.NewInt(100), uint256.NewInt(109), true},
+		{uint256.NewInt(100), uint256.NewInt(110), false},
+		{uint256.NewInt(121), uint256.NewInt(132), true},
+		{uint256.NewInt(121), uint256.NewInt(133), false},
+		{uint256.NewInt(1), maxTip, false},              // Multiplication overflow.
+		{uint256.NewInt(1), additionOverflowTip, false}, // Addition overflow.
+		{new(uint256.Int).SubUint64(maxTip, 1), maxTip, true},
+		{maxTip, uint256.NewInt(0), true},
+		{maxTip, maxTip, true},
+	} {
+		require.Equal(t, tc.want, gethIsUnderpriced(tc.old, tc.new))
+	}
+}
+
 func TestInsertTx_HigherTipReplacement(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
@@ -656,47 +688,99 @@ func TestInsertTx_HigherTipReplacement(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		type attempt struct {
+			price   uint64
+			wantErr error // nil means the transaction should be accepted.
+		}
+		for _, attempts := range [][]attempt{
+			{
+				{0, nil},
+				{0, errReplaceUnderpriced},
+				{1, nil},
+				{2, nil},
+				{9, nil},
+				{9, errReplaceUnderpriced},
+				{10, nil},
+				{100, nil},
+			},
+			{
+				{19, nil},
+				{19, errReplaceUnderpriced},
+				{20, nil}, // Geth rounds 19 * 110 / 100 down to 20.
+			},
+			{
+				{100, nil},
+				{109, errReplaceUnderpriced},
+				{110, nil}, // Exactly 10% is sufficient.
+				{120, errReplaceUnderpriced},
+				{121, nil}, // The threshold follows the latest accepted replacement.
+				{132, errReplaceUnderpriced},
+				{133, nil}, // Geth rounds 121 * 110 / 100 down to 133.
+				{134, errReplaceUnderpriced},
+				{148, nil},
+			},
+		} {
+			addr, nonce := app.NewAccount(rng)
+			var first types.LaneHeight
+			for m := range mp.inner.Lock() {
+				first = m.first
+			}
+			var want [][]byte
+			var latest abevm.EvmTxRaw
+			for _, tc := range attempts {
+				spec := env.genTxSpec(rng, addr, nonce)
+				spec.GasPrice = tc.price
+				tx := env.parseTx(spec.encode())
+				err := env.state.InsertTx(ctx, tx)
+				if !errors.Is(err, tc.wantErr) {
+					return fmt.Errorf("replacement tip %d: got %v, want %v", tc.price, err, tc.wantErr)
+				}
+				if err != nil {
+					continue
+				}
+				latest = tx
+				want = append(want, tx.Raw())
+			}
+			if got := env.state.EvmNextPendingNonce(addr); got != nonce+1 {
+				return fmt.Errorf("replacement advanced pending nonce: got %v, want %v", got, nonce+1)
+			}
+			if err := env.state.InsertTx(ctx, latest); !errors.Is(err, errAlreadyKnown) {
+				return fmt.Errorf("replacement resubmission: got %v, want %v", err, errAlreadyKnown)
+			}
+			for m := range mp.inner.Lock() {
+				if err := utils.TestDiff(want, m.nextBlock.txs); err != nil {
+					return err
+				}
+			}
+			if err := env.sealPendingBlock(ctx, mp); err != nil {
+				return err
+			}
+			env.state.pruneMempool(mp, first+1)
+			for m := range mp.inner.Lock() {
+				if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 {
+					return fmt.Errorf("pruning original occurrence left replacement tracking")
+				}
+			}
+		}
+		// Check large tips, including a threshold above the largest possible tip.
 		addr, nonce := app.NewAccount(rng)
-		var first types.LaneHeight
-		for m := range mp.inner.Lock() {
-			first = m.first
-		}
-		var want [][]byte
-		var latest abevm.EvmTxRaw
-		for _, price := range []uint64{1, 2} {
+		maxPrice := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+		for _, tc := range []struct {
+			price   *big.Int
+			wantErr error // nil means the transaction should be accepted.
+		}{
+			{new(big.Int).Lsh(big.NewInt(1), 252), nil},
+			{new(big.Int).Lsh(big.NewInt(9), 252), nil},
+			{new(big.Int).Lsh(big.NewInt(15), 252), nil},
+			{maxPrice, errReplaceUnderpriced},
+		} {
 			spec := env.genTxSpec(rng, addr, nonce)
-			spec.GasPrice = price
-			latest = env.parseTx(spec.encode())
-			if err := env.state.InsertTx(ctx, latest); err != nil {
+			raw, err := spec.transactionWithGasPrice(tc.price).MarshalBinary()
+			if err != nil {
 				return err
 			}
-			want = append(want, latest.Raw())
-		}
-		for _, price := range []uint64{0, 1, 2} {
-			spec := env.genTxSpec(rng, addr, nonce)
-			spec.GasPrice = price
-			if err := env.state.InsertTx(ctx, env.parseTx(spec.encode())); !errors.Is(err, errReplaceUnderpriced) {
-				return fmt.Errorf("replacement tip %d: got %v, want %v", price, err, errReplaceUnderpriced)
-			}
-		}
-		if got := env.state.EvmNextPendingNonce(addr); got != nonce+1 {
-			return fmt.Errorf("replacement advanced pending nonce: got %v, want %v", got, nonce+1)
-		}
-		if err := env.state.InsertTx(ctx, latest); !errors.Is(err, errAlreadyKnown) {
-			return fmt.Errorf("replacement resubmission: got %v, want %v", err, errAlreadyKnown)
-		}
-		for m := range mp.inner.Lock() {
-			if err := utils.TestDiff(want, m.nextBlock.txs); err != nil {
-				return err
-			}
-		}
-		if err := env.sealPendingBlock(ctx, mp); err != nil {
-			return err
-		}
-		env.state.pruneMempool(mp, first+1)
-		for m := range mp.inner.Lock() {
-			if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 {
-				return fmt.Errorf("pruning original occurrence left replacement tracking")
+			if err := env.state.InsertTx(ctx, env.parseTx(raw)); !errors.Is(err, tc.wantErr) {
+				return fmt.Errorf("replacement tip %s: got %v, want %v", tc.price, err, tc.wantErr)
 			}
 		}
 		return nil
@@ -1191,7 +1275,7 @@ func newTestSigner(chainID uint64, workers int) *abevm.Signer {
 	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
 }
 
-func pendingTxCount(s *State) int {
+func pendingTxCount(s *State) uint64 {
 	mp, ok := s.mempool.Load().Get()
 	if !ok {
 		return 0
