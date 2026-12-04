@@ -24,7 +24,9 @@ type ValidatorAddrSnapshot map[atypes.PublicKey]*atypes.SignedValidatorAddrAnnou
 
 // Same reports whether s and other hold the same announcements.
 func (s ValidatorAddrSnapshot) Same(other ValidatorAddrSnapshot) bool {
-	return maps.Equal(s, other)
+	return maps.EqualFunc(s, other, func(a, b *atypes.SignedValidatorAddrAnnouncement) bool {
+		return a.Hash() == b.Hash()
+	})
 }
 
 // ValidatorAddrs holds the newest verified address announcement of each validator.
@@ -54,8 +56,8 @@ func newValidatorAddrs(
 	}
 }
 
-// Watch is a watch on the held entries. Every change publishes a new snapshot.
-func (a *ValidatorAddrs) Watch() utils.AtomicRecv[ValidatorAddrSnapshot] {
+// Subscribe returns a receiver of the held entries. Every change publishes a new snapshot.
+func (a *ValidatorAddrs) Subscribe() utils.AtomicRecv[ValidatorAddrSnapshot] {
 	return a.held.Subscribe()
 }
 
@@ -78,12 +80,12 @@ func (a *ValidatorAddrs) Addr(validator atypes.PublicKey) (ValidatorAddr, bool) 
 	return utils.OrPanic1(parseValidatorAddr(ann.Msg())), true
 }
 
-// WatchAnnouncements is a watch on the held announcements, one per validator, in no particular order.
-func (a *ValidatorAddrs) WatchAnnouncements() utils.AtomicRecv[[]*atypes.SignedValidatorAddrAnnouncement] {
+// SubscribeAnnouncements returns a receiver of the held announcements, one per validator, in no particular order.
+func (a *ValidatorAddrs) SubscribeAnnouncements() utils.AtomicRecv[[]*atypes.SignedValidatorAddrAnnouncement] {
 	return a.announced.Subscribe()
 }
 
-// publish sends a clone of table to the watches, and the announcements it carries.
+// publish sends a clone of table to the subscribers, and the announcements it carries.
 func (a *ValidatorAddrs) publish(table ValidatorAddrSnapshot) {
 	snapshot := maps.Clone(table)
 	anns := make([]*atypes.SignedValidatorAddrAnnouncement, 0, len(snapshot))
@@ -299,7 +301,7 @@ func (x *Service) exchangeValidatorAddrs(ctx context.Context, stream validatorAd
 // sendValidatorAddrs sends the peer each announcement of a member of epoch that the table holds and the
 // peer is not known to hold, as the table changes.
 func (x *Service) sendValidatorAddrs(ctx context.Context, stream validatorAddrStream, epoch *atypes.Epoch, sent *utils.Mutex[map[atypes.PublicKey]uint64]) error {
-	return x.validatorAddrs.WatchAnnouncements().Iter(ctx, func(_ context.Context, anns []*atypes.SignedValidatorAddrAnnouncement) error {
+	return x.validatorAddrs.SubscribeAnnouncements().Iter(ctx, func(_ context.Context, anns []*atypes.SignedValidatorAddrAnnouncement) error {
 		// The context Iter passes ends once the table changes again, which must not drop the sends that remain
 		// for this snapshot, so sends use ctx.
 		for _, ann := range anns {

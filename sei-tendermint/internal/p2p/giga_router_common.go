@@ -315,8 +315,8 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 		epochOf := func(a data.Anchor) atypes.EpochIndex { return a.Epochs[0].EpochIndex() }
 
 		for ctx.Err() == nil {
-			addrWatch := r.validatorAddrs.Watch()
-			addrs := addrWatch.Load()
+			addrSub := r.validatorAddrs.Subscribe()
+			addrs := addrSub.Load()
 			anchor := r.data.Anchor().Load()
 			commitEpoch := anchor.NextHeightEpoch()
 			// A member of Epochs[0] may hold the only copy of a lane block, or of
@@ -384,8 +384,8 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 			if err := utils.WaitAny(ctx, func() bool {
 				return r.data.Anchor().Load().NextHeightEpoch().EpochIndex() != commitEpoch.EpochIndex() ||
 					epochOf(r.data.Anchor().Load()) != epochOf(anchor) ||
-					!addrWatch.Load().Same(addrs)
-			}, r.data.Anchor(), addrWatch); err != nil {
+					!addrSub.Load().Same(addrs)
+			}, r.data.Anchor(), addrSub); err != nil {
 				return err
 			}
 		}
