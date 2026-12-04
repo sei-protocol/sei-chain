@@ -443,7 +443,7 @@ func openAutobahnStorageManager(
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
-	blockConfig, err := fc.BlockDB.LittBlockConfig(dbutils.GetAutobahnBlockDBPath(directory))
+	blockConfig, err := buildAutobahnBlockDBConfig(dbutils.GetAutobahnBlockDBPath(directory), storage)
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn block DB config: %w", err)
 	}
@@ -463,6 +463,30 @@ func openAutobahnStorageManager(
 		storageConfig.DataLakeConfig = &lakeConfig
 	}
 	return bootstrap.NewGigaStorageManager(ctx, storageConfig)
+}
+
+// buildAutobahnBlockDBConfig returns blockstore.DefaultConfig(dir) with the
+// [giga.storage] BlockDB overrides applied. Fsync is always forced on.
+func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (ablockstore.Config, error) {
+	if storage.BlockDBRetention < 0 {
+		return ablockstore.Config{}, fmt.Errorf("%s: must be positive, got %s", gigaconfig.FlagStorageBlockDBRetention, storage.BlockDBRetention)
+	}
+	if storage.BlockDBGCPeriod < 0 {
+		return ablockstore.Config{}, fmt.Errorf("%s: must be positive, got %s", gigaconfig.FlagStorageBlockDBGCPeriod, storage.BlockDBGCPeriod)
+	}
+	cfg, err := ablockstore.DefaultConfig(dir)
+	if err != nil {
+		return ablockstore.Config{}, fmt.Errorf("blockstore.DefaultConfig: %w", err)
+	}
+	if storage.BlockDBRetention > 0 {
+		cfg.RetentionTime = storage.BlockDBRetention
+	}
+	if storage.BlockDBGCPeriod > 0 {
+		cfg.Litt.GCPeriod = storage.BlockDBGCPeriod
+	}
+	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
+	cfg.Litt.Fsync = true
+	return *cfg, nil
 }
 
 // removeStoppedImport removes the staging dir of a state sync import into layout that stopped
