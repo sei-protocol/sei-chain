@@ -120,22 +120,16 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	timer.SetPhase("archive")
 	// An empty archive starts at the block the node executes next: the one after target, or on a fresh chain
 	// the giga activation height.
-	archiveStore, err := openArchive(ctx, cfg, max(target+1, cfg.AppHashBuilderConfig.GigaActivationHeight))
+	archiveStore, archiveReader, err := openArchive(ctx, cfg, max(target+1, cfg.AppHashBuilderConfig.GigaActivationHeight))
 	if err != nil {
 		return nil, fmt.Errorf("open archive: %w", err)
 	}
 	if archiveStore != nil {
 		defer closeOnFailure(&retErr, "archive", archiveStore.Close)
+		defer closeOnFailure(&retErr, "archive reader", archiveReader.Close)
 		// The archive is never rolled back, so the stores align at or below its head and the node executes the
 		// blocks it lacks again. Like the app hash vault's, its head counts even when it is 0.
 		target = min(target, archiveStore.LatestBlock())
-	}
-	archiveReader, err := openArchiveReader(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("open archive reader: %w", err)
-	}
-	if archiveReader != nil {
-		defer closeOnFailure(&retErr, "archive reader", archiveReader.Close)
 	}
 	timer.SetPhase("align_stores")
 	if err := alignStores(ctx, cfg, target); err != nil {

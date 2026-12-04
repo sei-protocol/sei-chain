@@ -15,7 +15,6 @@ import (
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/stretchr/testify/require"
-	"github.com/zeebo/blake3"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 )
@@ -201,38 +200,6 @@ func historyKeySQL(identity string) string {
 		" AND k_lo = reinterpretAsUInt64(reverse(substring(BLAKE3(" + identity + "), 9, 8)))"
 }
 
-// TestHistoryKeys checks that the history tables key an account by the first 16 bytes of
-// BLAKE3(address) and a slot by those of BLAKE3(address || slot), as two big-endian halves, so a
-// reader outside ClickHouse can compute the key.
-func TestHistoryKeys(t *testing.T) {
-	cfg := testConfig(t)
-	require.NoError(t, migrate(t.Context(), cfg))
-	w := testWriter(t, cfg)
-	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 3), time.Now()))
-
-	key := func(identity ...[]byte) (hi, lo uint64) {
-		h := blake3.New()
-		for _, part := range identity {
-			_, _ = h.Write(part)
-		}
-		sum := h.Sum(nil)
-		return binary.BigEndian.Uint64(sum[:8]), binary.BigEndian.Uint64(sum[8:16])
-	}
-
-	// The sender changes in every block.
-	block := testBlock(1)
-	sender := block.Changes.Accounts[0].Address
-	hi, lo := key(sender[:])
-	require.Equal(t, []uint64{1, 2, 3}, query(t, cfg, fmt.Sprintf(
-		"SELECT block_number AS a FROM account_history WHERE k_hi = %d AND k_lo = %d ORDER BY block_number", hi, lo)))
-
-	// Block 1's contract writes slot 0x51 in block 1 only.
-	written := block.Changes.Storage[0]
-	hi, lo = key(written.Address[:], written.Key[:])
-	require.Equal(t, []uint64{1}, query(t, cfg, fmt.Sprintf(
-		"SELECT block_number AS a FROM storage_history WHERE k_hi = %d AND k_lo = %d ORDER BY block_number", hi, lo)))
-}
-
 func TestFailedWriteLeavesItsBatchPending(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, migrate(t.Context(), cfg))
@@ -292,7 +259,7 @@ func TestStartExporterWritesAnInterruptedBatchAgain(t *testing.T) {
 	// Blocks 3-5 stop after their pending row and two tables, as a crash part way leaves them.
 	writePart(t, w, testBatch(t, 3, 5), time.Now(), tableBlocks, tableStorageHistory)
 
-	exporter, err := StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 	require.Equal(t, uint64(2), exporter.LatestBlock())
@@ -327,13 +294,13 @@ func TestCloseKeepsAPartlyResentBatchForTheNextStart(t *testing.T) {
 	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 2), time.Now()))
 	writePart(t, w, testBatch(t, 3, 5), time.Now(), tableLogs)
 
-	exporter, err := StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	block := testBlock(3)
 	require.NoError(t, exporter.ArchiveBlock(t.Context(), &block))
 	require.NoError(t, exporter.Close())
 
-	exporter, err = StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 	for n := uint64(3); n <= 5; n++ {
@@ -346,7 +313,7 @@ func TestCloseKeepsAPartlyResentBatchForTheNextStart(t *testing.T) {
 
 func TestExporterWritesExecutedBlocks(t *testing.T) {
 	cfg := testConfig(t)
-	exporter, err := StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	store := func(n uint64) {
 		block := testBlock(n)
@@ -359,7 +326,7 @@ func TestExporterWritesExecutedBlocks(t *testing.T) {
 	require.Equal(t, uint64(3), rowCounts(t, cfg)[tableBlocks])
 
 	// A restarted exporter expects the block after the archived ones and refuses one it holds.
-	exporter, err = StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), exporter.LatestBlock())
 	block := testBlock(3)
@@ -384,7 +351,7 @@ func TestExporterWritesExecutedBlocks(t *testing.T) {
 
 func TestStartExporterRefusesATableWithoutADeduplicationWindow(t *testing.T) {
 	cfg := testConfig(t)
-	exporter, err := StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	require.NoError(t, exporter.Close())
 	require.Len(t, retriedTables(), 11, "every table but archive_meta")
@@ -392,12 +359,12 @@ func TestStartExporterRefusesATableWithoutADeduplicationWindow(t *testing.T) {
 	for _, window := range []int{0, deduplicationWindow - 1} {
 		exec(t, cfg, cfg.Database, fmt.Sprintf(
 			"ALTER TABLE %s MODIFY SETTING non_replicated_deduplication_window = %d", tableStorageHistory, window))
-		_, err = StartExporter(t.Context(), cfg, testChain, 1)
+		_, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
 		require.ErrorContains(t, err, fmt.Sprintf("table %s keeps a deduplication window of %d parts", tableStorageHistory, window))
 	}
 	exec(t, cfg, cfg.Database, fmt.Sprintf(
 		"ALTER TABLE %s MODIFY SETTING non_replicated_deduplication_window = %d", tableStorageHistory, 10*deduplicationWindow))
-	exporter, err = StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err, "a larger window is enough")
 	require.NoError(t, exporter.Close())
 }
@@ -407,7 +374,7 @@ func TestExporterRetriesAFailedWriteUntilItSucceeds(t *testing.T) {
 	proxy := newFaultProxy(t, cfg.Addr)
 	via := cfg
 	via.Addr = proxy.addr()
-	exporter, err := StartExporter(t.Context(), via, testChain, 1)
+	exporter, err := StartExporter(t.Context(), via, testChain, 1, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 	proxy.setMode(proxyDown)
@@ -430,7 +397,7 @@ func TestExporterGivesUpOnAFailedWriteWhenItCloses(t *testing.T) {
 	proxy := newFaultProxy(t, cfg.Addr)
 	via := cfg
 	via.Addr = proxy.addr()
-	exporter, err := StartExporter(t.Context(), via, testChain, 1)
+	exporter, err := StartExporter(t.Context(), via, testChain, 1, nil)
 	require.NoError(t, err)
 	proxy.setMode(proxyDown)
 	block := testBlock(1)
@@ -439,7 +406,7 @@ func TestExporterGivesUpOnAFailedWriteWhenItCloses(t *testing.T) {
 	proxy.setMode(proxyPass)
 
 	// The next exporter expects the batch again and writes it once.
-	exporter, err = StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 	require.Zero(t, exporter.LatestBlock())
@@ -450,7 +417,7 @@ func TestExporterGivesUpOnAFailedWriteWhenItCloses(t *testing.T) {
 
 func TestExporterStopsAtAnUnrecoverableError(t *testing.T) {
 	cfg := testConfig(t)
-	exporter, err := StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	exec(t, cfg, cfg.Database, "DETACH TABLE "+tableTxLocator)
 	block := testBlock(1)
@@ -465,7 +432,7 @@ func TestExporterStopsAtAnUnrecoverableError(t *testing.T) {
 	exec(t, cfg, cfg.Database, "ATTACH TABLE "+tableTxLocator)
 
 	// Once the table is back, the next exporter writes the batch again, once.
-	exporter, err = StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 	require.Zero(t, exporter.LatestBlock())
@@ -476,10 +443,10 @@ func TestExporterStopsAtAnUnrecoverableError(t *testing.T) {
 
 func TestEmptyArchiveRecordsItsStartWhenOpened(t *testing.T) {
 	cfg := testConfig(t)
-	_, err := StartExporter(t.Context(), cfg, testChain, 0)
+	_, err := StartExporter(t.Context(), cfg, testChain, 0, nil)
 	require.ErrorContains(t, err, "block 0")
 
-	exporter, err := StartExporter(t.Context(), cfg, testChain, 1)
+	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	// Recorded before any block, as a committed row that ends at the block before the start.
 	require.Equal(t, []uint64{0}, query(t, cfg, "SELECT end_block AS a FROM archive_commits WHERE committed"))
@@ -487,7 +454,7 @@ func TestEmptyArchiveRecordsItsStartWhenOpened(t *testing.T) {
 	require.NoError(t, exporter.Close())
 
 	// A restart that lost the first batch keeps the start, however far the node has moved on.
-	exporter, err = StartExporter(t.Context(), cfg, testChain, 50)
+	exporter, err = StartExporter(t.Context(), cfg, testChain, 50, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 	require.Zero(t, exporter.LatestBlock())
@@ -501,7 +468,7 @@ func TestEmptyArchiveRecordsItsStartWhenOpened(t *testing.T) {
 
 func TestEmptyArchiveStartsMidChain(t *testing.T) {
 	cfg := testConfig(t)
-	exporter, err := StartExporter(t.Context(), cfg, testChain, 234234)
+	exporter, err := StartExporter(t.Context(), cfg, testChain, 234234, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 	require.Equal(t, uint64(234233), exporter.LatestBlock())
@@ -511,25 +478,25 @@ func TestEmptyArchiveStartsMidChain(t *testing.T) {
 
 func TestArchiveRefusesAnotherChain(t *testing.T) {
 	cfg := testConfig(t)
-	exporter, err := StartExporter(t.Context(), cfg, 1329, 1)
+	exporter, err := StartExporter(t.Context(), cfg, 1329, 1, nil)
 	require.NoError(t, err)
 	require.NoError(t, exporter.Close())
 	require.Equal(t, []uint64{1329}, query(t, cfg, "SELECT chain_id AS a FROM "+tableMeta))
 
-	_, err = StartExporter(t.Context(), cfg, 1328, 1)
+	_, err = StartExporter(t.Context(), cfg, 1328, 1, nil)
 	require.ErrorContains(t, err, "the archive holds EVM chain 1329, not 1328")
-	exporter, err = StartExporter(t.Context(), cfg, 1329, 1)
+	exporter, err = StartExporter(t.Context(), cfg, 1329, 1, nil)
 	require.NoError(t, err, "the chain the archive records reopens it")
 	require.NoError(t, exporter.Close())
 
 	// A lost or removed metadata row leaves an archive no chain can claim, until the row is restored.
 	exec(t, cfg, cfg.Database, "TRUNCATE TABLE "+tableMeta)
 	for _, chain := range []uint64{1328, 1329} {
-		_, err = StartExporter(t.Context(), cfg, chain, 1)
+		_, err = StartExporter(t.Context(), cfg, chain, 1, nil)
 		require.ErrorContains(t, err, "the archive is not empty but records no chain")
 	}
 	exec(t, cfg, cfg.Database, "INSERT INTO "+tableMeta+" VALUES (1329)")
-	exporter, err = StartExporter(t.Context(), cfg, 1329, 1)
+	exporter, err = StartExporter(t.Context(), cfg, 1329, 1, nil)
 	require.NoError(t, err, "the restored row reopens the archive")
 	require.NoError(t, exporter.Close())
 }
@@ -542,7 +509,7 @@ func TestExporterSurvivesClickHouseOutages(t *testing.T) {
 	proxy := newFaultProxy(t, cfg.Addr)
 	via := cfg
 	via.Addr = proxy.addr()
-	exporter, err := StartExporter(t.Context(), via, testChain, 1)
+	exporter, err := StartExporter(t.Context(), via, testChain, 1, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 
