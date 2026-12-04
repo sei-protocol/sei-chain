@@ -20,7 +20,7 @@ A value of 0 means the upgrade is included in the genesis of the EVM, which will
 case on Sei for all versions up to Cancun. Still, we want to keep these fields in the
 config for backward compatibility with the official EVM lib.
 */
-func (socc ChainConfig) EthereumConfig(chainID *big.Int) *params.ChainConfig {
+func (cc ChainConfig) EthereumConfig(chainID *big.Int) *params.ChainConfig {
 	return &params.ChainConfig{
 		ChainID:                chainID,
 		SeiSstoreSetGasEIP2200: func() *uint64 { u := cc.SeiSstoreSetGasEip2200; return &u }(),

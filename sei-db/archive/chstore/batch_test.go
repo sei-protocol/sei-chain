@@ -3,6 +3,7 @@ package chstore
 import (
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ethereum/go-ethereum/common"
@@ -27,10 +28,11 @@ func testBlock(number uint64) archive.ExecutedBlock {
 		Number:     number,
 		Hash:       common.BytesToHash([]byte{0xb0, byte(number)}),
 		ParentHash: common.BytesToHash([]byte{0xb0, byte(number - 1)}),
-		Time:       1_700_000_000 + number,
-		GasLimit:   10_000_000,
-		GasUsed:    81_000,
-		BaseFee:    big.NewInt(7),
+		// A sub-second time, so a store that keeps whole seconds fails.
+		UnixNano: (1_700_000_000+number)*uint64(time.Second) + 123_456_789,
+		GasLimit: 10_000_000,
+		GasUsed:  81_000,
+		BaseFee:  big.NewInt(7),
 		Txs: []archive.Tx{
 			{Tx: creation, Sender: sender, Receipt: &ethtypes.Receipt{
 				Type: ethtypes.DynamicFeeTxType, Status: 1, TxHash: creation.Hash(), ContractAddress: contract,

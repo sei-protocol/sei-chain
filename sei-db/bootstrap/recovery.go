@@ -306,20 +306,23 @@ func openReceiptStore(cfg *config.GigaStorageConfig) (receiptdb.ReceiptStore, er
 	return receiptDB, nil
 }
 
-// openArchive opens the history archive, returning nil when no archive is configured. An empty archive starts at
-// first. It refuses a rollback window shorter than chstore.MaxLag.
-func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first uint64) (archive.ArchivalStore, error) {
+// openArchive opens the history archive and a reader of the blocks it commits, returning nils when no archive
+// is configured. An empty archive starts at first. It refuses a rollback window shorter than chstore.MaxLag.
+func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first uint64) (archive.ArchivalStore, archive.ArchivalReader, error) {
 	if cfg.ArchiveConfig == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if window := cfg.PruningConfig.RollbackWindow; window < chstore.MaxLag {
-		return nil, fmt.Errorf("the rollback window of %d blocks is shorter than the %d blocks the archive can "+
+		return nil, nil, fmt.Errorf("the rollback window of %d blocks is shorter than the %d blocks the archive can "+
 			"trail the node by, so a node could not roll back to the archive after a crash", window, chstore.MaxLag)
 	}
-	exporter, err := chstore.StartExporter(ctx, *cfg.ArchiveConfig, cfg.AppHashBuilderConfig.ChainID, first)
+	reader, err := chstore.OpenReader(*cfg.ArchiveConfig, cfg.AppHashBuilderConfig.GigaActivationHeight)
 	if err != nil {
-		// Returned as a nil Store, not a Store holding a nil exporter.
-		return nil, err
+		return nil, nil, err
 	}
-	return exporter, nil
+	exporter, err := chstore.StartExporter(ctx, *cfg.ArchiveConfig, cfg.AppHashBuilderConfig.ChainID, first, reader.SetHead)
+	if err != nil {
+		return nil, nil, errors.Join(err, reader.Close())
+	}
+	return exporter, reader, nil
 }
