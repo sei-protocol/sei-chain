@@ -450,8 +450,10 @@ func openAutobahnStorageManager(
 	blockConfig.Seed = seed
 	storageConfig.BlockDBConfig = &blockConfig
 	// SHORT-TERM HACK until the config framework is overhauled: the receipt DB and block DB write cache sizes come
-	// from the node's mode and environment variables rather than config. See write_cache_size_hack.go.
-	if err := applyWriteCacheSizeHack(nodeMode, storageConfig); err != nil {
+	// from the node's mode and environment variables rather than config. See sei-db/config/write_cache_size_hack.go.
+	//nolint:gosec // containerMemoryLimit() is never negative.
+	err = storageConfig.ApplyWriteCacheSizeHack(nodeMode == config.ModeValidator, uint64(containerMemoryLimit()))
+	if err != nil {
 		return nil, fmt.Errorf("apply the write cache size hack: %w", err)
 	}
 	storageConfig.RunningMarkerPath = filepath.Join(directory, "node_running")
