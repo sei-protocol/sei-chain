@@ -46,6 +46,9 @@ type StorageConfig struct {
 	// logs and fee history from. When false the node starts no EVM RPC, and refuses to start while a
 	// receipt store with history is on disk: move that directory away first.
 	Receipts bool `mapstructure:"receipts"`
+	// ReceiptWriteCacheBytes is the size of the receipt store's LittDB write cache, which serves recently written
+	// receipts from memory. 0 disables it.
+	ReceiptWriteCacheBytes uint64 `mapstructure:"receipt_write_cache_bytes"`
 	// RollbackWindow is how many blocks behind head the node must remain able to roll back to.
 	RollbackWindow uint64 `mapstructure:"rollback_window"`
 	// LookbackWindow is how many queryable blocks are kept below the rollback window; -1 keeps all.
@@ -313,6 +316,7 @@ func defaultStorageConfig() StorageConfig {
 	return StorageConfig{
 		Mode:                    StorageModeAuto,
 		Receipts:                true,
+		ReceiptWriteCacheBytes:  0,
 		RollbackWindow:          gc.RollbackWindow,
 		LookbackWindow:          gc.LookbackWindow,
 		PruneInterval:           gc.PruneInterval,
@@ -325,6 +329,7 @@ func defaultStorageConfig() StorageConfig {
 const (
 	FlagStorageMode                      = "giga.storage.mode"
 	FlagStorageReceipts                  = "giga.storage.receipts"
+	FlagStorageReceiptWriteCacheBytes    = "giga.storage.receipt_write_cache_bytes"
 	FlagStorageRollbackWindow            = "giga.storage.rollback_window"
 	FlagStorageLookbackWindow            = "giga.storage.lookback_window"
 	FlagStoragePruneInterval             = "giga.storage.prune_interval"
@@ -386,6 +391,11 @@ func ReadConfig(opts AppOptions) (Config, error) {
 	if v := opts.Get(FlagStorageReceipts); v != nil {
 		if cfg.Storage.Receipts, err = cast.ToBoolE(v); err != nil {
 			return cfg, fmt.Errorf("%s: %w", FlagStorageReceipts, err)
+		}
+	}
+	if v := opts.Get(FlagStorageReceiptWriteCacheBytes); v != nil {
+		if cfg.Storage.ReceiptWriteCacheBytes, err = cast.ToUint64E(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagStorageReceiptWriteCacheBytes, err)
 		}
 	}
 	if v := opts.Get(FlagStorageRollbackWindow); v != nil {
@@ -763,6 +773,10 @@ mode = "{{ .Giga.Storage.Mode }}"
 # logs and fee history from. When false the node starts no EVM RPC, and refuses to start while a
 # receipt store with history is on disk: move that directory away first.
 receipts = {{ .Giga.Storage.Receipts }}
+
+# receipt_write_cache_bytes is the size of the receipt store's LittDB write cache, which serves
+# recently written receipts from memory. 0 disables it.
+receipt_write_cache_bytes = {{ .Giga.Storage.ReceiptWriteCacheBytes }}
 
 # rollback_window is how many blocks behind head the node must remain able to roll back to.
 rollback_window = {{ .Giga.Storage.RollbackWindow }}
