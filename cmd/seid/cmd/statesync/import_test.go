@@ -2,7 +2,6 @@ package statesync
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,8 +14,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/node"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -251,8 +250,7 @@ func TestImportRejectsAProofOfAnotherChain(t *testing.T) {
 
 	err := runImport(t.Context(), tg, bytesSource(p.archive(t, tg.chainID, height)), io.Discard)
 
-	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
-	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+	atypes.RequireBadSig(t, err)
 	requireUntouched(t, tg)
 }
 

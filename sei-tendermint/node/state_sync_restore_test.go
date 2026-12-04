@@ -1,12 +1,9 @@
 package node
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
@@ -71,9 +68,8 @@ func TestVerifyRestoreProofRejectsAProofOfAnotherChain(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	_, err := VerifyRestoreProof(utils.OrPanic1(atypes.NewSigDomain("other")), checkpoint, 5, fixture.Proof)
-	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
-	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+	_, err := VerifyRestoreProof(atypes.OtherTestSigDomain, checkpoint, 5, fixture.Proof)
+	atypes.RequireBadSig(t, err)
 }
 
 func TestVerifyRestoreProofRejectsARoadOutsideTheRegistry(t *testing.T) {

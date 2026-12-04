@@ -2,12 +2,10 @@ package p2p
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"testing"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -192,7 +190,7 @@ func TestHandshakeRejectsValidatorAuthOfAnotherChain(t *testing.T) {
 		handshakeSpec{
 			NodeKey:   nodeKey,
 			IsServer:  true,
-			SigDomain: utils.OrPanic1(atypes.NewSigDomain("other")),
+			SigDomain: atypes.OtherTestSigDomain,
 		},
 		func(ctx context.Context, sc *conn.SecretConnection) error {
 			claim := validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: false})
@@ -203,8 +201,7 @@ func TestHandshakeRejectsValidatorAuthOfAnotherChain(t *testing.T) {
 			},
 				utils.Some(claim))
 		})
-	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
-	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+	atypes.RequireBadSig(t, err)
 }
 
 func TestHandshakeRejectsDifferentChallenge(t *testing.T) {

@@ -2,12 +2,9 @@ package data
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"testing"
-
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
@@ -249,7 +246,7 @@ func TestRecoveryRejectsARoadOfAnotherChain(t *testing.T) {
 	ep0 := registry.MustEpoch(0)
 	qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
 	qc2, blocks2 := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
-	other := utils.OrPanic1(types.NewSigDomain("other"))
+	other := types.OtherTestSigDomain
 	for name, road := range map[string]*types.RoadBlock{
 		"first road":    types.NewRoadBlock(qc1, blocks1),
 		"parent pruned": types.NewRoadBlock(qc2, blocks2),
@@ -258,8 +255,7 @@ func TestRecoveryRejectsARoadOfAnotherChain(t *testing.T) {
 			store := newTestStore(t)
 			writeToBlockStore(t, store, []*types.FullCommitQC{road.QC()}, [][]*types.LaneBlock{road.LaneBlocks()})
 			_, err := NewState(&Config{App: abevm.TestEpochApp(registry), SigDomain: other}, store)
-			_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
-			require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+			types.RequireBadSig(t, err)
 		})
 	}
 }
@@ -267,14 +263,13 @@ func TestRecoveryRejectsARoadOfAnotherChain(t *testing.T) {
 func TestRecoveryRejectsAnAppQCOfAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	other := utils.OrPanic1(types.NewSigDomain("other"))
+	other := types.OtherTestSigDomain
 	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), types.KeysInDomain(other, keys...), utils.None[*types.CommitQC]())
 	store := newTestStore(t)
 	writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
 	writeAppDataToBlockStore(t, rng, store, keys, qc)
 	_, err := NewState(&Config{App: abevm.TestEpochApp(registry), SigDomain: other}, store)
-	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
-	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+	types.RequireBadSig(t, err)
 }
 
 func TestRecoveryAfterPruneNoGC(t *testing.T) {

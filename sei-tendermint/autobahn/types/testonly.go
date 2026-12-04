@@ -2,9 +2,11 @@ package types
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
+	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -16,6 +18,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
 // testViewTimeout is the genesis view timeout. The accepted range is
@@ -96,6 +99,17 @@ func GenPublicKey(rng utils.Rng) PublicKey {
 
 // TestSigDomain is the signing domain of the keys that GenSecretKey generates.
 var TestSigDomain = utils.OrPanic1(NewSigDomain("test"))
+
+// OtherTestSigDomain is the signing domain of a second test chain, different from TestSigDomain.
+var OtherTestSigDomain = utils.OrPanic1(NewSigDomain("other"))
+
+// RequireBadSig fails the test unless err reports a signature that does not verify. Call it from
+// the main test goroutine only.
+func RequireBadSig(t *testing.T, err error) {
+	t.Helper()
+	_, ok := errors.AsType[ed25519.ErrBadSig](err)
+	require.True(t, ok, "want ed25519.ErrBadSig, got %v", err)
+}
 
 // GenSecretKey generates a random SecretKey that signs under TestSigDomain.
 func GenSecretKey(rng utils.Rng) SecretKey {

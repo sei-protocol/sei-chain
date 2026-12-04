@@ -55,6 +55,6 @@ func TestRouterOptionsRequireTheSigDomainOfTheGigaDataState(t *testing.T) {
 	}
 	require.NoError(t, o.Validate())
 
-	o.SigDomain = utils.OrPanic1(atypes.NewSigDomain("other"))
+	o.SigDomain = atypes.OtherTestSigDomain
 	require.Error(t, o.Validate())
 }

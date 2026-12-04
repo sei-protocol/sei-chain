@@ -8,8 +8,6 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -1438,7 +1436,7 @@ func TestPushCommitQCRejectsAWrongParentAfterTheAnchor(t *testing.T) {
 func TestNewStateRejectsAKeyOfAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	registry, _ := epoch.GenRegistry(rng, 4)
-	other := utils.OrPanic1(types.NewSigDomain("other"))
+	other := types.OtherTestSigDomain
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
 	_, err := NewState(&Config{Key: types.GenSecretKeyIn(rng, other), PersistentStateDir: utils.None[string]()}, ds)
 	require.Error(t, err)
@@ -1448,13 +1446,12 @@ func TestPushCommitQCRejectsAQCOfAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 4)
 	ep := registry.MustEpoch(0)
-	other := utils.OrPanic1(types.NewSigDomain("other"))
+	other := types.OtherTestSigDomain
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
 	state := utils.OrPanic1(NewState(&Config{Key: types.GenSecretKeyIn(rng, other), PersistentStateDir: utils.None[string]()}, ds))
 	qc := types.CommitQCAt(ep, keys)
 	err := state.PushCommitQC(t.Context(), qc)
-	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
-	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+	types.RequireBadSig(t, err)
 	require.Equal(t, ep.RoadRange().First, nextRoad(state))
 
 	ownData := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
@@ -1467,7 +1464,7 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 4)
 	ep := registry.MustEpoch(0)
-	other := utils.OrPanic1(types.NewSigDomain("other"))
+	other := types.OtherTestSigDomain
 	otherKeys := types.KeysInDomain(other, keys...)
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
 	state := utils.OrPanic1(NewState(&Config{Key: otherKeys[0], PersistentStateDir: utils.None[string]()}, ds))
@@ -1487,8 +1484,7 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := push()
-			_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
-			require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+			types.RequireBadSig(t, err)
 		})
 	}
 }
@@ -1503,11 +1499,10 @@ func TestNewStateRejectsAPersistedCommitQCOfAnotherChain(t *testing.T) {
 	require.NoError(t, cp.PruneAndPersist(qc.Height(), []*types.CommitQC{qc}))
 	require.NoError(t, cp.Close())
 
-	other := utils.OrPanic1(types.NewSigDomain("other"))
+	other := types.OtherTestSigDomain
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
 	_, err = NewState(&Config{Key: types.GenSecretKeyIn(rng, other), PersistentStateDir: utils.Some(dir)}, ds)
-	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
-	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+	types.RequireBadSig(t, err)
 }
 
 func TestGetLaneQCs(t *testing.T) {

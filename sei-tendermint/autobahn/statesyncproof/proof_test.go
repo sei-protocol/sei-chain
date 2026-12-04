@@ -67,7 +67,7 @@ func TestVerifyAcceptsAProofAboveTheFirstRoad(t *testing.T) {
 
 func TestVerifyAcceptsAProofOfItsSigDomain(t *testing.T) {
 	rng := utils.TestRng()
-	domain := utils.OrPanic1(types.NewSigDomain("other"))
+	domain := types.OtherTestSigDomain
 	keys := rng.GenSliceN(4, func(rng utils.Rng) types.SecretKey { return types.GenSecretKeyIn(rng, domain) })
 	weights := map[types.PublicKey]uint64{}
 	for _, k := range keys {

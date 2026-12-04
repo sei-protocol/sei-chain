@@ -492,7 +492,7 @@ func TestRouter_AcceptsGigaValidatorAuthOfItsSigDomain(t *testing.T) {
 	for _, routerDials := range []bool{true, false} {
 		t.Run(fmt.Sprintf("routerDials=%v", routerDials), func(t *testing.T) {
 			rng := utils.TestRng()
-			domain := utils.OrPanic1(atypes.NewSigDomain("other"))
+			domain := atypes.OtherTestSigDomain
 			validatorKey := atypes.GenSecretKeyIn(rng, domain)
 			if err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 				opts := makeRouterOptions()
