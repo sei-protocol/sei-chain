@@ -32,7 +32,9 @@ func requireBadSig(t *testing.T, err error) {
 func TestNewSigDomainRejectsBadChainIDs(t *testing.T) {
 	_, err := NewSigDomain("")
 	require.Error(t, err)
-	_, err = NewSigDomain(strings.Repeat("x", 256))
+	_, err = NewSigDomain(strings.Repeat("x", 255-len(sigDomainPrefix)))
+	require.NoError(t, err)
+	_, err = NewSigDomain(strings.Repeat("x", 256-len(sigDomainPrefix)))
 	require.Error(t, err)
 	domain, err := NewSigDomain("pacific-1")
 	require.NoError(t, err)
