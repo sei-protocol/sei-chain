@@ -50,7 +50,6 @@ const TestPort = 7777
 const TestWSPort = 7778
 const TestBadPort = 7779
 const TestStrictPort = 7780
-const TestArchivePort = 7782
 const TestNotifierHTTPPort = 7783 // Autobahn eth_newBlockFilter HTTP server
 const TestNotifierWSPort = 7784   // Autobahn eth_subscribe("newHeads") WS server
 
@@ -703,33 +702,6 @@ func init() {
 		panic(err)
 	}
 
-	// Start archive http server
-	archiveConfig := goodConfig
-	archiveConfig.HTTPPort = TestArchivePort
-	archiveConfig.WSPort = TestArchivePort + 1
-	archiveConfig.MaxTraceLookbackBlocks = -1 // No lookback limit
-	archiveServer, err := evmrpc.NewEVMHTTPServer(
-		archiveConfig,
-		&MockClient{},
-		EVMKeeper,
-		testApp.BeginBlockKeepers,
-		testApp.BaseApp,
-		testApp.TracerAnteHandler,
-		ctxProvider,
-		logCtxProvider,
-		txConfigProvider,
-		"",
-		nil,
-		false,
-		nil,
-	)
-	if err != nil {
-		panic(err)
-	}
-	if err := archiveServer.Start(); err != nil {
-		panic(err)
-	}
-
 	// Start ws server
 	wsServer, err := evmrpc.NewEVMWebSocketServer(goodConfig, &MockClient{}, EVMKeeper, testApp.BeginBlockKeepers, testApp.BaseApp, testApp.TracerAnteHandler, ctxProvider, logCtxProvider, txConfigProvider, "", nil, false, nil)
 	if err != nil {
@@ -1257,11 +1229,6 @@ func sendRequestGoodWithNamespace(t *testing.T, namespace string, method string,
 //nolint:deadcode
 func sendRequestStrictWithNamespace(t *testing.T, namespace, method string, params ...interface{}) map[string]interface{} {
 	return sendRequestWithNamespace(t, namespace, TestStrictPort, method, params...)
-}
-
-//nolint:deadcode
-func sendRequestArchiveWithNamespace(t *testing.T, namespace, method string, params ...interface{}) map[string]interface{} {
-	return sendRequestWithNamespace(t, namespace, TestArchivePort, method, params...)
 }
 
 func sendRequest(t *testing.T, port int, method string, params ...interface{}) map[string]interface{} {
