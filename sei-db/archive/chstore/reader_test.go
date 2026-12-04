@@ -41,7 +41,7 @@ func requireTransaction(t *testing.T, block archive.ExecutedBlock, index uint32,
 	require.Equal(t, index, got.Index)
 	require.Equal(t, block.Number, got.BlockNumber)
 	require.Equal(t, block.Hash, got.BlockHash)
-	require.Equal(t, block.Time, got.BlockTime)
+	require.Equal(t, block.UnixNano/uint64(time.Second), got.BlockTime)
 	require.Zero(t, block.BaseFee.Cmp(got.BaseFee), "base fee %s", got.BaseFee)
 }
 

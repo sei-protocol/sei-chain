@@ -507,6 +507,7 @@ func buildGigaStorageConfig(
 		storageConfig.WithFullNodeMode()
 	}
 	storageConfig.ReceiptDBConfig.Enable = storage.Receipts
+	storageConfig.ReceiptDBConfig.LittWriteCacheSize = storage.ReceiptWriteCacheBytes
 	if seidVersion := seiversion.Version; seidVersion != "" {
 		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
 	}
