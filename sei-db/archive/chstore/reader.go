@@ -54,14 +54,14 @@ FROM ` + tableLogs + `
 WHERE block_number = {number:UInt64} AND transaction_index = {index:UInt32}
 ORDER BY log_index`
 
-// blockHeaderQuery returns the hash, unix time and base fee of block {number}.
-const blockHeaderQuery = `SELECT block_hash, toUnixTimestamp(block_time) AS time, base_fee_per_gas
+// blockHeaderQuery returns the hash, unix time in nanoseconds and base fee of block {number}.
+const blockHeaderQuery = `SELECT block_hash, toUInt64(toUnixTimestamp64Nano(block_time)) AS time, base_fee_per_gas
 FROM ` + tableBlocks + `
 WHERE block_number = {number:UInt64}
 LIMIT 1`
 
 // blockHeaderSelect selects the header columns of a block.
-const blockHeaderSelect = `SELECT block_number, block_hash, parent_hash, toUnixTimestamp(block_time) AS time, transaction_count,
+const blockHeaderSelect = `SELECT block_number, block_hash, parent_hash, toUInt64(toUnixTimestamp64Nano(block_time)) AS time, transaction_count,
     gas_used, base_fee_per_gas
 FROM ` + tableBlocks
 
@@ -217,7 +217,7 @@ func (r *Reader) findTransaction(ctx context.Context, hash common.Hash) (*archiv
 func (r *Reader) readBlockHeader(ctx context.Context, tx *archive.Transaction) error {
 	var (
 		hash      proto.ColFixedStr32
-		blockTime proto.ColUInt32
+		blockTime proto.ColUInt64
 		baseFee   proto.ColUInt256
 		found     bool
 	)
@@ -233,7 +233,7 @@ func (r *Reader) readBlockHeader(ctx context.Context, tx *archive.Transaction) e
 			if !found && hash.Rows() > 0 {
 				found = true
 				tx.BlockHash = hash[0]
-				tx.BlockTime = uint64(blockTime[0])
+				tx.BlockUnixNano = blockTime[0]
 				tx.BaseFee = bigFromU256(baseFee[0])
 			}
 			return nil
@@ -458,12 +458,13 @@ func (r *Reader) findCommittedBlock(ctx context.Context, query string, params ma
 // and the number of transactions the block lists. It returns archive.ErrNotFound when query selects none.
 func (r *Reader) findBlock(ctx context.Context, query string, params map[string]any) (*archive.Block, uint32, error) {
 	var (
-		number, gasUsed    proto.ColUInt64
-		hash, parent       proto.ColFixedStr32
-		blockTime, txCount proto.ColUInt32
-		baseFee            proto.ColUInt256
-		block              *archive.Block
-		count              uint32
+		number, gasUsed proto.ColUInt64
+		hash, parent    proto.ColFixedStr32
+		blockTime       proto.ColUInt64
+		txCount         proto.ColUInt32
+		baseFee         proto.ColUInt256
+		block           *archive.Block
+		count           uint32
 	)
 	err := r.client.Do(ctx, ch.Query{
 		Body:       query,
@@ -483,7 +484,7 @@ func (r *Reader) findBlock(ctx context.Context, query string, params map[string]
 					Number:     number[0],
 					Hash:       hash[0],
 					ParentHash: parent[0],
-					Time:       uint64(blockTime[0]),
+					UnixNano:   blockTime[0],
 					GasUsed:    gasUsed[0],
 					BaseFee:    bigFromU256(baseFee[0]),
 				}

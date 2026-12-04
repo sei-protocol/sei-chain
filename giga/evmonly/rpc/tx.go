@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -161,7 +162,7 @@ func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash
 		// A restarted node executes again blocks history already holds.
 		return nil, nil
 	}
-	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockTime, uint64(tx.Index),
+	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockUnixNano/uint64(time.Second), uint64(tx.Index),
 		tx.BaseFee, api.backend.EvmChainConfig())
 	if result.From == (common.Address{}) {
 		result.From = tx.Sender

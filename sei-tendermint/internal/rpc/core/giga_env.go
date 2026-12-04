@@ -89,11 +89,8 @@ func archivedEvmBlock(block *archive.Block) *abevm.EvmBlock {
 		ParentHash: block.ParentHash,
 		Hash:       block.Hash,
 		Height:     atypes.RoadHeight(block.Number),
-		// TODO: the archive keeps block times to the second, so an archived block's mixHash and milliTimestamp
-		// differ from the ones this node served before it pruned the block. Storing block_time with nanoseconds
-		// fixes it.
-		Time: time.Unix(utils.Clamp[int64](block.Time), 0),
-		Txs:  txs,
+		Time:       time.Unix(0, utils.Clamp[int64](block.UnixNano)),
+		Txs:        txs,
 	}
 }
 
