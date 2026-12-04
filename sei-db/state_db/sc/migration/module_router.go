@@ -171,7 +171,7 @@ func (m *ModuleRouter) GetProof(store string, key []byte) (*ics23.CommitmentProo
 		return nil, fmt.Errorf("module %q is not registered with any Route", store)
 	}
 	if r.proofBuilder == nil {
-		return nil, fmt.Errorf("proof builder not supported for store %q", store)
+		return nil, fmt.Errorf("%w for store %q: its route has no proof builder", ErrProofNotSupported, store)
 	}
 	return r.proofBuilder(store, key)
 }
