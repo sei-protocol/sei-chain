@@ -55,7 +55,8 @@ type RouterOptions struct {
 	Giga utils.Option[GigaRouter]
 
 	// SigDomain is the signing domain of the chain, under which the Router checks the Giga validator
-	// claim of a peer. It must not be empty.
+	// claim of a peer. It must not be empty, and it must equal the signing domain of the data state of
+	// Giga when Giga is present.
 	SigDomain atypes.SigDomain
 
 	// Local endpoint to listen for p2p connections on.
@@ -149,6 +150,11 @@ func (o *RouterOptions) Validate() error {
 	}
 	if err := o.SigDomain.Validate(); err != nil {
 		return fmt.Errorf("SigDomain: %w", err)
+	}
+	if giga, ok := o.Giga.Get(); ok {
+		if want := giga.Common().data.SigDomain(); o.SigDomain != want {
+			return fmt.Errorf("SigDomain = %v, want %v, the signing domain of the Giga data state", o.SigDomain, want)
+		}
 	}
 	for _, addr := range o.BootstrapPeers {
 		if err := addr.Validate(); err != nil {

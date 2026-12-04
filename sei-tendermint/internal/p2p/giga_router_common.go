@@ -60,7 +60,6 @@ func (r *GigaRouterCommon) Common() *GigaRouterCommon { return r }
 
 func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpec {
 	spec.Giga = utils.Some(r.gigaSpec)
-	spec.SigDomain = r.data.SigDomain()
 	if r.selfAddr.IsPresent() {
 		spec.SelfAddr = r.selfAddr
 	}
