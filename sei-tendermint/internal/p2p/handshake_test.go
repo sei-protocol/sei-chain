@@ -2,10 +2,12 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -201,7 +203,8 @@ func TestHandshakeRejectsValidatorAuthOfAnotherChain(t *testing.T) {
 			},
 				utils.Some(claim))
 		})
-	require.Error(t, err)
+	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
+	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
 }
 
 func TestHandshakeRejectsDifferentChallenge(t *testing.T) {

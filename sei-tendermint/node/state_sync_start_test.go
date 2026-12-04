@@ -1,6 +1,7 @@
 package node
 
 import (
+	"errors"
 	"math"
 	"os"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/evmonlyapp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
@@ -186,7 +188,8 @@ func TestReadStateSyncStartRefusesAProofOfAnotherChain(t *testing.T) {
 	s.writeProof(t, fixture.Proof)
 
 	_, err := s.readStart(t)
-	require.Error(t, err)
+	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
+	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
 	require.FileExists(t, s.layout.RestoreMarkerFile)
 }
 
