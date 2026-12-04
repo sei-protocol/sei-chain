@@ -28,8 +28,6 @@ var evmOnlySkips = map[string]string{
 	"echo_echo":              "the echo namespace is not ported to EVM-only (CON-454)",
 	"eth_accounts":           "EVM-only holds no server-side keys (CON-454)",
 	"eth_coinbase":           "EVM-only has no fee-collector module account (CON-454)",
-	"sei_getCosmosTx":        "EVM-only has no Cosmos transactions (CON-454)",
-	"sei_legacy_deprecation": "EVM-only serves no legacy sei_* methods to deprecate (CON-454)",
 	"txpool_content":         "EVM-only keeps no local mempool to list (CON-454)",
 	// The blockHash names a block from another chain: v2 returns [] for it, EVM-only returns
 	// go-ethereum's "unknown block" error (CON-604).

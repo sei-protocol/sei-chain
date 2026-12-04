@@ -45,9 +45,6 @@ type HTTPConfig struct {
 	CorsAllowedOrigins []string
 	Vhosts             []string
 	DenyList           []string
-	// SeiLegacyAllowlist is BuildSeiLegacyEnabledSet(app.toml enabled_legacy_sei_apis); nil skips the HTTP gate
-	// for gated sei_* methods.
-	SeiLegacyAllowlist map[string]struct{}
 	prefix             string // path prefix on which to mount http handler
 	RPCEndpointConfig
 	// rateLimitGate applies per-IP JSON-RPC rate limiting when non-nil.
@@ -355,13 +352,16 @@ func (h *HTTPServer) EnableRPC(apis []rpc.API, config HTTPConfig) error {
 	// touching the global body budget. The inner stack omits JWT when configured here.
 	base := NewHTTPHandlerStack(srv, config.CorsAllowedOrigins, config.Vhosts, nil)
 
-	// maxRequestBodyBytes feeds all three body-cap layers (requestSizeLimiter, the gate, and
+	// maxRequestBodyBytes feeds all three body-cap layers (requestSizeLimiter, bodyBuffer, and
 	// srv.SetHTTPBodyLimit above) so they agree; change the cap via the config value, not one layer.
 	// requestSizeLimiter is outermost (after JWT) so declared oversize bodies are rejected from
 	// Content-Length before the rate limiter reads the full body (bounded by max_request_body_bytes).
+	// bodyBuffer keeps srv from reading the connection itself, which it would do whenever rate
+	// limiting is disabled: srv truncates a chunked body at the cap instead of refusing it, and
+	// answers a failed body read with a flushed 200 that preempts requestSizeLimiter's 429 or 408.
 	handler := newRequestSizeLimiter(
 		newRateLimitMiddleware(
-			wrapSeiLegacyHTTP(base, config.SeiLegacyAllowlist, config.maxRequestBodyBytes),
+			newBodyBuffer(base, config.maxRequestBodyBytes),
 			config.rateLimitGate,
 		),
 		config.maxRequestBodyBytes,

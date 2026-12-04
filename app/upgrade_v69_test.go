@@ -57,6 +57,12 @@ import (
 // stored. The refusal is a binary constant too. The cross-version test registers
 // a multisig on v6.8 and has it sign again on v6.9, where a second multisig,
 // funded on v6.8 but never used, is refused.
+//
+// With the same switch-over, the v6.9 binary stops writing the full block bloom
+// at EndBlock and stops translating a Cosmos transaction's CosmWasm events into
+// a receipt. No RPC method on v6.9 serves either. Both change what EndBlock
+// commits but no store or module version, and the x/evm keeper and app receipt
+// tests cover them.
 
 const (
 	v69UpgradeName       = "v6.9"

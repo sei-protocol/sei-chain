@@ -233,10 +233,6 @@ type Config struct {
 	// Set to 0 to use default: 1000
 	WorkerQueueSize int `mapstructure:"worker_queue_size"`
 
-	// EnabledLegacySeiApis lists which gated sei_* JSON-RPC methods are allowed on the EVM HTTP endpoint.
-	// Set in app.toml [evm] as enabled_legacy_sei_apis (see ReadConfig and ConfigTemplate defaults).
-	EnabledLegacySeiApis []string `mapstructure:"enabled_legacy_sei_apis"`
-
 	// TraceBakeEnabled runs a background worker that re-executes each
 	// committed block and caches the trace JSON at <home>/data/trace_db.
 	// debug_trace* serves from cache on hit. RPC nodes only.
@@ -390,30 +386,25 @@ var DefaultConfig = Config{
 	RPCStatsInterval:             10 * time.Second,
 	WorkerPoolSize:               min(MaxWorkerPoolSize, runtime.NumCPU()*2), // Default: min(64, CPU cores × 2)
 	WorkerQueueSize:              DefaultWorkerQueueSize,                     // Default: 1000 tasks
-	EnabledLegacySeiApis: []string{
-		"sei_getSeiAddress",
-		"sei_getEVMAddress",
-		"sei_getCosmosTx",
-	},
-	TraceBakeEnabled:          false,
-	TraceBakeWorkers:          1,
-	TraceBakeQueueSize:        4096,
-	TraceBakeTracers:          []string{"callTracer"},
-	TraceBakeWindowBlocks:     0,
-	TraceBakeUseSnapshot:      false,
-	TraceBakeSnapshotWindow:   64,
-	IPRateLimitRPS:            200,
-	IPRateLimitBurst:          200,
-	RateLimitingEnabled:       true,
-	TrustedProxyCIDRs:         nil,
-	BatchRequestLimit:         defaultBatchRequestLimit,
-	BatchResponseMaxSize:      25 * 1000 * 1000,  // 25MB
-	MaxRequestBodyBytes:       5 * 1024 * 1024,   // 5 MiB (matches go-ethereum rpc default body limit)
-	MaxConcurrentRequestBytes: 128 * 1024 * 1024, // 128 MiB of request bodies admitted concurrently
-	WSAdmissionTimeout:        30 * time.Second,  // matches go-ethereum rpc defaultWSAdmissionTimeout
-	MaxOpenConnections:        2000,
-	BodyReadIdleTimeout:       10 * time.Second,
-	RPCDefaultTimeout:         30 * time.Second,
+	TraceBakeEnabled:             false,
+	TraceBakeWorkers:             1,
+	TraceBakeQueueSize:           4096,
+	TraceBakeTracers:             []string{"callTracer"},
+	TraceBakeWindowBlocks:        0,
+	TraceBakeUseSnapshot:         false,
+	TraceBakeSnapshotWindow:      64,
+	IPRateLimitRPS:               200,
+	IPRateLimitBurst:             200,
+	RateLimitingEnabled:          true,
+	TrustedProxyCIDRs:            nil,
+	BatchRequestLimit:            defaultBatchRequestLimit,
+	BatchResponseMaxSize:         25 * 1000 * 1000,  // 25MB
+	MaxRequestBodyBytes:          5 * 1024 * 1024,   // 5 MiB (matches go-ethereum rpc default body limit)
+	MaxConcurrentRequestBytes:    128 * 1024 * 1024, // 128 MiB of request bodies admitted concurrently
+	WSAdmissionTimeout:           30 * time.Second,  // matches go-ethereum rpc defaultWSAdmissionTimeout
+	MaxOpenConnections:           2000,
+	BodyReadIdleTimeout:          10 * time.Second,
+	RPCDefaultTimeout:            30 * time.Second,
 	RPCMethodTimeouts: []string{
 		"eth_estimateGasAfterCalls=5m",
 	},
@@ -460,7 +451,6 @@ const (
 	flagRPCStatsInterval             = "evm.rpc_stats_interval"
 	flagWorkerPoolSize               = "evm.worker_pool_size"
 	flagWorkerQueueSize              = "evm.worker_queue_size"
-	flagEVMLegacySeiApis             = "evm.enabled_legacy_sei_apis"
 	flagTraceBakeEnabled             = "evm.trace_bake_enabled"
 	flagTraceBakeWorkers             = "evm.trace_bake_workers"
 	flagTraceBakeQueueSize           = "evm.trace_bake_queue_size"
@@ -695,11 +685,6 @@ func ReadConfig(opts servertypes.AppOptions) (Config, error) {
 	}
 	if v := opts.Get(flagWorkerQueueSize); v != nil {
 		if cfg.WorkerQueueSize, err = cast.ToIntE(v); err != nil {
-			return cfg, err
-		}
-	}
-	if v := opts.Get(flagEVMLegacySeiApis); v != nil {
-		if cfg.EnabledLegacySeiApis, err = cast.ToStringSliceE(v); err != nil {
 			return cfg, err
 		}
 	}
@@ -1002,21 +987,6 @@ enable_simulation = {{ .EVM.EnableSimulation }}
 
 # Deny list defines list of methods that EVM RPC should fail fast, e.g ["debug_traceBlockByNumber"]
 deny_list = {{ .EVM.DenyList }}
-
-# Legacy sei_* JSON-RPC (EVM HTTP only - not Cosmos REST on 1317).
-#
-# DEPRECATION: The sei_* JSON-RPC surface is deprecated and scheduled for removal. Do not
-# build new integrations on them; use eth_* / debug_* and documented replacements. HTTP 200;
-# gate errors use standard JSON-RPC error encoding (see evmrpc/AGENTS.md). Successful allowlisted
-# responses are unchanged; nodes may set HTTP header Sei-Legacy-RPC-Deprecation (see AGENTS.md).
-#
-# Only methods listed in enabled_legacy_sei_apis are allowed. Init defaults enable all three
-# remaining address/Cosmos helpers.
-enabled_legacy_sei_apis = [
-{{- range .EVM.EnabledLegacySeiApis }}
-  "{{ . }}",
-{{- end }}
-]
 
 # max number of logs a single eth_getLogs query may match before it errors,
 # for both bounded and open-ended block ranges

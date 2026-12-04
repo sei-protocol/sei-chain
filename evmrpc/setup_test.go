@@ -50,7 +50,6 @@ const TestPort = 7777
 const TestWSPort = 7778
 const TestBadPort = 7779
 const TestStrictPort = 7780
-const TestArchivePort = 7782
 const TestNotifierHTTPPort = 7783 // Autobahn eth_newBlockFilter HTTP server
 const TestNotifierWSPort = 7784   // Autobahn eth_subscribe("newHeads") WS server
 
@@ -654,7 +653,6 @@ func init() {
 	goodConfig.WSPort = TestWSPort
 	goodConfig.FilterTimeout = 500 * time.Millisecond
 	goodConfig.MaxLogNoBlock = 10
-	goodConfig.EnabledLegacySeiApis = evmrpc.SeiLegacyAllGatedMethodNames()
 	txConfigProvider := func(int64) client.TxConfig { return TxConfig }
 	HttpServer, err := evmrpc.NewEVMHTTPServer(goodConfig, filterClient, EVMKeeper, testApp.BeginBlockKeepers, testApp.BaseApp, testApp.TracerAnteHandler, ctxProvider, logCtxProvider, txConfigProvider, "", nil, false, nil)
 	if err != nil {
@@ -701,33 +699,6 @@ func init() {
 		panic(err)
 	}
 	if err := strictServer.Start(); err != nil {
-		panic(err)
-	}
-
-	// Start archive http server
-	archiveConfig := goodConfig
-	archiveConfig.HTTPPort = TestArchivePort
-	archiveConfig.WSPort = TestArchivePort + 1
-	archiveConfig.MaxTraceLookbackBlocks = -1 // No lookback limit
-	archiveServer, err := evmrpc.NewEVMHTTPServer(
-		archiveConfig,
-		&MockClient{},
-		EVMKeeper,
-		testApp.BeginBlockKeepers,
-		testApp.BaseApp,
-		testApp.TracerAnteHandler,
-		ctxProvider,
-		logCtxProvider,
-		txConfigProvider,
-		"",
-		nil,
-		false,
-		nil,
-	)
-	if err != nil {
-		panic(err)
-	}
-	if err := archiveServer.Start(); err != nil {
 		panic(err)
 	}
 
@@ -1222,7 +1193,6 @@ func setupLogs() {
 	})
 
 	// block 2
-	EVMKeeper.SetBlockBloom(MultiTxCtx, []ethtypes.Bloom{bloom1, bloom2, bloom3})
 	EVMKeeper.SetEvmOnlyBlockBloom(MultiTxCtx, []ethtypes.Bloom{bloom1, bloom2, bloom3})
 
 	// block 8
@@ -1231,7 +1201,6 @@ func setupLogs() {
 		Topics: []common.Hash{common.HexToHash("0x1111111111111111111111111111111111111111111111111111111111111111"),
 			common.HexToHash("0x1111111111111111111111111111111111111111111111111111111111111112")},
 	}}})
-	EVMKeeper.SetBlockBloom(Ctx, []ethtypes.Bloom{bloomSynth, bloom4, bloomTx1})
 	EVMKeeper.SetEvmOnlyBlockBloom(Ctx, []ethtypes.Bloom{bloom4, bloomTx1})
 
 	if store := EVMKeeper.ReceiptStore(); store != nil {
@@ -1260,11 +1229,6 @@ func sendRequestGoodWithNamespace(t *testing.T, namespace string, method string,
 //nolint:deadcode
 func sendRequestStrictWithNamespace(t *testing.T, namespace, method string, params ...interface{}) map[string]interface{} {
 	return sendRequestWithNamespace(t, namespace, TestStrictPort, method, params...)
-}
-
-//nolint:deadcode
-func sendRequestArchiveWithNamespace(t *testing.T, namespace, method string, params ...interface{}) map[string]interface{} {
-	return sendRequestWithNamespace(t, namespace, TestArchivePort, method, params...)
 }
 
 func sendRequest(t *testing.T, port int, method string, params ...interface{}) map[string]interface{} {

@@ -107,7 +107,6 @@ func TestClassifyRPCMetricError(t *testing.T) {
 		{name: "panic_with_err", err: errors.New("ignored when panicked"), panicked: true, wantClass: errorClassPanic, wantCode: jsonrpcCodeBucketSpec},
 		{name: "revert", err: NewRevertErrorFromError(errors.New("execution reverted")), wantClass: errorClassExecutionReverted, wantCode: jsonrpcCodeBucketOther},
 		{name: "evm_not_supported", err: &ErrEVMNotSupported{Msg: "nope"}, wantClass: errorClassEVMNotSupported, wantCode: jsonrpcCodeBucketServer},
-		{name: "sei_legacy", err: errSeiLegacyNotEnabledForTest("m"), wantClass: errorClassSeiLegacyDisabled, wantCode: jsonrpcCodeBucketSpec},
 		{name: "association", err: types.NewAssociationMissingErr("0xabc"), wantClass: errorClassAssociationMissing, wantCode: ""},
 		{name: "log_query_refused", err: &errLogQueryRefused{msg: "server too busy"}, wantClass: errorClassLogQueryRefused, wantCode: jsonrpcCodeBucketServer},
 		{name: "wrapped_revert", err: errors.Join(errors.New("outer"), NewRevertErrorFromError(errors.New("execution reverted"))), wantClass: errorClassExecutionReverted, wantCode: jsonrpcCodeBucketOther},
@@ -127,8 +126,4 @@ func TestClassifyRPCMetricError(t *testing.T) {
 // NewRevertErrorFromError builds a *RevertError for tests (minimal valid instance).
 func NewRevertErrorFromError(err error) *RevertError {
 	return &RevertError{error: err, reason: "0x"}
-}
-
-func errSeiLegacyNotEnabledForTest(method string) error {
-	return &errSeiLegacyNotEnabled{method: method}
 }
