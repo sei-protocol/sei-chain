@@ -3,6 +3,7 @@ package types_test
 import (
 	"testing"
 
+	gigaevmtypes "github.com/sei-protocol/sei-chain/giga/deps/xevm/types"
 	"github.com/sei-protocol/sei-chain/testutil/configtest"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
@@ -78,4 +79,13 @@ func TestReadForkTimes(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// TestGigaForkTimeDefaultsMatch pins the giga EVM's default fork times to the
+// V2 defaults, since app.toml values are applied to both.
+func TestGigaForkTimeDefaultsMatch(t *testing.T) {
+	require.Equal(t, types.DefaultForkTimes(), types.ForkTimes{
+		OsakaTime:        gigaevmtypes.OsakaTime,
+		SeiAmsterdamTime: gigaevmtypes.SeiAmsterdamTime,
+	})
 }
