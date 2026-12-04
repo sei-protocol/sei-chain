@@ -1,9 +1,10 @@
-// Package archive defines the history archive a Giga node writes its executed blocks to, and the
-// block types an archive stores.
+// Package archive defines the history archive a Giga node writes its executed blocks to and reads them
+// back from, and the block types an archive stores.
 package archive
 
 import (
 	"context"
+	"errors"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -23,6 +24,31 @@ type ArchivalStore interface {
 	LatestBlock() uint64
 	// Close stores the blocks the store still holds and releases it.
 	Close() error
+}
+
+// ErrNotFound reports that an archive has committed nothing under the key read.
+var ErrNotFound = errors.New("not found in the archive")
+
+// ArchivalReader reads the blocks a history archive has committed. It is safe for concurrent use.
+type ArchivalReader interface {
+	// TransactionByHash returns the transaction found by hash, or ErrNotFound when the archive has
+	// committed none. A hash found at several locations resolves to the earliest.
+	TransactionByHash(ctx context.Context, hash common.Hash) (*Transaction, error)
+	// Close releases the reader.
+	Close() error
+}
+
+// Transaction is a transaction an archive has committed, with its position in the chain.
+type Transaction struct {
+	Tx     *ethtypes.Transaction
+	Sender common.Address
+	// Index is the transaction's position in its block.
+	Index       uint32
+	BlockNumber uint64
+	BlockHash   common.Hash
+	// BlockTime is the block's unix time in seconds.
+	BlockTime uint64
+	BaseFee   *big.Int
 }
 
 // ExecutedBlock is a block and the result of executing it, as an archive stores it.
