@@ -3,11 +3,10 @@ package giga
 import (
 	"testing"
 
-	"github.com/stretchr/testify/require"
-
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
 // addrNodeKey returns a node key in the form announcements carry on the wire.
