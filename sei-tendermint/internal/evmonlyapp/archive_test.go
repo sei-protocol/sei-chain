@@ -66,7 +66,6 @@ func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, alloc ut
 	t.Helper()
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
-	storageConfig.EVMChainID = evmOnlyTestChainID
 	storageConfig.ArchiveConfig = &archiveConfig
 	storage := openEVMOnlyTestStorage(t, storageConfig)
 	app, err := NewEVMOnlyApplication(
