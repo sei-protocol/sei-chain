@@ -264,6 +264,19 @@ func TestRecoveryRejectsARoadOfAnotherChain(t *testing.T) {
 	}
 }
 
+func TestRecoveryRejectsAnAppQCOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	other := utils.OrPanic1(types.NewSigDomain("other"))
+	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), types.KeysInDomain(other, keys...), utils.None[*types.CommitQC]())
+	store := newTestStore(t)
+	writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
+	writeAppDataToBlockStore(t, rng, store, keys, qc)
+	_, err := NewState(&Config{App: abevm.TestEpochApp(registry), SigDomain: other}, store)
+	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
+	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+}
+
 func TestRecoveryAfterPruneNoGC(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)

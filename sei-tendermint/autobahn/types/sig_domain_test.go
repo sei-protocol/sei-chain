@@ -13,15 +13,6 @@ import (
 // otherSigDomain is the signing domain of a second chain whose validators hold the same keys.
 var otherSigDomain = utils.OrPanic1(NewSigDomain("other"))
 
-// inDomain returns keys bound to domain instead of their own domain.
-func inDomain(domain SigDomain, keys ...SecretKey) []SecretKey {
-	out := make([]SecretKey, len(keys))
-	for i, k := range keys {
-		out[i] = SecretKeyFromED25519(k.key, domain)
-	}
-	return out
-}
-
 // requireBadSig checks that err reports a signature that does not verify.
 func requireBadSig(t *testing.T, err error) {
 	t.Helper()
@@ -64,7 +55,7 @@ func TestSignPanicsForEmptySigDomain(t *testing.T) {
 func requireSignatureBoundToDomain[T Msg](t *testing.T, key SecretKey, msg T) {
 	t.Helper()
 	here := key.Sign(msg)
-	there := inDomain(otherSigDomain, key)[0].Sign(msg)
+	there := KeysInDomain(otherSigDomain, key)[0].Sign(msg)
 	require.NoError(t, here.VerifySig(TestSigDomain))
 	requireBadSig(t, here.VerifySig(otherSigDomain))
 	require.NoError(t, there.VerifySig(otherSigDomain))
@@ -95,7 +86,7 @@ func TestSignatureIsBoundToSigDomain(t *testing.T) {
 func TestVerifyIsBoundToSigDomain(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
-	other := inDomain(otherSigDomain, keys...)
+	other := KeysInDomain(otherSigDomain, keys...)
 	view := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First}
 	proposal := ProposalAt(ep, view)
 	none := utils.None[*CommitQC]()

@@ -107,6 +107,15 @@ func GenSecretKeyIn(rng utils.Rng, domain SigDomain) SecretKey {
 	return SecretKey{key: ed25519.TestSecretKey(utils.GenBytes(rng, 32)), domain: domain}
 }
 
+// KeysInDomain returns keys with the same ed25519 keys as keys, bound to domain.
+func KeysInDomain(domain SigDomain, keys ...SecretKey) []SecretKey {
+	out := make([]SecretKey, len(keys))
+	for i, k := range keys {
+		out[i] = SecretKeyFromED25519(k.key, domain)
+	}
+	return out
+}
+
 // GenCommittee generates a random Committee of the given size.
 // Returns the generated secret keys as well.
 func GenCommittee(rng utils.Rng, size int) (*Committee, []SecretKey) {

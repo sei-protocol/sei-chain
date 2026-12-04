@@ -1462,6 +1462,54 @@ func TestPushCommitQCRejectsAQCOfAnotherChain(t *testing.T) {
 	require.NoError(t, own.PushCommitQC(t.Context(), qc))
 }
 
+func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 4)
+	ep := registry.MustEpoch(0)
+	other := utils.OrPanic1(types.NewSigDomain("other"))
+	otherKeys := types.KeysInDomain(other, keys...)
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
+	state := utils.OrPanic1(NewState(&Config{Key: otherKeys[0], PersistentStateDir: utils.None[string]()}, ds))
+	qc := types.CommitQCAt(ep, otherKeys)
+	require.NoError(t, state.PushCommitQC(ctx, qc))
+
+	signer := keys[1]
+	lane := ep.Committee().Lane(signer.Public()).OrPanic("lane")
+	block := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))
+	appProposal := types.NewAppProposal(qc.View(), types.GenAppHash(rng))
+	for name, push := range map[string]func() error{
+		"LaneProposal": func() error { return state.PushBlock(ctx, signer.Sign(types.NewLaneProposal(block))) },
+		"LaneVote": func() error {
+			return state.PushVote(ctx, signer.Sign(types.NewLaneVote(ep.EpochIndex(), block.Header())))
+		},
+		"AppVote": func() error { return state.PushAppVote(ctx, signer.Sign(types.NewAppVote(appProposal))) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := push()
+			_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
+			require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+		})
+	}
+}
+
+func TestNewStateRejectsAPersistedCommitQCOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 4)
+	qc := types.CommitQCAt(registry.MustEpoch(0), keys)
+	dir := t.TempDir()
+	cp, _, err := persist.NewCommitQCPersister(utils.Some(dir))
+	require.NoError(t, err)
+	require.NoError(t, cp.PruneAndPersist(qc.Height(), []*types.CommitQC{qc}))
+	require.NoError(t, cp.Close())
+
+	other := utils.OrPanic1(types.NewSigDomain("other"))
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
+	_, err = NewState(&Config{Key: types.GenSecretKeyIn(rng, other), PersistentStateDir: utils.Some(dir)}, ds)
+	_, isBadSig := errors.AsType[ed25519.ErrBadSig](err)
+	require.True(t, isBadSig, "want ed25519.ErrBadSig, got %v", err)
+}
+
 func TestGetLaneQCs(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
