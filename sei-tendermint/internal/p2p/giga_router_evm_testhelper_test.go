@@ -126,7 +126,7 @@ func newAutobahnRoutingEnv(t *testing.T, rng utils.Rng, validator bool, app *abe
 	}
 	nodeKey := NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	genDoc := &types.GenesisDoc{
-		ChainID:         atypes.TestSigDomain.ChainID(),
+		ChainID:         "rpc-autobahn",
 		InitialHeight:   1,
 		GenesisTime:     time.Now(),
 		ConsensusParams: types.DefaultConsensusParams(),

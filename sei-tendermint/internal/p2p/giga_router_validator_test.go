@@ -291,7 +291,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		urlByValidator[validatorKey.Public()] = rpcURL
 	}
 	genDoc := &types.GenesisDoc{
-		ChainID:         atypes.TestSigDomain.ChainID(),
+		ChainID:         "giga-router-proxy-test",
 		InitialHeight:   1,
 		AppState:        testAppStateJSON(rng),
 		ConsensusParams: testGigaConsensusParams(),

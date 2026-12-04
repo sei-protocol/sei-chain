@@ -164,7 +164,7 @@ func newAppHashTestRouter(
 ) (*testApp, *manualAppHashBuilder, *data.State, *GigaRouterCommon, *execution.Executor) {
 	t.Helper()
 	genDoc := &tmtypes.GenesisDoc{
-		ChainID:         atypes.TestSigDomain.ChainID(),
+		ChainID:         "apphash-test",
 		InitialHeight:   1,
 		GenesisTime:     time.Now(),
 		AppState:        testAppStateJSON(rng),
@@ -292,7 +292,7 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 	validatorAddrs := map[atypes.PublicKey]GigaNodeAddr{key.Public(): {}}
 
 	genDoc := &tmtypes.GenesisDoc{
-		ChainID:         atypes.TestSigDomain.ChainID(),
+		ChainID:         "restart-tip-test",
 		InitialHeight:   1,
 		GenesisTime:     time.Now(),
 		ConsensusParams: testGigaConsensusParams(),

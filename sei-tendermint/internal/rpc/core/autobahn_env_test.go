@@ -79,7 +79,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 	valKey := keys[0]
 	nodeKey := p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	genDoc := &types.GenesisDoc{
-		ChainID:         atypes.TestSigDomain.ChainID(),
+		ChainID:         "rpc-autobahn",
 		InitialHeight:   1,
 		GenesisTime:     time.Now(),
 		ConsensusParams: types.DefaultConsensusParams(),
