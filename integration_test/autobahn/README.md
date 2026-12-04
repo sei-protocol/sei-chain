@@ -455,9 +455,9 @@ subscription other than `newHeads` and `logs`:
 - `pending` in other methods means the latest committed state, and there is no
   mempool view, so a submitted transaction is not returned by hash until it
   executes. Only `eth_getTransactionCount` reads the pending nonce.
-- Block fields: `logsBloom` is always empty, `baseFeePerGas` is always zero,
-  `gasLimit` is the current limit even for old blocks, and `gasUsed` covers
-  one Autobahn lane. `stateRoot` is the app hash and `receiptsRoot` the
+- Block fields: `baseFeePerGas` is always zero, `gasLimit` is the current
+  limit even for old blocks, and `gasUsed` and `logsBloom` cover one Autobahn
+  lane. `stateRoot` is the app hash and `receiptsRoot` the
   results hash, not Ethereum trie roots.
 - A block lists every finalized transaction, including rejected ones, and
   `transactionIndex` is the position in that list, so a block's receipts can

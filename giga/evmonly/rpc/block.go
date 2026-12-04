@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/bitutil"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/export"
@@ -259,7 +260,6 @@ func executionHeader(ctx context.Context, backend Backend, store receiptdb.Recei
 }
 
 // encodeBlock renders block as an eth_getBlockBy* response.
-// logsBloom is always zero; receipt blooms are not aggregated here.
 func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, fullTx bool) (map[string]any, error) {
 	number, ok := utils.SafeCast[int64](block.Height)
 	if !ok {
@@ -297,8 +297,12 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	if err != nil {
 		return nil, err
 	}
+	logsBloom, err := blockLogsBloom(ctx, api.store, block)
+	if err != nil {
+		return nil, err
+	}
 
-	result := headerFields(block, header, gasUsed)
+	result := headerFields(block, header, gasUsed, logsBloom)
 	var size uint64
 	for _, raw := range txs {
 		size += uint64(len(raw)) //nolint:gosec // G115: transaction lengths are non-negative.
@@ -338,16 +342,16 @@ func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, 
 
 // encodeHeader renders block's header in the shape go-ethereum's types.Header
 // decodes.
-func encodeHeader(ctx context.Context, backend Backend, store receiptdb.ReceiptStore, block *abevm.EvmBlock, gasUsed uint64) (map[string]any, error) {
+func encodeHeader(ctx context.Context, backend Backend, store receiptdb.ReceiptStore, block *abevm.EvmBlock, gasUsed uint64, logsBloom ethtypes.Bloom) (map[string]any, error) {
 	header, err := executionHeader(ctx, backend, store, block)
 	if err != nil {
 		return nil, err
 	}
-	return headerFields(block, header, gasUsed), nil
+	return headerFields(block, header, gasUsed, logsBloom), nil
 }
 
 // headerFields returns the Ethereum JSON header fields of block.
-func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64) map[string]any {
+func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64, logsBloom ethtypes.Bloom) map[string]any {
 	return map[string]any{
 		"number":           (*hexutil.Big)(new(big.Int).SetUint64(uint64(block.Height))),
 		"hash":             block.Hash,
@@ -355,7 +359,7 @@ func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64
 		"nonce":            ethtypes.BlockNonce{}, // inapplicable to Sei
 		"mixHash":          header.MixDigest,
 		"sha3Uncles":       ethtypes.EmptyUncleHash, // inapplicable to Sei
-		"logsBloom":        ethtypes.Bloom{},
+		"logsBloom":        logsBloom,
 		"stateRoot":        common.Hash{},
 		"miner":            common.Address{},
 		"difficulty":       (*hexutil.Big)(big.NewInt(0)), // inapplicable to Sei
@@ -411,6 +415,29 @@ func blockGasUsed(ctx context.Context, store receiptdb.ReceiptStore, block *abev
 		return 0, err
 	}
 	return receiptmetrics.ComputeBlockStats(records, nil).TotalGasUsed, nil
+}
+
+// blockLogsBloom returns the union of the logs blooms of block's receipts. It is zero when the
+// store does not cover block.
+func blockLogsBloom(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) (ethtypes.Bloom, error) {
+	height, ok := utils.SafeCast[int64](block.Height)
+	if !ok {
+		return ethtypes.Bloom{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+	}
+	if store == nil || height > store.LatestVersion() || height < store.EarliestVersion() {
+		return ethtypes.Bloom{}, nil
+	}
+	records, err := blockReceiptRecords(ctx, store, block)
+	if err != nil {
+		return ethtypes.Bloom{}, err
+	}
+	var bloom ethtypes.Bloom
+	for _, record := range records {
+		if record.Receipt != nil {
+			bitutil.ORBytes(bloom[:], bloom[:], record.Receipt.LogsBloom)
+		}
+	}
+	return bloom, nil
 }
 
 // loadBackendBlock returns a block or an error identifying an invalid, future, or pruned height.

@@ -120,7 +120,11 @@ func TestBlockHeightOverflow(t *testing.T) {
 	require.Zero(t, gasUsed)
 	require.EqualError(t, err, wantErr)
 
-	fields := headerFields(block, &ethtypes.Header{Time: 1}, 0)
+	logsBloom, err := blockLogsBloom(t.Context(), nil, block)
+	require.Zero(t, logsBloom)
+	require.EqualError(t, err, wantErr)
+
+	fields := headerFields(block, &ethtypes.Header{Time: 1}, 0, ethtypes.Bloom{})
 	require.Equal(t, (*hexutil.Big)(new(big.Int).SetUint64(math.MaxInt64+1)), fields["number"])
 }
 
@@ -364,7 +368,6 @@ func TestEncodeBlockDocumentedHeaderGaps(t *testing.T) {
 	require.Equal(t, common.Hash{}, got["transactionsRoot"])
 	require.Equal(t, common.Hash{}, got["receiptsRoot"])
 	require.Equal(t, common.Address{}, got["miner"])
-	require.Equal(t, ethtypes.Bloom{}, got["logsBloom"])
 }
 
 func TestEncodeBlockReturnsParentHash(t *testing.T) {
@@ -1109,5 +1112,67 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 		require.Equal(t, int64(head), mixHashes[header.MixDigest])
 	case err := <-sub.Err():
 		t.Fatalf("subscription failed: %v", err)
+	}
+}
+
+// The logsBloom of eth_getBlockBy* and of a newHeads header is the union of the block's receipt
+// blooms.
+func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
+	tx1, raw1 := testSignedTransaction(t)
+	tx2, raw2 := secondSignedTransaction(t)
+	contract1 := common.HexToAddress("0x1000000000000000000000000000000000000011")
+	contract2 := common.HexToAddress("0x1000000000000000000000000000000000000022")
+	topic := common.HexToHash("0x2a")
+	receiptBloom := func(address common.Address) ethtypes.Bloom {
+		return ethtypes.CreateBloom(&ethtypes.Receipt{Logs: []*ethtypes.Log{{Address: address, Topics: []common.Hash{topic}}}})
+	}
+	bloom1, bloom2 := receiptBloom(contract1), receiptBloom(contract2)
+	records := []receipttypes.ReceiptRecord{
+		{TxHash: tx1.Hash(), Receipt: &evmtypes.Receipt{
+			TxHashHex: tx1.Hash().Hex(), BlockNumber: 9, GasUsed: 21_000, LogsBloom: bloom1[:],
+		}},
+		{TxHash: tx2.Hash(), Receipt: &evmtypes.Receipt{
+			TxHashHex: tx2.Hash().Hex(), BlockNumber: 9, TransactionIndex: 1, GasUsed: 22_500, LogsBloom: bloom2[:],
+		}},
+	}
+	var want ethtypes.Bloom
+	for i := range want {
+		want[i] = bloom1[i] | bloom2[i]
+	}
+	require.True(t, ethtypes.BloomLookup(want, contract1))
+	require.True(t, ethtypes.BloomLookup(want, contract2))
+
+	blockHash := common.HexToHash("0x9")
+	block := &abevm.EvmBlock{Hash: blockHash, Height: 9, Time: time.Unix(1_700_000_000, 0), Txs: []abevm.RawTx{raw1, raw2}}
+	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		return block, nil
+	})
+	backend.blockByHash = func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+		return block, nil
+	}
+	backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
+
+	store := evmonly.NewMemoryReceiptStore()
+	require.NoError(t, store.SetLatestVersion(8))
+	headers, sub, _ := subscribeTestHeads(t, backend, store)
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
+	select {
+	case header := <-headers:
+		require.Equal(t, want, header.Bloom)
+	case err := <-sub.Err():
+		t.Fatalf("subscription failed: %v", err)
+	}
+
+	// The one-block receipt read and the by-hash fallback must agree.
+	for _, bloomStore := range []receiptdb.ReceiptStore{store, hashOnlyReceiptStore{ReceiptStore: store}} {
+		blocks := &blockAPI{backend: backend, store: bloomStore}
+		for _, fullTx := range []bool{false, true} {
+			byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
+			require.NoError(t, err)
+			require.Equal(t, want, byNumber["logsBloom"])
+			byHash, err := blocks.GetBlockByHash(t.Context(), blockHash, fullTx)
+			require.NoError(t, err)
+			require.Equal(t, want, byHash["logsBloom"])
+		}
 	}
 }

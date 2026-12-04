@@ -214,5 +214,9 @@ func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	return encodeHeader(ctx, api.backend, api.store, block, gasUsed)
+	logsBloom, err := blockLogsBloom(ctx, api.store, block)
+	if err != nil {
+		return nil, err
+	}
+	return encodeHeader(ctx, api.backend, api.store, block, gasUsed, logsBloom)
 }
