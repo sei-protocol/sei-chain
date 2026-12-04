@@ -37,14 +37,15 @@ func TestMockAppFinalizeBlockBumpsNoncesAndUsesGasWanted(t *testing.T) {
 	require.NoError(t, err)
 
 	res, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
-		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([][]byte{tx1, tx2})),
+		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{tx1, tx2})),
 		Height: 3})
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), app.EvmNonce(addr))
 	require.Equal(t, uint64(52_000), res.GasUsed)
+	require.Equal(t, int64(3), app.EvmBlockNumber().Load())
 
 	decoded := utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTx(tx2))
-	_, checkErr := app.CheckTx(decoded)
+	_, checkErr := app.CheckTx(decoded.EvmTx())
 	require.NoError(t, checkErr)
 	require.Equal(t, addr, decoded.Sender())
 }
@@ -83,14 +84,14 @@ func TestMockAppFinalizeBlockFailsNonceMismatch(t *testing.T) {
 	require.NoError(t, err)
 
 	res, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
-		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([][]byte{tx0, tx2, tx1})),
+		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{tx0, tx2, tx1})),
 		Height: 1})
 	require.NoError(t, err)
 	require.Equal(t, uint64(62_000), res.GasUsed)
 	require.Equal(t, uint64(2), app.EvmNonce(addr))
 
 	duplicate, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
-		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([][]byte{tx1})),
+		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{tx1})),
 		Height: 2})
 	require.NoError(t, err)
 	require.Zero(t, duplicate.GasUsed)
@@ -110,7 +111,7 @@ func TestMockAppFinalizeBlockSkipsInvalidTransactions(t *testing.T) {
 	invalid, _, _ := buildFastCheckTxBytesForKey(t, key, 0, math.MaxUint64)
 
 	res, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
-		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([][]byte{tx0, invalid, tx1})),
+		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{tx0, invalid, tx1})),
 		Height: 1})
 	require.NoError(t, err)
 	require.Equal(t, uint64(52_000), res.GasUsed)
@@ -219,41 +220,14 @@ func TestMockAppAppHashRollsBlockHashes(t *testing.T) {
 	require.Equal(t, int64(2), app.LastBlockHeight())
 }
 
-func TestMockAppInfoPreservesWrappedAppMetadata(t *testing.T) {
-	app := NewMockApp(mockAppInfoTarget{})
+func TestMockAppInfoReportsMockState(t *testing.T) {
+	app := NewMockApp(mockAppFixture{})
 	err := app.InitChain(abevm.InitConfig{InitialHeight: 9})
 	require.NoError(t, err)
 
 	info := app.Info()
-	require.Equal(t, "wrapped-data", info.Data)
-	require.Equal(t, "wrapped-version", info.Version)
-	require.Equal(t, uint64(17), info.AppVersion)
-	require.Equal(t, "1usei", info.MinimumGasPrices)
 	require.Equal(t, int64(8), info.LastBlockHeight)
 	require.Empty(t, info.LastBlockAppHash)
-}
-
-func TestMockAppGetValidatorsCachesWrappedAppValidators(t *testing.T) {
-	rng := utils.TestRng()
-	key := atypes.GenSecretKey(rng).Public()
-	inner := &mockAppValidatorsTarget{validators: abevm.CommitteeWeights{key: 7}}
-	app := NewMockApp(inner)
-
-	require.Empty(t, app.GetValidators())
-	require.Zero(t, inner.calls)
-
-	err := app.InitChain(abevm.InitConfig{InitialHeight: 1})
-	require.NoError(t, err)
-	require.Equal(t, abevm.CommitteeWeights{key: 7}, app.GetValidators())
-	require.Equal(t, abevm.CommitteeWeights{key: 7}, app.GetValidators())
-	require.Equal(t, 1, inner.calls)
-
-	inner.validators[key] = 11
-	returned := app.GetValidators()
-	returned[key] = 13
-	app.RestoreBlockTime(time.Unix(3, 0))
-	require.Equal(t, abevm.CommitteeWeights{key: 7}, app.GetValidators())
-	require.Equal(t, 1, inner.calls)
 }
 
 func TestMockAppEvmBalanceReturns100ETH(t *testing.T) {
@@ -272,6 +246,7 @@ func TestMockAppCommitAdvancesTheEpochRegistry(t *testing.T) {
 	t.Cleanup(cancel)
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	storageConfig.AppHashBuilderConfig.ChainID = testEVMChainID
 	storage, err := bootstrap.NewGigaStorageManager(ctx, storageConfig)
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -311,9 +286,8 @@ type mockAppFixture struct {
 func (mockAppFixture) InitChain(abevm.InitConfig) error {
 	return nil
 }
-func (mockAppFixture) EvmChainID() uint64                    { return mockAppFixtureEVMChainID }
-func (mockAppFixture) GetValidators() abevm.CommitteeWeights { return nil }
-func (mockAppFixture) Info() *abevm.ResponseInfo             { return &abevm.ResponseInfo{} }
+func (mockAppFixture) EvmChainID() uint64        { return mockAppFixtureEVMChainID }
+func (mockAppFixture) Info() *abevm.ResponseInfo { return &abevm.ResponseInfo{} }
 
 type mockAppForwardTarget struct {
 	mockAppFixture
@@ -328,32 +302,6 @@ func (app *mockAppForwardTarget) InitChain(abevm.InitConfig) error {
 
 func (app *mockAppForwardTarget) RestoreBlockTime(lastHeader time.Time) {
 	app.lastHeader = utils.Some(lastHeader)
-}
-
-type mockAppInfoTarget struct {
-	mockAppFixture
-}
-
-func (mockAppInfoTarget) Info() *abevm.ResponseInfo {
-	return &abevm.ResponseInfo{
-		Data:             "wrapped-data",
-		Version:          "wrapped-version",
-		AppVersion:       17,
-		LastBlockHeight:  123,
-		LastBlockAppHash: []byte("wrapped-hash"),
-		MinimumGasPrices: "1usei",
-	}
-}
-
-type mockAppValidatorsTarget struct {
-	mockAppFixture
-	validators abevm.CommitteeWeights
-	calls      int
-}
-
-func (app *mockAppValidatorsTarget) GetValidators() abevm.CommitteeWeights {
-	app.calls++
-	return app.validators
 }
 
 func buildFastCheckTxBytesForKey(t *testing.T, key *ecdsa.PrivateKey, nonce uint64, gas uint64) ([]byte, *ethtypes.Transaction, common.Address) {
@@ -382,7 +330,7 @@ func TestCheckMockTxEVMTransaction(t *testing.T) {
 	raw, ethTx := buildFastCheckTxBytes(t)
 	app := NewMockApp(mockAppFixture{})
 	decoded := utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTx(raw))
-	res, err := checkMockTx(decoded)
+	res, err := checkMockTx(decoded.EvmTx())
 	require.NoError(t, err)
 	require.Equal(t, uint64(123456), res.GasEstimated)
 	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(ethTx.ChainId()), ethTx)
@@ -391,14 +339,14 @@ func TestCheckMockTxEVMTransaction(t *testing.T) {
 	require.NotEqual(t, common.Address{}, decoded.Sender())
 }
 
-func TestMockAppRejectsUnprotectedTransaction(t *testing.T) {
+func TestMockAppSignerRejectsUnprotectedTransaction(t *testing.T) {
 	wrapped := NewMockApp(mockAppFixture{})
 	key, err := ethcrypto.GenerateKey()
 	require.NoError(t, err)
 	signed, err := ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{}), ethtypes.HomesteadSigner{}, key)
 	require.NoError(t, err)
-	_, _, err = abevm.CheckTx(abevm.NewProxy(wrapped), newTestSigner(wrapped.EvmChainID(), 0), utils.OrPanic1(signed.MarshalBinary()))
-	require.ErrorIs(t, err, abevm.ErrTxRejected)
+	_, err = newTestSigner(wrapped.EvmChainID(), 0).ParseTx(utils.OrPanic1(signed.MarshalBinary()))
+	require.Error(t, err)
 }
 
 func TestMockAppChecksTransactionsWithoutCallingWrappedApp(t *testing.T) {
@@ -406,7 +354,7 @@ func TestMockAppChecksTransactionsWithoutCallingWrappedApp(t *testing.T) {
 	txBytes, _ := buildFastCheckTxBytes(t)
 
 	wrapped := NewMockApp(app)
-	res, checkErr := wrapped.CheckTx(utils.OrPanic1(newTestSigner(wrapped.EvmChainID(), 0).ParseTx(txBytes)))
+	res, checkErr := wrapped.CheckTx(utils.OrPanic1(newTestSigner(wrapped.EvmChainID(), 0).ParseTx(txBytes)).EvmTx())
 	require.False(t, app.called)
 	require.Equal(t, uint64(123456), res.GasEstimated)
 	require.NoError(t, checkErr)
@@ -427,13 +375,14 @@ func TestMakeEVMApplicationAutobahnMockAppKeepsMockApp(t *testing.T) {
 
 	mock, ok := app.(*MockApp)
 	require.True(t, ok)
-	require.Equal(t, "evmonly", mock.Info().Data)
 
 	err = mock.InitChain(abevm.InitConfig{InitialHeight: 1, GasLimit: 30_000_000})
 	require.NoError(t, err)
-	validators := mock.GetValidators()
-	require.Len(t, validators, 1)
-	require.Equal(t, uint64(1), validators[validator.ValidatorKey])
+	registry, err := mock.EpochRegistry()
+	require.NoError(t, err)
+	committee := registry.Epochs()[0].Committee()
+	require.Equal(t, 1, committee.Lanes().Len())
+	require.Equal(t, uint64(1), committee.Weight(validator.ValidatorKey))
 	var blockHash [32]byte
 	blockHash[0] = 1
 	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), 1, blockHash))
@@ -526,7 +475,7 @@ func TestABCINodeIgnoresMockAppSetting(t *testing.T) {
 
 	env := node.RPCEnvironment()
 	require.True(t, env.App.IsPresent())
-	require.False(t, env.EVM.IsPresent())
+	require.False(t, node.gigaRPCEnv.IsPresent())
 }
 
 func newTestSigner(chainID uint64, workers int) *abevm.Signer {

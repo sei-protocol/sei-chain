@@ -65,8 +65,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	proxyApp := abevm.NewProxy(app)
 
 	dir := t.TempDir()
-	// Same resolve path as config.AutobahnBlockDBConfig{}.LittBlockConfig
-	// (zero overrides); p2p can't import config (import cycle).
+	// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
 	littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 	require.NoError(t, err)
 	littCfg.Litt.Fsync = true
@@ -79,7 +78,6 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		PersistentStateDir: dir,
 		App:                proxyApp,
 		AppHashBuilder:     newPublishingAppHashBuilder(),
-		GenDoc:             genDoc,
 		EnableEvmProxy:     true,
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
@@ -92,7 +90,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	require.NoError(t, err)
 	clientByValidator := map[atypes.PublicKey]*ethrpc.Client{}
 	for validator, rpcURL := range urlByValidator {
-		clientByValidator[validator] = registerEvmProxyForTest(t, router.gigaRouterCommon, validator, rpcURL)
+		clientByValidator[validator] = registerEvmProxyForTest(t, router.GigaRouterCommon, validator, rpcURL)
 	}
 
 	// EvmProxy: for every sender, the fullnode router resolves to the
@@ -107,7 +105,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		sender := common.BytesToAddress(utils.GenBytes(rng, common.AddressLength))
 		shardValidator := router.data.Anchor().Load().NextHeightEpoch().Committee().EvmShard(sender)
 		expectedClient := clientByValidator[shardValidator]
-		proxyClient, ok := router.EvmProxy(sender).Get()
+		proxyClient, ok := router.evmProxy(sender).Get()
 		require.True(t, ok)
 		require.Equal(t, expectedClient, proxyClient)
 		returnedRemoteClients[proxyClient] = struct{}{}
@@ -116,17 +114,10 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	// expect to have hit every shard owner at least once.
 	require.Equal(t, expectedRemoteClients, returnedRemoteClients)
 
-	// Read-path methods source from local data.State + genesis doc — no
-	// sentinels. Before any block is pushed (and InitChain hasn't run),
-	// app.LastBlockHeight() is 0, so LastCommittedHeight returns 0.
-	// MaxGasEstimatedPerBlock reflects the genesis consensus param.
-	require.Equal(t, int64(0), router.LastCommittedHeight())
-	require.Equal(t, uint64(12345), router.MaxGasEstimatedPerBlock())
-	// BlockByHash returns &ResultBlock{Block:nil} for an unknown hash, the
-	// same shape the validator path returns — no sentinel mode-check.
+	// BlockByHash returns None for an unknown hash on both router roles.
 	rb, err := router.BlockByHash(t.Context(), common.Hash{})
 	require.NoError(t, err)
-	require.Nil(t, rb.Block)
+	require.False(t, rb.IsPresent())
 }
 
 func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) {
@@ -160,12 +151,10 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 		disconnect = append(disconnect, make(chan struct{}))
 		addrs[key.Public()] = GigaNodeAddr{Key: nodeKey.Public(), HostPort: tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()}}
 	}
-	router, err := NewGigaFullnodeRouter(&GigaRouterCommonConfig{
-		ValidatorAddrs:  addrs,
-		AllowLocalAddrs: true,
-		DialInterval:    time.Second,
-		App:             abevm.NewProxy(newTestApp(testAppStateJSON(rng))),
-	}, makeKey(rng), state, newTestSigner(1, 0))
+	cfg := testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng))))
+	cfg.ValidatorAddrs = addrs
+	cfg.AllowLocalAddrs = true
+	router, err := NewGigaFullnodeRouter(&cfg, makeKey(rng), state, newTestSigner(1, 0))
 	require.NoError(t, err)
 	subscribed := make(chan int, 2)
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -176,7 +165,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 					return err
 				}
 				return utils.IgnoreAfterCancel(ctx, utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, peerScope scope.Scope) error {
-					peerScope.SpawnBg(func() error { return c.Run(ctx) })
+					peerScope.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, c.Run(ctx)) })
 					peerURL := endpoint
 					peerURL.Path = fmt.Sprintf("/%d", i)
 					hConn, err := handshake(ctx, c, handshakeSpec{
@@ -191,7 +180,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 						return err
 					}
 					server := rpc.NewServer[giga.API]()
-					peerScope.SpawnBg(func() error { return server.Run(ctx, hConn.conn) })
+					peerScope.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, server.Run(ctx, hConn.conn)) })
 					peerScope.SpawnBg(func() error {
 						return giga.StreamFullCommitQCs.Serve(ctx, server, func(ctx context.Context, stream rpc.Stream[*apb.FullCommitQC, *gigapb.StreamFullCommitQCsReq]) error {
 							if _, err := stream.Recv(ctx); err != nil {
@@ -239,6 +228,9 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 	_, err = utils.Recv(t.Context(), closed)
 	require.NoError(t, err)
 	for _, key := range keys {
-		require.False(t, router.evmProxy(key.Public()).IsPresent())
+		for proxies := range router.proxies.RLock() {
+			_, present := proxies[key.Public()]
+			require.False(t, present)
+		}
 	}
 }

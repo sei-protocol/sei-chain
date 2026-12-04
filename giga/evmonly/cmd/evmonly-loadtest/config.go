@@ -28,8 +28,8 @@ const (
 	defaultReportInterval           = 5 * time.Second
 	defaultQueueSize                = 64
 	defaultTxGasLimit               = 21_000
-	defaultERC20TxGasLimit          = 100_000
-	defaultSnapshotRevertTxGasLimit = 100_000
+	defaultERC20TxGasLimit          = 150_000
+	defaultSnapshotRevertTxGasLimit = 150_000
 	defaultTxsPerBlock              = 1_000
 	defaultPersistBuffer            = 4 << 20
 	defaultGenesisTimestamp         = scenarios.DefaultGenesisTimestamp
@@ -170,6 +170,9 @@ func parseConfig(args []string) (config, error) {
 	var err error
 	if cfg.chainID, err = parsePositiveBig("chain-id", *chainID); err != nil {
 		return config{}, err
+	}
+	if !cfg.chainID.IsUint64() {
+		return config{}, fmt.Errorf("chain-id must fit in 64 bits")
 	}
 	if cfg.gasPrice, err = parseNonNegativeBig("gas-price-wei", *gasPrice); err != nil {
 		return config{}, err

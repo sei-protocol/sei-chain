@@ -55,7 +55,7 @@ func TestDecodeBlockRejectsInconsistentMetadata(t *testing.T) {
 			qc := types.GenFullCommitQCAt(rng, 3, 1)
 			qc = types.NewFullCommitQC(qc.QC(), []*types.LaneBlockHeader{lane.Header()})
 			record := encodeBlock(types.NewRoadBlock(qc, []*types.LaneBlock{lane}))
-			_, err := decodeBlock(record.Value)
+			_, err := DecodeBlock(record.Value)
 			require.NoError(t, err)
 			switch field {
 			case "index":
@@ -63,7 +63,7 @@ func TestDecodeBlockRejectsInconsistentMetadata(t *testing.T) {
 			case "hash":
 				record.Value[8] ^= 1
 			}
-			_, err = decodeBlock(record.Value)
+			_, err = DecodeBlock(record.Value)
 			require.ErrorIs(t, err, types.ErrQCBlocksMismatch)
 		})
 	}
@@ -99,7 +99,7 @@ func TestBlockEncodingMatchesPersistedLayout(t *testing.T) {
 			want.Aliases = append(want.Aliases, &litttypes.SecondaryKey{Key: (blockHashKey{Hash: hash}).encode().bytes(), Length: uint32(len(want.Value))})
 			got := encodeBlock(block)
 			require.Equal(t, want, got)
-			decoded, err := decodeBlock(got.Value)
+			decoded, err := DecodeBlock(got.Value)
 			require.NoError(t, err)
 			require.Equal(t, block.Header().Hash(), decoded.Header().Hash())
 			require.Equal(t, got, encodeBlock(decoded))

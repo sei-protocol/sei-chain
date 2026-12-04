@@ -43,9 +43,9 @@ func openPipelinedStore(t *testing.T, dir string) *littReceiptStore {
 	return store.(*littReceiptStore)
 }
 
-// TestPipelinedWriteAcceptsAnotherPartOfTheBlockInFlight covers a second part of a block written while
-// the first part's index commit is still in flight: it waits for that commit rather than being refused.
-func TestPipelinedWriteAcceptsAnotherPartOfTheBlockInFlight(t *testing.T) {
+// TestPipelinedWriteRefusesTheBlockInFlight covers a second write of a block whose first write's index commit
+// is still in flight: it is refused at once, and the first write still lands.
+func TestPipelinedWriteRefusesTheBlockInFlight(t *testing.T) {
 	s := openPipelinedStore(t, t.TempDir())
 	addr := common.HexToAddress("0xfb11")
 	topic := common.HexToHash("0xfb12")
@@ -60,21 +60,11 @@ func TestPipelinedWriteAcceptsAnotherPartOfTheBlockInFlight(t *testing.T) {
 	require.NoError(t, err)
 	<-index.entered
 
-	result := make(chan error, 1)
-	go func() {
-		txHash, rcpt := littCtxTestReceipt(2, 1, addr, topic, 1)
-		_, err := s.writeReceipts(2, nil, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
-		result <- err
-	}()
-	select {
-	case err := <-result:
-		close(index.release)
-		t.Fatalf("second part returned before the first part's commit landed: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
+	txHash, rcpt = littCtxTestReceipt(2, 1, addr, topic, 1)
+	_, err = s.writeReceipts(2, nil, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
+	require.ErrorContains(t, err, "receipt block 2 was already written")
 
 	close(index.release)
-	require.NoError(t, <-result)
 	require.NoError(t, s.Close())
 	require.Equal(t, int64(2), s.LatestVersion())
 }

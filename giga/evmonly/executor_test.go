@@ -24,6 +24,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 const (
@@ -83,7 +84,7 @@ func TestExecutorTransferTx(t *testing.T) {
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{rawTx},
+		Txs:     []abevm.RawTx{rawTx},
 	})
 
 	require.NoError(t, err)
@@ -116,7 +117,7 @@ func TestExecutorInvokesResultSink(t *testing.T) {
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: ctx,
-		Txs:     [][]byte{rawTx},
+		Txs:     []abevm.RawTx{rawTx},
 	})
 
 	require.NoError(t, err)
@@ -146,7 +147,7 @@ func TestExecutorStoresReceipts(t *testing.T) {
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: ctx,
-		Txs:     [][]byte{rawTx},
+		Txs:     []abevm.RawTx{rawTx},
 	})
 
 	require.NoError(t, err)
@@ -207,7 +208,7 @@ func TestExecutorPooledResultRelease(t *testing.T) {
 	sink := &recordingResultSink{}
 	executor := NewExecutor(Config{BlockResultPoolSize: 1}, withTestState(state), WithResultSink(sink))
 	rawTx := signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(7), nil)
-	req := BlockRequest{Context: blockContext(chainID), Txs: [][]byte{rawTx}}
+	req := BlockRequest{Context: blockContext(chainID), Txs: []abevm.RawTx{rawTx}}
 
 	first, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
@@ -216,6 +217,7 @@ func TestExecutorPooledResultRelease(t *testing.T) {
 	sink.releases[0]()
 	first.Release()
 
+	req.Context.Number = 2
 	second, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	require.Same(t, first, second)
@@ -237,7 +239,7 @@ func TestExecutorPooledResultLeavesAReleasedChangeSetIntact(t *testing.T) {
 	transfer := func(recipient byte, value int64) BlockRequest {
 		to := common.BytesToAddress([]byte{recipient})
 		rawTx := signLegacyTx(t, key, chainID, 0, &to, big.NewInt(value), nil)
-		return BlockRequest{Context: blockContext(chainID), Txs: [][]byte{rawTx}}
+		return BlockRequest{Context: blockContext(chainID), Txs: []abevm.RawTx{rawTx}}
 	}
 
 	first, err := executor.ExecuteBlock(t.Context(), transfer(0xa8, 7))
@@ -247,7 +249,9 @@ func TestExecutorPooledResultLeavesAReleasedChangeSetIntact(t *testing.T) {
 	want := StateChangeSet{Accounts: slices.Clone(held.Accounts), Storage: slices.Clone(held.Storage)}
 	first.Release()
 
-	second, err := executor.ExecuteBlock(t.Context(), transfer(0xa9, 11))
+	next := transfer(0xa9, 11)
+	next.Context.Number = 2
+	second, err := executor.ExecuteBlock(t.Context(), next)
 	require.NoError(t, err)
 	require.Same(t, first, second, "the second block must reuse the pooled result")
 	require.Equal(t, want, held)
@@ -265,7 +269,7 @@ func TestExecutorPooledResultReleaseIsConcurrentIdempotent(t *testing.T) {
 	state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
 	executor := NewExecutor(Config{BlockResultPoolSize: 1}, withTestState(state))
 	rawTx := signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(7), nil)
-	req := BlockRequest{Context: blockContext(chainID), Txs: [][]byte{rawTx}}
+	req := BlockRequest{Context: blockContext(chainID), Txs: []abevm.RawTx{rawTx}}
 
 	result, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
@@ -280,6 +284,7 @@ func TestExecutorPooledResultReleaseIsConcurrentIdempotent(t *testing.T) {
 	}
 	wg.Wait()
 
+	req.Context.Number = 2
 	next, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	require.Same(t, result, next)
@@ -297,12 +302,13 @@ func TestExecutorPooledResultExhaustionAllocatesWithoutBlocking(t *testing.T) {
 	state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
 	executor := NewExecutor(Config{BlockResultPoolSize: 1}, withTestState(state))
 	rawTx := signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(7), nil)
-	req := BlockRequest{Context: blockContext(chainID), Txs: [][]byte{rawTx}}
+	req := BlockRequest{Context: blockContext(chainID), Txs: []abevm.RawTx{rawTx}}
 
 	pooled, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	require.Equal(t, BlockResultPoolStats{Capacity: 1}, executor.ResultPoolStats())
 
+	req.Context.Number = 2
 	overflow, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	require.NotSame(t, pooled, overflow)
@@ -322,7 +328,7 @@ func TestExecutorPooledResultExhaustionAllocatesWithoutBlocking(t *testing.T) {
 
 func TestExecutorCloseDisablesOCC(t *testing.T) {
 	chainID := big.NewInt(testChainID)
-	rawTxs := make([][]byte, 0, 2)
+	rawTxs := make([]abevm.RawTx, 0, 2)
 	state := NewMemoryState()
 	for i := range 2 {
 		key, err := crypto.GenerateKey()
@@ -346,7 +352,7 @@ func TestExecutorCloseDisablesOCC(t *testing.T) {
 
 func TestExecutorOCCFallsBackWhenSharedWorkerPoolClosesAfterOCCSelection(t *testing.T) {
 	chainID := big.NewInt(testChainID)
-	rawTxs := make([][]byte, 0, 2)
+	rawTxs := make([]abevm.RawTx, 0, 2)
 	recipients := make([]common.Address, 0, 2)
 	seqState := NewMemoryState()
 	occState := NewMemoryState()
@@ -493,7 +499,7 @@ func TestOCCChunkSizeSplitsSmallBlocks(t *testing.T) {
 
 func TestPrepareBlockParallelParsePreservesOrderAndReturnsIndexedError(t *testing.T) {
 	chainID := big.NewInt(testChainID)
-	validRaw := make([][]byte, 4)
+	validRaw := make([]abevm.RawTx, 4)
 	expectedSenders := make([]common.Address, 4)
 	for i := range validRaw {
 		key, err := crypto.GenerateKey()
@@ -510,10 +516,10 @@ func TestPrepareBlockParallelParsePreservesOrderAndReturnsIndexedError(t *testin
 	})
 	require.NoError(t, err)
 	for i := range expectedSenders {
-		require.Equal(t, expectedSenders[i], prepared.Txs[i].Sender)
+		require.Equal(t, expectedSenders[i], prepared.Txs[i].Sender())
 	}
 
-	malformed := append([][]byte(nil), validRaw...)
+	malformed := append([]abevm.RawTx(nil), validRaw...)
 	malformed[1] = []byte{0x01}
 	_, err = executor.PrepareBlock(BlockRequest{
 		Context: blockContext(chainID),
@@ -537,7 +543,7 @@ func TestExecutorDynamicFeeTx(t *testing.T) {
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{rawTx},
+		Txs:     []abevm.RawTx{rawTx},
 	})
 
 	require.NoError(t, err)
@@ -580,7 +586,7 @@ func TestExecutorRejectsBlobTxUntilBlockAccountingIsWired(t *testing.T) {
 	executor := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(state))
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: ctx,
-		Txs:     [][]byte{rawTx},
+		Txs:     []abevm.RawTx{rawTx},
 	})
 
 	require.ErrorIs(t, err, ethtypes.ErrTxTypeNotSupported)
@@ -592,10 +598,7 @@ func TestExecutorRejectsBlobTxUntilBlockAccountingIsWired(t *testing.T) {
 	require.NoError(t, err)
 	result, err = executor.ExecutePreparedBlock(t.Context(), PreparedBlock{
 		Context: ctx,
-		Txs: []PreparedTx{{
-			Tx:     tx,
-			Sender: sender,
-		}},
+		Txs:     []abevm.EvmTx{abevm.TestEvmTx(tx, sender)},
 	})
 
 	require.ErrorIs(t, err, errUnsupportedBlobTx)
@@ -618,7 +621,7 @@ func TestExecutorRequiresBaseFeeAfterLondon(t *testing.T) {
 
 	result, err := NewExecutor(Config{}, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
 		Context: ctx,
-		Txs:     [][]byte{rawTx},
+		Txs:     []abevm.RawTx{rawTx},
 	})
 
 	require.ErrorIs(t, err, errMissingBaseFee)
@@ -654,7 +657,7 @@ func TestExecutorRequiresBlobBaseFeeAfterCancun(t *testing.T) {
 
 	result, err := NewExecutor(Config{}, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
 		Context: ctx,
-		Txs:     [][]byte{rawTx},
+		Txs:     []abevm.RawTx{rawTx},
 	})
 
 	require.ErrorIs(t, err, errMissingBlobBaseFee)
@@ -680,7 +683,7 @@ func TestExecutorRejectsPreCancunBlocks(t *testing.T) {
 func TestExecutorOCCNonConflictingTransfersMatchSequential(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	txCount := 12
-	rawTxs := make([][]byte, 0, txCount)
+	rawTxs := make([]abevm.RawTx, 0, txCount)
 	senders := make([]common.Address, 0, txCount)
 	recipients := make([]common.Address, 0, txCount)
 	seqState := NewMemoryState()
@@ -733,7 +736,7 @@ func TestExecutorOCCConflictingTransfersMatchSequential(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	txCount := 8
 	recipient := testAddress(0xdd)
-	rawTxs := make([][]byte, 0, txCount)
+	rawTxs := make([]abevm.RawTx, 0, txCount)
 	seqState := NewMemoryState()
 	occState := NewMemoryState()
 
@@ -781,7 +784,7 @@ func TestExecutorOCCLargeMixedBlockMatchesSequential(t *testing.T) {
 	hot := testAddress(0xaa)
 	seqState := NewMemoryState()
 	occState := NewMemoryState()
-	var rawTxs [][]byte
+	var rawTxs []abevm.RawTx
 	sign := func(key *ecdsa.PrivateKey, nonce uint64, to common.Address, value int64) {
 		rawTxs = append(rawTxs, signLegacyTxWithGasPrice(t, key, chainID, nonce, &to, big.NewInt(value), nil, 100_000, big.NewInt(1)))
 	}
@@ -834,7 +837,7 @@ func TestExecutorOCCLargeMixedBlockMatchesSequential(t *testing.T) {
 func TestExecutorOCCFeePayingTransfersDoNotConflictOnCoinbase(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	txCount := 4
-	rawTxs := make([][]byte, 0, txCount)
+	rawTxs := make([]abevm.RawTx, 0, txCount)
 	senders := make([]common.Address, 0, txCount)
 	recipients := make([]common.Address, 0, txCount)
 	seqState := NewMemoryState()
@@ -894,7 +897,7 @@ func TestExecutorOCCRerunsWhenLaterTxReadsFeeCreditedCoinbase(t *testing.T) {
 
 	feeTx := signLegacyTxWithGasPrice(t, feePayerKey, chainID, 0, &recipient, big.NewInt(1), nil, 100_000, big.NewInt(1))
 	readCoinbaseTx := signLegacyTxWithGasPrice(t, readerKey, chainID, 0, &contract, big.NewInt(0), nil, 100_000, big.NewInt(0))
-	req := BlockRequest{Context: blockContext(chainID), Txs: [][]byte{feeTx, readCoinbaseTx}}
+	req := BlockRequest{Context: blockContext(chainID), Txs: []abevm.RawTx{feeTx, readCoinbaseTx}}
 	seqResult, err := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(seqState)).ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	occResult, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), OCCWorkers: 2}, withTestState(occState)).ExecuteBlock(t.Context(), req)
@@ -940,7 +943,7 @@ func TestExecutorOCCRerunsWhenLaterTxWritesFeeCreditedCoinbase(t *testing.T) {
 	transferToCoinbaseTx := signLegacyTxWithGasPrice(t, transferKey, chainID, 0, &coinbase, big.NewInt(5), nil, 100_000, big.NewInt(0))
 	ctx := blockContext(chainID)
 	ctx.Coinbase = coinbase
-	req := BlockRequest{Context: ctx, Txs: [][]byte{feeTx, transferToCoinbaseTx}}
+	req := BlockRequest{Context: ctx, Txs: []abevm.RawTx{feeTx, transferToCoinbaseTx}}
 
 	seqResult, err := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(seqState)).ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
@@ -985,7 +988,7 @@ func TestExecutorOCCRerunsCoinbaseSpendFundedByPriorFeeCredit(t *testing.T) {
 	spendFeeCreditTx := signLegacyTxWithGasPrice(t, coinbaseKey, chainID, 0, &spendRecipient, big.NewInt(21_000), nil, 100_000, big.NewInt(0))
 	ctx := blockContext(chainID)
 	ctx.Coinbase = coinbase
-	req := BlockRequest{Context: ctx, Txs: [][]byte{feeTx, spendFeeCreditTx}}
+	req := BlockRequest{Context: ctx, Txs: []abevm.RawTx{feeTx, spendFeeCreditTx}}
 
 	seqResult, err := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(seqState)).ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
@@ -1028,7 +1031,7 @@ func TestExecutorOCCRerunsCoinbaseReadAfterNormalAndCommutativeWrite(t *testing.
 	readCoinbaseTx := signLegacyTxWithGasPrice(t, readerKey, chainID, 0, &contract, big.NewInt(0), nil, 100_000, big.NewInt(0))
 	ctx := blockContext(chainID)
 	ctx.Coinbase = coinbase
-	req := BlockRequest{Context: ctx, Txs: [][]byte{coinbaseTransferTx, readCoinbaseTx}}
+	req := BlockRequest{Context: ctx, Txs: []abevm.RawTx{coinbaseTransferTx, readCoinbaseTx}}
 
 	seqResult, err := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(seqState)).ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
@@ -1070,7 +1073,7 @@ func TestExecutorOCCMergesCoinbaseSenderFeeWithoutDoubleCount(t *testing.T) {
 	otherTx := signLegacyTxWithGasPrice(t, otherKey, chainID, 0, &otherRecipient, big.NewInt(0), nil, 100_000, big.NewInt(1))
 	ctx := blockContext(chainID)
 	ctx.Coinbase = coinbase
-	req := BlockRequest{Context: ctx, Txs: [][]byte{coinbaseTx, otherTx}}
+	req := BlockRequest{Context: ctx, Txs: []abevm.RawTx{coinbaseTx, otherTx}}
 	seqResult, err := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(seqState)).ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
 	occResult, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), OCCWorkers: 2}, withTestState(occState)).ExecuteBlock(t.Context(), req)
@@ -1111,7 +1114,7 @@ func TestExecutorOCCSelfDestructedCoinbaseFeeDoesNotResurrectBalance(t *testing.
 	otherTx := signLegacyTxWithGasPrice(t, otherKey, chainID, 0, &otherRecipient, big.NewInt(1), nil, 100_000, big.NewInt(0))
 	ctx := blockContext(chainID)
 	ctx.Coinbase = coinbase
-	req := BlockRequest{Context: ctx, Txs: [][]byte{selfDestructTx, otherTx}}
+	req := BlockRequest{Context: ctx, Txs: []abevm.RawTx{selfDestructTx, otherTx}}
 	cfg := Config{MinGasPrice: big.NewInt(0)}
 
 	seqResult, err := NewExecutor(cfg, withTestState(seqState)).ExecuteBlock(t.Context(), req)
@@ -1147,7 +1150,7 @@ func TestExecutorOCCRerunsSameSenderNonceChain(t *testing.T) {
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{firstTx, secondTx},
+		Txs:     []abevm.RawTx{firstTx, secondTx},
 	})
 
 	require.NoError(t, err)
@@ -1161,9 +1164,9 @@ func TestExecutorOCCRerunsSameSenderNonceChain(t *testing.T) {
 	require.Equal(t, big.NewInt(1), state.GetBalance(secondRecipient))
 }
 
-func TestExecutorOCCRejectsWhenDeclaredGasExceedsBlockLimit(t *testing.T) {
+func TestExecutorOCCSkipsWhenDeclaredGasExceedsRemainingLimit(t *testing.T) {
 	chainID := big.NewInt(testChainID)
-	rawTxs := make([][]byte, 0, 2)
+	rawTxs := make([]abevm.RawTx, 0, 2)
 	state := NewMemoryState()
 
 	for i := 0; i < 2; i++ {
@@ -1184,14 +1187,18 @@ func TestExecutorOCCRejectsWhenDeclaredGasExceedsBlockLimit(t *testing.T) {
 		Txs:     rawTxs,
 	})
 
-	require.Error(t, err)
-	require.True(t, errors.Is(err, core.ErrGasLimitReached))
-	require.Nil(t, result)
+	require.NoError(t, err)
+	defer result.Release()
+	require.Len(t, result.Txs, 2)
+	require.False(t, result.Txs[0].Rejected)
+	require.True(t, result.Txs[1].Rejected)
+	require.ErrorIs(t, result.Txs[1].Err, core.ErrGasLimitReached)
+	require.Equal(t, uint64(21_000), result.GasUsed)
 }
 
 func TestExecutorOCCAllowsDeclaredGasSumAboveBlockLimitWhenUsedGasFits(t *testing.T) {
 	chainID := big.NewInt(testChainID)
-	rawTxs := make([][]byte, 0, 2)
+	rawTxs := make([]abevm.RawTx, 0, 2)
 	state := NewMemoryState()
 
 	for i := 0; i < 2; i++ {
@@ -1236,7 +1243,7 @@ func TestExecutorOCCCreateThenCallRerunsDependentTx(t *testing.T) {
 
 	createContract := signLegacyTxWithGas(t, key, chainID, 0, nil, big.NewInt(0), initCode(runtime), 300_000)
 	callContract := signLegacyTx(t, key, chainID, 1, &contractAddr, big.NewInt(0), nil)
-	req := BlockRequest{Context: blockContext(chainID), Txs: [][]byte{createContract, callContract}}
+	req := BlockRequest{Context: blockContext(chainID), Txs: []abevm.RawTx{createContract, callContract}}
 
 	seqResult, err := NewExecutor(Config{}, withTestState(seqState)).ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
@@ -1278,7 +1285,7 @@ func TestExecutorReceiptAndLogMetadata(t *testing.T) {
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: ctx,
-		Txs:     [][]byte{transfer, emitLog},
+		Txs:     []abevm.RawTx{transfer, emitLog},
 	})
 
 	require.NoError(t, err)
@@ -1290,6 +1297,7 @@ func TestExecutorReceiptAndLogMetadata(t *testing.T) {
 	require.Equal(t, ctx.BlockHash, result.Receipts[0].BlockHash)
 	require.Equal(t, new(big.Int).SetUint64(ctx.Number), result.Receipts[0].BlockNumber)
 	require.Equal(t, result.Txs[0].GasUsed, result.Receipts[0].CumulativeGasUsed)
+	require.Len(t, result.Receipts[0].Logs, 1, "EIP-7708 transfer log")
 
 	require.Equal(t, emitLogTx.Hash(), result.Receipts[1].TxHash)
 	require.Equal(t, uint(1), result.Receipts[1].TransactionIndex)
@@ -1301,7 +1309,7 @@ func TestExecutorReceiptAndLogMetadata(t *testing.T) {
 	require.Equal(t, ctx.BlockHash, log.BlockHash)
 	require.Equal(t, emitLogTx.Hash(), log.TxHash)
 	require.Equal(t, uint(1), log.TxIndex)
-	require.Equal(t, uint(0), log.Index)
+	require.Equal(t, uint(1), log.Index)
 
 	state.ApplyChangeSet(result.ChangeSet)
 	require.Equal(t, big.NewInt(3), state.GetBalance(recipient))
@@ -1328,7 +1336,7 @@ func TestExecutorEVMFailureProducesReceiptAndContinues(t *testing.T) {
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{oogCall, laterTransfer},
+		Txs:     []abevm.RawTx{oogCall, laterTransfer},
 	})
 
 	require.NoError(t, err)
@@ -1345,7 +1353,7 @@ func TestExecutorEVMFailureProducesReceiptAndContinues(t *testing.T) {
 	require.Equal(t, uint64(2), state.GetNonce(sender))
 }
 
-func TestExecutorValidationFailuresAbortBlock(t *testing.T) {
+func TestExecutorHandlesValidationFailures(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	recipient := testAddress(0xa7)
 
@@ -1360,13 +1368,18 @@ func TestExecutorValidationFailuresAbortBlock(t *testing.T) {
 		executor := NewExecutor(Config{}, withTestState(state))
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
-			Context: blockContext(chainID),
-			Txs:     [][]byte{rawTx},
+			TxsOrdered: true,
+			Context:    blockContext(chainID),
+			Txs:        []abevm.RawTx{rawTx},
 		})
 
-		require.Error(t, err)
-		require.True(t, errors.Is(err, core.ErrNonceTooHigh))
-		require.Nil(t, result)
+		require.NoError(t, err)
+		defer result.Release()
+		require.Len(t, result.Txs, 1)
+		require.True(t, result.Txs[0].Rejected)
+		require.ErrorIs(t, result.Txs[0].Err, core.ErrNonceTooHigh)
+		require.True(t, result.ChangeSet.IsEmpty())
+		require.Zero(t, result.GasUsed)
 		require.Equal(t, uint64(0), state.GetNonce(sender))
 		require.Equal(t, big.NewInt(0), state.GetBalance(recipient))
 	})
@@ -1382,13 +1395,18 @@ func TestExecutorValidationFailuresAbortBlock(t *testing.T) {
 		executor := NewExecutor(Config{}, withTestState(state))
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
-			Context: blockContext(chainID),
-			Txs:     [][]byte{rawTx},
+			TxsOrdered: true,
+			Context:    blockContext(chainID),
+			Txs:        []abevm.RawTx{rawTx},
 		})
 
-		require.Error(t, err)
-		require.True(t, errors.Is(err, core.ErrInsufficientFunds))
-		require.Nil(t, result)
+		require.NoError(t, err)
+		defer result.Release()
+		require.Len(t, result.Txs, 1)
+		require.True(t, result.Txs[0].Rejected)
+		require.ErrorIs(t, result.Txs[0].Err, core.ErrInsufficientFunds)
+		require.True(t, result.ChangeSet.IsEmpty())
+		require.Zero(t, result.GasUsed)
 		require.Equal(t, uint64(0), state.GetNonce(sender))
 		require.Equal(t, big.NewInt(0), state.GetBalance(recipient))
 	})
@@ -1406,8 +1424,9 @@ func TestExecutorValidationFailuresAbortBlock(t *testing.T) {
 		}, withTestState(state))
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
-			Context: blockContext(chainID),
-			Txs:     [][]byte{rawTx},
+			TxsOrdered: true,
+			Context:    blockContext(chainID),
+			Txs:        []abevm.RawTx{rawTx},
 		})
 
 		require.Error(t, err)
@@ -1443,13 +1462,18 @@ func TestExecutorValidationFailuresAbortBlock(t *testing.T) {
 		ctx.BaseFee = big.NewInt(2 * testGasPriceWei)
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
-			Context: ctx,
-			Txs:     [][]byte{rawTx},
+			TxsOrdered: true,
+			Context:    ctx,
+			Txs:        []abevm.RawTx{rawTx},
 		})
 
-		require.Error(t, err)
-		require.True(t, errors.Is(err, core.ErrFeeCapTooLow))
-		require.Nil(t, result)
+		require.NoError(t, err)
+		defer result.Release()
+		require.Len(t, result.Txs, 1)
+		require.True(t, result.Txs[0].Rejected)
+		require.ErrorIs(t, result.Txs[0].Err, core.ErrFeeCapTooLow)
+		require.True(t, result.ChangeSet.IsEmpty())
+		require.Zero(t, result.GasUsed)
 		require.Equal(t, uint64(0), state.GetNonce(sender))
 		require.Equal(t, big.NewInt(0), state.GetBalance(recipient))
 	})
@@ -1465,13 +1489,18 @@ func TestExecutorValidationFailuresAbortBlock(t *testing.T) {
 		executor := NewExecutor(Config{}, withTestState(state))
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
-			Context: blockContext(chainID),
-			Txs:     [][]byte{rawTx},
+			TxsOrdered: true,
+			Context:    blockContext(chainID),
+			Txs:        []abevm.RawTx{rawTx},
 		})
 
-		require.Error(t, err)
-		require.True(t, errors.Is(err, core.ErrIntrinsicGas))
-		require.Nil(t, result)
+		require.NoError(t, err)
+		defer result.Release()
+		require.Len(t, result.Txs, 1)
+		require.True(t, result.Txs[0].Rejected)
+		require.ErrorIs(t, result.Txs[0].Err, core.ErrIntrinsicGas)
+		require.True(t, result.ChangeSet.IsEmpty())
+		require.Zero(t, result.GasUsed)
 		require.Equal(t, uint64(0), state.GetNonce(sender))
 		require.Equal(t, big.NewInt(0), state.GetBalance(recipient))
 	})
@@ -1490,13 +1519,18 @@ func TestExecutorValidationFailuresAbortBlock(t *testing.T) {
 		ctx.GasLimit = 30_000
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
-			Context: ctx,
-			Txs:     [][]byte{firstTransfer, secondTransfer},
+			TxsOrdered: true,
+			Context:    ctx,
+			Txs:        []abevm.RawTx{firstTransfer, secondTransfer},
 		})
 
-		require.Error(t, err)
-		require.True(t, errors.Is(err, core.ErrGasLimitReached))
-		require.Nil(t, result)
+		require.NoError(t, err)
+		defer result.Release()
+		require.Len(t, result.Txs, 2)
+		require.False(t, result.Txs[0].Rejected)
+		require.True(t, result.Txs[1].Rejected)
+		require.ErrorIs(t, result.Txs[1].Err, core.ErrGasLimitReached)
+		require.Equal(t, uint64(21_000), result.GasUsed)
 		require.Equal(t, uint64(0), state.GetNonce(sender))
 		require.Equal(t, big.NewInt(0), state.GetBalance(recipient))
 	})
@@ -1519,7 +1553,7 @@ func TestExecutorRejectsBadSignatureBeforeExecution(t *testing.T) {
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 			Context: blockContext(chainID),
-			Txs:     [][]byte{rawTx},
+			Txs:     []abevm.RawTx{rawTx},
 		})
 
 		require.Error(t, err)
@@ -1547,7 +1581,7 @@ func TestExecutorRejectsBadSignatureBeforeExecution(t *testing.T) {
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 			Context: blockContext(chainID),
-			Txs:     [][]byte{rawTx},
+			Txs:     []abevm.RawTx{rawTx},
 		})
 
 		require.Error(t, err)
@@ -1576,7 +1610,7 @@ func TestExecutorCreatesContractThenUpdatesStorage(t *testing.T) {
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{createContract, callContract},
+		Txs:     []abevm.RawTx{createContract, callContract},
 	})
 
 	require.NoError(t, err)
@@ -1610,7 +1644,7 @@ func TestExecutorEIP6780CreateFlagExpiresAfterTx(t *testing.T) {
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{createContract, selfDestructAfterCreateTx},
+		Txs:     []abevm.RawTx{createContract, selfDestructAfterCreateTx},
 	})
 
 	require.NoError(t, err)
@@ -1672,7 +1706,7 @@ func TestExecuteBlockChangeSetCarriesPriorValues(t *testing.T) {
 	state.SetState(clearer, slot, testHash(0x09))
 	executor := NewExecutor(Config{}, withTestState(state))
 	defer executor.Close()
-	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(chainID), Txs: [][]byte{
+	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(chainID), Txs: []abevm.RawTx{
 		signLegacyTx(t, key, chainID, 0, &counter, big.NewInt(10), nil),
 		signLegacyTx(t, key, chainID, 1, &counter, big.NewInt(10), nil),
 		signLegacyTx(t, key, chainID, 2, nil, big.NewInt(0), initCode(runtime)),
@@ -1738,7 +1772,7 @@ func TestExecuteBlockOCCChangeSetCarriesPriorValues(t *testing.T) {
 	state.SetState(clearer, slot, testHash(0x09))
 	executor := NewExecutor(Config{OCCWorkers: 4}, withTestState(state))
 	defer executor.Close()
-	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(chainID), Txs: [][]byte{
+	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(chainID), Txs: []abevm.RawTx{
 		signLegacyTx(t, key, chainID, 0, &counter, big.NewInt(10), nil),
 		signLegacyTx(t, key, chainID, 1, &counter, big.NewInt(10), nil),
 		signLegacyTx(t, key, chainID, 2, nil, big.NewInt(0), initCode(runtime)),
@@ -2486,7 +2520,7 @@ func TestExecutorOCCHotRecipientChainDoesNotExhaustIncarnations(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	txCount := occMaxTxIncarnations + 1
 	recipient := testAddress(0xce)
-	rawTxs := make([][]byte, 0, txCount)
+	rawTxs := make([]abevm.RawTx, 0, txCount)
 	state := NewMemoryState()
 
 	for i := 0; i < txCount; i++ {
@@ -2520,7 +2554,7 @@ func TestExecutorOCCSameSenderChainDoesNotExhaustIncarnations(t *testing.T) {
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	state := NewMemoryState()
 	state.SetBalance(sender, big.NewInt(1_000_000))
-	rawTxs := make([][]byte, 0, txCount)
+	rawTxs := make([]abevm.RawTx, 0, txCount)
 	for i := range txCount {
 		recipient := common.BigToAddress(big.NewInt(int64(50_000 + i)))
 		rawTxs = append(rawTxs, signLegacyTxWithGasPrice(
@@ -2595,7 +2629,7 @@ func TestExecutorCustomPrecompilePlaceholder(t *testing.T) {
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(chainID),
-		Txs:     [][]byte{rawTx},
+		Txs:     []abevm.RawTx{rawTx},
 	})
 
 	require.NoError(t, err)
@@ -2729,7 +2763,7 @@ func signBlobTxWithFees(
 func blockContext(chainID *big.Int) BlockContext {
 	return BlockContext{
 		Number:      1,
-		Time:        1,
+		UnixNano:    1_000_000_000,
 		GasLimit:    30_000_000,
 		ChainID:     chainID,
 		BaseFee:     big.NewInt(0),

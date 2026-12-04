@@ -9,8 +9,6 @@ import (
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
-	"golang.org/x/time/rate"
-
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 
 	dto "github.com/prometheus/client_model/go"
@@ -76,7 +74,11 @@ func newTestEnv(registry *epoch.TestRegistry) *testEnv {
 
 // Call AddNode BEFORE Run.
 func (e *testEnv) AddNode(t testing.TB, key types.SecretKey) *testNode {
-	n := newTestNode(t, e.registry, &consensus.Config{
+	var n *testNode
+	n = newTestNode(t, e.registry, &consensus.Config{
+		SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
+			return n.consensus.Avail().TestWaitForLaneQCs(ctx, spec)
+		},
 		Key: key,
 		ViewTimeout: func(view types.View) time.Duration {
 			if _, ok := e.nodes[e.committee.Leader(view)]; ok {
@@ -85,7 +87,6 @@ func (e *testEnv) AddNode(t testing.TB, key types.SecretKey) *testNode {
 			return 0
 		},
 		ProposalTimeout: time.Hour,
-		MaxRate:         rate.Inf,
 	})
 	e.nodes[key.Public()] = n
 	return n
@@ -137,15 +138,15 @@ func TestDataClientServer(t *testing.T) {
 		}
 		t.Logf("wait for replication")
 		for n := firstBlock; n < server.data.NextQC(); n++ {
-			want, err := server.data.SuperBlock(ctx, n)
+			want, err := server.data.RoadBlock(ctx, n)
 			if err != nil {
 				return fmt.Errorf("serverState.FinalBlock(): %w", err)
 			}
-			got, err := client.data.SuperBlock(ctx, n)
+			got, err := client.data.RoadBlock(ctx, n)
 			if err != nil {
 				return fmt.Errorf("clientState.FinalBlock(): %w", err)
 			}
-			if err := utils.TestDiff(want, got); err != nil {
+			if err := roadBlockDiff(want, got); err != nil {
 				return err
 			}
 

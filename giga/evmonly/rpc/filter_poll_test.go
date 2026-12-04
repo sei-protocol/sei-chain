@@ -20,6 +20,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -37,8 +38,8 @@ func newPollFixture(t *testing.T) *pollFixture {
 	fx.head.Store(9)
 	backend := filterFixtureBackend(t, 0)
 	backend.blockNumber = fx.head.Load
-	backend.blockByHash = func(ctx context.Context, req *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
-		return filterFixtureBackend(t, fx.head.Load()).BlockByHash(ctx, req)
+	backend.blockByHash = func(ctx context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+		return filterFixtureBackend(t, fx.head.Load()).blockByHash(ctx, req)
 	}
 	fx.api = &filterAPI{
 		backend:              backend,
@@ -53,6 +54,13 @@ func newPollFixture(t *testing.T) *pollFixture {
 func (fx *pollFixture) commit(t *testing.T) uint64 {
 	t.Helper()
 	height := fx.head.Add(1)
+	fx.index(t, height)
+	return height
+}
+
+// index writes one contract A log with topic X at height.
+func (fx *pollFixture) index(t *testing.T, height uint64) {
+	t.Helper()
 	hash := filterTxHash(height, 0)
 	require.NoError(t, fx.store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: hash,
@@ -61,7 +69,6 @@ func (fx *pollFixture) commit(t *testing.T) uint64 {
 		}},
 	}}))
 	require.NoError(t, fx.store.SetLatestVersion(int64(height))) //nolint:gosec // test heights are small
-	return height
 }
 
 func logBlocks(logs []*ethtypes.Log) []uint64 {
@@ -328,7 +335,7 @@ func TestGetFilterChangesKeepsBlockHashesAfterAFailedLookup(t *testing.T) {
 	backend := fx.api.backend.(*testBackend)
 	serve := backend.block
 	failAt := uint64(11)
-	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		if uint64(*req.Height) == failAt {
 			return nil, errors.New("block store unavailable")
 		}
@@ -347,6 +354,31 @@ func TestGetFilterChangesKeepsBlockHashesAfterAFailedLookup(t *testing.T) {
 	got, err := fx.api.GetFilterChanges(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{filterBlockHash(10), filterBlockHash(11)}, got)
+}
+
+func TestGetFilterChangesWaitsForAFutureBlock(t *testing.T) {
+	fx := newPollFixture(t)
+	backend := fx.api.backend.(*testBackend)
+	serve := backend.block
+	futureHeight := int64(11)
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		if int64(*req.Height) == futureHeight {
+			return nil, nil
+		}
+		return serve(ctx, req)
+	}
+	id, err := fx.api.NewBlockFilter(t.Context())
+	require.NoError(t, err)
+	fx.head.Add(2)
+
+	got, err := fx.api.GetFilterChanges(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{filterBlockHash(10)}, got)
+
+	futureHeight = 0
+	got, err = fx.api.GetFilterChanges(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{filterBlockHash(11)}, got)
 }
 
 func TestFilterRegistryLifecycle(t *testing.T) {

@@ -29,28 +29,17 @@ func requireFilter(t *testing.T, s *littReceiptStore, key []byte, isPrimary, wan
 func TestGCFilterHoldsBodiesAtOrAboveTheFloor(t *testing.T) {
 	s := floorStore(100)
 
-	requireFilter(t, s, littPartKey(99, 0), true, true)
-	requireFilter(t, s, littPartKey(100, 0), true, false)
-	requireFilter(t, s, littPartKey(101, 0), true, false)
+	requireFilter(t, s, littBlockKey(99), true, true)
+	requireFilter(t, s, littBlockKey(100), true, false)
+	requireFilter(t, s, littBlockKey(101), true, false)
 }
 
-// Every part of a block shares its fate, since the floor is a block boundary and a partially
-// reclaimed block would serve some of its receipts and not others.
-func TestGCFilterTreatsEveryPartOfABlockAlike(t *testing.T) {
-	s := floorStore(100)
-
-	for _, part := range []uint32{0, 1, 7} {
-		requireFilter(t, s, littPartKey(99, part), true, true)
-		requireFilter(t, s, littPartKey(100, part), true, false)
-	}
-}
-
-// Tx-hash secondaries alias a body in their own segment, so the body's part key is what gates the
-// segment. A secondary that blocked on its own would pin segments by tx hash, which carries no
-// block number to compare against the floor.
+// Secondaries alias part of a block's value in their own segment, so the block key is what gates the
+// segment. A secondary that blocked on its own would pin segments by a key the filter does not decode.
 func TestGCFilterPassesSecondaryKeys(t *testing.T) {
 	s := floorStore(100)
 	requireFilter(t, s, make([]byte, 32), false, true)
+	requireFilter(t, s, blockTxHashesKey(99), false, true)
 }
 
 // An unestablished floor must block rather than permit: 0 means nothing has been pruned yet, or
@@ -58,8 +47,8 @@ func TestGCFilterPassesSecondaryKeys(t *testing.T) {
 func TestGCFilterBlocksEverythingWithoutAFloor(t *testing.T) {
 	for _, floor := range []int64{0, -1} {
 		s := floorStore(floor)
-		requireFilter(t, s, littPartKey(0, 0), true, false)
-		requireFilter(t, s, littPartKey(1_000_000, 0), true, false)
+		requireFilter(t, s, littBlockKey(0), true, false)
+		requireFilter(t, s, littBlockKey(1_000_000), true, false)
 	}
 }
 
@@ -67,7 +56,7 @@ func TestGCFilterBlocksEverythingWithoutAFloor(t *testing.T) {
 // advances, so this holds — assert it across an advancing floor rather than trusting the field.
 func TestGCFilterIsMonotonicAsTheFloorAdvances(t *testing.T) {
 	s := floorStore(0)
-	key := littPartKey(50, 0)
+	key := littBlockKey(50)
 
 	var everTrue bool
 	for _, floor := range []int64{0, 10, 50, 51, 500} {
@@ -119,7 +108,7 @@ func gcFilterTable(t *testing.T, s *littReceiptStore) litt.ManagedTable {
 
 func requireBlockRetained(t *testing.T, table litt.Table, block uint64) {
 	t.Helper()
-	ok, err := table.Exists(littPartKey(block, 0))
+	ok, err := table.Exists(littBlockKey(block))
 	require.NoError(t, err)
 	require.True(t, ok, "block %d was reclaimed while the retention floor still covered it", block)
 }
@@ -129,7 +118,7 @@ func requireBlockRetained(t *testing.T, table litt.Table, block uint64) {
 func requireBlockReclaimed(t *testing.T, table litt.Table, block uint64) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		ok, err := table.Exists(littPartKey(block, 0))
+		ok, err := table.Exists(littBlockKey(block))
 		require.NoError(t, err)
 		return !ok
 	}, 5*time.Second, 10*time.Millisecond, "block %d stayed readable after the floor passed it", block)
@@ -156,7 +145,7 @@ func TestGCFilterMakesLittReclamationFollowTheBlockFloor(t *testing.T) {
 	table := gcFilterTable(t, s)
 
 	for block := uint64(1); block <= head; block++ {
-		require.NoError(t, table.Put(littPartKey(block, 0), []byte{byte(block)}))
+		require.NoError(t, table.Put(littBlockKey(block), []byte{byte(block)}))
 	}
 	require.NoError(t, table.Flush())
 
@@ -179,11 +168,13 @@ func TestGCFilterMakesLittReclamationFollowTheBlockFloor(t *testing.T) {
 	}
 }
 
-// A primary key that is not a part key means the table's key layout changed without this filter
-// being updated. Guessing a block number out of it would reclaim by coincidence, so litt's contract
+// A primary key that is not a block key means the table's key layout changed without this filter
+// being updated. Guessing a block number out of it would reclaim by coincidence, so LittDB's contract
 // (an error crashes the DB loudly) is the right response.
 func TestGCFilterRejectsAnUnknownPrimaryKey(t *testing.T) {
 	s := floorStore(100)
-	_, err := s.gcFilter(make([]byte, 32), true)
-	require.ErrorContains(t, err, "unexpected primary receipt key length")
+	for _, keyLen := range []int{12, 32} {
+		_, err := s.gcFilter(make([]byte, keyLen), true)
+		require.ErrorContains(t, err, "unexpected primary receipt key length", "key length %d", keyLen)
+	}
 }

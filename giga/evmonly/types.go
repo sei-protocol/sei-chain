@@ -4,12 +4,14 @@ import (
 	"context"
 	"math/big"
 	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // BlockExecutor is the Cosmos-free block execution boundary for the EVM-only path.
@@ -43,41 +45,29 @@ type ResultSink interface {
 // BlockRequest contains raw transactions and their execution context.
 type BlockRequest struct {
 	Context BlockContext
-	Txs     [][]byte
+	Txs     []abevm.RawTx
+	// TxsOrdered preserves the supplied transaction order when true.
+	TxsOrdered bool
 }
 
-// DecodedBlock contains decoded transactions with verified senders for a block.
-type DecodedBlock struct {
-	context BlockContext
-	txs     []abevm.EvmTx
-}
-
-func (b DecodedBlock) prepared() PreparedBlock {
-	txs := make([]PreparedTx, len(b.txs))
-	for i, tx := range b.txs {
-		txs[i] = PreparedTx{Tx: tx.Transaction(), Sender: tx.Sender()}
-	}
-	return PreparedBlock{Context: b.context, Txs: txs}
-}
-
-// PreparedBlock contains transactions and verified senders ready for execution.
-// ExecutePreparedBlock trusts it unchanged and does not recover senders again.
+// PreparedBlock contains decoded transactions with verified senders and their ordering policy.
 type PreparedBlock struct {
 	Context BlockContext
-	Txs     []PreparedTx
+	Txs     []abevm.EvmTx
+	// TxsOrdered preserves the supplied transaction order when true.
+	TxsOrdered bool
 }
 
-// PreparedTx is the stateless per-transaction work needed before EVM execution.
-// Sender is trusted data recovered by PrepareBlock.
-type PreparedTx struct {
-	Tx     *ethtypes.Transaction
-	Sender common.Address
+// OrderedBlock contains execution candidates with verified senders in execution order.
+type OrderedBlock struct {
+	Context BlockContext
+	Txs     []abevm.EvmTx
 }
 
 // BlockContext contains block-constant EVM execution data.
 type BlockContext struct {
 	Number      uint64
-	Time        uint64
+	UnixNano    uint64
 	GasLimit    uint64
 	ChainID     *big.Int
 	BaseFee     *big.Int
@@ -86,9 +76,19 @@ type BlockContext struct {
 	ParentHash  common.Hash
 	BlockHash   common.Hash
 	PrevRandao  common.Hash
+	// Epoch is the consensus epoch this block is in, when the app knows it.
+	Epoch utils.Option[uint64]
+	// ClosingEpoch is the consensus epoch this block is the last block of, if
+	// it is one.
+	ClosingEpoch utils.Option[uint64]
 }
 
-// BlockResult is the executor output consumed by the new runtime boundary.
+// Unix returns the block time in whole Unix seconds, the resolution the EVM sees.
+func (c BlockContext) Unix() uint64 {
+	return c.UnixNano / uint64(time.Second)
+}
+
+// BlockResult contains execution attempts and the state changes produced by a block.
 type BlockResult struct {
 	// The block's state changes. Never modified once the block has executed, so a holder may keep it
 	// after the result is released.

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -35,8 +37,8 @@ var logger = seilog.NewLogger("db", "receipt-db", "pebble")
 var _ receiptdb.ReceiptStore = (*receiptStore)(nil)
 
 type receiptStore struct {
-	writeMu     sync.Mutex
 	db          sstypes.StateStore
+	head        tmutils.AtomicRecv[int64]
 	storeKey    sdk.StoreKey
 	stopPruning chan struct{}
 	pruneWg     sync.WaitGroup
@@ -100,6 +102,7 @@ func NewReceiptStore(config dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) 
 	}
 	rs := &receiptStore{
 		db:          db,
+		head:        db.LatestVersionUpdates(),
 		storeKey:    storeKey,
 		stopPruning: make(chan struct{}),
 	}
@@ -107,8 +110,15 @@ func NewReceiptStore(config dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) 
 	return rs, nil
 }
 
+func (s *receiptStore) Head() tmutils.AtomicRecv[int64] { return s.head }
+
 func (s *receiptStore) LatestVersion() int64 {
 	return s.db.GetLatestVersion()
+}
+
+// GetBlockTxHashes returns ErrRangeQueryNotSupported.
+func (s *receiptStore) GetBlockTxHashes(_ int64) (tmutils.Option[[]common.Hash], error) {
+	return tmutils.None[[]common.Hash](), receiptdb.ErrRangeQueryNotSupported
 }
 
 func (s *receiptStore) SetLatestVersion(version int64) error {
@@ -153,25 +163,9 @@ func (s *receiptStore) GetReceiptFromStore(_ sdk.Context, txHash common.Hash) (*
 	return &r, nil
 }
 
+// SetReceipts writes the block's receipts at ctx's block height. A block written again after a restart, as when the
+// node replays it, is accepted.
 func (s *receiptStore) SetReceipts(ctx sdk.Context, receipts []receipttypes.ReceiptRecord) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	var err error
-	drained := false
-	receipts, err = utils.FilterExistingReceipts(receipts, func(hash common.Hash) (bool, error) {
-		// A conditional read must see every previously queued write.
-		if !drained {
-			if waiter, ok := s.db.(seidbtypes.PendingWriteWaiter); ok {
-				waiter.WaitForPendingWrites()
-			}
-			drained = true
-		}
-		value, err := s.db.Get(types.ReceiptStoreKey, s.db.GetLatestVersion(), types.ReceiptKey(hash))
-		return value != nil, err
-	})
-	if err != nil {
-		return err
-	}
 	pairs := make([]*proto.KVPair, 0, len(receipts))
 	for _, record := range receipts {
 		if record.Receipt == nil {
@@ -237,10 +231,9 @@ func (s *receiptStore) GetBlockStats(_ sdk.Context, _ uint64) (receipttypes.Bloc
 	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
 }
 
-// IterateReceipts is not supported by the pebble backend: receipts are keyed by tx hash, so
-// there is no block-ordered walk to offer. Returns ErrRangeQueryNotSupported.
-func (s *receiptStore) IterateReceipts(_ uint64) (receiptdb.ReceiptIterator, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
+// GetBlockReceipts returns ErrRangeQueryNotSupported.
+func (s *receiptStore) GetBlockReceipts(_ uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
+	return tmutils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
 }
 
 func (s *receiptStore) Flush() error {

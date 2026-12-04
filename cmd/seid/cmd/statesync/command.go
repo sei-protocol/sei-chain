@@ -58,6 +58,9 @@ the archived state sync proof file against the epoch registry of that checkpoint
 app hash that the proof signs in the app-hash vault. The next start of the node, as a fullnode
 with [giga.state_sync] enabled, seeds the BlockDB with the restored height and syncs from there.
 
+A bucket download signs its requests with the credentials of the AWS SDK default chain. When that
+chain finds none, import sends unsigned requests, which a bucket that grants public read answers.
+
 The persistent state dir must hold no data, or only the data of an earlier import and of a start
 that did not finish it, which import replaces: it deletes that data before it downloads the new
 archive. If import fails or stops, run the same command again. The persistent state dir and the
@@ -72,7 +75,7 @@ than twice the archived checkpoint.`,
 				return err
 			}
 			return withSignals(cmd.Context(), func(ctx context.Context) error {
-				src, err := resolveSource(ctx, t, from, height, region)
+				src, err := resolveSource(ctx, t, from, height, region, cmd.ErrOrStderr())
 				if err != nil {
 					return err
 				}
@@ -88,12 +91,13 @@ than twice the archived checkpoint.`,
 
 // target is the node home that import acts on.
 type target struct {
-	layout    node.AutobahnLayout
-	chainID   string
-	mode      string
-	genDoc    *tmtypes.GenesisDoc
-	storage   gigaconfig.StorageConfig
-	stateSync gigaconfig.StateSyncConfig
+	layout     node.AutobahnLayout
+	chainID    string
+	evmChainID uint64
+	mode       string
+	genDoc     *tmtypes.GenesisDoc
+	storage    gigaconfig.StorageConfig
+	stateSync  gigaconfig.StateSyncConfig
 }
 
 func resolveTarget(cmd *cobra.Command) (target, error) {
@@ -122,13 +126,18 @@ func resolveTargetFromConfig(cfg *tmcfg.Config, opts gigaconfig.AppOptions) (tar
 	if err != nil {
 		return target{}, fmt.Errorf("resolve the Autobahn layout: %w", err)
 	}
+	evmChainID, err := node.ResolveAutobahnEVMChainID(cfg)
+	if err != nil {
+		return target{}, fmt.Errorf("resolve the EVM chain ID: %w", err)
+	}
 	return target{
-		layout:    layout,
-		chainID:   genDoc.ChainID,
-		mode:      cfg.Mode,
-		genDoc:    genDoc,
-		storage:   gigaCfg.Storage,
-		stateSync: gigaCfg.StateSync,
+		layout:     layout,
+		chainID:    genDoc.ChainID,
+		evmChainID: evmChainID,
+		mode:       cfg.Mode,
+		genDoc:     genDoc,
+		storage:    gigaCfg.Storage,
+		stateSync:  gigaCfg.StateSync,
 	}, nil
 }
 
@@ -142,8 +151,9 @@ type source struct {
 
 // resolveSource returns the archive at from, or when from is empty, the archive at height in the
 // archive bucket of t, or at the height in its latest.txt when height is 0. A bucket is in region,
-// or in the archive region of t when region is empty.
-func resolveSource(ctx context.Context, t target, from string, height int64, region string) (source, error) {
+// or in the archive region of t when region is empty. It writes to stderr when it reads a bucket
+// with unsigned requests.
+func resolveSource(ctx context.Context, t target, from string, height int64, region string, stderr io.Writer) (source, error) {
 	if from != "" && height != 0 {
 		return source{}, errHeightWithFrom
 	}
@@ -157,7 +167,7 @@ func resolveSource(ctx context.Context, t target, from string, height int64, reg
 		if t.stateSync.SnapshotBucket == "" {
 			return source{}, errNoSource
 		}
-		store, err := ssarchive.NewS3Store(ctx, t.stateSync.SnapshotBucket, region)
+		store, err := openBucket(ctx, t.stateSync.SnapshotBucket, region, stderr)
 		if err != nil {
 			return source{}, err
 		}
@@ -168,7 +178,7 @@ func resolveSource(ctx context.Context, t target, from string, height int64, reg
 		if !ok || bucket == "" || key == "" {
 			return source{}, fmt.Errorf("%w: %q", errNotS3URL, from)
 		}
-		store, err := ssarchive.NewS3Store(ctx, bucket, region)
+		store, err := openBucket(ctx, bucket, region, stderr)
 		if err != nil {
 			return source{}, err
 		}
@@ -180,6 +190,19 @@ func resolveSource(ctx context.Context, t target, from string, height int64, reg
 			return os.Open(from) //nolint:gosec // from is the operator's path.
 		},
 	}, nil
+}
+
+// openBucket returns the store of bucket in region for downloads, and writes to stderr when the
+// store sends unsigned requests.
+func openBucket(ctx context.Context, bucket, region string, stderr io.Writer) (*ssarchive.S3Store, error) {
+	store, err := ssarchive.NewS3ReadStore(ctx, bucket, region)
+	if err != nil {
+		return nil, err
+	}
+	if cause := store.Unsigned(); cause != nil {
+		_, _ = fmt.Fprintf(stderr, "Found no AWS credentials (%v); reading s3://%s with unsigned requests, which only a bucket that grants public read answers\n", cause, bucket)
+	}
+	return store, nil
 }
 
 // bucketSource returns the archive of chain chainID at height in store, or at the height in its
