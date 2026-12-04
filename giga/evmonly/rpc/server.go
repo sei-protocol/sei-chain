@@ -2,10 +2,12 @@
 package rpc
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -146,7 +148,7 @@ func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPor
 	return &Server{
 		listener: listener,
 		http: &http.Server{
-			Handler:           httpHandler(backend, rpcServer),
+			Handler:           httpHandler(backend, rpcServer, limits.MaxRequestBodyBytes),
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 		wsListener: wsListener,
@@ -158,9 +160,10 @@ func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPor
 	}, nil
 }
 
-// httpHandler returns the handler the HTTP listener serves rpcServer's methods through.
-func httpHandler(backend Backend, rpcServer *ethrpc.Server) http.Handler {
-	return pinHeadPerRequest(backend, decompressGzipBodies(rpcServer))
+// httpHandler returns the handler the HTTP listener serves rpcServer's methods through, accepting
+// request bodies of up to maxBodyBytes once decompressed.
+func httpHandler(backend Backend, rpcServer *ethrpc.Server, maxBodyBytes int) http.Handler {
+	return pinHeadPerRequest(backend, decompressGzipBodies(rpcServer, maxBodyBytes))
 }
 
 // headPinKey is the context key of the servable head a request pins.
@@ -178,25 +181,52 @@ func pinHeadPerRequest(backend Backend, next http.Handler) http.Handler {
 }
 
 // decompressGzipBodies serves a request with a gzip-encoded body through next with that body
-// decompressed. It rejects a body that is not gzip. The JSON-RPC server's body limit applies to the
-// decompressed body.
-func decompressGzipBodies(next http.Handler) http.Handler {
+// decompressed. It rejects a body that is not gzip, and one larger than maxBodyBytes either
+// compressed or decompressed.
+func decompressGzipBodies(next http.Handler, maxBodyBytes int) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.EqualFold(strings.TrimSpace(r.Header.Get("Content-Encoding")), "gzip") {
 			next.ServeHTTP(w, r)
 			return
 		}
-		body, err := gzip.NewReader(r.Body)
-		if err != nil {
+		body, err := readGzipBody(http.MaxBytesReader(w, r.Body, int64(maxBodyBytes)), maxBodyBytes)
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.Is(err, errGzipBodyTooLarge) || errors.As(err, &tooLarge):
+			http.Error(w, fmt.Sprintf("gzip request body exceeds %d bytes", maxBodyBytes), http.StatusRequestEntityTooLarge)
+			return
+		case err != nil:
 			http.Error(w, fmt.Sprintf("invalid gzip request body: %v", err), http.StatusBadRequest)
 			return
 		}
-		defer func() { _ = body.Close() }()
 		decompressed := r.Clone(r.Context())
 		decompressed.Header.Del("Content-Encoding")
-		decompressed.Body = body
+		decompressed.Body = io.NopCloser(bytes.NewReader(body))
+		decompressed.ContentLength = int64(len(body))
 		next.ServeHTTP(w, decompressed)
 	})
+}
+
+// errGzipBodyTooLarge reports a gzip request body that decompresses to more than the body limit.
+var errGzipBodyTooLarge = errors.New("gzip request body too large")
+
+// readGzipBody returns the decompressed contents of the gzip stream compressed, or
+// errGzipBodyTooLarge when they exceed maxBytes.
+func readGzipBody(compressed io.Reader, maxBytes int) ([]byte, error) {
+	gz, err := gzip.NewReader(compressed)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gz.Close() }()
+	// One byte past the limit tells a body that ends at the limit from one that runs past it.
+	body, err := io.ReadAll(io.LimitReader(gz, int64(maxBytes)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxBytes {
+		return nil, errGzipBodyTooLarge
+	}
+	return body, nil
 }
 
 // pinnedHead returns the servable head the request carrying ctx pins, if any.

@@ -22,7 +22,7 @@ func gzipServer(t *testing.T) *httptest.Server {
 	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
-	server := httptest.NewServer(httpHandler(backend, handler))
+	server := httptest.NewServer(httpHandler(backend, handler, noRPCLimits.MaxRequestBodyBytes))
 	t.Cleanup(server.Close)
 	return server
 }
@@ -76,20 +76,26 @@ func TestHTTPRejectsInvalidGzipRequestBodies(t *testing.T) {
 	require.Contains(t, string(body), "invalid gzip request body")
 }
 
-// The body limit applies to the decompressed body, so a small compressed body cannot expand past it.
+// The body limit applies to the decompressed body, so a small compressed body cannot expand past it,
+// even when the bytes past the limit are whitespace that truncation would leave as valid JSON.
 func TestHTTPLimitsDecompressedGzipRequestBodies(t *testing.T) {
 	server := gzipServer(t)
-	padding := strings.Repeat("a", int(testRequestBodyBytes))
-	request := []byte(`{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":["` + padding + `"]}`)
-	compressed := gzipBytes(t, request)
-	require.Less(t, len(compressed), int(testRequestBodyBytes))
-
-	_, body := postJSON(t, server.URL, compressed, "gzip")
-	var resp struct {
-		Result *string         `json:"result"`
-		Error  json.RawMessage `json:"error"`
+	limit := noRPCLimits.MaxRequestBodyBytes
+	call := `{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}`
+	for _, tc := range []struct {
+		name    string
+		request string
+		want    int
+	}{
+		{name: "oversized param", request: `{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":["` + strings.Repeat("a", limit) + `"]}`, want: http.StatusRequestEntityTooLarge},
+		{name: "trailing whitespace past the limit", request: call + strings.Repeat(" ", limit+1-len(call)), want: http.StatusRequestEntityTooLarge},
+		{name: "exactly at the limit", request: call + strings.Repeat(" ", limit-len(call)), want: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			compressed := gzipBytes(t, []byte(tc.request))
+			require.Less(t, len(compressed), limit)
+			status, body := postJSON(t, server.URL, compressed, "gzip")
+			require.Equal(t, tc.want, status, string(body))
+		})
 	}
-	require.NoError(t, json.Unmarshal(body, &resp), string(body))
-	require.Nil(t, resp.Result)
-	require.NotEmpty(t, resp.Error)
 }
