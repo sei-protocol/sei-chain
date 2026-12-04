@@ -689,7 +689,7 @@ func TestProductionAfterRestartWithRetainedBlocks(t *testing.T) {
 			App:              abevm.TestEpochApp(registry),
 			GenesisTimestamp: testGenesisTimestamp,
 		}, store))
-		state, err := NewState(keys[0], ds, utils.Some(dir))
+		state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds)
 		require.NoError(t, err)
 		require.NoError(t, scope.Run(ctx, func(ctx context.Context, sc scope.Scope) error {
 			sc.SpawnBg(func() error { return utils.IgnoreCancel(ds.Run(ctx)) })
