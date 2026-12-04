@@ -58,13 +58,13 @@ func newAddrs(anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
 
 // hasAddr reports whether a holds an announcement of validator.
 func hasAddr(a *testAddrs, validator types.PublicKey) bool {
-	_, ok := a.Watch().Load()[validator]
+	_, ok := a.Subscribe().Load()[validator]
 	return ok
 }
 
 // waitAddrs waits until a holds at least n announcements.
 func waitAddrs(ctx context.Context, a *testAddrs, n int) error {
-	_, err := a.Watch().Wait(ctx, func(s testSnapshot) bool { return len(s) >= n })
+	_, err := a.Subscribe().Wait(ctx, func(s testSnapshot) bool { return len(s) >= n })
 	return err
 }
 
@@ -254,7 +254,7 @@ func TestValidatorAddrOfflinePeerReceivesMissedUpdatesOnReconnect(t *testing.T) 
 
 	err = scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		startStream(ctx, s, source, sink)
-		_, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool {
+		_, err := sink.validatorAddrs.Subscribe().Wait(ctx, func(testSnapshot) bool {
 			return versionOf(sink.validatorAddrs, known.Public()) == 2 && hasAddr(sink.validatorAddrs, joiner.Public())
 		})
 		return err
@@ -265,10 +265,42 @@ func TestValidatorAddrOfflinePeerReceivesMissedUpdatesOnReconnect(t *testing.T) 
 
 // versionOf returns the held announcement version of validator in a, or 0 if a holds none.
 func versionOf(a *testAddrs, validator types.PublicKey) uint64 {
-	if ann, ok := a.Watch().Load()[validator]; ok {
+	if ann, ok := a.Subscribe().Load()[validator]; ok {
 		return ann.Msg().Version
 	}
 	return 0
+}
+
+// Snapshots are the same when they hold the same announcements, whichever values hold them.
+func TestValidatorAddrSnapshotSame(t *testing.T) {
+	rng := utils.TestRng()
+	a, b := types.GenSecretKey(rng), types.GenSecretKey(rng)
+	msg := types.ValidatorAddrAnnouncement{Version: 1, NodeKey: addrNodeKey(rng), HostPort: "a.example:26656"}
+	newer := msg
+	newer.Version = 2
+	snapshot := func(anns ...*types.SignedValidatorAddrAnnouncement) testSnapshot {
+		s := testSnapshot{}
+		for _, ann := range anns {
+			s[ann.Key()] = ann
+		}
+		return s
+	}
+	held := a.Sign(msg)
+	for name, tc := range map[string]struct {
+		other testSnapshot
+		same  bool
+	}{
+		"same value":                    {other: snapshot(held), same: true},
+		"equal announcement, new value": {other: snapshot(a.Sign(msg)), same: true},
+		"higher version":                {other: snapshot(a.Sign(newer))},
+		"extra validator":               {other: snapshot(held, b.Sign(msg))},
+		"empty":                         {other: snapshot()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.same, snapshot(held).Same(tc.other))
+			require.Equal(t, tc.same, tc.other.Same(snapshot(held)))
+		})
+	}
 }
 
 // A stale announcement leaves the held snapshot unchanged.
@@ -277,9 +309,9 @@ func TestValidatorAddrsKeepNewestVersion(t *testing.T) {
 	key := types.GenSecretKey(rng)
 	addrs := newAddrs()
 	require.NoError(t, receiveOK(addrs, signedAddr(key, 2)))
-	before := addrs.Watch().Load()
+	before := addrs.Subscribe().Load()
 	require.NoError(t, receiveOK(addrs, signedAddr(key, 1)))
-	require.True(t, before.Same(addrs.Watch().Load()))
+	require.True(t, before.Same(addrs.Subscribe().Load()))
 	require.Equal(t, uint64(2), versionOf(addrs, key.Public()))
 }
 
@@ -290,12 +322,12 @@ func TestValidatorAddrsDropNonMembers(t *testing.T) {
 	stay, leave, other := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
 	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, stay, leave), addrEpoch(1, other)))
 	addrs := newAddrsOn(anchors.Subscribe(), signedAddr(stay, 1), signedAddr(leave, 1))
-	before := addrs.Watch().Load()
+	before := addrs.Subscribe().Load()
 	addrs.DropNonMembers()
-	require.True(t, before.Same(addrs.Watch().Load()))
+	require.True(t, before.Same(addrs.Subscribe().Load()))
 	anchors.Store(addrAnchor(addrEpoch(0, stay), addrEpoch(1, other)))
 	addrs.DropNonMembers()
-	require.False(t, before.Same(addrs.Watch().Load()))
+	require.False(t, before.Same(addrs.Subscribe().Load()))
 	require.True(t, hasAddr(addrs, stay.Public()))
 	require.False(t, hasAddr(addrs, leave.Public()))
 }
@@ -340,7 +372,7 @@ func TestValidatorAddrsReachValidatorsAndFullNodes(t *testing.T) {
 			holdsAll := func(testSnapshot) bool {
 				return hasAddr(addrs, keys[0].Public()) && hasAddr(addrs, keys[1].Public())
 			}
-			if _, err := addrs.Watch().Wait(ctx, holdsAll); err != nil {
+			if _, err := addrs.Subscribe().Wait(ctx, holdsAll); err != nil {
 				return err
 			}
 		}
@@ -397,7 +429,7 @@ func TestValidatorAddrsHeldVersionForgeryIsViolation(t *testing.T) {
 	forged := tamperedAddr(t, held, "evil.example:26656")
 	require.ErrorIs(t, addrs.Receive(ep0, forged), errValidatorAddrViolation)
 	require.ErrorIs(t, addrs.Receive(ep1, held), errValidatorAddrViolation)
-	require.Equal(t, "validator.example:26656", addrs.Watch().Load()[member.Public()].Msg().HostPort)
+	require.Equal(t, "validator.example:26656", addrs.Subscribe().Load()[member.Public()].Msg().HostPort)
 }
 
 // An entry the receiver dropped is not resent on the same stream, because the sender knows the peer
@@ -428,7 +460,7 @@ func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 			if err := receiveOK(source.validatorAddrs, signedAddr(marker, 1)); err != nil {
 				return err
 			}
-			if _, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, marker.Public()) }); err != nil {
+			if _, err := sink.validatorAddrs.Subscribe().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, marker.Public()) }); err != nil {
 				return err
 			}
 			synctest.Wait()
@@ -440,7 +472,7 @@ func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 
 		err = scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)
-			_, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return versionOf(sink.validatorAddrs, dropped.Public()) == 1 })
+			_, err := sink.validatorAddrs.Subscribe().Wait(ctx, func(testSnapshot) bool { return versionOf(sink.validatorAddrs, dropped.Public()) == 1 })
 			return err
 		})
 		require.NoError(t, err)
@@ -620,7 +652,7 @@ func TestValidatorAddrStreamsFollowAnchor(t *testing.T) {
 			if err := admit(source.validatorAddrs, addrAnchor(ep1, ep2), signedAddr(d, 1)); err != nil {
 				return err
 			}
-			if _, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, d.Public()) }); err != nil {
+			if _, err := sink.validatorAddrs.Subscribe().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, d.Public()) }); err != nil {
 				return err
 			}
 			synctest.Wait()
@@ -664,7 +696,7 @@ func TestValidatorAddrDialerSurvivesListenerPassingEpoch(t *testing.T) {
 			if err := receiveOK(source.validatorAddrs, signedAddr(b, 2)); err != nil {
 				return err
 			}
-			_, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return versionOf(sink.validatorAddrs, b.Public()) == 2 })
+			_, err := sink.validatorAddrs.Subscribe().Wait(ctx, func(testSnapshot) bool { return versionOf(sink.validatorAddrs, b.Public()) == 2 })
 			return err
 		})
 		require.NoError(t, err)
@@ -931,7 +963,7 @@ func TestValidatorAddrSurplusIsHeldBackWithoutEndingStream(t *testing.T) {
 			s.SpawnBg(func() error {
 				return utils.IgnoreAfterCancel(ctx, sink.clientStreamValidatorAddrs(ctx, client))
 			})
-			_, err := sink.validatorAddrs.Watch().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, marker.Public()) })
+			_, err := sink.validatorAddrs.Subscribe().Wait(ctx, func(testSnapshot) bool { return hasAddr(sink.validatorAddrs, marker.Public()) })
 			return err
 		})
 		require.NoError(t, err)

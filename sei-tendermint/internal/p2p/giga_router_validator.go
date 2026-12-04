@@ -145,7 +145,7 @@ func (r *gigaValidatorRouter) runPublishValidatorAddr(ctx context.Context) error
 // was dropped and the caller should publish again from the Anchor. After a refresh it returns
 // published, so the caller publishes above it.
 func (r *gigaValidatorRouter) awaitOwnAddrSuperseded(ctx context.Context, published uint64) (uint64, error) {
-	addrs := r.validatorAddrs.Watch()
+	addrs := r.validatorAddrs.Subscribe()
 	validatorKey := r.validatorKey.OrPanic("validator key")
 	err := utils.WithTimeout(ctx, ownAddrRefresh, func(ctx context.Context) error {
 		_, err := addrs.Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool {

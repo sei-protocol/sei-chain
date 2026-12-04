@@ -84,6 +84,16 @@ func GetChallenge(rng utils.Rng) Challenge {
 	}
 }
 
+// GenValidatorAddrAnnouncement generates a random ValidatorAddrAnnouncement whose fields are within
+// the size limits of the wire format.
+func GenValidatorAddrAnnouncement(rng utils.Rng) ValidatorAddrAnnouncement {
+	return ValidatorAddrAnnouncement{
+		Version:  rng.Uint64(),
+		NodeKey:  utils.GenString(rng, rng.Intn(128+1)),
+		HostPort: utils.GenString(rng, rng.Intn(260+1)),
+	}
+}
+
 // GenNodeID generates a random NodeID.
 func GenNodeID(rng utils.Rng) NodeID {
 	return NodeID(utils.GenString(rng, 10))

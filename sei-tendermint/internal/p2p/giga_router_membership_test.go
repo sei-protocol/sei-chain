@@ -119,7 +119,7 @@ func (n *joinTestNode) serveConn(ctx context.Context, c tcp.Conn) error {
 func (n *joinTestNode) dialMember(ctx context.Context, validator atypes.PublicKey, addr GigaNodeAddr) error {
 	for {
 		anchor := n.epochs.state.Anchor().Load()
-		snapshot := n.addrs.Watch().Load()
+		snapshot := n.addrs.Subscribe().Load()
 		err := n.router.dialAndRunConn(ctx, validator, addr.Key, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API]) error {
 			return n.router.service.RunClient(ctx, client, validator, true)
 		})
@@ -140,13 +140,13 @@ func (n *joinTestNode) dialMember(ctx context.Context, validator atypes.PublicKe
 // checks before waiting, so a change made during the attempt is not missed.
 func (n *joinTestNode) waitChanged(ctx context.Context, anchor data.Anchor, snapshot giga.ValidatorAddrSnapshot) error {
 	return utils.WaitAny(ctx, func() bool {
-		return n.epochs.state.Anchor().Load().Epochs != anchor.Epochs || !n.addrs.Watch().Load().Same(snapshot)
-	}, n.epochs.state.Anchor(), n.addrs.Watch())
+		return n.epochs.state.Anchor().Load().Epochs != anchor.Epochs || !n.addrs.Subscribe().Load().Same(snapshot)
+	}, n.epochs.state.Anchor(), n.addrs.Subscribe())
 }
 
 // waitHeld waits until the node's address table holds validator, or no longer holds it when held is false.
 func (n *joinTestNode) waitHeld(ctx context.Context, validator atypes.PublicKey, held bool) error {
-	_, err := n.addrs.Watch().Wait(ctx, func(s giga.ValidatorAddrSnapshot) bool {
+	_, err := n.addrs.Subscribe().Wait(ctx, func(s giga.ValidatorAddrSnapshot) bool {
 		_, ok := s[validator]
 		return ok == held
 	})
