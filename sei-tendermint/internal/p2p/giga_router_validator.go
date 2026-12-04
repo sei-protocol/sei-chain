@@ -166,11 +166,17 @@ func (r *gigaValidatorRouter) awaitOwnAddrSuperseded(ctx context.Context, publis
 	return ann.Msg().Version, nil
 }
 
-// publishValidatorAddr signs this validator's address announcement at version and offers it
-// to the table, which verifies it like any announcement from a peer. It reports whether the
-// table stored the announcement.
+// publishValidatorAddr signs this validator's address announcement at version and offers it to the
+// table, under the first Anchor epoch that has this validator as a member, the same as any
+// announcement from a peer. It reports whether the table holds the announcement afterwards.
 func (r *gigaValidatorRouter) publishValidatorAddr(version uint64) bool {
-	return r.validatorAddrs.Receive(r.signValidatorAddr(version))
+	ann := r.signValidatorAddr(version)
+	for _, epoch := range r.data.Anchor().Load().Epochs {
+		if epoch.Committee().HasReplica(ann.Key()) {
+			return r.validatorAddrs.Receive(epoch, ann) == nil
+		}
+	}
+	return false
 }
 
 // signValidatorAddr signs the announcement of this validator's dial address.

@@ -7,7 +7,6 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -31,7 +30,7 @@ func TestValidatorAddrVerification(t *testing.T) {
 	rng := utils.TestRng()
 	member := atypes.GenSecretKey(rng)
 	outsider := atypes.GenSecretKey(rng)
-	anchor := data.TestAnchor(addrEpoch(1, member))
+	epoch := addrEpoch(1, member)
 	// signed returns an announcement by key with the default fields, except the one changed by edit.
 	signed := func(key atypes.SecretKey, edit func(*atypes.ValidatorAddrAnnouncement)) *atypes.SignedValidatorAddrAnnouncement {
 		msg := atypes.ValidatorAddrAnnouncement{
@@ -101,19 +100,20 @@ func TestValidatorAddrVerification(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, !tc.refused, verifyValidatorAddr(anchor, tc.ann, tc.allowLocal).IsPresent())
+			_, err := verifyValidatorAddr(epoch, tc.ann, tc.allowLocal)
+			require.Equal(t, tc.refused, err != nil, "%v", err)
 		})
 	}
 }
 
-// An Anchor admits the members of both its epochs: a validator entering with Epochs[1] verifies
-// like one in Epochs[0], and a key in neither is refused.
-func TestValidatorAddrVerificationAcceptsEitherAnchorEpoch(t *testing.T) {
+// An announcement is verified against the epoch it arrives on, not the Anchor as a whole: a member
+// of the other Anchor epoch is refused on this one.
+func TestValidatorAddrVerificationUsesArrivalEpoch(t *testing.T) {
 	rng := utils.TestRng()
 	current := atypes.GenSecretKey(rng)
 	joiner := atypes.GenSecretKey(rng)
-	outsider := atypes.GenSecretKey(rng)
-	anchor := addrAnchor(addrEpoch(1, current), addrEpoch(2, joiner))
+	currentEpoch := addrEpoch(1, current)
+	joinerEpoch := addrEpoch(2, joiner)
 	signed := func(key atypes.SecretKey) *atypes.SignedValidatorAddrAnnouncement {
 		return key.Sign(atypes.ValidatorAddrAnnouncement{
 			Version:  1,
@@ -121,7 +121,10 @@ func TestValidatorAddrVerificationAcceptsEitherAnchorEpoch(t *testing.T) {
 			HostPort: "member.example:26656",
 		})
 	}
-	require.True(t, verifyValidatorAddr(anchor, signed(current), false).IsPresent())
-	require.True(t, verifyValidatorAddr(anchor, signed(joiner), false).IsPresent())
-	require.False(t, verifyValidatorAddr(anchor, signed(outsider), false).IsPresent())
+	_, err := verifyValidatorAddr(currentEpoch, signed(current), false)
+	require.NoError(t, err)
+	_, err = verifyValidatorAddr(joinerEpoch, signed(joiner), false)
+	require.NoError(t, err)
+	_, err = verifyValidatorAddr(currentEpoch, signed(joiner), false)
+	require.ErrorIs(t, err, errValidatorAddrViolation)
 }

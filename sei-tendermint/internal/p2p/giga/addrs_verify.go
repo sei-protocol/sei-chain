@@ -20,38 +20,33 @@ type ValidatorAddr struct {
 }
 
 // NewValidatorAddrs returns an empty ValidatorAddrs that keeps the announcements that
-// verifyValidatorAddr accepts against the Anchor state holds at the time they arrive.
-// allowLocal admits loopback and link-local hosts.
+// verifyValidatorAddr accepts for the epoch they are received on. allowLocal admits loopback and
+// link-local hosts.
 func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
-	return newValidatorAddrs(func(ann *atypes.SignedValidatorAddrAnnouncement) bool {
-		return verifyValidatorAddr(state.Anchor().Load(), ann, allowLocal).IsPresent()
+	return newValidatorAddrs(state.Anchor(), func(epoch *atypes.Epoch, ann *atypes.SignedValidatorAddrAnnouncement) error {
+		_, err := verifyValidatorAddr(epoch, ann, allowLocal)
+		return err
 	})
 }
 
-// verifyValidatorAddr returns the dial address that ann announces, or None if ann is refused:
-// when it is not signed by a member of an Anchor epoch, when its signature or address is bad,
-// or, unless allowLocal is set, when its host is loopback or link-local.
-func verifyValidatorAddr(anchor data.Anchor, ann *atypes.SignedValidatorAddrAnnouncement, allowLocal bool) utils.Option[ValidatorAddr] {
-	if !InAnchor(anchor, ann.Key()) {
-		return refuseValidatorAddr(ann, "signer is not in an Anchor epoch")
+// verifyValidatorAddr returns the dial address that ann announces. A signer outside epoch, or a bad
+// signature, is a protocol violation. A malformed address, or an unroutable host unless allowLocal is
+// set, is errValidatorAddrRefused.
+func verifyValidatorAddr(epoch *atypes.Epoch, ann *atypes.SignedValidatorAddrAnnouncement, allowLocal bool) (ValidatorAddr, error) {
+	if !epoch.Committee().HasReplica(ann.Key()) {
+		return ValidatorAddr{}, fmt.Errorf("%w: signer is not a member of epoch %v", errValidatorAddrViolation, epoch.EpochIndex())
 	}
 	if err := ann.VerifySig(); err != nil {
-		return refuseValidatorAddr(ann, fmt.Sprintf("bad signature: %v", err))
+		return ValidatorAddr{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
 	addr, err := parseValidatorAddr(ann.Msg())
 	if err != nil {
-		return refuseValidatorAddr(ann, err.Error())
+		return ValidatorAddr{}, fmt.Errorf("%w: %w", errValidatorAddrRefused, err)
 	}
 	if !allowLocal && utils.IsLoopbackOrLinkLocalURL(url.URL{Host: addr.HostPort.String()}) {
-		return refuseValidatorAddr(ann, "loopback or link-local host")
+		return ValidatorAddr{}, fmt.Errorf("%w: loopback or link-local host", errValidatorAddrRefused)
 	}
-	return utils.Some(addr)
-}
-
-// refuseValidatorAddr logs the reason ann is dropped and returns None.
-func refuseValidatorAddr(ann *atypes.SignedValidatorAddrAnnouncement, reason string) utils.Option[ValidatorAddr] {
-	logger.Debug("dropped validator address announcement", "validator", ann.Key(), "version", ann.Msg().Version, "reason", reason)
-	return utils.None[ValidatorAddr]()
+	return addr, nil
 }
 
 // parseValidatorAddr decodes the node key and host:port of an announcement.

@@ -69,7 +69,7 @@ func (n *joinTestNode) announce() error {
 		NodeKey:  n.cfg.nodeKey.Public().String(),
 		HostPort: tcp.HostPort{Hostname: n.cfg.addr.Addr().String(), Port: n.cfg.addr.Port()}.String(),
 	})
-	if !n.addrs.Receive(ann) {
+	if testReceive(n.addrs, n.epochs.state, ann) != nil {
 		return fmt.Errorf("table refused own announcement %v", ann.Key())
 	}
 	return nil
