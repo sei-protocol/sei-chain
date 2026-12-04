@@ -467,7 +467,7 @@ func TestGetTransactionByHashReadsHistoryForATransactionTheNodeDoesNotHold(t *te
 		},
 		store: evmonly.NewMemoryReceiptStore(),
 		history: &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
-			Tx: tx, Sender: sender, Index: 1, BlockNumber: 9, BlockHash: blockHash, BlockTime: 1_700_000_000,
+			Tx: tx, Sender: sender, Index: 1, BlockNumber: 9, BlockHash: blockHash, BlockUnixNano: 1_700_000_000_000_000_000,
 			BaseFee: big.NewInt(1_000_000_000),
 		}}},
 	}

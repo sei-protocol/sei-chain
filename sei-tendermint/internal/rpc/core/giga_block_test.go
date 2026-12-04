@@ -202,7 +202,7 @@ func TestGigaBlocksThisNodeNoLongerHoldsAreReadFromTheArchive(t *testing.T) {
 	app := &blockTransactionsApp{hashes: []common.Hash{crypto.Keccak256Hash(raw)}}
 	history := &testArchive{}
 	env, hash := newArchiveTestEnv(t, app, raw, history)
-	archived := &archive.Block{Number: 1, Hash: hash, ParentHash: common.Hash{0xa0}, Time: 1_700_000_000,
+	archived := &archive.Block{Number: 1, Hash: hash, ParentHash: common.Hash{0xa0}, UnixNano: 1_700_000_000_123_456_789,
 		GasUsed: 21_000, BaseFee: big.NewInt(7), Txs: [][]byte{raw}}
 	// The archive holds block 2 as well, as it does when a restarted node executes again blocks it holds.
 	ahead := &archive.Block{Number: 2, Hash: common.Hash{0xa2}, BaseFee: new(big.Int)}
@@ -224,7 +224,7 @@ func TestGigaBlocksThisNodeNoLongerHoldsAreReadFromTheArchive(t *testing.T) {
 		ParentHash: archived.ParentHash,
 		Hash:       hash,
 		Height:     1,
-		Time:       time.Unix(1_700_000_000, 0),
+		Time:       time.Unix(0, 1_700_000_000_123_456_789),
 		Txs:        []abevm.RawTx{raw},
 	}
 	byNumber, err := env.BlockByNumber(t.Context(), utils.Some[int64](1))

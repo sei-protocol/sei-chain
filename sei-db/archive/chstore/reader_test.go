@@ -41,7 +41,7 @@ func requireTransaction(t *testing.T, block archive.ExecutedBlock, index uint32,
 	require.Equal(t, index, got.Index)
 	require.Equal(t, block.Number, got.BlockNumber)
 	require.Equal(t, block.Hash, got.BlockHash)
-	require.Equal(t, block.UnixNano/uint64(time.Second), got.BlockTime)
+	require.Equal(t, block.UnixNano, got.BlockUnixNano)
 	require.Zero(t, block.BaseFee.Cmp(got.BaseFee), "base fee %s", got.BaseFee)
 }
 
@@ -233,7 +233,7 @@ func requireBlock(t *testing.T, block archive.ExecutedBlock, got *archive.Block)
 	require.Equal(t, block.Number, got.Number)
 	require.Equal(t, block.Hash, got.Hash)
 	require.Equal(t, block.ParentHash, got.ParentHash)
-	require.Equal(t, block.Time, got.Time)
+	require.Equal(t, block.UnixNano, got.UnixNano)
 	require.Equal(t, block.GasUsed, got.GasUsed)
 	require.Zero(t, block.BaseFee.Cmp(got.BaseFee), "base fee %s", got.BaseFee)
 	require.Len(t, got.Txs, len(block.Txs))

@@ -72,9 +72,9 @@ type Transaction struct {
 	Index       uint32
 	BlockNumber uint64
 	BlockHash   common.Hash
-	// BlockTime is the block's unix time in seconds.
-	BlockTime uint64
-	BaseFee   *big.Int
+	// BlockUnixNano is the block's unix time in nanoseconds.
+	BlockUnixNano uint64
+	BaseFee       *big.Int
 }
 
 // Block is a block an archive has committed.
@@ -82,10 +82,10 @@ type Block struct {
 	Number     uint64
 	Hash       common.Hash
 	ParentHash common.Hash
-	// Time is the block's unix time in seconds.
-	Time    uint64
-	GasUsed uint64
-	BaseFee *big.Int
+	// UnixNano is the block's unix time in nanoseconds.
+	UnixNano uint64
+	GasUsed  uint64
+	BaseFee  *big.Int
 	// Txs holds the canonical encoding of each of the block's transactions, in the block's order.
 	Txs [][]byte
 }
