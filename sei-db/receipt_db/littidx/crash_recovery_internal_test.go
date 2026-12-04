@@ -148,7 +148,7 @@ func TestRecoveryRollsTheIndexBackBelowTheRetentionFloor(t *testing.T) {
 
 	s = openStore(t, dir)
 	require.Equal(t, int64(5), s.LatestVersion())
-	require.Equal(t, int64(5), s.EarliestVersion(), "the floor drops to the rollback target")
+	require.Equal(t, int64(6), s.EarliestVersion(), "the floor names the block after the rollback target")
 	ctx, _ := newTestContext()
 	require.NoError(t, s.SetReceipts(ctx.WithBlockHeight(6), []receipttypes.ReceiptRecord{crashRecord(6)}))
 	requireReceiptVersion(t, s, 6)
@@ -224,7 +224,7 @@ func TestPruneAfterBelowTheRetentionFloorCompletesAfterAnInterruption(t *testing
 
 	s = openStore(t, dir)
 	require.Equal(t, int64(3), s.LatestVersion())
-	require.Equal(t, int64(3), s.EarliestVersion())
+	require.Equal(t, int64(4), s.EarliestVersion())
 }
 
 // A write for a block below the head is refused, so the newest block in LittDB is always the highest one.
