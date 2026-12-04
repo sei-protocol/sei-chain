@@ -539,11 +539,14 @@ func TestRouter_AcceptsGigaValidatorAuthOfItsSigDomain(t *testing.T) {
 				if _, err := exchangeNodeInfo(ctx, hConn, *x.nodeInfoProducer()); err != nil {
 					return fmt.Errorf("exchangeNodeInfo(): %w", err)
 				}
-				RequireUpdate(t, sub, PeerUpdate{
-					NodeID: TestAddress(x).NodeID,
-					Status: PeerStatusUp,
-				})
-				return nil
+				update, err := sub.Recv(ctx)
+				if err != nil {
+					return fmt.Errorf("sub.Recv(): %w", err)
+				}
+				if err := utils.TestDiff(TestAddress(x).NodeID, update.NodeID); err != nil {
+					return err
+				}
+				return utils.TestDiff(PeerStatusUp, update.Status)
 			}); err != nil {
 				t.Fatal(err)
 			}
