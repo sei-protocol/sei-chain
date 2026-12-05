@@ -59,13 +59,13 @@ func newAddrs(anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
 
 // hasAddr reports whether a holds an announcement of validator.
 func hasAddr(a *testAddrs, validator types.PublicKey) bool {
-	_, ok := a.Subscribe().Load()[validator]
+	_, ok := a.Subscribe().Load().Get(validator)
 	return ok
 }
 
 // waitAddrs waits until a holds at least n announcements.
 func waitAddrs(ctx context.Context, a *testAddrs, n int) error {
-	_, err := a.Subscribe().Wait(ctx, func(s testSnapshot) bool { return len(s) >= n })
+	_, err := a.Subscribe().Wait(ctx, func(s testSnapshot) bool { return s.Len() >= n })
 	return err
 }
 
@@ -268,7 +268,7 @@ func TestValidatorAddrOfflinePeerReceivesMissedUpdatesOnReconnect(t *testing.T) 
 
 // versionOf returns the held announcement version of validator in a, or 0 if a holds none.
 func versionOf(a *testAddrs, validator types.PublicKey) uint64 {
-	if ann, ok := a.Subscribe().Load()[validator]; ok {
+	if ann, ok := a.Subscribe().Load().Get(validator); ok {
 		return ann.Msg().Version
 	}
 	return 0
@@ -285,9 +285,9 @@ func TestValidatorAddrSnapshotSame(t *testing.T) {
 	newer := msg
 	newer.Version = 2
 	snapshot := func(anns ...*types.SignedValidatorAddrAnnouncement) testSnapshot {
-		s := testSnapshot{}
+		s := emptyValidatorAddrSnapshot()
 		for _, ann := range anns {
-			s[ann.Key()] = ann
+			s = s.with(ann)
 		}
 		return s
 	}
@@ -435,7 +435,9 @@ func TestValidatorAddrsHeldVersionForgeryIsViolation(t *testing.T) {
 	forged := tamperedAddr(t, held, tcp.HostPort{Hostname: "evil.example", Port: 26656})
 	require.ErrorIs(t, addrs.Receive(ep0, forged), errValidatorAddrViolation)
 	require.ErrorIs(t, addrs.Receive(ep1, held), errValidatorAddrViolation)
-	require.Equal(t, tcp.HostPort{Hostname: "validator.example", Port: 26656}, addrs.Subscribe().Load()[member.Public()].Msg().HostPort)
+	held, ok := addrs.Subscribe().Load().Get(member.Public())
+	require.True(t, ok)
+	require.Equal(t, tcp.HostPort{Hostname: "validator.example", Port: 26656}, held.Msg().HostPort)
 }
 
 // An entry the receiver dropped is not resent on the same stream, because the sender knows the peer
