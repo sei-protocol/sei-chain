@@ -150,7 +150,7 @@ func (r *gigaValidatorRouter) awaitOwnAddrSuperseded(ctx context.Context, publis
 	validatorKey := r.validatorKey.OrPanic("validator key")
 	err := utils.WithTimeout(ctx, ownAddrRefresh, func(ctx context.Context) error {
 		_, err := addrs.Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool {
-			ann, ok := held[validatorKey]
+			ann, ok := held.Get(validatorKey)
 			return !ok || ann.Msg().Version > published
 		})
 		return err
@@ -161,7 +161,7 @@ func (r *gigaValidatorRouter) awaitOwnAddrSuperseded(ctx context.Context, publis
 	if err != nil {
 		return 0, err
 	}
-	ann, ok := addrs.Load()[validatorKey]
+	ann, ok := addrs.Load().Get(validatorKey)
 	if !ok {
 		return 0, nil
 	}

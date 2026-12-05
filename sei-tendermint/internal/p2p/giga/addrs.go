@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
+	"iter"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -15,18 +15,57 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/im"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
 // ValidatorAddrSnapshot is the announcements a ValidatorAddrs held at one moment, by validator.
-// It is never modified after it is published.
-type ValidatorAddrSnapshot map[atypes.PublicKey]*atypes.SignedValidatorAddrAnnouncement
+// It is immutable: with and without return new snapshots.
+type ValidatorAddrSnapshot struct {
+	anns im.Map[atypes.PublicKey, *atypes.SignedValidatorAddrAnnouncement]
+}
+
+// emptyValidatorAddrSnapshot returns a snapshot that holds no announcements.
+func emptyValidatorAddrSnapshot() ValidatorAddrSnapshot {
+	return ValidatorAddrSnapshot{anns: im.NewMap[atypes.PublicKey, *atypes.SignedValidatorAddrAnnouncement]()}
+}
+
+// Get returns the announcement held for validator, if there is one.
+func (s ValidatorAddrSnapshot) Get(validator atypes.PublicKey) (*atypes.SignedValidatorAddrAnnouncement, bool) {
+	return s.anns.Get(validator)
+}
+
+// Len returns the number of validators that have an announcement in the snapshot.
+func (s ValidatorAddrSnapshot) Len() int {
+	return s.anns.Len()
+}
+
+// All iterates over the announcements in the snapshot by validator.
+func (s ValidatorAddrSnapshot) All() iter.Seq2[atypes.PublicKey, *atypes.SignedValidatorAddrAnnouncement] {
+	return s.anns.All()
+}
 
 // Same reports whether s and other hold the same announcements.
 func (s ValidatorAddrSnapshot) Same(other ValidatorAddrSnapshot) bool {
-	return maps.EqualFunc(s, other, func(a, b *atypes.SignedValidatorAddrAnnouncement) bool {
-		return a.Hash() == b.Hash()
-	})
+	if s.Len() != other.Len() {
+		return false
+	}
+	for validator, ann := range s.All() {
+		if held, ok := other.Get(validator); !ok || held.Hash() != ann.Hash() {
+			return false
+		}
+	}
+	return true
+}
+
+// with returns a snapshot that holds ann in place of any announcement of its validator.
+func (s ValidatorAddrSnapshot) with(ann *atypes.SignedValidatorAddrAnnouncement) ValidatorAddrSnapshot {
+	return ValidatorAddrSnapshot{anns: s.anns.Set(ann.Key(), ann)}
+}
+
+// without returns a snapshot that holds no announcement of validator.
+func (s ValidatorAddrSnapshot) without(validator atypes.PublicKey) ValidatorAddrSnapshot {
+	return ValidatorAddrSnapshot{anns: s.anns.Delete(validator)}
 }
 
 // ValidatorAddrs holds the newest verified address announcement of each validator.
@@ -34,12 +73,11 @@ type ValidatorAddrs struct {
 	anchor utils.AtomicRecv[data.Anchor]
 	// verify checks an announcement against the epoch it was received on.
 	verify func(*atypes.Epoch, *atypes.SignedValidatorAddrAnnouncement) error
-	// table is the working copy of the held entries. Receive and DropNonMembers update it under its lock.
-	// Readers never see table: publish hands them a clone.
-	table utils.Mutex[ValidatorAddrSnapshot]
-	held  utils.AtomicSend[ValidatorAddrSnapshot]
-	// announced is the announcements in held, published with it.
-	announced utils.AtomicSend[[]*atypes.SignedValidatorAddrAnnouncement]
+	// held is the published snapshot. Receive and DropNonMembers store to it only while holding the lock,
+	// each store built from the snapshot it replaces.
+	held utils.Mutex[*utils.AtomicSend[ValidatorAddrSnapshot]]
+	// heldRecv reads the same AtomicSend as held, so readers take no lock.
+	heldRecv utils.AtomicRecv[ValidatorAddrSnapshot]
 }
 
 // newValidatorAddrs returns an empty ValidatorAddrs that keeps the announcements verify accepts.
@@ -47,23 +85,23 @@ func newValidatorAddrs(
 	anchor utils.AtomicRecv[data.Anchor],
 	verify func(*atypes.Epoch, *atypes.SignedValidatorAddrAnnouncement) error,
 ) *ValidatorAddrs {
+	held := new(utils.NewAtomicSend(emptyValidatorAddrSnapshot()))
 	return &ValidatorAddrs{
-		anchor:    anchor,
-		verify:    verify,
-		table:     utils.NewMutex(ValidatorAddrSnapshot{}),
-		held:      utils.NewAtomicSend(ValidatorAddrSnapshot{}),
-		announced: utils.NewAtomicSend([]*atypes.SignedValidatorAddrAnnouncement{}),
+		anchor:   anchor,
+		verify:   verify,
+		held:     utils.NewMutex(held),
+		heldRecv: held.Subscribe(),
 	}
 }
 
-// Subscribe returns a receiver of the held entries. Every change publishes a new snapshot.
+// Subscribe returns a receiver of the held snapshots. Every change publishes a new snapshot.
 func (a *ValidatorAddrs) Subscribe() utils.AtomicRecv[ValidatorAddrSnapshot] {
-	return a.held.Subscribe()
+	return a.heldRecv
 }
 
 // HeldVersion returns the version of the announcement held for validator, if one is held.
 func (a *ValidatorAddrs) HeldVersion(validator atypes.PublicKey) (uint64, bool) {
-	ann, ok := a.held.Load()[validator]
+	ann, ok := a.heldRecv.Load().Get(validator)
 	if !ok {
 		return 0, false
 	}
@@ -72,27 +110,11 @@ func (a *ValidatorAddrs) HeldVersion(validator atypes.PublicKey) (uint64, bool) 
 
 // Addr returns the dial address that the announcement held for validator carries.
 func (a *ValidatorAddrs) Addr(validator atypes.PublicKey) (atypes.ValidatorAddr, bool) {
-	ann, ok := a.held.Load()[validator]
+	ann, ok := a.heldRecv.Load().Get(validator)
 	if !ok {
 		return atypes.ValidatorAddr{}, false
 	}
 	return ann.Msg().ValidatorAddr, true
-}
-
-// SubscribeAnnouncements returns a receiver of the held announcements, one per validator, in no particular order.
-func (a *ValidatorAddrs) SubscribeAnnouncements() utils.AtomicRecv[[]*atypes.SignedValidatorAddrAnnouncement] {
-	return a.announced.Subscribe()
-}
-
-// publish sends a clone of table to the subscribers, and the announcements it carries.
-func (a *ValidatorAddrs) publish(table ValidatorAddrSnapshot) {
-	snapshot := maps.Clone(table)
-	anns := make([]*atypes.SignedValidatorAddrAnnouncement, 0, len(snapshot))
-	for _, ann := range snapshot {
-		anns = append(anns, ann)
-	}
-	a.held.Store(snapshot)
-	a.announced.Store(anns)
 }
 
 // Receive stores ann, announced on epoch, if it verifies and is newer than the held announcement of
@@ -106,22 +128,18 @@ func (a *ValidatorAddrs) Receive(epoch *atypes.Epoch, ann *atypes.SignedValidato
 	if err := a.verify(epoch, ann); err != nil {
 		return err
 	}
-	// A version already held is not stored again. This read is lock-free, so the version is checked
-	// again under the lock before the store.
-	if held, ok := a.held.Load()[ann.Key()]; ok && held.Msg().Version >= ann.Msg().Version {
-		return nil
-	}
-	for table := range a.table.Lock() {
+	for send := range a.held.Lock() {
+		snapshot := send.Load()
+		// A version already held is not stored again.
+		if old, ok := snapshot.Get(ann.Key()); ok && old.Msg().Version >= ann.Msg().Version {
+			return nil
+		}
 		// DropNonMembers runs under this lock too. An epoch that has left the Anchor is refused here, so an
 		// entry stored from it is never left behind after the DropNonMembers that drops its validator.
 		if !a.anchor.Load().Epoch(epoch.EpochIndex()).IsPresent() {
 			return errEpochLeftAnchor
 		}
-		if old, ok := table[ann.Key()]; ok && old.Msg().Version >= ann.Msg().Version {
-			return nil
-		}
-		table[ann.Key()] = ann
-		a.publish(table)
+		send.Store(snapshot.with(ann))
 		return nil
 	}
 	panic("unreachable")
@@ -130,19 +148,19 @@ func (a *ValidatorAddrs) Receive(epoch *atypes.Epoch, ann *atypes.SignedValidato
 // DropNonMembers drops the entries of the validators that are in neither epoch of the Anchor the table
 // verifies against.
 func (a *ValidatorAddrs) DropNonMembers() {
-	for table := range a.table.Lock() {
+	for send := range a.held.Lock() {
 		// The Anchor is read under the lock, the same as Receive, so an entry Receive admits against a newer
 		// Anchor is not dropped for an older one.
 		current := a.anchor.Load()
-		dropped := false
-		for validator := range table {
+		snapshot := send.Load()
+		next := snapshot
+		for validator := range snapshot.All() {
 			if !InAnchor(current, validator) {
-				delete(table, validator)
-				dropped = true
+				next = next.without(validator)
 			}
 		}
-		if dropped {
-			a.publish(table)
+		if next.Len() != snapshot.Len() {
+			send.Store(next)
 		}
 		return
 	}
@@ -300,10 +318,10 @@ func (x *Service) exchangeValidatorAddrs(ctx context.Context, stream validatorAd
 // sendValidatorAddrs sends the peer each announcement of a member of epoch that the table holds and the
 // peer is not known to hold, as the table changes.
 func (x *Service) sendValidatorAddrs(ctx context.Context, stream validatorAddrStream, epoch *atypes.Epoch, sent *utils.Mutex[map[atypes.PublicKey]uint64]) error {
-	return x.validatorAddrs.SubscribeAnnouncements().Iter(ctx, func(_ context.Context, anns []*atypes.SignedValidatorAddrAnnouncement) error {
+	return x.validatorAddrs.Subscribe().Iter(ctx, func(_ context.Context, snapshot ValidatorAddrSnapshot) error {
 		// The context Iter passes ends once the table changes again, which must not drop the sends that remain
 		// for this snapshot, so sends use ctx.
-		for _, ann := range anns {
+		for _, ann := range snapshot.All() {
 			if !epoch.Committee().HasReplica(ann.Key()) || peerHolds(sent, ann) {
 				continue
 			}

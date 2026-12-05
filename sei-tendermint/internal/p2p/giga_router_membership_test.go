@@ -150,7 +150,7 @@ func (n *joinTestNode) waitChanged(ctx context.Context, anchor data.Anchor, snap
 // waitHeld waits until the node's address table holds validator, or no longer holds it when held is false.
 func (n *joinTestNode) waitHeld(ctx context.Context, validator atypes.PublicKey, held bool) error {
 	_, err := n.addrs.Subscribe().Wait(ctx, func(s giga.ValidatorAddrSnapshot) bool {
-		_, ok := s[validator]
+		_, ok := s.Get(validator)
 		return ok == held
 	})
 	return err

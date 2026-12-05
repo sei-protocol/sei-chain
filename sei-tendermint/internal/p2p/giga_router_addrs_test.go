@@ -141,7 +141,7 @@ func TestGigaRouterCommon_RunPerCommitteeMemberDialsGossipedMember(t *testing.T)
 		<-stopped
 		// The entry is dropped after the session stops.
 		_, err := validatorAddrs.Subscribe().Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool {
-			_, ok := held[b]
+			_, ok := held.Get(b)
 			return !ok
 		})
 		return err
@@ -309,7 +309,7 @@ func TestGigaValidatorRouter_RunPublishValidatorAddrWaitsForAnchorMembership(t *
 	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return utils.IgnoreCancel(router.runPublishValidatorAddr(ctx)) })
 		epochs.store(testEpoch(2, map[atypes.PublicKey]uint64{other: 1, key.Public(): 1}))
-		_, err := table.Subscribe().Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool { return len(held) > 0 })
+		_, err := table.Subscribe().Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool { return held.Len() > 0 })
 		return err
 	})
 	require.NoError(t, err)
@@ -335,7 +335,7 @@ func TestGigaValidatorRouter_RepublishesAboveHigherOwnVersion(t *testing.T) {
 				return errors.New("table refused a verified announcement")
 			}
 			synctest.Wait()
-			ann, ok := table.Subscribe().Load()[key.Public()]
+			ann, ok := table.Subscribe().Load().Get(key.Public())
 			if !ok || ann.Msg().Version <= stale {
 				return fmt.Errorf("own version after republish = %d, %v; want above %d", ann.Msg().Version, ok, stale)
 			}
@@ -361,15 +361,16 @@ func TestGigaValidatorRouter_RefreshesOwnAddrAfterInterval(t *testing.T) {
 			s.SpawnBg(func() error { return utils.IgnoreCancel(router.runPublishValidatorAddr(ctx)) })
 			start := time.Now()
 			held, err := table.Subscribe().Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool {
-				_, ok := held[key.Public()]
+				_, ok := held.Get(key.Public())
 				return ok
 			})
 			if err != nil {
 				return err
 			}
-			first := held[key.Public()].Msg().Version
+			firstAnn, _ := held.Get(key.Public())
+			first := firstAnn.Msg().Version
 			held, err = table.Subscribe().Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool {
-				ann, ok := held[key.Public()]
+				ann, ok := held.Get(key.Public())
 				return ok && ann.Msg().Version > first
 			})
 			if err != nil {
@@ -378,7 +379,8 @@ func TestGigaValidatorRouter_RefreshesOwnAddrAfterInterval(t *testing.T) {
 			if elapsed := time.Since(start); elapsed != 10*time.Minute {
 				return fmt.Errorf("refresh after %v, want 10m0s", elapsed)
 			}
-			if got := held[key.Public()].Msg().Version; got <= first {
+			refreshed, _ := held.Get(key.Public())
+			if got := refreshed.Msg().Version; got <= first {
 				return fmt.Errorf("refreshed version = %d, want above %d", got, first)
 			}
 			return nil
@@ -397,7 +399,7 @@ func TestGigaValidatorRouter_RunPublishValidatorAddrVersionRisesOnReentry(t *tes
 		table := testValidatorAddrs(epochs.state)
 		router := testPublishingRouter(t, epochs.state, table, key, makeKey(rng), tcp.HostPort{Hostname: "self.example", Port: 26656})
 		heldVersion := func() (uint64, bool) {
-			ann, ok := table.Subscribe().Load()[key.Public()]
+			ann, ok := table.Subscribe().Load().Get(key.Public())
 			return ann.Msg().Version, ok
 		}
 		err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
