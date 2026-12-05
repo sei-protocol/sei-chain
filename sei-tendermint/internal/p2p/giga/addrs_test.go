@@ -22,6 +22,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 // acceptAll is a verify function that accepts every announcement.
@@ -70,9 +71,11 @@ func waitAddrs(ctx context.Context, a *testAddrs, n int) error {
 
 func signedAddr(key types.SecretKey, version uint64) *types.SignedValidatorAddrAnnouncement {
 	return key.Sign(types.ValidatorAddrAnnouncement{
-		Version:  version,
-		NodeKey:  addrNodeKey(utils.TestRng()),
-		HostPort: "validator.example:26656",
+		Version: version,
+		ValidatorAddr: types.ValidatorAddr{
+			Key:      addrKey(utils.TestRng()),
+			HostPort: tcp.HostPort{Hostname: "validator.example", Port: 26656},
+		},
 	})
 }
 
@@ -275,7 +278,10 @@ func versionOf(a *testAddrs, validator types.PublicKey) uint64 {
 func TestValidatorAddrSnapshotSame(t *testing.T) {
 	rng := utils.TestRng()
 	a, b := types.GenSecretKey(rng), types.GenSecretKey(rng)
-	msg := types.ValidatorAddrAnnouncement{Version: 1, NodeKey: addrNodeKey(rng), HostPort: "a.example:26656"}
+	msg := types.ValidatorAddrAnnouncement{
+		Version:       1,
+		ValidatorAddr: types.ValidatorAddr{Key: addrKey(rng), HostPort: tcp.HostPort{Hostname: "a.example", Port: 26656}},
+	}
 	newer := msg
 	newer.Version = 2
 	snapshot := func(anns ...*types.SignedValidatorAddrAnnouncement) testSnapshot {
@@ -419,17 +425,17 @@ func TestValidatorAddrsHeldVersionForgeryIsViolation(t *testing.T) {
 	member, other := types.GenSecretKey(rng), types.GenSecretKey(rng)
 	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, member), addrEpoch(1, other)))
 	addrs := newValidatorAddrs(anchors.Subscribe(), func(epoch *types.Epoch, ann *types.SignedValidatorAddrAnnouncement) error {
-		_, err := verifyValidatorAddr(epoch, ann, true)
+		err := verifyValidatorAddr(epoch, ann, true)
 		return err
 	})
 	ep0, ep1 := anchors.Load().Epochs[0], anchors.Load().Epochs[1]
 	held := signedAddr(member, 1)
 	require.NoError(t, addrs.Receive(ep0, held))
 
-	forged := tamperedAddr(t, held, "evil.example:26656")
+	forged := tamperedAddr(t, held, tcp.HostPort{Hostname: "evil.example", Port: 26656})
 	require.ErrorIs(t, addrs.Receive(ep0, forged), errValidatorAddrViolation)
 	require.ErrorIs(t, addrs.Receive(ep1, held), errValidatorAddrViolation)
-	require.Equal(t, "validator.example:26656", addrs.Subscribe().Load()[member.Public()].Msg().HostPort)
+	require.Equal(t, tcp.HostPort{Hostname: "validator.example", Port: 26656}, addrs.Subscribe().Load()[member.Public()].Msg().HostPort)
 }
 
 // An entry the receiver dropped is not resent on the same stream, because the sender knows the peer
@@ -488,8 +494,12 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	badSig := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
 	badSig.Msg.Version = new(uint64(2))
 	tooLong := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	tooLong.Msg.HostPort = new(strings.Repeat("h", 261))
-	forgedRepeat := tamperedAddr(t, signedAddr(member, 1), "evil.example:26656")
+	tooLong.Msg.HostPort.Hostname = new(strings.Repeat("h", 254))
+	badKeyLen := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
+	badKeyLen.Msg.NodeKey = []byte("short")
+	badPort := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
+	badPort.Msg.HostPort.Port = new(uint32(1 << 16))
+	forgedRepeat := tamperedAddr(t, signedAddr(member, 1), tcp.HostPort{Hostname: "evil.example", Port: 26656})
 	for _, tc := range []struct {
 		name string
 		msgs []*pb.ValidatorAddrMsg
@@ -502,6 +512,8 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 		{name: "signer in the other epoch", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(joiner, 1))}},
 		{name: "bad signature", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badSig}}},
 		{name: "unmarshal failure", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: tooLong}}},
+		{name: "node key of the wrong length", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badKeyLen}}},
+		{name: "port out of range", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badPort}}},
 		{name: "forged repeat of a held version", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(member, 1)), annMsg(0, forgedRepeat)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

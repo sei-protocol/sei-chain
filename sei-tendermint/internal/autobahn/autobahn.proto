@@ -439,9 +439,17 @@ message ValidatorAddrAnnouncement {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
   optional uint64 version = 1; // required
-  optional string node_key = 2 [(wireguard.max_size) = 128]; // required
-  // 260 fits the longest host:port: a 253-char DNS name + ":" + a 5-digit port.
-  optional string host_port = 3 [(wireguard.max_size) = 260]; // required
+  optional bytes node_key = 2 [(wireguard.max_size) = 32]; // required
+  optional HostPort host_port = 3; // required
+}
+
+// HostPort is a host name and TCP port.
+message HostPort {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  // A DNS name is at most 253 characters.
+  optional string hostname = 1 [(wireguard.max_size) = 253]; // required
+  optional uint32 port = 2; // required
 }
 
 // SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of its validator.

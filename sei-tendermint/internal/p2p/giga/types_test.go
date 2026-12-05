@@ -8,11 +8,18 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
 	rng := utils.TestRng()
-	ann := types.ValidatorAddrAnnouncement{Version: 7, NodeKey: "node", HostPort: "10.0.0.1:26656"}
+	ann := types.ValidatorAddrAnnouncement{
+		Version: 7,
+		ValidatorAddr: types.ValidatorAddr{
+			Key:      addrKey(rng),
+			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
+		},
+	}
 	for range 10 {
 		epoch := types.EpochIndex(rng.Uint64())
 		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{Epoch: epoch}))

@@ -172,11 +172,15 @@ func (*SignedChallenge) MaxSize() int {
 }
 
 func (*ValidatorAddrAnnouncement) MaxSize() int {
-	return 405
+	return 315
+}
+
+func (*HostPort) MaxSize() int {
+	return 267
 }
 
 func (*SignedValidatorAddrAnnouncement) MaxSize() int {
-	return 512
+	return 422
 }
 
 func init() {
@@ -502,8 +506,14 @@ func init() {
 	// Register the wireguard.Schema generated for autobahn.ValidatorAddrAnnouncement.
 	runtime.MustRegister[*ValidatorAddrAnnouncement](runtime.Schema{
 		1: {MaxCount: 1},
-		2: {MaxCount: 1, MaxSize: 128},
-		3: {MaxCount: 1, MaxSize: 260},
+		2: {MaxCount: 1, MaxSize: 32},
+		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*HostPort]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.HostPort.
+	runtime.MustRegister[*HostPort](runtime.Schema{
+		1: {MaxCount: 1, MaxSize: 253},
+		2: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.SignedValidatorAddrAnnouncement.

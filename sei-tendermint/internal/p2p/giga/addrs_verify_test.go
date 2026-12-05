@@ -5,21 +5,23 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
-// addrNodeKey returns a node key in the form announcements carry on the wire.
-func addrNodeKey(rng utils.Rng) string {
-	return "node:" + ed25519.TestSecretKey(utils.GenBytes(rng, 32)).Public().String()
+// addrKey returns a node key for an announcement.
+func addrKey(rng utils.Rng) ed25519.PublicKey {
+	return ed25519.TestSecretKey(utils.GenBytes(rng, 32)).Public()
 }
 
 // tamperedAddr returns ann with HostPort replaced on the wire. The signature still covers the
 // original announcement, so it no longer verifies against the decoded one.
-func tamperedAddr(t *testing.T, ann *atypes.SignedValidatorAddrAnnouncement, hostPort string) *atypes.SignedValidatorAddrAnnouncement {
+func tamperedAddr(t *testing.T, ann *atypes.SignedValidatorAddrAnnouncement, hostPort tcp.HostPort) *atypes.SignedValidatorAddrAnnouncement {
 	t.Helper()
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(ann)
-	raw.Msg.HostPort = new(hostPort)
+	raw.Msg.HostPort = &apb.HostPort{Hostname: new(hostPort.Hostname), Port: new(uint32(hostPort.Port))}
 	out, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
 	return out
@@ -30,77 +32,73 @@ func TestValidatorAddrVerification(t *testing.T) {
 	member := atypes.GenSecretKey(rng)
 	outsider := atypes.GenSecretKey(rng)
 	epoch := addrEpoch(1, member)
+	memberHost := tcp.HostPort{Hostname: "member.example", Port: 26656}
 	// signed returns an announcement by key with the default fields, except the one changed by edit.
 	signed := func(key atypes.SecretKey, edit func(*atypes.ValidatorAddrAnnouncement)) *atypes.SignedValidatorAddrAnnouncement {
 		msg := atypes.ValidatorAddrAnnouncement{
-			Version:  1,
-			NodeKey:  addrNodeKey(rng),
-			HostPort: "member.example:26656",
+			Version: 1,
+			ValidatorAddr: atypes.ValidatorAddr{
+				Key:      addrKey(rng),
+				HostPort: memberHost,
+			},
 		}
 		if edit != nil {
 			edit(&msg)
 		}
 		return key.Sign(msg)
 	}
+	withHost := func(hp tcp.HostPort) func(*atypes.ValidatorAddrAnnouncement) {
+		return func(m *atypes.ValidatorAddrAnnouncement) { m.HostPort = hp }
+	}
 	for _, tc := range []struct {
-		name    string
-		ann     *atypes.SignedValidatorAddrAnnouncement
-		refused bool
+		name     string
+		ann      *atypes.SignedValidatorAddrAnnouncement
+		rejected bool
 		// allowLocal is passed to verifyValidatorAddr.
 		allowLocal bool
 	}{
 		{name: "valid", ann: signed(member, nil)},
 		{
-			name:    "bad signature",
-			ann:     tamperedAddr(t, signed(member, nil), "evil.example:26656"),
-			refused: true,
+			name:     "bad signature",
+			ann:      tamperedAddr(t, signed(member, nil), tcp.HostPort{Hostname: "evil.example", Port: 26656}),
+			rejected: true,
 		},
-		{name: "signer outside anchor", ann: signed(outsider, nil), refused: true},
+		{name: "signer outside anchor", ann: signed(outsider, nil), rejected: true},
 		{
 			// Membership is checked first, so a non-member's forged announcement is refused without a signature check.
-			name:    "forged signature from outside anchor",
-			ann:     tamperedAddr(t, signed(outsider, nil), "evil.example:26656"),
-			refused: true,
+			name:     "forged signature from outside anchor",
+			ann:      tamperedAddr(t, signed(outsider, nil), tcp.HostPort{Hostname: "evil.example", Port: 26656}),
+			rejected: true,
 		},
 		{
-			name:    "malformed node key",
-			ann:     signed(member, func(m *atypes.ValidatorAddrAnnouncement) { m.NodeKey = "not-a-node-key" }),
-			refused: true,
+			name:     "loopback host",
+			ann:      signed(member, withHost(tcp.HostPort{Hostname: "127.0.0.1", Port: 26656})),
+			rejected: true,
 		},
 		{
-			name:    "malformed host port",
-			ann:     signed(member, func(m *atypes.ValidatorAddrAnnouncement) { m.HostPort = "no-port" }),
-			refused: true,
+			name:     "link-local metadata host",
+			ann:      signed(member, withHost(tcp.HostPort{Hostname: "169.254.169.254", Port: 80})),
+			rejected: true,
 		},
 		{
-			name:    "loopback host",
-			ann:     signed(member, func(m *atypes.ValidatorAddrAnnouncement) { m.HostPort = "127.0.0.1:26656" }),
-			refused: true,
+			name:     "localhost name host",
+			ann:      signed(member, withHost(tcp.HostPort{Hostname: "localhost", Port: 26656})),
+			rejected: true,
 		},
 		{
-			name:    "link-local metadata host",
-			ann:     signed(member, func(m *atypes.ValidatorAddrAnnouncement) { m.HostPort = "169.254.169.254:80" }),
-			refused: true,
-		},
-		{
-			name:    "localhost name host",
-			ann:     signed(member, func(m *atypes.ValidatorAddrAnnouncement) { m.HostPort = "localhost:26656" }),
-			refused: true,
-		},
-		{
-			name:    "ipv6 loopback host",
-			ann:     signed(member, func(m *atypes.ValidatorAddrAnnouncement) { m.HostPort = "[::1]:26656" }),
-			refused: true,
+			name:     "ipv6 loopback host",
+			ann:      signed(member, withHost(tcp.HostPort{Hostname: "::1", Port: 26656})),
+			rejected: true,
 		},
 		{
 			name:       "loopback host when local addresses are allowed",
-			ann:        signed(member, func(m *atypes.ValidatorAddrAnnouncement) { m.HostPort = "127.0.0.1:26656" }),
+			ann:        signed(member, withHost(tcp.HostPort{Hostname: "127.0.0.1", Port: 26656})),
 			allowLocal: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := verifyValidatorAddr(epoch, tc.ann, tc.allowLocal)
-			require.Equal(t, tc.refused, err != nil, "%v", err)
+			err := verifyValidatorAddr(epoch, tc.ann, tc.allowLocal)
+			require.Equal(t, tc.rejected, err != nil, "%v", err)
 		})
 	}
 }
@@ -115,15 +113,14 @@ func TestValidatorAddrVerificationUsesArrivalEpoch(t *testing.T) {
 	joinerEpoch := addrEpoch(2, joiner)
 	signed := func(key atypes.SecretKey) *atypes.SignedValidatorAddrAnnouncement {
 		return key.Sign(atypes.ValidatorAddrAnnouncement{
-			Version:  1,
-			NodeKey:  addrNodeKey(rng),
-			HostPort: "member.example:26656",
+			Version: 1,
+			ValidatorAddr: atypes.ValidatorAddr{
+				Key:      addrKey(rng),
+				HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
+			},
 		})
 	}
-	_, err := verifyValidatorAddr(currentEpoch, signed(current), false)
-	require.NoError(t, err)
-	_, err = verifyValidatorAddr(joinerEpoch, signed(joiner), false)
-	require.NoError(t, err)
-	_, err = verifyValidatorAddr(currentEpoch, signed(joiner), false)
-	require.ErrorIs(t, err, errValidatorAddrViolation)
+	require.NoError(t, verifyValidatorAddr(currentEpoch, signed(current), false))
+	require.NoError(t, verifyValidatorAddr(joinerEpoch, signed(joiner), false))
+	require.ErrorIs(t, verifyValidatorAddr(currentEpoch, signed(joiner), false), errValidatorAddrViolation)
 }
