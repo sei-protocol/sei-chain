@@ -52,6 +52,10 @@ func runImport(ctx context.Context, t target, src source, stderr io.Writer) erro
 
 // importWith is runImport with a hook that can stop it at each step.
 func importWith(ctx context.Context, t target, src source, stderr io.Writer, stop stepHook) error {
+	domain, err := atypes.NewSigDomain(t.chainID)
+	if err != nil {
+		return fmt.Errorf("signing domain of the genesis chain ID: %w", err)
+	}
 	if t.mode == tmcfg.ModeValidator {
 		return errors.New("import is for fullnodes; this home is configured as a validator")
 	}
@@ -108,10 +112,6 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 		return err
 	}
 	_, _ = fmt.Fprintf(stderr, "Rewrote %d rows, %d bytes in %s\n", m.RowCount, m.StateBytes, time.Since(start).Round(time.Millisecond))
-	domain, err := atypes.NewSigDomain(t.chainID)
-	if err != nil {
-		return fmt.Errorf("signing domain of the genesis chain ID: %w", err)
-	}
 	appHash, err := node.VerifyRestoreProof(domain, checkpoint, m.Height, proof)
 	if err != nil {
 		return fmt.Errorf("verify the archived state sync proof file: %w", err)
