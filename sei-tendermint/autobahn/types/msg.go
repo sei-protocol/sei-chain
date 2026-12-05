@@ -78,9 +78,13 @@ type SecretKey struct {
 	domain SigDomain
 }
 
-// SecretKeyFromED25519 constructs a SecretKey that signs under domain.
-func SecretKeyFromED25519(key ed25519.SecretKey, domain SigDomain) SecretKey {
-	return SecretKey{key: key, domain: domain}
+// SecretKeyFromED25519 returns a SecretKey that signs under domain. It returns an error for the
+// empty SigDomain.
+func SecretKeyFromED25519(key ed25519.SecretKey, domain SigDomain) (SecretKey, error) {
+	if err := domain.Validate(); err != nil {
+		return SecretKey{}, err
+	}
+	return SecretKey{key: key, domain: domain}, nil
 }
 
 // SigDomain returns the signing domain of the key.
@@ -161,9 +165,9 @@ func (k SecretKey) String() string {
 // GoString returns a log-safe representation of the secret key.
 func (k SecretKey) GoString() string { return k.String() }
 
-// Sign signs a message under the domain of the key. It panics for a key with the empty SigDomain.
+// Sign signs a message under the signing domain of the key.
 func (k SecretKey) Sign[T Msg](msg T) *Signed[T] {
-	tag := utils.OrPanic1(k.domain.checkTag())
+	tag := k.domain.tag
 	hMsg := NewHashed(msg)
 	return &Signed[T]{
 		hashed: hMsg,

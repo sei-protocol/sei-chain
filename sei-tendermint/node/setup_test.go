@@ -35,11 +35,11 @@ func makeTestNodeKey(seed []byte) types.NodeKey {
 }
 
 func makeTestValidatorKey(seed []byte) atypes.SecretKey {
-	return atypes.SecretKeyFromED25519(ed25519.TestSecretKey(seed), atypes.TestSigDomain)
+	return utils.OrPanic1(atypes.SecretKeyFromED25519(ed25519.TestSecretKey(seed), atypes.TestSigDomain))
 }
 
 func makeValidator(valSeed, nodeSeed []byte, address string) config.AutobahnValidator {
-	valKey := atypes.SecretKeyFromED25519(ed25519.TestSecretKey(valSeed), atypes.TestSigDomain)
+	valKey := utils.OrPanic1(atypes.SecretKeyFromED25519(ed25519.TestSecretKey(valSeed), atypes.TestSigDomain))
 	nodeKey := p2p.NodeSecretKey(ed25519.TestSecretKey(nodeSeed))
 	hp, err := tcp.ParseHostPort(address)
 	if err != nil {

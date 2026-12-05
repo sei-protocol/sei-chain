@@ -775,9 +775,14 @@ func createRouter(
 			return nil, closer, noneDB, fmt.Errorf("autobahn requires a storage manager")
 		}
 		// The key signs under options.SigDomain, the signing domain of the genesis chain ID, under which every Router checks Giga validator claims.
-		gigaValidatorKey := privValKey.Map(func(key crypto.PrivKey) atypes.SecretKey {
-			return atypes.SecretKeyFromED25519(key, options.SigDomain)
-		})
+		gigaValidatorKey := utils.None[atypes.SecretKey]()
+		if key, ok := privValKey.Get(); ok {
+			valKey, err := atypes.SecretKeyFromED25519(key, options.SigDomain)
+			if err != nil {
+				return nil, closer, noneDB, fmt.Errorf("autobahn validator key: %w", err)
+			}
+			gigaValidatorKey = utils.Some(valKey)
+		}
 		giga, err := buildGigaRouter(
 			ctx, cfg, nodeKey, gigaValidatorKey, proxyApp, signer.OrPanic("Autobahn requires a transaction signer"), genDoc,
 			manager.BlockStore(), manager.AppHashBuilder(),

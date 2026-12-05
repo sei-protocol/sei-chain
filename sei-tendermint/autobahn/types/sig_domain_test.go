@@ -33,11 +33,10 @@ func TestVerifySigRejectsEmptySigDomain(t *testing.T) {
 	require.ErrorIs(t, signed.VerifySig(SigDomain{}), errEmptySigDomain)
 }
 
-func TestSignPanicsForEmptySigDomain(t *testing.T) {
+func TestSecretKeyFromED25519RejectsEmptySigDomain(t *testing.T) {
 	rng := utils.TestRng()
-	key := SecretKeyFromED25519(GenSecretKey(rng).key, SigDomain{})
-	vote := GenLaneVote(rng)
-	require.Panics(t, func() { key.Sign(vote) })
+	_, err := SecretKeyFromED25519(GenSecretKey(rng).key, SigDomain{})
+	require.ErrorIs(t, err, errEmptySigDomain)
 }
 
 // requireSignatureBoundToDomain checks that a signature of msg verifies only under the domain of
