@@ -71,8 +71,8 @@ func (s ValidatorAddrSnapshot) without(validator atypes.PublicKey) ValidatorAddr
 // ValidatorAddrs holds the newest verified address announcement of each validator.
 type ValidatorAddrs struct {
 	anchor utils.AtomicRecv[data.Anchor]
-	// verify checks an announcement against the epoch it was received on.
-	verify func(*atypes.Epoch, *atypes.SignedValidatorAddrAnnouncement) error
+	// allowLocal admits loopback and link-local hosts, see verifyValidatorAddr.
+	allowLocal bool
 	// held is the published snapshot. Receive and DropNonMembers store to it only while holding the lock,
 	// each store built from the snapshot it replaces.
 	held utils.Mutex[*utils.AtomicSend[ValidatorAddrSnapshot]]
@@ -80,17 +80,14 @@ type ValidatorAddrs struct {
 	heldRecv utils.AtomicRecv[ValidatorAddrSnapshot]
 }
 
-// newValidatorAddrs returns an empty ValidatorAddrs that keeps the announcements verify accepts.
-func newValidatorAddrs(
-	anchor utils.AtomicRecv[data.Anchor],
-	verify func(*atypes.Epoch, *atypes.SignedValidatorAddrAnnouncement) error,
-) *ValidatorAddrs {
+// newValidatorAddrs returns an empty ValidatorAddrs that keeps the announcements verifyValidatorAddr accepts.
+func newValidatorAddrs(anchor utils.AtomicRecv[data.Anchor], allowLocal bool) *ValidatorAddrs {
 	held := new(utils.NewAtomicSend(emptyValidatorAddrSnapshot()))
 	return &ValidatorAddrs{
-		anchor:   anchor,
-		verify:   verify,
-		held:     utils.NewMutex(held),
-		heldRecv: held.Subscribe(),
+		anchor:     anchor,
+		allowLocal: allowLocal,
+		held:       utils.NewMutex(held),
+		heldRecv:   held.Subscribe(),
 	}
 }
 
@@ -119,13 +116,13 @@ func (a *ValidatorAddrs) Addr(validator atypes.PublicKey) (atypes.ValidatorAddr,
 
 // Receive stores ann, announced on epoch, if it verifies and is newer than the held announcement of
 // its validator. It returns nil when the table holds ann or a newer announcement of its validator
-// afterwards. A protocol violation wraps errValidatorAddrViolation, a refusal wraps
-// errValidatorAddrRefused, and errEpochLeftAnchor reports that epoch is no longer in the Anchor.
+// afterwards. A protocol violation wraps errValidatorAddrViolation, and a refusal wraps
+// errValidatorAddrRefused.
 func (a *ValidatorAddrs) Receive(epoch *atypes.Epoch, ann *atypes.SignedValidatorAddrAnnouncement) error {
 	// Every announcement is verified, including one whose version is already held: a repeat is a new
 	// message, and its signature and epoch membership are checked on arrival. The check runs outside the
 	// lock, since the epoch's committee does not change.
-	if err := a.verify(epoch, ann); err != nil {
+	if err := verifyValidatorAddr(epoch, ann, a.allowLocal); err != nil {
 		return err
 	}
 	for send := range a.held.Lock() {
@@ -137,7 +134,7 @@ func (a *ValidatorAddrs) Receive(epoch *atypes.Epoch, ann *atypes.SignedValidato
 		// DropNonMembers runs under this lock too. An epoch that has left the Anchor is refused here, so an
 		// entry stored from it is never left behind after the DropNonMembers that drops its validator.
 		if !a.anchor.Load().Epoch(epoch.EpochIndex()).IsPresent() {
-			return errEpochLeftAnchor
+			return fmt.Errorf("%w: epoch %v left the anchor", errValidatorAddrRefused, epoch.EpochIndex())
 		}
 		send.Store(snapshot.with(ann))
 		return nil
@@ -196,18 +193,15 @@ type validatorAddrStream = rpc.Stream[*pb.ValidatorAddrMsg, *pb.ValidatorAddrMsg
 // connection is closed for it.
 var errValidatorAddrViolation = errors.New("validator address protocol violation")
 
-// errValidatorAddrRefused marks an announcement that verifies but names no usable address. It is dropped,
-// and the peer's connection stays open.
+// errValidatorAddrRefused marks an announcement the table drops without a protocol violation: it verifies
+// but names no usable address, or its epoch has left the Anchor. The peer's connection stays open.
 var errValidatorAddrRefused = errors.New("validator address refused")
-
-// errEpochLeftAnchor marks the end of the Anchor's retention of the epoch a stream carries.
-var errEpochLeftAnchor = errors.New("epoch left the anchor")
 
 // serverStreamValidatorAddrs serves the validator address streams the peer opens: one for each epoch
 // in the peer's Anchor. Any stream failure other than the peer closing its end ends the connection.
 func (x *Service) serverStreamValidatorAddrs(ctx context.Context, server rpc.Server[API]) error {
 	return StreamValidatorAddrs.Serve(ctx, server, func(ctx context.Context, stream validatorAddrStream) error {
-		return endEpochStream(x.serveEpochValidatorAddrs(ctx, stream))
+		return x.serveEpochValidatorAddrs(ctx, stream)
 	})
 }
 
@@ -251,7 +245,7 @@ func (x *Service) clientStreamValidatorAddrs(ctx context.Context, client rpc.Cli
 					continue
 				}
 				next = index + 1
-				s.Spawn(func() error { return endEpochStream(x.openEpochValidatorAddrs(ctx, client, index)) })
+				s.Spawn(func() error { return x.openEpochValidatorAddrs(ctx, client, index) })
 			}
 		}
 	})
@@ -272,17 +266,9 @@ func (x *Service) openEpochValidatorAddrs(ctx context.Context, client rpc.Client
 	return x.exchangeValidatorAddrs(ctx, stream, index, limiter)
 }
 
-// endEpochStream returns nil for a stream that ended because its epoch left an Anchor, here or at the
-// peer, and err otherwise. Every stream's result passes through it exactly once.
-func endEpochStream(err error) error {
-	if errors.Is(err, mux.ErrRemoteClosed) || errors.Is(err, errEpochLeftAnchor) {
-		return nil
-	}
-	return err
-}
-
 // exchangeValidatorAddrs runs both directions of the stream for epoch index until one of them fails or
-// the epoch leaves the Anchor. It returns nil at once if the Anchor has already moved past the epoch.
+// the epoch leaves the Anchor. It returns nil when the epoch leaves the Anchor, when the peer closes its
+// end, or at once if the Anchor has already moved past the epoch.
 func (x *Service) exchangeValidatorAddrs(ctx context.Context, stream validatorAddrStream, index atypes.EpochIndex, limiter *rate.Limiter) error {
 	anchor := x.data.Anchor()
 	// Nothing is sent or read before the local Anchor holds the epoch. A peer behind us waits the same way
@@ -301,18 +287,23 @@ func (x *Service) exchangeValidatorAddrs(ctx context.Context, stream validatorAd
 	// sent is the newest version of each validator the peer is known to hold on this stream, because we
 	// sent it or the peer did. It dies with the stream.
 	sent := utils.NewMutex(map[atypes.PublicKey]uint64{})
-	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+	err = scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.Spawn(func() error {
-			_, err := anchor.Wait(ctx, func(a data.Anchor) bool { return !a.Epoch(index).IsPresent() })
-			if err != nil {
+			if _, err := anchor.Wait(ctx, func(a data.Anchor) bool { return !a.Epoch(index).IsPresent() }); err != nil {
 				return err
 			}
-			return errEpochLeftAnchor
+			// Cancelling without an error ends the send and receive tasks, which then return context errors.
+			s.Cancel(nil)
+			return nil
 		})
 		s.Spawn(func() error { return x.sendValidatorAddrs(ctx, stream, epoch, &sent) })
 		s.Spawn(func() error { return x.receiveValidatorAddrs(ctx, stream, epoch, &sent, limiter) })
 		return nil
 	})
+	if errors.Is(err, mux.ErrRemoteClosed) {
+		return nil
+	}
+	return utils.IgnoreCancel(err)
 }
 
 // sendValidatorAddrs sends the peer each announcement of a member of epoch that the table holds and the

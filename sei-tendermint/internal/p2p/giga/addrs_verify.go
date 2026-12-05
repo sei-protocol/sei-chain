@@ -13,9 +13,7 @@ import (
 // verifyValidatorAddr accepts for the epoch they are received on. allowLocal admits loopback and
 // link-local hosts.
 func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
-	return newValidatorAddrs(state.Anchor(), func(epoch *atypes.Epoch, ann *atypes.SignedValidatorAddrAnnouncement) error {
-		return verifyValidatorAddr(epoch, ann, allowLocal)
-	})
+	return newValidatorAddrs(state.Anchor(), allowLocal)
 }
 
 // verifyValidatorAddr checks ann against epoch and that its host is routable unless allowLocal is
