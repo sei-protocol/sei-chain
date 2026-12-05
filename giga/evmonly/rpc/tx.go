@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -13,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -26,7 +28,7 @@ type txAPI struct {
 	store   receiptdb.ReceiptStore
 	// TODO: Refactor the interfaces so that the rpc doesnt need to chose between short term vs long term storage.
 	// it should be abstracted away from here.
-	// history serves the transactions store does not hold. It is nil when the node has none.
+	// history serves the transactions and receipts store does not hold. It is nil when the node has none.
 	history archive.ArchivalReader
 }
 
@@ -56,13 +58,46 @@ func (api *txAPI) GetTransactionCount(ctx context.Context, address common.Addres
 	return (*hexutil.Uint64)(&nonce), nil
 }
 
-// GetTransactionReceipt returns the finalized Ethereum receipt for hash.
+// GetTransactionReceipt returns the finalized Ethereum receipt for hash, from the node's own stores or, when
+// they hold no receipt for it, from history.
 func (api *txAPI) GetTransactionReceipt(ctx context.Context, hash common.Hash) (map[string]any, error) {
-	stored, block, err := api.lookupFinalizedTx(ctx, hash)
-	if err != nil || stored == nil {
+	stored, err := api.lookupReceipt(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil {
+		return api.historyReceipt(ctx, hash)
+	}
+	block, err := api.finalizedBlock(ctx, stored)
+	if err != nil || block == nil {
 		return nil, err
 	}
 	return encodeReceipt(hash, stored, block.Hash), nil
+}
+
+// historyReceipt returns hash's receipt from history, or nil when the node has no history, history holds no
+// such transaction, or holds it in a block above the committed head. It returns the request's error once the
+// request has ended.
+func (api *txAPI) historyReceipt(ctx context.Context, hash common.Hash) (map[string]any, error) {
+	if api.history == nil {
+		return nil, nil
+	}
+	tx, err := api.history.ReceiptByHash(ctx, hash)
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		// A read cut short by the request can fail with a connection error rather than the request's own.
+		return nil, ctx.Err()
+	case errors.Is(err, archive.ErrNotFound):
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("read transaction receipt from history: %w", err)
+	}
+	if tx.Receipt.BlockNumber.Uint64() > utils.Clamp[uint64](committedHead(ctx, api.backend)) {
+		// A restarted node executes again blocks history already holds.
+		return nil, nil
+	}
+	return encodeReceipt(hash, evmonly.ArchivedReceipt(tx), tx.Receipt.BlockHash), nil
 }
 
 // GetTransactionByHash returns hash's transaction as committed in a finalized
@@ -127,7 +162,7 @@ func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash
 		// A restarted node executes again blocks history already holds.
 		return nil, nil
 	}
-	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockTime, uint64(tx.Index),
+	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockUnixNano/uint64(time.Second), uint64(tx.Index),
 		tx.BaseFee, api.backend.EvmChainConfig())
 	if result.From == (common.Address{}) {
 		result.From = tx.Sender

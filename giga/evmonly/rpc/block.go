@@ -392,7 +392,7 @@ func blockGasUsed(ctx context.Context, store receiptdb.ReceiptStore, block *abev
 	if !ok {
 		return 0, fmt.Errorf("block height %d exceeds int64 range", block.Height)
 	}
-	if store == nil || height > store.LatestVersion() || height < store.EarliestVersion() {
+	if store == nil || height > store.LatestVersion() {
 		return 0, nil
 	}
 	stats, err := store.GetBlockStats(receiptContext(ctx), uint64(height)) //nolint:gosec // G115: height is positive here.
@@ -400,7 +400,7 @@ func blockGasUsed(ctx context.Context, store receiptdb.ReceiptStore, block *abev
 		return stats.TotalGasUsed, nil
 	}
 	if errors.Is(err, receiptdb.ErrNotFound) {
-		// Pruned between the version check and the read.
+		// Pruned, or pruned between the version check and the read.
 		return 0, nil
 	}
 	if !errors.Is(err, receiptdb.ErrBlockStatsNotSupported) {
