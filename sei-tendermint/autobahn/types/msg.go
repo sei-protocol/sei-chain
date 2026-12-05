@@ -210,7 +210,10 @@ func (m *Signed[T]) VerifySig(domain SigDomain) error {
 	if err != nil {
 		return err
 	}
-	return m.sig.key.key.VerifyWithTag(tag, m.hashed.hash[:], m.sig.sig)
+	if err := m.sig.key.key.VerifyWithTag(tag, m.hashed.hash[:], m.sig.sig); err != nil {
+		return fmt.Errorf("signature does not verify under %v: %w", domain, err)
+	}
+	return nil
 }
 
 // verifyQC verifies a slice of signatures under domain and checks if they form a quorum.

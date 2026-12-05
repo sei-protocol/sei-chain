@@ -33,6 +33,13 @@ func TestVerifySigRejectsEmptySigDomain(t *testing.T) {
 	require.ErrorIs(t, signed.VerifySig(SigDomain{}), errEmptySigDomain)
 }
 
+func TestVerifySigErrorNamesTheSigDomain(t *testing.T) {
+	rng := utils.TestRng()
+	err := GenSecretKey(rng).Sign(GenLaneVote(rng)).VerifySig(OtherTestSigDomain)
+	RequireBadSig(t, err)
+	require.ErrorContains(t, err, OtherTestSigDomain.String())
+}
+
 func TestSecretKeyFromED25519RejectsEmptySigDomain(t *testing.T) {
 	rng := utils.TestRng()
 	_, err := SecretKeyFromED25519(GenSecretKey(rng).key, SigDomain{})

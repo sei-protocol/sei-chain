@@ -1503,6 +1503,7 @@ func TestNewStateRejectsAPersistedCommitQCOfAnotherChain(t *testing.T) {
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
 	_, err = NewState(&Config{Key: types.GenSecretKeyInDomain(rng, other), PersistentStateDir: utils.Some(dir)}, ds)
 	types.RequireBadSig(t, err)
+	require.ErrorContains(t, err, other.String())
 }
 
 func TestGetLaneQCs(t *testing.T) {
