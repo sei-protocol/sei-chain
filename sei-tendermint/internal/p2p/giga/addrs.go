@@ -371,10 +371,10 @@ func recvValidatorAddrMsg(ctx context.Context, stream validatorAddrStream, limit
 		return ValidatorAddrMsg{}, err
 	}
 	raw, err := stream.Recv(ctx)
-	if errors.Is(err, rpc.ErrMalformedMsg) {
-		return ValidatorAddrMsg{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
-	}
 	if err != nil {
+		if errors.Is(err, rpc.ErrMalformedMsg) {
+			return ValidatorAddrMsg{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
+		}
 		return ValidatorAddrMsg{}, fmt.Errorf("stream.Recv(): %w", err)
 	}
 	msg, err := ValidatorAddrMsgConv.Decode(raw)
