@@ -4,6 +4,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/params"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	authkeeper "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/keeper"
 	bankkeeper "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/keeper"
@@ -31,4 +32,5 @@ type EVMKeeper interface {
 	PrepareReplayedAddr(ctx sdk.Context, addr common.Address)
 	GetBalance(ctx sdk.Context, addr sdk.AccAddress) *big.Int
 	UpgradeKeeper() *upgradekeeper.Keeper
+	EthereumRules(sdk.Context) params.Rules
 }

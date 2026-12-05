@@ -30,6 +30,7 @@ import (
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/testutil/processblock"
 	"github.com/sei-protocol/sei-chain/upgradetest"
+	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,16 +46,18 @@ import (
 // proposal that disables MsgSend once v6.9 has run, and the upgrade on a live
 // chain that holds a grant.
 //
-// The v6.9 binary also runs Osaka and Sei's Amsterdam subset. Both are binary
-// constants rather than height-gated, so they switch on when validators restart
-// on v6.9 at the upgrade height. The cross-version test runs an Osaka opcode
-// (CLZ) and a Sei Amsterdam opcode (DUPN) on the same node before and after.
+// The handler also activates Sei's Amsterdam subset, and Osaka with it, by
+// recording the upgrade block's time as its EVM fork activation time. v6.8
+// records none, so the v6.9 binary runs blocks before the upgrade under Prague rules.
+// The in-process test requires CLZ and DUPN to be refused before the handler and
+// to run after it; the cross-version test runs both opcodes on the same node
+// before and after.
 //
 // The v6.9 binary also refuses to store a multisig public key on an account that
 // has none, so a native multisig that has never signed cannot send its first
 // transaction, while one whose key is already stored keeps signing. The Solo
 // precompile likewise refuses a claim signed by a multisig whose key is not
-// stored. The refusal is a binary constant too. The cross-version test registers
+// stored. The refusal is a binary constant. The cross-version test registers
 // a multisig on v6.8 and has it sign again on v6.9, where a second multisig,
 // funded on v6.8 but never used, is refused.
 
@@ -171,6 +174,16 @@ func seedV68Params(t *testing.T, a *processblock.App) {
 	a.Ctx().KVStore(a.GetKey(paramstypes.StoreKey)).Delete(v69DisabledMsgTypeURLsKey)
 }
 
+// seedV68EVMForks removes the EVM fork activation times genesis records, which v6.8
+// does not record. Like every write through the harness context, it must happen
+// before the chain's first block.
+func seedV68EVMForks(t *testing.T, a *processblock.App) {
+	t.Helper()
+	for _, evmFork := range evmtypes.RecordedEVMForks {
+		a.EvmKeeper.PrefixStore(a.Ctx(), evmtypes.EVMForkActivationTimePrefix).Delete([]byte(evmFork))
+	}
+}
+
 func v69StoreEntries(t *testing.T, store sdk.KVStore) map[string][]byte {
 	t.Helper()
 	iterator := store.Iterator(nil, nil)
@@ -196,35 +209,51 @@ func TestV69UnupgradedBinaryHaltsAtPlanHeight(t *testing.T) {
 	require.Panics(t, func() { a.RunBlock(nil) })
 }
 
-// TestV69RunsOsakaAndSeiAmsterdamOpcodes runs CLZ and DUPN on the v6.9 binary
-// after the upgrade.
+// TestV69RunsOsakaAndSeiAmsterdamOpcodes requires the v6.9 binary to refuse CLZ
+// and DUPN on a v6.8 chain before the upgrade, as v6.8 does, and to run them
+// from the upgrade block on.
 func TestV69RunsOsakaAndSeiAmsterdamOpcodes(t *testing.T) {
 	a := newV69Chain(t)
+	seedV68EVMForks(t, a)
 	clz := common.HexToAddress("0x00000000000000000000000000000000006969c1")
 	dupn := common.HexToAddress("0x00000000000000000000000000000000006969d1")
 	a.EvmKeeper.SetCode(a.Ctx(), clz, v69ClzCode)
 	a.EvmKeeper.SetCode(a.Ctx(), dupn, v69DupnCode)
 	a.RunBlock([]signing.Tx{})
-	applyV69ToCommitStore(t, a)
-	a.RunBlock([]signing.Tx{})
-
 	caller := a.NewAccount()
-	for name, want := range map[string]struct {
+	opcodes := map[string]struct {
 		addr   common.Address
 		result []byte
 	}{
 		"CLZ":  {clz, v69ClzResult},
 		"DUPN": {dupn, v69DupnResult},
-	} {
+	}
+	// An undefined opcode consumes the whole gas limit, which the keeper
+	// reports by panicking out of gas.
+	call := func(addr common.Address) (ret []byte, err error) {
+		ctx := a.Ctx().WithGasMeter(sdk.NewGasMeter(10_000_000, 1, 1))
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("%v", r)
+			}
+		}()
+		return a.EvmKeeper.StaticCallEVM(ctx, caller, &addr, nil)
+	}
+
+	for name, want := range opcodes {
+		_, err := call(want.addr)
+		require.Error(t, err, "the v6.9 binary runs %s before the upgrade", name)
+	}
+
+	upgradeTime := a.Ctx().BlockTime().Unix()
+	applyV69ToCommitStore(t, a)
+	a.RunBlock([]signing.Tx{})
+	for _, evmFork := range evmtypes.RecordedEVMForks {
+		require.Equal(t, upgradeTime, a.EvmKeeper.GetEVMForkActivationTime(a.Ctx(), evmFork), evmFork)
+	}
+	for name, want := range opcodes {
 		t.Run(name, func(t *testing.T) {
-			// An undefined opcode consumes the whole gas limit, which the keeper
-			// reports by panicking out of gas.
-			ctx := a.Ctx().WithGasMeter(sdk.NewGasMeter(10_000_000, 1, 1))
-			var ret []byte
-			var err error
-			require.NotPanics(t, func() {
-				ret, err = a.EvmKeeper.StaticCallEVM(ctx, caller, &want.addr, nil)
-			}, "v6.9 does not run %s", name)
+			ret, err := call(want.addr)
 			require.NoError(t, err, "v6.9 does not run %s", name)
 			require.Equal(t, want.result, ret)
 		})
