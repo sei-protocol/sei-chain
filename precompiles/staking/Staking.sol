@@ -91,6 +91,16 @@ interface IStaking {
     ) external payable returns (bool success);
 
     /**
+     * @notice Delegate tokens to a validator named by its operator's EVM address
+     * @param validator The EVM address associated with the validator's operator account
+     * @dev Must send value (SEI) with this transaction for delegation amount. Emits the same events as delegate(string)
+     * @return success True if delegation was successful
+     */
+    function delegate(
+        address validator
+    ) external payable returns (bool success);
+
+    /**
      * @notice Redelegate tokens from one validator to another
      * @param srcAddress The source validator address
      * @param dstAddress The destination validator address
@@ -104,6 +114,20 @@ interface IStaking {
     ) external returns (bool success);
 
     /**
+     * @notice Redelegate tokens between validators named by their operators' EVM addresses
+     * @param srcValidator The EVM address associated with the source validator's operator account
+     * @param dstValidator The EVM address associated with the destination validator's operator account
+     * @param amount Amount to redelegate in wei, which must be a whole number of base units
+     * @dev Emits the same events as redelegate(string,string,uint256), with amounts in base units
+     * @return success True if redelegation was successful
+     */
+    function redelegate(
+        address srcValidator,
+        address dstValidator,
+        uint256 amount
+    ) external returns (bool success);
+
+    /**
      * @notice Undelegate tokens from a validator
      * @param valAddress The validator address to undelegate from
      * @param amount Amount to undelegate in base units
@@ -111,6 +135,18 @@ interface IStaking {
      */
     function undelegate(
         string memory valAddress,
+        uint256 amount
+    ) external returns (bool success);
+
+    /**
+     * @notice Undelegate tokens from a validator named by its operator's EVM address
+     * @param validator The EVM address associated with the validator's operator account
+     * @param amount Amount to undelegate in wei, which must be a whole number of base units
+     * @dev Emits the same events as undelegate(string,uint256), with amounts in base units
+     * @return success True if undelegation was successful
+     */
+    function undelegate(
+        address validator,
         uint256 amount
     ) external returns (bool success);
 
@@ -163,6 +199,17 @@ interface IStaking {
         string memory valAddress
     ) external view returns (Delegation memory delegation);
 
+    /**
+     * @notice Get a delegation to a validator named by its operator's EVM address
+     * @param delegator The delegator's address
+     * @param validator The EVM address associated with the validator's operator account
+     * @return delegation The delegation, in DelegationRecord's units
+     */
+    function delegation(
+        address delegator,
+        address validator
+    ) external view returns (DelegationRecord memory delegation);
+
     function validators(
         string memory status,
         bytes memory nextKey
@@ -178,6 +225,15 @@ interface IStaking {
     ) external view returns (Validator memory validator);
 
     /**
+     * @notice Get a validator named by its operator's EVM address
+     * @param validator The EVM address associated with the validator's operator account
+     * @return The validator, in ValidatorRecord's units
+     */
+    function validator(
+        address validator
+    ) external view returns (ValidatorRecord memory);
+
+    /**
      * @notice Get delegations for a validator
      * @param validatorAddress The validator address
      * @param nextKey Pagination key
@@ -187,6 +243,19 @@ interface IStaking {
         string memory validatorAddress,
         bytes memory nextKey
     ) external view returns (DelegationsResponse memory response);
+
+    /**
+     * @notice Page through the delegations to a validator named by its operator's EVM address
+     * @param validator The EVM address associated with the validator's operator account
+     * @param pageKey Pagination key, empty for the first page
+     * @dev A delegator with no associated EVM address is listed under its cast address
+     * @return delegations The delegations, in DelegationRecord's units
+     * @return nextKey The key of the next page, empty on the last page
+     */
+    function validatorDelegations(
+        address validator,
+        bytes memory pageKey
+    ) external view returns (DelegationRecord[] memory delegations, bytes memory nextKey);
 
     /**
      * @notice Get unbonding delegations for a validator
@@ -211,6 +280,17 @@ interface IStaking {
     ) external view returns (UnbondingDelegation memory unbondingDelegation);
 
     /**
+     * @notice Get the unbonding entries of a delegator from a validator named by its operator's EVM address
+     * @param delegator The delegator's address
+     * @param validator The EVM address associated with the validator's operator account
+     * @return unbondingDelegation The unbonding entries, in UnbondingDelegationRecord's units
+     */
+    function unbondingDelegation(
+        address delegator,
+        address validator
+    ) external view returns (UnbondingDelegationRecord memory unbondingDelegation);
+
+    /**
      * @notice Get all delegations for a delegator
      * @param delegator The delegator's address
      * @param nextKey Pagination key
@@ -231,6 +311,17 @@ interface IStaking {
         address delegator,
         string memory validatorAddress
     ) external view returns (Validator memory validator);
+
+    /**
+     * @notice Get a validator named by its operator's EVM address, when the delegator delegates to it
+     * @param delegator The delegator's address
+     * @param validator The EVM address associated with the validator's operator account
+     * @return The validator, in ValidatorRecord's units
+     */
+    function delegatorValidator(
+        address delegator,
+        address validator
+    ) external view returns (ValidatorRecord memory);
 
     /**
      * @notice Get all unbonding delegations for a delegator
@@ -391,5 +482,56 @@ interface IStaking {
         string minCommissionRate;
         string maxVotingPowerRatio;
         string maxVotingPowerEnforcementThreshold;
+    }
+
+    // Results of the methods that name validators by their operators' EVM addresses.
+    // Amounts are wei, shares and rates are 1e18-scaled, times are Unix nanoseconds,
+    // and a validator is its operator's EVM address.
+
+    struct Description {
+        string moniker;
+        string identity;
+        string website;
+        string securityContact;
+        string details;
+    }
+
+    struct ValidatorRecord {
+        address operator;
+        bytes32 consensusPubkey; // ed25519
+        bool jailed;
+        uint8 status; // 1=Unbonded, 2=Unbonding, 3=Bonded
+        uint256 tokens; // wei
+        uint256 delegatorShares;
+        Description description;
+        uint64 unbondingHeight;
+        uint64 unbondingTime;
+        uint256 commissionRate;
+        uint256 commissionMaxRate;
+        uint256 commissionMaxChangeRate;
+        uint64 commissionUpdateTime;
+        uint256 minSelfDelegation; // wei
+    }
+
+    /// @notice balance is the tokens the shares are worth at the validator's current
+    /// exchange rate, truncated to whole wei.
+    struct DelegationRecord {
+        address delegator;
+        address validator;
+        uint256 shares;
+        uint256 balance; // wei
+    }
+
+    struct UnbondingDelegationEntryRecord {
+        uint64 creationHeight;
+        uint64 completionTime;
+        uint256 initialBalance; // wei
+        uint256 balance; // wei
+    }
+
+    struct UnbondingDelegationRecord {
+        address delegator;
+        address validator;
+        UnbondingDelegationEntryRecord[] entries; // oldest first
     }
 }

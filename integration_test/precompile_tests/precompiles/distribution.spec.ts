@@ -83,7 +83,7 @@ describe('distribution precompile (0x1007)', function () {
         await associateViaTx(withdrawTarget);
 
         // Delegate so rewards start accruing; poll until they are visible.
-        const tx = await (staking.connect(delegator.wallet) as ethers.Contract).delegate(
+        const tx = await (staking.connect(delegator.wallet) as ethers.Contract)['delegate(string)'](
             validator,
             { value: ethers.parseEther('1'), gasLimit: 1_000_000 },
         );
