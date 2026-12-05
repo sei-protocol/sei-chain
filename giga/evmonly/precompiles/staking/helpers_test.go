@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -143,14 +144,15 @@ func sei(n int64) *big.Int {
 	return new(big.Int).Mul(big.NewInt(n), powerReduction)
 }
 
-// testParams bond two validators, unbond over 100 seconds, and leave the
-// voting power ratio unenforced.
+// testParams bond two validators, unbond over 100 seconds, leave the voting
+// power ratio unenforced, and allow createValidator.
 var testParams = chainparams.Staking{
 	UnbondingTime:                      100 * second,
 	MaxValidators:                      2,
 	MaxEntries:                         7,
 	MaxVotingPowerRatio:                dec.One(),
 	MaxVotingPowerEnforcementThreshold: new(big.Int),
+	CreateValidatorEnabled:             true,
 }
 
 // testGasLimit is the gas limit of the harness's blocks.
@@ -482,17 +484,20 @@ func requireReverts(t *testing.T, err error, want error, msgAndArgs ...interface
 // requireInvariants checks that each validator's shares are its delegations'
 // shares, each delegation's and validator's staged totals are its staged
 // operations' and leave it no fewer than zero shares, each escrow holds the
-// tokens and balances it should, and the power index holds every unjailed
-// validator in order.
-// delegators are every account that may delegate.
+// tokens and balances it should, and the power index holds the ranked
+// validators, none of them jailed and at most maxRankedValidators, in order.
+// delegators are every account that may delegate, and every operator of a
+// validator created since genesis, whether or not it still exists.
 func (h *harness) requireInvariants(delegators ...common.Address) {
 	t, s := h.t, h.store()
 	delegators = append(delegators, val1, val2, val3)
+	ops := slices.Clone(delegators)
 	bonded, notBonded := new(big.Int), new(big.Int)
-	var unjailed []common.Address
+	var ranked []common.Address
 	set := s.validatorSet()
 	for i := uint64(0); i < set.Len(); i++ {
 		op := solstorage.MemberAddress(set.At(i))
+		require.Contains(t, ops, op, "validator %s is passed to requireInvariants", op)
 		v := h.validator(op)
 		shares := new(big.Int)
 		var delegating []common.Address
@@ -509,13 +514,14 @@ func (h *harness) requireInvariants(delegators ...common.Address) {
 		} else {
 			notBonded.Add(notBonded, v.tokens)
 		}
-		if !v.jailed {
-			unjailed = append(unjailed, op)
+		if v.ranked {
+			require.False(t, v.jailed, "ranked %s is not jailed", op)
+			ranked = append(ranked, op)
 		}
 		require.Equal(t, op, s.validatorByPubkey(v.consensusPubkey))
 	}
 	for _, d := range delegators {
-		for _, op := range []common.Address{val1, val2, val3} {
+		for _, op := range ops {
 			for _, e := range must(s.unbondingEntries(d, op)) {
 				notBonded.Add(notBonded, e.balance)
 			}
@@ -527,18 +533,19 @@ func (h *harness) requireInvariants(delegators ...common.Address) {
 	totals, inbound, stagedTokens := h.stagedTotals()
 	require.Equal(t, stagedTokens.String(), h.state.GetBalance(StagedEscrow).String(), "the staged escrow holds the staged delegations' tokens")
 	for _, d := range delegators {
-		for _, op := range []common.Address{val1, val2, val3} {
+		for _, op := range ops {
 			want, staged := totals[[2]common.Address{d, op}], s.stagedDelegation(d, op)
 			require.Equal(t, formatStaged(want), formatStaged(staged), "%s's staged totals for %s", d, op)
 			require.LessOrEqual(t, staged.sharesOut.Cmp(h.shares(d, op)), 0, "%s stages no more shares out of %s than it holds", d, op)
 		}
 	}
-	for _, op := range []common.Address{val1, val2, val3} {
+	for _, op := range ops {
 		require.Equal(t, inbound[op], s.stagedInbound(op), "the staged operations moving stake to %s", op)
 	}
 
 	index := h.powerIndex()
-	require.ElementsMatch(t, unjailed, index, "the power index holds every unjailed validator")
+	require.ElementsMatch(t, ranked, index, "the power index holds the ranked validators")
+	require.LessOrEqual(t, uint64(len(index)), maxRankedValidators)
 	for i := 1; i < len(index); i++ {
 		a, b := index[i-1], index[i]
 		require.True(t, ranksBefore(s.validatorPower(a), a, s.validatorPower(b), b), "the power index is in rank order: %v", index)

@@ -37,6 +37,7 @@ contract StakingStorage {
         bytes32 consensusPubkey; // ed25519
         bool jailed;
         uint8 status; // 1=Unbonded, 2=Unbonding, 3=Bonded
+        bool unranked; // not in validatorsByPower
         uint256 tokens;
         uint256 delegatorShares;
         Description description;
@@ -143,7 +144,7 @@ contract StakingStorage {
     mapping(address => Validator) internal validators; // 0x21: operator =>
     AddressSet internal validatorSet; // every operator in validators
     mapping(bytes32 => address) internal validatorsByConsensusPubkey; // 0x22, keyed by the key itself: consensusPubkey => operator
-    address[] internal validatorsByPower; // 0x23: unjailed operators, descending by power, ties to the lower address
+    address[] internal validatorsByPower; // 0x23: every operator not unranked, at most 200, descending by power, ties to the lower address
 
     mapping(address => mapping(address => Delegation)) internal delegations; // 0x31: delegator => validator =>
     mapping(address => AddressSet) internal delegationsByDelegator; // delegator => validators

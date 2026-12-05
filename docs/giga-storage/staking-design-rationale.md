@@ -231,11 +231,13 @@ staking `Validator`.
 
 V2 keeps validators sorted by power under `0x23`, and EndBlock walks that range
 from the top to pick the active set. The proposal keeps the same structure: a
-stored index, `validatorsByPower`, holding the same validators V2 indexes
-(jailed validators are left out), in V2's order: descending by consensus power,
-ties to the lower address. Because it is committed state, the index is the same
-on every node, survives restarts and state sync without a rebuild, and can be
-copied from V2's `0x23` range in order at cutover.
+stored index, `validatorsByPower`, holding the validators V2 indexes (jailed
+validators are left out), up to the cap described below, in V2's order:
+descending by consensus power, ties to the lower address. Because it is
+committed state, the index is the same on every node, survives restarts and
+state sync without a rebuild, and can be copied from V2's `0x23` range in order
+at cutover. A validator's `unranked` flag is stored negated, so a copied record,
+like any whose flag was never written, reads as ranked.
 
 Slots cannot keep keys sorted for free, so the index is an `address[]` that the
 precompile keeps in order. When a validator's power changes, its old position is
@@ -274,12 +276,24 @@ load the chain:
 
 A cheaper variant would be to register many validators with small, nearly equal
 stakes, so that small delegations cause long moves. That is bounded by a cap on
-validator records (a `maxValidatorRecords` param) and a minimum self-delegation
-to create a validator, together with the per-place gas charge. V2's index has
-the same economics for active-set churn; the difference is that V2 pays a fixed
-IAVL delete and insert, where slots pay per place moved.
+the index, `maxRankedValidators`, twice the most a committee holds, and a
+minimum self-delegation to create a validator, together with the per-place gas
+charge. V2's index has the same economics for active-set churn; the difference
+is that V2 pays a fixed IAVL delete and insert, where slots pay per place moved.
 
-**Scaling.** At tens of thousands of validator records, gaps shrink and changes
+The cap is on ranked validators, not on records, so filling it with small
+validators blocks nobody. A validator outside the index is never bonded. It
+enters when its stake changes, if the index has room or it outranks the last
+validator there, which then leaves the index keeping its stake and delegations,
+and enters again the same way. Holding a place in the index therefore takes
+more stake than anyone who wants it brings, as holding one in the bonded set
+does. A validator that
+leaves the index while bonded begins unbonding at the same epoch's end. An
+unranked validator that comes to outrank a ranked one, because the ranked one
+lost stake, stays out until its own stake next changes; finding it sooner would
+need the outsiders kept in order too.
+
+**Scaling.** At tens of thousands of ranked validators, gaps shrink and changes
 move further, so the per-place cost grows. The cap keeps N in the range where
 that cost is small.
 
@@ -424,6 +438,32 @@ The other queries show a delegation as it stands, so `stagedOperations` pages
 through `stagedQueue` itself, filtered by delegator. Its page key is a queue
 index rather than an offset, so a walk that spans the end of an epoch resumes at
 the first operation still staged instead of skipping some.
+
+A validator is created when `createValidator` is called: its record is
+written at once, unbonded, holding no tokens and outside the power index, and
+its self-delegation is staged as a delegate. A record outside the index is never
+bonded, so it changes nothing a projection counts, and its stake arrives through
+the staged queue, so the snapshot taken at the end of the epoch it is created in
+counts it. Since the record exists from the call, a second create for the same
+operator or consensus key is refused at once, with no pending-create state, and
+delegations to the new validator can be staged behind its self-delegation.
+`stagedInbound` keeps the record until the self-delegation takes effect; if that
+is dropped, its tokens are refunded and the validator is removed unless another
+staged delegation names it. `editValidator` changes the description, commission
+and minimum self-delegation at once, since none of them is stake or power. A
+created validator is ranked when its self-delegation takes effect, as *The power
+index* describes, so creation is never refused for want of room.
+
+`createValidator` is refused while the params precompile's staking param
+`CreateValidatorEnabled` is off, as it is at genesis. A created validator joins
+the committee, but nodes dial only the members their static autobahn config
+lists, so nobody dials it and its weight never votes. More than a third of a
+committee's weight held that way stops every quorum for good, since a committee
+changes only through blocks the chain executes, so creation stays off until
+committee members can be found without that config. Staking reads the param as
+it stands rather than from the copy it adopts at an epoch's end, so turning
+creation off acts at once; the gate only refuses calls, so flipping it leaves
+what is staged, and the projection, as they were.
 
 ### Where the structures don't carry over
 
@@ -743,7 +783,7 @@ Known gaps that need an owner or a decision.
 
 ## Open questions
 
-1. Power index: what cap on validator records, and what minimum to create
+1. Power index: what cap on ranked validators, and what minimum to create
    one? And is gas per place moved the right charge for a reorder?
 2. Prefix walks: does `validatorSet` stay? And do the remaining sets and the
    power index stay in slots, or move to ordered flatkv keys?

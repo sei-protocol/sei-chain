@@ -91,6 +91,7 @@ func TestLayoutMatchesSolc(t *testing.T) {
 			"consensusPubkey":   validatorConsensusPubkey,
 			"jailed":            validatorJailed,
 			"status":            validatorStatus,
+			"unranked":          validatorUnranked,
 			"tokens":            validatorTokens,
 			"delegatorShares":   validatorDelegatorShares,
 			"description":       validatorMoniker,

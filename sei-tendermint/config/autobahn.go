@@ -91,7 +91,8 @@ type EVMStaking struct {
 // EVMStakingParams are staking's genesis params. unbonding_time is a duration
 // string such as "504h". max_voting_power_ratio, scaled by 1e18, and
 // max_voting_power_enforcement_threshold, in consensus power, are hex strings
-// like evm_alloc balances. Every field is required.
+// like evm_alloc balances. Every field but create_validator_enabled is
+// required.
 type EVMStakingParams struct {
 	UnbondingTime       jsonutil.Duration `json:"unbonding_time"`
 	MaxValidators       uint32            `json:"max_validators"`
@@ -100,6 +101,9 @@ type EVMStakingParams struct {
 	// MaxVotingPowerEnforcementThreshold is None when the config leaves it
 	// out. Zero is a valid threshold, so a missing one cannot read as zero.
 	MaxVotingPowerEnforcementThreshold utils.Option[hexutil.U256] `json:"max_voting_power_enforcement_threshold,omitzero"`
+	// CreateValidatorEnabled lets staking's createValidator accept calls from
+	// the first block. Absent ⇒ off.
+	CreateValidatorEnabled bool `json:"create_validator_enabled,omitzero"`
 }
 
 // NewEVMStakingParams returns p as config params. It panics when p's ratio or
@@ -111,6 +115,7 @@ func NewEVMStakingParams(p chainparams.Staking) EVMStakingParams {
 		MaxEntries:                         p.MaxEntries,
 		MaxVotingPowerRatio:                hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerRatio)),
 		MaxVotingPowerEnforcementThreshold: utils.Some(hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerEnforcementThreshold))),
+		CreateValidatorEnabled:             p.CreateValidatorEnabled,
 	}
 }
 
@@ -130,6 +135,7 @@ func (p EVMStakingParams) Staking() (chainparams.Staking, error) {
 		MaxEntries:                         p.MaxEntries,
 		MaxVotingPowerRatio:                (*uint256.Int)(&p.MaxVotingPowerRatio).ToBig(),
 		MaxVotingPowerEnforcementThreshold: (*uint256.Int)(&threshold).ToBig(),
+		CreateValidatorEnabled:             p.CreateValidatorEnabled,
 	}, nil
 }
 

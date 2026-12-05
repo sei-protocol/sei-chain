@@ -16,11 +16,12 @@ import (
 )
 
 var (
-	errNoBondedPower       = errors.New("the bonded set would have no power")
-	errJailedInPowerIndex  = errors.New("jailed validator in the power index")
-	errUnknownValidator    = errors.New("validator in the bonded set or power index does not exist")
-	errPowerOverflow       = errors.New("consensus power does not fit 64 bits")
-	errRedelegationCounted = errors.New("redelegation entry was not counted")
+	errNoBondedPower        = errors.New("the bonded set would have no power")
+	errJailedInPowerIndex   = errors.New("jailed validator in the power index")
+	errUnrankedInPowerIndex = errors.New("unranked validator in the power index")
+	errUnknownValidator     = errors.New("validator in the bonded set or power index does not exist")
+	errPowerOverflow        = errors.New("consensus power does not fit 64 bits")
+	errRedelegationCounted  = errors.New("redelegation entry was not counted")
 )
 
 // endBlockBudget bounds the work one EndBlock does on each of the unbonding,
@@ -52,9 +53,10 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 	var failures []error
 	var hookErr error
 	p = p.recordingHookErrors(&hookErr)
-	// Delegations, the validator set and the params staking applies change only
+	// Delegations, validators' stake and the params staking applies change only
 	// when an epoch closes, so no block between two epochs' ends moves what the
-	// first one's snapshot projected.
+	// first one's snapshot projected. A validator created in between holds no
+	// stake until its staged self-delegation takes effect.
 	if epoch, ok := block.ClosingEpoch.Get(); ok {
 		p.closeEpoch(block, s, epoch, &failures)
 	} else if !s.started() {
@@ -168,6 +170,8 @@ func (p Precompile) applyBondedSet(block precompiles.BlockContext, s store, para
 			return fmt.Errorf("%w: %s", errUnknownValidator, op)
 		case v.jailed:
 			return fmt.Errorf("%w: %s", errJailedInPowerIndex, op)
+		case !v.ranked:
+			return fmt.Errorf("%w: %s", errUnrankedInPowerIndex, op)
 		}
 		power := consensusPower(v.tokens)
 		if power.Sign() == 0 {

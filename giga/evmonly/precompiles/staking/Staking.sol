@@ -5,6 +5,12 @@ address constant STAKING_PRECOMPILE_ADDRESS = 0x00000000000000000000000000000000
 
 IStaking constant STAKING_CONTRACT = IStaking(STAKING_PRECOMPILE_ADDRESS);
 
+// As a field of editValidator's description, keeps that field.
+string constant DO_NOT_MODIFY = "[do-not-modify]";
+
+// As editValidator's commissionRate, keeps the commission rate.
+uint256 constant KEEP_COMMISSION_RATE = type(uint256).max;
+
 /// @notice The EVM-only staking precompile. Validators are named by their
 /// operator's address, amounts are wei, shares and rates are 1e18-scaled, and
 /// times are Unix nanoseconds. An amount passed in must be a positive whole
@@ -115,6 +121,20 @@ interface IStaking {
     /// validator. It takes effect at the end of epoch.
     event Undelegate(address indexed delegator, address indexed validator, uint256 amount, uint64 epoch);
 
+    /// @notice The caller created its validator with consensusPubkey and moniker
+    /// and staged self-delegating amount, which takes effect at the end of epoch.
+    event ValidatorCreated(
+        address indexed validator,
+        bytes32 consensusPubkey,
+        string moniker,
+        uint256 amount,
+        uint64 epoch
+    );
+
+    /// @notice The caller edited its validator, which now has moniker,
+    /// commissionRate and minSelfDelegation.
+    event ValidatorEdited(address indexed validator, string moniker, uint256 commissionRate, uint256 minSelfDelegation);
+
     /// @notice Delegates msg.value to validator at the end of the epoch after
     /// this one. Until then staking holds msg.value, and a delegation that can no
     /// longer be made then is refunded.
@@ -136,6 +156,47 @@ interface IStaking {
     /// once the unbonding period that then begins ends. Its entry counts toward
     /// maxEntries from now.
     function undelegate(address validator, uint256 amount) external returns (bool success);
+
+    /// @notice Creates the caller's validator, as x/staking's
+    /// MsgCreateValidator does, and stages self-delegating msg.value as
+    /// delegate does. The validator exists from now, unbonded and holding no
+    /// stake, and takes delegations, which take effect after its
+    /// self-delegation. If the self-delegation can no longer be made when it
+    /// takes effect, msg.value is refunded, and the validator is removed unless
+    /// a delegation staged to it is still to take effect.
+    /// @dev Reverts while the params precompile's staking param
+    /// CreateValidatorEnabled is off, as it is at genesis unless the genesis
+    /// config turns it on. consensusPubkey is an ed25519 key no other
+    /// validator has. msg.value must be at least minSelfDelegation and worth at least one unit
+    /// of consensus power. A description needs a field that is not empty, and
+    /// may hold at most 70 bytes of moniker, 3,000 of identity, 140 of website,
+    /// 140 of securityContact and 280 of details. Commission rates are
+    /// 1e18-scaled: the max rate is at most 1e18, and the rate and the max
+    /// change rate are at most the max rate. When its self-delegation takes
+    /// effect the validator is ranked for the bonded set if fewer than 200
+    /// validators are ranked or it outranks the last of them, which then stops
+    /// being ranked. An unranked validator is never bonded, and is ranked the
+    /// same way when its stake next changes.
+    function createValidator(
+        bytes32 consensusPubkey,
+        Description calldata description,
+        uint256 commissionRate,
+        uint256 commissionMaxRate,
+        uint256 commissionMaxChangeRate,
+        uint256 minSelfDelegation
+    ) external payable returns (bool success);
+
+    /// @notice Edits the caller's validator at once, as x/staking's
+    /// MsgEditValidator does. Each description field replaces the stored one
+    /// unless it is DO_NOT_MODIFY. A commissionRate other than
+    /// KEEP_COMMISSION_RATE becomes the rate: once a day at most, up to the max
+    /// rate, and rising by at most the max change rate. A minSelfDelegation
+    /// other than zero becomes the minimum: above the one it replaces, and at
+    /// most the validator's tokens.
+    /// @dev The description is checked as createValidator checks it.
+    function editValidator(Description calldata description, uint256 commissionRate, uint256 minSelfDelegation)
+        external
+        returns (bool success);
 
     /// @notice Returns delegator's delegation to validator. Fails with no revert
     /// data, using its gas, when there is none.
@@ -243,6 +304,22 @@ interface IStaking {
 
     /// @notice Reverts: staking authorizations are not supported.
     function revokeStakingAuthorization(address grantee) external returns (bool success);
+
+    /// @notice Reverts: use
+    /// createValidator(bytes32,(string,string,string,string,string),uint256,uint256,uint256,uint256).
+    function createValidator(
+        string memory pubKeyHex,
+        string memory moniker,
+        string memory commissionRate,
+        string memory commissionMaxRate,
+        string memory commissionMaxChangeRate,
+        uint256 minSelfDelegation
+    ) external payable returns (bool success);
+
+    /// @notice Reverts: use editValidator((string,string,string,string,string),uint256,uint256).
+    function editValidator(string memory moniker, string memory commissionRate, uint256 minSelfDelegation)
+        external
+        returns (bool success);
 
     /// @notice Reverts: use delegation(address,address).
     function delegation(address delegator, string memory valAddress)

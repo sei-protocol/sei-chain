@@ -10,3 +10,11 @@ var (
 
 	errInvalidValue = errors.New("invalid param value")
 )
+
+// boolValue returns b as a KindBool value.
+func boolValue(b bool) *big.Int {
+	if b {
+		return big.NewInt(1)
+	}
+	return new(big.Int)
+}
