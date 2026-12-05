@@ -14,14 +14,24 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
+// testNodeKey is the node key that testAnnouncement announces.
+func testNodeKey() ed25519.SecretKey {
+	return ed25519.TestSecretKey(utils.GenBytes(utils.TestRng(), 32))
+}
+
 func testAnnouncement() ValidatorAddrAnnouncement {
 	return ValidatorAddrAnnouncement{
 		Version: 7,
 		ValidatorAddr: ValidatorAddr{
-			Key:      ed25519.TestSecretKey(utils.GenBytes(utils.TestRng(), 32)).Public(),
+			Key:      testNodeKey().Public(),
 			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
 		},
 	}
+}
+
+// signTestAnnouncement signs testAnnouncement as validator, co-signed by the node key it announces.
+func signTestAnnouncement(validator SecretKey) *SignedValidatorAddrAnnouncement {
+	return validator.SignValidatorAddr(testAnnouncement(), testNodeKey())
 }
 
 func TestValidatorAddrAnnouncementConv_RoundTrips(t *testing.T) {
@@ -89,7 +99,7 @@ func TestValidatorAddrAnnouncement_RoundTripsAsMsg(t *testing.T) {
 func TestSignedValidatorAddrAnnouncement_VerifiesAfterRoundTrip(t *testing.T) {
 	rng := utils.TestRng()
 	key := GenSecretKey(rng)
-	signed := key.Sign(testAnnouncement())
+	signed := signTestAnnouncement(key)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
 	require.NoError(t, err)
 	require.Equal(t, key.Public(), got.Key())
@@ -99,11 +109,54 @@ func TestSignedValidatorAddrAnnouncement_VerifiesAfterRoundTrip(t *testing.T) {
 
 func TestSignedValidatorAddrAnnouncement_RejectsChangedVersion(t *testing.T) {
 	rng := utils.TestRng()
-	p := SignedValidatorAddrAnnouncementConv.Encode(GenSecretKey(rng).Sign(testAnnouncement()))
+	p := SignedValidatorAddrAnnouncementConv.Encode(signTestAnnouncement(GenSecretKey(rng)))
 	p.Msg.Version = new(uint64(8))
 	got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
 	require.NoError(t, err)
 	require.Error(t, got.VerifySig())
+}
+
+// A node key signature by a key other than the one the announcement names fails.
+func TestSignedValidatorAddrAnnouncement_RejectsNodeSigByOtherKey(t *testing.T) {
+	rng := utils.TestRng()
+	validator := GenSecretKey(rng)
+	other := ed25519.TestSecretKey(utils.GenBytes(rng, 32))
+	signed := validator.SignValidatorAddr(testAnnouncement(), other)
+	require.Error(t, signed.VerifySig())
+}
+
+// A validator that copies another member's announcement, and re-signs it as itself, does not pass:
+// the node key signed for the other member.
+func TestSignedValidatorAddrAnnouncement_RejectsCopiedNodeSig(t *testing.T) {
+	rng := utils.TestRng()
+	member, copier := GenSecretKey(rng), GenSecretKey(rng)
+	epoch := NewEpoch(1, OpenRoadRange(), utils.OrPanic1(NewCommittee(map[PublicKey]uint64{
+		member.Public(): 1,
+		copier.Public(): 1,
+	})))
+	original := signTestAnnouncement(member)
+	p := SignedValidatorAddrAnnouncementConv.Encode(original)
+	p.Sig = SignatureConv.Encode(copier.Sign(testAnnouncement()).Sig())
+	copied, err := SignedValidatorAddrAnnouncementConv.Decode(p)
+	require.NoError(t, err)
+	require.NoError(t, original.VerifySig())
+	require.Error(t, VerifyValidatorAddrAnnouncement(epoch, copied))
+}
+
+// A node signature must be present on the wire, with its bytes.
+func TestSignedValidatorAddrAnnouncement_RejectsMissingNodeSig(t *testing.T) {
+	valid := SignedValidatorAddrAnnouncementConv.Encode(signTestAnnouncement(GenSecretKey(utils.TestRng())))
+	for name, mutate := range map[string]func(*pb.SignedValidatorAddrAnnouncement){
+		"node_sig":     func(p *pb.SignedValidatorAddrAnnouncement) { p.NodeSig = nil },
+		"node_sig.sig": func(p *pb.SignedValidatorAddrAnnouncement) { p.NodeSig.Sig = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := protoutils.Clone(valid)
+			mutate(p)
+			_, err := SignedValidatorAddrAnnouncementConv.Decode(p)
+			require.Error(t, err)
+		})
+	}
 }
 
 // unknownField is a field number that no version of this code defines.
@@ -115,7 +168,7 @@ func unknownField() []byte {
 // with that field present.
 func TestSignedValidatorAddrAnnouncement_DropsUnknownFieldOnDecode(t *testing.T) {
 	rng := utils.TestRng()
-	signed := GenSecretKey(rng).Sign(testAnnouncement())
+	signed := signTestAnnouncement(GenSecretKey(rng))
 	p := SignedValidatorAddrAnnouncementConv.Encode(signed)
 	p.Msg.ProtoReflect().SetUnknown(unknownField())
 	raw := protoutils.Marshal(p)
@@ -138,11 +191,11 @@ func TestVerifyValidatorAddrAnnouncement(t *testing.T) {
 		require.NoError(t, err)
 		return out
 	}
-	require.NoError(t, VerifyValidatorAddrAnnouncement(epoch, member.Sign(testAnnouncement())))
-	require.ErrorContains(t, VerifyValidatorAddrAnnouncement(epoch, outsider.Sign(testAnnouncement())), "not a member")
-	require.Error(t, VerifyValidatorAddrAnnouncement(epoch, forged(member.Sign(testAnnouncement()))))
+	require.NoError(t, VerifyValidatorAddrAnnouncement(epoch, signTestAnnouncement(member)))
+	require.ErrorContains(t, VerifyValidatorAddrAnnouncement(epoch, signTestAnnouncement(outsider)), "not a member")
+	require.Error(t, VerifyValidatorAddrAnnouncement(epoch, forged(signTestAnnouncement(member))))
 	// Membership is checked first, so a forged announcement from a non-member reports the membership.
-	require.ErrorContains(t, VerifyValidatorAddrAnnouncement(epoch, forged(outsider.Sign(testAnnouncement()))), "not a member")
+	require.ErrorContains(t, VerifyValidatorAddrAnnouncement(epoch, forged(signTestAnnouncement(outsider))), "not a member")
 }
 
 // The largest known fields fit their bounds.
@@ -151,7 +204,9 @@ func TestSignedValidatorAddrAnnouncement_AcceptsLargestKnownFields(t *testing.T)
 	msg := testAnnouncement()
 	msg.HostPort.Hostname = strings.Repeat("h", 253)
 	msg.HostPort.Port = 65535
-	signed := GenSecretKey(rng).Sign(msg)
+	node := testNodeKey()
+	msg.Key = node.Public()
+	signed := GenSecretKey(rng).SignValidatorAddr(msg, node)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
 	require.NoError(t, err)
 	require.NoError(t, got.VerifySig())

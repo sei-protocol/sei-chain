@@ -70,13 +70,14 @@ func waitAddrs(ctx context.Context, a *testAddrs, n int) error {
 }
 
 func signedAddr(key types.SecretKey, version uint64) *types.SignedValidatorAddrAnnouncement {
-	return key.Sign(types.ValidatorAddrAnnouncement{
+	node := addrNodeKey(utils.TestRng())
+	return key.SignValidatorAddr(types.ValidatorAddrAnnouncement{
 		Version: version,
 		ValidatorAddr: types.ValidatorAddr{
-			Key:      addrKey(utils.TestRng()),
+			Key:      node.Public(),
 			HostPort: tcp.HostPort{Hostname: "validator.example", Port: 26656},
 		},
-	})
+	}, node)
 }
 
 // addrEpoch returns the epoch with index whose committee is keys.
@@ -278,9 +279,10 @@ func versionOf(a *testAddrs, validator types.PublicKey) uint64 {
 func TestValidatorAddrSnapshotSame(t *testing.T) {
 	rng := utils.TestRng()
 	a, b := types.GenSecretKey(rng), types.GenSecretKey(rng)
+	node := addrNodeKey(rng)
 	msg := types.ValidatorAddrAnnouncement{
 		Version:       1,
-		ValidatorAddr: types.ValidatorAddr{Key: addrKey(rng), HostPort: tcp.HostPort{Hostname: "a.example", Port: 26656}},
+		ValidatorAddr: types.ValidatorAddr{Key: node.Public(), HostPort: tcp.HostPort{Hostname: "a.example", Port: 26656}},
 	}
 	newer := msg
 	newer.Version = 2
@@ -291,15 +293,15 @@ func TestValidatorAddrSnapshotSame(t *testing.T) {
 		}
 		return s
 	}
-	held := a.Sign(msg)
+	held := a.SignValidatorAddr(msg, node)
 	for name, tc := range map[string]struct {
 		other testSnapshot
 		same  bool
 	}{
 		"same value":                    {other: snapshot(held), same: true},
-		"equal announcement, new value": {other: snapshot(a.Sign(msg)), same: true},
-		"higher version":                {other: snapshot(a.Sign(newer))},
-		"extra validator":               {other: snapshot(held, b.Sign(msg))},
+		"equal announcement, new value": {other: snapshot(a.SignValidatorAddr(msg, node)), same: true},
+		"higher version":                {other: snapshot(a.SignValidatorAddr(newer, node))},
+		"extra validator":               {other: snapshot(held, b.SignValidatorAddr(msg, node))},
 		"empty":                         {other: snapshot()},
 	} {
 		t.Run(name, func(t *testing.T) {
