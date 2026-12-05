@@ -11,6 +11,7 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
@@ -185,9 +186,11 @@ func (r *gigaValidatorRouter) publishValidatorAddr(version uint64) bool {
 func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedValidatorAddrAnnouncement {
 	self := r.selfAddr.OrPanic("validator router has no self address")
 	return r.gigaSpec.ValidatorKey.OrPanic("validator router has no validator key").Sign(atypes.ValidatorAddrAnnouncement{
-		Version:  version,
-		NodeKey:  r.key.Public().String(),
-		HostPort: tcp.HostPort{Hostname: self.Hostname, Port: self.Port}.String(),
+		Version: version,
+		ValidatorAddr: atypes.ValidatorAddr{
+			Key:      ed25519.PublicKey(r.key.Public()),
+			HostPort: tcp.HostPort{Hostname: self.Hostname, Port: self.Port},
+		},
 	})
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -42,9 +43,11 @@ func gossipedAddr(addrs *giga.ValidatorAddrs, validator atypes.PublicKey) (GigaN
 // testAddrAnnouncement returns a valid announcement of key at version, pointing at host:port.
 func testAddrAnnouncement(rng utils.Rng, key atypes.SecretKey, version uint64, hostPort string) *atypes.SignedValidatorAddrAnnouncement {
 	return key.Sign(atypes.ValidatorAddrAnnouncement{
-		Version:  version,
-		NodeKey:  makeKey(rng).Public().String(),
-		HostPort: hostPort,
+		Version: version,
+		ValidatorAddr: atypes.ValidatorAddr{
+			Key:      ed25519.PublicKey(makeKey(rng).Public()),
+			HostPort: utils.OrPanic1(tcp.ParseHostPort(hostPort)),
+		},
 	})
 }
 

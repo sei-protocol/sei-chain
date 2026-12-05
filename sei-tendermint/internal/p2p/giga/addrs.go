@@ -71,13 +71,12 @@ func (a *ValidatorAddrs) HeldVersion(validator atypes.PublicKey) (uint64, bool) 
 }
 
 // Addr returns the dial address that the announcement held for validator carries.
-func (a *ValidatorAddrs) Addr(validator atypes.PublicKey) (ValidatorAddr, bool) {
+func (a *ValidatorAddrs) Addr(validator atypes.PublicKey) (atypes.ValidatorAddr, bool) {
 	ann, ok := a.held.Load()[validator]
 	if !ok {
-		return ValidatorAddr{}, false
+		return atypes.ValidatorAddr{}, false
 	}
-	// NewValidatorAddrs verifies each announcement by parsing it before it is held, so the parse cannot fail here.
-	return utils.OrPanic1(parseValidatorAddr(ann.Msg())), true
+	return ann.Msg().ValidatorAddr, true
 }
 
 // SubscribeAnnouncements returns a receiver of the held announcements, one per validator, in no particular order.

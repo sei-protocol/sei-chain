@@ -6,17 +6,21 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 func testAnnouncement() ValidatorAddrAnnouncement {
 	return ValidatorAddrAnnouncement{
-		Version:  7,
-		NodeKey:  "node",
-		HostPort: "10.0.0.1:26656",
+		Version: 7,
+		ValidatorAddr: ValidatorAddr{
+			Key:      ed25519.TestSecretKey(utils.GenBytes(utils.TestRng(), 32)).Public(),
+			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
+		},
 	}
 }
 
@@ -27,26 +31,49 @@ func TestValidatorAddrAnnouncementConv_RoundTrips(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
-func TestValidatorAddrAnnouncementConv_RejectsOversizedFields(t *testing.T) {
-	for name, msg := range map[string]ValidatorAddrAnnouncement{
-		"node_key":  {NodeKey: strings.Repeat("k", 129), HostPort: "10.0.0.1:26656"},
-		"host_port": {NodeKey: "node", HostPort: strings.Repeat("h", 261)},
+func TestValidatorAddrAnnouncementConv_RejectsOversizedHostname(t *testing.T) {
+	msg := testAnnouncement()
+	msg.HostPort.Hostname = strings.Repeat("h", 254)
+	p := ValidatorAddrAnnouncementConv.Encode(msg)
+	_, err := ValidatorAddrAnnouncementConv.Decode(p)
+	require.Error(t, err)
+}
+
+func TestValidatorAddrAnnouncementConv_RejectsBadPort(t *testing.T) {
+	for name, port := range map[string]uint32{
+		"zero":         0,
+		"out of range": 1 << 16,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := ValidatorAddrAnnouncementConv.Unmarshal(ValidatorAddrAnnouncementConv.Marshal(msg))
+			p := ValidatorAddrAnnouncementConv.Encode(testAnnouncement())
+			p.HostPort.Port = new(port)
+			_, err := ValidatorAddrAnnouncementConv.Decode(p)
 			require.Error(t, err)
 		})
 	}
 }
 
+func TestValidatorAddrAnnouncementConv_RejectsBadNodeKey(t *testing.T) {
+	p := ValidatorAddrAnnouncementConv.Encode(testAnnouncement())
+	p.NodeKey = []byte("short")
+	_, err := ValidatorAddrAnnouncementConv.Decode(p)
+	require.Error(t, err)
+}
+
 func TestValidatorAddrAnnouncementConv_RejectsMissingFields(t *testing.T) {
-	for name, msg := range map[string]*pb.ValidatorAddrAnnouncement{
-		"version":   {NodeKey: new("node"), HostPort: new("10.0.0.1:26656")},
-		"node_key":  {Version: new(uint64(7)), HostPort: new("10.0.0.1:26656")},
-		"host_port": {Version: new(uint64(7)), NodeKey: new("node")},
+	valid := ValidatorAddrAnnouncementConv.Encode(testAnnouncement())
+	for name, mutate := range map[string]func(*pb.ValidatorAddrAnnouncement){
+		"version":        func(p *pb.ValidatorAddrAnnouncement) { p.Version = nil },
+		"node_key":       func(p *pb.ValidatorAddrAnnouncement) { p.NodeKey = nil },
+		"host_port":      func(p *pb.ValidatorAddrAnnouncement) { p.HostPort = nil },
+		"hostname":       func(p *pb.ValidatorAddrAnnouncement) { p.HostPort.Hostname = nil },
+		"port":           func(p *pb.ValidatorAddrAnnouncement) { p.HostPort.Port = nil },
+		"empty hostname": func(p *pb.ValidatorAddrAnnouncement) { p.HostPort.Hostname = new("") },
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := ValidatorAddrAnnouncementConv.Decode(msg)
+			p := protoutils.Clone(valid)
+			mutate(p)
+			_, err := ValidatorAddrAnnouncementConv.Decode(p)
 			require.Error(t, err)
 		})
 	}
@@ -103,8 +130,8 @@ func TestSignedValidatorAddrAnnouncement_DropsUnknownFieldOnDecode(t *testing.T)
 func TestSignedValidatorAddrAnnouncement_AcceptsLargestKnownFields(t *testing.T) {
 	rng := utils.TestRng()
 	msg := testAnnouncement()
-	msg.NodeKey = strings.Repeat("k", 128)
-	msg.HostPort = strings.Repeat("h", 260)
+	msg.HostPort.Hostname = strings.Repeat("h", 253)
+	msg.HostPort.Port = 65535
 	signed := GenSecretKey(rng).Sign(msg)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
 	require.NoError(t, err)

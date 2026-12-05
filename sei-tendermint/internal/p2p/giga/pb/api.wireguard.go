@@ -65,7 +65,7 @@ func (*StreamAppQCsReq) MaxSize() int {
 }
 
 func (*ValidatorAddrMsg) MaxSize() int {
-	return 526
+	return 436
 }
 
 func init() {

@@ -2,44 +2,87 @@ package types
 
 import (
 	"fmt"
+	"math"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
+
+// ValidatorAddr is the address a validator dials: the node key it dials with and the host and port it listens on.
+type ValidatorAddr struct {
+	Key      ed25519.PublicKey
+	HostPort tcp.HostPort
+}
 
 // ValidatorAddrAnnouncement is a validator's advertisement of where it can be dialed.
 type ValidatorAddrAnnouncement struct {
-	Version  uint64
-	NodeKey  string
-	HostPort string
+	Version uint64
+	ValidatorAddr
 }
 
 // SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of the validator that made it.
 type SignedValidatorAddrAnnouncement = Signed[ValidatorAddrAnnouncement]
+
+// maxHostnameLen is the longest DNS name, in bytes, a HostPort may carry.
+const maxHostnameLen = 253
+
+var hostPortConv = protoutils.Conv[tcp.HostPort, *pb.HostPort]{
+	Encode: func(hp tcp.HostPort) *pb.HostPort {
+		return &pb.HostPort{
+			Hostname: new(hp.Hostname),
+			Port:     new(uint32(hp.Port)),
+		}
+	},
+	Decode: func(p *pb.HostPort) (tcp.HostPort, error) {
+		if p.Hostname == nil {
+			return tcp.HostPort{}, fmt.Errorf("hostname: missing")
+		}
+		if p.Port == nil {
+			return tcp.HostPort{}, fmt.Errorf("port: missing")
+		}
+		if *p.Port > math.MaxUint16 {
+			return tcp.HostPort{}, fmt.Errorf("port: %d out of range", *p.Port)
+		}
+		hp := tcp.HostPort{Hostname: *p.Hostname, Port: uint16(*p.Port)}
+		if hp.Hostname == "" {
+			return tcp.HostPort{}, fmt.Errorf("hostname: empty")
+		}
+		if len(hp.Hostname) > maxHostnameLen {
+			return tcp.HostPort{}, fmt.Errorf("hostname: %d bytes exceeds %d", len(hp.Hostname), maxHostnameLen)
+		}
+		if hp.Port == 0 {
+			return tcp.HostPort{}, fmt.Errorf("port: zero")
+		}
+		return hp, nil
+	},
+}
 
 // ValidatorAddrAnnouncementConv is a protobuf converter for ValidatorAddrAnnouncement.
 var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *pb.ValidatorAddrAnnouncement]{
 	Encode: func(m ValidatorAddrAnnouncement) *pb.ValidatorAddrAnnouncement {
 		return &pb.ValidatorAddrAnnouncement{
 			Version:  new(m.Version),
-			NodeKey:  new(m.NodeKey),
-			HostPort: new(m.HostPort),
+			NodeKey:  m.Key.Bytes(),
+			HostPort: hostPortConv.Encode(m.HostPort),
 		}
 	},
 	Decode: func(m *pb.ValidatorAddrAnnouncement) (ValidatorAddrAnnouncement, error) {
 		if m.Version == nil {
 			return ValidatorAddrAnnouncement{}, fmt.Errorf("version: missing")
 		}
-		if m.NodeKey == nil {
-			return ValidatorAddrAnnouncement{}, fmt.Errorf("node_key: missing")
+		key, err := ed25519.PublicKeyFromBytes(m.NodeKey)
+		if err != nil {
+			return ValidatorAddrAnnouncement{}, fmt.Errorf("node_key: %w", err)
 		}
-		if m.HostPort == nil {
-			return ValidatorAddrAnnouncement{}, fmt.Errorf("host_port: missing")
+		hostPort, err := hostPortConv.DecodeReq(m.HostPort)
+		if err != nil {
+			return ValidatorAddrAnnouncement{}, fmt.Errorf("host_port: %w", err)
 		}
 		return ValidatorAddrAnnouncement{
-			Version:  *m.Version,
-			NodeKey:  *m.NodeKey,
-			HostPort: *m.HostPort,
+			Version:       *m.Version,
+			ValidatorAddr: ValidatorAddr{Key: key, HostPort: hostPort},
 		}, nil
 	},
 }
