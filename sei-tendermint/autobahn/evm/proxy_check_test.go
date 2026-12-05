@@ -17,18 +17,18 @@ import (
 
 type evmCheckApp struct {
 	Application
-	check func(EvmTx) (AdmittedTx, error)
+	check func(EvmTx) (CheckTxResp, error)
 }
 
 func (a *evmCheckApp) EvmChainID() uint64 { return 1 }
 
-func (a *evmCheckApp) CheckTx(tx EvmTx) (AdmittedTx, error) { return a.check(tx) }
+func (a *evmCheckApp) CheckTx(tx EvmTx) (CheckTxResp, error) { return a.check(tx) }
 
 func TestEVMCheckTx(t *testing.T) {
 	t.Run("accepted", func(t *testing.T) {
-		want := AdmittedTx{GasEstimated: 21_000}
+		want := CheckTxResp{GasEstimated: 21_000, CurrentNonce: 3}
 		raw := signedProxyTestTx(0)
-		app := NewProxy(&evmCheckApp{check: func(tx EvmTx) (AdmittedTx, error) {
+		app := NewProxy(&evmCheckApp{check: func(tx EvmTx) (CheckTxResp, error) {
 			require.Equal(t, raw.Hash(), tx.Hash())
 			return want, nil
 		}})
@@ -39,13 +39,13 @@ func TestEVMCheckTx(t *testing.T) {
 	})
 	t.Run("rejected", func(t *testing.T) {
 		cause := errors.New("invalid transaction")
-		app := NewProxy(&evmCheckApp{check: func(EvmTx) (AdmittedTx, error) { return AdmittedTx{}, cause }})
+		app := NewProxy(&evmCheckApp{check: func(EvmTx) (CheckTxResp, error) { return CheckTxResp{}, cause }})
 		_, err := app.CheckTx(utils.OrPanic1(newTestSigner(1, 0).ParseTx(utils.OrPanic1(signedProxyTestTx(0).MarshalBinary()))).EvmTx())
 		require.ErrorIs(t, err, ErrTxRejected)
 		require.ErrorIs(t, err, cause)
 	})
 	t.Run("panic propagates", func(t *testing.T) {
-		app := NewProxy(&evmCheckApp{check: func(EvmTx) (AdmittedTx, error) { panic("store failure") }})
+		app := NewProxy(&evmCheckApp{check: func(EvmTx) (CheckTxResp, error) { panic("store failure") }})
 		require.Panics(t, func() {
 			_, _ = app.CheckTx(utils.OrPanic1(newTestSigner(1, 0).ParseTx(utils.OrPanic1(signedProxyTestTx(0).MarshalBinary()))).EvmTx())
 		})

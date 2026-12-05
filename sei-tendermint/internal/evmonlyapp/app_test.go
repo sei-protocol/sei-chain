@@ -1020,6 +1020,30 @@ func TestEVMOnlyApplicationEvmGasLimitReflectsConsensusParams(t *testing.T) {
 	require.Equal(t, uint64(30_000_000), gasLimiter.EvmGasLimit())
 }
 
+func TestEVMOnlyApplicationCheckTxSnapshotMetadata(t *testing.T) {
+	app := newInitializedEVMOnlyTestApp(t)
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	signer := newTestSigner(app.EvmChainID(), 0)
+	for _, height := range []int64{1, 2} {
+		nonce := uint64(height) //nolint:gosec // Test heights are positive.
+		raw := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, nonce-1)
+		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, height, raw))
+		// Settle the commit before checking the committed snapshot.
+		require.Equal(t, nonce, app.EvmNonce(sender))
+		tx, err := signer.ParseTx(signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, nonce+5))
+		require.NoError(t, err)
+		resp, err := app.CheckTx(tx.EvmTx())
+		require.NoError(t, err)
+		require.Equal(t, abevm.CheckTxResp{
+			GasEstimated: tx.Gas(),
+			CurrentNonce: nonce,
+		}, resp)
+		require.Equal(t, nonce, app.EvmNonce(sender))
+	}
+}
+
 func TestEVMOnlyApplicationCommitsBlockWithStaleNonce(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t)
 	key, err := crypto.GenerateKey()

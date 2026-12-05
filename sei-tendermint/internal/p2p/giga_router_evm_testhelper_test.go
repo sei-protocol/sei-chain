@@ -58,12 +58,12 @@ type senderCacheApp struct {
 	checkErr utils.Option[error]
 }
 
-func (a *senderCacheApp) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
+func (a *senderCacheApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	a.sender = utils.Some(tx.Sender())
 	if err, ok := a.checkErr.Get(); ok {
-		return abevm.AdmittedTx{}, err
+		return abevm.CheckTxResp{}, err
 	}
-	return abevm.AdmittedTx{}, nil
+	return abevm.CheckTxResp{CurrentNonce: a.EvmNonce(tx.Sender())}, nil
 }
 
 type broadcastEVMApp struct{ abevm.Application }

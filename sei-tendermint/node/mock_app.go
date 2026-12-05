@@ -156,8 +156,15 @@ func (app *MockApp) LastBlockHeight() int64 {
 	panic("unreachable")
 }
 
-func (app *MockApp) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
-	return checkMockTx(tx)
+func (app *MockApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
+	resp, err := checkMockTx(tx)
+	if err != nil {
+		return abevm.CheckTxResp{}, err
+	}
+	for state := range app.state.RLock() {
+		resp.CurrentNonce = state.nextNonce[tx.Sender()]
+	}
+	return resp, nil
 }
 
 func (app *MockApp) EvmNonce(addr common.Address) uint64 {
@@ -413,12 +420,12 @@ func mockAppHash(prevAppHash []byte, blockHash []byte) []byte {
 	return h.Sum(nil)
 }
 
-func checkMockTx(ethTx abevm.EvmTx) (abevm.AdmittedTx, error) {
+func checkMockTx(ethTx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	gas := ethTx.Gas()
 	if gas > math.MaxInt64 {
-		return abevm.AdmittedTx{}, fmt.Errorf("EVM gas wanted exceeds int64 max")
+		return abevm.CheckTxResp{}, fmt.Errorf("EVM gas wanted exceeds int64 max")
 	}
-	return abevm.AdmittedTx{GasEstimated: gas}, nil
+	return abevm.CheckTxResp{GasEstimated: gas}, nil
 }
 
 // EpochRegistry returns the mock application's retained epoch window.

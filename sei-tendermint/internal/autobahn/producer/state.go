@@ -52,7 +52,6 @@ type State struct {
 	mempool         utils.AtomicSend[utils.Option[*mempool]] // None when not producing
 	consensus       *consensus.State
 	checkTxSem      *utils.Semaphore // bounds CheckTx calls.
-	insertTxSem     *utils.Semaphore // bounds InsertTx calls waiting for mempool capacity.
 	insertTxLimiter *rate.Limiter
 }
 
@@ -71,7 +70,6 @@ func NewState(cfg *Config, consensus *consensus.State, app *abevm.Proxy) *State 
 		mempool:         utils.NewAtomicSend(utils.None[*mempool]()),
 		consensus:       consensus,
 		checkTxSem:      utils.NewSemaphore(cfg.maxConcurrentCheckTx()),
-		insertTxSem:     utils.NewSemaphore(1),
 		insertTxLimiter: rate.NewLimiter(limit, burst),
 	}
 }
@@ -175,7 +173,7 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 						CreatedAt:         time.Now(),
 						TotalGasWanted:    b.gasWanted,
 						TotalGasEstimated: b.gasEstimated,
-						Txs:               b.rawTxs,
+						Txs:               b.txs,
 					}.Build()
 					if err != nil {
 						// This should never happen: we construct the payload from correctly sized data.
