@@ -23,6 +23,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -416,6 +417,19 @@ func (h *testHistory) TransactionByHash(_ context.Context, hash common.Hash) (*a
 		return nil, archive.ErrNotFound
 	}
 	return tx, nil
+}
+
+// AccountAt, StorageAt and Code hold no state: state reads do not go through this API.
+func (h *testHistory) AccountAt(context.Context, common.Address, uint64) (gigatypes.Account, uint64, error) {
+	return gigatypes.Account{}, 0, archive.ErrNotFound
+}
+
+func (h *testHistory) StorageAt(context.Context, common.Address, common.Hash, uint64) (common.Hash, uint64, error) {
+	return common.Hash{}, 0, archive.ErrNotFound
+}
+
+func (h *testHistory) Code(context.Context, common.Hash) ([]byte, error) {
+	return nil, archive.ErrNotFound
 }
 
 func (h *testHistory) Close() error { return nil }
