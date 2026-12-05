@@ -224,6 +224,102 @@ func TestPrepareFlatKVToolingCloneDetectsWALTruncationRace(t *testing.T) {
 		"clone must surface a retryable error when the WAL no longer covers snapshotVersion+1")
 }
 
+func TestChangelogEntriesUpTo(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"1-1-10.wal", "2-11-20.wal", "3-21-30.wal", "4.wal.u", "LOCK"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+	}
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "iterator"), 0o750))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+
+	names := func(height int64) []string {
+		var out []string
+		for _, entry := range changelogEntriesUpTo(entries, height) {
+			out = append(out, entry.Name())
+		}
+		return out
+	}
+	all := []string{"4.wal.u", "1-1-10.wal", "2-11-20.wal", "3-21-30.wal", "iterator"}
+	require.Equal(t, all, names(0))
+	require.Equal(t, all, names(25))
+	require.Equal(t, all, names(30))
+	require.Equal(t, []string{"1-1-10.wal", "2-11-20.wal", "iterator"}, names(15))
+	require.Equal(t, []string{"1-1-10.wal", "iterator"}, names(10))
+}
+
+// TestOpenFlatKVReadOnlyHistoricalHeightWithLiveWALAhead opens a historical height while the live WAL has
+// sealed segments above it and an unsealed segment still being written. The clone must hold only the
+// segments up to that height and still form a contiguous WAL.
+func TestOpenFlatKVReadOnlyHistoricalHeightWithLiveWALAhead(t *testing.T) {
+	store, dbDir := newDiskBackedFlatKVStore(t, 5)
+	for i := byte(1); i <= 5; i++ {
+		require.NoError(t, store.ApplyChangeSets(store.Version()+1, []*proto.NamedChangeSet{{
+			Name: keys.EVMStoreKey,
+			Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{
+				noncePair(addrN(i), uint64(i)),
+			}},
+		}}))
+		_, err := store.Commit(store.Version() + 1)
+		require.NoError(t, err)
+	}
+	require.NoError(t, store.FlushSnapshots())
+	require.NoError(t, store.Close())
+
+	// One sealed segment per block up to 8, then a live writer holding block 9 in the unsealed segment.
+	walDir := filepath.Join(dbDir, "changelog")
+	require.NoError(t, os.RemoveAll(walDir))
+	writeBlocks := func(w statewal.StateWAL, from, to uint64) {
+		for v := from; v <= to; v++ {
+			//nolint:gosec // small test heights
+			account := vtype.NewAccountData().SetNonce(v).SetBlockHeight(int64(v))
+			addr := addrN(byte(v))
+			require.NoError(t, w.Write(v, []mutation.Mutation{{
+				Key:      ktype.BuildPhysicalEVMKey(ktype.EVMKeyAccount, addr[:]),
+				NewValue: account.Serialize(),
+			}}))
+		}
+		require.NoError(t, w.Flush())
+	}
+	sealingCfg := statewal.DefaultConfig(walDir, "flatkv")
+	sealingCfg.TargetFileSize = 1
+	sealing, err := statewal.New(sealingCfg)
+	require.NoError(t, err)
+	writeBlocks(sealing, 1, 8)
+	require.NoError(t, sealing.Close())
+	live, err := statewal.New(statewal.DefaultConfig(walDir, "flatkv"))
+	require.NoError(t, err)
+	defer live.Close() //nolint:errcheck // test cleanup
+	writeBlocks(live, 9, 9)
+	srcEntries, err := os.ReadDir(walDir)
+	require.NoError(t, err)
+	var hasUnsealed bool
+	for _, entry := range srcEntries {
+		hasUnsealed = hasUnsealed || strings.HasSuffix(entry.Name(), ".wal.u")
+	}
+	require.True(t, hasUnsealed, "the live WAL must have an unsealed segment")
+
+	cloneDir, err := prepareFlatKVToolingClone(dbDir, 6)
+	require.NoError(t, err)
+	cloneEntries, err := os.ReadDir(filepath.Join(cloneDir, "changelog"))
+	require.NoError(t, err)
+	for _, entry := range cloneEntries {
+		require.False(t, strings.HasSuffix(entry.Name(), ".wal.u"), "unsealed segment cloned: %s", entry.Name())
+		require.False(t, sealedSegmentStartsAbove(entry.Name(), 6), "segment above height cloned: %s", entry.Name())
+	}
+	require.NoError(t, os.RemoveAll(cloneDir))
+
+	historical, err := openFlatKVReadOnly(dbDir, 6)
+	require.NoError(t, err)
+	defer historical.Close() //nolint:errcheck // test cleanup
+	require.Equal(t, int64(6), historical.Version())
+	addr6, addr7 := addrN(6), addrN(7)
+	_, found := historical.Get(keys.EVMStoreKey, keys.BuildEVMKey(keys.EVMKeyNonce, addr6[:]))
+	require.True(t, found)
+	_, found = historical.Get(keys.EVMStoreKey, keys.BuildEVMKey(keys.EVMKeyNonce, addr7[:]))
+	require.False(t, found)
+}
+
 func TestOpenFlatKVReadOnlyLatestAndHistoricalHeight(t *testing.T) {
 	// Interval 1 snapshots both blocks, which is what opening at height 1 needs: a snapshot sitting on
 	// that height rather than one below it.
