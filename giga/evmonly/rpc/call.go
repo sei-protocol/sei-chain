@@ -10,16 +10,28 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/export"
+	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
-// defaultCallGasCap bounds the gas an eth_call may consume, filling in an
-// omitted gas limit and capping a caller-supplied one. It matches evmrpc's
-// simulation_gas_limit default.
+// defaultCallGasCap is the call gas cap before Osaka. It matches evmrpc's simulation_gas_limit
+// default.
 const defaultCallGasCap = 10_000_000
+
+// callGasCap returns the gas an eth_call, eth_estimateGas, eth_createAccessList or traced call may
+// use under cfg, filling in an omitted gas limit and capping a caller-supplied one: the EIP-7825
+// transaction gas cap once Osaka is scheduled, and defaultCallGasCap before.
+func callGasCap(cfg *params.ChainConfig) uint64 {
+	// Gated on Osaka being scheduled, as transaction admission is, so any transaction the node
+	// admits can be estimated.
+	if cfg.OsakaTime != nil {
+		return params.MaxTxGas
+	}
+	return defaultCallGasCap
+}
 
 type callAPI struct {
 	backend Backend
@@ -44,7 +56,7 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 	}
 	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
-	if err := args.CallDefaults(defaultCallGasCap, baseFee, chainID); err != nil {
+	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}
 	msg := args.ToMessage(baseFee, true)
