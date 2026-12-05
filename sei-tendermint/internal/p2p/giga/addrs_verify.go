@@ -18,15 +18,11 @@ func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
 	})
 }
 
-// verifyValidatorAddr checks that ann is signed by a member of epoch and that its host is routable
-// unless allowLocal is set. A signer outside epoch, or a bad signature, is a protocol violation. A
-// loopback or link-local host is errValidatorAddrRefused. Decoding has already rejected malformed
-// fields.
+// verifyValidatorAddr checks ann against epoch and that its host is routable unless allowLocal is
+// set. An announcement that atypes.VerifyValidatorAddrAnnouncement rejects is a protocol violation. A
+// loopback or link-local host is errValidatorAddrRefused.
 func verifyValidatorAddr(epoch *atypes.Epoch, ann *atypes.SignedValidatorAddrAnnouncement, allowLocal bool) error {
-	if !epoch.Committee().HasReplica(ann.Key()) {
-		return fmt.Errorf("%w: signer is not a member of epoch %v", errValidatorAddrViolation, epoch.EpochIndex())
-	}
-	if err := ann.VerifySig(); err != nil {
+	if err := atypes.VerifyValidatorAddrAnnouncement(epoch, ann); err != nil {
 		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
 	if !allowLocal && utils.IsLoopbackOrLinkLocalURL(url.URL{Host: ann.Msg().HostPort.String()}) {
