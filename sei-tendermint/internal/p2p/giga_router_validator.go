@@ -2,13 +2,16 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"golang.org/x/time/rate"
 
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
@@ -16,6 +19,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 type gigaValidatorRouter struct {
@@ -48,13 +52,14 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 		return nil, fmt.Errorf("consensus.NewState(): %w", err)
 	}
 	producerState := producer.NewState(cfg.Producer, consensusState, cfg.App)
+	validatorAddrs := giga.NewValidatorAddrs(dataState, cfg.AllowLocalAddrs)
 	logger.Info("GigaRouter initialized (validator)", "validators", len(cfg.ValidatorAddrs), "dial_interval", cfg.DialInterval, "inbound_fullnode_cap", cfg.MaxInboundFullnodePeers, "persistent_peers", len(cfg.PersistentPeerIDs))
 	return &gigaValidatorRouter{
 		GigaRouterCommon: &GigaRouterCommon{
 			cfg:             &cfg.GigaRouterCommonConfig,
 			key:             key,
 			data:            dataState,
-			service:         giga.NewService(consensusState),
+			service:         giga.NewService(consensusState, validatorAddrs),
 			poolIn:          giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
 			poolInCommittee: giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 			poolOut:         giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
@@ -66,7 +71,8 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 				ValidatorKey: utils.Some(cfg.ValidatorKey),
 				EVMRPC:       cfg.EVMRPC,
 			},
-			selfAddr: utils.Some(selfAddr),
+			selfAddr:       utils.Some(selfAddr),
+			validatorAddrs: validatorAddrs,
 
 			inboundFullnodeCount: utils.NewMutex(new(int64)),
 			inboundFullnodeCap:   int64(cfg.MaxInboundFullnodePeers),
@@ -80,6 +86,7 @@ func (r *gigaValidatorRouter) Run(ctx context.Context) error {
 		s.SpawnNamed("committeeMembers", func() error {
 			return r.runPerCommitteeMember(ctx, false, r.runCommitteePeer)
 		})
+		s.SpawnNamed("publishValidatorAddr", func() error { return r.runPublishValidatorAddr(ctx) })
 		s.SpawnNamed("consensus", func() error { return r.consensus.Run(ctx) })
 		s.SpawnNamed("producer", func() error { return r.mempool.OrPanic("validator mempool").Run(ctx) })
 		s.SpawnNamed("data", func() error { return r.data.Run(ctx) })
@@ -87,6 +94,105 @@ func (r *gigaValidatorRouter) Run(ctx context.Context) error {
 		s.SpawnNamed("service", func() error { return r.service.Run(ctx) })
 		return nil
 	})
+}
+
+// ownAddrRefresh is how long a validator waits before it publishes its address again with a new
+// version. The new version reaches a peer whose table dropped or missed the entry, which a live
+// stream does not resend at the same version.
+const ownAddrRefresh = 10 * time.Minute
+
+// runPublishValidatorAddr publishes this validator's signed address announcement each time it
+// enters an Anchor epoch, again whenever the table holds a higher version of it, and again every
+// ownAddrRefresh. Its entry is dropped from the table once it leaves, by runPerCommitteeMember.
+func (r *gigaValidatorRouter) runPublishValidatorAddr(ctx context.Context) error {
+	validatorKey := r.validatorKey.OrPanic("validator key")
+	var version uint64
+	for {
+		if _, err := r.data.Anchor().Wait(ctx, func(a data.Anchor) bool {
+			return giga.InAnchor(a, validatorKey)
+		}); err != nil {
+			return err
+		}
+		for {
+			// The version is the wall clock and is not persisted, so a restart may publish below the
+			// version of the previous run. Peers hold that one and send it back, and the next
+			// publish goes above it.
+			version = max(uint64(time.Now().UnixNano()), version+1)
+			// Read before the announcement is offered, so the wait below sees an Anchor change made during it.
+			anchor := r.data.Anchor().Load()
+			if !r.publishValidatorAddr(version) {
+				// A refusal leaves the table unchanged, and re-entry does not change it either, so the retry
+				// waits for the Anchor's first epoch index to change. The second epoch's index is always the
+				// first plus one, so it adds nothing to the comparison.
+				firstIndex := func(a data.Anchor) atypes.EpochIndex { return a.Epochs[0].EpochIndex() }
+				if _, err := r.data.Anchor().Wait(ctx, func(a data.Anchor) bool { return firstIndex(a) != firstIndex(anchor) }); err != nil {
+					return err
+				}
+				break
+			}
+			superseding, err := r.awaitOwnAddrSuperseded(ctx, version)
+			if err != nil {
+				return err
+			}
+			if superseding == 0 {
+				break
+			}
+			version = superseding
+		}
+	}
+}
+
+// awaitOwnAddrSuperseded waits until the table drops this validator's announcement, holds a version
+// above published, or ownAddrRefresh passes. It returns the held version, or 0 when the announcement
+// was dropped and the caller should publish again from the Anchor. After a refresh it returns
+// published, so the caller publishes above it.
+func (r *gigaValidatorRouter) awaitOwnAddrSuperseded(ctx context.Context, published uint64) (uint64, error) {
+	addrs := r.validatorAddrs.Subscribe()
+	validatorKey := r.validatorKey.OrPanic("validator key")
+	err := utils.WithTimeout(ctx, ownAddrRefresh, func(ctx context.Context) error {
+		_, err := addrs.Wait(ctx, func(held giga.ValidatorAddrSnapshot) bool {
+			ann, ok := held.Get(validatorKey)
+			return !ok || ann.Msg().Version > published
+		})
+		return err
+	})
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return published, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	ann, ok := addrs.Load().Get(validatorKey)
+	if !ok {
+		return 0, nil
+	}
+	return ann.Msg().Version, nil
+}
+
+// publishValidatorAddr signs this validator's address announcement at version and offers it to the
+// table under the first Anchor epoch that has this validator as a member. It returns false when the
+// table refuses the announcement, and true otherwise, including when the table already holds a newer
+// version and stores nothing.
+func (r *gigaValidatorRouter) publishValidatorAddr(version uint64) bool {
+	ann := r.signValidatorAddr(version)
+	for _, epoch := range r.data.Anchor().Load().Epochs {
+		if epoch.Committee().HasReplica(ann.Key()) {
+			return r.validatorAddrs.Receive(epoch, ann) == nil
+		}
+	}
+	return false
+}
+
+// signValidatorAddr signs the announcement of this validator's dial address, co-signed by the node key.
+func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedValidatorAddrAnnouncement {
+	self := r.selfAddr.OrPanic("validator router has no self address")
+	return r.gigaSpec.ValidatorKey.OrPanic("validator router has no validator key").SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
+		Version: version,
+		ValidatorAddr: atypes.ValidatorAddr{
+			Key:      ed25519.PublicKey(r.key.Public()),
+			HostPort: tcp.HostPort{Hostname: self.Hostname, Port: self.Port},
+		},
+	}, ed25519.SecretKey(r.key))
 }
 
 // runCommitteePeer maintains an outbound giga connection to a committee member.

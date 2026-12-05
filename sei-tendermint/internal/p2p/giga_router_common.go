@@ -48,6 +48,7 @@ type GigaRouterCommon struct {
 	signer          *abevm.Signer
 	gigaSpec        gigaHandshakeSpec
 	selfAddr        utils.Option[NodeAddress]
+	validatorAddrs  *giga.ValidatorAddrs
 
 	// inboundFullnodeCount tracks inbound connections currently served the
 	// block-sync subset. Persistent and block-sync peers do not consume it.
@@ -175,11 +176,13 @@ func (r *GigaRouterCommon) dialAndRunConn(
 		}
 		s.SpawnBg(func() error { return tcpConn.Run(ctx) })
 		hConn, err := utils.WithOptTimeout1(ctx, r.cfg.HandshakeTimeout, func(ctx context.Context) (*handshakedConn, error) {
+			gigaSpec := r.gigaSpec
+			gigaSpec.ExpectedNodeKey = utils.Some(expectedNodeKey)
 			return handshake(ctx, tcpConn, handshakeSpec{
 				NodeKey:  r.key,
 				IsServer: false,
 				SelfAddr: r.selfAddr,
-				Giga:     utils.Some(r.gigaSpec),
+				Giga:     utils.Some(gigaSpec),
 			})
 		})
 		if err != nil {
@@ -226,20 +229,34 @@ type memberSession struct {
 	addr   GigaNodeAddr
 }
 
-// validatorAddr returns the configured address for a validator.
+// validatorAddr returns the dial address of a validator: the configured address if its node is a
+// persistent peer, otherwise the gossiped address, otherwise the configured address.
 func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAddr, bool) {
-	addr, ok := r.cfg.ValidatorAddrs[validator]
-	return addr, ok
-}
-
-// inAnchorEpochs reports whether validator is a member of an epoch Anchor holds.
-func inAnchorEpochs(anchor data.Anchor, validator atypes.PublicKey) bool {
-	for _, ep := range anchor.Epochs {
-		if ep.Committee().HasReplica(validator) {
-			return true
+	configured, hasConfigured := r.cfg.ValidatorAddrs[validator]
+	if hasConfigured {
+		// The operator pinned a persistent peer by node ID, so its address stands even when the
+		// validator announces another.
+		if _, persistent := r.cfg.PersistentPeerIDs[configured.Key.NodeID()]; persistent {
+			return configured, true
 		}
 	}
-	return false
+	if addr, ok := r.validatorAddrs.Addr(validator); ok {
+		return GigaNodeAddr{Key: NodePublicKey(addr.Key), HostPort: addr.HostPort}, true
+	}
+	return configured, hasConfigured
+}
+
+// pacedSessionStart returns when a member's new session may begin its tasks: interval after the
+// member's previous session began (the zero time if none), or that session's own start if it has
+// not begun yet.
+func pacedSessionStart(prev, now time.Time, interval time.Duration) time.Time {
+	if prev.After(now) {
+		return prev
+	}
+	if next := prev.Add(interval); next.After(now) {
+		return next
+	}
+	return now
 }
 
 // stopStaleSessions stops sessions for validators outside epochs or dialing an
@@ -282,6 +299,11 @@ func (r *GigaRouterCommon) stopStaleSessions(
 func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		live := map[atypes.PublicKey]*memberSession{}
+		// unaddressed holds the members the previous pass reported as having no known address. Each pass
+		// replaces it with the members still without one, so a member that left the epochs is forgotten.
+		unaddressed := map[atypes.PublicKey]struct{}{}
+		// sessionStart holds when each member's latest session began, or is due to begin, its tasks.
+		sessionStart := map[atypes.PublicKey]time.Time{}
 		// End all sessions before the scope waits for them.
 		defer func() {
 			for _, session := range live {
@@ -293,6 +315,8 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 		epochOf := func(a data.Anchor) atypes.EpochIndex { return a.Epochs[0].EpochIndex() }
 
 		for ctx.Err() == nil {
+			addrSub := r.validatorAddrs.Subscribe()
+			addrs := addrSub.Load()
 			anchor := r.data.Anchor().Load()
 			commitEpoch := anchor.NextHeightEpoch()
 			// A member of Epochs[0] may hold the only copy of a lane block, or of
@@ -305,6 +329,20 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 			if err := r.stopStaleSessions(ctx, live, epochs); err != nil {
 				return err
 			}
+			// Gossiped addresses are kept only for Anchor members, so entries for
+			// departed members are dropped even when no session was ever started.
+			// The Anchor is read when DropNonMembers runs, not the one this pass started with: stopStaleSessions
+			// may have waited while the Anchor moved, and Receive admits against the Anchor at its own time.
+			r.validatorAddrs.DropNonMembers()
+			now := time.Now()
+			// Bounds the map to starts within the last DialInterval, so departed members do not
+			// accumulate. pacedSessionStart gives the same answer without these entries.
+			for validator, start := range sessionStart {
+				if !start.Add(r.cfg.DialInterval).After(now) {
+					delete(sessionStart, validator)
+				}
+			}
+			stillUnaddressed := map[atypes.PublicKey]struct{}{}
 			for _, ep := range epochs {
 				for lane := range ep.Committee().Lanes().All() {
 					validator := lane.Validator
@@ -313,15 +351,27 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 					}
 					addr, ok := r.validatorAddr(validator)
 					if !ok {
-						logger.Error("committee member has no configured address; not dialing", "validator", validator)
+						if _, reported := unaddressed[validator]; !reported {
+							logger.Warn("committee member has no known address; not dialing yet", "validator", validator)
+						}
+						stillUnaddressed[validator] = struct{}{}
 						continue
 					}
 					taskCtx, cancel := context.WithCancel(ctx)
 					done := make(chan struct{})
 					live[validator] = &memberSession{cancel: cancel, done: done, addr: addr}
+					// A member can announce a new address faster than DialInterval, and every node would
+					// otherwise dial the announced host at once. A session stopped before it begins hands
+					// its slot to the next, so the schedule does not drift.
+					startAt := pacedSessionStart(sessionStart[validator], now, r.cfg.DialInterval)
+					sessionStart[validator] = startAt
 					s.SpawnNamed(addr.String(), func() error {
 						defer close(done)
 						return utils.IgnoreCancel(scope.Run(taskCtx, func(ctx context.Context, ms scope.Scope) error {
+							// A session stopped while it waits never dials.
+							if err := utils.SleepUntil(ctx, startAt); err != nil {
+								return err
+							}
 							for _, task := range tasks {
 								ms.Spawn(func() error { return task(ctx, validator, addr) })
 							}
@@ -330,10 +380,12 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 					})
 				}
 			}
+			unaddressed = stillUnaddressed
 			if err := utils.WaitAny(ctx, func() bool {
 				return r.data.Anchor().Load().NextHeightEpoch().EpochIndex() != commitEpoch.EpochIndex() ||
-					epochOf(r.data.Anchor().Load()) != epochOf(anchor)
-			}, r.data.Anchor()); err != nil {
+					epochOf(r.data.Anchor().Load()) != epochOf(anchor) ||
+					!addrSub.Load().Same(addrs)
+			}, r.data.Anchor(), addrSub); err != nil {
 				return err
 			}
 		}
@@ -351,7 +403,7 @@ func (r *GigaRouterCommon) runUntilMembershipChange(
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error {
 			if _, err := r.data.Anchor().Wait(ctx, func(anchor data.Anchor) bool {
-				return !inAnchorEpochs(anchor, validator)
+				return !giga.InAnchor(anchor, validator)
 			}); err != nil {
 				return utils.IgnoreCancel(err)
 			}
@@ -369,7 +421,7 @@ func (r *GigaRouterCommon) runInboundConn(ctx context.Context, hConn *handshaked
 	if !ok {
 		return fmt.Errorf("not a SeiGiga connection")
 	}
-	if validator, ok := gigaHS.Validator.Get(); ok && inAnchorEpochs(r.data.Anchor().Load(), validator.auth.Key()) {
+	if validator, ok := gigaHS.Validator.Get(); ok && giga.InAnchor(r.data.Anchor().Load(), validator.auth.Key()) {
 		return r.runInboundValidator(ctx, hConn, validator)
 	}
 	return r.runInboundFullnode(ctx, hConn)

@@ -83,8 +83,9 @@ func TestHandshakeAuthenticatesValidatorAuth(t *testing.T) {
 				SelfAddr: utils.Some(selfAddrs[1]),
 				NodeKey:  nodeKeys[1],
 				Giga: utils.Some(gigaHandshakeSpec{
-					ValidatorKey: utils.Some(validatorKeys[1]),
-					EVMRPC:       testEVMRPCURL(),
+					ValidatorKey:    utils.Some(validatorKeys[1]),
+					EVMRPC:          testEVMRPCURL(),
+					ExpectedNodeKey: utils.Some(nodeKeys[0].Public()),
 				}),
 			},
 		})
@@ -120,7 +121,9 @@ func TestHandshakeAcceptsFullnodeWithoutClaim(t *testing.T) {
 			},
 			{
 				NodeKey: fullnodeNode,
-				Giga:    utils.Some(gigaHandshakeSpec{}),
+				Giga: utils.Some(gigaHandshakeSpec{
+					ExpectedNodeKey: utils.Some(validatorNode.Public()),
+				}),
 			},
 		})
 	require.False(t, got[0].msg.Giga.OrPanic("missing giga handshake").Validator.IsPresent())
@@ -138,9 +141,11 @@ func TestHandshakeAuthenticatesGigaValidatorOnNonGiga(t *testing.T) {
 			if isServer {
 				gigaIndex = 0
 			}
+			// End 0 is the server, so a giga dialer names it.
 			specs[gigaIndex].Giga = utils.Some(gigaHandshakeSpec{
-				ValidatorKey: utils.Some(validatorKey),
-				EVMRPC:       testEVMRPCURL(),
+				ValidatorKey:    utils.Some(validatorKey),
+				EVMRPC:          testEVMRPCURL(),
+				ExpectedNodeKey: utils.Some(specs[0].NodeKey.Public()),
 			})
 			got := handshakePairIn(t, specs)
 			peer := got[1-gigaIndex]
@@ -217,10 +222,54 @@ func TestHandshakeAcceptsClaimWithoutSelfAddr(t *testing.T) {
 			},
 			{
 				NodeKey: nodeKeys[1],
-				Giga:    utils.Some(gigaHandshakeSpec{}),
+				Giga: utils.Some(gigaHandshakeSpec{
+					ExpectedNodeKey: utils.Some(nodeKeys[0].Public()),
+				}),
 			},
 		})
 	require.Equal(t, validatorKey.Public(), got[1].msg.Giga.OrPanic("missing giga handshake").Validator.OrPanic("missing claim").auth.Key())
+}
+
+// A dialer that expects another node is refused by the node it reached, during the handshake.
+func TestHandshakeRefusesUnexpectedNodeKey(t *testing.T) {
+	rng := utils.TestRng()
+	reached := makeKey(rng)
+	dialer := makeKey(rng)
+	other := makeKey(rng)
+	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		_, err := handshakePair(ctx, s, [2]handshakeSpec{
+			{NodeKey: reached},
+			{NodeKey: dialer, Giga: utils.Some(gigaHandshakeSpec{ExpectedNodeKey: utils.Some(other.Public())})},
+		})
+		return err
+	})
+	require.Error(t, err)
+}
+
+// A giga dialer that sends no expected node key is refused by the node it reached.
+func TestHandshakeRefusesMissingExpectedNodeKey(t *testing.T) {
+	rng := utils.TestRng()
+	reached := makeKey(rng)
+	dialer := makeKey(rng)
+	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		_, err := handshakePair(ctx, s, [2]handshakeSpec{
+			{NodeKey: reached},
+			{NodeKey: dialer, Giga: utils.Some(gigaHandshakeSpec{})},
+		})
+		return err
+	})
+	require.ErrorIs(t, err, errMissingExpectedNodeKey)
+}
+
+func TestHandshakeAcceptsExpectedNodeKey(t *testing.T) {
+	rng := utils.TestRng()
+	reached := makeKey(rng)
+	dialer := makeKey(rng)
+	got := handshakePairIn(t, [2]handshakeSpec{
+		{NodeKey: reached},
+		{NodeKey: dialer, Giga: utils.Some(gigaHandshakeSpec{ExpectedNodeKey: utils.Some(reached.Public())})},
+	})
+	require.Equal(t, dialer.Public(), got[0].msg.NodeAuth.Key())
 }
 
 func TestHandshakeValidatorLoopback(t *testing.T) {
@@ -229,8 +278,9 @@ func TestHandshakeValidatorLoopback(t *testing.T) {
 		nodeKey := makeKey(rng)
 		validatorKey := atypes.GenSecretKey(rng)
 		gs := gigaHandshakeSpec{
-			ValidatorKey: utils.Some(validatorKey),
-			EVMRPC:       testEVMRPCURL(),
+			ValidatorKey:    utils.Some(validatorKey),
+			EVMRPC:          testEVMRPCURL(),
+			ExpectedNodeKey: utils.Some(nodeKey.Public()),
 		}
 		got := handshakePairIn(t,
 			[2]handshakeSpec{
@@ -262,8 +312,9 @@ func TestHandshakeValidatorLoopback(t *testing.T) {
 			spec := handshakeSpec{
 				NodeKey: nodeKey,
 				Giga: utils.Some(gigaHandshakeSpec{
-					ValidatorKey: utils.Some(validatorKey),
-					EVMRPC:       testEVMRPCURL(),
+					ValidatorKey:    utils.Some(validatorKey),
+					EVMRPC:          testEVMRPCURL(),
+					ExpectedNodeKey: utils.Some(nodeKey.Public()),
 				}),
 				IsServer: isServer,
 			}

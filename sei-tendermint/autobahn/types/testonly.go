@@ -3,6 +3,7 @@ package types
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 // testViewTimeout is the genesis view timeout. The accepted range is
@@ -82,6 +84,24 @@ func GetChallenge(rng utils.Rng) Challenge {
 		SessionKey: SessionKey(utils.GenBytes(rng, len(SessionKey{}))),
 		IsServer:   utils.GenBool(rng),
 	}
+}
+
+// GenSignedValidatorAddrAnnouncement generates a random SignedValidatorAddrAnnouncement, signed by a
+// random validator and co-signed by the node key it announces. The hostname is within the size limit
+// of the wire format.
+func GenSignedValidatorAddrAnnouncement(rng utils.Rng) *SignedValidatorAddrAnnouncement {
+	node := ed25519.TestSecretKey(utils.GenBytes(rng, 32))
+	msg := ValidatorAddrAnnouncement{
+		Version: rng.Uint64(),
+		ValidatorAddr: ValidatorAddr{
+			Key: node.Public(),
+			HostPort: tcp.HostPort{
+				Hostname: utils.GenString(rng, 1+rng.Intn(maxHostnameLen)),
+				Port:     utils.Clamp[uint16](1 + rng.Intn(math.MaxUint16)),
+			},
+		},
+	}
+	return GenSecretKey(rng).SignValidatorAddr(msg, node)
 }
 
 // GenNodeID generates a random NodeID.

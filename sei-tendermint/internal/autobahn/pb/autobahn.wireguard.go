@@ -171,6 +171,22 @@ func (*SignedChallenge) MaxSize() int {
 	return 142
 }
 
+func (*ValidatorAddrAnnouncement) MaxSize() int {
+	return 315
+}
+
+func (*HostPort) MaxSize() int {
+	return 267
+}
+
+func (*NodeSignature) MaxSize() int {
+	return 66
+}
+
+func (*SignedValidatorAddrAnnouncement) MaxSize() int {
+	return 490
+}
+
 func init() {
 	// Register the wireguard.Schema generated for autobahn.Timestamp.
 	runtime.MustRegister[*Timestamp](runtime.Schema{
@@ -382,6 +398,7 @@ func init() {
 		6:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*TimeoutVote]())},
 		7:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppProposal]())},
 		13: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Challenge]())},
+		14: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddrAnnouncement]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.SignedProposal.
@@ -488,6 +505,31 @@ func init() {
 	runtime.MustRegister[*SignedChallenge](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Challenge]())},
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.ValidatorAddrAnnouncement.
+	runtime.MustRegister[*ValidatorAddrAnnouncement](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1, MaxSize: 32},
+		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*HostPort]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.HostPort.
+	runtime.MustRegister[*HostPort](runtime.Schema{
+		1: {MaxCount: 1, MaxSize: 253},
+		2: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.NodeSignature.
+	runtime.MustRegister[*NodeSignature](runtime.Schema{
+		1: {MaxCount: 1, MaxSize: 64},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.SignedValidatorAddrAnnouncement.
+	runtime.MustRegister[*SignedValidatorAddrAnnouncement](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddrAnnouncement]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
+		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*NodeSignature]())},
 	})
 
 }
