@@ -13,10 +13,11 @@ import (
 
 func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
 	rng := utils.TestRng()
+	node := addrNodeKey(rng)
 	ann := types.ValidatorAddrAnnouncement{
 		Version: 7,
 		ValidatorAddr: types.ValidatorAddr{
-			Key:      addrKey(rng),
+			Key:      node.Public(),
 			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
 		},
 	}
@@ -25,7 +26,7 @@ func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
 		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{Epoch: epoch}))
 		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{
 			Epoch:        epoch,
-			Announcement: utils.Some(types.GenSecretKey(rng).Sign(ann)),
+			Announcement: utils.Some(types.GenSecretKey(rng).SignValidatorAddr(ann, node)),
 		}))
 	}
 }
