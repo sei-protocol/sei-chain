@@ -354,3 +354,66 @@ func TestGetBlockReceiptsReadsEachBlockOnce(t *testing.T) {
 	require.ErrorIs(t, err, errBlockReceiptsPruned)
 	require.Equal(t, 2, reads)
 }
+
+// headerOnlyBackend answers block headers and fails any read of a block's transactions.
+type headerOnlyBackend struct {
+	*testBackend
+	header abevm.EvmBlockHeader
+}
+
+var errBlockBodyRead = errors.New("block body read")
+
+func (b headerOnlyBackend) BlockByNumber(context.Context, utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
+	return utils.None[*abevm.EvmBlock](), errBlockBodyRead
+}
+
+func (b headerOnlyBackend) BlockByHash(context.Context, common.Hash) (utils.Option[*abevm.EvmBlock], error) {
+	return utils.None[*abevm.EvmBlock](), errBlockBodyRead
+}
+
+func (b headerOnlyBackend) BlockHeaderByNumber(context.Context, utils.Option[int64]) (utils.Option[abevm.EvmBlockHeader], error) {
+	return utils.Some(b.header), nil
+}
+
+func (b headerOnlyBackend) BlockHeaderByHash(hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
+	if hash != b.header.Hash {
+		return utils.None[abevm.EvmBlockHeader](), nil
+	}
+	return utils.Some(b.header), nil
+}
+
+func TestGetBlockReceiptsReadsOnlyTheBlockHeader(t *testing.T) {
+	block, _, _, store := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	backend := headerOnlyBackend{
+		testBackend: &testBackend{blockNumber: func() uint64 { return 9 }},
+		header:      block.Header(),
+	}
+	api := &blockAPI{backend: backend, store: store}
+
+	for _, arg := range []ethrpc.BlockNumberOrHash{
+		ethrpc.BlockNumberOrHashWithNumber(9),
+		ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber),
+		ethrpc.BlockNumberOrHashWithHash(block.Hash, false),
+	} {
+		encoded, err := api.GetBlockReceipts(t.Context(), arg)
+		require.NoError(t, err)
+		for _, raw := range decodeBlockReceipts(t, encoded) {
+			var receipt struct{ BlockHash common.Hash }
+			require.NoError(t, json.Unmarshal(raw, &receipt))
+			require.Equal(t, block.Hash, receipt.BlockHash)
+		}
+		require.Len(t, decodeBlockReceipts(t, encoded), 2)
+	}
+
+	unknown, err := api.GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithHash(common.HexToHash("0x01"), false))
+	require.NoError(t, err)
+	require.Nil(t, unknown)
+
+	// A store that cannot read a block's receipts at once still needs the block's transactions.
+	api = &blockAPI{backend: backend, store: stubBlockReceiptsStore{ReceiptStore: store,
+		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+			return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
+		}}}
+	_, err = api.GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
+	require.ErrorIs(t, err, errBlockBodyRead)
+}

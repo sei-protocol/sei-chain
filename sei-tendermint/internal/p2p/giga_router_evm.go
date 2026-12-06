@@ -17,27 +17,51 @@ import (
 // BlockByNumber returns a finalized EVM block at height, or the latest servable height when omitted.
 // Future heights return None; pruned or unrepresentable heights return ErrPruned.
 func (r *GigaRouterCommon) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
+	found, err := r.roadBlockByNumber(ctx, height)
+	if err != nil {
+		return utils.None[*abevm.EvmBlock](), err
+	}
+	block, ok := found.Get()
+	if !ok {
+		return utils.None[*abevm.EvmBlock](), nil
+	}
+	return r.evmBlock(block)
+}
+
+// BlockHeaderByNumber returns the header of the finalized block at height as BlockByNumber resolves it,
+// without reading the block's transactions.
+func (r *GigaRouterCommon) BlockHeaderByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[abevm.EvmBlockHeader], error) {
+	found, err := r.roadBlockByNumber(ctx, height)
+	if err != nil {
+		return utils.None[abevm.EvmBlockHeader](), err
+	}
+	return found.Map(evmBlockHeader), nil
+}
+
+// roadBlockByNumber returns the finalized road block at height, or the latest servable one when omitted.
+// Future heights return None; pruned or unrepresentable heights return ErrPruned.
+func (r *GigaRouterCommon) roadBlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*atypes.RoadBlock], error) {
 	latest := r.cfg.App.EvmBlockNumber().Load()
 	resolved := height.Or(latest)
 	if !height.IsPresent() && resolved <= 0 {
-		return utils.None[*abevm.EvmBlock](), nil
+		return utils.None[*atypes.RoadBlock](), nil
 	}
 	if resolved > latest {
-		return utils.None[*abevm.EvmBlock](), nil
+		return utils.None[*atypes.RoadBlock](), nil
 	}
 	n, ok := utils.SafeCast[atypes.RoadHeight](resolved)
 	if !ok {
-		return utils.None[*abevm.EvmBlock](), abevm.ErrPruned
+		return utils.None[*atypes.RoadBlock](), abevm.ErrPruned
 	}
 	block, err := r.data.RoadBlock(ctx, n)
 	if err != nil {
 		// The active lower bound lives in the block store's prune watermark.
 		if errors.Is(err, atypes.ErrPruned) {
-			return utils.None[*abevm.EvmBlock](), abevm.ErrPruned
+			return utils.None[*atypes.RoadBlock](), abevm.ErrPruned
 		}
-		return utils.None[*abevm.EvmBlock](), fmt.Errorf("data.RoadBlock(%v): %w", n, err)
+		return utils.None[*atypes.RoadBlock](), fmt.Errorf("data.RoadBlock(%v): %w", n, err)
 	}
-	return r.evmBlock(block)
+	return utils.Some(block), nil
 }
 
 // EvmWaitForBlock waits for a queryable block at height.
@@ -70,6 +94,27 @@ func (r *GigaRouterCommon) BlockByHash(ctx context.Context, hash common.Hash) (u
 		return utils.None[*abevm.EvmBlock](), nil
 	}
 	return r.evmBlock(b)
+}
+
+// BlockHeaderByHash returns the header of the finalized block with hash, or None when unknown,
+// without reading the block's transactions.
+func (r *GigaRouterCommon) BlockHeaderByHash(hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
+	block, err := r.data.RoadBlockByHash(atypes.RoadBlockHeaderHash(hash))
+	if err != nil {
+		return utils.None[abevm.EvmBlockHeader](), fmt.Errorf("data.RoadBlockByHash: %w", err)
+	}
+	return block.Map(evmBlockHeader), nil
+}
+
+// evmBlockHeader returns block's header as EVM RPCs present it.
+func evmBlockHeader(block *atypes.RoadBlock) abevm.EvmBlockHeader {
+	header := block.Header()
+	return abevm.EvmBlockHeader{
+		Hash:       common.Hash(header.Hash()),
+		ParentHash: common.Hash(header.ParentHash().Or(atypes.RoadBlockHeaderHash{})),
+		Height:     header.Height(),
+		Time:       header.Timestamp(),
+	}
 }
 
 // evmBlock returns block with its receipt-backed transactions in execution order.

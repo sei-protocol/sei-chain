@@ -124,6 +124,20 @@ type EvmBlock struct {
 	Txs        []RawTx
 }
 
+// EvmBlockHeader identifies a finalized block without its transactions.
+type EvmBlockHeader struct {
+	// ParentHash is zero for the first road block.
+	ParentHash common.Hash
+	Hash       common.Hash
+	Height     types.RoadHeight
+	Time       time.Time
+}
+
+// Header returns the block without its transactions.
+func (b *EvmBlock) Header() EvmBlockHeader {
+	return EvmBlockHeader{ParentHash: b.ParentHash, Hash: b.Hash, Height: b.Height, Time: b.Time}
+}
+
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.
 // A nil baseFee means zero; an invalid base fee or transaction fee returns false.
 func (tx EvmTx) EffectiveGasTip(baseFee *big.Int) (uint256.Int, bool) {
