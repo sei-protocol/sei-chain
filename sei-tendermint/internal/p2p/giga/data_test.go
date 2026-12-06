@@ -390,9 +390,9 @@ func TestFullCommitQCStreamRejectsOutOfOrderIndexes(t *testing.T) {
 	}
 }
 
-// testAppQCChain makes node hold the blocks of qcs and an AppProposal for each of them,
+// pushBlocksAndAppHashes makes node hold the blocks of qcs and an AppProposal for each of them,
 // and returns the AppQC of each AppProposal. The node does not hold the returned AppQCs.
-func testAppQCChain(t *testing.T, rng utils.Rng, node *testNode, keys []types.SecretKey, qcs []*types.FullCommitQC, blocks [][]*types.LaneBlock) []*types.AppQC {
+func pushBlocksAndAppHashes(t *testing.T, rng utils.Rng, node *testNode, keys []types.SecretKey, qcs []*types.FullCommitQC, blocks [][]*types.LaneBlock) []*types.AppQC {
 	t.Helper()
 	appQCs := make([]*types.AppQC, 0, len(qcs))
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -416,30 +416,46 @@ func testAppQCChain(t *testing.T, rng utils.Rng, node *testNode, keys []types.Se
 	return appQCs
 }
 
-// A check that rejects every height other than the next one would pass the reject test below.
-// This test tells that check apart from the forward-only check.
-func TestAppQCStreamAcceptsSkippedHeights(t *testing.T) {
+func TestAppQCStreamAcceptsHeldAndSkippedHeights(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 1)
 	node := newTestEnv(registry).AddNode(t, keys[0])
 	qcs, blocks := testQCChain(rng, registry.MustEpoch(0), keys, 3)
-	appQCs := testAppQCChain(t, rng, node, keys, qcs, blocks)
+	appQCs := pushBlocksAndAppHashes(t, rng, node, keys, qcs, blocks)
+	outOfOrder := fetchCount(resAppQC, "out_of_order")
 	err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		serverConn, clientConn := conn.NewTestConn()
 		server := rpc.NewServer[API]()
 		client := rpc.NewClient[API]()
 		s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, server.Run(ctx, serverConn)) })
 		s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, client.Run(ctx, clientConn)) })
-		// The server sends appQCs[0], the requested height, then appQCs[2], which skips appQCs[1].
-		s.SpawnBg(func() error { return serveAppQCs(ctx, server, []*types.AppQC{appQCs[0], appQCs[2]}) })
-		// Another writer fills the height that the stream skips. The push waits until appQCs[0] is stored.
-		s.Spawn(func() error { return node.data.PushAppQC(ctx, appQCs[1]) })
+		s.SpawnBg(func() error {
+			return utils.IgnoreAfterCancel(ctx, StreamAppQCs.Serve(ctx, server, func(ctx context.Context, stream rpc.Stream[*apb.AppQC, *pb.StreamAppQCsReq]) error {
+				// The request shows that the client fixed appQCs[0] as the next AppQC of this stream.
+				if _, err := stream.Recv(ctx); err != nil {
+					return fmt.Errorf("stream.Recv(): %w", err)
+				}
+				// Another writer delivers appQCs[0] and appQCs[1] before this stream sends an AppQC.
+				for _, appQC := range appQCs[:2] {
+					if err := node.data.PushAppQC(ctx, appQC); err != nil {
+						return fmt.Errorf("PushAppQC(): %w", err)
+					}
+				}
+				// The stream sends appQCs[0], which the node now holds.
+				if err := stream.Send(ctx, types.AppQCConv.Encode(appQCs[0])); err != nil {
+					return fmt.Errorf("stream.Send(): %w", err)
+				}
+				// The stream skips appQCs[1]. Returning closes the stream.
+				return stream.Send(ctx, types.AppQCConv.Encode(appQCs[2]))
+			}))
+		})
 		// The client under test.
 		return node.service.clientStreamAppQCs(ctx, client)
 	})
 	// The stream ended because the server closed it, not because the client rejected an AppQC.
 	require.ErrorIs(t, err, mux.ErrRemoteClosed)
+	require.Equal(t, outOfOrder, fetchCount(resAppQC, "out_of_order"))
 	// The node holds appQCs[0] to appQCs[2].
 	require.Equal(t, qcs[2].Height()+1, node.data.NextAppQC())
 }
@@ -467,7 +483,7 @@ func TestAppQCStreamRejectsOutOfOrderHeights(t *testing.T) {
 			registry, keys := epoch.GenRegistry(rng, 1)
 			node := newTestEnv(registry).AddNode(t, keys[0])
 			qcs, blocks := testQCChain(rng, registry.MustEpoch(0), keys, 3)
-			appQCs := testAppQCChain(t, rng, node, keys, qcs, blocks)
+			appQCs := pushBlocksAndAppHashes(t, rng, node, keys, qcs, blocks)
 			// These AppQCs move the node's NextAppQC(), so they set the height that the client requests.
 			for _, i := range tc.pushed {
 				require.NoError(t, node.data.PushAppQC(ctx, appQCs[i]))
