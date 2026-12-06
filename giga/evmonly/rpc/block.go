@@ -179,16 +179,18 @@ func (api *blockAPI) resolveBlockByNumber(ctx context.Context, number ethrpc.Blo
 	if err != nil {
 		return nil, err
 	}
+	return api.fetchBlock(ctx, api.blockHeight(ctx, kind, number))
+}
+
+// blockHeight returns the height number of the given kind names, or None for the latest committed block.
+func (api *blockAPI) blockHeight(ctx context.Context, kind blockNumberKind, number ethrpc.BlockNumber) utils.Option[int64] {
 	switch kind {
 	case headBlock:
-		if head, ok := pinnedHead(ctx).Get(); ok {
-			return api.fetchBlock(ctx, utils.Some(head))
-		}
-		return api.fetchBlock(ctx, utils.None[int64]())
+		return pinnedHead(ctx)
 	case earliestBlock:
-		return api.fetchBlock(ctx, utils.Some(earliestRetainedHeight(api.backend, api.store)))
+		return utils.Some(earliestRetainedHeight(api.backend, api.store))
 	}
-	return api.fetchBlock(ctx, utils.Some(number.Int64()))
+	return utils.Some(number.Int64())
 }
 
 // fetchBlock returns the block at height, or the latest committed block when height is omitted.
@@ -417,19 +419,30 @@ func blockGasUsed(ctx context.Context, store receiptdb.ReceiptStore, block *abev
 
 // loadBackendBlock returns a block or an error identifying an invalid, future, or pruned height.
 func loadBackendBlock(ctx context.Context, backend Backend, height utils.Option[int64]) (*abevm.EvmBlock, error) {
+	return loadFromBackend(ctx, backend, height, backend.BlockByNumber)
+}
+
+// loadFromBackend returns what read finds at height, or an error identifying an invalid, future, or pruned height.
+func loadFromBackend[T any](
+	ctx context.Context,
+	backend Backend,
+	height utils.Option[int64],
+	read func(context.Context, utils.Option[int64]) (utils.Option[T], error),
+) (T, error) {
+	var none T
 	if h, ok := height.Get(); ok && h <= 0 {
-		return nil, &invalidParamsError{error: fmt.Errorf("%w (requested height: %d)", errZeroOrNegativeHeight, h)}
+		return none, &invalidParamsError{error: fmt.Errorf("%w (requested height: %d)", errZeroOrNegativeHeight, h)}
 	}
-	found, err := backend.BlockByNumber(ctx, height)
+	found, err := read(ctx, height)
 	if err != nil {
 		if errors.Is(err, abevm.ErrPruned) && !height.IsPresent() {
 			height = utils.Some(backend.EvmBlockNumber().Load())
 		}
-		return nil, translateBlockError(err, height)
+		return none, translateBlockError(err, height)
 	}
 	block, ok := found.Get()
 	if !ok {
-		return nil, errBlockAboveHead
+		return none, errBlockAboveHead
 	}
 	return block, nil
 }

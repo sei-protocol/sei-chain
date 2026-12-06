@@ -105,6 +105,16 @@ func (b *testBackend) BlockByHash(ctx context.Context, hash common.Hash) (utils.
 	return optionalTestBlock(result, err)
 }
 
+func (b *testBackend) BlockHeaderByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[abevm.EvmBlockHeader], error) {
+	block, err := b.BlockByNumber(ctx, height)
+	return block.Map((*abevm.EvmBlock).Header), err
+}
+
+func (b *testBackend) BlockHeaderByHash(hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
+	block, err := b.BlockByHash(context.Background(), hash)
+	return block.Map((*abevm.EvmBlock).Header), err
+}
+
 func optionalTestBlock(block *abevm.EvmBlock, err error) (utils.Option[*abevm.EvmBlock], error) {
 	if err != nil || block == nil {
 		return utils.None[*abevm.EvmBlock](), err

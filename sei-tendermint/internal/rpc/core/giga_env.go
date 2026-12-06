@@ -24,6 +24,11 @@ func (env *GigaEnvironment) BlockByNumber(ctx context.Context, height utils.Opti
 	return env.Router.BlockByNumber(ctx, height)
 }
 
+// BlockHeaderByNumber returns the header of the block BlockByNumber returns for height.
+func (env *GigaEnvironment) BlockHeaderByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[abevm.EvmBlockHeader], error) {
+	return env.Router.BlockHeaderByNumber(ctx, height)
+}
+
 // EvmWaitForBlock waits for a queryable block at height.
 func (env *GigaEnvironment) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
 	return env.Router.EvmWaitForBlock(ctx, height)
@@ -32,6 +37,11 @@ func (env *GigaEnvironment) EvmWaitForBlock(ctx context.Context, height int64) (
 // BlockByHash returns the finalized EVM block with hash, or None when unknown.
 func (env *GigaEnvironment) BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error) {
 	return env.Router.BlockByHash(ctx, hash)
+}
+
+// BlockHeaderByHash returns the header of the finalized EVM block with hash, or None when unknown.
+func (env *GigaEnvironment) BlockHeaderByHash(hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
+	return env.Router.BlockHeaderByHash(hash)
 }
 
 // InsertTx submits input to its sender's shard and returns the transaction hash.

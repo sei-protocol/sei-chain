@@ -47,6 +47,10 @@ type Backend interface {
 	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.
 	BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error)
 	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
+	// BlockHeaderByNumber returns the header of the block BlockByNumber returns for height.
+	BlockHeaderByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[abevm.EvmBlockHeader], error)
+	// BlockHeaderByHash returns the header of the block BlockByHash returns for hash.
+	BlockHeaderByHash(hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error)
 	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
 	EvmBalance(address common.Address) uint256.Int
 	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)

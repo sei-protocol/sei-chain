@@ -228,6 +228,21 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			if err := utils.TestDiff(rb, rbh); err != nil {
 				return fmt.Errorf("router[%v].BlockByHash(%x) differs from BlockByNumber(%v): %w", i, rb.Hash, committed, err)
 			}
+			// Both header lookups return the block's header.
+			headerByNumber, err := giga.BlockHeaderByNumber(ctx, utils.Some(committed))
+			if err != nil {
+				return fmt.Errorf("router[%v].BlockHeaderByNumber(%v): %w", i, committed, err)
+			}
+			if err := utils.TestDiff(utils.Some(rb.Header()), headerByNumber); err != nil {
+				return fmt.Errorf("router[%v].BlockHeaderByNumber(%v): %w", i, committed, err)
+			}
+			headerByHash, err := giga.BlockHeaderByHash(rb.Hash)
+			if err != nil {
+				return fmt.Errorf("router[%v].BlockHeaderByHash(%x): %w", i, rb.Hash, err)
+			}
+			if err := utils.TestDiff(utils.Some(rb.Header()), headerByHash); err != nil {
+				return fmt.Errorf("router[%v].BlockHeaderByHash(%x): %w", i, rb.Hash, err)
+			}
 		}
 		// Payload.Txs round-trips: for every retained block, the txs the
 		// data layer holds (RoadBlock.Txs()) must equal the txs
