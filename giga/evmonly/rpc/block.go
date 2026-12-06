@@ -59,6 +59,8 @@ func translateBlockError(err error, height utils.Option[int64]) error {
 type blockAPI struct {
 	backend Backend
 	store   receiptdb.ReceiptStore
+	// receipts holds the encoded eth_getBlockReceipts results of recently requested blocks.
+	receipts blockReceiptsCache
 }
 
 // GetBlockByNumber returns the block for number, nil for a future height, or an

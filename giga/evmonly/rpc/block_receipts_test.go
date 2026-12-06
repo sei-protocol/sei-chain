@@ -313,3 +313,44 @@ func TestGetBlockReceiptsEndToEnd(t *testing.T) {
 	require.ErrorAs(t, err, &rpcErr)
 	require.Equal(t, -32602, rpcErr.ErrorCode())
 }
+
+// TestGetBlockReceiptsReadsEachBlockOnce checks that repeated requests for a block share one
+// store read, that a failed read is retried, and that a retained block is still refused once
+// its receipts are pruned.
+func TestGetBlockReceiptsReadsEachBlockOnce(t *testing.T) {
+	block, _, _, memory := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	backend := &testBackend{
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return block, nil
+		},
+		blockNumber: func() uint64 { return 9 },
+	}
+	readErr := errors.New("block receipts unavailable")
+	var reads int
+	floors := &floorReceiptStore{ReceiptStore: memory, floors: []int64{0}}
+	store := stubBlockReceiptsStore{ReceiptStore: floors,
+		blockReceipts: func(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+			reads++
+			if reads == 1 {
+				return utils.None[[]receipttypes.ReceiptRecord](), readErr
+			}
+			return memory.GetBlockReceipts(blockNumber)
+		}}
+	api := &blockAPI{backend: backend, store: store}
+	arg := ethrpc.BlockNumberOrHashWithNumber(9)
+
+	_, err := api.GetBlockReceipts(t.Context(), arg)
+	require.ErrorIs(t, err, readErr)
+	first, err := api.GetBlockReceipts(t.Context(), arg)
+	require.NoError(t, err)
+	require.Len(t, decodeBlockReceipts(t, first), 2)
+	second, err := api.GetBlockReceipts(t.Context(), arg)
+	require.NoError(t, err)
+	require.Equal(t, string(first), string(second))
+	require.Equal(t, 2, reads)
+
+	floors.floors = []int64{10}
+	_, err = api.GetBlockReceipts(t.Context(), arg)
+	require.ErrorIs(t, err, errBlockReceiptsPruned)
+	require.Equal(t, 2, reads)
+}
