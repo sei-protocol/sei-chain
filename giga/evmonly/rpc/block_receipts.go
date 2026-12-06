@@ -15,6 +15,8 @@ import (
 var (
 	errBlockReceiptsNoBlock = errors.New("eth_getBlockReceipts requires a block number or hash")
 	errBlockReceiptsPruned  = errors.New("eth_getBlockReceipts block receipts are pruned")
+	// errBlockReceiptsLoadAborted is what readers waiting on a load that panicked observe.
+	errBlockReceiptsLoadAborted = errors.New("eth_getBlockReceipts load aborted")
 )
 
 // GetBlockReceipts returns the receipts stored for a finalized block, in
@@ -32,7 +34,15 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	if _, latest := indexedRange(ctx, api.backend, api.store); height > latest {
 		return nil, nil
 	}
-	records, err := blockReceiptRecords(ctx, api.store, block)
+	// Receipts of a finalized block never change, so every reader of a block shares one encoding.
+	encoded, err := api.receipts.get(ctx, block.Hash, func() (json.RawMessage, error) {
+		records, err := blockReceiptRecords(ctx, api.store, block)
+		if err != nil {
+			return nil, err
+		}
+		// Encoding receipts directly costs a fraction of marshalling one map per receipt.
+		return appendBlockReceiptsJSON(make([]byte, 0, blockReceiptsJSONLen(records)), records, block.Hash), nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -40,8 +50,7 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	if earliest, _ := indexedRange(ctx, api.backend, api.store); height < earliest {
 		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", errBlockReceiptsPruned, height, earliest)
 	}
-	// Encoding receipts directly costs a fraction of marshalling one map per receipt.
-	return appendBlockReceiptsJSON(make([]byte, 0, blockReceiptsJSONLen(records)), records, block.Hash), nil
+	return encoded, nil
 }
 
 // resolveReceiptsBlock returns the block blockNrOrHash names, or a nil block
