@@ -19,7 +19,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 )
@@ -198,7 +197,7 @@ func testSei(n int64) hexutil.U256 {
 func stakedAutobahnFileConfig() AutobahnFileConfig {
 	fc := governedAutobahnFileConfig()
 	for i := range fc.Validators {
-		fc.Validators[i].ValidatorKey = utils.OrPanic1(atypes.SecretKeyFromED25519(ed25519.TestSecretKey([]byte{byte(i)}), atypes.TestSigDomain)).Public()
+		fc.Validators[i].ValidatorKey = atypes.TestSecretKey(atypes.NodeID([]byte{byte(i)})).Public()
 		fc.Validators[i].EVMStake = utils.Some(EVMGenesisStake{
 			Operator:          common.BigToAddress(big.NewInt(int64(0xa1 + i))),
 			SelfDelegation:    testSei(int64(30 - 10*i)),
