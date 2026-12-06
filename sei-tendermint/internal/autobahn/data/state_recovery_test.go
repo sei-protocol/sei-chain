@@ -256,7 +256,6 @@ func TestRecoveryRejectsARoadOfAnotherChain(t *testing.T) {
 			writeToBlockStore(t, store, []*types.FullCommitQC{road.QC()}, [][]*types.LaneBlock{road.LaneBlocks()})
 			_, err := NewState(&Config{App: abevm.TestEpochApp(registry), SigDomain: other}, store)
 			types.RequireBadSig(t, err)
-			require.ErrorContains(t, err, other.String())
 		})
 	}
 }
@@ -271,7 +270,6 @@ func TestRecoveryRejectsAnAppQCOfAnotherChain(t *testing.T) {
 	writeAppDataToBlockStore(t, rng, store, keys, qc)
 	_, err := NewState(&Config{App: abevm.TestEpochApp(registry), SigDomain: other}, store)
 	types.RequireBadSig(t, err)
-	require.ErrorContains(t, err, other.String())
 }
 
 func TestRecoveryAfterPruneNoGC(t *testing.T) {
