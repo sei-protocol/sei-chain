@@ -48,7 +48,19 @@ func (tx *txSpec) transaction() *ethtypes.Transaction {
 
 func (tx *txSpec) transactionWithGasPrice(price *big.Int) *ethtypes.Transaction {
 	encoded := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
-	unsigned := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: tx.Nonce, Gas: tx.GasWanted, GasPrice: price, Data: encoded})
+	return tx.signTransaction(&ethtypes.LegacyTx{Nonce: tx.Nonce, Gas: tx.GasWanted, GasPrice: price, Data: encoded})
+}
+
+func (tx *txSpec) transactionWithFeeCaps(tip, fee uint64) *ethtypes.Transaction {
+	encoded := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
+	return tx.signTransaction(&ethtypes.DynamicFeeTx{
+		ChainID: big.NewInt(1), Nonce: tx.Nonce, Gas: tx.GasWanted,
+		GasTipCap: new(big.Int).SetUint64(tip), GasFeeCap: new(big.Int).SetUint64(fee), Data: encoded,
+	})
+}
+
+func (tx *txSpec) signTransaction(data ethtypes.TxData) *ethtypes.Transaction {
+	unsigned := ethtypes.NewTx(data)
 	key := utils.OrPanic1(crypto.ToECDSA(tx.SigningKey[:]))
 	return utils.OrPanic1(ethtypes.SignTx(unsigned, ethtypes.LatestSignerForChainID(big.NewInt(1)), key))
 }
@@ -833,6 +845,75 @@ func TestInsertTx_HigherTipReplacement(t *testing.T) {
 			}
 			if err := env.state.InsertTx(ctx, env.parseTx(raw)); !errors.Is(err, tc.wantErr) {
 				return fmt.Errorf("replacement tip %s: got %v, want %v", tc.price, err, tc.wantErr)
+			}
+		}
+		return nil
+	}))
+}
+
+func TestInsertTx_DynamicFeeReplacement(t *testing.T) {
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnv(t, rng, app.Cfg(), app)
+	env.pauseExecution()
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		if _, err := env.waitForMempool(ctx); err != nil {
+			return err
+		}
+		type attempt struct {
+			tip, fee uint64
+			wantErr  error
+		}
+		for _, attempts := range [][]attempt{
+			{
+				{100, 200, nil},
+				{110, 199, errReplaceUnderpriced},
+				{110, 200, errReplaceUnderpriced},
+				{110, 219, errReplaceUnderpriced},
+				{99, 220, errReplaceUnderpriced},
+				{100, 220, errReplaceUnderpriced},
+				{109, 220, errReplaceUnderpriced},
+				{110, 220, nil},
+				{120, 242, errReplaceUnderpriced},
+				{121, 241, errReplaceUnderpriced},
+				{121, 242, nil}, // Both thresholds follow the latest accepted replacement.
+				{133, 266, nil}, // Both thresholds round down.
+			},
+			{
+				{1, 9, nil},
+				{2, 9, errReplaceUnderpriced},
+				{1, 10, errReplaceUnderpriced},
+				{2, 10, nil},
+			},
+			{
+				{0, 0, nil},
+				{0, 0, errReplaceUnderpriced},
+				{0, 1, errReplaceUnderpriced},
+				{1, 1, nil},
+			},
+		} {
+			addr, nonce := app.NewAccount(rng)
+			var latest abevm.EvmTxRaw
+			for _, tc := range attempts {
+				spec := env.genTxSpec(rng, addr, nonce)
+				raw, err := spec.transactionWithFeeCaps(tc.tip, tc.fee).MarshalBinary()
+				if err != nil {
+					return err
+				}
+				tx := env.parseTx(raw)
+				if err := env.state.InsertTx(ctx, tx); !errors.Is(err, tc.wantErr) {
+					return fmt.Errorf("replacement tip %d, fee %d: got %v, want %v", tc.tip, tc.fee, err, tc.wantErr)
+				}
+				if tc.wantErr == nil {
+					latest = tx
+				}
+			}
+			if err := env.state.InsertTx(ctx, latest); !errors.Is(err, errAlreadyKnown) {
+				return fmt.Errorf("replacement resubmission: got %v, want %v", err, errAlreadyKnown)
+			}
+			if got := env.state.EvmNextPendingNonce(addr); got != nonce+1 {
+				return fmt.Errorf("replacement advanced pending nonce: got %v, want %v", got, nonce+1)
 			}
 		}
 		return nil

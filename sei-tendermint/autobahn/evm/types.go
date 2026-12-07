@@ -108,6 +108,12 @@ func (tx EvmTx) GasTipCap() uint256.Int {
 	return *uint256.MustFromBig(tx.tx.GasTipCap())
 }
 
+// GasFeeCap returns the transaction's gas fee cap.
+func (tx EvmTx) GasFeeCap() uint256.Int {
+	// Signer decodes non-negative fees and checks the fee cap's bit length.
+	return *uint256.MustFromBig(tx.tx.GasFeeCap())
+}
+
 // Transaction returns the underlying Ethereum transaction for read-only use.
 func (tx EvmTx) Transaction() *ethtypes.Transaction { return tx.tx }
 

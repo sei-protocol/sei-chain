@@ -83,6 +83,7 @@ type pendingTx struct {
 	pendingNonce
 	hash   common.Hash
 	tipCap uint256.Int
+	feeCap uint256.Int
 }
 
 // mempoolInner is the lock-protected session state. The Watch value is fixed for
@@ -102,7 +103,7 @@ type mempoolInner struct {
 
 func newMempool(capacity uint64, lane types.LaneID, n types.LaneHeight) *mempool {
 	return &mempool{
-		senderSem:   newSemaphoreStripe(1000),
+		senderSem:   newSemaphoreStripe(int(types.MaxTxsPerLaneBlock)),
 		insertTxSem: utils.NewSemaphore(1),
 		inner: utils.NewWatch(&mempoolInner{
 			capacity:      capacity,
@@ -198,7 +199,7 @@ func (s *State) checkTx(ctx context.Context, tx abevm.EvmTx) (abevm.CheckTxResp,
 	return s.app.CheckTx(tx)
 }
 
-// gethIsUnderpriced reports whether a replacement tip fails geth's 10% bump rule.
+// gethIsUnderpriced reports whether a replacement fee fails geth's 10% bump rule.
 func gethIsUnderpriced(old, new *uint256.Int) bool {
 	if !old.Lt(new) {
 		return true
@@ -232,6 +233,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		return errGasLimit
 	}
 	tipCap := tx.GasTipCap()
+	feeCap := tx.GasFeeCap()
 	// Serialize the insertions by sender.
 	release, err := mp.senderSem.Acquire(ctx, tx.Sender())
 	if err != nil {
@@ -268,7 +270,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		r = pendingRange{first: resp.CurrentNonce, next: resp.CurrentNonce}
 	}
 	// If the new tx is outside of the pending range, we cannot insert.
-	if tx.Nonce() < r.first {
+	if tx.Nonce() < resp.CurrentNonce {
 		return errNonceTooLow
 	}
 	if r.next < tx.Nonce() {
@@ -279,7 +281,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if oldTx.hash == tx.Hash() {
 			return errAlreadyKnown
 		}
-		if gethIsUnderpriced(&oldTx.tipCap, &tipCap) {
+		if gethIsUnderpriced(&oldTx.tipCap, &tipCap) || gethIsUnderpriced(&oldTx.feeCap, &feeCap) {
 			return errReplaceUnderpriced
 		}
 	}
@@ -315,7 +317,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 			r = oldRange
 		}
 		// If this tx is overriding the old one, check that old one was not pruned yet.
-		// We already checked the tipCap, and since we are serializing txs from each sender, we don't need to recheck.
+		// We already checked the fee caps, and since we are serializing txs from each sender, we don't need to recheck.
 		if tx.Nonce() < r.first {
 			return errNonceTooLow
 		}
@@ -341,7 +343,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		b.txs = append(b.txs, tx.Raw())
 		key := pendingNonce{addr: tx.Sender(), nonce: tx.Nonce()}
 		if key.nonce == r.next {
-			p := &pendingTx{pendingNonce: key, hash: tx.Hash(), tipCap: tipCap}
+			p := &pendingTx{pendingNonce: key, hash: tx.Hash(), tipCap: tipCap, feeCap: feeCap}
 			m.pendingTxs[key] = p
 			r.next += 1
 			m.pendingRanges[key.addr] = r
@@ -349,7 +351,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		} else {
 			// Replacements share the original occurrence's lifetime and are sequenced best effort.
 			p := m.pendingTxs[key]
-			p.hash, p.tipCap = tx.Hash(), tipCap
+			p.hash, p.tipCap, p.feeCap = tx.Hash(), tipCap, feeCap
 		}
 	}
 	return nil
