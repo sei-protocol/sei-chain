@@ -40,7 +40,6 @@ func TestDefaultsMatchTheStorageDefaults(t *testing.T) {
 	require.Equal(t, cp.BlockInterval, s.CheckpointBlockInterval)
 	require.Equal(t, blockstore.DefaultRetentionTime, s.BlockDBRetention)
 	require.Equal(t, litt.DefaultConfigNoPaths().GCPeriod, s.BlockDBGCPeriod)
-	require.Zero(t, s.BlockDBWriteCacheBytes)
 }
 
 // TestRPCDefaultsMatchTheV2EVMRPC holds the [giga.rpc] limits to the v2 EVM RPC's defaults, so
@@ -176,7 +175,6 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{
 		"giga.storage.mode":                         "full",
 		"giga.storage.receipts":                     "false",
-		"giga.storage.receipt_write_cache_bytes":    "1048576",
 		"giga.storage.rollback_window":              "250",
 		"giga.storage.lookback_window":              "-1",
 		"giga.storage.prune_interval":               "90s",
@@ -184,7 +182,6 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		"giga.storage.checkpoint_block_interval":    "5000",
 		"giga.storage.block_db_retention":           "30s",
 		"giga.storage.block_db_gc_period":           "5s",
-		"giga.storage.block_db_write_cache_bytes":   "2097152",
 		"giga.execution.min_gas_price":              "7",
 		"giga.execution.occ_workers":                "3",
 		"giga.execution.parse_workers":              "2",
@@ -233,7 +230,6 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		Storage: gigaconfig.StorageConfig{
 			Mode:                    gigaconfig.StorageModeFull,
 			Receipts:                false,
-			ReceiptWriteCacheBytes:  1 << 20,
 			RollbackWindow:          250,
 			LookbackWindow:          -1,
 			PruneInterval:           90 * time.Second,
@@ -241,7 +237,6 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 			CheckpointBlockInterval: 5000,
 			BlockDBRetention:        30 * time.Second,
 			BlockDBGCPeriod:         5 * time.Second,
-			BlockDBWriteCacheBytes:  2 << 20,
 		},
 		Execution: gigaconfig.ExecutionConfig{
 			MinGasPrice:             7,

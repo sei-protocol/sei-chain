@@ -449,6 +449,14 @@ func openAutobahnStorageManager(
 	}
 	blockConfig.Seed = seed
 	storageConfig.BlockDBConfig = &blockConfig
+	// SHORT-TERM HACK until the config framework is overhauled: the receipt DB and block DB write cache sizes come
+	// from the node's mode and environment variables rather than config.
+	// See sei-db/config/write_cache_size_hack.go.
+	//nolint:gosec // containerMemoryLimit() is never negative.
+	err = storageConfig.ApplyWriteCacheSizeHack(nodeMode == config.ModeValidator, uint64(containerMemoryLimit()))
+	if err != nil {
+		return nil, fmt.Errorf("apply the write cache size hack: %w", err)
+	}
 	storageConfig.RunningMarkerPath = filepath.Join(directory, "node_running")
 	if archiveConfig.Enabled() {
 		storageConfig.ArchiveConfig = &clickhouse.Config{
@@ -478,7 +486,6 @@ func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (a
 	if storage.BlockDBGCPeriod > 0 {
 		cfg.Litt.GCPeriod = storage.BlockDBGCPeriod
 	}
-	cfg.WriteCacheSize = storage.BlockDBWriteCacheBytes
 	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
 	cfg.Litt.Fsync = true
 	return *cfg, nil
@@ -526,7 +533,6 @@ func buildGigaStorageConfig(
 		storageConfig.WithFullNodeMode()
 	}
 	storageConfig.ReceiptDBConfig.Enable = storage.Receipts
-	storageConfig.ReceiptDBConfig.LittWriteCacheSize = storage.ReceiptWriteCacheBytes
 	if seidVersion := seiversion.Version; seidVersion != "" {
 		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
 	}
