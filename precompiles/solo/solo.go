@@ -285,6 +285,9 @@ func (p PrecompileExecutor) sigverify(ctx sdk.Context, tx sdk.Tx, claimMsg claim
 	if !bytes.Equal(pubkeyAddr, sender) {
 		return fmt.Errorf("claim message is for %s but was signed by %s", sender.String(), pubkeyAddr.String())
 	}
+	if err := authante.RefuseNewMultisig(acct, pubkey); err != nil {
+		return err
+	}
 	sigs, err := sigTx.GetSignaturesV2()
 	if err != nil {
 		return fmt.Errorf("failed to get signatures due to %w", err)

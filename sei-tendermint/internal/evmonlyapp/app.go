@@ -46,6 +46,10 @@ var logger = seilog.NewLogger("tendermint", "internal", "evmonlyapp")
 
 var evmOnlyBaseBalance = new(big.Int).Lsh(big.NewInt(1), 200)
 
+// evmOnlyBalanceLimit is 2^256, the exclusive upper bound on total genesis
+// balance.
+var evmOnlyBalanceLimit = new(big.Int).Lsh(big.NewInt(1), 256)
+
 type evmOnlyApplication struct {
 	chainID     *big.Int
 	chainConfig *params.ChainConfig
@@ -151,6 +155,9 @@ func NewEVMOnlyApplication(
 		}
 		if addr, ok := alloc.protocolAccount(); ok {
 			return nil, fmt.Errorf("EVM-only genesis alloc sets protocol account %s", addr)
+		}
+		if err := alloc.checkBalanceSum(); err != nil {
+			return nil, err
 		}
 	}
 	chainConfig := *evmonly.DefaultChainConfig()
@@ -1295,6 +1302,26 @@ func (g GenesisAlloc) setsBalance() bool {
 		}
 	}
 	return false
+}
+
+// checkBalanceSum requires that the balances in g and in
+// evmonly.ProtocolAccounts sum to less than 2^256 wei.
+func (g GenesisAlloc) checkBalanceSum() error {
+	total := new(big.Int)
+	for _, account := range g.Accounts {
+		if account.Balance != nil {
+			total.Add(total, account.Balance.ToBig())
+		}
+	}
+	for _, account := range evmonly.ProtocolAccounts() {
+		if account.Balance != nil {
+			total.Add(total, account.Balance.ToBig())
+		}
+	}
+	if total.Cmp(evmOnlyBalanceLimit) >= 0 {
+		return fmt.Errorf("evm_alloc balances sum to %s wei, at least 2^256", total)
+	}
+	return nil
 }
 
 // evmOnlyGenesisAllocKey holds the digest of the alloc a chain started with. Like the cursor it is

@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS blocks
     block_number            UInt64 CODEC(Delta, ZSTD(1)),
     block_hash              FixedString(32) CODEC(NONE),
     parent_hash             FixedString(32) CODEC(NONE),
-    block_time              DateTime('UTC') CODEC(Delta, ZSTD(1)),
+    block_time              DateTime64(9, 'UTC') CODEC(Delta, ZSTD(1)),
     transaction_count       UInt32 CODEC(ZSTD(1)),
     gas_used                UInt64 CODEC(ZSTD(1)),
     gas_limit               UInt64 CODEC(ZSTD(1)),
