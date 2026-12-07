@@ -131,8 +131,9 @@ func (a *ValidatorAddrs) Receive(epoch *atypes.Epoch, ann *atypes.SignedValidato
 		if old, ok := snapshot.Get(ann.Key()); ok && old.Msg().Version >= ann.Msg().Version {
 			return nil
 		}
-		// DropNonMembers runs under this lock too. An epoch that has left the Anchor is refused here, so an
-		// entry stored from it is never left behind after the DropNonMembers that drops its validator.
+		// The Anchor is read under this lock, as DropNonMembers reads it. If this read moves outside the
+		// lock, a DropNonMembers can run between the check and the store and leave an entry of a departed
+		// epoch behind. No test covers that order, so this comment is the only guard.
 		if !a.anchor.Load().Epoch(epoch.EpochIndex()).IsPresent() {
 			return fmt.Errorf("%w: epoch %v left the anchor", errValidatorAddrRefused, epoch.EpochIndex())
 		}
