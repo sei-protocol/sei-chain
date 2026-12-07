@@ -112,16 +112,14 @@ func TestBuildGigaConfig_MissingPersistentStateDir(t *testing.T) {
 func TestBuildAutobahnBlockDBConfig_Overrides(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "blockdb")
 	storage := gigaconfig.StorageConfig{
-		BlockDBRetention:       30 * time.Second,
-		BlockDBGCPeriod:        5 * time.Second,
-		BlockDBWriteCacheBytes: 2 << 20,
+		BlockDBRetention: 30 * time.Second,
+		BlockDBGCPeriod:  5 * time.Second,
 	}
 	littCfg, err := buildAutobahnBlockDBConfig(dir, storage)
 	require.NoError(t, err)
 	require.NotNil(t, littCfg.Litt)
 	assert.Equal(t, 30*time.Second, littCfg.RetentionTime)
 	assert.Equal(t, 5*time.Second, littCfg.Litt.GCPeriod)
-	assert.Equal(t, uint64(2<<20), littCfg.WriteCacheSize)
 	assert.True(t, littCfg.Litt.Fsync)
 }
 
@@ -132,7 +130,6 @@ func TestBuildAutobahnBlockDBConfig_ZeroKeepsDefaults(t *testing.T) {
 	require.NotNil(t, littCfg.Litt)
 	assert.Equal(t, ablockstore.DefaultRetentionTime, littCfg.RetentionTime)
 	assert.Equal(t, litt.DefaultConfigNoPaths().GCPeriod, littCfg.Litt.GCPeriod)
-	assert.Zero(t, littCfg.WriteCacheSize)
 	assert.True(t, littCfg.Litt.Fsync)
 }
 

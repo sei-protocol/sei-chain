@@ -29,7 +29,8 @@ type Config struct {
 	RetentionTime time.Duration
 
 	// WriteCacheSize is the size in bytes of the block table's LittDB write cache, which serves recently
-	// written records from memory. 0 disables it.
+	// written records from memory. 0 disables it. A node sets it in sei-db/config/write_cache_size_hack.go, a
+	// short-term hack until the config framework is overhauled.
 	WriteCacheSize uint64
 
 	// Seed is the records of the road that the store starts at. New writes them to a store
