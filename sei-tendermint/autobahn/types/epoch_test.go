@@ -122,13 +122,14 @@ func TestEpochAcceptsLaneRangeCapForMaxValidators(t *testing.T) {
 
 func TestEpochParamsBuilder(t *testing.T) {
 	original := DefaultEpochParams()
+	originalEpochLength := original.EpochLength()
 	builder := original.ToBuilder()
 	builder.EpochLength = 7
 	params, err := builder.Build()
 	require.NoError(t, err)
 	require.Equal(t, builder, params.ToBuilder())
 	require.Equal(t, RoadHeight(7), params.EpochLength())
-	require.Equal(t, RoadHeight(108_000), original.EpochLength())
+	require.Equal(t, originalEpochLength, original.EpochLength())
 
 	builder.EpochLength = 0
 	_, err = builder.Build()
