@@ -58,12 +58,12 @@ type senderCacheApp struct {
 	checkErr utils.Option[error]
 }
 
-func (a *senderCacheApp) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
+func (a *senderCacheApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	a.sender = utils.Some(tx.Sender())
 	if err, ok := a.checkErr.Get(); ok {
-		return abevm.AdmittedTx{}, err
+		return abevm.CheckTxResp{}, err
 	}
-	return abevm.AdmittedTx{}, nil
+	return abevm.CheckTxResp{CommittedNonce: a.EvmNonce(tx.Sender())}, nil
 }
 
 type broadcastEVMApp struct{ abevm.Application }
@@ -166,7 +166,6 @@ func newAutobahnRoutingEnv(t *testing.T, rng utils.Rng, validator bool, app *abe
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,
 				MaxTxsPerBlock:          1,
-				MaxTxsPerSecond:         utils.None[uint64](),
 				BlockInterval:           time.Second,
 			},
 		}, nodeKey, dataState, signer)

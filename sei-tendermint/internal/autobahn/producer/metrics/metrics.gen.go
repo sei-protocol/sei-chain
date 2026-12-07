@@ -11,6 +11,7 @@ var Global = newMetrics()
 
 func init() {
 	prometheus.MustRegister(
+		Global.senderWaitLatency,
 		Global.checkTxWaitLatency,
 		Global.capacityWaitLatency,
 		Global.Inserts,
@@ -19,6 +20,13 @@ func init() {
 
 func newMetrics() *metrics {
 	return &metrics{
+		senderWaitLatency: tmprometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "sender_wait_latency",
+			Help:      "Time an insert spent waiting for a sender semaphore permit.",
+			Buckets:   prometheus.ExponentialBuckets(0.00001, 2, 30),
+		}, nil),
 		checkTxWaitLatency: tmprometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: MetricsNamespace,
 			Subsystem: MetricsSubsystem,
@@ -40,6 +48,10 @@ func newMetrics() *metrics {
 			Help:      "Number of finished inserts by outcome.",
 		}, []string{"result"}),
 	}
+}
+
+func (m *metrics) senderWaitLatencyAt() *tmprometheus.Histogram {
+	return m.senderWaitLatency.WithLabelValues()
 }
 
 func (m *metrics) checkTxWaitLatencyAt() *tmprometheus.Histogram {
