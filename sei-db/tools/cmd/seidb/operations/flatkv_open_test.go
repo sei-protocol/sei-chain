@@ -233,19 +233,23 @@ func TestChangelogEntriesUpTo(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 
-	names := func(height int64) []string {
+	names := func(snapshotVersion, height int64) []string {
 		var out []string
-		for _, entry := range changelogEntriesUpTo(entries, height) {
+		for _, entry := range changelogEntriesUpTo(entries, snapshotVersion, height) {
 			out = append(out, entry.Name())
 		}
 		return out
 	}
-	all := []string{"4.wal.u", "1-1-10.wal", "2-11-20.wal", "3-21-30.wal", "iterator"}
-	require.Equal(t, all, names(0))
-	require.Equal(t, all, names(25))
-	require.Equal(t, all, names(30))
-	require.Equal(t, []string{"1-1-10.wal", "2-11-20.wal", "iterator"}, names(15))
-	require.Equal(t, []string{"1-1-10.wal", "iterator"}, names(10))
+	all := []string{"4.wal.u", "1-1-10.wal", "2-11-20.wal", "3-21-30.wal"}
+	require.Equal(t, all, names(0, 0))
+	require.Equal(t, all, names(0, 25))
+	require.Equal(t, all, names(0, 30))
+	require.Equal(t, []string{"1-1-10.wal", "2-11-20.wal"}, names(0, 15))
+	require.Equal(t, []string{"1-1-10.wal"}, names(0, 10))
+
+	require.Equal(t, []string{"4.wal.u", "2-11-20.wal", "3-21-30.wal"}, names(15, 25))
+	require.Equal(t, []string{"2-11-20.wal"}, names(20, 20), "the segment that ends at the snapshot stays")
+	require.Equal(t, []string{"4.wal.u", "3-21-30.wal"}, names(21, 0))
 }
 
 // TestOpenFlatKVReadOnlyHistoricalHeightWithLiveWALAhead opens a historical height while the live WAL has
@@ -303,9 +307,11 @@ func TestOpenFlatKVReadOnlyHistoricalHeightWithLiveWALAhead(t *testing.T) {
 	require.NoError(t, err)
 	cloneEntries, err := os.ReadDir(filepath.Join(cloneDir, "changelog"))
 	require.NoError(t, err)
+	require.NotEmpty(t, cloneEntries)
 	for _, entry := range cloneEntries {
 		require.False(t, strings.HasSuffix(entry.Name(), ".wal.u"), "unsealed segment cloned: %s", entry.Name())
 		require.False(t, sealedSegmentStartsAbove(entry.Name(), 6), "segment above height cloned: %s", entry.Name())
+		require.False(t, sealedSegmentEndsBelow(entry.Name(), 5), "segment below the snapshot cloned: %s", entry.Name())
 	}
 	require.NoError(t, os.RemoveAll(cloneDir))
 

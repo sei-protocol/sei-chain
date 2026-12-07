@@ -3,6 +3,7 @@ package cosmoslogical
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -406,6 +407,7 @@ func TestCompositeDigestFailsOnRowsThatMigrationMustHaveMoved(t *testing.T) {
 		}}},
 		{Name: migration.MigrationStore, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{
 			{Key: []byte(migration.MigrationBoundaryKey), Value: boundary.Serialize()},
+			{Key: []byte(migration.MigrationVersionKey), Value: binary.BigEndian.AppendUint64(nil, migration.Version1_MigrateEVM)},
 		}}},
 	}))
 	_, err = flat.Commit(1)
@@ -577,6 +579,120 @@ func TestMemiavlSourceReadsASnapshotPrunedAfterItOpened(t *testing.T) {
 	}
 }
 
+// TestChangelogModeRefusesAModuleAnUpgradeAddsAboveTheSnapshot requires changelog mode to refuse a
+// selected module whose tree an upgrade adds above the snapshot, rather than report it absent.
+func TestChangelogModeRefusesAModuleAnUpgradeAddsAboveTheSnapshot(t *testing.T) {
+	home := t.TempDir()
+	store := memiavl.NewCommitStore(home, testMemiavlConfig())
+	store.Initialize([]string{keys.BankStoreKey, keys.EVMStoreKey})
+	_, err := store.LoadVersion(0, false)
+	require.NoError(t, err)
+	bank := &proto.NamedChangeSet{Name: keys.BankStoreKey, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: []byte("a"), Value: []byte("1")}}}}
+	require.NoError(t, store.ApplyChangeSets([]*proto.NamedChangeSet{bank}))
+	_, err = store.Commit(1)
+	require.NoError(t, err)
+	require.NoError(t, store.GetDB().RewriteSnapshot(context.Background()))
+	require.NoError(t, store.ApplyUpgrades([]*proto.TreeNameUpgrade{{Name: keys.StakingStoreKey}}))
+	require.NoError(t, store.ApplyChangeSets([]*proto.NamedChangeSet{bank, {Name: keys.StakingStoreKey, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{
+		{Key: []byte("a"), Value: []byte{}}, {Key: []byte("b"), Value: []byte{}}, {Key: []byte("c"), Value: []byte("1")},
+	}}}}))
+	_, err = store.Commit(2)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	dir := utils.GetCosmosSCStorePath(home)
+
+	flags := func(mode string) map[string]string {
+		return map[string]string{"backend": backendMemiavl, "db-dir": dir, "height": "2", "memiavl-open-mode": mode,
+			"module": keys.BankStoreKey + "," + keys.StakingStoreKey}
+	}
+	replay := requireDigest(t, flags(openModeReplay))
+	require.Equal(t, uint64(3), replay.Modules[1].Count, "module %s", replay.Modules[1].Module)
+
+	_, err = runDigest(t, flags(openModeChangelog))
+	require.ErrorContains(t, err, `changelog version 2 upgrades tree "staking"`)
+
+	onlyBank := flags(openModeChangelog)
+	onlyBank["module"] = keys.BankStoreKey
+	require.Equal(t, replay.Modules[:1], requireDigest(t, onlyBank).Modules, "a module the upgrade does not touch still reads")
+}
+
+// TestCosmosBoundaryRefusesANodeInMigrateEVM requires the composite backend to refuse a node whose
+// boundary is the EVM migration's.
+func TestCosmosBoundaryRefusesANodeInMigrateEVM(t *testing.T) {
+	inEVM := migration.NewMigrationBoundary(keys.EVMStoreKey, []byte{0x01})
+	inBank := migration.NewMigrationBoundary(keys.BankStoreKey, []byte{0x01})
+	for name, tc := range map[string]struct {
+		state flatKVMigrationState
+		ok    bool
+	}{
+		"migrate_evm":              {flatKVMigrationState{boundary: inEVM, version: -1}, false},
+		"migrate_evm at version 0": {flatKVMigrationState{boundary: inEVM, version: migration.Version0_MemiavlOnly}, false},
+		"evm_migrated":             {flatKVMigrationState{boundary: migration.MigrationBoundaryNotStarted, version: migration.Version1_MigrateEVM}, true},
+		"migrate_cosmos":           {flatKVMigrationState{boundary: inBank, version: migration.Version1_MigrateEVM}, true},
+		"flatkv_only":              {flatKVMigrationState{boundary: migration.MigrationBoundaryComplete, version: migration.Version2_FlatKVOnly}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, err := tc.state.cosmosBoundary()
+			if !tc.ok {
+				require.ErrorContains(t, err, "migrate_evm")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.state.boundary, b)
+		})
+	}
+}
+
+// TestLimitedListKeepsTheSmallestKeys requires a limited list to hold the smallest matching keys,
+// so that a migrating node lists the same rows as a node that never migrated.
+func TestLimitedListKeepsTheSmallestKeys(t *testing.T) {
+	fx := buildMigrationFixture(t)
+	list := func(flags map[string]string, module, limit string) []entryReport {
+		flags["module"] = module
+		flags["list"] = "true"
+		flags["list-limit"] = limit
+		return requireDigest(t, flags).Entries
+	}
+	for h := fx.cosmosStart; h <= fx.tip; h++ {
+		for _, module := range writtenModules {
+			all := list(referenceFlags(fx, h, openModeReplay), module, "0")
+			require.Greater(t, len(all), 5)
+			got := list(compositeFlags(fx, h, openModeReplay), module, "5")
+			require.Equal(t, all[:5], got, "height %d module %s", h, module)
+		}
+	}
+}
+
+// TestTextReportNamesEveryResult pins the lines of the text report.
+func TestTextReportNamesEveryResult(t *testing.T) {
+	mv, fv, matched := int64(7), int64(7), uint64(2)
+	r := report{
+		Backend: backendComposite, RequestedHeight: 7, Version: 7,
+		MemiavlOpenMode: openModeSnapshot, MemiavlSource: "src", MemiavlVersion: &mv,
+		FlatKVVersion: &fv, MigrationBoundary: "bank/0201",
+		Modules:     []moduleReport{{Module: "bank", Count: 2, Digest: "AB"}},
+		Final:       moduleReport{Module: "final", Count: 2, Digest: "CD"},
+		Integrity:   integrityReport{KeysInBothStores: 1},
+		ListMatched: &matched,
+		Shards:      []shardReport{{Shard: "02", Count: 2, Digest: "AB"}},
+		FindHash:    "EF",
+		Found:       []foundReport{{Module: "bank", Key: "0201", Value: "76"}},
+	}
+	var out bytes.Buffer
+	require.NoError(t, writeReport(&out, r, false))
+	require.Equal(t, `backend=composite requested_height=7 version=7
+memiavl: version=7 mode=snapshot source=src
+flatkv: version=7 migration_version=none boundary=bank/0201
+module=bank         count=2 digest=AB
+FINAL count=2 digest=CD
+integrity clean=false unexpected_memiavl_trees=[] memiavl_rows_left_of_boundary=0 keys_in_both_stores=1 flatkv_rows_of_unknown_modules=0
+shards matched=2 shards=1
+  shard=02 count=2 digest=AB
+find-hash=EF found=1
+  module=bank key=0201 value=76
+`, out.String())
+}
+
 func TestParseOptionsRefusesBadFlags(t *testing.T) {
 	for name, flags := range map[string]map[string]string{
 		"no backend":          {"db-dir": "x"},
@@ -592,6 +708,8 @@ func TestParseOptionsRefusesBadFlags(t *testing.T) {
 		"negative shard":      {"backend": backendFlatKV, "db-dir": "x", "module": "bank", "shard-next-bytes": "-1"},
 		"short find hash":     {"backend": backendFlatKV, "db-dir": "x", "find-hash": "00ff"},
 		"bad find hash":       {"backend": backendFlatKV, "db-dir": "x", "find-hash": "zz"},
+		"bad open mode":       {"backend": backendFlatKV, "db-dir": "x", "memiavl-open-mode": "fast"},
+		"changelog at 0":      {"backend": backendComposite, "flatkv-dir": "x", "memiavl-dir": "y", "memiavl-open-mode": openModeChangelog},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := runDigest(t, flags)

@@ -205,7 +205,7 @@ func tryPrepareFlatKVToolingClone(dbDir string, height int64) (string, error) {
 	}
 	if err == nil {
 		dstChangelogDir := filepath.Join(tempDir, "changelog")
-		if err := copyChangelogUpTo(srcChangelogDir, dstChangelogDir, height); err != nil {
+		if err := copyChangelogUpTo(srcChangelogDir, dstChangelogDir, snapshotVersion, height); err != nil {
 			return cleanup(fmt.Errorf("clone changelog: %w", err))
 		}
 		// Detect the snapshot/WAL race: a live writer can roll a new
@@ -312,21 +312,14 @@ func cloneDirRecursive(src, dst string) error {
 	return cloneDirRecursiveWith(src, dst, linkOnly)
 }
 
-// copyDirRecursive clones a mutable directory by byte-copying every regular
-// file. Changelog files must not share inodes with live WAL segments because
-// WAL open/recovery may truncate a corrupted tail in the cloned store.
-func copyDirRecursive(src, dst string) error {
-	return cloneDirRecursiveWith(src, dst, copyFile)
-}
-
 var (
-	sealedWALSegmentRegex   = regexp.MustCompile(`^\d+-(\d+)-\d+\.wal$`)
+	sealedWALSegmentRegex   = regexp.MustCompile(`^\d+-(\d+)-(\d+)\.wal$`)
 	unsealedWALSegmentRegex = regexp.MustCompile(`^\d+\.wal\.u$`)
 )
 
-// copyChangelogUpTo byte-copies into dst the changelog entries that a replay to height needs, as selected by
-// changelogEntriesUpTo. height 0 copies every entry.
-func copyChangelogUpTo(src, dst string, height int64) error {
+// copyChangelogUpTo byte-copies into dst the changelog files that a replay from snapshotVersion to height
+// needs, as selected by changelogEntriesUpTo. height 0 replays to the end of the changelog.
+func copyChangelogUpTo(src, dst string, snapshotVersion, height int64) error {
 	if err := os.MkdirAll(dst, 0o750); err != nil {
 		return err
 	}
@@ -334,33 +327,34 @@ func copyChangelogUpTo(src, dst string, height int64) error {
 	if err != nil {
 		return err
 	}
-	for _, entry := range changelogEntriesUpTo(entries, height) {
-		srcPath := filepath.Join(src, entry.Name())
-		dstPath := filepath.Join(dst, entry.Name())
-		if entry.IsDir() {
-			err = copyDirRecursive(srcPath, dstPath)
-		} else {
-			err = copyFile(srcPath, dstPath)
-		}
-		if err != nil {
+	for _, entry := range changelogEntriesUpTo(entries, snapshotVersion, height) {
+		// A copy, not a hardlink: WAL open in the clone may truncate a torn tail, which must not reach
+		// the live segment.
+		if err := copyFile(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// changelogEntriesUpTo returns the changelog entries a replay to height needs, the unsealed segment first.
-// With height > 0, a sealed segment that starts above height is not needed, and neither is the unsealed
-// segment once such a sealed segment exists. LOCK is never returned.
-func changelogEntriesUpTo(entries []os.DirEntry, height int64) []os.DirEntry {
+// changelogEntriesUpTo returns the changelog files a replay from snapshotVersion to height needs, the
+// unsealed segment first. A sealed segment that ends below snapshotVersion is not needed. With height > 0,
+// a sealed segment that starts above height is not needed, and neither is the unsealed segment once such a
+// sealed segment exists. LOCK and directories are never returned.
+func changelogEntriesUpTo(entries []os.DirEntry, snapshotVersion, height int64) []os.DirEntry {
 	var unsealed, rest []os.DirEntry
 	sealedAboveHeight := false
 	for _, entry := range entries {
 		name := entry.Name()
 		switch {
-		case name == "LOCK":
-		case !entry.IsDir() && unsealedWALSegmentRegex.MatchString(name):
+		// The WAL scanners skip directories. The only one, iterator/, holds a live iterator's hard
+		// links, which the WAL removes when it opens.
+		case name == "LOCK", entry.IsDir():
+		case unsealedWALSegmentRegex.MatchString(name):
 			unsealed = append(unsealed, entry)
+		// The WAL prunes from the front, so dropping a prefix of sealed segments leaves the contiguous
+		// sequence it checks for.
+		case sealedSegmentEndsBelow(name, snapshotVersion):
 		case height > 0 && sealedSegmentStartsAbove(name, height):
 			sealedAboveHeight = true
 		default:
@@ -384,6 +378,16 @@ func sealedSegmentStartsAbove(name string, height int64) bool {
 	}
 	first, err := strconv.ParseInt(m[1], 10, 64)
 	return err == nil && first > height
+}
+
+// sealedSegmentEndsBelow reports whether name is a sealed state WAL segment whose last block is below version.
+func sealedSegmentEndsBelow(name string, version int64) bool {
+	m := sealedWALSegmentRegex.FindStringSubmatch(name)
+	if m == nil {
+		return false
+	}
+	last, err := strconv.ParseInt(m[2], 10, 64)
+	return err == nil && last < version
 }
 
 func cloneDirRecursiveWith(src, dst string, cloneFile func(string, string) error) error {

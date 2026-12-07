@@ -10,7 +10,6 @@ import (
 	"sort"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
-	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
@@ -88,57 +87,37 @@ func openMemiavlSnapshotSource(dbDir string, height int64, modules []string) (*m
 }
 
 // openMemiavlChangelogSource reads the newest snapshot at or below height merged with the
-// changelog writes above it up to height. It reads the changelog overlay of every selected module
-// when it opens and holds them in memory, and selects the snapshot again once when the node
-// prunes it during the open. The source keeps reading the snapshot after the node prunes it.
+// changelog writes above it up to height. It holds the changelog writes of every selected module
+// in memory, keeps reading the snapshot after the node prunes it, and refuses a selected module
+// that an upgrade adds, deletes, or renames above the snapshot.
 func openMemiavlChangelogSource(dbDir string, height int64, modules []string) (*memiavlSource, error) {
-	if height <= 0 {
-		return nil, errors.New("--memiavl-open-mode changelog needs --height above 0")
-	}
 	src, err := openMemiavlChangelogSourceOnce(dbDir, height, modules)
 	if !errors.Is(err, memiavl.ErrSnapshotPruned) {
 		return src, err
 	}
+	// The node pruned the snapshot between the changelog read and the open of its kvs files.
 	progressf("memiavl: %v; selecting the snapshot again\n", err)
 	return openMemiavlChangelogSourceOnce(dbDir, height, modules)
 }
 
 func openMemiavlChangelogSourceOnce(dbDir string, height int64, modules []string) (*memiavlSource, error) {
-	// The snapshot the replay starts from is only known once a replay ran, so the first
-	// tree read names it, and every later tree must start from the same one.
-	probe, err := memiavl.ReplayTreeChangelog(dbDir, height, keys.BankStoreKey, func(int64, proto.ChangeSet) error { return nil })
-	if err != nil {
-		return nil, operations.MemIAVLChangelogError(dbDir, err)
-	}
-	trees, err := listSnapshotTrees(probe.SnapshotDir)
-	if err != nil {
-		return nil, memiavl.SnapshotPrunedError(probe.SnapshotDir, err)
-	}
-	kvs, err := openSnapshotKVs(probe.SnapshotDir, trees, modules)
+	overlays, r, err := operations.ReadMemIAVLChangelogOverlays(dbDir, height, modules)
 	if err != nil {
 		return nil, err
 	}
-	overlays := make(map[string][]operations.MemIAVLOverlayWrite, len(kvs))
-	for _, module := range modules {
-		if _, ok := kvs[module]; !ok {
-			continue
-		}
-		overlay, r, err := operations.ReadMemIAVLChangelogOverlay(dbDir, height, module)
-		if err == nil && r.SnapshotDir != probe.SnapshotDir {
-			err = memiavl.SnapshotPrunedError(probe.SnapshotDir, fmt.Errorf(
-				"memiavl snapshot changed from %s to %s while the changelog was read; rerun", probe.SnapshotDir, r.SnapshotDir))
-		}
-		if err != nil {
-			kvs.close()
-			return nil, err
-		}
-		overlays[module] = overlay
+	trees, err := listSnapshotTrees(r.SnapshotDir)
+	if err != nil {
+		return nil, memiavl.SnapshotPrunedError(r.SnapshotDir, err)
+	}
+	kvs, err := openSnapshotKVs(r.SnapshotDir, trees, modules)
+	if err != nil {
+		return nil, err
 	}
 	return &memiavlSource{
 		openMode: openModeChangelog,
 		description: fmt.Sprintf("%s merged with changelog versions %d to %d",
-			probe.SnapshotDir, probe.StartVersion, probe.Version),
-		version: probe.Version,
+			r.SnapshotDir, r.StartVersion, r.Version),
+		version: r.Version,
 		trees:   trees,
 		scan: func(module string, fn func(key, value []byte) error) error {
 			f, err := kvs.get(module)
@@ -294,9 +273,8 @@ type flatKVMigrationState struct {
 	version int64
 }
 
-// readFlatKVMigrationState reads the migration version and boundary rows of a FlatKV store, as
-// seen by migrate_cosmos. The version 1 row that the EVM migration left stays in place while
-// migrate_cosmos runs, so the boundary row decides first.
+// readFlatKVMigrationState reads the migration version and the migrate_cosmos boundary of a FlatKV
+// store.
 func readFlatKVMigrationState(store gigatypes.LiveStateStore) (flatKVMigrationState, error) {
 	state := flatKVMigrationState{version: -1}
 	if data, ok := store.Get(migration.MigrationStore, []byte(migration.MigrationVersionKey)); ok {
@@ -305,6 +283,8 @@ func readFlatKVMigrationState(store gigatypes.LiveStateStore) (flatKVMigrationSt
 		}
 		state.version = int64(binary.BigEndian.Uint64(data)) //nolint:gosec
 	}
+	// The version 1 row that the EVM migration left stays in place while migrate_cosmos runs, so
+	// the boundary row decides first.
 	if data, ok := store.Get(migration.MigrationStore, []byte(migration.MigrationBoundaryKey)); ok {
 		b, err := migration.DeserializeMigrationBoundary(data)
 		if err != nil {
@@ -319,6 +299,16 @@ func readFlatKVMigrationState(store gigatypes.LiveStateStore) (flatKVMigrationSt
 		state.boundary = migration.MigrationBoundaryNotStarted
 	}
 	return state, nil
+}
+
+// cosmosBoundary returns the migrate_cosmos boundary of the store, and fails while the store is in
+// migrate_evm, where the boundary is the EVM migration's.
+func (s flatKVMigrationState) cosmosBoundary() (migration.MigrationBoundary, error) {
+	if s.boundary.Status() == migration.MigrationInProgress && s.version < migration.Version1_MigrateEVM {
+		return migration.MigrationBoundary{}, fmt.Errorf("flatkv is in migrate_evm (boundary %s); the composite "+
+			"backend reads a node in migrate_cosmos or later", s.boundary.String())
+	}
+	return s.boundary, nil
 }
 
 // flatKVSource is a FlatKV store opened at one height.

@@ -5,6 +5,7 @@ package cosmoslogical
 
 import (
 	"bytes"
+	"container/heap"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/sei-protocol/seilog"
 	"github.com/spf13/cobra"
@@ -123,6 +125,15 @@ func parseOptions(cmd *cobra.Command) (options, error) {
 	}
 	if o.height < 0 {
 		return o, errors.New("--height must be at least 0")
+	}
+	switch o.openMode {
+	case openModeSnapshot, openModeReplay:
+	case openModeChangelog:
+		if o.height == 0 && o.backend != backendFlatKV {
+			return o, errors.New("--memiavl-open-mode changelog needs --height above 0")
+		}
+	default:
+		return o, fmt.Errorf("--memiavl-open-mode must be %s, %s or %s", openModeSnapshot, openModeChangelog, openModeReplay)
 	}
 
 	all := cosmosModules()
@@ -267,15 +278,18 @@ func digestFlatKV(o options, acc *accumulator, r *report) error {
 	return err
 }
 
-// digestComposite reads a node in migrate_cosmos as its migration router does. FlatKV is scanned
-// first: a row at or left of the boundary is final, and a row right of it is a write made after
-// the migration started, held until memiavl is scanned, since memiavl wins for a key it holds.
+// digestComposite digests a node in migrate_cosmos or later as its migration router reads it: a key
+// at or left of the boundary from FlatKV, and any other key from memiavl first and FlatKV second.
 func digestComposite(o options, acc *accumulator, r *report) error {
 	flat, err := openFlatKVSource(o.flatKVDir, o.height)
 	if err != nil {
 		return err
 	}
 	defer flat.close()
+	boundary, err := flat.state.cosmosBoundary()
+	if err != nil {
+		return err
+	}
 	mem, err := openMemiavlSource(o.memiavlDir, o.height, o.openMode, o.modules)
 	if err != nil {
 		return err
@@ -288,7 +302,8 @@ func digestComposite(o options, acc *accumulator, r *report) error {
 			mem.version, flat.store.Version())
 	}
 
-	boundary := flat.state.boundary
+	// FlatKV is scanned first. A row right of the boundary is a write made after the migration
+	// started, held until memiavl is scanned, since memiavl wins for a key it holds.
 	pending := make(map[string][]byte)
 	unknown, err := flat.scanCosmosRows(acc.selected, func(module string, key, value []byte) error {
 		if boundary.IsMigrated(module, key) {
@@ -378,12 +393,8 @@ func physicalKey(module string, key []byte) string {
 }
 
 func splitPhysicalKey(pk string) (string, []byte) {
-	for i := 0; i < len(pk); i++ {
-		if pk[i] == '/' {
-			return pk[:i], []byte(pk[i+1:])
-		}
-	}
-	return pk, nil
+	module, key, _ := strings.Cut(pk, "/")
+	return module, []byte(key)
 }
 
 // moduleDigest is an order-independent accumulator over the rows of one module.
@@ -423,9 +434,10 @@ type accumulator struct {
 	shardNextBytes int
 	findHash       []byte
 	matched        uint64
-	entries        []entryReport
-	shards         map[string]*moduleDigest
-	found          []foundReport
+	entries        listedRows
+	// shards is keyed by the raw shard key.
+	shards map[string]*moduleDigest
+	found  []foundReport
 }
 
 func newAccumulator(o options) *accumulator {
@@ -437,6 +449,7 @@ func newAccumulator(o options) *accumulator {
 		listLimit:      o.listLimit,
 		shardNextBytes: o.shardNextBytes,
 		findHash:       o.findHash,
+		entries:        listedRows{limit: o.listLimit},
 		shards:         make(map[string]*moduleDigest),
 	}
 	for _, m := range o.modules {
@@ -468,15 +481,10 @@ func (a *accumulator) add(module string, key, value []byte) {
 	switch {
 	case a.list:
 		a.matched++
-		if a.listLimit <= 0 || len(a.entries) < a.listLimit {
-			a.entries = append(a.entries, entryReport{
-				Key:   hex.EncodeToString(key),
-				Value: hex.EncodeToString(value),
-			})
-		}
+		a.entries.add(key, value)
 	case a.shardNextBytes > 0:
 		a.matched++
-		shard := hex.EncodeToString(key[:min(len(a.keyPrefix)+a.shardNextBytes, len(key))])
+		shard := string(key[:min(len(a.keyPrefix)+a.shardNextBytes, len(key))])
 		s := a.shards[shard]
 		if s == nil {
 			s = &moduleDigest{}
@@ -502,13 +510,12 @@ func (a *accumulator) fill(r *report) {
 		r.ListMatched = &matched
 	}
 	if a.list {
-		sort.Slice(a.entries, func(i, j int) bool { return a.entries[i].Key < a.entries[j].Key })
-		r.Entries = a.entries
+		r.Entries = a.entries.sorted()
 	}
 	if a.shardNextBytes > 0 {
 		r.Shards = make([]shardReport, 0, len(a.shards))
 		for shard, d := range a.shards {
-			r.Shards = append(r.Shards, shardReport{Shard: shard, Count: d.count, Digest: fmt.Sprintf("%X", d.acc)})
+			r.Shards = append(r.Shards, shardReport{Shard: hex.EncodeToString([]byte(shard)), Count: d.count, Digest: fmt.Sprintf("%X", d.acc)})
 		}
 		sort.Slice(r.Shards, func(i, j int) bool { return r.Shards[i].Shard < r.Shards[j].Shard })
 	}
@@ -516,6 +523,47 @@ func (a *accumulator) fill(r *report) {
 		r.FindHash = fmt.Sprintf("%X", a.findHash)
 		r.Found = a.found
 	}
+}
+
+// listedRows keeps the limit rows with the smallest keys, or every row when limit <= 0.
+type listedRows struct {
+	limit int
+	// rows is a max-heap on Key while limit > 0, so rows[0] is the row to drop first.
+	rows entryHeap
+}
+
+func (l *listedRows) add(key, value []byte) {
+	e := entryReport{Key: hex.EncodeToString(key)}
+	switch {
+	case l.limit <= 0 || len(l.rows) < l.limit:
+		e.Value = hex.EncodeToString(value)
+		heap.Push(&l.rows, e)
+	case e.Key < l.rows[0].Key:
+		e.Value = hex.EncodeToString(value)
+		l.rows[0] = e
+		heap.Fix(&l.rows, 0)
+	}
+}
+
+// sorted returns the kept rows in ascending key order.
+func (l *listedRows) sorted() []entryReport {
+	rows := slices.Clone(l.rows)
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Key < rows[j].Key })
+	return rows
+}
+
+// entryHeap is a max-heap of rows on their hex key, which orders as the raw key does.
+type entryHeap []entryReport
+
+func (h entryHeap) Len() int           { return len(h) }
+func (h entryHeap) Less(i, j int) bool { return h[i].Key > h[j].Key }
+func (h entryHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *entryHeap) Push(x any)        { *h = append(*h, x.(entryReport)) }
+func (h *entryHeap) Pop() any {
+	old := *h
+	x := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return x
 }
 
 // report is the result of one run.

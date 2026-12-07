@@ -109,8 +109,20 @@ func ScanMemIAVLSnapshotKVs(kvs io.ReaderAt, fn func(key, value []byte) error) e
 // ReadMemIAVLChangelogOverlay returns the last write to every key of tree in the memiavl changelog
 // above the snapshot that OpenDB(height) loads, sorted by key, and the range it read.
 func ReadMemIAVLChangelogOverlay(dbDir string, height int64, tree string) ([]MemIAVLOverlayWrite, memiavl.TreeChangelogRange, error) {
-	writes := make(map[string]MemIAVLOverlayWrite)
-	r, err := memiavl.ReplayTreeChangelog(dbDir, height, tree, func(_ int64, cs proto.ChangeSet) error {
+	overlays, r, err := ReadMemIAVLChangelogOverlays(dbDir, height, []string{tree})
+	return overlays[tree], r, err
+}
+
+// ReadMemIAVLChangelogOverlays is ReadMemIAVLChangelogOverlay for every tree in trees, in one read
+// of the changelog, keyed by tree. A tree with no writes has no entry.
+func ReadMemIAVLChangelogOverlays(dbDir string, height int64, trees []string) (map[string][]MemIAVLOverlayWrite, memiavl.TreeChangelogRange, error) {
+	writes := make(map[string]map[string]MemIAVLOverlayWrite, len(trees))
+	r, err := memiavl.ReplayTreesChangelog(dbDir, height, trees, func(_ int64, tree string, cs proto.ChangeSet) error {
+		treeWrites := writes[tree]
+		if treeWrites == nil {
+			treeWrites = make(map[string]MemIAVLOverlayWrite)
+			writes[tree] = treeWrites
+		}
 		for _, pair := range cs.Pairs {
 			w := MemIAVLOverlayWrite{Key: pair.Key, Value: pair.Value, Deleted: pair.Delete}
 			if w.Deleted {
@@ -119,19 +131,23 @@ func ReadMemIAVLChangelogOverlay(dbDir string, height int64, tree string) ([]Mem
 				// memiavl Tree.Set stores a nil value as an empty one.
 				w.Value = []byte{}
 			}
-			writes[string(pair.Key)] = w
+			treeWrites[string(pair.Key)] = w
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, memiavl.TreeChangelogRange{}, MemIAVLChangelogError(dbDir, err)
 	}
-	overlay := make([]MemIAVLOverlayWrite, 0, len(writes))
-	for _, w := range writes {
-		overlay = append(overlay, w)
+	overlays := make(map[string][]MemIAVLOverlayWrite, len(writes))
+	for tree, treeWrites := range writes {
+		overlay := make([]MemIAVLOverlayWrite, 0, len(treeWrites))
+		for _, w := range treeWrites {
+			overlay = append(overlay, w)
+		}
+		sort.Slice(overlay, func(i, j int) bool { return bytes.Compare(overlay[i].Key, overlay[j].Key) < 0 })
+		overlays[tree] = overlay
 	}
-	sort.Slice(overlay, func(i, j int) bool { return bytes.Compare(overlay[i].Key, overlay[j].Key) < 0 })
-	return overlay, r, nil
+	return overlays, r, nil
 }
 
 // ScanMemIAVLSnapshotKVsWithOverlay streams the leaves of a memiavl snapshot kvs file with overlay
