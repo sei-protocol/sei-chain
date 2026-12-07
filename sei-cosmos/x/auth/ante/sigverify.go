@@ -467,6 +467,15 @@ func GetSignerAcc(ctx sdk.Context, ak AccountKeeper, addr sdk.AccAddress) (types
 	return nil, sdkerrors.Wrapf(sdkerrors.ErrUnknownAddress, "account %s does not exist", addr)
 }
 
+// RefuseNewMultisig returns ErrNewMultisigDisabled when pubKey is a multisig key and acc has
+// no stored public key.
+func RefuseNewMultisig(acc types.AccountI, pubKey cryptotypes.PubKey) error {
+	if _, ok := pubKey.(multisig.PubKey); ok && acc.GetPubKey() == nil {
+		return sdkerrors.Wrapf(sdkerrors.ErrNewMultisigDisabled, "signer %s", acc.GetAddress())
+	}
+	return nil
+}
+
 // CountSubKeys counts the total number of keys for a multi-sig public key.
 func CountSubKeys(pub cryptotypes.PubKey) int {
 	v, ok := pub.(*kmultisig.LegacyAminoPubKey)

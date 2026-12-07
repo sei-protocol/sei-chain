@@ -199,7 +199,12 @@ func (b *testBackend) EvmEstimateGasAt(ctx context.Context, msg *core.Message, g
 	return b.estimateGasAt(ctx, msg, gasCap, block)
 }
 
+// EvmChainConfig returns chainConfig's config, or testChainConfig's for testChainID when
+// chainConfig is unset.
 func (b *testBackend) EvmChainConfig() *params.ChainConfig {
+	if b.chainConfig == nil {
+		return testChainConfig(big.NewInt(testChainID))
+	}
 	return b.chainConfig()
 }
 

@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS blocks
     block_number            UInt64 CODEC(Delta, ZSTD(1)),
     block_hash              FixedString(32) CODEC(NONE),
     parent_hash             FixedString(32) CODEC(NONE),
-    block_time              DateTime('UTC') CODEC(Delta, ZSTD(1)),
+    block_time              DateTime64(9, 'UTC') CODEC(Delta, ZSTD(1)),
     transaction_count       UInt32 CODEC(ZSTD(1)),
     gas_used                UInt64 CODEC(ZSTD(1)),
     gas_limit               UInt64 CODEC(ZSTD(1)),
@@ -156,10 +156,10 @@ SETTINGS auto_statistics_types = '', non_replicated_deduplication_window = 1000;
 -- expressions.
 --
 -- A read of an account at block H takes the newest block_number <= H with its k_hi and k_lo, then
--- that block's row in account_changes. If that row is missing, the key belongs to another account
--- too, and the read steps back to the next older block. No block at or below H means the account
--- did not change from the archive's first block to H, so it holds what it held before that block,
--- which an archive that starts after the chain's first block does not know.
+-- that block's row in account_changes. A missing row means another account has the same key, which
+-- the read reports as an error: two 16-byte keys colliding does not happen in practice. No block at or
+-- below H means the account did not change from the archive's first block to H, so it holds what it
+-- held before that block, which an archive that starts after the chain's first block does not know.
 --
 -- primary_key_ratio_of_unique_prefix_values_to_skip_suffix_columns = 1 keeps k_lo and block_number
 -- in the in-memory primary index, which ClickHouse would otherwise drop because k_hi differs between

@@ -277,6 +277,8 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey)
 	// single shard: flushing one file is cheaper; sharding mainly helps across multiple disks
 	tableConfig.ShardingFactor = 1
 	tableConfig.GCFilter = s.gcFilter
+	tableConfig.WriteCacheSize = cfg.LittWriteCacheSize
+	tableConfig.ReadCacheSize = cfg.LittReadCacheSize
 	receipts, err := values.BuildTable(tableConfig)
 	if err != nil {
 		_ = values.Close()
@@ -795,8 +797,9 @@ func (s *littReceiptStore) requireUnwrittenBlock(blockNumber uint64) error {
 		"SetReceipts() call", blockNumber)
 }
 
-// FilterLogs answers eth_getLogs via the tag index. Both bounds inclusive; for
-// a single block set fromBlock == toBlock.
+// FilterLogs answers eth_getLogs via the tag index or, when crit names no address
+// or topic, from each block's receipts value. Both bounds inclusive; for a single
+// block set fromBlock == toBlock.
 func (s *littReceiptStore) FilterLogs(
 	ctx sdk.Context,
 	fromBlock uint64,
