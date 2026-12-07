@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/export"
+	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
@@ -62,7 +63,7 @@ func TestCallHappyPath(t *testing.T) {
 	require.Equal(t, from, gotMsg.From)
 	require.Equal(t, &to, gotMsg.To)
 	requireSimulationChecksSkipped(t, gotMsg)
-	require.Equal(t, uint64(defaultCallGasCap), gotMsg.GasLimit)
+	require.Equal(t, params.MaxTxGas, gotMsg.GasLimit)
 }
 
 func TestCallCapsExplicitGasAboveDefault(t *testing.T) {
@@ -77,13 +78,13 @@ func TestCallCapsExplicitGasAboveDefault(t *testing.T) {
 		},
 	}
 	api := &callAPI{backend: backend}
-	requested := hexutil.Uint64(defaultCallGasCap * 10)
+	requested := hexutil.Uint64(params.MaxTxGas * 10)
 	args := export.TransactionArgs{To: &to, Gas: &requested}
 
 	_, err := api.Call(t.Context(), args, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
 
 	require.NoError(t, err)
-	require.Equal(t, uint64(defaultCallGasCap), gotMsg.GasLimit)
+	require.Equal(t, params.MaxTxGas, gotMsg.GasLimit)
 }
 
 func TestCallPreservesExplicitGasBelowDefault(t *testing.T) {
@@ -360,4 +361,39 @@ func requireSimulationChecksSkipped(t *testing.T, msg *core.Message) {
 	t.Helper()
 	want := *msg
 	require.Equal(t, want.SkipNonceCheck().SkipEOACheck().SkipGasLimitCapCheck(), msg)
+}
+
+// The call gas cap is the EIP-7825 transaction gas cap once Osaka is scheduled, even before it
+// activates, and defaultCallGasCap on a chain that never schedules it.
+func TestCallGasCapFollowsOsakaSchedule(t *testing.T) {
+	preOsaka := testChainConfig(big.NewInt(testChainID))
+	preOsaka.OsakaTime = nil
+	scheduled := testChainConfig(big.NewInt(testChainID))
+	scheduled.OsakaTime = new(uint64(4_000_000_000))
+	for _, tc := range []struct {
+		name string
+		cfg  *params.ChainConfig
+		want uint64
+	}{
+		{name: "osaka at genesis", cfg: testChainConfig(big.NewInt(testChainID)), want: params.MaxTxGas},
+		{name: "osaka scheduled", cfg: scheduled, want: params.MaxTxGas},
+		{name: "no osaka", cfg: preOsaka, want: defaultCallGasCap},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			to := common.HexToAddress("0x1000000000000000000000000000000000000001")
+			var gotMsg *core.Message
+			backend := &testBackend{
+				chainConfig: func() *params.ChainConfig { return tc.cfg },
+				baseFee:     func() *big.Int { return new(big.Int) },
+				call: func(_ context.Context, msg *core.Message) (*core.ExecutionResult, error) {
+					gotMsg = msg
+					return &core.ExecutionResult{}, nil
+				},
+			}
+			_, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, gotMsg.GasLimit)
+			require.Equal(t, tc.want, newTraceBackend(backend, nil, nil).RPCGasCap())
+		})
+	}
 }

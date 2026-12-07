@@ -21,7 +21,7 @@ jobs:
     if: >-
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository
-    uses: sei-protocol/seidroid/.github/workflows/review.yml@50e4878143bb8299ccbf406cbc4c1b21715cf667 # v0.3.5
+    uses: sei-protocol/seidroid/.github/workflows/review.yml@d83a3fe32dccb87f60628842854b4410c874107c # v0.4.0
     permissions:
       contents: read
       pull-requests: read

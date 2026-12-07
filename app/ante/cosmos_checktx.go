@@ -418,8 +418,8 @@ func CheckMemoLength(tx sdk.Tx, authParams authtypes.Params) error {
 }
 
 // CheckPubKeys returns the account of each signer of tx, storing a signer's provided public
-// key on an account that has none. It refuses tx when the signers' keys, counting every key
-// inside a multisig, number more than TxSigLimit.
+// key on an account that has none. It refuses tx when that key is a multisig, or when the
+// signers' keys, counting every key inside a multisig, number more than TxSigLimit.
 func CheckPubKeys(ctx sdk.Context, tx sdk.Tx, accountKeeper authkeeper.AccountKeeper, authParams authtypes.Params) ([]authtypes.AccountI, error) {
 	sigCount := 0
 	pubkeys, err := tx.(authsigning.SigVerifiableTx).GetPubKeys()
@@ -451,12 +451,15 @@ func CheckPubKeys(ctx sdk.Context, tx sdk.Tx, accountKeeper authkeeper.AccountKe
 	return signerAcounts, nil
 }
 
-// storePubKey validates pk and stores it as the public key of acc.
+// storePubKey validates pk and stores it as the public key of acc, refusing a new multisig key.
 func storePubKey(ctx sdk.Context, accountKeeper authkeeper.AccountKeeper, acc authtypes.AccountI, pk cryptotypes.PubKey) error {
 	// Normal CheckTx/DeliverTx callers already validate provided pubkeys in
 	// CosmosStatelessChecks. Revalidate here as a defensive guard because the
-	// next step persists this pubkey to account state.
+	// pubkey is persisted to account state below.
 	if err := validatePubKey(pk, nil, 0); err != nil {
+		return err
+	}
+	if err := authante.RefuseNewMultisig(acc, pk); err != nil {
 		return err
 	}
 	if err := acc.SetPubKey(pk); err != nil {
