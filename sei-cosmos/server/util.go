@@ -138,8 +138,6 @@ func InterceptConfigs(cmd *cobra.Command) (*tmcfg.Config, error) {
 // fetch the server Context to get the Tendermint configuration or to get access
 // to Viper.
 func InterceptConfigsPreRunHandler(cmd *cobra.Command, customAppConfigTemplate string, customAppConfig any) error {
-	serverCtx := NewDefaultContext()
-
 	// Get the executable name and configure the viper instance so that environmental
 	// variables are checked based off that name. The underscore character is used
 	// as a separator
@@ -147,10 +145,18 @@ func InterceptConfigsPreRunHandler(cmd *cobra.Command, customAppConfigTemplate s
 	if err != nil {
 		return err
 	}
+	return InterceptConfigsWith(cmd, path.Base(executableName), func(v *viper.Viper) (*tmcfg.Config, error) {
+		return interceptConfigs(v, customAppConfigTemplate, customAppConfig)
+	})
+}
 
-	basename := path.Base(executableName)
+// ConfigLoader reads the node's configuration into v and returns the Tendermint config.
+type ConfigLoader func(v *viper.Viper) (*tmcfg.Config, error)
 
-	// Configure the viper instance
+// InterceptConfigsWith is InterceptConfigsPreRunHandler with the configuration read by load
+// and environment variables read under envPrefix.
+func InterceptConfigsWith(cmd *cobra.Command, envPrefix string, load ConfigLoader) error {
+	serverCtx := NewDefaultContext()
 
 	if err := serverCtx.Viper.BindPFlags(cmd.Flags()); err != nil {
 		return err
@@ -158,19 +164,18 @@ func InterceptConfigsPreRunHandler(cmd *cobra.Command, customAppConfigTemplate s
 	if err := serverCtx.Viper.BindPFlags(cmd.PersistentFlags()); err != nil {
 		return err
 	}
-	serverCtx.Viper.SetEnvPrefix(basename)
+	serverCtx.Viper.SetEnvPrefix(envPrefix)
 	serverCtx.Viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	serverCtx.Viper.AutomaticEnv()
 
-	// intercept configuration files, using both Viper instances separately
-	config, err := interceptConfigs(serverCtx.Viper, customAppConfigTemplate, customAppConfig)
+	config, err := load(serverCtx.Viper)
 	if err != nil {
 		return err
 	}
 
 	// return value is a tendermint configuration object
 	serverCtx.Config = config
-	if err = bindFlags(basename, cmd, serverCtx.Viper); err != nil {
+	if err = bindFlags(envPrefix, cmd, serverCtx.Viper); err != nil {
 		return err
 	}
 

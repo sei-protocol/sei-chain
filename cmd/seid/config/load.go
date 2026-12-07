@@ -159,6 +159,19 @@ func readTOML(path string) (tree, error) {
 	return doc, nil
 }
 
+// Exists reports whether home holds sei.toml or any legacy configuration file.
+func Exists(home string) bool {
+	if fileExists(Path(home)) {
+		return true
+	}
+	for _, name := range LegacyFileNames {
+		if fileExists(filepath.Join(home, "config", name)) {
+			return true
+		}
+	}
+	return false
+}
+
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil

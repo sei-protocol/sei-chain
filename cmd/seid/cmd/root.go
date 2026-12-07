@@ -95,9 +95,7 @@ func NewRootCmd() (*cobra.Command, params.EncodingConfig) {
 				return nil
 			}
 
-			customAppTemplate, customAppConfig := initAppConfig()
-
-			return server.InterceptConfigsPreRunHandler(cmd, customAppTemplate, customAppConfig)
+			return server.InterceptConfigsWith(cmd, seidconfig.EnvPrefix, loadSeidConfig(cmd))
 		},
 	}
 
@@ -132,7 +130,7 @@ func initRootCmd(
 		AddGenesisAccountCmd(app.DefaultNodeHome),
 		tmcli.NewCompletionCmd(rootCmd, true),
 		debugCmd,
-		config.Cmd(),
+		configCmd(),
 		SnapshotCmd(),
 		LogLevelCmd(),
 		statesync.Cmd(),

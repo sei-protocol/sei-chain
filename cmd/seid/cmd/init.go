@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
+	seidconfig "github.com/sei-protocol/sei-chain/cmd/seid/config"
+
 	"github.com/cosmos/go-bip39"
 	"github.com/pkg/errors"
 	"github.com/sei-protocol/sei-chain/app/genesis"
@@ -102,7 +104,7 @@ For validator or seed nodes, pass --mode validator or --mode seed so RPC and P2P
 				return fmt.Errorf("invalid node mode: %s (valid modes: validator, full, seed, archive)", modeStr)
 			}
 
-			// Create and configure Tendermint config (outputs to config.toml)
+			// Create and configure Tendermint config
 			tmConfig := tmcfg.DefaultConfig()
 			// Tendermint only supports "validator", "full", "seed" modes
 			// Archive nodes use "full" mode in Tendermint but have different app config
@@ -137,6 +139,7 @@ For validator or seed nodes, pass --mode validator or --mode seed so RPC and P2P
 				}
 			}
 
+			tmcfg.EnsureRoot(tmConfig.RootDir)
 			nodeID, _, err := genutil.InitializeNodeValidatorFilesFromMnemonic(tmConfig, mnemonic)
 			if err != nil {
 				return err
@@ -151,43 +154,33 @@ For validator or seed nodes, pass --mode validator or --mode seed so RPC and P2P
 				return err
 			}
 
-			clientConfig, err := clientconfig.GetClientConfig(configPath, clientCtx.Viper)
-			if err != nil {
-				return err
-			}
-			if err = clientconfig.SetClientConfig(flags.FlagChainID, chainID, configPath, clientConfig); err != nil {
-				return err
-			}
-
 			toPrint := newPrintInfo(tmConfig.Moniker, chainID, nodeID, "", genDoc.AppState)
 
 			if err := checkConfigOverwrite(configPath, overwrite); err != nil {
 				return err
 			}
-
-			// Write Tendermint config.toml
-			err = tmcfg.WriteConfigFile(tmConfig.RootDir, tmConfig)
+			clientConfig, err := clientconfig.GetClientConfig(configPath, clientCtx.Viper)
 			if err != nil {
-				panic(err)
+				return err
 			}
+			clientConfig.SetChainID(chainID)
 
-			// Create and configure app config (outputs to app.toml)
 			appConfig := srvconfig.DefaultConfig()
 			params.SetAppConfigByMode(appConfig, nodeMode)
-
-			// Configure EVM based on node mode
 			evmConfig := evmrpcconfig.DefaultConfig
 			params.SetEVMConfigByMode(&evmConfig, nodeMode)
 
-			// Get custom template from root.go
-			customAppTemplate, _ := initAppConfig()
-			srvconfig.SetConfigTemplate(customAppTemplate)
-
-			// Build custom app config with mode-specific values
-			customAppConfig := NewCustomAppConfig(appConfig, evmConfig)
-
-			appTomlPath := filepath.Join(configPath, "app.toml")
-			srvconfig.WriteConfigFile(appTomlPath, customAppConfig)
+			seidConfig := seidconfig.SeidConfig{
+				Tendermint: tmConfig,
+				App:        NewCustomAppConfig(appConfig, evmConfig),
+				Client:     *clientConfig,
+			}
+			if err := removeLegacyConfig(configPath); err != nil {
+				return err
+			}
+			if err := seidConfig.WriteFile(seidconfig.Path(tmConfig.RootDir)); err != nil {
+				return err
+			}
 
 			fmt.Fprintf(os.Stderr, "\nNode initialized with mode: %s\n", nodeMode)
 			fmt.Fprintf(os.Stderr, "Configuration files generated in: %s\n\n", configPath)
@@ -197,7 +190,7 @@ For validator or seed nodes, pass --mode validator or --mode seed so RPC and P2P
 	}
 
 	cmd.Flags().String(cli.HomeFlag, defaultNodeHome, "node's home directory")
-	cmd.Flags().BoolP(FlagOverwrite, "o", false, "overwrite the genesis.json and existing config files (config.toml, app.toml)")
+	cmd.Flags().BoolP(FlagOverwrite, "o", false, "overwrite the genesis.json and existing config files (sei.toml, config.toml, app.toml, client.toml)")
 	cmd.Flags().Bool(FlagRecover, false, "provide seed phrase to recover existing key instead of creating")
 	cmd.Flags().String(flags.FlagChainID, "", "chain-id to initialise for (required), e.g. pacific-1 or atlantic-2")
 	cmd.Flags().String(FlagMode, "full", "node mode: validator, full, seed, or archive")
@@ -219,10 +212,21 @@ func checkConfigOverwrite(configPath string, overwrite bool) error {
 	if overwrite {
 		return nil
 	}
-	configTomlPath := filepath.Join(configPath, "config.toml")
-	appTomlPath := filepath.Join(configPath, "app.toml")
-	if tmos.FileExists(configTomlPath) || tmos.FileExists(appTomlPath) {
-		return fmt.Errorf("configuration files already exist in %s; if you intend to override them, use the --overwrite flag", configPath)
+	// client.toml is left out: init carries it into sei.toml.
+	for _, name := range []string{seidconfig.FileName, "config.toml", "app.toml"} {
+		if tmos.FileExists(filepath.Join(configPath, name)) {
+			return fmt.Errorf("configuration files already exist in %s; if you intend to override them, use the --overwrite flag", configPath)
+		}
+	}
+	return nil
+}
+
+// removeLegacyConfig removes the legacy configuration files sei.toml replaces.
+func removeLegacyConfig(configPath string) error {
+	for _, name := range seidconfig.LegacyFileNames {
+		if err := os.Remove(filepath.Join(configPath, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
 }

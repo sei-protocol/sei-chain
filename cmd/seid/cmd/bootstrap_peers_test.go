@@ -65,13 +65,12 @@ func TestApplyDefaultBootstrapPeersPreservesExistingValue(t *testing.T) {
 }
 
 // runInit executes the real InitCmd against a temp home and returns the written
-// config.toml. Testing the helper alone does not cover the call site — without
+// sei.toml. Testing the helper alone does not cover the call site — without
 // this, deleting applyDefaultBootstrapPeers from RunE leaves the suite green.
 func runInit(t *testing.T, chainID string) string {
 	t.Helper()
 	home := t.TempDir()
-	// The root command creates the home layout and client.toml before init runs.
-	// Standing InitCmd up directly, the test owns that scaffolding.
+	// A client.toml written before init, which init carries into sei.toml.
 	configDir := filepath.Join(home, "config")
 	require.NoError(t, os.MkdirAll(configDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(configDir, "client.toml"), []byte(
@@ -80,7 +79,7 @@ func runInit(t *testing.T, chainID string) string {
 
 	require.NoError(t, executeInit(home, "testnode", "--chain-id", chainID))
 
-	data, err := os.ReadFile(filepath.Join(home, "config", "config.toml"))
+	data, err := os.ReadFile(filepath.Join(home, "config", "sei.toml"))
 	require.NoError(t, err)
 	return string(data)
 }
@@ -93,7 +92,7 @@ func bootstrapPeersLine(t *testing.T, configToml string) string {
 			return strings.Trim(after, `"`)
 		}
 	}
-	t.Fatal("config.toml has no bootstrap-peers line")
+	t.Fatal("sei.toml has no bootstrap-peers line")
 	return ""
 }
 

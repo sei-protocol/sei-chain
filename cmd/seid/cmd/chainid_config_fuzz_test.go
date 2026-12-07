@@ -97,73 +97,28 @@ func TestGetClientConfigSearchPathsAccumulate(t *testing.T) {
 	}
 }
 
-// TestClientConfigAutoCreatesWithEmptyChainID pins the create-when-absent behavior
-// and its consequence. A node that has never had a client.toml gets one written for
-// it, holding an empty chain-id — so the authoritative chain-id for a fresh home is
-// "", and the failure surfaces much later from BaseApp rather than here.
-func TestClientConfigAutoCreatesWithEmptyChainID(t *testing.T) {
+// TestClientConfigWithoutAFileHasEmptyChainID pins that a home with no client config
+// resolves to the defaults, an empty chain-id among them, without either reader writing a
+// file. The empty chain-id surfaces much later from BaseApp rather than here.
+func TestClientConfigWithoutAFileHasEmptyChainID(t *testing.T) {
 	configtest.Isolate(t)
 	home := configtest.NewHome(t)
 
-	if home.Exists("client.toml") {
-		t.Fatal("the fixture must start without a client.toml")
-	}
-
 	ctx := client.Context{}.WithHomeDir(home.Root).WithViper("SEI")
-	got, readErr := clientconfig.ReadFromClientConfig(ctx)
-
-	// The file is written before the keyring is opened, so the creation this row is about is
-	// observable whether or not the keyring is. That separation matters: a freshly created
-	// client.toml names the "os" backend, and whether that opens depends on the machine, not
-	// on anything pinned here. Asserting on the returned context alone would let a keyring
-	// failure be reported as a failure to create the file, which is the same mixing
-	// FuzzClientConfigChainIDRoundTrip avoids by not calling this function at all.
-	if !home.Exists("client.toml") {
-		t.Fatalf("ReadFromClientConfig must write client.toml when it is absent (returned %v)", readErr)
-	}
-
-	// The chain-id comes from the created file, through the reader that does not build a
-	// keyring.
 	conf, err := clientconfig.GetClientConfig(home.ConfigDir(), ctx.Viper)
 	if err != nil {
-		t.Fatalf("GetClientConfig on the created file: %v", err)
+		t.Fatalf("GetClientConfig on a home without a client config: %v", err)
 	}
 	if conf.ChainID != "" {
-		t.Fatalf("a freshly created client.toml must carry an empty chain-id, got %q", conf.ChainID)
+		t.Fatalf("chain-id = %q, want the empty default", conf.ChainID)
 	}
 
-	// When the keyring did open, the context it returned has to agree with the file. This is
-	// the part that would otherwise go unchecked once the assertion moved off the context.
-	if readErr == nil && got.ChainID != conf.ChainID {
-		t.Fatalf("ReadFromClientConfig returned chain-id %q while the file it created holds %q",
-			got.ChainID, conf.ChainID)
-	}
-}
-
-// TestGetClientConfigFailsWhenTheFileIsAbsent pins the asymmetry between the two
-// readers of one file. ReadFromClientConfig creates client.toml when it is missing;
-// GetClientConfig, which `seid config get`/`set` go through, errors instead. Same
-// file, same absence, two outcomes — so whether a missing client.toml is a problem
-// depends on which command an operator happens to run.
-func TestGetClientConfigFailsWhenTheFileIsAbsent(t *testing.T) {
-	configtest.Isolate(t)
-	home := configtest.NewHome(t)
-
-	ctx := client.Context{}.WithHomeDir(home.Root).WithViper("SEI")
-	if _, err := clientconfig.GetClientConfig(home.ConfigDir(), ctx.Viper); err == nil {
-		t.Fatal("GetClientConfig must fail on an absent client.toml; it does not create the file, " +
-			"unlike ReadFromClientConfig")
-	}
-
-	// And the same call succeeds once the file exists, so the difference is the
-	// absence itself rather than the directory or the viper.
-	home.WriteClientTOML(t, []byte("chain-id = \"sei-chain\"\n"))
-	conf, err := clientconfig.GetClientConfig(home.ConfigDir(), ctx.Viper)
-	if err != nil {
-		t.Fatalf("GetClientConfig on an existing file: %v", err)
-	}
-	if conf.ChainID != "sei-chain" {
-		t.Fatalf("chain-id = %q, want sei-chain", conf.ChainID)
+	// The default "os" keyring may not open on this machine, which is not what this row pins.
+	_, _ = clientconfig.ReadFromClientConfig(ctx)
+	for _, name := range []string{"client.toml", "sei.toml"} {
+		if home.Exists(name) {
+			t.Fatalf("reading the client config must not write %s", name)
+		}
 	}
 }
 

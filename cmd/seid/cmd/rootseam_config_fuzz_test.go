@@ -58,11 +58,11 @@ func runRootPreRunOn(t *testing.T, root, cmd *cobra.Command, home *configtest.Ho
 }
 
 // TestPreRunAppliesConfigForAnOrdinarySubcommand pins the default: any subcommand
-// that is not init-prefixed runs Apply, which means it materializes config.toml and
-// app.toml as a side effect of being invoked.
+// that is not init-prefixed runs Apply, which means it materializes sei.toml as a side
+// effect of being invoked.
 //
 // That side effect is the part worth stating. Running `seid start` on a fresh home
-// writes both files; so does any other non-init subcommand, whether or not it has
+// writes the file; so does any other non-init subcommand, whether or not it has
 // anything to do with node configuration.
 func TestPreRunAppliesConfigForAnOrdinarySubcommand(t *testing.T) {
 	configtest.Isolate(t)
@@ -75,15 +75,20 @@ func TestPreRunAppliesConfigForAnOrdinarySubcommand(t *testing.T) {
 	if serverCtx.Viper == nil || serverCtx.Config == nil {
 		t.Fatal("PersistentPreRunE must leave both boot channels populated")
 	}
-	if !home.Exists("config.toml") || !home.Exists("app.toml") {
-		t.Fatal("a non-init subcommand materializes config.toml and app.toml as a side effect")
+	if !home.Exists("sei.toml") {
+		t.Fatal("a non-init subcommand materializes sei.toml as a side effect")
+	}
+	for _, name := range []string{"config.toml", "app.toml", "client.toml"} {
+		if home.Exists(name) {
+			t.Fatalf("a non-init subcommand must not write the legacy %s", name)
+		}
 	}
 }
 
 // TestPreRunSkipsConfigForInitPrefixedSubcommands pins the skip, and the fact that it
 // is a prefix match rather than an exact one.
 //
-// init creates the two files itself, so PersistentPreRunE returns early to avoid
+// init creates sei.toml itself, so PersistentPreRunE returns early to avoid
 // writing them into the home init is about to initialize. The check is
 // strings.HasPrefix(cmd.Use, "init"), so it also catches any command whose Use merely
 // starts with those four letters — a future `initialize-x` would silently lose config
@@ -101,7 +106,7 @@ func TestPreRunSkipsConfigForInitPrefixedSubcommands(t *testing.T) {
 		if serverCtx.Viper != nil || serverCtx.Config != nil {
 			t.Fatal("init must skip Apply, leaving the boot channels unpopulated")
 		}
-		if home.Exists("config.toml") || home.Exists("app.toml") {
+		if home.Exists("sei.toml") {
 			t.Fatal("init must not have config materialized underneath it by PersistentPreRunE")
 		}
 	})
@@ -128,7 +133,7 @@ func TestPreRunSkipsConfigForInitPrefixedSubcommands(t *testing.T) {
 			t.Fatal("the skip is an exact match now, not a prefix match. That is a fix — but it " +
 				"changes which subcommands materialize config, so record it deliberately")
 		}
-		if home.Exists("config.toml") {
+		if home.Exists("sei.toml") {
 			t.Fatal("a command whose Use starts with init must skip Apply under the prefix match")
 		}
 	})
