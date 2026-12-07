@@ -11,6 +11,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/statesyncproof"
@@ -102,7 +103,7 @@ func ReadNewestAppHashForTesting(
 	evmChainID uint64,
 ) (_ *apphash.AppHashData, retErr error) {
 	storageConfig, err := buildGigaStorageConfig(
-		layout.PersistentStateDir, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, evmChainID)
+		layout.PersistentStateDir, config.ModeFull, bootstrap.StoresBootstrapConfig{}, genDoc, evmChainID)
 	if err != nil {
 		return nil, err
 	}

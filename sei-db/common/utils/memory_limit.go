@@ -1,4 +1,4 @@
-package node
+package utils
 
 import (
 	"io/fs"
@@ -13,9 +13,9 @@ import (
 // cgroup as 0x7FFFFFFFFFFFF000.
 const cgroupUnlimited = int64(1) << 62
 
-// containerMemoryLimit returns the tightest memory limit set on this process's cgroup or any of
+// ContainerMemoryLimit returns the tightest memory limit set on this process's cgroup or any of
 // its ancestors, in bytes, or 0 when none is set.
-func containerMemoryLimit() int64 {
+func ContainerMemoryLimit() int64 {
 	self, err := os.ReadFile("/proc/self/cgroup")
 	if err != nil {
 		return 0
@@ -46,7 +46,8 @@ func cgroupMemoryLimit(cgroupFS fs.FS, self string) int64 {
 			if dir == "" {
 				dir = "."
 			}
-			if n := readCgroupLimit(cgroupFS, path.Join(dir, file)); n > 0 && (tightest == 0 || n < tightest) {
+			n := readCgroupLimit(cgroupFS, path.Join(dir, file))
+			if n > 0 && (tightest == 0 || n < tightest) {
 				tightest = n
 			}
 			if dir == "." {

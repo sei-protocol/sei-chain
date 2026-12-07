@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
@@ -79,7 +79,7 @@ func RemoveImportStaging(layout AutobahnLayout) error {
 func FlatKVConfig(
 	layout AutobahnLayout,
 	mode string,
-	storage gigaconfig.StorageConfig,
+	storage bootstrap.StoresBootstrapConfig,
 	genDoc *types.GenesisDoc,
 	evmChainID uint64,
 ) (*flatkvconfig.Config, error) {

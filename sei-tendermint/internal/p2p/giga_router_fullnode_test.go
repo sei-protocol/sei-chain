@@ -65,7 +65,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	proxyApp := abevm.NewProxy(app)
 
 	dir := t.TempDir()
-	// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
+	// Match the defaults of sei-db/bootstrap's autobahnBlockDBConfig() (fsync forced on).
 	littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 	require.NoError(t, err)
 	littCfg.Litt.Fsync = true

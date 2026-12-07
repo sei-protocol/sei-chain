@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
@@ -95,7 +95,7 @@ func TestWriteRestoredAppHash(t *testing.T) {
 	appHash := [32]byte{0xa1, 0x5e}
 
 	require.NoError(t, WriteRestoredAppHash(
-		layout, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, testEVMChainID, 9, appHash))
+		layout, config.ModeFull, bootstrap.StoresBootstrapConfig{}, genDoc, testEVMChainID, 9, appHash))
 
 	anchor, err := ReadNewestAppHashForTesting(layout, genDoc, testEVMChainID)
 	require.NoError(t, err)
@@ -105,7 +105,7 @@ func TestWriteRestoredAppHash(t *testing.T) {
 	require.Equal(t, appHash, anchor.AppHash())
 	// The anchor is the first record of an empty vault only.
 	require.Error(t, WriteRestoredAppHash(
-		layout, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, testEVMChainID, 9, appHash))
+		layout, config.ModeFull, bootstrap.StoresBootstrapConfig{}, genDoc, testEVMChainID, 9, appHash))
 }
 
 func TestWriteRestoredAppHashRejectsAHeightBelowActivation(t *testing.T) {
@@ -114,7 +114,7 @@ func TestWriteRestoredAppHashRejectsAHeightBelowActivation(t *testing.T) {
 
 	genDoc := &types.GenesisDoc{InitialHeight: 10}
 	err := WriteRestoredAppHash(
-		layout, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, testEVMChainID, 9, [32]byte{1})
+		layout, config.ModeFull, bootstrap.StoresBootstrapConfig{}, genDoc, testEVMChainID, 9, [32]byte{1})
 	require.ErrorIs(t, err, ErrBelowGigaActivation)
 	_, err = os.Stat(layout.AppHashVaultDir)
 	require.ErrorIs(t, err, os.ErrNotExist)

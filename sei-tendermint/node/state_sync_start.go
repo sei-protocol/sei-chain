@@ -81,7 +81,7 @@ func readStateSyncStart(
 	if conf.Mode == config.ModeValidator {
 		return stateSyncStart{}, fmt.Errorf("%w; start it once as a fullnode, which finishes the restore and removes %s", errRestoreNeedsFullnode, marker)
 	}
-	storageConfig, err := buildGigaStorageConfig(psd, conf.Mode, giga.Storage, genDoc, fc.EVMChainID)
+	storageConfig, err := buildGigaStorageConfig(psd, conf.Mode, giga.Storage.Stores, genDoc, fc.EVMChainID)
 	if err != nil {
 		return stateSyncStart{}, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
