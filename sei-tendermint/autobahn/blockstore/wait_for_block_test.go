@@ -23,7 +23,7 @@ func newWaitTestStore(t *testing.T) (*Store, []batch) {
 
 func writeBatch(t *testing.T, store *Store, b batch) {
 	t.Helper()
-	require.NoError(t, store.WriteBlock(types.NewRoadBlock(b.qc, b.blocks)))
+	require.NoError(t, store.WriteBlock(t.Context(), types.NewRoadBlock(b.qc, b.blocks)))
 }
 
 // canceledContext returns a context that is already canceled, so WaitForBlock
@@ -139,7 +139,7 @@ func TestWaitForBlockWaitsForFlush(t *testing.T) {
 			return err
 		})
 		for _, b := range batches[:2] {
-			if err := store.WriteBlock(types.NewRoadBlock(b.qc, b.blocks)); err != nil {
+			if err := store.WriteBlock(ctx, types.NewRoadBlock(b.qc, b.blocks)); err != nil {
 				return err
 			}
 		}

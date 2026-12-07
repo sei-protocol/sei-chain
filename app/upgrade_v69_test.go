@@ -10,10 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/sei-protocol/sei-chain/app/retiredauthz"
 	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
+	kmultisig "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/multisig"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/secp256k1"
+	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types/multisig"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
+	signingtypes "github.com/sei-protocol/sei-chain/sei-cosmos/types/tx/signing"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/signing"
 	banktypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/params"
@@ -37,6 +44,19 @@ import (
 // refusal of every authz message after the upgrade, the stored parameter, a
 // proposal that disables MsgSend once v6.9 has run, and the upgrade on a live
 // chain that holds a grant.
+//
+// The v6.9 binary also runs Osaka and Sei's Amsterdam subset. Both are binary
+// constants rather than height-gated, so they switch on when validators restart
+// on v6.9 at the upgrade height. The cross-version test runs an Osaka opcode
+// (CLZ) and a Sei Amsterdam opcode (DUPN) on the same node before and after.
+//
+// The v6.9 binary also refuses to store a multisig public key on an account that
+// has none, so a native multisig that has never signed cannot send its first
+// transaction, while one whose key is already stored keeps signing. The Solo
+// precompile likewise refuses a claim signed by a multisig whose key is not
+// stored. The refusal is a binary constant too. The cross-version test registers
+// a multisig on v6.8 and has it sign again on v6.9, where a second multisig,
+// funded on v6.8 but never used, is refused.
 
 const (
 	v69UpgradeName       = "v6.9"
@@ -45,6 +65,12 @@ const (
 	v69KeyringPassword   = "12345678\n"
 	v69GrantSpendLimit   = "1000000usei"
 	v69PostUpgradeAmount = "6969usei"
+	v69MultisigFunding   = "1000000usei"
+
+	// v69RegisteredMultisig and v69UnregisteredMultisig name the multisig keys the
+	// cross-version test funds on v6.8. Only the registered one signs there.
+	v69RegisteredMultisig   = "v69-registered-multisig"
+	v69UnregisteredMultisig = "v69-unregistered-multisig"
 
 	v69SendAuthorizationTypeURL = "/cosmos.bank.v1beta1.SendAuthorization"
 	// v69AuthzVersionBefore is the authz consensus version v6.8 records.
@@ -54,6 +80,36 @@ const (
 	v69ParamsVersionBefore uint64 = 2
 	v69ParamsVersion       uint64 = 3
 )
+
+// v69ClzCode returns CLZ(1), 255, as a 32-byte word. CLZ is an Osaka opcode.
+var v69ClzCode = []byte{
+	0x60, 0x01, // PUSH1 1
+	0x1e,                                           // CLZ
+	0x60, 0x00, 0x52, 0x60, 0x20, 0x60, 0x00, 0xf3, // MSTORE at 0, RETURN 32 bytes
+}
+
+// v69DupnCode returns 42 as a 32-byte word by duplicating the 17th stack item
+// with DUPN, a Sei Amsterdam opcode (EIP-8024); immediate 0x80 encodes depth 17.
+var v69DupnCode = append(append(
+	[]byte{0x60, 0x2a}, // PUSH1 42
+	v69PushZeros(16)...),
+	0xe6, 0x80, // DUPN 17
+	0x60, 0x00, 0x52, 0x60, 0x20, 0x60, 0x00, 0xf3, // MSTORE at 0, RETURN 32 bytes
+)
+
+var (
+	v69ClzResult  = common.LeftPadBytes([]byte{0xff}, 32)
+	v69DupnResult = common.LeftPadBytes([]byte{0x2a}, 32)
+)
+
+// v69PushZeros returns n PUSH1 0 instructions.
+func v69PushZeros(n int) []byte {
+	code := make([]byte, 0, 2*n)
+	for range n {
+		code = append(code, 0x60, 0x00)
+	}
+	return code
+}
 
 // v69DisabledMsgTypeURLsKey is the params-store key of the disabled message type URLs.
 var v69DisabledMsgTypeURLsKey = []byte(paramstypes.ModuleName + "/" + string(paramstypes.ParamStoreKeyDisabledMsgTypeURLs))
@@ -138,6 +194,41 @@ func TestV69UnupgradedBinaryHaltsAtPlanHeight(t *testing.T) {
 	a.RunBlock(nil)
 	a.RunBlock(nil)
 	require.Panics(t, func() { a.RunBlock(nil) })
+}
+
+// TestV69RunsOsakaAndSeiAmsterdamOpcodes runs CLZ and DUPN on the v6.9 binary
+// after the upgrade.
+func TestV69RunsOsakaAndSeiAmsterdamOpcodes(t *testing.T) {
+	a := newV69Chain(t)
+	clz := common.HexToAddress("0x00000000000000000000000000000000006969c1")
+	dupn := common.HexToAddress("0x00000000000000000000000000000000006969d1")
+	a.EvmKeeper.SetCode(a.Ctx(), clz, v69ClzCode)
+	a.EvmKeeper.SetCode(a.Ctx(), dupn, v69DupnCode)
+	a.RunBlock([]signing.Tx{})
+	applyV69ToCommitStore(t, a)
+	a.RunBlock([]signing.Tx{})
+
+	caller := a.NewAccount()
+	for name, want := range map[string]struct {
+		addr   common.Address
+		result []byte
+	}{
+		"CLZ":  {clz, v69ClzResult},
+		"DUPN": {dupn, v69DupnResult},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// An undefined opcode consumes the whole gas limit, which the keeper
+			// reports by panicking out of gas.
+			ctx := a.Ctx().WithGasMeter(sdk.NewGasMeter(10_000_000, 1, 1))
+			var ret []byte
+			var err error
+			require.NotPanics(t, func() {
+				ret, err = a.EvmKeeper.StaticCallEVM(ctx, caller, &want.addr, nil)
+			}, "v6.9 does not run %s", name)
+			require.NoError(t, err, "v6.9 does not run %s", name)
+			require.Equal(t, want.result, ret)
+		})
+	}
 }
 
 // TestV69ChangesOnlyTheAuthzAndParamsModuleVersions applies v6.9 to the version
@@ -267,17 +358,113 @@ func TestV69LetsGovernanceDisableMessageTypes(t *testing.T) {
 	require.Equal(t, sdkerrors.RootCodespace, results[0].Codespace)
 }
 
+// TestV69RefusesNewMultisigKeys delivers, after v6.9, the first transaction of a
+// funded multisig, which is refused without a fee and leaves the account without
+// a key, alongside a send from a multisig whose key was stored before the
+// upgrade, which succeeds. CheckTx refuses the first transaction as well.
+func TestV69RefusesNewMultisigKeys(t *testing.T) {
+	a := newV69Chain(t)
+	registered, unregistered := newV69Multisig(), newV69Multisig()
+	a.FundAccount(registered.address(), v69AccountBalance)
+	a.FundAccount(unregistered.address(), v69AccountBalance)
+	// The registered multisig's first transaction on v6.8 stored its key.
+	account := a.AccountKeeper.GetAccount(a.Ctx(), registered.address())
+	require.NoError(t, account.SetPubKey(registered.pubKey))
+	a.AccountKeeper.SetAccount(a.Ctx(), account)
+	receiver := a.NewAccount()
+	a.RunBlock([]signing.Tx{})
+	applyV69ToCommitStore(t, a)
+	a.RunBlock([]signing.Tx{})
+
+	oneUsei := sdk.NewCoins(sdk.NewInt64Coin("usei", 1))
+	refused := unregistered.sign(t, a, banktypes.NewMsgSend(unregistered.address(), receiver, oneUsei))
+	balanceBefore := a.BankKeeper.GetBalance(a.Ctx(), unregistered.address(), "usei")
+	results := a.RunBlockDetailed([]signing.Tx{
+		refused,
+		registered.sign(t, a, banktypes.NewMsgSend(registered.address(), receiver, oneUsei)),
+	})
+	require.Len(t, results, 2)
+	require.Equal(t, sdkerrors.ErrNewMultisigDisabled.ABCICode(), results[0].Code, results[0].Log)
+	require.Equal(t, sdkerrors.RootCodespace, results[0].Codespace)
+	require.Equal(t, balanceBefore, a.BankKeeper.GetBalance(a.Ctx(), unregistered.address(), "usei"),
+		"the refused multisig was charged a fee")
+	require.Nil(t, a.AccountKeeper.GetAccount(a.Ctx(), unregistered.address()).GetPubKey())
+	require.Zero(t, results[1].Code, results[1].Log)
+	require.Equal(t, sdk.OneInt(), a.BankKeeper.GetBalance(a.Ctx(), receiver, "usei").Amount,
+		"the registered multisig's send did not reach the receiver")
+
+	txBytes, err := processblock.TxConfig.TxEncoder()(refused)
+	require.NoError(t, err)
+	check := a.CheckTx(t.Context(), &abci.RequestCheckTxV2{Tx: txBytes})
+	require.Equal(t, sdkerrors.ErrNewMultisigDisabled.ABCICode(), check.Code, check.Log)
+	require.Equal(t, sdkerrors.RootCodespace, check.Codespace)
+}
+
+// v69Multisig is a native 2-of-3 multisig and the keys of its members.
+type v69Multisig struct {
+	members []cryptotypes.PrivKey
+	pubKey  *kmultisig.LegacyAminoPubKey
+}
+
+func newV69Multisig() v69Multisig {
+	members := []cryptotypes.PrivKey{secp256k1.GenPrivKey(), secp256k1.GenPrivKey(), secp256k1.GenPrivKey()}
+	pubKeys := make([]cryptotypes.PubKey, len(members))
+	for i, member := range members {
+		pubKeys[i] = member.PubKey()
+	}
+	return v69Multisig{members: members, pubKey: kmultisig.NewLegacyAminoPubKey(2, pubKeys)}
+}
+
+func (m v69Multisig) address() sdk.AccAddress {
+	return sdk.AccAddress(m.pubKey.Address())
+}
+
+// sign returns a transaction carrying msgs that two members of m sign at the
+// account's current sequence.
+func (m v69Multisig) sign(t *testing.T, a *processblock.App, msgs ...sdk.Msg) signing.Tx {
+	t.Helper()
+	account := a.AccountKeeper.GetAccount(a.Ctx(), m.address())
+	builder := processblock.TxConfig.NewTxBuilder()
+	require.NoError(t, builder.SetMsgs(msgs...))
+	builder.SetGasLimit(1_000_000)
+	builder.SetFeeAmount(sdk.NewCoins(sdk.NewInt64Coin("usei", v69TxFee)))
+	// Amino JSON sign bytes leave out the signer infos, which change as each
+	// member's signature is added.
+	mode := signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON
+	signBytes, err := processblock.TxConfig.SignModeHandler().GetSignBytes(mode, signing.SignerData{
+		ChainID:       a.ChainID,
+		AccountNumber: account.GetAccountNumber(),
+		Sequence:      account.GetSequence(),
+	}, builder.GetTx())
+	require.NoError(t, err)
+	signatures := multisig.NewMultisig(len(m.members))
+	for _, member := range m.members[:2] {
+		signature, err := member.Sign(signBytes)
+		require.NoError(t, err)
+		require.NoError(t, multisig.AddSignatureFromPubKey(signatures,
+			&signingtypes.SingleSignatureData{SignMode: mode, Signature: signature}, member.PubKey(), m.pubKey.GetPubKeys()))
+	}
+	require.NoError(t, builder.SetSignatures(signingtypes.SignatureV2{
+		PubKey:   m.pubKey,
+		Data:     signatures,
+		Sequence: account.GetSequence(),
+	}))
+	return builder.GetTx()
+}
+
 // TestV69CrossVersion runs v6.8 validators into the v6.9 upgrade with a send
-// authorization granted on chain, and verifies the same chain after they
-// restart on v6.9.
+// authorization granted on chain and two funded multisigs, one of which has
+// signed, and verifies the same chain after they restart on v6.9.
 func TestV69CrossVersion(t *testing.T) {
 	upgradetest.RunCrossVersion(t, seedV68State, verifyV69State)
 }
 
 // seedV68State records the v6.8 version map, which carries authz and params at
 // consensus version 2, requires v6.8 not to store the disabled message type
-// URLs, and has the admin account grant node_admin a send authorization that
-// v6.8 serves.
+// URLs, requires v6.8 to refuse CLZ and DUPN, has the admin account grant
+// node_admin a send authorization that v6.8 serves, funds the registered and
+// unregistered multisigs, and has the registered one send its first
+// transaction, which stores its key.
 func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Equal(t, v69UpgradeName, chain.UpgradeName(t))
 
@@ -288,6 +475,11 @@ func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Empty(t, chain.QueryStore(t, paramstypes.StoreKey, v69DisabledMsgTypeURLsKey),
 		"v6.8 already stores the disabled message type URLs")
 	chain.Record(t, "module_versions", versions)
+
+	for name, code := range map[string][]byte{"CLZ": v69ClzCode, "DUPN": v69DupnCode} {
+		_, callErr := v69EthCallCreate(t, chain, code)
+		require.Contains(t, callErr, "invalid opcode", "v6.8 runs %s", name)
+	}
 
 	granter := chain.KeyAddress(t, "sei-node-0", "admin")
 	grantee := chain.KeyAddress(t, "sei-node-0", "node_admin")
@@ -307,13 +499,29 @@ func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 	grants := chain.MustSeid(t, "", "q", "authz", "grants", granter, grantee, "--output", "json")
 	chain.WriteDiagnostic(t, "v68-authz-grants.json", []byte(grants))
 	require.Contains(t, grants, v69SendAuthorizationTypeURL, "v6.8 does not serve the send authorization")
+
+	for _, name := range []string{v69RegisteredMultisig, v69UnregisteredMultisig} {
+		address := v69AddMultisigKey(t, chain, name)
+		chain.RequireDeliverTxSuccess(t, "v6.8 fund "+name, chain.Seid(v69KeyringPassword,
+			"tx", "bank", "send", "admin", address, v69MultisigFunding,
+			"--from", "admin",
+			"--chain-id", "sei",
+			"--fees", "200000usei",
+			"--gas", "2000000",
+			"--broadcast-mode", "sync",
+			"--yes",
+			"--output", "json",
+		))
+	}
+	chain.RequireDeliverTxSuccess(t, "v6.8 registered multisig send", v69MultisigSend(t, chain, v69RegisteredMultisig))
 }
 
 // verifyV69State requires the upgrade to have applied at the planned height on
 // every validator, the authz version-map entry, store, and query command to be
 // gone, params to be at consensus version 3 with nothing else in the version map
-// changed, the disabled message type URLs to be stored as an empty list, and a
-// bank send to succeed.
+// changed, the disabled message type URLs to be stored as an empty list, CLZ and
+// DUPN to run, a bank send to succeed, the registered multisig to send again,
+// and CheckTx to refuse the unregistered multisig's first transaction.
 func verifyV69State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Equal(t, v69UpgradeName, chain.UpgradeName(t))
 
@@ -353,6 +561,15 @@ func verifyV69State(t *testing.T, chain *upgradetest.CrossVersion) {
 		"http://127.0.0.1:26657/abci_query?path=%2Fstore%2F"+retiredauthz.ModuleName+"%2Fkey")
 	require.Contains(t, authzStore.Combined(), "no such store: "+retiredauthz.ModuleName)
 
+	for name, want := range map[string]struct{ code, result []byte }{
+		"CLZ":  {v69ClzCode, v69ClzResult},
+		"DUPN": {v69DupnCode, v69DupnResult},
+	} {
+		result, callErr := v69EthCallCreate(t, chain, want.code)
+		require.Empty(t, callErr, "v6.9 does not run %s", name)
+		require.Equal(t, want.result, result, "%s result", name)
+	}
+
 	receiverBefore := v69UseiBalance(t, chain, v69PostUpgradeBankReceiver.String())
 	chain.RequireDeliverTxSuccess(t, "v6.9 bank send", chain.Seid(v69KeyringPassword,
 		"tx", "bank", "send", "admin", v69PostUpgradeBankReceiver.String(), v69PostUpgradeAmount,
@@ -369,6 +586,20 @@ func verifyV69State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Equal(t, receiverBefore.Add(sent.Amount).String(),
 		v69UseiBalance(t, chain, v69PostUpgradeBankReceiver.String()).String(),
 		"the bank send after v6.9 did not credit the receiver")
+
+	chain.RequireDeliverTxSuccess(t, "v6.9 registered multisig send", v69MultisigSend(t, chain, v69RegisteredMultisig))
+	refused := v69MultisigSend(t, chain, v69UnregisteredMultisig)
+	chain.WriteDiagnostic(t, "v69-unregistered-multisig-send.stdout", []byte(refused.Stdout))
+	chain.WriteDiagnostic(t, "v69-unregistered-multisig-send.stderr", []byte(refused.Stderr))
+	require.NoError(t, refused.Err, refused.Combined())
+	var checkTx struct {
+		Code      uint32 `json:"code"`
+		Codespace string `json:"codespace"`
+		RawLog    string `json:"raw_log"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(refused.Stdout), &checkTx), refused.Stdout)
+	require.Equal(t, sdkerrors.ErrNewMultisigDisabled.ABCICode(), checkTx.Code, checkTx.RawLog)
+	require.Equal(t, sdkerrors.RootCodespace, checkTx.Codespace)
 }
 
 // v69ModuleVersions returns the on-chain module version map by module name.
@@ -419,4 +650,86 @@ func v69UseiBalance(t *testing.T, chain *upgradetest.CrossVersion, address strin
 	amount, ok := sdk.NewIntFromString(strings.Trim(string(coin.Amount), `"`))
 	require.True(t, ok, "invalid usei balance %s", coin.Amount)
 	return amount
+}
+
+// v69AddMultisigKey adds three member keys and a 2-of-3 multisig key over them,
+// all named after name, to the validator's test keyring, and returns the
+// multisig's address.
+func v69AddMultisigKey(t *testing.T, chain *upgradetest.CrossVersion, name string) string {
+	t.Helper()
+	members := make([]string, 3)
+	for i := range members {
+		members[i] = fmt.Sprintf("%s-%d", name, i)
+		chain.MustSeid(t, "", "keys", "add", members[i], "--keyring-backend", "test", "--output", "json")
+	}
+	chain.MustSeid(t, "", "keys", "add", name,
+		"--multisig", strings.Join(members, ","),
+		"--multisig-threshold", "2",
+		"--keyring-backend", "test",
+		"--output", "json",
+	)
+	return chain.KeyAddress(t, chain.Node(), name, "--keyring-backend", "test")
+}
+
+// v69MultisigSend has two members of the named multisig key sign a 1usei send
+// from the multisig to itself, and broadcasts it synchronously.
+func v69MultisigSend(t *testing.T, chain *upgradetest.CrossVersion, name string) upgradetest.CommandResult {
+	t.Helper()
+	address := chain.KeyAddress(t, chain.Node(), name, "--keyring-backend", "test")
+	unsignedPath := "/tmp/" + name + "-unsigned.json"
+	unsigned := chain.MustSeid(t, "", "tx", "bank", "send", address, address, "1usei",
+		"--generate-only",
+		"--chain-id", "sei",
+		"--fees", "200000usei",
+		"--gas", "2000000",
+		"--keyring-backend", "test",
+	)
+	write := chain.Binary(unsigned, "sh", "-c", "cat > "+unsignedPath)
+	require.NoError(t, write.Err, write.Combined())
+	multisign := []string{"tx", "multisign", unsignedPath, name}
+	for _, member := range []string{name + "-0", name + "-1"} {
+		signaturePath := "/tmp/" + member + ".json"
+		chain.MustSeid(t, "", "tx", "sign", unsignedPath,
+			"--multisig", address,
+			"--from", member,
+			"--chain-id", "sei",
+			"--keyring-backend", "test",
+			"--output-document", signaturePath,
+		)
+		multisign = append(multisign, signaturePath)
+	}
+	// multisign leaves an --output-document file empty and prints the signed
+	// transaction to stdout on both binaries.
+	signed := chain.MustSeid(t, "", append(multisign, "--chain-id", "sei", "--keyring-backend", "test")...)
+	return chain.Seid(signed, "tx", "broadcast", "-", "--broadcast-mode", "sync", "--output", "json")
+}
+
+// v69EthCallCreate simulates a contract creation with code as its initcode over
+// the validator's EVM RPC. It returns the returned bytes, or the RPC error
+// message when the call fails.
+func v69EthCallCreate(t *testing.T, chain *upgradetest.CrossVersion, code []byte) ([]byte, string) {
+	t.Helper()
+	request, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "eth_call",
+		"params":  []any{map[string]string{"data": hexutil.Encode(code), "gas": "0x100000"}, "latest"},
+	})
+	require.NoError(t, err)
+	result := chain.Binary("", "curl", "-s", "-X", "POST",
+		"-H", "content-type: application/json",
+		"--data", string(request),
+		"http://127.0.0.1:8545")
+	require.NoError(t, result.Err, result.Combined())
+	var response struct {
+		Result hexutil.Bytes `json:"result"`
+		Error  *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(result.Stdout), &response), result.Stdout)
+	if response.Error != nil {
+		return nil, response.Error.Message
+	}
+	return response.Result, ""
 }

@@ -187,7 +187,7 @@ The operational EVM-only configuration is:
 | View timeout | `1500ms` (`"1500000000"` nanoseconds in genesis) |
 | Empty blocks | disabled |
 | Persistent state directory | `data/autobahn` under each node home |
-| BlockDB minimum retention age | `30s` |
+| BlockDB minimum retention age | `30s` (`[giga.storage]` in `app.toml`) |
 
 The node binary is `seid`. Each node first runs the normal `seid init` and
 genesis scripts, then deployment points `autobahn-config-file` at the generated
@@ -220,6 +220,10 @@ in the Giga undo-log state store. It publishes its EVM RPC on host ports 8555
 through `SEI_EVM_RPC_URL` and `SEI_EVM_WS_URL`. Node 0's EVM RPC stays on 8545,
 and `seid` sends the suites' funding and seed transactions through it.
 
+Autobahn only produces lane blocks when transactions are available. Road blocks
+can be empty, so consensus and execution keep advancing while idle. The legacy
+`allow_empty_blocks` JSON field is ignored for compatibility.
+
 Inspect the generated local inputs with:
 
 ```sh
@@ -236,10 +240,8 @@ docker exec sei-node-0 jq '{
   validators: (.validators | length),
   max_txs_per_block,
   max_txs_per_second,
-  allow_empty_blocks,
   block_interval,
-  persistent_state_dir,
-  block_db
+  persistent_state_dir
 }' /root/.sei/config/autobahn.json
 ```
 
@@ -452,9 +454,9 @@ subscription other than `newHeads` and `logs`:
 - `pending` in other methods means the latest committed state, and there is no
   mempool view, so a submitted transaction is not returned by hash until it
   executes. Only `eth_getTransactionCount` reads the pending nonce.
-- Block fields: `logsBloom` is always empty, `baseFeePerGas` is always zero,
-  `gasLimit` is the current limit even for old blocks, and `gasUsed` covers
-  one Autobahn lane. `stateRoot` is the app hash and `receiptsRoot` the
+- Block fields: `baseFeePerGas` is always zero, `gasLimit` is the current
+  limit even for old blocks, and `gasUsed` and `logsBloom` cover one Autobahn
+  lane. `stateRoot` is the app hash and `receiptsRoot` the
   results hash, not Ethereum trie roots.
 - A block lists every finalized transaction, including rejected ones, and
   `transactionIndex` is the position in that list, so a block's receipts can
@@ -776,8 +778,9 @@ cast block --rpc-url http://127.0.0.1:8545 0xYOUR_BLOCK_HASH
 A height above the current chain head or `earliest` (this executor's first
 committed height is 1, not 0) returns `null`, matching
 `eth_getTransactionByHash`'s treatment of an unknown hash. A height the node
-has since pruned returns an error. `nonce`, `mixHash`, `sha3Uncles`,
-`difficulty`, `extraData`, `uncles`, and `totalDifficulty` are always their
+has since pruned returns an error. `mixHash` is the PREVRANDAO the block's
+transactions read, as after the Merge. `nonce`, `sha3Uncles`, `difficulty`,
+`extraData`, `uncles`, and `totalDifficulty` are always their
 Ethereum-inapplicable zero value, matching `eth_getBlockByNumber` on the
 regular (non-EVM-only) RPC. `logsBloom` is always empty, unlike the regular
 RPC, which aggregates it from a receipt per transaction. `gasUsed` and the
@@ -843,11 +846,10 @@ It checks that:
 6. A cancel naming another plan fails, a second plan is cancelled by name
    before its height, and the chain runs past it.
 
-Plan heights are EVM block numbers. Because empty blocks are disabled, an idle
-chain does not reach a plan's height, and does not halt, until a transaction
-produces that block, so the halt can come later than the height suggests. The
-script sends a transaction for each block it needs, starting with the one that
-produces the first block, where gov writes its genesis state.
+Plan heights are EVM block numbers. Like the upgrade module integration tests,
+the script samples block production for three seconds and schedules each plan
+approximately 60 seconds ahead, leaving time for voting and pre-upgrade checks
+while empty blocks continue to advance the chain.
 
 ## Tear down
 

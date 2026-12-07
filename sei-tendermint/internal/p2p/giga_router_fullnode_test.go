@@ -65,8 +65,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	proxyApp := abevm.NewProxy(app)
 
 	dir := t.TempDir()
-	// Same resolve path as config.AutobahnBlockDBConfig{}.LittBlockConfig
-	// (zero overrides); p2p can't import config (import cycle).
+	// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
 	littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 	require.NoError(t, err)
 	littCfg.Litt.Fsync = true
@@ -79,7 +78,6 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		PersistentStateDir: dir,
 		App:                proxyApp,
 		AppHashBuilder:     newPublishingAppHashBuilder(),
-		GenDoc:             genDoc,
 		EnableEvmProxy:     true,
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
@@ -153,12 +151,10 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 		disconnect = append(disconnect, make(chan struct{}))
 		addrs[key.Public()] = GigaNodeAddr{Key: nodeKey.Public(), HostPort: tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()}}
 	}
-	router, err := NewGigaFullnodeRouter(&GigaRouterCommonConfig{
-		ValidatorAddrs:  addrs,
-		AllowLocalAddrs: true,
-		DialInterval:    time.Second,
-		App:             abevm.NewProxy(newTestApp(testAppStateJSON(rng))),
-	}, makeKey(rng), state, newTestSigner(1, 0))
+	cfg := testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng))))
+	cfg.ValidatorAddrs = addrs
+	cfg.AllowLocalAddrs = true
+	router, err := NewGigaFullnodeRouter(&cfg, makeKey(rng), state, newTestSigner(1, 0))
 	require.NoError(t, err)
 	subscribed := make(chan int, 2)
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -169,7 +165,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 					return err
 				}
 				return utils.IgnoreAfterCancel(ctx, utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, peerScope scope.Scope) error {
-					peerScope.SpawnBg(func() error { return c.Run(ctx) })
+					peerScope.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, c.Run(ctx)) })
 					peerURL := endpoint
 					peerURL.Path = fmt.Sprintf("/%d", i)
 					hConn, err := handshake(ctx, c, handshakeSpec{

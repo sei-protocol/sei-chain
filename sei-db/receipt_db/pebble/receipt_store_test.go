@@ -262,10 +262,14 @@ func TestReceiptExternalPruningRejectedOnPebbleBackend(t *testing.T) {
 	require.ErrorContains(t, err, "does not support external pruning")
 }
 
-func TestReceiptIteratorUnsupportedByPebble(t *testing.T) {
+func TestBlockReadsUnsupportedByPebble(t *testing.T) {
 	store, _, _ := setupReceiptStore(t)
 
-	it, err := store.IterateReceipts(0)
+	receipts, err := store.GetBlockReceipts(0)
 	require.ErrorIs(t, err, receiptdb.ErrRangeQueryNotSupported)
-	require.Nil(t, it)
+	require.False(t, receipts.IsPresent())
+
+	block, err := store.GetBlockTxHashes(0)
+	require.ErrorIs(t, err, receiptdb.ErrRangeQueryNotSupported)
+	require.False(t, block.IsPresent())
 }

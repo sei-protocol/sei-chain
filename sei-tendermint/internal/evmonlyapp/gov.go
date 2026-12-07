@@ -9,7 +9,9 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 var (
@@ -27,17 +29,18 @@ type GovUpgrades struct {
 	SkipHeights []uint64
 }
 
-// NewGovRegistry returns a registry running gov, weighing votes by electorate,
-// the params precompile and the upgrade precompile, with a handler for every
-// upgrade name this build ships. The first block writes params,
-// startingProposalID, evmOnlyGenesisEVMParams and upgrades.Applied; until then
-// gov and params refuse calls.
-func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades) precompiles.Registry {
-	return newGovRegistry(params, startingProposalID, electorate, upgrades, upgradeHandlers())
+// NewGovRegistry returns a registry running gov, weighing votes by electorate;
+// the params precompile; the upgrade precompile, with a handler for every
+// upgrade name this build ships; and staking, when stakingGenesis is set. The
+// first block writes params, startingProposalID, evmOnlyGenesisEVMParams,
+// upgrades.Applied and stakingGenesis. Until then gov and params refuse calls,
+// and staking refuses to stage operations.
+func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis]) precompiles.Registry {
+	return newGovRegistry(params, startingProposalID, electorate, upgrades, stakingGenesis, upgradeHandlers())
 }
 
-func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, handlers map[string]upgrade.Handler) precompiles.Registry {
-	return precompiles.NewStaticRegistry(map[common.Address]precompiles.Contract{
+func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], handlers map[string]upgrade.Handler) precompiles.Registry {
+	contracts := map[common.Address]precompiles.Contract{
 		gov.Address: govPrecompile{
 			Precompile:         gov.Precompile{Electorate: electorate},
 			params:             params,
@@ -46,7 +49,20 @@ func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov
 		},
 		chainparams.Address: paramsPrecompile{},
 		upgrade.Address:     upgrade.Precompile{Handlers: handlers, SkipHeights: slices.Clone(upgrades.SkipHeights)},
-	}, endBlockOrder...).WithBeginBlockers(beginBlockOrder...)
+	}
+	if genesis, ok := stakingGenesis.Get(); ok {
+		contracts[staking.Address] = stakingPrecompile{genesis: genesis}
+	}
+	return precompiles.NewStaticRegistry(contracts, registered(contracts, endBlockOrder)...).
+		WithBeginBlockers(registered(contracts, beginBlockOrder)...)
+}
+
+// registered returns the addresses of order that contracts holds, in order.
+func registered(contracts map[common.Address]precompiles.Contract, order []common.Address) []common.Address {
+	return slices.DeleteFunc(slices.Clone(order), func(addr common.Address) bool {
+		_, ok := contracts[addr]
+		return !ok
+	})
 }
 
 // beginBlockOrder and endBlockOrder are the order each block runs the custom
@@ -59,11 +75,11 @@ var (
 	// V2's BeginBlock (app/legacyabci/begin_block.go): upgrade, distribution,
 	// slashing, evidence, staking. Upgrade stays first, so a halt or an
 	// upgrade's handler comes before any other precompile's begin block.
-	beginBlockOrder = []common.Address{upgrade.Address}
+	beginBlockOrder = []common.Address{upgrade.Address, staking.Address}
 	// V2's EndBlock (app/legacyabci/end_block.go): gov, then staking. Gov
 	// tallies against the bonded set the block began with, and staking then
 	// applies the block's changes to that set.
-	endBlockOrder = []common.Address{gov.Address}
+	endBlockOrder = []common.Address{gov.Address, staking.Address}
 )
 
 // govPrecompile is gov with the genesis state it writes at its first EndBlock.
@@ -124,6 +140,28 @@ func writeEVMGenesis(state precompiles.State, _ uint64) error {
 // at height.
 func (g govPrecompile) writeUpgradeGenesis(state precompiles.State, height uint64) error {
 	return upgrade.WriteGenesis(state, g.appliedUpgrades, height)
+}
+
+// stakingPrecompile is staking with the genesis it writes at the chain's first
+// BeginBlock.
+type stakingPrecompile struct {
+	staking.Precompile
+	genesis staking.Genesis
+}
+
+var _ precompiles.BeginBlocker = stakingPrecompile{}
+
+// BeginBlock writes genesis at the start of the chain's first block, before
+// that block's transactions can spend an operator's self-delegation.
+//
+// TODO(evmonly-initchain-genesis): write genesis from InitChain instead.
+func (p stakingPrecompile) BeginBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
+	// Gov writes its genesis at the end of the chain's first block, so a block
+	// that begins before gov has params is the first.
+	if gov.HasParams(state) || staking.HasParams(state) {
+		return nil, nil
+	}
+	return nil, p.WriteGenesis(block, state, p.genesis)
 }
 
 // paramsPrecompile is the params precompile, refusing calls until the first

@@ -33,7 +33,7 @@ func (api *callAPI) CreateAccessList(ctx context.Context, args export.Transactio
 	}
 	baseFee := api.backend.EvmBaseFee()
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
-	if err := args.CallDefaults(defaultCallGasCap, baseFee, chainID); err != nil {
+	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}
 	accessList, result, err := api.createAccessList(ctx, args.ToMessage(baseFee, true), height, latest)
@@ -53,9 +53,9 @@ func (api *callAPI) createAccessList(ctx context.Context, msg *core.Message, hei
 	if latest {
 		return api.backend.EvmCreateAccessList(ctx, msg)
 	}
-	header, err := api.blocks.executionHeaderAt(ctx, height)
+	block, err := api.blocks.executionBlockAt(ctx, height)
 	if err != nil {
 		return nil, nil, err
 	}
-	return api.backend.EvmCreateAccessListAt(ctx, msg, header)
+	return api.backend.EvmCreateAccessListAt(ctx, msg, block)
 }

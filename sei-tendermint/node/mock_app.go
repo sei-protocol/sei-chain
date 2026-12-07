@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"math/big"
 	"runtime"
@@ -62,7 +61,6 @@ type mockAppState struct {
 	nextNonce        map[common.Address]uint64
 	lastBlockHeight  int64
 	lastBlockAppHash []byte
-	validators       abevm.CommitteeWeights
 	nextTransition   mockAppTransition
 	// finalized is the height of the last block whose FinalizeBlock has finished.
 	finalized utils.AtomicSend[int64]
@@ -110,10 +108,8 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 		if err != nil {
 			return err
 		}
-		validators := app.app.GetValidators()
 		state.lastBlockHeight = initialHeight - 1
 		state.lastBlockAppHash = nil
-		state.validators = maps.Clone(validators)
 		state.nextTransition = mockAppTransitionFinalize
 		state.finalized.Store(state.lastBlockHeight)
 		return nil
@@ -123,19 +119,32 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 
 func (app *MockApp) RestoreBlockTime(time.Time) {}
 
+// EvmBlockTxHashes returns an empty transaction list.
+func (app *MockApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
+	if height > app.EvmBlockNumber().Load() {
+		return utils.None[[]common.Hash](), nil
+	}
+	return utils.Some([]common.Hash{}), nil
+}
+
+// EvmBlockNumber returns the receipt head, or finalized head without storage.
+func (app *MockApp) EvmBlockNumber() utils.AtomicRecv[int64] {
+	if storage, ok := app.storage.Get(); ok {
+		if receipts := storage.ReceiptDB(); receipts != nil {
+			return receipts.Head()
+		}
+		head := utils.NewAtomicSend[int64](0)
+		return head.Subscribe()
+	}
+	return app.finalized
+}
+
 func (app *MockApp) Info() *abevm.ResponseInfo {
 	for state := range app.state.RLock() {
 		return &abevm.ResponseInfo{
 			LastBlockHeight:  state.lastBlockHeight,
 			LastBlockAppHash: slices.Clone(state.lastBlockAppHash),
 		}
-	}
-	panic("unreachable")
-}
-
-func (app *MockApp) GetValidators() abevm.CommitteeWeights {
-	for state := range app.state.RLock() {
-		return maps.Clone(state.validators)
 	}
 	panic("unreachable")
 }
@@ -247,7 +256,7 @@ func (app *MockApp) EvmGasLimit() uint64 { return 0 }
 func (app *MockApp) EvmMinGasPrice() *big.Int { return new(big.Int) }
 
 // EvmBlockContext always errors: the mock app keeps no EVM state to trace against.
-func (app *MockApp) EvmBlockContext(abevm.BlockRef) (vm.BlockContext, error) {
+func (app *MockApp) EvmBlockContext(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error) {
 	return vm.BlockContext{}, errMockAppNoExecution
 }
 
@@ -257,7 +266,7 @@ func (app *MockApp) EvmStateAt(context.Context, int64) (*abevm.StateHandle, erro
 }
 
 // EvmStateBeforeTx always errors: the mock app keeps no EVM state to trace against.
-func (app *MockApp) EvmStateBeforeTx(context.Context, abevm.BlockRef, [][]byte) (*abevm.StateHandle, error) {
+func (app *MockApp) EvmStateBeforeTx(context.Context, abevm.BlockRef, []abevm.RawTx) (*abevm.StateHandle, error) {
 	return nil, errMockAppNoExecution
 }
 
@@ -303,7 +312,8 @@ func (app *MockApp) commitEmptyBlock(ctx context.Context, height int64) error {
 			return fmt.Errorf("mock app commit height = %d does not fit a road height", height)
 		}
 		var err error
-		misc, err = app.epochRegistry.Changes(road)
+		// A mock block runs no staking, so each closing road derives the configured validators.
+		misc, err = app.epochRegistry.Changes(road, func() (map[atypes.PublicKey]uint64, error) { return nil, nil })
 		if err != nil {
 			return err
 		}

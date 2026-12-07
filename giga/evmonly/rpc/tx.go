@@ -14,15 +14,20 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 type txAPI struct {
 	backend Backend
 	store   receiptdb.ReceiptStore
+	// TODO: Refactor the interfaces so that the rpc doesnt need to chose between short term vs long term storage.
+	// it should be abstracted away from here.
+	// history serves the transactions store does not hold. It is nil when the node has none.
+	history archive.ArchivalReader
 }
 
 // GetTransactionCount returns the address nonce in the committed EVM state after block. The pending
@@ -57,38 +62,76 @@ func (api *txAPI) GetTransactionReceipt(ctx context.Context, hash common.Hash) (
 	if err != nil || stored == nil {
 		return nil, err
 	}
-	return encodeReceipt(hash, stored, common.BytesToHash(block.BlockID.Hash)), nil
+	return encodeReceipt(hash, stored, block.Hash), nil
 }
 
 // GetTransactionByHash returns hash's transaction as committed in a finalized
-// block, decoded from the block's raw transaction bytes, or nil if hash is
-// unknown or its block is not yet finalized. This server tracks no local
-// mempool, so unlike a full Ethereum node it never returns a pending result.
+// block, from the node's own stores or, when they hold no receipt for it, from
+// history. It returns nil when neither holds it or its block is not yet
+// finalized. This server tracks no local mempool, so unlike a full Ethereum
+// node it never returns a pending result.
 func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*export.RPCTransaction, error) {
-	stored, block, err := api.lookupFinalizedTx(ctx, hash)
-	if err != nil || stored == nil {
+	stored, err := api.lookupReceipt(ctx, hash)
+	if err != nil {
 		return nil, err
 	}
-	if int(stored.TransactionIndex) >= len(block.Block.Txs) {
-		return nil, fmt.Errorf("receipt transaction index %d exceeds block %d transaction count %d",
-			stored.TransactionIndex, stored.BlockNumber, len(block.Block.Txs))
+	if stored == nil {
+		return api.historyTransactionByHash(ctx, hash)
 	}
-	ethtx, err := decodeBlockTx(block.Block.Txs[stored.TransactionIndex], block.Block.Height, int(stored.TransactionIndex))
+	block, err := api.finalizedBlock(ctx, stored)
+	if err != nil || block == nil {
+		return nil, err
+	}
+	if int(stored.TransactionIndex) >= len(block.Txs) {
+		return nil, fmt.Errorf("receipt transaction index %d exceeds block %d transaction count %d",
+			stored.TransactionIndex, stored.BlockNumber, len(block.Txs))
+	}
+	ethtx, err := decodeBlockTx(block.Txs[stored.TransactionIndex], utils.Clamp[int64](block.Height), int(stored.TransactionIndex))
 	if err != nil {
 		return nil, err
 	}
 	chainConfig := api.backend.EvmChainConfig()
-	blockUnix, ok := utils.SafeCast[uint64](block.Block.Time.Unix())
+	blockUnix, ok := utils.SafeCast[uint64](block.Time.Unix())
 	if !ok {
-		return nil, fmt.Errorf("block %d time is negative: %s", stored.BlockNumber, block.Block.Time)
+		return nil, fmt.Errorf("block %d time is negative: %s", stored.BlockNumber, block.Time)
 	}
-	baseFee, err := blockBaseFee(ctx, api.backend, api.store, block.Block.Height)
+	baseFee, err := blockBaseFee(ctx, api.backend, api.store, int64(stored.BlockNumber)) //nolint:gosec // G115: finalizedBlock rejects block numbers above MaxInt64.
 	if err != nil {
 		return nil, err
 	}
-	result := export.NewRPCTransaction(ethtx, common.BytesToHash(block.BlockID.Hash), stored.BlockNumber, blockUnix,
+	result := export.NewRPCTransaction(ethtx, block.Hash, stored.BlockNumber, blockUnix,
 		uint64(stored.TransactionIndex), baseFee, chainConfig)
 	replaceFrom(result, stored)
+	return result, nil
+}
+
+// historyTransactionByHash returns hash's transaction from history, or nil when the node has no history,
+// history holds no such transaction, or holds it in a block above the committed head. It returns the
+// request's error once the request has ended.
+func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash) (*export.RPCTransaction, error) {
+	if api.history == nil {
+		return nil, nil
+	}
+	tx, err := api.history.TransactionByHash(ctx, hash)
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		// A read cut short by the request can fail with a connection error rather than the request's own.
+		return nil, ctx.Err()
+	case errors.Is(err, archive.ErrNotFound):
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("read transaction from history: %w", err)
+	}
+	if tx.BlockNumber > utils.Clamp[uint64](committedHead(ctx, api.backend)) {
+		// A restarted node executes again blocks history already holds.
+		return nil, nil
+	}
+	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockTime, uint64(tx.Index),
+		tx.BaseFee, api.backend.EvmChainConfig())
+	if result.From == (common.Address{}) {
+		result.From = tx.Sender
+	}
 	return result, nil
 }
 
@@ -118,33 +161,50 @@ func (api *txAPI) GetTransactionErrorByHash(ctx context.Context, hash common.Has
 // lookupFinalizedTx resolves hash's stored receipt and finalized block. It
 // returns a nil receipt with a nil error when hash is unknown or its block is
 // not yet finalized.
-func (api *txAPI) lookupFinalizedTx(ctx context.Context, hash common.Hash) (*evmtypes.Receipt, *coretypes.ResultBlock, error) {
-	stored, err := api.store.GetReceipt(receiptContext(ctx), hash)
-	if errors.Is(err, receiptdb.ErrNotFound) {
-		return nil, nil, nil
+func (api *txAPI) lookupFinalizedTx(ctx context.Context, hash common.Hash) (*evmtypes.Receipt, *abevm.EvmBlock, error) {
+	stored, err := api.lookupReceipt(ctx, hash)
+	if err != nil || stored == nil {
+		return nil, nil, err
 	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("read transaction receipt: %w", err)
-	}
-	if stored == nil {
-		return nil, nil, errors.New("receipt store returned a nil receipt")
-	}
-	if stored.BlockNumber > math.MaxInt64 {
-		return nil, nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
-	}
-
-	height := coretypes.Int64(stored.BlockNumber)
-	block, err := loadBackendBlock(ctx, api.backend, &height)
-	if errors.Is(err, coretypes.ErrHeightExceedsChainHead) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("read receipt block %d: %w", stored.BlockNumber, err)
-	}
-	if block == nil || block.Block == nil {
-		return nil, nil, nil
+	block, err := api.finalizedBlock(ctx, stored)
+	if err != nil || block == nil {
+		return nil, nil, err
 	}
 	return stored, block, nil
+}
+
+// lookupReceipt returns hash's stored receipt, or nil when the store holds none.
+func (api *txAPI) lookupReceipt(ctx context.Context, hash common.Hash) (*evmtypes.Receipt, error) {
+	stored, err := api.store.GetReceipt(receiptContext(ctx), hash)
+	if errors.Is(err, receiptdb.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read transaction receipt: %w", err)
+	}
+	if stored == nil {
+		return nil, errors.New("receipt store returned a nil receipt")
+	}
+	return stored, nil
+}
+
+// finalizedBlock returns the block of stored's transaction, or nil when that block is not yet finalized.
+func (api *txAPI) finalizedBlock(ctx context.Context, stored *evmtypes.Receipt) (*abevm.EvmBlock, error) {
+	if stored.BlockNumber > math.MaxInt64 {
+		return nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
+	}
+	height := int64(stored.BlockNumber)
+	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
+	if errors.Is(err, errBlockAboveHead) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read receipt block %d: %w", stored.BlockNumber, err)
+	}
+	if block == nil {
+		return nil, nil
+	}
+	return block, nil
 }
 
 // replaceFrom patches a decoded transaction's From field from its stored
@@ -158,7 +218,7 @@ func replaceFrom(tx *export.RPCTransaction, stored *evmtypes.Receipt) {
 
 // decodeBlockTx decodes the raw transaction bytes stored at index in block
 // blockNumber, identifying the failing position in the returned error.
-func decodeBlockTx(raw []byte, blockNumber int64, index int) (*ethtypes.Transaction, error) {
+func decodeBlockTx(raw abevm.RawTx, blockNumber int64, index int) (*ethtypes.Transaction, error) {
 	ethtx := new(ethtypes.Transaction)
 	if err := ethtx.UnmarshalBinary(raw); err != nil {
 		return nil, fmt.Errorf("decode transaction at block %d index %d: %w", blockNumber, index, err)

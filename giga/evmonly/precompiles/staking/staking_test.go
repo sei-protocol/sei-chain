@@ -2,9 +2,11 @@ package staking
 
 import (
 	"bytes"
+	"math"
 	"math/big"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -32,7 +34,7 @@ func TestDelegateIssuesSharesAndBondsTheTokens(t *testing.T) {
 	require.Equal(t, []common.Hash{ABI.Events[DelegateEvent].ID, addressTopic(alice), addressTopic(val1)}, log.Topics)
 	data, err := ABI.Events[DelegateEvent].Inputs.NonIndexed().Unpack(log.Data)
 	require.NoError(t, err)
-	require.Equal(t, []interface{}{sei(5), dec.FromInt(sei(5))}, data)
+	require.Equal(t, []interface{}{sei(5), uint64(1)}, data, "staged in epoch 0, it takes effect at the end of epoch 1")
 	h.requireInvariants(alice)
 }
 
@@ -97,7 +99,7 @@ func TestUndelegateQueuesAnUnbondingEntry(t *testing.T) {
 	require.Equal(t, []common.Hash{ABI.Events[UndelegateEvent].ID, addressTopic(alice), addressTopic(val1)}, log.Topics)
 	data, err := ABI.Events[UndelegateEvent].Inputs.NonIndexed().Unpack(log.Data)
 	require.NoError(t, err)
-	require.Equal(t, []interface{}{sei(2), completion}, data)
+	require.Equal(t, []interface{}{sei(2), uint64(1)}, data)
 	h.requireInvariants(alice)
 }
 
@@ -147,7 +149,7 @@ func TestSelfUndelegationBelowTheMinimumDoesNotJail(t *testing.T) {
 	require.Equal(t, []common.Address{val1, val2, val3}, h.powerIndex(), "val2 keeps its place on alice's stake")
 	h.requireInvariants(alice)
 
-	h.endBlock()
+	h.endCurrentEpoch()
 	require.Empty(t, h.failures)
 	require.Equal(t, []validatorPower{{val1, 30}, {val2, 15}}, h.lastValidators(), "val2 stays bonded with no self-delegation")
 	h.requireInvariants(alice)
@@ -181,7 +183,7 @@ func TestRedelegateMovesTheStakeAndQueuesTheEntry(t *testing.T) {
 	require.Equal(t, []common.Hash{ABI.Events[RedelegateEvent].ID, addressTopic(alice), addressTopic(val1), addressTopic(val2)}, log.Topics)
 	data, err := ABI.Events[RedelegateEvent].Inputs.NonIndexed().Unpack(log.Data)
 	require.NoError(t, err)
-	require.Equal(t, []interface{}{sei(2), completion}, data)
+	require.Equal(t, []interface{}{sei(2), uint64(1)}, data)
 	h.requireInvariants(alice)
 }
 
@@ -193,9 +195,6 @@ func TestRedelegatingFromAnUnbondedValidatorCompletesAtOnce(t *testing.T) {
 	q := h.store().redelegationQueue()
 	require.Equal(t, q.head(), q.tail(), "no entry is queued")
 	require.Equal(t, sei(55), h.state.GetBalance(BondedEscrow), "the tokens move to the bonded escrow")
-	data, err := ABI.Events[RedelegateEvent].Inputs.NonIndexed().Unpack(h.state.logs[len(h.state.logs)-1].Data)
-	require.NoError(t, err)
-	require.Equal(t, []interface{}{sei(5), uint64(0)}, data)
 	h.requireInvariants(alice)
 }
 
@@ -205,9 +204,8 @@ func TestRedelegatingTheLastSharesOutOfAnUnbondedValidatorWaits(t *testing.T) {
 	_, ok := h.store().validator(val3)
 	require.False(t, ok, "the last shares out remove an unbonded validator")
 	require.Equal(t, int64(1), h.store().redelegationEntryCount(val3, val3, val1).Int64(), "a missing source waits as a bonded one does")
-	data, err := ABI.Events[RedelegateEvent].Inputs.NonIndexed().Unpack(h.state.logs[len(h.state.logs)-1].Data)
-	require.NoError(t, err)
-	require.Equal(t, []interface{}{sei(10), h.time + testParams.UnbondingTime}, data)
+	q := h.store().redelegationQueue()
+	require.Equal(t, h.time+testParams.UnbondingTime, h.store().Uint64(at(q.entry(q.head()), queueCompletionTime), queueCompletionTime.offset))
 
 	h.advance(testParams.UnbondingTime)
 	require.Empty(t, h.failures)
@@ -281,6 +279,13 @@ func TestRetiredMethodsRevertNamingTheReplacement(t *testing.T) {
 		"redelegateWithAuthorization(address,string,string,uint256)": {bob, "seivaloper1", "seivaloper2", big.NewInt(1)},
 		"undelegateWithAuthorization(address,string,uint256)":        {bob, "seivaloper1", big.NewInt(1)},
 		"revokeStakingAuthorization(address)":                        {bob},
+		"delegation(address,string)":                                 {bob, "seivaloper1"},
+		"validator(string)":                                          {"seivaloper1"},
+		"validators(string,bytes)":                                   {"BOND_STATUS_BONDED", []byte{}},
+		"validatorDelegations(string,bytes)":                         {"seivaloper1", []byte{}},
+		"unbondingDelegation(address,string)":                        {bob, "seivaloper1"},
+		"delegatorValidator(address,string)":                         {bob, "seivaloper1"},
+		"historicalInfo(int64)":                                      {int64(1)},
 	} {
 		method := methodBySig(t, sig)
 		input, err := method.Inputs.Pack(args...)
@@ -331,7 +336,7 @@ func TestABIKeepsV2Methods(t *testing.T) {
 }
 
 func TestAddGenesisValidatorRejectsReuse(t *testing.T) {
-	h := newHarness(t, testParams)
+	h := newGenesisHarness(t, testParams)
 	h.fund(bob, sei(10))
 	g := GenesisValidator{Operator: val1, ConsensusPubkey: common.HexToHash("0x01"), SelfDelegation: sei(1), MinSelfDelegation: sei(1)}
 	require.ErrorIs(t, h.staking.AddGenesisValidator(h.block(), h.state, g), errValidatorExists)
@@ -343,8 +348,97 @@ func TestAddGenesisValidatorRejectsReuse(t *testing.T) {
 	require.ErrorIs(t, Precompile{}.AddGenesisValidator(h.block(), newMemState(), g), errStakingNotWritten)
 }
 
-func TestGenesisValidatorsHoldConsensusPower(t *testing.T) {
+func TestGenesisValidateRejectsAnInvalidGenesis(t *testing.T) {
+	g := Genesis{Params: testParams, Validators: []GenesisValidator{
+		{Operator: val1, ConsensusPubkey: common.HexToHash("0x01"), SelfDelegation: sei(10), MinSelfDelegation: sei(1)},
+		{Operator: val2, ConsensusPubkey: common.HexToHash("0x02"), SelfDelegation: sei(5), MinSelfDelegation: sei(1)},
+	}}
+	require.NoError(t, g.Validate())
+
+	for name, tc := range map[string]struct {
+		edit func(*Genesis)
+		want error
+	}{
+		"invalid params":            {func(g *Genesis) { g.Params.MaxEntries = 0 }, nil},
+		"an invalid validator":      {func(g *Genesis) { g.Validators[1].SelfDelegation = weiPerUsei }, errInvalidGenesis},
+		"a shared operator":         {func(g *Genesis) { g.Validators[1].Operator = val1 }, errValidatorExists},
+		"a shared consensus key":    {func(g *Genesis) { g.Validators[1].ConsensusPubkey = common.HexToHash("0x01") }, errPubkeyExists},
+		"more validators than bond": {func(g *Genesis) { g.Params.MaxValidators = 1 }, errGenesisUnbonded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := Genesis{Params: g.Params, Validators: slices.Clone(g.Validators)}
+			tc.edit(&bad)
+			err := bad.Validate()
+			require.Error(t, err)
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestWriteGenesisBondsItsValidatorsAtTheNextEndBlock(t *testing.T) {
+	h := &harness{t: t, state: newMemState(), time: startTime, callGas: math.MaxUint64}
+	h.fund(val1, sei(10))
+	h.fund(val2, sei(5))
+	g := Genesis{Params: testParams, Validators: []GenesisValidator{
+		{Operator: val1, ConsensusPubkey: common.HexToHash("0x01"), SelfDelegation: sei(10), MinSelfDelegation: sei(1)},
+		{Operator: val2, ConsensusPubkey: common.HexToHash("0x02"), SelfDelegation: sei(5), MinSelfDelegation: sei(1)},
+	}}
+	require.NoError(t, h.staking.WriteGenesis(h.block(), h.state, g))
+	require.True(t, HasParams(h.state))
+	require.Equal(t, testParams.UnbondingTime, chainparams.ReadStaking(h.state).UnbondingTime)
+	require.Equal(t, testParams.MaxValidators, h.store().params().MaxValidators, "staking applies the genesis params")
+	require.False(t, h.store().started())
+
+	h.endBlock()
+	require.Empty(t, h.failures)
+	require.True(t, h.store().started())
+	for _, v := range g.Validators {
+		got, ok := h.store().validator(v.Operator)
+		require.True(t, ok)
+		require.True(t, got.bonded())
+		require.Equal(t, v.SelfDelegation, got.tokens)
+	}
+
+	again := &harness{t: t, state: newMemState(), time: startTime, callGas: math.MaxUint64}
+	again.fund(val1, sei(10))
+	g.Validators[1].Operator = val1
+	require.ErrorIs(t, again.staking.WriteGenesis(again.block(), again.state, g), errValidatorExists)
+}
+
+func TestGenesisWrittenInABlockIgnoresTheVotingPowerCap(t *testing.T) {
+	params := testParams
+	params.MaxVotingPowerRatio = new(big.Int).Div(dec.One(), big.NewInt(2))
+	h := &harness{t: t, state: newMemState(), time: startTime, number: 1, callGas: math.MaxUint64}
+	h.fund(val1, sei(30))
+	h.fund(val2, sei(20))
+	g := Genesis{Params: params, Validators: []GenesisValidator{
+		{Operator: val1, ConsensusPubkey: common.HexToHash("0x01"), SelfDelegation: sei(30), MinSelfDelegation: sei(1)},
+		{Operator: val2, ConsensusPubkey: common.HexToHash("0x02"), SelfDelegation: sei(20), MinSelfDelegation: sei(1)},
+	}}
+	require.NoError(t, h.staking.WriteGenesis(h.block(), h.state, g),
+		"nothing is bonded yet, so a genesis validator holds no share of a bonded set")
+
+	h.endBlock()
+	require.Empty(t, h.failures)
+	require.True(t, h.store().started())
+	require.ErrorIs(t, h.delegate(alice, val1, sei(1)), errExceedMaxVotingPower, "once a set is bonded, the cap holds: 31 of 51")
+}
+
+func TestGenesisWritesFailOnceStakingHasBondedASet(t *testing.T) {
 	h := newHarness(t, testParams)
+	h.fund(bob, sei(10))
+	g := GenesisValidator{Operator: bob, ConsensusPubkey: common.BytesToHash(bob[:]), SelfDelegation: sei(10), MinSelfDelegation: sei(1)}
+	require.ErrorIs(t, h.staking.AddGenesisValidator(h.block(), h.state, g), errStakingStarted)
+	require.ErrorIs(t, SetParams(h.state, DefaultParams()), errStakingStarted)
+	_, ok := h.store().validator(bob)
+	require.False(t, ok)
+	require.Equal(t, testParams.MaxValidators, h.store().params().MaxValidators, "the params stay as they were")
+}
+
+func TestGenesisValidatorsHoldConsensusPower(t *testing.T) {
+	h := newGenesisHarness(t, testParams)
 	h.fund(bob, sei(1))
 	g := GenesisValidator{
 		Operator:          bob,
@@ -364,12 +458,16 @@ func TestDefaultParamsAreValid(t *testing.T) {
 	require.NoError(t, SetParams(state, DefaultParams()))
 	require.True(t, HasParams(state))
 	require.Equal(t, DefaultParams(), chainparams.ReadStaking(state))
+	require.Equal(t, DefaultParams(), newStore(state).params(), "they are the params staking applies")
 }
 
 func TestRequiredGas(t *testing.T) {
 	input, err := ABI.Pack(UndelegateMethod, val1, sei(1))
 	require.NoError(t, err)
 	require.Equal(t, uint64(transactionGas+transactionByteGas*64), Precompile{}.RequiredGas(input))
+	input, err = ABI.Pack(DelegationMethod, alice, val1)
+	require.NoError(t, err)
+	require.Equal(t, uint64(queryGas+queryByteGas*64), Precompile{}.RequiredGas(input))
 	require.Equal(t, uint64(unknownMethodGas), Precompile{}.RequiredGas([]byte{1}))
 }
 

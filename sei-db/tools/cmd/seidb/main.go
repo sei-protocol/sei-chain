@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/benchmark"
+	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/datalakecmd"
 	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/operations"
 	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/operations/evmlogical"
 	"github.com/spf13/cobra"
@@ -38,7 +39,8 @@ func main() {
 		operations.CompareReceiptStoresCmd(),
 		evmlogical.EvmLogicalDigestCmd(),
 		evmlogical.KVRepairExportCmd(),
-		operations.HashLogCmd())
+		operations.HashLogCmd(),
+		datalakecmd.DataLakeCmd())
 	if err := rootCmd.Execute(); err != nil {
 		// Subcommands with a --json mode make stdout a machine-readable channel, so a
 		// bare error line there would corrupt the report a caller is parsing.

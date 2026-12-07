@@ -52,6 +52,7 @@ func TestLayoutMatchesSolc(t *testing.T) {
 	require.Equal(t, map[string]uint64{
 		"lastValidators":              slotLastValidators,
 		"lastTotalPower":              slotLastTotalPower,
+		"epochValidators":             slotEpochValidators,
 		"validators":                  slotValidators,
 		"validatorSet":                slotValidatorSet,
 		"validatorsByConsensusPubkey": slotValidatorsByConsensusPubkey,
@@ -68,9 +69,16 @@ func TestLayoutMatchesSolc(t *testing.T) {
 		"redelegationQueue":           slotRedelegationQueue,
 		"validatorQueueBounds":        slotValidatorQueueBounds,
 		"validatorQueue":              slotValidatorQueue,
-		"migrating":                   19,
-		"migrationCursor":             20,
-		"migrationFailures":           21,
+		"currentEpoch":                slotCurrentEpoch,
+		"stagedQueueBounds":           slotStagedQueueBounds,
+		"stagedQueue":                 slotStagedQueue,
+		"stagedDelegations":           slotStagedDelegations,
+		"stagedInbound":               slotStagedInbound,
+		"stagedWork":                  slotStagedWork,
+		"params":                      slotParams,
+		"migrating":                   29,
+		"migrationCursor":             30,
+		"migrationFailures":           31,
 	}, got)
 
 	// Each struct's Go members, and how many slots it takes. Description and
@@ -111,6 +119,11 @@ func TestLayoutMatchesSolc(t *testing.T) {
 			"operator": validatorPowerOperator,
 			"power":    validatorPowerPower,
 		}, 1},
+		"struct StakingStorage.EpochValidator": {map[string]member{
+			"operator":        epochValidatorOperator,
+			"power":           epochValidatorPower,
+			"consensusPubkey": epochValidatorConsensusPubkey,
+		}, epochValidatorSlots},
 		"struct StakingStorage.Delegation": {map[string]member{"shares": {0, 0}}, 1},
 		"struct StakingStorage.UnbondingDelegationEntry": {map[string]member{
 			"creationHeight": unbondingEntryCreationHeight,
@@ -141,6 +154,27 @@ func TestLayoutMatchesSolc(t *testing.T) {
 			"head": queueHead,
 			"tail": queueTail,
 		}, 1},
+		"struct StakingStorage.StagedOperation": {map[string]member{
+			"epoch":        queueCompletionTime,
+			"kind":         stagedOperationKind,
+			"delegator":    stagedOperationDelegator,
+			"validator":    stagedOperationValidator,
+			"dstValidator": stagedOperationDstValidator,
+			"amount":       stagedOperationAmount,
+		}, stagedQueueEntrySlots},
+		"struct StakingStorage.StagedDelegation": {map[string]member{
+			"sharesOut":        stagedSharesOut,
+			"undelegations":    stagedUndelegations,
+			"redelegationsOut": stagedRedelegationsOut,
+			"redelegationsIn":  stagedRedelegationsIn,
+		}, stagedDelegationSlots},
+		"struct StakingStorage.Params": {map[string]member{
+			"unbondingTime":                      paramsUnbondingTime,
+			"maxValidators":                      paramsMaxValidators,
+			"maxEntries":                         paramsMaxEntries,
+			"maxVotingPowerRatio":                paramsMaxVotingPowerRatio,
+			"maxVotingPowerEnforcementThreshold": paramsMaxVotingPowerEnforcementThreshold,
+		}, 3},
 		"struct AddressSet": {map[string]member{
 			"values":    {0, 0},
 			"positions": {1, 0},
@@ -198,6 +232,7 @@ func TestStoreReadsCompilerWrites(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []validatorPower{{op, 30}, {other, 20}}, set)
 	require.Equal(t, big.NewInt(50), s.lastTotalPower())
+	require.Equal(t, []BondedValidator{{Operator: other, ConsensusPubkey: pubkey, Power: 21}}, must(s.epochValidators()))
 
 	v, ok := s.validator(op)
 	require.True(t, ok)
@@ -266,6 +301,19 @@ func TestStoreReadsCompilerWrites(t *testing.T) {
 	require.True(t, due)
 	require.Equal(t, uint64(82), s.Uint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset))
 	require.Equal(t, other, s.AddressAt(at(e, validatorQueueOperator), validatorQueueOperator.offset))
+
+	require.Equal(t, uint64(9), s.currentEpoch())
+	sq := s.stagedQueue()
+	require.Equal(t, uint64(2), sq.head())
+	_, due = sq.due(9)
+	require.False(t, due)
+	e, due = sq.due(10)
+	require.True(t, due)
+	require.Equal(t, stagedOperation{epoch: 10, kind: stagedRedelegate, delegator: delegator, validator: op, dstValidator: other, amount: big.NewInt(91)},
+		s.stagedOperationAt(e))
+	require.Equal(t, stagedDelegation{sharesOut: big.NewInt(92), undelegations: 93, redelegationsOut: 94, redelegationsIn: 95},
+		s.stagedDelegation(delegator, op))
+	require.Equal(t, uint64(96), s.stagedInbound(other))
 }
 
 var seedABI = func() abi.ABI {

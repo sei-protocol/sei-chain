@@ -63,20 +63,21 @@ func RequireRestoreHeight(genDoc *types.GenesisDoc, height int64) error {
 }
 
 // WriteRestoredAppHash writes appHash, the app hash of the restored height, as the restore anchor
-// of the empty app-hash vault of layout. mode, storage and genDoc are the node mode, the
-// [giga.storage] settings and the genesis doc that the node starts with.
+// of the empty app-hash vault of layout. mode, storage, genDoc and evmChainID are the node mode,
+// the [giga.storage] settings, the genesis doc and the EVM chain ID that the node starts with.
 func WriteRestoredAppHash(
 	layout AutobahnLayout,
 	mode string,
 	storage gigaconfig.StorageConfig,
 	genDoc *types.GenesisDoc,
+	evmChainID uint64,
 	height int64,
 	appHash [32]byte,
 ) (retErr error) {
 	if err := RequireRestoreHeight(genDoc, height); err != nil {
 		return err
 	}
-	storageConfig, err := buildGigaStorageConfig(layout.PersistentStateDir, mode, storage, genDoc)
+	storageConfig, err := buildGigaStorageConfig(layout.PersistentStateDir, mode, storage, genDoc, evmChainID)
 	if err != nil {
 		return fmt.Errorf("build Autobahn storage config: %w", err)
 	}

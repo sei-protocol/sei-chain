@@ -72,24 +72,25 @@ func (api *estimateAPI) estimateAfterCalls(
 	}
 	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
+	gasCap := callGasCap(api.backend.EvmChainConfig())
 	callMsgs := make([]*core.Message, len(calls))
 	for i := range calls {
-		if err := calls[i].CallDefaults(defaultCallGasCap, baseFee, chainID); err != nil {
+		if err := calls[i].CallDefaults(gasCap, baseFee, chainID); err != nil {
 			return 0, fmt.Errorf("call %d: %w", i, err)
 		}
 		callMsgs[i] = calls[i].ToMessage(baseFee, true)
 	}
 	// A zero (not nil) Gas leaves an omitted limit to default to the block gas
-	// limit downstream, rather than the fixed defaultCallGasCap.
+	// limit downstream, rather than the call gas cap.
 	if args.Gas == nil {
 		args.Gas = new(hexutil.Uint64)
 	}
-	if err := args.CallDefaults(defaultCallGasCap, baseFee, chainID); err != nil {
+	if err := args.CallDefaults(gasCap, baseFee, chainID); err != nil {
 		return 0, err
 	}
 	msg := args.ToMessage(baseFee, true)
 
-	estimate, revert, err := api.estimate(ctx, callMsgs, msg, height, latest, overrides)
+	estimate, revert, err := api.estimate(ctx, callMsgs, msg, gasCap, height, latest, overrides)
 	if err != nil {
 		if errors.Is(err, vm.ErrExecutionReverted) {
 			return 0, newRevertError(revert)
@@ -99,21 +100,21 @@ func (api *estimateAPI) estimateAfterCalls(
 	return hexutil.Uint64(estimate), nil
 }
 
-// estimate searches msg's gas with overrides and then calls applied, against the latest committed
-// state, or else against the state after the block at height.
-func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, height int64, latest bool, overrides abevm.CallOverrides) (uint64, []byte, error) {
+// estimate searches msg's gas up to gasCap with overrides and then calls applied, against the
+// latest committed state, or else against the state after the block at height.
+func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, height int64, latest bool, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	if latest {
 		if len(calls) == 0 {
-			return api.backend.EvmEstimateGas(ctx, msg, defaultCallGasCap, overrides)
+			return api.backend.EvmEstimateGas(ctx, msg, gasCap, overrides)
 		}
-		return api.backend.EvmEstimateGasAfterCalls(ctx, calls, msg, defaultCallGasCap, overrides)
+		return api.backend.EvmEstimateGasAfterCalls(ctx, calls, msg, gasCap, overrides)
 	}
-	header, err := api.blocks.executionHeaderAt(ctx, height)
+	block, err := api.blocks.executionBlockAt(ctx, height)
 	if err != nil {
 		return 0, nil, err
 	}
 	if len(calls) == 0 {
-		return api.backend.EvmEstimateGasAt(ctx, msg, defaultCallGasCap, header, overrides)
+		return api.backend.EvmEstimateGasAt(ctx, msg, gasCap, block, overrides)
 	}
-	return api.backend.EvmEstimateGasAfterCallsAt(ctx, calls, msg, defaultCallGasCap, header, overrides)
+	return api.backend.EvmEstimateGasAfterCallsAt(ctx, calls, msg, gasCap, block, overrides)
 }

@@ -13,6 +13,7 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -34,7 +35,15 @@ type ReceiptStore interface {
 	// SetReceipts returns, so a reader follows this rather than the height it last wrote.
 	LatestVersion() int64
 
+	// Head observes the highest block whose receipts are queryable.
+	Head() tmutils.AtomicRecv[int64]
+
 	EarliestVersion() int64
+
+	// GetBlockTxHashes returns a block's transaction hashes in stored order. A stored empty
+	// block returns Some(empty); an unrecorded or pruned block returns None. A backend that
+	// cannot query by block returns ErrRangeQueryNotSupported.
+	GetBlockTxHashes(height int64) (tmutils.Option[[]common.Hash], error)
 
 	GetReceipt(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error)
 
@@ -44,8 +53,9 @@ type ReceiptStore interface {
 	// implementation may apply the write in the background; LatestVersion reports when it lands.
 	//
 	// Every block must be written, one that produced no receipts included; an implementation may
-	// refuse a write that skips a block. One that keeps BlockStats records BlockBaseFee(ctx) as the
-	// block's BaseFee.
+	// refuse a write that skips a block. A block's receipts arrive in one call; an implementation may
+	// refuse a second write of the same block. One that keeps BlockStats records BlockBaseFee(ctx) as
+	// the block's BaseFee.
 	SetReceipts(ctx sdk.Context, receipts []receipttypes.ReceiptRecord) error
 
 	// Flush returns once every write made by a SetReceipts() call that returned before it has landed
@@ -72,36 +82,11 @@ type ReceiptStore interface {
 		budget *logfilter.LogBudget,
 	) ([]*ethtypes.Log, error)
 
-	// IterateReceipts walks every receipt stored at or above startBlock, in ascending block
-	// order and by transaction index within a block. A startBlock below the oldest receipt the
-	// store holds begins at the oldest receipt it holds.
-	//
-	// A backend that cannot walk its receipts returns
-	// ErrRangeQueryNotSupported.
-	IterateReceipts(startBlock uint64) (ReceiptIterator, error)
+	// GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns
+	// Some(empty); an unrecorded or pruned block returns None. A backend that cannot query by block
+	// returns ErrRangeQueryNotSupported.
+	GetBlockReceipts(blockNumber uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error)
 
-	Close() error
-}
-
-// ReceiptIterator walks stored receipts. It is not safe for concurrent use.
-type ReceiptIterator interface {
-	// Next advances to the next receipt, reporting false once the walk is complete. After it
-	// returns false or an error, only Close may be called.
-	Next() (bool, error)
-
-	// BlockNumber returns the block holding the current receipt. Valid only after Next
-	// returned true.
-	BlockNumber() uint64
-
-	// TxHash returns the hash of the current receipt's transaction. Valid only after Next
-	// returned true.
-	TxHash() common.Hash
-
-	// Receipt decodes the current receipt. Valid only after Next returned true.
-	Receipt() (*evmtypes.Receipt, error)
-
-	// Close releases the iterator's resources. It MUST be called; failing to do so pins
-	// segment files on disk.
 	Close() error
 }
 

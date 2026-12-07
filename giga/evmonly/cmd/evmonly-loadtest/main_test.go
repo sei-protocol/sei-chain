@@ -23,6 +23,8 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/cmd/evmonly-loadtest/scenarios"
+	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
@@ -42,11 +44,20 @@ func (*readOnlyGeneratedStore) CommitStateChanges(int64, *gigatypes.StateChangeS
 	return nil
 }
 
+type readOnlyReceiptStore struct {
+	*evmonly.MemoryReceiptStore
+}
+
+func (*readOnlyReceiptStore) SetReceipts(sdk.Context, []receipttypes.ReceiptRecord) error {
+	return nil
+}
+
 func withReadOnlyGeneratedState(state evmonly.StateReader) evmonly.Option {
 	store := &readOnlyGeneratedStore{MemoryStore: evmonly.NewMemoryStore(state)}
+	receiptStore := &readOnlyReceiptStore{MemoryReceiptStore: evmonly.NewMemoryReceiptStore()}
 	return func(executor *evmonly.Executor) {
 		evmonly.WithStore(store)(executor)
-		evmonly.WithReceiptStore(evmonly.NewMemoryReceiptStore())(executor)
+		evmonly.WithReceiptStore(receiptStore)(executor)
 	}
 }
 
@@ -105,6 +116,7 @@ func TestTransferWorkloadOCCScenarios(t *testing.T) {
 		{
 			name:           "same sender nonce chain",
 			args:           []string{"--same-sender"},
+			wantConflicts:  true,
 			wantReruns:     true,
 			wantSameSender: true,
 		},
@@ -646,9 +658,9 @@ func TestBlockContextTimestampIsDeterministic(t *testing.T) {
 	cfg, err := parseConfig([]string{"--metrics-addr=", "--blocks=1"})
 	require.NoError(t, err)
 
-	require.Equal(t, defaultGenesisTimestamp+10, scenarios.BlockContext(scenarioConfig(cfg), 10).Time)
-	require.Equal(t, scenarios.BlockContext(scenarioConfig(cfg), 10).Time, scenarios.BlockContext(scenarioConfig(cfg), 10).Time)
-	require.Less(t, scenarios.BlockContext(scenarioConfig(cfg), 10).Time, scenarios.BlockContext(scenarioConfig(cfg), 11).Time)
+	require.Equal(t, defaultGenesisTimestamp+10, scenarios.BlockContext(scenarioConfig(cfg), 10).Unix())
+	require.Equal(t, scenarios.BlockContext(scenarioConfig(cfg), 10).Unix(), scenarios.BlockContext(scenarioConfig(cfg), 10).Unix())
+	require.Less(t, scenarios.BlockContext(scenarioConfig(cfg), 10).Unix(), scenarios.BlockContext(scenarioConfig(cfg), 11).Unix())
 }
 
 func TestQueueSizeDefaultPersistQueueOverflowValidation(t *testing.T) {

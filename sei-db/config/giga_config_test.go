@@ -38,6 +38,7 @@ func defaultGigaConfig(t *testing.T) *GigaStorageConfig {
 	t.Helper()
 	cfg, err := DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = 713700
 	return cfg
 }
 

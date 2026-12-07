@@ -14,7 +14,6 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -45,6 +44,10 @@ func (stubAppHashBuilder) Close() error                          { return nil }
 type broadcastEVMApp struct{ abevm.Application }
 
 func (broadcastEVMApp) LastBlockHeight() int64 { return 0 }
+func (broadcastEVMApp) EvmBlockNumber() utils.AtomicRecv[int64] {
+	head := utils.NewAtomicSend[int64](0)
+	return head.Subscribe()
+}
 
 // EvmNonce is the nonce the producer reports before its mempool is running.
 func (broadcastEVMApp) EvmNonce(common.Address) uint64 { return 7 }
@@ -96,7 +99,6 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 		PersistentStateDir: t.TempDir(),
 		App:                app,
 		AppHashBuilder:     stubAppHashBuilder{},
-		GenDoc:             genDoc,
 	}
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
 	require.NoError(t, err)
@@ -110,6 +112,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 			ValidatorKey:           valKey,
 			ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
 			ProposalTimeout:        time.Hour,
+			MinRoadBlockInterval:   50 * time.Millisecond,
 			Producer: &producer.Config{
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,
@@ -129,13 +132,6 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 		Proxy:  app,
 		GenDoc: genDoc,
 		Router: giga.Common(),
-		Executor: execution.New(&execution.Config{
-			GenDoc:         genDoc,
-			App:            app,
-			Signer:         signer,
-			AppHashBuilder: commonCfg.AppHashBuilder,
-			BlockStore:     blockStore,
-		}),
 	}
 }
 
