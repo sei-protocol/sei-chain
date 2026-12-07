@@ -382,7 +382,7 @@ func (t *TransactionAPI) encodeRPCTransaction(ctx context.Context, ethtx *ethtyp
 	if err != nil {
 		return nil, err
 	}
-	chainConfig := types.DefaultChainConfig().EthereumConfig(t.keeper.ChainID(sdkCtx))
+	chainConfig := t.keeper.EthereumConfig(sdkCtx)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}

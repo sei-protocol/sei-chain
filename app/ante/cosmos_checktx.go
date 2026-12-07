@@ -184,8 +184,7 @@ func CosmosStatelessChecks(tx sdk.Tx, height int64, consensusParams *tmproto.Con
 	}
 	// Validate all provided public keys before deriving addresses from them below.
 	// Keep the recursive work budget local to each pubkey: this bounds a single
-	// multisig tree without changing CheckPubKeys' aggregate TxSigLimit behavior
-	// for pubkeys that are persisted to account state.
+	// multisig tree, and CheckPubKeys applies TxSigLimit across all signers.
 	for _, pk := range pubkeys {
 		// PublicKey was omitted from slice since it has already been set in context
 		if pk == nil {
@@ -418,6 +417,9 @@ func CheckMemoLength(tx sdk.Tx, authParams authtypes.Params) error {
 	return nil
 }
 
+// CheckPubKeys returns the account of each signer of tx, storing a signer's provided public
+// key on an account that has none. It refuses tx when that key is a multisig, or when the
+// signers' keys, counting every key inside a multisig, number more than TxSigLimit.
 func CheckPubKeys(ctx sdk.Context, tx sdk.Tx, accountKeeper authkeeper.AccountKeeper, authParams authtypes.Params) ([]authtypes.AccountI, error) {
 	sigCount := 0
 	pubkeys, err := tx.(authsigning.SigVerifiableTx).GetPubKeys()
@@ -431,33 +433,40 @@ func CheckPubKeys(ctx sdk.Context, tx sdk.Tx, accountKeeper authkeeper.AccountKe
 		if err != nil {
 			return nil, err
 		}
-		if pk == nil || acc.GetPubKey() != nil {
-			signerAcounts[i] = acc
-			continue
+		if pk != nil && acc.GetPubKey() == nil {
+			if err := storePubKey(ctx, accountKeeper, acc, pk); err != nil {
+				return nil, err
+			}
 		}
-		// Normal CheckTx/DeliverTx callers already validate provided pubkeys in
-		// CosmosStatelessChecks. Revalidate here as a defensive guard because the
-		// pubkey is persisted to account state below.
-		if err := validatePubKey(pk, nil, 0); err != nil {
-			return nil, err
-		}
-		if err := authante.RefuseNewMultisig(acc, pk); err != nil {
-			return nil, err
-		}
-		err = acc.SetPubKey(pk)
-		if err != nil {
-			return nil, sdkerrors.Wrap(sdkerrors.ErrInvalidPubKey, err.Error())
-		}
-		accountKeeper.SetAccount(ctx, acc)
 		signerAcounts[i] = acc
 
-		sigCount += authante.CountSubKeys(pk)
+		// CheckSignatures verifies each signature against its account's key, which a
+		// transaction may leave out, so that key is the one counted.
+		sigCount += authante.CountSubKeys(acc.GetPubKey())
 		if uint64(sigCount) > authParams.TxSigLimit { //nolint:gosec
 			return nil, sdkerrors.Wrapf(sdkerrors.ErrTooManySignatures,
 				"signatures: %d, limit: %d", sigCount, authParams.TxSigLimit)
 		}
 	}
 	return signerAcounts, nil
+}
+
+// storePubKey validates pk and stores it as the public key of acc, refusing a new multisig key.
+func storePubKey(ctx sdk.Context, accountKeeper authkeeper.AccountKeeper, acc authtypes.AccountI, pk cryptotypes.PubKey) error {
+	// Normal CheckTx/DeliverTx callers already validate provided pubkeys in
+	// CosmosStatelessChecks. Revalidate here as a defensive guard because the
+	// pubkey is persisted to account state below.
+	if err := validatePubKey(pk, nil, 0); err != nil {
+		return err
+	}
+	if err := authante.RefuseNewMultisig(acc, pk); err != nil {
+		return err
+	}
+	if err := acc.SetPubKey(pk); err != nil {
+		return sdkerrors.Wrap(sdkerrors.ErrInvalidPubKey, err.Error())
+	}
+	accountKeeper.SetAccount(ctx, acc)
+	return nil
 }
 
 func CheckSignatures(ctx sdk.Context, txConfig client.TxConfig, tx sdk.Tx, signerAccounts []authtypes.AccountI, authParams authtypes.Params) (sdk.Events, error) {
