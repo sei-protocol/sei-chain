@@ -65,8 +65,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	proxyApp := abevm.NewProxy(app)
 
 	dir := t.TempDir()
-	// Same resolve path as config.AutobahnBlockDBConfig{}.LittBlockConfig
-	// (zero overrides); p2p can't import config (import cycle).
+	// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
 	littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 	require.NoError(t, err)
 	littCfg.Litt.Fsync = true
