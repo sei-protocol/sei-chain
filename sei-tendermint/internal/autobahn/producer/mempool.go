@@ -350,48 +350,40 @@ func insertTxResult(err error) string {
 // waitForPayload returns the next sealed payload, waiting for transactions and the epoch interval.
 func (mp *mempool) waitForPayload(ctx context.Context, n types.LaneHeight) (*types.Payload, error) {
 	for m, ctrl := range mp.inner.Lock() {
-		for {
-			epoch := m.epoch
-			params := epoch.Params()
-			// Capacity waits and the production interval are additive to avoid almost empty blocks.
-			err := utils.WithTimeout(ctx, params.RoadInterval(), func(ctx context.Context) error {
-				return ctrl.WaitUntil(ctx, func() bool { return n < m.next || m.epoch != epoch })
-			})
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if m.epoch != epoch {
-				continue
-			}
-			if err != nil {
-				if err := ctrl.WaitUntil(ctx, func() bool {
-					return m.epoch != epoch || n < m.next || (n == m.next && m.CanSealBlock())
-				}); err != nil {
-					return nil, err
-				}
-				if m.epoch != epoch {
-					continue
-				}
-				if n == m.next {
-					m.SealBlock()
-					ctrl.Updated()
-				}
-			}
-			b, ok := m.blocks[n]
-			if !ok {
-				// Mempool retains blocks until execution, which follows inclusion in the lane.
-				return nil, fmt.Errorf("mempool mismatched block production")
-			}
-			payload, err := types.PayloadBuilder{
-				CreatedAt: time.Now(), TotalGasWanted: b.gasWanted,
-				TotalGasEstimated: b.gasEstimated, Txs: b.rawTxs,
-			}.Build()
-			if err != nil {
-				// The mempool constructs blocks from correctly sized data.
-				panic(fmt.Errorf("PayloadBuilder{}.Build(): %w", err))
-			}
-			return payload, nil
+		epoch := m.epoch
+		timeout := epoch.Params().RoadInterval()
+		// Capacity waits and the production interval are additive to avoid almost empty blocks.
+		_ = utils.WithTimeout(ctx, timeout, func(ctx context.Context) error {
+			return ctrl.WaitUntil(ctx, func() bool { return n < m.next })
+		})
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
+		if err := ctrl.WaitUntil(ctx, func() bool {
+			return n < m.next || (n == m.next && m.CanSealBlock())
+		}); err != nil {
+			return nil, err
+		}
+		if n == m.next {
+			m.SealBlock()
+			ctrl.Updated()
+		}
+		if n < m.first {
+			// Mempool retains blocks until execution, which follows inclusion in the lane.
+			return nil, fmt.Errorf("mempool mismatched block production")
+		}
+		b := m.blocks[n]
+		payload, err := types.PayloadBuilder{
+			CreatedAt:         time.Now(),
+			TotalGasWanted:    b.gasWanted,
+			TotalGasEstimated: b.gasEstimated,
+			Txs:               b.rawTxs,
+		}.Build()
+		if err != nil {
+			// The mempool constructs blocks from correctly sized data.
+			panic(fmt.Errorf("PayloadBuilder{}.Build(): %w", err))
+		}
+		return payload, nil
 	}
 	panic("unreachable")
 }

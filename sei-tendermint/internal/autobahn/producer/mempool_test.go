@@ -1019,15 +1019,12 @@ func (env *testEnv) parseTx(raw []byte) abevm.EvmTxRaw {
 	return utils.OrPanic1(env.signer.ParseTx(raw))
 }
 
-func TestProducerAppliesEpochIntervalWhileWaiting(t *testing.T) {
+func TestProducerUsesEpochInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rng := utils.TestRng()
 		app := newTestApp()
-		params := types.NewEpochParams(108_000, 2*time.Hour, time.Hour, 2, 8)
-		env, registry, keys := newTestEnvN(t, rng, 1, app.Cfg(), app, params)
-		weights := map[types.PublicKey]uint64{keys[0].Public(): 1}
-		params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), 10*time.Millisecond, params.LaneOverload(), params.LaneBuffer())
-		require.NoError(t, registry.TestPushEpochWithParams(0, weights, params))
+		params := types.NewEpochParams(108_000, 1500*time.Millisecond, 10*time.Millisecond, 2, 8)
+		env := newTestEnvWithParams(t, rng, app.Cfg(), app, params)
 		av := env.consensus.Avail()
 		lane := av.LocalLane().OrPanic("lane")
 		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
@@ -1041,14 +1038,11 @@ func TestProducerAppliesEpochIntervalWhileWaiting(t *testing.T) {
 			}
 			synctest.Wait()
 			start := time.Now()
-			if err := avail.TestAdvanceToEpoch(ctx, av, keys, registry, 2); err != nil {
-				return err
-			}
 			if _, err := av.Block(ctx, lane, 0); err != nil {
 				return err
 			}
 			if elapsed := time.Since(start); elapsed != params.RoadInterval() {
-				return fmt.Errorf("production after epoch change took %v, want %v", elapsed, params.RoadInterval())
+				return fmt.Errorf("production took %v, want %v", elapsed, params.RoadInterval())
 			}
 			return nil
 		}))
