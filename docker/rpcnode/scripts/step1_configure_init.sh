@@ -160,6 +160,7 @@ if [ "$AUTOBAHN" = "true" ]; then
   fi
   seid tendermint gen-autobahn-config $NODE_DIRS $GOVERNANCE_FLAGS $ALLOC_FLAGS --evm-chain-id 713700 --output "$AUTOBAHN_CONFIG" ||
     { echo "ERROR: gen-autobahn-config failed" >&2; exit 1; }
+  sed -i '/^\[giga\.storage\]/,/^\[/ s/^block_db_retention = .*/block_db_retention = "30s"/' ~/.sei/config/app.toml
   # Inject autobahn-config-file as a top-level key in config.toml. It must
   # precede any [section] header so the TOML parser sees it at root scope.
   if grep -q "autobahn-config-file" ~/.sei/config/config.toml; then
