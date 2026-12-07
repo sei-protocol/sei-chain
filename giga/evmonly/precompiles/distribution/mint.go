@@ -21,7 +21,7 @@ var (
 // genesis, with minting starting at now: a period that has ended by now
 // releases nothing, and one in progress releases its whole amount over what is
 // left of it. It fails when a schedule is already written or schedule is
-// invalid.
+// invalid. A chain that releases no tokens writes no schedule.
 func WriteReleaseSchedule(state precompiles.State, schedule []ReleasePeriod, now uint64) error {
 	s := newStore(state)
 	if s.Uint64(releaseScheduleBase(), 0) != 0 {
@@ -35,9 +35,14 @@ func WriteReleaseSchedule(state precompiles.State, schedule []ReleasePeriod, now
 	return nil
 }
 
-// checkSchedule requires at most maxReleasePeriods periods, in start order,
+// checkSchedule requires one to maxReleasePeriods periods, in start order,
 // each ending after it starts and none overlapping, with non-negative amounts.
 func checkSchedule(schedule []ReleasePeriod) error {
+	// The stored length is what marks a schedule written, so an empty one could
+	// be written over.
+	if len(schedule) == 0 {
+		return fmt.Errorf("%w: no periods", errInvalidSchedule)
+	}
 	if len(schedule) > maxReleasePeriods {
 		return fmt.Errorf("%w: %d periods, at most %d", errInvalidSchedule, len(schedule), maxReleasePeriods)
 	}

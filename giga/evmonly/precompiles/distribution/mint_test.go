@@ -68,11 +68,11 @@ func TestMintStartsWhereGenesisDoes(t *testing.T) {
 
 func TestMintWithoutAScheduleReleasesNothing(t *testing.T) {
 	requireMints(t, newStore(newMemState()), day, 0, "")
-	requireMints(t, minting(t, 0), day, 0, "an empty schedule")
 }
 
 func TestWriteReleaseScheduleChecksTheSchedule(t *testing.T) {
 	for name, schedule := range map[string][]ReleasePeriod{
+		"no periods":         {},
 		"empty period":       {period(5, 5, 1)},
 		"overlap":            {period(0, 10, 1), period(9, 20, 1)},
 		"out of order":       {period(10, 20, 1), period(0, 5, 1)},
