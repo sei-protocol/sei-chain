@@ -138,9 +138,10 @@ func PruneAfter(cfg dbconfig.ReceiptStoreConfig, highestBlockToKeep uint64) (err
 	}
 	newLatestVersion := slices.Min(heights)
 
-	if !hasReceipts && latestVersionRecorded && newLatestVersion > retentionFloor {
+	if !hasReceipts && latestVersionRecorded && newLatestVersion > 0 && newLatestVersion >= retentionFloor {
 		// Judged on the store as rolled back: one interrupted after discarding its receipts still records its
-		// old latest version, and a new latest version at or below the retention floor promises no receipt.
+		// old latest version. The floor is the first block the store holds, so a new latest version at or
+		// above it promises at least that block, while one below it or at 0 promises no receipt.
 		return fmt.Errorf("cannot roll back receipt store to block %d: its latest version is block %d but no "+
 			"receipts are present on disk", highestBlockToKeep, latestVersion)
 	}
