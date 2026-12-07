@@ -1,18 +1,6 @@
 [
   {
     "method": "eth_getBlockByNumber",
-    "path": "result.logsBloom",
-    "evmOnly": "\"0x0000000000",
-    "reason": "The EVM-only RPC does not aggregate receipt blooms into the block bloom and always reports zero."
-  },
-  {
-    "method": "eth_getBlockByHash",
-    "path": "result.logsBloom",
-    "evmOnly": "\"0x0000000000",
-    "reason": "Same as eth_getBlockByNumber result.logsBloom."
-  },
-  {
-    "method": "eth_getBlockByNumber",
     "path": "result.size",
     "reason": "size is the consensus block's encoded size, and a v2 block carries each transaction in a Cosmos envelope where an EVM-only block carries raw RLP."
   },

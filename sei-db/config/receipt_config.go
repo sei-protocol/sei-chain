@@ -96,6 +96,7 @@ type ReceiptStoreConfig struct {
 
 	// LittWriteCacheSize is the size in bytes of the littidx backend's write cache for receipts, which holds
 	// recently written values. 0 disables it. Like LittMetricsEnabled it is not read from the receipt-store config.
+	// A node sets it in write_cache_size_hack.go, a short-term hack until the config framework is overhauled.
 	LittWriteCacheSize uint64 `mapstructure:"-"`
 
 	// LittReadCacheSize is the size in bytes of the littidx backend's read cache for receipts, which holds recently

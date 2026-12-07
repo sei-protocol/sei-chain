@@ -443,12 +443,20 @@ func openAutobahnStorageManager(
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
-	blockConfig, err := fc.BlockDB.LittBlockConfig(dbutils.GetAutobahnBlockDBPath(directory))
+	blockConfig, err := buildAutobahnBlockDBConfig(dbutils.GetAutobahnBlockDBPath(directory), storage)
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn block DB config: %w", err)
 	}
 	blockConfig.Seed = seed
 	storageConfig.BlockDBConfig = &blockConfig
+	// SHORT-TERM HACK until the config framework is overhauled: the receipt DB and block DB write cache sizes come
+	// from the node's mode and environment variables rather than config.
+	// See sei-db/config/write_cache_size_hack.go.
+	//nolint:gosec // containerMemoryLimit() is never negative.
+	err = storageConfig.ApplyWriteCacheSizeHack(nodeMode == config.ModeValidator, uint64(containerMemoryLimit()))
+	if err != nil {
+		return nil, fmt.Errorf("apply the write cache size hack: %w", err)
+	}
 	storageConfig.RunningMarkerPath = filepath.Join(directory, "node_running")
 	if archiveConfig.Enabled() {
 		storageConfig.ArchiveConfig = &clickhouse.Config{
@@ -463,6 +471,24 @@ func openAutobahnStorageManager(
 		storageConfig.DataLakeConfig = &lakeConfig
 	}
 	return bootstrap.NewGigaStorageManager(ctx, storageConfig)
+}
+
+// buildAutobahnBlockDBConfig returns blockstore.DefaultConfig(dir) with the
+// [giga.storage] BlockDB overrides applied. Fsync is always forced on.
+func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (ablockstore.Config, error) {
+	cfg, err := ablockstore.DefaultConfig(dir)
+	if err != nil {
+		return ablockstore.Config{}, fmt.Errorf("blockstore.DefaultConfig: %w", err)
+	}
+	if storage.BlockDBRetention > 0 {
+		cfg.RetentionTime = storage.BlockDBRetention
+	}
+	if storage.BlockDBGCPeriod > 0 {
+		cfg.Litt.GCPeriod = storage.BlockDBGCPeriod
+	}
+	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
+	cfg.Litt.Fsync = true
+	return *cfg, nil
 }
 
 // removeStoppedImport removes the staging dir of a state sync import into layout that stopped
@@ -507,7 +533,6 @@ func buildGigaStorageConfig(
 		storageConfig.WithFullNodeMode()
 	}
 	storageConfig.ReceiptDBConfig.Enable = storage.Receipts
-	storageConfig.ReceiptDBConfig.LittWriteCacheSize = storage.ReceiptWriteCacheBytes
 	if seidVersion := seiversion.Version; seidVersion != "" {
 		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
 	}
