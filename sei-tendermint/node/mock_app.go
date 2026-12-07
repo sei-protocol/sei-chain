@@ -162,7 +162,7 @@ func (app *MockApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 		return abevm.CheckTxResp{}, err
 	}
 	for state := range app.state.RLock() {
-		resp.CurrentNonce = state.nextNonce[tx.Sender()]
+		resp.CommittedNonce = state.nextNonce[tx.Sender()]
 	}
 	return resp, nil
 }

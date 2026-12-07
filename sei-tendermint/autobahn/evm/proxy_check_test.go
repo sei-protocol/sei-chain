@@ -26,7 +26,7 @@ func (a *evmCheckApp) CheckTx(tx EvmTx) (CheckTxResp, error) { return a.check(tx
 
 func TestEVMCheckTx(t *testing.T) {
 	t.Run("accepted", func(t *testing.T) {
-		want := CheckTxResp{GasEstimated: 21_000, CurrentNonce: 3}
+		want := CheckTxResp{GasEstimated: 21_000, CommittedNonce: 3}
 		raw := signedProxyTestTx(0)
 		app := NewProxy(&evmCheckApp{check: func(tx EvmTx) (CheckTxResp, error) {
 			require.Equal(t, raw.Hash(), tx.Hash())

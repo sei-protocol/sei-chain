@@ -74,8 +74,8 @@ type FinalizeBlockResp struct{ GasUsed uint64 }
 // CheckTxResp contains app-computed metadata for an accepted EVM transaction.
 type CheckTxResp struct {
 	GasEstimated uint64
-	// CurrentNonce is the sender's nonce in the admission snapshot.
-	CurrentNonce uint64
+	// CommittedNonce is the sender's nonce in the admission snapshot.
+	CommittedNonce uint64
 }
 
 // BlockRef contains the execution context of a historical EVM block.

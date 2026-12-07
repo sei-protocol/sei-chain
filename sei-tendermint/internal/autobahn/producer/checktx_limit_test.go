@@ -121,17 +121,18 @@ func TestInsertTx_CancelledSenderWaiterReleasesPermit(t *testing.T) {
 		n := uint64(10)
 		var canceledCount atomic.Uint64
 		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-			var env *testEnv
+			insertCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
 			baseApp := newTestApp()
 			app := newWaitingApp(baseApp, func(app *waitingApp) error {
 				utils.SyncTestWait(t)
-				s.Cancel(nil)
+				cancel()
 				utils.SyncTestWait(t)
 				return utils.TestDiff(n-1, canceledCount.Load())
 			})
 			cfg := app.Cfg()
 			cfg.MaxConcurrentCheckTx = utils.Some(n)
-			env = newTestEnv(t, rng, cfg, app)
+			env := newTestEnv(t, rng, cfg, app)
 			s.SpawnBg(func() error { return env.Run(ctx) })
 			if _, err := env.waitForMempool(ctx); err != nil {
 				return err
@@ -140,7 +141,7 @@ func TestInsertTx_CancelledSenderWaiterReleasesPermit(t *testing.T) {
 			for range n {
 				tx := env.genTx(rng, addr, nonce)
 				s.Spawn(func() error {
-					err := env.state.InsertTx(ctx, tx)
+					err := env.state.InsertTx(insertCtx, tx)
 					if errors.Is(err, context.Canceled) {
 						canceledCount.Add(1)
 						return nil

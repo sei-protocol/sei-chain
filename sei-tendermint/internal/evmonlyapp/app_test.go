@@ -1037,8 +1037,8 @@ func TestEVMOnlyApplicationCheckTxSnapshotMetadata(t *testing.T) {
 		resp, err := app.CheckTx(tx.EvmTx())
 		require.NoError(t, err)
 		require.Equal(t, abevm.CheckTxResp{
-			GasEstimated: tx.Gas(),
-			CurrentNonce: nonce,
+			GasEstimated:   tx.Gas(),
+			CommittedNonce: nonce,
 		}, resp)
 		require.Equal(t, nonce, app.EvmNonce(sender))
 	}

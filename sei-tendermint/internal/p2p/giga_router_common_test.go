@@ -1293,7 +1293,6 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,
 				MaxTxsPerBlock:          1,
-				MaxTxsPerSecond:         utils.None[uint64](),
 				BlockInterval:           time.Second,
 			},
 		}, localNodeKey, validatorState, newTestSigner(1, 0)))

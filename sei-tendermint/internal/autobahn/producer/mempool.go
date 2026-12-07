@@ -235,7 +235,9 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	tipCap := tx.GasTipCap()
 	feeCap := tx.GasFeeCap()
 	// Serialize the insertions by sender.
+	senderWaitStart := time.Now()
 	release, err := mp.senderSem.Acquire(ctx, tx.Sender())
+	metrics.ObserveSenderWait(time.Since(senderWaitStart))
 	if err != nil {
 		return err
 	}
@@ -266,11 +268,11 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	}
 	// If app nonce is outside of the pending range, reset the pending range (tracking has derailed).
 	r, ok := mr.Get()
-	if !ok || resp.CurrentNonce < r.first || r.next < resp.CurrentNonce {
-		r = pendingRange{first: resp.CurrentNonce, next: resp.CurrentNonce}
+	if !ok || resp.CommittedNonce < r.first || r.next < resp.CommittedNonce {
+		r = pendingRange{first: resp.CommittedNonce, next: resp.CommittedNonce}
 	}
 	// If the new tx is outside of the pending range, we cannot insert.
-	if tx.Nonce() < resp.CurrentNonce {
+	if tx.Nonce() < resp.CommittedNonce {
 		return errNonceTooLow
 	}
 	if r.next < tx.Nonce() {
@@ -284,12 +286,6 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if gethIsUnderpriced(&oldTx.tipCap, &tipCap) || gethIsUnderpriced(&oldTx.feeCap, &feeCap) {
 			return errReplaceUnderpriced
 		}
-	}
-	// Rate limiting for incoming transactions.
-	// This is lane throughput throttling, so it comes after tx validation.
-	// Also it is TESTONLY feature as of today, noop in prod.
-	if err := s.insertTxLimiter.Wait(ctx); err != nil {
-		return err
 	}
 	capacityWaitStart := time.Now()
 	// In case there are many concurrent insertTx calls waiting for capacity,

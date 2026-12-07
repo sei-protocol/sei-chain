@@ -190,7 +190,7 @@ func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 		return abevm.CheckTxResp{}, err
 	}
 	resp := spec.asResponse()
-	resp.CurrentNonce = a.EvmNonce(tx.Sender())
+	resp.CommittedNonce = a.EvmNonce(tx.Sender())
 	return resp, nil
 }
 

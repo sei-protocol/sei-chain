@@ -428,8 +428,8 @@ func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) 
 		return abevm.CheckTxResp{}, err
 	}
 	return abevm.CheckTxResp{
-		GasEstimated: tx.Gas(),
-		CurrentNonce: view.GetNonce(evmOnlyStoreAddress(tx.Sender())),
+		GasEstimated:   tx.Gas(),
+		CommittedNonce: view.GetNonce(evmOnlyStoreAddress(tx.Sender())),
 	}, nil
 }
 
