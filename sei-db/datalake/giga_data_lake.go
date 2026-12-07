@@ -21,18 +21,19 @@ type GigaDataLake struct {
 	blockDataLake *blocklake.BlockDataLake
 }
 
-// NewGigaDataLake opens each data lake store the config enables, brings it to the block store's height, and has the
-// block store write each later record to it. A store ahead of the block store is rolled back, and one behind it is
-// backfilled from it. A config that enables no store opens none. The block store must not be written to during the
-// call.
+// NewGigaDataLake opens each data lake store the config enables, rolls it back or backfills it to match the block
+// store, and has the block store write each later record to it. An empty block store counts as being just below the
+// initial height.
 func NewGigaDataLake(
 	ctx context.Context,
 	config seidbconfig.GigaDataLakeConfig,
 	blockStore *blockstore.Store,
+	// The chain's initial height.
+	initialHeight types.RoadHeight,
 ) (*GigaDataLake, error) {
 	lake := &GigaDataLake{}
 	if config.BlockConfig.Enabled || config.AppQCConfig.Enabled {
-		blockDataLake, err := openBlockDataLake(ctx, config, blockStore)
+		blockDataLake, err := openBlockDataLake(ctx, config, blockStore, initialHeight)
 		if err != nil {
 			return nil, fmt.Errorf("open the block data lake: %w", err)
 		}
@@ -48,14 +49,21 @@ func openBlockDataLake(
 	ctx context.Context,
 	config seidbconfig.GigaDataLakeConfig,
 	blockStore *blockstore.Store,
+	// The chain's initial height.
+	initialHeight types.RoadHeight,
 ) (*blocklake.BlockDataLake, error) {
-	// An empty block store has no height yet, so the data lake is left as it is.
-	if status, ok := blockStore.Status().Get(); ok {
-		err := blocklake.RollBackBlockDataLake(
-			ctx, config.BlockConfig, config.AppQCConfig, status.NextBlock, status.NextAppQC)
-		if err != nil {
-			return nil, fmt.Errorf("roll back the block data lake: %w", err)
-		}
+	status, stored := blockStore.Status().Get()
+	nextBlock := status.NextBlock
+	nextAppQC := status.NextAppQC
+	if !stored {
+		// The block store is empty only at genesis: any other start bootstraps it through state sync, which
+		// seeds it before the data lake opens. So the node writes the initial height first.
+		nextBlock = initialHeight
+		nextAppQC = initialHeight
+	}
+	err := blocklake.RollBackBlockDataLake(ctx, config.BlockConfig, config.AppQCConfig, nextBlock, nextAppQC)
+	if err != nil {
+		return nil, fmt.Errorf("roll back the block data lake: %w", err)
 	}
 	lake, err := blocklake.NewBlockDataLake(ctx, config.BlockConfig, config.AppQCConfig)
 	if err != nil {

@@ -26,7 +26,7 @@ type GigaStorageConfig struct {
 	ReceiptHasherConfig  *receipthash.ReceiptHasherConfig // required
 	BUDHasherConfig      *bud.BUDHasherConfig             // required
 	ArchiveConfig        *clickhouse.Config               // optional; nil disables the archive
-	DataLake             GigaDataLakeConfig
+	DataLakeConfig       GigaDataLakeConfig
 	// The file present while a node holds these stores open. Empty disables it.
 	RunningMarkerPath string
 }
@@ -148,7 +148,7 @@ func (c *GigaStorageConfig) Validate() error {
 	if err := c.BlockDBConfig.Validate(); err != nil {
 		return fmt.Errorf("block db config is invalid: %w", err)
 	}
-	if err := c.DataLake.Validate(); err != nil {
+	if err := c.DataLakeConfig.Validate(); err != nil {
 		return fmt.Errorf("data lake config is invalid: %w", err)
 	}
 

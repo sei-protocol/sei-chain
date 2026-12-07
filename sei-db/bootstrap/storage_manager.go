@@ -24,6 +24,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/hashlog"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/ss/undolog"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/seilog"
 )
 
@@ -194,7 +195,8 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 
 	timer.SetPhase("data_lake")
 	// Before the garbage collector, which could prune a record the data lake still lacks while it is being written.
-	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLake, blockStore)
+	dataLake, err := datalake.NewGigaDataLake(
+		ctx, cfg.DataLakeConfig, blockStore, types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight))
 	if err != nil {
 		return nil, fmt.Errorf("open data lake: %w", err)
 	}

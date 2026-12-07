@@ -466,8 +466,8 @@ func openAutobahnStorageManager(
 			Password: archiveConfig.Password,
 		}
 	}
-	storageConfig.DataLake = seidbconfig.NewGigaDataLakeConfig(dataLake.Enabled, dataLake.BucketURL,
-		dataLake.StoreBlocks, dataLake.BlocksBucketURL, dataLake.StoreAppQCs, dataLake.AppQCsBucketURL)
+	storageConfig.DataLakeConfig = seidbconfig.NewGigaDataLakeConfig(
+		dataLake.Enabled, dataLake.BucketURL, dataLake.StoreBlocks, dataLake.StoreAppQCs)
 	return bootstrap.NewGigaStorageManager(ctx, storageConfig)
 }
 

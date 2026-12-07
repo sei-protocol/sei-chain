@@ -17,35 +17,24 @@ type GigaDataLakeConfig struct {
 }
 
 // NewGigaDataLakeConfig returns the config of the data lake stores a Giga node writes: each store whose flag is set,
-// in its own bucket, or in the default bucket when its own bucket URL is empty. No store is written when enabled is
-// false.
+// all in one bucket. No store is written when enabled is false.
 func NewGigaDataLakeConfig(
 	// False writes no data lake store.
 	enabled bool,
-	// The URL of the bucket of each store whose own bucket URL is empty.
-	defaultBucketURL string,
+	// The URL of the bucket every store is kept in.
+	bucketURL string,
 	// Whether blocks are written.
 	storeBlocks bool,
-	// The URL of the bucket of the blocks. Empty uses defaultBucketURL.
-	blocksBucketURL string,
 	// Whether AppQCs are written.
 	storeAppQCs bool,
-	// The URL of the bucket of the AppQCs. Empty uses defaultBucketURL.
-	appQCsBucketURL string,
 ) GigaDataLakeConfig {
 	blocks := cdkdatalake.DefaultDataLakeConfig()
 	blocks.Enabled = enabled && storeBlocks
-	blocks.BucketURL = blocksBucketURL
-	if blocks.BucketURL == "" {
-		blocks.BucketURL = defaultBucketURL
-	}
+	blocks.BucketURL = bucketURL
 
 	appQCs := cdkdatalake.DefaultDataLakeConfig()
 	appQCs.Enabled = enabled && storeAppQCs
-	appQCs.BucketURL = appQCsBucketURL
-	if appQCs.BucketURL == "" {
-		appQCs.BucketURL = defaultBucketURL
-	}
+	appQCs.BucketURL = bucketURL
 
 	return GigaDataLakeConfig{BlockConfig: blocks, AppQCConfig: appQCs}
 }

@@ -10,6 +10,6 @@ import (
 
 func TestGigaStorageConfigValidatesTheDataLakeConfig(t *testing.T) {
 	cfg := defaultGigaConfig(t)
-	cfg.DataLake.BlockConfig = cdkdatalake.DefaultDataLakeConfig()
+	cfg.DataLakeConfig.BlockConfig = cdkdatalake.DefaultDataLakeConfig()
 	require.ErrorContains(t, cfg.Validate(), "data lake config is invalid")
 }
