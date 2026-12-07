@@ -182,6 +182,11 @@ func CosmosStatelessChecks(tx sdk.Tx, height int64, consensusParams *tmproto.Con
 	if err != nil {
 		return err
 	}
+	// Keep this ahead of the key validation below, which it bounds to TxSigLimit signers.
+	if uint64(len(pubkeys)) > authParams.TxSigLimit { //nolint:gosec
+		return sdkerrors.Wrapf(sdkerrors.ErrTooManySignatures,
+			"signers: %d, limit: %d", len(pubkeys), authParams.TxSigLimit)
+	}
 	// Validate all provided public keys before deriving addresses from them below.
 	// Keep the recursive work budget local to each pubkey: this bounds a single
 	// multisig tree, and CheckPubKeys applies TxSigLimit across all signers.
