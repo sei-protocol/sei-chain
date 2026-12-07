@@ -92,7 +92,7 @@ func DefaultEpochParams() *EpochParams {
 		ViewTimeout:   1500 * time.Millisecond,
 		RoadInterval:  150 * time.Millisecond,
 		LaneRangeCap:  10,
-		LaneBufferCap: 60,
+		LaneBufferCap: 40,
 	}.Build())
 }
 
