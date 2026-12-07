@@ -35,6 +35,8 @@ var evmOnlySkips = map[string]string{
 	// go-ethereum's "unknown block" error (CON-604).
 	"eth_getLogs/filter-with-blockHash.io":            "the blockHash names a block this chain does not have (CON-604)",
 	"eth_getLogs/filter-with-blockHash-and-topics.io": "the blockHash names a block this chain does not have (CON-604)",
+	// v2 returns a not-supported error, EVM-only returns false or its sync progress (CON-659).
+	"eth_syncing/not-supported.iox": "EVM-only reports its sync progress (CON-659)",
 }
 
 func TestEVMRPCSpec(t *testing.T) {
