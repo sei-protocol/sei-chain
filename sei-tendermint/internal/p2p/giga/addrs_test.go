@@ -604,6 +604,56 @@ func TestValidatorAddrServerClosesStreamOfPassedEpoch(t *testing.T) {
 	})
 }
 
+// A peer that closes a stream before it sends the hello ends that stream only: the server does not fail
+// the connection, and the peer's next stream on it still carries announcements.
+func TestValidatorAddrServerSurvivesPeerClosingBeforeHello(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		rng := utils.TestRng()
+		member := types.GenSecretKey(rng)
+		anchor := addrAnchor(addrEpoch(0, member), addrEpoch(1, types.GenSecretKey(rng)))
+		server := addrService(t, anchor, signedAddr(member, 1))
+		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+			serverEnd, client := pipe(ctx, s)
+			serverErr := utils.NewAtomicSend[error](nil)
+			s.SpawnBg(func() error {
+				serverErr.Store(server.serverStreamValidatorAddrs(ctx, serverEnd))
+				return nil
+			})
+			early, err := StreamValidatorAddrs.Call(ctx, client)
+			if err != nil {
+				return err
+			}
+			early.Close()
+			synctest.Wait()
+			if err := serverErr.Load(); err != nil {
+				return fmt.Errorf("server ended the connection with %v, want it kept open", err)
+			}
+
+			stream, err := StreamValidatorAddrs.Call(ctx, client)
+			if err != nil {
+				return err
+			}
+			if err := stream.Send(ctx, helloMsg(0)); err != nil {
+				return err
+			}
+			raw, err := stream.Recv(ctx)
+			if err != nil {
+				return fmt.Errorf("stream after the early close: %w", err)
+			}
+			msg, err := ValidatorAddrMsgConv.Decode(raw)
+			if err != nil {
+				return err
+			}
+			if ann, ok := msg.Announcement.Get(); !ok || ann.Key() != member.Public() {
+				return fmt.Errorf("stream after the early close carried %v, want the announcement of %v", msg, member.Public())
+			}
+			return serverErr.Load()
+		})
+		require.NoError(t, err)
+	})
+}
+
 // The streams follow the Anchor: a stream opens for an epoch that enters it, and the stream of an epoch
 // that leaves it stops carrying announcements.
 func TestValidatorAddrStreamsFollowAnchor(t *testing.T) {
