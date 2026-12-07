@@ -16,7 +16,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -48,6 +48,89 @@ type AutobahnValidator struct {
 	// governance, read at every start. Required for every validator when
 	// evm_governance is set, and forbidden otherwise.
 	EVMVoter utils.Option[common.Address] `json:"evm_voter,omitzero"`
+	// EVMStake is this validator's stake when EVM-only staking starts, with
+	// validator_key as its consensus key. Required for every validator when
+	// evm_staking is set, and forbidden otherwise.
+	EVMStake utils.Option[EVMGenesisStake] `json:"evm_stake,omitzero"`
+}
+
+// EVMGenesisStake is a validator's stake when EVM-only staking starts, paid
+// from the operator's balance. Amounts are wei in whole usei, written as hex
+// strings like evm_alloc balances.
+type EVMGenesisStake struct {
+	Operator          common.Address `json:"operator"`
+	SelfDelegation    hexutil.U256   `json:"self_delegation"`
+	MinSelfDelegation hexutil.U256   `json:"min_self_delegation"`
+}
+
+// validate requires an operator and positive amounts.
+func (s EVMGenesisStake) validate() error {
+	switch {
+	case s.Operator == (common.Address{}):
+		return errors.New("operator is the zero address")
+	case (*uint256.Int)(&s.SelfDelegation).IsZero():
+		return errors.New("self_delegation must be positive")
+	case (*uint256.Int)(&s.MinSelfDelegation).IsZero():
+		return errors.New("min_self_delegation must be positive")
+	}
+	return nil
+}
+
+// EVMStaking enables the EVM-only staking precompile, whose bonded set becomes
+// the committee. It requires evm_governance. The chain's first block writes
+// Params and every validator's evm_stake into state, so later edits to them
+// have no effect. A node refuses to start when staking would refuse that
+// genesis or leave a validator unbonded, or when evm_alloc is set and does not
+// pay a validator's self-delegation.
+type EVMStaking struct {
+	// Params are staking's genesis params. Absent ⇒ the staking precompile's
+	// DefaultParams.
+	Params utils.Option[EVMStakingParams] `json:"params,omitzero"`
+}
+
+// EVMStakingParams are staking's genesis params. unbonding_time is a duration
+// string such as "504h". max_voting_power_ratio, scaled by 1e18, and
+// max_voting_power_enforcement_threshold, in consensus power, are hex strings
+// like evm_alloc balances. Every field is required.
+type EVMStakingParams struct {
+	UnbondingTime       jsonutil.Duration `json:"unbonding_time"`
+	MaxValidators       uint32            `json:"max_validators"`
+	MaxEntries          uint32            `json:"max_entries"`
+	MaxVotingPowerRatio hexutil.U256      `json:"max_voting_power_ratio"`
+	// MaxVotingPowerEnforcementThreshold is None when the config leaves it
+	// out. Zero is a valid threshold, so a missing one cannot read as zero.
+	MaxVotingPowerEnforcementThreshold utils.Option[hexutil.U256] `json:"max_voting_power_enforcement_threshold,omitzero"`
+}
+
+// NewEVMStakingParams returns p as config params. It panics when p's ratio or
+// threshold is negative or does not fit in 256 bits.
+func NewEVMStakingParams(p chainparams.Staking) EVMStakingParams {
+	return EVMStakingParams{
+		UnbondingTime:                      period(p.UnbondingTime),
+		MaxValidators:                      p.MaxValidators,
+		MaxEntries:                         p.MaxEntries,
+		MaxVotingPowerRatio:                hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerRatio)),
+		MaxVotingPowerEnforcementThreshold: utils.Some(hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerEnforcementThreshold))),
+	}
+}
+
+// Staking returns p as staking's params, failing on a negative unbonding time
+// or a missing enforcement threshold.
+func (p EVMStakingParams) Staking() (chainparams.Staking, error) {
+	if p.UnbondingTime < 0 {
+		return chainparams.Staking{}, fmt.Errorf("unbonding_time %s is negative", p.UnbondingTime.Duration())
+	}
+	threshold, ok := p.MaxVotingPowerEnforcementThreshold.Get()
+	if !ok {
+		return chainparams.Staking{}, errors.New("max_voting_power_enforcement_threshold is missing")
+	}
+	return chainparams.Staking{
+		UnbondingTime:                      uint64(p.UnbondingTime), //nolint:gosec // checked non-negative
+		MaxValidators:                      p.MaxValidators,
+		MaxEntries:                         p.MaxEntries,
+		MaxVotingPowerRatio:                (*uint256.Int)(&p.MaxVotingPowerRatio).ToBig(),
+		MaxVotingPowerEnforcementThreshold: (*uint256.Int)(&threshold).ToBig(),
+	}, nil
 }
 
 // EVMGovernance enables the EVM-only gov precompile. The chain's first block
@@ -131,33 +214,12 @@ func (p EVMGovernanceParams) Gov() (gov.Params, error) {
 	return params, nil
 }
 
-// AutobahnBlockDBConfig holds optional overrides for the LittDB-backed BlockDB
-// opened under persistent_state_dir/blockdb. Paths are never taken from here —
-// Autobahn always roots BlockDB at <persistent_state_dir>/blockdb.
-//
-// Each field is independently optional. Absent fields keep whatever
-// blockstore.DefaultConfig currently uses (do not duplicate those values here —
-// they live in the blockstore / LittDB packages and may change).
-//
-// Disk impact (most → least useful for bounding usage): Retention, then
-// GCPeriod. Segment sizing is intentionally not exposed (engine-internal).
-type AutobahnBlockDBConfig struct {
-	// Retention is the failsafe minimum age before pruned records may be
-	// reclaimed. Primary knob for worst-case disk after PruneBefore advances.
-	// Absent ⇒ blockstore.DefaultConfig Retention.
-	Retention utils.Option[jsonutil.Duration] `json:"retention"`
-	// GCPeriod is how often GC runs once data is eligible (reclaim latency).
-	// Absent ⇒ blockstore.DefaultConfig / LittDB GCPeriod.
-	GCPeriod utils.Option[jsonutil.Duration] `json:"gc_period"`
-}
-
 // AutobahnFileConfig is the JSON structure of the autobahn config file.
 type AutobahnFileConfig struct {
 	// EVMRPC is this validator's advertised WebSocket RPC endpoint. Fullnodes omit it.
-	EVMRPC          utils.Option[URL]    `json:"evmrpc,omitzero"`
-	Validators      []AutobahnValidator  `json:"validators"`
-	MaxTxsPerBlock  uint64               `json:"max_txs_per_block"`
-	MaxTxsPerSecond utils.Option[uint64] `json:"max_txs_per_second"`
+	EVMRPC         utils.Option[URL]   `json:"evmrpc,omitzero"`
+	Validators     []AutobahnValidator `json:"validators"`
+	MaxTxsPerBlock uint64              `json:"max_txs_per_block"`
 	// PersistentStateDir is the on-disk root for Autobahn's durable state
 	// (Giga storage, BlockDB, hashvault, epoch snapshots, and the validator's
 	// consensus persister, each in a subdirectory). A relative path is
@@ -178,15 +240,15 @@ type AutobahnFileConfig struct {
 	MaxConcurrentCheckTx utils.Option[uint64] `json:"max_concurrent_check_tx,omitzero"`
 	// Deprecated: this option has no effect.
 	EnableEvmProxy utils.Option[bool] `json:"enable_evm_proxy,omitzero"`
-	// BlockDB optionally overlays AutobahnBlockDBConfig onto blockstore.DefaultConfig.
-	// Zero value ⇒ blockstore.DefaultConfig unchanged (see AutobahnBlockDBConfig
-	// for field semantics). Omitted from JSON when empty.
-	BlockDB AutobahnBlockDBConfig `json:"block_db,omitzero"`
 	// EVMGovernance enables the EVM-only gov precompile, voted on by the
 	// validators' evm_voter addresses. Voters are read from this file at every
 	// start and kept nowhere else, so this section and every evm_voter must be
 	// identical on every node; a node that differs forks at its next tally.
 	EVMGovernance utils.Option[EVMGovernance] `json:"evm_governance,omitzero"`
+	// EVMStaking enables the EVM-only staking precompile, starting from every
+	// validator's evm_stake. Like evm_governance, this section and every
+	// evm_stake must be identical on every node.
+	EVMStaking utils.Option[EVMStaking] `json:"evm_staking,omitzero"`
 	// EVMAlloc, when set, is each listed EVM account's balance, nonce, code and
 	// storage at the chain's initial height, and every other account starts
 	// empty. Absent ⇒ every account the state holds nothing for has 2^200 wei.
@@ -282,11 +344,11 @@ func (fc *AutobahnFileConfig) Validate() error {
 	if fc.EVMChainID == 0 {
 		return errors.New("evm_chain_id must be set")
 	}
-	if err := fc.BlockDB.Validate(); err != nil {
-		return fmt.Errorf("block_db: %w", err)
-	}
 	if err := fc.validateEVMGovernance(); err != nil {
 		return fmt.Errorf("evm_governance: %w", err)
+	}
+	if err := fc.validateEVMStaking(); err != nil {
+		return fmt.Errorf("evm_staking: %w", err)
 	}
 	return nil
 }
@@ -327,34 +389,39 @@ func (fc *AutobahnFileConfig) validateEVMGovernance() error {
 	return nil
 }
 
-// Validate checks optional BlockDB overrides. Absent fields are fine.
-func (c AutobahnBlockDBConfig) Validate() error {
-	if r, ok := c.Retention.Get(); ok && r <= 0 {
-		return errors.New("retention must be > 0 when set")
+// validateEVMStaking checks that evm_staking comes with evm_governance and
+// valid params, and that every validator has an evm_stake exactly when
+// evm_staking is set, each with an operator and positive amounts.
+func (fc *AutobahnFileConfig) validateEVMStaking() error {
+	stakingConfig, enabled := fc.EVMStaking.Get()
+	if !enabled {
+		for _, v := range fc.Validators {
+			if v.EVMStake.IsPresent() {
+				return fmt.Errorf("validator %s sets evm_stake without evm_staking", v.ValidatorKey)
+			}
+		}
+		return nil
 	}
-	if p, ok := c.GCPeriod.Get(); ok && p <= 0 {
-		return errors.New("gc_period must be > 0 when set")
+	if !fc.EVMGovernance.IsPresent() {
+		return errors.New("needs evm_governance")
+	}
+	if p, ok := stakingConfig.Params.Get(); ok {
+		params, err := p.Staking()
+		if err != nil {
+			return err
+		}
+		if err := params.Validate(); err != nil {
+			return err
+		}
+	}
+	for _, v := range fc.Validators {
+		stake, ok := v.EVMStake.Get()
+		if !ok {
+			return fmt.Errorf("validator %s is missing evm_stake", v.ValidatorKey)
+		}
+		if err := stake.validate(); err != nil {
+			return fmt.Errorf("validator %s evm_stake: %w", v.ValidatorKey, err)
+		}
 	}
 	return nil
-}
-
-// LittBlockConfig returns blockstore.DefaultConfig(dir) with this config's
-// optional overrides applied. Fsync is always forced on.
-func (c AutobahnBlockDBConfig) LittBlockConfig(dir string) (blockstore.Config, error) {
-	if err := c.Validate(); err != nil {
-		return blockstore.Config{}, err
-	}
-	cfg, err := blockstore.DefaultConfig(dir)
-	if err != nil {
-		return blockstore.Config{}, fmt.Errorf("blockstore.DefaultConfig: %w", err)
-	}
-	if r, ok := c.Retention.Get(); ok {
-		cfg.RetentionTime = r.Duration()
-	}
-	if p, ok := c.GCPeriod.Get(); ok {
-		cfg.Litt.GCPeriod = p.Duration()
-	}
-	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
-	cfg.Litt.Fsync = true
-	return *cfg, nil
 }

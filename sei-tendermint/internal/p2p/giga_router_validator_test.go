@@ -78,8 +78,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			// In giga mode the CometBFT handshaker is skipped; the executor
 			// calls InitChain itself on fresh start.
 			dir := t.TempDir()
-			// Same resolve path as config.AutobahnBlockDBConfig{}.LittBlockConfig
-			// (zero overrides); p2p can't import config (import cycle).
+			// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
 			littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 			if err != nil {
 				return fmt.Errorf("blockstore.DefaultConfig[%v]: %w", i, err)
@@ -115,7 +114,6 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 					MaxGasWantedPerBlock:    txGasUsed * maxTxsPerBlock,
 					MaxGasEstimatedPerBlock: txGasUsed * maxTxsPerBlock,
 					MaxTxsPerBlock:          maxTxsPerBlock,
-					MaxTxsPerSecond:         utils.None[uint64](),
 					BlockInterval:           100 * time.Millisecond,
 				},
 			}, cfg.nodeKey, dataState, signer)
@@ -291,8 +289,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 	require.NoError(t, genDoc.ValidateAndComplete())
 
 	dir := t.TempDir()
-	// Same resolve path as config.AutobahnBlockDBConfig{}.LittBlockConfig
-	// (zero overrides); p2p can't import config (import cycle).
+	// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
 	littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 	require.NoError(t, err)
 	littCfg.Litt.Fsync = true
@@ -322,7 +319,6 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 			MaxGasWantedPerBlock:    1,
 			MaxGasEstimatedPerBlock: 1,
 			MaxTxsPerBlock:          1,
-			MaxTxsPerSecond:         utils.None[uint64](),
 			BlockInterval:           time.Second,
 		},
 	}, nodeKeys[0], dataState, newTestSigner(1, 0))

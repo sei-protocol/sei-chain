@@ -76,9 +76,11 @@ type FinalizeBlockReq struct {
 // FinalizeBlockResp contains the gas consumed by a finalized block.
 type FinalizeBlockResp struct{ GasUsed uint64 }
 
-// AdmittedTx contains app-computed metadata for an accepted EVM transaction.
-type AdmittedTx struct {
+// CheckTxResp contains app-computed metadata for an accepted EVM transaction.
+type CheckTxResp struct {
 	GasEstimated uint64
+	// CommittedNonce is the sender's nonce in the admission snapshot.
+	CommittedNonce uint64
 }
 
 // BlockRef contains the execution context of a historical EVM block.
@@ -103,6 +105,19 @@ type EvmTx struct {
 }
 
 func (tx EvmTx) Sender() common.Address { return tx.sender }
+
+// GasTipCap returns the transaction's gas tip cap.
+func (tx EvmTx) GasTipCap() uint256.Int {
+	// Signer decodes the transaction, ensuring non-negative fees, then checks the tip cap's bit length.
+	// It is therefore in [0, 2^256), so MustFromBig succeeds without changing its value.
+	return *uint256.MustFromBig(tx.tx.GasTipCap())
+}
+
+// GasFeeCap returns the transaction's gas fee cap.
+func (tx EvmTx) GasFeeCap() uint256.Int {
+	// Signer decodes non-negative fees and checks the fee cap's bit length.
+	return *uint256.MustFromBig(tx.tx.GasFeeCap())
+}
 
 // Transaction returns the underlying Ethereum transaction for read-only use.
 func (tx EvmTx) Transaction() *ethtypes.Transaction { return tx.tx }

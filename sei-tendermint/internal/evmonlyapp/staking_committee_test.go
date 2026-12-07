@@ -31,13 +31,8 @@ type stakingGenesis struct {
 
 func (g stakingGenesis) EndBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
 	if !staking.HasParams(state) {
-		if err := staking.SetParams(state, staking.DefaultParams()); err != nil {
+		if err := g.WriteGenesis(block, state, staking.Genesis{Params: staking.DefaultParams(), Validators: g.validators}); err != nil {
 			return nil, err
-		}
-		for _, v := range g.validators {
-			if err := g.AddGenesisValidator(block, state, v); err != nil {
-				return nil, err
-			}
 		}
 	}
 	return g.Precompile.EndBlock(block, state)

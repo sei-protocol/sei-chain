@@ -246,6 +246,7 @@ func TestMockAppCommitAdvancesTheEpochRegistry(t *testing.T) {
 	t.Cleanup(cancel)
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	storageConfig.AppHashBuilderConfig.ChainID = testEVMChainID
 	storage, err := bootstrap.NewGigaStorageManager(ctx, storageConfig)
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -429,9 +430,9 @@ type checkTxCountingApp struct {
 
 func (*checkTxCountingApp) EvmChainID() uint64 { return mockAppFixtureEVMChainID }
 
-func (app *checkTxCountingApp) CheckTx(abevm.EvmTx) (abevm.AdmittedTx, error) {
+func (app *checkTxCountingApp) CheckTx(abevm.EvmTx) (abevm.CheckTxResp, error) {
 	app.called = true
-	return abevm.AdmittedTx{}, nil
+	return abevm.CheckTxResp{}, nil
 }
 
 func buildFastCheckTxBytes(t *testing.T) ([]byte, *ethtypes.Transaction) {

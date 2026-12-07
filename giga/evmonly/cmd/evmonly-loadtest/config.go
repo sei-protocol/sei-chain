@@ -171,6 +171,9 @@ func parseConfig(args []string) (config, error) {
 	if cfg.chainID, err = parsePositiveBig("chain-id", *chainID); err != nil {
 		return config{}, err
 	}
+	if !cfg.chainID.IsUint64() {
+		return config{}, fmt.Errorf("chain-id must fit in 64 bits")
+	}
 	if cfg.gasPrice, err = parseNonNegativeBig("gas-price-wei", *gasPrice); err != nil {
 		return config{}, err
 	}

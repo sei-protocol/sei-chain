@@ -144,6 +144,7 @@ func TestStartupRecoveryRollsBackToTheLowerReceiptHead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 			require.NoError(t, err)
+			cfg.AppHashBuilderConfig.ChainID = 713700
 			cfg.SSConfig.Enable = false
 			storeKey := storetypes.NewKVStoreKey("evm")
 			ctx := testutil.DefaultContext(storeKey, storetypes.NewTransientStoreKey("evm_transient"))

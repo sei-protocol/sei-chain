@@ -11,6 +11,8 @@ const MetricsSubsystem = "internal_autobahn_producer"
 
 //go:generate go run github.com/sei-protocol/sei-chain/sei-tendermint/scripts/metricsgen -struct=metrics
 type metrics struct {
+	// Time an insert spent waiting for a sender semaphore permit.
+	senderWaitLatency prometheus.HistogramVec `metrics_buckets:"exp(0.00001, 2, 30)"`
 	// Time an insert spent waiting for a CheckTx concurrency permit.
 	checkTxWaitLatency prometheus.HistogramVec `metrics_buckets:"exp(0.00001, 2, 30)"`
 	// Time an insert spent blocked waiting for mempool capacity.
@@ -18,6 +20,9 @@ type metrics struct {
 	// Number of finished inserts by outcome.
 	Inserts prometheus.CounterIntVec `metrics_labels:"result"`
 }
+
+// ObserveSenderWait records the time one insert waited for a sender permit.
+func ObserveSenderWait(d time.Duration) { Global.senderWaitLatencyAt().Observe(d.Seconds()) }
 
 // ObserveCheckTxWait records the time one insert waited for a CheckTx permit.
 func ObserveCheckTxWait(d time.Duration) { Global.checkTxWaitLatencyAt().Observe(d.Seconds()) }

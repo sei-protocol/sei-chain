@@ -17,6 +17,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -60,15 +61,17 @@ func writeAutobahnConfig(t *testing.T, fc *config.AutobahnFileConfig) string {
 	return path
 }
 
+// testEVMChainID is the EVM chain ID that defaultFileConfig() sets.
+const testEVMChainID = 713700
+
 func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *config.AutobahnFileConfig {
 	return &config.AutobahnFileConfig{
 		Validators:         validators,
 		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
 		MaxTxsPerBlock:     5_000,
-		MaxTxsPerSecond:    utils.None[uint64](),
 		PersistentStateDir: t.TempDir(),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
-		EVMChainID:         713700,
+		EVMChainID:         testEVMChainID,
 	}
 }
 
@@ -129,24 +132,13 @@ func TestBuildGigaConfig_MissingPersistentStateDir(t *testing.T) {
 	require.ErrorContains(t, err, "persistent_state_dir must not be empty")
 }
 
-func TestBuildGigaConfig_BlockDBOverrides(t *testing.T) {
-	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
-	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
-	fc.PersistentStateDir = "data/autobahn"
-	fc.BlockDB = config.AutobahnBlockDBConfig{
-		Retention: utils.Some(jsonutil.Duration(30 * time.Second)),
-		GCPeriod:  utils.Some(jsonutil.Duration(5 * time.Second)),
+func TestBuildAutobahnBlockDBConfig_Overrides(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "blockdb")
+	storage := gigaconfig.StorageConfig{
+		BlockDBRetention: 30 * time.Second,
+		BlockDBGCPeriod:  5 * time.Second,
 	}
-	cfgFile := writeAutobahnConfig(t, fc)
-	nodeKey := makeTestNodeKey([]byte("node-seed"))
-	valKey := makeTestValidatorKey([]byte("val-seed"))
-	txMempool, genDoc := makeTestGigaDeps()
-
-	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-	require.NoError(t, err)
-	dir, err := resolvePersistentStateDir(t.TempDir(), result.PersistentStateDir)
-	require.NoError(t, err)
-	littCfg, err := fc.BlockDB.LittBlockConfig(filepath.Join(dir, "blockdb"))
+	littCfg, err := buildAutobahnBlockDBConfig(dir, storage)
 	require.NoError(t, err)
 	require.NotNil(t, littCfg.Litt)
 	assert.Equal(t, 30*time.Second, littCfg.RetentionTime)
@@ -154,23 +146,13 @@ func TestBuildGigaConfig_BlockDBOverrides(t *testing.T) {
 	assert.True(t, littCfg.Litt.Fsync)
 }
 
-func TestBuildGigaConfig_BlockDBOmittedKeepsDefaults(t *testing.T) {
-	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
-	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
-	fc.PersistentStateDir = "data/autobahn"
-	cfgFile := writeAutobahnConfig(t, fc)
-	nodeKey := makeTestNodeKey([]byte("node-seed"))
-	valKey := makeTestValidatorKey([]byte("val-seed"))
-	txMempool, genDoc := makeTestGigaDeps()
-
-	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-	require.NoError(t, err)
-	dir, err := resolvePersistentStateDir(t.TempDir(), result.PersistentStateDir)
-	require.NoError(t, err)
-	littCfg, err := config.AutobahnBlockDBConfig{}.LittBlockConfig(filepath.Join(dir, "blockdb"))
+func TestBuildAutobahnBlockDBConfig_ZeroKeepsDefaults(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "blockdb")
+	littCfg, err := buildAutobahnBlockDBConfig(dir, gigaconfig.StorageConfig{})
 	require.NoError(t, err)
 	require.NotNil(t, littCfg.Litt)
-	assert.Equal(t, time.Hour, littCfg.RetentionTime)
+	assert.Equal(t, ablockstore.DefaultRetentionTime, littCfg.RetentionTime)
+	assert.Equal(t, litt.DefaultConfigNoPaths().GCPeriod, littCfg.Litt.GCPeriod)
 	assert.True(t, littCfg.Litt.Fsync)
 }
 
@@ -192,7 +174,6 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 		Validators:         []config.AutobahnValidator{v1, v2, v3},
 		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
 		MaxTxsPerBlock:     5_000,
-		MaxTxsPerSecond:    utils.Some(uint64(1_000)),
 		PersistentStateDir: "/tmp/autobahn-state",
 		DialInterval:       jsonutil.Duration(5 * time.Second),
 		EVMChainID:         713700,
@@ -228,9 +209,6 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	require.NotNil(t, result.Producer)
 	assert.Equal(t, uint64(testGenesisMaxGas), result.Producer.MaxGasEstimatedPerBlock)
 	assert.Equal(t, uint64(5_000), result.Producer.MaxTxsPerBlock)
-	maxTps, ok := result.Producer.MaxTxsPerSecond.Get()
-	require.True(t, ok)
-	assert.Equal(t, uint64(1_000), maxTps)
 	assert.Equal(t, 200*time.Millisecond, result.Producer.BlockInterval)
 
 }
@@ -247,20 +225,6 @@ func TestBuildGigaConfig_DefaultLaneBlockInterval(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 150*time.Millisecond, result.Producer.BlockInterval)
 	assert.Equal(t, 200*time.Millisecond, result.MinRoadBlockInterval)
-}
-
-func TestBuildGigaConfig_NoneMaxTxsPerSecond(t *testing.T) {
-	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
-	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
-	cfgFile := writeAutobahnConfig(t, fc)
-	nodeKey := makeTestNodeKey([]byte("node-seed"))
-	valKey := makeTestValidatorKey([]byte("val-seed"))
-	txMempool, genDoc := makeTestGigaDeps()
-
-	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-	require.NoError(t, err)
-	require.NotNil(t, result.Producer)
-	assert.False(t, result.Producer.MaxTxsPerSecond.IsPresent())
 }
 
 func TestBuildGigaConfig_InvalidConfigFile(t *testing.T) {
@@ -410,7 +374,9 @@ func TestValidateNodeSetupConfigRejectsAutobahnSeed(t *testing.T) {
 
 func TestOpenAutobahnStorageManagerRefusesTheDataLakeOnlyOnAValidator(t *testing.T) {
 	open := func(t *testing.T, nodeMode string) (*bootstrap.GigaStorageManager, error) {
-		dataLake := gigaconfig.DataLakeConfig{Enabled: true, BucketURL: "mem://"}
+		dataLake := gigaconfig.DefaultConfig.DataLake
+		dataLake.Enabled = true
+		dataLake.BucketURL = "mem://"
 		return openAutobahnStorageManager(storageContext(t), t.TempDir(), nodeMode, defaultFileConfig(t, nil),
 			gigaconfig.DefaultConfig.Storage, gigaconfig.DefaultConfig.Archive, dataLake, genesisAt(1),
 			utils.None[ablockstore.Seed]())
