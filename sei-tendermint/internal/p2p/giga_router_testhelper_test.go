@@ -127,8 +127,8 @@ func (a *testApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], e
 	panic("unreachable")
 }
 
-func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
-	return abevm.AdmittedTx{GasEstimated: 1}, nil
+func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
+	return abevm.CheckTxResp{GasEstimated: 1}, nil
 }
 
 func (a *testApp) InitChain(req abevm.InitConfig) error {

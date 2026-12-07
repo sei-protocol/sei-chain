@@ -239,7 +239,6 @@ jq '{
 docker exec sei-node-0 jq '{
   validators: (.validators | length),
   max_txs_per_block,
-  max_txs_per_second,
   block_interval,
   persistent_state_dir
 }' /root/.sei/config/autobahn.json
