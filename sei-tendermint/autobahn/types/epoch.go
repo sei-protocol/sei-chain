@@ -3,6 +3,8 @@ package types
 import (
 	"errors"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
@@ -41,15 +43,96 @@ type Epoch struct {
 	epochIndex EpochIndex
 	roads      RoadRange
 	committee  *Committee
+	params     *EpochParams
 }
 
-// NewEpoch constructs an Epoch.
-func NewEpoch(index EpochIndex, roads RoadRange, committee *Committee) *Epoch {
+// MaxLaneOverload is the hardcoded cap for LaneOverload.
+const MaxLaneOverload = 20
+
+// EpochParams contains an epoch's consensus timing and buffering limits.
+type EpochParams struct {
+	utils.ReadOnly
+	epochLength  RoadHeight
+	viewTimeout  time.Duration
+	roadInterval time.Duration
+	// LaneOverload amortizes both elevated traffic (more frequent lane blocks)
+	// and road consensus slow down (less frequent CommitQCs).
+	laneOverload uint64
+	// laneBuffer >= laneOverload.
+	laneBuffer uint64
+}
+
+// NewEpochParams returns immutable epoch consensus parameters.
+func NewEpochParams(epochLength RoadHeight, viewTimeout, roadInterval time.Duration, laneOverload, laneBuffer uint64) *EpochParams {
+	return &EpochParams{epochLength: epochLength, viewTimeout: viewTimeout, roadInterval: roadInterval, laneOverload: laneOverload, laneBuffer: laneBuffer}
+}
+
+// EpochLength returns the number of road blocks per epoch.
+func (p *EpochParams) EpochLength() RoadHeight { return p.epochLength }
+
+// ViewTimeout returns the base consensus view timeout and proposal timestamp window.
+func (p *EpochParams) ViewTimeout() time.Duration { return p.viewTimeout }
+
+// RoadInterval returns the target interval between road blocks and non-full lane blocks.
+func (p *EpochParams) RoadInterval() time.Duration { return p.roadInterval }
+
+// LaneOverload returns the maximum lane-block advance per lane in a road block.
+func (p *EpochParams) LaneOverload() uint64 { return p.laneOverload }
+
+// LaneBuffer returns the maximum number of buffered blocks per lane.
+func (p *EpochParams) LaneBuffer() uint64 { return p.laneBuffer }
+
+// DefaultEpochParams returns the default epoch consensus parameters.
+func DefaultEpochParams() *EpochParams {
+	return NewEpochParams(108_000, 1500*time.Millisecond, 200*time.Millisecond, 10, 60)
+}
+
+// Validate checks the epoch consensus parameters.
+func (p *EpochParams) Validate() error {
+	if p.epochLength == 0 {
+		return errors.New("epoch_length must be positive")
+	}
+	if p.viewTimeout <= 0 {
+		return errors.New("view_timeout must be positive")
+	}
+	if p.roadInterval >= p.viewTimeout {
+		return errors.New("road_interval must be shorter than view_timeout")
+	}
+	if p.roadInterval <= 0 {
+		return errors.New("road_interval must be positive")
+	}
+	if p.laneOverload == 0 || p.laneOverload > MaxLaneOverload {
+		return fmt.Errorf("lane_overload must be in 1..%d", MaxLaneOverload)
+	}
+	if p.laneBuffer < p.laneOverload || p.laneBuffer > math.MaxUint64/MaxValidators {
+		return errors.New("lane_buffer must be at least lane_overload and fit the aggregate lane buffer")
+	}
+	return nil
+}
+
+// NewEpoch constructs an Epoch with params.
+func NewEpoch(index EpochIndex, roads RoadRange, committee *Committee, params *EpochParams) *Epoch {
 	return &Epoch{
 		epochIndex: index,
 		roads:      roads,
 		committee:  committee,
+		params:     params,
 	}
+}
+
+// Params returns the epoch's consensus parameters.
+func (e *Epoch) Params() *EpochParams {
+	return e.params
+}
+
+// MaxLaneBlocksInProposal returns the maximum total lane blocks in a road proposal.
+func (e *Epoch) MaxLaneBlocksInProposal() uint64 {
+	return utils.Clamp[uint64](e.committee.Lanes().Len()) * e.params.LaneOverload()
+}
+
+// MaxBufferedLaneBlocks returns the epoch's aggregate lane-block buffer capacity.
+func (e *Epoch) MaxBufferedLaneBlocks() uint64 {
+	return utils.Clamp[uint64](e.committee.Lanes().Len()) * e.params.LaneBuffer()
 }
 
 func (e *Epoch) EpochIndex() EpochIndex { return e.epochIndex }
@@ -67,10 +150,15 @@ func (e *Epoch) IsClosed(lane LaneID) bool {
 var EpochConv = protoutils.Conv[*Epoch, *pb.Epoch]{
 	Encode: func(e *Epoch) *pb.Epoch {
 		return &pb.Epoch{
-			Index:     new(uint64(e.epochIndex)),
-			Committee: CommitteeConv.Encode(e.committee),
-			FirstRoad: new(uint64(e.roads.First)),
-			NextRoad:  new(uint64(e.roads.Next)),
+			Index:        new(uint64(e.epochIndex)),
+			EpochLength:  new(uint64(e.params.EpochLength())),
+			Committee:    CommitteeConv.Encode(e.committee),
+			FirstRoad:    new(uint64(e.roads.First)),
+			NextRoad:     new(uint64(e.roads.Next)),
+			RoadInterval: new(int64(e.params.RoadInterval())),
+			ViewTimeout:  new(int64(e.params.ViewTimeout())),
+			LaneOverload: new(e.params.LaneOverload()),
+			LaneBuffer:   new(e.params.LaneBuffer()),
 		}
 	},
 	Decode: func(p *pb.Epoch) (*Epoch, error) {
@@ -97,6 +185,13 @@ var EpochConv = protoutils.Conv[*Epoch, *pb.Epoch]{
 				return nil, fmt.Errorf("member joined epoch %d after committee epoch %d", lane.Joined, idx)
 			}
 		}
-		return NewEpoch(idx, roads, committee), nil
+		if p.EpochLength == nil || p.ViewTimeout == nil || p.RoadInterval == nil || p.LaneOverload == nil || p.LaneBuffer == nil {
+			return nil, errors.New("epoch params: missing")
+		}
+		e := NewEpoch(idx, roads, committee, NewEpochParams(RoadHeight(*p.EpochLength), time.Duration(*p.ViewTimeout), time.Duration(*p.RoadInterval), *p.LaneOverload, *p.LaneBuffer))
+		if err := e.params.Validate(); err != nil {
+			return nil, err
+		}
+		return e, nil
 	},
 }

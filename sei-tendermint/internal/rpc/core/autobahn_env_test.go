@@ -100,7 +100,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 		App:                app,
 		AppHashBuilder:     stubAppHashBuilder{},
 	}
-	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	dataState, err := p2p.BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
@@ -110,15 +110,15 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 			EVMRPC:                 url.URL{Scheme: "ws", Host: "127.0.0.1:8546"},
 			GigaRouterCommonConfig: commonCfg,
 			ValidatorKey:           valKey,
-			ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
-			ProposalTimeout:        time.Hour,
-			MinRoadBlockInterval:   50 * time.Millisecond,
+			ViewTimeout: func(ctx context.Context, _ atypes.ConsensusSpec, _ atypes.View) error {
+				return utils.Sleep(ctx, time.Hour)
+			},
+
 			Producer: &producer.Config{
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,
 				MaxTxsPerBlock:          1,
 				MaxTxsPerSecond:         utils.None[uint64](),
-				BlockInterval:           time.Second,
 			},
 		}, nodeKey, dataState, signer)
 		require.NoError(t, err)

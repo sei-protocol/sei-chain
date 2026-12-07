@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -142,7 +143,6 @@ func (a *testApp) Cfg() *Config {
 		MaxGasWantedPerBlock:    1000000,
 		MaxGasEstimatedPerBlock: 1000000,
 		MaxTxsPerBlock:          types.MaxTxsPerLaneBlock,
-		BlockInterval:           time.Hour,
 	}
 }
 
@@ -290,12 +290,19 @@ func (env *testEnv) Run(ctx context.Context) error {
 }
 
 func newTestEnv(t testing.TB, rng utils.Rng, cfg *Config, app accountApp) *testEnv {
-	env, _, _ := newTestEnvN(t, rng, 1, cfg, app)
+	params := types.DefaultEpochParams()
+	params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), time.Hour, params.LaneOverload(), params.LaneBuffer())
+	params = types.NewEpochParams(params.EpochLength(), 2*time.Hour, params.RoadInterval(), params.LaneOverload(), params.LaneBuffer())
+	return newTestEnvWithParams(t, rng, cfg, app, params)
+}
+
+func newTestEnvWithParams(t testing.TB, rng utils.Rng, cfg *Config, app accountApp, params *types.EpochParams) *testEnv {
+	env, _, _ := newTestEnvN(t, rng, 1, cfg, app, params)
 	return env
 }
 
-func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp) (*testEnv, *epoch.TestRegistry, []types.SecretKey) {
-	registry, keys := epoch.GenRegistry(rng, n)
+func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp, params *types.EpochParams) (*testEnv, *epoch.TestRegistry, []types.SecretKey) {
+	registry, keys := epoch.GenRegistryWithParams(rng, n, params)
 	store := blockstore.NewTestStore(t)
 	dataState := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
 	var consensusState *consensus.State
@@ -303,9 +310,11 @@ func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp
 		SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
 			return consensusState.Avail().TestWaitForLaneQCs(ctx, spec)
 		},
-		Key:                keys[0],
-		ViewTimeout:        func(types.View) time.Duration { return time.Hour },
-		ProposalTimeout:    time.Hour,
+		Key: keys[0],
+		ViewTimeout: func(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
+			return utils.Sleep(ctx, time.Hour)
+		},
+
 		PersistentStateDir: utils.None[string](),
 	}, dataState))
 	evm := abevm.NewProxy(app)
@@ -582,7 +591,6 @@ func waitUntilPruned(ctx context.Context, mp *mempool, tx abevm.EvmTx) error {
 // so it executes and is pruned without further inserts.
 func executingCfg(app *testApp) *Config {
 	cfg := app.Cfg()
-	cfg.BlockInterval = time.Millisecond
 	cfg.MaxTxsPerBlock = 1
 	return cfg
 }
@@ -591,7 +599,7 @@ func TestInsertTx_ResendAfterPruneBadNonce(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, executingCfg(app), app)
+	env := newTestEnvWithParams(t, rng, executingCfg(app), app, types.DefaultEpochParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		mp, err := env.waitForMempool(ctx)
@@ -619,7 +627,7 @@ func TestInsertTx_ResendAfterNonceGapAccepted(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, executingCfg(app), app)
+	env := newTestEnvWithParams(t, rng, executingCfg(app), app, types.DefaultEpochParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		mp, err := env.waitForMempool(ctx)
@@ -761,8 +769,7 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
 	cfg := app.Cfg()
-	cfg.BlockInterval = 10 * time.Millisecond
-	env, registry, keys := newTestEnvN(t, rng, 2, cfg, app)
+	env, registry, keys := newTestEnvN(t, rng, 2, cfg, app, types.DefaultEpochParams())
 	a, b := keys[0], keys[1]
 	availState := env.consensus.Avail()
 
@@ -864,7 +871,7 @@ func (env *testEnv) fullTx(rng utils.Rng, app *testApp) *txSpec {
 // fillMempool pauses execution and fills the active session mempool.
 func (env *testEnv) fillMempool(ctx context.Context, rng utils.Rng, app *testApp) error {
 	env.pauseExecution()
-	for range avail.BlocksPerLane + 1 {
+	for range types.DefaultEpochParams().LaneBuffer() + 1 {
 		if err := env.state.InsertTx(ctx, env.parseTx(env.fullTx(rng, app).encode())); err != nil {
 			return err
 		}
@@ -1010,4 +1017,90 @@ func pendingTxCount(s *State) int {
 
 func (env *testEnv) parseTx(raw []byte) abevm.EvmTxRaw {
 	return utils.OrPanic1(env.signer.ParseTx(raw))
+}
+
+func TestProducerAppliesEpochIntervalWhileWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		app := newTestApp()
+		params := types.NewEpochParams(108_000, 2*time.Hour, time.Hour, 2, 8)
+		env, registry, keys := newTestEnvN(t, rng, 1, app.Cfg(), app, params)
+		weights := map[types.PublicKey]uint64{keys[0].Public(): 1}
+		params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), 10*time.Millisecond, params.LaneOverload(), params.LaneBuffer())
+		require.NoError(t, registry.TestPushEpochWithParams(0, weights, params))
+		av := env.consensus.Avail()
+		lane := av.LocalLane().OrPanic("lane")
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
+			sc.SpawnBg(func() error { return utils.IgnoreCancel(env.state.Run(ctx)) })
+			if _, err := env.waitForMempool(ctx); err != nil {
+				return err
+			}
+			addr, nonce := app.NewAccount(rng)
+			if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce)); err != nil {
+				return err
+			}
+			synctest.Wait()
+			start := time.Now()
+			if err := avail.TestAdvanceToEpoch(ctx, av, keys, registry, 2); err != nil {
+				return err
+			}
+			if _, err := av.Block(ctx, lane, 0); err != nil {
+				return err
+			}
+			if elapsed := time.Since(start); elapsed != params.RoadInterval() {
+				return fmt.Errorf("production after epoch change took %v, want %v", elapsed, params.RoadInterval())
+			}
+			return nil
+		}))
+	})
+}
+
+func TestProducerAppliesEpochBufferToExistingMempool(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		app := newTestApp()
+		cfg := app.Cfg()
+		cfg.MaxTxsPerBlock = 1
+		params := types.NewEpochParams(108_000, 2*time.Hour, time.Hour, 1, 4)
+		env, registry, keys := newTestEnvN(t, rng, 1, cfg, app, params)
+		params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), params.RoadInterval(), params.LaneOverload(), 2)
+		weights := map[types.PublicKey]uint64{keys[0].Public(): 1}
+		require.NoError(t, registry.TestPushEpochWithParams(0, weights, params))
+		av := env.consensus.Avail()
+		done := false
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
+			sc.SpawnBg(func() error { return utils.IgnoreCancel(env.state.Run(ctx)) })
+			if _, err := env.waitForMempool(ctx); err != nil {
+				return err
+			}
+			addr, nonce := app.NewAccount(rng)
+			for i := range uint64(4) {
+				if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce+i)); err != nil {
+					return err
+				}
+			}
+			if err := avail.TestAdvanceToEpoch(ctx, av, keys, registry, 2); err != nil {
+				return err
+			}
+			synctest.Wait()
+			tx := env.genTx(rng, addr, nonce+4)
+			sc.Spawn(func() error {
+				if err := env.state.InsertTx(ctx, tx); err != nil {
+					return err
+				}
+				done = true
+				return nil
+			})
+			synctest.Wait()
+			if done {
+				return fmt.Errorf("insert admitted above the smaller epoch buffer")
+			}
+			params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), params.RoadInterval(), params.LaneOverload(), 6)
+			if err := registry.TestPushEpochWithParams(1, weights, params); err != nil {
+				return err
+			}
+			return avail.TestAdvanceToEpoch(ctx, av, keys, registry, 3)
+		}))
+		require.True(t, done)
+	})
 }

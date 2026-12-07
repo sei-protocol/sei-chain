@@ -23,7 +23,9 @@ func testWeights(rng utils.Rng, n int) map[types.PublicKey]uint64 {
 
 func testRegistry(t *testing.T, weights map[types.PublicKey]uint64, length types.RoadHeight) *TestRegistry {
 	t.Helper()
-	registry, err := types.GenesisRegistry(weights, testFirstRoad, length)
+	epochParams := types.DefaultEpochParams()
+	epochParams = types.NewEpochParams(length, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	registry, err := types.GenesisRegistry(weights, testFirstRoad, epochParams)
 	require.NoError(t, err)
 	return newTestRegistry(registry)
 }
@@ -31,7 +33,9 @@ func testRegistry(t *testing.T, weights map[types.PublicKey]uint64, length types
 func TestGenesisRegistryHoldsEpochsZeroAndOne(t *testing.T) {
 	rng := utils.TestRng()
 	weights := testWeights(rng, 3)
-	registry, err := types.GenesisRegistry(weights, testFirstRoad, 10)
+	epochParams := types.DefaultEpochParams()
+	epochParams = types.NewEpochParams(10, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	registry, err := types.GenesisRegistry(weights, testFirstRoad, epochParams)
 	require.NoError(t, err)
 	epochs := registry.Epochs()
 	require.Len(t, epochs, 2)
@@ -42,16 +46,22 @@ func TestGenesisRegistryHoldsEpochsZeroAndOne(t *testing.T) {
 }
 
 func TestGenesisRegistryRejects(t *testing.T) {
-	_, err := types.GenesisRegistry(testWeights(utils.TestRng(), 1), testFirstRoad, 0)
+	epochParams := types.DefaultEpochParams()
+	epochParams = types.NewEpochParams(0, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	_, err := types.GenesisRegistry(testWeights(utils.TestRng(), 1), testFirstRoad, epochParams)
 	require.Error(t, err)
-	_, err = types.GenesisRegistry(map[types.PublicKey]uint64{}, testFirstRoad, 10)
+	epochParams = types.DefaultEpochParams()
+	epochParams = types.NewEpochParams(10, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	_, err = types.GenesisRegistry(map[types.PublicKey]uint64{}, testFirstRoad, epochParams)
 	require.Error(t, err)
 }
 
 func TestAdvanceOnlyDerivesAtTheRoadBeforeTheBoundary(t *testing.T) {
 	rng := utils.TestRng()
 	weights := testWeights(rng, 3)
-	registry := utils.OrPanic1(types.GenesisRegistry(weights, testFirstRoad, 10))
+	epochParams := types.DefaultEpochParams()
+	epochParams = types.NewEpochParams(10, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	registry := utils.OrPanic1(types.GenesisRegistry(weights, testFirstRoad, epochParams))
 	// Epoch 2 is derived at LastRoad(0) = 10, the road before epoch 1's boundary.
 	for road := types.RoadHeight(1); road < 10; road++ {
 		next, err := registry.Advance(road, weights)
@@ -88,7 +98,9 @@ func TestAdvanceKeepsTheThreeNewestEpochs(t *testing.T) {
 func TestAdvanceRejects(t *testing.T) {
 	rng := utils.TestRng()
 	weights := testWeights(rng, 3)
-	registry := utils.OrPanic1(types.GenesisRegistry(weights, testFirstRoad, 10))
+	epochParams := types.DefaultEpochParams()
+	epochParams = types.NewEpochParams(10, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	registry := utils.OrPanic1(types.GenesisRegistry(weights, testFirstRoad, epochParams))
 	_, err := registry.Advance(11, weights)
 	require.Error(t, err)
 	_, err = registry.Advance(10, map[types.PublicKey]uint64{})
@@ -99,7 +111,7 @@ func TestDecodeRejectsInvalidRows(t *testing.T) {
 	rng := utils.TestRng()
 	committee := utils.OrPanic1(types.NewCommittee(testWeights(rng, 3)))
 	record := func(idx types.EpochIndex, first, next types.RoadHeight) *pb.Epoch {
-		return types.EpochConv.Encode(types.NewEpoch(idx, types.RoadRange{First: first, Next: next}, committee))
+		return types.EpochConv.Encode(types.NewEpoch(idx, types.RoadRange{First: first, Next: next}, committee, types.DefaultEpochParams()))
 	}
 	reject := func(name string, live ...*pb.Epoch) {
 		t.Helper()
@@ -116,5 +128,5 @@ func TestDecodeRejectsInvalidRows(t *testing.T) {
 	_, err := Decode([]byte{0xff})
 	require.Error(t, err)
 	extra := utils.OrPanic1(types.NewCommittee(testWeights(rng, 1)))
-	reject("committee does not follow", record(2, 20, 30), types.EpochConv.Encode(types.NewEpoch(3, types.RoadRange{First: 30, Next: 40}, extra)))
+	reject("committee does not follow", record(2, 20, 30), types.EpochConv.Encode(types.NewEpoch(3, types.RoadRange{First: 30, Next: 40}, extra, types.DefaultEpochParams())))
 }

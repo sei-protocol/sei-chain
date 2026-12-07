@@ -34,7 +34,6 @@ import (
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -146,10 +145,13 @@ func TestEpochRegistryRowSurvivesReopen(t *testing.T) {
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(home)
 	require.NoError(t, err)
 	storage := openEVMOnlyTestStorage(t, storageConfig)
+	params := atypes.NewEpochParams(7, 3*time.Second, 75*time.Millisecond, 7, 19)
+	epochs, err := OpenEpochRegistry(storage, 1, evmOnlyTestGenesisValidators(nil), params)
+	require.NoError(t, err)
 	app, err := NewEVMOnlyApplication(
 		evmOnlyTestChainID,
 		storage,
-		openEVMOnlyTestEpochs(t, storage, nil, 1),
+		epochs,
 		gigaconfig.DefaultConfig.Execution,
 		utils.None[precompiles.Registry](),
 		utils.None[GenesisAlloc](),
@@ -165,6 +167,11 @@ func TestEpochRegistryRowSurvivesReopen(t *testing.T) {
 	resumed, reopened := reopenEVMOnlyTestApp(t, app, storage, home)
 	t.Cleanup(func() { closeEVMOnlyTestApp(t, resumed, reopened) })
 	require.Equal(t, want, epochRegistryRow(t, reopened))
+	registry, err := resumed.EpochRegistry()
+	require.NoError(t, err)
+	for _, ep := range registry.Epochs() {
+		require.Equal(t, params, ep.Params())
+	}
 }
 
 // TestEpochRegistryWritesOnGenesisAndClosingRoads pins which blocks write the registry row. The
@@ -433,7 +440,7 @@ func closeEVMOnlyTestApp(t *testing.T, app abevm.Application, storage *bootstrap
 // over the same home, the way a restarted process does.
 func reopenEVMOnlyTestApp(t *testing.T, app abevm.Application, storage *bootstrap.GigaStorageManager, home string) (abevm.Application, *bootstrap.GigaStorageManager) {
 	t.Helper()
-	return reopenEVMOnlyTestAppWithEpochs(t, app, storage, home, epoch.DefaultEpochLength)
+	return reopenEVMOnlyTestAppWithEpochs(t, app, storage, home, atypes.DefaultEpochParams().EpochLength())
 }
 
 // reopenEVMOnlyTestAppWithEpochs is reopenEVMOnlyTestApp for a chain whose epochs have length roads.
@@ -471,7 +478,7 @@ func openEVMOnlyTestEpochs(
 	initialHeight int64,
 ) *EpochRegistry {
 	t.Helper()
-	return openEVMOnlyTestEpochsWithLength(t, storage, validators, initialHeight, epoch.DefaultEpochLength)
+	return openEVMOnlyTestEpochsWithLength(t, storage, validators, initialHeight, atypes.DefaultEpochParams().EpochLength())
 }
 
 // openEVMOnlyTestEpochsWithLength is openEVMOnlyTestEpochs with epochs of length roads.
@@ -483,7 +490,9 @@ func openEVMOnlyTestEpochsWithLength(
 	length atypes.RoadHeight,
 ) *EpochRegistry {
 	t.Helper()
-	epochs, err := OpenEpochRegistry(storage, atypes.RoadHeight(initialHeight), length, evmOnlyTestGenesisValidators(validators)) //nolint:gosec // G115: test heights are positive.
+	epochParams := atypes.DefaultEpochParams()
+	epochParams = atypes.NewEpochParams(length, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	epochs, err := OpenEpochRegistry(storage, atypes.RoadHeight(initialHeight), evmOnlyTestGenesisValidators(validators), epochParams) //nolint:gosec // G115: test heights are positive.
 	require.NoError(t, err)
 	return epochs
 }

@@ -60,11 +60,11 @@ func TestRoadBlockVerify(t *testing.T) {
 				slices.Reverse(headers)
 				slices.Reverse(blocks)
 			case "epoch":
-				ep = NewEpoch(ep.EpochIndex()+1, ep.RoadRange(), committee)
+				ep = NewEpoch(ep.EpochIndex()+1, ep.RoadRange(), committee, ep.Params())
 			case "road":
 				roads := ep.RoadRange()
 				roads.First++
-				ep = NewEpoch(ep.EpochIndex(), roads, committee)
+				ep = NewEpoch(ep.EpochIndex(), roads, committee, ep.Params())
 			}
 			qc := NewFullCommitQC(commitQC, headers)
 			err := NewRoadBlock(qc, blocks).Verify(ep, utils.None[*CommitQC]())
@@ -329,7 +329,7 @@ func TestRoadBlockHeaderVerifyWithParent(t *testing.T) {
 		})
 	}
 	t.Run("header fails its own check", func(t *testing.T) {
-		other := NewEpoch(ep.EpochIndex()+1, ep.RoadRange(), committee)
+		other := NewEpoch(ep.EpochIndex()+1, ep.RoadRange(), committee, ep.Params())
 		err := h.VerifyWithParent(other, utils.Some(first))
 		require.Error(t, err)
 		require.False(t, errors.Is(err, ErrParentMismatch))

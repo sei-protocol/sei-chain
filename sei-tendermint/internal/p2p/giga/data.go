@@ -104,9 +104,6 @@ func (x *Service) clientStreamAppQCs(ctx context.Context, c rpc.Client[API]) err
 	}
 }
 
-// MaxConcurrentBlockFetches is the maximum number of blocks that client fetches concurrently.
-const MaxConcurrentBlockFetches = 100
-
 // BlockFetchTimeout after which the block fetch RPC is considered failed and needs to be retried.
 const BlockFetchTimeout = 2 * time.Second
 
@@ -175,7 +172,7 @@ func (s *Service) clientGetBlock(ctx context.Context, client rpc.Client[API]) er
 }
 
 func (x *Service) runBlockFetcher(ctx context.Context) error {
-	sem := utils.NewSemaphore(MaxConcurrentBlockFetches)
+	inFlight := utils.NewWatch(new(uint64))
 	return scope.Run(ctx, func(ctx context.Context, scope scope.Scope) error {
 		for n := x.data.NextFullBlock(); ; n += 1 {
 			// Wait for the QC.
@@ -183,42 +180,64 @@ func (x *Service) runBlockFetcher(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			epoch, ok := x.data.Anchor().Load().EpochAt(n).Get()
+			if !ok {
+				// Roads below the retained epochs have already been fetched and certified.
+				continue
+			}
+			limit := epoch.MaxBufferedLaneBlocks()
 			for offset := range qc.Headers() {
 				pos := types.LaneBlockPos{Height: n, Offset: uint64(offset)}
-				release, err := sem.Acquire(ctx)
-				if err != nil {
-					return err
+				if !x.data.NeedBlock(pos) {
+					continue
+				}
+				// Keep one count across roads and epochs, including any backlog above the cache cap.
+				for count, ctrl := range inFlight.Lock() {
+					if err := ctrl.WaitUntil(ctx, func() bool { return *count < limit }); err != nil {
+						return err
+					}
+					*count += 1
 				}
 				scope.Spawn(func() error {
-					defer release()
-					for first := true; ; first = false {
-						// NeedBlock skips received gap-fills without consulting BlockStore.
-						// Re-fetching them while a lower hole is empty wastes the
-						// shared per-peer GetBlock queue and can
-						// starve the contiguous prefix.
-						if !x.data.NeedBlock(pos) {
-							return nil
+					defer func() {
+						for count, ctrl := range inFlight.Lock() {
+							*count -= 1
+							ctrl.Updated()
 						}
-						// Back off between repeated requests for the same block —
-						// avoids hammering a peer that responded with an empty
-						// block (doesn't have it yet).
-						if !first {
-							if err := utils.Sleep(ctx, BlockFetchRetryInterval); err != nil {
-								return err
-							}
-						}
-						req := req{n: pos, done: make(chan struct{})}
-						if err := utils.Send(ctx, x.getBlockReqs, req); err != nil {
-							return err
-						}
-						if _, _, err := utils.RecvOrClosed(ctx, req.done); err != nil {
-							return err
-						}
-					}
+					}()
+					return x.fetchBlock(ctx, pos)
 				})
 			}
 		}
 	})
+}
+
+// fetchBlock fetches pos until it is no longer needed or ctx is canceled.
+func (x *Service) fetchBlock(ctx context.Context, pos types.LaneBlockPos) error {
+	for first := true; ; first = false {
+		// NeedBlock skips received gap-fills without consulting BlockStore.
+		// Re-fetching them while a lower hole is empty wastes the
+		// shared per-peer GetBlock queue and can
+		// starve the contiguous prefix.
+		if !x.data.NeedBlock(pos) {
+			return nil
+		}
+		// Back off between repeated requests for the same block —
+		// avoids hammering a peer that responded with an empty
+		// block (doesn't have it yet).
+		if !first {
+			if err := utils.Sleep(ctx, BlockFetchRetryInterval); err != nil {
+				return err
+			}
+		}
+		req := req{n: pos, done: make(chan struct{})}
+		if err := utils.Send(ctx, x.getBlockReqs, req); err != nil {
+			return err
+		}
+		if _, _, err := utils.RecvOrClosed(ctx, req.done); err != nil {
+			return err
+		}
+	}
 }
 
 func (s *Service) serverStreamFullCommitQCs(ctx context.Context, server rpc.Server[API]) error {

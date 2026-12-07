@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"context"
 	"net/url"
 	"testing"
 	"time"
@@ -25,8 +26,10 @@ func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig,
 	cfg := &GigaValidatorConfig{
 		GigaRouterCommonConfig: testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng)))),
 		ValidatorKey:           validator, EVMRPC: testEVMRPCURL(),
-		ViewTimeout: func(atypes.View) time.Duration { return time.Hour }, ProposalTimeout: time.Hour,
-		MinRoadBlockInterval: 50 * time.Millisecond, Producer: &producer.Config{},
+		ViewTimeout: func(ctx context.Context, _ atypes.ConsensusSpec, _ atypes.View) error {
+			return utils.Sleep(ctx, time.Hour)
+		},
+		Producer: &producer.Config{},
 	}
 	cfg.ValidatorAddrs = map[atypes.PublicKey]GigaNodeAddr{validator.Public(): {Key: key.Public(), HostPort: tcp.HostPort{Hostname: "validator.example.com", Port: 26656}}}
 	return cfg, key
@@ -64,9 +67,6 @@ func TestGigaValidatorConfigVerify(t *testing.T) {
 		name   string
 		change func(*GigaValidatorConfig)
 	}{
-		{"negative road interval", func(c *GigaValidatorConfig) { c.MinRoadBlockInterval = -time.Second }},
-		{"zero proposal timeout", func(c *GigaValidatorConfig) { c.ProposalTimeout = 0 }},
-		{"negative proposal timeout", func(c *GigaValidatorConfig) { c.ProposalTimeout = -time.Second }},
 		{"missing local validator", func(c *GigaValidatorConfig) { delete(c.ValidatorAddrs, c.ValidatorKey.Public()) }},
 		{"invalid rpc url", func(c *GigaValidatorConfig) { c.EVMRPC = url.URL{} }},
 	} {
@@ -81,10 +81,5 @@ func TestGigaValidatorConfigVerify(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
-	t.Run("unlimited rate", func(t *testing.T) {
-		rng := utils.TestRng()
-		cfg, _ := testGigaValidatorConfig(t, rng)
-		cfg.MinRoadBlockInterval = 0
-		require.NoError(t, cfg.Verify())
-	})
+
 }

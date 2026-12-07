@@ -260,7 +260,6 @@ func buildValidatorGigaConfig(
 	if !ok {
 		return nil, fmt.Errorf("local validator evmrpc URL is required")
 	}
-	params := genDoc.GetAutobahn()
 	return &p2p.GigaValidatorConfig{
 		GigaRouterCommonConfig: p2p.GigaRouterCommonConfig{
 			AllowLocalAddrs:    false,
@@ -274,17 +273,14 @@ func buildValidatorGigaConfig(
 		},
 		ValidatorKey: validatorKey,
 		EVMRPC:       *endpoint.URL,
-		ViewTimeout: func(atypes.View) time.Duration {
-			return params.GetViewTimeout()
+		ViewTimeout: func(ctx context.Context, spec atypes.ConsensusSpec, _ atypes.View) error {
+			return utils.Sleep(ctx, spec.Epoch.Params().ViewTimeout())
 		},
-		ProposalTimeout:      params.GetViewTimeout(),
-		MinRoadBlockInterval: params.GetMinRoadBlockInterval(),
 		Producer: &producer.Config{
 			MaxGasWantedPerBlock:    genDoc.ConsensusParams.Block.MaxGasWantedUint64(),
 			MaxGasEstimatedPerBlock: genDoc.ConsensusParams.Block.MaxGasUint64(),
 			MaxTxsPerBlock:          fc.MaxTxsPerBlock,
 			MaxTxsPerSecond:         fc.MaxTxsPerSecond,
-			BlockInterval:           params.GetLaneBlockInterval(),
 			MaxConcurrentCheckTx:    fc.MaxConcurrentCheckTx,
 		},
 	}, nil

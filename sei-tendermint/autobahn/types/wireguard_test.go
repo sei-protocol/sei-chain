@@ -134,11 +134,11 @@ func TestFullCommitQCWireguardAcceptsMaxValidatorsAndHeaders(t *testing.T) {
 	committee, keys := maxValidatorCommittee(t)
 	rng := utils.TestRng()
 	laneRanges := make([]*LaneRange, 0, MaxValidators)
-	headers := make([]*LaneBlockHeader, 0, MaxValidators*MaxLaneRangeInProposal)
+	headers := make([]*LaneBlockHeader, 0, MaxValidators*MaxLaneOverload)
 	for lane := range committee.Lanes().All() {
 		parentHash := GenLaneBlockHeaderHash(rng)
 		var lastHeader *LaneBlockHeader
-		for height := range LaneHeight(MaxLaneRangeInProposal) {
+		for height := range LaneHeight(MaxLaneOverload) {
 			lastHeader = NewLaneBlock(lane, height, parentHash, GenPayload(rng)).Header()
 			headers = append(headers, lastHeader)
 			parentHash = lastHeader.Hash()
@@ -199,7 +199,7 @@ func TestFullProposalWireguardAcceptsMaxValidators(t *testing.T) {
 	}
 	proposal, err := NewProposal(
 		secretKeyFor(keys, committee.Leader(View{})),
-		ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: NewEpoch(0, OpenRoadRange(), committee)}},
+		ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: NewEpoch(0, OpenRoadRange(), committee, DefaultEpochParams())}},
 		time.Unix(1, 2),
 		laneQCs,
 	)

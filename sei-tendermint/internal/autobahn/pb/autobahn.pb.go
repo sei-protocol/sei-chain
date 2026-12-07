@@ -7,13 +7,14 @@
 package pb
 
 import (
+	reflect "reflect"
+	sync "sync"
+	unsafe "unsafe"
+
 	_ "github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable/pb"
 	_ "github.com/sei-protocol/sei-chain/sei-tendermint/proto/wireguard"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
-	reflect "reflect"
-	sync "sync"
-	unsafe "unsafe"
 )
 
 const (
@@ -2538,13 +2539,18 @@ func (x *Committee) GetMembers() []*EpochMember {
 	return nil
 }
 
-// Epoch index, road range, and committee.
+// Epoch index, road range, committee, and consensus parameters.
 type Epoch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Index         *uint64                `protobuf:"varint,1,opt,name=index,proto3,oneof" json:"index,omitempty"`                          // required
-	Committee     *Committee             `protobuf:"bytes,2,opt,name=committee,proto3,oneof" json:"committee,omitempty"`                   // required
-	FirstRoad     *uint64                `protobuf:"varint,3,opt,name=first_road,json=firstRoad,proto3,oneof" json:"first_road,omitempty"` // required
-	NextRoad      *uint64                `protobuf:"varint,4,opt,name=next_road,json=nextRoad,proto3,oneof" json:"next_road,omitempty"`    // required
+	Index         *uint64                `protobuf:"varint,1,opt,name=index,proto3,oneof" json:"index,omitempty"`                                   // required
+	Committee     *Committee             `protobuf:"bytes,2,opt,name=committee,proto3,oneof" json:"committee,omitempty"`                            // required
+	FirstRoad     *uint64                `protobuf:"varint,3,opt,name=first_road,json=firstRoad,proto3,oneof" json:"first_road,omitempty"`          // required
+	NextRoad      *uint64                `protobuf:"varint,4,opt,name=next_road,json=nextRoad,proto3,oneof" json:"next_road,omitempty"`             // required
+	RoadInterval  *int64                 `protobuf:"varint,5,opt,name=road_interval,json=roadInterval,proto3,oneof" json:"road_interval,omitempty"` // required, nanoseconds
+	LaneOverload  *uint64                `protobuf:"varint,6,opt,name=lane_overload,json=laneOverload,proto3,oneof" json:"lane_overload,omitempty"` // required
+	LaneBuffer    *uint64                `protobuf:"varint,7,opt,name=lane_buffer,json=laneBuffer,proto3,oneof" json:"lane_buffer,omitempty"`       // required
+	ViewTimeout   *int64                 `protobuf:"varint,8,opt,name=view_timeout,json=viewTimeout,proto3,oneof" json:"view_timeout,omitempty"`    // required, nanoseconds
+	EpochLength   *uint64                `protobuf:"varint,9,opt,name=epoch_length,json=epochLength,proto3,oneof" json:"epoch_length,omitempty"`    // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2603,6 +2609,41 @@ func (x *Epoch) GetFirstRoad() uint64 {
 func (x *Epoch) GetNextRoad() uint64 {
 	if x != nil && x.NextRoad != nil {
 		return *x.NextRoad
+	}
+	return 0
+}
+
+func (x *Epoch) GetRoadInterval() int64 {
+	if x != nil && x.RoadInterval != nil {
+		return *x.RoadInterval
+	}
+	return 0
+}
+
+func (x *Epoch) GetLaneOverload() uint64 {
+	if x != nil && x.LaneOverload != nil {
+		return *x.LaneOverload
+	}
+	return 0
+}
+
+func (x *Epoch) GetLaneBuffer() uint64 {
+	if x != nil && x.LaneBuffer != nil {
+		return *x.LaneBuffer
+	}
+	return 0
+}
+
+func (x *Epoch) GetViewTimeout() int64 {
+	if x != nil && x.ViewTimeout != nil {
+		return *x.ViewTimeout
+	}
+	return 0
+}
+
+func (x *Epoch) GetEpochLength() uint64 {
+	if x != nil && x.EpochLength != nil {
+		return *x.EpochLength
 	}
 	return 0
 }
@@ -3088,7 +3129,7 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\fFullCommitQC\x12\"\n" +
 	"\x02qc\x18\x01 \x01(\v2\x12.autobahn.CommitQCR\x02qc\x12A\n" +
 	"\n" +
-	"headers_v2\x18\x03 \x03(\v2\x19.autobahn.LaneBlockHeaderB\aЈ\xe2\xab\f\xe8\aR\theadersV2:\x06\xe8\x88\xe2\xab\f\x01J\x04\b\x02\x10\x03R\aheaders\"\xb6\x01\n" +
+	"headers_v2\x18\x03 \x03(\v2\x19.autobahn.LaneBlockHeaderB\aЈ\xe2\xab\f\xd0\x0fR\theadersV2:\x06\xe8\x88\xe2\xab\f\x01J\x04\b\x02\x10\x03R\aheaders\"\xb6\x01\n" +
 	"\vTimeoutVote\x12'\n" +
 	"\x04view\x18\x01 \x01(\v2\x0e.autobahn.ViewH\x00R\x04view\x88\x01\x01\x12E\n" +
 	"\x1dlatest_prepare_qc_view_number\x18\x02 \x01(\x04H\x01R\x19latestPrepareQcViewNumber\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\a\n" +
@@ -3176,22 +3217,33 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"timeout_qc\x18\x05 \x01(\v2\x13.autobahn.TimeoutQCH\x00R\ttimeoutQc:\x06\xe8\x88\xe2\xab\f\x01B\x03\n" +
 	"\x01tJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\fprepare_voteR\vcommit_voteR\x0fprepare_vote_v2R\x0ecommit_vote_v2\"R\n" +
 	"\tCommittee\x127\n" +
-	"\amembers\x18\x01 \x03(\v2\x15.autobahn.EpochMemberB\x06Ј\xe2\xab\fdR\amembers:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01\"\xe3\x01\n" +
+	"\amembers\x18\x01 \x03(\v2\x15.autobahn.EpochMemberB\x06Ј\xe2\xab\fdR\amembers:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01\"\x83\x04\n" +
 	"\x05Epoch\x12\x19\n" +
 	"\x05index\x18\x01 \x01(\x04H\x00R\x05index\x88\x01\x01\x126\n" +
 	"\tcommittee\x18\x02 \x01(\v2\x13.autobahn.CommitteeH\x01R\tcommittee\x88\x01\x01\x12\"\n" +
 	"\n" +
 	"first_road\x18\x03 \x01(\x04H\x02R\tfirstRoad\x88\x01\x01\x12 \n" +
-	"\tnext_road\x18\x04 \x01(\x04H\x03R\bnextRoad\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\b\n" +
+	"\tnext_road\x18\x04 \x01(\x04H\x03R\bnextRoad\x88\x01\x01\x12(\n" +
+	"\rroad_interval\x18\x05 \x01(\x03H\x04R\froadInterval\x88\x01\x01\x12(\n" +
+	"\rlane_overload\x18\x06 \x01(\x04H\x05R\flaneOverload\x88\x01\x01\x12$\n" +
+	"\vlane_buffer\x18\a \x01(\x04H\x06R\n" +
+	"laneBuffer\x88\x01\x01\x12&\n" +
+	"\fview_timeout\x18\b \x01(\x03H\aR\vviewTimeout\x88\x01\x01\x12&\n" +
+	"\fepoch_length\x18\t \x01(\x04H\bR\vepochLength\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\b\n" +
 	"\x06_indexB\f\n" +
 	"\n" +
 	"_committeeB\r\n" +
 	"\v_first_roadB\f\n" +
 	"\n" +
-	"_next_road\"\xe1\x01\n" +
+	"_next_roadB\x10\n" +
+	"\x0e_road_intervalB\x10\n" +
+	"\x0e_lane_overloadB\x0e\n" +
+	"\f_lane_bufferB\x0f\n" +
+	"\r_view_timeoutB\x0f\n" +
+	"\r_epoch_length\"\xe1\x01\n" +
 	"\x0eStateSyncProof\x128\n" +
 	"\tcommit_qc\x18\x01 \x01(\v2\x16.autobahn.FullCommitQCH\x00R\bcommitQc\x88\x01\x01\x124\n" +
-	"\x06blocks\x18\x04 \x03(\v2\x13.autobahn.LaneBlockB\aЈ\xe2\xab\f\xe8\aR\x06blocks\x12+\n" +
+	"\x06blocks\x18\x04 \x03(\v2\x13.autobahn.LaneBlockB\aЈ\xe2\xab\f\xd0\x0fR\x06blocks\x12+\n" +
 	"\x06app_qc\x18\x03 \x01(\v2\x0f.autobahn.AppQCH\x01R\x05appQc\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\f\n" +
 	"\n" +
 	"_commit_qcB\t\n" +

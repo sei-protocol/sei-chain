@@ -196,7 +196,7 @@ func makeEVMApplication(
 	if err != nil {
 		return nil, nil, stateSyncStart{}, err
 	}
-	epochs, err := evmonlyapp.OpenEpochRegistry(storage, firstRoad, genesisEpochLength(genDoc), validators)
+	epochs, err := evmonlyapp.OpenEpochRegistry(storage, firstRoad, validators, genDoc.GetAutobahn().GetEpochParams())
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("open epoch registry: %w", err)
 	}
@@ -233,11 +233,6 @@ func genesisFirstRoad(genDoc *tmtypes.GenesisDoc) (atypes.RoadHeight, error) {
 		return 0, fmt.Errorf("GenDoc.InitialHeight = %v, want >=1", genDoc.InitialHeight)
 	}
 	return first, nil
-}
-
-// genesisEpochLength returns the number of roads in each epoch genDoc configures.
-func genesisEpochLength(genDoc *tmtypes.GenesisDoc) atypes.RoadHeight {
-	return genDoc.GetAutobahn().GetEpochLength()
 }
 
 // evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height, or None when it

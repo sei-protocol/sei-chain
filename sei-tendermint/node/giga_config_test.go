@@ -30,7 +30,7 @@ func TestGenesisEpochUsesAutobahnEpochLength(t *testing.T) {
 	firstRoad, err := genesisFirstRoad(genDoc)
 	require.NoError(t, err)
 	require.Equal(t, atypes.RoadHeight(7), firstRoad)
-	require.Equal(t, atypes.RoadHeight(3), genesisEpochLength(genDoc))
+	require.Equal(t, atypes.RoadHeight(3), genDoc.GetAutobahn().GetEpochParams().EpochLength())
 }
 
 func genesisAt(initialHeight int64) *types.GenesisDoc {

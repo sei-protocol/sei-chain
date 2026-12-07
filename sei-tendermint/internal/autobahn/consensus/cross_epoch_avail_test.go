@@ -31,11 +31,11 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 	shared, isolated := newTestDataState(t, registry), newTestDataState(t, registry)
 
 	// Only byzantine validator can be the leader.
-	viewTimeout := func(view types.View) time.Duration {
-		if committee.Leader(view) == keys[3].Public() {
-			return time.Hour
+	viewTimeout := func(ctx context.Context, spec types.ConsensusSpec, view types.View) error {
+		if spec.Epoch.Committee().Leader(view) == keys[3].Public() {
+			return utils.Sleep(ctx, time.Hour)
 		}
-		return 0
+		return nil
 	}
 	allowedSpec := utils.NewAtomicSend(types.RoadHeight(0))
 	var states []*State
@@ -49,9 +49,9 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 				_, err := allowedSpec.Wait(ctx, func(height types.RoadHeight) bool { return spec.Height() <= height })
 				return err
 			},
-			Key:                key,
-			ViewTimeout:        viewTimeout,
-			ProposalTimeout:    time.Hour,
+			Key:         key,
+			ViewTimeout: viewTimeout,
+
 			PersistentStateDir: utils.None[string](),
 		}, ds))
 		t.Cleanup(func() { require.NoError(t, state.Close()) })

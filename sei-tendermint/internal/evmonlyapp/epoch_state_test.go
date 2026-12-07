@@ -11,7 +11,9 @@ import (
 
 // testEpochRegistry returns a registry of epochs of length roads from first, configured with weights.
 func testEpochRegistry(weights map[atypes.PublicKey]uint64, first, length atypes.RoadHeight) *EpochRegistry {
-	registry := utils.OrPanic1(atypes.GenesisRegistry(weights, first, length))
+	epochParams := atypes.DefaultEpochParams()
+	epochParams = atypes.NewEpochParams(length, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	registry := utils.OrPanic1(atypes.GenesisRegistry(weights, first, epochParams))
 	return &EpochRegistry{
 		state:     utils.NewMutex(&epochRegistryState{registry: registry}),
 		firstRoad: first,

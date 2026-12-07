@@ -76,7 +76,7 @@ func (r *nonceRange) Snapshot() nonceRangeSnapshot {
 // the session; closed ends the session without replacing that pointer.
 type mempoolInner struct {
 	closed           bool
-	capacity         uint64
+	epoch            *types.Epoch
 	lane             types.LaneID
 	first            types.LaneHeight
 	next             types.LaneHeight
@@ -86,10 +86,10 @@ type mempoolInner struct {
 	evmNonces        map[common.Address]*nonceRange // ranges of pending txs by sender.
 }
 
-func newMempool(capacity uint64, lane types.LaneID, n types.LaneHeight) *mempool {
+func newMempool(epoch *types.Epoch, lane types.LaneID, n types.LaneHeight) *mempool {
 	return &mempool{
 		inner: utils.NewWatch(&mempoolInner{
-			capacity:  capacity,
+			epoch:     epoch,
 			lane:      lane,
 			first:     n,
 			next:      n,
@@ -101,11 +101,11 @@ func newMempool(capacity uint64, lane types.LaneID, n types.LaneHeight) *mempool
 }
 
 func (m *mempoolInner) IsFull() bool {
-	return uint64(m.next-m.first) >= m.capacity && len(m.nextBlock.txs) > 0
+	return uint64(m.next-m.first) >= m.epoch.Params().LaneBuffer() && len(m.nextBlock.txs) > 0
 }
 
 func (m *mempoolInner) CanSealBlock() bool {
-	return uint64(m.next-m.first) < m.capacity && len(m.nextBlock.txs) > 0
+	return uint64(m.next-m.first) < m.epoch.Params().LaneBuffer() && len(m.nextBlock.txs) > 0
 }
 
 func (m *mempoolInner) SealBlock() {
@@ -345,4 +345,53 @@ func insertTxResult(err error) string {
 	default:
 		return "ok"
 	}
+}
+
+// waitForPayload returns the next sealed payload, waiting for transactions and the epoch interval.
+func (mp *mempool) waitForPayload(ctx context.Context, n types.LaneHeight) (*types.Payload, error) {
+	for m, ctrl := range mp.inner.Lock() {
+		for {
+			epoch := m.epoch
+			params := epoch.Params()
+			// Capacity waits and the production interval are additive to avoid almost empty blocks.
+			err := utils.WithTimeout(ctx, params.RoadInterval(), func(ctx context.Context) error {
+				return ctrl.WaitUntil(ctx, func() bool { return n < m.next || m.epoch != epoch })
+			})
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if m.epoch != epoch {
+				continue
+			}
+			if err != nil {
+				if err := ctrl.WaitUntil(ctx, func() bool {
+					return m.epoch != epoch || n < m.next || (n == m.next && m.CanSealBlock())
+				}); err != nil {
+					return nil, err
+				}
+				if m.epoch != epoch {
+					continue
+				}
+				if n == m.next {
+					m.SealBlock()
+					ctrl.Updated()
+				}
+			}
+			b, ok := m.blocks[n]
+			if !ok {
+				// Mempool retains blocks until execution, which follows inclusion in the lane.
+				return nil, fmt.Errorf("mempool mismatched block production")
+			}
+			payload, err := types.PayloadBuilder{
+				CreatedAt: time.Now(), TotalGasWanted: b.gasWanted,
+				TotalGasEstimated: b.gasEstimated, Txs: b.rawTxs,
+			}.Build()
+			if err != nil {
+				// The mempool constructs blocks from correctly sized data.
+				panic(fmt.Errorf("PayloadBuilder{}.Build(): %w", err))
+			}
+			return payload, nil
+		}
+	}
+	panic("unreachable")
 }

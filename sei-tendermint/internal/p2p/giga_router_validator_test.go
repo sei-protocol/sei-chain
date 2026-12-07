@@ -110,15 +110,15 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				EVMRPC:                 testEVMRPCURL(),
 				GigaRouterCommonConfig: commonCfg,
 				ValidatorKey:           cfg.validatorKey,
-				ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
-				ProposalTimeout:        time.Hour,
-				MinRoadBlockInterval:   50 * time.Millisecond,
+				ViewTimeout: func(ctx context.Context, _ atypes.ConsensusSpec, _ atypes.View) error {
+					return utils.Sleep(ctx, time.Hour)
+				},
+
 				Producer: &producer.Config{
 					MaxGasWantedPerBlock:    txGasUsed * maxTxsPerBlock,
 					MaxGasEstimatedPerBlock: txGasUsed * maxTxsPerBlock,
 					MaxTxsPerBlock:          maxTxsPerBlock,
 					MaxTxsPerSecond:         utils.None[uint64](),
-					BlockInterval:           100 * time.Millisecond,
 				},
 			}, cfg.nodeKey, dataState, signer)
 			if err != nil {
@@ -318,15 +318,15 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		EVMRPC:                 testEVMRPCURL(),
 		GigaRouterCommonConfig: commonCfg,
 		ValidatorKey:           validatorKeys[0],
-		ViewTimeout:            func(atypes.View) time.Duration { return time.Second },
-		ProposalTimeout:        time.Hour,
-		MinRoadBlockInterval:   50 * time.Millisecond,
+		ViewTimeout: func(ctx context.Context, _ atypes.ConsensusSpec, _ atypes.View) error {
+			return utils.Sleep(ctx, time.Second)
+		},
+
 		Producer: &producer.Config{
 			MaxGasWantedPerBlock:    1,
 			MaxGasEstimatedPerBlock: 1,
 			MaxTxsPerBlock:          1,
 			MaxTxsPerSecond:         utils.None[uint64](),
-			BlockInterval:           time.Second,
 		},
 	}, nodeKeys[0], dataState, newTestSigner(1, 0))
 	require.NoError(t, err)

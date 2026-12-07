@@ -42,7 +42,9 @@ func GenStateSyncProofFixture(rng utils.Rng, height int64) (StateSyncProofFixtur
 	for _, k := range keys {
 		weights[k.Public()] = 1
 	}
-	registry, err := atypes.GenesisRegistry(weights, atypes.RoadHeight(height), 10) //nolint:gosec // test heights are positive.
+	epochParams := atypes.DefaultEpochParams()
+	epochParams = atypes.NewEpochParams(10, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	registry, err := atypes.GenesisRegistry(weights, atypes.RoadHeight(height), epochParams) //nolint:gosec // test heights are positive.
 	if err != nil {
 		return StateSyncProofFixture{}, err
 	}

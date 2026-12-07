@@ -8,6 +8,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -67,9 +68,8 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 		gate:    utils.NewWatch(&nonceOrderingGate{pauseFinalizeBlock: true}),
 	}
 	cfg := app.Cfg()
-	cfg.BlockInterval = 0
 	cfg.MaxTxsPerBlock = 1
-	env := newTestEnv(t, rng, cfg, app)
+	env := newTestEnvWithParams(t, rng, cfg, app, types.DefaultEpochParams())
 	addr, nonce := app.NewAccount(rng)
 	tx1 := env.genTx(rng, addr, nonce)
 	tx2 := env.genTx(rng, addr, nonce+1)

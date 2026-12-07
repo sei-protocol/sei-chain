@@ -206,7 +206,7 @@ func testGenesisEpochs(t *testing.T, genDoc *tmtypes.GenesisDoc, addrs map[atype
 	}
 	committee, err := atypes.NewCommittee(weights)
 	require.NoError(t, err)
-	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	return registry
 }
@@ -301,7 +301,7 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 
 	committee, err := atypes.NewCommittee(map[atypes.PublicKey]uint64{key.Public(): 1})
 	require.NoError(t, err)
-	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	ep0 := registry.MustEpoch(0)
 	qc, blocks := data.TestCommitQC(rng, ep0, keys, utils.None[*atypes.CommitQC]())
@@ -446,7 +446,7 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 
 func testDataState(t *testing.T, committee *atypes.Committee) (*data.State, *epoch.TestRegistry) {
 	t.Helper()
-	registry, err := epoch.TestGenesisRegistry(committee, 1, epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, 1, atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	db := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
@@ -464,7 +464,7 @@ func testDataWithAnchor(t *testing.T, anchor data.Anchor) *data.State {
 
 func testEpoch(index atypes.EpochIndex, weights map[atypes.PublicKey]uint64) *atypes.Epoch {
 	committee := utils.OrPanic1(atypes.NewCommittee(weights))
-	return atypes.NewEpoch(index, atypes.RoadRange{First: atypes.RoadHeight(index), Next: atypes.RoadHeight(index) + 1}, committee)
+	return atypes.NewEpoch(index, atypes.RoadRange{First: atypes.RoadHeight(index), Next: atypes.RoadHeight(index) + 1}, committee, atypes.DefaultEpochParams())
 }
 
 func testAnchor(ep *atypes.Epoch) data.Anchor { return data.TestAnchor(ep) }
@@ -848,7 +848,7 @@ func testRegistryThrough(t *testing.T, genesis map[atypes.PublicKey]uint64, late
 	t.Helper()
 	committee, err := atypes.NewCommittee(genesis)
 	require.NoError(t, err)
-	registry, err := epoch.TestGenesisRegistry(committee, 1, epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, 1, atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	for i, weights := range later {
 		// Epoch i+2 is derived when the last road of epoch i is reached.
@@ -1286,15 +1286,15 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 			GigaRouterCommonConfig: cfg,
 			ValidatorKey:           keys[1],
 			EVMRPC:                 testEVMRPCURL(),
-			ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
-			ProposalTimeout:        time.Hour,
-			MinRoadBlockInterval:   50 * time.Millisecond,
+			ViewTimeout: func(ctx context.Context, _ atypes.ConsensusSpec, _ atypes.View) error {
+				return utils.Sleep(ctx, time.Hour)
+			},
+
 			Producer: &producer.Config{
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,
 				MaxTxsPerBlock:          1,
 				MaxTxsPerSecond:         utils.None[uint64](),
-				BlockInterval:           time.Second,
 			},
 		}, localNodeKey, validatorState, newTestSigner(1, 0)))
 		s.SpawnBg(func() error { return utils.IgnoreCancel(validatorRouter.Run(ctx)) })
