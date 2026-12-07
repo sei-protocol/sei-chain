@@ -1,15 +1,12 @@
 package cosmoslogical
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
-	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
@@ -20,7 +17,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/memiavl"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/migration"
 	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/operations"
-	"github.com/sei-protocol/sei-chain/sei-db/wal"
 )
 
 // rowFunc receives one row of one module. key and value are owned by the caller only for the
@@ -34,18 +30,19 @@ type memiavlSource struct {
 	version     int64
 	// trees names every tree present at version, ordered by name.
 	trees []string
-	// scan streams the rows of module in ascending key order. module must be in trees.
+	// scan streams the rows of module in ascending key order. module must be in trees and one of
+	// the modules the source was opened for.
 	scan  func(module string, fn func(key, value []byte) error) error
 	close func()
 }
 
-// openMemiavlSource opens the memiavl root dir at height with openMode.
-func openMemiavlSource(dbDir string, height int64, openMode string) (*memiavlSource, error) {
+// openMemiavlSource opens the memiavl root dir at height with openMode, for the trees of modules.
+func openMemiavlSource(dbDir string, height int64, openMode string, modules []string) (*memiavlSource, error) {
 	switch openMode {
 	case openModeSnapshot:
-		return openMemiavlSnapshotSource(dbDir, height)
+		return openMemiavlSnapshotSource(dbDir, height, modules)
 	case openModeChangelog:
-		return openMemiavlChangelogSource(dbDir, height)
+		return openMemiavlChangelogSource(dbDir, height, modules)
 	case openModeReplay:
 		return openMemiavlReplaySource(dbDir, height)
 	default:
@@ -55,8 +52,8 @@ func openMemiavlSource(dbDir string, height int64, openMode string) (*memiavlSou
 }
 
 // openMemiavlSnapshotSource reads the snapshot at height, where 0 selects the snapshot the
-// current link names.
-func openMemiavlSnapshotSource(dbDir string, height int64) (*memiavlSource, error) {
+// current link names. The source keeps reading the snapshot after the node prunes it.
+func openMemiavlSnapshotSource(dbDir string, height int64, modules []string) (*memiavlSource, error) {
 	snapshotDir, err := resolveSnapshotDir(dbDir, height)
 	if err != nil {
 		return nil, err
@@ -65,9 +62,14 @@ func openMemiavlSnapshotSource(dbDir string, height int64) (*memiavlSource, erro
 	if err != nil {
 		return nil, err
 	}
-	version, err := snapshotTreesVersion(snapshotDir, trees)
+	kvs, err := openSnapshotKVs(snapshotDir, trees, modules)
 	if err != nil {
 		return nil, err
+	}
+	version, err := snapshotTreesVersion(snapshotDir, trees)
+	if err != nil {
+		kvs.close()
+		return nil, memiavl.SnapshotPrunedError(snapshotDir, err)
 	}
 	return &memiavlSource{
 		openMode:    openModeSnapshot,
@@ -75,27 +77,62 @@ func openMemiavlSnapshotSource(dbDir string, height int64) (*memiavlSource, erro
 		version:     version,
 		trees:       trees,
 		scan: func(module string, fn func(key, value []byte) error) error {
-			return scanSnapshotTree(filepath.Join(snapshotDir, module), fn)
+			f, err := kvs.get(module)
+			if err != nil {
+				return err
+			}
+			return operations.ScanMemIAVLSnapshotKVs(f, fn)
 		},
-		close: func() {},
+		close: kvs.close,
 	}, nil
 }
 
 // openMemiavlChangelogSource reads the newest snapshot at or below height merged with the
-// changelog writes above it up to height.
-func openMemiavlChangelogSource(dbDir string, height int64) (*memiavlSource, error) {
+// changelog writes above it up to height. It reads the changelog overlay of every selected module
+// when it opens and holds them in memory, and selects the snapshot again once when the node
+// prunes it during the open. The source keeps reading the snapshot after the node prunes it.
+func openMemiavlChangelogSource(dbDir string, height int64, modules []string) (*memiavlSource, error) {
 	if height <= 0 {
 		return nil, errors.New("--memiavl-open-mode changelog needs --height above 0")
 	}
+	src, err := openMemiavlChangelogSourceOnce(dbDir, height, modules)
+	if !errors.Is(err, memiavl.ErrSnapshotPruned) {
+		return src, err
+	}
+	progressf("memiavl: %v; selecting the snapshot again\n", err)
+	return openMemiavlChangelogSourceOnce(dbDir, height, modules)
+}
+
+func openMemiavlChangelogSourceOnce(dbDir string, height int64, modules []string) (*memiavlSource, error) {
 	// The snapshot the replay starts from is only known once a replay ran, so the first
 	// tree read names it, and every later tree must start from the same one.
 	probe, err := memiavl.ReplayTreeChangelog(dbDir, height, keys.BankStoreKey, func(int64, proto.ChangeSet) error { return nil })
 	if err != nil {
-		return nil, changelogError(dbDir, err)
+		return nil, operations.MemIAVLChangelogError(dbDir, err)
 	}
 	trees, err := listSnapshotTrees(probe.SnapshotDir)
 	if err != nil {
+		return nil, memiavl.SnapshotPrunedError(probe.SnapshotDir, err)
+	}
+	kvs, err := openSnapshotKVs(probe.SnapshotDir, trees, modules)
+	if err != nil {
 		return nil, err
+	}
+	overlays := make(map[string][]operations.MemIAVLOverlayWrite, len(kvs))
+	for _, module := range modules {
+		if _, ok := kvs[module]; !ok {
+			continue
+		}
+		overlay, r, err := operations.ReadMemIAVLChangelogOverlay(dbDir, height, module)
+		if err == nil && r.SnapshotDir != probe.SnapshotDir {
+			err = memiavl.SnapshotPrunedError(probe.SnapshotDir, fmt.Errorf(
+				"memiavl snapshot changed from %s to %s while the changelog was read; rerun", probe.SnapshotDir, r.SnapshotDir))
+		}
+		if err != nil {
+			kvs.close()
+			return nil, err
+		}
+		overlays[module] = overlay
 	}
 	return &memiavlSource{
 		openMode: openModeChangelog,
@@ -104,30 +141,21 @@ func openMemiavlChangelogSource(dbDir string, height int64) (*memiavlSource, err
 		version: probe.Version,
 		trees:   trees,
 		scan: func(module string, fn func(key, value []byte) error) error {
-			overlay, r, err := readChangelogOverlay(dbDir, height, module)
+			f, err := kvs.get(module)
 			if err != nil {
 				return err
 			}
-			if r.SnapshotDir != probe.SnapshotDir {
-				return fmt.Errorf("memiavl snapshot changed from %s to %s during the scan; rerun",
-					probe.SnapshotDir, r.SnapshotDir)
-			}
-			return scanSnapshotTreeWithOverlay(filepath.Join(r.SnapshotDir, module), overlay, fn)
+			return operations.ScanMemIAVLSnapshotKVsWithOverlay(f, overlays[module], fn)
 		},
-		close: func() {},
+		close: kvs.close,
 	}, nil
 }
 
 // openMemiavlReplaySource opens a read-only memiavl DB replayed to height.
 func openMemiavlReplaySource(dbDir string, height int64) (*memiavlSource, error) {
-	db, err := memiavl.OpenDB(height, memiavl.Options{
-		Dir:               dbDir,
-		ReadOnly:          true,
-		ZeroCopy:          true,
-		NoChangelogRepair: true,
-	})
+	db, err := operations.OpenMemIAVLReplayReadOnly(dbDir, height)
 	if err != nil {
-		return nil, changelogError(dbDir, err)
+		return nil, err
 	}
 	var trees []string
 	for _, t := range db.Trees() {
@@ -156,14 +184,38 @@ func openMemiavlReplaySource(dbDir string, height int64) (*memiavlSource, error)
 	}, nil
 }
 
-// changelogError explains a changelog read failure. A torn last record is what a node that
-// is writing a block looks like, so it asks for a rerun.
-func changelogError(dbDir string, err error) error {
-	if errors.Is(err, wal.ErrCorrupt) {
-		return fmt.Errorf("the changelog under %s ends mid-record, which is what a node writing a "+
-			"block looks like; rerun, and if it keeps failing the changelog is corrupt: %w", dbDir, err)
+// snapshotKVs is the open kvs file of each selected tree of one memiavl snapshot, keyed by tree.
+type snapshotKVs map[string]*os.File
+
+// openSnapshotKVs opens the kvs file of every module in modules that trees holds.
+func openSnapshotKVs(snapshotDir string, trees, modules []string) (snapshotKVs, error) {
+	files := make(snapshotKVs, len(modules))
+	for _, module := range modules {
+		if !slices.Contains(trees, module) {
+			continue
+		}
+		f, err := operations.OpenMemIAVLSnapshotKVs(filepath.Join(snapshotDir, module))
+		if err != nil {
+			files.close()
+			return nil, err
+		}
+		files[module] = f
 	}
-	return fmt.Errorf("read memiavl %s: %w", dbDir, err)
+	return files, nil
+}
+
+func (k snapshotKVs) get(module string) (*os.File, error) {
+	f, ok := k[module]
+	if !ok {
+		return nil, fmt.Errorf("memiavl tree %q was not opened", module)
+	}
+	return f, nil
+}
+
+func (k snapshotKVs) close() {
+	for _, f := range k {
+		_ = f.Close()
+	}
 }
 
 // resolveSnapshotDir returns the memiavl snapshot directory at height, where 0 selects the
@@ -233,110 +285,6 @@ func readTreeVersion(treeDir string) (int64, error) {
 		return 0, fmt.Errorf("tree metadata %s too short: %d bytes", treeDir, len(bz))
 	}
 	return int64(binary.LittleEndian.Uint32(bz[8:])), nil
-}
-
-// scanSnapshotTree streams every leaf of a memiavl snapshot tree from its kvs file in ascending
-// key order. The file holds one record per leaf, little-endian:
-//
-//	keyLen uint32 | key [keyLen] | valLen uint32 | value [valLen]
-func scanSnapshotTree(treeDir string, fn func(key, value []byte) error) error {
-	path := filepath.Join(filepath.Clean(treeDir), "kvs")
-	f, err := os.Open(path)
-	if err != nil {
-		return memiavl.SnapshotPrunedError(filepath.Dir(treeDir), fmt.Errorf("open %s: %w", path, err))
-	}
-	defer func() { _ = f.Close() }()
-	r := bufio.NewReaderSize(io.NewSectionReader(f, 0, math.MaxInt64), 16*1024*1024)
-	var lenbuf [4]byte
-	for {
-		if _, err := io.ReadFull(r, lenbuf[:]); err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return fmt.Errorf("read %s key length: %w", path, err)
-		}
-		k := make([]byte, binary.LittleEndian.Uint32(lenbuf[:]))
-		if _, err := io.ReadFull(r, k); err != nil {
-			return fmt.Errorf("read %s key: %w", path, err)
-		}
-		if _, err := io.ReadFull(r, lenbuf[:]); err != nil {
-			return fmt.Errorf("read %s value length: %w", path, err)
-		}
-		v := make([]byte, binary.LittleEndian.Uint32(lenbuf[:]))
-		if _, err := io.ReadFull(r, v); err != nil {
-			return fmt.Errorf("read %s value: %w", path, err)
-		}
-		if err := fn(k, v); err != nil {
-			return err
-		}
-	}
-}
-
-// overlayWrite is the last changelog write to one key of one tree.
-type overlayWrite struct {
-	key     []byte
-	value   []byte
-	deleted bool
-}
-
-// readChangelogOverlay returns the last write to every key of module in the changelog above the
-// snapshot that OpenDB(height) loads, sorted by key.
-func readChangelogOverlay(dbDir string, height int64, module string) ([]overlayWrite, memiavl.TreeChangelogRange, error) {
-	writes := make(map[string]overlayWrite)
-	r, err := memiavl.ReplayTreeChangelog(dbDir, height, module, func(_ int64, cs proto.ChangeSet) error {
-		for _, pair := range cs.Pairs {
-			w := overlayWrite{key: pair.Key, value: pair.Value, deleted: pair.Delete}
-			if w.deleted {
-				w.value = nil
-			} else if w.value == nil {
-				// memiavl Tree.Set stores a nil value as an empty one.
-				w.value = []byte{}
-			}
-			writes[string(pair.Key)] = w
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, memiavl.TreeChangelogRange{}, changelogError(dbDir, err)
-	}
-	overlay := make([]overlayWrite, 0, len(writes))
-	for _, w := range writes {
-		overlay = append(overlay, w)
-	}
-	sort.Slice(overlay, func(i, j int) bool { return bytes.Compare(overlay[i].key, overlay[j].key) < 0 })
-	return overlay, r, nil
-}
-
-// scanSnapshotTreeWithOverlay streams the leaves of a snapshot tree with overlay applied, in
-// ascending key order. overlay must be sorted by key.
-func scanSnapshotTreeWithOverlay(treeDir string, overlay []overlayWrite, fn func(key, value []byte) error) error {
-	emit := func(w overlayWrite) error {
-		if w.deleted {
-			return nil
-		}
-		return fn(w.key, w.value)
-	}
-	next := 0
-	if err := scanSnapshotTree(treeDir, func(k, v []byte) error {
-		for ; next < len(overlay) && bytes.Compare(overlay[next].key, k) < 0; next++ {
-			if err := emit(overlay[next]); err != nil {
-				return err
-			}
-		}
-		if next < len(overlay) && bytes.Equal(overlay[next].key, k) {
-			next++
-			return emit(overlay[next-1])
-		}
-		return fn(k, v)
-	}); err != nil {
-		return err
-	}
-	for ; next < len(overlay); next++ {
-		if err := emit(overlay[next]); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // flatKVMigrationState is the migrate_cosmos progress that a FlatKV store records.

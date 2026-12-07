@@ -73,6 +73,11 @@ func newWorkload(seed int64) *workload {
 
 func workloadKey(i int) []byte { return []byte{0x02, byte(i >> 8), byte(i)} }
 
+// indexKeyPrefix starts the staking keys that hold an empty value, as the staking index rows do.
+const indexKeyPrefix = 0x03
+
+func indexKey(i int) []byte { return []byte{indexKeyPrefix, byte(i)} }
+
 // genesisBlock fills the lower half of every written module's key space, so that keys the later
 // blocks create for the first time land right of an in-flight boundary.
 func (w *workload) genesisBlock() []*proto.NamedChangeSet {
@@ -82,6 +87,11 @@ func (w *workload) genesisBlock() []*proto.NamedChangeSet {
 		for i := 0; i < workloadKeySpace/2; i++ {
 			pairs = append(pairs, &proto.KVPair{Key: workloadKey(i), Value: []byte(fmt.Sprintf("%s-genesis-%d", m, i))})
 			w.live[m][i] = true
+		}
+		if m == keys.StakingStoreKey {
+			for i := 0; i < 3; i++ {
+				pairs = append(pairs, &proto.KVPair{Key: indexKey(i), Value: []byte{}})
+			}
 		}
 		out = append(out, &proto.NamedChangeSet{Name: m, Changeset: proto.ChangeSet{Pairs: pairs}})
 	}
@@ -109,9 +119,12 @@ func (w *workload) block(height int64) []*proto.NamedChangeSet {
 			idx = append(idx, i)
 		}
 		sort.Ints(idx)
-		pairs := make([]*proto.KVPair, 0, len(idx))
+		pairs := make([]*proto.KVPair, 0, len(idx)+1)
 		for _, i := range idx {
 			pairs = append(pairs, byKey[i])
+		}
+		if m == keys.StakingStoreKey && height%3 == 0 {
+			pairs = append(pairs, &proto.KVPair{Key: indexKey(int(height)), Value: []byte{}})
 		}
 		out = append(out, &proto.NamedChangeSet{Name: m, Changeset: proto.ChangeSet{Pairs: pairs}})
 	}
@@ -283,6 +296,7 @@ func TestCompositeDigestMatchesReferenceAtEveryMigrationHeight(t *testing.T) {
 			require.Equal(t, want.Modules, got.Modules, "height %d mode %s boundary %s", h, mode, got.MigrationBoundary)
 			require.Equal(t, want.Final, got.Final, "height %d mode %s", h, mode)
 			require.Equal(t, h, *got.FlatKVVersion)
+			require.Equal(t, h, got.Version)
 		}
 		if b := boundaryAt(t, fx, h); b.Status() == migration.MigrationInProgress && slices.Contains(writtenModules, b.ModuleName()) {
 			sawBoundaryInsideModule = true
@@ -297,6 +311,17 @@ func TestCompositeDigestMatchesReferenceAtEveryMigrationHeight(t *testing.T) {
 		} else {
 			require.Zero(t, m.Count, "module %s", m.Module)
 		}
+	}
+
+	index := referenceFlags(fx, fx.tip, openModeReplay)
+	for k, v := range map[string]string{"module": keys.StakingStoreKey, "list": "true", "list-limit": "0",
+		"key-prefix": hex.EncodeToString([]byte{indexKeyPrefix})} {
+		index[k] = v
+	}
+	rows := requireDigest(t, index).Entries
+	require.Greater(t, len(rows), 3, "the fixture must write empty values after genesis too")
+	for _, e := range rows {
+		require.Empty(t, e.Value, "key %s", e.Key)
 	}
 }
 
@@ -428,6 +453,130 @@ func TestListModeListsTheRowsOfOneModule(t *testing.T) {
 	require.Equal(t, all.Modules, cut.Modules, "list filters do not change the digest")
 }
 
+// TestShardModeSplitsTheModuleDigest requires the shard digests of a module to combine to its
+// digest, and a node in migrate_cosmos to shard the same as a node that never migrated.
+func TestShardModeSplitsTheModuleDigest(t *testing.T) {
+	fx := buildMigrationFixture(t)
+	h := fx.cosmosStart + 2
+	// Every workload key is 02 00 <i>, so the shards split on the third byte.
+	shardFlags := func(flags map[string]string, prefix string, nextBytes int) map[string]string {
+		flags["module"] = keys.BankStoreKey
+		flags["shard-next-bytes"] = strconv.Itoa(nextBytes)
+		if prefix != "" {
+			flags["key-prefix"] = prefix
+		}
+		return flags
+	}
+	got := requireDigest(t, shardFlags(compositeFlags(fx, h, openModeReplay), "", 3))
+	require.Equal(t, requireDigest(t, shardFlags(referenceFlags(fx, h, openModeReplay), "", 3)).Shards, got.Shards)
+	require.Greater(t, len(got.Shards), 1)
+
+	var combined moduleDigest
+	for _, s := range got.Shards {
+		require.Len(t, s.Shard, 6, "three bytes after an empty prefix")
+		acc, err := hex.DecodeString(s.Digest)
+		require.NoError(t, err)
+		for i := range acc {
+			combined.acc[i] ^= acc[i]
+		}
+		combined.count += s.Count
+	}
+	require.Equal(t, got.Modules[0].Count, combined.count)
+	require.Equal(t, got.Modules[0].Digest, fmt.Sprintf("%X", combined.acc))
+	require.Equal(t, got.Modules[0].Count, *got.ListMatched)
+
+	prefix := hex.EncodeToString(workloadKey(0)[:2])
+	narrow := requireDigest(t, shardFlags(compositeFlags(fx, h, openModeReplay), prefix, 1))
+	require.Equal(t, got.Shards, narrow.Shards, "a two-byte prefix and one more byte is the same split")
+}
+
+// TestFindHashReportsTheOneRowTwoDigestsDifferBy requires --find-hash, given the XOR of two module
+// digests that differ by one row, to report that row.
+func TestFindHashReportsTheOneRowTwoDigestsDifferBy(t *testing.T) {
+	home := t.TempDir()
+	store := newTestMemiavlStore(t, home)
+	for v, pairs := range [][]*proto.KVPair{
+		{{Key: []byte("a"), Value: []byte("1")}, {Key: []byte("b"), Value: []byte("2")}},
+		{{Key: []byte("c"), Value: []byte("3")}},
+	} {
+		require.NoError(t, store.ApplyChangeSets([]*proto.NamedChangeSet{{Name: keys.BankStoreKey, Changeset: proto.ChangeSet{Pairs: pairs}}}))
+		_, err := store.Commit(int64(v + 1))
+		require.NoError(t, err)
+	}
+	require.NoError(t, store.Close())
+	dir := utils.GetCosmosSCStorePath(home)
+	at := func(h int64, extra map[string]string) report {
+		flags := map[string]string{"backend": backendMemiavl, "db-dir": dir, "height": strconv.FormatInt(h, 10),
+			"memiavl-open-mode": openModeReplay, "module": keys.BankStoreKey}
+		for k, v := range extra {
+			flags[k] = v
+		}
+		return requireDigest(t, flags)
+	}
+	one, two := at(1, nil), at(2, nil)
+	a, err := hex.DecodeString(one.Final.Digest)
+	require.NoError(t, err)
+	b, err := hex.DecodeString(two.Final.Digest)
+	require.NoError(t, err)
+	for i := range a {
+		a[i] ^= b[i]
+	}
+
+	found := at(2, map[string]string{"find-hash": hex.EncodeToString(a)})
+	require.Equal(t, []foundReport{{Module: keys.BankStoreKey, Key: hex.EncodeToString([]byte("c")), Value: hex.EncodeToString([]byte("3"))}}, found.Found)
+	require.Equal(t, two.Modules, found.Modules, "--find-hash does not change the digest")
+	require.Empty(t, at(1, map[string]string{"find-hash": hex.EncodeToString(a)}).Found)
+}
+
+// TestMemiavlSourceReadsASnapshotPrunedAfterItOpened requires the snapshot and changelog modes to
+// finish a scan when the node prunes the snapshot after the source opened it.
+func TestMemiavlSourceReadsASnapshotPrunedAfterItOpened(t *testing.T) {
+	for _, tc := range []struct {
+		mode   string
+		height int64
+	}{{openModeSnapshot, 2}, {openModeChangelog, 4}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			home := t.TempDir()
+			store := newTestMemiavlStore(t, home)
+			for v := int64(1); v <= 4; v++ {
+				require.NoError(t, store.ApplyChangeSets([]*proto.NamedChangeSet{
+					{Name: keys.BankStoreKey, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{
+						{Key: []byte{byte(v)}, Value: []byte("bank")}, {Key: []byte("x"), Value: []byte{byte(v)}},
+					}}},
+					{Name: keys.StakingStoreKey, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: []byte{byte(v)}, Value: []byte{}}}}},
+				}))
+				_, err := store.Commit(v)
+				require.NoError(t, err)
+				if v == 2 {
+					require.NoError(t, store.GetDB().RewriteSnapshot(context.Background()))
+				}
+			}
+			require.NoError(t, store.Close())
+			dir := utils.GetCosmosSCStorePath(home)
+			flags := map[string]string{"backend": backendMemiavl, "db-dir": dir,
+				"height": strconv.FormatInt(tc.height, 10), "memiavl-open-mode": tc.mode}
+			want := requireDigest(t, flags)
+			require.Equal(t, want.Final, requireDigest(t, map[string]string{"backend": backendMemiavl, "db-dir": dir,
+				"height": strconv.FormatInt(tc.height, 10), "memiavl-open-mode": openModeReplay}).Final)
+
+			modules := cosmosModules()
+			mem, err := openMemiavlSource(dir, tc.height, tc.mode, modules)
+			require.NoError(t, err)
+			defer mem.close()
+			require.NoError(t, os.RemoveAll(filepath.Join(dir, fmt.Sprintf("%s%020d", memiavl.SnapshotPrefix, 2))))
+
+			acc := newAccumulator(options{modules: modules})
+			var r report
+			require.NoError(t, scanMemiavlModules(mem, modules, &r, func(module string, key, value []byte) error {
+				acc.add(module, key, value)
+				return nil
+			}))
+			acc.fill(&r)
+			require.Equal(t, want.Final, r.Final)
+		})
+	}
+}
+
 func TestParseOptionsRefusesBadFlags(t *testing.T) {
 	for name, flags := range map[string]map[string]string{
 		"no backend":          {"db-dir": "x"},
@@ -437,6 +586,12 @@ func TestParseOptionsRefusesBadFlags(t *testing.T) {
 		"list two modules":    {"backend": backendFlatKV, "db-dir": "x", "list": "true", "module": "bank,acc"},
 		"prefix without list": {"backend": backendFlatKV, "db-dir": "x", "key-prefix": "01"},
 		"bad prefix":          {"backend": backendFlatKV, "db-dir": "x", "list": "true", "module": "bank", "key-prefix": "zz"},
+		"limit without list":  {"backend": backendFlatKV, "db-dir": "x", "module": "bank", "list-limit": "5"},
+		"shard all modules":   {"backend": backendFlatKV, "db-dir": "x", "shard-next-bytes": "1"},
+		"shard and list":      {"backend": backendFlatKV, "db-dir": "x", "module": "bank", "list": "true", "shard-next-bytes": "1"},
+		"negative shard":      {"backend": backendFlatKV, "db-dir": "x", "module": "bank", "shard-next-bytes": "-1"},
+		"short find hash":     {"backend": backendFlatKV, "db-dir": "x", "find-hash": "00ff"},
+		"bad find hash":       {"backend": backendFlatKV, "db-dir": "x", "find-hash": "zz"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := runDigest(t, flags)
