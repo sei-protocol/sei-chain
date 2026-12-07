@@ -188,7 +188,7 @@ func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedVa
 	return r.gigaSpec.ValidatorKey.OrPanic("validator router has no validator key").SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
 		Version: version,
 		ValidatorAddr: atypes.ValidatorAddr{
-			Key:      ed25519.PublicKey(r.key.Public()),
+			NodeKey:  ed25519.PublicKey(r.key.Public()),
 			HostPort: tcp.HostPort{Hostname: self.Hostname, Port: self.Port},
 		},
 	}, ed25519.SecretKey(r.key))

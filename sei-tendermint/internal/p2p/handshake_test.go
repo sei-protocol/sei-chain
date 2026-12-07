@@ -272,6 +272,34 @@ func TestHandshakeAcceptsExpectedNodeKey(t *testing.T) {
 	require.Equal(t, dialer.Public(), got[0].msg.NodeAuth.Key())
 }
 
+// A dialer that expects a validator is refused by a node that does not serve as that validator, even when
+// the node key it expects is the node's own.
+func TestHandshakeRefusesUnexpectedValidator(t *testing.T) {
+	rng := utils.TestRng()
+	nodeKey := makeKey(rng)
+	dialer := makeKey(rng)
+	validatorKey := atypes.GenSecretKey(rng)
+	other := atypes.GenSecretKey(rng)
+	for name, reached := range map[string]utils.Option[gigaHandshakeSpec]{
+		"other validator": utils.Some(gigaHandshakeSpec{ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
+		"not a validator": utils.None[gigaHandshakeSpec](),
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+				_, err := handshakePair(ctx, s, [2]handshakeSpec{
+					{NodeKey: nodeKey, Giga: reached},
+					{NodeKey: dialer, Giga: utils.Some(gigaHandshakeSpec{
+						ExpectedNodeKey:   utils.Some(nodeKey.Public()),
+						ExpectedValidator: utils.Some(other.Public()),
+					})},
+				})
+				return err
+			})
+			require.ErrorContains(t, err, "ExpectedValidator")
+		})
+	}
+}
+
 func TestHandshakeValidatorLoopback(t *testing.T) {
 	t.Run("accepted", func(t *testing.T) {
 		rng := utils.TestRng()

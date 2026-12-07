@@ -68,7 +68,7 @@ func (n *joinTestNode) announce() error {
 	ann := n.cfg.validatorKey.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
 		Version: 1,
 		ValidatorAddr: atypes.ValidatorAddr{
-			Key:      ed25519.PublicKey(n.cfg.nodeKey.Public()),
+			NodeKey:  ed25519.PublicKey(n.cfg.nodeKey.Public()),
 			HostPort: tcp.HostPort{Hostname: n.cfg.addr.Addr().String(), Port: n.cfg.addr.Port()},
 		},
 	}, ed25519.SecretKey(n.cfg.nodeKey))

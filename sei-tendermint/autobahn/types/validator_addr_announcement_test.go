@@ -23,7 +23,7 @@ func testAnnouncement() ValidatorAddrAnnouncement {
 	return ValidatorAddrAnnouncement{
 		Version: 7,
 		ValidatorAddr: ValidatorAddr{
-			Key:      testNodeKey().Public(),
+			NodeKey:  testNodeKey().Public(),
 			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
 		},
 	}
@@ -205,7 +205,7 @@ func TestSignedValidatorAddrAnnouncement_AcceptsLargestKnownFields(t *testing.T)
 	msg.HostPort.Hostname = strings.Repeat("h", 253)
 	msg.HostPort.Port = 65535
 	node := testNodeKey()
-	msg.Key = node.Public()
+	msg.NodeKey = node.Public()
 	signed := GenSecretKey(rng).SignValidatorAddr(msg, node)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
 	require.NoError(t, err)

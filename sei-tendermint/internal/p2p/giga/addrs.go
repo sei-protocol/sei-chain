@@ -209,6 +209,10 @@ func (x *Service) serverStreamValidatorAddrs(ctx context.Context, server rpc.Ser
 func (x *Service) serveEpochValidatorAddrs(ctx context.Context, stream validatorAddrStream) error {
 	limiter := rate.NewLimiter(validatorAddrRate, validatorAddrBurst)
 	hello, err := recvValidatorAddrMsg(ctx, stream, limiter)
+	// A peer that closes its end before the hello ends this stream, as it does once the hello has arrived.
+	if errors.Is(err, mux.ErrRemoteClosed) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

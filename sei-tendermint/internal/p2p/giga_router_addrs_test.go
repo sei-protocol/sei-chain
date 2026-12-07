@@ -46,7 +46,7 @@ func testAddrAnnouncement(rng utils.Rng, key atypes.SecretKey, version uint64, h
 	return key.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
 		Version: version,
 		ValidatorAddr: atypes.ValidatorAddr{
-			Key:      ed25519.PublicKey(node.Public()),
+			NodeKey:  ed25519.PublicKey(node.Public()),
 			HostPort: utils.OrPanic1(tcp.ParseHostPort(hostPort)),
 		},
 	}, ed25519.SecretKey(node))

@@ -36,21 +36,21 @@ type testAddrs = ValidatorAddrs
 // testSnapshot is a snapshot of a testAddrs.
 type testSnapshot = ValidatorAddrSnapshot
 
-// newAddrsOn returns a ValidatorAddrs that reads its Anchor from anchor, admits local hosts, and already
-// holds anns.
-func newAddrsOn(anchor utils.AtomicRecv[data.Anchor], anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
+// newAddrsOn returns a ValidatorAddrs that reads its Anchor from anchor, admits local hosts, and holds
+// anns once each is received without refusal.
+func newAddrsOn(t *testing.T, anchor utils.AtomicRecv[data.Anchor], anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
 	a := newValidatorAddrs(anchor, true)
 	for _, ann := range anns {
-		_ = receiveOK(a, ann)
+		require.NoError(t, receiveOK(a, ann))
 	}
 	return a
 }
 
-// newAddrs returns a ValidatorAddrs whose Anchor has no members, admits local hosts, and already holds anns.
-func newAddrs(anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
-	rng := utils.TestRng()
-	anchor := utils.NewAtomicSend(addrAnchor(addrEpoch(0, types.GenSecretKey(rng)), addrEpoch(1, types.GenSecretKey(rng))))
-	return newAddrsOn(anchor.Subscribe(), anns...)
+// newAddrs returns a ValidatorAddrs whose first Anchor epoch has member as its only validator, and whose
+// second epoch has a key drawn from rng. It admits local hosts.
+func newAddrs(t *testing.T, rng utils.Rng, member types.SecretKey) *testAddrs {
+	anchor := utils.NewAtomicSend(addrAnchor(addrEpoch(0, member), addrEpoch(1, types.GenSecretKey(rng))))
+	return newAddrsOn(t, anchor.Subscribe())
 }
 
 // hasAddr reports whether a holds an announcement of validator.
@@ -75,7 +75,7 @@ func signedAddrAt(key types.SecretKey, version uint64, hostPort tcp.HostPort) *t
 	return key.SignValidatorAddr(types.ValidatorAddrAnnouncement{
 		Version: version,
 		ValidatorAddr: types.ValidatorAddr{
-			Key:      node.Public(),
+			NodeKey:  node.Public(),
 			HostPort: hostPort,
 		},
 	}, node)
@@ -276,7 +276,7 @@ func TestValidatorAddrSnapshotSame(t *testing.T) {
 	node := addrNodeKey(rng)
 	msg := types.ValidatorAddrAnnouncement{
 		Version:       1,
-		ValidatorAddr: types.ValidatorAddr{Key: node.Public(), HostPort: tcp.HostPort{Hostname: "a.example", Port: 26656}},
+		ValidatorAddr: types.ValidatorAddr{NodeKey: node.Public(), HostPort: tcp.HostPort{Hostname: "a.example", Port: 26656}},
 	}
 	newer := msg
 	newer.Version = 2
@@ -309,7 +309,7 @@ func TestValidatorAddrSnapshotSame(t *testing.T) {
 func TestValidatorAddrsKeepNewestVersion(t *testing.T) {
 	rng := utils.TestRng()
 	key := types.GenSecretKey(rng)
-	addrs := newAddrs()
+	addrs := newAddrs(t, rng, key)
 	require.NoError(t, receiveOK(addrs, signedAddr(key, 2)))
 	before := addrs.Subscribe().Load()
 	require.NoError(t, receiveOK(addrs, signedAddr(key, 1)))
@@ -323,7 +323,7 @@ func TestValidatorAddrsDropNonMembers(t *testing.T) {
 	rng := utils.TestRng()
 	stay, leave, other := types.GenSecretKey(rng), types.GenSecretKey(rng), types.GenSecretKey(rng)
 	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, stay, leave), addrEpoch(1, other)))
-	addrs := newAddrsOn(anchors.Subscribe(), signedAddr(stay, 1), signedAddr(leave, 1))
+	addrs := newAddrsOn(t, anchors.Subscribe(), signedAddr(stay, 1), signedAddr(leave, 1))
 	before := addrs.Subscribe().Load()
 	addrs.DropNonMembers()
 	require.True(t, before.Same(addrs.Subscribe().Load()))
@@ -342,14 +342,14 @@ func TestValidatorAddrsReachValidatorsAndFullNodes(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 2)
 	env := newTestEnv(registry)
 	v1, v2 := env.AddNode(t, keys[0]), env.AddNode(t, keys[1])
-	validatorAddrs1 := newAddrsOn(v1.data.Anchor(), signedAddr(keys[0], 1))
-	validatorAddrs2 := newAddrsOn(v2.data.Anchor(), signedAddr(keys[1], 1))
+	validatorAddrs1 := newAddrsOn(t, v1.data.Anchor(), signedAddr(keys[0], 1))
+	validatorAddrs2 := newAddrsOn(t, v2.data.Anchor(), signedAddr(keys[1], 1))
 	v1.service = NewService(v1.consensus, validatorAddrs1)
 	v2.service = NewService(v2.consensus, validatorAddrs2)
 	newFullNode := func() (*data.State, *testAddrs, *Service) {
 		dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t))
 		require.NoError(t, err)
-		addrs := newAddrsOn(dataState.Anchor())
+		addrs := newAddrsOn(t, dataState.Anchor())
 		return dataState, addrs, NewFullNodeService(dataState, addrs)
 	}
 	fullData1, fullAddrs1, full1 := newFullNode()

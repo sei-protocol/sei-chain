@@ -13,7 +13,7 @@ import (
 
 // ValidatorAddr is the address a validator dials: the node key it dials with and the host and port it listens on.
 type ValidatorAddr struct {
-	Key      ed25519.PublicKey
+	NodeKey  ed25519.PublicKey
 	HostPort tcp.HostPort
 }
 
@@ -64,7 +64,7 @@ func (m *SignedValidatorAddrAnnouncement) VerifySig() error {
 	if err := m.signed.VerifySig(); err != nil {
 		return fmt.Errorf("validator signature: %w", err)
 	}
-	if err := m.Msg().Key.VerifyWithTag(validatorAddrNodeTag, nodeSigMessage(m.Key(), m.Hash()), m.nodeSig); err != nil {
+	if err := m.Msg().NodeKey.VerifyWithTag(validatorAddrNodeTag, nodeSigMessage(m.Key(), m.Hash()), m.nodeSig); err != nil {
 		return fmt.Errorf("node signature: %w", err)
 	}
 	return nil
@@ -118,7 +118,7 @@ var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *
 	Encode: func(m ValidatorAddrAnnouncement) *pb.ValidatorAddrAnnouncement {
 		return &pb.ValidatorAddrAnnouncement{
 			Version:  new(m.Version),
-			NodeKey:  m.Key.Bytes(),
+			NodeKey:  m.NodeKey.Bytes(),
 			HostPort: hostPortConv.Encode(m.HostPort),
 		}
 	},
@@ -136,7 +136,7 @@ var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *
 		}
 		return ValidatorAddrAnnouncement{
 			Version:       *m.Version,
-			ValidatorAddr: ValidatorAddr{Key: key, HostPort: hostPort},
+			ValidatorAddr: ValidatorAddr{NodeKey: key, HostPort: hostPort},
 		}, nil
 	},
 }

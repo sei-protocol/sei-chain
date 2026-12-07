@@ -37,6 +37,8 @@ type gigaHandshakeSpec struct {
 	EVMRPC       url.URL
 	// ExpectedNodeKey is the node key of the peer being dialed. Set only by a dialer.
 	ExpectedNodeKey utils.Option[NodePublicKey]
+	// ExpectedValidator is the validator key of the peer being dialed, when the dialer expects one. Set only by a dialer.
+	ExpectedValidator utils.Option[atypes.PublicKey]
 }
 
 type handshakedConn struct {
@@ -64,6 +66,29 @@ func checkExpectedNodeKey(giga gigaHandshake, self NodePublicKey) error {
 	return nil
 }
 
+// checkExpectedValidator returns an error when the dialer expects a validator other than self. self is
+// absent when this node is not a validator, so a dialer expecting one is refused by a fullnode. A dialer
+// that expects no validator, such as one dialing a fullnode, is not checked.
+func checkExpectedValidator(giga gigaHandshake, self utils.Option[atypes.PublicKey]) error {
+	want, ok := giga.ExpectedValidator.Get()
+	if !ok {
+		return nil
+	}
+	if got, ok := self.Get(); !ok || got != want {
+		return fmt.Errorf("gigaHandshake.ExpectedValidator = %v, this node is not that validator", want)
+	}
+	return nil
+}
+
+// selfValidator returns the validator key this node serves as, if any.
+func (s handshakeSpec) selfValidator() utils.Option[atypes.PublicKey] {
+	gs, ok := s.Giga.Get()
+	if !ok {
+		return utils.None[atypes.PublicKey]()
+	}
+	return gs.ValidatorKey.Map(func(key atypes.SecretKey) atypes.PublicKey { return key.Public() })
+}
+
 func handshake(
 	ctx context.Context,
 	c conn.Conn,
@@ -81,7 +106,8 @@ func handshake(
 				PexAddrs: spec.PexAddrs,
 				Giga: spec.Giga.Map(func(gs gigaHandshakeSpec) gigaHandshake {
 					return gigaHandshake{
-						ExpectedNodeKey: gs.ExpectedNodeKey,
+						ExpectedNodeKey:   gs.ExpectedNodeKey,
+						ExpectedValidator: gs.ExpectedValidator,
 						Validator: gs.ValidatorKey.Map(func(key atypes.SecretKey) validatorHandshake {
 							return validatorHandshake{
 								auth: key.Sign(atypes.Challenge{
@@ -125,6 +151,9 @@ func handshake(
 				// Runs before the caller registers the connection. A dialer that expected
 				// another node would otherwise displace this node's live connection to the peer.
 				if err := checkExpectedNodeKey(giga, spec.NodeKey.Public()); err != nil {
+					return nil, err
+				}
+				if err := checkExpectedValidator(giga, spec.selfValidator()); err != nil {
 					return nil, err
 				}
 			}

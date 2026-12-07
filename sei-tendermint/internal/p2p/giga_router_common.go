@@ -181,6 +181,7 @@ func (r *GigaRouterCommon) dialAndRunConn(
 		hConn, err := utils.WithOptTimeout1(ctx, r.cfg.HandshakeTimeout, func(ctx context.Context) (*handshakedConn, error) {
 			gigaSpec := r.gigaSpec
 			gigaSpec.ExpectedNodeKey = utils.Some(expectedNodeKey)
+			gigaSpec.ExpectedValidator = utils.Some(expectedValidatorKey)
 			return handshake(ctx, tcpConn, handshakeSpec{
 				NodeKey:  r.key,
 				IsServer: false,
@@ -243,7 +244,7 @@ func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAd
 		}
 	}
 	if addr, ok := r.validatorAddrs.Addr(validator); ok {
-		return GigaNodeAddr{Key: NodePublicKey(addr.Key), HostPort: addr.HostPort}, true
+		return GigaNodeAddr{Key: NodePublicKey(addr.NodeKey), HostPort: addr.HostPort}, true
 	}
 	return configured, hasConfigured
 }

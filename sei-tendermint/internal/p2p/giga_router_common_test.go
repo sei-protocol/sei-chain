@@ -1412,11 +1412,17 @@ func TestGigaRouterCommon_RetainReadsAnchorAtRetain(t *testing.T) {
 				return ctx.Err()
 			}))
 		})
-		require.Equal(t, "a1.example", (<-dialed).HostPort.Hostname)
+		if got := (<-dialed).HostPort.Hostname; got != "a1.example" {
+			return fmt.Errorf("first dial = %v, want a1.example", got)
+		}
 		// The change of address stops a1's session, and the pass that does so admits x.
-		require.NoError(t, testReceive(validatorAddrs, epochs.state, annA2))
+		if err := testReceive(validatorAddrs, epochs.state, annA2); err != nil {
+			return err
+		}
 		// a is not dialed at its new address: the Anchor no longer admits it.
-		require.Equal(t, "x.example", (<-dialed).HostPort.Hostname)
+		if got := (<-dialed).HostPort.Hostname; got != "x.example" {
+			return fmt.Errorf("second dial = %v, want x.example", got)
+		}
 		return nil
 	})
 	require.NoError(t, err)

@@ -39,7 +39,7 @@ func TestValidatorAddrVerification(t *testing.T) {
 		msg := atypes.ValidatorAddrAnnouncement{
 			Version: 1,
 			ValidatorAddr: atypes.ValidatorAddr{
-				Key:      node.Public(),
+				NodeKey:  node.Public(),
 				HostPort: memberHost,
 			},
 		}
@@ -117,7 +117,7 @@ func TestValidatorAddrVerificationUsesArrivalEpoch(t *testing.T) {
 		return key.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
 			Version: 1,
 			ValidatorAddr: atypes.ValidatorAddr{
-				Key:      node.Public(),
+				NodeKey:  node.Public(),
 				HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
 			},
 		}, node)
@@ -138,7 +138,7 @@ func TestValidatorAddrVerificationRefusesAnotherNodeKey(t *testing.T) {
 	victimMsg := atypes.ValidatorAddrAnnouncement{
 		Version: 1,
 		ValidatorAddr: atypes.ValidatorAddr{
-			Key:      victimNode.Public(),
+			NodeKey:  victimNode.Public(),
 			HostPort: tcp.HostPort{Hostname: "victim.example", Port: 26656},
 		},
 	}
