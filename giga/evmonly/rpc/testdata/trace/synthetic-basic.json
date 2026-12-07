@@ -5553,7 +5553,7 @@
       },
       "callTracer": {
         "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-        "gas": "0x989680",
+        "gas": "0x1000000",
         "gasUsed": "0x5ec0",
         "to": "0x6130500a2496e088a826a8a9aa0828c3eb2112df",
         "input": "0x70a082310000000000000000000000002eb007f580b076da36ea72f15a16f8389c6521d6",
@@ -5566,7 +5566,7 @@
           "action": {
             "callType": "call",
             "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-            "gas": "0x989680",
+            "gas": "0x1000000",
             "input": "0x70a082310000000000000000000000002eb007f580b076da36ea72f15a16f8389c6521d6",
             "to": "0x6130500a2496e088a826a8a9aa0828c3eb2112df",
             "value": "0x0"
@@ -5587,7 +5587,7 @@
       "muxTracer": {
         "callTracer": {
           "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-          "gas": "0x989680",
+          "gas": "0x1000000",
           "gasUsed": "0x5ec0",
           "to": "0x6130500a2496e088a826a8a9aa0828c3eb2112df",
           "input": "0x70a082310000000000000000000000002eb007f580b076da36ea72f15a16f8389c6521d6",
@@ -5646,14 +5646,14 @@
         "gas": 24256,
         "returnValue": "0x00000000000000000000000000000000000000000000000000000000000f4240",
         "structLogCount": 206,
-        "structLogsSHA256": "cc100f51912b038881c9d7e009710de2e78b111b463a62dc0a0d11917764da51"
+        "structLogsSHA256": "fe413ddcb5ff1957870fbd28aa6f7388a1992ce019335c608dc9a299e2696084"
       },
       "structLoggerMemory": {
         "failed": false,
         "gas": 24256,
         "returnValue": "0x00000000000000000000000000000000000000000000000000000000000f4240",
         "structLogCount": 206,
-        "structLogsSHA256": "98e1c0bbace46b32f8908b13fc1ba475dca3c795b555c3b878c352ed23df0a9b"
+        "structLogsSHA256": "256760dac65a0a4a41eb05a2cf85d712b2604f5b51d49c78d31456b085adee83"
       }
     }
   },
@@ -5673,7 +5673,7 @@
       },
       "callTracer": {
         "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-        "gas": "0x989680",
+        "gas": "0x1000000",
         "gasUsed": "0x5fe6",
         "to": "0x6130500a2496e088a826a8a9aa0828c3eb2112df",
         "input": "0xa9059cbb000000000000000000000000f006e3df85e7950ca333249f26db32686862d26c0000000000000000000000000000000000000000000000000de0b6b3a7640000",
@@ -5686,7 +5686,7 @@
           "action": {
             "callType": "call",
             "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-            "gas": "0x989680",
+            "gas": "0x1000000",
             "input": "0xa9059cbb000000000000000000000000f006e3df85e7950ca333249f26db32686862d26c0000000000000000000000000000000000000000000000000de0b6b3a7640000",
             "to": "0x6130500a2496e088a826a8a9aa0828c3eb2112df",
             "value": "0x0"
@@ -5708,7 +5708,7 @@
       "muxTracer": {
         "callTracer": {
           "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-          "gas": "0x989680",
+          "gas": "0x1000000",
           "gasUsed": "0x5fe6",
           "to": "0x6130500a2496e088a826a8a9aa0828c3eb2112df",
           "input": "0xa9059cbb000000000000000000000000f006e3df85e7950ca333249f26db32686862d26c0000000000000000000000000000000000000000000000000de0b6b3a7640000",
@@ -5767,14 +5767,14 @@
         "gas": 24550,
         "returnValue": "0x",
         "structLogCount": 231,
-        "structLogsSHA256": "a1d4c06995dfaa289785fbb9828af7f4fb2d26185e9f18db2bee65df9ce80277"
+        "structLogsSHA256": "9f7b77b5c07c3dd3ea0fbf31cf472c16cbeaafabf7006c0579384de1e8789ed5"
       },
       "structLoggerMemory": {
         "failed": true,
         "gas": 24550,
         "returnValue": "0x",
         "structLogCount": 231,
-        "structLogsSHA256": "0adee3711596d440d2f7b3b8b3e77062423f6061b9aae7f4e5f269ab8b459db5"
+        "structLogsSHA256": "c0a643b8d89c6430f7235fb386df4942edeb3b5528b42a8de15d1fcd47d03ac4"
       }
     }
   },
@@ -5791,7 +5791,7 @@
       "4byteTracer": {},
       "callTracer": {
         "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-        "gas": "0x989680",
+        "gas": "0x1000000",
         "gasUsed": "0x5d02",
         "to": "0x01e0812b0908880bbc7a5e6e249bda109c0a78ea",
         "input": "0x",
@@ -5812,7 +5812,7 @@
           "action": {
             "callType": "call",
             "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-            "gas": "0x989680",
+            "gas": "0x1000000",
             "input": "0x",
             "to": "0x01e0812b0908880bbc7a5e6e249bda109c0a78ea",
             "value": "0x0"
@@ -5833,7 +5833,7 @@
       "muxTracer": {
         "callTracer": {
           "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-          "gas": "0x989680",
+          "gas": "0x1000000",
           "gasUsed": "0x5d02",
           "to": "0x01e0812b0908880bbc7a5e6e249bda109c0a78ea",
           "input": "0x",
@@ -5888,14 +5888,14 @@
         "gas": 23810,
         "returnValue": "0x",
         "structLogCount": 34,
-        "structLogsSHA256": "bf0821cad86c18bf59e75451a0da004f0a2d25f4850526ea24c25ecbeef43acf"
+        "structLogsSHA256": "b68e564d3a53a7d3ef145cd0a7c9f24b0777c6461c65c5d0542fb11038535920"
       },
       "structLoggerMemory": {
         "failed": false,
         "gas": 23810,
         "returnValue": "0x",
         "structLogCount": 34,
-        "structLogsSHA256": "7637e3a0232e0e926a2455a855183287f12709dded1edc3866e02d57bc3f1f7d"
+        "structLogsSHA256": "83d693a3ef9c7c079e8aaf6d16dc569d77355c264dfd3614608e7d71c4ab9858"
       }
     }
   },
@@ -5918,7 +5918,7 @@
       },
       "callTracer": {
         "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-        "gas": "0x989680",
+        "gas": "0x1000000",
         "gasUsed": "0x5ec0",
         "to": "0x6130500a2496e088a826a8a9aa0828c3eb2112df",
         "input": "0x70a082310000000000000000000000002eb007f580b076da36ea72f15a16f8389c6521d6",
@@ -5931,7 +5931,7 @@
           "action": {
             "callType": "call",
             "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-            "gas": "0x989680",
+            "gas": "0x1000000",
             "input": "0x70a082310000000000000000000000002eb007f580b076da36ea72f15a16f8389c6521d6",
             "to": "0x6130500a2496e088a826a8a9aa0828c3eb2112df",
             "value": "0x0"
@@ -5952,7 +5952,7 @@
       "muxTracer": {
         "callTracer": {
           "from": "0x2eb007f580b076da36ea72f15a16f8389c6521d6",
-          "gas": "0x989680",
+          "gas": "0x1000000",
           "gasUsed": "0x5ec0",
           "to": "0x6130500a2496e088a826a8a9aa0828c3eb2112df",
           "input": "0x70a082310000000000000000000000002eb007f580b076da36ea72f15a16f8389c6521d6",
@@ -6011,14 +6011,14 @@
         "gas": 24256,
         "returnValue": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "structLogCount": 206,
-        "structLogsSHA256": "ad8f97ea5a76ade242586694ac9864dae5ec71ccdafa5d4152b033b6a745ce87"
+        "structLogsSHA256": "944a702339ba7491b4f0e1745f3b07cd83a22668f59c79ea4300644ba41ce9ea"
       },
       "structLoggerMemory": {
         "failed": false,
         "gas": 24256,
         "returnValue": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "structLogCount": 206,
-        "structLogsSHA256": "106fea6bd4257e1f926244615795420429693d5f1444667e0289267982405bf7"
+        "structLogsSHA256": "6a7461b599b84acb94d7e6f33197b6e2b9b488994dee73f91f14e6be7c8a9627"
       }
     }
   }
