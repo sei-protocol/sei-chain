@@ -54,13 +54,20 @@ func WriteConfigFile(rootDir string, config *Config) error {
 // the path, in the default toml template and does not mangle the path
 // or filename at all.
 func (cfg *Config) WriteToTemplate(path string) error {
-	var buffer bytes.Buffer
-
-	if err := configTemplate.Execute(&buffer, cfg); err != nil {
+	content, err := cfg.Render()
+	if err != nil {
 		return err
 	}
+	return writeFile(path, content, 0644)
+}
 
-	return writeFile(path, buffer.Bytes(), 0644)
+// Render returns the config in the default toml template.
+func (cfg *Config) Render() ([]byte, error) {
+	var buffer bytes.Buffer
+	if err := configTemplate.Execute(&buffer, cfg); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
 }
 
 func writeDefaultConfigFileIfNone(rootDir string) error {

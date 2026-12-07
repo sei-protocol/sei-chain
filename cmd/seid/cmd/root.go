@@ -12,14 +12,11 @@ import (
 
 	evmonlycli "github.com/sei-protocol/sei-chain/giga/evmonly/client/cli"
 
-	"github.com/sei-protocol/sei-chain/admin"
 	"github.com/sei-protocol/sei-chain/app"
 	"github.com/sei-protocol/sei-chain/app/params"
 	"github.com/sei-protocol/sei-chain/cmd/seid/cmd/statesync"
-	"github.com/sei-protocol/sei-chain/cosmosmetrics"
+	seidconfig "github.com/sei-protocol/sei-chain/cmd/seid/config"
 	evmrpcconfig "github.com/sei-protocol/sei-chain/evmrpc/config"
-	giganodeconfig "github.com/sei-protocol/sei-chain/giga/config"
-	gigaconfig "github.com/sei-protocol/sei-chain/giga/executor/config"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/baseapp"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client/config"
@@ -39,7 +36,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/types"
 	banktypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/types"
 	genutilcli "github.com/sei-protocol/sei-chain/sei-cosmos/x/genutil/client/cli"
-	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	tmcli "github.com/sei-protocol/sei-chain/sei-tendermint/libs/cli"
 	"github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm"
@@ -358,48 +354,5 @@ func initAppConfig() (string, interface{}) {
 	// Use shared CustomAppConfig from app_config.go
 	customAppConfig := NewCustomAppConfig(srvCfg, evmrpcconfig.DefaultConfig)
 
-	customAppTemplate := serverconfig.ManualConfigTemplate +
-		seidbconfig.StateCommitConfigTemplate +
-		seidbconfig.StateStoreConfigTemplate +
-		seidbconfig.ReceiptStoreConfigTemplate +
-		evmrpcconfig.ConfigTemplate +
-		gigaconfig.ConfigTemplate +
-		giganodeconfig.ConfigTemplate +
-		admin.ConfigTemplate +
-		cosmosmetrics.ConfigTemplate +
-		serverconfig.AutoManagedConfigTemplate + `
-###############################################################################
-###                     ETH Replay Configuration (Auto-managed)             ###
-###############################################################################
-
-[eth_replay]
-eth_replay_enabled = {{ .ETHReplay.Enabled }}
-eth_rpc = "{{ .ETHReplay.EthRPC }}"
-eth_data_dir = "{{ .ETHReplay.EthDataDir }}"
-eth_replay_contract_state_checks = {{ .ETHReplay.ContractStateChecks }}
-
-###############################################################################
-###                   ETH Block Test Configuration (Auto-managed)           ###
-###############################################################################
-
-[eth_blocktest]
-eth_blocktest_enabled = {{ .ETHBlockTest.Enabled }}
-eth_blocktest_test_data_path = "{{ .ETHBlockTest.TestDataPath }}"
-
-###############################################################################
-###                    EVM Query Configuration (Auto-managed)               ###
-###############################################################################
-
-[evm_query]
-evm_query_gas_limit = {{ .EvmQuery.GasLimit }}
-
-###############################################################################
-###                 Light Invariance Configuration (Auto-managed)           ###
-###############################################################################
-
-[light_invariance]
-supply_enabled = {{ .LightInvariance.SupplyEnabled }}
-`
-
-	return customAppTemplate, customAppConfig
+	return seidconfig.AppTemplate, customAppConfig
 }
