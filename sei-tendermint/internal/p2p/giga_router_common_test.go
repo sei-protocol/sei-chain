@@ -516,7 +516,7 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 	validatorKey := atypes.GenSecretKey(rng)
 	localKey := makeKey(rng)
 	peerKey := makeKey(rng)
-	selfAddr := NodeAddress{NodeID: peerKey.Public().NodeID(), Hostname: "validator.example", Port: 26656}
+	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(peerKey.Public()), Hostname: "validator.example", Port: 26656}
 	dummy := atypes.GenSecretKey(rng)
 	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{validatorKey.Public(): 1}))
 	app := abevm.NewProxy(newTestApp(testAppStateJSON(rng)))
@@ -528,7 +528,7 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 	cappedCfg.MaxInboundFullnodePeers = 0
 	cappedRouter, err := NewGigaFullnodeRouter(&cappedCfg, localKey, epochs.state, newTestSigner(1, 0))
 	require.NoError(t, err)
-	gigaAddr := NodeAddress{NodeID: localKey.Public().NodeID(), Hostname: "giga.example", Port: 26656}
+	gigaAddr := NodeAddress{NodeID: giga.NodeIDOf(localKey.Public()), Hostname: "giga.example", Port: 26656}
 	joinerKey := makeKey(rng)
 	outsider := handshakePairIn(t,
 		[2]handshakeSpec{
@@ -1096,8 +1096,8 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		AppHashBuilder:          newPublishingAppHashBuilder(),
 		MaxInboundFullnodePeers: 3,
 		PersistentPeerIDs: map[tmtypes.NodeID]struct{}{
-			persistentKeys[0].Public().NodeID(): {},
-			persistentKeys[1].Public().NodeID(): {},
+			giga.NodeIDOf(persistentKeys[0].Public()): {},
+			giga.NodeIDOf(persistentKeys[1].Public()): {},
 		},
 	}
 	registry := testGenesisEpochs(t, genDoc, cfg.ValidatorAddrs)
@@ -1111,7 +1111,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 	nodeInfo.ListenAddr = endpoint.AddrPort.String()
 	nodeInfo.Network = genDoc.ChainID
 	p2pRouter, err := NewRouter(localKey, func() *tmtypes.NodeInfo { return &nodeInfo }, dbm.NewMemDB(), &RouterOptions{
-		SelfAddress:              utils.Some(endpoint.NodeAddress(localKey.Public().NodeID())),
+		SelfAddress:              utils.Some(endpoint.NodeAddress(giga.NodeIDOf(localKey.Public()))),
 		Endpoint:                 endpoint,
 		Connection:               conn.DefaultMConnConfig(),
 		IncomingConnectionWindow: utils.Some(time.Duration(0)),

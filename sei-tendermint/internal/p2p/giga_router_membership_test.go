@@ -10,7 +10,6 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
@@ -68,10 +67,10 @@ func (n *joinTestNode) announce() error {
 	ann := n.cfg.validatorKey.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
 		Version: 1,
 		ValidatorAddr: atypes.ValidatorAddr{
-			NodeKey:  ed25519.PublicKey(n.cfg.nodeKey.Public()),
+			NodeKey:  n.cfg.nodeKey.Public(),
 			HostPort: tcp.HostPort{Hostname: n.cfg.addr.Addr().String(), Port: n.cfg.addr.Port()},
 		},
-	}, ed25519.SecretKey(n.cfg.nodeKey))
+	}, n.cfg.nodeKey)
 	if testReceive(n.addrs, n.epochs.state, ann) != nil {
 		return fmt.Errorf("table refused own announcement %v", ann.Key())
 	}

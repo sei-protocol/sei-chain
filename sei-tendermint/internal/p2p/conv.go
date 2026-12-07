@@ -12,13 +12,13 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-type NodeSecretKey = giga.NodeSecretKey
-type NodePublicKey = giga.NodePublicKey
+type NodeSecretKey = atypes.NodeSecretKey
+type NodePublicKey = atypes.NodePublicKey
 type NodeChallengeSig = giga.NodeChallengeSig
 
 // NodePublicKeyFromString parses a NodePublicKey from its string representation ("node:ed25519:public:hex").
 func NodePublicKeyFromString(s string) (NodePublicKey, error) {
-	return giga.NodePublicKeyFromString(s)
+	return atypes.NodePublicKeyFromString(s)
 }
 
 var nodePublicKeyConv = giga.NodePublicKeyConv

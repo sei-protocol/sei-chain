@@ -7,6 +7,7 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -66,8 +67,8 @@ func TestHandshakeAuthenticatesValidatorAuth(t *testing.T) {
 	nodeKeys := [2]NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validatorKeys := [2]atypes.SecretKey{atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)}
 	selfAddrs := [2]NodeAddress{
-		{NodeID: nodeKeys[0].Public().NodeID(), Hostname: "validator-a.example", Port: 26656},
-		{NodeID: nodeKeys[1].Public().NodeID(), Hostname: "validator-b.example", Port: 26656},
+		{NodeID: giga.NodeIDOf(nodeKeys[0].Public()), Hostname: "validator-a.example", Port: 26656},
+		{NodeID: giga.NodeIDOf(nodeKeys[1].Public()), Hostname: "validator-b.example", Port: 26656},
 	}
 	got := handshakePairIn(t,
 		[2]handshakeSpec{
@@ -104,7 +105,7 @@ func TestHandshakeAcceptsFullnodeWithoutClaim(t *testing.T) {
 	fullnodeNode := makeKey(rng)
 	validatorKey := atypes.GenSecretKey(rng)
 	selfAddr := NodeAddress{
-		NodeID:   validatorNode.Public().NodeID(),
+		NodeID:   giga.NodeIDOf(validatorNode.Public()),
 		Hostname: "validator.example",
 		Port:     26656,
 	}
@@ -161,7 +162,7 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 	rng := utils.TestRng()
 	nodeKey := makeKey(rng)
 	validatorKey := atypes.GenSecretKey(rng)
-	selfAddr := NodeAddress{NodeID: nodeKey.Public().NodeID(), Hostname: "validator.example", Port: 26656}
+	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(nodeKey.Public()), Hostname: "validator.example", Port: 26656}
 
 	err := handshakeAgainst(t,
 		handshakeSpec{
@@ -406,15 +407,15 @@ func writeHandshake(
 	if c, ok := claim.Get(); ok {
 		validator = utils.Some(validatorHandshake{auth: c, EVMRPC: testEVMRPCURL()})
 	}
-	var giga utils.Option[gigaHandshake]
+	var gh utils.Option[gigaHandshake]
 	if spec.Giga.IsPresent() {
-		giga = utils.Some(gigaHandshake{Validator: validator})
+		gh = utils.Some(gigaHandshake{Validator: validator})
 	}
 	msg := &handshakeMsg{
-		NodeAuth: spec.NodeKey.SignChallenge(sc.Challenge()),
+		NodeAuth: giga.SignChallenge(spec.NodeKey, sc.Challenge()),
 		SelfAddr: spec.SelfAddr,
 		PexAddrs: spec.PexAddrs,
-		Giga:     giga,
+		Giga:     gh,
 	}
 	if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
 		return err

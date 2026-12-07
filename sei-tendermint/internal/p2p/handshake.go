@@ -9,6 +9,7 @@ import (
 	gogoproto "github.com/gogo/protobuf/proto"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 
@@ -101,7 +102,7 @@ func handshake(
 		}
 		s.Spawn(func() error {
 			msg := &handshakeMsg{
-				NodeAuth: spec.NodeKey.SignChallenge(sc.Challenge()),
+				NodeAuth: giga.SignChallenge(spec.NodeKey, sc.Challenge()),
 				SelfAddr: spec.SelfAddr,
 				PexAddrs: spec.PexAddrs,
 				Giga: spec.Giga.Map(func(gs gigaHandshakeSpec) gigaHandshake {
@@ -140,7 +141,7 @@ func handshake(
 			return nil, fmt.Errorf("handshakeMsg.NodeAuth.Verify(): %w", err)
 		}
 		if selfAddr, ok := msg.SelfAddr.Get(); ok {
-			if got, want := selfAddr.NodeID, msg.NodeAuth.Key().NodeID(); got != want {
+			if got, want := selfAddr.NodeID, giga.NodeIDOf(msg.NodeAuth.Key()); got != want {
 				return nil, fmt.Errorf("handshakeMsg.SelfAddr.NodeID = %v, want %v", got, want)
 			}
 		}
@@ -199,7 +200,7 @@ func exchangeNodeInfo(ctx context.Context, hConn *handshakedConn, nodeInfo types
 		}
 
 		// Authenticate the peer first.
-		peerID := hConn.msg.NodeAuth.Key().NodeID()
+		peerID := giga.NodeIDOf(hConn.msg.NodeAuth.Key())
 		if peerID != peerInfo.NodeID {
 			return types.NodeInfo{}, fmt.Errorf("peer's public key did not match its node ID %q (expected %q)", peerInfo.NodeID, peerID)
 		}

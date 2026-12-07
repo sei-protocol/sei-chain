@@ -15,8 +15,8 @@ import (
 )
 
 // testNodeKey is the node key that testAnnouncement announces.
-func testNodeKey() ed25519.SecretKey {
-	return ed25519.TestSecretKey(utils.GenBytes(utils.TestRng(), 32))
+func testNodeKey() NodeSecretKey {
+	return NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(utils.TestRng(), 32)))
 }
 
 func testAnnouncement() ValidatorAddrAnnouncement {
@@ -120,7 +120,7 @@ func TestSignedValidatorAddrAnnouncement_RejectsChangedVersion(t *testing.T) {
 func TestSignedValidatorAddrAnnouncement_RejectsNodeSigByOtherKey(t *testing.T) {
 	rng := utils.TestRng()
 	validator := GenSecretKey(rng)
-	other := ed25519.TestSecretKey(utils.GenBytes(rng, 32))
+	other := NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	signed := validator.SignValidatorAddr(testAnnouncement(), other)
 	require.Error(t, signed.VerifySig())
 }

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -46,10 +45,10 @@ func testAddrAnnouncement(rng utils.Rng, key atypes.SecretKey, version uint64, h
 	return key.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
 		Version: version,
 		ValidatorAddr: atypes.ValidatorAddr{
-			NodeKey:  ed25519.PublicKey(node.Public()),
+			NodeKey:  node.Public(),
 			HostPort: utils.OrPanic1(tcp.ParseHostPort(hostPort)),
 		},
-	}, ed25519.SecretKey(node))
+	}, node)
 }
 
 func TestValidatorAddrGossipTakesPrecedenceOverBook(t *testing.T) {
@@ -79,7 +78,7 @@ func TestValidatorAddrPersistentPeerBookWinsOverGossip(t *testing.T) {
 	router := &GigaRouterCommon{
 		cfg: &GigaRouterCommonConfig{
 			ValidatorAddrs:    map[atypes.PublicKey]GigaNodeAddr{member.Public(): book},
-			PersistentPeerIDs: map[tmtypes.NodeID]struct{}{nodeKey.Public().NodeID(): {}},
+			PersistentPeerIDs: map[tmtypes.NodeID]struct{}{giga.NodeIDOf(nodeKey.Public()): {}},
 		},
 		validatorAddrs: table,
 	}
@@ -267,7 +266,7 @@ func testPublishingRouter(t *testing.T, state *data.State, table *giga.Validator
 			validatorAddrs: table,
 			key:            nodeKey,
 			validatorKey:   utils.Some(key.Public()),
-			selfAddr:       utils.Some(NodeAddress{NodeID: nodeKey.Public().NodeID(), Hostname: hp.Hostname, Port: hp.Port}),
+			selfAddr:       utils.Some(NodeAddress{NodeID: giga.NodeIDOf(nodeKey.Public()), Hostname: hp.Hostname, Port: hp.Port}),
 			gigaSpec:       gigaHandshakeSpec{ValidatorKey: utils.Some(key), EVMRPC: testEVMRPCURL()},
 		},
 	}

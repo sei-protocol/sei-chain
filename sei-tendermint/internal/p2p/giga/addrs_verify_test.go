@@ -12,8 +12,8 @@ import (
 )
 
 // addrNodeKey returns a node key for an announcement. The announcement is co-signed with the secret.
-func addrNodeKey(rng utils.Rng) ed25519.SecretKey {
-	return ed25519.TestSecretKey(utils.GenBytes(rng, 32))
+func addrNodeKey(rng utils.Rng) atypes.NodeSecretKey {
+	return atypes.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 }
 
 // tamperedAddr returns ann with HostPort replaced on the wire. The signature still covers the

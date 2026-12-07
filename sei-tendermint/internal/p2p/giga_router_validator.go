@@ -11,7 +11,6 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
@@ -40,7 +39,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 	if self.Key != key.Public() {
 		return nil, fmt.Errorf("local validator node key = %v, want %v", self.Key, key.Public())
 	}
-	selfAddr := NodeAddress{NodeID: key.Public().NodeID(), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
+	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(key.Public()), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
 	consensusState, err := consensus.NewState(&consensus.Config{
 		SpecLimiter:        consensus.NewRateSpecLimiter(rate.Every(cfg.MinRoadBlockInterval)),
 		Key:                cfg.ValidatorKey,
@@ -188,10 +187,10 @@ func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedVa
 	return r.gigaSpec.ValidatorKey.OrPanic("validator router has no validator key").SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
 		Version: version,
 		ValidatorAddr: atypes.ValidatorAddr{
-			NodeKey:  ed25519.PublicKey(r.key.Public()),
+			NodeKey:  r.key.Public(),
 			HostPort: tcp.HostPort{Hostname: self.Hostname, Port: self.Port},
 		},
-	}, ed25519.SecretKey(r.key))
+	}, r.key)
 }
 
 // runCommitteePeer maintains an outbound giga connection to a committee member.

@@ -90,7 +90,7 @@ func GetChallenge(rng utils.Rng) Challenge {
 // random validator and co-signed by the node key it announces. The hostname is within the size limit
 // of the wire format.
 func GenSignedValidatorAddrAnnouncement(rng utils.Rng) *SignedValidatorAddrAnnouncement {
-	node := ed25519.TestSecretKey(utils.GenBytes(rng, 32))
+	node := NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	msg := ValidatorAddrAnnouncement{
 		Version: rng.Uint64(),
 		ValidatorAddr: ValidatorAddr{
