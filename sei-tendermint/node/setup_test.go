@@ -369,7 +369,9 @@ func TestValidateNodeSetupConfigRejectsAutobahnSeed(t *testing.T) {
 
 func TestOpenAutobahnStorageManagerRefusesTheDataLakeOnlyOnAValidator(t *testing.T) {
 	open := func(t *testing.T, nodeMode string) (*bootstrap.GigaStorageManager, error) {
-		dataLake := gigaconfig.DataLakeConfig{Enabled: true, BucketURL: "mem://"}
+		dataLake := gigaconfig.DefaultConfig.DataLake
+		dataLake.Enabled = true
+		dataLake.BucketURL = "mem://"
 		return openAutobahnStorageManager(storageContext(t), t.TempDir(), nodeMode, defaultFileConfig(t, nil),
 			gigaconfig.DefaultConfig.Storage, gigaconfig.DefaultConfig.Archive, dataLake, genesisAt(1),
 			utils.None[ablockstore.Seed]())
