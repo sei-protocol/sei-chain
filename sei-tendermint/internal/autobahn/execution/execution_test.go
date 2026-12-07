@@ -399,44 +399,28 @@ func gasUsedTotal(t *testing.T) float64 {
 	return m.GetCounter().GetValue()
 }
 
-// publishWaitingApp is a recordingApp whose FinalizeBlock at road waitAt first waits until executor
-// has published road published.
-type publishWaitingApp struct {
-	*recordingApp
-	executor  *Executor
-	waitAt    atypes.RoadHeight
-	published atypes.RoadHeight
-}
-
-func (a *publishWaitingApp) FinalizeBlock(
-	ctx context.Context,
-	req abevm.FinalizeBlockReq,
-) (abevm.FinalizeBlockResp, error) {
-	if req.Height == a.waitAt {
-		if err := waitExecuted(ctx, a.executor, a.published); err != nil {
-			return abevm.FinalizeBlockResp{}, err
-		}
-	}
-	return a.recordingApp.FinalizeBlock(ctx, req)
-}
-
 // TestRunCountsGasOnlyAfterFinalization verifies that a block's gas is counted only
 // once the app has finalized it.
 func TestRunCountsGasOnlyAfterFinalization(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 2)
-	require.NoError(t, env.write(t.Context(), 0, 2, true))
-	recording := newRecordingApp(env.events, 0)
-	for state := range recording.state.Lock() {
+	require.NoError(t, env.write(t.Context(), 0, 1, true))
+	app := newRecordingApp(env.events, 0)
+	for state := range app.state.Lock() {
 		state.failFinalizeAt = utils.Some(int64(env.road(1)))
 	}
-	// Road 1 fails only once road 0 is published, so its failure cannot end Run first.
-	app := &publishWaitingApp{recordingApp: recording, waitAt: env.road(1), published: env.road(0)}
 	executor := env.executor(app)
-	app.executor = executor
 	before := gasUsedTotal(t)
 
-	require.ErrorIs(t, executor.Run(t.Context()), errFinalizeFailed)
+	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.Spawn(func() error { return executor.Run(ctx) })
+		// Road 1 is written only once road 0 is published, so its failure cannot end Run first.
+		if err := waitExecuted(ctx, executor, env.road(0)); err != nil {
+			return err
+		}
+		return env.write(ctx, 1, 2, true)
+	})
+	require.ErrorIs(t, err, errFinalizeFailed)
 	require.Equal(t, before+testGasPerBlock, gasUsedTotal(t), "only the finalized block is counted")
 	require.Equal(t, env.road(0), executor.ExecutedBlocks().Load().Latest().Height)
 }
