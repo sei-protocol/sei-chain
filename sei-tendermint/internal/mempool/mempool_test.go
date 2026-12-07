@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -23,6 +24,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -1040,6 +1042,34 @@ func TestTxMempool_CheckTxRejectionReasons(t *testing.T) {
 			require.Equal(t, 1, txmp.Size())
 		})
 	}
+}
+
+// syncCheckTxApp makes each CheckTx wait until all other goroutines in the synctest bubble are blocked.
+type syncCheckTxApp struct{ *application }
+
+func (app *syncCheckTxApp) CheckTx(ctx context.Context, req *abci.RequestCheckTxV2) *abci.ResponseCheckTxV2 {
+	synctest.Wait()
+	return app.application.CheckTx(ctx, req)
+}
+
+func TestTxMempool_CheckTxOfTxBeingChecked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app := &syncCheckTxApp{&application{Application: kvstore.NewApplication()}}
+		txmp := setup(TestConfig(), proxy.New(app), NopTxConstraintsFetcher)
+		tx := types.Tx("sender-0=key=1")
+
+		var errs [2]error
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			for i := range errs {
+				s.Spawn(func() error {
+					_, errs[i] = txmp.CheckTx(ctx, tx)
+					return nil
+				})
+			}
+			return nil
+		}))
+		require.ElementsMatch(t, []error{nil, types.ErrTxInCache}, errs[:])
+	})
 }
 
 func TestBlockFailedTxTrackerClearedOnSuccess(t *testing.T) {
