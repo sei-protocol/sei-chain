@@ -38,6 +38,10 @@ type Config struct {
 	Seed utils.Option[Seed]
 }
 
+// DefaultRetentionTime is the default failsafe minimum age before pruned BlockDB
+// records may be reclaimed.
+const DefaultRetentionTime = time.Hour
+
 // DefaultConfig returns a Config preloaded with all defaults, rooted at
 // dir. Override fields as needed, then pass it to New (which validates).
 func DefaultConfig(dir string) (*Config, error) {
@@ -47,7 +51,7 @@ func DefaultConfig(dir string) (*Config, error) {
 	}
 	return &Config{
 		Litt:           littConfig,
-		RetentionTime:  time.Hour,
+		RetentionTime:  DefaultRetentionTime,
 		WriteCacheSize: 0,
 	}, nil
 }
