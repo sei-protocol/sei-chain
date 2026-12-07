@@ -509,6 +509,60 @@ func TestGigaRouterCommon_ValidatorAddrUsesConfiguredBook(t *testing.T) {
 	require.NoError(t, utils.TestDiff(configured, got))
 }
 
+// TestGigaRouterCommon_PeerCountCountsEachRemoteNodeOnce verifies that a committee member
+// connected both ways counts once, that the validator's own loopback connections do not count,
+// and that each inbound non-committee node counts.
+func TestGigaRouterCommon_PeerCountCountsEachRemoteNodeOnce(t *testing.T) {
+	rng := utils.TestRng()
+	self := atypes.GenSecretKey(rng).Public()
+	bothWays := atypes.GenSecretKey(rng).Public()
+	dialledOnly := atypes.GenSecretKey(rng).Public()
+	dialledInOnly := atypes.GenSecretKey(rng).Public()
+	fullnode := makeKey(rng).Public()
+	router := &GigaRouterCommon{
+		poolIn:          giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
+		poolInCommittee: giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
+		poolOut:         giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
+		validatorKey:    utils.Some(self),
+	}
+	require.Equal(t, 0, router.PeerCount())
+
+	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		hold := func(ctx context.Context) error {
+			<-ctx.Done()
+			return nil
+		}
+		connect := func(insertAndRun func() error) {
+			s.SpawnBg(func() error { return utils.IgnoreCancel(insertAndRun()) })
+		}
+		for _, member := range []atypes.PublicKey{self, bothWays, dialledOnly} {
+			connect(func() error { return router.poolOut.InsertAndRun(ctx, member, rpc.Client[giga.API]{}, hold) })
+		}
+		for _, member := range []atypes.PublicKey{self, bothWays, dialledInOnly} {
+			connect(func() error { return router.poolInCommittee.InsertAndRun(ctx, member, rpc.Server[giga.API]{}, hold) })
+		}
+		connect(func() error { return router.poolIn.InsertAndRun(ctx, fullnode, rpc.Server[giga.API]{}, hold) })
+		for _, member := range []atypes.PublicKey{self, bothWays, dialledOnly} {
+			if err := router.poolOut.WaitFor(ctx, member); err != nil {
+				return err
+			}
+		}
+		for _, member := range []atypes.PublicKey{self, bothWays, dialledInOnly} {
+			if err := router.poolInCommittee.WaitFor(ctx, member); err != nil {
+				return err
+			}
+		}
+		if err := router.poolIn.WaitFor(ctx, fullnode); err != nil {
+			return err
+		}
+		if got, want := router.PeerCount(), 4; got != want {
+			return fmt.Errorf("PeerCount() = %d, want %d", got, want)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+}
+
 func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *testing.T) {
 	rng := utils.TestRng()
 	validatorKey := atypes.GenSecretKey(rng)

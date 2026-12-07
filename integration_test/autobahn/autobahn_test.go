@@ -1302,7 +1302,8 @@ func assertEVMOnlyBlockQueries(t *testing.T, ctx context.Context, clients []*eth
 }
 
 // assertEVMOnlyNodeInfo checks the node-level methods on every node: the
-// network version is the chain ID, eth_syncing is unsupported as on v2, the
+// network version is the chain ID, the node has Giga peers, eth_syncing is
+// unsupported as on v2, the
 // suggested gas price clears the next block's base fee, and the suggested tip
 // is positive.
 func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.Client) {
@@ -1313,6 +1314,12 @@ func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.
 		decodeEVMOnlyResult(t, nodeIndex, "net_version", evmOnlyCall(t, ctx, client, nodeIndex, "net_version"), &version)
 		if version != wantVersion {
 			t.Fatalf("node %d net_version = %q, want %q", nodeIndex, version, wantVersion)
+		}
+
+		var peers hexutil.Uint
+		decodeEVMOnlyResult(t, nodeIndex, "net_peerCount", evmOnlyCall(t, ctx, client, nodeIndex, "net_peerCount"), &peers)
+		if peers == 0 {
+			t.Fatalf("node %d net_peerCount = 0, want the Giga peers it exchanges blocks with", nodeIndex)
 		}
 
 		var syncing json.RawMessage

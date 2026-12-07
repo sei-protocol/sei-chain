@@ -305,6 +305,11 @@ func (b *replayBackend) EvmTransactionCount(address common.Address) uint64 {
 	return view.GetNonce(storeAddress(address))
 }
 
+// PeerCount is 0 because the replay runs on no network.
+func (*replayBackend) PeerCount() int {
+	return 0
+}
+
 // EvmPendingNonce is unavailable because the replay runs only executed blocks.
 func (*replayBackend) EvmPendingNonce(context.Context, common.Address) (uint64, error) {
 	return 0, abevm.ErrPendingNonceUnavailable

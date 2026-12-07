@@ -67,6 +67,8 @@ type Backend interface {
 	EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error)
 	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.
 	GenesisInitialHeight() int64
+	// PeerCount returns the number of remote nodes this node exchanges blocks with.
+	PeerCount() int
 	EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	// EvmCallAt executes msg as a read-only call against the committed EVM state after block, in
 	// the context that block executed at, with overrides applied.

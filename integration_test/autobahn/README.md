@@ -414,7 +414,8 @@ body.
   returns a not-supported error, as on the regular RPC.
 - Fees: `eth_gasPrice`, `eth_maxPriorityFeePerGas`, and `eth_feeHistory`.
   `eth_blobBaseFee` returns a not-supported error, as on the regular RPC.
-- Node: `eth_chainId`, `net_version`, `web3_clientVersion`, which returns
+- Node: `eth_chainId`, `net_version`, `net_peerCount`, which counts the nodes
+  this node holds a Giga connection with, `web3_clientVersion`, which returns
   `Sei/<seid version>/<os>-<arch>/<go version>` (the regular RPC reports
   `Geth/...`), and `eth_syncing`, which returns a not-supported error, as on the
   regular RPC.
