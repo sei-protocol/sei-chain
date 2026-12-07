@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/big"
-	"time"
 
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ethereum/go-ethereum/common"
@@ -68,6 +67,7 @@ type batch struct {
 
 func newBatch() *batch {
 	return &batch{
+		blockRows:   blockColumns{time: new(proto.ColDateTime64).WithPrecision(proto.PrecisionNano)},
 		txRows:      txColumns{sender: fixedString(20), contract: fixedString(20)},
 		logRows:     logColumns{address: fixedString(20), topics: proto.NewArray[[32]byte](new(proto.ColFixedStr32))},
 		accountRows: accountColumns{address: fixedString(20)},
@@ -134,8 +134,8 @@ func (b *batch) addHeader(block *archive.ExecutedBlock) {
 	r.number.Append(block.Number)
 	r.hash.Append(block.Hash)
 	r.parent.Append(block.ParentHash)
-	r.time.Append(time.Unix(int64(block.Time), 0)) //nolint:gosec // block times are far below 2^63
-	r.txCount.Append(uint32(len(block.Txs)))       //nolint:gosec // checked below 2^24
+	r.time.AppendRaw(proto.DateTime64(block.UnixNano)) //nolint:gosec // block times are far below 2^63
+	r.txCount.Append(uint32(len(block.Txs)))           //nolint:gosec // checked below 2^24
 	r.gasUsed.Append(block.GasUsed)
 	r.gasLimit.Append(block.GasLimit)
 	r.baseFee.Append(u256(block.BaseFee))
@@ -264,7 +264,7 @@ func (b *batch) reset() {
 type blockColumns struct {
 	number, gasUsed, gasLimit proto.ColUInt64
 	hash, parent              proto.ColFixedStr32
-	time                      proto.ColDateTime
+	time                      *proto.ColDateTime64
 	txCount                   proto.ColUInt32
 	baseFee                   proto.ColUInt256
 }
@@ -274,7 +274,7 @@ func (c *blockColumns) input() proto.Input {
 		{Name: "block_number", Data: &c.number},
 		{Name: "block_hash", Data: &c.hash},
 		{Name: "parent_hash", Data: &c.parent},
-		{Name: "block_time", Data: &c.time},
+		{Name: "block_time", Data: c.time},
 		{Name: "transaction_count", Data: &c.txCount},
 		{Name: "gas_used", Data: &c.gasUsed},
 		{Name: "gas_limit", Data: &c.gasLimit},

@@ -18,6 +18,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -109,24 +110,13 @@ func TestBuildGigaConfig_MissingPersistentStateDir(t *testing.T) {
 	require.ErrorContains(t, err, "persistent_state_dir must not be empty")
 }
 
-func TestBuildGigaConfig_BlockDBOverrides(t *testing.T) {
-	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
-	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
-	fc.PersistentStateDir = "data/autobahn"
-	fc.BlockDB = config.AutobahnBlockDBConfig{
-		Retention: utils.Some(jsonutil.Duration(30 * time.Second)),
-		GCPeriod:  utils.Some(jsonutil.Duration(5 * time.Second)),
+func TestBuildAutobahnBlockDBConfig_Overrides(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "blockdb")
+	storage := gigaconfig.StorageConfig{
+		BlockDBRetention: 30 * time.Second,
+		BlockDBGCPeriod:  5 * time.Second,
 	}
-	cfgFile := writeAutobahnConfig(t, fc)
-	nodeKey := makeTestNodeKey([]byte("node-seed"))
-	valKey := makeTestValidatorKey([]byte("val-seed"))
-	txMempool, genDoc := makeTestGigaDeps()
-
-	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-	require.NoError(t, err)
-	dir, err := resolvePersistentStateDir(t.TempDir(), result.PersistentStateDir)
-	require.NoError(t, err)
-	littCfg, err := fc.BlockDB.LittBlockConfig(filepath.Join(dir, "blockdb"))
+	littCfg, err := buildAutobahnBlockDBConfig(dir, storage)
 	require.NoError(t, err)
 	require.NotNil(t, littCfg.Litt)
 	assert.Equal(t, 30*time.Second, littCfg.RetentionTime)
@@ -134,23 +124,13 @@ func TestBuildGigaConfig_BlockDBOverrides(t *testing.T) {
 	assert.True(t, littCfg.Litt.Fsync)
 }
 
-func TestBuildGigaConfig_BlockDBOmittedKeepsDefaults(t *testing.T) {
-	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
-	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
-	fc.PersistentStateDir = "data/autobahn"
-	cfgFile := writeAutobahnConfig(t, fc)
-	nodeKey := makeTestNodeKey([]byte("node-seed"))
-	valKey := makeTestValidatorKey([]byte("val-seed"))
-	txMempool, genDoc := makeTestGigaDeps()
-
-	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-	require.NoError(t, err)
-	dir, err := resolvePersistentStateDir(t.TempDir(), result.PersistentStateDir)
-	require.NoError(t, err)
-	littCfg, err := config.AutobahnBlockDBConfig{}.LittBlockConfig(filepath.Join(dir, "blockdb"))
+func TestBuildAutobahnBlockDBConfig_ZeroKeepsDefaults(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "blockdb")
+	littCfg, err := buildAutobahnBlockDBConfig(dir, gigaconfig.StorageConfig{})
 	require.NoError(t, err)
 	require.NotNil(t, littCfg.Litt)
-	assert.Equal(t, time.Hour, littCfg.RetentionTime)
+	assert.Equal(t, ablockstore.DefaultRetentionTime, littCfg.RetentionTime)
+	assert.Equal(t, litt.DefaultConfigNoPaths().GCPeriod, littCfg.Litt.GCPeriod)
 	assert.True(t, littCfg.Litt.Fsync)
 }
 

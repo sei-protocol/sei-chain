@@ -39,8 +39,7 @@ type laneState struct {
 	// hash of the last lane block, used as parent hash ONLY for local lane production, NEVER for validation.
 	// Resetting the parent hash is a valid producer behavior, but makes other validators
 	// wait for previous blocks to be pruned before accepting, slowing lane production.
-	// None on startup (even if last block is not pruned), so that parent hash reset is
-	// exercised on every restart (instead of being an obscure corner case).
+	// Restored from the retained lane tip on startup; None when no blocks are restored.
 	lastHash utils.Option[types.LaneBlockHeaderHash]
 	// nextBlockToPersist tracks per-lane how far block persistence has progressed.
 	// Proposal and vote subscriptions only yield blocks below this cursor.
@@ -140,6 +139,7 @@ func (i *inner) restoreBlocks(blocks map[types.LaneID][]persist.LoadedBlock) err
 				}
 			}
 			q.pushBack(b.Proposal)
+			ls.lastHash = utils.Some(b.Proposal.Msg().Block().Header().Hash())
 		}
 		ls.nextBlockToPersist = q.next
 	}

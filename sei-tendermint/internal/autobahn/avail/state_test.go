@@ -676,6 +676,48 @@ func TestProductionAfterRestart(t *testing.T) {
 	}))
 }
 
+func TestProduceLocalBlockAfterRestartPreservesParentHash(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	dir := t.TempDir()
+	var headers []*types.LaneBlockHeader
+
+	// Retain every block across two restarts without finalizing any of them.
+	for range 3 {
+		ds := newTestDataState(t, &data.Config{
+			App:              abevm.TestEpochApp(registry),
+			GenesisTimestamp: testGenesisTimestamp,
+		})
+		state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds)
+		require.NoError(t, err)
+		require.NoError(t, scope.Run(ctx, func(ctx context.Context, sc scope.Scope) error {
+			sc.SpawnBg(func() error { return utils.IgnoreCancel(ds.Run(ctx)) })
+			sc.SpawnBg(func() error {
+				defer func() { utils.OrPanic(state.Close()) }()
+				return utils.IgnoreCancel(state.Run(ctx))
+			})
+			lane := state.LocalLane().OrPanic("LocalLane")
+			for range 3 {
+				proposal, err := state.ProduceLocalBlock(lane, state.NextBlock(lane), types.GenPayload(rng))
+				if err != nil {
+					return err
+				}
+				headers = append(headers, proposal.Msg().Block().Header())
+			}
+			// Proposals become available to subscribers only after WAL flush.
+			_, err := state.SubscribeLaneProposals(lane, headers[len(headers)-1].Height()).Recv(ctx)
+			return err
+		}))
+	}
+	var parent types.LaneBlockHeaderHash
+	for n, header := range headers {
+		require.Equal(t, types.LaneHeight(n), header.Height())
+		require.Equal(t, parent, header.ParentHash())
+		parent = header.Hash()
+	}
+}
+
 func TestSetNextBlockToPersistDoesNotRewind(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
@@ -753,7 +795,11 @@ func TestNewStateRestoresLaneBehindCommit(t *testing.T) {
 			if tc.local {
 				proposal, err := state.ProduceLocalBlock(lane, state.NextBlock(lane), types.GenPayload(rng))
 				require.NoError(t, err)
-				require.Equal(t, types.LaneBlockHeaderHash{}, proposal.Msg().Block().Header().ParentHash())
+				var parent types.LaneBlockHeaderHash
+				if tc.persisted > 0 {
+					parent = blocks[tc.persisted-1].Header().Hash()
+				}
+				require.Equal(t, parent, proposal.Msg().Block().Header().ParentHash())
 			}
 			require.NoError(t, state.Close())
 		})

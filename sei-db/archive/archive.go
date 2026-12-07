@@ -71,7 +71,7 @@ type ExecutedBlock struct {
 	Number     uint64
 	Hash       common.Hash
 	ParentHash common.Hash
-	Time       uint64
+	UnixNano   uint64
 	GasLimit   uint64
 	GasUsed    uint64
 	BaseFee    *big.Int
