@@ -1303,7 +1303,7 @@ func assertEVMOnlyBlockQueries(t *testing.T, ctx context.Context, clients []*eth
 
 // assertEVMOnlyNodeInfo checks the node-level methods on every node: the
 // network version is the chain ID, the node has Giga peers, eth_syncing is
-// unsupported as on v2, the
+// false or reports a head below the highest block, the
 // suggested gas price clears the next block's base fee, and the suggested tip
 // is positive.
 func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.Client) {
@@ -1322,9 +1322,13 @@ func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.
 			t.Fatalf("node %d net_peerCount = 0, want the Giga peers it exchanges blocks with", nodeIndex)
 		}
 
-		var syncing json.RawMessage
-		if err := client.CallContext(ctx, &syncing, "eth_syncing"); err == nil || !strings.Contains(err.Error(), "eth_syncing is not supported") {
-			t.Fatalf("node %d eth_syncing = %s, %v; want the not-supported error", nodeIndex, syncing, err)
+		// A node under load may trail finalization by more than eth_syncing's gap.
+		if syncing := evmOnlyCall(t, ctx, client, nodeIndex, "eth_syncing"); string(syncing) != "false" {
+			var progress struct{ CurrentBlock, HighestBlock hexutil.Uint64 }
+			decodeEVMOnlyResult(t, nodeIndex, "eth_syncing", syncing, &progress)
+			if progress.CurrentBlock >= progress.HighestBlock {
+				t.Fatalf("node %d eth_syncing = %s, want false or a current block below the highest", nodeIndex, syncing)
+			}
 		}
 
 		var history struct {

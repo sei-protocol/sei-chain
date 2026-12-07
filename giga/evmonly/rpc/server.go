@@ -63,6 +63,9 @@ type Backend interface {
 	EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error)
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
 	EvmBlockNumber() utils.AtomicRecv[int64]
+	// HighestFinalizedBlock returns the highest block this node holds proof of finality for, which
+	// EvmBlockNumber trails while the node executes and indexes the blocks up to it.
+	HighestFinalizedBlock() int64
 	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.
 	EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error)
 	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.
@@ -296,7 +299,7 @@ func newHandler(backend Backend, receiptStore receiptdb.ReceiptStore, limits gig
 	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend, store: receiptStore}); err != nil {
 		return nil, fmt.Errorf("register EVM-only state RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, store: receiptStore}); err != nil {
+	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, store: receiptStore, startingBlock: backend.EvmBlockNumber().Load()}); err != nil {
 		return nil, fmt.Errorf("register EVM-only info RPC: %w", err)
 	}
 	blocks := &blockAPI{backend: backend, store: receiptStore}

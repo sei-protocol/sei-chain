@@ -382,6 +382,24 @@ func TestGigaRouterCommon_BlockByNumberLinksConsecutiveRoadBlocks(t *testing.T) 
 	require.Equal(t, gotFirst.OrPanic("first block").Hash, gotSecond.OrPanic("second block").ParentHash)
 }
 
+// A node's highest finalized block is the last road block it holds a CommitQC for, whether or not it
+// holds that block's lane blocks yet.
+func TestGigaRouterCommon_HighestFinalizedBlockFollowsCommitQCs(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := atypes.GenCommittee(rng, 3)
+	state, registry := testDataState(t, committee)
+	ep := registry.MustEpoch(0)
+	first, _ := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
+	second, _ := data.TestCommitQCOnLane(ep, keys, utils.Some(first.QC()), ep.Committee().Lanes().At(1))
+	router := &GigaRouterCommon{data: state}
+	require.True(t, router.HighestFinalizedBlock() < int64(first.Height()))
+
+	require.NoError(t, state.PushPartialBlock(t.Context(), first, nil))
+	require.NoError(t, state.PushPartialBlock(t.Context(), second, nil))
+
+	require.Equal(t, int64(second.Height()), router.HighestFinalizedBlock())
+}
+
 func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 	for _, cancelWhileWaiting := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelWhileWaiting), func(t *testing.T) {

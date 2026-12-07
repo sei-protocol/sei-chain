@@ -305,6 +305,11 @@ func (b *replayBackend) EvmTransactionCount(address common.Address) uint64 {
 	return view.GetNonce(storeAddress(address))
 }
 
+// HighestFinalizedBlock is the replayed head, the last block the replay holds.
+func (b *replayBackend) HighestFinalizedBlock() int64 {
+	return b.receipts.Head().Load()
+}
+
 // PeerCount is 0 because the replay runs on no network.
 func (*replayBackend) PeerCount() int {
 	return 0
