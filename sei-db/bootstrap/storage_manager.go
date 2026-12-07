@@ -48,7 +48,8 @@ type GigaStorageManager struct {
 	archive       archive.ArchivalStore
 	archiveReader archive.ArchivalReader
 
-	// dataLake writes the stores' records to their data lakes. It writes nothing when DataLakeConfig is nil.
+	// dataLake writes data to the data lake when data lake storage is enabled, and does nothing when it is
+	// disabled.
 	dataLake *datalake.GigaDataLake
 
 	// stateDB owns the live state DB, the historical state DB and the state WAL they share, along
@@ -193,7 +194,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 
 	timer.SetPhase("data_lake")
 	// Before the garbage collector, which could prune a record the data lake still lacks while it is being written.
-	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore)
+	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLake, blockStore)
 	if err != nil {
 		return nil, fmt.Errorf("open data lake: %w", err)
 	}

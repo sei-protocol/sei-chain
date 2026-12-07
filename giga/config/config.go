@@ -255,14 +255,23 @@ type ArchiveConfig struct {
 // Enabled reports whether an archive is configured.
 func (c ArchiveConfig) Enabled() bool { return c.ClickHouseAddr != "" }
 
-// DataLakeConfig is the [giga.data_lake] sub-table: the bucket every data lake of this node keeps its
-// stores in.
+// DataLakeConfig is the [giga.data_lake] sub-table: which data lake stores this node writes, and the bucket
+// each keeps its data in.
 type DataLakeConfig struct {
-	// Enabled writes the records of this node's stores to their data lakes in BucketURL. A validator refuses to
-	// start with it set.
+	// Enabled writes each data lake store whose switch is set. When it is not set, no data lake store is written.
+	// A validator refuses to start with it set.
 	Enabled bool `mapstructure:"enabled"`
-	// BucketURL is the URL of the bucket. Its scheme selects the storage service.
+	// BucketURL is the URL of the bucket of each data lake store whose own bucket URL is empty. Its scheme selects
+	// the storage service.
 	BucketURL string `mapstructure:"bucket_url"`
+	// StoreBlocks writes the block store's blocks.
+	StoreBlocks bool `mapstructure:"store_blocks"`
+	// BlocksBucketURL is the URL of the bucket of the blocks. Empty uses BucketURL.
+	BlocksBucketURL string `mapstructure:"blocks_bucket_url"`
+	// StoreAppQCs writes the block store's AppQCs.
+	StoreAppQCs bool `mapstructure:"store_app_qcs"`
+	// AppQCsBucketURL is the URL of the bucket of the AppQCs. Empty uses BucketURL.
+	AppQCsBucketURL string `mapstructure:"app_qcs_bucket_url"`
 }
 
 // DefaultConfig is what a Giga node runs when the section is absent. Storage defaults are the
@@ -310,6 +319,11 @@ var DefaultConfig = Config{
 	Archive: ArchiveConfig{
 		Database: "sei_archive",
 		User:     "default",
+	},
+	DataLake: DataLakeConfig{
+		Enabled:     false,
+		StoreBlocks: true,
+		StoreAppQCs: true,
 	},
 }
 
@@ -382,6 +396,10 @@ const (
 	FlagArchivePassword                  = "giga.archive.password" //nolint:gosec // a config key, not a credential
 	FlagDataLakeEnabled                  = "giga.data_lake.enabled"
 	FlagDataLakeBucketURL                = "giga.data_lake.bucket_url"
+	FlagDataLakeStoreBlocks              = "giga.data_lake.store_blocks"
+	FlagDataLakeBlocksBucketURL          = "giga.data_lake.blocks_bucket_url"
+	FlagDataLakeStoreAppQCs              = "giga.data_lake.store_app_qcs"
+	FlagDataLakeAppQCsBucketURL          = "giga.data_lake.app_qcs_bucket_url"
 )
 
 // ReadConfig reads the [giga] section from app options. An absent key keeps its default.
@@ -643,6 +661,26 @@ func ReadConfig(opts AppOptions) (Config, error) {
 			return cfg, fmt.Errorf("%s: %w", FlagDataLakeBucketURL, err)
 		}
 	}
+	if v := opts.Get(FlagDataLakeStoreBlocks); v != nil {
+		if cfg.DataLake.StoreBlocks, err = cast.ToBoolE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeStoreBlocks, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeBlocksBucketURL); v != nil {
+		if cfg.DataLake.BlocksBucketURL, err = cast.ToStringE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeBlocksBucketURL, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeStoreAppQCs); v != nil {
+		if cfg.DataLake.StoreAppQCs, err = cast.ToBoolE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeStoreAppQCs, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeAppQCsBucketURL); v != nil {
+		if cfg.DataLake.AppQCsBucketURL, err = cast.ToStringE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeAppQCsBucketURL, err)
+		}
+	}
 	return cfg, cfg.Validate()
 }
 
@@ -763,8 +801,8 @@ func (c Config) Validate() error {
 	if c.Archive.Enabled() && c.Archive.Database == "" {
 		return fmt.Errorf("%s: must be set when %s is", FlagArchiveDatabase, FlagArchiveClickHouseAddr)
 	}
-	if c.DataLake.Enabled && c.DataLake.BucketURL == "" {
-		return fmt.Errorf("%s: needs %s", FlagDataLakeEnabled, FlagDataLakeBucketURL)
+	if err := c.DataLake.requireBuckets(); err != nil {
+		return fmt.Errorf("data lake: %w", err)
 	}
 	deadlines, err := c.RPC.DeadlineConfig()
 	if err != nil {
@@ -981,18 +1019,49 @@ user = "{{ .Giga.Archive.User }}"
 password = {{ printf "%q" .Giga.Archive.Password }}
 
 [giga.data_lake]
-# enabled writes this node's records to the data lake at bucket_url: every block and AppQC the block
-# store writes, keyed by road height and stored as the bytes the block store holds, in its blocks/
-# and app_qcs/ directories. Writing runs in the background, but the node slows to the data lake's
-# pace when it falls behind and stops when it fails, and a node whose bucket cannot be opened
-# refuses to start. A validator refuses to start with it enabled.
+# enabled writes this node's records to the data lake: each data lake store below whose store_ switch
+# is set. When it is false, no data lake store is written. Writing runs in the background, but the
+# node slows to the data lake's pace when it falls behind and stops when it fails, and a node whose
+# bucket cannot be opened refuses to start. A validator refuses to start with it enabled.
 enabled = {{ .Giga.DataLake.Enabled }}
 
-# bucket_url is the URL of the bucket. Its scheme selects the storage service, whose driver takes
-# the credentials from the node's environment. Each node needs a bucket of its own, or its own path
-# in one: add a prefix=<path>/ query parameter to the URL.
+# bucket_url is the URL of the bucket of each data lake store whose own bucket URL is empty. Its scheme
+# selects the storage service, whose driver takes the credentials from the node's environment.
+# Each node needs a bucket of its own, or its own path in one: add a prefix=<path>/ query
+# parameter to the URL. With enabled set, every data lake store written needs a bucket.
 bucket_url = {{ printf "%q" .Giga.DataLake.BucketURL }}
+
+# store_blocks writes every block the block store writes, keyed by road height and stored as the
+# bytes the block store holds, in the blocks/ directory of its bucket.
+store_blocks = {{ .Giga.DataLake.StoreBlocks }}
+
+# blocks_bucket_url is the URL of the bucket of the blocks. Empty uses bucket_url.
+blocks_bucket_url = {{ printf "%q" .Giga.DataLake.BlocksBucketURL }}
+
+# store_app_qcs writes every AppQC the block store writes, keyed by road height and stored as the
+# bytes the block store holds, in the app_qcs/ directory of its bucket.
+store_app_qcs = {{ .Giga.DataLake.StoreAppQCs }}
+
+# app_qcs_bucket_url is the URL of the bucket of the AppQCs. Empty uses bucket_url.
+app_qcs_bucket_url = {{ printf "%q" .Giga.DataLake.AppQCsBucketURL }}
 `
+
+// requireBuckets reports the first data lake store the node writes that has no bucket: one whose own bucket URL and
+// BucketURL are both empty.
+func (c DataLakeConfig) requireBuckets() error {
+	if !c.Enabled {
+		return nil
+	}
+	if c.StoreBlocks && c.BlocksBucketURL == "" && c.BucketURL == "" {
+		return fmt.Errorf("%s: needs %s or %s",
+			FlagDataLakeStoreBlocks, FlagDataLakeBlocksBucketURL, FlagDataLakeBucketURL)
+	}
+	if c.StoreAppQCs && c.AppQCsBucketURL == "" && c.BucketURL == "" {
+		return fmt.Errorf("%s: needs %s or %s",
+			FlagDataLakeStoreAppQCs, FlagDataLakeAppQCsBucketURL, FlagDataLakeBucketURL)
+	}
+	return nil
+}
 
 // requireSimulationDeadlines reports the first method that executes EVM code left unbounded: one
 // of simulationMethods without a positive deadline in deadlines, or one of traceMethods with

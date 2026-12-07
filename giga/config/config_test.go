@@ -161,6 +161,10 @@ func TestConfigTemplateRendersDataLake(t *testing.T) {
 	want := gigaconfig.DefaultConfig
 	want.DataLake.Enabled = true
 	want.DataLake.BucketURL = `r2://sei-lake?account_id=abc123&prefix=pa"ci\fic-1/`
+	want.DataLake.StoreBlocks = false
+	want.DataLake.BlocksBucketURL = "r2://sei-blocks?account_id=abc123"
+	want.DataLake.StoreAppQCs = false
+	want.DataLake.AppQCsBucketURL = "r2://sei-app-qcs?account_id=abc123"
 	var rendered bytes.Buffer
 	require.NoError(t, tmpl.Execute(&rendered, struct{ Giga gigaconfig.Config }{want}))
 	v := viper.New()
@@ -224,6 +228,10 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		"giga.archive.password":                     "secret",
 		"giga.data_lake.enabled":                    "true",
 		"giga.data_lake.bucket_url":                 "r2://sei-lake?account_id=abc123",
+		"giga.data_lake.store_blocks":               "false",
+		"giga.data_lake.blocks_bucket_url":          "r2://sei-blocks?account_id=abc123",
+		"giga.data_lake.store_app_qcs":              "false",
+		"giga.data_lake.app_qcs_bucket_url":         "r2://sei-app-qcs?account_id=abc123",
 	})
 	require.NoError(t, err)
 	want := gigaconfig.Config{
@@ -287,8 +295,12 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 			Password:       "secret",
 		},
 		DataLake: gigaconfig.DataLakeConfig{
-			Enabled:   true,
-			BucketURL: "r2://sei-lake?account_id=abc123",
+			Enabled:         true,
+			BucketURL:       "r2://sei-lake?account_id=abc123",
+			StoreBlocks:     false,
+			BlocksBucketURL: "r2://sei-blocks?account_id=abc123",
+			StoreAppQCs:     false,
+			AppQCsBucketURL: "r2://sei-app-qcs?account_id=abc123",
 		},
 	}
 	require.Equal(t, want, cfg)
