@@ -479,3 +479,38 @@ func TestStakedGovCountsDelegationsAsTheyWereWhenCountingBegan(t *testing.T) {
 	require.Equal(t, gov.StatusRejected, got.Status)
 	require.Equal(t, [4]string{"20", "0", "55", "0"}, tallyInSei(got.FinalTallyResult), "the delegator's 25 SEI still count against B's vote")
 }
+
+func TestStakedGovProposalsDueTogetherWeighTheSameStake(t *testing.T) {
+	c := newStakedGovRegistryChain(t, 5*time.Second)
+	a, b, d := stakedGovOperatorA.address, stakedGovOperatorB.address, stakedGovDelegator.address
+	c.finalize()
+	c.finalize(c.call(d, staking.Address, staking.ABI, testSei(25), staking.DelegateMethod, b))
+	c.finalizeThrough(6)
+
+	// Block 7 opens two proposals' voting until block 12, which closes epoch
+	// 3. Counting the first's fillers spends block 12's budget, so the second's
+	// count begins only after the epoch's end.
+	votes := []registryCall{
+		c.call(d, gov.Address, gov.ABI, gov.DefaultParams().MinDeposit, gov.SubmitTextProposalMethod, "fillers", "spends the budget", false),
+		c.call(d, gov.Address, gov.ABI, gov.DefaultParams().MinDeposit, gov.SubmitTextProposalMethod, "staked", "weighed by stake", false),
+		c.call(d, gov.Address, gov.ABI, nil, gov.VoteMethod, uint64(2), gov.OptionNo),
+		c.call(a, gov.Address, gov.ABI, nil, gov.VoteMethod, uint64(2), gov.OptionNo),
+		c.call(b, gov.Address, gov.ABI, nil, gov.VoteMethod, uint64(2), gov.OptionYes),
+	}
+	for i := range 3_000 {
+		filler := common.BigToAddress(big.NewInt(int64(0xf000_0000 + i)))
+		votes = append(votes, c.call(filler, gov.Address, gov.ABI, nil, gov.VoteMethod, uint64(1), gov.OptionAbstain))
+	}
+	c.finalize(votes...)
+	// Staged in epoch 2, the undelegation takes effect at the end of epoch 3.
+	c.finalize(c.call(d, staking.Address, staking.ABI, nil, staking.UndelegateMethod, b, testSei(25)))
+	c.finalizeThrough(12)
+	require.Equal(t, gov.StatusVotingPeriod, c.proposal(1).Status, "the first count is not done")
+	require.Equal(t, gov.StatusVotingPeriod, c.proposal(2).Status, "the second count has not begun")
+	require.Zero(t, staking.DelegationShares(c.state, d, b).Sign(), "the end of epoch 3 undelegated the delegator")
+
+	c.finalize()
+	got := c.proposal(2)
+	require.Equal(t, gov.StatusRejected, got.Status)
+	require.Equal(t, [4]string{"20", "0", "55", "0"}, tallyInSei(got.FinalTallyResult), "the delegator's 25 SEI still count against B's vote")
+}

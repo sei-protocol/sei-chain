@@ -63,8 +63,15 @@ func (e stakingElectorate) Delegation(state precompiles.State, delegator, valida
 	return staking.DelegationShares(state, delegator, validator)
 }
 
-// govStakingHooks are staking's hooks into gov, which freeze a delegation for
-// the tally being counted before staking changes it. They never fail.
+// MayChange reports whether block closes an epoch, where staking changes
+// delegations and the bonded set, or staking has yet to bond its first set.
+func (stakingElectorate) MayChange(block precompiles.BlockContext, state precompiles.State) bool {
+	_, closing := block.ClosingEpoch.Get()
+	return closing || !staking.Started(state)
+}
+
+// govStakingHooks are staking's hooks into gov, which freeze a delegation in
+// the electorates gov holds before staking changes it. They never fail.
 type govStakingHooks struct {
 	staking.NoHooks
 	gov gov.Precompile

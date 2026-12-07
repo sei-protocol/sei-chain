@@ -92,11 +92,11 @@ func TestVoterCostIsCappedByTheElectorate(t *testing.T) {
 
 	s := newStore(h.state)
 	snap := must(readElectorate(h.state, e))
-	require.Equal(t, uint64(1+len(snap.validators)), must(voterCost(e, s, id, alice, snap)), "alice's bonded validators are read one by one")
+	require.Equal(t, uint64(1+len(snap.validators)), must(voterCost(e, s, alice, snap)), "alice's bonded validators are read one by one")
 	require.Equal(t, []Delegation{
 		{Validator: v1, Shares: big.NewInt(10)},
 		{Validator: v2, Shares: big.NewInt(30)},
-	}, voterDelegations(e, s, id, alice, snap))
+	}, voterDelegations(e, s, alice, snap))
 
 	h.time += testParams.VotingPeriod
 	h.endBlock(1)
@@ -144,6 +144,20 @@ func closeEpoch(h *harness, e *testElectorate, freeze bool) {
 	}
 }
 
+// requireNothingHeld fails unless gov holds no electorate and electorate k,
+// which it held, is cleared.
+func requireNothingHeld(t *testing.T, s store, k uint64) {
+	t.Helper()
+	first, last := s.heldElectorates()
+	require.Greater(t, first, last, "no electorate is held")
+	require.Empty(t, must(s.electorateOperators(k)))
+	require.False(t, s.inElectorate(k, v1))
+	require.Zero(t, s.electorateUntil(k))
+	require.Zero(t, s.frozenDelegators(k).Len())
+	require.Zero(t, s.frozenValidators(k, alice).Len())
+	require.Zero(t, s.frozenShares(k, alice, v1).Sign())
+}
+
 func TestTallyWeighsTheElectorateItBeganCountingWith(t *testing.T) {
 	e := delegatedElectorate()
 	h := newElectedHarness(t, e)
@@ -151,18 +165,18 @@ func TestTallyWeighsTheElectorateItBeganCountingWith(t *testing.T) {
 	before := tally(h.tallyResult(id))
 	closeEpoch(h, e, true)
 	s := newStore(h.state)
-	require.Equal(t, []common.Hash{solstorage.AddressKey(v1), solstorage.AddressKey(v2)}, members(s.frozenValidators(id, alice)))
-	require.Zero(t, s.frozenValidators(id, bob).Len(), "bob has no vote to count")
+	k := s.tally(id).electorate
+	require.Equal(t, []common.Hash{solstorage.AddressKey(v1), solstorage.AddressKey(v2)}, members(s.frozenValidators(k, alice)))
+	require.Equal(t, []common.Hash{solstorage.AddressKey(v1)}, members(s.frozenValidators(k, bob)), "a delegation freezes whether or not its delegator voted")
 	require.Equal(t, before, tally(h.tallyResult(id)), "the live tally weighs what the count will")
 
 	h.endBlock(1)
 	got := h.proposal(id)
 	require.Equal(t, StatusPassed, got.Status)
 	require.Equal(t, [4]string{"80", "0", "50", "0"}, tally(got.FinalTallyResult), "as TestTallyDeductsDelegatorVotesFromValidators")
-	require.Zero(t, s.frozenValidators(id, alice).Len(), "frozen delegations are cleared as they are counted")
-	require.Zero(t, s.frozenShares(id, alice, v1).Sign())
-	require.Empty(t, s.tallyElectorate(id).validators, "the stored electorate is cleared when the tally finishes")
-	require.False(t, s.inTallyElectorate(id, v1))
+
+	h.endBlock(1)
+	requireNothingHeld(t, s, k)
 }
 
 func TestTallyWithoutFrozenDelegationsWeighsThemAsTheyStand(t *testing.T) {
@@ -174,38 +188,69 @@ func TestTallyWithoutFrozenDelegationsWeighsThemAsTheyStand(t *testing.T) {
 	h.endBlock(1)
 	got := h.proposal(id)
 	require.Equal(t, StatusPassed, got.Status)
-	// alice's 90 shares of v2 are weighed at v2's stored 60 tokens for 60
-	// shares, and v1 keeps all 50 of its stored shares.
+	// alice's 90 shares of v2 are weighed at v2's held 60 tokens for 60
+	// shares, and v1 keeps all 50 of its held shares.
 	require.Equal(t, [4]string{"100", "0", "90", "0"}, tally(got.FinalTallyResult))
 }
 
-func TestFreezeDelegationRecordsOnlyWhatTheCountNeeds(t *testing.T) {
+func TestProposalsDueTogetherWeighTheSameElectorate(t *testing.T) {
+	e := delegatedElectorate()
+	e.changes = true
+	h := newElectedHarness(t, e)
+	first := h.open(textProposal, usei(10))
+	for d := range endBlockBudget {
+		h.vote(depositor(d), first, OptionNo)
+	}
+	second := h.open(textProposal, usei(10))
+	h.vote(alice, second, OptionNo)
+	h.vote(v1, second, OptionYes)
+	h.time += testParams.VotingPeriod
+	end := h.time
+	h.endBlock(1)
+	s := newStore(h.state)
+	require.True(t, s.tallyCounting(first))
+	require.False(t, s.tallyCounting(second), "counting the first proposal spent the budget")
+	held, _ := s.heldElectorates()
+	require.Equal(t, end, s.electorateUntil(held), "the electorate may change after the block")
+
+	closeEpoch(h, e, true)
+	h.endBlock(1)
+	got := h.proposal(second)
+	require.Equal(t, StatusPassed, got.Status)
+	require.Equal(t, [4]string{"80", "0", "50", "0"}, tally(got.FinalTallyResult), "as TestTallyDeductsDelegatorVotesFromValidators")
+
+	h.endBlock(1)
+	requireNothingHeld(t, s, held)
+	requireNothingHeld(t, s, held+1)
+}
+
+func TestFreezeDelegationRecordsInEachHeldElectorateWithTheValidator(t *testing.T) {
 	e := delegatedElectorate()
 	h := newElectedHarness(t, e)
 	s := newStore(h.state)
-	id := h.open(textProposal, usei(10))
-	h.vote(alice, id, OptionNo)
-
 	h.gov.FreezeDelegation(h.state, alice, v1)
-	require.Zero(t, s.frozenValidators(id, alice).Len(), "nothing records before counting begins")
+	first, last := s.heldElectorates()
+	require.Greater(t, first, last, "nothing records while no electorate is held")
+	require.Zero(t, s.frozenValidators(first, alice).Len())
 
-	id = countPartly(h)
-	h.gov.FreezeDelegation(h.state, bob, v1)
-	require.Zero(t, s.frozenValidators(id, bob).Len(), "bob has no vote")
-	h.gov.FreezeDelegation(h.state, alice, v3)
-	require.Zero(t, s.frozenValidators(id, alice).Len(), "v3 is outside the stored electorate")
-	counted := depositor(endBlockBudget - 1)
-	h.gov.FreezeDelegation(h.state, counted, v1)
-	require.Zero(t, s.frozenValidators(id, counted).Len(), "the vote is counted")
+	older := s.captureElectorate(must(readElectorate(h.state, e)))
+	s.setElectorateUntil(older, h.time)
+	e.validators = e.validators[1:] // v1 leaves the bonded set
+	newer := s.captureElectorate(must(readElectorate(h.state, e)))
 
-	h.gov.FreezeDelegation(h.state, alice, v1)
+	for _, v := range []common.Address{v1, v2, v3} {
+		h.gov.FreezeDelegation(h.state, alice, v)
+	}
+	require.Equal(t, []common.Hash{solstorage.AddressKey(v1), solstorage.AddressKey(v2)}, members(s.frozenValidators(older, alice)))
+	require.Equal(t, []common.Hash{solstorage.AddressKey(v2)}, members(s.frozenValidators(newer, alice)), "v1 is outside the newer electorate")
+	require.Equal(t, []common.Hash{solstorage.AddressKey(alice)}, members(s.frozenDelegators(older)))
+
 	e.delegations[alice] = nil
-	h.gov.FreezeDelegation(h.state, alice, v1)
-	require.Equal(t, []common.Hash{solstorage.AddressKey(v1)}, members(s.frozenValidators(id, alice)))
-	require.Equal(t, big.NewInt(10), s.frozenShares(id, alice, v1), "a delegation records once")
+	h.gov.FreezeDelegation(h.state, alice, v2)
+	require.Equal(t, big.NewInt(30), s.frozenShares(newer, alice, v2), "a delegation records once per electorate")
 
-	Precompile{}.FreezeDelegation(h.state, alice, v2)
-	require.False(t, s.frozenValidators(id, alice).Contains(solstorage.AddressKey(v2)), "gov without an electorate records nothing")
+	Precompile{}.FreezeDelegation(h.state, bob, v2)
+	require.Zero(t, s.frozenValidators(newer, bob).Len(), "gov without an electorate records nothing")
 }
 
 func TestStoredFrozenDelegationsPastTheElectorateFailTheProposal(t *testing.T) {
@@ -213,8 +258,9 @@ func TestStoredFrozenDelegationsPastTheElectorateFailTheProposal(t *testing.T) {
 	h := newElectedHarness(t, e)
 	id := countPartly(h)
 	s := newStore(h.state)
+	k := s.tally(id).electorate
 	for i := range 3 {
-		s.frozenValidators(id, alice).Add(solstorage.AddressKey(depositor(i)))
+		s.frozenValidators(k, alice).Add(solstorage.AddressKey(depositor(i)))
 	}
 
 	h.endBlock(1)
@@ -222,6 +268,42 @@ func TestStoredFrozenDelegationsPastTheElectorateFailTheProposal(t *testing.T) {
 	require.Len(t, h.failures, 1)
 	require.ErrorIs(t, h.failures[0], precompiles.ErrDegraded)
 	require.ErrorIs(t, h.failures[0], errInvalidStoredFrozen)
+}
+
+func TestTallyCountingAnElectorateNoLongerHeldFails(t *testing.T) {
+	e := delegatedElectorate()
+	h := newElectedHarness(t, e)
+	id := countPartly(h)
+	s := newStore(h.state)
+	s.setReleasedElectorates(s.tally(id).electorate)
+
+	h.endBlock(1)
+	require.Equal(t, StatusFailed, h.status(id))
+	require.Len(t, h.failures, 1)
+	require.ErrorIs(t, h.failures[0], errInvalidStoredElectorate)
+}
+
+func TestStoredElectorateLargerThanACommitteeFails(t *testing.T) {
+	e := delegatedElectorate()
+	h := newElectedHarness(t, e)
+	id := countPartly(h)
+	s := newStore(h.state)
+	k := s.tally(id).electorate
+	s.SetWord(at(electorateBase(k), electorateOperators), solstorage.Slot(maxElectorate+1))
+	_, err := h.call(alice, callOpts{}, TallyResultMethod, id)
+	require.ErrorIs(t, err, errInvalidStoredElectorate)
+
+	h.endBlock(1)
+	require.Equal(t, StatusFailed, h.status(id))
+	require.Len(t, h.failures, 1)
+	require.ErrorIs(t, h.failures[0], errInvalidStoredElectorate)
+
+	h.endBlock(1)
+	require.Len(t, h.failures, 1, "the electorate is released without clearing it")
+	require.ErrorIs(t, h.failures[0], precompiles.ErrDegraded)
+	require.ErrorIs(t, h.failures[0], errInvalidStoredElectorate)
+	first, last := s.heldElectorates()
+	require.Greater(t, first, last)
 }
 
 func TestDeductionsPastAValidatorsSharesFailTheProposal(t *testing.T) {
@@ -249,7 +331,8 @@ func TestUnreadableElectorateFailsTheProposal(t *testing.T) {
 	h.time += testParams.VotingPeriod
 	h.endBlock(1)
 	require.Equal(t, StatusFailed, h.status(id))
-	require.Len(t, h.failures, 1)
-	require.ErrorIs(t, h.failures[0], errElectorate)
+	require.Len(t, h.failures, 2)
+	require.ErrorIs(t, h.failures[0], errElectorate, "the electorate is not held")
+	require.ErrorIs(t, h.failures[1], errNoElectorate)
 	require.Zero(t, h.state.GetBalance(DepositEscrow).Sign(), "the deposit is refunded")
 }

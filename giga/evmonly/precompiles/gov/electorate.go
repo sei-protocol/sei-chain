@@ -9,7 +9,15 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 )
+
+// maxElectorate is the most validators an electorate holds: as many as a
+// committee has.
+const maxElectorate = uint64(chainparams.MaxBondedValidators)
+
+// maxHeldElectorates is the most electorates gov holds at once.
+const maxHeldElectorates = 64 // more than two only while a backlog of votes keeps EndBlock counting through a whole epoch
 
 // Validator is a bonded validator as a tally weighs it. A voter whose address
 // is Operator votes as the validator.
@@ -39,6 +47,9 @@ type Electorate interface {
 	// Delegation returns delegator's shares in validator, zero when it
 	// delegates none.
 	Delegation(state precompiles.State, delegator, validator common.Address) *big.Int
+	// MayChange reports whether the electorate may change after gov's EndBlock
+	// in block and before the next block's.
+	MayChange(block precompiles.BlockContext, state precompiles.State) bool
 }
 
 // GenesisElectorate is a fixed electorate from genesis. Each voter is a
@@ -71,4 +82,8 @@ func (GenesisElectorate) Delegations(precompiles.State, common.Address) []Delega
 
 func (GenesisElectorate) Delegation(precompiles.State, common.Address, common.Address) *big.Int {
 	return new(big.Int)
+}
+
+func (GenesisElectorate) MayChange(precompiles.BlockContext, precompiles.State) bool {
+	return false
 }

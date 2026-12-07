@@ -12,9 +12,11 @@ import (
 )
 
 var (
-	errElectorate             = errors.New("electorate unreadable")
-	errInvalidStoredFrozen    = errors.New("more frozen delegations than validators in the tally")
-	errDeductionsExceedShares = errors.New("delegators' votes deduct more shares than the validator has")
+	errElectorate              = errors.New("electorate unreadable")
+	errNoElectorate            = errors.New("no held electorate holds through the end of voting")
+	errInvalidStoredElectorate = errors.New("invalid stored electorate")
+	errInvalidStoredFrozen     = errors.New("invalid stored frozen delegations")
+	errDeductionsExceedShares  = errors.New("delegators' votes deduct more shares than the validator has")
 )
 
 // tallyOutcome is a finished tally: whether the proposal passes, whether its
@@ -25,8 +27,10 @@ type tallyOutcome struct {
 	results      map[int32]*big.Int
 }
 
-// electorateSnapshot is the bonded validators a tally weighs votes against.
+// electorateSnapshot is the bonded validators a tally weighs votes against,
+// and the id of the held electorate they are, or 0 for the live electorate.
 type electorateSnapshot struct {
+	id         uint64
 	validators []Validator
 	byOperator map[common.Address]Validator
 }
@@ -54,7 +58,8 @@ func (snap electorateSnapshot) bonded() *big.Int {
 }
 
 // readElectorate returns electorate's bonded validators that have delegator
-// shares, failing when electorate cannot read them.
+// shares, failing when electorate cannot read them or they are more than an
+// electorate holds.
 func readElectorate(state precompiles.State, electorate Electorate) (electorateSnapshot, error) {
 	if electorate == nil {
 		return newElectorateSnapshot(nil), nil
@@ -63,29 +68,50 @@ func readElectorate(state precompiles.State, electorate Electorate) (electorateS
 	if err != nil {
 		return electorateSnapshot{}, fmt.Errorf("%w: %w", errElectorate, err)
 	}
-	return newElectorateSnapshot(validators), nil
+	snap := newElectorateSnapshot(validators)
+	if n := len(snap.validators); uint64(n) > maxElectorate {
+		return electorateSnapshot{}, fmt.Errorf("%w: %d bonded validators", errElectorate, n)
+	}
+	return snap, nil
 }
 
-// beginCount stores the electorate proposal id's tally weighs and marks its
-// votes as being counted, while budget covers one unit plus one per validator
-// stored, reporting whether it did. A tally already counting keeps the
-// electorate it stored.
-func beginCount(electorate Electorate, s store, id uint64, budget *uint64) (electorateSnapshot, bool, error) {
-	if s.tallyCounting(id) {
-		return s.tallyElectorate(id), true, nil
+// beginCount marks proposal id's votes as being counted against the oldest
+// held electorate that holds through end, its voting end, while budget covers
+// one unit plus one per validator that electorate holds. It returns the
+// electorate and reports whether counting began. A tally already counting
+// keeps its electorate.
+func beginCount(s store, id, end uint64, budget *uint64) (electorateSnapshot, bool, error) {
+	t := s.tally(id)
+	if t.counting {
+		snap, err := s.electorate(t.electorate)
+		return snap, err == nil, err
 	}
-	snap, err := readElectorate(s.State, electorate)
+	k, ok := s.electorateThrough(end)
+	if !ok {
+		return electorateSnapshot{}, false, errNoElectorate
+	}
+	snap, err := s.electorate(k)
 	if err != nil {
 		return electorateSnapshot{}, false, err
 	}
 	if !take(budget, 1+uint64(len(snap.validators))) {
 		return electorateSnapshot{}, false, nil
 	}
-	s.setTallyElectorate(id, snap)
-	t := s.tally(id)
-	t.counting = true
+	t.counting, t.electorate = true, k
 	s.setTally(id, t)
 	return snap, true, nil
+}
+
+// electorateThrough returns the oldest held electorate that holds through
+// end, if any.
+func (s store) electorateThrough(end uint64) (uint64, bool) {
+	first, last := s.heldElectorates()
+	for k := first; k <= last && k-first < maxHeldElectorates; k++ {
+		if until := s.electorateUntil(k); until == 0 || until >= end {
+			return k, true
+		}
+	}
+	return 0, false
 }
 
 // countVotes adds proposal id's votes to its tally while budget covers each
@@ -103,7 +129,7 @@ func countVotes(electorate Electorate, s store, id uint64, snap electorateSnapsh
 	for n := voters.Len(); n > 0; n-- {
 		member := voters.At(n - 1)
 		voter := solstorage.MemberAddress(member)
-		cost, err := voterCost(electorate, s, id, voter, snap)
+		cost, err := voterCost(electorate, s, voter, snap)
 		if err != nil {
 			return false, err
 		}
@@ -113,7 +139,6 @@ func countVotes(electorate Electorate, s store, id uint64, snap electorateSnapsh
 		if err := creditVoter(electorate, s, id, voter, snap, &t, deduct); err != nil {
 			return false, err
 		}
-		clearFrozen(s, id, voter)
 		if _, ok := snap.byOperator[voter]; !ok {
 			s.setVote(id, voter, nil)
 		}
@@ -122,12 +147,12 @@ func countVotes(electorate Electorate, s store, id uint64, snap electorateSnapsh
 	return true, nil
 }
 
-// voterCost is the budget counting voter's vote on proposal id costs: one
-// unit, plus one per delegation voterDelegations reads, which is the fewer of
-// voter's delegations and snap's validators, and one per frozen delegation. It
-// fails when voter has more frozen delegations than snap has validators.
-func voterCost(electorate Electorate, s store, id uint64, voter common.Address, snap electorateSnapshot) (uint64, error) {
-	frozen := s.frozenValidators(id, voter).Len()
+// voterCost is the budget counting voter's vote against snap costs: one unit,
+// plus one per delegation voterDelegations reads, which is the fewer of
+// voter's delegations and snap's validators, and one per delegation snap froze.
+// It fails when snap froze more of voter's delegations than it has validators.
+func voterCost(electorate Electorate, s store, voter common.Address, snap electorateSnapshot) (uint64, error) {
+	frozen := s.frozenValidators(snap.id, voter).Len()
 	if frozen > uint64(len(snap.validators)) {
 		return 0, fmt.Errorf("%w: %d for %s", errInvalidStoredFrozen, frozen, voter)
 	}
@@ -152,7 +177,6 @@ func finishTally(s store, id uint64, prop proposal, params Params, snap electora
 		}
 		s.setTallyDeduction(id, v.Operator, new(big.Int))
 	}
-	s.clearTallyElectorate(id, snap)
 	s.setTally(id, tallyState{results: map[int32]*big.Int{
 		OptionYes:        new(big.Int),
 		OptionAbstain:    new(big.Int),
@@ -187,17 +211,18 @@ func finishTally(s store, id uint64, prop proposal, params Params, snap electora
 
 // liveTally returns proposal id's tally as if its voting ended now, without
 // writing state, as x/gov's TallyResult query does for a proposal in voting. A
-// tally being counted weighs the electorate it stored.
+// tally being counted weighs its held electorate.
 func liveTally(electorate Electorate, s store, id uint64) (tallyOutcome, error) {
 	t := s.tally(id)
 	var snap electorateSnapshot
+	var err error
 	if t.counting {
-		snap = s.tallyElectorate(id)
+		snap, err = s.electorate(t.electorate)
 	} else {
-		var err error
-		if snap, err = readElectorate(s.State, electorate); err != nil {
-			return tallyOutcome{}, err
-		}
+		snap, err = readElectorate(s.State, electorate)
+	}
+	if err != nil {
+		return tallyOutcome{}, err
 	}
 	deductions := map[common.Address]*big.Int{}
 	deducted := func(validator common.Address) *big.Int {
@@ -229,7 +254,7 @@ func creditVoter(electorate Electorate, s store, id uint64, voter common.Address
 	if err != nil || s.State.Failed() {
 		return err
 	}
-	for _, d := range voterDelegations(electorate, s, id, voter, snap) {
+	for _, d := range voterDelegations(electorate, s, voter, snap) {
 		v := snap.byOperator[d.Validator]
 		deduct(v.Operator, d.Shares)
 		t.add(vote, votingPower(d.Shares, v))
@@ -238,23 +263,23 @@ func creditVoter(electorate Electorate, s store, id uint64, voter common.Address
 }
 
 // voterDelegations returns voter's shares in each validator of snap as they
-// were when proposal id's tally began counting: a frozen delegation's recorded
-// shares, and otherwise the shares electorate holds now. It reads voter's
-// delegations from electorate, or snap's validators one by one when they are
-// fewer. It stops early once a state read fails.
-func voterDelegations(electorate Electorate, s store, id uint64, voter common.Address, snap electorateSnapshot) []Delegation {
+// stood through snap's last block: the shares snap froze, and otherwise the
+// shares electorate holds now. It reads voter's delegations from electorate,
+// or snap's validators one by one when they are fewer. It stops early once a
+// state read fails.
+func voterDelegations(electorate Electorate, s store, voter common.Address, snap electorateSnapshot) []Delegation {
 	var out []Delegation
 	add := func(validator common.Address, shares *big.Int) {
 		if _, ok := snap.byOperator[validator]; ok && shares.Sign() > 0 {
 			out = append(out, Delegation{Validator: validator, Shares: shares})
 		}
 	}
-	frozen := s.frozenValidators(id, voter)
+	frozen := s.frozenValidators(snap.id, voter)
 	isFrozen := map[common.Address]bool{}
 	for i, n := uint64(0), frozen.Len(); i < n && !s.State.Failed(); i++ {
 		validator := solstorage.MemberAddress(frozen.At(i))
 		isFrozen[validator] = true
-		add(validator, s.frozenShares(id, voter, validator))
+		add(validator, s.frozenShares(snap.id, voter, validator))
 	}
 	if electorate == nil {
 		return out
@@ -276,16 +301,6 @@ func voterDelegations(electorate Electorate, s store, id uint64, voter common.Ad
 		}
 	}
 	return out
-}
-
-// clearFrozen clears voter's frozen delegations on proposal id.
-func clearFrozen(s store, id uint64, voter common.Address) {
-	frozen := s.frozenValidators(id, voter)
-	for n := frozen.Len(); n > 0; n-- {
-		member := frozen.At(n - 1)
-		s.setFrozenShares(id, voter, solstorage.MemberAddress(member), nil)
-		frozen.Remove(member)
-	}
 }
 
 // creditValidators adds each bonded validator's own vote on proposal id to t,

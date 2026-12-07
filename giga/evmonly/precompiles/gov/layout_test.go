@@ -46,21 +46,20 @@ func TestLayoutMatchesForge(t *testing.T) {
 	require.NoError(t, json.Unmarshal(bz, &layout))
 
 	topLevel := map[string]member{
-		"lastProposalId":     {slotProposalIDs + lastProposalID.slot, lastProposalID.offset},
-		"startingProposalId": {slotProposalIDs + startingProposalID.slot, startingProposalID.offset},
-		"proposals":          {slotProposals, 0},
-		"votes":              {slotVotes, 0},
-		"deposits":           {slotDeposits, 0},
-		"depositors":         {slotDepositors, 0},
-		"votingQueue":        {slotVotingQueue, 0},
-		"depositQueue":       {slotDepositQueue, 0},
-		"votersByProposal":   {slotVotersByProposal, 0},
-		"tallies":            {slotTallies, 0},
-		"tallyDeductions":    {slotTallyDeductions, 0},
-		"tallyOperators":     {slotTallyOperators, 0},
-		"tallyValidators":    {slotTallyValidators, 0},
-		"frozenValidators":   {slotFrozenValidators, 0},
-		"frozenShares":       {slotFrozenShares, 0},
+		"lastProposalId":      {slotProposalIDs + lastProposalID.slot, lastProposalID.offset},
+		"startingProposalId":  {slotProposalIDs + startingProposalID.slot, startingProposalID.offset},
+		"proposals":           {slotProposals, 0},
+		"votes":               {slotVotes, 0},
+		"deposits":            {slotDeposits, 0},
+		"depositors":          {slotDepositors, 0},
+		"votingQueue":         {slotVotingQueue, 0},
+		"depositQueue":        {slotDepositQueue, 0},
+		"votersByProposal":    {slotVotersByProposal, 0},
+		"tallies":             {slotTallies, 0},
+		"tallyDeductions":     {slotTallyDeductions, 0},
+		"capturedElectorates": {slotElectorateIDs + capturedElectorates.slot, capturedElectorates.offset},
+		"releasedElectorates": {slotElectorateIDs + releasedElectorates.slot, releasedElectorates.offset},
+		"electorates":         {slotElectorates, 0},
 	}
 	got := map[string]member{}
 	for _, e := range layout.Storage {
@@ -92,6 +91,15 @@ func TestLayoutMatchesForge(t *testing.T) {
 			"noWithVeto": tallyNoWithVeto,
 			"power":      tallyPower,
 			"counting":   tallyCounting,
+			"electorate": tallyElectorate,
+		},
+		"Electorate": {
+			"until":            electorateUntil,
+			"operators":        electorateOperators,
+			"validators":       electorateValidators,
+			"delegators":       electorateDelegators,
+			"frozenValidators": electorateFrozenValidators,
+			"frozenShares":     electorateFrozenShares,
 		},
 		"TallyValidator": {
 			"bondedTokens":    tallyValidatorBondedTokens,
@@ -204,16 +212,24 @@ func TestStoreReadsCompilerWrites(t *testing.T) {
 			OptionNo:         big.NewInt(43),
 			OptionNoWithVeto: big.NewInt(44),
 		},
-		power:    big.NewInt(45),
-		counting: true,
+		power:      big.NewInt(45),
+		counting:   true,
+		electorate: 9,
 	}, s.tally(5))
 	require.Equal(t, big.NewInt(46), s.tallyDeduction(5, other))
-	require.Equal(t, newElectorateSnapshot([]Validator{
+
+	first, last := s.heldElectorates()
+	require.Equal(t, [2]uint64{9, 9}, [2]uint64{first, last})
+	require.Equal(t, uint64(1_700_000_005), s.electorateUntil(9))
+	want := newElectorateSnapshot([]Validator{
 		{Operator: other, BondedTokens: big.NewInt(47), DelegatorShares: big.NewInt(48)},
 		{Operator: voter, BondedTokens: big.NewInt(49), DelegatorShares: big.NewInt(50)},
-	}), s.tallyElectorate(5))
-	require.Equal(t, []common.Hash{solstorage.AddressKey(other)}, members(s.frozenValidators(5, voter)))
-	require.Equal(t, big.NewInt(51), s.frozenShares(5, voter, other))
+	})
+	want.id = 9
+	require.Equal(t, want, must(s.electorate(9)))
+	require.Equal(t, []common.Hash{solstorage.AddressKey(voter)}, members(s.frozenDelegators(9)))
+	require.Equal(t, []common.Hash{solstorage.AddressKey(other)}, members(s.frozenValidators(9, voter)))
+	require.Equal(t, big.NewInt(51), s.frozenShares(9, voter, other))
 	require.False(t, s.depositors(5).Contains(solstorage.AddressKey(voter)))
 }
 

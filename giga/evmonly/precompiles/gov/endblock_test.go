@@ -241,10 +241,12 @@ func TestSubmitAcceptsContentAtLimits(t *testing.T) {
 	h.submit(alice, textSubmission(strings.Repeat("t", maxTitleLength), strings.Repeat("d", maxDescriptionLength), false), nil)
 }
 
-// testElectorate is an Electorate a test sets and changes directly.
+// testElectorate is an Electorate a test sets and changes directly. It may
+// change after every EndBlock when changes is set.
 type testElectorate struct {
 	validators  []Validator
 	delegations map[common.Address][]Delegation
+	changes     bool
 }
 
 var (
@@ -285,6 +287,10 @@ func (e *testElectorate) Delegation(_ precompiles.State, delegator, validator co
 		}
 	}
 	return new(big.Int)
+}
+
+func (e *testElectorate) MayChange(precompiles.BlockContext, precompiles.State) bool {
+	return e.changes
 }
 
 func TestTallyDeductsDelegatorVotesFromValidators(t *testing.T) {
@@ -495,22 +501,21 @@ func TestTakeRunsOversizedWorkAlone(t *testing.T) {
 	require.False(t, take(&budget, endBlockBudget), "a spent budget waits for the next block")
 }
 
-func TestEndBlockFinishesTallyLargerThanBudget(t *testing.T) {
-	electorate := GenesisElectorate{alice: big.NewInt(endBlockBudget)}
-	for v := range endBlockBudget {
-		electorate[depositor(v)] = big.NewInt(1)
+func TestElectorateLargerThanACommitteeFailsTheProposal(t *testing.T) {
+	electorate := GenesisElectorate{}
+	for v := range maxElectorate + 1 {
+		electorate[depositor(int(v))] = big.NewInt(1) //nolint:gosec // v is small
 	}
 	h := newElectedHarness(t, electorate)
 	id := h.open(textProposal, usei(10))
-	h.vote(alice, id, OptionYes)
+	h.vote(depositor(0), id, OptionYes)
 
 	h.time += testParams.VotingPeriod
 	h.endBlock(1)
-	require.True(t, newStore(h.state).tallyCounting(id), "storing the electorate runs alone on a fresh budget")
-	h.endBlock(1)
-	require.Equal(t, StatusVotingPeriod, h.status(id), "counting the vote spent part of the budget")
-	h.endBlock(1)
-	require.Equal(t, StatusPassed, h.status(id), "the finish runs alone on a fresh budget")
+	require.Equal(t, StatusFailed, h.status(id))
+	require.Len(t, h.failures, 2)
+	require.ErrorIs(t, h.failures[0], errElectorate, "the electorate is not held")
+	require.ErrorIs(t, h.failures[1], errNoElectorate)
 }
 
 func (h *harness) tallyResult(id uint64) TallyResultData {
@@ -576,7 +581,7 @@ func TestEndBlockDrainsQueuedMissingProposals(t *testing.T) {
 
 func TestLiveTallyStopsOnceReadsFail(t *testing.T) {
 	electorate := GenesisElectorate{}
-	for i := range 300 {
+	for i := range int(maxElectorate) {
 		electorate[depositor(1_000+i)] = big.NewInt(100)
 	}
 	h := newElectedHarness(t, electorate)
@@ -584,7 +589,7 @@ func TestLiveTallyStopsOnceReadsFail(t *testing.T) {
 	for i := range 50 {
 		h.vote(depositor(i), id, OptionYes)
 	}
-	h.state.failAt = h.state.reads + 20
+	h.state.failAt = h.state.reads + 21
 	_, _ = liveTally(h.gov.Electorate, newStore(h.state), id)
 	require.True(t, h.state.Failed())
 	require.Equal(t, 1, h.state.readsAfterFailure, "neither the voter nor the validator loop reads on for free")

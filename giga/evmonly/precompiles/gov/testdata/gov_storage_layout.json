@@ -1,7 +1,7 @@
 {
   "storage": [
     {
-      "astId": 79,
+      "astId": 107,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "lastProposalId",
       "offset": 0,
@@ -9,7 +9,7 @@
       "type": "t_uint64"
     },
     {
-      "astId": 81,
+      "astId": 109,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "startingProposalId",
       "offset": 8,
@@ -17,7 +17,7 @@
       "type": "t_uint64"
     },
     {
-      "astId": 86,
+      "astId": 114,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "proposals",
       "offset": 0,
@@ -25,7 +25,7 @@
       "type": "t_mapping(t_uint64,t_struct(Proposal)39_storage)"
     },
     {
-      "astId": 94,
+      "astId": 122,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "votes",
       "offset": 0,
@@ -33,7 +33,7 @@
       "type": "t_mapping(t_uint64,t_mapping(t_address,t_array(t_struct(WeightedVote)8_storage)dyn_storage))"
     },
     {
-      "astId": 100,
+      "astId": 128,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "deposits",
       "offset": 0,
@@ -41,7 +41,7 @@
       "type": "t_mapping(t_uint64,t_mapping(t_address,t_uint256))"
     },
     {
-      "astId": 105,
+      "astId": 133,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "depositors",
       "offset": 0,
@@ -49,7 +49,7 @@
       "type": "t_mapping(t_uint64,t_struct(AddressSet)48_storage)"
     },
     {
-      "astId": 108,
+      "astId": 136,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "votingQueue",
       "offset": 0,
@@ -57,7 +57,7 @@
       "type": "t_struct(ProposalQueue)57_storage"
     },
     {
-      "astId": 111,
+      "astId": 139,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "depositQueue",
       "offset": 0,
@@ -65,7 +65,7 @@
       "type": "t_struct(ProposalQueue)57_storage"
     },
     {
-      "astId": 116,
+      "astId": 144,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "votersByProposal",
       "offset": 0,
@@ -73,15 +73,15 @@
       "type": "t_mapping(t_uint64,t_struct(AddressSet)48_storage)"
     },
     {
-      "astId": 121,
+      "astId": 149,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "tallies",
       "offset": 0,
       "slot": "10",
-      "type": "t_mapping(t_uint64,t_struct(Tally)77_storage)"
+      "type": "t_mapping(t_uint64,t_struct(Tally)105_storage)"
     },
     {
-      "astId": 127,
+      "astId": 155,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "tallyDeductions",
       "offset": 0,
@@ -89,36 +89,28 @@
       "type": "t_mapping(t_uint64,t_mapping(t_address,t_uint256))"
     },
     {
-      "astId": 133,
+      "astId": 157,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
-      "label": "tallyOperators",
+      "label": "capturedElectorates",
       "offset": 0,
       "slot": "12",
-      "type": "t_mapping(t_uint64,t_array(t_address)dyn_storage)"
+      "type": "t_uint64"
     },
     {
-      "astId": 140,
+      "astId": 159,
       "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
-      "label": "tallyValidators",
+      "label": "releasedElectorates",
+      "offset": 8,
+      "slot": "12",
+      "type": "t_uint64"
+    },
+    {
+      "astId": 164,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+      "label": "electorates",
       "offset": 0,
       "slot": "13",
-      "type": "t_mapping(t_uint64,t_mapping(t_address,t_struct(TallyValidator)63_storage))"
-    },
-    {
-      "astId": 148,
-      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
-      "label": "frozenValidators",
-      "offset": 0,
-      "slot": "14",
-      "type": "t_mapping(t_uint64,t_mapping(t_address,t_struct(AddressSet)48_storage))"
-    },
-    {
-      "astId": 156,
-      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
-      "label": "frozenShares",
-      "offset": 0,
-      "slot": "15",
-      "type": "t_mapping(t_uint64,t_mapping(t_address,t_mapping(t_address,t_uint256)))"
+      "type": "t_mapping(t_uint64,t_struct(Electorate)89_storage)"
     }
   ],
   "types": {
@@ -208,40 +200,12 @@
       "numberOfBytes": "32",
       "value": "t_uint256"
     },
-    "t_mapping(t_uint64,t_array(t_address)dyn_storage)": {
-      "encoding": "mapping",
-      "key": "t_uint64",
-      "label": "mapping(uint64 => address[])",
-      "numberOfBytes": "32",
-      "value": "t_array(t_address)dyn_storage"
-    },
     "t_mapping(t_uint64,t_mapping(t_address,t_array(t_struct(WeightedVote)8_storage)dyn_storage))": {
       "encoding": "mapping",
       "key": "t_uint64",
       "label": "mapping(uint64 => mapping(address => struct GovStorage.WeightedVote[]))",
       "numberOfBytes": "32",
       "value": "t_mapping(t_address,t_array(t_struct(WeightedVote)8_storage)dyn_storage)"
-    },
-    "t_mapping(t_uint64,t_mapping(t_address,t_mapping(t_address,t_uint256)))": {
-      "encoding": "mapping",
-      "key": "t_uint64",
-      "label": "mapping(uint64 => mapping(address => mapping(address => uint256)))",
-      "numberOfBytes": "32",
-      "value": "t_mapping(t_address,t_mapping(t_address,t_uint256))"
-    },
-    "t_mapping(t_uint64,t_mapping(t_address,t_struct(AddressSet)48_storage))": {
-      "encoding": "mapping",
-      "key": "t_uint64",
-      "label": "mapping(uint64 => mapping(address => struct GovStorage.AddressSet))",
-      "numberOfBytes": "32",
-      "value": "t_mapping(t_address,t_struct(AddressSet)48_storage)"
-    },
-    "t_mapping(t_uint64,t_mapping(t_address,t_struct(TallyValidator)63_storage))": {
-      "encoding": "mapping",
-      "key": "t_uint64",
-      "label": "mapping(uint64 => mapping(address => struct GovStorage.TallyValidator))",
-      "numberOfBytes": "32",
-      "value": "t_mapping(t_address,t_struct(TallyValidator)63_storage)"
     },
     "t_mapping(t_uint64,t_mapping(t_address,t_uint256))": {
       "encoding": "mapping",
@@ -257,6 +221,13 @@
       "numberOfBytes": "32",
       "value": "t_struct(AddressSet)48_storage"
     },
+    "t_mapping(t_uint64,t_struct(Electorate)89_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint64",
+      "label": "mapping(uint64 => struct GovStorage.Electorate)",
+      "numberOfBytes": "32",
+      "value": "t_struct(Electorate)89_storage"
+    },
     "t_mapping(t_uint64,t_struct(Proposal)39_storage)": {
       "encoding": "mapping",
       "key": "t_uint64",
@@ -264,12 +235,12 @@
       "numberOfBytes": "32",
       "value": "t_struct(Proposal)39_storage"
     },
-    "t_mapping(t_uint64,t_struct(Tally)77_storage)": {
+    "t_mapping(t_uint64,t_struct(Tally)105_storage)": {
       "encoding": "mapping",
       "key": "t_uint64",
       "label": "mapping(uint64 => struct GovStorage.Tally)",
       "numberOfBytes": "32",
-      "value": "t_struct(Tally)77_storage"
+      "value": "t_struct(Tally)105_storage"
     },
     "t_struct(AddressSet)48_storage": {
       "encoding": "inplace",
@@ -291,6 +262,61 @@
           "offset": 0,
           "slot": "1",
           "type": "t_mapping(t_address,t_uint256)"
+        }
+      ]
+    },
+    "t_struct(Electorate)89_storage": {
+      "encoding": "inplace",
+      "label": "struct GovStorage.Electorate",
+      "numberOfBytes": "224",
+      "members": [
+        {
+          "astId": 66,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "until",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 69,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "operators",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_array(t_address)dyn_storage"
+        },
+        {
+          "astId": 74,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "validators",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_address,t_struct(TallyValidator)63_storage)"
+        },
+        {
+          "astId": 77,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "delegators",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_struct(AddressSet)48_storage"
+        },
+        {
+          "astId": 82,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "frozenValidators",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_mapping(t_address,t_struct(AddressSet)48_storage)"
+        },
+        {
+          "astId": 88,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "frozenShares",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_mapping(t_address,t_mapping(t_address,t_uint256))"
         }
       ]
     },
@@ -436,13 +462,13 @@
         }
       ]
     },
-    "t_struct(Tally)77_storage": {
+    "t_struct(Tally)105_storage": {
       "encoding": "inplace",
       "label": "struct GovStorage.Tally",
       "numberOfBytes": "192",
       "members": [
         {
-          "astId": 66,
+          "astId": 92,
           "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "yes",
           "offset": 0,
@@ -450,7 +476,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 68,
+          "astId": 94,
           "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "abstain",
           "offset": 0,
@@ -458,7 +484,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 70,
+          "astId": 96,
           "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "no",
           "offset": 0,
@@ -466,7 +492,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 72,
+          "astId": 98,
           "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "noWithVeto",
           "offset": 0,
@@ -474,7 +500,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 74,
+          "astId": 100,
           "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "power",
           "offset": 0,
@@ -482,12 +508,20 @@
           "type": "t_uint256"
         },
         {
-          "astId": 76,
+          "astId": 102,
           "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "counting",
           "offset": 0,
           "slot": "5",
           "type": "t_bool"
+        },
+        {
+          "astId": 104,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "electorate",
+          "offset": 1,
+          "slot": "5",
+          "type": "t_uint64"
         }
       ]
     },
