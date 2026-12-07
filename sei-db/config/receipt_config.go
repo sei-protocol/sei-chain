@@ -94,6 +94,14 @@ type ReceiptStoreConfig struct {
 	// process that serves a metrics endpoint. Only the littidx backend reads it.
 	LittMetricsEnabled bool `mapstructure:"-"`
 
+	// LittWriteCacheSize is the size in bytes of the littidx backend's write cache for receipts, which holds
+	// recently written values. 0 disables it. Like LittMetricsEnabled it is not read from the receipt-store config.
+	LittWriteCacheSize uint64 `mapstructure:"-"`
+
+	// LittReadCacheSize is the size in bytes of the littidx backend's read cache for receipts, which holds recently
+	// read values. 0 disables it. Like LittMetricsEnabled it is not read from the receipt-store config.
+	LittReadCacheSize uint64 `mapstructure:"-"`
+
 	// LogFilterParallelism bounds how many blocks a single eth_getLogs query
 	// scans concurrently in the littidx backend; per-block tag scans and litt
 	// body reads are independent, so a range fans across this many workers.
