@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/export"
+	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
@@ -48,7 +49,7 @@ func TestEstimateGasHappyPath(t *testing.T) {
 	require.Equal(t, from, gotMsg.From)
 	require.Equal(t, &to, gotMsg.To)
 	requireSimulationChecksSkipped(t, gotMsg)
-	require.Equal(t, uint64(defaultCallGasCap), gotGasCap)
+	require.Equal(t, params.MaxTxGas, gotGasCap)
 }
 
 func TestEstimateGasOmittedGasUsesGasEstimatorDefault(t *testing.T) {
@@ -68,7 +69,7 @@ func TestEstimateGasOmittedGasUsesGasEstimatorDefault(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, gotMsg)
-	// An omitted gas must reach the backend as 0, not defaultCallGasCap.
+	// An omitted gas must reach the backend as 0, not the call gas cap.
 	require.Zero(t, gotMsg.GasLimit)
 }
 
@@ -104,12 +105,12 @@ func TestEstimateGasCapsExplicitGasAboveDefault(t *testing.T) {
 		},
 	}
 	api := &estimateAPI{backend: backend}
-	explicit := hexutil.Uint64(defaultCallGasCap * 10)
+	explicit := hexutil.Uint64(params.MaxTxGas * 10)
 
 	_, err := api.EstimateGas(t.Context(), export.TransactionArgs{To: &to, Gas: &explicit}, latestBlockSelector(), nil, nil)
 
 	require.NoError(t, err)
-	require.Equal(t, uint64(defaultCallGasCap), gotMsg.GasLimit)
+	require.Equal(t, params.MaxTxGas, gotMsg.GasLimit)
 }
 
 func TestEstimateGasSurfacesRevertReason(t *testing.T) {
@@ -165,7 +166,7 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 			}
 			backend.estimateGasAt = func(_ context.Context, msg *core.Message, gasCap uint64, ref abevm.BlockRef) (uint64, []byte, error) {
 				require.Equal(t, &to, msg.To)
-				require.Equal(t, uint64(defaultCallGasCap), gasCap)
+				require.Equal(t, params.MaxTxGas, gasCap)
 				requirePastBlock(t, tc.wantNumber, ref)
 				return 30_000, nil, nil
 			}
