@@ -217,10 +217,9 @@ func (p EVMGovernanceParams) Gov() (gov.Params, error) {
 // AutobahnFileConfig is the JSON structure of the autobahn config file.
 type AutobahnFileConfig struct {
 	// EVMRPC is this validator's advertised WebSocket RPC endpoint. Fullnodes omit it.
-	EVMRPC          utils.Option[URL]    `json:"evmrpc,omitzero"`
-	Validators      []AutobahnValidator  `json:"validators"`
-	MaxTxsPerBlock  uint64               `json:"max_txs_per_block"`
-	MaxTxsPerSecond utils.Option[uint64] `json:"max_txs_per_second"`
+	EVMRPC         utils.Option[URL]   `json:"evmrpc,omitzero"`
+	Validators     []AutobahnValidator `json:"validators"`
+	MaxTxsPerBlock uint64              `json:"max_txs_per_block"`
 	// PersistentStateDir is the on-disk root for Autobahn's durable state
 	// (Giga storage, BlockDB, hashvault, epoch snapshots, and the validator's
 	// consensus persister, each in a subdirectory). A relative path is
