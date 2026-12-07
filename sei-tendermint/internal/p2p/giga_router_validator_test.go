@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
+
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 
@@ -110,9 +112,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				EVMRPC:                 testEVMRPCURL(),
 				GigaRouterCommonConfig: commonCfg,
 				ValidatorKey:           cfg.validatorKey,
-				ViewTimeout: func(ctx context.Context, _ atypes.ConsensusSpec, _ atypes.View) error {
-					return utils.Sleep(ctx, time.Hour)
-				},
+				ViewTimeout:            consensus.TestViewTimeout,
 
 				Producer: &producer.Config{
 					MaxGasWantedPerBlock:    txGasUsed * maxTxsPerBlock,
@@ -318,9 +318,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		EVMRPC:                 testEVMRPCURL(),
 		GigaRouterCommonConfig: commonCfg,
 		ValidatorKey:           validatorKeys[0],
-		ViewTimeout: func(ctx context.Context, _ atypes.ConsensusSpec, _ atypes.View) error {
-			return utils.Sleep(ctx, time.Second)
-		},
+		ViewTimeout:            consensus.TestViewTimeout,
 
 		Producer: &producer.Config{
 			MaxGasWantedPerBlock:    1,

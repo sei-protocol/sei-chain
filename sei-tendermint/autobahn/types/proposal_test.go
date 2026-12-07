@@ -123,7 +123,7 @@ func TestNewProposalRejectsLaneRangeLongerThanEpochOverload(t *testing.T) {
 	proposerKey := leaderKey(committee, keys, vs.View())
 	lane := committee.Lane(proposerKey.Public()).OrPanic("missing lane")
 
-	laneQC := makeLaneQC(rng, ep, keys, lane, LaneHeight(ep.Params().LaneOverload()), GenLaneBlockHeaderHash(rng))
+	laneQC := makeLaneQC(rng, ep, keys, lane, LaneHeight(ep.Params().LaneRangeCap()), GenLaneBlockHeaderHash(rng))
 	_, err := NewProposal(
 		proposerKey,
 		vs,
@@ -239,7 +239,9 @@ func TestTimestampRange(t *testing.T) {
 	ep := genFreshEpoch(rng, committee)
 	viewTimeout := 500 * time.Millisecond
 	params := ep.Params()
-	params = NewEpochParams(params.EpochLength(), viewTimeout, params.RoadInterval(), params.LaneOverload(), params.LaneBuffer())
+	paramsBuilder := params.ToBuilder()
+	paramsBuilder.ViewTimeout = viewTimeout
+	params = utils.OrPanic1(paramsBuilder.Build())
 	ep = NewEpoch(ep.EpochIndex(), ep.RoadRange(), committee, params)
 
 	width := func(n ViewNumber) time.Duration {
@@ -587,7 +589,7 @@ func TestProposalVerifyRejectsLaneRangeLongerThanEpochOverload(t *testing.T) {
 	view := View{Height: ep.RoadRange().First, EpochIndex: ep.EpochIndex()}
 	lane := committee.Lane(leaderKey(committee, keys, view).Public()).OrPanic("missing lane")
 	// Bypass NewProposal's check by constructing the proposal directly.
-	oversized := &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), time.Now(), []*LaneRange{NewLaneRange(lane, 0, utils.Some(NewLaneBlock(lane, LaneHeight(ep.Params().LaneOverload()), GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header()))})}
+	oversized := &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), time.Now(), []*LaneRange{NewLaneRange(lane, 0, utils.Some(NewLaneBlock(lane, LaneHeight(ep.Params().LaneRangeCap()), GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header()))})}
 	require.Error(t, oversized.Header().Verify(ep))
 }
 
@@ -908,13 +910,15 @@ func TestTimeoutQCVerifyRejectsALockedParentOnTheFirstRoadBlock(t *testing.T) {
 	require.ErrorIs(t, timeoutQC(utils.Some(GenRoadBlockHeaderHash(rng))).Verify(ep, none), ErrParentMismatch)
 }
 
-func TestProposalUsesEpochLaneOverload(t *testing.T) {
+func TestProposalUsesEpochLaneRangeCap(t *testing.T) {
 	for _, overload := range []uint64{2, 17} {
 		t.Run(fmt.Sprint(overload), func(t *testing.T) {
 			rng := utils.TestRng()
 			committee, keys := GenCommittee(rng, 3)
 			params := DefaultEpochParams()
-			params = NewEpochParams(params.EpochLength(), params.ViewTimeout(), params.RoadInterval(), overload, params.LaneBuffer())
+			paramsBuilder := params.ToBuilder()
+			paramsBuilder.LaneRangeCap = overload
+			params = utils.OrPanic1(paramsBuilder.Build())
 			ep := NewEpoch(0, OpenRoadRange(), committee, params)
 			vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
 			key := leaderKey(committee, keys, vs.View())

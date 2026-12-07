@@ -104,7 +104,9 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 	return scope.Run(ctx, func(ctx context.Context, scope scope.Scope) error {
 		// Register mempool for lane.
 		firstBlock := s.consensus.Avail().NextBlock(lane)
-		mp := newMempool(availState.ConsensusSpec().Load().Epoch, lane, firstBlock)
+		specs := availState.ConsensusSpec()
+		epoch := specs.Load().Epoch
+		mp := newMempool(epoch, lane, firstBlock)
 		s.mempool.Store(utils.Some(mp))
 		defer func() {
 			s.mempool.Store(utils.None[*mempool]())
@@ -114,17 +116,16 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 			}
 		}()
 		scope.SpawnBg(func() error {
-			specs := availState.ConsensusSpec()
-			for current := specs.Load(); ; {
-				for m, ctrl := range mp.inner.Lock() {
-					m.epoch = current.Epoch
-					ctrl.Updated()
-				}
-				next, err := specs.Wait(ctx, func(next types.ConsensusSpec) bool { return next.Epoch != current.Epoch })
+			for current := epoch; ; {
+				next, err := specs.Wait(ctx, func(next types.ConsensusSpec) bool { return next.Epoch != current })
 				if err != nil {
 					return err
 				}
-				current = next
+				current = next.Epoch
+				for m, ctrl := range mp.inner.Lock() {
+					m.epoch = current
+					ctrl.Updated()
+				}
 			}
 		})
 		scope.SpawnBg(func() error {

@@ -174,9 +174,12 @@ func (s *Service) clientGetBlock(ctx context.Context, client rpc.Client[API]) er
 func (x *Service) runBlockFetcher(ctx context.Context) error {
 	inFlight := utils.NewWatch(new(uint64))
 	return scope.Run(ctx, func(ctx context.Context, scope scope.Scope) error {
-		for n := x.data.NextFullBlock(); ; n += 1 {
+		for n := x.data.NextFullBlock(); ; n = max(x.data.NextFullBlock(), n+1) {
 			// Wait for the QC.
 			qc, err := x.data.QC(ctx, n)
+			if errors.Is(err, types.ErrPruned) {
+				continue
+			}
 			if err != nil {
 				return err
 			}
@@ -185,7 +188,7 @@ func (x *Service) runBlockFetcher(ctx context.Context) error {
 				// Roads below the retained epochs have already been fetched and certified.
 				continue
 			}
-			limit := epoch.MaxBufferedLaneBlocks()
+			limit := epoch.TotalLaneBufferCap()
 			for offset := range qc.Headers() {
 				pos := types.LaneBlockPos{Height: n, Offset: uint64(offset)}
 				if !x.data.NeedBlock(pos) {

@@ -1,11 +1,12 @@
 package p2p
 
 import (
-	"context"
 	"math/big"
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -160,9 +161,7 @@ func newAutobahnRoutingEnv(t *testing.T, rng utils.Rng, validator bool, app *abe
 			EVMRPC:                 url.URL{Scheme: "ws", Host: "127.0.0.1:8546"},
 			GigaRouterCommonConfig: commonCfg,
 			ValidatorKey:           valKey,
-			ViewTimeout: func(ctx context.Context, _ atypes.ConsensusSpec, _ atypes.View) error {
-				return utils.Sleep(ctx, time.Hour)
-			},
+			ViewTimeout:            consensus.TestViewTimeout,
 
 			Producer: &producer.Config{
 				MaxGasWantedPerBlock:    1,

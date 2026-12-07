@@ -78,7 +78,7 @@ func testCommitQCBlocksWithPayload(rng utils.Rng, ep *types.Epoch, keys []types.
 		i := rng.Intn(len(available))
 		producer := available[i]
 		blocks[producer] = append(blocks[producer], makeBlock(producer))
-		if uint64(len(blocks[producer])) == ep.Params().LaneOverload() {
+		if uint64(len(blocks[producer])) == ep.Params().LaneRangeCap() {
 			available = slices.Delete(available, i, i+1)
 		}
 	}

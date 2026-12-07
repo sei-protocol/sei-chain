@@ -145,7 +145,13 @@ func TestEpochRegistryRowSurvivesReopen(t *testing.T) {
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(home)
 	require.NoError(t, err)
 	storage := openEVMOnlyTestStorage(t, storageConfig)
-	params := atypes.NewEpochParams(7, 3*time.Second, 75*time.Millisecond, 7, 19)
+	params := utils.OrPanic1(atypes.EpochParamsBuilder{
+		EpochLength:   7,
+		ViewTimeout:   3 * time.Second,
+		RoadInterval:  75 * time.Millisecond,
+		LaneRangeCap:  7,
+		LaneBufferCap: 19,
+	}.Build())
 	epochs, err := OpenEpochRegistry(storage, 1, evmOnlyTestGenesisValidators(nil), params)
 	require.NoError(t, err)
 	app, err := NewEVMOnlyApplication(
@@ -491,7 +497,9 @@ func openEVMOnlyTestEpochsWithLength(
 ) *EpochRegistry {
 	t.Helper()
 	epochParams := atypes.DefaultEpochParams()
-	epochParams = atypes.NewEpochParams(length, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	epochParamsBuilder := epochParams.ToBuilder()
+	epochParamsBuilder.EpochLength = length
+	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
 	epochs, err := OpenEpochRegistry(storage, atypes.RoadHeight(initialHeight), evmOnlyTestGenesisValidators(validators), epochParams) //nolint:gosec // G115: test heights are positive.
 	require.NoError(t, err)
 	return epochs

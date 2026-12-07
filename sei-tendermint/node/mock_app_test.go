@@ -260,7 +260,9 @@ func TestMockAppCommitAdvancesTheEpochRegistry(t *testing.T) {
 
 	key := atypes.GenSecretKey(utils.TestRng())
 	epochParams := atypes.DefaultEpochParams()
-	epochParams = atypes.NewEpochParams(length, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	epochParamsBuilder := epochParams.ToBuilder()
+	epochParamsBuilder.EpochLength = length
+	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
 	epochs, err := evmonlyapp.OpenEpochRegistry(storage, 1, abevm.CommitteeWeights{key.Public(): 1}, epochParams)
 	require.NoError(t, err)
 

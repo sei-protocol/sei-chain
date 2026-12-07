@@ -1,10 +1,11 @@
 package p2p
 
 import (
-	"context"
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -26,10 +27,8 @@ func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig,
 	cfg := &GigaValidatorConfig{
 		GigaRouterCommonConfig: testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng)))),
 		ValidatorKey:           validator, EVMRPC: testEVMRPCURL(),
-		ViewTimeout: func(ctx context.Context, _ atypes.ConsensusSpec, _ atypes.View) error {
-			return utils.Sleep(ctx, time.Hour)
-		},
-		Producer: &producer.Config{},
+		ViewTimeout: consensus.TestViewTimeout,
+		Producer:    &producer.Config{},
 	}
 	cfg.ValidatorAddrs = map[atypes.PublicKey]GigaNodeAddr{validator.Public(): {Key: key.Public(), HostPort: tcp.HostPort{Hostname: "validator.example.com", Port: 26656}}}
 	return cfg, key

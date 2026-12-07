@@ -18,10 +18,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
-func hourTimeout(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
-	return utils.Sleep(ctx, time.Hour)
-}
-
 func secretKeyForView(reg *epoch.TestRegistry, keys []types.SecretKey, view types.View) types.SecretKey {
 	want := reg.MustEpoch(0).Committee().Leader(view)
 	for _, k := range keys {
@@ -54,7 +50,7 @@ func newTestStateWith(
 	s := utils.OrPanic1(NewState(&Config{
 		SpecLimiter: TestSpecLimiter(),
 		Key:         key,
-		ViewTimeout: timeout.Or(hourTimeout),
+		ViewTimeout: timeout.Or(TestViewTimeout),
 
 		PersistentStateDir: utils.None[string](),
 	}, newTestDataState(t, registry)))
@@ -1212,9 +1208,7 @@ func TestVoteTimeoutPrepareQC_PersistedRestart(t *testing.T) {
 		return &Config{
 			SpecLimiter: TestSpecLimiter(),
 			Key:         keys[0],
-			ViewTimeout: func(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
-				return utils.Sleep(ctx, time.Hour)
-			},
+			ViewTimeout: TestViewTimeout,
 
 			PersistentStateDir: utils.Some(dir),
 		}
@@ -1436,12 +1430,12 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 	for _, key := range keys {
 		weights[key.Public()] = committee.Weight(key.Public())
 	}
-	require.NoError(t, registry.TestPushEpoch(0, weights))
+	require.NoError(t, registry.PushEpoch(0, weights))
 	var states []*State
 	for _, key := range keys {
 		state := utils.OrPanic1(NewState(&Config{
 			SpecLimiter: TestSpecLimiter(),
-			Key:         key, ViewTimeout: hourTimeout,
+			Key:         key, ViewTimeout: TestViewTimeout,
 		}, newTestDataState(t, registry)))
 		defer func() { require.NoError(t, state.Close()) }()
 		states = append(states, state)

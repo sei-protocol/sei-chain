@@ -186,8 +186,8 @@ func (m *RoadBlockHeader) Verify(ep *Epoch) error {
 	}
 	c := ep.Committee()
 	for _, r := range m.laneRanges {
-		if got := r.Len(); got > ep.Params().LaneOverload() {
-			return fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", r.Lane(), got, ep.Params().LaneOverload())
+		if got := r.Len(); got > ep.Params().LaneRangeCap() {
+			return fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", r.Lane(), got, ep.Params().LaneRangeCap())
 		}
 		if err := r.Verify(c); err != nil {
 			return fmt.Errorf("laneRange[%v]: %w", r.Lane(), err)

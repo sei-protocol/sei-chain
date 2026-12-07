@@ -350,7 +350,7 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 				return true
 			}
 			// No capacity, or not needed yet.
-			if n > ls.blocks.next || n >= ls.blocks.first+types.LaneHeight(params.LaneBuffer()) {
+			if n > ls.blocks.next || n >= ls.blocks.first+types.LaneHeight(params.LaneBufferCap()) {
 				return false
 			}
 			// Extends the persisted chain. We tolerate equivocating lane producer,
@@ -419,7 +419,7 @@ func (s *State) PushVote(ctx context.Context, vote *types.Signed[*types.LaneVote
 		lane := h.Lane()
 		n := h.Height()
 		if err := ctrl.WaitUntil(ctx, func() bool {
-			return !inner.anchor.Epoch(ei).IsPresent() || n < inner.lanes[lane].votes[ei].first+types.LaneHeight(params.LaneBuffer())
+			return !inner.anchor.Epoch(ei).IsPresent() || n < inner.lanes[lane].votes[ei].first+types.LaneHeight(params.LaneBufferCap())
 		}); err != nil {
 			return err
 		}
@@ -517,7 +517,7 @@ func (s *State) WaitForCapacity(ctx context.Context, lane types.LaneID, toProduc
 		params := inner.applied().Params()
 		ready := func() bool {
 			ls, ok := inner.lanes[lane]
-			return !ok || toProduce < ls.blocks.first+types.LaneHeight(params.LaneBuffer())
+			return !ok || toProduce < ls.blocks.first+types.LaneHeight(params.LaneBufferCap())
 		}
 		if !ready() {
 			meters.LaneCapacityInFlight.Add(1)
@@ -562,7 +562,7 @@ func (i *inner) laneQCs(spec types.ConsensusSpec) map[types.LaneID]*types.LaneQC
 	for lane := range spec.Epoch.Committee().Lanes().All() {
 		first := types.LaneRangeOpt(spec.CommitQC, lane).Next()
 		votes := i.lanes[lane].votes[spec.Epoch.EpochIndex()]
-		for i := range types.LaneHeight(spec.Epoch.Params().LaneOverload()) {
+		for i := range types.LaneHeight(spec.Epoch.Params().LaneRangeCap()) {
 			if entry, ok := votes.q[first+i]; ok {
 				if qc, ok := entry.qc.Get(); ok {
 					laneQCs[lane] = qc

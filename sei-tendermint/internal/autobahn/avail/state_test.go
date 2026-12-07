@@ -163,7 +163,7 @@ func TestPrune_AnchorEpochDropsClosedLane(t *testing.T) {
 		lane0 := state.LocalLane().OrPanic("genesis")
 		sub := state.SubscribeLaneProposals(lane0, 0)
 
-		if err := registry.TestPushEpoch(0, map[types.PublicKey]uint64{b.Public(): 1}); err != nil {
+		if err := registry.PushEpoch(0, map[types.PublicKey]uint64{b.Public(): 1}); err != nil {
 			return err
 		}
 		epLeave := registry.MustEpoch(2)
@@ -964,7 +964,7 @@ func TestFullCommitQCCollectsPreviousEpochVotes(t *testing.T) {
 		for _, key := range newKeys {
 			weights[key.Public()] = 1
 		}
-		require.NoError(t, registry.TestPushEpoch(0, weights))
+		require.NoError(t, registry.PushEpoch(0, weights))
 		ep, next := registry.MustEpoch(1), registry.MustEpoch(2)
 		ds := newTestDataStateAtRoad(t, rng, registry, keys, registry.LastRoad(1)-1)
 		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds))
@@ -1132,7 +1132,7 @@ func deriveEpochs(t *testing.T, registry *epoch.TestRegistry, keys []types.Secre
 		weights[key.Public()] = 1000
 	}
 	for idx := types.EpochIndex(2); idx <= through; idx++ {
-		require.NoError(t, registry.TestPushEpoch(idx-2, weights))
+		require.NoError(t, registry.PushEpoch(idx-2, weights))
 		epochs = append(epochs, registry.MustEpoch(idx))
 	}
 	return epochs
@@ -1216,7 +1216,7 @@ func TestPushVoteWaitsForAnchorEpoch(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 1)
 		joiner := types.GenSecretKey(rng)
-		require.NoError(t, registry.TestPushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1, joiner.Public(): 1}))
+		require.NoError(t, registry.PushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1, joiner.Public(): 1}))
 		ep := registry.MustEpoch(2)
 		state := utils.OrPanic1(NewState(&Config{Key: joiner, PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})))
 		defer func() { require.NoError(t, state.Close()) }()
@@ -1265,7 +1265,7 @@ func TestBlockVotes_EpochAdvance(t *testing.T) {
 	for _, key := range newKeys {
 		weights[key.Public()] = 1
 	}
-	require.NoError(t, registry.TestPushEpoch(0, weights))
+	require.NoError(t, registry.PushEpoch(0, weights))
 	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})))
 	defer func() { require.NoError(t, state.Close()) }()
 	lane := state.LocalLane().OrPanic("lane")
@@ -1311,7 +1311,7 @@ func TestEpochPruningUnblocksVoteAndHeaderWaits(t *testing.T) {
 		defer func() { require.NoError(t, state.Close()) }()
 		lane := state.LocalLane().OrPanic("lane")
 		first := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
-		future := types.NewLaneBlock(lane, types.LaneHeight(ep.Params().LaneBuffer()), types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng)).Header()
+		future := types.NewLaneBlock(lane, types.LaneHeight(ep.Params().LaneBufferCap()), types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng)).Header()
 		vote := keys[0].Sign(types.NewLaneVote(ep.EpochIndex(), future))
 		var oldVotes *queue[types.LaneHeight, *blockVotes]
 		for inner := range state.inner.Lock() {
@@ -1474,11 +1474,19 @@ func TestLaneCapacityWaitKeepsEpochParams(t *testing.T) {
 		t.Run(fmt.Sprintf("remote=%v", remote), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rng := utils.TestRng()
-				params := types.NewEpochParams(108_000, 1500*time.Millisecond, time.Second, 2, 8)
+				params := utils.OrPanic1(types.EpochParamsBuilder{
+					EpochLength:   108_000,
+					ViewTimeout:   1500 * time.Millisecond,
+					RoadInterval:  time.Second,
+					LaneRangeCap:  2,
+					LaneBufferCap: 8,
+				}.Build())
 				registry, keys := epoch.GenRegistryWithParams(rng, 1, params)
 				weights := map[types.PublicKey]uint64{keys[0].Public(): 1}
-				params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), params.RoadInterval(), params.LaneOverload(), 3)
-				require.NoError(t, registry.TestPushEpochWithParams(0, weights, params))
+				paramsBuilder := params.ToBuilder()
+				paramsBuilder.LaneBufferCap = 3
+				params = utils.OrPanic1(paramsBuilder.Build())
+				require.NoError(t, registry.PushEpochWithParams(0, weights, params))
 				state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})))
 				defer func() { require.NoError(t, state.Close()) }()
 				lane := state.LocalLane().OrPanic("lane")
@@ -1512,8 +1520,11 @@ func TestLaneCapacityWaitKeepsEpochParams(t *testing.T) {
 					if done || state.NextBlock(lane) != 8 {
 						return fmt.Errorf("accepted a block above the smaller epoch buffer")
 					}
-					params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), params.RoadInterval(), 10, 10)
-					if err := registry.TestPushEpochWithParams(1, weights, params); err != nil {
+					paramsBuilder := params.ToBuilder()
+					paramsBuilder.LaneRangeCap = 10
+					paramsBuilder.LaneBufferCap = 10
+					params = utils.OrPanic1(paramsBuilder.Build())
+					if err := registry.PushEpochWithParams(1, weights, params); err != nil {
 						return err
 					}
 					if err := TestAdvanceToEpoch(ctx, state, keys, registry, 3); err != nil {
@@ -1536,10 +1547,18 @@ func TestLaneCapacityWaitKeepsEpochParams(t *testing.T) {
 func TestProduceLocalBlockAllowsCapacityShrinkAfterWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rng := utils.TestRng()
-		params := types.NewEpochParams(108_000, 1500*time.Millisecond, time.Second, 1, 4)
+		params := utils.OrPanic1(types.EpochParamsBuilder{
+			EpochLength:   108_000,
+			ViewTimeout:   1500 * time.Millisecond,
+			RoadInterval:  time.Second,
+			LaneRangeCap:  1,
+			LaneBufferCap: 4,
+		}.Build())
 		registry, keys := epoch.GenRegistryWithParams(rng, 1, params)
-		params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), params.RoadInterval(), params.LaneOverload(), 2)
-		require.NoError(t, registry.TestPushEpochWithParams(0, map[types.PublicKey]uint64{keys[0].Public(): 1}, params))
+		paramsBuilder := params.ToBuilder()
+		paramsBuilder.LaneBufferCap = 2
+		params = utils.OrPanic1(paramsBuilder.Build())
+		require.NoError(t, registry.PushEpochWithParams(0, map[types.PublicKey]uint64{keys[0].Public(): 1}, params))
 		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})))
 		defer func() { require.NoError(t, state.Close()) }()
 		lane := state.LocalLane().OrPanic("lane")

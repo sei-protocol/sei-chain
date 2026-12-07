@@ -50,7 +50,7 @@ func GenRegistryWithParams(rng utils.Rng, size int, params *types.EpochParams) (
 func GenRegistryThrough(rng utils.Rng, size int, last types.EpochIndex) (*TestRegistry, []types.SecretKey) {
 	registry, sks, weights := genRegistry(rng, size, types.DefaultEpochParams())
 	for target := types.EpochIndex(2); target <= last; target++ {
-		utils.OrPanic(registry.TestTryPushEpoch(registry.LastRoad(target-2), weights))
+		utils.OrPanic(registry.TryPushEpoch(registry.LastRoad(target-2), weights))
 	}
 	return registry, sks
 }
@@ -59,8 +59,12 @@ func GenRegistryThrough(rng utils.Rng, size int, last types.EpochIndex) (*TestRe
 // committee, with epoch 0 starting at firstRoad and each epoch lasting length roads.
 // Intended for use in tests only.
 func TestGenesisRegistry(committee *types.Committee, firstRoad, length types.RoadHeight) (*TestRegistry, error) {
-	params := types.DefaultEpochParams()
-	params = types.NewEpochParams(length, params.ViewTimeout(), params.RoadInterval(), params.LaneOverload(), params.LaneBuffer())
+	paramsBuilder := types.DefaultEpochParams().ToBuilder()
+	paramsBuilder.EpochLength = length
+	params, err := paramsBuilder.Build()
+	if err != nil {
+		return nil, err
+	}
 	return TestGenesisRegistryWithParams(committee, firstRoad, params)
 }
 
@@ -90,13 +94,13 @@ func genRegistry(rng utils.Rng, size int, params *types.EpochParams) (*TestRegis
 	return registry, sks, weights
 }
 
-// TestTryPushEpoch derives the next epoch when road is the road before the boundary of the newest
+// TryPushEpoch derives the next epoch when road is the road before the boundary of the newest
 // epoch, and publishes it. Other roads are ignored. Intended for use in tests only.
-func (r *TestRegistry) TestTryPushEpoch(road types.RoadHeight, weights map[types.PublicKey]uint64) error {
-	return r.testTryPushEpoch(road, weights, utils.None[*types.EpochParams]())
+func (r *TestRegistry) TryPushEpoch(road types.RoadHeight, weights map[types.PublicKey]uint64) error {
+	return r.tryPushEpoch(road, weights, utils.None[*types.EpochParams]())
 }
 
-func (r *TestRegistry) testTryPushEpoch(road types.RoadHeight, weights map[types.PublicKey]uint64, override utils.Option[*types.EpochParams]) error {
+func (r *TestRegistry) tryPushEpoch(road types.RoadHeight, weights map[types.PublicKey]uint64, override utils.Option[*types.EpochParams]) error {
 	for state := range r.state.Lock() {
 		next, err := state.registry.Advance(road, weights)
 		if err != nil {
@@ -124,15 +128,15 @@ func (r *TestRegistry) testTryPushEpoch(road types.RoadHeight, weights map[types
 	panic("unreachable")
 }
 
-// TestPushEpoch derives C_{endEpoch+2} from weights and publishes it.
+// PushEpoch derives C_{endEpoch+2} from weights and publishes it.
 // Intended for use in tests only.
-func (r *TestRegistry) TestPushEpoch(endEpoch types.EpochIndex, weights map[types.PublicKey]uint64) error {
-	return r.TestTryPushEpoch(r.LastRoad(endEpoch), weights)
+func (r *TestRegistry) PushEpoch(endEpoch types.EpochIndex, weights map[types.PublicKey]uint64) error {
+	return r.TryPushEpoch(r.LastRoad(endEpoch), weights)
 }
 
-// TestPushEpochWithParams derives an epoch using weights and params for tests.
-func (r *TestRegistry) TestPushEpochWithParams(endEpoch types.EpochIndex, weights map[types.PublicKey]uint64, params *types.EpochParams) error {
-	return r.testTryPushEpoch(r.LastRoad(endEpoch), weights, utils.Some(params))
+// PushEpochWithParams derives an epoch using weights and params for tests.
+func (r *TestRegistry) PushEpochWithParams(endEpoch types.EpochIndex, weights map[types.PublicKey]uint64, params *types.EpochParams) error {
+	return r.tryPushEpoch(r.LastRoad(endEpoch), weights, utils.Some(params))
 }
 
 // LastRoad returns the last road height of epoch idx, which may be past the retained window.

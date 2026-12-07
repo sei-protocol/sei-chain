@@ -27,7 +27,9 @@ func newVerifyTest(t *testing.T, rng utils.Rng) *verifyTest {
 		weights[keys[i].Public()] = 1
 	}
 	epochParams := types.DefaultEpochParams()
-	epochParams = types.NewEpochParams(10, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	epochParamsBuilder := epochParams.ToBuilder()
+	epochParamsBuilder.EpochLength = 10
+	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
 	registry, err := types.GenesisRegistry(weights, verifyRoad, epochParams)
 	require.NoError(t, err)
 	return &verifyTest{rng: rng, keys: keys, registry: registry}

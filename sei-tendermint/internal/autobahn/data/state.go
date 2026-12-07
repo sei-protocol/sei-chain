@@ -318,7 +318,7 @@ func (s *State) PushPartialBlock(ctx context.Context, qc *types.FullCommitQC, bl
 	if !ok {
 		return nil
 	}
-	laneBlockCapacity := epoch.MaxBufferedLaneBlocks()
+	laneBlockCapacity := epoch.TotalLaneBufferCap()
 	var parent utils.Option[*types.CommitQC]
 	nextFullBlock, nextPartialBlock, err := func() (types.RoadHeight, types.RoadHeight, error) {
 		for inner, ctrl := range s.inner.Lock() {

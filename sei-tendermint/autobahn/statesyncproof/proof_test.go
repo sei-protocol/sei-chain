@@ -145,11 +145,11 @@ func TestDecodeRejectsTooManyLaneBlocks(t *testing.T) {
 		return msg
 	}
 
-	_, err := protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(types.MaxValidators * types.MaxLaneOverload)))
+	_, err := protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(types.MaxValidators * types.MaxLaneRangeCap)))
 	require.NoError(t, err)
-	_, err = protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(types.MaxValidators*types.MaxLaneOverload + 1)))
+	_, err = protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(types.MaxValidators*types.MaxLaneRangeCap + 1)))
 	require.Error(t, err)
-	_, err = Decode(frame(laneBlocks(types.MaxValidators*types.MaxLaneOverload+1)), 0)
+	_, err = Decode(frame(laneBlocks(types.MaxValidators*types.MaxLaneRangeCap+1)), 0)
 	require.Error(t, err)
 }
 

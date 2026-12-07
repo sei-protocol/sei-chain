@@ -33,10 +33,6 @@ type testNode struct {
 	service   *Service
 }
 
-func defaultViewTimeout(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
-	return utils.Sleep(ctx, time.Hour)
-}
-
 func newTestNode(t testing.TB, registry *epoch.TestRegistry, cfg *consensus.Config) *testNode {
 	cfg.PersistentStateDir = utils.None[string]()
 	store := blockstore.NewTestStore(t)
@@ -83,7 +79,7 @@ func (e *testEnv) AddNode(t testing.TB, key types.SecretKey) *testNode {
 		Key: key,
 		ViewTimeout: func(ctx context.Context, spec types.ConsensusSpec, view types.View) error {
 			if _, ok := e.nodes[spec.Epoch.Committee().Leader(view)]; ok {
-				return utils.Sleep(ctx, time.Hour)
+				return consensus.TestViewTimeout(ctx, spec, view)
 			}
 			return nil
 		},
@@ -394,10 +390,16 @@ func TestBlockFetcherBoundsParallelismWithOvershoot(t *testing.T) {
 		t.Run(fmt.Sprintf("validators=%d/buffer=%d", tc.validators, tc.buffer), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rng := utils.TestRng()
-				params := types.NewEpochParams(108_000, 1500*time.Millisecond, time.Second, 10, tc.buffer)
+				params := utils.OrPanic1(types.EpochParamsBuilder{
+					EpochLength:   108_000,
+					ViewTimeout:   1500 * time.Millisecond,
+					RoadInterval:  time.Second,
+					LaneRangeCap:  10,
+					LaneBufferCap: tc.buffer,
+				}.Build())
 				registry, keys := epoch.GenRegistryWithParams(rng, tc.validators, params)
 				ep := registry.MustEpoch(0)
-				limit := utils.Clamp[int](ep.MaxBufferedLaneBlocks())
+				limit := utils.Clamp[int](ep.TotalLaneBufferCap())
 				state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
 				service := NewFullNodeService(state)
 				prev := utils.None[*types.CommitQC]()
@@ -460,10 +462,18 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rng := utils.TestRng()
 		committee, keys := types.GenCommittee(rng, 2)
-		params := types.NewEpochParams(108_000, 1500*time.Millisecond, time.Second, 1, 1)
-		params = types.NewEpochParams(1, params.ViewTimeout(), params.RoadInterval(), params.LaneOverload(), params.LaneBuffer())
+		params := utils.OrPanic1(types.EpochParamsBuilder{
+			EpochLength:   108_000,
+			ViewTimeout:   1500 * time.Millisecond,
+			RoadInterval:  time.Second,
+			LaneRangeCap:  1,
+			LaneBufferCap: 1,
+		}.Build())
+		paramsBuilder := params.ToBuilder()
+		paramsBuilder.EpochLength = 1
+		params = utils.OrPanic1(paramsBuilder.Build())
 		registry := utils.OrPanic1(epoch.TestGenesisRegistryWithParams(committee, 1, params))
-		require.NoError(t, registry.TestPushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1}))
+		require.NoError(t, registry.PushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1}))
 		state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
 		service := NewFullNodeService(state)
 		lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")

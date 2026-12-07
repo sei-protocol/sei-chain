@@ -153,11 +153,6 @@ func checkEpochs(epochs []*Epoch) error {
 	if len(epochs) == 0 {
 		return errors.New("no epochs")
 	}
-	for _, e := range epochs {
-		if err := e.Params().Validate(); err != nil {
-			return err
-		}
-	}
 	for i := 1; i < len(epochs); i++ {
 		prev, cur := epochs[i-1], epochs[i]
 		if cur.EpochIndex() != prev.EpochIndex()+1 {

@@ -36,7 +36,7 @@ func NewRateSpecLimiter() SpecLimiterFunc {
 	//
 	// If lane blocks are not full and consensus is faster than RoadInterval, we target 1 lane block per lane per road block.
 	// If consensus is slower than RoadInterval, it is NOT additionally rate limited.
-	// If traffic exceeds lane block capacity, we get >1 lane blocks per lane per road block, capped by LaneOverload.
+	// If traffic exceeds lane block capacity, we get >1 lane blocks per lane per road block, capped by LaneRangeCap.
 	// We set nontrivial burst to smoothen rate limiting across validators (who rate limit independently).
 	// Keep the bucket across epoch changes so a transition does not grant another burst.
 	limiter := rate.NewLimiter(rate.Inf, 5)

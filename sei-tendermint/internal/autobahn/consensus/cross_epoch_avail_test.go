@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
@@ -33,7 +32,7 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 	// Only byzantine validator can be the leader.
 	viewTimeout := func(ctx context.Context, spec types.ConsensusSpec, view types.View) error {
 		if spec.Epoch.Committee().Leader(view) == keys[3].Public() {
-			return utils.Sleep(ctx, time.Hour)
+			return TestViewTimeout(ctx, spec, view)
 		}
 		return nil
 	}

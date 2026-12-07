@@ -134,11 +134,11 @@ func TestFullCommitQCWireguardAcceptsMaxValidatorsAndHeaders(t *testing.T) {
 	committee, keys := maxValidatorCommittee(t)
 	rng := utils.TestRng()
 	laneRanges := make([]*LaneRange, 0, MaxValidators)
-	headers := make([]*LaneBlockHeader, 0, MaxValidators*MaxLaneOverload)
+	headers := make([]*LaneBlockHeader, 0, MaxValidators*MaxLaneRangeCap)
 	for lane := range committee.Lanes().All() {
 		parentHash := GenLaneBlockHeaderHash(rng)
 		var lastHeader *LaneBlockHeader
-		for height := range LaneHeight(MaxLaneOverload) {
+		for height := range LaneHeight(MaxLaneRangeCap) {
 			lastHeader = NewLaneBlock(lane, height, parentHash, GenPayload(rng)).Header()
 			headers = append(headers, lastHeader)
 			parentHash = lastHeader.Hash()

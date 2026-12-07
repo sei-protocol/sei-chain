@@ -101,11 +101,11 @@ func newMempool(epoch *types.Epoch, lane types.LaneID, n types.LaneHeight) *memp
 }
 
 func (m *mempoolInner) IsFull() bool {
-	return uint64(m.next-m.first) >= m.epoch.Params().LaneBuffer() && len(m.nextBlock.txs) > 0
+	return uint64(m.next-m.first) >= m.epoch.Params().LaneBufferCap() && len(m.nextBlock.txs) > 0
 }
 
 func (m *mempoolInner) CanSealBlock() bool {
-	return uint64(m.next-m.first) < m.epoch.Params().LaneBuffer() && len(m.nextBlock.txs) > 0
+	return uint64(m.next-m.first) < m.epoch.Params().LaneBufferCap() && len(m.nextBlock.txs) > 0
 }
 
 func (m *mempoolInner) SealBlock() {

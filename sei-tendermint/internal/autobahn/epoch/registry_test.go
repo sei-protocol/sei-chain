@@ -24,7 +24,9 @@ func testWeights(rng utils.Rng, n int) map[types.PublicKey]uint64 {
 func testRegistry(t *testing.T, weights map[types.PublicKey]uint64, length types.RoadHeight) *TestRegistry {
 	t.Helper()
 	epochParams := types.DefaultEpochParams()
-	epochParams = types.NewEpochParams(length, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	epochParamsBuilder := epochParams.ToBuilder()
+	epochParamsBuilder.EpochLength = length
+	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
 	registry, err := types.GenesisRegistry(weights, testFirstRoad, epochParams)
 	require.NoError(t, err)
 	return newTestRegistry(registry)
@@ -34,7 +36,9 @@ func TestGenesisRegistryHoldsEpochsZeroAndOne(t *testing.T) {
 	rng := utils.TestRng()
 	weights := testWeights(rng, 3)
 	epochParams := types.DefaultEpochParams()
-	epochParams = types.NewEpochParams(10, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	epochParamsBuilder := epochParams.ToBuilder()
+	epochParamsBuilder.EpochLength = 10
+	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
 	registry, err := types.GenesisRegistry(weights, testFirstRoad, epochParams)
 	require.NoError(t, err)
 	epochs := registry.Epochs()
@@ -46,13 +50,7 @@ func TestGenesisRegistryHoldsEpochsZeroAndOne(t *testing.T) {
 }
 
 func TestGenesisRegistryRejects(t *testing.T) {
-	epochParams := types.DefaultEpochParams()
-	epochParams = types.NewEpochParams(0, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
-	_, err := types.GenesisRegistry(testWeights(utils.TestRng(), 1), testFirstRoad, epochParams)
-	require.Error(t, err)
-	epochParams = types.DefaultEpochParams()
-	epochParams = types.NewEpochParams(10, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
-	_, err = types.GenesisRegistry(map[types.PublicKey]uint64{}, testFirstRoad, epochParams)
+	_, err := types.GenesisRegistry(map[types.PublicKey]uint64{}, testFirstRoad, types.DefaultEpochParams())
 	require.Error(t, err)
 }
 
@@ -60,7 +58,9 @@ func TestAdvanceOnlyDerivesAtTheRoadBeforeTheBoundary(t *testing.T) {
 	rng := utils.TestRng()
 	weights := testWeights(rng, 3)
 	epochParams := types.DefaultEpochParams()
-	epochParams = types.NewEpochParams(10, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	epochParamsBuilder := epochParams.ToBuilder()
+	epochParamsBuilder.EpochLength = 10
+	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
 	registry := utils.OrPanic1(types.GenesisRegistry(weights, testFirstRoad, epochParams))
 	// Epoch 2 is derived at LastRoad(0) = 10, the road before epoch 1's boundary.
 	for road := types.RoadHeight(1); road < 10; road++ {
@@ -87,7 +87,7 @@ func TestAdvanceKeepsTheThreeNewestEpochs(t *testing.T) {
 	weights := testWeights(rng, 3)
 	r := testRegistry(t, weights, 10)
 	for target := types.EpochIndex(2); target <= 5; target++ {
-		require.NoError(t, r.TestPushEpoch(target-2, weights))
+		require.NoError(t, r.PushEpoch(target-2, weights))
 	}
 	epochs := r.Epochs()
 	require.Len(t, epochs, 3)
@@ -99,7 +99,9 @@ func TestAdvanceRejects(t *testing.T) {
 	rng := utils.TestRng()
 	weights := testWeights(rng, 3)
 	epochParams := types.DefaultEpochParams()
-	epochParams = types.NewEpochParams(10, epochParams.ViewTimeout(), epochParams.RoadInterval(), epochParams.LaneOverload(), epochParams.LaneBuffer())
+	epochParamsBuilder := epochParams.ToBuilder()
+	epochParamsBuilder.EpochLength = 10
+	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
 	registry := utils.OrPanic1(types.GenesisRegistry(weights, testFirstRoad, epochParams))
 	_, err := registry.Advance(11, weights)
 	require.Error(t, err)

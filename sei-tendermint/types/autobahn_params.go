@@ -13,10 +13,10 @@ type AutobahnParams struct {
 	ViewTimeout utils.Option[jsonutil.Duration] `json:"view_timeout,omitzero"`
 	// RoadInterval is the target interval between road blocks and non-full lane blocks.
 	RoadInterval utils.Option[jsonutil.Duration] `json:"road_interval,omitzero"`
-	// LaneOverload is the maximum lane-block advance per lane in a road block.
-	LaneOverload utils.Option[jsonutil.Uint64] `json:"lane_overload,omitzero"`
-	// LaneBuffer is the maximum number of buffered blocks per lane.
-	LaneBuffer utils.Option[jsonutil.Uint64] `json:"lane_buffer,omitzero"`
+	// LaneRangeCap is the maximum lane-block advance per lane in a road block.
+	LaneRangeCap utils.Option[jsonutil.Uint64] `json:"lane_range_cap,omitzero"`
+	// LaneBufferCap is the maximum number of buffered blocks per lane.
+	LaneBufferCap utils.Option[jsonutil.Uint64] `json:"lane_buffer_cap,omitzero"`
 	// EpochLength is the number of road blocks per epoch.
 	EpochLength utils.Option[jsonutil.Uint64] `json:"epoch_length,omitzero"`
 	// Deprecated: use RoadInterval. This field is ignored.
@@ -26,18 +26,19 @@ type AutobahnParams struct {
 }
 
 // GetEpochParams returns the effective epoch consensus parameters.
-func (p AutobahnParams) GetEpochParams() *atypes.EpochParams {
+func (p AutobahnParams) GetEpochParams() (*atypes.EpochParams, error) {
 	defaults := atypes.DefaultEpochParams()
-	return atypes.NewEpochParams(
-		atypes.RoadHeight(p.EpochLength.Or(jsonutil.Uint64(defaults.EpochLength()))),
-		p.ViewTimeout.Or(jsonutil.Duration(defaults.ViewTimeout())).Duration(),
-		p.RoadInterval.Or(jsonutil.Duration(defaults.RoadInterval())).Duration(),
-		uint64(p.LaneOverload.Or(jsonutil.Uint64(defaults.LaneOverload()))),
-		uint64(p.LaneBuffer.Or(jsonutil.Uint64(defaults.LaneBuffer()))),
-	)
+	return atypes.EpochParamsBuilder{
+		EpochLength:   atypes.RoadHeight(p.EpochLength.Or(jsonutil.Uint64(defaults.EpochLength()))),
+		ViewTimeout:   p.ViewTimeout.Or(jsonutil.Duration(defaults.ViewTimeout())).Duration(),
+		RoadInterval:  p.RoadInterval.Or(jsonutil.Duration(defaults.RoadInterval())).Duration(),
+		LaneRangeCap:  uint64(p.LaneRangeCap.Or(jsonutil.Uint64(defaults.LaneRangeCap()))),
+		LaneBufferCap: uint64(p.LaneBufferCap.Or(jsonutil.Uint64(defaults.LaneBufferCap()))),
+	}.Build()
 }
 
 // Validate checks the effective Autobahn parameters and their timing constraints.
 func (p AutobahnParams) Validate() error {
-	return p.GetEpochParams().Validate()
+	_, err := p.GetEpochParams()
+	return err
 }

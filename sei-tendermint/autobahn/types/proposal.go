@@ -207,8 +207,8 @@ func buildProposal(
 				return nil, fmt.Errorf("laneQC %v for lane %v", lQC.Header().Lane(), lane)
 			}
 			laneRange := NewLaneRange(lane, first, utils.Some(lQC.Header()))
-			if got := laneRange.Len(); got > viewSpec.Epoch.Params().LaneOverload() {
-				return nil, fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", lane, got, viewSpec.Epoch.Params().LaneOverload())
+			if got := laneRange.Len(); got > viewSpec.Epoch.Params().LaneRangeCap() {
+				return nil, fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", lane, got, viewSpec.Epoch.Params().LaneRangeCap())
 			}
 			laneRanges = append(laneRanges, laneRange)
 		} else {

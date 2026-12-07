@@ -32,7 +32,7 @@ func TestAvailClientServer(t *testing.T) {
 		nodes = append(nodes, env.AddNode(t, key))
 	}
 
-	totalBlocks := 3 * int(types.DefaultEpochParams().LaneBuffer())
+	totalBlocks := 3 * int(types.DefaultEpochParams().LaneBufferCap())
 	firstBlock := nodes[0].data.Anchor().Load().Epochs[0].RoadRange().First
 	if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		t.Log("Spawn network.")
@@ -52,7 +52,7 @@ func TestAvailClientServer(t *testing.T) {
 		corrupt := newTestNode(t, registry, &consensus.Config{
 			SpecLimiter: consensus.TestSpecLimiter(),
 			Key:         activeKeys[0],
-			ViewTimeout: defaultViewTimeout,
+			ViewTimeout: consensus.TestViewTimeout,
 		})
 		corruptAvail := corrupt.consensus.Avail()
 		a2 := nodes[2].consensus.Avail()
@@ -63,7 +63,7 @@ func TestAvailClientServer(t *testing.T) {
 				return utils.IgnoreCancel(fmt.Errorf("a2.Block(lane0, 0): %w", err))
 			}
 			// Corrupt is never Run, so keep its production within the initial window.
-			for range types.DefaultEpochParams().LaneBuffer() {
+			for range types.DefaultEpochParams().LaneBufferCap() {
 				n := corruptAvail.NextBlock(lane0)
 				b, err := corruptAvail.ProduceLocalBlock(lane0, n, types.GenPayload(corruptRng))
 				if err != nil {

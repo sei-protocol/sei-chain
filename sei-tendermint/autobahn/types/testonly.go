@@ -199,7 +199,7 @@ func GenLaneRangeFor(rng utils.Rng, ep *Epoch) *LaneRange {
 	lanes := ep.Committee().Lanes()
 	lane := lanes.At(rng.Intn(lanes.Len()))
 	first := LaneHeight(0)
-	length := rng.Uint64() % (ep.Params().LaneOverload() + 1)
+	length := rng.Uint64() % (ep.Params().LaneRangeCap() + 1)
 	if length == 0 {
 		return NewLaneRange(lane, first, utils.None[*LaneBlockHeader]())
 	}
@@ -216,7 +216,7 @@ func GenLaneRangeFor(rng utils.Rng, ep *Epoch) *LaneRange {
 func GenLaneRange(rng utils.Rng) *LaneRange {
 	lane := GenLaneID(rng)
 	first := GenLaneHeight(rng)
-	length := rng.Uint64() % (DefaultEpochParams().LaneOverload() + 1)
+	length := rng.Uint64() % (DefaultEpochParams().LaneRangeCap() + 1)
 	if length == 0 {
 		return NewLaneRange(lane, first, utils.None[*LaneBlockHeader]())
 	}

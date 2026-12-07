@@ -291,8 +291,10 @@ func (env *testEnv) Run(ctx context.Context) error {
 
 func newTestEnv(t testing.TB, rng utils.Rng, cfg *Config, app accountApp) *testEnv {
 	params := types.DefaultEpochParams()
-	params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), time.Hour, params.LaneOverload(), params.LaneBuffer())
-	params = types.NewEpochParams(params.EpochLength(), 2*time.Hour, params.RoadInterval(), params.LaneOverload(), params.LaneBuffer())
+	paramsBuilder := params.ToBuilder()
+	paramsBuilder.RoadInterval = time.Hour
+	paramsBuilder.ViewTimeout = 2 * time.Hour
+	params = utils.OrPanic1(paramsBuilder.Build())
 	return newTestEnvWithParams(t, rng, cfg, app, params)
 }
 
@@ -310,10 +312,8 @@ func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp
 		SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
 			return consensusState.Avail().TestWaitForLaneQCs(ctx, spec)
 		},
-		Key: keys[0],
-		ViewTimeout: func(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
-			return utils.Sleep(ctx, time.Hour)
-		},
+		Key:         keys[0],
+		ViewTimeout: consensus.TestViewTimeout,
 
 		PersistentStateDir: utils.None[string](),
 	}, dataState))
@@ -800,7 +800,7 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 			return err
 		}
 
-		if err := registry.TestPushEpoch(0, map[types.PublicKey]uint64{b.Public(): 1}); err != nil {
+		if err := registry.PushEpoch(0, map[types.PublicKey]uint64{b.Public(): 1}); err != nil {
 			return err
 		}
 		epLeave := registry.MustEpoch(2)
@@ -825,7 +825,7 @@ func TestProducer_LeaveCancelsAndRejoinStartsNewLane(t *testing.T) {
 			return fmt.Errorf("InsertTx after leave: got %v, want ErrNotProducing", err)
 		}
 
-		if err := registry.TestPushEpoch(1, map[types.PublicKey]uint64{a.Public(): 1, b.Public(): 1}); err != nil {
+		if err := registry.PushEpoch(1, map[types.PublicKey]uint64{a.Public(): 1, b.Public(): 1}); err != nil {
 			return err
 		}
 		epJoin := registry.MustEpoch(3)
@@ -871,7 +871,7 @@ func (env *testEnv) fullTx(rng utils.Rng, app *testApp) *txSpec {
 // fillMempool pauses execution and fills the active session mempool.
 func (env *testEnv) fillMempool(ctx context.Context, rng utils.Rng, app *testApp) error {
 	env.pauseExecution()
-	for range types.DefaultEpochParams().LaneBuffer() + 1 {
+	for range types.DefaultEpochParams().LaneBufferCap() + 1 {
 		if err := env.state.InsertTx(ctx, env.parseTx(env.fullTx(rng, app).encode())); err != nil {
 			return err
 		}
@@ -1023,7 +1023,13 @@ func TestProducerUsesEpochInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rng := utils.TestRng()
 		app := newTestApp()
-		params := types.NewEpochParams(108_000, 1500*time.Millisecond, 10*time.Millisecond, 2, 8)
+		params := utils.OrPanic1(types.EpochParamsBuilder{
+			EpochLength:   108_000,
+			ViewTimeout:   1500 * time.Millisecond,
+			RoadInterval:  10 * time.Millisecond,
+			LaneRangeCap:  2,
+			LaneBufferCap: 8,
+		}.Build())
 		env := newTestEnvWithParams(t, rng, app.Cfg(), app, params)
 		av := env.consensus.Avail()
 		lane := av.LocalLane().OrPanic("lane")
@@ -1046,55 +1052,5 @@ func TestProducerUsesEpochInterval(t *testing.T) {
 			}
 			return nil
 		}))
-	})
-}
-
-func TestProducerAppliesEpochBufferToExistingMempool(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		rng := utils.TestRng()
-		app := newTestApp()
-		cfg := app.Cfg()
-		cfg.MaxTxsPerBlock = 1
-		params := types.NewEpochParams(108_000, 2*time.Hour, time.Hour, 1, 4)
-		env, registry, keys := newTestEnvN(t, rng, 1, cfg, app, params)
-		params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), params.RoadInterval(), params.LaneOverload(), 2)
-		weights := map[types.PublicKey]uint64{keys[0].Public(): 1}
-		require.NoError(t, registry.TestPushEpochWithParams(0, weights, params))
-		av := env.consensus.Avail()
-		done := false
-		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
-			sc.SpawnBg(func() error { return utils.IgnoreCancel(env.state.Run(ctx)) })
-			if _, err := env.waitForMempool(ctx); err != nil {
-				return err
-			}
-			addr, nonce := app.NewAccount(rng)
-			for i := range uint64(4) {
-				if err := env.state.InsertTx(ctx, env.genTx(rng, addr, nonce+i)); err != nil {
-					return err
-				}
-			}
-			if err := avail.TestAdvanceToEpoch(ctx, av, keys, registry, 2); err != nil {
-				return err
-			}
-			synctest.Wait()
-			tx := env.genTx(rng, addr, nonce+4)
-			sc.Spawn(func() error {
-				if err := env.state.InsertTx(ctx, tx); err != nil {
-					return err
-				}
-				done = true
-				return nil
-			})
-			synctest.Wait()
-			if done {
-				return fmt.Errorf("insert admitted above the smaller epoch buffer")
-			}
-			params = types.NewEpochParams(params.EpochLength(), params.ViewTimeout(), params.RoadInterval(), params.LaneOverload(), 6)
-			if err := registry.TestPushEpochWithParams(1, weights, params); err != nil {
-				return err
-			}
-			return avail.TestAdvanceToEpoch(ctx, av, keys, registry, 3)
-		}))
-		require.True(t, done)
 	})
 }

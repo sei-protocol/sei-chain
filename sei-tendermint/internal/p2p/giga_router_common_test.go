@@ -14,6 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	dbm "github.com/tendermint/tm-db"
@@ -852,7 +854,7 @@ func testRegistryThrough(t *testing.T, genesis map[atypes.PublicKey]uint64, late
 	require.NoError(t, err)
 	for i, weights := range later {
 		// Epoch i+2 is derived when the last road of epoch i is reached.
-		require.NoError(t, registry.TestTryPushEpoch(registry.LastRoad(atypes.EpochIndex(i)), weights))
+		require.NoError(t, registry.TryPushEpoch(registry.LastRoad(atypes.EpochIndex(i)), weights))
 	}
 	return registry
 }
@@ -1286,9 +1288,7 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 			GigaRouterCommonConfig: cfg,
 			ValidatorKey:           keys[1],
 			EVMRPC:                 testEVMRPCURL(),
-			ViewTimeout: func(ctx context.Context, _ atypes.ConsensusSpec, _ atypes.View) error {
-				return utils.Sleep(ctx, time.Hour)
-			},
+			ViewTimeout:            consensus.TestViewTimeout,
 
 			Producer: &producer.Config{
 				MaxGasWantedPerBlock:    1,

@@ -21,6 +21,7 @@ func (*AppProposal) IsHashable()     {}
 func (*Msg) IsHashable()             {}
 func (*Committee) IsHashable()       {}
 func (*Epoch) IsHashable()           {}
+func (*EpochParams) IsHashable()     {}
 func (*EpochRegistry) IsHashable()   {}
 func (*EpochMember) IsHashable()     {}
 func (*Challenge) IsHashable()       {}

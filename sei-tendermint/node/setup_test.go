@@ -193,14 +193,16 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	assert.Len(t, result.ValidatorAddrs, 3)
 	assert.Equal(t, 5*time.Second, result.DialInterval)
 
-	ep := atypes.NewEpoch(0, atypes.OpenRoadRange(), utils.OrPanic1(atypes.NewCommittee(map[atypes.PublicKey]uint64{result.ValidatorKey.Public(): 1})), params.GetEpochParams())
+	ep := atypes.NewEpoch(0, atypes.OpenRoadRange(), utils.OrPanic1(atypes.NewCommittee(map[atypes.PublicKey]uint64{result.ValidatorKey.Public(): 1})), utils.OrPanic1(params.GetEpochParams()))
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ConsensusSpec{Epoch: ep}, atypes.View{}))
 		require.Equal(t, 3*time.Second, time.Since(start))
 	})
 	nextParams := ep.Params()
-	nextParams = atypes.NewEpochParams(nextParams.EpochLength(), 5*time.Second, nextParams.RoadInterval(), nextParams.LaneOverload(), nextParams.LaneBuffer())
+	nextParamsBuilder := nextParams.ToBuilder()
+	nextParamsBuilder.ViewTimeout = 5 * time.Second
+	nextParams = utils.OrPanic1(nextParamsBuilder.Build())
 	next := atypes.NewEpoch(1, atypes.OpenRoadRange(), ep.Committee(), nextParams)
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()

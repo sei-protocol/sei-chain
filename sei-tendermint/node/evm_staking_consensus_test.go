@@ -151,7 +151,7 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	first, err := registry.Epoch(0)
 	require.NoError(t, err)
 
-	require.Equal(t, genDoc.GetAutobahn().GetEpochParams(), first.Params())
+	require.Equal(t, utils.OrPanic1(genDoc.GetAutobahn().GetEpochParams()), first.Params())
 	v.app, v.router, v.blocks, v.firstRoad = app, giga.Common(), manager.BlockStore(), first.RoadRange().First
 	v.run = func(ctx context.Context) error {
 		return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {

@@ -1092,9 +1092,7 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 	cs, err := newState(&Config{
 		SpecLimiter: TestSpecLimiter(),
 		Key:         keys[0],
-		ViewTimeout: func(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
-			return utils.Sleep(ctx, time.Hour)
-		},
+		ViewTimeout: TestViewTimeout,
 
 		PersistentStateDir: utils.Some(dir),
 	}, ds, pers, utils.None[*pb.PersistedInner]())
@@ -1113,9 +1111,7 @@ func newConsensusState(t *testing.T, registry *epoch.TestRegistry, key types.Sec
 	s, err := NewState(&Config{
 		SpecLimiter: TestSpecLimiter(),
 		Key:         key,
-		ViewTimeout: func(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
-			return utils.Sleep(ctx, time.Hour)
-		},
+		ViewTimeout: TestViewTimeout,
 	}, newTestDataState(t, registry))
 	require.NoError(t, err)
 	return s

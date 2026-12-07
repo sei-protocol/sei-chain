@@ -149,7 +149,11 @@ func (*Committee) MaxSize() int {
 }
 
 func (*Epoch) MaxSize() int {
-	return 6291
+	return 6293
+}
+
+func (*EpochParams) MaxSize() int {
+	return 55
 }
 
 func (*StateSyncProof) MaxSize() int {
@@ -453,11 +457,16 @@ func init() {
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Committee]())},
 		3: {MaxCount: 1},
 		4: {MaxCount: 1},
+		5: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*EpochParams]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.EpochParams.
+	runtime.MustRegister[*EpochParams](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1},
+		3: {MaxCount: 1},
+		4: {MaxCount: 1},
 		5: {MaxCount: 1},
-		6: {MaxCount: 1},
-		7: {MaxCount: 1},
-		8: {MaxCount: 1},
-		9: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.StateSyncProof.

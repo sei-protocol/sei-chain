@@ -43,9 +43,17 @@ func TestEpochIsClosed(t *testing.T) {
 func TestEpochParamsPersistAndAdvance(t *testing.T) {
 	rng := utils.TestRng()
 	committee, _ := GenCommittee(rng, 3)
-	params := NewEpochParams(108_000, 2*time.Second, 350*time.Millisecond, 17, 23)
+	params := utils.OrPanic1(EpochParamsBuilder{
+		EpochLength:   108_000,
+		ViewTimeout:   2 * time.Second,
+		RoadInterval:  350 * time.Millisecond,
+		LaneRangeCap:  17,
+		LaneBufferCap: 23,
+	}.Build())
 	weights := weightsOf(committee)
-	params = NewEpochParams(3, params.ViewTimeout(), params.RoadInterval(), params.LaneOverload(), params.LaneBuffer())
+	paramsBuilder := params.ToBuilder()
+	paramsBuilder.EpochLength = 3
+	params = utils.OrPanic1(paramsBuilder.Build())
 	registry, err := GenesisRegistry(weights, 1, params)
 	require.NoError(t, err)
 	next, err := registry.Advance(3, weights)
@@ -58,8 +66,8 @@ func TestEpochParamsPersistAndAdvance(t *testing.T) {
 	for _, e := range restored.Epochs() {
 		require.Equal(t, params, e.Params())
 		require.Equal(t, uint64(params.EpochLength()), e.RoadRange().Len())
-		require.Equal(t, 3*params.LaneOverload(), e.MaxLaneBlocksInProposal())
-		require.Equal(t, 3*params.LaneBuffer(), e.MaxBufferedLaneBlocks())
+		require.Equal(t, 3*params.LaneRangeCap(), e.MaxLaneBlocksInProposal())
+		require.Equal(t, 3*params.LaneBufferCap(), e.TotalLaneBufferCap())
 	}
 }
 
@@ -70,20 +78,21 @@ func TestEpochDecodeRejectsInvalidParams(t *testing.T) {
 		name   string
 		change func(*pb.Epoch)
 	}{
-		{"missing epoch length", func(p *pb.Epoch) { p.EpochLength = nil }},
-		{"zero epoch length", func(p *pb.Epoch) { p.EpochLength = new(uint64(0)) }},
-		{"missing view timeout", func(p *pb.Epoch) { p.ViewTimeout = nil }},
-		{"zero view timeout", func(p *pb.Epoch) { p.ViewTimeout = new(int64(0)) }},
-		{"negative view timeout", func(p *pb.Epoch) { p.ViewTimeout = new(int64(-1)) }},
-		{"road interval reaches view timeout", func(p *pb.Epoch) { p.ViewTimeout = p.RoadInterval }},
-		{"missing interval", func(p *pb.Epoch) { p.RoadInterval = nil }},
-		{"zero interval", func(p *pb.Epoch) { p.RoadInterval = new(int64(0)) }},
-		{"negative interval", func(p *pb.Epoch) { p.RoadInterval = new(int64(-1)) }},
-		{"missing overload", func(p *pb.Epoch) { p.LaneOverload = nil }},
-		{"zero overload", func(p *pb.Epoch) { p.LaneOverload = new(uint64(0)) }},
-		{"overload above cap", func(p *pb.Epoch) { p.LaneOverload = new(uint64(MaxLaneOverload + 1)) }},
-		{"missing buffer", func(p *pb.Epoch) { p.LaneBuffer = nil }},
-		{"buffer below overload", func(p *pb.Epoch) { p.LaneBuffer = new(uint64(1)) }},
+		{"missing params", func(p *pb.Epoch) { p.Params = nil }},
+		{"missing epoch length", func(p *pb.Epoch) { p.Params.EpochLength = nil }},
+		{"zero epoch length", func(p *pb.Epoch) { p.Params.EpochLength = new(uint64(0)) }},
+		{"missing view timeout", func(p *pb.Epoch) { p.Params.ViewTimeout = nil }},
+		{"zero view timeout", func(p *pb.Epoch) { p.Params.ViewTimeout = new(int64(0)) }},
+		{"negative view timeout", func(p *pb.Epoch) { p.Params.ViewTimeout = new(int64(-1)) }},
+		{"road interval reaches view timeout", func(p *pb.Epoch) { p.Params.ViewTimeout = p.Params.RoadInterval }},
+		{"missing interval", func(p *pb.Epoch) { p.Params.RoadInterval = nil }},
+		{"zero interval", func(p *pb.Epoch) { p.Params.RoadInterval = new(int64(0)) }},
+		{"negative interval", func(p *pb.Epoch) { p.Params.RoadInterval = new(int64(-1)) }},
+		{"missing overload", func(p *pb.Epoch) { p.Params.LaneRangeCap = nil }},
+		{"zero overload", func(p *pb.Epoch) { p.Params.LaneRangeCap = new(uint64(0)) }},
+		{"overload above cap", func(p *pb.Epoch) { p.Params.LaneRangeCap = new(uint64(MaxLaneRangeCap + 1)) }},
+		{"missing buffer", func(p *pb.Epoch) { p.Params.LaneBufferCap = nil }},
+		{"buffer below overload", func(p *pb.Epoch) { p.Params.LaneBufferCap = new(uint64(1)) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := EpochConv.Encode(ep)
@@ -94,17 +103,35 @@ func TestEpochDecodeRejectsInvalidParams(t *testing.T) {
 	}
 }
 
-func TestEpochAcceptsLaneOverloadForMaxValidators(t *testing.T) {
+func TestEpochAcceptsLaneRangeCapForMaxValidators(t *testing.T) {
 	rng := utils.TestRng()
 	committee, _ := GenCommittee(rng, MaxValidators)
 	params := DefaultEpochParams()
-	params = NewEpochParams(params.EpochLength(), params.ViewTimeout(), params.RoadInterval(), MaxLaneOverload, params.LaneBuffer())
-	params = NewEpochParams(3, params.ViewTimeout(), params.RoadInterval(), params.LaneOverload(), params.LaneBuffer())
+	paramsBuilder := params.ToBuilder()
+	paramsBuilder.LaneRangeCap = MaxLaneRangeCap
+	paramsBuilder.EpochLength = 3
+	params = utils.OrPanic1(paramsBuilder.Build())
 	registry, err := GenesisRegistry(weightsOf(committee), 1, params)
 	require.NoError(t, err)
 	e := registry.Epochs()[0]
-	require.Equal(t, uint64(MaxValidators*MaxLaneOverload), e.MaxLaneBlocksInProposal())
+	require.Equal(t, uint64(MaxValidators*MaxLaneRangeCap), e.MaxLaneBlocksInProposal())
 	restored, err := EpochConv.Decode(EpochConv.Encode(e))
 	require.NoError(t, err)
 	require.Equal(t, params, restored.Params())
+}
+
+func TestEpochParamsBuilder(t *testing.T) {
+	original := DefaultEpochParams()
+	builder := original.ToBuilder()
+	builder.EpochLength = 7
+	params, err := builder.Build()
+	require.NoError(t, err)
+	require.Equal(t, builder, params.ToBuilder())
+	require.Equal(t, RoadHeight(7), params.EpochLength())
+	require.Equal(t, RoadHeight(108_000), original.EpochLength())
+
+	builder.EpochLength = 0
+	_, err = builder.Build()
+	require.Error(t, err)
+	require.Equal(t, RoadHeight(7), params.EpochLength())
 }
