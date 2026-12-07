@@ -161,7 +161,7 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			require.Zero(t, store.reads)
 			// Gas lookup also skips decoding transactions for unavailable heights.
 			block.Txs[99] = abevm.RawTx("invalid transaction")
-			gas, err := blockGasUsed(t.Context(), store, block)
+			gas, _, err := blockTotals(t.Context(), store, block)
 			require.NoError(t, err)
 			require.Zero(t, gas)
 		})
