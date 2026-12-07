@@ -48,9 +48,6 @@ type StorageConfig struct {
 	// logs and fee history from. When false the node starts no EVM RPC, and refuses to start while a
 	// receipt store with history is on disk: move that directory away first.
 	Receipts bool `mapstructure:"receipts"`
-	// ReceiptWriteCacheBytes is the size of the receipt store's LittDB write cache, which serves recently written
-	// receipts from memory. 0 disables it.
-	ReceiptWriteCacheBytes uint64 `mapstructure:"receipt_write_cache_bytes"`
 	// RollbackWindow is how many blocks behind head the node must remain able to roll back to.
 	RollbackWindow uint64 `mapstructure:"rollback_window"`
 	// LookbackWindow is how many queryable blocks are kept below the rollback window; -1 keeps all.
@@ -65,9 +62,6 @@ type StorageConfig struct {
 	BlockDBRetention time.Duration `mapstructure:"block_db_retention"`
 	// BlockDBGCPeriod is how often BlockDB garbage collection runs once data is eligible.
 	BlockDBGCPeriod time.Duration `mapstructure:"block_db_gc_period"`
-	// BlockDBWriteCacheBytes is the size of BlockDB's LittDB write cache, which serves recently
-	// written records from memory. 0 disables it.
-	BlockDBWriteCacheBytes uint64 `mapstructure:"block_db_write_cache_bytes"`
 }
 
 // ExecutionConfig is the [giga.execution] sub-table: how the EVM-only executor runs blocks.
@@ -261,14 +255,18 @@ type ArchiveConfig struct {
 // Enabled reports whether an archive is configured.
 func (c ArchiveConfig) Enabled() bool { return c.ClickHouseAddr != "" }
 
-// DataLakeConfig is the [giga.data_lake] sub-table: the bucket every data lake of this node keeps its
-// stores in.
+// DataLakeConfig is the [giga.data_lake] sub-table: which data lake stores this node writes, and the bucket
+// they are kept in.
 type DataLakeConfig struct {
-	// Enabled writes the records of this node's stores to their data lakes in BucketURL. A validator refuses to
-	// start with it set.
+	// Enabled writes each data lake store whose switch is set. When it is not set, no data lake store is written.
+	// A validator refuses to start with it set.
 	Enabled bool `mapstructure:"enabled"`
-	// BucketURL is the URL of the bucket. Its scheme selects the storage service.
+	// BucketURL is the URL of the bucket every data lake store is kept in. Its scheme selects the storage service.
 	BucketURL string `mapstructure:"bucket_url"`
+	// StoreBlocks writes the block store's blocks.
+	StoreBlocks bool `mapstructure:"store_blocks"`
+	// StoreAppQCs writes the block store's AppQCs.
+	StoreAppQCs bool `mapstructure:"store_app_qcs"`
 }
 
 // DefaultConfig is what a Giga node runs when the section is absent. Storage defaults are the
@@ -317,6 +315,11 @@ var DefaultConfig = Config{
 		Database: "sei_archive",
 		User:     "default",
 	},
+	DataLake: DataLakeConfig{
+		Enabled:     false,
+		StoreBlocks: true,
+		StoreAppQCs: true,
+	},
 }
 
 func defaultStorageConfig() StorageConfig {
@@ -325,7 +328,6 @@ func defaultStorageConfig() StorageConfig {
 	return StorageConfig{
 		Mode:                    StorageModeAuto,
 		Receipts:                true,
-		ReceiptWriteCacheBytes:  0,
 		RollbackWindow:          gc.RollbackWindow,
 		LookbackWindow:          gc.LookbackWindow,
 		PruneInterval:           gc.PruneInterval,
@@ -333,7 +335,6 @@ func defaultStorageConfig() StorageConfig {
 		CheckpointBlockInterval: cp.BlockInterval,
 		BlockDBRetention:        blockstore.DefaultRetentionTime,
 		BlockDBGCPeriod:         litt.DefaultConfigNoPaths().GCPeriod,
-		BlockDBWriteCacheBytes:  0,
 	}
 }
 
@@ -341,7 +342,6 @@ func defaultStorageConfig() StorageConfig {
 const (
 	FlagStorageMode                      = "giga.storage.mode"
 	FlagStorageReceipts                  = "giga.storage.receipts"
-	FlagStorageReceiptWriteCacheBytes    = "giga.storage.receipt_write_cache_bytes"
 	FlagStorageRollbackWindow            = "giga.storage.rollback_window"
 	FlagStorageLookbackWindow            = "giga.storage.lookback_window"
 	FlagStoragePruneInterval             = "giga.storage.prune_interval"
@@ -349,7 +349,6 @@ const (
 	FlagStorageCheckpointBlockInterval   = "giga.storage.checkpoint_block_interval"
 	FlagStorageBlockDBRetention          = "giga.storage.block_db_retention"
 	FlagStorageBlockDBGCPeriod           = "giga.storage.block_db_gc_period"
-	FlagStorageBlockDBWriteCacheBytes    = "giga.storage.block_db_write_cache_bytes"
 	FlagExecutionMinGasPrice             = "giga.execution.min_gas_price"
 	FlagExecutionOCCWorkers              = "giga.execution.occ_workers"
 	FlagExecutionParseWorkers            = "giga.execution.parse_workers"
@@ -392,6 +391,8 @@ const (
 	FlagArchivePassword                  = "giga.archive.password" //nolint:gosec // a config key, not a credential
 	FlagDataLakeEnabled                  = "giga.data_lake.enabled"
 	FlagDataLakeBucketURL                = "giga.data_lake.bucket_url"
+	FlagDataLakeStoreBlocks              = "giga.data_lake.store_blocks"
+	FlagDataLakeStoreAppQCs              = "giga.data_lake.store_app_qcs"
 )
 
 // ReadConfig reads the [giga] section from app options. An absent key keeps its default.
@@ -406,11 +407,6 @@ func ReadConfig(opts AppOptions) (Config, error) {
 	if v := opts.Get(FlagStorageReceipts); v != nil {
 		if cfg.Storage.Receipts, err = cast.ToBoolE(v); err != nil {
 			return cfg, fmt.Errorf("%s: %w", FlagStorageReceipts, err)
-		}
-	}
-	if v := opts.Get(FlagStorageReceiptWriteCacheBytes); v != nil {
-		if cfg.Storage.ReceiptWriteCacheBytes, err = cast.ToUint64E(v); err != nil {
-			return cfg, fmt.Errorf("%s: %w", FlagStorageReceiptWriteCacheBytes, err)
 		}
 	}
 	if v := opts.Get(FlagStorageRollbackWindow); v != nil {
@@ -446,11 +442,6 @@ func ReadConfig(opts AppOptions) (Config, error) {
 	if v := opts.Get(FlagStorageBlockDBGCPeriod); v != nil {
 		if cfg.Storage.BlockDBGCPeriod, err = cast.ToDurationE(v); err != nil {
 			return cfg, fmt.Errorf("%s: %w", FlagStorageBlockDBGCPeriod, err)
-		}
-	}
-	if v := opts.Get(FlagStorageBlockDBWriteCacheBytes); v != nil {
-		if cfg.Storage.BlockDBWriteCacheBytes, err = cast.ToUint64E(v); err != nil {
-			return cfg, fmt.Errorf("%s: %w", FlagStorageBlockDBWriteCacheBytes, err)
 		}
 	}
 	if v := opts.Get(FlagExecutionMinGasPrice); v != nil {
@@ -663,6 +654,16 @@ func ReadConfig(opts AppOptions) (Config, error) {
 			return cfg, fmt.Errorf("%s: %w", FlagDataLakeBucketURL, err)
 		}
 	}
+	if v := opts.Get(FlagDataLakeStoreBlocks); v != nil {
+		if cfg.DataLake.StoreBlocks, err = cast.ToBoolE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeStoreBlocks, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeStoreAppQCs); v != nil {
+		if cfg.DataLake.StoreAppQCs, err = cast.ToBoolE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeStoreAppQCs, err)
+		}
+	}
 	return cfg, cfg.Validate()
 }
 
@@ -812,10 +813,6 @@ mode = "{{ .Giga.Storage.Mode }}"
 # receipt store with history is on disk: move that directory away first.
 receipts = {{ .Giga.Storage.Receipts }}
 
-# receipt_write_cache_bytes is the size of the receipt store's LittDB write cache, which serves
-# recently written receipts from memory. 0 disables it.
-receipt_write_cache_bytes = {{ .Giga.Storage.ReceiptWriteCacheBytes }}
-
 # rollback_window is how many blocks behind head the node must remain able to roll back to.
 rollback_window = {{ .Giga.Storage.RollbackWindow }}
 
@@ -837,10 +834,6 @@ block_db_retention = "{{ .Giga.Storage.BlockDBRetention }}"
 
 # block_db_gc_period is how often BlockDB garbage collection runs once data is eligible.
 block_db_gc_period = "{{ .Giga.Storage.BlockDBGCPeriod }}"
-
-# block_db_write_cache_bytes is the size of BlockDB's LittDB write cache, which serves
-# recently written records from memory. 0 disables it.
-block_db_write_cache_bytes = {{ .Giga.Storage.BlockDBWriteCacheBytes }}
 
 [giga.execution]
 # min_gas_price is the lowest effective gas price, in wei, this node admits a transaction at.
@@ -1009,17 +1002,24 @@ user = "{{ .Giga.Archive.User }}"
 password = {{ printf "%q" .Giga.Archive.Password }}
 
 [giga.data_lake]
-# enabled writes this node's records to the data lake at bucket_url: every block and AppQC the block
-# store writes, keyed by road height and stored as the bytes the block store holds, in its blocks/
-# and app_qcs/ directories. Writing runs in the background, but the node slows to the data lake's
-# pace when it falls behind and stops when it fails, and a node whose bucket cannot be opened
-# refuses to start. A validator refuses to start with it enabled.
+# enabled writes this node's records to the data lake: each data lake store below whose store_ switch
+# is set. When it is false, no data lake store is written. Writing runs in the background, but the
+# node slows to the data lake's pace when it falls behind and stops when it fails, and a node whose
+# bucket cannot be opened refuses to start. A validator refuses to start with it enabled.
 enabled = {{ .Giga.DataLake.Enabled }}
 
-# bucket_url is the URL of the bucket. Its scheme selects the storage service, whose driver takes
-# the credentials from the node's environment. Each node needs a bucket of its own, or its own path
-# in one: add a prefix=<path>/ query parameter to the URL.
+# bucket_url is the URL of the bucket every data lake store is kept in. Its scheme selects the storage
+# service, whose driver takes the credentials from the node's environment. Each node needs a bucket
+# of its own, or its own path in one: add a prefix=<path>/ query parameter to the URL.
 bucket_url = {{ printf "%q" .Giga.DataLake.BucketURL }}
+
+# store_blocks writes every block the block store writes, keyed by road height and stored as the
+# bytes the block store holds, in the blocks/ directory of the bucket.
+store_blocks = {{ .Giga.DataLake.StoreBlocks }}
+
+# store_app_qcs writes every AppQC the block store writes, keyed by road height and stored as the
+# bytes the block store holds, in the app_qcs/ directory of the bucket.
+store_app_qcs = {{ .Giga.DataLake.StoreAppQCs }}
 `
 
 // requireSimulationDeadlines reports the first method that executes EVM code left unbounded: one
