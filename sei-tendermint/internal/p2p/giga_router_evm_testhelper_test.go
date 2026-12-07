@@ -24,9 +24,10 @@ import (
 )
 
 type gigaEvmTestFixture struct {
-	Proxy  *abevm.Proxy
-	Router *GigaRouterCommon
-	common *GigaRouterCommon
+	Proxy          *abevm.Proxy
+	Router         *GigaRouterCommon
+	common         *GigaRouterCommon
+	remoteOwnerKey utils.Option[atypes.SecretKey]
 }
 
 type evmStateApp struct{ abevm.Application }
@@ -109,7 +110,7 @@ func newAutobahnProxyEnv(t *testing.T, rng utils.Rng, validator bool, address co
 func (env *gigaEvmTestFixture) setEvmProxy(address common.Address, client *ethrpc.Client) {
 	owner := env.common.data.Anchor().Load().NextHeightEpoch().Committee().EvmShard(address)
 	for proxies := range env.common.proxies.Lock() {
-		proxies[owner] = client
+		proxies[owner] = newEvmProxyClient(owner, client)
 	}
 }
 
@@ -121,8 +122,14 @@ func newAutobahnRoutingEnv(t *testing.T, rng utils.Rng, validator bool, app *abe
 	}
 	committee, keys := atypes.GenCommittee(rng, size)
 	valKey := keys[0]
-	if address, ok := remoteSender.Get(); ok && committee.EvmShard(address) == valKey.Public() {
-		valKey = keys[1]
+	remoteOwnerKey := utils.None[atypes.SecretKey]()
+	if address, ok := remoteSender.Get(); ok {
+		if committee.EvmShard(address) == valKey.Public() {
+			valKey = keys[1]
+			remoteOwnerKey = utils.Some(keys[0])
+		} else {
+			remoteOwnerKey = utils.Some(keys[1])
+		}
 	}
 	nodeKey := NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	genDoc := &types.GenesisDoc{
@@ -182,7 +189,7 @@ func newAutobahnRoutingEnv(t *testing.T, rng utils.Rng, validator bool, app *abe
 		giga = router
 		common = router.GigaRouterCommon
 	}
-	return &gigaEvmTestFixture{Proxy: app, Router: giga.Common(), common: common}
+	return &gigaEvmTestFixture{Proxy: app, Router: giga.Common(), common: common, remoteOwnerKey: remoteOwnerKey}
 }
 
 func (broadcastEVMApp) EvmChainID() uint64 { return 1 }

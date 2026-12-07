@@ -380,8 +380,8 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 			} else {
 				require.True(t, ok, "expected connected shard %s to proxy", shardValidator)
 				require.NotNil(t, proxyClient)
-				require.Equal(t, expectedClient, proxyClient)
-				returnedRemoteClients[proxyClient] = struct{}{}
+				require.Equal(t, expectedClient, proxyClient.client)
+				returnedRemoteClients[proxyClient.client] = struct{}{}
 			}
 		}
 

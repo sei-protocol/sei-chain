@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
 	"path/filepath"
 	"time"
 
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/gorilla/websocket"
 
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -42,7 +46,7 @@ type GigaRouterCommon struct {
 	poolIn          *giga.Pool[NodePublicKey, rpc.Server[giga.API]]
 	poolInCommittee *giga.Pool[atypes.PublicKey, rpc.Server[giga.API]]
 	poolOut         *giga.Pool[atypes.PublicKey, rpc.Client[giga.API]]
-	proxies         utils.RWMutex[map[atypes.PublicKey]*ethrpc.Client]
+	proxies         utils.RWMutex[map[atypes.PublicKey]*evmProxyClient]
 	validatorKey    utils.Option[atypes.PublicKey]
 	mempool         utils.Option[*producer.State]
 	signer          *abevm.Signer
@@ -104,37 +108,97 @@ func (r *GigaRouterCommon) runPushAppHashes(ctx context.Context) error {
 	}
 }
 
-// runEvmProxy maintains an EVM RPC client for the lifetime of its Giga connection.
-func (r *GigaRouterCommon) runEvmProxy(ctx context.Context, validator validatorHandshake) error {
+const (
+	defaultEvmProxyCallTimeout = 2 * time.Second
+	evmProxyDialTimeout        = 5 * time.Second
+	evmProxyMaxBackoff         = 30 * time.Second
+	evmProxyMaxInFlight        = 256
+)
+
+func evmProxyDialTarget(evmRPC url.URL, peerIP netip.Addr) string {
+	port := evmRPC.Port()
+	if port == "" {
+		if evmRPC.Scheme == "wss" || evmRPC.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return net.JoinHostPort(peerIP.Unmap().String(), port)
+}
+
+func dialEvmProxy(ctx context.Context, evmRPC url.URL, peerIP netip.Addr) (*ethrpc.Client, error) {
+	if !peerIP.IsValid() {
+		return nil, fmt.Errorf("invalid peer address")
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, evmProxyDialTimeout)
+	defer cancel()
+
+	target := evmProxyDialTarget(evmRPC, peerIP)
+	var netDialer net.Dialer
+	wsDialer := websocket.Dialer{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 1024,
+		NetDialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return netDialer.DialContext(ctx, network, target)
+		},
+	}
+	return ethrpc.DialOptions(dialCtx, evmRPC.String(), ethrpc.WithWebsocketDialer(wsDialer))
+}
+
+func nextBackoff(cur, maxBackoff time.Duration) time.Duration {
+	if cur >= maxBackoff/2 {
+		return maxBackoff
+	}
+	return cur * 2
+}
+
+// runEvmProxy maintains an EVM RPC client for the lifetime of its Giga connection,
+// dialing the advertised port on the authenticated peer's IP and redialing with
+// exponential backoff if the client fails or times out.
+func (r *GigaRouterCommon) runEvmProxy(ctx context.Context, validator validatorHandshake, peerIP netip.Addr) error {
 	if !r.cfg.AllowLocalAddrs && utils.IsLoopbackOrLinkLocalURL(validator.EVMRPC) {
 		logger.Error("committee member advertised an unroutable EVM RPC; not learning its address",
 			"validator", validator.auth.Key(), "evmRPC", validator.EVMRPC.String())
 		return nil
 	}
-	var client *ethrpc.Client
+	key := validator.auth.Key()
+	baseBackoff := r.cfg.DialInterval
+	maxBackoff := max(baseBackoff, evmProxyMaxBackoff)
+	backoff := baseBackoff
 	for {
-		var err error
-		client, err = ethrpc.DialContext(ctx, validator.EVMRPC.String())
-		if err == nil {
-			defer client.Close()
-			break
+		client, err := dialEvmProxy(ctx, validator.EVMRPC, peerIP)
+		if err != nil {
+			logger.Info("evm proxy dial failed", "url", validator.EVMRPC.String(), "peerIP", peerIP, "err", err)
+			if err := utils.Sleep(ctx, backoff); err != nil {
+				return err
+			}
+			backoff = nextBackoff(backoff, maxBackoff)
+			continue
 		}
-		logger.Info("evm proxy dial failed", "url", validator.EVMRPC, "err", err)
-		if err := utils.Sleep(ctx, r.cfg.DialInterval); err != nil {
+		proxy := newEvmProxyClient(key, client)
+		for proxies := range r.proxies.Lock() {
+			proxies[key] = proxy
+		}
+		_, _, err = utils.RecvOrClosed(ctx, proxy.broken)
+		for proxies := range r.proxies.Lock() {
+			if proxies[key] == proxy {
+				delete(proxies, key)
+			}
+		}
+		client.Close()
+		if err != nil {
 			return err
 		}
-	}
-	key := validator.auth.Key()
-	for proxies := range r.proxies.Lock() {
-		proxies[key] = client
-	}
-	<-ctx.Done()
-	for proxies := range r.proxies.Lock() {
-		if proxies[key] == client {
-			delete(proxies, key)
+		logger.Info("evm proxy client dropped; redialing", "validator", key, "url", validator.EVMRPC.String(), "peerIP", peerIP)
+		if proxy.hadSuccess.Load() {
+			backoff = baseBackoff
 		}
+		if err := utils.Sleep(ctx, backoff); err != nil {
+			return err
+		}
+		backoff = nextBackoff(backoff, maxBackoff)
 	}
-	return ctx.Err()
 }
 
 // RestoreMarkerFile returns the path of the marker file that a state sync restore
@@ -204,7 +268,7 @@ func (r *GigaRouterCommon) dialAndRunConn(
 		return r.poolOut.InsertAndRun(ctx, expectedValidatorKey, client, func(ctx context.Context) error {
 			return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 				s.Spawn(func() error { return client.Run(ctx, hConn.conn) })
-				s.Spawn(func() error { return r.runEvmProxy(ctx, validator) })
+				s.Spawn(func() error { return r.runEvmProxy(ctx, validator, tcpConn.RemoteAddr().Addr()) })
 				Global.gigaNewConnsAt("out").Add(1)
 				Global.gigaConnsAt("out").Add(1)
 				defer Global.gigaConnsAt("out").Add(-1)

@@ -30,9 +30,10 @@ func (a GigaNodeAddr) String() string {
 // GigaRouterCommonConfig is the slice of giga config shared by both
 // validator and fullnode constructors.
 type GigaRouterCommonConfig struct {
-	DialInterval     time.Duration
-	HandshakeTimeout utils.Option[time.Duration]
-	ValidatorAddrs   map[atypes.PublicKey]GigaNodeAddr
+	DialInterval        time.Duration
+	HandshakeTimeout    utils.Option[time.Duration]
+	EvmProxyCallTimeout utils.Option[time.Duration]
+	ValidatorAddrs      map[atypes.PublicKey]GigaNodeAddr
 	// PersistentStateDir is the absolute on-disk root for durable state
 	// (BlockDB, epoch snapshots, and the validator's consensus persister in
 	// sibling subdirs). Required and must already exist.
@@ -78,6 +79,9 @@ func (cfg *GigaRouterCommonConfig) Verify() error {
 	}
 	if timeout, ok := cfg.HandshakeTimeout.Get(); ok && timeout <= 0 {
 		return fmt.Errorf("GigaRouterCommonConfig.HandshakeTimeout = %v, want > 0", timeout)
+	}
+	if timeout, ok := cfg.EvmProxyCallTimeout.Get(); ok && timeout <= 0 {
+		return fmt.Errorf("GigaRouterCommonConfig.EvmProxyCallTimeout = %v, want > 0", timeout)
 	}
 	if cfg.MaxInboundFullnodePeers < 0 || cfg.MaxInboundFullnodePeers > maxInboundFullnodePeers {
 		return fmt.Errorf("GigaRouterCommonConfig.MaxInboundFullnodePeers = %v, want 0..%v", cfg.MaxInboundFullnodePeers, maxInboundFullnodePeers)

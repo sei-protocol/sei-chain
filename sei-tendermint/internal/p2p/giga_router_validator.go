@@ -6,7 +6,6 @@ import (
 
 	"golang.org/x/time/rate"
 
-	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
@@ -58,7 +57,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 			poolIn:          giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
 			poolInCommittee: giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 			poolOut:         giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
-			proxies:         utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+			proxies:         utils.NewRWMutex(map[atypes.PublicKey]*evmProxyClient{}),
 			signer:          signer,
 			mempool:         utils.Some(producerState),
 			validatorKey:    utils.Some(validatorKey),

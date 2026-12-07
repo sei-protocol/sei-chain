@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -45,7 +46,7 @@ func registerEvmProxyForTest(t *testing.T, router *GigaRouterCommon, validator a
 	require.NoError(t, err)
 	t.Cleanup(client.Close)
 	for proxies := range router.proxies.Lock() {
-		proxies[validator] = client
+		proxies[validator] = newEvmProxyClient(validator, client)
 	}
 	return client
 }
@@ -1201,7 +1202,7 @@ func TestGigaRouterCommon_EvmProxyRejectsLocalAddrs(t *testing.T) {
 			require.NoError(t, router.runEvmProxy(t.Context(), validatorHandshake{
 				auth:   keys[0].Sign(atypes.Challenge{}),
 				EVMRPC: *utils.OrPanic1(url.Parse(endpoint)),
-			}))
+			}, netip.MustParseAddr("127.0.0.1")))
 			for proxies := range router.proxies.RLock() {
 				_, present := proxies[keys[0].Public()]
 				require.False(t, present)
@@ -1347,7 +1348,7 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 		cfg:     &GigaRouterCommonConfig{DialInterval: time.Second, AllowLocalAddrs: true},
 		key:     localKey,
 		poolOut: giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
-		proxies: utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+		proxies: utils.NewRWMutex(map[atypes.PublicKey]*evmProxyClient{}),
 	}
 	disconnect := make(chan struct{})
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {

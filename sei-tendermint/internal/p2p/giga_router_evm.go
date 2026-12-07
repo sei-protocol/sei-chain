@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -110,17 +113,80 @@ func (r *GigaRouterCommon) evmBlock(block *atypes.RoadBlock) (utils.Option[*abev
 	}), nil
 }
 
+var errEvmProxyOverloaded = errors.New("evm proxy overloaded")
+
+type evmProxyClient struct {
+	validator  atypes.PublicKey
+	client     *ethrpc.Client
+	sem        *utils.Semaphore
+	hadSuccess atomic.Bool
+	brokenOnce sync.Once
+	broken     chan struct{}
+}
+
+func newEvmProxyClient(validator atypes.PublicKey, client *ethrpc.Client) *evmProxyClient {
+	return &evmProxyClient{
+		validator: validator,
+		client:    client,
+		sem:       utils.NewSemaphore(evmProxyMaxInFlight),
+		broken:    make(chan struct{}),
+	}
+}
+
+func (r *GigaRouterCommon) evmProxyCallTimeout() time.Duration {
+	return r.cfg.EvmProxyCallTimeout.Or(defaultEvmProxyCallTimeout)
+}
+
+func (r *GigaRouterCommon) evictEvmProxy(proxy *evmProxyClient) {
+	proxy.brokenOnce.Do(func() {
+		for proxies := range r.proxies.Lock() {
+			if proxies[proxy.validator] == proxy {
+				delete(proxies, proxy.validator)
+			}
+		}
+		close(proxy.broken)
+	})
+}
+
+func (r *GigaRouterCommon) callEvmProxy(ctx context.Context, proxy *evmProxyClient, result any, method string, args ...any) error {
+	release, ok := proxy.sem.TryAcquire()
+	if !ok {
+		return errEvmProxyOverloaded
+	}
+	defer release()
+
+	callCtx, cancel := context.WithTimeout(ctx, r.evmProxyCallTimeout())
+	defer cancel()
+
+	err := proxy.client.CallContext(callCtx, result, method, args...)
+	if err == nil {
+		proxy.hadSuccess.Store(true)
+		return nil
+	}
+	// A JSON-RPC error means the remote server is alive and rejected the request.
+	if _, ok := errors.AsType[ethrpc.Error](err); ok {
+		proxy.hadSuccess.Store(true)
+		return err
+	}
+	// Caller cancellation or deadline expiry is not a proxy transport failure.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	r.evictEvmProxy(proxy)
+	return err
+}
+
 // evmProxy returns the connected shard owner's client, or None for local admission.
-func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.Client] {
+func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*evmProxyClient] {
 	self, isValidator := r.validatorKey.Get()
 	if isValidator && !r.cfg.EnableEvmProxy {
-		return utils.None[*ethrpc.Client]()
+		return utils.None[*evmProxyClient]()
 	}
 	// TODO: this will cause a mess at the epoch boundary (inconsistent anchor => inconsistent proxying).
 	// But once we remove proxying from validator nodes it should be fine.
 	validator := r.data.Anchor().Load().NextHeightEpoch().Committee().EvmShard(sender)
 	if isValidator && self == validator {
-		return utils.None[*ethrpc.Client]()
+		return utils.None[*evmProxyClient]()
 	}
 	for proxies := range r.proxies.RLock() {
 		client, ok := proxies[validator]
@@ -128,7 +194,7 @@ func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.
 			return utils.Some(client)
 		}
 	}
-	return utils.None[*ethrpc.Client]()
+	return utils.None[*evmProxyClient]()
 }
 
 // InsertTx submits input to its sender's shard and returns the transaction hash.
@@ -138,8 +204,8 @@ func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (com
 		return common.Hash{}, err
 	}
 	hash := tx.Hash()
-	if client, ok := r.evmProxy(tx.Sender()).Get(); ok {
-		err := client.CallContext(ctx, &hash, "eth_sendRawTransaction", hexutil.Bytes(input))
+	if proxy, ok := r.evmProxy(tx.Sender()).Get(); ok {
+		err := r.callEvmProxy(ctx, proxy, &hash, "eth_sendRawTransaction", hexutil.Bytes(input))
 		return hash, err
 	}
 	mempool, ok := r.mempool.Get()
@@ -155,9 +221,9 @@ func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (com
 
 // EvmPendingNonce returns the next nonce admitted by the sender's shard.
 func (r *GigaRouterCommon) EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error) {
-	if client, ok := r.evmProxy(address).Get(); ok {
+	if proxy, ok := r.evmProxy(address).Get(); ok {
 		var nonce hexutil.Uint64
-		if err := client.CallContext(ctx, &nonce, "eth_getTransactionCount", address, ethrpc.BlockNumberOrHashWithNumber(ethrpc.PendingBlockNumber)); err != nil {
+		if err := r.callEvmProxy(ctx, proxy, &nonce, "eth_getTransactionCount", address, ethrpc.BlockNumberOrHashWithNumber(ethrpc.PendingBlockNumber)); err != nil {
 			return 0, err
 		}
 		return uint64(nonce), nil

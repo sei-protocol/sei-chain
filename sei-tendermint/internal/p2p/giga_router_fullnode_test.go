@@ -107,8 +107,8 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		expectedClient := clientByValidator[shardValidator]
 		proxyClient, ok := router.evmProxy(sender).Get()
 		require.True(t, ok)
-		require.Equal(t, expectedClient, proxyClient)
-		returnedRemoteClients[proxyClient] = struct{}{}
+		require.Equal(t, expectedClient, proxyClient.client)
+		returnedRemoteClients[proxyClient.client] = struct{}{}
 	}
 	// Sanity: with 200 random senders mapped uniformly over 5 shards we
 	// expect to have hit every shard owner at least once.
