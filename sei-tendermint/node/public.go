@@ -263,9 +263,10 @@ func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeig
 }
 
 // evmOnlyCustomPrecompiles returns the gov precompile registry when the
-// committee sets evm_governance, with each validator's evm_voter voting at that
-// validator's power, skipping upgrade plans at skipUpgradeHeights, and running
-// staking from its evm_staking genesis when that is set.
+// committee sets evm_governance, skipping upgrade plans at skipUpgradeHeights.
+// With evm_staking it also runs staking from that genesis, and gov weighs votes
+// by staking's bonded set once staking bonds one. Until then, and without
+// evm_staking, each validator's evm_voter votes at that validator's power.
 func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, skipUpgradeHeights []uint64) (utils.Option[precompiles.Registry], error) {
 	governance, ok := fc.EVMGovernance.Get()
 	if !ok {

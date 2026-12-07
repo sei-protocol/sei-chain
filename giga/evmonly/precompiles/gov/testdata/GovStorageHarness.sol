@@ -46,6 +46,12 @@ contract GovStorageHarness is GovStorage {
         tally.power = 45;
         tally.counting = true;
         tallyDeductions[5][other] = 46;
+        tallyOperators[5].push(other);
+        tallyOperators[5].push(voter);
+        tallyValidators[5][other] = TallyValidator({bondedTokens: 47, delegatorShares: 48});
+        tallyValidators[5][voter] = TallyValidator({bondedTokens: 49, delegatorShares: 50});
+        add(frozenValidators[5][voter], other);
+        frozenShares[5][voter][other] = 51;
     }
 
     /// @dev The content struct encodings, with solc's own codegen.

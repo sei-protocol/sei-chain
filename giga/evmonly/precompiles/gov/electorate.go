@@ -26,19 +26,19 @@ type Delegation struct {
 }
 
 // Electorate is the voting power a tally weighs votes by, in the shape x/staking
-// gives it to x/gov. Tallies are in the unit of its tokens.
-//
-// TODO(giga staking): add an Electorate reading StakingStorage at 0x1005, from
-// lastValidators, validators[operator].tokens and .delegatorShares,
-// delegationsByDelegator[voter] and delegations[voter][validator].shares, with
-// TotalBonded the bonded escrow's balance. It replaces GenesisElectorate.
+// gives it to x/gov. Tallies are in the unit of its tokens, and a tally's
+// quorum is measured against the tokens its bonded validators hold.
 type Electorate interface {
-	// BondedValidators returns every bonded validator, in a deterministic order.
-	BondedValidators(precompiles.State) []Validator
+	// BondedValidators returns every bonded validator, in a deterministic
+	// order, failing when the state it reads does not add up.
+	BondedValidators(precompiles.State) ([]Validator, error)
+	// DelegationCount returns how many validators delegator delegates to.
+	DelegationCount(state precompiles.State, delegator common.Address) uint64
 	// Delegations returns delegator's delegations, in a deterministic order.
 	Delegations(state precompiles.State, delegator common.Address) []Delegation
-	// TotalBonded returns the tokens bonded across all validators.
-	TotalBonded(precompiles.State) *big.Int
+	// Delegation returns delegator's shares in validator, zero when it
+	// delegates none.
+	Delegation(state precompiles.State, delegator, validator common.Address) *big.Int
 }
 
 // GenesisElectorate is a fixed electorate from genesis. Each voter is a
@@ -47,7 +47,7 @@ type GenesisElectorate map[common.Address]*big.Int
 
 var _ Electorate = GenesisElectorate(nil)
 
-func (e GenesisElectorate) BondedValidators(precompiles.State) []Validator {
+func (e GenesisElectorate) BondedValidators(precompiles.State) ([]Validator, error) {
 	operators := slices.SortedFunc(maps.Keys(e), func(a, b common.Address) int {
 		return bytes.Compare(a[:], b[:])
 	})
@@ -58,19 +58,17 @@ func (e GenesisElectorate) BondedValidators(precompiles.State) []Validator {
 		}
 		validators = append(validators, Validator{Operator: op, BondedTokens: e[op], DelegatorShares: e[op]})
 	}
-	return validators
+	return validators, nil
+}
+
+func (GenesisElectorate) DelegationCount(precompiles.State, common.Address) uint64 {
+	return 0
 }
 
 func (GenesisElectorate) Delegations(precompiles.State, common.Address) []Delegation {
 	return nil
 }
 
-func (e GenesisElectorate) TotalBonded(precompiles.State) *big.Int {
-	total := new(big.Int)
-	for _, weight := range e {
-		if weight.Sign() > 0 {
-			total.Add(total, weight)
-		}
-	}
-	return total
+func (GenesisElectorate) Delegation(precompiles.State, common.Address, common.Address) *big.Int {
+	return new(big.Int)
 }

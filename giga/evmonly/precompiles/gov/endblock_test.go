@@ -241,35 +241,54 @@ func TestSubmitAcceptsContentAtLimits(t *testing.T) {
 	h.submit(alice, textSubmission(strings.Repeat("t", maxTitleLength), strings.Repeat("d", maxDescriptionLength), false), nil)
 }
 
-// delegatedElectorate has validators v1 (100 tokens, 50 shares) and v2 (60
-// tokens, 60 shares). alice delegates 10 shares to v1 and 30 to v2.
-type delegatedElectorate struct{}
+// testElectorate is an Electorate a test sets and changes directly.
+type testElectorate struct {
+	validators  []Validator
+	delegations map[common.Address][]Delegation
+}
 
 var (
 	v1 = common.HexToAddress("0x00000000000000000000000000000000000000a1")
 	v2 = common.HexToAddress("0x00000000000000000000000000000000000000a2")
 )
 
-func (delegatedElectorate) BondedValidators(precompiles.State) []Validator {
-	return []Validator{
-		{Operator: v1, BondedTokens: big.NewInt(100), DelegatorShares: big.NewInt(50)},
-		{Operator: v2, BondedTokens: big.NewInt(60), DelegatorShares: big.NewInt(60)},
+// delegatedElectorate has validators v1 (100 tokens, 50 shares) and v2 (60
+// tokens, 60 shares). alice delegates 10 shares to v1 and 30 to v2.
+func delegatedElectorate() *testElectorate {
+	return &testElectorate{
+		validators: []Validator{
+			{Operator: v1, BondedTokens: big.NewInt(100), DelegatorShares: big.NewInt(50)},
+			{Operator: v2, BondedTokens: big.NewInt(60), DelegatorShares: big.NewInt(60)},
+		},
+		delegations: map[common.Address][]Delegation{
+			alice: {{Validator: v1, Shares: big.NewInt(10)}, {Validator: v2, Shares: big.NewInt(30)}},
+		},
 	}
 }
 
-func (delegatedElectorate) Delegations(_ precompiles.State, delegator common.Address) []Delegation {
-	if delegator != alice {
-		return nil
-	}
-	return []Delegation{{Validator: v1, Shares: big.NewInt(10)}, {Validator: v2, Shares: big.NewInt(30)}}
+func (e *testElectorate) BondedValidators(precompiles.State) ([]Validator, error) {
+	return e.validators, nil
 }
 
-func (delegatedElectorate) TotalBonded(precompiles.State) *big.Int {
-	return big.NewInt(160)
+func (e *testElectorate) DelegationCount(_ precompiles.State, delegator common.Address) uint64 {
+	return uint64(len(e.delegations[delegator]))
+}
+
+func (e *testElectorate) Delegations(_ precompiles.State, delegator common.Address) []Delegation {
+	return e.delegations[delegator]
+}
+
+func (e *testElectorate) Delegation(_ precompiles.State, delegator, validator common.Address) *big.Int {
+	for _, d := range e.delegations[delegator] {
+		if d.Validator == validator {
+			return d.Shares
+		}
+	}
+	return new(big.Int)
 }
 
 func TestTallyDeductsDelegatorVotesFromValidators(t *testing.T) {
-	h := newElectedHarness(t, delegatedElectorate{})
+	h := newElectedHarness(t, delegatedElectorate())
 	id := h.open(textProposal, usei(10))
 	h.vote(alice, id, OptionNo) // 10 shares of v1 = 20 tokens, 30 of v2 = 30 tokens
 	h.vote(v1, id, OptionYes)   // v1 keeps 40 shares = 80 tokens
@@ -352,7 +371,7 @@ func TestSettleCostCountsContent(t *testing.T) {
 	short := h.submit(alice, textProposal, nil)
 	long := h.submit(alice, textSubmission("t", strings.Repeat("d", maxDescriptionLength), false), nil)
 	s := newStore(h.state)
-	snap := snapshotElectorate(h.state, equalElectorate)
+	snap := must(readElectorate(h.state, equalElectorate))
 	require.Equal(t, uint64(len(snap.validators))+1+must(s.proposalContentChunks(short)), must(settleCost(s, short, snap)))
 	require.Greater(t, must(settleCost(s, long, snap)), uint64(maxDescriptionLength/32), "a word per 32 bytes of content")
 }
@@ -487,6 +506,8 @@ func TestEndBlockFinishesTallyLargerThanBudget(t *testing.T) {
 
 	h.time += testParams.VotingPeriod
 	h.endBlock(1)
+	require.True(t, newStore(h.state).tallyCounting(id), "storing the electorate runs alone on a fresh budget")
+	h.endBlock(1)
 	require.Equal(t, StatusVotingPeriod, h.status(id), "counting the vote spent part of the budget")
 	h.endBlock(1)
 	require.Equal(t, StatusPassed, h.status(id), "the finish runs alone on a fresh budget")
@@ -499,7 +520,7 @@ func (h *harness) tallyResult(id uint64) TallyResultData {
 }
 
 func TestTallyResultIsLiveDuringVoting(t *testing.T) {
-	h := newElectedHarness(t, delegatedElectorate{})
+	h := newElectedHarness(t, delegatedElectorate())
 	id := h.open(textProposal, usei(10))
 	h.vote(alice, id, OptionNo)
 	h.vote(v1, id, OptionYes)

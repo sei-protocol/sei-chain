@@ -348,3 +348,83 @@ func (s store) tallyDeduction(id uint64, validator common.Address) *big.Int {
 func (s store) setTallyDeduction(id uint64, validator common.Address, shares *big.Int) {
 	s.SetUint256(tallyDeductionSlot(id, validator), shares)
 }
+
+func tallyOperatorsBase(id uint64) common.Hash {
+	return solstorage.MapUint64(solstorage.Slot(slotTallyOperators), id)
+}
+
+func tallyValidatorBase(id uint64, operator common.Address) common.Hash {
+	return solstorage.MapAddress(solstorage.MapUint64(solstorage.Slot(slotTallyValidators), id), operator)
+}
+
+// tallyElectorate returns the electorate proposal id's tally weighs, as
+// stored when counting began. It stops early once a state read fails.
+func (s store) tallyElectorate(id uint64) electorateSnapshot {
+	base := tallyOperatorsBase(id)
+	data := solstorage.ArrayData(base)
+	n := s.Uint64(base, 0)
+	var validators []Validator
+	for i := uint64(0); i < n && !s.State.Failed(); i++ {
+		operator := s.AddressAt(solstorage.Offset(data, i), 0)
+		v := tallyValidatorBase(id, operator)
+		validators = append(validators, Validator{
+			Operator:        operator,
+			BondedTokens:    s.Uint256(at(v, tallyValidatorBondedTokens)),
+			DelegatorShares: s.Uint256(at(v, tallyValidatorDelegatorShares)),
+		})
+	}
+	return newElectorateSnapshot(validators)
+}
+
+// setTallyElectorate stores snap as the electorate proposal id's tally weighs.
+func (s store) setTallyElectorate(id uint64, snap electorateSnapshot) {
+	base := tallyOperatorsBase(id)
+	data := solstorage.ArrayData(base)
+	for i, v := range snap.validators {
+		s.SetWord(solstorage.Offset(data, uint64(i)), common.BytesToHash(v.Operator[:])) //nolint:gosec // i is non-negative
+		base := tallyValidatorBase(id, v.Operator)
+		s.SetUint256(at(base, tallyValidatorBondedTokens), v.BondedTokens)
+		s.SetUint256(at(base, tallyValidatorDelegatorShares), v.DelegatorShares)
+	}
+	s.SetWord(base, solstorage.Slot(uint64(len(snap.validators))))
+}
+
+// clearTallyElectorate zeroes the electorate stored for proposal id's tally,
+// snap.
+func (s store) clearTallyElectorate(id uint64, snap electorateSnapshot) {
+	data := solstorage.ArrayData(tallyOperatorsBase(id))
+	for i, v := range snap.validators {
+		s.SetWord(solstorage.Offset(data, uint64(i)), common.Hash{}) //nolint:gosec // i is non-negative
+		base := tallyValidatorBase(id, v.Operator)
+		s.SetUint256(at(base, tallyValidatorBondedTokens), nil)
+		s.SetUint256(at(base, tallyValidatorDelegatorShares), nil)
+	}
+	s.SetWord(tallyOperatorsBase(id), common.Hash{})
+}
+
+// inTallyElectorate reports whether operator is a validator of the electorate
+// stored for proposal id's tally.
+func (s store) inTallyElectorate(id uint64, operator common.Address) bool {
+	return s.Uint256(at(tallyValidatorBase(id, operator), tallyValidatorDelegatorShares)).Sign() != 0
+}
+
+// frozenValidators is the validators whose delegation from voter staking
+// changed while proposal id's tally was counting, before voter's vote was
+// counted.
+func (s store) frozenValidators(id uint64, voter common.Address) solstorage.Set {
+	return solstorage.Set{Store: s.Store, Base: solstorage.MapAddress(solstorage.MapUint64(solstorage.Slot(slotFrozenValidators), id), voter)}
+}
+
+func frozenSharesSlot(id uint64, voter, validator common.Address) common.Hash {
+	return solstorage.MapAddress(solstorage.MapAddress(solstorage.MapUint64(solstorage.Slot(slotFrozenShares), id), voter), validator)
+}
+
+// frozenShares returns voter's shares in validator when proposal id's tally
+// began counting, as recorded when staking changed them.
+func (s store) frozenShares(id uint64, voter, validator common.Address) *big.Int {
+	return s.Uint256(frozenSharesSlot(id, voter, validator))
+}
+
+func (s store) setFrozenShares(id uint64, voter, validator common.Address, shares *big.Int) {
+	s.SetUint256(frozenSharesSlot(id, voter, validator), shares)
+}

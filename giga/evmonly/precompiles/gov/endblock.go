@@ -23,8 +23,8 @@ var (
 )
 
 // endBlockBudget bounds each of one EndBlock's two kinds of work, dropping
-// proposals and ending votes, as x/gov's MaxVotesProcessedPerBlock does. The
-// units are those dropCost and settleCost return, one per counted vote, and
+// proposals and ending votes, as x/gov's MaxVotesProcessedPerBlock does. Its
+// units are those dropCost, beginCount, voterCost and settleCost charge, and
 // failCost per failed proposal. Work past its budget waits for the next
 // EndBlock; work larger than a whole budget runs when nothing has spent that
 // budget, and uses it up. It drops more of the cheapest proposals than a block
@@ -123,8 +123,8 @@ func dropCost(s store, id uint64) (uint64, error) {
 }
 
 // settleCost is the budget finishing proposal id's tally costs: one unit, plus
-// one per bonded validator credited, one per depositor settled, and one per word
-// of content read and executed.
+// one per bonded validator credited and cleared, one per depositor settled, and
+// one per word of content read and executed.
 func settleCost(s store, id uint64, snap electorateSnapshot) (uint64, error) {
 	depositors, err := s.depositorCount(id)
 	if err != nil {
@@ -181,7 +181,10 @@ func (p Precompile) endVoting(block precompiles.BlockContext, s store, id, end u
 		s.votingQueue().remove(id, end)
 		return true, nil
 	}
-	snap := snapshotElectorate(s.State, p.Electorate)
+	snap, begun, err := beginCount(p.Electorate, s, id, budget)
+	if err != nil || !begun {
+		return false, err
+	}
 	if counted, err := countVotes(p.Electorate, s, id, snap, budget); err != nil || !counted {
 		return false, err
 	}
@@ -193,7 +196,7 @@ func (p Precompile) endVoting(block precompiles.BlockContext, s store, id, end u
 		return false, nil
 	}
 	params := s.params()
-	outcome, err := finishTally(p.Electorate, s, id, prop, params, snap)
+	outcome, err := finishTally(s, id, prop, params, snap)
 	if err != nil {
 		return false, err
 	}

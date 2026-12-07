@@ -29,10 +29,11 @@ type GovUpgrades struct {
 	SkipHeights []uint64
 }
 
-// NewGovRegistry returns a registry running gov, weighing votes by electorate;
-// the params precompile; the upgrade precompile, with a handler for every
-// upgrade name this build ships; and staking, when stakingGenesis is set. The
-// first block writes params, startingProposalID, evmOnlyGenesisEVMParams,
+// NewGovRegistry returns a registry running gov; the params precompile; the
+// upgrade precompile, with a handler for every upgrade name this build ships;
+// and staking, when stakingGenesis is set. Gov weighs votes by electorate, or,
+// with staking, by staking's bonded set once staking has bonded one. The first
+// block writes params, startingProposalID, evmOnlyGenesisEVMParams,
 // upgrades.Applied and stakingGenesis. Until then gov and params refuse calls,
 // and staking refuses to stage operations.
 func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis]) precompiles.Registry {
@@ -40,9 +41,14 @@ func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov
 }
 
 func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], handlers map[string]upgrade.Handler) precompiles.Registry {
+	stakingGenesisState, staked := stakingGenesis.Get()
+	govContract := gov.Precompile{Electorate: electorate}
+	if staked {
+		govContract.Electorate = stakingElectorate{genesis: electorate}
+	}
 	contracts := map[common.Address]precompiles.Contract{
 		gov.Address: govPrecompile{
-			Precompile:         gov.Precompile{Electorate: electorate},
+			Precompile:         govContract,
 			params:             params,
 			startingProposalID: startingProposalID,
 			appliedUpgrades:    slices.Clone(upgrades.Applied),
@@ -50,8 +56,11 @@ func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov
 		chainparams.Address: paramsPrecompile{},
 		upgrade.Address:     upgrade.Precompile{Handlers: handlers, SkipHeights: slices.Clone(upgrades.SkipHeights)},
 	}
-	if genesis, ok := stakingGenesis.Get(); ok {
-		contracts[staking.Address] = stakingPrecompile{genesis: genesis}
+	if staked {
+		contracts[staking.Address] = stakingPrecompile{
+			Precompile: staking.Precompile{Hooks: govStakingHooks{gov: govContract}},
+			genesis:    stakingGenesisState,
+		}
 	}
 	return precompiles.NewStaticRegistry(contracts, registered(contracts, endBlockOrder)...).
 		WithBeginBlockers(registered(contracts, beginBlockOrder)...)

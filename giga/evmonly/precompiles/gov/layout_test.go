@@ -57,6 +57,10 @@ func TestLayoutMatchesForge(t *testing.T) {
 		"votersByProposal":   {slotVotersByProposal, 0},
 		"tallies":            {slotTallies, 0},
 		"tallyDeductions":    {slotTallyDeductions, 0},
+		"tallyOperators":     {slotTallyOperators, 0},
+		"tallyValidators":    {slotTallyValidators, 0},
+		"frozenValidators":   {slotFrozenValidators, 0},
+		"frozenShares":       {slotFrozenShares, 0},
 	}
 	got := map[string]member{}
 	for _, e := range layout.Storage {
@@ -88,6 +92,10 @@ func TestLayoutMatchesForge(t *testing.T) {
 			"noWithVeto": tallyNoWithVeto,
 			"power":      tallyPower,
 			"counting":   tallyCounting,
+		},
+		"TallyValidator": {
+			"bondedTokens":    tallyValidatorBondedTokens,
+			"delegatorShares": tallyValidatorDelegatorShares,
 		},
 		"AddressSet": {
 			"values":    {0, 0},
@@ -200,6 +208,12 @@ func TestStoreReadsCompilerWrites(t *testing.T) {
 		counting: true,
 	}, s.tally(5))
 	require.Equal(t, big.NewInt(46), s.tallyDeduction(5, other))
+	require.Equal(t, newElectorateSnapshot([]Validator{
+		{Operator: other, BondedTokens: big.NewInt(47), DelegatorShares: big.NewInt(48)},
+		{Operator: voter, BondedTokens: big.NewInt(49), DelegatorShares: big.NewInt(50)},
+	}), s.tallyElectorate(5))
+	require.Equal(t, []common.Hash{solstorage.AddressKey(other)}, members(s.frozenValidators(5, voter)))
+	require.Equal(t, big.NewInt(51), s.frozenShares(5, voter, other))
 	require.False(t, s.depositors(5).Contains(solstorage.AddressKey(voter)))
 }
 

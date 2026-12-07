@@ -20,6 +20,10 @@ const (
 	slotVotersByProposal = 9
 	slotTallies          = 10
 	slotTallyDeductions  = 11
+	slotTallyOperators   = 12
+	slotTallyValidators  = 13
+	slotFrozenValidators = 14
+	slotFrozenShares     = 15
 )
 
 // member is a struct member's position relative to the struct's base slot.
@@ -42,6 +46,12 @@ var (
 	tallyNoWithVeto = member{3, 0}
 	tallyPower      = member{4, 0}
 	tallyCounting   = member{5, 0}
+)
+
+// GovStorage.TallyValidator members.
+var (
+	tallyValidatorBondedTokens    = member{0, 0}
+	tallyValidatorDelegatorShares = member{1, 0}
 )
 
 // GovStorage.Proposal members.

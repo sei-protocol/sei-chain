@@ -47,6 +47,13 @@ contract GovStorage {
         mapping(uint256 => uint256) positions;
     }
 
+    /// @dev A bonded validator as a tally weighs it: its stake when counting
+    /// began.
+    struct TallyValidator {
+        uint256 bondedTokens;
+        uint256 delegatorShares; // nonzero for every validator a tally holds
+    }
+
     /// @dev A tally in progress: 1e18-scaled voting power counted so far from
     /// voters' own delegations. Validators' own votes are added when it finishes.
     struct Tally {
@@ -74,4 +81,15 @@ contract GovStorage {
 
     mapping(uint64 => Tally) internal tallies; // proposalId => tally in progress
     mapping(uint64 => mapping(address => uint256)) internal tallyDeductions; // proposalId => validator => shares whose delegators voted
+
+    /// @dev The electorate a tally weighs, stored when counting begins and
+    /// cleared when it finishes.
+    mapping(uint64 => address[]) internal tallyOperators; // proposalId => bonded validators, in the electorate's order
+    mapping(uint64 => mapping(address => TallyValidator)) internal tallyValidators; // proposalId => operator =>
+
+    /// @dev Delegations staking changed while a tally was counting, before the
+    /// count reached their delegator's vote, with their shares when counting
+    /// began. Each is cleared when its delegator's vote is counted.
+    mapping(uint64 => mapping(address => AddressSet)) internal frozenValidators; // proposalId => voter => validators
+    mapping(uint64 => mapping(address => mapping(address => uint256))) internal frozenShares; // proposalId => voter => validator => shares
 }
