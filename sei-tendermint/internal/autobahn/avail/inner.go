@@ -39,8 +39,7 @@ type laneState struct {
 	// hash of the last lane block, used as parent hash ONLY for local lane production, NEVER for validation.
 	// Resetting the parent hash is a valid producer behavior, but makes other validators
 	// wait for previous blocks to be pruned before accepting, slowing lane production.
-	// Restored from the retained lane tip on startup; None when no blocks are retained.
-	// A reset with retained blocks would break the parent chain required by WAL replay.
+	// Restored from the retained lane tip on startup; None when no blocks are restored.
 	lastHash utils.Option[types.LaneBlockHeaderHash]
 	// nextBlockToPersist tracks per-lane how far block persistence has progressed.
 	// Proposal and vote subscriptions only yield blocks below this cursor.

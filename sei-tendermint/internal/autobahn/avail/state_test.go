@@ -675,20 +675,19 @@ func TestProductionAfterRestart(t *testing.T) {
 	}))
 }
 
-func TestProductionAfterRestartWithRetainedBlocks(t *testing.T) {
+func TestProduceLocalBlockAfterRestartPreservesParentHash(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	store := blockstore.NewTestStore(t)
 	dir := t.TempDir()
 	var headers []*types.LaneBlockHeader
 
 	// Retain every block across two restarts without finalizing any of them.
 	for range 3 {
-		ds := utils.OrPanic1(data.NewState(&data.Config{
+		ds := newTestDataState(t, &data.Config{
 			App:              abevm.TestEpochApp(registry),
 			GenesisTimestamp: testGenesisTimestamp,
-		}, store))
+		})
 		state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds)
 		require.NoError(t, err)
 		require.NoError(t, scope.Run(ctx, func(ctx context.Context, sc scope.Scope) error {
