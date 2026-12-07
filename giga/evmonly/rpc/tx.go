@@ -105,10 +105,39 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	return result, nil
 }
 
-// historyTransactionByHash returns hash's transaction from history, or nil when the node has no history,
+// historyTransactionByHash returns hash's transaction from history in RPC form, or nil when
+// historyTransaction finds none.
+func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash) (*export.RPCTransaction, error) {
+	tx, err := api.historyTransaction(ctx, hash)
+	if err != nil || tx == nil {
+		return nil, err
+	}
+	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockTime, uint64(tx.Index),
+		tx.BaseFee, api.backend.EvmChainConfig())
+	if result.From == (common.Address{}) {
+		result.From = tx.Sender
+	}
+	return result, nil
+}
+
+// historyRawTransactionByHash returns the binary encoding of hash's transaction from history, or no
+// bytes when historyTransaction finds none.
+func (api *txAPI) historyRawTransactionByHash(ctx context.Context, hash common.Hash) (hexutil.Bytes, error) {
+	tx, err := api.historyTransaction(ctx, hash)
+	if err != nil || tx == nil {
+		return nil, err
+	}
+	raw, err := tx.Tx.MarshalBinary()
+	if err != nil {
+		return nil, fmt.Errorf("encode transaction %s from history: %w", hash, err)
+	}
+	return raw, nil
+}
+
+// historyTransaction returns hash's transaction from history, or nil when the node has no history,
 // history holds no such transaction, or holds it in a block above the committed head. It returns the
 // request's error once the request has ended.
-func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash) (*export.RPCTransaction, error) {
+func (api *txAPI) historyTransaction(ctx context.Context, hash common.Hash) (*archive.Transaction, error) {
 	if api.history == nil {
 		return nil, nil
 	}
@@ -127,19 +156,22 @@ func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash
 		// A restarted node executes again blocks history already holds.
 		return nil, nil
 	}
-	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockTime, uint64(tx.Index),
-		tx.BaseFee, api.backend.EvmChainConfig())
-	if result.From == (common.Address{}) {
-		result.From = tx.Sender
-	}
-	return result, nil
+	return tx, nil
 }
 
 // GetRawTransactionByHash returns the binary encoding of hash's transaction as committed in a
-// finalized block, or nil if hash is unknown or its block is not yet finalized.
+// finalized block, from the node's own stores or, when they hold no receipt for it, from history.
+// It returns no bytes, encoded as "0x", when neither holds it or its block is not yet finalized.
 func (api *txAPI) GetRawTransactionByHash(ctx context.Context, hash common.Hash) (hexutil.Bytes, error) {
-	stored, block, err := api.lookupFinalizedTx(ctx, hash)
-	if err != nil || stored == nil {
+	stored, err := api.lookupReceipt(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil {
+		return api.historyRawTransactionByHash(ctx, hash)
+	}
+	block, err := api.finalizedBlock(ctx, stored)
+	if err != nil || block == nil {
 		return nil, err
 	}
 	raw, err := receiptBlockTx(stored, block)

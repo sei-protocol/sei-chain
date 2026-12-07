@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"math/big"
@@ -925,14 +926,112 @@ func TestGetRawTransactionByHash(t *testing.T) {
 
 	got, err = api.GetRawTransactionByHash(t.Context(), common.Hash{9})
 	require.NoError(t, err)
-	require.Nil(t, got, "an unknown hash returns null")
+	require.Nil(t, got, "an unknown hash returns no bytes")
 
 	got, err = api.GetRawTransactionByHash(t.Context(), pendingHash)
 	require.NoError(t, err)
-	require.Nil(t, got, "a transaction whose block is not finalized returns null")
+	require.Nil(t, got, "a transaction whose block is not finalized returns no bytes")
 
 	txs = txs[:1]
 	got, err = api.GetRawTransactionByHash(t.Context(), tx.Hash())
 	require.Nil(t, got)
 	require.ErrorContains(t, err, "exceeds block 4 transaction count 1")
+}
+
+func TestGetRawTransactionByHashReadsHistoryForATransactionTheNodeDoesNotHold(t *testing.T) {
+	tx, _ := testSignedTransaction(t)
+	head := uint64(8)
+	api := &txAPI{
+		backend: &testBackend{
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				t.Fatal("block lookup reached for a hash the node does not hold")
+				return nil, nil
+			},
+			blockNumber: func() uint64 { return head },
+		},
+		store: evmonly.NewMemoryReceiptStore(),
+		history: &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
+			Tx: tx, Index: 1, BlockNumber: 9, BlockHash: common.Hash{0xb9}, BaseFee: big.NewInt(1_000_000_000),
+		}}},
+	}
+
+	got, err := api.GetRawTransactionByHash(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	require.Nil(t, got, "a transaction history holds above the committed head returns no bytes")
+
+	head = 9
+	got, err = api.GetRawTransactionByHash(t.Context(), tx.Hash())
+	require.NoError(t, err)
+	want, err := tx.MarshalBinary()
+	require.NoError(t, err)
+	require.Equal(t, hexutil.Bytes(want), got)
+
+	got, err = api.GetRawTransactionByHash(t.Context(), common.Hash{9})
+	require.NoError(t, err)
+	require.Nil(t, got, "a hash history does not hold either returns no bytes")
+}
+
+func TestGetRawTransactionByHashLeavesHistoryAloneForATransactionAwaitingFinalization(t *testing.T) {
+	txHash := common.Hash{1}
+	store := evmonly.NewMemoryReceiptStore()
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+		TxHash:  txHash,
+		Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 7},
+	}}))
+	history := &testHistory{}
+	api := &txAPI{
+		backend: &testBackend{
+			// No block at height 7 yet: it is above the committed head.
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return nil, nil
+			},
+		},
+		store:   store,
+		history: history,
+	}
+
+	got, err := api.GetRawTransactionByHash(t.Context(), txHash)
+
+	require.NoError(t, err)
+	require.Nil(t, got)
+	require.Zero(t, history.reads)
+}
+
+func TestGetRawTransactionByHashReportsAHistoryFailure(t *testing.T) {
+	down := errors.New("connection refused")
+	api := &txAPI{backend: &testBackend{}, store: evmonly.NewMemoryReceiptStore(), history: &testHistory{err: down}}
+
+	got, err := api.GetRawTransactionByHash(t.Context(), common.Hash{9})
+
+	require.ErrorIs(t, err, down)
+	require.ErrorContains(t, err, "read transaction from history")
+	require.Nil(t, got)
+}
+
+func TestHandlerEncodesRawTransactions(t *testing.T) {
+	tx, raw := testSignedTransaction(t)
+	store := evmonly.NewMemoryReceiptStore()
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
+		{TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 4}},
+	}))
+	backend := &testBackend{
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return &abevm.EvmBlock{Height: 4, Txs: []abevm.RawTx{raw}}, nil
+		},
+	}
+	handler, err := newHandler(backend, store, noRPCLimits)
+	require.NoError(t, err)
+	t.Cleanup(handler.Stop)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client, err := ethrpc.DialHTTP(server.URL)
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+
+	var got json.RawMessage
+	require.NoError(t, client.CallContext(t.Context(), &got, "eth_getRawTransactionByHash", tx.Hash()))
+	require.JSONEq(t, `"`+hexutil.Encode(raw)+`"`, string(got))
+
+	require.NoError(t, client.CallContext(t.Context(), &got, "eth_getRawTransactionByHash", common.Hash{9}))
+	require.JSONEq(t, `"0x"`, string(got), "an unknown hash returns no bytes, as geth does")
 }
