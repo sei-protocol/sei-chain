@@ -367,7 +367,7 @@ func (w *stateWALImpl) run() {
 
 // write appends the serialization of the block's mutations to the WAL.
 func (w *stateWALImpl) write(request writeRequest) error {
-	if err := w.wal.Append(request.blockNumber, serializeBlock(request.mutations)); err != nil {
+	if err := w.wal.Append(request.blockNumber, mutation.SerializeMutations(request.mutations)); err != nil {
 		return fmt.Errorf("failed to append block %d: %w", request.blockNumber, err)
 	}
 	return nil
