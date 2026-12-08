@@ -55,6 +55,7 @@ func TestBaseFeesGoToTheEpochsDAO(t *testing.T) {
 	failures := h.distribute(block)
 	require.Len(t, failures, 1)
 	require.ErrorIs(t, failures[0], errBalanceShort)
+	require.ErrorIs(t, failures[0], precompiles.ErrDegraded)
 	require.Equal(t, big.NewInt(300), h.balance(precompiles.FeeCollector), "nothing moves when the fee collector is short")
 }
 
@@ -130,6 +131,35 @@ func TestFailedSettlementWritesNothingAndRollsOver(t *testing.T) {
 	require.Equal(t, uint64(2), h.store().nextSettlementEpoch())
 	require.Equal(t, ether(22), new(big.Int).Add(h.balance(dao), h.balance(DistributionEscrow)),
 		"both epochs' tips and 20 seconds of the mint")
+	h.requireBacked(val1, val2)
+}
+
+func TestFailedMintMintsNothingAndTheTipsSettle(t *testing.T) {
+	h := newHarness(t)
+	require.NoError(t, WriteReleaseSchedule(h.state, []ReleasePeriod{{StartTime: h.time, EndTime: h.time + 100*second, Amount: ether(100)}}, h.time))
+	require.Empty(t, h.distribute(h.block()))
+	h.state.AddBalance(precompiles.FeeCollector, ether(2))
+	h.time += 10 * second
+	minted := h.store().mintState()
+
+	stored := h.store().Uint256(releaseScheduleBase())
+	h.store().SetUint256(releaseScheduleBase(), big.NewInt(maxReleasePeriods+1))
+	failures := h.distribute(h.closing())
+	require.Len(t, failures, 1)
+	require.ErrorIs(t, failures[0], precompiles.ErrDegraded)
+	require.ErrorIs(t, failures[0], errInvalidStoredSchedule)
+	require.Zero(t, h.balance(precompiles.FeeCollector).Sign(), "the tips settle")
+	require.Equal(t, ether(2), new(big.Int).Add(h.balance(dao), h.balance(DistributionEscrow)), "the tips and no mint")
+	require.Equal(t, uint64(1), h.store().nextSettlementEpoch())
+	require.Equal(t, minted, h.store().mintState(), "the mint records nothing")
+	h.requireBacked(val1, val2)
+
+	h.store().SetUint256(releaseScheduleBase(), stored)
+	h.epoch++
+	h.time += 10 * second
+	require.Empty(t, h.distribute(h.closing()))
+	require.Equal(t, ether(22), new(big.Int).Add(h.balance(dao), h.balance(DistributionEscrow)),
+		"the repaired schedule releases the 20 seconds since the last mint")
 	h.requireBacked(val1, val2)
 }
 

@@ -432,7 +432,8 @@ order (upgrade, distribution, staking).
 | Problem | What happens |
 |---|---|
 | The fee collector cannot cover a block's base fees | they stay, and become part of the epoch's tips; reported |
-| Settlement cannot be made (the bonded set or the stored schedule does not add up) | it writes nothing, and the next epoch's settlement pays both: tips accumulate, and the mint catches up by time; reported |
+| The stored release schedule does not add up | nothing is minted and the tips settle as usual; once the schedule is repaired, the mint catches up by time; reported |
+| Settlement cannot be made (the bonded set does not add up) | it writes nothing, and the next epoch's settlement pays both: tips accumulate, and the mint catches up by time; reported |
 | A committee member has no distribution records | its share goes to the DAO; reported |
 | A hook finds corrupted records | the block fails and the chain halts, as staking requires |
 | The escrow cannot cover a withdrawal | the call reverts |
