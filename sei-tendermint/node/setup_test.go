@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -413,37 +412,35 @@ func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 	require.Equal(t, uint64(1), committee.Weight(validator.ValidatorKey))
 }
 
-// TestCreateRouterUsesTheGenesisChainID builds a validator router on a chain whose ID is not the
-// chain ID of atypes.TestChainID.
-func TestCreateRouterUsesTheGenesisChainID(t *testing.T) {
-	valSeed, nodeSeed := []byte("router-validator"), []byte("router-node")
-	validator := makeValidator(valSeed, nodeSeed, "localhost:26660")
-	cfg := config.DefaultConfig()
-	cfg.RootDir = t.TempDir()
-	cfg.Mode = config.ModeValidator
-	cfg.AutobahnConfigFile = writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
-	_, genDoc := makeTestGigaDeps()
-	app, manager, start, err := makeEVMApplication(storageContext(t), cfg, gigaconfig.DefaultConfig, genDoc)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, manager.Close()) }()
-	nodeInfo := types.NodeInfo{}
+// TestCreateRouterTakesTheChainIDFromEVMChainID builds the Giga router of each role from an
+// Autobahn config file whose evm_chain_id is not the chain ID of the test fixtures.
+func TestCreateRouterTakesTheChainIDFromEVMChainID(t *testing.T) {
+	for _, mode := range []string{config.ModeValidator, config.ModeFull} {
+		t.Run(mode, func(t *testing.T) {
+			valSeed, nodeSeed := []byte("router-validator"), []byte("router-node")
+			fc := defaultFileConfig(t, []config.AutobahnValidator{makeValidator(valSeed, nodeSeed, "localhost:26660")})
+			fc.EVMChainID = atypes.OtherTestChainID.Number()
+			cfg := config.DefaultConfig()
+			cfg.RootDir = t.TempDir()
+			cfg.Mode = mode
+			cfg.AutobahnConfigFile = writeAutobahnConfig(t, fc)
+			_, genDoc := makeTestGigaDeps()
+			app, manager, start, err := makeEVMApplication(storageContext(t), cfg, gigaconfig.DefaultConfig, genDoc)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, manager.Close()) }()
+			nodeInfo := types.NodeInfo{}
 
-	_, closer, _, err := createRouter(t.Context(), func() *types.NodeInfo { return &nodeInfo },
-		makeTestNodeKey(nodeSeed), utils.Some(makeTestValidatorKey(valSeed)), cfg,
-		utils.Some(abevm.NewProxy(app)), utils.Some(newTestSigner(app.EvmChainID(), 0)), genDoc,
-		config.DefaultDBProvider, utils.Some(manager), gigaconfig.StateSyncConfig{}, start)
-	defer func() { require.NoError(t, closer()) }()
+			router, closer, _, err := createRouter(t.Context(), func() *types.NodeInfo { return &nodeInfo },
+				makeTestNodeKey(nodeSeed), utils.Some(makeTestValidatorKey(valSeed)), cfg,
+				utils.Some(abevm.NewProxy(app)), utils.Some(newTestSigner(app.EvmChainID(), 0)), genDoc,
+				config.DefaultDBProvider, utils.Some(manager), gigaconfig.StateSyncConfig{}, start)
+			defer func() { require.NoError(t, closer()) }()
+			require.NoError(t, err)
 
-	require.NoError(t, err)
-}
-
-// TestGenesisChainIDLimitIsMaxChainIDLen checks that the chain ID limit of atypes.NewChainID
-// equals types.MaxChainIDLen.
-func TestGenesisChainIDLimitIsMaxChainIDLen(t *testing.T) {
-	_, err := genesisChainID(&types.GenesisDoc{ChainID: strings.Repeat("x", types.MaxChainIDLen)})
-	require.NoError(t, err)
-	_, err = genesisChainID(&types.GenesisDoc{ChainID: strings.Repeat("x", types.MaxChainIDLen+1)})
-	require.Error(t, err)
+			giga := router.Giga().OrPanic("an Autobahn node has a giga router")
+			require.Equal(t, atypes.OtherTestChainID.Number(), giga.Common().HandshakeChainIDForTesting().Number())
+		})
+	}
 }
 
 // Every other RouterOptions construction site substitutes rate.Inf, so this

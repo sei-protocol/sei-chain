@@ -24,7 +24,7 @@ func (*Signature) MaxSize() int {
 }
 
 func (*LaneBlockHeader) MaxSize() int {
-	return 180
+	return 139
 }
 
 func (*Payload) MaxSize() int {
@@ -32,15 +32,15 @@ func (*Payload) MaxSize() int {
 }
 
 func (*LaneBlock) MaxSize() int {
-	return 2056233
+	return 2056192
 }
 
 func (*LaneVote) MaxSize() int {
-	return 194
+	return 153
 }
 
 func (*LaneQC) MaxSize() int {
-	return 10597
+	return 10556
 }
 
 func (*LaneRange) MaxSize() int {
@@ -52,95 +52,95 @@ func (*View) MaxSize() int {
 }
 
 func (*RoadBlockHeader) MaxSize() int {
-	return 10832
+	return 10791
 }
 
 func (*Proposal) MaxSize() int {
-	return 10846
+	return 10805
 }
 
 func (*PrepareVote) MaxSize() int {
-	return 10846
+	return 10805
 }
 
 func (*CommitVote) MaxSize() int {
-	return 10846
+	return 10805
 }
 
 func (*FullProposal) MaxSize() int {
-	return 1123426
+	return 1115103
 }
 
 func (*PrepareQC) MaxSize() int {
-	return 21249
+	return 21208
 }
 
 func (*CommitQC) MaxSize() int {
-	return 21249
+	return 21208
 }
 
 func (*FullCommitQC) MaxSize() int {
-	return 204253
+	return 163212
 }
 
 func (*TimeoutVote) MaxSize() int {
-	return 98
+	return 57
 }
 
 func (*TimeoutQC) MaxSize() int {
-	return 41953
+	return 37812
 }
 
 func (*FullTimeoutVote) MaxSize() int {
-	return 21460
+	return 21378
 }
 
 func (*AppQC) MaxSize() int {
-	return 10510
+	return 10469
 }
 
 func (*AppProposal) MaxSize() int {
-	return 108
+	return 67
 }
 
 func (*Msg) MaxSize() int {
-	return 2056237
+	return 2056196
 }
 
 func (*SignedProposal) MaxSize() int {
-	return 10953
+	return 10912
 }
 
 func (*SignedPrepareVote) MaxSize() int {
-	return 10953
+	return 10912
 }
 
 func (*SignedCommitVote) MaxSize() int {
-	return 10953
+	return 10912
 }
 
 func (*SignedTimeoutVote) MaxSize() int {
-	return 204
+	return 163
 }
 
 func (*SignedAppVote) MaxSize() int {
-	return 214
+	return 173
 }
 
 func (*SignedLaneBlock) MaxSize() int {
-	return 2056341
+	return 2056300
 }
 
 func (*SignedLaneVote) MaxSize() int {
-	return 301
+	return 260
 }
 
 func (*SignedAppProposal) MaxSize() int {
-	return 214
+	return 173
 }
 
 func (*ConsensusMsg) MaxSize() int {
-	return 1123430
+	return 1115107
 }
 
 func (*Committee) MaxSize() int {
@@ -152,7 +152,7 @@ func (*Epoch) MaxSize() int {
 }
 
 func (*StateSyncProof) MaxSize() int {
-	return 2056451770
+	return 2056369688
 }
 
 func (*EpochMember) MaxSize() int {
@@ -164,11 +164,11 @@ func (*LaneBlockPos) MaxSize() int {
 }
 
 func (*Challenge) MaxSize() int {
-	return 88
+	return 47
 }
 
 func (*SignedChallenge) MaxSize() int {
-	return 194
+	return 153
 }
 
 func init() {
@@ -235,7 +235,7 @@ func init() {
 		2: {MaxCount: 1},
 		3: {MaxCount: 1, MaxSize: 32},
 		4: {MaxCount: 1, MaxSize: 32},
-		5: {MaxCount: 1, MaxSize: 50},
+		5: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.Payload.
@@ -282,7 +282,7 @@ func init() {
 	// Register the wireguard.Schema generated for autobahn.RoadBlockHeader.
 	runtime.MustRegister[*RoadBlockHeader](runtime.Schema{
 		3: {MaxCount: 1},
-		7: {MaxCount: 1, MaxSize: 50},
+		7: {MaxCount: 1},
 		5: {MaxCount: 1},
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Timestamp]())},
 		2: {MaxCount: 100, Nested: utils.Some(reflect.TypeFor[*LaneRange]())},
@@ -337,7 +337,7 @@ func init() {
 	runtime.MustRegister[*TimeoutVote](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*View]())},
 		2: {MaxCount: 1},
-		3: {MaxCount: 1, MaxSize: 50},
+		3: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.TimeoutQC.
@@ -371,7 +371,7 @@ func init() {
 	// Register the wireguard.Schema generated for autobahn.AppProposal.
 	runtime.MustRegister[*AppProposal](runtime.Schema{
 		4: {MaxCount: 1},
-		8: {MaxCount: 1, MaxSize: 50},
+		8: {MaxCount: 1},
 		7: {MaxCount: 1},
 		3: {MaxCount: 1, MaxSize: 32},
 	})
@@ -486,7 +486,7 @@ func init() {
 	runtime.MustRegister[*Challenge](runtime.Schema{
 		1: {MaxCount: 1, MaxSize: 32},
 		2: {MaxCount: 1},
-		3: {MaxCount: 1, MaxSize: 50},
+		3: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.SignedChallenge.

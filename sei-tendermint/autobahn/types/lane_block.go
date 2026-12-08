@@ -92,7 +92,7 @@ func ParseLaneBlockHeaderHash(bytes []byte) (LaneBlockHeaderHash, error) {
 // LaneBlockHeader identifies a lane block and its parent and payload hashes.
 type LaneBlockHeader struct {
 	utils.ReadOnly
-	chainID     string
+	chainID     uint64
 	lane        LaneID
 	height      LaneHeight
 	parentHash  LaneBlockHeaderHash
@@ -163,7 +163,7 @@ func NewLaneBlock(
 ) *LaneBlock {
 	return &LaneBlock{
 		header: &LaneBlockHeader{
-			chainID:     chainID.String(),
+			chainID:     chainID.Number(),
 			lane:        lane,
 			height:      height,
 			parentHash:  parentHash,

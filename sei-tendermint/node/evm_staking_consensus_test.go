@@ -44,7 +44,7 @@ type stakingNetworkValidator struct {
 	app      abevm.Application
 	router   *p2p.GigaRouterCommon
 	blocks   *ablockstore.Store
-	// chainID is the chain ID of the genesis chain.
+	// chainID is the chain ID of the Autobahn messages of the network.
 	chainID atypes.ChainID
 	// firstRoad is the first road of epoch 0.
 	firstRoad atypes.RoadHeight
@@ -154,7 +154,7 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	first, err := registry.Epoch(0)
 	require.NoError(t, err)
 
-	chainID, err := atypes.NewChainID(genDoc.ChainID)
+	chainID, err := atypes.NewChainID(app.EvmChainID())
 	require.NoError(t, err)
 
 	v.app, v.router, v.blocks, v.firstRoad = app, giga.Common(), manager.BlockStore(), first.RoadRange().First

@@ -1180,7 +1180,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		},
 	}
 	registry := testGenesisEpochs(t, genDoc, cfg.ValidatorAddrs)
-	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime, utils.OrPanic1(atypes.NewChainID(genDoc.ChainID)))
+	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime, atypes.TestChainID)
 	require.NoError(t, err)
 	router, err := NewGigaFullnodeRouter(cfg, localKey, state, newTestSigner(cfg.App.EvmChainID(), 0))
 	require.NoError(t, err)

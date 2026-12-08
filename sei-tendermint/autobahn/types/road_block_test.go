@@ -161,7 +161,7 @@ func TestRoadBlockHeaderIdentity(t *testing.T) {
 			ViewNumber: new(uint64(view.Number)),
 			Header: &pb.RoadBlockHeader{
 				EpochIndex: new(uint64(view.EpochIndex)),
-				ChainId:    new(TestChainID.String()),
+				ChainId:    new(TestChainID.Number()),
 				Height:     new(uint64(view.Height)),
 				Timestamp:  TimeConv.Encode(time.Time{}),
 			},

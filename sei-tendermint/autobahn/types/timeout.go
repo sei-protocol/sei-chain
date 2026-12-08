@@ -12,7 +12,7 @@ import (
 // TimeoutVote .
 type TimeoutVote struct {
 	utils.ReadOnly
-	chainID         string
+	chainID         uint64
 	view            View
 	latestPrepareQC utils.Option[ViewNumber]
 }
@@ -20,7 +20,7 @@ type TimeoutVote struct {
 // NewTimeoutVote creates a new TimeoutVote of chainID.
 func NewTimeoutVote(chainID ChainID, view View, latestPrepareQC utils.Option[ViewNumber]) *TimeoutVote {
 	return &TimeoutVote{
-		chainID:         chainID.String(),
+		chainID:         chainID.Number(),
 		view:            view,
 		latestPrepareQC: latestPrepareQC,
 	}

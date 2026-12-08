@@ -14,7 +14,7 @@ type SessionKey [32]byte
 type Challenge struct {
 	SessionKey SessionKey
 	IsServer   bool
-	ChainID    string
+	ChainID    uint64
 }
 
 // ChallengeConv is a protobuf converter for Challenge.

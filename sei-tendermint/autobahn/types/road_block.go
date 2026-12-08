@@ -82,7 +82,7 @@ func ParseRoadBlockHeaderHash(bytes []byte) (RoadBlockHeaderHash, error) {
 // RoadBlockHeader identifies a road block and contains its parent hash, timestamp and lane ranges.
 type RoadBlockHeader struct {
 	utils.ReadOnly
-	chainID    string
+	chainID    uint64
 	epochIndex EpochIndex
 	height     RoadHeight
 	parentHash utils.Option[RoadBlockHeaderHash]
@@ -98,7 +98,7 @@ func newRoadBlockHeader(
 	timestamp time.Time,
 	laneRanges []*LaneRange,
 ) *RoadBlockHeader {
-	return &RoadBlockHeader{chainID: chainID.String(), epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesByLane(laneRanges)}
+	return &RoadBlockHeader{chainID: chainID.Number(), epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesByLane(laneRanges)}
 }
 
 // laneRangesByLane returns laneRanges keyed by lane. A later range replaces an earlier range of the

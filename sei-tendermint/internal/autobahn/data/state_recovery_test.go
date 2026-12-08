@@ -255,7 +255,7 @@ func TestRecoveryRejectsARoadOfAnotherChain(t *testing.T) {
 			store := newTestStore(t)
 			writeToBlockStore(t, store, []*types.FullCommitQC{road.QC()}, [][]*types.LaneBlock{road.LaneBlocks()})
 			_, err := NewState(&Config{App: abevm.TestEpochApp(registry), ChainID: other}, store)
-			types.RequireWrongChainID(t, err, types.TestChainID.String(), other)
+			types.RequireWrongChainID(t, err, types.TestChainID.Number(), other)
 		})
 	}
 }
@@ -272,7 +272,7 @@ func TestRecoveryRejectsAnAppQCOfAnotherChain(t *testing.T) {
 	require.NoError(t, store.WriteAppQC(t.Context(), TestAppQC(keys, appProposal)))
 	require.NoError(t, store.Flush())
 	_, err := NewState(&Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
-	types.RequireWrongChainID(t, err, other.String(), types.TestChainID)
+	types.RequireWrongChainID(t, err, other.Number(), types.TestChainID)
 }
 
 func TestRecoveryAfterPruneNoGC(t *testing.T) {

@@ -42,9 +42,9 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	_, keys := atypes.GenCommittee(rng, 4)
-	// The genesis chain ID is not atypes.TestChainID, so a node that builds or verifies messages
-	// under any other chain ID finalizes nothing.
-	chainID := utils.OrPanic1(atypes.NewChainID("giga-router-test"))
+	// The chain ID is not atypes.TestChainID, so a node that builds or verifies messages under any
+	// other chain ID finalizes nothing.
+	chainID := atypes.OtherTestChainID
 	var cfgs []*testNodeCfg
 	for _, key := range keys {
 		cfgs = append(cfgs, &testNodeCfg{
@@ -58,7 +58,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 		addrs[cfg.validatorKey.Public()] = cfg.GigaNodeAddr()
 	}
 	genDoc := &types.GenesisDoc{
-		ChainID:         chainID.String(),
+		ChainID:         "giga-router-test",
 		InitialHeight:   rng.Int63n(100000) + 1,
 		AppState:        testAppStateJSON(rng),
 		ConsensusParams: testGigaConsensusParams(),

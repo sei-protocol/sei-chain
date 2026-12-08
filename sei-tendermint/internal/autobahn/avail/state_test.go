@@ -1489,7 +1489,7 @@ func TestPushCommitQCRejectsAQCOfAnotherChain(t *testing.T) {
 	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds))
 	qc := types.CommitQCAt(ep, keys)
 	err := state.PushCommitQC(t.Context(), qc)
-	types.RequireWrongChainID(t, err, types.TestChainID.String(), other)
+	types.RequireWrongChainID(t, err, types.TestChainID.Number(), other)
 	require.Equal(t, ep.RoadRange().First, nextRoad(state))
 
 	ownData := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
@@ -1521,7 +1521,7 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := push()
-			types.RequireWrongChainID(t, err, other.String(), types.TestChainID)
+			types.RequireWrongChainID(t, err, other.Number(), types.TestChainID)
 		})
 	}
 }
@@ -1539,7 +1539,7 @@ func TestNewStateRejectsAPersistedCommitQCOfAnotherChain(t *testing.T) {
 	other := types.OtherTestChainID
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: other})
 	_, err = NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds)
-	types.RequireWrongChainID(t, err, types.TestChainID.String(), other)
+	types.RequireWrongChainID(t, err, types.TestChainID.Number(), other)
 }
 
 func TestNewStateRejectsAPersistedLaneBlockOfAnotherChain(t *testing.T) {
@@ -1552,7 +1552,7 @@ func TestNewStateRejectsAPersistedLaneBlockOfAnotherChain(t *testing.T) {
 
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 	_, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds)
-	types.RequireWrongChainID(t, err, other.String(), types.TestChainID)
+	types.RequireWrongChainID(t, err, other.Number(), types.TestChainID)
 }
 
 func TestGetLaneQCs(t *testing.T) {

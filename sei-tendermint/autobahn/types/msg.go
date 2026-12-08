@@ -18,56 +18,56 @@ var autobahnTag = utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
 // Msg is the interface for all messages signable by a stream node.
 type Msg interface {
 	asMsg() *pb.Msg
-	msgChainID() string
+	msgChainID() uint64
 }
 
 func (m Challenge) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_Challenge{Challenge: ChallengeConv.Encode(m)}}
 }
 
-func (m Challenge) msgChainID() string { return m.ChainID }
+func (m Challenge) msgChainID() uint64 { return m.ChainID }
 
 func (m *LaneProposal) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_LaneProposalV2{LaneProposalV2: LaneProposalConv.Encode(m)}}
 }
 
-func (m *LaneProposal) msgChainID() string { return m.block.header.chainID }
+func (m *LaneProposal) msgChainID() uint64 { return m.block.header.chainID }
 
 func (m *LaneVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_LaneVoteV3{LaneVoteV3: LaneVoteConv.Encode(m)}}
 }
 
-func (m *LaneVote) msgChainID() string { return m.header.chainID }
+func (m *LaneVote) msgChainID() uint64 { return m.header.chainID }
 
 func (m *AppVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_AppVote{AppVote: AppVoteConv.Encode(m)}}
 }
 
-func (m *AppVote) msgChainID() string { return m.proposal.chainID }
+func (m *AppVote) msgChainID() uint64 { return m.proposal.chainID }
 
 func (m *Proposal) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_Proposal{Proposal: ProposalConv.Encode(m)}}
 }
 
-func (m *Proposal) msgChainID() string { return m.header.chainID }
+func (m *Proposal) msgChainID() uint64 { return m.header.chainID }
 
 func (m *PrepareVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_PrepareVoteV2{PrepareVoteV2: PrepareVoteConv.Encode(m)}}
 }
 
-func (m *PrepareVote) msgChainID() string { return m.header.chainID }
+func (m *PrepareVote) msgChainID() uint64 { return m.header.chainID }
 
 func (m *CommitVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_CommitVoteV2{CommitVoteV2: CommitVoteConv.Encode(m)}}
 }
 
-func (m *CommitVote) msgChainID() string { return m.header.chainID }
+func (m *CommitVote) msgChainID() uint64 { return m.header.chainID }
 
 func (m *TimeoutVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_TimeoutVote{TimeoutVote: TimeoutVoteConv.Encode(m)}}
 }
 
-func (m *TimeoutVote) msgChainID() string { return m.chainID }
+func (m *TimeoutVote) msgChainID() uint64 { return m.chainID }
 
 // Hash is the hash of a message.
 type Hash[T Msg] hashable.Hash[*pb.Msg]

@@ -71,7 +71,7 @@ func handshake(
 								auth: key.Sign(atypes.Challenge{
 									SessionKey: atypes.SessionKey(sc.Challenge()),
 									IsServer:   spec.IsServer,
-									ChainID:    gs.ChainID.String(),
+									ChainID:    gs.ChainID.Number(),
 								}),
 								EVMRPC: gs.EVMRPC,
 							}

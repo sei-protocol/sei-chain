@@ -89,7 +89,7 @@ func readStateSyncStart(
 		return stateSyncStart{}, fmt.Errorf("the pending giga state sync restore of %d on this home is incomplete; run seid statesync import again: %w", road, err)
 	}
 	checkpoint := filepath.Join(storageConfig.FlatKVConfig.DataDir, flatkv.SnapshotDirName(int64(road))) //nolint:gosec // a marked road fits in int64.
-	chainID, err := genesisChainID(genDoc)
+	chainID, err := autobahnChainID(fc)
 	if err != nil {
 		return stateSyncStart{}, err
 	}

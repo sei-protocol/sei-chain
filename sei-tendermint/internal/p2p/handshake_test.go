@@ -94,7 +94,7 @@ func TestHandshakeAuthenticatesValidatorAuth(t *testing.T) {
 		peer := 1 - i
 		claim := got[i].msg.Giga.OrPanic("missing giga handshake").Validator.OrPanic("missing peer giga claim")
 		require.Equal(t, validatorKeys[peer].Public(), claim.auth.Key())
-		require.Equal(t, atypes.Challenge{SessionKey: atypes.SessionKey(got[i].conn.Challenge()), IsServer: peer == 0, ChainID: atypes.TestChainID.String()}, claim.auth.Msg())
+		require.Equal(t, atypes.Challenge{SessionKey: atypes.SessionKey(got[i].conn.Challenge()), IsServer: peer == 0, ChainID: atypes.TestChainID.Number()}, claim.auth.Msg())
 		require.Equal(t, selfAddrs[peer], got[i].msg.SelfAddr.OrPanic("missing peer SelfAddr"))
 	}
 }
@@ -168,7 +168,7 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 			Giga:     utils.Some(gigaHandshakeSpec{ChainID: atypes.TestChainID}),
 		},
 		func(ctx context.Context, sc *conn.SecretConnection) error {
-			claim := validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: false, ChainID: atypes.TestChainID.String()})
+			claim := validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: false, ChainID: atypes.TestChainID.Number()})
 			encoded := atypes.SignedChallengeConv.Encode(claim)
 			encoded.Sig.Sig[0] ^= 1
 			claim = utils.OrPanic1(atypes.SignedChallengeConv.Decode(encoded))
@@ -194,7 +194,7 @@ func TestHandshakeRejectsValidatorAuthOfAnotherChain(t *testing.T) {
 			Giga:     utils.Some(gigaHandshakeSpec{ChainID: atypes.OtherTestChainID}),
 		},
 		func(ctx context.Context, sc *conn.SecretConnection) error {
-			claim := validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: false, ChainID: atypes.TestChainID.String()})
+			claim := validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: false, ChainID: atypes.TestChainID.Number()})
 			return writeHandshake(ctx, sc, handshakeSpec{
 				NodeKey:  nodeKey,
 				Giga:     utils.Some(gigaHandshakeSpec{ChainID: atypes.OtherTestChainID}),
@@ -202,7 +202,7 @@ func TestHandshakeRejectsValidatorAuthOfAnotherChain(t *testing.T) {
 			},
 				utils.Some(claim))
 		})
-	atypes.RequireWrongChainID(t, err, atypes.TestChainID.String(), atypes.OtherTestChainID)
+	atypes.RequireWrongChainID(t, err, atypes.TestChainID.Number(), atypes.OtherTestChainID)
 }
 
 func TestHandshakeRejectsDifferentChallenge(t *testing.T) {
@@ -223,7 +223,7 @@ func TestHandshakeRejectsDifferentChallenge(t *testing.T) {
 				Giga:     utils.Some(gigaHandshakeSpec{ChainID: atypes.TestChainID}),
 				IsServer: false,
 			},
-				utils.Some(validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(challenge), IsServer: false, ChainID: atypes.TestChainID.String()})))
+				utils.Some(validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(challenge), IsServer: false, ChainID: atypes.TestChainID.Number()})))
 		})
 	require.Error(t, err)
 }
@@ -278,7 +278,7 @@ func TestHandshakeValidatorLoopback(t *testing.T) {
 			require.Equal(t, atypes.Challenge{
 				SessionKey: atypes.SessionKey(got[i].conn.Challenge()),
 				IsServer:   i != 0,
-				ChainID:    atypes.TestChainID.String(),
+				ChainID:    atypes.TestChainID.Number(),
 			}, claim.Msg())
 		}
 	})

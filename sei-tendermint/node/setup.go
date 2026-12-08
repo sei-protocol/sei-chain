@@ -297,7 +297,7 @@ func buildValidatorGigaConfig(
 // operator misconfiguration is visible at startup.
 //
 // blockStore backs the returned router for its lifetime. The caller closes it.
-// The chain ID of the data state of the router is the genesis chain ID.
+// The chain ID of the data state of the router is the evm_chain_id of the Autobahn config file.
 // A fullnode finishes the pending restore that start names.
 func buildGigaRouter(
 	ctx context.Context,
@@ -312,11 +312,11 @@ func buildGigaRouter(
 	persistentPeers []p2p.NodeAddress,
 	start stateSyncStart,
 ) (p2p.GigaRouter, error) {
-	_, validatorAddrs, err := loadAutobahnCommittee(cfg.AutobahnConfigFile)
+	fc, validatorAddrs, err := loadAutobahnCommittee(cfg.AutobahnConfigFile)
 	if err != nil {
 		return nil, err
 	}
-	chainID, err := genesisChainID(genDoc)
+	chainID, err := autobahnChainID(fc)
 	if err != nil {
 		return nil, err
 	}
@@ -595,11 +595,12 @@ func genesisMaxGas(genDoc *types.GenesisDoc) (uint64, error) {
 	return uint64(genDoc.ConsensusParams.Block.MaxGas), nil //nolint:gosec // validated > 0 above
 }
 
-// genesisChainID returns the chain ID of genDoc.
-func genesisChainID(genDoc *types.GenesisDoc) (atypes.ChainID, error) {
-	chainID, err := atypes.NewChainID(genDoc.ChainID)
+// autobahnChainID returns the chain ID of the Autobahn messages of a node with the Autobahn
+// config file fc.
+func autobahnChainID(fc *config.AutobahnFileConfig) (atypes.ChainID, error) {
+	chainID, err := atypes.NewChainID(fc.EVMChainID)
 	if err != nil {
-		return atypes.ChainID{}, fmt.Errorf("genesis chain ID: %w", err)
+		return atypes.ChainID{}, fmt.Errorf("evm_chain_id: %w", err)
 	}
 	return chainID, nil
 }

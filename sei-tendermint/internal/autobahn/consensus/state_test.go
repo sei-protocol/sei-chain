@@ -1541,7 +1541,7 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			types.RequireWrongChainID(t, push(), types.TestChainID.String(), other)
+			types.RequireWrongChainID(t, push(), types.TestChainID.Number(), other)
 		})
 	}
 }

@@ -81,7 +81,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		AppHashBuilder:     newPublishingAppHashBuilder(),
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
-	dataState, err := BuildDataState(cfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, utils.OrPanic1(atypes.NewChainID(genDoc.ChainID)))
+	dataState, err := BuildDataState(cfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, atypes.TestChainID)
 	require.NoError(t, err)
 
 	// Fullnodes have no validator key and no Producer config.

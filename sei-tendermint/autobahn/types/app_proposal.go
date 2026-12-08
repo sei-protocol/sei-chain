@@ -15,7 +15,7 @@ type AppHash []byte
 // AppProposal .
 type AppProposal struct {
 	utils.ReadOnly
-	chainID    string
+	chainID    uint64
 	epochIndex EpochIndex
 	height     RoadHeight
 	appHash    AppHash
@@ -24,7 +24,7 @@ type AppProposal struct {
 // NewAppProposal creates a new AppProposal of chainID.
 func NewAppProposal(chainID ChainID, view View, appHash AppHash) *AppProposal {
 	return &AppProposal{
-		chainID:    chainID.String(),
+		chainID:    chainID.Number(),
 		epochIndex: view.EpochIndex,
 		height:     view.Height,
 		appHash:    appHash,

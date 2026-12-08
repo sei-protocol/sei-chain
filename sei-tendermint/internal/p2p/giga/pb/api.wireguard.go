@@ -21,15 +21,15 @@ func (*PingResp) MaxSize() int {
 }
 
 func (*LaneVote) MaxSize() int {
-	return 304
+	return 263
 }
 
 func (*LaneProposal) MaxSize() int {
-	return 2056345
+	return 2056304
 }
 
 func (*AppVote) MaxSize() int {
-	return 217
+	return 176
 }
 
 func (*StreamLaneProposalsReq) MaxSize() int {
@@ -53,7 +53,7 @@ func (*GetBlockReq) MaxSize() int {
 }
 
 func (*GetBlockResp) MaxSize() int {
-	return 2056237
+	return 2056196
 }
 
 func (*StreamFullCommitQCsReq) MaxSize() int {

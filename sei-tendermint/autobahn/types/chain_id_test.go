@@ -1,7 +1,6 @@
 package types
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
@@ -10,31 +9,26 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
-func TestNewChainIDRejectsBadChainIDs(t *testing.T) {
-	_, err := NewChainID("")
-	require.ErrorIs(t, err, errEmptyChainID)
-	_, err = NewChainID(strings.Repeat("x", maxChainIDLen+1))
-	require.Error(t, err)
-}
-
-func TestNewChainIDAcceptsTheLongestChainID(t *testing.T) {
-	chainID := strings.Repeat("x", maxChainIDLen)
-	got, err := NewChainID(chainID)
+func TestNewChainIDRejectsZero(t *testing.T) {
+	_, err := NewChainID(0)
+	require.ErrorIs(t, err, errZeroChainID)
+	// The smallest chain ID that NewChainID accepts is 1.
+	got, err := NewChainID(1)
 	require.NoError(t, err)
-	require.Equal(t, chainID, got.String())
+	require.Equal(t, uint64(1), got.Number())
 }
 
-func TestValidateRejectsEmptyChainID(t *testing.T) {
-	require.ErrorIs(t, ChainID{}.Validate(), errEmptyChainID)
+func TestValidateRejectsZeroChainID(t *testing.T) {
+	require.ErrorIs(t, ChainID{}.Validate(), errZeroChainID)
 	require.NoError(t, TestChainID.Validate())
 }
 
 func TestCheck(t *testing.T) {
-	require.NoError(t, TestChainID.Check(TestChainID.String()))
-	RequireWrongChainID(t, TestChainID.Check(OtherTestChainID.String()), OtherTestChainID.String(), TestChainID)
-	RequireWrongChainID(t, TestChainID.Check(""), "", TestChainID)
-	// The zero ChainID accepts no chain ID, not even the empty one.
-	require.ErrorIs(t, ChainID{}.Check(""), errEmptyChainID)
+	require.NoError(t, TestChainID.Check(TestChainID.Number()))
+	RequireWrongChainID(t, TestChainID.Check(OtherTestChainID.Number()), OtherTestChainID.Number(), TestChainID)
+	RequireWrongChainID(t, TestChainID.Check(0), 0, TestChainID)
+	// The zero ChainID accepts no chain ID, not even 0.
+	require.ErrorIs(t, ChainID{}.Check(0), errZeroChainID)
 }
 
 // msgsOfChain builds each of the 8 signed message types of chainID. Two calls with rngs of the
@@ -53,7 +47,7 @@ func msgsOfChain(rng utils.Rng, chainID ChainID) map[string]Msg {
 		"PrepareVote":  NewPrepareVote(proposal),
 		"CommitVote":   NewCommitVote(BuildPrepareQC(keys, proposal)),
 		"TimeoutVote":  NewTimeoutVote(chainID, view, utils.Some(GenViewNumber(rng))),
-		"Challenge":    Challenge{SessionKey: SessionKey(utils.GenBytes(rng, len(SessionKey{}))), IsServer: utils.GenBool(rng), ChainID: chainID.String()},
+		"Challenge":    Challenge{SessionKey: SessionKey(utils.GenBytes(rng, len(SessionKey{}))), IsServer: utils.GenBool(rng), ChainID: chainID.Number()},
 	}
 }
 
@@ -79,7 +73,7 @@ func TestVerifySigRejectsWrongChainIDBeforeTheSignature(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// The signature does not verify, so only a chain ID check that runs first returns ErrWrongChainID.
 			signed := SignedForTesting(msg, GenSignature(rng))
-			RequireWrongChainID(t, signed.VerifySig(TestChainID), OtherTestChainID.String(), TestChainID)
+			RequireWrongChainID(t, signed.VerifySig(TestChainID), OtherTestChainID.Number(), TestChainID)
 		})
 	}
 }
@@ -114,44 +108,44 @@ func TestChildMessageCarriesTheChainIDOfItsParent(t *testing.T) {
 	lane := ep.Committee().Lanes().At(0)
 	header := NewLaneBlock(OtherTestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header()
 	proposal := &Proposal{header: newRoadBlockHeader(OtherTestChainID, view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), utils.GenTimestamp(rng), nil)}
-	want := OtherTestChainID.String()
+	want := OtherTestChainID.Number()
 	require.Equal(t, want, NewLaneVote(ep.EpochIndex(), header).msgChainID())
 	require.Equal(t, want, NewPrepareVote(proposal).msgChainID())
 	require.Equal(t, want, NewCommitVote(BuildPrepareQC(keys, proposal)).msgChainID())
 }
 
-func TestDecodeChainIDLength(t *testing.T) {
+func TestDecodeRejectsMissingChainID(t *testing.T) {
 	rng := utils.TestRng()
 	// Each case encodes a valid message with chain_id set to chainID and decodes it from the wire.
 	cases := []struct {
 		name   string
-		decode func(chainID *string) error
+		decode func(chainID *uint64) error
 	}{
-		{"LaneBlockHeader", func(chainID *string) error {
+		{"LaneBlockHeader", func(chainID *uint64) error {
 			p := LaneBlockHeaderConv.Encode(GenLaneBlockHeader(rng))
 			p.ChainId = chainID
 			_, err := LaneBlockHeaderConv.Unmarshal(protoutils.Marshal(p))
 			return err
 		}},
-		{"RoadBlockHeader", func(chainID *string) error {
+		{"RoadBlockHeader", func(chainID *uint64) error {
 			p := RoadBlockHeaderConv.Encode(GenProposal(rng).Header())
 			p.ChainId = chainID
 			_, err := RoadBlockHeaderConv.Unmarshal(protoutils.Marshal(p))
 			return err
 		}},
-		{"TimeoutVote", func(chainID *string) error {
+		{"TimeoutVote", func(chainID *uint64) error {
 			p := TimeoutVoteConv.Encode(GenTimeoutVote(rng))
 			p.ChainId = chainID
 			_, err := TimeoutVoteConv.Unmarshal(protoutils.Marshal(p))
 			return err
 		}},
-		{"AppProposal", func(chainID *string) error {
+		{"AppProposal", func(chainID *uint64) error {
 			p := AppProposalConv.Encode(GenAppProposal(rng))
 			p.ChainId = chainID
 			_, err := AppProposalConv.Unmarshal(protoutils.Marshal(p))
 			return err
 		}},
-		{"Challenge", func(chainID *string) error {
+		{"Challenge", func(chainID *uint64) error {
 			p := ChallengeConv.Encode(GetChallenge(rng))
 			p.ChainId = chainID
 			_, err := ChallengeConv.Unmarshal(protoutils.Marshal(p))
@@ -162,10 +156,8 @@ func TestDecodeChainIDLength(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// A missing chain_id fails decode, as every other required field does.
 			require.Error(t, tc.decode(nil))
-			// The longest chain ID that NewChainID accepts decodes.
-			require.NoError(t, tc.decode(new(strings.Repeat("x", maxChainIDLen))))
-			// One byte more fails at the wire limit.
-			require.Error(t, tc.decode(new(strings.Repeat("x", maxChainIDLen+1))))
+			// A present chain_id decodes.
+			require.NoError(t, tc.decode(new(TestChainID.Number())))
 		})
 	}
 }
@@ -180,7 +172,7 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 	prev := utils.Some(CommitQCAt(ep, keys))
 	next := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First + 1}
 	locked := BuildPrepareQC(keys, ProposalWithParent(ep, next, prev))
-	want, got := OtherTestChainID, TestChainID.String()
+	want, got := OtherTestChainID, TestChainID.Number()
 
 	t.Run("LaneQC", func(t *testing.T) {
 		rng := utils.TestRng()
@@ -252,7 +244,7 @@ func TestQCWithWrongChainIDIsRejectedBeforeItsSignatures(t *testing.T) {
 		votes[i] = SignedForTesting(vote, k.Sign(GenPrepareVote(rng)).Sig())
 	}
 	qc := NewPrepareQC(votes)
-	RequireWrongChainID(t, qc.Verify(OtherTestChainID, ep, utils.None[*CommitQC]()), TestChainID.String(), OtherTestChainID)
+	RequireWrongChainID(t, qc.Verify(OtherTestChainID, ep, utils.None[*CommitQC]()), TestChainID.Number(), OtherTestChainID)
 }
 
 func TestTimeoutQCWithAVoteOfAnotherChainIsRejected(t *testing.T) {
@@ -267,7 +259,7 @@ func TestTimeoutQCWithAVoteOfAnotherChainIsRejected(t *testing.T) {
 	// Every vote has a valid signature, and only the last one names another chain.
 	votes[last] = NewFullTimeoutVote(OtherTestChainID, keys[last], view, utils.None[*PrepareQC]())
 	qc := NewTimeoutQC(votes)
-	RequireWrongChainID(t, qc.Verify(TestChainID, ep, utils.None[*CommitQC]()), OtherTestChainID.String(), TestChainID)
+	RequireWrongChainID(t, qc.Verify(TestChainID, ep, utils.None[*CommitQC]()), OtherTestChainID.Number(), TestChainID)
 }
 
 func TestAppProposalOfAnotherChainThanItsCommitQCIsRejected(t *testing.T) {
@@ -276,5 +268,5 @@ func TestAppProposalOfAnotherChainThanItsCommitQCIsRejected(t *testing.T) {
 	qc := CommitQCAt(ep, keys)
 	require.NoError(t, NewAppProposal(TestChainID, qc.View(), GenAppHash(rng)).Verify(qc))
 	err := NewAppProposal(OtherTestChainID, qc.View(), GenAppHash(rng)).Verify(qc)
-	RequireWrongChainID(t, err, OtherTestChainID.String(), TestChainID)
+	RequireWrongChainID(t, err, OtherTestChainID.Number(), TestChainID)
 }

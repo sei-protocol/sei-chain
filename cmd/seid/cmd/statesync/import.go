@@ -52,9 +52,9 @@ func runImport(ctx context.Context, t target, src source, stderr io.Writer) erro
 
 // importWith is runImport with a hook that can stop it at each step.
 func importWith(ctx context.Context, t target, src source, stderr io.Writer, stop stepHook) error {
-	chainID, err := atypes.NewChainID(t.chainID)
+	chainID, err := atypes.NewChainID(t.evmChainID)
 	if err != nil {
-		return fmt.Errorf("genesis chain ID: %w", err)
+		return fmt.Errorf("evm_chain_id: %w", err)
 	}
 	if t.mode == tmcfg.ModeValidator {
 		return errors.New("import is for fullnodes; this home is configured as a validator")
