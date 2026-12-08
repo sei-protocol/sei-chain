@@ -26,56 +26,45 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
+var loopbackIP = netip.MustParseAddr("127.0.0.1")
+
 type evmProxyTestService struct {
-	getNonce func(ctx context.Context, addr common.Address, block ethrpc.BlockNumberOrHash) (hexutil.Uint64, error)
-	sendTx   func(ctx context.Context, input hexutil.Bytes) (common.Hash, error)
+	getNonce func(ctx context.Context) (hexutil.Uint64, error)
+	sendTx   func(ctx context.Context) (common.Hash, error)
 }
 
-func (s *evmProxyTestService) GetTransactionCount(ctx context.Context, addr common.Address, block ethrpc.BlockNumberOrHash) (hexutil.Uint64, error) {
+func (s *evmProxyTestService) GetTransactionCount(ctx context.Context, _ common.Address, _ ethrpc.BlockNumberOrHash) (hexutil.Uint64, error) {
 	if s.getNonce == nil {
 		return 0, errors.New("unexpected GetTransactionCount")
 	}
-	return s.getNonce(ctx, addr, block)
+	return s.getNonce(ctx)
 }
 
-func (s *evmProxyTestService) SendRawTransaction(ctx context.Context, input hexutil.Bytes) (common.Hash, error) {
+func (s *evmProxyTestService) SendRawTransaction(ctx context.Context, _ hexutil.Bytes) (common.Hash, error) {
 	if s.sendTx == nil {
 		return common.Hash{}, errors.New("unexpected SendRawTransaction")
 	}
-	return s.sendTx(ctx, input)
+	return s.sendTx(ctx)
 }
 
-func waitForProxyClient(ctx context.Context, router *GigaRouterCommon, validator atypes.PublicKey, prev utils.Option[*evmProxyClient]) (*evmProxyClient, error) {
-	prevClient, hasPrev := prev.Get()
-	for {
-		for proxies := range router.proxies.RLock() {
-			if p, ok := proxies[validator]; ok && (!hasPrev || p != prevClient) {
-				return p, nil
-			}
-		}
-		if err := utils.Sleep(ctx, 5*time.Millisecond); err != nil {
-			return nil, err
-		}
-	}
+// hangUntilCancel blocks a server-side call until its context is done.
+func hangUntilCancel(ctx context.Context) (hexutil.Uint64, error) {
+	<-ctx.Done()
+	return 0, ctx.Err()
 }
 
-func newRecoveryProxyEnv(
-	t *testing.T,
-	rng utils.Rng,
-	validator bool,
-	address common.Address,
-	dialInterval time.Duration,
-	callTimeout time.Duration,
-) (*gigaEvmTestFixture, atypes.SecretKey) {
+// newLaneRecoveryEnv returns a full node fixture over a committee of n lanes.
+func newLaneRecoveryEnv(t *testing.T, rng utils.Rng, n int, dialInterval, callTimeout time.Duration) *gigaEvmTestFixture {
 	t.Helper()
 	app := abevm.NewProxy(broadcastEVMApp{})
-	env := newAutobahnRoutingEnv(t, rng, validator, app, newTestSigner(app.EvmChainID(), 0), utils.Some(address))
+	env := newAutobahnEnvWithCommittee(t, rng, false, app, newTestSigner(app.EvmChainID(), 0), n)
 	env.common.cfg.AllowLocalAddrs = true
 	env.common.cfg.DialInterval = dialInterval
 	env.common.cfg.EvmProxyCallTimeout = utils.Some(callTimeout)
-	return env, env.remoteOwnerKey.OrPanic("remote owner key")
+	return env
 }
 
+// startWSRPCServer serves service over WebSocket and counts the connections it accepts.
 func startWSRPCServer(t *testing.T, service *evmProxyTestService) (*httptest.Server, url.URL, *atomic.Int64) {
 	t.Helper()
 	rpcSrv := ethrpc.NewServer()
@@ -88,274 +77,276 @@ func startWSRPCServer(t *testing.T, service *evmProxyTestService) (*httptest.Ser
 		wsHandler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(httpSrv.Close)
-	endpoint := *utils.OrPanic1(url.Parse("ws" + strings.TrimPrefix(httpSrv.URL, "http")))
-	return httpSrv, endpoint, &conns
+	return httpSrv, wsURL(httpSrv), &conns
 }
 
-func TestGigaEvmProxy_RecoversAfterHang(t *testing.T) {
-	for _, validator := range []bool{false, true} {
-		t.Run(fmt.Sprintf("validator=%t", validator), func(t *testing.T) {
-			rng := utils.TestRng()
-			address := common.Address{1}
-			const (
-				dialInterval = 250 * time.Millisecond
-				callTimeout  = 100 * time.Millisecond
-			)
-			env, ownerKey := newRecoveryProxyEnv(t, rng, validator, address, dialInterval, callTimeout)
-
-			var hang atomic.Bool
-			hang.Store(true)
-			releaseHung := make(chan struct{})
-			defer close(releaseHung)
-			_, endpoint, dialCount := startWSRPCServer(t, &evmProxyTestService{
-				getNonce: func(ctx context.Context, _ common.Address, _ ethrpc.BlockNumberOrHash) (hexutil.Uint64, error) {
-					if hang.Load() {
-						_, _, _ = utils.RecvOrClosed(ctx, releaseHung)
-						return 0, ctx.Err()
-					}
-					return 42, nil
-				},
-			})
-
-			hs := validatorHandshake{auth: ownerKey.Sign(atypes.Challenge{}), EVMRPC: endpoint}
-			peerIP := netip.MustParseAddr("127.0.0.1")
-
-			require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-				s.SpawnBg(func() error {
-					return utils.IgnoreCancel(env.Router.runEvmProxy(ctx, hs, peerIP))
-				})
-
-				first, err := waitForProxyClient(ctx, env.Router, ownerKey.Public(), utils.None[*evmProxyClient]())
-				if err != nil {
-					return err
-				}
-
-				// Proxied call to hung endpoint fails fast with DeadlineExceeded.
-				_, err = env.Router.EvmPendingNonce(ctx, address)
-				if !errors.Is(err, context.DeadlineExceeded) {
-					return fmt.Errorf("hung call err = %v, want DeadlineExceeded", err)
-				}
-
-				// While redialing (no client registered), callers see the missing-client path.
-				if _, ok := env.Router.evmProxy(address).Get(); ok {
-					return fmt.Errorf("hung proxy client was not evicted")
-				}
-				nonce, err := env.Router.EvmPendingNonce(ctx, address)
-				if validator {
-					// Validator falls back to local mempool (broadcastEVMApp returns 7).
-					if err != nil {
-						return fmt.Errorf("validator local fallback err = %v", err)
-					}
-					if nonce != 7 {
-						return fmt.Errorf("validator local fallback nonce = %d, want 7", nonce)
-					}
-				} else if !errors.Is(err, abevm.ErrPendingNonceUnavailable) {
-					return fmt.Errorf("fullnode missing-client err = %v, want ErrPendingNonceUnavailable", err)
-				}
-
-				// Endpoint recovers; runEvmProxy redials and subsequent calls succeed.
-				hang.Store(false)
-				if _, err := waitForProxyClient(ctx, env.Router, ownerKey.Public(), utils.Some(first)); err != nil {
-					return err
-				}
-				nonce, err = env.Router.EvmPendingNonce(ctx, address)
-				if err != nil {
-					return fmt.Errorf("recovered call err = %v", err)
-				}
-				if nonce != 42 {
-					return fmt.Errorf("recovered nonce = %d, want 42", nonce)
-				}
-				return nil
-			}))
-			require.True(t, dialCount.Load() >= 2)
-		})
-	}
+func wsURL(srv *httptest.Server) url.URL {
+	return *utils.OrPanic1(url.Parse("ws" + strings.TrimPrefix(srv.URL, "http")))
 }
 
-func TestGigaEvmProxy_RecoversAfterServerDeath(t *testing.T) {
+// spawnLane runs runEvmProxy for the lane of key against endpoint.
+func spawnLane(ctx context.Context, s scope.Scope, env *gigaEvmTestFixture, key atypes.SecretKey, endpoint url.URL) {
+	hs := validatorHandshake{auth: key.Sign(atypes.Challenge{}), EVMRPC: endpoint}
+	s.SpawnBg(func() error { return utils.IgnoreCancel(env.common.runEvmProxy(ctx, hs, loopbackIP)) })
+}
+
+// waitForLane waits until validator has a lane client other than prev.
+func waitForLane(ctx context.Context, env *gigaEvmTestFixture, validator atypes.PublicKey, prev utils.Option[*laneClient]) (*laneClient, error) {
+	var lane *laneClient
+	err := utils.WaitFor(ctx, time.Millisecond, func() bool {
+		for proxies := range env.common.proxies.RLock() {
+			l, ok := proxies[validator]
+			if p, hasPrev := prev.Get(); !ok || (hasPrev && l == p) {
+				return false
+			}
+			lane = l
+		}
+		return true
+	})
+	return lane, err
+}
+
+func TestGigaEvmProxy_RedialsLaneThatStopsAnswering(t *testing.T) {
 	rng := utils.TestRng()
-	address := common.Address{2}
-	env, ownerKey := newRecoveryProxyEnv(t, rng, false, address, 50*time.Millisecond, 200*time.Millisecond)
+	env := newLaneRecoveryEnv(t, rng, 1, 10*time.Millisecond, 100*time.Millisecond)
+	key := env.keys[0]
+	address := common.Address{1}
 
-	var nonceVal atomic.Uint64
-	nonceVal.Store(11)
-	var activeSrv atomic.Pointer[ethrpc.Server]
-	var httpSrv *httptest.Server
-
-	rpcSrv1 := ethrpc.NewServer()
-	require.NoError(t, rpcSrv1.RegisterName("eth", &evmProxyTestService{
-		getNonce: func(context.Context, common.Address, ethrpc.BlockNumberOrHash) (hexutil.Uint64, error) {
-			return hexutil.Uint64(nonceVal.Load()), nil
+	var hang atomic.Bool
+	hang.Store(true)
+	_, endpoint, conns := startWSRPCServer(t, &evmProxyTestService{
+		getNonce: func(ctx context.Context) (hexutil.Uint64, error) {
+			if hang.Load() {
+				return hangUntilCancel(ctx)
+			}
+			return 42, nil
 		},
-	}))
-	defer rpcSrv1.Stop()
-	activeSrv.Store(rpcSrv1)
+	})
 
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		spawnLane(ctx, s, env, key, endpoint)
+		first, err := waitForLane(ctx, env, key.Public(), utils.None[*laneClient]())
+		if err != nil {
+			return err
+		}
+		if _, err := env.Router.EvmPendingNonce(ctx, address); !errors.Is(err, abevm.ErrLaneUnavailable) {
+			return fmt.Errorf("call to a hung lane: err = %v, want ErrLaneUnavailable", err)
+		}
+		// The only lane is dropped, so the node has nowhere to read the nonce from.
+		if _, err := env.Router.EvmPendingNonce(ctx, address); !errors.Is(err, abevm.ErrPendingNonceUnavailable) {
+			return fmt.Errorf("call with no lane: err = %v, want ErrPendingNonceUnavailable", err)
+		}
+		hang.Store(false)
+		if _, err := waitForLane(ctx, env, key.Public(), utils.Some(first)); err != nil {
+			return err
+		}
+		nonce, err := env.Router.EvmPendingNonce(ctx, address)
+		if err != nil {
+			return fmt.Errorf("call to the redialed lane: %w", err)
+		}
+		if nonce != 42 {
+			return fmt.Errorf("nonce = %d, want 42", nonce)
+		}
+		return nil
+	}))
+	require.True(t, conns.Load() >= 2)
+}
+
+func TestGigaEvmProxy_DroppedLaneSendersMoveToAnotherLane(t *testing.T) {
+	rng := utils.TestRng()
+	env := newLaneRecoveryEnv(t, rng, 2, time.Hour, 100*time.Millisecond)
+	hung, healthy := env.keys[0], env.keys[1]
+	_, hungURL, _ := startWSRPCServer(t, &evmProxyTestService{getNonce: hangUntilCancel})
+	_, healthyURL, _ := startWSRPCServer(t, &evmProxyTestService{
+		getNonce: func(context.Context) (hexutil.Uint64, error) { return 9, nil },
+	})
+	ring := env.common.laneRings.OrPanic("a full node has lane rings").ForEpoch(env.common.data.Anchor().Load().NextHeightEpoch())
+	both := map[atypes.PublicKey]struct{}{hung.Public(): {}, healthy.Public(): {}}
+	var sender common.Address
+	for _, s := range genSenders(rng, 100) {
+		if ring.Pick(s, both).OrPanic("no lane") == hung.Public() {
+			sender = s
+			break
+		}
+	}
+	require.NotEqual(t, common.Address{}, sender)
+
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		spawnLane(ctx, s, env, hung, hungURL)
+		spawnLane(ctx, s, env, healthy, healthyURL)
+		for _, key := range []atypes.SecretKey{hung, healthy} {
+			if _, err := waitForLane(ctx, env, key.Public(), utils.None[*laneClient]()); err != nil {
+				return err
+			}
+		}
+		if _, err := env.Router.EvmPendingNonce(ctx, sender); !errors.Is(err, abevm.ErrLaneUnavailable) {
+			return fmt.Errorf("call to the hung lane: err = %v, want ErrLaneUnavailable", err)
+		}
+		nonce, err := env.Router.EvmPendingNonce(ctx, sender)
+		if err != nil {
+			return fmt.Errorf("call after the hung lane was dropped: %w", err)
+		}
+		if nonce != 9 {
+			return fmt.Errorf("nonce = %d, want 9 from the healthy lane", nonce)
+		}
+		return nil
+	}))
+}
+
+func TestGigaEvmProxy_SlowCallKeepsAnsweringLane(t *testing.T) {
+	rng := utils.TestRng()
+	env := newLaneRecoveryEnv(t, rng, 1, time.Hour, 200*time.Millisecond)
+	key := env.keys[0]
+	address := common.Address{2}
+
+	slowArrived := make(chan struct{})
+	var calls atomic.Int64
+	_, endpoint, _ := startWSRPCServer(t, &evmProxyTestService{
+		getNonce: func(ctx context.Context) (hexutil.Uint64, error) {
+			if calls.Add(1) == 1 {
+				close(slowArrived)
+				return hangUntilCancel(ctx)
+			}
+			return 5, nil
+		},
+	})
+
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		spawnLane(ctx, s, env, key, endpoint)
+		first, err := waitForLane(ctx, env, key.Public(), utils.None[*laneClient]())
+		if err != nil {
+			return err
+		}
+		slow := s.Spawn1(func() (struct{}, error) {
+			_, err := env.Router.EvmPendingNonce(ctx, address)
+			if !errors.Is(err, abevm.ErrLaneUnavailable) {
+				return struct{}{}, fmt.Errorf("slow call: err = %v, want ErrLaneUnavailable", err)
+			}
+			return struct{}{}, nil
+		})
+		if _, _, err := utils.RecvOrClosed(ctx, slowArrived); err != nil {
+			return err
+		}
+		// The lane answers another call while the slow one is in flight.
+		if _, err := env.Router.EvmPendingNonce(ctx, address); err != nil {
+			return fmt.Errorf("fast call: %w", err)
+		}
+		if _, err := slow.Join(ctx); err != nil {
+			return err
+		}
+		if lane, ok := env.common.evmProxy(address).Get(); !ok || lane != first {
+			return fmt.Errorf("a slow call dropped a lane that answers")
+		}
+		return nil
+	}))
+}
+
+func TestGigaEvmProxy_RedialsAfterServerDeath(t *testing.T) {
+	rng := utils.TestRng()
+	env := newLaneRecoveryEnv(t, rng, 1, 10*time.Millisecond, time.Hour)
+	key := env.keys[0]
+	address := common.Address{3}
+
+	var nonce atomic.Uint64
+	nonce.Store(11)
+	newServer := func() *ethrpc.Server {
+		srv := ethrpc.NewServer()
+		require.NoError(t, srv.RegisterName("eth", &evmProxyTestService{
+			getNonce: func(context.Context) (hexutil.Uint64, error) { return hexutil.Uint64(nonce.Load()), nil },
+		}))
+		t.Cleanup(srv.Stop)
+		return srv
+	}
+	var active atomic.Pointer[ethrpc.Server]
+	active.Store(newServer())
 	var down atomic.Bool
-	var wsConns atomic.Int64
-	httpSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if down.Load() {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		wsConns.Add(1)
-		srv := activeSrv.Load()
-		srv.WebsocketHandler([]string{"*"}).ServeHTTP(w, r)
+		active.Load().WebsocketHandler([]string{"*"}).ServeHTTP(w, r)
 	}))
 	defer httpSrv.Close()
-	endpoint := *utils.OrPanic1(url.Parse("ws" + strings.TrimPrefix(httpSrv.URL, "http")))
-
-	hs := validatorHandshake{auth: ownerKey.Sign(atypes.Challenge{}), EVMRPC: endpoint}
-	peerIP := netip.MustParseAddr("127.0.0.1")
 
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error {
-			return utils.IgnoreCancel(env.Router.runEvmProxy(ctx, hs, peerIP))
-		})
-
-		first, err := waitForProxyClient(ctx, env.Router, ownerKey.Public(), utils.None[*evmProxyClient]())
+		spawnLane(ctx, s, env, key, wsURL(httpSrv))
+		first, err := waitForLane(ctx, env, key.Public(), utils.None[*laneClient]())
 		if err != nil {
 			return err
 		}
-		nonce, err := env.Router.EvmPendingNonce(ctx, address)
-		if err != nil {
-			return err
+		if got, err := env.Router.EvmPendingNonce(ctx, address); err != nil || got != 11 {
+			return fmt.Errorf("first call = %d, %v; want 11", got, err)
 		}
-		if nonce != 11 {
-			return fmt.Errorf("initial nonce = %d, want 11", nonce)
-		}
-
-		// Kill the first RPC server and reject new dials until recovery.
+		// The call timeout is an hour, so only the transport error can drop the lane.
 		down.Store(true)
-		rpcSrv1.Stop()
+		active.Load().Stop()
 		httpSrv.CloseClientConnections()
-
-		// Call on the dead client fails fast and evicts it.
-		if _, err := env.Router.EvmPendingNonce(ctx, address); err == nil {
-			return fmt.Errorf("expected error after server death")
+		if _, err := env.Router.EvmPendingNonce(ctx, address); !errors.Is(err, abevm.ErrLaneUnavailable) {
+			return fmt.Errorf("call to a dead lane: err = %v, want ErrLaneUnavailable", err)
 		}
-		if _, ok := env.Router.evmProxy(address).Get(); ok {
-			return fmt.Errorf("dead proxy client was not evicted")
-		}
-
-		// Bring up the replacement RPC server; runEvmProxy redials and recovers.
-		rpcSrv2 := ethrpc.NewServer()
-		if err := rpcSrv2.RegisterName("eth", &evmProxyTestService{
-			getNonce: func(context.Context, common.Address, ethrpc.BlockNumberOrHash) (hexutil.Uint64, error) {
-				return hexutil.Uint64(nonceVal.Load()), nil
-			},
-		}); err != nil {
-			return err
-		}
-		defer rpcSrv2.Stop()
-		nonceVal.Store(99)
-		activeSrv.Store(rpcSrv2)
+		nonce.Store(99)
+		active.Store(newServer())
 		down.Store(false)
-
-		if _, err := waitForProxyClient(ctx, env.Router, ownerKey.Public(), utils.Some(first)); err != nil {
+		if _, err := waitForLane(ctx, env, key.Public(), utils.Some(first)); err != nil {
 			return err
 		}
-		nonce, err = env.Router.EvmPendingNonce(ctx, address)
-		if err != nil {
-			return fmt.Errorf("recovered call err = %v", err)
-		}
-		if nonce != 99 {
-			return fmt.Errorf("recovered nonce = %d, want 99", nonce)
+		if got, err := env.Router.EvmPendingNonce(ctx, address); err != nil || got != 99 {
+			return fmt.Errorf("call to the redialed lane = %d, %v; want 99", got, err)
 		}
 		return nil
 	}))
-	require.True(t, wsConns.Load() >= 2)
 }
 
-func TestGigaEvmProxy_BindsDialToPeerIP(t *testing.T) {
+func TestGigaEvmProxy_DialsPeerIPInsteadOfAdvertisedHost(t *testing.T) {
 	rng := utils.TestRng()
-	address := common.Address{3}
-	env, ownerKey := newRecoveryProxyEnv(t, rng, false, address, 50*time.Millisecond, time.Second)
-
+	env := newLaneRecoveryEnv(t, rng, 1, time.Hour, time.Hour)
+	key := env.keys[0]
 	_, endpoint, _ := startWSRPCServer(t, &evmProxyTestService{
-		getNonce: func(context.Context, common.Address, ethrpc.BlockNumberOrHash) (hexutil.Uint64, error) {
-			return 123, nil
-		},
+		getNonce: func(context.Context) (hexutil.Uint64, error) { return 123, nil },
 	})
-
-	// Advertise a stale/unresolvable hostname with the server's port; dialing must
-	// connect to peerIP rather than resolving the advertised hostname.
-	staleURL := endpoint
-	staleURL.Host = fmt.Sprintf("stale-validator.invalid:%s", endpoint.Port())
-	hs := validatorHandshake{auth: ownerKey.Sign(atypes.Challenge{}), EVMRPC: staleURL}
-	peerIP := netip.MustParseAddr("127.0.0.1")
+	// The advertised host never resolves, so the dial reaches the server only through the peer IP.
+	stale := endpoint
+	stale.Host = "stale-validator.invalid:" + endpoint.Port()
 
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error {
-			return utils.IgnoreCancel(env.Router.runEvmProxy(ctx, hs, peerIP))
-		})
-		if _, err := waitForProxyClient(ctx, env.Router, ownerKey.Public(), utils.None[*evmProxyClient]()); err != nil {
+		spawnLane(ctx, s, env, key, stale)
+		if _, err := waitForLane(ctx, env, key.Public(), utils.None[*laneClient]()); err != nil {
 			return err
 		}
-		nonce, err := env.Router.EvmPendingNonce(ctx, address)
-		if err != nil {
-			return err
-		}
-		if nonce != 123 {
-			return fmt.Errorf("nonce = %d, want 123", nonce)
+		if got, err := env.Router.EvmPendingNonce(ctx, common.Address{4}); err != nil || got != 123 {
+			return fmt.Errorf("call = %d, %v; want 123", got, err)
 		}
 		return nil
 	}))
 }
 
-func TestGigaEvmProxy_BoundsConcurrencyUnderFlood(t *testing.T) {
+func TestGigaEvmProxy_CapsCallsInFlightPerLane(t *testing.T) {
 	rng := utils.TestRng()
-	address := common.Address{4}
-	const callTimeout = 200 * time.Millisecond
-	env, ownerKey := newRecoveryProxyEnv(t, rng, false, address, time.Hour, callTimeout)
+	env := newLaneRecoveryEnv(t, rng, 1, time.Hour, 500*time.Millisecond)
+	key := env.keys[0]
 
-	releaseHung := make(chan struct{})
-	defer close(releaseHung)
-	var inFlight atomic.Int64
-	var peakInFlight atomic.Int64
-
+	var inFlight, peak atomic.Int64
 	_, endpoint, _ := startWSRPCServer(t, &evmProxyTestService{
-		getNonce: func(ctx context.Context, _ common.Address, _ ethrpc.BlockNumberOrHash) (hexutil.Uint64, error) {
+		getNonce: func(ctx context.Context) (hexutil.Uint64, error) {
 			cur := inFlight.Add(1)
 			defer inFlight.Add(-1)
-			for {
-				prev := peakInFlight.Load()
-				if cur <= prev || peakInFlight.CompareAndSwap(prev, cur) {
-					break
-				}
+			for prev := peak.Load(); cur > prev && !peak.CompareAndSwap(prev, cur); prev = peak.Load() {
 			}
-			_, _, _ = utils.RecvOrClosed(ctx, releaseHung)
-			return 0, ctx.Err()
+			return hangUntilCancel(ctx)
 		},
 	})
 
-	hs := validatorHandshake{auth: ownerKey.Sign(atypes.Challenge{}), EVMRPC: endpoint}
-	peerIP := netip.MustParseAddr("127.0.0.1")
-
-	const totalCalls = evmProxyMaxInFlight + 200
-	var overloaded atomic.Int64
-	var timedOutOrClosed atomic.Int64
-
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error {
-			return utils.IgnoreCancel(env.Router.runEvmProxy(ctx, hs, peerIP))
-		})
-		if _, err := waitForProxyClient(ctx, env.Router, ownerKey.Public(), utils.None[*evmProxyClient]()); err != nil {
+		spawnLane(ctx, s, env, key, endpoint)
+		if _, err := waitForLane(ctx, env, key.Public(), utils.None[*laneClient]()); err != nil {
 			return err
 		}
-
-		// Flood the hung proxy concurrently.
 		return scope.Run(ctx, func(ctx context.Context, flood scope.Scope) error {
-			for range totalCalls {
+			for range evmProxyMaxInFlight + 200 {
 				flood.Spawn(func() error {
-					_, err := env.Router.EvmPendingNonce(ctx, address)
-					if err == nil {
-						return fmt.Errorf("expected error from hung proxy")
-					}
-					if errors.Is(err, errEvmProxyOverloaded) {
-						overloaded.Add(1)
-					} else {
-						timedOutOrClosed.Add(1)
+					if _, err := env.Router.EvmPendingNonce(ctx, common.Address{5}); !errors.Is(err, abevm.ErrLaneUnavailable) && !errors.Is(err, abevm.ErrPendingNonceUnavailable) {
+						return fmt.Errorf("call to a hung lane: err = %v", err)
 					}
 					return nil
 				})
@@ -363,71 +354,44 @@ func TestGigaEvmProxy_BoundsConcurrencyUnderFlood(t *testing.T) {
 			return nil
 		})
 	}))
-
-	require.True(t, peakInFlight.Load() <= evmProxyMaxInFlight)
-	require.True(t, overloaded.Load() > 0)
-	require.Equal(t, int64(totalCalls), overloaded.Load()+timedOutOrClosed.Load())
-	_, stillPresent := env.Router.evmProxy(address).Get()
-	require.False(t, stillPresent)
+	require.True(t, peak.Load() <= evmProxyMaxInFlight)
 }
 
-func TestGigaEvmProxy_JSONRPCErrorDoesNotEvictClient(t *testing.T) {
+func TestGigaEvmProxy_JSONRPCErrorKeepsLane(t *testing.T) {
 	rng := utils.TestRng()
+	env := newLaneRecoveryEnv(t, rng, 1, time.Hour, time.Hour)
+	key := env.keys[0]
 	tx := signedEVMStateTestTx(t, 0)
 	raw := utils.OrPanic1(tx.MarshalBinary())
 	sender := utils.OrPanic1(ethtypes.Sender(ethtypes.LatestSignerForChainID(tx.ChainId()), tx))
-	env, ownerKey := newRecoveryProxyEnv(t, rng, false, sender, 50*time.Millisecond, time.Second)
-
-	var failNext atomic.Bool
-	failNext.Store(true)
-	_, endpoint, dialCount := startWSRPCServer(t, &evmProxyTestService{
-		getNonce: func(context.Context, common.Address, ethrpc.BlockNumberOrHash) (hexutil.Uint64, error) {
-			if failNext.Swap(false) {
-				return 0, sendProxyError{}
-			}
-			return 55, nil
-		},
-		sendTx: func(context.Context, hexutil.Bytes) (common.Hash, error) {
-			return common.Hash{}, sendProxyError{}
-		},
+	_, endpoint, conns := startWSRPCServer(t, &evmProxyTestService{
+		getNonce: func(context.Context) (hexutil.Uint64, error) { return 0, sendProxyError{} },
+		sendTx:   func(context.Context) (common.Hash, error) { return common.Hash{}, sendProxyError{} },
 	})
 
-	hs := validatorHandshake{auth: ownerKey.Sign(atypes.Challenge{}), EVMRPC: endpoint}
-	peerIP := netip.MustParseAddr("127.0.0.1")
-
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error {
-			return utils.IgnoreCancel(env.Router.runEvmProxy(ctx, hs, peerIP))
-		})
-		first, err := waitForProxyClient(ctx, env.Router, ownerKey.Public(), utils.None[*evmProxyClient]())
+		spawnLane(ctx, s, env, key, endpoint)
+		first, err := waitForLane(ctx, env, key.Public(), utils.None[*laneClient]())
 		if err != nil {
 			return err
 		}
-
-		// Both EvmPendingNonce and InsertTx receive JSON-RPC errors; client stays intact.
-		_, err = env.Router.EvmPendingNonce(ctx, sender)
-		if _, ok := errors.AsType[ethrpc.Error](err); !ok {
-			return fmt.Errorf("EvmPendingNonce err = %v, want ethrpc.Error", err)
+		if _, err := env.Router.EvmPendingNonce(ctx, sender); !isJSONRPCError(err) {
+			return fmt.Errorf("EvmPendingNonce err = %v, want a JSON-RPC error", err)
 		}
-		_, err = env.Router.InsertTx(ctx, raw)
-		if _, ok := errors.AsType[ethrpc.Error](err); !ok {
-			return fmt.Errorf("InsertTx err = %v, want ethrpc.Error", err)
+		if _, err := env.Router.InsertTx(ctx, raw); !isJSONRPCError(err) {
+			return fmt.Errorf("InsertTx err = %v, want a JSON-RPC error", err)
 		}
-		current, ok := env.Router.evmProxy(sender).Get()
-		if !ok || current != first {
-			return fmt.Errorf("JSON-RPC error evicted healthy proxy client")
-		}
-
-		nonce, err := env.Router.EvmPendingNonce(ctx, sender)
-		if err != nil {
-			return err
-		}
-		if nonce != 55 {
-			return fmt.Errorf("nonce = %d, want 55", nonce)
+		if lane, ok := env.common.evmProxy(sender).Get(); !ok || lane != first {
+			return fmt.Errorf("a JSON-RPC error dropped the lane")
 		}
 		return nil
 	}))
-	require.Equal(t, int64(1), dialCount.Load())
+	require.Equal(t, int64(1), conns.Load())
+}
+
+func isJSONRPCError(err error) bool {
+	_, ok := errors.AsType[ethrpc.Error](err)
+	return ok
 }
 
 func TestNextBackoff(t *testing.T) {
