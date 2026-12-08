@@ -255,7 +255,7 @@ func TestQCWithWrongChainIDIsRejectedBeforeItsSignatures(t *testing.T) {
 	RequireWrongChainID(t, qc.Verify(OtherTestChainID, ep, utils.None[*CommitQC]()), TestChainID.String(), OtherTestChainID)
 }
 
-func TestTimeoutQCWithAVoteOfAnotherChainIsRejectedBeforeItsSignatures(t *testing.T) {
+func TestTimeoutQCWithAVoteOfAnotherChainIsRejected(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
 	view := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First}
@@ -264,12 +264,8 @@ func TestTimeoutQCWithAVoteOfAnotherChainIsRejectedBeforeItsSignatures(t *testin
 	for i, k := range keys[:last] {
 		votes[i] = NewFullTimeoutVote(TestChainID, k, view, utils.None[*PrepareQC]())
 	}
+	// Every vote has a valid signature, and only the last one names another chain.
 	votes[last] = NewFullTimeoutVote(OtherTestChainID, keys[last], view, utils.None[*PrepareQC]())
-	// The first vote carries the signature bytes of the second vote, so only a chain ID check of
-	// every vote that runs before the first signature returns ErrWrongChainID.
-	p := TimeoutQCConv.Encode(NewTimeoutQC(votes))
-	p.VotesV2[0].Sig.Sig = p.VotesV2[1].Sig.Sig
-	qc, err := TimeoutQCConv.Decode(p)
-	require.NoError(t, err)
+	qc := NewTimeoutQC(votes)
 	RequireWrongChainID(t, qc.Verify(TestChainID, ep, utils.None[*CommitQC]()), OtherTestChainID.String(), TestChainID)
 }

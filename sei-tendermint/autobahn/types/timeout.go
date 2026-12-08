@@ -161,12 +161,6 @@ func (m *TimeoutQC) Verify(chainID ChainID, ep *Epoch, prev utils.Option[*Commit
 	if got, want := view.Height, nextRoadHeight(ep, prev); got != want {
 		return fmt.Errorf("timeoutQC.View().Height = %v, want %v", got, want)
 	}
-	// Reject a vote of another chain before any signature work.
-	for _, v := range m.votes {
-		if err := chainID.Check(v.Msg().msgChainID()); err != nil {
-			return err
-		}
-	}
 	// Verify the signatures.
 	weight := uint64(0)
 	done := map[PublicKey]struct{}{}

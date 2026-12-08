@@ -222,8 +222,8 @@ func (m *Signed[T]) VerifySig(chainID ChainID) error {
 	return m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig)
 }
 
-// verifyQC checks that the message names chainID, verifies a slice of signatures and checks if
-// they form a quorum.
+// verifyQC verifies each signature of sigs on the message with VerifySig(chainID), and checks that
+// the signers form a quorum of c.
 func (m *Hashed[T]) verifyQC(chainID ChainID, c *Committee, quorumWeight uint64, sigs []*Signature) error {
 	done := map[PublicKey]struct{}{}
 	weight := uint64(0)
