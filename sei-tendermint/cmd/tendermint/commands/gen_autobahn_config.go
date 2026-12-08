@@ -99,7 +99,7 @@ Output is written to the file specified by --output.`,
 				}
 
 				if config.IsLocalAddr(addr) {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: autobahn_address.txt is %v, a loopback, unspecified, or link-local address; every committee node other than that validator refuses it unless allow_local_addrs is set in the autobahn config\n", dir, addr)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: autobahn_address.txt is %v, a loopback, unspecified, or link-local address; every committee node other than that validator refuses it unless allow_local_addrs is set in the autobahn config\n", dir, addr)
 				}
 
 				validator := config.AutobahnValidator{

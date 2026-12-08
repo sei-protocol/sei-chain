@@ -75,12 +75,25 @@ func TestAutobahnValidatorAddressIsIPOnly(t *testing.T) {
 
 func validAutobahnFileConfig() AutobahnFileConfig {
 	return AutobahnFileConfig{
-		Validators:     []AutobahnValidator{{}},
+		Validators:     []AutobahnValidator{{Address: netip.MustParseAddrPort("10.0.0.1:26656")}},
 		MaxTxsPerBlock: 1,
 		DialInterval:   jsonutil.Duration(time.Second),
 		EVMChainID:     713700,
 
 		PersistentStateDir: "autobahn",
+	}
+}
+
+func TestAutobahnFileConfig_RejectsInvalidValidatorAddress(t *testing.T) {
+	for name, addr := range map[string]netip.AddrPort{
+		"empty":  {},
+		"port 0": netip.MustParseAddrPort("10.0.0.1:0"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fc := validAutobahnFileConfig()
+			fc.Validators[0].Address = addr
+			require.Error(t, fc.Validate())
+		})
 	}
 }
 

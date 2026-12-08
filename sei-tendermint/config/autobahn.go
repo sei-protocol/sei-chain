@@ -39,13 +39,13 @@ func (u *URL) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// AutobahnValidator represents a validator entry in the autobahn config file.
 // IsLocalAddr reports whether a is loopback, unspecified, link-local unicast, or link-local multicast.
 func IsLocalAddr(a netip.AddrPort) bool {
 	ip := a.Addr().Unmap()
 	return ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
 }
 
+// AutobahnValidator represents a validator entry in the autobahn config file.
 type AutobahnValidator struct {
 	ValidatorKey atypes.PublicKey  `json:"validator_key"`
 	NodeKey      p2p.NodePublicKey `json:"node_key"`
@@ -332,6 +332,11 @@ const DefaultMaxInboundFullnodePeers = 10
 func (fc *AutobahnFileConfig) Validate() error {
 	if len(fc.Validators) == 0 {
 		return errors.New("validators must not be empty")
+	}
+	for _, v := range fc.Validators {
+		if !v.Address.IsValid() || v.Address.Port() == 0 {
+			return fmt.Errorf("validator %s: invalid address %q", v.ValidatorKey, v.Address)
+		}
 	}
 	if endpoint, ok := fc.EVMRPC.Get(); ok {
 		if endpoint.URL == nil {
