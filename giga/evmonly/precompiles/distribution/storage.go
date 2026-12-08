@@ -315,12 +315,12 @@ func releaseScheduleBase() common.Hash {
 // releaseSchedule returns the token release schedule, failing on more periods
 // than maxReleasePeriods.
 func (s store) releaseSchedule() ([]ReleasePeriod, error) {
-	n := s.Uint64(releaseScheduleBase(), 0)
-	if n > maxReleasePeriods {
-		return nil, fmt.Errorf("%w: %d periods", errInvalidStoredSchedule, n)
+	n := s.Uint256(releaseScheduleBase())
+	if !n.IsUint64() || n.Uint64() > maxReleasePeriods {
+		return nil, fmt.Errorf("%w: %s periods", errInvalidStoredSchedule, n)
 	}
 	data := solstorage.ArrayData(releaseScheduleBase())
-	out := make([]ReleasePeriod, n)
+	out := make([]ReleasePeriod, n.Uint64())
 	for i := range out {
 		base := solstorage.Offset(data, uint64(i)*releasePeriodSlots) //nolint:gosec // i is below n
 		out[i] = ReleasePeriod{
