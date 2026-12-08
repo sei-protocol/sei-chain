@@ -87,3 +87,17 @@ func TestWriteReleaseScheduleChecksTheSchedule(t *testing.T) {
 	require.NoError(t, WriteReleaseSchedule(state, []ReleasePeriod{period(0, 10, 1), period(10, 20, 0)}, 0))
 	require.ErrorIs(t, WriteReleaseSchedule(state, []ReleasePeriod{period(0, 10, 1)}, 0), errScheduleWritten)
 }
+
+func TestMintFailsOnAStoredScheduleTooLong(t *testing.T) {
+	for name, length := range map[string]*big.Int{
+		"over the limit": big.NewInt(maxReleasePeriods + 1),
+		"over 64 bits":   new(big.Int).Lsh(big.NewInt(1), 64),
+		"high bits set":  new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 200), big.NewInt(1)),
+	} {
+		s := minting(t, 0, period(0, 10, 1))
+		s.SetUint256(releaseScheduleBase(), length)
+		_, err := s.mint(5)
+		require.ErrorIs(t, err, errInvalidStoredSchedule, name)
+		require.ErrorIs(t, WriteReleaseSchedule(s.State, []ReleasePeriod{period(0, 10, 1)}, 0), errScheduleWritten, name)
+	}
+}

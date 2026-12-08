@@ -24,7 +24,7 @@ var (
 // invalid. A chain that releases no tokens writes no schedule.
 func WriteReleaseSchedule(state precompiles.State, schedule []ReleasePeriod, now uint64) error {
 	s := newStore(state)
-	if s.Uint64(releaseScheduleBase(), 0) != 0 {
+	if s.Uint256(releaseScheduleBase()).Sign() != 0 {
 		return errScheduleWritten
 	}
 	if err := checkSchedule(schedule); err != nil {
