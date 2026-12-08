@@ -191,6 +191,8 @@ type BenchRequest struct {
 	ExtraEips []int `json:"extraEips"`
 	// bn256ScalarMul split-stage mode (bench_bn256.go)
 	Bn256 *BenchBn256 `json:"bn256"`
+	// bytecode-analysis mode (bench_bitmap.go): the production PUSH-data bitmap builder on a supplied code
+	Bitmap *BenchBitmap `json:"bitmap"`
 }
 
 type BenchRound struct {
@@ -271,6 +273,7 @@ type BenchResponse struct {
 	Scope      int                 `json:"scope"`
 	ExtraEips  []int               `json:"extraEips,omitempty"`
 	Bn256      *BenchBn256Counters `json:"bn256,omitempty"`
+	Bitmap     *BenchBitmapInfo    `json:"bitmap,omitempty"`
 }
 
 func benchGCCycles() uint64 {
@@ -606,8 +609,8 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 	if req.Scope > 0 && !req.Timed {
 		return nil, errors.New("scope stamps need timed mode (one execution per round)")
 	}
-	if req.Precompile == nil && req.A == nil && req.Bn256 == nil {
-		return nil, errors.New("need an arm, a precompile or a bn256 request")
+	if req.Precompile == nil && req.A == nil && req.Bn256 == nil && req.Bitmap == nil {
+		return nil, errors.New("need an arm, a precompile, a bn256 or a bitmap request")
 	}
 	if req.Contract != nil {
 		opts.contract = *req.Contract
@@ -758,6 +761,14 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 		timedB = func() (benchExecResult, error) { return api.exec(armB, opts, true) }
 		runA = func() (func(), *vm.EVM, []byte, error) { return func() {}, nil, nil, nil }
 		runB = runA
+	} else if req.Bitmap != nil {
+		info, mk, err := benchBitmapPrepare(req.Bitmap, req.Diag)
+		if err != nil {
+			resp.GateNote = "FAIL bitmap: " + err.Error()
+			return resp, nil
+		}
+		resp.Bitmap = &info
+		runA = mk
 	} else if req.Bn256 != nil {
 		counters, mk, err := benchBn256Prepare(req.Bn256)
 		if err != nil {
