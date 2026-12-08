@@ -300,7 +300,7 @@ func (n *TestNode) Disconnect(ctx context.Context, target types.NodeID) {
 // network. Callers are responsible for updating peering relationships.
 func (n *TestNetwork) MakeNode(t *testing.T, opts TestNodeOptions) *TestNode {
 	privKey := atypes.NodeSecretKeyFromED25519(ed25519.GenerateSecretKey())
-	nodeID := types.NodeIDOf(privKey.Public())
+	nodeID := types.NodeIDFromPubKey(privKey.Public())
 	endpoint := Endpoint{AddrPort: tcp.TestReserveAddr()}
 	routerOpts := &RouterOptions{
 		PexOnHandshake:           opts.PexOnHandshake,

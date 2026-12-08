@@ -20,7 +20,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 type gigaValidatorRouter struct {
@@ -41,7 +40,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key atypes.NodeSecretKey, 
 	if self.Key != key.Public() {
 		return nil, fmt.Errorf("local validator node key = %v, want %v", self.Key, key.Public())
 	}
-	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDOf(key.Public()), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
+	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDFromPubKey(key.Public()), HostPort: self.HostPort}
 	consensusState, err := consensus.NewState(&consensus.Config{
 		SpecLimiter:        consensus.NewRateSpecLimiter(rate.Every(cfg.MinRoadBlockInterval)),
 		Key:                cfg.ValidatorKey,
@@ -191,7 +190,7 @@ func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedVa
 		Version: version,
 		ValidatorAddr: atypes.ValidatorAddr{
 			NodeKey:  r.key.Public(),
-			HostPort: tcp.HostPort{Hostname: self.Hostname, Port: self.Port},
+			HostPort: self.HostPort,
 		},
 	}, r.key)
 }

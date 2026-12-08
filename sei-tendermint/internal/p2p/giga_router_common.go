@@ -241,7 +241,7 @@ func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAd
 	if hasConfigured {
 		// The operator pinned a persistent peer by node ID, so its address stands even when the
 		// validator announces another.
-		if _, persistent := r.cfg.PersistentPeerIDs[tmtypes.NodeIDOf(configured.Key)]; persistent {
+		if _, persistent := r.cfg.PersistentPeerIDs[tmtypes.NodeIDFromPubKey(configured.Key)]; persistent {
 			return configured, true
 		}
 	}
@@ -437,7 +437,7 @@ func (r *GigaRouterCommon) runInboundFullnode(ctx context.Context, hConn *handsh
 	server := rpc.NewServer[giga.API]()
 	// Acquired before InsertAndRun, which evicts any live connection for this key.
 	// A persistent or block-sync peer does not consume the cap.
-	if _, skip := r.cfg.PersistentPeerIDs[tmtypes.NodeIDOf(key)]; !skip {
+	if _, skip := r.cfg.PersistentPeerIDs[tmtypes.NodeIDFromPubKey(key)]; !skip {
 		for count := range r.inboundFullnodeCount.Lock() {
 			if *count >= r.inboundFullnodeCap {
 				return fmt.Errorf("%w (%d)", errInboundFullnodeLimit, r.inboundFullnodeCap)

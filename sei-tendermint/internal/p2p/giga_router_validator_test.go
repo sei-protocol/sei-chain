@@ -125,7 +125,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				func() *types.NodeInfo { return &nodeInfo },
 				dbm.NewMemDB(),
 				&RouterOptions{
-					SelfAddress:              utils.Some(e.NodeAddress(types.NodeIDOf(cfg.nodeKey.Public()))),
+					SelfAddress:              utils.Some(e.NodeAddress(types.NodeIDFromPubKey(cfg.nodeKey.Public()))),
 					Endpoint:                 e,
 					Connection:               conn.DefaultMConnConfig(),
 					IncomingConnectionWindow: utils.Some(time.Duration(0)),

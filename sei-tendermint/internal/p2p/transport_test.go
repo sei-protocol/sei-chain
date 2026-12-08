@@ -19,7 +19,7 @@ import (
 )
 
 func makeInfo(key atypes.NodeSecretKey) types.NodeInfo {
-	nodeID := types.NodeIDOf(key.Public())
+	nodeID := types.NodeIDFromPubKey(key.Public())
 	peerInfo := types.NodeInfo{
 		NodeID:     nodeID,
 		ListenAddr: "127.0.0.1:1239",
@@ -251,11 +251,11 @@ func TestEndpoint_NodeAddress(t *testing.T) {
 		// Valid endpoints.
 		{
 			Endpoint{netip.AddrPortFrom(ip4, 8080)},
-			NodeAddress{Hostname: "1.2.3.4", Port: 8080},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "1.2.3.4", Port: 8080}},
 		},
 		{
 			Endpoint{netip.AddrPortFrom(ip6, 8080)},
-			NodeAddress{Hostname: "b10c::1", Port: 8080},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "b10c::1", Port: 8080}},
 		},
 	}
 	for _, tc := range testcases {

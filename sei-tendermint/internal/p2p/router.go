@@ -85,7 +85,7 @@ func NewRouter(
 		}
 		initialAddrs = append(initialAddrs, addr)
 	}
-	selfID := types.NodeIDOf(privKey.Public())
+	selfID := types.NodeIDFromPubKey(privKey.Public())
 	peerManager := newPeerManager[*ConnV2](selfID, options)
 	// initialAddrs will stay around util pex table fills the whole "extra" cache.
 	if err := peerManager.PushPex(utils.None[types.NodeID](), initialAddrs); err != nil {
@@ -313,7 +313,7 @@ func (r *Router) dialPeersRoutine(ctx context.Context) error {
 						if err != nil {
 							return fmt.Errorf("handshake(): %w", err)
 						}
-						if got := types.NodeIDOf(hConn.msg.NodeAuth.Key()); got != id {
+						if got := types.NodeIDFromPubKey(hConn.msg.NodeAuth.Key()); got != id {
 							return fmt.Errorf("peer NodeID = %v, want %v", got, id)
 						}
 						if r.options.PexOnHandshake {
@@ -336,7 +336,7 @@ func (r *Router) dialPeersRoutine(ctx context.Context) error {
 						return err
 					}
 					dialAddrRaw := hConn.conn.RemoteAddr()
-					dialAddr := NodeAddress{NodeID: id, Hostname: dialAddrRaw.Addr().String(), Port: dialAddrRaw.Port()}
+					dialAddr := NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: dialAddrRaw.Addr().String(), Port: dialAddrRaw.Port()}}
 					if err := r.runConn(ctx, hConn, info, utils.Some(dialAddr)); err != nil {
 						return fmt.Errorf("r.runConn(): %w", err)
 					}

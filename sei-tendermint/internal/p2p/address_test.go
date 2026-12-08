@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"testing"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
@@ -38,7 +39,7 @@ func TestNewNodeID(t *testing.T) {
 }
 
 func TestNewNodeIDFromPubKey(t *testing.T) {
-	privKey := ed25519.TestSecretKey([]byte{43, 55, 33})
+	privKey := atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey([]byte{43, 55, 33}))
 	nodeID := types.NodeIDFromPubKey(privKey.Public())
 	require.NoError(t, nodeID.Validate())
 }
@@ -104,47 +105,47 @@ func TestParseNodeAddress(t *testing.T) {
 		// Valid addresses.
 		{
 			user + "@127.0.0.1",
-			NodeAddress{NodeID: id, Hostname: "127.0.0.1", Port: defaultPort},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: defaultPort}},
 			true,
 		},
 		{
 			user + "@hostname.domain",
-			NodeAddress{NodeID: id, Hostname: "hostname.domain", Port: defaultPort},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "hostname.domain", Port: defaultPort}},
 			true,
 		},
 		{
 			user + "@hostname.domain:80",
-			NodeAddress{NodeID: id, Hostname: "hostname.domain", Port: 80},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "hostname.domain", Port: 80}},
 			true,
 		},
 		{
 			user + "@%F0%9F%91%8B",
-			NodeAddress{NodeID: id, Hostname: "👋", Port: defaultPort},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "👋", Port: defaultPort}},
 			true,
 		},
 		{
 			user + "@%F0%9F%91%8B:80/path",
-			NodeAddress{NodeID: id, Hostname: "👋", Port: 80},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "👋", Port: 80}},
 			true,
 		},
 		{
 			user + "@127.0.0.1:26657",
-			NodeAddress{NodeID: id, Hostname: "127.0.0.1", Port: 26657},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657}},
 			true,
 		},
 		{
 			user + "@0.0.0.0:0",
-			NodeAddress{NodeID: id, Hostname: "0.0.0.0", Port: defaultPort},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "0.0.0.0", Port: defaultPort}},
 			true,
 		},
 		{
 			user + "@[1::]",
-			NodeAddress{NodeID: id, Hostname: "1::", Port: defaultPort},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "1::", Port: defaultPort}},
 			true,
 		},
 		{
 			user + "@[fd80:b10c::2]:1234",
-			NodeAddress{NodeID: id, Hostname: "fd80:b10c::2", Port: 1234},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "fd80:b10c::2", Port: 1234}},
 			true,
 		},
 
@@ -181,41 +182,41 @@ func TestNodeAddress_Resolve(t *testing.T) {
 	}{
 		// Valid networked addresses (with hostname).
 		{
-			NodeAddress{Hostname: "127.0.0.1", Port: 80},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 80}},
 			Endpoint{netip.AddrPortFrom(tcp.IPv4Loopback(), 80)},
 			true,
 		},
 		{
-			NodeAddress{Hostname: "127.0.0.1"},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "127.0.0.1"}},
 			Endpoint{netip.AddrPortFrom(tcp.IPv4Loopback(), 0)},
 			true,
 		},
 		{
-			NodeAddress{Hostname: "::1"},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "::1"}},
 			Endpoint{netip.AddrPortFrom(netip.IPv6Loopback(), 0)},
 			true,
 		},
 		{
-			NodeAddress{Hostname: "8.8.8.8"},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "8.8.8.8"}},
 			Endpoint{netip.AddrPortFrom(netip.AddrFrom4([4]byte{8, 8, 8, 8}), 0)},
 			true,
 		},
 		{
-			NodeAddress{Hostname: "2001:0db8::ff00:0042:8329"},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "2001:0db8::ff00:0042:8329"}},
 			Endpoint{netip.AddrPortFrom(netip.AddrFrom16([16]byte{
 				0x20, 0x01, 0x0d, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x42, 0x83, 0x29}), 0)},
 			true,
 		},
 		{
-			NodeAddress{Hostname: "some.missing.host.tendermint.com"},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "some.missing.host.tendermint.com"}},
 			Endpoint{},
 			false,
 		},
 
 		// Invalid addresses.
 		{NodeAddress{}, Endpoint{}, false},
-		{NodeAddress{Hostname: "127.0.0.1:80"}, Endpoint{}, false},
-		{NodeAddress{Hostname: "💥"}, Endpoint{}, false},
+		{NodeAddress{HostPort: tcp.HostPort{Hostname: "127.0.0.1:80"}}, Endpoint{}, false},
+		{NodeAddress{HostPort: tcp.HostPort{Hostname: "💥"}}, Endpoint{}, false},
 	}
 	for _, tc := range testcases {
 		t.Run(tc.address.String(), func(t *testing.T) {
@@ -234,7 +235,7 @@ func TestNodeAddress_Resolve(t *testing.T) {
 		})
 	}
 	t.Run("Resolve localhost", func(t *testing.T) {
-		addr := NodeAddress{Hostname: "localhost", Port: 80}
+		addr := NodeAddress{HostPort: tcp.HostPort{Hostname: "localhost", Port: 80}}
 		endpoints, err := addr.Resolve(t.Context())
 		require.NoError(t, err)
 		require.True(t, len(endpoints) > 0)
@@ -256,17 +257,17 @@ func TestNodeAddress_String(t *testing.T) {
 	}{
 		// Valid networked addresses (with hostname).
 		{
-			NodeAddress{NodeID: id, Hostname: "host", Port: 80},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "host", Port: 80}},
 			"mconn://" + user + "@host:80",
 		},
 		{
-			NodeAddress{NodeID: id, Hostname: "host.domain"},
+			NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "host.domain"}},
 			"mconn://" + user + "@host.domain",
 		},
 
 		// Addresses with weird contents, which are technically fine (not harmful).
 		{
-			NodeAddress{NodeID: "👨", Hostname: "💻", Port: 80},
+			NodeAddress{NodeID: "👨", HostPort: tcp.HostPort{Hostname: "💻", Port: 80}},
 			"mconn://%F0%9F%91%A8@%F0%9F%92%BB:80",
 		},
 	}
@@ -284,13 +285,13 @@ func TestNodeAddress_Validate(t *testing.T) {
 		ok      bool
 	}{
 		// Valid addresses.
-		{NodeAddress{NodeID: id, Hostname: "host", Port: 80}, true},
+		{NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "host", Port: 80}}, true},
 
 		// Invalid addresses.
 		{NodeAddress{}, false},
-		{NodeAddress{NodeID: id, Hostname: "host"}, false},
-		{NodeAddress{NodeID: "foo", Hostname: "host", Port: defaultPort}, false},
-		{NodeAddress{NodeID: id, Port: defaultPort}, false},
+		{NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: "host"}}, false},
+		{NodeAddress{NodeID: "foo", HostPort: tcp.HostPort{Hostname: "host", Port: defaultPort}}, false},
+		{NodeAddress{NodeID: id, HostPort: tcp.HostPort{Port: defaultPort}}, false},
 	}
 	for _, tc := range testcases {
 		t.Run(tc.address.String(), func(t *testing.T) {

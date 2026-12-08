@@ -78,7 +78,7 @@ func TestValidatorAddrPersistentPeerBookWinsOverGossip(t *testing.T) {
 	router := &GigaRouterCommon{
 		cfg: &GigaRouterCommonConfig{
 			ValidatorAddrs:    map[atypes.PublicKey]GigaNodeAddr{member.Public(): book},
-			PersistentPeerIDs: map[tmtypes.NodeID]struct{}{tmtypes.NodeIDOf(nodeKey.Public()): {}},
+			PersistentPeerIDs: map[tmtypes.NodeID]struct{}{tmtypes.NodeIDFromPubKey(nodeKey.Public()): {}},
 		},
 		validatorAddrs: table,
 	}
@@ -266,7 +266,7 @@ func testPublishingRouter(t *testing.T, state *data.State, table *giga.Validator
 			validatorAddrs: table,
 			key:            nodeKey,
 			validatorKey:   utils.Some(key.Public()),
-			selfAddr:       utils.Some(NodeAddress{NodeID: tmtypes.NodeIDOf(nodeKey.Public()), Hostname: hp.Hostname, Port: hp.Port}),
+			selfAddr:       utils.Some(NodeAddress{NodeID: tmtypes.NodeIDFromPubKey(nodeKey.Public()), HostPort: hp}),
 			gigaSpec:       gigaHandshakeSpec{ValidatorKey: utils.Some(key), EVMRPC: testEVMRPCURL()},
 		},
 	}

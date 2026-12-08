@@ -21,7 +21,7 @@ func TestHandshakeMsgConv(t *testing.T) {
 		conv := handshakeMsgConv(challenge.SessionKey)
 		msg := &handshakeMsg{
 			NodeAuth: key.SignChallenge(challenge.SessionKey),
-			SelfAddr: utils.Some(makeAddrFor(rng, tmtypes.NodeIDOf(key.Public()))),
+			SelfAddr: utils.Some(makeAddrFor(rng, tmtypes.NodeIDFromPubKey(key.Public()))),
 			PexAddrs: rng.GenSlice(makeAddr),
 		}
 		require.NoError(t, conv.Test(msg))

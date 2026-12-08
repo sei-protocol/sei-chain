@@ -140,7 +140,7 @@ func handshake(
 			return nil, fmt.Errorf("handshakeMsg.NodeAuth.Verify(): %w", err)
 		}
 		if selfAddr, ok := msg.SelfAddr.Get(); ok {
-			if got, want := selfAddr.NodeID, types.NodeIDOf(msg.NodeAuth.Key()); got != want {
+			if got, want := selfAddr.NodeID, types.NodeIDFromPubKey(msg.NodeAuth.Key()); got != want {
 				return nil, fmt.Errorf("handshakeMsg.SelfAddr.NodeID = %v, want %v", got, want)
 			}
 		}
@@ -199,7 +199,7 @@ func exchangeNodeInfo(ctx context.Context, hConn *handshakedConn, nodeInfo types
 		}
 
 		// Authenticate the peer first.
-		peerID := types.NodeIDOf(hConn.msg.NodeAuth.Key())
+		peerID := types.NodeIDFromPubKey(hConn.msg.NodeAuth.Key())
 		if peerID != peerInfo.NodeID {
 			return types.NodeInfo{}, fmt.Errorf("peer's public key did not match its node ID %q (expected %q)", peerInfo.NodeID, peerID)
 		}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/jsontypes"
@@ -25,7 +26,9 @@ type nodeKeyJSON struct {
 	PrivKey json.RawMessage `json:"priv_key"`
 }
 
-func (nk NodeKey) ID() NodeID { return NodeIDFromPubKey(nk.PubKey()) }
+func (nk NodeKey) ID() NodeID {
+	return NodeIDFromPubKey(atypes.NodeSecretKeyFromED25519(crypto.PrivKey(nk)).Public())
+}
 
 func (nk NodeKey) MarshalJSON() ([]byte, error) {
 	pk, err := jsontypes.Marshal(crypto.PrivKey(nk))

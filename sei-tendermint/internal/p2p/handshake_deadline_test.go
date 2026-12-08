@@ -28,9 +28,9 @@ func TestRouter_InboundNodeInfoBoundedByHandshakeDeadline(t *testing.T) {
 	privKey := atypes.NodeSecretKeyFromED25519(ed25519.GenerateSecretKey())
 	endpoint := Endpoint{AddrPort: tcp.TestReserveAddr()}
 	nodeInfo := types.NodeInfo{
-		NodeID:     types.NodeIDOf(privKey.Public()),
+		NodeID:     types.NodeIDFromPubKey(privKey.Public()),
 		ListenAddr: endpoint.String(),
-		Moniker:    string(types.NodeIDOf(privKey.Public())),
+		Moniker:    string(types.NodeIDFromPubKey(privKey.Public())),
 		Network:    "test",
 	}
 	router, err := NewRouter(

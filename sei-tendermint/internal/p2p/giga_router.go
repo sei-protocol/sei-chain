@@ -99,7 +99,7 @@ func (cfg *GigaValidatorConfig) Verify() error {
 	if err := utils.CheckRPCURL(cfg.EVMRPC); err != nil {
 		return fmt.Errorf("local validator %v evmrpc: %w", validatorKey, err)
 	}
-	selfAddr := NodeAddress{NodeID: types.NodeIDOf(self.Key), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
+	selfAddr := NodeAddress{NodeID: types.NodeIDFromPubKey(self.Key), HostPort: self.HostPort}
 	// An invalid local address makes every peer reject our giga claim.
 	if err := selfAddr.Validate(); err != nil {
 		return fmt.Errorf("local validator %v address: %w", validatorKey, err)

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -31,8 +32,7 @@ var (
 // that it contains the node's ID, and that the hostname migth be either an IP or a DNS address.
 type NodeAddress struct {
 	NodeID   types.NodeID
-	Hostname string
-	Port     uint16
+	HostPort tcp.HostPort
 }
 
 // ParseNodeAddress parses a node address URL into a NodeAddress, normalizing
@@ -56,18 +56,18 @@ func ParseNodeAddress(urlString string) (NodeAddress, error) {
 		address.NodeID = types.NodeID(strings.ToLower(url.User.Username()))
 	}
 
-	address.Hostname = url.Hostname()
+	address.HostPort.Hostname = url.Hostname()
 
 	if portString := url.Port(); portString != "" {
 		port64, err := strconv.ParseUint(portString, 10, 16)
 		if err != nil {
 			return NodeAddress{}, fmt.Errorf("invalid port %q: %w", url.Port(), err)
 		}
-		address.Port = uint16(port64)
+		address.HostPort.Port = uint16(port64)
 	}
 	// For some reasons, missing or 0 port on parsing is interpretented as the default port.
-	if address.Port == 0 {
-		address.Port = defaultPort
+	if address.HostPort.Port == 0 {
+		address.HostPort.Port = defaultPort
 	}
 	return address, address.Validate()
 }
@@ -76,7 +76,7 @@ func ParseNodeAddress(urlString string) (NodeAddress, error) {
 // out a DNS hostname to IP addresses.
 func (a NodeAddress) Resolve(ctx context.Context) ([]Endpoint, error) {
 	// LookIP for some reason returns IPv6-embedded addresses.
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", a.Hostname)
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", a.HostPort.Hostname)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +86,7 @@ func (a NodeAddress) Resolve(ctx context.Context) ([]Endpoint, error) {
 		if !ok {
 			return nil, fmt.Errorf("LookupIP returned invalid IP %q", ip)
 		}
-		endpoints[i] = Endpoint{netip.AddrPortFrom(ip.Unmap(), a.Port)}
+		endpoints[i] = Endpoint{netip.AddrPortFrom(ip.Unmap(), a.HostPort.Port)}
 	}
 	return endpoints, nil
 }
@@ -97,10 +97,10 @@ func (a NodeAddress) String() string {
 	if a.NodeID != "" {
 		u.User = url.User(string(a.NodeID))
 	}
-	if a.Port > 0 {
-		u.Host = net.JoinHostPort(a.Hostname, strconv.Itoa(int(a.Port)))
+	if a.HostPort.Port > 0 {
+		u.Host = net.JoinHostPort(a.HostPort.Hostname, strconv.Itoa(int(a.HostPort.Port)))
 	} else {
-		u.Host = a.Hostname
+		u.Host = a.HostPort.Hostname
 	}
 	return strings.TrimPrefix(u.String(), "//")
 }
@@ -113,10 +113,10 @@ func (a NodeAddress) Validate() error {
 	if err := a.NodeID.Validate(); err != nil {
 		return fmt.Errorf("invalid peer ID: %w", err)
 	}
-	if a.Port == 0 {
+	if a.HostPort.Port == 0 {
 		return errors.New("missing port")
 	}
-	if a.Hostname == "" {
+	if a.HostPort.Hostname == "" {
 		return errors.New("missing hostname")
 	}
 	return nil

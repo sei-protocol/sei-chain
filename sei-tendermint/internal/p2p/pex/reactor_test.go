@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -348,5 +349,5 @@ func (r *reactorTestSuite) checkNodePair(t *testing.T, first, second int) (types
 }
 
 func randomNodeID() types.NodeID {
-	return types.NodeIDFromPubKey(ed25519.GenerateSecretKey().Public())
+	return types.NodeIDFromPubKey(atypes.NodeSecretKeyFromED25519(ed25519.GenerateSecretKey()).Public())
 }

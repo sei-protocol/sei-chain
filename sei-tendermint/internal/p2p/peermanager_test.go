@@ -12,6 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -23,14 +24,16 @@ func makeKey(rng utils.Rng) atypes.NodeSecretKey {
 }
 
 func makeNodeID(rng utils.Rng) types.NodeID {
-	return types.NodeIDOf(makeKey(rng).Public())
+	return types.NodeIDFromPubKey(makeKey(rng).Public())
 }
 
 func makeAddrFor(rng utils.Rng, id types.NodeID) NodeAddress {
 	return NodeAddress{
-		NodeID:   id,
-		Hostname: fmt.Sprintf("%s.example.com", utils.GenString(rng, 10)),
-		Port:     uint16(rng.Int()),
+		NodeID: id,
+		HostPort: tcp.HostPort{
+			Hostname: fmt.Sprintf("%s.example.com", utils.GenString(rng, 10)),
+			Port:     uint16(rng.Int()),
+		},
 	}
 }
 
@@ -78,7 +81,7 @@ func makePeerManager(selfID types.NodeID, options *RouterOptions) *peerManager[*
 	return newPeerManager[*fakeConn](selfID, options)
 }
 
-var selfID = types.NodeIDFromPubKey(ed25519.TestSecretKey([]byte{12, 43}).Public())
+var selfID = types.NodeIDFromPubKey(atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey([]byte{12, 43})).Public())
 
 func justIDs[C peerConn](conns connSet[C]) map[types.NodeID]bool {
 	ids := map[types.NodeID]bool{}

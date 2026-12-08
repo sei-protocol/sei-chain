@@ -68,8 +68,8 @@ func TestHandshakeAuthenticatesValidatorAuth(t *testing.T) {
 	nodeKeys := [2]atypes.NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validatorKeys := [2]atypes.SecretKey{atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)}
 	selfAddrs := [2]NodeAddress{
-		{NodeID: tmtypes.NodeIDOf(nodeKeys[0].Public()), Hostname: "validator-a.example", Port: 26656},
-		{NodeID: tmtypes.NodeIDOf(nodeKeys[1].Public()), Hostname: "validator-b.example", Port: 26656},
+		{NodeID: tmtypes.NodeIDFromPubKey(nodeKeys[0].Public()), HostPort: tcp.HostPort{Hostname: "validator-a.example", Port: 26656}},
+		{NodeID: tmtypes.NodeIDFromPubKey(nodeKeys[1].Public()), HostPort: tcp.HostPort{Hostname: "validator-b.example", Port: 26656}},
 	}
 	got := handshakePairIn(t,
 		[2]handshakeSpec{
@@ -106,9 +106,8 @@ func TestHandshakeAcceptsFullnodeWithoutClaim(t *testing.T) {
 	fullnodeNode := makeKey(rng)
 	validatorKey := atypes.GenSecretKey(rng)
 	selfAddr := NodeAddress{
-		NodeID:   tmtypes.NodeIDOf(validatorNode.Public()),
-		Hostname: "validator.example",
-		Port:     26656,
+		NodeID:   tmtypes.NodeIDFromPubKey(validatorNode.Public()),
+		HostPort: tcp.HostPort{Hostname: "validator.example", Port: 26656},
 	}
 
 	got := handshakePairIn(t,
@@ -163,7 +162,7 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 	rng := utils.TestRng()
 	nodeKey := makeKey(rng)
 	validatorKey := atypes.GenSecretKey(rng)
-	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDOf(nodeKey.Public()), Hostname: "validator.example", Port: 26656}
+	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDFromPubKey(nodeKey.Public()), HostPort: tcp.HostPort{Hostname: "validator.example", Port: 26656}}
 
 	err := handshakeAgainst(t,
 		handshakeSpec{

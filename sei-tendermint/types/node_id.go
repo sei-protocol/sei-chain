@@ -35,9 +35,9 @@ func (id NodeID) AddressString(protocolHostPort string) string {
 	return fmt.Sprintf("%s@%s", id, removeProtocolIfDefined(protocolHostPort))
 }
 
-// NodeIDFromPubKey creates a node ID from a given PubKey address.
-func NodeIDFromPubKey(pubKey crypto.PubKey) NodeID {
-	return NodeID(hex.EncodeToString(pubKey.Address()))
+// NodeIDFromPubKey returns the peer ID derived from the node public key.
+func NodeIDFromPubKey(pubKey atypes.NodePublicKey) NodeID {
+	return NodeID(hex.EncodeToString(pubKey.ED25519().Address()))
 }
 
 // Bytes converts the node ID to its binary byte representation.
@@ -64,9 +64,4 @@ func (id NodeID) Validate() error {
 	default:
 		return nil
 	}
-}
-
-// NodeIDOf returns the peer ID derived from the node public key.
-func NodeIDOf(k atypes.NodePublicKey) NodeID {
-	return NodeIDFromPubKey(k.ED25519())
 }

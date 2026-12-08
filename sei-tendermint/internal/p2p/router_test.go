@@ -31,7 +31,7 @@ func (r *Router) handshakeV2(ctx context.Context, conn tcp.Conn, dialAddr utils.
 	if err != nil {
 		return nil, types.NodeInfo{}, err
 	}
-	if dialAddr, ok := dialAddr.Get(); ok && dialAddr.NodeID != types.NodeIDOf(hConn.msg.NodeAuth.Key()) {
+	if dialAddr, ok := dialAddr.Get(); ok && dialAddr.NodeID != types.NodeIDFromPubKey(hConn.msg.NodeAuth.Key()) {
 		return nil, types.NodeInfo{}, fmt.Errorf("unexpected peer NodeID")
 	}
 	info, err := exchangeNodeInfo(ctx, hConn, *r.nodeInfoProducer())
@@ -654,7 +654,7 @@ func TestRouter_EvictPeers(t *testing.T) {
 		}
 		s.SpawnBg(func() error { return blindHandshake(ctx, tcpConn, key, info) })
 		s.Spawn(func() error {
-			peerID := types.NodeIDOf(key.Public())
+			peerID := types.NodeIDFromPubKey(key.Public())
 			RequireUpdate(t, sub, PeerUpdate{
 				NodeID: peerID,
 				Status: PeerStatusUp,
