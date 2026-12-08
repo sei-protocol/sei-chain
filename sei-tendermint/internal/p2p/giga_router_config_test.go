@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,11 @@ func TestGigaValidatorConfigVerify(t *testing.T) {
 		{"negative proposal timeout", func(c *GigaValidatorConfig) { c.ProposalTimeout = -time.Second }},
 		{"missing local validator", func(c *GigaValidatorConfig) { delete(c.ValidatorAddrs, c.ValidatorKey.Public()) }},
 		{"invalid rpc url", func(c *GigaValidatorConfig) { c.EVMRPC = url.URL{} }},
+		{"overlong local hostname", func(c *GigaValidatorConfig) {
+			addr := c.ValidatorAddrs[c.ValidatorKey.Public()]
+			addr.HostPort.Hostname = strings.Repeat("a", atypes.MaxHostnameLen+1)
+			c.ValidatorAddrs[c.ValidatorKey.Public()] = addr
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rng := utils.TestRng()

@@ -105,6 +105,10 @@ func (cfg *GigaValidatorConfig) Verify() error {
 	if err := selfAddr.Validate(); err != nil {
 		return fmt.Errorf("local validator %v address: %w", validatorKey, err)
 	}
+	// Peers reject an announcement whose hostname is over the limit, which closes the connection.
+	if n := len(self.HostPort.Hostname); n > atypes.MaxHostnameLen {
+		return fmt.Errorf("local validator %v hostname is %d bytes, want <= %d", validatorKey, n, atypes.MaxHostnameLen)
+	}
 	if cfg.ProposalTimeout <= 0 {
 		return fmt.Errorf("GigaValidatorConfig.ProposalTimeout = %v, want > 0", cfg.ProposalTimeout)
 	}

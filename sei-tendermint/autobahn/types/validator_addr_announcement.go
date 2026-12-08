@@ -33,8 +33,8 @@ func VerifyValidatorAddrAnnouncement(epoch *Epoch, ann *SignedValidatorAddrAnnou
 	return ann.VerifySig()
 }
 
-// maxHostnameLen is the longest DNS name, in bytes, a HostPort may carry.
-const maxHostnameLen = 253
+// MaxHostnameLen is the longest hostname, in bytes, that a HostPort may carry.
+const MaxHostnameLen = 253
 
 var hostPortConv = protoutils.Conv[tcp.HostPort, *pb.HostPort]{
 	Encode: func(hp tcp.HostPort) *pb.HostPort {
@@ -57,8 +57,8 @@ var hostPortConv = protoutils.Conv[tcp.HostPort, *pb.HostPort]{
 		if hp.Hostname == "" {
 			return tcp.HostPort{}, fmt.Errorf("hostname: empty")
 		}
-		if len(hp.Hostname) > maxHostnameLen {
-			return tcp.HostPort{}, fmt.Errorf("hostname: %d bytes exceeds %d", len(hp.Hostname), maxHostnameLen)
+		if len(hp.Hostname) > MaxHostnameLen {
+			return tcp.HostPort{}, fmt.Errorf("hostname: %d bytes exceeds %d", len(hp.Hostname), MaxHostnameLen)
 		}
 		if hp.Port == 0 {
 			return tcp.HostPort{}, fmt.Errorf("port: zero")

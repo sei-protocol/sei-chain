@@ -95,7 +95,7 @@ func GenValidatorAddrAnnouncement(rng utils.Rng) ValidatorAddrAnnouncement {
 		ValidatorAddr: ValidatorAddr{
 			NodeKey: node.Public(),
 			HostPort: tcp.HostPort{
-				Hostname: utils.GenString(rng, 1+rng.Intn(maxHostnameLen)),
+				Hostname: utils.GenString(rng, 1+rng.Intn(MaxHostnameLen)),
 				Port:     utils.Clamp[uint16](1 + rng.Intn(math.MaxUint16)),
 			},
 		},
