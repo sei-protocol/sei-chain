@@ -9,7 +9,6 @@ import (
 	gogoproto "github.com/gogo/protobuf/proto"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 
@@ -37,7 +36,7 @@ type gigaHandshakeSpec struct {
 	ValidatorKey utils.Option[atypes.SecretKey]
 	EVMRPC       url.URL
 	// ExpectedNodeKey is the node key of the peer being dialed. Set only by a dialer.
-	ExpectedNodeKey utils.Option[NodePublicKey]
+	ExpectedNodeKey utils.Option[atypes.NodePublicKey]
 	// ExpectedValidator is the validator key of the peer being dialed, when the dialer expects one. Set only by a dialer.
 	ExpectedValidator utils.Option[atypes.PublicKey]
 }
@@ -48,7 +47,7 @@ type handshakedConn struct {
 }
 
 type handshakeSpec struct {
-	NodeKey  NodeSecretKey
+	NodeKey  atypes.NodeSecretKey
 	IsServer bool
 	SelfAddr utils.Option[NodeAddress]
 	PexAddrs []NodeAddress
@@ -56,7 +55,7 @@ type handshakeSpec struct {
 }
 
 // checkExpectedNodeKey returns an error unless the dialer named self as the node it expects.
-func checkExpectedNodeKey(giga gigaHandshake, self NodePublicKey) error {
+func checkExpectedNodeKey(giga gigaHandshake, self atypes.NodePublicKey) error {
 	want, ok := giga.ExpectedNodeKey.Get()
 	if !ok {
 		return errMissingExpectedNodeKey
@@ -102,7 +101,7 @@ func handshake(
 		}
 		s.Spawn(func() error {
 			msg := &handshakeMsg{
-				NodeAuth: giga.SignChallenge(spec.NodeKey, sc.Challenge()),
+				NodeAuth: spec.NodeKey.SignChallenge(atypes.SessionKey(sc.Challenge())),
 				SelfAddr: spec.SelfAddr,
 				PexAddrs: spec.PexAddrs,
 				Giga: spec.Giga.Map(func(gs gigaHandshakeSpec) gigaHandshake {
@@ -121,7 +120,7 @@ func handshake(
 					}
 				}),
 			}
-			if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
+			if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv(atypes.SessionKey(sc.Challenge())).Marshal(msg)); err != nil {
 				return fmt.Errorf("conn.WriteSizedMsg(): %w", err)
 			}
 			if err := sc.Flush(ctx); err != nil {
@@ -133,15 +132,15 @@ func handshake(
 		if err != nil {
 			return nil, fmt.Errorf("conn.ReadSizedMsg(): %w", err)
 		}
-		msg, err := handshakeMsgConv.Unmarshal(msgBytes)
+		msg, err := handshakeMsgConv(atypes.SessionKey(sc.Challenge())).Unmarshal(msgBytes)
 		if err != nil {
 			return nil, fmt.Errorf("handshakeMsgConv.Unmarshal(): %w", err)
 		}
-		if err := msg.NodeAuth.Verify(sc.Challenge()); err != nil {
+		if err := msg.NodeAuth.Verify(); err != nil {
 			return nil, fmt.Errorf("handshakeMsg.NodeAuth.Verify(): %w", err)
 		}
 		if selfAddr, ok := msg.SelfAddr.Get(); ok {
-			if got, want := selfAddr.NodeID, giga.NodeIDOf(msg.NodeAuth.Key()); got != want {
+			if got, want := selfAddr.NodeID, types.NodeIDOf(msg.NodeAuth.Key()); got != want {
 				return nil, fmt.Errorf("handshakeMsg.SelfAddr.NodeID = %v, want %v", got, want)
 			}
 		}
@@ -200,7 +199,7 @@ func exchangeNodeInfo(ctx context.Context, hConn *handshakedConn, nodeInfo types
 		}
 
 		// Authenticate the peer first.
-		peerID := giga.NodeIDOf(hConn.msg.NodeAuth.Key())
+		peerID := types.NodeIDOf(hConn.msg.NodeAuth.Key())
 		if peerID != peerInfo.NodeID {
 			return types.NodeInfo{}, fmt.Errorf("peer's public key did not match its node ID %q (expected %q)", peerInfo.NodeID, peerID)
 		}

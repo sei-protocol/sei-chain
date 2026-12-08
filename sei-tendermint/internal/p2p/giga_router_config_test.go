@@ -18,7 +18,7 @@ func testGigaCommonConfig(t testing.TB, app *abevm.Proxy) GigaRouterCommonConfig
 	return GigaRouterCommonConfig{DialInterval: time.Second, PersistentStateDir: t.TempDir(), App: app, AppHashBuilder: newPublishingAppHashBuilder()}
 }
 
-func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig, NodeSecretKey) {
+func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig, atypes.NodeSecretKey) {
 	t.Helper()
 	key := makeKey(rng)
 	validator := atypes.GenSecretKey(rng)

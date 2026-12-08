@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 )
 
@@ -63,4 +64,9 @@ func (id NodeID) Validate() error {
 	default:
 		return nil
 	}
+}
+
+// NodeIDOf returns the peer ID derived from the node public key.
+func NodeIDOf(k atypes.NodePublicKey) NodeID {
+	return NodeIDFromPubKey(k.ED25519())
 }

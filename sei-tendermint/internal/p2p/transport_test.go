@@ -10,8 +10,7 @@ import (
 
 	"github.com/fortytw2/leaktest"
 	"github.com/gogo/protobuf/proto"
-
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -19,8 +18,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-func makeInfo(key NodeSecretKey) types.NodeInfo {
-	nodeID := giga.NodeIDOf(key.Public())
+func makeInfo(key atypes.NodeSecretKey) types.NodeInfo {
+	nodeID := types.NodeIDOf(key.Public())
 	peerInfo := types.NodeInfo{
 		NodeID:     nodeID,
 		ListenAddr: "127.0.0.1:1239",

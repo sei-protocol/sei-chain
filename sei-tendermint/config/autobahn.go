@@ -18,7 +18,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
@@ -41,9 +40,9 @@ func (u *URL) UnmarshalText(text []byte) error {
 
 // AutobahnValidator represents a validator entry in the autobahn config file.
 type AutobahnValidator struct {
-	ValidatorKey atypes.PublicKey  `json:"validator_key"`
-	NodeKey      p2p.NodePublicKey `json:"node_key"`
-	Address      tcp.HostPort      `json:"address"`
+	ValidatorKey atypes.PublicKey     `json:"validator_key"`
+	NodeKey      atypes.NodePublicKey `json:"node_key"`
+	Address      tcp.HostPort         `json:"address"`
 	// EVMVoter is the EVM address that votes for this validator in EVM
 	// governance, read at every start. Required for every validator when
 	// evm_governance is set, and forbidden otherwise.

@@ -3,6 +3,7 @@ package pb
 
 func (*Timestamp) IsHashable()                 {}
 func (*Duration) IsHashable()                  {}
+func (*NodePublicKey) IsHashable()             {}
 func (*PublicKey) IsHashable()                 {}
 func (*LaneID) IsHashable()                    {}
 func (*Signature) IsHashable()                 {}

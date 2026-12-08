@@ -39,7 +39,7 @@ func (k SecretKey) SignValidatorAddr(msg ValidatorAddrAnnouncement, nodeKey Node
 	signed := k.Sign(msg)
 	return &SignedValidatorAddrAnnouncement{
 		signed:  signed,
-		nodeSig: ed25519.SecretKey(nodeKey).SignWithTag(validatorAddrNodeTag, nodeSigMessage(k.Public(), signed.Hash())),
+		nodeSig: nodeKey.key.SignWithTag(validatorAddrNodeTag, nodeSigMessage(k.Public(), signed.Hash())),
 	}
 }
 
@@ -64,7 +64,7 @@ func (m *SignedValidatorAddrAnnouncement) VerifySig() error {
 	if err := m.signed.VerifySig(); err != nil {
 		return fmt.Errorf("validator signature: %w", err)
 	}
-	if err := ed25519.PublicKey(m.Msg().NodeKey).VerifyWithTag(validatorAddrNodeTag, nodeSigMessage(m.Key(), m.Hash()), m.nodeSig); err != nil {
+	if err := m.Msg().NodeKey.key.VerifyWithTag(validatorAddrNodeTag, nodeSigMessage(m.Key(), m.Hash()), m.nodeSig); err != nil {
 		return fmt.Errorf("node signature: %w", err)
 	}
 	return nil
@@ -118,7 +118,7 @@ var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *
 	Encode: func(m ValidatorAddrAnnouncement) *pb.ValidatorAddrAnnouncement {
 		return &pb.ValidatorAddrAnnouncement{
 			Version:  new(m.Version),
-			NodeKey:  m.NodeKey.Bytes(),
+			NodeKey:  NodePublicKeyConv.Encode(m.NodeKey),
 			HostPort: hostPortConv.Encode(m.HostPort),
 		}
 	},
@@ -126,7 +126,7 @@ var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *
 		if m.Version == nil {
 			return ValidatorAddrAnnouncement{}, fmt.Errorf("version: missing")
 		}
-		key, err := ed25519.PublicKeyFromBytes(m.NodeKey)
+		key, err := NodePublicKeyConv.DecodeReq(m.NodeKey)
 		if err != nil {
 			return ValidatorAddrAnnouncement{}, fmt.Errorf("node_key: %w", err)
 		}
@@ -136,7 +136,7 @@ var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *
 		}
 		return ValidatorAddrAnnouncement{
 			Version:       *m.Version,
-			ValidatorAddr: ValidatorAddr{NodeKey: NodePublicKey(key), HostPort: hostPort},
+			ValidatorAddr: ValidatorAddr{NodeKey: key, HostPort: hostPort},
 		}, nil
 	},
 }
@@ -156,7 +156,7 @@ var SignedValidatorAddrAnnouncementConv = protoutils.Conv[*SignedValidatorAddrAn
 	Encode: func(m *SignedValidatorAddrAnnouncement) *pb.SignedValidatorAddrAnnouncement {
 		return &pb.SignedValidatorAddrAnnouncement{
 			Msg:     ValidatorAddrAnnouncementConv.Encode(m.Msg()),
-			Sig:     SignatureConv.Encode(m.signed.Sig()),
+			Sig:     SignatureConv.Encode(m.signed.sig),
 			NodeSig: nodeSignatureConv.Encode(m.nodeSig),
 		}
 	},

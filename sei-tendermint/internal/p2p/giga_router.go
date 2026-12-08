@@ -13,14 +13,13 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 type GigaNodeAddr struct {
-	Key      NodePublicKey
+	Key      atypes.NodePublicKey
 	HostPort tcp.HostPort
 }
 
@@ -100,7 +99,7 @@ func (cfg *GigaValidatorConfig) Verify() error {
 	if err := utils.CheckRPCURL(cfg.EVMRPC); err != nil {
 		return fmt.Errorf("local validator %v evmrpc: %w", validatorKey, err)
 	}
-	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(self.Key), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
+	selfAddr := NodeAddress{NodeID: types.NodeIDOf(self.Key), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
 	// An invalid local address makes every peer reject our giga claim.
 	if err := selfAddr.Validate(); err != nil {
 		return fmt.Errorf("local validator %v address: %w", validatorKey, err)

@@ -13,7 +13,7 @@ import (
 
 // addrNodeKey returns a node key for an announcement. The announcement is co-signed with the secret.
 func addrNodeKey(rng utils.Rng) atypes.NodeSecretKey {
-	return atypes.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
+	return atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 }
 
 // tamperedAddr returns ann with HostPort replaced on the wire. The signature still covers the
@@ -150,7 +150,7 @@ func TestValidatorAddrVerificationRefusesAnotherNodeKey(t *testing.T) {
 
 	// The member copies the victim's co-signed announcement, changing only the validator signature.
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(victim.SignValidatorAddr(victimMsg, victimNode))
-	raw.Sig = atypes.SignatureConv.Encode(member.Sign(victimMsg).Sig())
+	raw.Sig = atypes.SignedValidatorAddrAnnouncementConv.Encode(forged).Sig
 	copied, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
 	require.ErrorIs(t, verifyValidatorAddr(epoch, copied, false), errValidatorAddrViolation)

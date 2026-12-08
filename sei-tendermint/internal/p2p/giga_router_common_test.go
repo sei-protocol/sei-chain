@@ -516,7 +516,7 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 	validatorKey := atypes.GenSecretKey(rng)
 	localKey := makeKey(rng)
 	peerKey := makeKey(rng)
-	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(peerKey.Public()), Hostname: "validator.example", Port: 26656}
+	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDOf(peerKey.Public()), Hostname: "validator.example", Port: 26656}
 	dummy := atypes.GenSecretKey(rng)
 	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{validatorKey.Public(): 1}))
 	app := abevm.NewProxy(newTestApp(testAppStateJSON(rng)))
@@ -528,7 +528,7 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 	cappedCfg.MaxInboundFullnodePeers = 0
 	cappedRouter, err := NewGigaFullnodeRouter(&cappedCfg, localKey, epochs.state, newTestSigner(1, 0))
 	require.NoError(t, err)
-	gigaAddr := NodeAddress{NodeID: giga.NodeIDOf(localKey.Public()), Hostname: "giga.example", Port: 26656}
+	gigaAddr := NodeAddress{NodeID: tmtypes.NodeIDOf(localKey.Public()), Hostname: "giga.example", Port: 26656}
 	joinerKey := makeKey(rng)
 	outsider := handshakePairIn(t,
 		[2]handshakeSpec{
@@ -1076,7 +1076,7 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 	rng := utils.TestRng()
 	localKey := makeKey(rng)
-	persistentKeys := []NodeSecretKey{makeKey(rng), makeKey(rng)}
+	persistentKeys := []types.NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validator := atypes.GenSecretKey(rng)
 	genDoc := &tmtypes.GenesisDoc{
 		ChainID:         "persistent-peer-cap",
@@ -1096,8 +1096,8 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		AppHashBuilder:          newPublishingAppHashBuilder(),
 		MaxInboundFullnodePeers: 3,
 		PersistentPeerIDs: map[tmtypes.NodeID]struct{}{
-			giga.NodeIDOf(persistentKeys[0].Public()): {},
-			giga.NodeIDOf(persistentKeys[1].Public()): {},
+			tmtypes.NodeIDOf(persistentKeys[0].Public()): {},
+			tmtypes.NodeIDOf(persistentKeys[1].Public()): {},
 		},
 	}
 	registry := testGenesisEpochs(t, genDoc, cfg.ValidatorAddrs)
@@ -1111,7 +1111,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 	nodeInfo.ListenAddr = endpoint.AddrPort.String()
 	nodeInfo.Network = genDoc.ChainID
 	p2pRouter, err := NewRouter(localKey, func() *tmtypes.NodeInfo { return &nodeInfo }, dbm.NewMemDB(), &RouterOptions{
-		SelfAddress:              utils.Some(endpoint.NodeAddress(giga.NodeIDOf(localKey.Public()))),
+		SelfAddress:              utils.Some(endpoint.NodeAddress(tmtypes.NodeIDOf(localKey.Public()))),
 		Endpoint:                 endpoint,
 		Connection:               conn.DefaultMConnConfig(),
 		IncomingConnectionWindow: utils.Some(time.Duration(0)),
@@ -1127,7 +1127,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		if err := p2pRouter.WaitForStart(ctx); err != nil {
 			return err
 		}
-		connect := func(peer NodeSecretKey) error {
+		connect := func(peer types.NodeSecretKey) error {
 			// A refused peer completes the handshake and then closes the socket
 			// without opening a ping stream. Ping.Call waits until this context
 			// ends, so a dead mux has to cancel it. Admitted peers keep connCtx

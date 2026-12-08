@@ -9,9 +9,9 @@ import (
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -25,12 +25,12 @@ import (
 func TestRouter_InboundNodeInfoBoundedByHandshakeDeadline(t *testing.T) {
 	ctx := t.Context()
 
-	privKey := NodeSecretKey(ed25519.GenerateSecretKey())
+	privKey := atypes.NodeSecretKeyFromED25519(ed25519.GenerateSecretKey())
 	endpoint := Endpoint{AddrPort: tcp.TestReserveAddr()}
 	nodeInfo := types.NodeInfo{
-		NodeID:     giga.NodeIDOf(privKey.Public()),
+		NodeID:     types.NodeIDOf(privKey.Public()),
 		ListenAddr: endpoint.String(),
-		Moniker:    string(giga.NodeIDOf(privKey.Public())),
+		Moniker:    string(types.NodeIDOf(privKey.Public())),
 		Network:    "test",
 	}
 	router, err := NewRouter(
@@ -61,7 +61,7 @@ func TestRouter_InboundNodeInfoBoundedByHandshakeDeadline(t *testing.T) {
 
 		// Complete the handshake, which authenticates us, then send no node info.
 		if _, err := handshake(ctx, tcpConn, handshakeSpec{
-			NodeKey: NodeSecretKey(ed25519.GenerateSecretKey()),
+			NodeKey: atypes.NodeSecretKeyFromED25519(ed25519.GenerateSecretKey()),
 		}); err != nil {
 			return err
 		}

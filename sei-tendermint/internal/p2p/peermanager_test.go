@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 	"golang.org/x/time/rate"
@@ -18,12 +18,12 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-func makeKey(rng utils.Rng) NodeSecretKey {
-	return NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
+func makeKey(rng utils.Rng) atypes.NodeSecretKey {
+	return atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 }
 
 func makeNodeID(rng utils.Rng) types.NodeID {
-	return giga.NodeIDOf(makeKey(rng).Public())
+	return types.NodeIDOf(makeKey(rng).Public())
 }
 
 func makeAddrFor(rng utils.Rng, id types.NodeID) NodeAddress {

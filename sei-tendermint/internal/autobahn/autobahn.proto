@@ -56,6 +56,14 @@ message TransactionResp {
   string message = 3;
 }
 
+message NodePublicKey {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional bytes ed25519 = 1 [(wireguard.max_size) = 32]; // required
+  reserved 2, 3;
+  reserved "secp256k1", "sr25519";
+}
+
 message PublicKey {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
@@ -439,7 +447,7 @@ message ValidatorAddrAnnouncement {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
   optional uint64 version = 1; // required
-  optional bytes node_key = 2 [(wireguard.max_size) = 32]; // required
+  optional NodePublicKey node_key = 2; // required
   optional HostPort host_port = 3; // required
 }
 

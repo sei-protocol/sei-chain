@@ -81,7 +81,7 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 		addr := tcp.TestReserveAddr()
 		entries = append(entries, config.AutobahnValidator{
 			ValidatorKey: v.key.Public(),
-			NodeKey:      p2p.NodeSecretKey(nodeKey).Public(),
+			NodeKey:      atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)).Public(),
 			Address:      tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
 			EVMVoter:     utils.Some(common.BigToAddress(big.NewInt(int64(0xc0 + i)))),
 			EVMStake: utils.Some(config.EVMGenesisStake{

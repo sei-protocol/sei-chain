@@ -51,7 +51,7 @@ func newJoinTestNode(t *testing.T, cfg *testNodeCfg, ep *atypes.Epoch, book map[
 			key:                  cfg.nodeKey,
 			data:                 epochs.state,
 			service:              giga.NewFullNodeService(epochs.state, addrs),
-			poolIn:               giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
+			poolIn:               giga.NewPool[atypes.NodePublicKey, rpc.Server[giga.API]](),
 			poolInCommittee:      giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 			poolOut:              giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 			proxies:              utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),

@@ -474,7 +474,7 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	tooLong := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
 	tooLong.Msg.HostPort.Hostname = new(strings.Repeat("h", 254))
 	badKeyLen := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	badKeyLen.Msg.NodeKey = []byte("short")
+	badKeyLen.Msg.NodeKey.Ed25519 = []byte("short")
 	badPort := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
 	badPort.Msg.HostPort.Port = new(uint32(1 << 16))
 	forgedRepeat := tamperedAddr(t, signedAddr(member, 1), tcp.HostPort{Hostname: "evil.example", Port: 26656})

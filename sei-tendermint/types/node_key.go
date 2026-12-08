@@ -60,7 +60,7 @@ func (nk NodeKey) SaveAs(filePath string) error {
 		return err
 	}
 	// Write pubkey in autobahn-compatible format alongside the key file.
-	// TODO: use p2p.NodePublicKey.String() directly to avoid duplicating the "node:" prefix.
+	// TODO: use atypes.NodePublicKey.String() directly to avoid duplicating the "node:" prefix.
 	pubKeyStr := fmt.Sprintf("node:%s", nk.PubKey())
 	pubKeyPath := filepath.Join(filepath.Dir(filePath), "node_pubkey.txt")
 	return os.WriteFile(pubKeyPath, []byte(pubKeyStr), 0600)

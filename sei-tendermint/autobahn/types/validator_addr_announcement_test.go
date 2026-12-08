@@ -16,7 +16,7 @@ import (
 
 // testNodeKey is the node key that testAnnouncement announces.
 func testNodeKey() NodeSecretKey {
-	return NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(utils.TestRng(), 32)))
+	return NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(utils.TestRng(), 32)))
 }
 
 func testAnnouncement() ValidatorAddrAnnouncement {
@@ -65,7 +65,7 @@ func TestValidatorAddrAnnouncementConv_RejectsBadPort(t *testing.T) {
 
 func TestValidatorAddrAnnouncementConv_RejectsBadNodeKey(t *testing.T) {
 	p := ValidatorAddrAnnouncementConv.Encode(testAnnouncement())
-	p.NodeKey = []byte("short")
+	p.NodeKey.Ed25519 = []byte("short")
 	_, err := ValidatorAddrAnnouncementConv.Decode(p)
 	require.Error(t, err)
 }
@@ -120,7 +120,7 @@ func TestSignedValidatorAddrAnnouncement_RejectsChangedVersion(t *testing.T) {
 func TestSignedValidatorAddrAnnouncement_RejectsNodeSigByOtherKey(t *testing.T) {
 	rng := utils.TestRng()
 	validator := GenSecretKey(rng)
-	other := NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
+	other := NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	signed := validator.SignValidatorAddr(testAnnouncement(), other)
 	require.Error(t, signed.VerifySig())
 }
@@ -136,7 +136,7 @@ func TestSignedValidatorAddrAnnouncement_RejectsCopiedNodeSig(t *testing.T) {
 	})))
 	original := signTestAnnouncement(member)
 	p := SignedValidatorAddrAnnouncementConv.Encode(original)
-	p.Sig = SignatureConv.Encode(copier.Sign(testAnnouncement()).Sig())
+	p.Sig = SignatureConv.Encode(copier.Sign(testAnnouncement()).sig)
 	copied, err := SignedValidatorAddrAnnouncementConv.Decode(p)
 	require.NoError(t, err)
 	require.NoError(t, original.VerifySig())

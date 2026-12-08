@@ -125,7 +125,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				func() *types.NodeInfo { return &nodeInfo },
 				dbm.NewMemDB(),
 				&RouterOptions{
-					SelfAddress:              utils.Some(e.NodeAddress(giga.NodeIDOf(cfg.nodeKey.Public()))),
+					SelfAddress:              utils.Some(e.NodeAddress(types.NodeIDOf(cfg.nodeKey.Public()))),
 					Endpoint:                 e,
 					Connection:               conn.DefaultMConnConfig(),
 					IncomingConnectionWindow: utils.Some(time.Duration(0)),
@@ -261,7 +261,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 func TestGigaRouter_EvmProxy(t *testing.T) {
 	rng := utils.TestRng()
 	_, validatorKeys := atypes.GenCommittee(rng, 10)
-	var nodeKeys []NodeSecretKey
+	var nodeKeys []atypes.NodeSecretKey
 	addrs := map[atypes.PublicKey]GigaNodeAddr{}
 	urlByValidator := map[atypes.PublicKey]url.URL{}
 	// DialContext opens the websocket before the first call, so the URL has

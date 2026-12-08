@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"testing"
 
+	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
+
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -64,11 +65,11 @@ func handshakePairIn(
 
 func TestHandshakeAuthenticatesValidatorAuth(t *testing.T) {
 	rng := utils.TestRng()
-	nodeKeys := [2]NodeSecretKey{makeKey(rng), makeKey(rng)}
+	nodeKeys := [2]atypes.NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validatorKeys := [2]atypes.SecretKey{atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)}
 	selfAddrs := [2]NodeAddress{
-		{NodeID: giga.NodeIDOf(nodeKeys[0].Public()), Hostname: "validator-a.example", Port: 26656},
-		{NodeID: giga.NodeIDOf(nodeKeys[1].Public()), Hostname: "validator-b.example", Port: 26656},
+		{NodeID: tmtypes.NodeIDOf(nodeKeys[0].Public()), Hostname: "validator-a.example", Port: 26656},
+		{NodeID: tmtypes.NodeIDOf(nodeKeys[1].Public()), Hostname: "validator-b.example", Port: 26656},
 	}
 	got := handshakePairIn(t,
 		[2]handshakeSpec{
@@ -105,7 +106,7 @@ func TestHandshakeAcceptsFullnodeWithoutClaim(t *testing.T) {
 	fullnodeNode := makeKey(rng)
 	validatorKey := atypes.GenSecretKey(rng)
 	selfAddr := NodeAddress{
-		NodeID:   giga.NodeIDOf(validatorNode.Public()),
+		NodeID:   tmtypes.NodeIDOf(validatorNode.Public()),
 		Hostname: "validator.example",
 		Port:     26656,
 	}
@@ -162,7 +163,7 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 	rng := utils.TestRng()
 	nodeKey := makeKey(rng)
 	validatorKey := atypes.GenSecretKey(rng)
-	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(nodeKey.Public()), Hostname: "validator.example", Port: 26656}
+	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDOf(nodeKey.Public()), Hostname: "validator.example", Port: 26656}
 
 	err := handshakeAgainst(t,
 		handshakeSpec{
@@ -210,7 +211,7 @@ func TestHandshakeRejectsDifferentChallenge(t *testing.T) {
 
 func TestHandshakeAcceptsClaimWithoutSelfAddr(t *testing.T) {
 	rng := utils.TestRng()
-	nodeKeys := [2]NodeSecretKey{makeKey(rng), makeKey(rng)}
+	nodeKeys := [2]atypes.NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validatorKey := atypes.GenSecretKey(rng)
 	got := handshakePairIn(t,
 		[2]handshakeSpec{
@@ -353,7 +354,7 @@ func TestHandshakeValidatorLoopback(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					msg, err := handshakeMsgConv.Unmarshal(raw)
+					msg, err := handshakeMsgConv(atypes.SessionKey(sc.Challenge())).Unmarshal(raw)
 					if err != nil {
 						return err
 					}
@@ -412,12 +413,12 @@ func writeHandshake(
 		gh = utils.Some(gigaHandshake{Validator: validator})
 	}
 	msg := &handshakeMsg{
-		NodeAuth: giga.SignChallenge(spec.NodeKey, sc.Challenge()),
+		NodeAuth: spec.NodeKey.SignChallenge(atypes.SessionKey(sc.Challenge())),
 		SelfAddr: spec.SelfAddr,
 		PexAddrs: spec.PexAddrs,
 		Giga:     gh,
 	}
-	if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
+	if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv(atypes.SessionKey(sc.Challenge())).Marshal(msg)); err != nil {
 		return err
 	}
 	return sc.Flush(ctx)
