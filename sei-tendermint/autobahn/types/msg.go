@@ -219,20 +219,12 @@ func (m *Signed[T]) VerifySig(chainID ChainID) error {
 	if err := chainID.Check(m.Msg().msgChainID()); err != nil {
 		return err
 	}
-	return m.verifySig()
-}
-
-// verifySig verifies the cryptographic signature.
-func (m *Signed[T]) verifySig() error {
 	return m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig)
 }
 
 // verifyQC checks that the message names chainID, verifies a slice of signatures and checks if
 // they form a quorum.
 func (m *Hashed[T]) verifyQC(chainID ChainID, c *Committee, quorumWeight uint64, sigs []*Signature) error {
-	if err := chainID.Check(m.msg.msgChainID()); err != nil {
-		return err
-	}
 	done := map[PublicKey]struct{}{}
 	weight := uint64(0)
 	for _, sig := range sigs {
@@ -245,7 +237,7 @@ func (m *Hashed[T]) verifyQC(chainID ChainID, c *Committee, quorumWeight uint64,
 		if !c.HasReplica(sm.Key()) {
 			return fmt.Errorf("%q is not a replica", sm.Key())
 		}
-		if err := sm.verifySig(); err != nil {
+		if err := sm.VerifySig(chainID); err != nil {
 			return err
 		}
 	}
