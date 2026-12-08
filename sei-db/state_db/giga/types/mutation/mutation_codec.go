@@ -60,8 +60,9 @@ const (
 		2*(mutationBoolLength+mutationLengthLength)
 )
 
-// This is a DOS safety mechism, since deserializing mutations from an untrusted source is a workflow we must support.
-// maxSerializedMutationListSize is the largest list encoding DeserializeMutations() accepts, in bytes.
+// This is a DOS safety mechanism, since deserializing mutations from an untrusted source is a workflow we must support.
+// maxSerializedMutationListSize is the largest list encoding, in bytes, that SerializeMutations() produces and
+// DeserializeMutations() accepts.
 const maxSerializedMutationListSize = 128 << 20 // 128 MiB
 
 // Serialize returns the version 0 encoding of the mutation.
@@ -103,11 +104,18 @@ func DeserializeMutation(data []byte) (*Mutation, int, error) {
 	return mutation, len(data) - len(reader.data), nil
 }
 
-// SerializeMutations returns the list version 3 encoding of mutations, in order.
-func SerializeMutations(mutations []Mutation) []byte {
+// SerializeMutations returns the list version 3 encoding of mutations, in order. It returns an error if the encoding
+// would be larger than 128 MiB.
+func SerializeMutations(mutations []Mutation) ([]byte, error) {
 	size := mutationListVersionLength + mutationCountLength
 	for i := range mutations {
 		size += mutations[i].serializedSize()
+	}
+	if size > maxSerializedMutationListSize {
+		// DeserializeMutations() would refuse this list, so writing it would leave a record that cannot be
+		// read back.
+		return nil, fmt.Errorf("mutation list is %d bytes, above the limit of %d", size,
+			maxSerializedMutationListSize)
 	}
 	data := make([]byte, 0, size)
 	data = append(data, mutationListVersion3)
@@ -116,7 +124,7 @@ func SerializeMutations(mutations []Mutation) []byte {
 	for i := range mutations {
 		data = appendMutation(data, &mutations[i])
 	}
-	return data
+	return data, nil
 }
 
 // DeserializeMutations decodes a list of mutations in any list version this package has written. It returns an error

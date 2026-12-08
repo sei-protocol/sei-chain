@@ -57,7 +57,11 @@ func RollBackStateChangesDataLake(
 // Write writes a block's mutations, which it does not retain. An empty state changes data lake store takes any block;
 // after that, the block must be Next().
 func (l *StateChangesDataLake) Write(ctx context.Context, block uint64, mutations []mutation.Mutation) error {
-	if err := l.lake.Put(ctx, block, mutation.SerializeMutations(mutations)); err != nil {
+	serialized, err := mutation.SerializeMutations(mutations)
+	if err != nil {
+		return fmt.Errorf("serialize block %d for %q: %w", block, StateChangesStoreName, err)
+	}
+	if err := l.lake.Put(ctx, block, serialized); err != nil {
 		return fmt.Errorf("write block %d to %q: %w", block, StateChangesStoreName, err)
 	}
 	l.next = utils.Some(block + 1)

@@ -60,7 +60,7 @@ func TestMutationsGoldenFile_V0(t *testing.T) {
 // TestMutationListGoldenFile_V3 requires this build to produce the committed list version 3 bytes, and to decode them
 // back into the mutations they were recorded from.
 func TestMutationListGoldenFile_V3(t *testing.T) {
-	serialized := SerializeMutations(goldenMutations())
+	serialized := mustSerializeMutations(t, goldenMutations())
 
 	if *mutationGoldenRecord {
 		recordMutationGolden(t, mutationListGoldenFileV3, serialized)
