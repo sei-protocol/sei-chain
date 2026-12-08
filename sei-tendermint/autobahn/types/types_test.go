@@ -73,8 +73,7 @@ func TestConv(t *testing.T) {
 			msgTest(rng, GenTimeoutVote(rng), TimeoutVoteConv, SignedTimeoutVoteConv),
 			msgTest(rng, GenAppVote(rng), AppVoteConv, SignedAppVoteConv),
 			msgTest(rng, GetChallenge(rng), ChallengeConv, SignedChallengeConv),
-			ValidatorAddrAnnouncementConv.Test(GenSignedValidatorAddrAnnouncement(rng).Msg()),
-			SignedValidatorAddrAnnouncementConv.Test(GenSignedValidatorAddrAnnouncement(rng)),
+			msgTest(rng, GenValidatorAddrAnnouncement(rng), ValidatorAddrAnnouncementConv, SignedValidatorAddrAnnouncementConv),
 		); err != nil {
 			t.Error(err)
 		}

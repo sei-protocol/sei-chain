@@ -46,7 +46,7 @@ func TestValidatorAddrVerification(t *testing.T) {
 		if edit != nil {
 			edit(&msg)
 		}
-		return key.SignValidatorAddr(msg, node)
+		return key.Sign(msg)
 	}
 	withHost := func(hp tcp.HostPort) func(*atypes.ValidatorAddrAnnouncement) {
 		return func(m *atypes.ValidatorAddrAnnouncement) { m.HostPort = hp }
@@ -114,44 +114,15 @@ func TestValidatorAddrVerificationUsesArrivalEpoch(t *testing.T) {
 	joinerEpoch := addrEpoch(2, joiner)
 	signed := func(key atypes.SecretKey) *atypes.SignedValidatorAddrAnnouncement {
 		node := addrNodeKey(rng)
-		return key.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
+		return key.Sign(atypes.ValidatorAddrAnnouncement{
 			Version: 1,
 			ValidatorAddr: atypes.ValidatorAddr{
 				NodeKey:  node.Public(),
 				HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
 			},
-		}, node)
+		})
 	}
 	require.NoError(t, verifyValidatorAddr(currentEpoch, signed(current), false))
 	require.NoError(t, verifyValidatorAddr(joinerEpoch, signed(joiner), false))
 	require.ErrorIs(t, verifyValidatorAddr(currentEpoch, signed(joiner), false), errValidatorAddrViolation)
-}
-
-// A member cannot announce another validator's node key. The node key co-signs the announcement, so a
-// co-signature by any other key fails, and so does the other validator's announcement re-signed as the
-// member.
-func TestValidatorAddrVerificationRefusesAnotherNodeKey(t *testing.T) {
-	rng := utils.TestRng()
-	member, victim := atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)
-	epoch := addrEpoch(1, member, victim)
-	victimNode := addrNodeKey(rng)
-	victimMsg := atypes.ValidatorAddrAnnouncement{
-		Version: 1,
-		ValidatorAddr: atypes.ValidatorAddr{
-			NodeKey:  victimNode.Public(),
-			HostPort: tcp.HostPort{Hostname: "victim.example", Port: 26656},
-		},
-	}
-	require.NoError(t, verifyValidatorAddr(epoch, victim.SignValidatorAddr(victimMsg, victimNode), false))
-
-	// The member names the victim's node key, co-signed by a node key of its own.
-	forged := member.SignValidatorAddr(victimMsg, addrNodeKey(rng))
-	require.ErrorIs(t, verifyValidatorAddr(epoch, forged, false), errValidatorAddrViolation)
-
-	// The member copies the victim's co-signed announcement, changing only the validator signature.
-	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(victim.SignValidatorAddr(victimMsg, victimNode))
-	raw.Sig = atypes.SignatureConv.Encode(member.Sign(victimMsg).Sig())
-	copied, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
-	require.NoError(t, err)
-	require.ErrorIs(t, verifyValidatorAddr(epoch, copied, false), errValidatorAddrViolation)
 }

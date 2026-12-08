@@ -26,7 +26,7 @@ func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
 		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{Epoch: epoch}))
 		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{
 			Epoch:        epoch,
-			Announcement: utils.Some(types.GenSecretKey(rng).SignValidatorAddr(ann, node)),
+			Announcement: utils.Some(types.GenSecretKey(rng).Sign(ann)),
 		}))
 	}
 }

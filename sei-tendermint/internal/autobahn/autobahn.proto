@@ -452,18 +452,9 @@ message HostPort {
   optional uint32 port = 2; // required
 }
 
-// NodeSignature is the signature part of a Signature, for a signer whose key the message already names.
-message NodeSignature {
-  option (wireguard.sized) = true;
-  optional bytes sig = 1 [(wireguard.max_size) = 64]; // required
-}
-
-// SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of its validator
-// and the co-signature of the node key it announces. The node key signs the validator's key with the
-// announcement hash, so a validator cannot announce an address whose node key did not sign for it.
+// SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of its validator.
 message SignedValidatorAddrAnnouncement {
   option (wireguard.sized) = true;
   optional ValidatorAddrAnnouncement msg = 1; // required
   optional Signature sig = 2; // required
-  optional NodeSignature node_sig = 3; // required
 }

@@ -72,13 +72,13 @@ func signedAddr(key types.SecretKey, version uint64) *types.SignedValidatorAddrA
 // signedAddrAt returns an announcement by key at version, pointing at hostPort.
 func signedAddrAt(key types.SecretKey, version uint64, hostPort tcp.HostPort) *types.SignedValidatorAddrAnnouncement {
 	node := addrNodeKey(utils.TestRng())
-	return key.SignValidatorAddr(types.ValidatorAddrAnnouncement{
+	return key.Sign(types.ValidatorAddrAnnouncement{
 		Version: version,
 		ValidatorAddr: types.ValidatorAddr{
 			NodeKey:  node.Public(),
 			HostPort: hostPort,
 		},
-	}, node)
+	})
 }
 
 // addrEpoch returns the epoch with index whose committee is keys.
@@ -287,15 +287,15 @@ func TestValidatorAddrSnapshotSame(t *testing.T) {
 		}
 		return s
 	}
-	held := a.SignValidatorAddr(msg, node)
+	held := a.Sign(msg)
 	for name, tc := range map[string]struct {
 		other testSnapshot
 		same  bool
 	}{
 		"same value":                    {other: snapshot(held), same: true},
-		"equal announcement, new value": {other: snapshot(a.SignValidatorAddr(msg, node)), same: true},
-		"higher version":                {other: snapshot(a.SignValidatorAddr(newer, node))},
-		"extra validator":               {other: snapshot(held, b.SignValidatorAddr(msg, node))},
+		"equal announcement, new value": {other: snapshot(a.Sign(msg)), same: true},
+		"higher version":                {other: snapshot(a.Sign(newer))},
+		"extra validator":               {other: snapshot(held, b.Sign(msg))},
 		"empty":                         {other: snapshot()},
 	} {
 		t.Run(name, func(t *testing.T) {
