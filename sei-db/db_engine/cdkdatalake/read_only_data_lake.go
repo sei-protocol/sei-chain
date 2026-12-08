@@ -41,15 +41,12 @@ func OpenReadOnlyDataLake(
 	found bool,
 	err error,
 ) {
-	if err := config.Validate(); err != nil {
-		return nil, false, fmt.Errorf("invalid config: %w", err)
-	}
 	if !storeNameRegex.MatchString(storeName) {
 		return nil, false, fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
 	}
-	bucket, err := blob.OpenBucket(ctx, config.BucketURL)
+	bucket, err := openBucket(ctx, config)
 	if err != nil {
-		return nil, false, fmt.Errorf("open bucket %q: %w", config.BucketURL, err)
+		return nil, false, fmt.Errorf("open the bucket of store %q: %w", storeName, err)
 	}
 	reader := newBucketReader(context.Background(), newStoreBucket(bucket, storeName), config)
 	lake = &ReadOnlyDataLake{bucket: bucket, reader: reader, prefetchDepth: config.PrefetchDepth}
@@ -208,12 +205,9 @@ func (l *ReadOnlyDataLake) Close() error {
 // ListStores returns the names of the stores in the bucket named by config, in ascending order. A store without a
 // metadata object is not listed.
 func ListStores(ctx context.Context, config DataLakeConfig) (stores []string, err error) {
-	if err := config.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid config: %w", err)
-	}
-	bucket, err := blob.OpenBucket(ctx, config.BucketURL)
+	bucket, err := openBucket(ctx, config)
 	if err != nil {
-		return nil, fmt.Errorf("open bucket %q: %w", config.BucketURL, err)
+		return nil, fmt.Errorf("open the bucket: %w", err)
 	}
 	defer func() {
 		if closeErr := bucket.Close(); closeErr != nil {

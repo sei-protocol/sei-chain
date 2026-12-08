@@ -61,11 +61,11 @@ func (app *Proxy) RestoreBlockTime(blockTime time.Time) {
 }
 
 // CheckTx checks a transaction with a verified sender for admission and marks rejection errors with ErrTxRejected.
-func (app *Proxy) CheckTx(tx EvmTx) (AdmittedTx, error) {
+func (app *Proxy) CheckTx(tx EvmTx) (CheckTxResp, error) {
 	defer proxymetrics.Observe("check_tx", "sync")()
 	res, err := app.app.CheckTx(tx)
 	if err != nil {
-		return AdmittedTx{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
+		return CheckTxResp{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
 	}
 	return res, nil
 }

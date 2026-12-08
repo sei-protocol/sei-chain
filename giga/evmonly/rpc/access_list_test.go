@@ -13,6 +13,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/export"
+	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
@@ -68,13 +69,13 @@ func TestCreateAccessListEndToEnd(t *testing.T) {
 				},
 			}
 			client := dialHandler(t, backend, noRPCLimits)
-			params := []any{map[string]any{"from": from, "to": to}}
+			callArgs := []any{map[string]any{"from": from, "to": to}}
 			if tc.block != nil {
-				params = append(params, tc.block)
+				callArgs = append(callArgs, tc.block)
 			}
 
 			var got map[string]any
-			err := client.CallContext(t.Context(), &got, "eth_createAccessList", params...)
+			err := client.CallContext(t.Context(), &got, "eth_createAccessList", callArgs...)
 
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
@@ -84,7 +85,7 @@ func TestCreateAccessListEndToEnd(t *testing.T) {
 			require.Equal(t, tc.want, got)
 			require.Equal(t, from, gotMsg.From)
 			require.Equal(t, &to, gotMsg.To)
-			require.Equal(t, uint64(defaultCallGasCap), gotMsg.GasLimit)
+			require.Equal(t, params.MaxTxGas, gotMsg.GasLimit)
 			requireSimulationChecksSkipped(t, gotMsg)
 		})
 	}
@@ -117,7 +118,7 @@ func TestEstimateGasAfterCalls(t *testing.T) {
 			var gotMsg *core.Message
 			estimate := func(calls []*core.Message, msg *core.Message, gasCap uint64) (uint64, []byte, error) {
 				gotCalls, gotMsg = calls, msg
-				require.Equal(t, uint64(defaultCallGasCap), gasCap)
+				require.Equal(t, params.MaxTxGas, gasCap)
 				if tc.revert {
 					return 0, nil, vm.ErrExecutionReverted
 				}
@@ -158,7 +159,7 @@ func TestEstimateGasAfterCalls(t *testing.T) {
 			for i, call := range gotCalls {
 				require.Equal(t, &callTarget, call.To)
 				require.Equal(t, uint256.NewInt(uint64(i)), call.Value)
-				require.Equal(t, uint64(defaultCallGasCap), call.GasLimit)
+				require.Equal(t, params.MaxTxGas, call.GasLimit)
 			}
 			require.Equal(t, &to, gotMsg.To)
 			require.Zero(t, gotMsg.GasLimit, "an omitted gas reaches the estimator as 0")
@@ -206,7 +207,7 @@ func TestEstimateGasAfterCallsRunsAgainstAPastBlock(t *testing.T) {
 			backend.estimateGasAfterCallsAt = func(_ context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, ref abevm.BlockRef) (uint64, []byte, error) {
 				require.Len(t, calls, 1)
 				require.Equal(t, &to, msg.To)
-				require.Equal(t, uint64(defaultCallGasCap), gasCap)
+				require.Equal(t, params.MaxTxGas, gasCap)
 				requirePastBlock(t, tc.wantNumber, ref)
 				return 30_000, nil, nil
 			}

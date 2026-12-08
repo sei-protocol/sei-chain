@@ -270,7 +270,6 @@ func buildValidatorGigaConfig(
 			App:                app,
 
 			MaxInboundFullnodePeers: resolveMaxInboundFullnodePeers(fc.MaxInboundFullnodePeers),
-			EnableEvmProxy:          fc.GetEnableEvmProxy(),
 		},
 		ValidatorKey: validatorKey,
 		EVMRPC:       *endpoint.URL,
@@ -283,7 +282,6 @@ func buildValidatorGigaConfig(
 			MaxGasWantedPerBlock:    genDoc.ConsensusParams.Block.MaxGasWantedUint64(),
 			MaxGasEstimatedPerBlock: genDoc.ConsensusParams.Block.MaxGasUint64(),
 			MaxTxsPerBlock:          fc.MaxTxsPerBlock,
-			MaxTxsPerSecond:         fc.MaxTxsPerSecond,
 			BlockInterval:           params.GetLaneBlockInterval(),
 			MaxConcurrentCheckTx:    fc.MaxConcurrentCheckTx,
 		},
@@ -454,6 +452,14 @@ func openAutobahnStorageManager(
 	}
 	blockConfig.Seed = seed
 	storageConfig.BlockDBConfig = &blockConfig
+	// SHORT-TERM HACK until the config framework is overhauled: the receipt DB and block DB write cache sizes come
+	// from the node's mode and environment variables rather than config.
+	// See sei-db/config/write_cache_size_hack.go.
+	//nolint:gosec // containerMemoryLimit() is never negative.
+	err = storageConfig.ApplyWriteCacheSizeHack(nodeMode == config.ModeValidator, uint64(containerMemoryLimit()))
+	if err != nil {
+		return nil, fmt.Errorf("apply the write cache size hack: %w", err)
+	}
 	storageConfig.RunningMarkerPath = filepath.Join(directory, "node_running")
 	if archiveConfig.Enabled() {
 		storageConfig.ArchiveConfig = &clickhouse.Config{
@@ -463,10 +469,8 @@ func openAutobahnStorageManager(
 			Password: archiveConfig.Password,
 		}
 	}
-	if dataLake.Enabled {
-		lakeConfig := seidbconfig.DefaultDataLakeConfig(dataLake.BucketURL)
-		storageConfig.DataLakeConfig = &lakeConfig
-	}
+	storageConfig.DataLakeConfig = seidbconfig.NewGigaDataLakeConfig(
+		dataLake.Enabled, dataLake.BucketURL, dataLake.StoreBlocks, dataLake.StoreAppQCs)
 	return bootstrap.NewGigaStorageManager(ctx, storageConfig)
 }
 
@@ -483,7 +487,6 @@ func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (a
 	if storage.BlockDBGCPeriod > 0 {
 		cfg.Litt.GCPeriod = storage.BlockDBGCPeriod
 	}
-	cfg.WriteCacheSize = storage.BlockDBWriteCacheBytes
 	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
 	cfg.Litt.Fsync = true
 	return *cfg, nil
@@ -531,7 +534,6 @@ func buildGigaStorageConfig(
 		storageConfig.WithFullNodeMode()
 	}
 	storageConfig.ReceiptDBConfig.Enable = storage.Receipts
-	storageConfig.ReceiptDBConfig.LittWriteCacheSize = storage.ReceiptWriteCacheBytes
 	if seidVersion := seiversion.Version; seidVersion != "" {
 		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
 	}
@@ -604,7 +606,7 @@ func genesisChainID(genDoc *types.GenesisDoc) (atypes.ChainID, error) {
 
 // buildFullnodeGigaConfig assembles the common config for a fullnode
 // GigaRouter. No consensus/producer/mempool — fullnodes pull blocks rather
-// than producing them and forward every EVM tx to the shard owner.
+// than producing them and forward every EVM tx to the lane of its sender.
 func buildFullnodeGigaConfig(
 	autobahnConfigFile string,
 	app *abevm.Proxy,

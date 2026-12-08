@@ -78,7 +78,6 @@ func TestBuildGigaStorageConfigAppliesSection(t *testing.T) {
 	storage := gigaconfig.StorageConfig{
 		Mode:                    gigaconfig.StorageModeAuto,
 		Receipts:                true,
-		ReceiptWriteCacheBytes:  1 << 20,
 		RollbackWindow:          42,
 		LookbackWindow:          7,
 		PruneInterval:           time.Second,
@@ -89,7 +88,6 @@ func TestBuildGigaStorageConfigAppliesSection(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, got.SSConfig.Enable)
 	require.True(t, got.ReceiptDBConfig.Enable)
-	require.Equal(t, uint64(1<<20), got.ReceiptDBConfig.LittWriteCacheSize)
 	require.Equal(t, uint64(42), got.PruningConfig.RollbackWindow)
 	require.Equal(t, int64(7), got.PruningConfig.LookbackWindow)
 	require.Equal(t, time.Second, got.PruningConfig.PruneInterval)

@@ -33,7 +33,7 @@ func TestValidateTxLimits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			etx := ethtypes.NewTx(&ethtypes.LegacyTx{To: tc.to, Gas: tc.gas, GasPrice: big.NewInt(1), Data: make([]byte, tc.data)})
-			rules := types.EthereumRules(0)
+			rules := types.DefaultChainConfig().EthereumRules(0)
 			err := types.ValidateTxLimits(etx, &rules)
 			if tc.wantErr == nil {
 				require.NoError(t, err)
@@ -50,7 +50,7 @@ func TestValidateTxLimits(t *testing.T) {
 
 func TestForkActivation(t *testing.T) {
 	require.NoError(t, types.DefaultChainConfig().EthereumConfig(big.NewInt(1)).CheckConfigForkOrder())
-	rules := types.EthereumRules(0)
+	rules := types.DefaultChainConfig().EthereumRules(0)
 	require.True(t, rules.IsPrague)
 	require.True(t, rules.IsOsaka)
 	require.True(t, rules.IsSeiAmsterdam)
