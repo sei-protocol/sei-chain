@@ -122,7 +122,7 @@ func (n *joinTestNode) dialMember(ctx context.Context, validator atypes.PublicKe
 	for {
 		anchor := n.epochs.state.Anchor().Load()
 		snapshot := n.addrs.Subscribe().Load()
-		err := n.router.dialAndRunConn(ctx, validator, addr.Key, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API]) error {
+		err := n.router.dialAndRunConn(ctx, validator, addr.Key, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], _ validatorHandshake) error {
 			return n.router.service.RunClient(ctx, client, validator, true)
 		})
 		logger.Info("test member outbound connection ended", "node", n.cfg.nodeKey.Public(), "validator", validator, "err", err)
