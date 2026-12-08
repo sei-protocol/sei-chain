@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"path/filepath"
 	"time"
 
@@ -160,20 +161,13 @@ func (r *GigaRouterCommon) dialAndRunConn(
 	ctx context.Context,
 	expectedValidatorKey atypes.PublicKey,
 	expectedNodeKey NodePublicKey,
-	hp tcp.HostPort,
+	addr netip.AddrPort,
 	runClient func(ctx context.Context, client rpc.Client[giga.API], validator validatorHandshake) error,
 ) error {
-	addrs, err := hp.Resolve(ctx)
-	if err != nil {
-		return fmt.Errorf("%v.Resolve(): %w", hp, err)
-	}
-	if len(addrs) == 0 {
-		return fmt.Errorf("%v.Resolve() = []", hp)
-	}
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		tcpConn, err := tcp.Dial(ctx, addrs[0])
+		tcpConn, err := tcp.Dial(ctx, addr)
 		if err != nil {
-			return fmt.Errorf("tcp.Dial(%v): %w", addrs[0], err)
+			return fmt.Errorf("tcp.Dial(%v): %w", addr, err)
 		}
 		s.SpawnBg(func() error { return tcpConn.Run(ctx) })
 		hConn, err := utils.WithOptTimeout1(ctx, r.cfg.HandshakeTimeout, func(ctx context.Context) (*handshakedConn, error) {

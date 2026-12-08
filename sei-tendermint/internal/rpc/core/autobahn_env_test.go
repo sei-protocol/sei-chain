@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"net/netip"
 	"net/url"
 	"testing"
 	"time"
@@ -18,7 +19,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -87,8 +87,8 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 	require.NoError(t, genDoc.ValidateAndComplete())
 	addrs := map[atypes.PublicKey]p2p.GigaNodeAddr{
 		valKey.Public(): {
-			Key:      nodeKey.Public(),
-			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
+			Key:  nodeKey.Public(),
+			Addr: netip.MustParseAddrPort("127.0.0.1:26657"),
 		},
 	}
 	blockStore := blockstore.NewTestStore(t)

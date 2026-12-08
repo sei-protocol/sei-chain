@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"math/big"
+	"net/netip"
 	"net/url"
 	"testing"
 	"time"
@@ -19,7 +20,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -132,14 +132,14 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 	require.NoError(t, genDoc.ValidateAndComplete())
 	addrs := map[atypes.PublicKey]GigaNodeAddr{
 		valKey.Public(): {
-			Key:      nodeKey.Public(),
-			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
+			Key:  nodeKey.Public(),
+			Addr: netip.MustParseAddrPort("127.0.0.1:26657"),
 		},
 	}
 	for _, key := range keys[1:] {
 		addrs[key.Public()] = GigaNodeAddr{
-			Key:      makeKey(rng).Public(),
-			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
+			Key:  makeKey(rng).Public(),
+			Addr: netip.MustParseAddrPort("127.0.0.1:26657"),
 		}
 	}
 	blockStore := blockstore.NewTestStore(t)

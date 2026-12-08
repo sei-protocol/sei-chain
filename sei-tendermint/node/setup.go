@@ -223,11 +223,33 @@ func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfi
 		}
 		seenNodeKeys[entry.NodeKey] = true
 		validatorAddrs[entry.ValidatorKey] = p2p.GigaNodeAddr{
-			Key:      entry.NodeKey,
-			HostPort: entry.Address,
+			Key:  entry.NodeKey,
+			Addr: entry.Address,
 		}
 	}
 	return fc, validatorAddrs, nil
+}
+
+// errLocalCommitteeAddr is returned when a committee member is configured at a
+// loopback, unspecified, or link-local address without allow_local_addrs.
+var errLocalCommitteeAddr = errors.New("committee member address is loopback, unspecified, or link-local")
+
+// verifyCommitteeAddrs returns errLocalCommitteeAddr for a committee member other than
+// self whose address is local, unless allowLocal is set.
+func verifyCommitteeAddrs(allowLocal bool, validatorAddrs map[atypes.PublicKey]p2p.GigaNodeAddr, self utils.Option[atypes.PublicKey]) error {
+	if allowLocal {
+		return nil
+	}
+	for validator, addr := range validatorAddrs {
+		// self may be local so that a validator can run on the host it advertises.
+		if s, ok := self.Get(); ok && s == validator {
+			continue
+		}
+		if config.IsLocalAddr(addr.Addr) {
+			return fmt.Errorf("committee member %v at %v: %w", validator, addr.Addr, errLocalCommitteeAddr)
+		}
+	}
+	return nil
 }
 
 // buildValidatorGigaConfig assembles a GigaValidatorConfig. Errors if
@@ -253,6 +275,10 @@ func buildValidatorGigaConfig(
 	if selfAddr.Key != selfNodePub {
 		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.Key, selfNodePub)
 	}
+	if err := verifyCommitteeAddrs(fc.AllowLocalAddrs, validatorAddrs, utils.Some(validatorKey.Public())); err != nil {
+		return nil, err
+	}
+
 	if _, err := genesisMaxGas(genDoc); err != nil {
 		return nil, err
 	}
@@ -263,7 +289,7 @@ func buildValidatorGigaConfig(
 	params := genDoc.GetAutobahn()
 	return &p2p.GigaValidatorConfig{
 		GigaRouterCommonConfig: p2p.GigaRouterCommonConfig{
-			AllowLocalAddrs:    false,
+			AllowLocalAddrs:    fc.AllowLocalAddrs,
 			DialInterval:       time.Duration(fc.DialInterval),
 			ValidatorAddrs:     validatorAddrs,
 			PersistentStateDir: fc.PersistentStateDir,
@@ -602,12 +628,15 @@ func buildFullnodeGigaConfig(
 	if err != nil {
 		return nil, err
 	}
+	if err := verifyCommitteeAddrs(fc.AllowLocalAddrs, validatorAddrs, utils.None[atypes.PublicKey]()); err != nil {
+		return nil, err
+	}
 	// Validate the block gas budget before constructing the router.
 	if _, err := genesisMaxGas(genDoc); err != nil {
 		return nil, err
 	}
 	return &p2p.GigaRouterCommonConfig{
-		AllowLocalAddrs:    false,
+		AllowLocalAddrs:    fc.AllowLocalAddrs,
 		DialInterval:       time.Duration(fc.DialInterval),
 		ValidatorAddrs:     validatorAddrs,
 		PersistentStateDir: fc.PersistentStateDir,

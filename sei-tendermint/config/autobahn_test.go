@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"math/big"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -54,6 +55,21 @@ func TestURLUnmarshalRejectsNonWebSocket(t *testing.T) {
 	for _, raw := range []string{`"http://example.com:8545"`, `"https://example.com:8545"`, `"file://localhost/rpc"`} {
 		var got URL
 		require.Error(t, json.Unmarshal([]byte(raw), &got))
+	}
+}
+
+func TestAutobahnValidatorAddressIsIPOnly(t *testing.T) {
+	for raw, want := range map[string]netip.AddrPort{
+		"10.0.0.1:26656": netip.MustParseAddrPort("10.0.0.1:26656"),
+		"[::1]:26656":    netip.MustParseAddrPort("[::1]:26656"),
+	} {
+		var got AutobahnValidator
+		require.NoError(t, json.Unmarshal([]byte(`{"address":"`+raw+`"}`), &got))
+		require.Equal(t, want, got.Address)
+	}
+	for _, raw := range []string{"validator.example.com:26656", "localhost:26656", "10.0.0.1", ":26656"} {
+		var got AutobahnValidator
+		require.Error(t, json.Unmarshal([]byte(`{"address":"`+raw+`"}`), &got))
 	}
 }
 

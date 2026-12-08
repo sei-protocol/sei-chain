@@ -49,7 +49,7 @@ func writeAutobahnConfig(t *testing.T, home string) string {
 	validatorJSON, err := json.Marshal(map[string]string{
 		"validator_key": atypes.TestSecretKey(atypes.NodeID("validator")).Public().String(),
 		"node_key":      "node:" + ed25519.TestSecretKey([]byte("node")).Public().String(),
-		"address":       "localhost:26660",
+		"address":       "127.0.0.1:26660",
 		"evmrpc":        "ws://localhost:26660",
 	})
 	require.NoError(t, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,7 +27,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -41,7 +41,7 @@ func makeTestValidatorKey(seed []byte) atypes.SecretKey {
 func makeValidator(valSeed, nodeSeed []byte, address string) config.AutobahnValidator {
 	valKey := atypes.SecretKeyFromED25519(ed25519.TestSecretKey(valSeed))
 	nodeKey := p2p.NodeSecretKey(ed25519.TestSecretKey(nodeSeed))
-	hp, err := tcp.ParseHostPort(address)
+	hp, err := netip.ParseAddrPort(address)
 	if err != nil {
 		panic(err)
 	}
@@ -96,7 +96,7 @@ func makeTestGigaDeps() (*abevm.Proxy, *types.GenesisDoc) {
 }
 
 func TestLoadAutobahnFileConfig_AcceptsDeprecatedEnableEvmProxy(t *testing.T) {
-	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
+	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "127.0.0.1:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
 	want, err := loadAutobahnFileConfig(writeAutobahnConfig(t, fc))
 	require.NoError(t, err)
@@ -120,7 +120,7 @@ func TestLoadAutobahnFileConfig_AcceptsDeprecatedEnableEvmProxy(t *testing.T) {
 }
 
 func TestBuildGigaConfig_MissingPersistentStateDir(t *testing.T) {
-	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
+	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "127.0.0.1:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
 	fc.PersistentStateDir = ""
 	cfgFile := writeAutobahnConfig(t, fc)
@@ -166,9 +166,9 @@ func TestBuildGigaConfig_EmptyPathErrors(t *testing.T) {
 
 func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	// val1 uses same seed as node1 for simplicity; val2/val3 have separate seeds.
-	v1 := makeValidator([]byte("val1-seed"), []byte("node1-seed"), "localhost:26660")
-	v2 := makeValidator([]byte("val2-seed"), []byte("node2-seed"), "peer1.example.com:26661")
-	v3 := makeValidator([]byte("val3-seed"), []byte("node3-seed"), "peer2.example.com:26662")
+	v1 := makeValidator([]byte("val1-seed"), []byte("node1-seed"), "127.0.0.1:26660")
+	v2 := makeValidator([]byte("val2-seed"), []byte("node2-seed"), "10.0.0.2:26661")
+	v3 := makeValidator([]byte("val3-seed"), []byte("node3-seed"), "10.0.0.3:26662")
 
 	fc := &config.AutobahnFileConfig{
 		Validators:         []config.AutobahnValidator{v1, v2, v3},
@@ -214,7 +214,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 }
 
 func TestBuildGigaConfig_DefaultLaneBlockInterval(t *testing.T) {
-	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
+	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "127.0.0.1:26660")
 	cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{v1}))
 	nodeKey := makeTestNodeKey([]byte("node-seed"))
 	valKey := makeTestValidatorKey([]byte("val-seed"))
@@ -258,7 +258,7 @@ func TestBuildGigaConfig_InvalidConfigFile(t *testing.T) {
 func TestBuildGigaConfig_GenesisMaxGas(t *testing.T) {
 	nodeKey := makeTestNodeKey([]byte("node-seed"))
 	valKey := makeTestValidatorKey([]byte("val-seed"))
-	v := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
+	v := makeValidator([]byte("val-seed"), []byte("node-seed"), "127.0.0.1:26660")
 	cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{v}))
 
 	t.Run("nil ConsensusParams", func(t *testing.T) {
@@ -284,8 +284,8 @@ func TestBuildGigaConfig_GenesisMaxGas(t *testing.T) {
 }
 
 func TestBuildGigaConfig_DuplicateValidatorKey(t *testing.T) {
-	v1 := makeValidator([]byte("val-seed"), []byte("node1"), "localhost:26660")
-	v1dup := makeValidator([]byte("val-seed"), []byte("node2"), "localhost:26661")
+	v1 := makeValidator([]byte("val-seed"), []byte("node1"), "127.0.0.1:26660")
+	v1dup := makeValidator([]byte("val-seed"), []byte("node2"), "127.0.0.1:26661")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{v1, v1dup})
 	data, _ := json.Marshal(fc)
 	path := filepath.Join(t.TempDir(), "autobahn.json")
@@ -300,8 +300,8 @@ func TestBuildGigaConfig_DuplicateValidatorKey(t *testing.T) {
 }
 
 func TestBuildGigaConfig_DuplicateNodeKey(t *testing.T) {
-	v1 := makeValidator([]byte("val1"), []byte("same-node"), "localhost:26660")
-	v2 := makeValidator([]byte("val2"), []byte("same-node"), "localhost:26661")
+	v1 := makeValidator([]byte("val1"), []byte("same-node"), "127.0.0.1:26660")
+	v2 := makeValidator([]byte("val2"), []byte("same-node"), "127.0.0.1:26661")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{v1, v2})
 	data, _ := json.Marshal(fc)
 	path := filepath.Join(t.TempDir(), "autobahn.json")
@@ -316,7 +316,7 @@ func TestBuildGigaConfig_DuplicateNodeKey(t *testing.T) {
 }
 
 func TestBuildGigaConfig_SelfNotInValidators(t *testing.T) {
-	v1 := makeValidator([]byte("other-val"), []byte("other-node"), "localhost:26660")
+	v1 := makeValidator([]byte("other-val"), []byte("other-node"), "127.0.0.1:26660")
 	cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{v1}))
 	nodeKey := makeTestNodeKey([]byte("my-node"))
 	valKey := makeTestValidatorKey([]byte("my-val"))
@@ -329,7 +329,7 @@ func TestBuildGigaConfig_SelfNotInValidators(t *testing.T) {
 
 func TestBuildGigaConfig_NodeKeyMismatch(t *testing.T) {
 	// Validator entry has the right val key but wrong node key.
-	v1 := makeValidator([]byte("my-val"), []byte("wrong-node"), "localhost:26660")
+	v1 := makeValidator([]byte("my-val"), []byte("wrong-node"), "127.0.0.1:26660")
 	cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{v1}))
 	nodeKey := makeTestNodeKey([]byte("my-node"))
 	valKey := makeTestValidatorKey([]byte("my-val"))
@@ -393,7 +393,7 @@ func TestOpenAutobahnStorageManagerRefusesTheDataLakeOnlyOnAValidator(t *testing
 }
 
 func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
-	validator := makeValidator([]byte("autobahn-validator"), []byte("autobahn-node"), "localhost:26660")
+	validator := makeValidator([]byte("autobahn-validator"), []byte("autobahn-node"), "127.0.0.1:26660")
 	autobahnConfigFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
 
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
@@ -485,7 +485,7 @@ func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 func (setupEVMApp) EvmChainID() uint64 { return 1 }
 
 func TestBuildGigaConfigLocalEVMRPC(t *testing.T) {
-	validator := makeValidator([]byte("local-rpc-validator"), []byte("local-rpc-node"), "localhost:26660")
+	validator := makeValidator([]byte("local-rpc-validator"), []byte("local-rpc-node"), "10.0.0.1:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{validator})
 	fc.EVMRPC = utils.None[config.URL]()
 	cfgFile := writeAutobahnConfig(t, fc)
@@ -511,4 +511,50 @@ func TestBuildGigaConfigLocalEVMRPC(t *testing.T) {
 // running, and t.Context() is cancelled before the cleanup that closes it runs.
 func storageContext(t *testing.T) context.Context {
 	return context.WithoutCancel(t.Context())
+}
+
+func TestBuildGigaConfig_LocalCommitteeAddr(t *testing.T) {
+	self := makeValidator([]byte("local-self"), []byte("local-self-node"), "127.0.0.1:26660")
+	peer := makeValidator([]byte("local-peer"), []byte("local-peer-node"), "127.0.0.1:26661")
+	routable := makeValidator([]byte("routable-peer"), []byte("routable-peer-node"), "10.0.0.2:26661")
+	nodeKey := makeTestNodeKey([]byte("local-self-node"))
+	valKey := makeTestValidatorKey([]byte("local-self"))
+
+	t.Run("own address may be local", func(t *testing.T) {
+		cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{self, routable}))
+		txMempool, genDoc := makeTestGigaDeps()
+		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
+		require.NoError(t, err)
+	})
+	t.Run("peer address may not be local", func(t *testing.T) {
+		cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{self, peer}))
+		txMempool, genDoc := makeTestGigaDeps()
+		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
+		require.ErrorIs(t, err, errLocalCommitteeAddr)
+		_, err = buildFullnodeGigaConfig(cfgFile, txMempool, genDoc)
+		require.ErrorIs(t, err, errLocalCommitteeAddr)
+	})
+	t.Run("allow_local_addrs permits a local peer", func(t *testing.T) {
+		fc := defaultFileConfig(t, []config.AutobahnValidator{self, peer})
+		fc.AllowLocalAddrs = true
+		cfgFile := writeAutobahnConfig(t, fc)
+		txMempool, genDoc := makeTestGigaDeps()
+		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
+		require.NoError(t, err)
+	})
+	for _, addr := range []string{
+		"0.0.0.0:26661",
+		"[::ffff:0.0.0.0]:26661",
+		"169.254.1.1:26661",
+		"[::1]:26661",
+		"[ff02::1]:26661",
+	} {
+		t.Run("local kind rejected for peer "+addr, func(t *testing.T) {
+			kindPeer := makeValidator([]byte("local-kind-peer"), []byte("local-kind-peer-node"), addr)
+			cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{self, kindPeer}))
+			txMempool, genDoc := makeTestGigaDeps()
+			_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
+			require.ErrorIs(t, err, errLocalCommitteeAddr)
+		})
+	}
 }

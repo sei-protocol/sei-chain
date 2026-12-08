@@ -23,7 +23,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -215,8 +214,8 @@ type testNodeCfg struct {
 
 func (c *testNodeCfg) GigaNodeAddr() GigaNodeAddr {
 	return GigaNodeAddr{
-		Key:      c.nodeKey.Public(),
-		HostPort: tcp.HostPort{Hostname: c.addr.Addr().String(), Port: c.addr.Port()},
+		Key:  c.nodeKey.Public(),
+		Addr: c.addr,
 	}
 }
 

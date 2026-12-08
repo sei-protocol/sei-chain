@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"encoding/json"
 	"math/big"
 	"os"
@@ -64,6 +65,27 @@ func runGenAutobahnConfig(t *testing.T, args ...string) (config.AutobahnFileConf
 	return cfg, nil
 }
 
+// runGenAutobahnConfigStderr runs gen-autobahn-config over dirs and returns what it wrote to stderr.
+func runGenAutobahnConfigStderr(t *testing.T, dirs ...string) string {
+	t.Helper()
+	output := filepath.Join(t.TempDir(), "autobahn.json")
+	var stderr bytes.Buffer
+	cmd := MakeGenAutobahnConfigCommand()
+	cmd.SetErr(&stderr)
+	cmd.SetArgs(append([]string{"--output", output, "--evm-chain-id", "713700"}, dirs...))
+	require.NoError(t, cmd.Execute())
+	return stderr.String()
+}
+
+func TestGenAutobahnConfigWarnsOnLocalAddress(t *testing.T) {
+	local := genNodeDir(t, "local", "")
+	require.Contains(t, runGenAutobahnConfigStderr(t, local), "autobahn_address.txt is 127.0.0.1:26656")
+
+	routable := genNodeDir(t, "routable", "")
+	require.NoError(t, os.WriteFile(filepath.Join(routable, "autobahn_address.txt"), []byte("10.0.0.1:26656"), 0o600))
+	require.Empty(t, runGenAutobahnConfigStderr(t, routable))
+}
+
 func TestGenAutobahnConfigWithEVMGovernance(t *testing.T) {
 	voters := []string{"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}
 	cfg, err := runGenAutobahnConfig(t,
@@ -109,6 +131,13 @@ func TestGenAutobahnConfigRejectsBadFlags(t *testing.T) {
 		_, err := runGenAutobahnConfig(t, args...)
 		require.Error(t, err, name)
 	}
+}
+
+func TestGenAutobahnConfigRejectsHostnameAddress(t *testing.T) {
+	dir := genNodeDir(t, "node0", "")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "autobahn_address.txt"), []byte("validator.example.com:26656\n"), 0o600))
+	_, err := runGenAutobahnConfig(t, dir)
+	require.Error(t, err)
 }
 
 // genStakingNodeDir is genNodeDir with voter and, when operator is set, an

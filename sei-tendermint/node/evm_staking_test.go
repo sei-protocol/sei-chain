@@ -93,8 +93,8 @@ func newStakingTestChain(t *testing.T) *stakingTestChain {
 	c := &stakingTestChain{
 		t:         t,
 		nonces:    map[common.Address]uint64{},
-		a:         makeValidator([]byte("staking-validator-a"), []byte("staking-node-a"), "localhost:26660"),
-		b:         makeValidator([]byte("staking-validator-b"), []byte("staking-node-b"), "localhost:26661"),
+		a:         makeValidator([]byte("staking-validator-a"), []byte("staking-node-a"), "127.0.0.1:26660"),
+		b:         makeValidator([]byte("staking-validator-b"), []byte("staking-node-b"), "127.0.0.1:26661"),
 		opA:       newTestAccount(t, "staking-operator-a"),
 		opB:       newTestAccount(t, "staking-operator-b"),
 		delegator: newTestAccount(t, "staking-delegator"),

@@ -361,7 +361,7 @@ func TestMockAppChecksTransactionsWithoutCallingWrappedApp(t *testing.T) {
 }
 
 func TestMakeEVMApplicationAutobahnMockAppKeepsMockApp(t *testing.T) {
-	validator := makeValidator([]byte("evm-only-validator"), []byte("evm-only-node"), "localhost:26660")
+	validator := makeValidator([]byte("evm-only-validator"), []byte("evm-only-node"), "127.0.0.1:26660")
 	autobahnConfigFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
 
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{

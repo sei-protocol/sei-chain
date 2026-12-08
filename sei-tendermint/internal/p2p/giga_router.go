@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"time"
 
@@ -14,17 +15,22 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
+// GigaNodeAddr is the node key and IP endpoint at which a committee member is dialed.
 type GigaNodeAddr struct {
-	Key      NodePublicKey
-	HostPort tcp.HostPort
+	Key  NodePublicKey
+	Addr netip.AddrPort
 }
 
 func (a GigaNodeAddr) String() string {
-	return fmt.Sprintf("%v@%v", a.Key, a.HostPort)
+	return fmt.Sprintf("%v@%v", a.Key, a.Addr)
+}
+
+// nodeAddress returns a as the NodeAddress that peers dial back.
+func (a GigaNodeAddr) nodeAddress() NodeAddress {
+	return NodeAddress{NodeID: a.Key.NodeID(), Hostname: a.Addr.Addr().String(), Port: a.Addr.Port()}
 }
 
 // GigaRouterCommonConfig is the slice of giga config shared by both
@@ -53,7 +59,7 @@ type GigaRouterCommonConfig struct {
 	// p2p.blocksync-peers. They do not consume MaxInboundFullnodePeers.
 	PersistentPeerIDs map[types.NodeID]struct{}
 
-	// AllowLocalAddrs permits loopback and link-local EVM RPC URLs in tests.
+	// AllowLocalAddrs permits loopback and link-local EVM RPC URLs.
 	AllowLocalAddrs bool
 }
 
@@ -99,9 +105,11 @@ func (cfg *GigaValidatorConfig) Verify() error {
 	if err := utils.CheckRPCURL(cfg.EVMRPC); err != nil {
 		return fmt.Errorf("local validator %v evmrpc: %w", validatorKey, err)
 	}
-	selfAddr := NodeAddress{NodeID: self.Key.NodeID(), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
 	// An invalid local address makes every peer reject our giga claim.
-	if err := selfAddr.Validate(); err != nil {
+	if !self.Addr.IsValid() {
+		return fmt.Errorf("local validator %v address: invalid IP endpoint", validatorKey)
+	}
+	if err := self.nodeAddress().Validate(); err != nil {
 		return fmt.Errorf("local validator %v address: %w", validatorKey, err)
 	}
 	if cfg.ProposalTimeout <= 0 {

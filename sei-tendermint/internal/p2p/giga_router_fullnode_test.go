@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -47,8 +48,8 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		nodeKey := makeKey(rng)
 		rpcURL := *utils.OrPanic1(url.Parse(fmt.Sprintf("http://validator-%d.example.com:8545", i)))
 		addrs[validatorKey.Public()] = GigaNodeAddr{
-			Key:      nodeKey.Public(),
-			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
+			Key:  nodeKey.Public(),
+			Addr: netip.MustParseAddrPort("127.0.0.1:26657"),
 		}
 		urlByValidator[validatorKey.Public()] = rpcURL
 	}
@@ -252,7 +253,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 		listeners = append(listeners, listener)
 		nodeKeys = append(nodeKeys, nodeKey)
 		disconnect = append(disconnect, make(chan struct{}))
-		addrs[key.Public()] = GigaNodeAddr{Key: nodeKey.Public(), HostPort: tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()}}
+		addrs[key.Public()] = GigaNodeAddr{Key: nodeKey.Public(), Addr: addr}
 	}
 	cfg := testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng))))
 	cfg.ValidatorAddrs = addrs

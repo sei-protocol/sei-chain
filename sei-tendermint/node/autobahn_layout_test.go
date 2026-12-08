@@ -16,7 +16,7 @@ import (
 // persistent_state_dir to psd.
 func layoutConfig(t *testing.T, psd string) *config.Config {
 	t.Helper()
-	validator := makeValidator([]byte("layout-validator"), []byte("layout-node"), "localhost:26660")
+	validator := makeValidator([]byte("layout-validator"), []byte("layout-node"), "127.0.0.1:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{validator})
 	fc.PersistentStateDir = psd
 	return &config.Config{

@@ -82,7 +82,7 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 		entries = append(entries, config.AutobahnValidator{
 			ValidatorKey: v.key.Public(),
 			NodeKey:      p2p.NodeSecretKey(nodeKey).Public(),
-			Address:      tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
+			Address:      addr,
 			EVMVoter:     utils.Some(common.BigToAddress(big.NewInt(int64(0xc0 + i)))),
 			EVMStake: utils.Some(config.EVMGenesisStake{
 				Operator:          v.operator.address,
@@ -117,6 +117,7 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
 		fc.EVMStaking = utils.Some(config.EVMStaking{})
 		fc.EVMAlloc = utils.Some(alloc)
+		fc.AllowLocalAddrs = true
 		cfg := config.TestConfig().SetRoot(t.TempDir())
 		cfg.Mode = config.ModeValidator
 		cfg.P2P.ListenAddress = "tcp://" + entries[i].Address.String()

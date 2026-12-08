@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,7 +27,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 // MakeGenAutobahnConfigCommand creates a cobra command that generates an autobahn JSON config file.
@@ -39,8 +39,9 @@ func MakeGenAutobahnConfigCommand() *cobra.Command {
 		Short: "Generate autobahn JSON config from node pubkey files",
 		Long: `Generate an autobahn JSON config file by reading validator_pubkey.txt,
 node_pubkey.txt and autobahn_address.txt from each node
-directory. With --evm-governance-voting-period, each directory must also contain
-evm_voter.txt, the EVM address that votes for that validator. With
+directory. autobahn_address.txt holds the node's IP and port ("1.2.3.4:26656");
+a DNS name is refused. With --evm-governance-voting-period, each directory must
+also contain evm_voter.txt, the EVM address that votes for that validator. With
 --evm-staking-self-delegation-sei, each directory must also contain
 evm_stake_operator.txt, the EVM address whose balance self-delegates that
 validator's stake.
@@ -92,9 +93,13 @@ Output is written to the file specified by --output.`,
 				if err != nil {
 					return fmt.Errorf("reading autobahn_address.txt from %s: %w", dir, err)
 				}
-				addr, err := tcp.ParseHostPort(strings.TrimSpace(string(addrRaw)))
+				addr, err := netip.ParseAddrPort(strings.TrimSpace(string(addrRaw)))
 				if err != nil {
 					return fmt.Errorf("parsing address from %s: %w", dir, err)
+				}
+
+				if config.IsLocalAddr(addr) {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: autobahn_address.txt is %v, a loopback, unspecified, or link-local address; every committee node other than that validator refuses it unless allow_local_addrs is set in the autobahn config\n", dir, addr)
 				}
 
 				validator := config.AutobahnValidator{

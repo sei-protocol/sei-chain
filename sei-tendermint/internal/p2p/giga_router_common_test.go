@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -497,15 +498,15 @@ func TestGigaRouterCommon_ValidatorAddrUsesConfiguredBook(t *testing.T) {
 	rng := utils.TestRng()
 	validator := atypes.GenSecretKey(rng).Public()
 	configured := GigaNodeAddr{
-		Key:      makeKey(rng).Public(),
-		HostPort: tcp.HostPort{Hostname: "configured.example", Port: 26656},
+		Key:  makeKey(rng).Public(),
+		Addr: netip.MustParseAddrPort("10.0.0.1:26656"),
 	}
 	router := &GigaRouterCommon{
 		cfg: &GigaRouterCommonConfig{ValidatorAddrs: map[atypes.PublicKey]GigaNodeAddr{validator: configured}},
 	}
 	got, ok := router.validatorAddr(validator)
 	require.True(t, ok)
-	require.NoError(t, utils.TestDiff(configured, got))
+	require.Equal(t, configured, got)
 }
 
 func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *testing.T) {
@@ -1052,7 +1053,7 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 			return conn.Run(ctx)
 		})
 		return router.dialAndRunConn(ctx, atypes.GenSecretKey(rng).Public(), makeKey(rng).Public(),
-			tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
+			addr,
 			func(context.Context, rpc.Client[giga.API], validatorHandshake) error { return nil })
 	})
 	// Cancelling the handshake half-closes the socket, so the connection pump
@@ -1262,8 +1263,8 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 		cfg := GigaRouterCommonConfig{
 			ValidatorAddrs: map[atypes.PublicKey]GigaNodeAddr{
 				validatorKey.Public(): {
-					Key:      nodeKey.Public(),
-					HostPort: tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
+					Key:  nodeKey.Public(),
+					Addr: addr,
 				},
 			},
 			DialInterval:       time.Second,
@@ -1344,7 +1345,7 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 		})
 		finished := s.Spawn1(func() (struct{}, error) {
 			err := router.dialAndRunConn(ctx, validatorKey.Public(), peerKey.Public(),
-				tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
+				addr,
 				func(ctx context.Context, _ rpc.Client[giga.API], peer validatorHandshake) error {
 					return router.runEvmProxy(ctx, peer)
 				})

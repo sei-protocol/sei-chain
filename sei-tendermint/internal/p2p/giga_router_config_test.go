@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"net/netip"
 	"net/url"
 	"testing"
 	"time"
@@ -10,7 +11,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 func testGigaCommonConfig(t testing.TB, app *abevm.Proxy) GigaRouterCommonConfig {
@@ -28,7 +28,7 @@ func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig,
 		ViewTimeout: func(atypes.View) time.Duration { return time.Hour }, ProposalTimeout: time.Hour,
 		MinRoadBlockInterval: 50 * time.Millisecond, Producer: &producer.Config{},
 	}
-	cfg.ValidatorAddrs = map[atypes.PublicKey]GigaNodeAddr{validator.Public(): {Key: key.Public(), HostPort: tcp.HostPort{Hostname: "validator.example.com", Port: 26656}}}
+	cfg.ValidatorAddrs = map[atypes.PublicKey]GigaNodeAddr{validator.Public(): {Key: key.Public(), Addr: netip.MustParseAddrPort("10.0.0.1:26656")}}
 	return cfg, key
 }
 

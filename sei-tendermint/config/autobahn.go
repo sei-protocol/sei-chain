@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"net/netip"
 	"net/url"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
@@ -21,7 +22,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 type URL struct{ *url.URL }
@@ -40,10 +40,18 @@ func (u *URL) UnmarshalText(text []byte) error {
 }
 
 // AutobahnValidator represents a validator entry in the autobahn config file.
+// IsLocalAddr reports whether a is loopback, unspecified, link-local unicast, or link-local multicast.
+func IsLocalAddr(a netip.AddrPort) bool {
+	ip := a.Addr().Unmap()
+	return ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
+}
+
 type AutobahnValidator struct {
 	ValidatorKey atypes.PublicKey  `json:"validator_key"`
 	NodeKey      p2p.NodePublicKey `json:"node_key"`
-	Address      tcp.HostPort      `json:"address"`
+	// Address is the validator's giga endpoint as an IP and port ("1.2.3.4:26656"
+	// or "[::1]:26656"). A DNS name is refused.
+	Address netip.AddrPort `json:"address"`
 	// EVMVoter is the EVM address that votes for this validator in EVM
 	// governance, read at every start. Required for every validator when
 	// evm_governance is set, and forbidden otherwise.
@@ -256,6 +264,10 @@ type AutobahnFileConfig struct {
 	// node refuses to resume a chain that started with any other alloc, or
 	// without one.
 	EVMAlloc utils.Option[map[common.Address]EVMGenesisAccount] `json:"evm_alloc,omitzero"`
+	// AllowLocalAddrs permits committee addresses other than this validator's own to be
+	// loopback, unspecified, or link-local, and permits loopback EVM RPC URLs. Test
+	// networks on one host need it; production leaves it false.
+	AllowLocalAddrs bool `json:"allow_local_addrs,omitzero"`
 	// EVMChainID is the EIP-155 chain ID the EVM-only executor signs and
 	// serves. Required, and identical on every node; a node refuses to resume
 	// a chain that ran on any other ID.

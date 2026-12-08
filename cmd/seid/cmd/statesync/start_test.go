@@ -3,6 +3,7 @@ package statesync
 import (
 	"encoding/json"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,7 +18,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/node"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	"github.com/sei-protocol/sei-chain/testutil/configtest"
@@ -45,7 +45,7 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 	require.NoError(t, os.MkdirAll(filepath.Dir(conf.GenesisFile()), 0o750))
 	require.NoError(t, genDoc.SaveAs(conf.GenesisFile()))
 
-	address, err := tcp.ParseHostPort("localhost:26660")
+	address, err := netip.ParseAddrPort("10.0.0.1:26660")
 	require.NoError(t, err)
 	validator := tmcfg.AutobahnValidator{
 		ValidatorKey: atypes.SecretKeyFromED25519(ed25519.TestSecretKey([]byte("validator"))).Public(),

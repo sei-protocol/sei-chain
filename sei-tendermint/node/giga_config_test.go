@@ -108,7 +108,7 @@ func TestBuildGigaStorageConfigAppliesSection(t *testing.T) {
 }
 
 func TestMakeEVMApplicationFullModeOpensStateStore(t *testing.T) {
-	validator := makeValidator([]byte("full-validator"), []byte("full-node"), "localhost:26660")
+	validator := makeValidator([]byte("full-validator"), []byte("full-node"), "127.0.0.1:26660")
 	autobahnConfigFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
 
 	_, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
@@ -121,7 +121,7 @@ func TestMakeEVMApplicationFullModeOpensStateStore(t *testing.T) {
 }
 
 func TestMakeEVMApplicationReceiptsOffOpensNoReceiptStore(t *testing.T) {
-	validator := makeValidator([]byte("receipts-validator"), []byte("receipts-node"), "localhost:26660")
+	validator := makeValidator([]byte("receipts-validator"), []byte("receipts-node"), "127.0.0.1:26660")
 	autobahnConfigFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
 	giga := gigaconfig.DefaultConfig
 	giga.Storage.Receipts = false
@@ -136,7 +136,7 @@ func TestMakeEVMApplicationReceiptsOffOpensNoReceiptStore(t *testing.T) {
 }
 
 func TestMakeEVMApplicationEVMOnlyUsesExecutionConfig(t *testing.T) {
-	validator := makeValidator([]byte("exec-validator"), []byte("exec-node"), "localhost:26660")
+	validator := makeValidator([]byte("exec-validator"), []byte("exec-node"), "127.0.0.1:26660")
 	autobahnConfigFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
 	giga := gigaconfig.DefaultConfig
 	giga.Execution.MinGasPrice = 2_000_000_000
@@ -151,7 +151,7 @@ func TestMakeEVMApplicationEVMOnlyUsesExecutionConfig(t *testing.T) {
 }
 
 func TestMakeEVMApplicationEVMOnlyUsesConfiguredChainID(t *testing.T) {
-	validator := makeValidator([]byte("chain-id-validator"), []byte("chain-id-node"), "localhost:26660")
+	validator := makeValidator([]byte("chain-id-validator"), []byte("chain-id-node"), "127.0.0.1:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{validator})
 	fc.EVMChainID = 713701
 
@@ -194,7 +194,7 @@ func TestRemoveStoppedImportKeepsTheStagingDirOfARunningImport(t *testing.T) {
 // still publishes the app hash of that first block.
 func TestFirstAppHashFollowsTheGenesisHeight(t *testing.T) {
 	const initialHeight int64 = 5
-	validator := makeValidator([]byte("activation-validator"), []byte("activation-node"), "localhost:26660")
+	validator := makeValidator([]byte("activation-validator"), []byte("activation-node"), "127.0.0.1:26660")
 	autobahnConfigFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
 
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{

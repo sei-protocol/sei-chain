@@ -62,7 +62,7 @@ func (r *gigaFullnodeRouter) Run(ctx context.Context) error {
 func (r *gigaFullnodeRouter) runCommitteeConnections(ctx context.Context) error {
 	return r.runPerCommitteeMember(ctx, true, func(ctx context.Context, validator atypes.PublicKey, addr GigaNodeAddr) error {
 		for {
-			err := r.dialAndRunConn(ctx, validator, addr.Key, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], peer validatorHandshake) error {
+			err := r.dialAndRunConn(ctx, validator, addr.Key, addr.Addr, func(ctx context.Context, client rpc.Client[giga.API], peer validatorHandshake) error {
 				return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 					s.Spawn(func() error { return r.runEvmProxy(ctx, peer) })
 					return r.service.RunClient(ctx, client, validator, true)

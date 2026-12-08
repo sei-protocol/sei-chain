@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -275,8 +276,8 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		nodeKey := makeKey(rng)
 		nodeKeys = append(nodeKeys, nodeKey)
 		addrs[validatorKey.Public()] = GigaNodeAddr{
-			Key:      nodeKey.Public(),
-			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
+			Key:  nodeKey.Public(),
+			Addr: netip.MustParseAddrPort("127.0.0.1:26657"),
 		}
 		urlByValidator[validatorKey.Public()] = rpcURL
 	}
@@ -369,18 +370,18 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 
 func TestGigaRouter_RejectsInvalidSelfAddr(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		hostPort tcp.HostPort
-		want     string
+		name string
+		addr netip.AddrPort
+		want string
 	}{
-		{"zero port", tcp.HostPort{Hostname: "validator1.example.com"}, "missing port"},
-		{"empty hostname", tcp.HostPort{Port: 26656}, "missing hostname"},
+		{"zero port", netip.MustParseAddrPort("10.0.0.1:0"), "missing port"},
+		{"unset endpoint", netip.AddrPort{}, "invalid IP endpoint"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rng := utils.TestRng()
 			cfg, key := testGigaValidatorConfig(t, rng)
 			addr := cfg.ValidatorAddrs[cfg.ValidatorKey.Public()]
-			addr.HostPort = tc.hostPort
+			addr.Addr = tc.addr
 			cfg.ValidatorAddrs[cfg.ValidatorKey.Public()] = addr
 			_, err := NewGigaValidatorRouter(cfg, key, nil, newTestSigner(1, 0))
 			require.Error(t, err)
