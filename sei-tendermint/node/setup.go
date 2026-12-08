@@ -644,9 +644,9 @@ func pacingRate(key string, interval time.Duration) (rate.Limit, error) {
 	return rate.Every(interval), nil
 }
 
-// p2pRouterOptions returns the router's connection budget and pacing, derived from the p2p config,
-// and the chain ID of genDoc.
-func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []types.NodeID, genDoc *types.GenesisDoc) (*p2p.RouterOptions, error) {
+// p2pRouterOptions returns the router's connection budget and pacing, derived
+// from the p2p config.
+func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []types.NodeID) (*p2p.RouterOptions, error) {
 	// MaxConnections defaults to 64
 	maxConns := 64
 	if cfg.P2P.MaxConnections > 0 {
@@ -676,10 +676,6 @@ func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []type
 	if err != nil {
 		return nil, err
 	}
-	chainID, err := genesisChainID(genDoc)
-	if err != nil {
-		return nil, err
-	}
 	return &p2p.RouterOptions{
 		Endpoint:                      ep,
 		MaxIncomingConnectionAttempts: utils.Some(cfg.P2P.MaxIncomingConnectionAttempts),
@@ -693,7 +689,6 @@ func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []type
 		MaxOutbound:                   utils.Some(maxOutbound),
 		MaxConcurrentAccepts:          utils.Some(maxInbound),
 		Connection:                    connection,
-		ChainID:                       chainID,
 	}, nil
 }
 
@@ -722,7 +717,7 @@ func createRouter(
 		privatePeerIDs = append(privatePeerIDs, types.NodeID(id))
 	}
 
-	options, err := p2pRouterOptions(cfg, ep, privatePeerIDs, genDoc)
+	options, err := p2pRouterOptions(cfg, ep, privatePeerIDs)
 	if err != nil {
 		return nil, closer, noneDB, err
 	}

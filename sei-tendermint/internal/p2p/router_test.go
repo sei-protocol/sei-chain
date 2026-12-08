@@ -289,7 +289,6 @@ func makeRouterOptions() *RouterOptions {
 		ResolveTimeout:   utils.Some(time.Hour),
 		DialTimeout:      utils.Some(time.Hour),
 		HandshakeTimeout: utils.Some(time.Hour),
-		ChainID:          atypes.TestChainID,
 	}
 }
 
@@ -488,16 +487,13 @@ func TestRouter_dialPeer_Retry(t *testing.T) {
 	}
 }
 
-func TestRouter_AcceptsGigaValidatorAuthOfItsChainID(t *testing.T) {
+func TestRouter_WithoutGigaAcceptsAGigaPeerOfAnyChain(t *testing.T) {
 	for _, routerDials := range []bool{true, false} {
 		t.Run(fmt.Sprintf("routerDials=%v", routerDials), func(t *testing.T) {
 			rng := utils.TestRng()
-			chainID := atypes.OtherTestChainID
 			validatorKey := atypes.GenSecretKey(rng)
 			if err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-				opts := makeRouterOptions()
-				opts.ChainID = chainID
-				r := makeRouterWithOptions(rng, opts)
+				r := makeRouter(rng)
 				s.SpawnBg(func() error { return utils.IgnoreCancel(r.Run(ctx)) })
 				if err := r.WaitForStart(ctx); err != nil {
 					return err
@@ -529,10 +525,10 @@ func TestRouter_AcceptsGigaValidatorAuthOfItsChainID(t *testing.T) {
 					NodeKey:  x.privKey,
 					IsServer: routerDials,
 					Giga: utils.Some(gigaHandshakeSpec{
+						ChainID:      atypes.OtherTestChainID,
 						ValidatorKey: utils.Some(validatorKey),
 						EVMRPC:       testEVMRPCURL(),
 					}),
-					ChainID: chainID,
 				})
 				if err != nil {
 					return fmt.Errorf("handshake(): %w", err)

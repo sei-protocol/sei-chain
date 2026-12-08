@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -53,10 +52,6 @@ type RouterOptions struct {
 	// NewGigaFullnodeRouter based on cfg.Mode. BlockDB lifecycle is owned
 	// by nodeImpl, not the Router.
 	Giga utils.Option[GigaRouter]
-
-	// ChainID is the chain ID that the Giga validator claim of a peer must name. It must not be empty,
-	// and it must equal the chain ID of the data state of Giga when Giga is present.
-	ChainID atypes.ChainID
 
 	// Local endpoint to listen for p2p connections on.
 	// SelfAddress should point to this endpoint.
@@ -146,14 +141,6 @@ func (o *RouterOptions) Validate() error {
 	}
 	if o.MaxAcceptRate <= 0 {
 		return fmt.Errorf("MaxAcceptRate = %v, want > 0", o.MaxAcceptRate)
-	}
-	if err := o.ChainID.Validate(); err != nil {
-		return fmt.Errorf("ChainID: %w", err)
-	}
-	if giga, ok := o.Giga.Get(); ok {
-		if err := giga.Common().chainID().Check(o.ChainID.String()); err != nil {
-			return fmt.Errorf("ChainID is not the chain ID of the Giga data state: %w", err)
-		}
 	}
 	for _, addr := range o.BootstrapPeers {
 		if err := addr.Validate(); err != nil {

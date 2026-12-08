@@ -233,7 +233,6 @@ func (r *Router) acceptPeersRoutine(ctx context.Context) error {
 						NodeKey:  r.privKey,
 						IsServer: true,
 						SelfAddr: r.options.SelfAddress,
-						ChainID:  r.options.ChainID,
 						// Listener has to send pex data, so that dialer can learn about more peers in
 						// case listener does not have capacity for new connections.
 						// Dialer also could potentially send pex data, but there is no benefit from doing so:
@@ -309,7 +308,6 @@ func (r *Router) dialPeersRoutine(ctx context.Context) error {
 							NodeKey:  r.privKey,
 							IsServer: false,
 							SelfAddr: r.options.SelfAddress,
-							ChainID:  r.options.ChainID,
 						})
 						if err != nil {
 							return fmt.Errorf("handshake(): %w", err)

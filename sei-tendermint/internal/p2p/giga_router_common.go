@@ -60,9 +60,6 @@ type GigaRouterCommon struct {
 // Common returns the shared router services.
 func (r *GigaRouterCommon) Common() *GigaRouterCommon { return r }
 
-// chainID returns the chain ID of the Giga data state.
-func (r *GigaRouterCommon) chainID() atypes.ChainID { return r.data.ChainID() }
-
 func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpec {
 	spec.Giga = utils.Some(r.gigaSpec)
 	if r.selfAddr.IsPresent() {
@@ -186,7 +183,6 @@ func (r *GigaRouterCommon) dialAndRunConn(
 				IsServer: false,
 				SelfAddr: r.selfAddr,
 				Giga:     utils.Some(r.gigaSpec),
-				ChainID:  r.chainID(),
 			})
 		})
 		if err != nil {

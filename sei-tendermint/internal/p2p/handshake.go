@@ -30,6 +30,8 @@ func init() {
 
 // gigaHandshakeSpec configures the local Giga identity.
 type gigaHandshakeSpec struct {
+	// ChainID is the chain ID that the local node sends and that the Giga part of a peer must name.
+	ChainID      atypes.ChainID
 	ValidatorKey utils.Option[atypes.SecretKey]
 	EVMRPC       url.URL
 }
@@ -45,8 +47,6 @@ type handshakeSpec struct {
 	SelfAddr utils.Option[NodeAddress]
 	PexAddrs []NodeAddress
 	Giga     utils.Option[gigaHandshakeSpec]
-	// ChainID is the chain ID that the Giga validator claims of both peers name.
-	ChainID atypes.ChainID
 }
 
 func handshake(
@@ -71,7 +71,7 @@ func handshake(
 								auth: key.Sign(atypes.Challenge{
 									SessionKey: atypes.SessionKey(sc.Challenge()),
 									IsServer:   spec.IsServer,
-									ChainID:    spec.ChainID.String(),
+									ChainID:    gs.ChainID.String(),
 								}),
 								EVMRPC: gs.EVMRPC,
 							}
@@ -103,22 +103,37 @@ func handshake(
 				return nil, fmt.Errorf("handshakeMsg.SelfAddr.NodeID = %v, want %v", got, want)
 			}
 		}
-		if giga, ok := msg.Giga.Get(); ok {
-			if validator, ok := giga.Validator.Get(); ok {
-				// The chain ID of the challenge is checked by VerifySig.
-				if auth := validator.auth.Msg(); auth.SessionKey != atypes.SessionKey(sc.Challenge()) || auth.IsServer == spec.IsServer {
-					return nil, fmt.Errorf("handshakeMsg.auth: challenge mismatch")
-				}
-				if err := validator.auth.VerifySig(spec.ChainID); err != nil {
-					return nil, fmt.Errorf("handshakeMsg.auth: %w", err)
-				}
-			}
+		if err := verifyGigaHandshake(spec, sc.Challenge(), msg.Giga); err != nil {
+			return nil, err
 		}
 		if len(msg.PexAddrs) > MaxPexAddrs {
 			return nil, fmt.Errorf("len(handshakeMsg.PexAddrs) = %v, want <= %v", len(msg.PexAddrs), MaxPexAddrs)
 		}
 		return &handshakedConn{conn: sc, msg: msg}, nil
 	})
+}
+
+// verifyGigaHandshake checks the Giga part giga of a peer against the Giga part of spec and the
+// session challenge. A spec without a Giga part accepts any giga.
+func verifyGigaHandshake(spec handshakeSpec, challenge conn.Challenge, giga utils.Option[gigaHandshake]) error {
+	gs, ok := spec.Giga.Get()
+	if !ok {
+		return nil
+	}
+	peer, ok := giga.Get()
+	if !ok {
+		return nil
+	}
+	if validator, ok := peer.Validator.Get(); ok {
+		// The chain ID of the challenge is checked by VerifySig.
+		if auth := validator.auth.Msg(); auth.SessionKey != atypes.SessionKey(challenge) || auth.IsServer == spec.IsServer {
+			return fmt.Errorf("handshakeMsg.auth: challenge mismatch")
+		}
+		if err := validator.auth.VerifySig(gs.ChainID); err != nil {
+			return fmt.Errorf("handshakeMsg.auth: %w", err)
+		}
+	}
+	return nil
 }
 
 // handshake handshakes with a peer, validating the peer's information. If

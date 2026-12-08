@@ -414,8 +414,7 @@ func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 }
 
 // TestCreateRouterUsesTheGenesisChainID builds a validator router on a chain whose ID is not the
-// chain ID of atypes.TestChainID. createRouter fails when the router and the data state hold
-// different chain IDs.
+// chain ID of atypes.TestChainID.
 func TestCreateRouterUsesTheGenesisChainID(t *testing.T) {
 	valSeed, nodeSeed := []byte("router-validator"), []byte("router-node")
 	validator := makeValidator(valSeed, nodeSeed, "localhost:26660")
@@ -452,21 +451,14 @@ func TestGenesisChainIDLimitIsMaxChainIDLen(t *testing.T) {
 func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 	ep, err := p2p.ResolveEndpoint("tcp://0000000000000000000000000000000000000000@127.0.0.1:26656")
 	require.NoError(t, err)
-	_, genDoc := makeTestGigaDeps()
 
 	t.Run("defaults reach the router", func(t *testing.T) {
 		cfg := config.DefaultConfig()
-		opts, err := p2pRouterOptions(cfg, ep, nil, genDoc)
+		opts, err := p2pRouterOptions(cfg, ep, nil)
 		require.NoError(t, err)
 
 		require.Equal(t, rate.Every(cfg.P2P.AcceptInterval), opts.MaxAcceptRate)
 		require.Equal(t, rate.Every(cfg.P2P.DialInterval), opts.MaxDialRate)
-	})
-
-	t.Run("chain ID is the genesis chain ID", func(t *testing.T) {
-		opts, err := p2pRouterOptions(config.DefaultConfig(), ep, nil, genDoc)
-		require.NoError(t, err)
-		require.Equal(t, genDoc.ChainID, opts.ChainID.String())
 	})
 
 	// A negative value never reaches ValidateBasic on an already-deployed node, and
@@ -480,7 +472,7 @@ func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 			case "dial-interval":
 				cfg.P2P.DialInterval = -1 * time.Second
 			}
-			_, err := p2pRouterOptions(cfg, ep, nil, genDoc)
+			_, err := p2pRouterOptions(cfg, ep, nil)
 			require.Error(t, err)
 		})
 	}
@@ -488,7 +480,7 @@ func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 	t.Run("zero interval disables the limiter", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.P2P.AcceptInterval = 0
-		opts, err := p2pRouterOptions(cfg, ep, nil, genDoc)
+		opts, err := p2pRouterOptions(cfg, ep, nil)
 		require.NoError(t, err)
 		require.Equal(t, rate.Inf, opts.MaxAcceptRate)
 	})
@@ -496,7 +488,7 @@ func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 	t.Run("operator value flows through", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.P2P.AcceptInterval = 250 * time.Millisecond
-		opts, err := p2pRouterOptions(cfg, ep, nil, genDoc)
+		opts, err := p2pRouterOptions(cfg, ep, nil)
 		require.NoError(t, err)
 		require.Equal(t, rate.Every(250*time.Millisecond), opts.MaxAcceptRate)
 	})
@@ -513,7 +505,7 @@ func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 		t.Run(fmt.Sprintf("budget derives from max-connections=%d", tc.maxConns), func(t *testing.T) {
 			cfg := config.DefaultConfig()
 			cfg.P2P.MaxConnections = uint(tc.maxConns)
-			opts, err := p2pRouterOptions(cfg, ep, nil, genDoc)
+			opts, err := p2pRouterOptions(cfg, ep, nil)
 			require.NoError(t, err)
 
 			require.Equal(t, utils.Some(tc.wantInbound), opts.MaxInbound)

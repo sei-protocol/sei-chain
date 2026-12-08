@@ -62,6 +62,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 			signer:          signer,
 			mempool:         utils.Some(producerState),
 			gigaSpec: gigaHandshakeSpec{
+				ChainID:      dataState.ChainID(),
 				ValidatorKey: utils.Some(cfg.ValidatorKey),
 				EVMRPC:       cfg.EVMRPC,
 			},

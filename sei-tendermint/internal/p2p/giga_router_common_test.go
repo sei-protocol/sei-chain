@@ -537,11 +537,12 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 		[2]handshakeSpec{
 			{
 				NodeKey: localKey,
-				Giga:    utils.Some(gigaHandshakeSpec{}),
+				Giga:    utils.Some(gigaHandshakeSpec{ChainID: atypes.TestChainID}),
 			},
 			{
 				NodeKey: joinerKey,
 				Giga: utils.Some(gigaHandshakeSpec{
+					ChainID:      atypes.TestChainID,
 					ValidatorKey: utils.Some(dummy),
 					EVMRPC:       testEVMRPCURL(),
 				}),
@@ -564,6 +565,7 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 				SelfAddr: utils.Some(selfAddr),
 				NodeKey:  peerKey,
 				Giga: utils.Some(gigaHandshakeSpec{
+					ChainID:      atypes.TestChainID,
 					ValidatorKey: utils.Some(validatorKey),
 					EVMRPC:       testEVMRPCURL(),
 				}),
@@ -1092,11 +1094,12 @@ func TestGigaRouterCommon_OutboundDialChecksValidatorClaimAgainstTheDataStateCha
 			committee, _ := atypes.GenCommittee(rng, 1)
 			dataState, _ := testDataStateOfChain(t, committee, other)
 			router := &GigaRouterCommon{
-				cfg:     &GigaRouterCommonConfig{},
-				key:     makeKey(rng),
-				data:    dataState,
-				poolOut: giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
-				proxies: utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+				cfg:      &GigaRouterCommonConfig{},
+				key:      makeKey(rng),
+				data:     dataState,
+				poolOut:  giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
+				proxies:  utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+				gigaSpec: gigaHandshakeSpec{ChainID: dataState.ChainID()},
 			}
 			dialed := make(chan struct{})
 			err = scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -1112,8 +1115,7 @@ func TestGigaRouterCommon_OutboundDialChecksValidatorClaimAgainstTheDataStateCha
 						hConn, err := handshake(ctx, c, handshakeSpec{
 							NodeKey:  peerKey,
 							IsServer: true,
-							Giga:     utils.Some(gigaHandshakeSpec{ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
-							ChainID:  tc.claimChainID,
+							Giga:     utils.Some(gigaHandshakeSpec{ChainID: tc.claimChainID, ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
 						})
 						if err != nil {
 							return err
@@ -1195,7 +1197,6 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		MaxAcceptRate:            rate.Inf,
 		MaxDialRate:              rate.Inf,
 		Giga:                     utils.Some[GigaRouter](router),
-		ChainID:                  state.ChainID(),
 	})
 	require.NoError(t, err)
 
@@ -1225,7 +1226,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 			})
 			hConn, err := handshake(connCtx, tcpConn, handshakeSpec{
 				NodeKey:  peer,
-				Giga:     utils.Some(gigaHandshakeSpec{}),
+				Giga:     utils.Some(gigaHandshakeSpec{ChainID: atypes.TestChainID}),
 				IsServer: false,
 			})
 			if err != nil {
@@ -1337,11 +1338,11 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 				hConn, err := handshake(ctx, conn, handshakeSpec{
 					NodeKey: nodeKey,
 					Giga: utils.Some(gigaHandshakeSpec{
+						ChainID:      atypes.TestChainID,
 						ValidatorKey: utils.Some(validatorKey),
 						EVMRPC:       endpoint,
 					}),
 					IsServer: true,
-					ChainID:  atypes.TestChainID,
 				})
 				if err != nil {
 					return utils.IgnoreCancel(err)
@@ -1403,11 +1404,12 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 	committee, _ := atypes.GenCommittee(rng, 1)
 	dataState, _ := testDataState(t, committee)
 	router := &GigaRouterCommon{
-		cfg:     &GigaRouterCommonConfig{DialInterval: time.Second, AllowLocalAddrs: true},
-		key:     localKey,
-		data:    dataState,
-		poolOut: giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
-		proxies: utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+		cfg:      &GigaRouterCommonConfig{DialInterval: time.Second, AllowLocalAddrs: true},
+		key:      localKey,
+		data:     dataState,
+		poolOut:  giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
+		proxies:  utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+		gigaSpec: gigaHandshakeSpec{ChainID: dataState.ChainID()},
 	}
 	disconnect := make(chan struct{})
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -1421,11 +1423,11 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 				hConn, err := handshake(ctx, c, handshakeSpec{
 					NodeKey: peerKey,
 					Giga: utils.Some(gigaHandshakeSpec{
+						ChainID:      atypes.TestChainID,
 						ValidatorKey: utils.Some(validatorKey),
 						EVMRPC:       endpoint,
 					}),
 					IsServer: true,
-					ChainID:  atypes.TestChainID,
 				})
 				if err != nil {
 					return err
