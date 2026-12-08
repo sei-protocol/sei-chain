@@ -1106,22 +1106,26 @@ func TestGigaRouterCommon_OutboundDialChecksValidatorClaimAgainstTheDataStateCha
 						return utils.IgnoreAfterCancel(ctx, err)
 					}
 					// Only the verdict of the dial is asserted, so the errors of the dialed peer are dropped.
-					s.SpawnBg(func() error { _ = c.Run(ctx); return nil })
-					hConn, err := handshake(ctx, c, handshakeSpec{
-						NodeKey:  peerKey,
-						IsServer: true,
-						Giga:     utils.Some(gigaHandshakeSpec{ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
-						ChainID:  tc.claimChainID,
+					// The inner scope closes c when the handshake of the dialed peer fails, as the router does.
+					_ = scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+						s.SpawnBg(func() error { return c.Run(ctx) })
+						hConn, err := handshake(ctx, c, handshakeSpec{
+							NodeKey:  peerKey,
+							IsServer: true,
+							Giga:     utils.Some(gigaHandshakeSpec{ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
+							ChainID:  tc.claimChainID,
+						})
+						if err != nil {
+							return err
+						}
+						return rpc.NewServer[giga.API]().Run(ctx, hConn.conn)
 					})
-					if err == nil {
-						_ = rpc.NewServer[giga.API]().Run(ctx, hConn.conn)
-					}
 					return nil
 				})
 				s.SpawnBg(func() error {
 					return utils.IgnoreAfterCancel(ctx, router.dialAndRunConn(ctx, validatorKey.Public(), peerKey.Public(),
 						tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
-						func(ctx context.Context, _ rpc.Client[giga.API]) error {
+						func(ctx context.Context, _ rpc.Client[giga.API], _ validatorHandshake) error {
 							close(dialed)
 							<-ctx.Done()
 							return ctx.Err()
