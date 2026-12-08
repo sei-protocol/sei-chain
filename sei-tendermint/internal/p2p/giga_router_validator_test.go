@@ -3,7 +3,6 @@ package p2p
 import (
 	"context"
 	"fmt"
-	"maps"
 	"math/big"
 	"net/http/httptest"
 	"net/url"
@@ -79,8 +78,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			// In giga mode the CometBFT handshaker is skipped; the executor
 			// calls InitChain itself on fresh start.
 			dir := t.TempDir()
-			// Same resolve path as config.AutobahnBlockDBConfig{}.LittBlockConfig
-			// (zero overrides); p2p can't import config (import cycle).
+			// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
 			littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 			if err != nil {
 				return fmt.Errorf("blockstore.DefaultConfig[%v]: %w", i, err)
@@ -98,7 +96,6 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				PersistentStateDir: dir,
 				App:                proxyApp,
 				AppHashBuilder:     newPublishingAppHashBuilder(),
-				EnableEvmProxy:     true,
 			}
 			signer := newTestSigner(proxyApp.EvmChainID(), 0)
 			executor := newTestExecutor(&commonCfg, genDoc, blockStore, signer)
@@ -117,7 +114,6 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 					MaxGasWantedPerBlock:    txGasUsed * maxTxsPerBlock,
 					MaxGasEstimatedPerBlock: txGasUsed * maxTxsPerBlock,
 					MaxTxsPerBlock:          maxTxsPerBlock,
-					MaxTxsPerSecond:         utils.None[uint64](),
 					BlockInterval:           100 * time.Millisecond,
 				},
 			}, cfg.nodeKey, dataState, signer)
@@ -293,8 +289,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 	require.NoError(t, genDoc.ValidateAndComplete())
 
 	dir := t.TempDir()
-	// Same resolve path as config.AutobahnBlockDBConfig{}.LittBlockConfig
-	// (zero overrides); p2p can't import config (import cycle).
+	// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
 	littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 	require.NoError(t, err)
 	littCfg.Litt.Fsync = true
@@ -308,7 +303,6 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		PersistentStateDir: dir,
 		App:                abevm.NewProxy(app),
 		AppHashBuilder:     newPublishingAppHashBuilder(),
-		EnableEvmProxy:     true,
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
 	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
@@ -325,7 +319,6 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 			MaxGasWantedPerBlock:    1,
 			MaxGasEstimatedPerBlock: 1,
 			MaxTxsPerBlock:          1,
-			MaxTxsPerSecond:         utils.None[uint64](),
 			BlockInterval:           time.Second,
 		},
 	}, nodeKeys[0], dataState, newTestSigner(1, 0))
@@ -334,7 +327,6 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 	localValidator := validatorKeys[0].Public()
 
 	connectedRemote := map[atypes.PublicKey]*ethrpc.Client{}
-	expectedRemoteClients := map[*ethrpc.Client]struct{}{}
 	for validator := range addrs {
 		if validator == localValidator {
 			continue
@@ -344,7 +336,6 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		}
 		client := registerEvmProxyForTest(t, router.GigaRouterCommon, validator, urlByValidator[validator])
 		connectedRemote[validator] = client
-		expectedRemoteClients[client] = struct{}{}
 	}
 
 	err = scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -363,32 +354,14 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 			}
 		}
 
-		returnedRemoteClients := map[*ethrpc.Client]struct{}{}
-		seenDisconnected := false
+		// A validator keeps every tx. It forwards no sender, although remote
+		// validators are connected and have EVM RPC clients.
 		for range 400 {
 			sender := common.BytesToAddress(utils.GenBytes(rng, common.AddressLength))
-			shardValidator := router.data.Anchor().Load().NextHeightEpoch().Committee().EvmShard(sender)
-
-			proxyClient, ok := router.evmProxy(sender).Get()
-
-			if shardValidator == localValidator {
-				// Self-shard: validator short-circuits to local mempool.
-				require.False(t, ok, "expected local shard %s to avoid proxying", shardValidator)
-				require.Nil(t, proxyClient)
-			} else if expectedClient, connected := connectedRemote[shardValidator]; !connected {
-				require.False(t, ok, "expected disconnected shard %s to avoid proxying", shardValidator)
-				require.Nil(t, proxyClient)
-				seenDisconnected = true
-			} else {
-				require.True(t, ok, "expected connected shard %s to proxy", shardValidator)
-				require.NotNil(t, proxyClient)
-				require.Equal(t, expectedClient, proxyClient)
-				returnedRemoteClients[proxyClient] = struct{}{}
+			if router.evmProxy(sender).IsPresent() {
+				return fmt.Errorf("validator forwards sender %v", sender)
 			}
 		}
-
-		require.True(t, maps.Equal(expectedRemoteClients, returnedRemoteClients), "returned remote clients = %v, want %v", returnedRemoteClients, expectedRemoteClients)
-		require.True(t, seenDisconnected, "expected at least one disconnected shard sample")
 		return nil
 	})
 	require.NoError(t, err)

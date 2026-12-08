@@ -414,7 +414,7 @@ func encodeTmBlock(
 	if err != nil {
 		return nil, err
 	}
-	chainConfig := types.DefaultChainConfig().EthereumConfig(k.ChainID(ctx))
+	chainConfig := k.EthereumConfig(ctx)
 	transactions := []any{}
 	latestCtx := ctxProvider(LatestCtxHeight)
 
