@@ -158,6 +158,24 @@
       },
       {
         "indexed": false,
+        "internalType": "bool",
+        "name": "commissionRatePending",
+        "type": "bool"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "pendingCommissionRate",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint64",
+        "name": "pendingCommissionEpoch",
+        "type": "uint64"
+      },
+      {
+        "indexed": false,
         "internalType": "uint256",
         "name": "minSelfDelegation",
         "type": "uint256"
@@ -599,6 +617,21 @@
             "internalType": "uint256",
             "name": "minSelfDelegation",
             "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "commissionRatePending",
+            "type": "bool"
+          },
+          {
+            "internalType": "uint256",
+            "name": "pendingCommissionRate",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint64",
+            "name": "pendingCommissionEpoch",
+            "type": "uint64"
           }
         ],
         "internalType": "struct IStaking.Validator",
@@ -722,6 +755,21 @@
             "internalType": "uint256",
             "name": "minSelfDelegation",
             "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "commissionRatePending",
+            "type": "bool"
+          },
+          {
+            "internalType": "uint256",
+            "name": "pendingCommissionRate",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint64",
+            "name": "pendingCommissionEpoch",
+            "type": "uint64"
           }
         ],
         "internalType": "struct IStaking.Validator",
@@ -845,6 +893,21 @@
             "internalType": "uint256",
             "name": "minSelfDelegation",
             "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "commissionRatePending",
+            "type": "bool"
+          },
+          {
+            "internalType": "uint256",
+            "name": "pendingCommissionRate",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint64",
+            "name": "pendingCommissionEpoch",
+            "type": "uint64"
           }
         ],
         "internalType": "struct IStaking.Validator[]",
@@ -1551,6 +1614,21 @@
             "internalType": "uint256",
             "name": "minSelfDelegation",
             "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "commissionRatePending",
+            "type": "bool"
+          },
+          {
+            "internalType": "uint256",
+            "name": "pendingCommissionRate",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint64",
+            "name": "pendingCommissionEpoch",
+            "type": "uint64"
           }
         ],
         "internalType": "struct IStaking.Validator",
@@ -1669,6 +1747,21 @@
             "internalType": "uint256",
             "name": "minSelfDelegation",
             "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "commissionRatePending",
+            "type": "bool"
+          },
+          {
+            "internalType": "uint256",
+            "name": "pendingCommissionRate",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint64",
+            "name": "pendingCommissionEpoch",
+            "type": "uint64"
           }
         ],
         "internalType": "struct IStaking.Validator",
@@ -1894,6 +1987,21 @@
             "internalType": "uint256",
             "name": "minSelfDelegation",
             "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "commissionRatePending",
+            "type": "bool"
+          },
+          {
+            "internalType": "uint256",
+            "name": "pendingCommissionRate",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint64",
+            "name": "pendingCommissionEpoch",
+            "type": "uint64"
           }
         ],
         "internalType": "struct IStaking.Validator[]",
@@ -2022,6 +2130,21 @@
             "internalType": "uint256",
             "name": "minSelfDelegation",
             "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "commissionRatePending",
+            "type": "bool"
+          },
+          {
+            "internalType": "uint256",
+            "name": "pendingCommissionRate",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint64",
+            "name": "pendingCommissionEpoch",
+            "type": "uint64"
           }
         ],
         "internalType": "struct IStaking.Validator[]",

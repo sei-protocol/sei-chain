@@ -51,6 +51,7 @@ var (
 	errCommissionChangeRateGTMaxRate = errors.New("commission change rate cannot be more than the max rate")
 	errCommissionUpdateTime          = errors.New("commission cannot be changed more than once in 24h")
 	errCommissionGTMaxChangeRate     = errors.New("commission cannot be changed more than max change rate")
+	errCommissionChangePending       = errors.New("a commission rate change is already pending")
 )
 
 // commission is StakingStorage.Commission: 1e18-scaled rates and the time the
@@ -206,9 +207,9 @@ func (a editValidatorArgs) keepsRate() bool {
 }
 
 // editValidatorCall edits the caller's validator, as x/staking's EditValidator
-// does: it replaces the description's fields the call does not keep, and sets
-// the commission rate and the minimum self-delegation when the call changes
-// them.
+// does: it replaces the description's fields the call does not keep and sets
+// the minimum self-delegation when the call changes it, at once, and stages a
+// commission rate the call changes to take effect at the end of the epoch.
 func (p Precompile) editValidatorCall(ctx *precompiles.Context, s store, method *abi.Method, args []interface{}) ([]byte, error) {
 	op, a := ctx.Caller, editValidatorArgsOf(args)
 	v, ok := s.validator(op)
@@ -216,14 +217,13 @@ func (p Precompile) editValidatorCall(ctx *precompiles.Context, s store, method 
 		return nil, fmt.Errorf("%w: %s", errNoValidatorFound, op)
 	}
 	c := s.commission(op)
+	pending, hasPending := s.pendingCommission(op)
 	if !a.keepsRate() {
-		if err := c.checkNewRate(a.rate, ctx.Block.UnixNano); err != nil {
+		var err error
+		if pending, err = stageCommissionChange(ctx, s, op, c, a.rate); err != nil {
 			return nil, err
 		}
-		if err := p.hooks().BeforeValidatorModified(ctx.Block, s.State, op); err != nil {
-			return nil, err
-		}
-		c.rate, c.updateTime = a.rate, ctx.Block.UnixNano
+		hasPending = true
 	}
 	if a.minSelf.Sign() != 0 {
 		if err := checkMinSelfDelegationRaise(v, a.minSelf); err != nil {
@@ -236,9 +236,10 @@ func (p Precompile) editValidatorCall(ctx *precompiles.Context, s store, method 
 	if err := s.setDescription(op, d); err != nil {
 		return nil, err
 	}
-	s.setCommission(op, c)
 	s.setValidator(op, v)
-	if err := emit(ctx, ValidatorEditedEvent, []common.Hash{addressTopic(op)}, d.Moniker, c.rate, v.minSelfDelegation); err != nil {
+	err := emit(ctx, ValidatorEditedEvent, []common.Hash{addressTopic(op)},
+		d.Moniker, c.rate, hasPending, pending.rate, pending.epoch, v.minSelfDelegation)
+	if err != nil {
 		return nil, err
 	}
 	return method.Outputs.Pack(true)

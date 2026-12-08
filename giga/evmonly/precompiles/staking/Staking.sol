@@ -35,6 +35,9 @@ interface IStaking {
         string details;
     }
 
+    /// @notice A validator's record. commissionRate is the rate in effect. When
+    /// commissionRatePending, a change to pendingCommissionRate takes effect at
+    /// the end of pendingCommissionEpoch; otherwise both are zero.
     struct Validator {
         address operator;
         bytes32 consensusPubkey; // ed25519
@@ -48,8 +51,11 @@ interface IStaking {
         uint256 commissionRate;
         uint256 commissionMaxRate;
         uint256 commissionMaxChangeRate;
-        uint64 commissionUpdateTime;
+        uint64 commissionUpdateTime; // when commissionRate took effect
         uint256 minSelfDelegation; // wei
+        bool commissionRatePending;
+        uint256 pendingCommissionRate;
+        uint64 pendingCommissionEpoch;
     }
 
     /// @notice A delegation. balance is the tokens its shares are worth at the
@@ -132,8 +138,18 @@ interface IStaking {
     );
 
     /// @notice The caller edited its validator, which now has moniker,
-    /// commissionRate and minSelfDelegation.
-    event ValidatorEdited(address indexed validator, string moniker, uint256 commissionRate, uint256 minSelfDelegation);
+    /// minSelfDelegation and, in effect, commissionRate. When
+    /// commissionRatePending, its rate becomes pendingCommissionRate at the end
+    /// of pendingCommissionEpoch; otherwise both are zero.
+    event ValidatorEdited(
+        address indexed validator,
+        string moniker,
+        uint256 commissionRate,
+        bool commissionRatePending,
+        uint256 pendingCommissionRate,
+        uint64 pendingCommissionEpoch,
+        uint256 minSelfDelegation
+    );
 
     /// @notice Delegates msg.value to validator at the end of the epoch after
     /// this one. Until then staking holds msg.value, and a delegation that can no
@@ -186,14 +202,19 @@ interface IStaking {
         uint256 minSelfDelegation
     ) external payable returns (bool success);
 
-    /// @notice Edits the caller's validator at once, as x/staking's
-    /// MsgEditValidator does. Each description field replaces the stored one
-    /// unless it is DO_NOT_MODIFY. A commissionRate other than
-    /// KEEP_COMMISSION_RATE becomes the rate: once a day at most, up to the max
-    /// rate, and rising by at most the max change rate. A minSelfDelegation
-    /// other than zero becomes the minimum: above the one it replaces, and at
-    /// most the validator's tokens.
-    /// @dev The description is checked as createValidator checks it.
+    /// @notice Edits the caller's validator, as x/staking's MsgEditValidator
+    /// does. Each description field replaces the stored one unless it is
+    /// DO_NOT_MODIFY, and a minSelfDelegation other than zero becomes the
+    /// minimum, above the one it replaces and at most the validator's tokens;
+    /// both take effect at once. A commissionRate other than
+    /// KEEP_COMMISSION_RATE becomes the rate at the end of the epoch after this
+    /// one, as an undelegation staged now takes effect, and is the validator's
+    /// pending commission rate until then: up to the max rate, rising by at most
+    /// the max change rate over the rate in effect, and at least a day after the
+    /// rate in effect took effect.
+    /// @dev The description is checked as createValidator checks it. A
+    /// commission rate change fails while another is pending. It is one unit of
+    /// the work staging charges for, as delegate describes.
     function editValidator(Description calldata description, uint256 commissionRate, uint256 minSelfDelegation)
         external
         returns (bool success);

@@ -223,10 +223,12 @@ func packValidator(s store, method *abi.Method, op common.Address) ([]byte, erro
 	return method.Outputs.Pack(validatorData(s, op, v))
 }
 
-// validatorData returns v, op's stored validator, with its description and
-// commission. A description field that does not decode reads as empty.
+// validatorData returns v, op's stored validator, with its description,
+// commission and pending commission rate change. A description field that does
+// not decode reads as empty.
 func validatorData(s store, op common.Address, v validator) Validator {
 	c := s.commission(op)
+	pending, hasPending := s.pendingCommission(op)
 	return Validator{
 		Operator:                op,
 		ConsensusPubkey:         v.consensusPubkey,
@@ -242,6 +244,9 @@ func validatorData(s store, op common.Address, v validator) Validator {
 		CommissionMaxChangeRate: c.maxChangeRate,
 		CommissionUpdateTime:    c.updateTime,
 		MinSelfDelegation:       v.minSelfDelegation,
+		CommissionRatePending:   hasPending,
+		PendingCommissionRate:   pending.rate,
+		PendingCommissionEpoch:  pending.epoch,
 	}
 }
 

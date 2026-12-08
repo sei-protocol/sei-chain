@@ -214,6 +214,7 @@ Staking:
 | `0x41`–`0x43` | unbonding, redelegation, validator queues | three queues |
 | none | delegates, undelegates and redelegates waiting for their epoch's end | `currentEpoch`, `stagedQueue`, `stagedDelegations` and `stagedInbound` (see *Staged operations*) |
 | none | the work staged during the current epoch, which prices the next call | `stagedWork` (see *Staged operations*) |
+| none | commission rate changes waiting for their epoch's end | `pendingCommissionSet` and `pendingCommissions` (see *Staged operations*) |
 | none | the params staking applies | `params`, a copy of the params precompile's staking params (see *Staged operations*) |
 | `0x50` | historical info | not carried over (see below) |
 
@@ -397,15 +398,17 @@ Every operation staged during an epoch takes effect at the end of the next,
 however many there are, and the projection counts every one, so neither runs
 under EndBlock's budget. The calls pay for that work instead. `stagedWork`
 counts the work staged during the current epoch, one unit per delegation an
-operation changes, so a redelegation is two. The first 10,000 units an epoch
+operation changes, so a redelegation is two, and one per commission rate
+change. The first 10,000 units an epoch
 stages cost nothing extra. Past them each unit charges 100,000 gas through the
 call's gas meter, doubling every 2,000 units up to a quarter of the block's gas
 limit, so no operation needs more than half a block. From there the gas an
 epoch can spend bounds its work: with a base fee that rises once blocks use more
 than half their gas limit, about two units fit a block before block space gets
 dearer, so an epoch of 108,000 blocks stages about 240,000 units at most for
-the price of every block's target gas. An epoch's end applies one epoch's
-operations and projects the next's, so it does at most twice that.
+the price of every block's target gas. An epoch's end applies the previous
+epoch's operations and rate changes, and projects its own epoch's operations and
+passes over its rate changes, so it does at most twice that.
 
 The tokens a delegate sends wait in `StagedEscrow`, apart from any validator's,
 and count toward no power until the delegation takes effect. Stake an
@@ -449,10 +452,36 @@ operator or consensus key is refused at once, with no pending-create state, and
 delegations to the new validator can be staged behind its self-delegation.
 `stagedInbound` keeps the record until the self-delegation takes effect; if that
 is dropped, its tokens are refunded and the validator is removed unless another
-staged delegation names it. `editValidator` changes the description, commission
-and minimum self-delegation at once, since none of them is stake or power. A
-created validator is ranked when its self-delegation takes effect, as *The power
-index* describes, so creation is never refused for want of room.
+staged delegation names it. A created validator is ranked when its
+self-delegation takes effect, as *The power index* describes, so creation is
+never refused for want of room.
+
+`editValidator` changes the description and the minimum self-delegation at
+once, since neither is stake or power, but a commission rate change waits, as a
+staged operation does, for the end of the epoch after the one it is made in.
+Rewards for an epoch are paid in its last block at the rate found then, so a
+rate changed in that block would apply to the whole epoch, and delegators could
+not leave in time, since their undelegations are staged too. Taking effect when
+an undelegation staged alongside it does, a change never charges a delegator
+who reacts in the epoch it is made in, and charges one who reacts later for one
+epoch at most. The new rate is kept in `pendingCommissions`, with
+`pendingCommissionSet` listing the validators that have one, and each epoch's
+end applies those due before the staged operations, calling
+`BeforeValidatorModified` there; a hook that fails fails the block, as the other
+EndBlock hooks do.
+
+The checks V2 makes run at the call: a day since the rate in effect took effect,
+at most the max rate, and a rise of at most the max change rate over the rate in
+effect. The commission's update time is when its rate took effect, not when the
+change was asked for. A second change is refused while one is pending: the rate
+and update time it would be checked against have not moved yet, so two rises
+could pass the max change rate together, or come less than a day apart. A
+change is one unit of staged work, priced as a staged operation is, and a
+validator has at most one pending. An epoch's end applies the changes made
+during the epoch before and passes over those made during its own, and the
+calls made during those two epochs paid for both. The `validator` query and the
+`ValidatorEdited` event show the rate in effect beside the pending one and the
+epoch it takes effect at the end of.
 
 `createValidator` is refused while the params precompile's staking param
 `CreateValidatorEnabled` is off, as it is at genesis. A created validator joins

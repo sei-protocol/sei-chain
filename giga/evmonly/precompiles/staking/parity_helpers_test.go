@@ -726,7 +726,8 @@ func (pr *pair) createValidatorCall(c parityCreate) error {
 }
 
 // editValidator edits op's validator, keeping its rate when rate is
-// keepCommissionRate and its minimum self-delegation when minSelf is zero.
+// keepCommissionRate and its minimum self-delegation when minSelf is zero,
+// applying the precompile's pending rate change at once.
 func (pr *pair) editValidator(op common.Address, d Description, rate *big.Int, minSelf int64) error {
 	var v2Rate *sdk.Dec
 	if rate.Cmp(keepCommissionRate) != 0 {
@@ -740,7 +741,7 @@ func (pr *pair) editValidator(op common.Address, d Description, rate *big.Int, m
 	}
 	err := pr.apply("edit validator", op.Hex(),
 		func() error {
-			return pr.p.call(op, callOpts{}, EditValidatorMethod, d, rate, toWei(sdk.NewInt(minSelf)))
+			return pr.p.commissionInEffect(pr.p.call(op, callOpts{}, EditValidatorMethod, d, rate, toWei(sdk.NewInt(minSelf))))
 		},
 		func() error {
 			return pr.v2.editValidator(op, stakingtypes.NewDescription(d.Moniker, d.Identity, d.Website, d.SecurityContact, d.Details), v2Rate, v2MinSelf)

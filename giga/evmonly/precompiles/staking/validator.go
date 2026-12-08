@@ -242,6 +242,7 @@ func (p Precompile) removeValidator(block precompiles.BlockContext, s store, op 
 	}
 	s.setValidatorByPubkey(v.consensusPubkey, common.Address{})
 	s.validatorSet().Remove(solstorage.AddressKey(op))
+	s.clearPendingCommission(op)
 	if err := s.deleteValidator(op); err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/dec"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 var (
@@ -113,6 +114,7 @@ func TestCreateValidatorStagesItsSelfDelegation(t *testing.T) {
 		CommissionMaxChangeRate: percent(1),
 		CommissionUpdateTime:    created,
 		MinSelfDelegation:       sei(1),
+		PendingCommissionRate:   unpackedZero,
 	}, h.validatorRecord(dave), "the validator exists at once, holding no stake")
 	require.Equal(t, dave, h.store().validatorByPubkey(common.BytesToHash(dave[:])))
 	require.Equal(t, []common.Address{val1, val2, val3}, h.powerIndex(), "it is ranked once its self-delegation takes effect")
@@ -456,18 +458,20 @@ func TestEditValidatorReplacesTheDescriptionAtOnce(t *testing.T) {
 	require.Equal(t, []common.Hash{ABI.Events[ValidatorEditedEvent].ID, addressTopic(dave)}, log.Topics)
 	data, err := ABI.Events[ValidatorEditedEvent].Inputs.NonIndexed().Unpack(log.Data)
 	require.NoError(t, err)
-	require.Equal(t, []interface{}{"renamed", percent(10), sei(1)}, data)
+	require.Equal(t, []interface{}{"renamed", percent(10), false, unpackedZero, uint64(0), sei(1)}, data)
 
 	require.NoError(t, h.edit(dave, keepDescription, keepCommissionRate, new(big.Int)))
 	require.Equal(t, got, h.validatorRecord(dave), "keeping every field changes nothing")
 	data, err = ABI.Events[ValidatorEditedEvent].Inputs.NonIndexed().Unpack(h.state.logs[len(h.state.logs)-1].Data)
 	require.NoError(t, err)
-	require.Equal(t, []interface{}{"renamed", percent(10), sei(1)}, data, "the event carries the moniker the validator has, not "+doNotModify)
+	require.Equal(t, []interface{}{"renamed", percent(10), false, unpackedZero, uint64(0), sei(1)}, data,
+		"the event carries the moniker the validator has, not "+doNotModify)
 	h.requireInvariants(dave)
 }
 
-func TestEditValidatorChangesTheCommissionRateOnceADay(t *testing.T) {
+func TestEditValidatorChangesTheCommissionRateAtTheEndOfTheNextEpoch(t *testing.T) {
 	h := newHarness(t, testParams)
+	created := h.time
 	require.NoError(t, h.stageCreate(dave, sei(10), createArgsFor(dave)))
 	var hooks hookLog
 	h.staking.Hooks = loggingHooks{&hooks}
@@ -476,23 +480,103 @@ func TestEditValidatorChangesTheCommissionRateOnceADay(t *testing.T) {
 	h.time += day - second
 	require.ErrorIs(t, h.edit(dave, keepDescription, percent(11), new(big.Int)), errCommissionUpdateTime)
 	h.time += second
+	work := h.store().stagedWork()
 	require.NoError(t, h.edit(dave, keepDescription, percent(11), new(big.Int)))
-	got := h.validatorRecord(dave)
-	require.Equal(t, percent(11), got.CommissionRate)
-	require.Equal(t, h.time, got.CommissionUpdateTime)
-	require.Equal(t, hookLog{"BeforeValidatorModified " + dave.Hex()}, hooks)
-	require.ErrorIs(t, h.edit(dave, keepDescription, percent(11), new(big.Int)), errCommissionUpdateTime)
+	require.Equal(t, work+1, h.store().stagedWork(), "a rate change is one unit of staged work")
+	epoch := h.store().currentEpoch()
 
-	h.time += day
+	got := h.validatorRecord(dave)
+	require.Equal(t, percent(10), got.CommissionRate, "the rate in effect stands")
+	require.Equal(t, created, got.CommissionUpdateTime)
+	require.True(t, got.CommissionRatePending)
+	require.Equal(t, percent(11), got.PendingCommissionRate)
+	require.Equal(t, epoch+1, got.PendingCommissionEpoch, "it takes effect at the end of the epoch after this one")
+	require.Empty(t, hooks, "BeforeValidatorModified runs when the rate changes")
+	data, err := ABI.Events[ValidatorEditedEvent].Inputs.NonIndexed().Unpack(h.state.logs[len(h.state.logs)-1].Data)
+	require.NoError(t, err)
+	require.Equal(t, []interface{}{testDescription.Moniker, percent(10), true, percent(11), epoch + 1, sei(1)}, data)
+
+	require.ErrorIs(t, h.edit(dave, keepDescription, percent(10), new(big.Int)), errCommissionChangePending, "a second change waits for the first to take effect")
+	require.NoError(t, h.edit(dave, Description{Moniker: "renamed", Identity: doNotModify, Website: doNotModify, SecurityContact: doNotModify, Details: doNotModify},
+		keepCommissionRate, new(big.Int)), "a description edit takes effect at once while a rate change is pending")
+	got = h.validatorRecord(dave)
+	require.Equal(t, "renamed", got.Description.Moniker)
+	require.Equal(t, percent(11), got.PendingCommissionRate)
+	h.requireInvariants(dave)
+
+	h.endBlock()
+	require.Equal(t, percent(10), h.validatorRecord(dave).CommissionRate, "a block that closes no epoch leaves the change pending")
+	h.endEpoch(epoch)
+	require.Empty(t, h.failures)
+	got = h.validatorRecord(dave)
+	require.Equal(t, percent(10), got.CommissionRate, "the end of the epoch it was made in leaves it pending, so that epoch's rewards see the rate in effect")
+	require.True(t, got.CommissionRatePending)
+	require.Empty(t, hooks)
+	require.ErrorIs(t, h.edit(dave, keepDescription, percent(10), new(big.Int)), errCommissionChangePending, "it stays pending through the next epoch")
+	h.requireInvariants(dave)
+	h.endBlock()
+	require.Equal(t, percent(10), h.validatorRecord(dave).CommissionRate, "the next epoch's blocks, and its rewards, see the rate in effect")
+
+	closed := h.time
+	h.endEpoch(epoch + 1)
+	require.Empty(t, h.failures)
+	got = h.validatorRecord(dave)
+	require.Equal(t, percent(11), got.CommissionRate, "the change takes effect at the end of the epoch after the one it was made in")
+	require.Equal(t, closed, got.CommissionUpdateTime, "the update time is when the rate took effect")
+	require.False(t, got.CommissionRatePending)
+	require.Zero(t, got.PendingCommissionRate.Sign())
+	require.Zero(t, got.PendingCommissionEpoch)
+	require.Equal(t, hookLog{
+		"BeforeValidatorModified " + dave.Hex(),
+		"BeforeDelegationCreated " + dave.Hex() + " " + dave.Hex(),
+		"AfterDelegationModified " + dave.Hex() + " " + dave.Hex(),
+	}, hooks, "the rate changes before the staged operations due at the same end, here dave's self-delegation")
+	h.requireInvariants(dave)
+
+	h.time = closed + day - second
+	require.ErrorIs(t, h.edit(dave, keepDescription, percent(12), new(big.Int)), errCommissionUpdateTime, "a day is counted from when the rate took effect")
+	h.time += second
 	require.ErrorIs(t, h.edit(dave, keepDescription, percent(21), new(big.Int)), errCommissionGTMaxRate)
-	require.ErrorIs(t, h.edit(dave, keepDescription, percent(13), new(big.Int)), errCommissionGTMaxChangeRate, "a rise of 2%")
+	require.ErrorIs(t, h.edit(dave, keepDescription, percent(13), new(big.Int)), errCommissionGTMaxChangeRate, "a rise of 2% over the rate in effect")
 	require.NoError(t, h.edit(dave, keepDescription, percent(12), new(big.Int)))
+	h.endCurrentEpoch()
+	h.endCurrentEpoch()
+	require.Equal(t, percent(12), h.validatorRecord(dave).CommissionRate)
 	h.time += day
 	require.NoError(t, h.edit(dave, keepDescription, new(big.Int), new(big.Int)), "a fall is not bounded by the max change rate")
+	h.endCurrentEpoch()
+	h.endCurrentEpoch()
 	require.Zero(t, h.validatorRecord(dave).CommissionRate.Sign())
 
 	require.ErrorIs(t, h.edit(val1, keepDescription, percent(1), new(big.Int)), errCommissionGTMaxRate, "a genesis validator's max rate is zero")
 	h.requireInvariants(dave)
+}
+
+func TestRemovingAValidatorClearsItsPendingCommissionRate(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(10), createArgsFor(dave)))
+	h.time += day
+	require.NoError(t, h.edit(dave, keepDescription, percent(11), new(big.Int)))
+	s := h.store()
+	require.NoError(t, h.staking.removeValidator(h.block(), s, dave, h.validator(dave)))
+	_, ok := s.pendingCommission(dave)
+	require.False(t, ok)
+	require.Zero(t, s.pendingCommissionSet().Len())
+}
+
+func TestAFailingBeforeValidatorModifiedFailsTheBlockThatChangesTheRate(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(10), createArgsFor(dave)))
+	h.time += day
+	errHook := errors.New("hook failed")
+	h.staking.Hooks = failingHook{beforeValidatorModified: errHook}
+	require.NoError(t, h.edit(dave, keepDescription, percent(11), new(big.Int)), "the call does not run the hook")
+	h.endCurrentEpoch()
+
+	block := h.block()
+	block.ClosingEpoch = utils.Some(h.store().currentEpoch())
+	_, err := h.staking.EndBlock(block, h.state)
+	require.ErrorIs(t, err, errHook)
 }
 
 func TestEditValidatorRaisesTheMinimumSelfDelegation(t *testing.T) {
@@ -530,10 +614,6 @@ func TestEditValidatorRejectsBadCalls(t *testing.T) {
 	require.ErrorIs(t, h.call(dave, callOpts{readOnly: true}, EditValidatorMethod, keepDescription, keepCommissionRate, new(big.Int)), errStaticCall)
 	require.ErrorIs(t, h.call(dave, callOpts{delegateCall: true}, EditValidatorMethod, keepDescription, keepCommissionRate, new(big.Int)), errDelegateCall)
 
-	h.time += day
-	errHook := errors.New("hook failed")
-	h.staking.Hooks = failingHook{beforeValidatorModified: errHook}
-	require.ErrorIs(t, h.edit(dave, Description{Moniker: "renamed"}, percent(11), new(big.Int)), errHook, "a failing hook fails the call")
 	require.Equal(t, before, h.validatorRecord(dave), "nothing changes")
 	h.requireInvariants(dave)
 }
