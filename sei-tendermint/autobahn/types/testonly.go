@@ -93,7 +93,7 @@ func GenSignedValidatorAddrAnnouncement(rng utils.Rng) *Signed[ValidatorAddrAnno
 		NodeKey: node.Public(),
 		Version: rng.Uint64(),
 		HostPort: tcp.HostPort{
-			Hostname: utils.GenString(rng, 1+rng.Intn(maxHostnameLen)),
+			Hostname: utils.GenString(rng, 1+rng.Intn(tcp.MaxHostnameLen)),
 			Port:     utils.Clamp[uint16](1 + rng.Intn(math.MaxUint16)),
 		},
 	}

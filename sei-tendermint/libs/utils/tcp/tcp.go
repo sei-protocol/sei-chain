@@ -12,8 +12,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb"
 )
 
 type call struct {
@@ -138,6 +140,9 @@ func Dial(ctx context.Context, addr netip.AddrPort) (Conn, error) {
 	}, nil
 }
 
+// MaxHostnameLen is the longest DNS name, in bytes, a HostPort may carry.
+const MaxHostnameLen = 253
+
 type HostPort struct {
 	Hostname string
 	Port     uint16
@@ -188,6 +193,39 @@ func (hp HostPort) Resolve(ctx context.Context) ([]netip.AddrPort, error) {
 		addrs[i] = netip.AddrPortFrom(ip, hp.Port)
 	}
 	return addrs, nil
+}
+
+// HostPortConv is a protobuf converter for HostPort.
+var HostPortConv = protoutils.Conv[HostPort, *pb.HostPort]{
+	Encode: func(hp HostPort) *pb.HostPort {
+		return &pb.HostPort{
+			Hostname: new(hp.Hostname),
+			Port:     new(uint32(hp.Port)),
+		}
+	},
+	Decode: func(p *pb.HostPort) (HostPort, error) {
+		if p.Hostname == nil {
+			return HostPort{}, fmt.Errorf("hostname: missing")
+		}
+		if p.Port == nil {
+			return HostPort{}, fmt.Errorf("port: missing")
+		}
+		port, ok := utils.SafeCast[uint16](*p.Port)
+		if !ok {
+			return HostPort{}, fmt.Errorf("port: %d out of range", *p.Port)
+		}
+		hp := HostPort{Hostname: *p.Hostname, Port: port}
+		if hp.Hostname == "" {
+			return HostPort{}, fmt.Errorf("hostname: empty")
+		}
+		if len(hp.Hostname) > MaxHostnameLen {
+			return HostPort{}, fmt.Errorf("hostname: %d bytes exceeds %d", len(hp.Hostname), MaxHostnameLen)
+		}
+		if hp.Port == 0 {
+			return HostPort{}, fmt.Errorf("port: zero")
+		}
+		return hp, nil
+	},
 }
 
 type Listener struct {

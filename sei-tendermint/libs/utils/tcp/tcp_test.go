@@ -3,11 +3,16 @@ package tcp
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/netip"
+	"strings"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb"
 )
 
 func TestTestReservePort(t *testing.T) {
@@ -59,6 +64,37 @@ func TestTestReservePort(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+		})
+	}
+}
+
+func TestHostPortConvRoundTrips(t *testing.T) {
+	for _, hp := range []HostPort{
+		{Hostname: "example.com", Port: 26656},
+		{Hostname: "127.0.0.1", Port: 1},
+		{Hostname: "::1", Port: math.MaxUint16},
+		{Hostname: strings.Repeat("h", MaxHostnameLen), Port: math.MaxUint16},
+	} {
+		require.NoError(t, HostPortConv.Test(hp))
+	}
+}
+
+func TestHostPortConvRejectsInvalidFields(t *testing.T) {
+	valid := HostPortConv.Encode(HostPort{Hostname: "example.com", Port: 26656})
+	for name, mutate := range map[string]func(*pb.HostPort){
+		"missing hostname": func(p *pb.HostPort) { p.Hostname = nil },
+		"missing port":     func(p *pb.HostPort) { p.Port = nil },
+		"empty hostname":   func(p *pb.HostPort) { p.Hostname = new("") },
+		"long hostname":    func(p *pb.HostPort) { p.Hostname = new(strings.Repeat("h", MaxHostnameLen+1)) },
+		"zero port":        func(p *pb.HostPort) { p.Port = new(uint32(0)) },
+		"overflow port":    func(p *pb.HostPort) { p.Port = new(uint32(math.MaxUint16 + 1)) },
+		"maximum port":     func(p *pb.HostPort) { p.Port = new(uint32(math.MaxUint32)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := protoutils.Clone(valid)
+			mutate(p)
+			_, err := HostPortConv.Decode(p)
+			require.Error(t, err)
 		})
 	}
 }
