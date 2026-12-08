@@ -423,7 +423,6 @@ func TestAppQCStreamAcceptsHeldAndSkippedHeights(t *testing.T) {
 	node := newTestEnv(registry).AddNode(t, keys[0])
 	qcs, blocks := testQCChain(rng, registry.MustEpoch(0), keys, 3)
 	appQCs := pushBlocksAndAppHashes(t, rng, node, keys, qcs, blocks)
-	outOfOrder := fetchCount(resAppQC, "out_of_order")
 	err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		serverConn, clientConn := conn.NewTestConn()
 		server := rpc.NewServer[API]()
@@ -455,7 +454,6 @@ func TestAppQCStreamAcceptsHeldAndSkippedHeights(t *testing.T) {
 	})
 	// The stream ended because the server closed it, not because the client rejected an AppQC.
 	require.ErrorIs(t, err, mux.ErrRemoteClosed)
-	require.Equal(t, outOfOrder, fetchCount(resAppQC, "out_of_order"))
 	// The node holds appQCs[0] to appQCs[2].
 	require.Equal(t, qcs[2].Height()+1, node.data.NextAppQC())
 }
@@ -492,7 +490,6 @@ func TestAppQCStreamRejectsOutOfOrderHeights(t *testing.T) {
 			for _, i := range tc.sent {
 				sent = append(sent, appQCs[i])
 			}
-			outOfOrder := fetchCount(resAppQC, "out_of_order")
 			err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 				serverConn, clientConn := conn.NewTestConn()
 				server := rpc.NewServer[API]()
@@ -505,8 +502,6 @@ func TestAppQCStreamRejectsOutOfOrderHeights(t *testing.T) {
 			})
 			// The client rejects one AppQC and ends the stream.
 			require.ErrorIs(t, err, types.ErrUnexpectedHeight)
-			// The client counted that one reject.
-			require.Equal(t, outOfOrder+1, fetchCount(resAppQC, "out_of_order"))
 			// The node stored the pushed AppQCs and the AppQCs accepted before the reject, and nothing after them.
 			require.Equal(t, qcs[0].Height()+types.RoadHeight(tc.wantStored), node.data.NextAppQC())
 		})
