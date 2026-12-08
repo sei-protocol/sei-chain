@@ -18,11 +18,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-// gigaAddrString formats a dial address as node key @ host:port.
-func gigaAddrString(a atypes.ValidatorAddr) string {
-	return fmt.Sprintf("%v@%v", a.NodeKey, a.HostPort)
-}
-
 // GigaRouterCommonConfig is the slice of giga config shared by both
 // validator and fullnode constructors.
 type GigaRouterCommonConfig struct {

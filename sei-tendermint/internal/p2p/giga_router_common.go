@@ -225,13 +225,6 @@ func (r *GigaRouterCommon) dialAndRunConn(
 // in the committee.
 type committeeMemberTask func(ctx context.Context, validator atypes.PublicKey, addr atypes.ValidatorAddr) error
 
-// memberSession is a committee member's cancellable task session.
-type memberSession struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	addr   atypes.ValidatorAddr
-}
-
 // validatorAddr returns the dial address of a validator: the configured address if its node is a
 // persistent peer, otherwise the gossiped address, otherwise the configured address.
 func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (atypes.ValidatorAddr, bool) {
@@ -249,151 +242,157 @@ func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (atypes.Val
 	return configured, hasConfigured
 }
 
-// pacedSessionStart returns when a member's new session may begin its tasks: interval after the
-// member's previous session began (the zero time if none), or that session's own start if it has
-// not begun yet.
-func pacedSessionStart(prev, now time.Time, interval time.Duration) time.Time {
-	if prev.After(now) {
-		return prev
+// memberEpochs returns the epochs of anchor whose members runPerCommitteeMember serves.
+func memberEpochs(anchor data.Anchor, currentCommitteeOnly bool) []*atypes.Epoch {
+	if currentCommitteeOnly {
+		return []*atypes.Epoch{anchor.NextHeightEpoch()}
 	}
-	if next := prev.Add(interval); next.After(now) {
-		return next
-	}
-	return now
+	return anchor.Epochs[:]
 }
 
-// stopStaleSessions stops sessions for validators outside epochs or dialing an
-// address that is no longer current.
-func (r *GigaRouterCommon) stopStaleSessions(
-	ctx context.Context,
-	live map[atypes.PublicKey]*memberSession,
-	epochs []*atypes.Epoch,
-) error {
-	kept := func(validator atypes.PublicKey) bool {
-		for _, ep := range epochs {
-			if ep.Committee().HasReplica(validator) {
+// hasLane reports whether any epoch in epochs includes lane.
+func hasLane(epochs []*atypes.Epoch, lane atypes.LaneID) bool {
+	for _, ep := range epochs {
+		if ep == nil || !ep.Committee().HasReplica(lane.Validator) {
+			continue
+		}
+		for l := range ep.Committee().Lanes().All() {
+			if l == lane {
 				return true
 			}
 		}
-		return false
 	}
-	var stale []*memberSession
-	// Cancel every stale session before waiting for any of them.
-	for validator, session := range live {
-		if kept(validator) {
-			if addr, ok := r.validatorAddr(validator); ok && session.addr == addr {
-				continue
-			}
-		}
-		session.cancel()
-		stale = append(stale, session)
-		delete(live, validator)
-	}
-	for _, session := range stale {
-		if _, _, err := utils.RecvOrClosed(ctx, session.done); err != nil {
-			return err
-		}
-	}
-	return nil
+	return false
 }
 
 // runPerCommitteeMember runs tasks for each reachable member of the Anchor
 // epochs, or of the commit epoch when currentCommitteeOnly is set.
 func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		live := map[atypes.PublicKey]*memberSession{}
-		// unaddressed holds the members the previous pass reported as having no known address. Each pass
-		// replaces it with the members still without one, so a member that left the epochs is forgotten.
-		unaddressed := map[atypes.PublicKey]struct{}{}
-		// sessionStart holds when each member's latest session began, or is due to begin, its tasks.
-		sessionStart := map[atypes.PublicKey]time.Time{}
-		// End all sessions before the scope waits for them.
-		defer func() {
-			for _, session := range live {
-				session.cancel()
-			}
-		}()
+		spawned := map[atypes.LaneID]struct{}{}
 		// Anchor is republished on every persist batch, so the wait compares
 		// the epoch indices it depends on rather than the Anchor value.
 		epochOf := func(a data.Anchor) atypes.EpochIndex { return a.Epochs[0].EpochIndex() }
 
 		for ctx.Err() == nil {
-			addrSub := r.validatorAddrs.Subscribe()
-			addrs := addrSub.Load()
 			anchor := r.data.Anchor().Load()
 			commitEpoch := anchor.NextHeightEpoch()
 			// A member of Epochs[0] may hold the only copy of a lane block, or of
 			// the headers a CommitQC needs. Epochs[1] is the next committee while
 			// the commit epoch is Epochs[0].
-			epochs := anchor.Epochs[:]
-			if currentCommitteeOnly {
-				epochs = []*atypes.Epoch{commitEpoch}
-			}
-			if err := r.stopStaleSessions(ctx, live, epochs); err != nil {
-				return err
-			}
+			epochs := memberEpochs(anchor, currentCommitteeOnly)
 			// Gossiped addresses are kept only for Anchor members, so entries for
 			// departed members are dropped even when no session was ever started.
-			// The Anchor is read when DropNonMembers runs, not the one this pass started with: stopStaleSessions
-			// may have waited while the Anchor moved, and Receive admits against the Anchor at its own time.
 			r.validatorAddrs.DropNonMembers()
-			now := time.Now()
-			// Bounds the map to starts within the last DialInterval, so departed members do not
-			// accumulate. pacedSessionStart gives the same answer without these entries.
-			for validator, start := range sessionStart {
-				if !start.Add(r.cfg.DialInterval).After(now) {
-					delete(sessionStart, validator)
+			for lane := range spawned {
+				if !hasLane(epochs, lane) {
+					delete(spawned, lane)
 				}
 			}
-			stillUnaddressed := map[atypes.PublicKey]struct{}{}
 			for _, ep := range epochs {
 				for lane := range ep.Committee().Lanes().All() {
-					validator := lane.Validator
-					if _, ok := live[validator]; ok {
+					if _, ok := spawned[lane]; ok {
 						continue
 					}
-					addr, ok := r.validatorAddr(validator)
-					if !ok {
-						if _, reported := unaddressed[validator]; !reported {
-							logger.Warn("committee member has no known address; not dialing yet", "validator", validator)
-						}
-						stillUnaddressed[validator] = struct{}{}
-						continue
-					}
-					taskCtx, cancel := context.WithCancel(ctx)
-					done := make(chan struct{})
-					live[validator] = &memberSession{cancel: cancel, done: done, addr: addr}
-					// A member can announce a new address faster than DialInterval, and every node would
-					// otherwise dial the announced host at once. A session stopped before it begins hands
-					// its slot to the next, so the schedule does not drift.
-					startAt := pacedSessionStart(sessionStart[validator], now, r.cfg.DialInterval)
-					sessionStart[validator] = startAt
-					s.SpawnNamed(gigaAddrString(addr), func() error {
-						defer close(done)
-						return utils.IgnoreCancel(scope.Run(taskCtx, func(ctx context.Context, ms scope.Scope) error {
-							// A session stopped while it waits never dials.
-							if err := utils.SleepUntil(ctx, startAt); err != nil {
-								return err
-							}
-							for _, task := range tasks {
-								ms.Spawn(func() error { return task(ctx, validator, addr) })
-							}
-							return nil
-						}))
+					spawned[lane] = struct{}{}
+					s.SpawnNamed(lane.Validator.String(), func() error {
+						return r.runCommitteeMember(ctx, lane, currentCommitteeOnly, tasks...)
 					})
 				}
 			}
-			unaddressed = stillUnaddressed
-			if err := utils.WaitAny(ctx, func() bool {
-				return r.data.Anchor().Load().NextHeightEpoch().EpochIndex() != commitEpoch.EpochIndex() ||
-					epochOf(r.data.Anchor().Load()) != epochOf(anchor) ||
-					!addrSub.Load().Same(addrs)
-			}, r.data.Anchor(), addrSub); err != nil {
+			if _, err := r.data.Anchor().Wait(ctx, func(a data.Anchor) bool {
+				return a.NextHeightEpoch().EpochIndex() != commitEpoch.EpochIndex() ||
+					epochOf(a) != epochOf(anchor)
+			}); err != nil {
 				return err
 			}
 		}
 		return ctx.Err()
 	})
+}
+
+// runCommitteeMember runs tasks for lane until lane leaves the served epochs,
+// restarting tasks when the member's dial address changes and pacing restarts
+// by DialInterval.
+func (r *GigaRouterCommon) runCommitteeMember(ctx context.Context, lane atypes.LaneID, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
+	return utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error {
+			if _, err := r.data.Anchor().Wait(ctx, func(a data.Anchor) bool {
+				return !hasLane(memberEpochs(a, currentCommitteeOnly), lane)
+			}); err != nil {
+				return err
+			}
+			s.Cancel(nil)
+			return nil
+		})
+		addrSub := r.validatorAddrs.Subscribe()
+		var nextStart time.Time
+		unaddressedLogged := false
+		inEpochs := func() bool {
+			return hasLane(memberEpochs(r.data.Anchor().Load(), currentCommitteeOnly), lane)
+		}
+		for ctx.Err() == nil {
+			if !inEpochs() {
+				return nil
+			}
+			addr, ok := r.validatorAddr(lane.Validator)
+			if !ok {
+				if !unaddressedLogged {
+					logger.Warn("committee member has no known address; not dialing yet", "validator", lane.Validator)
+					unaddressedLogged = true
+				}
+				if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+					_, ok := r.validatorAddr(lane.Validator)
+					return ok
+				}); err != nil {
+					return err
+				}
+				continue
+			}
+			unaddressedLogged = false
+			if err := utils.SleepUntil(ctx, nextStart); err != nil {
+				return err
+			}
+			if !inEpochs() {
+				return nil
+			}
+			// Re-read the address after sleeping so rapid flips settle on the latest one.
+			addr, ok = r.validatorAddr(lane.Validator)
+			if !ok {
+				continue
+			}
+			nextStart = time.Now().Add(r.cfg.DialInterval)
+			addrChanged := false
+			if err := utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, ms scope.Scope) error {
+				ms.SpawnBg(func() error {
+					if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+						cur, ok := r.validatorAddr(lane.Validator)
+						return !ok || cur != addr
+					}); err != nil {
+						return err
+					}
+					addrChanged = true
+					ms.Cancel(nil)
+					return nil
+				})
+				for _, task := range tasks {
+					ms.Spawn(func() error { return task(ctx, lane.Validator, addr) })
+				}
+				return nil
+			})); err != nil {
+				return err
+			}
+			if !addrChanged {
+				if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+					cur, ok := r.validatorAddr(lane.Validator)
+					return !ok || cur != addr
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		return ctx.Err()
+	}))
 }
 
 // runUntilMembershipChange runs f until validator leaves all Anchor epochs.

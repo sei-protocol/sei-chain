@@ -1382,8 +1382,8 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 	}
 }
 
-// DropNonMembers reads the Anchor when it runs: a member admitted while a pass waits in stopStaleSessions
-// survives that pass's DropNonMembers, even though the pass began under an Anchor that did not admit it.
+// DropNonMembers reads the Anchor when it runs: a member admitted after a pass starts survives that
+// pass's DropNonMembers, even though the pass began under an Anchor that did not admit it.
 func TestGigaRouterCommon_RetainReadsAnchorAtRetain(t *testing.T) {
 	rng := utils.TestRng()
 	a := atypes.GenSecretKey(rng)

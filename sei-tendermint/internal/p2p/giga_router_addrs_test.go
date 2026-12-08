@@ -236,23 +236,6 @@ func TestGigaRouterCommon_RunPerCommitteeMemberPacesRedials(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestPacedSessionStart(t *testing.T) {
-	now := time.Now()
-	const interval = 10 * time.Second
-	for name, tc := range map[string]struct{ prev, want time.Time }{
-		"no previous session":                  {prev: time.Time{}, want: now},
-		"previous began long ago":              {prev: now.Add(-time.Hour), want: now},
-		"previous began just now":              {prev: now.Add(-time.Second), want: now.Add(9 * time.Second)},
-		"previous began exactly one interval":  {prev: now.Add(-interval), want: now},
-		"previous has not begun, slot passes":  {prev: now.Add(3 * time.Second), want: now.Add(3 * time.Second)},
-		"previous begins now, next is delayed": {prev: now, want: now.Add(interval)},
-	} {
-		t.Run(name, func(t *testing.T) {
-			require.Equal(t, tc.want, pacedSessionStart(tc.prev, now, interval))
-		})
-	}
-}
-
 // testPublishingRouter returns a validator router that publishes key's announcement of nodeKey at hp into table.
 func testPublishingRouter(t *testing.T, state *data.State, table *giga.ValidatorAddrs, key atypes.SecretKey, nodeKey NodeSecretKey, hp tcp.HostPort) *gigaValidatorRouter {
 	t.Helper()

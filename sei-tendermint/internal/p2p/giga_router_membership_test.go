@@ -26,6 +26,7 @@ type joinTestNode struct {
 	epochs   *settledEpochs
 	addrs    *giga.ValidatorAddrs
 	router   *GigaRouterCommon
+	dialing  utils.Watch[map[atypes.PublicKey]int]
 }
 
 // newJoinTestNode returns a member node whose Anchor starts at ep and whose configured book is book.
@@ -42,6 +43,7 @@ func newJoinTestNode(t *testing.T, cfg *testNodeCfg, ep *atypes.Epoch, book map[
 		listener: listener,
 		epochs:   epochs,
 		addrs:    addrs,
+		dialing:  utils.NewWatch(map[atypes.PublicKey]int{}),
 		router: &GigaRouterCommon{
 			cfg: &GigaRouterCommonConfig{
 				DialInterval:    100 * time.Millisecond,
@@ -119,6 +121,16 @@ func (n *joinTestNode) serveConn(ctx context.Context, c tcp.Conn) error {
 // dialMember keeps an outbound connection to validator at addr. A dial that ends is retried after
 // DialInterval, or sooner once the node's Anchor or address table has changed since the attempt began.
 func (n *joinTestNode) dialMember(ctx context.Context, validator atypes.PublicKey, addr atypes.ValidatorAddr) error {
+	for m, ctrl := range n.dialing.Lock() {
+		m[validator]++
+		ctrl.Updated()
+	}
+	defer func() {
+		for m, ctrl := range n.dialing.Lock() {
+			m[validator]--
+			ctrl.Updated()
+		}
+	}()
 	for {
 		anchor := n.epochs.state.Anchor().Load()
 		snapshot := n.addrs.Subscribe().Load()
@@ -226,10 +238,15 @@ func TestGigaRouter_MemberJoinsAndLeavesOverTCP(t *testing.T) {
 		for _, n := range []*joinTestNode{nodeA, nodeB, nodeC} {
 			n.epochs.store(ep4)
 		}
-		// A and C drop B's entry, and the sessions to B are stopped before that entry is dropped.
+		// A and C drop B's entry and stop their sessions to B.
 		for _, n := range []*joinTestNode{nodeA, nodeC} {
 			if err := n.waitHeld(ctx, b, false); err != nil {
 				return err
+			}
+			for m, ctrl := range n.dialing.Lock() {
+				if err := ctrl.WaitUntil(ctx, func() bool { return m[b] == 0 }); err != nil {
+					return fmt.Errorf("after leave: %w", err)
+				}
 			}
 			if err := n.expectConnected(b, false); err != nil {
 				return fmt.Errorf("after leave: %w", err)
