@@ -12,7 +12,11 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/sei-protocol/sei-chain/app/retiredauthz"
+	"github.com/sei-protocol/sei-chain/precompiles"
+	"github.com/sei-protocol/sei-chain/precompiles/p256"
+	putils "github.com/sei-protocol/sei-chain/precompiles/utils"
 	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
 	kmultisig "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/multisig"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/secp256k1"
@@ -30,6 +34,7 @@ import (
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/testutil/processblock"
 	"github.com/sei-protocol/sei-chain/upgradetest"
+	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,16 +50,24 @@ import (
 // proposal that disables MsgSend once v6.9 has run, and the upgrade on a live
 // chain that holds a grant.
 //
-// The v6.9 binary also runs Osaka and Sei's Amsterdam subset. Both are binary
-// constants rather than height-gated, so they switch on when validators restart
-// on v6.9 at the upgrade height. The cross-version test runs an Osaka opcode
-// (CLZ) and a Sei Amsterdam opcode (DUPN) on the same node before and after.
+// The handler also activates Sei's Amsterdam subset, and Osaka with it, by
+// recording the upgrade block's time as its EVM fork activation time. v6.8
+// records none, so the v6.9 binary runs blocks before the upgrade under Prague rules.
+// The in-process test requires CLZ and DUPN to be refused before the handler and
+// to run after it; the cross-version test runs both opcodes on the same node
+// before and after.
+//
+// The v6.9 binary also retires Sei's P256 precompile at 0x…1011, which Osaka's
+// P256VERIFY at 0x…100 replaces. 0x…1011 keeps its ABI and reverts every call,
+// and a call without value gets a reason that names 0x…100. The retirement is a
+// binary constant too. The cross-version test verifies the same signature at
+// both addresses before and after.
 //
 // The v6.9 binary also refuses to store a multisig public key on an account that
 // has none, so a native multisig that has never signed cannot send its first
 // transaction, while one whose key is already stored keeps signing. The Solo
 // precompile likewise refuses a claim signed by a multisig whose key is not
-// stored. The refusal is a binary constant too. The cross-version test registers
+// stored. The refusal is a binary constant. The cross-version test registers
 // a multisig on v6.8 and has it sign again on v6.9, where a second multisig,
 // funded on v6.8 but never used, is refused.
 
@@ -101,6 +114,31 @@ var (
 	v69ClzResult  = common.LeftPadBytes([]byte{0xff}, 32)
 	v69DupnResult = common.LeftPadBytes([]byte{0x2a}, 32)
 )
+
+var (
+	// v69SeiP256Address is Sei's P256 precompile, which v6.9 retires.
+	v69SeiP256Address = common.HexToAddress(p256.P256VerifyAddress)
+	// v69P256VerifyAddress is Osaka's P256VERIFY precompile (EIP-7951).
+	v69P256VerifyAddress = common.BytesToAddress([]byte{0x01, 0x00})
+	// v69P256Signature is CallP256Verify from go-ethereum's
+	// core/vm/testdata/precompiles/p256Verify.json, in P256VERIFY's input layout.
+	v69P256Signature = hexutil.MustDecode("0x4cee90eb86eaa050036147a12d49004b6b9c72bd725d39d4785011fe190f0b4da73bd4903f0ce3b639bbbf6e8e80d16931ff4bcf5993d58468e8fb19086e8cac36dbcd03009df8c59286b162af3bd7fcc0450c9aa81be5d10d312af6c66b1d604aebd3099c618202fcfe16ae7770b0c49ab5eadf74b754204a3bb6060e44eff37618b065f9832de4ca6ca971a7a1adc826d0f7c00181a5fb2ddf79ae00b4e10e")
+	// v69P256Valid is the word a P256 verifier returns for a valid signature.
+	v69P256Valid = common.LeftPadBytes([]byte{1}, 32)
+)
+
+// v69SeiP256Call returns the calldata of a verify call to Sei's P256 precompile
+// with v69P256Signature, and the response v6.8 returns for it.
+func v69SeiP256Call(t *testing.T) (input, verified []byte) {
+	t.Helper()
+	precompile, err := p256.NewPrecompile(&putils.EmptyKeepers{})
+	require.NoError(t, err)
+	input, err = precompile.ABI.Pack("verify", v69P256Signature)
+	require.NoError(t, err)
+	verified, err = precompile.ABI.Methods["verify"].Outputs.Pack(v69P256Valid)
+	require.NoError(t, err)
+	return input, verified
+}
 
 // v69PushZeros returns n PUSH1 0 instructions.
 func v69PushZeros(n int) []byte {
@@ -171,6 +209,16 @@ func seedV68Params(t *testing.T, a *processblock.App) {
 	a.Ctx().KVStore(a.GetKey(paramstypes.StoreKey)).Delete(v69DisabledMsgTypeURLsKey)
 }
 
+// seedV68EVMForks removes the EVM fork activation times genesis records, which v6.8
+// does not record. Like every write through the harness context, it must happen
+// before the chain's first block.
+func seedV68EVMForks(t *testing.T, a *processblock.App) {
+	t.Helper()
+	for _, evmFork := range evmtypes.RecordedEVMForks {
+		a.EvmKeeper.PrefixStore(a.Ctx(), evmtypes.EVMForkActivationTimePrefix).Delete([]byte(evmFork))
+	}
+}
+
 func v69StoreEntries(t *testing.T, store sdk.KVStore) map[string][]byte {
 	t.Helper()
 	iterator := store.Iterator(nil, nil)
@@ -196,39 +244,75 @@ func TestV69UnupgradedBinaryHaltsAtPlanHeight(t *testing.T) {
 	require.Panics(t, func() { a.RunBlock(nil) })
 }
 
-// TestV69RunsOsakaAndSeiAmsterdamOpcodes runs CLZ and DUPN on the v6.9 binary
-// after the upgrade.
+// TestV69RunsOsakaAndSeiAmsterdamOpcodes requires the v6.9 binary to refuse CLZ
+// and DUPN on a v6.8 chain before the upgrade, as v6.8 does, and to run them
+// from the upgrade block on.
 func TestV69RunsOsakaAndSeiAmsterdamOpcodes(t *testing.T) {
 	a := newV69Chain(t)
+	seedV68EVMForks(t, a)
 	clz := common.HexToAddress("0x00000000000000000000000000000000006969c1")
 	dupn := common.HexToAddress("0x00000000000000000000000000000000006969d1")
 	a.EvmKeeper.SetCode(a.Ctx(), clz, v69ClzCode)
 	a.EvmKeeper.SetCode(a.Ctx(), dupn, v69DupnCode)
 	a.RunBlock([]signing.Tx{})
-	applyV69ToCommitStore(t, a)
-	a.RunBlock([]signing.Tx{})
-
 	caller := a.NewAccount()
-	for name, want := range map[string]struct {
+	opcodes := map[string]struct {
 		addr   common.Address
 		result []byte
 	}{
 		"CLZ":  {clz, v69ClzResult},
 		"DUPN": {dupn, v69DupnResult},
-	} {
+	}
+	// An undefined opcode consumes the whole gas limit, which the keeper
+	// reports by panicking out of gas.
+	call := func(addr common.Address) (ret []byte, err error) {
+		ctx := a.Ctx().WithGasMeter(sdk.NewGasMeter(10_000_000, 1, 1))
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("%v", r)
+			}
+		}()
+		return a.EvmKeeper.StaticCallEVM(ctx, caller, &addr, nil)
+	}
+
+	for name, want := range opcodes {
+		_, err := call(want.addr)
+		require.Error(t, err, "the v6.9 binary runs %s before the upgrade", name)
+	}
+
+	upgradeTime := a.Ctx().BlockTime().Unix()
+	applyV69ToCommitStore(t, a)
+	a.RunBlock([]signing.Tx{})
+	for _, evmFork := range evmtypes.RecordedEVMForks {
+		require.Equal(t, upgradeTime, a.EvmKeeper.GetEVMForkActivationTime(a.Ctx(), evmFork), evmFork)
+	}
+	for name, want := range opcodes {
 		t.Run(name, func(t *testing.T) {
-			// An undefined opcode consumes the whole gas limit, which the keeper
-			// reports by panicking out of gas.
-			ctx := a.Ctx().WithGasMeter(sdk.NewGasMeter(10_000_000, 1, 1))
-			var ret []byte
-			var err error
-			require.NotPanics(t, func() {
-				ret, err = a.EvmKeeper.StaticCallEVM(ctx, caller, &want.addr, nil)
-			}, "v6.9 does not run %s", name)
+			ret, err := call(want.addr)
 			require.NoError(t, err, "v6.9 does not run %s", name)
 			require.Equal(t, want.result, ret)
 		})
 	}
+}
+
+// TestV69RetiresTheP256Precompile calls Sei's P256 precompile and Osaka's
+// P256VERIFY with the same valid signature on the v6.9 binary after the upgrade.
+func TestV69RetiresTheP256Precompile(t *testing.T) {
+	a := newV69Chain(t)
+	// The harness builds the app without Sei's custom precompiles.
+	a.EvmKeeper.SetCustomPrecompiles(precompiles.GetCustomPrecompiles(a.GetPrecompileKeepers()))
+	a.RunBlock([]signing.Tx{})
+	applyV69ToCommitStore(t, a)
+	a.RunBlock([]signing.Tx{})
+
+	caller := a.NewAccount()
+	ctx := a.Ctx().WithGasMeter(sdk.NewGasMeter(10_000_000, 1, 1))
+	input, _ := v69SeiP256Call(t)
+	_, err := a.EvmKeeper.StaticCallEVM(ctx, caller, &v69SeiP256Address, input)
+	require.ErrorIs(t, err, vm.ErrExecutionReverted, "v6.9 still runs the P256 precompile at 0x…1011")
+	ret, err := a.EvmKeeper.StaticCallEVM(ctx, caller, &v69P256VerifyAddress, v69P256Signature)
+	require.NoError(t, err)
+	require.Equal(t, v69P256Valid, ret, "v6.9 does not verify the signature at 0x…100")
 }
 
 // TestV69ChangesOnlyTheAuthzAndParamsModuleVersions applies v6.9 to the version
@@ -461,7 +545,8 @@ func TestV69CrossVersion(t *testing.T) {
 
 // seedV68State records the v6.8 version map, which carries authz and params at
 // consensus version 2, requires v6.8 not to store the disabled message type
-// URLs, requires v6.8 to refuse CLZ and DUPN, has the admin account grant
+// URLs, requires v6.8 to refuse CLZ and DUPN, to verify a P256 signature at
+// 0x…1011 and to serve nothing at 0x…100, has the admin account grant
 // node_admin a send authorization that v6.8 serves, funds the registered and
 // unregistered multisigs, and has the registered one send its first
 // transaction, which stores its key.
@@ -477,9 +562,17 @@ func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 	chain.Record(t, "module_versions", versions)
 
 	for name, code := range map[string][]byte{"CLZ": v69ClzCode, "DUPN": v69DupnCode} {
-		_, callErr := v69EthCallCreate(t, chain, code)
+		_, callErr := v69EthCall(t, chain, nil, code)
 		require.Contains(t, callErr, "invalid opcode", "v6.8 runs %s", name)
 	}
+
+	seiP256Input, seiP256Verified := v69SeiP256Call(t)
+	result, callErr := v69EthCall(t, chain, &v69SeiP256Address, seiP256Input)
+	require.Empty(t, callErr, "v6.8 refuses the P256 precompile call")
+	require.Equal(t, seiP256Verified, result, "v6.8 does not verify the signature at 0x…1011")
+	result, callErr = v69EthCall(t, chain, &v69P256VerifyAddress, v69P256Signature)
+	require.Empty(t, callErr, "v6.8 refuses the P256VERIFY call")
+	require.Empty(t, result, "v6.8 already serves P256VERIFY at 0x…100")
 
 	granter := chain.KeyAddress(t, "sei-node-0", "admin")
 	grantee := chain.KeyAddress(t, "sei-node-0", "node_admin")
@@ -520,8 +613,10 @@ func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 // every validator, the authz version-map entry, store, and query command to be
 // gone, params to be at consensus version 3 with nothing else in the version map
 // changed, the disabled message type URLs to be stored as an empty list, CLZ and
-// DUPN to run, a bank send to succeed, the registered multisig to send again,
-// and CheckTx to refuse the unregistered multisig's first transaction.
+// DUPN to run, 0x…1011 to revert the P256 signature with the retirement reason
+// while 0x…100 verifies it, a bank send to succeed, the registered multisig to
+// send again, and CheckTx to refuse the unregistered multisig's first
+// transaction.
 func verifyV69State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Equal(t, v69UpgradeName, chain.UpgradeName(t))
 
@@ -565,10 +660,17 @@ func verifyV69State(t *testing.T, chain *upgradetest.CrossVersion) {
 		"CLZ":  {v69ClzCode, v69ClzResult},
 		"DUPN": {v69DupnCode, v69DupnResult},
 	} {
-		result, callErr := v69EthCallCreate(t, chain, want.code)
+		result, callErr := v69EthCall(t, chain, nil, want.code)
 		require.Empty(t, callErr, "v6.9 does not run %s", name)
 		require.Equal(t, want.result, result, "%s result", name)
 	}
+
+	seiP256Input, _ := v69SeiP256Call(t)
+	_, callErr := v69EthCall(t, chain, &v69SeiP256Address, seiP256Input)
+	require.Contains(t, callErr, p256.ErrP256PrecompileRetired.Error(), "v6.9 still runs the P256 precompile at 0x…1011")
+	p256Result, callErr := v69EthCall(t, chain, &v69P256VerifyAddress, v69P256Signature)
+	require.Empty(t, callErr, "v6.9 refuses the P256VERIFY call")
+	require.Equal(t, v69P256Valid, p256Result, "v6.9 does not verify the signature at 0x…100")
 
 	receiverBefore := v69UseiBalance(t, chain, v69PostUpgradeBankReceiver.String())
 	chain.RequireDeliverTxSuccess(t, "v6.9 bank send", chain.Seid(v69KeyringPassword,
@@ -704,16 +806,20 @@ func v69MultisigSend(t *testing.T, chain *upgradetest.CrossVersion, name string)
 	return chain.Seid(signed, "tx", "broadcast", "-", "--broadcast-mode", "sync", "--output", "json")
 }
 
-// v69EthCallCreate simulates a contract creation with code as its initcode over
-// the validator's EVM RPC. It returns the returned bytes, or the RPC error
-// message when the call fails.
-func v69EthCallCreate(t *testing.T, chain *upgradetest.CrossVersion, code []byte) ([]byte, string) {
+// v69EthCall simulates a call of to with data over the validator's EVM RPC, or a
+// contract creation with data as its initcode when to is nil. It returns the
+// returned bytes, or the RPC error message when the call fails.
+func v69EthCall(t *testing.T, chain *upgradetest.CrossVersion, to *common.Address, data []byte) ([]byte, string) {
 	t.Helper()
+	call := map[string]string{"data": hexutil.Encode(data), "gas": "0x100000"}
+	if to != nil {
+		call["to"] = to.Hex()
+	}
 	request, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
 		"method":  "eth_call",
-		"params":  []any{map[string]string{"data": hexutil.Encode(code), "gas": "0x100000"}, "latest"},
+		"params":  []any{call, "latest"},
 	})
 	require.NoError(t, err)
 	result := chain.Binary("", "curl", "-s", "-X", "POST",
