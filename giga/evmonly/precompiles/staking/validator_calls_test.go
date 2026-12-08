@@ -599,6 +599,22 @@ func TestEditValidatorRaisesTheMinimumSelfDelegation(t *testing.T) {
 	h.requireInvariants(alice, dave)
 }
 
+func TestANewMinimumSelfDelegationCountsStakeStagedToLeave(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.NoError(t, h.stageCreate(dave, sei(10), createArgsFor(dave)))
+	h.endEpoch(0)
+	h.endEpoch(1)
+	require.NoError(t, h.stageUndelegate(dave, dave, sei(4)))
+
+	require.NoError(t, h.edit(dave, keepDescription, keepCommissionRate, sei(10)), "its tokens still hold the stake staged to leave")
+	require.NoError(t, h.inEffect(nil))
+	v := h.validator(dave)
+	require.Equal(t, sei(6), v.tokens)
+	require.Equal(t, sei(10), v.minSelfDelegation, "nothing enforces the minimum once set")
+	require.False(t, v.jailed)
+	h.requireInvariants(dave)
+}
+
 func TestEditValidatorRejectsBadCalls(t *testing.T) {
 	h := newHarness(t, testParams)
 	require.NoError(t, h.stageCreate(dave, sei(10), createArgsFor(dave)))

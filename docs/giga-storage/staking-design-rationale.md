@@ -483,6 +483,12 @@ calls made during those two epochs paid for both. The `validator` query and the
 `ValidatorEdited` event show the rate in effect beside the pending one and the
 epoch it takes effect at the end of.
 
+A new minimum self-delegation must rise and be at most the validator's tokens,
+as V2 requires, and those tokens still hold stake staged to leave it. Nothing
+enforces the minimum after the call, since a validator is never jailed, so
+checking it net of staged exits would bound nothing: the operator could stage
+an undelegation below it straight after.
+
 `createValidator` is refused while the params precompile's staking param
 `CreateValidatorEnabled` is off, as it is at genesis. A created validator joins
 the committee, but nodes dial only the members their static autobahn config

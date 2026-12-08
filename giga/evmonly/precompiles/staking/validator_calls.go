@@ -273,11 +273,15 @@ func checkNewValidator(op common.Address, pubkey common.Hash, self, minSelf *big
 }
 
 // checkMinSelfDelegationRaise fails unless minSelf is above v's minimum
-// self-delegation and at most its tokens, as x/staking's EditValidator checks.
+// self-delegation and at most its tokens, stake staged to leave v included, as
+// x/staking's EditValidator checks.
 func checkMinSelfDelegationRaise(v validator, minSelf *big.Int) error {
 	if minSelf.Cmp(v.minSelfDelegation) <= 0 {
 		return fmt.Errorf("%w: %s to %s", errMinSelfDelegationDecreased, v.minSelfDelegation, minSelf)
 	}
+	// Nothing enforces the minimum after this call, since a validator is never
+	// jailed, so netting out stake staged to leave v would bound nothing: the
+	// operator could stage an undelegation below the minimum straight after.
 	if minSelf.Cmp(v.tokens) > 0 {
 		return fmt.Errorf("%w: %s, tokens %s", errSelfDelegationBelowMinimum, minSelf, v.tokens)
 	}
