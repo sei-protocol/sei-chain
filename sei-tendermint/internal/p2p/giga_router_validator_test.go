@@ -116,7 +116,6 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 					MaxGasWantedPerBlock:    txGasUsed * maxTxsPerBlock,
 					MaxGasEstimatedPerBlock: txGasUsed * maxTxsPerBlock,
 					MaxTxsPerBlock:          maxTxsPerBlock,
-					MaxTxsPerSecond:         utils.None[uint64](),
 					BlockInterval:           100 * time.Millisecond,
 				},
 			}, cfg.nodeKey, dataState, signer)
@@ -323,7 +322,6 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 			MaxGasWantedPerBlock:    1,
 			MaxGasEstimatedPerBlock: 1,
 			MaxTxsPerBlock:          1,
-			MaxTxsPerSecond:         utils.None[uint64](),
 			BlockInterval:           time.Second,
 		},
 	}, nodeKeys[0], dataState, newTestSigner(1, 0))
