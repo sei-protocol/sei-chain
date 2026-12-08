@@ -106,7 +106,7 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, chainID types.Chai
 	}
 	i.nextCommitQCToPersist = i.roads.next
 	i.advance()
-	if err := i.restoreBlocks(loaded.blocks); err != nil {
+	if err := i.restoreBlocks(chainID, loaded.blocks); err != nil {
 		return nil, err
 	}
 	if qc, ok := i.persistedCommitQC().Get(); ok {
@@ -115,10 +115,10 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, chainID types.Chai
 	return i, nil
 }
 
-// restoreBlocks loads WAL proposals into lane queues. The anchor is persisted
+// restoreBlocks loads WAL proposals of chainID into lane queues. The anchor is persisted
 // first and blocks are written sequentially per lane, so gaps, parent-hash
 // mismatches, and over-capacity indicate corruption or a bug.
-func (i *inner) restoreBlocks(blocks map[types.LaneID][]persist.LoadedBlock) error {
+func (i *inner) restoreBlocks(chainID types.ChainID, blocks map[types.LaneID][]persist.LoadedBlock) error {
 	for lane, ls := range i.lanes {
 		q := ls.blocks
 		for _, b := range blocks[lane] {
@@ -130,6 +130,10 @@ func (i *inner) restoreBlocks(blocks map[types.LaneID][]persist.LoadedBlock) err
 			}
 			if b.Height != q.next {
 				return fmt.Errorf("lane %s: non-contiguous persisted blocks: expected %d, got %d", lane, q.next, b.Height)
+			}
+			// The node votes for a restored block, so a block of another chain must not load.
+			if err := b.Proposal.VerifySig(chainID); err != nil {
+				return fmt.Errorf("lane %s: persisted block %d: %w", lane, b.Height, err)
 			}
 			// We check the parent hash only for the blocks above the anchor, because:
 			// * node can cast LaneVote for the block of the lane without checking the parent hash,

@@ -687,6 +687,7 @@ func TestProduceLocalBlockAfterRestartPreservesParentHash(t *testing.T) {
 		ds := newTestDataState(t, &data.Config{
 			App:              abevm.TestEpochApp(registry),
 			GenesisTimestamp: testGenesisTimestamp,
+			ChainID:          types.TestChainID,
 		})
 		state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds)
 		require.NoError(t, err)
@@ -1539,6 +1540,19 @@ func TestNewStateRejectsAPersistedCommitQCOfAnotherChain(t *testing.T) {
 	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: other})
 	_, err = NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds)
 	types.RequireWrongChainID(t, err, types.TestChainID.String(), other)
+}
+
+func TestNewStateRejectsAPersistedLaneBlockOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 4)
+	lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
+	other := types.OtherTestChainID
+	dir := t.TempDir()
+	persistTestLocalBlocks(t, dir, keys[0], []*types.LaneBlock{types.NewLaneBlock(other, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))})
+
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
+	_, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds)
+	types.RequireWrongChainID(t, err, other.String(), types.TestChainID)
 }
 
 func TestGetLaneQCs(t *testing.T) {
