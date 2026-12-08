@@ -94,7 +94,7 @@ func TestHandshakeAuthenticatesValidatorAuth(t *testing.T) {
 		peer := 1 - i
 		claim := got[i].msg.Giga.OrPanic("missing giga handshake").Validator.OrPanic("missing peer giga claim")
 		require.Equal(t, validatorKeys[peer].Public(), claim.auth.Key())
-		require.Equal(t, atypes.Challenge{SessionKey: atypes.SessionKey(got[i].conn.Challenge()), IsServer: peer == 0}, claim.auth.Msg())
+		require.Equal(t, atypes.Challenge{SessionKey: got[i].conn.Challenge(), IsServer: peer == 0}, claim.auth.Msg())
 		require.Equal(t, selfAddrs[peer], got[i].msg.SelfAddr.OrPanic("missing peer SelfAddr"))
 	}
 }
@@ -152,7 +152,7 @@ func TestHandshakeAuthenticatesGigaValidatorOnNonGiga(t *testing.T) {
 			peer := got[1-gigaIndex]
 			claim := peer.msg.Giga.OrPanic("missing giga handshake").Validator.OrPanic("missing validator auth").auth
 			require.Equal(t, validatorKey.Public(), claim.Key())
-			require.Equal(t, atypes.Challenge{SessionKey: atypes.SessionKey(peer.conn.Challenge()), IsServer: isServer}, claim.Msg())
+			require.Equal(t, atypes.Challenge{SessionKey: peer.conn.Challenge(), IsServer: isServer}, claim.Msg())
 			require.False(t, got[gigaIndex].msg.Giga.IsPresent())
 		})
 	}
@@ -171,7 +171,7 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 			IsServer: true,
 		},
 		func(ctx context.Context, sc *conn.SecretConnection) error {
-			claim := validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: false})
+			claim := validatorKey.Sign(atypes.Challenge{SessionKey: sc.Challenge(), IsServer: false})
 			encoded := atypes.SignedChallengeConv.Encode(claim)
 			encoded.Sig.Sig[0] ^= 1
 			claim = utils.OrPanic1(atypes.SignedChallengeConv.Decode(encoded))
@@ -203,7 +203,7 @@ func TestHandshakeRejectsDifferentChallenge(t *testing.T) {
 				Giga:     utils.Some(gigaHandshakeSpec{}),
 				IsServer: false,
 			},
-				utils.Some(validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(challenge), IsServer: false})))
+				utils.Some(validatorKey.Sign(atypes.Challenge{SessionKey: challenge, IsServer: false})))
 		})
 	require.Error(t, err)
 }
@@ -327,7 +327,7 @@ func TestHandshakeValidatorLoopback(t *testing.T) {
 			claim := got[i].msg.Giga.OrPanic("missing giga handshake").Validator.OrPanic("missing validator auth").auth
 			require.Equal(t, validatorKey.Public(), claim.Key())
 			require.Equal(t, atypes.Challenge{
-				SessionKey: atypes.SessionKey(got[i].conn.Challenge()),
+				SessionKey: got[i].conn.Challenge(),
 				IsServer:   i != 0,
 			}, claim.Msg())
 		}
@@ -412,7 +412,7 @@ func writeHandshake(
 		gh = utils.Some(gigaHandshake{Validator: validator})
 	}
 	msg := &handshakeMsg{
-		NodeAuth: giga.SignChallenge(spec.NodeKey, sc.Challenge()),
+		NodeAuth: atypes.SignNodeChallenge(spec.NodeKey, sc.Challenge()),
 		SelfAddr: spec.SelfAddr,
 		PexAddrs: spec.PexAddrs,
 		Giga:     gh,

@@ -6,7 +6,6 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -14,14 +13,14 @@ import (
 
 type NodeSecretKey = atypes.NodeSecretKey
 type NodePublicKey = atypes.NodePublicKey
-type NodeChallengeSig = giga.NodeChallengeSig
+type NodeChallengeSig = atypes.NodeChallengeSig
 
 // NodePublicKeyFromString parses a NodePublicKey from its string representation ("node:ed25519:public:hex").
 func NodePublicKeyFromString(s string) (NodePublicKey, error) {
 	return atypes.NodePublicKeyFromString(s)
 }
 
-var nodePublicKeyConv = giga.NodePublicKeyConv
+var nodePublicKeyConv = atypes.NodePublicKeyConv
 
 type handshakeMsg struct {
 	NodeAuth NodeChallengeSig
@@ -141,7 +140,7 @@ var handshakeMsgConv = protoutils.Conv[*handshakeMsg, *pb.Handshake]{
 			return nil, fmt.Errorf("giga: %w", err)
 		}
 		return &handshakeMsg{
-			NodeAuth: giga.NewNodeChallengeSig(nodeAuthKey, nodeAuthSig),
+			NodeAuth: atypes.NewNodeChallengeSig(nodeAuthKey, nodeAuthSig),
 			SelfAddr: selfAddr,
 			PexAddrs: pexAddrs,
 			Giga:     gigaMsg,

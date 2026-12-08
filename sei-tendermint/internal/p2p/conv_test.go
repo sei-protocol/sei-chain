@@ -5,7 +5,6 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -20,7 +19,7 @@ func TestHandshakeMsgConv(t *testing.T) {
 		challenge := atypes.GetChallenge(rng)
 		key := makeKey(rng)
 		msg := &handshakeMsg{
-			NodeAuth: giga.SignChallenge(key, conn.Challenge(challenge.SessionKey)),
+			NodeAuth: atypes.SignNodeChallenge(key, challenge.SessionKey),
 			SelfAddr: utils.Some(makeAddrFor(rng, giga.NodeIDOf(key.Public()))),
 			PexAddrs: rng.GenSlice(makeAddr),
 		}
@@ -37,7 +36,7 @@ func TestHandshakeMsgConvRejectsInvalidValidatorFields(t *testing.T) {
 	key := makeKey(rng)
 	challenge := atypes.Challenge{}
 	msg := &handshakeMsg{
-		NodeAuth: giga.SignChallenge(key, conn.Challenge(challenge.SessionKey)),
+		NodeAuth: atypes.SignNodeChallenge(key, challenge.SessionKey),
 		Giga: utils.Some(gigaHandshake{
 			Validator: utils.Some(validatorHandshake{auth: atypes.GenSigned(rng, challenge), EVMRPC: testEVMRPCURL()}),
 		}),

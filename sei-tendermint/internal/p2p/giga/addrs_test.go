@@ -863,7 +863,7 @@ func TestValidatorAddrDialerOpensOneStreamPerAnchorEpoch(t *testing.T) {
 
 // An announcement the peer sent us is echoed back to it once, and each newer version is sent once. The peer
 // holds the echoed version already and drops it.
-func TestValidatorAddrIsNotSentBackToPeer(t *testing.T) {
+func TestValidatorAddrVersionIsSentOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		rng := utils.TestRng()
@@ -883,14 +883,20 @@ func TestValidatorAddrIsNotSentBackToPeer(t *testing.T) {
 			if err := waitAddrs(ctx, sink.validatorAddrs, 1); err != nil {
 				return err
 			}
+			if _, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool {
+				return len(announcedVersions(msgs, key.Public())) >= 1
+			}); err != nil {
+				return err
+			}
 			if err := receiveOK(sink.validatorAddrs, signedAddr(key, 2)); err != nil {
 				return err
 			}
 			if err := receiveOK(sink.validatorAddrs, signedAddr(key, 3)); err != nil {
 				return err
 			}
-			_, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool { return len(announcedVersions(msgs, key.Public())) > 0 })
-			if err != nil {
+			if _, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool {
+				return len(announcedVersions(msgs, key.Public())) >= 2
+			}); err != nil {
 				return err
 			}
 			synctest.Wait()
