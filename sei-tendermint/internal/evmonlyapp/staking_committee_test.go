@@ -3,8 +3,10 @@ package evmonlyapp
 import (
 	"crypto/ecdsa"
 	"math/big"
+	"sync"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -242,16 +244,24 @@ func TestEVMOnlyApplicationKeepsAClosedEpochsCommitteeThroughAStakeChangeAndRest
 
 	home := t.TempDir()
 	app, storage := openStakingTestChain(t, home, configured, contract)
+	closeApp := sync.OnceFunc(func() { closeEVMOnlyTestApp(t, app, storage) })
+	t.Cleanup(closeApp)
 	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
 	runEVMOnlyTestBlocks(t, app, 1, 3)
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 4, delegate))
 	runEVMOnlyTestBlocks(t, app, 5, 6)
-	closeEVMOnlyTestApp(t, app, storage)
+	require.Equal(t, delegated, committeeWeights(t, app, 3), "epoch 3 is derived at the close at road 6")
+	closeApp()
 
 	resumed, reopened := openStakingTestChain(t, home, configured, contract)
 	t.Cleanup(func() { closeEVMOnlyTestApp(t, resumed, reopened) })
 	require.Equal(t, staked, committeeWeights(t, resumed, 2))
 	require.Equal(t, delegated, committeeWeights(t, resumed, 3), "epoch 3 keeps the stake its close snapshotted after restart")
+	// The bonded set has not taken the delegation at the restart, so epoch 3 can only come from the snapshot.
+	out, err := precompileCall(t, resumed, staking.Address, staking.ABI, staking.ValidatorMethod, operator)
+	require.NoError(t, err)
+	live := *abi.ConvertType(out[0], new(staking.Validator)).(*staking.Validator)
+	require.Equal(t, testSei(30), live.Tokens, "the live stake after restart is the pre-delegation stake")
 	runEVMOnlyTestBlocks(t, resumed, 7, 9)
 	require.Equal(t, delegated, committeeWeights(t, resumed, 4), "epoch 4 is derived from the snapshot epoch 2's close takes")
 }
