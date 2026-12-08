@@ -73,6 +73,21 @@ func TestAutobahnValidatorAddressIsIPOnly(t *testing.T) {
 	}
 }
 
+func TestIsLocalAddr(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"127.0.0.1:26656":        true,
+		"[::1]:26656":            true,
+		"[::ffff:0.0.0.0]:26656": true,
+		"0.0.0.0:26656":          true,
+		"169.254.1.1:26656":      true,
+		"[ff02::1]:26656":        true,
+		"10.0.0.1:26656":         false,
+		"[2001:db8::1]:26656":    false,
+	} {
+		require.Equal(t, want, IsLocalAddr(netip.MustParseAddrPort(raw)), raw)
+	}
+}
+
 func validAutobahnFileConfig() AutobahnFileConfig {
 	return AutobahnFileConfig{
 		Validators:     []AutobahnValidator{{Address: netip.MustParseAddrPort("10.0.0.1:26656")}},
