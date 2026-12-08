@@ -222,6 +222,10 @@ type benchExecOpts struct {
 	sealed   *benchSealedView // flatkv sealed-block view under the evm store key (bench_access.go); nil = check state
 	diag     bool
 	txMode   bool // deliver-transaction DBImpl variant (code memo on); see build
+	// measurement-only extras (bench.go): extra EIPs for the bench EVM's own
+	// jump table (vm.Config.ExtraEips) and the benchscope stamp level
+	extraEips []int
+	scope     int
 }
 
 // benchBuild is one freshly built EVM: a fresh cache context (or the snapshot

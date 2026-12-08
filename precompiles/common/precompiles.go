@@ -16,6 +16,7 @@ import (
 	putils "github.com/sei-protocol/sei-chain/precompiles/utils"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"github.com/sei-protocol/sei-chain/utils/benchscope"
 	"github.com/sei-protocol/sei-chain/utils/metrics"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
@@ -175,6 +176,8 @@ func NewDynamicGasPrecompile(a abi.ABI, executor DynamicGasPrecompileExecutor, a
 }
 
 func (d DynamicGasPrecompile) RunAndCalculateGas(evm *vm.EVM, caller common.Address, callingContract common.Address, input []byte, suppliedGas uint64, value *big.Int, hooks *tracing.Hooks, readOnly bool, isFromDelegateCall bool) (ret []byte, remainingGas uint64, err error) {
+	benchscope.Stamp(benchscope.PEntry) // measurement-only (utils/benchscope): no-op unless a bench sink is armed
+	defer benchscope.Stamp(benchscope.PExit)
 	operation := fmt.Sprintf("%s_unknown", d.name)
 	defer func() {
 		if errors.Is(err, vm.ErrOutOfGas) {
