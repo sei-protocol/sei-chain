@@ -193,6 +193,8 @@ type BenchRequest struct {
 	Bn256 *BenchBn256 `json:"bn256"`
 	// bytecode-analysis mode (bench_bitmap.go): the production PUSH-data bitmap builder on a supplied code
 	Bitmap *BenchBitmap `json:"bitmap"`
+	// journal-rollback mode (bench_journal.go): the production journal walk on prepared DBImpl fixtures
+	Journal *BenchJournal `json:"journal"`
 }
 
 type BenchRound struct {
@@ -274,6 +276,7 @@ type BenchResponse struct {
 	ExtraEips  []int               `json:"extraEips,omitempty"`
 	Bn256      *BenchBn256Counters `json:"bn256,omitempty"`
 	Bitmap     *BenchBitmapInfo    `json:"bitmap,omitempty"`
+	Journal    *BenchJournalInfo   `json:"journal,omitempty"`
 }
 
 func benchGCCycles() uint64 {
@@ -609,8 +612,11 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 	if req.Scope > 0 && !req.Timed {
 		return nil, errors.New("scope stamps need timed mode (one execution per round)")
 	}
-	if req.Precompile == nil && req.A == nil && req.Bn256 == nil && req.Bitmap == nil {
-		return nil, errors.New("need an arm, a precompile, a bn256 or a bitmap request")
+	if req.Precompile == nil && req.A == nil && req.Bn256 == nil && req.Bitmap == nil && req.Journal == nil {
+		return nil, errors.New("need an arm, a precompile, a bn256, a bitmap or a journal request")
+	}
+	if req.Journal != nil && req.SubBatches > 1 {
+		return nil, errors.New("journal mode traverses each fixture once: subBatches must be 1")
 	}
 	if req.Contract != nil {
 		opts.contract = *req.Contract
@@ -761,6 +767,18 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 		timedB = func() (benchExecResult, error) { return api.exec(armB, opts, true) }
 		runA = func() (func(), *vm.EVM, []byte, error) { return func() {}, nil, nil, nil }
 		runB = runA
+	} else if req.Journal != nil {
+		info, mk, err := benchJournalPrepare(api, req.Journal, opts)
+		if err != nil {
+			resp.GateNote = "FAIL journal: " + err.Error()
+			return resp, nil
+		}
+		resp.Journal = &info
+		if info.CheckPost != "" || info.CheckBack != "" || info.CheckFull != "" {
+			resp.GateNote = "FAIL journal validation: post=" + info.CheckPost + " back=" + info.CheckBack + " full=" + info.CheckFull
+			return resp, nil
+		}
+		runA = mk
 	} else if req.Bitmap != nil {
 		info, mk, err := benchBitmapPrepare(req.Bitmap, req.Diag)
 		if err != nil {

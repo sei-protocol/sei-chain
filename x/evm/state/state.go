@@ -154,22 +154,9 @@ func (s *DBImpl) RevertToSnapshot(rev int) {
 		f.Unfreeze()
 	}
 
-	// Find the watermark index to truncate the journal
-	watermarkIndex := -1
-	for i := len(s.journal) - 1; i >= 0; i-- {
-		entry := s.journal[i]
-		entry.revert(s)
-		if wm, ok := entry.(*watermark); ok && wm.version == rev {
-			watermarkIndex = i
-			break
-		}
-	}
-
-	// Truncate the journal to remove reverted entries. codeCache mutations are
-	// journaled per address (codeCacheChange), so unrelated warmed entries survive.
-	if watermarkIndex >= 0 {
-		s.journal = s.journal[:watermarkIndex]
-	}
+	// Walk the journal back to this revision's watermark and truncate it
+	// (shared with the measurement hook in bench_journal.go; same loop).
+	s.revertJournalTo(rev)
 }
 
 func (s *DBImpl) handleResidualFundsInDestructedAccounts(st *TemporaryState) {
