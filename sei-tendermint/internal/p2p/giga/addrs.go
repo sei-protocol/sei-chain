@@ -22,16 +22,16 @@ import (
 // ValidatorAddrSnapshot is the announcements a ValidatorAddrs held at one moment, by validator.
 // It is immutable: with and without return new snapshots.
 type ValidatorAddrSnapshot struct {
-	anns im.Map[atypes.PublicKey, *atypes.SignedValidatorAddrAnnouncement]
+	anns im.Map[atypes.PublicKey, *atypes.Signed[atypes.ValidatorAddrAnnouncement]]
 }
 
 // emptyValidatorAddrSnapshot returns a snapshot that holds no announcements.
 func emptyValidatorAddrSnapshot() ValidatorAddrSnapshot {
-	return ValidatorAddrSnapshot{anns: im.NewMap[atypes.PublicKey, *atypes.SignedValidatorAddrAnnouncement]()}
+	return ValidatorAddrSnapshot{anns: im.NewMap[atypes.PublicKey, *atypes.Signed[atypes.ValidatorAddrAnnouncement]]()}
 }
 
 // Get returns the announcement held for validator, if there is one.
-func (s ValidatorAddrSnapshot) Get(validator atypes.PublicKey) (*atypes.SignedValidatorAddrAnnouncement, bool) {
+func (s ValidatorAddrSnapshot) Get(validator atypes.PublicKey) (*atypes.Signed[atypes.ValidatorAddrAnnouncement], bool) {
 	return s.anns.Get(validator)
 }
 
@@ -41,7 +41,7 @@ func (s ValidatorAddrSnapshot) Len() int {
 }
 
 // All iterates over the announcements in the snapshot by validator.
-func (s ValidatorAddrSnapshot) All() iter.Seq2[atypes.PublicKey, *atypes.SignedValidatorAddrAnnouncement] {
+func (s ValidatorAddrSnapshot) All() iter.Seq2[atypes.PublicKey, *atypes.Signed[atypes.ValidatorAddrAnnouncement]] {
 	return s.anns.All()
 }
 
@@ -59,7 +59,7 @@ func (s ValidatorAddrSnapshot) Same(other ValidatorAddrSnapshot) bool {
 }
 
 // with returns a snapshot that holds ann in place of any announcement of its validator.
-func (s ValidatorAddrSnapshot) with(ann *atypes.SignedValidatorAddrAnnouncement) ValidatorAddrSnapshot {
+func (s ValidatorAddrSnapshot) with(ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) ValidatorAddrSnapshot {
 	return ValidatorAddrSnapshot{anns: s.anns.Set(ann.Key(), ann)}
 }
 
@@ -96,29 +96,16 @@ func (a *ValidatorAddrs) Subscribe() utils.AtomicRecv[ValidatorAddrSnapshot] {
 	return a.heldRecv
 }
 
-// HeldVersion returns the version of the announcement held for validator, if one is held.
-func (a *ValidatorAddrs) HeldVersion(validator atypes.PublicKey) (uint64, bool) {
-	ann, ok := a.heldRecv.Load().Get(validator)
-	if !ok {
-		return 0, false
-	}
-	return ann.Msg().Version, true
-}
-
-// Addr returns the dial address that the announcement held for validator carries.
-func (a *ValidatorAddrs) Addr(validator atypes.PublicKey) (atypes.ValidatorAddr, bool) {
-	ann, ok := a.heldRecv.Load().Get(validator)
-	if !ok {
-		return atypes.ValidatorAddr{}, false
-	}
-	return ann.Msg().ValidatorAddr, true
+// Get returns the signed announcement held for validator, if one is held.
+func (a *ValidatorAddrs) Get(validator atypes.PublicKey) (*atypes.Signed[atypes.ValidatorAddrAnnouncement], bool) {
+	return a.heldRecv.Load().Get(validator)
 }
 
 // Receive stores ann, announced on epoch, if it verifies and is newer than the held announcement of
 // its validator. It returns nil when the table holds ann or a newer announcement of its validator
 // afterwards. A protocol violation wraps errValidatorAddrViolation, and a refusal wraps
 // errValidatorAddrRefused.
-func (a *ValidatorAddrs) Receive(epoch *atypes.Epoch, ann *atypes.SignedValidatorAddrAnnouncement) error {
+func (a *ValidatorAddrs) Receive(epoch *atypes.Epoch, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
 	// Every announcement is verified, including one whose version is already held: a repeat is a new
 	// message, and its signature and epoch membership are checked on arrival. The check runs outside the
 	// lock, since the epoch's committee does not change.
@@ -381,7 +368,7 @@ func recvValidatorAddrMsg(ctx context.Context, stream validatorAddrStream, limit
 }
 
 // peerHolds reports whether the peer is known to hold ann or a newer announcement of its validator.
-func peerHolds(sent *utils.Mutex[map[atypes.PublicKey]uint64], ann *atypes.SignedValidatorAddrAnnouncement) bool {
+func peerHolds(sent *utils.Mutex[map[atypes.PublicKey]uint64], ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) bool {
 	for held := range sent.Lock() {
 		version, ok := held[ann.Key()]
 		return ok && version >= ann.Msg().Version
@@ -390,7 +377,7 @@ func peerHolds(sent *utils.Mutex[map[atypes.PublicKey]uint64], ann *atypes.Signe
 }
 
 // noteHeld records that the peer holds ann.
-func noteHeld(sent *utils.Mutex[map[atypes.PublicKey]uint64], ann *atypes.SignedValidatorAddrAnnouncement) {
+func noteHeld(sent *utils.Mutex[map[atypes.PublicKey]uint64], ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) {
 	for held := range sent.Lock() {
 		held[ann.Key()] = max(held[ann.Key()], ann.Msg().Version)
 	}

@@ -15,15 +15,15 @@ import (
 
 var autobahnTag = utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
 
-// Msg is the interface for all messages signable by a stream node.
+// Msg is a message signable by a validator key.
 type Msg interface{ asMsg() *pb.Msg }
-
-func (m Challenge) asMsg() *pb.Msg {
-	return &pb.Msg{T: &pb.Msg_Challenge{Challenge: ChallengeConv.Encode(m)}}
-}
 
 func (m ValidatorAddrAnnouncement) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_ValidatorAddrAnnouncement{ValidatorAddrAnnouncement: ValidatorAddrAnnouncementConv.Encode(m)}}
+}
+
+func (m Challenge) asMsg() *pb.Msg {
+	return &pb.Msg{T: &pb.Msg_Challenge{Challenge: ChallengeConv.Encode(m)}}
 }
 
 func (m *LaneProposal) asMsg() *pb.Msg {

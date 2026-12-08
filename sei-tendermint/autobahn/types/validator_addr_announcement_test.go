@@ -14,24 +14,22 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
-// testNodeKey is the node key that testAnnouncement announces.
+// testNodeKey is the node key carried by testAnnouncement.
 func testNodeKey() NodeSecretKey {
 	return NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(utils.TestRng(), 32)))
 }
 
 func testAnnouncement() ValidatorAddrAnnouncement {
 	return ValidatorAddrAnnouncement{
-		Version: 7,
-		ValidatorAddr: ValidatorAddr{
-			NodeKey:  testNodeKey().Public(),
-			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
-		},
+		NodeKey:  testNodeKey().Public(),
+		Version:  7,
+		HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
 	}
 }
 
-// signTestAnnouncement signs testAnnouncement as validator, co-signed by the node key it announces.
-func signTestAnnouncement(validator SecretKey) *SignedValidatorAddrAnnouncement {
-	return validator.SignValidatorAddr(testAnnouncement(), testNodeKey())
+// signTestAnnouncement signs testAnnouncement as validator.
+func signTestAnnouncement(validator SecretKey) *Signed[ValidatorAddrAnnouncement] {
+	return validator.Sign(testAnnouncement())
 }
 
 func TestValidatorAddrAnnouncementConv_RoundTrips(t *testing.T) {
@@ -107,48 +105,34 @@ func TestSignedValidatorAddrAnnouncement_VerifiesAfterRoundTrip(t *testing.T) {
 	require.NoError(t, got.VerifySig())
 }
 
-func TestSignedValidatorAddrAnnouncement_RejectsChangedVersion(t *testing.T) {
+func TestSignedValidatorAddrAnnouncement_RejectsChangedFields(t *testing.T) {
 	rng := utils.TestRng()
-	p := SignedValidatorAddrAnnouncementConv.Encode(signTestAnnouncement(GenSecretKey(rng)))
-	p.Msg.Version = new(uint64(8))
-	got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
-	require.NoError(t, err)
-	require.Error(t, got.VerifySig())
+	valid := SignedValidatorAddrAnnouncementConv.Encode(signTestAnnouncement(GenSecretKey(rng)))
+	otherNode := NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32))).Public()
+	for name, mutate := range map[string]func(*pb.ValidatorAddrAnnouncement){
+		"version":  func(p *pb.ValidatorAddrAnnouncement) { p.Version = new(uint64(8)) },
+		"node key": func(p *pb.ValidatorAddrAnnouncement) { p.NodeKey = NodePublicKeyConv.Encode(otherNode) },
+		"hostname": func(p *pb.ValidatorAddrAnnouncement) { p.HostPort.Hostname = new("other.example") },
+		"port":     func(p *pb.ValidatorAddrAnnouncement) { p.HostPort.Port = new(uint32(26657)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := protoutils.Clone(valid)
+			mutate(p.Msg)
+			got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
+			require.NoError(t, err)
+			require.Error(t, got.VerifySig())
+		})
+	}
 }
 
-// A node key signature by a key other than the one the announcement names fails.
-func TestSignedValidatorAddrAnnouncement_RejectsNodeSigByOtherKey(t *testing.T) {
-	rng := utils.TestRng()
-	validator := GenSecretKey(rng)
-	other := NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
-	signed := validator.SignValidatorAddr(testAnnouncement(), other)
-	require.Error(t, signed.VerifySig())
-}
-
-// A validator that copies another member's announcement, and re-signs it as itself, does not pass:
-// the node key signed for the other member.
-func TestSignedValidatorAddrAnnouncement_RejectsCopiedNodeSig(t *testing.T) {
-	rng := utils.TestRng()
-	member, copier := GenSecretKey(rng), GenSecretKey(rng)
-	epoch := NewEpoch(1, OpenRoadRange(), utils.OrPanic1(NewCommittee(map[PublicKey]uint64{
-		member.Public(): 1,
-		copier.Public(): 1,
-	})))
-	original := signTestAnnouncement(member)
-	p := SignedValidatorAddrAnnouncementConv.Encode(original)
-	p.Sig = SignatureConv.Encode(copier.Sign(testAnnouncement()).sig)
-	copied, err := SignedValidatorAddrAnnouncementConv.Decode(p)
-	require.NoError(t, err)
-	require.NoError(t, original.VerifySig())
-	require.Error(t, VerifyValidatorAddrAnnouncement(epoch, copied))
-}
-
-// A node signature must be present on the wire, with its bytes.
-func TestSignedValidatorAddrAnnouncement_RejectsMissingNodeSig(t *testing.T) {
+func TestSignedValidatorAddrAnnouncement_RejectsMissingFields(t *testing.T) {
 	valid := SignedValidatorAddrAnnouncementConv.Encode(signTestAnnouncement(GenSecretKey(utils.TestRng())))
 	for name, mutate := range map[string]func(*pb.SignedValidatorAddrAnnouncement){
-		"node_sig":     func(p *pb.SignedValidatorAddrAnnouncement) { p.NodeSig = nil },
-		"node_sig.sig": func(p *pb.SignedValidatorAddrAnnouncement) { p.NodeSig.Sig = nil },
+		"msg":      func(p *pb.SignedValidatorAddrAnnouncement) { p.Msg = nil },
+		"node_key": func(p *pb.SignedValidatorAddrAnnouncement) { p.Msg.NodeKey = nil },
+		"sig":      func(p *pb.SignedValidatorAddrAnnouncement) { p.Sig = nil },
+		"sig.key":  func(p *pb.SignedValidatorAddrAnnouncement) { p.Sig.Key = nil },
+		"sig.sig":  func(p *pb.SignedValidatorAddrAnnouncement) { p.Sig.Sig = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := protoutils.Clone(valid)
@@ -184,7 +168,7 @@ func TestVerifyValidatorAddrAnnouncement(t *testing.T) {
 	member, outsider := GenSecretKey(rng), GenSecretKey(rng)
 	epoch := NewEpoch(1, OpenRoadRange(), utils.OrPanic1(NewCommittee(map[PublicKey]uint64{member.Public(): 1})))
 	// forged returns ann with its version changed on the wire, so the signature no longer covers it.
-	forged := func(ann *SignedValidatorAddrAnnouncement) *SignedValidatorAddrAnnouncement {
+	forged := func(ann *Signed[ValidatorAddrAnnouncement]) *Signed[ValidatorAddrAnnouncement] {
 		p := SignedValidatorAddrAnnouncementConv.Encode(ann)
 		p.Msg.Version = new(uint64(8))
 		out, err := SignedValidatorAddrAnnouncementConv.Decode(p)
@@ -204,9 +188,7 @@ func TestSignedValidatorAddrAnnouncement_AcceptsLargestKnownFields(t *testing.T)
 	msg := testAnnouncement()
 	msg.HostPort.Hostname = strings.Repeat("h", 253)
 	msg.HostPort.Port = 65535
-	node := testNodeKey()
-	msg.NodeKey = node.Public()
-	signed := GenSecretKey(rng).SignValidatorAddr(msg, node)
+	signed := GenSecretKey(rng).Sign(msg)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
 	require.NoError(t, err)
 	require.NoError(t, got.VerifySig())

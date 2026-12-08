@@ -19,7 +19,7 @@ func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
 // verifyValidatorAddr checks ann against epoch and that its host is routable unless allowLocal is
 // set. An announcement that atypes.VerifyValidatorAddrAnnouncement rejects is a protocol violation. A
 // loopback or link-local host is errValidatorAddrRefused.
-func verifyValidatorAddr(epoch *atypes.Epoch, ann *atypes.SignedValidatorAddrAnnouncement, allowLocal bool) error {
+func verifyValidatorAddr(epoch *atypes.Epoch, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement], allowLocal bool) error {
 	if err := atypes.VerifyValidatorAddrAnnouncement(epoch, ann); err != nil {
 		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}

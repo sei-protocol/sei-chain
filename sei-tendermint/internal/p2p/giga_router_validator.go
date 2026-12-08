@@ -183,16 +183,14 @@ func (r *gigaValidatorRouter) publishValidatorAddr(version uint64) bool {
 	return false
 }
 
-// signValidatorAddr signs the announcement of this validator's dial address, co-signed by the node key.
-func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedValidatorAddrAnnouncement {
+// signValidatorAddr signs this validator's dial address announcement.
+func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 	self := r.selfAddr.OrPanic("validator router has no self address")
-	return r.gigaSpec.ValidatorKey.OrPanic("validator router has no validator key").SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
-		Version: version,
-		ValidatorAddr: atypes.ValidatorAddr{
-			NodeKey:  r.key.Public(),
-			HostPort: self.HostPort,
-		},
-	}, r.key)
+	return r.gigaSpec.ValidatorKey.OrPanic("validator router has no validator key").Sign(atypes.ValidatorAddrAnnouncement{
+		NodeKey:  r.key.Public(),
+		Version:  version,
+		HostPort: self.HostPort,
+	})
 }
 
 // runCommitteePeer maintains an outbound giga connection to a committee member.

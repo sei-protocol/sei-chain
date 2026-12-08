@@ -245,7 +245,8 @@ func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAd
 			return configured, true
 		}
 	}
-	if addr, ok := r.validatorAddrs.Addr(validator); ok {
+	if ann, ok := r.validatorAddrs.Get(validator); ok {
+		addr := ann.Msg()
 		return GigaNodeAddr{Key: addr.NodeKey, HostPort: addr.HostPort}, true
 	}
 	return configured, hasConfigured

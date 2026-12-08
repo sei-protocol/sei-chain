@@ -25,7 +25,7 @@ func testValidatorAddrs(state *data.State) *giga.ValidatorAddrs {
 
 // testReceive admits ann to table on the first epoch of state's Anchor that has its signer, the epoch
 // the signer's announcement arrives on. It returns an error if no epoch of the Anchor has the signer.
-func testReceive(table *giga.ValidatorAddrs, state *data.State, ann *atypes.SignedValidatorAddrAnnouncement) error {
+func testReceive(table *giga.ValidatorAddrs, state *data.State, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
 	for _, epoch := range state.Anchor().Load().Epochs {
 		if epoch != nil && epoch.Committee().HasReplica(ann.Key()) {
 			return table.Receive(epoch, ann)
@@ -40,15 +40,13 @@ func gossipedAddr(addrs *giga.ValidatorAddrs, validator atypes.PublicKey) (GigaN
 }
 
 // testAddrAnnouncement returns a valid announcement of key at version, pointing at host:port.
-func testAddrAnnouncement(rng utils.Rng, key atypes.SecretKey, version uint64, hostPort string) *atypes.SignedValidatorAddrAnnouncement {
+func testAddrAnnouncement(rng utils.Rng, key atypes.SecretKey, version uint64, hostPort string) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 	node := makeKey(rng)
-	return key.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
-		Version: version,
-		ValidatorAddr: atypes.ValidatorAddr{
-			NodeKey:  node.Public(),
-			HostPort: utils.OrPanic1(tcp.ParseHostPort(hostPort)),
-		},
-	}, node)
+	return key.Sign(atypes.ValidatorAddrAnnouncement{
+		NodeKey:  node.Public(),
+		Version:  version,
+		HostPort: utils.OrPanic1(tcp.ParseHostPort(hostPort)),
+	})
 }
 
 func TestValidatorAddrGossipTakesPrecedenceOverBook(t *testing.T) {

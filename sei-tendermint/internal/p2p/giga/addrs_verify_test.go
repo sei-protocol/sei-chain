@@ -11,14 +11,14 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
-// addrNodeKey returns a node key for an announcement. The announcement is co-signed with the secret.
+// addrNodeKey returns a node key for an announcement.
 func addrNodeKey(rng utils.Rng) atypes.NodeSecretKey {
 	return atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 }
 
 // tamperedAddr returns ann with HostPort replaced on the wire. The signature still covers the
 // original announcement, so it no longer verifies against the decoded one.
-func tamperedAddr(t *testing.T, ann *atypes.SignedValidatorAddrAnnouncement, hostPort tcp.HostPort) *atypes.SignedValidatorAddrAnnouncement {
+func tamperedAddr(t *testing.T, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement], hostPort tcp.HostPort) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 	t.Helper()
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(ann)
 	raw.Msg.HostPort = &apb.HostPort{Hostname: new(hostPort.Hostname), Port: new(uint32(hostPort.Port))}
@@ -34,26 +34,24 @@ func TestValidatorAddrVerification(t *testing.T) {
 	epoch := addrEpoch(1, member)
 	memberHost := tcp.HostPort{Hostname: "member.example", Port: 26656}
 	// signed returns an announcement by key with the default fields, except the one changed by edit.
-	signed := func(key atypes.SecretKey, edit func(*atypes.ValidatorAddrAnnouncement)) *atypes.SignedValidatorAddrAnnouncement {
+	signed := func(key atypes.SecretKey, edit func(*atypes.ValidatorAddrAnnouncement)) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 		node := addrNodeKey(rng)
 		msg := atypes.ValidatorAddrAnnouncement{
-			Version: 1,
-			ValidatorAddr: atypes.ValidatorAddr{
-				NodeKey:  node.Public(),
-				HostPort: memberHost,
-			},
+			NodeKey:  node.Public(),
+			Version:  1,
+			HostPort: memberHost,
 		}
 		if edit != nil {
 			edit(&msg)
 		}
-		return key.SignValidatorAddr(msg, node)
+		return key.Sign(msg)
 	}
 	withHost := func(hp tcp.HostPort) func(*atypes.ValidatorAddrAnnouncement) {
 		return func(m *atypes.ValidatorAddrAnnouncement) { m.HostPort = hp }
 	}
 	for _, tc := range []struct {
 		name     string
-		ann      *atypes.SignedValidatorAddrAnnouncement
+		ann      *atypes.Signed[atypes.ValidatorAddrAnnouncement]
 		rejected bool
 		// allowLocal is passed to verifyValidatorAddr.
 		allowLocal bool
@@ -112,46 +110,35 @@ func TestValidatorAddrVerificationUsesArrivalEpoch(t *testing.T) {
 	joiner := atypes.GenSecretKey(rng)
 	currentEpoch := addrEpoch(1, current)
 	joinerEpoch := addrEpoch(2, joiner)
-	signed := func(key atypes.SecretKey) *atypes.SignedValidatorAddrAnnouncement {
+	signed := func(key atypes.SecretKey) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 		node := addrNodeKey(rng)
-		return key.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
-			Version: 1,
-			ValidatorAddr: atypes.ValidatorAddr{
-				NodeKey:  node.Public(),
-				HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
-			},
-		}, node)
+		return key.Sign(atypes.ValidatorAddrAnnouncement{
+			NodeKey:  node.Public(),
+			Version:  1,
+			HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
+		})
 	}
 	require.NoError(t, verifyValidatorAddr(currentEpoch, signed(current), false))
 	require.NoError(t, verifyValidatorAddr(joinerEpoch, signed(joiner), false))
 	require.ErrorIs(t, verifyValidatorAddr(currentEpoch, signed(joiner), false), errValidatorAddrViolation)
 }
 
-// A member cannot announce another validator's node key. The node key co-signs the announcement, so a
-// co-signature by any other key fails, and so does the other validator's announcement re-signed as the
-// member.
-func TestValidatorAddrVerificationRefusesAnotherNodeKey(t *testing.T) {
+// A validator may announce a node key without a signature by that node.
+func TestValidatorAddrVerificationAcceptsValidatorSignedNodeKey(t *testing.T) {
 	rng := utils.TestRng()
-	member, victim := atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)
-	epoch := addrEpoch(1, member, victim)
-	victimNode := addrNodeKey(rng)
-	victimMsg := atypes.ValidatorAddrAnnouncement{
-		Version: 1,
-		ValidatorAddr: atypes.ValidatorAddr{
-			NodeKey:  victimNode.Public(),
-			HostPort: tcp.HostPort{Hostname: "victim.example", Port: 26656},
-		},
+	member := atypes.GenSecretKey(rng)
+	epoch := addrEpoch(1, member)
+	msg := atypes.ValidatorAddrAnnouncement{
+		Version:  1,
+		HostPort: tcp.HostPort{Hostname: "node.example", Port: 26656},
+		NodeKey:  addrNodeKey(rng).Public(),
 	}
-	require.NoError(t, verifyValidatorAddr(epoch, victim.SignValidatorAddr(victimMsg, victimNode), false))
+	signed := member.Sign(msg)
+	require.NoError(t, verifyValidatorAddr(epoch, signed, false))
 
-	// The member names the victim's node key, co-signed by a node key of its own.
-	forged := member.SignValidatorAddr(victimMsg, addrNodeKey(rng))
-	require.ErrorIs(t, verifyValidatorAddr(epoch, forged, false), errValidatorAddrViolation)
-
-	// The member copies the victim's co-signed announcement, changing only the validator signature.
-	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(victim.SignValidatorAddr(victimMsg, victimNode))
-	raw.Sig = atypes.SignedValidatorAddrAnnouncementConv.Encode(forged).Sig
-	copied, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
+	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(signed)
+	raw.Msg.NodeKey = atypes.NodePublicKeyConv.Encode(addrNodeKey(rng).Public())
+	tampered, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
-	require.ErrorIs(t, verifyValidatorAddr(epoch, copied, false), errValidatorAddrViolation)
+	require.ErrorIs(t, verifyValidatorAddr(epoch, tampered, false), errValidatorAddrViolation)
 }

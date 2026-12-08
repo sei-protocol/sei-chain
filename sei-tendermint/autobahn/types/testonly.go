@@ -86,22 +86,18 @@ func GetChallenge(rng utils.Rng) Challenge {
 	}
 }
 
-// GenSignedValidatorAddrAnnouncement generates a random SignedValidatorAddrAnnouncement, signed by a
-// random validator and co-signed by the node key it announces. The hostname is within the size limit
-// of the wire format.
-func GenSignedValidatorAddrAnnouncement(rng utils.Rng) *SignedValidatorAddrAnnouncement {
+// GenSignedValidatorAddrAnnouncement generates a validator-signed address announcement.
+func GenSignedValidatorAddrAnnouncement(rng utils.Rng) *Signed[ValidatorAddrAnnouncement] {
 	node := NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	msg := ValidatorAddrAnnouncement{
+		NodeKey: node.Public(),
 		Version: rng.Uint64(),
-		ValidatorAddr: ValidatorAddr{
-			NodeKey: node.Public(),
-			HostPort: tcp.HostPort{
-				Hostname: utils.GenString(rng, 1+rng.Intn(maxHostnameLen)),
-				Port:     utils.Clamp[uint16](1 + rng.Intn(math.MaxUint16)),
-			},
+		HostPort: tcp.HostPort{
+			Hostname: utils.GenString(rng, 1+rng.Intn(maxHostnameLen)),
+			Port:     utils.Clamp[uint16](1 + rng.Intn(math.MaxUint16)),
 		},
 	}
-	return GenSecretKey(rng).SignValidatorAddr(msg, node)
+	return GenSecretKey(rng).Sign(msg)
 }
 
 // GenNodeID generates a random NodeID.

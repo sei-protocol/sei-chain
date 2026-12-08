@@ -64,13 +64,11 @@ func newJoinTestNode(t *testing.T, cfg *testNodeCfg, ep *atypes.Epoch, book map[
 
 // announce receives this node's own address announcement, which gossip then carries to its peers.
 func (n *joinTestNode) announce() error {
-	ann := n.cfg.validatorKey.SignValidatorAddr(atypes.ValidatorAddrAnnouncement{
-		Version: 1,
-		ValidatorAddr: atypes.ValidatorAddr{
-			NodeKey:  n.cfg.nodeKey.Public(),
-			HostPort: tcp.HostPort{Hostname: n.cfg.addr.Addr().String(), Port: n.cfg.addr.Port()},
-		},
-	}, n.cfg.nodeKey)
+	ann := n.cfg.validatorKey.Sign(atypes.ValidatorAddrAnnouncement{
+		NodeKey:  n.cfg.nodeKey.Public(),
+		Version:  1,
+		HostPort: tcp.HostPort{Hostname: n.cfg.addr.Addr().String(), Port: n.cfg.addr.Port()},
+	})
 	if testReceive(n.addrs, n.epochs.state, ann) != nil {
 		return fmt.Errorf("table refused own announcement %v", ann.Key())
 	}
