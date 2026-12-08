@@ -1,0 +1,47 @@
+# The case of staking_proposal_test.yaml on an EVM-only (Autobahn) cluster with
+# EVM governance and EVM staking on, driven by seid over each node's EVM
+# JSON-RPC. EVM staking writes staking's params at genesis, with the 21 day
+# unbonding time V2's proposal sets, so this proposal sets 14 days. Staking
+# applies a changed param from the end of its epoch, not when the proposal passes.
+- name: Test staking proposal should update staking params
+  inputs:
+    # Get the current params
+    - cmd: seid q params subspace staking UnbondingTime --output json | jq -r .value | tr -d "\""
+      env: OLD_PARAM
+    # Make a new expedited proposal
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_gov_proposal proposer gov submit-proposal param-change ./integration_test/gov_module/proposal/autobahn_staking_proposal.json
+      env: PROPOSAL_ID
+    # Get proposal status
+    - cmd: seid q gov proposal $PROPOSAL_ID --output json | jq -r .status
+      env: PROPOSAL_STATUS
+    # Make a deposit
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait proposer gov deposit $PROPOSAL_ID 10000000usei
+    # sei-node-0 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-0
+    # sei-node-1 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-1
+    # sei-node-2 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-2
+    # sei-node-3 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-3
+    # an expedited proposal needs 3/4 votes; make blocks until it passes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && wait_for_proposal_status $PROPOSAL_ID PROPOSAL_STATUS_PASSED
+      env: PROPOSAL_STATUS
+    # Get the params again after proposal is passed
+    - cmd: seid q params subspace staking UnbondingTime --output json | jq -r .value | tr -d "\""
+      env: NEW_PARAM
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && staking_unbonding_time
+      env: NEW_PARAM_FROM_STAKING
+  verifiers:
+    - type: eval
+      expr: PROPOSAL_STATUS == "PROPOSAL_STATUS_PASSED"
+    # Check if the new params is the expected value after proposal
+    - type: eval
+      expr: NEW_PARAM == 1209600000000000
+    # Staking's first epoch outlasts the test, so it still applies the genesis unbonding time
+    - type: eval
+      expr: NEW_PARAM_FROM_STAKING == 1814400000000000

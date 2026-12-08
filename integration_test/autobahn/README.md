@@ -850,6 +850,21 @@ the script samples block production for three seconds and schedules each plan
 approximately 60 seconds ahead, leaving time for voting and pre-upgrade checks
 while empty blocks continue to advance the chain.
 
+## Run the gov module tests
+
+`TestAutobahnGovModule` runs the gov module's yaml cases on the local Docker
+cluster, with each node's own `seid` over its EVM JSON-RPC. The staking case
+changes staking's params, so start the cluster with EVM governance and EVM
+staking, then run the suite from the repository root:
+
+```sh
+AUTOBAHN=true EVM_GOVERNANCE_VOTING_PERIOD=30s EVM_STAKING_SELF_DELEGATION_SEI=100 DOCKER_DETACH=true make docker-cluster-start
+go test -tags yaml_integration -v ./integration_test/runner/... -run TestAutobahnGovModule
+```
+
+The cases are in `integration_test/gov_module/*_autobahn_test.yaml`, next to
+the V2 cases they mirror.
+
 ## Tear down
 
 Stop the local containers and remove their manager metadata:
