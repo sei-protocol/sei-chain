@@ -270,11 +270,10 @@ func TestMigrateCosmosGate(t *testing.T) {
 	}
 }
 
-func TestAPIServicesAreRegisteredSeparately(t *testing.T) {
+func TestRegisterLocalServicesOmitsAPIServices(t *testing.T) {
 	testApp := Setup(t, false, false, false)
 	testApp.evmRPCConfig.HTTPEnabled = false
 	testApp.evmRPCConfig.WSEnabled = false
-	testApp.adminConfig.Enabled = false
 	query := func() *abci.ResponseQuery {
 		response, err := testApp.Query(context.Background(), &abci.RequestQuery{Path: "/cosmos.tx.v1beta1.Service/BroadcastTx"})
 		require.NoError(t, err)
