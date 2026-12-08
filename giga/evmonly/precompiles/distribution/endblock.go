@@ -13,14 +13,14 @@ import (
 
 var _ precompiles.EndBlocker = Precompile{}
 
-// EndBlock sends the block's base fees from FeeCollector to the epoch's DAO
+// EndBlock sends the block's base fees from precompiles.FeeCollector to the epoch's DAO
 // and, in the last block of an epoch not yet settled, settles it, then fixes
 // the DAO address of the epoch after it. Its first EndBlock fixes the DAO
 // address of the epoch the block is in and settles from that epoch on. Before
 // distribution's params are written it does nothing.
 //
 // Its failures are base fees that could not be sent, which stay in
-// FeeCollector as the epoch's tips; a settlement that could not be made, which
+// precompiles.FeeCollector as the epoch's tips; a settlement that could not be made, which
 // writes nothing, so the next epoch's settlement pays both; and committee
 // members that could not be paid, whose rewards go to the DAO. It never
 // returns an error.
@@ -55,13 +55,13 @@ func (s store) start(block precompiles.BlockContext) {
 }
 
 // sendBaseFees sends block's base fees, its gas used times its base fee, from
-// FeeCollector to the epoch's DAO.
+// precompiles.FeeCollector to the epoch's DAO.
 func (s store) sendBaseFees(block precompiles.BlockContext) error {
 	if block.BaseFee == nil {
 		return nil
 	}
 	fees := new(big.Int).Mul(new(big.Int).SetUint64(block.GasUsed), block.BaseFee)
-	if err := s.transfer(FeeCollector, s.epochDAO(), fees); err != nil {
+	if err := s.transfer(precompiles.FeeCollector, s.epochDAO(), fees); err != nil {
 		return fmt.Errorf("block %d's base fees stay in the fee collector: %w", block.Number, err)
 	}
 	return nil
@@ -84,9 +84,9 @@ func (s store) settleReporting(block precompiles.BlockContext, epoch uint64) []e
 // mint to the bonded set's validators by power, and the rest to the DAO. It
 // returns the members it could not credit, whose shares go to the DAO.
 func (s store) settle(block precompiles.BlockContext) ([]error, error) {
-	// The base fees have left FeeCollector, so what it holds is the epoch's
+	// The base fees have left precompiles.FeeCollector, so what it holds is the epoch's
 	// tips.
-	tips := s.State.GetBalance(FeeCollector)
+	tips := s.State.GetBalance(precompiles.FeeCollector)
 	minted, err := s.mint(block.UnixNano)
 	if err != nil {
 		return nil, err
@@ -124,13 +124,13 @@ func (s store) settle(block precompiles.BlockContext) ([]error, error) {
 		credited.Add(credited, share)
 	}
 
-	// FeeCollector ends empty: the DAO takes its half of the tips and what no
+	// precompiles.FeeCollector ends empty: the DAO takes its half of the tips and what no
 	// share took, rounding included.
-	s.State.AddBalance(FeeCollector, minted)
-	if err := s.transfer(FeeCollector, DistributionEscrow, credited); err != nil {
+	s.State.AddBalance(precompiles.FeeCollector, minted)
+	if err := s.transfer(precompiles.FeeCollector, DistributionEscrow, credited); err != nil {
 		return nil, err
 	}
-	return unpaid, s.transfer(FeeCollector, s.epochDAO(), s.State.GetBalance(FeeCollector))
+	return unpaid, s.transfer(precompiles.FeeCollector, s.epochDAO(), s.State.GetBalance(precompiles.FeeCollector))
 }
 
 // credit allocates amount to val at its commission rate.

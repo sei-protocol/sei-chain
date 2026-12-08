@@ -90,7 +90,7 @@ func TestStakingRewardsThroughExecutor(t *testing.T) {
 	state.SetBalance(sender, seiWei(100))
 
 	block := blockContext(chainID)
-	block.Coinbase = distribution.FeeCollector
+	block.Coinbase = precompiles.FeeCollector
 	block.BaseFee = big.NewInt(1_000_000_000)
 	gasPrice := big.NewInt(3_000_000_000)
 	stakingTo, distributionTo, other := staking.Address, distribution.Address, common.HexToAddress("0x0123")
@@ -103,7 +103,7 @@ func TestStakingRewardsThroughExecutor(t *testing.T) {
 	executeRewardsBlock(t, state, &block, utils.Some[uint64](0),
 		signLegacyTxWithGasPrice(t, key, chainID, 0, &stakingTo, seiWei(10), delegate, 2_000_000, gasPrice))
 	executeRewardsBlock(t, state, &block, utils.Some[uint64](1))
-	require.Zero(t, state.GetBalance(distribution.FeeCollector).Sign(), "each settlement empties the fee collector")
+	require.Zero(t, state.GetBalance(precompiles.FeeCollector).Sign(), "each settlement empties the fee collector")
 
 	// Epoch 2 collects a transfer's fees and settles them.
 	daoBefore := state.GetBalance(rewardsDAO)
@@ -112,7 +112,7 @@ func TestStakingRewardsThroughExecutor(t *testing.T) {
 		signLegacyTxWithGasPrice(t, key, chainID, 1, &other, big.NewInt(1), nil, 21_000, gasPrice))
 	baseFees := new(big.Int).Mul(new(big.Int).SetUint64(result.GasUsed), block.BaseFee)
 	tips := new(big.Int).Mul(new(big.Int).SetUint64(result.GasUsed), big.NewInt(2_000_000_000))
-	require.Zero(t, state.GetBalance(distribution.FeeCollector).Sign())
+	require.Zero(t, state.GetBalance(precompiles.FeeCollector).Sign())
 	daoGot := new(big.Int).Sub(state.GetBalance(rewardsDAO), daoBefore)
 	escrowGot := new(big.Int).Sub(state.GetBalance(distribution.DistributionEscrow), escrowBefore)
 	minted := seiWei(10)

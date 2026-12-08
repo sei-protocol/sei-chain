@@ -64,7 +64,7 @@ Four principles shape the rest:
 
 ### The fee collector
 
-Every block's coinbase is `FeeCollector`, `CREATE(0x1, nonce 42)`. That is V2's
+Every block's coinbase is `precompiles.FeeCollector`, `CREATE(0x1, nonce 42)`. That is V2's
 EVM coinbase, the EVM address of the `fee_collector` module account. No key
 controls it and no contract can be deployed to it, so only distribution moves
 funds out.
