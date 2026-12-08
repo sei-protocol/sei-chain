@@ -110,7 +110,7 @@ func TestBackfillRefusesAGapBelowTheStateWAL(t *testing.T) {
 	lake := openStateChangesStore(t, config)
 
 	err := WriteMissingStateChanges(t.Context(), lake, wal)
-	require.ErrorContains(t, err, "blocks 3 to 4 would be missing")
+	require.ErrorContains(t, err, "heights 3 to 4 would be missing")
 	require.Equal(t, utils.Some(uint64(3)), lake.Next())
 }
 

@@ -57,10 +57,8 @@ func WriteMissingStateChanges(
 		return nil
 	}
 	next := lake.Next().Or(first)
-	if next < first {
-		return fmt.Errorf("the store %q ends at block %d, but the state WAL holds nothing below block %d, so "+
-			"blocks %d to %d would be missing from the data lake",
-			statelake.StateChangesStoreName, next-1, first, next, first-1)
+	if err := requireNoGap(next, first); err != nil {
+		return fmt.Errorf("check for a gap: %w", err)
 	}
 	if next > last {
 		return nil

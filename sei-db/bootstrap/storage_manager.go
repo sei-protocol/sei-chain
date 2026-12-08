@@ -50,8 +50,8 @@ type GigaStorageManager struct {
 	archive       archive.ArchivalStore
 	archiveReader archive.ArchivalReader
 
-	// dataLake writes data to the data lake when data lake storage is enabled, and does nothing when it is
-	// disabled.
+	// dataLake writes blocks and AppQCs to their data lake stores when those are enabled, and does nothing
+	// otherwise.
 	dataLake *datalake.GigaDataLake
 
 	// stateDB owns the live state DB, the historical state DB and the state WAL they share, along
