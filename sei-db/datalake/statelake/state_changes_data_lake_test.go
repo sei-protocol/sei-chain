@@ -136,3 +136,80 @@ func TestRollingBackAMissingStateChangesDataLakeDoesNothing(t *testing.T) {
 	lake := openTestDataLake(t, config)
 	require.False(t, lake.Next().IsPresent())
 }
+
+// writeDurableBlocks writes the test mutations of blocks [from, to) to a new state changes data lake store in the
+// configured bucket, makes them crash durable, and returns the open store.
+func writeDurableBlocks(
+	t *testing.T,
+	config cdkdatalake.DataLakeConfig,
+	from uint64,
+	to uint64,
+) *StateChangesDataLake {
+	t.Helper()
+	lake, err := NewStateChangesDataLake(t.Context(), config)
+	require.NoError(t, err)
+	writeBlocks(t, lake, from, to)
+	require.NoError(t, lake.Flush(t.Context()))
+	return lake
+}
+
+func TestTheStateChangesRollbackFloorTrailsTheHighestDurableBlockByTheRollbackWindow(t *testing.T) {
+	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	require.Zero(t, lake.GetRollbackFloor(0))
+
+	writeBlocks(t, lake, 3, 10)
+	require.NoError(t, lake.Flush(t.Context()))
+	for window, want := range map[uint64]uint64{0: 9, 4: 5, 9: 0, 1_000: 0} {
+		require.Equal(t, want, lake.GetRollbackFloor(window), "rollback window %d", window)
+	}
+}
+
+func TestTheStateChangesLatestBlockIsTheHighestDurableBlock(t *testing.T) {
+	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	latest, err := lake.GetLatestBlock()
+	require.NoError(t, err)
+	require.Zero(t, latest)
+
+	writeBlocks(t, lake, 3, 6)
+	require.NoError(t, lake.Flush(t.Context()))
+	latest, err = lake.GetLatestBlock()
+	require.NoError(t, err)
+	require.Equal(t, uint64(5), latest)
+}
+
+func TestPruningTheStateChangesDataLakeRemovesTheBlocksBelowTheCut(t *testing.T) {
+	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lake := writeDurableBlocks(t, config, 1, 10)
+
+	require.NoError(t, lake.PruneHistory(5))
+	require.NoError(t, lake.Close())
+	requireStored(t, config, 5, 10)
+}
+
+func TestPruningTheStateChangesDataLakePastItsHeadKeepsTheHighestDurableBlock(t *testing.T) {
+	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lake := writeDurableBlocks(t, config, 1, 10)
+
+	require.NoError(t, lake.PruneHistory(100))
+	require.NoError(t, lake.Close())
+	requireStored(t, config, 9, 10)
+}
+
+func TestPruningTheStateChangesDataLakeAtOrBelowItsFirstBlockDoesNothing(t *testing.T) {
+	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lake := writeDurableBlocks(t, config, 5, 8)
+
+	require.NoError(t, lake.PruneHistory(3))
+	require.NoError(t, lake.PruneHistory(5))
+	require.NoError(t, lake.Close())
+	requireStored(t, config, 5, 8)
+}
+
+func TestPruningAnEmptyStateChangesDataLakeDoesNothing(t *testing.T) {
+	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+
+	require.NoError(t, lake.PruneHistory(10))
+	require.False(t, lake.Next().IsPresent())
+	writeBlocks(t, lake, 3, 5)
+	require.Equal(t, utils.Some(uint64(5)), lake.Next())
+}
