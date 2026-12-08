@@ -124,6 +124,7 @@ type jcell struct {
 	check func(e *jenv, db *state.DBImpl, n int, post bool) error
 	note  string
 	timer bool
+	fund  bool // fund e.one below the snapshot (surplus deltas)
 }
 
 func expectHash(what string, got, want common.Hash) error {
@@ -460,6 +461,146 @@ var jcells = map[string]*jcell{
 		},
 		note: "N new memo entries (had = false): the revert deletes them",
 	},
+	// mixed sequences (PLAN §5 hold-out check): mutation i is of type i mod T; the per-type counts
+	// are in the validation inventory, the prediction is Σ N_t · c_t from the single-type cells.
+	"mixed_reused": {
+		prep: func(e *jenv, db *state.DBImpl, n int) {
+			db.SetTransientState(e.one, e.keys[0], e.valA)
+			db.AddAddressToAccessList(e.one)
+			db.AddSlotToAccessList(e.one, e.pinSlot)
+			db.AddLog(e.seedLog)
+			db.AddRefund(7)
+		},
+		mut: func(e *jenv, db *state.DBImpl, i int) {
+			switch i % 4 {
+			case 0:
+				db.SetTransientState(e.one, e.keys[0], alt(e, i))
+			case 1:
+				db.AddSlotToAccessList(e.one, e.keys[i])
+			case 2:
+				db.AddLog(e.logs[i])
+			case 3:
+				db.AddRefund(3)
+			}
+		},
+		check: func(e *jenv, db *state.DBImpl, n int, post bool) error { return mixedCheck(e, db, n, post, 4) },
+		note:  "round robin of transient overwrite, access-list slot, log, refund (T = 4)",
+	},
+	"mixed_all": {
+		fund: true,
+		prep: func(e *jenv, db *state.DBImpl, n int) {
+			db.SetTransientState(e.one, e.keys[0], e.valA)
+			db.AddAddressToAccessList(e.one)
+			db.AddSlotToAccessList(e.one, e.pinSlot)
+			db.AddLog(e.seedLog)
+			db.AddRefund(7)
+			for i := 0; i < n; i++ {
+				db.MarkAccount(e.addrs[i], state.AccountCreated)
+				db.SetCode(e.addrs[i], e.codeA)
+			}
+		},
+		mut: func(e *jenv, db *state.DBImpl, i int) {
+			switch i % 7 {
+			case 0:
+				db.SetTransientState(e.one, e.keys[0], alt(e, i))
+			case 1:
+				db.AddSlotToAccessList(e.one, e.keys[i])
+			case 2:
+				db.AddLog(e.logs[i])
+			case 3:
+				db.AddRefund(3)
+			case 4:
+				db.MarkAccount(e.addrs[i], state.AccountDeleted)
+			case 5:
+				db.RefreshCodeCache(e.addrs[i], e.codeB)
+			case 6:
+				db.SubBalance(e.one, uint256.NewInt(1), tracing.BalanceChangeUnspecified)
+			}
+		},
+		check: func(e *jenv, db *state.DBImpl, n int, post bool) error { return mixedCheck(e, db, n, post, 7) },
+		note:  "round robin of the four reused types plus account-status restore, code-cache restore and a +1 wei surplus delta (T = 7; needs code > 0)",
+	},
+}
+
+// mixedCheck verifies a mixed sequence of n mutations with types i mod t.
+func mixedCheck(e *jenv, db *state.DBImpl, n int, post bool, t int) error {
+	count := func(typ int) int {
+		c := 0
+		for i := typ; i < n; i += t {
+			c++
+		}
+		return c
+	}
+	last := func(typ int) int {
+		l := -1
+		for i := typ; i < n; i += t {
+			l = i
+		}
+		return l
+	}
+	wantSlot := e.valA
+	if post && last(0) >= 0 {
+		wantSlot = alt(e, last(0))
+	}
+	if err := expectHash("slot", db.GetTransientState(e.one, e.keys[0]), wantSlot); err != nil {
+		return err
+	}
+	if _, ok := db.SlotInAccessList(e.one, e.pinSlot); !ok {
+		return errors.New("standing slot lost")
+	}
+	for i := 1; i < n; i += t {
+		if _, ok := db.SlotInAccessList(e.one, e.keys[i]); ok != post {
+			return fmt.Errorf("slot %d warm = %v want %v", i, ok, post)
+		}
+	}
+	wantLogs := 1
+	if post {
+		wantLogs += count(2)
+	}
+	if got := db.BenchLogCount(); got != wantLogs {
+		return fmt.Errorf("logs %d want %d", got, wantLogs)
+	}
+	wantRefund := uint64(7)
+	if post {
+		wantRefund += 3 * uint64(count(3))
+	}
+	if got := db.GetRefund(); got != wantRefund {
+		return fmt.Errorf("refund %d want %d", got, wantRefund)
+	}
+	if t == 7 {
+		for i := 0; i < n; i++ {
+			v, ok := db.BenchAccountStatus(e.addrs[i])
+			if !ok {
+				return fmt.Errorf("mark %d absent", i)
+			}
+			want := state.AccountCreated
+			if post && i%7 == 4 {
+				want = state.AccountDeleted
+			}
+			if string(v) != string(want) {
+				return fmt.Errorf("mark %d = %x want %x", i, v, want)
+			}
+			c, ok := db.BenchCodeCacheEntry(e.addrs[i])
+			if !ok {
+				return fmt.Errorf("memo %d absent", i)
+			}
+			wantCode := e.codeA
+			if post && i%7 == 5 {
+				wantCode = e.codeB
+			}
+			if len(c) != len(wantCode) || (len(c) > 0 && c[0] != wantCode[0]) {
+				return fmt.Errorf("memo %d bytes differ", i)
+			}
+		}
+		wantSurplus := int64(0)
+		if post {
+			wantSurplus = int64(count(6))
+		}
+		if d := db.BenchSurplus().Sub(e.surplus0); !d.Equal(sdk.NewInt(wantSurplus)) {
+			return fmt.Errorf("surplus delta %s want %d", d, wantSurplus)
+		}
+	}
+	return nil
 }
 
 type jfixture struct {
@@ -476,7 +617,7 @@ func (api *BenchAPI) jbuild(c *jcell, e *jenv, n int, o benchExecOpts) (*jfixtur
 	if c.timer {
 		return &jfixture{db: db}, nil
 	}
-	if strings.HasPrefix(c.name, "surplus") {
+	if c.fund || strings.HasPrefix(c.name, "surplus") {
 		db.AddBalance(e.one, new(uint256.Int).Lsh(uint256.NewInt(1), 210), tracing.BalanceChangeUnspecified) // funds for the deltas (below the snapshot)
 		e.surplus0 = db.BenchSurplus()
 	}
