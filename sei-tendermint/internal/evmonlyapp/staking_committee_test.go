@@ -3,7 +3,6 @@ package evmonlyapp
 import (
 	"crypto/ecdsa"
 	"math/big"
-	"sync"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -244,7 +243,13 @@ func TestEVMOnlyApplicationKeepsAClosedEpochsCommitteeThroughAStakeChangeAndRest
 
 	home := t.TempDir()
 	app, storage := openStakingTestChain(t, home, configured, contract)
-	closeApp := sync.OnceFunc(func() { closeEVMOnlyTestApp(t, app, storage) })
+	closed := false
+	closeApp := func() {
+		if !closed {
+			closed = true
+			closeEVMOnlyTestApp(t, app, storage)
+		}
+	}
 	t.Cleanup(closeApp)
 	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
 	runEVMOnlyTestBlocks(t, app, 1, 3)
