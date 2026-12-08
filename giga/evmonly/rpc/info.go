@@ -34,7 +34,7 @@ const (
 
 type infoAPI struct {
 	backend Backend
-	store   receiptdb.ReceiptStore
+	store   receiptdb.GigaReceiptStore
 }
 
 // BlockNumber returns the latest height available for EVM block queries.
@@ -341,7 +341,7 @@ func (api *infoAPI) receiptRecordsForHeight(ctx context.Context, height int64) (
 
 // blockReceiptRecords returns the receipts stored for block, in transaction
 // index order.
-func blockReceiptRecords(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) ([]receipttypes.ReceiptRecord, error) {
+func blockReceiptRecords(ctx context.Context, store receiptdb.GigaReceiptStore, block *abevm.EvmBlock) ([]receipttypes.ReceiptRecord, error) {
 	records, err := storedBlockReceiptRecords(store, utils.Clamp[int64](block.Height))
 	if errors.Is(err, receiptdb.ErrRangeQueryNotSupported) {
 		return receiptRecordsFromBlock(ctx, store, block)
@@ -351,7 +351,7 @@ func blockReceiptRecords(ctx context.Context, store receiptdb.ReceiptStore, bloc
 
 // storedBlockReceiptRecords answers height's receipts from the store's one-block read. A block the
 // store does not retain has no records.
-func storedBlockReceiptRecords(store receiptdb.ReceiptStore, height int64) ([]receipttypes.ReceiptRecord, error) {
+func storedBlockReceiptRecords(store receiptdb.GigaReceiptStore, height int64) ([]receipttypes.ReceiptRecord, error) {
 	found, err := store.GetBlockReceipts(uint64(height)) //nolint:gosec // G115: height is positive here.
 	if err != nil {
 		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
@@ -361,7 +361,7 @@ func storedBlockReceiptRecords(store receiptdb.ReceiptStore, height int64) ([]re
 
 // receiptRecordsFromBlock answers block's receipts by decoding its body and fetching each
 // transaction's receipt by hash, for a store that cannot read a block's receipts at once.
-func receiptRecordsFromBlock(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) ([]receipttypes.ReceiptRecord, error) {
+func receiptRecordsFromBlock(ctx context.Context, store receiptdb.GigaReceiptStore, block *abevm.EvmBlock) ([]receipttypes.ReceiptRecord, error) {
 	height := utils.Clamp[int64](block.Height)
 	records := make([]receipttypes.ReceiptRecord, 0, len(block.Txs))
 	for i, txbz := range block.Txs {

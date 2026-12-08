@@ -134,7 +134,7 @@ func WithHistory(history archive.ArchivalReader) Option {
 
 // Start binds the EVM-only JSON-RPC HTTP listener on port and WebSocket listener on wsPort, on
 // all interfaces, and returns their server enforcing limits.
-func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPort int, limits gigaconfig.RPCConfig, opts ...Option) (*Server, error) {
+func Start(backend Backend, receiptStore receiptdb.GigaReceiptStore, port int, wsPort int, limits gigaconfig.RPCConfig, opts ...Option) (*Server, error) {
 	rpcServer, err := newHandler(backend, receiptStore, limits, opts...)
 	if err != nil {
 		return nil, err
@@ -208,7 +208,7 @@ func websocketHandler(rpcServer *ethrpc.Server) http.Handler {
 	return rpcServer.WebsocketHandler(wsAllowedOrigins)
 }
 
-func newHandler(backend Backend, receiptStore receiptdb.ReceiptStore, limits gigaconfig.RPCConfig, opts ...Option) (*ethrpc.Server, error) {
+func newHandler(backend Backend, receiptStore receiptdb.GigaReceiptStore, limits gigaconfig.RPCConfig, opts ...Option) (*ethrpc.Server, error) {
 	if receiptStore == nil {
 		return nil, errors.New("EVM-only RPC requires a receipt store")
 	}

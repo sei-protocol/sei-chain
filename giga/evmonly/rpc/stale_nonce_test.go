@@ -23,19 +23,19 @@ import (
 )
 
 type countingReceiptStore struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 	reads int
 }
 
 func (s *countingReceiptStore) GetReceipt(ctx sdk.Context, hash common.Hash) (*evmtypes.Receipt, error) {
 	s.reads++
-	return s.ReceiptStore.GetReceipt(ctx, hash)
+	return s.GigaReceiptStore.GetReceipt(ctx, hash)
 }
 
 func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	const index = 99
-	store := &countingReceiptStore{ReceiptStore: evmonly.NewMemoryReceiptStore()}
+	store := &countingReceiptStore{GigaReceiptStore: evmonly.NewMemoryReceiptStore()}
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
 			BlockNumber: 9, TransactionIndex: index, CumulativeGasUsed: 42_000,
@@ -108,7 +108,7 @@ func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
 	// it from the block body.
 	require.NoError(t, memory.SetLatestVersion(10))
 	store := stubBlockReceiptsStore{
-		ReceiptStore: memory,
+		GigaReceiptStore: memory,
 		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 			return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
 		},

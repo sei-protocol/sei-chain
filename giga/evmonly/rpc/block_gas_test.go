@@ -73,7 +73,7 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 			}
 			backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
 			// Stored block stats and the by-hash recompute fallback must agree.
-			for _, gasStore := range []receiptdb.ReceiptStore{store, hashOnlyReceiptStore{ReceiptStore: store}} {
+			for _, gasStore := range []receiptdb.GigaReceiptStore{store, hashOnlyReceiptStore{GigaReceiptStore: store}} {
 				blocks := &blockAPI{backend: backend, store: gasStore}
 				for _, fullTx := range []bool{false, true} {
 					byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
@@ -92,7 +92,7 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 }
 
 type failingGasReceiptStore struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 	hash common.Hash
 	err  error
 }
@@ -101,7 +101,7 @@ func (s failingGasReceiptStore) GetReceipt(ctx sdk.Context, hash common.Hash) (*
 	if hash == s.hash {
 		return nil, s.err
 	}
-	return s.ReceiptStore.GetReceipt(ctx, hash)
+	return s.GigaReceiptStore.GetReceipt(ctx, hash)
 }
 
 func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
@@ -110,7 +110,7 @@ func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
 	readErr := errors.New("receipt read failed")
 	memory := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, memory.SetLatestVersion(9))
-	store := failingGasReceiptStore{ReceiptStore: hashOnlyReceiptStore{ReceiptStore: memory}, hash: tx.Hash(), err: readErr}
+	store := failingGasReceiptStore{GigaReceiptStore: hashOnlyReceiptStore{GigaReceiptStore: memory}, hash: tx.Hash(), err: readErr}
 	block := &abevm.EvmBlock{
 		Height: 9,
 		Time:   time.Unix(1_700_000_000, 0),
@@ -140,7 +140,7 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, memory.SetLatestVersion(tc.latest))
 			require.NoError(t, memory.SetEarliestVersion(tc.earliest))
-			store := &countingReceiptStore{ReceiptStore: memory}
+			store := &countingReceiptStore{GigaReceiptStore: memory}
 			_, raw := testSignedTransaction(t)
 			block := &abevm.EvmBlock{
 				Height: 9,

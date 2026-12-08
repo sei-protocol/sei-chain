@@ -60,7 +60,7 @@ func translateBlockError(err error, height utils.Option[int64]) error {
 
 type blockAPI struct {
 	backend Backend
-	store   receiptdb.ReceiptStore
+	store   receiptdb.GigaReceiptStore
 }
 
 // GetBlockByNumber returns the block for number, nil for a future height, or an
@@ -221,7 +221,7 @@ func (api *blockAPI) executionBlockAt(ctx context.Context, height int64) (abevm.
 }
 
 // executionBlockRef returns the execution context block executed at.
-func executionBlockRef(ctx context.Context, backend Backend, store receiptdb.ReceiptStore, block *abevm.EvmBlock) (abevm.BlockRef, error) {
+func executionBlockRef(ctx context.Context, backend Backend, store receiptdb.GigaReceiptStore, block *abevm.EvmBlock) (abevm.BlockRef, error) {
 	height, ok := utils.SafeCast[int64](block.Height)
 	if !ok {
 		return abevm.BlockRef{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
@@ -244,7 +244,7 @@ func executionBlockRef(ctx context.Context, backend Backend, store receiptdb.Rec
 }
 
 // executionHeader returns block's header with the fields its execution context reads.
-func executionHeader(ctx context.Context, backend Backend, store receiptdb.ReceiptStore, block *abevm.EvmBlock) (*ethtypes.Header, error) {
+func executionHeader(ctx context.Context, backend Backend, store receiptdb.GigaReceiptStore, block *abevm.EvmBlock) (*ethtypes.Header, error) {
 	ref, err := executionBlockRef(ctx, backend, store, block)
 	if err != nil {
 		return nil, err
@@ -339,7 +339,7 @@ func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, 
 
 // encodeHeader renders block's header in the shape go-ethereum's types.Header
 // decodes.
-func encodeHeader(ctx context.Context, backend Backend, store receiptdb.ReceiptStore, block *abevm.EvmBlock, gasUsed uint64, logsBloom ethtypes.Bloom) (map[string]any, error) {
+func encodeHeader(ctx context.Context, backend Backend, store receiptdb.GigaReceiptStore, block *abevm.EvmBlock, gasUsed uint64, logsBloom ethtypes.Bloom) (map[string]any, error) {
 	header, err := executionHeader(ctx, backend, store, block)
 	if err != nil {
 		return nil, err
@@ -373,7 +373,7 @@ func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64
 
 // receiptFor returns hash's stored receipt, or nil with a nil error when no
 // receipt is stored for it.
-func receiptFor(ctx context.Context, store receiptdb.ReceiptStore, hash common.Hash) (*evmtypes.Receipt, error) {
+func receiptFor(ctx context.Context, store receiptdb.GigaReceiptStore, hash common.Hash) (*evmtypes.Receipt, error) {
 	stored, err := store.GetReceipt(receiptContext(ctx), hash)
 	if errors.Is(err, receiptdb.ErrNotFound) {
 		return nil, nil
@@ -386,7 +386,7 @@ func receiptFor(ctx context.Context, store receiptdb.ReceiptStore, hash common.H
 
 // blockTotals returns block's gas total and the union of its receipts' logs blooms, taking the gas
 // total from the block's stored stats when it has them. Both are zero when the store does not cover block.
-func blockTotals(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) (uint64, ethtypes.Bloom, error) {
+func blockTotals(ctx context.Context, store receiptdb.GigaReceiptStore, block *abevm.EvmBlock) (uint64, ethtypes.Bloom, error) {
 	// The totals cover this lane's block; superblocks merging lanes would need
 	// combined totals instead.
 	height, ok := utils.SafeCast[int64](block.Height)

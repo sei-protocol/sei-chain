@@ -25,7 +25,7 @@ import (
 // floorReceiptStore overrides EarliestVersion on an otherwise real store,
 // answering successive calls from floors and repeating the last one.
 type floorReceiptStore struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 	floors []int64
 }
 
@@ -116,7 +116,7 @@ func TestGetBlockReceipts(t *testing.T) {
 			}
 			receipts := store
 			if tc.floors != nil {
-				receipts = &floorReceiptStore{ReceiptStore: store, floors: tc.floors}
+				receipts = &floorReceiptStore{GigaReceiptStore: store, floors: tc.floors}
 			}
 
 			got, err := (&blockAPI{backend: backend, store: receipts}).GetBlockReceipts(t.Context(), tc.arg)
@@ -191,7 +191,7 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 				},
 				blockNumber: func() uint64 { return 9 },
 			}
-			for _, store := range []receiptdb.ReceiptStore{memory, hashOnlyReceiptStore{ReceiptStore: memory}} {
+			for _, store := range []receiptdb.GigaReceiptStore{memory, hashOnlyReceiptStore{GigaReceiptStore: memory}} {
 				got, err := (&blockAPI{backend: backend, store: store}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
 				require.NoError(t, err)
 				require.Equal(t, tc.want, receiptTxHashes(got))
@@ -219,12 +219,12 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 
 	for _, tc := range []struct {
 		name    string
-		store   receiptdb.ReceiptStore
+		store   receiptdb.GigaReceiptStore
 		wantErr error
 	}{
 		{
 			name: "block read error",
-			store: stubBlockReceiptsStore{ReceiptStore: memory,
+			store: stubBlockReceiptsStore{GigaReceiptStore: memory,
 				blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 					return utils.None[[]receipttypes.ReceiptRecord](), blockReadErr
 				}},
@@ -232,12 +232,12 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 		},
 		{
 			name:    "by-hash fallback read error",
-			store:   failingGasReceiptStore{ReceiptStore: hashOnlyReceiptStore{ReceiptStore: memory}, hash: tx1.Hash(), err: readErr},
+			store:   failingGasReceiptStore{GigaReceiptStore: hashOnlyReceiptStore{GigaReceiptStore: memory}, hash: tx1.Hash(), err: readErr},
 			wantErr: readErr,
 		},
 		{
 			name:    "receipts pruned during the read",
-			store:   &floorReceiptStore{ReceiptStore: memory, floors: []int64{0, 10}},
+			store:   &floorReceiptStore{GigaReceiptStore: memory, floors: []int64{0, 10}},
 			wantErr: errBlockReceiptsPruned,
 		},
 	} {
