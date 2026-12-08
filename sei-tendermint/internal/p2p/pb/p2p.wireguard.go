@@ -13,11 +13,11 @@ func (*NodePublicKey) MaxSize() int {
 }
 
 func (*Handshake) MaxSize() int {
-	return 34938
+	return 34949
 }
 
 func (*GigaHandshake) MaxSize() int {
-	return 2210
+	return 2221
 }
 
 func (*ValidatorHandshake) MaxSize() int {
@@ -67,6 +67,7 @@ func init() {
 	// Register the wireguard.Schema generated for p2p.GigaHandshake.
 	runtime.MustRegister[*GigaHandshake](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorHandshake]())},
+		2: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for p2p.ValidatorHandshake.

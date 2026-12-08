@@ -59,13 +59,14 @@ func handshake(
 		if err != nil {
 			return nil, err
 		}
-		s.Spawn(func() error {
+		written := s.Spawn1(func() (struct{}, error) {
 			msg := &handshakeMsg{
 				NodeAuth: spec.NodeKey.SignChallenge(sc.Challenge()),
 				SelfAddr: spec.SelfAddr,
 				PexAddrs: spec.PexAddrs,
 				Giga: spec.Giga.Map(func(gs gigaHandshakeSpec) gigaHandshake {
 					return gigaHandshake{
+						ChainID: gs.ChainID.Number(),
 						Validator: gs.ValidatorKey.Map(func(key atypes.SecretKey) validatorHandshake {
 							return validatorHandshake{
 								auth: key.Sign(atypes.Challenge{
@@ -80,12 +81,12 @@ func handshake(
 				}),
 			}
 			if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
-				return fmt.Errorf("conn.WriteSizedMsg(): %w", err)
+				return struct{}{}, fmt.Errorf("conn.WriteSizedMsg(): %w", err)
 			}
 			if err := sc.Flush(ctx); err != nil {
-				return fmt.Errorf("c.Flush(): %w", err)
+				return struct{}{}, fmt.Errorf("c.Flush(): %w", err)
 			}
-			return nil
+			return struct{}{}, nil
 		})
 		msgBytes, err := conn.ReadSizedMsg(ctx, sc, handshakeMsgMaxSize)
 		if err != nil {
@@ -104,6 +105,10 @@ func handshake(
 			}
 		}
 		if err := verifyGigaHandshake(spec, sc.Challenge(), msg.Giga); err != nil {
+			// The peer reads the chain ID of this node only if the message is sent before the
+			// connection closes, and otherwise reports EOF instead of the wrong chain ID. A failed
+			// Join means that the write failed or ctx ended, and the handshake fails either way.
+			_, _ = written.Join(ctx)
 			return nil, err
 		}
 		if len(msg.PexAddrs) > MaxPexAddrs {
@@ -123,6 +128,9 @@ func verifyGigaHandshake(spec handshakeSpec, challenge conn.Challenge, giga util
 	peer, ok := giga.Get()
 	if !ok {
 		return nil
+	}
+	if err := gs.ChainID.Check(peer.ChainID); err != nil {
+		return fmt.Errorf("handshakeMsg.giga.chain_id: %w", err)
 	}
 	if validator, ok := peer.Validator.Get(); ok {
 		// The chain ID of the challenge is checked by VerifySig.

@@ -1073,15 +1073,17 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 	}
 }
 
-// The outbound dial checks the validator claim of the dialed peer against the chain ID of the data state.
-func TestGigaRouterCommon_OutboundDialChecksValidatorClaimAgainstTheDataStateChainID(t *testing.T) {
+// The outbound dial rejects a peer of another chain than the data state of the router, with an error
+// that names both chain IDs. TestHandshakeChecksTheChainIDOfEveryGigaPeer pins that the chain ID check
+// runs before the validator claim check.
+func TestGigaRouterCommon_OutboundDialRejectsAPeerOfAnotherChain(t *testing.T) {
 	other := atypes.OtherTestChainID
 	for name, tc := range map[string]struct {
-		claimChainID atypes.ChainID
-		wantDialed   bool
+		peerChainID atypes.ChainID
+		wantDialed  bool
 	}{
-		"same chain":    {claimChainID: other, wantDialed: true},
-		"another chain": {claimChainID: atypes.TestChainID, wantDialed: false},
+		"same chain":    {peerChainID: other, wantDialed: true},
+		"another chain": {peerChainID: atypes.TestChainID, wantDialed: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rng := utils.TestRng()
@@ -1115,7 +1117,7 @@ func TestGigaRouterCommon_OutboundDialChecksValidatorClaimAgainstTheDataStateCha
 						hConn, err := handshake(ctx, c, handshakeSpec{
 							NodeKey:  peerKey,
 							IsServer: true,
-							Giga:     utils.Some(gigaHandshakeSpec{ChainID: tc.claimChainID, ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
+							Giga:     utils.Some(gigaHandshakeSpec{ChainID: tc.peerChainID, ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
 						})
 						if err != nil {
 							return err
@@ -1140,12 +1142,10 @@ func TestGigaRouterCommon_OutboundDialChecksValidatorClaimAgainstTheDataStateCha
 				require.NoError(t, err)
 				return
 			}
-			// The error type is not asserted: when the handshake fails, the connection pump of the dial
-			// can report a broken pipe before the bad signature.
-			require.Error(t, err)
+			atypes.RequireWrongChainID(t, err, atypes.TestChainID.Number(), other)
 			select {
 			case <-dialed:
-				t.Fatal("dialAndRunConn() ran the client of a peer whose validator claim is of another chain")
+				t.Fatal("dialAndRunConn() ran the client of a peer of another chain")
 			default:
 			}
 		})

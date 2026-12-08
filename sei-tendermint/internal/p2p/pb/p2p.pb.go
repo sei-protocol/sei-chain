@@ -428,7 +428,8 @@ func (x *Handshake) GetGiga() *GigaHandshake {
 
 type GigaHandshake struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Validator     *ValidatorHandshake    `protobuf:"bytes,1,opt,name=validator,proto3,oneof" json:"validator,omitempty"` // optional
+	Validator     *ValidatorHandshake    `protobuf:"bytes,1,opt,name=validator,proto3,oneof" json:"validator,omitempty"`             // optional
+	ChainId       *uint64                `protobuf:"varint,2,opt,name=chain_id,json=chainId,proto3,oneof" json:"chain_id,omitempty"` // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -468,6 +469,13 @@ func (x *GigaHandshake) GetValidator() *ValidatorHandshake {
 		return x.Validator
 	}
 	return nil
+}
+
+func (x *GigaHandshake) GetChainId() uint64 {
+	if x != nil && x.ChainId != nil {
+		return *x.ChainId
+	}
+	return 0
 }
 
 type ValidatorHandshake struct {
@@ -558,11 +566,13 @@ const file_p2p_p2p_proto_rawDesc = "" +
 	"_self_addrB\a\n" +
 	"\x05_gigaJ\x04\b\x03\x10\x04J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
-	"\x10\vJ\x04\b\v\x10\fR\x13sei_giga_connectionR\tvalidatorR\x12validator_auth_keyR\x12validator_auth_sigR\aevm_rpcR\x0evalidator_authR\vevm_rpc_url\"a\n" +
+	"\x10\vJ\x04\b\v\x10\fR\x13sei_giga_connectionR\tvalidatorR\x12validator_auth_keyR\x12validator_auth_sigR\aevm_rpcR\x0evalidator_authR\vevm_rpc_url\"\x8e\x01\n" +
 	"\rGigaHandshake\x12:\n" +
-	"\tvalidator\x18\x01 \x01(\v2\x17.p2p.ValidatorHandshakeH\x00R\tvalidator\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\f\n" +
+	"\tvalidator\x18\x01 \x01(\v2\x17.p2p.ValidatorHandshakeH\x00R\tvalidator\x88\x01\x01\x12\x1e\n" +
+	"\bchain_id\x18\x02 \x01(\x04H\x01R\achainId\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\f\n" +
 	"\n" +
-	"_validator\"\x97\x01\n" +
+	"_validatorB\v\n" +
+	"\t_chain_id\"\x97\x01\n" +
 	"\x12ValidatorHandshake\x122\n" +
 	"\x04auth\x18\x01 \x01(\v2\x19.autobahn.SignedChallengeH\x00R\x04auth\x88\x01\x01\x12,\n" +
 	"\vevm_rpc_url\x18\x02 \x01(\tB\a؈\xe2\xab\f\x80\x10H\x01R\tevmRpcUrl\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\a\n" +

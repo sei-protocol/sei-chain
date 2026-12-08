@@ -64,6 +64,7 @@ message Handshake {
 message GigaHandshake {
   option (wireguard.sized) = true;
   optional ValidatorHandshake validator = 1; // optional
+  optional uint64 chain_id = 2; // required
 }
 
 message ValidatorHandshake {
