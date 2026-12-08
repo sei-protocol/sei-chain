@@ -16,18 +16,23 @@
       env: PROPOSAL_STATUS
     # Make a deposit
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait proposer gov deposit $PROPOSAL_ID 10000000usei
+      env: DEPOSIT_CODE
     # sei-node-0 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-0
+      env: SEI_NODE_0_VOTE_CODE
     # sei-node-1 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-1
+      env: SEI_NODE_1_VOTE_CODE
     # sei-node-2 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-2
+      env: SEI_NODE_2_VOTE_CODE
     # sei-node-3 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-3
+      env: SEI_NODE_3_VOTE_CODE
     # an expedited proposal needs 3/4 votes; make blocks until it passes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && wait_for_proposal_status $PROPOSAL_ID PROPOSAL_STATUS_PASSED
       env: PROPOSAL_STATUS
@@ -37,6 +42,17 @@
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && staking_unbonding_time
       env: NEW_PARAM_FROM_STAKING
   verifiers:
+    # The deposit and all four votes succeeded
+    - type: eval
+      expr: DEPOSIT_CODE == 0
+    - type: eval
+      expr: SEI_NODE_0_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_1_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_2_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_3_VOTE_CODE == 0
     - type: eval
       expr: PROPOSAL_STATUS == "PROPOSAL_STATUS_PASSED"
     # Check if the new params is the expected value after proposal

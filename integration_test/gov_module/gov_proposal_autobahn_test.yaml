@@ -14,12 +14,15 @@
       env: PROPOSAL_STATUS
     # Make a deposit
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait proposer gov deposit $PROPOSAL_ID 10000000usei
+      env: DEPOSIT_CODE
     # sei-node-0 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-0
+      env: SEI_NODE_0_VOTE_CODE
     # sei-node-1 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-1
+      env: SEI_NODE_1_VOTE_CODE
     # since quorum is 0.334, we only need 2/4 votes; make blocks until it passes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && wait_for_proposal_status $PROPOSAL_ID PROPOSAL_STATUS_PASSED
       env: PROPOSAL_STATUS
@@ -29,6 +32,13 @@
     - cmd: seid q params subspace gov tallyparams --output json | jq -r .value | jq -r .quorum
       env: NEW_SUBSPACE_PARAM
   verifiers:
+    # The deposit and both votes succeeded
+    - type: eval
+      expr: DEPOSIT_CODE == 0
+    - type: eval
+      expr: SEI_NODE_0_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_1_VOTE_CODE == 0
     - type: eval
       expr: PROPOSAL_STATUS == "PROPOSAL_STATUS_PASSED"
     # Check if the new params matches the expected value after proposal
@@ -75,18 +85,23 @@
       env: DEPOSIT_PERIOD_STATUS
     # Make a deposit, which reaches the expedited minimum and opens voting
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait proposer gov deposit $PROPOSAL_ID 10000000usei
+      env: DEPOSIT_CODE
     # sei-node-0 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-0
+      env: SEI_NODE_0_VOTE_CODE
     # sei-node-1 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-1
+      env: SEI_NODE_1_VOTE_CODE
     # sei-node-2 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-2
+      env: SEI_NODE_2_VOTE_CODE
     # sei-node-3 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-3
+      env: SEI_NODE_3_VOTE_CODE
     # since expedited quorum is 0.667, we need 3/4 votes; make blocks until it passes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && wait_for_proposal_status $PROPOSAL_ID PROPOSAL_STATUS_PASSED
       env: PROPOSAL_STATUS
@@ -99,6 +114,17 @@
     - cmd: date -d "$(seid q gov proposal $PROPOSAL_ID --output json | jq -r .voting_end_time)" +%s%N
       env: VOTING_END
   verifiers:
+    # The deposit and all four votes succeeded
+    - type: eval
+      expr: DEPOSIT_CODE == 0
+    - type: eval
+      expr: SEI_NODE_0_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_1_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_2_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_3_VOTE_CODE == 0
     - type: eval
       expr: DEPOSIT_PERIOD_STATUS == "PROPOSAL_STATUS_DEPOSIT_PERIOD"
     - type: eval
@@ -125,6 +151,7 @@
       env: PROPOSAL_STATUS
     # Make a deposit
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait depositor gov deposit $PROPOSAL_ID 10000000usei
+      env: DEPOSIT_CODE
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && gov_escrow_balance
       env: ESCROW_WITH_DEPOSITS
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && test_key_balance depositor
@@ -132,6 +159,7 @@
     # only sei-node-0 vote yes
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
       node: sei-node-0
+      env: SEI_NODE_0_VOTE_CODE
     # the expedited proposal auto-converts to regular, with a fresh round of voting nobody votes in;
     # make blocks until it is rejected
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && wait_for_proposal_status $PROPOSAL_ID PROPOSAL_STATUS_REJECTED
@@ -141,6 +169,11 @@
     - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && test_key_balance depositor
       env: DEPOSITOR_AFTER_SETTLEMENT
   verifiers:
+    # The deposit and the vote succeeded
+    - type: eval
+      expr: DEPOSIT_CODE == 0
+    - type: eval
+      expr: SEI_NODE_0_VOTE_CODE == 0
     - type: eval
       expr: PROPOSAL_STATUS == "PROPOSAL_STATUS_REJECTED"
     # Both deposits (10000000usei initial + 10000000usei top-up), in wei, went into the escrow

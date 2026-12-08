@@ -63,13 +63,17 @@ _evmonly_tx() {
     seid tx "$@" --from "$from_key" --keyring-backend test --home "$EVMONLY_KEY_HOME" -y --output json
 }
 
-# Submit `tx <subcmd> <args...>` from test key $1 and echo the code of the
-# included transaction: 0 when it succeeded, 1 when it reverted. A transaction
-# seid does not send, such as one whose gas estimate fails, leaves seid's error
-# on stderr and echoes nothing.
+# Submit `tx <subcmd> <args...>` from test key $1, echo the code of the
+# included transaction, 0 when it succeeded and 1 when it reverted, and return
+# nonzero unless it is 0. A transaction seid does not send, such as one whose
+# gas estimate fails, echoes nothing and leaves seid's error on stderr. The yaml
+# runner does not fail a case on a nonzero return, so a case verifies the code.
 # Usage: code=$(submit_tx_and_wait <from-key> <subcmd-and-args...>)
 submit_tx_and_wait() {
-    _evmonly_tx "$@" | jq -r '.code // 0'
+    local code
+    code=$(_evmonly_tx "$@" | jq -r '.code // 0')
+    [ -n "$code" ] && echo "$code"
+    [ "$code" = 0 ]
 }
 
 # Submit a gov proposal from test key $1 with `tx <subcmd> <args...>` and echo
