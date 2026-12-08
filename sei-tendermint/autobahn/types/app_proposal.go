@@ -42,6 +42,9 @@ func (m *AppProposal) EpochIndex() EpochIndex { return m.epochIndex }
 
 // Verify verifies that the AppProposal is consistent with the CommitQC.
 func (m *AppProposal) Verify(qc *CommitQC) error {
+	if err := (ChainID{chainID: qc.Header().chainID}).Check(m.chainID); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
 	if got, want := m.Height(), qc.Height(); got != want {
 		return fmt.Errorf("Height() = %v, want %v", got, want)
 	}

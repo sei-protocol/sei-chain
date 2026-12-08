@@ -269,3 +269,12 @@ func TestTimeoutQCWithAVoteOfAnotherChainIsRejected(t *testing.T) {
 	qc := NewTimeoutQC(votes)
 	RequireWrongChainID(t, qc.Verify(TestChainID, ep, utils.None[*CommitQC]()), OtherTestChainID.String(), TestChainID)
 }
+
+func TestAppProposalOfAnotherChainThanItsCommitQCIsRejected(t *testing.T) {
+	rng := utils.TestRng()
+	ep, keys := makeEpoch(rng)
+	qc := CommitQCAt(ep, keys)
+	require.NoError(t, NewAppProposal(TestChainID, qc.View(), GenAppHash(rng)).Verify(qc))
+	err := NewAppProposal(OtherTestChainID, qc.View(), GenAppHash(rng)).Verify(qc)
+	RequireWrongChainID(t, err, OtherTestChainID.String(), TestChainID)
+}
