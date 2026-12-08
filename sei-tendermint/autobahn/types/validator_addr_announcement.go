@@ -25,14 +25,6 @@ type ValidatorAddrAnnouncement struct {
 // SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement signed by the validator that made it.
 type SignedValidatorAddrAnnouncement = Signed[ValidatorAddrAnnouncement]
 
-// VerifyValidatorAddrAnnouncement checks that ann is signed by a member of epoch.
-func VerifyValidatorAddrAnnouncement(epoch *Epoch, ann *SignedValidatorAddrAnnouncement) error {
-	if !epoch.Committee().HasReplica(ann.Key()) {
-		return fmt.Errorf("signer is not a member of epoch %v", epoch.EpochIndex())
-	}
-	return ann.VerifySig()
-}
-
 // MaxHostnameLen is the longest hostname, in bytes, that a HostPort may carry.
 const MaxHostnameLen = 253
 

@@ -36,8 +36,8 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 	}
 	validatorKey := cfg.ValidatorKey.Public()
 	self := cfg.ValidatorAddrs[validatorKey]
-	if self.Key != key.Public() {
-		return nil, fmt.Errorf("local validator node key = %v, want %v", self.Key, key.Public())
+	if self.NodeKey != key.Public() {
+		return nil, fmt.Errorf("local validator node key = %v, want %v", self.NodeKey, key.Public())
 	}
 	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(key.Public()), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
 	consensusState, err := consensus.NewState(&consensus.Config{
@@ -169,17 +169,15 @@ func (r *gigaValidatorRouter) awaitOwnAddrSuperseded(ctx context.Context, publis
 }
 
 // publishValidatorAddr signs this validator's address announcement at version and offers it to the
-// table under the first Anchor epoch that has this validator as a member. It returns false when the
-// table refuses the announcement, and true otherwise, including when the table already holds a newer
-// version and stores nothing.
+// table. It returns true when the table then holds this validator's announcement at version or newer,
+// and false when the announcement was dropped, for a non-routable host or a signer outside the Anchor.
 func (r *gigaValidatorRouter) publishValidatorAddr(version uint64) bool {
 	ann := r.signValidatorAddr(version)
-	for _, epoch := range r.data.Anchor().Load().Epochs {
-		if epoch.Committee().HasReplica(ann.Key()) {
-			return r.validatorAddrs.Receive(epoch, ann) == nil
-		}
+	if err := r.validatorAddrs.Receive(ann); err != nil {
+		return false
 	}
-	return false
+	held, ok := r.validatorAddrs.HeldVersion(ann.Key())
+	return ok && held >= version
 }
 
 // signValidatorAddr signs the announcement of this validator's dial address.
@@ -198,12 +196,12 @@ func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedVa
 // Self disables GetBlock: a loopback consumer always returns empty for missing
 // catch-up heights and can starve the contiguous prefix while higher gap-fills
 // keep retrying. Compare against the p2p node key (r.key.Public), not
-// validatorKey (consensus signing key): GigaNodeAddr.Key is a
+// validatorKey (consensus signing key): atypes.ValidatorAddr.NodeKey is a
 // NodePublicKey.
-func (r *gigaValidatorRouter) runCommitteePeer(ctx context.Context, validatorKey atypes.PublicKey, addr GigaNodeAddr) error {
-	getBlock := addr.Key != r.key.Public()
+func (r *gigaValidatorRouter) runCommitteePeer(ctx context.Context, validatorKey atypes.PublicKey, addr atypes.ValidatorAddr) error {
+	getBlock := addr.NodeKey != r.key.Public()
 	for {
-		err := r.dialAndRunConn(ctx, validatorKey, addr.Key, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], _ validatorHandshake) error {
+		err := r.dialAndRunConn(ctx, validatorKey, addr.NodeKey, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], _ validatorHandshake) error {
 			return r.service.RunClient(ctx, client, validatorKey, getBlock)
 		})
 		logger.Info("giga connection failed", "addr", addr, "err", err)

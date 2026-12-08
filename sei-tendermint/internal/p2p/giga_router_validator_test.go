@@ -50,9 +50,9 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			addr:         tcp.TestReserveAddr(),
 		})
 	}
-	addrs := map[atypes.PublicKey]GigaNodeAddr{}
+	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
 	for _, cfg := range cfgs {
-		addrs[cfg.validatorKey.Public()] = cfg.GigaNodeAddr()
+		addrs[cfg.validatorKey.Public()] = cfg.validatorAddr()
 	}
 	genDoc := &types.GenesisDoc{
 		ChainID:         "giga-router-test",
@@ -262,7 +262,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 	rng := utils.TestRng()
 	_, validatorKeys := atypes.GenCommittee(rng, 10)
 	var nodeKeys []NodeSecretKey
-	addrs := map[atypes.PublicKey]GigaNodeAddr{}
+	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
 	urlByValidator := map[atypes.PublicKey]url.URL{}
 	// DialContext opens the websocket before the first call, so the URL has
 	// to name a listener.
@@ -274,8 +274,8 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 	for _, validatorKey := range validatorKeys {
 		nodeKey := makeKey(rng)
 		nodeKeys = append(nodeKeys, nodeKey)
-		addrs[validatorKey.Public()] = GigaNodeAddr{
-			Key:      nodeKey.Public(),
+		addrs[validatorKey.Public()] = atypes.ValidatorAddr{
+			NodeKey:  nodeKey.Public(),
 			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
 		}
 		urlByValidator[validatorKey.Public()] = rpcURL

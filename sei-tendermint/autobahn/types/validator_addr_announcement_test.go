@@ -136,25 +136,6 @@ func TestSignedValidatorAddrAnnouncement_DropsUnknownFieldOnDecode(t *testing.T)
 	require.NoError(t, got.VerifySig())
 }
 
-func TestVerifyValidatorAddrAnnouncement(t *testing.T) {
-	rng := utils.TestRng()
-	member, outsider := GenSecretKey(rng), GenSecretKey(rng)
-	epoch := NewEpoch(1, OpenRoadRange(), utils.OrPanic1(NewCommittee(map[PublicKey]uint64{member.Public(): 1})))
-	// forged returns ann with its version changed on the wire, so the signature no longer covers it.
-	forged := func(ann *SignedValidatorAddrAnnouncement) *SignedValidatorAddrAnnouncement {
-		p := SignedValidatorAddrAnnouncementConv.Encode(ann)
-		p.Msg.Version = new(uint64(8))
-		out, err := SignedValidatorAddrAnnouncementConv.Decode(p)
-		require.NoError(t, err)
-		return out
-	}
-	require.NoError(t, VerifyValidatorAddrAnnouncement(epoch, signTestAnnouncement(member)))
-	require.ErrorContains(t, VerifyValidatorAddrAnnouncement(epoch, signTestAnnouncement(outsider)), "not a member")
-	require.Error(t, VerifyValidatorAddrAnnouncement(epoch, forged(signTestAnnouncement(member))))
-	// Membership is checked first, so a forged announcement from a non-member reports the membership.
-	require.ErrorContains(t, VerifyValidatorAddrAnnouncement(epoch, forged(signTestAnnouncement(outsider))), "not a member")
-}
-
 // The largest known fields fit their bounds.
 func TestSignedValidatorAddrAnnouncement_AcceptsLargestKnownFields(t *testing.T) {
 	rng := utils.TestRng()

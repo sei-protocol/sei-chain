@@ -23,19 +23,16 @@ func testValidatorAddrs(state *data.State) *giga.ValidatorAddrs {
 	return giga.NewValidatorAddrs(state, false)
 }
 
-// testReceive admits ann to table on the first epoch of state's Anchor that has its signer, the epoch
-// the signer's announcement arrives on. It returns an error if no epoch of the Anchor has the signer.
+// testReceive admits ann to table if state's Anchor has its signer. It returns an error otherwise.
 func testReceive(table *giga.ValidatorAddrs, state *data.State, ann *atypes.SignedValidatorAddrAnnouncement) error {
-	for _, epoch := range state.Anchor().Load().Epochs {
-		if epoch != nil && epoch.Committee().HasReplica(ann.Key()) {
-			return table.Receive(epoch, ann)
-		}
+	if !giga.InAnchor(state.Anchor().Load(), ann.Key()) {
+		return fmt.Errorf("signer %v is in neither epoch of the Anchor", ann.Key())
 	}
-	return fmt.Errorf("signer %v is in neither epoch of the Anchor", ann.Key())
+	return table.Receive(ann)
 }
 
 // gossipedAddr returns the dial address of validator that addrs holds, as the dial loop sees it.
-func gossipedAddr(addrs *giga.ValidatorAddrs, validator atypes.PublicKey) (GigaNodeAddr, bool) {
+func gossipedAddr(addrs *giga.ValidatorAddrs, validator atypes.PublicKey) (atypes.ValidatorAddr, bool) {
 	return (&GigaRouterCommon{cfg: &GigaRouterCommonConfig{}, validatorAddrs: addrs}).validatorAddr(validator)
 }
 
@@ -57,9 +54,9 @@ func TestValidatorAddrGossipTakesPrecedenceOverBook(t *testing.T) {
 	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{member.Public(): 1}))
 	table := testValidatorAddrs(epochs.state)
 	require.NoError(t, testReceive(table, epochs.state, testAddrAnnouncement(rng, member, 1, "gossip.example:26656")))
-	book := GigaNodeAddr{Key: makeKey(rng).Public(), HostPort: tcp.HostPort{Hostname: "book.example", Port: 26656}}
+	book := atypes.ValidatorAddr{NodeKey: makeKey(rng).Public(), HostPort: tcp.HostPort{Hostname: "book.example", Port: 26656}}
 	router := &GigaRouterCommon{
-		cfg:            &GigaRouterCommonConfig{ValidatorAddrs: map[atypes.PublicKey]GigaNodeAddr{member.Public(): book}},
+		cfg:            &GigaRouterCommonConfig{ValidatorAddrs: map[atypes.PublicKey]atypes.ValidatorAddr{member.Public(): book}},
 		validatorAddrs: table,
 	}
 	got, ok := router.validatorAddr(member.Public())
@@ -74,10 +71,10 @@ func TestValidatorAddrPersistentPeerBookWinsOverGossip(t *testing.T) {
 	table := testValidatorAddrs(epochs.state)
 	require.NoError(t, testReceive(table, epochs.state, testAddrAnnouncement(rng, member, 1, "gossip.example:26656")))
 	nodeKey := makeKey(rng)
-	book := GigaNodeAddr{Key: nodeKey.Public(), HostPort: tcp.HostPort{Hostname: "book.example", Port: 26656}}
+	book := atypes.ValidatorAddr{NodeKey: nodeKey.Public(), HostPort: tcp.HostPort{Hostname: "book.example", Port: 26656}}
 	router := &GigaRouterCommon{
 		cfg: &GigaRouterCommonConfig{
-			ValidatorAddrs:    map[atypes.PublicKey]GigaNodeAddr{member.Public(): book},
+			ValidatorAddrs:    map[atypes.PublicKey]atypes.ValidatorAddr{member.Public(): book},
 			PersistentPeerIDs: map[tmtypes.NodeID]struct{}{giga.NodeIDOf(nodeKey.Public()): {}},
 		},
 		validatorAddrs: table,
@@ -116,11 +113,11 @@ func TestGigaRouterCommon_RunPerCommitteeMemberDialsGossipedMember(t *testing.T)
 	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{a: 1, b: 1}))
 	validatorAddrs := testValidatorAddrs(epochs.state)
 	router := &GigaRouterCommon{cfg: &GigaRouterCommonConfig{}, data: epochs.state, validatorAddrs: validatorAddrs}
-	dialed := make(chan GigaNodeAddr, 4)
+	dialed := make(chan atypes.ValidatorAddr, 4)
 	stopped := make(chan struct{}, 4)
 	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error {
-			return utils.IgnoreCancel(router.runPerCommitteeMember(ctx, false, func(ctx context.Context, validator atypes.PublicKey, addr GigaNodeAddr) error {
+			return utils.IgnoreCancel(router.runPerCommitteeMember(ctx, false, func(ctx context.Context, validator atypes.PublicKey, addr atypes.ValidatorAddr) error {
 				if validator == b {
 					dialed <- addr
 					<-ctx.Done()
@@ -157,11 +154,11 @@ func TestGigaRouterCommon_RunPerCommitteeMemberRedialsChangedAddress(t *testing.
 	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{b: 1}))
 	validatorAddrs := testValidatorAddrs(epochs.state)
 	router := &GigaRouterCommon{cfg: &GigaRouterCommonConfig{}, data: epochs.state, validatorAddrs: validatorAddrs}
-	dialed := make(chan GigaNodeAddr, 4)
+	dialed := make(chan atypes.ValidatorAddr, 4)
 	stopped := make(chan struct{}, 4)
 	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error {
-			return utils.IgnoreCancel(router.runPerCommitteeMember(ctx, false, func(ctx context.Context, validator atypes.PublicKey, addr GigaNodeAddr) error {
+			return utils.IgnoreCancel(router.runPerCommitteeMember(ctx, false, func(ctx context.Context, validator atypes.PublicKey, addr atypes.ValidatorAddr) error {
 				dialed <- addr
 				<-ctx.Done()
 				stopped <- struct{}{}
@@ -201,7 +198,7 @@ func TestGigaRouterCommon_RunPerCommitteeMemberPacesRedials(t *testing.T) {
 	dialed := make(chan dial, 8)
 	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error {
-			return utils.IgnoreCancel(router.runPerCommitteeMember(ctx, false, func(ctx context.Context, _ atypes.PublicKey, addr GigaNodeAddr) error {
+			return utils.IgnoreCancel(router.runPerCommitteeMember(ctx, false, func(ctx context.Context, _ atypes.PublicKey, addr atypes.ValidatorAddr) error {
 				dialed <- dial{host: addr.HostPort.Hostname, at: time.Now()}
 				<-ctx.Done()
 				return ctx.Err()
@@ -285,7 +282,7 @@ func TestGigaValidatorRouter_PublishValidatorAddrIsVerified(t *testing.T) {
 	router.publishValidatorAddr(1)
 	addr, ok := gossipedAddr(table, key.Public())
 	require.True(t, ok)
-	require.NoError(t, utils.TestDiff(GigaNodeAddr{Key: nodeKey.Public(), HostPort: hp}, addr))
+	require.NoError(t, utils.TestDiff(atypes.ValidatorAddr{NodeKey: nodeKey.Public(), HostPort: hp}, addr))
 
 	// A key outside every Anchor epoch is refused, as it would be by any peer's table.
 	outsider := atypes.GenSecretKey(rng)
@@ -315,7 +312,7 @@ func TestGigaValidatorRouter_RunPublishValidatorAddrWaitsForAnchorMembership(t *
 	require.NoError(t, err)
 	addr, ok := gossipedAddr(table, key.Public())
 	require.True(t, ok)
-	require.NoError(t, utils.TestDiff(GigaNodeAddr{Key: nodeKey.Public(), HostPort: hp}, addr))
+	require.NoError(t, utils.TestDiff(atypes.ValidatorAddr{NodeKey: nodeKey.Public(), HostPort: hp}, addr))
 }
 
 // A peer that sends back a higher version of this validator's own announcement, as after a restart,

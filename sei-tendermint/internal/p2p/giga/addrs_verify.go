@@ -9,22 +9,23 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// NewValidatorAddrs returns an empty ValidatorAddrs that keeps the announcements that
-// verifyValidatorAddr accepts for the epoch they are received on. allowLocal admits loopback and
-// link-local hosts.
+// NewValidatorAddrs returns an empty ValidatorAddrs that reads its Anchor from state. allowLocal admits
+// loopback and link-local hosts.
 func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
 	return newValidatorAddrs(state.Anchor(), allowLocal)
 }
 
-// verifyValidatorAddr checks ann against epoch and that its host is routable unless allowLocal is
-// set. An announcement that atypes.VerifyValidatorAddrAnnouncement rejects is a protocol violation. A
-// loopback or link-local host is errValidatorAddrRefused.
-func verifyValidatorAddr(epoch *atypes.Epoch, ann *atypes.SignedValidatorAddrAnnouncement, allowLocal bool) error {
-	if err := atypes.VerifyValidatorAddrAnnouncement(epoch, ann); err != nil {
+// verifyValidatorAddr checks that ann's signature verifies. An announcement that does not verify is a
+// protocol violation.
+func verifyValidatorAddr(ann *atypes.SignedValidatorAddrAnnouncement) error {
+	if err := ann.VerifySig(); err != nil {
 		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
-	if !allowLocal && utils.IsLoopbackOrLinkLocalURL(url.URL{Host: ann.Msg().HostPort.String()}) {
-		return fmt.Errorf("%w: loopback or link-local host", errValidatorAddrRefused)
-	}
 	return nil
+}
+
+// routableAddr reports whether ann's host may be dialed. A loopback or link-local host is not routable
+// unless allowLocal is set.
+func routableAddr(ann *atypes.SignedValidatorAddrAnnouncement, allowLocal bool) bool {
+	return allowLocal || !utils.IsLoopbackOrLinkLocalURL(url.URL{Host: ann.Msg().HostPort.String()})
 }

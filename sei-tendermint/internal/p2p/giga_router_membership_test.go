@@ -30,7 +30,7 @@ type joinTestNode struct {
 
 // newJoinTestNode returns a member node whose Anchor starts at ep and whose configured book is book.
 // The node is not running and has not announced its address.
-func newJoinTestNode(t *testing.T, cfg *testNodeCfg, ep *atypes.Epoch, book map[atypes.PublicKey]GigaNodeAddr) *joinTestNode {
+func newJoinTestNode(t *testing.T, cfg *testNodeCfg, ep *atypes.Epoch, book map[atypes.PublicKey]atypes.ValidatorAddr) *joinTestNode {
 	t.Helper()
 	// The listener is closed by the serve loop when the node's context ends.
 	listener, err := tcp.Listen(cfg.addr)
@@ -118,11 +118,11 @@ func (n *joinTestNode) serveConn(ctx context.Context, c tcp.Conn) error {
 
 // dialMember keeps an outbound connection to validator at addr. A dial that ends is retried after
 // DialInterval, or sooner once the node's Anchor or address table has changed since the attempt began.
-func (n *joinTestNode) dialMember(ctx context.Context, validator atypes.PublicKey, addr GigaNodeAddr) error {
+func (n *joinTestNode) dialMember(ctx context.Context, validator atypes.PublicKey, addr atypes.ValidatorAddr) error {
 	for {
 		anchor := n.epochs.state.Anchor().Load()
 		snapshot := n.addrs.Subscribe().Load()
-		err := n.router.dialAndRunConn(ctx, validator, addr.Key, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], _ validatorHandshake) error {
+		err := n.router.dialAndRunConn(ctx, validator, addr.NodeKey, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], _ validatorHandshake) error {
 			return n.router.service.RunClient(ctx, client, validator, true)
 		})
 		logger.Info("test member outbound connection ended", "node", n.cfg.nodeKey.Public(), "validator", validator, "err", err)
@@ -176,10 +176,10 @@ func TestGigaRouter_MemberJoinsAndLeavesOverTCP(t *testing.T) {
 	ep2 := testEpoch(2, map[atypes.PublicKey]uint64{a: 1, b: 1})
 	ep3 := testEpoch(3, map[atypes.PublicKey]uint64{a: 1, b: 1, c: 1})
 	ep4 := testEpoch(4, map[atypes.PublicKey]uint64{a: 1, c: 1})
-	nodeA := newJoinTestNode(t, cfgA, ep2, map[atypes.PublicKey]GigaNodeAddr{})
-	nodeB := newJoinTestNode(t, cfgB, ep2, map[atypes.PublicKey]GigaNodeAddr{a: cfgA.GigaNodeAddr()})
+	nodeA := newJoinTestNode(t, cfgA, ep2, map[atypes.PublicKey]atypes.ValidatorAddr{})
+	nodeB := newJoinTestNode(t, cfgB, ep2, map[atypes.PublicKey]atypes.ValidatorAddr{a: cfgA.validatorAddr()})
 	// C is configured with the seed alone, and is not a member until the join.
-	nodeC := newJoinTestNode(t, cfgC, ep2, map[atypes.PublicKey]GigaNodeAddr{a: cfgA.GigaNodeAddr()})
+	nodeC := newJoinTestNode(t, cfgC, ep2, map[atypes.PublicKey]atypes.ValidatorAddr{a: cfgA.validatorAddr()})
 
 	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 		// Before the join, A and B reach each other: B dials A from its book, and A learns B from B's announcement.

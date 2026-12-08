@@ -202,9 +202,9 @@ func loadAutobahnFileConfig(path string) (*config.AutobahnFileConfig, error) {
 }
 
 // loadAutobahnCommittee reads the autobahn config file and builds the
-// committee map (validator pubkey → GigaNodeAddr) used by both router
+// committee map (validator pubkey → atypes.ValidatorAddr) used by both router
 // modes. Rejects duplicate validator/node keys.
-func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfig, map[atypes.PublicKey]p2p.GigaNodeAddr, error) {
+func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfig, map[atypes.PublicKey]atypes.ValidatorAddr, error) {
 	if autobahnConfigFile == "" {
 		return nil, nil, errors.New("autobahn config file path must not be empty")
 	}
@@ -212,7 +212,7 @@ func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfi
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading autobahn config from %q: %w", autobahnConfigFile, err)
 	}
-	validatorAddrs := map[atypes.PublicKey]p2p.GigaNodeAddr{}
+	validatorAddrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
 	seenNodeKeys := map[p2p.NodePublicKey]bool{}
 	for _, entry := range fc.Validators {
 		if _, exists := validatorAddrs[entry.ValidatorKey]; exists {
@@ -222,8 +222,8 @@ func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfi
 			return nil, nil, fmt.Errorf("duplicate node key in autobahn validators: %s", entry.NodeKey)
 		}
 		seenNodeKeys[entry.NodeKey] = true
-		validatorAddrs[entry.ValidatorKey] = p2p.GigaNodeAddr{
-			Key:      entry.NodeKey,
+		validatorAddrs[entry.ValidatorKey] = atypes.ValidatorAddr{
+			NodeKey:  entry.NodeKey,
 			HostPort: entry.Address,
 		}
 	}
@@ -250,8 +250,8 @@ func buildValidatorGigaConfig(
 		return nil, fmt.Errorf("node's own validator key not found in autobahn validators; the node must be a committee member")
 	}
 	selfNodePub := p2p.NodeSecretKey(nodeKey).Public()
-	if selfAddr.Key != selfNodePub {
-		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.Key, selfNodePub)
+	if selfAddr.NodeKey != selfNodePub {
+		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.NodeKey, selfNodePub)
 	}
 	if _, err := genesisMaxGas(genDoc); err != nil {
 		return nil, err

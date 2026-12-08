@@ -223,28 +223,28 @@ func (r *GigaRouterCommon) dialAndRunConn(
 // committeeMemberTask is work for one reachable committee member. It must run
 // until ctx is cancelled; otherwise it is not restarted while the member stays
 // in the committee.
-type committeeMemberTask func(ctx context.Context, validator atypes.PublicKey, addr GigaNodeAddr) error
+type committeeMemberTask func(ctx context.Context, validator atypes.PublicKey, addr atypes.ValidatorAddr) error
 
 // memberSession is a committee member's cancellable task session.
 type memberSession struct {
 	cancel context.CancelFunc
 	done   chan struct{}
-	addr   GigaNodeAddr
+	addr   atypes.ValidatorAddr
 }
 
 // validatorAddr returns the dial address of a validator: the configured address if its node is a
 // persistent peer, otherwise the gossiped address, otherwise the configured address.
-func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAddr, bool) {
+func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (atypes.ValidatorAddr, bool) {
 	configured, hasConfigured := r.cfg.ValidatorAddrs[validator]
 	if hasConfigured {
 		// The operator pinned a persistent peer by node ID, so its address stands even when the
 		// validator announces another.
-		if _, persistent := r.cfg.PersistentPeerIDs[giga.NodeIDOf(configured.Key)]; persistent {
+		if _, persistent := r.cfg.PersistentPeerIDs[giga.NodeIDOf(configured.NodeKey)]; persistent {
 			return configured, true
 		}
 	}
 	if addr, ok := r.validatorAddrs.Addr(validator); ok {
-		return GigaNodeAddr{Key: addr.NodeKey, HostPort: addr.HostPort}, true
+		return atypes.ValidatorAddr{NodeKey: addr.NodeKey, HostPort: addr.HostPort}, true
 	}
 	return configured, hasConfigured
 }
@@ -368,7 +368,7 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 					// its slot to the next, so the schedule does not drift.
 					startAt := pacedSessionStart(sessionStart[validator], now, r.cfg.DialInterval)
 					sessionStart[validator] = startAt
-					s.SpawnNamed(addr.String(), func() error {
+					s.SpawnNamed(gigaAddrString(addr), func() error {
 						defer close(done)
 						return utils.IgnoreCancel(scope.Run(taskCtx, func(ctx context.Context, ms scope.Scope) error {
 							// A session stopped while it waits never dials.
