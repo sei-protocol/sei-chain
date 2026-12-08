@@ -119,7 +119,8 @@ func handshake(
 }
 
 // verifyGigaHandshake checks the Giga part giga of a peer against the Giga part of spec and the
-// session challenge. A spec without a Giga part accepts any giga.
+// session challenge. It checks nothing unless both spec and the peer have a Giga part. The caller
+// decides whether a connection without a Giga part may continue.
 func verifyGigaHandshake(spec handshakeSpec, challenge conn.Challenge, giga utils.Option[gigaHandshake]) error {
 	gs, ok := spec.Giga.Get()
 	if !ok {
