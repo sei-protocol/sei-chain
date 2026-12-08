@@ -172,7 +172,7 @@ func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
 	}
 	for proxies := range env.common.proxies.Lock() {
 		for v, client := range clients {
-			proxies[v] = client
+			proxies[v] = newLaneClient(v, client)
 		}
 	}
 	ring := env.common.laneRings.OrPanic("a full node has lane rings").ForEpoch(epoch)

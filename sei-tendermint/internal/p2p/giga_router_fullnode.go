@@ -2,8 +2,8 @@ package p2p
 
 import (
 	"context"
+	"net/netip"
 
-	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
@@ -39,7 +39,7 @@ func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key NodeSecretKey, dataS
 			poolIn:               giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
 			poolInCommittee:      giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 			poolOut:              giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
-			proxies:              utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+			proxies:              utils.NewRWMutex(map[atypes.PublicKey]*laneClient{}),
 			laneRings:            utils.Some(newLaneRingCache(seed)),
 			signer:               signer,
 			inboundFullnodeCount: utils.NewMutex(new(int64)),
@@ -62,9 +62,9 @@ func (r *gigaFullnodeRouter) Run(ctx context.Context) error {
 func (r *gigaFullnodeRouter) runCommitteeConnections(ctx context.Context) error {
 	return r.runPerCommitteeMember(ctx, true, func(ctx context.Context, validator atypes.PublicKey, addr GigaNodeAddr) error {
 		for {
-			err := r.dialAndRunConn(ctx, validator, addr.Key, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], peer validatorHandshake) error {
+			err := r.dialAndRunConn(ctx, validator, addr.Key, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], peer validatorHandshake, peerIP netip.Addr) error {
 				return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-					s.Spawn(func() error { return r.runEvmProxy(ctx, peer) })
+					s.Spawn(func() error { return r.runEvmProxy(ctx, peer, peerIP) })
 					return r.service.RunClient(ctx, client, validator, true)
 				})
 			})

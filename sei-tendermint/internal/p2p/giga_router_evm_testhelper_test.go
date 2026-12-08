@@ -27,6 +27,8 @@ type gigaEvmTestFixture struct {
 	Proxy  *abevm.Proxy
 	Router *GigaRouterCommon
 	common *GigaRouterCommon
+	// keys are the secret keys of the committee validators.
+	keys []atypes.SecretKey
 }
 
 type evmStateApp struct{ abevm.Application }
@@ -106,7 +108,7 @@ func (env *gigaEvmTestFixture) setEvmProxy(client *ethrpc.Client) {
 	committee := env.common.data.Anchor().Load().NextHeightEpoch().Committee()
 	for proxies := range env.common.proxies.Lock() {
 		for lane := range committee.Lanes().All() {
-			proxies[lane.Validator] = client
+			proxies[lane.Validator] = newLaneClient(lane.Validator, client)
 		}
 	}
 }
@@ -184,7 +186,7 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 		giga = router
 		common = router.GigaRouterCommon
 	}
-	return &gigaEvmTestFixture{Proxy: app, Router: giga.Common(), common: common}
+	return &gigaEvmTestFixture{Proxy: app, Router: giga.Common(), common: common, keys: keys}
 }
 
 func (broadcastEVMApp) EvmChainID() uint64 { return 1 }

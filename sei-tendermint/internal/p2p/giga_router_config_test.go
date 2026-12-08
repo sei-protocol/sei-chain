@@ -40,6 +40,8 @@ func TestGigaRouterCommonConfigVerify(t *testing.T) {
 		{"zero dial interval", func(c *GigaRouterCommonConfig) { c.DialInterval = 0 }},
 		{"negative dial interval", func(c *GigaRouterCommonConfig) { c.DialInterval = -time.Second }},
 		{"zero handshake timeout", func(c *GigaRouterCommonConfig) { c.HandshakeTimeout = utils.Some(time.Duration(0)) }},
+		{"zero evm proxy call timeout", func(c *GigaRouterCommonConfig) { c.EvmProxyCallTimeout = utils.Some(time.Duration(0)) }},
+		{"negative evm proxy call timeout", func(c *GigaRouterCommonConfig) { c.EvmProxyCallTimeout = utils.Some(-time.Second) }},
 		{"negative peer cap", func(c *GigaRouterCommonConfig) { c.MaxInboundFullnodePeers = -1 }},
 		{"excessive peer cap", func(c *GigaRouterCommonConfig) { c.MaxInboundFullnodePeers = maxInboundFullnodePeers + 1 }},
 		{"missing directory", func(c *GigaRouterCommonConfig) { c.PersistentStateDir = "" }},

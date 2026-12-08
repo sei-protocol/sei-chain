@@ -161,6 +161,8 @@ func TestGigaLaneTransportErrorHidesLaneAddress(t *testing.T) {
 
 	tx := signedEVMStateTestTx(t, 0)
 	_, sendErr := env.Router.InsertTx(t.Context(), utils.OrPanic1(tx.MarshalBinary()))
+	// The failed send dropped the lane's client, so give the lane the dead client again.
+	env.setEvmProxy(client)
 	_, nonceErr := env.Router.EvmPendingNonce(t.Context(), common.Address{1})
 
 	for _, err := range []error{sendErr, nonceErr} {
