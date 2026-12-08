@@ -493,6 +493,42 @@ func TestCheckPubKeysCountsEverySigner(t *testing.T) {
 	}
 }
 
+// TestCosmosStatelessChecksRefusesMoreSignersThanTxSigLimit checks transactions with signers at
+// and over TxSigLimit, whose keys are provided, left out, or followed by a malformed key.
+func TestCosmosStatelessChecksRefusesMoreSignersThanTxSigLimit(t *testing.T) {
+	limit := int(authtypes.DefaultTxSigLimit)
+	malformedPubKey := &secp256k1.PubKey{Key: append([]byte{0x02}, bytes.Repeat([]byte{0xff}, secp256k1.PubKeySize-1)...)}
+	specs := map[string]struct {
+		pubKeys  []cryptotypes.PubKey
+		stored   bool
+		omitKeys bool
+		expErr   error
+	}{
+		"keys at the limit":   {pubKeys: newTestPubKeys(limit)},
+		"keys over the limit": {pubKeys: newTestPubKeys(limit + 1), expErr: sdkerrors.ErrTooManySignatures},
+		"left out stored keys over the limit": {
+			pubKeys: newTestPubKeys(limit + 1), stored: true, omitKeys: true, expErr: sdkerrors.ErrTooManySignatures,
+		},
+		"malformed key over the limit": {
+			pubKeys: append(newTestPubKeys(limit), malformedPubKey), expErr: sdkerrors.ErrTooManySignatures,
+		},
+	}
+	for name, spec := range specs {
+		t.Run(name, func(t *testing.T) {
+			testApp := app.Setup(t, false, false, false)
+			ctx := testApp.NewContext(false, tmproto.Header{Height: 1, ChainID: "sei-test", Time: time.Now().UTC()})
+			signedTx := buildMultiSignerTx(t, testApp, ctx, spec.pubKeys, spec.stored, spec.omitKeys)
+
+			err := anteante.CosmosStatelessChecks(signedTx, ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams(), nil)
+			if spec.expErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, spec.expErr)
+		})
+	}
+}
+
 func newTestPubKeys(n int) []cryptotypes.PubKey {
 	pubKeys := make([]cryptotypes.PubKey, n)
 	for i := range pubKeys {
