@@ -70,12 +70,12 @@ type persistedInner struct {
 	TimeoutVote utils.Option[*types.FullTimeoutVote]
 }
 
-// Verify checks internal consistency and cryptographic signatures of persisted state, with
-// signatures checked under domain.
+// Verify checks internal consistency, the chain ID and cryptographic signatures of persisted
+// state against chainID.
 // Returns error on corrupt state. Index is checked against spec by newInner first.
 // PrepareQC and TimeoutQC may be assembled from any committee replicas; CommitVote,
 // PrepareVote, and TimeoutVote must be this node's.
-func (p *persistedInner) Verify(domain types.SigDomain, spec types.ConsensusSpec, self types.PublicKey) error {
+func (p *persistedInner) Verify(chainID types.ChainID, spec types.ConsensusSpec, self types.PublicKey) error {
 	ep := spec.Epoch
 	// TimeoutQC index must equal ConsensusSpec.Height().
 	// Since we persist the entire inner state atomically, a mismatched index is always corrupt.
@@ -85,7 +85,7 @@ func (p *persistedInner) Verify(domain types.SigDomain, spec types.ConsensusSpec
 		if tqcHeight != expectedHeight {
 			return fmt.Errorf("corrupt persisted state: TimeoutQC has index %d but expected %d", tqcHeight, expectedHeight)
 		}
-		if err := tqc.Verify(domain, ep, spec.CommitQC); err != nil {
+		if err := tqc.Verify(chainID, ep, spec.CommitQC); err != nil {
 			return fmt.Errorf("corrupt persisted state: TimeoutQC failed verification: %w", err)
 		}
 	}
@@ -107,42 +107,42 @@ func (p *persistedInner) Verify(domain types.SigDomain, spec types.ConsensusSpec
 
 	// PrepareQC is required when CommitVote is present (CommitVote requires PrepareQC justification).
 	if pqc, ok := p.PrepareQC.Get(); ok {
-		if err := checkViewAndSig("PrepareQC", pqc.View(), pqc.Verify(domain, ep, spec.CommitQC)); err != nil {
+		if err := checkViewAndSig("PrepareQC", pqc.View(), pqc.Verify(chainID, ep, spec.CommitQC)); err != nil {
 			return err
 		}
 	} else if p.CommitVote.IsPresent() {
 		return fmt.Errorf("corrupt persisted state: CommitVote present without PrepareQC")
 	}
 	if v, ok := p.CommitVote.Get(); ok {
-		if err := checkViewAndSig("CommitVote", v.Msg().View(), verifyLocalSig(domain, self, v)); err != nil {
+		if err := checkViewAndSig("CommitVote", v.Msg().View(), verifyLocalSig(chainID, self, v)); err != nil {
 			return err
 		}
 	}
 	if v, ok := p.PrepareVote.Get(); ok {
-		if err := checkViewAndSig("PrepareVote", v.Msg().View(), verifyLocalSig(domain, self, v)); err != nil {
+		if err := checkViewAndSig("PrepareVote", v.Msg().View(), verifyLocalSig(chainID, self, v)); err != nil {
 			return err
 		}
 	}
 	if v, ok := p.TimeoutVote.Get(); ok {
-		if err := checkViewAndSig("TimeoutVote", v.View(), verifyLocalTimeoutVote(domain, self, v, ep)); err != nil {
+		if err := checkViewAndSig("TimeoutVote", v.View(), verifyLocalTimeoutVote(chainID, self, v, ep)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func verifyLocalSig[T types.Msg](domain types.SigDomain, self types.PublicKey, v *types.Signed[T]) error {
+func verifyLocalSig[T types.Msg](chainID types.ChainID, self types.PublicKey, v *types.Signed[T]) error {
 	if v.Key() != self {
 		return fmt.Errorf("signed by %q, not this node", v.Key())
 	}
-	return v.VerifySig(domain)
+	return v.VerifySig(chainID)
 }
 
-func verifyLocalTimeoutVote(domain types.SigDomain, self types.PublicKey, v *types.FullTimeoutVote, ep *types.Epoch) error {
+func verifyLocalTimeoutVote(chainID types.ChainID, self types.PublicKey, v *types.FullTimeoutVote, ep *types.Epoch) error {
 	if v.Vote().Key() != self {
 		return fmt.Errorf("signed by %q, not this node", v.Vote().Key())
 	}
-	return v.Verify(domain, ep)
+	return v.Verify(chainID, ep)
 }
 
 // innerProtoConv is a protobuf converter for persistedInner.

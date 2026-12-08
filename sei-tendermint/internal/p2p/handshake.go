@@ -45,8 +45,8 @@ type handshakeSpec struct {
 	SelfAddr utils.Option[NodeAddress]
 	PexAddrs []NodeAddress
 	Giga     utils.Option[gigaHandshakeSpec]
-	// SigDomain is the signing domain under which the peer's Giga validator claim is checked.
-	SigDomain atypes.SigDomain
+	// ChainID is the chain ID that the Giga validator claims of both peers name.
+	ChainID atypes.ChainID
 }
 
 func handshake(
@@ -71,6 +71,7 @@ func handshake(
 								auth: key.Sign(atypes.Challenge{
 									SessionKey: atypes.SessionKey(sc.Challenge()),
 									IsServer:   spec.IsServer,
+									ChainID:    spec.ChainID.String(),
 								}),
 								EVMRPC: gs.EVMRPC,
 							}
@@ -104,10 +105,11 @@ func handshake(
 		}
 		if giga, ok := msg.Giga.Get(); ok {
 			if validator, ok := giga.Validator.Get(); ok {
-				if validator.auth.Msg() != (atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: !spec.IsServer}) {
+				// The chain ID of the challenge is checked by VerifySig.
+				if auth := validator.auth.Msg(); auth.SessionKey != atypes.SessionKey(sc.Challenge()) || auth.IsServer == spec.IsServer {
 					return nil, fmt.Errorf("handshakeMsg.auth: challenge mismatch")
 				}
-				if err := validator.auth.VerifySig(spec.SigDomain); err != nil {
+				if err := validator.auth.VerifySig(spec.ChainID); err != nil {
 					return nil, fmt.Errorf("handshakeMsg.auth: %w", err)
 				}
 			}

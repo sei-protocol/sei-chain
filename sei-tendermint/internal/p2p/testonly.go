@@ -311,7 +311,7 @@ func (n *TestNetwork) MakeNode(t *testing.T, opts TestNodeOptions) *TestNode {
 		MaxDialRate:              rate.Limit(30.),
 		MaxInbound:               opts.MaxConnected,
 		MaxOutbound:              opts.MaxConnected,
-		SigDomain:                atypes.TestSigDomain,
+		ChainID:                  atypes.TestChainID,
 	}
 	if opts.SelfAddress {
 		routerOpts.SelfAddress = utils.Some(endpoint.NodeAddress(nodeID))

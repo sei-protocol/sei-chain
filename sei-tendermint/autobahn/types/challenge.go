@@ -14,6 +14,7 @@ type SessionKey [32]byte
 type Challenge struct {
 	SessionKey SessionKey
 	IsServer   bool
+	ChainID    string
 }
 
 // ChallengeConv is a protobuf converter for Challenge.
@@ -22,6 +23,7 @@ var ChallengeConv = protoutils.Conv[Challenge, *pb.Challenge]{
 		return &pb.Challenge{
 			SessionKey: m.SessionKey[:],
 			IsServer:   new(m.IsServer),
+			ChainId:    new(m.ChainID),
 		}
 	},
 	Decode: func(m *pb.Challenge) (Challenge, error) {
@@ -31,9 +33,13 @@ var ChallengeConv = protoutils.Conv[Challenge, *pb.Challenge]{
 		if m.IsServer == nil {
 			return Challenge{}, fmt.Errorf("is_server: missing")
 		}
+		if m.ChainId == nil {
+			return Challenge{}, fmt.Errorf("chain_id: missing")
+		}
 		return Challenge{
 			SessionKey: SessionKey(m.SessionKey),
 			IsServer:   *m.IsServer,
+			ChainID:    *m.ChainId,
 		}, nil
 	},
 }

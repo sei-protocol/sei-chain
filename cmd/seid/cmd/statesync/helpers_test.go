@@ -30,7 +30,7 @@ import (
 
 const testEVMChainID = 713700
 
-var testChainID = atypes.TestSigDomain.ChainID()
+var testChainID = atypes.TestChainID.String()
 
 var errStopped = errors.New("stopped by the test")
 

@@ -33,7 +33,7 @@ func pushPeerLaneBlock(state *State, key types.SecretKey, payload *types.Payload
 		if ls.blocks.first < ls.blocks.next {
 			parent = ls.blocks.q[ls.blocks.next-1].Msg().Block().Header().Hash()
 		}
-		b = key.Sign(types.NewLaneProposal(types.NewLaneBlock(lane, n, parent, payload)))
+		b = key.Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, lane, n, parent, payload)))
 		ls.blocks.pushBack(b)
 		ctrl.Updated()
 	}
@@ -87,7 +87,7 @@ func pruneToHeader(state *State, keys []types.SecretKey, h *types.LaneBlockHeade
 	for inner, ctrl := range state.inner.Lock() {
 		inner.setAnchor(data.Anchor{First: utils.Some(data.AnchorFirst{
 			CommitQC: qc,
-			AppQC:    data.TestAppQC(keys, types.NewAppProposal(qc.View(), types.AppHash{})),
+			AppQC:    data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.View(), types.AppHash{})),
 		}), Epochs: data.TestAnchor(ep).Epochs})
 		ctrl.Updated()
 	}
@@ -128,7 +128,7 @@ func TestPrune_AnchorEpochDropsClosedLane(t *testing.T) {
 	a, b := keys[0], keys[1]
 
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, sc scope.Scope) error {
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 		sc.SpawnBgNamed("data.Run", func() error { return utils.IgnoreCancel(ds.Run(ctx)) })
 
 		ep0 := registry.MustEpoch(0)
@@ -141,7 +141,7 @@ func TestPrune_AnchorEpochDropsClosedLane(t *testing.T) {
 		if err := ds.PushAppHash(ctx, qc0.Height(), appHash0); err != nil {
 			return err
 		}
-		if err := ds.PushAppQC(ctx, data.TestAppQC(keys, types.NewAppProposal(qc0.QC().View(), appHash0))); err != nil {
+		if err := ds.PushAppQC(ctx, data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc0.QC().View(), appHash0))); err != nil {
 			return err
 		}
 		if _, err := ds.Anchor().Wait(ctx, func(anchor data.Anchor) bool {
@@ -183,7 +183,7 @@ func TestPrune_AnchorEpochDropsClosedLane(t *testing.T) {
 		qcLeave := types.BuildCommitQC(epLeave, []types.SecretKey{b}, utils.Some(prev), nil)
 		anchor := data.Anchor{First: utils.Some(data.AnchorFirst{
 			CommitQC: qcLeave,
-			AppQC:    data.TestAppQC([]types.SecretKey{b}, types.NewAppProposal(qcLeave.View(), types.AppHash{})),
+			AppQC:    data.TestAppQC([]types.SecretKey{b}, types.NewAppProposal(types.TestChainID, qcLeave.View(), types.AppHash{})),
 		}), Epochs: data.TestAnchor(epLeave).Epochs}
 
 		for inner, ctrl := range state.inner.Lock() {
@@ -215,7 +215,7 @@ func TestAnchorResetsState(t *testing.T) {
 	var stateToClose *State
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		t.Logf("data.Run()")
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 		s.SpawnBgNamed("data.Run", func() error { return utils.IgnoreCancel(ds.Run(ctx)) })
 
 		t.Logf("Push FullCommitQC, blocks, AppHash, AppQC to data")
@@ -227,7 +227,7 @@ func TestAnchorResetsState(t *testing.T) {
 		if err := ds.PushAppHash(ctx, qc.Height(), appHash); err != nil {
 			return err
 		}
-		appQC := data.TestAppQC(keys, types.NewAppProposal(qc.QC().View(), appHash))
+		appQC := data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.QC().View(), appHash))
 		if err := ds.PushAppQC(ctx, appQC); err != nil {
 			return err
 		}
@@ -277,7 +277,7 @@ func testState(t *testing.T, rng utils.Rng, stateDir utils.Option[string]) {
 	committee := ep0.Committee()
 
 	if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 		s.SpawnBgNamed("ds.Run()", func() error { return utils.IgnoreCancel(ds.Run(ctx)) })
 		state, err := NewState(&Config{Key: keys[0], PersistentStateDir: stateDir}, ds)
 		if err != nil {
@@ -340,7 +340,7 @@ func testState(t *testing.T, rng utils.Rng, stateDir utils.Option[string]) {
 
 			t.Logf("Push app votes.")
 			appHash := types.GenAppHash(rng)
-			appProposal := types.NewAppProposal(qc.View(), appHash)
+			appProposal := types.NewAppProposal(types.TestChainID, qc.View(), appHash)
 			if err := ds.PushAppHash(ctx, appProposal.Height(), appHash); err != nil {
 				return fmt.Errorf("ds.PushAppHash(): %w", err)
 			}
@@ -385,8 +385,8 @@ func TestRestoreInnerNextEpoch(t *testing.T) {
 	t.Run("genesis anchor applies epoch 0", func(t *testing.T) {
 		rng := utils.TestRng()
 		registry, _ := epoch.GenRegistry(rng, 3)
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
-		i, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), types.TestSigDomain, &loadedState{})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
+		i, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), types.TestChainID, &loadedState{})
 		require.NoError(t, err)
 		require.Equal(t, registry.MustEpoch(0), i.applied())
 	})
@@ -396,7 +396,7 @@ func TestRestoreInnerNextEpoch(t *testing.T) {
 			registry, keys := epoch.GenRegistryThrough(rng, 3, 2)
 			last := registry.LastRoad(idx)
 			ds := newTestDataStateAtRoad(t, rng, registry, keys, last)
-			i, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), types.TestSigDomain, &loadedState{})
+			i, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), types.TestChainID, &loadedState{})
 			require.NoError(t, err)
 			spec := i.consensusSpec.Load()
 			cqc, ok := spec.CommitQC.Get()
@@ -430,7 +430,7 @@ func TestStateRestartFromPersisted(t *testing.T) {
 	var state1 *State
 
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 		s.SpawnBgNamed("data.Run", func() error {
 			return utils.IgnoreCancel(ds.Run(ctx))
 		})
@@ -482,7 +482,7 @@ func TestStateRestartFromPersisted(t *testing.T) {
 				return fmt.Errorf("PushCommitQC: %w", err)
 			}
 
-			appProposal := types.NewAppProposal(qc.View(), types.GenAppHash(rng))
+			appProposal := types.NewAppProposal(types.TestChainID, qc.View(), types.GenAppHash(rng))
 			for _, vote := range makeAppVotes(keys, appProposal) {
 				if err := state.PushAppVote(ctx, vote); err != nil {
 					return fmt.Errorf("PushAppVote: %w", err)
@@ -517,7 +517,7 @@ func TestStateRestartFromPersisted(t *testing.T) {
 	// writing to phase 1's WALs and they can be released.
 	require.NoError(t, state1.Close())
 
-	ds2 := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+	ds2 := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 	state2, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds2)
 	require.NoError(t, err)
 
@@ -535,14 +535,14 @@ func TestPushBlockWaitsForPruningOnBadParentHash(t *testing.T) {
 		ctx := t.Context()
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 3)
-		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 		t.Cleanup(func() { require.NoError(t, state.Close()) })
 		// Push first block.
 		lane := state.LocalLane().OrPanic("local lane")
 		first, err := state.ProduceLocalBlock(lane, 0, types.GenPayload(rng))
 		require.NoError(t, err)
 		// Generate mismatching 2nd block.
-		fakeBlock := types.NewLaneBlock(lane, 1, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
+		fakeBlock := types.NewLaneBlock(types.TestChainID, lane, 1, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
 		fakeProp := keys[0].Sign(types.NewLaneProposal(fakeBlock))
 
 		require.NoError(t, scope.Run(ctx, func(ctx context.Context, sc scope.Scope) error {
@@ -563,7 +563,7 @@ func TestProduceLocalBlockAfterPruningPreservesParentHash(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	producer := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+	producer := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 	t.Cleanup(func() { require.NoError(t, producer.Close()) })
 	lane := producer.LocalLane().OrPanic("local lane")
 	for range 3 {
@@ -609,7 +609,7 @@ func TestProductionAfterRestart(t *testing.T) {
 		availDirs[i] = t.TempDir()
 	}
 	makeAvail := func(i int) *State {
-		data := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, stores[i]))
+		data := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, stores[i]))
 		return utils.OrPanic1(NewState(&Config{Key: keys[i], PersistentStateDir: utils.Some(availDirs[i])}, data))
 	}
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, sc scope.Scope) error {
@@ -644,7 +644,7 @@ func TestProductionAfterRestart(t *testing.T) {
 			prev := utils.None[*types.CommitQC]()
 			laneQCs := utils.OrPanic1(producer.GetLaneQCs((types.ConsensusSpec{Epoch: ep, CommitQC: prev}).Height())).OrPanic("current consensus height")
 			commitQC := types.BuildCommitQC(ep, keys, utils.None[*types.CommitQC](), laneQCs)
-			app = types.NewAppProposal(commitQC.View(), types.GenAppHash(rng))
+			app = types.NewAppProposal(types.TestChainID, commitQC.View(), types.GenAppHash(rng))
 			for _, node := range utils.Slice(producer, peer) {
 				utils.OrPanic(node.PushCommitQC(ctx, commitQC))
 				utils.OrPanic(node.Data().PushAppHash(ctx, app.Height(), app.AppHash()))
@@ -678,7 +678,7 @@ func TestProductionAfterRestart(t *testing.T) {
 func TestSetNextBlockToPersistDoesNotRewind(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 	lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
 
 	state.setNextBlockToPersist(lane, 5)
@@ -697,12 +697,12 @@ func TestPushBlockRejectsWrongSigner(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 
-	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(t.TempDir())}, ds))
 
 	lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
 	// Create a block on keys[0]'s lane but sign it with keys[1].
-	block := types.NewLaneBlock(lane, 0, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
+	block := types.NewLaneBlock(types.TestChainID, lane, 0, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
 	prop := keys[1].Sign(types.NewLaneProposal(block))
 
 	err := state.PushBlock(ctx, prop)
@@ -744,7 +744,7 @@ func TestNewStateRestoresLaneBehindCommit(t *testing.T) {
 			if tc.local {
 				key = keys[0]
 			}
-			ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+			ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 			state, err := NewState(&Config{Key: key, PersistentStateDir: utils.Some(dir)}, ds)
 			require.NoError(t, err)
 			require.Equal(t, types.LaneHeight(tc.persisted), state.NextBlock(lane))
@@ -765,7 +765,7 @@ func TestNewStateWithPersistence(t *testing.T) {
 	ep0 := registry.MustEpoch(0)
 	t.Run("empty dir loads fresh state", func(t *testing.T) {
 		dir := t.TempDir()
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 
 		state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds)
 		require.NoError(t, err)
@@ -776,7 +776,7 @@ func TestNewStateWithPersistence(t *testing.T) {
 
 	t.Run("loads persisted blocks", func(t *testing.T) {
 		dir := t.TempDir()
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 		lane := ep0.Committee().Lane(keys[0].Public()).OrPanic("lane")
 
 		// Persist blocks using BlockPersister.
@@ -785,7 +785,7 @@ func TestNewStateWithPersistence(t *testing.T) {
 
 		var parent types.LaneBlockHeaderHash
 		for n := range types.LaneHeight(3) {
-			block := types.NewLaneBlock(lane, n, parent, types.GenPayload(rng))
+			block := types.NewLaneBlock(types.TestChainID, lane, n, parent, types.GenPayload(rng))
 			signed := keys[0].Sign(types.NewLaneProposal(block))
 			parent = block.Header().Hash()
 			require.NoError(t, bp.PruneAndPersist(
@@ -807,7 +807,7 @@ func TestNewStateWithPersistence(t *testing.T) {
 
 	t.Run("loads persisted commitQCs", func(t *testing.T) {
 		dir := t.TempDir()
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 
 		// Persist CommitQCs to disk.
 		cp, _, err := persist.NewCommitQCPersister(utils.Some(dir))
@@ -875,12 +875,12 @@ func TestRestartRestoresCommitQCPastAnchorEpoch(t *testing.T) {
 	store := blockstore.NewTestStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 	require.NoError(t, store.WriteBlock(t.Context(), types.NewRoadBlock(full, blocks)))
-	app := types.NewAppProposal(qc.View(), types.GenAppHash(rng))
+	app := types.NewAppProposal(types.TestChainID, qc.View(), types.GenAppHash(rng))
 	require.NoError(t, store.WriteAppProposal(app))
 	require.NoError(t, store.WriteAppQC(t.Context(), data.TestAppQC(keys, app)))
 	require.NoError(t, store.Flush())
 
-	ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), GenesisTimestamp: testGenesisTimestamp, SigDomain: types.TestSigDomain}, store)
+	ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), GenesisTimestamp: testGenesisTimestamp, ChainID: types.TestChainID}, store)
 	require.NoError(t, err)
 	tip := types.BuildCommitQC(registry.MustEpoch(3), keys, utils.Some(qc), nil)
 	dir := t.TempDir()
@@ -901,7 +901,7 @@ func TestFullCommitQCAfterMismatchingLaneQC(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 7)
 	epoch := registry.MustEpoch(0)
-	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds))
 	defer func() { _ = state.Close() }()
 	lane := state.LocalLane().OrPanic("lane")
@@ -909,8 +909,8 @@ func TestFullCommitQCAfterMismatchingLaneQC(t *testing.T) {
 	b2keys := keys
 	require.True(t, len(b2keys) > 0, "need at least 1 validator outside of lane quorum for this test")
 	// Conflicting blocks.
-	b1 := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))
-	b2 := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))
+	b1 := types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))
+	b2 := types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))
 
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
 		sc.SpawnBgNamed("data.Run", func() error { return utils.IgnoreCancel(ds.Run(ctx)) })
@@ -930,7 +930,7 @@ func TestFullCommitQCAfterMismatchingLaneQC(t *testing.T) {
 		// b2 LaneQC gets constructed and finalized remotely. Then pushed to state.
 		remoteQC := data.TestLaneQC(epoch.EpochIndex(), b2keys, b2.Header())
 		qc := types.BuildCommitQC(epoch, keys, utils.None[*types.CommitQC](), map[types.LaneID]*types.LaneQC{lane: remoteQC})
-		if err := qc.Verify(types.TestSigDomain, epoch, utils.None[*types.CommitQC]()); err != nil {
+		if err := qc.Verify(types.TestChainID, epoch, utils.None[*types.CommitQC]()); err != nil {
 			return err
 		}
 		if err := state.PushCommitQC(ctx, qc); err != nil {
@@ -949,7 +949,7 @@ func TestFullCommitQCAfterMismatchingLaneQC(t *testing.T) {
 		if err := utils.TestDiff(qc.Header(), fullQC.QC().Header()); err != nil {
 			return err
 		}
-		return fullQC.Verify(types.TestSigDomain, epoch, utils.None[*types.CommitQC]())
+		return fullQC.Verify(types.TestChainID, epoch, utils.None[*types.CommitQC]())
 	}))
 }
 
@@ -971,13 +971,13 @@ func TestFullCommitQCCollectsPreviousEpochVotes(t *testing.T) {
 		prev := state.ConsensusSpec().Load().CommitQC
 		lane := state.LocalLane().OrPanic("lane")
 		n := types.LaneRangeOpt(prev, lane).Next()
-		first := types.NewLaneBlock(lane, n, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
-		last := types.NewLaneBlock(lane, n+1, first.Hash(), types.GenPayload(rng)).Header()
+		first := types.NewLaneBlock(types.TestChainID, lane, n, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
+		last := types.NewLaneBlock(types.TestChainID, lane, n+1, first.Hash(), types.GenPayload(rng)).Header()
 		qc := types.BuildCommitQC(ep, keys, prev, map[types.LaneID]*types.LaneQC{
 			lane: data.TestLaneQC(ep.EpochIndex(), keys, last),
 		})
 		require.Equal(t, registry.LastRoad(1), qc.Height())
-		require.NoError(t, qc.Verify(types.TestSigDomain, ep, prev))
+		require.NoError(t, qc.Verify(types.TestChainID, ep, prev))
 
 		// Retain one header before persistence advances the applied epoch.
 		firstVote := keys[0].Sign(types.NewLaneVote(ep.EpochIndex(), first))
@@ -987,8 +987,8 @@ func TestFullCommitQCCollectsPreviousEpochVotes(t *testing.T) {
 		require.Equal(t, next, state.ConsensusSpec().Load().Epoch)
 
 		// Current-epoch votes for conflicting headers occupy separate collections.
-		otherFirst := types.NewLaneBlock(lane, n, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
-		otherLast := types.NewLaneBlock(lane, n+1, otherFirst.Hash(), types.GenPayload(rng)).Header()
+		otherFirst := types.NewLaneBlock(types.TestChainID, lane, n, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
+		otherLast := types.NewLaneBlock(types.TestChainID, lane, n+1, otherFirst.Hash(), types.GenPayload(rng)).Header()
 		for _, h := range []*types.LaneBlockHeader{otherFirst, otherLast} {
 			for _, vote := range makeLaneVotes(next.EpochIndex(), newKeys, h) {
 				require.NoError(t, state.PushVote(ctx, vote))
@@ -1005,7 +1005,7 @@ func TestFullCommitQCCollectsPreviousEpochVotes(t *testing.T) {
 			}, oldVotes.q[n].byHash)
 			require.False(t, oldVotes.q[n].qc.IsPresent())
 			votes := inner.lanes[lane].votes[next.EpochIndex()]
-			require.NoError(t, votes.q[n].qc.OrPanic("current epoch QC").Verify(types.TestSigDomain, next))
+			require.NoError(t, votes.q[n].qc.OrPanic("current epoch QC").Verify(types.TestChainID, next))
 		}
 
 		var full *types.FullCommitQC
@@ -1032,14 +1032,14 @@ func TestFullCommitQCCollectsPreviousEpochVotes(t *testing.T) {
 			return nil
 		}))
 		require.Equal(t, []*types.LaneBlockHeader{first, last}, full.Headers())
-		require.NoError(t, full.Verify(types.TestSigDomain, ep, prev))
+		require.NoError(t, full.Verify(types.TestChainID, ep, prev))
 
 		// Anchor pruning removes both epochs' collections for the executed blocks.
 		for inner, ctrl := range state.inner.Lock() {
 			inner.setAnchor(data.Anchor{
 				First: utils.Some(data.AnchorFirst{
 					CommitQC: qc,
-					AppQC:    data.TestAppQC(keys, types.NewAppProposal(qc.View(), types.AppHash{})),
+					AppQC:    data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.View(), types.AppHash{})),
 				}),
 				Epochs: [2]*types.Epoch{ep, next},
 			})
@@ -1054,7 +1054,7 @@ func TestFullCommitQCCollectsPreviousEpochVotes(t *testing.T) {
 func TestPushCommitQC_MidEpochNoWait(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 4)
-	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 	// Anchor: LastRoad(0). Spec: epoch 1's first road, already in epoch 1.
 	require.NoError(t, TestAdvanceToEpoch(t.Context(), state, keys, registry, 1))
 	ep := registry.MustEpoch(1)
@@ -1073,7 +1073,7 @@ func TestPushCommitQC_MidEpochNoWait(t *testing.T) {
 func TestPushCommitQC_StaleAfterAdvanceSoftDrops(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 4)
-	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 	state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds)
 	require.NoError(t, err)
 
@@ -1100,7 +1100,7 @@ func TestAdvanceRequiresAnchorAndSeal(t *testing.T) {
 	qc2 := types.BuildCommitQC(ep1, keys, utils.Some(qc1), nil)
 	qc3 := types.BuildCommitQC(ep1, keys, utils.Some(qc2), nil)
 	anchor := data.Anchor{Epochs: [2]*types.Epoch{ep0, ep1}}
-	i, err := newInner(anchor, testGenesisTimestamp, types.TestSigDomain, &loadedState{commitQCs: []*types.CommitQC{qc0, qc1, qc2, qc3}})
+	i, err := newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{commitQCs: []*types.CommitQC{qc0, qc1, qc2, qc3}})
 	require.NoError(t, err)
 	// Road 4 seals epoch 1, but the spec cannot advance to 5 while epoch 2 is missing.
 	require.Equal(t, ep1, i.applied())
@@ -1110,12 +1110,12 @@ func TestAdvanceRequiresAnchorAndSeal(t *testing.T) {
 	i.advance()
 	require.Equal(t, spec, i.consensusSpec.Load())
 	// Moving the anchor to road 3 exposes epoch 2; persisted qc3 now justifies spec 5.
-	anchor = data.Anchor{Epochs: [2]*types.Epoch{ep1, ep2}, First: utils.Some(data.AnchorFirst{CommitQC: qc2, AppQC: data.TestAppQC(keys, types.NewAppProposal(qc2.View(), nil))})}
+	anchor = data.Anchor{Epochs: [2]*types.Epoch{ep1, ep2}, First: utils.Some(data.AnchorFirst{CommitQC: qc2, AppQC: data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc2.View(), nil))})}
 	i.setAnchor(anchor)
 	require.Equal(t, ep2, i.applied())
 	require.Equal(t, utils.Some(qc3), i.consensusSpec.Load().CommitQC)
 	// With the same anchor but no persisted qc3, the spec stays at road 4 in epoch 1.
-	beforeSeal, err := newInner(anchor, testGenesisTimestamp, types.TestSigDomain, &loadedState{})
+	beforeSeal, err := newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{})
 	require.NoError(t, err)
 	require.Equal(t, ep1, beforeSeal.applied())
 	require.Equal(t, utils.Some(qc2), beforeSeal.consensusSpec.Load().CommitQC)
@@ -1149,7 +1149,7 @@ func anchorWalk(t *testing.T, epochs []*types.Epoch, keys []types.SecretKey) []d
 		require.Equal(t, last, qc.Height())
 		anchors = append(anchors, data.Anchor{First: utils.Some(data.AnchorFirst{
 			CommitQC: qc,
-			AppQC:    data.TestAppQC(keys, types.NewAppProposal(qc.View(), types.AppHash{})),
+			AppQC:    data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.View(), types.AppHash{})),
 		}), Epochs: [2]*types.Epoch{ep, epochs[m+1]}})
 	}
 	return anchors
@@ -1177,7 +1177,7 @@ func TestPruneAdvancesConsensusSpec(t *testing.T) {
 		t.Run(fmt.Sprint(withTip), func(t *testing.T) {
 			rng := utils.TestRng()
 			registry, keys := epoch.GenRegistry(rng, 3)
-			state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+			state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 			if withTip {
 				qc := types.BuildCommitQC(registry.MustEpoch(0), keys, utils.None[*types.CommitQC](), nil)
 				require.NoError(t, state.PushCommitQC(t.Context(), qc))
@@ -1195,7 +1195,7 @@ func TestPruneAdvancesConsensusSpec(t *testing.T) {
 func TestMarkCommitQCsPersistedDoesNotRewindSpecAfterPrune(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 2)
-	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 	state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds)
 	require.NoError(t, err)
 	epochs := deriveEpochs(t, registry, keys, 3)
@@ -1217,10 +1217,10 @@ func TestPushVoteWaitsForAnchorEpoch(t *testing.T) {
 		joiner := types.GenSecretKey(rng)
 		require.NoError(t, registry.TestPushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1, joiner.Public(): 1}))
 		ep := registry.MustEpoch(2)
-		state := utils.OrPanic1(NewState(&Config{Key: joiner, PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+		state := utils.OrPanic1(NewState(&Config{Key: joiner, PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 		defer func() { require.NoError(t, state.Close()) }()
 		lane := ep.Committee().Lane(joiner.Public()).OrPanic("joining lane")
-		header := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
+		header := types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
 		vote := joiner.Sign(types.NewLaneVote(ep.EpochIndex(), header))
 		done := false
 		require.NoError(t, scope.Run(ctx, func(ctx context.Context, sc scope.Scope) error {
@@ -1250,7 +1250,7 @@ func TestPushVoteWaitsForAnchorEpoch(t *testing.T) {
 		for inner := range state.inner.Lock() {
 			votes := inner.lanes[lane].votes[ep.EpochIndex()]
 			require.Equal(t, map[types.PublicKey]struct{}{joiner.Public(): {}}, votes.q[0].byKey)
-			require.NoError(t, votes.q[0].qc.OrPanic("joining epoch QC").Verify(types.TestSigDomain, ep))
+			require.NoError(t, votes.q[0].qc.OrPanic("joining epoch QC").Verify(types.TestChainID, ep))
 		}
 	})
 }
@@ -1265,10 +1265,10 @@ func TestBlockVotes_EpochAdvance(t *testing.T) {
 		weights[key.Public()] = 1
 	}
 	require.NoError(t, registry.TestPushEpoch(0, weights))
-	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 	defer func() { require.NoError(t, state.Close()) }()
 	lane := state.LocalLane().OrPanic("lane")
-	header := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
+	header := types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
 
 	// Send all old votes and check the QC.
 	oldVotes := makeLaneVotes(0, keys, header)
@@ -1277,7 +1277,7 @@ func TestBlockVotes_EpochAdvance(t *testing.T) {
 	}
 	qcs := utils.OrPanic1(state.GetLaneQCs(state.ConsensusSpec().Load().Height())).OrPanic("current consensus height")
 	require.Equal(t, header, qcs[lane].Header())
-	require.NoError(t, qcs[lane].Verify(types.TestSigDomain, registry.MustEpoch(0)))
+	require.NoError(t, qcs[lane].Verify(types.TestChainID, registry.MustEpoch(0)))
 
 	// Advance past epoch 0's retention window. Pruned votes are ignored on reinsert.
 	require.NoError(t, TestAdvanceToEpoch(ctx, state, keys, registry, 2))
@@ -1297,7 +1297,7 @@ func TestBlockVotes_EpochAdvance(t *testing.T) {
 	}
 	qcs = utils.OrPanic1(state.GetLaneQCs(state.ConsensusSpec().Load().Height())).OrPanic("current consensus height")
 	require.Equal(t, header, qcs[lane].Header())
-	require.NoError(t, qcs[lane].Verify(types.TestSigDomain, registry.MustEpoch(2)))
+	require.NoError(t, qcs[lane].Verify(types.TestChainID, registry.MustEpoch(2)))
 }
 
 func TestEpochPruningUnblocksVoteAndHeaderWaits(t *testing.T) {
@@ -1306,11 +1306,11 @@ func TestEpochPruningUnblocksVoteAndHeaderWaits(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistryThrough(rng, 1, 2)
 		ep := registry.MustEpoch(0)
-		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 		defer func() { require.NoError(t, state.Close()) }()
 		lane := state.LocalLane().OrPanic("lane")
-		first := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
-		future := types.NewLaneBlock(lane, BlocksPerLane, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng)).Header()
+		first := types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
+		future := types.NewLaneBlock(types.TestChainID, lane, BlocksPerLane, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng)).Header()
 		vote := keys[0].Sign(types.NewLaneVote(ep.EpochIndex(), future))
 		var oldVotes *queue[types.LaneHeight, *blockVotes]
 		for inner := range state.inner.Lock() {
@@ -1354,10 +1354,10 @@ func TestHeadersRejectsUnretainedLane(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 1)
 	ep := registry.MustEpoch(0)
-	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 	defer func() { require.NoError(t, state.Close()) }()
 	lane := types.GenLaneID(rng)
-	header := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
+	header := types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
 	_, err := state.headers(t.Context(), ep.EpochIndex(), types.NewLaneRange(lane, 0, utils.Some(header)))
 	require.ErrorIs(t, err, types.ErrPruned)
 }
@@ -1380,7 +1380,7 @@ func TestPushCommitQCRejectsARoadFromAnotherHistory(t *testing.T) {
 		require.Equal(t, c.Header().LaneRange(lane).Next(), cFork.Header().LaneRange(lane).Next())
 	}
 	newState := func() *State {
-		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 		require.NoError(t, TestAdvanceToEpoch(t.Context(), state, keys, registry, 1))
 		return state
 	}
@@ -1412,7 +1412,7 @@ func TestPushCommitQCRejectsAParentOnTheFirstRoadOfTheChain(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 4)
 	ep := registry.MustEpoch(0)
-	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 	bad := roadWithForgedParent(ep, keys, ep.RoadRange().First-1)
 	require.Equal(t, ep.RoadRange().First, bad.Height())
 	require.ErrorIs(t, state.PushCommitQC(t.Context(), bad), types.ErrParentMismatch)
@@ -1425,7 +1425,7 @@ func TestPushCommitQCRejectsAWrongParentAfterTheAnchor(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 4)
 	ep := registry.MustEpoch(1)
 	anchorHeight := registry.LastRoad(0)
-	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 	require.NoError(t, TestAdvanceToEpoch(t.Context(), state, keys, registry, 1))
 	bad := roadWithForgedParent(ep, keys, anchorHeight)
 	require.Equal(t, anchorHeight+1, bad.Height())
@@ -1433,28 +1433,19 @@ func TestPushCommitQCRejectsAWrongParentAfterTheAnchor(t *testing.T) {
 	require.Equal(t, anchorHeight+1, nextRoad(state))
 }
 
-func TestNewStateRejectsAKeyOfAnotherChain(t *testing.T) {
-	rng := utils.TestRng()
-	registry, _ := epoch.GenRegistry(rng, 4)
-	other := types.OtherTestSigDomain
-	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
-	_, err := NewState(&Config{Key: types.GenSecretKeyInDomain(rng, other), PersistentStateDir: utils.None[string]()}, ds)
-	require.Error(t, err)
-}
-
 func TestPushCommitQCRejectsAQCOfAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 4)
 	ep := registry.MustEpoch(0)
-	other := types.OtherTestSigDomain
-	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
-	state := utils.OrPanic1(NewState(&Config{Key: types.GenSecretKeyInDomain(rng, other), PersistentStateDir: utils.None[string]()}, ds))
+	other := types.OtherTestChainID
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: other})
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds))
 	qc := types.CommitQCAt(ep, keys)
 	err := state.PushCommitQC(t.Context(), qc)
-	types.RequireBadSig(t, err)
+	types.RequireWrongChainID(t, err, types.TestChainID.String(), other)
 	require.Equal(t, ep.RoadRange().First, nextRoad(state))
 
-	ownData := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})
+	ownData := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
 	own := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ownData))
 	require.NoError(t, own.PushCommitQC(t.Context(), qc))
 }
@@ -1464,17 +1455,16 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 4)
 	ep := registry.MustEpoch(0)
-	other := types.OtherTestSigDomain
-	otherKeys := types.KeysInDomain(other, keys...)
-	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
-	state := utils.OrPanic1(NewState(&Config{Key: otherKeys[0], PersistentStateDir: utils.None[string]()}, ds))
-	qc := types.CommitQCAt(ep, otherKeys)
+	other := types.OtherTestChainID
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds))
+	qc := types.CommitQCAt(ep, keys)
 	require.NoError(t, state.PushCommitQC(ctx, qc))
 
 	signer := keys[1]
 	lane := ep.Committee().Lane(signer.Public()).OrPanic("lane")
-	block := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))
-	appProposal := types.NewAppProposal(qc.View(), types.GenAppHash(rng))
+	block := types.NewLaneBlock(other, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))
+	appProposal := types.NewAppProposal(other, qc.View(), types.GenAppHash(rng))
 	for name, push := range map[string]func() error{
 		"LaneProposal": func() error { return state.PushBlock(ctx, signer.Sign(types.NewLaneProposal(block))) },
 		"LaneVote": func() error {
@@ -1484,7 +1474,7 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := push()
-			types.RequireBadSig(t, err)
+			types.RequireWrongChainID(t, err, other.String(), types.TestChainID)
 		})
 	}
 }
@@ -1499,10 +1489,10 @@ func TestNewStateRejectsAPersistedCommitQCOfAnotherChain(t *testing.T) {
 	require.NoError(t, cp.PruneAndPersist(qc.Height(), []*types.CommitQC{qc}))
 	require.NoError(t, cp.Close())
 
-	other := types.OtherTestSigDomain
-	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: other})
-	_, err = NewState(&Config{Key: types.GenSecretKeyInDomain(rng, other), PersistentStateDir: utils.Some(dir)}, ds)
-	types.RequireBadSig(t, err)
+	other := types.OtherTestChainID
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: other})
+	_, err = NewState(&Config{Key: keys[0], PersistentStateDir: utils.Some(dir)}, ds)
+	types.RequireWrongChainID(t, err, types.TestChainID.String(), other)
 }
 
 func TestGetLaneQCs(t *testing.T) {
@@ -1510,20 +1500,20 @@ func TestGetLaneQCs(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 	ep := registry.MustEpoch(0)
-	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain})))
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 	defer func() { require.NoError(t, state.Close()) }()
 	height := state.ConsensusSpec().Load().Height()
 	require.Empty(t, utils.OrPanic1(state.GetLaneQCs(height)).OrPanic("current consensus height"))
 
 	lane := state.LocalLane().OrPanic("local lane")
-	header := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
+	header := types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
 	for _, vote := range makeLaneVotes(ep.EpochIndex(), keys, header) {
 		require.NoError(t, state.PushVote(ctx, vote))
 	}
 	qcs := utils.OrPanic1(state.GetLaneQCs(height)).OrPanic("current consensus height")
 	require.Len(t, qcs, 1)
 	require.Equal(t, header, qcs[lane].Header())
-	require.NoError(t, qcs[lane].Verify(types.TestSigDomain, ep))
+	require.NoError(t, qcs[lane].Verify(types.TestChainID, ep))
 	require.False(t, utils.OrPanic1(state.GetLaneQCs(height-1)).IsPresent())
 	future, err := state.GetLaneQCs(height + 1)
 	require.Error(t, err)

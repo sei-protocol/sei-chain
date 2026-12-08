@@ -45,22 +45,22 @@ func (m *CommitQC) LaneRange(lane LaneID) *LaneRange {
 
 // Verify runs verifyWithoutParent and then checks that the header of the CommitQC follows parent,
 // the CommitQC of the previous road block, or None for the first road block of the chain.
-func (m *CommitQC) Verify(domain SigDomain, ep *Epoch, parent utils.Option[*CommitQC]) error {
-	if err := m.verifyWithoutParent(domain, ep); err != nil {
+func (m *CommitQC) Verify(chainID ChainID, ep *Epoch, parent utils.Option[*CommitQC]) error {
+	if err := m.verifyWithoutParent(chainID, ep); err != nil {
 		return err
 	}
 	return m.Header().verifyParent(ep, parent)
 }
 
 // verifyWithoutParent checks that the header of the CommitQC is valid in ep and that a commit
-// quorum of the committee of ep signed the CommitQC under domain. It does not check the previous
+// quorum of the committee of ep signed the CommitQC of chainID. It does not check the previous
 // road block.
-func (m *CommitQC) verifyWithoutParent(domain SigDomain, ep *Epoch) error {
+func (m *CommitQC) verifyWithoutParent(chainID ChainID, ep *Epoch) error {
 	if err := m.vote.Msg().Verify(ep); err != nil {
 		return err
 	}
 	c := ep.Committee()
-	return m.vote.verifyQC(domain, c, c.CommitQuorum(), m.sigs)
+	return m.vote.verifyQC(chainID, c, c.CommitQuorum(), m.sigs)
 }
 
 // FullCommitQC is a CommitQC with the headers of the blocks finalized by it.
@@ -95,8 +95,8 @@ func (m *FullCommitQC) Height() RoadHeight {
 
 // Verify runs verifyWithoutParent and then checks that the header of the FullCommitQC follows
 // parent, the CommitQC of the previous road block, or None for the first road block of the chain.
-func (m *FullCommitQC) Verify(domain SigDomain, ep *Epoch, parent utils.Option[*CommitQC]) error {
-	if err := m.verifyWithoutParent(domain, ep); err != nil {
+func (m *FullCommitQC) Verify(chainID ChainID, ep *Epoch, parent utils.Option[*CommitQC]) error {
+	if err := m.verifyWithoutParent(chainID, ep); err != nil {
 		return err
 	}
 	return m.Header().verifyParent(ep, parent)
@@ -104,8 +104,8 @@ func (m *FullCommitQC) Verify(domain SigDomain, ep *Epoch, parent utils.Option[*
 
 // verifyWithoutParent checks the CommitQC of the FullCommitQC against ep without a parent, and
 // checks that the lane block headers of the FullCommitQC are the ones that the CommitQC finalizes.
-func (m *FullCommitQC) verifyWithoutParent(domain SigDomain, ep *Epoch) error {
-	if err := m.qc.verifyWithoutParent(domain, ep); err != nil {
+func (m *FullCommitQC) verifyWithoutParent(chainID ChainID, ep *Epoch) error {
+	if err := m.qc.verifyWithoutParent(chainID, ep); err != nil {
 		return fmt.Errorf("qC: %w", err)
 	}
 	return m.verifyHeaders(ep)

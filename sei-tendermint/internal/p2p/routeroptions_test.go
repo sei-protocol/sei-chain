@@ -19,7 +19,7 @@ import (
 // pins these to rate.Inf and node setup derives them from config, so nothing
 // else exercises the unset case.
 func TestRouterOptionsRequirePacingRates(t *testing.T) {
-	o := RouterOptions{SigDomain: atypes.TestSigDomain}
+	o := RouterOptions{ChainID: atypes.TestChainID}
 	require.Error(t, o.Validate())
 
 	o.MaxDialRate = rate.Every(10 * time.Second)
@@ -40,7 +40,7 @@ func TestRouterOptionsRequirePacingRates(t *testing.T) {
 	require.NoError(t, o.Validate())
 }
 
-func TestRouterOptionsRequireTheSigDomainOfTheGigaDataState(t *testing.T) {
+func TestRouterOptionsRequireTheChainIDOfTheGigaDataState(t *testing.T) {
 	rng := utils.TestRng()
 	committee, _ := atypes.GenCommittee(rng, 1)
 	state, _ := testDataState(t, committee)
@@ -51,10 +51,10 @@ func TestRouterOptionsRequireTheSigDomainOfTheGigaDataState(t *testing.T) {
 		MaxDialRate:   rate.Inf,
 		MaxAcceptRate: rate.Inf,
 		Giga:          utils.Some[GigaRouter](giga),
-		SigDomain:     state.SigDomain(),
+		ChainID:       state.ChainID(),
 	}
 	require.NoError(t, o.Validate())
 
-	o.SigDomain = atypes.OtherTestSigDomain
-	require.Error(t, o.Validate())
+	o.ChainID = atypes.OtherTestChainID
+	atypes.RequireWrongChainID(t, o.Validate(), atypes.OtherTestChainID.String(), atypes.TestChainID)
 }

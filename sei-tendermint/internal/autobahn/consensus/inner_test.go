@@ -34,7 +34,7 @@ func newTestBlockStore(t *testing.T, dir string) *blockstore.Store {
 
 func newTestDataState(t testing.TB, registry *epoch.TestRegistry) *data.State {
 	store := blockstore.NewTestStore(t)
-	return utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store))
+	return utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store))
 }
 
 func newTestAvail(t *testing.T, registry *epoch.TestRegistry, key types.SecretKey) (*data.State, *avail.State) {
@@ -87,7 +87,7 @@ func loadInner(t *testing.T, dir string, registry *epoch.TestRegistry, keys []ty
 			}
 		}
 	}
-	return newInner(persisted, av.ConsensusSpec().Load(), types.TestSigDomain, keys[0].Public())
+	return newInner(persisted, av.ConsensusSpec().Load(), types.TestChainID, keys[0].Public())
 }
 
 // alignAvailToTip pushes CommitQCs from the genesis road through tipIndex
@@ -149,7 +149,7 @@ func TestNewInnerEmpty(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 1)
 	_, av := newTestAvail(t, registry, keys[0])
-	i, err := newInner(utils.None[*pb.PersistedInner](), av.ConsensusSpec().Load(), types.TestSigDomain, keys[0].Public())
+	i, err := newInner(utils.None[*pb.PersistedInner](), av.ConsensusSpec().Load(), types.TestChainID, keys[0].Public())
 	require.NoError(t, err)
 	require.False(t, i.PrepareVote.IsPresent(), "prepareVote should be None")
 	require.False(t, i.CommitVote.IsPresent(), "commitVote should be None")
@@ -183,7 +183,7 @@ func TestNewInner_RejectsWALAheadOfSpec(t *testing.T) {
 	persisted := persistedInner{PrepareVote: utils.Some(vote)}
 
 	genesis := types.ConsensusSpec{CommitQC: utils.None[*types.CommitQC](), Epoch: ep0}
-	_, err := newInner(utils.Some(encodeWal(persistedTip, &persisted)), genesis, types.TestSigDomain, keys[0].Public())
+	_, err := newInner(utils.Some(encodeWal(persistedTip, &persisted)), genesis, types.TestChainID, keys[0].Public())
 	require.ErrorIs(t, err, ErrAvailBehindConsensus)
 }
 
@@ -201,7 +201,7 @@ func TestNewInner_SpecAheadDiscardsWAL(t *testing.T) {
 	spec := advancingSpec(keys, registry)
 	require.Greater(t, spec.Height(), ep0.RoadRange().First)
 
-	i, err := newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, types.TestSigDomain, keys[0].Public())
+	i, err := newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, types.TestChainID, keys[0].Public())
 	require.NoError(t, err)
 	require.Equal(t, spec.Height(), i.Height)
 	require.Equal(t, spec.Height(), i.View().Height)
@@ -220,7 +220,7 @@ func TestNewInnerRejectsAStoredPrepareQCWithAWrongParent(t *testing.T) {
 			Height:    spec.Height(),
 			PrepareQC: utils.Some(makePrepareQC(keys, types.ProposalWithParentHash(spec.Epoch, view, spec.CommitQC, parentHash))),
 		}
-		return newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, types.TestSigDomain, keys[0].Public())
+		return newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, types.TestChainID, keys[0].Public())
 	}
 	for _, wrong := range []utils.Option[types.RoadBlockHeaderHash]{
 		utils.None[types.RoadBlockHeaderHash](),
@@ -287,7 +287,7 @@ func TestRestore_BoundaryCatchUpSpecCoversWAL(t *testing.T) {
 	persistedTip := spec.CommitQC
 	persisted := persistedInner{PrepareVote: utils.Some(vote)}
 
-	i, err := newInner(utils.Some(encodeWal(persistedTip, &persisted)), spec, types.TestSigDomain, keys[0].Public())
+	i, err := newInner(utils.Some(encodeWal(persistedTip, &persisted)), spec, types.TestChainID, keys[0].Public())
 	require.NoError(t, err)
 	require.Equal(t, last+1, i.View().Height)
 	require.Equal(t, types.EpochIndex(1), i.spec.Epoch.EpochIndex())
@@ -354,7 +354,7 @@ func TestNewInnerTimeoutVote(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 1)
 	ep0 := registry.MustEpoch(0)
 	key := keys[0]
-	vote := types.NewFullTimeoutVote(key, types.View{Height: ep0.RoadRange().First, Number: 0}, utils.None[*types.PrepareQC]())
+	vote := types.NewFullTimeoutVote(types.TestChainID, key, types.View{Height: ep0.RoadRange().First, Number: 0}, utils.None[*types.PrepareQC]())
 
 	seedPersistedInner(dir, utils.None[*types.CommitQC](), &persistedInner{
 		Height:      ep0.RoadRange().First,
@@ -381,7 +381,7 @@ func TestNewInnerAllVotes(t *testing.T) {
 	prepareQC := makePrepareQC([]types.SecretKey{key}, genesisProposal)
 	prepareVote := key.Sign(types.NewPrepareVote(genesisProposal))
 	commitVote := key.Sign(types.NewCommitVote(prepareQC))
-	timeoutVote := types.NewFullTimeoutVote(key, types.View{Height: ep0.RoadRange().First, Number: 0}, utils.None[*types.PrepareQC]())
+	timeoutVote := types.NewFullTimeoutVote(types.TestChainID, key, types.View{Height: ep0.RoadRange().First, Number: 0}, utils.None[*types.PrepareQC]())
 
 	seedPersistedInner(dir, utils.None[*types.CommitQC](), &persistedInner{
 		Height:      ep0.RoadRange().First,
@@ -469,7 +469,7 @@ func TestNewInnerTimeoutQC(t *testing.T) {
 	// Create TimeoutQC at (firstRoad+6, 2) - this advances view to (firstRoad+6, 3)
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 6, Number: 2}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 6, Number: 2}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -492,7 +492,7 @@ func TestNewInnerTimeoutQCOnlyGenesis(t *testing.T) {
 	// Create TimeoutQC at the genesis road, number 2 - no CommitQC needed
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First, Number: 2}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First, Number: 2}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -517,7 +517,7 @@ func TestNewInnerTimeoutQCWithoutCommitQCError(t *testing.T) {
 	// Create TimeoutQC at height firstRoad+6 WITHOUT CommitQC at height firstRoad+5
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -550,7 +550,7 @@ func TestNewInnerTimeoutQCAheadOfCommitQCError(t *testing.T) {
 	// Create TimeoutQC at height firstRoad+10 (way ahead of CommitQC)
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 10, Number: 0}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 10, Number: 0}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -581,7 +581,7 @@ func TestNewInnerViewSpecStaleTimeoutQC(t *testing.T) {
 	// Since inner is persisted atomically, a mismatched index is always corrupt.
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 5, Number: 2}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 5, Number: 2}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -611,7 +611,7 @@ func TestNewInnerViewSpecValidBothQCs(t *testing.T) {
 	// Create TimeoutQC at height firstRoad+6, number 2 (valid - exactly CommitQC.Height + 1)
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 6, Number: 2}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 6, Number: 2}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -723,7 +723,7 @@ func TestNewInnerFutureTimeoutVoteError(t *testing.T) {
 	commitQC := types.NewCommitQC(qcVotes)
 
 	// Create future timeout vote at view (firstRoad+10, 0)
-	futureVote := types.NewFullTimeoutVote(keys[0], types.View{Height: ep0.RoadRange().First + 10, Number: 0}, utils.None[*types.PrepareQC]())
+	futureVote := types.NewFullTimeoutVote(types.TestChainID, keys[0], types.View{Height: ep0.RoadRange().First + 10, Number: 0}, utils.None[*types.PrepareQC]())
 
 	seedPersistedInner(dir, utils.Some(commitQC), &persistedInner{TimeoutVote: utils.Some(futureVote)})
 
@@ -782,7 +782,7 @@ func TestNewInnerTimeoutQCInvalidSignatureError(t *testing.T) {
 	}
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range otherKeys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -837,7 +837,7 @@ func TestNewInnerVoteFromOtherReplicaError(t *testing.T) {
 		{
 			name: "timeout",
 			wal: func(_ utils.Rng, keys []types.SecretKey, ep *types.Epoch) persistedInner {
-				return persistedInner{TimeoutVote: utils.Some(types.NewFullTimeoutVote(keys[1], types.View{Height: ep.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))}
+				return persistedInner{TimeoutVote: utils.Some(types.NewFullTimeoutVote(types.TestChainID, keys[1], types.View{Height: ep.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))}
 			},
 		},
 	} {
@@ -999,7 +999,7 @@ func TestNewInnerCurrentViewPrepareQCOk(t *testing.T) {
 
 	// Should succeed - current view prepareQC is valid
 	wal := encodeWal(spec.CommitQC, &persistedInner{PrepareQC: utils.Some(prepareQC)})
-	i, err := newInner(utils.Some(wal), spec, types.TestSigDomain, keys[0].Public())
+	i, err := newInner(utils.Some(wal), spec, types.TestChainID, keys[0].Public())
 	require.NoError(t, err)
 	require.True(t, i.PrepareQC.IsPresent(), "current view prepareQC should be loaded")
 }
@@ -1051,16 +1051,16 @@ func TestNewInnerPrepareQCIncludedInTimeoutVote(t *testing.T) {
 
 	// Load state
 	wal := encodeWal(spec.CommitQC, &persistedInner{PrepareQC: utils.Some(prepareQC)})
-	i, err := newInner(utils.Some(wal), spec, types.TestSigDomain, voteKey.Public())
+	i, err := newInner(utils.Some(wal), spec, types.TestChainID, voteKey.Public())
 	require.NoError(t, err)
 	require.True(t, i.PrepareQC.IsPresent(), "prepareQC should be loaded")
 
 	// Simulate what voteTimeout does: create a FullTimeoutVote using i.PrepareQC
 	currentView := i.View()
-	timeoutVote := types.NewFullTimeoutVote(voteKey, currentView, i.PrepareQC)
+	timeoutVote := types.NewFullTimeoutVote(types.TestChainID, voteKey, currentView, i.PrepareQC)
 
 	// The timeoutVote should pass verification (which checks prepareQC is correctly included)
-	err = timeoutVote.Verify(types.TestSigDomain, ep0)
+	err = timeoutVote.Verify(types.TestChainID, ep0)
 	require.NoError(t, err, "timeoutVote with loaded prepareQC should verify")
 
 	// Verify the loaded prepareQC matches what we persisted
@@ -1082,7 +1082,7 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 4)
 	store := newTestBlockStore(t, filepath.Join(dir, "blockdb"))
-	ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	if err != nil {
 		t.Fatalf("data.NewState: %v", err)
 	}

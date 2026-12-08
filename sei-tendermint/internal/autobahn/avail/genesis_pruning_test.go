@@ -33,7 +33,7 @@ func TestRecoveryAfterGenesisEpochsPruned(t *testing.T) {
 			store := blockstore.NewTestStore(t)
 			t.Cleanup(func() { _ = store.Close() })
 			require.NoError(t, store.WriteBlock(t.Context(), types.NewRoadBlock(full, blocks)))
-			app := types.NewAppProposal(qc.View(), types.GenAppHash(rng))
+			app := types.NewAppProposal(types.TestChainID, qc.View(), types.GenAppHash(rng))
 			require.NoError(t, store.WriteAppProposal(app))
 			require.NoError(t, store.WriteAppQC(t.Context(), data.TestAppQC(keys, app)))
 			require.NoError(t, store.Flush())
@@ -41,7 +41,7 @@ func TestRecoveryAfterGenesisEpochsPruned(t *testing.T) {
 				_, err := registry.Epoch(types.EpochIndex(idx))
 				require.ErrorIs(t, err, types.ErrPruned)
 			}
-			ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), GenesisTimestamp: testGenesisTimestamp, SigDomain: types.TestSigDomain}, store)
+			ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), GenesisTimestamp: testGenesisTimestamp, ChainID: types.TestChainID}, store)
 			require.NoError(t, err)
 			stateDir := utils.None[string]()
 			wantTip := qc

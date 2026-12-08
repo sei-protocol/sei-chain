@@ -58,8 +58,8 @@ type GigaRouterCommon struct {
 // Common returns the shared router services.
 func (r *GigaRouterCommon) Common() *GigaRouterCommon { return r }
 
-// sigDomain returns the signing domain of the Giga data state.
-func (r *GigaRouterCommon) sigDomain() atypes.SigDomain { return r.data.SigDomain() }
+// chainID returns the chain ID of the Giga data state.
+func (r *GigaRouterCommon) chainID() atypes.ChainID { return r.data.ChainID() }
 
 func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpec {
 	spec.Giga = utils.Some(r.gigaSpec)
@@ -71,7 +71,7 @@ func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpe
 
 // BuildDataState validates the common config and returns an initialised data.State backed by
 // blockStore. app supplies the epoch window, genesisTimestamp is the timestamp of the first
-// proposal, and domain is the signing domain that the data state verifies under.
+// proposal, and chainID is the chain ID of the data state.
 //
 // Whoever opened blockStore must close it after giga.Run returns, or immediately
 // if construction of the GigaRouter fails. data.State never closes it.
@@ -80,12 +80,12 @@ func BuildDataState(
 	blockStore *ablockstore.Store,
 	app *abevm.Proxy,
 	genesisTimestamp time.Time,
-	domain atypes.SigDomain,
+	chainID atypes.ChainID,
 ) (*data.State, error) {
 	if err := cfg.Verify(); err != nil {
 		return nil, err
 	}
-	ds, err := data.NewState(&data.Config{App: app, GenesisTimestamp: genesisTimestamp, SigDomain: domain}, blockStore)
+	ds, err := data.NewState(&data.Config{App: app, GenesisTimestamp: genesisTimestamp, ChainID: chainID}, blockStore)
 	if err != nil {
 		return nil, fmt.Errorf("data.NewState: %w", err)
 	}
@@ -180,11 +180,11 @@ func (r *GigaRouterCommon) dialAndRunConn(
 		s.SpawnBg(func() error { return tcpConn.Run(ctx) })
 		hConn, err := utils.WithOptTimeout1(ctx, r.cfg.HandshakeTimeout, func(ctx context.Context) (*handshakedConn, error) {
 			return handshake(ctx, tcpConn, handshakeSpec{
-				NodeKey:   r.key,
-				IsServer:  false,
-				SelfAddr:  r.selfAddr,
-				Giga:      utils.Some(r.gigaSpec),
-				SigDomain: r.sigDomain(),
+				NodeKey:  r.key,
+				IsServer: false,
+				SelfAddr: r.selfAddr,
+				Giga:     utils.Some(r.gigaSpec),
+				ChainID:  r.chainID(),
 			})
 		})
 		if err != nil {

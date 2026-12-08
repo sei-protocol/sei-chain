@@ -45,7 +45,7 @@ func TestRouter_InboundNodeInfoBoundedByHandshakeDeadline(t *testing.T) {
 			MaxDialRate:              rate.Every(10 * time.Second),
 			// Short, so the test fails fast rather than waiting out the 10s default.
 			HandshakeTimeout: utils.Some(100 * time.Millisecond),
-			SigDomain:        atypes.TestSigDomain,
+			ChainID:          atypes.TestChainID,
 		},
 	)
 	require.NoError(t, err)

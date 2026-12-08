@@ -199,7 +199,7 @@ func (w *blockStoreWriter) buildBlock(payload [][]byte) (*autobahn.LaneBlock, er
 	if status, ok := w.store.Status().Get(); ok {
 		height += autobahn.LaneHeight(status.NextBlock-1) * autobahn.LaneHeight(w.config.LaneBlocksPerSuperblock) //nolint:gosec // config validation keeps the lane block count positive
 	}
-	return autobahn.NewLaneBlock(w.lane, height, w.parentHash, built), nil
+	return autobahn.NewLaneBlock(autobahn.TestChainID, w.lane, height, w.parentHash, built), nil
 }
 
 // Flush pushes the block ledger's buffered writes to disk.

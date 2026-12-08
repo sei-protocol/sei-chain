@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,11 +36,11 @@ func makeTestNodeKey(seed []byte) types.NodeKey {
 }
 
 func makeTestValidatorKey(seed []byte) atypes.SecretKey {
-	return atypes.TestSecretKey(atypes.NodeID(seed))
+	return atypes.SecretKeyFromED25519(ed25519.TestSecretKey(seed))
 }
 
 func makeValidator(valSeed, nodeSeed []byte, address string) config.AutobahnValidator {
-	valKey := makeTestValidatorKey(valSeed)
+	valKey := atypes.SecretKeyFromED25519(ed25519.TestSecretKey(valSeed))
 	nodeKey := p2p.NodeSecretKey(ed25519.TestSecretKey(nodeSeed))
 	hp, err := tcp.ParseHostPort(address)
 	if err != nil {
@@ -408,10 +409,10 @@ func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 	require.Equal(t, uint64(1), committee.Weight(validator.ValidatorKey))
 }
 
-// TestCreateRouterUsesTheGenesisSigDomain builds a validator router on a chain whose ID is not the
-// chain ID of atypes.TestSigDomain. createRouter fails when the validator key and the data state
-// hold different signing domains.
-func TestCreateRouterUsesTheGenesisSigDomain(t *testing.T) {
+// TestCreateRouterUsesTheGenesisChainID builds a validator router on a chain whose ID is not the
+// chain ID of atypes.TestChainID. createRouter fails when the router and the data state hold
+// different chain IDs.
+func TestCreateRouterUsesTheGenesisChainID(t *testing.T) {
 	valSeed, nodeSeed := []byte("router-validator"), []byte("router-node")
 	validator := makeValidator(valSeed, nodeSeed, "localhost:26660")
 	cfg := config.DefaultConfig()
@@ -425,12 +426,21 @@ func TestCreateRouterUsesTheGenesisSigDomain(t *testing.T) {
 	nodeInfo := types.NodeInfo{}
 
 	_, closer, _, err := createRouter(t.Context(), func() *types.NodeInfo { return &nodeInfo },
-		makeTestNodeKey(nodeSeed), utils.Some(ed25519.TestSecretKey(valSeed)), cfg,
+		makeTestNodeKey(nodeSeed), utils.Some(makeTestValidatorKey(valSeed)), cfg,
 		utils.Some(abevm.NewProxy(app)), utils.Some(newTestSigner(app.EvmChainID(), 0)), genDoc,
 		config.DefaultDBProvider, utils.Some(manager), gigaconfig.StateSyncConfig{}, start)
 	defer func() { require.NoError(t, closer()) }()
 
 	require.NoError(t, err)
+}
+
+// TestGenesisChainIDLimitIsMaxChainIDLen checks that the chain ID limit of atypes.NewChainID
+// equals types.MaxChainIDLen.
+func TestGenesisChainIDLimitIsMaxChainIDLen(t *testing.T) {
+	_, err := genesisChainID(&types.GenesisDoc{ChainID: strings.Repeat("x", types.MaxChainIDLen)})
+	require.NoError(t, err)
+	_, err = genesisChainID(&types.GenesisDoc{ChainID: strings.Repeat("x", types.MaxChainIDLen+1)})
+	require.Error(t, err)
 }
 
 // Every other RouterOptions construction site substitutes rate.Inf, so this
@@ -449,10 +459,10 @@ func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 		require.Equal(t, rate.Every(cfg.P2P.DialInterval), opts.MaxDialRate)
 	})
 
-	t.Run("signing domain is the genesis chain ID", func(t *testing.T) {
+	t.Run("chain ID is the genesis chain ID", func(t *testing.T) {
 		opts, err := p2pRouterOptions(config.DefaultConfig(), ep, nil, genDoc)
 		require.NoError(t, err)
-		require.Equal(t, genDoc.ChainID, opts.SigDomain.ChainID())
+		require.Equal(t, genDoc.ChainID, opts.ChainID.String())
 	})
 
 	// A negative value never reaches ValidateBasic on an already-deployed node, and

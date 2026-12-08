@@ -93,7 +93,7 @@ func writeToBlockStore(t *testing.T, store *blockstore.Store, qcs []*types.FullC
 func writeAppDataToBlockStore(t testing.TB, rng utils.Rng, store *blockstore.Store, keys []types.SecretKey, qcs ...*types.FullCommitQC) {
 	t.Helper()
 	for _, qc := range qcs {
-		appProposal := types.NewAppProposal(qc.QC().View(), types.GenAppHash(rng))
+		appProposal := types.NewAppProposal(types.TestChainID, qc.QC().View(), types.GenAppHash(rng))
 		utils.OrPanic(store.WriteAppProposal(appProposal))
 		utils.OrPanic(store.WriteAppQC(t.Context(), TestAppQC(keys, appProposal)))
 	}
@@ -129,7 +129,7 @@ func commitQCAtRoad(
 	road types.RoadHeight,
 ) (*types.FullCommitQC, []*types.LaneBlock) {
 	proposal := types.ProposalAt(ep, types.View{Height: road, Number: 0})
-	block := types.NewLaneBlock(ep.Committee().Lanes().At(0), 0, types.LaneBlockHeaderHash{}, &types.Payload{})
+	block := types.NewLaneBlock(types.TestChainID, ep.Committee().Lanes().At(0), 0, types.LaneBlockHeaderHash{}, &types.Payload{})
 	votes := make([]*types.Signed[*types.CommitVote], 0, len(keys))
 	prepareQC := types.BuildPrepareQC(keys, proposal)
 	for _, k := range keys {
@@ -146,7 +146,7 @@ func TestAnchorEpochs_CommitQCLeavesAnchorUnchanged(t *testing.T) {
 	qcMid, blocksMid := commitQCAtRoad(ep1, keys, registry.LastRoad(1)-1)
 	store := newTestStore(t)
 	writeToBlockStore(t, store, []*types.FullCommitQC{qcMid}, [][]*types.LaneBlock{blocksMid})
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	require.Equal(t, ep1, state.Anchor().Load().NextHeightEpoch())
 	require.NoError(t, pushAppHashesRunning(ctx, state, rng, qcMid.Height(), qcMid.Height()+1))
 	qcLast, blocksLast := TestCommitQCOnLane(ep1, keys, utils.Some(qcMid.QC()), ep1.Committee().Lanes().At(0))
@@ -162,7 +162,7 @@ func TestNextHeightEpoch_AfterAppQCActivation(t *testing.T) {
 	qc, blocks := commitQCAtRoad(registry.MustEpoch(0), keys, registry.LastRoad(0))
 	store := newTestStore(t)
 	writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return utils.IgnoreCancel(state.Run(ctx)) })
 		if err := registry.TestTryPushEpoch(qc.Height(), map[types.PublicKey]uint64{keys[0].Public(): 9}); err != nil {
@@ -182,7 +182,7 @@ func TestState(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 	if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 		s.SpawnBgNamed("state.Run()", func() error {
 			return utils.IgnoreCancel(state.Run(ctx))
 		})
@@ -254,7 +254,7 @@ func TestPushConflictingBadCommitQC(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 3)
 	ep0 := registry.MustEpoch(0)
 	committee := ep0.Committee()
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 
 	// Push a valid QC to advance inner.nextPartialBlock.
 	qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
@@ -276,9 +276,9 @@ func TestPushConflictingBadCommitQC(t *testing.T) {
 		var b *types.LaneBlock
 		if bs := blocks[lane]; len(bs) > 0 {
 			parent := bs[len(bs)-1]
-			b = types.NewLaneBlock(lane, parent.Header().Next(), parent.Header().Hash(), types.GenPayload(rng))
+			b = types.NewLaneBlock(types.TestChainID, lane, parent.Header().Next(), parent.Header().Hash(), types.GenPayload(rng))
 		} else {
-			b = types.NewLaneBlock(lane, 0, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
+			b = types.NewLaneBlock(types.TestChainID, lane, 0, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
 		}
 		blocks[lane] = append(blocks[lane], b)
 	}
@@ -306,6 +306,7 @@ func TestPushConflictingBadCommitQC(t *testing.T) {
 		}
 	}
 	proposal := utils.OrPanic1(types.NewProposal(
+		types.TestChainID,
 		leaderKey,
 		viewSpec,
 		time.Now(),
@@ -351,7 +352,7 @@ func TestPushPartialBlockIgnoresBlocksMatchingUnverifiedHeaders(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 
 	// Push qc1 with NO blocks — only the QC is stored.
 	qc1, blocks1 := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
@@ -362,7 +363,7 @@ func TestPushPartialBlockIgnoresBlocksMatchingUnverifiedHeaders(t *testing.T) {
 	var fakeHeaders []*types.LaneBlockHeader
 	var fakeBlocks []*types.LaneBlock
 	for _, orig := range qc1.Headers() {
-		fb := types.NewLaneBlock(orig.Lane(), orig.Height(), orig.ParentHash(), types.GenPayload(rng))
+		fb := types.NewLaneBlock(types.TestChainID, orig.Lane(), orig.Height(), orig.ParentHash(), types.GenPayload(rng))
 		fakeHeaders = append(fakeHeaders, fb.Header())
 		fakeBlocks = append(fakeBlocks, fb)
 	}
@@ -389,7 +390,7 @@ func TestExecution(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 	if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 		s.SpawnBgNamed("state.Run()", func() error {
 			return utils.IgnoreCancel(state.Run(ctx))
 		})
@@ -425,7 +426,7 @@ func TestPushAppHashRejectsJumpOverCommitQCRange(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBgNamed("state.Run()", func() error { return utils.IgnoreCancel(state.Run(ctx)) })
 		epoch := registry.MustEpoch(0)
@@ -476,7 +477,7 @@ func TestCommitteeFill_DerivedBeforeAppQC(t *testing.T) {
 	qc, blocks := commitQCAtRoad(ep, keys, registry.LastRoad(0))
 	store := newTestStore(t)
 	writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBgNamed("state.Run()", func() error { return utils.IgnoreCancel(state.Run(ctx)) })
 
@@ -527,7 +528,7 @@ func TestCommitteeFill_DivergentLastRoadKeepsExecutionDerivedEpoch(t *testing.T)
 	qc0, blocks0 := commitQCAtRoad(ep0, keys, registry.LastRoad(0))
 	store := newTestStore(t)
 	writeToBlockStore(t, store, []*types.FullCommitQC{qc0}, [][]*types.LaneBlock{blocks0})
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	qc1, blocks1 := TestCommitQCOnLane(ep1, keys, utils.Some(qc0.QC()), ep1.Committee().Lanes().At(0))
 
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
@@ -547,7 +548,7 @@ func TestCommitteeFill_DivergentLastRoadKeepsExecutionDerivedEpoch(t *testing.T)
 		return state.PushAppHash(ctx, qc1.Height(), types.GenAppHash(rng))
 	}))
 
-	divergent := types.NewAppProposal(qc0.QC().View(), types.GenAppHash(rng))
+	divergent := types.NewAppProposal(types.TestChainID, qc0.QC().View(), types.GenAppHash(rng))
 	require.NoError(t, state.PushAppQC(ctx, TestAppQC(keys, divergent)))
 	vote1, err := state.AppVote(ctx, qc1.Height())
 	require.NoError(t, err)
@@ -563,7 +564,7 @@ func TestRunPersist_HaltsBeforePersistingDivergentAppQC(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 	store := newTestBlockStore(t, t.TempDir())
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	ep := registry.MustEpoch(0)
 	qc, blocks := commitQCAtRoad(ep, keys, ep.RoadRange().First)
 	n := qc.Height()
@@ -577,7 +578,7 @@ func TestRunPersist_HaltsBeforePersistingDivergentAppQC(t *testing.T) {
 	}))
 	before := store.Status().OrPanic("status after AppHash")
 
-	divergent := types.NewAppProposal(qc.QC().View(), types.GenAppHash(rng))
+	divergent := types.NewAppProposal(types.TestChainID, qc.QC().View(), types.GenAppHash(rng))
 	require.NoError(t, state.PushAppQC(ctx, TestAppQC(keys, divergent)))
 
 	require.ErrorIs(t, state.runPersist(ctx, state.blockStore.WriteAppProposal), ErrAppHashDivergence)
@@ -591,7 +592,7 @@ func TestPushBlockAcceptsBlockWithQC(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 
 	// Push QC without blocks.
 	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
@@ -612,14 +613,14 @@ func TestPushBlockRejectsMismatchedHeader(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
 	require.NoError(t, state.PushPartialBlock(ctx, qc, nil))
 
 	// PushBlock with wrong hash.
 	pos := types.LaneBlockPos{Height: qc.Height()}
 	header := blocks[0].Header()
-	wrongBlock := types.NewLaneBlock(header.Lane(), header.Height(), header.ParentHash(), types.GenPayload(rng))
+	wrongBlock := types.NewLaneBlock(types.TestChainID, header.Lane(), header.Height(), header.ParentHash(), types.GenPayload(rng))
 	require.NoError(t, wrongBlock.Verify())
 	require.NotEqual(t, qc.Headers()[pos.Offset].Hash(), wrongBlock.Header().Hash())
 	require.Error(t, state.PushBlock(ctx, pos, wrongBlock))
@@ -652,12 +653,12 @@ func TestPushBlockRejectsMismatchedHeader(t *testing.T) {
 func TestInsertAppProposalRequiresCommitQC(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	previous := utils.None[*types.CommitQC]()
 
 	for range 2 {
 		qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, previous)
-		proposal := types.NewAppProposal(qc.QC().View(), types.GenAppHash(rng))
+		proposal := types.NewAppProposal(types.TestChainID, qc.QC().View(), types.GenAppHash(rng))
 		for inner := range state.inner.Lock() {
 			require.Equal(t, proposal.Height(), inner.nextPartialBlock)
 			require.Equal(t, proposal.Height(), inner.nextAppProposal)
@@ -689,7 +690,7 @@ func TestPushEmptyQC(t *testing.T) {
 			break
 		}
 	}
-	proposal, err := types.NewProposal(leader, vs, vs.NextTimestamp(), nil)
+	proposal, err := types.NewProposal(types.TestChainID, leader, vs, vs.NextTimestamp(), nil)
 	require.NoError(t, err)
 	votes := make([]*types.Signed[*types.CommitVote], len(keys))
 	prepareQC := types.BuildPrepareQC(keys, proposal.Proposal().Msg())
@@ -697,7 +698,7 @@ func TestPushEmptyQC(t *testing.T) {
 		votes[i] = key.Sign(types.NewCommitVote(prepareQC))
 	}
 	qc := types.NewFullCommitQC(types.NewCommitQC(votes), nil)
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	require.NoError(t, state.PushPartialBlock(t.Context(), previous, TestBlockMap(blocks)))
 	require.NoError(t, state.PushPartialBlock(t.Context(), qc, nil))
 	want := types.NewRoadBlock(qc, nil)
@@ -715,7 +716,7 @@ func TestRoadBlockByHashDoesNotServeGaps(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	ep := registry.MustEpoch(0)
 	qc1, blocks1 := TestCommitQC(rng, ep, keys, utils.None[*types.CommitQC]())
 	qc2, blocks2 := TestCommitQC(rng, ep, keys, utils.Some(qc1.QC()))
@@ -750,7 +751,7 @@ func TestRoadBlockByHash(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 
 	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
 	require.NoError(t, state.PushPartialBlock(ctx, qc, TestBlockMap(blocks)))
@@ -792,7 +793,7 @@ func TestPushPartialBlockBeforeRunPersistsToBlockStore(t *testing.T) {
 	qc1, blocks1 := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
 
 	db := newTestBlockStore(t, dir)
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, db)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, db)
 
 	// Transport-race window: PushPartialBlock before data.Run / runPersist starts.
 	require.NoError(t, state.PushPartialBlock(ctx, qc1, TestBlockMap(blocks1)))
@@ -812,7 +813,7 @@ func TestPushPartialBlockBeforeRunPersistsToBlockStore(t *testing.T) {
 
 	require.NoError(t, db.Close())
 	db2 := newTestBlockStore(t, dir)
-	state2 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, db2)
+	state2 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, db2)
 	require.Equal(t, qc1.Height()+1, state2.NextQC())
 	got, err := state2.TryBlock(types.LaneBlockPos{Height: qc1.Height()})
 	require.NoError(t, err, "block %d", qc1.Height())
@@ -829,7 +830,7 @@ func TestRunPersistWaitsForCompleteQC(t *testing.T) {
 	qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
 	qc2, blocks2 := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
 	store := newTestBlockStore(t, t.TempDir())
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	require.NoError(t, state.PushPartialBlock(ctx, qc1, TestBlockMap(blocks1)))
 	require.NoError(t, state.PushPartialBlock(ctx, qc2, TestBlockMap(blocks2[:len(blocks2)-1])))
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
@@ -896,7 +897,7 @@ func TestPersistFetchesEpochRegistryAtTransition(t *testing.T) {
 				}
 				return registry.Snapshot(), nil
 			}})
-			state := newTestState(t, &Config{App: app, SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+			state := newTestState(t, &Config{App: app, ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 			require.Equal(t, 1, fetches)
 			err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 				s.SpawnBgNamed("state.Run", func() error { return utils.IgnoreCancel(state.Run(ctx)) })
@@ -965,7 +966,7 @@ func TestNewStateRejectsUnavailableEpochRegistry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := NewState(&Config{App: abevm.NewProxy(&epochTestApplication{fetch: func() (*types.EpochRegistry, error) {
 				return nil, tc.fetchErr
-			}}), SigDomain: types.TestSigDomain}, newTestStore(t))
+			}}), ChainID: types.TestChainID}, newTestStore(t))
 			require.Error(t, err)
 			if tc.fetchErr != nil {
 				require.ErrorIs(t, err, tc.fetchErr)
@@ -986,7 +987,7 @@ func TestEvictionWaitsForAppQC(t *testing.T) {
 	qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
 	qc2, blocks2 := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
 
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBgNamed("state.Run", func() error { return utils.IgnoreCancel(state.Run(ctx)) })
 
@@ -1068,7 +1069,7 @@ func TestEvictionWaitsForPersistedAppQC(t *testing.T) {
 
 	qc1, blocks1 := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
 
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 	require.NoError(t, state.PushPartialBlock(ctx, qc1, TestBlockMap(blocks1)))
 	require.NoError(t, pushAppHashesRunning(ctx, state, rng, qc1.Height(), qc1.Height()+1))
 	require.NoError(t, pushAppQCForBlock(ctx, state, keys, qc1.Height()))
@@ -1089,7 +1090,7 @@ func TestPushAppHashBelowAnchorSucceeds(t *testing.T) {
 	epoch := registry.MustEpoch(0)
 
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 		s.SpawnBgNamed("state.Run", func() error { return utils.IgnoreCancel(state.Run(ctx)) })
 
 		prev := utils.None[*types.CommitQC]()
@@ -1136,7 +1137,7 @@ func TestNextToExecuteAfterAppEviction(t *testing.T) {
 	qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
 	qc2, blocks2 := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
 
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBgNamed("state.Run", func() error { return utils.IgnoreCancel(state.Run(ctx)) })
 
@@ -1216,7 +1217,7 @@ func TestPushAppQCPersistsAndRecovers(t *testing.T) {
 	qc1, blocks1 := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
 
 	db1 := newTestBlockStore(t, dir)
-	state1 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, db1)
+	state1 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, db1)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBgNamed("state.Run", func() error { return utils.IgnoreCancel(state1.Run(ctx)) })
 
@@ -1249,7 +1250,7 @@ func TestPushAppQCPersistsAndRecovers(t *testing.T) {
 	require.NoError(t, db1.Close())
 
 	db2 := newTestBlockStore(t, dir)
-	state2 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, db2)
+	state2 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, db2)
 	for inner := range state2.inner.Lock() {
 		require.Equal(t, qc1.Height()+1, inner.nextAppProposal)
 		require.Equal(t, qc1.Height()+1, inner.nextAppQC)
@@ -1274,7 +1275,7 @@ func TestAnchorCoversOnlyPersistedAppQC(t *testing.T) {
 	qc2, blocks2 := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.Some(qc1.QC()))
 
 	db := newTestBlockStore(t, t.TempDir())
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, db)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, db)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBgNamed("state.Run", func() error { return utils.IgnoreCancel(state.Run(ctx)) })
 		s.SpawnBgNamed("checkAnchor", func() error {
@@ -1329,7 +1330,7 @@ func TestPruningKeepsLastQCRange(t *testing.T) {
 
 	qc1, blocks1 := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
 
-	state1 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+	state1 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 	require.NoError(t, state1.PushPartialBlock(ctx, qc1, TestBlockMap(blocks1)))
 	require.NoError(t, pushAppHashesRunning(ctx, state1, rng, qc1.Height(), qc1.Height()+1))
 
@@ -1346,7 +1347,7 @@ func TestPruningKeepsLastQCRange(t *testing.T) {
 	require.NoError(t, db.Close())
 
 	db2 := newTestBlockStore(t, dir)
-	state2 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, db2)
+	state2 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, db2)
 	require.Equal(t, qc1.Height()+1, state2.NextQC())
 	got, err = state2.TryBlock(types.LaneBlockPos{Height: qc1.Height()})
 	require.NoError(t, err)
@@ -1370,7 +1371,7 @@ func TestPruningPreservesRAMAndRecoveryAnchor(t *testing.T) {
 	qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
 	qc2, blocks2 := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
 
-	state1 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestBlockStore(t, t.TempDir()))
+	state1 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestBlockStore(t, t.TempDir()))
 	require.NoError(t, state1.PushPartialBlock(ctx, qc1, TestBlockMap(blocks1)))
 	require.NoError(t, state1.PushPartialBlock(ctx, qc2, TestBlockMap(blocks2)))
 
@@ -1426,11 +1427,30 @@ func TestPruningPreservesRAMAndRecoveryAnchor(t *testing.T) {
 	require.NoError(t, db.Close())
 
 	db2 := newTestBlockStore(t, dir)
-	state2 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, db2)
+	state2 := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, db2)
 	require.Equal(t, qc2.Height()+1, state2.NextQC())
 	got, err := state2.TryBlock(types.LaneBlockPos{Height: qc2.Height()})
 	require.NoError(t, err)
 	require.NotNil(t, got)
+}
+
+func TestPushBlockRejectsABlockOfAnotherChain(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
+	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
+	require.NoError(t, state.PushPartialBlock(ctx, qc, nil))
+	pos := types.LaneBlockPos{Height: qc.Height()}
+	header := blocks[0].Header()
+	// The block differs from blocks[0] only in the chain ID of its header.
+	other := types.NewLaneBlock(types.OtherTestChainID, header.Lane(), header.Height(), header.ParentHash(), blocks[0].Payload())
+
+	require.Error(t, state.PushBlock(ctx, pos, other))
+	_, err := state.TryBlock(pos)
+	require.ErrorIs(t, err, types.ErrNotFound)
+	// The same position accepts blocks[0], so the chain ID alone caused the reject.
+	require.NoError(t, state.PushBlock(ctx, pos, blocks[0]))
 }
 
 func TestPushBlockWaitsForQC(t *testing.T) {
@@ -1439,7 +1459,7 @@ func TestPushBlockWaitsForQC(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 3)
 		ep0 := registry.MustEpoch(0)
-		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 		qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
 		require.NoError(t, state.PushPartialBlock(ctx, qc1, TestBlockMap(blocks1)))
 		qc2, blocks2 := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
@@ -1481,7 +1501,7 @@ func TestTryBlockServesPartialBlocks(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	require.NoError(t, state.PushPartialBlock(ctx, qc, nil))
 	require.Equal(t, qc.Height()+1, state.NextQC())
 	last := types.LaneBlockPos{Height: qc.Height(), Offset: uint64(len(blocks) - 1)}
@@ -1560,7 +1580,7 @@ func TestPushPartialBlock_RecordsNextBlockQC(t *testing.T) {
 	qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
 	writeToBlockStore(t, store, []*types.FullCommitQC{qc1}, [][]*types.LaneBlock{blocks1})
 
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	require.Equal(t, int64(qc1.Height()+1), gathered(t, "tendermint_internal_autobahn_data_next_block", map[string]string{"stage": "qc"}))
 
 	qc2, _ := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
@@ -1576,13 +1596,13 @@ func TestLaneBlockInvalidOffset(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 3)
 	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
 	store := newTestStore(t)
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	require.NoError(t, state.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks)))
 	pos := types.LaneBlockPos{Height: qc.Height(), Offset: uint64(len(blocks))}
 	_, err := state.TryBlock(pos)
 	require.ErrorIs(t, err, types.ErrNotFound)
 	writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
-	recovered := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	recovered := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	_, err = recovered.Block(t.Context(), pos)
 	require.ErrorIs(t, err, types.ErrNotFound)
 }
@@ -1593,7 +1613,7 @@ func TestLaneBlockCacheBound(t *testing.T) {
 		registry, keys := epoch.GenRegistry(rng, 2)
 		ep := registry.MustEpoch(0)
 		store := newTestStore(t)
-		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 		var qcs []*types.FullCommitQC
 		var blocks [][]*types.LaneBlock
 		prev := utils.None[*types.CommitQC]()
@@ -1610,7 +1630,7 @@ func TestLaneBlockCacheBound(t *testing.T) {
 			require.NoError(t, state.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks[i])))
 		}
 		writeToBlockStore(t, store, qcs, blocks)
-		state = newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+		state = newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 
 		hashes := []types.AppHash{types.GenAppHash(rng), types.GenAppHash(rng)}
 		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -1645,7 +1665,7 @@ func TestLaneBlockCacheAllowsOvershoot(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 2)
 	ep := registry.MustEpoch(0)
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	prev := utils.None[*types.CommitQC]()
 	for count := 0; count < maxLaneBlock; {
 		qc, blocks := testCommitQCBlocks(rng, ep, keys, prev, 20)
@@ -1668,7 +1688,7 @@ func TestRoadBlockCacheManySmallRoads(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 1)
 	ep := registry.MustEpoch(0)
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	lane := ep.Committee().Lanes().At(0)
 	prev := utils.None[*types.CommitQC]()
 	for range maxRoadBlocks {
@@ -1687,12 +1707,12 @@ func TestRoadBlockCacheEmptyRoads(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 1)
 		ep := registry.MustEpoch(0)
-		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 		prev := utils.None[*types.CommitQC]()
 		var nextQC *types.FullCommitQC
 		for i := range maxRoadBlocks + 1 {
 			vs := types.ViewSpec{ConsensusSpec: types.ConsensusSpec{CommitQC: prev, Epoch: ep}}
-			proposal, err := types.NewProposal(keys[0], vs, vs.NextTimestamp(), nil)
+			proposal, err := types.NewProposal(types.TestChainID, keys[0], vs, vs.NextTimestamp(), nil)
 			require.NoError(t, err)
 			vote := types.NewCommitVote(types.BuildPrepareQC(keys, proposal.Proposal().Msg()))
 			nextQC = types.NewFullCommitQC(types.NewCommitQC([]*types.Signed[*types.CommitVote]{keys[0].Sign(vote)}), nil)
@@ -1753,12 +1773,12 @@ func TestPushPartialBlockRejectsARoadFromAnotherHistory(t *testing.T) {
 		require.Equal(t, c.Header().LaneRange(lane).Next(), cFork.Header().LaneRange(lane).Next())
 	}
 
-	honest := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	honest := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	require.NoError(t, push(honest, b, bBlock))
 	require.NoError(t, push(honest, c, cBlock))
 	require.NoError(t, push(honest, d, dBlock))
 
-	fork := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	fork := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	require.NoError(t, push(fork, bFork, bForkBlock))
 	require.NoError(t, push(fork, cFork, cForkBlock))
 	require.ErrorIs(t, push(fork, d, dBlock), types.ErrParentMismatch)
@@ -1779,7 +1799,7 @@ func TestPushPartialBlockRejectsAFirstRoadWithAParent(t *testing.T) {
 	ep := registry.MustEpoch(0)
 	bad, _ := firstRoadWithParent(ep, keys)
 	first, _ := TestCommitQCOnLane(ep, keys, utils.None[*types.CommitQC](), ep.Committee().Lanes().At(0))
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	require.ErrorIs(t, state.PushPartialBlock(t.Context(), bad, nil), types.ErrParentMismatch)
 	require.NoError(t, state.PushPartialBlock(t.Context(), first, nil))
 }
@@ -1790,7 +1810,7 @@ func TestLoadFromBlockStoreRejectsAFirstRoadWithAParent(t *testing.T) {
 	bad, badBlocks := firstRoadWithParent(registry.MustEpoch(0), keys)
 	store := newTestStore(t)
 	writeToBlockStore(t, store, []*types.FullCommitQC{bad}, [][]*types.LaneBlock{badBlocks})
-	_, err := NewState(&Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	_, err := NewState(&Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	require.ErrorIs(t, err, types.ErrParentMismatch)
 }
 
@@ -1806,11 +1826,11 @@ func TestLoadFromBlockStoreRejectsAStoredRoadWithTheWrongParent(t *testing.T) {
 	c, cBlocks := TestCommitQCOnLane(ep, keys, utils.Some(bFork.QC()), lane0)
 	store := newTestStore(t)
 	writeToBlockStore(t, store, []*types.FullCommitQC{a, b, c}, [][]*types.LaneBlock{aBlocks, bBlocks, cBlocks})
-	_, err := NewState(&Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	_, err := NewState(&Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	require.ErrorIs(t, err, types.ErrParentMismatch)
 }
 
-func TestNewStateRequiresASigDomain(t *testing.T) {
+func TestNewStateRequiresAChainID(t *testing.T) {
 	registry, _ := epoch.GenRegistry(utils.TestRng(), 3)
 	_, err := NewState(&Config{App: abevm.TestEpochApp(registry)}, newTestStore(t))
 	require.Error(t, err)
@@ -1821,12 +1841,12 @@ func TestPushPartialBlockRejectsARoadOfAnotherChain(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 3)
 	ep := registry.MustEpoch(0)
 	qc, blocks := TestCommitQCOnLane(ep, keys, utils.None[*types.CommitQC](), ep.Committee().Lanes().At(0))
-	other := types.OtherTestSigDomain
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: other}, newTestStore(t))
+	other := types.OtherTestChainID
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: other}, newTestStore(t))
 	err := state.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks))
-	types.RequireBadSig(t, err)
+	types.RequireWrongChainID(t, err, types.TestChainID.String(), other)
 	require.Equal(t, ep.RoadRange().First, state.NextQC())
 
-	own := newTestState(t, &Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, newTestStore(t))
+	own := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	require.NoError(t, own.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks)))
 }

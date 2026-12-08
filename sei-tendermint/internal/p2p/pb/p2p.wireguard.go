@@ -13,15 +13,15 @@ func (*NodePublicKey) MaxSize() int {
 }
 
 func (*Handshake) MaxSize() int {
-	return 34927
+	return 34979
 }
 
 func (*GigaHandshake) MaxSize() int {
-	return 2199
+	return 2251
 }
 
 func (*ValidatorHandshake) MaxSize() int {
-	return 2196
+	return 2248
 }
 
 func init() {

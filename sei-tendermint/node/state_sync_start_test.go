@@ -181,12 +181,12 @@ func TestReadStateSyncStartRefusesAProofOfAnotherCommittee(t *testing.T) {
 func TestReadStateSyncStartRefusesAProofOfAnotherChain(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 1))
 	s := newStateSyncStartTest(t)
-	s.genDoc.ChainID = "other"
+	s.genDoc.ChainID = atypes.OtherTestChainID.String()
 	s.restore(t, fixture)
 	s.writeProof(t, fixture.Proof)
 
 	_, err := s.readStart(t)
-	atypes.RequireBadSig(t, err)
+	atypes.RequireWrongChainID(t, err, atypes.TestChainID.String(), atypes.OtherTestChainID)
 	require.FileExists(t, s.layout.RestoreMarkerFile)
 }
 

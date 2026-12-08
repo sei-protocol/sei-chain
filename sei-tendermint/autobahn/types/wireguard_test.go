@@ -83,7 +83,7 @@ func TestLaneQCWireguardAcceptsMaxValidators(t *testing.T) {
 	committee, keys := maxValidatorCommittee(t)
 	rng := utils.TestRng()
 	lane := committee.Lane(committee.Leader(View{})).OrPanic("missing lane")
-	vote := NewLaneVote(0, NewLaneBlock(lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
+	vote := NewLaneVote(0, NewLaneBlock(TestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
 	votes := make([]*Signed[*LaneVote], len(keys))
 	for i, key := range keys {
 		votes[i] = key.Sign(vote)
@@ -139,13 +139,13 @@ func TestFullCommitQCWireguardAcceptsMaxValidatorsAndHeaders(t *testing.T) {
 		parentHash := GenLaneBlockHeaderHash(rng)
 		var lastHeader *LaneBlockHeader
 		for height := range LaneHeight(MaxLaneRangeInProposal) {
-			lastHeader = NewLaneBlock(lane, height, parentHash, GenPayload(rng)).Header()
+			lastHeader = NewLaneBlock(TestChainID, lane, height, parentHash, GenPayload(rng)).Header()
 			headers = append(headers, lastHeader)
 			parentHash = lastHeader.Hash()
 		}
 		laneRanges = append(laneRanges, NewLaneRange(lane, 0, utils.Some(lastHeader)))
 	}
-	proposal := &Proposal{header: newRoadBlockHeader(0, 0, utils.Some(GenRoadBlockHeaderHash(rng)), time.Unix(1, 2), laneRanges)}
+	proposal := &Proposal{header: newRoadBlockHeader(TestChainID, 0, 0, utils.Some(GenRoadBlockHeaderHash(rng)), time.Unix(1, 2), laneRanges)}
 	vote := NewCommitVote(BuildPrepareQC(keys, proposal))
 	votes := make([]*Signed[*CommitVote], len(keys))
 	for i, key := range keys {
@@ -178,7 +178,7 @@ func TestTimeoutQCWireguardAcceptsMaxValidators(t *testing.T) {
 	_, keys := maxValidatorCommittee(t)
 	votes := make([]*FullTimeoutVote, len(keys))
 	for i, key := range keys {
-		votes[i] = NewFullTimeoutVote(key, View{}, utils.None[*PrepareQC]())
+		votes[i] = NewFullTimeoutVote(TestChainID, key, View{}, utils.None[*PrepareQC]())
 	}
 	qc := NewTimeoutQC(votes)
 
@@ -194,10 +194,11 @@ func TestFullProposalWireguardAcceptsMaxValidators(t *testing.T) {
 	laneQCs := map[LaneID]*LaneQC{}
 	for lane := range committee.Lanes().All() {
 		key := secretKeyFor(keys, lane.Validator)
-		vote := NewLaneVote(0, NewLaneBlock(lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
+		vote := NewLaneVote(0, NewLaneBlock(TestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
 		laneQCs[lane] = NewLaneQC([]*Signed[*LaneVote]{key.Sign(vote)})
 	}
 	proposal, err := NewProposal(
+		TestChainID,
 		secretKeyFor(keys, committee.Leader(View{})),
 		ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: NewEpoch(0, OpenRoadRange(), committee)}},
 		time.Unix(1, 2),

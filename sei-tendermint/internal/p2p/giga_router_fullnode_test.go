@@ -81,7 +81,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		EnableEvmProxy:     true,
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
-	dataState, err := BuildDataState(cfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, utils.OrPanic1(atypes.NewSigDomain(genDoc.ChainID)))
+	dataState, err := BuildDataState(cfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, utils.OrPanic1(atypes.NewChainID(genDoc.ChainID)))
 	require.NoError(t, err)
 
 	// Fullnodes have no validator key and no Producer config.
@@ -175,6 +175,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 							EVMRPC:       peerURL,
 						}),
 						IsServer: true,
+						ChainID:  atypes.TestChainID,
 					})
 					if err != nil {
 						return err

@@ -15,14 +15,16 @@ type AppHash []byte
 // AppProposal .
 type AppProposal struct {
 	utils.ReadOnly
+	chainID    string
 	epochIndex EpochIndex
 	height     RoadHeight
 	appHash    AppHash
 }
 
-// NewAppProposal creates a new AppProposal.
-func NewAppProposal(view View, appHash AppHash) *AppProposal {
+// NewAppProposal creates a new AppProposal of chainID.
+func NewAppProposal(chainID ChainID, view View, appHash AppHash) *AppProposal {
 	return &AppProposal{
+		chainID:    chainID.String(),
 		epochIndex: view.EpochIndex,
 		height:     view.Height,
 		appHash:    appHash,
@@ -57,6 +59,7 @@ var AppProposalConv = protoutils.Conv[*AppProposal, *pb.AppProposal]{
 			Height:     new(uint64(m.height)),
 			AppHash:    m.appHash,
 			EpochIndex: new(uint64(m.epochIndex)),
+			ChainId:    new(m.chainID),
 		}
 	},
 	Decode: func(m *pb.AppProposal) (*AppProposal, error) {
@@ -69,7 +72,11 @@ var AppProposalConv = protoutils.Conv[*AppProposal, *pb.AppProposal]{
 		if len(m.AppHash) == 0 {
 			return nil, fmt.Errorf("app_hash: missing")
 		}
+		if m.ChainId == nil {
+			return nil, fmt.Errorf("chain_id: missing")
+		}
 		return &AppProposal{
+			chainID:    *m.ChainId,
 			epochIndex: EpochIndex(*m.EpochIndex),
 			height:     RoadHeight(*m.Height),
 			appHash:    AppHash(m.AppHash),

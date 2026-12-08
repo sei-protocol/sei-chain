@@ -20,6 +20,6 @@ func EncodeForTesting(rng utils.Rng, height types.RoadHeight) ([]byte, error) {
 // Intended for use in tests only.
 func EncodeWithKeysForTesting(rng utils.Rng, ep *types.Epoch, keys []types.SecretKey, appHash types.AppHash) ([]byte, error) {
 	qc, blocks := data.TestCommitQC(rng, ep, keys, utils.None[*types.CommitQC]())
-	proposal := types.NewAppProposal(qc.QC().View(), appHash)
+	proposal := types.NewAppProposal(types.TestChainID, qc.QC().View(), appHash)
 	return Encode(types.NewRoadBlock(qc, blocks), data.TestAppQC(keys, proposal))
 }

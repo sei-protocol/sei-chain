@@ -82,6 +82,7 @@ func ParseRoadBlockHeaderHash(bytes []byte) (RoadBlockHeaderHash, error) {
 // RoadBlockHeader identifies a road block and contains its parent hash, timestamp and lane ranges.
 type RoadBlockHeader struct {
 	utils.ReadOnly
+	chainID    string
 	epochIndex EpochIndex
 	height     RoadHeight
 	parentHash utils.Option[RoadBlockHeaderHash]
@@ -90,17 +91,24 @@ type RoadBlockHeader struct {
 }
 
 func newRoadBlockHeader(
+	chainID ChainID,
 	epochIndex EpochIndex,
 	height RoadHeight,
 	parentHash utils.Option[RoadBlockHeaderHash],
 	timestamp time.Time,
 	laneRanges []*LaneRange,
 ) *RoadBlockHeader {
+	return &RoadBlockHeader{chainID: chainID.String(), epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesByLane(laneRanges)}
+}
+
+// laneRangesByLane returns laneRanges keyed by lane. A later range replaces an earlier range of the
+// same lane.
+func laneRangesByLane(laneRanges []*LaneRange) map[LaneID]*LaneRange {
 	laneRangesM := map[LaneID]*LaneRange{}
 	for _, r := range laneRanges {
 		laneRangesM[r.Lane()] = r
 	}
-	return &RoadBlockHeader{epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesM}
+	return laneRangesM
 }
 
 // EpochIndex returns the epoch containing this road block.
@@ -239,18 +247,18 @@ func (b *RoadBlock) Txs() [][]byte {
 
 // Verify runs VerifyWithoutParent and then checks that the RoadBlock follows parent, the CommitQC of
 // the previous road block, or None for the first road block of the chain.
-func (b *RoadBlock) Verify(domain SigDomain, ep *Epoch, parent utils.Option[*CommitQC]) error {
-	if err := b.VerifyWithoutParent(domain, ep); err != nil {
+func (b *RoadBlock) Verify(chainID ChainID, ep *Epoch, parent utils.Option[*CommitQC]) error {
+	if err := b.VerifyWithoutParent(chainID, ep); err != nil {
 		return err
 	}
 	return b.Header().verifyParent(ep, parent)
 }
 
-// VerifyWithoutParent checks the FullCommitQC of the RoadBlock against ep under domain, and checks
+// VerifyWithoutParent checks the FullCommitQC of the RoadBlock against ep and chainID, and checks
 // that the lane blocks of the RoadBlock are the ones that the FullCommitQC finalizes, in header
 // order. It does not check that the RoadBlock follows the previous road block.
-func (b *RoadBlock) VerifyWithoutParent(domain SigDomain, ep *Epoch) error {
-	if err := b.qc.verifyWithoutParent(domain, ep); err != nil {
+func (b *RoadBlock) VerifyWithoutParent(chainID ChainID, ep *Epoch) error {
+	if err := b.qc.verifyWithoutParent(chainID, ep); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
 	return b.verifyBlocks()
@@ -317,6 +325,7 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 		sort.Slice(laneRanges, func(i, j int) bool { return laneRanges[i].Lane().Compare(laneRanges[j].Lane()) < 0 })
 		return &pb.RoadBlockHeader{
 			EpochIndex: new(uint64(m.epochIndex)),
+			ChainId:    new(m.chainID),
 			Height:     new(uint64(m.height)),
 			Timestamp:  TimeConv.Encode(m.timestamp),
 			LaneRanges: LaneRangeConv.EncodeSlice(laneRanges),
@@ -326,6 +335,9 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 	Decode: func(m *pb.RoadBlockHeader) (*RoadBlockHeader, error) {
 		if m.EpochIndex == nil {
 			return nil, fmt.Errorf("epoch_index: missing")
+		}
+		if m.ChainId == nil {
+			return nil, fmt.Errorf("chain_id: missing")
 		}
 		if m.Height == nil {
 			return nil, fmt.Errorf("height: missing")
@@ -346,7 +358,14 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 			}
 			parentHash = utils.Some(h)
 		}
-		header := newRoadBlockHeader(EpochIndex(*m.EpochIndex), RoadHeight(*m.Height), parentHash, timestamp, laneRanges)
+		header := &RoadBlockHeader{
+			chainID:    *m.ChainId,
+			epochIndex: EpochIndex(*m.EpochIndex),
+			height:     RoadHeight(*m.Height),
+			parentHash: parentHash,
+			timestamp:  timestamp,
+			laneRanges: laneRangesByLane(laneRanges),
+		}
 		if len(header.laneRanges) != len(laneRanges) {
 			return nil, fmt.Errorf("lane_ranges: duplicate ranges")
 		}

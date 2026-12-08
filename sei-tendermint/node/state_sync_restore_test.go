@@ -49,7 +49,7 @@ func TestVerifyRestoreProofReturnsTheSignedAppHash(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	appHash, err := VerifyRestoreProof(atypes.TestSigDomain, checkpoint, 5, fixture.Proof)
+	appHash, err := VerifyRestoreProof(atypes.TestChainID, checkpoint, 5, fixture.Proof)
 	require.NoError(t, err)
 	require.Equal(t, fixture.AppHash, appHash)
 }
@@ -60,7 +60,7 @@ func TestVerifyRestoreProofRejectsAProofOfAnotherCommittee(t *testing.T) {
 	other := utils.OrPanic1(GenStateSyncProofFixture(rng, 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	_, err := VerifyRestoreProof(atypes.TestSigDomain, checkpoint, 5, other.Proof)
+	_, err := VerifyRestoreProof(atypes.TestChainID, checkpoint, 5, other.Proof)
 	require.Error(t, err)
 }
 
@@ -68,15 +68,15 @@ func TestVerifyRestoreProofRejectsAProofOfAnotherChain(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	_, err := VerifyRestoreProof(atypes.OtherTestSigDomain, checkpoint, 5, fixture.Proof)
-	atypes.RequireBadSig(t, err)
+	_, err := VerifyRestoreProof(atypes.OtherTestChainID, checkpoint, 5, fixture.Proof)
+	atypes.RequireWrongChainID(t, err, atypes.TestChainID.String(), atypes.OtherTestChainID)
 }
 
 func TestVerifyRestoreProofRejectsARoadOutsideTheRegistry(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	_, err := VerifyRestoreProof(atypes.TestSigDomain, checkpoint, 4, fixture.Proof)
+	_, err := VerifyRestoreProof(atypes.TestChainID, checkpoint, 4, fixture.Proof)
 	require.Error(t, err)
 }
 
@@ -85,7 +85,7 @@ func TestVerifyRestoreProofRejectsACheckpointWithoutTheNextEpoch(t *testing.T) {
 	short := withoutNextEpoch(t, fixture)
 	checkpoint := checkpointWithRow(t, short.Module, short.Key, short.Value)
 
-	_, err := VerifyRestoreProof(atypes.TestSigDomain, checkpoint, 5, fixture.Proof)
+	_, err := VerifyRestoreProof(atypes.TestChainID, checkpoint, 5, fixture.Proof)
 	require.ErrorIs(t, err, errRestoreNeedsNextEpoch)
 }
 
@@ -93,7 +93,7 @@ func TestVerifyRestoreProofRejectsACheckpointWithoutARegistry(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, "bank", []byte("balance"), []byte{1})
 
-	_, err := VerifyRestoreProof(atypes.TestSigDomain, checkpoint, 5, fixture.Proof)
+	_, err := VerifyRestoreProof(atypes.TestChainID, checkpoint, 5, fixture.Proof)
 	require.Error(t, err)
 }
 

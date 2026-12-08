@@ -22,31 +22,31 @@ func TestConsensusSpecRestoredFromWALAndAnchor(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 2)
 	anchor := data.Anchor{Epochs: [2]*types.Epoch{registry.MustEpoch(0), registry.MustEpoch(1)}}
 	// Let f be epoch 0's first road. No anchor QC or WAL: spec f, with no CommitQC.
-	i, err := newInner(anchor, testGenesisTimestamp, types.TestSigDomain, &loadedState{})
+	i, err := newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{})
 	require.NoError(t, err)
 	require.Equal(t, types.ConsensusSpec{Epoch: anchor.Epochs[0], GenesisTimestamp: testGenesisTimestamp}, i.consensusSpec.Load())
 
 	// qc0 and qc1 certify f and f+1. Restoring both moves the spec to f+2.
 	qc0 := types.BuildCommitQC(anchor.Epochs[0], keys, utils.None[*types.CommitQC](), nil)
 	qc1 := types.BuildCommitQC(anchor.Epochs[0], keys, utils.Some(qc0), nil)
-	i, err = newInner(anchor, testGenesisTimestamp, types.TestSigDomain, &loadedState{commitQCs: []*types.CommitQC{qc0, qc1}})
+	i, err = newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{commitQCs: []*types.CommitQC{qc0, qc1}})
 	require.NoError(t, err)
 	spec := i.consensusSpec.Load()
 	require.Equal(t, utils.Some(qc1), spec.CommitQC)
 	require.Equal(t, qc1.Height()+1, spec.Height())
 
 	// Anchor at f drops qc0; the spec stays at f+2.
-	anchor.First = utils.Some(data.AnchorFirst{CommitQC: qc0, AppQC: data.TestAppQC(keys, types.NewAppProposal(qc0.View(), nil))})
+	anchor.First = utils.Some(data.AnchorFirst{CommitQC: qc0, AppQC: data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc0.View(), nil))})
 	i.setAnchor(anchor)
 	require.Equal(t, spec, i.consensusSpec.Load())
 
 	// Anchor at f+1 drops all roads; the spec must remain unchanged.
-	anchor.First = utils.Some(data.AnchorFirst{CommitQC: qc1, AppQC: data.TestAppQC(keys, types.NewAppProposal(qc1.View(), nil))})
+	anchor.First = utils.Some(data.AnchorFirst{CommitQC: qc1, AppQC: data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc1.View(), nil))})
 	i.setAnchor(anchor)
 	require.Equal(t, spec, i.consensusSpec.Load())
 
 	// With an empty WAL, restart recovers the same spec from the anchor.
-	i, err = newInner(anchor, testGenesisTimestamp, types.TestSigDomain, &loadedState{})
+	i, err = newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{})
 	require.NoError(t, err)
 	require.Equal(t, spec, i.consensusSpec.Load())
 }
@@ -56,7 +56,7 @@ func TestConsensusSpecAdvancesOnlyAfterPersistence(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 2)
 	store := blockstore.NewTestStore(t)
 	defer func() { require.NoError(t, store.Close()) }()
-	ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), SigDomain: types.TestSigDomain}, store)
+	ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	require.NoError(t, err)
 	state, err := NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds)
 	require.NoError(t, err)

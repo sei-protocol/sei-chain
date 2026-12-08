@@ -42,12 +42,10 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 
 	ctx := t.Context()
 	rng := utils.TestRng()
-	// The validator keys sign under the domain of the genesis chain ID, which is not
-	// atypes.TestSigDomain, so a node that verifies consensus votes under any other domain
-	// finalizes nothing.
-	chainID := "giga-router-test"
-	domain := utils.OrPanic1(atypes.NewSigDomain(chainID))
-	keys := rng.GenSliceN(4, func(rng utils.Rng) atypes.SecretKey { return atypes.GenSecretKeyInDomain(rng, domain) })
+	_, keys := atypes.GenCommittee(rng, 4)
+	// The genesis chain ID is not atypes.TestChainID, so a node that builds or verifies messages
+	// under any other chain ID finalizes nothing.
+	chainID := utils.OrPanic1(atypes.NewChainID("giga-router-test"))
 	var cfgs []*testNodeCfg
 	for _, key := range keys {
 		cfgs = append(cfgs, &testNodeCfg{
@@ -61,7 +59,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 		addrs[cfg.validatorKey.Public()] = cfg.GigaNodeAddr()
 	}
 	genDoc := &types.GenesisDoc{
-		ChainID:         chainID,
+		ChainID:         chainID.String(),
 		InitialHeight:   rng.Int63n(100000) + 1,
 		AppState:        testAppStateJSON(rng),
 		ConsensusParams: testGigaConsensusParams(),
@@ -106,7 +104,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			}
 			signer := newTestSigner(proxyApp.EvmChainID(), 0)
 			executor := newTestExecutor(&commonCfg, genDoc, blockStore, signer)
-			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, domain)
+			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, chainID)
 			if err != nil {
 				return fmt.Errorf("BuildDataState[%v]: %w", i, err)
 			}
@@ -140,7 +138,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 					MaxAcceptRate:            rate.Inf,
 					MaxDialRate:              rate.Limit(30),
 					Giga:                     utils.Some[GigaRouter](giga),
-					SigDomain:                domain,
+					ChainID:                  chainID,
 				},
 			)
 			if err != nil {
@@ -315,7 +313,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		EnableEvmProxy:     true,
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
-	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, atypes.TestSigDomain)
+	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, atypes.TestChainID)
 	require.NoError(t, err)
 
 	router, err := NewGigaValidatorRouter(&GigaValidatorConfig{

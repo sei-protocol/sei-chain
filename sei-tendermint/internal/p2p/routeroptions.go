@@ -54,10 +54,9 @@ type RouterOptions struct {
 	// by nodeImpl, not the Router.
 	Giga utils.Option[GigaRouter]
 
-	// SigDomain is the signing domain of the chain, under which the Router checks the Giga validator
-	// claim of a peer. It must not be empty, and it must equal the signing domain of the data state of
-	// Giga when Giga is present.
-	SigDomain atypes.SigDomain
+	// ChainID is the chain ID that the Giga validator claim of a peer must name. It must not be empty,
+	// and it must equal the chain ID of the data state of Giga when Giga is present.
+	ChainID atypes.ChainID
 
 	// Local endpoint to listen for p2p connections on.
 	// SelfAddress should point to this endpoint.
@@ -148,12 +147,12 @@ func (o *RouterOptions) Validate() error {
 	if o.MaxAcceptRate <= 0 {
 		return fmt.Errorf("MaxAcceptRate = %v, want > 0", o.MaxAcceptRate)
 	}
-	if err := o.SigDomain.Validate(); err != nil {
-		return fmt.Errorf("SigDomain: %w", err)
+	if err := o.ChainID.Validate(); err != nil {
+		return fmt.Errorf("ChainID: %w", err)
 	}
 	if giga, ok := o.Giga.Get(); ok {
-		if want := giga.Common().sigDomain(); o.SigDomain != want {
-			return fmt.Errorf("SigDomain = %v, want %v, the signing domain of the Giga data state", o.SigDomain, want)
+		if err := giga.Common().chainID().Check(o.ChainID.String()); err != nil {
+			return fmt.Errorf("ChainID is not the chain ID of the Giga data state: %w", err)
 		}
 	}
 	for _, addr := range o.BootstrapPeers {

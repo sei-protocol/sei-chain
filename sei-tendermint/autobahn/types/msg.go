@@ -13,40 +13,61 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
+var autobahnTag = utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
+
 // Msg is the interface for all messages signable by a stream node.
-type Msg interface{ asMsg() *pb.Msg }
+type Msg interface {
+	asMsg() *pb.Msg
+	msgChainID() string
+}
 
 func (m Challenge) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_Challenge{Challenge: ChallengeConv.Encode(m)}}
 }
 
+func (m Challenge) msgChainID() string { return m.ChainID }
+
 func (m *LaneProposal) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_LaneProposalV2{LaneProposalV2: LaneProposalConv.Encode(m)}}
 }
+
+func (m *LaneProposal) msgChainID() string { return m.block.header.chainID }
 
 func (m *LaneVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_LaneVoteV3{LaneVoteV3: LaneVoteConv.Encode(m)}}
 }
 
+func (m *LaneVote) msgChainID() string { return m.header.chainID }
+
 func (m *AppVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_AppVote{AppVote: AppVoteConv.Encode(m)}}
 }
+
+func (m *AppVote) msgChainID() string { return m.proposal.chainID }
 
 func (m *Proposal) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_Proposal{Proposal: ProposalConv.Encode(m)}}
 }
 
+func (m *Proposal) msgChainID() string { return m.header.chainID }
+
 func (m *PrepareVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_PrepareVoteV2{PrepareVoteV2: PrepareVoteConv.Encode(m)}}
 }
+
+func (m *PrepareVote) msgChainID() string { return m.header.chainID }
 
 func (m *CommitVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_CommitVoteV2{CommitVoteV2: CommitVoteConv.Encode(m)}}
 }
 
+func (m *CommitVote) msgChainID() string { return m.header.chainID }
+
 func (m *TimeoutVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_TimeoutVote{TimeoutVote: TimeoutVoteConv.Encode(m)}}
 }
+
+func (m *TimeoutVote) msgChainID() string { return m.chainID }
 
 // Hash is the hash of a message.
 type Hash[T Msg] hashable.Hash[*pb.Msg]
@@ -72,23 +93,13 @@ func NewHashed[T Msg](msg T) *Hashed[T] {
 	}
 }
 
-// SecretKey is the secret key of the validator, bound to the signing domain of its chain.
-type SecretKey struct {
-	key    ed25519.SecretKey
-	domain SigDomain
-}
+// SecretKey is the secret key of the validator.
+type SecretKey struct{ key ed25519.SecretKey }
 
-// SecretKeyFromED25519 returns a SecretKey that signs under domain. It returns an error for the
-// empty SigDomain.
-func SecretKeyFromED25519(key ed25519.SecretKey, domain SigDomain) (SecretKey, error) {
-	if err := domain.Validate(); err != nil {
-		return SecretKey{}, err
-	}
-	return SecretKey{key: key, domain: domain}, nil
+// SecretKeyFromED25519 constructs a SecretKey from an ed25519.SecretKey.
+func SecretKeyFromED25519(key ed25519.SecretKey) SecretKey {
+	return SecretKey{key: key}
 }
-
-// SigDomain returns the signing domain of the key.
-func (k SecretKey) SigDomain() SigDomain { return k.domain }
 
 // Public returns the public key corresponding to the secret key.
 func (k SecretKey) Public() PublicKey {
@@ -165,15 +176,14 @@ func (k SecretKey) String() string {
 // GoString returns a log-safe representation of the secret key.
 func (k SecretKey) GoString() string { return k.String() }
 
-// Sign signs a message under the signing domain of the key.
+// Sign signs a message.
 func (k SecretKey) Sign[T Msg](msg T) *Signed[T] {
-	tag := k.domain.tag
 	hMsg := NewHashed(msg)
 	return &Signed[T]{
 		hashed: hMsg,
 		sig: &Signature{
 			key: k.Public(),
-			sig: k.key.SignWithTag(tag, hMsg.hash[:]),
+			sig: k.key.SignWithTag(autobahnTag, hMsg.hash[:]),
 		},
 	}
 }
@@ -204,20 +214,25 @@ func (m *Signed[T]) Sig() *Signature { return m.sig }
 // Key returns the key whish signed the message.
 func (m *Signed[T]) Key() PublicKey { return m.sig.key }
 
-// VerifySig verifies the cryptographic signature under domain.
-func (m *Signed[T]) VerifySig(domain SigDomain) error {
-	tag, err := domain.checkTag()
-	if err != nil {
+// VerifySig checks that the message names chainID and verifies the cryptographic signature.
+func (m *Signed[T]) VerifySig(chainID ChainID) error {
+	if err := chainID.Check(m.Msg().msgChainID()); err != nil {
 		return err
 	}
-	if err := m.sig.key.key.VerifyWithTag(tag, m.hashed.hash[:], m.sig.sig); err != nil {
-		return fmt.Errorf("signature does not verify under %v: %w", domain, err)
-	}
-	return nil
+	return m.verifySig()
 }
 
-// verifyQC verifies a slice of signatures under domain and checks if they form a quorum.
-func (m *Hashed[T]) verifyQC(domain SigDomain, c *Committee, quorumWeight uint64, sigs []*Signature) error {
+// verifySig verifies the cryptographic signature.
+func (m *Signed[T]) verifySig() error {
+	return m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig)
+}
+
+// verifyQC checks that the message names chainID, verifies a slice of signatures and checks if
+// they form a quorum.
+func (m *Hashed[T]) verifyQC(chainID ChainID, c *Committee, quorumWeight uint64, sigs []*Signature) error {
+	if err := chainID.Check(m.msg.msgChainID()); err != nil {
+		return err
+	}
 	done := map[PublicKey]struct{}{}
 	weight := uint64(0)
 	for _, sig := range sigs {
@@ -230,7 +245,7 @@ func (m *Hashed[T]) verifyQC(domain SigDomain, c *Committee, quorumWeight uint64
 		if !c.HasReplica(sm.Key()) {
 			return fmt.Errorf("%q is not a replica", sm.Key())
 		}
-		if err := sm.VerifySig(domain); err != nil {
+		if err := sm.verifySig(); err != nil {
 			return err
 		}
 	}

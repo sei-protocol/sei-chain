@@ -17,7 +17,7 @@ func TestBlockVotes_CountsLaneQCOncePerBlock(t *testing.T) {
 	}
 	ep := types.NewEpoch(0, types.RoadRange{First: 0, Next: 10}, utils.OrPanic1(types.NewCommittee(weights)))
 	lane := ep.Committee().Lane(keys[0].Public()).OrPanic("lane")
-	h := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, &types.Payload{}).Header()
+	h := types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, &types.Payload{}).Header()
 
 	bv := newBlockVotes()
 	beforeQC := gathered(t, "tendermint_internal_autobahn_avail_lane_qcs", nil)

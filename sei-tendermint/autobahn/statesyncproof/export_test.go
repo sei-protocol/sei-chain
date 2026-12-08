@@ -129,7 +129,7 @@ func TestExporterReturnsReadErrors(t *testing.T) {
 func TestExporterSkipsInconsistentRecords(t *testing.T) {
 	cases := map[string]func(*exportEnv, utils.Rng){
 		"AppHash mismatch": func(env *exportEnv, _ utils.Rng) {
-			env.store.appProposals[env.height] = types.NewAppProposal(env.block.QC().QC().View(), []byte{9, 9, 9})
+			env.store.appProposals[env.height] = types.NewAppProposal(types.TestChainID, env.block.QC().QC().View(), []byte{9, 9, 9})
 		},
 		"AppQC of another road": func(env *exportEnv, rng utils.Rng) {
 			next := env.addNextRoad(rng)
@@ -141,7 +141,7 @@ func TestExporterSkipsInconsistentRecords(t *testing.T) {
 		"AppQC of another epoch": func(env *exportEnv, _ utils.Rng) {
 			view := env.block.QC().QC().View()
 			view.EpochIndex++
-			proposal := types.NewAppProposal(view, env.appQC.Proposal().AppHash())
+			proposal := types.NewAppProposal(types.TestChainID, view, env.appQC.Proposal().AppHash())
 			env.store.appQCs[env.height] = data.TestAppQC(env.keys, proposal)
 		},
 		"road block of another road": func(env *exportEnv, rng utils.Rng) {
@@ -220,8 +220,8 @@ func TestExporterProofSurvivesLossOfUnflushedRecords(t *testing.T) {
 	require.True(t, bytes.Equal(written, got))
 	proof, err := Decode(got, env.height)
 	require.NoError(t, err)
-	require.NoError(t, proof.RoadBlock().VerifyWithoutParent(types.TestSigDomain, env.epoch))
-	require.NoError(t, proof.AppQC().Verify(types.TestSigDomain, env.epoch.Committee()))
+	require.NoError(t, proof.RoadBlock().VerifyWithoutParent(types.TestChainID, env.epoch))
+	require.NoError(t, proof.AppQC().Verify(types.TestChainID, env.epoch.Committee()))
 	require.Equal(t, failures, exportFailureCount(t))
 	require.Equal(t, inconsistent, inconsistentRecordCount(t))
 }
@@ -301,7 +301,7 @@ func TestExporterSkipsSettledCheckpoints(t *testing.T) {
 			delete(env.store.blocks, env.height)
 		},
 		"inconsistent": func(env *exportEnv) {
-			env.store.appProposals[env.height] = types.NewAppProposal(env.block.QC().QC().View(), []byte{9, 9, 9})
+			env.store.appProposals[env.height] = types.NewAppProposal(types.TestChainID, env.block.QC().QC().View(), []byte{9, 9, 9})
 		},
 	}
 	for name, mutate := range cases {
@@ -455,7 +455,7 @@ func newExportEnv(t *testing.T, rng utils.Rng) *exportEnv {
 	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
 	block := types.NewRoadBlock(qc, blocks)
 	height := block.QC().Height()
-	proposal := types.NewAppProposal(block.QC().QC().View(), []byte{1, 2, 3})
+	proposal := types.NewAppProposal(types.TestChainID, block.QC().QC().View(), []byte{1, 2, 3})
 	appQC := data.TestAppQC(keys, proposal)
 	store := &fakeBlockStore{
 		blocks:       map[types.RoadHeight]*types.RoadBlock{height: block},
@@ -498,7 +498,7 @@ func (e *exportEnv) addNextRoad(rng utils.Rng) *types.AppQC {
 	qc, blocks := data.TestCommitQC(rng, e.epoch, e.keys, utils.Some(e.block.QC().QC()))
 	block := types.NewRoadBlock(qc, blocks)
 	height := block.QC().Height()
-	proposal := types.NewAppProposal(block.QC().QC().View(), []byte{4, 5, 6})
+	proposal := types.NewAppProposal(types.TestChainID, block.QC().QC().View(), []byte{4, 5, 6})
 	appQC := data.TestAppQC(e.keys, proposal)
 	e.store.blocks[height] = block
 	e.store.appProposals[height] = proposal

@@ -27,6 +27,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
@@ -328,15 +329,15 @@ func makeNode(
 	// Pass the local key when autobahn is on; setup.go's
 	// buildGigaRouter picks validator-vs-fullnode by cfg.Mode and
 	// uses the key to check that a validator-mode node is in the committee.
-	privValKey := utils.None[crypto.PrivKey]()
+	gigaValidatorKey := utils.None[atypes.SecretKey]()
 	if gigaEnabled {
-		privValKey = utils.Some(filePrivval.Key.PrivKey)
+		gigaValidatorKey = utils.Some(atypes.SecretKeyFromED25519(filePrivval.Key.PrivKey))
 	}
 	router, peerCloser, _, err := createRouter(
 		ctx,
 		node.NodeInfo,
 		nodeKey,
-		privValKey,
+		gigaValidatorKey,
 		cfg,
 		evmApp,
 		evmSigner,

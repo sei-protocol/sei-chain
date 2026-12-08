@@ -913,9 +913,9 @@ func buildFullCommitQC(
 	makeBlock := func(producer types.LaneID) *types.LaneBlock {
 		if bs := blocks[producer]; len(bs) > 0 {
 			parent := bs[len(bs)-1]
-			return types.NewLaneBlock(producer, parent.Header().Next(), parent.Header().Hash(), types.GenPayload(rng))
+			return types.NewLaneBlock(types.TestChainID, producer, parent.Header().Next(), parent.Header().Hash(), types.GenPayload(rng))
 		}
-		return types.NewLaneBlock(producer, types.LaneRangeOpt(prev, producer).Next(), types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
+		return types.NewLaneBlock(types.TestChainID, producer, types.LaneRangeOpt(prev, producer).Next(), types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
 	}
 	for range blocksPerQC {
 		producer := committee.Lanes().At(rng.Intn(committee.Lanes().Len()))
@@ -952,7 +952,7 @@ func appQCForBatch(rng utils.Rng, keys []types.SecretKey, b batch) *types.AppQC 
 }
 
 func appProposalForBatch(rng utils.Rng, b batch) *types.AppProposal {
-	return types.NewAppProposal(b.qc.QC().View(), types.GenAppHash(rng))
+	return types.NewAppProposal(types.TestChainID, b.qc.QC().View(), types.GenAppHash(rng))
 }
 
 func testAppQC(keys []types.SecretKey, proposal *types.AppProposal) *types.AppQC {
@@ -1069,7 +1069,7 @@ func writeStorageAppData(t *testing.T, store *Store, rng utils.Rng, blocks []*ty
 	t.Helper()
 	key := types.GenSecretKey(rng)
 	for _, block := range blocks {
-		proposal := types.NewAppProposal(block.QC().QC().View(), types.GenAppHash(rng))
+		proposal := types.NewAppProposal(types.TestChainID, block.QC().QC().View(), types.GenAppHash(rng))
 		require.NoError(t, store.WriteAppProposal(proposal))
 		qc := types.NewAppQC([]*types.Signed[*types.AppVote]{key.Sign(types.NewAppVote(proposal))})
 		require.NoError(t, store.WriteAppQC(t.Context(), qc))
@@ -1092,7 +1092,7 @@ func TestRefusesToOpenWithoutBlock(t *testing.T) {
 	cfg := strandingConfig(t, t.TempDir(), 8)
 	store := openPersistedStore(t, cfg)
 	block := storageBlocks(rng, 1, 1)[0]
-	proposal := types.NewAppProposal(block.QC().QC().View(), types.GenAppHash(rng))
+	proposal := types.NewAppProposal(types.TestChainID, block.QC().QC().View(), types.GenAppHash(rng))
 	// Deliberately create an invalid persisted store: an application record with no block.
 	require.NoError(t, store.table.Put((appProposalKey{Height: proposal.Height()}).encode().bytes(), types.AppProposalConv.Marshal(proposal)))
 	require.NoError(t, store.Flush())

@@ -32,8 +32,8 @@ type Config struct {
 	App *abevm.Proxy
 	// GenesisTimestamp is the timestamp of the first proposal.
 	GenesisTimestamp time.Time
-	// SigDomain is the signing domain under which the State checks every signature.
-	SigDomain types.SigDomain
+	// ChainID is the chain ID that every message the State accepts or builds names.
+	ChainID types.ChainID
 }
 
 // blockEntry contains a FullCommitQC, its lane blocks, and its verifying epoch.
@@ -91,7 +91,7 @@ func (i *inner) lastCommitQC() utils.Option[*types.CommitQC] {
 	return utils.None[*types.CommitQC]()
 }
 
-func (i *inner) insertAppQC(domain types.SigDomain, appQC *types.AppQC) error {
+func (i *inner) insertAppQC(chainID types.ChainID, appQC *types.AppQC) error {
 	n := appQC.Proposal().Height()
 	if n < i.nextAppQC {
 		return nil
@@ -103,7 +103,7 @@ func (i *inner) insertAppQC(domain types.SigDomain, appQC *types.AppQC) error {
 		return fmt.Errorf("AppQC gap: got %d, want %d", n, i.nextAppQC)
 	}
 	ep := i.blocks[n].epoch
-	if err := appQC.Verify(domain, ep.Committee()); err != nil {
+	if err := appQC.Verify(chainID, ep.Committee()); err != nil {
 		return fmt.Errorf("appQC.Verify(): %w", err)
 	}
 	i.appQCs[n] = appQC
@@ -188,8 +188,8 @@ type State struct {
 // The caller owns blockStore and must close it after State.Run returns (nodeImpl
 // owns this in production); State never closes it.
 func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
-	if err := cfg.SigDomain.Validate(); err != nil {
-		return nil, fmt.Errorf("Config.SigDomain: %w", err)
+	if err := cfg.ChainID.Validate(); err != nil {
+		return nil, fmt.Errorf("Config.ChainID: %w", err)
 	}
 	inner, err := loadFromBlockStore(cfg, blockStore)
 	if err != nil {
@@ -262,9 +262,9 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 		// The parent of the first stored road block may be pruned, so that road block is checked
 		// against its parent only at the first road height of the chain, where it has none.
 		if n > inner.first || (epoch.EpochIndex() == 0 && n == epoch.RoadRange().First) {
-			err = block.Verify(cfg.SigDomain, epoch, inner.lastCommitQC())
+			err = block.Verify(cfg.ChainID, epoch, inner.lastCommitQC())
 		} else {
-			err = block.VerifyWithoutParent(cfg.SigDomain, epoch)
+			err = block.VerifyWithoutParent(cfg.ChainID, epoch)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("load block %d from BlockStore: %w", n, err)
@@ -285,7 +285,7 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 		}
 	}
 	for _, appQC := range suffix.AppQCs {
-		if err := inner.insertAppQC(cfg.SigDomain, appQC); err != nil {
+		if err := inner.insertAppQC(cfg.ChainID, appQC); err != nil {
 			return nil, fmt.Errorf("load AppQC from BlockStore: %w", err)
 		}
 	}
@@ -310,8 +310,8 @@ func (s *State) First() types.RoadHeight {
 // GenesisTimestamp returns the timestamp of the first proposal.
 func (s *State) GenesisTimestamp() time.Time { return s.cfg.GenesisTimestamp }
 
-// SigDomain returns the signing domain under which the State checks every signature.
-func (s *State) SigDomain() types.SigDomain { return s.cfg.SigDomain }
+// ChainID returns the chain ID that every message the State accepts or builds names.
+func (s *State) ChainID() types.ChainID { return s.cfg.ChainID }
 
 // PushPartialBlock pushes FullCommitQC and a subset of blocks that were finalized by it.
 // Pushing the qc and blocks is atomic, so that no unnecessary GetBlock RPCs are issued.
@@ -354,7 +354,7 @@ func (s *State) PushPartialBlock(ctx context.Context, qc *types.FullCommitQC, bl
 		return nil
 	}
 	if n == nextPartialBlock {
-		if err := qc.Verify(s.cfg.SigDomain, epoch, parent); err != nil {
+		if err := qc.Verify(s.cfg.ChainID, epoch, parent); err != nil {
 			return fmt.Errorf("qc.Verify(): %w", err)
 		}
 	}
@@ -630,7 +630,7 @@ func (s *State) PushAppHash(ctx context.Context, n types.RoadHeight, hash types.
 			return fmt.Errorf("received appHash for %v: %w", n, ErrOutOfOrder)
 		}
 		e := inner.blocks[n]
-		proposal := types.NewAppProposal(e.qc.QC().View(), hash)
+		proposal := types.NewAppProposal(s.cfg.ChainID, e.qc.QC().View(), hash)
 		t := time.Now()
 		for _, b := range e.blocks {
 			latency := t.Sub(b.Payload().CreatedAt()).Seconds()
@@ -682,7 +682,7 @@ func (s *State) PushAppQC(ctx context.Context, appQC *types.AppQC) error {
 		if n != inner.nextAppQC {
 			return nil
 		}
-		if err := inner.insertAppQC(s.cfg.SigDomain, appQC); err != nil {
+		if err := inner.insertAppQC(s.cfg.ChainID, appQC); err != nil {
 			return err
 		}
 		t := time.Now()

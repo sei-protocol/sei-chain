@@ -12,8 +12,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/eventbus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pex"
@@ -81,7 +81,7 @@ func makeSeedNode(
 		ctx,
 		func() *types.NodeInfo { return &nodeInfo },
 		nodeKey,
-		utils.None[crypto.PrivKey](),
+		utils.None[atypes.SecretKey](),
 		cfg,
 		utils.None[*abevm.Proxy](),
 		utils.None[*abevm.Signer](),

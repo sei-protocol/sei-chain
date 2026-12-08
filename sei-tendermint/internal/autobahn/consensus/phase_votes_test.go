@@ -20,7 +20,7 @@ func TestPrepareVotes_QuorumFormsQC(t *testing.T) {
 	got, ok := pv.qc.Load().Get()
 	require.True(t, ok)
 	require.Equal(t, e.view, got.View())
-	require.NoError(t, got.Verify(types.TestSigDomain, e.ep, utils.None[*types.CommitQC]()))
+	require.NoError(t, got.Verify(types.TestChainID, e.ep, utils.None[*types.CommitQC]()))
 }
 
 func TestPrepareVotes_CountsAcceptedNotDuplicates(t *testing.T) {
@@ -84,7 +84,7 @@ func TestPrepareVotes_ReplacesQCAtNewerView(t *testing.T) {
 	got, ok = pv.qc.Load().Get()
 	require.True(t, ok)
 	require.Equal(t, view1, got.View())
-	require.NoError(t, got.Verify(types.TestSigDomain, e.ep, utils.None[*types.CommitQC]()))
+	require.NoError(t, got.Verify(types.TestChainID, e.ep, utils.None[*types.CommitQC]()))
 }
 
 // Prepare votes are bucketed by vote hash, so votes for conflicting proposals at the
@@ -119,7 +119,7 @@ func TestCommitVotes_QuorumFormsQC(t *testing.T) {
 	got, ok := cv.qc.Load().Get()
 	require.True(t, ok)
 	require.Equal(t, e.view, got.View())
-	require.NoError(t, got.Verify(types.TestSigDomain, e.ep, utils.None[*types.CommitQC]()))
+	require.NoError(t, got.Verify(types.TestChainID, e.ep, utils.None[*types.CommitQC]()))
 }
 
 // Commit votes are bucketed by vote hash, so votes for conflicting proposals at the same
@@ -150,12 +150,12 @@ func TestTimeoutVotes_QuorumFormsQC(t *testing.T) {
 	pqc := makePrepareQC(e.keys, types.GenProposalForEpoch(rng, e.ep, e.view))
 
 	for _, k := range e.quorum {
-		tv.pushVerifiedVote(e.ep.Committee(), types.NewFullTimeoutVote(k, e.view, utils.Some(pqc)))
+		tv.pushVerifiedVote(e.ep.Committee(), types.NewFullTimeoutVote(types.TestChainID, k, e.view, utils.Some(pqc)))
 	}
 	got, ok := tv.qc.Load().Get()
 	require.True(t, ok)
 	require.Equal(t, e.view, got.View())
-	require.NoError(t, got.Verify(types.TestSigDomain, e.ep, utils.None[*types.CommitQC]()))
+	require.NoError(t, got.Verify(types.TestChainID, e.ep, utils.None[*types.CommitQC]()))
 	require.True(t, got.LatestPrepareQC().IsPresent())
 }
 
@@ -172,10 +172,10 @@ func TestTimeoutVotes_DifferingPrepareQCsFormQC(t *testing.T) {
 		if i == 0 {
 			latest = utils.Some(pqc)
 		}
-		tv.pushVerifiedVote(e.ep.Committee(), types.NewFullTimeoutVote(k, e.view, latest))
+		tv.pushVerifiedVote(e.ep.Committee(), types.NewFullTimeoutVote(types.TestChainID, k, e.view, latest))
 	}
 	got, ok := tv.qc.Load().Get()
 	require.True(t, ok)
-	require.NoError(t, got.Verify(types.TestSigDomain, e.ep, utils.None[*types.CommitQC]()))
+	require.NoError(t, got.Verify(types.TestChainID, e.ep, utils.None[*types.CommitQC]()))
 	require.True(t, got.LatestPrepareQC().IsPresent())
 }

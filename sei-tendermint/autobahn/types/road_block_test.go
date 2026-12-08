@@ -67,7 +67,7 @@ func TestRoadBlockVerify(t *testing.T) {
 				ep = NewEpoch(ep.EpochIndex(), roads, committee)
 			}
 			qc := NewFullCommitQC(commitQC, headers)
-			err := NewRoadBlock(qc, blocks).Verify(TestSigDomain, ep, utils.None[*CommitQC]())
+			err := NewRoadBlock(qc, blocks).Verify(TestChainID, ep, utils.None[*CommitQC]())
 			switch variant {
 			case "valid":
 				require.NoError(t, err)
@@ -111,7 +111,7 @@ func TestRoadBlockHeaderHashCanonicalLaneRanges(t *testing.T) {
 	committee, keys := GenCommittee(rng, 3)
 	ep := GenEpochWithCommittee(rng, committee)
 	vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
-	proposal, err := NewProposal(leaderKey(committee, keys, vs.View()), vs, vs.NextTimestamp(), nil)
+	proposal, err := NewProposal(TestChainID, leaderKey(committee, keys, vs.View()), vs, vs.NextTimestamp(), nil)
 	require.NoError(t, err)
 	header := proposal.Header()
 	wire := RoadBlockHeaderConv.Encode(header)
@@ -161,6 +161,7 @@ func TestRoadBlockHeaderIdentity(t *testing.T) {
 			ViewNumber: new(uint64(view.Number)),
 			Header: &pb.RoadBlockHeader{
 				EpochIndex: new(uint64(view.EpochIndex)),
+				ChainId:    new(TestChainID.String()),
 				Height:     new(uint64(view.Height)),
 				Timestamp:  TimeConv.Encode(time.Time{}),
 			},
@@ -192,7 +193,7 @@ func TestRoadBlockTransactionsInHeaderOrder(t *testing.T) {
 			i := len(blocks)
 			payload, err := (PayloadBuilder{CreatedAt: time.Time{}, TotalGasWanted: uint64(i + 1), Txs: [][]byte{{byte(i), 0}, {byte(i), 1}}}).Build()
 			require.NoError(t, err)
-			block := NewLaneBlock(lane, LaneHeight(offset), parent, payload)
+			block := NewLaneBlock(TestChainID, lane, LaneHeight(offset), parent, payload)
 			blocks = append(blocks, block)
 			headers = append(headers, block.Header())
 			parent = block.Header().Hash()
@@ -205,7 +206,7 @@ func TestRoadBlockTransactionsInHeaderOrder(t *testing.T) {
 	}
 	qc := BuildCommitQC(ep, keys, utils.None[*CommitQC](), laneQCs)
 	fullQC := NewFullCommitQC(qc, headers)
-	require.NoError(t, fullQC.Verify(TestSigDomain, ep, utils.None[*CommitQC]()))
+	require.NoError(t, fullQC.Verify(TestChainID, ep, utils.None[*CommitQC]()))
 	block := NewRoadBlock(fullQC, blocks)
 	require.Equal(t, qc.Height(), block.Header().Height())
 	require.Equal(t, qc.Header().Timestamp(), block.Header().Timestamp())
@@ -248,7 +249,7 @@ func TestRoadBlockHeaderParentHashRoundTrips(t *testing.T) {
 		utils.None[RoadBlockHeaderHash](),
 		utils.Some(GenRoadBlockHeaderHash(rng)),
 	} {
-		h := newRoadBlockHeader(GenEpochIndex(rng), RoadHeight(rng.Uint64()), parentHash, utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))
+		h := newRoadBlockHeader(TestChainID, GenEpochIndex(rng), RoadHeight(rng.Uint64()), parentHash, utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))
 		got, err := RoadBlockHeaderConv.Decode(RoadBlockHeaderConv.Encode(h))
 		require.NoError(t, err)
 		require.Equal(t, parentHash, got.ParentHash())
@@ -275,12 +276,12 @@ func TestRoadBlockVerifyChecksParentUnlessSkipped(t *testing.T) {
 	}
 	block := signedBy(keys)
 
-	require.NoError(t, block.Verify(TestSigDomain, ep, utils.Some(parent)))
-	require.ErrorIs(t, block.Verify(TestSigDomain, ep, utils.None[*CommitQC]()), ErrParentMismatch)
-	require.NoError(t, block.VerifyWithoutParent(TestSigDomain, ep))
+	require.NoError(t, block.Verify(TestChainID, ep, utils.Some(parent)))
+	require.ErrorIs(t, block.Verify(TestChainID, ep, utils.None[*CommitQC]()), ErrParentMismatch)
+	require.NoError(t, block.VerifyWithoutParent(TestChainID, ep))
 
 	_, otherKeys := GenCommittee(rng, 3)
-	require.Error(t, signedBy(otherKeys).VerifyWithoutParent(TestSigDomain, ep))
+	require.Error(t, signedBy(otherKeys).VerifyWithoutParent(TestChainID, ep))
 }
 
 func TestRoadBlockHeaderVerifyWithParent(t *testing.T) {
@@ -299,7 +300,7 @@ func TestRoadBlockHeaderVerifyWithParent(t *testing.T) {
 				laneRanges = append(laneRanges, second.Header().LaneRange(l))
 			}
 		}
-		return newRoadBlockHeader(ep.EpochIndex(), height, parentHash, second.Header().Timestamp(), laneRanges)
+		return newRoadBlockHeader(TestChainID, ep.EpochIndex(), height, parentHash, second.Header().Timestamp(), laneRanges)
 	}
 	h := second.Header()
 	parentHash := utils.Some(first.Header().Hash())
@@ -312,12 +313,12 @@ func TestRoadBlockHeaderVerifyWithParent(t *testing.T) {
 		"next road block":                           {h, utils.Some(first), false},
 		"wrong parent hash":                         {secondWith(h.Height(), utils.Some(GenRoadBlockHeaderHash(rng)), h.LaneRange(lane)), utils.Some(first), true},
 		"missing parent hash":                       {secondWith(h.Height(), utils.None[RoadBlockHeaderHash](), h.LaneRange(lane)), utils.Some(first), true},
-		"parent hash on first road block":           {newRoadBlockHeader(ep.EpochIndex(), first.Height(), parentHash, first.Header().Timestamp(), nil), utils.None[*CommitQC](), true},
+		"parent hash on first road block":           {newRoadBlockHeader(TestChainID, ep.EpochIndex(), first.Height(), parentHash, first.Header().Timestamp(), nil), utils.None[*CommitQC](), true},
 		"height after a gap":                        {secondWith(h.Height()+1, parentHash, h.LaneRange(lane)), utils.Some(first), true},
 		"lane range after a gap":                    {secondWith(h.Height(), parentHash, NewLaneRange(lane, h.LaneRange(lane).First()+1, utils.None[*LaneBlockHeader]())), utils.Some(first), true},
 		"lane range overlaps the parent":            {secondWith(h.Height(), parentHash, NewLaneRange(lane, h.LaneRange(lane).First()-1, utils.None[*LaneBlockHeader]())), utils.Some(first), true},
 		"lane omitted after the parent advanced it": {secondWith(h.Height(), parentHash), utils.Some(first), true},
-		"first road block above the first height":   {newRoadBlockHeader(ep.EpochIndex(), first.Height()+1, utils.None[RoadBlockHeaderHash](), first.Header().Timestamp(), nil), utils.None[*CommitQC](), true},
+		"first road block above the first height":   {newRoadBlockHeader(TestChainID, ep.EpochIndex(), first.Height()+1, utils.None[RoadBlockHeaderHash](), first.Header().Timestamp(), nil), utils.None[*CommitQC](), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := tc.header.VerifyWithParent(ep, tc.parent)
@@ -340,7 +341,7 @@ func TestRoadBlockHeaderVerifyWithParent(t *testing.T) {
 func TestRoadBlockHeaderWithoutParentOmitsTheField(t *testing.T) {
 	rng := utils.TestRng()
 	fields := func(parentHash utils.Option[RoadBlockHeaderHash]) map[protowire.Number]bool {
-		h := newRoadBlockHeader(GenEpochIndex(rng), RoadHeight(rng.Uint64()), parentHash, utils.GenTimestamp(rng), nil)
+		h := newRoadBlockHeader(TestChainID, GenEpochIndex(rng), RoadHeight(rng.Uint64()), parentHash, utils.GenTimestamp(rng), nil)
 		b := hashable.MarshalCanonical(RoadBlockHeaderConv.Encode(h))
 		got := map[protowire.Number]bool{}
 		for len(b) > 0 {
@@ -361,7 +362,7 @@ func TestRoadBlockHeaderWithoutParentOmitsTheField(t *testing.T) {
 // A present parent hash of length 0 or 31 passes the unmarshal and fails the header decoder.
 func TestRoadBlockHeaderDecodeRejectsAParentHashOfTheWrongLength(t *testing.T) {
 	rng := utils.TestRng()
-	h := newRoadBlockHeader(GenEpochIndex(rng), 2, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), nil)
+	h := newRoadBlockHeader(TestChainID, GenEpochIndex(rng), 2, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), nil)
 	for _, n := range []int{0, 31} {
 		m := RoadBlockHeaderConv.Encode(h)
 		m.ParentHash = utils.GenBytes(rng, n)
@@ -375,7 +376,7 @@ func TestRoadBlockHeaderDecodeRejectsAParentHashOfTheWrongLength(t *testing.T) {
 // A 33 byte value fails the wireguard size check of the unmarshal, before the header decoder runs.
 func TestRoadBlockHeaderUnmarshalRejectsAParentHashLongerThanTheHash(t *testing.T) {
 	rng := utils.TestRng()
-	h := newRoadBlockHeader(GenEpochIndex(rng), 2, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), nil)
+	h := newRoadBlockHeader(TestChainID, GenEpochIndex(rng), 2, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), nil)
 	m := RoadBlockHeaderConv.Encode(h)
 	m.ParentHash = utils.GenBytes(rng, 33)
 	_, err := protoutils.Unmarshal[*pb.RoadBlockHeader](protoutils.Marshal(m))

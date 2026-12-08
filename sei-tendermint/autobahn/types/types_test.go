@@ -120,11 +120,11 @@ func TestNewTimeoutQC(t *testing.T) {
 			Number:     GenViewNumber(rng) % view.Number,
 			EpochIndex: view.EpochIndex,
 		}
-		p := &Proposal{viewNumber: pView.Number, header: newRoadBlockHeader(pView.EpochIndex, pView.Height, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))}
+		p := &Proposal{viewNumber: pView.Number, header: newRoadBlockHeader(TestChainID, pView.EpochIndex, pView.Height, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))}
 		if wantView.Less(pView) {
 			wantView = pView
 		}
-		votes = append(votes, NewFullTimeoutVote(k, view, utils.Some(makePrepareQC(keys, NewPrepareVote(p)))))
+		votes = append(votes, NewFullTimeoutVote(TestChainID, k, view, utils.Some(makePrepareQC(keys, NewPrepareVote(p)))))
 	}
 	tQC := NewTimeoutQC(votes)
 	pQC, ok := tQC.LatestPrepareQC().Get()
@@ -150,9 +150,9 @@ func TestNewTimeoutQC_MixedPrepareQCs(t *testing.T) {
 
 	// Only keys[0] carries the PrepareQC; the rest carry None.
 	votes := make([]*FullTimeoutVote, len(keys))
-	votes[0] = NewFullTimeoutVote(keys[0], view, utils.Some(pqc))
+	votes[0] = NewFullTimeoutVote(TestChainID, keys[0], view, utils.Some(pqc))
 	for i := 1; i < len(keys); i++ {
-		votes[i] = NewFullTimeoutVote(keys[i], view, utils.None[*PrepareQC]())
+		votes[i] = NewFullTimeoutVote(TestChainID, keys[i], view, utils.None[*PrepareQC]())
 	}
 
 	tqc := NewTimeoutQC(votes)
@@ -163,7 +163,7 @@ func TestNewTimeoutQC_MixedPrepareQCs(t *testing.T) {
 	if got.View() != view {
 		t.Fatalf("LatestPrepareQC.View() = %v, want %v", got.View(), view)
 	}
-	if err := tqc.Verify(TestSigDomain, ep, utils.None[*CommitQC]()); err != nil {
+	if err := tqc.Verify(TestChainID, ep, utils.None[*CommitQC]()); err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
 }
@@ -178,14 +178,14 @@ func TestNewTimeoutQC_AllNone(t *testing.T) {
 
 	votes := make([]*FullTimeoutVote, len(keys))
 	for i, k := range keys {
-		votes[i] = NewFullTimeoutVote(k, view, utils.None[*PrepareQC]())
+		votes[i] = NewFullTimeoutVote(TestChainID, k, view, utils.None[*PrepareQC]())
 	}
 
 	tqc := NewTimeoutQC(votes)
 	if tqc.LatestPrepareQC().IsPresent() {
 		t.Fatal("LatestPrepareQC should be None when no vote carries one")
 	}
-	if err := tqc.Verify(TestSigDomain, ep, utils.None[*CommitQC]()); err != nil {
+	if err := tqc.Verify(TestChainID, ep, utils.None[*CommitQC]()); err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
 }
@@ -206,10 +206,10 @@ func TestTimeoutQCVerify_HighestPrepareQCSelected(t *testing.T) {
 
 	// keys[0] has PrepareQC at view number 2, keys[1] at 4, rest None.
 	votes := make([]*FullTimeoutVote, len(keys))
-	votes[0] = NewFullTimeoutVote(keys[0], view, utils.Some(makePQCAt(2)))
-	votes[1] = NewFullTimeoutVote(keys[1], view, utils.Some(makePQCAt(4)))
-	votes[2] = NewFullTimeoutVote(keys[2], view, utils.None[*PrepareQC]())
-	votes[3] = NewFullTimeoutVote(keys[3], view, utils.None[*PrepareQC]())
+	votes[0] = NewFullTimeoutVote(TestChainID, keys[0], view, utils.Some(makePQCAt(2)))
+	votes[1] = NewFullTimeoutVote(TestChainID, keys[1], view, utils.Some(makePQCAt(4)))
+	votes[2] = NewFullTimeoutVote(TestChainID, keys[2], view, utils.None[*PrepareQC]())
+	votes[3] = NewFullTimeoutVote(TestChainID, keys[3], view, utils.None[*PrepareQC]())
 
 	tqc := NewTimeoutQC(votes)
 	got, ok := tqc.LatestPrepareQC().Get()
@@ -220,7 +220,7 @@ func TestTimeoutQCVerify_HighestPrepareQCSelected(t *testing.T) {
 	if got.View() != wantView {
 		t.Fatalf("LatestPrepareQC.View() = %v, want %v", got.View(), wantView)
 	}
-	if err := tqc.Verify(TestSigDomain, ep, utils.None[*CommitQC]()); err != nil {
+	if err := tqc.Verify(TestChainID, ep, utils.None[*CommitQC]()); err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
 }

@@ -299,7 +299,7 @@ func buildValidatorGigaConfig(
 // operator misconfiguration is visible at startup.
 //
 // blockStore backs the returned router for its lifetime. The caller closes it.
-// The data state of the router verifies under the signing domain of the genesis chain ID.
+// The chain ID of the data state of the router is the genesis chain ID.
 // A fullnode finishes the pending restore that start names.
 func buildGigaRouter(
 	ctx context.Context,
@@ -318,7 +318,7 @@ func buildGigaRouter(
 	if err != nil {
 		return nil, err
 	}
-	domain, err := genesisSigDomain(genDoc)
+	chainID, err := genesisChainID(genDoc)
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +355,7 @@ func buildGigaRouter(
 		valCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 		valCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 		logger.Info("Autobahn: starting as validator", "validators", len(valCfg.ValidatorAddrs))
-		dataState, err := p2p.BuildDataState(&valCfg.GigaRouterCommonConfig, blockStore, app, genDoc.GenesisTime, domain)
+		dataState, err := p2p.BuildDataState(&valCfg.GigaRouterCommonConfig, blockStore, app, genDoc.GenesisTime, chainID)
 		if err != nil {
 			return nil, err
 		}
@@ -378,7 +378,7 @@ func buildGigaRouter(
 	fnCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 	fnCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 	logger.Info("Autobahn: starting as fullnode", "mode", cfg.Mode, "validators", len(validatorAddrs))
-	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, genDoc.InitialHeight, genDoc.GenesisTime, domain, start)
+	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, genDoc.InitialHeight, genDoc.GenesisTime, chainID, start)
 	if err != nil {
 		return nil, err
 	}
@@ -593,13 +593,13 @@ func genesisMaxGas(genDoc *types.GenesisDoc) (uint64, error) {
 	return uint64(genDoc.ConsensusParams.Block.MaxGas), nil //nolint:gosec // validated > 0 above
 }
 
-// genesisSigDomain returns the signing domain of the chain ID of genDoc.
-func genesisSigDomain(genDoc *types.GenesisDoc) (atypes.SigDomain, error) {
-	domain, err := atypes.NewSigDomain(genDoc.ChainID)
+// genesisChainID returns the chain ID of genDoc.
+func genesisChainID(genDoc *types.GenesisDoc) (atypes.ChainID, error) {
+	chainID, err := atypes.NewChainID(genDoc.ChainID)
 	if err != nil {
-		return atypes.SigDomain{}, fmt.Errorf("signing domain of the genesis chain ID: %w", err)
+		return atypes.ChainID{}, fmt.Errorf("genesis chain ID: %w", err)
 	}
-	return domain, nil
+	return chainID, nil
 }
 
 // buildFullnodeGigaConfig assembles the common config for a fullnode
@@ -643,7 +643,7 @@ func pacingRate(key string, interval time.Duration) (rate.Limit, error) {
 }
 
 // p2pRouterOptions returns the router's connection budget and pacing, derived from the p2p config,
-// and the signing domain of the genesis chain ID of genDoc.
+// and the chain ID of genDoc.
 func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []types.NodeID, genDoc *types.GenesisDoc) (*p2p.RouterOptions, error) {
 	// MaxConnections defaults to 64
 	maxConns := 64
@@ -674,7 +674,7 @@ func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []type
 	if err != nil {
 		return nil, err
 	}
-	domain, err := genesisSigDomain(genDoc)
+	chainID, err := genesisChainID(genDoc)
 	if err != nil {
 		return nil, err
 	}
@@ -691,7 +691,7 @@ func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []type
 		MaxOutbound:                   utils.Some(maxOutbound),
 		MaxConcurrentAccepts:          utils.Some(maxInbound),
 		Connection:                    connection,
-		SigDomain:                     domain,
+		ChainID:                       chainID,
 	}, nil
 }
 
@@ -699,7 +699,7 @@ func createRouter(
 	ctx context.Context,
 	nodeInfoProducer func() *types.NodeInfo,
 	nodeKey types.NodeKey,
-	privValKey utils.Option[crypto.PrivKey],
+	validatorKey utils.Option[atypes.SecretKey],
 	cfg *config.Config,
 	app utils.Option[*abevm.Proxy],
 	signer utils.Option[*abevm.Signer],
@@ -774,17 +774,8 @@ func createRouter(
 		if !ok {
 			return nil, closer, noneDB, fmt.Errorf("autobahn requires a storage manager")
 		}
-		// The key signs under options.SigDomain, the signing domain of the genesis chain ID, under which every Router checks Giga validator claims.
-		gigaValidatorKey := utils.None[atypes.SecretKey]()
-		if key, ok := privValKey.Get(); ok {
-			valKey, err := atypes.SecretKeyFromED25519(key, options.SigDomain)
-			if err != nil {
-				return nil, closer, noneDB, fmt.Errorf("autobahn validator key: %w", err)
-			}
-			gigaValidatorKey = utils.Some(valKey)
-		}
 		giga, err := buildGigaRouter(
-			ctx, cfg, nodeKey, gigaValidatorKey, proxyApp, signer.OrPanic("Autobahn requires a transaction signer"), genDoc,
+			ctx, cfg, nodeKey, validatorKey, proxyApp, signer.OrPanic("Autobahn requires a transaction signer"), genDoc,
 			manager.BlockStore(), manager.AppHashBuilder(),
 			options.PersistentPeers,
 			start,

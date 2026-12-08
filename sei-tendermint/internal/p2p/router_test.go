@@ -289,7 +289,7 @@ func makeRouterOptions() *RouterOptions {
 		ResolveTimeout:   utils.Some(time.Hour),
 		DialTimeout:      utils.Some(time.Hour),
 		HandshakeTimeout: utils.Some(time.Hour),
-		SigDomain:        atypes.TestSigDomain,
+		ChainID:          atypes.TestChainID,
 	}
 }
 
@@ -488,15 +488,15 @@ func TestRouter_dialPeer_Retry(t *testing.T) {
 	}
 }
 
-func TestRouter_AcceptsGigaValidatorAuthOfItsSigDomain(t *testing.T) {
+func TestRouter_AcceptsGigaValidatorAuthOfItsChainID(t *testing.T) {
 	for _, routerDials := range []bool{true, false} {
 		t.Run(fmt.Sprintf("routerDials=%v", routerDials), func(t *testing.T) {
 			rng := utils.TestRng()
-			domain := atypes.OtherTestSigDomain
-			validatorKey := atypes.GenSecretKeyInDomain(rng, domain)
+			chainID := atypes.OtherTestChainID
+			validatorKey := atypes.GenSecretKey(rng)
 			if err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 				opts := makeRouterOptions()
-				opts.SigDomain = domain
+				opts.ChainID = chainID
 				r := makeRouterWithOptions(rng, opts)
 				s.SpawnBg(func() error { return utils.IgnoreCancel(r.Run(ctx)) })
 				if err := r.WaitForStart(ctx); err != nil {
@@ -532,6 +532,7 @@ func TestRouter_AcceptsGigaValidatorAuthOfItsSigDomain(t *testing.T) {
 						ValidatorKey: utils.Some(validatorKey),
 						EVMRPC:       testEVMRPCURL(),
 					}),
+					ChainID: chainID,
 				})
 				if err != nil {
 					return fmt.Errorf("handshake(): %w", err)
