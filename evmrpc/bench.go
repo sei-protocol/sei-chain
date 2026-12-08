@@ -195,6 +195,8 @@ type BenchRequest struct {
 	Bitmap *BenchBitmap `json:"bitmap"`
 	// journal-rollback mode (bench_journal.go): the production journal walk on prepared DBImpl fixtures
 	Journal *BenchJournal `json:"journal"`
+	// call-output-copy isolation mode (bench_memset.go): the production Memory.Set copy outside a CALL, paired A/B
+	Memset *BenchMemset `json:"memset"`
 }
 
 type BenchRound struct {
@@ -277,6 +279,7 @@ type BenchResponse struct {
 	Bn256      *BenchBn256Counters `json:"bn256,omitempty"`
 	Bitmap     *BenchBitmapInfo    `json:"bitmap,omitempty"`
 	Journal    *BenchJournalInfo   `json:"journal,omitempty"`
+	Memset     *BenchMemsetInfo    `json:"memset,omitempty"`
 }
 
 func benchGCCycles() uint64 {
@@ -612,8 +615,8 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 	if req.Scope > 0 && !req.Timed {
 		return nil, errors.New("scope stamps need timed mode (one execution per round)")
 	}
-	if req.Precompile == nil && req.A == nil && req.Bn256 == nil && req.Bitmap == nil && req.Journal == nil {
-		return nil, errors.New("need an arm, a precompile, a bn256, a bitmap or a journal request")
+	if req.Precompile == nil && req.A == nil && req.Bn256 == nil && req.Bitmap == nil && req.Journal == nil && req.Memset == nil {
+		return nil, errors.New("need an arm, a precompile, a bn256, a bitmap, a journal or a memset request")
 	}
 	if req.Journal != nil && req.SubBatches > 1 {
 		return nil, errors.New("journal mode traverses each fixture once: subBatches must be 1")
@@ -779,6 +782,18 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			return resp, nil
 		}
 		runA = mk
+	} else if req.Memset != nil {
+		info, mkA, mkB, err := benchMemsetPrepare(req.Memset)
+		if err != nil {
+			resp.GateNote = "FAIL memset: " + err.Error()
+			return resp, nil
+		}
+		resp.Memset = &info
+		if info.Verify != "" {
+			resp.GateNote = "FAIL memset verification: " + info.Verify
+			return resp, nil
+		}
+		runA, runB = mkA, mkB
 	} else if req.Bitmap != nil {
 		info, mk, err := benchBitmapPrepare(req.Bitmap, req.Diag)
 		if err != nil {
