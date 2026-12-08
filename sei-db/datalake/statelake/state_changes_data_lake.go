@@ -102,27 +102,13 @@ func (l *StateChangesDataLake) Name() string {
 	return "StateChangesDataLake"
 }
 
-// ExternalPruning returns true: the state changes data lake store is pruned only when the collector asks.
+// ExternalPruning returns true: the state changes data lake store never prunes itself.
 func (l *StateChangesDataLake) ExternalPruning() bool {
 	return true
 }
 
-// PruneHistory removes the blocks below blockNumber, but never the highest crash durable block. It does nothing when
-// the store holds no crash durable block.
-func (l *StateChangesDataLake) PruneHistory(blockNumber uint64) error {
-	durableWatermark := l.lake.GetDurableWatermark()
-	first, ok := l.lake.GetFirstKey()
-	if !ok || durableWatermark == 0 {
-		return nil
-	}
-	// PruneBelow() refuses a key above the highest one in the store, and a cut above the head must not empty it.
-	cut := min(blockNumber, durableWatermark-1)
-	if cut <= first {
-		return nil
-	}
-	if err := l.lake.PruneBelow(context.Background(), cut); err != nil {
-		return fmt.Errorf("prune store %q below block %d: %w", StateChangesStoreName, cut, err)
-	}
+// PruneHistory does nothing: the state changes data lake store is never pruned.
+func (l *StateChangesDataLake) PruneHistory(uint64) error {
 	return nil
 }
 

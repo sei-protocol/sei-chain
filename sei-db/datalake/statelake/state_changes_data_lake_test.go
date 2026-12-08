@@ -177,39 +177,11 @@ func TestTheStateChangesLatestBlockIsTheHighestDurableBlock(t *testing.T) {
 	require.Equal(t, uint64(5), latest)
 }
 
-func TestPruningTheStateChangesDataLakeRemovesTheBlocksBelowTheCut(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake := writeDurableBlocks(t, config, 1, 10)
-
-	require.NoError(t, lake.PruneHistory(5))
-	require.NoError(t, lake.Close())
-	requireStored(t, config, 5, 10)
-}
-
-func TestPruningTheStateChangesDataLakePastItsHeadKeepsTheHighestDurableBlock(t *testing.T) {
+func TestPruningTheStateChangesDataLakeKeepsEveryBlock(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	lake := writeDurableBlocks(t, config, 1, 10)
 
 	require.NoError(t, lake.PruneHistory(100))
 	require.NoError(t, lake.Close())
-	requireStored(t, config, 9, 10)
-}
-
-func TestPruningTheStateChangesDataLakeAtOrBelowItsFirstBlockDoesNothing(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake := writeDurableBlocks(t, config, 5, 8)
-
-	require.NoError(t, lake.PruneHistory(3))
-	require.NoError(t, lake.PruneHistory(5))
-	require.NoError(t, lake.Close())
-	requireStored(t, config, 5, 8)
-}
-
-func TestPruningAnEmptyStateChangesDataLakeDoesNothing(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
-
-	require.NoError(t, lake.PruneHistory(10))
-	require.False(t, lake.Next().IsPresent())
-	writeBlocks(t, lake, 3, 5)
-	require.Equal(t, utils.Some(uint64(5)), lake.Next())
+	requireStored(t, config, 1, 10)
 }
