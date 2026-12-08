@@ -104,5 +104,4 @@ func TestParamsReadTheParamsPrecompile(t *testing.T) {
 
 func TestEscrowAddressesArePinned(t *testing.T) {
 	require.Equal(t, common.HexToAddress("0xc6098975f3d5aE7CA4361dFfe7dc327093774e94"), DistributionEscrow)
-	require.Equal(t, common.HexToAddress("0x27F7B8B8B5A4e71E8E9aA671f4e4031E3773303F"), FeeCollector)
 }

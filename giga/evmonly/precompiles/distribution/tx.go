@@ -8,6 +8,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 )
 
@@ -16,15 +17,17 @@ var (
 	errBlockedWithdrawAddr  = errors.New("withdraw address may not receive rewards")
 )
 
-// blockedWithdrawAddrs are the accounts a withdraw address may not be: the
-// escrows, whose balances must match the records they back, and the fee
-// collector, whose balance is the epoch's tips.
+// blockedWithdrawAddrs are the accounts a withdraw address may not be: every
+// precompile's escrow, whose balance must match the records it backs, and the
+// fee collector, whose balance is the epoch's tips.
 var blockedWithdrawAddrs = map[common.Address]bool{
-	DistributionEscrow:      true,
-	FeeCollector:            true,
-	staking.BondedEscrow:    true,
-	staking.NotBondedEscrow: true,
-	staking.StagedEscrow:    true,
+	// A precompile that adds an escrow adds it here.
+	DistributionEscrow:       true,
+	gov.DepositEscrow:        true,
+	staking.BondedEscrow:     true,
+	staking.NotBondedEscrow:  true,
+	staking.StagedEscrow:     true,
+	precompiles.FeeCollector: true,
 }
 
 // setWithdrawAddressCall pays the caller's rewards to args' withdraw address

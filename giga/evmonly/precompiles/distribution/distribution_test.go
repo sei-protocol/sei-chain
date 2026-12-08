@@ -11,6 +11,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 )
@@ -86,7 +88,7 @@ func TestSetWithdrawAddress(t *testing.T) {
 	require.Equal(t, []interface{}{alice}, h.query(DelegatorWithdrawAddressMethod, alice))
 	require.Equal(t, common.Address{}, h.store().AddressAt(withdrawAddrSlot(alice), 0), "the delegator itself is stored as no record")
 
-	for _, blocked := range []common.Address{DistributionEscrow, FeeCollector, staking.BondedEscrow, staking.NotBondedEscrow, staking.StagedEscrow} {
+	for _, blocked := range []common.Address{DistributionEscrow, gov.DepositEscrow, staking.BondedEscrow, staking.NotBondedEscrow, staking.StagedEscrow, precompiles.FeeCollector} {
 		_, err := h.call(alice, SetWithdrawAddressMethod, blocked)
 		require.ErrorIs(t, err, errBlockedWithdrawAddr, blocked.Hex())
 	}

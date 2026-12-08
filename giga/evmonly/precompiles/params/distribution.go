@@ -2,6 +2,7 @@ package params
 
 import (
 	"errors"
+	"fmt"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -84,7 +85,7 @@ func (d Distribution) values() values {
 // Validate requires a nonzero DAO address.
 func (d Distribution) Validate() error {
 	if d.DAOAddress == (common.Address{}) {
-		return errors.New("dao_address must not be the zero address")
+		return fmt.Errorf("%s must not be the zero address", keyDAOAddress)
 	}
 	return nil
 }
