@@ -94,7 +94,7 @@ func (s store) settle(block precompiles.BlockContext) ([]error, error) {
 	// The bonded set staking stored at the previous epoch's end is the
 	// committee this epoch ran under: its snapshot then projected the
 	// operations that end applied.
-	committee, err := staking.BondedSet(s.State)
+	committee, err := staking.BondedValidators(s.State)
 	if err != nil {
 		return nil, err
 	}
