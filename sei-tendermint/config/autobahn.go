@@ -217,10 +217,9 @@ func (p EVMGovernanceParams) Gov() (gov.Params, error) {
 // AutobahnFileConfig is the JSON structure of the autobahn config file.
 type AutobahnFileConfig struct {
 	// EVMRPC is this validator's advertised WebSocket RPC endpoint. Fullnodes omit it.
-	EVMRPC          utils.Option[URL]    `json:"evmrpc,omitzero"`
-	Validators      []AutobahnValidator  `json:"validators"`
-	MaxTxsPerBlock  uint64               `json:"max_txs_per_block"`
-	MaxTxsPerSecond utils.Option[uint64] `json:"max_txs_per_second"`
+	EVMRPC         utils.Option[URL]   `json:"evmrpc,omitzero"`
+	Validators     []AutobahnValidator `json:"validators"`
+	MaxTxsPerBlock uint64              `json:"max_txs_per_block"`
 	// PersistentStateDir is the on-disk root for Autobahn's durable state
 	// (Giga storage, BlockDB, hashvault, epoch snapshots, and the validator's
 	// consensus persister, each in a subdirectory). A relative path is
@@ -239,12 +238,7 @@ type AutobahnFileConfig struct {
 	// cannot starve the consensus and data loops of CPU.
 	// Absent ⇒ half of GOMAXPROCS (at least 1).
 	MaxConcurrentCheckTx utils.Option[uint64] `json:"max_concurrent_check_tx,omitzero"`
-	// Whether validators proxy mempool EVM RPC requests to the validator
-	// handling a given shard of addresses.
-	// No-op on fullnodes: they do not have a local mempool, so EVM RPC
-	// requests are always proxied to the shard owner.
-	// Useful for loadtesting (to compare enabled/disabled performance).
-	// Defaults to true.
+	// Deprecated: this option has no effect.
 	EnableEvmProxy utils.Option[bool] `json:"enable_evm_proxy,omitzero"`
 	// EVMGovernance enables the EVM-only gov precompile, voted on by the
 	// validators' evm_voter addresses. Voters are read from this file at every
@@ -315,10 +309,6 @@ func (a *EVMGenesisAccount) UnmarshalJSON(data []byte) error {
 	}
 	*a = EVMGenesisAccount(decoded)
 	return nil
-}
-
-func (c *AutobahnFileConfig) GetEnableEvmProxy() bool {
-	return c.EnableEvmProxy.Or(true)
 }
 
 // DefaultMaxInboundFullnodePeers is the built-in cap used when

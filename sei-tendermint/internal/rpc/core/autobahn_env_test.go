@@ -117,7 +117,6 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 				MaxGasWantedPerBlock:    1,
 				MaxGasEstimatedPerBlock: 1,
 				MaxTxsPerBlock:          1,
-				MaxTxsPerSecond:         utils.None[uint64](),
 				BlockInterval:           time.Second,
 			},
 		}, nodeKey, dataState, signer)

@@ -125,16 +125,13 @@ func newCDKDataLake(
 	allowGaps bool,
 	config DataLakeConfig,
 ) (lake *cdkDataLake, err error) {
-	if err := config.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid config: %w", err)
-	}
 	if !storeNameRegex.MatchString(storeName) {
 		return nil, fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
 	}
 
-	bucket, err := blob.OpenBucket(ctx, config.BucketURL)
+	bucket, err := openBucket(ctx, config)
 	if err != nil {
-		return nil, fmt.Errorf("open bucket %q: %w", config.BucketURL, err)
+		return nil, fmt.Errorf("open the bucket of store %q: %w", storeName, err)
 	}
 	defer func() {
 		if err != nil {
@@ -212,6 +209,22 @@ func newCDKDataLake(
 	})
 	go lake.run()
 	return lake, nil
+}
+
+// openBucket opens the bucket the config names. It refuses a disabled config and an invalid one. The caller closes
+// the bucket.
+func openBucket(ctx context.Context, config DataLakeConfig) (*blob.Bucket, error) {
+	if !config.Enabled {
+		return nil, errors.New("the data lake store is disabled")
+	}
+	if err := config.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+	bucket, err := blob.OpenBucket(ctx, config.BucketURL)
+	if err != nil {
+		return nil, fmt.Errorf("open bucket %q: %w", config.BucketURL, err)
+	}
+	return bucket, nil
 }
 
 // Put writes value at key. See datalaketypes.DataLake.

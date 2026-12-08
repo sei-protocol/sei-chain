@@ -1,16 +1,20 @@
 package evmonlyapp
 
 import (
+	"crypto/ecdsa"
 	"math/big"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
-	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
@@ -64,13 +68,16 @@ func (r epochRecorder) EndBlock(block precompiles.BlockContext, _ precompiles.St
 	return nil, nil
 }
 
-// newStakingEVMOnlyTestApp returns an initialized application configured with
-// configured, running contract as staking, with epochs of stakingTestEpochLength.
-func newStakingEVMOnlyTestApp(t *testing.T, configured abevm.CommitteeWeights, contract utils.Option[precompiles.Contract]) abevm.Application {
+// openStakingTestChain opens the application over the storage under home, with contract as staking
+// when it is some. The caller initializes a fresh chain; a reopened one is already initialized.
+func openStakingTestChain(
+	t *testing.T,
+	home string,
+	configured abevm.CommitteeWeights,
+	contract utils.Option[precompiles.Contract],
+) (abevm.Application, *bootstrap.GigaStorageManager) {
 	t.Helper()
-	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
-	require.NoError(t, err)
-	storage := openEVMOnlyTestStorage(t, storageConfig)
+	storage := openEVMOnlyTestStorageAt(t, home)
 	registry := utils.None[precompiles.Registry]()
 	if contract, ok := contract.Get(); ok {
 		registry = utils.Some[precompiles.Registry](precompiles.NewStaticRegistry(map[common.Address]precompiles.Contract{staking.Address: contract}, staking.Address))
@@ -85,6 +92,14 @@ func newStakingEVMOnlyTestApp(t *testing.T, configured abevm.CommitteeWeights, c
 		utils.None[string](),
 	)
 	require.NoError(t, err)
+	return app, storage
+}
+
+// newStakingEVMOnlyTestApp returns an initialized application configured with
+// configured, running contract as staking, with epochs of stakingTestEpochLength.
+func newStakingEVMOnlyTestApp(t *testing.T, configured abevm.CommitteeWeights, contract utils.Option[precompiles.Contract]) abevm.Application {
+	t.Helper()
+	app, storage := openStakingTestChain(t, t.TempDir(), configured, contract)
 	t.Cleanup(func() { closeEVMOnlyTestApp(t, app, storage) })
 	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
 	return app
@@ -182,4 +197,76 @@ func TestEVMOnlyApplicationFailsTheBlockThatClosesAnEpochOnACorruptSnapshot(t *t
 // autobahnKey returns key as consensus reads it.
 func autobahnKey(key ed25519.PublicKey) types.PublicKey {
 	return utils.OrPanic1(types.PublicKeyFromBytes(key.Bytes()))
+}
+
+// signedStakingDelegateTx returns a raw transaction from key delegating amount to operator.
+func signedStakingDelegateTx(t *testing.T, key *ecdsa.PrivateKey, operator common.Address, amount *big.Int) []byte {
+	t.Helper()
+	data, err := staking.ABI.Pack(staking.DelegateMethod, operator)
+	require.NoError(t, err)
+	to := staking.Address
+	tx := ethtypes.NewTx(&ethtypes.LegacyTx{
+		GasPrice: big.NewInt(evmOnlyMinGasPrice),
+		Gas:      500_000,
+		To:       &to,
+		Value:    amount,
+		Data:     data,
+	})
+	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evmOnlyTestChainID)), key)
+	require.NoError(t, err)
+	raw, err := signed.MarshalBinary()
+	require.NoError(t, err)
+	return raw
+}
+
+// TestEVMOnlyApplicationKeepsAClosedEpochsCommitteeThroughAStakeChangeAndRestart pins that a
+// closed epoch's committee is the stake its close snapshotted, and that a restart after the close
+// keeps it, even though the stake the chain holds at the tip does not yet include the change.
+func TestEVMOnlyApplicationKeepsAClosedEpochsCommitteeThroughAStakeChangeAndRestart(t *testing.T) {
+	configuredKey := autobahnKey(ed25519.TestSecretKey([]byte("configured")).Public())
+	key1 := ed25519.TestSecretKey([]byte("validator-1")).Public()
+	key2 := ed25519.TestSecretKey([]byte("validator-2")).Public()
+	configured := abevm.CommitteeWeights{configuredKey: 1}
+	operator := common.HexToAddress("0xa1")
+	contract := utils.Some[precompiles.Contract](stakingGenesis{validators: []staking.GenesisValidator{
+		testGenesisValidator(common.HexToAddress("0xa2"), key2, 20),
+		testGenesisValidator(operator, key1, 30),
+	}})
+	// Block 4 is in epoch 1. Staking stages the delegation for epoch 2, so epoch 1's close at
+	// road 6 projects it into epoch 3's committee, and the bonded set only takes it at epoch 2's
+	// close at road 9.
+	delegator, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	delegate := signedStakingDelegateTx(t, delegator, operator, testSei(10))
+	staked := map[types.PublicKey]uint64{autobahnKey(key1): 30, autobahnKey(key2): 20}
+	delegated := map[types.PublicKey]uint64{autobahnKey(key1): 40, autobahnKey(key2): 20}
+
+	home := t.TempDir()
+	app, storage := openStakingTestChain(t, home, configured, contract)
+	closed := false
+	closeApp := func() {
+		if !closed {
+			closed = true
+			closeEVMOnlyTestApp(t, app, storage)
+		}
+	}
+	t.Cleanup(closeApp)
+	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
+	runEVMOnlyTestBlocks(t, app, 1, 3)
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 4, delegate))
+	runEVMOnlyTestBlocks(t, app, 5, 6)
+	require.Equal(t, delegated, committeeWeights(t, app, 3), "epoch 3 is derived at the close at road 6")
+	closeApp()
+
+	resumed, reopened := openStakingTestChain(t, home, configured, contract)
+	t.Cleanup(func() { closeEVMOnlyTestApp(t, resumed, reopened) })
+	require.Equal(t, staked, committeeWeights(t, resumed, 2))
+	require.Equal(t, delegated, committeeWeights(t, resumed, 3), "epoch 3 keeps the stake its close snapshotted after restart")
+	// The bonded set has not taken the delegation at the restart, so epoch 3 can only come from the snapshot.
+	out, err := precompileCall(t, resumed, staking.Address, staking.ABI, staking.ValidatorMethod, operator)
+	require.NoError(t, err)
+	live := *abi.ConvertType(out[0], new(staking.Validator)).(*staking.Validator)
+	require.Equal(t, testSei(30), live.Tokens, "the live stake after restart is the pre-delegation stake")
+	runEVMOnlyTestBlocks(t, resumed, 7, 9)
+	require.Equal(t, delegated, committeeWeights(t, resumed, 4), "epoch 4 is derived from the snapshot epoch 2's close takes")
 }
