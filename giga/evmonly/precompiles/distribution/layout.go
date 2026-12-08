@@ -2,7 +2,8 @@ package distribution
 
 import (
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
+
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 )
 
 // Address is the distribution precompile's address.
@@ -69,13 +70,4 @@ const (
 )
 
 // DistributionEscrow holds every validator's outstanding rewards.
-var DistributionEscrow = escrow("distribution")
-
-// FeeCollector is every block's coinbase, which receives the block's fees. It
-// is V2's coinbase, the EVM address of the fee_collector module account: a
-// CREATE address of the ecrecover precompile, which no key controls.
-var FeeCollector = crypto.CreateAddress(common.BytesToAddress([]byte{1}), 42)
-
-func escrow(name string) common.Address {
-	return common.BytesToAddress(crypto.Keccak256([]byte("sei.evmonly.escrow"), Address[:], []byte(name))[12:])
-}
+var DistributionEscrow = precompiles.Escrow(Address, "distribution")

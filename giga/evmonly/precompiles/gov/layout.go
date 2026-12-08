@@ -2,7 +2,8 @@ package gov
 
 import (
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
+
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 )
 
 // Address is the gov precompile's address.
@@ -68,6 +69,4 @@ var (
 )
 
 // DepositEscrow holds every deposit until its proposal settles.
-var DepositEscrow = common.BytesToAddress(crypto.Keccak256(
-	[]byte("sei.evmonly.escrow"), Address[:], []byte("deposit"),
-)[12:])
+var DepositEscrow = precompiles.Escrow(Address, "deposit")
