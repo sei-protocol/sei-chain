@@ -19,6 +19,8 @@ package evmrpc
 import (
 	"errors"
 	"fmt"
+	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"math/big"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -63,6 +65,7 @@ type jenv struct {
 	logs                   []*ethtypes.Log
 	seedLog                *ethtypes.Log
 	codeA, codeB           []byte
+	surplus0               sdk.Int // surplus at the build snapshot (the funding below it is −2^210; checks are relative to it)
 }
 
 func jAddr(i int) common.Address {
@@ -363,12 +366,12 @@ var jcells = map[string]*jcell{
 			if post {
 				want = int64(n)
 			}
-			if got := db.BenchSurplus(); got.Int64() != want {
-				return fmt.Errorf("surplus %s want %d (err %v)", got, want, db.Err())
+			if got := db.BenchSurplus().Sub(e.surplus0); !got.Equal(sdk.NewInt(want)) {
+				return fmt.Errorf("surplus delta %s want %d (err %v)", got, want, db.Err())
 			}
 			return nil
 		},
-		note: "SubBalance(1 wei) on a funded account: +1 surplus per entry (one-word deltas)",
+		note: "SubBalance(1 wei) on a funded account: +1 surplus per entry (one-word deltas); checked relative to the surplus at the build snapshot",
 	},
 	"surplus_cross": {
 		mut: func(e *jenv, db *state.DBImpl, i int) {
@@ -383,8 +386,8 @@ var jcells = map[string]*jcell{
 			if post && n%2 == 1 {
 				want = 5
 			}
-			if got := db.BenchSurplus(); got.Int64() != want {
-				return fmt.Errorf("surplus %s want %d (err %v)", got, want, db.Err())
+			if got := db.BenchSurplus().Sub(e.surplus0); !got.Equal(sdk.NewInt(want)) {
+				return fmt.Errorf("surplus delta %s want %d (err %v)", got, want, db.Err())
 			}
 			return nil
 		},
@@ -403,9 +406,18 @@ var jcells = map[string]*jcell{
 			if db.Err() != nil {
 				return fmt.Errorf("db err %v", db.Err())
 			}
-			s := db.BenchSurplus()
-			if !post && !s.IsZero() {
-				return fmt.Errorf("surplus %s want 0", s)
+			d := db.BenchSurplus().Sub(e.surplus0)
+			if !post && !d.IsZero() {
+				return fmt.Errorf("surplus delta %s want 0", d)
+			}
+			if post {
+				want := sdk.ZeroInt()
+				if n%2 == 1 {
+					want = sdk.NewIntFromBigInt(new(big.Int).Lsh(big.NewInt(1), 200))
+				}
+				if !d.Equal(want) {
+					return fmt.Errorf("surplus delta %s want %s", d, want)
+				}
 			}
 			return nil
 		},
@@ -466,6 +478,7 @@ func (api *BenchAPI) jbuild(c *jcell, e *jenv, n int, o benchExecOpts) (*jfixtur
 	}
 	if strings.HasPrefix(c.name, "surplus") {
 		db.AddBalance(e.one, new(uint256.Int).Lsh(uint256.NewInt(1), 210), tracing.BalanceChangeUnspecified) // funds for the deltas (below the snapshot)
+		e.surplus0 = db.BenchSurplus()
 	}
 	if c.prep != nil {
 		c.prep(e, db, n)
