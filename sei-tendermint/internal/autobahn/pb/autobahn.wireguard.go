@@ -15,10 +15,6 @@ func (*PublicKey) MaxSize() int {
 	return 34
 }
 
-func (*NodePublicKey) MaxSize() int {
-	return 34
-}
-
 func (*LaneID) MaxSize() int {
 	return 47
 }
@@ -230,11 +226,6 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.PublicKey.
 	runtime.MustRegister[*PublicKey](runtime.Schema{
-		1: {MaxCount: 1, MaxSize: 32},
-	})
-
-	// Register the wireguard.Schema generated for autobahn.NodePublicKey.
-	runtime.MustRegister[*NodePublicKey](runtime.Schema{
 		1: {MaxCount: 1, MaxSize: 32},
 	})
 

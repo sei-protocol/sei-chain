@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -56,20 +54,6 @@ func (k NodePublicKey) Bytes() []byte { return ed25519.PublicKey(k).Bytes() }
 
 // Public returns the public key of the node secret key.
 func (k NodeSecretKey) Public() NodePublicKey { return NodePublicKey(ed25519.SecretKey(k).Public()) }
-
-// NodePublicKeyConv is the protobuf converter for NodePublicKey.
-var NodePublicKeyConv = protoutils.Conv[NodePublicKey, *pb.NodePublicKey]{
-	Encode: func(k NodePublicKey) *pb.NodePublicKey {
-		return &pb.NodePublicKey{Ed25519: k.Bytes()}
-	},
-	Decode: func(p *pb.NodePublicKey) (NodePublicKey, error) {
-		k, err := ed25519.PublicKeyFromBytes(p.Ed25519)
-		if err != nil {
-			return NodePublicKey{}, fmt.Errorf("ed25519: %w", err)
-		}
-		return NodePublicKey(k), nil
-	},
-}
 
 // NodeChallengeSig is a signature by a node's p2p key over a connection's SessionKey.
 type NodeChallengeSig struct {

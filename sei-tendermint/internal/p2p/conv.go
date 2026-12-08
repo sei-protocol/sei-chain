@@ -6,6 +6,7 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -20,7 +21,7 @@ func NodePublicKeyFromString(s string) (NodePublicKey, error) {
 	return atypes.NodePublicKeyFromString(s)
 }
 
-var nodePublicKeyConv = atypes.NodePublicKeyConv
+var nodePublicKeyConv = giga.NodePublicKeyConv
 
 type handshakeMsg struct {
 	NodeAuth NodeChallengeSig

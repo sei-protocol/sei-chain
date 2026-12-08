@@ -62,15 +62,6 @@ message PublicKey {
   optional bytes ed25519 = 1 [(wireguard.max_size) = 32]; // required
 }
 
-// NodePublicKey is the public key of a node's p2p identity. It signs a connection's
-// SessionKey to authenticate the node on that connection.
-message NodePublicKey {
-  option (wireguard.sized) = true;
-  bytes ed25519 = 1 [(wireguard.max_size) = 32];
-  reserved 2, 3;
-  reserved "secp256k1", "sr25519";
-}
-
 // LaneID identifies a validator's lane for a continuous committee membership
 // period. joined is the EpochIndex in which the validator most recently joined.
 message LaneID {
