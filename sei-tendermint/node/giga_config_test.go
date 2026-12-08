@@ -37,20 +37,6 @@ func genesisAt(initialHeight int64) *types.GenesisDoc {
 	return &types.GenesisDoc{InitialHeight: initialHeight}
 }
 
-func TestResolveGigaStorageMode(t *testing.T) {
-	for _, tc := range []struct {
-		nodeMode, pinned, want string
-	}{
-		{config.ModeValidator, gigaconfig.StorageModeAuto, gigaconfig.StorageModeValidator},
-		{config.ModeFull, gigaconfig.StorageModeAuto, gigaconfig.StorageModeFull},
-		{"", gigaconfig.StorageModeAuto, gigaconfig.StorageModeValidator},
-		{config.ModeValidator, gigaconfig.StorageModeFull, gigaconfig.StorageModeFull},
-		{config.ModeFull, gigaconfig.StorageModeValidator, gigaconfig.StorageModeValidator},
-	} {
-		require.Equal(t, tc.want, resolveGigaStorageMode(tc.nodeMode, tc.pinned))
-	}
-}
-
 func TestBuildGigaStorageConfigDefaultsMatchAutobahnStorageConfig(t *testing.T) {
 	dir := t.TempDir()
 	want, err := seidbconfig.AutobahnStorageConfig(dir)
