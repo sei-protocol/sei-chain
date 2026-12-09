@@ -98,10 +98,6 @@ func InitializePrecompiles(
 	if err != nil {
 		return err
 	}
-	jsonp, err := json.NewPrecompile(keepers)
-	if err != nil {
-		return err
-	}
 	addrp, err := addr.NewPrecompile(keepers)
 	if err != nil {
 		return err
@@ -137,7 +133,6 @@ func InitializePrecompiles(
 
 	PrecompileNamesToInfo[bankp.GetName()] = PrecompileInfo{ABI: bankp.GetABI(), Address: bankp.Address()}
 	PrecompileNamesToInfo[wasmdp.GetName()] = PrecompileInfo{ABI: wasmdp.GetABI(), Address: wasmdp.Address()}
-	PrecompileNamesToInfo[jsonp.GetName()] = PrecompileInfo{ABI: jsonp.GetABI(), Address: jsonp.Address()}
 	PrecompileNamesToInfo[addrp.GetName()] = PrecompileInfo{ABI: addrp.GetABI(), Address: addrp.Address()}
 	PrecompileNamesToInfo[stakingp.GetName()] = PrecompileInfo{ABI: stakingp.GetABI(), Address: stakingp.Address()}
 	PrecompileNamesToInfo[govp.GetName()] = PrecompileInfo{ABI: govp.GetABI(), Address: govp.Address()}
