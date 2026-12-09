@@ -15,4 +15,3 @@ message HostPort {
   optional string hostname = 1 [(wireguard.max_size) = 253]; // required
   optional uint32 port = 2; // required
 }
-
