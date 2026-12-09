@@ -43,11 +43,15 @@ type GigaRouterCommon struct {
 	poolInCommittee *giga.Pool[atypes.PublicKey, rpc.Server[giga.API]]
 	poolOut         *giga.Pool[atypes.PublicKey, rpc.Client[giga.API]]
 	proxies         utils.RWMutex[map[atypes.PublicKey]*ethrpc.Client]
-	validatorKey    utils.Option[atypes.PublicKey]
-	mempool         utils.Option[*producer.State]
-	signer          *abevm.Signer
-	gigaSpec        gigaHandshakeSpec
-	selfAddr        utils.Option[NodeAddress]
+	// laneRings returns the laneRing that evmProxy uses for each committee. It is
+	// None on a validator, which admits every EVM tx into its own mempool.
+	laneRings      utils.Option[*laneRingCache]
+	validatorKey   utils.Option[atypes.PublicKey]
+	mempool        utils.Option[*producer.State]
+	signer         *abevm.Signer
+	gigaSpec       gigaHandshakeSpec
+	selfAddr       utils.Option[NodeAddress]
+	validatorAddrs *giga.ValidatorAddrs
 
 	// inboundFullnodeCount tracks inbound connections currently served the
 	// block-sync subset. Persistent and block-sync peers do not consume it.
@@ -167,16 +171,16 @@ func RestoreProofFile(psd string) string {
 }
 
 // dialAndRunConn dials a peer, handshakes as a SeiGiga connection,
-// registers the rpc client in poolOut, and runs runClient for the
-// connection's lifetime. It verifies the p2p node key against the selected
-// address, requires a validator claim for expectedValidatorKey, and registers
-// the client under that validator.
+// registers the rpc client in poolOut, and runs runClient with the peer's
+// validator handshake for the connection's lifetime. It verifies the p2p node
+// key against the selected address, requires a validator claim for
+// expectedValidatorKey, and registers the client under that validator.
 func (r *GigaRouterCommon) dialAndRunConn(
 	ctx context.Context,
 	expectedValidatorKey atypes.PublicKey,
 	expectedNodeKey NodePublicKey,
 	hp tcp.HostPort,
-	runClient func(ctx context.Context, client rpc.Client[giga.API]) error,
+	runClient func(ctx context.Context, client rpc.Client[giga.API], validator validatorHandshake) error,
 ) error {
 	addrs, err := hp.Resolve(ctx)
 	if err != nil {
@@ -192,11 +196,14 @@ func (r *GigaRouterCommon) dialAndRunConn(
 		}
 		s.SpawnBg(func() error { return tcpConn.Run(ctx) })
 		hConn, err := utils.WithOptTimeout1(ctx, r.cfg.HandshakeTimeout, func(ctx context.Context) (*handshakedConn, error) {
+			gigaSpec := r.gigaSpec
+			gigaSpec.ExpectedNodeKey = utils.Some(expectedNodeKey)
+			gigaSpec.ExpectedValidator = utils.Some(expectedValidatorKey)
 			return handshake(ctx, tcpConn, handshakeSpec{
 				NodeKey:  r.key,
 				IsServer: false,
 				SelfAddr: r.selfAddr,
-				Giga:     utils.Some(r.gigaSpec),
+				Giga:     utils.Some(gigaSpec),
 			})
 		})
 		if err != nil {
@@ -221,11 +228,10 @@ func (r *GigaRouterCommon) dialAndRunConn(
 		return r.poolOut.InsertAndRun(ctx, expectedValidatorKey, client, func(ctx context.Context) error {
 			return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 				s.Spawn(func() error { return client.Run(ctx, hConn.conn) })
-				s.Spawn(func() error { return r.runEvmProxy(ctx, validator) })
 				Global.gigaNewConnsAt("out").Add(1)
 				Global.gigaConnsAt("out").Add(1)
 				defer Global.gigaConnsAt("out").Add(-1)
-				return runClient(ctx, client)
+				return runClient(ctx, client, validator)
 			})
 		})
 	})
@@ -234,77 +240,57 @@ func (r *GigaRouterCommon) dialAndRunConn(
 // committeeMemberTask is work for one reachable committee member. It must run
 // until ctx is cancelled; otherwise it is not restarted while the member stays
 // in the committee.
-type committeeMemberTask func(ctx context.Context, validator atypes.PublicKey, addr GigaNodeAddr) error
+type committeeMemberTask func(ctx context.Context, validator atypes.PublicKey, addr atypes.ValidatorAddr) error
 
-// memberSession is a committee member's cancellable task session.
-type memberSession struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	addr   GigaNodeAddr
+// validatorAddr returns the dial address of a validator: the configured address if its node is a
+// persistent peer, otherwise the gossiped address, otherwise the configured address.
+func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (atypes.ValidatorAddr, bool) {
+	configured, hasConfigured := r.cfg.ValidatorAddrs[validator]
+	if hasConfigured {
+		// The operator pinned a persistent peer by node ID, so its address stands even when the
+		// validator announces another.
+		if _, persistent := r.cfg.PersistentPeerIDs[giga.NodeIDOf(configured.NodeKey)]; persistent {
+			return configured, true
+		}
+	}
+	if addr, ok := r.validatorAddrs.Addr(validator); ok {
+		return atypes.ValidatorAddr{NodeKey: addr.NodeKey, HostPort: addr.HostPort}, true
+	}
+	return configured, hasConfigured
 }
 
-// validatorAddr returns the configured address for a validator.
-func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAddr, bool) {
-	addr, ok := r.cfg.ValidatorAddrs[validator]
-	return addr, ok
+// memberEpochs returns the epochs of anchor whose members runPerCommitteeMember serves.
+func memberEpochs(anchor data.Anchor, currentCommitteeOnly bool) []*atypes.Epoch {
+	if currentCommitteeOnly {
+		return []*atypes.Epoch{anchor.NextHeightEpoch()}
+	}
+	return anchor.Epochs[:]
 }
 
-// inAnchorEpochs reports whether validator is a member of an epoch Anchor holds.
-func inAnchorEpochs(anchor data.Anchor, validator atypes.PublicKey) bool {
-	for _, ep := range anchor.Epochs {
-		if ep.Committee().HasReplica(validator) {
-			return true
+// hasLane reports whether any epoch in epochs includes lane.
+func hasLane(epochs []*atypes.Epoch, lane atypes.LaneID) bool {
+	for _, ep := range epochs {
+		if ep == nil || !ep.Committee().HasReplica(lane.Validator) {
+			continue
+		}
+		for l := range ep.Committee().Lanes().All() {
+			if l == lane {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// stopStaleSessions stops sessions for validators outside epochs or dialing an
-// address that is no longer current.
-func (r *GigaRouterCommon) stopStaleSessions(
-	ctx context.Context,
-	live map[atypes.PublicKey]*memberSession,
-	epochs []*atypes.Epoch,
-) error {
-	kept := func(validator atypes.PublicKey) bool {
-		for _, ep := range epochs {
-			if ep.Committee().HasReplica(validator) {
-				return true
-			}
-		}
-		return false
-	}
-	var stale []*memberSession
-	// Cancel every stale session before waiting for any of them.
-	for validator, session := range live {
-		if kept(validator) {
-			if addr, ok := r.validatorAddr(validator); ok && session.addr == addr {
-				continue
-			}
-		}
-		session.cancel()
-		stale = append(stale, session)
-		delete(live, validator)
-	}
-	for _, session := range stale {
-		if _, _, err := utils.RecvOrClosed(ctx, session.done); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // runPerCommitteeMember runs tasks for each reachable member of the Anchor
 // epochs, or of the commit epoch when currentCommitteeOnly is set.
 func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
+	type memberRunner struct {
+		cancel context.CancelFunc
+		done   chan struct{}
+	}
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		live := map[atypes.PublicKey]*memberSession{}
-		// End all sessions before the scope waits for them.
-		defer func() {
-			for _, session := range live {
-				session.cancel()
-			}
-		}()
+		spawned := map[atypes.LaneID]memberRunner{}
 		// Anchor is republished on every persist batch, so the wait compares
 		// the epoch indices it depends on rather than the Anchor value.
 		epochOf := func(a data.Anchor) atypes.EpochIndex { return a.Epochs[0].EpochIndex() }
@@ -315,47 +301,120 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 			// A member of Epochs[0] may hold the only copy of a lane block, or of
 			// the headers a CommitQC needs. Epochs[1] is the next committee while
 			// the commit epoch is Epochs[0].
-			epochs := anchor.Epochs[:]
-			if currentCommitteeOnly {
-				epochs = []*atypes.Epoch{commitEpoch}
+			epochs := memberEpochs(anchor, currentCommitteeOnly)
+			// Gossiped addresses are kept only for Anchor members, so entries for
+			// departed members are dropped even when no session was ever started.
+			r.validatorAddrs.DropNonMembers()
+			var departing []memberRunner
+			for lane, runner := range spawned {
+				if !hasLane(epochs, lane) {
+					runner.cancel()
+					departing = append(departing, runner)
+					delete(spawned, lane)
+				}
 			}
-			if err := r.stopStaleSessions(ctx, live, epochs); err != nil {
-				return err
+			for _, runner := range departing {
+				<-runner.done
 			}
 			for _, ep := range epochs {
 				for lane := range ep.Committee().Lanes().All() {
-					validator := lane.Validator
-					if _, ok := live[validator]; ok {
+					if _, ok := spawned[lane]; ok {
 						continue
 					}
-					addr, ok := r.validatorAddr(validator)
-					if !ok {
-						logger.Error("committee member has no configured address; not dialing", "validator", validator)
-						continue
-					}
-					taskCtx, cancel := context.WithCancel(ctx)
+					laneCtx, cancel := context.WithCancel(ctx)
 					done := make(chan struct{})
-					live[validator] = &memberSession{cancel: cancel, done: done, addr: addr}
-					s.SpawnNamed(addr.String(), func() error {
+					spawned[lane] = memberRunner{cancel: cancel, done: done}
+					s.SpawnNamed(lane.Validator.String(), func() error {
 						defer close(done)
-						return utils.IgnoreCancel(scope.Run(taskCtx, func(ctx context.Context, ms scope.Scope) error {
-							for _, task := range tasks {
-								ms.Spawn(func() error { return task(ctx, validator, addr) })
-							}
-							return nil
-						}))
+						defer cancel()
+						return r.runCommitteeMember(laneCtx, lane, currentCommitteeOnly, tasks...)
 					})
 				}
 			}
-			if err := utils.WaitAny(ctx, func() bool {
-				return r.data.Anchor().Load().NextHeightEpoch().EpochIndex() != commitEpoch.EpochIndex() ||
-					epochOf(r.data.Anchor().Load()) != epochOf(anchor)
-			}, r.data.Anchor()); err != nil {
+			if _, err := r.data.Anchor().Wait(ctx, func(a data.Anchor) bool {
+				return a.NextHeightEpoch().EpochIndex() != commitEpoch.EpochIndex() ||
+					epochOf(a) != epochOf(anchor)
+			}); err != nil {
 				return err
 			}
 		}
 		return ctx.Err()
 	})
+}
+
+// runCommitteeMember runs tasks for lane until ctx is canceled or lane leaves the
+// served epochs, restarting tasks when the member's dial address changes and
+// pacing restarts by DialInterval.
+func (r *GigaRouterCommon) runCommitteeMember(ctx context.Context, lane atypes.LaneID, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
+	addrSub := r.validatorAddrs.Subscribe()
+	var nextStart time.Time
+	unaddressedLogged := false
+	// The pass cancels ctx when lane leaves, but only after it observes the
+	// Anchor change. Checking membership here stops a dial in that gap.
+	inEpochs := func() bool {
+		return hasLane(memberEpochs(r.data.Anchor().Load(), currentCommitteeOnly), lane)
+	}
+	for ctx.Err() == nil {
+		if !inEpochs() {
+			return nil
+		}
+		addr, ok := r.validatorAddr(lane.Validator)
+		if !ok {
+			if !unaddressedLogged {
+				logger.Warn("committee member has no known address; not dialing yet", "validator", lane.Validator)
+				unaddressedLogged = true
+			}
+			if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+				_, ok := r.validatorAddr(lane.Validator)
+				return ok
+			}); err != nil {
+				return utils.IgnoreCancel(err)
+			}
+			continue
+		}
+		unaddressedLogged = false
+		if err := utils.SleepUntil(ctx, nextStart); err != nil {
+			return utils.IgnoreCancel(err)
+		}
+		if !inEpochs() {
+			return nil
+		}
+		// Re-read the address after sleeping so rapid flips settle on the latest one.
+		addr, ok = r.validatorAddr(lane.Validator)
+		if !ok {
+			continue
+		}
+		nextStart = time.Now().Add(r.cfg.DialInterval)
+		addrChanged := false
+		if err := utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, ms scope.Scope) error {
+			ms.SpawnBg(func() error {
+				if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+					cur, ok := r.validatorAddr(lane.Validator)
+					return !ok || cur != addr
+				}); err != nil {
+					return err
+				}
+				addrChanged = true
+				ms.Cancel(nil)
+				return nil
+			})
+			for _, task := range tasks {
+				ms.Spawn(func() error { return task(ctx, lane.Validator, addr) })
+			}
+			return nil
+		})); err != nil {
+			return err
+		}
+		if !addrChanged {
+			if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+				cur, ok := r.validatorAddr(lane.Validator)
+				return !ok || cur != addr
+			}); err != nil {
+				return utils.IgnoreCancel(err)
+			}
+		}
+	}
+	return nil
 }
 
 // runUntilMembershipChange runs f until validator leaves all Anchor epochs.
@@ -368,7 +427,7 @@ func (r *GigaRouterCommon) runUntilMembershipChange(
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error {
 			if _, err := r.data.Anchor().Wait(ctx, func(anchor data.Anchor) bool {
-				return !inAnchorEpochs(anchor, validator)
+				return !giga.InAnchor(anchor, validator)
 			}); err != nil {
 				return utils.IgnoreCancel(err)
 			}
@@ -386,7 +445,7 @@ func (r *GigaRouterCommon) runInboundConn(ctx context.Context, hConn *handshaked
 	if !ok {
 		return fmt.Errorf("not a SeiGiga connection")
 	}
-	if validator, ok := gigaHS.Validator.Get(); ok && inAnchorEpochs(r.data.Anchor().Load(), validator.auth.Key()) {
+	if validator, ok := gigaHS.Validator.Get(); ok && giga.InAnchor(r.data.Anchor().Load(), validator.auth.Key()) {
 		return r.runInboundValidator(ctx, hConn, validator)
 	}
 	return r.runInboundFullnode(ctx, hConn)
@@ -397,7 +456,7 @@ func (r *GigaRouterCommon) runInboundFullnode(ctx context.Context, hConn *handsh
 	server := rpc.NewServer[giga.API]()
 	// Acquired before InsertAndRun, which evicts any live connection for this key.
 	// A persistent or block-sync peer does not consume the cap.
-	if _, skip := r.cfg.PersistentPeerIDs[key.NodeID()]; !skip {
+	if _, skip := r.cfg.PersistentPeerIDs[giga.NodeIDOf(key)]; !skip {
 		for count := range r.inboundFullnodeCount.Lock() {
 			if *count >= r.inboundFullnodeCap {
 				return fmt.Errorf("%w (%d)", errInboundFullnodeLimit, r.inboundFullnodeCap)

@@ -61,7 +61,7 @@ chain binary embeds), so specs can never drift from the deployed interface.
 | auth (0x…100D) | `precompiles/auth.spec.ts` |
 | authz (0x…100E) | `precompiles/authz.spec.ts` (retirement assertion) |
 | evidence (0x…100F) | `precompiles/evidence.spec.ts` |
-| p256 (0x…1011) | `precompiles/p256.spec.ts` |
+| p256 (0x…1011) | `precompiles/p256.spec.ts` (retirement assertion) |
 | mint (0x…1012) | `precompiles/mint.spec.ts` |
 | params (0x…1013) | `precompiles/params.spec.ts` |
 | slashing (0x…1014) | `precompiles/slashing.spec.ts` |
@@ -76,7 +76,7 @@ unregistered feegrant precompile (0x…1010) are out of scope.
 Hard-won facts encoded in these specs (read before writing a new one):
 
 - **Exact Go error strings never reach `eth_call`** — precompile errors are
-  rewritten to a bare `execution reverted` (the oracle and authz retirement
+  rewritten to a bare `execution reverted` (the oracle, authz and p256 retirement
   errors are the exceptions, carrying real `Error(string)` data). To assert an exact
   string, mine a failing tx with an explicit `gasLimit` and read it back via
   the `eth_getVMError` RPC (`expectVmError` in `utils/precompileUtils.ts`).

@@ -459,7 +459,7 @@ func (k *Keeper) getBlockTestBlockCtx(ctx sdk.Context) (*vm.BlockContext, error)
 	if header.BaseFee != nil {
 		baseFee = new(big.Int).Set(header.BaseFee)
 	}
-	chainConfig := types.DefaultChainConfig().EthereumConfig(k.ChainID(ctx))
+	chainConfig := k.EthereumConfig(ctx)
 	blobBaseFee = eip4844.CalcBlobFee(chainConfig, header)
 	if header.Difficulty.Cmp(common.Big0) == 0 {
 		random = &header.MixDigest
