@@ -1,120 +1,268 @@
 {
   "storage": [
     {
-      "astId": 99,
-      "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+      "astId": 63,
+      "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
       "label": "gov",
       "offset": 0,
       "slot": "0",
-      "type": "t_struct(Gov)96_storage"
+      "type": "t_struct(Gov)28_storage"
+    },
+    {
+      "astId": 66,
+      "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+      "label": "staking",
+      "offset": 0,
+      "slot": "16",
+      "type": "t_struct(Staking)46_storage"
+    },
+    {
+      "astId": 69,
+      "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+      "label": "evm",
+      "offset": 0,
+      "slot": "27",
+      "type": "t_struct(EVM)60_storage"
     }
   ],
   "types": {
+    "t_array(t_uint256)6_storage": {
+      "base": "t_uint256",
+      "encoding": "inplace",
+      "label": "uint256[6]",
+      "numberOfBytes": "192"
+    },
+    "t_array(t_uint256)7_storage": {
+      "base": "t_uint256",
+      "encoding": "inplace",
+      "label": "uint256[7]",
+      "numberOfBytes": "224"
+    },
     "t_array(t_uint256)8_storage": {
+      "base": "t_uint256",
       "encoding": "inplace",
       "label": "uint256[8]",
-      "numberOfBytes": "256",
-      "base": "t_uint256"
+      "numberOfBytes": "256"
     },
-    "t_struct(Gov)96_storage": {
+    "t_bool": {
       "encoding": "inplace",
-      "label": "struct ParamsStorage.Gov",
-      "numberOfBytes": "512",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_struct(EVM)60_storage": {
+      "encoding": "inplace",
+      "label": "struct ParamsStorage.EVM",
       "members": [
         {
-          "astId": 73,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 49,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "maxDynamicBaseFeeUpwardAdjustment",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 51,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "maxDynamicBaseFeeDownwardAdjustment",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 53,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "minFeePerGas",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 55,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "baseFeeLag",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 59,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "__gap",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_array(t_uint256)6_storage"
+        }
+      ],
+      "numberOfBytes": "320"
+    },
+    "t_struct(Gov)28_storage": {
+      "encoding": "inplace",
+      "label": "struct ParamsStorage.Gov",
+      "members": [
+        {
+          "astId": 5,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "maxDepositPeriod",
           "offset": 0,
           "slot": "0",
           "type": "t_uint64"
         },
         {
-          "astId": 75,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 7,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "votingPeriod",
           "offset": 8,
           "slot": "0",
           "type": "t_uint64"
         },
         {
-          "astId": 77,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 9,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "expeditedVotingPeriod",
           "offset": 16,
           "slot": "0",
           "type": "t_uint64"
         },
         {
-          "astId": 79,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 11,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "minDeposit",
           "offset": 0,
           "slot": "1",
           "type": "t_uint256"
         },
         {
-          "astId": 81,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 13,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "minExpeditedDeposit",
           "offset": 0,
           "slot": "2",
           "type": "t_uint256"
         },
         {
-          "astId": 83,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 15,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "quorum",
           "offset": 0,
           "slot": "3",
           "type": "t_uint256"
         },
         {
-          "astId": 85,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 17,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "threshold",
           "offset": 0,
           "slot": "4",
           "type": "t_uint256"
         },
         {
-          "astId": 87,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 19,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "vetoThreshold",
           "offset": 0,
           "slot": "5",
           "type": "t_uint256"
         },
         {
-          "astId": 89,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 21,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "expeditedQuorum",
           "offset": 0,
           "slot": "6",
           "type": "t_uint256"
         },
         {
-          "astId": 91,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 23,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "expeditedThreshold",
           "offset": 0,
           "slot": "7",
           "type": "t_uint256"
         },
         {
-          "astId": 95,
-          "contract": "src/storage/ParamsStorage.sol:ParamsStorage",
+          "astId": 27,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
           "label": "__gap",
           "offset": 0,
           "slot": "8",
           "type": "t_array(t_uint256)8_storage"
         }
-      ]
+      ],
+      "numberOfBytes": "512"
+    },
+    "t_struct(Staking)46_storage": {
+      "encoding": "inplace",
+      "label": "struct ParamsStorage.Staking",
+      "members": [
+        {
+          "astId": 31,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "unbondingTime",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 33,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "maxValidators",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 35,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "maxEntries",
+          "offset": 12,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 37,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "maxVotingPowerRatio",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 39,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "maxVotingPowerEnforcementThreshold",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 41,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "createValidatorEnabled",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_bool"
+        },
+        {
+          "astId": 45,
+          "contract": "giga-storage/ParamsStorage.sol:ParamsStorage",
+          "label": "__gap",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_array(t_uint256)7_storage"
+        }
+      ],
+      "numberOfBytes": "352"
     },
     "t_uint256": {
       "encoding": "inplace",
       "label": "uint256",
       "numberOfBytes": "32"
+    },
+    "t_uint32": {
+      "encoding": "inplace",
+      "label": "uint32",
+      "numberOfBytes": "4"
     },
     "t_uint64": {
       "encoding": "inplace",

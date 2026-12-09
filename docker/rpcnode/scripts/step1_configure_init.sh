@@ -102,7 +102,7 @@ fi
 # Generate Autobahn (GigaRouter) config when the validators are running
 # Autobahn consensus. The RPC node uses mode = "full" (see config.toml),
 # which makes it an fullnode autobahn participant — loads the committee
-# for routing only and forwards eth_sendRawTransaction to the shard owner.
+# for routing only and forwards eth_sendRawTransaction to the lane of its sender.
 # Reuse the validator node directories under build/generated/ (mounted
 # into the container) so the committee description matches the cluster.
 AUTOBAHN=${AUTOBAHN:-false}
@@ -120,10 +120,11 @@ if [ "$AUTOBAHN" = "true" ]; then
   done
 
   # Wait for each validator dir to be fully populated. gen-autobahn-config
-  # reads validator_pubkey, node_pubkey, autobahn_address, evmrpc_url and,
-  # with EVM governance, evm_voter; the rpc container can be spawned in
+  # reads validator_pubkey, node_pubkey, autobahn_address, with EVM
+  # governance evm_voter, and with EVM staking evm_stake_operator; the rpc
+  # container can be spawned in
   # parallel with the cluster, so any of these may not yet exist. Poll up to
-  # 5 minutes for evmrpc_url.txt (the file each validator step writes last).
+  # 5 minutes for evmrpc_url.txt, used only as the readiness marker written last.
   for d in $NODE_DIRS; do
     i=0
     while [ ! -f "$d/evmrpc_url.txt" ] && [ "$i" -lt 300 ]; do
@@ -140,7 +141,26 @@ if [ "$AUTOBAHN" = "true" ]; then
   if [ -n "$EVM_GOVERNANCE_VOTING_PERIOD" ]; then
     GOVERNANCE_FLAGS="--evm-governance-voting-period $EVM_GOVERNANCE_VOTING_PERIOD"
   fi
-  seid tendermint gen-autobahn-config $NODE_DIRS $GOVERNANCE_FLAGS --output "$AUTOBAHN_CONFIG"
+  # EVM staking needs EVM governance, and reads each node's evm_stake_operator.txt.
+  if [ -n "$EVM_STAKING_SELF_DELEGATION_SEI" ]; then
+    GOVERNANCE_FLAGS="$GOVERNANCE_FLAGS --evm-staking-self-delegation-sei $EVM_STAKING_SELF_DELEGATION_SEI"
+  fi
+  # contracts/test/lib.js and integration_test/autobahn sign for this EVM chain ID.
+  # EVM_ALLOC is the genesis accounts JSON; EVM_PREINSTALLS picks the standard
+  # contracts added to it, defaulting to all of them when EVM_ALLOC funds an
+  # account and none otherwise.
+  ALLOC_FLAGS=""
+  if [ -n "$EVM_ALLOC" ]; then
+    EVM_ALLOC_FILE="$HOME/.sei/config/evm_alloc.json"
+    printf '%s' "$EVM_ALLOC" > "$EVM_ALLOC_FILE"
+    ALLOC_FLAGS="--evm-alloc $EVM_ALLOC_FILE"
+  fi
+  if [ -n "$EVM_PREINSTALLS" ]; then
+    ALLOC_FLAGS="$ALLOC_FLAGS --evm-preinstalls $EVM_PREINSTALLS"
+  fi
+  seid tendermint gen-autobahn-config $NODE_DIRS $GOVERNANCE_FLAGS $ALLOC_FLAGS --evm-chain-id 713700 --output "$AUTOBAHN_CONFIG" ||
+    { echo "ERROR: gen-autobahn-config failed" >&2; exit 1; }
+  sed -i '/^\[giga\.storage\]/,/^\[/ s/^block_db_retention = .*/block_db_retention = "30s"/' ~/.sei/config/app.toml
   # Inject autobahn-config-file as a top-level key in config.toml. It must
   # precede any [section] header so the TOML parser sees it at root scope.
   if grep -q "autobahn-config-file" ~/.sei/config/config.toml; then

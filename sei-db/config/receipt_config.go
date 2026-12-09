@@ -80,7 +80,7 @@ type ReceiptStoreConfig struct {
 	// constructs the collector, since it is only correct when this store is registered with a
 	// running one.
 	//
-	// Only the littidx backend supports it; newReceiptBackend rejects it on pebbledb.
+	// Only the littidx backend supports it; pebble.NewReceiptStore rejects it.
 	ExternalPruning bool `mapstructure:"-"`
 
 	// EnableReadWriteMetrics emits estimated read/write counters for Pebble-backed receipt storage.
@@ -94,6 +94,15 @@ type ReceiptStoreConfig struct {
 	// process that serves a metrics endpoint. Only the littidx backend reads it.
 	LittMetricsEnabled bool `mapstructure:"-"`
 
+	// LittWriteCacheSize is the size in bytes of the littidx backend's write cache for receipts, which holds
+	// recently written values. 0 disables it. Like LittMetricsEnabled it is not read from the receipt-store config.
+	// A node sets it in write_cache_size_hack.go, a short-term hack until the config framework is overhauled.
+	LittWriteCacheSize uint64 `mapstructure:"-"`
+
+	// LittReadCacheSize is the size in bytes of the littidx backend's read cache for receipts, which holds recently
+	// read values. 0 disables it. Like LittMetricsEnabled it is not read from the receipt-store config.
+	LittReadCacheSize uint64 `mapstructure:"-"`
+
 	// LogFilterParallelism bounds how many blocks a single eth_getLogs query
 	// scans concurrently in the littidx backend; per-block tag scans and litt
 	// body reads are independent, so a range fans across this many workers.
@@ -102,7 +111,8 @@ type ReceiptStoreConfig struct {
 	LogFilterParallelism int `mapstructure:"log-filter-parallelism"`
 
 	// RewardPercentiles is the set of gas-weighted eth_feeHistory reward percentiles stored per
-	// block ([0, 100], no duplicates). littidx only; empty defaults to gigareceipt.DefaultRewardPercentiles.
+	// block ([0, 100], no duplicates). littidx only; empty defaults to DefaultRewardPercentiles
+	// in sei-db/receipt_db/metrics.
 	RewardPercentiles []float64 `mapstructure:"rs-reward-percentiles"`
 }
 

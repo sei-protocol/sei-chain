@@ -4,28 +4,43 @@ import (
 	"context"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 )
 
-// openManager opens a manager over a fresh home directory, applying tweak to the default config
-// first. It registers the Close, so a leaked file lock fails the test that took it.
-func openManager(t *testing.T, tweak func(*config.GigaStorageConfig)) (*GigaStorageManager, *config.GigaStorageConfig) {
+// newHome returns the default config of a fresh home directory, with tweak applied to it.
+func newHome(t *testing.T, tweak func(*config.GigaStorageConfig)) *config.GigaStorageConfig {
 	t.Helper()
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 	if tweak != nil {
 		tweak(cfg)
 	}
+	return cfg
+}
+
+// startManager opens a manager over cfg. It registers the Close, so a leaked file lock fails the test that took it.
+func startManager(t *testing.T, cfg *config.GigaStorageConfig) *GigaStorageManager {
+	t.Helper()
 	manager, err := NewGigaStorageManager(context.Background(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
-	return manager, cfg
+	return manager
+}
+
+// openManager opens a manager over a fresh home directory, applying tweak to the default config first.
+func openManager(t *testing.T, tweak func(*config.GigaStorageConfig)) (*GigaStorageManager, *config.GigaStorageConfig) {
+	t.Helper()
+	cfg := newHome(t, tweak)
+	return startManager(t, cfg), cfg
 }
 
 // TestOpenFreshHome covers the shape a node boots into on a new home directory: every store
@@ -33,17 +48,11 @@ func openManager(t *testing.T, tweak func(*config.GigaStorageConfig)) (*GigaStor
 func TestOpenFreshHome(t *testing.T) {
 	manager, _ := openManager(t, nil)
 
-	require.NotNil(t, manager.BlockStore())
 	require.NotNil(t, manager.ReceiptDB())
-	require.NotNil(t, manager.StateWAL())
-	require.NotNil(t, manager.SC())
-	require.NotNil(t, manager.StateDB())
-	require.NotNil(t, manager.SS())
+	require.NotNil(t, historicalStateDB(manager))
 
-	scVersion, err := manager.SC().GetLatestVersion()
-	require.NoError(t, err)
-	require.Zero(t, scVersion)
-	require.Zero(t, manager.SS().GetLatestVersion())
+	require.Zero(t, manager.StateDB().LiveStateDB().Version())
+	require.Zero(t, historicalStateDB(manager).GetLatestVersion())
 	require.Zero(t, manager.ReceiptDB().LatestVersion())
 }
 
@@ -55,19 +64,8 @@ func TestOpenFreshHome(t *testing.T) {
 func TestOpenLoadsTheCommitStore(t *testing.T) {
 	manager, _ := openManager(t, nil)
 
-	version, err := manager.SC().GetLatestVersion()
-	require.NoError(t, err)
-	require.Zero(t, version, "a fresh home is at genesis, but the version must be readable")
-	require.NotNil(t, manager.SC().Name(), "a loaded store answers as a prunable store")
-}
-
-// TestCheckpointScheduleCoversBothHalvesOfState pins that the schedule is started for SC and that the
-// undo-log state store joins the same prune cycle.
-func TestCheckpointScheduleCoversBothHalvesOfState(t *testing.T) {
-	manager, _ := openManager(t, nil)
-
-	require.NotNil(t, manager.StateDB().CheckpointScheduler())
-	require.True(t, manager.SS().ExternalPruning())
+	require.Zero(t, manager.StateDB().LiveStateDB().Version(), "a fresh home is at genesis")
+	require.NotNil(t, manager.StateDB().LiveStateDB().Name(), "a loaded store answers as a prunable store")
 }
 
 // TestReceiptsDisabled pins that Enable is what decides whether the receipt store is opened at
@@ -78,33 +76,43 @@ func TestReceiptsDisabled(t *testing.T) {
 	})
 
 	require.Nil(t, manager.ReceiptDB())
-	require.NotNil(t, manager.SC())
-	require.NotNil(t, manager.StateDB())
-	require.NotNil(t, manager.SS())
+	require.NotNil(t, historicalStateDB(manager))
 }
 
 // TestReceiptsDisabledRefusesAStoreWithHistory pins that a node cannot run with receipts disabled while
 // its receipt store still holds receipts. Re-enabling them later would converge every store on that
 // store's stale head, so the transition is refused up front for the operator to clear the directory.
 func TestReceiptsDisabledRefusesAStoreWithHistory(t *testing.T) {
-	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
-	require.NoError(t, err)
-	first, err := NewGigaStorageManager(t.Context(), cfg)
-	require.NoError(t, err)
-	writeReceipts(t, first, 2)
-	require.Eventually(t, func() bool { return first.ReceiptDB().LatestVersion() == 2 },
-		5*time.Second, 10*time.Millisecond)
-	require.NoError(t, first.Close())
+	cfg := newHome(t, nil)
+	writeReceipts(t, cfg, 2)
 
 	cfg.ReceiptDBConfig.Enable = false
-	_, err = NewGigaStorageManager(t.Context(), cfg)
+	_, err := NewGigaStorageManager(t.Context(), cfg)
 	require.ErrorIs(t, err, ErrReceiptStoreDisabledWithHistory)
 
 	// The refusal releases everything it opened: the same home opens once receipts are enabled again.
 	cfg.ReceiptDBConfig.Enable = true
+	second := startManager(t, cfg)
+	require.Zero(t, second.ReceiptDB().LatestVersion(), "receipts written with no state roll back to block 0")
+}
+
+// TestHistoricalStateDBDisabledRefusesAStoreWithHistory pins that a node cannot run with the historical
+// state DB disabled while its directory holds anything. Re-enabling it later would converge every store on
+// that store's stale head, so the transition is refused up front for the operator to clear the directory.
+func TestHistoricalStateDBDisabledRefusesAStoreWithHistory(t *testing.T) {
+	cfg := newHome(t, nil)
+	writeState(t, cfg, 2)
+	writeAppHashes(t, cfg, 2)
+
+	cfg.SSConfig.Enable = false
+	_, err := NewGigaStorageManager(t.Context(), cfg)
+	require.ErrorContains(t, err, cfg.SSConfig.EVMDBDirectory)
+
+	// The refusal releases everything it opened: the same home opens once the store is enabled again.
+	cfg.SSConfig.Enable = true
 	second, err := NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
-	require.Equal(t, int64(2), second.ReceiptDB().LatestVersion())
+	require.Equal(t, int64(2), historicalStateDB(second).GetLatestVersion())
 	require.NoError(t, second.Close())
 }
 
@@ -113,6 +121,7 @@ func TestReceiptsDisabledRefusesAStoreWithHistory(t *testing.T) {
 func TestReceiptsDisabledTakesAnEmptyStore(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 	first, err := NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
 	require.NoError(t, first.Close())
@@ -131,18 +140,15 @@ func TestStateStoreDisabled(t *testing.T) {
 		cfg.SSConfig.Enable = false
 	})
 
-	require.Nil(t, manager.SS())
-	require.NotNil(t, manager.SC())
-	require.NotNil(t, manager.StateDB())
-	require.NotNil(t, manager.BlockStore())
+	require.Nil(t, historicalStateDB(manager))
 	require.NotNil(t, manager.ReceiptDB())
 
 	require.NotNil(t, manager.StateDB().CheckpointScheduler(),
 		"SC still needs the schedule that replaces its own interval")
-	require.True(t, manager.SC().ExternalPruning())
+	require.True(t, manager.StateDB().LiveStateDB().ExternalPruning())
 
 	names := make([]string, 0, 5)
-	for _, store := range manager.prunableStores() {
+	for _, store := range managerPrunableStores(manager) {
 		names = append(names, store.Name())
 	}
 	require.Equal(t, []string{"FlatKV", "StateWAL", "ReceiptDB", "BlockDB", "AppHashVault"}, names,
@@ -157,7 +163,7 @@ func TestStateStoreDisabledNeedsNoEVMDirectory(t *testing.T) {
 		cfg.SSConfig.EVMDBDirectory = ""
 	})
 
-	require.Nil(t, manager.SS())
+	require.Nil(t, historicalStateDB(manager))
 }
 
 // TestReopenAfterClose proves Close releases what the next open needs. SC holds a file lock and
@@ -166,6 +172,7 @@ func TestStateStoreDisabledNeedsNoEVMDirectory(t *testing.T) {
 func TestReopenAfterClose(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 
 	first, err := NewGigaStorageManager(context.Background(), cfg)
 	require.NoError(t, err)
@@ -180,12 +187,13 @@ func TestReopenAfterClose(t *testing.T) {
 // leave nothing holding the home directory, which the successful reopen afterwards is the proof
 // of.
 //
-// The receipt store is opened second, so a broken one fails with the block ledger already open and
-// nothing else. That is the case worth pinning: a store opened before the failure is one Close has to
-// reach, where a failure on the first store leaves nothing to clean up.
+// The receipt store is opened last, so a broken one fails with every other store already open. That is
+// the case worth pinning: each store opened before the failure is one the cleanup has to reach, where a
+// failure on the first store leaves nothing to clean up.
 func TestCloseOnAPartialOpen(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 
 	broken := *cfg
 	broken.ReceiptDBConfig.DBDirectory = "" // NewReceiptStore refuses an unset directory
@@ -203,6 +211,7 @@ func TestCloseOnAPartialOpen(t *testing.T) {
 func TestCloseOnAFailureBeforeAnyStoreOpens(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 
 	broken := *cfg
 	broken.BlockDBConfig = brokenBlockDBConfig(cfg)
@@ -222,6 +231,7 @@ func TestAnInvalidConfigIsRefusedBeforeAnyStoreOpens(t *testing.T) {
 	home := t.TempDir()
 	cfg, err := config.DefaultGigaStorageConfig(home)
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 	cfg.PruningConfig = nil
 
 	_, err = NewGigaStorageManager(context.Background(), cfg)
@@ -241,12 +251,12 @@ func TestStateDBCommitsToWALAndLiveSC(t *testing.T) {
 		Misc: []gigatypes.MiscChange{{Module: "bank", Key: []byte("k"), Value: []byte("v")}},
 	}
 	commitBlock(t, manager, 1, changes)
-	waitSSWrites(t, manager, 1)
+	historicalStateDB(manager).WaitForPendingWrites()
 
-	require.Equal(t, int64(1), manager.SC().Version())
-	require.Equal(t, int64(1), manager.SS().GetLatestVersion(),
+	require.Equal(t, int64(1), manager.StateDB().LiveStateDB().Version())
+	require.Equal(t, int64(1), historicalStateDB(manager).GetLatestVersion(),
 		"a committed block must advance the EVM state store even when it carries no EVM keys")
-	ok, first, last, err := manager.StateWAL().GetStoredRange()
+	ok, first, last, err := manager.StateDB().WAL().GetStoredRange()
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, uint64(1), first)
@@ -257,9 +267,9 @@ func TestStateDBCommitsEVMChangesToSS(t *testing.T) {
 	manager, _ := openManager(t, nil)
 
 	commitBlock(t, manager, 1, evmBlock(1, 1))
-	waitSSWrites(t, manager, 1)
+	historicalStateDB(manager).WaitForPendingWrites()
 
-	require.Equal(t, int64(1), manager.SS().GetLatestVersion())
+	require.Equal(t, int64(1), historicalStateDB(manager).GetLatestVersion())
 	view, ok := manager.StateDB().OpenViewAt(1)
 	require.True(t, ok)
 	defer view.Close()
@@ -275,18 +285,17 @@ func TestStateDBCommitsEVMChangesToSS(t *testing.T) {
 func TestEveryStoreJoinsThePruneCycle(t *testing.T) {
 	manager, _ := openManager(t, nil)
 
-	require.NotNil(t, manager.gc)
-	require.True(t, manager.SC().ExternalPruning())
-	require.True(t, manager.SS().ExternalPruning())
+	require.True(t, manager.StateDB().LiveStateDB().ExternalPruning())
+	require.True(t, historicalStateDB(manager).ExternalPruning())
 
 	names := make([]string, 0, 6)
-	for _, store := range manager.prunableStores() {
+	for _, store := range managerPrunableStores(manager) {
 		names = append(names, store.Name())
 	}
 	// The three state stores arrive as one group, from the StateDB that owns them. Order carries no
 	// meaning to the collector: it fixes both cut lines as a minimum over every store before pruning
 	// any of them.
-	require.Equal(t, []string{"FlatKV", "StateWAL", "EVM SS undo", "ReceiptDB", "BlockDB", "AppHashVault"}, names)
+	require.Equal(t, []string{"FlatKV", "StateWAL", "SS undo", "ReceiptDB", "BlockDB", "AppHashVault"}, names)
 }
 
 // TestPrunableStoresOmitsDisabledReceipts pins that a store that was never opened is not offered
@@ -297,10 +306,82 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	})
 
 	var stores []controllertypes.PrunableStore
-	stores = append(stores, manager.prunableStores()...)
+	stores = append(stores, managerPrunableStores(manager)...)
 	for _, store := range stores {
 		require.NotEqual(t, "ReceiptDB", store.Name())
 	}
+}
+
+// TestBlockDataLakeWritesTheBlockStore pins the wiring: a manager given a data lake config writes each block its
+// block store writes to the data lake, after the blocks written before it opened, and Close leaves every write durable.
+func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
+	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
+		cfg.DataLakeConfig = config.GigaDataLakeConfig{BlockConfig: lakeConfig, AppQCConfig: lakeConfig}
+	})
+	writeBlockLedger(t, cfg, 3)
+
+	manager, err := NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	writeLedgerBlock(t, utils.TestRng(), manager.BlockStore(), 4)
+	require.NoError(t, manager.Close())
+
+	blocks, err := cdkdatalake.NewCDKDataLake(t.Context(), "blocks", false, lakeConfig)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, blocks.Close()) }()
+	first, ok := blocks.GetFirstKey()
+	require.True(t, ok)
+	require.Equal(t, uint64(1), first)
+	require.Equal(t, uint64(5), blocks.GetDurableWatermark())
+
+	appQCs, err := cdkdatalake.NewCDKDataLake(t.Context(), "app_qcs", false, lakeConfig)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, appQCs.Close()) }()
+	_, ok = appQCs.GetFirstKey()
+	require.False(t, ok, "the ledger holds no AppQC to write")
+}
+
+// TestAnInvalidDataLakeConfigIsRefused pins that the data lake config is validated with the rest.
+func TestAnInvalidDataLakeConfigIsRefused(t *testing.T) {
+	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
+		lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+		lakeConfig.BucketURL = ""
+		cfg.DataLakeConfig.BlockConfig = lakeConfig
+	})
+	_, err := NewGigaStorageManager(t.Context(), cfg)
+	require.ErrorContains(t, err, "data lake config is invalid")
+}
+
+// TestStateChangesDataLakeHoldsEveryCommittedBlock pins the wiring: a manager given a state changes data lake config
+// backfills it with the blocks committed before it was enabled, writes each block committed after, and Close leaves
+// every write durable.
+func TestStateChangesDataLakeHoldsEveryCommittedBlock(t *testing.T) {
+	cfg := newHome(t, nil)
+	manager, err := NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	commitBlocks(t, manager, 3)
+	require.NoError(t, manager.Close())
+
+	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	cfg.DataLakeConfig.StateChangeConfig = lakeConfig
+	manager, err = NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	commitBlock(t, manager, 4, evmBlock(4, 4))
+	awaitAppHashes(t, manager, 4)
+	require.NoError(t, manager.Close())
+
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), statelake.StateChangesStoreName, false, lakeConfig)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, lake.Close()) }()
+	first, ok := lake.GetFirstKey()
+	require.True(t, ok)
+	require.Equal(t, uint64(1), first)
+	require.Equal(t, uint64(5), lake.GetDurableWatermark())
+}
+
+// managerPrunableStores returns the stores manager's prune cycle covers.
+func managerPrunableStores(manager *GigaStorageManager) []controllertypes.PrunableStore {
+	return prunableStores(manager.stateDB, manager.receiptDB, manager.blockStore, manager.appHashVault)
 }
 
 // brokenBlockDBConfig returns a copy of cfg's block ledger config that New rejects,

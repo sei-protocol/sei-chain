@@ -13,13 +13,13 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 
@@ -30,10 +30,9 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/hd"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	types2 "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -64,8 +63,8 @@ const MockHeight100 = 100
 
 // pinReceiptVersions widens a store's queryable window to [1, latest]. These tests seed receipts
 // by other means, so nothing has advanced the markers a read is gated on.
-func pinReceiptVersions(store receipt.ReceiptStore, latest int64) error {
-	return receipt.PinVersions(store, 1, latest)
+func pinReceiptVersions(store receiptdb.ReceiptStore, latest int64) error {
+	return receiptdb.PinVersions(store, 1, latest)
 }
 
 // LatestCtxUpgradeName makes the test ctx look like a real chain that has
@@ -177,6 +176,11 @@ func mockLogCapBlock() *coretypes.ResultBlock {
 
 var NewHeadsCalled = make(chan struct{}, 1)
 
+// NewHeadsMockHeights are the heights of the NewBlockHeader events MockClient publishes, in order, each
+// time NewHeadsCalled fires: a block whose EVM transaction failed its ante handler beside a Cosmos transaction,
+// then a block with EVM transactions that log between Cosmos transactions.
+var NewHeadsMockHeights = []int64{MockHeight8, MockHeight2}
+
 // NotifierForTest backs the Autobahn-style WS server started on
 // TestNotifierWSPort. Tests publish to it via OnBlockCommitted to drive
 // eth_subscribe("newHeads") through the in-process notifier path.
@@ -215,10 +219,6 @@ func (*MockClient) EvmTxByHash(hash common.Hash) (tmtypes.Tx, bool) {
 	return tx, true
 }
 
-func (*MockClient) EvmProxy(common.Address) tmutils.Option[*rpc.Client] {
-	return tmutils.None[*rpc.Client]()
-}
-
 func NewMockClientWithLatest(latest int64) *MockClient {
 	return &MockClient{latestOverride: latest}
 }
@@ -251,7 +251,12 @@ func mockBlockHeader(height int64) tmtypes.Header {
 	}
 }
 
+// mockBlockMu serializes mockBlock, since encoding a fixture tx caches its bytes on the shared tx.
+var mockBlockMu sync.Mutex
+
 func (c *MockClient) mockBlock(height int64) *coretypes.ResultBlock {
+	mockBlockMu.Lock()
+	defer mockBlockMu.Unlock()
 	if height == MockHeight2 {
 		return &coretypes.ResultBlock{
 			BlockID: MockBlockIDMultiTx,
@@ -527,17 +532,18 @@ func (c *MockClient) Status(context.Context) (*coretypes.ResultStatus, error) {
 
 func (c *MockClient) Subscribe(ctx context.Context, subscriber string, query string, outCapacity ...int) (<-chan coretypes.ResultEvent, error) {
 	if query == "tm.event = 'NewBlockHeader'" {
-		resCh := make(chan coretypes.ResultEvent, 5)
+		resCh := make(chan coretypes.ResultEvent, len(NewHeadsMockHeights))
 		go func() {
-			<-NewHeadsCalled
-			for i := uint64(0); i < 5; i++ {
-				resCh <- coretypes.ResultEvent{
-					SubscriptionID: subscriber,
-					Query:          query,
-					Data:           *c.mockEventDataNewBlockHeader(i + 1),
-					Events:         c.mockEventDataNewBlockHeader(i + 1).ABCIEvents(),
+			for range NewHeadsCalled {
+				for _, height := range NewHeadsMockHeights {
+					resCh <- coretypes.ResultEvent{
+						SubscriptionID: subscriber,
+						Query:          query,
+						Data:           *c.mockEventDataNewBlockHeader(uint64(height)),
+						Events:         c.mockEventDataNewBlockHeader(uint64(height)).ABCIEvents(),
+					}
+					time.Sleep(20 * time.Millisecond) // sleep a little to simulate real events
 				}
-				time.Sleep(20 * time.Millisecond) // sleep a little to simulate real events
 			}
 		}()
 		return resCh, nil
@@ -1407,7 +1413,7 @@ func TestEcho(t *testing.T) {
 	require.Nil(t, err)
 	resBody, err := io.ReadAll(res.Body)
 	require.Nil(t, err)
-	require.Equal(t, "{\"jsonrpc\":\"2.0\",\"id\":\"test\",\"result\":\"something\"}\n", string(resBody))
+	require.Equal(t, "{\"jsonrpc\":\"2.0\",\"id\":\"test\",\"result\":\"something\"}", strings.TrimSpace(string(resBody)))
 
 	// Test WS server
 	headers := make(http.Header)
@@ -1418,5 +1424,5 @@ func TestEcho(t *testing.T) {
 	require.Nil(t, conn.WriteMessage(websocket.TextMessage, []byte(body)))
 	_, buf, err := conn.ReadMessage()
 	require.Nil(t, err)
-	require.Equal(t, "{\"jsonrpc\":\"2.0\",\"id\":\"test\",\"result\":\"something\"}\n", string(buf))
+	require.Equal(t, "{\"jsonrpc\":\"2.0\",\"id\":\"test\",\"result\":\"something\"}", strings.TrimSpace(string(buf)))
 }

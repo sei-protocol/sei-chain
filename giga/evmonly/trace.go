@@ -12,38 +12,48 @@ import (
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
-// ReplayState returns the state view holds with req's transactions applied in order, as a block
-// applies them: a transaction the block rejected changes nothing. The result is in memory only,
+// ViewState returns the state view holds, with no block applied. The result is in memory only,
 // reads through view, and belongs to the caller; it must not be used once view is closed. Its Error
 // reports the first read of view that failed, even after a reverted snapshot.
-func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView, req BlockRequest) (vm.StateDB, error) {
-	reads := &failedRead{}
-	stateDB := newNativeStateDB(failedReadRecorder{
-		reader:  gigaSnapshotStateReader{snapshot: view, missingState: e.missingState},
-		failure: reads,
-	})
+func (e *Executor) ViewState(view gigatypes.EVMStateView) vm.SeiStateDB {
+	source, reads := e.recordingReader(view)
+	return &replayedStateDB{nativeStateDB: newNativeStateDB(source), reads: reads}
+}
+
+// ReplayState returns the in-memory state after req's begin blockers and transactions,
+// applying canonical ordering unless TxsOrdered is true. The caller owns the result and
+// must keep view open while using it; Error reports the first failed read, even after a revert.
+func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView, req BlockRequest) (vm.SeiStateDB, error) {
+	source, reads := e.recordingReader(view)
+	begin, err := e.runBlockStart(req.Context, source, true)
+	if err != nil {
+		return nil, err
+	}
+	started := newPendingOverlay(source, &begin)
+	stateDB := newNativeStateDB(started)
 	replayed := &replayedStateDB{nativeStateDB: stateDB, reads: reads}
 	if len(req.Txs) == 0 {
 		return replayed, nil
 	}
-	prepared, err := e.PrepareBlock(ctx, req)
+	prepared, err := e.PrepareBlock(req)
 	if err != nil {
 		return nil, err
 	}
-	chainConfig := e.chainConfig(prepared.Context)
-	evm := vm.NewEVM(EVMBlockContext(prepared.Context), stateDB, chainConfig, vm.Config{}, e.customContracts)
+	ordered := prepared.orderTxs(source)
+	chainConfig := e.chainConfig(ordered.Context)
+	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(ordered.Context, started), stateDB, chainConfig, vm.Config{}, e.customContracts)
 	stateDB.SetEVM(evm)
 	// executeTx does not watch ctx, so the EVM is stopped mid-transaction once ctx ends.
 	stop := context.AfterFunc(ctx, evm.Cancel)
 	defer stop()
-	gasPool := new(core.GasPool).AddGas(prepared.Context.GasLimit)
-	baseFee := cloneOptionalBig(prepared.Context.BaseFee)
-	for txIndex, p := range prepared.Txs {
+	gasPool := core.NewGasPool(ordered.Context.GasLimit)
+	baseFee := cloneOptionalBig(ordered.Context.BaseFee)
+	for txIndex, p := range ordered.Txs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if _, _, err := e.executeTx(evm, stateDB, gasPool, prepared.Context, p, txIndex, uint(txIndex), baseFee); err != nil { //nolint:gosec // G115: txIndex is non-negative.
-			return nil, fmt.Errorf("replay tx %d %s: %w", txIndex, p.Tx.Hash(), err)
+		if _, _, err := e.executeTx(evm, stateDB, gasPool, ordered.Context, p, txIndex, uint(txIndex), baseFee); err != nil { //nolint:gosec // G115: txIndex is non-negative.
+			return nil, fmt.Errorf("replay tx %d %s: %w", txIndex, p.Hash(), err)
 		}
 	}
 	// A canceled EVM stops a transaction part way, leaving a state no block produced.
@@ -51,6 +61,16 @@ func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView,
 		return nil, err
 	}
 	return replayed, nil
+}
+
+// recordingReader returns a reader of view that records the first read that fails in the returned
+// failedRead.
+func (e *Executor) recordingReader(view gigatypes.EVMStateView) (failedReadRecorder, *failedRead) {
+	reads := &failedRead{}
+	return failedReadRecorder{
+		reader:  gigaSnapshotStateReader{snapshot: view, missingState: e.missingState},
+		failure: reads,
+	}, reads
 }
 
 // replayedStateDB is a replayed state whose Error also reports a failed read of the state under it.
@@ -101,7 +121,7 @@ func (r failedReadRecorder) GetState(addr common.Address, key common.Hash) commo
 }
 
 // ReadAccount satisfies baseAccountReader, as reader does.
-func (r failedReadRecorder) ReadAccount(addr common.Address) (AccountState, bool) {
+func (r failedReadRecorder) ReadAccount(addr common.Address) (AccountState, common.Hash, bool) {
 	defer r.record()
 	return r.reader.ReadAccount(addr)
 }

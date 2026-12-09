@@ -15,9 +15,12 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil/testdata"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
+	txtypes "github.com/sei-protocol/sei-chain/sei-cosmos/types/tx"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/types/tx/signing"
 	authsigning "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/signing"
 	authtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/types"
+	banktypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/types"
+	stakingtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/stretchr/testify/require"
 )
@@ -218,7 +221,7 @@ func TestCosmosStatelessChecksRejectsInvalidNestedMultisigKey(t *testing.T) {
 			ctx := testApp.NewContext(false, tmproto.Header{Height: 1, ChainID: "sei-test", Time: time.Now().UTC()})
 			signedTx, _ := buildNestedMultisigTx(t, ctx, tc.malformedChild)
 
-			err := anteante.CosmosStatelessChecks(signedTx, ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams())
+			err := anteante.CosmosStatelessChecks(signedTx, ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams(), nil)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "invalid secp256k1 public key")
 		})
@@ -235,7 +238,7 @@ func TestCosmosStatelessChecksRejectsOversizedMultisigBeforePubKeyValidation(t *
 	}
 	signedTx, _ := buildNestedMultisigTx(t, ctx, malformedChildren...)
 
-	err := anteante.CosmosStatelessChecks(signedTx, ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams())
+	err := anteante.CosmosStatelessChecks(signedTx, ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams(), nil)
 	require.Error(t, err)
 	require.ErrorIs(t, err, sdkerrors.ErrTooManySignatures)
 	require.NotContains(t, err.Error(), "invalid secp256k1 public key")
@@ -274,7 +277,7 @@ func TestCosmosStatelessChecksDoesNotAggregateTxSigLimitAcrossProvidedPubKeys(t 
 		},
 	))
 
-	err := anteante.CosmosStatelessChecks(txBuilder.GetTx(), ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams())
+	err := anteante.CosmosStatelessChecks(txBuilder.GetTx(), ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams(), nil)
 	require.NoError(t, err)
 }
 
@@ -289,9 +292,57 @@ func TestCosmosStatelessChecksRejectsDeepNestedMultisig(t *testing.T) {
 	}
 	signedTx, _ := buildNestedMultisigTx(t, ctx, nestedPubKey)
 
-	err := anteante.CosmosStatelessChecks(signedTx, ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams())
+	err := anteante.CosmosStatelessChecks(signedTx, ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams(), nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "multisig public key nesting exceeds limit")
+}
+
+// TestCosmosStatelessChecksRefusesDisabledMsgTypes checks a transaction carrying a test
+// message and a bank send against disabled type URL lists naming neither, another type, one
+// of them, or both.
+func TestCosmosStatelessChecksRefusesDisabledMsgTypes(t *testing.T) {
+	testApp := app.Setup(t, false, false, false)
+	ctx := testApp.NewContext(false, tmproto.Header{Height: 1, ChainID: "sei-test", Time: time.Now().UTC()})
+	txConfig := app.MakeEncodingConfig().TxConfig
+	_, pubKey, addr := testdata.KeyTestPubAddr()
+	testMsg := testdata.NewTestMsg(addr)
+	send := banktypes.NewMsgSend(addr, addr, sdk.NewCoins(sdk.NewInt64Coin("usei", 1)))
+	txBuilder := txConfig.NewTxBuilder()
+	require.NoError(t, txBuilder.SetMsgs(testMsg, send))
+	txBuilder.SetFeeAmount(testdata.NewTestFeeAmount())
+	txBuilder.SetGasLimit(testdata.NewTestGasLimit())
+	require.NoError(t, txBuilder.SetSignatures(signing.SignatureV2{
+		PubKey:   pubKey,
+		Data:     &signing.SingleSignatureData{SignMode: txConfig.SignModeHandler().DefaultMode()},
+		Sequence: 0,
+	}))
+
+	specs := map[string]struct {
+		disabled   []string
+		expRefused string
+	}{
+		"nothing disabled":      {},
+		"another type disabled": {disabled: []string{sdk.MsgTypeURL(&stakingtypes.MsgDelegate{})}},
+		"the bank send disabled": {
+			disabled:   []string{sdk.MsgTypeURL(send)},
+			expRefused: sdk.MsgTypeURL(send),
+		},
+		"both messages disabled": {
+			disabled:   []string{sdk.MsgTypeURL(send), sdk.MsgTypeURL(testMsg)},
+			expRefused: sdk.MsgTypeURL(testMsg),
+		},
+	}
+	for name, spec := range specs {
+		t.Run(name, func(t *testing.T) {
+			err := anteante.CosmosStatelessChecks(txBuilder.GetTx(), ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams(), spec.disabled)
+			if spec.expRefused == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, sdkerrors.ErrMsgTypeDisabled)
+			require.Contains(t, err.Error(), spec.expRefused)
+		})
+	}
 }
 
 func TestCheckPubKeysRejectsInvalidNestedMultisigKey(t *testing.T) {
@@ -326,6 +377,32 @@ func TestCheckPubKeysRejectsInvalidNestedMultisigKey(t *testing.T) {
 			require.Nil(t, storedAcc.GetPubKey())
 		})
 	}
+}
+
+// TestCheckPubKeysRefusesNewMultisigKey checks a multisig's transaction against its account,
+// which is refused without storing the key while the account has none, and accepted once the
+// account holds the multisig key.
+func TestCheckPubKeysRefusesNewMultisigKey(t *testing.T) {
+	testApp := app.Setup(t, false, false, false)
+	ctx := testApp.NewContext(false, tmproto.Header{Height: 1, ChainID: "sei-test", Time: time.Now().UTC()})
+	signedTx, addr := buildNestedMultisigTx(t, ctx)
+	acc := testApp.AccountKeeper.NewAccountWithAddress(ctx, addr)
+	require.NoError(t, acc.SetAccountNumber(0))
+	testApp.AccountKeeper.SetAccount(ctx, acc)
+
+	_, err := anteante.CheckPubKeys(ctx, signedTx, testApp.AccountKeeper, authtypes.DefaultParams())
+	require.ErrorIs(t, err, sdkerrors.ErrNewMultisigDisabled)
+	require.Contains(t, err.Error(), addr.String())
+	require.Nil(t, testApp.AccountKeeper.GetAccount(ctx, addr).GetPubKey())
+
+	pubKeys, err := signedTx.(authsigning.SigVerifiableTx).GetPubKeys()
+	require.NoError(t, err)
+	acc = testApp.AccountKeeper.GetAccount(ctx, addr)
+	require.NoError(t, acc.SetPubKey(pubKeys[0]))
+	testApp.AccountKeeper.SetAccount(ctx, acc)
+
+	_, err = anteante.CheckPubKeys(ctx, signedTx, testApp.AccountKeeper, authtypes.DefaultParams())
+	require.NoError(t, err)
 }
 
 func buildNestedMultisigTx(t *testing.T, ctx sdk.Context, malformedPubKeys ...cryptotypes.PubKey) (sdk.Tx, sdk.AccAddress) {
@@ -371,4 +448,127 @@ func buildNestedMultisigTx(t *testing.T, ctx sdk.Context, malformedPubKeys ...cr
 	}))
 
 	return txBuilder.GetTx(), addr
+}
+
+// TestCheckPubKeysCountsEverySigner checks transactions against TxSigLimit whose signers'
+// accounts hold their keys already or store them now, with the keys provided or left out, and
+// with a stored multisig whose keys each count.
+func TestCheckPubKeysCountsEverySigner(t *testing.T) {
+	limit := int(authtypes.DefaultTxSigLimit)
+	multisigPubKey := kmultisig.NewLegacyAminoPubKey(1, newTestPubKeys(limit-1))
+	specs := map[string]struct {
+		pubKeys  []cryptotypes.PubKey
+		stored   bool
+		omitKeys bool
+		expErr   error
+	}{
+		"stored keys at the limit": {pubKeys: newTestPubKeys(limit), stored: true},
+		"stored keys over the limit": {
+			pubKeys: newTestPubKeys(limit + 1), stored: true, expErr: sdkerrors.ErrTooManySignatures,
+		},
+		"left out stored keys over the limit": {
+			pubKeys: newTestPubKeys(limit + 1), stored: true, omitKeys: true, expErr: sdkerrors.ErrTooManySignatures,
+		},
+		"left out stored multisig at the limit": {
+			pubKeys: append(newTestPubKeys(1), multisigPubKey), stored: true, omitKeys: true,
+		},
+		"left out stored multisig over the limit": {
+			pubKeys: append(newTestPubKeys(2), multisigPubKey), stored: true, omitKeys: true, expErr: sdkerrors.ErrTooManySignatures,
+		},
+		"new keys over the limit": {pubKeys: newTestPubKeys(limit + 1), expErr: sdkerrors.ErrTooManySignatures},
+	}
+	for name, spec := range specs {
+		t.Run(name, func(t *testing.T) {
+			testApp := app.Setup(t, false, false, false)
+			ctx := testApp.NewContext(false, tmproto.Header{Height: 1, ChainID: "sei-test", Time: time.Now().UTC()})
+			signedTx := buildMultiSignerTx(t, testApp, ctx, spec.pubKeys, spec.stored, spec.omitKeys)
+
+			_, err := anteante.CheckPubKeys(ctx, signedTx, testApp.AccountKeeper, authtypes.DefaultParams())
+			if spec.expErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, spec.expErr)
+		})
+	}
+}
+
+// TestCosmosStatelessChecksRefusesMoreSignersThanTxSigLimit checks transactions with signers at
+// and over TxSigLimit, whose keys are provided, left out, or followed by a malformed key.
+func TestCosmosStatelessChecksRefusesMoreSignersThanTxSigLimit(t *testing.T) {
+	limit := int(authtypes.DefaultTxSigLimit)
+	malformedPubKey := &secp256k1.PubKey{Key: append([]byte{0x02}, bytes.Repeat([]byte{0xff}, secp256k1.PubKeySize-1)...)}
+	specs := map[string]struct {
+		pubKeys  []cryptotypes.PubKey
+		stored   bool
+		omitKeys bool
+		expErr   error
+	}{
+		"keys at the limit":   {pubKeys: newTestPubKeys(limit)},
+		"keys over the limit": {pubKeys: newTestPubKeys(limit + 1), expErr: sdkerrors.ErrTooManySignatures},
+		"left out stored keys over the limit": {
+			pubKeys: newTestPubKeys(limit + 1), stored: true, omitKeys: true, expErr: sdkerrors.ErrTooManySignatures,
+		},
+		"malformed key over the limit": {
+			pubKeys: append(newTestPubKeys(limit), malformedPubKey), expErr: sdkerrors.ErrTooManySignatures,
+		},
+	}
+	for name, spec := range specs {
+		t.Run(name, func(t *testing.T) {
+			testApp := app.Setup(t, false, false, false)
+			ctx := testApp.NewContext(false, tmproto.Header{Height: 1, ChainID: "sei-test", Time: time.Now().UTC()})
+			signedTx := buildMultiSignerTx(t, testApp, ctx, spec.pubKeys, spec.stored, spec.omitKeys)
+
+			err := anteante.CosmosStatelessChecks(signedTx, ctx.BlockHeight(), ctx.ConsensusParams(), authtypes.DefaultParams(), nil)
+			if spec.expErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, spec.expErr)
+		})
+	}
+}
+
+func newTestPubKeys(n int) []cryptotypes.PubKey {
+	pubKeys := make([]cryptotypes.PubKey, n)
+	for i := range pubKeys {
+		_, pubKeys[i], _ = testdata.KeyTestPubAddr()
+	}
+	return pubKeys
+}
+
+// buildMultiSignerTx returns a transaction that the accounts of pubKeys all sign, storing each
+// key on its account first when stored is set, and leaving the keys out of the transaction
+// when omitKeys is set.
+func buildMultiSignerTx(t *testing.T, testApp *app.App, ctx sdk.Context, pubKeys []cryptotypes.PubKey, stored, omitKeys bool) sdk.Tx {
+	t.Helper()
+
+	txConfig := app.MakeEncodingConfig().TxConfig
+	signers := make([]sdk.AccAddress, len(pubKeys))
+	sigs := make([]signing.SignatureV2, len(pubKeys))
+	for i, pubKey := range pubKeys {
+		signers[i] = sdk.AccAddress(pubKey.Address())
+		acc := testApp.AccountKeeper.NewAccountWithAddress(ctx, signers[i])
+		if stored {
+			require.NoError(t, acc.SetPubKey(pubKey))
+		}
+		testApp.AccountKeeper.SetAccount(ctx, acc)
+		var data signing.SignatureData = &signing.SingleSignatureData{SignMode: txConfig.SignModeHandler().DefaultMode()}
+		if multisigPubKey, ok := pubKey.(*kmultisig.LegacyAminoPubKey); ok {
+			data = multisig.NewMultisig(len(multisigPubKey.GetPubKeys()))
+		}
+		sigs[i] = signing.SignatureV2{PubKey: pubKey, Data: data}
+	}
+
+	txBuilder := txConfig.NewTxBuilder()
+	require.NoError(t, txBuilder.SetMsgs(testdata.NewTestMsg(signers...)))
+	txBuilder.SetFeeAmount(testdata.NewTestFeeAmount())
+	txBuilder.SetGasLimit(testdata.NewTestGasLimit())
+	require.NoError(t, txBuilder.SetSignatures(sigs...))
+	if omitKeys {
+		for _, signerInfo := range txBuilder.GetTx().(interface{ GetProtoTx() *txtypes.Tx }).GetProtoTx().AuthInfo.SignerInfos {
+			signerInfo.PublicKey = nil
+		}
+	}
+	return txBuilder.GetTx()
 }

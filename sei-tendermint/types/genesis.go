@@ -14,6 +14,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/jsontypes"
 	tmbytes "github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
 	tmtime "github.com/sei-protocol/sei-chain/sei-tendermint/libs/time"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 const (
@@ -68,24 +69,19 @@ func (g *GenesisValidator) UnmarshalJSON(data []byte) error {
 
 // GenesisDoc defines the initial conditions for a tendermint blockchain, in particular its validator set.
 type GenesisDoc struct {
-	GenesisTime     time.Time          `json:"genesis_time"`
-	ChainID         string             `json:"chain_id"`
-	InitialHeight   int64              `json:"initial_height,string"`
-	ConsensusParams *ConsensusParams   `json:"consensus_params,omitempty"`
-	Validators      []GenesisValidator `json:"validators,omitempty"`
-	AppHash         tmbytes.HexBytes   `json:"app_hash"`
-	AppState        json.RawMessage    `json:"app_state,omitempty"`
-	Autobahn        *AutobahnParams    `json:"autobahn,omitempty"`
+	GenesisTime     time.Time                    `json:"genesis_time"`
+	ChainID         string                       `json:"chain_id"`
+	InitialHeight   int64                        `json:"initial_height,string"`
+	ConsensusParams *ConsensusParams             `json:"consensus_params,omitempty"`
+	Validators      []GenesisValidator           `json:"validators,omitempty"`
+	AppHash         tmbytes.HexBytes             `json:"app_hash"`
+	AppState        json.RawMessage              `json:"app_state,omitempty"`
+	Autobahn        utils.Option[AutobahnParams] `json:"autobahn,omitzero"`
 }
 
-// AutobahnParams is the Autobahn section of a genesis doc.
-type AutobahnParams struct {
-	ViewTimeout time.Duration `json:"view_timeout,string"`
-}
-
-// DefaultAutobahnParams returns AutobahnParams with a 1500ms view timeout.
-func DefaultAutobahnParams() *AutobahnParams {
-	return &AutobahnParams{ViewTimeout: 1500 * time.Millisecond}
+// GetAutobahn returns the configured Autobahn parameters, or empty parameters when absent.
+func (genDoc *GenesisDoc) GetAutobahn() AutobahnParams {
+	return genDoc.Autobahn.Or(AutobahnParams{})
 }
 
 func (genDoc *GenesisDoc) ToRequestInitChain() *abci.RequestInitChain {
@@ -150,10 +146,8 @@ func (genDoc *GenesisDoc) ValidateAndComplete() error {
 	}
 	genDoc.ConsensusParams.Complete()
 
-	if genDoc.Autobahn == nil {
-		genDoc.Autobahn = DefaultAutobahnParams()
-	} else if genDoc.Autobahn.ViewTimeout <= 0 {
-		return fmt.Errorf("autobahn.view_timeout must be greater than 0, got %v", genDoc.Autobahn.ViewTimeout)
+	if err := genDoc.GetAutobahn().Validate(); err != nil {
+		return fmt.Errorf("autobahn: %w", err)
 	}
 
 	if err := genDoc.ConsensusParams.ValidateConsensusParams(); err != nil {

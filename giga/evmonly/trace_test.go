@@ -1,11 +1,15 @@
 package evmonly
 
 import (
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"context"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
@@ -21,7 +25,7 @@ func TestReplayStateAppliesEachPrefixAsTheBlockDid(t *testing.T) {
 	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	recipient := testAddress(0xb1)
-	txs := [][]byte{
+	txs := []abevm.RawTx{
 		signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(5), nil),
 		// A spent nonce: the block rejects it, so it changes nothing.
 		signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(9), nil),
@@ -32,7 +36,7 @@ func TestReplayStateAppliesEachPrefixAsTheBlockDid(t *testing.T) {
 		state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
 		return state
 	}
-	cfg := Config{RejectUnappliableTxs: true}
+	cfg := Config{}
 
 	for _, tc := range []struct {
 		name          string
@@ -50,8 +54,9 @@ func TestReplayStateAppliesEachPrefixAsTheBlockDid(t *testing.T) {
 			defer view.Close()
 
 			replayed, err := NewExecutor(cfg).ReplayState(t.Context(), view, BlockRequest{
-				Context: blockContext(chainID),
-				Txs:     txs[:tc.prefix],
+				Context:    blockContext(chainID),
+				Txs:        txs[:tc.prefix],
+				TxsOrdered: true,
 			})
 
 			require.NoError(t, err)
@@ -65,13 +70,55 @@ func TestReplayStateAppliesEachPrefixAsTheBlockDid(t *testing.T) {
 	// Executing the block commits what replaying all of it produces.
 	state := newState()
 	result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-		Context: blockContext(chainID),
-		Txs:     txs,
+		Context:    blockContext(chainID),
+		Txs:        txs,
+		TxsOrdered: true,
 	})
 	require.NoError(t, err)
 	state.ApplyChangeSet(result.ChangeSet)
 	require.Equal(t, big.NewInt(11), state.GetBalance(recipient))
 	require.Equal(t, uint64(2), state.GetNonce(sender))
+}
+
+func TestReplayStateHonorsTxsOrdered(t *testing.T) {
+	for _, ordered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ordered=%t", ordered), func(t *testing.T) {
+			chainID := big.NewInt(testChainID)
+			key, err := crypto.GenerateKey()
+			require.NoError(t, err)
+			sender := crypto.PubkeyToAddress(key.PublicKey)
+			recipient := testAddress(0xb5)
+			state := NewMemoryState()
+			state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
+			state.SetNonce(sender, 7)
+			view := NewMemoryStore(state).OpenView()
+			defer view.Close()
+			req := BlockRequest{
+				Context: blockContext(chainID),
+				Txs: []abevm.RawTx{
+					signLegacyTx(t, key, chainID, 8, &recipient, big.NewInt(6), nil),
+					signLegacyTx(t, key, chainID, 7, &recipient, big.NewInt(5), nil),
+				},
+				TxsOrdered: ordered,
+			}
+			cfg := Config{}
+			replayed, err := NewExecutor(cfg).ReplayState(t.Context(), view, req)
+			require.NoError(t, err)
+			wantBalance, wantNonce := uint64(11), uint64(9)
+			if ordered {
+				wantBalance, wantNonce = 5, 8
+			}
+			require.Equal(t, wantBalance, replayed.GetBalance(recipient).Uint64())
+			require.Equal(t, wantNonce, replayed.GetNonce(sender))
+			require.Equal(t, uint64(7), view.GetNonce(sender))
+			result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), req)
+			require.NoError(t, err)
+			defer result.Release()
+			state.ApplyChangeSet(result.ChangeSet)
+			require.Equal(t, replayed.GetBalance(recipient).ToBig(), state.GetBalance(recipient))
+			require.Equal(t, replayed.GetNonce(sender), state.GetNonce(sender))
+		})
+	}
 }
 
 // TestReplayStateRefusesAnInvalidBlockContext refuses to replay transactions under a block context
@@ -88,9 +135,9 @@ func TestReplayStateRefusesAnInvalidBlockContext(t *testing.T) {
 	blockCtx := blockContext(chainID)
 	blockCtx.GasLimit = 0
 
-	_, err = NewExecutor(Config{RejectUnappliableTxs: true}).ReplayState(t.Context(), view, BlockRequest{
+	_, err = NewExecutor(Config{}).ReplayState(t.Context(), view, BlockRequest{
 		Context: blockCtx,
-		Txs:     [][]byte{signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(1), nil)},
+		Txs:     []abevm.RawTx{signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(1), nil)},
 	})
 
 	require.ErrorIs(t, err, errInvalidBlockGasLimit)
@@ -118,9 +165,13 @@ func TestReplayStateStopsATransactionWhenCanceled(t *testing.T) {
 		cancel()
 	}()
 
-	_, err = NewExecutor(Config{RejectUnappliableTxs: true}).ReplayState(ctx, view, BlockRequest{
+	// Pre-Osaka, so the EIP-7825 gas cap does not refuse the transaction.
+	cfg := DefaultChainConfig()
+	cfg.OsakaTime = nil
+	cfg.SeiAmsterdamTime = nil
+	_, err = NewExecutor(Config{ChainConfig: cfg}).ReplayState(ctx, view, BlockRequest{
 		Context: blockCtx,
-		Txs:     [][]byte{signLegacyTxWithGas(t, key, chainID, 0, &loop, big.NewInt(0), nil, gas)},
+		Txs:     []abevm.RawTx{signLegacyTxWithGas(t, key, chainID, 0, &loop, big.NewInt(0), nil, gas)},
 	})
 
 	require.ErrorIs(t, err, context.Canceled)
@@ -163,4 +214,53 @@ func TestReplayStateReportsAFailedReadOfTheStateUnderIt(t *testing.T) {
 	replayed.RevertToSnapshot(snapshot)
 
 	require.Error(t, replayed.Error())
+}
+
+// TestReplayStateRunsBeginBlockersFirst replays a block whose begin blocker writes state, and checks
+// that every prefix, the empty one included, starts from the state the begin blocker left.
+func TestReplayStateRunsBeginBlockersFirst(t *testing.T) {
+	tx, sender := beginBlockCall(t)
+	state := NewMemoryState()
+	state.SetBalance(sender, big.NewInt(behaviorSenderFunds))
+	cfg := Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: beginBlockRegistry(beginBlockRecorder{})}
+	req := BlockRequest{Context: blockContext(big.NewInt(testChainID)), Txs: []abevm.RawTx{tx}}
+
+	view := NewMemoryStore(state).OpenView()
+	defer view.Close()
+	before, err := NewExecutor(cfg).ReplayState(t.Context(), view, BlockRequest{Context: req.Context})
+	require.NoError(t, err)
+	require.Equal(t, common.BigToHash(big.NewInt(1)), before.GetState(beginBlockerAddress, begunSlot))
+	require.Equal(t, sharedStart, before.GetState(beginBlockerAddress, sharedSlot))
+	require.Equal(t, common.Hash{31: 1}, before.GetState(beginBlockerAddress, replaySlot), "the begin blocker runs as a replay")
+
+	after, err := NewExecutor(cfg).ReplayState(t.Context(), view, req)
+	require.NoError(t, err)
+	require.Equal(t, common.BigToHash(big.NewInt(1)), after.GetState(beginBlockerAddress, sawSlot))
+	require.Equal(t, sharedCall, after.GetState(beginBlockerAddress, sharedSlot))
+	// The replay stays in memory: the view still holds the state before the block.
+	require.Zero(t, view.GetStorage(beginBlockerAddress, begunSlot))
+}
+
+// TestReplayStateFailsWhenABeginBlockerFails refuses to replay a block whose begin blocker fails.
+func TestReplayStateFailsWhenABeginBlockerFails(t *testing.T) {
+	cfg := Config{CustomPrecompiles: beginBlockRegistry(beginBlockRecorder{fail: true})}
+	view := NewMemoryStore(NewMemoryState()).OpenView()
+	defer view.Close()
+
+	_, err := NewExecutor(cfg).ReplayState(t.Context(), view, BlockRequest{Context: blockContext(big.NewInt(testChainID))})
+	require.ErrorIs(t, err, errRefused)
+}
+
+// TestViewStateRunsNoBeginBlockers reads a view through an executor with a begin blocker, and checks
+// that the state holds what the view does.
+func TestViewStateRunsNoBeginBlockers(t *testing.T) {
+	cfg := Config{CustomPrecompiles: beginBlockRegistry(beginBlockRecorder{})}
+	state := NewMemoryState()
+	state.SetState(beginBlockerAddress, sharedSlot, sharedCall)
+	view := NewMemoryStore(state).OpenView()
+	defer view.Close()
+
+	committed := NewExecutor(cfg).ViewState(view)
+	require.Zero(t, committed.GetState(beginBlockerAddress, begunSlot))
+	require.Equal(t, sharedCall, committed.GetState(beginBlockerAddress, sharedSlot))
 }

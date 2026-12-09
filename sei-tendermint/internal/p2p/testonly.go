@@ -15,6 +15,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
@@ -299,7 +300,7 @@ func (n *TestNode) Disconnect(ctx context.Context, target types.NodeID) {
 // network. Callers are responsible for updating peering relationships.
 func (n *TestNetwork) MakeNode(t *testing.T, opts TestNodeOptions) *TestNode {
 	privKey := NodeSecretKey(ed25519.GenerateSecretKey())
-	nodeID := privKey.Public().NodeID()
+	nodeID := giga.NodeIDOf(privKey.Public())
 	endpoint := Endpoint{AddrPort: tcp.TestReserveAddr()}
 	routerOpts := &RouterOptions{
 		PexOnHandshake:           opts.PexOnHandshake,
@@ -356,7 +357,7 @@ func TestMakeChannel[T proto.Message](
 	n *TestNode,
 	chDesc ChannelDescriptor[T],
 ) *Channel[T] {
-	ch, err := OpenChannel(n.Router, chDesc)
+	ch, err := n.Router.OpenChannel(chDesc)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		RequireEmpty(t, ch)
@@ -367,7 +368,7 @@ func TestMakeChannel[T proto.Message](
 // MakeChannelNoCleanup opens a channel, with automatic error handling. The
 // caller must ensure proper cleanup of the channel.
 func TestMakeChannelNoCleanup[T proto.Message](t *testing.T, n *TestNode, chDesc ChannelDescriptor[T]) *Channel[T] {
-	ch, err := OpenChannel(n.Router, chDesc)
+	ch, err := n.Router.OpenChannel(chDesc)
 	require.NoError(t, err)
 	return ch
 }

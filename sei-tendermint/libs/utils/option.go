@@ -11,6 +11,14 @@ type Option[T any] struct {
 	value     T
 }
 
+// MapAt returns m[k] as an Option[V], instead of (V,bool)
+func MapAt[K comparable, V any](m map[K]V, k K) Option[V] {
+	if v, ok := m[k]; ok {
+		return Some(v)
+	}
+	return None[V]()
+}
+
 // Some creates an Option with a value.
 func Some[T any](value T) Option[T] {
 	return Option[T]{isPresent: true, value: value}
@@ -47,8 +55,8 @@ func (o Option[T]) OrPanic(msg string) T {
 	panic(msg)
 }
 
-// MapOpt applies a function to the value if present, returning a new Option.
-func MapOpt[T, R any](o Option[T], f func(T) R) Option[R] {
+// Map applies a function to the value if present, returning a new Option.
+func (o Option[T]) Map[R any](f func(T) R) Option[R] {
 	if o.isPresent {
 		return Some(f(o.value))
 	}

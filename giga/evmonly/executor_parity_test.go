@@ -1,6 +1,8 @@
 package evmonly
 
 import (
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
@@ -50,11 +52,12 @@ func TestExecutorNativeTransferFeeAccountingMatchesGeth(t *testing.T) {
 	ctx.Coinbase = testAddress(0xd2)
 	cfg := Config{MinGasPrice: big.NewInt(0)}
 
-	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 	require.NoError(t, err)
 	execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-		Context: ctx,
-		Txs:     [][]byte{rawTx},
+		Context:    ctx,
+		Txs:        []abevm.RawTx{rawTx},
+		TxsOrdered: true,
 	})
 	require.NoError(t, err)
 	state.ApplyChangeSet(execResult.ChangeSet)
@@ -155,11 +158,12 @@ func TestExecutorNativeTransferEdgeCasesMatchGeth(t *testing.T) {
 			rawTx := tc.sign(t, key, ctx, recipient)
 			cfg := Config{MinGasPrice: big.NewInt(0)}
 
-			gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+			gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 			require.NoError(t, err)
 			execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-				Context: ctx,
-				Txs:     [][]byte{rawTx},
+				Context:    ctx,
+				Txs:        []abevm.RawTx{rawTx},
+				TxsOrdered: true,
 			})
 			require.NoError(t, err)
 			state.ApplyChangeSet(execResult.ChangeSet)
@@ -196,11 +200,12 @@ func TestExecutorERC20StyleTransferMatchesGeth(t *testing.T) {
 	cfg := Config{MinGasPrice: big.NewInt(0)}
 	ctx := blockContext(chainID)
 
-	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 	require.NoError(t, err)
 	execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-		Context: ctx,
-		Txs:     [][]byte{rawTx},
+		Context:    ctx,
+		Txs:        []abevm.RawTx{rawTx},
+		TxsOrdered: true,
 	})
 	require.NoError(t, err)
 	state.ApplyChangeSet(execResult.ChangeSet)
@@ -240,11 +245,12 @@ func TestExecutorSelfDestructCreatedInSameTxMatchesGeth(t *testing.T) {
 	cfg := Config{MinGasPrice: big.NewInt(0)}
 	ctx := blockContext(chainID)
 
-	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 	require.NoError(t, err)
 	execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-		Context: ctx,
-		Txs:     [][]byte{rawTx},
+		Context:    ctx,
+		Txs:        []abevm.RawTx{rawTx},
+		TxsOrdered: true,
 	})
 	require.NoError(t, err)
 	state.ApplyChangeSet(execResult.ChangeSet)
@@ -309,11 +315,12 @@ func TestExecutorPragueSelfDestructEdgeCasesMatchGeth(t *testing.T) {
 			cfg := Config{MinGasPrice: big.NewInt(0)}
 			ctx := blockContext(chainID)
 
-			gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+			gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 			require.NoError(t, err)
 			execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-				Context: ctx,
-				Txs:     [][]byte{rawTx},
+				Context:    ctx,
+				Txs:        []abevm.RawTx{rawTx},
+				TxsOrdered: true,
 			})
 			require.NoError(t, err)
 			state.ApplyChangeSet(execResult.ChangeSet)
@@ -351,11 +358,12 @@ func TestExecutorAccessListGasAccountingMatchesGeth(t *testing.T) {
 		state.SetState(contract, slot, testHash(0x45))
 		rawTx := signAccessListTx(t, key, chainID, 0, &contract, big.NewInt(0), nil, 120_000, big.NewInt(1), accessList)
 
-		gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+		gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 		require.NoError(t, err)
 		execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-			Context: ctx,
-			Txs:     [][]byte{rawTx},
+			Context:    ctx,
+			Txs:        []abevm.RawTx{rawTx},
+			TxsOrdered: true,
 		})
 		require.NoError(t, err)
 		requireExecutionParity(t, execResult, gethResult)
@@ -426,7 +434,7 @@ func TestExecutorLogOpcodeCorpusMatchesGeth(t *testing.T) {
 			key, err := crypto.GenerateKey()
 			require.NoError(t, err)
 			sender := crypto.PubkeyToAddress(key.PublicKey)
-			contract := common.BigToAddress(big.NewInt(int64(0x100 + topicCount)))
+			contract := common.BigToAddress(big.NewInt(int64(0x200 + topicCount)))
 			topics := make([]common.Hash, topicCount)
 			for i := range topics {
 				topics[i] = common.BigToHash(big.NewInt(int64(0x700 + i)))
@@ -436,11 +444,12 @@ func TestExecutorLogOpcodeCorpusMatchesGeth(t *testing.T) {
 			state.SetCode(contract, logRuntime(data, topics))
 			rawTx := signLegacyTxWithGasPrice(t, key, chainID, 0, &contract, big.NewInt(0), nil, 200_000, big.NewInt(1))
 
-			gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+			gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 			require.NoError(t, err)
 			execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-				Context: ctx,
-				Txs:     [][]byte{rawTx},
+				Context:    ctx,
+				Txs:        []abevm.RawTx{rawTx},
+				TxsOrdered: true,
 			})
 			require.NoError(t, err)
 			state.ApplyChangeSet(execResult.ChangeSet)
@@ -509,15 +518,16 @@ func TestExecutorCallOpcodeCorpusMatchesGeth(t *testing.T) {
 			target := common.BigToAddress(big.NewInt(int64(0x130 + i)))
 			state := NewMemoryState()
 			state.SetBalance(sender, big.NewInt(1_000_000_000_000))
-			state.SetCode(caller, callOpcodeRuntime(tc.op, target, successSlot))
+			state.SetCode(caller, callOpcodeRuntime(tc.op, target, 100_000, successSlot))
 			state.SetCode(target, storeCode(targetSlot, targetValue))
 			rawTx := signLegacyTxWithGasPrice(t, key, chainID, 0, &caller, big.NewInt(0), nil, 500_000, big.NewInt(1))
 
-			gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+			gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 			require.NoError(t, err)
 			execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-				Context: ctx,
-				Txs:     [][]byte{rawTx},
+				Context:    ctx,
+				Txs:        []abevm.RawTx{rawTx},
+				TxsOrdered: true,
 			})
 			require.NoError(t, err)
 			state.ApplyChangeSet(execResult.ChangeSet)
@@ -546,7 +556,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	slots := environmentSlots()
 	ctx := blockContext(chainID)
 	ctx.Number = 99
-	ctx.Time = 12345
+	ctx.UnixNano = 12345_000_000_678
 	ctx.GasLimit = 9_000_000
 	ctx.BaseFee = big.NewInt(11)
 	ctx.BlobBaseFee = big.NewInt(13)
@@ -558,14 +568,15 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	state.SetBalance(sender, big.NewInt(1_000_000_000_000))
 	state.SetBalance(contract, contractBalance)
 	state.SetCode(contract, environmentRuntime(ctx.Number-1, slots))
-	rawTx := signLegacyTxWithGasPrice(t, key, chainID, 0, &contract, big.NewInt(0), nil, 500_000, big.NewInt(20))
+	rawTx := signLegacyTxWithGasPrice(t, key, chainID, 0, &contract, big.NewInt(0), nil, 1_000_000, big.NewInt(20))
 	cfg := Config{MinGasPrice: big.NewInt(0)}
 
-	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 	require.NoError(t, err)
 	execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-		Context: ctx,
-		Txs:     [][]byte{rawTx},
+		Context:    ctx,
+		Txs:        []abevm.RawTx{rawTx},
+		TxsOrdered: true,
 	})
 	require.NoError(t, err)
 	state.ApplyChangeSet(execResult.ChangeSet)
@@ -575,7 +586,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	requireAddressParity(t, state, gethResult.state, contract, slots.all()...)
 	require.Equal(t, ctx.ParentHash, state.GetState(contract, slots.blockHash))
 	require.Equal(t, common.BytesToHash(ctx.Coinbase.Bytes()), state.GetState(contract, slots.coinbase))
-	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.Time)), state.GetState(contract, slots.timestamp))
+	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.Unix())), state.GetState(contract, slots.timestamp))
 	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.Number)), state.GetState(contract, slots.number))
 	require.Equal(t, ctx.PrevRandao, state.GetState(contract, slots.prevRandao))
 	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.GasLimit)), state.GetState(contract, slots.gasLimit))
@@ -639,11 +650,12 @@ func TestExecutorVMFailureReceiptsAndFeesMatchGeth(t *testing.T) {
 			ctx := blockContext(chainID)
 			ctx.Coinbase = coinbase
 
-			gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, [][]byte{rawTx})
+			gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, []abevm.RawTx{rawTx})
 			require.NoError(t, err)
 			execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-				Context: ctx,
-				Txs:     [][]byte{rawTx},
+				Context:    ctx,
+				Txs:        []abevm.RawTx{rawTx},
+				TxsOrdered: true,
 			})
 			require.NoError(t, err)
 			state.ApplyChangeSet(execResult.ChangeSet)
@@ -671,7 +683,7 @@ func TestExecutorVMFailureReceiptsAndFeesMatchGeth(t *testing.T) {
 	}
 }
 
-func TestExecutorPreVMFailuresMatchGeth(t *testing.T) {
+func TestExecutorRejectionCausesMatchGeth(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	recipient := testAddress(0xd9)
 	ctx := blockContext(chainID)
@@ -805,16 +817,22 @@ func TestExecutorPreVMFailuresMatchGeth(t *testing.T) {
 				cfg.MinGasPrice = big.NewInt(0)
 			}
 
-			gethResult, gethErr := executeGethReferenceBlock(t, state, cfg, testCtx, [][]byte{rawTx})
+			gethResult, gethErr := executeGethReferenceBlock(t, state, cfg, testCtx, []abevm.RawTx{rawTx})
 			execResult, execErr := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
-				Context: testCtx,
-				Txs:     [][]byte{rawTx},
+				Context:    testCtx,
+				Txs:        []abevm.RawTx{rawTx},
+				TxsOrdered: true,
 			})
 
 			require.ErrorIs(t, gethErr, tc.want)
-			require.ErrorIs(t, execErr, tc.want)
+			require.NoError(t, execErr)
+			defer execResult.Release()
+			require.Len(t, execResult.Txs, 1)
+			require.True(t, execResult.Txs[0].Rejected)
+			require.ErrorIs(t, execResult.Txs[0].Err, tc.want)
+			require.True(t, execResult.ChangeSet.IsEmpty())
+			require.Zero(t, execResult.GasUsed)
 			require.Nil(t, gethResult)
-			require.Nil(t, execResult)
 			require.Equal(t, big.NewInt(0), state.GetBalance(recipient))
 		})
 	}
@@ -842,19 +860,20 @@ func TestExecutorPrepareBlockRejectsBlobTransactions(t *testing.T) {
 	ctx := blockContext(chainID)
 	ctx.BlobBaseFee = big.NewInt(1)
 
-	prepared, err := NewExecutor(Config{MinGasPrice: big.NewInt(0)}).PrepareBlock(t.Context(), BlockRequest{
-		Context: ctx,
-		Txs:     [][]byte{rawTx},
+	prepared, err := NewExecutor(Config{MinGasPrice: big.NewInt(0)}).PrepareBlock(BlockRequest{
+		Context:    ctx,
+		Txs:        []abevm.RawTx{rawTx},
+		TxsOrdered: true,
 	})
 
-	require.ErrorIs(t, err, errUnsupportedBlobTx)
+	require.ErrorIs(t, err, ethtypes.ErrTxTypeNotSupported)
 	require.Empty(t, prepared.Txs)
 }
 
 func TestExecutorOCCDeterministicAcrossRuns(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	txCount := 24
-	rawTxs := make([][]byte, 0, txCount)
+	rawTxs := make([]abevm.RawTx, 0, txCount)
 	senders := make([]common.Address, 0, txCount)
 	recipients := make([]common.Address, 0, txCount)
 
@@ -909,17 +928,56 @@ func TestExecutorOCCDeterministicAcrossRuns(t *testing.T) {
 	}
 }
 
-func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, ctx BlockContext, rawTxs [][]byte) (*gethReferenceResult, error) {
+// A block with a parent records its parent hash in the history storage contract, and BLOCKHASH
+// answers from it, as the reference processor does.
+func TestExecutorHistoryStorageMatchesGeth(t *testing.T) {
+	chainID := big.NewInt(testChainID)
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	recorder := testAddress(0xd3)
+	state := NewMemoryState()
+	state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
+	state.SetCode(recorder, blockHashRecorderCode)
+	state.SetNonce(params.HistoryStorageAddress, 1)
+	state.SetCode(params.HistoryStorageAddress, params.HistoryStorageCode)
+	state.SetState(params.HistoryStorageAddress, historySlot(8), historyTestHash(8))
+	ctx := blockContext(chainID)
+	ctx.Number = 10
+	ctx.ParentHash = historyTestHash(9)
+	rawTxs := []abevm.RawTx{
+		signLegacyTx(t, key, chainID, 0, &recorder, big.NewInt(0), common.BigToHash(big.NewInt(9)).Bytes()),
+		signLegacyTx(t, key, chainID, 1, &recorder, big.NewInt(0), common.BigToHash(big.NewInt(8)).Bytes()),
+	}
+	cfg := Config{MinGasPrice: big.NewInt(0)}
+
+	gethResult, err := executeGethReferenceBlock(t, state, cfg, ctx, rawTxs)
+	require.NoError(t, err)
+	execResult, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: ctx, Txs: rawTxs})
+	require.NoError(t, err)
+	state.ApplyChangeSet(execResult.ChangeSet)
+
+	requireExecutionParity(t, execResult, gethResult)
+	requireAddressParity(t, state, gethResult.state, params.HistoryStorageAddress, historySlot(8), historySlot(9))
+	requireAddressParity(t, state, gethResult.state, recorder, common.BigToHash(big.NewInt(8)), common.BigToHash(big.NewInt(9)))
+	require.Equal(t, historyTestHash(9), state.GetState(params.HistoryStorageAddress, historySlot(9)))
+	require.Equal(t, historyTestHash(8), state.GetState(recorder, common.BigToHash(big.NewInt(8))))
+}
+
+func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, ctx BlockContext, rawTxs []abevm.RawTx) (*gethReferenceResult, error) {
 	t.Helper()
 	chainConfig := chainConfigForTest(cfg, ctx)
 	if err := validateBlockContext(chainConfig, ctx); err != nil {
 		return nil, err
 	}
 	stateDB := newGethStateFromMemory(t, initial)
-	evm := vm.NewEVM(EVMBlockContext(ctx), stateDB, chainConfig, vm.Config{}, nil)
-	gasPool := new(core.GasPool).AddGas(ctx.GasLimit)
+	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(ctx, stateDB), stateDB, chainConfig, vm.Config{}, nil)
+	if ctx.ParentHash != (common.Hash{}) && chainConfig.IsPrague(new(big.Int).SetUint64(ctx.Number), ctx.Unix()) {
+		core.ProcessParentBlockHash(ctx.ParentHash, evm, nil)
+	}
+	gasPool := core.NewGasPool(ctx.GasLimit)
 	baseFee := cloneOptionalBig(ctx.BaseFee)
-	signer := ethtypes.MakeSigner(chainConfig, new(big.Int).SetUint64(ctx.Number), ctx.Time)
+	signer := ethtypes.MakeSigner(chainConfig, new(big.Int).SetUint64(ctx.Number), ctx.Unix())
 	result := &gethReferenceResult{}
 
 	for txIndex, rawTx := range rawTxs {
@@ -938,16 +996,16 @@ func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, c
 		if err != nil {
 			return nil, err
 		}
-		stateDB.SetTxContext(tx.Hash(), txIndex)
+		stateDB.SetTxContext(tx.Hash(), txIndex, uint32(txIndex+1)) //nolint:gosec
 		evm.SetTxContext(core.NewEVMTxContext(msg))
 		execResult, err := core.ApplyMessage(evm, msg, gasPool)
 		if err != nil {
 			return nil, err
 		}
-		stateDB.Finalise(true)
+		stateDB.Finalise(evm.GetRules())
 
 		txIndexUint := uint(txIndex)
-		txLogs := stateDB.GetLogs(tx.Hash(), ctx.Number, ctx.BlockHash)
+		txLogs := stateDB.GetLogs(tx.Hash(), ctx.Number, ctx.BlockHash, 0)
 		status := ethtypes.ReceiptStatusSuccessful
 		if execResult.Failed() {
 			status = ethtypes.ReceiptStatusFailed
@@ -1003,7 +1061,7 @@ func newGethStateFromMemory(t *testing.T, initial *MemoryState) *gethstate.State
 				seed.SetNonce(addr, acct.Nonce, tracing.NonceChangeUnspecified)
 			}
 			if len(acct.Code) != 0 {
-				seed.SetCode(addr, acct.Code)
+				seed.SetCode(addr, acct.Code, tracing.CodeChangeUnspecified)
 			}
 			for key, value := range acct.Storage {
 				seed.SetState(addr, key, value)
@@ -1011,7 +1069,7 @@ func newGethStateFromMemory(t *testing.T, initial *MemoryState) *gethstate.State
 		}
 		initial.mu.RUnlock()
 	}
-	root, err := seed.Commit(0, true, false)
+	root, err := seed.Commit(params.Rules{IsEIP158: true}, 0)
 	require.NoError(t, err)
 	stateDB, err := gethstate.New(root, db)
 	require.NoError(t, err)
@@ -1106,7 +1164,7 @@ func logRuntime(data common.Hash, topics []common.Hash) []byte {
 	return append(code, 0xa0+byte(len(topics)), 0x00)
 }
 
-func callOpcodeRuntime(op byte, target common.Address, successSlot common.Hash) []byte {
+func callOpcodeRuntime(op byte, target common.Address, callGas uint64, successSlot common.Hash) []byte {
 	code := appendPush1(nil, 0)
 	code = appendPush1(code, 0)
 	code = appendPush1(code, 0)
@@ -1115,7 +1173,7 @@ func callOpcodeRuntime(op byte, target common.Address, successSlot common.Hash) 
 		code = appendPush1(code, 0)
 	}
 	code = appendPush20(code, target)
-	code = appendPush2(code, 0xffff)
+	code = appendPushUint64(code, callGas)
 	code = append(code, op)
 	code = appendPush32(code, successSlot)
 	return append(code, 0x55, 0x00)

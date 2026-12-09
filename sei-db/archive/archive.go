@@ -1,0 +1,88 @@
+// Package archive defines the history archive a Giga node writes its executed blocks to and reads them
+// back from, and the block types an archive stores.
+package archive
+
+import (
+	"context"
+	"errors"
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+)
+
+// ArchivalStore is a history archive of executed blocks.
+type ArchivalStore interface {
+	// ArchiveBlock stores block, which must follow the block given before it, or LatestBlock when it
+	// is the first; any other block is refused with an error. A block it returns an error for is not
+	// stored. It keeps no reference to block or anything block refers to after it returns.
+	ArchiveBlock(ctx context.Context, block *ExecutedBlock) error
+	// LatestBlock returns the newest block the store holds, or the block before its first when it holds
+	// none.
+	LatestBlock() uint64
+	// Close stores the blocks the store still holds and releases it.
+	Close() error
+}
+
+var (
+	// ErrNotFound reports that an archive does not hold what was read.
+	ErrNotFound = errors.New("not found in the archive")
+	// ErrUnchanged reports that no block an archive holds changed the state read, in an archive that starts after
+	// the chain's first block.
+	ErrUnchanged = errors.New("unchanged in the archive")
+)
+
+// ArchivalReader reads the blocks a history archive has committed. It is safe for concurrent use.
+type ArchivalReader interface {
+	// TransactionByHash returns the transaction found by hash, or ErrNotFound when the archive has
+	// committed none. A hash found at several locations resolves to the earliest.
+	TransactionByHash(ctx context.Context, hash common.Hash) (*Transaction, error)
+	// AccountAt returns addr's account after block, and the newest block the archive holds. It returns
+	// ErrUnchanged when the archive starts after the chain's first block and no block it holds changed the
+	// account, which then holds after block what it holds after the newest one. It returns ErrNotFound when the
+	// archive does not hold block or the account's state after it.
+	AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error)
+	// StorageAt returns the value at slot in addr's storage after block, the zero hash for a cleared slot, and
+	// the newest block the archive holds. It fails as AccountAt does.
+	StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error)
+	// Code returns the bytecode whose hash is codeHash, or ErrNotFound when the archive holds none.
+	Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
+	// Close releases the reader.
+	Close() error
+}
+
+// Transaction is a transaction an archive has committed, with its position in the chain.
+type Transaction struct {
+	Tx     *ethtypes.Transaction
+	Sender common.Address
+	// Index is the transaction's position in its block.
+	Index       uint32
+	BlockNumber uint64
+	BlockHash   common.Hash
+	// BlockTime is the block's unix time in seconds.
+	BlockTime uint64
+	BaseFee   *big.Int
+}
+
+// ExecutedBlock is a block and the result of executing it, as an archive stores it.
+type ExecutedBlock struct {
+	Number     uint64
+	Hash       common.Hash
+	ParentHash common.Hash
+	UnixNano   uint64
+	GasLimit   uint64
+	GasUsed    uint64
+	BaseFee    *big.Int
+	Txs        []Tx
+	Changes    gigatypes.StateChangeSet
+}
+
+// Tx is a transaction of an ExecutedBlock with its receipt, which holds its hash and any contract
+// it created.
+type Tx struct {
+	Tx      *ethtypes.Transaction
+	Sender  common.Address
+	Receipt *ethtypes.Receipt
+}

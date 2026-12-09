@@ -38,7 +38,7 @@ func dispatcherSetup(t *testing.T) *dispatcherTestSuite {
 		},
 	})
 	n := network.Nodes()[0]
-	ch, err := p2p.OpenChannel(n.Router, GetLightBlockChannelDescriptor())
+	ch, err := n.Router.OpenChannel(GetLightBlockChannelDescriptor())
 	if err != nil {
 		panic(err)
 	}
@@ -61,7 +61,7 @@ func (ts *dispatcherTestSuite) AddPeer(t *testing.T) *DispatcherNode {
 	testNode := ts.network.MakeNode(t, p2p.TestNodeOptions{
 		MaxConnected: utils.Some(1),
 	})
-	blockCh, err := p2p.OpenChannel(testNode.Router, GetLightBlockChannelDescriptor())
+	blockCh, err := testNode.Router.OpenChannel(GetLightBlockChannelDescriptor())
 	if err != nil {
 		panic(err)
 	}
@@ -165,7 +165,7 @@ func TestDispatcherDeliversOneResponsePerRequest(t *testing.T) {
 		err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 			callCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
-			call := scope.Spawn1(s, func() (struct{}, error) {
+			call := s.Spawn1(func() (struct{}, error) {
 				lb, err := ts.dispatcher.LightBlock(callCtx, height+1, peer.NodeID)
 				if err != nil && !errors.Is(err, context.Canceled) {
 					return struct{}{}, fmt.Errorf("LightBlock(): %w", err)
@@ -205,18 +205,18 @@ func TestDispatcherCleanupKeepsNewerCall(t *testing.T) {
 	ts := dispatcherSetup(t)
 	peer := ts.AddPeer(t)
 	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-		older := scope.Spawn1(s, func() (*types.LightBlock, error) {
+		older := s.Spawn1(func() (*types.LightBlock, error) {
 			return ts.dispatcher.LightBlock(ctx, 1, peer.NodeID)
 		})
 		if _, err := peer.blockCh.Recv(ctx); err != nil {
 			return fmt.Errorf("blockCh.Recv(): %w", err)
 		}
 		// Claim the older call as Respond does, so that its cleanup runs after the newer call is dispatched.
-		olderCh, ok := ts.dispatcher.takeCall(peer.NodeID)
-		if !ok {
+		olderCh, ok := ts.dispatcher.pendingCall(peer.NodeID)
+		if !ok || !ts.dispatcher.takeCall(peer.NodeID, olderCh) {
 			return errors.New("takeCall(): no pending call")
 		}
-		newer := scope.Spawn1(s, func() (*types.LightBlock, error) {
+		newer := s.Spawn1(func() (*types.LightBlock, error) {
 			return ts.dispatcher.LightBlock(ctx, 2, peer.NodeID)
 		})
 		if _, err := peer.blockCh.Recv(ctx); err != nil {
@@ -247,6 +247,52 @@ func TestDispatcherCleanupKeepsNewerCall(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+}
+
+func TestDispatcherRejectsResponseForReplacedCall(t *testing.T) {
+	ts := dispatcherSetup(t)
+	peer := ts.AddPeer(t)
+	block, err := mockLBResp(t.Context(), peer.NodeID, 2, time.Now()).block.ToProto()
+	require.NoError(t, err)
+	var olderErr error
+	newer, err := scope.Run1(t.Context(), func(ctx context.Context, s scope.Scope) (*types.LightBlock, error) {
+		olderCtx, cancelOlder := context.WithCancel(ctx)
+		defer cancelOlder()
+		older := s.Spawn1(func() (struct{}, error) {
+			_, olderErr = ts.dispatcher.LightBlock(olderCtx, 1, peer.NodeID)
+			return struct{}{}, nil
+		})
+		if _, err := peer.blockCh.Recv(ctx); err != nil {
+			return nil, err
+		}
+		// The older request times out while Respond decodes its response, and a newer request replaces it.
+		olderCh, ok := ts.dispatcher.pendingCall(peer.NodeID)
+		if !ok {
+			return nil, errors.New("pendingCall(): no pending call")
+		}
+		cancelOlder()
+		if _, err := older.Join(ctx); err != nil {
+			return nil, err
+		}
+		newer := s.Spawn1(func() (*types.LightBlock, error) {
+			return ts.dispatcher.LightBlock(ctx, 2, peer.NodeID)
+		})
+		if _, err := peer.blockCh.Recv(ctx); err != nil {
+			return nil, err
+		}
+		if ts.dispatcher.takeCall(peer.NodeID, olderCh) {
+			return nil, errors.New("the older response took the newer call")
+		}
+		if err := ts.dispatcher.Respond(ctx, block, peer.NodeID); err != nil {
+			return nil, err
+		}
+		return newer.Join(ctx)
+	})
+	require.NoError(t, err)
+	assert.ErrorIs(t, olderErr, context.Canceled)
+	if assert.NotNil(t, newer) {
+		assert.Equal(t, int64(2), newer.Height)
+	}
 }
 
 func TestDispatcherKeepsCallAfterMalformedResponse(t *testing.T) {

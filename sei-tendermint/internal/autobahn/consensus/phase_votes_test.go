@@ -15,12 +15,12 @@ func TestPrepareVotes_QuorumFormsQC(t *testing.T) {
 	proposal := types.GenProposalForEpoch(rng, e.ep, e.view)
 
 	for _, k := range e.quorum {
-		pv.pushVerifiedVote(e.ep.Committee(), types.Sign(k, types.NewPrepareVote(proposal)))
+		pv.pushVerifiedVote(e.ep.Committee(), k.Sign(types.NewPrepareVote(proposal)))
 	}
 	got, ok := pv.qc.Load().Get()
 	require.True(t, ok)
 	require.Equal(t, e.view, got.View())
-	require.NoError(t, got.Verify(e.ep))
+	require.NoError(t, got.Verify(e.ep, utils.None[*types.CommitQC]()))
 }
 
 func TestPrepareVotes_CountsAcceptedNotDuplicates(t *testing.T) {
@@ -28,11 +28,19 @@ func TestPrepareVotes_CountsAcceptedNotDuplicates(t *testing.T) {
 	e := newVoteTestEnv(rng)
 	pv := newPrepareVotes()
 	proposal := types.GenProposalForEpoch(rng, e.ep, e.view)
-	vote := types.Sign(e.quorum[0], types.NewPrepareVote(proposal))
-	before := gathered(t, "tendermint_internal_autobahn_consensus_votes_ingested", map[string]string{"type": "prepare"})
+	ingested := func(k types.SecretKey) int64 {
+		return gathered(t, "tendermint_internal_autobahn_consensus_votes_ingested", map[string]string{
+			"type":      "prepare",
+			"validator": k.Public().ED25519().Address().String(),
+		})
+	}
+	a, b := e.quorum[0], e.quorum[1]
+	beforeA, beforeB := ingested(a), ingested(b)
+	vote := a.Sign(types.NewPrepareVote(proposal))
 	pv.pushVerifiedVote(e.ep.Committee(), vote)
 	pv.pushVerifiedVote(e.ep.Committee(), vote)
-	require.Equal(t, before+1, gathered(t, "tendermint_internal_autobahn_consensus_votes_ingested", map[string]string{"type": "prepare"}))
+	require.Equal(t, beforeA+1, ingested(a))
+	require.Equal(t, beforeB, ingested(b))
 }
 
 func TestPrepareVotes_DoesNotReplaceQCAtSameView(t *testing.T) {
@@ -43,12 +51,12 @@ func TestPrepareVotes_DoesNotReplaceQCAtSameView(t *testing.T) {
 	proposal := types.GenProposalForEpoch(rng, e.ep, view1)
 
 	for _, k := range e.quorum {
-		pv.pushVerifiedVote(e.ep.Committee(), types.Sign(k, types.NewPrepareVote(proposal)))
+		pv.pushVerifiedVote(e.ep.Committee(), k.Sign(types.NewPrepareVote(proposal)))
 	}
 	before, ok := pv.qc.Load().Get()
 	require.True(t, ok)
 	require.Equal(t, view1, before.View())
-	pv.pushVerifiedVote(e.ep.Committee(), types.Sign(e.keys[len(e.quorum)], types.NewPrepareVote(proposal)))
+	pv.pushVerifiedVote(e.ep.Committee(), e.keys[len(e.quorum)].Sign(types.NewPrepareVote(proposal)))
 	after, ok := pv.qc.Load().Get()
 	require.True(t, ok)
 	require.True(t, before == after)
@@ -63,7 +71,7 @@ func TestPrepareVotes_ReplacesQCAtNewerView(t *testing.T) {
 
 	p0 := types.GenProposalForEpoch(rng, e.ep, e.view)
 	for _, k := range e.quorum {
-		pv.pushVerifiedVote(c, types.Sign(k, types.NewPrepareVote(p0)))
+		pv.pushVerifiedVote(c, k.Sign(types.NewPrepareVote(p0)))
 	}
 	got, ok := pv.qc.Load().Get()
 	require.True(t, ok)
@@ -71,12 +79,12 @@ func TestPrepareVotes_ReplacesQCAtNewerView(t *testing.T) {
 
 	p1 := types.GenProposalForEpoch(rng, e.ep, view1)
 	for _, k := range e.quorum {
-		pv.pushVerifiedVote(c, types.Sign(k, types.NewPrepareVote(p1)))
+		pv.pushVerifiedVote(c, k.Sign(types.NewPrepareVote(p1)))
 	}
 	got, ok = pv.qc.Load().Get()
 	require.True(t, ok)
 	require.Equal(t, view1, got.View())
-	require.NoError(t, got.Verify(e.ep))
+	require.NoError(t, got.Verify(e.ep, utils.None[*types.CommitQC]()))
 }
 
 // Prepare votes are bucketed by vote hash, so votes for conflicting proposals at the
@@ -90,10 +98,10 @@ func TestPrepareVotes_ConflictingProposalsDoNotFormQC(t *testing.T) {
 	b := types.GenProposalForEpoch(rng, e.ep, e.view)
 
 	for _, k := range first {
-		pv.pushVerifiedVote(e.ep.Committee(), types.Sign(k, types.NewPrepareVote(a)))
+		pv.pushVerifiedVote(e.ep.Committee(), k.Sign(types.NewPrepareVote(a)))
 	}
 	for _, k := range second {
-		pv.pushVerifiedVote(e.ep.Committee(), types.Sign(k, types.NewPrepareVote(b)))
+		pv.pushVerifiedVote(e.ep.Committee(), k.Sign(types.NewPrepareVote(b)))
 	}
 	require.False(t, pv.qc.Load().IsPresent())
 }
@@ -106,12 +114,12 @@ func TestCommitVotes_QuorumFormsQC(t *testing.T) {
 
 	prepareQC := types.BuildPrepareQC(e.keys, proposal)
 	for _, k := range e.quorum {
-		cv.pushVerifiedVote(e.ep.Committee(), types.Sign(k, types.NewCommitVote(prepareQC)))
+		cv.pushVerifiedVote(e.ep.Committee(), k.Sign(types.NewCommitVote(prepareQC)))
 	}
 	got, ok := cv.qc.Load().Get()
 	require.True(t, ok)
 	require.Equal(t, e.view, got.View())
-	require.NoError(t, got.Verify(e.ep))
+	require.NoError(t, got.Verify(e.ep, utils.None[*types.CommitQC]()))
 }
 
 // Commit votes are bucketed by vote hash, so votes for conflicting proposals at the same
@@ -126,11 +134,11 @@ func TestCommitVotes_ConflictingProposalsDoNotFormQC(t *testing.T) {
 
 	prepareQC := types.BuildPrepareQC(e.keys, a)
 	for _, k := range first {
-		cv.pushVerifiedVote(e.ep.Committee(), types.Sign(k, types.NewCommitVote(prepareQC)))
+		cv.pushVerifiedVote(e.ep.Committee(), k.Sign(types.NewCommitVote(prepareQC)))
 	}
 	otherPrepareQC := types.BuildPrepareQC(e.keys, b)
 	for _, k := range second {
-		cv.pushVerifiedVote(e.ep.Committee(), types.Sign(k, types.NewCommitVote(otherPrepareQC)))
+		cv.pushVerifiedVote(e.ep.Committee(), k.Sign(types.NewCommitVote(otherPrepareQC)))
 	}
 	require.False(t, cv.qc.Load().IsPresent())
 }

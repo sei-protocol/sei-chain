@@ -7,9 +7,7 @@ same result from the same block, so each rule below is a consensus rule.
 - Read and write chain state only through `ctx.State` and emit logs only through
   `ctx.Logs`; anything else is invisible to OCC conflict detection.
 - Read block data only from `ctx.Block` (`Number`, `UnixNano`, `ChainID`, fees,
-  `Coinbase`, `PrevRandao`). Keep times and periods in nanoseconds. `UnixNano`
-  is a whole second until CON-572 lands; depend on neither that nor sub-second
-  resolution.
+  `Coinbase`, `PrevRandao`). Keep times and periods in nanoseconds.
 - Read and write nothing off-chain: no files, network, environment, wall clock,
   or randomness.
 - A storage read after a failure, such as running out of gas, returns zero and
@@ -70,8 +68,16 @@ same result from the same block, so each rule below is a consensus rule.
   `endBlockBudget`). Each unit of that work is bounded by limits its write path
   enforces, such as gov's content size and depositor count, and by the
   validator set, so a block's cost cannot grow with user input.
+- The one exception is work the calls that queue it pay for: staking's staged
+  operations, which an epoch's end applies in full. Each call charges
+  `stagingGas` through `Context.Gas`, a price that rises with the work already
+  staged that epoch, so the gas an epoch can spend bounds what its end does. A
+  new exception needs the same: a charge in `Run`, rising with what is queued,
+  up to a ceiling that still fits a block.
 
 ## EndBlock
+- `BeginBlock` follows every rule below for `EndBlock`. It runs before the
+  block's transactions, which see its writes.
 - `EndBlock` returns the operations that failed, and the executor logs them.
   Work deferred to a later block is not a failure. A returned error fails the
   block, so an end blocker returns one only when the block cannot be trusted.
@@ -85,6 +91,10 @@ same result from the same block, so each rule below is a consensus rule.
 - One operation's failure holds up no other: the next due operation in the same
   EndBlock proceeds. An operation that returns success but leaves its queue
   entry in place is failed the same way.
+- Staking's hooks are the exception: a hook must not fail. Staking fails its
+  `EndBlock` on a hook's error, halting the chain until an upgrade fixes the
+  hook, since a staking change can neither go ahead without its hook nor be
+  dropped once the epoch snapshot has counted it.
 - Check a balance change before making it. A balance change that fails marks
   `ctx.State` failed, which reverting a snapshot does not undo: later writes are
   dropped and the block fails. Gov checks the escrow and the depositor's balance
@@ -106,7 +116,9 @@ same result from the same block, so each rule below is a consensus rule.
 - Chain params live in the params precompile's storage (0x1013), laid out by
   `docs/giga-storage/ParamsStorage.sol` and declared in `params`. Read them
   with the `params` package's Go readers, such as `ReadGov`; do not keep a copy
-  in another precompile's storage. They change only at genesis and through a
-  passed gov proposal (`params.Apply`). Read
+  in another precompile's storage. The one copy is staking's `params`, which it
+  adopts at each epoch's end so a change takes effect only there; staking reads
+  `CreateValidatorEnabled` as it stands, so turning creation off acts at once. They change
+  only at genesis and through a passed gov proposal (`params.Apply`). Read
   [`docs/giga-storage/params-design.md`](../../../docs/giga-storage/params-design.md)
   before adding a subspace or a param.

@@ -1,7 +1,7 @@
 ARG SEICTL_VERSION=v0.0.5@sha256:268fc871e8358e706f505f0ce9ef318761e0d00d317716e9d87218734ae1a81c
 
 FROM ghcr.io/sei-protocol/seictl:${SEICTL_VERSION} AS seictl
-FROM docker.io/golang:1.27.3-bookworm@sha256:5c3e9b43cfd3bb95c7937462e29d87ada57b481a96fa23ad0eb61778d7a00110 AS builder
+FROM docker.io/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS builder
 WORKDIR /go/src/sei-chain
 
 COPY sei-wasmvm/internal/api/*.so /tmp/wasmvm-libs/

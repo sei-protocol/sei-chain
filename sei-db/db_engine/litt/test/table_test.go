@@ -191,14 +191,7 @@ func buildCachedMemKeyDiskTable(
 		return nil, err
 	}
 
-	writeCache := util.NewFIFOCache[string, []byte](500, func(k string, v []byte) uint64 {
-		return uint64(len(k) + len(v))
-	}, nil)
-	readCache := util.NewFIFOCache[string, []byte](500, func(k string, v []byte) uint64 {
-		return uint64(len(k) + len(v))
-	}, nil)
-
-	return dbcache.NewCachedTable(baseTable, writeCache, readCache, nil), nil
+	return dbcache.NewCachedTable(baseTable, 500, 500, nil), nil
 }
 
 func buildCachedPebbleDBKeyDiskTable(
@@ -211,14 +204,7 @@ func buildCachedPebbleDBKeyDiskTable(
 		return nil, err
 	}
 
-	writeCache := util.NewFIFOCache[string, []byte](500, func(k string, v []byte) uint64 {
-		return uint64(len(k) + len(v))
-	}, nil)
-	readCache := util.NewFIFOCache[string, []byte](500, func(k string, v []byte) uint64 {
-		return uint64(len(k) + len(v))
-	}, nil)
-
-	return dbcache.NewCachedTable(baseTable, writeCache, readCache, nil), nil
+	return dbcache.NewCachedTable(baseTable, 500, 500, nil), nil
 }
 
 func randomTableOperationsTest(t *testing.T, tableBuilder *tableBuilder) {
@@ -388,8 +374,8 @@ func garbageCollectionTest(t *testing.T, tableBuilder *tableBuilder) {
 
 		// Once in a while, change the TTL. To avoid introducing test flakiness, only decrease the TTL
 		// (increasing the TTL risks causing the expected deletions as tracked by this test to get out
-		// of sync with what the table is doing)
-		if rand.BoolWithProbability(0.01) {
+		// of sync with what the table is doing), and never to zero, which disables expiry.
+		if ttlSeconds > 1 && rand.BoolWithProbability(0.01) {
 			ttlSeconds -= 1
 			ttl = time.Duration(ttlSeconds) * time.Second
 			err = table.SetTTL(ttl)

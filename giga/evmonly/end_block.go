@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/params"
 	"github.com/sei-protocol/seilog"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -63,9 +64,10 @@ func (e *Executor) runEndBlockers(block BlockContext, source StateReader, result
 	}
 	stateDB := e.acquireStateDB(newPendingOverlay(source, &result.ChangeSet))
 	defer e.releaseStateDB(stateDB)
-	blockCtx := endBlockContext(block, e.chainConfig(block).ChainID)
+	chainConfig := e.chainConfig(block)
+	blockCtx := endBlockContext(block, chainConfig.ChainID)
 	for _, blocker := range e.endBlockers {
-		state := &precompileState{db: stateDB}
+		state := &precompileState{db: stateDB, sstoreSetGas: chainConfig.SstoreSetGasEIP2200()}
 		failures, err := blocker.contract.EndBlock(blockCtx, state)
 		logEndBlockFailures(block.Number, blocker.address, failures)
 		if err != nil {
@@ -79,7 +81,7 @@ func (e *Executor) runEndBlockers(block BlockContext, source StateReader, result
 		}
 		endBlockLogger.Debug("custom precompile end block", "height", block.Number, "address", blocker.address, "storage_gas", state.spent)
 	}
-	stateDB.Finalise(true)
+	stateDB.Finalise(params.Rules{IsEIP158: true})
 	var changes StateChangeSet
 	stateDB.ChangeSetInto(&changes)
 	mergeChangeSet(&result.ChangeSet, changes)
@@ -113,13 +115,16 @@ func truncateUTF8(s string, n int) string {
 
 func endBlockContext(block BlockContext, chainID *big.Int) precompiles.BlockContext {
 	return precompiles.BlockContext{
-		Number:      block.Number,
-		UnixNano:    unixNano(block.Time),
-		ChainID:     cloneOptionalBig(chainID),
-		BaseFee:     cloneOptionalBig(block.BaseFee),
-		BlobBaseFee: cloneOptionalBig(block.BlobBaseFee),
-		Coinbase:    block.Coinbase,
-		PrevRandao:  block.PrevRandao,
+		Number:       block.Number,
+		UnixNano:     block.UnixNano,
+		ChainID:      cloneOptionalBig(chainID),
+		BaseFee:      cloneOptionalBig(block.BaseFee),
+		BlobBaseFee:  cloneOptionalBig(block.BlobBaseFee),
+		Coinbase:     block.Coinbase,
+		PrevRandao:   block.PrevRandao,
+		GasLimit:     block.GasLimit,
+		Epoch:        block.Epoch,
+		ClosingEpoch: block.ClosingEpoch,
 	}
 }
 

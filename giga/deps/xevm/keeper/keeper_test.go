@@ -8,8 +8,10 @@ import (
 	"math/big"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/sei-protocol/sei-chain/app"
@@ -60,8 +62,19 @@ func TestGetVMBlockContext(t *testing.T) {
 	moduleAddr := k.AccountKeeper().GetModuleAddress(authtypes.FeeCollectorName)
 	evmAddr, _ := k.GetEVMAddress(ctx, moduleAddr)
 	k.DeleteAddressMapping(ctx, moduleAddr, evmAddr)
-	_, err := k.GetVMBlockContext(ctx, 0)
+	_, err := k.GetVMBlockContext(ctx, core.NewGasPool(0))
 	require.NotNil(t, err)
+}
+
+// TestGetVMBlockContextPrevRandao pins the PREVRANDAO value block execution uses for a block
+// time; it must equal the value x/evm/keeper derives for the same time.
+func TestGetVMBlockContextPrevRandao(t *testing.T) {
+	k, ctx := keeper.MockEVMKeeper(t)
+	blockTime := time.Date(2026, 1, 2, 14, 28, 1, 540537286, time.UTC)
+	ctx = ctx.WithBlockTime(blockTime.In(time.FixedZone("UTC", 0)))
+	blockCtx, err := k.GetVMBlockContext(ctx, k.GetGasPool())
+	require.NoError(t, err)
+	require.Equal(t, common.HexToHash("0x753efd32f4a9d19b90b63f109cd4674b3104591ac57d57627625d92751ed8a50"), *blockCtx.Random)
 }
 
 func TestGetHashFn(t *testing.T) {
@@ -241,24 +254,21 @@ func TestDeferredInfo(t *testing.T) {
 	k := a.GigaEvmKeeper
 	ctx := a.GetContextForDeliverTx([]byte{})
 	ctx = ctx.WithTxIndex(1)
-	k.AppendToEvmTxDeferredInfo(ctx, ethtypes.Bloom{1, 2, 3}, common.Hash{4, 5, 6}, sdk.NewInt(1))
+	k.AppendToEvmTxDeferredInfo(ctx, common.Hash{4, 5, 6}, sdk.NewInt(1))
 	ctx = ctx.WithTxIndex(2)
-	k.AppendToEvmTxDeferredInfo(ctx, ethtypes.Bloom{7, 8}, common.Hash{9, 0}, sdk.NewInt(1))
+	k.AppendToEvmTxDeferredInfo(ctx, common.Hash{9, 0}, sdk.NewInt(1))
 	k.SetTxResults([]*abci.ExecTxResult{{Code: 0}, {Code: 0}, {Code: 0}, {Code: 1, Log: "test error"}})
 	msg := mockEVMTransactionMessage(t)
 	k.SetMsgs([]*types.MsgEVMTransaction{nil, {}, {}, msg})
 	infoList := k.GetAllEVMTxDeferredInfo(ctx)
 	require.Equal(t, 3, len(infoList))
 	require.Equal(t, uint32(1), infoList[0].TxIndex)
-	require.Equal(t, ethtypes.Bloom{1, 2, 3}, ethtypes.BytesToBloom(infoList[0].TxBloom))
 	require.Equal(t, common.Hash{4, 5, 6}, common.BytesToHash(infoList[0].TxHash))
 	require.Equal(t, sdk.NewInt(1), infoList[0].Surplus)
 	require.Equal(t, uint32(2), infoList[1].TxIndex)
-	require.Equal(t, ethtypes.Bloom{7, 8}, ethtypes.BytesToBloom(infoList[1].TxBloom))
 	require.Equal(t, common.Hash{9, 0}, common.BytesToHash(infoList[1].TxHash))
 	require.Equal(t, sdk.NewInt(1), infoList[1].Surplus)
 	require.Equal(t, uint32(3), infoList[2].TxIndex)
-	require.Equal(t, ethtypes.Bloom{}, ethtypes.BytesToBloom(infoList[2].TxBloom))
 	etx, _ := msg.AsTransaction()
 	require.Equal(t, etx.Hash(), common.BytesToHash(infoList[2].TxHash))
 	require.Equal(t, "test error", infoList[2].Error)

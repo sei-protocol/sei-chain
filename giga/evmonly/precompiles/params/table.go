@@ -10,17 +10,37 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
 )
 
-// valueKind is how a param's value is stored and ABI-encoded: its Solidity
-// type and width.
+// Kind is the unit a param's value is denominated in.
+type Kind uint8
+
+const (
+	// KindDec is a decimal with 18 decimal places.
+	KindDec Kind = iota + 1
+	// KindDuration is a duration in nanoseconds.
+	KindDuration
+	// KindCoins is an amount of wei.
+	KindCoins
+	// KindInt is an integer.
+	KindInt
+	// KindBool is a boolean, 1 for true and 0 for false.
+	KindBool
+)
+
+// valueKind is how a param's value is stored and ABI-encoded: its unit,
+// Solidity type and width.
 type valueKind struct {
+	kind    Kind
 	solType string
 	bits    int
 }
 
 var (
-	decKind      = valueKind{solType: "uint256", bits: 256}
-	durationKind = valueKind{solType: "uint64", bits: 64}
-	coinsKind    = valueKind{solType: "uint256", bits: 256}
+	decKind      = valueKind{kind: KindDec, solType: "uint256", bits: 256}
+	durationKind = valueKind{kind: KindDuration, solType: "uint64", bits: 64}
+	coinsKind    = valueKind{kind: KindCoins, solType: "uint256", bits: 256}
+	intKind      = valueKind{kind: KindInt, solType: "uint256", bits: 256}
+	uint32Kind   = valueKind{kind: KindInt, solType: "uint32", bits: 32}
+	boolKind     = valueKind{kind: KindBool, solType: "bool", bits: 1}
 )
 
 // param is one declared param.
@@ -48,13 +68,14 @@ type subspace struct {
 }
 
 // subspaces are the declared subspaces, in ParamsStorage order.
-var subspaces = []*subspace{&govSubspace}
+var subspaces = []*subspace{&govSubspace, &stakingSubspace, &evmSubspace}
 
-// Key is a declared param: its subspace, flat key, and the Solidity type of its
-// value.
+// Key is a declared param: its subspace, flat key, and the unit and Solidity
+// type of its value.
 type Key struct {
 	Subspace string
 	Key      string
+	Kind     Kind
 	SolType  string
 }
 
@@ -63,7 +84,7 @@ func Keys() []Key {
 	var out []Key
 	for _, ss := range subspaces {
 		for _, p := range ss.params {
-			out = append(out, Key{Subspace: ss.name, Key: p.key, SolType: p.kind.solType})
+			out = append(out, Key{Subspace: ss.name, Key: p.key, Kind: p.kind.kind, SolType: p.kind.solType})
 		}
 	}
 	return out
@@ -115,7 +136,7 @@ func (ss *subspace) slotOf(p param) common.Hash {
 }
 
 // get reads p's value from the bytes of its slot its Solidity type occupies.
-func (ss *subspace) get(s solstorage.Store, p param) *big.Int {
+func (ss *subspace) get(s wordReader, p param) *big.Int {
 	w := s.Word(ss.slotOf(p))
 	return new(big.Int).SetBytes(p.bytesOf(w[:]))
 }
@@ -148,7 +169,8 @@ func (p param) decode(value []byte) (*big.Int, error) {
 // bytesOf returns the bytes of word that p occupies.
 func (p param) bytesOf(word []byte) []byte {
 	end := len(word) - p.at.offset
-	return word[end-p.kind.bits/8 : end]
+	// A bool's one bit takes a whole byte.
+	return word[end-(p.kind.bits+7)/8 : end]
 }
 
 // validate checks that v holds every param of ss, each fitting its kind, and
@@ -168,7 +190,7 @@ func (ss *subspace) validate(v values) error {
 }
 
 // read returns every param of the subspace.
-func (ss *subspace) read(s solstorage.Store) values {
+func (ss *subspace) read(s wordReader) values {
 	out := make(values, len(ss.params))
 	for _, p := range ss.params {
 		out[p.key] = ss.get(s, p)
@@ -178,4 +200,24 @@ func (ss *subspace) read(s solstorage.Store) values {
 
 func newStore(state precompiles.State) solstorage.Store {
 	return solstorage.Store{State: state, Address: Address}
+}
+
+// StorageReader reads contract storage. A precompiles.State is one.
+type StorageReader interface {
+	GetState(common.Address, common.Hash) common.Hash
+}
+
+// wordReader reads the params precompile's storage words. A solstorage.Store
+// is one.
+type wordReader interface {
+	Word(slot common.Hash) common.Hash
+}
+
+// storageWords reads the params precompile's storage words from a StorageReader.
+type storageWords struct {
+	state StorageReader
+}
+
+func (w storageWords) Word(slot common.Hash) common.Hash {
+	return w.state.GetState(Address, slot)
 }

@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 
@@ -13,10 +16,15 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
+	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pb"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	tmprometheus "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/prometheus"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
@@ -28,10 +36,10 @@ type testNode struct {
 
 func defaultViewTimeout(view types.View) time.Duration { return time.Hour }
 
-func newTestNode(t testing.TB, registry *epoch.Registry, cfg *consensus.Config) *testNode {
+func newTestNode(t testing.TB, registry *epoch.TestRegistry, cfg *consensus.Config) *testNode {
 	cfg.PersistentStateDir = utils.None[string]()
 	store := blockstore.NewTestStore(t)
-	dataState, err := data.NewState(&data.Config{Registry: registry}, store)
+	dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store)
 	if err != nil {
 		panic(fmt.Sprintf("data.NewState: %v", err))
 	}
@@ -42,7 +50,7 @@ func newTestNode(t testing.TB, registry *epoch.Registry, cfg *consensus.Config) 
 	return &testNode{
 		data:      dataState,
 		consensus: consensusState,
-		service:   NewService(consensusState),
+		service:   NewService(consensusState, newValidatorAddrs(dataState.Anchor(), true)),
 	}
 }
 
@@ -56,18 +64,22 @@ func (n *testNode) Run(ctx context.Context) error {
 }
 
 type testEnv struct {
-	registry  *epoch.Registry
+	registry  *epoch.TestRegistry
 	committee *types.Committee
 	nodes     map[types.PublicKey]*testNode
 }
 
-func newTestEnv(registry *epoch.Registry) *testEnv {
+func newTestEnv(registry *epoch.TestRegistry) *testEnv {
 	return &testEnv{registry, registry.MustEpoch(0).Committee(), map[types.PublicKey]*testNode{}}
 }
 
 // Call AddNode BEFORE Run.
 func (e *testEnv) AddNode(t testing.TB, key types.SecretKey) *testNode {
-	n := newTestNode(t, e.registry, &consensus.Config{
+	var n *testNode
+	n = newTestNode(t, e.registry, &consensus.Config{
+		SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
+			return n.consensus.Avail().TestWaitForLaneQCs(ctx, spec)
+		},
 		Key: key,
 		ViewTimeout: func(view types.View) time.Duration {
 			if _, ok := e.nodes[e.committee.Leader(view)]; ok {
@@ -127,15 +139,15 @@ func TestDataClientServer(t *testing.T) {
 		}
 		t.Logf("wait for replication")
 		for n := firstBlock; n < server.data.NextQC(); n++ {
-			want, err := server.data.SuperBlock(ctx, n)
+			want, err := server.data.RoadBlock(ctx, n)
 			if err != nil {
 				return fmt.Errorf("serverState.FinalBlock(): %w", err)
 			}
-			got, err := client.data.SuperBlock(ctx, n)
+			got, err := client.data.RoadBlock(ctx, n)
 			if err != nil {
 				return fmt.Errorf("clientState.FinalBlock(): %w", err)
 			}
-			if err := utils.TestDiff(want, got); err != nil {
+			if err := roadBlockDiff(want, got); err != nil {
 				return err
 			}
 
@@ -166,6 +178,333 @@ func TestDataClientServer(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// serveFullCommitQCs serves one FullCommitQC stream on server. It reads the request, sends qcs exactly as given,
+// and closes the stream. Unlike a real server, it ignores the requested index and may send QCs out of order.
+func serveFullCommitQCs(ctx context.Context, server rpc.Server[API], qcs []*types.FullCommitQC) error {
+	msgs := make([]*apb.FullCommitQC, 0, len(qcs))
+	for _, qc := range qcs {
+		msgs = append(msgs, types.FullCommitQCConv.Encode(qc))
+	}
+	return serveStream(ctx, server, StreamFullCommitQCs, msgs)
+}
+
+// serveAppQCs serves one AppQC stream on server. It reads the request, sends appQCs exactly as given,
+// and closes the stream. Unlike a real server, it ignores the requested height and may send AppQCs out of order.
+func serveAppQCs(ctx context.Context, server rpc.Server[API], appQCs []*types.AppQC) error {
+	msgs := make([]*apb.AppQC, 0, len(appQCs))
+	for _, appQC := range appQCs {
+		msgs = append(msgs, types.AppQCConv.Encode(appQC))
+	}
+	return serveStream(ctx, server, StreamAppQCs, msgs)
+}
+
+// serveStream serves one stream of method on server. It reads the request, sends msgs in order, and closes the stream.
+func serveStream[Req, Resp protoutils.Sized](ctx context.Context, server rpc.Server[API], method *rpc.RPC[API, Req, Resp], msgs []Resp) error {
+	return utils.IgnoreAfterCancel(ctx, method.Serve(ctx, server, func(ctx context.Context, stream rpc.Stream[Resp, Req]) error {
+		if _, err := stream.Recv(ctx); err != nil {
+			return fmt.Errorf("stream.Recv(): %w", err)
+		}
+		for _, msg := range msgs {
+			if err := stream.Send(ctx, msg); err != nil {
+				return fmt.Errorf("stream.Send(): %w", err)
+			}
+		}
+		// Returning closes the stream, so the client ends with ErrRemoteClosed instead of waiting for more messages.
+		return nil
+	}))
+}
+
+// testQCChain returns n consecutive FullCommitQCs of ep, starting at its first road index,
+// and the lane blocks that each QC finalizes.
+func testQCChain(rng utils.Rng, ep *types.Epoch, keys []types.SecretKey, n int) ([]*types.FullCommitQC, [][]*types.LaneBlock) {
+	qcs := make([]*types.FullCommitQC, 0, n)
+	blocks := make([][]*types.LaneBlock, 0, n)
+	prev := utils.None[*types.CommitQC]()
+	for range n {
+		qc, bs := data.TestCommitQC(rng, ep, keys, prev)
+		qcs = append(qcs, qc)
+		blocks = append(blocks, bs)
+		prev = utils.Some(qc.QC())
+	}
+	return qcs, blocks
+}
+
+func TestFullCommitQCStreamAcceptsSkippedIndexes(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 1)
+	// One real node. The test uses only its data state and its QC stream client.
+	node := newTestEnv(registry).AddNode(t, keys[0])
+	// qcs[0] to qcs[4] are consecutive, validly signed QCs.
+	qcs, _ := testQCChain(rng, registry.MustEpoch(0), keys, 5)
+	// The node holds qcs[0], so the client requests qcs[1].
+	require.NoError(t, node.data.PushPartialBlock(ctx, qcs[0], nil))
+	err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		serverConn, clientConn := conn.NewTestConn()
+		server := rpc.NewServer[API]()
+		client := rpc.NewClient[API]()
+		s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, server.Run(ctx, serverConn)) })
+		s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, client.Run(ctx, clientConn)) })
+		// The server sends qcs[1], the requested index, then qcs[2], the next index,
+		// then qcs[4], which skips qcs[3].
+		s.SpawnBg(func() error { return serveFullCommitQCs(ctx, server, []*types.FullCommitQC{qcs[1], qcs[2], qcs[4]}) })
+		// Another peer fills the index that the stream skips. The push waits until qcs[2] is stored.
+		s.Spawn(func() error { return node.data.PushPartialBlock(ctx, qcs[3], nil) })
+		// The client under test.
+		return node.service.clientStreamFullCommitQCs(ctx, client, keys[0].Public())
+	})
+	// The stream ended because the server closed it, not because the client rejected a QC.
+	require.ErrorIs(t, err, mux.ErrRemoteClosed)
+	// The node holds qcs[0] to qcs[4]. NextQC does not block, so a missing QC fails here instead of hanging below.
+	require.Equal(t, qcs[4].Height()+1, node.data.NextQC())
+	// Each stored QC is the one that was sent or pushed.
+	for _, want := range qcs {
+		got, err := node.data.QC(ctx, want.Height())
+		require.NoError(t, err)
+		require.NoError(t, utils.TestDiff(want, got))
+	}
+}
+
+func TestFullCommitQCStreamReportsSkippedFullCommitQCsThatTheNodeNeeds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		rng := utils.TestRng()
+		registry, keys := epoch.GenRegistry(rng, 1)
+		node := newTestEnv(registry).AddNode(t, keys[0])
+		qcs, _ := testQCChain(rng, registry.MustEpoch(0), keys, 3)
+		// The node holds qcs[0], so the client requests qcs[1].
+		require.NoError(t, node.data.PushPartialBlock(ctx, qcs[0], nil))
+		skipped := fetchCount(resFullCommitQC, "skipped")
+		require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+			serverConn, clientConn := conn.NewTestConn()
+			server := rpc.NewServer[API]()
+			client := rpc.NewClient[API]()
+			s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, server.Run(ctx, serverConn)) })
+			s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, client.Run(ctx, clientConn)) })
+			// The server sends qcs[2], as a peer that pruned qcs[1] does. No other peer sends qcs[1].
+			s.SpawnBg(func() error { return serveFullCommitQCs(ctx, server, []*types.FullCommitQC{qcs[2]}) })
+			// The client under test.
+			s.SpawnBg(func() error {
+				return utils.IgnoreAfterCancel(ctx, node.service.clientStreamFullCommitQCs(ctx, client, keys[0].Public()))
+			})
+			// Every task is blocked now, and the client is blocked on qcs[1].
+			synctest.Wait()
+			if got, want := fetchCount(resFullCommitQC, "skipped"), skipped+1; got != want {
+				return fmt.Errorf("fetch{full_commit_qc,skipped} = %d, want %d", got, want)
+			}
+			// The node did not store qcs[2], because it still needs qcs[1].
+			if got, want := node.data.NextQC(), qcs[1].Height(); got != want {
+				return fmt.Errorf("NextQC() = %d, want %d", got, want)
+			}
+			return nil
+		}))
+	})
+}
+
+func TestFullCommitQCStreamDoesNotReportSkippedFullCommitQCsThatTheNodeHolds(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 1)
+	node := newTestEnv(registry).AddNode(t, keys[0])
+	qcs, _ := testQCChain(rng, registry.MustEpoch(0), keys, 3)
+	// The node holds qcs[0], so the client requests qcs[1].
+	require.NoError(t, node.data.PushPartialBlock(ctx, qcs[0], nil))
+	skipped := fetchCount(resFullCommitQC, "skipped")
+	err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		serverConn, clientConn := conn.NewTestConn()
+		server := rpc.NewServer[API]()
+		client := rpc.NewClient[API]()
+		s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, server.Run(ctx, serverConn)) })
+		s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, client.Run(ctx, clientConn)) })
+		s.SpawnBg(func() error {
+			return utils.IgnoreAfterCancel(ctx, StreamFullCommitQCs.Serve(ctx, server, func(ctx context.Context, stream rpc.Stream[*apb.FullCommitQC, *pb.StreamFullCommitQCsReq]) error {
+				// The request shows that the client fixed qcs[1] as the next QC of this stream.
+				if _, err := stream.Recv(ctx); err != nil {
+					return fmt.Errorf("stream.Recv(): %w", err)
+				}
+				// Another peer sends qcs[1] before this stream sends a QC.
+				if err := node.data.PushPartialBlock(ctx, qcs[1], nil); err != nil {
+					return fmt.Errorf("PushPartialBlock(): %w", err)
+				}
+				// The stream skips qcs[1], which the node now holds. Returning closes the stream.
+				return stream.Send(ctx, types.FullCommitQCConv.Encode(qcs[2]))
+			}))
+		})
+		// The client under test.
+		return node.service.clientStreamFullCommitQCs(ctx, client, keys[0].Public())
+	})
+	require.ErrorIs(t, err, mux.ErrRemoteClosed)
+	require.Equal(t, qcs[2].Height()+1, node.data.NextQC())
+	require.Equal(t, skipped, fetchCount(resFullCommitQC, "skipped"))
+}
+
+func TestFullCommitQCStreamRejectsOutOfOrderIndexes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// pushed are the chain positions the client holds before it opens the stream.
+		pushed []int
+		// sent are the chain positions the server sends, in order.
+		sent []int
+		// wantStored is the number of chain positions, counted from qcs[0], that the node holds at the end.
+		wantStored int
+	}{
+		// The client holds qcs[0] and qcs[1], so it asks for qcs[2]. qcs[1] is below that.
+		{name: "first below requested", pushed: []int{0, 1}, sent: []int{1}, wantStored: 2},
+		// qcs[0] is accepted. The second qcs[0] is not above it.
+		{name: "repeated", sent: []int{0, 0}, wantStored: 1},
+		// qcs[0] and qcs[1] are accepted. Then qcs[0] is below qcs[1].
+		{name: "decreasing", sent: []int{0, 1, 0}, wantStored: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			rng := utils.TestRng()
+			registry, keys := epoch.GenRegistry(rng, 1)
+			node := newTestEnv(registry).AddNode(t, keys[0])
+			qcs, _ := testQCChain(rng, registry.MustEpoch(0), keys, 3)
+			// These QCs move the node's NextQC(), so they set the index that the client requests.
+			for _, i := range tc.pushed {
+				require.NoError(t, node.data.PushPartialBlock(ctx, qcs[i], nil))
+			}
+			var sent []*types.FullCommitQC
+			for _, i := range tc.sent {
+				sent = append(sent, qcs[i])
+			}
+			err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+				serverConn, clientConn := conn.NewTestConn()
+				server := rpc.NewServer[API]()
+				client := rpc.NewClient[API]()
+				s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, server.Run(ctx, serverConn)) })
+				s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, client.Run(ctx, clientConn)) })
+				s.SpawnBg(func() error { return serveFullCommitQCs(ctx, server, sent) })
+				// The client under test.
+				return node.service.clientStreamFullCommitQCs(ctx, client, keys[0].Public())
+			})
+			// The client rejects one QC and ends the stream.
+			require.ErrorIs(t, err, types.ErrUnexpectedHeight)
+			// The node stored the pushed QCs and the QCs accepted before the reject, and nothing after them.
+			require.Equal(t, qcs[0].Height()+types.RoadHeight(tc.wantStored), node.data.NextQC())
+		})
+	}
+}
+
+// pushBlocksAndAppHashes makes node hold the blocks of qcs and an AppProposal for each of them,
+// and returns the AppQC of each AppProposal. The node does not hold the returned AppQCs.
+func pushBlocksAndAppHashes(t *testing.T, rng utils.Rng, node *testNode, keys []types.SecretKey, qcs []*types.FullCommitQC, blocks [][]*types.LaneBlock) []*types.AppQC {
+	t.Helper()
+	appQCs := make([]*types.AppQC, 0, len(qcs))
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		// PushAppHash returns only after the persist loop of the data state wrote the AppProposal.
+		s.SpawnBg(func() error { return utils.IgnoreCancel(node.data.Run(ctx)) })
+		for i, qc := range qcs {
+			if err := node.data.PushPartialBlock(ctx, qc, data.TestBlockMap(blocks[i])); err != nil {
+				return fmt.Errorf("PushPartialBlock(): %w", err)
+			}
+			if err := node.data.PushAppHash(ctx, qc.Height(), types.GenAppHash(rng)); err != nil {
+				return fmt.Errorf("PushAppHash(): %w", err)
+			}
+			vote, err := node.data.AppVote(ctx, qc.Height())
+			if err != nil {
+				return fmt.Errorf("AppVote(): %w", err)
+			}
+			appQCs = append(appQCs, data.TestAppQC(keys, vote.Proposal()))
+		}
+		return nil
+	}))
+	return appQCs
+}
+
+func TestAppQCStreamAcceptsHeldAndSkippedHeights(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 1)
+	node := newTestEnv(registry).AddNode(t, keys[0])
+	qcs, blocks := testQCChain(rng, registry.MustEpoch(0), keys, 3)
+	appQCs := pushBlocksAndAppHashes(t, rng, node, keys, qcs, blocks)
+	err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		serverConn, clientConn := conn.NewTestConn()
+		server := rpc.NewServer[API]()
+		client := rpc.NewClient[API]()
+		s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, server.Run(ctx, serverConn)) })
+		s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, client.Run(ctx, clientConn)) })
+		s.SpawnBg(func() error {
+			return utils.IgnoreAfterCancel(ctx, StreamAppQCs.Serve(ctx, server, func(ctx context.Context, stream rpc.Stream[*apb.AppQC, *pb.StreamAppQCsReq]) error {
+				// The request shows that the client fixed appQCs[0] as the next AppQC of this stream.
+				if _, err := stream.Recv(ctx); err != nil {
+					return fmt.Errorf("stream.Recv(): %w", err)
+				}
+				// Another writer delivers appQCs[0] and appQCs[1] before this stream sends an AppQC.
+				for _, appQC := range appQCs[:2] {
+					if err := node.data.PushAppQC(ctx, appQC); err != nil {
+						return fmt.Errorf("PushAppQC(): %w", err)
+					}
+				}
+				// The stream sends appQCs[0], which the node now holds.
+				if err := stream.Send(ctx, types.AppQCConv.Encode(appQCs[0])); err != nil {
+					return fmt.Errorf("stream.Send(): %w", err)
+				}
+				// The stream skips appQCs[1]. Returning closes the stream.
+				return stream.Send(ctx, types.AppQCConv.Encode(appQCs[2]))
+			}))
+		})
+		// The client under test.
+		return node.service.clientStreamAppQCs(ctx, client)
+	})
+	// The stream ended because the server closed it, not because the client rejected an AppQC.
+	require.ErrorIs(t, err, mux.ErrRemoteClosed)
+	// The node holds appQCs[0] to appQCs[2].
+	require.Equal(t, qcs[2].Height()+1, node.data.NextAppQC())
+}
+
+func TestAppQCStreamRejectsOutOfOrderHeights(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// pushed are the chain positions of the AppQCs the client holds before it opens the stream.
+		pushed []int
+		// sent are the chain positions of the AppQCs the server sends, in order.
+		sent []int
+		// wantStored is the number of AppQCs, counted from appQCs[0], that the node holds at the end.
+		wantStored int
+	}{
+		// The client holds appQCs[0] and appQCs[1], so it asks for appQCs[2]. appQCs[1] is below that.
+		{name: "first below requested", pushed: []int{0, 1}, sent: []int{1}, wantStored: 2},
+		// appQCs[0] is accepted. The second appQCs[0] is not above it.
+		{name: "repeated", sent: []int{0, 0}, wantStored: 1},
+		// appQCs[0] and appQCs[1] are accepted. Then appQCs[0] is below appQCs[1].
+		{name: "decreasing", sent: []int{0, 1, 0}, wantStored: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			rng := utils.TestRng()
+			registry, keys := epoch.GenRegistry(rng, 1)
+			node := newTestEnv(registry).AddNode(t, keys[0])
+			qcs, blocks := testQCChain(rng, registry.MustEpoch(0), keys, 3)
+			appQCs := pushBlocksAndAppHashes(t, rng, node, keys, qcs, blocks)
+			// These AppQCs move the node's NextAppQC(), so they set the height that the client requests.
+			for _, i := range tc.pushed {
+				require.NoError(t, node.data.PushAppQC(ctx, appQCs[i]))
+			}
+			var sent []*types.AppQC
+			for _, i := range tc.sent {
+				sent = append(sent, appQCs[i])
+			}
+			err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+				serverConn, clientConn := conn.NewTestConn()
+				server := rpc.NewServer[API]()
+				client := rpc.NewClient[API]()
+				s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, server.Run(ctx, serverConn)) })
+				s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, client.Run(ctx, clientConn)) })
+				s.SpawnBg(func() error { return serveAppQCs(ctx, server, sent) })
+				// The client under test.
+				return node.service.clientStreamAppQCs(ctx, client)
+			})
+			// The client rejects one AppQC and ends the stream.
+			require.ErrorIs(t, err, types.ErrUnexpectedHeight)
+			// The node stored the pushed AppQCs and the AppQCs accepted before the reject, and nothing after them.
+			require.Equal(t, qcs[0].Height()+types.RoadHeight(tc.wantStored), node.data.NextAppQC())
+		})
 	}
 }
 

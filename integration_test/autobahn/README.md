@@ -178,7 +178,7 @@ The operational EVM-only configuration is:
 | --- | --- |
 | Autobahn validators | 4 |
 | Validator voting power used by the EVM-only app | 1 each |
-| EVM chain ID | `713715` |
+| EVM chain ID | `713700` |
 | Initial EVM nonce | `0` |
 | Initial balance of an address absent from FlatKV | `2^200` wei |
 | Consensus block gas limit | `35,000,000` |
@@ -187,7 +187,7 @@ The operational EVM-only configuration is:
 | View timeout | `1500ms` (`"1500000000"` nanoseconds in genesis) |
 | Empty blocks | disabled |
 | Persistent state directory | `data/autobahn` under each node home |
-| BlockDB minimum retention age | `30s` |
+| BlockDB minimum retention age | `30s` (`[giga.storage]` in `app.toml`) |
 
 The node binary is `seid`. Each node first runs the normal `seid init` and
 genesis scripts, then deployment points `autobahn-config-file` at the generated
@@ -214,6 +214,16 @@ Every validator opens the production-shaped Giga storage manager: FlatKV for
 EVM state, littidx for receipts, and littblock for blocks. GigaSS is disabled
 because EVM-only execution does not use it.
 
+Only the RPC node (`make run-rpc-node`), a full node, keeps EVM state history,
+in the Giga undo-log state store. It publishes its EVM RPC on host ports 8555
+(HTTP) and 8556 (WebSocket), and the Autobahn integration suites call it there
+through `SEI_EVM_RPC_URL` and `SEI_EVM_WS_URL`. Node 0's EVM RPC stays on 8545,
+and `seid` sends the suites' funding and seed transactions through it.
+
+Autobahn only produces lane blocks when transactions are available. Road blocks
+can be empty, so consensus and execution keep advancing while idle. The legacy
+`allow_empty_blocks` JSON field is ignored for compatibility.
+
 Inspect the generated local inputs with:
 
 ```sh
@@ -229,11 +239,8 @@ jq '{
 docker exec sei-node-0 jq '{
   validators: (.validators | length),
   max_txs_per_block,
-  max_txs_per_second,
-  allow_empty_blocks,
   block_interval,
-  persistent_state_dir,
-  block_db
+  persistent_state_dir
 }' /root/.sei/config/autobahn.json
 ```
 
@@ -371,22 +378,24 @@ tail -f build/generated/logs/seid-0.log
 ```
 
 The EVM-only JSON-RPC serves these methods over HTTP (port 8545 by default) and
-WebSocket (port 8546 by default):
+WebSocket (port 8546 by default). An HTTP request body may be gzip-compressed
+(`Content-Encoding: gzip`); the request size limit applies to the decompressed
+body.
 
 - Transactions: `eth_sendRawTransaction` (used by `sei-load` and
   `cast publish`), `eth_getTransactionReceipt`, `eth_getTransactionByHash`,
-  and `eth_getTransactionByBlockNumberAndIndex` /
+  `eth_getRawTransactionByHash`, and `eth_getTransactionByBlockNumberAndIndex` /
   `eth_getTransactionByBlockHashAndIndex`, which return the transaction at a
   position in a block exactly as the full-transaction block lists it.
   `eth_getVMError` and `eth_getTransactionErrorByHash` return the EVM error a
   finalized transaction failed with, or `""` when it succeeded; for an unknown
   hash the first returns an error and the second `""`, as on the regular RPC.
 - State: `eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`,
-  `eth_getStorageAt`, `eth_call`, and `eth_estimateGas`, at the latest block
-  or a past one, named by number or hash, still within a full node's
-  retention window; `eth_createAccessList` and `eth_estimateGasAfterCalls`
-  (which applies up to `max_estimate_gas_calls` calls before estimating),
-  against the latest state only.
+  `eth_getStorageAt`, `eth_call`, `eth_estimateGas`, `eth_createAccessList`,
+  and `eth_estimateGasAfterCalls` (which applies up to
+  `max_estimate_gas_calls` calls before estimating), at the latest block or a
+  past one, named by number or hash, still within a full node's retention
+  window. `eth_getProof` returns a not-supported error, as on the regular RPC.
 - Blocks: `eth_blockNumber`, `eth_getBlockByNumber`, `eth_getBlockByHash`,
   `eth_getBlockTransactionCountByNumber` /
   `eth_getBlockTransactionCountByHash`, and `eth_getBlockReceipts`. Block
@@ -402,14 +411,20 @@ WebSocket (port 8546 by default):
   regular RPC does (see `evmrpc/AGENTS.md`). `eth_newPendingTransactionFilter`
   returns a not-supported error, as on the regular RPC.
 - Fees: `eth_gasPrice`, `eth_maxPriorityFeePerGas`, and `eth_feeHistory`.
-- Node: `eth_chainId`, `net_version`, `web3_clientVersion`, which returns
+  `eth_blobBaseFee` returns a not-supported error, as on the regular RPC.
+- Node: `eth_chainId`, `net_version`, `net_peerCount`, which counts the nodes
+  this node holds a Giga connection with, `web3_clientVersion`, which returns
   `Sei/<seid version>/<os>-<arch>/<go version>` (the regular RPC reports
-  `Geth/...`), and `eth_syncing`, which returns a not-supported error, as on the
-  regular RPC.
+  `Geth/...`), and `eth_syncing`, which returns `false` once the node's head has
+  reached the highest finalized block it holds, and go-ethereum's
+  `startingBlock`, `currentBlock` and `highestBlock` otherwise.
 - Tracing: `debug_traceTransaction`, `debug_traceCall`,
   `debug_traceBlockByNumber`, and `debug_traceBlockByHash`, with
   go-ethereum's tracers (see
   [Trace transactions](#trace-transactions-with-debug_trace)).
+  `debug_getRawHeader`, `debug_getRawBlock`, `debug_getRawReceipts`, and
+  `debug_getRawTransaction` return a not-supported error, as on the regular
+  RPC.
 - Subscriptions, over WebSocket only: `eth_subscribe("newHeads")` and
   `eth_subscribe("logs")`, which polls through the same cursor as a log
   filter as blocks execute.
@@ -418,34 +433,33 @@ A lookup for a pending or unknown hash returns `null`. Every other method
 returns JSON-RPC method-not-found, and `eth_subscribe` rejects any
 subscription other than `newHeads` and `logs`:
 
-- Not supported yet: the other `debug_*` methods, such as the raw-data ones.
+- Not supported yet: the other `debug_*` methods, such as
+  `debug_traceTransactionProfile`.
 - Not planned, because they need something the EVM-only chain does not have
-  (Cosmos accounts, server-side keys, a mempool view, blobs, or state proofs),
-  duplicate another method, or are development-only: `sei_getSeiAddress`,
+  (Cosmos accounts or stores, server-side keys, or a mempool view), duplicate
+  another method, or are development-only: `sei_getSeiAddress`,
   `sei_getEVMAddress`, `sei_getCosmosTx`, `eth_sign`, `eth_signTransaction`,
   `eth_sendTransaction`, `eth_accounts`, `eth_coinbase`, `eth_getNonce`,
-  `txpool_content`, `eth_blobBaseFee`, `eth_getProof`, and the `echo` and
-  `test` namespaces.
+  `txpool_content`, `debug_traceStateAccess`, and the `echo` and `test`
+  namespaces.
 
 ### Known limitations
 
 - Past state needs a full node. `eth_getBalance`, `eth_getTransactionCount`,
-  `eth_getCode`, `eth_getStorageAt`, `eth_call`, and `eth_estimateGas` answer
-  a past height, block hash, or `earliest` only on a node that keeps the EVM
-  state store (a full node, not a validator), and only within its retention
-  window. A validator answers only the latest block. `eth_createAccessList`
-  and `eth_estimateGasAfterCalls` serve the latest state only.
+  `eth_getCode`, `eth_getStorageAt`, `eth_call`, `eth_estimateGas`,
+  `eth_createAccessList`, and `eth_estimateGasAfterCalls` answer a past
+  height, block hash, or `earliest` only on a node that keeps the EVM state
+  store (a full node, not a validator), and only within its retention window.
+  A validator answers only the latest block.
 - Any address that has never been written reports `2^200` wei, including
   inside `eth_call` and `eth_estimateGas`. This is the test network's funding
   rule, in place of genesis allocations.
-- `eth_call`, `eth_estimateGas`, `eth_estimateGasAfterCalls`, and
-  `debug_traceCall` take no state or block override arguments, unlike the
-  regular RPC.
-- `pending` means the latest committed state, and there is no mempool view, so
-  a submitted transaction is not returned by hash until it executes.
-- Block fields: `logsBloom` is always empty, `baseFeePerGas` is always zero,
-  `gasLimit` is the current limit even for old blocks, and `gasUsed` covers
-  one Autobahn lane. `stateRoot` is the app hash and `receiptsRoot` the
+- `pending` in other methods means the latest committed state, and there is no
+  mempool view, so a submitted transaction is not returned by hash until it
+  executes. Only `eth_getTransactionCount` reads the pending nonce.
+- Block fields: `baseFeePerGas` is always zero, `gasLimit` is the current
+  limit even for old blocks, and `gasUsed` and `logsBloom` cover one Autobahn
+  lane. `stateRoot` is the app hash and `receiptsRoot` the
   results hash, not Ethereum trie roots.
 - A block lists every finalized transaction, including rejected ones, and
   `transactionIndex` is the position in that list, so a block's receipts can
@@ -479,9 +493,13 @@ checks every method above except the `debug_trace*` methods on all four
 validators, including that they return the same blocks and receipts. It traces
 the deploy and its block on the RPC node, which keeps the state history a past
 transaction replays on, and a call to the contract on every node. On the RPC
-node it also reads the contract's code and slot, calls it, and estimates a call
-to it, before and at the deploy block, by number and by hash, and checks that a
-validator refuses a call at a past block.
+node it also reads the contract's code and slot, calls it, estimates a call to
+it alone and after a first call, and builds the call's access list, before and
+at the deploy block, by number and by hash, and checks that a validator refuses
+a call at a past block. On every node it runs `eth_call`,
+`eth_estimateGas`, and `debug_traceCall` with state and block overrides, and on
+the RPC node an `eth_call` before the deploy with the contract supplied by a
+state override.
 
 ### Request and WebSocket limits
 
@@ -510,6 +528,10 @@ the row says otherwise:
 | `max_concurrent_trace_calls` | 10 | `debug_trace*` calls running at once; a call past it is refused |
 | `trace_timeout` | `30s` | how long one `debug_trace*` call may run |
 | `max_trace_struct_log_bytes` | 33554432 (32 MiB) | output of the default struct logger for each traced transaction |
+| `max_state_override_accounts` | 100 | accounts one `eth_call`, `eth_estimateGas`, `eth_estimateGasAfterCalls`, or `debug_traceCall` state override may name |
+| `max_state_override_slots` | 1000 | storage slots such a state override may set for one account |
+| `default_timeout` | `30s` | how long a method with no `method_timeouts` entry may run, over HTTP and WebSocket, before it fails with error `-32002` |
+| `method_timeouts` | `["eth_call=60s", "eth_estimateGas=60s", "eth_createAccessList=60s", "eth_estimateGasAfterCalls=5m", "debug_trace*=0"]` | per-method overrides of `default_timeout`, each `"method=duration"`; a name ending in `*` matches every method with that prefix, and the longest prefix wins; `0` applies no deadline, so `debug_trace*` stays bounded by `trace_timeout` alone; `eth_call`, `eth_estimateGas`, `eth_estimateGasAfterCalls` and `eth_createAccessList` must end up with a positive deadline or the node refuses to start |
 
 A subscription refused by a cap returns an error, and its slot frees when
 the client unsubscribes, the connection closes, or a `logs` subscription's
@@ -537,8 +559,8 @@ against the latest block.
 - `debug_traceCall` traces a call against the state after the named block, by
   number, hash, or tag; a tag names the latest committed block, as for
   `eth_call`. `txIndex` traces it before that transaction of the block
-  instead. `pending` is refused, as are state and block overrides, which
-  `eth_call` does not take either.
+  instead. `pending` is refused. `stateOverrides` and `blockOverrides` apply as
+  they do for `eth_call`.
 - `debug_traceBlockByNumber` and `debug_traceBlockByHash` return one
   `{txHash, result}` entry per transaction that executed, in execution order.
   A transaction the block rejected changed nothing, so it is skipped. Tags
@@ -602,7 +624,7 @@ RAW_TX=$(cast mktx \
   --private-key "$TEST_KEY" \
   --legacy \
   --nonce 0 \
-  --chain 713715 \
+  --chain 713700 \
   --gas-limit 21000 \
   --gas-price 1gwei \
   --value 1)
@@ -645,16 +667,15 @@ cast block-number --rpc-url http://127.0.0.1:8545
 cast chain-id --rpc-url http://127.0.0.1:8545
 ```
 
-`eth_getTransactionCount` accepts the `latest`, `safe`, `finalized`, and
-`pending` block tags, but all four resolve to the current committed nonce.
-`pending` is accepted so standard tooling that requests it (`cast send`,
-ethers, viem) keeps working, not because instant finality makes committed and
-pending equivalent: instant finality removes reorg risk, not the
-broadcast-to-commit window `pending` exists to cover. Two transactions sent
-back-to-back from the same key before the first commits are therefore
-assigned the same nonce, and the second is rejected; callers issuing rapid
-sequential sends must track the next nonce themselves rather than relying on
-`pending`. An explicit height or `earliest` reads the nonce after that block,
+`eth_getTransactionCount` accepts the `latest`, `safe`, and `finalized` block
+tags, which resolve to the current committed nonce. The `pending` tag returns
+the nonce the sender's next transaction is admitted at. A node that forwards the
+sender answers from the lane it forwards to, as `eth_sendRawTransaction` does;
+a node with its own mempool answers from that mempool. A fullnode with no
+connected lane for the sender returns an error rather than a committed nonce.
+A client reads `pending` and submits that nonce. A second transaction that
+reuses a nonce is rejected. Sends through a different node use that node's
+mempool, so they need their own nonce tracking. An explicit height or `earliest` reads the nonce after that block,
 the same way as `eth_getBalance`. `eth_blockNumber` and `eth_chainId` take no
 block selector and always return the current height and
 the network's configured EVM chain ID.
@@ -681,6 +702,17 @@ gas limit defaults to a fixed cap rather than the block gas limit, and an
 explicit limit above that cap is silently lowered to it. A reverted call
 returns a JSON-RPC error carrying the ABI-decoded revert reason, matching
 go-ethereum's own `eth_call` behavior.
+
+As in go-ethereum, `eth_call` takes a state override (each account's `balance`,
+`nonce`, `code`, `state`, `stateDiff`, or `movePrecompileToAddress`) and a
+block override (`number`, `time`, `gasLimit`, `feeRecipient`, `prevRandao`,
+`baseFeePerGas`, `blobBaseFee`) after the block selector; `eth_estimateGas`
+takes both too, but, as in go-ethereum, a precompile move it accepts does not
+take effect in the estimate. `eth_estimateGasAfterCalls` takes a state override
+after its block selector, as on the regular RPC, and applies it before its
+calls; a precompile move takes effect in neither the calls nor the estimate. A
+state override naming more accounts, or setting more slots of one account, than
+`[giga.rpc]` allows is refused with an invalid-params error (`-32602`).
 
 ### Estimate gas with `cast estimate`
 
@@ -728,8 +760,9 @@ tag, `Number` and `GasLimit` are the actual current committed values, and
 `blockhash(current-1)` and further back are unavailable (only the current
 block's own hash is tracked outside of block execution). At a past block,
 `Number` and `Time` are that block's, `GasLimit` is the current limit, and
-`blockhash` answers only for its parent. `Coinbase` is always the zero address
-(this application never sets one, even for committed blocks). A view function
+`blockhash` answers only for its parent. `Coinbase` is always the fee
+collector, `0x27F7B8B8B5A4e71E8E9aA671f4e4031E3773303F`, the account every block
+pays its fees to. A view function
 that depends on an unavailable value reads a placeholder rather than a real
 value.
 
@@ -748,8 +781,9 @@ cast block --rpc-url http://127.0.0.1:8545 0xYOUR_BLOCK_HASH
 A height above the current chain head or `earliest` (this executor's first
 committed height is 1, not 0) returns `null`, matching
 `eth_getTransactionByHash`'s treatment of an unknown hash. A height the node
-has since pruned returns an error. `nonce`, `mixHash`, `sha3Uncles`,
-`difficulty`, `extraData`, `uncles`, and `totalDifficulty` are always their
+has since pruned returns an error. `mixHash` is the PREVRANDAO the block's
+transactions read, as after the Merge. `nonce`, `sha3Uncles`, `difficulty`,
+`extraData`, `uncles`, and `totalDifficulty` are always their
 Ethereum-inapplicable zero value, matching `eth_getBlockByNumber` on the
 regular (non-EVM-only) RPC. `logsBloom` is always empty, unlike the regular
 RPC, which aggregates it from a receipt per transaction. `gasUsed` and the
@@ -781,6 +815,59 @@ and index should expect these two cases.
 
 `sei-load` does not currently print every submitted hash. `cast` commands
 that depend on a method listed above as not supported cannot operate normally.
+
+## Run a software upgrade
+
+`evmonly_upgrade.sh` drives a software upgrade through EVM-only gov on the
+local Docker cluster, with each node's own `seid` and its `--evm-rpc` flag. It
+needs only `docker` and `jq`. Start the cluster with EVM governance, then run
+the script from the repository root:
+
+```sh
+AUTOBAHN=true EVM_GOVERNANCE_VOTING_PERIOD=30s DOCKER_DETACH=true make docker-cluster-start
+integration_test/autobahn/evmonly_upgrade.sh
+```
+
+The script prints `PASS` or `FAIL` for each check, ends with a count of each,
+and exits non-zero when any check fails. It builds the test binary inside
+`sei-node-0` as `build/seid-test-upgrade` and leaves the cluster running on it.
+
+It checks that:
+
+1. An expedited proposal schedules `vX.Y-test`, a name no release uses.
+2. A validator started on the `giga_test_upgrade` build before the plan's
+   height halts with `BINARY UPDATED BEFORE TRIGGER`, and rejoins on the old
+   binary.
+3. Every validator halts at the plan's height, logs
+   `UPGRADE "vX.Y-test" NEEDED` and writes `~/.sei/data/upgrade-info.json`
+   inside its container.
+4. Every validator restarted on the `giga_test_upgrade` build, whose
+   `vX.Y-test` handler sets gov's max deposit period to 72h, applies the plan
+   at the block it halted at, serves the new period and agrees on that block's
+   hash.
+5. A validator restarted on the old binary halts with `wrong binary`.
+6. A cancel naming another plan fails, a second plan is cancelled by name
+   before its height, and the chain runs past it.
+
+Plan heights are EVM block numbers. Like the upgrade module integration tests,
+the script samples block production for three seconds and schedules each plan
+approximately 60 seconds ahead, leaving time for voting and pre-upgrade checks
+while empty blocks continue to advance the chain.
+
+## Run the gov module tests
+
+`TestAutobahnGovModule` runs the gov module's yaml cases on the local Docker
+cluster, with each node's own `seid` over its EVM JSON-RPC. The staking case
+changes staking's params, so start the cluster with EVM governance and EVM
+staking, then run the suite from the repository root:
+
+```sh
+AUTOBAHN=true EVM_GOVERNANCE_VOTING_PERIOD=30s EVM_STAKING_SELF_DELEGATION_SEI=100 DOCKER_DETACH=true make docker-cluster-start
+go test -tags yaml_integration -v ./integration_test/runner/... -run TestAutobahnGovModule
+```
+
+The cases are in `integration_test/gov_module/*_autobahn_test.yaml`, next to
+the V2 cases they mirror.
 
 ## Tear down
 

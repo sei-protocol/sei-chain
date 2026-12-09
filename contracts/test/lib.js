@@ -1,9 +1,20 @@
 const { exec } = require("child_process");
-const {ethers} = require("hardhat"); // Importing exec from child_process
+const hre = require("hardhat");
+const {ethers} = hre; // Importing exec from child_process
 const axios = require("axios");
 const crypto = require("crypto");
 
 const adminKeyName = "admin"
+// The Tendermint RPC of seid's gov, params and block commands, which use the
+// EVM JSON-RPC without --node.
+const v2Node = "--node tcp://localhost:26657"
+
+// EVM_RPC_URL and EVM_WS_URL are the EVM RPC the tests call: the RPC node on an Autobahn cluster,
+// whose validators keep no state history, and node 0 otherwise. VALIDATOR_EVM_RPC_URL is node 0's
+// EVM RPC, which seid sends funding transactions through.
+const EVM_RPC_URL = hre.network.config.url
+const EVM_WS_URL = process.env.SEI_EVM_WS_URL || "ws://localhost:8546"
+const VALIDATOR_EVM_RPC_URL = "http://localhost:8545"
 
 const ABI = {
     ERC20: [
@@ -143,7 +154,7 @@ async function evmSend(addr, fromKey, amount="10000000000000000000000000") {
     // seid tx evm send prints "Transaction hash: 0x..." on its own format
     // (not the standard cosmos JSON response), so we extract from text and
     // wait via the JSON-RPC receipt — semantically equivalent to -b block.
-    const output = await execute(`seid tx evm send ${addr} ${amount} --from ${fromKey} --evm-rpc=http://localhost:8545 -b sync -y`);
+    const output = await execute(`seid tx evm send ${addr} ${amount} --from ${fromKey} --evm-rpc=${VALIDATOR_EVM_RPC_URL} -b sync -y`);
     const evmTxHash = output.replace(/.*0x/, "0x").trim()
     await waitForReceipt(evmTxHash)
     return evmTxHash
@@ -268,7 +279,7 @@ async function waitForProposalStatus(
     targetStatus,
     { kickKeyName = adminKeyName, pollIntervalMs = 1000 } = {},
 ) {
-    const readProposal = async () => JSON.parse(await execute(`seid q gov proposal ${proposalId} -o json`))
+    const readProposal = async () => JSON.parse(await execute(`seid q gov proposal ${proposalId} -o json ${v2Node}`))
     const ensureNotFailed = (status) => {
         if (
             (status === "PROPOSAL_STATUS_REJECTED" || status === "PROPOSAL_STATUS_FAILED") &&
@@ -344,14 +355,14 @@ async function rawHttpDebugTraceWithCallTracer(txHash) {
         params: [txHash, {"tracer": "callTracer"}], // The second parameter is an optional trace config object
         id: 1,
     };
-    const response = await axios.post("http://localhost:8545", payload, {
+    const response = await axios.post(EVM_RPC_URL, payload, {
         headers: { "Content-Type": "application/json" },
     });
     return response.data;
 }
 
 async function getChainId() {
-    const nodeUrl = 'http://localhost:8545';
+    const nodeUrl = EVM_RPC_URL;
     const response = await axios.post(nodeUrl, {
         method: 'eth_chainId',
         params: [],
@@ -362,7 +373,7 @@ async function getChainId() {
 }
 
 async function getGasPrice() {
-    const nodeUrl = 'http://localhost:8545';
+    const nodeUrl = EVM_RPC_URL;
     const response = await axios.post(nodeUrl, {
         method: 'eth_gasPrice',
         params: [],
@@ -475,7 +486,7 @@ async function proposeParamChange(title, description, changes, deposit="20000000
     await execute(`echo ${base64Json} | base64 -d > ${tempFile}`);
 
     const maxIdBefore = await maxProposalId();
-    const command = `seid tx gov submit-proposal param-change ${tempFile} --from ${from} --fees ${fees} -y -o json -b sync`;
+    const command = `seid tx gov submit-proposal param-change ${tempFile} --from ${from} --fees ${fees} -y -o json -b sync ${v2Node}`;
     const output = await execute(command);
     await execute(`rm ${tempFile}`);
     const response = JSON.parse(output);
@@ -497,7 +508,7 @@ async function findProposalByTitle(title, maxIdBefore, txHashForError) {
         for (let id = maxIdBefore + 1; id <= cur; id++) {
             let detail;
             try {
-                detail = JSON.parse(await execute(`seid q gov proposal ${id} -o json`));
+                detail = JSON.parse(await execute(`seid q gov proposal ${id} -o json ${v2Node}`));
             } catch (e) {
                 // Transient query failure (RPC blip, indexer lag, parse
                 // error mid-flight). Leave this id for re-scan next
@@ -530,7 +541,7 @@ async function maxProposalId() {
     try {
         // seid exits non-zero ("Error: no proposals found") on an empty
         // gov set; the try/catch treats that as id=0.
-        out = await execute(`seid q gov proposals --reverse --limit 1 -o json 2>/dev/null`);
+        out = await execute(`seid q gov proposals --reverse --limit 1 -o json ${v2Node} 2>/dev/null`);
     } catch (e) {
         return 0;
     }
@@ -585,8 +596,8 @@ async function enableWasm(from=adminKeyName) {
 }
 
 async function getWasmParams() {
-    const uploadAccess = await execute(`seid query params subspace wasm uploadAccess -o json`);
-    const instantiateAccess = await execute(`seid query params subspace wasm instantiateAccess -o json`);
+    const uploadAccess = await execute(`seid query params subspace wasm uploadAccess -o json ${v2Node}`);
+    const instantiateAccess = await execute(`seid query params subspace wasm instantiateAccess -o json ${v2Node}`);
     return {
         uploadAccess: JSON.parse(uploadAccess),
         instantiateAccess: JSON.parse(instantiateAccess)
@@ -621,9 +632,9 @@ async function ensureWasmDisabled(from=adminKeyName) {
 
 async function passProposal(proposalId,  desposit="200000000usei", fees="200000usei", from=adminKeyName) {
     if(await isDocker()) {
-        await executeOnAllNodes(`seid tx gov vote ${proposalId} yes --from node_admin -b sync -y --fees ${fees}`)
+        await executeOnAllNodes(`seid tx gov vote ${proposalId} yes --from node_admin -b sync -y --fees ${fees} ${v2Node}`)
     } else {
-        await execute(`seid tx gov vote ${proposalId} yes --from ${from} -b sync -y --fees ${fees}`)
+        await execute(`seid tx gov vote ${proposalId} yes --from ${from} -b sync -y --fees ${fees} ${v2Node}`)
     }
     await waitForProposalStatus(proposalId, "PROPOSAL_STATUS_PASSED")
     return proposalId
@@ -687,10 +698,10 @@ function _wrapSignerWithNonceRetry(signer) {
     return signer
 }
 
-// EVM chain ID of the Autobahn EVM-only executor (AutobahnEVMOnlyChainID in
-// sei-tendermint/config/autobahn.go). That chain has no Cosmos accounts, so an
+// EVM chain ID docker/localnode gives the Autobahn EVM-only executor (the
+// --evm-chain-id of gen-autobahn-config). That chain has no Cosmos accounts, so an
 // EVM address has no Sei address to look up.
-const EVM_ONLY_CHAIN_ID = 713715
+const EVM_ONLY_CHAIN_ID = 713700
 
 // isEvmOnlyChain reports whether the network under test is the Autobahn
 // EVM-only chain.
@@ -751,7 +762,7 @@ async function findInclusionBlock(txhashHex, fromHeight, toHeight) {
     const target = txhashHex.toUpperCase()
     for (let h = fromHeight; h <= toHeight; h++) {
         try {
-            const block = JSON.parse(await execute(`seid query block ${h}`))
+            const block = JSON.parse(await execute(`seid query block ${h} ${v2Node}`))
             const txs = block.block?.data?.txs || []
             for (const t of txs) {
                 const buf = Buffer.from(t, 'base64')
@@ -940,6 +951,8 @@ function hex2uint8(hex) {
 }
 
 module.exports = {
+    EVM_RPC_URL,
+    EVM_WS_URL,
     isEvmOnlyChain,
     fundAddress,
     fundSeiAddress,

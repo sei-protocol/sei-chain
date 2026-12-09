@@ -34,12 +34,16 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/cmd/evmonly-loadtest/scenarios"
-	tmconfig "github.com/sei-protocol/sei-chain/sei-tendermint/config"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
+
+// clusterEVMChainID is the EVM chain ID docker/localnode passes to gen-autobahn-config.
+const clusterEVMChainID uint64 = 713700
 
 const (
 	// setupTimeout bounds TestMain's setup, which runs outside the go test timeout.
@@ -586,9 +590,10 @@ func restartNode(t *testing.T, i int) {
 
 func evmOnlyTransferConfig(txs int) scenarios.Config {
 	return scenarios.Config{
-		TxsPerBlock:   txs,
-		ChainID:       new(big.Int).SetUint64(tmconfig.AutobahnEVMOnlyChainID),
-		GasPrice:      big.NewInt(1_000_000_000),
+		TxsPerBlock: txs,
+		ChainID:     new(big.Int).SetUint64(clusterEVMChainID),
+		// Twice the 1 gwei minimum, since blocks the load fills past half raise the base fee above it.
+		GasPrice:      big.NewInt(2_000_000_000),
 		SenderBalance: new(big.Int).Lsh(big.NewInt(1), 200),
 		TransferValue: big.NewInt(1),
 		TxGasLimit:    21_000,
@@ -634,8 +639,7 @@ func sendEvmTx(t *testing.T, container string) (common.Hash, []byte) {
 }
 
 // sendEvmTxAndWait submits a raw EVM-only transfer through container and waits
-// until the fullnode has a receipt. That is the liveness signal: height can
-// sit still under allow_empty_blocks=false until a tx seals a block.
+// until the fullnode has a receipt, proving that transactions are included.
 func sendEvmTxAndWait(t *testing.T, container string, timeout time.Duration) int64 {
 	t.Helper()
 	base := clusterHeight(t)
@@ -807,13 +811,14 @@ func testEVMOnlyLoad(t *testing.T) {
 	contract, deploy := assertEVMOnlyContractQueries(t, rpcCtx, clients)
 	assertEVMOnlyTraces(t, rpcCtx, clients, contract, deploy)
 	assertEVMOnlyPastState(t, rpcCtx, clients, contract, deploy)
+	assertEVMOnlyCallOverrides(t, rpcCtx, clients, contract, deploy)
 	assertEVMOnlyNewHeads(t, rpcCtx, clients)
 	assertEVMOnlySimulations(t, rpcCtx, clients)
 	assertEVMOnlyFilters(t, rpcCtx, clients)
 	assertEVMOnlyTransactionErrors(t, rpcCtx, clients, block.Txs[0])
 }
 
-func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	want := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 200), big.NewInt(1))
 	for nodeIndex, client := range clients {
@@ -834,9 +839,9 @@ func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.
 // assertEVMOnlyTransactionCount checks eth_getTransactionCount against every
 // node: each transfer's sender starts at nonce 0 and sends exactly one
 // transaction, so its committed nonce should now be 1.
-func assertEVMOnlyTransactionCount(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyTransactionCount(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
-	signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(tmconfig.AutobahnEVMOnlyChainID))
+	signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(clusterEVMChainID))
 	for nodeIndex, client := range clients {
 		tx := new(ethtypes.Transaction)
 		if err := tx.UnmarshalBinary(txs[nodeIndex]); err != nil {
@@ -859,7 +864,7 @@ func assertEVMOnlyTransactionCount(t *testing.T, ctx context.Context, clients []
 // assertEVMOnlyChainID checks eth_chainId against every node.
 func assertEVMOnlyChainID(t *testing.T, ctx context.Context, clients []*ethrpc.Client) {
 	t.Helper()
-	wantChainID := new(big.Int).SetUint64(tmconfig.AutobahnEVMOnlyChainID)
+	wantChainID := new(big.Int).SetUint64(clusterEVMChainID)
 	for nodeIndex, client := range clients {
 		var chainID hexutil.Big
 		if err := client.CallContext(ctx, &chainID, "eth_chainId"); err != nil {
@@ -886,7 +891,7 @@ func assertEVMOnlyBlockNumber(t *testing.T, ctx context.Context, clients []*ethr
 	}
 }
 
-func assertEVMOnlyReceipts(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyReceipts(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	for nodeIndex, client := range clients {
 		tx := new(ethtypes.Transaction)
@@ -1033,6 +1038,7 @@ type evmOnlyBlockSummary struct {
 	Number       hexutil.Uint64 `json:"number"`
 	GasLimit     hexutil.Uint64 `json:"gasLimit"`
 	GasUsed      hexutil.Uint64 `json:"gasUsed"`
+	BaseFee      *hexutil.Big   `json:"baseFeePerGas"`
 	Transactions []common.Hash  `json:"transactions"`
 }
 
@@ -1124,7 +1130,7 @@ func assertEVMOnlyBlockQueries(t *testing.T, ctx context.Context, clients []*eth
 		t.Fatalf("decode EVM-only transaction: %v", err)
 	}
 	txHash := tx.Hash()
-	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(tmconfig.AutobahnEVMOnlyChainID)), tx)
+	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(clusterEVMChainID)), tx)
 	if err != nil {
 		t.Fatalf("recover EVM-only sender: %v", err)
 	}
@@ -1245,11 +1251,21 @@ func assertEVMOnlyBlockQueries(t *testing.T, ctx context.Context, clients []*eth
 			t.Fatalf("node %d block %d reports gasUsed %d, its receipts sum to %d", nodeIndex, height, block.GasUsed, gasUsed)
 		}
 
-		var logs []json.RawMessage
+		// EIP-7708: each value transfer logs one Transfer from the system address.
+		var logs []struct {
+			Address         common.Address `json:"address"`
+			Topics          []common.Hash  `json:"topics"`
+			TransactionHash common.Hash    `json:"transactionHash"`
+		}
 		logsRaw := call("eth_getLogs", map[string]any{"fromBlock": height, "toBlock": height})
 		decodeEVMOnlyResult(t, nodeIndex, "eth_getLogs", logsRaw, &logs)
-		if logs == nil || len(logs) != 0 {
-			t.Fatalf("node %d eth_getLogs over transfer block %d = %s, want []", nodeIndex, height, logsRaw)
+		if len(logs) != len(block.Transactions) {
+			t.Fatalf("node %d eth_getLogs over transfer block %d returned %d logs, want one per transaction (%d)", nodeIndex, height, len(logs), len(block.Transactions))
+		}
+		for i, l := range logs {
+			if l.Address != params.SystemAddress || len(l.Topics) != 3 || l.Topics[0] != params.EthTransferLogEvent || l.TransactionHash != block.Transactions[i] {
+				t.Fatalf("node %d eth_getLogs over transfer block %d log %d = %+v, want the EIP-7708 transfer log of %s", nodeIndex, height, i, l, block.Transactions[i])
+			}
 		}
 
 		var history struct {
@@ -1267,11 +1283,13 @@ func assertEVMOnlyBlockQueries(t *testing.T, ctx context.Context, clients []*eth
 		if history.OldestBlock != height || len(history.GasUsedRatio) != 1 || history.GasUsedRatio[0] != wantRatio {
 			t.Fatalf("node %d eth_feeHistory(1, %d) = oldest %d ratios %v, want oldest %d ratio %v", nodeIndex, height, history.OldestBlock, history.GasUsedRatio, height, wantRatio)
 		}
-		// Every transfer in the block paid gasPrice over a zero base fee;
-		// baseFeePerGas also carries the next block's projected fee.
-		if len(history.BaseFee) != 2 || history.BaseFee[0].ToInt().Sign() != 0 || history.BaseFee[1].ToInt().Sign() != 0 ||
-			len(history.Reward) != 1 || len(history.Reward[0]) != 1 || history.Reward[0][0].ToInt().Cmp(gasPrice) != 0 {
-			t.Fatalf("node %d eth_feeHistory(1, %d) base fees %v rewards %v, want a zero base fee and a %s reward", nodeIndex, height, history.BaseFee, history.Reward, gasPrice)
+		// Every transfer in the block paid gasPrice: the block's base fee, as its header reports it,
+		// plus the reward. baseFeePerGas also carries the next block's base fee.
+		if len(history.BaseFee) != 2 || len(history.Reward) != 1 || len(history.Reward[0]) != 1 ||
+			block.BaseFee == nil || history.BaseFee[0].ToInt().Cmp(block.BaseFee.ToInt()) != 0 || history.BaseFee[1].ToInt().Sign() <= 0 ||
+			new(big.Int).Add(history.BaseFee[0].ToInt(), history.Reward[0][0].ToInt()).Cmp(gasPrice) != 0 {
+			t.Fatalf("node %d eth_feeHistory(1, %d) base fees %v rewards %v, want the block's base fee %v and a reward adding up to %s",
+				nodeIndex, height, history.BaseFee, history.Reward, block.BaseFee, gasPrice)
 		}
 
 		if nodeIndex == 0 {
@@ -1284,12 +1302,13 @@ func assertEVMOnlyBlockQueries(t *testing.T, ctx context.Context, clients []*eth
 }
 
 // assertEVMOnlyNodeInfo checks the node-level methods on every node: the
-// network version is the chain ID, eth_syncing is unsupported as on v2, and
-// the suggested prices clear the price the load paid.
+// network version is the chain ID, the node has Giga peers, eth_syncing is
+// false or reports a head below the highest block, the
+// suggested gas price clears the next block's base fee, and the suggested tip
+// is positive.
 func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.Client) {
 	t.Helper()
-	wantVersion := strconv.FormatUint(tmconfig.AutobahnEVMOnlyChainID, 10)
-	gasPrice := evmOnlyTransferConfig(1).GasPrice
+	wantVersion := strconv.FormatUint(clusterEVMChainID, 10)
 	for nodeIndex, client := range clients {
 		var version string
 		decodeEVMOnlyResult(t, nodeIndex, "net_version", evmOnlyCall(t, ctx, client, nodeIndex, "net_version"), &version)
@@ -1297,15 +1316,34 @@ func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.
 			t.Fatalf("node %d net_version = %q, want %q", nodeIndex, version, wantVersion)
 		}
 
-		var syncing json.RawMessage
-		if err := client.CallContext(ctx, &syncing, "eth_syncing"); err == nil || !strings.Contains(err.Error(), "eth_syncing is not supported") {
-			t.Fatalf("node %d eth_syncing = %s, %v; want the not-supported error", nodeIndex, syncing, err)
+		var peers hexutil.Uint
+		decodeEVMOnlyResult(t, nodeIndex, "net_peerCount", evmOnlyCall(t, ctx, client, nodeIndex, "net_peerCount"), &peers)
+		if peers == 0 {
+			t.Fatalf("node %d net_peerCount = 0, want the Giga peers it exchanges blocks with", nodeIndex)
 		}
 
+		// A node usually trails the highest finalized block it holds while it executes and indexes it.
+		if syncing := evmOnlyCall(t, ctx, client, nodeIndex, "eth_syncing"); string(syncing) != "false" {
+			var progress struct{ CurrentBlock, HighestBlock hexutil.Uint64 }
+			decodeEVMOnlyResult(t, nodeIndex, "eth_syncing", syncing, &progress)
+			if progress.CurrentBlock >= progress.HighestBlock {
+				t.Fatalf("node %d eth_syncing = %s, want false or a current block below the highest", nodeIndex, syncing)
+			}
+		}
+
+		var history struct {
+			BaseFee []*hexutil.Big `json:"baseFeePerGas"`
+		}
+		decodeEVMOnlyResult(t, nodeIndex, "eth_feeHistory",
+			evmOnlyCall(t, ctx, client, nodeIndex, "eth_feeHistory", hexutil.Uint64(1), "latest", []float64{}), &history)
+		if len(history.BaseFee) != 2 {
+			t.Fatalf("node %d eth_feeHistory(1, latest) base fees %v, want the latest and next block's", nodeIndex, history.BaseFee)
+		}
+		nextBaseFee := history.BaseFee[1].ToInt()
 		var suggested hexutil.Big
 		decodeEVMOnlyResult(t, nodeIndex, "eth_gasPrice", evmOnlyCall(t, ctx, client, nodeIndex, "eth_gasPrice"), &suggested)
-		if suggested.ToInt().Cmp(gasPrice) < 0 {
-			t.Fatalf("node %d eth_gasPrice = %s, below the %s the load was admitted at", nodeIndex, suggested.ToInt(), gasPrice)
+		if suggested.ToInt().Cmp(nextBaseFee) < 0 {
+			t.Fatalf("node %d eth_gasPrice = %s, below the next block's base fee %s", nodeIndex, suggested.ToInt(), nextBaseFee)
 		}
 		var tip hexutil.Big
 		decodeEVMOnlyResult(t, nodeIndex, "eth_maxPriorityFeePerGas", evmOnlyCall(t, ctx, client, nodeIndex, "eth_maxPriorityFeePerGas"), &tip)
@@ -1344,7 +1382,7 @@ func assertEVMOnlyContractQueries(t *testing.T, ctx context.Context, clients []*
 		GasPrice: evmOnlyTransferConfig(1).GasPrice,
 		Gas:      evmOnlyContractGasLimit,
 		Data:     evmOnlyContractInitCode,
-	}), ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(tmconfig.AutobahnEVMOnlyChainID)), key)
+	}), ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(clusterEVMChainID)), key)
 	if err != nil {
 		t.Fatalf("sign contract deploy: %v", err)
 	}
@@ -1545,10 +1583,11 @@ func assertEVMOnlyTraces(t *testing.T, ctx context.Context, clients []*ethrpc.Cl
 	}
 }
 
-// assertEVMOnlyPastState reads the contract's code and slot, calls it, and estimates a call to it on
-// the fullnode, which keeps the state history, at the block before the deploy and at the deploy block
-// named by number and by hash. Before the deploy the contract has no code, so the call returns nothing
-// and costs a plain transfer. A validator, which keeps no history, refuses the call before the deploy.
+// assertEVMOnlyPastState reads the contract's code and slot, calls it, estimates a call to it alone and
+// after a first call to it, and builds the call's access list on the fullnode, which keeps the state
+// history, at the block before the deploy and at the deploy block named by number and by hash. Before
+// the deploy the contract has no code, so the call returns nothing, costs a plain transfer and touches
+// no storage. A validator, which keeps no history, refuses the call before the deploy.
 func assertEVMOnlyPastState(t *testing.T, ctx context.Context, clients []*ethrpc.Client, contract common.Address, deploy evmOnlyReceiptSummary) {
 	t.Helper()
 	before := hexutil.Uint64(deploy.BlockNumber - 1)
@@ -1571,21 +1610,75 @@ func assertEVMOnlyPastState(t *testing.T, ctx context.Context, clients []*ethrpc
 		decodeFullnodeResult(t, "eth_getCode", fullnodeResult(t, "eth_getCode", contract, tc.block), &code)
 		decodeFullnodeResult(t, "eth_getStorageAt", fullnodeResult(t, "eth_getStorageAt", contract, "0x0", tc.block), &value)
 		decodeFullnodeResult(t, "eth_call", fullnodeResult(t, "eth_call", call, tc.block), &result)
-		var estimate hexutil.Uint64
+		var estimate, afterCall hexutil.Uint64
 		decodeFullnodeResult(t, "eth_estimateGas", fullnodeResult(t, "eth_estimateGas", call, tc.block), &estimate)
+		// The call only reads, so running it first leaves the estimate unchanged.
+		decodeFullnodeResult(t, "eth_estimateGasAfterCalls", fullnodeResult(t, "eth_estimateGasAfterCalls", call, []any{call}, tc.block), &afterCall)
+		var accessList struct {
+			AccessList ethtypes.AccessList `json:"accessList"`
+			Error      string              `json:"error"`
+		}
+		decodeFullnodeResult(t, "eth_createAccessList", fullnodeResult(t, "eth_createAccessList", call, tc.block), &accessList)
 		wantResult := tc.slot[:]
+		wantAccessList := ethtypes.AccessList{{Address: contract, StorageKeys: []common.Hash{{}}}}
 		if tc.code == nil {
 			wantResult = nil
+			wantAccessList = ethtypes.AccessList{}
 		}
-		if !bytes.Equal(code, tc.code) || common.BytesToHash(value) != tc.slot || !bytes.Equal(result, wantResult) || !tc.estimate(estimate) {
-			t.Fatalf("%s at %s: code %s, slot 0 %s, eth_call %s, eth_estimateGas %d; want code %s and slot 0 %s",
-				fullnodeContainer, tc.name, code, value, result, estimate, hexutil.Bytes(tc.code), tc.slot)
+		if !bytes.Equal(code, tc.code) || common.BytesToHash(value) != tc.slot || !bytes.Equal(result, wantResult) || !tc.estimate(estimate) ||
+			afterCall != estimate || !reflect.DeepEqual(accessList.AccessList, wantAccessList) || accessList.Error != "" {
+			t.Fatalf("%s at %s: code %s, slot 0 %s, eth_call %s, eth_estimateGas %d, eth_estimateGasAfterCalls %d, eth_createAccessList %+v; "+
+				"want code %s, slot 0 %s and access list %v",
+				fullnodeContainer, tc.name, code, value, result, estimate, afterCall, accessList, hexutil.Bytes(tc.code), tc.slot, wantAccessList)
 		}
 	}
 
 	var refused json.RawMessage
 	if err := clients[0].CallContext(ctx, &refused, "eth_call", call, before); err == nil {
 		t.Fatalf("node 0 ran eth_call at block %d without the state history validators do not keep: %s", before, refused)
+	}
+}
+
+// assertEVMOnlyCallOverrides calls, estimates, and traces calls with state and block overrides. On
+// every node a stateDiff replaces the contract's slot 0, and code returning NUMBER runs at an address
+// without code under an overridden block number. On the fullnode, the block before the deploy runs the
+// contract's code and slot from the override alone.
+func assertEVMOnlyCallOverrides(t *testing.T, ctx context.Context, clients []*ethrpc.Client, contract common.Address, deploy evmOnlyReceiptSummary) {
+	t.Helper()
+	replaced := common.HexToHash("0x0b")
+	slotDiff := map[string]any{contract.Hex(): map[string]any{"stateDiff": map[string]any{common.Hash{}.Hex(): replaced}}}
+	numberCode := hexutil.Bytes{0x43, 0x60, 0x00, 0x52, 0x60, 0x20, 0x60, 0x00, 0xf3} // return NUMBER
+	empty := common.HexToAddress("0x00000000000000000000000000000000000c0de0")
+	codeAt := map[string]any{empty.Hex(): map[string]any{"code": numberCode}}
+	number := big.NewInt(0x1234)
+	blockOverride := map[string]any{"number": (*hexutil.Big)(number)}
+	callTracer := map[string]any{"tracer": "callTracer", "stateOverrides": slotDiff}
+
+	for nodeIndex, client := range clients {
+		call := func(method string, args ...any) json.RawMessage {
+			return evmOnlyCall(t, ctx, client, nodeIndex, method, args...)
+		}
+		var slot, numbered hexutil.Bytes
+		decodeEVMOnlyResult(t, nodeIndex, "eth_call", call("eth_call", map[string]any{"to": contract}, "latest", slotDiff), &slot)
+		decodeEVMOnlyResult(t, nodeIndex, "eth_call", call("eth_call", map[string]any{"to": empty}, "latest", codeAt, blockOverride), &numbered)
+		var estimate hexutil.Uint64
+		decodeEVMOnlyResult(t, nodeIndex, "eth_estimateGas", call("eth_estimateGas", map[string]any{"to": empty}, "latest", codeAt), &estimate)
+		var frame evmOnlyTraceFrame
+		decodeEVMOnlyResult(t, nodeIndex, "debug_traceCall", call("debug_traceCall", map[string]any{"to": contract}, "latest", callTracer), &frame)
+		if common.BytesToHash(slot) != replaced || common.BytesToHash(numbered) != common.BigToHash(number) ||
+			estimate <= evmOnlyTransferGas || common.BytesToHash(frame.Output) != replaced {
+			t.Fatalf("node %d with overrides: eth_call of slot 0 %s, of NUMBER %s, eth_estimateGas %d, debug_traceCall output %s; want %s, %s, above %d, and %s",
+				nodeIndex, slot, numbered, estimate, frame.Output, replaced, common.BigToHash(number), evmOnlyTransferGas, replaced)
+		}
+	}
+
+	runtime := hexutil.Bytes(evmOnlyContractRuntime)
+	before := hexutil.Uint64(deploy.BlockNumber - 1)
+	deployed := map[string]any{contract.Hex(): map[string]any{"code": runtime, "state": map[string]any{common.Hash{}.Hex(): replaced}}}
+	var result hexutil.Bytes
+	decodeFullnodeResult(t, "eth_call", fullnodeResult(t, "eth_call", map[string]any{"to": contract}, before, deployed), &result)
+	if common.BytesToHash(result) != replaced {
+		t.Fatalf("%s eth_call at block %d with the contract overridden in = %s, want %s", fullnodeContainer, before, result, replaced)
 	}
 }
 
@@ -1637,8 +1730,8 @@ func deployBlockTrace(t *testing.T, method string, traces []evmOnlyBlockTrace, d
 }
 
 // assertEVMOnlyNewHeads subscribes to newHeads over every node's WebSocket
-// listener, seals a block with one transfer, and checks that each node pushes
-// a head that matches the block it serves at that height.
+// listener and checks that each node pushes a head without submitting a transfer.
+// The head must match the block the node serves at that height.
 func assertEVMOnlyNewHeads(t *testing.T, ctx context.Context, clients []*ethrpc.Client) {
 	t.Helper()
 	type head struct {
@@ -1660,8 +1753,6 @@ func assertEVMOnlyNewHeads(t *testing.T, ctx context.Context, clients []*ethrpc.
 		}
 		t.Cleanup(subs[nodeIndex].Unsubscribe)
 	}
-	// Empty blocks are not produced, so a transfer is what seals the next head.
-	sendEvmTx(t, "sei-node-0")
 	for nodeIndex, client := range clients {
 		select {
 		case got := <-heads[nodeIndex]:
@@ -1863,7 +1954,7 @@ func assertEVMOnlyTransactionErrors(t *testing.T, ctx context.Context, clients [
 		GasPrice: evmOnlyTransferConfig(1).GasPrice,
 		Gas:      evmOnlyContractGasLimit,
 		Data:     []byte{0xfe},
-	}), ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(tmconfig.AutobahnEVMOnlyChainID)), key)
+	}), ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(clusterEVMChainID)), key)
 	if err != nil {
 		t.Fatalf("sign failing deploy: %v", err)
 	}

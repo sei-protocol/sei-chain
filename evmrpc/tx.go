@@ -21,7 +21,7 @@ import (
 	"github.com/sei-protocol/sei-chain/evmrpc/rpcutils"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	receiptpkg "github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -315,17 +315,6 @@ func (t *TransactionAPI) GetTransactionCount(ctx context.Context, address common
 	}()
 
 	if blockNrOrHash.BlockHash == nil && *blockNrOrHash.BlockNumber == rpc.PendingBlockNumber {
-		if client, ok := t.tmClient.EvmProxy(address).Get(); ok {
-			recordRedirectedRequest(ctx, "eth_getTransactionCount", string(t.connectionType))
-
-			var nonce hexutil.Uint64
-			if err := client.CallContext(ctx, &nonce, "eth_getTransactionCount", address, rpc.BlockNumberOrHashWithNumber(rpc.PendingBlockNumber)); err != nil {
-				// No error wrapping, because evm server is too dumb to handle wrapped error.
-				return nil, err
-			}
-			return &nonce, nil
-		}
-
 		nonce := t.tmClient.EvmNextPendingNonce(address)
 		return (*hexutil.Uint64)(&nonce), nil
 	}
@@ -376,16 +365,24 @@ func (t *TransactionAPI) encodeRPCTransaction(ctx context.Context, ethtx *ethtyp
 		return nil, ctxErr
 	}
 	if !found {
-		return nil, fmt.Errorf("%w: for transaction %s", receiptpkg.ErrNotFound, ethtx.Hash().Hex())
+		return nil, fmt.Errorf("%w: for transaction %s", receiptdb.ErrNotFound, ethtx.Hash().Hex())
 	}
 	height := int64(receipt.BlockNumber) // nolint:gosec
 	var baseFeePerGas *big.Int
 	if block.Block.Height > 1 {
-		baseFeePerGas = t.keeper.GetNextBaseFeePerGas(ctxProvider(height - 1)).TruncateInt().BigInt()
+		parentCtx, err := ctxAtHeight(ctxProvider, height-1)
+		if err != nil {
+			return nil, err
+		}
+		baseFeePerGas = t.keeper.GetNextBaseFeePerGas(parentCtx).TruncateInt().BigInt()
 	} else {
 		baseFeePerGas = types.DefaultMinFeePerGas.TruncateInt().BigInt()
 	}
-	chainConfig := types.DefaultChainConfig().EthereumConfig(t.keeper.ChainID(ctxProvider(height)))
+	sdkCtx, err := ctxAtHeight(ctxProvider, height)
+	if err != nil {
+		return nil, err
+	}
+	chainConfig := t.keeper.EthereumConfig(sdkCtx)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -514,7 +511,11 @@ func encodeReceipt(
 	if err != nil {
 		return nil, err
 	}
-	positions := evmTxPositions(ctxProvider(block.Block.Height), block, msgs, k, cacheCreationMutex, globalBlockCache)
+	sdkCtx, err := ctxAtHeight(ctxProvider, block.Block.Height)
+	if err != nil {
+		return nil, err
+	}
+	positions := evmTxPositions(sdkCtx, block, msgs, k, cacheCreationMutex, globalBlockCache)
 	return encodeReceiptAt(receipt, block, positions)
 }
 

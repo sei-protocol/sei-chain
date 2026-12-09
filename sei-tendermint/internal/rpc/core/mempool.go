@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethrpc "github.com/ethereum/go-ethereum/rpc"
-	"github.com/holiman/uint256"
 
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/state/indexer"
@@ -18,38 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-// EvmProxy returns the EVM RPC client of the autobahn validator that owns the
-// sender shard, or None if the sender maps to the local validator (handle
-// locally) or autobahn isn't configured.
-func (env *Environment) EvmProxy(sender common.Address) utils.Option[*ethrpc.Client] {
-	if r, ok := env.gigaRouter().Get(); ok {
-		return r.EvmProxy(sender)
-	}
-	return utils.None[*ethrpc.Client]()
-}
-
-// EvmProxyEnabled reports whether EvmProxy can return a client for any sender.
-func (env *Environment) EvmProxyEnabled() bool {
-	if r, ok := env.gigaRouter().Get(); ok {
-		return r.EvmProxyEnabled()
-	}
-	return false
-}
-
-// EvmBalance returns the address balance from the current committed EVM state.
-func (env *Environment) EvmBalance(address common.Address) uint256.Int {
-	return env.App.EvmBalance(address, nil)
-}
-
 func (env *Environment) EvmTxByHash(hash common.Hash) (types.Tx, bool) {
-	if giga, ok := env.gigaRouter().Get(); ok {
-		if v, ok := giga.Mempool().Get(); ok {
-			return v.EvmTxByHash(hash)
-		}
-		// Fullnode: no local mempool. The tx (if it exists locally at all)
-		// would be at the shard owner; we can't easily query it from here.
-		return nil, false
-	}
 	if mp, ok := env.Mempool.Get(); ok {
 		return mp.EvmTxByHash(hash)
 	}
@@ -68,16 +35,7 @@ func (env *Environment) BroadcastTxAsync(ctx context.Context, req *coretypes.Req
 	if err := env.requireWritable(); err != nil {
 		return nil, err
 	}
-	if giga, ok := env.gigaRouter().Get(); ok {
-		v, ok := giga.Mempool().Get()
-		if !ok {
-			return nil, errors.New("autobahn fullnode has no local mempool; broadcast_tx_* must be sent to a validator")
-		}
-		if _, err := v.TryInsertTx(ctx, req.Tx); err != nil {
-			return nil, err
-		}
-		return &coretypes.ResultBroadcastTx{Hash: req.Tx.Hash().Bytes()}, nil
-	}
+
 	mp, err := env.requireMempool()
 	if err != nil {
 		return nil, err
@@ -99,23 +57,7 @@ func (env *Environment) BroadcastTx(ctx context.Context, req *coretypes.RequestB
 	if err := env.requireWritable(); err != nil {
 		return nil, err
 	}
-	if giga, ok := env.gigaRouter().Get(); ok {
-		v, ok := giga.Mempool().Get()
-		if !ok {
-			return nil, errors.New("autobahn fullnode has no local mempool; broadcast_tx_* must be sent to a validator")
-		}
-		r, err := v.InsertTx(ctx, req.Tx)
-		if err != nil {
-			return nil, err
-		}
-		return &coretypes.ResultBroadcastTx{
-			Code:      r.Code,
-			Data:      r.Data,
-			Codespace: r.Codespace,
-			Hash:      req.Tx.Hash().Bytes(),
-			Log:       r.Log,
-		}, nil
-	}
+
 	mp, err := env.requireMempool()
 	if err != nil {
 		return nil, err
@@ -133,19 +75,9 @@ func (env *Environment) BroadcastTx(ctx context.Context, req *coretypes.RequestB
 	}, nil
 }
 
-// ErrBroadcastTxCommitUnsupported is returned by BroadcastTxCommit when Autobahn
-// is active. The transaction is not submitted; use BroadcastTx (CheckTx) and
-// confirm inclusion from committed state.
-var ErrBroadcastTxCommitUnsupported = errors.New("broadcast_tx_commit is not supported on Autobahn; use broadcast_tx_sync")
-
 // BroadcastTxCommit returns the CheckTx and DeliverTx results after inclusion.
-// Under Autobahn it returns ErrBroadcastTxCommitUnsupported without submitting
-// the transaction.
 // More: https://docs.tendermint.com/master/rpc/#/Tx/broadcast_tx_commit
 func (env *Environment) BroadcastTxCommit(ctx context.Context, req *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTxCommit, error) {
-	if env.gigaRouter().IsPresent() {
-		return nil, ErrBroadcastTxCommitUnsupported
-	}
 	if err := env.requireWritable(); err != nil {
 		return nil, err
 	}
@@ -224,37 +156,6 @@ func (env *Environment) broadcastTxCommitFromCheckTx(ctx context.Context, req *c
 // UnconfirmedTxs gets unconfirmed transactions from the mempool in order of priority
 // More: https://docs.tendermint.com/master/rpc/#/Info/unconfirmed_txs
 func (env *Environment) UnconfirmedTxs(ctx context.Context, req *coretypes.RequestUnconfirmedTxs) (*coretypes.ResultUnconfirmedTxs, error) {
-	if giga, ok := env.gigaRouter().Get(); ok {
-		v, ok := giga.Mempool().Get()
-		if !ok {
-			// Fullnode: no mempool; return empty (no pending txs locally).
-			return &coretypes.ResultUnconfirmedTxs{}, nil
-		}
-		// NOTE: this pagination seems to be useless, given that the mempool content is
-		// constantly changing and we don't have any snapshot marker in the request.
-		rawTxs := v.UnconfirmedTxs()
-		perPage := env.validatePerPage(req.PerPage.IntPtr())
-		page, err := validatePage(req.Page.IntPtr(), perPage, len(rawTxs))
-		if err != nil {
-			return nil, err
-		}
-		skipCount := validateSkipCount(page, perPage)
-
-		sizeBytes := 0
-		for _, tx := range rawTxs {
-			sizeBytes += len(tx)
-		}
-		var txs types.Txs
-		for _, tx := range rawTxs[skipCount:min(skipCount+perPage, len(rawTxs))] {
-			txs = append(txs, tx)
-		}
-		return &coretypes.ResultUnconfirmedTxs{
-			Count:      len(txs),
-			Total:      len(rawTxs),
-			TotalBytes: int64(sizeBytes),
-			Txs:        txs,
-		}, nil
-	}
 	mp, err := env.requireMempool()
 	if err != nil {
 		return nil, err
@@ -284,22 +185,6 @@ func (env *Environment) UnconfirmedTxs(ctx context.Context, req *coretypes.Reque
 // NumUnconfirmedTxs gets number of unconfirmed transactions.
 // More: https://docs.tendermint.com/master/rpc/#/Info/num_unconfirmed_txs
 func (env *Environment) NumUnconfirmedTxs(ctx context.Context) (*coretypes.ResultUnconfirmedTxs, error) {
-	if giga, ok := env.gigaRouter().Get(); ok {
-		v, ok := giga.Mempool().Get()
-		if !ok {
-			return &coretypes.ResultUnconfirmedTxs{}, nil
-		}
-		rawTxs := v.UnconfirmedTxs()
-		sizeBytes := 0
-		for _, tx := range rawTxs {
-			sizeBytes += len(tx)
-		}
-		return &coretypes.ResultUnconfirmedTxs{
-			Count:      len(rawTxs),
-			Total:      len(rawTxs),
-			TotalBytes: int64(sizeBytes),
-		}, nil
-	}
 	mp, err := env.requireMempool()
 	if err != nil {
 		return nil, err
@@ -312,55 +197,15 @@ func (env *Environment) NumUnconfirmedTxs(ctx context.Context) (*coretypes.Resul
 	}, nil
 }
 
-// EvmTransactionCount returns the address transaction count (nonce) from the
-// current committed EVM state.
-func (env *Environment) EvmTransactionCount(address common.Address) uint64 {
-	return env.App.EvmNonce(address)
-}
-
-// EvmTransactionCountAt returns the address transaction count (nonce) in the
-// committed EVM state after height.
-func (env *Environment) EvmTransactionCountAt(address common.Address, height int64) (uint64, error) {
-	return env.App.EvmNonceAt(address, height)
-}
-
-// EvmBalanceAt returns the address balance in the committed EVM state after height.
-func (env *Environment) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
-	return env.App.EvmBalanceAt(address, height)
-}
-
-// EvmCodeAt returns the contract code at address in the committed EVM state after height.
-func (env *Environment) EvmCodeAt(address common.Address, height int64) ([]byte, error) {
-	return env.App.EvmCodeAt(address, height)
-}
-
-// EvmStorageAt returns the value at key in address's storage in the committed EVM state after height.
-func (env *Environment) EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
-	return env.App.EvmStorageAt(address, key, height)
-}
-
-// EvmBlockNumber returns the height of the most recently committed block.
-func (env *Environment) EvmBlockNumber() uint64 {
-	return utils.Clamp[uint64](env.App.LastBlockHeight())
-}
-
-// EvmCode returns the contract code at address in the current committed EVM
-// state.
-func (env *Environment) EvmCode(address common.Address) ([]byte, error) {
-	return env.App.EvmCode(address)
-}
-
-// EvmStorage returns the value at key in address's storage in the current
-// committed EVM state.
-func (env *Environment) EvmStorage(address common.Address, key common.Hash) (common.Hash, error) {
-	return env.App.EvmStorage(address, key)
-}
-
 // CheckTx checks the transaction without executing it. The transaction won't
 // be added to the mempool either.
 // More: https://docs.tendermint.com/master/rpc/#/Tx/check_tx
 func (env *Environment) CheckTx(ctx context.Context, req *coretypes.RequestCheckTx) (*coretypes.ResultCheckTx, error) {
-	res, err := env.App.CheckTxSafe(ctx, &abci.RequestCheckTxV2{Tx: req.Tx})
+	app, err := env.abciApplication()
+	if err != nil {
+		return nil, err
+	}
+	res, err := app.CheckTxSafe(ctx, &abci.RequestCheckTxV2{Tx: req.Tx})
 	if err != nil {
 		return nil, err
 	}

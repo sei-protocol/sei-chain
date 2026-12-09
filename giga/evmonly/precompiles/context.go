@@ -6,6 +6,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 var ErrCustomPrecompilesOpen = errors.New("evm-only custom precompiles are not implemented")
@@ -14,6 +16,9 @@ var ErrCustomPrecompilesOpen = errors.New("evm-only custom precompiles are not i
 type Registry interface {
 	Get(common.Address) (Contract, bool)
 	Addresses() []common.Address
+	// BeginBlockers returns the addresses whose contracts run BeginBlock, in
+	// the order they run.
+	BeginBlockers() []common.Address
 	// EndBlockers returns the addresses whose contracts run EndBlock, in the
 	// order they run.
 	EndBlockers() []common.Address
@@ -35,6 +40,13 @@ type Contract interface {
 // up, such as a proposal failed in place; the executor logs it as an error.
 var ErrDegraded = errors.New("stored data does not add up")
 
+// BeginBlocker is a Contract that also runs once at the start of every block,
+// before the block's transactions, under the same rules as EndBlock. Its writes
+// land in the block's changeset and the block's transactions see them.
+type BeginBlocker interface {
+	BeginBlock(BlockContext, State) (failures []error, err error)
+}
+
 // EndBlocker is a Contract that also runs once at the end of every block, after
 // the block's transactions, under the same rules as Run. Its writes land in the
 // block's changeset and its storage access is not charged gas. A returned err
@@ -55,20 +67,40 @@ type Context struct {
 	// GasRemaining is the call's gas after RequiredGas, as Run begins. Storage
 	// reads and writes and logs draw on it.
 	GasRemaining uint64
-	Block        BlockContext
-	State        State
-	Logs         LogSink
+	// Gas charges the call, from the same gas, for work its storage accesses and
+	// logs do not pay for.
+	Gas   GasMeter
+	Block BlockContext
+	State State
+	Logs  LogSink
+}
+
+// GasMeter charges a call for work beyond its storage accesses and logs.
+type GasMeter interface {
+	// UseGas pays gas from what the call has left and reports whether it could.
+	// When it cannot, the call fails out of gas.
+	UseGas(gas uint64) bool
 }
 
 // BlockContext is the block data custom precompiles may read.
 type BlockContext struct {
 	Number      uint64
-	UnixNano    uint64 // block time in Unix nanoseconds, a whole second until CON-572
+	UnixNano    uint64 // block time in Unix nanoseconds
 	ChainID     *big.Int
 	BaseFee     *big.Int
 	BlobBaseFee *big.Int
 	Coinbase    common.Address
 	PrevRandao  common.Hash
+	GasLimit    uint64
+	// Replay is set when the block runs only to rebuild its state, as for a
+	// trace, rather than to execute it.
+	Replay bool
+	// Epoch is the consensus epoch this block is in, when the app knows it.
+	// Only BeginBlock and EndBlock are given it.
+	Epoch utils.Option[uint64]
+	// ClosingEpoch is the consensus epoch this block is the last block of, if
+	// it is one.
+	ClosingEpoch utils.Option[uint64]
 }
 
 // State is the precompile-facing state API. Implementations must make these

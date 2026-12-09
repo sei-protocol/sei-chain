@@ -2,7 +2,6 @@ package ante
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"math/big"
 
@@ -39,7 +38,7 @@ func EvmCheckTxAnte(
 	ek *evmkeeper.Keeper,
 ) (returnCtx sdk.Context, returnErr error) {
 	chainID := ek.ChainID(ctx)
-	if err := EvmStatelessChecks(ctx, tx, chainID); err != nil {
+	if err := EvmStatelessChecks(ctx, tx, chainID, ek.EthereumRules(ctx)); err != nil {
 		return ctx, err
 	}
 	msg := tx.GetMsgs()[0].(*evmtypes.MsgEVMTransaction)
@@ -75,7 +74,7 @@ func EvmCheckTxAnte(
 	return DecorateContext(ctx, ek, tx, txData, etx, evmAddr, seiAddr), nil
 }
 
-func EvmStatelessChecks(ctx sdk.Context, tx sdk.Tx, chainID *big.Int) error {
+func EvmStatelessChecks(ctx sdk.Context, tx sdk.Tx, chainID *big.Int, rules params.Rules) error {
 	if err := evmante.ValidateNoCosmosTxFields(tx); err != nil {
 		return err
 	}
@@ -102,15 +101,15 @@ func EvmStatelessChecks(ctx sdk.Context, tx sdk.Tx, chainID *big.Int) error {
 		return nil
 	}
 	etx, _ := msg.AsTransaction()
-	if etx.To() == nil && len(etx.Data()) > params.MaxInitCodeSize {
-		return fmt.Errorf("%w: code size %v, limit %v", core.ErrMaxInitCodeSizeExceeded, len(etx.Data()), params.MaxInitCodeSize)
+	if err := evmtypes.ValidateTxLimits(etx, &rules); err != nil {
+		return err
 	}
 
 	if etx.Value().Sign() < 0 {
 		return sdkerrors.ErrInvalidCoins
 	}
 
-	intrGas, err := core.IntrinsicGas(etx.Data(), etx.AccessList(), etx.SetCodeAuthorizations(), etx.To() == nil, true, true, true)
+	intrGas, err := evmtypes.IntrinsicGas(etx, rules)
 	if err != nil {
 		return err
 	}
@@ -290,7 +289,7 @@ func EvmCheckAndChargeFees(ctx sdk.Context, sender common.Address, ek *evmkeeper
 	if txData.GetGasFeeCap().Cmp(GetMinimumFee(ctx, ek)) < 0 {
 		return nil, sdkerrors.ErrInsufficientFee
 	}
-	ethCfg := evmtypes.DefaultChainConfig().EthereumConfig(ek.ChainID(ctx))
+	ethCfg := ek.EthereumConfig(ctx)
 	if version >= derived.Cancun && len(txData.GetBlobHashes()) > 0 {
 		// For now we are simply assuming excessive blob gas is 0. In the future we might change it to be
 		// dynamic based on prior block usage.
@@ -298,7 +297,10 @@ func EvmCheckAndChargeFees(ctx sdk.Context, sender common.Address, ek *evmkeeper
 			return nil, sdkerrors.ErrInsufficientFee
 		}
 	}
-	emsg := ek.GetEVMMessage(ctx, etx, sender)
+	emsg, err := ek.GetEVMMessage(ctx, etx, sender)
+	if err != nil {
+		return nil, err
+	}
 	stateDB := state.NewDBImpl(ctx, ek, false)
 	gp := ek.GetGasPool()
 	blockCtx, err := ek.GetVMBlockContext(ctx, gp)
@@ -306,9 +308,9 @@ func EvmCheckAndChargeFees(ctx sdk.Context, sender common.Address, ek *evmkeeper
 		return nil, err
 	}
 	txCtx := core.NewEVMTxContext(emsg)
-	evmInstance := vm.NewEVM(*blockCtx, stateDB, ethCfg, vm.Config{}, ek.CustomPrecompiles())
+	evmInstance := vm.NewEVMWithCustomPrecompiles(*blockCtx, stateDB, ethCfg, vm.Config{}, ek.CustomPrecompiles())
 	evmInstance.SetTxContext(txCtx)
-	st := core.NewStateTransition(evmInstance, emsg, &gp, true, false)
+	st := core.NewStateTransition(evmInstance, emsg, gp, true, false)
 	if statelessChecks {
 		if err := st.StatelessChecks(); err != nil {
 			return nil, sdkerrors.Wrap(sdkerrors.ErrWrongSequence, err.Error())

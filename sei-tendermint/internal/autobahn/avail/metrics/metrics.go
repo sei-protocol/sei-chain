@@ -14,8 +14,8 @@ const MetricsSubsystem = "internal_autobahn_avail"
 
 //go:generate go run github.com/sei-protocol/sei-chain/sei-tendermint/scripts/metricsgen -struct=metrics
 type metrics struct {
-	// Road index of the highest observed commitQC.
-	commitRoadIndex prometheus.GaugeIntVec
+	// Road height of the highest observed commitQC.
+	commitRoadHeight prometheus.GaugeIntVec `metrics_name:"commit_road_height"`
 
 	// Latency from proposal being constructed to commit being observed.
 	proposalToCommitLatency prometheus.HistogramVec `metrics_buckets:"exp(0.01, 1.2, 35)"`
@@ -25,9 +25,7 @@ type metrics struct {
 	producedTxs prometheus.CounterIntVec
 	// Time a WaitForCapacity call spent blocked waiting for lane window.
 	laneCapacityWaitLatency prometheus.HistogramVec `metrics_buckets:"exp(0.001, 2, 22)"`
-	// Time a WaitForLaneQCs call spent blocked waiting for a new LaneQC.
-	laneQcWaitLatency prometheus.HistogramVec `metrics_buckets:"exp(0.001, 2, 22)"`
-	// Number of WaitForCapacity / WaitForLaneQCs calls currently blocked.
+	// Number of WaitForCapacity calls currently blocked.
 	inFlight prometheus.GaugeIntVec `metrics_labels:"wait"`
 	// LaneQCs formed by lane votes reaching quorum.
 	laneQcs prometheus.CounterIntVec
@@ -53,7 +51,7 @@ func ObserveCommitQC(qc *types.CommitQC) {
 	now := time.Now()
 	for mLast := range observedCommitQC.Lock() {
 		if last, ok := mLast.Get(); ok {
-			if last.val.Index() >= qc.Index() {
+			if last.val.Height() >= qc.Height() {
 				return
 			}
 			// "timeouts" label is capped
@@ -64,7 +62,7 @@ func ObserveCommitQC(qc *types.CommitQC) {
 			Global.commitToCommitLatencyAt(timeouts).Observe(now.Sub(last.time).Seconds())
 		}
 		Global.proposalToCommitLatencyAt().Observe(now.Sub(qc.Header().Timestamp()).Seconds())
-		Global.commitRoadIndexAt().Set(int64(qc.Index())) // nolint: gosec
+		Global.commitRoadHeightAt().Set(int64(qc.Height())) // nolint: gosec
 		*mLast = utils.Some(observed[*types.CommitQC]{now, qc})
 	}
 }
@@ -76,11 +74,9 @@ func ObserveProducedTxs(n int) {
 
 // Metrics are the avail instruments callers write directly.
 type Metrics struct {
-	CommitRoadIndex      *prometheus.GaugeInt
+	CommitRoadHeight     *prometheus.GaugeInt
 	LaneCapacityWait     *prometheus.Histogram
-	LaneQCWait           *prometheus.Histogram
 	LaneCapacityInFlight *prometheus.GaugeInt
-	LaneQCInFlight       *prometheus.GaugeInt
 	LaneQCs              *prometheus.CounterInt
 	LaneVotesIngested    *prometheus.CounterInt
 	// Latency from a lane block's creation to its arrival on this node.
@@ -90,11 +86,9 @@ type Metrics struct {
 // Get returns the avail instruments.
 func Get() *Metrics {
 	return &Metrics{
-		CommitRoadIndex:      Global.commitRoadIndexAt(),
+		CommitRoadHeight:     Global.commitRoadHeightAt(),
 		LaneCapacityWait:     Global.laneCapacityWaitLatencyAt(),
-		LaneQCWait:           Global.laneQcWaitLatencyAt(),
 		LaneCapacityInFlight: Global.inFlightAt("lane_capacity"),
-		LaneQCInFlight:       Global.inFlightAt("lane_qc"),
 		LaneQCs:              Global.laneQcsAt(),
 		LaneVotesIngested:    Global.laneVotesIngestedAt(),
 		LaneBlockReceive:     Global.laneBlockReceiveLatencyAt(),

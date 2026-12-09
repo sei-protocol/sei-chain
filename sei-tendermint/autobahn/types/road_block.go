@@ -20,36 +20,34 @@ const MaxLaneRangeInProposal = 10
 type LaneRange struct {
 	utils.ReadOnly
 	lane     LaneID
-	first    BlockNumber
-	next     BlockNumber
-	lastHash BlockHeaderHash
+	first    LaneHeight
+	next     LaneHeight
+	lastHash LaneBlockHeaderHash
 }
 
 // NewLaneRange constructs a LaneRange.
-func NewLaneRange(lane LaneID, first BlockNumber, h utils.Option[*BlockHeader]) *LaneRange {
+func NewLaneRange(lane LaneID, first LaneHeight, h utils.Option[*LaneBlockHeader]) *LaneRange {
 	if h, ok := h.Get(); ok {
-		return &LaneRange{lane: lane, first: first, next: h.BlockNumber() + 1, lastHash: h.Hash()}
+		return &LaneRange{lane: lane, first: first, next: h.Height() + 1, lastHash: h.Hash()}
 	}
-	return &LaneRange{lane: lane, first: first, next: first, lastHash: BlockHeaderHash{}}
+	return &LaneRange{lane: lane, first: first, next: first, lastHash: LaneBlockHeaderHash{}}
 }
 
 // Lane of this block range.
 func (m *LaneRange) Lane() LaneID { return m.lane }
 
 // First block of the range.
-func (m *LaneRange) First() BlockNumber { return m.first }
+func (m *LaneRange) First() LaneHeight { return m.first }
 
 // Next is the block after the last block of the range.
-func (m *LaneRange) Next() BlockNumber { return m.next }
+func (m *LaneRange) Next() LaneHeight { return m.next }
 
 // Len returns the number of blocks in the range.
 func (m *LaneRange) Len() uint64 { return uint64(m.next - m.first) }
 
-// LastHash is the certified tip of this range.
-// For a non-empty range it is the hash of block Next()-1.
-// For an empty range it is the previous commit's LastHash for this lane,
-// or zero when the lane has never been extended.
-func (m *LaneRange) LastHash() BlockHeaderHash { return m.lastHash }
+// LastHash is the hash of the last block of the range.
+// Returns a zero hash for an empty range.
+func (m *LaneRange) LastHash() LaneBlockHeaderHash { return m.lastHash }
 
 // Verify verifies the LaneRange against the committee.
 func (m *LaneRange) Verify(c *Committee) error {
@@ -59,14 +57,14 @@ func (m *LaneRange) Verify(c *Committee) error {
 	if m.first > m.next {
 		return fmt.Errorf("invalid range [%v,%v)", m.first, m.next)
 	}
-	if m.next == 0 && m.lastHash != (BlockHeaderHash{}) {
-		return errors.New("non-zero hash for height 0")
+	if m.first == m.next && m.lastHash != (LaneBlockHeaderHash{}) {
+		return errors.New("non-zero hash for an empty range")
 	}
 	return nil
 }
 
-// RoadIndex is the index of the consensus instance.
-type RoadIndex uint64
+// RoadHeight is the height of a road block.
+type RoadHeight uint64
 
 // RoadBlockHeaderHash is the hash of a RoadBlockHeader.
 type RoadBlockHeaderHash hashable.Hash[*pb.RoadBlockHeader]
@@ -81,32 +79,84 @@ func ParseRoadBlockHeaderHash(bytes []byte) (RoadBlockHeaderHash, error) {
 	return RoadBlockHeaderHash(h), err
 }
 
-// RoadBlockHeader identifies a road block and contains its timestamp and lane ranges.
+// RoadBlockHeader identifies a road block and contains its parent hash, timestamp and lane ranges.
 type RoadBlockHeader struct {
 	utils.ReadOnly
 	epochIndex EpochIndex
-	index      RoadIndex
+	height     RoadHeight
+	parentHash utils.Option[RoadBlockHeaderHash]
 	timestamp  time.Time
 	laneRanges map[LaneID]*LaneRange
 }
 
-func newRoadBlockHeader(epochIndex EpochIndex, index RoadIndex, timestamp time.Time, laneRanges []*LaneRange) *RoadBlockHeader {
+func newRoadBlockHeader(
+	epochIndex EpochIndex,
+	height RoadHeight,
+	parentHash utils.Option[RoadBlockHeaderHash],
+	timestamp time.Time,
+	laneRanges []*LaneRange,
+) *RoadBlockHeader {
 	laneRangesM := map[LaneID]*LaneRange{}
 	for _, r := range laneRanges {
 		laneRangesM[r.Lane()] = r
 	}
-	return &RoadBlockHeader{epochIndex: epochIndex, index: index, timestamp: timestamp, laneRanges: laneRangesM}
+	return &RoadBlockHeader{epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesM}
 }
 
 // EpochIndex returns the epoch containing this road block.
 func (m *RoadBlockHeader) EpochIndex() EpochIndex { return m.epochIndex }
 
-// Index returns the road block index.
-func (m *RoadBlockHeader) Index() RoadIndex { return m.index }
+// Height returns the height of the road block.
+func (m *RoadBlockHeader) Height() RoadHeight { return m.height }
+
+// ParentHash returns the hash of the header of the road block at Height() - 1.
+// It is None only for the first road block of the chain.
+func (m *RoadBlockHeader) ParentHash() utils.Option[RoadBlockHeaderHash] { return m.parentHash }
+
+// nextRoadHeight returns the height after the road block that parent finalizes, or the first road
+// height of ep when parent is None.
+func nextRoadHeight(ep *Epoch, parent utils.Option[*CommitQC]) RoadHeight {
+	if qc, ok := parent.Get(); ok {
+		return qc.Height() + 1
+	}
+	return ep.RoadRange().First
+}
+
+// VerifyWithParent checks that the RoadBlockHeader is valid in ep and directly follows parent, the
+// CommitQC of the previous road block. The RoadBlockHeader must name the hash of the header of
+// parent, sit at the height after parent, and start each lane of the committee of ep where parent
+// stopped. When parent is None, the RoadBlockHeader must name no parent hash, sit at the first road
+// height of ep, and start each lane at 0. VerifyWithParent does not check the signatures of parent.
+func (m *RoadBlockHeader) VerifyWithParent(ep *Epoch, parent utils.Option[*CommitQC]) error {
+	if err := m.Verify(ep); err != nil {
+		return err
+	}
+	return m.verifyParent(ep, parent)
+}
+
+// verifyParent checks that the RoadBlockHeader names the hash of the header of parent, sits at the
+// height after parent, and starts each lane of the committee of ep where parent stopped.
+func (m *RoadBlockHeader) verifyParent(ep *Epoch, parent utils.Option[*CommitQC]) error {
+	wantHash := parent.Map(func(qc *CommitQC) RoadBlockHeaderHash { return qc.Header().Hash() })
+	if m.parentHash != wantHash {
+		show := func(h utils.Option[RoadBlockHeaderHash]) string { return h.Map(RoadBlockHeaderHash.String).Or("none") }
+		return fmt.Errorf("%w: parentHash = %v, want %v", ErrParentMismatch, show(m.parentHash), show(wantHash))
+	}
+	if wantHeight := nextRoadHeight(ep, parent); m.height != wantHeight {
+		return fmt.Errorf("%w: height = %v, want %v", ErrParentMismatch, m.height, wantHeight)
+	}
+	// Each lane continues where the parent stopped, so no lane block is skipped or included twice.
+	for lane := range ep.Committee().Lanes().All() {
+		if got, want := m.LaneRange(lane).First(), LaneRangeOpt(parent, lane).Next(); got != want {
+			return fmt.Errorf("%w: laneRange[%v].First() = %v, want %v", ErrParentMismatch, lane, got, want)
+		}
+	}
+	return nil
+}
 
 // view returns the consensus view for this header and view number.
 func (m *RoadBlockHeader) view(number ViewNumber) View {
-	return View{Index: m.index, Number: number, EpochIndex: m.epochIndex}
+	return View{Height: m.height, Number: number, EpochIndex: m.epochIndex}
 }
 
 // Timestamp of the road block.
@@ -154,19 +204,19 @@ func (m *RoadBlockHeader) LaneRange(lane LaneID) *LaneRange {
 	if r, ok := m.laneRanges[lane]; ok {
 		return r
 	}
-	return NewLaneRange(lane, 0, utils.None[*BlockHeader]())
+	return NewLaneRange(lane, 0, utils.None[*LaneBlockHeader]())
 }
 
 // RoadBlock is a committed QC and all its blocks in header order.
 type RoadBlock struct {
 	utils.ReadOnly
-	qc         *FullCommitQC
-	laneBlocks []*Block
+	qc     *FullCommitQC
+	blocks []*LaneBlock
 }
 
 // NewRoadBlock constructs a road block with lane blocks in header order.
-func NewRoadBlock(qc *FullCommitQC, laneBlocks []*Block) *RoadBlock {
-	return &RoadBlock{qc: qc, laneBlocks: laneBlocks}
+func NewRoadBlock(qc *FullCommitQC, blocks []*LaneBlock) *RoadBlock {
+	return &RoadBlock{qc: qc, blocks: blocks}
 }
 
 // Header returns the road block header.
@@ -176,31 +226,43 @@ func (b *RoadBlock) Header() *RoadBlockHeader { return b.qc.Header() }
 func (b *RoadBlock) QC() *FullCommitQC { return b.qc }
 
 // LaneBlocks returns the lane blocks in header order.
-func (b *RoadBlock) LaneBlocks() []*Block { return b.laneBlocks }
+func (b *RoadBlock) LaneBlocks() []*LaneBlock { return b.blocks }
 
-// SuperBlock returns the merged transactions and execution metadata for the road.
-func (b *RoadBlock) SuperBlock() *SuperBlock {
-	superBlock := &SuperBlock{
-		Hash:      b.Header().Hash(),
-		Height:    b.qc.Index(),
-		Timestamp: b.Header().Timestamp(),
+// Txs returns the transactions in lane-block header order.
+func (b *RoadBlock) Txs() [][]byte {
+	var txs [][]byte
+	for _, block := range b.blocks {
+		txs = append(txs, block.Payload().Txs()...)
 	}
-	for _, block := range b.laneBlocks {
-		superBlock.GasWanted += block.Payload().TotalGasWanted()
-		superBlock.Txs = append(superBlock.Txs, block.Payload().Txs()...)
-	}
-	return superBlock
+	return txs
 }
 
-// Verify verifies the QC against the epoch and checks its lane blocks in header order.
-func (b *RoadBlock) Verify(ep *Epoch) error {
-	if err := b.qc.Verify(ep); err != nil {
+// Verify runs VerifyWithoutParent and then checks that the RoadBlock follows parent, the CommitQC of
+// the previous road block, or None for the first road block of the chain.
+func (b *RoadBlock) Verify(ep *Epoch, parent utils.Option[*CommitQC]) error {
+	if err := b.VerifyWithoutParent(ep); err != nil {
+		return err
+	}
+	return b.Header().verifyParent(ep, parent)
+}
+
+// VerifyWithoutParent checks the FullCommitQC of the RoadBlock against ep without a parent, and
+// checks that the lane blocks of the RoadBlock are the ones that the FullCommitQC finalizes, in
+// header order. It does not check that the RoadBlock follows the previous road block.
+func (b *RoadBlock) VerifyWithoutParent(ep *Epoch) error {
+	if err := b.qc.verifyWithoutParent(ep); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
-	if len(b.laneBlocks) != len(b.qc.Headers()) {
+	return b.verifyBlocks()
+}
+
+// verifyBlocks checks that each lane block of the RoadBlock is valid and is the one that the
+// FullCommitQC of the RoadBlock finalizes, in header order.
+func (b *RoadBlock) verifyBlocks() error {
+	if len(b.blocks) != len(b.qc.Headers()) {
 		return ErrQCBlocksMismatch
 	}
-	for i, block := range b.laneBlocks {
+	for i, block := range b.blocks {
 		if err := block.Verify(); err != nil {
 			return fmt.Errorf("block %d: %w: %w", i, ErrQCBlocksMismatch, err)
 		}
@@ -209,18 +271,6 @@ func (b *RoadBlock) Verify(ep *Epoch) error {
 		}
 	}
 	return nil
-}
-
-// SuperBlock contains all transactions finalized by one CommitQC in header order.
-type SuperBlock struct {
-	Hash   RoadBlockHeaderHash
-	Height RoadIndex
-	// Timestamp extracted from CommitQC.
-	Timestamp time.Time
-	// Sum of GasWanted of the CommitQC's lane blocks.
-	// I.e. sum of GasWanted of Txs.
-	GasWanted uint64
-	Txs       [][]byte
 }
 
 // LaneRangeConv is the protobuf converter for LaneRange.
@@ -236,22 +286,22 @@ var LaneRangeConv = protoutils.Conv[*LaneRange, *pb.LaneRange]{
 	Decode: func(m *pb.LaneRange) (*LaneRange, error) {
 		lane, err := LaneIDConv.DecodeReq(m.LaneId)
 		if err != nil {
-			return nil, fmt.Errorf("Lane: %w", err)
+			return nil, fmt.Errorf("lane_id: %w", err)
 		}
 		if m.First == nil {
-			return nil, fmt.Errorf("First: missing")
+			return nil, fmt.Errorf("first: missing")
 		}
 		if m.Next == nil {
-			return nil, fmt.Errorf("Next: missing")
+			return nil, fmt.Errorf("next: missing")
 		}
-		lastHash, err := ParseBlockHeaderHash(m.LastHash)
+		lastHash, err := ParseLaneBlockHeaderHash(m.LastHash)
 		if err != nil {
-			return nil, fmt.Errorf("LastHash: %w", err)
+			return nil, fmt.Errorf("last_hash: %w", err)
 		}
 		return &LaneRange{
 			lane:     lane,
-			first:    BlockNumber(*m.First),
-			next:     BlockNumber(*m.Next),
+			first:    LaneHeight(*m.First),
+			next:     LaneHeight(*m.Next),
 			lastHash: lastHash,
 		}, nil
 	},
@@ -267,17 +317,18 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 		sort.Slice(laneRanges, func(i, j int) bool { return laneRanges[i].Lane().Compare(laneRanges[j].Lane()) < 0 })
 		return &pb.RoadBlockHeader{
 			EpochIndex: new(uint64(m.epochIndex)),
-			Index:      new(uint64(m.index)),
+			Height:     new(uint64(m.height)),
 			Timestamp:  TimeConv.Encode(m.timestamp),
 			LaneRanges: LaneRangeConv.EncodeSlice(laneRanges),
+			ParentHash: m.parentHash.Map(RoadBlockHeaderHash.Bytes).Or(nil),
 		}
 	},
 	Decode: func(m *pb.RoadBlockHeader) (*RoadBlockHeader, error) {
 		if m.EpochIndex == nil {
 			return nil, fmt.Errorf("epoch_index: missing")
 		}
-		if m.Index == nil {
-			return nil, fmt.Errorf("index: missing")
+		if m.Height == nil {
+			return nil, fmt.Errorf("height: missing")
 		}
 		timestamp, err := TimeConv.DecodeReq(m.Timestamp)
 		if err != nil {
@@ -285,11 +336,19 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 		}
 		laneRanges, err := LaneRangeConv.DecodeSlice(m.LaneRanges)
 		if err != nil {
-			return nil, fmt.Errorf("laneRanges: %w", err)
+			return nil, fmt.Errorf("lane_ranges: %w", err)
 		}
-		header := newRoadBlockHeader(EpochIndex(*m.EpochIndex), RoadIndex(*m.Index), timestamp, laneRanges)
+		parentHash := utils.None[RoadBlockHeaderHash]()
+		if m.ParentHash != nil {
+			h, err := ParseRoadBlockHeaderHash(m.ParentHash)
+			if err != nil {
+				return nil, fmt.Errorf("parent_hash: %w", err)
+			}
+			parentHash = utils.Some(h)
+		}
+		header := newRoadBlockHeader(EpochIndex(*m.EpochIndex), RoadHeight(*m.Height), parentHash, timestamp, laneRanges)
 		if len(header.laneRanges) != len(laneRanges) {
-			return nil, fmt.Errorf("laneRanges: duplicate ranges")
+			return nil, fmt.Errorf("lane_ranges: duplicate ranges")
 		}
 		return header, nil
 	},

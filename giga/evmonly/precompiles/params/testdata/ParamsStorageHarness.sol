@@ -20,5 +20,23 @@ contract ParamsStorageHarness is ParamsStorage {
             expeditedThreshold: 0.667e18,
             __gap: [uint256(0), 0, 0, 0, 0, 0, 0, 0]
         });
+        staking = Staking({
+            unbondingTime: 1_814_400e9,
+            maxValidators: 35,
+            maxEntries: 7,
+            maxVotingPowerRatio: 0.2e18,
+            maxVotingPowerEnforcementThreshold: 1_000_001,
+            createValidatorEnabled: true,
+            __gap: [uint256(0), 0, 0, 0, 0, 0, 0]
+        });
+        // V2's x/evm defaults (x/evm/types/params.go), and a lag V2 lacks. The evm subspace's
+        // genesis values and the base fee rule they set are in docs/giga-storage/params-design.md.
+        evm = EVM({
+            maxDynamicBaseFeeUpwardAdjustment: 0.0189e18,
+            maxDynamicBaseFeeDownwardAdjustment: 0.0039e18,
+            minFeePerGas: 1e9 * 1e18,
+            baseFeeLag: 3,
+            __gap: [uint256(0), 0, 0, 0, 0, 0]
+        });
     }
 }

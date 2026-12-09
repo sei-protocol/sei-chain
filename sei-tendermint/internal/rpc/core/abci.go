@@ -10,7 +10,11 @@ import (
 // ABCIQuery queries the application for some information.
 // More: https://docs.tendermint.com/master/rpc/#/ABCI/abci_query
 func (env *Environment) ABCIQuery(ctx context.Context, req *coretypes.RequestABCIQuery) (*coretypes.ResultABCIQuery, error) {
-	resQuery, err := env.App.Query(ctx, &abci.RequestQuery{
+	app, err := env.abciApplication()
+	if err != nil {
+		return nil, err
+	}
+	resQuery, err := app.Query(ctx, &abci.RequestQuery{
 		Path:   req.Path,
 		Data:   req.Data,
 		Height: int64(req.Height),
@@ -26,6 +30,10 @@ func (env *Environment) ABCIQuery(ctx context.Context, req *coretypes.RequestABC
 // ABCIInfo gets some info about the application.
 // More: https://docs.tendermint.com/master/rpc/#/ABCI/abci_info
 func (env *Environment) ABCIInfo(ctx context.Context) (*coretypes.ResultABCIInfo, error) {
-	resInfo := env.App.Info()
+	app, err := env.abciApplication()
+	if err != nil {
+		return nil, err
+	}
+	resInfo := app.Info()
 	return &coretypes.ResultABCIInfo{Response: *resInfo}, nil
 }

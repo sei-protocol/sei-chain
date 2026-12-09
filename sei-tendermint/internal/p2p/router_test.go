@@ -14,7 +14,9 @@ import (
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -23,11 +25,14 @@ import (
 )
 
 func (r *Router) handshakeV2(ctx context.Context, conn tcp.Conn, dialAddr utils.Option[NodeAddress]) (*handshakedConn, types.NodeInfo, error) {
-	hConn, err := handshake(ctx, conn, r.privKey, handshakeSpec{SeiGigaConnection: false}, utils.None[handshakeOffer]())
+	hConn, err := handshake(ctx, conn, handshakeSpec{
+		NodeKey:  r.privKey,
+		IsServer: !dialAddr.IsPresent(),
+	})
 	if err != nil {
 		return nil, types.NodeInfo{}, err
 	}
-	if dialAddr, ok := dialAddr.Get(); ok && dialAddr.NodeID != hConn.msg.NodeAuth.Key().NodeID() {
+	if dialAddr, ok := dialAddr.Get(); ok && dialAddr.NodeID != giga.NodeIDOf(hConn.msg.NodeAuth.Key()) {
 		return nil, types.NodeInfo{}, fmt.Errorf("unexpected peer NodeID")
 	}
 	info, err := exchangeNodeInfo(ctx, hConn, *r.nodeInfoProducer())
@@ -112,21 +117,21 @@ func TestRouter_Channel_Basic(t *testing.T) {
 	t.Cleanup(router.Wait)
 
 	t.Logf("Opening a channel should work.")
-	channel, err := OpenChannel(router, chDesc)
+	channel, err := router.OpenChannel(chDesc)
 	require.NoError(t, err)
 	require.NotNil(t, channel)
 
 	t.Logf("Opening the same channel again should fail.")
-	_, err = OpenChannel(router, chDesc)
+	_, err = router.OpenChannel(chDesc)
 	require.Error(t, err)
 
 	t.Logf("Opening a different channel should work.")
 	chDesc2 := ChannelDescriptor[*TestMessage]{ID: 2, MessageType: &TestMessage{}}
-	_, err = OpenChannel(router, chDesc2)
+	_, err = router.OpenChannel(chDesc2)
 	require.NoError(t, err)
 
 	t.Logf("Opening a channel outside the wire range should fail.")
-	_, err = OpenChannel(router, makeChDesc(256))
+	_, err = router.OpenChannel(makeChDesc(256))
 	require.Error(t, err)
 
 	t.Logf("We should be able to send on the channel, even though there are no peers.")
@@ -320,7 +325,7 @@ func blindHandshake(ctx context.Context, c tcp.Conn, key NodeSecretKey, info typ
 				}
 			}
 		})
-		msg := &handshakeMsg{NodeAuth: key.SignChallenge(sc.Challenge())}
+		msg := &handshakeMsg{NodeAuth: atypes.SignNodeChallenge(key, sc.Challenge())}
 		if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
 			return fmt.Errorf("conn.WriteSizedMsg(): %w", err)
 		}
@@ -650,7 +655,7 @@ func TestRouter_EvictPeers(t *testing.T) {
 		}
 		s.SpawnBg(func() error { return blindHandshake(ctx, tcpConn, key, info) })
 		s.Spawn(func() error {
-			peerID := key.Public().NodeID()
+			peerID := giga.NodeIDOf(key.Public())
 			RequireUpdate(t, sub, PeerUpdate{
 				NodeID: peerID,
 				Status: PeerStatusUp,
@@ -680,19 +685,19 @@ func TestRouter_DontSendOnInvalidChannel(t *testing.T) {
 		sub := r.peerManager.Subscribe()
 
 		desc1 := makeChDesc(1)
-		r1, err := OpenChannel(r, desc1)
+		r1, err := r.OpenChannel(desc1)
 		if err != nil {
 			return fmt.Errorf("r.OpenChannel(1): %w", err)
 		}
 
 		desc2 := makeChDesc(2)
-		r2, err := OpenChannel(r, desc2)
+		r2, err := r.OpenChannel(desc2)
 		if err != nil {
 			return fmt.Errorf("r.OpenChannel(2): %w", err)
 		}
 
 		x := makeRouter(rng)
-		x1, err := OpenChannel(x, desc1)
+		x1, err := x.OpenChannel(desc1)
 		if err != nil {
 			return fmt.Errorf("x.OpenChannel(1): %w", err)
 		}

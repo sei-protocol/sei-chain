@@ -5,6 +5,8 @@ set -euo pipefail
 export PATH="$PATH:/root/.foundry/bin:/root/go/bin"
 
 RPC_URL=${EVM_RPC_URL:-http://localhost:8545}
+# The historical checks read past state here; a node that keeps no state history cannot serve them.
+QUERY_RPC_URL=${FLATKV_EVM_QUERY_RPC_URL:-$RPC_URL}
 FROM=${FLATKV_EVM_FIXTURE_FROM:-admin}
 PASSWORD=${FLATKV_EVM_FIXTURE_PASSWORD:-12345678}
 CHAIN_ID=${FLATKV_EVM_FIXTURE_CHAIN_ID:-sei}
@@ -54,20 +56,37 @@ block_number() {
   cast block-number --rpc-url "$RPC_URL"
 }
 
+query_at() {
+  local target=$1 current elapsed=0
+  shift
+  while [ "$elapsed" -lt 120 ]; do
+    if current=$(cast block-number --rpc-url "$QUERY_RPC_URL") && [ "$current" -ge "$target" ]; then
+      cast "$@" --block "$target" --rpc-url "$QUERY_RPC_URL"
+      return
+    fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+  done
+  echo "Historical EVM RPC $QUERY_RPC_URL did not reach block $target within 120s" >&2
+  return 1
+}
+
 query_balance() {
-  cast balance "$1" --block "$2" --rpc-url "$RPC_URL"
+  query_at "$2" balance "$1"
 }
 
 query_balance_hex() {
-  cast to-hex "$(query_balance "$1" "$2")"
+  local balance
+  balance=$(query_balance "$1" "$2") || return
+  cast to-hex "$balance"
 }
 
 query_storage() {
-  cast storage "$1" "$2" --block "$3" --rpc-url "$RPC_URL"
+  query_at "$3" storage "$1" "$2"
 }
 
 query_code() {
-  cast code "$1" --block "$2" --rpc-url "$RPC_URL"
+  query_at "$2" code "$1"
 }
 
 extract_tx_hash() {
@@ -149,6 +168,7 @@ write_fixture "flatkv_evm_initial_block_height.txt" "$initial_height"
 write_fixture "flatkv_evm_recipient_addr.txt" "$RECIPIENT_ADDR"
 write_fixture "flatkv_evm_missing_addr.txt" "$MISSING_ADDR"
 write_fixture "flatkv_evm_storage_slot.txt" "$STORAGE_SLOT_ZERO"
+write_fixture "flatkv_evm_query_rpc_url.txt" "$QUERY_RPC_URL"
 
 run_seid tx evm native-associate integration-test \
   --from "$FROM" \

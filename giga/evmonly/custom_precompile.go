@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"math/big"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/tracing"
@@ -36,7 +35,7 @@ type registeredCustomPrecompile struct {
 }
 
 var (
-	_ vm.PrecompiledContract           = registeredCustomPrecompile{}
+	_ vm.CustomPrecompiledContract     = registeredCustomPrecompile{}
 	_ vm.DynamicGasPrecompiledContract = registeredCustomPrecompile{}
 )
 
@@ -90,7 +89,7 @@ func (p registeredCustomPrecompile) RunAndCalculateGas(
 		materializeAccount(evm.StateDB, p.address)
 	}
 	start := suppliedGas - gasCost
-	state := &precompileState{db: evm.StateDB, readOnly: readOnly, metered: true, gas: start}
+	state := &precompileState{db: evm.StateDB, sstoreSetGas: evm.ChainConfig().SstoreSetGasEIP2200(), readOnly: readOnly, metered: true, gas: start}
 	ctx := &precompiles.Context{
 		Caller:        sender,
 		Address:       p.address,
@@ -98,6 +97,7 @@ func (p registeredCustomPrecompile) RunAndCalculateGas(
 		ReadOnly:      readOnly,
 		DelegateCall:  isFromDelegateCall,
 		GasRemaining:  start,
+		Gas:           state,
 		Block:         precompileBlockContext(evm),
 		State:         state,
 		Logs:          state,
@@ -130,22 +130,17 @@ func materializeAccount(db vm.StateDB, addr common.Address) {
 func precompileBlockContext(evm *vm.EVM) precompiles.BlockContext {
 	block := precompiles.BlockContext{
 		Number:      evm.Context.BlockNumber.Uint64(),
-		UnixNano:    unixNano(evm.Context.Time),
+		UnixNano:    evm.Context.SeiTimeNano,
 		ChainID:     cloneOptionalBig(evm.ChainConfig().ChainID),
 		BaseFee:     cloneOptionalBig(evm.Context.BaseFee),
 		BlobBaseFee: cloneOptionalBig(evm.Context.BlobBaseFee),
 		Coinbase:    evm.Context.Coinbase,
+		GasLimit:    evm.Context.GasLimit,
 	}
 	if evm.Context.Random != nil {
 		block.PrevRandao = *evm.Context.Random
 	}
 	return block
-}
-
-// unixNano converts a block time in Unix seconds to Unix nanoseconds.
-// TODO(CON-572): pass the block's own nanoseconds once vm.BlockContext has them.
-func unixNano(seconds uint64) uint64 {
-	return seconds * uint64(time.Second)
 }
 
 // precompileState exposes the calling EVM's StateDB to a custom precompile, so
@@ -154,17 +149,21 @@ func unixNano(seconds uint64) uint64 {
 // metered, storage reads and writes and logs are paid from gas and fail the
 // call once it runs out; otherwise their cost is added to spent.
 type precompileState struct {
-	db       vm.StateDB
-	readOnly bool
-	metered  bool
-	gas      uint64
-	spent    uint64
-	err      error
+	db vm.StateDB
+	// sstoreSetGas is the gas a write charges to set a storage slot from zero to non-zero, the chain
+	// config's SstoreSetGasEIP2200.
+	sstoreSetGas uint64
+	readOnly     bool
+	metered      bool
+	gas          uint64
+	spent        uint64
+	err          error
 }
 
 var (
-	_ precompiles.State   = (*precompileState)(nil)
-	_ precompiles.LogSink = (*precompileState)(nil)
+	_ precompiles.State    = (*precompileState)(nil)
+	_ precompiles.LogSink  = (*precompileState)(nil)
+	_ precompiles.GasMeter = (*precompileState)(nil)
 )
 
 func (s *precompileState) GetBalance(addr common.Address) *big.Int {
@@ -239,6 +238,11 @@ func (s *precompileState) RevertToSnapshot(id int) {
 	s.db.RevertToSnapshot(id)
 }
 
+// UseGas pays gas as a storage access does, failing the call when it cannot.
+func (s *precompileState) UseGas(gas uint64) bool {
+	return s.err == nil && s.charge(gas)
+}
+
 func (s *precompileState) AddLog(log *ethtypes.Log) {
 	if !s.writable() || !s.charge(logGas(log)) {
 		return
@@ -303,13 +307,13 @@ func (s *precompileState) chargeSstore(addr common.Address, key, value common.Ha
 	if _, warm := s.db.SlotInAccessList(addr, key); !warm {
 		cost = params.ColdSloadCostEIP2929
 	}
-	current, original := s.db.GetState(addr, key), s.db.GetCommittedState(addr, key)
+	current, original := s.db.GetStateAndCommittedState(addr, key)
 	var refund, unrefund uint64
 	switch {
 	case current == value:
 		cost += params.WarmStorageReadCostEIP2929
 	case original == current && original == (common.Hash{}):
-		cost += params.SstoreSetGasEIP2200
+		cost += s.sstoreSetGas
 	case original == current:
 		if value == (common.Hash{}) {
 			refund = params.SstoreClearsScheduleRefundEIP3529
@@ -326,7 +330,7 @@ func (s *precompileState) chargeSstore(addr common.Address, key, value common.Ha
 		}
 		if original == value {
 			if original == (common.Hash{}) {
-				refund += params.SstoreSetGasEIP2200 - params.WarmStorageReadCostEIP2929
+				refund += s.sstoreSetGas - params.WarmStorageReadCostEIP2929
 			} else {
 				refund += params.SstoreResetGasEIP2200 - params.ColdSloadCostEIP2929 - params.WarmStorageReadCostEIP2929
 			}

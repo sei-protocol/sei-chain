@@ -2,12 +2,17 @@ package types
 
 import (
 	"encoding/hex"
+	"errors"
 	"slices"
 	"time"
 
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -19,7 +24,7 @@ func TestRoadBlockVerify(t *testing.T) {
 			rng := utils.TestRng()
 			committee, keys := GenCommittee(rng, 3)
 			ep := GenEpochWithCommittee(rng, committee)
-			proposal, blocks := ProposalAtBlocks(ep, View{Index: ep.RoadRange().First}, 3)
+			proposal, blocks := ProposalAtBlocks(ep, View{Height: ep.RoadRange().First}, 3)
 			signingKeys := keys
 			if variant == "QC signatures" {
 				_, signingKeys = GenCommittee(rng, 3)
@@ -27,9 +32,9 @@ func TestRoadBlockVerify(t *testing.T) {
 			var votes []*Signed[*CommitVote]
 			prepareQC := BuildPrepareQC(keys, proposal)
 			for _, key := range signingKeys {
-				votes = append(votes, Sign(key, NewCommitVote(prepareQC)))
+				votes = append(votes, key.Sign(NewCommitVote(prepareQC)))
 			}
-			headers := make([]*BlockHeader, len(blocks))
+			headers := make([]*LaneBlockHeader, len(blocks))
 			for i, block := range blocks {
 				headers[i] = block.Header()
 			}
@@ -44,12 +49,12 @@ func TestRoadBlockVerify(t *testing.T) {
 			case "reordered":
 				blocks[0], blocks[1] = blocks[1], blocks[0]
 			case "wrong":
-				blocks[0] = GenBlock(rng)
+				blocks[0] = GenLaneBlock(rng)
 			case "payload":
-				wire := BlockConv.Encode(blocks[0])
+				wire := LaneBlockConv.Encode(blocks[0])
 				wire.Payload = PayloadConv.Encode(GenPayload(rng))
 				var err error
-				blocks[0], err = BlockConv.Decode(wire)
+				blocks[0], err = LaneBlockConv.Decode(wire)
 				require.NoError(t, err)
 			case "QC headers":
 				slices.Reverse(headers)
@@ -62,7 +67,7 @@ func TestRoadBlockVerify(t *testing.T) {
 				ep = NewEpoch(ep.EpochIndex(), roads, committee)
 			}
 			qc := NewFullCommitQC(commitQC, headers)
-			err := NewRoadBlock(qc, blocks).Verify(ep)
+			err := NewRoadBlock(qc, blocks).Verify(ep, utils.None[*CommitQC]())
 			switch variant {
 			case "valid":
 				require.NoError(t, err)
@@ -79,7 +84,7 @@ func TestRoadBlockHeaderHashIndependentOfView(t *testing.T) {
 	rng := utils.TestRng()
 	committee, _ := GenCommittee(rng, 3)
 	ep := GenEpochWithCommittee(rng, committee)
-	proposal, blocks := ProposalAtBlocks(ep, View{Index: ep.RoadRange().First}, 2)
+	proposal, blocks := ProposalAtBlocks(ep, View{Height: ep.RoadRange().First}, 2)
 	wire := ProposalConv.Encode(proposal)
 	wire.ViewNumber = new(uint64(proposal.View().Number.Next()))
 	reproposal, err := ProposalConv.Decode(wire)
@@ -88,17 +93,17 @@ func TestRoadBlockHeaderHashIndependentOfView(t *testing.T) {
 	require.NotEqual(t, NewHashed(proposal).Hash(), NewHashed(reproposal).Hash())
 
 	key := GenSecretKey(rng)
-	qc := NewCommitQC([]*Signed[*CommitVote]{Sign(key, NewCommitVote(BuildPrepareQC([]SecretKey{key}, proposal)))})
-	reproposalQC := NewCommitQC([]*Signed[*CommitVote]{Sign(key, NewCommitVote(BuildPrepareQC([]SecretKey{key}, reproposal)))})
+	qc := NewCommitQC([]*Signed[*CommitVote]{key.Sign(NewCommitVote(BuildPrepareQC([]SecretKey{key}, proposal)))})
+	reproposalQC := NewCommitQC([]*Signed[*CommitVote]{key.Sign(NewCommitVote(BuildPrepareQC([]SecretKey{key}, reproposal)))})
 	require.Equal(t, proposal.Header().Hash(), qc.Header().Hash())
 	require.Equal(t, qc.Header().Hash(), reproposalQC.Header().Hash())
-	headers := make([]*BlockHeader, len(blocks))
+	headers := make([]*LaneBlockHeader, len(blocks))
 	for i, block := range blocks {
 		headers[i] = block.Header()
 	}
 	roadBlock := NewRoadBlock(NewFullCommitQC(qc, headers), blocks)
 	require.Equal(t, proposal.Header(), roadBlock.Header())
-	require.Equal(t, roadBlock.Header().Hash(), roadBlock.SuperBlock().Hash)
+	require.Equal(t, qc, roadBlock.QC().QC())
 }
 
 func TestRoadBlockHeaderHashCanonicalLaneRanges(t *testing.T) {
@@ -148,22 +153,22 @@ func TestRoadBlockHeaderIdentity(t *testing.T) {
 	hashes := map[RoadBlockHeaderHash]struct{}{}
 	for _, view := range []View{
 		{},
-		{EpochIndex: 7, Index: 29, Number: 13},
-		{EpochIndex: 7, Index: 30, Number: 13},
-		{EpochIndex: 8, Index: 29, Number: 13},
+		{EpochIndex: 7, Height: 29, Number: 13},
+		{EpochIndex: 7, Height: 30, Number: 13},
+		{EpochIndex: 8, Height: 29, Number: 13},
 	} {
 		proposal, err := ProposalConv.Decode(&pb.Proposal{
 			ViewNumber: new(uint64(view.Number)),
 			Header: &pb.RoadBlockHeader{
 				EpochIndex: new(uint64(view.EpochIndex)),
-				Index:      new(uint64(view.Index)),
+				Height:     new(uint64(view.Height)),
 				Timestamp:  TimeConv.Encode(time.Time{}),
 			},
 		})
 		require.NoError(t, err)
 		header := proposal.Header()
 		require.Equal(t, view.EpochIndex, header.EpochIndex())
-		require.Equal(t, view.Index, header.Index())
+		require.Equal(t, view.Height, header.Height())
 		require.Equal(t, view, proposal.View())
 		require.Equal(t, view, NewPrepareVote(proposal).View())
 		require.Equal(t, view, NewCommitVote(BuildPrepareQC([]SecretKey{key}, proposal)).View())
@@ -173,50 +178,206 @@ func TestRoadBlockHeaderIdentity(t *testing.T) {
 	}
 }
 
-func TestSuperBlockMergesTransactionsInHeaderOrder(t *testing.T) {
+func TestRoadBlockTransactionsInHeaderOrder(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := GenCommittee(rng, 2)
 	ep := GenEpochWithCommittee(rng, committee)
-	var blocks []*Block
-	var headers []*BlockHeader
+	var blocks []*LaneBlock
+	var headers []*LaneBlockHeader
 	laneQCs := map[LaneID]*LaneQC{}
 	for laneIndex := range committee.Lanes().Len() {
 		lane := committee.Lanes().At(laneIndex)
-		var parent BlockHeaderHash
+		var parent LaneBlockHeaderHash
 		for offset := range 2 - laneIndex {
 			i := len(blocks)
 			payload, err := (PayloadBuilder{CreatedAt: time.Time{}, TotalGasWanted: uint64(i + 1), Txs: [][]byte{{byte(i), 0}, {byte(i), 1}}}).Build()
 			require.NoError(t, err)
-			block := NewBlock(lane, BlockNumber(offset), parent, payload)
+			block := NewLaneBlock(lane, LaneHeight(offset), parent, payload)
 			blocks = append(blocks, block)
 			headers = append(headers, block.Header())
 			parent = block.Header().Hash()
 		}
 		votes := make([]*Signed[*LaneVote], len(keys))
 		for i, key := range keys {
-			votes[i] = Sign(key, NewLaneVote(headers[len(headers)-1]))
+			votes[i] = key.Sign(NewLaneVote(ep.EpochIndex(), headers[len(headers)-1]))
 		}
 		laneQCs[lane] = NewLaneQC(votes)
 	}
 	qc := BuildCommitQC(ep, keys, utils.None[*CommitQC](), laneQCs)
 	fullQC := NewFullCommitQC(qc, headers)
-	require.NoError(t, fullQC.Verify(ep))
-	block := NewRoadBlock(fullQC, blocks).SuperBlock()
-	require.Equal(t, qc.Index(), block.Height)
-	require.Equal(t, qc.Header().Timestamp(), block.Timestamp)
-	require.Equal(t, uint64(6), block.GasWanted)
-	require.Equal(t, [][]byte{{0, 0}, {0, 1}, {1, 0}, {1, 1}, {2, 0}, {2, 1}}, block.Txs)
+	require.NoError(t, fullQC.Verify(ep, utils.None[*CommitQC]()))
+	block := NewRoadBlock(fullQC, blocks)
+	require.Equal(t, qc.Height(), block.Header().Height())
+	require.Equal(t, qc.Header().Timestamp(), block.Header().Timestamp())
+	require.Equal(t, blocks, block.LaneBlocks())
+	require.Equal(t, [][]byte{{0, 0}, {0, 1}, {1, 0}, {1, 1}, {2, 0}, {2, 1}}, block.Txs())
 }
 
-func TestLaneRangeVerifyRejectsHashAtHeightZero(t *testing.T) {
+func TestRoadBlockNamesItsParent(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := GenCommittee(rng, 3)
+	ep := GenEpochWithCommittee(rng, committee)
+	for _, parent := range []utils.Option[RoadBlockHeaderHash]{utils.None[RoadBlockHeaderHash](), utils.Some(GenRoadBlockHeaderHash(rng))} {
+		proposal, blocks := proposalAtBlocks(ep, View{Height: ep.RoadRange().First}, 1, utils.None[*CommitQC](), parent)
+		prepareQC := BuildPrepareQC(keys, proposal)
+		var votes []*Signed[*CommitVote]
+		for _, key := range keys {
+			votes = append(votes, key.Sign(NewCommitVote(prepareQC)))
+		}
+		qc := NewFullCommitQC(NewCommitQC(votes), []*LaneBlockHeader{blocks[0].Header()})
+		require.Equal(t, parent, NewRoadBlock(qc, blocks).Header().ParentHash())
+	}
+}
+
+func TestLaneRangeVerifyRejectsHashOnEmptyRange(t *testing.T) {
 	rng := utils.TestRng()
 	committee, _ := GenCommittee(rng, 4)
 	lane := committee.Lanes().At(0)
 
-	require.Error(t, (&LaneRange{lane: lane, first: 0, next: 0, lastHash: GenBlockHeaderHash(rng)}).Verify(committee))
+	require.Error(t, (&LaneRange{lane: lane, first: 0, next: 0, lastHash: GenLaneBlockHeaderHash(rng)}).Verify(committee))
 	require.NoError(t, (&LaneRange{lane: lane, first: 0, next: 0}).Verify(committee))
-	// Past height 0 an empty range may carry a tip. FullProposal.Verify checks that it matches.
-	require.NoError(t, (&LaneRange{
-		lane: lane, first: 1, next: 1, lastHash: GenBlockHeaderHash(rng),
+	// Empty ranges have a zero hash at every height.
+	require.Error(t, (&LaneRange{
+		lane: lane, first: 1, next: 1, lastHash: GenLaneBlockHeaderHash(rng),
 	}).Verify(committee))
+}
+
+func TestRoadBlockHeaderParentHashRoundTrips(t *testing.T) {
+	rng := utils.TestRng()
+	for _, parentHash := range []utils.Option[RoadBlockHeaderHash]{
+		utils.None[RoadBlockHeaderHash](),
+		utils.Some(GenRoadBlockHeaderHash(rng)),
+	} {
+		h := newRoadBlockHeader(GenEpochIndex(rng), RoadHeight(rng.Uint64()), parentHash, utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))
+		got, err := RoadBlockHeaderConv.Decode(RoadBlockHeaderConv.Encode(h))
+		require.NoError(t, err)
+		require.Equal(t, parentHash, got.ParentHash())
+		require.Equal(t, h.Hash(), got.Hash())
+	}
+}
+
+func TestRoadBlockVerifyChecksParentUnlessSkipped(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := GenCommittee(rng, 3)
+	ep := GenEpochWithCommittee(rng, committee)
+	parent := BuildCommitQC(ep, keys, utils.None[*CommitQC](), nil)
+	proposal, blocks := proposalAtBlocks(ep, View{Height: parent.Height() + 1}, 3, utils.Some(parent), utils.Some(parent.Header().Hash()))
+	headers := make([]*LaneBlockHeader, len(blocks))
+	for i, block := range blocks {
+		headers[i] = block.Header()
+	}
+	signedBy := func(signers []SecretKey) *RoadBlock {
+		var votes []*Signed[*CommitVote]
+		for _, key := range signers {
+			votes = append(votes, key.Sign(NewCommitVote(BuildPrepareQC(signers, proposal))))
+		}
+		return NewRoadBlock(NewFullCommitQC(NewCommitQC(votes), headers), blocks)
+	}
+	block := signedBy(keys)
+
+	require.NoError(t, block.Verify(ep, utils.Some(parent)))
+	require.ErrorIs(t, block.Verify(ep, utils.None[*CommitQC]()), ErrParentMismatch)
+	require.NoError(t, block.VerifyWithoutParent(ep))
+
+	_, otherKeys := GenCommittee(rng, 3)
+	require.Error(t, signedBy(otherKeys).VerifyWithoutParent(ep))
+}
+
+func TestRoadBlockHeaderVerifyWithParent(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := GenCommittee(rng, 3)
+	ep := GenEpochWithCommittee(rng, committee)
+	first := BuildCommitQC(ep, keys, utils.None[*CommitQC](), nil)
+	second := BuildCommitQC(ep, keys, utils.Some(first), nil)
+	lane := committee.Lanes().At(0)
+	// secondWith returns the header of second with height, parentHash, and rs as the ranges of lane.
+	// With no rs, the header omits lane.
+	secondWith := func(height RoadHeight, parentHash utils.Option[RoadBlockHeaderHash], rs ...*LaneRange) *RoadBlockHeader {
+		laneRanges := slices.Clone(rs)
+		for l := range committee.Lanes().All() {
+			if l != lane {
+				laneRanges = append(laneRanges, second.Header().LaneRange(l))
+			}
+		}
+		return newRoadBlockHeader(ep.EpochIndex(), height, parentHash, second.Header().Timestamp(), laneRanges)
+	}
+	h := second.Header()
+	parentHash := utils.Some(first.Header().Hash())
+	for name, tc := range map[string]struct {
+		header   *RoadBlockHeader
+		parent   utils.Option[*CommitQC]
+		mismatch bool
+	}{
+		"first road block":                          {first.Header(), utils.None[*CommitQC](), false},
+		"next road block":                           {h, utils.Some(first), false},
+		"wrong parent hash":                         {secondWith(h.Height(), utils.Some(GenRoadBlockHeaderHash(rng)), h.LaneRange(lane)), utils.Some(first), true},
+		"missing parent hash":                       {secondWith(h.Height(), utils.None[RoadBlockHeaderHash](), h.LaneRange(lane)), utils.Some(first), true},
+		"parent hash on first road block":           {newRoadBlockHeader(ep.EpochIndex(), first.Height(), parentHash, first.Header().Timestamp(), nil), utils.None[*CommitQC](), true},
+		"height after a gap":                        {secondWith(h.Height()+1, parentHash, h.LaneRange(lane)), utils.Some(first), true},
+		"lane range after a gap":                    {secondWith(h.Height(), parentHash, NewLaneRange(lane, h.LaneRange(lane).First()+1, utils.None[*LaneBlockHeader]())), utils.Some(first), true},
+		"lane range overlaps the parent":            {secondWith(h.Height(), parentHash, NewLaneRange(lane, h.LaneRange(lane).First()-1, utils.None[*LaneBlockHeader]())), utils.Some(first), true},
+		"lane omitted after the parent advanced it": {secondWith(h.Height(), parentHash), utils.Some(first), true},
+		"first road block above the first height":   {newRoadBlockHeader(ep.EpochIndex(), first.Height()+1, utils.None[RoadBlockHeaderHash](), first.Header().Timestamp(), nil), utils.None[*CommitQC](), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := tc.header.VerifyWithParent(ep, tc.parent)
+			if tc.mismatch {
+				require.ErrorIs(t, err, ErrParentMismatch)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+	t.Run("header fails its own check", func(t *testing.T) {
+		other := NewEpoch(ep.EpochIndex()+1, ep.RoadRange(), committee)
+		err := h.VerifyWithParent(other, utils.Some(first))
+		require.Error(t, err)
+		require.False(t, errors.Is(err, ErrParentMismatch))
+	})
+}
+
+// A header with no parent omits field 6 from its canonical encoding.
+func TestRoadBlockHeaderWithoutParentOmitsTheField(t *testing.T) {
+	rng := utils.TestRng()
+	fields := func(parentHash utils.Option[RoadBlockHeaderHash]) map[protowire.Number]bool {
+		h := newRoadBlockHeader(GenEpochIndex(rng), RoadHeight(rng.Uint64()), parentHash, utils.GenTimestamp(rng), nil)
+		b := hashable.MarshalCanonical(RoadBlockHeaderConv.Encode(h))
+		got := map[protowire.Number]bool{}
+		for len(b) > 0 {
+			num, typ, n := protowire.ConsumeTag(b)
+			require.GreaterOrEqual(t, n, 0)
+			b = b[n:]
+			n = protowire.ConsumeFieldValue(num, typ, b)
+			require.GreaterOrEqual(t, n, 0)
+			b = b[n:]
+			got[num] = true
+		}
+		return got
+	}
+	require.False(t, fields(utils.None[RoadBlockHeaderHash]())[6])
+	require.True(t, fields(utils.Some(GenRoadBlockHeaderHash(rng)))[6])
+}
+
+// A present parent hash of length 0 or 31 passes the unmarshal and fails the header decoder.
+func TestRoadBlockHeaderDecodeRejectsAParentHashOfTheWrongLength(t *testing.T) {
+	rng := utils.TestRng()
+	h := newRoadBlockHeader(GenEpochIndex(rng), 2, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), nil)
+	for _, n := range []int{0, 31} {
+		m := RoadBlockHeaderConv.Encode(h)
+		m.ParentHash = utils.GenBytes(rng, n)
+		decoded, err := protoutils.Unmarshal[*pb.RoadBlockHeader](protoutils.Marshal(m))
+		require.NoError(t, err)
+		_, err = RoadBlockHeaderConv.Decode(decoded)
+		require.Error(t, err)
+	}
+}
+
+// A 33 byte value fails the wireguard size check of the unmarshal, before the header decoder runs.
+func TestRoadBlockHeaderUnmarshalRejectsAParentHashLongerThanTheHash(t *testing.T) {
+	rng := utils.TestRng()
+	h := newRoadBlockHeader(GenEpochIndex(rng), 2, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), nil)
+	m := RoadBlockHeaderConv.Encode(h)
+	m.ParentHash = utils.GenBytes(rng, 33)
+	_, err := protoutils.Unmarshal[*pb.RoadBlockHeader](protoutils.Marshal(m))
+	require.Error(t, err)
 }
