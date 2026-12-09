@@ -10,6 +10,7 @@ pragma solidity 0.8.30;
 /// - Coins: uint256 wei, a whole number of usei; only the usei denom exists.
 /// - Int: uint256.
 /// - uint32: uint32.
+/// - bool: bool.
 /// Other V2 types have no stored form until a param needs one.
 ///
 /// Once a public network runs this, the layout only grows: a new param takes
@@ -31,14 +32,16 @@ contract ParamsStorage {
         uint256[8] __gap;
     }
 
-    /// @dev x/staking's params. The enforcement threshold is consensus power.
+    /// @dev x/staking's params, and CreateValidatorEnabled, which V2 lacks. The enforcement
+    /// threshold is consensus power.
     struct Staking {
         uint64 unbondingTime; // UnbondingTime
         uint32 maxValidators; // MaxValidators
         uint32 maxEntries; // MaxEntries
         uint256 maxVotingPowerRatio; // MaxVotingPower
         uint256 maxVotingPowerEnforcementThreshold; // MaxVotingPowerEnforcementThreshold
-        uint256[8] __gap;
+        bool createValidatorEnabled; // CreateValidatorEnabled
+        uint256[7] __gap;
     }
 
     /// @dev The params that set the base fee: x/evm's, and KeyBaseFeeLag, which V2 lacks. V2's

@@ -43,7 +43,7 @@ type GigaStorageManager struct {
 	blockStore *blockstore.Store
 
 	// receiptDB is nil when ReceiptDBConfig.Enable is false.
-	receiptDB receiptdb.ReceiptStore
+	receiptDB receiptdb.GigaReceiptStore
 
 	// archive and archiveReader are nil when ArchiveConfig is nil.
 	archive       archive.ArchivalStore
@@ -340,7 +340,7 @@ func closeOnFailure(
 func prunableStores(
 	stateDB *giga.StateDB,
 	// Nil when receipts are disabled.
-	receiptDB receiptdb.ReceiptStore,
+	receiptDB receiptdb.GigaReceiptStore,
 	blockStore *blockstore.Store,
 	hashVault vault.HashVault,
 ) []controllertypes.PrunableStore {
@@ -356,7 +356,7 @@ func prunableStores(
 func (m *GigaStorageManager) BlockStore() *blockstore.Store { return m.blockStore }
 
 // ReceiptDB returns the receipt store, or nil when receipts are disabled.
-func (m *GigaStorageManager) ReceiptDB() receiptdb.ReceiptStore { return m.receiptDB }
+func (m *GigaStorageManager) ReceiptDB() receiptdb.GigaReceiptStore { return m.receiptDB }
 
 // Archive returns the history archive, or nil when no archive is configured.
 func (m *GigaStorageManager) Archive() archive.ArchivalStore { return m.archive }

@@ -337,8 +337,8 @@ func TestGetLogsSurfacesStoreAndBlockErrors(t *testing.T) {
 	require.ErrorIs(t, err, boom)
 
 	api = &filterAPI{backend: filterFixtureBackend(t, 9), store: stubReceiptStore{
-		ReceiptStore: filterFixtureStore(t),
-		get:          func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) { return nil, boom },
+		GigaReceiptStore: filterFixtureStore(t),
+		get:              func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) { return nil, boom },
 	}}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(5)})
 	require.ErrorIs(t, err, boom)

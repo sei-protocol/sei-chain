@@ -404,7 +404,7 @@ func gasUsedTotal(t *testing.T) float64 {
 func TestRunCountsGasOnlyAfterFinalization(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 2)
-	require.NoError(t, env.write(t.Context(), 0, 2, true))
+	require.NoError(t, env.write(t.Context(), 0, 1, true))
 	app := newRecordingApp(env.events, 0)
 	for state := range app.state.Lock() {
 		state.failFinalizeAt = utils.Some(int64(env.road(1)))
@@ -412,7 +412,15 @@ func TestRunCountsGasOnlyAfterFinalization(t *testing.T) {
 	executor := env.executor(app)
 	before := gasUsedTotal(t)
 
-	require.ErrorIs(t, executor.Run(t.Context()), errFinalizeFailed)
+	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.Spawn(func() error { return executor.Run(ctx) })
+		// Road 1 is written only once road 0 is published, so its failure cannot end Run first.
+		if err := waitExecuted(ctx, executor, env.road(0)); err != nil {
+			return err
+		}
+		return env.write(ctx, 1, 2, true)
+	})
+	require.ErrorIs(t, err, errFinalizeFailed)
 	require.Equal(t, before+testGasPerBlock, gasUsedTotal(t), "only the finalized block is counted")
 	require.Equal(t, env.road(0), executor.ExecutedBlocks().Load().Latest().Height)
 }
