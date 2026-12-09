@@ -97,15 +97,22 @@ func addrAnchor(cur, next *types.Epoch) data.Anchor {
 	return data.Anchor{Epochs: [2]*types.Epoch{cur, next}}
 }
 
+// addrState returns a data state of chainID whose Anchor is anchor.
+func addrState(t *testing.T, anchor data.Anchor, chainID types.ChainID) *data.State {
+	t.Helper()
+	registry, err := epoch.TestGenesisRegistry(anchor.Epochs[0].Committee(), 1, epoch.DefaultEpochLength)
+	require.NoError(t, err)
+	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: chainID}, blockstore.NewTestStore(t))
+	require.NoError(t, err)
+	data.TestSetAnchor(state, anchor)
+	return state
+}
+
 // addrService returns a Service whose Anchor is anchor and whose table verifies announcements as
 // NewValidatorAddrs does, holding anns. Call it inside synctest.Test for a test that runs in one.
 func addrService(t *testing.T, anchor data.Anchor, anns ...*types.SignedValidatorAddrAnnouncement) *Service {
 	t.Helper()
-	registry, err := epoch.TestGenesisRegistry(anchor.Epochs[0].Committee(), 1, epoch.DefaultEpochLength)
-	require.NoError(t, err)
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, blockstore.NewTestStore(t))
-	require.NoError(t, err)
-	data.TestSetAnchor(state, anchor)
+	state := addrState(t, anchor, types.TestChainID)
 	addrs := NewValidatorAddrs(state, true)
 	for _, ann := range anns {
 		require.NoError(t, admit(addrs, anchor, ann))
@@ -315,6 +322,19 @@ func TestValidatorAddrsKeepNewestVersion(t *testing.T) {
 	require.NoError(t, receiveOK(addrs, signedAddr(key, 1)))
 	require.True(t, before.Same(addrs.Subscribe().Load()))
 	require.Equal(t, uint64(2), versionOf(addrs, key.Public()))
+}
+
+// A table refuses an announcement of another chain as a violation and does not store it.
+func TestValidatorAddrsRefuseAnnouncementOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	member := types.GenSecretKey(rng)
+	anchor := addrAnchor(addrEpoch(0, member), addrEpoch(1, types.GenSecretKey(rng)))
+	addrs := NewValidatorAddrs(addrState(t, anchor, types.OtherTestChainID), true)
+	err := addrs.Receive(signedAddr(member, 1))
+	require.ErrorIs(t, err, errValidatorAddrViolation)
+	types.RequireWrongChainID(t, err, types.TestChainID, types.OtherTestChainID)
+	_, held := addrs.HeldVersion(member.Public())
+	require.False(t, held)
 }
 
 // DropNonMembers drops the announcements of the validators in neither epoch of the Anchor, and publishes a new
