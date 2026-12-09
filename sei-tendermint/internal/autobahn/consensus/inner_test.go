@@ -243,6 +243,8 @@ func TestNewInnerRejectsAWALOfAnotherChain(t *testing.T) {
 	for name, wal := range map[string]persistedInner{
 		"PrepareQC":   {Height: spec.Height(), PrepareQC: utils.Some(makePrepareQC(keys, proposal))},
 		"PrepareVote": {Height: spec.Height(), PrepareVote: utils.Some(keys[0].Sign(types.NewPrepareVote(proposal)))},
+		"TimeoutQC":   {Height: spec.Height(), TimeoutQC: utils.Some(makeTimeoutQC(keys, view, utils.None[*types.PrepareQC]()))},
+		"TimeoutVote": {Height: spec.Height(), TimeoutVote: utils.Some(types.NewFullTimeoutVote(types.TestChainID, keys[0], view, utils.None[*types.PrepareQC]()))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			loaded := utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal))
@@ -252,6 +254,23 @@ func TestNewInnerRejectsAWALOfAnotherChain(t *testing.T) {
 			types.RequireWrongChainID(t, err, types.TestChainID, types.OtherTestChainID)
 		})
 	}
+}
+
+// A WAL whose PrepareQC passes the check of the node is still refused when its CommitVote names another chain.
+func TestNewInnerRejectsACommitVoteOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	spec := advancingSpec(keys, registry)
+	view := types.View{Height: spec.Height(), EpochIndex: spec.Epoch.EpochIndex()}
+	proposal := types.ProposalWithParentHash(spec.Epoch, view, spec.CommitQC, spec.ParentHeader().Map((*types.RoadBlockHeader).Hash))
+	commitVote := keys[0].Sign(types.NewCommitVote(makePrepareQC(keys, proposal)))
+	// The PrepareQC names the chain of the node, so only the CommitVote check can refuse the WAL.
+	raw := types.ProposalConv.Encode(proposal)
+	raw.Header.ChainId = new(uint64(types.OtherTestChainID))
+	nodeProposal := utils.OrPanic1(types.ProposalConv.Decode(raw))
+	wal := persistedInner{Height: spec.Height(), PrepareQC: utils.Some(makePrepareQC(keys, nodeProposal)), CommitVote: utils.Some(commitVote)}
+	_, err := newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, types.OtherTestChainID, keys[0].Public())
+	types.RequireWrongChainID(t, err, types.TestChainID, types.OtherTestChainID)
 }
 
 // TestRestore_BoundaryCatchUpSpecCoversWAL is the restart invariant blind-Spec
