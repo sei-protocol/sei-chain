@@ -32,7 +32,7 @@ type Application interface {
 
 	// Transaction admission and block execution.
 	// CheckTx returns admission metadata or an error rejecting the transaction.
-	CheckTx(EvmTx) (AdmittedTx, error)
+	CheckTx(EvmTx) (CheckTxResp, error)
 	EvmBalance(common.Address) uint256.Int
 	EvmNonce(common.Address) uint64
 	// EvmCommittedNonce returns addr's nonce in the last committed EVM state without waiting for a

@@ -24,6 +24,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/hashlog"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/ss/undolog"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/seilog"
 )
 
@@ -42,12 +43,14 @@ type GigaStorageManager struct {
 	blockStore *blockstore.Store
 
 	// receiptDB is nil when ReceiptDBConfig.Enable is false.
-	receiptDB receiptdb.ReceiptStore
+	receiptDB receiptdb.GigaReceiptStore
 
-	// archive is nil when ArchiveConfig is nil.
-	archive archive.ArchivalStore
+	// archive and archiveReader are nil when ArchiveConfig is nil.
+	archive       archive.ArchivalStore
+	archiveReader archive.ArchivalReader
 
-	// dataLake writes the stores' records to their data lakes. It writes nothing when DataLakeConfig is nil.
+	// dataLake writes data to the data lake when data lake storage is enabled, and does nothing when it is
+	// disabled.
 	dataLake *datalake.GigaDataLake
 
 	// stateDB owns the live state DB, the historical state DB and the state WAL they share, along
@@ -119,12 +122,13 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	timer.SetPhase("archive")
 	// An empty archive starts at the block the node executes next: the one after target, or on a fresh chain
 	// the giga activation height.
-	archiveStore, err := openArchive(ctx, cfg, max(target+1, cfg.AppHashBuilderConfig.GigaActivationHeight))
+	archiveStore, archiveReader, err := openArchive(ctx, cfg, max(target+1, cfg.AppHashBuilderConfig.GigaActivationHeight))
 	if err != nil {
 		return nil, fmt.Errorf("open archive: %w", err)
 	}
 	if archiveStore != nil {
 		defer closeOnFailure(&retErr, "archive", archiveStore.Close)
+		defer closeOnFailure(&retErr, "archive reader", archiveReader.Close)
 		// The archive is never rolled back, so the stores align at or below its head and the node executes the
 		// blocks it lacks again. Like the app hash vault's, its head counts even when it is 0.
 		target = min(target, archiveStore.LatestBlock())
@@ -191,7 +195,8 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 
 	timer.SetPhase("data_lake")
 	// Before the garbage collector, which could prune a record the data lake still lacks while it is being written.
-	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore)
+	dataLake, err := datalake.NewGigaDataLake(
+		ctx, cfg.DataLakeConfig, blockStore, types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight))
 	if err != nil {
 		return nil, fmt.Errorf("open data lake: %w", err)
 	}
@@ -215,6 +220,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		blockStore:     blockStore,
 		receiptDB:      receiptDB,
 		archive:        archiveStore,
+		archiveReader:  archiveReader,
 		dataLake:       dataLake,
 		stateDB:        stateDB,
 		gc:             gc,
@@ -334,7 +340,7 @@ func closeOnFailure(
 func prunableStores(
 	stateDB *giga.StateDB,
 	// Nil when receipts are disabled.
-	receiptDB receiptdb.ReceiptStore,
+	receiptDB receiptdb.GigaReceiptStore,
 	blockStore *blockstore.Store,
 	hashVault vault.HashVault,
 ) []controllertypes.PrunableStore {
@@ -350,10 +356,13 @@ func prunableStores(
 func (m *GigaStorageManager) BlockStore() *blockstore.Store { return m.blockStore }
 
 // ReceiptDB returns the receipt store, or nil when receipts are disabled.
-func (m *GigaStorageManager) ReceiptDB() receiptdb.ReceiptStore { return m.receiptDB }
+func (m *GigaStorageManager) ReceiptDB() receiptdb.GigaReceiptStore { return m.receiptDB }
 
 // Archive returns the history archive, or nil when no archive is configured.
 func (m *GigaStorageManager) Archive() archive.ArchivalStore { return m.archive }
+
+// ArchiveReader returns the history archive's reader, or nil when no archive is configured.
+func (m *GigaStorageManager) ArchiveReader() archive.ArchivalReader { return m.archiveReader }
 
 // StateDB returns the Giga state DB over the state WAL, the live state DB and the historical state DB.
 func (m *GigaStorageManager) StateDB() *giga.StateDB { return m.stateDB }
@@ -403,6 +412,11 @@ func (m *GigaStorageManager) Close() error {
 		timer.SetPhase("archive")
 		if err := m.archive.Close(); err != nil {
 			errs = errors.Join(errs, fmt.Errorf("close archive: %w", err))
+		}
+	}
+	if m.archiveReader != nil {
+		if err := m.archiveReader.Close(); err != nil {
+			errs = errors.Join(errs, fmt.Errorf("close archive reader: %w", err))
 		}
 	}
 	timer.SetPhase("state_db")

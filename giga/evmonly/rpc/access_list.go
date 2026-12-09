@@ -33,7 +33,7 @@ func (api *callAPI) CreateAccessList(ctx context.Context, args export.Transactio
 	}
 	baseFee := api.backend.EvmBaseFee()
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
-	if err := args.CallDefaults(defaultCallGasCap, baseFee, chainID); err != nil {
+	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}
 	accessList, result, err := api.createAccessList(ctx, args.ToMessage(baseFee, true), height, latest)

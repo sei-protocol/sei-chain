@@ -216,25 +216,21 @@ func runFilterLogsBenchmark(b *testing.B, env *readBenchEnv, backend string, rc 
 	}
 }
 
-// execFilterLogs dispatches to the correct read path for the backend.
+// execFilterLogs queries the benchmark's receipts through point reads.
 func execFilterLogs(env *readBenchEnv, fromBlock, toBlock uint64, crit filters.FilterCriteria) ([]*ethtypes.Log, error) {
-	if env.isPebble {
-		return pebbleFilterLogs(env.store, env.ctx, fromBlock, toBlock, env.idx, crit)
-	}
-	return env.store.FilterLogs(env.ctx, fromBlock, toBlock, crit, nil)
+	return pebbleFilterLogs(env.store, env.ctx, fromBlock, toBlock, env.idx, crit)
 }
 
 // readBenchEnv holds everything produced by the write phase that the read
 // benchmarks need.
 type readBenchEnv struct {
-	store    receiptdb.ReceiptStore
-	ctx      sdk.Context
-	idx      *readBenchIndex
-	addrs    []common.Address
-	topic0s  []common.Hash
-	topic1s  []common.Hash
-	blocks   int
-	isPebble bool
+	store   receiptdb.ReceiptStore
+	ctx     sdk.Context
+	idx     *readBenchIndex
+	addrs   []common.Address
+	topic0s []common.Hash
+	topic1s []common.Hash
+	blocks  int
 }
 
 // setupReadBenchmark writes diverse receipt data through the cached layer and
@@ -292,14 +288,13 @@ func setupReadBenchmark(b *testing.B, backend string, blocks, receiptsPerBlock, 
 	fmt.Printf("[setup %s] done (%d blocks x %d receipts = %d total)\n", backend, blocks, receiptsPerBlock, blocks*receiptsPerBlock)
 
 	return &readBenchEnv{
-		store:    store,
-		ctx:      ctx,
-		idx:      idx,
-		addrs:    addrs,
-		topic0s:  t0s,
-		topic1s:  t1s,
-		blocks:   blocks,
-		isPebble: backend == receiptBackendPebble,
+		store:   store,
+		ctx:     ctx,
+		idx:     idx,
+		addrs:   addrs,
+		topic0s: t0s,
+		topic1s: t1s,
+		blocks:  blocks,
 	}
 }
 

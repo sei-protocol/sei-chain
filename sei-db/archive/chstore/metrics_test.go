@@ -57,7 +57,7 @@ func TestExporterMetricsRecordAFailedWriteAndItsRetry(t *testing.T) {
 	via := cfg
 	via.Addr = proxy.addr()
 	meter, reader := testMeter(t)
-	exporter, err := startExporter(t.Context(), via, testChain, 1, meter)
+	exporter, err := startExporter(t.Context(), via, testChain, 1, nil, meter)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 	data := collect(t, reader)

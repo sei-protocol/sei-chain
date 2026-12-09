@@ -279,7 +279,7 @@ type blockRPCResult struct {
 // requireRPCBlockGasMatchesListedReceipts serves env's block 1 over the EVM-only JSON-RPC and
 // requires it to list executed in order, with a header gasUsed of gasUsed that equals the sum of
 // the listed transactions' receipts, each at its receipt's index, and dropped to be null by hash.
-func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvironment, receipts receiptdb.ReceiptStore, gasUsed uint64, executed, dropped []common.Hash) {
+func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvironment, receipts receiptdb.GigaReceiptStore, gasUsed uint64, executed, dropped []common.Hash) {
 	t.Helper()
 	got, err := fetchBlockOverRPC(t.Context(), env, receipts, dropped)
 	require.NoError(t, err)
@@ -310,7 +310,7 @@ func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvi
 
 // fetchBlockOverRPC starts the EVM-only JSON-RPC on env and queries block 1, its listed
 // transactions, and each of dropped by hash.
-func fetchBlockOverRPC(ctx context.Context, env *rpccore.GigaEnvironment, receipts receiptdb.ReceiptStore, dropped []common.Hash) (blockRPCResult, error) {
+func fetchBlockOverRPC(ctx context.Context, env *rpccore.GigaEnvironment, receipts receiptdb.GigaReceiptStore, dropped []common.Hash) (blockRPCResult, error) {
 	server, err := evmonlyrpc.Start(env, receipts, 0, 0, gigaconfig.DefaultConfig.RPC)
 	if err != nil {
 		return blockRPCResult{}, err

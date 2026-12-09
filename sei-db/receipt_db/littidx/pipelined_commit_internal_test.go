@@ -36,8 +36,7 @@ func (b *heldBatch) Commit(opts dbtypes.WriteOptions) error {
 func openPipelinedStore(t *testing.T, dir string) *littReceiptStore {
 	t.Helper()
 	cfg := littIdxCfg(dir)
-	_, storeKey := newTestContext()
-	store, err := NewReceiptStore(cfg, storeKey)
+	store, err := NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	return store.(*littReceiptStore)

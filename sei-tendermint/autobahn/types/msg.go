@@ -22,6 +22,10 @@ func (m Challenge) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_Challenge{Challenge: ChallengeConv.Encode(m)}}
 }
 
+func (m ValidatorAddrAnnouncement) asMsg() *pb.Msg {
+	return &pb.Msg{T: &pb.Msg_ValidatorAddrAnnouncement{ValidatorAddrAnnouncement: ValidatorAddrAnnouncementConv.Encode(m)}}
+}
+
 func (m *LaneProposal) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_LaneProposalV2{LaneProposalV2: LaneProposalConv.Encode(m)}}
 }
@@ -287,6 +291,8 @@ var MsgConv = protoutils.Conv[Msg, *pb.Msg]{
 			return AppVoteConv.DecodeReq(t.AppVote)
 		case *pb.Msg_Challenge:
 			return ChallengeConv.DecodeReq(t.Challenge)
+		case *pb.Msg_ValidatorAddrAnnouncement:
+			return ValidatorAddrAnnouncementConv.DecodeReq(t.ValidatorAddrAnnouncement)
 		default:
 			return nil, fmt.Errorf("unknown Msg type: %T", t)
 		}

@@ -9,7 +9,7 @@ import (
 	"github.com/holiman/uint256"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // maxDelegatedTxSize is the largest transaction admitted from an account whose balance another
@@ -23,7 +23,6 @@ var errInflightTxLimitReached = errors.New("in-flight transaction limit reached 
 // errAuthorityReserved matches geth's legacypool.ErrAuthorityReserved.
 var errAuthorityReserved = errors.New("authority already reserved")
 
-var errAuthorityInOtherShard = errors.New("authority is in a different shard from the sender")
 var errDelegatedTxTooLarge = errors.New("transaction too large for a delegated account")
 
 // account is what the mempool holds for one address until the lane blocks holding it are pruned:
@@ -68,41 +67,44 @@ func (a *account) authorizedSince(s accountSnapshot) bool {
 type candidate struct {
 	tx abevm.EvmTxRaw
 	// seen is the sender's account, snapshotted before the application read the sender's state.
-	seen     accountSnapshot
-	admitted abevm.AdmittedTx
-	// cost is tx's gas limit at its fee cap plus its value, which execution requires up front.
-	cost uint256.Int
+	seen accountSnapshot
+	resp abevm.CheckTxResp
+	// cost is tx's gas limit at its fee cap plus its value, which execution requires up front. It is
+	// the largest 256-bit value when that exceeds 256 bits, as costOverflow reports.
+	cost         uint256.Int
+	costOverflow bool
 	// authorities are the distinct addresses tx's set-code authorizations name.
 	authorities []common.Address
 }
 
-// newCandidate returns tx as a candidate, or an error when one of its authorities is outside the
-// sender's shard in the committee shardCommittee returns.
-func newCandidate(tx abevm.EvmTxRaw, seen accountSnapshot, admitted abevm.AdmittedTx, shardCommittee func() *types.Committee) (*candidate, error) {
+// newCandidate returns tx as a candidate.
+func newCandidate(tx abevm.EvmTxRaw, seen accountSnapshot, resp abevm.CheckTxResp) *candidate {
 	cost, overflow := uint256.FromBig(tx.Cost())
 	if overflow {
-		return nil, errors.New("transaction cost exceeds 256 bits")
+		cost.SetAllOne()
 	}
-	authorities := tx.SetCodeAuthorities()
-	if len(authorities) > 0 {
-		if err := checkAuthorityShards(shardCommittee(), tx.Sender(), authorities); err != nil {
-			return nil, err
-		}
+	return &candidate{
+		tx:           tx,
+		seen:         seen,
+		resp:         resp,
+		cost:         *cost,
+		costOverflow: overflow,
+		authorities:  tx.SetCodeAuthorities(),
 	}
-	return &candidate{tx: tx, seen: seen, admitted: admitted, cost: *cost, authorities: authorities}, nil
 }
 
-// checkAuthorityShards refuses authorities outside sender's shard.
-func checkAuthorityShards(committee *types.Committee, sender common.Address, authorities []common.Address) error {
-	// Transactions are routed to their sender's shard, so the mempool checking an authorization
-	// against its authority's pending transactions must be the authority's.
-	shard := committee.EvmShard(sender)
-	for _, authority := range authorities {
-		if committee.EvmShard(authority) != shard {
-			return fmt.Errorf("%w: %s", errAuthorityInOtherShard, authority)
-		}
+// pendingCostIncrease returns how much c adds to its sender's pending cost: its cost, or, when it
+// replaces a pending transaction, how far its cost exceeds that one's, since either may execute.
+func pendingCostIncrease(c *candidate, replaced utils.Option[*pendingTx]) uint256.Int {
+	p, ok := replaced.Get()
+	if !ok {
+		return c.cost
 	}
-	return nil
+	var increase uint256.Int
+	if p.cost.Lt(&c.cost) {
+		increase.Sub(&c.cost, &p.cost)
+	}
+	return increase
 }
 
 // account returns addr's account, adding an empty one when there is none.
@@ -123,13 +125,10 @@ func (m *mempoolInner) dropIdleAccount(addr common.Address, a *account) {
 }
 
 // pinAccount returns addr's account as it is now, and keeps the account until unpinAccount.
-func (m *mempool) pinAccount(addr common.Address) accountSnapshot {
-	for inner := range m.inner.Lock() {
-		a := inner.account(addr)
-		a.pins++
-		return accountSnapshot{cost: a.cost, addedCost: a.addedCost, auths: a.auths, addedAuths: a.addedAuths}
-	}
-	panic("unreachable")
+func (m *mempoolInner) pinAccount(addr common.Address) accountSnapshot {
+	a := m.account(addr)
+	a.pins++
+	return accountSnapshot{cost: a.cost, addedCost: a.addedCost, auths: a.auths, addedAuths: a.addedAuths}
 }
 
 // unpinAccount releases a pin pinAccount took.
@@ -143,45 +142,46 @@ func (m *mempool) unpinAccount(addr common.Address) {
 
 // checkAccounts refuses c when its sender's balance does not cover it on top of the sender's other
 // pending transactions, or when it breaks a limit on accounts whose balance another account's
-// transaction can move.
-func (m *mempoolInner) checkAccounts(c *candidate) error {
+// transaction can move. replaced is the pending transaction c replaces, if any.
+func (m *mempoolInner) checkAccounts(c *candidate, replaced utils.Option[*pendingTx]) error {
 	sender := m.accounts[c.tx.Sender()]
-	if err := checkCoveredByBalance(sender, c); err != nil {
+	if err := checkCoveredByBalance(sender, c, replaced); err != nil {
 		return err
 	}
-	if err := checkDelegatedSenderLimit(sender, c); err != nil {
+	if err := checkDelegatedSenderLimit(sender, c, replaced.IsPresent()); err != nil {
 		return err
 	}
-	return m.checkAuthoritiesHaveNoPendingTxs(c)
+	return m.checkAuthoritiesHaveNoPendingTxs(c, replaced.IsPresent())
 }
 
-// checkCoveredByBalance refuses c when its cost and that of every transaction its sender had pending
-// when the balance was read, or added since, exceed the sender's balance.
-func checkCoveredByBalance(sender *account, c *candidate) error {
-	state, ok := c.admitted.SenderState.Get()
+// checkCoveredByBalance refuses c when what it adds to its sender's pending cost, on top of the cost
+// of every transaction the sender had pending when the balance was read or added since, exceeds the
+// sender's balance.
+func checkCoveredByBalance(sender *account, c *candidate, replaced utils.Option[*pendingTx]) error {
+	balance, ok := c.resp.SenderBalance.Get()
 	if !ok {
 		return nil
 	}
-	balance := state.Balance
 	// A transaction pruned after the snapshot may have executed after the balance was read, so
 	// it still counts. One pruned before the snapshot is in the balance already.
 	pending, overflow := sender.pendingCostSince(c.seen)
+	increase := pendingCostIncrease(c, replaced)
 	var need uint256.Int
-	_, needOverflow := need.AddOverflow(&pending, &c.cost)
-	if overflow || needOverflow || balance.Lt(&need) {
+	_, needOverflow := need.AddOverflow(&pending, &increase)
+	if c.costOverflow || overflow || needOverflow || balance.Lt(&need) {
 		return fmt.Errorf("%w: balance %s, queued cost %s, tx cost %s", core.ErrInsufficientFunds, balance.Dec(), pending.Dec(), c.cost.Dec())
 	}
 	return nil
 }
 
 // checkDelegatedSenderLimit refuses c when its sender's balance can be moved by another account's
-// transaction and the sender already has a pending transaction, or c is larger than
-// maxDelegatedTxSize.
-func checkDelegatedSenderLimit(sender *account, c *candidate) error {
-	if !c.admitted.SenderDelegated && !sender.authorizedSince(c.seen) {
+// transaction and c neither replaces a pending transaction nor is its sender's only one, or when c is
+// larger than maxDelegatedTxSize.
+func checkDelegatedSenderLimit(sender *account, c *candidate, replacing bool) error {
+	if !c.resp.SenderDelegated && !sender.authorizedSince(c.seen) {
 		return nil
 	}
-	if sender.txs > 0 {
+	if sender.txs > 0 && !replacing {
 		return errInflightTxLimitReached
 	}
 	// Moving the balance before c executes leaves c unpaid and takes a call of about 35,000 gas,
@@ -192,28 +192,52 @@ func checkDelegatedSenderLimit(sender *account, c *candidate) error {
 	return nil
 }
 
-// checkAuthoritiesHaveNoPendingTxs refuses c when an account its authorizations name, other than
-// its sender, has a pending transaction, which c could leave unpaid.
-func (m *mempoolInner) checkAuthoritiesHaveNoPendingTxs(c *candidate) error {
+// checkAuthoritiesHaveNoPendingTxs refuses c when an account its authorizations name has a pending
+// transaction that may execute after c, which c could leave unpaid.
+func (m *mempoolInner) checkAuthoritiesHaveNoPendingTxs(c *candidate, replacing bool) error {
 	for _, authority := range c.authorities {
-		// The sender's own pending transactions precede c in nonce order, so c cannot reach them.
-		if authority == c.tx.Sender() {
+		a, ok := m.accounts[authority]
+		if !ok || a.txs == 0 {
 			continue
 		}
-		if a, ok := m.accounts[authority]; ok && a.txs > 0 {
-			return fmt.Errorf("%w: %s", errAuthorityReserved, authority)
+		// The sender's own pending transactions precede c in nonce order, so c cannot reach them,
+		// unless c replaces one of them while the sender has others, which may follow c.
+		if authority == c.tx.Sender() && (!replacing || a.txs == 1) {
+			continue
 		}
+		return fmt.Errorf("%w: %s", errAuthorityReserved, authority)
 	}
 	return nil
 }
 
-// addToAccounts records c in its sender's account and its authorizations in their authorities'.
-func (m *mempoolInner) addToAccounts(c *candidate) {
-	sender := m.accounts[c.tx.Sender()]
+// addToAccounts records p, a new pending transaction, in its sender's account and its
+// authorizations in their authorities'.
+func (m *mempoolInner) addToAccounts(p *pendingTx) {
+	sender := m.accounts[p.addr]
 	sender.txs++
-	sender.cost.Add(&sender.cost, &c.cost)
-	sender.addedCost.Add(&sender.addedCost, &c.cost)
-	for _, authority := range c.authorities {
+	sender.addCost(&p.cost)
+	m.addAuthorizations(p.authorities)
+}
+
+// replaceInAccounts records c, which replaces the pending transaction p, in the accounts. Either may
+// execute, so p keeps the larger cost and the authorizations of both.
+func (m *mempoolInner) replaceInAccounts(p *pendingTx, c *candidate) {
+	increase := pendingCostIncrease(c, utils.Some(p))
+	m.accounts[p.addr].addCost(&increase)
+	p.cost.Add(&p.cost, &increase)
+	p.authorities = append(p.authorities, c.authorities...)
+	m.addAuthorizations(c.authorities)
+}
+
+// addCost adds cost to the account's pending cost.
+func (a *account) addCost(cost *uint256.Int) {
+	a.cost.Add(&a.cost, cost)
+	a.addedCost.Add(&a.addedCost, cost)
+}
+
+// addAuthorizations records a pending set-code authorization naming each of authorities.
+func (m *mempoolInner) addAuthorizations(authorities []common.Address) {
+	for _, authority := range authorities {
 		a := m.account(authority)
 		a.auths++
 		a.addedAuths++

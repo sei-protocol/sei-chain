@@ -73,7 +73,7 @@ type readHookApp struct {
 	afterRead func() error
 }
 
-func (a *readHookApp) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
+func (a *readHookApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	resp, err := a.testApp.CheckTx(tx)
 	if err != nil {
 		return resp, err
@@ -105,7 +105,7 @@ func TestInsertTx_ChecksNonceAndBalanceInOneState(t *testing.T) {
 		large.GasWanted, large.GasPrice = 900_000, 1
 		base.SetBalance(addr, large.GasWanted*large.GasPrice)
 		// Before the block, the balance covers the transaction but its nonce is not the next one.
-		if err := env.insertWant(ctx, large, errBadNonce); err != nil {
+		if err := env.insertWant(ctx, large, errNonceTooHigh); err != nil {
 			return err
 		}
 		// After it, the nonce is the next one but the balance no longer covers the transaction.
@@ -131,8 +131,8 @@ func TestInsertTx_HoldsTheNonceOfATxPrunedDuringCheckTx(t *testing.T) {
 		addr, nonce := base.NewAccount(rng)
 		first := env.genTxSpec(rng, addr, nonce)
 		other := env.genTxSpec(rng, addr, nonce)
-		first.GasPrice, other.GasPrice = 1, 1
-		base.SetBalance(addr, first.GasWanted+other.GasWanted)
+		// other is priced to replace first, so only first's pruning refuses it.
+		first.GasPrice, other.GasPrice = 1, 2
 
 		env.pauseExecution()
 		if err := env.insertWant(ctx, first, nil); err != nil {
@@ -142,7 +142,49 @@ func TestInsertTx_HoldsTheNonceOfATxPrunedDuringCheckTx(t *testing.T) {
 			env.resumeExecution()
 			return waitUntilPruned(ctx, mp, env.parseTx(first.encode()).EvmTx())
 		}
-		return env.insertWant(ctx, other, errBadNonce)
+		return env.insertWant(ctx, other, errNonceTooLow)
+	}))
+}
+
+// A transaction and the one that replaces it are both in lane blocks and either may execute, so the
+// sender's later transactions must fit beside the costlier of the two.
+func TestInsertTx_CountsTheCostlierOfAReplacedTx(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnv(t, rng, executingCfg(app), app)
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		if _, err := env.waitForMempool(ctx); err != nil {
+			return err
+		}
+
+		addr, nonce := app.NewAccount(rng)
+		spec := func(nonce, gasPrice, value uint64) *txSpec {
+			tx := env.genTxSpec(rng, addr, nonce)
+			tx.GasWanted, tx.GasPrice, tx.Value = 21_000, gasPrice, value
+			return tx
+		}
+		original := spec(nonce, 1, 100_000) // costs 121,000
+		replacement := spec(nonce, 2, 0)    // costs 42,000
+		app.SetBalance(addr, 121_000+50_000)
+
+		env.pauseExecution()
+		if err := env.insertWant(ctx, original, nil); err != nil {
+			return err
+		}
+		if err := env.insertWant(ctx, replacement, nil); err != nil {
+			return err
+		}
+		// Raising the cost at the nonce beyond the balance is refused.
+		if err := env.insertWant(ctx, spec(nonce, 10, 0), core.ErrInsufficientFunds); err != nil {
+			return err
+		}
+		// The replacement alone leaves room for this one, but the original does not.
+		if err := env.insertWant(ctx, spec(nonce+1, 1, 100_000), core.ErrInsufficientFunds); err != nil {
+			return err
+		}
+		return env.insertWant(ctx, spec(nonce+1, 1, 29_000), nil)
 	}))
 }
 
@@ -163,6 +205,8 @@ func TestInsertTx_LimitsADelegatedSender(t *testing.T) {
 		tooLarge := env.genTxSpec(rng, addr, nonce)
 		tooLarge.PaddingLen = maxDelegatedTxSize
 		first := env.genTxSpec(rng, addr, nonce)
+		replacement := env.genTxSpec(rng, addr, nonce)
+		replacement.GasPrice = first.GasPrice + 1
 		second := env.genTxSpec(rng, addr, nonce+1)
 
 		env.pauseExecution()
@@ -173,6 +217,10 @@ func TestInsertTx_LimitsADelegatedSender(t *testing.T) {
 			return err
 		}
 		if err := env.insertWant(ctx, second, errInflightTxLimitReached); err != nil {
+			return err
+		}
+		// Replacing the transaction in flight is still allowed.
+		if err := env.insertWant(ctx, replacement, nil); err != nil {
 			return err
 		}
 		env.resumeExecution()
@@ -243,6 +291,35 @@ func TestInsertTx_LimitsASenderAuthorizingItself(t *testing.T) {
 	}))
 }
 
+// A set-code replacement authorizing its own sender executes before the sender's later pending
+// transactions, which another account's transaction could then leave unpaid.
+func TestInsertTx_RefusesASelfAuthorizingReplacementWithTxsAfterIt(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnv(t, rng, executingCfg(app), app)
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		if _, err := env.waitForMempool(ctx); err != nil {
+			return err
+		}
+
+		addr, nonce := app.NewAccount(rng)
+		replacement := env.genTxSpec(rng, addr, nonce)
+		replacement.AuthorityKey = app.SigningKey(addr)
+		replacement.GasPrice = 1
+
+		env.pauseExecution()
+		if err := env.insertWant(ctx, env.genTxSpec(rng, addr, nonce), nil); err != nil {
+			return err
+		}
+		if err := env.insertWant(ctx, env.genTxSpec(rng, addr, nonce+1), nil); err != nil {
+			return err
+		}
+		return env.insertWant(ctx, replacement, errAuthorityReserved)
+	}))
+}
+
 func TestInsertTx_RefusesAnAuthorizationNamingAnAccountWithPendingTxs(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
@@ -276,53 +353,35 @@ func TestInsertTx_RefusesAnAuthorizationNamingAnAccountWithPendingTxs(t *testing
 	}))
 }
 
-func TestCheckAuthorityShards(t *testing.T) {
-	rng := utils.TestRng()
-	committee, _ := types.GenCommittee(rng, 4)
-	sender := common.Address(utils.GenBytes(rng, common.AddressLength))
-	var sameShard, otherShard utils.Option[common.Address]
-	for !sameShard.IsPresent() || !otherShard.IsPresent() {
-		addr := common.Address(utils.GenBytes(rng, common.AddressLength))
-		if committee.EvmShard(addr) == committee.EvmShard(sender) {
-			sameShard = utils.Some(addr)
-		} else {
-			otherShard = utils.Some(addr)
-		}
-	}
-	same, other := sameShard.OrPanic("same"), otherShard.OrPanic("other")
-
-	require.NoError(t, checkAuthorityShards(committee, sender, nil))
-	require.NoError(t, checkAuthorityShards(committee, sender, []common.Address{sender, same}))
-	err := checkAuthorityShards(committee, sender, []common.Address{same, other})
-	require.True(t, errors.Is(err, errAuthorityInOtherShard), "got %v", err)
-}
-
 // A transaction pruned between an insert's snapshot and its check may have executed after
 // CheckTx read the balance, so it still counts against the sender.
 func TestAccountCountsTxsPrunedAfterTheSnapshot(t *testing.T) {
 	rng := utils.TestRng()
-	app := newTestApp()
-	addr, nonce := app.NewAccount(rng)
-	signer := newTestSigner(app.EvmChainID(), 0)
-	candidateCosting := func(cost uint64) *candidate {
-		spec := &txSpec{Address: addr, SigningKey: app.SigningKey(addr), Nonce: nonce}
-		return &candidate{tx: utils.OrPanic1(signer.ParseTx(spec.encode())), cost: *uint256.NewInt(cost)}
+	addr := common.Address(utils.GenBytes(rng, common.AddressLength))
+	pendingCosting := func(cost uint64) *pendingTx {
+		return &pendingTx{pendingNonce: pendingNonce{addr: addr}, cost: *uint256.NewInt(cost)}
 	}
 	mp := newMempool(1, types.GenLaneID(rng), 0)
-	pruned := candidateCosting(5)
 	for m := range mp.inner.Lock() {
+		pruned := pendingCosting(5)
 		m.account(addr)
 		m.addToAccounts(pruned)
-	}
-
-	seen := mp.pinAccount(addr)
-	defer mp.unpinAccount(addr)
-	for m := range mp.inner.Lock() {
-		m.removeFromAccounts(&pendingTx{addr: addr, cost: pruned.cost})
-		m.addToAccounts(candidateCosting(7))
+		seen := m.pinAccount(addr)
+		m.removeFromAccounts(pruned)
+		m.addToAccounts(pendingCosting(7))
 		got, overflow := m.accounts[addr].pendingCostSince(seen)
 		require.False(t, overflow)
 		require.Equal(t, uint64(5+7), got.Uint64())
 		require.Equal(t, uint64(7), m.accounts[addr].cost.Uint64())
 	}
+}
+
+// A transaction whose cost exceeds 256 bits is refused against even the largest balance.
+func TestCheckCoveredByBalance_RefusesACostBeyond256Bits(t *testing.T) {
+	var maxBalance uint256.Int
+	maxBalance.SetAllOne()
+	c := &candidate{resp: abevm.CheckTxResp{SenderBalance: utils.Some(maxBalance)}, costOverflow: true}
+	c.cost.SetAllOne()
+	err := checkCoveredByBalance(&account{}, c, utils.None[*pendingTx]())
+	require.True(t, errors.Is(err, core.ErrInsufficientFunds), "got %v", err)
 }
