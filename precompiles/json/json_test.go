@@ -8,6 +8,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/precompiles"
 	"github.com/sei-protocol/sei-chain/precompiles/json"
 	testkeeper "github.com/sei-protocol/sei-chain/testutil/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
@@ -54,4 +55,14 @@ func TestRetiredPrecompileRejectsCalls(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestRetiredPrecompileResolvesByName requires json, the name seid tx evm
+// call-precompile takes, to resolve to the retired precompile's address and ABI.
+func TestRetiredPrecompileResolvesByName(t *testing.T) {
+	precompile, err := json.NewPrecompile(testkeeper.EVMTestApp.GetPrecompileKeepers())
+	require.NoError(t, err)
+	info := precompiles.GetPrecompileInfo("json")
+	require.Equal(t, precompile.Address(), info.Address)
+	require.Equal(t, precompile.ABI, info.ABI)
 }
