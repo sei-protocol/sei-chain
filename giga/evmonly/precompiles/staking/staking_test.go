@@ -286,6 +286,9 @@ func TestRetiredMethodsRevertNamingTheReplacement(t *testing.T) {
 		"unbondingDelegation(address,string)":                        {bob, "seivaloper1"},
 		"delegatorValidator(address,string)":                         {bob, "seivaloper1"},
 		"historicalInfo(int64)":                                      {int64(1)},
+
+		"createValidator(string,string,string,string,string,uint256)": {"0a", "moniker", "0.1", "0.2", "0.01", big.NewInt(1)},
+		"editValidator(string,string,uint256)":                        {"moniker", "0.1", big.NewInt(1)},
 	} {
 		method := methodBySig(t, sig)
 		input, err := method.Inputs.Pack(args...)
