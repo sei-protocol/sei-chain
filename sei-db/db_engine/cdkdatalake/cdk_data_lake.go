@@ -180,7 +180,7 @@ func newCDKDataLake(
 	}
 	store := storeAttrs(storeName)
 	requestQueue := commonmetrics.NewQueueMeter(
-		cdkDataLakeMeter, "cdk_datalake_request", attribute.String("store", storeName))
+		cdkDataLakeMeter, "datalake_request", attribute.String("store", storeName))
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	lake = &cdkDataLake{
 		bucket:                     bucket,
@@ -206,6 +206,7 @@ func newCDKDataLake(
 	commonmetrics.StartPeriodicSampling(metricsCtx, metricsSampleIntervalSeconds, func() {
 		b := lake.bounds()
 		reportWatermarks(store, b.nextKey, b.watermark)
+		reportKeyCount(store, b.keyCount)
 	})
 	go lake.run()
 	return lake, nil
@@ -446,7 +447,7 @@ func (s *cdkDataLake) lookup(ctx context.Context, key uint64) (bool, error) {
 	return present, nil
 }
 
-// bounds returns the durable watermark and the first key, or zero bounds once the control loop has exited.
+// bounds returns the store's watermarks, first key and key count, or zero bounds once the control loop has exited.
 func (s *cdkDataLake) bounds() storeBounds {
 	request := &boundsRequest{reply: make(chan storeBounds, 1)}
 	if err := s.send(context.Background(), request); err != nil {
