@@ -281,20 +281,6 @@ func (s stubBlockStatsStore) GetBlockStats(ctx sdk.Context, blockNumber uint64) 
 	return s.GigaReceiptStore.GetBlockStats(ctx, blockNumber)
 }
 
-// hashOnlyReceiptStore answers ErrBlockStatsNotSupported and ErrRangeQueryNotSupported on an
-// otherwise real store, so tests can exercise the by-hash recompute path pebble takes.
-type hashOnlyReceiptStore struct {
-	receiptdb.GigaReceiptStore
-}
-
-func (hashOnlyReceiptStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
-	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
-}
-
-func (hashOnlyReceiptStore) GetBlockReceipts(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
-	return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
-}
-
 // stubBlockReceiptsStore overrides GetBlockReceipts on an otherwise real store, so tests can control
 // the one-block read.
 type stubBlockReceiptsStore struct {

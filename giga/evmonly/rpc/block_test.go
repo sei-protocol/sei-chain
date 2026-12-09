@@ -510,7 +510,7 @@ func TestEncodeBlockReceiptReadError(t *testing.T) {
 	memory := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, memory.SetLatestVersion(4))
 	store := stubReceiptStore{
-		GigaReceiptStore: hashOnlyReceiptStore{GigaReceiptStore: memory},
+		GigaReceiptStore: memory,
 		get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
 			return nil, want
 		},
@@ -519,16 +519,6 @@ func TestEncodeBlockReceiptReadError(t *testing.T) {
 		return &abevm.EvmBlock{Height: 4, Time: time.Unix(1_700_000_000, 0), Txs: []abevm.RawTx{raw}}, nil
 	})
 	api := &blockAPI{backend: backend, store: store}
-
-	t.Run("hash only", func(t *testing.T) {
-		// Test: hash-only encoding recomputes gasUsed from the block's receipts.
-		got, err := api.GetBlockByNumber(t.Context(), ethrpc.LatestBlockNumber, false)
-
-		// Verify: wrapped receipt error.
-		require.Nil(t, got)
-		require.ErrorIs(t, err, want)
-		require.ErrorContains(t, err, "for block 4")
-	})
 
 	t.Run("full tx", func(t *testing.T) {
 		// Test: full-tx encoding reads a receipt per transaction.
@@ -1160,8 +1150,8 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 		t.Fatalf("subscription failed: %v", err)
 	}
 
-	// The one-block receipt read and the by-hash fallback must agree.
-	for _, bloomStore := range []receiptdb.GigaReceiptStore{store, hashOnlyReceiptStore{GigaReceiptStore: store}} {
+	// Stored block stats and recomputation from block receipts must agree.
+	for _, bloomStore := range []receiptdb.GigaReceiptStore{store, &statslessCountingStore{GigaReceiptStore: store}} {
 		blocks := &blockAPI{backend: backend, store: bloomStore}
 		for _, fullTx := range []bool{false, true} {
 			byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)

@@ -406,7 +406,7 @@ func blockTotals(ctx context.Context, store receiptdb.GigaReceiptStore, block *a
 	default:
 		return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", height, err)
 	}
-	records, err := blockReceiptRecords(ctx, store, block)
+	records, err := storedBlockReceiptRecords(store, uint64(block.Height))
 	if err != nil {
 		return 0, ethtypes.Bloom{}, err
 	}

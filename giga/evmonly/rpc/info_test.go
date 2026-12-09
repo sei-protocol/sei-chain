@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"net/http/httptest"
 	"testing"
@@ -519,24 +520,19 @@ func TestFeeHistoryRecomputesATrailingUnstatedHeight(t *testing.T) {
 	require.Equal(t, []float64{0.01, 0.02, 0, 0}, result.GasUsedRatio)
 }
 
-// TestFeeHistoryErrorsWhenTheBlockIsAboveLatest verifies recomputation reports a missing block.
-func TestFeeHistoryErrorsWhenTheBlockIsAboveLatest(t *testing.T) {
+func TestFeeHistoryPropagatesBlockReceiptReadErrors(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
-	setBlockReceipt(t, store, 2, 20, 100) // pushes LatestVersion to 2; block 1 has no BlockStats
-
-	backend := testInfoBackend(1000, 1)
-	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return nil, nil
-	}
-	api := &infoAPI{backend: backend, store: stubBlockReceiptsStore{
+	setBlockReceipt(t, store, 2, 20, 100) // block 1 has no BlockStats
+	readErr := errors.New("block receipts unavailable")
+	api := &infoAPI{backend: testInfoBackend(1000, 1), store: stubBlockReceiptsStore{
 		GigaReceiptStore: store,
 		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
-			return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
+			return utils.None[[]receipttypes.ReceiptRecord](), readErr
 		},
 	}}
 
 	_, err := api.FeeHistory(t.Context(), 1, ethrpc.BlockNumber(1), nil)
-	require.ErrorIs(t, err, errBlockAboveHead)
+	require.ErrorIs(t, err, readErr)
 }
 
 // TestFeeHistoryRecomputesAnInteriorUnstatedHeight verifies an interior unstated height
@@ -568,10 +564,8 @@ func TestFeeHistoryRewardFromStoredPercentiles(t *testing.T) {
 	require.Equal(t, []*big.Int{big.NewInt(100), big.NewInt(100), big.NewInt(100)}, toBigInts(result.Reward[0]))
 }
 
-// TestFeeHistoryRecomputesViaBlockReadWhenSupported verifies the recompute path prefers the store's
-// one-block read over decoding the block and fetching receipts one at a time: backend.block is left
-// nil, so a fall-through to that path would panic.
-func TestFeeHistoryRecomputesViaBlockReadWhenSupported(t *testing.T) {
+// TestFeeHistoryRecomputesViaBlockRead verifies recomputation uses stored block receipts.
+func TestFeeHistoryRecomputesViaBlockRead(t *testing.T) {
 	baseStore := evmonly.NewMemoryReceiptStore()
 	tx, _ := testSignedTransaction(t)
 	receiptRecord := &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 999}
