@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"gocloud.dev/blob"
@@ -239,13 +238,12 @@ func writeLocalRoads(t *testing.T, rng utils.Rng, stateDir string, from types.Ro
 	require.NoError(t, store.Close())
 }
 
-// putAfter waits delay, then puts key into lake and flushes it, and sends the outcome to done.
-func putAfter(lake datalaketypes.DataLake, key uint64, delay time.Duration, done chan<- error) {
-	time.Sleep(delay)
-	ctx := context.Background()
-	if err := lake.Put(ctx, key, testValue(key)); err != nil {
-		done <- err
-		return
+// putAndFlush returns a function that puts key into lake and flushes it.
+func putAndFlush(lake datalaketypes.DataLake, key uint64) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		if err := lake.Put(ctx, key, testValue(key)); err != nil {
+			return err
+		}
+		return lake.Flush(ctx)
 	}
-	done <- lake.Flush(ctx)
 }

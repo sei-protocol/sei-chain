@@ -16,6 +16,25 @@ func CheckNoLiveWriter(
 	storeNames []string,
 	interval time.Duration,
 ) error {
+	return checkNoLiveWriter(ctx, config, storeNames, func(ctx context.Context) error {
+		timer := time.NewTimer(interval)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("check for a live writer: %w", ctx.Err())
+		case <-timer.C:
+			return nil
+		}
+	})
+}
+
+// checkNoLiveWriter returns an error if any of the stores named storeNames changes while wait runs.
+func checkNoLiveWriter(
+	ctx context.Context,
+	config cdkdatalake.DataLakeConfig,
+	storeNames []string,
+	wait func(ctx context.Context) error,
+) error {
 	before := make([]StoreRange, 0, len(storeNames))
 	for _, storeName := range storeNames {
 		storeRange, err := ReadStoreRange(ctx, config, storeName)
@@ -24,12 +43,8 @@ func CheckNoLiveWriter(
 		}
 		before = append(before, storeRange)
 	}
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return fmt.Errorf("check for a live writer: %w", ctx.Err())
-	case <-timer.C:
+	if err := wait(ctx); err != nil {
+		return err
 	}
 	for i, storeName := range storeNames {
 		after, err := ReadStoreRange(ctx, config, storeName)
