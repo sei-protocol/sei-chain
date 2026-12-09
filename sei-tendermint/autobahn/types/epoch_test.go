@@ -1,6 +1,7 @@
 package types
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -99,6 +100,27 @@ func TestEpochDecodeRejectsInvalidParams(t *testing.T) {
 			tc.change(raw)
 			_, err := EpochConv.Decode(raw)
 			require.Error(t, err)
+		})
+	}
+}
+
+func TestEpochDecodeChecksLength(t *testing.T) {
+	for _, length := range []uint64{9, 10, 11} {
+		t.Run(fmt.Sprint(length), func(t *testing.T) {
+			rng := utils.TestRng()
+			committee := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{GenPublicKey(rng): 1}))
+			params := DefaultEpochParams().ToBuilder()
+			params.EpochLength = 10
+			ep := NewEpoch(0, RoadRange{First: 20, Next: 30}, committee, utils.OrPanic1(params.Build()))
+			raw := EpochConv.Encode(ep)
+			raw.Params.EpochLength = new(length)
+			decoded, err := EpochConv.Decode(raw)
+			if length != 10 {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, ep, decoded)
 		})
 	}
 }

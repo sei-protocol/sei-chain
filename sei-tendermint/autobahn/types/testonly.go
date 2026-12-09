@@ -340,10 +340,13 @@ func GenEpochIndex(rng utils.Rng) EpochIndex {
 // exercise epoch-binding checks rather than silently passing on zero values.
 func GenEpochWithCommittee(rng utils.Rng, committee *Committee) *Epoch {
 	first := RoadHeight(rng.Uint64() % 1000)
+	index := GenEpochIndex(rng)
+	params := DefaultEpochParams().ToBuilder()
+	params.EpochLength = RoadHeight(rng.Uint64()%10000) + 10
 	return NewEpoch(
-		GenEpochIndex(rng),
-		RoadRange{First: first, Next: first + RoadHeight(rng.Uint64()%10000) + 10},
-		committee, DefaultEpochParams())
+		index,
+		RoadRange{First: first, Next: first + params.EpochLength},
+		committee, utils.OrPanic1(params.Build()))
 }
 
 // CommitQCAt creates a CommitQC at ep.RoadRange().First, signed by all keys.

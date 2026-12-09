@@ -222,6 +222,9 @@ var EpochConv = protoutils.Conv[*Epoch, *pb.Epoch]{
 		if err != nil {
 			return nil, fmt.Errorf("params: %w", err)
 		}
+		if roads.Len() != uint64(params.EpochLength()) {
+			return nil, errors.New("roads: length does not match epoch_length")
+		}
 		return NewEpoch(idx, roads, committee, params), nil
 	},
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
@@ -13,6 +14,42 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
+
+func TestNewRateSpecLimiterUpdatesRoadInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		registry, _ := epoch.GenRegistry(rng, 1)
+		ep := registry.MustEpoch(0)
+		spec := types.ConsensusSpec{Epoch: ep}
+		limiter := NewRateSpecLimiter()
+
+		// Consume permits until the limiter starts pacing calls.
+		for {
+			start := time.Now()
+			require.NoError(t, limiter(t.Context(), spec))
+			if elapsed := time.Since(start); elapsed > 0 {
+				require.Equal(t, ep.Params().RoadInterval(), elapsed)
+				break
+			}
+		}
+
+		for _, interval := range []time.Duration{25 * time.Millisecond, 400 * time.Millisecond} {
+			params := ep.Params().ToBuilder()
+			params.RoadInterval = interval
+			first := ep.RoadRange().Next
+			ep = types.NewEpoch(ep.EpochIndex()+1,
+				types.RoadRange{First: first, Next: first + params.EpochLength},
+				ep.Committee(), utils.OrPanic1(params.Build()))
+			spec = types.ConsensusSpec{Epoch: ep}
+			// An epoch change must use the new interval without granting another burst.
+			for range 2 {
+				start := time.Now()
+				require.NoError(t, limiter(t.Context(), spec))
+				require.Equal(t, interval, time.Since(start))
+			}
+		}
+	})
+}
 
 func TestConsensusSpecLimiter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
