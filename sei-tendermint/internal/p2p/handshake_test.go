@@ -363,6 +363,7 @@ func TestHandshakeRefusesUnexpectedValidator(t *testing.T) {
 				_, err := handshakePair(ctx, s, [2]handshakeSpec{
 					{NodeKey: nodeKey, Giga: reached},
 					{NodeKey: dialer, Giga: utils.Some(gigaHandshakeSpec{
+						ChainID:           atypes.TestChainID,
 						ExpectedNodeKey:   utils.Some(nodeKey.Public()),
 						ExpectedValidator: utils.Some(other.Public()),
 					})},
