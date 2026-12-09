@@ -110,7 +110,7 @@ func (s *Store) First() types.RoadHeight {
 }
 
 // Name identifies the store in the garbage collector's logs and errors.
-func (s *Store) Name() string { return controllertypes.BlockDBStoreName }
+func (s *Store) Name() string { return "BlockDB" }
 
 // ExternalPruning is unconditionally true: this store has no pruner of its own.
 func (s *Store) ExternalPruning() bool { return true }
