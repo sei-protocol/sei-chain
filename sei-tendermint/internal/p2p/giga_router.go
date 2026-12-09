@@ -7,11 +7,10 @@ import (
 	"net/url"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
@@ -62,13 +61,11 @@ type GigaRouterCommonConfig struct {
 // GigaValidatorConfig configures a committee-member GigaRouter.
 type GigaValidatorConfig struct {
 	GigaRouterCommonConfig
-	ValidatorKey    atypes.SecretKey
-	EVMRPC          url.URL
-	ViewTimeout     func(atypes.View) time.Duration
-	ProposalTimeout time.Duration
-	// MinRoadBlockInterval is the minimum interval between consensus instances; zero means unlimited.
-	MinRoadBlockInterval time.Duration
-	Producer             *producer.Config
+	ValidatorKey atypes.SecretKey
+	EVMRPC       url.URL
+	ViewTimeout  consensus.ViewTimeoutFunc
+
+	Producer *producer.Config
 }
 
 // Verify checks the shared Giga router configuration.
@@ -105,16 +102,6 @@ func (cfg *GigaValidatorConfig) Verify() error {
 	// An invalid local address makes every peer reject our giga claim.
 	if err := selfAddr.Validate(); err != nil {
 		return fmt.Errorf("local validator %v address: %w", validatorKey, err)
-	}
-	if cfg.ProposalTimeout <= 0 {
-		return fmt.Errorf("GigaValidatorConfig.ProposalTimeout = %v, want > 0", cfg.ProposalTimeout)
-	}
-	if cfg.MinRoadBlockInterval < 0 {
-		return fmt.Errorf("GigaValidatorConfig.MinRoadBlockInterval = %v, want >= 0", cfg.MinRoadBlockInterval)
-	}
-	maxRate := rate.Every(cfg.MinRoadBlockInterval)
-	if !(0 < maxRate && maxRate <= rate.Inf) {
-		return fmt.Errorf("maxRate must be positive and finite (or rate.Inf), got %v", maxRate)
 	}
 	return nil
 }

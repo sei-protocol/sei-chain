@@ -33,8 +33,6 @@ type testNode struct {
 	service   *Service
 }
 
-func defaultViewTimeout(view types.View) time.Duration { return time.Hour }
-
 func newTestNode(t testing.TB, registry *epoch.TestRegistry, cfg *consensus.Config) *testNode {
 	cfg.PersistentStateDir = utils.None[string]()
 	store := blockstore.NewTestStore(t)
@@ -63,13 +61,12 @@ func (n *testNode) Run(ctx context.Context) error {
 }
 
 type testEnv struct {
-	registry  *epoch.TestRegistry
-	committee *types.Committee
-	nodes     map[types.PublicKey]*testNode
+	registry *epoch.TestRegistry
+	nodes    map[types.PublicKey]*testNode
 }
 
 func newTestEnv(registry *epoch.TestRegistry) *testEnv {
-	return &testEnv{registry, registry.MustEpoch(0).Committee(), map[types.PublicKey]*testNode{}}
+	return &testEnv{registry, map[types.PublicKey]*testNode{}}
 }
 
 // Call AddNode BEFORE Run.
@@ -80,13 +77,12 @@ func (e *testEnv) AddNode(t testing.TB, key types.SecretKey) *testNode {
 			return n.consensus.Avail().TestWaitForLaneQCs(ctx, spec)
 		},
 		Key: key,
-		ViewTimeout: func(view types.View) time.Duration {
-			if _, ok := e.nodes[e.committee.Leader(view)]; ok {
-				return time.Hour
+		ViewTimeout: func(ctx context.Context, spec types.ConsensusSpec, view types.View) error {
+			if _, ok := e.nodes[spec.Epoch.Committee().Leader(view)]; ok {
+				return consensus.TestViewTimeout(ctx, spec, view)
 			}
-			return 0
+			return nil
 		},
-		ProposalTimeout: time.Hour,
 	})
 	e.nodes[key.Public()] = n
 	return n
@@ -384,4 +380,180 @@ func readCounter(c *tmprometheus.CounterInt) int64 {
 		panic(err)
 	}
 	return int64(m.GetCounter().GetValue())
+}
+
+func TestBlockFetcherBoundsParallelismWithOvershoot(t *testing.T) {
+	for _, tc := range []struct {
+		validators int
+		buffer     uint64
+	}{{1, 100}, {3, 10}} {
+		t.Run(fmt.Sprintf("validators=%d/buffer=%d", tc.validators, tc.buffer), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rng := utils.TestRng()
+				params := utils.OrPanic1(types.EpochParamsBuilder{
+					EpochLength:   108_000,
+					ViewTimeout:   1500 * time.Millisecond,
+					RoadInterval:  time.Second,
+					LaneRangeCap:  10,
+					LaneBufferCap: tc.buffer,
+					MaxGas:        100_000_000,
+					MaxGasWanted:  50_000_000,
+					MaxTxs:        types.MaxTxsPerLaneBlock,
+				}.Build())
+				registry, keys := epoch.GenRegistryWithParams(rng, tc.validators, params)
+				ep := registry.MustEpoch(0)
+				limit := utils.Clamp[int](ep.TotalLaneBufferCap())
+				state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
+				service := NewFullNodeService(state)
+				prev := utils.None[*types.CommitQC]()
+				blocks := map[types.LaneBlockPos]*types.LaneBlock{}
+				// The final road takes the cached backlog above the fetch parallelism limit.
+				for range limit/10 + 1 {
+					qc, laneBlocks := data.TestCommitQC(rng, ep, keys, prev)
+					require.NoError(t, state.PushPartialBlock(t.Context(), qc, nil))
+					prev = utils.Some(qc.QC())
+					for offset, block := range laneBlocks {
+						blocks[types.LaneBlockPos{Height: qc.Height(), Offset: uint64(offset)}] = block
+					}
+				}
+				require.Greater(t, len(blocks), limit)
+				received := utils.NewWatch(new([]req))
+				require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
+					sc.SpawnBg(func() error { return utils.IgnoreCancel(service.runBlockFetcher(ctx)) })
+					sc.SpawnBg(func() error {
+						for {
+							request, err := utils.Recv(ctx, service.getBlockReqs)
+							if err != nil {
+								return utils.IgnoreCancel(err)
+							}
+							for requests, ctrl := range received.Lock() {
+								*requests = append(*requests, request)
+								ctrl.Updated()
+							}
+						}
+					})
+					for completed := range len(blocks) {
+						target := min(limit+completed, len(blocks))
+						for requests, ctrl := range received.Lock() {
+							if err := ctrl.WaitUntil(ctx, func() bool { return len(*requests) >= target }); err != nil {
+								return err
+							}
+						}
+						synctest.Wait()
+						var request req
+						for requests := range received.Lock() {
+							if len(*requests) != target {
+								return fmt.Errorf("%d outstanding fetches, limit %d", len(*requests)-completed, limit)
+							}
+							request = (*requests)[completed]
+						}
+						// Each completion opens one slot, including for blocks in the overshoot road.
+						if err := state.PushBlock(ctx, request.n, blocks[request.n]); err != nil {
+							return err
+						}
+						close(request.done)
+					}
+					return nil
+				}))
+				require.Equal(t, state.NextQC(), state.NextFullBlock())
+			})
+		})
+	}
+}
+
+func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		committee, keys := types.GenCommittee(rng, 2)
+		params := utils.OrPanic1(types.EpochParamsBuilder{
+			EpochLength:   108_000,
+			ViewTimeout:   1500 * time.Millisecond,
+			RoadInterval:  time.Second,
+			LaneRangeCap:  1,
+			LaneBufferCap: 1,
+			MaxGas:        100_000_000,
+			MaxGasWanted:  50_000_000,
+			MaxTxs:        types.MaxTxsPerLaneBlock,
+		}.Build())
+		paramsBuilder := params.ToBuilder()
+		paramsBuilder.EpochLength = 1
+		params = utils.OrPanic1(paramsBuilder.Build())
+		registry := utils.OrPanic1(epoch.TestGenesisRegistryWithParams(committee, 1, params))
+		require.NoError(t, registry.PushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1}))
+		state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
+		service := NewFullNodeService(state)
+		lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
+		blocks := map[types.LaneBlockPos]*types.LaneBlock{}
+		var qcs []*types.FullCommitQC
+		prev := utils.None[*types.CommitQC]()
+		for idx := range types.EpochIndex(2) {
+			qc, laneBlocks := data.TestCommitQCOnLane(registry.MustEpoch(idx), keys, prev, lane)
+			require.NoError(t, state.PushPartialBlock(t.Context(), qc, nil))
+			qcs = append(qcs, qc)
+			blocks[types.LaneBlockPos{Height: qc.Height()}] = laneBlocks[0]
+			prev = utils.Some(qc.QC())
+		}
+		nextQC, nextBlocks := data.TestCommitQCOnLane(registry.MustEpoch(2), keys[:1], prev, lane)
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
+			sc.SpawnBg(func() error { return utils.IgnoreCancel(state.Run(ctx)) })
+			sc.SpawnBg(func() error { return utils.IgnoreCancel(service.runBlockFetcher(ctx)) })
+			var pending []req
+			for range 2 {
+				request, err := utils.Recv(ctx, service.getBlockReqs)
+				if err != nil {
+					return err
+				}
+				pending = append(pending, request)
+				if err := state.PushBlock(ctx, request.n, blocks[request.n]); err != nil {
+					return err
+				}
+			}
+			// Certify the cached blocks while their fetch requests are still in flight.
+			for _, qc := range qcs {
+				hash := types.GenAppHash(rng)
+				if err := state.PushAppHash(ctx, qc.Height(), hash); err != nil {
+					return err
+				}
+				if err := state.PushAppQC(ctx, data.TestAppQC(keys, types.NewAppProposal(qc.QC().View(), hash))); err != nil {
+					return err
+				}
+			}
+			if err := state.PushPartialBlock(ctx, nextQC, nil); err != nil {
+				return err
+			}
+			next := utils.NewAtomicSend(utils.None[req]())
+			sc.Spawn(func() error {
+				request, err := utils.Recv(ctx, service.getBlockReqs)
+				if err != nil {
+					return err
+				}
+				next.Store(utils.Some(request))
+				return nil
+			})
+			synctest.Wait()
+			if next.Load().IsPresent() {
+				return fmt.Errorf("started a fetch before draining the previous epoch")
+			}
+			close(pending[0].done)
+			synctest.Wait()
+			if next.Load().IsPresent() {
+				return fmt.Errorf("started a fetch while one request still fills the new limit")
+			}
+			close(pending[1].done)
+			request, err := next.Wait(ctx, func(r utils.Option[req]) bool { return r.IsPresent() })
+			if err != nil {
+				return err
+			}
+			r := request.OrPanic("new epoch request")
+			if r.n != (types.LaneBlockPos{Height: nextQC.Height()}) {
+				return fmt.Errorf("unexpected fetch position: %v", r.n)
+			}
+			if err := state.PushBlock(ctx, r.n, nextBlocks[0]); err != nil {
+				return err
+			}
+			close(r.done)
+			return nil
+		}))
+		require.Equal(t, nextQC.Height()+1, state.NextFullBlock())
+	})
 }

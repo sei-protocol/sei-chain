@@ -142,7 +142,7 @@ func TestNewTimeoutQC(t *testing.T) {
 func TestNewTimeoutQC_MixedPrepareQCs(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := GenCommittee(rng, 4)
-	ep := NewEpoch(GenEpochIndex(rng), OpenRoadRange(), committee)
+	ep := NewEpoch(GenEpochIndex(rng), 0, committee, DefaultEpochParams())
 	view := View{Height: 0, Number: 0, EpochIndex: ep.EpochIndex()}
 
 	voteProposal := ProposalAt(ep, view)
@@ -173,7 +173,7 @@ func TestNewTimeoutQC_MixedPrepareQCs(t *testing.T) {
 func TestNewTimeoutQC_AllNone(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := GenCommittee(rng, 4)
-	ep := NewEpoch(GenEpochIndex(rng), OpenRoadRange(), committee)
+	ep := NewEpoch(GenEpochIndex(rng), 0, committee, DefaultEpochParams())
 	view := View{Height: 0, Number: 0, EpochIndex: ep.EpochIndex()}
 
 	votes := make([]*FullTimeoutVote, len(keys))
@@ -195,7 +195,7 @@ func TestNewTimeoutQC_AllNone(t *testing.T) {
 func TestTimeoutQCVerify_HighestPrepareQCSelected(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := GenCommittee(rng, 4)
-	ep := NewEpoch(GenEpochIndex(rng), OpenRoadRange(), committee)
+	ep := NewEpoch(GenEpochIndex(rng), 0, committee, DefaultEpochParams())
 	view := View{Height: 0, Number: 5, EpochIndex: ep.EpochIndex()}
 
 	makePQCAt := func(vn ViewNumber) *PrepareQC {

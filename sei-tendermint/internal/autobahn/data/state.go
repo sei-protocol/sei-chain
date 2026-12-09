@@ -15,7 +15,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-const maxLaneBlock = 1000
 const maxRoadBlocks = 100
 
 // ErrOutOfOrder is returned when PushAppHash receives an app hash past the
@@ -319,6 +318,7 @@ func (s *State) PushPartialBlock(ctx context.Context, qc *types.FullCommitQC, bl
 	if !ok {
 		return nil
 	}
+	laneBlockCapacity := epoch.TotalLaneBufferCap()
 	var parent utils.Option[*types.CommitQC]
 	nextFullBlock, nextPartialBlock, err := func() (types.RoadHeight, types.RoadHeight, error) {
 		for inner, ctrl := range s.inner.Lock() {
@@ -328,7 +328,7 @@ func (s *State) PushPartialBlock(ctx context.Context, qc *types.FullCommitQC, bl
 				// Count road blocks separately to account for empty road blocks.
 				// For liveness we need to be able to keep in data state at least 2 road blocks,
 				// because we always keep 1 executed block.
-				hasCapacity := len(inner.blocks) < 2 || (len(inner.blocks) < maxRoadBlocks && inner.laneBlockCount <= maxLaneBlock)
+				hasCapacity := len(inner.blocks) < 2 || (len(inner.blocks) < maxRoadBlocks && inner.laneBlockCount <= laneBlockCapacity)
 				return n < inner.nextPartialBlock || (n == inner.nextPartialBlock && hasCapacity)
 			}); err != nil {
 				return 0, 0, err
