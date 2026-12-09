@@ -48,6 +48,13 @@ func TestGovModule(t *testing.T) {
 	runner.RunFile(t, "../gov_module/staking_proposal_test.yaml")
 }
 
+// TestAutobahnGovModule runs the gov module cases on an AUTOBAHN=true cluster
+// started with EVM_GOVERNANCE_VOTING_PERIOD and EVM_STAKING_SELF_DELEGATION_SEI.
+func TestAutobahnGovModule(t *testing.T) {
+	runner.RunFile(t, "../gov_module/gov_proposal_autobahn_test.yaml")
+	runner.RunFile(t, "../gov_module/staking_proposal_autobahn_test.yaml")
+}
+
 func TestOracleModule(t *testing.T) {
 	runner.RunFile(t, "../oracle_module/queries_deprecated.yaml")
 	runner.RunFile(t, "../oracle_module/messages_deprecated.yaml")

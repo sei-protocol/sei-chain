@@ -4,6 +4,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/params"
 	bankkeeper "github.com/sei-protocol/sei-chain/giga/deps/xbank/keeper"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	authkeeper "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/keeper"
@@ -30,4 +31,5 @@ type EVMKeeper interface {
 	SetNonce(sdk.Context, common.Address, uint64)
 	GetBalance(ctx sdk.Context, addr sdk.AccAddress) *big.Int
 	UpgradeKeeper() *upgradekeeper.Keeper
+	EthereumRules(sdk.Context) params.Rules
 }

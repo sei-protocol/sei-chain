@@ -148,6 +148,7 @@ func runPrebuilt(ctx context.Context, cfg config, state *generatedState, workloa
 	if err != nil {
 		return fmt.Errorf("configure storage manager: %w", err)
 	}
+	storageConfig.AppHashBuilderConfig.ChainID = cfg.chainID.Uint64()
 	storage, err := bootstrap.NewGigaStorageManager(ctx, storageConfig)
 	if err != nil {
 		return fmt.Errorf("open storage manager: %w", err)

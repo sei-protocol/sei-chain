@@ -37,7 +37,7 @@ func TestArchiveBlock(t *testing.T) {
 	require.Equal(t, uint64(7), got.Number)
 	require.Equal(t, common.Hash{0xb7}, got.Hash)
 	require.Equal(t, common.Hash{0xb6}, got.ParentHash)
-	require.Equal(t, uint64(70), got.Time)
+	require.Equal(t, uint64(70_000_000_500), got.UnixNano)
 	require.Equal(t, uint64(1_000), got.GasLimit)
 	require.Equal(t, uint64(42), got.GasUsed)
 	require.Equal(t, big.NewInt(3), got.BaseFee)

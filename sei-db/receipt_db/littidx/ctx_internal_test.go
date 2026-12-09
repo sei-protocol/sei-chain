@@ -38,12 +38,11 @@ func (c *countdownContext) Err() error {
 
 func setupLittCtxStore(t *testing.T) (*littReceiptStore, func()) {
 	t.Helper()
-	_, key := newTestContext()
 
 	cfg := dbconfig.DefaultReceiptStoreConfig()
 	cfg.DBDirectory = t.TempDir()
 	cfg.KeepRecent = 0
-	store, err := NewReceiptStore(cfg, key)
+	store, err := NewReceiptStore(cfg)
 	require.NoError(t, err)
 	s, ok := store.(*littReceiptStore)
 	require.True(t, ok)
@@ -108,7 +107,8 @@ func TestCandidateBlockLogsReturnsCanceledContextBeforeTx(t *testing.T) {
 		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
 	requireReceiptVersion(t, s, 2)
 
-	candidates, err := s.blockTagCandidates(2, criteriaTagGroups(filters.FilterCriteria{}))
+	groups := criteriaTagGroups(filters.FilterCriteria{Addresses: []common.Address{addr}})
+	candidates, err := s.blockTagCandidates(2, groups)
 	require.NoError(t, err)
 	require.NotEmpty(t, candidates)
 
@@ -136,7 +136,8 @@ func TestCandidateBlockLogsCancelsMidLoopOverLogs(t *testing.T) {
 		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
 	requireReceiptVersion(t, s, 3)
 
-	candidates, err := s.blockTagCandidates(3, criteriaTagGroups(filters.FilterCriteria{}))
+	groups := criteriaTagGroups(filters.FilterCriteria{Addresses: []common.Address{addr}})
+	candidates, err := s.blockTagCandidates(3, groups)
 	require.NoError(t, err)
 	require.Len(t, candidates, 1)
 
@@ -165,7 +166,8 @@ func TestCandidateBlockLogsTripsBudgetMidLoopOverLogs(t *testing.T) {
 		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
 	requireReceiptVersion(t, s, 4)
 
-	candidates, err := s.blockTagCandidates(4, criteriaTagGroups(filters.FilterCriteria{}))
+	groups := criteriaTagGroups(filters.FilterCriteria{Addresses: []common.Address{addr}})
+	candidates, err := s.blockTagCandidates(4, groups)
 	require.NoError(t, err)
 	require.Len(t, candidates, 1)
 

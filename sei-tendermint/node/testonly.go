@@ -95,9 +95,14 @@ func EVMOnlyChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
 }
 
 // ReadNewestAppHashForTesting returns the newest record of the app-hash vault of layout on a chain
-// whose genesis is genDoc. Intended for use in tests only.
-func ReadNewestAppHashForTesting(layout AutobahnLayout, genDoc *types.GenesisDoc) (_ *apphash.AppHashData, retErr error) {
-	storageConfig, err := buildGigaStorageConfig(layout.PersistentStateDir, config.ModeFull, gigaconfig.StorageConfig{}, genDoc)
+// whose genesis is genDoc and whose EVM chain ID is evmChainID. Intended for use in tests only.
+func ReadNewestAppHashForTesting(
+	layout AutobahnLayout,
+	genDoc *types.GenesisDoc,
+	evmChainID uint64,
+) (_ *apphash.AppHashData, retErr error) {
+	storageConfig, err := buildGigaStorageConfig(
+		layout.PersistentStateDir, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, evmChainID)
 	if err != nil {
 		return nil, err
 	}

@@ -59,7 +59,7 @@ type traceChain struct {
 	executed []*ethtypes.Transaction // block 2's transactions that executed, in order
 	rejected *ethtypes.Transaction   // block 2's rejected transaction that stored a receipt
 	backend  *testBackend
-	store    receiptdb.ReceiptStore
+	store    receiptdb.GigaReceiptStore
 	// failReads makes reads of traceRecipient from a replayed state's view fail after its replay.
 	failReads bool
 }

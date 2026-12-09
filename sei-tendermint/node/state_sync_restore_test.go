@@ -94,22 +94,27 @@ func TestWriteRestoredAppHash(t *testing.T) {
 	genDoc := &types.GenesisDoc{InitialHeight: 3}
 	appHash := [32]byte{0xa1, 0x5e}
 
-	require.NoError(t, WriteRestoredAppHash(layout, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, 9, appHash))
+	require.NoError(t, WriteRestoredAppHash(
+		layout, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, testEVMChainID, 9, appHash))
 
-	anchor, err := ReadNewestAppHashForTesting(layout, genDoc)
+	anchor, err := ReadNewestAppHashForTesting(layout, genDoc, testEVMChainID)
 	require.NoError(t, err)
 	require.True(t, anchor.IsRestoreAnchor())
+	require.Equal(t, uint64(testEVMChainID), anchor.ChainID())
 	require.Equal(t, uint64(9), anchor.BlockHeight())
 	require.Equal(t, appHash, anchor.AppHash())
 	// The anchor is the first record of an empty vault only.
-	require.Error(t, WriteRestoredAppHash(layout, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, 9, appHash))
+	require.Error(t, WriteRestoredAppHash(
+		layout, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, testEVMChainID, 9, appHash))
 }
 
 func TestWriteRestoredAppHashRejectsAHeightBelowActivation(t *testing.T) {
 	psd := t.TempDir()
 	layout := AutobahnLayout{PersistentStateDir: psd, AppHashVaultDir: filepath.Join(psd, "app_hash_vault")}
 
-	err := WriteRestoredAppHash(layout, config.ModeFull, gigaconfig.StorageConfig{}, &types.GenesisDoc{InitialHeight: 10}, 9, [32]byte{1})
+	genDoc := &types.GenesisDoc{InitialHeight: 10}
+	err := WriteRestoredAppHash(
+		layout, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, testEVMChainID, 9, [32]byte{1})
 	require.ErrorIs(t, err, ErrBelowGigaActivation)
 	_, err = os.Stat(layout.AppHashVaultDir)
 	require.ErrorIs(t, err, os.ErrNotExist)

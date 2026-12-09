@@ -106,6 +106,7 @@ func New(config *Config) (*Store, error) {
 	// across several tables, would void this.
 	tableConfig := littdb.DefaultTableConfig(tableName)
 	tableConfig.TTL = config.RetentionTime
+	tableConfig.WriteCacheSize = config.WriteCacheSize
 	tableConfig.GCFilter = s.gcFilter
 	tableConfig.ShardingFactor = 1 // DO NOT CHANGE!!
 	table, err := db.BuildTable(tableConfig)

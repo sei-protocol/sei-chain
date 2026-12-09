@@ -33,14 +33,16 @@ contract ParamsStorage {
         uint256[8] __gap;
     }
 
-    /// @dev x/staking's params. The enforcement threshold is consensus power.
+    /// @dev x/staking's params, and CreateValidatorEnabled, which V2 lacks. The enforcement
+    /// threshold is consensus power.
     struct Staking {
         uint64 unbondingTime; // UnbondingTime
         uint32 maxValidators; // MaxValidators
         uint32 maxEntries; // MaxEntries
         uint256 maxVotingPowerRatio; // MaxVotingPower
         uint256 maxVotingPowerEnforcementThreshold; // MaxVotingPowerEnforcementThreshold
-        uint256[8] __gap;
+        bool createValidatorEnabled; // CreateValidatorEnabled
+        uint256[7] __gap;
     }
 
     /// @dev The params that set the base fee: x/evm's, and KeyBaseFeeLag, which V2 lacks. V2's
