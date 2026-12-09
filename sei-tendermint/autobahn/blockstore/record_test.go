@@ -81,7 +81,7 @@ func TestWritesEachRecordToTheBlockDataLakeOnceSet(t *testing.T) {
 	writeBatch(t, store, batches[0])
 
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := blocklake.New(t.Context(), config)
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
 	require.NoError(t, err)
 	store.SetBlockDataLake(lake)
 	for _, b := range batches[1:] {
@@ -89,6 +89,7 @@ func TestWritesEachRecordToTheBlockDataLakeOnceSet(t *testing.T) {
 	}
 	writeAppData(t, store, rng, keys, batches)
 	next := batches[len(batches)-1].next
+	require.NoError(t, lake.Flush(t.Context()))
 	require.Equal(t, utils.Some(next), lake.NextBlock())
 	require.Equal(t, utils.Some(next), lake.NextAppQC())
 	require.NoError(t, lake.Close())
@@ -101,7 +102,8 @@ func TestAWriteFailsWhenTheBlockDataLakeFailsIt(t *testing.T) {
 	store := newTestStore(t)
 	committee, keys := buildCommittee()
 	batches := generateBatches(committee, keys)
-	lake, err := blocklake.New(t.Context(), cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 	store.SetBlockDataLake(lake)
@@ -121,7 +123,8 @@ func TestPruningKeepsRecordsTheBlockDataLakeHasNotMadeDurable(t *testing.T) {
 		writeBatch(t, store, b)
 	}
 	writeAppData(t, store, rng, keys, batches[:3])
-	lake, err := blocklake.New(t.Context(), cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	store.SetBlockDataLake(lake)

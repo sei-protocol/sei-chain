@@ -66,6 +66,8 @@ type Exporter struct {
 	// latest is the newest block the archive has committed, or the block before its first when it holds
 	// none.
 	latest atomic.Uint64
+	// onCommit, when not nil, is called with each value latest takes.
+	onCommit func(block uint64)
 
 	// mu guards the fields below, which ArchiveBlock shares with the periodic flush.
 	mu  sync.Mutex
@@ -83,13 +85,16 @@ var _ archive.ArchivalStore = (*Exporter)(nil)
 // StartExporter creates the archive tables when they are missing, checks that every table it retries
 // writes into drops a repeated insert, and starts writing after the last block already archived. A batch
 // interrupted before its commit is expected again, and written with the same blocks. An empty archive
-// records first as its start before StartExporter returns.
-func StartExporter(ctx context.Context, cfg clickhouse.Config, chainID, first uint64) (*Exporter, error) {
-	return startExporter(ctx, cfg, chainID, first, otel.Meter(meterName))
+// records first as its start before StartExporter returns. onCommit, when not nil, is called with the
+// archive's newest committed block before StartExporter returns, and again after every commit.
+func StartExporter(ctx context.Context, cfg clickhouse.Config, chainID, first uint64,
+	onCommit func(block uint64)) (*Exporter, error) {
+	return startExporter(ctx, cfg, chainID, first, onCommit, otel.Meter(meterName))
 }
 
 // startExporter is StartExporter recording the exporter's metrics in meter.
-func startExporter(ctx context.Context, cfg clickhouse.Config, chainID, first uint64, meter metric.Meter) (*Exporter, error) {
+func startExporter(ctx context.Context, cfg clickhouse.Config, chainID, first uint64, onCommit func(block uint64),
+	meter metric.Meter) (*Exporter, error) {
 	if chainID == 0 {
 		return nil, errors.New("an archive needs an EVM chain ID")
 	}
@@ -130,6 +135,7 @@ func startExporter(ctx context.Context, cfg clickhouse.Config, chainID, first ui
 		stop:        make(chan struct{}),
 		done:        make(chan struct{}),
 		interrupted: interrupted,
+		onCommit:    onCommit,
 		cur:         newBatch(),
 		next:        next,
 	}
@@ -317,6 +323,10 @@ func (e *Exporter) attemptBatch(b *batch, at time.Time, attempt int) error {
 
 // setLatest records block as the newest block the archive has committed.
 func (e *Exporter) setLatest(block uint64) {
+	// onCommit goes first, so whatever it updates holds the block by the time LatestBlock reports it.
+	if e.onCommit != nil {
+		e.onCommit(block)
+	}
 	e.latest.Store(block)
 	e.metrics.committedBlock.Record(context.Background(), int64(block)) //nolint:gosec // block numbers are far below 2^63
 }

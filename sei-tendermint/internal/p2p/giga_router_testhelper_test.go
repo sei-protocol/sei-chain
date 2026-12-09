@@ -127,8 +127,8 @@ func (a *testApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], e
 	panic("unreachable")
 }
 
-func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
-	return abevm.AdmittedTx{GasEstimated: 1}, nil
+func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
+	return abevm.CheckTxResp{GasEstimated: 1}, nil
 }
 
 func (a *testApp) InitChain(req abevm.InitConfig) error {
@@ -213,9 +213,9 @@ type testNodeCfg struct {
 	addr         netip.AddrPort
 }
 
-func (c *testNodeCfg) GigaNodeAddr() GigaNodeAddr {
-	return GigaNodeAddr{
-		Key:      c.nodeKey.Public(),
+func (c *testNodeCfg) validatorAddr() atypes.ValidatorAddr {
+	return atypes.ValidatorAddr{
+		NodeKey:  c.nodeKey.Public(),
 		HostPort: tcp.HostPort{Hostname: c.addr.Addr().String(), Port: c.addr.Port()},
 	}
 }

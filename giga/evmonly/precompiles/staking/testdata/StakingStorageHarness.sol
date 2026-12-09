@@ -16,6 +16,7 @@ contract StakingStorageHarness is StakingStorage {
         v.consensusPubkey = pubkey;
         v.jailed = true;
         v.status = 2;
+        v.unranked = true;
         v.tokens = 31e18;
         v.delegatorShares = 32e36;
         v.description.moniker = "a moniker long enough to spill past one storage word";
@@ -69,6 +70,9 @@ contract StakingStorageHarness is StakingStorage {
         stagedDelegations[delegator][op] =
             StagedDelegation({sharesOut: 92, undelegations: 93, redelegationsOut: 94, redelegationsIn: 95});
         stagedInbound[other] = 96;
+
+        add(pendingCommissionSet, op);
+        pendingCommissions[op] = PendingCommission({rate: 97, epoch: 98});
     }
 
     function add(AddressSet storage set, address a) internal {

@@ -3,6 +3,7 @@ package types
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 // testViewTimeout is the genesis view timeout. The accepted range is
@@ -81,6 +83,22 @@ func GetChallenge(rng utils.Rng) Challenge {
 	return Challenge{
 		SessionKey: SessionKey(utils.GenBytes(rng, len(SessionKey{}))),
 		IsServer:   utils.GenBool(rng),
+	}
+}
+
+// GenValidatorAddrAnnouncement generates a random ValidatorAddrAnnouncement whose hostname is within
+// the size limit of the wire format.
+func GenValidatorAddrAnnouncement(rng utils.Rng) ValidatorAddrAnnouncement {
+	node := NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
+	return ValidatorAddrAnnouncement{
+		Version: rng.Uint64(),
+		ValidatorAddr: ValidatorAddr{
+			NodeKey: node.Public(),
+			HostPort: tcp.HostPort{
+				Hostname: utils.GenString(rng, 1+rng.Intn(MaxHostnameLen)),
+				Port:     utils.Clamp[uint16](1 + rng.Intn(math.MaxUint16)),
+			},
+		},
 	}
 }
 

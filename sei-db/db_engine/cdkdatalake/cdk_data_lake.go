@@ -125,16 +125,13 @@ func newCDKDataLake(
 	allowGaps bool,
 	config DataLakeConfig,
 ) (lake *cdkDataLake, err error) {
-	if err := config.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid config: %w", err)
-	}
 	if !storeNameRegex.MatchString(storeName) {
 		return nil, fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
 	}
 
-	bucket, err := blob.OpenBucket(ctx, config.BucketURL)
+	bucket, err := openBucket(ctx, config)
 	if err != nil {
-		return nil, fmt.Errorf("open bucket %q: %w", config.BucketURL, err)
+		return nil, fmt.Errorf("open the bucket of store %q: %w", storeName, err)
 	}
 	defer func() {
 		if err != nil {
@@ -183,7 +180,7 @@ func newCDKDataLake(
 	}
 	store := storeAttrs(storeName)
 	requestQueue := commonmetrics.NewQueueMeter(
-		cdkDataLakeMeter, "cdk_datalake_request", attribute.String("store", storeName))
+		cdkDataLakeMeter, "datalake_request", attribute.String("store", storeName))
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	lake = &cdkDataLake{
 		bucket:                     bucket,
@@ -209,9 +206,26 @@ func newCDKDataLake(
 	commonmetrics.StartPeriodicSampling(metricsCtx, metricsSampleIntervalSeconds, func() {
 		b := lake.bounds()
 		reportWatermarks(store, b.nextKey, b.watermark)
+		reportKeyCount(store, b.keyCount)
 	})
 	go lake.run()
 	return lake, nil
+}
+
+// openBucket opens the bucket the config names. It refuses a disabled config and an invalid one. The caller closes
+// the bucket.
+func openBucket(ctx context.Context, config DataLakeConfig) (*blob.Bucket, error) {
+	if !config.Enabled {
+		return nil, errors.New("the data lake store is disabled")
+	}
+	if err := config.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+	bucket, err := blob.OpenBucket(ctx, config.BucketURL)
+	if err != nil {
+		return nil, fmt.Errorf("open bucket %q: %w", config.BucketURL, err)
+	}
+	return bucket, nil
 }
 
 // Put writes value at key. See datalaketypes.DataLake.
@@ -433,7 +447,7 @@ func (s *cdkDataLake) lookup(ctx context.Context, key uint64) (bool, error) {
 	return present, nil
 }
 
-// bounds returns the durable watermark and the first key, or zero bounds once the control loop has exited.
+// bounds returns the store's watermarks, first key and key count, or zero bounds once the control loop has exited.
 func (s *cdkDataLake) bounds() storeBounds {
 	request := &boundsRequest{reply: make(chan storeBounds, 1)}
 	if err := s.send(context.Background(), request); err != nil {

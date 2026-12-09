@@ -15,6 +15,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/stateview"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/lthash"
@@ -25,8 +26,8 @@ var logger = seilog.NewLogger("db", "state-db", "giga")
 
 var _ gigatypes.StateDB = (*StateDB)(nil)
 
-// StateDB writes a committed block to the state WAL, the live state DB and the historical state DB, serves
-// current-block reads from the live state DB, and serves past heights from the historical state DB.
+// StateDB commits each block to every store it owns, serves current-block reads from the live state DB, and serves
+// past heights from the historical state DB.
 type StateDB struct {
 	// The state WAL a committed block is written to.
 	wal statewal.StateWAL
@@ -40,10 +41,13 @@ type StateDB struct {
 	// The historical state DB, nil when it is disabled.
 	historicalStateDB gigatypes.HistoricalStateStore
 
+	// The state changes data lake a committed block is written to, nil when state changes are not stored.
+	stateChangesDataLake *statelake.StateChangesDataLake
+
 	// The checkpoint schedule the live state DB takes its snapshot boundaries from.
 	checkpointer *controller.CheckpointScheduler
 
-	// Splits a commit into the three stores it writes. Driven only by CommitStateChanges, which
+	// Splits a commit into the steps it takes. Driven only by CommitStateChanges, which
 	// callers serialize.
 	commitPhases *metrics.PhaseTimer
 
@@ -61,7 +65,8 @@ const gigaMeterName = "seidb_giga"
 // head. It errors unless the live state DB stands at that head, then replays the WAL blocks the historical state DB
 // lacks into it and attaches it to the live state DB's current block.
 //
-// The returned StateDB owns the three stores and closes them on Close. A failed call leaves them with the caller.
+// The returned StateDB owns every store it is given and closes them on Close(). A failed call leaves them with the
+// caller.
 func NewStateDB(
 	// Opened with no WAL of its own.
 	liveStateDB gigatypes.LiveStateStore,
@@ -72,6 +77,8 @@ func NewStateDB(
 	checkpointer *controller.CheckpointScheduler,
 	// The hasher each committed block's mutations are submitted to.
 	budHasher bud.BUDHasher,
+	// Empty, or ending at the block the live state DB stands at. Nil when state changes are not stored.
+	stateChangesDataLake *statelake.StateChangesDataLake,
 ) (*StateDB, error) {
 	if err := requireLiveStateDBAtTheWALHead(liveStateDB, wal); err != nil {
 		return nil, err
@@ -83,11 +90,12 @@ func NewStateDB(
 		return nil, err
 	}
 	s := &StateDB{
-		wal:               wal,
-		budHasher:         budHasher,
-		liveStateDB:       liveStateDB,
-		historicalStateDB: historicalStateDB,
-		checkpointer:      checkpointer,
+		wal:                  wal,
+		budHasher:            budHasher,
+		liveStateDB:          liveStateDB,
+		historicalStateDB:    historicalStateDB,
+		stateChangesDataLake: stateChangesDataLake,
+		checkpointer:         checkpointer,
 		commitPhases: metrics.NewPhaseTimerFactory(otel.Meter(gigaMeterName), commitPhaseTimerName).
 			RecordLatencies().Build(),
 	}
@@ -194,11 +202,10 @@ func resumeHistoricalStateDB(
 	return nil
 }
 
-// Close closes the live state DB, the historical state DB and the state WAL, reporting every failure rather than
-// stopping at the first.
+// Close closes every store the StateDB owns, reporting every failure rather than stopping at the first.
 //
-// How long each of the three took is logged, since each drains its own write queue and waits on the
-// compactions behind it, and those dominate the time a shutdown takes.
+// How long each store took is logged, since each drains its own write queue, and those dominate the time a shutdown
+// takes.
 func (s *StateDB) Close() error {
 	s.closed.Close(s)
 	var errs error
@@ -218,6 +225,12 @@ func (s *StateDB) Close() error {
 	timer.SetPhase("state_wal")
 	if err := s.wal.Close(); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("close state WAL: %w", err))
+	}
+	if s.stateChangesDataLake != nil {
+		timer.SetPhase("state_changes_data_lake")
+		if err := s.stateChangesDataLake.Close(); err != nil {
+			errs = errors.Join(errs, fmt.Errorf("close the state changes data lake: %w", err))
+		}
 	}
 	timer.Log("Closed the state DB")
 	return errs
@@ -241,11 +254,14 @@ func (s *StateDB) PrunableStores() []controllertypes.PrunableStore {
 	if s.historicalStateDB != nil {
 		stores = append(stores, s.historicalStateDB)
 	}
+	if s.stateChangesDataLake != nil {
+		stores = append(stores, s.stateChangesDataLake)
+	}
 	return stores
 }
 
-// CommitStateChanges writes a block's state changes to the state WAL, submits them to the BUD hasher, commits
-// them to the live state DB, and queues them for the historical state DB. Commits must be made one at a time.
+// CommitStateChanges writes a block's state changes to every store the StateDB owns, and submits them to the BUD
+// hasher. The historical state DB may apply the block after the call returns. Commits must be made one at a time.
 // Returns an error if writing this block or an earlier one has failed.
 func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
 	if blockNum < 0 {
@@ -270,6 +286,13 @@ func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateCha
 	s.commitPhases.SetPhase("write_state_wal")
 	if err := s.wal.Write(uint64(blockNum), mutations); err != nil {
 		return fmt.Errorf("write block %d to state WAL: %w", blockNum, err)
+	}
+
+	if s.stateChangesDataLake != nil {
+		s.commitPhases.SetPhase("write_state_changes_data_lake")
+		if err := s.stateChangesDataLake.Write(context.Background(), uint64(blockNum), mutations); err != nil {
+			return fmt.Errorf("write block %d to the state changes data lake: %w", blockNum, err)
+		}
 	}
 
 	s.commitPhases.SetPhase("submit_bud_hash")

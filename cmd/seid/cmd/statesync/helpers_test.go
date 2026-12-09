@@ -50,10 +50,11 @@ func testLayout(psd string) node.AutobahnLayout {
 func freshHome(t *testing.T) target {
 	t.Helper()
 	return target{
-		layout:  testLayout(t.TempDir()),
-		chainID: testChainID,
-		mode:    tmcfg.ModeFull,
-		genDoc:  &tmtypes.GenesisDoc{ChainID: testChainID, InitialHeight: 1},
+		layout:     testLayout(t.TempDir()),
+		chainID:    testChainID,
+		evmChainID: testEVMChainID,
+		mode:       tmcfg.ModeFull,
+		genDoc:     &tmtypes.GenesisDoc{ChainID: testChainID, InitialHeight: 1},
 	}
 }
 
@@ -212,9 +213,10 @@ func requireRestored(t *testing.T, tg target, p *producer, height int64) {
 	proof, err := os.ReadFile(tg.layout.RestoreProofFile)
 	require.NoError(t, err)
 	require.Equal(t, proofAt(t, height), proof)
-	anchor, err := node.ReadNewestAppHashForTesting(tg.layout, tg.genDoc)
+	anchor, err := node.ReadNewestAppHashForTesting(tg.layout, tg.genDoc, tg.evmChainID)
 	require.NoError(t, err)
 	require.True(t, anchor.IsRestoreAnchor())
+	require.Equal(t, uint64(testEVMChainID), anchor.ChainID())
 	require.Equal(t, uint64(height), anchor.BlockHeight()) //nolint:gosec // test heights are positive.
 	require.Equal(t, fixtureAt(t, height).AppHash, anchor.AppHash())
 	require.NoDirExists(t, tg.layout.ImportStagingDir)

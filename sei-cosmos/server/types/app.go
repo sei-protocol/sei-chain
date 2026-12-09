@@ -40,8 +40,11 @@ type (
 
 		RegisterAPIRoutes(*api.Server, config.APIConfig)
 
-		// RegisterTxService registers RPCs of the local tendermint node.
-		RegisterLocalServices(node client.LocalClient, txConfig client.TxConfig)
+		// RegisterAPIServices registers the tx and tendermint query services that back the REST API.
+		RegisterAPIServices(node client.LocalClient, txConfig client.TxConfig)
+
+		// RegisterLocalServices starts the servers backed by the local node, each gated by its own config.
+		RegisterLocalServices(node client.LocalClient)
 
 		// CommitMultiStore Returns the multistore instance
 		CommitMultiStore() sdk.CommitMultiStore

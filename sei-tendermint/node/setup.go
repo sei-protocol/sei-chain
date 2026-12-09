@@ -202,9 +202,9 @@ func loadAutobahnFileConfig(path string) (*config.AutobahnFileConfig, error) {
 }
 
 // loadAutobahnCommittee reads the autobahn config file and builds the
-// committee map (validator pubkey → GigaNodeAddr) used by both router
+// committee map (validator pubkey → atypes.ValidatorAddr) used by both router
 // modes. Rejects duplicate validator/node keys.
-func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfig, map[atypes.PublicKey]p2p.GigaNodeAddr, error) {
+func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfig, map[atypes.PublicKey]atypes.ValidatorAddr, error) {
 	if autobahnConfigFile == "" {
 		return nil, nil, errors.New("autobahn config file path must not be empty")
 	}
@@ -212,7 +212,7 @@ func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfi
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading autobahn config from %q: %w", autobahnConfigFile, err)
 	}
-	validatorAddrs := map[atypes.PublicKey]p2p.GigaNodeAddr{}
+	validatorAddrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
 	seenNodeKeys := map[p2p.NodePublicKey]bool{}
 	for _, entry := range fc.Validators {
 		if _, exists := validatorAddrs[entry.ValidatorKey]; exists {
@@ -222,8 +222,8 @@ func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfi
 			return nil, nil, fmt.Errorf("duplicate node key in autobahn validators: %s", entry.NodeKey)
 		}
 		seenNodeKeys[entry.NodeKey] = true
-		validatorAddrs[entry.ValidatorKey] = p2p.GigaNodeAddr{
-			Key:      entry.NodeKey,
+		validatorAddrs[entry.ValidatorKey] = atypes.ValidatorAddr{
+			NodeKey:  entry.NodeKey,
 			HostPort: entry.Address,
 		}
 	}
@@ -250,8 +250,8 @@ func buildValidatorGigaConfig(
 		return nil, fmt.Errorf("node's own validator key not found in autobahn validators; the node must be a committee member")
 	}
 	selfNodePub := p2p.NodeSecretKey(nodeKey).Public()
-	if selfAddr.Key != selfNodePub {
-		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.Key, selfNodePub)
+	if selfAddr.NodeKey != selfNodePub {
+		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.NodeKey, selfNodePub)
 	}
 	if _, err := genesisMaxGas(genDoc); err != nil {
 		return nil, err
@@ -270,7 +270,6 @@ func buildValidatorGigaConfig(
 			App:                app,
 
 			MaxInboundFullnodePeers: resolveMaxInboundFullnodePeers(fc.MaxInboundFullnodePeers),
-			EnableEvmProxy:          fc.GetEnableEvmProxy(),
 		},
 		ValidatorKey: validatorKey,
 		EVMRPC:       *endpoint.URL,
@@ -283,7 +282,6 @@ func buildValidatorGigaConfig(
 			MaxGasWantedPerBlock:    genDoc.ConsensusParams.Block.MaxGasWantedUint64(),
 			MaxGasEstimatedPerBlock: genDoc.ConsensusParams.Block.MaxGasUint64(),
 			MaxTxsPerBlock:          fc.MaxTxsPerBlock,
-			MaxTxsPerSecond:         fc.MaxTxsPerSecond,
 			BlockInterval:           params.GetLaneBlockInterval(),
 			MaxConcurrentCheckTx:    fc.MaxConcurrentCheckTx,
 		},
@@ -439,18 +437,25 @@ func openAutobahnStorageManager(
 	if err := removeStoppedImport(autobahnLayout(directory)); err != nil {
 		return nil, err
 	}
-	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc)
+	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc, fc.EVMChainID)
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
-	blockConfig, err := fc.BlockDB.LittBlockConfig(dbutils.GetAutobahnBlockDBPath(directory))
+	blockConfig, err := buildAutobahnBlockDBConfig(dbutils.GetAutobahnBlockDBPath(directory), storage)
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn block DB config: %w", err)
 	}
 	blockConfig.Seed = seed
 	storageConfig.BlockDBConfig = &blockConfig
+	// SHORT-TERM HACK until the config framework is overhauled: the receipt DB and block DB write cache sizes come
+	// from the node's mode and environment variables rather than config.
+	// See sei-db/config/write_cache_size_hack.go.
+	//nolint:gosec // containerMemoryLimit() is never negative.
+	err = storageConfig.ApplyWriteCacheSizeHack(nodeMode == config.ModeValidator, uint64(containerMemoryLimit()))
+	if err != nil {
+		return nil, fmt.Errorf("apply the write cache size hack: %w", err)
+	}
 	storageConfig.RunningMarkerPath = filepath.Join(directory, "node_running")
-	storageConfig.EVMChainID = fc.EVMChainID
 	if archiveConfig.Enabled() {
 		storageConfig.ArchiveConfig = &clickhouse.Config{
 			Addr:     archiveConfig.ClickHouseAddr,
@@ -459,11 +464,27 @@ func openAutobahnStorageManager(
 			Password: archiveConfig.Password,
 		}
 	}
-	if dataLake.Enabled {
-		lakeConfig := seidbconfig.DefaultDataLakeConfig(dataLake.BucketURL)
-		storageConfig.DataLakeConfig = &lakeConfig
-	}
+	storageConfig.DataLakeConfig = seidbconfig.NewGigaDataLakeConfig(dataLake.Enabled, dataLake.BucketURL,
+		dataLake.StoreBlocks, dataLake.StoreAppQCs, dataLake.StoreStateChanges)
 	return bootstrap.NewGigaStorageManager(ctx, storageConfig)
+}
+
+// buildAutobahnBlockDBConfig returns blockstore.DefaultConfig(dir) with the
+// [giga.storage] BlockDB overrides applied. Fsync is always forced on.
+func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (ablockstore.Config, error) {
+	cfg, err := ablockstore.DefaultConfig(dir)
+	if err != nil {
+		return ablockstore.Config{}, fmt.Errorf("blockstore.DefaultConfig: %w", err)
+	}
+	if storage.BlockDBRetention > 0 {
+		cfg.RetentionTime = storage.BlockDBRetention
+	}
+	if storage.BlockDBGCPeriod > 0 {
+		cfg.Litt.GCPeriod = storage.BlockDBGCPeriod
+	}
+	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
+	cfg.Litt.Fsync = true
+	return *cfg, nil
 }
 
 // removeStoppedImport removes the staging dir of a state sync import into layout that stopped
@@ -486,11 +507,14 @@ func buildGigaStorageConfig(
 	nodeMode string,
 	storage gigaconfig.StorageConfig,
 	genDoc *types.GenesisDoc,
+	// The EVM chain ID that every app hash commits to.
+	evmChainID uint64,
 ) (*seidbconfig.GigaStorageConfig, error) {
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(directory)
 	if err != nil {
 		return nil, err
 	}
+	storageConfig.AppHashBuilderConfig.ChainID = evmChainID
 	activationHeight, err := gigaActivationHeight(genDoc)
 	if err != nil {
 		return nil, err
@@ -568,7 +592,7 @@ func genesisMaxGas(genDoc *types.GenesisDoc) (uint64, error) {
 
 // buildFullnodeGigaConfig assembles the common config for a fullnode
 // GigaRouter. No consensus/producer/mempool — fullnodes pull blocks rather
-// than producing them and forward every EVM tx to the shard owner.
+// than producing them and forward every EVM tx to the lane of its sender.
 func buildFullnodeGigaConfig(
 	autobahnConfigFile string,
 	app *abevm.Proxy,

@@ -325,6 +325,20 @@ func TestCDKDataLakeRejectsInvalidStoreNames(t *testing.T) {
 	}
 }
 
+func TestEveryEntryPointRefusesADisabledConfig(t *testing.T) {
+	ctx := context.Background()
+	config := DefaultTestDataLakeConfig(t.TempDir())
+	config.Enabled = false
+
+	_, err := NewCDKDataLake(ctx, "store", false, config)
+	require.ErrorContains(t, err, "disabled")
+	_, _, err = OpenReadOnlyDataLake(ctx, "store", config)
+	require.ErrorContains(t, err, "disabled")
+	_, err = ListStores(ctx, config)
+	require.ErrorContains(t, err, "disabled")
+	require.ErrorContains(t, RollBackCDKDataLake(ctx, "store", false, config, 1), "disabled")
+}
+
 func TestCDKDataLakeDeleteWithoutGaps(t *testing.T) {
 	ctx := context.Background()
 	lake := openTestDataLake(t, "store", false, DefaultTestDataLakeConfig(t.TempDir()))
@@ -372,6 +386,49 @@ func TestCDKDataLakeDeleteWithGaps(t *testing.T) {
 	requireObjectExists(t, storeBucket, 10, false)
 	requireObjectExists(t, storeBucket, 20, false)
 	requireObjectExists(t, storeBucket, 30, true)
+}
+
+func TestCDKDataLakeKeyCountWithoutGaps(t *testing.T) {
+	testKeyCount(t, false)
+}
+
+func TestCDKDataLakeKeyCountWithGaps(t *testing.T) {
+	testKeyCount(t, true)
+}
+
+// testKeyCount checks the key count a store reports across puts, deletes, a flush and a reopen.
+func testKeyCount(t *testing.T, allowGaps bool) {
+	ctx := context.Background()
+	config := DefaultTestDataLakeConfig(t.TempDir())
+	lake, err := newCDKDataLake(ctx, "store", allowGaps, config)
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), lake.bounds().keyCount)
+
+	step := uint64(1)
+	if allowGaps {
+		step = 10
+	}
+	for i := uint64(1); i <= 10; i++ {
+		putTestKeys(t, lake, i*step)
+	}
+	require.Equal(t, uint64(10), lake.bounds().keyCount)
+
+	// Read before the prune is durable, while the pruned keys may still await the deleter.
+	require.NoError(t, lake.PruneBelow(ctx, 4*step))
+	expected := uint64(7)
+	require.Equal(t, expected, lake.bounds().keyCount)
+	if allowGaps {
+		require.NoError(t, lake.Delete(ctx, 6*step))
+		expected--
+		require.Equal(t, expected, lake.bounds().keyCount)
+	}
+
+	require.NoError(t, lake.Flush(ctx))
+	require.Equal(t, expected, lake.bounds().keyCount)
+	require.NoError(t, lake.Close())
+
+	reopened := openTestDataLake(t, "store", allowGaps, config)
+	require.Equal(t, expected, reopened.bounds().keyCount)
 }
 
 func TestCDKDataLakePruneBelowDeletesObjects(t *testing.T) {

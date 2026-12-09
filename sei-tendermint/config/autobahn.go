@@ -17,7 +17,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -92,7 +91,8 @@ type EVMStaking struct {
 // EVMStakingParams are staking's genesis params. unbonding_time is a duration
 // string such as "504h". max_voting_power_ratio, scaled by 1e18, and
 // max_voting_power_enforcement_threshold, in consensus power, are hex strings
-// like evm_alloc balances. Every field is required.
+// like evm_alloc balances. Every field but create_validator_enabled is
+// required.
 type EVMStakingParams struct {
 	UnbondingTime       jsonutil.Duration `json:"unbonding_time"`
 	MaxValidators       uint32            `json:"max_validators"`
@@ -101,6 +101,9 @@ type EVMStakingParams struct {
 	// MaxVotingPowerEnforcementThreshold is None when the config leaves it
 	// out. Zero is a valid threshold, so a missing one cannot read as zero.
 	MaxVotingPowerEnforcementThreshold utils.Option[hexutil.U256] `json:"max_voting_power_enforcement_threshold,omitzero"`
+	// CreateValidatorEnabled lets staking's createValidator accept calls from
+	// the first block. Absent ⇒ off.
+	CreateValidatorEnabled bool `json:"create_validator_enabled,omitzero"`
 }
 
 // NewEVMStakingParams returns p as config params. It panics when p's ratio or
@@ -112,6 +115,7 @@ func NewEVMStakingParams(p chainparams.Staking) EVMStakingParams {
 		MaxEntries:                         p.MaxEntries,
 		MaxVotingPowerRatio:                hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerRatio)),
 		MaxVotingPowerEnforcementThreshold: utils.Some(hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerEnforcementThreshold))),
+		CreateValidatorEnabled:             p.CreateValidatorEnabled,
 	}
 }
 
@@ -131,6 +135,7 @@ func (p EVMStakingParams) Staking() (chainparams.Staking, error) {
 		MaxEntries:                         p.MaxEntries,
 		MaxVotingPowerRatio:                (*uint256.Int)(&p.MaxVotingPowerRatio).ToBig(),
 		MaxVotingPowerEnforcementThreshold: (*uint256.Int)(&threshold).ToBig(),
+		CreateValidatorEnabled:             p.CreateValidatorEnabled,
 	}, nil
 }
 
@@ -215,33 +220,12 @@ func (p EVMGovernanceParams) Gov() (gov.Params, error) {
 	return params, nil
 }
 
-// AutobahnBlockDBConfig holds optional overrides for the LittDB-backed BlockDB
-// opened under persistent_state_dir/blockdb. Paths are never taken from here —
-// Autobahn always roots BlockDB at <persistent_state_dir>/blockdb.
-//
-// Each field is independently optional. Absent fields keep whatever
-// blockstore.DefaultConfig currently uses (do not duplicate those values here —
-// they live in the blockstore / LittDB packages and may change).
-//
-// Disk impact (most → least useful for bounding usage): Retention, then
-// GCPeriod. Segment sizing is intentionally not exposed (engine-internal).
-type AutobahnBlockDBConfig struct {
-	// Retention is the failsafe minimum age before pruned records may be
-	// reclaimed. Primary knob for worst-case disk after PruneBefore advances.
-	// Absent ⇒ blockstore.DefaultConfig Retention.
-	Retention utils.Option[jsonutil.Duration] `json:"retention"`
-	// GCPeriod is how often GC runs once data is eligible (reclaim latency).
-	// Absent ⇒ blockstore.DefaultConfig / LittDB GCPeriod.
-	GCPeriod utils.Option[jsonutil.Duration] `json:"gc_period"`
-}
-
 // AutobahnFileConfig is the JSON structure of the autobahn config file.
 type AutobahnFileConfig struct {
 	// EVMRPC is this validator's advertised WebSocket RPC endpoint. Fullnodes omit it.
-	EVMRPC          utils.Option[URL]    `json:"evmrpc,omitzero"`
-	Validators      []AutobahnValidator  `json:"validators"`
-	MaxTxsPerBlock  uint64               `json:"max_txs_per_block"`
-	MaxTxsPerSecond utils.Option[uint64] `json:"max_txs_per_second"`
+	EVMRPC         utils.Option[URL]   `json:"evmrpc,omitzero"`
+	Validators     []AutobahnValidator `json:"validators"`
+	MaxTxsPerBlock uint64              `json:"max_txs_per_block"`
 	// PersistentStateDir is the on-disk root for Autobahn's durable state
 	// (Giga storage, BlockDB, hashvault, epoch snapshots, and the validator's
 	// consensus persister, each in a subdirectory). A relative path is
@@ -260,17 +244,8 @@ type AutobahnFileConfig struct {
 	// cannot starve the consensus and data loops of CPU.
 	// Absent ⇒ half of GOMAXPROCS (at least 1).
 	MaxConcurrentCheckTx utils.Option[uint64] `json:"max_concurrent_check_tx,omitzero"`
-	// Whether validators proxy mempool EVM RPC requests to the validator
-	// handling a given shard of addresses.
-	// No-op on fullnodes: they do not have a local mempool, so EVM RPC
-	// requests are always proxied to the shard owner.
-	// Useful for loadtesting (to compare enabled/disabled performance).
-	// Defaults to true.
+	// Deprecated: this option has no effect.
 	EnableEvmProxy utils.Option[bool] `json:"enable_evm_proxy,omitzero"`
-	// BlockDB optionally overlays AutobahnBlockDBConfig onto blockstore.DefaultConfig.
-	// Zero value ⇒ blockstore.DefaultConfig unchanged (see AutobahnBlockDBConfig
-	// for field semantics). Omitted from JSON when empty.
-	BlockDB AutobahnBlockDBConfig `json:"block_db,omitzero"`
 	// EVMGovernance enables the EVM-only gov precompile, voted on by the
 	// validators' evm_voter addresses. Voters are read from this file at every
 	// start and kept nowhere else, so this section and every evm_voter must be
@@ -342,10 +317,6 @@ func (a *EVMGenesisAccount) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func (c *AutobahnFileConfig) GetEnableEvmProxy() bool {
-	return c.EnableEvmProxy.Or(true)
-}
-
 // DefaultMaxInboundFullnodePeers is the built-in cap used when
 // AutobahnFileConfig.MaxInboundFullnodePeers is absent. Peers in
 // p2p.persistent-peers and p2p.blocksync-peers do not consume it.
@@ -378,9 +349,6 @@ func (fc *AutobahnFileConfig) Validate() error {
 	}
 	if fc.EVMChainID == 0 {
 		return errors.New("evm_chain_id must be set")
-	}
-	if err := fc.BlockDB.Validate(); err != nil {
-		return fmt.Errorf("block_db: %w", err)
 	}
 	if err := fc.validateEVMGovernance(); err != nil {
 		return fmt.Errorf("evm_governance: %w", err)
@@ -462,36 +430,4 @@ func (fc *AutobahnFileConfig) validateEVMStaking() error {
 		}
 	}
 	return nil
-}
-
-// Validate checks optional BlockDB overrides. Absent fields are fine.
-func (c AutobahnBlockDBConfig) Validate() error {
-	if r, ok := c.Retention.Get(); ok && r <= 0 {
-		return errors.New("retention must be > 0 when set")
-	}
-	if p, ok := c.GCPeriod.Get(); ok && p <= 0 {
-		return errors.New("gc_period must be > 0 when set")
-	}
-	return nil
-}
-
-// LittBlockConfig returns blockstore.DefaultConfig(dir) with this config's
-// optional overrides applied. Fsync is always forced on.
-func (c AutobahnBlockDBConfig) LittBlockConfig(dir string) (blockstore.Config, error) {
-	if err := c.Validate(); err != nil {
-		return blockstore.Config{}, err
-	}
-	cfg, err := blockstore.DefaultConfig(dir)
-	if err != nil {
-		return blockstore.Config{}, fmt.Errorf("blockstore.DefaultConfig: %w", err)
-	}
-	if r, ok := c.Retention.Get(); ok {
-		cfg.RetentionTime = r.Duration()
-	}
-	if p, ok := c.GCPeriod.Get(); ok {
-		cfg.Litt.GCPeriod = p.Duration()
-	}
-	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
-	cfg.Litt.Fsync = true
-	return *cfg, nil
 }
