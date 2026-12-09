@@ -219,7 +219,7 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 			},
 				utils.Some(claim))
 		})
-	require.Error(t, err)
+	atypes.RequireBadSig(t, err)
 }
 
 func TestHandshakeRejectsValidatorAuthOfAnotherChain(t *testing.T) {
