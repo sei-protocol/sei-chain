@@ -32,6 +32,15 @@ const (
 type infoAPI struct {
 	backend Backend
 	store   receiptdb.GigaReceiptStore
+	// startingBlock is the indexed head when the server started.
+	startingBlock int64
+}
+
+// syncProgress is the eth_syncing result of a node that is not caught up.
+type syncProgress struct {
+	StartingBlock hexutil.Uint64 `json:"startingBlock"`
+	CurrentBlock  hexutil.Uint64 `json:"currentBlock"`
+	HighestBlock  hexutil.Uint64 `json:"highestBlock"`
 }
 
 // BlockNumber returns the latest height available for EVM block queries.
@@ -46,9 +55,19 @@ func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
 	return (*hexutil.Big)(new(big.Int).SetUint64(api.backend.EvmChainID()))
 }
 
-// Syncing implements eth_syncing, matching v2: sync semantics are not exposed on this API.
-func (api *infoAPI) Syncing(_ context.Context) (any, error) {
-	return nil, &evmrpc.ErrEVMNotSupported{Msg: "eth_syncing is not supported on Sei EVM RPC"}
+// Syncing returns false when the indexed head has reached the highest finalized block the node
+// holds, and the node's sync progress otherwise.
+func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
+	current := committedHead(ctx, api.backend)
+	highest := api.backend.HighestFinalizedBlock()
+	if current >= highest {
+		return false, nil
+	}
+	return &syncProgress{
+		StartingBlock: utils.Clamp[hexutil.Uint64](api.startingBlock),
+		CurrentBlock:  utils.Clamp[hexutil.Uint64](current),
+		HighestBlock:  utils.Clamp[hexutil.Uint64](highest),
+	}, nil
 }
 
 // BlobBaseFee implements eth_blobBaseFee, matching v2: Sei supports no blobs.
