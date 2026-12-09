@@ -41,6 +41,7 @@ func main() {
 		evmlogical.EvmLogicalDigestCmd(),
 		evmlogical.KVRepairExportCmd(),
 		cosmoslogical.CosmosLogicalDigestCmd(),
+		cosmoslogical.CosmosKVRepairExportCmd(),
 		operations.HashLogCmd(),
 		datalakecmd.DataLakeCmd())
 	if err := rootCmd.Execute(); err != nil {
