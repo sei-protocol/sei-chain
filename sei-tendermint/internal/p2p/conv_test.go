@@ -9,6 +9,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	cryptopb "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/crypto"
+	privvalpb "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/privval"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -31,6 +33,27 @@ func TestHandshakeMsgConv(t *testing.T) {
 		msg.Giga = utils.Some(gigaHandshake{Validator: utils.Some(validatorHandshake{auth: atypes.GenSigned(rng, challenge), EVMRPC: testEVMRPCURL()})})
 		require.NoError(t, conv.Test(msg))
 	}
+}
+
+func TestHandshakeMsgConvLegacyNodeAuth(t *testing.T) {
+	rng := utils.TestRng()
+	challenge := atypes.GetChallenge(rng).SessionKey
+	auth := atypes.SignNodeChallenge(makeKey(rng), challenge)
+	legacy := &privvalpb.AuthSigMessage{
+		PubKey: cryptopb.PublicKey{Sum: &cryptopb.PublicKey_Ed25519{Ed25519: auth.Key().Bytes()}},
+		Sig:    auth.Signature().Bytes(),
+	}
+	wire, err := legacy.Marshal()
+	require.NoError(t, err)
+	msg, err := handshakeMsgConv.Unmarshal(wire)
+	require.NoError(t, err)
+	require.Equal(t, auth.Key(), msg.NodeAuth.Key())
+	require.NoError(t, msg.NodeAuth.Verify(challenge))
+
+	var decoded privvalpb.AuthSigMessage
+	require.NoError(t, decoded.Unmarshal(handshakeMsgConv.Marshal(msg)))
+	require.Equal(t, legacy.PubKey.GetEd25519(), decoded.PubKey.GetEd25519())
+	require.Equal(t, legacy.Sig, decoded.Sig)
 }
 
 func TestHandshakeMsgConvRejectsInvalidValidatorFields(t *testing.T) {

@@ -140,7 +140,7 @@ func Dial(ctx context.Context, addr netip.AddrPort) (Conn, error) {
 	}, nil
 }
 
-// MaxHostnameLen is the longest DNS name, in bytes, a HostPort may carry.
+// MaxHostnameLen is the longest hostname, in bytes, that a HostPort may carry.
 const MaxHostnameLen = 253
 
 type HostPort struct {

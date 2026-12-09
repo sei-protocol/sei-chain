@@ -474,11 +474,11 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	badSig := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
 	badSig.Msg.Version = new(uint64(2))
 	tooLong := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	tooLong.Msg.HostPort.Hostname = new(strings.Repeat("h", 254))
+	tooLong.Msg.Addr.HostPort.Hostname = new(strings.Repeat("h", 254))
 	badKeyLen := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	badKeyLen.Msg.NodeKey.Ed25519 = []byte("short")
+	badKeyLen.Msg.Addr.NodeKey.Ed25519 = []byte("short")
 	badPort := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	badPort.Msg.HostPort.Port = new(uint32(1 << 16))
+	badPort.Msg.Addr.HostPort.Port = new(uint32(1 << 16))
 	for _, tc := range []struct {
 		name string
 		msgs []*pb.ValidatorAddrMsg

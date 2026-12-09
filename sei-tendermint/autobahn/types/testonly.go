@@ -91,7 +91,8 @@ func GenSignedValidatorAddrAnnouncement(rng utils.Rng) *Signed[ValidatorAddrAnno
 	return GenSecretKey(rng).Sign(GenValidatorAddrAnnouncement(rng))
 }
 
-// GenValidatorAddrAnnouncement generates a validator address announcement.
+// GenValidatorAddrAnnouncement generates a random ValidatorAddrAnnouncement whose hostname is within
+// the size limit of the wire format.
 func GenValidatorAddrAnnouncement(rng utils.Rng) ValidatorAddrAnnouncement {
 	node := NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	return ValidatorAddrAnnouncement{

@@ -181,7 +181,7 @@ func (r *gigaValidatorRouter) publishValidatorAddr(version uint64) bool {
 	return ok && held.Msg().Version >= version
 }
 
-// signValidatorAddr signs this validator's dial address announcement.
+// signValidatorAddr signs the announcement of this validator's dial address.
 func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 	self := r.selfAddr.OrPanic("validator router has no self address")
 	return r.gigaSpec.ValidatorKey.OrPanic("validator router has no validator key").Sign(atypes.ValidatorAddrAnnouncement{

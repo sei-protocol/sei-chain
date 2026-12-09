@@ -24,15 +24,15 @@ type gigaHandshake struct {
 	ExpectedValidator utils.Option[atypes.PublicKey]
 }
 
-var gigaHandshakeConv = protoutils.Conv[gigaHandshake, *pb.GigaHandshake]{
-	Encode: func(m gigaHandshake) *pb.GigaHandshake {
-		return &pb.GigaHandshake{
+var gigaHandshakeConv = protoutils.Conv[gigaHandshake, *pb.GigaHandshakeV2]{
+	Encode: func(m gigaHandshake) *pb.GigaHandshakeV2 {
+		return &pb.GigaHandshakeV2{
 			Validator:         validatorHandshakeConv.EncodeOpt(m.Validator),
 			ExpectedNodeKey:   atypes.NodePublicKeyConv.EncodeOpt(m.ExpectedNodeKey),
 			ExpectedValidator: atypes.PublicKeyConv.EncodeOpt(m.ExpectedValidator),
 		}
 	},
-	Decode: func(p *pb.GigaHandshake) (gigaHandshake, error) {
+	Decode: func(p *pb.GigaHandshakeV2) (gigaHandshake, error) {
 		validator, err := validatorHandshakeConv.DecodeOpt(p.Validator)
 		if err != nil {
 			return gigaHandshake{}, fmt.Errorf("validator: %w", err)
@@ -81,8 +81,8 @@ var validatorHandshakeConv = protoutils.Conv[validatorHandshake, *pb.ValidatorHa
 	},
 }
 
-var handshakeMsgConv = protoutils.Conv[*handshakeMsg, *pb.Handshake]{
-	Encode: func(m *handshakeMsg) *pb.Handshake {
+var handshakeMsgConv = protoutils.Conv[*handshakeMsg, *pb.HandshakeV2]{
+	Encode: func(m *handshakeMsg) *pb.HandshakeV2 {
 		var selfAddr *string
 		if addr, ok := m.SelfAddr.Get(); ok {
 			selfAddr = new(addr.String())
@@ -91,7 +91,7 @@ var handshakeMsgConv = protoutils.Conv[*handshakeMsg, *pb.Handshake]{
 		for i, addr := range m.PexAddrs {
 			pexAddrs[i] = addr.String()
 		}
-		return &pb.Handshake{
+		return &pb.HandshakeV2{
 			NodeAuthKey: atypes.NodePublicKeyConv.Encode(m.NodeAuth.Key()),
 			NodeAuthSig: m.NodeAuth.Signature().Bytes(),
 			SelfAddr:    selfAddr,
@@ -99,7 +99,7 @@ var handshakeMsgConv = protoutils.Conv[*handshakeMsg, *pb.Handshake]{
 			Giga:        gigaHandshakeConv.EncodeOpt(m.Giga),
 		}
 	},
-	Decode: func(p *pb.Handshake) (*handshakeMsg, error) {
+	Decode: func(p *pb.HandshakeV2) (*handshakeMsg, error) {
 		nodeAuthKey, err := atypes.NodePublicKeyConv.DecodeReq(p.NodeAuthKey)
 		if err != nil {
 			return nil, fmt.Errorf("node_auth_key: %w", err)

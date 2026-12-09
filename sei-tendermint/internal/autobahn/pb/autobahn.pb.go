@@ -2986,19 +2986,74 @@ func (x *SignedChallenge) GetSig() *Signature {
 	return nil
 }
 
-// ValidatorAddrAnnouncement advertises where a committee member can be dialed.
+// ValidatorAddr is a validator's node key and dial address.
+type ValidatorAddr struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeKey       *NodePublicKey         `protobuf:"bytes,1,opt,name=node_key,json=nodeKey,proto3,oneof" json:"node_key,omitempty"`    // required
+	HostPort      *pb.HostPort           `protobuf:"bytes,2,opt,name=host_port,json=hostPort,proto3,oneof" json:"host_port,omitempty"` // required
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidatorAddr) Reset() {
+	*x = ValidatorAddr{}
+	mi := &file_autobahn_autobahn_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidatorAddr) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidatorAddr) ProtoMessage() {}
+
+func (x *ValidatorAddr) ProtoReflect() protoreflect.Message {
+	mi := &file_autobahn_autobahn_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidatorAddr.ProtoReflect.Descriptor instead.
+func (*ValidatorAddr) Descriptor() ([]byte, []int) {
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *ValidatorAddr) GetNodeKey() *NodePublicKey {
+	if x != nil {
+		return x.NodeKey
+	}
+	return nil
+}
+
+func (x *ValidatorAddr) GetHostPort() *pb.HostPort {
+	if x != nil {
+		return x.HostPort
+	}
+	return nil
+}
+
+// ValidatorAddrAnnouncement advertises where a committee member can be dialed. Versions are
+// monotonic per validator; a newer version replaces an older one. It is signed as a Msg variant, so
+// the signature covers exactly the fields defined here. A field this version does not define is
+// dropped on decode; if its signer covered that field, the signature fails and the peer is disconnected.
 type ValidatorAddrAnnouncement struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeKey       *NodePublicKey         `protobuf:"bytes,2,opt,name=node_key,json=nodeKey,proto3,oneof" json:"node_key,omitempty"`    // required
-	Version       *uint64                `protobuf:"varint,1,opt,name=version,proto3,oneof" json:"version,omitempty"`                  // required
-	HostPort      *pb.HostPort           `protobuf:"bytes,3,opt,name=host_port,json=hostPort,proto3,oneof" json:"host_port,omitempty"` // required
+	Version       *uint64                `protobuf:"varint,1,opt,name=version,proto3,oneof" json:"version,omitempty"` // required
+	Addr          *ValidatorAddr         `protobuf:"bytes,4,opt,name=addr,proto3,oneof" json:"addr,omitempty"`        // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ValidatorAddrAnnouncement) Reset() {
 	*x = ValidatorAddrAnnouncement{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[49]
+	mi := &file_autobahn_autobahn_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3010,7 +3065,7 @@ func (x *ValidatorAddrAnnouncement) String() string {
 func (*ValidatorAddrAnnouncement) ProtoMessage() {}
 
 func (x *ValidatorAddrAnnouncement) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[49]
+	mi := &file_autobahn_autobahn_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3023,14 +3078,7 @@ func (x *ValidatorAddrAnnouncement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidatorAddrAnnouncement.ProtoReflect.Descriptor instead.
 func (*ValidatorAddrAnnouncement) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{49}
-}
-
-func (x *ValidatorAddrAnnouncement) GetNodeKey() *NodePublicKey {
-	if x != nil {
-		return x.NodeKey
-	}
-	return nil
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ValidatorAddrAnnouncement) GetVersion() uint64 {
@@ -3040,14 +3088,14 @@ func (x *ValidatorAddrAnnouncement) GetVersion() uint64 {
 	return 0
 }
 
-func (x *ValidatorAddrAnnouncement) GetHostPort() *pb.HostPort {
+func (x *ValidatorAddrAnnouncement) GetAddr() *ValidatorAddr {
 	if x != nil {
-		return x.HostPort
+		return x.Addr
 	}
 	return nil
 }
 
-// SignedValidatorAddrAnnouncement is an address announcement signed by a validator.
+// SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of its validator.
 type SignedValidatorAddrAnnouncement struct {
 	state         protoimpl.MessageState     `protogen:"open.v1"`
 	Msg           *ValidatorAddrAnnouncement `protobuf:"bytes,1,opt,name=msg,proto3,oneof" json:"msg,omitempty"` // required
@@ -3058,7 +3106,7 @@ type SignedValidatorAddrAnnouncement struct {
 
 func (x *SignedValidatorAddrAnnouncement) Reset() {
 	*x = SignedValidatorAddrAnnouncement{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[50]
+	mi := &file_autobahn_autobahn_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3070,7 +3118,7 @@ func (x *SignedValidatorAddrAnnouncement) String() string {
 func (*SignedValidatorAddrAnnouncement) ProtoMessage() {}
 
 func (x *SignedValidatorAddrAnnouncement) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[50]
+	mi := &file_autobahn_autobahn_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3083,7 +3131,7 @@ func (x *SignedValidatorAddrAnnouncement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedValidatorAddrAnnouncement.ProtoReflect.Descriptor instead.
 func (*SignedValidatorAddrAnnouncement) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{50}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SignedValidatorAddrAnnouncement) GetMsg() *ValidatorAddrAnnouncement {
@@ -3401,21 +3449,24 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\x03msg\x18\x01 \x01(\v2\x13.autobahn.ChallengeH\x00R\x03msg\x88\x01\x01\x12*\n" +
 	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x06\n" +
 	"\x04_msgB\x06\n" +
-	"\x04_sig\"\xd9\x01\n" +
-	"\x19ValidatorAddrAnnouncement\x127\n" +
-	"\bnode_key\x18\x02 \x01(\v2\x17.autobahn.NodePublicKeyH\x00R\anodeKey\x88\x01\x01\x12\x1d\n" +
-	"\aversion\x18\x01 \x01(\x04H\x01R\aversion\x88\x01\x01\x12/\n" +
-	"\thost_port\x18\x03 \x01(\v2\r.tcp.HostPortH\x02R\bhostPort\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
-	"\t_node_keyB\n" +
+	"\x04_sig\"\xa2\x01\n" +
+	"\rValidatorAddr\x127\n" +
+	"\bnode_key\x18\x01 \x01(\v2\x17.autobahn.NodePublicKeyH\x00R\anodeKey\x88\x01\x01\x12/\n" +
+	"\thost_port\x18\x02 \x01(\v2\r.tcp.HostPortH\x01R\bhostPort\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
+	"\t_node_keyB\f\n" +
 	"\n" +
-	"\b_versionB\f\n" +
+	"_host_port\"\xb0\x01\n" +
+	"\x19ValidatorAddrAnnouncement\x12\x1d\n" +
+	"\aversion\x18\x01 \x01(\x04H\x00R\aversion\x88\x01\x01\x120\n" +
+	"\x04addr\x18\x04 \x01(\v2\x17.autobahn.ValidatorAddrH\x01R\x04addr\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\n" +
 	"\n" +
-	"_host_port\"\xb1\x01\n" +
+	"\b_versionB\a\n" +
+	"\x05_addrJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\bnode_keyR\thost_port\"\xa1\x01\n" +
 	"\x1fSignedValidatorAddrAnnouncement\x12:\n" +
 	"\x03msg\x18\x01 \x01(\v2#.autobahn.ValidatorAddrAnnouncementH\x00R\x03msg\x88\x01\x01\x12*\n" +
 	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x06\n" +
 	"\x04_msgB\x06\n" +
-	"\x04_sigJ\x04\b\x03\x10\x04R\bnode_sigBGZEgithub.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pbb\x06proto3"
+	"\x04_sigBGZEgithub.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pbb\x06proto3"
 
 var (
 	file_autobahn_autobahn_proto_rawDescOnce sync.Once
@@ -3429,7 +3480,7 @@ func file_autobahn_autobahn_proto_rawDescGZIP() []byte {
 	return file_autobahn_autobahn_proto_rawDescData
 }
 
-var file_autobahn_autobahn_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
+var file_autobahn_autobahn_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_autobahn_autobahn_proto_goTypes = []any{
 	(*Timestamp)(nil),                       // 0: autobahn.Timestamp
 	(*Duration)(nil),                        // 1: autobahn.Duration
@@ -3480,13 +3531,14 @@ var file_autobahn_autobahn_proto_goTypes = []any{
 	(*LaneBlockPos)(nil),                    // 46: autobahn.LaneBlockPos
 	(*Challenge)(nil),                       // 47: autobahn.Challenge
 	(*SignedChallenge)(nil),                 // 48: autobahn.SignedChallenge
-	(*ValidatorAddrAnnouncement)(nil),       // 49: autobahn.ValidatorAddrAnnouncement
-	(*SignedValidatorAddrAnnouncement)(nil), // 50: autobahn.SignedValidatorAddrAnnouncement
-	nil,                                     // 51: autobahn.TransactionHeader.PropertiesEntry
-	(*pb.HostPort)(nil),                     // 52: tcp.HostPort
+	(*ValidatorAddr)(nil),                   // 49: autobahn.ValidatorAddr
+	(*ValidatorAddrAnnouncement)(nil),       // 50: autobahn.ValidatorAddrAnnouncement
+	(*SignedValidatorAddrAnnouncement)(nil), // 51: autobahn.SignedValidatorAddrAnnouncement
+	nil,                                     // 52: autobahn.TransactionHeader.PropertiesEntry
+	(*pb.HostPort)(nil),                     // 53: tcp.HostPort
 }
 var file_autobahn_autobahn_proto_depIdxs = []int32{
-	51, // 0: autobahn.TransactionHeader.properties:type_name -> autobahn.TransactionHeader.PropertiesEntry
+	52, // 0: autobahn.TransactionHeader.properties:type_name -> autobahn.TransactionHeader.PropertiesEntry
 	2,  // 1: autobahn.TransactionHeader.timestamps:type_name -> autobahn.TransactionTimestamps
 	3,  // 2: autobahn.Transaction.header:type_name -> autobahn.TransactionHeader
 	7,  // 3: autobahn.LaneID.validator:type_name -> autobahn.PublicKey
@@ -3534,7 +3586,7 @@ var file_autobahn_autobahn_proto_depIdxs = []int32{
 	25, // 45: autobahn.Msg.timeout_vote:type_name -> autobahn.TimeoutVote
 	30, // 46: autobahn.Msg.app_vote:type_name -> autobahn.AppProposal
 	47, // 47: autobahn.Msg.challenge:type_name -> autobahn.Challenge
-	49, // 48: autobahn.Msg.validator_addr_announcement:type_name -> autobahn.ValidatorAddrAnnouncement
+	50, // 48: autobahn.Msg.validator_addr_announcement:type_name -> autobahn.ValidatorAddrAnnouncement
 	18, // 49: autobahn.SignedProposal.msg:type_name -> autobahn.Proposal
 	9,  // 50: autobahn.SignedProposal.sig:type_name -> autobahn.Signature
 	19, // 51: autobahn.SignedPrepareVote.msg:type_name -> autobahn.PrepareVote
@@ -3565,15 +3617,16 @@ var file_autobahn_autobahn_proto_depIdxs = []int32{
 	8,  // 76: autobahn.EpochMember.lane_id:type_name -> autobahn.LaneID
 	47, // 77: autobahn.SignedChallenge.msg:type_name -> autobahn.Challenge
 	9,  // 78: autobahn.SignedChallenge.sig:type_name -> autobahn.Signature
-	6,  // 79: autobahn.ValidatorAddrAnnouncement.node_key:type_name -> autobahn.NodePublicKey
-	52, // 80: autobahn.ValidatorAddrAnnouncement.host_port:type_name -> tcp.HostPort
-	49, // 81: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.ValidatorAddrAnnouncement
-	9,  // 82: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
-	83, // [83:83] is the sub-list for method output_type
-	83, // [83:83] is the sub-list for method input_type
-	83, // [83:83] is the sub-list for extension type_name
-	83, // [83:83] is the sub-list for extension extendee
-	0,  // [0:83] is the sub-list for field type_name
+	6,  // 79: autobahn.ValidatorAddr.node_key:type_name -> autobahn.NodePublicKey
+	53, // 80: autobahn.ValidatorAddr.host_port:type_name -> tcp.HostPort
+	49, // 81: autobahn.ValidatorAddrAnnouncement.addr:type_name -> autobahn.ValidatorAddr
+	50, // 82: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.ValidatorAddrAnnouncement
+	9,  // 83: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
+	84, // [84:84] is the sub-list for method output_type
+	84, // [84:84] is the sub-list for method input_type
+	84, // [84:84] is the sub-list for extension type_name
+	84, // [84:84] is the sub-list for extension extendee
+	0,  // [0:84] is the sub-list for field type_name
 }
 
 func init() { file_autobahn_autobahn_proto_init() }
@@ -3629,13 +3682,14 @@ func file_autobahn_autobahn_proto_init() {
 	file_autobahn_autobahn_proto_msgTypes[48].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[49].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[50].OneofWrappers = []any{}
+	file_autobahn_autobahn_proto_msgTypes[51].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_autobahn_autobahn_proto_rawDesc), len(file_autobahn_autobahn_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   52,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

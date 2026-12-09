@@ -35,7 +35,7 @@ func (id NodeID) AddressString(protocolHostPort string) string {
 	return fmt.Sprintf("%s@%s", id, removeProtocolIfDefined(protocolHostPort))
 }
 
-// NodeIDFromPubKey returns the peer ID derived from the node public key.
+// NodeIDFromPubKey creates a node ID from a given PubKey address.
 func NodeIDFromPubKey(pubKey atypes.NodePublicKey) NodeID {
 	return NodeID(hex.EncodeToString(pubKey.ED25519().Address()))
 }

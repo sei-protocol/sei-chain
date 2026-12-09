@@ -15,7 +15,8 @@ func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
 	return newValidatorAddrs(state.Anchor(), allowLocal)
 }
 
-// verifyValidatorAddr checks ann's signature. An invalid signature is a protocol violation.
+// verifyValidatorAddr checks that ann's signature verifies. An announcement that does not verify is a
+// protocol violation.
 func verifyValidatorAddr(ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
 	if err := ann.VerifySig(); err != nil {
 		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)

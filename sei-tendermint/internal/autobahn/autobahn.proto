@@ -440,20 +440,30 @@ message SignedChallenge {
   optional Signature sig = 2; // required
 }
 
-// ValidatorAddrAnnouncement advertises where a committee member can be dialed.
+// ValidatorAddr is a validator's node key and dial address.
+message ValidatorAddr {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional NodePublicKey node_key = 1; // required
+  optional tcp.HostPort host_port = 2; // required
+}
+
+// ValidatorAddrAnnouncement advertises where a committee member can be dialed. Versions are
+// monotonic per validator; a newer version replaces an older one. It is signed as a Msg variant, so
+// the signature covers exactly the fields defined here. A field this version does not define is
+// dropped on decode; if its signer covered that field, the signature fails and the peer is disconnected.
 message ValidatorAddrAnnouncement {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
-  optional NodePublicKey node_key = 2; // required
+  reserved 2, 3;
+  reserved "node_key", "host_port";
   optional uint64 version = 1; // required
-  optional tcp.HostPort host_port = 3; // required
+  optional ValidatorAddr addr = 4; // required
 }
 
-// SignedValidatorAddrAnnouncement is an address announcement signed by a validator.
+// SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of its validator.
 message SignedValidatorAddrAnnouncement {
   option (wireguard.sized) = true;
-  reserved 3;
-  reserved "node_sig";
   optional ValidatorAddrAnnouncement msg = 1; // required
   optional Signature sig = 2; // required
 }

@@ -26,8 +26,8 @@ var (
 )
 
 func init() {
-	if m := (&pb.Handshake{}).MaxSize(); m > handshakeMsgMaxSize {
-		panic(fmt.Sprintf("*pb.Handshake.MaxSize() = %d exceeds handshakeMsgMaxSize %d", m, handshakeMsgMaxSize))
+	if m := (&pb.HandshakeV2{}).MaxSize(); m > handshakeMsgMaxSize {
+		panic(fmt.Sprintf("*pb.HandshakeV2.MaxSize() = %d exceeds handshakeMsgMaxSize %d", m, handshakeMsgMaxSize))
 	}
 }
 

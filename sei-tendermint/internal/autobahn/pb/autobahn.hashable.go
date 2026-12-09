@@ -25,4 +25,5 @@ func (*Epoch) IsHashable()                     {}
 func (*EpochRegistry) IsHashable()             {}
 func (*EpochMember) IsHashable()               {}
 func (*Challenge) IsHashable()                 {}
+func (*ValidatorAddr) IsHashable()             {}
 func (*ValidatorAddrAnnouncement) IsHashable() {}

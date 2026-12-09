@@ -101,8 +101,10 @@ func (a *ValidatorAddrs) Get(validator atypes.PublicKey) (*atypes.Signed[atypes.
 	return a.heldRecv.Load().Get(validator)
 }
 
-// Receive stores newer, routable announcements from Anchor members. It drops held versions
-// before verification and returns errValidatorAddrViolation for invalid signatures on newer versions.
+// Receive stores ann if its signature verifies, its host is routable, its signer is in the Anchor,
+// and it is newer than the held announcement of its validator. It returns errValidatorAddrViolation
+// when the signature does not verify, and nil otherwise, including when ann is dropped. Get
+// reports which announcement is held.
 func (a *ValidatorAddrs) Receive(ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
 	// A version already held is dropped before its signature is checked. The held version is a
 	// best-effort answer: a version that is not held yet is verified below and then checked again

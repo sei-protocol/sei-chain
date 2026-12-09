@@ -298,7 +298,7 @@ func (x *Preface) GetStsPublicKey() []byte {
 	return nil
 }
 
-type Handshake struct {
+type HandshakeV2 struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Node signature on the encrypted session challenge
 	// derived from the secret. It authenticates the node.
@@ -311,26 +311,26 @@ type Handshake struct {
 	// Initial peer exchange.
 	// It allows to receive peer addresses from a node which doesn't accept any new inbound connections
 	// (it is at full capacity).
-	PexAddrs      []string       `protobuf:"bytes,5,rep,name=pex_addrs,json=pexAddrs,proto3" json:"pex_addrs,omitempty"`
-	Giga          *GigaHandshake `protobuf:"bytes,12,opt,name=giga,proto3,oneof" json:"giga,omitempty"`
+	PexAddrs      []string         `protobuf:"bytes,5,rep,name=pex_addrs,json=pexAddrs,proto3" json:"pex_addrs,omitempty"`
+	Giga          *GigaHandshakeV2 `protobuf:"bytes,12,opt,name=giga,proto3,oneof" json:"giga,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *Handshake) Reset() {
-	*x = Handshake{}
+func (x *HandshakeV2) Reset() {
+	*x = HandshakeV2{}
 	mi := &file_p2p_p2p_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *Handshake) String() string {
+func (x *HandshakeV2) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*Handshake) ProtoMessage() {}
+func (*HandshakeV2) ProtoMessage() {}
 
-func (x *Handshake) ProtoReflect() protoreflect.Message {
+func (x *HandshakeV2) ProtoReflect() protoreflect.Message {
 	mi := &file_p2p_p2p_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -342,47 +342,47 @@ func (x *Handshake) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use Handshake.ProtoReflect.Descriptor instead.
-func (*Handshake) Descriptor() ([]byte, []int) {
+// Deprecated: Use HandshakeV2.ProtoReflect.Descriptor instead.
+func (*HandshakeV2) Descriptor() ([]byte, []int) {
 	return file_p2p_p2p_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *Handshake) GetNodeAuthKey() *pb.NodePublicKey {
+func (x *HandshakeV2) GetNodeAuthKey() *pb.NodePublicKey {
 	if x != nil {
 		return x.NodeAuthKey
 	}
 	return nil
 }
 
-func (x *Handshake) GetNodeAuthSig() []byte {
+func (x *HandshakeV2) GetNodeAuthSig() []byte {
 	if x != nil {
 		return x.NodeAuthSig
 	}
 	return nil
 }
 
-func (x *Handshake) GetSelfAddr() string {
+func (x *HandshakeV2) GetSelfAddr() string {
 	if x != nil && x.SelfAddr != nil {
 		return *x.SelfAddr
 	}
 	return ""
 }
 
-func (x *Handshake) GetPexAddrs() []string {
+func (x *HandshakeV2) GetPexAddrs() []string {
 	if x != nil {
 		return x.PexAddrs
 	}
 	return nil
 }
 
-func (x *Handshake) GetGiga() *GigaHandshake {
+func (x *HandshakeV2) GetGiga() *GigaHandshakeV2 {
 	if x != nil {
 		return x.Giga
 	}
 	return nil
 }
 
-type GigaHandshake struct {
+type GigaHandshakeV2 struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Validator *ValidatorHandshake    `protobuf:"bytes,1,opt,name=validator,proto3,oneof" json:"validator,omitempty"` // optional
 	// The node key the dialer expects at this address. The node reached refuses the connection
@@ -395,20 +395,20 @@ type GigaHandshake struct {
 	sizeCache         protoimpl.SizeCache
 }
 
-func (x *GigaHandshake) Reset() {
-	*x = GigaHandshake{}
+func (x *GigaHandshakeV2) Reset() {
+	*x = GigaHandshakeV2{}
 	mi := &file_p2p_p2p_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *GigaHandshake) String() string {
+func (x *GigaHandshakeV2) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*GigaHandshake) ProtoMessage() {}
+func (*GigaHandshakeV2) ProtoMessage() {}
 
-func (x *GigaHandshake) ProtoReflect() protoreflect.Message {
+func (x *GigaHandshakeV2) ProtoReflect() protoreflect.Message {
 	mi := &file_p2p_p2p_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -420,26 +420,26 @@ func (x *GigaHandshake) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use GigaHandshake.ProtoReflect.Descriptor instead.
-func (*GigaHandshake) Descriptor() ([]byte, []int) {
+// Deprecated: Use GigaHandshakeV2.ProtoReflect.Descriptor instead.
+func (*GigaHandshakeV2) Descriptor() ([]byte, []int) {
 	return file_p2p_p2p_proto_rawDescGZIP(), []int{6}
 }
 
-func (x *GigaHandshake) GetValidator() *ValidatorHandshake {
+func (x *GigaHandshakeV2) GetValidator() *ValidatorHandshake {
 	if x != nil {
 		return x.Validator
 	}
 	return nil
 }
 
-func (x *GigaHandshake) GetExpectedNodeKey() *pb.NodePublicKey {
+func (x *GigaHandshakeV2) GetExpectedNodeKey() *pb.NodePublicKey {
 	if x != nil {
 		return x.ExpectedNodeKey
 	}
 	return nil
 }
 
-func (x *GigaHandshake) GetExpectedValidator() *pb.PublicKey {
+func (x *GigaHandshakeV2) GetExpectedValidator() *pb.PublicKey {
 	if x != nil {
 		return x.ExpectedValidator
 	}
@@ -521,19 +521,19 @@ const file_p2p_p2p_proto_rawDesc = "" +
 	"packet_msg\x18\x03 \x01(\v2\x0e.p2p.PacketMsgH\x00R\tpacketMsgB\x05\n" +
 	"\x03sum\"/\n" +
 	"\aPreface\x12$\n" +
-	"\x0ests_public_key\x18\x01 \x01(\fR\fstsPublicKey\"\xaf\x03\n" +
-	"\tHandshake\x12;\n" +
+	"\x0ests_public_key\x18\x01 \x01(\fR\fstsPublicKey\"\xb3\x03\n" +
+	"\vHandshakeV2\x12;\n" +
 	"\rnode_auth_key\x18\x01 \x01(\v2\x17.autobahn.NodePublicKeyR\vnodeAuthKey\x12*\n" +
 	"\rnode_auth_sig\x18\x02 \x01(\fB\x06؈\xe2\xab\f@R\vnodeAuthSig\x12)\n" +
 	"\tself_addr\x18\x04 \x01(\tB\a؈\xe2\xab\f\xc0\x02H\x00R\bselfAddr\x88\x01\x01\x12*\n" +
-	"\tpex_addrs\x18\x05 \x03(\tB\rЈ\xe2\xab\fd؈\xe2\xab\f\xc0\x02R\bpexAddrs\x12+\n" +
-	"\x04giga\x18\f \x01(\v2\x12.p2p.GigaHandshakeH\x01R\x04giga\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\f\n" +
+	"\tpex_addrs\x18\x05 \x03(\tB\rЈ\xe2\xab\fd؈\xe2\xab\f\xc0\x02R\bpexAddrs\x12-\n" +
+	"\x04giga\x18\f \x01(\v2\x14.p2p.GigaHandshakeV2H\x01R\x04giga\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\f\n" +
 	"\n" +
 	"_self_addrB\a\n" +
 	"\x05_gigaJ\x04\b\x03\x10\x04J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
-	"\x10\vJ\x04\b\v\x10\fR\x13sei_giga_connectionR\tvalidatorR\x12validator_auth_keyR\x12validator_auth_sigR\aevm_rpcR\x0evalidator_authR\vevm_rpc_url\"\xa1\x02\n" +
-	"\rGigaHandshake\x12:\n" +
+	"\x10\vJ\x04\b\v\x10\fR\x13sei_giga_connectionR\tvalidatorR\x12validator_auth_keyR\x12validator_auth_sigR\aevm_rpcR\x0evalidator_authR\vevm_rpc_url\"\xa3\x02\n" +
+	"\x0fGigaHandshakeV2\x12:\n" +
 	"\tvalidator\x18\x01 \x01(\v2\x17.p2p.ValidatorHandshakeH\x00R\tvalidator\x88\x01\x01\x12H\n" +
 	"\x11expected_node_key\x18\x02 \x01(\v2\x17.autobahn.NodePublicKeyH\x01R\x0fexpectedNodeKey\x88\x01\x01\x12G\n" +
 	"\x12expected_validator\x18\x03 \x01(\v2\x13.autobahn.PublicKeyH\x02R\x11expectedValidator\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\f\n" +
@@ -566,8 +566,8 @@ var file_p2p_p2p_proto_goTypes = []any{
 	(*PacketMsg)(nil),          // 2: p2p.PacketMsg
 	(*Packet)(nil),             // 3: p2p.Packet
 	(*Preface)(nil),            // 4: p2p.Preface
-	(*Handshake)(nil),          // 5: p2p.Handshake
-	(*GigaHandshake)(nil),      // 6: p2p.GigaHandshake
+	(*HandshakeV2)(nil),        // 5: p2p.HandshakeV2
+	(*GigaHandshakeV2)(nil),    // 6: p2p.GigaHandshakeV2
 	(*ValidatorHandshake)(nil), // 7: p2p.ValidatorHandshake
 	(*pb.NodePublicKey)(nil),   // 8: autobahn.NodePublicKey
 	(*pb.PublicKey)(nil),       // 9: autobahn.PublicKey
@@ -577,11 +577,11 @@ var file_p2p_p2p_proto_depIdxs = []int32{
 	0,  // 0: p2p.Packet.packet_ping:type_name -> p2p.PacketPing
 	1,  // 1: p2p.Packet.packet_pong:type_name -> p2p.PacketPong
 	2,  // 2: p2p.Packet.packet_msg:type_name -> p2p.PacketMsg
-	8,  // 3: p2p.Handshake.node_auth_key:type_name -> autobahn.NodePublicKey
-	6,  // 4: p2p.Handshake.giga:type_name -> p2p.GigaHandshake
-	7,  // 5: p2p.GigaHandshake.validator:type_name -> p2p.ValidatorHandshake
-	8,  // 6: p2p.GigaHandshake.expected_node_key:type_name -> autobahn.NodePublicKey
-	9,  // 7: p2p.GigaHandshake.expected_validator:type_name -> autobahn.PublicKey
+	8,  // 3: p2p.HandshakeV2.node_auth_key:type_name -> autobahn.NodePublicKey
+	6,  // 4: p2p.HandshakeV2.giga:type_name -> p2p.GigaHandshakeV2
+	7,  // 5: p2p.GigaHandshakeV2.validator:type_name -> p2p.ValidatorHandshake
+	8,  // 6: p2p.GigaHandshakeV2.expected_node_key:type_name -> autobahn.NodePublicKey
+	9,  // 7: p2p.GigaHandshakeV2.expected_validator:type_name -> autobahn.PublicKey
 	10, // 8: p2p.ValidatorHandshake.auth:type_name -> autobahn.SignedChallenge
 	9,  // [9:9] is the sub-list for method output_type
 	9,  // [9:9] is the sub-list for method input_type

@@ -20,7 +20,7 @@ func addrNodeKey(rng utils.Rng) atypes.NodeSecretKey {
 func tamperedAddr(t *testing.T, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement], hostPort tcp.HostPort) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 	t.Helper()
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(ann)
-	raw.Msg.HostPort = tcp.HostPortConv.Encode(hostPort)
+	raw.Msg.Addr.HostPort = tcp.HostPortConv.Encode(hostPort)
 	out, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
 	return out
@@ -89,7 +89,7 @@ func TestValidatorAddrVerificationAcceptsValidatorSignedNodeKey(t *testing.T) {
 	require.NoError(t, verifyValidatorAddr(signed))
 
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(signed)
-	raw.Msg.NodeKey = atypes.NodePublicKeyConv.Encode(addrNodeKey(rng).Public())
+	raw.Msg.Addr.NodeKey = atypes.NodePublicKeyConv.Encode(addrNodeKey(rng).Public())
 	tampered, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
 	require.ErrorIs(t, verifyValidatorAddr(tampered), errValidatorAddrViolation)

@@ -5,14 +5,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
-
-// ValidatorAddr is a validator's node key and dial address.
-type ValidatorAddr struct {
-	NodeKey  NodePublicKey
-	HostPort tcp.HostPort
-}
 
 // ValidatorAddrAnnouncement is a validator's advertisement of where it can be dialed.
 type ValidatorAddrAnnouncement struct {
@@ -24,34 +17,26 @@ type ValidatorAddrAnnouncement struct {
 var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *pb.ValidatorAddrAnnouncement]{
 	Encode: func(m ValidatorAddrAnnouncement) *pb.ValidatorAddrAnnouncement {
 		return &pb.ValidatorAddrAnnouncement{
-			Version:  new(m.Version),
-			NodeKey:  NodePublicKeyConv.Encode(m.NodeKey),
-			HostPort: tcp.HostPortConv.Encode(m.HostPort),
+			Version: new(m.Version),
+			Addr:    ValidatorAddrConv.Encode(m.ValidatorAddr),
 		}
 	},
 	Decode: func(m *pb.ValidatorAddrAnnouncement) (ValidatorAddrAnnouncement, error) {
 		if m.Version == nil {
 			return ValidatorAddrAnnouncement{}, fmt.Errorf("version: missing")
 		}
-		key, err := NodePublicKeyConv.DecodeReq(m.NodeKey)
+		addr, err := ValidatorAddrConv.DecodeReq(m.Addr)
 		if err != nil {
-			return ValidatorAddrAnnouncement{}, fmt.Errorf("node_key: %w", err)
-		}
-		hostPort, err := tcp.HostPortConv.DecodeReq(m.HostPort)
-		if err != nil {
-			return ValidatorAddrAnnouncement{}, fmt.Errorf("host_port: %w", err)
+			return ValidatorAddrAnnouncement{}, fmt.Errorf("addr: %w", err)
 		}
 		return ValidatorAddrAnnouncement{
-			Version: *m.Version,
-			ValidatorAddr: ValidatorAddr{
-				NodeKey:  key,
-				HostPort: hostPort,
-			},
+			Version:       *m.Version,
+			ValidatorAddr: addr,
 		}, nil
 	},
 }
 
-// SignedValidatorAddrAnnouncementConv converts validator-signed address announcements.
+// SignedValidatorAddrAnnouncementConv is a protobuf converter for Signed[ValidatorAddrAnnouncement].
 var SignedValidatorAddrAnnouncementConv = protoutils.Conv[*Signed[ValidatorAddrAnnouncement], *pb.SignedValidatorAddrAnnouncement]{
 	Encode: func(m *Signed[ValidatorAddrAnnouncement]) *pb.SignedValidatorAddrAnnouncement {
 		return &pb.SignedValidatorAddrAnnouncement{
