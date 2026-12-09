@@ -416,8 +416,8 @@ body.
 - Node: `eth_chainId`, `net_version`, `net_peerCount`, which counts the nodes
   this node holds a Giga connection with, `web3_clientVersion`, which returns
   `Sei/<seid version>/<os>-<arch>/<go version>` (the regular RPC reports
-  `Geth/...`), and `eth_syncing`, which returns `false` while the node's head is
-  within 8 blocks of the highest finalized block it holds, and go-ethereum's
+  `Geth/...`), and `eth_syncing`, which returns `false` once the node's head has
+  reached the highest finalized block it holds, and go-ethereum's
   `startingBlock`, `currentBlock` and `highestBlock` otherwise.
 - Tracing: `debug_traceTransaction`, `debug_traceCall`,
   `debug_traceBlockByNumber`, and `debug_traceBlockByHash`, with

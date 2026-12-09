@@ -75,11 +75,10 @@ func TestSyncing(t *testing.T) {
 	}{
 		{name: "finalized blocks the node holds are all indexed", highest: 100, want: false},
 		{name: "head ahead of the finalized blocks the node holds", highest: 90, want: false},
-		{name: "head trails by the gap", highest: 100 + syncedBlockGap, want: false},
-		{name: "head trails by more than the gap", highest: 100 + syncedBlockGap + 1, want: &syncProgress{
+		{name: "head trails by one block", highest: 101, want: &syncProgress{
 			StartingBlock: 40,
 			CurrentBlock:  100,
-			HighestBlock:  hexutil.Uint64(100 + syncedBlockGap + 1),
+			HighestBlock:  101,
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,8 +103,8 @@ func TestSyncingEndToEnd(t *testing.T) {
 		highest int64
 		want    string
 	}{
-		{highest: 108, want: `false`},
-		{highest: 109, want: `{"startingBlock":"0x64","currentBlock":"0x64","highestBlock":"0x6d"}`},
+		{highest: 100, want: `false`},
+		{highest: 101, want: `{"startingBlock":"0x64","currentBlock":"0x64","highestBlock":"0x65"}`},
 	} {
 		backend := &testBackend{blockNumber: func() uint64 { return 100 }, highestFinalizedBlock: tc.highest}
 		handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)

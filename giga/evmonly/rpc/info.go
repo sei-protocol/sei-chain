@@ -32,10 +32,6 @@ const (
 	gasPriceSuggestionDenominator = 100
 )
 
-// syncedBlockGap is the most blocks the indexed head may trail the highest finalized block the
-// node holds while eth_syncing reports the node caught up.
-const syncedBlockGap = 8
-
 type infoAPI struct {
 	backend Backend
 	store   receiptdb.ReceiptStore
@@ -62,12 +58,12 @@ func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
 	return (*hexutil.Big)(new(big.Int).SetUint64(api.backend.EvmChainID()))
 }
 
-// Syncing returns false when the indexed head is within syncedBlockGap blocks of the highest
-// finalized block the node holds, and the node's sync progress otherwise.
+// Syncing returns false when the indexed head has reached the highest finalized block the node
+// holds, and the node's sync progress otherwise.
 func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 	current := committedHead(ctx, api.backend)
 	highest := api.backend.HighestFinalizedBlock()
-	if highest-current <= syncedBlockGap {
+	if current >= highest {
 		return false, nil
 	}
 	return &syncProgress{

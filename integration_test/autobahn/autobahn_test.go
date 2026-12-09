@@ -1322,7 +1322,7 @@ func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.
 			t.Fatalf("node %d net_peerCount = 0, want the Giga peers it exchanges blocks with", nodeIndex)
 		}
 
-		// A node under load may trail finalization by more than eth_syncing's gap.
+		// A node usually trails the highest finalized block it holds while it executes and indexes it.
 		if syncing := evmOnlyCall(t, ctx, client, nodeIndex, "eth_syncing"); string(syncing) != "false" {
 			var progress struct{ CurrentBlock, HighestBlock hexutil.Uint64 }
 			decodeEVMOnlyResult(t, nodeIndex, "eth_syncing", syncing, &progress)
