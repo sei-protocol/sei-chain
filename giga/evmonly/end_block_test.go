@@ -14,6 +14,7 @@ import (
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var (
@@ -97,8 +98,8 @@ func TestEndBlockerSeesTheBlockAndCommitsItsWrites(t *testing.T) {
 		endBlockRecorder{address: firstEndBlocker, payee: payee, pay: big.NewInt(5)},
 	)}
 	block := blockContext(big.NewInt(testChainID))
-	block.Time = 77
-	result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: [][]byte{tx0, tx1}})
+	block.UnixNano = 77_000_000_123
+	result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: []abevm.RawTx{tx0, tx1}})
 	require.NoError(t, err)
 	for _, tx := range result.Txs {
 		require.Equal(t, uint64(1), tx.Status)
@@ -123,7 +124,7 @@ func TestEndBlockerSeesTheBlockAndCommitsItsWrites(t *testing.T) {
 	state.ApplyChangeSet(result.ChangeSet)
 	require.Equal(t, big.NewInt(2), state.GetState(firstEndBlocker, observedSlot).Big())
 	require.Equal(t, big.NewInt(1), state.GetState(firstEndBlocker, blocksSlot).Big())
-	require.Equal(t, big.NewInt(77_000_000_000), state.GetState(firstEndBlocker, timeSlot).Big(), "the block time in nanoseconds")
+	require.Equal(t, big.NewInt(77_000_000_123), state.GetState(firstEndBlocker, timeSlot).Big(), "the block time in nanoseconds")
 	require.Equal(t, big.NewInt(15), state.GetBalance(payee))
 }
 
@@ -167,7 +168,7 @@ func TestPrecompileWriteGivesAnEmptyAccountARow(t *testing.T) {
 	}, firstEndBlocker)
 
 	result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: registry}, withTestState(state)).
-		ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(big.NewInt(testChainID)), Txs: [][]byte{tx}})
+		ExecuteBlock(t.Context(), BlockRequest{Context: blockContext(big.NewInt(testChainID)), Txs: []abevm.RawTx{tx}})
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), result.Txs[0].Status)
 
@@ -193,7 +194,7 @@ func TestFailedCallKeepsStorageAPrecompileWrote(t *testing.T) {
 		tx := signLegacyTxWithGasPrice(t, key, big.NewInt(testChainID), uint64(nonce), &to, big.NewInt(0), nil, 100_000, big.NewInt(1))
 		block.Number = uint64(nonce) + 1
 		result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: registry}, withTestState(state)).
-			ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: [][]byte{tx}})
+			ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: []abevm.RawTx{tx}})
 		require.NoError(t, err)
 		state.ApplyChangeSet(result.ChangeSet)
 	}
@@ -241,7 +242,7 @@ func TestEndBlockersRunInListedOrder(t *testing.T) {
 	)
 	result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: registry}, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
 		Context: blockContext(big.NewInt(testChainID)),
-		Txs:     [][]byte{tx},
+		Txs:     []abevm.RawTx{tx},
 	})
 	require.NoError(t, err)
 	state.ApplyChangeSet(result.ChangeSet)

@@ -5,11 +5,9 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/export"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -23,7 +21,7 @@ func TestEVMOnlyApplicationSimulatesAgainstCommittedState(t *testing.T) {
 	runtime := storeCode(slot, common.BytesToHash([]byte{0x22}))
 	deployRaw, sender, contractAddr := signedEVMOnlyCreateTx(t, evmOnlyTestChainID, initCode(runtime), 300_000)
 	_, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
-		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([][]byte{deployRaw})),
+		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{deployRaw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1, Time: time.Unix(1_700_000_001, 0)})
 	require.NoError(t, err)
@@ -95,8 +93,7 @@ func TestEVMOnlyApplicationSimulatesAgainstAPastBlock(t *testing.T) {
 		}
 	})
 
-	code := hexutil.Bytes(runtime)
-	withCode := abevm.CallOverrides{State: export.StateOverride{contract: {Code: &code}}}
+	withCode := codeOverride(contract, runtime)
 	for _, tc := range []struct {
 		name      string
 		header    abevm.BlockRef

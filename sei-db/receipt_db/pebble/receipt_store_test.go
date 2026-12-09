@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/eth/filters"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -169,21 +168,6 @@ func TestReceiptStorePebbleBackendBasic(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, r.TxHashHex, got.TxHashHex)
 
-	// The cache covers block 1 (just written via SetReceipts), so FilterLogs
-	// returns the cached log without hitting the pebble backend.
-	logs, err := store.FilterLogs(ctx, 1, 1, filters.FilterCriteria{
-		Addresses: []common.Address{addr},
-		Topics:    [][]common.Hash{{topic}},
-	}, nil)
-	require.ErrorIs(t, err, receiptdb.ErrRangeQueryNotSupported)
-	require.Empty(t, logs)
-}
-
-func TestFilterLogsRangeQueryNotSupported(t *testing.T) {
-	store, ctx, _ := setupReceiptStore(t)
-	// Pebble backend does not support range queries, so FilterLogs returns ErrRangeQueryNotSupported.
-	_, err := store.FilterLogs(ctx, 1, 10, filters.FilterCriteria{}, nil)
-	require.ErrorIs(t, err, receiptdb.ErrRangeQueryNotSupported)
 }
 
 func TestRecoverReceiptStoreReplaysChangelog(t *testing.T) {
@@ -260,12 +244,4 @@ func TestReceiptExternalPruningRejectedOnPebbleBackend(t *testing.T) {
 
 	_, err := pebble.NewReceiptStore(cfg, storetypes.NewKVStoreKey("evm"))
 	require.ErrorContains(t, err, "does not support external pruning")
-}
-
-func TestReceiptIteratorUnsupportedByPebble(t *testing.T) {
-	store, _, _ := setupReceiptStore(t)
-
-	it, err := store.IterateReceipts(0)
-	require.ErrorIs(t, err, receiptdb.ErrRangeQueryNotSupported)
-	require.Nil(t, it)
 }

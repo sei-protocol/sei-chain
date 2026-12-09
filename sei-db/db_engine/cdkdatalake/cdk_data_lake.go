@@ -5,17 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/sei-protocol/seilog"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"gocloud.dev/blob"
 
+	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 
 	// Importing a driver registers its bucket URL scheme. blob.OpenBucket() rejects a BucketURL whose scheme no
-	// imported driver has registered, so this list is the set of supported schemes: file://, mem:// and s3://.
-	// Supporting gs:// (GCS) or azblob:// (Azure) needs the matching import uncommented, which adds that cloud's
-	// SDK as a dependency.
+	// imported driver has registered, so this list is the set of supported schemes: file://, mem://, r2:// and
+	// s3://. Supporting gs:// (GCS) or azblob:// (Azure) needs the matching import uncommented, which adds that
+	// cloud's SDK as a dependency.
+	_ "github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake/r2blob"
 	_ "gocloud.dev/blob/fileblob"
 	_ "gocloud.dev/blob/memblob"
 	_ "gocloud.dev/blob/s3blob"
@@ -25,11 +30,11 @@ import (
 
 var logger = seilog.NewLogger("db", "db-engine", "cdkdatalake")
 
-var _ datalake.DataLake = (*cdkDataLake)(nil)
+var _ datalaketypes.DataLake = (*cdkDataLake)(nil)
 
-// cdkDataLake is a datalake.DataLake backed by a Go CDK blob bucket. Its datalake.DataLake methods run on their
-// callers' goroutines and hand every change to the store's control loop, a goroutine that owns the fields documented
-// as used only by it.
+// cdkDataLake is a datalaketypes.DataLake backed by a Go CDK blob bucket. Its datalaketypes.DataLake methods run on
+// their callers' goroutines and hand every change to the store's control loop, a goroutine that owns the fields
+// documented as used only by it.
 type cdkDataLake struct {
 	// The bucket named by the config. The control loop closes it when it exits.
 	bucket *blob.Bucket
@@ -83,6 +88,15 @@ type cdkDataLake struct {
 
 	// Writes the store's metadata and tracks which metadata is durable. Used only by the control loop.
 	metadataManager *metadataManager
+
+	// Labels every measurement for this store.
+	store metric.MeasurementOption
+
+	// Times how long producers wait for room on requests.
+	requestQueue *commonmetrics.QueueMeter
+
+	// Cancels the periodic metrics sampling started with the store.
+	metricsCancel context.CancelFunc
 }
 
 // NewCDKDataLake opens the store named storeName in the bucket named by config. Before returning, it finishes an
@@ -94,7 +108,7 @@ func NewCDKDataLake(
 	// If true, keys may be skipped. Must match the value the store was first opened with.
 	allowGaps bool,
 	config DataLakeConfig,
-) (datalake.DataLake, error) {
+) (datalaketypes.DataLake, error) {
 	lake, err := newCDKDataLake(ctx, storeName, allowGaps, config)
 	if err != nil {
 		return nil, fmt.Errorf("open data lake: %w", err)
@@ -111,16 +125,13 @@ func newCDKDataLake(
 	allowGaps bool,
 	config DataLakeConfig,
 ) (lake *cdkDataLake, err error) {
-	if err := config.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid config: %w", err)
-	}
 	if !storeNameRegex.MatchString(storeName) {
 		return nil, fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
 	}
 
-	bucket, err := blob.OpenBucket(ctx, config.BucketURL)
+	bucket, err := openBucket(ctx, config)
 	if err != nil {
-		return nil, fmt.Errorf("open bucket %q: %w", config.BucketURL, err)
+		return nil, fmt.Errorf("open the bucket of store %q: %w", storeName, err)
 	}
 	defer func() {
 		if err != nil {
@@ -139,7 +150,7 @@ func newCDKDataLake(
 	}()
 
 	// Recovery's writes run under ctx, so that ending ctx stops them.
-	recoveryWriter := newBucketWriter(ctx, storeBucket, config)
+	recoveryWriter := newBucketWriter(ctx, storeBucket, config, storeName)
 	defer recoveryWriter.Close()
 	state, err := recoverState(ctx, reader, recoveryWriter, allowGaps)
 	if err != nil {
@@ -160,13 +171,17 @@ func newCDKDataLake(
 	if key, _, ok := keys.PeekFront(); ok {
 		firstUnprunedKey = key
 	}
-	writer := newBucketWriter(context.Background(), storeBucket, config)
+	writer := newBucketWriter(context.Background(), storeBucket, config, storeName)
 	var deleter deleter
 	if metadata.AllowGaps() {
 		deleter = newGappedDeleter(writer, keys, metadata, state.danglingKeys)
 	} else {
 		deleter = newContiguousDeleter(writer, metadata)
 	}
+	store := storeAttrs(storeName)
+	requestQueue := commonmetrics.NewQueueMeter(
+		cdkDataLakeMeter, "datalake_request", attribute.String("store", storeName))
+	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	lake = &cdkDataLake{
 		bucket:                     bucket,
 		writer:                     writer,
@@ -183,12 +198,37 @@ func newCDKDataLake(
 		putOperations:              structures.NewDeque[*writeResult](),
 		metadataManager: newMetadataManager(
 			writer, deleter, config.MetadataWriteInterval, metadata),
+		store:         store,
+		requestQueue:  requestQueue,
+		metricsCancel: metricsCancel,
 	}
+	requestQueue.SampleDepth(metricsCtx, metricsSampleIntervalSeconds, func() int { return len(lake.requests) })
+	commonmetrics.StartPeriodicSampling(metricsCtx, metricsSampleIntervalSeconds, func() {
+		b := lake.bounds()
+		reportWatermarks(store, b.nextKey, b.watermark)
+		reportKeyCount(store, b.keyCount)
+	})
 	go lake.run()
 	return lake, nil
 }
 
-// Put writes value at key. See datalake.DataLake.
+// openBucket opens the bucket the config names. It refuses a disabled config and an invalid one. The caller closes
+// the bucket.
+func openBucket(ctx context.Context, config DataLakeConfig) (*blob.Bucket, error) {
+	if !config.Enabled {
+		return nil, errors.New("the data lake store is disabled")
+	}
+	if err := config.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+	bucket, err := blob.OpenBucket(ctx, config.BucketURL)
+	if err != nil {
+		return nil, fmt.Errorf("open bucket %q: %w", config.BucketURL, err)
+	}
+	return bucket, nil
+}
+
+// Put writes value at key. See datalaketypes.DataLake.
 func (s *cdkDataLake) Put(ctx context.Context, key uint64, value []byte) error {
 	if err := s.submitPut(ctx, &putRequest{key: key, value: value, reply: make(chan error, 1)}); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
@@ -196,15 +236,15 @@ func (s *cdkDataLake) Put(ctx context.Context, key uint64, value []byte) error {
 	return nil
 }
 
-// PutStream writes the bytes read from value at key. See datalake.DataLake.
-func (s *cdkDataLake) PutStream(ctx context.Context, key uint64, value datalake.DataLakeStream) error {
+// PutStream writes the bytes read from value at key. See datalaketypes.DataLake.
+func (s *cdkDataLake) PutStream(ctx context.Context, key uint64, value datalaketypes.DataLakeStream) error {
 	if err := s.submitPut(ctx, &putRequest{key: key, stream: value, reply: make(chan error, 1)}); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
 	}
 	return nil
 }
 
-// Get returns the value at key. See datalake.DataLake.
+// Get returns the value at key. See datalaketypes.DataLake.
 func (s *cdkDataLake) Get(ctx context.Context, key uint64) ([]byte, bool, error) {
 	present, err := s.lookup(ctx, key)
 	if err != nil {
@@ -220,7 +260,7 @@ func (s *cdkDataLake) Get(ctx context.Context, key uint64) ([]byte, bool, error)
 	return value, ok, nil
 }
 
-// GetStream returns a reader over the value at key. See datalake.DataLake.
+// GetStream returns a reader over the value at key. See datalaketypes.DataLake.
 func (s *cdkDataLake) GetStream(ctx context.Context, key uint64) (io.ReadCloser, bool, error) {
 	present, err := s.lookup(ctx, key)
 	if err != nil {
@@ -236,7 +276,7 @@ func (s *cdkDataLake) GetStream(ctx context.Context, key uint64) (io.ReadCloser,
 	return value, ok, nil
 }
 
-// Has reports whether key exists. See datalake.DataLake.
+// Has reports whether key exists. See datalaketypes.DataLake.
 func (s *cdkDataLake) Has(ctx context.Context, key uint64) (bool, error) {
 	present, err := s.lookup(ctx, key)
 	if err != nil {
@@ -252,7 +292,7 @@ func (s *cdkDataLake) Has(ctx context.Context, key uint64) (bool, error) {
 	return exists, nil
 }
 
-// Delete removes key. See datalake.DataLake.
+// Delete removes key. See datalaketypes.DataLake.
 func (s *cdkDataLake) Delete(ctx context.Context, key uint64) error {
 	request := &deleteRequest{key: key, reply: make(chan error, 1)}
 	if err := s.send(ctx, request); err != nil {
@@ -268,7 +308,7 @@ func (s *cdkDataLake) Delete(ctx context.Context, key uint64) error {
 	return nil
 }
 
-// PruneBelow removes every key below key. See datalake.DataLake.
+// PruneBelow removes every key below key. See datalaketypes.DataLake.
 func (s *cdkDataLake) PruneBelow(ctx context.Context, key uint64) error {
 	request := &pruneRequest{key: key, reply: make(chan error, 1)}
 	if err := s.send(ctx, request); err != nil {
@@ -284,24 +324,24 @@ func (s *cdkDataLake) PruneBelow(ctx context.Context, key uint64) error {
 	return nil
 }
 
-// GetDurableWatermark returns the durable watermark. See datalake.DataLake.
+// GetDurableWatermark returns the durable watermark. See datalaketypes.DataLake.
 func (s *cdkDataLake) GetDurableWatermark() uint64 {
 	return s.bounds().watermark
 }
 
-// GetDeletionWatermark returns the lowest key whose object may still exist. See datalake.DataLake.
+// GetDeletionWatermark returns the lowest key whose object may still exist. See datalaketypes.DataLake.
 func (s *cdkDataLake) GetDeletionWatermark() uint64 {
 	return s.bounds().deletionWatermark
 }
 
-// GetFirstKey returns the lowest key in the store. See datalake.DataLake.
+// GetFirstKey returns the lowest key in the store. See datalaketypes.DataLake.
 func (s *cdkDataLake) GetFirstKey() (uint64, bool) {
 	bounds := s.bounds()
 	return bounds.firstKey, bounds.firstKeyOK
 }
 
 // Flush blocks until every write accepted before the call is crash durable and its changes to the backing store are
-// complete. See datalake.DataLake.
+// complete. See datalaketypes.DataLake.
 func (s *cdkDataLake) Flush(ctx context.Context) error {
 	request := &flushRequest{reply: make(chan struct{}, 1)}
 	if err := s.send(ctx, request); err != nil {
@@ -313,13 +353,13 @@ func (s *cdkDataLake) Flush(ctx context.Context) error {
 	return nil
 }
 
-// Iterator returns an iterator over the keys below the durable watermark. See datalake.DataLake.
+// Iterator returns an iterator over the keys below the durable watermark. See datalaketypes.DataLake.
 func (s *cdkDataLake) Iterator(
 	ctx context.Context,
 	startKey uint64,
 	prefetchValues bool,
 	reverse bool,
-) (datalake.DataLakeIterator, error) {
+) (datalaketypes.DataLakeIterator, error) {
 	request := &iteratorRequest{reply: make(chan keyTopology, 1)}
 	if err := s.send(ctx, request); err != nil {
 		return nil, fmt.Errorf("create iterator: %w", err)
@@ -346,12 +386,17 @@ func (s *cdkDataLake) Close() error {
 	// The send fails only once the control loop has exited, which the wait below covers.
 	_ = s.send(context.Background(), &closeRequest{})
 	<-s.done
+	if s.metricsCancel != nil {
+		s.metricsCancel()
+	}
 	return s.closeErr
 }
 
 // submitPut hands request to the control loop and returns its outcome. It closes request.stream if the put is never
 // queued, or if the control loop stops without handling it.
 func (s *cdkDataLake) submitPut(ctx context.Context, request *putRequest) error {
+	started := time.Now()
+	defer func() { recordPutCall(s.store, time.Since(started)) }()
 	if err := s.send(ctx, request); err != nil {
 		if request.stream != nil {
 			_ = request.stream.Close()
@@ -402,7 +447,7 @@ func (s *cdkDataLake) lookup(ctx context.Context, key uint64) (bool, error) {
 	return present, nil
 }
 
-// bounds returns the durable watermark and the first key, or zero bounds once the control loop has exited.
+// bounds returns the store's watermarks, first key and key count, or zero bounds once the control loop has exited.
 func (s *cdkDataLake) bounds() storeBounds {
 	request := &boundsRequest{reply: make(chan storeBounds, 1)}
 	if err := s.send(context.Background(), request); err != nil {
@@ -418,13 +463,31 @@ func (s *cdkDataLake) bounds() storeBounds {
 // send queues request for the control loop.
 func (s *cdkDataLake) send(ctx context.Context, request any) error {
 	select {
+	case <-s.done:
+		return s.stoppedError()
+	default:
+	}
+	select {
 	case s.requests <- request:
 		return nil
 	case <-s.done:
 		return s.stoppedError()
-	case <-ctx.Done():
-		return fmt.Errorf("wait for the control loop: %w", ctx.Err())
+	default:
 	}
+	// The buffer is full: time how long the caller waits for room.
+	return s.requestQueue.SendVia(
+		func() bool { return false },
+		func() error {
+			select {
+			case s.requests <- request:
+				return nil
+			case <-s.done:
+				return s.stoppedError()
+			case <-ctx.Done():
+				return fmt.Errorf("wait for the control loop: %w", ctx.Err())
+			}
+		},
+	)
 }
 
 // stoppedError describes why the control loop has exited. It may be called only once done is closed.

@@ -5,7 +5,11 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
+	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 )
 
 var _ objectDeleter = (*bucketWriter)(nil)
@@ -39,12 +43,20 @@ type bucketWriter struct {
 
 	// Receives a value when a write finishes, unless it already holds one.
 	finished chan struct{}
+
+	// Times how long producers wait for room on queue.
+	queueMeter *commonmetrics.QueueMeter
+
+	// Labels the writer's measurements with its store.
+	store metric.MeasurementOption
 }
 
 // newBucketWriter returns a writer whose writes run under ctx, with config.WriterCount goroutines and room for
-// config.WorkBufferSize writes waiting for one.
-func newBucketWriter(ctx context.Context, storeBucket *storeBucket, config DataLakeConfig) *bucketWriter {
+// config.WorkBufferSize writes waiting for one. storeName labels the writer's metrics.
+func newBucketWriter(ctx context.Context, storeBucket *storeBucket, config DataLakeConfig, storeName string) *bucketWriter {
 	ctx, cancel := context.WithCancel(ctx)
+	queueMeter := commonmetrics.NewQueueMeter(
+		cdkDataLakeMeter, "datalake_writer", attribute.String("store", storeName))
 	w := &bucketWriter{
 		storeBucket:  storeBucket,
 		config:       config,
@@ -53,6 +65,8 @@ func newBucketWriter(ctx context.Context, storeBucket *storeBucket, config DataL
 		cancel:       cancel,
 		firstFailure: make(chan error, 1),
 		finished:     make(chan struct{}, 1),
+		queueMeter:   queueMeter,
+		store:        storeAttrs(storeName),
 	}
 	for range config.WriterCount {
 		w.goroutineCount.Add(1)
@@ -61,6 +75,7 @@ func newBucketWriter(ctx context.Context, storeBucket *storeBucket, config DataL
 			w.writerGoroutine()
 		}()
 	}
+	queueMeter.SampleDepth(ctx, metricsSampleIntervalSeconds, func() int { return len(w.queue) })
 	return w
 }
 
@@ -72,9 +87,9 @@ func (w *bucketWriter) Put(key uint64, value []byte) *writeResult {
 }
 
 // PutStream writes the bytes read from stream at key. The writer closes stream when the write finishes.
-func (w *bucketWriter) PutStream(key uint64, stream datalake.DataLakeStream) *writeResult {
+func (w *bucketWriter) PutStream(key uint64, stream datalaketypes.DataLakeStream) *writeResult {
 	result := newWriteResult(key)
-	w.submit(&streamPutWrite{key: key, stream: stream, result: result})
+	w.submit(&streamPutWrite{key: key, stream: newDataObjectPutStream(stream), result: result})
 	return result
 }
 
@@ -123,7 +138,7 @@ func (w *bucketWriter) Close() {
 // submit queues write for a writer goroutine, waiting while the queue is full.
 func (w *bucketWriter) submit(write any) {
 	w.unfinished.Add(1)
-	w.queue <- write
+	commonmetrics.Send(w.queueMeter, w.queue, write)
 }
 
 // writerGoroutine finishes queued writes until the writer is closed, failing without performing them once the
@@ -176,8 +191,13 @@ func (w *bucketWriter) abandon(write any) {
 
 // performPut writes write.value at write.key.
 func (w *bucketWriter) performPut(write *putWrite) error {
+	object := SerializeDataObject(write.value)
 	for retries := 0; ; retries++ {
-		err := w.storeBucket.Put(w.ctx, write.key, write.value)
+		err := w.storeBucket.Put(w.ctx, write.key, object)
+		if err == nil {
+			recordBytesWritten(w.store, int64(len(object)))
+			return nil
+		}
 		retry, failure := w.retryAfter(fmt.Sprintf("put of key %d", write.key), err, retries)
 		if !retry {
 			return failure
@@ -189,7 +209,11 @@ func (w *bucketWriter) performPut(write *putWrite) error {
 // retried.
 func (w *bucketWriter) performStreamPut(write *streamPutWrite) error {
 	for retries := 0; ; retries++ {
-		streamFailed, err := w.storeBucket.PutStream(w.ctx, write.key, write.stream, retries > 0)
+		written, streamFailed, err := w.storeBucket.PutStream(w.ctx, write.key, write.stream, retries > 0)
+		if err == nil {
+			recordBytesWritten(w.store, written)
+			return nil
+		}
 		description := fmt.Sprintf("stream put of key %d", write.key)
 		if streamFailed {
 			return fmt.Errorf("%s failed after %d retries: %w", description, retries, err)

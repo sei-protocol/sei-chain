@@ -39,8 +39,7 @@ func withIndex(t *testing.T, dir string, edit func(index dbtypes.KeyValueDB)) {
 // openStore opens the store at dir, closing it when the test ends.
 func openStore(t *testing.T, dir string) *littReceiptStore {
 	t.Helper()
-	_, storeKey := newTestContext()
-	store, err := NewReceiptStore(littIdxCfg(dir), storeKey)
+	store, err := NewReceiptStore(littIdxCfg(dir))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	return store.(*littReceiptStore)
@@ -56,7 +55,7 @@ func requireStoredRange(t *testing.T, dir string, lowest, highest uint64) {
 }
 
 // replayAndRequireEachBlockOnce writes blocks [from, through], then checks that every block in
-// [1, through] has block stats and is returned exactly once by GetReceipt, FilterLogs and IterateReceipts.
+// [1, through] has block stats and is returned exactly once by GetReceipt, FilterLogs and GetBlockReceipts.
 func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, through uint64) {
 	t.Helper()
 	ctx, _ := newTestContext()
@@ -85,19 +84,14 @@ func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, thro
 	}
 	require.Equal(t, want, logBlocks)
 
-	it, err := s.IterateReceipts(1)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, it.Close()) }()
-	var walked []uint64
-	for {
-		ok, err := it.Next()
-		require.NoError(t, err)
-		if !ok {
-			break
-		}
-		walked = append(walked, it.BlockNumber())
+	for block := uint64(1); block <= through; block++ {
+		found, err := s.GetBlockReceipts(block)
+		require.NoErrorf(t, err, "block %d", block)
+		records, ok := found.Get()
+		require.Truef(t, ok, "block %d must be stored", block)
+		require.Lenf(t, records, 1, "block %d must hold its receipt once", block)
+		require.Equal(t, crashRecord(block).TxHash, records[0].TxHash)
 	}
-	require.Equal(t, want, walked, "a walk must visit every block once, in order")
 }
 
 // When the index lost commits that litt kept, recovery deletes those receipts from litt. Otherwise
@@ -232,12 +226,12 @@ func TestPruneAfterBelowTheRetentionFloorCompletesAfterAnInterruption(t *testing
 	require.Equal(t, int64(3), s.EarliestVersion())
 }
 
-// A write for a block below the head is refused, so the newest part in litt is always the highest block.
+// A write for a block below the head is refused, so the newest block in LittDB is always the highest one.
 func TestWriteRefusesABlockBelowTheHead(t *testing.T) {
 	cfg := littIdxCfg(t.TempDir())
 	cfg.AsyncWriteBuffer = 0
-	ctx, storeKey := newTestContext()
-	store, err := NewReceiptStore(cfg, storeKey)
+	ctx, _ := newTestContext()
+	store, err := NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -249,25 +243,25 @@ func TestWriteRefusesABlockBelowTheHead(t *testing.T) {
 	require.ErrorContains(t, err, "below the store's head 2")
 }
 
-// A write to a block above the head that already has a part in litt is refused, leaving the head and
-// litt unchanged.
-func TestWriteRefusesAnOrphanedPartAboveTheHead(t *testing.T) {
+// A write to a block above the head that is already in LittDB is refused, leaving the head and LittDB
+// unchanged.
+func TestWriteRefusesAnOrphanedBlockAboveTheHead(t *testing.T) {
 	cfg := littIdxCfg(t.TempDir())
 	cfg.AsyncWriteBuffer = 0
-	ctx, storeKey := newTestContext()
-	store, err := NewReceiptStore(cfg, storeKey)
+	ctx, _ := newTestContext()
+	store, err := NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	s := store.(*littReceiptStore)
 
 	require.NoError(t, s.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{crashRecord(1)}))
-	require.NoError(t, s.receipts.Put(littPartKey(2, 0), []byte{}))
+	require.NoError(t, s.receipts.Put(littBlockKey(2), []byte{}))
 
 	err = s.SetReceipts(ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{crashRecord(2)})
 	require.ErrorContains(t, err, "above the store's head 1")
 	require.Equal(t, int64(1), s.LatestVersion())
 
-	exists, err := s.receipts.Exists(littPartKey(2, 1))
+	exists, err := s.receipts.Exists(blockTxHashesKey(2))
 	require.NoError(t, err)
-	require.False(t, exists, "a refused write must not append a second part")
+	require.False(t, exists, "a refused write must not write the block")
 }

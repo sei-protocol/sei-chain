@@ -78,8 +78,9 @@ func (x *Service) clientStreamAppQCs(ctx context.Context, c rpc.Client[API]) err
 		return fmt.Errorf("client.StreamAppQCs(): %w", err)
 	}
 	defer stream.Close()
+	next := x.data.NextAppQC()
 	if err := stream.Send(ctx, StreamAppQCsReqConv.Encode(&StreamAppQCsReq{
-		NextBlock: x.data.NextAppQC(),
+		NextBlock: next,
 	})); err != nil {
 		recordFetch(ctx, resAppQC, "send")
 		return err
@@ -96,6 +97,13 @@ func (x *Service) clientStreamAppQCs(ctx context.Context, c rpc.Client[API]) err
 			return fmt.Errorf("StreamAppQCsRespConv.Decode(): %w", err)
 		}
 		Global.votesReceivedAt(qcApp).Add(1)
+		// A correct peer sends the requested height or a higher one first, and then only higher heights.
+		h := appQC.Proposal().Height()
+		if h < next {
+			recordFetch(ctx, resAppQC, "out_of_order")
+			return fmt.Errorf("appQC.Proposal().Height() = %v, want >= %v: %w", h, next, types.ErrUnexpectedHeight)
+		}
+		next = h + 1
 		if err := x.data.PushAppQC(ctx, appQC); err != nil {
 			recordFetch(ctx, resAppQC, "process")
 			return fmt.Errorf("s.PushFirstCommitQC(): %w", err)

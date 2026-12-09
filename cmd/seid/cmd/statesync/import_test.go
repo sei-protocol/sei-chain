@@ -55,7 +55,7 @@ func TestImportInstallsTheLayoutOfAStoreAtThatHeight(t *testing.T) {
 	requireCurrent(t, tg.layout.FlatKVDir, snapshot)
 	requireNoLockFile(t, filepath.Join(tg.layout.FlatKVDir, snapshot))
 
-	cfg, err := node.FlatKVConfig(tg.layout, tg.mode, tg.storage, tg.genDoc)
+	cfg, err := node.FlatKVConfig(tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID)
 	require.NoError(t, err)
 	s, err := flatkv.OpenLiveStateDB(t.Context(), cfg)
 	require.NoError(t, err)
@@ -213,7 +213,7 @@ func TestRewriteAcceptsAnArchiveOfAnOlderPebbleFormat(t *testing.T) {
 	m.PebbleFormatMajorVersion = pebbledb.FormatMajorVersion - 1
 	require.GreaterOrEqual(t, m.PebbleFormatMajorVersion, pebble.FormatMinSupported)
 	tg := freshHome(t)
-	flatKV, err := node.FlatKVConfig(tg.layout, tg.mode, tg.storage, tg.genDoc)
+	flatKV, err := node.FlatKVConfig(tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID)
 	require.NoError(t, err)
 
 	checkpoint, err := rewriteCheckpoint(t.Context(), staged, m, flatKV, filepath.Join(t.TempDir(), "flatkv"))
@@ -503,7 +503,7 @@ func TestResolveSourceRejects(t *testing.T) {
 		"s3 with empty key":        {from: "s3://bucket/", want: errNotS3URL},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := resolveSource(t.Context(), tg, tc.from, tc.height, tc.region)
+			_, err := resolveSource(t.Context(), tg, tc.from, tc.height, tc.region, io.Discard)
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
@@ -516,7 +516,7 @@ func TestResolveSourceReadsALocalFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, p.archive(t, testChainID, height), 0o600))
 	tg := freshHome(t)
 
-	src, err := resolveSource(t.Context(), tg, path, 0, "")
+	src, err := resolveSource(t.Context(), tg, path, 0, "", io.Discard)
 	require.NoError(t, err)
 	require.NoError(t, runImport(t.Context(), tg, src, io.Discard))
 

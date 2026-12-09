@@ -5,24 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
-	tmbytes "github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 // maxInboundFullnodePeers caps GigaRouterCommonConfig.MaxInboundFullnodePeers.
@@ -37,7 +33,8 @@ var errGigaMembershipChanged = errors.New("inbound giga peer changed committee m
 // is refused because inboundFullnodeCap is already reached.
 var errInboundFullnodeLimit = errors.New("inbound fullnode peer limit reached")
 
-type gigaRouterCommon struct {
+// GigaRouterCommon provides shared Autobahn networking and EVM RPC services.
+type GigaRouterCommon struct {
 	cfg             *GigaRouterCommonConfig
 	key             NodeSecretKey
 	data            *data.State
@@ -46,10 +43,15 @@ type gigaRouterCommon struct {
 	poolInCommittee *giga.Pool[atypes.PublicKey, rpc.Server[giga.API]]
 	poolOut         *giga.Pool[atypes.PublicKey, rpc.Client[giga.API]]
 	proxies         utils.RWMutex[map[atypes.PublicKey]*ethrpc.Client]
-	app             *abevm.Proxy
-	signer          *abevm.Signer
-	gigaSpec        gigaHandshakeSpec
-	selfAddr        utils.Option[NodeAddress]
+	// laneRings returns the laneRing that evmProxy uses for each committee. It is
+	// None on a validator, which admits every EVM tx into its own mempool.
+	laneRings      utils.Option[*laneRingCache]
+	validatorKey   utils.Option[atypes.PublicKey]
+	mempool        utils.Option[*producer.State]
+	signer         *abevm.Signer
+	gigaSpec       gigaHandshakeSpec
+	selfAddr       utils.Option[NodeAddress]
+	validatorAddrs *giga.ValidatorAddrs
 
 	// inboundFullnodeCount tracks inbound connections currently served the
 	// block-sync subset. Persistent and block-sync peers do not consume it.
@@ -57,41 +59,32 @@ type gigaRouterCommon struct {
 	inboundFullnodeCap   int64
 }
 
-// CheckTx checks a transaction for admission without inserting it into the mempool.
-func (r *gigaRouterCommon) CheckTx(raw []byte) (abevm.EvmTx, abevm.AdmittedTx, error) {
-	return abevm.CheckTx(r.app, r.signer, raw)
+// Common returns the shared router services.
+func (r *GigaRouterCommon) Common() *GigaRouterCommon { return r }
+
+// PeerCount returns the number of remote nodes this node holds a Giga connection with: each committee
+// member other than this validator, dialled or dialling in, and each other node dialling in.
+func (r *GigaRouterCommon) PeerCount() int {
+	members := map[atypes.PublicKey]struct{}{}
+	for _, member := range r.poolOut.Keys() {
+		members[member] = struct{}{}
+	}
+	for _, member := range r.poolInCommittee.Keys() {
+		members[member] = struct{}{}
+	}
+	if self, ok := r.validatorKey.Get(); ok {
+		// A validator dials itself as a committee member.
+		delete(members, self)
+	}
+	return len(members) + len(r.poolIn.Keys())
 }
 
-// RememberEvmSender records a verified sender for local admission.
-func (r *gigaRouterCommon) RememberEvmSender(hash common.Hash, sender common.Address) {
-	r.signer.Remember(hash, sender)
-}
-
-// ForgetEvmSender removes the cached sender for hash.
-func (r *gigaRouterCommon) ForgetEvmSender(hash common.Hash) {
-	r.signer.Forget(hash)
-}
-
-func (r *gigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpec {
+func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpec {
 	spec.Giga = utils.Some(r.gigaSpec)
 	if r.selfAddr.IsPresent() {
 		spec.SelfAddr = r.selfAddr
 	}
 	return spec
-}
-
-// genesisCommittee returns the committee epochs 0 and 1 start from: every
-// address-book validator with weight 1.
-func genesisCommittee(validatorAddrs map[atypes.PublicKey]GigaNodeAddr) (*atypes.Committee, error) {
-	weights := make(map[atypes.PublicKey]uint64, len(validatorAddrs))
-	for k := range validatorAddrs {
-		weights[k] = 1
-	}
-	committee, err := atypes.NewCommittee(weights)
-	if err != nil {
-		return nil, fmt.Errorf("genesis committee: %w", err)
-	}
-	return committee, nil
 }
 
 // BuildDataState validates the common config and returns an initialised data.State backed by
@@ -106,7 +99,7 @@ func BuildDataState(
 	app *abevm.Proxy,
 	genesisTimestamp time.Time,
 ) (*data.State, error) {
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.Verify(); err != nil {
 		return nil, err
 	}
 	ds, err := data.NewState(&data.Config{App: app, GenesisTimestamp: genesisTimestamp}, blockStore)
@@ -116,111 +109,10 @@ func BuildDataState(
 	return ds, nil
 }
 
-// Validate returns an error when cfg cannot back a data.State.
-func (cfg *GigaRouterCommonConfig) Validate() error {
-	if cfg.GenDoc.InitialHeight < 1 {
-		return fmt.Errorf("GenDoc.InitialHeight = %v, want >=1", cfg.GenDoc.InitialHeight)
-	}
-	if cfg.DialInterval <= 0 {
-		return fmt.Errorf("GigaRouterCommonConfig.DialInterval = %v, want > 0", cfg.DialInterval)
-	}
-	if cfg.MaxInboundFullnodePeers < 0 || cfg.MaxInboundFullnodePeers > maxInboundFullnodePeers {
-		return fmt.Errorf("GigaRouterCommonConfig.MaxInboundFullnodePeers = %v, want 0..%v", cfg.MaxInboundFullnodePeers, maxInboundFullnodePeers)
-	}
-	if cfg.PersistentStateDir == "" {
-		return errors.New("GigaRouterCommonConfig.PersistentStateDir is required")
-	}
-	if cfg.AppHashBuilder == nil {
-		return errors.New("GigaRouterCommonConfig.AppHashBuilder is required")
-	}
-	return nil
-}
-
-func (r *gigaRouterCommon) LastCommittedHeight() int64 {
-	return r.app.LastBlockHeight()
-}
-
-// MaxGasEstimatedPerBlock reflects the network-wide block gas budget. Both
-// roles ultimately resolve to genDoc.ConsensusParams.Block.MaxGas — the
-// validator's producer.Config.MaxGasEstimatedPerBlock is also sourced from
-// it at setup time, so read directly from genDoc here and skip the cache.
-func (r *gigaRouterCommon) MaxGasEstimatedPerBlock() uint64 {
-	return r.cfg.GenDoc.ConsensusParams.Block.MaxGasUint64()
-}
-
-// BlockByNumber returns the finalized SuperBlock at road n as a CometBFT ResultBlock.
-// Its hash, height, timestamp, and transactions match the block passed to FinalizeBlock.
-func (r *gigaRouterCommon) BlockByNumber(ctx context.Context, n atypes.RoadHeight) (*coretypes.ResultBlock, error) {
-	gb, err := r.data.SuperBlock(ctx, n)
-	if err != nil {
-		// Map Autobahn's pruning sentinel to CometBFT's, so callers
-		// (env.Block, evmrpc, ops tooling) get the same error type they
-		// already handle on the CometBFT path. base is None because the
-		// active lower bound lives in BlockStore's prune watermark (internal
-		// to the store); both call sites format through the same helper.
-		if errors.Is(err, atypes.ErrPruned) {
-			return nil, coretypes.WrapErrHeightNotAvailable(utils.Clamp[int64](n), utils.None[int64]())
-		}
-		return nil, fmt.Errorf("data.SuperBlock(%v): %w", n, err)
-	}
-	return r.translateSuperBlock(gb), nil
-}
-
-// BlockByHash returns a finalized SuperBlock as a CometBFT ResultBlock.
-// Unknown hashes return an empty ResultBlock with no error.
-func (r *gigaRouterCommon) BlockByHash(ctx context.Context, hash common.Hash) (*coretypes.ResultBlock, error) {
-	opt, err := r.data.SuperBlockByHash(atypes.RoadBlockHeaderHash(hash))
-	if err != nil {
-		return nil, fmt.Errorf("data.SuperBlockByHash: %w", err)
-	}
-	gb, ok := opt.Get()
-	if !ok {
-		return &coretypes.ResultBlock{}, nil
-	}
-	return r.translateSuperBlock(gb), nil
-}
-
-// translateSuperBlock converts a SuperBlock to the CometBFT result used by block RPCs.
-// LastBlockID holds the parent hash of the SuperBlock, and is empty for the first road block.
-// LastCommit has empty Signatures, matching executeBlock's empty CommitInfo.
-func (r *gigaRouterCommon) translateSuperBlock(gb *atypes.SuperBlock) *coretypes.ResultBlock {
-	srcTxs := gb.Txs
-	tmTxs := make(types.Txs, len(srcTxs))
-	for i, tx := range srcTxs {
-		tmTxs[i] = tx
-	}
-	h := common.Hash(gb.Hash)
-	var lastBlockID types.BlockID
-	if parent, ok := gb.ParentHash.Get(); ok {
-		lastBlockID.Hash = tmbytes.HexBytes(common.Hash(parent).Bytes())
-	}
-	return &coretypes.ResultBlock{
-		BlockID: types.BlockID{Hash: tmbytes.HexBytes(h.Bytes())},
-		Block: &types.Block{
-			Header: types.Header{
-				ChainID: r.cfg.GenDoc.ChainID,
-				// Clamp accepts any constraints.Integer for From, so
-				// gb.Height (a typed uint64) goes in directly — no
-				// intermediate uint64() conversion needed.
-				Height:      utils.Clamp[int64](gb.Height),
-				Time:        gb.Timestamp,
-				LastBlockID: lastBlockID,
-			},
-			Data: types.Data{Txs: tmTxs},
-			// Autobahn does not feed per-validator votes into the app. Filling N
-			// absent signatures would make trace replay's BeginBlock bump
-			// missed-block counters and diverge from production. ToReqBeginBlock
-			// skips the per-validator loop when Signatures is empty, so empty
-			// Votes flow into distribution/slashing on both paths.
-			LastCommit: &types.Commit{},
-		},
-	}
-}
-
 // runPushAppHashes pushes the app hash of each executed block to the data layer,
 // in road order from its next app proposal. It waits on the app hash builder for
 // each one, so it never runs ahead of execution.
-func (r *gigaRouterCommon) runPushAppHashes(ctx context.Context) error {
+func (r *GigaRouterCommon) runPushAppHashes(ctx context.Context) error {
 	for n := r.data.NextAppProposal(); ; n++ {
 		entry, err := r.cfg.AppHashBuilder.GetAppHash(ctx, uint64(n))
 		if err != nil {
@@ -234,7 +126,7 @@ func (r *gigaRouterCommon) runPushAppHashes(ctx context.Context) error {
 }
 
 // runEvmProxy maintains an EVM RPC client for the lifetime of its Giga connection.
-func (r *gigaRouterCommon) runEvmProxy(ctx context.Context, validator validatorHandshake) error {
+func (r *GigaRouterCommon) runEvmProxy(ctx context.Context, validator validatorHandshake) error {
 	if !r.cfg.AllowLocalAddrs && utils.IsLoopbackOrLinkLocalURL(validator.EVMRPC) {
 		logger.Error("committee member advertised an unroutable EVM RPC; not learning its address",
 			"validator", validator.auth.Key(), "evmRPC", validator.EVMRPC.String())
@@ -279,16 +171,16 @@ func RestoreProofFile(psd string) string {
 }
 
 // dialAndRunConn dials a peer, handshakes as a SeiGiga connection,
-// registers the rpc client in poolOut, and runs runClient for the
-// connection's lifetime. It verifies the p2p node key against the selected
-// address, requires a validator claim for expectedValidatorKey, and registers
-// the client under that validator.
-func (r *gigaRouterCommon) dialAndRunConn(
+// registers the rpc client in poolOut, and runs runClient with the peer's
+// validator handshake for the connection's lifetime. It verifies the p2p node
+// key against the selected address, requires a validator claim for
+// expectedValidatorKey, and registers the client under that validator.
+func (r *GigaRouterCommon) dialAndRunConn(
 	ctx context.Context,
 	expectedValidatorKey atypes.PublicKey,
 	expectedNodeKey NodePublicKey,
 	hp tcp.HostPort,
-	runClient func(ctx context.Context, client rpc.Client[giga.API]) error,
+	runClient func(ctx context.Context, client rpc.Client[giga.API], validator validatorHandshake) error,
 ) error {
 	addrs, err := hp.Resolve(ctx)
 	if err != nil {
@@ -304,11 +196,14 @@ func (r *gigaRouterCommon) dialAndRunConn(
 		}
 		s.SpawnBg(func() error { return tcpConn.Run(ctx) })
 		hConn, err := utils.WithOptTimeout1(ctx, r.cfg.HandshakeTimeout, func(ctx context.Context) (*handshakedConn, error) {
+			gigaSpec := r.gigaSpec
+			gigaSpec.ExpectedNodeKey = utils.Some(expectedNodeKey)
+			gigaSpec.ExpectedValidator = utils.Some(expectedValidatorKey)
 			return handshake(ctx, tcpConn, handshakeSpec{
 				NodeKey:  r.key,
 				IsServer: false,
 				SelfAddr: r.selfAddr,
-				Giga:     utils.Some(r.gigaSpec),
+				Giga:     utils.Some(gigaSpec),
 			})
 		})
 		if err != nil {
@@ -333,11 +228,10 @@ func (r *gigaRouterCommon) dialAndRunConn(
 		return r.poolOut.InsertAndRun(ctx, expectedValidatorKey, client, func(ctx context.Context) error {
 			return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 				s.Spawn(func() error { return client.Run(ctx, hConn.conn) })
-				s.Spawn(func() error { return r.runEvmProxy(ctx, validator) })
 				Global.gigaNewConnsAt("out").Add(1)
 				Global.gigaConnsAt("out").Add(1)
 				defer Global.gigaConnsAt("out").Add(-1)
-				return runClient(ctx, client)
+				return runClient(ctx, client, validator)
 			})
 		})
 	})
@@ -346,77 +240,57 @@ func (r *gigaRouterCommon) dialAndRunConn(
 // committeeMemberTask is work for one reachable committee member. It must run
 // until ctx is cancelled; otherwise it is not restarted while the member stays
 // in the committee.
-type committeeMemberTask func(ctx context.Context, validator atypes.PublicKey, addr GigaNodeAddr) error
+type committeeMemberTask func(ctx context.Context, validator atypes.PublicKey, addr atypes.ValidatorAddr) error
 
-// memberSession is a committee member's cancellable task session.
-type memberSession struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	addr   GigaNodeAddr
+// validatorAddr returns the dial address of a validator: the configured address if its node is a
+// persistent peer, otherwise the gossiped address, otherwise the configured address.
+func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (atypes.ValidatorAddr, bool) {
+	configured, hasConfigured := r.cfg.ValidatorAddrs[validator]
+	if hasConfigured {
+		// The operator pinned a persistent peer by node ID, so its address stands even when the
+		// validator announces another.
+		if _, persistent := r.cfg.PersistentPeerIDs[giga.NodeIDOf(configured.NodeKey)]; persistent {
+			return configured, true
+		}
+	}
+	if addr, ok := r.validatorAddrs.Addr(validator); ok {
+		return atypes.ValidatorAddr{NodeKey: addr.NodeKey, HostPort: addr.HostPort}, true
+	}
+	return configured, hasConfigured
 }
 
-// validatorAddr returns the configured address for a validator.
-func (r *gigaRouterCommon) validatorAddr(validator atypes.PublicKey) (GigaNodeAddr, bool) {
-	addr, ok := r.cfg.ValidatorAddrs[validator]
-	return addr, ok
+// memberEpochs returns the epochs of anchor whose members runPerCommitteeMember serves.
+func memberEpochs(anchor data.Anchor, currentCommitteeOnly bool) []*atypes.Epoch {
+	if currentCommitteeOnly {
+		return []*atypes.Epoch{anchor.NextHeightEpoch()}
+	}
+	return anchor.Epochs[:]
 }
 
-// inAnchorEpochs reports whether validator is a member of an epoch Anchor holds.
-func inAnchorEpochs(anchor data.Anchor, validator atypes.PublicKey) bool {
-	for _, ep := range anchor.Epochs {
-		if ep.Committee().HasReplica(validator) {
-			return true
+// hasLane reports whether any epoch in epochs includes lane.
+func hasLane(epochs []*atypes.Epoch, lane atypes.LaneID) bool {
+	for _, ep := range epochs {
+		if ep == nil || !ep.Committee().HasReplica(lane.Validator) {
+			continue
+		}
+		for l := range ep.Committee().Lanes().All() {
+			if l == lane {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// stopStaleSessions stops sessions for validators outside epochs or dialing an
-// address that is no longer current.
-func (r *gigaRouterCommon) stopStaleSessions(
-	ctx context.Context,
-	live map[atypes.PublicKey]*memberSession,
-	epochs []*atypes.Epoch,
-) error {
-	kept := func(validator atypes.PublicKey) bool {
-		for _, ep := range epochs {
-			if ep.Committee().HasReplica(validator) {
-				return true
-			}
-		}
-		return false
-	}
-	var stale []*memberSession
-	// Cancel every stale session before waiting for any of them.
-	for validator, session := range live {
-		if kept(validator) {
-			if addr, ok := r.validatorAddr(validator); ok && session.addr == addr {
-				continue
-			}
-		}
-		session.cancel()
-		stale = append(stale, session)
-		delete(live, validator)
-	}
-	for _, session := range stale {
-		if _, _, err := utils.RecvOrClosed(ctx, session.done); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // runPerCommitteeMember runs tasks for each reachable member of the Anchor
 // epochs, or of the commit epoch when currentCommitteeOnly is set.
-func (r *gigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
+func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
+	type memberRunner struct {
+		cancel context.CancelFunc
+		done   chan struct{}
+	}
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		live := map[atypes.PublicKey]*memberSession{}
-		// End all sessions before the scope waits for them.
-		defer func() {
-			for _, session := range live {
-				session.cancel()
-			}
-		}()
+		spawned := map[atypes.LaneID]memberRunner{}
 		// Anchor is republished on every persist batch, so the wait compares
 		// the epoch indices it depends on rather than the Anchor value.
 		epochOf := func(a data.Anchor) atypes.EpochIndex { return a.Epochs[0].EpochIndex() }
@@ -427,42 +301,40 @@ func (r *gigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 			// A member of Epochs[0] may hold the only copy of a lane block, or of
 			// the headers a CommitQC needs. Epochs[1] is the next committee while
 			// the commit epoch is Epochs[0].
-			epochs := anchor.Epochs[:]
-			if currentCommitteeOnly {
-				epochs = []*atypes.Epoch{commitEpoch}
+			epochs := memberEpochs(anchor, currentCommitteeOnly)
+			// Gossiped addresses are kept only for Anchor members, so entries for
+			// departed members are dropped even when no session was ever started.
+			r.validatorAddrs.DropNonMembers()
+			var departing []memberRunner
+			for lane, runner := range spawned {
+				if !hasLane(epochs, lane) {
+					runner.cancel()
+					departing = append(departing, runner)
+					delete(spawned, lane)
+				}
 			}
-			if err := r.stopStaleSessions(ctx, live, epochs); err != nil {
-				return err
+			for _, runner := range departing {
+				<-runner.done
 			}
 			for _, ep := range epochs {
 				for lane := range ep.Committee().Lanes().All() {
-					validator := lane.Validator
-					if _, ok := live[validator]; ok {
+					if _, ok := spawned[lane]; ok {
 						continue
 					}
-					addr, ok := r.validatorAddr(validator)
-					if !ok {
-						logger.Error("committee member has no configured address; not dialing", "validator", validator)
-						continue
-					}
-					taskCtx, cancel := context.WithCancel(ctx)
+					laneCtx, cancel := context.WithCancel(ctx)
 					done := make(chan struct{})
-					live[validator] = &memberSession{cancel: cancel, done: done, addr: addr}
-					s.SpawnNamed(addr.String(), func() error {
+					spawned[lane] = memberRunner{cancel: cancel, done: done}
+					s.SpawnNamed(lane.Validator.String(), func() error {
 						defer close(done)
-						return utils.IgnoreCancel(scope.Run(taskCtx, func(ctx context.Context, ms scope.Scope) error {
-							for _, task := range tasks {
-								ms.Spawn(func() error { return task(ctx, validator, addr) })
-							}
-							return nil
-						}))
+						defer cancel()
+						return r.runCommitteeMember(laneCtx, lane, currentCommitteeOnly, tasks...)
 					})
 				}
 			}
-			if err := utils.WaitAny(ctx, func() bool {
-				return r.data.Anchor().Load().NextHeightEpoch().EpochIndex() != commitEpoch.EpochIndex() ||
-					epochOf(r.data.Anchor().Load()) != epochOf(anchor)
-			}, r.data.Anchor()); err != nil {
+			if _, err := r.data.Anchor().Wait(ctx, func(a data.Anchor) bool {
+				return a.NextHeightEpoch().EpochIndex() != commitEpoch.EpochIndex() ||
+					epochOf(a) != epochOf(anchor)
+			}); err != nil {
 				return err
 			}
 		}
@@ -470,9 +342,84 @@ func (r *gigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 	})
 }
 
+// runCommitteeMember runs tasks for lane until ctx is canceled or lane leaves the
+// served epochs, restarting tasks when the member's dial address changes and
+// pacing restarts by DialInterval.
+func (r *GigaRouterCommon) runCommitteeMember(ctx context.Context, lane atypes.LaneID, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
+	addrSub := r.validatorAddrs.Subscribe()
+	var nextStart time.Time
+	unaddressedLogged := false
+	// The pass cancels ctx when lane leaves, but only after it observes the
+	// Anchor change. Checking membership here stops a dial in that gap.
+	inEpochs := func() bool {
+		return hasLane(memberEpochs(r.data.Anchor().Load(), currentCommitteeOnly), lane)
+	}
+	for ctx.Err() == nil {
+		if !inEpochs() {
+			return nil
+		}
+		addr, ok := r.validatorAddr(lane.Validator)
+		if !ok {
+			if !unaddressedLogged {
+				logger.Warn("committee member has no known address; not dialing yet", "validator", lane.Validator)
+				unaddressedLogged = true
+			}
+			if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+				_, ok := r.validatorAddr(lane.Validator)
+				return ok
+			}); err != nil {
+				return utils.IgnoreCancel(err)
+			}
+			continue
+		}
+		unaddressedLogged = false
+		if err := utils.SleepUntil(ctx, nextStart); err != nil {
+			return utils.IgnoreCancel(err)
+		}
+		if !inEpochs() {
+			return nil
+		}
+		// Re-read the address after sleeping so rapid flips settle on the latest one.
+		addr, ok = r.validatorAddr(lane.Validator)
+		if !ok {
+			continue
+		}
+		nextStart = time.Now().Add(r.cfg.DialInterval)
+		addrChanged := false
+		if err := utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, ms scope.Scope) error {
+			ms.SpawnBg(func() error {
+				if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+					cur, ok := r.validatorAddr(lane.Validator)
+					return !ok || cur != addr
+				}); err != nil {
+					return err
+				}
+				addrChanged = true
+				ms.Cancel(nil)
+				return nil
+			})
+			for _, task := range tasks {
+				ms.Spawn(func() error { return task(ctx, lane.Validator, addr) })
+			}
+			return nil
+		})); err != nil {
+			return err
+		}
+		if !addrChanged {
+			if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+				cur, ok := r.validatorAddr(lane.Validator)
+				return !ok || cur != addr
+			}); err != nil {
+				return utils.IgnoreCancel(err)
+			}
+		}
+	}
+	return nil
+}
+
 // runUntilMembershipChange runs f until validator leaves all Anchor epochs.
 // It returns errGigaMembershipChanged when a leave ends f.
-func (r *gigaRouterCommon) runUntilMembershipChange(
+func (r *GigaRouterCommon) runUntilMembershipChange(
 	ctx context.Context,
 	validator atypes.PublicKey,
 	f func(ctx context.Context) error,
@@ -480,7 +427,7 @@ func (r *gigaRouterCommon) runUntilMembershipChange(
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error {
 			if _, err := r.data.Anchor().Wait(ctx, func(anchor data.Anchor) bool {
-				return !inAnchorEpochs(anchor, validator)
+				return !giga.InAnchor(anchor, validator)
 			}); err != nil {
 				return utils.IgnoreCancel(err)
 			}
@@ -490,26 +437,26 @@ func (r *gigaRouterCommon) runUntilMembershipChange(
 	})
 }
 
-// RunInboundConn serves an inbound giga connection. A peer proving membership
+// runInboundConn serves an inbound giga connection. A peer proving membership
 // of an Anchor epoch is served as a validator; every other peer is served
 // as a fullnode for the life of this socket.
-func (r *gigaRouterCommon) RunInboundConn(ctx context.Context, hConn *handshakedConn) error {
+func (r *GigaRouterCommon) runInboundConn(ctx context.Context, hConn *handshakedConn) error {
 	gigaHS, ok := hConn.msg.Giga.Get()
 	if !ok {
 		return fmt.Errorf("not a SeiGiga connection")
 	}
-	if validator, ok := gigaHS.Validator.Get(); ok && inAnchorEpochs(r.data.Anchor().Load(), validator.auth.Key()) {
+	if validator, ok := gigaHS.Validator.Get(); ok && giga.InAnchor(r.data.Anchor().Load(), validator.auth.Key()) {
 		return r.runInboundValidator(ctx, hConn, validator)
 	}
 	return r.runInboundFullnode(ctx, hConn)
 }
 
-func (r *gigaRouterCommon) runInboundFullnode(ctx context.Context, hConn *handshakedConn) error {
+func (r *GigaRouterCommon) runInboundFullnode(ctx context.Context, hConn *handshakedConn) error {
 	key := hConn.msg.NodeAuth.Key()
 	server := rpc.NewServer[giga.API]()
 	// Acquired before InsertAndRun, which evicts any live connection for this key.
 	// A persistent or block-sync peer does not consume the cap.
-	if _, skip := r.cfg.PersistentPeerIDs[key.NodeID()]; !skip {
+	if _, skip := r.cfg.PersistentPeerIDs[giga.NodeIDOf(key)]; !skip {
 		for count := range r.inboundFullnodeCount.Lock() {
 			if *count >= r.inboundFullnodeCap {
 				return fmt.Errorf("%w (%d)", errInboundFullnodeLimit, r.inboundFullnodeCap)
@@ -529,7 +476,7 @@ func (r *gigaRouterCommon) runInboundFullnode(ctx context.Context, hConn *handsh
 	})
 }
 
-func (r *gigaRouterCommon) runInboundValidator(ctx context.Context, hConn *handshakedConn, validator validatorHandshake) error {
+func (r *GigaRouterCommon) runInboundValidator(ctx context.Context, hConn *handshakedConn, validator validatorHandshake) error {
 	key := hConn.msg.NodeAuth.Key()
 	member := validator.auth.Key()
 	server := rpc.NewServer[giga.API]()
@@ -545,7 +492,7 @@ func (r *gigaRouterCommon) runInboundValidator(ctx context.Context, hConn *hands
 	return nil
 }
 
-func (r *gigaRouterCommon) runInboundMux(
+func (r *GigaRouterCommon) runInboundMux(
 	ctx context.Context,
 	server rpc.Server[giga.API],
 	hConn *handshakedConn,
@@ -563,62 +510,4 @@ func (r *gigaRouterCommon) runInboundMux(
 		}
 		return nil
 	})
-}
-
-// Validators returns the Autobahn validator set that certified global height n.
-// Before the first CommitQC, the genesis road resolves to the genesis committee.
-func (r *gigaRouterCommon) Validators(n atypes.RoadHeight) ([]*types.Validator, error) {
-	qc, err := r.data.TryQC(n)
-	anchor := r.data.Anchor().Load()
-	if err != nil {
-		if errors.Is(err, atypes.ErrNotFound) {
-			if genesis, ok := anchor.EpochAt(n).Get(); ok && genesis.EpochIndex() == 0 && n == genesis.RoadRange().First {
-				return committeeValidators(genesis.Committee())
-			}
-		}
-		return nil, heightLookupError(n, err)
-	}
-	ep, ok := anchor.EpochAt(qc.Height()).Get()
-	if !ok {
-		return nil, heightLookupError(n, atypes.ErrPruned)
-	}
-	return committeeValidators(ep.Committee())
-}
-
-// heightLookupError returns the RPC error for a data lookup at global height n.
-func heightLookupError(n atypes.RoadHeight, err error) error {
-	switch {
-	case errors.Is(err, atypes.ErrPruned):
-		return coretypes.WrapErrHeightNotAvailable(utils.Clamp[int64](n), utils.None[int64]())
-	case errors.Is(err, atypes.ErrNotFound):
-		return fmt.Errorf("%w (requested height: %d)", coretypes.ErrHeightExceedsChainHead, utils.Clamp[int64](n))
-	default:
-		return err
-	}
-}
-
-func committeeValidators(committee *atypes.Committee) ([]*types.Validator, error) {
-	vs := make([]*types.Validator, 0, committee.Lanes().Len())
-	for lane := range committee.Lanes().All() {
-		power, ok := utils.SafeCast[int64](committee.Weight(lane.Validator))
-		if !ok {
-			return nil, fmt.Errorf("committee member %v: weight %d does not fit int64", lane.Validator, committee.Weight(lane.Validator))
-		}
-		vs = append(vs, types.NewValidator(lane.Validator.ED25519(), power))
-	}
-	sort.Sort(types.ValidatorsByVotingPower(vs))
-	return vs, nil
-}
-
-// EvmProxy returns the shard owner's EVMRPC client for an EVM tx sender, or
-// None if the caller should handle it locally. Overridden on
-// *gigaValidatorRouter to short-circuit self-shard sends.
-func (r *gigaRouterCommon) evmProxy(validator atypes.PublicKey) utils.Option[*ethrpc.Client] {
-	for proxies := range r.proxies.RLock() {
-		client, ok := proxies[validator]
-		if ok {
-			return utils.Some(client)
-		}
-	}
-	return utils.None[*ethrpc.Client]()
 }

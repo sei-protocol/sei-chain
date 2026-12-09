@@ -12,6 +12,8 @@ import (
 
 	"github.com/sei-protocol/sei-chain/ratelimiter"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 )
 
 // AppOptions is the flat key-value view a section reader consumes. servertypes.AppOptions
@@ -34,6 +36,7 @@ type Config struct {
 	RPC       RPCConfig       `mapstructure:"rpc"`
 	StateSync StateSyncConfig `mapstructure:"state_sync"`
 	Archive   ArchiveConfig   `mapstructure:"archive"`
+	DataLake  DataLakeConfig  `mapstructure:"data_lake"`
 }
 
 // StorageConfig is the [giga.storage] sub-table: retention and layout of the Giga stores.
@@ -55,6 +58,10 @@ type StorageConfig struct {
 	CheckpointTimeInterval time.Duration `mapstructure:"checkpoint_time_interval"`
 	// CheckpointBlockInterval places checkpoints on multiples of itself; 0 disables the rule.
 	CheckpointBlockInterval int64 `mapstructure:"checkpoint_block_interval"`
+	// BlockDBRetention is the failsafe minimum age before pruned BlockDB records may be reclaimed.
+	BlockDBRetention time.Duration `mapstructure:"block_db_retention"`
+	// BlockDBGCPeriod is how often BlockDB garbage collection runs once data is eligible.
+	BlockDBGCPeriod time.Duration `mapstructure:"block_db_gc_period"`
 }
 
 // ExecutionConfig is the [giga.execution] sub-table: how the EVM-only executor runs blocks.
@@ -248,6 +255,20 @@ type ArchiveConfig struct {
 // Enabled reports whether an archive is configured.
 func (c ArchiveConfig) Enabled() bool { return c.ClickHouseAddr != "" }
 
+// DataLakeConfig is the [giga.data_lake] sub-table: which data lake stores this node writes, and the bucket
+// they are kept in.
+type DataLakeConfig struct {
+	// Enabled writes each data lake store whose switch is set. When it is not set, no data lake store is written.
+	// A validator refuses to start with it set.
+	Enabled bool `mapstructure:"enabled"`
+	// BucketURL is the URL of the bucket every data lake store is kept in. Its scheme selects the storage service.
+	BucketURL string `mapstructure:"bucket_url"`
+	// StoreBlocks writes the block store's blocks.
+	StoreBlocks bool `mapstructure:"store_blocks"`
+	// StoreAppQCs writes the block store's AppQCs.
+	StoreAppQCs bool `mapstructure:"store_app_qcs"`
+}
+
 // DefaultConfig is what a Giga node runs when the section is absent. Storage defaults are the
 // sei-db ones, so there is a single place they are defined.
 var DefaultConfig = Config{
@@ -294,6 +315,11 @@ var DefaultConfig = Config{
 		Database: "sei_archive",
 		User:     "default",
 	},
+	DataLake: DataLakeConfig{
+		Enabled:     false,
+		StoreBlocks: true,
+		StoreAppQCs: true,
+	},
 }
 
 func defaultStorageConfig() StorageConfig {
@@ -307,6 +333,8 @@ func defaultStorageConfig() StorageConfig {
 		PruneInterval:           gc.PruneInterval,
 		CheckpointTimeInterval:  cp.TimeInterval,
 		CheckpointBlockInterval: cp.BlockInterval,
+		BlockDBRetention:        blockstore.DefaultRetentionTime,
+		BlockDBGCPeriod:         litt.DefaultConfigNoPaths().GCPeriod,
 	}
 }
 
@@ -319,6 +347,8 @@ const (
 	FlagStoragePruneInterval             = "giga.storage.prune_interval"
 	FlagStorageCheckpointTimeInterval    = "giga.storage.checkpoint_time_interval"
 	FlagStorageCheckpointBlockInterval   = "giga.storage.checkpoint_block_interval"
+	FlagStorageBlockDBRetention          = "giga.storage.block_db_retention"
+	FlagStorageBlockDBGCPeriod           = "giga.storage.block_db_gc_period"
 	FlagExecutionMinGasPrice             = "giga.execution.min_gas_price"
 	FlagExecutionOCCWorkers              = "giga.execution.occ_workers"
 	FlagExecutionParseWorkers            = "giga.execution.parse_workers"
@@ -359,6 +389,10 @@ const (
 	FlagArchiveDatabase                  = "giga.archive.database"
 	FlagArchiveUser                      = "giga.archive.user"
 	FlagArchivePassword                  = "giga.archive.password" //nolint:gosec // a config key, not a credential
+	FlagDataLakeEnabled                  = "giga.data_lake.enabled"
+	FlagDataLakeBucketURL                = "giga.data_lake.bucket_url"
+	FlagDataLakeStoreBlocks              = "giga.data_lake.store_blocks"
+	FlagDataLakeStoreAppQCs              = "giga.data_lake.store_app_qcs"
 )
 
 // ReadConfig reads the [giga] section from app options. An absent key keeps its default.
@@ -398,6 +432,16 @@ func ReadConfig(opts AppOptions) (Config, error) {
 	if v := opts.Get(FlagStorageCheckpointBlockInterval); v != nil {
 		if cfg.Storage.CheckpointBlockInterval, err = cast.ToInt64E(v); err != nil {
 			return cfg, fmt.Errorf("%s: %w", FlagStorageCheckpointBlockInterval, err)
+		}
+	}
+	if v := opts.Get(FlagStorageBlockDBRetention); v != nil {
+		if cfg.Storage.BlockDBRetention, err = cast.ToDurationE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagStorageBlockDBRetention, err)
+		}
+	}
+	if v := opts.Get(FlagStorageBlockDBGCPeriod); v != nil {
+		if cfg.Storage.BlockDBGCPeriod, err = cast.ToDurationE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagStorageBlockDBGCPeriod, err)
 		}
 	}
 	if v := opts.Get(FlagExecutionMinGasPrice); v != nil {
@@ -600,6 +644,26 @@ func ReadConfig(opts AppOptions) (Config, error) {
 			return cfg, fmt.Errorf("%s: %w", FlagArchivePassword, err)
 		}
 	}
+	if v := opts.Get(FlagDataLakeEnabled); v != nil {
+		if cfg.DataLake.Enabled, err = cast.ToBoolE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeEnabled, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeBucketURL); v != nil {
+		if cfg.DataLake.BucketURL, err = cast.ToStringE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeBucketURL, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeStoreBlocks); v != nil {
+		if cfg.DataLake.StoreBlocks, err = cast.ToBoolE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeStoreBlocks, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeStoreAppQCs); v != nil {
+		if cfg.DataLake.StoreAppQCs, err = cast.ToBoolE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeStoreAppQCs, err)
+		}
+	}
 	return cfg, cfg.Validate()
 }
 
@@ -625,6 +689,14 @@ func (c Config) Validate() error {
 	if c.Storage.CheckpointBlockInterval < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagStorageCheckpointBlockInterval,
 			c.Storage.CheckpointBlockInterval)
+	}
+	if c.Storage.BlockDBRetention <= 0 {
+		return fmt.Errorf("%s: must be positive, got %s", FlagStorageBlockDBRetention,
+			c.Storage.BlockDBRetention)
+	}
+	if c.Storage.BlockDBGCPeriod <= 0 {
+		return fmt.Errorf("%s: must be positive, got %s", FlagStorageBlockDBGCPeriod,
+			c.Storage.BlockDBGCPeriod)
 	}
 	if c.Execution.OCCWorkers < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagExecutionOCCWorkers, c.Execution.OCCWorkers)
@@ -712,6 +784,9 @@ func (c Config) Validate() error {
 	if c.Archive.Enabled() && c.Archive.Database == "" {
 		return fmt.Errorf("%s: must be set when %s is", FlagArchiveDatabase, FlagArchiveClickHouseAddr)
 	}
+	if c.DataLake.Enabled && c.DataLake.BucketURL == "" {
+		return fmt.Errorf("%s: needs %s", FlagDataLakeEnabled, FlagDataLakeBucketURL)
+	}
 	deadlines, err := c.RPC.DeadlineConfig()
 	if err != nil {
 		return err
@@ -753,6 +828,12 @@ checkpoint_time_interval = "{{ .Giga.Storage.CheckpointTimeInterval }}"
 
 # checkpoint_block_interval places checkpoints on multiples of itself; 0 disables the rule.
 checkpoint_block_interval = {{ .Giga.Storage.CheckpointBlockInterval }}
+
+# block_db_retention is the failsafe minimum age before pruned BlockDB records may be reclaimed.
+block_db_retention = "{{ .Giga.Storage.BlockDBRetention }}"
+
+# block_db_gc_period is how often BlockDB garbage collection runs once data is eligible.
+block_db_gc_period = "{{ .Giga.Storage.BlockDBGCPeriod }}"
 
 [giga.execution]
 # min_gas_price is the lowest effective gas price, in wei, this node admits a transaction at.
@@ -889,7 +970,9 @@ enabled = {{ .Giga.StateSync.Enabled }}
 # snapshot_bucket is the S3 bucket of the giga state sync snapshots of this chain:
 # giga-state-sync/<chain-id>/<height>.tar, with the height in 20 digits, and
 # giga-state-sync/<chain-id>/latest.txt, which holds the newest height. seid statesync import and
-# seid statesync check read it. The AWS credentials come from the AWS SDK default chain.
+# seid statesync check read it. The AWS credentials come from the AWS SDK default chain. When the
+# chain finds none, seid statesync import sends unsigned requests, which a bucket that grants
+# public read answers.
 snapshot_bucket = "{{ .Giga.StateSync.SnapshotBucket }}"
 # snapshot_region is the AWS region of snapshot_bucket. Empty uses the region of the AWS SDK
 # default configuration.
@@ -917,6 +1000,26 @@ database = "{{ .Giga.Archive.Database }}"
 # user and password authenticate to ClickHouse.
 user = "{{ .Giga.Archive.User }}"
 password = {{ printf "%q" .Giga.Archive.Password }}
+
+[giga.data_lake]
+# enabled writes this node's records to the data lake: each data lake store below whose store_ switch
+# is set. When it is false, no data lake store is written. Writing runs in the background, but the
+# node slows to the data lake's pace when it falls behind and stops when it fails, and a node whose
+# bucket cannot be opened refuses to start. A validator refuses to start with it enabled.
+enabled = {{ .Giga.DataLake.Enabled }}
+
+# bucket_url is the URL of the bucket every data lake store is kept in. Its scheme selects the storage
+# service, whose driver takes the credentials from the node's environment. Each node needs a bucket
+# of its own, or its own path in one: add a prefix=<path>/ query parameter to the URL.
+bucket_url = {{ printf "%q" .Giga.DataLake.BucketURL }}
+
+# store_blocks writes every block the block store writes, keyed by road height and stored as the
+# bytes the block store holds, in the blocks/ directory of the bucket.
+store_blocks = {{ .Giga.DataLake.StoreBlocks }}
+
+# store_app_qcs writes every AppQC the block store writes, keyed by road height and stored as the
+# bytes the block store holds, in the app_qcs/ directory of the bucket.
+store_app_qcs = {{ .Giga.DataLake.StoreAppQCs }}
 `
 
 // requireSimulationDeadlines reports the first method that executes EVM code left unbounded: one

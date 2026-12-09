@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -28,7 +27,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/memiavl"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/migration"
 	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/operations"
-	"github.com/sei-protocol/sei-chain/sei-db/wal"
 	"github.com/spf13/cobra"
 )
 
@@ -711,7 +709,7 @@ func openMemiAVLEVMLeafStream(dbDir string, height int64, memiavlOpenMode string
 	case memiavlOpenModeSnapshot:
 		return openMemiavlSnapshotLeafStream(dbDir, height)
 	case memiavlOpenModeReplay:
-		memReplayDB, err := openMemiAVLReplayReadOnly(dbDir, height)
+		memReplayDB, err := operations.OpenMemIAVLReplayReadOnly(dbDir, height)
 		if err != nil {
 			return nil, err
 		}
@@ -740,7 +738,7 @@ func openMemiavlSnapshotLeafStream(dbDir string, height int64) (*memiavlLeafStre
 	if err != nil {
 		return nil, err
 	}
-	kvs, err := openMemiavlSnapshotKVs(evmSnapshotDir)
+	kvs, err := operations.OpenMemIAVLSnapshotKVs(evmSnapshotDir)
 	if err != nil {
 		return nil, err
 	}
@@ -751,7 +749,7 @@ func openMemiavlSnapshotLeafStream(dbDir string, height int64) (*memiavlLeafStre
 	}
 	return &memiavlLeafStream{
 		scan: func(fn func(rawKey, rawVal []byte) error) error {
-			return scanMemiavlSnapshotEVMLeaves(kvs, fn)
+			return operations.ScanMemIAVLSnapshotKVs(kvs, fn)
 		},
 		openMode:    memiavlOpenModeSnapshot,
 		srcLabel:    "memiavl",
@@ -770,13 +768,13 @@ func openMemiavlChangelogLeafStream(dbDir string, height int64) (*memiavlLeafStr
 		return nil, err
 	}
 	evmSnapshotDir := filepath.Join(r.SnapshotDir, keys.EVMStoreKey)
-	kvs, err := openMemiavlSnapshotKVs(evmSnapshotDir)
+	kvs, err := operations.OpenMemIAVLSnapshotKVs(evmSnapshotDir)
 	if err != nil {
 		return nil, err
 	}
 	return &memiavlLeafStream{
 		scan: func(fn func(rawKey, rawVal []byte) error) error {
-			return scanMemiavlChangelogEVMLeaves(kvs, overlay, fn)
+			return operations.ScanMemIAVLSnapshotKVsWithOverlay(kvs, overlay, fn)
 		},
 		openMode:    memiavlOpenModeChangelog,
 		srcLabel:    "memiavl-changelog",
@@ -796,17 +794,6 @@ func retryIfSnapshotPruned(open func() (*memiavlLeafStream, error)) (*memiavlLea
 	}
 	digestOut.sayf("memiavl: %v; selecting the snapshot again\n", err)
 	return open()
-}
-
-// openMemiavlSnapshotKVs opens the kvs file of the memiavl snapshot tree at evmSnapshotDir. The
-// open file keeps its contents readable after the node prunes the snapshot.
-func openMemiavlSnapshotKVs(evmSnapshotDir string) (*os.File, error) {
-	kvsPath := filepath.Join(evmSnapshotDir, "kvs")
-	kvs, err := os.Open(filepath.Clean(kvsPath))
-	if err != nil {
-		return nil, memiavl.SnapshotPrunedError(filepath.Dir(evmSnapshotDir), fmt.Errorf("open kvs %s: %w", kvsPath, err))
-	}
-	return kvs, nil
 }
 
 // canonicalMemiavlOpenMode returns memiavlOpenModeSnapshot, memiavlOpenModeReplay, or
@@ -1754,74 +1741,11 @@ func digestMemIAVL(dbDir string, height int64, findTarget []byte, normalization 
 	return runMemiavlSemanticDigest(ctx, ctx.mode, totalLabel, findTarget, stream.scan)
 }
 
-// openMemiAVLReplayReadOnly opens dbDir for changelog replay without repairing
-// its changelog. The repair is a truncation, and a record a running node is
-// midway through writing is indistinguishable from a corrupt one, so repairing
-// here can discard a block that node has committed.
-func openMemiAVLReplayReadOnly(dbDir string, height int64) (*memiavl.DB, error) {
-	db, err := memiavl.OpenDB(height, memiavl.Options{
-		Dir:               dbDir,
-		ReadOnly:          true,
-		ZeroCopy:          true,
-		NoChangelogRepair: true,
-	})
-	if err != nil {
-		if errors.Is(err, wal.ErrCorrupt) {
-			return nil, changelogEndsMidRecordError(dbDir, err)
-		}
-		return nil, fmt.Errorf("open memiavl read-only replay: %w", err)
-	}
-	return db, nil
-}
-
-// changelogEndsMidRecordError explains a wal.ErrCorrupt from reading the changelog under dbDir.
-func changelogEndsMidRecordError(dbDir string, err error) error {
-	return fmt.Errorf("the changelog under %s ends mid-record, which is what a node "+
-		"writing a block looks like; %s was left as it was found, so rerun this command, and if "+
-		"it keeps failing the changelog is corrupt and the node needs attention: %w",
-		dbDir, dbDir, err)
-}
-
 // evmLeafSource streams raw memiavl EVM (key,val) leaves to fn, stopping on the
 // first error. It abstracts the two ways the tool reads memiavl EVM leaves — a
 // snapshot kvs file scan and a replayed read-only tree walk — so the semantic
 // and translator digest cores below are shared between snapshot and replay modes.
 type evmLeafSource func(fn func(rawKey, rawVal []byte) error) error
-
-// scanMemiavlSnapshotEVMLeaves streams every leaf of a memiavl EVM snapshot from its
-// kvs file, from the start, in ascending key order. The file holds exactly the leaf
-// set, one record per leaf, little-endian:
-//
-//	keyLen uint32 | key [keyLen] | valLen uint32 | value [valLen]
-func scanMemiavlSnapshotEVMLeaves(kvs io.ReaderAt, fn func(rawKey, rawVal []byte) error) error {
-	// A buffered sequential read keeps kernel readahead. The tree walk goes through
-	// the snapshot mmap, which OpenSnapshot tags MADV_RANDOM, and so faults one page
-	// at a time.
-	r := bufio.NewReaderSize(io.NewSectionReader(kvs, 0, math.MaxInt64), 16*1024*1024)
-	var lenbuf [4]byte
-	for {
-		if _, err := io.ReadFull(r, lenbuf[:]); err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return fmt.Errorf("read key len: %w", err)
-		}
-		k := make([]byte, binary.LittleEndian.Uint32(lenbuf[:]))
-		if _, err := io.ReadFull(r, k); err != nil {
-			return fmt.Errorf("read key: %w", err)
-		}
-		if _, err := io.ReadFull(r, lenbuf[:]); err != nil {
-			return fmt.Errorf("read val len: %w", err)
-		}
-		v := make([]byte, binary.LittleEndian.Uint32(lenbuf[:]))
-		if _, err := io.ReadFull(r, v); err != nil {
-			return fmt.Errorf("read val: %w", err)
-		}
-		if err := fn(k, v); err != nil {
-			return err
-		}
-	}
-}
 
 // scanMemiavlReplayEVMLeaves streams every leaf from the EVM tree of a read-only
 // replayed memiavl DB.

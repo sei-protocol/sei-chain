@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/sei-protocol/seilog"
 	"github.com/stretchr/testify/require"
@@ -144,11 +145,27 @@ func (c *v2Chain) deliver(msg interface{ ValidateBasic() error }, run func(conte
 
 func (c *v2Chain) createValidator(op common.Address, pubkey common.Hash, self, minSelf sdk.Int) error {
 	zero := sdk.ZeroDec()
-	msg, err := stakingtypes.NewMsgCreateValidator(sdk.ValAddress(op[:]), &ed25519.PubKey{Key: pubkey[:]}, sdk.NewCoin(bondDenom, self),
-		stakingtypes.NewDescription(op.Hex(), "", "", "", ""), stakingtypes.NewCommissionRates(zero, zero, zero), minSelf)
+	return c.createValidatorWith(op, pubkey, self, minSelf,
+		stakingtypes.NewDescription(op.Hex(), "", "", "", ""), stakingtypes.NewCommissionRates(zero, zero, zero))
+}
+
+func (c *v2Chain) createValidatorWith(
+	op common.Address, pubkey common.Hash, self, minSelf sdk.Int, d stakingtypes.Description, rates stakingtypes.CommissionRates,
+) error {
+	msg, err := stakingtypes.NewMsgCreateValidator(sdk.ValAddress(op[:]), &ed25519.PubKey{Key: pubkey[:]}, sdk.NewCoin(bondDenom, self), d, rates, minSelf)
 	require.NoError(c.t, err)
 	return c.deliver(msg, func(ctx context.Context) error {
 		_, err := c.msgs.CreateValidator(ctx, msg)
+		return err
+	})
+}
+
+// editValidator edits op's validator, keeping its commission rate when rate is
+// nil and its minimum self-delegation when minSelf is nil.
+func (c *v2Chain) editValidator(op common.Address, d stakingtypes.Description, rate *sdk.Dec, minSelf *sdk.Int) error {
+	msg := stakingtypes.NewMsgEditValidator(sdk.ValAddress(op[:]), d, rate, minSelf)
+	return c.deliver(msg, func(ctx context.Context) error {
+		_, err := c.msgs.EditValidator(ctx, msg)
 		return err
 	})
 }
@@ -441,6 +458,11 @@ func (h loggingHooks) AfterValidatorCreated(_ precompiles.BlockContext, _ precom
 	return nil
 }
 
+func (h loggingHooks) BeforeValidatorModified(_ precompiles.BlockContext, _ precompiles.State, v common.Address) error {
+	h.log.add("BeforeValidatorModified", v)
+	return nil
+}
+
 func (h loggingHooks) BeforeDelegationCreated(_ precompiles.BlockContext, _ precompiles.State, d, v common.Address) error {
 	h.log.add("BeforeDelegationCreated", d, v)
 	return nil
@@ -540,9 +562,21 @@ var v2Errors = []struct {
 	{v2: stakingtypes.ErrBadRedelegationDst, precompile: errBadRedelegationValidator},
 	{v2: stakingtypes.ErrTransitiveRedelegation, precompile: errTransitiveRedelegation},
 	{v2: stakingtypes.ErrTinyRedelegationAmount, precompile: errTinyRedelegationAmount},
+	{v2: stakingtypes.ErrValidatorOwnerExists, precompile: errValidatorExists},
+	{v2: stakingtypes.ErrValidatorPubKeyExists, precompile: errPubkeyExists},
+	{v2: stakingtypes.ErrSelfDelegationBelowMinimum, precompile: errSelfDelegationBelowMinimum},
+	{v2: stakingtypes.ErrMinSelfDelegationDecreased, precompile: errMinSelfDelegationDecreased},
+	{v2: stakingtypes.ErrCommissionHuge, precompile: errCommissionHuge},
+	{v2: stakingtypes.ErrCommissionGTMaxRate, precompile: errCommissionGTMaxRate},
+	{v2: stakingtypes.ErrCommissionChangeRateGTMaxRate, precompile: errCommissionChangeRateGTMaxRate},
+	{v2: stakingtypes.ErrCommissionUpdateTime, precompile: errCommissionUpdateTime},
+	{v2: stakingtypes.ErrCommissionGTMaxChangeRate, precompile: errCommissionGTMaxChangeRate},
 	// ValidateUnbondAmount's, for more than the delegation holds. Every
 	// ValidateBasic refusal is an ErrInvalidRequest too.
 	{v2: sdkerrors.ErrInvalidRequest, msg: "invalid shares amount", precompile: errInvalidShares},
+	{v2: sdkerrors.ErrInvalidRequest, msg: "empty description", precompile: errEmptyDescription},
+	{v2: sdkerrors.ErrInvalidRequest, msg: "length; got", precompile: errDescriptionTooLong},
+	{v2: sdkerrors.ErrInvalidRequest, msg: "commission rate must be between 0 and 1", precompile: errCommissionHuge},
 }
 
 // pair runs every operation on the precompile and on x/staking, in wei on one
@@ -554,6 +588,7 @@ type pair struct {
 	v2              *v2Chain
 	pHooks, v2Hooks hookLog
 	validators      []common.Address // every validator created, removed ones included
+	called          []common.Address // every validator createValidator created
 	accounts        []common.Address // every account that may delegate, operators included
 	outcomes        map[string]int   // how often each operation kind ended each way, and each hook was called
 }
@@ -605,7 +640,8 @@ func (pr *pair) apply(kind, detail string, onPrecompile, onV2 func() error) erro
 }
 
 // requireSameOutcome checks that the precompile fails exactly when V2 does,
-// by the same rule, and returns the outcome: "ok" or V2's error.
+// by the same rule, and returns the outcome: "ok" or V2's error. A precompile
+// call that reverts names its rule in its reason.
 func (pr *pair) requireSameOutcome(step string, v2Err, pErr error) string {
 	t := pr.t
 	t.Helper()
@@ -616,7 +652,11 @@ func (pr *pair) requireSameOutcome(step string, v2Err, pErr error) string {
 	require.Error(t, pErr, "%s fails on V2 with %v", step, v2Err)
 	for _, e := range v2Errors {
 		if errors.Is(v2Err, e.v2) && strings.Contains(v2Err.Error(), e.msg) {
-			require.ErrorIs(t, pErr, e.precompile, "%s fails on V2 with %v", step, v2Err)
+			if errors.Is(pErr, vm.ErrExecutionReverted) {
+				require.ErrorContains(t, pErr, e.precompile.Error(), "%s fails on V2 with %v", step, v2Err)
+			} else {
+				require.ErrorIs(t, pErr, e.precompile, "%s fails on V2 with %v", step, v2Err)
+			}
 			return e.v2.Error()
 		}
 	}
@@ -643,13 +683,108 @@ func (pr *pair) createValidator(v parityValidator) {
 		func() error { return pr.v2.createValidator(v.op, pubkey, self, minSelf) }))
 }
 
-// delegate funds delegator with usei, then delegates it to op.
+// parityCreate is a validator created by a call: its consensus key, derived
+// from its operator when zero, its amounts in usei and its 1e18-scaled rates.
+type parityCreate struct {
+	op                           common.Address
+	pubkey                       common.Hash
+	self, minSelf                int64
+	description                  Description
+	rate, maxRate, maxChangeRate *big.Int
+}
+
+// createValidatorCall funds c's operator with its self-delegation, then
+// creates its validator, applying the precompile's staged self-delegation at
+// once.
+func (pr *pair) createValidatorCall(c parityCreate) error {
+	if c.pubkey == (common.Hash{}) {
+		c.pubkey = common.BytesToHash(crypto.Keccak256(c.op[:]))
+	}
+	self, minSelf := sdk.NewInt(c.self), sdk.NewInt(c.minSelf)
+	pr.v2.fund(c.op, self)
+	pr.p.fund(c.op, toWei(self))
+	if !slices.Contains(pr.validators, c.op) {
+		pr.validators = append(pr.validators, c.op)
+		pr.accounts = append(pr.accounts, c.op)
+	}
+	d := c.description
+	err := pr.apply("create validator", fmt.Sprintf("%s with %d usei", c.op, c.self),
+		func() error {
+			return pr.p.inEffect(pr.p.call(c.op, callOpts{value: toWei(self)}, CreateValidatorMethod,
+				[32]byte(c.pubkey), d, c.rate, c.maxRate, c.maxChangeRate, toWei(minSelf)))
+		},
+		func() error {
+			return pr.v2.createValidatorWith(c.op, c.pubkey, self, minSelf,
+				stakingtypes.NewDescription(d.Moniker, d.Identity, d.Website, d.SecurityContact, d.Details),
+				stakingtypes.NewCommissionRates(v2Dec(c.rate), v2Dec(c.maxRate), v2Dec(c.maxChangeRate)))
+		})
+	if err == nil && !slices.Contains(pr.called, c.op) {
+		pr.called = append(pr.called, c.op)
+	}
+	pr.requireSameValidatorInfo(c.op)
+	return err
+}
+
+// editValidator edits op's validator, keeping its rate when rate is
+// keepCommissionRate and its minimum self-delegation when minSelf is zero,
+// applying the precompile's pending rate change at once.
+func (pr *pair) editValidator(op common.Address, d Description, rate *big.Int, minSelf int64) error {
+	var v2Rate *sdk.Dec
+	if rate.Cmp(keepCommissionRate) != 0 {
+		r := v2Dec(rate)
+		v2Rate = &r
+	}
+	var v2MinSelf *sdk.Int
+	if minSelf != 0 {
+		m := sdk.NewInt(minSelf)
+		v2MinSelf = &m
+	}
+	err := pr.apply("edit validator", op.Hex(),
+		func() error {
+			return pr.p.commissionInEffect(pr.p.call(op, callOpts{}, EditValidatorMethod, d, rate, toWei(sdk.NewInt(minSelf))))
+		},
+		func() error {
+			return pr.v2.editValidator(op, stakingtypes.NewDescription(d.Moniker, d.Identity, d.Website, d.SecurityContact, d.Details), v2Rate, v2MinSelf)
+		})
+	pr.requireSameValidatorInfo(op)
+	return err
+}
+
+// requireSameValidatorInfo checks that op's description and commission are
+// the same on both sides, when createValidator created op's validator and it
+// still exists. Genesis sets neither on the precompile.
+func (pr *pair) requireSameValidatorInfo(op common.Address) {
+	t := pr.t
+	t.Helper()
+	v2, ok := pr.v2.validator(op)
+	if !ok || !slices.Contains(pr.called, op) {
+		return
+	}
+	got := validatorData(pr.p.store(), op, pr.p.validator(op))
+	d := v2.Description
+	require.Equal(t, Description{d.Moniker, d.Identity, d.Website, d.SecurityContact, d.Details}, got.Description, "%s's description", op)
+	c := v2.Commission
+	require.Equal(t,
+		[]string{c.Rate.BigInt().String(), c.MaxRate.BigInt().String(), c.MaxChangeRate.BigInt().String()},
+		[]string{got.CommissionRate.String(), got.CommissionMaxRate.String(), got.CommissionMaxChangeRate.String()}, "%s's commission rates", op)
+	require.Equal(t, uint64(c.UpdateTime.UnixNano()), got.CommissionUpdateTime, "%s's commission update time", op) //nolint:gosec // a block time
+}
+
+// v2Dec returns a 1e18-scaled rate as x/staking's decimal.
+func v2Dec(rate *big.Int) sdk.Dec {
+	return sdk.NewDecFromBigIntWithPrec(rate, sdk.Precision)
+}
+
+// delegate funds delegator with usei, then delegates it to op, applying the
+// precompile's staged delegation at once.
 func (pr *pair) delegate(delegator, op common.Address, usei int64) error {
 	amount := sdk.NewInt(usei)
 	pr.v2.fund(delegator, amount)
 	pr.p.fund(delegator, toWei(amount))
 	return pr.apply("delegate", fmt.Sprintf("%d usei from %s to %s", usei, delegator, op),
-		func() error { return pr.p.call(delegator, callOpts{value: toWei(amount)}, DelegateMethod, op) },
+		func() error {
+			return pr.p.inEffect(pr.p.call(delegator, callOpts{value: toWei(amount)}, DelegateMethod, op))
+		},
 		func() error { return pr.v2.delegate(delegator, op, amount) })
 }
 
@@ -667,11 +802,11 @@ func (pr *pair) redelegate(delegator, src, dst common.Address, usei int64) error
 		func() error { return pr.v2.redelegate(delegator, src, dst, amount) })
 }
 
-// endBlock runs EndBlock on both sides, then starts the next block one second
-// later.
+// endBlock runs EndBlock on both sides, the precompile's as the last block of
+// the epoch in progress, then starts the next block one second later.
 func (pr *pair) endBlock() {
 	_ = pr.apply("EndBlock", "", func() error {
-		pr.p.endBlock()
+		pr.p.endCurrentEpoch()
 		return errors.Join(pr.p.failures...)
 	}, func() error {
 		pr.v2.keeper.BlockValidatorUpdates(pr.v2.ctx)

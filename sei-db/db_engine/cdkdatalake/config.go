@@ -10,8 +10,12 @@ import (
 	"gocloud.dev/blob/fileblob"
 )
 
-// DataLakeConfig configures a datalake.DataLake opened by NewCDKDataLake().
+// DataLakeConfig configures a datalaketypes.DataLake opened by NewCDKDataLake().
 type DataLakeConfig struct {
+	// Whether the store is in use. When false, the rest of the config is not validated, and opening the store,
+	// listing its bucket or rolling it back fails.
+	Enabled bool
+
 	// The Go CDK URL of the bucket holding the store's objects, such as s3://my-bucket. Several stores may share a
 	// bucket, each keeping its objects under its own name.
 	BucketURL string
@@ -49,14 +53,16 @@ type DataLakeConfig struct {
 	PrefetchDepth int
 }
 
-// DefaultDataLakeConfig returns the default configuration for a datalake.DataLake opened by NewCDKDataLake().
+// DefaultDataLakeConfig returns the default configuration for a datalaketypes.DataLake opened by NewCDKDataLake().
 func DefaultDataLakeConfig() DataLakeConfig {
+	// Each queued write holds its whole value, so the queues are sized for memory rather than throughput.
 	return DataLakeConfig{
+		Enabled:               true,
 		MetadataWriteInterval: time.Second,
 		WriterCount:           16,
 		ReaderCount:           16,
-		WorkBufferSize:        1024,
-		RequestBufferSize:     1024,
+		WorkBufferSize:        64,
+		RequestBufferSize:     64,
 		DeletesPerCycle:       8,
 		RetryBackoff:          time.Second,
 		InfiniteRetries:       false,
@@ -80,8 +86,11 @@ func DefaultTestDataLakeConfig(dir string) DataLakeConfig {
 	return config
 }
 
-// Validate returns an error if the configuration is unusable.
+// Validate returns an error if the configuration is unusable. A disabled configuration is always valid.
 func (c DataLakeConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
 	if c.BucketURL == "" {
 		return errors.New("bucket URL must be set")
 	}

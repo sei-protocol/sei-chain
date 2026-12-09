@@ -10,8 +10,6 @@ import (
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
-	"golang.org/x/time/rate"
-
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
@@ -42,7 +40,7 @@ func newTestDataState(t testing.TB, registry *epoch.TestRegistry) *data.State {
 func newTestAvail(t *testing.T, registry *epoch.TestRegistry, key types.SecretKey) (*data.State, *avail.State) {
 	t.Helper()
 	ds := newTestDataState(t, registry)
-	av, err := avail.NewState(key, ds, utils.None[string]())
+	av, err := avail.NewState(&avail.Config{Key: key, PersistentStateDir: utils.None[string]()}, ds)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = av.Close() })
 	return ds, av
@@ -220,7 +218,7 @@ func TestNewInnerRejectsAStoredPrepareQCWithAWrongParent(t *testing.T) {
 	load := func(parentHash utils.Option[types.RoadBlockHeaderHash]) (inner, error) {
 		wal := persistedInner{
 			Height:    spec.Height(),
-			PrepareQC: utils.Some(makePrepareQC(keys, types.ProposalWithParent(spec.Epoch, view, parentHash))),
+			PrepareQC: utils.Some(makePrepareQC(keys, types.ProposalWithParentHash(spec.Epoch, view, spec.CommitQC, parentHash))),
 		}
 		return newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, keys[0].Public())
 	}
@@ -245,7 +243,7 @@ func TestRestore_BoundaryCatchUpSpecCoversWAL(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 4)
 
 	ds := newTestDataState(t, registry)
-	av, err := avail.NewState(keys[0], ds, utils.None[string]())
+	av, err := avail.NewState(&avail.Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = av.Close() })
 
@@ -996,7 +994,7 @@ func TestNewInnerCurrentViewPrepareQCOk(t *testing.T) {
 
 	// Create prepareQC at current view (firstRoad+6, 0), naming the tip as its parent
 	currentView := types.View{Height: ep0.RoadRange().First + 6, Number: 0}
-	currentProposal := types.ProposalWithParent(ep0, currentView, spec.ParentHeader().Map((*types.RoadBlockHeader).Hash))
+	currentProposal := types.ProposalWithParent(ep0, currentView, spec.CommitQC)
 	prepareQC := makePrepareQC(keys, currentProposal)
 
 	// Should succeed - current view prepareQC is valid
@@ -1048,7 +1046,7 @@ func TestNewInnerPrepareQCIncludedInTimeoutVote(t *testing.T) {
 
 	// Create prepareQC at current view (firstRoad+6, 0), naming the tip as its parent
 	view := types.View{Height: ep0.RoadRange().First + 6, Number: 0}
-	currentProposal := types.ProposalWithParent(ep0, view, spec.ParentHeader().Map((*types.RoadBlockHeader).Hash))
+	currentProposal := types.ProposalWithParent(ep0, view, spec.CommitQC)
 	prepareQC := makePrepareQC(keys, currentProposal)
 
 	// Load state
@@ -1092,10 +1090,10 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 	wantErr := errors.New("disk on fire")
 	pers := utils.Some[persist.Persister[*pb.PersistedInner]](failPersister[*pb.PersistedInner]{err: wantErr})
 	cs, err := newState(&Config{
+		SpecLimiter:        TestSpecLimiter(),
 		Key:                keys[0],
 		ViewTimeout:        func(types.View) time.Duration { return time.Hour },
 		ProposalTimeout:    time.Hour,
-		MaxRate:            rate.Inf,
 		PersistentStateDir: utils.Some(dir),
 	}, ds, pers, utils.None[*pb.PersistedInner]())
 	require.NoError(t, err)
@@ -1111,10 +1109,10 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 func newConsensusState(t *testing.T, registry *epoch.TestRegistry, key types.SecretKey) *State {
 	t.Helper()
 	s, err := NewState(&Config{
+		SpecLimiter:     TestSpecLimiter(),
 		Key:             key,
 		ViewTimeout:     func(types.View) time.Duration { return time.Hour },
 		ProposalTimeout: time.Hour,
-		MaxRate:         rate.Inf,
 	}, newTestDataState(t, registry))
 	require.NoError(t, err)
 	return s

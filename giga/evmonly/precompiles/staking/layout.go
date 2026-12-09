@@ -12,22 +12,32 @@ var Address = common.HexToAddress("0x0000000000000000000000000000000000001005")
 const (
 	slotLastValidators              = 0
 	slotLastTotalPower              = 1
-	slotValidators                  = 2
-	slotValidatorSet                = 3
-	slotValidatorsByConsensusPubkey = 5
-	slotValidatorsByPower           = 6
-	slotDelegations                 = 7
-	slotDelegationsByDelegator      = 8
-	slotDelegationsByValidator      = 9
-	slotUnbondingDelegations        = 10
-	slotRedelegationEntryCounts     = 11
-	slotRedelegationsByValDst       = 12
-	slotUnbondingQueueBounds        = 13
-	slotUnbondingQueue              = 14
-	slotRedelegationQueueBounds     = 15
-	slotRedelegationQueue           = 16
-	slotValidatorQueueBounds        = 17
-	slotValidatorQueue              = 18
+	slotEpochValidators             = 2
+	slotValidators                  = 3
+	slotValidatorSet                = 4
+	slotValidatorsByConsensusPubkey = 6
+	slotValidatorsByPower           = 7
+	slotDelegations                 = 8
+	slotDelegationsByDelegator      = 9
+	slotDelegationsByValidator      = 10
+	slotUnbondingDelegations        = 11
+	slotRedelegationEntryCounts     = 12
+	slotRedelegationsByValDst       = 13
+	slotUnbondingQueueBounds        = 14
+	slotUnbondingQueue              = 15
+	slotRedelegationQueueBounds     = 16
+	slotRedelegationQueue           = 17
+	slotValidatorQueueBounds        = 18
+	slotValidatorQueue              = 19
+	slotCurrentEpoch                = 20
+	slotStagedQueueBounds           = 21
+	slotStagedQueue                 = 22
+	slotStagedDelegations           = 23
+	slotStagedInbound               = 24
+	slotStagedWork                  = 25
+	slotParams                      = 26
+	slotPendingCommissionSet        = 32
+	slotPendingCommissions          = 34
 )
 
 // member is a struct member's position relative to the struct's base slot.
@@ -41,6 +51,7 @@ var (
 	validatorConsensusPubkey     = member{0, 0}
 	validatorJailed              = member{1, 0}
 	validatorStatus              = member{1, 1}
+	validatorUnranked            = member{1, 2}
 	validatorTokens              = member{2, 0}
 	validatorDelegatorShares     = member{3, 0}
 	validatorMoniker             = member{4, 0}
@@ -65,6 +76,16 @@ var (
 	validatorPowerOperator = member{0, 0}
 	validatorPowerPower    = member{0, 20}
 )
+
+// StakingStorage.EpochValidator members.
+var (
+	epochValidatorOperator        = member{0, 0}
+	epochValidatorPower           = member{0, 20}
+	epochValidatorConsensusPubkey = member{1, 0}
+)
+
+// epochValidatorSlots is how many slots a StakingStorage.EpochValidator takes.
+const epochValidatorSlots = 2
 
 // StakingStorage.UnbondingDelegationEntry members.
 var (
@@ -108,11 +129,51 @@ var (
 	validatorQueueOperator        = member{1, 0}
 )
 
+// StakingStorage.StagedOperation members after its epoch, which is the
+// completionTime member every queue entry begins with.
+var (
+	stagedOperationKind         = member{0, 8}
+	stagedOperationDelegator    = member{0, 9}
+	stagedOperationValidator    = member{1, 0}
+	stagedOperationDstValidator = member{2, 0}
+	stagedOperationAmount       = member{3, 0}
+)
+
 // How many slots each queue's entries take.
 const (
 	unbondingQueueEntrySlots    = 2
 	redelegationQueueEntrySlots = 5
 	validatorQueueEntrySlots    = 2
+	stagedQueueEntrySlots       = 4
+)
+
+// StakingStorage.StagedDelegation members.
+var (
+	stagedSharesOut        = member{0, 0}
+	stagedUndelegations    = member{1, 0}
+	stagedRedelegationsOut = member{1, 8}
+	stagedRedelegationsIn  = member{1, 16}
+)
+
+// stagedDelegationSlots is how many slots a StakingStorage.StagedDelegation takes.
+const stagedDelegationSlots = 2
+
+// StakingStorage.PendingCommission members.
+var (
+	pendingCommissionRate  = member{0, 0}
+	pendingCommissionEpoch = member{1, 0}
+)
+
+// pendingCommissionSlots is how many slots a StakingStorage.PendingCommission takes.
+const pendingCommissionSlots = 2
+
+// StakingStorage.Params members.
+var (
+	paramsUnbondingTime                      = member{0, 0}
+	paramsMaxValidators                      = member{0, 8}
+	paramsMaxEntries                         = member{0, 12}
+	paramsMaxVotingPowerRatio                = member{1, 0}
+	paramsMaxVotingPowerEnforcementThreshold = member{2, 0}
 )
 
 // BondedEscrow holds the tokens of bonded validators.
@@ -121,6 +182,9 @@ var BondedEscrow = escrow("bonded")
 // NotBondedEscrow holds the tokens of unbonded and unbonding validators and the
 // balance of every unbonding entry.
 var NotBondedEscrow = escrow("not_bonded")
+
+// StagedEscrow holds the tokens of staged delegations.
+var StagedEscrow = escrow("staged")
 
 func escrow(name string) common.Address {
 	return common.BytesToAddress(crypto.Keccak256([]byte("sei.evmonly.escrow"), Address[:], []byte(name))[12:])

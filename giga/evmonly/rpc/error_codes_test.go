@@ -9,8 +9,9 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/core/txpool"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
@@ -43,7 +44,7 @@ func requireWireCodes(t *testing.T, client *ethrpc.Client, cases []wireCase) {
 }
 
 // dialStore serves backend and store over HTTP under limits and returns a client for it.
-func dialStore(t *testing.T, backend Backend, store receiptdb.ReceiptStore, limits gigaconfig.RPCConfig) *ethrpc.Client {
+func dialStore(t *testing.T, backend Backend, store receiptdb.GigaReceiptStore, limits gigaconfig.RPCConfig) *ethrpc.Client {
 	t.Helper()
 	handler, err := newHandler(backend, store, limits)
 	require.NoError(t, err)
@@ -100,13 +101,16 @@ func TestLogErrorCodesOnTheWire(t *testing.T) {
 func TestBlockAndStateErrorCodesOnTheWire(t *testing.T) {
 	backend := pastBlocksBackend(5)
 	block := backend.block
-	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		if req.Height != nil && *req.Height == 1 {
-			return nil, coretypes.WrapErrHeightNotAvailable(1, utils.Some(int64(2)))
+			return nil, &abevm.PrunedError{Height: 1, Base: utils.Some(int64(2))}
 		}
 		return block(ctx, req)
 	}
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1) }
+	backend.pendingNonce = func(context.Context, common.Address) (uint64, error) {
+		return 0, abevm.ErrPendingNonceUnavailable
+	}
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetLatestVersion(5))
 	client := dialStore(t, backend, store, gigaconfig.RPCConfig{
@@ -131,44 +135,32 @@ func TestBlockAndStateErrorCodesOnTheWire(t *testing.T) {
 
 func TestSendErrorCodesOnTheWire(t *testing.T) {
 	_, raw := testSignedTransaction(t)
-	key, err := crypto.HexToECDSA("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-	require.NoError(t, err)
-	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	unprotected, err := ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{Gas: 21_000, To: &to}), ethtypes.HomesteadSigner{}, key)
-	require.NoError(t, err)
-	rawUnprotected, err := unprotected.MarshalBinary()
-	require.NoError(t, err)
-	foreign, err := ethtypes.SignTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: big.NewInt(0x12345), Gas: 21_000, To: &to}),
-		ethtypes.LatestSignerForChainID(big.NewInt(0x12345)), key)
-	require.NoError(t, err)
-	rawForeign, err := foreign.MarshalBinary()
-	require.NoError(t, err)
 
 	for _, tc := range []struct {
 		name     string
-		raw      []byte
-		result   *coretypes.ResultBroadcastTx
 		err      error
 		wantCode int
 	}{
-		{name: "not replay-protected", raw: rawUnprotected, wantCode: rpcerr.CodeTransactionRejected},
-		{name: "signed for another chain", raw: rawForeign, wantCode: rpcerr.CodeTransactionRejected},
-		{name: "refused by CheckTx", raw: raw, result: &coretypes.ResultBroadcastTx{Code: 1, Log: "insufficient funds"}, wantCode: rpcerr.CodeTransactionRejected},
-		{name: "already known", raw: raw, err: abevm.ErrTxAlreadyKnown, wantCode: rpcerr.CodeTransactionRejected},
-		{name: "bad nonce", raw: raw, err: fmt.Errorf("%w: got 1, want 0", abevm.ErrTxBadNonce), wantCode: rpcerr.CodeTransactionRejected},
-		{name: "too large", raw: raw, err: abevm.ErrTxTooLarge, wantCode: rpcerr.CodeTransactionRejected},
-		{name: "not producing", raw: raw, err: abevm.ErrNotProducing, wantCode: rpcerr.CodeResourceUnavailable},
+		{name: "signed for another chain", err: fmt.Errorf("%w: expected 713700, got 1", ethtypes.ErrInvalidChainId), wantCode: rpcerr.CodeTransactionRejected},
+		{name: "refused by CheckTx", err: fmt.Errorf("%w: insufficient funds", abevm.ErrTxRejected), wantCode: rpcerr.CodeTransactionRejected},
+		{name: "already known", err: txpool.ErrAlreadyKnown, wantCode: rpcerr.CodeTransactionRejected},
+		{name: "nonce too low", err: core.ErrNonceTooLow, wantCode: rpcerr.CodeTransactionRejected},
+		{name: "nonce too high", err: core.ErrNonceTooHigh, wantCode: rpcerr.CodeTransactionRejected},
+		{name: "gas limit", err: txpool.ErrGasLimit, wantCode: rpcerr.CodeTransactionRejected},
+		{name: "oversized data", err: txpool.ErrOversizedData, wantCode: rpcerr.CodeTransactionRejected},
+		{name: "replacement underpriced", err: txpool.ErrReplaceUnderpriced, wantCode: rpcerr.CodeTransactionRejected},
+		{name: "not producing", err: abevm.ErrNotProducing, wantCode: rpcerr.CodeResourceUnavailable},
+		{name: "lane unavailable", err: abevm.ErrLaneUnavailable, wantCode: rpcerr.CodeResourceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := &testBackend{
-				broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-					return tc.result, tc.err
+				insertTx: func(context.Context, abevm.RawTx) (common.Hash, error) {
+					return common.Hash{}, tc.err
 				},
-				proxy: utils.None[*ethrpc.Client](),
 			}
 			client := dialHandler(t, backend, noRPCLimits)
 			var hash common.Hash
-			err := client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", hexutil.Bytes(tc.raw))
+			err := client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", hexutil.Bytes(raw))
 			requireErrorCode(t, err, tc.wantCode)
 		})
 	}
@@ -178,12 +170,17 @@ func TestSendErrorCodesOnTheWire(t *testing.T) {
 func TestSendPassesProxiedErrorCodeThrough(t *testing.T) {
 	_, raw := testSignedTransaction(t)
 	remote := dialHandler(t, &testBackend{
-		broadcast: func(context.Context, *coretypes.RequestBroadcastTx) (*coretypes.ResultBroadcastTx, error) {
-			return nil, abevm.ErrTxAlreadyKnown
+		insertTx: func(context.Context, abevm.RawTx) (common.Hash, error) {
+			return common.Hash{}, txpool.ErrAlreadyKnown
 		},
-		proxy: utils.None[*ethrpc.Client](),
 	}, noRPCLimits)
-	client := dialHandler(t, &testBackend{proxy: utils.Some(remote)}, noRPCLimits)
+	client := dialHandler(t, &testBackend{
+		insertTx: func(ctx context.Context, input abevm.RawTx) (common.Hash, error) {
+			var hash common.Hash
+			err := remote.CallContext(ctx, &hash, "eth_sendRawTransaction", hexutil.Bytes(input))
+			return hash, err
+		},
+	}, noRPCLimits)
 	var hash common.Hash
 	err := client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", hexutil.Bytes(raw))
 	requireErrorCode(t, err, rpcerr.CodeTransactionRejected)

@@ -35,7 +35,7 @@ func TestEVMOnlyApplicationRefusesAnAllocThatFundsNoAccount(t *testing.T) {
 	storage := openEVMOnlyTestStorageAt(t, t.TempDir())
 	t.Cleanup(func() { require.NoError(t, storage.Close()) })
 	_, err := NewEVMOnlyApplication(
-		evmOnlyTestChainID, nil, storage,
+		evmOnlyTestChainID, storage,
 		openEVMOnlyTestEpochs(t, storage, nil, 1),
 		gigaconfig.DefaultConfig.Execution,
 		utils.None[precompiles.Registry](),
@@ -43,6 +43,56 @@ func TestEVMOnlyApplicationRefusesAnAllocThatFundsNoAccount(t *testing.T) {
 		utils.None[string](),
 	)
 	require.Error(t, err)
+}
+
+func TestEVMOnlyApplicationChecksGenesisBalanceSum(t *testing.T) {
+	maxU256 := new(uint256.Int).SetAllOne()
+	half := new(uint256.Int).Lsh(uint256.NewInt(1), 255)
+	halfMinusOne := new(uint256.Int).Sub(half, uint256.NewInt(1))
+
+	for name, tc := range map[string]struct {
+		accounts map[common.Address]evmonly.GenesisAccount
+		wantErr  bool
+	}{
+		"below limit": {
+			accounts: map[common.Address]evmonly.GenesisAccount{
+				{0x01}: {Balance: half},
+				{0x02}: {Balance: halfMinusOne},
+			},
+		},
+		"at limit": {
+			accounts: map[common.Address]evmonly.GenesisAccount{
+				{0x01}: {Balance: maxU256},
+				{0x02}: {Balance: uint256.NewInt(1)},
+			},
+			wantErr: true,
+		},
+		"above limit": {
+			accounts: map[common.Address]evmonly.GenesisAccount{
+				{0x01}: {Balance: maxU256},
+				{0x02}: {Balance: maxU256},
+			},
+			wantErr: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			storage := openEVMOnlyTestStorageAt(t, t.TempDir())
+			defer func() { require.NoError(t, storage.Close()) }()
+			_, err := NewEVMOnlyApplication(
+				evmOnlyTestChainID, storage,
+				openEVMOnlyTestEpochs(t, storage, nil, 1),
+				gigaconfig.DefaultConfig.Execution,
+				utils.None[precompiles.Registry](),
+				utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: tc.accounts}),
+				utils.None[string](),
+			)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestEVMOnlyAllocWithABalanceStartsOtherAccountsEmpty(t *testing.T) {

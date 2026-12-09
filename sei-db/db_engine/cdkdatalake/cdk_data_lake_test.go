@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/stretchr/testify/require"
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
@@ -62,7 +62,7 @@ func testValue(key uint64) []byte {
 }
 
 // putTestKeys writes testValue() at each key.
-func putTestKeys(t *testing.T, lake datalake.DataLake, keys ...uint64) {
+func putTestKeys(t *testing.T, lake datalaketypes.DataLake, keys ...uint64) {
 	for _, key := range keys {
 		require.NoError(t, lake.Put(context.Background(), key, testValue(key)))
 	}
@@ -78,7 +78,7 @@ func keyRange(first uint64, last uint64) []uint64 {
 }
 
 // requireFirstKey checks that the store is not empty and that its lowest key is expected.
-func requireFirstKey(t *testing.T, lake datalake.DataLake, expected uint64) {
+func requireFirstKey(t *testing.T, lake datalaketypes.DataLake, expected uint64) {
 	first, ok := lake.GetFirstKey()
 	require.True(t, ok)
 	require.Equal(t, expected, first)
@@ -192,6 +192,64 @@ func TestCDKDataLakePutStreamRoundTrip(t *testing.T) {
 	require.True(t, stream.closed)
 }
 
+func TestCDKDataLakeFramesStoredObjects(t *testing.T) {
+	ctx := context.Background()
+	config := DefaultTestDataLakeConfig(t.TempDir())
+	lake := openTestDataLake(t, "store", false, config)
+
+	require.NoError(t, lake.Put(ctx, 1, testValue(1)))
+	require.NoError(t, lake.PutStream(ctx, 2, newTestStream(testValue(2))))
+	require.NoError(t, lake.Flush(ctx))
+
+	storeBucket := openTestStoreBucket(t, config, "store")
+	for _, key := range []uint64{1, 2} {
+		object, ok, err := storeBucket.Get(ctx, key)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, SerializeDataObject(testValue(key)), object)
+	}
+}
+
+func TestCDKDataLakeReadsOfMalformedObjectsFailWithoutRetrying(t *testing.T) {
+	ctx := context.Background()
+	config := DefaultTestDataLakeConfig(t.TempDir())
+	// A retried decode failure would never return.
+	config.InfiniteRetries = true
+	lake := openTestDataLake(t, "store", false, config)
+	putTestKeys(t, lake, keyRange(1, 3)...)
+	require.NoError(t, lake.Flush(ctx))
+
+	storeBucket := openTestStoreBucket(t, config, "store")
+	compressed := append(testDataObjectHeader(CurrentDataSerializationSchema, 1), testValue(2)...)
+	require.NoError(t, storeBucket.Put(ctx, 2, compressed))
+	require.NoError(t, storeBucket.Put(ctx, 3, SerializeDataObject(nil)[:DataObjectHeaderSize-1]))
+
+	_, _, err := lake.Get(ctx, 2)
+	require.ErrorContains(t, err, "unsupported compression schema 1")
+	_, _, err = lake.GetStream(ctx, 2)
+	require.ErrorContains(t, err, "unsupported compression schema 1")
+	_, _, err = lake.Get(ctx, 3)
+	require.ErrorContains(t, err, "too short")
+	_, _, err = lake.GetStream(ctx, 3)
+	require.ErrorContains(t, err, "read data object header")
+
+	for _, prefetch := range []bool{false, true} {
+		iterator, err := lake.Iterator(ctx, 2, prefetch, false)
+		require.NoError(t, err)
+		ok, err := iterator.Next(ctx)
+		require.NoError(t, err)
+		require.True(t, ok)
+		_, err = iterator.Value(ctx)
+		require.ErrorContains(t, err, "unsupported compression schema 1", prefetch)
+		require.NoError(t, iterator.Close())
+	}
+
+	value, ok, err := lake.Get(ctx, 1)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, testValue(1), value)
+}
+
 func TestCDKDataLakePutStreamRestartsAfterTransientFailures(t *testing.T) {
 	ctx := context.Background()
 	faulty, config := newFaultyBucket(t)
@@ -267,6 +325,20 @@ func TestCDKDataLakeRejectsInvalidStoreNames(t *testing.T) {
 	}
 }
 
+func TestEveryEntryPointRefusesADisabledConfig(t *testing.T) {
+	ctx := context.Background()
+	config := DefaultTestDataLakeConfig(t.TempDir())
+	config.Enabled = false
+
+	_, err := NewCDKDataLake(ctx, "store", false, config)
+	require.ErrorContains(t, err, "disabled")
+	_, _, err = OpenReadOnlyDataLake(ctx, "store", config)
+	require.ErrorContains(t, err, "disabled")
+	_, err = ListStores(ctx, config)
+	require.ErrorContains(t, err, "disabled")
+	require.ErrorContains(t, RollBackCDKDataLake(ctx, "store", false, config, 1), "disabled")
+}
+
 func TestCDKDataLakeDeleteWithoutGaps(t *testing.T) {
 	ctx := context.Background()
 	lake := openTestDataLake(t, "store", false, DefaultTestDataLakeConfig(t.TempDir()))
@@ -314,6 +386,49 @@ func TestCDKDataLakeDeleteWithGaps(t *testing.T) {
 	requireObjectExists(t, storeBucket, 10, false)
 	requireObjectExists(t, storeBucket, 20, false)
 	requireObjectExists(t, storeBucket, 30, true)
+}
+
+func TestCDKDataLakeKeyCountWithoutGaps(t *testing.T) {
+	testKeyCount(t, false)
+}
+
+func TestCDKDataLakeKeyCountWithGaps(t *testing.T) {
+	testKeyCount(t, true)
+}
+
+// testKeyCount checks the key count a store reports across puts, deletes, a flush and a reopen.
+func testKeyCount(t *testing.T, allowGaps bool) {
+	ctx := context.Background()
+	config := DefaultTestDataLakeConfig(t.TempDir())
+	lake, err := newCDKDataLake(ctx, "store", allowGaps, config)
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), lake.bounds().keyCount)
+
+	step := uint64(1)
+	if allowGaps {
+		step = 10
+	}
+	for i := uint64(1); i <= 10; i++ {
+		putTestKeys(t, lake, i*step)
+	}
+	require.Equal(t, uint64(10), lake.bounds().keyCount)
+
+	// Read before the prune is durable, while the pruned keys may still await the deleter.
+	require.NoError(t, lake.PruneBelow(ctx, 4*step))
+	expected := uint64(7)
+	require.Equal(t, expected, lake.bounds().keyCount)
+	if allowGaps {
+		require.NoError(t, lake.Delete(ctx, 6*step))
+		expected--
+		require.Equal(t, expected, lake.bounds().keyCount)
+	}
+
+	require.NoError(t, lake.Flush(ctx))
+	require.Equal(t, expected, lake.bounds().keyCount)
+	require.NoError(t, lake.Close())
+
+	reopened := openTestDataLake(t, "store", allowGaps, config)
+	require.Equal(t, expected, reopened.bounds().keyCount)
 }
 
 func TestCDKDataLakePruneBelowDeletesObjects(t *testing.T) {
@@ -442,7 +557,7 @@ func TestCDKDataLakeReopenDeletesKeysAboveAGap(t *testing.T) {
 	// Writes that landed out of order before a crash: 8 never did.
 	storeBucket := openTestStoreBucket(t, config, "store")
 	for _, key := range []uint64{6, 7, 9, 10} {
-		require.NoError(t, storeBucket.Put(ctx, key, testValue(key)))
+		require.NoError(t, storeBucket.Put(ctx, key, SerializeDataObject(testValue(key))))
 	}
 
 	reopened, err := NewCDKDataLake(ctx, "store", false, config)
@@ -470,7 +585,7 @@ func TestCDKDataLakeReopenKeepsKeysAboveTheDurableWatermarkWhenGapsAreAllowed(t 
 
 	storeBucket := openTestStoreBucket(t, config, "store")
 	for _, key := range []uint64{30, 50} {
-		require.NoError(t, storeBucket.Put(ctx, key, testValue(key)))
+		require.NoError(t, storeBucket.Put(ctx, key, SerializeDataObject(testValue(key))))
 	}
 
 	reopened := openTestDataLake(t, "store", true, config)
@@ -510,8 +625,8 @@ func TestCDKDataLakeReopenDropsKeysAfterALostFirstKey(t *testing.T) {
 
 	// The first put recorded its key in the metadata, then crashed with only later keys written.
 	require.NoError(t, storeBucket.WriteMetadata(ctx, testStoreMetadata(t, false, 100, 100, 100).Serialize()))
-	require.NoError(t, storeBucket.Put(ctx, 101, nil))
-	require.NoError(t, storeBucket.Put(ctx, 102, nil))
+	require.NoError(t, storeBucket.Put(ctx, 101, SerializeDataObject(nil)))
+	require.NoError(t, storeBucket.Put(ctx, 102, SerializeDataObject(nil)))
 
 	lake, err := NewCDKDataLake(ctx, "store", false, config)
 	require.NoError(t, err)
@@ -533,7 +648,7 @@ func TestCDKDataLakeReopenFinishesInterruptedPruning(t *testing.T) {
 	// A prune below 6 was recorded, but none of its deletes happened before the crash.
 	require.NoError(t, storeBucket.WriteMetadata(ctx, testStoreMetadata(t, false, 6, 1, 11).Serialize()))
 	for key := uint64(1); key <= 10; key++ {
-		require.NoError(t, storeBucket.Put(ctx, key, testValue(key)))
+		require.NoError(t, storeBucket.Put(ctx, key, SerializeDataObject(testValue(key))))
 	}
 
 	lake, err := NewCDKDataLake(ctx, "store", false, config)
@@ -561,7 +676,7 @@ func TestCDKDataLakeReopenFinishesInterruptedPruningWhenGapsAreAllowed(t *testin
 	metadata := testStoreMetadata(t, true, 25, 0, 41)
 	require.NoError(t, storeBucket.WriteMetadata(ctx, metadata.Serialize()))
 	for _, key := range []uint64{10, 20, 30, 40} {
-		require.NoError(t, storeBucket.Put(ctx, key, testValue(key)))
+		require.NoError(t, storeBucket.Put(ctx, key, SerializeDataObject(testValue(key))))
 	}
 
 	lake, err := NewCDKDataLake(ctx, "store", true, config)
@@ -590,7 +705,7 @@ func TestCDKDataLakeOpenFailsWhenGapAllowanceChanges(t *testing.T) {
 
 		// A key above the durable watermark, which repair would delete if it ran.
 		storeBucket := openTestStoreBucket(t, config, "store")
-		require.NoError(t, storeBucket.Put(ctx, 7, testValue(7)))
+		require.NoError(t, storeBucket.Put(ctx, 7, SerializeDataObject(testValue(7))))
 
 		_, err = NewCDKDataLake(ctx, "store", !allowGaps, config)
 		require.ErrorContains(t, err, "allowGaps", "created with allowGaps=%t", allowGaps)
@@ -804,7 +919,7 @@ func TestCDKDataLakeIteratorOfAnEmptyStore(t *testing.T) {
 }
 
 // iterateTestKeys returns the keys an iterator visits, checking that each value is testValue().
-func iterateTestKeys(t *testing.T, lake datalake.DataLake, startKey uint64, prefetch bool, reverse bool) []uint64 {
+func iterateTestKeys(t *testing.T, lake datalaketypes.DataLake, startKey uint64, prefetch bool, reverse bool) []uint64 {
 	ctx := context.Background()
 	iterator, err := lake.Iterator(ctx, startKey, prefetch, reverse)
 	require.NoError(t, err)
@@ -1067,7 +1182,7 @@ func TestCDKDataLakeOpenStopsWhenItsContextEnds(t *testing.T) {
 	// Writes that landed out of order before a crash, more than the writer goroutines can delete at once.
 	storeBucket := openTestStoreBucket(t, config, "store")
 	for key := uint64(7); key <= 40; key++ {
-		require.NoError(t, storeBucket.Put(ctx, key, testValue(key)))
+		require.NoError(t, storeBucket.Put(ctx, key, SerializeDataObject(testValue(key))))
 	}
 
 	deleting := make(chan struct{}, 1)
@@ -1118,7 +1233,7 @@ func TestCDKDataLakeReopenKeepsPrunedRange(t *testing.T) {
 	}
 }
 
-// testStream is a datalake.DataLakeStream over a byte slice that records how it was used.
+// testStream is a datalaketypes.DataLakeStream over a byte slice that records how it was used.
 type testStream struct {
 	// The stream's content.
 	data []byte

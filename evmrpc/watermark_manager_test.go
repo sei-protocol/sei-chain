@@ -7,8 +7,6 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
@@ -16,11 +14,9 @@ import (
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -333,10 +329,6 @@ func (*fakeTMClient) EvmTxByHash(common.Hash) (tmtypes.Tx, bool) {
 	return nil, false
 }
 
-func (*fakeTMClient) EvmProxy(common.Address) utils.Option[*rpc.Client] {
-	return utils.None[*rpc.Client]()
-}
-
 func (f *fakeTMClient) Status(context.Context) (*coretypes.ResultStatus, error) {
 	if f.statusErr != nil {
 		return nil, f.statusErr
@@ -430,26 +422,7 @@ func (f *fakeReceiptStore) SetReceipts(sdk.Context, []receipttypes.ReceiptRecord
 
 func (f *fakeReceiptStore) Flush() error { return nil }
 
-func (f *fakeReceiptStore) FilterLogs(sdk.Context, uint64, uint64, filters.FilterCriteria, *logfilter.LogBudget) ([]*ethtypes.Log, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
-}
-
-func (f *fakeReceiptStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
-	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
-}
-
-func (f *fakeReceiptStore) IterateReceipts(uint64) (receiptdb.ReceiptIterator, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
-}
-
 func (f *fakeReceiptStore) Close() error { return nil }
-
-func (f *fakeReceiptStore) Name() string                    { return "fake-receipts" }
-func (f *fakeReceiptStore) PruneHistory(uint64) error       { return nil }
-func (f *fakeReceiptStore) PruneSnapshots(uint64) error     { return nil }
-func (f *fakeReceiptStore) ExternalPruning() bool           { return false }
-func (f *fakeReceiptStore) GetRollbackFloor(uint64) uint64  { return 0 }
-func (f *fakeReceiptStore) GetLatestBlock() (uint64, error) { return 0, nil }
 
 type fakeMultiStore struct {
 	earliest int64

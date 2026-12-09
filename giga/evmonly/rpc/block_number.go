@@ -56,7 +56,7 @@ func firstBlockHeight(backend Backend) int64 {
 
 // earliestRetainedHeight returns the lowest block height store retains, never below the chain's
 // first block.
-func earliestRetainedHeight(backend Backend, store receiptdb.ReceiptStore) int64 {
+func earliestRetainedHeight(backend Backend, store receiptdb.GigaReceiptStore) int64 {
 	first := firstBlockHeight(backend)
 	if store == nil {
 		return first

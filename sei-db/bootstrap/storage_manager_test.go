@@ -7,8 +7,10 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,6 +19,7 @@ func newHome(t *testing.T, tweak func(*config.GigaStorageConfig)) *config.GigaSt
 	t.Helper()
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 	if tweak != nil {
 		tweak(cfg)
 	}
@@ -117,6 +120,7 @@ func TestHistoricalStateDBDisabledRefusesAStoreWithHistory(t *testing.T) {
 func TestReceiptsDisabledTakesAnEmptyStore(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 	first, err := NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
 	require.NoError(t, first.Close())
@@ -167,6 +171,7 @@ func TestStateStoreDisabledNeedsNoEVMDirectory(t *testing.T) {
 func TestReopenAfterClose(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 
 	first, err := NewGigaStorageManager(context.Background(), cfg)
 	require.NoError(t, err)
@@ -187,6 +192,7 @@ func TestReopenAfterClose(t *testing.T) {
 func TestCloseOnAPartialOpen(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 
 	broken := *cfg
 	broken.ReceiptDBConfig.DBDirectory = "" // NewReceiptStore refuses an unset directory
@@ -204,6 +210,7 @@ func TestCloseOnAPartialOpen(t *testing.T) {
 func TestCloseOnAFailureBeforeAnyStoreOpens(t *testing.T) {
 	cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 
 	broken := *cfg
 	broken.BlockDBConfig = brokenBlockDBConfig(cfg)
@@ -223,6 +230,7 @@ func TestAnInvalidConfigIsRefusedBeforeAnyStoreOpens(t *testing.T) {
 	home := t.TempDir()
 	cfg, err := config.DefaultGigaStorageConfig(home)
 	require.NoError(t, err)
+	cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 	cfg.PruningConfig = nil
 
 	_, err = NewGigaStorageManager(context.Background(), cfg)
@@ -301,6 +309,46 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	for _, store := range stores {
 		require.NotEqual(t, "ReceiptDB", store.Name())
 	}
+}
+
+// TestBlockDataLakeWritesTheBlockStore pins the wiring: a manager given a data lake config writes each block its
+// block store writes to the data lake, after the blocks written before it opened, and Close leaves every write durable.
+func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
+	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
+		cfg.DataLakeConfig = config.GigaDataLakeConfig{BlockConfig: lakeConfig, AppQCConfig: lakeConfig}
+	})
+	writeBlockLedger(t, cfg, 3)
+
+	manager, err := NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	writeLedgerBlock(t, utils.TestRng(), manager.BlockStore(), 4)
+	require.NoError(t, manager.Close())
+
+	blocks, err := cdkdatalake.NewCDKDataLake(t.Context(), "blocks", false, lakeConfig)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, blocks.Close()) }()
+	first, ok := blocks.GetFirstKey()
+	require.True(t, ok)
+	require.Equal(t, uint64(1), first)
+	require.Equal(t, uint64(5), blocks.GetDurableWatermark())
+
+	appQCs, err := cdkdatalake.NewCDKDataLake(t.Context(), "app_qcs", false, lakeConfig)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, appQCs.Close()) }()
+	_, ok = appQCs.GetFirstKey()
+	require.False(t, ok, "the ledger holds no AppQC to write")
+}
+
+// TestAnInvalidDataLakeConfigIsRefused pins that the data lake config is validated with the rest.
+func TestAnInvalidDataLakeConfigIsRefused(t *testing.T) {
+	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
+		lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+		lakeConfig.BucketURL = ""
+		cfg.DataLakeConfig.BlockConfig = lakeConfig
+	})
+	_, err := NewGigaStorageManager(t.Context(), cfg)
+	require.ErrorContains(t, err, "data lake config is invalid")
 }
 
 // managerPrunableStores returns the stores manager's prune cycle covers.

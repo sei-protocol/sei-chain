@@ -16,6 +16,7 @@ import (
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/node"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -55,9 +56,8 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 	fc := &tmcfg.AutobahnFileConfig{
 		Validators:         []tmcfg.AutobahnValidator{validator},
 		MaxTxsPerBlock:     5_000,
-		MaxTxsPerSecond:    utils.None[uint64](),
 		PersistentStateDir: filepath.Join("data", "autobahn"),
-		DialInterval:       utils.Duration(10 * time.Second),
+		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         testEVMChainID,
 	}
 	data, err := json.Marshal(fc)
@@ -183,7 +183,8 @@ func writeAnchor(t *testing.T, home fullnodeHome, height int64, appHash [32]byte
 	t.Helper()
 	tg := home.target
 	require.NoError(t, os.RemoveAll(tg.layout.AppHashVaultDir))
-	require.NoError(t, node.WriteRestoredAppHash(tg.layout, tg.mode, tg.storage, tg.genDoc, height, appHash))
+	require.NoError(t, node.WriteRestoredAppHash(
+		tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID, height, appHash))
 }
 
 // TestAStartRefusesARestoreAnchorThatTheAppQCDoesNotSign starts a restored home whose restore

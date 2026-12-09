@@ -33,7 +33,7 @@ func TestBlockBaseFee(t *testing.T) {
 }
 
 type failingBlockStatsStore struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 }
 
 func (failingBlockStatsStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {

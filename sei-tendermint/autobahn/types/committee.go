@@ -5,29 +5,21 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"iter"
 	"maps"
 	"slices"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/im"
 )
-
-// Immutable slice.
-type ImSlice[T any] struct{ s []T }
-
-func (s ImSlice[T]) Len() int         { return len(s.s) }
-func (s ImSlice[T]) At(i int) T       { return s.s[i] }
-func (s ImSlice[T]) All() iter.Seq[T] { return slices.Values(s.s) }
 
 // Committee represents the consensus committee.
 // Lanes carry membership (validator + joined); weights are voting stake.
 type Committee struct {
-	validators  ImSlice[PublicKey] // ordered list
-	laneIDs     ImSlice[LaneID]    // same order as validators
+	validators  im.Slice[PublicKey] // ordered list
+	laneIDs     im.Slice[LaneID]    // same order as validators
 	lanes       map[PublicKey]LaneID
 	weights     map[PublicKey]uint64
 	totalWeight uint64
@@ -53,7 +45,7 @@ func (c *Committee) Lane(v PublicKey) utils.Option[LaneID] {
 	return utils.Some(lane)
 }
 
-func (c *Committee) Lanes() ImSlice[LaneID] {
+func (c *Committee) Lanes() im.Slice[LaneID] {
 	return c.laneIDs
 }
 
@@ -78,15 +70,6 @@ func (c *Committee) randomReplica(seed []byte) PublicKey {
 
 // Weight of validator k.
 func (c *Committee) Weight(k PublicKey) uint64 { return c.weights[k] }
-
-// Replica which is responsible for sequencing transactions from this addr.
-func (c *Committee) EvmShard(addr common.Address) PublicKey {
-	// TODO(gprusak): given that we currently do not have censorship-resistance,
-	// from correctness perspective if doesn't matter if shards are proportional to weights.
-	// For private testnet we need the load on each validator to be the same.
-	// For mainnet we need to resolve this issue somehow differently.
-	return c.randomReplica(addr[:])
-}
 
 // Leader for the consensus round with the given index.
 func (c *Committee) Leader(view View) PublicKey {
@@ -229,8 +212,8 @@ func newCommittee(prev map[PublicKey]LaneID, weights map[PublicKey]uint64, e Epo
 		laneIDs[i] = lanes[v]
 	}
 	return &Committee{
-		validators:  ImSlice[PublicKey]{validators},
-		laneIDs:     ImSlice[LaneID]{laneIDs},
+		validators:  im.NewSlice(validators),
+		laneIDs:     im.NewSlice(laneIDs),
 		lanes:       lanes,
 		weights:     weights,
 		totalWeight: totalWeight,

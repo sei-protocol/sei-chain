@@ -10,7 +10,7 @@ import (
 
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 )
 
@@ -21,7 +21,7 @@ type lane struct {
 	name string
 
 	// The lane's data lake.
-	lake datalake.DataLake
+	lake datalaketypes.DataLake
 
 	// The source of the lane's values.
 	rand *crand.CannedRandom

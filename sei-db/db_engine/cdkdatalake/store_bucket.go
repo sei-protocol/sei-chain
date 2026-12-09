@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
 )
@@ -52,7 +52,7 @@ func newStoreBucket(bucket *blob.Bucket, storeName string) *storeBucket {
 
 // dataObjectKey returns the name of the object holding key.
 func (o *storeBucket) dataObjectKey(key uint64) string {
-	return fmt.Sprintf("%s%0*d", o.prefix, inverseKeyLength, math.MaxUint64-key)
+	return o.prefix + ObjectName(key)
 }
 
 // metadataObjectKey returns the name of the store's metadata object.
@@ -60,31 +60,33 @@ func (o *storeBucket) metadataObjectKey() string {
 	return o.prefix + metadataObjectName
 }
 
-// Put writes value as the object holding key.
-func (o *storeBucket) Put(ctx context.Context, key uint64, value []byte) error {
+// Put writes object as the data object holding key, without framing it.
+func (o *storeBucket) Put(ctx context.Context, key uint64, object []byte) error {
 	options := &blob.WriterOptions{ContentType: contentType}
-	if err := o.bucket.WriteAll(ctx, o.dataObjectKey(key), value, options); err != nil {
+	if err := o.bucket.WriteAll(ctx, o.dataObjectKey(key), object, options); err != nil {
 		return fmt.Errorf("write key %d: %w", key, err)
 	}
 	return nil
 }
 
-// PutStream writes the bytes read from stream as the object holding key. A failed attempt leaves no object behind.
-// It does not close stream.
+// PutStream writes the bytes read from stream as the data object holding key, without framing them. A failed attempt
+// leaves no object behind. It does not close stream.
 func (o *storeBucket) PutStream(
 	ctx context.Context,
 	key uint64,
-	stream datalake.DataLakeStream,
+	stream datalaketypes.DataLakeStream,
 	// If true, stream is reset to its first byte before it is read.
 	reset bool,
 ) (
+	// The number of bytes written. Zero on failure.
+	written int64,
 	// True if the failure came from stream rather than from the bucket.
 	streamFailed bool,
 	err error,
 ) {
 	if reset {
 		if err := stream.Reset(); err != nil {
-			return true, fmt.Errorf("reset stream for key %d: %w", key, err)
+			return 0, true, fmt.Errorf("reset stream for key %d: %w", key, err)
 		}
 	}
 
@@ -95,24 +97,25 @@ func (o *storeBucket) PutStream(
 	options := &blob.WriterOptions{ContentType: contentType}
 	writer, err := o.bucket.NewWriter(writeCtx, o.dataObjectKey(key), options)
 	if err != nil {
-		return false, fmt.Errorf("open writer for key %d: %w", key, err)
+		return 0, false, fmt.Errorf("open writer for key %d: %w", key, err)
 	}
 	source := &streamSource{stream: stream}
-	if _, err := io.Copy(writer, source); err != nil {
+	written, err = io.Copy(writer, source)
+	if err != nil {
 		cancel()
 		_ = writer.Close()
-		return source.err != nil, fmt.Errorf("stream key %d: %w", key, err)
+		return 0, source.err != nil, fmt.Errorf("stream key %d: %w", key, err)
 	}
 	if err := writer.Close(); err != nil {
-		return false, fmt.Errorf("close writer for key %d: %w", key, err)
+		return 0, false, fmt.Errorf("close writer for key %d: %w", key, err)
 	}
-	return false, nil
+	return written, false, nil
 }
 
-// streamSource reads a datalake.DataLakeStream and records the first error it returns other than io.EOF.
+// streamSource reads a datalaketypes.DataLakeStream and records the first error it returns other than io.EOF.
 type streamSource struct {
 	// The stream read.
-	stream datalake.DataLakeStream
+	stream datalaketypes.DataLakeStream
 
 	// The stream's first error other than io.EOF.
 	err error
@@ -136,32 +139,32 @@ func (o *storeBucket) Delete(ctx context.Context, key uint64) error {
 	return nil
 }
 
-// Get reads the object holding key.
+// Get reads the data object holding key, framing included.
 func (o *storeBucket) Get(
 	ctx context.Context,
 	key uint64,
 ) (
-	value []byte,
+	object []byte,
 	// False if the object does not exist.
 	ok bool,
 	err error,
 ) {
-	value, err = o.bucket.ReadAll(ctx, o.dataObjectKey(key))
+	object, err = o.bucket.ReadAll(ctx, o.dataObjectKey(key))
 	if gcerrors.Code(err) == gcerrors.NotFound {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("read key %d: %w", key, err)
 	}
-	return value, true, nil
+	return object, true, nil
 }
 
-// GetStream opens a reader over the object holding key.
+// GetStream opens a reader over the data object holding key, framing included.
 func (o *storeBucket) GetStream(
 	ctx context.Context,
 	key uint64,
 ) (
-	value io.ReadCloser,
+	object io.ReadCloser,
 	// False if the object does not exist.
 	ok bool,
 	err error,

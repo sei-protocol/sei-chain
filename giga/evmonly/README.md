@@ -43,8 +43,8 @@ The `evmonly` package currently provides:
 
 The executor accepts config for nonce checks, gas-price checks, minimum gas
 price, chain config, parse workers, OCC workers, result pooling, and the custom
-precompile registry. A nil chain config defaults to geth's
-`params.AllDevChainProtocolChanges`, which is convenient for tests and scaffold
+precompile registry. A nil chain config defaults to `DefaultChainConfig()`,
+which is convenient for tests and scaffold
 wiring; production callers should provide the chain's explicit EVM config.
 
 ## Executor interface
@@ -89,8 +89,8 @@ The store owns its on-disk key layout: `giga.StateDB` converts a
 `StateChangeSet` to the rows it writes. Block-encoder, state commit, or
 receipt-store failures release the block result and return an error without
 invoking `ResultSink`. Ethereum receipts are converted into
-`receipt.ReceiptRecord` values and persisted through the shared
-`receipt.ReceiptStore` interface before the height-advancing state commit,
+`receipt.ReceiptRecord` values and persisted through the
+`receiptdb.GigaReceiptStore` interface before the height-advancing state commit,
 including for empty blocks. A receipt failure leaves state unchanged so the
 block can be retried. A state failure can leave receipts behind, but retrying
 the block overwrites them. `ResultSink` runs only after both stores succeed.
@@ -118,8 +118,8 @@ so a slot written at an address with no account row reads back.
 `MemoryStore` and `MemoryReceiptStore` are non-persistent unit-test doubles.
 `MemoryStore` wraps an immutable `StateReader`, retains committed values in
 versioned overlays, and keeps current and historical snapshots stable without
-copying the complete base state per block. `MemoryReceiptStore` implements the
-shared receipt interface and indexes cloned Sei receipt records by block number
+copying the complete base state per block. `MemoryReceiptStore` implements
+`receiptdb.GigaReceiptStore` and indexes cloned Sei receipt records by block number
 and transaction hash. Load-test runtimes use the real Giga storage manager
 instead. Every base `StateReader` method must be safe for concurrent calls, and
 returned balances and code must remain immutable while read. Call `Close()` to

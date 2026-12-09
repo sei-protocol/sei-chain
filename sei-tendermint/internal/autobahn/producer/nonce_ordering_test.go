@@ -28,7 +28,7 @@ func (a *nonceOrderingApp) EvmNonce(addr common.Address) uint64 {
 	return a.evmNonce(addr)
 }
 
-// EvmCommittedNonce is what evmNextPendingNonce reads; gate it the same way as EvmNonce.
+// EvmCommittedNonce is what EvmNextPendingNonce reads; gate it the same way as EvmNonce.
 func (a *nonceOrderingApp) EvmCommittedNonce(addr common.Address) uint64 {
 	return a.evmNonce(addr)
 }
@@ -55,8 +55,8 @@ func (a *nonceOrderingApp) FinalizeBlock(ctx context.Context, req abevm.Finalize
 	return a.testApp.FinalizeBlock(ctx, req)
 }
 
-// Test checking that evmNextPendingNonce accesses
-// app.EVMNonce and mempool.evmNonces in the correct order.
+// Test checking that EvmNextPendingNonce accesses
+// app.EVMNonce and mempool.pendingRanges in the correct order.
 // NOTE: this is a fragile test, remove if no longer relevant
 // or too hard to maintain.
 func TestEVMNextPendingNonce_race(t *testing.T) {
@@ -81,42 +81,40 @@ func TestEVMNextPendingNonce_race(t *testing.T) {
 			return err
 		}
 		t.Log("sequence tx1")
-		if _, err := env.state.InsertTx(ctx, tx1.encode()); err != nil {
+		if err := env.state.InsertTx(ctx, tx1); err != nil {
 			return err
 		}
 		height := env.data.Anchor().Load().Epochs[0].RoadRange().First
-		firstBlock, err := env.data.SuperBlock(ctx, height)
+		block, err := env.data.RoadBlock(ctx, height)
 		if err != nil {
 			return err
 		}
-		if err := utils.TestDiff([][]byte{tx1.encode()}, firstBlock.Txs); err != nil {
+		if err := utils.TestDiff([][]byte{tx1.Raw()}, block.Txs()); err != nil {
 			return err
 		}
 		t.Log("insert tx2")
-		if _, err := env.state.InsertTx(ctx, tx2.encode()); err != nil {
+		if err := env.state.InsertTx(ctx, tx2); err != nil {
 			return err
 		}
-		// We test evmNextPendingNonce directly instead of InsertTx or EVMNextPendingNonce,
-		// because this test wouldn't make sense if evmNextPendingNonce() call was removed from either.
 		t.Log("pause EVMNonce()")
 		for gate, ctrl := range app.gate.Lock() {
 			gate.pauseEVMNonce = true
 			ctrl.Updated()
 		}
-		t.Log("start evmNextPendingNonce()")
+		t.Log("start EvmNextPendingNonce()")
 		s.Spawn(func() error {
 			// WARNING: this call is blocking because we made EVMNonce blocking
 			// for test purposes.
-			if got, want := env.state.evmNextPendingNonce(mp, addr), nonce+2; got != want {
-				return fmt.Errorf("evmNextPendingNonce() = %v, want %v", got, want)
+			if got, want := env.state.EvmNextPendingNonce(addr), nonce+2; got != want {
+				return fmt.Errorf("EvmNextPendingNonce() = %v, want %v", got, want)
 			}
 			return nil
 		})
 		t.Log("wait for tx1 to be pruned from mempool")
 		for inner, ctrl := range mp.inner.Lock() {
 			if err := ctrl.WaitUntil(ctx, func() bool {
-				r, ok := inner.evmNonces[addr]
-				return ok && r.first == tx2.Nonce
+				r, ok := inner.pendingRanges[addr]
+				return ok && r.first == tx2.Nonce()
 			}); err != nil {
 				return err
 			}

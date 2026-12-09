@@ -13,7 +13,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
-	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/sei-protocol/sei-chain/app"
 	"github.com/sei-protocol/sei-chain/evmrpc"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
@@ -23,7 +22,6 @@ import (
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	testkeeper "github.com/sei-protocol/sei-chain/testutil/keeper"
@@ -103,10 +101,6 @@ func (s *rangeCapReceiptStore) SetReceipts(_ sdk.Context, records []receipttypes
 	return nil
 }
 
-func (s *rangeCapReceiptStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
-	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
-}
-
 func (s *rangeCapReceiptStore) FilterLogs(_ sdk.Context, fromBlock, toBlock uint64, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error) {
 	s.mu.Lock()
 	candidates := append([]*ethtypes.Log(nil), s.candidates...)
@@ -139,18 +133,7 @@ func (s *rangeCapReceiptStore) FilterLogs(_ sdk.Context, fromBlock, toBlock uint
 	return out, nil
 }
 
-func (s *rangeCapReceiptStore) IterateReceipts(uint64) (receiptdb.ReceiptIterator, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
-}
-
 func (s *rangeCapReceiptStore) Close() error { return nil }
-
-func (s *rangeCapReceiptStore) Name() string                    { return "range-cap-receipts" }
-func (s *rangeCapReceiptStore) PruneHistory(uint64) error       { return nil }
-func (s *rangeCapReceiptStore) PruneSnapshots(uint64) error     { return nil }
-func (s *rangeCapReceiptStore) ExternalPruning() bool           { return false }
-func (s *rangeCapReceiptStore) GetRollbackFloor(uint64) uint64  { return 0 }
-func (s *rangeCapReceiptStore) GetLatestBlock() (uint64, error) { return 0, nil }
 
 func (s *rangeCapReceiptStore) setCandidates(candidates []*ethtypes.Log) {
 	s.mu.Lock()
@@ -174,10 +157,6 @@ func (*rangeCapTMClient) GenesisInitialHeight() int64 { return 1 }
 func (c *rangeCapTMClient) EvmNextPendingNonce(common.Address) uint64 { return 0 }
 
 func (c *rangeCapTMClient) EvmTxByHash(common.Hash) (tmtypes.Tx, bool) { return nil, false }
-
-func (c *rangeCapTMClient) EvmProxy(common.Address) utils.Option[*rpc.Client] {
-	return utils.None[*rpc.Client]()
-}
 
 func (c *rangeCapTMClient) Block(_ context.Context, _ *int64) (*coretypes.ResultBlock, error) {
 	return c.block, nil

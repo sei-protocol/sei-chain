@@ -34,10 +34,12 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/cmd/evmonly-loadtest/scenarios"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // clusterEVMChainID is the EVM chain ID docker/localnode passes to gen-autobahn-config.
@@ -637,8 +639,7 @@ func sendEvmTx(t *testing.T, container string) (common.Hash, []byte) {
 }
 
 // sendEvmTxAndWait submits a raw EVM-only transfer through container and waits
-// until the fullnode has a receipt. That is the liveness signal: height can
-// sit still under allow_empty_blocks=false until a tx seals a block.
+// until the fullnode has a receipt, proving that transactions are included.
 func sendEvmTxAndWait(t *testing.T, container string, timeout time.Duration) int64 {
 	t.Helper()
 	base := clusterHeight(t)
@@ -817,7 +818,7 @@ func testEVMOnlyLoad(t *testing.T) {
 	assertEVMOnlyTransactionErrors(t, rpcCtx, clients, block.Txs[0])
 }
 
-func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	want := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 200), big.NewInt(1))
 	for nodeIndex, client := range clients {
@@ -838,7 +839,7 @@ func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.
 // assertEVMOnlyTransactionCount checks eth_getTransactionCount against every
 // node: each transfer's sender starts at nonce 0 and sends exactly one
 // transaction, so its committed nonce should now be 1.
-func assertEVMOnlyTransactionCount(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyTransactionCount(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(clusterEVMChainID))
 	for nodeIndex, client := range clients {
@@ -890,7 +891,7 @@ func assertEVMOnlyBlockNumber(t *testing.T, ctx context.Context, clients []*ethr
 	}
 }
 
-func assertEVMOnlyReceipts(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs [][]byte) {
+func assertEVMOnlyReceipts(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
 	for nodeIndex, client := range clients {
 		tx := new(ethtypes.Transaction)
@@ -1250,11 +1251,21 @@ func assertEVMOnlyBlockQueries(t *testing.T, ctx context.Context, clients []*eth
 			t.Fatalf("node %d block %d reports gasUsed %d, its receipts sum to %d", nodeIndex, height, block.GasUsed, gasUsed)
 		}
 
-		var logs []json.RawMessage
+		// EIP-7708: each value transfer logs one Transfer from the system address.
+		var logs []struct {
+			Address         common.Address `json:"address"`
+			Topics          []common.Hash  `json:"topics"`
+			TransactionHash common.Hash    `json:"transactionHash"`
+		}
 		logsRaw := call("eth_getLogs", map[string]any{"fromBlock": height, "toBlock": height})
 		decodeEVMOnlyResult(t, nodeIndex, "eth_getLogs", logsRaw, &logs)
-		if logs == nil || len(logs) != 0 {
-			t.Fatalf("node %d eth_getLogs over transfer block %d = %s, want []", nodeIndex, height, logsRaw)
+		if len(logs) != len(block.Transactions) {
+			t.Fatalf("node %d eth_getLogs over transfer block %d returned %d logs, want one per transaction (%d)", nodeIndex, height, len(logs), len(block.Transactions))
+		}
+		for i, l := range logs {
+			if l.Address != params.SystemAddress || len(l.Topics) != 3 || l.Topics[0] != params.EthTransferLogEvent || l.TransactionHash != block.Transactions[i] {
+				t.Fatalf("node %d eth_getLogs over transfer block %d log %d = %+v, want the EIP-7708 transfer log of %s", nodeIndex, height, i, l, block.Transactions[i])
+			}
 		}
 
 		var history struct {
@@ -1291,7 +1302,8 @@ func assertEVMOnlyBlockQueries(t *testing.T, ctx context.Context, clients []*eth
 }
 
 // assertEVMOnlyNodeInfo checks the node-level methods on every node: the
-// network version is the chain ID, eth_syncing is unsupported as on v2, the
+// network version is the chain ID, the node has Giga peers, eth_syncing is
+// false or reports a head below the highest block, the
 // suggested gas price clears the next block's base fee, and the suggested tip
 // is positive.
 func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.Client) {
@@ -1304,9 +1316,19 @@ func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.
 			t.Fatalf("node %d net_version = %q, want %q", nodeIndex, version, wantVersion)
 		}
 
-		var syncing json.RawMessage
-		if err := client.CallContext(ctx, &syncing, "eth_syncing"); err == nil || !strings.Contains(err.Error(), "eth_syncing is not supported") {
-			t.Fatalf("node %d eth_syncing = %s, %v; want the not-supported error", nodeIndex, syncing, err)
+		var peers hexutil.Uint
+		decodeEVMOnlyResult(t, nodeIndex, "net_peerCount", evmOnlyCall(t, ctx, client, nodeIndex, "net_peerCount"), &peers)
+		if peers == 0 {
+			t.Fatalf("node %d net_peerCount = 0, want the Giga peers it exchanges blocks with", nodeIndex)
+		}
+
+		// A node usually trails the highest finalized block it holds while it executes and indexes it.
+		if syncing := evmOnlyCall(t, ctx, client, nodeIndex, "eth_syncing"); string(syncing) != "false" {
+			var progress struct{ CurrentBlock, HighestBlock hexutil.Uint64 }
+			decodeEVMOnlyResult(t, nodeIndex, "eth_syncing", syncing, &progress)
+			if progress.CurrentBlock >= progress.HighestBlock {
+				t.Fatalf("node %d eth_syncing = %s, want false or a current block below the highest", nodeIndex, syncing)
+			}
 		}
 
 		var history struct {
@@ -1708,8 +1730,8 @@ func deployBlockTrace(t *testing.T, method string, traces []evmOnlyBlockTrace, d
 }
 
 // assertEVMOnlyNewHeads subscribes to newHeads over every node's WebSocket
-// listener, seals a block with one transfer, and checks that each node pushes
-// a head that matches the block it serves at that height.
+// listener and checks that each node pushes a head without submitting a transfer.
+// The head must match the block the node serves at that height.
 func assertEVMOnlyNewHeads(t *testing.T, ctx context.Context, clients []*ethrpc.Client) {
 	t.Helper()
 	type head struct {
@@ -1731,8 +1753,6 @@ func assertEVMOnlyNewHeads(t *testing.T, ctx context.Context, clients []*ethrpc.
 		}
 		t.Cleanup(subs[nodeIndex].Unsubscribe)
 	}
-	// Empty blocks are not produced, so a transfer is what seals the next head.
-	sendEvmTx(t, "sei-node-0")
 	for nodeIndex, client := range clients {
 		select {
 		case got := <-heads[nodeIndex]:

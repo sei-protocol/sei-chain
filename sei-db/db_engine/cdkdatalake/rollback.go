@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-
-	"gocloud.dev/blob"
 )
 
 // RollBackCDKDataLake deletes every key at or above rollbackWatermark from the store named storeName in the bucket
@@ -22,16 +20,13 @@ func RollBackCDKDataLake(
 	// Every key strictly less than this watermark is kept.
 	rollbackWatermark uint64,
 ) (err error) {
-	if err := config.Validate(); err != nil {
-		return fmt.Errorf("invalid config: %w", err)
-	}
 	if !storeNameRegex.MatchString(storeName) {
 		return fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
 	}
 
-	bucket, err := blob.OpenBucket(ctx, config.BucketURL)
+	bucket, err := openBucket(ctx, config)
 	if err != nil {
-		return fmt.Errorf("open bucket %q: %w", config.BucketURL, err)
+		return fmt.Errorf("open the bucket of store %q: %w", storeName, err)
 	}
 	defer func() {
 		if closeErr := bucket.Close(); closeErr != nil {
@@ -41,7 +36,7 @@ func RollBackCDKDataLake(
 	storeBucket := newStoreBucket(bucket, storeName)
 	reader := newBucketReader(ctx, storeBucket, config)
 	defer reader.Close()
-	writer := newBucketWriter(ctx, storeBucket, config)
+	writer := newBucketWriter(ctx, storeBucket, config, storeName)
 	defer writer.Close()
 
 	metadata, found, err := loadStoreMetadata(ctx, reader)

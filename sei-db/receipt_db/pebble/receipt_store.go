@@ -12,8 +12,6 @@ import (
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/eth/filters"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
@@ -21,7 +19,6 @@ import (
 	seidbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/utils"
 	sstypes "github.com/sei-protocol/sei-chain/sei-db/state_db/ss/types"
@@ -35,7 +32,6 @@ var logger = seilog.NewLogger("db", "receipt-db", "pebble")
 var _ receiptdb.ReceiptStore = (*receiptStore)(nil)
 
 type receiptStore struct {
-	writeMu     sync.Mutex
 	db          sstypes.StateStore
 	storeKey    sdk.StoreKey
 	stopPruning chan struct{}
@@ -153,25 +149,9 @@ func (s *receiptStore) GetReceiptFromStore(_ sdk.Context, txHash common.Hash) (*
 	return &r, nil
 }
 
+// SetReceipts writes the block's receipts at ctx's block height. A block written again after a restart, as when the
+// node replays it, is accepted.
 func (s *receiptStore) SetReceipts(ctx sdk.Context, receipts []receipttypes.ReceiptRecord) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	var err error
-	drained := false
-	receipts, err = utils.FilterExistingReceipts(receipts, func(hash common.Hash) (bool, error) {
-		// A conditional read must see every previously queued write.
-		if !drained {
-			if waiter, ok := s.db.(seidbtypes.PendingWriteWaiter); ok {
-				waiter.WaitForPendingWrites()
-			}
-			drained = true
-		}
-		value, err := s.db.Get(types.ReceiptStoreKey, s.db.GetLatestVersion(), types.ReceiptKey(hash))
-		return value != nil, err
-	})
-	if err != nil {
-		return err
-	}
 	pairs := make([]*proto.KVPair, 0, len(receipts))
 	for _, record := range receipts {
 		if record.Receipt == nil {
@@ -217,30 +197,6 @@ func (s *receiptStore) applyChangeset(ctx sdk.Context, ncs *proto.NamedChangeSet
 		return s.db.ApplyChangesetSync(ctx.BlockHeight(), []*proto.NamedChangeSet{ncs})
 	}
 	return nil
-}
-
-// FilterLogs is not efficiently supported by the pebble backend since receipts
-// are indexed by tx hash, not by block number. Returns ErrRangeQueryNotSupported.
-// Callers should fall back to fetching receipts individually via GetReceipt.
-func (s *receiptStore) FilterLogs(
-	_ sdk.Context,
-	_, _ uint64,
-	_ filters.FilterCriteria,
-	_ *logfilter.LogBudget,
-) ([]*ethtypes.Log, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
-}
-
-// GetBlockStats always reports unsupported: this backend indexes receipts by tx hash only, with
-// no per-block grouping to aggregate at write time. Callers fall back to summing receipts.
-func (s *receiptStore) GetBlockStats(_ sdk.Context, _ uint64) (receipttypes.BlockStats, error) {
-	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
-}
-
-// IterateReceipts is not supported by the pebble backend: receipts are keyed by tx hash, so
-// there is no block-ordered walk to offer. Returns ErrRangeQueryNotSupported.
-func (s *receiptStore) IterateReceipts(_ uint64) (receiptdb.ReceiptIterator, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
 }
 
 func (s *receiptStore) Flush() error {

@@ -80,13 +80,13 @@ type inner struct {
 	anchor utils.AtomicSend[Anchor]
 }
 
-// lastHeader returns the header of the road block before nextPartialBlock, or None when no road
-// block is retained before it.
-func (i *inner) lastHeader() utils.Option[*types.RoadBlockHeader] {
+// lastCommitQC returns the CommitQC of the road block at height i.nextPartialBlock - 1, or None
+// when i holds no road block below i.nextPartialBlock.
+func (i *inner) lastCommitQC() utils.Option[*types.CommitQC] {
 	if i.nextPartialBlock > i.first {
-		return utils.Some(i.blocks[i.nextPartialBlock-1].qc.Header())
+		return utils.Some(i.blocks[i.nextPartialBlock-1].qc.QC())
 	}
-	return utils.None[*types.RoadBlockHeader]()
+	return utils.None[*types.CommitQC]()
 }
 
 func (i *inner) insertAppQC(appQC *types.AppQC) error {
@@ -250,19 +250,19 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 		if err != nil {
 			return nil, fmt.Errorf("load block from BlockStore: %w", err)
 		}
-		if err := block.Verify(epoch); err != nil {
-			return nil, fmt.Errorf("block.Verify(): %w", err)
-		}
 		n := block.QC().Height()
 		if n != inner.nextPartialBlock {
 			return nil, fmt.Errorf("QC gap: got %d, want %d", n, inner.nextPartialBlock)
 		}
-		// The parent of the first stored road block may be pruned, so that road block is checked only
-		// at the first road height of the chain, where it must name no parent.
+		// The parent of the first stored road block may be pruned, so that road block is checked
+		// against its parent only at the first road height of the chain, where it has none.
 		if n > inner.first || (epoch.EpochIndex() == 0 && n == epoch.RoadRange().First) {
-			if err := block.Header().VerifyParent(inner.lastHeader()); err != nil {
-				return nil, fmt.Errorf("load block %d from BlockStore: %w", n, err)
-			}
+			err = block.Verify(epoch, inner.lastCommitQC())
+		} else {
+			err = block.VerifyWithoutParent(epoch)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("load block %d from BlockStore: %w", n, err)
 		}
 		blocks := make(map[uint64]*types.LaneBlock, len(block.LaneBlocks()))
 		for offset, laneBlock := range block.LaneBlocks() {
@@ -319,6 +319,7 @@ func (s *State) PushPartialBlock(ctx context.Context, qc *types.FullCommitQC, bl
 	if !ok {
 		return nil
 	}
+	var parent utils.Option[*types.CommitQC]
 	nextFullBlock, nextPartialBlock, err := func() (types.RoadHeight, types.RoadHeight, error) {
 		for inner, ctrl := range s.inner.Lock() {
 			if err := ctrl.WaitUntil(ctx, func() bool {
@@ -332,6 +333,8 @@ func (s *State) PushPartialBlock(ctx context.Context, qc *types.FullCommitQC, bl
 			}); err != nil {
 				return 0, 0, err
 			}
+			// When the qc is the next road, its parent is fixed until the next road advances.
+			parent = inner.lastCommitQC()
 			return inner.nextFullBlock, inner.nextPartialBlock, nil
 		}
 		panic("unreachable")
@@ -343,7 +346,7 @@ func (s *State) PushPartialBlock(ctx context.Context, qc *types.FullCommitQC, bl
 		return nil
 	}
 	if n == nextPartialBlock {
-		if err := qc.Verify(epoch); err != nil {
+		if err := qc.Verify(epoch, parent); err != nil {
 			return fmt.Errorf("qc.Verify(): %w", err)
 		}
 	}
@@ -358,10 +361,9 @@ func (s *State) PushPartialBlock(ctx context.Context, qc *types.FullCommitQC, bl
 			return nil
 		}
 		updated := false
+		// qc.Verify above already checked qc against its parent, read under the first lock.
+		// The insert below runs only if nextPartialBlock is still n, so that parent has not changed.
 		if inner.nextPartialBlock == n {
-			if err := qc.Header().VerifyParent(inner.lastHeader()); err != nil {
-				return fmt.Errorf("qc: %w", err)
-			}
 			updated = true
 			inner.blocks[n] = &blockEntry{qc: qc, epoch: epoch, blocks: make(map[uint64]*types.LaneBlock, len(qc.Headers()))}
 			inner.laneBlockCount += uint64(len(qc.Headers()))
@@ -459,24 +461,18 @@ func (s *State) NextAppQC() types.RoadHeight {
 	panic("unreachable")
 }
 
-// SuperBlockByHash returns a retained SuperBlock by its road block hash.
+// RoadBlockByHash returns a retained road block by its header hash.
 // Unknown, pruned, or incomplete blocks and roads beyond the contiguous complete prefix return None.
-func (s *State) SuperBlockByHash(hash types.RoadBlockHeaderHash) (utils.Option[*types.SuperBlock], error) {
+func (s *State) RoadBlockByHash(hash types.RoadBlockHeaderHash) (utils.Option[*types.RoadBlock], error) {
 	for inner := range s.inner.Lock() {
 		if n, ok := inner.byHash[hash]; ok {
 			if n >= inner.nextFullBlock {
-				return utils.None[*types.SuperBlock](), nil
+				return utils.None[*types.RoadBlock](), nil
 			}
-			return utils.Some(inner.blocks[n].FullBlock().OrPanic("hash without full block").SuperBlock()), nil
+			return utils.Some(inner.blocks[n].FullBlock().OrPanic("hash without full block")), nil
 		}
 	}
-	block, err := s.blockStore.ReadBlockByHash(hash)
-	if err != nil {
-		return utils.None[*types.SuperBlock](), err
-	}
-	return block.Map(func(b *types.RoadBlock) *types.SuperBlock {
-		return b.SuperBlock()
-	}), nil
+	return s.blockStore.ReadBlockByHash(hash)
 }
 
 // Block returns the lane block at position n.
@@ -500,7 +496,7 @@ func (s *State) Block(ctx context.Context, n types.LaneBlockPos) (*types.LaneBlo
 	return s.blockFromDB(n)
 }
 
-// TryBlock returns an available lane block, including from a partial SuperBlock.
+// TryBlock returns an available lane block, including from a partial road block.
 // Missing blocks return ErrNotFound. Evicted blocks are read from BlockStore
 // and return ErrPruned if they are below its retention floor.
 func (s *State) TryBlock(n types.LaneBlockPos) (*types.LaneBlock, error) {
@@ -554,15 +550,15 @@ func (s *State) NeedBlock(n types.LaneBlockPos) bool {
 	panic("unreachable")
 }
 
-// SuperBlock waits for all lane blocks through road n and returns their merged transactions.
+// RoadBlock waits for all lane blocks through road n and returns the complete road block.
 // Evicted roads are read from BlockStore; pruned roads return ErrPruned.
-func (s *State) SuperBlock(ctx context.Context, n types.RoadHeight) (*types.SuperBlock, error) {
+func (s *State) RoadBlock(ctx context.Context, n types.RoadHeight) (*types.RoadBlock, error) {
 	for inner, ctrl := range s.inner.Lock() {
 		if err := ctrl.WaitUntil(ctx, func() bool { return n < inner.nextFullBlock }); err != nil {
 			return nil, err
 		}
 		if inner.first <= n {
-			return inner.blocks[n].FullBlock().OrPanic("bad full block").SuperBlock(), nil
+			return inner.blocks[n].FullBlock().OrPanic("bad full block"), nil
 		}
 	}
 	opt, err := s.blockStore.ReadBlock(n)
@@ -570,7 +566,7 @@ func (s *State) SuperBlock(ctx context.Context, n types.RoadHeight) (*types.Supe
 		return nil, err
 	}
 	if b, ok := opt.Get(); ok {
-		return b.SuperBlock(), nil
+		return b, nil
 	}
 	return nil, types.ErrPruned
 }
@@ -797,7 +793,7 @@ func (s *State) runPersist(ctx context.Context, writeAppProposal func(*types.App
 		}
 		// Persist complete QC groups before their app records.
 		for _, block := range blocks {
-			if err := s.blockStore.WriteBlock(block); err != nil {
+			if err := s.blockStore.WriteBlock(ctx, block); err != nil {
 				return fmt.Errorf("write block %d: %w", block.QC().Height(), err)
 			}
 		}
@@ -807,7 +803,7 @@ func (s *State) runPersist(ctx context.Context, writeAppProposal func(*types.App
 			}
 		}
 		for _, appQC := range appQCs {
-			if err := s.blockStore.WriteAppQC(appQC); err != nil {
+			if err := s.blockStore.WriteAppQC(ctx, appQC); err != nil {
 				return fmt.Errorf("write AppQC %d: %w", appQC.Proposal().Height(), err)
 			}
 		}

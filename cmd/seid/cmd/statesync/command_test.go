@@ -16,7 +16,7 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/node"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -57,9 +57,8 @@ func writeAutobahnConfig(t *testing.T, home string) string {
 	data, err := json.Marshal(&tmcfg.AutobahnFileConfig{
 		Validators:         []tmcfg.AutobahnValidator{validator},
 		MaxTxsPerBlock:     5_000,
-		MaxTxsPerSecond:    utils.None[uint64](),
 		PersistentStateDir: filepath.Join("data", "autobahn"),
-		DialInterval:       utils.Duration(10 * time.Second),
+		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         713700,
 	})
 	require.NoError(t, err)
