@@ -49,5 +49,11 @@ func (env *GigaEnvironment) EvmPendingNonce(ctx context.Context, address common.
 	return env.Router.EvmPendingNonce(ctx, address)
 }
 
+// HighestFinalizedBlock returns the highest block this node holds a CommitQC for.
+func (env *GigaEnvironment) HighestFinalizedBlock() int64 { return env.Router.HighestFinalizedBlock() }
+
+// PeerCount returns the number of remote nodes this node holds a Giga connection with.
+func (env *GigaEnvironment) PeerCount() int { return env.Router.PeerCount() }
+
 // GenesisInitialHeight returns the height of the chain's first block.
 func (env *GigaEnvironment) GenesisInitialHeight() int64 { return env.GenDoc.InitialHeight }

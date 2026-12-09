@@ -53,6 +53,10 @@ type testBackend struct {
 	pendingNonce       func(context.Context, common.Address) (uint64, error)
 	// initialHeight is the genesis InitialHeight GenesisInitialHeight reports.
 	initialHeight int64
+	// peerCount is the count PeerCount reports.
+	peerCount int
+	// highestFinalizedBlock is the height HighestFinalizedBlock reports.
+	highestFinalizedBlock int64
 
 	balanceAt          func(common.Address, int64) (uint256.Int, error)
 	codeAt             func(common.Address, int64) ([]byte, error)
@@ -170,6 +174,14 @@ func (b *testBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
 
 func (b *testBackend) GenesisInitialHeight() int64 {
 	return b.initialHeight
+}
+
+func (b *testBackend) HighestFinalizedBlock() int64 {
+	return b.highestFinalizedBlock
+}
+
+func (b *testBackend) PeerCount() int {
+	return b.peerCount
 }
 
 func (b *testBackend) EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
