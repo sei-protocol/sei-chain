@@ -9,8 +9,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// NewValidatorAddrs returns an empty ValidatorAddrs of the chain of state that reads its Anchor from state. allowLocal admits
-// loopback and link-local hosts.
+// NewValidatorAddrs returns an empty ValidatorAddrs that takes its chain ID and its Anchor from state and
+// admits loopback and link-local hosts when allowLocal is set.
 func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
 	return newValidatorAddrs(state.Anchor(), state.ChainID(), allowLocal)
 }
