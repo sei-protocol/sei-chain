@@ -268,8 +268,12 @@ func hasLane(epochs []*atypes.Epoch, lane atypes.LaneID) bool {
 // runPerCommitteeMember runs tasks for each reachable member of the Anchor
 // epochs, or of the commit epoch when currentCommitteeOnly is set.
 func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
+	type memberRunner struct {
+		cancel context.CancelFunc
+		done   chan struct{}
+	}
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		spawned := map[atypes.LaneID]struct{}{}
+		spawned := map[atypes.LaneID]memberRunner{}
 		// Anchor is republished on every persist batch, so the wait compares
 		// the epoch indices it depends on rather than the Anchor value.
 		epochOf := func(a data.Anchor) atypes.EpochIndex { return a.Epochs[0].EpochIndex() }
@@ -284,19 +288,29 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 			// Gossiped addresses are kept only for Anchor members, so entries for
 			// departed members are dropped even when no session was ever started.
 			r.validatorAddrs.DropNonMembers()
-			for lane := range spawned {
+			var departing []memberRunner
+			for lane, runner := range spawned {
 				if !hasLane(epochs, lane) {
+					runner.cancel()
+					departing = append(departing, runner)
 					delete(spawned, lane)
 				}
+			}
+			for _, runner := range departing {
+				<-runner.done
 			}
 			for _, ep := range epochs {
 				for lane := range ep.Committee().Lanes().All() {
 					if _, ok := spawned[lane]; ok {
 						continue
 					}
-					spawned[lane] = struct{}{}
+					laneCtx, cancel := context.WithCancel(ctx)
+					done := make(chan struct{})
+					spawned[lane] = memberRunner{cancel: cancel, done: done}
 					s.SpawnNamed(lane.Validator.String(), func() error {
-						return r.runCommitteeMember(ctx, lane, currentCommitteeOnly, tasks...)
+						defer close(done)
+						defer cancel()
+						return r.runCommitteeMember(laneCtx, lane, tasks...)
 					})
 				}
 			}
@@ -311,88 +325,68 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 	})
 }
 
-// runCommitteeMember runs tasks for lane until lane leaves the served epochs,
-// restarting tasks when the member's dial address changes and pacing restarts
-// by DialInterval.
-func (r *GigaRouterCommon) runCommitteeMember(ctx context.Context, lane atypes.LaneID, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
-	return utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error {
-			if _, err := r.data.Anchor().Wait(ctx, func(a data.Anchor) bool {
-				return !hasLane(memberEpochs(a, currentCommitteeOnly), lane)
+// runCommitteeMember runs tasks for lane until ctx is canceled, restarting
+// tasks when the member's dial address changes and pacing restarts by
+// DialInterval.
+func (r *GigaRouterCommon) runCommitteeMember(ctx context.Context, lane atypes.LaneID, tasks ...committeeMemberTask) error {
+	addrSub := r.validatorAddrs.Subscribe()
+	var nextStart time.Time
+	unaddressedLogged := false
+	for ctx.Err() == nil {
+		addr, ok := r.validatorAddr(lane.Validator)
+		if !ok {
+			if !unaddressedLogged {
+				logger.Warn("committee member has no known address; not dialing yet", "validator", lane.Validator)
+				unaddressedLogged = true
+			}
+			if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+				_, ok := r.validatorAddr(lane.Validator)
+				return ok
 			}); err != nil {
-				return err
+				return utils.IgnoreCancel(err)
 			}
-			s.Cancel(nil)
-			return nil
-		})
-		addrSub := r.validatorAddrs.Subscribe()
-		var nextStart time.Time
-		unaddressedLogged := false
-		inEpochs := func() bool {
-			return hasLane(memberEpochs(r.data.Anchor().Load(), currentCommitteeOnly), lane)
+			continue
 		}
-		for ctx.Err() == nil {
-			if !inEpochs() {
-				return nil
-			}
-			addr, ok := r.validatorAddr(lane.Validator)
-			if !ok {
-				if !unaddressedLogged {
-					logger.Warn("committee member has no known address; not dialing yet", "validator", lane.Validator)
-					unaddressedLogged = true
-				}
-				if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
-					_, ok := r.validatorAddr(lane.Validator)
-					return ok
-				}); err != nil {
-					return err
-				}
-				continue
-			}
-			unaddressedLogged = false
-			if err := utils.SleepUntil(ctx, nextStart); err != nil {
-				return err
-			}
-			if !inEpochs() {
-				return nil
-			}
-			// Re-read the address after sleeping so rapid flips settle on the latest one.
-			addr, ok = r.validatorAddr(lane.Validator)
-			if !ok {
-				continue
-			}
-			nextStart = time.Now().Add(r.cfg.DialInterval)
-			addrChanged := false
-			if err := utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, ms scope.Scope) error {
-				ms.SpawnBg(func() error {
-					if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
-						cur, ok := r.validatorAddr(lane.Validator)
-						return !ok || cur != addr
-					}); err != nil {
-						return err
-					}
-					addrChanged = true
-					ms.Cancel(nil)
-					return nil
-				})
-				for _, task := range tasks {
-					ms.Spawn(func() error { return task(ctx, lane.Validator, addr) })
-				}
-				return nil
-			})); err != nil {
-				return err
-			}
-			if !addrChanged {
+		unaddressedLogged = false
+		if err := utils.SleepUntil(ctx, nextStart); err != nil {
+			return utils.IgnoreCancel(err)
+		}
+		// Re-read the address after sleeping so rapid flips settle on the latest one.
+		addr, ok = r.validatorAddr(lane.Validator)
+		if !ok {
+			continue
+		}
+		nextStart = time.Now().Add(r.cfg.DialInterval)
+		addrChanged := false
+		if err := utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, ms scope.Scope) error {
+			ms.SpawnBg(func() error {
 				if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
 					cur, ok := r.validatorAddr(lane.Validator)
 					return !ok || cur != addr
 				}); err != nil {
 					return err
 				}
+				addrChanged = true
+				ms.Cancel(nil)
+				return nil
+			})
+			for _, task := range tasks {
+				ms.Spawn(func() error { return task(ctx, lane.Validator, addr) })
+			}
+			return nil
+		})); err != nil {
+			return err
+		}
+		if !addrChanged {
+			if _, err := addrSub.Wait(ctx, func(giga.ValidatorAddrSnapshot) bool {
+				cur, ok := r.validatorAddr(lane.Validator)
+				return !ok || cur != addr
+			}); err != nil {
+				return utils.IgnoreCancel(err)
 			}
 		}
-		return ctx.Err()
-	}))
+	}
+	return nil
 }
 
 // runUntilMembershipChange runs f until validator leaves all Anchor epochs.
