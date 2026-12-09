@@ -1099,12 +1099,9 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 	listener, err := tcp.Listen(addr)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, listener.Close()) })
-	committee, _ := atypes.GenCommittee(rng, 1)
-	dataState, _ := testDataState(t, committee)
 	router := &GigaRouterCommon{
-		cfg:  &GigaRouterCommonConfig{HandshakeTimeout: utils.Some(100 * time.Millisecond)},
-		key:  makeKey(rng),
-		data: dataState,
+		cfg: &GigaRouterCommonConfig{HandshakeTimeout: utils.Some(100 * time.Millisecond)},
+		key: makeKey(rng),
 	}
 
 	err = scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -1127,9 +1124,9 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 	}
 }
 
-// The outbound dial rejects a peer of another chain than the data state of the router, with an error
-// that names both chain IDs. TestHandshakeChecksTheChainIDOfEveryGigaPeer pins that the chain ID check
-// runs before the validator claim check.
+// The outbound dial rejects a peer whose Giga handshake names another chain than the router, with an
+// error that names both chain IDs. TestHandshakeChecksTheChainIDOfEveryGigaPeer pins that the chain ID
+// check runs before the validator claim check.
 func TestGigaRouterCommon_OutboundDialRejectsAPeerOfAnotherChain(t *testing.T) {
 	local := atypes.OtherTestChainID
 	for name, tc := range map[string]struct {
@@ -1147,15 +1144,12 @@ func TestGigaRouterCommon_OutboundDialRejectsAPeerOfAnotherChain(t *testing.T) {
 			listener, err := tcp.Listen(addr)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, listener.Close()) }()
-			committee, _ := atypes.GenCommittee(rng, 1)
-			dataState, _ := testDataStateOfChain(t, committee, local)
 			router := &GigaRouterCommon{
 				cfg:      &GigaRouterCommonConfig{},
 				key:      makeKey(rng),
-				data:     dataState,
 				poolOut:  giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 				proxies:  utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
-				gigaSpec: gigaHandshakeSpec{ChainID: dataState.ChainID()},
+				gigaSpec: gigaHandshakeSpec{ChainID: local},
 			}
 			dialed := make(chan struct{})
 			err = scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -1458,15 +1452,12 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 	listener, err := tcp.Listen(addr)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, listener.Close()) })
-	committee, _ := atypes.GenCommittee(rng, 1)
-	dataState, _ := testDataState(t, committee)
 	router := &GigaRouterCommon{
 		cfg:      &GigaRouterCommonConfig{DialInterval: time.Second, AllowLocalAddrs: true},
 		key:      localKey,
-		data:     dataState,
 		poolOut:  giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 		proxies:  utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
-		gigaSpec: gigaHandshakeSpec{ChainID: dataState.ChainID()},
+		gigaSpec: gigaHandshakeSpec{ChainID: atypes.TestChainID},
 	}
 	disconnect := make(chan struct{})
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
