@@ -382,6 +382,24 @@ func TestGigaRouterCommon_BlockByNumberLinksConsecutiveRoadBlocks(t *testing.T) 
 	require.Equal(t, gotFirst.OrPanic("first block").Hash, gotSecond.OrPanic("second block").ParentHash)
 }
 
+// A node's highest finalized block is the last road block it holds a CommitQC for, whether or not it
+// holds that block's lane blocks yet.
+func TestGigaRouterCommon_HighestFinalizedBlockFollowsCommitQCs(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := atypes.GenCommittee(rng, 3)
+	state, registry := testDataState(t, committee)
+	ep := registry.MustEpoch(0)
+	first, _ := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
+	second, _ := data.TestCommitQCOnLane(ep, keys, utils.Some(first.QC()), ep.Committee().Lanes().At(1))
+	router := &GigaRouterCommon{data: state}
+	require.True(t, router.HighestFinalizedBlock() < int64(first.Height()))
+
+	require.NoError(t, state.PushPartialBlock(t.Context(), first, nil))
+	require.NoError(t, state.PushPartialBlock(t.Context(), second, nil))
+
+	require.Equal(t, int64(second.Height()), router.HighestFinalizedBlock())
+}
+
 func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 	for _, cancelWhileWaiting := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelWhileWaiting), func(t *testing.T) {
@@ -509,6 +527,60 @@ func TestGigaRouterCommon_ValidatorAddrUsesConfiguredBook(t *testing.T) {
 	got, ok := router.validatorAddr(validator)
 	require.True(t, ok)
 	require.NoError(t, utils.TestDiff(configured, got))
+}
+
+// TestGigaRouterCommon_PeerCountCountsEachRemoteNodeOnce verifies that a committee member
+// connected both ways counts once, that the validator's own loopback connections do not count,
+// and that each inbound non-committee node counts.
+func TestGigaRouterCommon_PeerCountCountsEachRemoteNodeOnce(t *testing.T) {
+	rng := utils.TestRng()
+	self := atypes.GenSecretKey(rng).Public()
+	bothWays := atypes.GenSecretKey(rng).Public()
+	dialledOnly := atypes.GenSecretKey(rng).Public()
+	dialledInOnly := atypes.GenSecretKey(rng).Public()
+	fullnode := makeKey(rng).Public()
+	router := &GigaRouterCommon{
+		poolIn:          giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
+		poolInCommittee: giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
+		poolOut:         giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
+		validatorKey:    utils.Some(self),
+	}
+	require.Equal(t, 0, router.PeerCount())
+
+	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		hold := func(ctx context.Context) error {
+			<-ctx.Done()
+			return nil
+		}
+		connect := func(insertAndRun func() error) {
+			s.SpawnBg(func() error { return utils.IgnoreCancel(insertAndRun()) })
+		}
+		for _, member := range []atypes.PublicKey{self, bothWays, dialledOnly} {
+			connect(func() error { return router.poolOut.InsertAndRun(ctx, member, rpc.Client[giga.API]{}, hold) })
+		}
+		for _, member := range []atypes.PublicKey{self, bothWays, dialledInOnly} {
+			connect(func() error { return router.poolInCommittee.InsertAndRun(ctx, member, rpc.Server[giga.API]{}, hold) })
+		}
+		connect(func() error { return router.poolIn.InsertAndRun(ctx, fullnode, rpc.Server[giga.API]{}, hold) })
+		for _, member := range []atypes.PublicKey{self, bothWays, dialledOnly} {
+			if err := router.poolOut.WaitFor(ctx, member); err != nil {
+				return err
+			}
+		}
+		for _, member := range []atypes.PublicKey{self, bothWays, dialledInOnly} {
+			if err := router.poolInCommittee.WaitFor(ctx, member); err != nil {
+				return err
+			}
+		}
+		if err := router.poolIn.WaitFor(ctx, fullnode); err != nil {
+			return err
+		}
+		if got, want := router.PeerCount(), 4; got != want {
+			return fmt.Errorf("PeerCount() = %d, want %d", got, want)
+		}
+		return nil
+	})
+	require.NoError(t, err)
 }
 
 func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *testing.T) {

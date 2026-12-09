@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/json"
 	"math/big"
 	"net/http/httptest"
 	"testing"
@@ -67,28 +68,58 @@ func TestChainIdEndToEnd(t *testing.T) {
 }
 
 func TestSyncing(t *testing.T) {
-	api := &infoAPI{}
-	_, err := api.Syncing(t.Context())
-	var notSupported *evmrpc.ErrEVMNotSupported
-	require.ErrorAs(t, err, &notSupported)
+	for _, tc := range []struct {
+		name    string
+		highest int64
+		want    any
+	}{
+		{name: "finalized blocks the node holds are all indexed", highest: 100, want: false},
+		{name: "head ahead of the finalized blocks the node holds", highest: 90, want: false},
+		{name: "head trails by one block", highest: 101, want: &syncProgress{
+			StartingBlock: 40,
+			CurrentBlock:  100,
+			HighestBlock:  101,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &infoAPI{
+				backend: &testBackend{
+					blockNumber:           func() uint64 { return 100 },
+					highestFinalizedBlock: tc.highest,
+				},
+				startingBlock: 40,
+			}
+
+			got, err := api.Syncing(t.Context())
+
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func TestSyncingEndToEnd(t *testing.T) {
-	handler, err := newHandler(&testBackend{}, evmonly.NewMemoryReceiptStore(), noRPCLimits)
-	require.NoError(t, err)
-	t.Cleanup(handler.Stop)
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
-	client, err := ethrpc.DialHTTP(server.URL)
-	require.NoError(t, err)
-	t.Cleanup(client.Close)
+	for _, tc := range []struct {
+		highest int64
+		want    string
+	}{
+		{highest: 100, want: `false`},
+		{highest: 101, want: `{"startingBlock":"0x64","currentBlock":"0x64","highestBlock":"0x65"}`},
+	} {
+		backend := &testBackend{blockNumber: func() uint64 { return 100 }, highestFinalizedBlock: tc.highest}
+		handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+		require.NoError(t, err)
+		t.Cleanup(handler.Stop)
+		server := httptest.NewServer(handler)
+		t.Cleanup(server.Close)
+		client, err := ethrpc.DialHTTP(server.URL)
+		require.NoError(t, err)
+		t.Cleanup(client.Close)
 
-	var got any
-	err = client.CallContext(t.Context(), &got, "eth_syncing")
-	var rpcErr ethrpc.Error
-	require.ErrorAs(t, err, &rpcErr)
-	require.Equal(t, evmrpc.ErrCodeEVMNotSupported, rpcErr.ErrorCode())
-	require.Contains(t, err.Error(), "eth_syncing")
+		var got json.RawMessage
+		require.NoError(t, client.CallContext(t.Context(), &got, "eth_syncing"))
+		require.JSONEq(t, tc.want, string(got))
+	}
 }
 
 func TestBlobsAndProofsAreNotSupported(t *testing.T) {
