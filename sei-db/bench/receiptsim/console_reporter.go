@@ -15,7 +15,7 @@ type consoleReporter struct {
 	config *ReceiptsimConfig
 
 	// The store, for its head.
-	store receiptdb.ReceiptStore
+	store receiptdb.GigaReceiptStore
 
 	// The writer, for its counters.
 	writer *blockWriter
@@ -87,7 +87,7 @@ type QuerySummary struct {
 // newConsoleReporter returns a reporter measuring from now.
 func newConsoleReporter(
 	config *ReceiptsimConfig,
-	store receiptdb.ReceiptStore,
+	store receiptdb.GigaReceiptStore,
 	writer *blockWriter,
 	stats [queryKindCount]*queryStats,
 ) *consoleReporter {

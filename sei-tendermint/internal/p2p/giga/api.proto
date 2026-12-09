@@ -83,3 +83,12 @@ message StreamAppQCsReq {
   option (wireguard.sized) = true;
   uint64 next_block = 1;
 }
+
+// ValidatorAddrMsg is one message on a validator address stream. A stream carries the
+// announcements of the members of one epoch. The first message of the dialing end names
+// the epoch and has no announcement; every other message carries one.
+message ValidatorAddrMsg {
+  option (wireguard.sized) = true;
+  optional uint64 epoch = 1; // required
+  optional autobahn.SignedValidatorAddrAnnouncement announcement = 2; // optional
+}

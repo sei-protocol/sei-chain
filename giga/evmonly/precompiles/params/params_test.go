@@ -84,6 +84,7 @@ func TestKeys(t *testing.T) {
 		{"staking", "MaxEntries", KindInt, "uint32"},
 		{"staking", "MaxVotingPower", KindDec, "uint256"},
 		{"staking", "MaxVotingPowerEnforcementThreshold", KindInt, "uint256"},
+		{"staking", "CreateValidatorEnabled", KindBool, "bool"},
 		{"evm", "KeyMaxDynamicBaseFeeUpwardAdjustment", KindDec, "uint256"},
 		{"evm", "KeyMaxDynamicBaseFeeDownwardAdjustment", KindDec, "uint256"},
 		{"evm", "KeyMinFeePerGas", KindDec, "uint256"},
@@ -421,4 +422,24 @@ func TestApplyChangesAStakingParam(t *testing.T) {
 	require.Equal(t, want, ReadStaking(state))
 	require.ErrorIs(t, Apply(state, []Change{{"staking", "MaxValidators", word(uint64(MaxBondedValidators) + 1)}}), errInvalidValue)
 	require.Equal(t, want, ReadStaking(state), "a change failing the whole-struct check writes nothing")
+}
+
+func TestApplyTurnsCreateValidatorOnAndOff(t *testing.T) {
+	state := newMemState()
+	require.NoError(t, WriteStaking(state, testStaking))
+	require.False(t, ReadStaking(state).CreateValidatorEnabled)
+
+	require.NoError(t, Apply(state, []Change{{"staking", "CreateValidatorEnabled", word(1)}}))
+	want := testStaking
+	want.CreateValidatorEnabled = true
+	require.Equal(t, want, ReadStaking(state))
+	out, err := call(t, state, ParamMethod, "staking", "CreateValidatorEnabled")
+	require.NoError(t, err)
+	require.Equal(t, word(1), out[0])
+
+	require.ErrorIs(t, Apply(state, []Change{{"staking", "CreateValidatorEnabled", word(2)}}), errInvalidValue)
+	require.Equal(t, want, ReadStaking(state), "a bool takes only 0 or 1")
+
+	require.NoError(t, Apply(state, []Change{{"staking", "CreateValidatorEnabled", word(0)}}))
+	require.Equal(t, testStaking, ReadStaking(state))
 }

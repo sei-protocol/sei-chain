@@ -27,14 +27,16 @@ func TestStakingParamChangesRoundTrip(t *testing.T) {
 		{Subspace: "staking", Key: "MaxValidators", Value: json.RawMessage(`40`)},
 		{Subspace: "staking", Key: "MaxVotingPowerEnforcementThreshold", Value: json.RawMessage(`"2000000"`)},
 		{Subspace: "staking", Key: "MaxVotingPower", Value: json.RawMessage(`"0.25"`)},
+		{Subspace: "staking", Key: "CreateValidatorEnabled", Value: json.RawMessage(`true`)},
 	})
 	require.NoError(t, err)
 	v2, err := v2ParamChanges(changes)
 	require.NoError(t, err)
-	require.Len(t, v2, 3)
+	require.Len(t, v2, 4)
 	require.JSONEq(t, `40`, v2[0].Value)
 	require.JSONEq(t, `"2000000"`, v2[1].Value)
 	require.JSONEq(t, `"0.250000000000000000"`, v2[2].Value)
+	require.JSONEq(t, `true`, v2[3].Value)
 }
 
 func TestFlatChangesRejects(t *testing.T) {
@@ -55,6 +57,7 @@ func TestFlatChangesRejects(t *testing.T) {
 		"null coins":        {[]v2ParamChange{{Subspace: "gov", Key: "depositparams.min_deposit", Value: json.RawMessage(`null`)}}, "want a coin amount"},
 		"fractional int":    {[]v2ParamChange{{Subspace: "staking", Key: "MaxValidators", Value: json.RawMessage(`"1.5"`)}}, "want a whole number"},
 		"negative int":      {[]v2ParamChange{{Subspace: "staking", Key: "MaxEntries", Value: json.RawMessage(`-1`)}}, "out of range"},
+		"not a bool":        {[]v2ParamChange{{Subspace: "staking", Key: "CreateValidatorEnabled", Value: json.RawMessage(`1`)}}, "want true or false"},
 		"none":              {nil, "no param changes"},
 	} {
 		_, err := flatChanges(c.changes)

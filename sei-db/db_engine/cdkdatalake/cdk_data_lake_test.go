@@ -325,6 +325,20 @@ func TestCDKDataLakeRejectsInvalidStoreNames(t *testing.T) {
 	}
 }
 
+func TestEveryEntryPointRefusesADisabledConfig(t *testing.T) {
+	ctx := context.Background()
+	config := DefaultTestDataLakeConfig(t.TempDir())
+	config.Enabled = false
+
+	_, err := NewCDKDataLake(ctx, "store", false, config)
+	require.ErrorContains(t, err, "disabled")
+	_, _, err = OpenReadOnlyDataLake(ctx, "store", config)
+	require.ErrorContains(t, err, "disabled")
+	_, err = ListStores(ctx, config)
+	require.ErrorContains(t, err, "disabled")
+	require.ErrorContains(t, RollBackCDKDataLake(ctx, "store", false, config, 1), "disabled")
+}
+
 func TestCDKDataLakeDeleteWithoutGaps(t *testing.T) {
 	ctx := context.Background()
 	lake := openTestDataLake(t, "store", false, DefaultTestDataLakeConfig(t.TempDir()))

@@ -2,12 +2,16 @@
 package rpc
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,10 +63,15 @@ type Backend interface {
 	EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error)
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
 	EvmBlockNumber() utils.AtomicRecv[int64]
+	// HighestFinalizedBlock returns the highest block this node holds proof of finality for, which
+	// EvmBlockNumber trails while the node executes and indexes the blocks up to it.
+	HighestFinalizedBlock() int64
 	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.
 	EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error)
 	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.
 	GenesisInitialHeight() int64
+	// PeerCount returns the number of remote nodes this node exchanges blocks with.
+	PeerCount() int
 	EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	// EvmCallAt executes msg as a read-only call against the committed EVM state after block, in
 	// the context that block executed at, with overrides applied.
@@ -104,7 +113,8 @@ type Backend interface {
 	EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error)
 	EvmTransactionCount(address common.Address) uint64
 	EvmNonceAt(address common.Address, height int64) (uint64, error)
-	// EvmPendingNonce returns the next nonce admitted by the sender's shard.
+	// EvmPendingNonce returns the next nonce of the address, counting the txs that
+	// the node's mempool or the sender's lane admitted.
 	EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error)
 }
 
@@ -133,7 +143,7 @@ func WithHistory(history archive.ArchivalReader) Option {
 
 // Start binds the EVM-only JSON-RPC HTTP listener on port and WebSocket listener on wsPort, on
 // all interfaces, and returns their server enforcing limits.
-func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPort int, limits gigaconfig.RPCConfig, opts ...Option) (*Server, error) {
+func Start(backend Backend, receiptStore receiptdb.GigaReceiptStore, port int, wsPort int, limits gigaconfig.RPCConfig, opts ...Option) (*Server, error) {
 	rpcServer, err := newHandler(backend, receiptStore, limits, opts...)
 	if err != nil {
 		return nil, err
@@ -159,7 +169,7 @@ func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPor
 	return &Server{
 		listener: listener,
 		http: &http.Server{
-			Handler:           pinHeadPerRequest(backend, rpcServer),
+			Handler:           httpHandler(backend, rpcServer, limits.MaxRequestBodyBytes),
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 		wsListener: wsListener,
@@ -169,6 +179,12 @@ func Start(backend Backend, receiptStore receiptdb.ReceiptStore, port int, wsPor
 		},
 		rpc: rpcServer,
 	}, nil
+}
+
+// httpHandler returns the handler the HTTP listener serves rpcServer's methods through, accepting
+// request bodies of up to maxBodyBytes once decompressed.
+func httpHandler(backend Backend, rpcServer *ethrpc.Server, maxBodyBytes int) http.Handler {
+	return pinHeadPerRequest(backend, decompressGzipBodies(rpcServer, maxBodyBytes))
 }
 
 // headPinKey is the context key of the servable head a request pins.
@@ -183,6 +199,55 @@ func pinHeadPerRequest(backend Backend, next http.Handler) http.Handler {
 		head := sync.OnceValue(func() int64 { return backend.EvmBlockNumber().Load() })
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headPinKey{}, head)))
 	})
+}
+
+// decompressGzipBodies serves a request with a gzip-encoded body through next with that body
+// decompressed. It rejects a body that is not gzip, and one larger than maxBodyBytes either
+// compressed or decompressed.
+func decompressGzipBodies(next http.Handler, maxBodyBytes int) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.EqualFold(strings.TrimSpace(r.Header.Get("Content-Encoding")), "gzip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		body, err := readGzipBody(http.MaxBytesReader(w, r.Body, int64(maxBodyBytes)), maxBodyBytes)
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.Is(err, errGzipBodyTooLarge) || errors.As(err, &tooLarge):
+			http.Error(w, fmt.Sprintf("gzip request body exceeds %d bytes", maxBodyBytes), http.StatusRequestEntityTooLarge)
+			return
+		case err != nil:
+			http.Error(w, fmt.Sprintf("invalid gzip request body: %v", err), http.StatusBadRequest)
+			return
+		}
+		decompressed := r.Clone(r.Context())
+		decompressed.Header.Del("Content-Encoding")
+		decompressed.Body = io.NopCloser(bytes.NewReader(body))
+		decompressed.ContentLength = int64(len(body))
+		next.ServeHTTP(w, decompressed)
+	})
+}
+
+// errGzipBodyTooLarge reports a gzip request body that decompresses to more than the body limit.
+var errGzipBodyTooLarge = errors.New("gzip request body too large")
+
+// readGzipBody returns the decompressed contents of the gzip stream compressed, or
+// errGzipBodyTooLarge when they exceed maxBytes.
+func readGzipBody(compressed io.Reader, maxBytes int) ([]byte, error) {
+	gz, err := gzip.NewReader(compressed)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gz.Close() }()
+	// One byte past the limit tells a body that ends at the limit from one that runs past it.
+	body, err := io.ReadAll(io.LimitReader(gz, int64(maxBytes)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxBytes {
+		return nil, errGzipBodyTooLarge
+	}
+	return body, nil
 }
 
 // pinnedHead returns the servable head the request carrying ctx pins, if any.
@@ -207,7 +272,7 @@ func websocketHandler(rpcServer *ethrpc.Server) http.Handler {
 	return rpcServer.WebsocketHandler(wsAllowedOrigins)
 }
 
-func newHandler(backend Backend, receiptStore receiptdb.ReceiptStore, limits gigaconfig.RPCConfig, opts ...Option) (*ethrpc.Server, error) {
+func newHandler(backend Backend, receiptStore receiptdb.GigaReceiptStore, limits gigaconfig.RPCConfig, opts ...Option) (*ethrpc.Server, error) {
 	if receiptStore == nil {
 		return nil, errors.New("EVM-only RPC requires a receipt store")
 	}
@@ -235,7 +300,7 @@ func newHandler(backend Backend, receiptStore receiptdb.ReceiptStore, limits gig
 	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend, store: receiptStore}); err != nil {
 		return nil, fmt.Errorf("register EVM-only state RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, store: receiptStore}); err != nil {
+	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, store: receiptStore, startingBlock: backend.EvmBlockNumber().Load()}); err != nil {
 		return nil, fmt.Errorf("register EVM-only info RPC: %w", err)
 	}
 	blocks := &blockAPI{backend: backend, store: receiptStore}

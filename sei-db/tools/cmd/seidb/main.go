@@ -7,6 +7,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/benchmark"
 	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/datalakecmd"
 	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/operations"
+	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/operations/cosmoslogical"
 	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/operations/evmlogical"
 	"github.com/spf13/cobra"
 )
@@ -39,6 +40,7 @@ func main() {
 		operations.CompareReceiptStoresCmd(),
 		evmlogical.EvmLogicalDigestCmd(),
 		evmlogical.KVRepairExportCmd(),
+		cosmoslogical.CosmosLogicalDigestCmd(),
 		operations.HashLogCmd(),
 		datalakecmd.DataLakeCmd())
 	if err := rootCmd.Execute(); err != nil {

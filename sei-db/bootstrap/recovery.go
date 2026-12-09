@@ -293,12 +293,11 @@ func alignStores(ctx context.Context, cfg *config.GigaStorageConfig, target uint
 }
 
 // openReceiptStore opens the receipt store, returning nil when receipts are disabled.
-func openReceiptStore(cfg *config.GigaStorageConfig) (receiptdb.ReceiptStore, error) {
+func openReceiptStore(cfg *config.GigaStorageConfig) (receiptdb.GigaReceiptStore, error) {
 	if !cfg.ReceiptDBConfig.Enable {
 		return nil, nil
 	}
-	// Giga has no legacy receipt KVStore.
-	receiptDB, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig, nil)
+	receiptDB, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig)
 	if err != nil {
 		return nil, fmt.Errorf("open the receipt store's files under %s: %w",
 			cfg.ReceiptDBConfig.DBDirectory, err)

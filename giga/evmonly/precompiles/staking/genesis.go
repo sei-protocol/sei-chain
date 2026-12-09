@@ -10,12 +10,9 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
-	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
 )
 
 var (
-	errValidatorExists   = errors.New("validator already exists for this operator")
-	errPubkeyExists      = errors.New("validator already exists for this consensus key")
 	errInvalidGenesis    = errors.New("invalid genesis validator")
 	errGenesisUnbonded   = errors.New("more genesis validators than max_validators bonds")
 	errStakingNotWritten = errors.New("staking's params must be written before its validators")
@@ -30,6 +27,9 @@ func DefaultParams() chainparams.Staking {
 		MaxEntries:                         7,
 		MaxVotingPowerRatio:                big.NewInt(200_000_000_000_000_000),
 		MaxVotingPowerEnforcementThreshold: big.NewInt(1_000_000),
+		// Off until committee members can be found without the static autobahn
+		// config: see the gate in createValidatorCall.
+		CreateValidatorEnabled: false,
 	}
 }
 
@@ -113,8 +113,7 @@ type GenesisValidator struct {
 // self-delegation from the operator's balance, as a genesis transaction's
 // MsgCreateValidator does. The next EndBlock bonds it if it ranks among the
 // first MaxValidators. It fails when staking's params are not written, once
-// staking has bonded a set, or when the operator or the consensus key already
-// has a validator.
+// staking has bonded a set, or when createValidator refuses the validator.
 func (p Precompile) AddGenesisValidator(block precompiles.BlockContext, state precompiles.State, g GenesisValidator) error {
 	if !chainparams.HasStaking(state) {
 		return errStakingNotWritten
@@ -126,53 +125,18 @@ func (p Precompile) AddGenesisValidator(block precompiles.BlockContext, state pr
 	if s.started() {
 		return errStakingStarted
 	}
-	if _, ok := s.validator(g.Operator); ok {
-		return fmt.Errorf("%w: %s", errValidatorExists, g.Operator)
-	}
-	if s.validatorByPubkey(g.ConsensusPubkey) != (common.Address{}) {
-		return fmt.Errorf("%w: %s", errPubkeyExists, g.ConsensusPubkey)
-	}
-
-	v := validator{
-		consensusPubkey:   g.ConsensusPubkey,
-		status:            statusUnbonded,
-		tokens:            new(big.Int),
-		delegatorShares:   new(big.Int),
-		minSelfDelegation: g.MinSelfDelegation,
-	}
-	s.setValidator(g.Operator, v)
-	s.validatorSet().Add(solstorage.AddressKey(g.Operator))
-	s.setValidatorByPubkey(g.ConsensusPubkey, g.Operator)
-	s.powerIndex().insert(g.Operator, new(big.Int))
-	if err := p.hooks().AfterValidatorCreated(block, state, g.Operator); err != nil {
+	v, err := p.createValidator(block, s, g.Operator, g.ConsensusPubkey, g.MinSelfDelegation, Description{}, commission{})
+	if err != nil {
 		return err
 	}
-	_, err := p.delegate(block, s, s.params(), s.lastTotalPower(), g.Operator, g.Operator, &v, g.SelfDelegation, statusUnbonded, g.Operator)
+	_, err = p.delegate(block, s, s.params(), s.lastTotalPower(), g.Operator, g.Operator, &v, g.SelfDelegation, statusUnbonded, g.Operator)
 	return err
 }
 
-// check requires an operator, a consensus key, a positive minimum
-// self-delegation, and a self-delegation of whole usei, at least that minimum,
-// worth at least one unit of consensus power.
+// check requires what checkNewValidator requires of g's validator.
 func (g GenesisValidator) check() error {
-	switch {
-	case g.Operator == (common.Address{}):
-		return fmt.Errorf("%w: no operator", errInvalidGenesis)
-	case g.ConsensusPubkey == (common.Hash{}):
-		return fmt.Errorf("%w: no consensus key", errInvalidGenesis)
-	case g.MinSelfDelegation == nil || g.MinSelfDelegation.Sign() <= 0:
-		return fmt.Errorf("%w: minimum self-delegation must be positive", errInvalidGenesis)
-	}
-	if err := checkAmount(g.SelfDelegation); err != nil {
-		return fmt.Errorf("%w: self-delegation: %w", errInvalidGenesis, err)
-	}
-	if g.SelfDelegation.Cmp(g.MinSelfDelegation) < 0 {
-		return fmt.Errorf("%w: self-delegation below its minimum", errInvalidGenesis)
-	}
-	// Run takes calls only once an EndBlock has bonded a set with power, and
-	// genesis validators are the only way into the first one.
-	if consensusPower(g.SelfDelegation).Sign() == 0 {
-		return fmt.Errorf("%w: self-delegation worth no consensus power", errInvalidGenesis)
+	if err := checkNewValidator(g.Operator, g.ConsensusPubkey, g.SelfDelegation, g.MinSelfDelegation); err != nil {
+		return fmt.Errorf("%w: %w", errInvalidGenesis, err)
 	}
 	return nil
 }
