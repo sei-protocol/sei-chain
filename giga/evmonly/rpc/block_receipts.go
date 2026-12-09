@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -20,8 +21,9 @@ var (
 // transaction index order. It returns nil for an unknown hash, a future
 // height, or a block whose receipts are not yet
 // indexed, and an error for a pruned height or pruned receipts. Current-state
-// tags resolve to the latest block whose receipts are indexed.
-func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) ([]map[string]any, error) {
+// tags resolve to the latest block whose receipts are indexed. Each receipt is
+// encoded as eth_getTransactionReceipt encodes it.
+func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) (json.RawMessage, error) {
 	block, err := api.resolveReceiptsBlock(ctx, blockNrOrHash)
 	if err != nil || block == nil {
 		return nil, err
@@ -38,12 +40,8 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	if earliest, _ := indexedRange(ctx, api.backend, api.store); height < earliest {
 		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", errBlockReceiptsPruned, height, earliest)
 	}
-	blockHash := block.Hash
-	receipts := make([]map[string]any, len(records))
-	for i, record := range records {
-		receipts[i] = encodeReceipt(record.TxHash, record.Receipt, blockHash)
-	}
-	return receipts, nil
+	// Encoding receipts directly costs a fraction of marshalling one map per receipt.
+	return appendBlockReceiptsJSON(make([]byte, 0, blockReceiptsJSONLen(records)), records, block.Hash), nil
 }
 
 // resolveReceiptsBlock returns the block blockNrOrHash names, or a nil block
