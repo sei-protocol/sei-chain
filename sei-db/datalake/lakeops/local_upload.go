@@ -178,9 +178,13 @@ func uploadMissing(
 	store *blockstore.Store,
 	done chan<- error,
 ) {
-	lake, err := datalake.NewGigaDataLake(ctx, &config, store)
+	lake, err := blocklake.NewBlockDataLake(ctx, config, config)
 	if err != nil {
-		done <- fmt.Errorf("upload: %w", err)
+		done <- fmt.Errorf("open the block data lake: %w", err)
+		return
+	}
+	if err := datalake.WriteMissingBlockRecords(ctx, lake, store); err != nil {
+		done <- fmt.Errorf("upload: %w", errors.Join(err, lake.Close()))
 		return
 	}
 	if err := lake.Close(); err != nil {

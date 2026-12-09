@@ -22,9 +22,14 @@ func (tx RawTx) Hash() common.Hash {
 	return crypto.Keccak256Hash(tx)
 }
 
-// ErrPendingNonceUnavailable indicates that neither a connected shard owner nor
-// a local mempool can serve the pending nonce.
-var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local mempool and the sender's lane is not connected")
+// ErrPendingNonceUnavailable indicates that this node has no local mempool and
+// no reachable lane.
+var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local mempool and no reachable lane")
+
+// ErrLaneUnavailable indicates that the full node reached no lane for the sender,
+// or that the call to the lane returned no answer that the full node could use.
+// In the second case the lane may still have received the call.
+var ErrLaneUnavailable = errors.New("the sender's lane is unavailable")
 
 // ErrPruned indicates that requested data is outside retained history.
 var ErrPruned = types.ErrPruned
@@ -71,9 +76,11 @@ type FinalizeBlockReq struct {
 // FinalizeBlockResp contains the gas consumed by a finalized block.
 type FinalizeBlockResp struct{ GasUsed uint64 }
 
-// AdmittedTx contains app-computed metadata for an accepted EVM transaction.
-type AdmittedTx struct {
+// CheckTxResp contains app-computed metadata for an accepted EVM transaction.
+type CheckTxResp struct {
 	GasEstimated uint64
+	// CommittedNonce is the sender's nonce in the admission snapshot.
+	CommittedNonce uint64
 }
 
 // BlockRef contains the execution context of a historical EVM block.
@@ -98,6 +105,19 @@ type EvmTx struct {
 }
 
 func (tx EvmTx) Sender() common.Address { return tx.sender }
+
+// GasTipCap returns the transaction's gas tip cap.
+func (tx EvmTx) GasTipCap() uint256.Int {
+	// Signer decodes the transaction, ensuring non-negative fees, then checks the tip cap's bit length.
+	// It is therefore in [0, 2^256), so MustFromBig succeeds without changing its value.
+	return *uint256.MustFromBig(tx.tx.GasTipCap())
+}
+
+// GasFeeCap returns the transaction's gas fee cap.
+func (tx EvmTx) GasFeeCap() uint256.Int {
+	// Signer decodes non-negative fees and checks the fee cap's bit length.
+	return *uint256.MustFromBig(tx.tx.GasFeeCap())
+}
 
 // Transaction returns the underlying Ethereum transaction for read-only use.
 func (tx EvmTx) Transaction() *ethtypes.Transaction { return tx.tx }

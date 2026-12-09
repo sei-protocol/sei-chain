@@ -15,6 +15,7 @@ import (
 
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -215,8 +216,9 @@ func populateLake(
 ) *blockstore.Store {
 	store := blockstore.NewTestStore(t)
 	writeRoads(t, utils.TestRng(), store, from, to)
-	lake, err := datalake.NewGigaDataLake(t.Context(), &config, store)
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
 	require.NoError(t, err)
+	require.NoError(t, datalake.WriteMissingBlockRecords(t.Context(), lake, store))
 	require.NoError(t, lake.Close())
 	return store
 }

@@ -1,127 +1,53 @@
 package p256_test
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"math"
-	"math/big"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/stretchr/testify/require"
+
 	"github.com/sei-protocol/sei-chain/precompiles/p256"
 	testkeeper "github.com/sei-protocol/sei-chain/testutil/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
-	"github.com/stretchr/testify/require"
 )
 
-// TestPrecompile_verifyOutOfGas guards the framework invariant that an executor
-// exhausting its gas mid-execution fails the call frame with vm.ErrOutOfGas
-// rather than having it caught and downgraded to a reverted call. The fixed
-// verify charge is levied outside verify's crypto recover, so a call funded for
-// the decode but not the verify cost must be out-of-gas, not reverted.
-func TestPrecompile_verifyOutOfGas(t *testing.T) {
-	k := &testkeeper.EVMTestApp.EvmKeeper
-	ctx := testkeeper.EVMTestApp.GetContextForDeliverTx([]byte{})
-	p, err := p256.NewPrecompile(testkeeper.EVMTestApp.GetPrecompileKeepers())
-	require.Nil(t, err)
-	exec := p.GetExecutor().(*p256.PrecompileExecutor)
-	method, err := p.MethodById(exec.VerifyID)
-	require.Nil(t, err)
-	hash, r, s, x, y := generateValidKeyAndSignature(t)
-	inputData := make([]byte, 0, 32*5)
-	inputData = append(inputData, common.LeftPadBytes(hash, 32)...)
-	inputData = append(inputData, common.LeftPadBytes(r.Bytes(), 32)...)
-	inputData = append(inputData, common.LeftPadBytes(s.Bytes(), 32)...)
-	inputData = append(inputData, common.LeftPadBytes(x.Bytes(), 32)...)
-	inputData = append(inputData, common.LeftPadBytes(y.Bytes(), 32)...)
-	packed, err := method.Inputs.Pack(inputData)
-	require.Nil(t, err)
-	input := append(exec.VerifyID, packed...)
+// validSignature is CallP256Verify from go-ethereum's
+// core/vm/testdata/precompiles/p256Verify.json, so a passing run means the revert
+// is the retirement rather than a rejected signature.
+var validSignature = hexutil.MustDecode("0x4cee90eb86eaa050036147a12d49004b6b9c72bd725d39d4785011fe190f0b4da73bd4903f0ce3b639bbbf6e8e80d16931ff4bcf5993d58468e8fb19086e8cac36dbcd03009df8c59286b162af3bd7fcc0450c9aa81be5d10d312af6c66b1d604aebd3099c618202fcfe16ae7770b0c49ab5eadf74b754204a3bb6060e44eff37618b065f9832de4ca6ca971a7a1adc826d0f7c00181a5fb2ddf79ae00b4e10e")
 
-	stateDB := state.NewDBImpl(ctx, k, false)
-	evm := &vm.EVM{StateDB: stateDB}
-	// Enough gas to cover the calldata decode charge but not the fixed verify
-	// cost (P256VerifyGas = 3450), so the call must fail as out-of-gas.
-	ret, remainingGas, err := p.RunAndCalculateGas(evm, common.Address{}, common.Address{}, input, 4000, nil, nil, true, false)
-	require.Nil(t, ret)
-	require.Equal(t, uint64(0), remainingGas)
-	require.Equal(t, vm.ErrOutOfGas, err)
-}
-
-// generateValidKeyAndSignature mirrors the helper in verifier_test.go; that one
-// lives in the white-box (package p256) test, which cannot import testkeeper
-// (import cycle), so the dynamic-path test below re-declares it here.
-func generateValidKeyAndSignature(t *testing.T) (hash []byte, r, s, x, y *big.Int) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+func TestRetiredPrecompileRejectsCalls(t *testing.T) {
+	testApp := testkeeper.EVMTestApp
+	precompile, err := p256.NewPrecompile(testApp.GetPrecompileKeepers())
 	require.NoError(t, err)
-	x = privateKey.PublicKey.X
-	y = privateKey.PublicKey.Y
-	hash = []byte("test message")
-	r, s, err = ecdsa.Sign(rand.Reader, privateKey, hash)
+	method := precompile.ABI.Methods["verify"]
+	args, err := method.Inputs.Pack(validSignature)
 	require.NoError(t, err)
-	return hash, r, s, x, y
-}
+	input := append(method.ID, args...)
 
-func TestPrecompile_verify(t *testing.T) {
-	k := &testkeeper.EVMTestApp.EvmKeeper
-	ctx := testkeeper.EVMTestApp.GetContextForDeliverTx([]byte{})
-	p, err := p256.NewPrecompile(testkeeper.EVMTestApp.GetPrecompileKeepers())
-	require.Nil(t, err)
-	exec := p.GetExecutor().(*p256.PrecompileExecutor)
-	method, err := p.MethodById(exec.VerifyID)
-	require.Nil(t, err)
-	hash, r, s, x, y := generateValidKeyAndSignature(t)
-
-	tests := []struct {
-		name           string
-		hash           []byte
-		r, s, x, y     *big.Int
-		expectedOutput []byte
-	}{
-		{
-			name:           "Verify returns 1 in 32 bytes format for valid signature",
-			hash:           hash,
-			r:              r,
-			s:              s,
-			x:              x,
-			y:              y,
-			expectedOutput: common.LeftPadBytes([]byte{1}, 32),
-		},
-		{
-			name:           "Verify does not return any output data for invalid signature",
-			hash:           hash,
-			r:              big.NewInt(1),
-			s:              s,
-			x:              x,
-			y:              y,
-			expectedOutput: nil,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			stateDB := state.NewDBImpl(ctx, k, false)
-			evm := &vm.EVM{StateDB: stateDB}
-			inputData := make([]byte, 0, 32*5)
-			inputData = append(inputData, common.LeftPadBytes(test.hash, 32)...)
-			inputData = append(inputData, common.LeftPadBytes(test.r.Bytes(), 32)...)
-			inputData = append(inputData, common.LeftPadBytes(test.s.Bytes(), 32)...)
-			inputData = append(inputData, common.LeftPadBytes(test.x.Bytes(), 32)...)
-			inputData = append(inputData, common.LeftPadBytes(test.y.Bytes(), 32)...)
-			args, err := method.Inputs.Pack(inputData)
-			require.Nil(t, err)
-			input := append(exec.VerifyID, args...)
-			res, _, err := p.RunAndCalculateGas(evm, common.Address{}, common.Address{}, input, math.MaxUint64, nil, nil, true, false)
-			require.Nil(t, err)
-			if res != nil {
-				output, err := method.Outputs.Unpack(res)
-				require.Nil(t, err)
-				require.Equal(t, test.expectedOutput, output[0].([]byte))
-			} else {
-				require.Equal(t, test.expectedOutput, res)
-			}
+	ctx := testApp.GetContextForDeliverTx([]byte{})
+	for name, readOnly := range map[string]bool{"call": false, "staticcall": true} {
+		t.Run(name, func(t *testing.T) {
+			evm := vm.EVM{StateDB: state.NewDBImpl(ctx, &testApp.EvmKeeper, true)}
+			ret, remainingGas, runErr := precompile.RunAndCalculateGas(
+				&evm,
+				common.Address{},
+				common.Address{},
+				input,
+				1_000_000,
+				nil,
+				nil,
+				readOnly,
+				false,
+			)
+			require.ErrorIs(t, runErr, vm.ErrExecutionReverted)
+			require.Positive(t, remainingGas, "the retired precompile consumed every supplied unit of gas")
+			reason, unpackErr := abi.UnpackRevert(ret)
+			require.NoError(t, unpackErr)
+			require.Equal(t, p256.ErrP256PrecompileRetired.Error(), reason)
 		})
 	}
 }

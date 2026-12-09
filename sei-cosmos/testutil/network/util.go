@@ -75,7 +75,8 @@ func startInProcess(cfg Config, val *Validator) error {
 		// We'll need a RPC client if the validator exposes a REST endpoint.
 		if val.APIAddress != "" {
 			val.ClientCtx = val.ClientCtx.WithClient(val.RPCClient)
-			app.RegisterLocalServices(localClient, val.ClientCtx.TxConfig)
+			app.RegisterAPIServices(localClient, val.ClientCtx.TxConfig)
+			app.RegisterLocalServices(localClient)
 		}
 	}
 

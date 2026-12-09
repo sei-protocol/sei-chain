@@ -13,10 +13,12 @@ import (
 )
 
 // fakeChecker is an accessChecker in memory. getErr and writeErr, when set, fail Get and CheckWrite.
+// unsigned, when set, makes it a store that sends unsigned requests.
 type fakeChecker struct {
 	*memStore
 	getErr   error
 	writeErr error
+	unsigned error
 	writes   []string
 }
 
@@ -33,7 +35,14 @@ func (f *fakeChecker) Get(ctx context.Context, key string) (io.ReadCloser, ssarc
 
 func (f *fakeChecker) Region() string { return "eu-central-1" }
 
-func (f *fakeChecker) CredentialSource(context.Context) (string, error) { return "test-provider", nil }
+func (f *fakeChecker) Unsigned() error { return f.unsigned }
+
+func (f *fakeChecker) CredentialSource(context.Context) (string, error) {
+	if f.unsigned != nil {
+		return "", f.unsigned
+	}
+	return "test-provider", nil
+}
 
 func (f *fakeChecker) CheckWrite(_ context.Context, key string) error {
 	f.writes = append(f.writes, key)
@@ -93,4 +102,17 @@ func TestCheckReportsTheFailedStep(t *testing.T) {
 			require.NotContains(t, out.String(), "write: ok")
 		})
 	}
+}
+
+func TestCheckReadsWithUnsignedRequests(t *testing.T) {
+	store := newFakeChecker()
+	store.unsigned = errors.New("no EC2 IMDS role found")
+	_, err := ssarchive.AdvanceLatest(t.Context(), store, testChainID, 7)
+	require.NoError(t, err)
+	var out bytes.Buffer
+
+	require.NoError(t, runCheck(t.Context(), &out, "snapshots", store, testChainID, false))
+
+	require.Contains(t, out.String(), "credentials: none, requests are unsigned (no EC2 IMDS role found)\n")
+	require.Contains(t, out.String(), "is at height 7\n")
 }

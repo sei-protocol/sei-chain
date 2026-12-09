@@ -1,11 +1,51 @@
 package config
 
-import "github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+import (
+	"fmt"
 
-// DefaultDataLakeConfig returns the configuration every data lake of a Giga node opens with, in the bucket
-// bucketURL names.
-func DefaultDataLakeConfig(bucketURL string) cdkdatalake.DataLakeConfig {
-	config := cdkdatalake.DefaultDataLakeConfig()
-	config.BucketURL = bucketURL
-	return config
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+)
+
+// GigaDataLakeConfig holds the config of each data lake store a Giga node writes. A store whose config is disabled is
+// not written.
+type GigaDataLakeConfig struct {
+	// The config of the blocks data lake store.
+	BlockConfig cdkdatalake.DataLakeConfig
+
+	// The config of the AppQCs data lake store.
+	AppQCConfig cdkdatalake.DataLakeConfig
+}
+
+// NewGigaDataLakeConfig returns the config of the data lake stores a Giga node writes: each store whose flag is set,
+// all in one bucket. No store is written when enabled is false.
+func NewGigaDataLakeConfig(
+	// False writes no data lake store.
+	enabled bool,
+	// The URL of the bucket every store is kept in.
+	bucketURL string,
+	// Whether blocks are written.
+	storeBlocks bool,
+	// Whether AppQCs are written.
+	storeAppQCs bool,
+) GigaDataLakeConfig {
+	blocks := cdkdatalake.DefaultDataLakeConfig()
+	blocks.Enabled = enabled && storeBlocks
+	blocks.BucketURL = bucketURL
+
+	appQCs := cdkdatalake.DefaultDataLakeConfig()
+	appQCs.Enabled = enabled && storeAppQCs
+	appQCs.BucketURL = bucketURL
+
+	return GigaDataLakeConfig{BlockConfig: blocks, AppQCConfig: appQCs}
+}
+
+// Validate returns an error if the config of any enabled data lake store is invalid.
+func (c GigaDataLakeConfig) Validate() error {
+	if err := c.BlockConfig.Validate(); err != nil {
+		return fmt.Errorf("blocks data lake config is invalid: %w", err)
+	}
+	if err := c.AppQCConfig.Validate(); err != nil {
+		return fmt.Errorf("AppQCs data lake config is invalid: %w", err)
+	}
+	return nil
 }

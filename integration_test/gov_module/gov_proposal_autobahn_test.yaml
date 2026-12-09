@@ -1,0 +1,190 @@
+# The cases of gov_proposal_test.yaml on an EVM-only (Autobahn) cluster with EVM
+# governance on, driven by seid over each node's EVM JSON-RPC. Each validator's
+# vote is its node's voter key, with one unit of voting power.
+- name: Test making a new param change proposal should pass and take effect
+  inputs:
+    # Get the current tally params
+    - cmd: seid q gov params --output json | jq -r .tally_params.quorum
+      env: OLD_PARAM
+    # Make a new proposal
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_gov_proposal proposer gov submit-proposal param-change ./integration_test/gov_module/proposal/autobahn_param_change_proposal.json
+      env: PROPOSAL_ID
+    # Get proposal status
+    - cmd: seid q gov proposal $PROPOSAL_ID --output json | jq -r .status
+      env: PROPOSAL_STATUS
+    # Make a deposit
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait proposer gov deposit $PROPOSAL_ID 10000000usei
+      env: DEPOSIT_CODE
+    # sei-node-0 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-0
+      env: SEI_NODE_0_VOTE_CODE
+    # sei-node-1 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-1
+      env: SEI_NODE_1_VOTE_CODE
+    # since quorum is 0.334, we only need 2/4 votes; make blocks until it passes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && wait_for_proposal_status $PROPOSAL_ID PROPOSAL_STATUS_PASSED
+      env: PROPOSAL_STATUS
+    # Get the tally params again after proposal is passed, from gov and from the params precompile
+    - cmd: seid q gov params --output json | jq -r .tally_params.quorum
+      env: NEW_TALLY_PARAM
+    - cmd: seid q params subspace gov tallyparams --output json | jq -r .value | jq -r .quorum
+      env: NEW_SUBSPACE_PARAM
+  verifiers:
+    # The deposit and both votes succeeded
+    - type: eval
+      expr: DEPOSIT_CODE == 0
+    - type: eval
+      expr: SEI_NODE_0_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_1_VOTE_CODE == 0
+    - type: eval
+      expr: PROPOSAL_STATUS == "PROPOSAL_STATUS_PASSED"
+    # Check if the new params matches the expected value after proposal
+    - type: eval
+      expr: NEW_TALLY_PARAM == 0.450000000000000000
+    - type: eval
+      expr: NEW_SUBSPACE_PARAM == 0.450000000000000000
+
+# An EVM-only chain declares only the gov, staking and evm subspaces, so seid
+# refuses V2's proposals for baseapp and migration params before it sends
+# anything.
+- name: Test param change proposals for V2's baseapp and migration params should be refused
+  inputs:
+    # V2's param change proposal also sets baseapp's ABCIParams
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_gov_proposal proposer gov submit-proposal param-change ./integration_test/gov_module/proposal/param_change_proposal.json 2>&1
+      env: ABCI_PARAMS_RESULT
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_gov_proposal proposer gov submit-proposal param-change ./integration_test/gov_module/proposal/migration_param_change_proposal.json 2>&1
+      env: MIGRATION_RESULT
+    - cmd: seid q params subspace migration NumKeysToMigratePerBlock --output json 2>&1
+      env: MIGRATION_QUERY_RESULT
+  verifiers:
+    - type: regex
+      result: ABCI_PARAMS_RESULT
+      expr: baseapp/ABCIParams is not a param of this chain
+    - type: regex
+      result: MIGRATION_RESULT
+      expr: migration/NumKeysToMigratePerBlock is not a param of this chain
+    - type: regex
+      result: MIGRATION_QUERY_RESULT
+      expr: migration/NumKeysToMigratePerBlock is not a param of this chain
+
+- name: Test expedited proposal should respect expedited_voting_period
+  inputs:
+    # Get the current tally params
+    - cmd: seid q gov params --output json | jq -r .tally_params.expedited_quorum
+      env: OLD_PARAM
+    - cmd: seid q gov params --output json | jq -r .voting_params.expedited_voting_period
+      env: EXPEDITED_VOTING_PERIOD
+    # Make a new expedited proposal, whose deposit is half the expedited minimum
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_gov_proposal proposer gov submit-proposal param-change ./integration_test/gov_module/proposal/expedited_proposal.json
+      env: PROPOSAL_ID
+    # Get proposal status
+    - cmd: seid q gov proposal $PROPOSAL_ID --output json | jq -r .status
+      env: DEPOSIT_PERIOD_STATUS
+    # Make a deposit, which reaches the expedited minimum and opens voting
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait proposer gov deposit $PROPOSAL_ID 10000000usei
+      env: DEPOSIT_CODE
+    # sei-node-0 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-0
+      env: SEI_NODE_0_VOTE_CODE
+    # sei-node-1 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-1
+      env: SEI_NODE_1_VOTE_CODE
+    # sei-node-2 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-2
+      env: SEI_NODE_2_VOTE_CODE
+    # sei-node-3 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-3
+      env: SEI_NODE_3_VOTE_CODE
+    # since expedited quorum is 0.667, we need 3/4 votes; make blocks until it passes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && wait_for_proposal_status $PROPOSAL_ID PROPOSAL_STATUS_PASSED
+      env: PROPOSAL_STATUS
+    # Get the tally params again after proposal is passed
+    - cmd: seid q gov params --output json | jq -r .tally_params.expedited_quorum
+      env: NEW_PARAM
+    # Get the proposal's voting period, in Unix nanoseconds
+    - cmd: date -d "$(seid q gov proposal $PROPOSAL_ID --output json | jq -r .voting_start_time)" +%s%N
+      env: VOTING_START
+    - cmd: date -d "$(seid q gov proposal $PROPOSAL_ID --output json | jq -r .voting_end_time)" +%s%N
+      env: VOTING_END
+  verifiers:
+    # The deposit and all four votes succeeded
+    - type: eval
+      expr: DEPOSIT_CODE == 0
+    - type: eval
+      expr: SEI_NODE_0_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_1_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_2_VOTE_CODE == 0
+    - type: eval
+      expr: SEI_NODE_3_VOTE_CODE == 0
+    - type: eval
+      expr: DEPOSIT_PERIOD_STATUS == "PROPOSAL_STATUS_DEPOSIT_PERIOD"
+    - type: eval
+      expr: PROPOSAL_STATUS == "PROPOSAL_STATUS_PASSED"
+    # Check if the new params is the expected value after proposal
+    - type: eval
+      expr: NEW_PARAM == 0.750000000000000000
+    # The proposal voted for the expedited voting period
+    - type: eval
+      expr: VOTING_END - VOTING_START == EXPEDITED_VOTING_PERIOD
+
+# An EVM-only chain has no total supply query; the gov precompile holds deposits
+# in its escrow, so a burn is the escrow releasing them without refunding the
+# depositor.
+- name: Test making a proposal which got rejected should burn tokens
+  inputs:
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && gov_escrow_balance
+      env: ESCROW_BEFORE_DEPOSITS
+    # Make a new expedited proposal, from a key that sends nothing else
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_gov_proposal depositor gov submit-proposal param-change ./integration_test/gov_module/proposal/expedited_proposal.json
+      env: PROPOSAL_ID
+    # Get proposal status
+    - cmd: seid q gov proposal $PROPOSAL_ID --output json | jq -r .status
+      env: PROPOSAL_STATUS
+    # Make a deposit
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait depositor gov deposit $PROPOSAL_ID 10000000usei
+      env: DEPOSIT_CODE
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && gov_escrow_balance
+      env: ESCROW_WITH_DEPOSITS
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && test_key_balance depositor
+      env: DEPOSITOR_BEFORE_SETTLEMENT
+    # only sei-node-0 vote yes
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && submit_tx_and_wait voter gov vote $PROPOSAL_ID yes
+      node: sei-node-0
+      env: SEI_NODE_0_VOTE_CODE
+    # the expedited proposal auto-converts to regular, with a fresh round of voting nobody votes in;
+    # make blocks until it is rejected
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && wait_for_proposal_status $PROPOSAL_ID PROPOSAL_STATUS_REJECTED
+      env: PROPOSAL_STATUS
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && gov_escrow_balance
+      env: ESCROW_AFTER_SETTLEMENT
+    - cmd: source integration_test/utils/_evmonly_tx_helpers.sh && test_key_balance depositor
+      env: DEPOSITOR_AFTER_SETTLEMENT
+  verifiers:
+    # The deposit and the vote succeeded
+    - type: eval
+      expr: DEPOSIT_CODE == 0
+    - type: eval
+      expr: SEI_NODE_0_VOTE_CODE == 0
+    - type: eval
+      expr: PROPOSAL_STATUS == "PROPOSAL_STATUS_REJECTED"
+    # Both deposits (10000000usei initial + 10000000usei top-up), in wei, went into the escrow
+    - type: eval
+      expr: ESCROW_WITH_DEPOSITS - ESCROW_BEFORE_DEPOSITS == 20000000000000000000
+    # and left it when the proposal settled
+    - type: eval
+      expr: ESCROW_WITH_DEPOSITS - ESCROW_AFTER_SETTLEMENT == 20000000000000000000
+    # without returning to the depositor
+    - type: regex
+      result: DEPOSITOR_BEFORE_SETTLEMENT
+      expr: ^[0-9]+$
+    - type: eval
+      expr: DEPOSITOR_AFTER_SETTLEMENT == DEPOSITOR_BEFORE_SETTLEMENT

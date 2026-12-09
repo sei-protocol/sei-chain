@@ -322,6 +322,7 @@ type gigaBlockCache struct {
 	chainID     *big.Int
 	blockCtx    vm.BlockContext
 	chainConfig *ethparams.ChainConfig
+	rules       ethparams.Rules
 	baseFee     *big.Int
 }
 
@@ -333,12 +334,13 @@ func newGigaBlockCache(ctx sdk.Context, keeper *gigaevmkeeper.Keeper) (*gigaBloc
 		return nil, err
 	}
 	sstore := keeper.GetSstoreSetGasEIP2200(ctx)
-	chainConfig := evmtypes.DefaultChainConfig().EthereumConfigWithSstore(chainID, &sstore)
+	cfg := keeper.ChainConfig(ctx)
 	baseFee := keeper.GetBaseFee(ctx)
 	return &gigaBlockCache{
 		chainID:     chainID,
 		blockCtx:    *blockCtx,
-		chainConfig: chainConfig,
+		chainConfig: cfg.EthereumConfigWithSstore(chainID, &sstore),
+		rules:       cfg.EthereumRules(ctx.BlockTime().Unix()),
 		baseFee:     baseFee,
 	}, nil
 }
@@ -1397,7 +1399,7 @@ func (app *App) ProcessTxsSynchronousGiga(ctx sdk.Context, txs [][]byte, typedTx
 
 			// Validate Cosmos SDK envelope (memo, timeoutHeight, signerInfos, etc.)
 			// This prevents consensus divergence if a malicious proposer includes invalid envelope fields.
-			if err := appante.EvmStatelessChecks(ctx, typedTxs[i], cache.chainID); err != nil {
+			if err := appante.EvmStatelessChecks(ctx, typedTxs[i], cache.chainID, cache.rules); err != nil {
 				codespace, code, log := sdkerrors.ABCIInfo(err, false)
 				result = &abci.ExecTxResult{
 					Codespace: codespace,
@@ -2081,7 +2083,7 @@ func (app *App) makeGigaDeliverTx(cache *gigaBlockCache) func(sdk.Context, abci.
 
 		// Validate Cosmos SDK envelope (memo, timeoutHeight, signerInfos, etc.)
 		// This prevents consensus divergence if a malicious proposer includes invalid envelope fields.
-		if err := appante.EvmStatelessChecks(ctx, tx, cache.chainID); err != nil {
+		if err := appante.EvmStatelessChecks(ctx, tx, cache.chainID, cache.rules); err != nil {
 			codespace, code, log := sdkerrors.ABCIInfo(err, false)
 			return abci.ResponseDeliverTx{
 				Codespace: codespace,
@@ -2511,10 +2513,14 @@ func (app *App) SnapshotAwareRPCContextProvider() evmrpc.TraceContextProvider {
 	})
 }
 
-// RegisterTendermintService implements the Application.RegisterLocalServices method.
-func (app *App) RegisterLocalServices(node client.LocalClient, txConfig client.TxConfig) {
+// RegisterAPIServices implements the Application.RegisterAPIServices method.
+func (app *App) RegisterAPIServices(node client.LocalClient, txConfig client.TxConfig) {
 	authtx.RegisterTxService(app.QueryServiceRouter(), node, txConfig, app.interfaceRegistry)
 	tmservice.RegisterTendermintService(app.QueryServiceRouter(), node, app.interfaceRegistry)
+}
+
+// RegisterLocalServices implements the Application.RegisterLocalServices method.
+func (app *App) RegisterLocalServices(node client.LocalClient) {
 	txConfigProvider := func(height int64) client.TxConfig {
 		if app.ChainID != "pacific-1" {
 			return app.encodingConfig.TxConfig

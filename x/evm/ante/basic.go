@@ -37,7 +37,7 @@ func (gl BasicDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, next sdk.AnteHan
 		}
 	}
 
-	rules := evmtypes.EthereumRules(ctx.BlockTime().Unix())
+	rules := gl.k.EthereumRules(ctx)
 	if err := evmtypes.ValidateTxLimits(etx, &rules); err != nil {
 		return ctx, err
 	}
@@ -46,7 +46,7 @@ func (gl BasicDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, next sdk.AnteHan
 		return ctx, sdkerrors.ErrInvalidCoins
 	}
 
-	intrGas, err := evmtypes.IntrinsicGas(etx, evmtypes.EthereumRules(ctx.BlockTime().Unix()))
+	intrGas, err := evmtypes.IntrinsicGas(etx, rules)
 	if err != nil {
 		return ctx, err
 	}

@@ -4,17 +4,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-)
 
-func TestDefaultDataLakeConfigIsValid(t *testing.T) {
-	cfg := DefaultDataLakeConfig("r2://sei-lake?account_id=abc123")
-	require.NoError(t, cfg.Validate())
-	require.Equal(t, "r2://sei-lake?account_id=abc123", cfg.BucketURL)
-}
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+)
 
 func TestGigaStorageConfigValidatesTheDataLakeConfig(t *testing.T) {
 	cfg := defaultGigaConfig(t)
-	lakeConfig := DefaultDataLakeConfig("")
-	cfg.DataLakeConfig = &lakeConfig
+	cfg.DataLakeConfig.BlockConfig = cdkdatalake.DefaultDataLakeConfig()
 	require.ErrorContains(t, cfg.Validate(), "data lake config is invalid")
 }
