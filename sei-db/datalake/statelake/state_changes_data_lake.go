@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
@@ -14,6 +15,8 @@ import (
 
 // StateChangesStoreName is the name of the state changes data lake store in its bucket.
 const StateChangesStoreName = "state_changes"
+
+var _ controllertypes.PrunableStore = (*StateChangesDataLake)(nil)
 
 // StateChangesDataLake writes the mutations of each block to the state changes data lake store, keyed by block number.
 // That data lake store never skips a block. Write() must not run concurrently with itself or Next().
@@ -99,4 +102,46 @@ func (l *StateChangesDataLake) Close() error {
 		return fmt.Errorf("close store %q: %w", StateChangesStoreName, err)
 	}
 	return nil
+}
+
+// Name returns the name of the state changes data lake store.
+func (l *StateChangesDataLake) Name() string {
+	return "StateChangesDataLake"
+}
+
+// ExternalPruning returns true: the state changes data lake store never prunes itself.
+func (l *StateChangesDataLake) ExternalPruning() bool {
+	return true
+}
+
+// PruneHistory does nothing: the state changes data lake store is never pruned.
+func (l *StateChangesDataLake) PruneHistory(uint64) error {
+	return nil
+}
+
+// PruneSnapshots does nothing: the state changes data lake store keeps no snapshots.
+func (l *StateChangesDataLake) PruneSnapshots(uint64) error {
+	return nil
+}
+
+// GetRollbackFloor returns the highest crash durable block minus rollbackWindow. It returns 0 when no block is crash
+// durable, or when rollbackWindow reaches back to block 0.
+func (l *StateChangesDataLake) GetRollbackFloor(rollbackWindow uint64) uint64 {
+	// Measured against the highest crash durable block rather than the highest written, so the floor stays below
+	// every block this store could still lose to a crash, and the state WAL keeps those blocks to backfill it.
+	head, err := l.GetLatestBlock()
+	if err != nil || head <= rollbackWindow {
+		return 0
+	}
+	return head - rollbackWindow
+}
+
+// GetLatestBlock returns the highest crash durable block, or 0 when no block is crash durable.
+func (l *StateChangesDataLake) GetLatestBlock() (uint64, error) {
+	// Next() may be read only by the goroutine that writes, and the collector calls from its own.
+	durableWatermark := l.lake.GetDurableWatermark()
+	if durableWatermark == 0 {
+		return 0, nil
+	}
+	return durableWatermark - 1, nil
 }

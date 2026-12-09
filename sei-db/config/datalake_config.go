@@ -16,6 +16,9 @@ type GigaDataLakeConfig struct {
 	// The config of the AppQCs data lake store.
 	AppQCConfig cdkdatalake.DataLakeConfig
 
+	// The config of the state changes data lake store.
+	StateChangeConfig cdkdatalake.DataLakeConfig
+
 	// The number of threads compressing and decompressing the values of every data lake store. Must be positive.
 	CompressionThreadCount int
 }
@@ -27,7 +30,14 @@ func DefaultGigaDataLakeConfig() GigaDataLakeConfig {
 	blocks.Enabled = false
 	appQCs := cdkdatalake.DefaultDataLakeConfig()
 	appQCs.Enabled = false
-	return GigaDataLakeConfig{BlockConfig: blocks, AppQCConfig: appQCs, CompressionThreadCount: 4}
+	stateChanges := cdkdatalake.DefaultDataLakeConfig()
+	stateChanges.Enabled = false
+	return GigaDataLakeConfig{
+		BlockConfig:            blocks,
+		AppQCConfig:            appQCs,
+		StateChangeConfig:      stateChanges,
+		CompressionThreadCount: 4,
+	}
 }
 
 // NewGigaDataLakeConfig returns the config of the data lake stores a Giga node writes: each store whose flag is set,
@@ -41,12 +51,16 @@ func NewGigaDataLakeConfig(
 	storeBlocks bool,
 	// Whether AppQCs are written.
 	storeAppQCs bool,
+	// Whether state changes are written.
+	storeStateChanges bool,
 ) GigaDataLakeConfig {
 	config := DefaultGigaDataLakeConfig()
 	config.BlockConfig.Enabled = enabled && storeBlocks
 	config.BlockConfig.BucketURL = bucketURL
 	config.AppQCConfig.Enabled = enabled && storeAppQCs
 	config.AppQCConfig.BucketURL = bucketURL
+	config.StateChangeConfig.Enabled = enabled && storeStateChanges
+	config.StateChangeConfig.BucketURL = bucketURL
 	return config
 }
 
@@ -61,6 +75,9 @@ func (c GigaDataLakeConfig) Validate() error {
 	}
 	if err := c.AppQCConfig.Validate(); err != nil {
 		return fmt.Errorf("AppQCs data lake config is invalid: %w", err)
+	}
+	if err := c.StateChangeConfig.Validate(); err != nil {
+		return fmt.Errorf("state changes data lake config is invalid: %w", err)
 	}
 	return nil
 }

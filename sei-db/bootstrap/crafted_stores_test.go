@@ -101,7 +101,7 @@ func writeLedgerBlock(t *testing.T, rng utils.Rng, blockStore *blockstore.Store,
 // with a BUD hasher that discards what it is given.
 func openStandaloneStateDB(t *testing.T, cfg *config.GigaStorageConfig) *giga.StateDB {
 	t.Helper()
-	stateDB, err := openStateDB(t.Context(), cfg, bud.NewNoOpBUDHasher())
+	stateDB, err := openStateDB(t.Context(), cfg, bud.NewNoOpBUDHasher(), nil)
 	require.NoError(t, err)
 	return stateDB
 }
@@ -193,7 +193,7 @@ func truncateWAL(t *testing.T, cfg *config.GigaStorageConfig, last uint64) {
 // receipts back has to write bodies rather than only stamp a head.
 func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) {
 	t.Helper()
-	receiptDB, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig, nil)
+	receiptDB, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, receiptDB.Close()) }()
 	storeKey := storetypes.NewKVStoreKey("evm")
@@ -222,7 +222,7 @@ func canonicalHashes(t *testing.T, through byte) (stateHashes [][32]byte, budHas
 	disableSS(cfg)
 	budHasher, err := bud.NewStandardBUDHasher(t.Context(), bud.DefaultBUDHasherConfig(), recordBUDHash(&budHashes))
 	require.NoError(t, err)
-	stateDB, err := openStateDB(t.Context(), cfg, budHasher)
+	stateDB, err := openStateDB(t.Context(), cfg, budHasher, nil)
 	require.NoError(t, err)
 	_, err = stateDB.RegisterHashListener(recordStateHash(&stateHashes))
 	require.NoError(t, err)

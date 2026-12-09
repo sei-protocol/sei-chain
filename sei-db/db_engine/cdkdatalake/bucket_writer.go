@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
@@ -48,6 +49,9 @@ type bucketWriter struct {
 
 	// Times how long producers wait for room on queue.
 	queueMeter *commonmetrics.QueueMeter
+
+	// Labels the writer's measurements with its store.
+	store metric.MeasurementOption
 }
 
 // newBucketWriter returns a writer whose writes run under ctx, with config.WriterCount goroutines and room for
@@ -56,14 +60,14 @@ func newBucketWriter(
 	ctx context.Context,
 	storeBucket *storeBucket,
 	config DataLakeConfig,
-	// Labels the writer's queue metrics.
+	// Labels the writer's metrics.
 	storeName string,
 	// Serializes the values of puts of whole values.
 	codec *dataObjectCodec,
 ) *bucketWriter {
 	ctx, cancel := context.WithCancel(ctx)
 	queueMeter := commonmetrics.NewQueueMeter(
-		cdkDataLakeMeter, "cdk_datalake_writer", attribute.String("store", storeName))
+		cdkDataLakeMeter, "datalake_writer", attribute.String("store", storeName))
 	w := &bucketWriter{
 		storeBucket:  storeBucket,
 		config:       config,
@@ -74,6 +78,7 @@ func newBucketWriter(
 		firstFailure: make(chan error, 1),
 		finished:     make(chan struct{}, 1),
 		queueMeter:   queueMeter,
+		store:        storeAttrs(storeName),
 	}
 	for range config.WriterCount {
 		w.goroutineCount.Add(1)
@@ -204,6 +209,10 @@ func (w *bucketWriter) performPut(write *putWrite) error {
 	}
 	for retries := 0; ; retries++ {
 		err := w.storeBucket.Put(w.ctx, write.key, object)
+		if err == nil {
+			recordBytesWritten(w.store, int64(len(object)))
+			return nil
+		}
 		retry, failure := w.retryAfter(fmt.Sprintf("put of key %d", write.key), err, retries)
 		if !retry {
 			return failure
@@ -219,7 +228,11 @@ func (w *bucketWriter) performStreamPut(write *streamPutWrite) error {
 		return fmt.Errorf("stream put of key %d: %w", write.key, err)
 	}
 	for retries := 0; ; retries++ {
-		streamFailed, err := w.storeBucket.PutStream(w.ctx, write.key, object, retries > 0)
+		written, streamFailed, err := w.storeBucket.PutStream(w.ctx, write.key, object, retries > 0)
+		if err == nil {
+			recordBytesWritten(w.store, written)
+			return nil
+		}
 		description := fmt.Sprintf("stream put of key %d", write.key)
 		if streamFailed {
 			return fmt.Errorf("%s failed after %d retries: %w", description, retries, err)

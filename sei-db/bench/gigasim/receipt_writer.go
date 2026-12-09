@@ -12,13 +12,13 @@ import (
 // receiptWriter persists a block's receipts through the production write path. It exists only when
 // receipts are enabled; the benchmark holds a nil writer otherwise and never builds a receipt.
 type receiptWriter struct {
-	store receiptdb.ReceiptStore
+	store receiptdb.GigaReceiptStore
 
 	metrics *GigasimMetrics
 }
 
 // newReceiptWriter wraps the receipt store the storage manager opened.
-func newReceiptWriter(store receiptdb.ReceiptStore, gigasimMetrics *GigasimMetrics) *receiptWriter {
+func newReceiptWriter(store receiptdb.GigaReceiptStore, gigasimMetrics *GigasimMetrics) *receiptWriter {
 	return &receiptWriter{
 		store:   store,
 		metrics: gigasimMetrics,

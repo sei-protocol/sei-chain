@@ -16,11 +16,12 @@ import (
 )
 
 var (
-	errNoBondedPower       = errors.New("the bonded set would have no power")
-	errJailedInPowerIndex  = errors.New("jailed validator in the power index")
-	errUnknownValidator    = errors.New("validator in the bonded set or power index does not exist")
-	errPowerOverflow       = errors.New("consensus power does not fit 64 bits")
-	errRedelegationCounted = errors.New("redelegation entry was not counted")
+	errNoBondedPower        = errors.New("the bonded set would have no power")
+	errJailedInPowerIndex   = errors.New("jailed validator in the power index")
+	errUnrankedInPowerIndex = errors.New("unranked validator in the power index")
+	errUnknownValidator     = errors.New("validator in the bonded set or power index does not exist")
+	errPowerOverflow        = errors.New("consensus power does not fit 64 bits")
+	errRedelegationCounted  = errors.New("redelegation entry was not counted")
 )
 
 // endBlockBudget bounds the work one EndBlock does on each of the unbonding,
@@ -39,11 +40,11 @@ const endBlockBudget = 3_000
 // BlockValidatorUpdates does. Before staking's params are written it does
 // nothing.
 //
-// Its failures are staged operations that could not be applied, which are
-// dropped; a bonded set that could not be updated, which is kept as it was; a
-// snapshot that could not be taken; and queue entries whose stored data does
-// not add up, which are dropped. It returns an error, failing the block, only
-// when a hook fails.
+// Its failures are staged operations and commission rate changes that could not
+// be applied, which are dropped; a bonded set that could not be updated, which
+// is kept as it was; a snapshot that could not be taken; and queue entries
+// whose stored data does not add up, which are dropped. It returns an error,
+// failing the block, only when a hook fails.
 func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
 	if !chainparams.HasStaking(state) {
 		return nil, nil
@@ -52,9 +53,10 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 	var failures []error
 	var hookErr error
 	p = p.recordingHookErrors(&hookErr)
-	// Delegations, the validator set and the params staking applies change only
+	// Delegations, validators' stake and the params staking applies change only
 	// when an epoch closes, so no block between two epochs' ends moves what the
-	// first one's snapshot projected.
+	// first one's snapshot projected. A validator created in between holds no
+	// stake until its staged self-delegation takes effect.
 	if epoch, ok := block.ClosingEpoch.Get(); ok {
 		p.closeEpoch(block, s, epoch, &failures)
 	} else if !s.started() {
@@ -80,18 +82,23 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 	return failures, nil
 }
 
-// closeEpoch makes epoch's changes to delegations, the validator set and the
-// params staking applies. In order, it starts the work staged during the next
-// epoch afresh, applies the staged operations due and updates the bonded set
-// under the params staking applies, completes the validators whose unbonding
-// period is over, adopts the params precompile's staking params, and snapshots
-// the bonded set as it will be once the operations still staged take effect
-// under them.
+// closeEpoch makes epoch's changes to commission rates, delegations, the
+// validator set and the params staking applies. In order, it starts the work
+// staged during the next epoch afresh, applies the commission rate changes due,
+// applies the staged operations due and updates the bonded set under the params
+// staking applies, completes the validators whose unbonding period is over,
+// adopts the params precompile's staking params, and snapshots the bonded set as
+// it will be once the operations still staged take effect under them.
 func (p Precompile) closeEpoch(block precompiles.BlockContext, s store, epoch uint64, failures *[]error) {
 	s.setStagedWork(0)
+	// A rate changes only here, so whatever reads it during an epoch, up to
+	// staking's own EndBlock in the epoch's last block, reads the rate that held
+	// for all of it. A change takes effect when an undelegation staged in the
+	// epoch it was made in does, so a delegator who leaves then never pays it.
+	// Both are staged for the epoch after the current one, so those due here are
+	// the ones staged for the current epoch or before.
+	p.applyCommissionChanges(block, s, s.currentEpoch(), failures)
 	params := s.params()
-	// Operations are staged for the epoch after the current one, so those due
-	// here are the ones staged for the current epoch or before.
 	p.applyStaged(block, s, params, s.currentEpoch(), failures)
 	p.updateBondedSetReporting(block, s, params, failures)
 	// Validators finish unbonding after the operations due and before the
@@ -168,6 +175,8 @@ func (p Precompile) applyBondedSet(block precompiles.BlockContext, s store, para
 			return fmt.Errorf("%w: %s", errUnknownValidator, op)
 		case v.jailed:
 			return fmt.Errorf("%w: %s", errJailedInPowerIndex, op)
+		case !v.ranked:
+			return fmt.Errorf("%w: %s", errUnrankedInPowerIndex, op)
 		}
 		power := consensusPower(v.tokens)
 		if power.Sign() == 0 {

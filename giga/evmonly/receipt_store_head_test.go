@@ -11,16 +11,15 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
-	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/pebble"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 func TestHeadPublishesQueryableReceipts(t *testing.T) {
-	for _, backend := range []string{"memory", "littidx", "pebble"} {
+	for _, backend := range []string{"memory", "littidx"} {
 		for _, async := range []int{0, 2} {
 			t.Run(backend+"/"+map[int]string{0: "sync", 2: "async"}[async], func(t *testing.T) {
-				var store receiptdb.ReceiptStore
+				var store receiptdb.GigaReceiptStore
 				if backend == "memory" {
 					store = evmonly.NewMemoryReceiptStore()
 				} else {
@@ -29,12 +28,8 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 					cfg.DBDirectory = t.TempDir()
 					cfg.KeepRecent = 0
 					cfg.AsyncWriteBuffer = async
-					open := littidx.NewReceiptStore
-					if backend == "pebble" {
-						open = pebble.NewReceiptStore
-					}
 					var err error
-					store, err = open(cfg, nil)
+					store, err = littidx.NewReceiptStore(cfg)
 					require.NoError(t, err)
 				}
 				t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -49,7 +44,7 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				published, err := head.Wait(t.Context(), func(latest int64) bool { return latest >= height })
 				require.NoError(t, err)
 				require.Equal(t, height, published)
-				stored, err := store.GetReceiptFromStore(ctx, hash)
+				stored, err := store.GetReceipt(ctx, hash)
 				require.NoError(t, err)
 				require.Equal(t, uint64(height), stored.BlockNumber)
 				require.Equal(t, uint64(21_000), stored.GasUsed)
@@ -62,7 +57,7 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 	}
 }
 
-func openTestReceiptStore(t *testing.T, backend string, async int, directory string) receiptdb.ReceiptStore {
+func openTestReceiptStore(t *testing.T, backend string, async int, directory string) receiptdb.GigaReceiptStore {
 	t.Helper()
 	if backend == "memory" {
 		return evmonly.NewMemoryReceiptStore()
@@ -72,11 +67,7 @@ func openTestReceiptStore(t *testing.T, backend string, async int, directory str
 	cfg.DBDirectory = directory
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = async
-	open := littidx.NewReceiptStore
-	if backend == "pebble" {
-		open = pebble.NewReceiptStore
-	}
-	store, err := open(cfg, nil)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	return store
 }

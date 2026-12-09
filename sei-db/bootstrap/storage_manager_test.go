@@ -9,6 +9,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -355,6 +356,34 @@ func TestAnInvalidDataLakeConfigIsRefused(t *testing.T) {
 	})
 	_, err := NewGigaStorageManager(t.Context(), cfg)
 	require.ErrorContains(t, err, "data lake config is invalid")
+}
+
+// TestStateChangesDataLakeHoldsEveryCommittedBlock pins the wiring: a manager given a state changes data lake config
+// backfills it with the blocks committed before it was enabled, writes each block committed after, and Close leaves
+// every write durable.
+func TestStateChangesDataLakeHoldsEveryCommittedBlock(t *testing.T) {
+	cfg := newHome(t, nil)
+	manager, err := NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	commitBlocks(t, manager, 3)
+	require.NoError(t, manager.Close())
+
+	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	cfg.DataLakeConfig.StateChangeConfig = lakeConfig
+	manager, err = NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	commitBlock(t, manager, 4, evmBlock(4, 4))
+	awaitAppHashes(t, manager, 4)
+	require.NoError(t, manager.Close())
+
+	lake, err := cdkdatalake.NewCDKDataLake(
+		t.Context(), statelake.StateChangesStoreName, false, lakeConfig, utils.None[threading.Pool]())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, lake.Close()) }()
+	first, ok := lake.GetFirstKey()
+	require.True(t, ok)
+	require.Equal(t, uint64(1), first)
+	require.Equal(t, uint64(5), lake.GetDurableWatermark())
 }
 
 // managerPrunableStores returns the stores manager's prune cycle covers.
