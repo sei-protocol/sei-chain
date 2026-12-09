@@ -35,7 +35,7 @@ func callGasCap(cfg *params.ChainConfig) uint64 {
 
 type callAPI struct {
 	backend Backend
-	store   receiptdb.ReceiptStore
+	store   receiptdb.GigaReceiptStore
 	blocks  *blockAPI
 	limits  overrideLimits
 }

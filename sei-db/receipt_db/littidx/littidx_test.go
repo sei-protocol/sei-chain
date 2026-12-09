@@ -33,7 +33,7 @@ func TestLittIdxSynchronousWriteBuffer(t *testing.T) {
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 0
 
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -49,7 +49,7 @@ func TestLittIdxSynchronousWriteBuffer(t *testing.T) {
 
 // setupLittIdxSync is setupLittIdx with the write buffer off, so a write is applied on the caller
 // and a refusal comes back from SetReceipts rather than latching for the next one.
-func setupLittIdxSync(t *testing.T) (receiptdb.ReceiptStore, sdk.Context) {
+func setupLittIdxSync(t *testing.T) (receiptdb.GigaReceiptStore, sdk.Context) {
 	t.Helper()
 	storeKey := storetypes.NewKVStoreKey("evm")
 	tkey := storetypes.NewTransientStoreKey("evm_transient")
@@ -59,7 +59,7 @@ func setupLittIdxSync(t *testing.T) (receiptdb.ReceiptStore, sdk.Context) {
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 0
 
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	return store, ctx
@@ -112,7 +112,7 @@ func TestLittIdxRefusesASecondWriteOfABlock(t *testing.T) {
 	records := found.OrPanic("stored block")
 	require.Len(t, records, 1)
 	require.Equal(t, first.Receipt, records[0].Receipt)
-	_, err = store.GetReceiptFromStore(ctx, litTxHash(1, 1))
+	_, err = store.GetReceipt(ctx, litTxHash(1, 1))
 	require.ErrorIs(t, err, receiptdb.ErrNotFound)
 	stats, err := store.GetBlockStats(ctx, 1)
 	require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestLittIdxWriteBufferBoundsLag(t *testing.T) {
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 1
 
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -160,7 +160,7 @@ func TestLittIdxPipelinedIndexCommitsKeepEveryBlock(t *testing.T) {
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 4
 
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xbeef")
@@ -174,7 +174,7 @@ func TestLittIdxPipelinedIndexCommitsKeepEveryBlock(t *testing.T) {
 		5*time.Second, time.Millisecond)
 	require.NoError(t, store.Close())
 
-	reopened, err := littidx.NewReceiptStore(cfg, storeKey)
+	reopened, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
 	require.Equal(t, int64(blocks), reopened.LatestVersion())
@@ -183,13 +183,13 @@ func TestLittIdxPipelinedIndexCommitsKeepEveryBlock(t *testing.T) {
 	require.Len(t, logs, blocks)
 }
 
-func setupLittIdx(t *testing.T, dir string) (receiptdb.ReceiptStore, sdk.Context) {
+func setupLittIdx(t *testing.T, dir string) (receiptdb.GigaReceiptStore, sdk.Context) {
 	t.Helper()
 	return setupLittIdxPar(t, dir, dbconfig.DefaultReceiptLogFilterParallelism)
 }
 
 // setupLittIdxPar is setupLittIdx with an explicit getLogs parallelism degree.
-func setupLittIdxPar(t *testing.T, dir string, parallelism int) (receiptdb.ReceiptStore, sdk.Context) {
+func setupLittIdxPar(t *testing.T, dir string, parallelism int) (receiptdb.GigaReceiptStore, sdk.Context) {
 	t.Helper()
 	storeKey := storetypes.NewKVStoreKey("evm")
 	tkey := storetypes.NewTransientStoreKey("evm_transient")
@@ -198,7 +198,7 @@ func setupLittIdxPar(t *testing.T, dir string, parallelism int) (receiptdb.Recei
 	cfg.DBDirectory = dir
 	cfg.KeepRecent = 0
 	cfg.LogFilterParallelism = parallelism
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	return store, ctx
 }
@@ -232,7 +232,7 @@ func litReceipt(block uint64, txIndex uint32, addr common.Address, topics ...com
 
 func writeLitBlock(
 	t *testing.T,
-	store receiptdb.ReceiptStore,
+	store receiptdb.GigaReceiptStore,
 	ctx sdk.Context,
 	block uint64,
 	records ...receipttypes.ReceiptRecord,
@@ -269,13 +269,13 @@ func TestLittIdxReadWrite(t *testing.T) {
 		block   uint64
 		txIndex uint32
 	}{{1, 0}, {1, 1}, {2, 0}} {
-		rcpt, err := store.GetReceiptFromStore(ctx, litTxHash(e.block, e.txIndex))
+		rcpt, err := store.GetReceipt(ctx, litTxHash(e.block, e.txIndex))
 		require.NoError(t, err)
 		require.Equal(t, e.block, rcpt.BlockNumber)
 		require.Equal(t, e.txIndex, rcpt.TransactionIndex)
 	}
 
-	_, err := store.GetReceiptFromStore(ctx, litTxHash(9, 9))
+	_, err := store.GetReceipt(ctx, litTxHash(9, 9))
 	require.ErrorIs(t, err, receiptdb.ErrNotFound)
 	require.Equal(t, int64(2), store.LatestVersion())
 }
@@ -290,7 +290,7 @@ func TestLittIdxWriteCache(t *testing.T) {
 	cfg.KeepRecent = 0
 	cfg.LittWriteCacheSize = 1 << 20
 
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -300,7 +300,7 @@ func TestLittIdxWriteCache(t *testing.T) {
 	writeLitBlock(t, store, ctx, 1, records...)
 
 	for _, record := range records {
-		got, err := store.GetReceiptFromStore(ctx, record.TxHash)
+		got, err := store.GetReceipt(ctx, record.TxHash)
 		require.NoError(t, err)
 		require.Equal(t, record.Receipt, got)
 	}
@@ -488,34 +488,6 @@ func TestLittIdxBlockWideLogIndex(t *testing.T) {
 	require.Equal(t, logs, unfiltered)
 }
 
-// TestLittIdxLegacyFallback covers GetReceipt falling back to the legacy KV
-// store for a receipt that predates this backend (absent from litt).
-func TestLittIdxLegacyFallback(t *testing.T) {
-	storeKey := storetypes.NewKVStoreKey("evm")
-	tkey := storetypes.NewTransientStoreKey("evm_transient")
-	ctx := testutil.DefaultContext(storeKey, tkey).WithBlockHeight(1)
-	cfg := dbconfig.DefaultReceiptStoreConfig()
-	cfg.DBDirectory = t.TempDir()
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
-	require.NoError(t, err)
-	defer func() { _ = store.Close() }()
-
-	txHash := litTxHash(99, 0)
-	legacy := &types.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 99, TransactionIndex: 0}
-	bz, err := legacy.Marshal()
-	require.NoError(t, err)
-	ctx.KVStore(storeKey).Set(types.ReceiptKey(txHash), bz)
-
-	// Not in litt, so the store-only read misses...
-	_, err = store.GetReceiptFromStore(ctx, txHash)
-	require.ErrorIs(t, err, receiptdb.ErrNotFound)
-
-	// ...but GetReceipt falls back to the legacy KV store.
-	rcpt, err := store.GetReceipt(ctx, txHash)
-	require.NoError(t, err)
-	require.Equal(t, uint64(99), rcpt.BlockNumber)
-}
-
 func TestLittIdxReopen(t *testing.T) {
 	dir := t.TempDir()
 	store, ctx := setupLittIdx(t, dir)
@@ -531,7 +503,7 @@ func TestLittIdxReopen(t *testing.T) {
 	defer func() { _ = store.Close() }()
 	require.Equal(t, int64(5), store.LatestVersion())
 
-	rcpt, err := store.GetReceiptFromStore(ctx, litTxHash(3, 0))
+	rcpt, err := store.GetReceipt(ctx, litTxHash(3, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), rcpt.BlockNumber)
 
@@ -556,7 +528,7 @@ func TestLittIdxPrune(t *testing.T) {
 
 	// Pruned blocks are invisible (tag entries deleted, read floor enforced).
 	for block := uint64(1); block <= 5; block++ {
-		_, err := store.GetReceiptFromStore(ctx, litTxHash(block, 0))
+		_, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.ErrorIs(t, err, receiptdb.ErrNotFound, "block %d should be pruned", block)
 	}
 	logs, err := store.FilterLogs(ctx, 1, 5, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
@@ -565,7 +537,7 @@ func TestLittIdxPrune(t *testing.T) {
 
 	// Retained blocks unaffected.
 	for block := uint64(6); block <= 10; block++ {
-		rcpt, err := store.GetReceiptFromStore(ctx, litTxHash(block, 0))
+		rcpt, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoError(t, err)
 		require.Equal(t, block, rcpt.BlockNumber)
 	}
