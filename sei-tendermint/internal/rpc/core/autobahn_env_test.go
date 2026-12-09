@@ -78,9 +78,9 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 		ConsensusParams: types.DefaultConsensusParams(),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
-	addrs := map[atypes.PublicKey]p2p.GigaNodeAddr{
+	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{
 		valKey.Public(): {
-			Key:      nodeKey.Public(),
+			NodeKey:  nodeKey.Public(),
 			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
 		},
 	}

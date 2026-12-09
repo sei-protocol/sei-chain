@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
@@ -103,10 +101,6 @@ func (s *rangeCapReceiptStore) SetReceipts(_ sdk.Context, records []receipttypes
 	return nil
 }
 
-func (s *rangeCapReceiptStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
-	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
-}
-
 func (s *rangeCapReceiptStore) FilterLogs(_ sdk.Context, fromBlock, toBlock uint64, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error) {
 	s.mu.Lock()
 	candidates := append([]*ethtypes.Log(nil), s.candidates...)
@@ -139,18 +133,7 @@ func (s *rangeCapReceiptStore) FilterLogs(_ sdk.Context, fromBlock, toBlock uint
 	return out, nil
 }
 
-func (s *rangeCapReceiptStore) GetBlockReceipts(uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
-	return tmutils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
-}
-
 func (s *rangeCapReceiptStore) Close() error { return nil }
-
-func (s *rangeCapReceiptStore) Name() string                    { return "range-cap-receipts" }
-func (s *rangeCapReceiptStore) PruneHistory(uint64) error       { return nil }
-func (s *rangeCapReceiptStore) PruneSnapshots(uint64) error     { return nil }
-func (s *rangeCapReceiptStore) ExternalPruning() bool           { return false }
-func (s *rangeCapReceiptStore) GetRollbackFloor(uint64) uint64  { return 0 }
-func (s *rangeCapReceiptStore) GetLatestBlock() (uint64, error) { return 0, nil }
 
 func (s *rangeCapReceiptStore) setCandidates(candidates []*ethtypes.Log) {
 	s.mu.Lock()
@@ -759,13 +742,4 @@ func TestPollLogsReturnsToBlockAfterNarrowing(t *testing.T) {
 	logs, _, err = fixture.fetcher.PollLogsForTest(fixture.ctx, crit, cursor)
 	require.NoError(t, err)
 	require.Empty(t, logs, "the filter is exhausted once toBlock has been returned")
-}
-
-func (s *rangeCapReceiptStore) Head() tmutils.AtomicRecv[int64] {
-	head := tmutils.NewAtomicSend(s.LatestVersion())
-	return head.Subscribe()
-}
-
-func (s *rangeCapReceiptStore) GetBlockTxHashes(int64) (tmutils.Option[[]common.Hash], error) {
-	return tmutils.None[[]common.Hash](), nil
 }

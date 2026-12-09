@@ -12,7 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 )
 
-// GigaDataLake holds a Giga node's data lakes.
+// GigaDataLake holds a Giga node's blocks and AppQCs data lake stores.
 type GigaDataLake struct {
 	// Whether blocks or AppQCs are stored.
 	blockDataLakeEnabled bool
@@ -21,9 +21,9 @@ type GigaDataLake struct {
 	blockDataLake *blocklake.BlockDataLake
 }
 
-// NewGigaDataLake opens each data lake store the config enables, rolls it back or backfills it to match the block
-// store, and has the block store write each later record to it. An empty block store counts as being just below the
-// initial height.
+// NewGigaDataLake opens the blocks and AppQCs data lake stores the config enables, rolls each back or backfills it to
+// match the block store, and has the block store write each later record to it. An empty block store counts as being
+// just below the initial height.
 func NewGigaDataLake(
 	ctx context.Context,
 	config seidbconfig.GigaDataLakeConfig,
@@ -76,7 +76,7 @@ func openBlockDataLake(
 	return lake, nil
 }
 
-// Close makes every accepted write crash durable and closes every enabled data lake store.
+// Close makes every accepted write crash durable and closes the enabled blocks and AppQCs data lake stores.
 func (l *GigaDataLake) Close() error {
 	if !l.blockDataLakeEnabled {
 		return nil
@@ -121,7 +121,7 @@ func writeMissingBlocks(
 	nextBlock types.RoadHeight,
 ) error {
 	next := lake.NextBlock().Or(lowest)
-	if err := requireNoGap(blocklake.BlocksStoreName, next, lowest); err != nil {
+	if err := requireNoGap(uint64(next), uint64(lowest)); err != nil {
 		return fmt.Errorf("check for a gap: %w", err)
 	}
 	for road := next; road < nextBlock; road++ {
@@ -152,7 +152,7 @@ func writeMissingAppQCs(
 	nextAppQC types.RoadHeight,
 ) error {
 	next := lake.NextAppQC().Or(lowest)
-	if err := requireNoGap(blocklake.AppQCsStoreName, next, lowest); err != nil {
+	if err := requireNoGap(uint64(next), uint64(lowest)); err != nil {
 		return fmt.Errorf("check for a gap: %w", err)
 	}
 	for road := next; road < nextAppQC; road++ {
@@ -171,19 +171,17 @@ func writeMissingAppQCs(
 	return nil
 }
 
-// requireNoGap returns an error if a data lake store whose next road is next cannot be backfilled from a block store
-// whose lowest road is first without leaving a gap.
+// requireNoGap returns an error if backfilling a data lake store from its source would leave heights missing from
+// the store.
 func requireNoGap(
-	// The name of the data lake store.
-	storeName string,
-	// The next road of the data lake store.
-	next types.RoadHeight,
-	// The lowest road the block store holds.
-	first types.RoadHeight,
+	// The next height of the data lake store.
+	next uint64,
+	// The lowest height the source holds.
+	first uint64,
 ) error {
 	if next >= first {
 		return nil
 	}
-	return fmt.Errorf("the data lake store %q ends at road %d, but the block store holds nothing below road %d, "+
-		"so roads %d to %d would be missing from the data lake", storeName, next-1, first, next, first-1)
+	return fmt.Errorf("the store ends at height %d, but its source holds nothing below height %d, "+
+		"so heights %d to %d would be missing from the data lake", next-1, first, next, first-1)
 }

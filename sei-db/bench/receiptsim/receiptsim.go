@@ -20,7 +20,7 @@ type Receiptsim struct {
 	config *ReceiptsimConfig
 
 	// The store under test.
-	store receiptdb.ReceiptStore
+	store receiptdb.GigaReceiptStore
 
 	// Runs the writer and the clients, and ends them all when one fails.
 	group *errgroup.Group
@@ -53,7 +53,7 @@ func NewReceiptsim(ctx context.Context, config *ReceiptsimConfig, metrics *Recei
 	}
 	fmt.Printf("Opening the receipt store in %s.\n", config.DataDir)
 	// Giga opens the store with no legacy receipt store to fall back to, and so does the benchmark.
-	store, err := littidx.NewReceiptStore(config.ReceiptStoreConfig(), nil)
+	store, err := littidx.NewReceiptStore(config.ReceiptStoreConfig())
 	if err != nil {
 		return nil, fmt.Errorf("open the receipt store: %w", err)
 	}
@@ -100,7 +100,7 @@ func startClients(
 	ctx context.Context,
 	group *errgroup.Group,
 	config *ReceiptsimConfig,
-	store receiptdb.ReceiptStore,
+	store receiptdb.GigaReceiptStore,
 	// The source each GetReceipt() client clones its own from.
 	rand *crand.CannedRandom,
 	stats [queryKindCount]*queryStats,
@@ -166,7 +166,7 @@ func (s *Receiptsim) waitForStop(ctx context.Context) {
 }
 
 // closeStore closes store, which applies every write it queued.
-func closeStore(store receiptdb.ReceiptStore) error {
+func closeStore(store receiptdb.GigaReceiptStore) error {
 	if err := store.Close(); err != nil {
 		return fmt.Errorf("close the receipt store: %w", err)
 	}

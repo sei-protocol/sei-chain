@@ -25,7 +25,7 @@ import (
 // floorReceiptStore overrides EarliestVersion on an otherwise real store,
 // answering successive calls from floors and repeating the last one.
 type floorReceiptStore struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 	floors []int64
 }
 
@@ -116,7 +116,7 @@ func TestGetBlockReceipts(t *testing.T) {
 			}
 			receipts := store
 			if tc.floors != nil {
-				receipts = &floorReceiptStore{ReceiptStore: store, floors: tc.floors}
+				receipts = &floorReceiptStore{GigaReceiptStore: store, floors: tc.floors}
 			}
 
 			got, err := (&blockAPI{backend: backend, store: receipts}).GetBlockReceipts(t.Context(), tc.arg)
@@ -139,8 +139,7 @@ func TestGetBlockReceipts(t *testing.T) {
 // TestGetBlockReceiptsMatchesGetTransactionReceipt pins that each block receipt
 // equals eth_getTransactionReceipt's answer for its hash, and that the block
 // lists only receipts stored at that block: a replayed transaction keeps its
-// earlier receipt and a rejected one has none. Both the iterating store and
-// the by-hash fallback must agree.
+// earlier receipt and a rejected one has none.
 func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 	tx1, raw1 := testSignedTransaction(t)
 	tx2, raw2 := secondSignedTransaction(t)
@@ -191,23 +190,21 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 				},
 				blockNumber: func() uint64 { return 9 },
 			}
-			for _, store := range []receiptdb.ReceiptStore{memory, hashOnlyReceiptStore{ReceiptStore: memory}} {
-				got, err := (&blockAPI{backend: backend, store: store}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
+			got, err := (&blockAPI{backend: backend, store: memory}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, receiptTxHashes(got))
+			for i, r := range got {
+				require.Equal(t, tc.wantIndexes[i], r["transactionIndex"])
+				byHash, err := (&txAPI{backend: backend, store: memory}).GetTransactionReceipt(t.Context(), tc.want[i])
 				require.NoError(t, err)
-				require.Equal(t, tc.want, receiptTxHashes(got))
-				for i, r := range got {
-					require.Equal(t, tc.wantIndexes[i], r["transactionIndex"])
-					byHash, err := (&txAPI{backend: backend, store: store}).GetTransactionReceipt(t.Context(), tc.want[i])
-					require.NoError(t, err)
-					require.Equal(t, byHash, r)
-				}
+				require.Equal(t, byHash, r)
 			}
 		})
 	}
 }
 
 func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
-	block, tx1, _, memory := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	block, _, _, memory := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			return block, nil
@@ -215,29 +212,23 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 		blockNumber: func() uint64 { return 9 },
 	}
 	blockReadErr := errors.New("block receipts unavailable")
-	readErr := errors.New("receipt read failed")
 
 	for _, tc := range []struct {
 		name    string
-		store   receiptdb.ReceiptStore
+		store   receiptdb.GigaReceiptStore
 		wantErr error
 	}{
 		{
 			name: "block read error",
-			store: stubBlockReceiptsStore{ReceiptStore: memory,
+			store: stubBlockReceiptsStore{GigaReceiptStore: memory,
 				blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 					return utils.None[[]receipttypes.ReceiptRecord](), blockReadErr
 				}},
 			wantErr: blockReadErr,
 		},
 		{
-			name:    "by-hash fallback read error",
-			store:   failingGasReceiptStore{ReceiptStore: hashOnlyReceiptStore{ReceiptStore: memory}, hash: tx1.Hash(), err: readErr},
-			wantErr: readErr,
-		},
-		{
 			name:    "receipts pruned during the read",
-			store:   &floorReceiptStore{ReceiptStore: memory, floors: []int64{0, 10}},
+			store:   &floorReceiptStore{GigaReceiptStore: memory, floors: []int64{0, 10}},
 			wantErr: errBlockReceiptsPruned,
 		},
 	} {

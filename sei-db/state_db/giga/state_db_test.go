@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/bud"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -58,6 +59,17 @@ func newDiscardingBUDHasher(t *testing.T) bud.BUDHasher {
 
 func newTestStateDB(t *testing.T) (gigatypes.StateDB, *fakeStateWAL, *flatkv.CommitStore) {
 	t.Helper()
+	return newTestStateDBWithDataLake(t, nil)
+}
+
+// newTestStateDBWithDataLake builds a StateDB as newTestStateDB() does, which also writes each block it commits to
+// stateChangesDataLake.
+func newTestStateDBWithDataLake(
+	t *testing.T,
+	// Nil stores no state changes.
+	stateChangesDataLake *statelake.StateChangesDataLake,
+) (*StateDB, *fakeStateWAL, *flatkv.CommitStore) {
+	t.Helper()
 
 	cfg := flatkvconfig.DefaultTestConfig(t)
 	// Not t.Context(): it is cancelled before cleanups run, and a store closed after its context is
@@ -68,7 +80,13 @@ func newTestStateDB(t *testing.T) (gigatypes.StateDB, *fakeStateWAL, *flatkv.Com
 	require.NoError(t, liveStateDB.LoadLatest())
 
 	wal := &fakeStateWAL{}
-	return &StateDB{wal: wal, budHasher: newDiscardingBUDHasher(t), liveStateDB: liveStateDB}, wal, liveStateDB
+	stateDB := &StateDB{
+		wal:                  wal,
+		budHasher:            newDiscardingBUDHasher(t),
+		liveStateDB:          liveStateDB,
+		stateChangesDataLake: stateChangesDataLake,
+	}
+	return stateDB, wal, liveStateDB
 }
 
 // changeset builds a change set setting key to value in the test module.

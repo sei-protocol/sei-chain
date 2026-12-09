@@ -479,22 +479,26 @@ type DataLakeConfig struct {
 	StoreBlocks bool `mapstructure:"store_blocks"`
 	// StoreAppQCs writes the block store's AppQCs.
 	StoreAppQCs bool `mapstructure:"store_app_qcs"`
+	// StoreStateChanges writes the state changes of each block the node commits.
+	StoreStateChanges bool `mapstructure:"store_state_changes"`
 }
 
 // The [giga.data_lake] keys.
 const (
-	FlagDataLakeEnabled     = "giga.data_lake.enabled"
-	FlagDataLakeBucketURL   = "giga.data_lake.bucket_url"
-	FlagDataLakeStoreBlocks = "giga.data_lake.store_blocks"
-	FlagDataLakeStoreAppQCs = "giga.data_lake.store_app_qcs"
+	FlagDataLakeEnabled           = "giga.data_lake.enabled"
+	FlagDataLakeBucketURL         = "giga.data_lake.bucket_url"
+	FlagDataLakeStoreBlocks       = "giga.data_lake.store_blocks"
+	FlagDataLakeStoreAppQCs       = "giga.data_lake.store_app_qcs"
+	FlagDataLakeStoreStateChanges = "giga.data_lake.store_state_changes"
 )
 
 // defaultDataLakeConfig returns the [giga.data_lake] defaults.
 func defaultDataLakeConfig() DataLakeConfig {
 	return DataLakeConfig{
-		Enabled:     false,
-		StoreBlocks: true,
-		StoreAppQCs: true,
+		Enabled:           false,
+		StoreBlocks:       true,
+		StoreAppQCs:       true,
+		StoreStateChanges: false,
 	}
 }
 
@@ -519,6 +523,11 @@ func (c *DataLakeConfig) read(opts AppOptions) error {
 	if v := opts.Get(FlagDataLakeStoreAppQCs); v != nil {
 		if c.StoreAppQCs, err = cast.ToBoolE(v); err != nil {
 			return fmt.Errorf("%s: %w", FlagDataLakeStoreAppQCs, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeStoreStateChanges); v != nil {
+		if c.StoreStateChanges, err = cast.ToBoolE(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagDataLakeStoreStateChanges, err)
 		}
 	}
 	return nil
@@ -553,9 +562,14 @@ store_blocks = {{ .Giga.DataLake.StoreBlocks }}
 # store_app_qcs writes every AppQC the block store writes, keyed by road height and stored as the
 # bytes the block store holds, in the app_qcs/ directory of the bucket.
 store_app_qcs = {{ .Giga.DataLake.StoreAppQCs }}
+
+# store_state_changes writes the state changes of every block the node commits, keyed by block
+# number and stored as the block's serialized mutations, in the state_changes/ directory of the
+# bucket.
+store_state_changes = {{ .Giga.DataLake.StoreStateChanges }}
 `
 
 // GigaDataLakeConfig returns the config of the data lake stores these settings enable.
 func (c DataLakeConfig) GigaDataLakeConfig() seidbconfig.GigaDataLakeConfig {
-	return seidbconfig.NewGigaDataLakeConfig(c.Enabled, c.BucketURL, c.StoreBlocks, c.StoreAppQCs)
+	return seidbconfig.NewGigaDataLakeConfig(c.Enabled, c.BucketURL, c.StoreBlocks, c.StoreAppQCs, c.StoreStateChanges)
 }
