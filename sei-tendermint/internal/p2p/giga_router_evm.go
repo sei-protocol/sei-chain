@@ -40,6 +40,16 @@ func (r *GigaRouterCommon) BlockByNumber(ctx context.Context, height utils.Optio
 	return r.evmBlock(block)
 }
 
+// HighestFinalizedBlock returns the highest block this node holds a CommitQC for, or 0 when it holds
+// none. The node holds CommitQCs only a bounded number of blocks past the ones it has executed.
+func (r *GigaRouterCommon) HighestFinalizedBlock() int64 {
+	next := r.data.NextQC()
+	if next == 0 {
+		return 0
+	}
+	return utils.Clamp[int64](next - 1)
+}
+
 // EvmWaitForBlock waits for a queryable block at height.
 func (r *GigaRouterCommon) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
 	if _, ok := utils.SafeCast[atypes.RoadHeight](height); !ok {

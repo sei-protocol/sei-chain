@@ -2513,10 +2513,14 @@ func (app *App) SnapshotAwareRPCContextProvider() evmrpc.TraceContextProvider {
 	})
 }
 
-// RegisterTendermintService implements the Application.RegisterLocalServices method.
-func (app *App) RegisterLocalServices(node client.LocalClient, txConfig client.TxConfig) {
+// RegisterAPIServices implements the Application.RegisterAPIServices method.
+func (app *App) RegisterAPIServices(node client.LocalClient, txConfig client.TxConfig) {
 	authtx.RegisterTxService(app.QueryServiceRouter(), node, txConfig, app.interfaceRegistry)
 	tmservice.RegisterTendermintService(app.QueryServiceRouter(), node, app.interfaceRegistry)
+}
+
+// RegisterLocalServices implements the Application.RegisterLocalServices method.
+func (app *App) RegisterLocalServices(node client.LocalClient) {
 	txConfigProvider := func(height int64) client.TxConfig {
 		if app.ChainID != "pacific-1" {
 			return app.encodingConfig.TxConfig

@@ -41,6 +41,7 @@ var (
 	stakingMaxEntries                         = member{0, 12}
 	stakingMaxVotingPowerRatio                = member{1, 0}
 	stakingMaxVotingPowerEnforcementThreshold = member{2, 0}
+	stakingCreateValidatorEnabled             = member{3, 0}
 )
 
 // ParamsStorage.EVM members.

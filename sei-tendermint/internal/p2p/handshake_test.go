@@ -7,6 +7,7 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -66,8 +67,8 @@ func TestHandshakeAuthenticatesValidatorAuth(t *testing.T) {
 	nodeKeys := [2]NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validatorKeys := [2]atypes.SecretKey{atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)}
 	selfAddrs := [2]NodeAddress{
-		{NodeID: nodeKeys[0].Public().NodeID(), Hostname: "validator-a.example", Port: 26656},
-		{NodeID: nodeKeys[1].Public().NodeID(), Hostname: "validator-b.example", Port: 26656},
+		{NodeID: giga.NodeIDOf(nodeKeys[0].Public()), Hostname: "validator-a.example", Port: 26656},
+		{NodeID: giga.NodeIDOf(nodeKeys[1].Public()), Hostname: "validator-b.example", Port: 26656},
 	}
 	got := handshakePairIn(t,
 		[2]handshakeSpec{
@@ -83,8 +84,9 @@ func TestHandshakeAuthenticatesValidatorAuth(t *testing.T) {
 				SelfAddr: utils.Some(selfAddrs[1]),
 				NodeKey:  nodeKeys[1],
 				Giga: utils.Some(gigaHandshakeSpec{
-					ValidatorKey: utils.Some(validatorKeys[1]),
-					EVMRPC:       testEVMRPCURL(),
+					ValidatorKey:    utils.Some(validatorKeys[1]),
+					EVMRPC:          testEVMRPCURL(),
+					ExpectedNodeKey: utils.Some(nodeKeys[0].Public()),
 				}),
 			},
 		})
@@ -92,7 +94,7 @@ func TestHandshakeAuthenticatesValidatorAuth(t *testing.T) {
 		peer := 1 - i
 		claim := got[i].msg.Giga.OrPanic("missing giga handshake").Validator.OrPanic("missing peer giga claim")
 		require.Equal(t, validatorKeys[peer].Public(), claim.auth.Key())
-		require.Equal(t, atypes.Challenge{SessionKey: atypes.SessionKey(got[i].conn.Challenge()), IsServer: peer == 0}, claim.auth.Msg())
+		require.Equal(t, atypes.Challenge{SessionKey: got[i].conn.Challenge(), IsServer: peer == 0}, claim.auth.Msg())
 		require.Equal(t, selfAddrs[peer], got[i].msg.SelfAddr.OrPanic("missing peer SelfAddr"))
 	}
 }
@@ -103,7 +105,7 @@ func TestHandshakeAcceptsFullnodeWithoutClaim(t *testing.T) {
 	fullnodeNode := makeKey(rng)
 	validatorKey := atypes.GenSecretKey(rng)
 	selfAddr := NodeAddress{
-		NodeID:   validatorNode.Public().NodeID(),
+		NodeID:   giga.NodeIDOf(validatorNode.Public()),
 		Hostname: "validator.example",
 		Port:     26656,
 	}
@@ -120,7 +122,9 @@ func TestHandshakeAcceptsFullnodeWithoutClaim(t *testing.T) {
 			},
 			{
 				NodeKey: fullnodeNode,
-				Giga:    utils.Some(gigaHandshakeSpec{}),
+				Giga: utils.Some(gigaHandshakeSpec{
+					ExpectedNodeKey: utils.Some(validatorNode.Public()),
+				}),
 			},
 		})
 	require.False(t, got[0].msg.Giga.OrPanic("missing giga handshake").Validator.IsPresent())
@@ -138,15 +142,17 @@ func TestHandshakeAuthenticatesGigaValidatorOnNonGiga(t *testing.T) {
 			if isServer {
 				gigaIndex = 0
 			}
+			// End 0 is the server, so a giga dialer names it.
 			specs[gigaIndex].Giga = utils.Some(gigaHandshakeSpec{
-				ValidatorKey: utils.Some(validatorKey),
-				EVMRPC:       testEVMRPCURL(),
+				ValidatorKey:    utils.Some(validatorKey),
+				EVMRPC:          testEVMRPCURL(),
+				ExpectedNodeKey: utils.Some(specs[0].NodeKey.Public()),
 			})
 			got := handshakePairIn(t, specs)
 			peer := got[1-gigaIndex]
 			claim := peer.msg.Giga.OrPanic("missing giga handshake").Validator.OrPanic("missing validator auth").auth
 			require.Equal(t, validatorKey.Public(), claim.Key())
-			require.Equal(t, atypes.Challenge{SessionKey: atypes.SessionKey(peer.conn.Challenge()), IsServer: isServer}, claim.Msg())
+			require.Equal(t, atypes.Challenge{SessionKey: peer.conn.Challenge(), IsServer: isServer}, claim.Msg())
 			require.False(t, got[gigaIndex].msg.Giga.IsPresent())
 		})
 	}
@@ -156,7 +162,7 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 	rng := utils.TestRng()
 	nodeKey := makeKey(rng)
 	validatorKey := atypes.GenSecretKey(rng)
-	selfAddr := NodeAddress{NodeID: nodeKey.Public().NodeID(), Hostname: "validator.example", Port: 26656}
+	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(nodeKey.Public()), Hostname: "validator.example", Port: 26656}
 
 	err := handshakeAgainst(t,
 		handshakeSpec{
@@ -165,7 +171,7 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 			IsServer: true,
 		},
 		func(ctx context.Context, sc *conn.SecretConnection) error {
-			claim := validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: false})
+			claim := validatorKey.Sign(atypes.Challenge{SessionKey: sc.Challenge(), IsServer: false})
 			encoded := atypes.SignedChallengeConv.Encode(claim)
 			encoded.Sig.Sig[0] ^= 1
 			claim = utils.OrPanic1(atypes.SignedChallengeConv.Decode(encoded))
@@ -197,7 +203,7 @@ func TestHandshakeRejectsDifferentChallenge(t *testing.T) {
 				Giga:     utils.Some(gigaHandshakeSpec{}),
 				IsServer: false,
 			},
-				utils.Some(validatorKey.Sign(atypes.Challenge{SessionKey: atypes.SessionKey(challenge), IsServer: false})))
+				utils.Some(validatorKey.Sign(atypes.Challenge{SessionKey: challenge, IsServer: false})))
 		})
 	require.Error(t, err)
 }
@@ -217,10 +223,82 @@ func TestHandshakeAcceptsClaimWithoutSelfAddr(t *testing.T) {
 			},
 			{
 				NodeKey: nodeKeys[1],
-				Giga:    utils.Some(gigaHandshakeSpec{}),
+				Giga: utils.Some(gigaHandshakeSpec{
+					ExpectedNodeKey: utils.Some(nodeKeys[0].Public()),
+				}),
 			},
 		})
 	require.Equal(t, validatorKey.Public(), got[1].msg.Giga.OrPanic("missing giga handshake").Validator.OrPanic("missing claim").auth.Key())
+}
+
+// A dialer that expects another node is refused by the node it reached, during the handshake.
+func TestHandshakeRefusesUnexpectedNodeKey(t *testing.T) {
+	rng := utils.TestRng()
+	reached := makeKey(rng)
+	dialer := makeKey(rng)
+	other := makeKey(rng)
+	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		_, err := handshakePair(ctx, s, [2]handshakeSpec{
+			{NodeKey: reached},
+			{NodeKey: dialer, Giga: utils.Some(gigaHandshakeSpec{ExpectedNodeKey: utils.Some(other.Public())})},
+		})
+		return err
+	})
+	require.Error(t, err)
+}
+
+// A giga dialer that sends no expected node key is refused by the node it reached.
+func TestHandshakeRefusesMissingExpectedNodeKey(t *testing.T) {
+	rng := utils.TestRng()
+	reached := makeKey(rng)
+	dialer := makeKey(rng)
+	err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		_, err := handshakePair(ctx, s, [2]handshakeSpec{
+			{NodeKey: reached},
+			{NodeKey: dialer, Giga: utils.Some(gigaHandshakeSpec{})},
+		})
+		return err
+	})
+	require.ErrorIs(t, err, errMissingExpectedNodeKey)
+}
+
+func TestHandshakeAcceptsExpectedNodeKey(t *testing.T) {
+	rng := utils.TestRng()
+	reached := makeKey(rng)
+	dialer := makeKey(rng)
+	got := handshakePairIn(t, [2]handshakeSpec{
+		{NodeKey: reached},
+		{NodeKey: dialer, Giga: utils.Some(gigaHandshakeSpec{ExpectedNodeKey: utils.Some(reached.Public())})},
+	})
+	require.Equal(t, dialer.Public(), got[0].msg.NodeAuth.Key())
+}
+
+// A dialer that expects a validator is refused by a node that does not serve as that validator, even when
+// the node key it expects is the node's own.
+func TestHandshakeRefusesUnexpectedValidator(t *testing.T) {
+	rng := utils.TestRng()
+	nodeKey := makeKey(rng)
+	dialer := makeKey(rng)
+	validatorKey := atypes.GenSecretKey(rng)
+	other := atypes.GenSecretKey(rng)
+	for name, reached := range map[string]utils.Option[gigaHandshakeSpec]{
+		"other validator": utils.Some(gigaHandshakeSpec{ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
+		"not a validator": utils.None[gigaHandshakeSpec](),
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+				_, err := handshakePair(ctx, s, [2]handshakeSpec{
+					{NodeKey: nodeKey, Giga: reached},
+					{NodeKey: dialer, Giga: utils.Some(gigaHandshakeSpec{
+						ExpectedNodeKey:   utils.Some(nodeKey.Public()),
+						ExpectedValidator: utils.Some(other.Public()),
+					})},
+				})
+				return err
+			})
+			require.ErrorContains(t, err, "ExpectedValidator")
+		})
+	}
 }
 
 func TestHandshakeValidatorLoopback(t *testing.T) {
@@ -229,8 +307,9 @@ func TestHandshakeValidatorLoopback(t *testing.T) {
 		nodeKey := makeKey(rng)
 		validatorKey := atypes.GenSecretKey(rng)
 		gs := gigaHandshakeSpec{
-			ValidatorKey: utils.Some(validatorKey),
-			EVMRPC:       testEVMRPCURL(),
+			ValidatorKey:    utils.Some(validatorKey),
+			EVMRPC:          testEVMRPCURL(),
+			ExpectedNodeKey: utils.Some(nodeKey.Public()),
 		}
 		got := handshakePairIn(t,
 			[2]handshakeSpec{
@@ -248,7 +327,7 @@ func TestHandshakeValidatorLoopback(t *testing.T) {
 			claim := got[i].msg.Giga.OrPanic("missing giga handshake").Validator.OrPanic("missing validator auth").auth
 			require.Equal(t, validatorKey.Public(), claim.Key())
 			require.Equal(t, atypes.Challenge{
-				SessionKey: atypes.SessionKey(got[i].conn.Challenge()),
+				SessionKey: got[i].conn.Challenge(),
 				IsServer:   i != 0,
 			}, claim.Msg())
 		}
@@ -262,8 +341,9 @@ func TestHandshakeValidatorLoopback(t *testing.T) {
 			spec := handshakeSpec{
 				NodeKey: nodeKey,
 				Giga: utils.Some(gigaHandshakeSpec{
-					ValidatorKey: utils.Some(validatorKey),
-					EVMRPC:       testEVMRPCURL(),
+					ValidatorKey:    utils.Some(validatorKey),
+					EVMRPC:          testEVMRPCURL(),
+					ExpectedNodeKey: utils.Some(nodeKey.Public()),
 				}),
 				IsServer: isServer,
 			}
@@ -327,15 +407,15 @@ func writeHandshake(
 	if c, ok := claim.Get(); ok {
 		validator = utils.Some(validatorHandshake{auth: c, EVMRPC: testEVMRPCURL()})
 	}
-	var giga utils.Option[gigaHandshake]
+	var gh utils.Option[gigaHandshake]
 	if spec.Giga.IsPresent() {
-		giga = utils.Some(gigaHandshake{Validator: validator})
+		gh = utils.Some(gigaHandshake{Validator: validator})
 	}
 	msg := &handshakeMsg{
-		NodeAuth: spec.NodeKey.SignChallenge(sc.Challenge()),
+		NodeAuth: atypes.SignNodeChallenge(spec.NodeKey, sc.Challenge()),
 		SelfAddr: spec.SelfAddr,
 		PexAddrs: spec.PexAddrs,
-		Giga:     giga,
+		Giga:     gh,
 	}
 	if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
 		return err

@@ -487,12 +487,22 @@ func TestAFailingHookFailsTheBlock(t *testing.T) {
 	})
 }
 
-// failingHook is Hooks whose AfterDelegationModified and AfterValidatorBonded
-// return the errors it holds.
+// failingHook is Hooks whose AfterValidatorCreated, BeforeValidatorModified,
+// AfterDelegationModified and AfterValidatorBonded return the errors it holds.
 type failingHook struct {
 	NoHooks
+	afterValidatorCreated   error
+	beforeValidatorModified error
 	afterDelegationModified error
 	afterValidatorBonded    error
+}
+
+func (f failingHook) AfterValidatorCreated(precompiles.BlockContext, precompiles.State, common.Address) error {
+	return f.afterValidatorCreated
+}
+
+func (f failingHook) BeforeValidatorModified(precompiles.BlockContext, precompiles.State, common.Address) error {
+	return f.beforeValidatorModified
 }
 
 func (f failingHook) AfterDelegationModified(precompiles.BlockContext, precompiles.State, common.Address, common.Address) error {

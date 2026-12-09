@@ -242,4 +242,44 @@ func TestReplayTreeChangelogReportsASnapshotPrunedDuringTheRead(t *testing.T) {
 	}
 }
 
+// TestReplayTreesChangelogMatchesOneReplayPerTree requires one read of several trees to pass each
+// tree the changesets that ReplayTreeChangelog passes it alone.
+func TestReplayTreesChangelogMatchesOneReplayPerTree(t *testing.T) {
+	dir := buildChangelogRangeDB(t)
+	trees := []string{changelogRangeTree, changelogRangeOtherTree}
+	want := map[string][]proto.ChangeSet{}
+	for _, tree := range trees {
+		_, err := ReplayTreeChangelog(dir, 0, tree, func(_ int64, cs proto.ChangeSet) error {
+			want[tree] = append(want[tree], cs)
+			return nil
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, want[tree], "tree %s", tree)
+	}
+	got := map[string][]proto.ChangeSet{}
+	r, err := ReplayTreesChangelog(dir, 0, trees, func(_ int64, tree string, cs proto.ChangeSet) error {
+		got[tree] = append(got[tree], cs)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, changelogRangeTipVersion, r.Version)
+	require.Equal(t, want, got)
+}
+
+// TestReplayTreesChangelogRefusesAnUpgradeOfAnyTree requires the read to refuse a tree that an
+// upgrade adds above the snapshot, although the other trees are in the snapshot.
+func TestReplayTreesChangelogRefusesAnUpgradeOfAnyTree(t *testing.T) {
+	dir := t.TempDir()
+	db := openChangelogRangeDB(t, dir, changelogRangeOtherTree)
+	commitChangelogRangeBlock(t, db)
+	require.NoError(t, db.RewriteSnapshot(context.Background()))
+	require.NoError(t, db.ApplyUpgrades([]*proto.TreeNameUpgrade{{Name: changelogRangeTree}}))
+	commitChangelogRangeBlock(t, db)
+	require.NoError(t, db.Close())
+
+	_, err := ReplayTreesChangelog(dir, 2, []string{changelogRangeOtherTree, changelogRangeTree},
+		func(int64, string, proto.ChangeSet) error { return nil })
+	require.ErrorContains(t, err, `changelog version 2 upgrades tree "evm"`)
+}
+
 func nopChangeSet(int64, proto.ChangeSet) error { return nil }

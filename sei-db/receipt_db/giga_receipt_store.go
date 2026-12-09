@@ -13,6 +13,7 @@ import (
 // GigaReceiptStore stores EVM block receipts and indexes for Giga.
 type GigaReceiptStore interface {
 	controllertypes.PrunableStore
+	LogReader
 
 	// LatestVersion is the highest block whose receipts are queryable. A write may land after
 	// SetReceipts returns, so a reader follows this rather than the height it last wrote.
@@ -45,8 +46,6 @@ type GigaReceiptStore interface {
 	// GetBlockStats returns the aggregate stats recorded when the block's receipts were written.
 	// See ErrNotFound and ErrBlockStatsNotSupported.
 	GetBlockStats(ctx sdk.Context, blockNumber uint64) (receipttypes.BlockStats, error)
-
-	LogReader
 
 	// GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns
 	// Some(empty); an unrecorded or pruned block returns None.

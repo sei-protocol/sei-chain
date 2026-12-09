@@ -40,6 +40,9 @@ type (
 		CommissionMaxChangeRate *big.Int
 		CommissionUpdateTime    uint64
 		MinSelfDelegation       *big.Int
+		CommissionRatePending   bool
+		PendingCommissionRate   *big.Int
+		PendingCommissionEpoch  uint64
 	}
 
 	Delegation struct {

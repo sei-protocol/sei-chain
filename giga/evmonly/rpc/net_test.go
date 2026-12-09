@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
@@ -34,4 +35,19 @@ func TestHandlerServesNetVersion(t *testing.T) {
 	var got string
 	require.NoError(t, client.CallContext(t.Context(), &got, "net_version"))
 	require.Equal(t, "1329", got)
+}
+
+func TestHandlerServesNetPeerCount(t *testing.T) {
+	handler, err := newHandler(&testBackend{peerCount: 25}, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	require.NoError(t, err)
+	t.Cleanup(handler.Stop)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client, err := ethrpc.DialHTTP(server.URL)
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+
+	var got json.RawMessage
+	require.NoError(t, client.CallContext(t.Context(), &got, "net_peerCount"))
+	require.JSONEq(t, `"0x19"`, string(got))
 }

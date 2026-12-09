@@ -395,20 +395,15 @@ func startInProcess(
 			tmNode.Stop()
 		}
 	}()
-	// TODO: the config here is vague. RegisterLocalServices backs the REST API's
-	// tx and tendermint services but also starts the EVM JSON-RPC and admin
-	// servers, which have their own enable settings. Clean up the config so it
-	// is clear what api.enable controls. For now the behaviour is kept the same
-	// as before the gRPC server removal, when grpc.enable defaulted to true and
-	// local services started regardless of api.enable.
 	localClient, err := local.New(tmNode)
 	if err != nil {
 		return err
 	}
 	clientCtx = clientCtx.WithClient(localClient)
-	app.RegisterLocalServices(localClient, clientCtx.TxConfig)
+	app.RegisterLocalServices(localClient)
 
 	if config.API.Enable {
+		app.RegisterAPIServices(localClient, clientCtx.TxConfig)
 		var apiSrv *api.Server
 		clientCtx := clientCtx.WithHomeDir(home).WithChainID(clientCtx.ChainID)
 		apiSrv = api.New(clientCtx)

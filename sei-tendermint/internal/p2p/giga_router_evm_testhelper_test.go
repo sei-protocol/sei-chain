@@ -130,15 +130,15 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 		ConsensusParams: types.DefaultConsensusParams(),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
-	addrs := map[atypes.PublicKey]GigaNodeAddr{
+	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{
 		valKey.Public(): {
-			Key:      nodeKey.Public(),
+			NodeKey:  nodeKey.Public(),
 			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
 		},
 	}
 	for _, key := range keys[1:] {
-		addrs[key.Public()] = GigaNodeAddr{
-			Key:      makeKey(rng).Public(),
+		addrs[key.Public()] = atypes.ValidatorAddr{
+			NodeKey:  makeKey(rng).Public(),
 			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
 		}
 	}

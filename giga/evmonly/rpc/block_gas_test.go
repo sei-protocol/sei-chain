@@ -17,6 +17,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -72,8 +73,8 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 				return block, nil
 			}
 			backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
-			// Stored block stats and the by-hash recompute fallback must agree.
-			for _, gasStore := range []receiptdb.GigaReceiptStore{store, hashOnlyReceiptStore{GigaReceiptStore: store}} {
+			// Stored block stats and recomputation from block receipts must agree.
+			for _, gasStore := range []receiptdb.GigaReceiptStore{store, &statslessCountingStore{GigaReceiptStore: store}} {
 				blocks := &blockAPI{backend: backend, store: gasStore}
 				for _, fullTx := range []bool{false, true} {
 					byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
@@ -91,26 +92,18 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 	}
 }
 
-type failingGasReceiptStore struct {
-	receiptdb.GigaReceiptStore
-	hash common.Hash
-	err  error
-}
-
-func (s failingGasReceiptStore) GetReceipt(ctx sdk.Context, hash common.Hash) (*evmtypes.Receipt, error) {
-	if hash == s.hash {
-		return nil, s.err
-	}
-	return s.GigaReceiptStore.GetReceipt(ctx, hash)
-}
-
 func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
+	_, raw := testSignedTransaction(t)
 	_, trailing := secondSignedTransaction(t)
 	readErr := errors.New("receipt read failed")
 	memory := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, memory.SetLatestVersion(9))
-	store := failingGasReceiptStore{GigaReceiptStore: hashOnlyReceiptStore{GigaReceiptStore: memory}, hash: tx.Hash(), err: readErr}
+	store := stubBlockReceiptsStore{
+		GigaReceiptStore: memory,
+		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+			return utils.None[[]receipttypes.ReceiptRecord](), readErr
+		},
+	}
 	block := &abevm.EvmBlock{
 		Height: 9,
 		Time:   time.Unix(1_700_000_000, 0),

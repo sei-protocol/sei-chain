@@ -213,9 +213,9 @@ type testNodeCfg struct {
 	addr         netip.AddrPort
 }
 
-func (c *testNodeCfg) GigaNodeAddr() GigaNodeAddr {
-	return GigaNodeAddr{
-		Key:      c.nodeKey.Public(),
+func (c *testNodeCfg) validatorAddr() atypes.ValidatorAddr {
+	return atypes.ValidatorAddr{
+		NodeKey:  c.nodeKey.Public(),
 		HostPort: tcp.HostPort{Hostname: c.addr.Addr().String(), Port: c.addr.Port()},
 	}
 }

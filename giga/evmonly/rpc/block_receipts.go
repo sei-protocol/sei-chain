@@ -30,7 +30,7 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	if _, latest := indexedRange(ctx, api.backend, api.store); height > latest {
 		return nil, nil
 	}
-	records, err := blockReceiptRecords(ctx, api.store, block)
+	records, err := storedBlockReceiptRecords(api.store, height)
 	if err != nil {
 		return nil, err
 	}

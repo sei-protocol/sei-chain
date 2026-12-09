@@ -11,6 +11,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -27,9 +28,9 @@ func TestRouter_InboundNodeInfoBoundedByHandshakeDeadline(t *testing.T) {
 	privKey := NodeSecretKey(ed25519.GenerateSecretKey())
 	endpoint := Endpoint{AddrPort: tcp.TestReserveAddr()}
 	nodeInfo := types.NodeInfo{
-		NodeID:     privKey.Public().NodeID(),
+		NodeID:     giga.NodeIDOf(privKey.Public()),
 		ListenAddr: endpoint.String(),
-		Moniker:    string(privKey.Public().NodeID()),
+		Moniker:    string(giga.NodeIDOf(privKey.Public())),
 		Network:    "test",
 	}
 	router, err := NewRouter(

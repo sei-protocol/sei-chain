@@ -599,6 +599,61 @@ func (x *StreamAppQCsReq) GetNextBlock() uint64 {
 	return 0
 }
 
+// ValidatorAddrMsg is one message on a validator address stream. A stream carries the
+// announcements of the members of one epoch. The first message of the dialing end names
+// the epoch and has no announcement; every other message carries one.
+type ValidatorAddrMsg struct {
+	state         protoimpl.MessageState              `protogen:"open.v1"`
+	Epoch         *uint64                             `protobuf:"varint,1,opt,name=epoch,proto3,oneof" json:"epoch,omitempty"`              // required
+	Announcement  *pb.SignedValidatorAddrAnnouncement `protobuf:"bytes,2,opt,name=announcement,proto3,oneof" json:"announcement,omitempty"` // optional
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidatorAddrMsg) Reset() {
+	*x = ValidatorAddrMsg{}
+	mi := &file_p2p_giga_api_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidatorAddrMsg) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidatorAddrMsg) ProtoMessage() {}
+
+func (x *ValidatorAddrMsg) ProtoReflect() protoreflect.Message {
+	mi := &file_p2p_giga_api_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidatorAddrMsg.ProtoReflect.Descriptor instead.
+func (*ValidatorAddrMsg) Descriptor() ([]byte, []int) {
+	return file_p2p_giga_api_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ValidatorAddrMsg) GetEpoch() uint64 {
+	if x != nil && x.Epoch != nil {
+		return *x.Epoch
+	}
+	return 0
+}
+
+func (x *ValidatorAddrMsg) GetAnnouncement() *pb.SignedValidatorAddrAnnouncement {
+	if x != nil {
+		return x.Announcement
+	}
+	return nil
+}
+
 var File_p2p_giga_api_proto protoreflect.FileDescriptor
 
 const file_p2p_giga_api_proto_rawDesc = "" +
@@ -633,7 +688,12 @@ const file_p2p_giga_api_proto_rawDesc = "" +
 	"next_block\x18\x01 \x01(\x04R\tnextBlock:\x06\xe8\x88\xe2\xab\f\x01\"8\n" +
 	"\x0fStreamAppQCsReq\x12\x1d\n" +
 	"\n" +
-	"next_block\x18\x01 \x01(\x04R\tnextBlock:\x06\xe8\x88\xe2\xab\f\x01BGZEgithub.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pbb\x06proto3"
+	"next_block\x18\x01 \x01(\x04R\tnextBlock:\x06\xe8\x88\xe2\xab\f\x01\"\xa4\x01\n" +
+	"\x10ValidatorAddrMsg\x12\x19\n" +
+	"\x05epoch\x18\x01 \x01(\x04H\x00R\x05epoch\x88\x01\x01\x12R\n" +
+	"\fannouncement\x18\x02 \x01(\v2).autobahn.SignedValidatorAddrAnnouncementH\x01R\fannouncement\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\b\n" +
+	"\x06_epochB\x0f\n" +
+	"\r_announcementBGZEgithub.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pbb\x06proto3"
 
 var (
 	file_p2p_giga_api_proto_rawDescOnce sync.Once
@@ -647,41 +707,44 @@ func file_p2p_giga_api_proto_rawDescGZIP() []byte {
 	return file_p2p_giga_api_proto_rawDescData
 }
 
-var file_p2p_giga_api_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_p2p_giga_api_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_p2p_giga_api_proto_goTypes = []any{
-	(*ConsensusResp)(nil),          // 0: p2p.giga.ConsensusResp
-	(*PingReq)(nil),                // 1: p2p.giga.PingReq
-	(*PingResp)(nil),               // 2: p2p.giga.PingResp
-	(*LaneVote)(nil),               // 3: p2p.giga.LaneVote
-	(*LaneProposal)(nil),           // 4: p2p.giga.LaneProposal
-	(*AppVote)(nil),                // 5: p2p.giga.AppVote
-	(*StreamLaneProposalsReq)(nil), // 6: p2p.giga.StreamLaneProposalsReq
-	(*StreamCommitQCsReq)(nil),     // 7: p2p.giga.StreamCommitQCsReq
-	(*StreamLaneVotesReq)(nil),     // 8: p2p.giga.StreamLaneVotesReq
-	(*StreamAppVotesReq)(nil),      // 9: p2p.giga.StreamAppVotesReq
-	(*GetBlockReq)(nil),            // 10: p2p.giga.GetBlockReq
-	(*GetBlockResp)(nil),           // 11: p2p.giga.GetBlockResp
-	(*StreamFullCommitQCsReq)(nil), // 12: p2p.giga.StreamFullCommitQCsReq
-	(*StreamAppQCsReq)(nil),        // 13: p2p.giga.StreamAppQCsReq
-	(*pb.SignedLaneVote)(nil),      // 14: autobahn.SignedLaneVote
-	(*pb.SignedLaneBlock)(nil),     // 15: autobahn.SignedLaneBlock
-	(*pb.SignedAppVote)(nil),       // 16: autobahn.SignedAppVote
-	(*pb.LaneID)(nil),              // 17: autobahn.LaneID
-	(*pb.LaneBlockPos)(nil),        // 18: autobahn.LaneBlockPos
-	(*pb.LaneBlock)(nil),           // 19: autobahn.LaneBlock
+	(*ConsensusResp)(nil),                      // 0: p2p.giga.ConsensusResp
+	(*PingReq)(nil),                            // 1: p2p.giga.PingReq
+	(*PingResp)(nil),                           // 2: p2p.giga.PingResp
+	(*LaneVote)(nil),                           // 3: p2p.giga.LaneVote
+	(*LaneProposal)(nil),                       // 4: p2p.giga.LaneProposal
+	(*AppVote)(nil),                            // 5: p2p.giga.AppVote
+	(*StreamLaneProposalsReq)(nil),             // 6: p2p.giga.StreamLaneProposalsReq
+	(*StreamCommitQCsReq)(nil),                 // 7: p2p.giga.StreamCommitQCsReq
+	(*StreamLaneVotesReq)(nil),                 // 8: p2p.giga.StreamLaneVotesReq
+	(*StreamAppVotesReq)(nil),                  // 9: p2p.giga.StreamAppVotesReq
+	(*GetBlockReq)(nil),                        // 10: p2p.giga.GetBlockReq
+	(*GetBlockResp)(nil),                       // 11: p2p.giga.GetBlockResp
+	(*StreamFullCommitQCsReq)(nil),             // 12: p2p.giga.StreamFullCommitQCsReq
+	(*StreamAppQCsReq)(nil),                    // 13: p2p.giga.StreamAppQCsReq
+	(*ValidatorAddrMsg)(nil),                   // 14: p2p.giga.ValidatorAddrMsg
+	(*pb.SignedLaneVote)(nil),                  // 15: autobahn.SignedLaneVote
+	(*pb.SignedLaneBlock)(nil),                 // 16: autobahn.SignedLaneBlock
+	(*pb.SignedAppVote)(nil),                   // 17: autobahn.SignedAppVote
+	(*pb.LaneID)(nil),                          // 18: autobahn.LaneID
+	(*pb.LaneBlockPos)(nil),                    // 19: autobahn.LaneBlockPos
+	(*pb.LaneBlock)(nil),                       // 20: autobahn.LaneBlock
+	(*pb.SignedValidatorAddrAnnouncement)(nil), // 21: autobahn.SignedValidatorAddrAnnouncement
 }
 var file_p2p_giga_api_proto_depIdxs = []int32{
-	14, // 0: p2p.giga.LaneVote.lane_vote_v4:type_name -> autobahn.SignedLaneVote
-	15, // 1: p2p.giga.LaneProposal.lane_proposal_v3:type_name -> autobahn.SignedLaneBlock
-	16, // 2: p2p.giga.AppVote.app_vote_v2:type_name -> autobahn.SignedAppVote
-	17, // 3: p2p.giga.StreamLaneProposalsReq.lane_id:type_name -> autobahn.LaneID
-	18, // 4: p2p.giga.GetBlockReq.pos:type_name -> autobahn.LaneBlockPos
-	19, // 5: p2p.giga.GetBlockResp.block_v2:type_name -> autobahn.LaneBlock
-	6,  // [6:6] is the sub-list for method output_type
-	6,  // [6:6] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	15, // 0: p2p.giga.LaneVote.lane_vote_v4:type_name -> autobahn.SignedLaneVote
+	16, // 1: p2p.giga.LaneProposal.lane_proposal_v3:type_name -> autobahn.SignedLaneBlock
+	17, // 2: p2p.giga.AppVote.app_vote_v2:type_name -> autobahn.SignedAppVote
+	18, // 3: p2p.giga.StreamLaneProposalsReq.lane_id:type_name -> autobahn.LaneID
+	19, // 4: p2p.giga.GetBlockReq.pos:type_name -> autobahn.LaneBlockPos
+	20, // 5: p2p.giga.GetBlockResp.block_v2:type_name -> autobahn.LaneBlock
+	21, // 6: p2p.giga.ValidatorAddrMsg.announcement:type_name -> autobahn.SignedValidatorAddrAnnouncement
+	7,  // [7:7] is the sub-list for method output_type
+	7,  // [7:7] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_p2p_giga_api_proto_init() }
@@ -692,13 +755,14 @@ func file_p2p_giga_api_proto_init() {
 	file_p2p_giga_api_proto_msgTypes[6].OneofWrappers = []any{}
 	file_p2p_giga_api_proto_msgTypes[10].OneofWrappers = []any{}
 	file_p2p_giga_api_proto_msgTypes[11].OneofWrappers = []any{}
+	file_p2p_giga_api_proto_msgTypes[14].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_p2p_giga_api_proto_rawDesc), len(file_p2p_giga_api_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

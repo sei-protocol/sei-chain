@@ -50,9 +50,9 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			addr:         tcp.TestReserveAddr(),
 		})
 	}
-	addrs := map[atypes.PublicKey]GigaNodeAddr{}
+	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
 	for _, cfg := range cfgs {
-		addrs[cfg.validatorKey.Public()] = cfg.GigaNodeAddr()
+		addrs[cfg.validatorKey.Public()] = cfg.validatorAddr()
 	}
 	genDoc := &types.GenesisDoc{
 		ChainID:         "giga-router-test",
@@ -103,7 +103,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			if err != nil {
 				return fmt.Errorf("BuildDataState[%v]: %w", i, err)
 			}
-			giga, err := NewGigaValidatorRouter(&GigaValidatorConfig{
+			gr, err := NewGigaValidatorRouter(&GigaValidatorConfig{
 				EVMRPC:                 testEVMRPCURL(),
 				GigaRouterCommonConfig: commonCfg,
 				ValidatorKey:           cfg.validatorKey,
@@ -125,23 +125,23 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				func() *types.NodeInfo { return &nodeInfo },
 				dbm.NewMemDB(),
 				&RouterOptions{
-					SelfAddress:              utils.Some(e.NodeAddress(cfg.nodeKey.Public().NodeID())),
+					SelfAddress:              utils.Some(e.NodeAddress(giga.NodeIDOf(cfg.nodeKey.Public()))),
 					Endpoint:                 e,
 					Connection:               conn.DefaultMConnConfig(),
 					IncomingConnectionWindow: utils.Some(time.Duration(0)),
 					MaxAcceptRate:            rate.Inf,
 					MaxDialRate:              rate.Limit(30),
-					Giga:                     utils.Some[GigaRouter](giga),
+					Giga:                     utils.Some[GigaRouter](gr),
 				},
 			)
 			if err != nil {
 				return fmt.Errorf("NewRouter[%v]: %w", i, err)
 			}
 			s.SpawnBgNamed(fmt.Sprintf("router[%v]", i), func() error { return utils.IgnoreCancel(router.Run(ctx)) })
-			s.SpawnBgNamed(fmt.Sprintf("giga[%v]", i), func() error { return utils.IgnoreCancel(giga.Run(ctx)) })
+			s.SpawnBgNamed(fmt.Sprintf("giga[%v]", i), func() error { return utils.IgnoreCancel(gr.Run(ctx)) })
 			s.SpawnBgNamed(fmt.Sprintf("execution[%v]", i), func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
 			apps = append(apps, app)
-			gigas = append(gigas, giga)
+			gigas = append(gigas, gr)
 			executors = append(executors, executor)
 			var txs [][]byte
 			for range maxTxsPerBlock * blocksPerLane {
@@ -151,7 +151,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				allTxs = append(allTxs, tx)
 			}
 			s.SpawnNamed(fmt.Sprintf("producer[%v]", i), func() error {
-				v := giga.mempool.OrPanic("validator giga must have a mempool")
+				v := gr.mempool.OrPanic("validator giga must have a mempool")
 				if err := v.WaitForMempool(ctx); err != nil {
 					return fmt.Errorf("producer.WaitForMempool(): %w", err)
 				}
@@ -182,7 +182,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				return fmt.Errorf("state mismatch app[%v]: %w", i, err)
 			}
 		}
-		for i, giga := range gigas {
+		for i, gr := range gigas {
 			committed := apps[i].LastBlockHeight()
 			if committed <= 0 {
 				return fmt.Errorf("app[%v].LastBlockHeight(): got %v, want positive", i, committed)
@@ -196,13 +196,13 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			if err != nil {
 				return fmt.Errorf("executor[%v].ExecutedBlocks().Wait(): %w", i, err)
 			}
-			_, err = giga.BlockByNumber(ctx, utils.Some(utils.Clamp[int64](executed.Latest().Height)))
+			_, err = gr.BlockByNumber(ctx, utils.Some(utils.Clamp[int64](executed.Latest().Height)))
 			if err != nil {
 				return fmt.Errorf("router[%v].BlockByNumber(executed=%v): %w", i, executed.Latest().Height, err)
 			}
 			// Covers GigaRouter.BlockByNumber — the accessor used by the
 			// EVM-only RPC backend. Fetch the last committed block and verify its height and hash.
-			found, err := giga.BlockByNumber(ctx, utils.Some(committed))
+			found, err := gr.BlockByNumber(ctx, utils.Some(committed))
 			if err != nil {
 				return fmt.Errorf("router[%v].BlockByNumber(%v): %w", i, committed, err)
 			}
@@ -214,7 +214,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				return fmt.Errorf("router[%v].BlockByNumber(%v): empty hash", i, committed)
 			}
 			// Round-trip the block hash and assert that both lookups return the same EvmBlock.
-			byHash, err := giga.BlockByHash(ctx, rb.Hash)
+			byHash, err := gr.BlockByHash(ctx, rb.Hash)
 			if err != nil {
 				return err
 			}
@@ -262,7 +262,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 	rng := utils.TestRng()
 	_, validatorKeys := atypes.GenCommittee(rng, 10)
 	var nodeKeys []NodeSecretKey
-	addrs := map[atypes.PublicKey]GigaNodeAddr{}
+	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
 	urlByValidator := map[atypes.PublicKey]url.URL{}
 	// DialContext opens the websocket before the first call, so the URL has
 	// to name a listener.
@@ -274,8 +274,8 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 	for _, validatorKey := range validatorKeys {
 		nodeKey := makeKey(rng)
 		nodeKeys = append(nodeKeys, nodeKey)
-		addrs[validatorKey.Public()] = GigaNodeAddr{
-			Key:      nodeKey.Public(),
+		addrs[validatorKey.Public()] = atypes.ValidatorAddr{
+			NodeKey:  nodeKey.Public(),
 			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
 		}
 		urlByValidator[validatorKey.Public()] = rpcURL

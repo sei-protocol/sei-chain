@@ -18,6 +18,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
+	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -86,9 +87,9 @@ type stakingTestChain struct {
 }
 
 // newStakingTestChain writes an autobahn config with evm_governance and
-// evm_staking, starts an application from it as a node does, and initializes
-// the chain at height 1.
-func newStakingTestChain(t *testing.T) *stakingTestChain {
+// evm_staking, whose staking params edits change, starts an application from it
+// as a node does, and initializes the chain at height 1.
+func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *stakingTestChain {
 	t.Helper()
 	c := &stakingTestChain{
 		t:         t,
@@ -108,6 +109,9 @@ func newStakingTestChain(t *testing.T) *stakingTestChain {
 	fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
 	params := staking.DefaultParams()
 	params.UnbondingTime = uint64(stakingTestUnbondingTime)
+	for _, edit := range edits {
+		edit(&params)
+	}
 	fc.EVMStaking = utils.Some(config.EVMStaking{Params: utils.Some(config.NewEVMStakingParams(params))})
 	// Each operator holds its self-delegation and 1 SEI for gas.
 	fc.EVMAlloc = utils.Some(map[common.Address]config.EVMGenesisAccount{
@@ -168,6 +172,14 @@ func (c *stakingTestChain) finalizeThrough(height int64) {
 	for c.height < height {
 		c.finalize()
 	}
+}
+
+// createValidatorTx returns from's signed createValidator call for a validator
+// with consensus key key, self-delegating self.
+func (c *stakingTestChain) createValidatorTx(from testAccount, key [32]byte, self *big.Int) []byte {
+	c.t.Helper()
+	percent := func(n int64) *big.Int { return new(big.Int).Mul(big.NewInt(n), big.NewInt(10_000_000_000_000_000)) }
+	return c.stakingTx(from, self, staking.CreateValidatorMethod, key, staking.Description{Moniker: "created"}, percent(10), percent(20), percent(1), sei(1))
 }
 
 // stakingTx returns from's signed call of staking's method, sending value.
@@ -446,4 +458,62 @@ func TestEVMOnlyStakingUndelegatingAWholeStakeDropsTheValidatorFromTheCommittee(
 	require.Equal(t, c.weights(30, 0), c.committee(3))
 	_, ok := c.delegation(c.opB.address, c.opB.address)
 	require.False(t, ok, "the end of epoch 1 applies the undelegation")
+}
+
+// TestEVMOnlyStakingRefusesCreateValidatorByDefault starts from an autobahn
+// config that leaves create_validator_enabled out and finds createValidator
+// refused.
+func TestEVMOnlyStakingRefusesCreateValidatorByDefault(t *testing.T) {
+	c := newStakingTestChain(t)
+	created := makeValidator([]byte("staking-validator-created"), []byte("staking-node-created"), "localhost:26662")
+	c.finalizeThrough(3)
+
+	c.finalize(c.createValidatorTx(c.delegator, [32]byte(created.ValidatorKey.Bytes()), sei(25)))
+	_, err := c.query(staking.ValidatorMethod, c.delegator.address)
+	require.Error(t, err, "the call creates no validator")
+	require.Empty(t, c.stagedOperations(c.delegator.address), "and stages no self-delegation")
+}
+
+// TestEVMOnlyStakingCreatedValidatorWeighsInTwoEpochsLater turns validator
+// creation on in the autobahn config and creates a validator whose consensus
+// key no node's autobahn config lists. Its weight enters the committee though no
+// node can dial it, since nodes find a committee member's address only in their
+// autobahn config.
+func TestEVMOnlyStakingCreatedValidatorWeighsInTwoEpochsLater(t *testing.T) {
+	c := newStakingTestChain(t, func(p *chainparams.Staking) { p.CreateValidatorEnabled = true })
+	created := makeValidator([]byte("staking-validator-created"), []byte("staking-node-created"), "localhost:26662")
+	key := [32]byte(created.ValidatorKey.Bytes())
+	c.finalizeThrough(3)
+
+	c.finalize(c.createValidatorTx(c.delegator, key, sei(25))) // road 4, epoch 1
+	out, err := c.query(staking.ValidatorMethod, c.delegator.address)
+	require.NoError(t, err, "the validator exists once its call runs")
+	v := *abi.ConvertType(out[0], new(staking.Validator)).(*staking.Validator)
+	require.Equal(t, common.Hash(key), v.ConsensusPubkey)
+	require.Equal(t, uint8(1), v.Status, "unbonded")
+	require.Zero(t, v.Tokens.Sign(), "holding no stake until its self-delegation takes effect")
+	staged := c.stagedOperations(c.delegator.address)
+	require.Len(t, staged, 1)
+	require.Equal(t, uint64(2), staged[0].Epoch)
+	require.Equal(t, sei(25), staged[0].Amount)
+
+	c.finalize(c.stakingTx(c.delegator, nil, staking.EditValidatorMethod, // road 5
+		staking.Description{Moniker: "renamed"}, abi.MaxUint256, new(big.Int)))
+	out, err = c.query(staking.ValidatorMethod, c.delegator.address)
+	require.NoError(t, err)
+	require.Equal(t, "renamed", abi.ConvertType(out[0], new(staking.Validator)).(*staking.Validator).Description.Moniker, "an edit takes effect at once")
+
+	c.finalizeThrough(6)
+	require.Equal(t, c.weights(30, 20), c.committee(2))
+	want := c.weights(30, 20)
+	want[created.ValidatorKey] = 25
+	require.Equal(t, want, c.committee(3), "the end of epoch 1 derives epoch 3 with the created validator")
+
+	c.finalizeThrough(9)
+	out, err = c.query(staking.ValidatorMethod, c.delegator.address)
+	require.NoError(t, err)
+	v = *abi.ConvertType(out[0], new(staking.Validator)).(*staking.Validator)
+	require.Equal(t, uint8(3), v.Status, "the end of epoch 2 bonds it")
+	require.Equal(t, sei(25), v.Tokens)
+	require.Equal(t, want, c.committee(4))
 }

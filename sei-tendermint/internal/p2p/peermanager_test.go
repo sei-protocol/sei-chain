@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 	"golang.org/x/time/rate"
@@ -22,7 +23,7 @@ func makeKey(rng utils.Rng) NodeSecretKey {
 }
 
 func makeNodeID(rng utils.Rng) types.NodeID {
-	return makeKey(rng).Public().NodeID()
+	return giga.NodeIDOf(makeKey(rng).Public())
 }
 
 func makeAddrFor(rng utils.Rng, id types.NodeID) NodeAddress {
