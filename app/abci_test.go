@@ -270,6 +270,23 @@ func TestMigrateCosmosGate(t *testing.T) {
 	}
 }
 
+func TestRegisterLocalServicesOmitsAPIServices(t *testing.T) {
+	testApp := Setup(t, false, false, false)
+	testApp.evmRPCConfig.HTTPEnabled = false
+	testApp.evmRPCConfig.WSEnabled = false
+	query := func() *abci.ResponseQuery {
+		response, err := testApp.Query(context.Background(), &abci.RequestQuery{Path: "/cosmos.tx.v1beta1.Service/BroadcastTx"})
+		require.NoError(t, err)
+		return response
+	}
+
+	testApp.RegisterLocalServices(nil)
+	require.Equal(t, sdkerrors.ErrUnknownRequest.ABCICode(), query().Code)
+
+	testApp.RegisterAPIServices(nil, testApp.encodingConfig.TxConfig)
+	require.Equal(t, sdkerrors.ErrInvalidRequest.ABCICode(), query().Code)
+}
+
 func TestIBCStoreQueriesAreUnavailable(t *testing.T) {
 	testApp := Setup(t, false, false, false)
 

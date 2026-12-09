@@ -248,7 +248,7 @@ func (k *Keeper) applyEVMMessage(ctx sdk.Context, msg *core.Message, stateDB *st
 		return nil, err
 	}
 	sstore := k.GetSstoreSetGasEIP2200(ctx)
-	cfg := types.DefaultChainConfig().EthereumConfigWithSstore(k.ChainID(ctx), &sstore)
+	cfg := k.ChainConfig(ctx).EthereumConfigWithSstore(k.ChainID(ctx), &sstore)
 	txCtx := core.NewEVMTxContext(msg)
 
 	evmInstance := vm.NewEVMWithCustomPrecompiles(*blockCtx, stateDB, cfg, vm.Config{}, k.CustomPrecompiles())

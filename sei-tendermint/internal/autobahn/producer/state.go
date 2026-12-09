@@ -13,7 +13,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
-	"golang.org/x/time/rate"
 )
 
 // Config is the config of the block scope.
@@ -23,10 +22,6 @@ type Config struct {
 	MaxTxsPerBlock          uint64
 	// Delay after which a non-full block can be produced.
 	BlockInterval time.Duration
-	// TESTONLY: max rate at which lane is produced. It can be used to do
-	// benchmarks with stable throughput, in case execution performance degrades
-	// when overloaded.
-	MaxTxsPerSecond utils.Option[uint64]
 	// Max number of CheckTx calls executed concurrently by InsertTx.
 	// None or Some(0) means half of GOMAXPROCS, at least 1.
 	MaxConcurrentCheckTx utils.Option[uint64]
@@ -47,32 +42,22 @@ func (c *Config) maxTxsPerBlock() uint64 {
 
 // State is the block producer state.
 type State struct {
-	cfg             *Config
-	app             *abevm.Proxy
-	mempool         utils.AtomicSend[utils.Option[*mempool]] // None when not producing
-	consensus       *consensus.State
-	checkTxSem      *utils.Semaphore // bounds CheckTx calls.
-	insertTxSem     *utils.Semaphore // bounds InsertTx calls waiting for mempool capacity.
-	insertTxLimiter *rate.Limiter
+	cfg        *Config
+	app        *abevm.Proxy
+	mempool    utils.AtomicSend[utils.Option[*mempool]] // None when not producing
+	consensus  *consensus.State
+	checkTxSem *utils.Semaphore // bounds CheckTx calls.
 }
 
 // NewState constructs a new block producer state.
 // Mempool starts None; alignMempool creates it for each produce session.
 func NewState(cfg *Config, consensus *consensus.State, app *abevm.Proxy) *State {
-	limit := rate.Inf
-	burst := 1
-	if l, ok := cfg.MaxTxsPerSecond.Get(); ok {
-		limit = rate.Limit(l)
-		burst = int(l + cfg.MaxTxsPerBlock) // nolint:gosec
-	}
 	return &State{
-		cfg:             cfg,
-		app:             app,
-		mempool:         utils.NewAtomicSend(utils.None[*mempool]()),
-		consensus:       consensus,
-		checkTxSem:      utils.NewSemaphore(cfg.maxConcurrentCheckTx()),
-		insertTxSem:     utils.NewSemaphore(1),
-		insertTxLimiter: rate.NewLimiter(limit, burst),
+		cfg:        cfg,
+		app:        app,
+		mempool:    utils.NewAtomicSend(utils.None[*mempool]()),
+		consensus:  consensus,
+		checkTxSem: utils.NewSemaphore(cfg.maxConcurrentCheckTx()),
 	}
 }
 
@@ -175,7 +160,7 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 						CreatedAt:         time.Now(),
 						TotalGasWanted:    b.gasWanted,
 						TotalGasEstimated: b.gasEstimated,
-						Txs:               b.rawTxs,
+						Txs:               b.txs,
 					}.Build()
 					if err != nil {
 						// This should never happen: we construct the payload from correctly sized data.

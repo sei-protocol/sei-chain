@@ -11,6 +11,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	"github.com/sei-protocol/sei-chain/app/antedecorators"
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -37,7 +38,7 @@ func EvmCheckTxAnte(
 	ek *evmkeeper.Keeper,
 ) (returnCtx sdk.Context, returnErr error) {
 	chainID := ek.ChainID(ctx)
-	if err := EvmStatelessChecks(ctx, tx, chainID); err != nil {
+	if err := EvmStatelessChecks(ctx, tx, chainID, ek.EthereumRules(ctx)); err != nil {
 		return ctx, err
 	}
 	msg := tx.GetMsgs()[0].(*evmtypes.MsgEVMTransaction)
@@ -73,7 +74,7 @@ func EvmCheckTxAnte(
 	return DecorateContext(ctx, ek, tx, txData, etx, evmAddr, seiAddr), nil
 }
 
-func EvmStatelessChecks(ctx sdk.Context, tx sdk.Tx, chainID *big.Int) error {
+func EvmStatelessChecks(ctx sdk.Context, tx sdk.Tx, chainID *big.Int, rules params.Rules) error {
 	if err := evmante.ValidateNoCosmosTxFields(tx); err != nil {
 		return err
 	}
@@ -100,7 +101,6 @@ func EvmStatelessChecks(ctx sdk.Context, tx sdk.Tx, chainID *big.Int) error {
 		return nil
 	}
 	etx, _ := msg.AsTransaction()
-	rules := evmtypes.EthereumRules(ctx.BlockTime().Unix())
 	if err := evmtypes.ValidateTxLimits(etx, &rules); err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func EvmStatelessChecks(ctx sdk.Context, tx sdk.Tx, chainID *big.Int) error {
 		return sdkerrors.ErrInvalidCoins
 	}
 
-	intrGas, err := evmtypes.IntrinsicGas(etx, evmtypes.EthereumRules(ctx.BlockTime().Unix()))
+	intrGas, err := evmtypes.IntrinsicGas(etx, rules)
 	if err != nil {
 		return err
 	}
@@ -289,7 +289,7 @@ func EvmCheckAndChargeFees(ctx sdk.Context, sender common.Address, ek *evmkeeper
 	if txData.GetGasFeeCap().Cmp(GetMinimumFee(ctx, ek)) < 0 {
 		return nil, sdkerrors.ErrInsufficientFee
 	}
-	ethCfg := evmtypes.DefaultChainConfig().EthereumConfig(ek.ChainID(ctx))
+	ethCfg := ek.EthereumConfig(ctx)
 	if version >= derived.Cancun && len(txData.GetBlobHashes()) > 0 {
 		// For now we are simply assuming excessive blob gas is 0. In the future we might change it to be
 		// dynamic based on prior block usage.

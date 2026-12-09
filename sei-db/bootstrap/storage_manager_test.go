@@ -316,7 +316,7 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
-		cfg.DataLakeConfig = &lakeConfig
+		cfg.DataLakeConfig = config.GigaDataLakeConfig{BlockConfig: lakeConfig, AppQCConfig: lakeConfig}
 	})
 	writeBlockLedger(t, cfg, 3)
 
@@ -345,7 +345,7 @@ func TestAnInvalidDataLakeConfigIsRefused(t *testing.T) {
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
 		lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 		lakeConfig.BucketURL = ""
-		cfg.DataLakeConfig = &lakeConfig
+		cfg.DataLakeConfig.BlockConfig = lakeConfig
 	})
 	_, err := NewGigaStorageManager(t.Context(), cfg)
 	require.ErrorContains(t, err, "data lake config is invalid")

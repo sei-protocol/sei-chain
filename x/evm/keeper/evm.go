@@ -82,7 +82,7 @@ func (k *Keeper) CallEVM(ctx sdk.Context, from common.Address, to *common.Addres
 	}
 	// the state transition runs fee-charged, which skips geth's initcode size check
 	if to == nil {
-		rules := types.EthereumRules(ctx.BlockTime().Unix())
+		rules := k.EthereumRules(ctx)
 		if err := vm.CheckMaxInitCodeSize(&rules, uint64(len(data))); err != nil {
 			return nil, err
 		}
@@ -195,7 +195,7 @@ func (k *Keeper) createReadOnlyEVM(ctx sdk.Context, from sdk.AccAddress) (*vm.EV
 		return nil, err
 	}
 	sstore := k.GetSstoreSetGasEIP2200(ctx)
-	cfg := types.DefaultChainConfig().EthereumConfigWithSstore(k.ChainID(ctx), &sstore)
+	cfg := k.ChainConfig(ctx).EthereumConfigWithSstore(k.ChainID(ctx), &sstore)
 	txCtx := vm.TxContext{Origin: k.GetEVMAddressOrDefault(ctx, from)}
 	evm := vm.NewEVMWithCustomPrecompiles(*blockCtx, stateDB, cfg, vm.Config{}, k.CustomPrecompiles())
 	evm.SetTxContext(txCtx)
