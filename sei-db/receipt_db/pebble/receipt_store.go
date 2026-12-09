@@ -9,13 +9,9 @@ import (
 	"sync"
 	"time"
 
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/eth/filters"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
@@ -23,7 +19,6 @@ import (
 	seidbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/utils"
 	sstypes "github.com/sei-protocol/sei-chain/sei-db/state_db/ss/types"
@@ -38,7 +33,6 @@ var _ receiptdb.ReceiptStore = (*receiptStore)(nil)
 
 type receiptStore struct {
 	db          sstypes.StateStore
-	head        tmutils.AtomicRecv[int64]
 	storeKey    sdk.StoreKey
 	stopPruning chan struct{}
 	pruneWg     sync.WaitGroup
@@ -102,7 +96,6 @@ func NewReceiptStore(config dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) 
 	}
 	rs := &receiptStore{
 		db:          db,
-		head:        db.LatestVersionUpdates(),
 		storeKey:    storeKey,
 		stopPruning: make(chan struct{}),
 	}
@@ -110,15 +103,8 @@ func NewReceiptStore(config dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) 
 	return rs, nil
 }
 
-func (s *receiptStore) Head() tmutils.AtomicRecv[int64] { return s.head }
-
 func (s *receiptStore) LatestVersion() int64 {
 	return s.db.GetLatestVersion()
-}
-
-// GetBlockTxHashes returns ErrRangeQueryNotSupported.
-func (s *receiptStore) GetBlockTxHashes(_ int64) (tmutils.Option[[]common.Hash], error) {
-	return tmutils.None[[]common.Hash](), receiptdb.ErrRangeQueryNotSupported
 }
 
 func (s *receiptStore) SetLatestVersion(version int64) error {
@@ -211,29 +197,6 @@ func (s *receiptStore) applyChangeset(ctx sdk.Context, ncs *proto.NamedChangeSet
 		return s.db.ApplyChangesetSync(ctx.BlockHeight(), []*proto.NamedChangeSet{ncs})
 	}
 	return nil
-}
-
-// FilterLogs is not efficiently supported by the pebble backend since receipts
-// are indexed by tx hash, not by block number. Returns ErrRangeQueryNotSupported.
-// Callers should fall back to fetching receipts individually via GetReceipt.
-func (s *receiptStore) FilterLogs(
-	_ sdk.Context,
-	_, _ uint64,
-	_ filters.FilterCriteria,
-	_ *logfilter.LogBudget,
-) ([]*ethtypes.Log, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
-}
-
-// GetBlockStats always reports unsupported: this backend indexes receipts by tx hash only, with
-// no per-block grouping to aggregate at write time. Callers fall back to summing receipts.
-func (s *receiptStore) GetBlockStats(_ sdk.Context, _ uint64) (receipttypes.BlockStats, error) {
-	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
-}
-
-// GetBlockReceipts returns ErrRangeQueryNotSupported.
-func (s *receiptStore) GetBlockReceipts(_ uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
-	return tmutils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
 }
 
 func (s *receiptStore) Flush() error {

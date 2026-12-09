@@ -193,7 +193,7 @@ func truncateWAL(t *testing.T, cfg *config.GigaStorageConfig, last uint64) {
 // receipts back has to write bodies rather than only stamp a head.
 func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) {
 	t.Helper()
-	receiptDB, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig, nil)
+	receiptDB, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, receiptDB.Close()) }()
 	storeKey := storetypes.NewKVStoreKey("evm")

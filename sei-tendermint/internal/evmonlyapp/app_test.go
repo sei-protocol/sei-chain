@@ -508,7 +508,7 @@ func openEVMOnlyTestEpochsWithLength(
 // waitForReceiptVersion blocks until the receipt store has published height. The store applies
 // writes in the background, so a receipt is readable once LatestVersion reaches its block rather
 // than once SetReceipts returns.
-func waitForReceiptVersion(t *testing.T, store receiptdb.ReceiptStore, height int64) {
+func waitForReceiptVersion(t *testing.T, store receiptdb.GigaReceiptStore, height int64) {
 	t.Helper()
 	for store.LatestVersion() < height {
 		select {

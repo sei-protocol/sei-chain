@@ -31,6 +31,33 @@ type StreamAppQCsReq struct {
 	NextBlock types.RoadHeight
 }
 
+// ValidatorAddrMsg is one message on a validator address stream. Announcement is absent only in the
+// hello that opens the stream.
+type ValidatorAddrMsg struct {
+	Epoch        types.EpochIndex
+	Announcement utils.Option[*types.SignedValidatorAddrAnnouncement]
+}
+
+// ValidatorAddrMsgConv is a protobuf converter for ValidatorAddrMsg.
+var ValidatorAddrMsgConv = protoutils.Conv[ValidatorAddrMsg, *pb.ValidatorAddrMsg]{
+	Encode: func(m ValidatorAddrMsg) *pb.ValidatorAddrMsg {
+		return &pb.ValidatorAddrMsg{
+			Epoch:        new(uint64(m.Epoch)),
+			Announcement: types.SignedValidatorAddrAnnouncementConv.EncodeOpt(m.Announcement),
+		}
+	},
+	Decode: func(m *pb.ValidatorAddrMsg) (ValidatorAddrMsg, error) {
+		if m.Epoch == nil {
+			return ValidatorAddrMsg{}, fmt.Errorf("epoch: missing")
+		}
+		ann, err := types.SignedValidatorAddrAnnouncementConv.DecodeOpt(m.Announcement)
+		if err != nil {
+			return ValidatorAddrMsg{}, fmt.Errorf("announcement: %w", err)
+		}
+		return ValidatorAddrMsg{Epoch: types.EpochIndex(*m.Epoch), Announcement: ann}, nil
+	},
+}
+
 var LaneVoteConv = protoutils.Conv[*types.Signed[*types.LaneVote], *pb.LaneVote]{
 	Encode: func(m *types.Signed[*types.LaneVote]) *pb.LaneVote {
 		return &pb.LaneVote{

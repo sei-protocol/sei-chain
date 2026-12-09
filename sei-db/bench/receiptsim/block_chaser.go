@@ -24,7 +24,7 @@ type blockChaser struct {
 	kind queryKind
 
 	// The store read from.
-	store receiptdb.ReceiptStore
+	store receiptdb.GigaReceiptStore
 
 	// The store's head.
 	head tmutils.AtomicRecv[int64]
@@ -48,7 +48,7 @@ func newBlockChaser(
 	ctx context.Context,
 	group *errgroup.Group,
 	kind queryKind,
-	store receiptdb.ReceiptStore,
+	store receiptdb.GigaReceiptStore,
 	// The number of receipts in every block.
 	transactionsPerBlock int,
 	// If true, the client skips to the newest block after each read instead of reading every block.

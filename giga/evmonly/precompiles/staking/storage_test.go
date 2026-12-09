@@ -21,6 +21,17 @@ func TestUnbondingEntriesRejectAnImpossibleLength(t *testing.T) {
 	require.ErrorIs(t, err, errInvalidStoredEntries)
 }
 
+func TestARankedValidatorStoresOnlyItsStatusInItsFlagsSlot(t *testing.T) {
+	h := newHarness(t, testParams)
+	require.True(t, h.validator(val1).ranked)
+	require.Equal(t, solstorage.Slot(uint64(statusBonded)<<8), h.store().Word(at(validatorBase(val1), validatorStatus)),
+		"a ranked validator's record is what a record whose unranked byte was never written holds")
+
+	require.NoError(t, h.stageCreate(dave, sei(5), createArgsFor(dave)))
+	require.False(t, h.validator(dave).ranked)
+	require.True(t, h.store().Bool(at(validatorBase(dave), validatorUnranked), validatorUnranked.offset))
+}
+
 func TestQueueClampsToItsLastEntry(t *testing.T) {
 	q := newStore(newMemState()).unbondingQueue()
 	require.Equal(t, uint64(5), q.clamp(5), "an empty queue takes any time")

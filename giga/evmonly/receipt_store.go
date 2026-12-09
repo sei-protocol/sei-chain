@@ -21,7 +21,7 @@ import (
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
-var _ receiptdb.ReceiptStore = (*MemoryReceiptStore)(nil)
+var _ receiptdb.GigaReceiptStore = (*MemoryReceiptStore)(nil)
 
 type memoryReceiptEntry struct {
 	blockNumber uint64
@@ -152,11 +152,6 @@ func (s *MemoryReceiptStore) SetEarliestVersion(version int64) error {
 
 // GetReceipt returns a caller-owned copy of the receipt for txHash.
 func (s *MemoryReceiptStore) GetReceipt(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
-	return s.GetReceiptFromStore(ctx, txHash)
-}
-
-// GetReceiptFromStore returns a caller-owned copy of the receipt for txHash.
-func (s *MemoryReceiptStore) GetReceiptFromStore(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
 	if err := receiptContextError(ctx); err != nil {
 		return nil, err
 	}

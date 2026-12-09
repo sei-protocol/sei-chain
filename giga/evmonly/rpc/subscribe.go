@@ -15,7 +15,7 @@ import (
 
 type subscribeAPI struct {
 	backend Backend
-	store   receiptdb.ReceiptStore
+	store   receiptdb.GigaReceiptStore
 	logs    *filterAPI
 	limits  *subscriptionLimiter
 }
