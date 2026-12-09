@@ -1,15 +1,15 @@
 {
   "storage": [
     {
-      "astId": 523,
+      "astId": 551,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "lastValidators",
       "offset": 0,
       "slot": "0",
-      "type": "t_array(t_struct(ValidatorPower)425_storage)dyn_storage"
+      "type": "t_array(t_struct(ValidatorPower)447_storage)dyn_storage"
     },
     {
-      "astId": 525,
+      "astId": 553,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "lastTotalPower",
       "offset": 0,
@@ -17,31 +17,31 @@
       "type": "t_uint256"
     },
     {
-      "astId": 530,
+      "astId": 558,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "epochValidators",
       "offset": 0,
       "slot": "2",
-      "type": "t_array(t_struct(EpochValidator)433_storage)dyn_storage"
+      "type": "t_array(t_struct(EpochValidator)455_storage)dyn_storage"
     },
     {
-      "astId": 535,
+      "astId": 563,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "validators",
       "offset": 0,
       "slot": "3",
-      "type": "t_mapping(t_address,t_struct(Validator)419_storage)"
+      "type": "t_mapping(t_address,t_struct(Validator)441_storage)"
     },
     {
-      "astId": 538,
+      "astId": 566,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "validatorSet",
       "offset": 0,
       "slot": "4",
-      "type": "t_struct(AddressSet)656_storage"
+      "type": "t_struct(AddressSet)693_storage"
     },
     {
-      "astId": 542,
+      "astId": 570,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "validatorsByConsensusPubkey",
       "offset": 0,
@@ -49,7 +49,7 @@
       "type": "t_mapping(t_bytes32,t_address)"
     },
     {
-      "astId": 545,
+      "astId": 573,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "validatorsByPower",
       "offset": 0,
@@ -57,39 +57,39 @@
       "type": "t_array(t_address)dyn_storage"
     },
     {
-      "astId": 552,
+      "astId": 580,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "delegations",
       "offset": 0,
       "slot": "8",
-      "type": "t_mapping(t_address,t_mapping(t_address,t_struct(Delegation)436_storage))"
+      "type": "t_mapping(t_address,t_mapping(t_address,t_struct(Delegation)458_storage))"
     },
     {
-      "astId": 557,
+      "astId": 585,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "delegationsByDelegator",
       "offset": 0,
       "slot": "9",
-      "type": "t_mapping(t_address,t_struct(AddressSet)656_storage)"
+      "type": "t_mapping(t_address,t_struct(AddressSet)693_storage)"
     },
     {
-      "astId": 562,
+      "astId": 590,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "delegationsByValidator",
       "offset": 0,
       "slot": "10",
-      "type": "t_mapping(t_address,t_struct(AddressSet)656_storage)"
+      "type": "t_mapping(t_address,t_struct(AddressSet)693_storage)"
     },
     {
-      "astId": 570,
+      "astId": 598,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "unbondingDelegations",
       "offset": 0,
       "slot": "11",
-      "type": "t_mapping(t_address,t_mapping(t_address,t_array(t_struct(UnbondingDelegationEntry)445_storage)dyn_storage))"
+      "type": "t_mapping(t_address,t_mapping(t_address,t_array(t_struct(UnbondingDelegationEntry)467_storage)dyn_storage))"
     },
     {
-      "astId": 578,
+      "astId": 606,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "redelegationEntryCounts",
       "offset": 0,
@@ -97,7 +97,7 @@
       "type": "t_mapping(t_address,t_mapping(t_address,t_mapping(t_address,t_uint256)))"
     },
     {
-      "astId": 584,
+      "astId": 612,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "redelegationsByValDst",
       "offset": 0,
@@ -105,55 +105,55 @@
       "type": "t_mapping(t_address,t_mapping(t_address,t_uint256))"
     },
     {
-      "astId": 587,
+      "astId": 615,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "unbondingQueueBounds",
       "offset": 0,
       "slot": "14",
-      "type": "t_struct(QueueBounds)483_storage"
+      "type": "t_struct(QueueBounds)505_storage"
     },
     {
-      "astId": 592,
+      "astId": 620,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "unbondingQueue",
       "offset": 0,
       "slot": "15",
-      "type": "t_mapping(t_uint64,t_struct(UnbondingQueueEntry)453_storage)"
+      "type": "t_mapping(t_uint64,t_struct(UnbondingQueueEntry)475_storage)"
     },
     {
-      "astId": 595,
+      "astId": 623,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "redelegationQueueBounds",
       "offset": 0,
       "slot": "16",
-      "type": "t_struct(QueueBounds)483_storage"
+      "type": "t_struct(QueueBounds)505_storage"
     },
     {
-      "astId": 600,
+      "astId": 628,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "redelegationQueue",
       "offset": 0,
       "slot": "17",
-      "type": "t_mapping(t_uint64,t_struct(RedelegationQueueEntry)469_storage)"
+      "type": "t_mapping(t_uint64,t_struct(RedelegationQueueEntry)491_storage)"
     },
     {
-      "astId": 603,
+      "astId": 631,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "validatorQueueBounds",
       "offset": 0,
       "slot": "18",
-      "type": "t_struct(QueueBounds)483_storage"
+      "type": "t_struct(QueueBounds)505_storage"
     },
     {
-      "astId": 608,
+      "astId": 636,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "validatorQueue",
       "offset": 0,
       "slot": "19",
-      "type": "t_mapping(t_uint64,t_struct(ValidatorQueueEntry)477_storage)"
+      "type": "t_mapping(t_uint64,t_struct(ValidatorQueueEntry)499_storage)"
     },
     {
-      "astId": 611,
+      "astId": 639,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "currentEpoch",
       "offset": 0,
@@ -161,31 +161,31 @@
       "type": "t_uint64"
     },
     {
-      "astId": 614,
+      "astId": 642,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "stagedQueueBounds",
       "offset": 0,
       "slot": "21",
-      "type": "t_struct(QueueBounds)483_storage"
+      "type": "t_struct(QueueBounds)505_storage"
     },
     {
-      "astId": 619,
+      "astId": 647,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "stagedQueue",
       "offset": 0,
       "slot": "22",
-      "type": "t_mapping(t_uint64,t_struct(StagedOperation)497_storage)"
+      "type": "t_mapping(t_uint64,t_struct(StagedOperation)519_storage)"
     },
     {
-      "astId": 626,
+      "astId": 654,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "stagedDelegations",
       "offset": 0,
       "slot": "23",
-      "type": "t_mapping(t_address,t_mapping(t_address,t_struct(StagedDelegation)507_storage))"
+      "type": "t_mapping(t_address,t_mapping(t_address,t_struct(StagedDelegation)529_storage))"
     },
     {
-      "astId": 630,
+      "astId": 658,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "stagedInbound",
       "offset": 0,
@@ -193,7 +193,7 @@
       "type": "t_mapping(t_address,t_uint64)"
     },
     {
-      "astId": 632,
+      "astId": 660,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "stagedWork",
       "offset": 0,
@@ -201,15 +201,15 @@
       "type": "t_uint64"
     },
     {
-      "astId": 636,
+      "astId": 664,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "params",
       "offset": 0,
       "slot": "26",
-      "type": "t_struct(Params)519_storage"
+      "type": "t_struct(Params)547_storage"
     },
     {
-      "astId": 639,
+      "astId": 667,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "migrating",
       "offset": 0,
@@ -217,7 +217,7 @@
       "type": "t_bool"
     },
     {
-      "astId": 641,
+      "astId": 669,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "migrationCursor",
       "offset": 0,
@@ -225,12 +225,28 @@
       "type": "t_bytes_storage"
     },
     {
-      "astId": 644,
+      "astId": 672,
       "contract": "giga-storage/StakingStorage.sol:StakingStorage",
       "label": "migrationFailures",
       "offset": 0,
       "slot": "31",
       "type": "t_array(t_bytes_storage)dyn_storage"
+    },
+    {
+      "astId": 676,
+      "contract": "giga-storage/StakingStorage.sol:StakingStorage",
+      "label": "pendingCommissionSet",
+      "offset": 0,
+      "slot": "32",
+      "type": "t_struct(AddressSet)693_storage"
+    },
+    {
+      "astId": 681,
+      "contract": "giga-storage/StakingStorage.sol:StakingStorage",
+      "label": "pendingCommissions",
+      "offset": 0,
+      "slot": "34",
+      "type": "t_mapping(t_address,t_struct(PendingCommission)535_storage)"
     }
   ],
   "types": {
@@ -251,20 +267,20 @@
       "label": "bytes[]",
       "numberOfBytes": "32"
     },
-    "t_array(t_struct(EpochValidator)433_storage)dyn_storage": {
-      "base": "t_struct(EpochValidator)433_storage",
+    "t_array(t_struct(EpochValidator)455_storage)dyn_storage": {
+      "base": "t_struct(EpochValidator)455_storage",
       "encoding": "dynamic_array",
       "label": "struct StakingStorage.EpochValidator[]",
       "numberOfBytes": "32"
     },
-    "t_array(t_struct(UnbondingDelegationEntry)445_storage)dyn_storage": {
-      "base": "t_struct(UnbondingDelegationEntry)445_storage",
+    "t_array(t_struct(UnbondingDelegationEntry)467_storage)dyn_storage": {
+      "base": "t_struct(UnbondingDelegationEntry)467_storage",
       "encoding": "dynamic_array",
       "label": "struct StakingStorage.UnbondingDelegationEntry[]",
       "numberOfBytes": "32"
     },
-    "t_array(t_struct(ValidatorPower)425_storage)dyn_storage": {
-      "base": "t_struct(ValidatorPower)425_storage",
+    "t_array(t_struct(ValidatorPower)447_storage)dyn_storage": {
+      "base": "t_struct(ValidatorPower)447_storage",
       "encoding": "dynamic_array",
       "label": "struct StakingStorage.ValidatorPower[]",
       "numberOfBytes": "32"
@@ -284,19 +300,19 @@
       "label": "bytes",
       "numberOfBytes": "32"
     },
-    "t_mapping(t_address,t_array(t_struct(UnbondingDelegationEntry)445_storage)dyn_storage)": {
+    "t_mapping(t_address,t_array(t_struct(UnbondingDelegationEntry)467_storage)dyn_storage)": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => struct StakingStorage.UnbondingDelegationEntry[])",
       "numberOfBytes": "32",
-      "value": "t_array(t_struct(UnbondingDelegationEntry)445_storage)dyn_storage"
+      "value": "t_array(t_struct(UnbondingDelegationEntry)467_storage)dyn_storage"
     },
-    "t_mapping(t_address,t_mapping(t_address,t_array(t_struct(UnbondingDelegationEntry)445_storage)dyn_storage))": {
+    "t_mapping(t_address,t_mapping(t_address,t_array(t_struct(UnbondingDelegationEntry)467_storage)dyn_storage))": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => mapping(address => struct StakingStorage.UnbondingDelegationEntry[]))",
       "numberOfBytes": "32",
-      "value": "t_mapping(t_address,t_array(t_struct(UnbondingDelegationEntry)445_storage)dyn_storage)"
+      "value": "t_mapping(t_address,t_array(t_struct(UnbondingDelegationEntry)467_storage)dyn_storage)"
     },
     "t_mapping(t_address,t_mapping(t_address,t_mapping(t_address,t_uint256)))": {
       "encoding": "mapping",
@@ -305,19 +321,19 @@
       "numberOfBytes": "32",
       "value": "t_mapping(t_address,t_mapping(t_address,t_uint256))"
     },
-    "t_mapping(t_address,t_mapping(t_address,t_struct(Delegation)436_storage))": {
+    "t_mapping(t_address,t_mapping(t_address,t_struct(Delegation)458_storage))": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => mapping(address => struct StakingStorage.Delegation))",
       "numberOfBytes": "32",
-      "value": "t_mapping(t_address,t_struct(Delegation)436_storage)"
+      "value": "t_mapping(t_address,t_struct(Delegation)458_storage)"
     },
-    "t_mapping(t_address,t_mapping(t_address,t_struct(StagedDelegation)507_storage))": {
+    "t_mapping(t_address,t_mapping(t_address,t_struct(StagedDelegation)529_storage))": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => mapping(address => struct StakingStorage.StagedDelegation))",
       "numberOfBytes": "32",
-      "value": "t_mapping(t_address,t_struct(StagedDelegation)507_storage)"
+      "value": "t_mapping(t_address,t_struct(StagedDelegation)529_storage)"
     },
     "t_mapping(t_address,t_mapping(t_address,t_uint256))": {
       "encoding": "mapping",
@@ -326,33 +342,40 @@
       "numberOfBytes": "32",
       "value": "t_mapping(t_address,t_uint256)"
     },
-    "t_mapping(t_address,t_struct(AddressSet)656_storage)": {
+    "t_mapping(t_address,t_struct(AddressSet)693_storage)": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => struct AddressSet)",
       "numberOfBytes": "32",
-      "value": "t_struct(AddressSet)656_storage"
+      "value": "t_struct(AddressSet)693_storage"
     },
-    "t_mapping(t_address,t_struct(Delegation)436_storage)": {
+    "t_mapping(t_address,t_struct(Delegation)458_storage)": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => struct StakingStorage.Delegation)",
       "numberOfBytes": "32",
-      "value": "t_struct(Delegation)436_storage"
+      "value": "t_struct(Delegation)458_storage"
     },
-    "t_mapping(t_address,t_struct(StagedDelegation)507_storage)": {
+    "t_mapping(t_address,t_struct(PendingCommission)535_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct StakingStorage.PendingCommission)",
+      "numberOfBytes": "32",
+      "value": "t_struct(PendingCommission)535_storage"
+    },
+    "t_mapping(t_address,t_struct(StagedDelegation)529_storage)": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => struct StakingStorage.StagedDelegation)",
       "numberOfBytes": "32",
-      "value": "t_struct(StagedDelegation)507_storage"
+      "value": "t_struct(StagedDelegation)529_storage"
     },
-    "t_mapping(t_address,t_struct(Validator)419_storage)": {
+    "t_mapping(t_address,t_struct(Validator)441_storage)": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => struct StakingStorage.Validator)",
       "numberOfBytes": "32",
-      "value": "t_struct(Validator)419_storage"
+      "value": "t_struct(Validator)441_storage"
     },
     "t_mapping(t_address,t_uint256)": {
       "encoding": "mapping",
@@ -375,45 +398,45 @@
       "numberOfBytes": "32",
       "value": "t_address"
     },
-    "t_mapping(t_uint64,t_struct(RedelegationQueueEntry)469_storage)": {
+    "t_mapping(t_uint64,t_struct(RedelegationQueueEntry)491_storage)": {
       "encoding": "mapping",
       "key": "t_uint64",
       "label": "mapping(uint64 => struct StakingStorage.RedelegationQueueEntry)",
       "numberOfBytes": "32",
-      "value": "t_struct(RedelegationQueueEntry)469_storage"
+      "value": "t_struct(RedelegationQueueEntry)491_storage"
     },
-    "t_mapping(t_uint64,t_struct(StagedOperation)497_storage)": {
+    "t_mapping(t_uint64,t_struct(StagedOperation)519_storage)": {
       "encoding": "mapping",
       "key": "t_uint64",
       "label": "mapping(uint64 => struct StakingStorage.StagedOperation)",
       "numberOfBytes": "32",
-      "value": "t_struct(StagedOperation)497_storage"
+      "value": "t_struct(StagedOperation)519_storage"
     },
-    "t_mapping(t_uint64,t_struct(UnbondingQueueEntry)453_storage)": {
+    "t_mapping(t_uint64,t_struct(UnbondingQueueEntry)475_storage)": {
       "encoding": "mapping",
       "key": "t_uint64",
       "label": "mapping(uint64 => struct StakingStorage.UnbondingQueueEntry)",
       "numberOfBytes": "32",
-      "value": "t_struct(UnbondingQueueEntry)453_storage"
+      "value": "t_struct(UnbondingQueueEntry)475_storage"
     },
-    "t_mapping(t_uint64,t_struct(ValidatorQueueEntry)477_storage)": {
+    "t_mapping(t_uint64,t_struct(ValidatorQueueEntry)499_storage)": {
       "encoding": "mapping",
       "key": "t_uint64",
       "label": "mapping(uint64 => struct StakingStorage.ValidatorQueueEntry)",
       "numberOfBytes": "32",
-      "value": "t_struct(ValidatorQueueEntry)477_storage"
+      "value": "t_struct(ValidatorQueueEntry)499_storage"
     },
     "t_string_storage": {
       "encoding": "bytes",
       "label": "string",
       "numberOfBytes": "32"
     },
-    "t_struct(AddressSet)656_storage": {
+    "t_struct(AddressSet)693_storage": {
       "encoding": "inplace",
       "label": "struct AddressSet",
       "members": [
         {
-          "astId": 651,
+          "astId": 688,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "values",
           "offset": 0,
@@ -421,7 +444,7 @@
           "type": "t_array(t_address)dyn_storage"
         },
         {
-          "astId": 655,
+          "astId": 692,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "positions",
           "offset": 0,
@@ -431,20 +454,20 @@
       ],
       "numberOfBytes": "64"
     },
-    "t_struct(Commission)396_storage": {
+    "t_struct(Commission)416_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.Commission",
       "members": [
         {
-          "astId": 393,
+          "astId": 413,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "commissionRates",
           "offset": 0,
           "slot": "0",
-          "type": "t_struct(CommissionRates)390_storage"
+          "type": "t_struct(CommissionRates)410_storage"
         },
         {
-          "astId": 395,
+          "astId": 415,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "updateTime",
           "offset": 0,
@@ -454,12 +477,12 @@
       ],
       "numberOfBytes": "128"
     },
-    "t_struct(CommissionRates)390_storage": {
+    "t_struct(CommissionRates)410_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.CommissionRates",
       "members": [
         {
-          "astId": 385,
+          "astId": 405,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "rate",
           "offset": 0,
@@ -467,7 +490,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 387,
+          "astId": 407,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "maxRate",
           "offset": 0,
@@ -475,7 +498,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 389,
+          "astId": 409,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "maxChangeRate",
           "offset": 0,
@@ -485,12 +508,12 @@
       ],
       "numberOfBytes": "96"
     },
-    "t_struct(Delegation)436_storage": {
+    "t_struct(Delegation)458_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.Delegation",
       "members": [
         {
-          "astId": 435,
+          "astId": 457,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "shares",
           "offset": 0,
@@ -500,12 +523,12 @@
       ],
       "numberOfBytes": "32"
     },
-    "t_struct(Description)383_storage": {
+    "t_struct(Description)403_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.Description",
       "members": [
         {
-          "astId": 374,
+          "astId": 394,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "moniker",
           "offset": 0,
@@ -513,7 +536,7 @@
           "type": "t_string_storage"
         },
         {
-          "astId": 376,
+          "astId": 396,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "identity",
           "offset": 0,
@@ -521,7 +544,7 @@
           "type": "t_string_storage"
         },
         {
-          "astId": 378,
+          "astId": 398,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "website",
           "offset": 0,
@@ -529,7 +552,7 @@
           "type": "t_string_storage"
         },
         {
-          "astId": 380,
+          "astId": 400,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "securityContact",
           "offset": 0,
@@ -537,7 +560,7 @@
           "type": "t_string_storage"
         },
         {
-          "astId": 382,
+          "astId": 402,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "details",
           "offset": 0,
@@ -547,12 +570,12 @@
       ],
       "numberOfBytes": "160"
     },
-    "t_struct(EpochValidator)433_storage": {
+    "t_struct(EpochValidator)455_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.EpochValidator",
       "members": [
         {
-          "astId": 428,
+          "astId": 450,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "operator",
           "offset": 0,
@@ -560,7 +583,7 @@
           "type": "t_address"
         },
         {
-          "astId": 430,
+          "astId": 452,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "power",
           "offset": 20,
@@ -568,7 +591,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 432,
+          "astId": 454,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "consensusPubkey",
           "offset": 0,
@@ -578,12 +601,12 @@
       ],
       "numberOfBytes": "64"
     },
-    "t_struct(Params)519_storage": {
+    "t_struct(Params)547_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.Params",
       "members": [
         {
-          "astId": 510,
+          "astId": 538,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "unbondingTime",
           "offset": 0,
@@ -591,7 +614,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 512,
+          "astId": 540,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "maxValidators",
           "offset": 8,
@@ -599,7 +622,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 514,
+          "astId": 542,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "maxEntries",
           "offset": 12,
@@ -607,7 +630,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 516,
+          "astId": 544,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "maxVotingPowerRatio",
           "offset": 0,
@@ -615,7 +638,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 518,
+          "astId": 546,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "maxVotingPowerEnforcementThreshold",
           "offset": 0,
@@ -625,12 +648,35 @@
       ],
       "numberOfBytes": "96"
     },
-    "t_struct(QueueBounds)483_storage": {
+    "t_struct(PendingCommission)535_storage": {
+      "encoding": "inplace",
+      "label": "struct StakingStorage.PendingCommission",
+      "members": [
+        {
+          "astId": 532,
+          "contract": "giga-storage/StakingStorage.sol:StakingStorage",
+          "label": "rate",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 534,
+          "contract": "giga-storage/StakingStorage.sol:StakingStorage",
+          "label": "epoch",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint64"
+        }
+      ],
+      "numberOfBytes": "64"
+    },
+    "t_struct(QueueBounds)505_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.QueueBounds",
       "members": [
         {
-          "astId": 480,
+          "astId": 502,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "head",
           "offset": 0,
@@ -638,7 +684,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 482,
+          "astId": 504,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "tail",
           "offset": 8,
@@ -648,12 +694,12 @@
       ],
       "numberOfBytes": "32"
     },
-    "t_struct(RedelegationQueueEntry)469_storage": {
+    "t_struct(RedelegationQueueEntry)491_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.RedelegationQueueEntry",
       "members": [
         {
-          "astId": 456,
+          "astId": 478,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "completionTime",
           "offset": 0,
@@ -661,7 +707,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 458,
+          "astId": 480,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "delegator",
           "offset": 8,
@@ -669,7 +715,7 @@
           "type": "t_address"
         },
         {
-          "astId": 460,
+          "astId": 482,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "creationHeight",
           "offset": 0,
@@ -677,7 +723,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 462,
+          "astId": 484,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "srcValidator",
           "offset": 8,
@@ -685,7 +731,7 @@
           "type": "t_address"
         },
         {
-          "astId": 464,
+          "astId": 486,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "dstValidator",
           "offset": 0,
@@ -693,7 +739,7 @@
           "type": "t_address"
         },
         {
-          "astId": 466,
+          "astId": 488,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "initialBalance",
           "offset": 0,
@@ -701,7 +747,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 468,
+          "astId": 490,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "sharesDst",
           "offset": 0,
@@ -711,12 +757,12 @@
       ],
       "numberOfBytes": "160"
     },
-    "t_struct(StagedDelegation)507_storage": {
+    "t_struct(StagedDelegation)529_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.StagedDelegation",
       "members": [
         {
-          "astId": 500,
+          "astId": 522,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "sharesOut",
           "offset": 0,
@@ -724,7 +770,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 502,
+          "astId": 524,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "undelegations",
           "offset": 0,
@@ -732,7 +778,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 504,
+          "astId": 526,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "redelegationsOut",
           "offset": 8,
@@ -740,7 +786,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 506,
+          "astId": 528,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "redelegationsIn",
           "offset": 16,
@@ -750,12 +796,12 @@
       ],
       "numberOfBytes": "64"
     },
-    "t_struct(StagedOperation)497_storage": {
+    "t_struct(StagedOperation)519_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.StagedOperation",
       "members": [
         {
-          "astId": 486,
+          "astId": 508,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "epoch",
           "offset": 0,
@@ -763,7 +809,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 488,
+          "astId": 510,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "kind",
           "offset": 8,
@@ -771,7 +817,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 490,
+          "astId": 512,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "delegator",
           "offset": 9,
@@ -779,7 +825,7 @@
           "type": "t_address"
         },
         {
-          "astId": 492,
+          "astId": 514,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "validator",
           "offset": 0,
@@ -787,7 +833,7 @@
           "type": "t_address"
         },
         {
-          "astId": 494,
+          "astId": 516,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "dstValidator",
           "offset": 0,
@@ -795,7 +841,7 @@
           "type": "t_address"
         },
         {
-          "astId": 496,
+          "astId": 518,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "amount",
           "offset": 0,
@@ -805,12 +851,12 @@
       ],
       "numberOfBytes": "128"
     },
-    "t_struct(UnbondingDelegationEntry)445_storage": {
+    "t_struct(UnbondingDelegationEntry)467_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.UnbondingDelegationEntry",
       "members": [
         {
-          "astId": 438,
+          "astId": 460,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "creationHeight",
           "offset": 0,
@@ -818,7 +864,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 440,
+          "astId": 462,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "completionTime",
           "offset": 8,
@@ -826,7 +872,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 442,
+          "astId": 464,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "initialBalance",
           "offset": 0,
@@ -834,7 +880,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 444,
+          "astId": 466,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "balance",
           "offset": 0,
@@ -844,12 +890,12 @@
       ],
       "numberOfBytes": "96"
     },
-    "t_struct(UnbondingQueueEntry)453_storage": {
+    "t_struct(UnbondingQueueEntry)475_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.UnbondingQueueEntry",
       "members": [
         {
-          "astId": 448,
+          "astId": 470,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "completionTime",
           "offset": 0,
@@ -857,7 +903,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 450,
+          "astId": 472,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "delegator",
           "offset": 8,
@@ -865,7 +911,7 @@
           "type": "t_address"
         },
         {
-          "astId": 452,
+          "astId": 474,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "validator",
           "offset": 0,
@@ -875,12 +921,12 @@
       ],
       "numberOfBytes": "64"
     },
-    "t_struct(Validator)419_storage": {
+    "t_struct(Validator)441_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.Validator",
       "members": [
         {
-          "astId": 398,
+          "astId": 418,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "consensusPubkey",
           "offset": 0,
@@ -888,7 +934,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 400,
+          "astId": 420,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "jailed",
           "offset": 0,
@@ -896,7 +942,7 @@
           "type": "t_bool"
         },
         {
-          "astId": 402,
+          "astId": 422,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "status",
           "offset": 1,
@@ -904,7 +950,15 @@
           "type": "t_uint8"
         },
         {
-          "astId": 404,
+          "astId": 424,
+          "contract": "giga-storage/StakingStorage.sol:StakingStorage",
+          "label": "unranked",
+          "offset": 2,
+          "slot": "1",
+          "type": "t_bool"
+        },
+        {
+          "astId": 426,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "tokens",
           "offset": 0,
@@ -912,7 +966,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 406,
+          "astId": 428,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "delegatorShares",
           "offset": 0,
@@ -920,15 +974,15 @@
           "type": "t_uint256"
         },
         {
-          "astId": 409,
+          "astId": 431,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "description",
           "offset": 0,
           "slot": "4",
-          "type": "t_struct(Description)383_storage"
+          "type": "t_struct(Description)403_storage"
         },
         {
-          "astId": 411,
+          "astId": 433,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "unbondingHeight",
           "offset": 0,
@@ -936,7 +990,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 413,
+          "astId": 435,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "unbondingTime",
           "offset": 8,
@@ -944,15 +998,15 @@
           "type": "t_uint64"
         },
         {
-          "astId": 416,
+          "astId": 438,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "commission",
           "offset": 0,
           "slot": "10",
-          "type": "t_struct(Commission)396_storage"
+          "type": "t_struct(Commission)416_storage"
         },
         {
-          "astId": 418,
+          "astId": 440,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "minSelfDelegation",
           "offset": 0,
@@ -962,12 +1016,12 @@
       ],
       "numberOfBytes": "480"
     },
-    "t_struct(ValidatorPower)425_storage": {
+    "t_struct(ValidatorPower)447_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.ValidatorPower",
       "members": [
         {
-          "astId": 422,
+          "astId": 444,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "operator",
           "offset": 0,
@@ -975,7 +1029,7 @@
           "type": "t_address"
         },
         {
-          "astId": 424,
+          "astId": 446,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "power",
           "offset": 20,
@@ -985,12 +1039,12 @@
       ],
       "numberOfBytes": "32"
     },
-    "t_struct(ValidatorQueueEntry)477_storage": {
+    "t_struct(ValidatorQueueEntry)499_storage": {
       "encoding": "inplace",
       "label": "struct StakingStorage.ValidatorQueueEntry",
       "members": [
         {
-          "astId": 472,
+          "astId": 494,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "completionTime",
           "offset": 0,
@@ -998,7 +1052,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 474,
+          "astId": 496,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "unbondingHeight",
           "offset": 8,
@@ -1006,7 +1060,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 476,
+          "astId": 498,
           "contract": "giga-storage/StakingStorage.sol:StakingStorage",
           "label": "operator",
           "offset": 0,

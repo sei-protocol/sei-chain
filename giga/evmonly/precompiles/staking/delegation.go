@@ -42,13 +42,7 @@ func (p Precompile) delegateCall(ctx *precompiles.Context, s store, method *abi.
 		return nil, fmt.Errorf("%w: %s", errNoValidatorFound, op)
 	}
 	amount := new(big.Int).Set(ctx.ApparentValue)
-	if err := checkDelegation(ctx.Block, s.lastTotalPower(), s.params(), &v, amount); err != nil {
-		return nil, err
-	}
-	if err := transfer(s.State, ctx.Address, StagedEscrow, amount); err != nil {
-		return nil, err
-	}
-	epoch, err := stage(ctx, s, stagedOperation{kind: stagedDelegate, delegator: ctx.Caller, validator: op, amount: amount})
+	epoch, err := stageDelegation(ctx, s, op, &v, amount)
 	if err != nil {
 		return nil, err
 	}
@@ -56,6 +50,19 @@ func (p Precompile) delegateCall(ctx *precompiles.Context, s store, method *abi.
 		return nil, err
 	}
 	return method.Outputs.Pack(true)
+}
+
+// stageDelegation stages delegating amount of the call's value from the caller
+// to op's validator v, holding it in StagedEscrow until it takes effect, and
+// returns the epoch it takes effect at the end of.
+func stageDelegation(ctx *precompiles.Context, s store, op common.Address, v *validator, amount *big.Int) (uint64, error) {
+	if err := checkDelegation(ctx.Block, s.lastTotalPower(), s.params(), v, amount); err != nil {
+		return 0, err
+	}
+	if err := transfer(s.State, ctx.Address, StagedEscrow, amount); err != nil {
+		return 0, err
+	}
+	return stage(ctx, s, stagedOperation{kind: stagedDelegate, delegator: ctx.Caller, validator: op, amount: amount})
 }
 
 // undelegateCall stages undelegating shares of the caller's delegation.

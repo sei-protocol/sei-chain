@@ -22,6 +22,8 @@ const (
 	KindCoins
 	// KindInt is an integer.
 	KindInt
+	// KindBool is a boolean, 1 for true and 0 for false.
+	KindBool
 )
 
 // valueKind is how a param's value is stored and ABI-encoded: its unit,
@@ -38,6 +40,7 @@ var (
 	coinsKind    = valueKind{kind: KindCoins, solType: "uint256", bits: 256}
 	intKind      = valueKind{kind: KindInt, solType: "uint256", bits: 256}
 	uint32Kind   = valueKind{kind: KindInt, solType: "uint32", bits: 32}
+	boolKind     = valueKind{kind: KindBool, solType: "bool", bits: 1}
 )
 
 // param is one declared param.
@@ -166,7 +169,8 @@ func (p param) decode(value []byte) (*big.Int, error) {
 // bytesOf returns the bytes of word that p occupies.
 func (p param) bytesOf(word []byte) []byte {
 	end := len(word) - p.at.offset
-	return word[end-p.kind.bits/8 : end]
+	// A bool's one bit takes a whole byte.
+	return word[end-(p.kind.bits+7)/8 : end]
 }
 
 // validate checks that v holds every param of ss, each fitting its kind, and

@@ -53,7 +53,7 @@ type lookupRequest struct {
 	reply chan bool
 }
 
-// boundsRequest asks the loop for the durable watermark, the deletion watermark and the first key.
+// boundsRequest asks the loop for the store's watermarks, first key and key count.
 type boundsRequest struct {
 	// Receives the answer.
 	reply chan storeBounds
@@ -75,6 +75,9 @@ type storeBounds struct {
 
 	// One above the highest key the store has accepted.
 	nextKey uint64
+
+	// The number of keys in the store.
+	keyCount uint64
 }
 
 // iteratorRequest asks the loop for the store's key topology.

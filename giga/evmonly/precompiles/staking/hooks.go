@@ -12,9 +12,10 @@ import (
 // delegations and validators, at the points x/staking's StakingHooks are
 // called. A hook must not fail: an error it returns, or a state access it
 // fails, fails the block that called it, which halts the chain. At genesis, its
-// error fails the genesis write.
+// error fails the genesis write, and in a call, the call.
 type Hooks interface {
 	AfterValidatorCreated(block precompiles.BlockContext, state precompiles.State, validator common.Address) error
+	BeforeValidatorModified(block precompiles.BlockContext, state precompiles.State, validator common.Address) error
 	BeforeDelegationCreated(block precompiles.BlockContext, state precompiles.State, delegator, validator common.Address) error
 	BeforeDelegationSharesModified(block precompiles.BlockContext, state precompiles.State, delegator, validator common.Address) error
 	BeforeDelegationRemoved(block precompiles.BlockContext, state precompiles.State, delegator, validator common.Address) error
@@ -30,6 +31,10 @@ type NoHooks struct{}
 var _ Hooks = NoHooks{}
 
 func (NoHooks) AfterValidatorCreated(precompiles.BlockContext, precompiles.State, common.Address) error {
+	return nil
+}
+
+func (NoHooks) BeforeValidatorModified(precompiles.BlockContext, precompiles.State, common.Address) error {
 	return nil
 }
 
@@ -101,6 +106,10 @@ func (r recordingHooks) record(name string, err error) error {
 
 func (r recordingHooks) AfterValidatorCreated(block precompiles.BlockContext, state precompiles.State, validator common.Address) error {
 	return r.record("AfterValidatorCreated", r.hooks.AfterValidatorCreated(block, state, validator))
+}
+
+func (r recordingHooks) BeforeValidatorModified(block precompiles.BlockContext, state precompiles.State, validator common.Address) error {
+	return r.record("BeforeValidatorModified", r.hooks.BeforeValidatorModified(block, state, validator))
 }
 
 func (r recordingHooks) BeforeDelegationCreated(block precompiles.BlockContext, state precompiles.State, delegator, validator common.Address) error {

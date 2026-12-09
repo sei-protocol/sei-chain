@@ -37,6 +37,7 @@ contract StakingStorage {
         bytes32 consensusPubkey; // ed25519
         bool jailed;
         uint8 status; // 1=Unbonded, 2=Unbonding, 3=Bonded
+        bool unranked; // not in validatorsByPower
         uint256 tokens;
         uint256 delegatorShares;
         Description description;
@@ -124,6 +125,13 @@ contract StakingStorage {
         uint64 redelegationsIn; // redelegated to this delegation's validator
     }
 
+    /// @dev A commission rate an editValidator call set, which takes effect at
+    /// the end of the epoch after the one the call was made in.
+    struct PendingCommission {
+        uint256 rate;
+        uint64 epoch; // the epoch it takes effect at the end of
+    }
+
     /// @dev ParamsStorage.Staking's members.
     struct Params {
         uint64 unbondingTime;
@@ -143,7 +151,7 @@ contract StakingStorage {
     mapping(address => Validator) internal validators; // 0x21: operator =>
     AddressSet internal validatorSet; // every operator in validators
     mapping(bytes32 => address) internal validatorsByConsensusPubkey; // 0x22, keyed by the key itself: consensusPubkey => operator
-    address[] internal validatorsByPower; // 0x23: unjailed operators, descending by power, ties to the lower address
+    address[] internal validatorsByPower; // 0x23: every operator not unranked, at most 200, descending by power, ties to the lower address
 
     mapping(address => mapping(address => Delegation)) internal delegations; // 0x31: delegator => validator =>
     mapping(address => AddressSet) internal delegationsByDelegator; // delegator => validators
@@ -168,7 +176,7 @@ contract StakingStorage {
     mapping(uint64 => StagedOperation) internal stagedQueue; // index =>
     mapping(address => mapping(address => StagedDelegation)) internal stagedDelegations; // delegator => validator =>
     mapping(address => uint64) internal stagedInbound; // validator => staged delegates and redelegates to it
-    uint64 internal stagedWork; // units of work staged during the current epoch: one per delegation an operation changes
+    uint64 internal stagedWork; // units of work staged during the current epoch: one per delegation an operation changes, and one per commission rate change
 
     /// @dev ParamsStorage.staking as of the latest epoch's end, or as genesis
     /// wrote it before any.
@@ -179,4 +187,9 @@ contract StakingStorage {
     bool internal migrating;
     bytes internal migrationCursor; // last V2 store key copied
     bytes[] internal migrationFailures; // V2 store keys that could not be copied
+
+    /// @dev Commission rate changes wait here from the editValidator call until
+    /// the end of the next epoch. An operator has at most one.
+    AddressSet internal pendingCommissionSet; // every operator with a pending commission rate change
+    mapping(address => PendingCommission) internal pendingCommissions; // operator =>
 }
