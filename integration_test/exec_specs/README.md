@@ -119,8 +119,7 @@ execution defects.
 
 ## CI
 
-The jobs run after changes reach `main`, and on pull requests that change
-`integration_test/exec_specs/` or the workflow itself:
+The jobs run only after changes reach `main`:
 
 - Transaction and RLP fixtures run together on one standard runner.
 - Regular execution-spec vectors are distributed over eight independent
@@ -135,8 +134,6 @@ The jobs run after changes reach `main`, and on pull requests that change
 JUnit reports are uploaded per EEST partition and summarized in the workflow
 run. Transaction/RLP results are printed directly in their job log.
 
-Other pull requests do not run it, so it is not a general pull-request gate.
-Failures remain visible as failed workflow runs instead of being converted into
-green results. Pull-request runs read the image build cache but only `main`
-pushes write it, and a newer push to the same pull request cancels the older
-run.
+The workflow runs only after changes reach `main`, so it is not a pull-request
+gate. Failures remain visible as failed post-merge workflow runs instead of
+being converted into green results.

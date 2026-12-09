@@ -4,16 +4,10 @@ on:
   push:
     branches:
       - main
-  pull_request:
-    branches:
-      - main
-    paths:
-      - integration_test/exec_specs/**
-      - .github/workflows/execution-specs.yml
 
 concurrency:
   group: execution-specs-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -107,7 +101,7 @@ jobs:
           tags: sei-chain/localnode
           labels: sei-chain.ci-run-id=${{ github.run_id }}
           cache-from: type=registry,ref=${{ env.GHCR_LOCALNODE }}:cache
-          cache-to: ${{ github.event_name == 'push' && format('type=registry,ref={0}:cache,mode=max', env.GHCR_LOCALNODE) || '' }}
+          cache-to: type=registry,ref=${{ env.GHCR_LOCALNODE }}:cache,mode=max
       - name: Build rpcnode image
         uses: docker/build-push-action@v6
         with:
@@ -119,7 +113,7 @@ jobs:
           tags: sei-chain/rpcnode
           labels: sei-chain.ci-run-id=${{ github.run_id }}
           cache-from: type=registry,ref=${{ env.GHCR_RPCNODE }}:cache
-          cache-to: ${{ github.event_name == 'push' && format('type=registry,ref={0}:cache,mode=max', env.GHCR_RPCNODE) || '' }}
+          cache-to: type=registry,ref=${{ env.GHCR_RPCNODE }}:cache,mode=max
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
