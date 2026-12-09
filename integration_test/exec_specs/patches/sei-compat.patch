@@ -1,5 +1,5 @@
 diff --git a/packages/testing/src/execution_testing/cli/pytest_commands/plugins/execute/pre_alloc.py b/packages/testing/src/execution_testing/cli/pytest_commands/plugins/execute/pre_alloc.py
-index 45ab14ec8..fa1f4e503 100644
+index 45ab14e..4ac0965 100644
 --- a/packages/testing/src/execution_testing/cli/pytest_commands/plugins/execute/pre_alloc.py
 +++ b/packages/testing/src/execution_testing/cli/pytest_commands/plugins/execute/pre_alloc.py
 @@ -70,6 +70,17 @@ def pytest_addoption(parser: pytest.Parser) -> None:
@@ -144,6 +144,30 @@ index 45ab14ec8..fa1f4e503 100644
          node_id=request.node.nodeid,
          address_stubs=address_stubs,
          funding_gas_limit=sender_fund_refund_gas_limit,
+diff --git a/packages/testing/src/execution_testing/cli/pytest_commands/plugins/forks/forks.py b/packages/testing/src/execution_testing/cli/pytest_commands/plugins/forks/forks.py
+index df04e8d..6be7bcd 100644
+--- a/packages/testing/src/execution_testing/cli/pytest_commands/plugins/forks/forks.py
++++ b/packages/testing/src/execution_testing/cli/pytest_commands/plugins/forks/forks.py
+@@ -1089,6 +1089,19 @@ class ValidBefore(ValidityMarker, mutually_exclusive=[ValidUntil]):
+         resulting_set: Set[Fork | TransitionFork] = set()
+         for fork in forks:
+             resulting_set |= {f for f in ALL_FORKS if f < fork}
++        # Sei: an EIP argument also admits any non-BPO fork that does not
++        # enable that EIP, such as SeiAmsterdam, which is not an ancestor
++        # of the upstream fork that enables it.
++        for fork_eip in ForkEIPSetAdapter.validate_python(fork_args):
++            if fork_eip.is_transition_fork or not fork_eip.is_eip():
++                continue
++            resulting_set |= {
++                f
++                for f in ALL_FORKS
++                if not f.bpo_fork()
++                and not f.is_eip_enabled(fork_eip.eip())
++                and not any(f >= e for e in fork_eip.enabling_forks())
++            }
+         return resulting_set
+ 
+ 
 diff --git a/packages/testing/src/execution_testing/execution/transaction_post.py b/packages/testing/src/execution_testing/execution/transaction_post.py
 index d76768d..ae08b99 100644
 --- a/packages/testing/src/execution_testing/execution/transaction_post.py
@@ -319,8 +343,57 @@ index d76768d..ae08b99 100644
  
          return ExecuteResult(
              benchmark_gas_used=benchmark_gas_used,
+diff --git a/packages/testing/src/execution_testing/forks/__init__.py b/packages/testing/src/execution_testing/forks/__init__.py
+index 95f54ab..8b6614e 100644
+--- a/packages/testing/src/execution_testing/forks/__init__.py
++++ b/packages/testing/src/execution_testing/forks/__init__.py
+@@ -26,6 +26,7 @@ from .forks.forks import (
+     Shanghai,
+     SpuriousDragon,
+     TangerineWhistle,
++    SeiAmsterdam,
+ )
+ from .forks.transition import (
+     BerlinToLondonAt5,
+@@ -91,6 +92,7 @@ __all__ = [
+     "TransitionForkOrNoneAdapter",
+     "RefundTypes",
+     "Amsterdam",
++    "SeiAmsterdam",
+     "ArrowGlacier",
+     "Berlin",
+     "BerlinToLondonAt5",
+diff --git a/packages/testing/src/execution_testing/forks/forks/forks.py b/packages/testing/src/execution_testing/forks/forks/forks.py
+index d30f8fd..6a5cd23 100644
+--- a/packages/testing/src/execution_testing/forks/forks/forks.py
++++ b/packages/testing/src/execution_testing/forks/forks/forks.py
+@@ -37,6 +37,7 @@ from ..base_fork import (
+ from ..gas_costs import BASE, HIGH, LOW, MID, VERY_LOW, GasCosts
+ from . import eips
+ from .eips.amsterdam import AmsterdamEIPs
++from .eips.amsterdam import eip_7708, eip_7954, eip_8024, eip_8246
+ from .helpers import ceiling_division
+ 
+ 
+@@ -1642,3 +1643,16 @@ class Amsterdam(
+         limit.
+         """
+         return True
++
++
++class SeiAmsterdam(
++    eip_8246.EIP8246,
++    eip_8024.EIP8024,
++    eip_7954.EIP7954,
++    eip_7708.EIP7708,
++    Osaka,
++    deployed=False,
++):
++    """Sei chain: Osaka plus the Amsterdam EIPs Sei activates at v6.9."""
++
++    pass
 diff --git a/packages/testing/src/execution_testing/rpc/rpc.py b/packages/testing/src/execution_testing/rpc/rpc.py
-index 58cfb1403..57b8266df 100644
+index 58cfb14..57b8266 100644
 --- a/packages/testing/src/execution_testing/rpc/rpc.py
 +++ b/packages/testing/src/execution_testing/rpc/rpc.py
 @@ -797,6 +797,7 @@ class EthRPC(BaseRPC):
@@ -384,7 +457,7 @@ index 58cfb1403..57b8266df 100644
          return results
  
      def get_transaction_receipt(
-@@ -1023,6 +1049,14 @@ class EthRPC(BaseRPC):
+@@ -1023,6 +1054,14 @@ class EthRPC(BaseRPC):
          if not transactions:
              return []
  
@@ -399,8 +472,33 @@ index 58cfb1403..57b8266df 100644
          calls = [
              RPCCall(
                  method="sendRawTransaction",
+diff --git a/packages/testing/src/execution_testing/tools/tools_code/generators.py b/packages/testing/src/execution_testing/tools/tools_code/generators.py
+index 0ccad4b..a3e4c96 100644
+--- a/packages/testing/src/execution_testing/tools/tools_code/generators.py
++++ b/packages/testing/src/execution_testing/tools/tools_code/generators.py
+@@ -68,10 +68,16 @@ class Initcode(Bytecode):
+ 
+         # PUSH1: initcode_length=9 + push_length_size + initcode_prefix_bytes
+         no_prefix_length = 0x09 + push_length_size
+-        assert no_prefix_length + len(initcode_prefix) <= 0xFF, (
+-            "initcode prefix too long"
+-        )
+-        initcode += Op.PUSH1(no_prefix_length + len(initcode_prefix))
++        # Sei: a long prefix, such as the SSTOREs that seed a remotely
++        # deployed contract's storage, needs a PUSH2 offset.
++        if no_prefix_length + len(initcode_prefix) <= 0xFF:
++            initcode += Op.PUSH1(no_prefix_length + len(initcode_prefix))
++        else:
++            no_prefix_length += 1
++            assert no_prefix_length + len(initcode_prefix) <= 0xFFFF, (
++                "initcode prefix too long"
++            )
++            initcode += Op.PUSH2(no_prefix_length + len(initcode_prefix))
+ 
+         # DUP3
+         initcode += Op.DUP3
 diff --git a/tests/cancun/eip6780_selfdestruct/test_selfdestruct.py b/tests/cancun/eip6780_selfdestruct/test_selfdestruct.py
-index a78ddccb..d3fc920b 100644
+index a78ddcc..d3fc920 100644
 --- a/tests/cancun/eip6780_selfdestruct/test_selfdestruct.py
 +++ b/tests/cancun/eip6780_selfdestruct/test_selfdestruct.py
 @@ -1002,7 +1002,7 @@ def test_selfdestruct_pre_existing(
@@ -492,6 +590,32 @@ index fa31ff1..37b5038 100644
  def test_static_raw_call_gas_ask(
      state_test: StateTestFiller,
      pre: Alloc,
+diff --git a/tests/prague/eip7702_set_code_tx/test_set_code_txs.py b/tests/prague/eip7702_set_code_tx/test_set_code_txs.py
+index a4f0a68..524a4fc 100644
+--- a/tests/prague/eip7702_set_code_tx/test_set_code_txs.py
++++ b/tests/prague/eip7702_set_code_tx/test_set_code_txs.py
+@@ -3412,8 +3412,8 @@ def test_eoa_tx_after_set_code(
+                     sender=auth_signer,
+                     to=auth_signer,
+                     value=0,
+-                    max_fee_per_gas=1_000,
+-                    max_priority_fee_per_gas=1_000,
++                    max_fee_per_gas=2_000_000_000,
++                    max_priority_fee_per_gas=2_000_000_000,
+                 )
+             )
+         case 3:
+@@ -3423,8 +3423,8 @@ def test_eoa_tx_after_set_code(
+                     sender=auth_signer,
+                     to=auth_signer,
+                     value=0,
+-                    max_fee_per_gas=1_000,
+-                    max_priority_fee_per_gas=1_000,
++                    max_fee_per_gas=2_000_000_000,
++                    max_priority_fee_per_gas=2_000_000_000,
+                     max_fee_per_blob_gas=fork.min_base_fee_per_blob_gas() * 10,
+                     blob_versioned_hashes=add_kzg_version(
+                         [Hash(1)],
 diff --git a/tests/tangerine_whistle/eip150_operation_gas_costs/test_eip150_selfdestruct.py b/tests/tangerine_whistle/eip150_operation_gas_costs/test_eip150_selfdestruct.py
 index b91b57d..23e3d02 100644
 --- a/tests/tangerine_whistle/eip150_operation_gas_costs/test_eip150_selfdestruct.py
@@ -536,29 +660,3 @@ index b91b57d..23e3d02 100644
      gas_limit = 100_000
      tx = Transaction(
          sender=alice,
-diff --git a/tests/prague/eip7702_set_code_tx/test_set_code_txs.py b/tests/prague/eip7702_set_code_tx/test_set_code_txs.py
-index a4f0a681b..524a4fca8 100644
---- a/tests/prague/eip7702_set_code_tx/test_set_code_txs.py
-+++ b/tests/prague/eip7702_set_code_tx/test_set_code_txs.py
-@@ -3412,8 +3412,8 @@ def test_eoa_tx_after_set_code(
-                     sender=auth_signer,
-                     to=auth_signer,
-                     value=0,
--                    max_fee_per_gas=1_000,
--                    max_priority_fee_per_gas=1_000,
-+                    max_fee_per_gas=2_000_000_000,
-+                    max_priority_fee_per_gas=2_000_000_000,
-                 )
-             )
-         case 3:
-@@ -3423,8 +3423,8 @@ def test_eoa_tx_after_set_code(
-                     sender=auth_signer,
-                     to=auth_signer,
-                     value=0,
--                    max_fee_per_gas=1_000,
--                    max_priority_fee_per_gas=1_000,
-+                    max_fee_per_gas=2_000_000_000,
-+                    max_priority_fee_per_gas=2_000_000_000,
-                     max_fee_per_blob_gas=fork.min_base_fee_per_blob_gas() * 10,
-                     blob_versioned_hashes=add_kzg_version(
-                         [Hash(1)],

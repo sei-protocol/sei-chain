@@ -1,9 +1,15 @@
 # Ethereum Execution Specs
 
 This suite runs the upstream Ethereum execution-spec tests against a live,
-local Sei devnet through EEST's remote execution mode. It covers the Osaka
+local Sei devnet through EEST's remote execution mode. It covers the
 transaction, RLP, and state-transition vectors that can be represented on a
-persistent Sei chain.
+persistent Sei chain, for Osaka plus the four Amsterdam EIPs Sei activates
+(EIP-7708, EIP-7954, EIP-8024 and EIP-8246).
+
+The patch defines that rule set as the EEST fork `SeiAmsterdam`, and the suite
+runs with `--fork SeiAmsterdam` (override with `EEST_FORK`). Upstream vectors
+that branch on those EIPs therefore expect Sei's post-state, and the EIP's own
+tests under `tests/amsterdam/` run too.
 
 It also runs the legacy `ethereum/tests` `TransactionTests` and `RLPTests`
 directly through Sei's pinned go-ethereum fork. Those library-level suites are
@@ -64,7 +70,18 @@ as warnings and polling validates the transaction after block inclusion.
 
 Most of `patches/sei-compat.patch` adapts EEST's remote runner: it funds
 ephemeral accounts, submits transactions in order, polls delayed post-state,
-and handles Sei RPC compatibility. The upstream test-body changes are limited
+and handles Sei RPC compatibility. It also changes the framework in three places:
+
+- The `SeiAmsterdam` fork: Osaka plus EIP-7708, EIP-7954, EIP-8024 and
+  EIP-8246.
+- `valid_before("EIP<n>")` also admits a fork that does not enable EIP-n even
+  when it is not an ancestor of the upstream fork that does, so SeiAmsterdam
+  keeps vectors such as those marked `valid_before("EIP8037")`.
+- `Initcode` uses a `PUSH2` copy offset when its prefix is longer than a
+  `PUSH1` can address. The remote allocator seeds a contract's storage with
+  an `SSTORE` prefix, which exceeds 255 bytes for several hundred slots.
+
+The upstream test-body changes are limited
 to cases that cannot otherwise execute faithfully against a live Sei chain:
 
 - `test_chainid.py` and `test_eip150_selfdestruct.py` use the devnet gas price
@@ -86,18 +103,24 @@ pinned EEST revision.
 
 ## Known Sei deviations
 
-- `eip7623-admission` and `eip7623-floor-data-gas` are tracked by
-  [#4068](https://github.com/sei-protocol/sei-chain/issues/4068).
-- `eip6780-repeated-selfdestruct` is tracked by
-  [#4069](https://github.com/sei-protocol/sei-chain/issues/4069).
+- `eip7623-admission` and `eip7623-floor-data-gas`: Sei admission checks
+  intrinsic gas but not the EIP-7623 calldata floor, so a transaction below
+  the floor is accepted rather than rejected
+  ([#4068](https://github.com/sei-protocol/sei-chain/issues/4068)).
+- `pre-eip7954-code-size`: a ported vector hard-codes the 24 KiB code limit
+  that EIP-7954 raises to 64 KiB.
+- `eip7954-initcode-floor-fixture`: an upstream fixture asserts the calldata
+  floor never exceeds intrinsic gas, which 128 KiB of non-zero initcode breaks.
 
-Other exclusions in `plugin/eest_plugin.py` and `config/osaka-ignores.list`
-describe persistent-chain or genesis-configuration limitations rather than
-known execution defects.
+Other exclusions in `plugin/eest_plugin.py`, `config/osaka-ignores.list` and
+`config/remote-exclusions.list` describe persistent-chain,
+genesis-configuration or admission-size limitations rather than known
+execution defects.
 
 ## CI
 
-The jobs run only after changes reach `main`:
+The jobs run after changes reach `main`, and on pull requests that change
+`integration_test/exec_specs/` or the workflow itself:
 
 - Transaction and RLP fixtures run together on one standard runner.
 - Regular execution-spec vectors are distributed over eight independent
@@ -112,6 +135,8 @@ The jobs run only after changes reach `main`:
 JUnit reports are uploaded per EEST partition and summarized in the workflow
 run. Transaction/RLP results are printed directly in their job log.
 
-The workflow runs only after changes reach `main`, so it is not a pull-request
-gate. Failures remain visible as failed post-merge workflow runs instead of
-being converted into green results.
+Other pull requests do not run it, so it is not a general pull-request gate.
+Failures remain visible as failed workflow runs instead of being converted into
+green results. Pull-request runs read the image build cache but only `main`
+pushes write it, and a newer push to the same pull request cancels the older
+run.

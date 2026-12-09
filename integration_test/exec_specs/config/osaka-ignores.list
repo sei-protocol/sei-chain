@@ -26,3 +26,9 @@ tests/osaka/eip7918_blob_reserve_price
 
 # Block size is bounded by Sei consensus, not an RLP size check.
 tests/osaka/eip7934_block_rlp_limit
+
+# Fork-transition vectors need the chain to cross the activation boundary
+# during the run; a live chain is already past it.
+tests/amsterdam/eip7708_eth_transfer_logs/test_fork_transition.py
+tests/amsterdam/eip7954_increase_max_contract_size/test_fork_transition.py
+tests/amsterdam/eip8024_dupn_swapn_exchange/test_fork_transition.py
