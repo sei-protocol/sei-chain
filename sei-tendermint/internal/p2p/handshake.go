@@ -149,6 +149,15 @@ func handshake(
 				return nil, fmt.Errorf("handshakeMsg.SelfAddr.NodeID = %v, want %v", got, want)
 			}
 		}
+		// Runs before the expected-peer checks, so that the node reached refuses a peer of
+		// another chain with ErrWrongChainID and not with a key mismatch.
+		if err := verifyGigaHandshake(spec, sc.Challenge(), msg.Giga); err != nil {
+			// The peer reads the chain ID of this node only if the message is sent before the
+			// connection closes, and otherwise reports EOF instead of the wrong chain ID. A failed
+			// Join means that the write failed or ctx ended, and the handshake fails either way.
+			_, _ = written.Join(ctx)
+			return nil, err
+		}
 		if giga, ok := msg.Giga.Get(); ok {
 			// Only the node reached checks the claim. A dialer checks the key it proved
 			// against its expectation in dialAndRunConn, after this handshake returns.
@@ -162,13 +171,6 @@ func handshake(
 					return nil, err
 				}
 			}
-		}
-		if err := verifyGigaHandshake(spec, sc.Challenge(), msg.Giga); err != nil {
-			// The peer reads the chain ID of this node only if the message is sent before the
-			// connection closes, and otherwise reports EOF instead of the wrong chain ID. A failed
-			// Join means that the write failed or ctx ended, and the handshake fails either way.
-			_, _ = written.Join(ctx)
-			return nil, err
 		}
 		if len(msg.PexAddrs) > MaxPexAddrs {
 			return nil, fmt.Errorf("len(handshakeMsg.PexAddrs) = %v, want <= %v", len(msg.PexAddrs), MaxPexAddrs)

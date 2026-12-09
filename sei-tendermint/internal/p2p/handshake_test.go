@@ -375,6 +375,35 @@ func TestHandshakeRefusesUnexpectedValidator(t *testing.T) {
 	}
 }
 
+// The node reached refuses a dialer of another chain with ErrWrongChainID, also when the dialer
+// expects another node or another validator there.
+func TestHandshakeChecksTheChainIDBeforeTheExpectedPeer(t *testing.T) {
+	rng := utils.TestRng()
+	reached, dialer, other := makeKey(rng), makeKey(rng), makeKey(rng)
+	validatorKey, otherValidator := atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)
+	for name, dialerSpec := range map[string]gigaHandshakeSpec{
+		"other node key": {ChainID: atypes.OtherTestChainID, ExpectedNodeKey: utils.Some(other.Public())},
+		"other validator": {
+			ChainID:           atypes.OtherTestChainID,
+			ExpectedNodeKey:   utils.Some(reached.Public()),
+			ExpectedValidator: utils.Some(otherValidator.Public()),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := handshakeAgainst(t,
+				handshakeSpec{
+					NodeKey:  reached,
+					IsServer: true,
+					Giga:     utils.Some(gigaHandshakeSpec{ChainID: atypes.TestChainID, ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
+				},
+				func(ctx context.Context, sc *conn.SecretConnection) error {
+					return writeHandshake(ctx, sc, handshakeSpec{NodeKey: dialer, Giga: utils.Some(dialerSpec)}, utils.None[*atypes.Signed[atypes.Challenge]]())
+				})
+			atypes.RequireWrongChainID(t, err, atypes.OtherTestChainID, atypes.TestChainID)
+		})
+	}
+}
+
 func TestHandshakeValidatorLoopback(t *testing.T) {
 	t.Run("accepted", func(t *testing.T) {
 		rng := utils.TestRng()
