@@ -267,9 +267,10 @@ func TestRecoveryRejectsAnAppQCOfAnotherChain(t *testing.T) {
 	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
 	store := newTestStore(t)
 	writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
-	appProposal := types.NewAppProposal(other, qc.QC().View(), types.GenAppHash(rng))
-	require.NoError(t, store.WriteAppProposal(appProposal))
-	require.NoError(t, store.WriteAppQC(t.Context(), TestAppQC(keys, appProposal)))
+	appHash := types.GenAppHash(rng)
+	require.NoError(t, store.WriteAppProposal(types.NewAppProposal(types.TestChainID, qc.QC().View(), appHash)))
+	// Only the AppQC names the other chain, so the restore of the AppProposal passes and the AppQC fails.
+	require.NoError(t, store.WriteAppQC(t.Context(), TestAppQC(keys, types.NewAppProposal(other, qc.QC().View(), appHash))))
 	require.NoError(t, store.Flush())
 	_, err := NewState(&Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	types.RequireWrongChainID(t, err, other, types.TestChainID)
