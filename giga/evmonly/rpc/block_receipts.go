@@ -3,7 +3,6 @@ package rpc
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
@@ -37,7 +36,7 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	}
 	// Checked after the read, so a retention floor that rose during it is caught too.
 	if earliest, _ := indexedRange(ctx, api.backend, api.store); height < earliest {
-		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d; earliest available block is %d", errBlockReceiptsPruned, height, earliest))
+		return nil, prunedError(errBlockReceiptsPruned, height, earliest)
 	}
 	blockHash := block.Hash
 	receipts := make([]map[string]any, len(records))

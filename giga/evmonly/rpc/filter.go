@@ -68,12 +68,16 @@ func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria
 	budget := logfilter.NewLogBudget(maxLogsPerQuery, logfilter.DefaultMaxLogBytes)
 	logs, err := api.store.FilterLogs(receiptContext(logfilter.WithStrictTopicCount(ctx)), fromBlock, toBlock, crit, budget)
 	if err != nil {
-		return nil, fmt.Errorf("filter logs: %w", err)
+		err = fmt.Errorf("filter logs: %w", err)
+		if exceedsLogCaps(err) {
+			return nil, rpcerr.LimitExceeded(err)
+		}
+		return nil, err
 	}
 	// The store clamps to the retention floor it sees at read time. A floor
 	// that rose since resolveLogRange means the answer covers less than asked.
 	if floor := api.store.EarliestVersion(); floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
-		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d; earliest available block is %d", errLogRangePruned, fromBlock, floor))
+		return nil, prunedError(errLogRangePruned, fromBlock, uint64(floor)) //nolint:gosec // floor is positive
 	}
 	if err := api.normalizeLogs(ctx, logs); err != nil {
 		return nil, err
@@ -98,36 +102,22 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 		}
 		height := uint64(block.Height)
 		earliest, latest := indexedRange(ctx, api.backend, api.store)
-		// A block the node holds but has not executed yet is above the committed head; it is not
-		// yet indexed rather than out of range.
-		head := max(height, utils.Clamp[uint64](committedHead(ctx, api.backend)))
-		return height, height, checkIndexed(height, height, earliest, latest, head)
+		return height, height, checkIndexed(height, height, earliest, latest)
 	}
 
 	earliest, latest := indexedRange(ctx, api.backend, api.store)
-	head := utils.Clamp[uint64](committedHead(ctx, api.backend))
-	fromBlock, _, err := resolveLogBound(crit.FromBlock, earliest, latest)
+	fromBlock, err := resolveLogBound(crit.FromBlock, earliest, latest)
 	if err != nil {
 		return 0, 0, err
 	}
-	toBlock, toKind, err := resolveLogBound(crit.ToBlock, earliest, latest)
+	toBlock, err := resolveLogBound(crit.ToBlock, earliest, latest)
 	if err != nil {
 		return 0, 0, err
 	}
 	if fromBlock > toBlock {
-		return 0, 0, invertedRangeError(fromBlock, latest, head, toKind == headBlock)
+		return 0, 0, rpcerr.InvalidParams(errLogRangeInverted)
 	}
-	return fromBlock, toBlock, checkIndexed(fromBlock, toBlock, earliest, latest, head)
-}
-
-// invertedRangeError returns the error for a fromBlock above toBlock: a resource unavailable error
-// when toBlock follows the indexed head and fromBlock is committed but not yet indexed, and an
-// invalid params error otherwise.
-func invertedRangeError(fromBlock, latest, head uint64, toFollowsHead bool) error {
-	if toFollowsHead && fromBlock <= head {
-		return rpcerr.ResourceUnavailable(notIndexedError(fromBlock, latest))
-	}
-	return rpcerr.InvalidParams(errLogRangeInverted)
+	return fromBlock, toBlock, checkIndexed(fromBlock, toBlock, earliest, latest)
 }
 
 // indexedRange returns the inclusive height range the receipt store can
@@ -142,42 +132,38 @@ func indexedRange(ctx context.Context, backend Backend, store receiptdb.GigaRece
 	return earliest, utils.Clamp[uint64](latest)
 }
 
-// checkIndexed reports whether [fromBlock, toBlock] lies within [earliest, latest], naming the
-// offending bound otherwise. A pruned fromBlock and a toBlock not yet indexed are a resource
-// unavailable error, and a toBlock above head is an invalid params error.
-func checkIndexed(fromBlock, toBlock, earliest, latest, head uint64) error {
+// checkIndexed reports whether [fromBlock, toBlock] lies within [earliest, latest]: a resource
+// unavailable error for a pruned fromBlock, and an invalid params error for a toBlock above latest.
+func checkIndexed(fromBlock, toBlock, earliest, latest uint64) error {
 	if fromBlock < earliest {
-		return rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d; earliest available block is %d", errLogRangePruned, fromBlock, earliest))
+		return prunedError(errLogRangePruned, fromBlock, earliest)
 	}
 	if toBlock > latest {
-		if toBlock > head {
-			return rpcerr.InvalidParams(notIndexedError(toBlock, latest))
-		}
-		return rpcerr.ResourceUnavailable(notIndexedError(toBlock, latest))
+		return rpcerr.InvalidParams(fmt.Errorf("%w: block %d; latest indexed block is %d", errLogRangeNotIndexed, toBlock, latest))
 	}
 	return nil
 }
 
-// notIndexedError reports block as past latest, the last block the receipt store has indexed.
-func notIndexedError(block, latest uint64) error {
-	return fmt.Errorf("%w: block %d; latest indexed block is %d", errLogRangeNotIndexed, block, latest)
+// prunedError returns a resource unavailable error reporting block, below earliest, as pruned, with
+// sentinel naming what was pruned.
+func prunedError(sentinel error, block, earliest uint64) error {
+	return rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d; earliest available block is %d", sentinel, block, earliest))
 }
 
-// resolveLogBound maps a filter bound to a height, and returns what the bound names: an omitted
-// bound or a head tag is latest, earliest and 0x0 are the retention floor, and a height passes
-// through.
-func resolveLogBound(bound *big.Int, earliest, latest uint64) (uint64, blockNumberKind, error) {
+// resolveLogBound maps a filter bound to a height: an omitted bound or a head tag is latest,
+// earliest and 0x0 are the retention floor, and a height passes through.
+func resolveLogBound(bound *big.Int, earliest, latest uint64) (uint64, error) {
 	kind, err := classifyFilterBound(bound)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 	switch kind {
 	case headBlock:
-		return latest, kind, nil
+		return latest, nil
 	case earliestBlock:
-		return earliest, kind, nil
+		return earliest, nil
 	}
-	return bound.Uint64(), kind, nil
+	return bound.Uint64(), nil
 }
 
 // normalizeLogs completes the fields the receipt store cannot fill: BlockHash

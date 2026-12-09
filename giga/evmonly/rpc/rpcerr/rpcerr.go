@@ -12,16 +12,12 @@ import (
 
 // Error codes defined by JSON-RPC 2.0.
 const (
-	// CodeParseError reports a request that is not valid JSON.
-	CodeParseError = -32700
 	// CodeInvalidRequest reports a request that is not a valid JSON-RPC request.
 	CodeInvalidRequest = -32600
 	// CodeMethodNotFound reports a method the server does not serve.
 	CodeMethodNotFound = -32601
 	// CodeInvalidParams reports parameters the method cannot accept.
 	CodeInvalidParams = -32602
-	// CodeInternalError reports a failure inside the server.
-	CodeInternalError = -32603
 )
 
 // Error codes defined by EIP-1474, and code 3 for a reverted EVM call.
@@ -35,8 +31,6 @@ const (
 	CodeResourceUnavailable = -32002
 	// CodeTransactionRejected reports a transaction the node refused to accept.
 	CodeTransactionRejected = -32003
-	// CodeMethodNotSupported reports a method the node does not support.
-	CodeMethodNotSupported = -32004
 	// CodeLimitExceeded reports a request exceeding a limit of the node; it may succeed when retried.
 	CodeLimitExceeded = -32005
 	// CodeExecutionReverted reports an EVM call that reverted, with the revert data as error data.

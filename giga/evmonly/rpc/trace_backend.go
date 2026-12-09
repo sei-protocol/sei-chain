@@ -197,7 +197,7 @@ func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) (
 	}
 	// Checked after the read, so a retention floor that rose during it is caught too.
 	if earliest, _ := indexedRange(ctx, b.backend, b.blocks.store); height < earliest {
-		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d; earliest available block is %d", errTraceBlockPruned, height, earliest))
+		return nil, prunedError(errTraceBlockPruned, height, earliest)
 	}
 	txs := make([]*ethtypes.Transaction, 0, len(records))
 	for _, record := range records {

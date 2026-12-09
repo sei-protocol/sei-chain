@@ -12,13 +12,16 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/txpool"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -58,14 +61,12 @@ func dialStore(t *testing.T, backend Backend, store receiptdb.GigaReceiptStore, 
 }
 
 func TestLogErrorCodesOnTheWire(t *testing.T) {
-	// Receipts are indexed through block 9, the committed head is 12, and the node holds block 13.
+	// Receipts are indexed through block 9, the head the RPC serves, and pruned below block 6.
 	store := filterFixtureStore(t)
 	require.NoError(t, store.PruneHistory(6))
 	limits := noRPCLimits
 	limits.MaxFilters = 2
-	backend := filterFixtureBackend(t, 13)
-	backend.blockNumber = func() uint64 { return 12 }
-	client := dialStore(t, backend, store, limits)
+	client := dialStore(t, filterFixtureBackend(t, 9), store, limits)
 
 	var blockFilter string
 	require.NoError(t, client.CallContext(t.Context(), &blockFilter, "eth_newBlockFilter"))
@@ -74,16 +75,12 @@ func TestLogErrorCodesOnTheWire(t *testing.T) {
 	unknownHash := common.HexToHash("0xdead")
 
 	requireWireCodes(t, client, []wireCase{
-		{name: "toBlock above the head", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x7", "toBlock": "0xd"}}, wantCode: rpcerr.CodeInvalidParams},
-		{name: "fromBlock above the head", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0xd", "toBlock": "0xe"}}, wantCode: rpcerr.CodeInvalidParams},
-		{name: "fromBlock at the head before it is indexed", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0xc"}}, wantCode: rpcerr.CodeResourceUnavailable},
-		{name: "fromBlock not indexed yet", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0xa", "toBlock": "latest"}}, wantCode: rpcerr.CodeResourceUnavailable},
-		{name: "fromBlock after an explicit toBlock", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0xa", "toBlock": "0x9"}}, wantCode: rpcerr.CodeInvalidParams},
-		{name: "executed block not indexed yet", method: "eth_getLogs", params: []any{map[string]any{"blockHash": filterBlockHash(11)}}, wantCode: rpcerr.CodeResourceUnavailable},
-		{name: "held block not executed yet", method: "eth_getLogs", params: []any{map[string]any{"blockHash": filterBlockHash(13)}}, wantCode: rpcerr.CodeResourceUnavailable},
-		{name: "pruned fromBlock and toBlock above the head", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x5", "toBlock": "0xd"}}, wantCode: rpcerr.CodeResourceUnavailable},
-		{name: "toBlock not indexed yet", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x7", "toBlock": "0xb"}}, wantCode: rpcerr.CodeResourceUnavailable},
+		{name: "toBlock above the head", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x7", "toBlock": "0xa"}}, wantCode: rpcerr.CodeInvalidParams},
+		{name: "fromBlock above the head", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0xa"}}, wantCode: rpcerr.CodeInvalidParams},
+		{name: "fromBlock after toBlock", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x8", "toBlock": "0x7"}}, wantCode: rpcerr.CodeInvalidParams},
 		{name: "pruned fromBlock", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x5", "toBlock": "0x8"}}, wantCode: rpcerr.CodeResourceUnavailable},
+		{name: "pruned fromBlock and toBlock above the head", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x5", "toBlock": "0xa"}}, wantCode: rpcerr.CodeResourceUnavailable},
+		{name: "pruned blockHash", method: "eth_getLogs", params: []any{map[string]any{"blockHash": filterBlockHash(5)}}, wantCode: rpcerr.CodeResourceUnavailable},
 		{name: "unknown blockHash", method: "eth_getLogs", params: []any{map[string]any{"blockHash": unknownHash}}, wantCode: rpcerr.CodeResourceNotFound},
 		{name: "filter with a pruned fromBlock", method: "eth_newFilter", params: []any{map[string]any{"fromBlock": "0x5"}}, wantCode: rpcerr.CodeResourceUnavailable},
 		{name: "unknown filter", method: "eth_getFilterChanges", params: []any{"0x1"}, wantCode: rpcerr.CodeResourceNotFound},
@@ -96,6 +93,23 @@ func TestLogErrorCodesOnTheWire(t *testing.T) {
 	requireWireCodes(t, dialStore(t, filterFixtureBackend(t, 5000), wide, noRPCLimits), []wireCase{
 		{name: "range too wide", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x1", "toBlock": "0x7d1"}}, wantCode: rpcerr.CodeLimitExceeded},
 	})
+
+	capped := dialStore(t, filterFixtureBackend(t, 9), cappedReceiptStore{MemoryReceiptStore: filterFixtureStore(t)}, noRPCLimits)
+	var cappedFilter string
+	require.NoError(t, capped.CallContext(t.Context(), &cappedFilter, "eth_newFilter", map[string]any{"fromBlock": "0x8"}))
+	requireWireCodes(t, capped, []wireCase{
+		{name: "logs over the caps", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x1", "toBlock": "0x9"}}, wantCode: rpcerr.CodeLimitExceeded},
+		{name: "filter poll of a block over the caps", method: "eth_getFilterChanges", params: []any{cappedFilter}, wantCode: rpcerr.CodeLimitExceeded},
+	})
+}
+
+// cappedReceiptStore fails every log query on the log count cap.
+type cappedReceiptStore struct {
+	*evmonly.MemoryReceiptStore
+}
+
+func (cappedReceiptStore) FilterLogs(sdk.Context, uint64, uint64, filters.FilterCriteria, *logfilter.LogBudget) ([]*ethtypes.Log, error) {
+	return nil, logfilter.ErrTooManyLogs
 }
 
 func TestBlockAndStateErrorCodesOnTheWire(t *testing.T) {

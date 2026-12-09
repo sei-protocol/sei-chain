@@ -108,7 +108,7 @@ func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria
 	case heightBlock:
 		start = crit.FromBlock.Uint64()
 		if start < earliest {
-			return crit, 0, rpcerr.ResourceUnavailable(fmt.Errorf("%w: fromBlock %d; earliest available block is %d", errLogRangePruned, start, earliest))
+			return crit, 0, prunedError(errLogRangePruned, start, earliest)
 		}
 	}
 	switch toKind {
@@ -162,7 +162,7 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 	logs, end, err := api.logsWithBackoff(ctx, crit, from, to)
 	var oversized *oversizedBlockError
 	if errors.As(err, &oversized) {
-		return nil, oversized.height + 1, err
+		return nil, oversized.height + 1, rpcerr.LimitExceeded(err)
 	}
 	if err != nil {
 		return nil, cursor, err
