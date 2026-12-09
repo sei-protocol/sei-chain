@@ -18,6 +18,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -179,7 +180,7 @@ func makeEVMApplication(
 		return nil, nil, stateSyncStart{}, err
 	}
 	storage, err := openAutobahnStorageManager(
-		ctx, conf.RootDir, conf.Mode, committee, giga.Storage, giga.Archive, giga.DataLake, genDoc, start.seed)
+		ctx, conf.RootDir, conf.Mode, committee, giga.Storage, genDoc, start.seed)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("open Autobahn storage: %w", err)
 	}
@@ -372,7 +373,7 @@ func applyExecutionRuntime(cfg gigaconfig.ExecutionConfig) {
 		return
 	}
 	debug.SetGCPercent(cfg.GCPercent)
-	limit := containerMemoryLimit() / 10 * 8
+	limit := dbutils.ContainerMemoryLimit() / 10 * 8
 	// A limit the operator set through GOMEMLIMIT is only ever lowered, never raised.
 	if limit <= 0 || limit >= debug.SetMemoryLimit(-1) {
 		logger.Info("raised the Go GC target", "gc_percent", cfg.GCPercent)

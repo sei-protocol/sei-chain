@@ -14,11 +14,8 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	seiversion "github.com/sei-protocol/sei-chain/sei-cosmos/version"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
-	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -55,8 +52,6 @@ import (
 // consensus_params.block.max_gas is missing or non-positive. Producer.MaxGasPerBlock
 // must be a positive integer derived from this value; tests assert via errors.Is.
 var ErrGenesisMaxGasInvalid = errors.New("genesis consensus_params.block.max_gas must be > 0")
-
-var errDataLakeOnValidator = errors.New("the data lake is not supported in validator mode")
 
 type closer func() error
 
@@ -411,80 +406,30 @@ func resolvePersistentStateDir(rootDir, dir string) (string, error) {
 	return dir, nil
 }
 
-// openAutobahnStorageManager opens the Giga storage set in Autobahn's
-// persistent-state directory, laid out for nodeMode unless storage pins a mode,
-// with the history archive when archiveConfig enables one and the data lake
-// when dataLake enables it. The BlockDB opens with seed. It returns
-// errDataLakeOnValidator for a validator with the data lake enabled.
+// openAutobahnStorageManager opens the Giga storage set in Autobahn's persistent-state directory, laid out for
+// nodeMode unless storage pins a mode. The BlockDB opens with seed.
 func openAutobahnStorageManager(
 	ctx context.Context,
 	rootDir string,
 	nodeMode string,
 	fc *config.AutobahnFileConfig,
-	storage gigaconfig.StorageConfig,
-	archiveConfig gigaconfig.ArchiveConfig,
-	dataLake gigaconfig.DataLakeConfig,
+	storage bootstrap.StorageBootstrapConfig,
 	genDoc *types.GenesisDoc,
 	seed utils.Option[ablockstore.Seed],
 ) (*bootstrap.GigaStorageManager, error) {
-	if dataLake.Enabled && nodeMode == config.ModeValidator {
-		return nil, errDataLakeOnValidator
-	}
 	directory, err := resolvePersistentStateDir(rootDir, fc.PersistentStateDir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve the persistent state dir: %w", err)
 	}
 	if err := removeStoppedImport(autobahnLayout(directory)); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("remove a stopped state sync import: %w", err)
 	}
-	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc, fc.EVMChainID)
+	activationHeight, err := gigaActivationHeight(genDoc)
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
-	blockConfig, err := buildAutobahnBlockDBConfig(dbutils.GetAutobahnBlockDBPath(directory), storage)
-	if err != nil {
-		return nil, fmt.Errorf("build Autobahn block DB config: %w", err)
-	}
-	blockConfig.Seed = seed
-	storageConfig.BlockDBConfig = &blockConfig
-	// SHORT-TERM HACK until the config framework is overhauled: the receipt DB and block DB write cache sizes come
-	// from the node's mode and environment variables rather than config.
-	// See sei-db/config/write_cache_size_hack.go.
-	//nolint:gosec // containerMemoryLimit() is never negative.
-	err = storageConfig.ApplyWriteCacheSizeHack(nodeMode == config.ModeValidator, uint64(containerMemoryLimit()))
-	if err != nil {
-		return nil, fmt.Errorf("apply the write cache size hack: %w", err)
-	}
-	storageConfig.RunningMarkerPath = filepath.Join(directory, "node_running")
-	if archiveConfig.Enabled() {
-		storageConfig.ArchiveConfig = &clickhouse.Config{
-			Addr:     archiveConfig.ClickHouseAddr,
-			Database: archiveConfig.Database,
-			User:     archiveConfig.User,
-			Password: archiveConfig.Password,
-		}
-	}
-	storageConfig.DataLakeConfig = seidbconfig.NewGigaDataLakeConfig(
-		dataLake.Enabled, dataLake.BucketURL, dataLake.StoreBlocks, dataLake.StoreAppQCs)
-	return bootstrap.NewGigaStorageManager(ctx, storageConfig)
-}
-
-// buildAutobahnBlockDBConfig returns blockstore.DefaultConfig(dir) with the
-// [giga.storage] BlockDB overrides applied. Fsync is always forced on.
-func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (ablockstore.Config, error) {
-	cfg, err := ablockstore.DefaultConfig(dir)
-	if err != nil {
-		return ablockstore.Config{}, fmt.Errorf("blockstore.DefaultConfig: %w", err)
-	}
-	if storage.BlockDBRetention > 0 {
-		cfg.RetentionTime = storage.BlockDBRetention
-	}
-	if storage.BlockDBGCPeriod > 0 {
-		cfg.Litt.GCPeriod = storage.BlockDBGCPeriod
-	}
-	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
-	cfg.Litt.Fsync = true
-	return *cfg, nil
+	return bootstrap.OpenAutobahnStorage(
+		ctx, storage, directory, nodeMode == config.ModeFull, fc.EVMChainID, activationHeight, seed)
 }
 
 // removeStoppedImport removes the staging dir of a state sync import into layout that stopped
@@ -505,34 +450,17 @@ func removeStoppedImport(layout AutobahnLayout) (err error) {
 func buildGigaStorageConfig(
 	directory string,
 	nodeMode string,
-	storage gigaconfig.StorageConfig,
+	storage bootstrap.StoresBootstrapConfig,
 	genDoc *types.GenesisDoc,
 	// The EVM chain ID that every app hash commits to.
 	evmChainID uint64,
 ) (*seidbconfig.GigaStorageConfig, error) {
-	storageConfig, err := seidbconfig.AutobahnStorageConfig(directory)
-	if err != nil {
-		return nil, err
-	}
-	storageConfig.AppHashBuilderConfig.ChainID = evmChainID
 	activationHeight, err := gigaActivationHeight(genDoc)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("giga activation height: %w", err)
 	}
-	storageConfig.AppHashBuilderConfig.GigaActivationHeight = activationHeight
-	storageConfig.PruningConfig.RollbackWindow = storage.RollbackWindow
-	storageConfig.PruningConfig.LookbackWindow = storage.LookbackWindow
-	storageConfig.PruningConfig.PruneInterval = storage.PruneInterval
-	storageConfig.CheckpointConfig.TimeInterval = storage.CheckpointTimeInterval
-	storageConfig.CheckpointConfig.BlockInterval = storage.CheckpointBlockInterval
-	if resolveGigaStorageMode(nodeMode, storage.Mode) == gigaconfig.StorageModeFull {
-		storageConfig.WithFullNodeMode()
-	}
-	storageConfig.ReceiptDBConfig.Enable = storage.Receipts
-	if seidVersion := seiversion.Version; seidVersion != "" {
-		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
-	}
-	return storageConfig, nil
+	return bootstrap.BuildAutobahnStorageConfig(storage, directory, nodeMode == config.ModeFull, evmChainID,
+		activationHeight)
 }
 
 // gigaActivationHeight returns the first block that has an app hash on the chain that genDoc
@@ -547,18 +475,6 @@ func gigaActivationHeight(genDoc *types.GenesisDoc) (uint64, error) {
 	}
 	//nolint:gosec // G115: InitialHeight is at least 1.
 	return uint64(initialHeight), nil
-}
-
-// resolveGigaStorageMode returns the storage mode a node runs: the pinned one when set,
-// otherwise the one matching its node mode.
-func resolveGigaStorageMode(nodeMode string, pinned string) string {
-	if pinned != gigaconfig.StorageModeAuto {
-		return pinned
-	}
-	if nodeMode == config.ModeFull {
-		return gigaconfig.StorageModeFull
-	}
-	return gigaconfig.StorageModeValidator
 }
 
 // persistentPeerIDSet returns the node IDs in peers.

@@ -12,9 +12,7 @@ import (
 	evmrpcconfig "github.com/sei-protocol/sei-chain/evmrpc/config"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/ratelimiter"
-	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	"github.com/sei-protocol/sei-chain/testutil/configtest"
 )
 
@@ -24,22 +22,6 @@ func TestReadConfigAbsentKeysKeepDefaults(t *testing.T) {
 	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{})
 	require.NoError(t, err, "an absent [giga] section must read cleanly")
 	require.Equal(t, gigaconfig.DefaultConfig, cfg)
-}
-
-// TestDefaultsMatchTheStorageDefaults holds the section's storage defaults against the values
-// sei-db builds when nothing configures it.
-func TestDefaultsMatchTheStorageDefaults(t *testing.T) {
-	gc := seidbconfig.DefaultStorageGarbageCollectorConfig()
-	cp := seidbconfig.DefaultCheckpointConfig()
-	s := gigaconfig.DefaultConfig.Storage
-	require.True(t, s.Receipts)
-	require.Equal(t, gc.RollbackWindow, s.RollbackWindow)
-	require.Equal(t, gc.LookbackWindow, s.LookbackWindow)
-	require.Equal(t, gc.PruneInterval, s.PruneInterval)
-	require.Equal(t, cp.TimeInterval, s.CheckpointTimeInterval)
-	require.Equal(t, cp.BlockInterval, s.CheckpointBlockInterval)
-	require.Equal(t, blockstore.DefaultRetentionTime, s.BlockDBRetention)
-	require.Equal(t, litt.DefaultConfigNoPaths().GCPeriod, s.BlockDBGCPeriod)
 }
 
 // TestRPCDefaultsMatchTheV2EVMRPC holds the [giga.rpc] limits to the v2 EVM RPC's defaults, so
@@ -141,49 +123,8 @@ func TestConfigTemplateRendersSkipUpgrades(t *testing.T) {
 	require.Equal(t, want, cfg)
 }
 
-func TestConfigTemplateRendersArchivePassword(t *testing.T) {
-	tmpl := template.Must(template.New("giga").Parse(gigaconfig.ConfigTemplate))
-	want := gigaconfig.DefaultConfig
-	want.Archive.ClickHouseAddr = "ch:9000"
-	want.Archive.Password = `p"a\ss#word`
-	var rendered bytes.Buffer
-	require.NoError(t, tmpl.Execute(&rendered, struct{ Giga gigaconfig.Config }{want}))
-	v := viper.New()
-	v.SetConfigType("toml")
-	require.NoError(t, v.ReadConfig(&rendered))
-	cfg, err := gigaconfig.ReadConfig(v)
-	require.NoError(t, err)
-	require.Equal(t, want, cfg)
-}
-
-func TestConfigTemplateRendersDataLake(t *testing.T) {
-	tmpl := template.Must(template.New("giga").Parse(gigaconfig.ConfigTemplate))
-	want := gigaconfig.DefaultConfig
-	want.DataLake.Enabled = true
-	want.DataLake.BucketURL = `r2://sei-lake?account_id=abc123&prefix=pa"ci\fic-1/`
-	want.DataLake.StoreBlocks = false
-	want.DataLake.StoreAppQCs = false
-	var rendered bytes.Buffer
-	require.NoError(t, tmpl.Execute(&rendered, struct{ Giga gigaconfig.Config }{want}))
-	v := viper.New()
-	v.SetConfigType("toml")
-	require.NoError(t, v.ReadConfig(&rendered))
-	cfg, err := gigaconfig.ReadConfig(v)
-	require.NoError(t, err)
-	require.Equal(t, want, cfg)
-}
-
 func TestReadConfigReadsEveryKey(t *testing.T) {
 	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{
-		"giga.storage.mode":                         "full",
-		"giga.storage.receipts":                     "false",
-		"giga.storage.rollback_window":              "250",
-		"giga.storage.lookback_window":              "-1",
-		"giga.storage.prune_interval":               "90s",
-		"giga.storage.checkpoint_time_interval":     "1h",
-		"giga.storage.checkpoint_block_interval":    "5000",
-		"giga.storage.block_db_retention":           "30s",
-		"giga.storage.block_db_gc_period":           "5s",
 		"giga.execution.min_gas_price":              "7",
 		"giga.execution.occ_workers":                "3",
 		"giga.execution.parse_workers":              "2",
@@ -220,28 +161,10 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		"giga.state_sync.snapshot_region":           "eu-central-1",
 		"giga.state_sync.snapshot_upload":           "true",
 		"giga.state_sync.snapshot_upload_interval":  "6h",
-		"giga.archive.clickhouse_addr":              "ch:9000",
-		"giga.archive.database":                     "arch",
-		"giga.archive.user":                         "writer",
-		"giga.archive.password":                     "secret",
-		"giga.data_lake.enabled":                    "true",
-		"giga.data_lake.bucket_url":                 "r2://sei-lake?account_id=abc123",
-		"giga.data_lake.store_blocks":               "false",
-		"giga.data_lake.store_app_qcs":              "false",
 	})
 	require.NoError(t, err)
 	want := gigaconfig.Config{
-		Storage: gigaconfig.StorageConfig{
-			Mode:                    gigaconfig.StorageModeFull,
-			Receipts:                false,
-			RollbackWindow:          250,
-			LookbackWindow:          -1,
-			PruneInterval:           90 * time.Second,
-			CheckpointTimeInterval:  time.Hour,
-			CheckpointBlockInterval: 5000,
-			BlockDBRetention:        30 * time.Second,
-			BlockDBGCPeriod:         5 * time.Second,
-		},
+		Storage: bootstrap.DefaultStorageBootstrapConfig(),
 		Execution: gigaconfig.ExecutionConfig{
 			MinGasPrice:             7,
 			OCCWorkers:              3,
@@ -284,25 +207,12 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 			SnapshotUpload:         true,
 			SnapshotUploadInterval: 6 * time.Hour,
 		},
-		Archive: gigaconfig.ArchiveConfig{
-			ClickHouseAddr: "ch:9000",
-			Database:       "arch",
-			User:           "writer",
-			Password:       "secret",
-		},
-		DataLake: gigaconfig.DataLakeConfig{
-			Enabled:     true,
-			BucketURL:   "r2://sei-lake?account_id=abc123",
-			StoreBlocks: false,
-			StoreAppQCs: false,
-		},
 	}
 	require.Equal(t, want, cfg)
 }
 
 func TestReadConfigRejectsUnusableValues(t *testing.T) {
 	for name, opts := range map[string]configtest.AppOpts{
-		"unknown mode": {"giga.storage.mode": "archive"},
 		"upload without state sync": {
 			"giga.state_sync.snapshot_upload": "true",
 			"giga.state_sync.snapshot_bucket": "sei-snapshots",
@@ -311,20 +221,12 @@ func TestReadConfigRejectsUnusableValues(t *testing.T) {
 			"giga.state_sync.enabled":         "true",
 			"giga.state_sync.snapshot_upload": "true",
 		},
-		"non-boolean receipts":            {"giga.storage.receipts": "maybe"},
-		"lookback below -1":               {"giga.storage.lookback_window": "-2"},
-		"zero prune interval":             {"giga.storage.prune_interval": "0s"},
 		"negative occ workers":            {"giga.execution.occ_workers": "-1"},
 		"negative early speculation":      {"giga.execution.early_speculation_workers": "-1"},
 		"zero max blocks in flight":       {"giga.execution.max_blocks_in_flight": "0"},
 		"negative gc percent":             {"giga.execution.gc_percent": "-1"},
 		"empty result pool":               {"giga.execution.block_result_pool_size": "0"},
 		"non-numeric gas price":           {"giga.execution.min_gas_price": "cheap"},
-		"negative block interval":         {"giga.storage.checkpoint_block_interval": "-1"},
-		"zero block db retention":         {"giga.storage.block_db_retention": "0s"},
-		"negative block db retention":     {"giga.storage.block_db_retention": "-1s"},
-		"zero block db gc period":         {"giga.storage.block_db_gc_period": "0s"},
-		"negative block db gc period":     {"giga.storage.block_db_gc_period": "-1s"},
 		"evm rpc port zero":               {"giga.execution.evm_rpc_port": "0"},
 		"evm rpc port too high":           {"giga.execution.evm_rpc_port": "65536"},
 		"evm ws port zero":                {"giga.execution.evm_ws_port": "0"},
@@ -396,10 +298,6 @@ func TestReadConfigRejectsUnusableValues(t *testing.T) {
 		"non-boolean upload":           {"giga.state_sync.snapshot_upload": "maybe"},
 		"negative upload interval":     {"giga.state_sync.snapshot_upload_interval": "-1s"},
 		"non-duration upload interval": {"giga.state_sync.snapshot_upload_interval": "daily"},
-		"archive without database":     {"giga.archive.clickhouse_addr": "ch:9000", "giga.archive.database": ""},
-		"data lake without bucket":     {"giga.data_lake.enabled": "true"},
-		"non-boolean data lake":        {"giga.data_lake.enabled": "maybe"},
-		"non-string data lake bucket":  {"giga.data_lake.bucket_url": []string{"a", "b"}},
 	} {
 		_, err := gigaconfig.ReadConfig(opts)
 		require.Error(t, err, name)

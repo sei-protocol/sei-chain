@@ -71,17 +71,18 @@ func TestFlatKVConfig(t *testing.T) {
 	require.NoError(t, err)
 
 	got, err := FlatKVConfig(
-		layout, config.ModeFull, gigaconfig.DefaultConfig.Storage, genesisAt(1), testEVMChainID)
+		layout, config.ModeFull, gigaconfig.DefaultConfig.Storage.Stores, genesisAt(1), testEVMChainID)
 
 	require.NoError(t, err)
 	want, err := buildGigaStorageConfig(
-		layout.PersistentStateDir, config.ModeFull, gigaconfig.DefaultConfig.Storage, genesisAt(1),
+		layout.PersistentStateDir, config.ModeFull, gigaconfig.DefaultConfig.Storage.Stores, genesisAt(1),
 		testEVMChainID)
 	require.NoError(t, err)
 	require.Equal(t, want.FlatKVConfig, got)
 	require.Equal(t, layout.FlatKVDir, got.DataDir)
 
-	_, err = FlatKVConfig(layout, config.ModeFull, gigaconfig.DefaultConfig.Storage, genesisAt(0), testEVMChainID)
+	_, err = FlatKVConfig(
+		layout, config.ModeFull, gigaconfig.DefaultConfig.Storage.Stores, genesisAt(0), testEVMChainID)
 	require.Error(t, err)
 }
 

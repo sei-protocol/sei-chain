@@ -17,6 +17,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/server"
+	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/node"
@@ -96,7 +97,7 @@ type target struct {
 	evmChainID uint64
 	mode       string
 	genDoc     *tmtypes.GenesisDoc
-	storage    gigaconfig.StorageConfig
+	storage    bootstrap.StoresBootstrapConfig
 	stateSync  gigaconfig.StateSyncConfig
 }
 
@@ -136,7 +137,7 @@ func resolveTargetFromConfig(cfg *tmcfg.Config, opts gigaconfig.AppOptions) (tar
 		evmChainID: evmChainID,
 		mode:       cfg.Mode,
 		genDoc:     genDoc,
-		storage:    gigaCfg.Storage,
+		storage:    gigaCfg.Storage.Stores,
 		stateSync:  gigaCfg.StateSync,
 	}, nil
 }

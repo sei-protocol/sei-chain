@@ -46,7 +46,7 @@ func (s *stateSyncStartTest) mark(t *testing.T, height int64) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(s.layout.RestoreMarkerFile, []byte(strconv.FormatInt(height, 10)+"\n"), 0o600))
 	require.NoError(t, WriteRestoredAppHash(
-		s.layout, s.conf.Mode, s.giga.Storage, genesisAt(1), testEVMChainID, height, [32]byte{1}))
+		s.layout, s.conf.Mode, s.giga.Storage.Stores, genesisAt(1), testEVMChainID, height, [32]byte{1}))
 }
 
 // restore leaves the home as an import of road 1 leaves it, except for the state sync proof file:

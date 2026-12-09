@@ -8,3 +8,5 @@
 
 /sei-tendermint/internal/autobahn/producer/ @shemnon @pompon0 @wen-coding @philipsu522 @codchen
 /sei-tendermint/internal/mempool/ @pompon0 @shemnon @philipsu522 @wen-coding
+
+/sei-db/ @alrevuelta @blindchaser @cody-littley @yzang2019

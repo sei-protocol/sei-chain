@@ -6,7 +6,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
-	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/statesyncproof"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/evmonlyapp"
@@ -68,7 +68,7 @@ func RequireRestoreHeight(genDoc *types.GenesisDoc, height int64) error {
 func WriteRestoredAppHash(
 	layout AutobahnLayout,
 	mode string,
-	storage gigaconfig.StorageConfig,
+	storage bootstrap.StoresBootstrapConfig,
 	genDoc *types.GenesisDoc,
 	evmChainID uint64,
 	height int64,

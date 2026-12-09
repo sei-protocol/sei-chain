@@ -16,9 +16,6 @@ import (
 	"golang.org/x/time/rate"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
-	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
@@ -130,30 +127,6 @@ func TestBuildGigaConfig_MissingPersistentStateDir(t *testing.T) {
 
 	_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
 	require.ErrorContains(t, err, "persistent_state_dir must not be empty")
-}
-
-func TestBuildAutobahnBlockDBConfig_Overrides(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "blockdb")
-	storage := gigaconfig.StorageConfig{
-		BlockDBRetention: 30 * time.Second,
-		BlockDBGCPeriod:  5 * time.Second,
-	}
-	littCfg, err := buildAutobahnBlockDBConfig(dir, storage)
-	require.NoError(t, err)
-	require.NotNil(t, littCfg.Litt)
-	assert.Equal(t, 30*time.Second, littCfg.RetentionTime)
-	assert.Equal(t, 5*time.Second, littCfg.Litt.GCPeriod)
-	assert.True(t, littCfg.Litt.Fsync)
-}
-
-func TestBuildAutobahnBlockDBConfig_ZeroKeepsDefaults(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "blockdb")
-	littCfg, err := buildAutobahnBlockDBConfig(dir, gigaconfig.StorageConfig{})
-	require.NoError(t, err)
-	require.NotNil(t, littCfg.Litt)
-	assert.Equal(t, ablockstore.DefaultRetentionTime, littCfg.RetentionTime)
-	assert.Equal(t, litt.DefaultConfigNoPaths().GCPeriod, littCfg.Litt.GCPeriod)
-	assert.True(t, littCfg.Litt.Fsync)
 }
 
 func TestBuildGigaConfig_EmptyPathErrors(t *testing.T) {
@@ -370,26 +343,6 @@ func TestValidateNodeSetupConfigRejectsAutobahnSeed(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, errAutobahnSeed)
-}
-
-func TestOpenAutobahnStorageManagerRefusesTheDataLakeOnlyOnAValidator(t *testing.T) {
-	open := func(t *testing.T, nodeMode string) (*bootstrap.GigaStorageManager, error) {
-		dataLake := gigaconfig.DefaultConfig.DataLake
-		dataLake.Enabled = true
-		dataLake.BucketURL = "mem://"
-		return openAutobahnStorageManager(storageContext(t), t.TempDir(), nodeMode, defaultFileConfig(t, nil),
-			gigaconfig.DefaultConfig.Storage, gigaconfig.DefaultConfig.Archive, dataLake, genesisAt(1),
-			utils.None[ablockstore.Seed]())
-	}
-	t.Run("validator", func(t *testing.T) {
-		_, err := open(t, config.ModeValidator)
-		require.ErrorIs(t, err, errDataLakeOnValidator)
-	})
-	t.Run("full", func(t *testing.T) {
-		manager, err := open(t, config.ModeFull)
-		require.NoError(t, err)
-		require.NoError(t, manager.Close())
-	})
 }
 
 func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
