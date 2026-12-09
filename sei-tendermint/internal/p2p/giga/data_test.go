@@ -539,7 +539,7 @@ func TestBlockFetcherBoundsParallelismWithOvershoot(t *testing.T) {
 				ep := registry.MustEpoch(0)
 				limit := utils.Clamp[int](ep.TotalLaneBufferCap())
 				state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
-				service := NewFullNodeService(state)
+				service := NewFullNodeService(state, NewValidatorAddrs(state, true))
 				prev := utils.None[*types.CommitQC]()
 				blocks := map[types.LaneBlockPos]*types.LaneBlock{}
 				// The final road takes the cached backlog above the fetch parallelism limit.
@@ -613,7 +613,7 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 		registry := utils.OrPanic1(epoch.TestGenesisRegistryWithParams(committee, 1, params))
 		require.NoError(t, registry.PushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1}))
 		state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
-		service := NewFullNodeService(state)
+		service := NewFullNodeService(state, NewValidatorAddrs(state, true))
 		lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
 		blocks := map[types.LaneBlockPos]*types.LaneBlock{}
 		var qcs []*types.FullCommitQC
