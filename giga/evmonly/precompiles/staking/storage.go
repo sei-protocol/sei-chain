@@ -36,6 +36,7 @@ type validator struct {
 	consensusPubkey   common.Hash
 	jailed            bool
 	status            uint8
+	ranked            bool
 	tokens            *big.Int
 	delegatorShares   *big.Int
 	unbondingHeight   uint64
@@ -95,7 +96,8 @@ func at(base common.Hash, m member) common.Hash {
 	return solstorage.Offset(base, m.slot)
 }
 
-// params returns the params staking applies.
+// params returns the params staking applies, all but CreateValidatorEnabled,
+// which createValidatorCall reads from the params precompile.
 func (s store) params() chainparams.Staking {
 	base := solstorage.Slot(slotParams)
 	return chainparams.Staking{
@@ -132,9 +134,11 @@ func (s store) validator(op common.Address) (validator, bool) {
 		return validator{}, false
 	}
 	return validator{
-		consensusPubkey:   s.Word(at(base, validatorConsensusPubkey)),
-		jailed:            s.Bool(at(base, validatorJailed), validatorJailed.offset),
-		status:            status,
+		consensusPubkey: s.Word(at(base, validatorConsensusPubkey)),
+		jailed:          s.Bool(at(base, validatorJailed), validatorJailed.offset),
+		status:          status,
+		// Stored negated: a record whose byte was never written reads as ranked.
+		ranked:            !s.Bool(at(base, validatorUnranked), validatorUnranked.offset),
 		tokens:            s.Uint256(at(base, validatorTokens)),
 		delegatorShares:   s.Uint256(at(base, validatorDelegatorShares)),
 		unbondingHeight:   s.Uint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset),
@@ -148,6 +152,7 @@ func (s store) setValidator(op common.Address, v validator) {
 	s.SetWord(at(base, validatorConsensusPubkey), v.consensusPubkey)
 	s.SetBool(at(base, validatorJailed), validatorJailed.offset, v.jailed)
 	s.SetUint8(at(base, validatorStatus), validatorStatus.offset, v.status)
+	s.SetBool(at(base, validatorUnranked), validatorUnranked.offset, !v.ranked)
 	s.SetUint256(at(base, validatorTokens), v.tokens)
 	s.SetUint256(at(base, validatorDelegatorShares), v.delegatorShares)
 	s.SetUint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset, v.unbondingHeight)

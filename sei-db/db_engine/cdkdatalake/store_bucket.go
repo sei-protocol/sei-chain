@@ -78,13 +78,15 @@ func (o *storeBucket) PutStream(
 	// If true, stream is reset to its first byte before it is read.
 	reset bool,
 ) (
+	// The number of bytes written. Zero on failure.
+	written int64,
 	// True if the failure came from stream rather than from the bucket.
 	streamFailed bool,
 	err error,
 ) {
 	if reset {
 		if err := stream.Reset(); err != nil {
-			return true, fmt.Errorf("reset stream for key %d: %w", key, err)
+			return 0, true, fmt.Errorf("reset stream for key %d: %w", key, err)
 		}
 	}
 
@@ -95,18 +97,19 @@ func (o *storeBucket) PutStream(
 	options := &blob.WriterOptions{ContentType: contentType}
 	writer, err := o.bucket.NewWriter(writeCtx, o.dataObjectKey(key), options)
 	if err != nil {
-		return false, fmt.Errorf("open writer for key %d: %w", key, err)
+		return 0, false, fmt.Errorf("open writer for key %d: %w", key, err)
 	}
 	source := &streamSource{stream: stream}
-	if _, err := io.Copy(writer, source); err != nil {
+	written, err = io.Copy(writer, source)
+	if err != nil {
 		cancel()
 		_ = writer.Close()
-		return source.err != nil, fmt.Errorf("stream key %d: %w", key, err)
+		return 0, source.err != nil, fmt.Errorf("stream key %d: %w", key, err)
 	}
 	if err := writer.Close(); err != nil {
-		return false, fmt.Errorf("close writer for key %d: %w", key, err)
+		return 0, false, fmt.Errorf("close writer for key %d: %w", key, err)
 	}
-	return false, nil
+	return written, false, nil
 }
 
 // streamSource reads a datalaketypes.DataLakeStream and records the first error it returns other than io.EOF.

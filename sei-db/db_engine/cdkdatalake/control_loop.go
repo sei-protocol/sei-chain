@@ -89,6 +89,22 @@ func (s *cdkDataLake) isEmpty() bool {
 	return !ok
 }
 
+// keyCount returns the number of keys that have been accepted and not deleted.
+func (s *cdkDataLake) keyCount() uint64 {
+	if !s.allowGaps {
+		return s.nextKey - s.scheduledDeletionWatermark
+	}
+	// Pruned keys stay in keys, below the scheduled deletion watermark, until the deleter removes them.
+	var pruned int
+	for key := range s.keys.Forward() {
+		if key >= s.scheduledDeletionWatermark {
+			break
+		}
+		pruned++
+	}
+	return uint64(s.keys.Len() - pruned) //nolint:gosec // G115 - pruned never exceeds Len()
+}
+
 // contains reports whether key has been accepted and not deleted.
 func (s *cdkDataLake) contains(key uint64) bool {
 	if key < s.scheduledDeletionWatermark || key >= s.nextKey {
@@ -127,6 +143,7 @@ func (s *cdkDataLake) currentBounds() storeBounds {
 		firstKey:          first,
 		firstKeyOK:        ok,
 		nextKey:           s.nextKey,
+		keyCount:          s.keyCount(),
 	}
 }
 

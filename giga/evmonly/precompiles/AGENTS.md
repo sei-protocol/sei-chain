@@ -117,7 +117,8 @@ same result from the same block, so each rule below is a consensus rule.
   `docs/giga-storage/ParamsStorage.sol` and declared in `params`. Read them
   with the `params` package's Go readers, such as `ReadGov`; do not keep a copy
   in another precompile's storage. The one copy is staking's `params`, which it
-  adopts at each epoch's end so a change takes effect only there. They change
+  adopts at each epoch's end so a change takes effect only there; staking reads
+  `CreateValidatorEnabled` as it stands, so turning creation off acts at once. They change
   only at genesis and through a passed gov proposal (`params.Apply`). Read
   [`docs/giga-storage/params-design.md`](../../../docs/giga-storage/params-design.md)
   before adding a subspace or a param.

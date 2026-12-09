@@ -30,7 +30,7 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 	cfg.DBDirectory = t.TempDir()
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 0
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 

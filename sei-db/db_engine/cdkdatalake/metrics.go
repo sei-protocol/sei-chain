@@ -23,16 +23,25 @@ var (
 	cdkDataLakeMeter = otel.Meter(cdkDataLakeMeterName)
 
 	putCallSeconds = mustHistogram(
-		"cdk_datalake_put_call_seconds",
+		"datalake_put_call_seconds",
 		"Time a Put/PutStream call blocks, including control-loop and writer-queue backpressure",
 	)
 	durableWatermarkGauge = mustGauge(
-		"cdk_datalake_durable_watermark",
+		"datalake_durable_watermark",
 		"Highest key whose object write is crash durable, exclusive (one above the durable watermark)",
 	)
 	inFlightWritesGauge = mustGauge(
-		"cdk_datalake_in_flight_writes",
+		"datalake_in_flight_writes",
 		"Accepted puts at or above the durable watermark (writer / control-loop backlog)",
+	)
+	keyCountGauge = mustGauge(
+		"datalake_key_count",
+		"Keys in the store: accepted puts not since deleted",
+	)
+	bytesWrittenCounter = mustCounter(
+		"datalake_bytes_written",
+		"Bytes of data objects written by successful puts since the process started",
+		"By",
 	)
 )
 
@@ -61,6 +70,18 @@ func mustGauge(name, description string) metric.Int64Gauge {
 	return g
 }
 
+func mustCounter(name string, description string, unit string) metric.Int64Counter {
+	c, err := cdkDataLakeMeter.Int64Counter(
+		name,
+		metric.WithDescription(description),
+		metric.WithUnit(unit),
+	)
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
 // storeAttrs labels every measurement for one named store in the bucket.
 func storeAttrs(storeName string) metric.MeasurementOption {
 	return metric.WithAttributes(attribute.String("store", storeName))
@@ -84,4 +105,14 @@ func reportWatermarks(store metric.MeasurementOption, nextKey, durableWatermark 
 	inFlight := nextKey - min(durableWatermark, nextKey)
 	durableWatermarkGauge.Record(ctx, clampToInt64(durableWatermark), store)
 	inFlightWritesGauge.Record(ctx, clampToInt64(inFlight), store)
+}
+
+// reportKeyCount records the number of keys in the store.
+func reportKeyCount(store metric.MeasurementOption, keyCount uint64) {
+	keyCountGauge.Record(context.Background(), clampToInt64(keyCount), store)
+}
+
+// recordBytesWritten records the size of a data object a put wrote.
+func recordBytesWritten(store metric.MeasurementOption, bytes int64) {
+	bytesWrittenCounter.Add(context.Background(), bytes, store)
 }

@@ -118,7 +118,8 @@ func flatChanges(v2 []v2ParamChange) ([]paramChange, error) {
 // encodeParam returns raw, a V2 JSON value, as the 32-byte abi.encode of k's
 // value. A Dec is a decimal string or number, a Duration nanoseconds or a Go
 // duration string such as "30s", Coins a usei coin string or V2's coin array,
-// and an Int a whole-number string or number.
+// an Int a whole-number string or number, and a Bool true or false, bare or
+// quoted.
 func encodeParam(k chainparams.Key, raw json.RawMessage) ([]byte, error) {
 	var v *big.Int
 	var err error
@@ -131,6 +132,8 @@ func encodeParam(k chainparams.Key, raw json.RawMessage) ([]byte, error) {
 		v, err = parseCoinsValue(raw)
 	case chainparams.KindInt:
 		v, err = parseIntValue(raw)
+	case chainparams.KindBool:
+		v, err = parseBoolValue(raw)
 	default:
 		err = fmt.Errorf("unknown param kind %d", k.Kind)
 	}
@@ -230,9 +233,20 @@ func parseIntValue(raw json.RawMessage) (*big.Int, error) {
 	return v, nil
 }
 
+// parseBoolValue returns raw, true or false, bare or quoted, as 1 or 0.
+func parseBoolValue(raw json.RawMessage) (*big.Int, error) {
+	switch string(bytes.TrimSpace(raw)) {
+	case "true", `"true"`:
+		return big.NewInt(1), nil
+	case "false", `"false"`:
+		return new(big.Int), nil
+	}
+	return nil, fmt.Errorf("bool %s: want true or false", raw)
+}
+
 // formatParam returns v, a value of k, as V2 JSON: a Dec as a decimal string,
-// a Duration as nanoseconds, Coins as a usei coin array, and an Int as a
-// number when it is a uint32 and a string otherwise.
+// a Duration as nanoseconds, Coins as a usei coin array, an Int as a number
+// when it is a uint32 and a string otherwise, and a Bool as true or false.
 func formatParam(k chainparams.Key, v *big.Int) (json.RawMessage, error) {
 	switch k.Kind {
 	case chainparams.KindDec:
@@ -250,6 +264,8 @@ func formatParam(k chainparams.Key, v *big.Int) (json.RawMessage, error) {
 			return json.Marshal(v.Uint64())
 		}
 		return json.Marshal(v.String())
+	case chainparams.KindBool:
+		return json.Marshal(v.Sign() != 0)
 	default:
 		return nil, fmt.Errorf("unknown param kind %d", k.Kind)
 	}

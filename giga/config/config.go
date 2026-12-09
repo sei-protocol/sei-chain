@@ -267,6 +267,8 @@ type DataLakeConfig struct {
 	StoreBlocks bool `mapstructure:"store_blocks"`
 	// StoreAppQCs writes the block store's AppQCs.
 	StoreAppQCs bool `mapstructure:"store_app_qcs"`
+	// StoreStateChanges writes the state changes of each block the node commits.
+	StoreStateChanges bool `mapstructure:"store_state_changes"`
 }
 
 // DefaultConfig is what a Giga node runs when the section is absent. Storage defaults are the
@@ -316,9 +318,10 @@ var DefaultConfig = Config{
 		User:     "default",
 	},
 	DataLake: DataLakeConfig{
-		Enabled:     false,
-		StoreBlocks: true,
-		StoreAppQCs: true,
+		Enabled:           false,
+		StoreBlocks:       true,
+		StoreAppQCs:       true,
+		StoreStateChanges: false,
 	},
 }
 
@@ -393,6 +396,7 @@ const (
 	FlagDataLakeBucketURL                = "giga.data_lake.bucket_url"
 	FlagDataLakeStoreBlocks              = "giga.data_lake.store_blocks"
 	FlagDataLakeStoreAppQCs              = "giga.data_lake.store_app_qcs"
+	FlagDataLakeStoreStateChanges        = "giga.data_lake.store_state_changes"
 )
 
 // ReadConfig reads the [giga] section from app options. An absent key keeps its default.
@@ -662,6 +666,11 @@ func ReadConfig(opts AppOptions) (Config, error) {
 	if v := opts.Get(FlagDataLakeStoreAppQCs); v != nil {
 		if cfg.DataLake.StoreAppQCs, err = cast.ToBoolE(v); err != nil {
 			return cfg, fmt.Errorf("%s: %w", FlagDataLakeStoreAppQCs, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeStoreStateChanges); v != nil {
+		if cfg.DataLake.StoreStateChanges, err = cast.ToBoolE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagDataLakeStoreStateChanges, err)
 		}
 	}
 	return cfg, cfg.Validate()
@@ -1020,6 +1029,11 @@ store_blocks = {{ .Giga.DataLake.StoreBlocks }}
 # store_app_qcs writes every AppQC the block store writes, keyed by road height and stored as the
 # bytes the block store holds, in the app_qcs/ directory of the bucket.
 store_app_qcs = {{ .Giga.DataLake.StoreAppQCs }}
+
+# store_state_changes writes the state changes of every block the node commits, keyed by block
+# number and stored as the block's serialized mutations, in the state_changes/ directory of the
+# bucket.
+store_state_changes = {{ .Giga.DataLake.StoreStateChanges }}
 `
 
 // requireSimulationDeadlines reports the first method that executes EVM code left unbounded: one

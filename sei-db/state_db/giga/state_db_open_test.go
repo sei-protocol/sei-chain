@@ -42,7 +42,7 @@ func assembleStateDB(t *testing.T, home undoTestHome, ssCfg config.StateStoreCon
 		historicalStateDB, err = undolog.Open(ssCfg.EVMDBDirectory, ssCfg)
 		require.NoError(t, err)
 	}
-	db, err := NewStateDB(liveStateDB, historicalStateDB, wal, checkpointer, newDiscardingBUDHasher(t))
+	db, err := NewStateDB(liveStateDB, historicalStateDB, wal, checkpointer, newDiscardingBUDHasher(t), nil)
 	if err != nil {
 		if historicalStateDB != nil {
 			require.NoError(t, historicalStateDB.Close())

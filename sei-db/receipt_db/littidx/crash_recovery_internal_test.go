@@ -39,8 +39,7 @@ func withIndex(t *testing.T, dir string, edit func(index dbtypes.KeyValueDB)) {
 // openStore opens the store at dir, closing it when the test ends.
 func openStore(t *testing.T, dir string) *littReceiptStore {
 	t.Helper()
-	_, storeKey := newTestContext()
-	store, err := NewReceiptStore(littIdxCfg(dir), storeKey)
+	store, err := NewReceiptStore(littIdxCfg(dir))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	return store.(*littReceiptStore)
@@ -266,8 +265,8 @@ func TestPruneAfterBelowTheRetentionFloorCompletesAfterAnInterruption(t *testing
 func TestWriteRefusesABlockBelowTheHead(t *testing.T) {
 	cfg := littIdxCfg(t.TempDir())
 	cfg.AsyncWriteBuffer = 0
-	ctx, storeKey := newTestContext()
-	store, err := NewReceiptStore(cfg, storeKey)
+	ctx, _ := newTestContext()
+	store, err := NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -284,8 +283,8 @@ func TestWriteRefusesABlockBelowTheHead(t *testing.T) {
 func TestWriteRefusesAnOrphanedBlockAboveTheHead(t *testing.T) {
 	cfg := littIdxCfg(t.TempDir())
 	cfg.AsyncWriteBuffer = 0
-	ctx, storeKey := newTestContext()
-	store, err := NewReceiptStore(cfg, storeKey)
+	ctx, _ := newTestContext()
+	store, err := NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	s := store.(*littReceiptStore)
