@@ -5,6 +5,10 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
+<<<<<<< HEAD
+=======
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
+>>>>>>> wen/validator-discovery-main
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -20,8 +24,13 @@ func TestHandshakeMsgConv(t *testing.T) {
 		key := makeKey(rng)
 		conv := handshakeMsgConv(challenge.SessionKey)
 		msg := &handshakeMsg{
+<<<<<<< HEAD
 			NodeAuth: key.SignChallenge(challenge.SessionKey),
 			SelfAddr: utils.Some(makeAddrFor(rng, tmtypes.NodeIDFromPubKey(key.Public()))),
+=======
+			NodeAuth: atypes.SignNodeChallenge(key, challenge.SessionKey),
+			SelfAddr: utils.Some(makeAddrFor(rng, giga.NodeIDOf(key.Public()))),
+>>>>>>> wen/validator-discovery-main
 			PexAddrs: rng.GenSlice(makeAddr),
 		}
 		require.NoError(t, conv.Test(msg))
@@ -37,7 +46,11 @@ func TestHandshakeMsgConvRejectsInvalidValidatorFields(t *testing.T) {
 	key := makeKey(rng)
 	challenge := atypes.Challenge{}
 	msg := &handshakeMsg{
+<<<<<<< HEAD
 		NodeAuth: key.SignChallenge(challenge.SessionKey),
+=======
+		NodeAuth: atypes.SignNodeChallenge(key, challenge.SessionKey),
+>>>>>>> wen/validator-discovery-main
 		Giga: utils.Some(gigaHandshake{
 			Validator: utils.Some(validatorHandshake{auth: atypes.GenSigned(rng, challenge), EVMRPC: testEVMRPCURL()}),
 		}),

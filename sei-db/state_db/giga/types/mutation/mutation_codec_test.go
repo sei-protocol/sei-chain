@@ -2,6 +2,9 @@ package mutation
 
 import (
 	"bytes"
+	"encoding/binary"
+	"fmt"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -166,7 +169,7 @@ func TestMutationsRoundTrip(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			decoded, err := DeserializeMutations(SerializeMutations(tt.mutations))
+			decoded, err := DeserializeMutations(mustSerializeMutations(t, tt.mutations))
 			require.NoError(t, err)
 			require.Equal(t, tt.mutations, decoded)
 		})
@@ -175,21 +178,84 @@ func TestMutationsRoundTrip(t *testing.T) {
 
 func TestSerializeMutationsConcatenatesMutations(t *testing.T) {
 	mutations := sampleMutations()
-	var expected []byte
+	expected := []byte{mutationListVersion3}
+	expected = binary.BigEndian.AppendUint32(expected, uint32(len(mutations)))
 	for i := range mutations {
 		expected = append(expected, mutations[i].Serialize()...)
 	}
-	require.Equal(t, expected, SerializeMutations(mutations))
+	require.Equal(t, expected, mustSerializeMutations(t, mutations))
+}
+
+func TestSerializeMutationsRejectsAnOversizedList(t *testing.T) {
+	mutations := []Mutation{{Key: []byte("key"), NewValue: make([]byte, maxSerializedMutationListSize)}}
+	_, err := SerializeMutations(mutations)
+	require.ErrorContains(t, err, "above the limit")
+}
+
+func TestDeserializeMutationsReadsListVersion2(t *testing.T) {
+	mutations := sampleMutations()
+	data := []byte{mutationListVersion2}
+	for i := range mutations {
+		data = append(data, mutations[i].Serialize()...)
+	}
+	decoded, err := DeserializeMutations(data)
+	require.NoError(t, err)
+	require.Equal(t, mutations, decoded)
+}
+
+func TestDeserializeMutationsReadsAnEmptyListVersion2(t *testing.T) {
+	decoded, err := DeserializeMutations([]byte{mutationListVersion2})
+	require.NoError(t, err)
+	require.Empty(t, decoded)
+}
+
+func TestDeserializeMutationsRejectsEmptyData(t *testing.T) {
+	_, err := DeserializeMutations(nil)
+	require.ErrorContains(t, err, "missing list version")
+}
+
+func TestDeserializeMutationsRejectsAnUnknownListVersion(t *testing.T) {
+	data := mustSerializeMutations(t, sampleMutations())
+	data[0] = mutationListVersion3 + 1
+	_, err := DeserializeMutations(data)
+	require.ErrorContains(t, err, "unsupported mutation list version")
+}
+
+func TestDeserializeMutationsRejectsAnOversizedList(t *testing.T) {
+	data := make([]byte, maxSerializedMutationListSize+1)
+	data[0] = mutationListVersion3
+	_, err := DeserializeMutations(data)
+	require.ErrorContains(t, err, "above the limit")
+}
+
+func TestDeserializeMutationsRejectsACountTheDataCannotHold(t *testing.T) {
+	data := binary.BigEndian.AppendUint32([]byte{mutationListVersion3}, math.MaxUint32)
+	_, err := DeserializeMutations(data)
+	require.ErrorContains(t, err, "cannot fit")
+}
+
+func TestDeserializeMutationsRejectsACountAboveTheMutationsPresent(t *testing.T) {
+	data := mustSerializeMutations(t, sampleMutations())
+	binary.BigEndian.PutUint32(data[mutationListVersionLength:], uint32(len(sampleMutations())+1))
+	_, err := DeserializeMutations(data)
+	require.ErrorContains(t, err, fmt.Sprintf("failed to deserialize mutation %d", len(sampleMutations())))
 }
 
 func TestDeserializeMutationsRejectsTruncatedFinalMutation(t *testing.T) {
-	data := SerializeMutations(sampleMutations())
+	data := mustSerializeMutations(t, sampleMutations())
 	_, err := DeserializeMutations(data[:len(data)-1])
 	require.Error(t, err)
 }
 
 func TestDeserializeMutationsRejectsTrailingData(t *testing.T) {
-	data := append(SerializeMutations(sampleMutations()), 0)
+	data := append(mustSerializeMutations(t, sampleMutations()), 0)
 	_, err := DeserializeMutations(data)
 	require.Error(t, err)
+}
+
+// mustSerializeMutations returns the encoding of mutations, failing the test if it cannot be serialized.
+func mustSerializeMutations(t *testing.T, mutations []Mutation) []byte {
+	data, err := SerializeMutations(mutations)
+	require.NoError(t, err)
+	return data
 }

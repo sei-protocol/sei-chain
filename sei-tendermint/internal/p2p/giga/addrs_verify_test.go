@@ -26,9 +26,11 @@ func tamperedAddr(t *testing.T, ann *atypes.Signed[atypes.ValidatorAddrAnnouncem
 	return out
 }
 
+// An announcement whose signature does not verify is a violation, and one that verifies is not.
 func TestValidatorAddrVerification(t *testing.T) {
 	rng := utils.TestRng()
 	member := atypes.GenSecretKey(rng)
+<<<<<<< HEAD
 	outsider := atypes.GenSecretKey(rng)
 	epoch := addrEpoch(1, member)
 	memberHost := tcp.HostPort{Hostname: "member.example", Port: 26656}
@@ -53,53 +55,53 @@ func TestValidatorAddrVerification(t *testing.T) {
 		ann      *atypes.Signed[atypes.ValidatorAddrAnnouncement]
 		rejected bool
 		// allowLocal is passed to verifyValidatorAddr.
+=======
+	ann := member.Sign(atypes.ValidatorAddrAnnouncement{
+		Version: 1,
+		ValidatorAddr: atypes.ValidatorAddr{
+			NodeKey:  addrNodeKey(rng).Public(),
+			HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
+		},
+	})
+	require.NoError(t, verifyValidatorAddr(ann))
+	tampered := tamperedAddr(t, ann, tcp.HostPort{Hostname: "evil.example", Port: 26656})
+	require.ErrorIs(t, verifyValidatorAddr(tampered), errValidatorAddrViolation)
+}
+
+// A loopback or link-local host is not routable unless local addresses are allowed.
+func TestValidatorAddrRoutable(t *testing.T) {
+	rng := utils.TestRng()
+	member := atypes.GenSecretKey(rng)
+	node := addrNodeKey(rng)
+	signed := func(hostname string) *atypes.SignedValidatorAddrAnnouncement {
+		return member.Sign(atypes.ValidatorAddrAnnouncement{
+			Version: 1,
+			ValidatorAddr: atypes.ValidatorAddr{
+				NodeKey:  node.Public(),
+				HostPort: tcp.HostPort{Hostname: hostname, Port: 26656},
+			},
+		})
+	}
+	for _, tc := range []struct {
+		name       string
+		hostname   string
+>>>>>>> wen/validator-discovery-main
 		allowLocal bool
+		routable   bool
 	}{
-		{name: "valid", ann: signed(member, nil)},
-		{
-			name:     "bad signature",
-			ann:      tamperedAddr(t, signed(member, nil), tcp.HostPort{Hostname: "evil.example", Port: 26656}),
-			rejected: true,
-		},
-		{name: "signer outside anchor", ann: signed(outsider, nil), rejected: true},
-		{
-			// Membership is checked first, so a non-member's forged announcement is refused without a signature check.
-			name:     "forged signature from outside anchor",
-			ann:      tamperedAddr(t, signed(outsider, nil), tcp.HostPort{Hostname: "evil.example", Port: 26656}),
-			rejected: true,
-		},
-		{
-			name:     "loopback host",
-			ann:      signed(member, withHost(tcp.HostPort{Hostname: "127.0.0.1", Port: 26656})),
-			rejected: true,
-		},
-		{
-			name:     "link-local metadata host",
-			ann:      signed(member, withHost(tcp.HostPort{Hostname: "169.254.169.254", Port: 80})),
-			rejected: true,
-		},
-		{
-			name:     "localhost name host",
-			ann:      signed(member, withHost(tcp.HostPort{Hostname: "localhost", Port: 26656})),
-			rejected: true,
-		},
-		{
-			name:     "ipv6 loopback host",
-			ann:      signed(member, withHost(tcp.HostPort{Hostname: "::1", Port: 26656})),
-			rejected: true,
-		},
-		{
-			name:       "loopback host when local addresses are allowed",
-			ann:        signed(member, withHost(tcp.HostPort{Hostname: "127.0.0.1", Port: 26656})),
-			allowLocal: true,
-		},
+		{name: "public host", hostname: "member.example", routable: true},
+		{name: "loopback host", hostname: "127.0.0.1"},
+		{name: "link-local metadata host", hostname: "169.254.169.254"},
+		{name: "localhost name host", hostname: "localhost"},
+		{name: "ipv6 loopback host", hostname: "::1"},
+		{name: "loopback host when local addresses are allowed", hostname: "127.0.0.1", allowLocal: true, routable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := verifyValidatorAddr(epoch, tc.ann, tc.allowLocal)
-			require.Equal(t, tc.rejected, err != nil, "%v", err)
+			require.Equal(t, tc.routable, routableAddr(signed(tc.hostname), tc.allowLocal))
 		})
 	}
 }
+<<<<<<< HEAD
 
 // An announcement is verified against the epoch it arrives on, not the Anchor as a whole: a member
 // of the other Anchor epoch is refused on this one.
@@ -141,3 +143,5 @@ func TestValidatorAddrVerificationAcceptsValidatorSignedNodeKey(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, verifyValidatorAddr(epoch, tampered, false), errValidatorAddrViolation)
 }
+=======
+>>>>>>> wen/validator-discovery-main

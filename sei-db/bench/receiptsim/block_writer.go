@@ -26,7 +26,7 @@ type blockWriter struct {
 	ctx context.Context
 
 	// The store blocks are written to.
-	store receiptdb.ReceiptStore
+	store receiptdb.GigaReceiptStore
 
 	// The source of the receipts' contents, owned by the writer.
 	rand *crand.CannedRandom
@@ -66,7 +66,7 @@ func newBlockWriter(
 	ctx context.Context,
 	group *errgroup.Group,
 	config *ReceiptsimConfig,
-	store receiptdb.ReceiptStore,
+	store receiptdb.GigaReceiptStore,
 	// The source of the receipts' contents, owned by the writer.
 	rand *crand.CannedRandom,
 	metrics *ReceiptsimMetrics,

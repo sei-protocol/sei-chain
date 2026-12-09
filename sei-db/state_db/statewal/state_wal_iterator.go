@@ -32,7 +32,7 @@ func (it *stateWALIterator) Next() (bool, error) {
 		return false, nil
 	}
 	blockNumber, serialized := it.serializedBlocks.Entry()
-	mutations, err := deserializeBlock(serialized)
+	mutations, err := mutation.DeserializeMutations(serialized)
 	if err != nil {
 		return false, fmt.Errorf("failed to read block %d: %w", blockNumber, err)
 	}

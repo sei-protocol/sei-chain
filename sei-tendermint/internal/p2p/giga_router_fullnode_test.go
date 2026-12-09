@@ -41,13 +41,13 @@ import (
 func TestGigaRouter_Fullnode(t *testing.T) {
 	rng := utils.TestRng()
 	_, validatorKeys := atypes.GenCommittee(rng, 5)
-	addrs := map[atypes.PublicKey]GigaNodeAddr{}
+	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
 	urlByValidator := map[atypes.PublicKey]url.URL{}
 	for i, validatorKey := range validatorKeys {
 		nodeKey := makeKey(rng)
 		rpcURL := *utils.OrPanic1(url.Parse(fmt.Sprintf("http://validator-%d.example.com:8545", i)))
-		addrs[validatorKey.Public()] = GigaNodeAddr{
-			Key:      nodeKey.Public(),
+		addrs[validatorKey.Public()] = atypes.ValidatorAddr{
+			NodeKey:  nodeKey.Public(),
 			HostPort: tcp.HostPort{Hostname: "127.0.0.1", Port: 26657},
 		}
 		urlByValidator[validatorKey.Public()] = rpcURL
@@ -239,7 +239,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 	}))
 	t.Cleanup(httpServer.Close)
 	endpoint := *utils.OrPanic1(url.Parse("ws" + strings.TrimPrefix(httpServer.URL, "http")))
-	addrs := map[atypes.PublicKey]GigaNodeAddr{}
+	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
 	var listeners []*tcp.Listener
 	var nodeKeys []atypes.NodeSecretKey
 	var disconnect []chan struct{}
@@ -252,7 +252,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 		listeners = append(listeners, listener)
 		nodeKeys = append(nodeKeys, nodeKey)
 		disconnect = append(disconnect, make(chan struct{}))
-		addrs[key.Public()] = GigaNodeAddr{Key: nodeKey.Public(), HostPort: tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()}}
+		addrs[key.Public()] = atypes.ValidatorAddr{NodeKey: nodeKey.Public(), HostPort: tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()}}
 	}
 	cfg := testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng))))
 	cfg.ValidatorAddrs = addrs

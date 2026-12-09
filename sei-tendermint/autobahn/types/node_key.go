@@ -6,8 +6,11 @@ import (
 	"strings"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+<<<<<<< HEAD
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
+=======
+>>>>>>> wen/validator-discovery-main
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -76,6 +79,7 @@ func (k NodeSecretKey) GoString() string { return k.String() }
 func (k NodePublicKey) Bytes() []byte { return k.key.Bytes() }
 
 // Public returns the public key of the node secret key.
+<<<<<<< HEAD
 func (k NodeSecretKey) Public() NodePublicKey { return NodePublicKey{key: k.key.Public()} }
 
 // NodePublicKeyConv is the protobuf converter for NodePublicKey.
@@ -127,4 +131,34 @@ func (s NodeSignedChallenge) SigBytes() []byte { return s.sig.Bytes() }
 // Verify checks that Key signed Challenge.
 func (s NodeSignedChallenge) Verify() error {
 	return s.key.key.Verify(s.challenge[:], s.sig)
+=======
+func (k NodeSecretKey) Public() NodePublicKey { return NodePublicKey(ed25519.SecretKey(k).Public()) }
+
+// NodeChallengeSig is a signature by a node's p2p key over a connection's SessionKey.
+type NodeChallengeSig struct {
+	utils.ReadOnly
+	key NodePublicKey
+	sig ed25519.Signature
+}
+
+// NewNodeChallengeSig returns the signature of key over a session key, as received on the wire.
+func NewNodeChallengeSig(key NodePublicKey, sig ed25519.Signature) NodeChallengeSig {
+	return NodeChallengeSig{key: key, sig: sig}
+}
+
+// SignNodeChallenge signs the session key with the node key.
+func SignNodeChallenge(k NodeSecretKey, sessionKey SessionKey) NodeChallengeSig {
+	return NodeChallengeSig{key: k.Public(), sig: ed25519.SecretKey(k).Sign(sessionKey[:])}
+}
+
+// Key returns the public key that produced the signature.
+func (s NodeChallengeSig) Key() NodePublicKey { return s.key }
+
+// Signature returns the signature bytes.
+func (s NodeChallengeSig) Signature() ed25519.Signature { return s.sig }
+
+// Verify checks that the signature is by Key over sessionKey.
+func (s NodeChallengeSig) Verify(sessionKey SessionKey) error {
+	return ed25519.PublicKey(s.key).Verify(sessionKey[:], s.sig)
+>>>>>>> wen/validator-discovery-main
 }

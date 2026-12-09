@@ -65,7 +65,8 @@ func TestLayoutMatchesForge(t *testing.T) {
 			"maxEntries":                         stakingMaxEntries,
 			"maxVotingPowerRatio":                stakingMaxVotingPowerRatio,
 			"maxVotingPowerEnforcementThreshold": stakingMaxVotingPowerEnforcementThreshold,
-			"__gap":                              {3, 0},
+			"createValidatorEnabled":             stakingCreateValidatorEnabled,
+			"__gap":                              {4, 0},
 		},
 		"EVM": {
 			"maxDynamicBaseFeeUpwardAdjustment":   evmMaxDynamicBaseFeeUpwardAdjustment,
@@ -113,6 +114,7 @@ func TestLayoutCoversEveryDeclaredParam(t *testing.T) {
 		&stakingSubspace: {
 			stakingUnbondingTime: true, stakingMaxValidators: true, stakingMaxEntries: true,
 			stakingMaxVotingPowerRatio: true, stakingMaxVotingPowerEnforcementThreshold: true,
+			stakingCreateValidatorEnabled: true,
 		},
 		&evmSubspace: {
 			evmMaxDynamicBaseFeeUpwardAdjustment: true, evmMaxDynamicBaseFeeDownwardAdjustment: true,
@@ -163,6 +165,7 @@ func TestReadsCompilerWrites(t *testing.T) {
 		MaxEntries:                         7,
 		MaxVotingPowerRatio:                big.NewInt(200_000_000_000_000_000),
 		MaxVotingPowerEnforcementThreshold: big.NewInt(1_000_001),
+		CreateValidatorEnabled:             true,
 	}, stakingFrom(stakingSubspace.read(s)))
 	require.Equal(t, EVM{
 		MaxDynamicBaseFeeUpwardAdjustment:   big.NewInt(18_900_000_000_000_000),

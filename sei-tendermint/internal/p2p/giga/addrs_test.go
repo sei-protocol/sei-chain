@@ -25,9 +25,15 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
+<<<<<<< HEAD
 // receiveOK admits ann to a on the first epoch of a's Anchor, and returns an error if a refuses it.
 func receiveOK(a *testAddrs, ann *types.Signed[types.ValidatorAddrAnnouncement]) error {
 	return a.Receive(a.anchor.Load().Epochs[0], ann)
+=======
+// receiveOK admits ann to a and returns the error Receive returns.
+func receiveOK(a *testAddrs, ann *types.SignedValidatorAddrAnnouncement) error {
+	return a.Receive(ann)
+>>>>>>> wen/validator-discovery-main
 }
 
 // testAddrs is a ValidatorAddrs.
@@ -73,9 +79,17 @@ func signedAddr(key types.SecretKey, version uint64) *types.Signed[types.Validat
 func signedAddrAt(key types.SecretKey, version uint64, hostPort tcp.HostPort) *types.Signed[types.ValidatorAddrAnnouncement] {
 	node := addrNodeKey(utils.TestRng())
 	return key.Sign(types.ValidatorAddrAnnouncement{
+<<<<<<< HEAD
 		NodeKey:  node.Public(),
 		Version:  version,
 		HostPort: hostPort,
+=======
+		Version: version,
+		ValidatorAddr: types.ValidatorAddr{
+			NodeKey:  node.Public(),
+			HostPort: hostPort,
+		},
+>>>>>>> wen/validator-discovery-main
 	})
 }
 
@@ -110,14 +124,21 @@ func addrService(t *testing.T, anchor data.Anchor, anns ...*types.Signed[types.V
 	return &Service{data: state, validatorAddrs: addrs}
 }
 
+<<<<<<< HEAD
 // admit receives ann on the first epoch of anchor that has its signer.
 func admit(a *testAddrs, anchor data.Anchor, ann *types.Signed[types.ValidatorAddrAnnouncement]) error {
 	for _, epoch := range anchor.Epochs {
 		if epoch != nil && epoch.Committee().HasReplica(ann.Key()) {
 			return a.Receive(epoch, ann)
 		}
+=======
+// admit receives ann if anchor has its signer, and returns an error otherwise.
+func admit(a *testAddrs, anchor data.Anchor, ann *types.SignedValidatorAddrAnnouncement) error {
+	if !InAnchor(anchor, ann.Key()) {
+		return fmt.Errorf("signer %v is in neither epoch of the Anchor", ann.Key())
+>>>>>>> wen/validator-discovery-main
 	}
-	return fmt.Errorf("signer %v is in neither epoch of the Anchor", ann.Key())
+	return a.Receive(ann)
 }
 
 // helloMsg is the message that opens the stream of epoch index.
@@ -382,9 +403,9 @@ func TestValidatorAddrsReachValidatorsAndFullNodes(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// An announcement for an epoch that has left the Anchor is refused and not stored, even when verification
-// passes, so an entry cannot outlive the DropNonMembers that would have dropped it.
-func TestValidatorAddrsRefusesEpochThatLeftAnchor(t *testing.T) {
+// An announcement whose signer has left the Anchor is dropped without an error and not stored, so an
+// entry cannot outlive the DropNonMembers that would have dropped it.
+func TestValidatorAddrsDropsSignerThatLeftAnchor(t *testing.T) {
 	rng := utils.TestRng()
 	key, next := types.GenSecretKey(rng), types.GenSecretKey(rng)
 	left := addrEpoch(0, key)
@@ -392,27 +413,26 @@ func TestValidatorAddrsRefusesEpochThatLeftAnchor(t *testing.T) {
 	addrs := newValidatorAddrs(anchors.Subscribe(), true)
 	anchors.Store(addrAnchor(addrEpoch(1, next), addrEpoch(2, types.GenSecretKey(rng))))
 	addrs.DropNonMembers()
-	require.ErrorIs(t, addrs.Receive(left, signedAddr(key, 1)), errValidatorAddrRefused)
+	require.NoError(t, addrs.Receive(signedAddr(key, 1)))
 	require.False(t, hasAddr(addrs, key.Public()))
 }
 
-// A repeat of a held version that fails verification is a violation, not a silent no-op: the held entry
-// does not vouch for the repeat, so every announcement is verified, repeats included.
-func TestValidatorAddrsHeldVersionForgeryIsViolation(t *testing.T) {
+// A repeat of a held version is dropped before its signature is checked, so a forged repeat is not a
+// violation and the held entry is kept.
+func TestValidatorAddrsHeldVersionRepeatIsDropped(t *testing.T) {
 	rng := utils.TestRng()
 	member, other := types.GenSecretKey(rng), types.GenSecretKey(rng)
 	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, member), addrEpoch(1, other)))
 	addrs := newValidatorAddrs(anchors.Subscribe(), true)
-	ep0, ep1 := anchors.Load().Epochs[0], anchors.Load().Epochs[1]
 	held := signedAddr(member, 1)
-	require.NoError(t, addrs.Receive(ep0, held))
+	require.NoError(t, addrs.Receive(held))
 
 	forged := tamperedAddr(t, held, tcp.HostPort{Hostname: "evil.example", Port: 26656})
-	require.ErrorIs(t, addrs.Receive(ep0, forged), errValidatorAddrViolation)
-	require.ErrorIs(t, addrs.Receive(ep1, held), errValidatorAddrViolation)
-	held, ok := addrs.Subscribe().Load().Get(member.Public())
+	require.NoError(t, addrs.Receive(forged))
+	require.NoError(t, addrs.Receive(held))
+	stored, ok := addrs.Subscribe().Load().Get(member.Public())
 	require.True(t, ok)
-	require.Equal(t, tcp.HostPort{Hostname: "validator.example", Port: 26656}, held.Msg().HostPort)
+	require.Equal(t, tcp.HostPort{Hostname: "validator.example", Port: 26656}, stored.Msg().HostPort)
 }
 
 // An entry the receiver dropped is not resent on the same stream, because the sender knows the peer
@@ -453,6 +473,8 @@ func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, absentAfterMarker)
 
+		// The sink's Anchor admits dropped again, so the entry the reconnect sends is accepted.
+		sinkAnchors.Store(addrAnchor(addrEpoch(0, marker), addrEpoch(1, dropped)))
 		err = scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)
 			_, err := sink.validatorAddrs.Subscribe().Wait(ctx, func(testSnapshot) bool { return versionOf(sink.validatorAddrs, dropped.Public()) == 1 })
@@ -476,7 +498,6 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	badKeyLen.Msg.NodeKey.Ed25519 = []byte("short")
 	badPort := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
 	badPort.Msg.HostPort.Port = new(uint32(1 << 16))
-	forgedRepeat := tamperedAddr(t, signedAddr(member, 1), tcp.HostPort{Hostname: "evil.example", Port: 26656})
 	for _, tc := range []struct {
 		name string
 		msgs []*pb.ValidatorAddrMsg
@@ -491,7 +512,6 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 		{name: "unmarshal failure", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: tooLong}}},
 		{name: "node key of the wrong length", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badKeyLen}}},
 		{name: "port out of range", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), {Epoch: new(uint64(0)), Announcement: badPort}}},
-		{name: "forged repeat of a held version", msgs: []*pb.ValidatorAddrMsg{helloMsg(0), annMsg(0, signedAddr(member, 1)), annMsg(0, forgedRepeat)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -863,9 +883,9 @@ func TestValidatorAddrDialerOpensOneStreamPerAnchorEpoch(t *testing.T) {
 	})
 }
 
-// An announcement the peer sent us is not sent back to it, but a newer version of it is, and each version
-// is sent once.
-func TestValidatorAddrIsNotSentBackToPeer(t *testing.T) {
+// An announcement the peer sent us is echoed back to it once, and each newer version is sent once. The peer
+// holds the echoed version already and drops it.
+func TestValidatorAddrVersionIsSentOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		rng := utils.TestRng()
@@ -885,23 +905,24 @@ func TestValidatorAddrIsNotSentBackToPeer(t *testing.T) {
 			if err := waitAddrs(ctx, sink.validatorAddrs, 1); err != nil {
 				return err
 			}
-			synctest.Wait()
-			if sent := announcedVersions(received.Load(), key.Public()); len(sent) > 0 {
-				return fmt.Errorf("the announcement was sent back to its sender at versions %v", sent)
+			if _, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool {
+				return len(announcedVersions(msgs, key.Public())) >= 1
+			}); err != nil {
+				return err
 			}
-
 			if err := receiveOK(sink.validatorAddrs, signedAddr(key, 2)); err != nil {
 				return err
 			}
 			if err := receiveOK(sink.validatorAddrs, signedAddr(key, 3)); err != nil {
 				return err
 			}
-			_, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool { return len(announcedVersions(msgs, key.Public())) > 0 })
-			if err != nil {
+			if _, err := received.Subscribe().Wait(ctx, func(msgs []peerMsg) bool {
+				return len(announcedVersions(msgs, key.Public())) >= 2
+			}); err != nil {
 				return err
 			}
 			synctest.Wait()
-			return utils.TestDiff([]uint64{3}, announcedVersions(received.Load(), key.Public()))
+			return utils.TestDiff([]uint64{2, 3}, announcedVersions(received.Load(), key.Public()))
 		})
 		require.NoError(t, err)
 	})

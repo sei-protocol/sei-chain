@@ -10,6 +10,20 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
+<<<<<<< HEAD
+=======
+type NodeSecretKey = atypes.NodeSecretKey
+type NodePublicKey = atypes.NodePublicKey
+type NodeChallengeSig = atypes.NodeChallengeSig
+
+// NodePublicKeyFromString parses a NodePublicKey from its string representation ("node:ed25519:public:hex").
+func NodePublicKeyFromString(s string) (NodePublicKey, error) {
+	return atypes.NodePublicKeyFromString(s)
+}
+
+var nodePublicKeyConv = giga.NodePublicKeyConv
+
+>>>>>>> wen/validator-discovery-main
 type handshakeMsg struct {
 	NodeAuth atypes.NodeSignedChallenge
 	SelfAddr utils.Option[NodeAddress]
@@ -93,6 +107,7 @@ func handshakeMsgConv(challenge atypes.SessionKey) protoutils.Conv[*handshakeMsg
 			for i, addr := range m.PexAddrs {
 				pexAddrs[i] = addr.String()
 			}
+<<<<<<< HEAD
 			return &pb.Handshake{
 				NodeAuthKey: atypes.NodePublicKeyConv.Encode(m.NodeAuth.Key()),
 				NodeAuthSig: m.NodeAuth.SigBytes(),
@@ -138,4 +153,19 @@ func handshakeMsgConv(challenge atypes.SessionKey) protoutils.Conv[*handshakeMsg
 			}, nil
 		},
 	}
+=======
+			pexAddrs[i] = addr
+		}
+		gigaMsg, err := gigaHandshakeConv.DecodeOpt(p.Giga)
+		if err != nil {
+			return nil, fmt.Errorf("giga: %w", err)
+		}
+		return &handshakeMsg{
+			NodeAuth: atypes.NewNodeChallengeSig(nodeAuthKey, nodeAuthSig),
+			SelfAddr: selfAddr,
+			PexAddrs: pexAddrs,
+			Giga:     gigaMsg,
+		}, nil
+	},
+>>>>>>> wen/validator-discovery-main
 }

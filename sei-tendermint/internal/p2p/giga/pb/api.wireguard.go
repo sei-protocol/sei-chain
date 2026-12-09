@@ -66,7 +66,11 @@ func (*StreamAppQCsReq) MaxSize() int {
 }
 
 func (*ValidatorAddrMsg) MaxSize() int {
+<<<<<<< HEAD
 	return 438
+=======
+	return 436
+>>>>>>> wen/validator-discovery-main
 }
 
 func init() {

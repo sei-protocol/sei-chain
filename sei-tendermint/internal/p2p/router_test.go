@@ -15,6 +15,7 @@ import (
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -324,8 +325,13 @@ func blindHandshake(ctx context.Context, c tcp.Conn, key atypes.NodeSecretKey, i
 				}
 			}
 		})
+<<<<<<< HEAD
 		msg := &handshakeMsg{NodeAuth: key.SignChallenge(atypes.SessionKey(sc.Challenge()))}
 		if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv(atypes.SessionKey(sc.Challenge())).Marshal(msg)); err != nil {
+=======
+		msg := &handshakeMsg{NodeAuth: atypes.SignNodeChallenge(key, sc.Challenge())}
+		if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
+>>>>>>> wen/validator-discovery-main
 			return fmt.Errorf("conn.WriteSizedMsg(): %w", err)
 		}
 		if err := conn.WriteSizedMsg(ctx, sc, utils.OrPanic1(gogoproto.Marshal(info.ToProto()))); err != nil {

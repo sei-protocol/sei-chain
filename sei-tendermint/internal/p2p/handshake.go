@@ -101,7 +101,11 @@ func handshake(
 		}
 		s.Spawn(func() error {
 			msg := &handshakeMsg{
+<<<<<<< HEAD
 				NodeAuth: spec.NodeKey.SignChallenge(atypes.SessionKey(sc.Challenge())),
+=======
+				NodeAuth: atypes.SignNodeChallenge(spec.NodeKey, sc.Challenge()),
+>>>>>>> wen/validator-discovery-main
 				SelfAddr: spec.SelfAddr,
 				PexAddrs: spec.PexAddrs,
 				Giga: spec.Giga.Map(func(gs gigaHandshakeSpec) gigaHandshake {
@@ -111,7 +115,7 @@ func handshake(
 						Validator: gs.ValidatorKey.Map(func(key atypes.SecretKey) validatorHandshake {
 							return validatorHandshake{
 								auth: key.Sign(atypes.Challenge{
-									SessionKey: atypes.SessionKey(sc.Challenge()),
+									SessionKey: sc.Challenge(),
 									IsServer:   spec.IsServer,
 								}),
 								EVMRPC: gs.EVMRPC,
@@ -158,7 +162,7 @@ func handshake(
 				}
 			}
 			if validator, ok := giga.Validator.Get(); ok {
-				if validator.auth.Msg() != (atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: !spec.IsServer}) {
+				if validator.auth.Msg() != (atypes.Challenge{SessionKey: sc.Challenge(), IsServer: !spec.IsServer}) {
 					return nil, fmt.Errorf("handshakeMsg.auth: challenge mismatch")
 				}
 				if err := validator.auth.VerifySig(); err != nil {
