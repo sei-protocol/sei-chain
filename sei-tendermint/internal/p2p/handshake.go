@@ -66,13 +66,13 @@ func handshake(
 				PexAddrs: spec.PexAddrs,
 				Giga: spec.Giga.Map(func(gs gigaHandshakeSpec) gigaHandshake {
 					return gigaHandshake{
-						ChainID: gs.ChainID.Number(),
+						ChainID: gs.ChainID,
 						Validator: gs.ValidatorKey.Map(func(key atypes.SecretKey) validatorHandshake {
 							return validatorHandshake{
 								auth: key.Sign(atypes.Challenge{
 									SessionKey: atypes.SessionKey(sc.Challenge()),
 									IsServer:   spec.IsServer,
-									ChainID:    gs.ChainID.Number(),
+									ChainID:    gs.ChainID,
 								}),
 								EVMRPC: gs.EVMRPC,
 							}

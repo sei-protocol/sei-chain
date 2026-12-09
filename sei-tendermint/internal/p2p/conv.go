@@ -94,13 +94,13 @@ type handshakeMsg struct {
 }
 
 type gigaHandshake struct {
-	ChainID   uint64
+	ChainID   atypes.ChainID
 	Validator utils.Option[validatorHandshake]
 }
 
 var gigaHandshakeConv = protoutils.Conv[gigaHandshake, *pb.GigaHandshake]{
 	Encode: func(m gigaHandshake) *pb.GigaHandshake {
-		return &pb.GigaHandshake{ChainId: new(m.ChainID), Validator: validatorHandshakeConv.EncodeOpt(m.Validator)}
+		return &pb.GigaHandshake{ChainId: new(uint64(m.ChainID)), Validator: validatorHandshakeConv.EncodeOpt(m.Validator)}
 	},
 	Decode: func(p *pb.GigaHandshake) (gigaHandshake, error) {
 		if p.ChainId == nil {
@@ -110,7 +110,7 @@ var gigaHandshakeConv = protoutils.Conv[gigaHandshake, *pb.GigaHandshake]{
 		if err != nil {
 			return gigaHandshake{}, fmt.Errorf("validator: %w", err)
 		}
-		return gigaHandshake{ChainID: *p.ChainId, Validator: validator}, nil
+		return gigaHandshake{ChainID: atypes.ChainID(*p.ChainId), Validator: validator}, nil
 	},
 }
 

@@ -69,7 +69,7 @@ func TestHandshakeMsgConvRejectsAGigaPartWithoutChainID(t *testing.T) {
 	key := makeKey(rng)
 	msg := &handshakeMsg{
 		NodeAuth: key.SignChallenge(conn.Challenge(atypes.GetChallenge(rng).SessionKey)),
-		Giga:     utils.Some(gigaHandshake{ChainID: atypes.TestChainID.Number()}),
+		Giga:     utils.Some(gigaHandshake{ChainID: atypes.TestChainID}),
 	}
 	p := handshakeMsgConv.Encode(msg)
 	p.Giga.ChainId = nil

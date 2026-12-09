@@ -84,7 +84,7 @@ func GetChallenge(rng utils.Rng) Challenge {
 	return Challenge{
 		SessionKey: SessionKey(utils.GenBytes(rng, len(SessionKey{}))),
 		IsServer:   utils.GenBool(rng),
-		ChainID:    TestChainID.Number(),
+		ChainID:    TestChainID,
 	}
 }
 
@@ -99,10 +99,10 @@ func GenPublicKey(rng utils.Rng) PublicKey {
 }
 
 // TestChainID is the chain ID of the messages that the test fixtures build.
-var TestChainID = utils.OrPanic1(NewChainID(713700))
+const TestChainID ChainID = 713700
 
 // OtherTestChainID is the chain ID of a second test chain, different from TestChainID.
-var OtherTestChainID = utils.OrPanic1(NewChainID(713701))
+const OtherTestChainID ChainID = 713701
 
 // RequireBadSig fails the test unless err reports a signature that does not verify. Call it from
 // the main test goroutine only.
@@ -114,11 +114,11 @@ func RequireBadSig(t *testing.T, err error) {
 
 // RequireWrongChainID fails the test unless err is an ErrWrongChainID that names got and want. Call
 // it from the main test goroutine only.
-func RequireWrongChainID(t *testing.T, err error, got uint64, want ChainID) {
+func RequireWrongChainID(t *testing.T, err error, got ChainID, want ChainID) {
 	t.Helper()
 	wrong, ok := errors.AsType[ErrWrongChainID](err)
 	require.True(t, ok, "want ErrWrongChainID, got %v", err)
-	require.NoError(t, utils.TestDiff(ErrWrongChainID{Got: got, Want: want.Number()}, wrong))
+	require.NoError(t, utils.TestDiff(ErrWrongChainID{Got: got, Want: want}, wrong))
 }
 
 // GenSecretKey generates a random SecretKey.
@@ -275,7 +275,7 @@ func GenPayloadHash(rng utils.Rng) PayloadHash {
 // GenLaneBlockHeader generates a random LaneBlockHeader.
 func GenLaneBlockHeader(rng utils.Rng) *LaneBlockHeader {
 	return &LaneBlockHeader{
-		chainID:     TestChainID.Number(),
+		chainID:     TestChainID,
 		lane:        GenLaneID(rng),
 		height:      GenLaneHeight(rng),
 		payloadHash: GenPayloadHash(rng),

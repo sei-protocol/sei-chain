@@ -184,11 +184,11 @@ func TestReadStateSyncStartRefusesAProofOfAnotherChain(t *testing.T) {
 	// The evm_chain_id of the home names another chain than the chain of the proof.
 	fc, _, err := loadAutobahnCommittee(s.conf.AutobahnConfigFile)
 	require.NoError(t, err)
-	fc.EVMChainID = atypes.OtherTestChainID.Number()
+	fc.EVMChainID = uint64(atypes.OtherTestChainID)
 	s.conf.AutobahnConfigFile = writeAutobahnConfig(t, fc)
 
 	_, err = s.readStart(t)
-	atypes.RequireWrongChainID(t, err, atypes.TestChainID.Number(), atypes.OtherTestChainID)
+	atypes.RequireWrongChainID(t, err, atypes.TestChainID, atypes.OtherTestChainID)
 	require.FileExists(t, s.layout.RestoreMarkerFile)
 }
 

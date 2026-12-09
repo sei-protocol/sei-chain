@@ -316,10 +316,7 @@ func buildGigaRouter(
 	if err != nil {
 		return nil, err
 	}
-	chainID, err := autobahnChainID(fc)
-	if err != nil {
-		return nil, err
-	}
+	chainID := atypes.ChainID(fc.EVMChainID)
 	if valKey, ok := validatorKey.Get(); ok {
 		_, inAddressBook := validatorAddrs[valKey.Public()]
 		switch {
@@ -593,16 +590,6 @@ func genesisMaxGas(genDoc *types.GenesisDoc) (uint64, error) {
 		return 0, fmt.Errorf("%w (got %v)", ErrGenesisMaxGasInvalid, genDoc.ConsensusParams)
 	}
 	return uint64(genDoc.ConsensusParams.Block.MaxGas), nil //nolint:gosec // validated > 0 above
-}
-
-// autobahnChainID returns the chain ID of the Autobahn messages of a node with the Autobahn
-// config file fc.
-func autobahnChainID(fc *config.AutobahnFileConfig) (atypes.ChainID, error) {
-	chainID, err := atypes.NewChainID(fc.EVMChainID)
-	if err != nil {
-		return atypes.ChainID{}, fmt.Errorf("evm_chain_id: %w", err)
-	}
-	return chainID, nil
 }
 
 // buildFullnodeGigaConfig assembles the common config for a fullnode

@@ -1142,7 +1142,7 @@ func TestGigaRouterCommon_OutboundDialRejectsAPeerOfAnotherChain(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			atypes.RequireWrongChainID(t, err, atypes.TestChainID.Number(), other)
+			atypes.RequireWrongChainID(t, err, atypes.TestChainID, other)
 			select {
 			case <-dialed:
 				t.Fatal("dialAndRunConn() ran the client of a peer of another chain")

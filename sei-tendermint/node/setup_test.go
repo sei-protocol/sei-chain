@@ -419,7 +419,7 @@ func TestCreateRouterTakesTheChainIDFromEVMChainID(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			valSeed, nodeSeed := []byte("router-validator"), []byte("router-node")
 			fc := defaultFileConfig(t, []config.AutobahnValidator{makeValidator(valSeed, nodeSeed, "localhost:26660")})
-			fc.EVMChainID = atypes.OtherTestChainID.Number()
+			fc.EVMChainID = uint64(atypes.OtherTestChainID)
 			cfg := config.DefaultConfig()
 			cfg.RootDir = t.TempDir()
 			cfg.Mode = mode
@@ -438,7 +438,7 @@ func TestCreateRouterTakesTheChainIDFromEVMChainID(t *testing.T) {
 			require.NoError(t, err)
 
 			giga := router.Giga().OrPanic("an Autobahn node has a giga router")
-			require.Equal(t, atypes.OtherTestChainID.Number(), giga.Common().HandshakeChainIDForTesting().Number())
+			require.Equal(t, atypes.OtherTestChainID, giga.Common().HandshakeChainIDForTesting())
 		})
 	}
 }

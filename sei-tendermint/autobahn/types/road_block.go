@@ -82,7 +82,7 @@ func ParseRoadBlockHeaderHash(bytes []byte) (RoadBlockHeaderHash, error) {
 // RoadBlockHeader identifies a road block and contains its parent hash, timestamp and lane ranges.
 type RoadBlockHeader struct {
 	utils.ReadOnly
-	chainID    uint64
+	chainID    ChainID
 	epochIndex EpochIndex
 	height     RoadHeight
 	parentHash utils.Option[RoadBlockHeaderHash]
@@ -98,7 +98,7 @@ func newRoadBlockHeader(
 	timestamp time.Time,
 	laneRanges []*LaneRange,
 ) *RoadBlockHeader {
-	return &RoadBlockHeader{chainID: chainID.Number(), epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesByLane(laneRanges)}
+	return &RoadBlockHeader{chainID: chainID, epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesByLane(laneRanges)}
 }
 
 // laneRangesByLane returns laneRanges keyed by lane. A later range replaces an earlier range of the
@@ -325,7 +325,7 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 		sort.Slice(laneRanges, func(i, j int) bool { return laneRanges[i].Lane().Compare(laneRanges[j].Lane()) < 0 })
 		return &pb.RoadBlockHeader{
 			EpochIndex: new(uint64(m.epochIndex)),
-			ChainId:    new(m.chainID),
+			ChainId:    new(uint64(m.chainID)),
 			Height:     new(uint64(m.height)),
 			Timestamp:  TimeConv.Encode(m.timestamp),
 			LaneRanges: LaneRangeConv.EncodeSlice(laneRanges),
@@ -359,7 +359,7 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 			parentHash = utils.Some(h)
 		}
 		header := &RoadBlockHeader{
-			chainID:    *m.ChainId,
+			chainID:    ChainID(*m.ChainId),
 			epochIndex: EpochIndex(*m.EpochIndex),
 			height:     RoadHeight(*m.Height),
 			parentHash: parentHash,

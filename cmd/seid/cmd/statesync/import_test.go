@@ -245,11 +245,11 @@ func TestImportRejectsAProofOfAnotherChain(t *testing.T) {
 	p := newProducer(t)
 	height := p.commit(t, 1)
 	tg := freshHome(t)
-	tg.evmChainID = atypes.OtherTestChainID.Number()
+	tg.evmChainID = uint64(atypes.OtherTestChainID)
 
 	err := runImport(t.Context(), tg, bytesSource(p.archive(t, tg.chainID, height)), io.Discard)
 
-	atypes.RequireWrongChainID(t, err, atypes.TestChainID.Number(), atypes.OtherTestChainID)
+	atypes.RequireWrongChainID(t, err, atypes.TestChainID, atypes.OtherTestChainID)
 	requireUntouched(t, tg)
 }
 

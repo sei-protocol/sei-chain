@@ -154,8 +154,7 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	first, err := registry.Epoch(0)
 	require.NoError(t, err)
 
-	chainID, err := atypes.NewChainID(app.EvmChainID())
-	require.NoError(t, err)
+	chainID := atypes.ChainID(app.EvmChainID())
 
 	v.app, v.router, v.blocks, v.firstRoad = app, giga.Common(), manager.BlockStore(), first.RoadRange().First
 	v.chainID = chainID

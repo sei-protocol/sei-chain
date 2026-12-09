@@ -12,7 +12,7 @@ import (
 // TimeoutVote .
 type TimeoutVote struct {
 	utils.ReadOnly
-	chainID         uint64
+	chainID         ChainID
 	view            View
 	latestPrepareQC utils.Option[ViewNumber]
 }
@@ -20,7 +20,7 @@ type TimeoutVote struct {
 // NewTimeoutVote creates a new TimeoutVote of chainID.
 func NewTimeoutVote(chainID ChainID, view View, latestPrepareQC utils.Option[ViewNumber]) *TimeoutVote {
 	return &TimeoutVote{
-		chainID:         chainID.Number(),
+		chainID:         chainID,
 		view:            view,
 		latestPrepareQC: latestPrepareQC,
 	}
@@ -251,7 +251,7 @@ var ViewConv = protoutils.Conv[View, *pb.View]{
 var TimeoutVoteConv = protoutils.Conv[*TimeoutVote, *pb.TimeoutVote]{
 	Encode: func(m *TimeoutVote) *pb.TimeoutVote {
 		return &pb.TimeoutVote{
-			ChainId: new(m.chainID),
+			ChainId: new(uint64(m.chainID)),
 			View:    ViewConv.Encode(m.view),
 			LatestPrepareQcViewNumber: func() *uint64 {
 				if v, ok := m.latestPrepareQC.Get(); ok {
@@ -270,7 +270,7 @@ var TimeoutVoteConv = protoutils.Conv[*TimeoutVote, *pb.TimeoutVote]{
 			return nil, fmt.Errorf("chain_id: missing")
 		}
 		return &TimeoutVote{
-			chainID: *m.ChainId,
+			chainID: ChainID(*m.ChainId),
 			view:    view,
 			latestPrepareQC: func() utils.Option[ViewNumber] {
 				if v := m.LatestPrepareQcViewNumber; v != nil {
