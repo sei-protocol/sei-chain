@@ -5,13 +5,22 @@ import (
 	"strings"
 	"testing"
 
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/merkle"
 )
 
-// TestReceiptHashSpecVector pins every value of the test vectors in receipt_hash_spec.md.
+// specLogsRoots are the logs roots of the receipts of specReceipts(), as the specification's test vectors give them.
+var specLogsRoots = []string{
+	"c6ab01a590f123c121f3dad8fcc5e8a59ef73156492f384931e0158cd6d12e4e",
+	"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+	"17cfcd0320b8675c9e08a6306059ce867f9e113f50c52f987a81cc2abdc4d71c",
+}
+
+// specVMError is the hex of the VM error of the second receipt of specReceipts().
+var specVMError = hex.EncodeToString([]byte("execution reverted"))
+
+// TestReceiptHashSpecVector pins every value of the receipt hash test vectors in receipt_hash_spec.md.
 func TestReceiptHashSpecVector(t *testing.T) {
 	zeros := strings.Repeat("00", 32)
 	logLeaves := []string{
@@ -23,32 +32,33 @@ func TestReceiptHashSpecVector(t *testing.T) {
 		"6a48e5f7482a83cce3f20dc483d0a13ccc1957972854f3404e493177c1c663d5",
 		"17cfcd0320b8675c9e08a6306059ce867f9e113f50c52f987a81cc2abdc4d71c",
 	}
-	logsRoots := []string{
-		"c6ab01a590f123c121f3dad8fcc5e8a59ef73156492f384931e0158cd6d12e4e",
-		"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-		wantLogLeafHashes[1],
-	}
 	receiptLeaves := []string{
-		"01" + strings.Repeat("aa", 32) + "00" + "88a401" + "02" + logsRoots[0],
-		"00" + strings.Repeat("bb", 32) + "02" + "90a10f" + "00" + logsRoots[1],
-		"01" + strings.Repeat("cc", 32) + "03" + "d08603" + "01" + logsRoots[2],
+		"01" + strings.Repeat("aa", 32) + "00" + "88a401" + "02" +
+			"02" + strings.Repeat("44", 20) + "01" + strings.Repeat("55", 20) + "00" + "8094ebdc03" + "00" +
+			specLogsRoots[0],
+		"00" + strings.Repeat("bb", 32) + "02" + "90a10f" + "00" +
+			"00" + strings.Repeat("66", 20) + "01" + strings.Repeat("55", 20) + "00" + "07" +
+			"12" + specVMError + specLogsRoots[1],
+		"01" + strings.Repeat("cc", 32) + "03" + "d08603" + "01" +
+			"02" + strings.Repeat("44", 20) + "00" + "01" + strings.Repeat("77", 20) + "8094ebdc03" + "00" +
+			specLogsRoots[2],
 	}
 	wantReceiptLeafHashes := []string{
-		"42efd94a8e5dd8eaf4fb32037af9eea4081f9ceceda48d09029ee3abf35052a4",
-		"7b3ebdde4b6e5be67617bcc84ece373da7078af8f208bbd1c14989541bc40c14",
-		"c94de41e9c2275fbc03c40cd4af15615d1c4323f7e37be58d0494208cf013545",
+		"8091ca9cb87a2880dcfae1b1847ebde520a834ed7f0b2e9a4182175ec3b14adb",
+		"7ce70950dbdc5b4b5f368f4eb7e51ef4911bbc8658a5859c8cc6a72304935f7b",
+		"16a3a50e83deb4eb16bcd1cc7ec91477e4a97dfd309e571bef8fc7a6ae43f0d4",
 	}
-	inner01 := "de8aa4695eeaaa952d42534537bae36fd063834a93ca54f51c1392a8773552d1"
-	root := "d22c0221b39a0dbe6b22f830ea2615057b470b570f3d550dfdffb8d04bcc1797"
+	inner01 := "22477f3712b857d203715a0adbffa769a8cd337bb26aedbfb44c569cacdc3836"
+	root := "ad9160c31108072f692037030a33f83ea5b8bc44e42b5195169f851ca44fa416"
 	receiptHashes := []string{
-		"b76c94e23577845473017e9ffd350313a3a8fe4e63fd7ac0a869ae9ff2f9129b",
-		"32b95177fd02367881c7fbadad25ace4c913704bfb0461a4933801f6707f84c8",
-		"dcb5777bf0270f28d32b8753e0234b9c2944f80f6ebcae7aa6d1f29699700b37",
-		"3bc5f724a5daab50b2875110abf0c268a7d3e0fd6d23b91f5537a51d9cccb358",
+		"9f16add2e709f5ab1f19738f6582eec8caf098a8621da124e611149602db86dd",
+		"cbedc300d9a794f1b915d8e99b782724ea9ab57773c402b80416da6ded8c2321",
+		"d47aca6dbe8c552af7ef02c2ff2a5d514d57656bed30c2d8888e364935e115d0",
+		"8af51e1985dfc7a4bfbef097bfede10468569000e94f620049ada9fed6ed1786",
 	}
 
 	log0, log1 := specLogs()
-	for i, log := range []*ethtypes.Log{log0, log1} {
+	for i, log := range []HashableLog{log0, log1} {
 		leaf := appendLogLeaf(nil, log.Address, log.Topics, log.Data)
 		require.Equal(t, logLeaves[i], hex.EncodeToString(leaf), "log %d leaf", i)
 		leafHash := merkle.MerkleLeafHash(leaf)
@@ -57,12 +67,11 @@ func TestReceiptHashSpecVector(t *testing.T) {
 
 	receipts := specReceipts()
 	leafHashes := make([][32]byte, 0, len(receipts))
-	for i, receipt := range receipts {
-		logHashes, _ := logLeafHashes(receipt.Logs, nil)
+	for i := range receipts {
+		logHashes, _ := logLeafHashes(receipts[i].Logs, nil)
 		logsRoot := merkle.MerkleRoot(logHashes)
-		require.Equal(t, logsRoots[i], hex.EncodeToString(logsRoot[:]), "receipt %d logs root", i)
-		fields := newReceiptFields(receipt)
-		leaf := fields.appendLeaf(nil, logsRoot)
+		require.Equal(t, specLogsRoots[i], hex.EncodeToString(logsRoot[:]), "receipt %d logs root", i)
+		leaf := appendReceiptLeaf(nil, &receipts[i], uint64(len(receipts[i].Logs)), logsRoot)
 		require.Equal(t, receiptLeaves[i], hex.EncodeToString(leaf), "receipt %d leaf", i)
 		leafHash := merkle.MerkleLeafHash(leaf)
 		require.Equal(t, wantReceiptLeafHashes[i], hex.EncodeToString(leafHash[:]), "receipt %d leaf hash", i)
@@ -94,4 +103,37 @@ func TestReceiptHashSpecVector(t *testing.T) {
 				"receipt %d log %d proof", i, j)
 		}
 	}
+}
+
+// TestReceiptSerializationSpecVector pins every value of the serialization test vectors in receipt_hash_spec.md.
+func TestReceiptSerializationSpecVector(t *testing.T) {
+	serializedReceipts := []string{
+		"01" +
+			"01" + strings.Repeat("aa", 32) + "00" + "88a401" + "02" +
+			"02" + strings.Repeat("44", 20) + "01" + strings.Repeat("55", 20) + "00" + "8094ebdc03" + "00" +
+			strings.Repeat("11", 20) + "01" + strings.Repeat("22", 32) + "02" + "beef" +
+			strings.Repeat("33", 20) + "00" + "00",
+		"01" +
+			"00" + strings.Repeat("bb", 32) + "02" + "90a10f" + "00" +
+			"00" + strings.Repeat("66", 20) + "01" + strings.Repeat("55", 20) + "00" + "07" +
+			"12" + specVMError,
+		"01" +
+			"01" + strings.Repeat("cc", 32) + "03" + "d08603" + "01" +
+			"02" + strings.Repeat("44", 20) + "00" + "01" + strings.Repeat("77", 20) + "8094ebdc03" + "00" +
+			strings.Repeat("33", 20) + "00" + "00",
+	}
+	serializedBlock := "01" + "03" +
+		"a601" + serializedReceipts[0] +
+		"66" + serializedReceipts[1] +
+		"6e" + serializedReceipts[2]
+
+	receipts := specReceipts()
+	for i, receipt := range receipts {
+		serialized, err := SerializeReceipt(receipt)
+		require.NoError(t, err, "receipt %d", i)
+		require.Equal(t, serializedReceipts[i], hex.EncodeToString(serialized), "receipt %d", i)
+	}
+	serialized, err := SerializeReceipts(receipts)
+	require.NoError(t, err)
+	require.Equal(t, serializedBlock, hex.EncodeToString(serialized))
 }

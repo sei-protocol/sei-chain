@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -185,10 +184,10 @@ func TestRecoveredStateThatDisagreesWithTheVaultStopsTheNode(t *testing.T) {
 // The receipt hash of each block is the hash of the receipts submitted to the manager's receipt hasher.
 func TestAppHashCommitsToTheSubmittedReceipts(t *testing.T) {
 	manager, _ := openManager(t, disableSS)
-	receipts := []*ethtypes.Receipt{{
-		Status:  ethtypes.ReceiptStatusSuccessful,
-		TxHash:  common.Hash{1},
-		GasUsed: 21000,
+	receipts := []receipthash.HashableReceipt{{
+		Succeeded: true,
+		TxHash:    common.Hash{1},
+		GasUsed:   21000,
 	}}
 
 	reportTestBlockHash(t, manager, 1)

@@ -39,8 +39,8 @@ func mustSerialize(t testing.TB, ahd *AppHashData) []byte {
 	return data
 }
 
-// goldenSerialization is the version 1 wire format of goldenData(), field by field.
-var goldenSerialization = "01" +
+// goldenSerialization is the version 2 wire format of goldenData(), field by field.
+var goldenSerialization = "02" +
 	"1112131415161718" +
 	"0102030405060708" +
 	strings.Repeat("a1", 32) +
@@ -50,12 +50,12 @@ var goldenSerialization = "01" +
 	strings.Repeat("e5", 32)
 
 // goldenHash is SHA-256 of "sei-apphash" followed by goldenSerialization, computed independently of this package.
-const goldenHash = "5cc80f7617e8286151501cfccacbf5bc8b60826b7e224832519b84bdfef6c533"
+const goldenHash = "7c3fa46d663fba4e7de80b648d7829533f5daa67fb4330a29799d8625aaf2ca9"
 
 func TestConstructorAndGetters(t *testing.T) {
 	ahd := goldenData()
 
-	require.Equal(t, uint8(1), ahd.Version())
+	require.Equal(t, AppHashVersion(2), ahd.Version())
 	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
 	require.Equal(t, uint64(0x0102030405060708), ahd.BlockHeight())
 	require.Equal(t, filledHash(0xa1), ahd.BlockHash())
@@ -147,7 +147,7 @@ func TestDeserializeRejectsWrongLength(t *testing.T) {
 		"empty":          {},
 		"short":          serialized[:len(serialized)-1],
 		"long":           append(bytes.Clone(serialized), 0x00),
-		"versioned only": {0x01},
+		"versioned only": {0x02},
 	}
 
 	for name, data := range cases {
@@ -159,7 +159,7 @@ func TestDeserializeRejectsWrongLength(t *testing.T) {
 }
 
 func TestDeserializeRejectsUnknownVersion(t *testing.T) {
-	for _, version := range []byte{0x00, 0x02, 0xff} {
+	for _, version := range []byte{0x00, 0x01, 0x03, 0xff} {
 		data := mustSerialize(t, goldenData())
 		data[0] = version
 
@@ -171,7 +171,7 @@ func TestDeserializeRejectsUnknownVersion(t *testing.T) {
 func TestZeroAppHashData(t *testing.T) {
 	ahd := NewZeroAppHashData(0x1112131415161718, 5)
 
-	require.Equal(t, uint8(1), ahd.Version())
+	require.Equal(t, AppHashVersion(2), ahd.Version())
 	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
 	require.Equal(t, uint64(4), ahd.BlockHeight())
 	require.Equal(t, [32]byte{}, ahd.BlockHash())
@@ -191,7 +191,7 @@ func TestRestoreAnchorAppHashData(t *testing.T) {
 	ahd := NewRestoreAnchorAppHashData(0x1112131415161718, 42, appHash)
 
 	require.True(t, ahd.IsRestoreAnchor())
-	require.Equal(t, uint8(1), ahd.Version())
+	require.Equal(t, AppHashVersion(2), ahd.Version())
 	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
 	require.Equal(t, uint64(42), ahd.BlockHeight())
 	require.Equal(t, appHash, ahd.AppHash())

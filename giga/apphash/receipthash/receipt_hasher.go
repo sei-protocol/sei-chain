@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sync"
 
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/sei-protocol/seilog"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -46,7 +45,7 @@ type receiptHashRequest struct {
 	blockHeight uint64
 
 	// The block's receipts, as passed to ComputeReceiptHash().
-	receipts []*ethtypes.Receipt
+	receipts []HashableReceipt
 }
 
 // Sent by Flush().
@@ -93,7 +92,7 @@ func (h *ReceiptHasher) Submit(
 	// The height of the block whose receipts these are.
 	blockHeight uint64,
 	// The block's receipts, as passed to ComputeReceiptHash(). Must not be mutated after the call.
-	receipts []*ethtypes.Receipt,
+	receipts []HashableReceipt,
 ) error {
 	request := receiptHashRequest{blockHeight: blockHeight, receipts: receipts}
 	if err := h.enqueue(ctx, request); err != nil {

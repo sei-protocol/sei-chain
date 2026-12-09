@@ -2,8 +2,11 @@ package apphash
 
 import "crypto/sha256"
 
+// AppHashVersion is the version of an app hash schema.
+type AppHashVersion uint8
+
 // appHashVersion is the version of the app hash schema produced by this package.
-const appHashVersion uint8 = 1
+const appHashVersion AppHashVersion = 2
 
 // appHashDomain is the domain separation tag that prefixes the canonical byte format in the app hash preimage.
 const appHashDomain = "sei-apphash"
@@ -12,7 +15,7 @@ const appHashDomain = "sei-apphash"
 type AppHashData struct {
 
 	// The version of the app hash schema.
-	version uint8
+	version AppHashVersion
 
 	// The EVM chain ID of the chain the block belongs to.
 	chainID uint64
@@ -132,7 +135,7 @@ func (ahd *AppHashData) IsRestoreAnchor() bool {
 }
 
 // Version returns the version of the app hash schema.
-func (ahd *AppHashData) Version() uint8 {
+func (ahd *AppHashData) Version() AppHashVersion {
 	return ahd.version
 }
 

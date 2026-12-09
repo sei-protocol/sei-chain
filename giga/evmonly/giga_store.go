@@ -135,7 +135,11 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	}
 	if receiptHasher := e.receiptHasher; receiptHasher != nil {
 		e.blockPhases.SetPhase(phaseSubmitReceiptHash)
-		if err := receiptHasher.Submit(ctx, req.Context.Number, finalized.receipts); err != nil {
+		receipts, err := extractHashableReceipts(finalized)
+		if err != nil {
+			return nil, fmt.Errorf("encode receipts to be hashed for block %d: %w", req.Context.Number, err)
+		}
+		if err := receiptHasher.Submit(ctx, req.Context.Number, receipts); err != nil {
 			return nil, fmt.Errorf("submit receipts to be hashed for block %d: %w", req.Context.Number, err)
 		}
 	}

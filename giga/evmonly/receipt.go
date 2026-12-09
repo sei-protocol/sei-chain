@@ -7,9 +7,11 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
@@ -71,6 +73,49 @@ func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecor
 	return receipttypes.ReceiptRecord{
 		TxHash: ethReceipt.TxHash, Receipt: stored, Reward: reward,
 	}, nil
+}
+
+// extractHashableReceipts extracts from a finalized block the fields of its receipts that the receipt hash commits to.
+func extractHashableReceipts(block finalizedBlock) ([]receipthash.HashableReceipt, error) {
+	receipts := make([]receipthash.HashableReceipt, len(block.receipts))
+	for i, ethReceipt := range block.receipts {
+		txResult := block.results[i]
+		blockIndex, ok := utils.SafeCast[uint32](ethReceipt.TransactionIndex)
+		if !ok {
+			return nil, fmt.Errorf("receipt %d transaction index %d exceeds uint32",
+				i, ethReceipt.TransactionIndex)
+		}
+		receipt := receipthash.HashableReceipt{
+			Succeeded:  ethReceipt.Status == ethtypes.ReceiptStatusSuccessful,
+			TxHash:     ethReceipt.TxHash,
+			BlockIndex: blockIndex,
+			GasUsed:    ethReceipt.GasUsed,
+			TxType:     ethReceipt.Type,
+			From:       txResult.Sender,
+			Logs:       make([]receipthash.HashableLog, len(ethReceipt.Logs)),
+		}
+		if txResult.To != nil {
+			receipt.To = utils.Some(*txResult.To)
+		}
+		if txResult.ContractAddress != (common.Address{}) {
+			receipt.ContractAddress = utils.Some(txResult.ContractAddress)
+		}
+		if ethReceipt.EffectiveGasPrice != nil {
+			receipt.EffectiveGasPrice = ethReceipt.EffectiveGasPrice.Uint64()
+		}
+		if txResult.Err != nil {
+			receipt.VMError = txResult.Err.Error()
+		}
+		for j, log := range ethReceipt.Logs {
+			receipt.Logs[j] = receipthash.HashableLog{
+				Address: log.Address,
+				Topics:  log.Topics,
+				Data:    log.Data,
+			}
+		}
+		receipts[i] = receipt
+	}
+	return receipts, nil
 }
 
 // receiptRecordsParallel builds a finalized block's receipt records across the executor's worker pool.

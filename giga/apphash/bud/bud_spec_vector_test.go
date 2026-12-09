@@ -105,9 +105,9 @@ func TestBUDSpecStateProofVector(t *testing.T) {
 	require.NoError(t, err)
 
 	budHash9 := "4f3428944c0a960bb22d615446c3badd7790eaa96a2dd4519c14abc1c48cf086"
-	serializedAppHashData := "01" + "1112131415161718" + "0000000000000009" + strings.Repeat("a9", 32) +
+	serializedAppHashData := "02" + "1112131415161718" + "0000000000000009" + strings.Repeat("a9", 32) +
 		strings.Repeat("b9", 32) + budHash9 + strings.Repeat("d9", 32) + strings.Repeat("e9", 32)
-	appHash9 := "de4690aca7eee0df79120d1711a1494be8a19bd8e8ae1318333c08cc3ab8a189"
+	appHash9 := "b50bfa201f611678f73f99211beb79024b9f0b0feab554643411994ab1752464"
 	serializedBUDProof := "01" + "01" +
 		"00000005" + "65766d2f62" + "00000003" + "00bbcc" + "00000002" + "00bb" + "0000000000000007" +
 		"0000000000000003" + "0000000000000001" +

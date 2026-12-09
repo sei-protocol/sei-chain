@@ -1,6 +1,6 @@
 # Giga App Hash
 
-**Schema version:** 1.
+**Schema version:** 2.
 
 This document defines the app hash that Giga validators compute for each executed block and agree on through
 Autobahn. It specifies what goes into the app hash and how those inputs are combined.
@@ -41,7 +41,7 @@ separators, or length prefixes, for a fixed total of 177 bytes.
 |    145 |   32 | `previousAppHash` | raw bytes |
 
 A decoder reads `version` from the first byte and rejects any version it does not support. It then rejects
-any input that is not exactly the length that version defines, which is 177 bytes for version 1.
+any input that is not exactly the length that version defines, which is 177 bytes for version 2.
 
 ### Versioning
 
@@ -54,7 +54,8 @@ block's app hash is always computed under the version in effect at that block.
 
 ### `version`
 
-The schema version. This document defines version `1`.
+The schema version. This document defines version `2`. Version `1` was briefly used on a public testnet that is
+no longer active, and is not supported.
 
 ### `chainID`
 
@@ -221,7 +222,7 @@ The giga activation height is the first block whose app hash is computed under t
 
 | Field             | Value                               |
 |-------------------|-------------------------------------|
-| `version`         | `1`                                 |
+| `version`         | `2`                                 |
 | `chainID`         | `0x1112131415161718`                |
 | `blockHeight`     | `0x0102030405060708`                |
 | `blockHash`       | 32 bytes of `0xa1`                  |
@@ -233,7 +234,7 @@ The giga activation height is the first block whose app hash is computed under t
 Serialization (177 bytes, hex, wrapped for readability):
 
 ```
-01
+02
 1112131415161718
 0102030405060708
 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
@@ -246,7 +247,7 @@ e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5
 App hash, i.e. SHA-256 of `"sei-apphash"` followed by the serialization:
 
 ```
-5cc80f7617e8286151501cfccacbf5bc8b60826b7e224832519b84bdfef6c533
+7c3fa46d663fba4e7de80b648d7829533f5daa67fb4330a29799d8625aaf2ca9
 ```
 
 Verified by [`TestSerializeLayout`](app_hash_test.go) (serialization) and

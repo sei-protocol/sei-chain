@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -48,7 +48,7 @@ func TestReceiptHasherReportsEveryBlockInOrderBeforeClosing(t *testing.T) {
 	report, reported := recordReports(3)
 	hasher := newReceiptHasher(t, 3, report)
 
-	blocks := [][]*ethtypes.Receipt{specReceipts()[:1], nil, specReceipts()}
+	blocks := [][]HashableReceipt{specReceipts()[:1], nil, specReceipts()}
 	for i, receipts := range blocks {
 		blockHeight := uint64(10 + i) //nolint:gosec // small test heights
 		require.NoError(t, hasher.Submit(t.Context(), blockHeight, receipts))
@@ -67,7 +67,8 @@ func TestReceiptHasherStopsOnReceiptsItCannotHash(t *testing.T) {
 	report, reported := recordReports(1)
 	hasher := newReceiptHasher(t, 1, report)
 
-	require.NoError(t, hasher.Submit(t.Context(), 1, []*ethtypes.Receipt{nil}))
+	unhashable := []HashableReceipt{{Logs: []HashableLog{{Topics: make([]common.Hash, maxLogTopics+1)}}}}
+	require.NoError(t, hasher.Submit(t.Context(), 1, unhashable))
 
 	require.ErrorContains(t, hasher.Close(), "failed to hash the receipts of block 1")
 	require.ErrorContains(t, hasher.Submit(t.Context(), 2, nil), "receipt hasher stopped")

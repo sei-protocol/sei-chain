@@ -16,6 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
@@ -211,11 +212,85 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 	require.NoError(t, hasher.Close())
 
 	require.True(t, result.Txs[1].Rejected)
-	second := *result.Receipts[2]
-	second.TransactionIndex = 1
-	want, err := receipthash.ComputeReceiptHash([]*ethtypes.Receipt{result.Receipts[0], &second})
+	want, err := receipthash.ComputeReceiptHash([]receipthash.HashableReceipt{
+		hashableTransferReceipt(result.Receipts[0], 0, sender, recipient),
+		hashableTransferReceipt(result.Receipts[2], 1, sender, recipient),
+	})
 	require.NoError(t, err)
 	require.Equal(t, report{blockHeight: 1, receiptHash: want}, <-reported)
+}
+
+// hashableTransferReceipt returns the fields of a transfer's receipt that a receipt hash commits to.
+func hashableTransferReceipt(
+	receipt *ethtypes.Receipt,
+	// The transaction's position in the block, counting only the transactions that were not rejected.
+	blockIndex uint32,
+	sender common.Address,
+	recipient common.Address,
+) receipthash.HashableReceipt {
+	logs := make([]receipthash.HashableLog, len(receipt.Logs))
+	for i, log := range receipt.Logs {
+		logs[i] = receipthash.HashableLog{Address: log.Address, Topics: log.Topics, Data: log.Data}
+	}
+	return receipthash.HashableReceipt{
+		Succeeded:         receipt.Status == ethtypes.ReceiptStatusSuccessful,
+		TxHash:            receipt.TxHash,
+		BlockIndex:        blockIndex,
+		GasUsed:           receipt.GasUsed,
+		TxType:            receipt.Type,
+		From:              sender,
+		To:                utils.Some(recipient),
+		EffectiveGasPrice: receipt.EffectiveGasPrice.Uint64(),
+		Logs:              logs,
+	}
+}
+
+// The receipt the executor hashes and the record it stores describe the same receipt.
+func TestHashableReceiptsMatchTheStoredRecords(t *testing.T) {
+	sender := common.Address{2}
+	recipient := common.Address{3}
+	result := &BlockResult{
+		Receipts: ethtypes.Receipts{
+			{
+				Type:              ethtypes.DynamicFeeTxType,
+				Status:            ethtypes.ReceiptStatusFailed,
+				TxHash:            common.Hash{1},
+				GasUsed:           22_000,
+				EffectiveGasPrice: big.NewInt(9),
+				Logs: []*ethtypes.Log{
+					{Address: recipient, Topics: []common.Hash{{5}}, Data: []byte{7}},
+				},
+			},
+			{
+				Status:            ethtypes.ReceiptStatusSuccessful,
+				TxHash:            common.Hash{6},
+				GasUsed:           50_000,
+				EffectiveGasPrice: big.NewInt(10),
+			},
+			{
+				Status:  ethtypes.ReceiptStatusSuccessful,
+				TxHash:  common.Hash{8},
+				GasUsed: 21_000,
+			},
+		},
+		Txs: []TxResult{
+			{Hash: common.Hash{1}, Sender: sender, To: &recipient, Err: errors.New("execution reverted")},
+			{Hash: common.Hash{6}, Sender: sender, ContractAddress: common.Address{4}},
+			{Hash: common.Hash{8}, Sender: sender, To: &recipient},
+		},
+	}
+	block := finalizeReceiptTestBlock(t, 11, result)
+
+	records, err := receiptRecords(block)
+	require.NoError(t, err)
+	hashable, err := extractHashableReceipts(block)
+	require.NoError(t, err)
+	require.Len(t, hashable, len(records))
+	for i, record := range records {
+		stored, err := receipthash.ConvertToHashableReceipt(record.Receipt)
+		require.NoError(t, err, "receipt %d", i)
+		require.Equal(t, stored, hashable[i], "receipt %d", i)
+	}
 }
 
 func finalizeReceiptTestBlock(t *testing.T, number uint64, result *BlockResult) finalizedBlock {

@@ -33,7 +33,7 @@ const (
 // goldenFile is the contents of one version's golden file.
 type goldenFile struct {
 	// The schema version every record in this file was produced under.
-	Version uint8 `json:"version"`
+	Version AppHashVersion `json:"version"`
 
 	// The recorded app hash data, in chain order.
 	Records []goldenRecord `json:"records"`
@@ -103,7 +103,7 @@ func TestCurrentVersionHasGoldenFile(t *testing.T) {
 
 // verifyGoldenRecord requires record to deserialize to its recorded inputs and hash, and to serialize back to its
 // recorded bytes. A record of the current version must also be reproduced by NewAppHashData().
-func verifyGoldenRecord(t *testing.T, index int, version uint8, record goldenRecord) {
+func verifyGoldenRecord(t *testing.T, index int, version AppHashVersion, record goldenRecord) {
 	t.Helper()
 
 	chainID, err := strconv.ParseUint(record.ChainID, 10, 64)
@@ -151,7 +151,7 @@ func decodeGoldenHash(t *testing.T, index int, field string, encoded string) [32
 }
 
 // goldenFilePath returns the path of the golden file for a schema version.
-func goldenFilePath(version uint8) string {
+func goldenFilePath(version AppHashVersion) string {
 	return filepath.Join(goldenDir, fmt.Sprintf("v%d.json", version))
 }
 

@@ -37,7 +37,7 @@ func (ahd *AppHashData) Serialize() ([]byte, error) {
 // Returns the canonical byte format of the app hash.
 func (ahd *AppHashData) canonicalBytes() []byte {
 	data := make([]byte, 0, serializedSize)
-	data = append(data, ahd.version)
+	data = append(data, byte(ahd.version))
 	data = binary.BigEndian.AppendUint64(data, ahd.chainID)
 	data = binary.BigEndian.AppendUint64(data, ahd.blockHeight)
 	data = append(data, ahd.blockHash[:]...)
@@ -54,7 +54,7 @@ func Deserialize(data []byte) (*AppHashData, error) {
 	if len(data) < 1 {
 		return nil, fmt.Errorf("app hash data is empty")
 	}
-	if version := data[versionOffset]; version != appHashVersion {
+	if version := AppHashVersion(data[versionOffset]); version != appHashVersion {
 		return nil, fmt.Errorf("unsupported app hash version %d, want %d", version, appHashVersion)
 	}
 	if len(data) != serializedSize {
