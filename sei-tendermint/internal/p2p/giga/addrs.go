@@ -117,10 +117,11 @@ func (a *ValidatorAddrs) Addr(validator atypes.PublicKey) (atypes.ValidatorAddr,
 	return ann.Msg().ValidatorAddr, true
 }
 
-// Receive stores ann if it names the chain of the table, its signature verifies, its host is routable,
-// its signer is in the Anchor, and it is newer than the held announcement of its validator. It returns
-// errValidatorAddrViolation when ann names another chain or its signature does not verify, and nil
-// otherwise, including when ann is dropped. HeldVersion reports whether ann was stored.
+// Receive stores ann if it is newer than the held announcement of its validator, names the chain of the
+// table, has a valid signature, has a routable host, and has a signer in the Anchor. An ann that is not
+// newer is dropped before any other check. It returns errValidatorAddrViolation when an ann that is newer
+// names another chain or has an invalid signature, and nil otherwise. HeldVersion reports whether ann was
+// stored.
 func (a *ValidatorAddrs) Receive(ann *atypes.SignedValidatorAddrAnnouncement) error {
 	// A version already held is dropped before its signature is checked. The held version is a
 	// best-effort answer: a version that is not held yet is verified below and then checked again
