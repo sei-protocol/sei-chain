@@ -3,6 +3,8 @@ package datalake
 import (
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+
 	"github.com/stretchr/testify/require"
 
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
@@ -50,7 +52,7 @@ func requireStoreRange(
 	next types.RoadHeight,
 ) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config)
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	firstKey, ok := lake.GetFirstKey()
@@ -62,7 +64,7 @@ func requireStoreRange(
 // requireEmptyStore checks that the named data lake store, in the configured bucket, holds nothing.
 func requireEmptyStore(t *testing.T, config cdkdatalake.DataLakeConfig, name string) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config)
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	_, ok := lake.GetFirstKey()
@@ -83,7 +85,10 @@ func writeRoads(t *testing.T, rng utils.Rng, store *blockstore.Store, from, to t
 
 // blockConfigs returns a config storing blocks and AppQCs, both in the configured bucket.
 func blockConfigs(config cdkdatalake.DataLakeConfig) seidbconfig.GigaDataLakeConfig {
-	return seidbconfig.GigaDataLakeConfig{BlockConfig: config, AppQCConfig: config}
+	gigaConfig := seidbconfig.DefaultGigaDataLakeConfig()
+	gigaConfig.BlockConfig = config
+	gigaConfig.AppQCConfig = config
+	return gigaConfig
 }
 
 // requireRecords checks that the bucket config names holds exactly the block and AppQC records of roads [first,
@@ -109,7 +114,7 @@ func requireStoreRecords(
 	first, next types.RoadHeight,
 ) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config)
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	firstKey, ok := lake.GetFirstKey()
@@ -129,13 +134,14 @@ func requireStoreRecords(
 // requireNoStore checks that the configured bucket holds no data lake store with the given name.
 func requireNoStore(t *testing.T, config cdkdatalake.DataLakeConfig, name string) {
 	t.Helper()
-	_, found, err := cdkdatalake.OpenReadOnlyDataLake(t.Context(), name, config)
+	_, found, err := cdkdatalake.OpenReadOnlyDataLake(t.Context(), name, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.False(t, found, name)
 }
 
 func TestADisabledGigaDataLakeOpensNothing(t *testing.T) {
-	lake, err := NewGigaDataLake(t.Context(), seidbconfig.GigaDataLakeConfig{}, blockstore.NewTestStore(t), 1)
+	config := seidbconfig.DefaultGigaDataLakeConfig()
+	lake, err := NewGigaDataLake(t.Context(), config, blockstore.NewTestStore(t), 1)
 	require.NoError(t, err)
 	require.False(t, lake.blockDataLakeEnabled)
 	require.NoError(t, lake.Close())
@@ -325,7 +331,9 @@ func TestWritesOnlyTheStoresThatAreOn(t *testing.T) {
 	writeRoads(t, rng, store, 1, 4)
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 
-	lake, err := NewGigaDataLake(t.Context(), seidbconfig.GigaDataLakeConfig{BlockConfig: config}, store, 1)
+	gigaConfig := seidbconfig.DefaultGigaDataLakeConfig()
+	gigaConfig.BlockConfig = config
+	lake, err := NewGigaDataLake(t.Context(), gigaConfig, store, 1)
 	require.NoError(t, err)
 	writeRoads(t, rng, store, 4, 6)
 	require.NoError(t, lake.Close())
@@ -339,7 +347,9 @@ func TestWritesEachStoreToItsOwnBucket(t *testing.T) {
 	writeRoads(t, rng, store, 1, 4)
 	blocksConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	appQCsConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	config := seidbconfig.GigaDataLakeConfig{BlockConfig: blocksConfig, AppQCConfig: appQCsConfig}
+	config := seidbconfig.DefaultGigaDataLakeConfig()
+	config.BlockConfig = blocksConfig
+	config.AppQCConfig = appQCsConfig
 
 	lake, err := NewGigaDataLake(t.Context(), config, store, 1)
 	require.NoError(t, err)

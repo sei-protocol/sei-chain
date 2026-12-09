@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+
 	"github.com/stretchr/testify/require"
 	"gocloud.dev/blob"
 
@@ -67,7 +69,7 @@ func writeStore(
 	keys ...uint64,
 ) {
 	ctx := context.Background()
-	lake, err := cdkdatalake.NewCDKDataLake(ctx, storeName, allowGaps, config)
+	lake, err := cdkdatalake.NewCDKDataLake(ctx, storeName, allowGaps, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	for _, key := range keys {
 		require.NoError(t, lake.Put(ctx, key, testValue(key)))
@@ -132,7 +134,7 @@ func requireStoreKeys(
 // storeValues returns every key of the store named storeName with its value.
 func storeValues(t *testing.T, config cdkdatalake.DataLakeConfig, storeName string) map[uint64][]byte {
 	ctx := context.Background()
-	lake, found, err := cdkdatalake.OpenReadOnlyDataLake(ctx, storeName, config)
+	lake, found, err := cdkdatalake.OpenReadOnlyDataLake(ctx, storeName, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.True(t, found, storeName)
 	defer func() { require.NoError(t, lake.Close()) }()
@@ -216,7 +218,7 @@ func populateLake(
 ) *blockstore.Store {
 	store := blockstore.NewTestStore(t)
 	writeRoads(t, utils.TestRng(), store, from, to)
-	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.NoError(t, datalake.WriteMissingBlockRecords(t.Context(), lake, store))
 	require.NoError(t, lake.Close())

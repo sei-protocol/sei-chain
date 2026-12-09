@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -32,7 +34,7 @@ type KeyRun struct {
 
 // ReadStoreRange returns the range of the store named storeName.
 func ReadStoreRange(ctx context.Context, config cdkdatalake.DataLakeConfig, storeName string) (StoreRange, error) {
-	lake, found, err := cdkdatalake.OpenReadOnlyDataLake(ctx, storeName, config)
+	lake, found, err := cdkdatalake.OpenReadOnlyDataLake(ctx, storeName, config, utils.None[threading.Pool]())
 	if err != nil {
 		return StoreRange{}, fmt.Errorf("open store %q: %w", storeName, err)
 	}
@@ -79,7 +81,7 @@ func openExistingStore(
 	config cdkdatalake.DataLakeConfig,
 	storeName string,
 ) (*cdkdatalake.ReadOnlyDataLake, error) {
-	lake, found, err := cdkdatalake.OpenReadOnlyDataLake(ctx, storeName, config)
+	lake, found, err := cdkdatalake.OpenReadOnlyDataLake(ctx, storeName, config, utils.None[threading.Pool]())
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
 	}

@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // GigaDataLake holds a Giga node's data lakes.
@@ -19,6 +21,10 @@ type GigaDataLake struct {
 
 	// The block data lake. Nil when neither blocks nor AppQCs are stored.
 	blockDataLake *blocklake.BlockDataLake
+
+	// Compresses and decompresses the values of every data lake store. Nil when neither blocks nor AppQCs are
+	// stored.
+	compressionPool threading.Pool
 }
 
 // NewGigaDataLake opens each data lake store the config enables, rolls it back or backfills it to match the block
@@ -33,12 +39,16 @@ func NewGigaDataLake(
 ) (*GigaDataLake, error) {
 	lake := &GigaDataLake{}
 	if config.BlockConfig.Enabled || config.AppQCConfig.Enabled {
-		blockDataLake, err := openBlockDataLake(ctx, config, blockStore, initialHeight)
+		threads := config.CompressionThreadCount
+		compressionPool := threading.NewFixedPool("datalake-compression", threads, threads)
+		blockDataLake, err := openBlockDataLake(ctx, config, blockStore, initialHeight, compressionPool)
 		if err != nil {
+			compressionPool.Close()
 			return nil, fmt.Errorf("open the block data lake: %w", err)
 		}
 		lake.blockDataLakeEnabled = true
 		lake.blockDataLake = blockDataLake
+		lake.compressionPool = compressionPool
 	}
 	return lake, nil
 }
@@ -51,6 +61,8 @@ func openBlockDataLake(
 	blockStore *blockstore.Store,
 	// The chain's initial height.
 	initialHeight types.RoadHeight,
+	// Compresses and decompresses the values of the stores. Must stay open until the block data lake closes.
+	compressionPool threading.Pool,
 ) (*blocklake.BlockDataLake, error) {
 	status, stored := blockStore.Status().Get()
 	nextBlock := status.NextBlock
@@ -65,7 +77,8 @@ func openBlockDataLake(
 	if err != nil {
 		return nil, fmt.Errorf("roll back the block data lake: %w", err)
 	}
-	lake, err := blocklake.NewBlockDataLake(ctx, config.BlockConfig, config.AppQCConfig)
+	lake, err := blocklake.NewBlockDataLake(
+		ctx, config.BlockConfig, config.AppQCConfig, utils.Some(compressionPool))
 	if err != nil {
 		return nil, fmt.Errorf("open the stores: %w", err)
 	}
@@ -76,12 +89,16 @@ func openBlockDataLake(
 	return lake, nil
 }
 
-// Close makes every accepted write crash durable and closes every enabled data lake store.
+// Close makes every accepted write crash durable, closes every enabled data lake store, and stops the compression
+// threads.
 func (l *GigaDataLake) Close() error {
 	if !l.blockDataLakeEnabled {
 		return nil
 	}
-	if err := l.blockDataLake.Close(); err != nil {
+	err := l.blockDataLake.Close()
+	// After the stores close, since they compress on the pool until then.
+	l.compressionPool.Close()
+	if err != nil {
 		return fmt.Errorf("close the block data lake: %w", err)
 	}
 	return nil

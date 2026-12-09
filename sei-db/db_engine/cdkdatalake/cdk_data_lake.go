@@ -14,7 +14,9 @@ import (
 
 	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	// Importing a driver registers its bucket URL scheme. blob.OpenBucket() rejects a BucketURL whose scheme no
 	// imported driver has registered, so this list is the set of supported schemes: file://, mem://, r2:// and
@@ -44,6 +46,12 @@ type cdkDataLake struct {
 
 	// Performs the store's reads. The control loop stops it when it exits.
 	reader *bucketReader
+
+	// Compresses and decompresses the values the writer and reader handle whole.
+	pool threading.Pool
+
+	// Whether the store created pool, in which case the control loop closes it when it exits.
+	ownsPool bool
 
 	// The store's configuration.
 	config DataLakeConfig
@@ -108,23 +116,10 @@ func NewCDKDataLake(
 	// If true, keys may be skipped. Must match the value the store was first opened with.
 	allowGaps bool,
 	config DataLakeConfig,
-) (datalaketypes.DataLake, error) {
-	lake, err := newCDKDataLake(ctx, storeName, allowGaps, config)
-	if err != nil {
-		return nil, fmt.Errorf("open data lake: %w", err)
-	}
-	return lake, nil
-}
-
-// newCDKDataLake opens a store as NewCDKDataLake() does, and starts its control loop.
-func newCDKDataLake(
-	ctx context.Context,
-	// Names the store within the bucket. Must match ^[a-zA-Z0-9_-]+$.
-	storeName string,
-	// If true, keys may be skipped. Must match the value the store was first opened with.
-	allowGaps bool,
-	config DataLakeConfig,
-) (lake *cdkDataLake, err error) {
+	// Compresses and decompresses the values put and got whole. Must stay open until Close() returns. When None,
+	// the store runs a single-worker pool of its own.
+	pool utils.Option[threading.Pool],
+) (_ datalaketypes.DataLake, err error) {
 	if !storeNameRegex.MatchString(storeName) {
 		return nil, fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
 	}
@@ -141,8 +136,23 @@ func newCDKDataLake(
 		}
 	}()
 
+	compressionPool, given := pool.Get()
+	if !given {
+		compressionPool = threading.NewFixedPool("cdkdatalake-compression", 1, 1)
+		// Deferred before the reader and writer are created, so it runs after they stop.
+		defer func() {
+			if err != nil {
+				compressionPool.Close()
+			}
+		}()
+	}
+
+	codec, err := newDataObjectCodec(config, compressionPool)
+	if err != nil {
+		return nil, fmt.Errorf("create the codec of store %q: %w", storeName, err)
+	}
 	storeBucket := newStoreBucket(bucket, storeName)
-	reader := newBucketReader(context.Background(), storeBucket, config)
+	reader := newBucketReader(context.Background(), storeBucket, config, codec)
 	defer func() {
 		if err != nil {
 			reader.Close()
@@ -150,7 +160,7 @@ func newCDKDataLake(
 	}()
 
 	// Recovery's writes run under ctx, so that ending ctx stops them.
-	recoveryWriter := newBucketWriter(ctx, storeBucket, config, storeName)
+	recoveryWriter := newBucketWriter(ctx, storeBucket, config, storeName, codec)
 	defer recoveryWriter.Close()
 	state, err := recoverState(ctx, reader, recoveryWriter, allowGaps)
 	if err != nil {
@@ -171,7 +181,7 @@ func newCDKDataLake(
 	if key, _, ok := keys.PeekFront(); ok {
 		firstUnprunedKey = key
 	}
-	writer := newBucketWriter(context.Background(), storeBucket, config, storeName)
+	writer := newBucketWriter(context.Background(), storeBucket, config, storeName, codec)
 	var deleter deleter
 	if metadata.AllowGaps() {
 		deleter = newGappedDeleter(writer, keys, metadata, state.danglingKeys)
@@ -182,10 +192,12 @@ func newCDKDataLake(
 	requestQueue := commonmetrics.NewQueueMeter(
 		cdkDataLakeMeter, "cdk_datalake_request", attribute.String("store", storeName))
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())
-	lake = &cdkDataLake{
+	lake := &cdkDataLake{
 		bucket:                     bucket,
 		writer:                     writer,
 		reader:                     reader,
+		pool:                       compressionPool,
+		ownsPool:                   !given,
 		config:                     config,
 		allowGaps:                  metadata.AllowGaps(),
 		requests:                   make(chan any, config.RequestBufferSize),
@@ -227,15 +239,20 @@ func openBucket(ctx context.Context, config DataLakeConfig) (*blob.Bucket, error
 	return bucket, nil
 }
 
-// Put writes value at key. See datalaketypes.DataLake.
+// Put writes value at key. See datalaketypes.DataLake. It fails, leaving the store unchanged, when value is larger
+// than the configured limit.
 func (s *cdkDataLake) Put(ctx context.Context, key uint64, value []byte) error {
+	if err := checkValueSize(uint64(len(value)), s.config.MaxValueSize); err != nil {
+		return fmt.Errorf("put key %d: %w", key, err)
+	}
 	if err := s.submitPut(ctx, &putRequest{key: key, value: value, reply: make(chan error, 1)}); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
 	}
 	return nil
 }
 
-// PutStream writes the bytes read from value at key. See datalaketypes.DataLake.
+// PutStream writes the bytes read from value at key. See datalaketypes.DataLake. A value larger than the configured
+// limit fails the store.
 func (s *cdkDataLake) PutStream(ctx context.Context, key uint64, value datalaketypes.DataLakeStream) error {
 	if err := s.submitPut(ctx, &putRequest{key: key, stream: value, reply: make(chan error, 1)}); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)

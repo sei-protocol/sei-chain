@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
@@ -14,7 +16,7 @@ import (
 // openTestDataLake opens a state changes data lake in the configured bucket, and closes it when the test finishes.
 func openTestDataLake(t *testing.T, config cdkdatalake.DataLakeConfig) *StateChangesDataLake {
 	t.Helper()
-	lake, err := NewStateChangesDataLake(t.Context(), config)
+	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	return lake
@@ -44,7 +46,8 @@ func writeBlocks(t *testing.T, lake *StateChangesDataLake, from uint64, to uint6
 // state changes data lake store must not be open.
 func requireStored(t *testing.T, config cdkdatalake.DataLakeConfig, first uint64, next uint64) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), StateChangesStoreName, false, config)
+	lake, err := cdkdatalake.NewCDKDataLake(
+		t.Context(), StateChangesStoreName, false, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	firstKey, ok := lake.GetFirstKey()
@@ -63,7 +66,7 @@ func requireStored(t *testing.T, config cdkdatalake.DataLakeConfig, first uint64
 
 func TestAnEmptyStateChangesDataLakeTakesAnyFirstBlock(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewStateChangesDataLake(t.Context(), config)
+	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.False(t, lake.Next().IsPresent())
 
@@ -91,12 +94,12 @@ func TestTheStateChangesDataLakeRefusesABlockItHolds(t *testing.T) {
 
 func TestTheStateChangesDataLakeResumesAfterItsHighestBlock(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewStateChangesDataLake(t.Context(), config)
+	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	writeBlocks(t, lake, 1, 4)
 	require.NoError(t, lake.Close())
 
-	lake, err = NewStateChangesDataLake(t.Context(), config)
+	lake, err = NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(4)), lake.Next())
 	writeBlocks(t, lake, 4, 6)
@@ -115,13 +118,13 @@ func TestTheStateChangesDurableWatermarkFollowsFlushes(t *testing.T) {
 
 func TestRollingBackTheStateChangesDataLakeKeepsTheBlocksUpToTheGivenOne(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewStateChangesDataLake(t.Context(), config)
+	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	writeBlocks(t, lake, 1, 8)
 	require.NoError(t, lake.Close())
 
 	require.NoError(t, RollBackStateChangesDataLake(t.Context(), config, 4))
-	lake, err = NewStateChangesDataLake(t.Context(), config)
+	lake, err = NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(5)), lake.Next())
 	writeBlocks(t, lake, 5, 7)

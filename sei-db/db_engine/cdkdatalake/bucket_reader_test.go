@@ -15,7 +15,7 @@ func TestBucketReaderRetriesTransientFailures(t *testing.T) {
 	ctx := context.Background()
 	faulty, config := newFaultyBucket(t)
 	storeBucket := openTestStoreBucket(t, config, "store")
-	require.NoError(t, storeBucket.Put(ctx, 1, SerializeDataObject(testValue(1))))
+	require.NoError(t, storeBucket.Put(ctx, 1, testDataObject(t, testValue(1))))
 
 	failures := 0
 	faulty.SetHook(func(_ context.Context, op string, _ string) error {
@@ -26,7 +26,7 @@ func TestBucketReaderRetriesTransientFailures(t *testing.T) {
 		return nil
 	})
 	config.ReaderCount = 1
-	reader := newBucketReader(ctx, storeBucket, config)
+	reader := newBucketReader(ctx, storeBucket, config, newTestCodec(t, config))
 	defer reader.Close()
 
 	value, found, err := reader.Get(ctx, 1).Value(ctx)
@@ -40,7 +40,7 @@ func TestBucketReaderGetStreamReturnsWhenItsContextEnds(t *testing.T) {
 	ctx := context.Background()
 	faulty, config := newFaultyBucket(t)
 	storeBucket := openTestStoreBucket(t, config, "store")
-	require.NoError(t, storeBucket.Put(ctx, 1, SerializeDataObject(testValue(1))))
+	require.NoError(t, storeBucket.Put(ctx, 1, testDataObject(t, testValue(1))))
 
 	faulty.SetHook(func(hookCtx context.Context, op string, _ string) error {
 		if op == "read" {
@@ -49,7 +49,7 @@ func TestBucketReaderGetStreamReturnsWhenItsContextEnds(t *testing.T) {
 		}
 		return nil
 	})
-	reader := newBucketReader(ctx, storeBucket, config)
+	reader := newBucketReader(ctx, storeBucket, config, newTestCodec(t, config))
 	defer reader.Close()
 
 	readCtx, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
@@ -64,7 +64,7 @@ func TestBucketReaderIteratorWithOrphansRetriesTransientFailures(t *testing.T) {
 	storeBucket := openTestStoreBucket(t, config, "store")
 	keyCount := uint64(2*listPageSize + listPageSize/2)
 	for key := uint64(1); key <= keyCount; key++ {
-		require.NoError(t, storeBucket.Put(ctx, key, SerializeDataObject(nil)))
+		require.NoError(t, storeBucket.Put(ctx, key, testDataObject(t, nil)))
 	}
 
 	lists := 0
@@ -81,7 +81,7 @@ func TestBucketReaderIteratorWithOrphansRetriesTransientFailures(t *testing.T) {
 		}
 		return nil
 	})
-	reader := newBucketReader(ctx, storeBucket, config)
+	reader := newBucketReader(ctx, storeBucket, config, newTestCodec(t, config))
 	defer reader.Close()
 
 	topology := testStoreMetadata(t, false, 1, 1, keyCount+1).KeyTopology()
@@ -107,14 +107,14 @@ func TestBucketReaderIteratorWithOrphansReportsPermanentFailures(t *testing.T) {
 	ctx := context.Background()
 	faulty, config := newFaultyBucket(t)
 	storeBucket := openTestStoreBucket(t, config, "store")
-	require.NoError(t, storeBucket.Put(ctx, 1, SerializeDataObject(nil)))
+	require.NoError(t, storeBucket.Put(ctx, 1, testDataObject(t, nil)))
 	faulty.SetHook(func(_ context.Context, op string, _ string) error {
 		if op == "list" {
 			return &injectedError{code: gcerrors.PermissionDenied}
 		}
 		return nil
 	})
-	reader := newBucketReader(ctx, storeBucket, config)
+	reader := newBucketReader(ctx, storeBucket, config, newTestCodec(t, config))
 	defer reader.Close()
 
 	topology := testStoreMetadata(t, false, 1, 1, 2).KeyTopology()
@@ -128,7 +128,8 @@ func TestBucketReaderIteratorWithOrphansReportsPermanentFailures(t *testing.T) {
 
 func TestBucketReaderIteratorWithOrphansRequiresReverseOrder(t *testing.T) {
 	config := DefaultTestDataLakeConfig(t.TempDir())
-	reader := newBucketReader(context.Background(), openTestStoreBucket(t, config, "store"), config)
+	storeBucket := openTestStoreBucket(t, config, "store")
+	reader := newBucketReader(context.Background(), storeBucket, config, newTestCodec(t, config))
 	defer reader.Close()
 
 	_, err := reader.Iterator(true, newStoreMetadata(false).KeyTopology(), 0, false, 0)

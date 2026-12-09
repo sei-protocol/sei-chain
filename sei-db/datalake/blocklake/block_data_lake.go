@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -35,19 +36,31 @@ type BlockDataLake struct {
 	appQCs datalaketypes.DataLake
 }
 
+// DefaultBlocksDataLakeConfig returns the default configuration of the blocks data lake store.
+func DefaultBlocksDataLakeConfig() cdkdatalake.DataLakeConfig {
+	config := cdkdatalake.DefaultDataLakeConfig()
+	// About twice the largest Road block consensus allows: up to 100 lanes, each advancing by up to 10 lane blocks
+	// of up to 2,048,000 transaction bytes.
+	config.MaxValueSize = 4 << 30 // 4 GiB
+	return config
+}
+
 // NewBlockDataLake opens each enabled one of the blocks data lake store and the AppQCs data lake store, in its
 // configured bucket. At least one of the two configs must be enabled.
 func NewBlockDataLake(
 	ctx context.Context,
 	blocks cdkdatalake.DataLakeConfig,
 	appQCs cdkdatalake.DataLakeConfig,
+	// Compresses and decompresses the records of both stores. Must stay open until Close() returns. When None, each
+	// store runs a single-worker pool of its own.
+	pool utils.Option[threading.Pool],
 ) (*BlockDataLake, error) {
 	if !blocks.Enabled && !appQCs.Enabled {
 		return nil, errors.New("neither blocks nor AppQCs are stored")
 	}
 	lake := &BlockDataLake{}
 	if blocks.Enabled {
-		store, err := cdkdatalake.NewCDKDataLake(ctx, BlocksStoreName, false, blocks)
+		store, err := cdkdatalake.NewCDKDataLake(ctx, BlocksStoreName, false, blocks, pool)
 		if err != nil {
 			return nil, fmt.Errorf("open store %q: %w", BlocksStoreName, err)
 		}
@@ -55,7 +68,7 @@ func NewBlockDataLake(
 		lake.blocks = store
 	}
 	if appQCs.Enabled {
-		store, err := cdkdatalake.NewCDKDataLake(ctx, AppQCsStoreName, false, appQCs)
+		store, err := cdkdatalake.NewCDKDataLake(ctx, AppQCsStoreName, false, appQCs, pool)
 		if err != nil {
 			return nil, fmt.Errorf("open store %q: %w", AppQCsStoreName, errors.Join(err, lake.Close()))
 		}

@@ -3,6 +3,8 @@ package blockstore
 import (
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -59,7 +61,7 @@ func requireLakeRecords(
 	read func(types.RoadHeight) (utils.Option[[]byte], error),
 ) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config)
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	firstKey, ok := lake.GetFirstKey()
@@ -81,7 +83,7 @@ func TestWritesEachRecordToTheBlockDataLakeOnceSet(t *testing.T) {
 	writeBatch(t, store, batches[0])
 
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	store.SetBlockDataLake(lake)
 	for _, b := range batches[1:] {
@@ -103,7 +105,7 @@ func TestAWriteFailsWhenTheBlockDataLakeFailsIt(t *testing.T) {
 	committee, keys := buildCommittee()
 	batches := generateBatches(committee, keys)
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 	store.SetBlockDataLake(lake)
@@ -124,7 +126,7 @@ func TestPruningKeepsRecordsTheBlockDataLakeHasNotMadeDurable(t *testing.T) {
 	}
 	writeAppData(t, store, rng, keys, batches[:3])
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	store.SetBlockDataLake(lake)

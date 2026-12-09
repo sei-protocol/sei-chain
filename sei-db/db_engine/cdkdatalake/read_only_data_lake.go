@@ -10,7 +10,9 @@ import (
 
 	"gocloud.dev/blob"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // ReadOnlyDataLake reads one store's part of a bucket and never writes to it. Its view of the store is the metadata
@@ -21,6 +23,12 @@ type ReadOnlyDataLake struct {
 
 	// Performs the reads, retrying transient failures.
 	reader *bucketReader
+
+	// Decompresses the values the reader gets whole.
+	pool threading.Pool
+
+	// Whether the lake created pool, in which case Close() closes it.
+	ownsPool bool
 
 	// The store's keys per the metadata read at open.
 	topology keyTopology
@@ -35,6 +43,9 @@ func OpenReadOnlyDataLake(
 	// Names the store within the bucket. Must match ^[a-zA-Z0-9_-]+$.
 	storeName string,
 	config DataLakeConfig,
+	// Decompresses the values got whole. Must stay open until Close() returns. When None, the lake runs a
+	// single-worker pool of its own.
+	pool utils.Option[threading.Pool],
 ) (
 	lake *ReadOnlyDataLake,
 	// False if the store has no metadata object, in which case lake is nil.
@@ -48,8 +59,26 @@ func OpenReadOnlyDataLake(
 	if err != nil {
 		return nil, false, fmt.Errorf("open the bucket of store %q: %w", storeName, err)
 	}
-	reader := newBucketReader(context.Background(), newStoreBucket(bucket, storeName), config)
-	lake = &ReadOnlyDataLake{bucket: bucket, reader: reader, prefetchDepth: config.PrefetchDepth}
+	readPool, given := pool.Get()
+	if !given {
+		readPool = threading.NewFixedPool("cdkdatalake-compression", 1, 1)
+	}
+	codec, err := newDataObjectCodec(config, readPool)
+	if err != nil {
+		if !given {
+			readPool.Close()
+		}
+		err = fmt.Errorf("create the codec of store %q: %w", storeName, err)
+		return nil, false, errors.Join(err, bucket.Close())
+	}
+	reader := newBucketReader(context.Background(), newStoreBucket(bucket, storeName), config, codec)
+	lake = &ReadOnlyDataLake{
+		bucket:        bucket,
+		reader:        reader,
+		pool:          readPool,
+		ownsPool:      !given,
+		prefetchDepth: config.PrefetchDepth,
+	}
 
 	topology, found, err := loadReadOnlyTopology(ctx, reader)
 	if err != nil {
@@ -193,9 +222,13 @@ func (l *ReadOnlyDataLake) Has(ctx context.Context, key uint64) (bool, error) {
 	return exists, nil
 }
 
-// Close stops the reads and closes the bucket.
+// Close stops the reads, closes the pool if the lake created it, and closes the bucket.
 func (l *ReadOnlyDataLake) Close() error {
 	l.reader.Close()
+	if l.ownsPool {
+		// After the reader stops, since it submits to the pool until then.
+		l.pool.Close()
+	}
 	if err := l.bucket.Close(); err != nil {
 		return fmt.Errorf("close bucket: %w", err)
 	}

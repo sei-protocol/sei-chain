@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 )
 
@@ -14,6 +15,19 @@ type GigaDataLakeConfig struct {
 
 	// The config of the AppQCs data lake store.
 	AppQCConfig cdkdatalake.DataLakeConfig
+
+	// The number of threads compressing and decompressing the values of every data lake store. Must be positive.
+	CompressionThreadCount int
+}
+
+// DefaultGigaDataLakeConfig returns the default config of the data lake stores a Giga node writes, with every store
+// disabled.
+func DefaultGigaDataLakeConfig() GigaDataLakeConfig {
+	blocks := blocklake.DefaultBlocksDataLakeConfig()
+	blocks.Enabled = false
+	appQCs := cdkdatalake.DefaultDataLakeConfig()
+	appQCs.Enabled = false
+	return GigaDataLakeConfig{BlockConfig: blocks, AppQCConfig: appQCs, CompressionThreadCount: 4}
 }
 
 // NewGigaDataLakeConfig returns the config of the data lake stores a Giga node writes: each store whose flag is set,
@@ -28,19 +42,20 @@ func NewGigaDataLakeConfig(
 	// Whether AppQCs are written.
 	storeAppQCs bool,
 ) GigaDataLakeConfig {
-	blocks := cdkdatalake.DefaultDataLakeConfig()
-	blocks.Enabled = enabled && storeBlocks
-	blocks.BucketURL = bucketURL
-
-	appQCs := cdkdatalake.DefaultDataLakeConfig()
-	appQCs.Enabled = enabled && storeAppQCs
-	appQCs.BucketURL = bucketURL
-
-	return GigaDataLakeConfig{BlockConfig: blocks, AppQCConfig: appQCs}
+	config := DefaultGigaDataLakeConfig()
+	config.BlockConfig.Enabled = enabled && storeBlocks
+	config.BlockConfig.BucketURL = bucketURL
+	config.AppQCConfig.Enabled = enabled && storeAppQCs
+	config.AppQCConfig.BucketURL = bucketURL
+	return config
 }
 
-// Validate returns an error if the config of any enabled data lake store is invalid.
+// Validate returns an error if the compression thread count, or the config of any enabled data lake store, is
+// invalid.
 func (c GigaDataLakeConfig) Validate() error {
+	if c.CompressionThreadCount <= 0 {
+		return fmt.Errorf("compression thread count must be positive, got %d", c.CompressionThreadCount)
+	}
 	if err := c.BlockConfig.Validate(); err != nil {
 		return fmt.Errorf("blocks data lake config is invalid: %w", err)
 	}
