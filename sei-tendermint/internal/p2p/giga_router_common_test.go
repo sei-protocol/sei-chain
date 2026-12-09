@@ -1077,12 +1077,12 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 // that names both chain IDs. TestHandshakeChecksTheChainIDOfEveryGigaPeer pins that the chain ID check
 // runs before the validator claim check.
 func TestGigaRouterCommon_OutboundDialRejectsAPeerOfAnotherChain(t *testing.T) {
-	other := atypes.OtherTestChainID
+	local := atypes.OtherTestChainID
 	for name, tc := range map[string]struct {
 		peerChainID atypes.ChainID
 		wantDialed  bool
 	}{
-		"same chain":    {peerChainID: other, wantDialed: true},
+		"same chain":    {peerChainID: local, wantDialed: true},
 		"another chain": {peerChainID: atypes.TestChainID, wantDialed: false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1094,7 +1094,7 @@ func TestGigaRouterCommon_OutboundDialRejectsAPeerOfAnotherChain(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { require.NoError(t, listener.Close()) }()
 			committee, _ := atypes.GenCommittee(rng, 1)
-			dataState, _ := testDataStateOfChain(t, committee, other)
+			dataState, _ := testDataStateOfChain(t, committee, local)
 			router := &GigaRouterCommon{
 				cfg:      &GigaRouterCommonConfig{},
 				key:      makeKey(rng),
@@ -1142,7 +1142,7 @@ func TestGigaRouterCommon_OutboundDialRejectsAPeerOfAnotherChain(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			atypes.RequireWrongChainID(t, err, atypes.TestChainID, other)
+			atypes.RequireWrongChainID(t, err, atypes.TestChainID, local)
 			select {
 			case <-dialed:
 				t.Fatal("dialAndRunConn() ran the client of a peer of another chain")
