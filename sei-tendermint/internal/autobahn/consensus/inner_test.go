@@ -234,6 +234,26 @@ func TestNewInnerRejectsAStoredPrepareQCWithAWrongParent(t *testing.T) {
 	require.True(t, i.PrepareQC.IsPresent())
 }
 
+func TestNewInnerRejectsAWALOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	spec := advancingSpec(keys, registry)
+	view := types.View{Height: spec.Height(), EpochIndex: spec.Epoch.EpochIndex()}
+	proposal := types.ProposalWithParentHash(spec.Epoch, view, spec.CommitQC, spec.ParentHeader().Map((*types.RoadBlockHeader).Hash))
+	for name, wal := range map[string]persistedInner{
+		"PrepareQC":   {Height: spec.Height(), PrepareQC: utils.Some(makePrepareQC(keys, proposal))},
+		"PrepareVote": {Height: spec.Height(), PrepareVote: utils.Some(keys[0].Sign(types.NewPrepareVote(proposal)))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			loaded := utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal))
+			_, err := newInner(loaded, spec, types.TestChainID, keys[0].Public())
+			require.NoError(t, err)
+			_, err = newInner(loaded, spec, types.OtherTestChainID, keys[0].Public())
+			types.RequireWrongChainID(t, err, types.TestChainID, types.OtherTestChainID)
+		})
+	}
+}
+
 // TestRestore_BoundaryCatchUpSpecCoversWAL is the restart invariant blind-Spec
 // trust depends on. After avail catch-up advances epoch 1 at the LastRoad(0)
 // tip, ConsensusSpec must republish that tip so a WAL at the same tip restores
