@@ -74,6 +74,18 @@ type FinalizeBlockResp struct{ GasUsed uint64 }
 // AdmittedTx contains app-computed metadata for an accepted EVM transaction.
 type AdmittedTx struct {
 	GasEstimated uint64
+	// SenderState is the sender's nonce and balance, or None when the application does not limit
+	// the sender's pending transactions by balance.
+	SenderState utils.Option[SenderState]
+	// SenderDelegated reports whether the sender's account holds an EIP-7702 delegation.
+	SenderDelegated bool
+}
+
+// SenderState is a transaction sender's nonce and balance, both read from one committed state.
+type SenderState struct {
+	Nonce uint64
+	// Balance is what the sender's pending transactions must fit within together.
+	Balance uint256.Int
 }
 
 // BlockRef contains the execution context of a historical EVM block.

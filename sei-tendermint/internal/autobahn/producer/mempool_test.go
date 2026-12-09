@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -37,11 +38,45 @@ type txSpec struct {
 	ShouldFail      bool
 	ID              common.Hash
 	Payload         [32]byte
+	GasPrice        uint64
+	Value           uint64
+	// PaddingLen zero bytes follow the encoded spec in the transaction's data.
+	PaddingLen uint32
+	// AuthorityKey, when set, makes the transaction a set-code transaction carrying one
+	// authorization signed with it.
+	AuthorityKey [32]byte
 }
 
 func (tx *txSpec) transaction() *ethtypes.Transaction {
-	encoded := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
-	unsigned := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: tx.Nonce, Gas: tx.GasWanted, Data: encoded})
+	data := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
+	data = append(data, make([]byte, tx.PaddingLen)...)
+	var unsigned *ethtypes.Transaction
+	if tx.AuthorityKey == ([32]byte{}) {
+		unsigned = ethtypes.NewTx(&ethtypes.LegacyTx{
+			Nonce:    tx.Nonce,
+			Gas:      tx.GasWanted,
+			GasPrice: new(big.Int).SetUint64(tx.GasPrice),
+			Value:    new(big.Int).SetUint64(tx.Value),
+			Data:     data,
+		})
+	} else {
+		authorityKey := utils.OrPanic1(crypto.ToECDSA(tx.AuthorityKey[:]))
+		auth := utils.OrPanic1(ethtypes.SignSetCode(authorityKey, ethtypes.SetCodeAuthorization{
+			ChainID: *uint256.NewInt(1),
+			Address: common.Address{1},
+		}))
+		unsigned = ethtypes.NewTx(&ethtypes.SetCodeTx{
+			ChainID:   uint256.NewInt(1),
+			Nonce:     tx.Nonce,
+			Gas:       tx.GasWanted,
+			GasFeeCap: uint256.NewInt(tx.GasPrice),
+			GasTipCap: uint256.NewInt(tx.GasPrice),
+			To:        common.Address{2},
+			Value:     uint256.NewInt(tx.Value),
+			Data:      data,
+			AuthList:  []ethtypes.SetCodeAuthorization{auth},
+		})
+	}
 	key := utils.OrPanic1(crypto.ToECDSA(tx.SigningKey[:]))
 	return utils.OrPanic1(ethtypes.SignTx(unsigned, ethtypes.LatestSignerForChainID(big.NewInt(1)), key))
 }
@@ -62,7 +97,7 @@ func decodeTxSpecData(data []byte) (*txSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) != n {
+	if len(data) != n+int(tx.PaddingLen) {
 		return nil, fmt.Errorf("bad length")
 	}
 	return &tx, nil
@@ -95,6 +130,9 @@ type testAppInner struct {
 	keys    map[common.Address][32]byte
 	nonces  map[common.Address]uint64
 	appHash types.AppHash
+	// balances CheckTx reports, for the accounts that have one.
+	balances  map[common.Address]uint256.Int
+	delegated map[common.Address]bool
 }
 
 // Application tracking evm nonces.
@@ -108,9 +146,32 @@ func newTestApp() *testApp {
 	return &testApp{
 		checked: utils.NewAtomicSend[uint64](0),
 		inner: utils.NewMutex(&testAppInner{
-			keys:   map[common.Address][32]byte{},
-			nonces: map[common.Address]uint64{},
+			keys:      map[common.Address][32]byte{},
+			nonces:    map[common.Address]uint64{},
+			balances:  map[common.Address]uint256.Int{},
+			delegated: map[common.Address]bool{},
 		}),
+	}
+}
+
+// SetBalance makes CheckTx report balance for addr.
+func (a *testApp) SetBalance(addr common.Address, balance uint64) {
+	for inner := range a.inner.Lock() {
+		inner.balances[addr] = *uint256.NewInt(balance)
+	}
+}
+
+// SetNonce sets addr's committed nonce.
+func (a *testApp) SetNonce(addr common.Address, nonce uint64) {
+	for inner := range a.inner.Lock() {
+		inner.nonces[addr] = nonce
+	}
+}
+
+// SetDelegated makes CheckTx report that addr holds an EIP-7702 delegation.
+func (a *testApp) SetDelegated(addr common.Address) {
+	for inner := range a.inner.Lock() {
+		inner.delegated[addr] = true
 	}
 }
 
@@ -170,7 +231,14 @@ func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
 	if err != nil {
 		return abevm.AdmittedTx{}, err
 	}
-	return spec.asResponse(), nil
+	resp := spec.asResponse()
+	for inner := range a.inner.Lock() {
+		if balance, ok := inner.balances[tx.Sender()]; ok {
+			resp.SenderState = utils.Some(abevm.SenderState{Nonce: inner.nonces[tx.Sender()], Balance: balance})
+		}
+		resp.SenderDelegated = inner.delegated[tx.Sender()]
+	}
+	return resp, nil
 }
 
 func (a *testApp) FinalizeBlock(_ context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {

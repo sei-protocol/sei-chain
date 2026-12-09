@@ -414,10 +414,15 @@ func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
 	if err := a.checkGasCoversIntrinsic(tx.Transaction(), tx.Sender()); err != nil {
 		return abevm.AdmittedTx{}, err
 	}
-	if err := a.checkSenderCanPay(tx.Transaction(), tx.Sender()); err != nil {
+	sender := a.admissionAccount(tx.Sender())
+	if err := checkSenderCanPay(tx.Transaction(), tx.Sender(), sender.balance); err != nil {
 		return abevm.AdmittedTx{}, err
 	}
-	return abevm.AdmittedTx{GasEstimated: tx.Gas()}, nil
+	return abevm.AdmittedTx{
+		GasEstimated:    tx.Gas(),
+		SenderState:     utils.Some(abevm.SenderState{Nonce: sender.nonce, Balance: sender.balance}),
+		SenderDelegated: sender.delegated,
+	}, nil
 }
 
 // checkTxLimits refuses tx when its gas limit exceeds the EIP-7825 cap or its initcode exceeds the
@@ -495,32 +500,45 @@ func (a *evmOnlyApplication) nextBlockContext() evmonly.BlockContext {
 	panic("unreachable")
 }
 
-// checkSenderCanPay refuses tx when sender's committed balance does not cover its gas limit at its fee
-// cap plus its value. Before the alloc's block commits, a sender holds its alloc.
-func (a *evmOnlyApplication) checkSenderCanPay(tx *ethtypes.Transaction, sender common.Address) error {
+// checkSenderCanPay refuses tx when its sender's balance does not cover its gas limit at its fee cap
+// plus its value.
+func checkSenderCanPay(tx *ethtypes.Transaction, sender common.Address, balance uint256.Int) error {
 	cost, overflow := uint256.FromBig(tx.Cost())
 	if overflow {
 		return errors.New("ethereum transaction cost exceeds 256 bits")
 	}
-	balance := a.admissionBalance(sender)
 	if balance.Lt(cost) {
 		return fmt.Errorf("insufficient funds for gas * price + value: address %s have %s want %s", sender, balance.Dec(), cost.Dec())
 	}
 	return nil
 }
 
-// admissionBalance returns sender's balance in the latest committed state, which is its alloc until
-// that state holds the alloc's block.
-func (a *evmOnlyApplication) admissionBalance(sender common.Address) uint256.Int {
+// senderAccount is a sender's account as admission reads it.
+type senderAccount struct {
+	nonce     uint64
+	balance   uint256.Int
+	delegated bool
+}
+
+// admissionAccount returns sender's nonce, balance and whether it holds an EIP-7702 delegation in the
+// latest committed state, which is its alloc until that state holds the alloc's block.
+func (a *evmOnlyApplication) admissionAccount(sender common.Address) senderAccount {
 	view := a.storage.StateDB().OpenView()
 	defer view.Close()
 	if alloc, ok := a.alloc.Get(); ok && view.GetBlockHeight() < alloc.InitialHeight {
-		if account, ok := alloc.Accounts[sender]; ok && account.Balance != nil {
-			return *account.Balance
+		account := alloc.Accounts[sender]
+		_, delegated := ethtypes.ParseDelegation(account.Code)
+		if account.Balance == nil {
+			return senderAccount{nonce: account.Nonce, delegated: delegated}
 		}
-		return uint256.Int{}
+		return senderAccount{nonce: account.Nonce, balance: *account.Balance, delegated: delegated}
 	}
-	return a.balance(view, sender)
+	_, delegated := ethtypes.ParseDelegation(view.GetCode(evmOnlyStoreAddress(sender)))
+	return senderAccount{
+		nonce:     view.GetNonce(evmOnlyStoreAddress(sender)),
+		balance:   a.balance(view, sender),
+		delegated: delegated,
+	}
 }
 
 func (a *evmOnlyApplication) checkAdmissionPolicy(tx abevm.EvmTx) error {

@@ -1731,6 +1731,40 @@ func TestEVMOnlyApplicationAdmitsOnlyTxsTheSenderCanPayFor(t *testing.T) {
 	}
 }
 
+func TestEVMOnlyApplicationReportsTheSendersBalanceAndDelegation(t *testing.T) {
+	plain, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	delegated, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	balance := new(uint256.Int).Lsh(uint256.NewInt(1), 70)
+	app := newEVMOnlyTestAppWithAlloc(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+		crypto.PubkeyToAddress(plain.PublicKey): {Balance: balance},
+		crypto.PubkeyToAddress(delegated.PublicKey): {
+			Balance: balance,
+			Code:    ethtypes.AddressToDelegation(common.HexToAddress("0x2000000000000000000000000000000000000002")),
+		},
+	}})
+	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
+
+	check := func(when string) {
+		for _, sender := range []struct {
+			key       *ecdsa.PrivateKey
+			delegated bool
+		}{{plain, false}, {delegated, true}} {
+			tx, err := newTestSigner(app.EvmChainID(), 0).ParseTx(signedEVMOnlyTestTxFrom(t, sender.key, evmOnlyTestChainID, 0))
+			require.NoError(t, err)
+			admitted, err := app.CheckTx(tx.EvmTx())
+			require.NoError(t, err, when)
+			require.Equal(t, utils.Some(abevm.SenderState{Nonce: 0, Balance: *balance}), admitted.SenderState, when)
+			require.Equal(t, sender.delegated, admitted.SenderDelegated, when)
+		}
+	}
+	check("before block 1")
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
+	require.NoError(t, app.(*evmOnlyApplication).AwaitCommits())
+	check("after block 1's state commit")
+}
+
 func TestEVMOnlyApplicationAdmitsOnlyTxsWhoseGasCoversIntrinsicGas(t *testing.T) {
 	funder, err := crypto.GenerateKey()
 	require.NoError(t, err)

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core"
+	"github.com/holiman/uint256"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -26,6 +28,8 @@ var ErrNotProducing = errors.New("not producing")
 type pendingTx struct {
 	addr         common.Address
 	nonceRangeID nonceRangeID
+	cost         uint256.Int
+	authorities  []common.Address
 }
 
 func (r *nonceRange) Len() uint64 { return r.next - r.first }
@@ -84,6 +88,7 @@ type mempoolInner struct {
 	nextBlock        *blockSpec
 	nextNonceRangeID nonceRangeID
 	evmNonces        map[common.Address]*nonceRange // ranges of pending txs by sender.
+	accounts         map[common.Address]*account
 }
 
 func newMempool(capacity uint64, lane types.LaneID, n types.LaneHeight) *mempool {
@@ -96,6 +101,7 @@ func newMempool(capacity uint64, lane types.LaneID, n types.LaneHeight) *mempool
 			blocks:    map[types.LaneHeight]*blockSpec{},
 			nextBlock: &blockSpec{},
 			evmNonces: map[common.Address]*nonceRange{},
+			accounts:  map[common.Address]*account{},
 		}),
 	}
 }
@@ -114,13 +120,13 @@ func (m *mempoolInner) SealBlock() {
 	m.nextBlock = &blockSpec{}
 }
 
-func (m *mempool) pendingNonces(addr common.Address) (nonceRangeSnapshot, bool) {
+func (m *mempool) pendingNonces(addr common.Address) utils.Option[nonceRangeSnapshot] {
 	for inner := range m.inner.Lock() {
 		if r, ok := inner.evmNonces[addr]; ok {
-			return r.Snapshot(), ok
+			return utils.Some(r.Snapshot())
 		}
 	}
-	return nonceRangeSnapshot{}, false
+	return utils.None[nonceRangeSnapshot]()
 }
 
 // Verifies if tx is a valid next tx for this nonceRange.
@@ -140,11 +146,17 @@ func (r nonceRangeSnapshot) VerifyNext(tx abevm.EvmTx) error {
 func (s *State) evmNextPendingNonce(m *mempool, addr common.Address) nonceRangeSnapshot {
 	// IMPORTANT: first snapshot the pending nonces THEN query app nonce.
 	// There would be a race condition otherwise.
-	pendingNonces, ok := m.pendingNonces(addr)
+	pendingNonces := m.pendingNonces(addr)
+	return m.nextNonces(addr, pendingNonces, s.app.EvmCommittedNonce(addr))
+}
+
+// nextNonces returns the nonce range a sender's next transaction must extend, from pending, the
+// sender's pending nonces, and appNonce, its committed nonce read after pending was snapshotted.
+// It resets the sender's pending nonces when they leave a gap after appNonce.
+func (m *mempool) nextNonces(addr common.Address, pending utils.Option[nonceRangeSnapshot], appNonce uint64) nonceRangeSnapshot {
 	// The committed nonce may trail the last finalized block, but never a pruned one: a lane block
 	// is pruned only once its AppHash is pushed, which follows its commit.
-	appNonce := s.app.EvmCommittedNonce(addr)
-
+	pendingNonces, ok := pending.Get()
 	if !ok {
 		// no pending txs.
 		return nonceRangeSnapshot{first: appNonce, next: appNonce}
@@ -184,6 +196,7 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 			delete(m.blocks, m.first)
 			m.first += 1
 			for _, tx := range b.txs {
+				m.removeFromAccounts(tx)
 				// evmNonces entry could be overridden in case
 				// pending txs were invalidated, and new pending txs were added.
 				if r, ok := m.evmNonces[tx.addr]; ok && r.id == tx.nonceRangeID {
@@ -223,6 +236,22 @@ func (s *State) checkTx(ctx context.Context, tx abevm.EvmTx) (abevm.AdmittedTx, 
 	return s.app.CheckTx(tx)
 }
 
+// committedNonce returns addr's committed nonce, from the state CheckTx read addr's balance from when
+// resp reports one.
+func (s *State) committedNonce(addr common.Address, resp abevm.AdmittedTx) uint64 {
+	// Reading the nonce again could see a later block than the balance did: one that moved the
+	// balance away and advanced the nonce to that of a transaction it no longer covers.
+	if state, ok := resp.SenderState.Get(); ok {
+		return state.Nonce
+	}
+	return s.app.EvmCommittedNonce(addr)
+}
+
+// shardCommittee returns the committee whose shards the router sends senders' transactions to.
+func (s *State) shardCommittee() *types.Committee {
+	return s.consensus.Data().Anchor().Load().NextHeightEpoch().Committee()
+}
+
 // InsertTx inserts tx into the mempool, waiting for capacity when full.
 // Concurrent calls waiting for capacity are admitted in arrival order.
 func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
@@ -236,6 +265,12 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if tx.Size() > types.MaxTxsBytesPerLaneBlock {
 		return errTooLarge
 	}
+	// IMPORTANT: first snapshot the sender's account and pending nonces THEN let CheckTx read the
+	// sender's state. There would be a race condition otherwise.
+	addr := tx.Sender()
+	seen := mp.pinAccount(addr)
+	defer mp.unpinAccount(addr)
+	pendingNonces := mp.pendingNonces(addr)
 	resp, err := s.checkTx(ctx, tx.EvmTx())
 	if err != nil {
 		return err
@@ -253,11 +288,14 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if gasEstimated > s.cfg.MaxGasEstimatedPerBlock {
 		return errTooLarge
 	}
+	c, err := newCandidate(tx, seen, resp, s.shardCommittee)
+	if err != nil {
+		return err
+	}
 
 	// Quick check the evm pending nonce.
 	// It has a side effect of resetting the pending nonce, if gap is detected.
-	addr := tx.Sender()
-	if err := s.evmNextPendingNonce(mp, addr).VerifyNext(tx.EvmTx()); err != nil {
+	if err := mp.nextNonces(addr, pendingNonces, s.committedNonce(addr, resp)).VerifyNext(tx.EvmTx()); err != nil {
 		return err
 	}
 	// Rate limiting for incoming transactions.
@@ -288,17 +326,24 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		// Here we have a race condition between app execution and evmNonces updates.
 		// This is fine, as our pending nonce tracking is always consistent,
 		// and converges to correct state if sender's txs are submitted sequentially in nonce order.
-		if r, ok := m.evmNonces[addr]; ok {
+		r, hasRange := m.evmNonces[addr]
+		if hasRange {
 			if err := r.Snapshot().VerifyNext(tx.EvmTx()); err != nil {
 				return err
 			}
+		}
+		if err := m.checkAccounts(c); err != nil {
+			return err
+		}
+		if hasRange {
 			r.next += 1
 		} else {
-			m.evmNonces[addr] = &nonceRange{id: m.nextNonceRangeID, first: tx.Nonce(), next: tx.Nonce() + 1}
+			r = &nonceRange{id: m.nextNonceRangeID, first: tx.Nonce(), next: tx.Nonce() + 1}
+			m.evmNonces[addr] = r
 			m.nextNonceRangeID += 1
 		}
-		r := m.evmNonces[addr]
 		r.hashes.PushBack(tx.Hash())
+		m.addToAccounts(c)
 		// If any limit would be exceeded, then construct a payload.
 		// Note that we use subtraction in a way avoiding arithmetic overflows.
 		ok := s.cfg.maxTxsPerBlock()-uint64(len(m.nextBlock.txs)) >= 1
@@ -320,7 +365,9 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		b.rawTxs = append(b.rawTxs, tx.Raw())
 		p := &pendingTx{
 			addr:         addr,
-			nonceRangeID: m.evmNonces[addr].id,
+			nonceRangeID: r.id,
+			cost:         c.cost,
+			authorities:  c.authorities,
 		}
 		b.txs = append(b.txs, p)
 	}
@@ -338,6 +385,13 @@ func insertTxResult(err error) string {
 		return "already_known"
 	case errors.Is(err, errBadNonce):
 		return "bad_nonce"
+	case errors.Is(err, core.ErrInsufficientFunds):
+		return "insufficient_funds"
+	case errors.Is(err, errInflightTxLimitReached),
+		errors.Is(err, errDelegatedTxTooLarge),
+		errors.Is(err, errAuthorityReserved),
+		errors.Is(err, errAuthorityInOtherShard):
+		return "delegation_limit"
 	case errors.Is(err, abevm.ErrTxRejected):
 		return "rejected"
 	case err != nil:
