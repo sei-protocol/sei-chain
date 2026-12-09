@@ -3,6 +3,7 @@ package cdkdatalake
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,6 +41,24 @@ func TestStoreBucketListsKeysFromHighestToLowest(t *testing.T) {
 	require.NoError(t, storeBucket.WriteMetadata(ctx, newStoreMetadata(false).Serialize()))
 
 	require.Equal(t, []uint64{math.MaxUint64 - 1, 12345, 10, 9, 1, 0}, listTestKeys(t, storeBucket))
+}
+
+func TestStoreBucketPutStreamReturnsObjectSize(t *testing.T) {
+	ctx := context.Background()
+	bucket := memblob.OpenBucket(nil)
+	defer func() { require.NoError(t, bucket.Close()) }()
+	storeBucket := newStoreBucket(bucket, "store")
+
+	value := []byte(strings.Repeat("snapshot", 1000))
+	stream := newDataObjectPutStream(newTestStream(value))
+	written, streamFailed, err := storeBucket.PutStream(ctx, 1, stream, false)
+	require.NoError(t, err)
+	require.False(t, streamFailed)
+	require.Equal(t, int64(DataObjectHeaderSize+len(value)), written)
+
+	attributes, err := bucket.Attributes(ctx, storeBucket.dataObjectKey(1))
+	require.NoError(t, err)
+	require.Equal(t, attributes.Size, written)
 }
 
 func TestStoreBucketAreIsolatedByStoreName(t *testing.T) {

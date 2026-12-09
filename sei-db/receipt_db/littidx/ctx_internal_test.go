@@ -38,12 +38,11 @@ func (c *countdownContext) Err() error {
 
 func setupLittCtxStore(t *testing.T) (*littReceiptStore, func()) {
 	t.Helper()
-	_, key := newTestContext()
 
 	cfg := dbconfig.DefaultReceiptStoreConfig()
 	cfg.DBDirectory = t.TempDir()
 	cfg.KeepRecent = 0
-	store, err := NewReceiptStore(cfg, key)
+	store, err := NewReceiptStore(cfg)
 	require.NoError(t, err)
 	s, ok := store.(*littReceiptStore)
 	require.True(t, ok)
