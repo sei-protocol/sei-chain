@@ -47,15 +47,9 @@ func TestValidatorAddrVerification(t *testing.T) {
 // An announcement of another chain is a violation, even when its signature verifies.
 func TestValidatorAddrOfAnotherChainIsAViolation(t *testing.T) {
 	rng := utils.TestRng()
-	member := atypes.GenSecretKey(rng)
-	ann := member.Sign(atypes.ValidatorAddrAnnouncement{
-		Version: 1,
-		ChainID: atypes.OtherTestChainID,
-		ValidatorAddr: atypes.ValidatorAddr{
-			NodeKey:  addrNodeKey(rng).Public(),
-			HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
-		},
-	})
+	msg := atypes.GenValidatorAddrAnnouncement(rng)
+	msg.ChainID = atypes.OtherTestChainID
+	ann := atypes.GenSecretKey(rng).Sign(msg)
 	require.NoError(t, verifyValidatorAddr(atypes.OtherTestChainID, ann))
 	err := verifyValidatorAddr(atypes.TestChainID, ann)
 	require.ErrorIs(t, err, errValidatorAddrViolation)
