@@ -1573,3 +1573,104 @@ func TestInsertTx_EpochShrinkGasLimit(t *testing.T) {
 		return nil
 	}))
 }
+
+// Each gas limit is shrunk on its own through the registry and ConsensusSpec watcher,
+// verifying rejection above the new limit and sealing when nextBlock already exceeds it.
+func TestInsertTx_EpochShrinkThroughRegistry(t *testing.T) {
+	type gas struct{ wanted, estimated uint64 }
+	largeParams := utils.OrPanic1(types.EpochParamsBuilder{
+		EpochLength:   108_000,
+		ViewTimeout:   2 * time.Hour,
+		RoadInterval:  time.Hour,
+		LaneRangeCap:  2,
+		LaneBufferCap: 8,
+		MaxGas:        100_000,
+		MaxGasWanted:  100_000,
+		MaxTxs:        10,
+	}.Build())
+	for _, tc := range []struct {
+		name     string
+		shrink   func(b *types.EpochParamsBuilder)
+		first    gas // admitted under largeParams; leaves nextBlock above the shrunk limit
+		rejected gas // between the shrunk and initial limits; must fail with errGasLimit
+		second   gas // within the shrunk limit; must seal nextBlock
+	}{
+		{
+			name:     "MaxGas only",
+			shrink:   func(b *types.EpochParamsBuilder) { b.MaxGas = 30_000 },
+			first:    gas{wanted: 60_000, estimated: 40_000},
+			rejected: gas{wanted: 50_000, estimated: 40_000},
+			second:   gas{wanted: minTxGas, estimated: minTxGas},
+		},
+		{
+			name:     "MaxGasWanted only",
+			shrink:   func(b *types.EpochParamsBuilder) { b.MaxGasWanted = 30_000 },
+			first:    gas{wanted: 40_000, estimated: 25_000},
+			rejected: gas{wanted: 40_000, estimated: 25_000},
+			second:   gas{wanted: minTxGas, estimated: minTxGas},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			rng := utils.TestRng()
+			app := newTestApp()
+			smallBuilder := largeParams.ToBuilder()
+			tc.shrink(&smallBuilder)
+			smallParams := utils.OrPanic1(smallBuilder.Build())
+			env, registry, keys := newTestEnvN(t, rng, 1, app.Cfg(), app, largeParams)
+			availState := env.consensus.Avail()
+			require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+				s.SpawnBgNamed("avail", func() error {
+					return utils.IgnoreCancel(availState.Run(ctx))
+				})
+				s.SpawnBgNamed("producer", func() error {
+					return utils.IgnoreCancel(env.state.Run(ctx))
+				})
+				mp, err := env.waitForMempool(ctx)
+				if err != nil {
+					return err
+				}
+				addr1, nonce1 := app.NewAccount(rng)
+				tx1 := env.genTxSpec(rng, addr1, nonce1)
+				tx1.GasWanted = tc.first.wanted
+				tx1.GasEstimated = tc.first.estimated
+				if err := env.state.InsertTx(ctx, env.parseTx(tx1.encode())); err != nil {
+					return err
+				}
+				if err := registry.PushEpochWithParams(0, map[types.PublicKey]uint64{keys[0].Public(): 1}, smallParams); err != nil {
+					return err
+				}
+				nextEpoch := registry.MustEpoch(2).EpochIndex()
+				if err := avail.TestAdvanceToEpoch(ctx, availState, keys, registry, nextEpoch); err != nil {
+					return err
+				}
+				for m, ctrl := range mp.inner.Lock() {
+					if err := ctrl.WaitUntil(ctx, func() bool { return m.epoch.EpochIndex() == nextEpoch }); err != nil {
+						return fmt.Errorf("mempool never adopted the shrunk epoch: %w", err)
+					}
+				}
+				addrRej, nonceRej := app.NewAccount(rng)
+				txRej := env.genTxSpec(rng, addrRej, nonceRej)
+				txRej.GasWanted = tc.rejected.wanted
+				txRej.GasEstimated = tc.rejected.estimated
+				if err := env.state.InsertTx(ctx, env.parseTx(txRej.encode())); !errors.Is(err, errGasLimit) {
+					return fmt.Errorf("expected errGasLimit after shrink, got %v", err)
+				}
+				addr2, nonce2 := app.NewAccount(rng)
+				tx2 := env.genTxSpec(rng, addr2, nonce2)
+				tx2.GasWanted = tc.second.wanted
+				tx2.GasEstimated = tc.second.estimated
+				if err := env.state.InsertTx(ctx, env.parseTx(tx2.encode())); err != nil {
+					return fmt.Errorf("expected second tx to seal and succeed, got %w", err)
+				}
+				for m := range mp.inner.Lock() {
+					if m.nextBlock.txCount() != 1 || m.nextBlock.gasWanted != tc.second.wanted || m.nextBlock.gasEstimated != tc.second.estimated {
+						return fmt.Errorf("unexpected nextBlock: count=%d wanted=%d estimated=%d",
+							m.nextBlock.txCount(), m.nextBlock.gasWanted, m.nextBlock.gasEstimated)
+					}
+				}
+				return nil
+			}))
+		})
+	}
+}
