@@ -394,6 +394,9 @@ message EpochParams {
   optional int64 road_interval = 3; // required, nanoseconds
   optional uint64 lane_range_cap = 4; // required
   optional uint64 lane_buffer_cap = 5; // required
+  optional uint64 max_gas = 6; // required
+  optional uint64 max_gas_wanted = 7; // required
+  optional uint64 max_txs = 8; // required
 }
 
 // StateSyncProof is the packed BlockDB row of the proof road: the three

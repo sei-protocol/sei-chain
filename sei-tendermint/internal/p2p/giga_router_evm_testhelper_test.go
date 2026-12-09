@@ -166,11 +166,7 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 			ValidatorKey:           valKey,
 			ViewTimeout:            consensus.TestViewTimeout,
 
-			Producer: &producer.Config{
-				MaxGasWantedPerBlock:    1,
-				MaxGasEstimatedPerBlock: 1,
-				MaxTxsPerBlock:          1,
-			},
+			Producer: &producer.Config{},
 		}, nodeKey, dataState, signer)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, router.consensus.Close()) })

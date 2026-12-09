@@ -2,9 +2,10 @@
 package pb
 
 import (
+	reflect "reflect"
+
 	runtime "github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils/runtime"
 	utils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	reflect "reflect"
 )
 
 func (*Timestamp) MaxSize() int {
@@ -148,11 +149,11 @@ func (*Committee) MaxSize() int {
 }
 
 func (*Epoch) MaxSize() int {
-	return 6293
+	return 6326
 }
 
 func (*EpochParams) MaxSize() int {
-	return 55
+	return 88
 }
 
 func (*StateSyncProof) MaxSize() int {
@@ -479,6 +480,9 @@ func init() {
 		3: {MaxCount: 1},
 		4: {MaxCount: 1},
 		5: {MaxCount: 1},
+		6: {MaxCount: 1},
+		7: {MaxCount: 1},
+		8: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.StateSyncProof.

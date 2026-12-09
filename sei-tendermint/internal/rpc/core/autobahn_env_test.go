@@ -114,11 +114,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 			ValidatorKey:           valKey,
 			ViewTimeout:            consensus.TestViewTimeout,
 
-			Producer: &producer.Config{
-				MaxGasWantedPerBlock:    1,
-				MaxGasEstimatedPerBlock: 1,
-				MaxTxsPerBlock:          1,
-			},
+			Producer: &producer.Config{},
 		}, nodeKey, dataState, signer)
 		require.NoError(t, err)
 		giga = router

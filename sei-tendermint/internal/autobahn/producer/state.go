@@ -16,9 +16,6 @@ import (
 
 // Config is the config of the block scope.
 type Config struct {
-	MaxGasWantedPerBlock    uint64
-	MaxGasEstimatedPerBlock uint64
-	MaxTxsPerBlock          uint64
 	// Max number of CheckTx calls executed concurrently by InsertTx.
 	// None or Some(0) means half of GOMAXPROCS, at least 1.
 	MaxConcurrentCheckTx utils.Option[uint64]
@@ -32,10 +29,6 @@ func (c *Config) maxConcurrentCheckTx() int {
 }
 
 const minTxGas = 21000
-
-func (c *Config) maxTxsPerBlock() uint64 {
-	return min(types.MaxTxsPerLaneBlock, c.MaxTxsPerBlock)
-}
 
 // State is the block producer state.
 type State struct {

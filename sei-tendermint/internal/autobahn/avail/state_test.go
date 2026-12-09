@@ -1526,6 +1526,9 @@ func TestLaneCapacityWaitKeepsEpochParams(t *testing.T) {
 					RoadInterval:  time.Second,
 					LaneRangeCap:  2,
 					LaneBufferCap: 8,
+					MaxGas:        100_000_000,
+					MaxGasWanted:  50_000_000,
+					MaxTxs:        types.MaxTxsPerLaneBlock,
 				}.Build())
 				registry, keys := epoch.GenRegistryWithParams(rng, 1, params)
 				weights := map[types.PublicKey]uint64{keys[0].Public(): 1}
@@ -1599,6 +1602,9 @@ func TestProduceLocalBlockAllowsCapacityShrinkAfterWait(t *testing.T) {
 			RoadInterval:  time.Second,
 			LaneRangeCap:  1,
 			LaneBufferCap: 4,
+			MaxGas:        100_000_000,
+			MaxGasWanted:  50_000_000,
+			MaxTxs:        types.MaxTxsPerLaneBlock,
 		}.Build())
 		registry, keys := epoch.GenRegistryWithParams(rng, 1, params)
 		paramsBuilder := params.ToBuilder()

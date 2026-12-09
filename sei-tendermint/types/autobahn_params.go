@@ -19,6 +19,12 @@ type AutobahnParams struct {
 	LaneBufferCap utils.Option[jsonutil.Uint64] `json:"lane_buffer_cap,omitzero"`
 	// EpochLength is the number of road blocks per epoch.
 	EpochLength utils.Option[jsonutil.Uint64] `json:"epoch_length,omitzero"`
+	// MaxGas is the maximum estimated gas per lane block.
+	MaxGas utils.Option[jsonutil.Uint64] `json:"max_gas,omitzero"`
+	// MaxGasWanted is the maximum gas wanted per lane block.
+	MaxGasWanted utils.Option[jsonutil.Uint64] `json:"max_gas_wanted,omitzero"`
+	// MaxTxs is the maximum number of transactions per lane block.
+	MaxTxs utils.Option[jsonutil.Uint64] `json:"max_txs,omitzero"`
 	// Deprecated: use RoadInterval. This field is ignored.
 	MinRoadBlockInterval utils.Option[jsonutil.Duration] `json:"min_road_block_interval,omitzero"`
 	// Deprecated: use RoadInterval. This field is ignored.
@@ -34,6 +40,9 @@ func (p AutobahnParams) GetEpochParams() (*atypes.EpochParams, error) {
 		RoadInterval:  p.RoadInterval.Or(jsonutil.Duration(defaults.RoadInterval())).Duration(),
 		LaneRangeCap:  uint64(p.LaneRangeCap.Or(jsonutil.Uint64(defaults.LaneRangeCap()))),
 		LaneBufferCap: uint64(p.LaneBufferCap.Or(jsonutil.Uint64(defaults.LaneBufferCap()))),
+		MaxGas:        uint64(p.MaxGas.Or(jsonutil.Uint64(defaults.MaxGas()))),
+		MaxGasWanted:  uint64(p.MaxGasWanted.Or(jsonutil.Uint64(defaults.MaxGasWanted()))),
+		MaxTxs:        uint64(p.MaxTxs.Or(jsonutil.Uint64(defaults.MaxTxs()))),
 	}.Build()
 }
 

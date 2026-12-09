@@ -219,9 +219,6 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 
 	// Producer config.
 	require.NotNil(t, result.Producer)
-	assert.Equal(t, uint64(testGenesisMaxGas), result.Producer.MaxGasEstimatedPerBlock)
-	assert.Equal(t, uint64(5_000), result.Producer.MaxTxsPerBlock)
-
 }
 
 func TestBuildGigaConfig_DefaultEpochTiming(t *testing.T) {
@@ -260,36 +257,6 @@ func TestBuildGigaConfig_InvalidConfigFile(t *testing.T) {
 		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "validators must not be empty")
-	})
-}
-
-// TestBuildGigaConfig_GenesisMaxGas covers the genesis-sourced
-// Producer.MaxGasPerBlock validation.
-func TestBuildGigaConfig_GenesisMaxGas(t *testing.T) {
-	nodeKey := makeTestNodeKey([]byte("node-seed"))
-	valKey := makeTestValidatorKey([]byte("val-seed"))
-	v := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
-	cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{v}))
-
-	t.Run("nil ConsensusParams", func(t *testing.T) {
-		txMempool, genDoc := makeTestGigaDeps()
-		genDoc.ConsensusParams = nil
-		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-		assert.ErrorIs(t, err, ErrGenesisMaxGasInvalid)
-	})
-
-	t.Run("zero MaxGas", func(t *testing.T) {
-		txMempool, genDoc := makeTestGigaDeps()
-		genDoc.ConsensusParams.Block.MaxGas = 0
-		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-		assert.ErrorIs(t, err, ErrGenesisMaxGasInvalid)
-	})
-
-	t.Run("negative MaxGas", func(t *testing.T) {
-		txMempool, genDoc := makeTestGigaDeps()
-		genDoc.ConsensusParams.Block.MaxGas = -1
-		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-		assert.ErrorIs(t, err, ErrGenesisMaxGasInvalid)
 	})
 }
 

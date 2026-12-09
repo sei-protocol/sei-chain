@@ -151,6 +151,9 @@ func TestEpochRegistryRowSurvivesReopen(t *testing.T) {
 		RoadInterval:  75 * time.Millisecond,
 		LaneRangeCap:  7,
 		LaneBufferCap: 19,
+		MaxGas:        100_000_000,
+		MaxGasWanted:  50_000_000,
+		MaxTxs:        atypes.MaxTxsPerLaneBlock,
 	}.Build())
 	epochs, err := OpenEpochRegistry(storage, 1, evmOnlyTestGenesisValidators(nil), params)
 	require.NoError(t, err)

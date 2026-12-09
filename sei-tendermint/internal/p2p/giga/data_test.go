@@ -534,6 +534,9 @@ func TestBlockFetcherBoundsParallelismWithOvershoot(t *testing.T) {
 					RoadInterval:  time.Second,
 					LaneRangeCap:  10,
 					LaneBufferCap: tc.buffer,
+					MaxGas:        100_000_000,
+					MaxGasWanted:  50_000_000,
+					MaxTxs:        types.MaxTxsPerLaneBlock,
 				}.Build())
 				registry, keys := epoch.GenRegistryWithParams(rng, tc.validators, params)
 				ep := registry.MustEpoch(0)
@@ -606,6 +609,9 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 			RoadInterval:  time.Second,
 			LaneRangeCap:  1,
 			LaneBufferCap: 1,
+			MaxGas:        100_000_000,
+			MaxGasWanted:  50_000_000,
+			MaxTxs:        types.MaxTxsPerLaneBlock,
 		}.Build())
 		paramsBuilder := params.ToBuilder()
 		paramsBuilder.EpochLength = 1

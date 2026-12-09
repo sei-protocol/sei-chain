@@ -68,6 +68,9 @@ func TestEpochParamsPersistAndAdvance(t *testing.T) {
 		RoadInterval:  350 * time.Millisecond,
 		LaneRangeCap:  17,
 		LaneBufferCap: 23,
+		MaxGas:        120_000_000,
+		MaxGasWanted:  60_000_000,
+		MaxTxs:        1_500,
 	}.Build())
 	weights := weightsOf(committee)
 	paramsBuilder := params.ToBuilder()
@@ -107,6 +110,13 @@ func TestEpochDecodeRejectsInvalidParams(t *testing.T) {
 		{"missing interval", func(p *pb.Epoch) { p.Params.RoadInterval = nil }},
 		{"zero interval", func(p *pb.Epoch) { p.Params.RoadInterval = new(int64(0)) }},
 		{"negative interval", func(p *pb.Epoch) { p.Params.RoadInterval = new(int64(-1)) }},
+		{"missing max gas", func(p *pb.Epoch) { p.Params.MaxGas = nil }},
+		{"zero max gas", func(p *pb.Epoch) { p.Params.MaxGas = new(uint64(0)) }},
+		{"missing max gas wanted", func(p *pb.Epoch) { p.Params.MaxGasWanted = nil }},
+		{"zero max gas wanted", func(p *pb.Epoch) { p.Params.MaxGasWanted = new(uint64(0)) }},
+		{"missing max txs", func(p *pb.Epoch) { p.Params.MaxTxs = nil }},
+		{"zero max txs", func(p *pb.Epoch) { p.Params.MaxTxs = new(uint64(0)) }},
+		{"max txs exceeds limit", func(p *pb.Epoch) { p.Params.MaxTxs = new(MaxTxsPerLaneBlock + 1) }},
 		{"missing overload", func(p *pb.Epoch) { p.Params.LaneRangeCap = nil }},
 		{"zero overload", func(p *pb.Epoch) { p.Params.LaneRangeCap = new(uint64(0)) }},
 		{"overload above cap", func(p *pb.Epoch) { p.Params.LaneRangeCap = new(uint64(MaxLaneRangeCap + 1)) }},

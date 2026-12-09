@@ -7,13 +7,14 @@
 package pb
 
 import (
+	reflect "reflect"
+	sync "sync"
+	unsafe "unsafe"
+
 	_ "github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable/pb"
 	_ "github.com/sei-protocol/sei-chain/sei-tendermint/proto/wireguard"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
-	reflect "reflect"
-	sync "sync"
-	unsafe "unsafe"
 )
 
 const (
@@ -2640,6 +2641,9 @@ type EpochParams struct {
 	RoadInterval  *int64                 `protobuf:"varint,3,opt,name=road_interval,json=roadInterval,proto3,oneof" json:"road_interval,omitempty"`      // required, nanoseconds
 	LaneRangeCap  *uint64                `protobuf:"varint,4,opt,name=lane_range_cap,json=laneRangeCap,proto3,oneof" json:"lane_range_cap,omitempty"`    // required
 	LaneBufferCap *uint64                `protobuf:"varint,5,opt,name=lane_buffer_cap,json=laneBufferCap,proto3,oneof" json:"lane_buffer_cap,omitempty"` // required
+	MaxGas        *uint64                `protobuf:"varint,6,opt,name=max_gas,json=maxGas,proto3,oneof" json:"max_gas,omitempty"`                        // required
+	MaxGasWanted  *uint64                `protobuf:"varint,7,opt,name=max_gas_wanted,json=maxGasWanted,proto3,oneof" json:"max_gas_wanted,omitempty"`    // required
+	MaxTxs        *uint64                `protobuf:"varint,8,opt,name=max_txs,json=maxTxs,proto3,oneof" json:"max_txs,omitempty"`                        // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2705,6 +2709,27 @@ func (x *EpochParams) GetLaneRangeCap() uint64 {
 func (x *EpochParams) GetLaneBufferCap() uint64 {
 	if x != nil && x.LaneBufferCap != nil {
 		return *x.LaneBufferCap
+	}
+	return 0
+}
+
+func (x *EpochParams) GetMaxGas() uint64 {
+	if x != nil && x.MaxGas != nil {
+		return *x.MaxGas
+	}
+	return 0
+}
+
+func (x *EpochParams) GetMaxGasWanted() uint64 {
+	if x != nil && x.MaxGasWanted != nil {
+		return *x.MaxGasWanted
+	}
+	return 0
+}
+
+func (x *EpochParams) GetMaxTxs() uint64 {
+	if x != nil && x.MaxTxs != nil {
+		return *x.MaxTxs
 	}
 	return 0
 }
@@ -3464,18 +3489,26 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\v_first_roadB\f\n" +
 	"\n" +
 	"_next_roadB\t\n" +
-	"\a_params\"\xc8\x02\n" +
+	"\a_params\"\xda\x03\n" +
 	"\vEpochParams\x12&\n" +
 	"\fepoch_length\x18\x01 \x01(\x04H\x00R\vepochLength\x88\x01\x01\x12&\n" +
 	"\fview_timeout\x18\x02 \x01(\x03H\x01R\vviewTimeout\x88\x01\x01\x12(\n" +
 	"\rroad_interval\x18\x03 \x01(\x03H\x02R\froadInterval\x88\x01\x01\x12)\n" +
 	"\x0elane_range_cap\x18\x04 \x01(\x04H\x03R\flaneRangeCap\x88\x01\x01\x12+\n" +
-	"\x0flane_buffer_cap\x18\x05 \x01(\x04H\x04R\rlaneBufferCap\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\x0f\n" +
+	"\x0flane_buffer_cap\x18\x05 \x01(\x04H\x04R\rlaneBufferCap\x88\x01\x01\x12\x1c\n" +
+	"\amax_gas\x18\x06 \x01(\x04H\x05R\x06maxGas\x88\x01\x01\x12)\n" +
+	"\x0emax_gas_wanted\x18\a \x01(\x04H\x06R\fmaxGasWanted\x88\x01\x01\x12\x1c\n" +
+	"\amax_txs\x18\b \x01(\x04H\aR\x06maxTxs\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\x0f\n" +
 	"\r_epoch_lengthB\x0f\n" +
 	"\r_view_timeoutB\x10\n" +
 	"\x0e_road_intervalB\x11\n" +
 	"\x0f_lane_range_capB\x12\n" +
-	"\x10_lane_buffer_cap\"\xe1\x01\n" +
+	"\x10_lane_buffer_capB\n" +
+	"\n" +
+	"\b_max_gasB\x11\n" +
+	"\x0f_max_gas_wantedB\n" +
+	"\n" +
+	"\b_max_txs\"\xe1\x01\n" +
 	"\x0eStateSyncProof\x128\n" +
 	"\tcommit_qc\x18\x01 \x01(\v2\x16.autobahn.FullCommitQCH\x00R\bcommitQc\x88\x01\x01\x124\n" +
 	"\x06blocks\x18\x04 \x03(\v2\x13.autobahn.LaneBlockB\aЈ\xe2\xab\f\xd0\x0fR\x06blocks\x12+\n" +

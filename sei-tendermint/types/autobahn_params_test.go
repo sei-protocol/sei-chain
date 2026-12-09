@@ -141,7 +141,7 @@ func TestAutobahnParamsJSONUpdates(t *testing.T) {
 
 func TestAutobahnParamsOverrides(t *testing.T) {
 	var params AutobahnParams
-	require.NoError(t, json.Unmarshal([]byte(`{"epoch_length":"3","view_timeout":"3s","road_interval":"75ms","lane_range_cap":"7","lane_buffer_cap":"19"}`), &params))
+	require.NoError(t, json.Unmarshal([]byte(`{"epoch_length":"3","view_timeout":"3s","road_interval":"75ms","lane_range_cap":"7","lane_buffer_cap":"19","max_gas":"200000000","max_gas_wanted":"80000000","max_txs":"500"}`), &params))
 	epochParams, err := params.GetEpochParams()
 	require.NoError(t, err)
 	require.Equal(t, atypes.EpochParamsBuilder{
@@ -150,6 +150,9 @@ func TestAutobahnParamsOverrides(t *testing.T) {
 		RoadInterval:  75 * time.Millisecond,
 		LaneRangeCap:  7,
 		LaneBufferCap: 19,
+		MaxGas:        200_000_000,
+		MaxGasWanted:  80_000_000,
+		MaxTxs:        500,
 	}, epochParams.ToBuilder())
 }
 
@@ -172,4 +175,60 @@ func TestGenesisPreservesAbsentAutobahn(t *testing.T) {
 			require.False(t, present)
 		})
 	}
+}
+
+func TestGenesisAutobahnGasFallback(t *testing.T) {
+	defaults := atypes.DefaultEpochParams()
+
+	t.Run("falls back to consensus_params.block", func(t *testing.T) {
+		cp := DefaultConsensusParams()
+		cp.Block.MaxGas = 42_000_000
+		cp.Block.MaxGasWanted = 21_000_000
+		doc := &GenesisDoc{ChainID: "test-chain", ConsensusParams: cp}
+		ep, err := doc.GetAutobahn().GetEpochParams()
+		require.NoError(t, err)
+		require.Equal(t, uint64(42_000_000), ep.MaxGas())
+		require.Equal(t, uint64(21_000_000), ep.MaxGasWanted())
+		require.Equal(t, defaults.MaxTxs(), ep.MaxTxs())
+	})
+
+	t.Run("maps -1 to MaxUint64", func(t *testing.T) {
+		cp := DefaultConsensusParams()
+		cp.Block.MaxGas = -1
+		cp.Block.MaxGasWanted = -1
+		doc := &GenesisDoc{ChainID: "test-chain", ConsensusParams: cp}
+		ep, err := doc.GetAutobahn().GetEpochParams()
+		require.NoError(t, err)
+		require.Equal(t, utils.Max[uint64](), ep.MaxGas())
+		require.Equal(t, utils.Max[uint64](), ep.MaxGasWanted())
+	})
+
+	t.Run("autobahn overrides consensus_params.block", func(t *testing.T) {
+		cp := DefaultConsensusParams()
+		cp.Block.MaxGas = 42_000_000
+		cp.Block.MaxGasWanted = 21_000_000
+		doc := &GenesisDoc{
+			ChainID:         "test-chain",
+			ConsensusParams: cp,
+			Autobahn: utils.Some(AutobahnParams{
+				MaxGas:       utils.Some(jsonutil.Uint64(99_000_000)),
+				MaxGasWanted: utils.Some(jsonutil.Uint64(55_000_000)),
+			}),
+		}
+		ep, err := doc.GetAutobahn().GetEpochParams()
+		require.NoError(t, err)
+		require.Equal(t, uint64(99_000_000), ep.MaxGas())
+		require.Equal(t, uint64(55_000_000), ep.MaxGasWanted())
+	})
+
+	t.Run("zero consensus_params.block falls back to defaults", func(t *testing.T) {
+		cp := DefaultConsensusParams()
+		cp.Block.MaxGas = 0
+		cp.Block.MaxGasWanted = 0
+		doc := &GenesisDoc{ChainID: "test-chain", ConsensusParams: cp}
+		ep, err := doc.GetAutobahn().GetEpochParams()
+		require.NoError(t, err)
+		require.Equal(t, defaults.MaxGas(), ep.MaxGas())
+		require.Equal(t, defaults.MaxGasWanted(), ep.MaxGasWanted())
+	})
 }

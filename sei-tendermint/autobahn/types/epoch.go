@@ -59,6 +59,12 @@ type EpochParamsBuilder struct {
 	LaneRangeCap uint64
 	// LaneBufferCap >= LaneRangeCap.
 	LaneBufferCap uint64
+	// MaxGas is the maximum estimated gas per lane block.
+	MaxGas uint64
+	// MaxGasWanted is the maximum gas wanted per lane block.
+	MaxGasWanted uint64
+	// MaxTxs is the maximum number of transactions per lane block (1..MaxTxsPerLaneBlock).
+	MaxTxs uint64
 }
 
 // EpochParams contains an epoch's consensus timing and buffering limits.
@@ -85,6 +91,15 @@ func (p *EpochParams) LaneRangeCap() uint64 { return p.p.LaneRangeCap }
 // LaneBufferCap returns the maximum number of buffered blocks per lane.
 func (p *EpochParams) LaneBufferCap() uint64 { return p.p.LaneBufferCap }
 
+// MaxGas returns the maximum estimated gas per lane block.
+func (p *EpochParams) MaxGas() uint64 { return p.p.MaxGas }
+
+// MaxGasWanted returns the maximum gas wanted per lane block.
+func (p *EpochParams) MaxGasWanted() uint64 { return p.p.MaxGasWanted }
+
+// MaxTxs returns the maximum number of transactions per lane block.
+func (p *EpochParams) MaxTxs() uint64 { return p.p.MaxTxs }
+
 // DefaultEpochParams returns the default epoch consensus parameters.
 func DefaultEpochParams() *EpochParams {
 	return utils.OrPanic1(EpochParamsBuilder{
@@ -93,6 +108,9 @@ func DefaultEpochParams() *EpochParams {
 		RoadInterval:  150 * time.Millisecond,
 		LaneRangeCap:  10,
 		LaneBufferCap: 40,
+		MaxGas:        100_000_000,
+		MaxGasWanted:  50_000_000,
+		MaxTxs:        MaxTxsPerLaneBlock,
 	}.Build())
 }
 
@@ -116,6 +134,15 @@ func (b EpochParamsBuilder) Build() (*EpochParams, error) {
 	if b.LaneBufferCap < b.LaneRangeCap || b.LaneBufferCap > math.MaxUint64/MaxValidators {
 		return nil, errors.New("lane_buffer_cap must be at least lane_range_cap and fit the aggregate lane capacity")
 	}
+	if b.MaxGas == 0 {
+		return nil, errors.New("max_gas must be positive")
+	}
+	if b.MaxGasWanted == 0 {
+		return nil, errors.New("max_gas_wanted must be positive")
+	}
+	if b.MaxTxs == 0 || b.MaxTxs > MaxTxsPerLaneBlock {
+		return nil, fmt.Errorf("max_txs must be in 1..%d", MaxTxsPerLaneBlock)
+	}
 	return &EpochParams{p: b}, nil
 }
 
@@ -128,13 +155,16 @@ var EpochParamsConv = protoutils.Conv[*EpochParams, *pb.EpochParams]{
 			RoadInterval:  new(int64(p.RoadInterval())),
 			LaneRangeCap:  new(p.LaneRangeCap()),
 			LaneBufferCap: new(p.LaneBufferCap()),
+			MaxGas:        new(p.MaxGas()),
+			MaxGasWanted:  new(p.MaxGasWanted()),
+			MaxTxs:        new(p.MaxTxs()),
 		}
 	},
 	Decode: func(p *pb.EpochParams) (*EpochParams, error) {
 		if p == nil {
 			return nil, errors.New("missing")
 		}
-		if p.EpochLength == nil || p.ViewTimeout == nil || p.RoadInterval == nil || p.LaneRangeCap == nil || p.LaneBufferCap == nil {
+		if p.EpochLength == nil || p.ViewTimeout == nil || p.RoadInterval == nil || p.LaneRangeCap == nil || p.LaneBufferCap == nil || p.MaxGas == nil || p.MaxGasWanted == nil || p.MaxTxs == nil {
 			return nil, errors.New("epoch params: missing")
 		}
 		return EpochParamsBuilder{
@@ -143,6 +173,9 @@ var EpochParamsConv = protoutils.Conv[*EpochParams, *pb.EpochParams]{
 			RoadInterval:  time.Duration(*p.RoadInterval),
 			LaneRangeCap:  *p.LaneRangeCap,
 			LaneBufferCap: *p.LaneBufferCap,
+			MaxGas:        *p.MaxGas,
+			MaxGasWanted:  *p.MaxGasWanted,
+			MaxTxs:        *p.MaxTxs,
 		}.Build()
 	},
 }

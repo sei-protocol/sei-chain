@@ -95,16 +95,21 @@ func (env *testEnv) genTx(rng utils.Rng, addr common.Address, nonce uint64) abev
 	return env.parseTx(env.genTxSpec(rng, addr, nonce).encode())
 }
 
+func (env *testEnv) epochParams() *types.EpochParams {
+	return env.state.epochParams()
+}
+
 func (env *testEnv) genTxSpec(rng utils.Rng, addr common.Address, nonce uint64) *txSpec {
-	gasBase := int(env.state.cfg.MaxGasWantedPerBlock / env.state.cfg.maxTxsPerBlock())
+	params := env.epochParams()
+	gasBase := int(params.MaxGasWanted() / params.MaxTxs())
 	gasJitter := min(gasBase, 10)
 	return &txSpec{
 		Address:    addr,
 		SigningKey: env.accounts.SigningKey(addr),
 		Nonce:      nonce,
 		// We randomize the gas in a way that both gas wanted and tx count limit have a chance of being exercised.
-		GasWanted:    min(env.state.cfg.MaxGasWantedPerBlock, uint64(gasBase-gasJitter+rng.Intn(2*gasJitter))),
-		GasEstimated: uint64(rng.Int63n(int64(env.state.cfg.MaxGasEstimatedPerBlock))),
+		GasWanted:    min(params.MaxGasWanted(), uint64(gasBase-gasJitter+rng.Intn(2*gasJitter))),
+		GasEstimated: uint64(rng.Int63n(int64(params.MaxGas()))),
 		ID:           common.Hash(utils.GenBytes(rng, len(common.Hash{}))),
 		Payload:      [32]byte(utils.GenBytes(rng, 32)),
 	}
@@ -157,11 +162,7 @@ type accountApp interface {
 }
 
 func (a *testApp) Cfg() *Config {
-	return &Config{
-		MaxGasWantedPerBlock:    1000000,
-		MaxGasEstimatedPerBlock: 1000000,
-		MaxTxsPerBlock:          types.MaxTxsPerLaneBlock,
-	}
+	return &Config{}
 }
 
 func (a *testApp) EvmChainID() uint64 { return 1 }
@@ -267,7 +268,7 @@ func (env *testEnv) Run(ctx context.Context) error {
 					if err != nil {
 						return fmt.Errorf("decodeTxSpec(): %w", err)
 					}
-					if stats.Push(tx, env.state.cfg) {
+					if stats.Push(tx, env.epochParams()) {
 						return fmt.Errorf("block sealed too early")
 					}
 				}
@@ -282,7 +283,7 @@ func (env *testEnv) Run(ctx context.Context) error {
 					for inner := range env.inner.Lock() {
 						inner.sequenced[tx.Address] = append(inner.sequenced[tx.Address], tx)
 					}
-					if !stats.Push(tx, env.state.cfg) {
+					if !stats.Push(tx, env.epochParams()) {
 						return fmt.Errorf("block sealed too late")
 					}
 				}
@@ -406,7 +407,7 @@ func TestInsertTx_GasWantedExceeded(t *testing.T) {
 		// Tx with gas wanted exceeding block limit
 		addr, nonce := app.NewAccount(rng)
 		tx := env.genTxSpec(rng, addr, nonce)
-		tx.GasWanted = cfg.MaxGasWantedPerBlock + 1
+		tx.GasWanted = env.epochParams().MaxGasWanted() + 1
 		// Should be rejected by mempool.
 		err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
 		if !errors.Is(err, errGasLimit) {
@@ -424,9 +425,13 @@ func TestInsertTx_GasEstimatedExceeded(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
 	cfg := app.Cfg()
-	cfg.MaxGasEstimatedPerBlock = 10000
-	cfg.MaxGasWantedPerBlock = cfg.MaxGasEstimatedPerBlock * 2
-	env := newTestEnv(t, rng, cfg, app)
+	paramsBuilder := types.DefaultEpochParams().ToBuilder()
+	paramsBuilder.RoadInterval = time.Hour
+	paramsBuilder.ViewTimeout = 2 * time.Hour
+	paramsBuilder.MaxGas = 10000
+	paramsBuilder.MaxGasWanted = paramsBuilder.MaxGas * 2
+	params := utils.OrPanic1(paramsBuilder.Build())
+	env := newTestEnvWithParams(t, rng, cfg, app, params)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -436,7 +441,7 @@ func TestInsertTx_GasEstimatedExceeded(t *testing.T) {
 		// Tx with gas wanted exceeding block limit
 		addr, nonce := app.NewAccount(rng)
 		tx := env.genTxSpec(rng, addr, nonce)
-		tx.GasEstimated = cfg.MaxGasEstimatedPerBlock + 1
+		tx.GasEstimated = params.MaxGas() + 1
 		tx.GasWanted = tx.GasEstimated
 		// Should be rejected by mempool.
 		err := env.state.InsertTx(ctx, env.parseTx(tx.encode()))
@@ -931,9 +936,11 @@ func TestInsertTx_DynamicFeeReplacement(t *testing.T) {
 func TestInsertTx_ReplacementsRespectBlockTxLimit(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
-	cfg := app.Cfg()
-	cfg.MaxTxsPerBlock = 1
-	env := newTestEnv(t, rng, cfg, app)
+	paramsBuilder := types.DefaultEpochParams().ToBuilder()
+	paramsBuilder.RoadInterval = time.Hour
+	paramsBuilder.ViewTimeout = 2 * time.Hour
+	paramsBuilder.MaxTxs = 1
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, utils.OrPanic1(paramsBuilder.Build()))
 	env.pauseExecution()
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
@@ -988,19 +995,19 @@ func waitUntilPruned(ctx context.Context, mp *mempool, tx abevm.EvmTx) error {
 	panic("unreachable")
 }
 
-// executingCfg returns a config that seals every transaction into its own lane block right away,
+// executingParams returns epoch params that seal every transaction into its own lane block right away,
 // so it executes and is pruned without further inserts.
-func executingCfg(app *testApp) *Config {
-	cfg := app.Cfg()
-	cfg.MaxTxsPerBlock = 1
-	return cfg
+func executingParams() *types.EpochParams {
+	paramsBuilder := types.DefaultEpochParams().ToBuilder()
+	paramsBuilder.MaxTxs = 1
+	return utils.OrPanic1(paramsBuilder.Build())
 }
 
 func TestInsertTx_ResendAfterPruneBadNonce(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnvWithParams(t, rng, executingCfg(app), app, types.DefaultEpochParams())
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		mp, err := env.waitForMempool(ctx)
@@ -1028,7 +1035,7 @@ func TestInsertTx_ResendAfterNonceGapAccepted(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnvWithParams(t, rng, executingCfg(app), app, types.DefaultEpochParams())
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		mp, err := env.waitForMempool(ctx)
@@ -1082,14 +1089,14 @@ type blockStats struct {
 
 // Push increments the block stats.
 // Returns true iff the block stats are within block limits.
-func (s *blockStats) Push(tx *txSpec, cfg *Config) bool {
+func (s *blockStats) Push(tx *txSpec, params *types.EpochParams) bool {
 	s.count += 1
 	s.sizeBytes += uint64(len(tx.encode()))
 	s.gasWanted += tx.GasWanted
-	return s.count <= cfg.MaxTxsPerBlock &&
+	return s.count <= params.MaxTxs() &&
 		s.sizeBytes <= types.MaxTxsBytesPerLaneBlock &&
-		s.gasWanted <= cfg.MaxGasWantedPerBlock &&
-		s.gasEstimated <= cfg.MaxGasEstimatedPerBlock
+		s.gasWanted <= params.MaxGasWanted() &&
+		s.gasEstimated <= params.MaxGas()
 }
 
 func TestMempool_HappyPath(t *testing.T) {
@@ -1097,10 +1104,14 @@ func TestMempool_HappyPath(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
 	cfg := app.Cfg()
-	cfg.MaxTxsPerBlock = 20
-	cfg.MaxGasWantedPerBlock = 100
-	cfg.MaxGasEstimatedPerBlock = 100
-	env := newTestEnv(t, rng, cfg, app)
+	paramsBuilder := types.DefaultEpochParams().ToBuilder()
+	paramsBuilder.RoadInterval = time.Hour
+	paramsBuilder.ViewTimeout = 2 * time.Hour
+	paramsBuilder.MaxGas = 100
+	paramsBuilder.MaxGasWanted = 100
+	paramsBuilder.MaxTxs = 20
+	params := utils.OrPanic1(paramsBuilder.Build())
+	env := newTestEnvWithParams(t, rng, cfg, app, params)
 	want := utils.NewMutex(map[common.Address][]*txSpec{})
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBgNamed("env", func() error { return env.Run(ctx) })
@@ -1270,7 +1281,7 @@ func TestInsertTx_WithoutSession(t *testing.T) {
 func (env *testEnv) fullTx(rng utils.Rng, app *testApp) *txSpec {
 	addr, nonce := app.NewAccount(rng)
 	tx := env.genTxSpec(rng, addr, nonce)
-	tx.GasWanted = env.state.cfg.MaxGasWantedPerBlock
+	tx.GasWanted = env.epochParams().MaxGasWanted()
 	tx.GasEstimated = tx.GasWanted
 	return tx
 }
@@ -1471,6 +1482,9 @@ func TestProducerUsesEpochInterval(t *testing.T) {
 			RoadInterval:  10 * time.Millisecond,
 			LaneRangeCap:  2,
 			LaneBufferCap: 8,
+			MaxGas:        100_000_000,
+			MaxGasWanted:  50_000_000,
+			MaxTxs:        types.MaxTxsPerLaneBlock,
 		}.Build())
 		env := newTestEnvWithParams(t, rng, app.Cfg(), app, params)
 		av := env.consensus.Avail()
@@ -1495,4 +1509,67 @@ func TestProducerUsesEpochInterval(t *testing.T) {
 			return nil
 		}))
 	})
+}
+
+func TestInsertTx_EpochShrinkGasLimit(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	app := newTestApp()
+	largeParams := utils.OrPanic1(types.EpochParamsBuilder{
+		EpochLength:   108_000,
+		ViewTimeout:   2 * time.Hour,
+		RoadInterval:  time.Hour,
+		LaneRangeCap:  2,
+		LaneBufferCap: 8,
+		MaxGas:        100_000,
+		MaxGasWanted:  100_000,
+		MaxTxs:        10,
+	}.Build())
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, largeParams)
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+		// Admit a 50k-gas tx into nextBlock under the 100k cap.
+		addr1, nonce1 := app.NewAccount(rng)
+		tx1 := env.genTxSpec(rng, addr1, nonce1)
+		tx1.GasWanted = 50_000
+		tx1.GasEstimated = 50_000
+		if err := env.state.InsertTx(ctx, env.parseTx(tx1.encode())); err != nil {
+			return err
+		}
+		// Shrink the mempool's epoch gas cap to 30k while nextBlock already holds 50k.
+		smallBuilder := largeParams.ToBuilder()
+		smallBuilder.MaxGas = 30_000
+		smallBuilder.MaxGasWanted = 30_000
+		smallParams := utils.OrPanic1(smallBuilder.Build())
+		for m, ctrl := range mp.inner.Lock() {
+			m.epoch = types.NewEpoch(m.epoch.EpochIndex()+1, m.epoch.RoadRange().Next, m.epoch.Committee(), smallParams)
+			ctrl.Updated()
+		}
+		// A 40k-gas tx passes the early check (which still sees 100k) but must be rejected under the lock.
+		addr2, nonce2 := app.NewAccount(rng)
+		txBig := env.genTxSpec(rng, addr2, nonce2)
+		txBig.GasWanted = 40_000
+		txBig.GasEstimated = 40_000
+		if err := env.state.InsertTx(ctx, env.parseTx(txBig.encode())); !errors.Is(err, errGasLimit) {
+			return fmt.Errorf("expected errGasLimit after epoch shrink, got %v", err)
+		}
+		// A 25k-gas tx must seal the oversized nextBlock without uint64 underflow and land in the new nextBlock.
+		addr3, nonce3 := app.NewAccount(rng)
+		txSmall := env.genTxSpec(rng, addr3, nonce3)
+		txSmall.GasWanted = 25_000
+		txSmall.GasEstimated = 25_000
+		if err := env.state.InsertTx(ctx, env.parseTx(txSmall.encode())); err != nil {
+			return fmt.Errorf("expected 25k tx to seal and succeed, got %v", err)
+		}
+		for m := range mp.inner.Lock() {
+			if m.nextBlock.txCount() != 1 || m.nextBlock.gasWanted != 25_000 {
+				return fmt.Errorf("unexpected nextBlock after shrink: count=%d gas=%d", m.nextBlock.txCount(), m.nextBlock.gasWanted)
+			}
+		}
+		return nil
+	}))
 }

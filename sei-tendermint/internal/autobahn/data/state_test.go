@@ -1824,6 +1824,9 @@ func TestLaneBufferCapShrinksAtEpochBoundary(t *testing.T) {
 			RoadInterval:  time.Second,
 			LaneRangeCap:  3,
 			LaneBufferCap: 10,
+			MaxGas:        100_000_000,
+			MaxGasWanted:  50_000_000,
+			MaxTxs:        types.MaxTxsPerLaneBlock,
 		}.Build())
 		paramsBuilder := params.ToBuilder()
 		paramsBuilder.EpochLength = 2

@@ -111,11 +111,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				ValidatorKey:           cfg.validatorKey,
 				ViewTimeout:            consensus.TestViewTimeout,
 
-				Producer: &producer.Config{
-					MaxGasWantedPerBlock:    txGasUsed * maxTxsPerBlock,
-					MaxGasEstimatedPerBlock: txGasUsed * maxTxsPerBlock,
-					MaxTxsPerBlock:          maxTxsPerBlock,
-				},
+				Producer: &producer.Config{},
 			}, cfg.nodeKey, dataState, signer)
 			if err != nil {
 				return fmt.Errorf("NewGigaValidatorRouter[%v]: %w", i, err)
@@ -314,11 +310,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		ValidatorKey:           validatorKeys[0],
 		ViewTimeout:            consensus.TestViewTimeout,
 
-		Producer: &producer.Config{
-			MaxGasWantedPerBlock:    1,
-			MaxGasEstimatedPerBlock: 1,
-			MaxTxsPerBlock:          1,
-		},
+		Producer: &producer.Config{},
 	}, nodeKeys[0], dataState, newTestSigner(1, 0))
 	require.NoError(t, err)
 

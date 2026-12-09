@@ -218,6 +218,10 @@ func gethIsUnderpriced(old, new *uint256.Int) bool {
 	return !overflow && bump.Lt(old)
 }
 
+func (s *State) epochParams() *types.EpochParams {
+	return s.consensus.Avail().ConsensusSpec().Load().Epoch.Params()
+}
+
 // InsertTx inserts tx into the mempool, waiting for capacity when full.
 // Concurrent calls waiting for capacity are admitted in arrival order.
 func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
@@ -232,7 +236,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		return errOversizedData
 	}
 	gasWanted := tx.Gas()
-	if gasWanted > s.cfg.MaxGasWantedPerBlock {
+	if gasWanted > s.epochParams().MaxGasWanted() {
 		return errGasLimit
 	}
 	tipCap := tx.GasTipCap()
@@ -266,7 +270,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if gasEstimated < minTxGas || gasEstimated > gasWanted {
 		gasEstimated = gasWanted
 	}
-	if gasEstimated > s.cfg.MaxGasEstimatedPerBlock {
+	if gasEstimated > s.epochParams().MaxGas() {
 		return errGasLimit
 	}
 	// If app nonce is outside of the pending range, reset the pending range (tracking has derailed).
@@ -321,12 +325,17 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 			return errNonceTooLow
 		}
 
+		// An epoch change can shrink the gas limits after the unlocked fast-reject; this check and the `<=` guards below keep nextBlock within the current epoch's limits.
+		params := m.epoch.Params()
+		if gasWanted > params.MaxGasWanted() || gasEstimated > params.MaxGas() {
+			return errGasLimit
+		}
 		// If any limit would be exceeded, then construct a payload.
 		// Note that we use subtraction in a way avoiding arithmetic overflows.
-		ok := s.cfg.maxTxsPerBlock()-m.nextBlock.txCount() >= 1
+		ok := m.nextBlock.txCount() < params.MaxTxs()
 		ok = ok && types.MaxTxsBytesPerLaneBlock-m.nextBlock.sizeBytes >= tx.Size()
-		ok = ok && s.cfg.MaxGasWantedPerBlock-m.nextBlock.gasWanted >= gasWanted
-		ok = ok && s.cfg.MaxGasEstimatedPerBlock-m.nextBlock.gasEstimated >= gasEstimated
+		ok = ok && m.nextBlock.gasWanted <= params.MaxGasWanted() && params.MaxGasWanted()-m.nextBlock.gasWanted >= gasWanted
+		ok = ok && m.nextBlock.gasEstimated <= params.MaxGas() && params.MaxGas()-m.nextBlock.gasEstimated >= gasEstimated
 		if !ok {
 			m.SealBlock()
 		}
