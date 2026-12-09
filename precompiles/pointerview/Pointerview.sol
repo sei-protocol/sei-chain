@@ -9,16 +9,4 @@ interface IPointerview {
     function getNativePointer(
         string memory token
     ) view external returns (address addr, uint16 version, bool exists);
-
-    function getCW20Pointer(
-        string memory cwAddr
-    ) view external returns (address addr, uint16 version, bool exists);
-
-    function getCW721Pointer(
-        string memory cwAddr
-    ) view external returns (address addr, uint16 version, bool exists);
-
-    function getCW1155Pointer(
-        string memory cwAddr
-    ) view external returns (address addr, uint16 version, bool exists);
 }

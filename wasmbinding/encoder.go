@@ -11,8 +11,7 @@ import (
 )
 
 type SeiWasmMessage struct {
-	CallEVM         json.RawMessage `json:"call_evm,omitempty"`
-	DelegateCallEVM json.RawMessage `json:"delegate_call_evm,omitempty"`
+	CallEVM json.RawMessage `json:"call_evm,omitempty"`
 }
 
 func CustomEncoder(sender sdk.AccAddress, msg json.RawMessage, info wasmvmtypes.MessageInfo, _ wasmtypes.CodeInfo) ([]sdk.Msg, error) {
@@ -23,8 +22,6 @@ func CustomEncoder(sender sdk.AccAddress, msg json.RawMessage, info wasmvmtypes.
 	switch {
 	case parsedMessage.CallEVM != nil:
 		return evmwasm.EncodeCallEVM(parsedMessage.CallEVM, sender, info)
-	case parsedMessage.DelegateCallEVM != nil:
-		return evmwasm.EncodeDelegateCallEVM(parsedMessage.DelegateCallEVM, sender, info)
 	default:
 		return []sdk.Msg{}, wasmvmtypes.UnsupportedRequest{Kind: "Unknown Sei Wasm Message"}
 	}

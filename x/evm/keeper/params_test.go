@@ -20,7 +20,6 @@ func TestParams(t *testing.T) {
 	require.Equal(t, types.DefaultMinFeePerGas, k.GetMinimumFeePerGas(ctx))
 	require.Equal(t, types.DefaultMaxFeePerGas, k.GetMaximumFeePerGas(ctx))
 	require.True(t, k.GetMinimumFeePerGas(ctx).LTE(k.GetMaximumFeePerGas(ctx)))
-	require.Equal(t, types.DefaultDeliverTxHookWasmGasLimit, k.GetDeliverTxHookWasmGasLimit(ctx))
 	require.Equal(t, types.DefaultMaxDynamicBaseFeeUpwardAdjustment, k.GetMaxDynamicBaseFeeUpwardAdjustment(ctx))
 	require.Equal(t, types.DefaultMaxDynamicBaseFeeDownwardAdjustment, k.GetMaxDynamicBaseFeeDownwardAdjustment(ctx))
 	require.Nil(t, k.GetParams(ctx).Validate())
@@ -61,7 +60,6 @@ func TestParamGettersTracingVersions(t *testing.T) {
 	customUpward := sdk.NewDecWithPrec(123, 2)  // 1.23
 	customDownward := sdk.NewDecWithPrec(45, 2) // 0.45
 	customTargetGas := uint64(111111)
-	customDeliverTxGasLimit := uint64(222222)
 
 	// Populate Paramstore with custom values (these keys are shared across all versioned Param structs)
 	k.Paramstore.Set(baseCtx, types.KeyBaseFeePerGas, customBaseFee)
@@ -70,7 +68,6 @@ func TestParamGettersTracingVersions(t *testing.T) {
 	k.Paramstore.Set(baseCtx, types.KeyMaxDynamicBaseFeeUpwardAdjustment, customUpward)
 	k.Paramstore.Set(baseCtx, types.KeyMaxDynamicBaseFeeDownwardAdjustment, customDownward)
 	k.Paramstore.Set(baseCtx, types.KeyTargetGasUsedPerBlock, customTargetGas)
-	k.Paramstore.Set(baseCtx, types.KeyDeliverTxHookWasmGasLimit, customDeliverTxGasLimit)
 
 	// ---- Pre-v5.8.0 (ParamsPreV580 path) ----
 	ctxPre580 := baseCtx.WithIsTracing(true).WithClosestUpgradeName("v5.7.0")
@@ -82,7 +79,6 @@ func TestParamGettersTracingVersions(t *testing.T) {
 	require.Equal(t, types.DefaultMaxDynamicBaseFeeDownwardAdjustment, k.GetMaxDynamicBaseFeeDownwardAdjustment(ctxPre580))
 	require.Equal(t, types.DefaultMaxFeePerGas, k.GetMaximumFeePerGas(ctxPre580))
 	require.Equal(t, types.DefaultTargetGasUsedPerBlock, k.GetTargetGasUsedPerBlock(ctxPre580))
-	require.Equal(t, types.DefaultDeliverTxHookWasmGasLimit, k.GetDeliverTxHookWasmGasLimit(ctxPre580))
 
 	// ---- Between v5.8.0 and v6.0.6 (ParamsPreV606 path) ----
 	ctxPre606 := baseCtx.WithIsTracing(true).WithClosestUpgradeName("v6.0.5")
@@ -93,7 +89,6 @@ func TestParamGettersTracingVersions(t *testing.T) {
 	require.Equal(t, customDownward, k.GetMaxDynamicBaseFeeDownwardAdjustment(ctxPre606))
 	require.Equal(t, customMaxFee, k.GetMaximumFeePerGas(ctxPre606))
 	require.Equal(t, customTargetGas, k.GetTargetGasUsedPerBlock(ctxPre606))
-	require.Equal(t, customDeliverTxGasLimit, k.GetDeliverTxHookWasmGasLimit(ctxPre606))
 
 	// ---- v6.0.6 and later (current Params path) ----
 	ctxPost606 := baseCtx.WithIsTracing(true).WithClosestUpgradeName("v6.1.0")
@@ -104,5 +99,4 @@ func TestParamGettersTracingVersions(t *testing.T) {
 	require.Equal(t, customDownward, k.GetMaxDynamicBaseFeeDownwardAdjustment(ctxPost606))
 	require.Equal(t, customMaxFee, k.GetMaximumFeePerGas(ctxPost606))
 	require.Equal(t, customTargetGas, k.GetTargetGasUsedPerBlock(ctxPost606))
-	require.Equal(t, customDeliverTxGasLimit, k.GetDeliverTxHookWasmGasLimit(ctxPost606))
 }

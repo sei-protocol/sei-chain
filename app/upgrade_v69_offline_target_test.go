@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/app/migration"
 	"github.com/sei-protocol/sei-chain/app/retiredauthz"
 	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
@@ -48,6 +49,12 @@ var (
 	v69OfflineMigrationRateKey       = []byte(migration.SubspaceName + "/" + string(migration.KeyNumKeysToMigratePerBlock))
 	v69OfflineUpgradeBlockTime       = time.Unix(1_700_000_000, 0).UTC()
 )
+
+// v69OfflineNativeDenom is the denom whose pointer, v69OfflineNativePointer, the
+// source phase registers next to the CW pointers that v6.9 deletes.
+const v69OfflineNativeDenom = "uv69offline"
+
+var v69OfflineNativePointer = common.HexToAddress("0x0000000000000000000000000000000000069d01")
 
 func TestV69OfflineUpgradeTarget(t *testing.T) {
 	t.Run("fixture", testV69OfflineUpgradeTargetFixture)
@@ -143,8 +150,9 @@ func applyV69OfflineUpgradeCrashReplay(t *testing.T, root string, artifact offli
 // requireV69OfflineMigrated checks a reopened migrated database: the upgrade is
 // recorded, the authz version-map entry and store are gone, params is at
 // consensus version 3 with the disabled message type URLs stored as an empty
-// list, the EVM forks activate at the upgrade block's time, and nothing
-// else in the retained stores changed.
+// list, the EVM forks activate at the upgrade block's time, the CW pointers are
+// gone while the native pointer remains, and nothing else in the retained stores
+// changed.
 func requireV69OfflineMigrated(t *testing.T, testApp *App, artifact offlineUpgradeArtifact) {
 	t.Helper()
 	requireV69OfflineAppliedName(t, testApp, artifact)
@@ -152,7 +160,40 @@ func requireV69OfflineMigrated(t *testing.T, testApp *App, artifact offlineUpgra
 	requireV69OfflineStoreDeleted(t, testApp)
 	requireV69OfflineParamsStore(t, testApp, artifact.Stores[paramstypes.StoreKey])
 	requireV69OfflineEVMForksActivated(t, testApp)
+	requireV69OfflinePointers(t, testApp)
 	requireOfflineUpgradeRetainedStoresExcept(t, testApp, artifact.Stores, v69OfflineTouchedKey)
+}
+
+// requireV69OfflinePointers requires no CW pointer to remain in the registry and the
+// native pointer the source phase registered to still resolve.
+func requireV69OfflinePointers(t *testing.T, testApp *App) {
+	t.Helper()
+	ctx := offlineUpgradeReadContext(testApp, testApp.LastBlockHeight())
+	requireV69OfflineCWPointersDeleted(t, ctx, testApp)
+	pointer, _, exists := testApp.EvmKeeper.GetERC20NativePointer(ctx, v69OfflineNativeDenom)
+	require.True(t, exists, "v6.9 deleted the native pointer")
+	require.Equal(t, v69OfflineNativePointer, pointer)
+}
+
+// requireV69OfflineCWPointersDeleted requires the EVM store to hold no registry
+// entry of a pointer to or from a CW20, CW721 or CW1155 contract, and no code ID
+// of a CW wrapper.
+func requireV69OfflineCWPointersDeleted(t *testing.T, ctx sdk.Context, testApp *App) {
+	t.Helper()
+	store := ctx.KVStore(testApp.GetKey(evmtypes.StoreKey))
+	cwPointerPrefixes := [][]byte{evmtypes.PointerCWCodePrefix}
+	for _, pointee := range [][]byte{
+		evmtypes.PointerERC20CW20Prefix, evmtypes.PointerERC721CW721Prefix, evmtypes.PointerERC1155CW1155Prefix,
+		evmtypes.PointerCW20ERC20Prefix, evmtypes.PointerCW721ERC721Prefix, evmtypes.PointerCW1155ERC1155Prefix,
+	} {
+		cwPointerPrefixes = append(cwPointerPrefixes, append(bytes.Clone(evmtypes.PointerRegistryPrefix), pointee...))
+	}
+	for _, prefix := range cwPointerPrefixes {
+		iterator := sdk.KVStorePrefixIterator(store, prefix)
+		left := iterator.Valid()
+		require.NoError(t, iterator.Close())
+		require.False(t, left, "v6.9 left an entry of a CW pointer under %x", prefix)
+	}
 }
 
 // requireV69OfflineParamsStore requires the committed params store to hold the
@@ -433,8 +474,9 @@ func signV69OfflineTx(t *testing.T, testApp *App, priv *secp256k1.PrivKey, msg s
 
 // testV69OfflineUpgradeTargetSnapshot applies v6.9 to a real pre-v6.9 node home
 // and requires the authz version-map entry to be removed, params to move to
-// consensus version 3, nothing else in the module version map to change, and the
-// disabled message type URLs to be stored as an empty list.
+// consensus version 3, nothing else in the module version map to change, the
+// disabled message type URLs to be stored as an empty list, and no CW pointer to
+// remain in the registry.
 func testV69OfflineUpgradeTargetSnapshot(t *testing.T) {
 	home := requireOfflineUpgradeSnapshotHome(t)
 	t.Setenv("UPGRADE_VERSION_LIST", v69OfflineUpgradeName)
@@ -473,4 +515,5 @@ func testV69OfflineUpgradeTargetSnapshot(t *testing.T) {
 	require.Equal(t, wantVersions, reopened.UpgradeKeeper.GetModuleVersionMap(ctx),
 		"v6.9 changed a module version other than removing authz and moving params")
 	require.Equal(t, []byte("[]"), ctx.KVStore(reopened.GetKey(paramstypes.StoreKey)).Get(v69OfflineDisabledMsgTypeURLsKey))
+	requireV69OfflineCWPointersDeleted(t, ctx, reopened)
 }

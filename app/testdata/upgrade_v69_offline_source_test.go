@@ -3,7 +3,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/secp256k1"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	authtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/types"
@@ -20,6 +23,9 @@ import (
 	upgradetypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/upgrade/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
+	"github.com/sei-protocol/sei-chain/x/evm/artifacts/erc20"
+	artifactsutils "github.com/sei-protocol/sei-chain/x/evm/artifacts/utils"
+	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	minttypes "github.com/sei-protocol/sei-chain/x/mint/types"
 	"github.com/stretchr/testify/require"
 )
@@ -39,6 +45,16 @@ var v69OfflineSourceStores = []string{authtypes.StoreKey, "bank", "gov", "params
 // stores, which v6.8 does not register.
 var v69OfflineDisabledMsgTypeURLsKey = []byte(paramstypes.ModuleName + "/DisabledMsgTypeURLs")
 
+// v69OfflineNativeDenom is the denom whose pointer, v69OfflineNativePointer, the
+// source phase registers next to the CW pointers that v6.9 deletes.
+const v69OfflineNativeDenom = "uv69offline"
+
+// v69OfflineCW20WrapperCodeID is the code ID the source phase stores for the CW20
+// wrappers, which v6.9 deletes.
+const v69OfflineCW20WrapperCodeID uint64 = 6969
+
+var v69OfflineNativePointer = common.HexToAddress("0x0000000000000000000000000000000000069d01")
+
 func TestV69OfflineUpgradeSource(t *testing.T) {
 	root := requireOfflineUpgradePhase(t, "source")
 	testApp := openOfflineUpgradeApp(t, root, true)
@@ -46,6 +62,7 @@ func TestV69OfflineUpgradeSource(t *testing.T) {
 	require.Nil(t, ctx.KVStore(testApp.GetKey(paramstypes.StoreKey)).Get(v69OfflineDisabledMsgTypeURLsKey),
 		"v6.8 already stores the disabled message type URLs")
 	retained := seedV69OfflineAuthzGrant(t, testApp, ctx)
+	seedV69OfflinePointers(t, testApp, ctx)
 	upgradeHeight := ctx.BlockHeight() + 2
 	require.NoError(t, testApp.UpgradeKeeper.ScheduleUpgrade(ctx, upgradetypes.Plan{
 		Name: v69OfflineUpgradeName, Height: upgradeHeight,
@@ -125,6 +142,50 @@ func seedV69OfflineAuthzGrant(t *testing.T, testApp *App, ctx sdk.Context) offli
 		TxSenderKey:  hex.EncodeToString(granteeKey.Bytes()),
 		TxRecipient:  recipient.String(),
 	}
+}
+
+// seedV69OfflinePointers registers, through the v6.8 keeper, a pointer to a CW20, a
+// CW721 and a CW1155 contract, a CW20, a CW721 and a CW1155 wrapper of an ERC contract,
+// and v69OfflineNativePointer for v69OfflineNativeDenom, and stores
+// v69OfflineCW20WrapperCodeID as the code of the CW20 wrappers.
+func seedV69OfflinePointers(t *testing.T, testApp *App, ctx sdk.Context) {
+	t.Helper()
+	k := &testApp.EvmKeeper
+	for i, pointer := range []struct {
+		set func(sdk.Context, string, common.Address) error
+		get func(sdk.Context, string) (common.Address, uint16, bool)
+	}{
+		{k.SetERC20CW20Pointer, k.GetERC20CW20Pointer},
+		{k.SetERC721CW721Pointer, k.GetERC721CW721Pointer},
+		{k.SetERC1155CW1155Pointer, k.GetERC1155CW1155Pointer},
+	} {
+		cwAddress := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, byte(i)}, 32)).String()
+		address := common.BytesToAddress([]byte{0x69, 0xc0, byte(i)})
+		require.NoError(t, pointer.set(ctx, cwAddress, address))
+		registered, _, exists := pointer.get(ctx, cwAddress)
+		require.True(t, exists, "v6.8 does not serve the CW pointer it registered")
+		require.Equal(t, address, registered)
+	}
+	for i, wrapper := range []struct {
+		set func(sdk.Context, common.Address, string) error
+		get func(sdk.Context, common.Address) (sdk.AccAddress, uint16, bool)
+	}{
+		{k.SetCW20ERC20Pointer, k.GetCW20ERC20Pointer},
+		{k.SetCW721ERC721Pointer, k.GetCW721ERC721Pointer},
+		{k.SetCW1155ERC1155Pointer, k.GetCW1155ERC1155Pointer},
+	} {
+		ercAddress := common.BytesToAddress([]byte{0x69, 0xe0, byte(i)})
+		cwAddress := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0xc1, byte(i)}, 32))
+		require.NoError(t, wrapper.set(ctx, ercAddress, cwAddress.String()))
+		registered, _, exists := wrapper.get(ctx, ercAddress)
+		require.True(t, exists, "v6.8 does not serve the CW wrapper it registered")
+		require.Equal(t, cwAddress, registered)
+	}
+	codeIDKey := append(append(bytes.Clone(evmtypes.PointerCWCodePrefix), evmtypes.PointerCW20ERC20Prefix...), artifactsutils.GetVersionBz(erc20.CurrentVersion)...)
+	ctx.KVStore(testApp.GetKey(evmtypes.StoreKey)).Set(codeIDKey, binary.BigEndian.AppendUint64(nil, v69OfflineCW20WrapperCodeID))
+	require.Equal(t, v69OfflineCW20WrapperCodeID, k.GetStoredPointerCodeID(ctx, evmtypes.PointerType_ERC20),
+		"v6.8 does not serve the CW20 wrapper code ID")
+	require.NoError(t, k.SetERC20NativePointer(ctx, v69OfflineNativeDenom, v69OfflineNativePointer))
 }
 
 // requireV69OfflineUnupgradedHalt drives a copy of the pre-upgrade database
