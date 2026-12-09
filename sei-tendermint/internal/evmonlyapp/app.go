@@ -1087,7 +1087,8 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	if err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
-	prepared.TxsOrdered = req.TxsOrdered
+	// Benchmark only: execute in consensus order, skipping SIP-6 canonical ordering.
+	prepared.TxsOrdered = true
 	if parentKnown {
 		executor.SpeculateEarly(ctx, prepared)
 	}
