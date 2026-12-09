@@ -81,7 +81,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			// In giga mode the CometBFT handshaker is skipped; the executor
 			// calls InitChain itself on fresh start.
 			dir := t.TempDir()
-			// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
+			// Match gigaconfig.StorageConfig.BlockDBConfig defaults (fsync forced on).
 			littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 			if err != nil {
 				return fmt.Errorf("blockstore.DefaultConfig[%v]: %w", i, err)
@@ -292,7 +292,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 	require.NoError(t, genDoc.ValidateAndComplete())
 
 	dir := t.TempDir()
-	// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
+	// Match gigaconfig.StorageConfig.BlockDBConfig defaults (fsync forced on).
 	littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 	require.NoError(t, err)
 	littCfg.Litt.Fsync = true

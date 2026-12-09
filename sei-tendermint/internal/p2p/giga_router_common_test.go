@@ -20,6 +20,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -65,7 +66,10 @@ func (a *fixedHeightApp) Info() *abevm.ResponseInfo {
 // router only when the test says so. With publishOnReport set, ReportBlockHash
 // makes the block's app hash available immediately, which is what a router
 // under test needs in order to propose the block it just ran.
+// It implements only ReportBlockHash and GetAppHash, the methods the executor
+// and the router call.
 type manualAppHashBuilder struct {
+	builder.AppHashBuilder
 	state           utils.Watch[*manualAppHashBuilderState]
 	publishOnReport bool
 }
@@ -94,16 +98,6 @@ func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight ui
 	return nil
 }
 
-func (b *manualAppHashBuilder) ReportStateHash(context.Context, uint64, [32]byte, map[string][]byte) error {
-	return nil
-}
-
-func (b *manualAppHashBuilder) ReportBUDHash(context.Context, uint64, [32]byte) error { return nil }
-
-func (b *manualAppHashBuilder) ReportReceiptHash(context.Context, uint64, apphash.ReceiptHash) error {
-	return nil
-}
-
 func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight uint64) (*apphash.AppHashData, error) {
 	var appHash *apphash.AppHashData
 	for state, ctrl := range b.state.Lock() {
@@ -114,29 +108,6 @@ func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight uint6
 	}
 	return appHash, nil
 }
-
-func (b *manualAppHashBuilder) Flush(context.Context) error { return nil }
-
-func (b *manualAppHashBuilder) Bounds() (uint64, uint64, bool, error) {
-	var lowest, highest uint64
-	var ok bool
-	for state := range b.state.Lock() {
-		for height := range state.appHashes {
-			if !ok || height < lowest {
-				lowest = height
-			}
-			if !ok || height > highest {
-				highest = height
-			}
-			ok = true
-		}
-	}
-	return lowest, highest, ok, nil
-}
-
-func (b *manualAppHashBuilder) SetupComplete(context.Context, uint64) error { return nil }
-
-func (b *manualAppHashBuilder) Close() error { return nil }
 
 // add makes appHash available.
 func (b *manualAppHashBuilder) add(appHash *apphash.AppHashData) {

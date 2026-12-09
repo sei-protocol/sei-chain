@@ -14,11 +14,9 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	seiversion "github.com/sei-protocol/sei-chain/sei-cosmos/version"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -443,7 +441,7 @@ func openAutobahnStorageManager(
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
-	blockConfig, err := buildAutobahnBlockDBConfig(dbutils.GetAutobahnBlockDBPath(directory), storage)
+	blockConfig, err := storage.BlockDBConfig(dbutils.GetAutobahnBlockDBPath(directory))
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn block DB config: %w", err)
 	}
@@ -458,35 +456,9 @@ func openAutobahnStorageManager(
 		return nil, fmt.Errorf("apply the write cache size hack: %w", err)
 	}
 	storageConfig.RunningMarkerPath = filepath.Join(directory, "node_running")
-	if archiveConfig.Enabled() {
-		storageConfig.ArchiveConfig = &clickhouse.Config{
-			Addr:     archiveConfig.ClickHouseAddr,
-			Database: archiveConfig.Database,
-			User:     archiveConfig.User,
-			Password: archiveConfig.Password,
-		}
-	}
-	storageConfig.DataLakeConfig = seidbconfig.NewGigaDataLakeConfig(dataLake.Enabled, dataLake.BucketURL,
-		dataLake.StoreBlocks, dataLake.StoreAppQCs, dataLake.StoreStateChanges)
+	storageConfig.ArchiveConfig = archiveConfig.ClickHouseConfig()
+	storageConfig.DataLakeConfig = dataLake.GigaDataLakeConfig()
 	return bootstrap.NewGigaStorageManager(ctx, storageConfig)
-}
-
-// buildAutobahnBlockDBConfig returns blockstore.DefaultConfig(dir) with the
-// [giga.storage] BlockDB overrides applied. Fsync is always forced on.
-func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (ablockstore.Config, error) {
-	cfg, err := ablockstore.DefaultConfig(dir)
-	if err != nil {
-		return ablockstore.Config{}, fmt.Errorf("blockstore.DefaultConfig: %w", err)
-	}
-	if storage.BlockDBRetention > 0 {
-		cfg.RetentionTime = storage.BlockDBRetention
-	}
-	if storage.BlockDBGCPeriod > 0 {
-		cfg.Litt.GCPeriod = storage.BlockDBGCPeriod
-	}
-	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
-	cfg.Litt.Fsync = true
-	return *cfg, nil
 }
 
 // removeStoppedImport removes the staging dir of a state sync import into layout that stopped
@@ -512,29 +484,11 @@ func buildGigaStorageConfig(
 	// The EVM chain ID that every app hash commits to.
 	evmChainID uint64,
 ) (*seidbconfig.GigaStorageConfig, error) {
-	storageConfig, err := seidbconfig.AutobahnStorageConfig(directory)
-	if err != nil {
-		return nil, err
-	}
-	storageConfig.AppHashBuilderConfig.ChainID = evmChainID
 	activationHeight, err := gigaActivationHeight(genDoc)
 	if err != nil {
 		return nil, err
 	}
-	storageConfig.AppHashBuilderConfig.GigaActivationHeight = activationHeight
-	storageConfig.PruningConfig.RollbackWindow = storage.RollbackWindow
-	storageConfig.PruningConfig.LookbackWindow = storage.LookbackWindow
-	storageConfig.PruningConfig.PruneInterval = storage.PruneInterval
-	storageConfig.CheckpointConfig.TimeInterval = storage.CheckpointTimeInterval
-	storageConfig.CheckpointConfig.BlockInterval = storage.CheckpointBlockInterval
-	if resolveGigaStorageMode(nodeMode, storage.Mode) == gigaconfig.StorageModeFull {
-		storageConfig.WithFullNodeMode()
-	}
-	storageConfig.ReceiptDBConfig.Enable = storage.Receipts
-	if seidVersion := seiversion.Version; seidVersion != "" {
-		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
-	}
-	return storageConfig, nil
+	return storage.GigaStorageConfig(directory, nodeMode == config.ModeFull, activationHeight, evmChainID)
 }
 
 // gigaActivationHeight returns the first block that has an app hash on the chain that genDoc
@@ -549,18 +503,6 @@ func gigaActivationHeight(genDoc *types.GenesisDoc) (uint64, error) {
 	}
 	//nolint:gosec // G115: InitialHeight is at least 1.
 	return uint64(initialHeight), nil
-}
-
-// resolveGigaStorageMode returns the storage mode a node runs: the pinned one when set,
-// otherwise the one matching its node mode.
-func resolveGigaStorageMode(nodeMode string, pinned string) string {
-	if pinned != gigaconfig.StorageModeAuto {
-		return pinned
-	}
-	if nodeMode == config.ModeFull {
-		return gigaconfig.StorageModeFull
-	}
-	return gigaconfig.StorageModeValidator
 }
 
 // persistentPeerIDSet returns the node IDs in peers.
