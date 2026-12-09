@@ -16,7 +16,7 @@ func TestBehaviorStateOverridePrecompiles(t *testing.T) {
 		from := mnemonic1Addr.Hex()
 		dest := common.HexToAddress("0x00000000000000000000000000000000000d0003")
 		in := hexutil.Encode(pointerviewInput(t))
-		jsonCall := map[string]any{"from": from, "to": pointerviewAddr.Hex(), "input": in}
+		pointerviewCall := map[string]any{"from": from, "to": pointerviewAddr.Hex(), "input": in}
 
 		// moving a Sei precompile is rejected
 		r := callRPC(t, port, "eth_call", map[string]any{"from": from, "to": dest.Hex(), "input": in}, "latest",
@@ -26,7 +26,7 @@ func TestBehaviorStateOverridePrecompiles(t *testing.T) {
 		require.Equal(t, "account "+pointerviewAddr.Hex()+" is not a precompile", r.Error.Message)
 
 		// code override at a Sei precompile is ignored
-		res := requireRPCResult(t, port, "eth_call", jsonCall, "latest",
+		res := requireRPCResult(t, port, "eth_call", pointerviewCall, "latest",
 			map[string]any{pointerviewAddr.Hex(): map[string]any{"code": sstoreCode}})
 		require.Equal(t, `"`+pointerviewOutput+`"`, string(res))
 
