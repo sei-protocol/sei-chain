@@ -174,9 +174,11 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 				}
 			}
 		}
-		// n > m.next shouldn't really happen,
-		// because local mempool is the only source of local lane blocks,
-		// but we handle it gracefully anyway.
+		// Another producer using the same validator key can advance execution beyond
+		// this mempool's head. We handle it gracefully here and skip those heights
+		// in both cursors to avoid gaps. avail.State will protest that the next produced block
+		// has different number than expected but that WAI.
+		m.first = max(m.first, n)
 		m.next = max(m.next, n)
 	}
 }

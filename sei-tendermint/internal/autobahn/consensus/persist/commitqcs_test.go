@@ -34,7 +34,7 @@ func liveCommitQCs(loaded []*types.CommitQC, first types.RoadHeight) []*types.Co
 func makeSequentialCommitQCs(committee *types.Committee, keys []types.SecretKey, count int) []*types.CommitQC {
 	var qcs []*types.CommitQC
 	prev := utils.None[*types.CommitQC]()
-	ep := types.NewEpoch(0, types.OpenRoadRange(), committee, types.DefaultEpochParams())
+	ep := types.NewEpoch(0, 0, committee, types.DefaultEpochParams())
 	for range count {
 		qc := types.BuildCommitQC(ep, keys, prev, nil)
 		qcs = append(qcs, qc)

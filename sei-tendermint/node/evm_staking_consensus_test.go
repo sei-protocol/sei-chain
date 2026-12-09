@@ -275,7 +275,7 @@ func withWeights(e *atypes.Epoch, weights map[atypes.PublicKey]uint64) (*atypes.
 	if err != nil {
 		return nil, err
 	}
-	return atypes.NewEpoch(e.EpochIndex(), e.RoadRange(), committee, e.Params()), nil
+	return atypes.NewEpoch(e.EpochIndex(), e.RoadRange().First, committee, e.Params()), nil
 }
 
 // quorumsHeld returns the names of the committees in others that road's

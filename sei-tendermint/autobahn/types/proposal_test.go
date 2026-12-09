@@ -14,10 +14,7 @@ import (
 // zero-value defaults or coupling the two offsets.
 func genFreshEpoch(rng utils.Rng, committee *Committee) *Epoch {
 	first := RoadHeight(rng.Uint64()%1000000) + 1
-	return NewEpoch(
-		GenEpochIndex(rng),
-		RoadRange{First: first, Next: utils.Max[RoadHeight]()},
-		committee, DefaultEpochParams())
+	return NewEpoch(GenEpochIndex(rng), first, committee, DefaultEpochParams())
 }
 
 // leaderKey returns the secret key for the leader of the given view.
@@ -63,7 +60,7 @@ func makeCommitQCFromProposal(keys []SecretKey, fp *FullProposal) *CommitQC {
 func TestViewSpecGenesisRoadOrigin(t *testing.T) {
 	rng := utils.TestRng()
 	committee, _ := GenCommittee(rng, 4)
-	ep := NewEpoch(0, RoadRange{First: 7, Next: 108_000}, committee, DefaultEpochParams())
+	ep := NewEpoch(0, 7, committee, DefaultEpochParams())
 	vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
 
 	require.Equal(t, RoadHeight(7), vs.Height())
@@ -173,7 +170,7 @@ func TestProposalVerifyRejectsNonMonotoneTimestamp(t *testing.T) {
 		rng := utils.TestRng()
 		committee, keys := GenCommittee(rng, 4)
 		genesisTimestamp := time.Now()
-		ep := NewEpoch(GenEpochIndex(rng), OpenRoadRange(), committee, DefaultEpochParams())
+		ep := NewEpoch(GenEpochIndex(rng), 0, committee, DefaultEpochParams())
 		vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep, GenesisTimestamp: genesisTimestamp}}
 		k := leaderKey(committee, keys, vs.View())
 		fp := utils.OrPanic1(NewProposal(k, vs, genesisTimestamp, oneLaneQCMap(rng, committee, keys, vs)))
@@ -242,7 +239,7 @@ func TestTimestampRange(t *testing.T) {
 	paramsBuilder := params.ToBuilder()
 	paramsBuilder.ViewTimeout = viewTimeout
 	params = utils.OrPanic1(paramsBuilder.Build())
-	ep = NewEpoch(ep.EpochIndex(), ep.RoadRange(), committee, params)
+	ep = NewEpoch(ep.EpochIndex(), ep.RoadRange().First, committee, params)
 
 	width := func(n ViewNumber) time.Duration {
 		vs := viewSpecAtNumber(ep, keys, n)
@@ -767,7 +764,7 @@ func TestViewSpecViewStampsEpochIndex(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := GenCommittee(rng, 4)
 	epochIdx := EpochIndex(7)
-	ep := NewEpoch(epochIdx, OpenRoadRange(), committee, DefaultEpochParams())
+	ep := NewEpoch(epochIdx, 0, committee, DefaultEpochParams())
 
 	// Without TimeoutQC: epoch index must come from vs.Epoch.
 	vs0 := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
@@ -860,7 +857,7 @@ func TestProposalVerifyRejectsAParentOnTheFirstRoadBlock(t *testing.T) {
 	honest := utils.OrPanic1(NewProposal(leader, vs, vs.NextTimestamp(), oneLaneQCMap(rng, committee, keys, vs)))
 	require.NoError(t, honest.Verify(vs))
 	// A proposal for the same view, built on a CommitQC of the road before the first one.
-	parentEpoch := NewEpoch(ep.EpochIndex(), RoadRange{First: ep.RoadRange().First - 1, Next: ep.RoadRange().Next}, committee, ep.Params())
+	parentEpoch := NewEpoch(ep.EpochIndex(), ep.RoadRange().First-1, committee, ep.Params())
 	forgedParent := BuildCommitQC(parentEpoch, keys, utils.None[*CommitQC](), nil)
 	forgedVS := ViewSpec{ConsensusSpec: ConsensusSpec{CommitQC: utils.Some(forgedParent), Epoch: ep, GenesisTimestamp: genesisTimestamp}}
 	bad := utils.OrPanic1(NewProposal(leader, forgedVS, vs.NextTimestamp(), oneLaneQCMap(rng, committee, keys, forgedVS)))
@@ -919,7 +916,7 @@ func TestProposalUsesEpochLaneRangeCap(t *testing.T) {
 			paramsBuilder := params.ToBuilder()
 			paramsBuilder.LaneRangeCap = overload
 			params = utils.OrPanic1(paramsBuilder.Build())
-			ep := NewEpoch(0, OpenRoadRange(), committee, params)
+			ep := NewEpoch(0, 0, committee, params)
 			vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
 			key := leaderKey(committee, keys, vs.View())
 			lane := committee.Lane(key.Public()).OrPanic("lane")

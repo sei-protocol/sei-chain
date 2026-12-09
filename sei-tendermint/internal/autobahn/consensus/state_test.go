@@ -815,7 +815,7 @@ func weightedEpoch(idx types.EpochIndex, weights map[types.PublicKey]uint64) *ty
 	roads := registry.MustEpoch(0).RoadRange()
 	length := roads.Next - roads.First
 	first := roads.First + types.RoadHeight(idx)*length
-	return types.NewEpoch(idx, types.RoadRange{First: first, Next: first + length}, c, types.DefaultEpochParams())
+	return types.NewEpoch(idx, first, c, types.DefaultEpochParams())
 }
 
 // --- propose ---

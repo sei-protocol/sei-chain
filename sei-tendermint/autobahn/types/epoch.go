@@ -147,11 +147,11 @@ var EpochParamsConv = protoutils.Conv[*EpochParams, *pb.EpochParams]{
 	},
 }
 
-// NewEpoch constructs an Epoch with params.
-func NewEpoch(index EpochIndex, roads RoadRange, committee *Committee, params *EpochParams) *Epoch {
+// NewEpoch constructs an epoch starting at first and spanning params.EpochLength() roads.
+func NewEpoch(index EpochIndex, first RoadHeight, committee *Committee, params *EpochParams) *Epoch {
 	return &Epoch{
 		epochIndex: index,
-		roads:      roads,
+		roads:      RoadRange{First: first, Next: first + params.EpochLength()},
 		committee:  committee,
 		params:     params,
 	}
@@ -225,6 +225,6 @@ var EpochConv = protoutils.Conv[*Epoch, *pb.Epoch]{
 		if roads.Len() != uint64(params.EpochLength()) {
 			return nil, errors.New("roads: length does not match epoch_length")
 		}
-		return NewEpoch(idx, roads, committee, params), nil
+		return NewEpoch(idx, roads.First, committee, params), nil
 	},
 }

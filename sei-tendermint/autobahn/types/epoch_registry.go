@@ -63,8 +63,8 @@ func GenesisRegistry(weights map[PublicKey]uint64, firstRoad RoadHeight, params 
 		return nil, fmt.Errorf("genesis committee: %w", err)
 	}
 	return newEpochRegistry([]*Epoch{
-		NewEpoch(0, RoadRange{First: firstRoad, Next: firstRoad + length}, committee, params),
-		NewEpoch(1, RoadRange{First: firstRoad + length, Next: firstRoad + 2*length}, committee, params),
+		NewEpoch(0, firstRoad, committee, params),
+		NewEpoch(1, firstRoad+length, committee, params),
 	})
 }
 
@@ -102,11 +102,10 @@ func (r *EpochRegistry) Advance(road RoadHeight, weights map[PublicKey]uint64) (
 	if err != nil {
 		return utils.None[*EpochRegistry](), fmt.Errorf("DeriveNext(%d): %w", next, err)
 	}
-	length := newest.Params().EpochLength()
 	first := newest.RoadRange().Next
 	window := make([]*Epoch, len(r.epochs), len(r.epochs)+1)
 	copy(window, r.epochs)
-	window = append(window, NewEpoch(next, RoadRange{First: first, Next: first + length}, committee, newest.Params()))
+	window = append(window, NewEpoch(next, first, committee, newest.Params()))
 	registry, err := newEpochRegistry(retainNewest(window))
 	if err != nil {
 		return utils.None[*EpochRegistry](), err

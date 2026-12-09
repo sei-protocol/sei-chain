@@ -1432,6 +1432,35 @@ func (env *testEnv) parseTx(raw []byte) abevm.EvmTxRaw {
 	return utils.OrPanic1(env.signer.ParseTx(raw))
 }
 
+func TestPruneMempoolBeyondHead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		app := newTestApp()
+		env := newTestEnv(t, rng, app.Cfg(), app)
+		av := env.consensus.Avail()
+		mp := newMempool(av.ConsensusSpec().Load().Epoch, av.LocalLane().OrPanic("lane"), 10)
+		for m := range mp.inner.Lock() {
+			m.SealBlock()
+			m.SealBlock()
+		}
+
+		// Execution includes heights this mempool never built.
+		env.state.pruneMempool(mp, 14)
+		_, err := mp.waitForPayload(t.Context(), 12)
+		require.Error(t, err)
+
+		// Further pruning must not visit the skipped heights either.
+		env.state.pruneMempool(mp, 15)
+		_, err = mp.waitForPayload(t.Context(), 14)
+		require.Error(t, err)
+		for m := range mp.inner.Lock() {
+			m.SealBlock()
+		}
+		_, err = mp.waitForPayload(t.Context(), 15)
+		require.NoError(t, err)
+	})
+}
+
 func TestProducerUsesEpochInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rng := utils.TestRng()

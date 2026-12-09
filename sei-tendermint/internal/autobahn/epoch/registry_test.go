@@ -115,8 +115,8 @@ func TestDecodeRejectsInvalidRows(t *testing.T) {
 	paramsBuilder := types.DefaultEpochParams().ToBuilder()
 	paramsBuilder.EpochLength = 10
 	params := utils.OrPanic1(paramsBuilder.Build())
-	record := func(idx types.EpochIndex, first, next types.RoadHeight) *pb.Epoch {
-		return types.EpochConv.Encode(types.NewEpoch(idx, types.RoadRange{First: first, Next: next}, committee, params))
+	record := func(idx types.EpochIndex, first types.RoadHeight) *pb.Epoch {
+		return types.EpochConv.Encode(types.NewEpoch(idx, first, committee, params))
 	}
 	reject := func(name string, live ...*pb.Epoch) {
 		t.Helper()
@@ -124,14 +124,14 @@ func TestDecodeRejectsInvalidRows(t *testing.T) {
 		require.Error(t, err, name)
 	}
 	reject("empty")
-	reject("gap in index", record(2, 20, 30), record(4, 30, 40))
-	reject("noncontiguous roads", record(2, 20, 30), record(3, 31, 41))
-	reject("first index is not the next epoch", record(2, 20, 30), record(2, 30, 40))
-	malformed := record(2, 20, 30)
+	reject("gap in index", record(2, 20), record(4, 30))
+	reject("noncontiguous roads", record(2, 20), record(3, 31))
+	reject("first index is not the next epoch", record(2, 20), record(2, 30))
+	malformed := record(2, 20)
 	malformed.Index = nil
 	reject("missing index field", malformed)
 	_, err := Decode([]byte{0xff})
 	require.Error(t, err)
 	extra := utils.OrPanic1(types.NewCommittee(testWeights(rng, 1)))
-	reject("committee does not follow", record(2, 20, 30), types.EpochConv.Encode(types.NewEpoch(3, types.RoadRange{First: 30, Next: 40}, extra, params)))
+	reject("committee does not follow", record(2, 20), types.EpochConv.Encode(types.NewEpoch(3, 30, extra, params)))
 }

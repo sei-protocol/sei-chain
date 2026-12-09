@@ -1138,9 +1138,9 @@ func TestPushCommitQC_StaleAfterAdvanceSoftDrops(t *testing.T) {
 func TestAdvanceRequiresAnchorAndSeal(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	ep0 := types.NewEpoch(0, types.RoadRange{First: 1, Next: 3}, registry.MustEpoch(0).Committee(), types.DefaultEpochParams())
-	ep1 := types.NewEpoch(1, types.RoadRange{First: 3, Next: 5}, registry.MustEpoch(1).Committee(), types.DefaultEpochParams())
-	ep2 := types.NewEpoch(2, types.RoadRange{First: 5, Next: 7}, registry.MustEpoch(1).Committee(), types.DefaultEpochParams())
+	ep0 := types.NewEpoch(0, 1, registry.MustEpoch(0).Committee(), types.TestEpochParams(2))
+	ep1 := types.NewEpoch(1, 3, registry.MustEpoch(1).Committee(), types.TestEpochParams(2))
+	ep2 := types.NewEpoch(2, 5, registry.MustEpoch(1).Committee(), types.TestEpochParams(2))
 	// epochs: [1,3),[3,5),[5,7). qc0 through qc3 cover roads 1 through 4.
 	qc0 := types.BuildCommitQC(ep0, keys, utils.None[*types.CommitQC](), nil)
 	qc1 := types.BuildCommitQC(ep0, keys, utils.Some(qc0), nil)
@@ -1448,7 +1448,7 @@ func TestPushCommitQCRejectsARoadFromAnotherHistory(t *testing.T) {
 // roadWithForgedParent returns the CommitQC of the road after parentHeight, built on a parent
 // CommitQC that no honest chain holds at that height.
 func roadWithForgedParent(ep *types.Epoch, keys []types.SecretKey, parentHeight types.RoadHeight) *types.CommitQC {
-	at := types.NewEpoch(ep.EpochIndex(), types.RoadRange{First: parentHeight, Next: ep.RoadRange().Next}, ep.Committee(), ep.Params())
+	at := types.NewEpoch(ep.EpochIndex(), parentHeight, ep.Committee(), ep.Params())
 	parent := types.BuildCommitQC(at, keys, utils.None[*types.CommitQC](), nil)
 	qc, _ := data.TestCommitQCOnLane(ep, keys, utils.Some(parent), ep.Committee().Lanes().At(0))
 	return qc.QC()

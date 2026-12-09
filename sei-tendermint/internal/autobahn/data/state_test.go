@@ -1719,7 +1719,7 @@ func TestRoadBlockCacheEmptyRoads(t *testing.T) {
 func TestAnchorEpochAt(t *testing.T) {
 	rng := utils.TestRng()
 	registry, _ := epoch.GenRegistry(rng, 1)
-	anchor := TestAnchor(types.NewEpoch(0, types.RoadRange{First: 10, Next: 12}, registry.MustEpoch(0).Committee(), types.DefaultEpochParams()))
+	anchor := TestAnchor(types.NewEpoch(0, 10, registry.MustEpoch(0).Committee(), types.TestEpochParams(2)))
 	for _, tc := range []struct {
 		road types.RoadHeight
 		want utils.Option[*types.Epoch]
@@ -1773,7 +1773,7 @@ func TestPushPartialBlockRejectsARoadFromAnotherHistory(t *testing.T) {
 // parent, which no honest road block at that height does.
 func firstRoadWithParent(ep *types.Epoch, keys []types.SecretKey) (*types.FullCommitQC, []*types.LaneBlock) {
 	r := ep.RoadRange()
-	before := types.NewEpoch(ep.EpochIndex(), types.RoadRange{First: r.First - 1, Next: r.Next}, ep.Committee(), ep.Params())
+	before := types.NewEpoch(ep.EpochIndex(), r.First-1, ep.Committee(), ep.Params())
 	return TestCommitQCOnLane(ep, keys, utils.Some(types.CommitQCAt(before, keys)), ep.Committee().Lanes().At(0))
 }
 

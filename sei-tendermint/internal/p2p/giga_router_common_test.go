@@ -482,7 +482,7 @@ func testDataWithAnchor(t *testing.T, anchor data.Anchor) *data.State {
 
 func testEpoch(index atypes.EpochIndex, weights map[atypes.PublicKey]uint64) *atypes.Epoch {
 	committee := utils.OrPanic1(atypes.NewCommittee(weights))
-	return atypes.NewEpoch(index, atypes.RoadRange{First: atypes.RoadHeight(index), Next: atypes.RoadHeight(index) + 1}, committee, atypes.DefaultEpochParams())
+	return atypes.NewEpoch(index, atypes.RoadHeight(index), committee, atypes.TestEpochParams(1))
 }
 
 func testAnchor(ep *atypes.Epoch) data.Anchor { return data.TestAnchor(ep) }

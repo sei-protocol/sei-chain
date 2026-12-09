@@ -116,7 +116,7 @@ func (r *TestRegistry) tryPushEpoch(road types.RoadHeight, weights map[types.Pub
 			last := len(epochs) - 1
 			ep := epochs[last]
 			record := types.EpochRegistryConv.Encode(registry)
-			record.Epochs[last] = types.EpochConv.Encode(types.NewEpoch(ep.EpochIndex(), ep.RoadRange(), ep.Committee(), params))
+			record.Epochs[last] = types.EpochConv.Encode(types.NewEpoch(ep.EpochIndex(), ep.RoadRange().First, ep.Committee(), params))
 			registry, err = types.EpochRegistryConv.DecodeReq(record)
 			if err != nil {
 				return err

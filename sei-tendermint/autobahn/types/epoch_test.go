@@ -20,13 +20,31 @@ func TestRoadRange_Has(t *testing.T) {
 	require.False(t, r.Has(13))
 }
 
+func TestNewEpochDerivesRoadRange(t *testing.T) {
+	for _, first := range []RoadHeight{0, 37} {
+		for _, length := range []RoadHeight{1, 10, DefaultEpochParams().EpochLength()} {
+			t.Run(fmt.Sprintf("first=%d/length=%d", first, length), func(t *testing.T) {
+				rng := utils.TestRng()
+				committee := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{GenPublicKey(rng): 1}))
+				params := TestEpochParams(length)
+				ep := NewEpoch(0, first, committee, params)
+				require.Equal(t, RoadRange{First: first, Next: first + length}, ep.RoadRange())
+				require.Equal(t, uint64(params.EpochLength()), ep.RoadRange().Len())
+				decoded, err := EpochConv.Decode(EpochConv.Encode(ep))
+				require.NoError(t, err)
+				require.Equal(t, ep, decoded)
+			})
+		}
+	}
+}
+
 func TestEpochIsClosed(t *testing.T) {
 	rng := utils.TestRng()
 	a := GenSecretKey(rng).Public()
 	b := GenSecretKey(rng).Public()
 	c := GenSecretKey(rng).Public()
 
-	ep1 := NewEpoch(1, OpenRoadRange(), utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 1, c: 1})), DefaultEpochParams())
+	ep1 := NewEpoch(1, 0, utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 1, c: 1})), DefaultEpochParams())
 
 	stay := LaneID{Validator: a, Joined: 0}
 	leave := LaneID{Validator: b, Joined: 0}
@@ -111,7 +129,7 @@ func TestEpochDecodeChecksLength(t *testing.T) {
 			committee := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{GenPublicKey(rng): 1}))
 			params := DefaultEpochParams().ToBuilder()
 			params.EpochLength = 10
-			ep := NewEpoch(0, RoadRange{First: 20, Next: 30}, committee, utils.OrPanic1(params.Build()))
+			ep := NewEpoch(0, 20, committee, utils.OrPanic1(params.Build()))
 			raw := EpochConv.Encode(ep)
 			raw.Params.EpochLength = new(length)
 			decoded, err := EpochConv.Decode(raw)
