@@ -462,8 +462,12 @@ order (upgrade, distribution, staking).
   move later into the next epoch to give the evidence time to arrive.
 - **Slashing.** F1 already reads slash events. Staking needs a hook that tells
   distribution about a slash so it can record one.
-- **Commission rates.** Genesis validators carry no commission rate, and there
-  is no create-validator or edit-validator call yet, so every rate is 0%.
+- **Commission changes within an epoch.** Genesis validators have a 0% rate. A
+  validator created by `createValidator` sets its own, and `editValidator`
+  changes it at once. Settlement applies the rate at the epoch's last block to
+  the whole epoch, so a change late in an epoch counts for all of it, where V2
+  applies it only to later blocks. Fixing each validator's rate at the epoch's
+  start, as `epochDAO` fixes the DAO address, would close that.
 - **Migration from V2.**
   - Records copy one to one, as the staking document describes.
   - The community pool, and the sub-wei dust left by V2's decimals, move to the

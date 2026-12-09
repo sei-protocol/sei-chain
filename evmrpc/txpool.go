@@ -13,7 +13,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
-	"github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // txPoolPageSize is the number of mempool txs requested per page, the most the
@@ -61,7 +60,7 @@ func (t *TxPoolAPI) Content(ctx context.Context) (result map[string]map[string]m
 
 	sdkCtx := t.ctxProvider(LatestCtxHeight)
 	decoder := t.txConfigProvider(LatestCtxHeight).TxDecoder()
-	chainConfig := types.DefaultChainConfig().EthereumConfig(t.keeper.ChainID(sdkCtx))
+	chainConfig := t.keeper.EthereumConfig(sdkCtx)
 	for _, tx := range txs {
 		ethTx := getEthTxForTxBz(tx, decoder)
 		if ethTx == nil { // not an evm tx

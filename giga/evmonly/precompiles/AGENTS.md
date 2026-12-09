@@ -118,7 +118,9 @@ same result from the same block, so each rule below is a consensus rule.
   with the `params` package's Go readers, such as `ReadGov`; do not keep a copy
   in another precompile's storage. The copies are staking's `params`, which it
   adopts at each epoch's end so a change takes effect only there, and
-  distribution's `epochDAO`, the DAO address it fixes for each epoch. They change
-  only at genesis and through a passed gov proposal (`params.Apply`). Read
+  distribution's `epochDAO`, the DAO address it fixes for each epoch. Staking
+  reads `CreateValidatorEnabled` as it stands, so turning creation off acts at
+  once. Params change only at genesis and through a passed gov proposal
+  (`params.Apply`). Read
   [`docs/giga-storage/params-design.md`](../../../docs/giga-storage/params-design.md)
   before adding a subspace or a param.

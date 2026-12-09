@@ -12,6 +12,10 @@ import (
 
 // DataLakeConfig configures a datalaketypes.DataLake opened by NewCDKDataLake().
 type DataLakeConfig struct {
+	// Whether the store is in use. When false, the rest of the config is not validated, and opening the store,
+	// listing its bucket or rolling it back fails.
+	Enabled bool
+
 	// The Go CDK URL of the bucket holding the store's objects, such as s3://my-bucket. Several stores may share a
 	// bucket, each keeping its objects under its own name.
 	BucketURL string
@@ -53,6 +57,7 @@ type DataLakeConfig struct {
 func DefaultDataLakeConfig() DataLakeConfig {
 	// Each queued write holds its whole value, so the queues are sized for memory rather than throughput.
 	return DataLakeConfig{
+		Enabled:               true,
 		MetadataWriteInterval: time.Second,
 		WriterCount:           16,
 		ReaderCount:           16,
@@ -81,8 +86,11 @@ func DefaultTestDataLakeConfig(dir string) DataLakeConfig {
 	return config
 }
 
-// Validate returns an error if the configuration is unusable.
+// Validate returns an error if the configuration is unusable. A disabled configuration is always valid.
 func (c DataLakeConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
 	if c.BucketURL == "" {
 		return errors.New("bucket URL must be set")
 	}

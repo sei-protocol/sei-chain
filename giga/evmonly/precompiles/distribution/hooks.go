@@ -19,6 +19,10 @@ func (Hooks) AfterValidatorCreated(_ precompiles.BlockContext, state precompiles
 	return nil
 }
 
+func (Hooks) BeforeValidatorModified(precompiles.BlockContext, precompiles.State, common.Address) error {
+	return nil
+}
+
 func (Hooks) BeforeDelegationCreated(_ precompiles.BlockContext, state precompiles.State, _, val common.Address) error {
 	s := newStore(state)
 	v, err := validatorStake(s, val)

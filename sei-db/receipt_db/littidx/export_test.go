@@ -14,7 +14,7 @@ import (
 // PruneLittIdx runs a synchronous prune on a littidx store, removing every
 // block below cutoff. Test-only hook so prune behavior can be asserted without
 // waiting on the background interval.
-func PruneLittIdx(store receiptdb.ReceiptStore, cutoff uint64) error {
+func PruneLittIdx(store receiptdb.GigaReceiptStore, cutoff uint64) error {
 	return store.(*littReceiptStore).pruneBlocksBelow(cutoff)
 }
 

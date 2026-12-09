@@ -27,6 +27,9 @@ func (k *Keeper) InitGenesis(ctx sdk.Context, genState types.GenesisState) {
 
 	seiAddrFc := k.accountKeeper.GetModuleAddress(authtypes.FeeCollectorName) // feeCollector == coinbase
 	k.SetAddressMapping(ctx, seiAddrFc, GetCoinbaseAddress())
+	for _, evmFork := range types.RecordedEVMForks {
+		k.SetEVMForkActivationTime(ctx, evmFork, 0)
+	}
 
 	for _, addr := range genState.AddressAssociations {
 		k.SetAddressMapping(ctx, sdk.MustAccAddressFromBech32(addr.SeiAddress), common.HexToAddress(addr.EthAddress))

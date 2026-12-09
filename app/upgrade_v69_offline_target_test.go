@@ -31,6 +31,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/memiavl"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
+	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	minttypes "github.com/sei-protocol/sei-chain/x/mint/types"
 	"github.com/stretchr/testify/require"
 )
@@ -142,13 +143,15 @@ func applyV69OfflineUpgradeCrashReplay(t *testing.T, root string, artifact offli
 // requireV69OfflineMigrated checks a reopened migrated database: the upgrade is
 // recorded, the authz version-map entry and store are gone, params is at
 // consensus version 3 with the disabled message type URLs stored as an empty
-// list, and nothing else in the retained stores changed.
+// list, the EVM forks activate at the upgrade block's time, and nothing
+// else in the retained stores changed.
 func requireV69OfflineMigrated(t *testing.T, testApp *App, artifact offlineUpgradeArtifact) {
 	t.Helper()
 	requireV69OfflineAppliedName(t, testApp, artifact)
 	requireV69OfflineVersionMap(t, testApp, artifact.ModuleVersions)
 	requireV69OfflineStoreDeleted(t, testApp)
 	requireV69OfflineParamsStore(t, testApp, artifact.Stores[paramstypes.StoreKey])
+	requireV69OfflineEVMForksActivated(t, testApp)
 	requireOfflineUpgradeRetainedStoresExcept(t, testApp, artifact.Stores, v69OfflineTouchedKey)
 }
 
@@ -167,17 +170,29 @@ func requireV69OfflineParamsStore(t *testing.T, testApp *App, before map[string]
 		"v6.9 changed the params store beyond storing the disabled message type URLs")
 }
 
+// requireV69OfflineEVMForksActivated requires every recorded EVM fork to activate
+// at the upgrade block's time.
+func requireV69OfflineEVMForksActivated(t *testing.T, testApp *App) {
+	t.Helper()
+	ctx := offlineUpgradeReadContext(testApp, testApp.LastBlockHeight())
+	for _, evmFork := range evmtypes.RecordedEVMForks {
+		require.Equal(t, v69OfflineUpgradeBlockTime.Unix(), testApp.EvmKeeper.GetEVMForkActivationTime(ctx, evmFork), evmFork)
+	}
+}
+
 // v69OfflineTouchedKey reports the retained-store keys the v6.9 upgrade block is
 // specified to change: the plan and done entries of the upgrade store and the
-// authz and params entries of its module version map, the bank entries block
-// rewards move every block, and the block time gov records every block for
-// proposal deadlines.
+// authz and params entries of its module version map, the EVM fork activation
+// times, the bank entries block rewards move every block, and the
+// block time gov records every block for proposal deadlines.
 func v69OfflineTouchedKey(storeName string, key []byte) bool {
 	switch storeName {
 	case upgradetypes.StoreKey:
 		return bytes.Equal(key, offlineUpgradeModuleVersionKey(retiredauthz.ModuleName)) ||
 			bytes.Equal(key, offlineUpgradeModuleVersionKey(paramstypes.ModuleName)) ||
 			(len(key) > 0 && (key[0] == upgradetypes.PlanByte || key[0] == upgradetypes.DoneByte))
+	case evmtypes.StoreKey:
+		return bytes.HasPrefix(key, evmtypes.EVMForkActivationTimePrefix)
 	case banktypes.StoreKey:
 		return v69OfflineBlockRewardKey(key)
 	case govtypes.StoreKey:

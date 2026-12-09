@@ -22,7 +22,7 @@ const (
 	KindCoins
 	// KindInt is an integer.
 	KindInt
-	// KindBool is a boolean, stored as 1 for true and 0 for false.
+	// KindBool is a boolean, 1 for true and 0 for false.
 	KindBool
 	// KindAddress is an account address.
 	KindAddress
@@ -42,17 +42,9 @@ var (
 	coinsKind    = valueKind{kind: KindCoins, solType: "uint256", bits: 256}
 	intKind      = valueKind{kind: KindInt, solType: "uint256", bits: 256}
 	uint32Kind   = valueKind{kind: KindInt, solType: "uint32", bits: 32}
-	boolKind     = valueKind{kind: KindBool, solType: "bool", bits: 8}
+	boolKind     = valueKind{kind: KindBool, solType: "bool", bits: 1}
 	addressKind  = valueKind{kind: KindAddress, solType: "address", bits: 160}
 )
-
-// fits reports whether v is a value of k's Solidity type.
-func (k valueKind) fits(v *big.Int) bool {
-	if v.Sign() < 0 || v.BitLen() > k.bits {
-		return false
-	}
-	return k.kind != KindBool || v.Cmp(big.NewInt(1)) <= 0
-}
 
 // param is one declared param.
 type param struct {
@@ -168,7 +160,7 @@ func (p param) decode(value []byte) (*big.Int, error) {
 		return nil, fmt.Errorf("%w: %d bytes, want %d", errInvalidValue, len(value), common.HashLength)
 	}
 	v := new(big.Int).SetBytes(value)
-	if !p.kind.fits(v) {
+	if v.BitLen() > p.kind.bits {
 		return nil, fmt.Errorf("%w: does not fit %s", errInvalidValue, p.kind.solType)
 	}
 	if p.least != nil && v.Cmp(p.least) < 0 {
@@ -180,7 +172,8 @@ func (p param) decode(value []byte) (*big.Int, error) {
 // bytesOf returns the bytes of word that p occupies.
 func (p param) bytesOf(word []byte) []byte {
 	end := len(word) - p.at.offset
-	return word[end-p.kind.bits/8 : end]
+	// A bool's one bit takes a whole byte.
+	return word[end-(p.kind.bits+7)/8 : end]
 }
 
 // validate checks that v holds every param of ss, each fitting its kind, and
@@ -192,7 +185,7 @@ func (ss *subspace) validate(v values) error {
 		if !ok || x == nil {
 			return fmt.Errorf("%w: %s has no value", errInvalidValue, p.key)
 		}
-		if !p.kind.fits(x) {
+		if x.Sign() < 0 || x.BitLen() > p.kind.bits {
 			return fmt.Errorf("%w: %s does not fit %s", errInvalidValue, p.key, p.kind.solType)
 		}
 	}

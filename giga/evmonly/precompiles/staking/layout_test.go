@@ -79,6 +79,8 @@ func TestLayoutMatchesSolc(t *testing.T) {
 		"migrating":                   29,
 		"migrationCursor":             30,
 		"migrationFailures":           31,
+		"pendingCommissionSet":        slotPendingCommissionSet,
+		"pendingCommissions":          slotPendingCommissions,
 	}, got)
 
 	// Each struct's Go members, and how many slots it takes. Description and
@@ -91,6 +93,7 @@ func TestLayoutMatchesSolc(t *testing.T) {
 			"consensusPubkey":   validatorConsensusPubkey,
 			"jailed":            validatorJailed,
 			"status":            validatorStatus,
+			"unranked":          validatorUnranked,
 			"tokens":            validatorTokens,
 			"delegatorShares":   validatorDelegatorShares,
 			"description":       validatorMoniker,
@@ -168,6 +171,10 @@ func TestLayoutMatchesSolc(t *testing.T) {
 			"redelegationsOut": stagedRedelegationsOut,
 			"redelegationsIn":  stagedRedelegationsIn,
 		}, stagedDelegationSlots},
+		"struct StakingStorage.PendingCommission": {map[string]member{
+			"rate":  pendingCommissionRate,
+			"epoch": pendingCommissionEpoch,
+		}, pendingCommissionSlots},
 		"struct StakingStorage.Params": {map[string]member{
 			"unbondingTime":                      paramsUnbondingTime,
 			"maxValidators":                      paramsMaxValidators,
@@ -314,6 +321,12 @@ func TestStoreReadsCompilerWrites(t *testing.T) {
 	require.Equal(t, stagedDelegation{sharesOut: big.NewInt(92), undelegations: 93, redelegationsOut: 94, redelegationsIn: 95},
 		s.stagedDelegation(delegator, op))
 	require.Equal(t, uint64(96), s.stagedInbound(other))
+
+	pending, ok := s.pendingCommission(op)
+	require.True(t, ok)
+	require.Equal(t, pendingCommission{rate: big.NewInt(97), epoch: 98}, pending)
+	_, ok = s.pendingCommission(other)
+	require.False(t, ok)
 }
 
 var seedABI = func() abi.ABI {
