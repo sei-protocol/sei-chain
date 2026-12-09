@@ -16,6 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -49,8 +50,8 @@ type GigaStorageManager struct {
 	archive       archive.ArchivalStore
 	archiveReader archive.ArchivalReader
 
-	// dataLake writes data to the data lake when data lake storage is enabled, and does nothing when it is
-	// disabled.
+	// dataLake writes blocks and AppQCs to their data lake stores when those are enabled, and does nothing
+	// otherwise.
 	dataLake *datalake.GigaDataLake
 
 	// stateDB owns the live state DB, the historical state DB and the state WAL they share, along
@@ -231,8 +232,8 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	}, nil
 }
 
-// openStateDB opens the live state DB, the state WAL and the historical state DB once each, replays the WAL into the
-// live state DB up to the WAL's head, and assembles them into a StateDB that owns them.
+// openStateDB opens every store a StateDB owns, with the live state DB caught up to the state WAL's head, and
+// assembles them into a StateDB.
 func openStateDB(
 	ctx context.Context,
 	cfg *config.GigaStorageConfig,
@@ -270,7 +271,20 @@ func openStateDB(
 		defer closeOnFailure(&retErr, "historical state DB", historicalStateDB.Close)
 	}
 
-	stateDB, err := giga.NewStateDB(liveStateDB, historicalStateDB, wal, checkpointer, budHasher)
+	var stateChangesDataLake *statelake.StateChangesDataLake
+	if cfg.DataLakeConfig.StateChangeConfig.Enabled {
+		timer.SetPhase("state_changes_data_lake")
+		height := uint64(liveStateDB.Version()) //nolint:gosec // live state DB versions are never negative
+		stateChangesDataLake, err = datalake.OpenStateChangesDataLake(
+			ctx, cfg.DataLakeConfig.StateChangeConfig, wal, height)
+		if err != nil {
+			return nil, fmt.Errorf("open the state changes data lake: %w", err)
+		}
+		defer closeOnFailure(&retErr, "state changes data lake", stateChangesDataLake.Close)
+	}
+
+	stateDB, err := giga.NewStateDB(
+		liveStateDB, historicalStateDB, wal, checkpointer, budHasher, stateChangesDataLake)
 	if err != nil {
 		return nil, fmt.Errorf("assemble the state DB: %w", err)
 	}

@@ -14,6 +14,9 @@ type GigaDataLakeConfig struct {
 
 	// The config of the AppQCs data lake store.
 	AppQCConfig cdkdatalake.DataLakeConfig
+
+	// The config of the state changes data lake store.
+	StateChangeConfig cdkdatalake.DataLakeConfig
 }
 
 // NewGigaDataLakeConfig returns the config of the data lake stores a Giga node writes: each store whose flag is set,
@@ -27,6 +30,8 @@ func NewGigaDataLakeConfig(
 	storeBlocks bool,
 	// Whether AppQCs are written.
 	storeAppQCs bool,
+	// Whether state changes are written.
+	storeStateChanges bool,
 ) GigaDataLakeConfig {
 	blocks := cdkdatalake.DefaultDataLakeConfig()
 	blocks.Enabled = enabled && storeBlocks
@@ -36,7 +41,11 @@ func NewGigaDataLakeConfig(
 	appQCs.Enabled = enabled && storeAppQCs
 	appQCs.BucketURL = bucketURL
 
-	return GigaDataLakeConfig{BlockConfig: blocks, AppQCConfig: appQCs}
+	stateChanges := cdkdatalake.DefaultDataLakeConfig()
+	stateChanges.Enabled = enabled && storeStateChanges
+	stateChanges.BucketURL = bucketURL
+
+	return GigaDataLakeConfig{BlockConfig: blocks, AppQCConfig: appQCs, StateChangeConfig: stateChanges}
 }
 
 // Validate returns an error if the config of any enabled data lake store is invalid.
@@ -46,6 +55,9 @@ func (c GigaDataLakeConfig) Validate() error {
 	}
 	if err := c.AppQCConfig.Validate(); err != nil {
 		return fmt.Errorf("AppQCs data lake config is invalid: %w", err)
+	}
+	if err := c.StateChangeConfig.Validate(); err != nil {
+		return fmt.Errorf("state changes data lake config is invalid: %w", err)
 	}
 	return nil
 }
