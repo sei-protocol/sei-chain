@@ -64,6 +64,10 @@ func (*StreamAppQCsReq) MaxSize() int {
 	return 11
 }
 
+func (*ValidatorAddrMsg) MaxSize() int {
+	return 447
+}
+
 func init() {
 	// Register the wireguard.Schema generated for p2p.giga.ConsensusResp.
 	runtime.MustRegister[*ConsensusResp](runtime.Schema{})
@@ -122,6 +126,12 @@ func init() {
 	// Register the wireguard.Schema generated for p2p.giga.StreamAppQCsReq.
 	runtime.MustRegister[*StreamAppQCsReq](runtime.Schema{
 		1: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for p2p.giga.ValidatorAddrMsg.
+	runtime.MustRegister[*ValidatorAddrMsg](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.SignedValidatorAddrAnnouncement]())},
 	})
 
 }

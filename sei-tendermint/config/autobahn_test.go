@@ -269,6 +269,11 @@ func TestEVMStakingParams_RoundTrip(t *testing.T) {
 	got, err := NewEVMStakingParams(want).Staking()
 	require.NoError(t, err)
 	require.Equal(t, want, got)
+
+	want.CreateValidatorEnabled = true
+	got, err = NewEVMStakingParams(want).Staking()
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }
 
 func TestAutobahnFileConfig_EVMStakingJSON(t *testing.T) {
@@ -284,6 +289,7 @@ func TestAutobahnFileConfig_EVMStakingJSON(t *testing.T) {
 	require.Contains(t, string(encoded), `"unbonding_time":"504h0m0s"`)
 	require.Contains(t, string(encoded), `"self_delegation":"0x1a055690d9db80000"`)
 	require.Contains(t, string(encoded), `"max_voting_power_ratio":"0x2c68af0bb140000"`)
+	require.NotContains(t, string(encoded), "create_validator_enabled", "creation is off unless the config turns it on")
 	var got AutobahnFileConfig
 	require.NoError(t, json.Unmarshal(encoded, &got))
 	require.NoError(t, got.Validate())
@@ -300,6 +306,12 @@ func TestAutobahnFileConfig_EVMStakingJSON(t *testing.T) {
 	staked, err := zero.EVMStaking.OrPanic("evm_staking is set").Params.OrPanic("params are set").Staking()
 	require.NoError(t, err)
 	require.Equal(t, 0, staked.MaxVotingPowerEnforcementThreshold.Sign(), "a zero enforcement threshold is a threshold")
+	require.False(t, staked.CreateValidatorEnabled, "an absent create_validator_enabled is off")
+	var enabled AutobahnFileConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_staking":{"params":`+params+`,"max_voting_power_enforcement_threshold":"0x0","create_validator_enabled":true}}}`), &enabled))
+	staked, err = enabled.EVMStaking.OrPanic("evm_staking is set").Params.OrPanic("params are set").Staking()
+	require.NoError(t, err)
+	require.True(t, staked.CreateValidatorEnabled)
 
 	var decimal AutobahnFileConfig
 	require.Error(t, json.Unmarshal([]byte(`{"validators":[{"evm_stake":{"self_delegation":30000000000000000000}}]}`), &decimal), "an amount is a hex string")

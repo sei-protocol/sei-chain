@@ -4,9 +4,46 @@ import (
 	"testing"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
+
+func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
+	rng := utils.TestRng()
+	node := addrNodeKey(rng)
+	ann := types.ValidatorAddrAnnouncement{
+		Version: 7,
+		ChainID: types.TestChainID,
+		ValidatorAddr: types.ValidatorAddr{
+			NodeKey:  node.Public(),
+			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
+		},
+	}
+	for range 10 {
+		epoch := types.EpochIndex(rng.Uint64())
+		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{Epoch: epoch}))
+		require.NoError(t, ValidatorAddrMsgConv.Test(ValidatorAddrMsg{
+			Epoch:        epoch,
+			Announcement: utils.Some(types.GenSecretKey(rng).Sign(ann)),
+		}))
+	}
+}
+
+func TestValidatorAddrMsgConv_RejectsMissingEpoch(t *testing.T) {
+	_, err := ValidatorAddrMsgConv.Decode(&pb.ValidatorAddrMsg{})
+	require.Error(t, err)
+}
+
+func TestValidatorAddrMsgConv_RejectsUndecodableAnnouncement(t *testing.T) {
+	_, err := ValidatorAddrMsgConv.Decode(&pb.ValidatorAddrMsg{
+		Epoch:        new(uint64(0)),
+		Announcement: &apb.SignedValidatorAddrAnnouncement{},
+	})
+	require.Error(t, err)
+}
 
 func TestConv(t *testing.T) {
 	rng := utils.TestRng()

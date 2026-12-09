@@ -64,7 +64,13 @@ message Handshake {
 message GigaHandshake {
   option (wireguard.sized) = true;
   optional ValidatorHandshake validator = 1; // optional
-  optional uint64 chain_id = 2; // required
+  // The node key the dialer expects at this address. The node reached refuses the connection
+  // during the handshake when this is missing or not its own key, before the caller registers it.
+  optional NodePublicKey expected_node_key = 2; // required from a dialer
+  // The validator the dialer expects at this address, when it expects one. The node reached refuses
+  // the connection during the handshake when it is not that validator.
+  optional autobahn.PublicKey expected_validator = 3;
+  optional uint64 chain_id = 4; // required
 }
 
 message ValidatorHandshake {

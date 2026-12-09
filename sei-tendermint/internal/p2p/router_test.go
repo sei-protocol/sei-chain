@@ -16,6 +16,7 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -31,7 +32,7 @@ func (r *Router) handshakeV2(ctx context.Context, conn tcp.Conn, dialAddr utils.
 	if err != nil {
 		return nil, types.NodeInfo{}, err
 	}
-	if dialAddr, ok := dialAddr.Get(); ok && dialAddr.NodeID != hConn.msg.NodeAuth.Key().NodeID() {
+	if dialAddr, ok := dialAddr.Get(); ok && dialAddr.NodeID != giga.NodeIDOf(hConn.msg.NodeAuth.Key()) {
 		return nil, types.NodeInfo{}, fmt.Errorf("unexpected peer NodeID")
 	}
 	info, err := exchangeNodeInfo(ctx, hConn, *r.nodeInfoProducer())
@@ -324,7 +325,7 @@ func blindHandshake(ctx context.Context, c tcp.Conn, key NodeSecretKey, info typ
 				}
 			}
 		})
-		msg := &handshakeMsg{NodeAuth: key.SignChallenge(sc.Challenge())}
+		msg := &handshakeMsg{NodeAuth: atypes.SignNodeChallenge(key, sc.Challenge())}
 		if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
 			return fmt.Errorf("conn.WriteSizedMsg(): %w", err)
 		}
@@ -521,14 +522,18 @@ func TestRouter_WithoutGigaAcceptsAGigaPeerOfAnyChain(t *testing.T) {
 					}
 				}
 				s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, conn.Run(ctx)) })
+				gs := gigaHandshakeSpec{
+					ChainID:      atypes.OtherTestChainID,
+					ValidatorKey: utils.Some(validatorKey),
+					EVMRPC:       testEVMRPCURL(),
+				}
+				if !routerDials {
+					gs.ExpectedNodeKey = utils.Some(r.privKey.Public())
+				}
 				hConn, err := handshake(ctx, conn, handshakeSpec{
 					NodeKey:  x.privKey,
 					IsServer: routerDials,
-					Giga: utils.Some(gigaHandshakeSpec{
-						ChainID:      atypes.OtherTestChainID,
-						ValidatorKey: utils.Some(validatorKey),
-						EVMRPC:       testEVMRPCURL(),
-					}),
+					Giga:     utils.Some(gs),
 				})
 				if err != nil {
 					return fmt.Errorf("handshake(): %w", err)
@@ -718,7 +723,7 @@ func TestRouter_EvictPeers(t *testing.T) {
 		}
 		s.SpawnBg(func() error { return blindHandshake(ctx, tcpConn, key, info) })
 		s.Spawn(func() error {
-			peerID := key.Public().NodeID()
+			peerID := giga.NodeIDOf(key.Public())
 			RequireUpdate(t, sub, PeerUpdate{
 				NodeID: peerID,
 				Status: PeerStatusUp,

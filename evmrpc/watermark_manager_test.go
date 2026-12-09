@@ -6,11 +6,7 @@ import (
 	"io"
 	"testing"
 
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
@@ -18,7 +14,6 @@ import (
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
@@ -427,26 +422,7 @@ func (f *fakeReceiptStore) SetReceipts(sdk.Context, []receipttypes.ReceiptRecord
 
 func (f *fakeReceiptStore) Flush() error { return nil }
 
-func (f *fakeReceiptStore) FilterLogs(sdk.Context, uint64, uint64, filters.FilterCriteria, *logfilter.LogBudget) ([]*ethtypes.Log, error) {
-	return nil, receiptdb.ErrRangeQueryNotSupported
-}
-
-func (f *fakeReceiptStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
-	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
-}
-
-func (f *fakeReceiptStore) GetBlockReceipts(uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
-	return tmutils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
-}
-
 func (f *fakeReceiptStore) Close() error { return nil }
-
-func (f *fakeReceiptStore) Name() string                    { return "fake-receipts" }
-func (f *fakeReceiptStore) PruneHistory(uint64) error       { return nil }
-func (f *fakeReceiptStore) PruneSnapshots(uint64) error     { return nil }
-func (f *fakeReceiptStore) ExternalPruning() bool           { return false }
-func (f *fakeReceiptStore) GetRollbackFloor(uint64) uint64  { return 0 }
-func (f *fakeReceiptStore) GetLatestBlock() (uint64, error) { return 0, nil }
 
 type fakeMultiStore struct {
 	earliest int64
@@ -571,13 +547,4 @@ func TestBlockByHashOrNullForJSONRPC(t *testing.T) {
 		_, err := blockByHashOrNullForJSONRPC(t.Context(), c, wm, []byte{0xdd}, 0)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	})
-}
-
-func (f *fakeReceiptStore) Head() tmutils.AtomicRecv[int64] {
-	head := tmutils.NewAtomicSend(f.LatestVersion())
-	return head.Subscribe()
-}
-
-func (f *fakeReceiptStore) GetBlockTxHashes(int64) (tmutils.Option[[]common.Hash], error) {
-	return tmutils.None[[]common.Hash](), nil
 }

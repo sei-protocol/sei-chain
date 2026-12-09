@@ -23,7 +23,7 @@ type transactionReceiptClient struct {
 	queryCtx sdk.Context
 
 	// The store read from.
-	store receiptdb.ReceiptStore
+	store receiptdb.GigaReceiptStore
 
 	// Chooses the transactions, owned by the client.
 	rand *crand.CannedRandom
@@ -43,7 +43,7 @@ func newTransactionReceiptClient(
 	ctx context.Context,
 	group *errgroup.Group,
 	config *ReceiptsimConfig,
-	store receiptdb.ReceiptStore,
+	store receiptdb.GigaReceiptStore,
 	// Chooses the transactions, owned by the client.
 	rand *crand.CannedRandom,
 	stats *queryStats,

@@ -27,7 +27,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
-func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.ReceiptStore) (<-chan *ethtypes.Header, ethereum.Subscription, *ethclient.Client) {
+func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.GigaReceiptStore) (<-chan *ethtypes.Header, ethereum.Subscription, *ethclient.Client) {
 	t.Helper()
 	backend.blockNumberUpdates = store.Head
 	waitForBlock := backend.waitForEvmBlock
@@ -163,7 +163,7 @@ func TestNewHeadsFailureClosesConnection(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, memory.SetLatestVersion(6))
-			var store receiptdb.ReceiptStore = memory
+			var store receiptdb.GigaReceiptStore = memory
 			block := &abevm.EvmBlock{Height: 7, Time: time.Unix(1, 0)}
 			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 				return block, nil
@@ -174,7 +174,7 @@ func TestNewHeadsFailureClosesConnection(t *testing.T) {
 					return nil, fmt.Errorf("block load failed")
 				}
 			case "receipt read":
-				store = failingBlockStatsStore{ReceiptStore: memory}
+				store = failingBlockStatsStore{GigaReceiptStore: memory}
 			case "encode":
 				block.Time = time.Unix(-1, 0)
 			case "panic":
