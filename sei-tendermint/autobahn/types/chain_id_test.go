@@ -17,7 +17,7 @@ func TestCheck(t *testing.T) {
 	require.ErrorIs(t, ChainID(0).Check(0), errZeroChainID)
 }
 
-// msgsOfChain builds each of the 8 signed message types of chainID. Two calls with rngs of the
+// msgsOfChain builds each of the 9 signed message types of chainID. Two calls with rngs of the
 // same seed build messages that differ only in their chain ID.
 func msgsOfChain(rng utils.Rng, chainID ChainID) map[string]Msg {
 	ep, keys := makeEpoch(rng)
@@ -34,6 +34,11 @@ func msgsOfChain(rng utils.Rng, chainID ChainID) map[string]Msg {
 		"CommitVote":   NewCommitVote(BuildPrepareQC(keys, proposal)),
 		"TimeoutVote":  NewTimeoutVote(chainID, view, utils.Some(GenViewNumber(rng))),
 		"Challenge":    Challenge{SessionKey: SessionKey(utils.GenBytes(rng, len(SessionKey{}))), IsServer: utils.GenBool(rng), ChainID: chainID},
+		"ValidatorAddrAnnouncement": func() ValidatorAddrAnnouncement {
+			ann := GenValidatorAddrAnnouncement(rng)
+			ann.ChainID = chainID
+			return ann
+		}(),
 	}
 }
 
@@ -135,6 +140,12 @@ func TestDecodeRejectsMissingChainID(t *testing.T) {
 			p := ChallengeConv.Encode(GetChallenge(rng))
 			p.ChainId = chainID
 			_, err := ChallengeConv.Unmarshal(protoutils.Marshal(p))
+			return err
+		}},
+		{"ValidatorAddrAnnouncement", func(chainID *uint64) error {
+			p := ValidatorAddrAnnouncementConv.Encode(GenValidatorAddrAnnouncement(rng))
+			p.ChainId = chainID
+			_, err := ValidatorAddrAnnouncementConv.Unmarshal(protoutils.Marshal(p))
 			return err
 		}},
 	}

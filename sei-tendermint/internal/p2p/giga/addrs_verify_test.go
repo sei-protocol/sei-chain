@@ -44,6 +44,24 @@ func TestValidatorAddrVerification(t *testing.T) {
 	require.ErrorIs(t, verifyValidatorAddr(atypes.TestChainID, tampered), errValidatorAddrViolation)
 }
 
+// An announcement of another chain is a violation, even when its signature verifies.
+func TestValidatorAddrOfAnotherChainIsAViolation(t *testing.T) {
+	rng := utils.TestRng()
+	member := atypes.GenSecretKey(rng)
+	ann := member.Sign(atypes.ValidatorAddrAnnouncement{
+		Version: 1,
+		ChainID: atypes.OtherTestChainID,
+		ValidatorAddr: atypes.ValidatorAddr{
+			NodeKey:  addrNodeKey(rng).Public(),
+			HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
+		},
+	})
+	require.NoError(t, verifyValidatorAddr(atypes.OtherTestChainID, ann))
+	err := verifyValidatorAddr(atypes.TestChainID, ann)
+	require.ErrorIs(t, err, errValidatorAddrViolation)
+	atypes.RequireWrongChainID(t, err, atypes.OtherTestChainID, atypes.TestChainID)
+}
+
 // A loopback or link-local host is not routable unless local addresses are allowed.
 func TestValidatorAddrRoutable(t *testing.T) {
 	rng := utils.TestRng()
