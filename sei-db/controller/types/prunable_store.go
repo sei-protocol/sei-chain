@@ -1,5 +1,14 @@
 package types
 
+// Names of the stores whose lookback window the StorageGarbageCollector config can override, as each
+// reports them from Name().
+const (
+	BlockDBStoreName         = "BlockDB"
+	ReceiptDBStoreName       = "ReceiptDB"
+	StateWALStoreName        = "StateWAL"
+	HistoricalStateStoreName = "SS undo"
+)
+
 // PrunableStore is a store whose old data may be dropped by the StorageGarbageCollector.
 //
 // There are two dimensions of garbage collection: snapshots, and history. Snapshots are a mechanism
@@ -8,7 +17,8 @@ package types
 // (e.g. the state WAL). A store implements both methods regardless, returning nil from the dimension
 // it does not have.
 type PrunableStore interface {
-	// Name identifies the store in logs and errors. Duplicate names are allowed.
+	// Name identifies the store in logs and errors, and selects the lookback window it is pruned with.
+	// Duplicate names are allowed, and share that window.
 	Name() string
 
 	// PruneHistory may drop the per-block history below blockNumber, and may do so asynchronously.

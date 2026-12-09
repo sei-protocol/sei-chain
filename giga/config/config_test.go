@@ -127,6 +127,37 @@ func TestConfigTemplateRendersTheDefaults(t *testing.T) {
 	require.Equal(t, gigaconfig.DefaultConfig, cfg)
 }
 
+// TestConfigTemplateRendersLookbackWindowOverrides holds the template to writing a set override, 0 and
+// -1 included, and to leaving an unset one absent so it reads back as unset.
+func TestConfigTemplateRendersLookbackWindowOverrides(t *testing.T) {
+	tmpl := template.Must(template.New("giga").Parse(gigaconfig.ConfigTemplate))
+	want := gigaconfig.DefaultConfig
+	want.Storage.ReceiptDBLookbackWindow = ptr(int64(50_000))
+	want.Storage.StateWALLookbackWindow = ptr(int64(0))
+	want.Storage.HistoricalStateLookbackWindow = ptr(int64(-1))
+	var rendered bytes.Buffer
+	require.NoError(t, tmpl.Execute(&rendered, struct{ Giga gigaconfig.Config }{want}))
+	v := viper.New()
+	v.SetConfigType("toml")
+	require.NoError(t, v.ReadConfig(&rendered))
+	cfg, err := gigaconfig.ReadConfig(v)
+	require.NoError(t, err)
+	require.Equal(t, want, cfg)
+	require.Nil(t, cfg.Storage.BlockDBLookbackWindow)
+}
+
+// TestLookbackWindowOverridesAreIndependent holds each override to its own key: setting one leaves the
+// others unset, and lookback_window unchanged.
+func TestLookbackWindowOverridesAreIndependent(t *testing.T) {
+	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{"giga.storage.receipt_db_lookback_window": "100"})
+	require.NoError(t, err)
+	require.Equal(t, ptr(int64(100)), cfg.Storage.ReceiptDBLookbackWindow)
+	require.Nil(t, cfg.Storage.BlockDBLookbackWindow)
+	require.Nil(t, cfg.Storage.StateWALLookbackWindow)
+	require.Nil(t, cfg.Storage.HistoricalStateLookbackWindow)
+	require.Equal(t, gigaconfig.DefaultConfig.Storage.LookbackWindow, cfg.Storage.LookbackWindow)
+}
+
 func TestConfigTemplateRendersSkipUpgrades(t *testing.T) {
 	tmpl := template.Must(template.New("giga").Parse(gigaconfig.ConfigTemplate))
 	want := gigaconfig.DefaultConfig
@@ -176,73 +207,81 @@ func TestConfigTemplateRendersDataLake(t *testing.T) {
 
 func TestReadConfigReadsEveryKey(t *testing.T) {
 	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{
-		"giga.storage.mode":                         "full",
-		"giga.storage.receipts":                     "false",
-		"giga.storage.rollback_window":              "250",
-		"giga.storage.lookback_window":              "-1",
-		"giga.storage.prune_interval":               "90s",
-		"giga.storage.checkpoint_time_interval":     "1h",
-		"giga.storage.checkpoint_block_interval":    "5000",
-		"giga.storage.block_db_retention":           "30s",
-		"giga.storage.block_db_gc_period":           "5s",
-		"giga.execution.min_gas_price":              "7",
-		"giga.execution.occ_workers":                "3",
-		"giga.execution.parse_workers":              "2",
-		"giga.execution.early_speculation_workers":  "5",
-		"giga.execution.max_blocks_in_flight":       "4",
-		"giga.execution.block_result_pool_size":     "4",
-		"giga.execution.evm_rpc_port":               "8600",
-		"giga.execution.evm_ws_port":                "8601",
-		"giga.execution.gc_percent":                 "200",
-		"giga.execution.unsafe_skip_upgrades":       []int{100, 101},
-		"giga.rpc.max_subscriptions_new_head":       "20",
-		"giga.rpc.max_subscriptions_logs":           "15",
-		"giga.rpc.max_subscriptions_per_connection": "5",
-		"giga.rpc.max_request_body_bytes":           "2048",
-		"giga.rpc.max_concurrent_request_bytes":     "4096",
-		"giga.rpc.ws_admission_timeout":             "2s",
-		"giga.rpc.batch_request_limit":              "10",
-		"giga.rpc.batch_response_max_size":          "1000",
-		"giga.rpc.max_ws_connections":               "7",
-		"giga.rpc.max_estimate_gas_calls":           "9",
-		"giga.rpc.filter_timeout":                   "45s",
-		"giga.rpc.max_filters":                      "12",
-		"giga.rpc.max_block_filter_hashes":          "34",
-		"giga.rpc.max_concurrent_trace_calls":       "3",
-		"giga.rpc.max_concurrent_send_calls":        "7",
-		"giga.rpc.trace_timeout":                    "4s",
-		"giga.rpc.max_trace_struct_log_bytes":       "512",
-		"giga.rpc.max_state_override_accounts":      "5",
-		"giga.rpc.max_state_override_slots":         "6",
-		"giga.rpc.default_timeout":                  "8s",
-		"giga.rpc.method_timeouts":                  []string{"eth_call=2m", "debug_trace*=0"},
-		"giga.state_sync.enabled":                   "true",
-		"giga.state_sync.snapshot_bucket":           "sei-snapshots",
-		"giga.state_sync.snapshot_region":           "eu-central-1",
-		"giga.state_sync.snapshot_upload":           "true",
-		"giga.state_sync.snapshot_upload_interval":  "6h",
-		"giga.archive.clickhouse_addr":              "ch:9000",
-		"giga.archive.database":                     "arch",
-		"giga.archive.user":                         "writer",
-		"giga.archive.password":                     "secret",
-		"giga.data_lake.enabled":                    "true",
-		"giga.data_lake.bucket_url":                 "r2://sei-lake?account_id=abc123",
-		"giga.data_lake.store_blocks":               "false",
-		"giga.data_lake.store_app_qcs":              "false",
-		"giga.data_lake.store_state_changes":        "true",
+		"giga.storage.mode":                             "full",
+		"giga.storage.receipts":                         "false",
+		"giga.storage.rollback_window":                  "250",
+		"giga.storage.lookback_window":                  "-1",
+		"giga.storage.block_db_lookback_window":         "200",
+		"giga.storage.receipt_db_lookback_window":       "100",
+		"giga.storage.state_wal_lookback_window":        "0",
+		"giga.storage.historical_state_lookback_window": "-1",
+		"giga.storage.prune_interval":                   "90s",
+		"giga.storage.checkpoint_time_interval":         "1h",
+		"giga.storage.checkpoint_block_interval":        "5000",
+		"giga.storage.block_db_retention":               "30s",
+		"giga.storage.block_db_gc_period":               "5s",
+		"giga.execution.min_gas_price":                  "7",
+		"giga.execution.occ_workers":                    "3",
+		"giga.execution.parse_workers":                  "2",
+		"giga.execution.early_speculation_workers":      "5",
+		"giga.execution.max_blocks_in_flight":           "4",
+		"giga.execution.block_result_pool_size":         "4",
+		"giga.execution.evm_rpc_port":                   "8600",
+		"giga.execution.evm_ws_port":                    "8601",
+		"giga.execution.gc_percent":                     "200",
+		"giga.execution.unsafe_skip_upgrades":           []int{100, 101},
+		"giga.rpc.max_subscriptions_new_head":           "20",
+		"giga.rpc.max_subscriptions_logs":               "15",
+		"giga.rpc.max_subscriptions_per_connection":     "5",
+		"giga.rpc.max_request_body_bytes":               "2048",
+		"giga.rpc.max_concurrent_request_bytes":         "4096",
+		"giga.rpc.ws_admission_timeout":                 "2s",
+		"giga.rpc.batch_request_limit":                  "10",
+		"giga.rpc.batch_response_max_size":              "1000",
+		"giga.rpc.max_ws_connections":                   "7",
+		"giga.rpc.max_estimate_gas_calls":               "9",
+		"giga.rpc.filter_timeout":                       "45s",
+		"giga.rpc.max_filters":                          "12",
+		"giga.rpc.max_block_filter_hashes":              "34",
+		"giga.rpc.max_concurrent_trace_calls":           "3",
+		"giga.rpc.max_concurrent_send_calls":            "7",
+		"giga.rpc.trace_timeout":                        "4s",
+		"giga.rpc.max_trace_struct_log_bytes":           "512",
+		"giga.rpc.max_state_override_accounts":          "5",
+		"giga.rpc.max_state_override_slots":             "6",
+		"giga.rpc.default_timeout":                      "8s",
+		"giga.rpc.method_timeouts":                      []string{"eth_call=2m", "debug_trace*=0"},
+		"giga.state_sync.enabled":                       "true",
+		"giga.state_sync.snapshot_bucket":               "sei-snapshots",
+		"giga.state_sync.snapshot_region":               "eu-central-1",
+		"giga.state_sync.snapshot_upload":               "true",
+		"giga.state_sync.snapshot_upload_interval":      "6h",
+		"giga.archive.clickhouse_addr":                  "ch:9000",
+		"giga.archive.database":                         "arch",
+		"giga.archive.user":                             "writer",
+		"giga.archive.password":                         "secret",
+		"giga.data_lake.enabled":                        "true",
+		"giga.data_lake.bucket_url":                     "r2://sei-lake?account_id=abc123",
+		"giga.data_lake.store_blocks":                   "false",
+		"giga.data_lake.store_app_qcs":                  "false",
+		"giga.data_lake.store_state_changes":            "true",
 	})
 	require.NoError(t, err)
 	want := gigaconfig.Config{
 		Storage: gigaconfig.StorageConfig{
-			Mode:                    gigaconfig.StorageModeFull,
-			Receipts:                false,
-			RollbackWindow:          250,
-			LookbackWindow:          -1,
-			PruneInterval:           90 * time.Second,
-			CheckpointTimeInterval:  time.Hour,
-			CheckpointBlockInterval: 5000,
-			BlockDBRetention:        30 * time.Second,
-			BlockDBGCPeriod:         5 * time.Second,
+			Mode:                          gigaconfig.StorageModeFull,
+			Receipts:                      false,
+			RollbackWindow:                250,
+			LookbackWindow:                -1,
+			BlockDBLookbackWindow:         ptr(int64(200)),
+			ReceiptDBLookbackWindow:       ptr(int64(100)),
+			StateWALLookbackWindow:        ptr(int64(0)),
+			HistoricalStateLookbackWindow: ptr(int64(-1)),
+			PruneInterval:                 90 * time.Second,
+			CheckpointTimeInterval:        time.Hour,
+			CheckpointBlockInterval:       5000,
+			BlockDBRetention:              30 * time.Second,
+			BlockDBGCPeriod:               5 * time.Second,
 		},
 		Execution: gigaconfig.ExecutionConfig{
 			MinGasPrice:             7,
@@ -316,6 +355,11 @@ func TestReadConfigRejectsUnusableValues(t *testing.T) {
 		},
 		"non-boolean receipts":            {"giga.storage.receipts": "maybe"},
 		"lookback below -1":               {"giga.storage.lookback_window": "-2"},
+		"block db lookback below -1":      {"giga.storage.block_db_lookback_window": "-2"},
+		"receipt db lookback below -1":    {"giga.storage.receipt_db_lookback_window": "-2"},
+		"state wal lookback below -1":     {"giga.storage.state_wal_lookback_window": "-2"},
+		"historical lookback below -1":    {"giga.storage.historical_state_lookback_window": "-2"},
+		"non-numeric receipt db lookback": {"giga.storage.receipt_db_lookback_window": "forever"},
 		"zero prune interval":             {"giga.storage.prune_interval": "0s"},
 		"negative occ workers":            {"giga.execution.occ_workers": "-1"},
 		"negative early speculation":      {"giga.execution.early_speculation_workers": "-1"},
@@ -458,4 +502,8 @@ func TestGCPercentDefaultAndZero(t *testing.T) {
 	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{"giga.execution.gc_percent": "0"})
 	require.NoError(t, err)
 	require.Zero(t, cfg.Execution.GCPercent)
+}
+
+func ptr[T any](v T) *T {
+	return &v
 }

@@ -360,6 +360,8 @@ func prunableStores(
 ) []controllertypes.PrunableStore {
 	stores := make([]controllertypes.PrunableStore, 0, 6)
 	stores = append(stores, stateDB.PrunableStores()...)
+	// The collector prunes in this order, and the receipt store must come before the block store so the
+	// block store's floor never rises above the receipt store's, which the EVM RPC names as earliest.
 	if receiptDB != nil {
 		stores = append(stores, receiptDB)
 	}
