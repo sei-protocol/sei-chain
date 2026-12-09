@@ -248,7 +248,7 @@ func testPublishingRouter(t *testing.T, state *data.State, table *giga.Validator
 			key:            nodeKey,
 			validatorKey:   utils.Some(key.Public()),
 			selfAddr:       utils.Some(NodeAddress{NodeID: giga.NodeIDOf(nodeKey.Public()), Hostname: hp.Hostname, Port: hp.Port}),
-			gigaSpec:       gigaHandshakeSpec{ChainID: atypes.TestChainID, ValidatorKey: utils.Some(key), EVMRPC: testEVMRPCURL()},
+			gigaSpec:       gigaHandshakeSpec{ChainID: state.ChainID(), ValidatorKey: utils.Some(key), EVMRPC: testEVMRPCURL()},
 		},
 	}
 }
@@ -275,6 +275,20 @@ func TestGigaValidatorRouter_PublishValidatorAddrIsVerified(t *testing.T) {
 	router.publishValidatorAddr(1)
 	_, ok = gossipedAddr(table, outsider.Public())
 	require.False(t, ok)
+}
+
+// A validator names the chain of its data state in its announcement, so a table of that chain stores it.
+func TestGigaValidatorRouter_PublishValidatorAddrNamesTheChainOfItsDataState(t *testing.T) {
+	rng := utils.TestRng()
+	key := atypes.GenSecretKey(rng)
+	ep := testEpoch(1, map[atypes.PublicKey]uint64{key.Public(): 1})
+	state, _ := testDataStateOfChain(t, ep.Committee(), atypes.OtherTestChainID)
+	data.TestSetAnchor(state, testAnchor(ep))
+	table := testValidatorAddrs(state)
+	router := testPublishingRouter(t, state, table, key, makeKey(rng), tcp.HostPort{Hostname: "self.example", Port: 26656})
+	router.publishValidatorAddr(1)
+	_, ok := gossipedAddr(table, key.Public())
+	require.True(t, ok)
 }
 
 // A validator outside every Anchor epoch publishes nothing until it enters one.
