@@ -271,7 +271,7 @@ func (b *testBackend) EvmPendingNonce(ctx context.Context, address common.Addres
 // stubReceiptStore overrides GetReceipt on an otherwise real store so tests can
 // inject a store error or a nil receipt without ErrNotFound.
 type stubReceiptStore struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 	get func(sdk.Context, common.Hash) (*evmtypes.Receipt, error)
 }
 
@@ -282,7 +282,7 @@ func (s stubReceiptStore) GetReceipt(ctx sdk.Context, hash common.Hash) (*evmtyp
 // stubBlockStatsStore overrides GetBlockStats to answer ErrNotFound for each height in
 // holeHeights, regardless of the wrapped store's real data.
 type stubBlockStatsStore struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 	holeHeights map[uint64]bool
 }
 
@@ -290,27 +290,13 @@ func (s stubBlockStatsStore) GetBlockStats(ctx sdk.Context, blockNumber uint64) 
 	if s.holeHeights[blockNumber] {
 		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
 	}
-	return s.ReceiptStore.GetBlockStats(ctx, blockNumber)
-}
-
-// hashOnlyReceiptStore answers ErrBlockStatsNotSupported and ErrRangeQueryNotSupported on an
-// otherwise real store, so tests can exercise the by-hash recompute path pebble takes.
-type hashOnlyReceiptStore struct {
-	receiptdb.ReceiptStore
-}
-
-func (hashOnlyReceiptStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
-	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
-}
-
-func (hashOnlyReceiptStore) GetBlockReceipts(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
-	return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrRangeQueryNotSupported
+	return s.GigaReceiptStore.GetBlockStats(ctx, blockNumber)
 }
 
 // stubBlockReceiptsStore overrides GetBlockReceipts on an otherwise real store, so tests can control
 // the one-block read.
 type stubBlockReceiptsStore struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 	blockReceipts func(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
 }
 

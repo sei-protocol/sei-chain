@@ -23,7 +23,7 @@ import (
 
 type txAPI struct {
 	backend Backend
-	store   receiptdb.ReceiptStore
+	store   receiptdb.GigaReceiptStore
 	// TODO: Refactor the interfaces so that the rpc doesnt need to chose between short term vs long term storage.
 	// it should be abstracted away from here.
 	// history serves the transactions store does not hold. It is nil when the node has none.

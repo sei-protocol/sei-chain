@@ -621,7 +621,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{},
 			store: stubReceiptStore{
-				ReceiptStore: store,
+				GigaReceiptStore: store,
 				get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
 					return nil, want
 				},
@@ -641,7 +641,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{},
 			store: stubReceiptStore{
-				ReceiptStore: store,
+				GigaReceiptStore: store,
 				get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
 					return nil, nil
 				},
@@ -661,7 +661,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{},
 			store: stubReceiptStore{
-				ReceiptStore: store,
+				GigaReceiptStore: store,
 				get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
 					return &evmtypes.Receipt{
 						TxHashHex:   overflowHash.Hex(),

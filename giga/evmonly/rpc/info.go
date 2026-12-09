@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math/big"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	gmath "github.com/ethereum/go-ethereum/common/math"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -16,9 +15,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // maxFeeHistoryBlockCount caps a single eth_feeHistory request, matching
@@ -34,7 +31,7 @@ const (
 
 type infoAPI struct {
 	backend Backend
-	store   receiptdb.ReceiptStore
+	store   receiptdb.GigaReceiptStore
 	// startingBlock is the indexed head when the server started.
 	startingBlock int64
 }
@@ -327,7 +324,7 @@ func (api *infoAPI) recomputeBlockStats(ctx context.Context, height int64, rewar
 	if err != nil {
 		return receipttypes.BlockStats{}, err
 	}
-	records, err := api.receiptRecordsForHeight(ctx, height)
+	records, err := storedBlockReceiptRecords(api.store, utils.Clamp[uint64](height))
 	if err != nil {
 		return receipttypes.BlockStats{}, err
 	}
@@ -341,71 +338,14 @@ func (api *infoAPI) recomputeBlockStats(ctx context.Context, height int64, rewar
 	return stats, nil
 }
 
-// receiptRecordsForHeight answers height's receipts from the store's one-block read when the store
-// supports it, falling back to decoding the block and fetching receipts by hash otherwise.
-func (api *infoAPI) receiptRecordsForHeight(ctx context.Context, height int64) ([]receipttypes.ReceiptRecord, error) {
-	records, err := storedBlockReceiptRecords(api.store, height)
-	if !errors.Is(err, receiptdb.ErrRangeQueryNotSupported) {
-		return records, err
-	}
-	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
-	if err != nil {
-		return nil, fmt.Errorf("read block %d to recompute stats: %w", height, err)
-	}
-	if block == nil {
-		return nil, fmt.Errorf("block %d body is not available to recompute stats", height)
-	}
-	return receiptRecordsFromBlock(ctx, api.store, block)
-}
-
-// blockReceiptRecords returns the receipts stored for block, in transaction
-// index order.
-func blockReceiptRecords(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) ([]receipttypes.ReceiptRecord, error) {
-	records, err := storedBlockReceiptRecords(store, utils.Clamp[int64](block.Height))
-	if errors.Is(err, receiptdb.ErrRangeQueryNotSupported) {
-		return receiptRecordsFromBlock(ctx, store, block)
-	}
-	return records, err
-}
-
 // storedBlockReceiptRecords answers height's receipts from the store's one-block read. A block the
 // store does not retain has no records.
-func storedBlockReceiptRecords(store receiptdb.ReceiptStore, height int64) ([]receipttypes.ReceiptRecord, error) {
-	found, err := store.GetBlockReceipts(uint64(height)) //nolint:gosec // G115: height is positive here.
+func storedBlockReceiptRecords(store receiptdb.GigaReceiptStore, height uint64) ([]receipttypes.ReceiptRecord, error) {
+	found, err := store.GetBlockReceipts(height)
 	if err != nil {
 		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
 	}
 	return found.Or(nil), nil
-}
-
-// receiptRecordsFromBlock answers block's receipts by decoding its body and fetching each
-// transaction's receipt by hash, for a store that cannot read a block's receipts at once.
-func receiptRecordsFromBlock(ctx context.Context, store receiptdb.ReceiptStore, block *abevm.EvmBlock) ([]receipttypes.ReceiptRecord, error) {
-	height := utils.Clamp[int64](block.Height)
-	records := make([]receipttypes.ReceiptRecord, 0, len(block.Txs))
-	for i, txbz := range block.Txs {
-		tx, err := decodeBlockTx(txbz, height, i)
-		if err != nil {
-			return nil, err
-		}
-		hash := tx.Hash()
-		stored, err := receiptFor(ctx, store, hash)
-		if err != nil {
-			return nil, fmt.Errorf("read receipt %s for block %d: %w", hash, height, err)
-		}
-		// A replayed transaction keeps the receipt of its original execution, which
-		// belongs to another block's stats; a curable rejection has none at all.
-		if stored == nil || stored.BlockNumber != uint64(height) || uint64(stored.TransactionIndex) != uint64(i) { //nolint:gosec // G115: height and index are non-negative.
-			continue
-		}
-		records = append(records, receiptRecordFor(hash, stored))
-	}
-	return records, nil
-}
-
-// receiptRecordFor builds the ReceiptRecord of a stored receipt, without a reward.
-func receiptRecordFor(hash common.Hash, stored *evmtypes.Receipt) receipttypes.ReceiptRecord {
-	return receipttypes.ReceiptRecord{TxHash: hash, Receipt: stored}
 }
 
 // rewardRow formats stats into the reward row eth_feeHistory returns for rewardPercentiles. stats

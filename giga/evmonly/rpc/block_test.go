@@ -249,7 +249,7 @@ func TestEncodeBlockEmptyBlockHasZeroGasUsedAndNoTransactions(t *testing.T) {
 // multiTxBlock builds a two-transaction EvmBlock and the matching receipt
 // store entries, returning the block, its two decoded transactions in order,
 // and the store.
-func multiTxBlock(t *testing.T, height int64, blockHash common.Hash, blockTime time.Time) (*abevm.EvmBlock, *ethtypes.Transaction, *ethtypes.Transaction, receiptdb.ReceiptStore) {
+func multiTxBlock(t *testing.T, height int64, blockHash common.Hash, blockTime time.Time) (*abevm.EvmBlock, *ethtypes.Transaction, *ethtypes.Transaction, receiptdb.GigaReceiptStore) {
 	t.Helper()
 	tx1, raw1 := testSignedTransaction(t)
 	sender1, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(713700)), tx1)
@@ -510,7 +510,7 @@ func TestEncodeBlockReceiptReadError(t *testing.T) {
 	memory := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, memory.SetLatestVersion(4))
 	store := stubReceiptStore{
-		ReceiptStore: hashOnlyReceiptStore{ReceiptStore: memory},
+		GigaReceiptStore: memory,
 		get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
 			return nil, want
 		},
@@ -519,16 +519,6 @@ func TestEncodeBlockReceiptReadError(t *testing.T) {
 		return &abevm.EvmBlock{Height: 4, Time: time.Unix(1_700_000_000, 0), Txs: []abevm.RawTx{raw}}, nil
 	})
 	api := &blockAPI{backend: backend, store: store}
-
-	t.Run("hash only", func(t *testing.T) {
-		// Test: hash-only encoding recomputes gasUsed from the block's receipts.
-		got, err := api.GetBlockByNumber(t.Context(), ethrpc.LatestBlockNumber, false)
-
-		// Verify: wrapped receipt error.
-		require.Nil(t, got)
-		require.ErrorIs(t, err, want)
-		require.ErrorContains(t, err, "for block 4")
-	})
 
 	t.Run("full tx", func(t *testing.T) {
 		// Test: full-tx encoding reads a receipt per transaction.
@@ -680,7 +670,7 @@ func TestGetBlockTransactionCountMatchesGetBlockTransactions(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		block *abevm.EvmBlock
-		store receiptdb.ReceiptStore
+		store receiptdb.GigaReceiptStore
 		want  hexutil.Uint
 	}{
 		{name: "transactions with receipts", block: twoTxBlock, store: twoTxStore, want: 2},
@@ -884,7 +874,7 @@ func TestGetTransactionByBlockAndIndexMatchesGetBlockFullTransactions(t *testing
 	for _, tc := range []struct {
 		name  string
 		block *abevm.EvmBlock
-		store receiptdb.ReceiptStore
+		store receiptdb.GigaReceiptStore
 	}{
 		{name: "transactions with receipts", block: twoTxBlock, store: twoTxStore},
 		{name: "replayed transaction with an earlier block's receipt", block: oneTxBlock, store: replayStore},
@@ -934,7 +924,7 @@ func TestGetTransactionByBlockAndIndexSurfacesRenderErrors(t *testing.T) {
 	validTime := time.Unix(1_700_000_000, 0)
 	receiptErr := errors.New("receipt db closed")
 	failingReceipts := stubReceiptStore{
-		ReceiptStore: evmonly.NewMemoryReceiptStore(),
+		GigaReceiptStore: evmonly.NewMemoryReceiptStore(),
 		get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
 			return nil, receiptErr
 		},
@@ -943,7 +933,7 @@ func TestGetTransactionByBlockAndIndexSurfacesRenderErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		block           *abevm.EvmBlock
-		store           receiptdb.ReceiptStore
+		store           receiptdb.GigaReceiptStore
 		wantErr         error
 		wantErrContains string
 	}{
@@ -1160,8 +1150,8 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 		t.Fatalf("subscription failed: %v", err)
 	}
 
-	// The one-block receipt read and the by-hash fallback must agree.
-	for _, bloomStore := range []receiptdb.ReceiptStore{store, hashOnlyReceiptStore{ReceiptStore: store}} {
+	// Stored block stats and recomputation from block receipts must agree.
+	for _, bloomStore := range []receiptdb.GigaReceiptStore{store, &statslessCountingStore{GigaReceiptStore: store}} {
 		blocks := &blockAPI{backend: backend, store: bloomStore}
 		for _, fullTx := range []bool{false, true} {
 			byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
@@ -1174,7 +1164,7 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 	}
 
 	// A block without stored stats reads its receipts once for both its gas total and its bloom.
-	counting := &statslessCountingStore{ReceiptStore: store}
+	counting := &statslessCountingStore{GigaReceiptStore: store}
 	byNumber, err := (&blockAPI{backend: backend, store: counting}).GetBlockByNumber(t.Context(), 9, false)
 	require.NoError(t, err)
 	require.Equal(t, hexutil.Uint64(43_500), byNumber["gasUsed"])
@@ -1184,7 +1174,7 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 
 // statslessCountingStore records no block stats and counts its one-block receipt reads.
 type statslessCountingStore struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 	blockReads int
 }
 
@@ -1194,5 +1184,5 @@ func (*statslessCountingStore) GetBlockStats(sdk.Context, uint64) (receipttypes.
 
 func (s *statslessCountingStore) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 	s.blockReads++
-	return s.ReceiptStore.GetBlockReceipts(blockNumber)
+	return s.GigaReceiptStore.GetBlockReceipts(blockNumber)
 }
