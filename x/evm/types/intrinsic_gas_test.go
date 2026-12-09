@@ -26,7 +26,7 @@ func TestIntrinsicGas(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			etx := ethtypes.NewTx(&ethtypes.LegacyTx{GasPrice: big.NewInt(1), Gas: 21000, To: &to, Value: tt.value})
-			got, err := IntrinsicGas(etx, EthereumRules(0))
+			got, err := IntrinsicGas(etx, DefaultChainConfig().EthereumRules(0))
 			if tt.wantErr {
 				require.Error(t, err)
 				return
@@ -45,7 +45,7 @@ func TestIntrinsicGasToleratesNonPositiveChainID(t *testing.T) {
 	}
 	for name, data := range txs {
 		t.Run(name, func(t *testing.T) {
-			got, err := IntrinsicGas(ethtypes.NewTx(data), EthereumRules(0))
+			got, err := IntrinsicGas(ethtypes.NewTx(data), DefaultChainConfig().EthereumRules(0))
 			require.NoError(t, err)
 			require.Equal(t, params.TxGas, got)
 		})
@@ -86,7 +86,7 @@ func TestTxSender(t *testing.T) {
 }
 
 func TestEthereumRulesAtGenesis(t *testing.T) {
-	rules := EthereumRules(0)
+	rules := DefaultChainConfig().EthereumRules(0)
 	require.True(t, rules.IsHomestead)
 	require.True(t, rules.IsIstanbul)
 	require.True(t, rules.IsShanghai)

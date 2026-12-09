@@ -118,8 +118,8 @@ func flatChanges(v2 []v2ParamChange) ([]paramChange, error) {
 // encodeParam returns raw, a V2 JSON value, as the 32-byte abi.encode of k's
 // value. A Dec is a decimal string or number, a Duration nanoseconds or a Go
 // duration string such as "30s", Coins a usei coin string or V2's coin array,
-// an Int a whole-number string or number, a Bool true or false, and an Address
-// a 0x-prefixed hex string.
+// an Int a whole-number string or number, a Bool true or false, bare or
+// quoted, and an Address a 0x-prefixed hex string.
 func encodeParam(k chainparams.Key, raw json.RawMessage) ([]byte, error) {
 	var v *big.Int
 	var err error
@@ -235,20 +235,15 @@ func parseIntValue(raw json.RawMessage) (*big.Int, error) {
 	return v, nil
 }
 
+// parseBoolValue returns raw, true or false, bare or quoted, as 1 or 0.
 func parseBoolValue(raw json.RawMessage) (*big.Int, error) {
-	// json.Unmarshal leaves a plain bool false on null, which would turn a
-	// missing value into a change.
-	var b *bool
-	if err := json.Unmarshal(raw, &b); err != nil {
-		return nil, fmt.Errorf("want true or false: %w", err)
-	}
-	if b == nil {
-		return nil, errors.New("want true or false, not null")
-	}
-	if *b {
+	switch string(bytes.TrimSpace(raw)) {
+	case "true", `"true"`:
 		return big.NewInt(1), nil
+	case "false", `"false"`:
+		return new(big.Int), nil
 	}
-	return new(big.Int), nil
+	return nil, fmt.Errorf("bool %s: want true or false", raw)
 }
 
 func parseAddressValue(raw json.RawMessage) (*big.Int, error) {

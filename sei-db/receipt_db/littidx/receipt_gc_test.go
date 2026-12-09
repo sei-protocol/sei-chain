@@ -22,7 +22,7 @@ import (
 func setupLittIdxForGC(
 	t *testing.T,
 	keepRecent int,
-) (receiptdb.ReceiptStore, controllertypes.PrunableStore, sdk.Context) {
+) (receiptdb.GigaReceiptStore, controllertypes.PrunableStore, sdk.Context) {
 	t.Helper()
 	storeKey := storetypes.NewKVStoreKey("evm")
 	tkey := storetypes.NewTransientStoreKey("evm_transient")
@@ -33,7 +33,7 @@ func setupLittIdxForGC(
 	cfg.KeepRecent = keepRecent
 	cfg.ExternalPruning = true
 
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -45,12 +45,11 @@ func setupLittIdxForGC(
 // ExternalPruning is off unless asked for: a store built without a collector must keep pruning
 // itself, since standing down with nothing to replace it grows the tag index without bound.
 func TestReceiptGCExternalPruningDefaultsOff(t *testing.T) {
-	storeKey := storetypes.NewKVStoreKey("evm")
 	cfg := dbconfig.DefaultReceiptStoreConfig()
 	cfg.DBDirectory = t.TempDir()
 	require.False(t, cfg.ExternalPruning, "the default must leave retention with the store")
 
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -79,7 +78,7 @@ func TestReceiptLocalPrunerAdvancesFloorWithoutCollector(t *testing.T) {
 	cfg.KeepRecent = 2
 	cfg.PruneIntervalSeconds = 1 // the shortest cadence there is; the pruner jitters to 1-2s
 
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -127,7 +126,7 @@ func TestReceiptGCPruneSnapshotsIsANoOp(t *testing.T) {
 	require.NoError(t, prunable.PruneSnapshots(3))
 	require.Equal(t, int64(0), store.EarliestVersion(), "a snapshot prune must not move the floor")
 
-	kept, err := store.GetReceiptFromStore(ctx, litTxHash(1, 0))
+	kept, err := store.GetReceipt(ctx, litTxHash(1, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), kept.BlockNumber)
 }
@@ -178,9 +177,9 @@ func TestReceiptGCRollbackFloorAndPruneHistory(t *testing.T) {
 	require.NoError(t, prunable.PruneHistory(3))
 	require.Equal(t, int64(3), store.EarliestVersion(), "PruneHistory must advance the retention floor")
 
-	_, err := store.GetReceiptFromStore(ctx, litTxHash(1, 0))
+	_, err := store.GetReceipt(ctx, litTxHash(1, 0))
 	require.ErrorIs(t, err, receiptdb.ErrNotFound, "a receipt below the floor must not be served")
-	kept, err := store.GetReceiptFromStore(ctx, litTxHash(3, 0))
+	kept, err := store.GetReceipt(ctx, litTxHash(3, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), kept.BlockNumber)
 
@@ -213,7 +212,7 @@ func TestReceiptGCPruneHistoryAboveHead(t *testing.T) {
 		require.NoError(t, prunable.PruneHistory(1_000))
 		require.Equal(t, int64(3), store.EarliestVersion(), "the floor stops at the head, not the request")
 
-		kept, err := store.GetReceiptFromStore(ctx, litTxHash(3, 0))
+		kept, err := store.GetReceipt(ctx, litTxHash(3, 0))
 		require.NoError(t, err, "honoring the request literally would drop every block the store holds")
 		require.Equal(t, uint64(3), kept.BlockNumber)
 	})

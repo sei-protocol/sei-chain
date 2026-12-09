@@ -190,7 +190,7 @@ func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) (
 	if _, latest := indexedRange(ctx, b.backend, b.blocks.store); height > latest {
 		return nil, fmt.Errorf("%w: block %d", errTraceBlockNotIndexed, height)
 	}
-	records, err := blockReceiptRecords(ctx, b.blocks.store, block)
+	records, err := storedBlockReceiptRecords(b.blocks.store, height)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +319,7 @@ func (b *traceBackend) GetBlockContext(_ context.Context, block *ethtypes.Block,
 
 // RPCGasCap is the gas a traced call may use, the same as eth_call's.
 func (b *traceBackend) RPCGasCap() uint64 {
-	return defaultCallGasCap
+	return callGasCap(b.backend.EvmChainConfig())
 }
 
 // ChainConfig returns the chain configuration blocks execute against.

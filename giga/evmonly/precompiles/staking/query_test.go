@@ -100,6 +100,7 @@ func TestValidatorQuery(t *testing.T) {
 		CommissionMaxRate:       unpackedZero,
 		CommissionMaxChangeRate: unpackedZero,
 		MinSelfDelegation:       sei(1),
+		PendingCommissionRate:   unpackedZero,
 	}, got)
 
 	_, err = queryAs[Validator](h, ValidatorMethod, bob)

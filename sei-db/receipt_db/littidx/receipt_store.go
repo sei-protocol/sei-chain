@@ -40,7 +40,6 @@ import (
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/utils"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"go.opentelemetry.io/otel"
 )
@@ -89,7 +88,6 @@ type littReceiptStore struct {
 	values   litt.DB
 	receipts litt.Table
 	index    dbtypes.KeyValueDB
-	storeKey sdk.StoreKey
 
 	latestVersion tmutils.AtomicSend[int64]
 	// stagedVersion is the head the next write follows: latestVersion, or above it by a block whose
@@ -146,7 +144,7 @@ type receiptWriteBarrier struct {
 // rather than at each send keeps the reading unbiased by the send rate.
 const writeQueueSampleIntervalSeconds = 1
 
-var _ receiptdb.ReceiptStore = (*littReceiptStore)(nil)
+var _ receiptdb.GigaReceiptStore = (*littReceiptStore)(nil)
 
 var (
 	receiptLatestVersionKey   = []byte("m:latest")
@@ -209,15 +207,14 @@ func (s *littReceiptStore) gcFilter(key []byte, isPrimaryKey bool) (bool, error)
 	return blockNumber < uint64(floor), nil //nolint:gosec // guarded positive above
 }
 
-// NewReceiptStore opens the receipt store in config.DBDirectory. storeKey names the legacy KV store
-// a receipt lookup falls back to, or is nil when there is none.
-func NewReceiptStore(config dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) (receiptdb.ReceiptStore, error) {
+// NewReceiptStore opens the Giga receipt store in config.DBDirectory.
+func NewReceiptStore(config dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceiptStore, error) {
 	start := time.Now()
 	logger.Info("Opening the receipt store")
 	if config.DBDirectory == "" {
 		return nil, errors.New("receipt store db directory not configured")
 	}
-	store, err := newLittReceiptStore(config, storeKey)
+	store, err := newLittReceiptStore(config)
 	if err != nil {
 		return nil, fmt.Errorf("open the litt receipt store: %w", err)
 	}
@@ -225,7 +222,7 @@ func NewReceiptStore(config dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) 
 	return store, nil
 }
 
-func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) (receiptdb.ReceiptStore, error) {
+func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceiptStore, error) {
 	if err := os.MkdirAll(cfg.DBDirectory, 0o750); err != nil {
 		return nil, fmt.Errorf("failed to create receipt store directory: %w", err)
 	}
@@ -264,7 +261,6 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey)
 	// Built before its table, because the table's GC filter is a method on it.
 	s := &littReceiptStore{
 		values:               values,
-		storeKey:             storeKey,
 		keepRecent:           int64(cfg.KeepRecent),
 		pruneInterval:        int64(cfg.PruneIntervalSeconds),
 		externalPruning:      cfg.ExternalPruning,
@@ -277,6 +273,8 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey)
 	// single shard: flushing one file is cheaper; sharding mainly helps across multiple disks
 	tableConfig.ShardingFactor = 1
 	tableConfig.GCFilter = s.gcFilter
+	tableConfig.WriteCacheSize = cfg.LittWriteCacheSize
+	tableConfig.ReadCacheSize = cfg.LittReadCacheSize
 	receipts, err := values.BuildTable(tableConfig)
 	if err != nil {
 		_ = values.Close()
@@ -427,20 +425,7 @@ func (s *littReceiptStore) SetEarliestVersion(version int64) error {
 	return nil
 }
 
-func (s *littReceiptStore) GetReceipt(ctx sdk.Context, txHash common.Hash) (*types.Receipt, error) {
-	stored, err := s.GetReceiptFromStore(ctx, txHash)
-	if err == nil {
-		return stored, nil
-	}
-	if !errors.Is(err, receiptdb.ErrNotFound) {
-		return nil, err
-	}
-	// Misses are cheap negatives (one keymap lookup); fall back to the legacy
-	// KV store for receipts that predate this store.
-	return utils.LegacyReceiptFromKVStore(ctx, s.storeKey, txHash)
-}
-
-func (s *littReceiptStore) GetReceiptFromStore(_ sdk.Context, txHash common.Hash) (*types.Receipt, error) {
+func (s *littReceiptStore) GetReceipt(_ sdk.Context, txHash common.Hash) (*types.Receipt, error) {
 	val, exists, err := s.receipts.Get(txHash[:])
 	if err != nil {
 		return nil, err
@@ -795,8 +780,9 @@ func (s *littReceiptStore) requireUnwrittenBlock(blockNumber uint64) error {
 		"SetReceipts() call", blockNumber)
 }
 
-// FilterLogs answers eth_getLogs via the tag index. Both bounds inclusive; for
-// a single block set fromBlock == toBlock.
+// FilterLogs answers eth_getLogs via the tag index or, when crit names no address
+// or topic, from each block's receipts value. Both bounds inclusive; for a single
+// block set fromBlock == toBlock.
 func (s *littReceiptStore) FilterLogs(
 	ctx sdk.Context,
 	fromBlock uint64,

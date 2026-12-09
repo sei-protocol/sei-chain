@@ -26,7 +26,8 @@ contract ParamsStorageHarness is ParamsStorage {
             maxEntries: 7,
             maxVotingPowerRatio: 0.2e18,
             maxVotingPowerEnforcementThreshold: 1_000_001,
-            __gap: [uint256(0), 0, 0, 0, 0, 0, 0, 0]
+            createValidatorEnabled: true,
+            __gap: [uint256(0), 0, 0, 0, 0, 0, 0]
         });
         // V2's x/evm defaults (x/evm/types/params.go), and a lag V2 lacks. The evm subspace's
         // genesis values and the base fee rule they set are in docs/giga-storage/params-design.md.

@@ -1,0 +1,397 @@
+package giga
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"iter"
+	"time"
+
+	"golang.org/x/time/rate"
+
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
+	pb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pb"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/im"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+)
+
+// ValidatorAddrSnapshot is the announcements a ValidatorAddrs held at one moment, by validator.
+// It is immutable: with and without return new snapshots.
+type ValidatorAddrSnapshot struct {
+	anns im.Map[atypes.PublicKey, *atypes.SignedValidatorAddrAnnouncement]
+}
+
+// emptyValidatorAddrSnapshot returns a snapshot that holds no announcements.
+func emptyValidatorAddrSnapshot() ValidatorAddrSnapshot {
+	return ValidatorAddrSnapshot{anns: im.NewMap[atypes.PublicKey, *atypes.SignedValidatorAddrAnnouncement]()}
+}
+
+// Get returns the announcement held for validator, if there is one.
+func (s ValidatorAddrSnapshot) Get(validator atypes.PublicKey) (*atypes.SignedValidatorAddrAnnouncement, bool) {
+	return s.anns.Get(validator)
+}
+
+// Len returns the number of validators that have an announcement in the snapshot.
+func (s ValidatorAddrSnapshot) Len() int {
+	return s.anns.Len()
+}
+
+// All iterates over the announcements in the snapshot by validator.
+func (s ValidatorAddrSnapshot) All() iter.Seq2[atypes.PublicKey, *atypes.SignedValidatorAddrAnnouncement] {
+	return s.anns.All()
+}
+
+// Same reports whether s and other hold the same announcements.
+func (s ValidatorAddrSnapshot) Same(other ValidatorAddrSnapshot) bool {
+	if s.Len() != other.Len() {
+		return false
+	}
+	for validator, ann := range s.All() {
+		if held, ok := other.Get(validator); !ok || held.Hash() != ann.Hash() {
+			return false
+		}
+	}
+	return true
+}
+
+// with returns a snapshot that holds ann in place of any announcement of its validator.
+func (s ValidatorAddrSnapshot) with(ann *atypes.SignedValidatorAddrAnnouncement) ValidatorAddrSnapshot {
+	return ValidatorAddrSnapshot{anns: s.anns.Set(ann.Key(), ann)}
+}
+
+// without returns a snapshot that holds no announcement of validator.
+func (s ValidatorAddrSnapshot) without(validator atypes.PublicKey) ValidatorAddrSnapshot {
+	return ValidatorAddrSnapshot{anns: s.anns.Delete(validator)}
+}
+
+// ValidatorAddrs holds the newest verified address announcement of each validator.
+type ValidatorAddrs struct {
+	anchor utils.AtomicRecv[data.Anchor]
+	// allowLocal admits loopback and link-local hosts, see routableAddr.
+	allowLocal bool
+	// held is the published snapshot. Receive and DropNonMembers store to it only while holding the lock,
+	// each store built from the snapshot it replaces.
+	held utils.Mutex[*utils.AtomicSend[ValidatorAddrSnapshot]]
+	// heldRecv reads the same AtomicSend as held, so readers take no lock.
+	heldRecv utils.AtomicRecv[ValidatorAddrSnapshot]
+}
+
+// newValidatorAddrs returns an empty ValidatorAddrs that reads its Anchor from anchor.
+func newValidatorAddrs(anchor utils.AtomicRecv[data.Anchor], allowLocal bool) *ValidatorAddrs {
+	held := new(utils.NewAtomicSend(emptyValidatorAddrSnapshot()))
+	return &ValidatorAddrs{
+		anchor:     anchor,
+		allowLocal: allowLocal,
+		held:       utils.NewMutex(held),
+		heldRecv:   held.Subscribe(),
+	}
+}
+
+// Subscribe returns a receiver of the held snapshots. Every change publishes a new snapshot.
+func (a *ValidatorAddrs) Subscribe() utils.AtomicRecv[ValidatorAddrSnapshot] {
+	return a.heldRecv
+}
+
+// HeldVersion returns the version of the announcement held for validator, if one is held.
+func (a *ValidatorAddrs) HeldVersion(validator atypes.PublicKey) (uint64, bool) {
+	ann, ok := a.heldRecv.Load().Get(validator)
+	if !ok {
+		return 0, false
+	}
+	return ann.Msg().Version, true
+}
+
+// Addr returns the dial address that the announcement held for validator carries.
+func (a *ValidatorAddrs) Addr(validator atypes.PublicKey) (atypes.ValidatorAddr, bool) {
+	ann, ok := a.heldRecv.Load().Get(validator)
+	if !ok {
+		return atypes.ValidatorAddr{}, false
+	}
+	return ann.Msg().ValidatorAddr, true
+}
+
+// Receive stores ann if its signature verifies, its host is routable, its signer is in the Anchor,
+// and it is newer than the held announcement of its validator. It returns errValidatorAddrViolation
+// when the signature does not verify, and nil otherwise, including when ann is dropped. HeldVersion
+// reports whether ann was stored.
+func (a *ValidatorAddrs) Receive(ann *atypes.SignedValidatorAddrAnnouncement) error {
+	// A version already held is dropped before its signature is checked. The held version is a
+	// best-effort answer: a version that is not held yet is verified below and then checked again
+	// under the lock.
+	if v, ok := a.HeldVersion(ann.Key()); ok && v >= ann.Msg().Version {
+		return nil
+	}
+	if err := verifyValidatorAddr(ann); err != nil {
+		return err
+	}
+	if !routableAddr(ann, a.allowLocal) {
+		return nil
+	}
+	for send := range a.held.Lock() {
+		snapshot := send.Load()
+		// A version already held is not stored again.
+		if old, ok := snapshot.Get(ann.Key()); ok && old.Msg().Version >= ann.Msg().Version {
+			return nil
+		}
+		// The Anchor is read under this lock, as DropNonMembers reads it. If this read moves outside the
+		// lock, a DropNonMembers can run between the check and the store and leave an entry of a departed
+		// member behind. No test covers that order, so this comment is the only guard.
+		if !InAnchor(a.anchor.Load(), ann.Key()) {
+			return nil
+		}
+		send.Store(snapshot.with(ann))
+		return nil
+	}
+	panic("unreachable")
+}
+
+// DropNonMembers drops the entries of the validators that are in neither epoch of the Anchor the table
+// verifies against.
+func (a *ValidatorAddrs) DropNonMembers() {
+	for send := range a.held.Lock() {
+		// The Anchor is read under the lock, the same as Receive, so an entry Receive admits against a newer
+		// Anchor is not dropped for an older one.
+		current := a.anchor.Load()
+		snapshot := send.Load()
+		next := snapshot
+		for validator := range snapshot.All() {
+			if !InAnchor(current, validator) {
+				next = next.without(validator)
+			}
+		}
+		if next.Len() != snapshot.Len() {
+			send.Store(next)
+		}
+		return
+	}
+	panic("unreachable")
+}
+
+// InAnchor reports whether validator is a member of an epoch anchor holds.
+func InAnchor(anchor data.Anchor, validator atypes.PublicKey) bool {
+	for _, ep := range anchor.Epochs {
+		if ep.Committee().HasReplica(validator) {
+			return true
+		}
+	}
+	return false
+}
+
+// validatorAddrInterval is the period over which a stream's receive budget refills by one table.
+const validatorAddrInterval = 10 * time.Second
+
+// validatorAddrRate is the refill rate of a stream's receive budget: one announcement per member of an
+// epoch's largest possible committee per validatorAddrInterval. Messages beyond the budget are held
+// back, not read: the receiver waits for a token before it reads.
+var validatorAddrRate = rate.Every(validatorAddrInterval / atypes.MaxValidators)
+
+// validatorAddrBurst is the most messages a stream admits at once: the hello and one announcement
+// per member of an epoch's largest possible committee.
+const validatorAddrBurst = 1 + atypes.MaxValidators
+
+// validatorAddrStream is a validator address stream as seen from either end of a connection.
+type validatorAddrStream = rpc.Stream[*pb.ValidatorAddrMsg, *pb.ValidatorAddrMsg]
+
+// errValidatorAddrViolation marks a message from the peer that the protocol does not allow. The peer's
+// connection is closed for it.
+var errValidatorAddrViolation = errors.New("validator address protocol violation")
+
+// serverStreamValidatorAddrs serves the validator address streams the peer opens: one for each epoch
+// in the peer's Anchor. Any stream failure other than the peer closing its end ends the connection.
+func (x *Service) serverStreamValidatorAddrs(ctx context.Context, server rpc.Server[API]) error {
+	return StreamValidatorAddrs.Serve(ctx, server, func(ctx context.Context, stream validatorAddrStream) error {
+		return x.serveEpochValidatorAddrs(ctx, stream)
+	})
+}
+
+// serveEpochValidatorAddrs serves the stream a peer opened, for the epoch its hello names.
+func (x *Service) serveEpochValidatorAddrs(ctx context.Context, stream validatorAddrStream) error {
+	limiter := rate.NewLimiter(validatorAddrRate, validatorAddrBurst)
+	hello, err := recvValidatorAddrMsg(ctx, stream, limiter)
+	// A peer that closes its end before the hello ends this stream, as it does once the hello has arrived.
+	if errors.Is(err, mux.ErrRemoteClosed) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if hello.Announcement.IsPresent() {
+		return fmt.Errorf("%w: the first message carries an announcement", errValidatorAddrViolation)
+	}
+	return x.exchangeValidatorAddrs(ctx, stream, hello.Epoch, limiter)
+}
+
+// clientStreamValidatorAddrs runs the validator address stream for each epoch in the Anchor, opening
+// it when the epoch enters the Anchor. A stream that ends is not reopened. Any stream failure
+// other than the peer closing its end ends the connection.
+func (x *Service) clientStreamValidatorAddrs(ctx context.Context, client rpc.Client[API]) error {
+	anchor := x.data.Anchor()
+	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		// next is the lowest epoch index whose stream is not opened yet. Anchors only move forward, so
+		// every epoch below next has been opened or has left the Anchor.
+		var next atypes.EpochIndex
+		for {
+			current, err := anchor.Wait(ctx, func(a data.Anchor) bool {
+				for _, epoch := range a.Epochs {
+					if epoch.EpochIndex() >= next {
+						return true
+					}
+				}
+				return false
+			})
+			if err != nil {
+				return err
+			}
+			for _, epoch := range current.Epochs {
+				index := epoch.EpochIndex()
+				if index < next {
+					continue
+				}
+				next = index + 1
+				s.Spawn(func() error { return x.openEpochValidatorAddrs(ctx, client, index) })
+			}
+		}
+	})
+}
+
+// openEpochValidatorAddrs opens the stream for epoch index to the peer that was dialed.
+func (x *Service) openEpochValidatorAddrs(ctx context.Context, client rpc.Client[API], index atypes.EpochIndex) error {
+	stream, err := StreamValidatorAddrs.Call(ctx, client)
+	if err != nil {
+		return fmt.Errorf("client.StreamValidatorAddrs(): %w", err)
+	}
+	defer stream.Close()
+	hello := ValidatorAddrMsg{Epoch: index}
+	if err := stream.Send(ctx, ValidatorAddrMsgConv.Encode(hello)); err != nil {
+		return fmt.Errorf("stream.Send(): %w", err)
+	}
+	limiter := rate.NewLimiter(validatorAddrRate, validatorAddrBurst)
+	return x.exchangeValidatorAddrs(ctx, stream, index, limiter)
+}
+
+// exchangeValidatorAddrs runs both directions of the stream for epoch index until one of them fails or
+// the epoch leaves the Anchor. It returns nil when the epoch leaves the Anchor, when the peer closes its
+// end, or at once if the Anchor has already moved past the epoch.
+func (x *Service) exchangeValidatorAddrs(ctx context.Context, stream validatorAddrStream, index atypes.EpochIndex, limiter *rate.Limiter) error {
+	anchor := x.data.Anchor()
+	// Nothing is sent or read before the local Anchor holds the epoch. A peer behind us waits the same way
+	// before it reads, so what we send is never refused for want of the epoch. This is why nothing is
+	// retransmitted.
+	current, err := anchor.Wait(ctx, func(a data.Anchor) bool {
+		return a.Epoch(index).IsPresent() || a.Epochs[0].EpochIndex() > index
+	})
+	if err != nil {
+		return err
+	}
+	epoch, ok := current.Epoch(index).Get()
+	if !ok {
+		return nil
+	}
+	// sent is the newest version of each validator the peer is known to hold on this stream, because we
+	// sent it to the peer. It dies with the stream.
+	sent := utils.NewMutex(map[atypes.PublicKey]uint64{})
+	err = scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.Spawn(func() error {
+			if _, err := anchor.Wait(ctx, func(a data.Anchor) bool { return !a.Epoch(index).IsPresent() }); err != nil {
+				return err
+			}
+			// Cancelling without an error ends the send and receive tasks, which then return context errors.
+			s.Cancel(nil)
+			return nil
+		})
+		s.Spawn(func() error { return x.sendValidatorAddrs(ctx, stream, epoch, &sent) })
+		s.Spawn(func() error { return x.receiveValidatorAddrs(ctx, stream, epoch, &sent, limiter) })
+		return nil
+	})
+	if errors.Is(err, mux.ErrRemoteClosed) {
+		return nil
+	}
+	return utils.IgnoreCancel(err)
+}
+
+// sendValidatorAddrs sends the peer each announcement of a member of epoch that the table holds and the
+// peer is not known to hold, as the table changes.
+func (x *Service) sendValidatorAddrs(ctx context.Context, stream validatorAddrStream, epoch *atypes.Epoch, sent *utils.Mutex[map[atypes.PublicKey]uint64]) error {
+	return x.validatorAddrs.Subscribe().Iter(ctx, func(_ context.Context, snapshot ValidatorAddrSnapshot) error {
+		// The context Iter passes ends once the table changes again, which must not drop the sends that remain
+		// for this snapshot, so sends use ctx.
+		for _, ann := range snapshot.All() {
+			if !epoch.Committee().HasReplica(ann.Key()) || peerHolds(sent, ann) {
+				continue
+			}
+			msg := ValidatorAddrMsg{Epoch: epoch.EpochIndex(), Announcement: utils.Some(ann)}
+			if err := stream.Send(ctx, ValidatorAddrMsgConv.Encode(msg)); err != nil {
+				return fmt.Errorf("stream.Send(): %w", err)
+			}
+			noteHeld(sent, ann)
+		}
+		return nil
+	})
+}
+
+// receiveValidatorAddrs hands each announcement from the peer to the table. It waits for a token before
+// each read, so a peer beyond validatorAddrRate is held back by the stream's flow control rather than
+// having messages discarded.
+func (x *Service) receiveValidatorAddrs(ctx context.Context, stream validatorAddrStream, epoch *atypes.Epoch, sent *utils.Mutex[map[atypes.PublicKey]uint64], limiter *rate.Limiter) error {
+	for {
+		msg, err := recvValidatorAddrMsg(ctx, stream, limiter)
+		if err != nil {
+			return err
+		}
+		ann, ok := msg.Announcement.Get()
+		if !ok {
+			return fmt.Errorf("%w: announcement missing", errValidatorAddrViolation)
+		}
+		if msg.Epoch != epoch.EpochIndex() {
+			return fmt.Errorf("%w: epoch %v on the stream of epoch %v", errValidatorAddrViolation, msg.Epoch, epoch.EpochIndex())
+		}
+		// Membership in the stream's epoch is a property of the stream, so it is checked here, before the
+		// table sees ann.
+		if !epoch.Committee().HasReplica(ann.Key()) {
+			return fmt.Errorf("%w: signer %v is not a member of epoch %v", errValidatorAddrViolation, ann.Key(), epoch.EpochIndex())
+		}
+		if err := x.validatorAddrs.Receive(ann); err != nil {
+			return err
+		}
+	}
+}
+
+// recvValidatorAddrMsg returns the next message on the stream once limiter allows a read. A message that
+// does not decode is a protocol violation.
+func recvValidatorAddrMsg(ctx context.Context, stream validatorAddrStream, limiter *rate.Limiter) (ValidatorAddrMsg, error) {
+	if err := limiter.Wait(ctx); err != nil {
+		return ValidatorAddrMsg{}, err
+	}
+	raw, err := stream.Recv(ctx)
+	if err != nil {
+		if errors.Is(err, rpc.ErrMalformedMsg) {
+			return ValidatorAddrMsg{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
+		}
+		return ValidatorAddrMsg{}, fmt.Errorf("stream.Recv(): %w", err)
+	}
+	msg, err := ValidatorAddrMsgConv.Decode(raw)
+	if err != nil {
+		return ValidatorAddrMsg{}, fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
+	}
+	return msg, nil
+}
+
+// peerHolds reports whether the peer is known to hold ann or a newer announcement of its validator.
+func peerHolds(sent *utils.Mutex[map[atypes.PublicKey]uint64], ann *atypes.SignedValidatorAddrAnnouncement) bool {
+	for held := range sent.Lock() {
+		version, ok := held[ann.Key()]
+		return ok && version >= ann.Msg().Version
+	}
+	panic("unreachable")
+}
+
+// noteHeld records that the peer holds ann.
+func noteHeld(sent *utils.Mutex[map[atypes.PublicKey]uint64], ann *atypes.SignedValidatorAddrAnnouncement) {
+	for held := range sent.Lock() {
+		held[ann.Key()] = max(held[ann.Key()], ann.Msg().Version)
+	}
+}

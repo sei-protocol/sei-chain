@@ -345,21 +345,35 @@ func (store visibleVotesStore) Has(key []byte) bool {
 }
 
 func (store visibleVotesStore) Iterator(start, end []byte) storetypes.Iterator {
-	return cachekv.NewCacheMergeIterator(
-		store.archived.Iterator(start, end),
-		store.KVStore.Iterator(start, end),
-		true,
-		store.storeKey,
-	)
+	return store.mergedIterator(start, end, true)
 }
 
 func (store visibleVotesStore) ReverseIterator(start, end []byte) storetypes.Iterator {
-	return cachekv.NewCacheMergeIterator(
-		store.archived.ReverseIterator(start, end),
-		store.KVStore.ReverseIterator(start, end),
-		false,
-		store.storeKey,
-	)
+	return store.mergedIterator(start, end, false)
+}
+
+// mergedIterator returns an iterator over the archived and pending votes in [start, end).
+// If opening the pending iterator panics, the archived iterator is closed before the panic
+// propagates.
+func (store visibleVotesStore) mergedIterator(start, end []byte, ascending bool) (merged storetypes.Iterator) {
+	archived := openIterator(store.archived, start, end, ascending)
+	defer func() {
+		// merged is only nil here when openIterator below panicked; the merge iterator owns
+		// archived's Close once it is constructed.
+		if merged == nil {
+			_ = archived.Close()
+		}
+	}()
+	pending := openIterator(store.KVStore, start, end, ascending)
+	return cachekv.NewCacheMergeIterator(archived, pending, ascending, store.storeKey)
+}
+
+// openIterator returns an iterator over [start, end) of store in the requested direction.
+func openIterator(store storetypes.KVStore, start, end []byte, ascending bool) storetypes.Iterator {
+	if ascending {
+		return store.Iterator(start, end)
+	}
+	return store.ReverseIterator(start, end)
 }
 
 // populateLegacyOption adds graceful fallback of deprecated `Option` field, in case

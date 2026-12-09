@@ -16,6 +16,7 @@ const (
 	keyMaxEntries                         = "MaxEntries"
 	keyMaxVotingPowerRatio                = "MaxVotingPower"
 	keyMaxVotingPowerEnforcementThreshold = "MaxVotingPowerEnforcementThreshold"
+	keyCreateValidatorEnabled             = "CreateValidatorEnabled"
 )
 
 var stakingSubspace = subspace{
@@ -27,6 +28,10 @@ var stakingSubspace = subspace{
 		{key: keyMaxEntries, kind: uint32Kind, at: stakingMaxEntries},
 		{key: keyMaxVotingPowerRatio, kind: decKind, at: stakingMaxVotingPowerRatio},
 		{key: keyMaxVotingPowerEnforcementThreshold, kind: intKind, at: stakingMaxVotingPowerEnforcementThreshold},
+		// Sei V2 has no such key. It keeps createValidator off until a validator
+		// it creates can be reached by the rest of the committee: see the gate in
+		// staking's createValidatorCall.
+		{key: keyCreateValidatorEnabled, kind: boolKind, at: stakingCreateValidatorEnabled},
 	},
 	check: func(v values) error { return stakingFrom(v).Validate() },
 }
@@ -40,6 +45,9 @@ type Staking struct {
 	MaxEntries                         uint32
 	MaxVotingPowerRatio                *big.Int
 	MaxVotingPowerEnforcementThreshold *big.Int
+	// CreateValidatorEnabled reports whether staking's createValidator accepts
+	// calls.
+	CreateValidatorEnabled bool
 }
 
 // ReadStaking returns staking's params.
@@ -53,6 +61,15 @@ var stakingUnbondingTimeParam = stakingSubspace.mustParam(keyUnbondingTime)
 // HasStaking reports whether staking's params have been written.
 func HasStaking(state precompiles.State) bool {
 	return stakingSubspace.get(newStore(state), stakingUnbondingTimeParam).Sign() != 0
+}
+
+// stakingCreateValidatorEnabledParam is the param CreateValidatorEnabled reads.
+var stakingCreateValidatorEnabledParam = stakingSubspace.mustParam(keyCreateValidatorEnabled)
+
+// CreateValidatorEnabled reports whether staking's createValidator accepts
+// calls.
+func CreateValidatorEnabled(state precompiles.State) bool {
+	return stakingSubspace.get(newStore(state), stakingCreateValidatorEnabledParam).Sign() != 0
 }
 
 var errStakingWritten = errors.New("staking's params are already written")
@@ -81,6 +98,7 @@ func stakingFrom(v values) Staking {
 		MaxEntries:                         uint32(v[keyMaxEntries].Uint64()),    //nolint:gosec // validate bounds it to 32 bits
 		MaxVotingPowerRatio:                v[keyMaxVotingPowerRatio],
 		MaxVotingPowerEnforcementThreshold: v[keyMaxVotingPowerEnforcementThreshold],
+		CreateValidatorEnabled:             v[keyCreateValidatorEnabled].Sign() != 0,
 	}
 }
 
@@ -91,6 +109,7 @@ func (s Staking) values() values {
 		keyMaxEntries:                         new(big.Int).SetUint64(uint64(s.MaxEntries)),
 		keyMaxVotingPowerRatio:                s.MaxVotingPowerRatio,
 		keyMaxVotingPowerEnforcementThreshold: s.MaxVotingPowerEnforcementThreshold,
+		keyCreateValidatorEnabled:             boolValue(s.CreateValidatorEnabled),
 	}
 }
 
