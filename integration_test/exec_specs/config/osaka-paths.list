@@ -1,5 +1,9 @@
 # Fork test directories applicable to Sei: Osaka plus the Amsterdam EIPs Sei
-# activates (EEST fork SeiAmsterdam).
+# activates (EEST fork SeiAmsterdam). The other tests/amsterdam directories
+# collect no vectors under SeiAmsterdam, apart from four EIP-8037 vectors that
+# need a single block built from several transactions. tests/unscheduled
+# collects none, and tests/benchmark holds throughput benchmarks rather than
+# consensus vectors.
 tests/frontier
 tests/homestead
 tests/tangerine_whistle

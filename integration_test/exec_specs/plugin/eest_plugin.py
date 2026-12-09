@@ -26,7 +26,6 @@ EIP2930_FLOOR_GAS_CASES = {
     "access_list_1_address_empty_keys-data_set_66_bytes_half_zeros",
 }
 
-
 UNAVAILABLE_SYSTEM_CONTRACTS = (
     "system_contract_0x0000f90827f1c53a10cb7a02335b175320002935",
     "system_contract_0x000f3df6d732807ef1319fb7b8bb8522d0beac02",
@@ -35,7 +34,7 @@ UNAVAILABLE_SYSTEM_CONTRACTS = (
 PRECOMPILE_ONE = "precompile_0x0000000000000000000000000000000000000001"
 PRECOMPILE_FOUR = "precompile_0x0000000000000000000000000000000000000004"
 
-EIP7708_FIXED_TARGETS = ("precompile_ecrecover", "precompile_sha256", "system_address")
+EIP7708_PRECOMPILE_TARGETS = ("precompile_ecrecover", "precompile_sha256")
 
 
 @dataclass(frozen=True)
@@ -57,27 +56,41 @@ def _eip7623_admission(item: pytest.Item) -> bool:
 
 
 def _eip7623_floor_data_gas(item: pytest.Item) -> bool:
-    if (
+    return (
+        _floor_above_tx_gas_limit_cap(item)
+        or _floor_in_max_initcode_gas_metering(item)
+        or _floor_in_access_list_intrinsic_gas(item)
+    )
+
+
+def _floor_above_tx_gas_limit_cap(item: pytest.Item) -> bool:
+    return (
         "tests/osaka/eip7825_transaction_gas_limit_cap/test_tx_gas_limit.py"
         in item.nodeid
-    ):
-        return (
-            getattr(item, "originalname", None) == "test_tx_gas_limit_cap_full_calldata"
-            and "exceed_tx_gas_limit_True-" in item.name
-            and "correct_intrinsic_cost_in_transaction_gas_limit_False" in item.name
+        and getattr(item, "originalname", None) == "test_tx_gas_limit_cap_full_calldata"
+        and item.name.endswith(
+            "-zero_byte_False-exceed_tx_gas_limit_True"
+            "-correct_intrinsic_cost_in_transaction_gas_limit_False]"
         )
-    if (
+    )
+
+
+def _floor_in_max_initcode_gas_metering(item: pytest.Item) -> bool:
+    return (
         "tests/amsterdam/eip7954_increase_max_contract_size/test_max_initcode_size.py"
         in item.nodeid
-    ):
-        return (
-            getattr(item, "originalname", None) == "test_max_initcode_size_gas_metering"
-            and "-short_one_gas]" in item.name
-        )
+        and getattr(item, "originalname", None) == "test_max_initcode_size_gas_metering"
+        and item.name.endswith("-short_one_gas]")
+    )
+
+
+def _floor_in_access_list_intrinsic_gas(item: pytest.Item) -> bool:
+    # The file runs from Berlin; only forks with EIP-7623 have a floor.
     return (
         "tests/berlin/eip2930_access_list/test_tx_intrinsic_gas.py" in item.nodeid
+        and "fork_SeiAmsterdam-" in item.name
         and "below_intrinsic_True" in item.name
-        and any(case in item.name for case in EIP2930_FLOOR_GAS_CASES)
+        and any(item.name.endswith(f"-{case}]") for case in EIP2930_FLOOR_GAS_CASES)
     )
 
 
@@ -141,17 +154,13 @@ def _eip7954_initcode_floor_fixture(item: pytest.Item) -> bool:
     )
 
 
-def _eip7708_fixed_address_balance(item: pytest.Item) -> bool:
-    if (
-        "tests/amsterdam/eip7708_eth_transfer_logs/test_transfer_logs.py"
-        not in item.nodeid
-    ):
-        return False
-    name = getattr(item, "originalname", None)
-    if name == "test_selfdestruct_to_system_address":
-        return True
-    return name == "test_transfer_to_special_address" and any(
-        f"-{target}]" in item.name for target in EIP7708_FIXED_TARGETS
+def _eip7708_precompile_transfer(item: pytest.Item) -> bool:
+    return (
+        "tests/amsterdam/eip7708_eth_transfer_logs/test_transfer_logs.py" in item.nodeid
+        and getattr(item, "originalname", None) == "test_transfer_to_special_address"
+        and any(
+            item.name.endswith(f"-{target}]") for target in EIP7708_PRECOMPILE_TARGETS
+        )
     )
 
 
@@ -201,8 +210,8 @@ SKIP_RULES: tuple[SkipRule, ...] = (
     SkipRule(
         id="pre-eip7954-code-size",
         reason=(
-            "Expects a 64 KiB deployment to fail, which EIP-7954 (SeiAmsterdam) "
-            "allows; the ported vector hard-codes the pre-EIP-7954 limit."
+            "The vector expects a 64 KiB deployment to fail, which EIP-7954 "
+            "(SeiAmsterdam) allows; it hard-codes the pre-EIP-7954 limit."
         ),
         matches=_pre_eip7954_code_size,
     ),
@@ -216,13 +225,12 @@ SKIP_RULES: tuple[SkipRule, ...] = (
         matches=_eip7954_initcode_floor_fixture,
     ),
     SkipRule(
-        id="eip7708-fixed-address-balance",
+        id="eip7708-precompile-transfer",
         reason=(
-            "Expects an exact balance at a fixed precompile or system address, "
-            "which a persistent chain may already have funded; the transfer "
-            "also leaves a balance that breaks later precompile vectors."
+            "The transfer leaves a balance at a precompile that a persistent "
+            "chain cannot clear, which breaks later precompile vectors."
         ),
-        matches=_eip7708_fixed_address_balance,
+        matches=_eip7708_precompile_transfer,
     ),
 )
 

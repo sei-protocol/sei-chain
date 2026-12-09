@@ -344,17 +344,17 @@ index d76768d..ae08b99 100644
          return ExecuteResult(
              benchmark_gas_used=benchmark_gas_used,
 diff --git a/packages/testing/src/execution_testing/forks/__init__.py b/packages/testing/src/execution_testing/forks/__init__.py
-index 95f54ab..8b6614e 100644
+index 95f54ab..978a9b5 100644
 --- a/packages/testing/src/execution_testing/forks/__init__.py
 +++ b/packages/testing/src/execution_testing/forks/__init__.py
-@@ -26,6 +26,7 @@ from .forks.forks import (
+@@ -23,6 +23,7 @@ from .forks.forks import (
+     Osaka,
+     Paris,
+     Prague,
++    SeiAmsterdam,
      Shanghai,
      SpuriousDragon,
      TangerineWhistle,
-+    SeiAmsterdam,
- )
- from .forks.transition import (
-     BerlinToLondonAt5,
 @@ -91,6 +92,7 @@ __all__ = [
      "TransitionForkOrNoneAdapter",
      "RefundTypes",
@@ -364,28 +364,35 @@ index 95f54ab..8b6614e 100644
      "Berlin",
      "BerlinToLondonAt5",
 diff --git a/packages/testing/src/execution_testing/forks/forks/forks.py b/packages/testing/src/execution_testing/forks/forks/forks.py
-index d30f8fd..6a5cd23 100644
+index d30f8fd..cc4c063 100644
 --- a/packages/testing/src/execution_testing/forks/forks/forks.py
 +++ b/packages/testing/src/execution_testing/forks/forks/forks.py
-@@ -37,6 +37,7 @@ from ..base_fork import (
+@@ -36,7 +36,13 @@ from ..base_fork import (
+ )
  from ..gas_costs import BASE, HIGH, LOW, MID, VERY_LOW, GasCosts
  from . import eips
- from .eips.amsterdam import AmsterdamEIPs
-+from .eips.amsterdam import eip_7708, eip_7954, eip_8024, eip_8246
+-from .eips.amsterdam import AmsterdamEIPs
++from .eips.amsterdam import (
++    AmsterdamEIPs,
++    eip_7708,
++    eip_7954,
++    eip_8024,
++    eip_8246,
++)
  from .helpers import ceiling_division
  
  
-@@ -1642,3 +1643,16 @@ class Amsterdam(
+@@ -1642,3 +1648,16 @@ class Amsterdam(
          limit.
          """
          return True
 +
 +
 +class SeiAmsterdam(
-+    eip_8246.EIP8246,
-+    eip_8024.EIP8024,
-+    eip_7954.EIP7954,
 +    eip_7708.EIP7708,
++    eip_7954.EIP7954,
++    eip_8024.EIP8024,
++    eip_8246.EIP8246,
 +    Osaka,
 +    deployed=False,
 +):
@@ -497,6 +504,34 @@ index 0ccad4b..a3e4c96 100644
  
          # DUP3
          initcode += Op.DUP3
+diff --git a/tests/amsterdam/eip7708_eth_transfer_logs/test_transfer_logs.py b/tests/amsterdam/eip7708_eth_transfer_logs/test_transfer_logs.py
+index 9f18e40..141a702 100644
+--- a/tests/amsterdam/eip7708_eth_transfer_logs/test_transfer_logs.py
++++ b/tests/amsterdam/eip7708_eth_transfer_logs/test_transfer_logs.py
+@@ -772,8 +772,9 @@ def test_selfdestruct_to_system_address(
+         ),
+     )
+ 
+-    post = {Spec.SYSTEM_ADDRESS: Account(balance=1)}
+-    state_test(env=env, pre=pre, post=post, tx=tx)
++    # Sei: a persistent chain may already hold a balance at the system
++    # address, so only the transfer log is checked.
++    state_test(env=env, pre=pre, post={}, tx=tx)
+ 
+ 
+ @pytest.mark.parametrize(
+@@ -1192,6 +1193,11 @@ def test_transfer_to_special_address(
+         target = env.fee_recipient
+         # Don't check exact balance - coinbase also receives gas fees
+         post = {}
++    elif address_type == "system":
++        # Sei: a persistent chain may already hold a balance at the system
++        # address, so only the transfer log is checked.
++        target = address_map[address_type]
++        post = {}
+     else:
+         target = address_map[address_type]
+         post = {target: Account(balance=transfer_amount)}
 diff --git a/tests/cancun/eip6780_selfdestruct/test_selfdestruct.py b/tests/cancun/eip6780_selfdestruct/test_selfdestruct.py
 index a78ddcc..d3fc920 100644
 --- a/tests/cancun/eip6780_selfdestruct/test_selfdestruct.py

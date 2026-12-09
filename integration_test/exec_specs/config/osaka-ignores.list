@@ -9,8 +9,15 @@ tests/prague/eip6110_deposits
 tests/prague/eip7002_el_triggerable_withdrawals
 tests/prague/eip7251_consolidations
 
-# Sei does not admit EIP-4844 blob transactions.
-tests/cancun/eip4844_blobs
+# Sei does not admit EIP-4844 blob transactions, and its blocks carry no blob
+# gas. The point-evaluation precompile files in this directory use ordinary
+# transactions and run.
+tests/cancun/eip4844_blobs/test_blob_txs.py
+tests/cancun/eip4844_blobs/test_blob_txs_full.py
+tests/cancun/eip4844_blobs/test_blobhash_opcode.py
+tests/cancun/eip4844_blobs/test_blobhash_opcode_contexts.py
+tests/cancun/eip4844_blobs/test_excess_blob_gas.py
+tests/cancun/eip4844_blobs/test_excess_blob_gas_fork_transition.py
 
 # Requires clean precompile state for every vector, which persistent remote
 # execution cannot provide.
@@ -27,8 +34,11 @@ tests/osaka/eip7918_blob_reserve_price
 # Block size is bounded by Sei consensus, not an RLP size check.
 tests/osaka/eip7934_block_rlp_limit
 
-# Fork-transition vectors need the chain to cross the activation boundary
-# during the run; a live chain is already past it.
+# Fork-transition vectors need a chain that crosses the activation boundary
+# during the run, which a live chain cannot do. These files must stay ignored:
+# SeiAmsterdam is a second enabling fork for these EIPs, so their
+# valid_at_transition_to marker raises a collection error that aborts the shard.
+# app/upgrade_v69_test.go covers the real v6.9 boundary.
 tests/amsterdam/eip7708_eth_transfer_logs/test_fork_transition.py
 tests/amsterdam/eip7954_increase_max_contract_size/test_fork_transition.py
 tests/amsterdam/eip8024_dupn_swapn_exchange/test_fork_transition.py

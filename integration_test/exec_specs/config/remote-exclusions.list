@@ -57,7 +57,9 @@ tests/berlin/eip2929_gas_cost_increases/test_create.py::test_create_nonce_overfl
 tests/osaka/eip7825_transaction_gas_limit_cap/test_tx_gas_limit.py::test_tx_gas_larger_than_block_gas_limit[fork_SeiAmsterdam-blockchain_test-exceed_block_gas_limit_True]
 
 # Zero-byte calldata at the EIP-7825 cap is about 1.6 MB, above Sei's 1 MiB
-# transaction size limit, so admission rejects it before the gas rule applies.
+# transaction size limit (MaxGossipTxBytes), so admission rejects it before the
+# gas rule applies. The two vectors that expect rejection would pass for the
+# wrong reason; the zero_byte_False variants cover the gas rule.
 tests/osaka/eip7825_transaction_gas_limit_cap/test_tx_gas_limit.py::test_tx_gas_limit_cap_full_calldata[fork_SeiAmsterdam-state_test-zero_byte_True-exceed_tx_gas_limit_True-correct_intrinsic_cost_in_transaction_gas_limit_False]
 tests/osaka/eip7825_transaction_gas_limit_cap/test_tx_gas_limit.py::test_tx_gas_limit_cap_full_calldata[fork_SeiAmsterdam-state_test-zero_byte_True-exceed_tx_gas_limit_True-correct_intrinsic_cost_in_transaction_gas_limit_True]
 tests/osaka/eip7825_transaction_gas_limit_cap/test_tx_gas_limit.py::test_tx_gas_limit_cap_full_calldata[fork_SeiAmsterdam-state_test-zero_byte_True-exceed_tx_gas_limit_False-correct_intrinsic_cost_in_transaction_gas_limit_True]
