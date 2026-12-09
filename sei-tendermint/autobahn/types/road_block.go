@@ -98,17 +98,11 @@ func newRoadBlockHeader(
 	timestamp time.Time,
 	laneRanges []*LaneRange,
 ) *RoadBlockHeader {
-	return &RoadBlockHeader{chainID: chainID, epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesByLane(laneRanges)}
-}
-
-// laneRangesByLane returns laneRanges keyed by lane. A later range replaces an earlier range of the
-// same lane.
-func laneRangesByLane(laneRanges []*LaneRange) map[LaneID]*LaneRange {
 	laneRangesM := map[LaneID]*LaneRange{}
 	for _, r := range laneRanges {
 		laneRangesM[r.Lane()] = r
 	}
-	return laneRangesM
+	return &RoadBlockHeader{chainID: chainID, epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesM}
 }
 
 // EpochIndex returns the epoch containing this road block.
@@ -358,14 +352,7 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 			}
 			parentHash = utils.Some(h)
 		}
-		header := &RoadBlockHeader{
-			chainID:    ChainID(*m.ChainId),
-			epochIndex: EpochIndex(*m.EpochIndex),
-			height:     RoadHeight(*m.Height),
-			parentHash: parentHash,
-			timestamp:  timestamp,
-			laneRanges: laneRangesByLane(laneRanges),
-		}
+		header := newRoadBlockHeader(ChainID(*m.ChainId), EpochIndex(*m.EpochIndex), RoadHeight(*m.Height), parentHash, timestamp, laneRanges)
 		if len(header.laneRanges) != len(laneRanges) {
 			return nil, fmt.Errorf("lane_ranges: duplicate ranges")
 		}
