@@ -5,9 +5,11 @@ import (
 	"math/big"
 	"math/rand"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -25,13 +27,14 @@ var (
 )
 
 // parityParams bond three validators, unbond over thirty seconds, allow three
-// entries, and cap a validator at half the bonded power.
+// entries, cap a validator at half the bonded power, and allow createValidator.
 var parityParams = chainparams.Staking{
 	UnbondingTime:                      30 * second,
 	MaxValidators:                      3,
 	MaxEntries:                         3,
 	MaxVotingPowerRatio:                new(big.Int).Div(dec.One(), big.NewInt(2)),
 	MaxVotingPowerEnforcementThreshold: big.NewInt(1),
+	CreateValidatorEnabled:             true,
 }
 
 // newParityPair starts val1 to val4 self-delegating 30, 25, 20 and 15 SEI, with
@@ -231,6 +234,79 @@ func TestValidatorLifecycleMatchesV2(t *testing.T) {
 			pr.endBlock()
 			require.Equal(t, stakingtypes.Bonded, pr.v2Status(val3))
 			require.Equal(t, stakingtypes.Unbonded, pr.v2Status(val4))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run(t, newParityPair(t))
+		})
+	}
+}
+
+// TestValidatorOperationsMatchV2 takes createValidator and editValidator
+// through each of x/staking's rules on the precompile and on x/staking, checking
+// after every step that both end it alike, call the same hooks and hold the same
+// state, description and commission.
+func TestValidatorOperationsMatchV2(t *testing.T) {
+	create := func(op common.Address, usei int64) parityCreate {
+		return parityCreate{
+			op: op, self: usei, minSelf: seiInUsei, description: testDescription,
+			rate: percent(10), maxRate: percent(20), maxChangeRate: percent(1),
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, pr *pair)
+	}{
+		{"a validator created after genesis takes delegations and enters the bonded set", func(t *testing.T, pr *pair) {
+			require.NoError(t, pr.createValidatorCall(create(dave, 26*seiInUsei)))
+			require.NoError(t, pr.delegate(alice, dave, seiInUsei))
+			pr.endBlock()
+			require.Equal(t, stakingtypes.Bonded, pr.v2Status(dave))
+			require.Equal(t, stakingtypes.Unbonding, pr.v2Status(val3), "dave outranks val3")
+			require.NoError(t, pr.undelegate(dave, dave, 26*seiInUsei))
+			pr.endBlock()
+			require.Equal(t, stakingtypes.Unbonding, pr.v2Status(dave))
+		}},
+		{"createValidator is refused by each of its checks", func(t *testing.T, pr *pair) {
+			with := func(edit func(*parityCreate)) parityCreate {
+				c := create(dave, 5*seiInUsei)
+				edit(&c)
+				return c
+			}
+			for _, c := range []struct {
+				create parityCreate
+				want   error
+			}{
+				{with(func(c *parityCreate) { c.op = val1 }), stakingtypes.ErrValidatorOwnerExists},
+				{with(func(c *parityCreate) { c.pubkey = common.BytesToHash(crypto.Keccak256(val1[:])) }), stakingtypes.ErrValidatorPubKeyExists},
+				{with(func(c *parityCreate) { c.minSelf = 6 * seiInUsei }), stakingtypes.ErrSelfDelegationBelowMinimum},
+				{with(func(c *parityCreate) { c.maxRate = new(big.Int).Add(dec.One(), big.NewInt(1)) }), stakingtypes.ErrCommissionHuge},
+				{with(func(c *parityCreate) { c.rate = percent(21) }), stakingtypes.ErrCommissionGTMaxRate},
+				{with(func(c *parityCreate) { c.maxChangeRate = percent(21) }), stakingtypes.ErrCommissionChangeRateGTMaxRate},
+				{with(func(c *parityCreate) { c.description = Description{} }), sdkerrors.ErrInvalidRequest},
+				{with(func(c *parityCreate) { c.description.Website = strings.Repeat("w", maxWebsiteLength+1) }), sdkerrors.ErrInvalidRequest},
+				{with(func(c *parityCreate) { c.self = 80 * seiInUsei }), stakingtypes.ErrExceedMaxVotingPowerRatio},
+			} {
+				require.ErrorIs(t, pr.createValidatorCall(c.create), c.want)
+			}
+			require.NoError(t, pr.createValidatorCall(create(dave, 5*seiInUsei)))
+			require.ErrorIs(t, pr.createValidatorCall(create(dave, 5*seiInUsei)), stakingtypes.ErrValidatorOwnerExists)
+		}},
+		{"editValidator follows x/staking's rules", func(t *testing.T, pr *pair) {
+			require.NoError(t, pr.createValidatorCall(create(dave, 10*seiInUsei)))
+			require.NoError(t, pr.editValidator(dave, Description{Moniker: "renamed", Identity: doNotModify, SecurityContact: doNotModify, Details: doNotModify}, keepCommissionRate, 0))
+			require.ErrorIs(t, pr.editValidator(dave, keepDescription, percent(11), 0), stakingtypes.ErrCommissionUpdateTime)
+			pr.wait(day)
+			require.ErrorIs(t, pr.editValidator(dave, keepDescription, percent(21), 0), stakingtypes.ErrCommissionGTMaxRate)
+			require.ErrorIs(t, pr.editValidator(dave, keepDescription, percent(12), 0), stakingtypes.ErrCommissionGTMaxChangeRate)
+			require.ErrorIs(t, pr.editValidator(dave, keepDescription, new(big.Int).Add(dec.One(), big.NewInt(1)), 0), sdkerrors.ErrInvalidRequest)
+			require.NoError(t, pr.editValidator(dave, keepDescription, percent(11), 0))
+			require.ErrorIs(t, pr.editValidator(dave, keepDescription, keepCommissionRate, seiInUsei), stakingtypes.ErrMinSelfDelegationDecreased)
+			require.ErrorIs(t, pr.editValidator(dave, keepDescription, keepCommissionRate, 10*seiInUsei+1), stakingtypes.ErrSelfDelegationBelowMinimum)
+			require.NoError(t, pr.editValidator(dave, keepDescription, keepCommissionRate, 10*seiInUsei))
+			require.ErrorIs(t, pr.editValidator(dave, Description{}, keepCommissionRate, 0), sdkerrors.ErrInvalidRequest)
+			require.ErrorIs(t, pr.editValidator(alice, testDescription, keepCommissionRate, 0), stakingtypes.ErrNoValidatorFound)
+			require.ErrorIs(t, pr.editValidator(val1, keepDescription, percent(1), 0), stakingtypes.ErrCommissionGTMaxRate)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -607,7 +607,7 @@ func validateStateOverrides(overrides *export.StateOverride, maxAccounts, maxSlo
 func (b *Backend) chainConfigForHeight(height int64) *params.ChainConfig {
 	ctx := b.ctxProvider(height)
 	sstore := b.keeper.GetSstoreSetGasEIP2200(ctx)
-	return types.DefaultChainConfig().EthereumConfigWithSstore(b.keeper.ChainID(ctx), &sstore)
+	return b.keeper.ChainConfig(ctx).EthereumConfigWithSstore(b.keeper.ChainID(ctx), &sstore)
 }
 
 func (b *Backend) ChainConfig() *params.ChainConfig {

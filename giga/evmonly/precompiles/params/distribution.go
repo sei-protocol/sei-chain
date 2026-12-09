@@ -72,12 +72,8 @@ func distributionFrom(v values) Distribution {
 }
 
 func (d Distribution) values() values {
-	enabled := new(big.Int)
-	if d.WithdrawAddrEnabled {
-		enabled.SetUint64(1)
-	}
 	return values{
-		keyWithdrawAddrEnabled: enabled,
+		keyWithdrawAddrEnabled: boolValue(d.WithdrawAddrEnabled),
 		keyDAOAddress:          new(big.Int).SetBytes(d.DAOAddress.Bytes()),
 	}
 }

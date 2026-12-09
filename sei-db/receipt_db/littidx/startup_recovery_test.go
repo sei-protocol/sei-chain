@@ -100,7 +100,7 @@ func executeBlocks(t *testing.T, manager *bootstrap.GigaStorageManager, ctx sdk.
 
 // requireEveryReceiptOnce checks that every block in [1, through] has block stats and is returned exactly
 // once by GetReceipt, FilterLogs and GetBlockReceipts.
-func requireEveryReceiptOnce(t *testing.T, store receiptdb.ReceiptStore, ctx sdk.Context, through uint64) {
+func requireEveryReceiptOnce(t *testing.T, store receiptdb.GigaReceiptStore, ctx sdk.Context, through uint64) {
 	t.Helper()
 	var want []uint64
 	for block := uint64(1); block <= through; block++ {
@@ -144,6 +144,7 @@ func TestStartupRecoveryRollsBackToTheLowerReceiptHead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := config.DefaultGigaStorageConfig(t.TempDir())
 			require.NoError(t, err)
+			cfg.AppHashBuilderConfig.ChainID = 713700
 			cfg.SSConfig.Enable = false
 			storeKey := storetypes.NewKVStoreKey("evm")
 			ctx := testutil.DefaultContext(storeKey, storetypes.NewTransientStoreKey("evm_transient"))

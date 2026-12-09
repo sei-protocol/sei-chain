@@ -628,11 +628,14 @@ func (app *WasmApp) RegisterAPIRoutes(apiSvr *api.Server, apiConfig config.APICo
 	ModuleBasics.RegisterGatewayRoutes(clientCtx, apiSvr.GatewayRouter)
 }
 
-// RegisterTxService implements the Application.RegisterLocalServices method.
-func (app *WasmApp) RegisterLocalServices(node client.LocalClient, txConfig client.TxConfig) {
+// RegisterAPIServices implements the Application.RegisterAPIServices method.
+func (app *WasmApp) RegisterAPIServices(node client.LocalClient, txConfig client.TxConfig) {
 	authtx.RegisterTxService(app.QueryServiceRouter(), node, txConfig, app.interfaceRegistry)
 	tmservice.RegisterTendermintService(app.QueryServiceRouter(), node, app.interfaceRegistry)
 }
+
+// RegisterLocalServices implements the Application.RegisterLocalServices method.
+func (app *WasmApp) RegisterLocalServices(client.LocalClient) {}
 
 func (app *WasmApp) AppCodec() codec.Codec {
 	return app.appCodec

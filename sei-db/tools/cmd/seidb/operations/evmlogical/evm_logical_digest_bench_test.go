@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
+	"github.com/sei-protocol/sei-chain/sei-db/tools/cmd/seidb/operations"
 )
 
 // benchDigestRowsEnv overrides the number of storage rows in the benchmark kvs file.
@@ -69,10 +70,10 @@ func BenchmarkMemiavlSemanticDigestSnapshotScan(b *testing.B) {
 	saved := digestOut
 	b.Cleanup(func() { digestOut = saved })
 	digestOut = digestSink{prose: io.Discard, jsonReport: io.Discard}
-	kvs, err := openMemiavlSnapshotKVs(dir)
+	kvs, err := operations.OpenMemIAVLSnapshotKVs(dir)
 	require.NoError(b, err)
 	b.Cleanup(func() { _ = kvs.Close() })
-	scan := func(fn func(rawKey, rawVal []byte) error) error { return scanMemiavlSnapshotEVMLeaves(kvs, fn) }
+	scan := func(fn func(rawKey, rawVal []byte) error) error { return operations.ScanMemIAVLSnapshotKVs(kvs, fn) }
 
 	b.ReportAllocs()
 	for b.Loop() {

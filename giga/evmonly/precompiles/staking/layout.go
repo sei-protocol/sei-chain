@@ -37,6 +37,8 @@ const (
 	slotStagedInbound               = 24
 	slotStagedWork                  = 25
 	slotParams                      = 26
+	slotPendingCommissionSet        = 32
+	slotPendingCommissions          = 34
 )
 
 // member is a struct member's position relative to the struct's base slot.
@@ -50,6 +52,7 @@ var (
 	validatorConsensusPubkey     = member{0, 0}
 	validatorJailed              = member{1, 0}
 	validatorStatus              = member{1, 1}
+	validatorUnranked            = member{1, 2}
 	validatorTokens              = member{2, 0}
 	validatorDelegatorShares     = member{3, 0}
 	validatorMoniker             = member{4, 0}
@@ -155,6 +158,15 @@ var (
 
 // stagedDelegationSlots is how many slots a StakingStorage.StagedDelegation takes.
 const stagedDelegationSlots = 2
+
+// StakingStorage.PendingCommission members.
+var (
+	pendingCommissionRate  = member{0, 0}
+	pendingCommissionEpoch = member{1, 0}
+)
+
+// pendingCommissionSlots is how many slots a StakingStorage.PendingCommission takes.
+const pendingCommissionSlots = 2
 
 // StakingStorage.Params members.
 var (

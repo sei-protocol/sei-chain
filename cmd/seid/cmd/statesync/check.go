@@ -22,11 +22,14 @@ func checkCmd() *cobra.Command {
 		Short: "Check that this node can reach the state sync archive bucket",
 		Long: `Check that this node can reach the state sync archive bucket of its chain, with the AWS
 credentials and region that the node uses. It prints the bucket, the region and the source of the
-credentials, then reads latest.txt, which needs s3:GetObject and s3:ListBucket.
+credentials, then reads latest.txt, which needs s3:GetObject and s3:ListBucket. Like seid statesync
+import, it sends unsigned requests when the AWS SDK default chain finds no credentials, which a
+bucket that grants public read answers.
 
 With --write, it also starts a multipart upload and aborts it, and puts an object with an If-Match
 that no object meets, which the bucket must refuse. This needs s3:PutObject and
-s3:AbortMultipartUpload and leaves no object. A node that uploads archives needs --write to pass.`,
+s3:AbortMultipartUpload and leaves no object. A node that uploads archives needs --write to pass.
+--write needs AWS credentials.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			t, err := resolveTarget(cmd)
 			if err != nil {
@@ -42,7 +45,11 @@ s3:AbortMultipartUpload and leaves no object. A node that uploads archives needs
 				region = t.stateSync.SnapshotRegion
 			}
 			return withSignals(cmd.Context(), func(ctx context.Context) error {
-				store, err := ssarchive.NewS3Store(ctx, bucket, region)
+				open := ssarchive.NewS3ReadStore
+				if write {
+					open = ssarchive.NewS3Store
+				}
+				store, err := open(ctx, bucket, region)
 				if err != nil {
 					return err
 				}
@@ -60,6 +67,8 @@ s3:AbortMultipartUpload and leaves no object. A node that uploads archives needs
 type accessChecker interface {
 	ssarchive.ObjectStore
 	Region() string
+	// Unsigned returns why the store sends unsigned requests, or nil when it signs them.
+	Unsigned() error
 	CredentialSource(ctx context.Context) (string, error)
 	CheckWrite(ctx context.Context, key string) error
 }
@@ -69,11 +78,15 @@ type accessChecker interface {
 // first step that fails.
 func runCheck(ctx context.Context, out io.Writer, bucket string, store accessChecker, chainID string, write bool) error {
 	_, _ = fmt.Fprintf(out, "bucket: %s\nregion: %s\n", bucket, store.Region())
-	credentials, err := store.CredentialSource(ctx)
-	if err != nil {
-		return err
+	if cause := store.Unsigned(); cause != nil {
+		_, _ = fmt.Fprintf(out, "credentials: none, requests are unsigned (%v)\n", cause)
+	} else {
+		credentials, err := store.CredentialSource(ctx)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(out, "credentials: %s\n", credentials)
 	}
-	_, _ = fmt.Fprintf(out, "credentials: %s\n", credentials)
 
 	latest, err := ssarchive.ReadLatest(ctx, store, chainID)
 	switch {

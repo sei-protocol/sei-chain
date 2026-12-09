@@ -40,6 +40,16 @@ func (r *GigaRouterCommon) BlockByNumber(ctx context.Context, height utils.Optio
 	return r.evmBlock(block)
 }
 
+// HighestFinalizedBlock returns the highest block this node holds a CommitQC for, or 0 when it holds
+// none. The node holds CommitQCs only a bounded number of blocks past the ones it has executed.
+func (r *GigaRouterCommon) HighestFinalizedBlock() int64 {
+	next := r.data.NextQC()
+	if next == 0 {
+		return 0
+	}
+	return utils.Clamp[int64](next - 1)
+}
+
 // EvmWaitForBlock waits for a queryable block at height.
 func (r *GigaRouterCommon) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
 	if _, ok := utils.SafeCast[atypes.RoadHeight](height); !ok {
@@ -110,41 +120,48 @@ func (r *GigaRouterCommon) evmBlock(block *atypes.RoadBlock) (utils.Option[*abev
 	}), nil
 }
 
-// evmProxy returns the connected shard owner's client, or None for local admission.
-func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[*ethrpc.Client] {
-	self, isValidator := r.validatorKey.Get()
-	if isValidator && !r.cfg.EnableEvmProxy {
-		return utils.None[*ethrpc.Client]()
-	}
-	// TODO: this will cause a mess at the epoch boundary (inconsistent anchor => inconsistent proxying).
-	// But once we remove proxying from validator nodes it should be fine.
-	validator := r.data.Anchor().Load().NextHeightEpoch().Committee().EvmShard(sender)
-	if isValidator && self == validator {
-		return utils.None[*ethrpc.Client]()
-	}
-	for proxies := range r.proxies.RLock() {
-		client, ok := proxies[validator]
-		if ok {
-			return utils.Some(client)
-		}
-	}
-	return utils.None[*ethrpc.Client]()
+// laneClient is the EVM RPC client of a lane, with the validator that owns the lane.
+type laneClient struct {
+	validator atypes.PublicKey
+	client    *ethrpc.Client
 }
 
-// InsertTx submits input to its sender's shard and returns the transaction hash.
+// evmProxy returns the EVM RPC client of the lane that this node picks for
+// sender, skipping lanes it has no EVM RPC client for. It returns None on a
+// validator, and on a full node that has a client for no lane of the committee.
+func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[laneClient] {
+	rings, ok := r.laneRings.Get()
+	if !ok {
+		return utils.None[laneClient]()
+	}
+	ring := rings.ForEpoch(r.data.Anchor().Load().NextHeightEpoch())
+	for proxies := range r.proxies.RLock() {
+		// A sender whose lane has no client goes to the next lane that has one, and goes
+		// back as soon as its lane has a client again. Neither lane knows the txs that
+		// the sender sent to the other, so a pending nonce read right after a move can
+		// return a stale nonce.
+		return ring.Pick(sender, proxies).Map(func(v atypes.PublicKey) laneClient {
+			return laneClient{validator: v, client: proxies[v]}
+		})
+	}
+	panic("unreachable")
+}
+
+// InsertTx admits input into this validator's mempool, or on a full node forwards
+// it to the lane that the node picks for its sender, and returns the transaction hash.
 func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error) {
 	tx, err := r.signer.ParseTx(input)
 	if err != nil {
 		return common.Hash{}, err
 	}
 	hash := tx.Hash()
-	if client, ok := r.evmProxy(tx.Sender()).Get(); ok {
-		err := client.CallContext(ctx, &hash, "eth_sendRawTransaction", hexutil.Bytes(input))
+	if lane, ok := r.evmProxy(tx.Sender()).Get(); ok {
+		err := callLane(ctx, lane, &hash, "eth_sendRawTransaction", hexutil.Bytes(input))
 		return hash, err
 	}
 	mempool, ok := r.mempool.Get()
 	if !ok {
-		return hash, errors.New("mempool unavailable")
+		return hash, abevm.ErrLaneUnavailable
 	}
 	if err := mempool.InsertTx(ctx, tx); err != nil {
 		return hash, err
@@ -153,11 +170,12 @@ func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (com
 	return hash, nil
 }
 
-// EvmPendingNonce returns the next nonce admitted by the sender's shard.
+// EvmPendingNonce returns the next nonce of address from this validator's mempool,
+// or on a full node from the lane that the node picks for address.
 func (r *GigaRouterCommon) EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error) {
-	if client, ok := r.evmProxy(address).Get(); ok {
+	if lane, ok := r.evmProxy(address).Get(); ok {
 		var nonce hexutil.Uint64
-		if err := client.CallContext(ctx, &nonce, "eth_getTransactionCount", address, ethrpc.BlockNumberOrHashWithNumber(ethrpc.PendingBlockNumber)); err != nil {
+		if err := callLane(ctx, lane, &nonce, "eth_getTransactionCount", address, ethrpc.BlockNumberOrHashWithNumber(ethrpc.PendingBlockNumber)); err != nil {
 			return 0, err
 		}
 		return uint64(nonce), nil
@@ -167,4 +185,26 @@ func (r *GigaRouterCommon) EvmPendingNonce(ctx context.Context, address common.A
 		return 0, abevm.ErrPendingNonceUnavailable
 	}
 	return mp.EvmNextPendingNonce(address), nil
+}
+
+// callLane calls method on the EVM RPC client of a lane and returns an error
+// that does not identify the lane.
+func callLane(ctx context.Context, lane laneClient, result any, method string, args ...any) error {
+	err := lane.client.CallContext(ctx, result, method, args...)
+	if err == nil {
+		return nil
+	}
+	// The caller's own cancellation or deadline wins over the transport error it caused.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	// A JSON-RPC error is the lane's answer to the call, such as a nonce rejection.
+	if _, ok := errors.AsType[ethrpc.Error](err); ok {
+		return err
+	}
+	// Any other error, from the transport or from decoding the answer, may name the lane's address.
+	// The log line names the validator but never the sender, so it does not show
+	// which lane a sender uses.
+	logger.Debug("EVM RPC call to lane failed", "validator", lane.validator, "method", method, "err", err)
+	return abevm.ErrLaneUnavailable
 }

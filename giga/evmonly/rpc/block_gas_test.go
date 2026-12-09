@@ -17,6 +17,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -72,8 +73,8 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 				return block, nil
 			}
 			backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
-			// Stored block stats and the by-hash recompute fallback must agree.
-			for _, gasStore := range []receiptdb.ReceiptStore{store, hashOnlyReceiptStore{ReceiptStore: store}} {
+			// Stored block stats and recomputation from block receipts must agree.
+			for _, gasStore := range []receiptdb.GigaReceiptStore{store, &statslessCountingStore{GigaReceiptStore: store}} {
 				blocks := &blockAPI{backend: backend, store: gasStore}
 				for _, fullTx := range []bool{false, true} {
 					byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
@@ -91,26 +92,18 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 	}
 }
 
-type failingGasReceiptStore struct {
-	receiptdb.ReceiptStore
-	hash common.Hash
-	err  error
-}
-
-func (s failingGasReceiptStore) GetReceipt(ctx sdk.Context, hash common.Hash) (*evmtypes.Receipt, error) {
-	if hash == s.hash {
-		return nil, s.err
-	}
-	return s.ReceiptStore.GetReceipt(ctx, hash)
-}
-
 func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
+	_, raw := testSignedTransaction(t)
 	_, trailing := secondSignedTransaction(t)
 	readErr := errors.New("receipt read failed")
 	memory := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, memory.SetLatestVersion(9))
-	store := failingGasReceiptStore{ReceiptStore: hashOnlyReceiptStore{ReceiptStore: memory}, hash: tx.Hash(), err: readErr}
+	store := stubBlockReceiptsStore{
+		GigaReceiptStore: memory,
+		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+			return utils.None[[]receipttypes.ReceiptRecord](), readErr
+		},
+	}
 	block := &abevm.EvmBlock{
 		Height: 9,
 		Time:   time.Unix(1_700_000_000, 0),
@@ -140,7 +133,7 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, memory.SetLatestVersion(tc.latest))
 			require.NoError(t, memory.SetEarliestVersion(tc.earliest))
-			store := &countingReceiptStore{ReceiptStore: memory}
+			store := &countingReceiptStore{GigaReceiptStore: memory}
 			_, raw := testSignedTransaction(t)
 			block := &abevm.EvmBlock{
 				Height: 9,
@@ -161,7 +154,7 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			require.Zero(t, store.reads)
 			// Gas lookup also skips decoding transactions for unavailable heights.
 			block.Txs[99] = abevm.RawTx("invalid transaction")
-			gas, err := blockGasUsed(t.Context(), store, block)
+			gas, _, err := blockTotals(t.Context(), store, block)
 			require.NoError(t, err)
 			require.Zero(t, gas)
 		})

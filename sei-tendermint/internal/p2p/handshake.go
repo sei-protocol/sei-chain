@@ -9,6 +9,7 @@ import (
 	gogoproto "github.com/gogo/protobuf/proto"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 
@@ -20,7 +21,10 @@ import (
 // handshakeMsgMaxSize is the maximum encoded size accepted for a Handshake message.
 const handshakeMsgMaxSize = 1024 * 1024
 
-var errMissingValidatorAuth = errors.New("missing validator_auth")
+var (
+	errMissingValidatorAuth   = errors.New("missing validator_auth")
+	errMissingExpectedNodeKey = errors.New("gigaHandshake.ExpectedNodeKey missing")
+)
 
 func init() {
 	if m := (&pb.Handshake{}).MaxSize(); m > handshakeMsgMaxSize {
@@ -32,6 +36,10 @@ func init() {
 type gigaHandshakeSpec struct {
 	ValidatorKey utils.Option[atypes.SecretKey]
 	EVMRPC       url.URL
+	// ExpectedNodeKey is the node key of the peer being dialed. Set only by a dialer.
+	ExpectedNodeKey utils.Option[NodePublicKey]
+	// ExpectedValidator is the validator key of the peer being dialed, when the dialer expects one. Set only by a dialer.
+	ExpectedValidator utils.Option[atypes.PublicKey]
 }
 
 type handshakedConn struct {
@@ -47,6 +55,41 @@ type handshakeSpec struct {
 	Giga     utils.Option[gigaHandshakeSpec]
 }
 
+// checkExpectedNodeKey returns an error unless the dialer named self as the node it expects.
+func checkExpectedNodeKey(giga gigaHandshake, self NodePublicKey) error {
+	want, ok := giga.ExpectedNodeKey.Get()
+	if !ok {
+		return errMissingExpectedNodeKey
+	}
+	if want != self {
+		return fmt.Errorf("gigaHandshake.ExpectedNodeKey = %v, this node is %v", want, self)
+	}
+	return nil
+}
+
+// checkExpectedValidator returns an error when the dialer expects a validator other than self. self is
+// absent when this node is not a validator, so a dialer expecting one is refused by a fullnode. A dialer
+// that expects no validator, such as one dialing a fullnode, is not checked.
+func checkExpectedValidator(giga gigaHandshake, self utils.Option[atypes.PublicKey]) error {
+	want, ok := giga.ExpectedValidator.Get()
+	if !ok {
+		return nil
+	}
+	if got, ok := self.Get(); !ok || got != want {
+		return fmt.Errorf("gigaHandshake.ExpectedValidator = %v, this node is not that validator", want)
+	}
+	return nil
+}
+
+// selfValidator returns the validator key this node serves as, if any.
+func (s handshakeSpec) selfValidator() utils.Option[atypes.PublicKey] {
+	gs, ok := s.Giga.Get()
+	if !ok {
+		return utils.None[atypes.PublicKey]()
+	}
+	return gs.ValidatorKey.Map(func(key atypes.SecretKey) atypes.PublicKey { return key.Public() })
+}
+
 func handshake(
 	ctx context.Context,
 	c conn.Conn,
@@ -59,15 +102,17 @@ func handshake(
 		}
 		s.Spawn(func() error {
 			msg := &handshakeMsg{
-				NodeAuth: spec.NodeKey.SignChallenge(sc.Challenge()),
+				NodeAuth: atypes.SignNodeChallenge(spec.NodeKey, sc.Challenge()),
 				SelfAddr: spec.SelfAddr,
 				PexAddrs: spec.PexAddrs,
 				Giga: spec.Giga.Map(func(gs gigaHandshakeSpec) gigaHandshake {
 					return gigaHandshake{
+						ExpectedNodeKey:   gs.ExpectedNodeKey,
+						ExpectedValidator: gs.ExpectedValidator,
 						Validator: gs.ValidatorKey.Map(func(key atypes.SecretKey) validatorHandshake {
 							return validatorHandshake{
 								auth: key.Sign(atypes.Challenge{
-									SessionKey: atypes.SessionKey(sc.Challenge()),
+									SessionKey: sc.Challenge(),
 									IsServer:   spec.IsServer,
 								}),
 								EVMRPC: gs.EVMRPC,
@@ -96,13 +141,25 @@ func handshake(
 			return nil, fmt.Errorf("handshakeMsg.NodeAuth.Verify(): %w", err)
 		}
 		if selfAddr, ok := msg.SelfAddr.Get(); ok {
-			if got, want := selfAddr.NodeID, msg.NodeAuth.Key().NodeID(); got != want {
+			if got, want := selfAddr.NodeID, giga.NodeIDOf(msg.NodeAuth.Key()); got != want {
 				return nil, fmt.Errorf("handshakeMsg.SelfAddr.NodeID = %v, want %v", got, want)
 			}
 		}
 		if giga, ok := msg.Giga.Get(); ok {
+			// Only the node reached checks the claim. A dialer checks the key it proved
+			// against its expectation in dialAndRunConn, after this handshake returns.
+			if spec.IsServer {
+				// Runs before the caller registers the connection. A dialer that expected
+				// another node would otherwise displace this node's live connection to the peer.
+				if err := checkExpectedNodeKey(giga, spec.NodeKey.Public()); err != nil {
+					return nil, err
+				}
+				if err := checkExpectedValidator(giga, spec.selfValidator()); err != nil {
+					return nil, err
+				}
+			}
 			if validator, ok := giga.Validator.Get(); ok {
-				if validator.auth.Msg() != (atypes.Challenge{SessionKey: atypes.SessionKey(sc.Challenge()), IsServer: !spec.IsServer}) {
+				if validator.auth.Msg() != (atypes.Challenge{SessionKey: sc.Challenge(), IsServer: !spec.IsServer}) {
 					return nil, fmt.Errorf("handshakeMsg.auth: challenge mismatch")
 				}
 				if err := validator.auth.VerifySig(); err != nil {
@@ -143,7 +200,7 @@ func exchangeNodeInfo(ctx context.Context, hConn *handshakedConn, nodeInfo types
 		}
 
 		// Authenticate the peer first.
-		peerID := hConn.msg.NodeAuth.Key().NodeID()
+		peerID := giga.NodeIDOf(hConn.msg.NodeAuth.Key())
 		if peerID != peerInfo.NodeID {
 			return types.NodeInfo{}, fmt.Errorf("peer's public key did not match its node ID %q (expected %q)", peerInfo.NodeID, peerID)
 		}

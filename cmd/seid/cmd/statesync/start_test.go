@@ -56,7 +56,6 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 	fc := &tmcfg.AutobahnFileConfig{
 		Validators:         []tmcfg.AutobahnValidator{validator},
 		MaxTxsPerBlock:     5_000,
-		MaxTxsPerSecond:    utils.None[uint64](),
 		PersistentStateDir: filepath.Join("data", "autobahn"),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         testEVMChainID,
@@ -184,7 +183,8 @@ func writeAnchor(t *testing.T, home fullnodeHome, height int64, appHash [32]byte
 	t.Helper()
 	tg := home.target
 	require.NoError(t, os.RemoveAll(tg.layout.AppHashVaultDir))
-	require.NoError(t, node.WriteRestoredAppHash(tg.layout, tg.mode, tg.storage, tg.genDoc, height, appHash))
+	require.NoError(t, node.WriteRestoredAppHash(
+		tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID, height, appHash))
 }
 
 // TestAStartRefusesARestoreAnchorThatTheAppQCDoesNotSign starts a restored home whose restore

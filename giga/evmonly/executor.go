@@ -39,7 +39,7 @@ type Executor struct {
 	customContracts map[common.Address]vm.CustomPrecompiledContract
 	storeMu         sync.Mutex
 	stateStore      gigatypes.StateDB
-	receiptStore    receiptdb.ReceiptStore
+	receiptStore    receiptdb.GigaReceiptStore
 	receiptHasher   *receipthash.ReceiptHasher
 	archive         archive.ArchivalStore
 	// Optional: nil commits only the block's EVM state changes.
