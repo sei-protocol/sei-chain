@@ -21,18 +21,16 @@ func testNodeKey() NodeSecretKey {
 
 func testAnnouncement() ValidatorAddrAnnouncement {
 	return ValidatorAddrAnnouncement{
-		NodeKey:  testNodeKey().Public(),
-		Version:  7,
-		HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
+		Version: 7,
+		ValidatorAddr: ValidatorAddr{
+			NodeKey:  testNodeKey().Public(),
+			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
+		},
 	}
 }
 
 // signTestAnnouncement signs testAnnouncement as validator.
-<<<<<<< HEAD
 func signTestAnnouncement(validator SecretKey) *Signed[ValidatorAddrAnnouncement] {
-=======
-func signTestAnnouncement(validator SecretKey) *SignedValidatorAddrAnnouncement {
->>>>>>> wen/validator-discovery-main
 	return validator.Sign(testAnnouncement())
 }
 
@@ -129,7 +127,6 @@ func TestSignedValidatorAddrAnnouncement_RejectsChangedFields(t *testing.T) {
 	}
 }
 
-<<<<<<< HEAD
 func TestSignedValidatorAddrAnnouncement_RejectsMissingFields(t *testing.T) {
 	valid := SignedValidatorAddrAnnouncementConv.Encode(signTestAnnouncement(GenSecretKey(utils.TestRng())))
 	for name, mutate := range map[string]func(*pb.SignedValidatorAddrAnnouncement){
@@ -148,8 +145,6 @@ func TestSignedValidatorAddrAnnouncement_RejectsMissingFields(t *testing.T) {
 	}
 }
 
-=======
->>>>>>> wen/validator-discovery-main
 // unknownField is a field number that no version of this code defines.
 func unknownField() []byte {
 	return protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 7)
@@ -176,11 +171,6 @@ func TestSignedValidatorAddrAnnouncement_AcceptsLargestKnownFields(t *testing.T)
 	msg := testAnnouncement()
 	msg.HostPort.Hostname = strings.Repeat("h", 253)
 	msg.HostPort.Port = 65535
-<<<<<<< HEAD
-=======
-	node := testNodeKey()
-	msg.NodeKey = node.Public()
->>>>>>> wen/validator-discovery-main
 	signed := GenSecretKey(rng).Sign(msg)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
 	require.NoError(t, err)

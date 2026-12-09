@@ -30,32 +30,6 @@ func tamperedAddr(t *testing.T, ann *atypes.Signed[atypes.ValidatorAddrAnnouncem
 func TestValidatorAddrVerification(t *testing.T) {
 	rng := utils.TestRng()
 	member := atypes.GenSecretKey(rng)
-<<<<<<< HEAD
-	outsider := atypes.GenSecretKey(rng)
-	epoch := addrEpoch(1, member)
-	memberHost := tcp.HostPort{Hostname: "member.example", Port: 26656}
-	// signed returns an announcement by key with the default fields, except the one changed by edit.
-	signed := func(key atypes.SecretKey, edit func(*atypes.ValidatorAddrAnnouncement)) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
-		node := addrNodeKey(rng)
-		msg := atypes.ValidatorAddrAnnouncement{
-			NodeKey:  node.Public(),
-			Version:  1,
-			HostPort: memberHost,
-		}
-		if edit != nil {
-			edit(&msg)
-		}
-		return key.Sign(msg)
-	}
-	withHost := func(hp tcp.HostPort) func(*atypes.ValidatorAddrAnnouncement) {
-		return func(m *atypes.ValidatorAddrAnnouncement) { m.HostPort = hp }
-	}
-	for _, tc := range []struct {
-		name     string
-		ann      *atypes.Signed[atypes.ValidatorAddrAnnouncement]
-		rejected bool
-		// allowLocal is passed to verifyValidatorAddr.
-=======
 	ann := member.Sign(atypes.ValidatorAddrAnnouncement{
 		Version: 1,
 		ValidatorAddr: atypes.ValidatorAddr{
@@ -73,7 +47,7 @@ func TestValidatorAddrRoutable(t *testing.T) {
 	rng := utils.TestRng()
 	member := atypes.GenSecretKey(rng)
 	node := addrNodeKey(rng)
-	signed := func(hostname string) *atypes.SignedValidatorAddrAnnouncement {
+	signed := func(hostname string) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 		return member.Sign(atypes.ValidatorAddrAnnouncement{
 			Version: 1,
 			ValidatorAddr: atypes.ValidatorAddr{
@@ -85,7 +59,6 @@ func TestValidatorAddrRoutable(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		hostname   string
->>>>>>> wen/validator-discovery-main
 		allowLocal bool
 		routable   bool
 	}{
@@ -101,47 +74,23 @@ func TestValidatorAddrRoutable(t *testing.T) {
 		})
 	}
 }
-<<<<<<< HEAD
-
-// An announcement is verified against the epoch it arrives on, not the Anchor as a whole: a member
-// of the other Anchor epoch is refused on this one.
-func TestValidatorAddrVerificationUsesArrivalEpoch(t *testing.T) {
-	rng := utils.TestRng()
-	current := atypes.GenSecretKey(rng)
-	joiner := atypes.GenSecretKey(rng)
-	currentEpoch := addrEpoch(1, current)
-	joinerEpoch := addrEpoch(2, joiner)
-	signed := func(key atypes.SecretKey) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
-		node := addrNodeKey(rng)
-		return key.Sign(atypes.ValidatorAddrAnnouncement{
-			NodeKey:  node.Public(),
-			Version:  1,
-			HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
-		})
-	}
-	require.NoError(t, verifyValidatorAddr(currentEpoch, signed(current), false))
-	require.NoError(t, verifyValidatorAddr(joinerEpoch, signed(joiner), false))
-	require.ErrorIs(t, verifyValidatorAddr(currentEpoch, signed(joiner), false), errValidatorAddrViolation)
-}
 
 // A validator may announce a node key without a signature by that node.
 func TestValidatorAddrVerificationAcceptsValidatorSignedNodeKey(t *testing.T) {
 	rng := utils.TestRng()
 	member := atypes.GenSecretKey(rng)
-	epoch := addrEpoch(1, member)
 	msg := atypes.ValidatorAddrAnnouncement{
-		Version:  1,
-		HostPort: tcp.HostPort{Hostname: "node.example", Port: 26656},
-		NodeKey:  addrNodeKey(rng).Public(),
+		Version: 1,
+		ValidatorAddr: atypes.ValidatorAddr{HostPort: tcp.HostPort{Hostname: "node.example", Port: 26656},
+			NodeKey: addrNodeKey(rng).Public(),
+		},
 	}
 	signed := member.Sign(msg)
-	require.NoError(t, verifyValidatorAddr(epoch, signed, false))
+	require.NoError(t, verifyValidatorAddr(signed))
 
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(signed)
 	raw.Msg.NodeKey = atypes.NodePublicKeyConv.Encode(addrNodeKey(rng).Public())
 	tampered, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
-	require.ErrorIs(t, verifyValidatorAddr(epoch, tampered, false), errValidatorAddrViolation)
+	require.ErrorIs(t, verifyValidatorAddr(tampered), errValidatorAddrViolation)
 }
-=======
->>>>>>> wen/validator-discovery-main

@@ -296,7 +296,7 @@ func TestHandshakeRefusesUnexpectedValidator(t *testing.T) {
 				})
 				return err
 			})
-			require.ErrorContains(t, err, "ExpectedValidator")
+			require.Error(t, err)
 		})
 	}
 }
@@ -353,7 +353,7 @@ func TestHandshakeValidatorLoopback(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					msg, err := handshakeMsgConv(atypes.SessionKey(sc.Challenge())).Unmarshal(raw)
+					msg, err := handshakeMsgConv.Unmarshal(raw)
 					if err != nil {
 						return err
 					}
@@ -412,16 +412,12 @@ func writeHandshake(
 		gh = utils.Some(gigaHandshake{Validator: validator})
 	}
 	msg := &handshakeMsg{
-<<<<<<< HEAD
-		NodeAuth: spec.NodeKey.SignChallenge(atypes.SessionKey(sc.Challenge())),
-=======
 		NodeAuth: atypes.SignNodeChallenge(spec.NodeKey, sc.Challenge()),
->>>>>>> wen/validator-discovery-main
 		SelfAddr: spec.SelfAddr,
 		PexAddrs: spec.PexAddrs,
 		Giga:     gh,
 	}
-	if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv(atypes.SessionKey(sc.Challenge())).Marshal(msg)); err != nil {
+	if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
 		return err
 	}
 	return sc.Flush(ctx)

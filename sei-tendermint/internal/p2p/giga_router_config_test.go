@@ -72,7 +72,7 @@ func TestGigaValidatorConfigVerify(t *testing.T) {
 		{"invalid rpc url", func(c *GigaValidatorConfig) { c.EVMRPC = url.URL{} }},
 		{"overlong local hostname", func(c *GigaValidatorConfig) {
 			addr := c.ValidatorAddrs[c.ValidatorKey.Public()]
-			addr.HostPort.Hostname = strings.Repeat("a", atypes.MaxHostnameLen+1)
+			addr.HostPort.Hostname = strings.Repeat("a", tcp.MaxHostnameLen+1)
 			c.ValidatorAddrs[c.ValidatorKey.Public()] = addr
 		}},
 	} {

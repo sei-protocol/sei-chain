@@ -1,14 +1,11 @@
 package p2p
 
 import (
+	"crypto/ed25519"
 	"testing"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
-<<<<<<< HEAD
-=======
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
->>>>>>> wen/validator-discovery-main
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -22,15 +19,10 @@ func TestHandshakeMsgConv(t *testing.T) {
 
 		challenge := atypes.GetChallenge(rng)
 		key := makeKey(rng)
-		conv := handshakeMsgConv(challenge.SessionKey)
+		conv := handshakeMsgConv
 		msg := &handshakeMsg{
-<<<<<<< HEAD
-			NodeAuth: key.SignChallenge(challenge.SessionKey),
-			SelfAddr: utils.Some(makeAddrFor(rng, tmtypes.NodeIDFromPubKey(key.Public()))),
-=======
 			NodeAuth: atypes.SignNodeChallenge(key, challenge.SessionKey),
-			SelfAddr: utils.Some(makeAddrFor(rng, giga.NodeIDOf(key.Public()))),
->>>>>>> wen/validator-discovery-main
+			SelfAddr: utils.Some(makeAddrFor(rng, tmtypes.NodeIDFromPubKey(key.Public()))),
 			PexAddrs: rng.GenSlice(makeAddr),
 		}
 		require.NoError(t, conv.Test(msg))
@@ -46,11 +38,7 @@ func TestHandshakeMsgConvRejectsInvalidValidatorFields(t *testing.T) {
 	key := makeKey(rng)
 	challenge := atypes.Challenge{}
 	msg := &handshakeMsg{
-<<<<<<< HEAD
-		NodeAuth: key.SignChallenge(challenge.SessionKey),
-=======
 		NodeAuth: atypes.SignNodeChallenge(key, challenge.SessionKey),
->>>>>>> wen/validator-discovery-main
 		Giga: utils.Some(gigaHandshake{
 			Validator: utils.Some(validatorHandshake{auth: atypes.GenSigned(rng, challenge), EVMRPC: testEVMRPCURL()}),
 		}),
@@ -59,9 +47,9 @@ func TestHandshakeMsgConvRejectsInvalidValidatorFields(t *testing.T) {
 		func(p *apb.SignedChallenge) { p.Msg.SessionKey = p.Msg.SessionKey[:31] },
 		func(p *apb.SignedChallenge) { p.Msg.SessionKey = append(p.Msg.SessionKey, 0) },
 	} {
-		p := handshakeMsgConv(challenge.SessionKey).Encode(msg)
+		p := handshakeMsgConv.Encode(msg)
 		malform(p.Giga.Validator.Auth)
-		_, err := handshakeMsgConv(challenge.SessionKey).Decode(p)
+		_, err := handshakeMsgConv.Decode(p)
 		require.Error(t, err)
 	}
 	for _, malform := range []func(*pb.ValidatorHandshake){
@@ -71,29 +59,37 @@ func TestHandshakeMsgConvRejectsInvalidValidatorFields(t *testing.T) {
 		func(p *pb.ValidatorHandshake) { p.EvmRpcUrl = new("ws://") },
 		func(p *pb.ValidatorHandshake) { p.EvmRpcUrl = new("ws://u:p@peer.example:8546") },
 	} {
-		p := handshakeMsgConv(challenge.SessionKey).Encode(msg)
+		p := handshakeMsgConv.Encode(msg)
 		malform(p.Giga.Validator)
-		_, err := handshakeMsgConv(challenge.SessionKey).Decode(p)
+		_, err := handshakeMsgConv.Decode(p)
 		require.Error(t, err)
 	}
 }
 
-func TestHandshakeMsgConvBindsNodeAuthToLocalChallenge(t *testing.T) {
+func TestHandshakeMsgConvVerifiesNodeAuthAgainstLocalChallenge(t *testing.T) {
 	rng := utils.TestRng()
 	challenge := atypes.GetChallenge(rng).SessionKey
-	msg := &handshakeMsg{NodeAuth: makeKey(rng).SignChallenge(challenge)}
-	wire := handshakeMsgConv(challenge).Marshal(msg)
-	got, err := handshakeMsgConv(challenge).Unmarshal(wire)
+	msg := &handshakeMsg{NodeAuth: atypes.SignNodeChallenge(makeKey(rng), challenge)}
+	wire := handshakeMsgConv.Marshal(msg)
+	got, err := handshakeMsgConv.Unmarshal(wire)
 	require.NoError(t, err)
-	require.Equal(t, challenge, got.NodeAuth.Challenge())
-	require.NoError(t, got.NodeAuth.Verify())
+	require.NoError(t, got.NodeAuth.Verify(challenge))
 
 	otherChallenge := challenge
 	otherChallenge[0] ^= 1
-	got, err = handshakeMsgConv(otherChallenge).Unmarshal(wire)
-	require.NoError(t, err)
-	require.Equal(t, otherChallenge, got.NodeAuth.Challenge())
-	require.Error(t, got.NodeAuth.Verify())
+	require.Error(t, got.NodeAuth.Verify(otherChallenge))
+}
+
+func TestHandshakeMsgConvRejectsInvalidNodeSignature(t *testing.T) {
+	rng := utils.TestRng()
+	challenge := atypes.GetChallenge(rng).SessionKey
+	msg := &handshakeMsg{NodeAuth: atypes.SignNodeChallenge(makeKey(rng), challenge)}
+	for _, size := range []int{0, ed25519.SignatureSize - 1, ed25519.SignatureSize + 1} {
+		raw := handshakeMsgConv.Encode(msg)
+		raw.NodeAuthSig = make([]byte, size)
+		_, err := handshakeMsgConv.Decode(raw)
+		require.Error(t, err)
+	}
 }
 
 func TestNodePublicKeyFromString(t *testing.T) {

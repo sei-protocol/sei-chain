@@ -2,11 +2,10 @@
 package pb
 
 import (
-	reflect "reflect"
-
 	runtime "github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils/runtime"
 	utils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	pb "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb"
+	reflect "reflect"
 )
 
 func (*Timestamp) MaxSize() int {
@@ -178,23 +177,11 @@ func (*SignedChallenge) MaxSize() int {
 }
 
 func (*ValidatorAddrAnnouncement) MaxSize() int {
-<<<<<<< HEAD
 	return 317
 }
 
 func (*SignedValidatorAddrAnnouncement) MaxSize() int {
 	return 424
-=======
-	return 315
-}
-
-func (*HostPort) MaxSize() int {
-	return 267
-}
-
-func (*SignedValidatorAddrAnnouncement) MaxSize() int {
-	return 422
->>>>>>> wen/validator-discovery-main
 }
 
 func init() {
@@ -526,18 +513,7 @@ func init() {
 	runtime.MustRegister[*ValidatorAddrAnnouncement](runtime.Schema{
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*NodePublicKey]())},
 		1: {MaxCount: 1},
-<<<<<<< HEAD
 		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.HostPort]())},
-=======
-		2: {MaxCount: 1, MaxSize: 32},
-		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*HostPort]())},
-	})
-
-	// Register the wireguard.Schema generated for autobahn.HostPort.
-	runtime.MustRegister[*HostPort](runtime.Schema{
-		1: {MaxCount: 1, MaxSize: 253},
-		2: {MaxCount: 1},
->>>>>>> wen/validator-discovery-main
 	})
 
 	// Register the wireguard.Schema generated for autobahn.SignedValidatorAddrAnnouncement.

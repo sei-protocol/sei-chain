@@ -101,11 +101,7 @@ func handshake(
 		}
 		s.Spawn(func() error {
 			msg := &handshakeMsg{
-<<<<<<< HEAD
-				NodeAuth: spec.NodeKey.SignChallenge(atypes.SessionKey(sc.Challenge())),
-=======
 				NodeAuth: atypes.SignNodeChallenge(spec.NodeKey, sc.Challenge()),
->>>>>>> wen/validator-discovery-main
 				SelfAddr: spec.SelfAddr,
 				PexAddrs: spec.PexAddrs,
 				Giga: spec.Giga.Map(func(gs gigaHandshakeSpec) gigaHandshake {
@@ -124,7 +120,7 @@ func handshake(
 					}
 				}),
 			}
-			if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv(atypes.SessionKey(sc.Challenge())).Marshal(msg)); err != nil {
+			if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
 				return fmt.Errorf("conn.WriteSizedMsg(): %w", err)
 			}
 			if err := sc.Flush(ctx); err != nil {
@@ -136,11 +132,11 @@ func handshake(
 		if err != nil {
 			return nil, fmt.Errorf("conn.ReadSizedMsg(): %w", err)
 		}
-		msg, err := handshakeMsgConv(atypes.SessionKey(sc.Challenge())).Unmarshal(msgBytes)
+		msg, err := handshakeMsgConv.Unmarshal(msgBytes)
 		if err != nil {
 			return nil, fmt.Errorf("handshakeMsgConv.Unmarshal(): %w", err)
 		}
-		if err := msg.NodeAuth.Verify(); err != nil {
+		if err := msg.NodeAuth.Verify(sc.Challenge()); err != nil {
 			return nil, fmt.Errorf("handshakeMsg.NodeAuth.Verify(): %w", err)
 		}
 		if selfAddr, ok := msg.SelfAddr.Get(); ok {

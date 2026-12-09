@@ -148,6 +148,20 @@ type HostPort struct {
 	Port     uint16
 }
 
+// Verify checks that the hostname is nonempty and within the size limit, and the port is nonzero.
+func (hp HostPort) Verify() error {
+	if hp.Hostname == "" {
+		return fmt.Errorf("hostname: empty")
+	}
+	if len(hp.Hostname) > MaxHostnameLen {
+		return fmt.Errorf("hostname: %d bytes exceeds %d", len(hp.Hostname), MaxHostnameLen)
+	}
+	if hp.Port == 0 {
+		return fmt.Errorf("port: zero")
+	}
+	return nil
+}
+
 func (hp HostPort) String() string {
 	return net.JoinHostPort(hp.Hostname, strconv.FormatInt(int64(hp.Port), 10))
 }
@@ -176,10 +190,17 @@ func ParseHostPort(hp string) (HostPort, error) {
 	if err != nil {
 		return HostPort{}, err
 	}
-	return HostPort{h, uint16(port)}, nil
+	addr := HostPort{Hostname: h, Port: uint16(port)}
+	if err := addr.Verify(); err != nil {
+		return HostPort{}, err
+	}
+	return addr, nil
 }
 
 func (hp HostPort) Resolve(ctx context.Context) ([]netip.AddrPort, error) {
+	if err := hp.Verify(); err != nil {
+		return nil, err
+	}
 	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", hp.Hostname)
 	if err != nil {
 		return nil, err
@@ -215,14 +236,8 @@ var HostPortConv = protoutils.Conv[HostPort, *pb.HostPort]{
 			return HostPort{}, fmt.Errorf("port: %d out of range", *p.Port)
 		}
 		hp := HostPort{Hostname: *p.Hostname, Port: port}
-		if hp.Hostname == "" {
-			return HostPort{}, fmt.Errorf("hostname: empty")
-		}
-		if len(hp.Hostname) > MaxHostnameLen {
-			return HostPort{}, fmt.Errorf("hostname: %d bytes exceeds %d", len(hp.Hostname), MaxHostnameLen)
-		}
-		if hp.Port == 0 {
-			return HostPort{}, fmt.Errorf("port: zero")
+		if err := hp.Verify(); err != nil {
+			return HostPort{}, err
 		}
 		return hp, nil
 	},

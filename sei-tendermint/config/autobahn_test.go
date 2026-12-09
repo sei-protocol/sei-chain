@@ -22,6 +22,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 func TestURLJSONReencode(t *testing.T) {
@@ -59,7 +60,7 @@ func TestURLUnmarshalRejectsNonWebSocket(t *testing.T) {
 
 func validAutobahnFileConfig() AutobahnFileConfig {
 	return AutobahnFileConfig{
-		Validators:     []AutobahnValidator{{}},
+		Validators:     []AutobahnValidator{{Address: tcp.HostPort{Hostname: "validator.example", Port: 26656}}},
 		MaxTxsPerBlock: 1,
 		DialInterval:   jsonutil.Duration(time.Second),
 		EVMChainID:     713700,

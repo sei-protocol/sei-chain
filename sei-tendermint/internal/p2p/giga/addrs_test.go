@@ -25,15 +25,9 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
-<<<<<<< HEAD
-// receiveOK admits ann to a on the first epoch of a's Anchor, and returns an error if a refuses it.
-func receiveOK(a *testAddrs, ann *types.Signed[types.ValidatorAddrAnnouncement]) error {
-	return a.Receive(a.anchor.Load().Epochs[0], ann)
-=======
 // receiveOK admits ann to a and returns the error Receive returns.
-func receiveOK(a *testAddrs, ann *types.SignedValidatorAddrAnnouncement) error {
+func receiveOK(a *testAddrs, ann *types.Signed[types.ValidatorAddrAnnouncement]) error {
 	return a.Receive(ann)
->>>>>>> wen/validator-discovery-main
 }
 
 // testAddrs is a ValidatorAddrs.
@@ -79,17 +73,11 @@ func signedAddr(key types.SecretKey, version uint64) *types.Signed[types.Validat
 func signedAddrAt(key types.SecretKey, version uint64, hostPort tcp.HostPort) *types.Signed[types.ValidatorAddrAnnouncement] {
 	node := addrNodeKey(utils.TestRng())
 	return key.Sign(types.ValidatorAddrAnnouncement{
-<<<<<<< HEAD
-		NodeKey:  node.Public(),
-		Version:  version,
-		HostPort: hostPort,
-=======
 		Version: version,
 		ValidatorAddr: types.ValidatorAddr{
 			NodeKey:  node.Public(),
 			HostPort: hostPort,
 		},
->>>>>>> wen/validator-discovery-main
 	})
 }
 
@@ -124,19 +112,10 @@ func addrService(t *testing.T, anchor data.Anchor, anns ...*types.Signed[types.V
 	return &Service{data: state, validatorAddrs: addrs}
 }
 
-<<<<<<< HEAD
-// admit receives ann on the first epoch of anchor that has its signer.
-func admit(a *testAddrs, anchor data.Anchor, ann *types.Signed[types.ValidatorAddrAnnouncement]) error {
-	for _, epoch := range anchor.Epochs {
-		if epoch != nil && epoch.Committee().HasReplica(ann.Key()) {
-			return a.Receive(epoch, ann)
-		}
-=======
 // admit receives ann if anchor has its signer, and returns an error otherwise.
-func admit(a *testAddrs, anchor data.Anchor, ann *types.SignedValidatorAddrAnnouncement) error {
+func admit(a *testAddrs, anchor data.Anchor, ann *types.Signed[types.ValidatorAddrAnnouncement]) error {
 	if !InAnchor(anchor, ann.Key()) {
 		return fmt.Errorf("signer %v is in neither epoch of the Anchor", ann.Key())
->>>>>>> wen/validator-discovery-main
 	}
 	return a.Receive(ann)
 }
@@ -294,9 +273,11 @@ func TestValidatorAddrSnapshotSame(t *testing.T) {
 	a, b := types.GenSecretKey(rng), types.GenSecretKey(rng)
 	node := addrNodeKey(rng)
 	msg := types.ValidatorAddrAnnouncement{
-		NodeKey:  node.Public(),
-		Version:  1,
-		HostPort: tcp.HostPort{Hostname: "a.example", Port: 26656},
+		Version: 1,
+		ValidatorAddr: types.ValidatorAddr{
+			NodeKey:  node.Public(),
+			HostPort: tcp.HostPort{Hostname: "a.example", Port: 26656},
+		},
 	}
 	newer := msg
 	newer.Version = 2

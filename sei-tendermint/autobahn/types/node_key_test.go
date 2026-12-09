@@ -9,34 +9,24 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
-func TestNodeSignedChallenge(t *testing.T) {
+func TestNodeChallengeSig(t *testing.T) {
 	rng := utils.TestRng()
 	key := NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	challenge := GetChallenge(rng).SessionKey
-	signed := key.SignChallenge(challenge)
-	require.Equal(t, challenge, signed.Challenge())
+	signed := SignNodeChallenge(key, challenge)
 	require.Equal(t, key.Public(), signed.Key())
-	require.NoError(t, signed.Verify())
+	require.NoError(t, signed.Verify(challenge))
 	// sei-v2 authenticates connections with plain Ed25519 over the raw challenge.
-	require.True(t, stded25519.Verify(stded25519.PublicKey(key.Public().Bytes()), challenge[:], signed.SigBytes()))
+	require.True(t, stded25519.Verify(stded25519.PublicKey(key.Public().Bytes()), challenge[:], signed.Signature().Bytes()))
 
-	received, err := NewNodeSignedChallenge(challenge, signed.Key(), signed.SigBytes())
-	require.NoError(t, err)
+	received := NewNodeChallengeSig(signed.Key(), signed.Signature())
 	require.Equal(t, signed, received)
-	require.NoError(t, received.Verify())
+	require.NoError(t, received.Verify(challenge))
 
 	otherChallenge := challenge
 	otherChallenge[0] ^= 1
-	received, err = NewNodeSignedChallenge(otherChallenge, signed.Key(), signed.SigBytes())
-	require.NoError(t, err)
-	require.Error(t, received.Verify())
+	require.Error(t, received.Verify(otherChallenge))
 	otherKey := NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
-	received, err = NewNodeSignedChallenge(challenge, otherKey.Public(), signed.SigBytes())
-	require.NoError(t, err)
-	require.Error(t, received.Verify())
-
-	for _, size := range []int{0, stded25519.SignatureSize - 1, stded25519.SignatureSize + 1} {
-		_, err := NewNodeSignedChallenge(challenge, signed.Key(), make([]byte, size))
-		require.Error(t, err)
-	}
+	received = NewNodeChallengeSig(otherKey.Public(), signed.Signature())
+	require.Error(t, received.Verify(challenge))
 }

@@ -213,13 +213,8 @@ func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfi
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading autobahn config from %q: %w", autobahnConfigFile, err)
 	}
-<<<<<<< HEAD
-	validatorAddrs := map[atypes.PublicKey]p2p.GigaNodeAddr{}
-	seenNodeKeys := map[atypes.NodePublicKey]bool{}
-=======
 	validatorAddrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
-	seenNodeKeys := map[p2p.NodePublicKey]bool{}
->>>>>>> wen/validator-discovery-main
+	seenNodeKeys := map[atypes.NodePublicKey]bool{}
 	for _, entry := range fc.Validators {
 		if _, exists := validatorAddrs[entry.ValidatorKey]; exists {
 			return nil, nil, fmt.Errorf("duplicate validator key in autobahn validators: %s", entry.ValidatorKey)
@@ -255,15 +250,9 @@ func buildValidatorGigaConfig(
 	if !ok {
 		return nil, fmt.Errorf("node's own validator key not found in autobahn validators; the node must be a committee member")
 	}
-<<<<<<< HEAD
 	selfNodePub := atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)).Public()
-	if selfAddr.Key != selfNodePub {
-		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.Key, selfNodePub)
-=======
-	selfNodePub := p2p.NodeSecretKey(nodeKey).Public()
 	if selfAddr.NodeKey != selfNodePub {
 		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.NodeKey, selfNodePub)
->>>>>>> wen/validator-discovery-main
 	}
 	if _, err := genesisMaxGas(genDoc); err != nil {
 		return nil, err

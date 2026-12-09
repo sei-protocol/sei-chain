@@ -15,9 +15,11 @@ func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
 	rng := utils.TestRng()
 	node := addrNodeKey(rng)
 	ann := types.ValidatorAddrAnnouncement{
-		NodeKey:  node.Public(),
-		Version:  7,
-		HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
+		Version: 7,
+		ValidatorAddr: types.ValidatorAddr{
+			NodeKey:  node.Public(),
+			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
+		},
 	}
 	for range 10 {
 		epoch := types.EpochIndex(rng.Uint64())

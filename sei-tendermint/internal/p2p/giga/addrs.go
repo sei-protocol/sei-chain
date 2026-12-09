@@ -101,30 +101,16 @@ func (a *ValidatorAddrs) Get(validator atypes.PublicKey) (*atypes.Signed[atypes.
 	return a.heldRecv.Load().Get(validator)
 }
 
-<<<<<<< HEAD
-// Receive stores ann, announced on epoch, if it verifies and is newer than the held announcement of
-// its validator. It returns nil when the table holds ann or a newer announcement of its validator
-// afterwards. A protocol violation wraps errValidatorAddrViolation, and a refusal wraps
-// errValidatorAddrRefused.
-func (a *ValidatorAddrs) Receive(epoch *atypes.Epoch, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
-	// Every announcement is verified, including one whose version is already held: a repeat is a new
-	// message, and its signature and epoch membership are checked on arrival. The check runs outside the
-	// lock, since the epoch's committee does not change.
-	if err := verifyValidatorAddr(epoch, ann, a.allowLocal); err != nil {
-=======
-// Receive stores ann if its signature verifies, its host is routable, its signer is in the Anchor,
-// and it is newer than the held announcement of its validator. It returns errValidatorAddrViolation
-// when the signature does not verify, and nil otherwise, including when ann is dropped. HeldVersion
-// reports whether ann was stored.
-func (a *ValidatorAddrs) Receive(ann *atypes.SignedValidatorAddrAnnouncement) error {
+// Receive stores newer, routable announcements from Anchor members. It drops held versions
+// before verification and returns errValidatorAddrViolation for invalid signatures on newer versions.
+func (a *ValidatorAddrs) Receive(ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
 	// A version already held is dropped before its signature is checked. The held version is a
 	// best-effort answer: a version that is not held yet is verified below and then checked again
 	// under the lock.
-	if v, ok := a.HeldVersion(ann.Key()); ok && v >= ann.Msg().Version {
+	if held, ok := a.Get(ann.Key()); ok && held.Msg().Version >= ann.Msg().Version {
 		return nil
 	}
 	if err := verifyValidatorAddr(ann); err != nil {
->>>>>>> wen/validator-discovery-main
 		return err
 	}
 	if !routableAddr(ann, a.allowLocal) {

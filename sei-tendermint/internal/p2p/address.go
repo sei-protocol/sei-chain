@@ -76,17 +76,13 @@ func ParseNodeAddress(urlString string) (NodeAddress, error) {
 // out a DNS hostname to IP addresses.
 func (a NodeAddress) Resolve(ctx context.Context) ([]Endpoint, error) {
 	// LookIP for some reason returns IPv6-embedded addresses.
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", a.HostPort.Hostname)
+	addrs, err := a.HostPort.Resolve(ctx)
 	if err != nil {
 		return nil, err
 	}
-	endpoints := make([]Endpoint, len(ips))
-	for i, ip := range ips {
-		ip, ok := netip.AddrFromSlice(ip)
-		if !ok {
-			return nil, fmt.Errorf("LookupIP returned invalid IP %q", ip)
-		}
-		endpoints[i] = Endpoint{netip.AddrPortFrom(ip.Unmap(), a.HostPort.Port)}
+	endpoints := make([]Endpoint, len(addrs))
+	for i, addr := range addrs {
+		endpoints[i] = Endpoint{netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())}
 	}
 	return endpoints, nil
 }
@@ -113,11 +109,5 @@ func (a NodeAddress) Validate() error {
 	if err := a.NodeID.Validate(); err != nil {
 		return fmt.Errorf("invalid peer ID: %w", err)
 	}
-	if a.HostPort.Port == 0 {
-		return errors.New("missing port")
-	}
-	if a.HostPort.Hostname == "" {
-		return errors.New("missing hostname")
-	}
-	return nil
+	return a.HostPort.Verify()
 }

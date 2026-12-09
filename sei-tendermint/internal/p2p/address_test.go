@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -187,36 +188,34 @@ func TestNodeAddress_Resolve(t *testing.T) {
 			true,
 		},
 		{
-			NodeAddress{HostPort: tcp.HostPort{Hostname: "127.0.0.1"}},
-			Endpoint{netip.AddrPortFrom(tcp.IPv4Loopback(), 0)},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "::1", Port: 80}},
+			Endpoint{netip.AddrPortFrom(netip.IPv6Loopback(), 80)},
 			true,
 		},
 		{
-			NodeAddress{HostPort: tcp.HostPort{Hostname: "::1"}},
-			Endpoint{netip.AddrPortFrom(netip.IPv6Loopback(), 0)},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "8.8.8.8", Port: 80}},
+			Endpoint{netip.AddrPortFrom(netip.AddrFrom4([4]byte{8, 8, 8, 8}), 80)},
 			true,
 		},
 		{
-			NodeAddress{HostPort: tcp.HostPort{Hostname: "8.8.8.8"}},
-			Endpoint{netip.AddrPortFrom(netip.AddrFrom4([4]byte{8, 8, 8, 8}), 0)},
-			true,
-		},
-		{
-			NodeAddress{HostPort: tcp.HostPort{Hostname: "2001:0db8::ff00:0042:8329"}},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "2001:0db8::ff00:0042:8329", Port: 80}},
 			Endpoint{netip.AddrPortFrom(netip.AddrFrom16([16]byte{
-				0x20, 0x01, 0x0d, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x42, 0x83, 0x29}), 0)},
+				0x20, 0x01, 0x0d, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x42, 0x83, 0x29}), 80)},
 			true,
 		},
 		{
-			NodeAddress{HostPort: tcp.HostPort{Hostname: "some.missing.host.tendermint.com"}},
+			NodeAddress{HostPort: tcp.HostPort{Hostname: "some.missing.host.tendermint.com", Port: 80}},
 			Endpoint{},
 			false,
 		},
 
 		// Invalid addresses.
+		{NodeAddress{HostPort: tcp.HostPort{Hostname: "127.0.0.1"}}, Endpoint{}, false},
+		{NodeAddress{HostPort: tcp.HostPort{Port: 80}}, Endpoint{}, false},
+		{NodeAddress{HostPort: tcp.HostPort{Hostname: strings.Repeat("h", tcp.MaxHostnameLen+1), Port: 80}}, Endpoint{}, false},
 		{NodeAddress{}, Endpoint{}, false},
-		{NodeAddress{HostPort: tcp.HostPort{Hostname: "127.0.0.1:80"}}, Endpoint{}, false},
-		{NodeAddress{HostPort: tcp.HostPort{Hostname: "💥"}}, Endpoint{}, false},
+		{NodeAddress{HostPort: tcp.HostPort{Hostname: "127.0.0.1:80", Port: 80}}, Endpoint{}, false},
+		{NodeAddress{HostPort: tcp.HostPort{Hostname: "💥", Port: 80}}, Endpoint{}, false},
 	}
 	for _, tc := range testcases {
 		t.Run(tc.address.String(), func(t *testing.T) {

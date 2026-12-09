@@ -540,7 +540,7 @@ func TestGigaRouterCommon_PeerCountCountsEachRemoteNodeOnce(t *testing.T) {
 	dialledInOnly := atypes.GenSecretKey(rng).Public()
 	fullnode := makeKey(rng).Public()
 	router := &GigaRouterCommon{
-		poolIn:          giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
+		poolIn:          giga.NewPool[atypes.NodePublicKey, rpc.Server[giga.API]](),
 		poolInCommittee: giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 		poolOut:         giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 		validatorKey:    utils.Some(self),

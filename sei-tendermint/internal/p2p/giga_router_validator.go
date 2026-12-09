@@ -177,29 +177,19 @@ func (r *gigaValidatorRouter) publishValidatorAddr(version uint64) bool {
 	if err := r.validatorAddrs.Receive(ann); err != nil {
 		return false
 	}
-	held, ok := r.validatorAddrs.HeldVersion(ann.Key())
-	return ok && held >= version
+	held, ok := r.validatorAddrs.Get(ann.Key())
+	return ok && held.Msg().Version >= version
 }
 
-<<<<<<< HEAD
 // signValidatorAddr signs this validator's dial address announcement.
 func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
-	self := r.selfAddr.OrPanic("validator router has no self address")
-	return r.gigaSpec.ValidatorKey.OrPanic("validator router has no validator key").Sign(atypes.ValidatorAddrAnnouncement{
-		NodeKey:  r.key.Public(),
-		Version:  version,
-		HostPort: self.HostPort,
-=======
-// signValidatorAddr signs the announcement of this validator's dial address.
-func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedValidatorAddrAnnouncement {
 	self := r.selfAddr.OrPanic("validator router has no self address")
 	return r.gigaSpec.ValidatorKey.OrPanic("validator router has no validator key").Sign(atypes.ValidatorAddrAnnouncement{
 		Version: version,
 		ValidatorAddr: atypes.ValidatorAddr{
 			NodeKey:  r.key.Public(),
-			HostPort: tcp.HostPort{Hostname: self.Hostname, Port: self.Port},
+			HostPort: self.HostPort,
 		},
->>>>>>> wen/validator-discovery-main
 	})
 }
 
@@ -207,17 +197,10 @@ func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedVa
 // Self disables GetBlock: a loopback consumer always returns empty for missing
 // catch-up heights and can starve the contiguous prefix while higher gap-fills
 // keep retrying. Compare against the p2p node key (r.key.Public), not
-<<<<<<< HEAD
-// validatorKey (consensus signing key): GigaNodeAddr.Key is a
-// atypes.NodePublicKey.
-func (r *gigaValidatorRouter) runCommitteePeer(ctx context.Context, validatorKey atypes.PublicKey, addr GigaNodeAddr) error {
-	getBlock := addr.Key != r.key.Public()
-=======
 // validatorKey (consensus signing key): atypes.ValidatorAddr.NodeKey is a
-// NodePublicKey.
+// atypes.NodePublicKey.
 func (r *gigaValidatorRouter) runCommitteePeer(ctx context.Context, validatorKey atypes.PublicKey, addr atypes.ValidatorAddr) error {
 	getBlock := addr.NodeKey != r.key.Public()
->>>>>>> wen/validator-discovery-main
 	for {
 		err := r.dialAndRunConn(ctx, validatorKey, addr.NodeKey, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], _ validatorHandshake) error {
 			return r.service.RunClient(ctx, client, validatorKey, getBlock)

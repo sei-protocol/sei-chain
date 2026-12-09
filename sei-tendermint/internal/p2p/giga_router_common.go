@@ -251,22 +251,12 @@ func (r *GigaRouterCommon) validatorAddr(validator atypes.PublicKey) (atypes.Val
 	if hasConfigured {
 		// The operator pinned a persistent peer by node ID, so its address stands even when the
 		// validator announces another.
-<<<<<<< HEAD
-		if _, persistent := r.cfg.PersistentPeerIDs[tmtypes.NodeIDFromPubKey(configured.Key)]; persistent {
+		if _, persistent := r.cfg.PersistentPeerIDs[tmtypes.NodeIDFromPubKey(configured.NodeKey)]; persistent {
 			return configured, true
 		}
 	}
 	if ann, ok := r.validatorAddrs.Get(validator); ok {
-		addr := ann.Msg()
-		return GigaNodeAddr{Key: addr.NodeKey, HostPort: addr.HostPort}, true
-=======
-		if _, persistent := r.cfg.PersistentPeerIDs[giga.NodeIDOf(configured.NodeKey)]; persistent {
-			return configured, true
-		}
-	}
-	if addr, ok := r.validatorAddrs.Addr(validator); ok {
-		return atypes.ValidatorAddr{NodeKey: addr.NodeKey, HostPort: addr.HostPort}, true
->>>>>>> wen/validator-discovery-main
+		return ann.Msg().ValidatorAddr, true
 	}
 	return configured, hasConfigured
 }

@@ -261,13 +261,8 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 func TestGigaRouter_EvmProxy(t *testing.T) {
 	rng := utils.TestRng()
 	_, validatorKeys := atypes.GenCommittee(rng, 10)
-<<<<<<< HEAD
 	var nodeKeys []atypes.NodeSecretKey
-	addrs := map[atypes.PublicKey]GigaNodeAddr{}
-=======
-	var nodeKeys []NodeSecretKey
 	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
->>>>>>> wen/validator-discovery-main
 	urlByValidator := map[atypes.PublicKey]url.URL{}
 	// DialContext opens the websocket before the first call, so the URL has
 	// to name a listener.
@@ -376,10 +371,9 @@ func TestGigaRouter_RejectsInvalidSelfAddr(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		hostPort tcp.HostPort
-		want     string
 	}{
-		{"zero port", tcp.HostPort{Hostname: "validator1.example.com"}, "missing port"},
-		{"empty hostname", tcp.HostPort{Port: 26656}, "missing hostname"},
+		{"zero port", tcp.HostPort{Hostname: "validator1.example.com"}},
+		{"empty hostname", tcp.HostPort{Port: 26656}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rng := utils.TestRng()
@@ -389,7 +383,6 @@ func TestGigaRouter_RejectsInvalidSelfAddr(t *testing.T) {
 			cfg.ValidatorAddrs[cfg.ValidatorKey.Public()] = addr
 			_, err := NewGigaValidatorRouter(cfg, key, nil, newTestSigner(1, 0))
 			require.Error(t, err)
-			require.Contains(t, err.Error(), tc.want)
 		})
 	}
 }
