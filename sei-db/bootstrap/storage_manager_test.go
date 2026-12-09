@@ -402,7 +402,7 @@ func brokenBlockDBConfig(cfg *config.GigaStorageConfig) *blockstore.Config {
 
 // localStats is a receipt store holding block stats, answering a read of any other block with notFound.
 type localStats struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 	stats    map[uint64]receipttypes.BlockStats
 	notFound error
 }

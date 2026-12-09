@@ -376,11 +376,11 @@ func (m *GigaStorageManager) ReceiptDB() receiptdb.GigaReceiptStore { return m.r
 
 // ReceiptReader returns the receipt store to serve reads from: ReceiptDB, reading from the history archive the
 // block stats ReceiptDB no longer holds when an archive is configured.
-func (m *GigaStorageManager) ReceiptReader() receiptdb.ReceiptStore {
+func (m *GigaStorageManager) ReceiptReader() receiptdb.GigaReceiptStore {
 	if m.receiptDB == nil || m.archiveReader == nil {
 		return m.receiptDB
 	}
-	return &archiveReceiptStore{ReceiptStore: m.receiptDB, archive: m.archiveReader}
+	return &archiveReceiptStore{GigaReceiptStore: m.receiptDB, archive: m.archiveReader}
 }
 
 // Archive returns the history archive, or nil when no archive is configured.
@@ -480,14 +480,14 @@ func (m *GigaStorageManager) Close() error {
 // archiveReceiptStore is a receipt store that reads from a history archive the block stats its local store no
 // longer holds.
 type archiveReceiptStore struct {
-	receiptdb.ReceiptStore
+	receiptdb.GigaReceiptStore
 	archive archive.ArchivalReader
 }
 
 // GetBlockStats returns blockNumber's stats from the local store, or its gas used and base fee from the archive
 // when the local store no longer holds the block. It returns receiptdb.ErrNotFound when neither does.
 func (s *archiveReceiptStore) GetBlockStats(ctx sdk.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
-	stats, err := s.ReceiptStore.GetBlockStats(ctx, blockNumber)
+	stats, err := s.GigaReceiptStore.GetBlockStats(ctx, blockNumber)
 	if !errors.Is(err, receiptdb.ErrNotFound) {
 		return stats, err
 	}
