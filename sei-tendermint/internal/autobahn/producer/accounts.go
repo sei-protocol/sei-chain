@@ -142,8 +142,9 @@ func (m *mempool) unpinAccount(addr common.Address) {
 
 // checkAccounts refuses c when its sender's balance does not cover it on top of the sender's other
 // pending transactions, or when it breaks a limit on accounts whose balance another account's
-// transaction can move. replaced is the pending transaction c replaces, if any.
-func (m *mempoolInner) checkAccounts(c *candidate, replaced utils.Option[*pendingTx]) error {
+// transaction can move. replaced is the pending transaction c replaces, if any, and followed reports
+// whether c's sender has pending transactions at nonces after c's.
+func (m *mempoolInner) checkAccounts(c *candidate, replaced utils.Option[*pendingTx], followed bool) error {
 	sender := m.accounts[c.tx.Sender()]
 	if err := checkCoveredByBalance(sender, c, replaced); err != nil {
 		return err
@@ -151,7 +152,7 @@ func (m *mempoolInner) checkAccounts(c *candidate, replaced utils.Option[*pendin
 	if err := checkDelegatedSenderLimit(sender, c, replaced.IsPresent()); err != nil {
 		return err
 	}
-	return m.checkAuthoritiesHaveNoPendingTxs(c, replaced.IsPresent())
+	return m.checkAuthoritiesHaveNoPendingTxs(c, followed)
 }
 
 // checkCoveredByBalance refuses c when what it adds to its sender's pending cost, on top of the cost
@@ -194,15 +195,15 @@ func checkDelegatedSenderLimit(sender *account, c *candidate, replacing bool) er
 
 // checkAuthoritiesHaveNoPendingTxs refuses c when an account its authorizations name has a pending
 // transaction that may execute after c, which c could leave unpaid.
-func (m *mempoolInner) checkAuthoritiesHaveNoPendingTxs(c *candidate, replacing bool) error {
+func (m *mempoolInner) checkAuthoritiesHaveNoPendingTxs(c *candidate, followed bool) error {
 	for _, authority := range c.authorities {
 		a, ok := m.accounts[authority]
 		if !ok || a.txs == 0 {
 			continue
 		}
-		// The sender's own pending transactions precede c in nonce order, so c cannot reach them,
-		// unless c replaces one of them while the sender has others, which may follow c.
-		if authority == c.tx.Sender() && (!replacing || a.txs == 1) {
+		// The sender's pending transactions at nonces before c's execute before it, so c cannot
+		// reach them.
+		if authority == c.tx.Sender() && !followed {
 			continue
 		}
 		return fmt.Errorf("%w: %s", errAuthorityReserved, authority)

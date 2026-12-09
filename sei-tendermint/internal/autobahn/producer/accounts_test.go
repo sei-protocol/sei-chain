@@ -292,8 +292,9 @@ func TestInsertTx_LimitsASenderAuthorizingItself(t *testing.T) {
 }
 
 // A set-code replacement authorizing its own sender executes before the sender's later pending
-// transactions, which another account's transaction could then leave unpaid.
-func TestInsertTx_RefusesASelfAuthorizingReplacementWithTxsAfterIt(t *testing.T) {
+// transactions, which another account's transaction could then leave unpaid. Replacing the last one
+// leaves none after it.
+func TestInsertTx_RefusesASelfAuthorizingReplacementOnlyWithTxsAfterIt(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
@@ -305,9 +306,12 @@ func TestInsertTx_RefusesASelfAuthorizingReplacementWithTxsAfterIt(t *testing.T)
 		}
 
 		addr, nonce := app.NewAccount(rng)
-		replacement := env.genTxSpec(rng, addr, nonce)
-		replacement.AuthorityKey = app.SigningKey(addr)
-		replacement.GasPrice = 1
+		selfAuthorizing := func(nonce uint64) *txSpec {
+			tx := env.genTxSpec(rng, addr, nonce)
+			tx.AuthorityKey = app.SigningKey(addr)
+			tx.GasPrice = 1
+			return tx
+		}
 
 		env.pauseExecution()
 		if err := env.insertWant(ctx, env.genTxSpec(rng, addr, nonce), nil); err != nil {
@@ -316,7 +320,10 @@ func TestInsertTx_RefusesASelfAuthorizingReplacementWithTxsAfterIt(t *testing.T)
 		if err := env.insertWant(ctx, env.genTxSpec(rng, addr, nonce+1), nil); err != nil {
 			return err
 		}
-		return env.insertWant(ctx, replacement, errAuthorityReserved)
+		if err := env.insertWant(ctx, selfAuthorizing(nonce), errAuthorityReserved); err != nil {
+			return err
+		}
+		return env.insertWant(ctx, selfAuthorizing(nonce+1), nil)
 	}))
 }
 

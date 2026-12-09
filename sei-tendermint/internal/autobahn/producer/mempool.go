@@ -336,7 +336,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if key.nonce < r.next {
 			replaced = utils.Some(m.pendingTxs[key])
 		}
-		if err := m.checkAccounts(c, replaced); err != nil {
+		if err := m.checkAccounts(c, replaced, r.next-key.nonce > 1); err != nil {
 			return err
 		}
 
