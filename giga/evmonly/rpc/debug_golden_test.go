@@ -428,9 +428,10 @@ func (b *traceReplayBackend) contextFor(block abevm.BlockRef) (evmonly.BlockCont
 	if !ok {
 		return evmonly.BlockContext{}, fmt.Errorf("block %d was not replayed", block.Height)
 	}
-	if block.UnixNano != blockCtx.UnixNano || block.ParentHash != blockCtx.ParentHash || block.BaseFee.Cmp(blockCtx.BaseFee) != 0 {
+	fee, hasFee := block.BaseFee.Get()
+	if block.UnixNano != blockCtx.UnixNano || block.ParentHash != blockCtx.ParentHash || !hasFee || fee.Cmp(blockCtx.BaseFee) != 0 {
 		return evmonly.BlockContext{}, fmt.Errorf("block %d (time %d, parent %s, base fee %s) differs from the block replayed (time %d, parent %s, base fee %s)",
-			block.Height, block.UnixNano, block.ParentHash, block.BaseFee, blockCtx.UnixNano, blockCtx.ParentHash, blockCtx.BaseFee)
+			block.Height, block.UnixNano, block.ParentHash, fee, blockCtx.UnixNano, blockCtx.ParentHash, blockCtx.BaseFee)
 	}
 	return blockCtx, nil
 }

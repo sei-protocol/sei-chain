@@ -31,6 +31,9 @@ var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local
 // In the second case the lane may still have received the call.
 var ErrLaneUnavailable = errors.New("the sender's lane is unavailable")
 
+// ErrMissingBaseFee indicates that an execution context has no base fee.
+var ErrMissingBaseFee = errors.New("missing base fee")
+
 // ErrPruned indicates that requested data is outside retained history.
 var ErrPruned = types.ErrPruned
 
@@ -89,8 +92,8 @@ type BlockRef struct {
 	// UnixNano is the block time in Unix nanoseconds.
 	UnixNano   uint64
 	ParentHash common.Hash
-	// BaseFee is the base fee the block ran at.
-	BaseFee *big.Int
+	// BaseFee is the base fee the block ran at, or None when absent.
+	BaseFee utils.Option[*big.Int]
 	// PrevRandao is the PREVRANDAO the block executed with.
 	PrevRandao common.Hash
 }
@@ -145,9 +148,9 @@ type EvmBlock struct {
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.
-// A nil baseFee means zero; an invalid base fee or transaction fee returns false.
+// The base fee is required; an invalid base fee or transaction fee returns false.
 func (tx EvmTx) EffectiveGasTip(baseFee *big.Int) (uint256.Int, bool) {
-	if baseFee != nil && baseFee.Sign() < 0 {
+	if baseFee.Sign() < 0 {
 		return uint256.Int{}, false
 	}
 	tip, err := tx.tx.EffectiveGasTip(baseFee)

@@ -18,6 +18,9 @@ func CheckStatelessRules(view gigatypes.EVMStateView, chainConfig *params.ChainC
 	if err := validateSupportedTx(p.Transaction()); err != nil {
 		return err
 	}
+	if err := validateBlockContext(chainConfig, blockCtx); err != nil {
+		return err
+	}
 	msg, err := transactionToPreparedMessage(p, blockCtx.BaseFee)
 	if err != nil {
 		return err

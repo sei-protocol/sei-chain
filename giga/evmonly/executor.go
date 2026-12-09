@@ -392,7 +392,7 @@ func (e *Executor) executeBlockSequential(ctx context.Context, req OrderedBlock,
 	stateDB.SetEVM(evm)
 
 	gasPool := core.NewGasPool(req.Context.GasLimit)
-	baseFee := cloneOptionalBig(req.Context.BaseFee)
+	baseFee := new(big.Int).Set(req.Context.BaseFee)
 
 	result, err := e.acquireBlockResult(ctx, len(req.Txs))
 	if err != nil {
@@ -599,9 +599,7 @@ func transactionToPreparedMessage(p abevm.EvmTx, baseFee *big.Int) (*core.Messag
 		BlobHashes:            tx.BlobHashes(),
 		BlobGasFeeCap:         blobGasFeeCap,
 	}
-	if baseFee != nil {
-		msg.GasPrice = uint256.MustFromBig(EffectiveGasPrice(tx, baseFee))
-	}
+	msg.GasPrice = uint256.MustFromBig(EffectiveGasPrice(tx, baseFee))
 	return msg, nil
 }
 
@@ -615,7 +613,7 @@ type HistoryReader interface {
 // history answers only the parent.
 func EVMBlockContext(ctx BlockContext, history HistoryReader) vm.BlockContext {
 	prevRandao := ctx.PrevRandao
-	baseFee := cloneOptionalBig(ctx.BaseFee)
+	baseFee := new(big.Int).Set(ctx.BaseFee)
 	blobBaseFee := cloneOptionalBig(ctx.BlobBaseFee)
 	return vm.BlockContext{
 		CanTransfer: core.CanTransfer,
@@ -745,7 +743,7 @@ func validateBlockContext(chainConfig *params.ChainConfig, ctx BlockContext) err
 		return errPreCancunBlock
 	}
 	if ctx.BaseFee == nil {
-		return errMissingBaseFee
+		return abevm.ErrMissingBaseFee
 	}
 	if ctx.BlobBaseFee == nil {
 		return errMissingBlobBaseFee
@@ -753,15 +751,12 @@ func validateBlockContext(chainConfig *params.ChainConfig, ctx BlockContext) err
 	return nil
 }
 
-// EffectiveGasPrice is what a transaction actually pays per gas at this base
-// fee. Exported because admission has to price on the same quantity block
-// validity does; comparing tx.GasPrice() instead admits a dynamic-fee tx on its
-// fee cap, and the executor then refuses it fatally.
+// EffectiveGasPrice returns the transaction's effective gas price at the required baseFee.
 func EffectiveGasPrice(tx *ethtypes.Transaction, baseFee *big.Int) *big.Int {
-	if baseFee == nil {
-		return tx.GasPrice()
-	}
 	if tx.Type() == ethtypes.DynamicFeeTxType || tx.Type() == ethtypes.BlobTxType || tx.Type() == ethtypes.SetCodeTxType {
+		// Admission has to price on the same quantity block validity does; comparing
+		// tx.GasPrice() instead admits a dynamic-fee tx on its fee cap, and the executor
+		// then refuses it fatally.
 		return new(big.Int).Add(baseFee, tx.EffectiveGasTipValue(baseFee))
 	}
 	return tx.GasPrice()
@@ -771,7 +766,6 @@ var (
 	errInsufficientGasPrice = fmt.Errorf("insufficient gas price")
 	errInvalidBlockGasLimit = fmt.Errorf("block gas limit must be non-zero")
 	errPreCancunBlock       = fmt.Errorf("pre-Cancun blocks are not supported")
-	errMissingBaseFee       = fmt.Errorf("missing base fee")
 	errMissingBlobBaseFee   = fmt.Errorf("missing blob base fee")
 	errUnsupportedBlobTx    = fmt.Errorf("blob transactions require block-level blob gas accounting")
 )

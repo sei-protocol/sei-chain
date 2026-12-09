@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -138,8 +140,8 @@ func TestMemoryReceiptStoreComputesBlockStats(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	hash1, hash2 := common.Hash{1}, common.Hash{2}
 	records := []receipttypes.ReceiptRecord{
-		{TxHash: hash1, Receipt: &evmtypes.Receipt{TxHashHex: hash1.Hex(), BlockNumber: 5, GasUsed: 10}, Reward: big.NewInt(100)},
-		{TxHash: hash2, Receipt: &evmtypes.Receipt{TxHashHex: hash2.Hex(), BlockNumber: 5, GasUsed: 20}, Reward: big.NewInt(300)},
+		{TxHash: hash1, Receipt: &evmtypes.Receipt{TxHashHex: hash1.Hex(), BlockNumber: 5, GasUsed: 10}, Reward: utils.Some(big.NewInt(100))},
+		{TxHash: hash2, Receipt: &evmtypes.Receipt{TxHashHex: hash2.Hex(), BlockNumber: 5, GasUsed: 20}, Reward: utils.Some(big.NewInt(300))},
 	}
 	receiptCtx := newReceiptContext(t.Context(), 5)
 	require.NoError(t, store.SetReceipts(receiptCtx, records))

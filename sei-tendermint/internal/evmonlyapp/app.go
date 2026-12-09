@@ -254,7 +254,7 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 			return nil, fmt.Errorf("EVM-only block height %d does not follow committed height %d", height, state.committed.height)
 		}
 		baseFee := state.committed.baseFees[1]
-		if block.BaseFee == nil || block.BaseFee.Cmp(baseFee.ToBig()) != 0 {
+		if block.BaseFee.Cmp(baseFee.ToBig()) != 0 {
 			return nil, fmt.Errorf("EVM-only block %d executed at base fee %v, not its scheduled %s", height, block.BaseFee, &baseFee)
 		}
 		epochChanges, err := a.epochRegistry.Changes(atypes.RoadHeight(block.Number), func() (map[atypes.PublicKey]uint64, error) {
@@ -990,11 +990,15 @@ func (a *evmOnlyApplication) pastExecutionContext(action string, block abevm.Blo
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
 	}
+	blockCtx, err := a.traceBlockContext(number, block)
+	if err != nil {
+		return nil, nil, evmonly.BlockContext{}, err
+	}
 	view, err := a.evmStateAt(int64(number)) //nolint:gosec // G115: blockNumber bounds number to int64.
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
 	}
-	return executor, view, a.traceBlockContext(number, block), nil
+	return executor, view, blockCtx, nil
 }
 
 // recoverPastExecution turns a panic of a read-only execution against view, such as a read of a height

@@ -102,7 +102,7 @@ func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
 		TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
 			BlockNumber: 9, TransactionIndex: 0, GasUsed: 21_000, CumulativeGasUsed: 21_000, EffectiveGasPrice: 7,
 		},
-		Reward: big.NewInt(7),
+		Reward: utils.Some(big.NewInt(7)),
 	}}))
 	// Block 10 replays the transaction twice and records no stats, so fee history recomputes
 	// it from the block body.

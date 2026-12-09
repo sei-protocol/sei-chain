@@ -24,7 +24,11 @@ func (a *evmOnlyApplication) EvmBlockContext(block abevm.BlockRef, state vm.Stat
 	if err != nil {
 		return vm.BlockContext{}, err
 	}
-	return evmonly.EVMBlockContext(a.traceBlockContext(number, block), state), nil
+	blockCtx, err := a.traceBlockContext(number, block)
+	if err != nil {
+		return vm.BlockContext{}, err
+	}
+	return evmonly.EVMBlockContext(blockCtx, state), nil
 }
 
 // EvmStateAt returns the committed state after height, or the latest committed state for
@@ -45,18 +49,26 @@ func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.B
 	if number == 0 {
 		return nil, errTraceGenesis
 	}
+	blockCtx, err := a.traceBlockContext(number, block)
+	if err != nil {
+		return nil, err
+	}
 	parent := int64(number - 1) //nolint:gosec // G115: blockNumber bounds number to int64.
-	req := evmonly.BlockRequest{Context: a.traceBlockContext(number, block), Txs: txs, TxsOrdered: true}
+	req := evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true}
 	return a.openTraceState(parent, func(executor *evmonly.Executor, view gigatypes.StateView) (vm.SeiStateDB, error) {
 		return executor.ReplayState(ctx, view, req)
 	})
 }
 
-// traceBlockContext returns the context block executed at, at its base fee. The block hash, which
-// only stamps receipts, is left zero.
-func (a *evmOnlyApplication) traceBlockContext(number uint64, block abevm.BlockRef) evmonly.BlockContext {
+// traceBlockContext returns the historical execution context, or ErrMissingBaseFee when no fee is recorded.
+func (a *evmOnlyApplication) traceBlockContext(number uint64, block abevm.BlockRef) (evmonly.BlockContext, error) {
+	baseFee, ok := block.BaseFee.Get()
+	if !ok {
+		return evmonly.BlockContext{}, abevm.ErrMissingBaseFee
+	}
 	// The gas limit is fixed at InitChain, so the committed one is every block's.
-	return a.blockContext(number, block.UnixNano, a.EvmGasLimit(), block.BaseFee, block.PrevRandao, block.ParentHash, common.Hash{})
+	// The block hash only stamps receipts, so replay leaves it zero.
+	return a.blockContext(number, block.UnixNano, a.EvmGasLimit(), baseFee, block.PrevRandao, block.ParentHash, common.Hash{}), nil
 }
 
 // openTraceState opens the committed EVM state after height, or the latest committed state when

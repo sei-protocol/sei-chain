@@ -174,11 +174,15 @@ func (b *traceBackend) ethBlock(ctx context.Context, block *abevm.EvmBlock) (*et
 // tracedBlockRef returns the execution context of block, a block ethBlock served.
 func tracedBlockRef(block *ethtypes.Block) abevm.BlockRef {
 	header := block.Header()
+	baseFee := utils.None[*big.Int]()
+	if header.BaseFee != nil {
+		baseFee = utils.Some(header.BaseFee)
+	}
 	return abevm.BlockRef{
 		Height:     atypes.RoadHeight(header.Number.Uint64()),
 		UnixNano:   header.Nonce.Uint64(),
 		ParentHash: header.ParentHash,
-		BaseFee:    header.BaseFee,
+		BaseFee:    baseFee,
 		PrevRandao: header.MixDigest,
 	}
 }

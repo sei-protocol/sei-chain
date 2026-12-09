@@ -64,7 +64,7 @@ func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecor
 	if txResult.Err != nil {
 		stored.VmError = txResult.Err.Error()
 	}
-	var reward *big.Int
+	reward := utils.None[*big.Int]()
 	if ethReceipt.EffectiveGasPrice != nil {
 		reward = PriorityFee(ethReceipt.EffectiveGasPrice, block.context.BaseFee)
 	}
@@ -114,15 +114,11 @@ func newReceiptContext(ctx context.Context, blockHeight int64) sdk.Context {
 	return sdk.NewContext(nil, tmproto.Header{Height: blockHeight}, false).WithContext(ctx)
 }
 
-// PriorityFee returns effectiveGasPrice less baseFee, a nil baseFee counting as zero, or nil when
-// effectiveGasPrice is below baseFee.
-func PriorityFee(effectiveGasPrice, baseFee *big.Int) *big.Int {
-	fee := new(big.Int).Set(effectiveGasPrice)
-	if baseFee != nil {
-		fee.Sub(fee, baseFee)
-	}
+// PriorityFee returns effectiveGasPrice minus baseFee, or None when the price is below it.
+func PriorityFee(effectiveGasPrice, baseFee *big.Int) utils.Option[*big.Int] {
+	fee := new(big.Int).Sub(effectiveGasPrice, baseFee)
 	if fee.Sign() < 0 {
-		return nil
+		return utils.None[*big.Int]()
 	}
-	return fee
+	return utils.Some(fee)
 }

@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
@@ -11,7 +13,7 @@ import (
 
 func rewardRecord(gasUsed uint64, reward int64) receipttypes.ReceiptRecord {
 	r := &types.Receipt{GasUsed: gasUsed}
-	return receipttypes.ReceiptRecord{Receipt: r, Reward: big.NewInt(reward)}
+	return receipttypes.ReceiptRecord{Receipt: r, Reward: utils.Some(big.NewInt(reward))}
 }
 
 func noRewardRecord(gasUsed uint64) receipttypes.ReceiptRecord {
@@ -49,6 +51,19 @@ func TestComputeBlockStatsNoRewardEligibleRecords(t *testing.T) {
 	require.Equal(t, uint32(2), stats.TxCount)
 	require.Equal(t, uint64(0), stats.RewardGasUsed)
 	require.Empty(t, stats.RewardPercentiles)
+}
+
+func TestComputeBlockStatsIncludesAnEligibleZeroReward(t *testing.T) {
+	stats := ComputeBlockStats([]receipttypes.ReceiptRecord{
+		rewardRecord(10, 0),
+		noRewardRecord(20),
+	}, []float64{50})
+
+	require.Equal(t, uint64(30), stats.TotalGasUsed)
+	require.Equal(t, uint64(10), stats.RewardGasUsed)
+	reward, ok := stats.RewardAt(50)
+	require.True(t, ok)
+	require.Zero(t, reward)
 }
 
 func TestComputeBlockStatsSkipsNilReceipts(t *testing.T) {

@@ -24,6 +24,10 @@ func (e *Executor) ViewState(view gigatypes.EVMStateView) vm.SeiStateDB {
 // applying canonical ordering unless TxsOrdered is true. The caller owns the result and
 // must keep view open while using it; Error reports the first failed read, even after a revert.
 func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView, req BlockRequest) (vm.SeiStateDB, error) {
+	prepared, err := e.PrepareBlock(req)
+	if err != nil {
+		return nil, err
+	}
 	source, reads := e.recordingReader(view)
 	begin, err := e.runBlockStart(req.Context, source, true)
 	if err != nil {
@@ -35,10 +39,6 @@ func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView,
 	if len(req.Txs) == 0 {
 		return replayed, nil
 	}
-	prepared, err := e.PrepareBlock(req)
-	if err != nil {
-		return nil, err
-	}
 	ordered := prepared.orderTxs(source)
 	chainConfig := e.chainConfig(ordered.Context)
 	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(ordered.Context, started), stateDB, chainConfig, vm.Config{}, e.customContracts)
@@ -47,7 +47,7 @@ func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView,
 	stop := context.AfterFunc(ctx, evm.Cancel)
 	defer stop()
 	gasPool := core.NewGasPool(ordered.Context.GasLimit)
-	baseFee := cloneOptionalBig(ordered.Context.BaseFee)
+	baseFee := new(big.Int).Set(ordered.Context.BaseFee)
 	for txIndex, p := range ordered.Txs {
 		if err := ctx.Err(); err != nil {
 			return nil, err

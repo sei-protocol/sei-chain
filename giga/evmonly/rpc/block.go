@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/bitutil"
@@ -208,7 +207,7 @@ func (api *blockAPI) fetchBlock(ctx context.Context, height utils.Option[int64])
 // holds, carries only its number and a zero base fee.
 func (api *blockAPI) executionBlockAt(ctx context.Context, height int64) (abevm.BlockRef, error) {
 	if height == 0 {
-		return abevm.BlockRef{BaseFee: new(big.Int)}, nil
+		return abevm.BlockRef{BaseFee: utils.Some(new(big.Int))}, nil
 	}
 	block, err := api.fetchBlock(ctx, utils.Some(height))
 	if err != nil {
@@ -238,7 +237,7 @@ func executionBlockRef(ctx context.Context, backend Backend, store receiptdb.Gig
 		Height:     block.Height,
 		UnixNano:   unixNano,
 		ParentHash: block.ParentHash,
-		BaseFee:    baseFee,
+		BaseFee:    utils.Some(baseFee),
 		PrevRandao: evmonly.PrevRandao(block.Time),
 	}, nil
 }
@@ -249,15 +248,7 @@ func executionHeader(ctx context.Context, backend Backend, store receiptdb.GigaR
 	if err != nil {
 		return nil, err
 	}
-	return &ethtypes.Header{
-		ParentHash: ref.ParentHash,
-		Number:     new(big.Int).SetUint64(uint64(ref.Height)),
-		GasLimit:   backend.EvmGasLimit(),
-		Time:       ref.UnixNano / uint64(time.Second),
-		Difficulty: new(big.Int),
-		BaseFee:    ref.BaseFee,
-		MixDigest:  ref.PrevRandao,
-	}, nil
+	return abevm.EVMBlockHeader(ref, backend.EvmGasLimit(), 0, ethtypes.Bloom{}), nil
 }
 
 // encodeBlock renders block as an eth_getBlockBy* response.
@@ -353,20 +344,20 @@ func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64
 		"number":           (*hexutil.Big)(new(big.Int).SetUint64(uint64(block.Height))),
 		"hash":             block.Hash,
 		"parentHash":       block.ParentHash,
-		"nonce":            ethtypes.BlockNonce{}, // inapplicable to Sei
+		"nonce":            header.Nonce, // inapplicable to Sei
 		"mixHash":          header.MixDigest,
-		"sha3Uncles":       ethtypes.EmptyUncleHash, // inapplicable to Sei
+		"sha3Uncles":       header.UncleHash, // inapplicable to Sei
 		"logsBloom":        logsBloom,
-		"stateRoot":        common.Hash{},
-		"miner":            common.Address{},
-		"difficulty":       (*hexutil.Big)(big.NewInt(0)), // inapplicable to Sei
-		"extraData":        hexutil.Bytes{},               // inapplicable to Sei
+		"stateRoot":        header.Root,
+		"miner":            header.Coinbase,
+		"difficulty":       (*hexutil.Big)(header.Difficulty), // inapplicable to Sei
+		"extraData":        hexutil.Bytes{},                   // inapplicable to Sei
 		"gasLimit":         hexutil.Uint64(header.GasLimit),
 		"gasUsed":          hexutil.Uint64(gasUsed),
 		"timestamp":        hexutil.Uint64(header.Time),
 		"milliTimestamp":   hexutil.Uint64(block.Time.UnixMilli()), //nolint:gosec // G115: block timestamps are positive.
-		"transactionsRoot": common.Hash{},
-		"receiptsRoot":     common.Hash{},
+		"transactionsRoot": header.TxHash,
+		"receiptsRoot":     header.ReceiptHash,
 		"baseFeePerGas":    (*hexutil.Big)(header.BaseFee),
 	}
 }

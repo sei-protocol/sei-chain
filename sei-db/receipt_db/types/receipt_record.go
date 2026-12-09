@@ -5,6 +5,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -17,9 +18,9 @@ type ReceiptRecord struct {
 	// when the location is unknown.
 	TxOffset uint32
 	TxLength uint32
-	// Reward is this tx's priority fee (EffectiveGasPrice - base fee), or nil to exclude it from
+	// Reward is this tx's priority fee (EffectiveGasPrice - base fee), or None to exclude it from
 	// the block's reward aggregates.
-	Reward *big.Int
+	Reward utils.Option[*big.Int]
 }
 
 // MarshaledReceipt returns ReceiptBytes when set, and otherwise marshals Receipt.

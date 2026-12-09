@@ -624,7 +624,7 @@ func TestExecutorRequiresBaseFeeAfterLondon(t *testing.T) {
 		Txs:     []abevm.RawTx{rawTx},
 	})
 
-	require.ErrorIs(t, err, errMissingBaseFee)
+	require.ErrorIs(t, err, abevm.ErrMissingBaseFee)
 	require.Nil(t, result)
 	require.Equal(t, big.NewInt(0), state.GetBalance(recipient))
 }

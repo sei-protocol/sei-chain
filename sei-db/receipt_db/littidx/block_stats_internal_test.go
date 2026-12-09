@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
@@ -23,7 +25,7 @@ func TestLittGetBlockStatsWriteRead(t *testing.T) {
 
 	ctx := newTestCtxAtHeight(1)
 	require.NoError(t, s.SetReceipts(ctx, []receipttypes.ReceiptRecord{
-		{TxHash: txHash1, Receipt: r1, Reward: big.NewInt(100)},
+		{TxHash: txHash1, Receipt: r1, Reward: utils.Some(big.NewInt(100))},
 		{TxHash: txHash2, Receipt: r2}, // no Reward: excluded from the percentile walk
 	}))
 	requireReceiptVersion(t, s, 1)

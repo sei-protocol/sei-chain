@@ -112,7 +112,7 @@ func TestBlockHeightOverflow(t *testing.T) {
 	require.Nil(t, encoded)
 	require.EqualError(t, err, wantErr)
 
-	tx, err := api.rpcTransaction(t.Context(), block, 0, 1, nil, nil)
+	tx, err := api.rpcTransaction(t.Context(), block, 0, 1, new(big.Int), nil)
 	require.Nil(t, tx)
 	require.EqualError(t, err, wantErr)
 

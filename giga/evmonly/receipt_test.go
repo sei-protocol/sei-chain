@@ -7,6 +7,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -77,20 +79,20 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 	require.Equal(t, []string{topic.Hex()}, stored.Logs[0].Topics)
 	require.Equal(t, []byte{7}, stored.Logs[0].Data)
 	require.Equal(t, uint32(0), stored.Logs[0].Index)
-	// With no base fee, the reward is the whole effective gas price.
-	require.Equal(t, big.NewInt(9), records[0].Reward)
+	// With a zero base fee, the reward is the whole effective gas price.
+	require.Equal(t, utils.Some(big.NewInt(9)), records[0].Reward)
 }
 
-// A record's reward is the effective gas price above the block's base fee, and nil for a
+// A record's reward is the effective gas price above the block's base fee, and None for a
 // transaction priced below it.
 func TestReceiptRecordsRewardThePriorityFee(t *testing.T) {
 	for name, tc := range map[string]struct {
 		baseFee *big.Int
-		want    *big.Int
+		want    utils.Option[*big.Int]
 	}{
-		"above the base fee": {baseFee: big.NewInt(4), want: big.NewInt(5)},
-		"at the base fee":    {baseFee: big.NewInt(9), want: big.NewInt(0)},
-		"below the base fee": {baseFee: big.NewInt(10), want: nil},
+		"above the base fee": {baseFee: big.NewInt(4), want: utils.Some(big.NewInt(5))},
+		"at the base fee":    {baseFee: big.NewInt(9), want: utils.Some(big.NewInt(0))},
+		"below the base fee": {baseFee: big.NewInt(10), want: utils.None[*big.Int]()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			txHash := common.Hash{1}
@@ -105,12 +107,17 @@ func TestReceiptRecordsRewardThePriorityFee(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Len(t, records, 1)
-			require.Equal(t, tc.want.String(), records[0].Reward.String())
+			want, wantPresent := tc.want.Get()
+			got, present := records[0].Reward.Get()
+			require.Equal(t, wantPresent, present)
+			if present {
+				require.Zero(t, want.Cmp(got))
+			}
 		})
 	}
 }
 
-func TestReceiptRecordsLeaveRewardNilWithoutAnEffectiveGasPrice(t *testing.T) {
+func TestReceiptRecordsLeaveRewardAbsentWithoutAnEffectiveGasPrice(t *testing.T) {
 	txHash := common.Hash{1}
 	ethReceipt := &ethtypes.Receipt{TxHash: txHash, GasUsed: 1}
 	result := &BlockResult{
@@ -121,7 +128,7 @@ func TestReceiptRecordsLeaveRewardNilWithoutAnEffectiveGasPrice(t *testing.T) {
 	records, err := receiptRecords(finalizeReceiptTestBlock(t, 1, result))
 	require.NoError(t, err)
 	require.Len(t, records, 1)
-	require.Nil(t, records[0].Reward)
+	require.False(t, records[0].Reward.IsPresent())
 }
 
 func TestReceiptRecordsRejectInvalidStatus(t *testing.T) {
@@ -220,7 +227,7 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 
 func finalizeReceiptTestBlock(t *testing.T, number uint64, result *BlockResult) finalizedBlock {
 	t.Helper()
-	input := OrderedBlock{Context: BlockContext{Number: number}}
+	input := OrderedBlock{Context: BlockContext{Number: number, BaseFee: new(big.Int)}}
 	for i, tx := range result.Txs {
 		input.Txs = append(input.Txs, abevm.TestEvmTx(ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: uint64(i)}), tx.Sender))
 	}

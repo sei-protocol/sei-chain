@@ -91,11 +91,11 @@ func TestEvmTxEffectiveGasTipInvalid(t *testing.T) {
 	}
 }
 
-func TestEvmTxEffectiveGasTipNilBaseFee(t *testing.T) {
+func TestEvmTxEffectiveGasTipZeroBaseFee(t *testing.T) {
 	tx := TestEvmTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{
 		GasFeeCap: big.NewInt(12), GasTipCap: big.NewInt(3),
 	}), common.Address{})
-	tip, ok := tx.EffectiveGasTip(nil)
+	tip, ok := tx.EffectiveGasTip(new(big.Int))
 	require.True(t, ok)
 	require.Equal(t, *uint256.NewInt(3), tip)
 }

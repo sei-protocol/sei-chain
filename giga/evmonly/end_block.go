@@ -118,7 +118,7 @@ func endBlockContext(block BlockContext, chainID *big.Int) precompiles.BlockCont
 		Number:       block.Number,
 		UnixNano:     block.UnixNano,
 		ChainID:      cloneOptionalBig(chainID),
-		BaseFee:      cloneOptionalBig(block.BaseFee),
+		BaseFee:      new(big.Int).Set(block.BaseFee),
 		BlobBaseFee:  cloneOptionalBig(block.BlobBaseFee),
 		Coinbase:     block.Coinbase,
 		PrevRandao:   block.PrevRandao,

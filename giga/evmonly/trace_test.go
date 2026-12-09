@@ -143,6 +143,18 @@ func TestReplayStateRefusesAnInvalidBlockContext(t *testing.T) {
 	require.ErrorIs(t, err, errInvalidBlockGasLimit)
 }
 
+func TestReplayStateRequiresBaseFeeForAnEmptyPrefix(t *testing.T) {
+	view := NewMemoryStore(NewMemoryState()).OpenView()
+	defer view.Close()
+	block := blockContext(big.NewInt(testChainID))
+	block.BaseFee = nil
+
+	state, err := NewExecutor(Config{}).ReplayState(t.Context(), view, BlockRequest{Context: block})
+
+	require.ErrorIs(t, err, abevm.ErrMissingBaseFee)
+	require.Nil(t, state)
+}
+
 // TestReplayStateStopsATransactionWhenCanceled cancels a replay while a transaction whose gas alone
 // would never stop it is running, and checks the replay ends with the cancellation.
 func TestReplayStateStopsATransactionWhenCanceled(t *testing.T) {
@@ -204,7 +216,7 @@ func (v *failingReadView) GetStorage(addr gigatypes.Address, key gigatypes.Hash)
 func TestReplayStateReportsAFailedReadOfTheStateUnderIt(t *testing.T) {
 	view := &failingReadView{StateView: NewMemoryStore(NewMemoryState()).OpenView()}
 	defer view.Close()
-	replayed, err := NewExecutor(Config{}).ReplayState(t.Context(), view, BlockRequest{})
+	replayed, err := NewExecutor(Config{}).ReplayState(t.Context(), view, BlockRequest{Context: blockContext(big.NewInt(testChainID))})
 	require.NoError(t, err)
 	require.NoError(t, replayed.Error())
 

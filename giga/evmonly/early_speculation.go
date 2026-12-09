@@ -365,7 +365,7 @@ func sameBlockContext(a BlockContext, b BlockContext) bool {
 	return a.Number == b.Number && a.UnixNano == b.UnixNano && a.GasLimit == b.GasLimit &&
 		a.Coinbase == b.Coinbase && a.ParentHash == b.ParentHash && a.BlockHash == b.BlockHash &&
 		a.PrevRandao == b.PrevRandao && sameOptionalBig(a.ChainID, b.ChainID) &&
-		sameOptionalBig(a.BaseFee, b.BaseFee) && sameOptionalBig(a.BlobBaseFee, b.BlobBaseFee)
+		a.BaseFee.Cmp(b.BaseFee) == 0 && sameOptionalBig(a.BlobBaseFee, b.BlobBaseFee)
 }
 
 // sameOptionalBig reports whether a and b hold the same value, treating nil as its own value.

@@ -29,8 +29,8 @@ func ComputeBlockStats(records []receipttypes.ReceiptRecord, percentiles []float
 		}
 		stats.TotalGasUsed += r.Receipt.GasUsed
 		stats.TxCount++
-		if r.Reward != nil {
-			entries = append(entries, rewardEntry{reward: r.Reward, gasUsed: r.Receipt.GasUsed})
+		if reward, ok := r.Reward.Get(); ok {
+			entries = append(entries, rewardEntry{reward: reward, gasUsed: r.Receipt.GasUsed})
 			stats.RewardGasUsed += r.Receipt.GasUsed
 		}
 	}

@@ -172,7 +172,7 @@ func setBlockReceipt(t *testing.T, store receiptdb.GigaReceiptStore, blockNumber
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash:  txHash,
 		Receipt: &evmtypes.Receipt{TxHashHex: "0x", BlockNumber: blockNumber, GasUsed: gasUsed},
-		Reward:  big.NewInt(reward),
+		Reward:  utils.Some(big.NewInt(reward)),
 	}}))
 }
 
@@ -191,7 +191,7 @@ func TestGasPriceEscalatesWithCongestion(t *testing.T) {
 	// plus the median priority fee, which is above the margin here so the escalation is what's
 	// under test.
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(500)},
+		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: utils.Some(big.NewInt(500))},
 	}))
 	api := &infoAPI{backend: testGasPriceBackend(1000, 100), store: store}
 
@@ -207,7 +207,7 @@ func TestGasPriceAddsTheMedianToTheBaseFeeNotTheFloor(t *testing.T) {
 	// gasLimit 1000, TotalGasUsed 900 -> congested; the base fee (0) plus the one included tx's
 	// priority fee (2000) clears the margin (1100) over the MinGasPrice floor (1000).
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(2000)},
+		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: utils.Some(big.NewInt(2000))},
 	}))
 	backend := testGasPriceBackend(1000, 1000)
 	backend.nextBaseFee = func() *big.Int { return new(big.Int) }
@@ -225,7 +225,7 @@ func TestGasPriceFallsBackWhenTheMedianIsBelowTheMargin(t *testing.T) {
 	// gasLimit 1000, TotalGasUsed 900 -> congested, but the base fee (100) plus the one included
 	// tx's priority fee (5) is below the floor's 10% margin (110).
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(5)},
+		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: utils.Some(big.NewInt(5))},
 	}))
 	api := &infoAPI{backend: testGasPriceBackend(1000, 100), store: store}
 
@@ -241,7 +241,7 @@ func TestGasPriceCongestionNeverAnswersBelowTheMargin(t *testing.T) {
 	// gasLimit 1000, TotalGasUsed 900 -> congested; the base fee (1000) plus the one included tx's
 	// priority fee (99) is one below the floor's own 10% margin (1100).
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(99)},
+		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: utils.Some(big.NewInt(99))},
 	}))
 	api := &infoAPI{backend: testGasPriceBackend(1000, 1000), store: store}
 
@@ -256,7 +256,7 @@ func TestGasPriceNotCongestedAtExactlyTheThreshold(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	// gasLimit 1000, TotalGasUsed 800 -> exactly 80%, not > the threshold.
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 800}, Reward: big.NewInt(500)},
+		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 800}, Reward: utils.Some(big.NewInt(500))},
 	}))
 	api := &infoAPI{backend: testGasPriceBackend(1000, 1_000_000_000), store: store}
 
@@ -290,7 +290,7 @@ func TestMaxPriorityFeePerGas(t *testing.T) {
 			records: []receipttypes.ReceiptRecord{{
 				TxHash:  [32]byte{1},
 				Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 800},
-				Reward:  big.NewInt(500),
+				Reward:  utils.Some(big.NewInt(500)),
 			}},
 			want: defaultPriorityFeePerGas,
 		},
@@ -299,7 +299,7 @@ func TestMaxPriorityFeePerGas(t *testing.T) {
 			records: []receipttypes.ReceiptRecord{{
 				TxHash:  [32]byte{1},
 				Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900},
-				Reward:  big.NewInt(500),
+				Reward:  utils.Some(big.NewInt(500)),
 			}},
 			want: 500,
 		},
@@ -331,7 +331,7 @@ func TestMaxPriorityFeePerGasRecomputesUnstoredMedian(t *testing.T) {
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash:  [32]byte{1},
 		Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900, EffectiveGasPrice: 500},
-		Reward:  big.NewInt(500),
+		Reward:  utils.Some(big.NewInt(500)),
 	}}))
 	api := &infoAPI{
 		backend: testInfoBackend(1000, 1),
@@ -578,7 +578,7 @@ func TestFeeHistoryRecomputesViaBlockReadWhenSupported(t *testing.T) {
 	require.NoError(t, baseStore.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash:  tx.Hash(),
 		Receipt: receiptRecord,
-		Reward:  big.NewInt(999),
+		Reward:  utils.Some(big.NewInt(999)),
 	}}))
 	store := stubBlockReceiptsStore{
 		GigaReceiptStore: baseStore,
@@ -604,7 +604,7 @@ func TestFeeHistoryRecomputesAnUncachedPercentileFromReceipts(t *testing.T) {
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash:  tx.Hash(),
 		Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 999},
-		Reward:  big.NewInt(999),
+		Reward:  utils.Some(big.NewInt(999)),
 	}}))
 	backend := testInfoBackend(1000, 1_000_000_000)
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -627,7 +627,7 @@ func TestFeeHistoryRecomputesRewardsAboveTheBaseFee(t *testing.T) {
 	require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{{
 		TxHash:  tx.Hash(),
 		Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 999},
-		Reward:  big.NewInt(599),
+		Reward:  utils.Some(big.NewInt(599)),
 	}}))
 	backend := testInfoBackend(1000, 1)
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -649,8 +649,8 @@ func TestFeeHistoryRecomputesWholeRowWhenOnePercentileIsUncached(t *testing.T) {
 	tx1, raw1 := testSignedTransactionWithNonce(t, 0)
 	tx2, raw2 := testSignedTransactionWithNonce(t, 1)
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: tx1.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx1.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 100}, Reward: big.NewInt(100)},
-		{TxHash: tx2.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx2.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 300}, Reward: big.NewInt(300)},
+		{TxHash: tx1.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx1.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 100}, Reward: utils.Some(big.NewInt(100))},
+		{TxHash: tx2.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx2.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 300}, Reward: utils.Some(big.NewInt(300))},
 	}))
 	backend := testInfoBackend(1000, 1_000_000_000)
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {

@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -147,7 +149,7 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 	})
 
 	t.Run("past block call", func(t *testing.T) {
-		block := BlockRef{Height: 5, UnixNano: 123_000_000_456, ParentHash: common.Hash{9}, BaseFee: big.NewInt(10), PrevRandao: common.Hash{7}}
+		block := BlockRef{Height: 5, UnixNano: 123_000_000_456, ParentHash: common.Hash{9}, BaseFee: utils.Some(big.NewInt(10)), PrevRandao: common.Hash{7}}
 
 		// Test: EvmCallAt.
 		got, err := evm.EvmCallAt(t.Context(), msg, block, testOverrides)

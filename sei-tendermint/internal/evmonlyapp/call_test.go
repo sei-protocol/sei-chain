@@ -386,7 +386,7 @@ func TestEVMOnlyApplicationDerivesPrevRandaoFromTheFullBlockTime(t *testing.T) {
 		block := abevm.BlockRef{
 			Height:     1,
 			UnixNano:   uint64(first.Time.Unix()) * uint64(time.Second), //nolint:gosec // G115: test times are positive.
-			BaseFee:    big.NewInt(evmOnlyGenesisMinFeePerGas),
+			BaseFee:    utils.Some(big.NewInt(evmOnlyGenesisMinFeePerGas)),
 			PrevRandao: firstPrevRandao,
 		}
 		result, err := app.EvmCallAt(t.Context(), callMessage(sender, &recorder), block, abevm.CallOverrides{})

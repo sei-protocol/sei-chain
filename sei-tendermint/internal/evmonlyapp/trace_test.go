@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rpc"
@@ -22,8 +24,48 @@ func traceTestHeader(height int64, parentHash common.Hash) abevm.BlockRef {
 		Height:     atypes.RoadHeight(height),
 		UnixNano:   uint64(evmOnlyTestBlockTime(height).Unix()) * uint64(time.Second), //nolint:gosec // G115: test times are positive.
 		ParentHash: parentHash,
-		BaseFee:    big.NewInt(evmOnlyGenesisMinFeePerGas),
+		BaseFee:    utils.Some(big.NewInt(evmOnlyGenesisMinFeePerGas)),
 		PrevRandao: evmonly.PrevRandao(evmOnlyTestBlockTime(height)),
+	}
+}
+
+func TestEVMOnlyApplicationRequiresHistoricalBaseFee(t *testing.T) {
+	app := newUndoLogEVMOnlyTestApp(t)
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
+	block := traceTestHeader(1, common.Hash{})
+	block.BaseFee = utils.None[*big.Int]()
+	recipient := common.Address{1}
+	msg := callMessage(common.Address{}, &recipient)
+
+	for name, query := range map[string]func() error{
+		"block context": func() error {
+			_, err := app.EvmBlockContext(block, nil)
+			return err
+		},
+		"transaction prefix": func() error {
+			_, err := app.EvmStateBeforeTx(t.Context(), block, nil)
+			return err
+		},
+		"call": func() error {
+			_, err := app.EvmCallAt(t.Context(), msg, block, abevm.CallOverrides{})
+			return err
+		},
+		"gas estimate": func() error {
+			_, _, err := app.EvmEstimateGasAt(t.Context(), msg, msg.GasLimit, block, abevm.CallOverrides{})
+			return err
+		},
+		"gas estimate after calls": func() error {
+			_, _, err := app.EvmEstimateGasAfterCallsAt(t.Context(), nil, msg, msg.GasLimit, block, abevm.CallOverrides{})
+			return err
+		},
+		"access list": func() error {
+			_, _, err := app.EvmCreateAccessListAt(t.Context(), msg, block)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, query(), abevm.ErrMissingBaseFee)
+		})
 	}
 }
 
@@ -109,7 +151,7 @@ func TestEVMOnlyApplicationRebuildsABlockContext(t *testing.T) {
 	require.Equal(t, header.UnixNano, got.SeiTimeNano)
 	require.Equal(t, uint64(30_000_000), got.GasLimit)
 	require.Equal(t, evmonly.FeeCollectorAddress, got.Coinbase)
-	require.Equal(t, header.BaseFee, got.BaseFee)
+	require.Equal(t, header.BaseFee.OrPanic("base fee"), got.BaseFee)
 	require.Equal(t, header.PrevRandao, *got.Random)
 	require.Equal(t, first.Hash, got.GetHash(1))
 	require.Equal(t, common.Hash{}, got.GetHash(0))
