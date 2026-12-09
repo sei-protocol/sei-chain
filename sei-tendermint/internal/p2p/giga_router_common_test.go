@@ -1401,7 +1401,7 @@ func TestGigaRouterCommon_RetainReadsAnchorAtRetain(t *testing.T) {
 			return utils.IgnoreCancel(router.runPerCommitteeMember(ctx, false, func(ctx context.Context, validator atypes.PublicKey, addr atypes.ValidatorAddr) error {
 				dialed <- addr
 				if addr.HostPort.Hostname == "a1.example" {
-					// Runs while the pass stops this session, after the pass has read the Anchor.
+					// Stores the Anchor that drops a. The lane must not restart a's dial on a2 after this.
 					<-ctx.Done()
 					epochs.store(testEpoch(2, map[atypes.PublicKey]uint64{x.Public(): 1}))
 					if testReceive(validatorAddrs, epochs.state, annX) != nil {

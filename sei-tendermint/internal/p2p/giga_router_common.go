@@ -310,7 +310,7 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 					s.SpawnNamed(lane.Validator.String(), func() error {
 						defer close(done)
 						defer cancel()
-						return r.runCommitteeMember(laneCtx, lane, tasks...)
+						return r.runCommitteeMember(laneCtx, lane, currentCommitteeOnly, tasks...)
 					})
 				}
 			}
@@ -325,14 +325,22 @@ func (r *GigaRouterCommon) runPerCommitteeMember(ctx context.Context, currentCom
 	})
 }
 
-// runCommitteeMember runs tasks for lane until ctx is canceled, restarting
-// tasks when the member's dial address changes and pacing restarts by
-// DialInterval.
-func (r *GigaRouterCommon) runCommitteeMember(ctx context.Context, lane atypes.LaneID, tasks ...committeeMemberTask) error {
+// runCommitteeMember runs tasks for lane until ctx is canceled or lane leaves the
+// served epochs, restarting tasks when the member's dial address changes and
+// pacing restarts by DialInterval.
+func (r *GigaRouterCommon) runCommitteeMember(ctx context.Context, lane atypes.LaneID, currentCommitteeOnly bool, tasks ...committeeMemberTask) error {
 	addrSub := r.validatorAddrs.Subscribe()
 	var nextStart time.Time
 	unaddressedLogged := false
+	// The pass cancels ctx when lane leaves, but only after it observes the
+	// Anchor change. Checking membership here stops a dial in that gap.
+	inEpochs := func() bool {
+		return hasLane(memberEpochs(r.data.Anchor().Load(), currentCommitteeOnly), lane)
+	}
 	for ctx.Err() == nil {
+		if !inEpochs() {
+			return nil
+		}
 		addr, ok := r.validatorAddr(lane.Validator)
 		if !ok {
 			if !unaddressedLogged {
@@ -350,6 +358,9 @@ func (r *GigaRouterCommon) runCommitteeMember(ctx context.Context, lane atypes.L
 		unaddressedLogged = false
 		if err := utils.SleepUntil(ctx, nextStart); err != nil {
 			return utils.IgnoreCancel(err)
+		}
+		if !inEpochs() {
+			return nil
 		}
 		// Re-read the address after sleeping so rapid flips settle on the latest one.
 		addr, ok = r.validatorAddr(lane.Validator)
