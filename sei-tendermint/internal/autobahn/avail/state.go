@@ -342,6 +342,9 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 	// From here we don't care if block belongs to the applied epoch.
 	// This is a valid simplification: we need to keep around lanes for both epochs anyway.
 	for inner, ctrl := range s.inner.Lock() {
+		// Perfect synchronization with epoch changes is unnecessary: the queue may
+		// already exceed the new capacity when an epoch transition lowers the limit.
+		laneBufferCap := types.LaneHeight(inner.applied().Params().LaneBufferCap())
 		if err := ctrl.WaitUntil(ctx, func() bool {
 			ls, ok := inner.lanes[lane]
 			// Block not needed any more.
@@ -349,7 +352,7 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 				return true
 			}
 			// No capacity, or not needed yet.
-			if n > ls.blocks.next || n >= ls.blocks.first+types.LaneHeight(inner.applied().Params().LaneBufferCap()) {
+			if n > ls.blocks.next || n >= ls.blocks.first+laneBufferCap {
 				return false
 			}
 			// Extends the persisted chain. We tolerate equivocating lane producer,
