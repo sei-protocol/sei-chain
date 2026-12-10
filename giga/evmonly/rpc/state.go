@@ -111,7 +111,7 @@ func stateHeight(ctx context.Context, backend Backend, store receiptdb.GigaRecei
 	}
 	head := committedHead(ctx, backend)
 	if height > head {
-		return 0, false, fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, height, head)
+		return 0, false, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, height, head))
 	}
 	return height, false, nil
 }

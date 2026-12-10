@@ -210,7 +210,7 @@ func (api *infoAPI) resolveEndHeight(ctx context.Context, lastBlock ethrpc.Block
 		return earliestRetainedHeight(api.backend, api.store), nil
 	}
 	if int64(lastBlock) > current {
-		return 0, rpcerr.ResourceUnavailable(fmt.Errorf("requested last block %d is not yet available; latest is %d", lastBlock, current))
+		return 0, rpcerr.InvalidParams(fmt.Errorf("requested last block %d is not yet available; latest is %d", lastBlock, current))
 	}
 	return int64(lastBlock), nil
 }
