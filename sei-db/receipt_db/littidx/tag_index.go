@@ -28,9 +28,10 @@ import (
 // criteria dimensions, then point-reads only the matching receipts from litt
 // by the tx hash carried in the key. The kind byte keeps the address and each
 // topic position in disjoint keyspaces (criteria are positional).
-// firstLogIndex is the receipt's block-wide first log index, stored so reads
-// can number logs without decoding the receipts before it. Pruning a block
-// range is a single range tombstone (see deleteIndexRange).
+// firstLogIndex is the receipt's block-wide first log index. Reads do not use
+// it, since each log's index is stored in its receipt; it stays in the key so
+// existing indexes keep their layout. Pruning a block range is a single range
+// tombstone (see deleteIndexRange).
 const (
 	littTagKeyPrefix = 't'
 
@@ -46,9 +47,12 @@ const (
 	littTagKeyMaxLen = 1 + blockNumLen + 1 + littTopicTagLen + littTagSuffixLen
 )
 
-// littTagRef is what a tag scan recovers per candidate transaction: the
-// receipt's block-wide first log index and the tx hash to look it up in litt.
+// littTagRef is what a tag scan recovers per candidate transaction: the tx
+// hash to look it up in litt.
 type littTagRef struct {
+	// firstLogIndex is decoded from the key and not used by reads, which take
+	// each log's index from its receipt. It stays in the key for compatibility
+	// with existing indexes.
 	firstLogIndex uint32
 	txHash        common.Hash
 }
