@@ -103,3 +103,67 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, logs)
 }
+
+// TestGetLogsLittIdxRefusesBlocksBeforeFirstWrite writes a production littidx store whose first
+// block is above the chain's first, as when receipts are enabled on an existing home, and checks
+// that eth_getLogs refuses an earlier block instead of answering it as empty.
+func TestGetLogsLittIdxRefusesBlocksBeforeFirstWrite(t *testing.T) {
+	storeKey := storetypes.NewKVStoreKey("evm")
+	tkey := storetypes.NewTransientStoreKey("evm_transient")
+	ctx := testutil.DefaultContext(storeKey, tkey)
+	cfg := dbconfig.DefaultReceiptStoreConfig()
+	cfg.Backend = "littidx"
+	cfg.DBDirectory = t.TempDir()
+	cfg.KeepRecent = 0
+	cfg.AsyncWriteBuffer = 0
+	store, err := littidx.NewReceiptStore(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	const first, head = 4, 6
+	for h := int64(first); h <= head; h++ {
+		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(h), nil))
+	}
+
+	api := &filterAPI{backend: filterFixtureBackend(t, head), store: store}
+	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(2), ToBlock: big.NewInt(2)})
+	require.ErrorIs(t, err, errLogRangePruned)
+
+	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(first), ToBlock: big.NewInt(head)})
+	require.NoError(t, err)
+	require.Empty(t, logs)
+}
+
+// TestGetLogsLittIdxRefusesRollbackTarget verifies that after a littidx store is rolled back below its first
+// written block, eth_getLogs refuses the rollback target, which the store never held.
+func TestGetLogsLittIdxRefusesRollbackTarget(t *testing.T) {
+	storeKey := storetypes.NewKVStoreKey("evm")
+	tkey := storetypes.NewTransientStoreKey("evm_transient")
+	ctx := testutil.DefaultContext(storeKey, tkey)
+	cfg := dbconfig.DefaultReceiptStoreConfig()
+	cfg.Backend = "littidx"
+	cfg.DBDirectory = t.TempDir()
+	cfg.KeepRecent = 0
+	cfg.AsyncWriteBuffer = 0
+	store, err := littidx.NewReceiptStore(cfg)
+	require.NoError(t, err)
+	for h := int64(4); h <= 6; h++ {
+		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(h), nil))
+	}
+	require.NoError(t, store.Close())
+
+	const target = 2
+	require.NoError(t, littidx.PruneAfter(cfg, target))
+	store, err = littidx.NewReceiptStore(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(target+1), nil))
+
+	api := &filterAPI{backend: filterFixtureBackend(t, target+1), store: store}
+	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(target), ToBlock: big.NewInt(target)})
+	require.ErrorIs(t, err, errLogRangePruned)
+
+	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(target + 1), ToBlock: big.NewInt(target + 1)})
+	require.NoError(t, err)
+	require.Empty(t, logs)
+}

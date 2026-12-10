@@ -221,7 +221,8 @@ func NewReceiptStore(config dbconfig.ReceiptStoreConfig, storeKey sdk.StoreKey) 
 	if err != nil {
 		return nil, fmt.Errorf("open the litt receipt store: %w", err)
 	}
-	logger.Info("Opened the receipt store", "elapsed", time.Since(start))
+	logger.Info("Opened the receipt store", "elapsed", time.Since(start),
+		"earliest", store.EarliestVersion(), "latest", store.LatestVersion())
 	return store, nil
 }
 
@@ -611,6 +612,10 @@ func (s *littReceiptStore) writeReceipts(
 		written = append(written, blockWritten...)
 	}
 
+	historyStart, err := s.stageHistoryStart(batch, blockNumbers[0])
+	if err != nil {
+		return nil, err
+	}
 	maxBlock := blockNumbers[len(blockNumbers)-1]
 	newLatest := s.stagedVersion.Load()
 	if int64(maxBlock) > newLatest { //nolint:gosec // block heights fit within int64
@@ -628,10 +633,12 @@ func (s *littReceiptStore) writeReceipts(
 		if err := batch.Commit(dbtypes.WriteOptions{}); err != nil {
 			return nil, err
 		}
+		s.publishHistoryStart(historyStart)
 		s.stagedVersion.Store(newLatest)
 		s.latestVersion.Store(newLatest)
 		return written, nil
 	}
+	s.publishHistoryStart(historyStart)
 	s.stagedVersion.Store(newLatest)
 	committing = true
 	done := make(chan struct{})
@@ -658,6 +665,27 @@ func (s *littReceiptStore) awaitIndexCommit() error {
 		s.commitDone = nil
 	}
 	return s.writeFailure()
+}
+
+// stageHistoryStart stages firstBlock as the retention floor when the store records no block and
+// no floor yet, and returns the floor it staged. The caller holds writeMu.
+func (s *littReceiptStore) stageHistoryStart(batch dbtypes.Batch, firstBlock uint64) (tmutils.Option[int64], error) {
+	if s.stagedVersion.Load() > 0 || s.earliestVersion.Load() > 0 {
+		return tmutils.None[int64](), nil
+	}
+	// A store first written above the chain's first block, such as one enabled on an existing home
+	// or state synced, holds nothing below this write.
+	if err := batch.Set(receiptEarliestVersionKey, encodeBlockNumber(firstBlock)); err != nil {
+		return tmutils.None[int64](), err
+	}
+	return tmutils.Some(int64(firstBlock)), nil //nolint:gosec // block heights fit within int64
+}
+
+// publishHistoryStart makes a retention floor stageHistoryStart staged visible to readers.
+func (s *littReceiptStore) publishHistoryStart(floor tmutils.Option[int64]) {
+	if f, ok := floor.Get(); ok {
+		s.earliestVersion.Store(f)
+	}
 }
 
 // writeBlock appends one block's value to LittDB and stages its tag keys and base-fee-aware stats.
