@@ -102,7 +102,7 @@ func EVMOnlyChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
 // evm_alloc of fc as the one an EVM-only chain started with at initialHeight. Intended for use in
 // tests only.
 func EVMOnlyGenesisAllocRowForTesting(fc *config.AutobahnFileConfig, initialHeight int64) (string, []byte, []byte) {
-	accounts, _ := fc.EVMGenesisAlloc().Get()
+	accounts := fc.EVMGenesisAlloc()
 	return evmonlyapp.GenesisAllocRowForTesting(evmonlyapp.GenesisAlloc{InitialHeight: initialHeight, Accounts: accounts})
 }
 

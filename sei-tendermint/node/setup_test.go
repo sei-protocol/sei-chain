@@ -74,7 +74,7 @@ func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *con
 		PersistentStateDir: t.TempDir(),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         testEVMChainID,
-		EVMAlloc:           utils.Some(map[common.Address]config.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))}),
+		EVMAlloc:           map[common.Address]config.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
 	}
 }
 

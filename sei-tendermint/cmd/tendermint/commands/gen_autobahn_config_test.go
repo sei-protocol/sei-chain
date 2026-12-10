@@ -196,8 +196,7 @@ func genFundedAlloc(t *testing.T) string {
 func TestGenAutobahnConfigPreinstallsFullWhenTheAllocFunds(t *testing.T) {
 	cfg, err := runGenAutobahnConfig(t, genNodeDir(t, "node0", ""), "--evm-alloc", genFundedAlloc(t))
 	require.NoError(t, err)
-	alloc, ok := cfg.EVMAlloc.Get()
-	require.True(t, ok)
+	alloc := cfg.EVMAlloc
 
 	full, err := preinstalls.Accounts(preinstalls.Full, big.NewInt(713700))
 	require.NoError(t, err)
@@ -215,8 +214,7 @@ func TestGenAutobahnConfigPreinstallsFullWhenTheAllocFunds(t *testing.T) {
 func TestGenAutobahnConfigPreinstallsNoneKeepsTheAllocAlone(t *testing.T) {
 	cfg, err := runGenAutobahnConfig(t, genNodeDir(t, "node0", ""), "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None)
 	require.NoError(t, err)
-	alloc, ok := cfg.EVMAlloc.Get()
-	require.True(t, ok)
+	alloc := cfg.EVMAlloc
 	require.Len(t, alloc, 1)
 }
 

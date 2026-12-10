@@ -82,7 +82,7 @@ func (s EVMGenesisStake) validate() error {
 // evm_governance. The chain's first block writes Params and every validator's
 // evm_stake into state, so later edits to them have no effect. A node refuses
 // to start when staking would refuse that genesis or leave a validator
-// unbonded, or when evm_alloc is set and does not pay a validator's
+// unbonded, or when evm_alloc does not pay a validator's
 // self-delegation.
 type EVMStaking struct {
 	// Params are staking's genesis params. Absent ⇒ the staking precompile's
@@ -264,28 +264,24 @@ type AutobahnFileConfig struct {
 	// refuses to start without one, or with one that funds no account.
 	// Set it only in a new chain's genesis and identically on every node; a
 	// node refuses to resume a chain that started with any other alloc.
-	EVMAlloc utils.Option[map[common.Address]EVMGenesisAccount] `json:"evm_alloc,omitzero"`
+	EVMAlloc map[common.Address]EVMGenesisAccount `json:"evm_alloc,omitempty"`
 	// EVMChainID is the EIP-155 chain ID the EVM-only executor signs and
 	// serves. Required, and identical on every node; a node refuses to resume
 	// a chain that ran on any other ID.
 	EVMChainID uint64 `json:"evm_chain_id"`
 }
 
-// EVMGenesisAlloc returns the accounts EVMAlloc sets, or None when it is absent.
-func (fc *AutobahnFileConfig) EVMGenesisAlloc() utils.Option[map[common.Address]evmonly.GenesisAccount] {
-	alloc, ok := fc.EVMAlloc.Get()
-	if !ok {
-		return utils.None[map[common.Address]evmonly.GenesisAccount]()
-	}
-	accounts := make(map[common.Address]evmonly.GenesisAccount, len(alloc))
-	for addr, account := range alloc {
+// EVMGenesisAlloc returns the accounts EVMAlloc sets.
+func (fc *AutobahnFileConfig) EVMGenesisAlloc() map[common.Address]evmonly.GenesisAccount {
+	accounts := make(map[common.Address]evmonly.GenesisAccount, len(fc.EVMAlloc))
+	for addr, account := range fc.EVMAlloc {
 		genesis := evmonly.GenesisAccount{Nonce: uint64(account.Nonce), Code: account.Code, Storage: account.Storage}
 		if balance, ok := account.Balance.Get(); ok {
 			genesis.Balance = new(uint256.Int).Set((*uint256.Int)(&balance))
 		}
 		accounts[addr] = genesis
 	}
-	return utils.Some(accounts)
+	return accounts
 }
 
 // EVMGenesisAccount is an evm_alloc entry: an account's balance, nonce, code

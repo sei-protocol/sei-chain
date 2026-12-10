@@ -36,7 +36,7 @@ const (
 )
 
 // testEVMAlloc is the evm_alloc the test chain starts with.
-var testEVMAlloc = utils.Some(map[common.Address]tmcfg.EVMGenesisAccount{{0xf1}: {Balance: utils.Some(hexutil.U256(*uint256.NewInt(1)))}})
+var testEVMAlloc = map[common.Address]tmcfg.EVMGenesisAccount{{0xf1}: {Balance: utils.Some(hexutil.U256(*uint256.NewInt(1)))}}
 
 var errStopped = errors.New("stopped by the test")
 

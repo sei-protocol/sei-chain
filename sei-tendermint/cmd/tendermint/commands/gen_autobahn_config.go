@@ -143,7 +143,7 @@ Output is written to the file specified by --output.`,
 			if err != nil {
 				return err
 			}
-			cfg.EVMAlloc = utils.Some(alloc)
+			cfg.EVMAlloc = alloc
 			if err := cfg.Validate(); err != nil {
 				return fmt.Errorf("generated config: %w", err)
 			}
