@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -110,7 +112,7 @@ func openStandaloneStateDB(t *testing.T, cfg *config.GigaStorageConfig) *giga.St
 func commitStateBlocks(t *testing.T, stateDB *giga.StateDB, from byte, through byte) {
 	t.Helper()
 	for block := from; block <= through; block++ {
-		require.NoError(t, stateDB.CommitStateChanges(int64(block), evmBlock(block, block)))
+		require.NoError(t, stateDB.CommitStateChanges(abevm.EvmHeight(block), evmBlock(block, block)))
 	}
 }
 
@@ -135,7 +137,7 @@ func snapshotLiveStateDBAt(t *testing.T, stateDB *giga.StateDB, height byte) {
 	require.NoError(t, liveFlatKV(stateDB).FlushSnapshots())
 	liveFlatKV(stateDB).SetCheckpointScheduler(controller.NewCheckpointScheduler(
 		config.CheckpointConfig{BlockInterval: 1}))
-	require.NoError(t, stateDB.CommitStateChanges(int64(height), evmBlock(height, height)))
+	require.NoError(t, stateDB.CommitStateChanges(abevm.EvmHeight(height), evmBlock(height, height)))
 	require.NoError(t, liveFlatKV(stateDB).FlushSnapshots())
 }
 
@@ -209,7 +211,7 @@ func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) 
 			},
 		}}
 		//nolint:gosec // small test heights
-		require.NoError(t, receiptDB.SetReceipts(ctx.WithBlockHeight(int64(block)), records))
+		require.NoError(t, receiptDB.SetReceipts(ctx.Context(), abevm.EvmHeight(int64(block)), utils.None[*big.Int](), records))
 	}
 }
 
@@ -242,8 +244,8 @@ func recordStateHash(hashes *[][32]byte) func(context.Context, int64, *lthash.Bl
 }
 
 // recordBUDHash returns a BUD hasher report function that appends each block's BUD hash to hashes.
-func recordBUDHash(hashes *[][32]byte) func(context.Context, uint64, [32]byte) error {
-	return func(_ context.Context, _ uint64, budHash [32]byte) error {
+func recordBUDHash(hashes *[][32]byte) func(context.Context, abevm.EvmHeight, [32]byte) error {
+	return func(_ context.Context, _ abevm.EvmHeight, budHash [32]byte) error {
 		*hashes = append(*hashes, budHash)
 		return nil
 	}
@@ -273,7 +275,7 @@ func appendAppHashes(t *testing.T, cfg *config.GigaStorageConfig, stateHashes []
 	var previous [32]byte
 	for i, stateHash := range stateHashes {
 		height := uint64(i) + 1 //nolint:gosec // small test heights
-		record := apphash.NewAppHashData(appHashConfig.ChainID, height, testBlockHash(height), stateHash,
+		record := apphash.NewAppHashData(appHashConfig.ChainID, abevm.EvmHeight(height), testBlockHash(height), stateHash,
 			apphash.BUDHash(budHashes[i]), noReceipts, previous)
 		records = append(records, record)
 		previous = record.AppHash()

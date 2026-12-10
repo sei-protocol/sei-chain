@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 
@@ -74,7 +76,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			nodeInfo.Network = genDoc.ChainID
 			e := Endpoint{AddrPort: cfg.addr}
 			app := newTestApp(genDoc.AppState)
-			proxyApp := abevm.NewProxy(app)
+			proxyApp := abapp.NewProxy(app)
 			// In giga mode the CometBFT handshaker is skipped; the executor
 			// calls InitChain itself on fresh start.
 			dir := t.TempDir()
@@ -99,7 +101,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			}
 			signer := newTestSigner(proxyApp.EvmChainID(), 0)
 			executor := newTestExecutor(&commonCfg, genDoc, blockStore, signer)
-			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+			dataState, err := BuildDataState(&commonCfg, blockStore, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 			if err != nil {
 				return fmt.Errorf("BuildDataState[%v]: %w", i, err)
 			}
@@ -191,23 +193,23 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			// eth_subscribe("newHeads"). It must reach the committed height,
 			// and the block it names must be readable via BlockByNumber.
 			executed, err := executors[i].ExecutedBlocks().Wait(ctx, func(w atypes.ExecutedBlocks) bool {
-				return int64(w.Latest().Height) >= committed
+				return w.Latest().Height >= committed
 			})
 			if err != nil {
 				return fmt.Errorf("executor[%v].ExecutedBlocks().Wait(): %w", i, err)
 			}
-			_, err = gr.BlockByNumber(ctx, utils.Some(utils.Clamp[int64](executed.Latest().Height)))
+			_, err = gr.BlockByNumber(ctx, utils.Some(utils.Clamp[abevm.EvmHeight](executed.Latest().Height)))
 			if err != nil {
 				return fmt.Errorf("router[%v].BlockByNumber(executed=%v): %w", i, executed.Latest().Height, err)
 			}
 			// Covers GigaRouter.BlockByNumber — the accessor used by the
 			// EVM-only RPC backend. Fetch the last committed block and verify its height and hash.
-			found, err := gr.BlockByNumber(ctx, utils.Some(committed))
+			found, err := gr.BlockByNumber(ctx, utils.Some(abevm.EvmHeight(committed)))
 			if err != nil {
 				return fmt.Errorf("router[%v].BlockByNumber(%v): %w", i, committed, err)
 			}
 			rb := found.OrPanic("committed block")
-			if err := utils.TestDiff(atypes.RoadHeight(committed), rb.Height); err != nil { //nolint:gosec // committed is positive.
+			if err := utils.TestDiff(abevm.EvmHeight(committed), rb.Height); err != nil { //nolint:gosec // committed is positive.
 				return fmt.Errorf("router[%v].BlockByNumber(%v) height: %w", i, committed, err)
 			}
 			if rb.Hash == (common.Hash{}) {
@@ -234,7 +236,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 		// directly — internal same-package access.
 		giga0 := gigas[0]
 		latest := apps[0].LastBlockHeight()
-		for h := int64(1); h <= latest; h++ {
+		for h := abevm.EvmHeight(1); h <= abevm.EvmHeight(latest); h++ {
 			gbn := atypes.RoadHeight(h) //nolint:gosec // h is positive
 			gb, err := giga0.data.RoadBlock(ctx, gbn)
 			if err != nil {
@@ -301,11 +303,11 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		DialInterval:       time.Second,
 		ValidatorAddrs:     addrs,
 		PersistentStateDir: dir,
-		App:                abevm.NewProxy(app),
+		App:                abapp.NewProxy(app),
 		AppHashBuilder:     newPublishingAppHashBuilder(),
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
-	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	dataState, err := BuildDataState(&commonCfg, blockStore, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 
 	router, err := NewGigaValidatorRouter(&GigaValidatorConfig{

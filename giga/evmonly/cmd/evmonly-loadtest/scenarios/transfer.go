@@ -37,7 +37,7 @@ func NewTransferWorkload(cfg Config, state State) (*TransferWorkload, error) {
 	}, nil
 }
 
-func (w *TransferWorkload) BuildBlock(ctx context.Context, number uint64) (evmonly.BlockRequest, error) {
+func (w *TransferWorkload) BuildBlock(ctx context.Context, number abevm.EvmHeight) (evmonly.BlockRequest, error) {
 	txs := make([]abevm.RawTx, w.cfg.TxsPerBlock)
 	base := senderRangeBase(w.cfg, number, &w.accountCursor)
 	for i := 0; i < w.cfg.TxsPerBlock; i++ {
@@ -50,7 +50,7 @@ func (w *TransferWorkload) BuildBlock(ctx context.Context, number uint64) (evmon
 		slot := w.cfg.senderFor(accountIndex)
 		senderIndex, nonce := slot.account, slot.nonce
 		if w.cfg.SameSender {
-			senderIndex = number
+			senderIndex = uint64(number)
 			nonce = uint64(i) //nolint:gosec // i is bounded by txsPerBlock.
 		}
 		recipient := w.Recipient(number, i, accountIndex)
@@ -86,7 +86,7 @@ func (w *TransferWorkload) buildTransferTx(accountIndex, nonce uint64, recipient
 	return raw, sender, nil
 }
 
-func (w *TransferWorkload) Recipient(blockNumber uint64, txIndex int, accountIndex uint64) common.Address {
+func (w *TransferWorkload) Recipient(blockNumber abevm.EvmHeight, txIndex int, accountIndex uint64) common.Address {
 	return workloadRecipient(w.cfg, w.pool, w.conflictParticipants, "sei-evmonly-loadtest-recipient", "sei-evmonly-loadtest-conflict-recipient", blockNumber, txIndex, accountIndex)
 }
 

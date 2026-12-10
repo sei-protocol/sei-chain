@@ -1,7 +1,6 @@
 package evm
 
 import (
-	"errors"
 	"fmt"
 	"math/big"
 	"testing"
@@ -14,43 +13,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
-
-type evmCheckApp struct {
-	Application
-	check func(EvmTx) (CheckTxResp, error)
-}
-
-func (a *evmCheckApp) EvmChainID() uint64 { return 1 }
-
-func (a *evmCheckApp) CheckTx(tx EvmTx) (CheckTxResp, error) { return a.check(tx) }
-
-func TestEVMCheckTx(t *testing.T) {
-	t.Run("accepted", func(t *testing.T) {
-		want := CheckTxResp{GasEstimated: 21_000, CommittedNonce: 3}
-		raw := signedProxyTestTx(0)
-		app := NewProxy(&evmCheckApp{check: func(tx EvmTx) (CheckTxResp, error) {
-			require.Equal(t, raw.Hash(), tx.Hash())
-			return want, nil
-		}})
-		decoded := utils.OrPanic1(newTestSigner(1, 0).ParseTx(utils.OrPanic1(raw.MarshalBinary())))
-		got, err := app.CheckTx(decoded.EvmTx())
-		require.NoError(t, err)
-		require.Equal(t, want, got)
-	})
-	t.Run("rejected", func(t *testing.T) {
-		cause := errors.New("invalid transaction")
-		app := NewProxy(&evmCheckApp{check: func(EvmTx) (CheckTxResp, error) { return CheckTxResp{}, cause }})
-		_, err := app.CheckTx(utils.OrPanic1(newTestSigner(1, 0).ParseTx(utils.OrPanic1(signedProxyTestTx(0).MarshalBinary()))).EvmTx())
-		require.ErrorIs(t, err, ErrTxRejected)
-		require.ErrorIs(t, err, cause)
-	})
-	t.Run("panic propagates", func(t *testing.T) {
-		app := NewProxy(&evmCheckApp{check: func(EvmTx) (CheckTxResp, error) { panic("store failure") }})
-		require.Panics(t, func() {
-			_, _ = app.CheckTx(utils.OrPanic1(newTestSigner(1, 0).ParseTx(utils.OrPanic1(signedProxyTestTx(0).MarshalBinary()))).EvmTx())
-		})
-	})
-}
 
 func TestParseTxRejectsMalformedInput(t *testing.T) {
 	_, err := newTestSigner(1, 0).ParseTx([]byte{1})
@@ -205,6 +167,6 @@ func BenchmarkParseTxs(b *testing.B) {
 	}
 }
 
-func newTestSigner(chainID uint64, workers int) *Signer {
-	return NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID ChainID, workers int) *Signer {
+	return NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }

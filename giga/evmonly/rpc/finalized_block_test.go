@@ -42,7 +42,7 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 			require.NoError(t, err)
 			defer result.Release()
 			require.True(t, result.Txs[0].Rejected)
-			block := &abevm.EvmBlock{Height: 1, Hash: blockCtx.BlockHash, Time: time.Unix(0, int64(blockCtx.UnixNano))}
+			block := &abevm.EvmBlock{Height: 1, Hash: blockCtx.BlockHash, Timestamp: time.Unix(0, int64(blockCtx.UnixNano))}
 			byHash := map[common.Hash]abevm.RawTx{first.Hash(): rawFirst, second.Hash(): rawSecond, rejected.Hash(): rawRejected}
 			hashes, err := receipts.GetBlockTxHashes(1)
 			require.NoError(t, err)

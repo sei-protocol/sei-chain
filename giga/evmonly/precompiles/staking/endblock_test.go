@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -34,7 +36,7 @@ func TestAValidatorOutrankedLeavesTheSetAndUnbonds(t *testing.T) {
 	v2 := h.validator(val2)
 	require.Equal(t, statusUnbonding, v2.status)
 	require.Equal(t, h.time-second+testParams.UnbondingTime, v2.unbondingTime)
-	require.Equal(t, h.number-1, v2.unbondingHeight)
+	require.Equal(t, abevm.EvmHeight(h.number-1), v2.unbondingHeight)
 	h.requireInvariants(alice)
 
 	h.advance(testParams.UnbondingTime - 2*second)
@@ -157,7 +159,7 @@ func TestARedelegationFromAnUnbondingValidatorEndsWithIt(t *testing.T) {
 	require.NoError(t, h.redelegate(alice, val2, val1, sei(5)))
 	e := h.store().redelegationQueue().entry(0)
 	require.Equal(t, v2.unbondingTime, h.store().Uint64(at(e, queueCompletionTime), queueCompletionTime.offset))
-	require.Equal(t, v2.unbondingHeight, h.store().Uint64(at(e, redelegationQueueCreationHeight), redelegationQueueCreationHeight.offset))
+	require.Equal(t, uint64(v2.unbondingHeight), h.store().Uint64(at(e, redelegationQueueCreationHeight), redelegationQueueCreationHeight.offset))
 	h.requireInvariants(alice, bob)
 }
 

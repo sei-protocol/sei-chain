@@ -95,7 +95,7 @@ func signedArchiveTestTx(t *testing.T, key *ecdsa.PrivateKey, nonce uint64, to *
 		Value:    big.NewInt(1),
 		Data:     data,
 	})
-	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evmOnlyTestChainID)), key)
+	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(evmOnlyTestChainID.ToBig()), key)
 	require.NoError(t, err)
 	raw, err := signed.MarshalBinary()
 	require.NoError(t, err)
@@ -106,7 +106,7 @@ func signedArchiveTestTx(t *testing.T, key *ecdsa.PrivateKey, nonce uint64, to *
 func awaitArchive(t *testing.T, app *evmOnlyApplication, block uint64) {
 	t.Helper()
 	require.NoError(t, app.AwaitCommits())
-	require.Eventually(t, func() bool { return app.storage.Archive().LatestBlock() >= block },
+	require.Eventually(t, func() bool { return app.storage.Archive().LatestBlock() >= abevm.EvmHeight(block) },
 		30*time.Second, 50*time.Millisecond, "the archive holds block %d", block)
 }
 
@@ -147,23 +147,23 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 	awaitArchive(t, app, 3)
 
 	for height := int64(1); height <= 2; height++ {
-		_, err := app.localNonceAt(sender, height)
+		_, err := app.localNonceAt(sender, abevm.EvmHeight(height))
 		require.ErrorIs(t, err, abevm.ErrPruned, "the node no longer holds block %d", height)
 		want := after[height]
 
-		nonce, err := app.EvmNonceAt(sender, height)
+		nonce, err := app.EvmNonceAt(sender, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.senderNonce, nonce, "sender nonce after block %d", height)
-		balance, err := app.EvmBalanceAt(sender, height)
+		balance, err := app.EvmBalanceAt(sender, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.senderBalance, balance, "sender balance after block %d", height)
-		balance, err = app.EvmBalanceAt(recipient, height)
+		balance, err = app.EvmBalanceAt(recipient, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.recipientBalance, balance, "recipient balance after block %d", height)
-		code, err := app.EvmCodeAt(contract, height)
+		code, err := app.EvmCodeAt(contract, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.code, code, "contract code after block %d", height)
-		value, err := app.EvmStorageAt(contract, slot, height)
+		value, err := app.EvmStorageAt(contract, slot, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.value, value, "contract slot after block %d", height)
 	}

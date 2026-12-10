@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	seiversion "github.com/sei-protocol/sei-chain/sei-cosmos/version"
@@ -236,7 +238,7 @@ func buildValidatorGigaConfig(
 	autobahnConfigFile string,
 	nodeKey types.NodeKey,
 	validatorKey atypes.SecretKey,
-	app *abevm.Proxy,
+	app *abapp.Proxy,
 	genDoc *types.GenesisDoc,
 ) (*p2p.GigaValidatorConfig, error) {
 	fc, validatorAddrs, err := loadAutobahnCommittee(autobahnConfigFile)
@@ -303,7 +305,7 @@ func buildGigaRouter(
 	cfg *config.Config,
 	nodeKey types.NodeKey,
 	validatorKey utils.Option[atypes.SecretKey],
-	app *abevm.Proxy,
+	app *abapp.Proxy,
 	signer *abevm.Signer,
 	genDoc *types.GenesisDoc,
 	blockStore *ablockstore.Store,
@@ -384,7 +386,7 @@ func buildGigaRouter(
 
 // buildExecutor returns the Autobahn executor that runs the blocks in manager's
 // BlockStore on app, with up to maxBlocksInFlight blocks in flight at once.
-func buildExecutor(app *abevm.Proxy, signer *abevm.Signer, genDoc *types.GenesisDoc, manager *bootstrap.GigaStorageManager, maxBlocksInFlight int) *execution.Executor {
+func buildExecutor(app *abapp.Proxy, signer *abevm.Signer, genDoc *types.GenesisDoc, manager *bootstrap.GigaStorageManager, maxBlocksInFlight int) *execution.Executor {
 	return execution.New(&execution.Config{
 		GenDoc:            genDoc,
 		App:               app,
@@ -508,7 +510,7 @@ func buildGigaStorageConfig(
 	storage gigaconfig.StorageConfig,
 	genDoc *types.GenesisDoc,
 	// The EVM chain ID that every app hash commits to.
-	evmChainID uint64,
+	evmChainID abevm.ChainID,
 ) (*seidbconfig.GigaStorageConfig, error) {
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(directory)
 	if err != nil {
@@ -519,7 +521,7 @@ func buildGigaStorageConfig(
 	if err != nil {
 		return nil, err
 	}
-	storageConfig.AppHashBuilderConfig.GigaActivationHeight = activationHeight
+	storageConfig.AppHashBuilderConfig.GigaActivationHeight = abevm.EvmHeight(activationHeight)
 	storageConfig.PruningConfig.RollbackWindow = storage.RollbackWindow
 	storageConfig.PruningConfig.LookbackWindow = storage.LookbackWindow
 	storageConfig.PruningConfig.PruneInterval = storage.PruneInterval
@@ -595,7 +597,7 @@ func genesisMaxGas(genDoc *types.GenesisDoc) (uint64, error) {
 // than producing them and forward every EVM tx to the lane of its sender.
 func buildFullnodeGigaConfig(
 	autobahnConfigFile string,
-	app *abevm.Proxy,
+	app *abapp.Proxy,
 	genDoc *types.GenesisDoc,
 ) (*p2p.GigaRouterCommonConfig, error) {
 	fc, validatorAddrs, err := loadAutobahnCommittee(autobahnConfigFile)
@@ -684,7 +686,7 @@ func createRouter(
 	nodeKey types.NodeKey,
 	validatorKey utils.Option[atypes.SecretKey],
 	cfg *config.Config,
-	app utils.Option[*abevm.Proxy],
+	app utils.Option[*abapp.Proxy],
 	signer utils.Option[*abevm.Signer],
 	genDoc *types.GenesisDoc,
 	dbProvider config.DBProvider,

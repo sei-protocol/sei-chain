@@ -20,7 +20,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -34,7 +33,7 @@ var errNotReplayed = errors.New("not served by a fixture replay")
 // replayBackend serves a fixture's blocks, executed by the EVM-only executor
 // from the fixture's prestate, to the EVM-only RPC.
 type replayBackend struct {
-	chainID     uint64
+	chainID     abevm.ChainID
 	chainConfig *params.ChainConfig
 	executor    *evmonly.Executor
 	store       *evmonly.MemoryStore
@@ -63,10 +62,10 @@ func serveFixture(t *testing.T, fixture *parity.Fixture) parity.Caller {
 // v2's chain configuration and the block contexts v2 executed them under.
 func replayFixture(t *testing.T, fixture *parity.Fixture) *replayBackend {
 	t.Helper()
-	chainID := uint64(fixture.ChainID)
+	chainID := abevm.ChainID(fixture.ChainID)
 	store := evmonly.NewMemoryStore(prestateReader(fixture.Prestate))
 	receipts := evmonly.NewMemoryReceiptStore()
-	chainConfig := evmtypes.DefaultChainConfig().EthereumConfig(new(big.Int).SetUint64(chainID))
+	chainConfig := evmtypes.DefaultChainConfig().EthereumConfig(chainID.ToBig())
 	executor := evmonly.NewExecutor(evmonly.Config{
 		ChainConfig: chainConfig,
 		// v2 admitted every fixture transaction; admission pricing is not compared.
@@ -117,12 +116,12 @@ func prestateReader(prestate map[common.Address]parity.Account) *evmonly.MemoryS
 	return state
 }
 
-func replayBlockContext(chainID uint64, block parity.Block) evmonly.BlockContext {
+func replayBlockContext(chainID abevm.ChainID, block parity.Block) evmonly.BlockContext {
 	return evmonly.BlockContext{
-		Number:      uint64(block.Header.Number),
+		Number:      abevm.EvmHeight(block.Header.Number),
 		UnixNano:    uint64(block.Header.Time.UnixNano()), //nolint:gosec // fixture block times are positive.
 		GasLimit:    uint64(block.Execution.GasLimit),
-		ChainID:     new(big.Int).SetUint64(chainID),
+		ChainID:     chainID.ToBig(),
 		BaseFee:     block.Execution.BaseFee.ToInt(),
 		BlobBaseFee: block.Execution.BlobBaseFee.ToInt(),
 		Coinbase:    block.Execution.Coinbase,
@@ -141,8 +140,8 @@ func fixtureBlock(block parity.Block) *abevm.EvmBlock {
 	return &abevm.EvmBlock{
 		Hash:       block.Header.Hash,
 		ParentHash: block.Header.ParentHash,
-		Height:     atypes.RoadHeight(block.Header.Number),
-		Time:       block.Header.Time,
+		Height:     abevm.EvmHeight(block.Header.Number),
+		Timestamp:  block.Header.Time,
 		Txs:        txs,
 	}
 }
@@ -151,11 +150,10 @@ func (*replayBackend) InsertTx(context.Context, abevm.RawTx) (common.Hash, error
 	return common.Hash{}, errNotReplayed
 }
 
-func (b *replayBackend) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
+func (b *replayBackend) BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error) {
 	first, tip := b.blocks[0].Height, b.blocks[len(b.blocks)-1].Height
-	resolved := height.Or(int64(tip)) //nolint:gosec // fixture heights fit int64.
-	n, ok := utils.SafeCast[atypes.RoadHeight](resolved)
-	if !ok || n == 0 || n < first {
+	n := height.Or(tip)
+	if n == 0 || n < first {
 		return utils.None[*abevm.EvmBlock](), abevm.ErrPruned
 	}
 	if n > tip {
@@ -179,7 +177,7 @@ func (b *replayBackend) EvmBalance(address common.Address) uint256.Int {
 	return *new(uint256.Int).SetBytes(balance[:])
 }
 
-func (b *replayBackend) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
+func (b *replayBackend) EvmBalanceAt(address common.Address, height abevm.EvmHeight) (uint256.Int, error) {
 	view, err := b.stateAt(height)
 	if err != nil {
 		return uint256.Int{}, err
@@ -201,15 +199,15 @@ func (*replayBackend) EvmBlockContext(abevm.BlockRef, vm.StateDB) (vm.BlockConte
 	return vm.BlockContext{}, errNotReplayed
 }
 
-func (b *replayBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+func (b *replayBackend) EvmWaitForBlock(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
 	return loadBackendBlock(ctx, b, utils.Some(height))
 }
 
-func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
 	return b.receipts.Head()
 }
 
-func (*replayBackend) GenesisInitialHeight() int64 {
+func (*replayBackend) GenesisInitialHeight() abevm.EvmHeight {
 	return 1
 }
 
@@ -229,7 +227,7 @@ func (b *replayBackend) EvmChainConfig() *params.ChainConfig {
 	return b.chainConfig
 }
 
-func (b *replayBackend) EvmChainID() uint64 {
+func (b *replayBackend) EvmChainID() abevm.ChainID {
 	return b.chainID
 }
 
@@ -239,7 +237,7 @@ func (b *replayBackend) EvmCode(address common.Address) ([]byte, error) {
 	return append([]byte(nil), view.GetCode(storeAddress(address))...), nil
 }
 
-func (b *replayBackend) EvmCodeAt(address common.Address, height int64) ([]byte, error) {
+func (b *replayBackend) EvmCodeAt(address common.Address, height abevm.EvmHeight) ([]byte, error) {
 	view, err := b.stateAt(height)
 	if err != nil {
 		return nil, err
@@ -248,7 +246,7 @@ func (b *replayBackend) EvmCodeAt(address common.Address, height int64) ([]byte,
 	return append([]byte(nil), view.GetCode(storeAddress(address))...), nil
 }
 
-func (b *replayBackend) EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
+func (b *replayBackend) EvmStorageAt(address common.Address, key common.Hash, height abevm.EvmHeight) (common.Hash, error) {
 	view, err := b.stateAt(height)
 	if err != nil {
 		return common.Hash{}, err
@@ -291,7 +289,7 @@ func (*replayBackend) EvmMinGasPrice() *big.Int {
 	return new(big.Int)
 }
 
-func (*replayBackend) EvmStateAt(context.Context, int64) (vm.SeiStateDB, func(), error) {
+func (*replayBackend) EvmStateAt(context.Context, utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error) {
 	return nil, nil, errNotReplayed
 }
 
@@ -306,7 +304,7 @@ func (b *replayBackend) EvmTransactionCount(address common.Address) uint64 {
 }
 
 // HighestFinalizedBlock is the replayed head, the last block the replay holds.
-func (b *replayBackend) HighestFinalizedBlock() int64 {
+func (b *replayBackend) HighestFinalizedBlock() abevm.EvmHeight {
 	return b.receipts.Head().Load()
 }
 
@@ -320,7 +318,7 @@ func (*replayBackend) EvmPendingNonce(context.Context, common.Address) (uint64, 
 	return 0, abevm.ErrPendingNonceUnavailable
 }
 
-func (b *replayBackend) EvmNonceAt(address common.Address, height int64) (uint64, error) {
+func (b *replayBackend) EvmNonceAt(address common.Address, height abevm.EvmHeight) (uint64, error) {
 	view, err := b.stateAt(height)
 	if err != nil {
 		return 0, err
@@ -330,7 +328,7 @@ func (b *replayBackend) EvmNonceAt(address common.Address, height int64) (uint64
 }
 
 // stateAt opens the replayed EVM state after the block at height.
-func (b *replayBackend) stateAt(height int64) (gigatypes.StateView, error) {
+func (b *replayBackend) stateAt(height abevm.EvmHeight) (gigatypes.StateView, error) {
 	view, ok := b.store.OpenViewAt(height)
 	if !ok {
 		return nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)

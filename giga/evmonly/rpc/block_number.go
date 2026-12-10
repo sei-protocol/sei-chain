@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	genesistypes "github.com/sei-protocol/sei-chain/sei-cosmos/types/genesis"
@@ -49,13 +51,13 @@ func classifyFilterBound(bound *big.Int) (blockNumberKind, error) {
 }
 
 // firstBlockHeight returns the height of the chain's first block.
-func firstBlockHeight(backend Backend) int64 {
-	return max(backend.GenesisInitialHeight(), genesistypes.DefaultGenesisInitialHeight)
+func firstBlockHeight(backend Backend) abevm.EvmHeight {
+	return max(backend.GenesisInitialHeight(), abevm.EvmHeight(genesistypes.DefaultGenesisInitialHeight))
 }
 
 // earliestRetainedHeight returns the lowest block height store retains, never below the chain's
 // first block.
-func earliestRetainedHeight(backend Backend, store receiptdb.GigaReceiptStore) int64 {
+func earliestRetainedHeight(backend Backend, store receiptdb.GigaReceiptStore) abevm.EvmHeight {
 	first := firstBlockHeight(backend)
 	if store == nil {
 		return first

@@ -14,12 +14,11 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
 func TestWebsocketEndToEnd(t *testing.T) {
-	backend := &testBackend{blockNumber: func() uint64 { return 42 }, chainID: func() uint64 { return 713700 }}
+	backend := &testBackend{blockNumber: func() uint64 { return 42 }, chainID: func() abevm.ChainID { return 713700 }}
 	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
@@ -70,7 +69,7 @@ func TestHTTPBatchResolvesCurrentStateTagsToOneHead(t *testing.T) {
 		}
 		// A block commits after every read, so each batch call sees a newer head.
 		head.Add(1)
-		return &abevm.EvmBlock{Height: atypes.RoadHeight(height), Time: time.Unix(1_700_000_000, 0)}, nil
+		return &abevm.EvmBlock{Height: abevm.EvmHeight(height), Timestamp: time.Unix(1_700_000_000, 0)}, nil
 	})
 	backend.blockNumber = func() uint64 { return uint64(head.Load()) } //nolint:gosec // G115: the test head is positive.
 	store := evmonly.NewMemoryReceiptStore()

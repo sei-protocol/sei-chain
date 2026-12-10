@@ -5,6 +5,10 @@ import (
 	"math/big"
 	"testing"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
+	utils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -16,20 +20,20 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
-// testEVMApp answers every abevm.Application method with a fixed value and
+// testEVMApp answers every abapp.Application method with a fixed value and
 // records the arguments it was called with.
 type testEVMApp struct {
-	abevm.Application
+	abapp.Application
 	gotMsg       *ethcore.Message
 	gotCalls     []*ethcore.Message
 	gotGasCap    uint64
 	gotHeader    abevm.BlockRef
-	gotHeight    int64
+	gotHeight    utils.Option[abevm.EvmHeight]
 	gotTxs       []abevm.RawTx
 	gotOverrides abevm.CallOverrides
 }
 
-var _ abevm.Application = (*testEVMApp)(nil)
+var _ abapp.Application = (*testEVMApp)(nil)
 
 var (
 	testExecutionResult = &ethcore.ExecutionResult{ReturnData: []byte{0x2a}}
@@ -89,7 +93,7 @@ func (app *testEVMApp) EvmCreateAccessListAt(_ context.Context, msg *ethcore.Mes
 
 func (app *testEVMApp) EvmCommittedNonce(common.Address) uint64 { return 6 }
 
-func (app *testEVMApp) EvmChainID() uint64                  { return 713700 }
+func (app *testEVMApp) EvmChainID() abevm.ChainID           { return 713700 }
 func (app *testEVMApp) EvmChainConfig() *params.ChainConfig { return testChainConfig }
 func (app *testEVMApp) EvmBaseFee() *big.Int                { return testBaseFee }
 func (app *testEVMApp) EvmNextBaseFee() *big.Int            { return testNextBaseFee }
@@ -101,7 +105,7 @@ func (app *testEVMApp) EvmBlockContext(block abevm.BlockRef, _ vm.StateDB) (vm.B
 	return vm.BlockContext{BlockNumber: new(big.Int).SetUint64(uint64(block.Height))}, nil
 }
 
-func (app *testEVMApp) EvmStateAt(_ context.Context, height int64) (*abevm.StateHandle, error) {
+func (app *testEVMApp) EvmStateAt(_ context.Context, height utils.Option[abevm.EvmHeight]) (*abevm.StateHandle, error) {
 	app.gotHeight = height
 	return abevm.NewStateHandle(&testStateDB{}, func() {}), nil
 }
@@ -114,7 +118,7 @@ func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, block abevm.BlockRef,
 func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	// Setup: an GigaEnvironment around a proxied EVMApplication, as node startup builds it.
 	app := &testEVMApp{}
-	evm := abevm.NewProxy(app)
+	evm := abapp.NewProxy(app)
 	env := &GigaEnvironment{Proxy: evm}
 	msg := &ethcore.Message{GasLimit: 21_000}
 
@@ -239,7 +243,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 		minGasPrice := env.EvmMinGasPrice()
 
 		// Verify: each returns the app's value.
-		require.Equal(t, uint64(713700), chainID)
+		require.Equal(t, abevm.ChainID(713700), chainID)
 		require.Equal(t, testChainConfig, chainConfig)
 		require.Equal(t, testBaseFee, baseFee)
 		require.Equal(t, uint64(35_000_000), gasLimit)
@@ -252,7 +256,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 
 		// Test: the block context, the state after a block, and the state before a transaction.
 		blockCtx, blockCtxErr := env.EvmBlockContext(block, nil)
-		_, releaseAt, stateAtErr := env.EvmStateAt(t.Context(), 4)
+		_, releaseAt, stateAtErr := env.EvmStateAt(t.Context(), utils.Some(abevm.EvmHeight(4)))
 		gotHeight := app.gotHeight
 		_, releaseBefore, stateBeforeErr := env.EvmStateBeforeTx(t.Context(), block, txs)
 
@@ -261,7 +265,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 		require.Equal(t, uint64(block.Height), blockCtx.BlockNumber.Uint64())
 		require.NoError(t, stateAtErr)
 		require.True(t, releaseAt != nil)
-		require.Equal(t, int64(4), gotHeight)
+		require.Equal(t, utils.Some(abevm.EvmHeight(4)), gotHeight)
 		require.NoError(t, stateBeforeErr)
 		require.True(t, releaseBefore != nil)
 		require.Equal(t, block, app.gotHeader)

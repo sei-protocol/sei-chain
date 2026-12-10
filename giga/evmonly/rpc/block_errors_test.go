@@ -5,19 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
+
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -26,11 +29,11 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 	txHash := common.Hash{2}
 	for _, tc := range []struct {
 		name string
-		base utils.Option[int64]
+		base utils.Option[abevm.EvmHeight]
 		want string
 	}{
 		{name: "block history", want: "height is not available (requested height: 4)"},
-		{name: "receipt history", base: utils.Some[int64](6), want: "height is not available (requested height: 4, base height: 6)"},
+		{name: "receipt history", base: utils.Some[abevm.EvmHeight](6), want: "height is not available (requested height: 4, base height: 6)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pruned := &abevm.PrunedError{Height: 4, Base: tc.base}
@@ -44,7 +47,7 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 				},
 			}
 			store := evmonly.NewMemoryReceiptStore()
-			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(4), []receipttypes.ReceiptRecord{{
+			require.NoError(t, store.SetReceipts(t.Context(), 4, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{
 				TxHash:  txHash,
 				Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 4},
 			}}))
@@ -96,12 +99,12 @@ func TestLoadBackendBlockTranslatesPrunedHeight(t *testing.T) {
 			return nil, abevm.ErrPruned
 		},
 	}
-	_, err := loadBackendBlock(t.Context(), backend, utils.Some[int64](4))
+	_, err := loadBackendBlock(t.Context(), backend, utils.Some[abevm.EvmHeight](4))
 	require.ErrorIs(t, err, abevm.ErrPruned)
 	require.EqualError(t, err, "height is not available (requested height: 4)")
 
 	want := errors.New("block read failed")
-	require.Same(t, want, translateBlockError(want, utils.Some[int64](4)))
+	require.Same(t, want, translateBlockError(want, utils.Some[abevm.EvmHeight](4)))
 }
 
 func TestLoadBackendBlockResolvesPrunedLatestLazily(t *testing.T) {
@@ -115,14 +118,14 @@ func TestLoadBackendBlockResolvesPrunedLatestLazily(t *testing.T) {
 			return nil, nil
 		},
 	}
-	_, err := loadBackendBlock(t.Context(), backend, utils.None[int64]())
+	_, err := loadBackendBlock(t.Context(), backend, utils.None[abevm.EvmHeight]())
 	require.ErrorIs(t, err, errBlockAboveHead)
 	require.Zero(t, headReads)
 
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, abevm.ErrPruned
 	}
-	_, err = loadBackendBlock(t.Context(), backend, utils.None[int64]())
+	_, err = loadBackendBlock(t.Context(), backend, utils.None[abevm.EvmHeight]())
 	require.EqualError(t, err, "height is not available (requested height: 4)")
 	require.Equal(t, 1, headReads)
 }

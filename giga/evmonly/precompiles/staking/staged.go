@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/big"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
 
@@ -38,13 +40,13 @@ const (
 // stage charges the call stagingGas for op's work, queues op to take effect at
 // the end of the epoch after the current one, counts it in its delegations'
 // staged totals, and returns that epoch.
-func stage(ctx *precompiles.Context, s store, op stagedOperation) (uint64, error) {
+func stage(ctx *precompiles.Context, s store, op stagedOperation) (atypes.EpochIndex, error) {
 	if err := chargeStaging(ctx, s, op.work()); err != nil {
 		return 0, err
 	}
 	q := s.stagedQueue()
-	op.epoch = q.clamp(s.currentEpoch() + 1)
-	e, err := q.push(op.epoch)
+	op.epoch = atypes.EpochIndex(q.clamp(uint64(s.currentEpoch() + 1)))
+	e, err := q.push(uint64(op.epoch))
 	if err != nil {
 		return 0, err
 	}
@@ -156,14 +158,14 @@ func uncountStaged(s store, op stagedOperation) error {
 // due by the end of epoch ended. One that fails is dropped: a delegation's
 // tokens go back to its delegator, and the stake an undelegation or
 // redelegation would have moved stays where it is.
-func (p Precompile) applyStaged(block precompiles.BlockContext, s store, params chainparams.Staking, ended uint64, failures *[]error) {
+func (p Precompile) applyStaged(block precompiles.BlockContext, s store, params chainparams.Staking, ended atypes.EpochIndex, failures *[]error) {
 	// The bonded set's power as the operations applied so far leave it. The
 	// stored power is only updated once they all are, and a delegation checked
 	// against it would not see the stake an earlier one moved.
 	bondedPower := s.lastTotalPower()
 	// No budget: the calls that staged these operations paid stagingGas for
 	// this work.
-	drain(s.stagedQueue(), ended, "staged", failures, nil,
+	drain(s.stagedQueue(), uint64(ended), "staged", failures, nil,
 		func(e common.Hash) error {
 			return p.applyStagedOperation(block, s, params, bondedPower, s.stagedOperationAt(e))
 		},

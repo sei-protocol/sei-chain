@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -12,13 +14,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 )
-
-// upgradePlan is the ABI tuple submitSoftwareUpgradeProposal takes.
-type upgradePlan struct {
-	Name   string
-	Height uint64
-	Info   string
-}
 
 func (h *harness) submitUpgrade(plan upgradePlan) (uint64, error) {
 	values, err := h.call(alice, callOpts{value: usei(10)}, SubmitSoftwareUpgradeMethod, "t", "d", false, plan)
@@ -69,7 +64,7 @@ func TestSoftwareUpgradeAtTheExecutingBlockIsScheduled(t *testing.T) {
 	require.Equal(t, StatusPassed, h.status(id))
 	plan, ok := h.currentPlan()
 	require.True(t, ok)
-	require.Equal(t, h.number-1, plan.Height, "the plan falls due at the next block's BeginBlock")
+	require.Equal(t, abevm.EvmHeight(h.number-1), plan.Height, "the plan falls due at the next block's BeginBlock")
 }
 
 func TestSoftwareUpgradeThatFellBehindFails(t *testing.T) {

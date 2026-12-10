@@ -6,7 +6,8 @@ import (
 	"testing"
 	"time"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -14,7 +15,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
-func testGigaCommonConfig(t testing.TB, app *abevm.Proxy) GigaRouterCommonConfig {
+func testGigaCommonConfig(t testing.TB, app *abapp.Proxy) GigaRouterCommonConfig {
 	t.Helper()
 	return GigaRouterCommonConfig{DialInterval: time.Second, PersistentStateDir: t.TempDir(), App: app, AppHashBuilder: newPublishingAppHashBuilder()}
 }
@@ -24,7 +25,7 @@ func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig,
 	key := makeKey(rng)
 	validator := atypes.GenSecretKey(rng)
 	cfg := &GigaValidatorConfig{
-		GigaRouterCommonConfig: testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng)))),
+		GigaRouterCommonConfig: testGigaCommonConfig(t, abapp.NewProxy(newTestApp(testAppStateJSON(rng)))),
 		ValidatorKey:           validator, EVMRPC: testEVMRPCURL(),
 		ViewTimeout: func(atypes.View) time.Duration { return time.Hour }, ProposalTimeout: time.Hour,
 		MinRoadBlockInterval: 50 * time.Millisecond, Producer: &producer.Config{},

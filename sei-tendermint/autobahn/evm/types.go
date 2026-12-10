@@ -14,6 +14,15 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
+// ChainID is an EVM chain identifier.
+type ChainID uint64
+
+// ToBig returns the chain ID as a new big integer.
+func (id ChainID) ToBig() *big.Int { return new(big.Int).SetUint64(uint64(id)) }
+
+// EvmHeight is an EVM block number.
+type EvmHeight uint64
+
 // RawTx is an encoded Ethereum transaction.
 type RawTx []byte
 
@@ -39,8 +48,8 @@ var ErrPruned = types.ErrPruned
 
 // PrunedError identifies a pruned block height and its retention floor when known.
 type PrunedError struct {
-	Height int64
-	Base   utils.Option[int64]
+	Height EvmHeight
+	Base   utils.Option[EvmHeight]
 }
 
 // Error returns the pruning sentinel's message.
@@ -49,48 +58,11 @@ func (e *PrunedError) Error() string { return ErrPruned.Error() }
 // Unwrap returns ErrPruned.
 func (e *PrunedError) Unwrap() error { return ErrPruned }
 
-// ResponseInfo describes the application's committed state.
-type ResponseInfo struct {
-	LastBlockHeight  int64
-	LastBlockAppHash []byte
-}
-
-// CommitteeWeights maps Autobahn validator keys to voting weights.
-type CommitteeWeights = map[types.PublicKey]uint64
-
-// InitConfig contains the initial block height and fixed block gas limit.
-type InitConfig struct {
-	InitialHeight types.RoadHeight
-	GasLimit      uint64
-}
-
-// FinalizeBlockReq contains a block to execute.
-type FinalizeBlockReq struct {
-	Height types.RoadHeight
-	// Road block timestamp.
-	Time time.Time
-	Hash common.Hash
-	Txs  []EvmTx
-	// true if transactions have been already ordered,
-	// false if canonical ordering needs to be applied.
-	TxsOrdered bool
-}
-
-// FinalizeBlockResp contains the gas consumed by a finalized block.
-type FinalizeBlockResp struct{ GasUsed uint64 }
-
-// CheckTxResp contains app-computed metadata for an accepted EVM transaction.
-type CheckTxResp struct {
-	GasEstimated uint64
-	// CommittedNonce is the sender's nonce in the admission snapshot.
-	CommittedNonce uint64
-}
-
 // BlockRef contains the execution context of a historical EVM block.
 type BlockRef struct {
-	Height types.RoadHeight
-	// UnixNano is the block time in Unix nanoseconds.
-	UnixNano   uint64
+	Height EvmHeight
+	// Timestamp is the block timestamp at full precision.
+	Timestamp  time.Time
 	ParentHash common.Hash
 	// BaseFee is the base fee the block ran at, or None when absent.
 	BaseFee utils.Option[*big.Int]
@@ -142,8 +114,8 @@ type EvmBlock struct {
 	// ParentHash is zero for the first road block.
 	ParentHash common.Hash
 	Hash       common.Hash
-	Height     types.RoadHeight
-	Time       time.Time
+	Height     EvmHeight
+	Timestamp  time.Time
 	Txs        []RawTx
 }
 

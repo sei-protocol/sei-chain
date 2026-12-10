@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 )
 
@@ -16,7 +18,7 @@ type Handler func(precompiles.BlockContext, precompiles.State) error
 // has no handler for it.
 type NeededError struct {
 	Plan  Plan
-	Block uint64
+	Block abevm.EvmHeight
 }
 
 func (e *NeededError) Error() string {

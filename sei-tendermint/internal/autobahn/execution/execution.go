@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
@@ -27,7 +29,7 @@ type Config struct {
 	// GenDoc is the genesis a fresh app is initialized from.
 	GenDoc *types.GenesisDoc
 	// App is the application blocks are executed on.
-	App *abevm.Proxy
+	App *abapp.Proxy
 	// Signer parses block transactions and retains admitted senders until execution.
 	Signer *abevm.Signer
 	// AppHashBuilder receives each block's hash before the block runs.
@@ -50,7 +52,7 @@ func New(cfg *Config) *Executor {
 	return &Executor{
 		cfg: cfg,
 		executed: utils.NewAtomicSend(atypes.NewExecutedBlocks(atypes.ExecutedBlock{
-			Height: utils.Clamp[atypes.RoadHeight](cfg.App.LastBlockHeight()),
+			Height: cfg.App.LastBlockHeight(),
 		})),
 	}
 }
@@ -84,7 +86,7 @@ func (e *Executor) Run(ctx context.Context) error {
 				}
 				header := block.Header()
 				// Reported here, in road order: the builder requires each height to follow the last.
-				if err := e.cfg.AppHashBuilder.ReportBlockHash(ctx, uint64(header.Height()), [32]byte(header.Hash())); err != nil {
+				if err := e.cfg.AppHashBuilder.ReportBlockHash(ctx, abevm.EvmHeight(header.Height()), common.Hash(header.Hash())); err != nil {
 					return fmt.Errorf("AppHashBuilder.ReportBlockHash(%v): %w", header.Height(), err)
 				}
 				result := s.Spawn1(func() (atypes.ExecutedBlock, error) {
@@ -123,10 +125,7 @@ func (e *Executor) Run(ctx context.Context) error {
 func (e *Executor) initApp(ctx context.Context) (atypes.RoadHeight, error) {
 	app := e.cfg.App
 	info := app.Info()
-	last, ok := utils.SafeCast[atypes.RoadHeight](info.LastBlockHeight)
-	if !ok {
-		return 0, fmt.Errorf("invalid info.LastBlockHeight = %v", info.LastBlockHeight)
-	}
+	last := info.LastBlockHeight
 	if last == 0 {
 		// Fresh start: CometBFT handshaker is skipped in giga mode (see
 		// node.go: shouldHandshake = !stateSync && !gigaEnabled), so we
@@ -140,21 +139,20 @@ func (e *Executor) initApp(ctx context.Context) (atypes.RoadHeight, error) {
 		if !ok || gasLimit == 0 {
 			return 0, fmt.Errorf("invalid genesis block gas limit: %d", e.cfg.GenDoc.ConsensusParams.Block.MaxGas)
 		}
-		if err := app.InitChain(abevm.InitConfig{InitialHeight: next, GasLimit: gasLimit}); err != nil {
+		if err := app.InitChain(abapp.InitConfig{InitialHeight: next, GasLimit: gasLimit}); err != nil {
 			return 0, fmt.Errorf("App.InitChain(): %w", err)
 		}
 		return next, nil
 	}
 	// Blocks execute only once durable, so the app tip is in the BlockStore
 	// unless retention has passed it.
-	block, err := e.cfg.BlockStore.WaitForBlock(ctx, last)
+	_, err := e.cfg.BlockStore.WaitForBlock(ctx, last)
 	if err != nil {
 		if errors.Is(err, atypes.ErrPruned) {
 			return 0, fmt.Errorf("app tip %d is below the BlockStore retention floor, so its header cannot be loaded: %w", last, err)
 		}
 		return 0, fmt.Errorf("WaitForBlock(%v): %w", last, err)
 	}
-	app.RestoreBlockTime(block.Header().Timestamp())
 	return last + 1, nil
 }
 
@@ -174,7 +172,7 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (atype
 	}
 
 	e.cfg.Signer.ForgetTxs(txs)
-	resp, err := app.FinalizeBlock(ctx, abevm.FinalizeBlockReq{
+	resp, err := app.FinalizeBlock(ctx, abapp.FinalizeBlockReq{
 		Txs: txs,
 		// The road block hash identifies the block before execution and is fed as the block hash to EVM contracts.
 		Hash:   common.Hash(header.Hash()),

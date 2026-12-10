@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
+
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
@@ -71,26 +72,26 @@ func BuildFullnodeRouterForTesting(
 		return none, 0, err
 	}
 	defer func() { retErr = errors.Join(retErr, manager.Close()) }()
-	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID())), 1024, giga.Execution.ParseWorkers)
+	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(app.EvmChainID().ToBig()), 1024, giga.Execution.ParseWorkers)
 	_, err = buildGigaRouter(
-		ctx, conf, types.GenNodeKey(), utils.None[atypes.SecretKey](), abevm.NewProxy(app), signer, genDoc,
+		ctx, conf, types.GenNodeKey(), utils.None[atypes.SecretKey](), abapp.NewProxy(app), signer, genDoc,
 		manager.BlockStore(), manager.AppHashBuilder(), nil, start,
 	)
 	if err != nil {
 		return none, 0, err
 	}
-	return manager.BlockStore().Status(), app.LastBlockHeight(), nil
+	return manager.BlockStore().Status(), int64(app.LastBlockHeight()), nil //nolint:gosec // G115: application heights are bounded by signed storage versions.
 }
 
 // EVMOnlyCursorRowForTesting returns the module, key and value of the cursor row that the
 // EVM-only application commits with block height. Intended for use in tests only.
-func EVMOnlyCursorRowForTesting(height int64) (string, []byte, []byte) {
+func EVMOnlyCursorRowForTesting(height uint64) (string, []byte, []byte) {
 	return evmonlyapp.CursorRowForTesting(height)
 }
 
 // EVMOnlyChainIDRowForTesting returns the module, key and value of the chain ID row that the
 // EVM-only application commits with every block on chain chainID. Intended for use in tests only.
-func EVMOnlyChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
+func EVMOnlyChainIDRowForTesting(chainID abevm.ChainID) (string, []byte, []byte) {
 	return evmonlyapp.ChainIDRowForTesting(chainID)
 }
 
@@ -99,7 +100,7 @@ func EVMOnlyChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
 func ReadNewestAppHashForTesting(
 	layout AutobahnLayout,
 	genDoc *types.GenesisDoc,
-	evmChainID uint64,
+	evmChainID abevm.ChainID,
 ) (_ *apphash.AppHashData, retErr error) {
 	storageConfig, err := buildGigaStorageConfig(
 		layout.PersistentStateDir, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, evmChainID)

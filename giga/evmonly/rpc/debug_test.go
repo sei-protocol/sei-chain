@@ -27,12 +27,11 @@ import (
 	"github.com/sei-protocol/sei-chain/evmrpc"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -91,9 +90,9 @@ func newTraceChain(t *testing.T) *traceChain {
 			GasUsed:          gasUsed,
 		}}
 	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(1), nil))
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{
+	ctx := t.Context()
+	require.NoError(t, chain.store.SetReceipts(ctx, 1, utils.None[*big.Int](), nil))
+	require.NoError(t, chain.store.SetReceipts(ctx, 2, utils.None[*big.Int](), []receipttypes.ReceiptRecord{
 		stored(first, 0, traceTransfer), stored(stale, 2, 0), stored(second, 3, traceTransfer),
 	}))
 
@@ -105,8 +104,8 @@ func newTraceChain(t *testing.T) *traceChain {
 	base.SetBalance(sender, big.NewInt(1_000_000_000_000_000_000))
 	blockContext := func(ref abevm.BlockRef) evmonly.BlockContext {
 		return evmonly.BlockContext{
-			Number:      uint64(ref.Height),
-			UnixNano:    ref.UnixNano,
+			Number:      ref.Height,
+			UnixNano:    uint64(ref.Timestamp.UnixNano()),
 			GasLimit:    traceGasLimit,
 			ChainID:     big.NewInt(traceChainID),
 			BaseFee:     new(big.Int),
@@ -147,23 +146,21 @@ func newTraceChain(t *testing.T) *traceChain {
 		gasLimit:    func() uint64 { return traceGasLimit },
 		baseFee:     func() *big.Int { return new(big.Int) },
 		chainConfig: func() *params.ChainConfig { return &chainConfig },
-		chainID:     func() uint64 { return traceChainID },
+		chainID:     func() abevm.ChainID { return traceChainID },
 		blockContext: func(ref abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
 			return evmonly.EVMBlockContext(blockContext(ref), state), nil
 		},
-		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
+		stateAt: func(ctx context.Context, height utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error) {
 			ref := chain.blockRef(2)
-			if height == ethrpc.LatestBlockNumber.Int64() {
-				height = int64(chain.backend.blockNumber()) //nolint:gosec // G115: a test height fits in int64.
-			}
-			switch height {
+			number := height.Or(abevm.EvmHeight(chain.backend.blockNumber()))
+			switch number {
 			case 0, 1:
 				// Block 1 is empty, so it left the state block 0 did.
 				return replay(ctx, ref, nil)
 			case 2:
 				return replay(ctx, ref, chain.blocks[2].Txs)
 			}
-			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
+			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height.Or(0))
 		},
 		stateBeforeTx: replay,
 	}
@@ -184,8 +181,8 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		executed: []*ethtypes.Transaction{tx},
 		store:    evmonly.NewMemoryReceiptStore(),
 	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{{
+	ctx := t.Context()
+	require.NoError(t, chain.store.SetReceipts(ctx, 1, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex: tx.Hash().Hex(), BlockNumber: 1, From: sender.Hex(), GasUsed: traceTransfer,
@@ -198,7 +195,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig}, evmonly.WithGenesisAlloc(1, alloc))
 	blockContext := func(ref abevm.BlockRef) evmonly.BlockContext {
 		return evmonly.BlockContext{
-			Number: uint64(ref.Height), UnixNano: ref.UnixNano, GasLimit: traceGasLimit, ChainID: big.NewInt(traceChainID),
+			Number: ref.Height, UnixNano: uint64(ref.Timestamp.UnixNano()), GasLimit: traceGasLimit, ChainID: big.NewInt(traceChainID),
 			BaseFee: new(big.Int), BlobBaseFee: new(big.Int), ParentHash: ref.ParentHash,
 		}
 	}
@@ -231,19 +228,19 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		gasLimit:    func() uint64 { return traceGasLimit },
 		baseFee:     func() *big.Int { return new(big.Int) },
 		chainConfig: func() *params.ChainConfig { return &chainConfig },
-		chainID:     func() uint64 { return traceChainID },
+		chainID:     func() abevm.ChainID { return traceChainID },
 		blockContext: func(ref abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
 			return evmonly.EVMBlockContext(blockContext(ref), state), nil
 		},
-		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
-			switch height {
+		stateAt: func(ctx context.Context, height utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error) {
+			switch height.Or(1) {
 			case 0:
 				view := genesis.OpenView()
 				return executor.ViewState(view), view.Close, nil
-			case 1, ethrpc.LatestBlockNumber.Int64():
+			case 1:
 				return replay(ctx, chain.blockRef(1), chain.blocks[1].Txs)
 			}
-			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
+			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height.Or(0))
 		},
 		stateBeforeTx: replay,
 	}
@@ -276,8 +273,8 @@ func traceResultBlock(height int64, txs []abevm.RawTx) *abevm.EvmBlock {
 	return &abevm.EvmBlock{
 		Hash:       traceBlockHash(height),
 		ParentHash: traceBlockHash(height - 1),
-		Height:     atypes.RoadHeight(height), //nolint:gosec // fixture heights are positive.
-		Time:       traceBlockTime.Add(time.Duration(height) * time.Second),
+		Height:     abevm.EvmHeight(height), //nolint:gosec // fixture heights are positive.
+		Timestamp:  traceBlockTime.Add(time.Duration(height) * time.Second),
 		Txs:        txs,
 	}
 }
@@ -289,8 +286,8 @@ func traceBlockHash(height int64) common.Hash {
 // blockRef returns the execution context the chain executed block height at.
 func (c *traceChain) blockRef(height int64) abevm.BlockRef {
 	return abevm.BlockRef{
-		Height:     atypes.RoadHeight(height),                                                  //nolint:gosec // G115: test heights are positive.
-		UnixNano:   uint64(traceBlockTime.Add(time.Duration(height) * time.Second).UnixNano()), //nolint:gosec // G115: positive.
+		Height:     abevm.EvmHeight(height), //nolint:gosec // G115: test heights are positive.
+		Timestamp:  traceBlockTime.Add(time.Duration(height) * time.Second),
 		ParentHash: traceBlockHash(height - 1),
 	}
 }
@@ -586,12 +583,12 @@ func TestDebugTraceCall(t *testing.T) {
 		chain.blocks[3] = traceResultBlock(3, nil)
 		chain.backend.blockNumber = func() uint64 { return 3 }
 		stateAt := chain.backend.stateAt
-		chain.backend.stateAt = func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
-			if height != ethrpc.LatestBlockNumber.Int64() {
-				return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
+		chain.backend.stateAt = func(ctx context.Context, height utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error) {
+			if height.IsPresent() {
+				return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height.Or(0))
 			}
 			// Block 3 is empty, so the newest state is the one block 2 left.
-			return stateAt(ctx, 2)
+			return stateAt(ctx, utils.Some(abevm.EvmHeight(2)))
 		}
 		defer func() {
 			delete(chain.blocks, 3)
@@ -791,7 +788,7 @@ func TestDebugTraceTransactionSurfacesBlockReadError(t *testing.T) {
 	errBlockDown := errors.New("block store down")
 	hash := common.HexToHash("0x01")
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipttypes.ReceiptRecord{
+	require.NoError(t, store.SetReceipts(t.Context(), 9, utils.None[*big.Int](), []receipttypes.ReceiptRecord{
 		{TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 9, GasUsed: 21_000, CumulativeGasUsed: 21_000}},
 	}))
 	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {

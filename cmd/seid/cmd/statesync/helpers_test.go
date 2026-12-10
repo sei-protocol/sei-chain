@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
@@ -117,7 +119,9 @@ func (p *producer) commit(t *testing.T, n byte) int64 {
 	}
 	bankPairs := []*proto.KVPair{{Key: []byte{'b', n}, Value: []byte{n}}}
 	registryPairs := []*proto.KVPair{{Key: fixture.Key, Value: fixture.Value}}
-	cursorModule, cursorKey, cursorValue := node.EVMOnlyCursorRowForTesting(p.store.Version() + 1)
+	height, ok := utils.SafeCast[uint64](p.store.Version() + 1)
+	require.True(t, ok)
+	cursorModule, cursorKey, cursorValue := node.EVMOnlyCursorRowForTesting(height)
 	_, chainIDKey, chainIDValue := node.EVMOnlyChainIDRowForTesting(testEVMChainID)
 	evmOnlyPairs := []*proto.KVPair{{Key: cursorKey, Value: cursorValue}, {Key: chainIDKey, Value: chainIDValue}}
 	require.NoError(t, p.store.ApplyChangeSets(p.store.Version()+1, []*proto.NamedChangeSet{
@@ -216,8 +220,8 @@ func requireRestored(t *testing.T, tg target, p *producer, height int64) {
 	anchor, err := node.ReadNewestAppHashForTesting(tg.layout, tg.genDoc, tg.evmChainID)
 	require.NoError(t, err)
 	require.True(t, anchor.IsRestoreAnchor())
-	require.Equal(t, uint64(testEVMChainID), anchor.ChainID())
-	require.Equal(t, uint64(height), anchor.BlockHeight()) //nolint:gosec // test heights are positive.
+	require.Equal(t, abevm.ChainID(testEVMChainID), anchor.ChainID())
+	require.Equal(t, abevm.EvmHeight(height), anchor.BlockHeight()) //nolint:gosec // test heights are positive.
 	require.Equal(t, fixtureAt(t, height).AppHash, anchor.AppHash())
 	require.NoDirExists(t, tg.layout.ImportStagingDir)
 

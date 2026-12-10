@@ -10,7 +10,6 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
@@ -18,7 +17,7 @@ import (
 func TestEVMBlockHeaderMatchesServedFields(t *testing.T) {
 	block := testBlockHeaderRef()
 	block.Height = 17
-	block.UnixNano = 1_700_000_000_123_456_789
+	block.Timestamp = time.Unix(1_700_000_000, 123_456_789)
 	block.ParentHash = common.Hash{1}
 	block.PrevRandao = common.Hash{3}
 	block.BaseFee = utils.Some(big.NewInt(1_000_000_000))
@@ -54,13 +53,13 @@ func TestEVMBlockHeaderMatchesServedFields(t *testing.T) {
 	header.BaseFee.SetUint64(1)
 	header.Number.SetUint64(1)
 	require.Equal(t, int64(1_000_000_000), block.BaseFee.OrPanic("base fee").Int64())
-	require.Equal(t, types.RoadHeight(17), block.Height)
-	require.Equal(t, uint64(1_700_000_000_123_456_789), block.UnixNano)
+	require.Equal(t, EvmHeight(17), block.Height)
+	require.Equal(t, time.Unix(1_700_000_000, 123_456_789), block.Timestamp)
 }
 
 func TestEVMBlockHashDistinguishesBlocksWithEqualTimestamps(t *testing.T) {
 	block := testBlockHeaderRef()
-	block.UnixNano = 1_700_000_000_123_456_789
+	block.Timestamp = time.Unix(1_700_000_000, 123_456_789)
 	block.PrevRandao = common.Hash{3}
 	first := EVMBlockHash(block, testHeaderGasLimit, 0, ethtypes.Bloom{})
 
@@ -98,7 +97,7 @@ func TestEVMBlockHashCommitsHeaderFields(t *testing.T) {
 			case "parent":
 				block.ParentHash = common.Hash{1}
 			case "timestamp":
-				block.UnixNano += uint64(time.Second)
+				block.Timestamp = block.Timestamp.Add(time.Second)
 			case "randao":
 				block.PrevRandao = common.Hash{1}
 			case "base fee":
@@ -120,8 +119,8 @@ const testHeaderGasLimit = 30_000_000
 
 func testBlockHeaderRef() BlockRef {
 	return BlockRef{
-		Height:   1,
-		UnixNano: uint64(time.Second),
-		BaseFee:  utils.Some(new(big.Int)),
+		Height:    1,
+		Timestamp: time.Unix(1, 0),
+		BaseFee:   utils.Some(new(big.Int)),
 	}
 }

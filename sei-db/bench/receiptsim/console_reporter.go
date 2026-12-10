@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 )
@@ -180,7 +182,7 @@ func (r *consoleReporter) print(
 	seconds := to.time.Sub(from.time).Seconds()
 	fmt.Printf("%s head %s | %s blocks/s | %s receipts/s | SetReceipts() %s\n",
 		title,
-		utils.Int64Commas(r.store.LatestVersion()),
+		utils.Int64Commas(tmutils.Clamp[int64](r.store.LatestVersion())),
 		perSecond(to.blocks-from.blocks, seconds),
 		perSecond(to.receipts-from.receipts, seconds),
 		formatLatencies(to.writeLatencies.Since(from.writeLatencies)))

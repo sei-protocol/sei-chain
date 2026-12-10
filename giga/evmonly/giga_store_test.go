@@ -23,11 +23,11 @@ type recordingGigaStore struct {
 	snapshot    gigatypes.StateView
 	openCount   int
 	commitErr   error
-	commitBlock []int64
+	commitBlock []abevm.EvmHeight
 	commits     []*gigatypes.StateChangeSet
 }
 
-func (s *recordingGigaStore) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
+func (s *recordingGigaStore) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
 	s.commitBlock = append(s.commitBlock, blockNum)
 	s.commits = append(s.commits, changes)
 	return s.commitErr
@@ -42,7 +42,7 @@ func (s *recordingGigaStore) RegisterHashListener(gigatypes.HashListener) (lthas
 	return lthash.BlockHash{}, nil
 }
 
-func (s *recordingGigaStore) OpenViewAt(int64) (gigatypes.StateView, bool) {
+func (s *recordingGigaStore) OpenViewAt(abevm.EvmHeight) (gigatypes.StateView, bool) {
 	return nil, false
 }
 
@@ -252,7 +252,7 @@ func TestExecutorCommitsGigaStoreStateChanges(t *testing.T) {
 	require.Zero(t, encodedSenderNonce, "the encoder reads the state the block executed against")
 	require.Equal(t, 1, store.openCount)
 	require.Equal(t, 1, snapshot.closeCount)
-	require.Equal(t, []int64{41}, store.commitBlock)
+	require.Equal(t, []abevm.EvmHeight{41}, store.commitBlock)
 	require.Len(t, store.commits, 1)
 	require.True(t, slices.ContainsFunc(store.commits[0].Accounts, func(change AccountChange) bool {
 		return change.Address == sender && change.Prior.Nonce == 0 && change.Account.Nonce == 1
@@ -459,7 +459,7 @@ func TestExecutorGigaStoreFailuresDoNotCommitPartialState(t *testing.T) {
 		require.Len(t, store.commits, 1)
 		require.Equal(t, 1, snapshot.closeCount)
 		require.Equal(t, BlockResultPoolStats{Capacity: 1, Available: 1}, executor.ResultPoolStats())
-		require.Equal(t, int64(blockContext(big.NewInt(testChainID)).Number), receiptStore.LatestVersion())
+		require.Equal(t, blockContext(big.NewInt(testChainID)).Number, receiptStore.LatestVersion())
 	})
 
 	t.Run("block number overflow", func(t *testing.T) {
@@ -467,7 +467,7 @@ func TestExecutorGigaStoreFailuresDoNotCommitPartialState(t *testing.T) {
 		store := &recordingGigaStore{snapshot: snapshot}
 		executor := NewExecutor(Config{}, withTestStores(store, NewMemoryReceiptStore()))
 		blockCtx := blockContext(big.NewInt(testChainID))
-		blockCtx.Number = uint64(utils.Max[int64]()) + 1
+		blockCtx.Number = abevm.EvmHeight(utils.Max[int64]()) + 1
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: blockCtx})
 
@@ -476,4 +476,5 @@ func TestExecutorGigaStoreFailuresDoNotCommitPartialState(t *testing.T) {
 		require.Zero(t, store.openCount)
 		require.Empty(t, store.commits)
 	})
+
 }

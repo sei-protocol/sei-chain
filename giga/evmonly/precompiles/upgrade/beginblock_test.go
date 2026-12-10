@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -14,13 +16,13 @@ import (
 
 var handlerSlot = common.Hash{0xaa}
 
-func block(n uint64) precompiles.BlockContext {
+func block(n abevm.EvmHeight) precompiles.BlockContext {
 	return precompiles.BlockContext{Number: n}
 }
 
 // markingHandler writes the block number it ran at to handlerSlot.
 func markingHandler(block precompiles.BlockContext, state precompiles.State) error {
-	state.SetState(Address, handlerSlot, common.BigToHash(new(big.Int).SetUint64(block.Number)))
+	state.SetState(Address, handlerSlot, common.BigToHash(new(big.Int).SetUint64(uint64(block.Number))))
 	return nil
 }
 
@@ -47,7 +49,7 @@ func TestBeginBlockAppliesADuePlan(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, failures)
 	require.Equal(t, common.BigToHash(big.NewInt(10)), state.GetState(Address, handlerSlot))
-	require.Equal(t, uint64(10), Applied(state, "v7.0"))
+	require.Equal(t, abevm.EvmHeight(10), Applied(state, "v7.0"))
 	last, err := LastApplied(state)
 	require.NoError(t, err)
 	require.Equal(t, "v7.0", last)
@@ -63,7 +65,7 @@ func TestBeginBlockRecordsTheBlockALatePlanRanAt(t *testing.T) {
 	p := Precompile{Handlers: map[string]Handler{"v6.8": nil, "v7.0": nil}}
 	_, err := p.BeginBlock(block(15), state)
 	require.NoError(t, err)
-	require.Equal(t, uint64(15), Applied(state, "v7.0"))
+	require.Equal(t, abevm.EvmHeight(15), Applied(state, "v7.0"))
 }
 
 func TestBeginBlockHaltsWithoutAHandler(t *testing.T) {
@@ -78,7 +80,7 @@ func TestBeginBlockHaltsWithoutAHandler(t *testing.T) {
 	var needed *NeededError
 	require.ErrorAs(t, err, &needed)
 	require.Equal(t, plan, needed.Plan)
-	require.Equal(t, uint64(10), needed.Block)
+	require.Equal(t, abevm.EvmHeight(10), needed.Block)
 	require.Equal(t, `UPGRADE "v7.0" NEEDED at height: 10: {"upgradeType":"minor"}`, err.Error())
 	require.Equal(t, before, state)
 }
@@ -93,7 +95,7 @@ func TestBeginBlockHandlerErrorFailsTheBlock(t *testing.T) {
 
 func TestBeginBlockSkipsAPlanAtASkipHeight(t *testing.T) {
 	state := scheduled(t, Plan{Name: "v7.0", Height: 10})
-	p := Precompile{Handlers: map[string]Handler{"v6.8": nil}, SkipHeights: []uint64{10}}
+	p := Precompile{Handlers: map[string]Handler{"v6.8": nil}, SkipHeights: []abevm.EvmHeight{10}}
 	failures, err := p.BeginBlock(block(10), state)
 	require.NoError(t, err)
 	require.Len(t, failures, 1)
@@ -104,12 +106,12 @@ func TestBeginBlockSkipsAPlanAtASkipHeight(t *testing.T) {
 }
 
 func TestBeginBlockSkipsByTheBlockAPlanFallsDueAt(t *testing.T) {
-	p := Precompile{Handlers: map[string]Handler{"v6.8": nil}, SkipHeights: []uint64{10}}
+	p := Precompile{Handlers: map[string]Handler{"v6.8": nil}, SkipHeights: []abevm.EvmHeight{10}}
 	_, err := p.BeginBlock(block(11), scheduled(t, Plan{Name: "v7.0", Height: 10}))
 	var needed *NeededError
 	require.ErrorAs(t, err, &needed, "a skip height names the block, not the plan's height")
 
-	p.SkipHeights = []uint64{11}
+	p.SkipHeights = []abevm.EvmHeight{11}
 	state := scheduled(t, Plan{Name: "v7.0", Height: 10})
 	_, err = p.BeginBlock(block(11), state)
 	require.NoError(t, err)
@@ -161,7 +163,7 @@ func TestBeginBlockReplayAppliesADuePlan(t *testing.T) {
 	_, err := p.BeginBlock(replay, state)
 	require.NoError(t, err)
 	require.Equal(t, common.Hash{31: 1}, state.GetState(Address, common.Hash{0xaa}), "the replay runs the handler")
-	require.Equal(t, uint64(10), Applied(state, "v7.0"))
+	require.Equal(t, abevm.EvmHeight(10), Applied(state, "v7.0"))
 
 	_, err = Precompile{Handlers: map[string]Handler{"v6.8": nil}}.BeginBlock(replay, scheduled(t, Plan{Name: "v7.0", Height: 10}))
 	var needed *NeededError
@@ -172,7 +174,7 @@ func TestBeginBlockRunsOnBlankUpgradeState(t *testing.T) {
 	p := Precompile{Handlers: map[string]Handler{"v6.8": nil, "v7.0": nil}}
 	// A new chain's first block, and a first block after a handoff at 1,000,000,
 	// both run before genesis writes the applied upgrades.
-	for _, n := range []uint64{1, 1_000_001} {
+	for _, n := range []abevm.EvmHeight{1, 1_000_001} {
 		state := newMemState()
 		failures, err := p.BeginBlock(block(n), state)
 		require.NoError(t, err, n)
@@ -190,7 +192,7 @@ func TestBeginBlockReportsALastAppliedNameThatDoesNotDecode(t *testing.T) {
 	require.ErrorIs(t, failures[0], precompiles.ErrDegraded)
 
 	require.NoError(t, Schedule(state, 5, Plan{Name: "v7.0", Height: 10}))
-	p := Precompile{SkipHeights: []uint64{10}}
+	p := Precompile{SkipHeights: []abevm.EvmHeight{10}}
 	failures, err = p.BeginBlock(block(10), state)
 	require.NoError(t, err)
 	require.Len(t, failures, 2, "the skip reports the check it could not make")

@@ -302,7 +302,7 @@ func (p Precompile) beginUnbonding(block precompiles.BlockContext, s store, op c
 	if err != nil {
 		return err
 	}
-	s.SetUint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset, v.unbondingHeight)
+	s.SetUint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset, uint64(v.unbondingHeight))
 	s.SetAddressAt(at(e, validatorQueueOperator), validatorQueueOperator.offset, op)
 	return p.hooks().AfterValidatorBeginUnbonding(block, s.State, op)
 }

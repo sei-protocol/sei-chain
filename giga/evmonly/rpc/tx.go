@@ -13,7 +13,6 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -86,16 +85,16 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	if err != nil {
 		return nil, err
 	}
-	ethtx, err := decodeBlockTx(raw, utils.Clamp[int64](block.Height), int(stored.TransactionIndex))
+	ethtx, err := decodeBlockTx(raw, block.Height, int(stored.TransactionIndex))
 	if err != nil {
 		return nil, err
 	}
 	chainConfig := api.backend.EvmChainConfig()
-	blockUnix, ok := utils.SafeCast[uint64](block.Time.Unix())
+	blockUnix, ok := utils.SafeCast[uint64](block.Timestamp.Unix())
 	if !ok {
-		return nil, fmt.Errorf("block %d time is negative: %s", stored.BlockNumber, block.Time)
+		return nil, fmt.Errorf("block %d time is negative: %s", stored.BlockNumber, block.Timestamp)
 	}
-	baseFee, err := blockBaseFee(ctx, api.backend, api.store, int64(stored.BlockNumber)) //nolint:gosec // G115: finalizedBlock rejects block numbers above MaxInt64.
+	baseFee, err := blockBaseFee(ctx, api.backend, api.store, abevm.EvmHeight(stored.BlockNumber))
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +111,7 @@ func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash
 	if err != nil || tx == nil {
 		return nil, err
 	}
-	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, tx.BlockTime, uint64(tx.Index),
+	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, uint64(tx.BlockNumber), tx.BlockTime, uint64(tx.Index),
 		tx.BaseFee, api.backend.EvmChainConfig())
 	if result.From == (common.Address{}) {
 		result.From = tx.Sender
@@ -152,7 +151,7 @@ func (api *txAPI) historyTransaction(ctx context.Context, hash common.Hash) (*ar
 	default:
 		return nil, fmt.Errorf("read transaction from history: %w", err)
 	}
-	if tx.BlockNumber > utils.Clamp[uint64](committedHead(ctx, api.backend)) {
+	if tx.BlockNumber > committedHead(ctx, api.backend) {
 		// A restarted node executes again blocks history already holds.
 		return nil, nil
 	}
@@ -221,7 +220,7 @@ func (api *txAPI) lookupFinalizedTx(ctx context.Context, hash common.Hash) (*evm
 
 // lookupReceipt returns hash's stored receipt, or nil when the store holds none.
 func (api *txAPI) lookupReceipt(ctx context.Context, hash common.Hash) (*evmtypes.Receipt, error) {
-	stored, err := api.store.GetReceipt(receiptContext(ctx), hash)
+	stored, err := api.store.GetReceipt(ctx, hash)
 	if errors.Is(err, receiptdb.ErrNotFound) {
 		return nil, nil
 	}
@@ -239,7 +238,7 @@ func (api *txAPI) finalizedBlock(ctx context.Context, stored *evmtypes.Receipt) 
 	if stored.BlockNumber > math.MaxInt64 {
 		return nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
 	}
-	height := int64(stored.BlockNumber)
+	height := abevm.EvmHeight(stored.BlockNumber)
 	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
 	if errors.Is(err, errBlockAboveHead) {
 		return nil, nil
@@ -273,7 +272,7 @@ func replaceFrom(tx *export.RPCTransaction, stored *evmtypes.Receipt) {
 
 // decodeBlockTx decodes the raw transaction bytes stored at index in block
 // blockNumber, identifying the failing position in the returned error.
-func decodeBlockTx(raw abevm.RawTx, blockNumber int64, index int) (*ethtypes.Transaction, error) {
+func decodeBlockTx(raw abevm.RawTx, blockNumber abevm.EvmHeight, index int) (*ethtypes.Transaction, error) {
 	ethtx := new(ethtypes.Transaction)
 	if err := ethtx.UnmarshalBinary(raw); err != nil {
 		return nil, fmt.Errorf("decode transaction at block %d index %d: %w", blockNumber, index, err)
@@ -334,8 +333,4 @@ func encodeReceipt(hash common.Hash, stored *evmtypes.Receipt, blockHash common.
 		"transactionIndex":  hexutil.Uint64(stored.TransactionIndex),
 		"type":              hexutil.Uint64(stored.TxType),
 	}
-}
-
-func receiptContext(ctx context.Context) sdk.Context {
-	return sdk.Context{}.WithContext(ctx)
 }

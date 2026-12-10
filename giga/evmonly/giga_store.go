@@ -4,16 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var errMissingStateStore = errors.New("executor requires a state store")
@@ -36,8 +39,8 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	if stateStore == nil {
 		return nil, errMissingStateStore
 	}
-	blockNumber, ok := utils.SafeCast[int64](req.Context.Number)
-	if !ok {
+
+	if req.Context.Number > math.MaxInt64 {
 		return nil, fmt.Errorf("giga store block number %d exceeds int64", req.Context.Number)
 	}
 
@@ -80,7 +83,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	if err != nil {
 		return nil, err
 	}
-	ok = false
+	ok := false
 	defer func() {
 		if !ok {
 			result.Release()
@@ -128,8 +131,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 			return nil, fmt.Errorf("encode receipts for block %d: %w", req.Context.Number, err)
 		}
 		e.blockPhases.SetPhase(phaseWriteReceipts)
-		receiptCtx := receiptdb.WithBlockBaseFee(newReceiptContext(ctx, blockNumber), req.Context.BaseFee)
-		if err := receiptStore.SetReceipts(receiptCtx, records); err != nil {
+		if err := receiptStore.SetReceipts(ctx, req.Context.Number, tmutils.Some(req.Context.BaseFee), records); err != nil {
 			return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
 		}
 	}
@@ -148,7 +150,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		}
 	}
 	e.blockPhases.SetPhase(phaseCommitState)
-	if err := e.startPipelineCommit(blockNumber, misc, &result.ChangeSet); err != nil {
+	if err := e.startPipelineCommit(req.Context.Number, misc, &result.ChangeSet); err != nil {
 		return nil, fmt.Errorf("commit state changes for block %d: %w", req.Context.Number, err)
 	}
 	// A restart replays blocks the archive may already hold.
@@ -238,7 +240,7 @@ func (e *Executor) awaitPipelineCommit() error {
 //
 // Commits stay ordered because only one is ever in flight: awaitPipelineCommit lands the previous
 // one before this is called.
-func (e *Executor) startPipelineCommit(blockNumber int64, misc []gigatypes.MiscChange, changes *StateChangeSet) error {
+func (e *Executor) startPipelineCommit(blockNumber abevm.EvmHeight, misc []gigatypes.MiscChange, changes *StateChangeSet) error {
 	// A produced set is never modified, so the commit shares its arrays with the block result rather
 	// than copying them. Clipped so the misc writes cannot land in capacity the result still holds.
 	pending := &StateChangeSet{
@@ -265,7 +267,7 @@ func (e *Executor) startPipelineCommit(blockNumber int64, misc []gigatypes.MiscC
 	e.pipelineDone = done
 	e.pipelineErr = nil
 	e.pipelineMu.Unlock()
-	e.recordExecutedChanges(uint64(blockNumber), index) //nolint:gosec // blockNumber is non-negative.
+	e.recordExecutedChanges(blockNumber, index)
 
 	go func() {
 		err := e.stateStore.CommitStateChanges(blockNumber, pending)

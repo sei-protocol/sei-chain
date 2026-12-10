@@ -8,7 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
-	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -32,8 +32,8 @@ func (a *evmOnlyApplication) EvmBlockContext(block abevm.BlockRef, state vm.Stat
 }
 
 // EvmStateAt returns the committed state after height, or the latest committed state for
-// rpc.LatestBlockNumber. The caller must close the returned handle.
-func (a *evmOnlyApplication) EvmStateAt(ctx context.Context, height int64) (*abevm.StateHandle, error) {
+// None. The caller must close the returned handle.
+func (a *evmOnlyApplication) EvmStateAt(ctx context.Context, height utils.Option[abevm.EvmHeight]) (*abevm.StateHandle, error) {
 	return a.openTraceState(height, func(executor *evmonly.Executor, view gigatypes.StateView) (vm.SeiStateDB, error) {
 		return executor.ViewState(view), nil
 	})
@@ -53,7 +53,7 @@ func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.B
 	if err != nil {
 		return nil, err
 	}
-	parent := int64(number - 1) //nolint:gosec // G115: blockNumber bounds number to int64.
+	parent := utils.Some(number - 1)
 	req := evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true}
 	return a.openTraceState(parent, func(executor *evmonly.Executor, view gigatypes.StateView) (vm.SeiStateDB, error) {
 		return executor.ReplayState(ctx, view, req)
@@ -61,20 +61,24 @@ func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.B
 }
 
 // traceBlockContext returns the historical execution context, or ErrMissingBaseFee when no fee is recorded.
-func (a *evmOnlyApplication) traceBlockContext(number uint64, block abevm.BlockRef) (evmonly.BlockContext, error) {
+func (a *evmOnlyApplication) traceBlockContext(number abevm.EvmHeight, block abevm.BlockRef) (evmonly.BlockContext, error) {
 	baseFee, ok := block.BaseFee.Get()
 	if !ok {
 		return evmonly.BlockContext{}, abevm.ErrMissingBaseFee
 	}
 	// The gas limit is fixed at InitChain, so the committed one is every block's.
 	// The block hash only stamps receipts, so replay leaves it zero.
-	return a.blockContext(number, block.UnixNano, a.EvmGasLimit(), baseFee, block.PrevRandao, block.ParentHash, common.Hash{}), nil
+	unixNano, ok := utils.SafeCast[uint64](block.Timestamp.UnixNano())
+	if !ok {
+		return evmonly.BlockContext{}, fmt.Errorf("block %d timestamp is negative: %s", block.Height, block.Timestamp)
+	}
+	return a.blockContext(number, unixNano, a.EvmGasLimit(), baseFee, block.PrevRandao, block.ParentHash, common.Hash{}), nil
 }
 
 // openTraceState opens the committed EVM state after height, or the latest committed state when
-// height is rpc.LatestBlockNumber, and returns the state build makes of it. A read the state store
+// height is None, and returns the state build makes of it. A read the state store
 // can no longer serve, such as one at a height pruned mid-replay, is returned as an error.
-func (a *evmOnlyApplication) openTraceState(height int64, build func(*evmonly.Executor, gigatypes.StateView) (vm.SeiStateDB, error)) (_ *abevm.StateHandle, err error) {
+func (a *evmOnlyApplication) openTraceState(height utils.Option[abevm.EvmHeight], build func(*evmonly.Executor, gigatypes.StateView) (vm.SeiStateDB, error)) (_ *abevm.StateHandle, err error) {
 	executor, err := a.loadedExecutor("trace")
 	if err != nil {
 		return nil, err
@@ -98,12 +102,12 @@ func (a *evmOnlyApplication) openTraceState(height int64, build func(*evmonly.Ex
 }
 
 // traceView opens the committed EVM state after height, or the latest committed state when height is
-// rpc.LatestBlockNumber.
-func (a *evmOnlyApplication) traceView(height int64) (gigatypes.StateView, error) {
-	if height == rpc.LatestBlockNumber.Int64() {
+// None.
+func (a *evmOnlyApplication) traceView(height utils.Option[abevm.EvmHeight]) (gigatypes.StateView, error) {
+	if !height.IsPresent() {
 		return a.openSettledView(), nil
 	}
-	return a.evmStateAt(height)
+	return a.evmStateAt(height.OrPanic("historical height"))
 }
 
 // loadedExecutor returns the executor, which exists once the chain is initialized. action names the
@@ -120,9 +124,9 @@ func (a *evmOnlyApplication) loadedExecutor(action string) (*evmonly.Executor, e
 }
 
 // blockNumber returns the block height, which must fit in an int64.
-func blockNumber(block abevm.BlockRef) (uint64, error) {
-	if uint64(block.Height) > math.MaxInt64 {
+func blockNumber(block abevm.BlockRef) (abevm.EvmHeight, error) {
+	if block.Height > math.MaxInt64 {
 		return 0, fmt.Errorf("block number %d is out of range", block.Height)
 	}
-	return uint64(block.Height), nil
+	return block.Height, nil
 }

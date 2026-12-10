@@ -14,6 +14,7 @@ import (
 	"github.com/sei-protocol/seilog"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var endBlockLogger = seilog.NewLogger("giga", "evmonly", "endblock")
@@ -91,7 +92,7 @@ func (e *Executor) runEndBlockers(block BlockContext, source StateReader, result
 // logEndBlockFailures logs each of an end blocker's failures, its message cut
 // to maxFailureLength bytes: a failure over stored data that does not add up as
 // an error, any other at info.
-func logEndBlockFailures(height uint64, address common.Address, failures []error) {
+func logEndBlockFailures(height abevm.EvmHeight, address common.Address, failures []error) {
 	for _, failure := range failures {
 		msg := truncateUTF8(failure.Error(), maxFailureLength)
 		if errors.Is(failure, precompiles.ErrDegraded) {

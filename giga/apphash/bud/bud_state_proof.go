@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 )
 
@@ -108,19 +110,19 @@ func (p *BUDStateProof) Key() []byte {
 }
 
 // ChainID returns the EVM chain ID of the chain the proof's block belongs to.
-func (p *BUDStateProof) ChainID() uint64 {
+func (p *BUDStateProof) ChainID() abevm.ChainID {
 	appHashData, _ := p.parts()
 	return appHashData.ChainID()
 }
 
 // StartHeight returns the lowest block height the proof covers: its budlet's not-modified-since height.
-func (p *BUDStateProof) StartHeight() uint64 {
+func (p *BUDStateProof) StartHeight() abevm.EvmHeight {
 	_, budProof := p.parts()
 	return budProof.budlet.notModifiedSince
 }
 
 // EndHeight returns the highest block height the proof covers: the height of the block that wrote the key.
-func (p *BUDStateProof) EndHeight() uint64 {
+func (p *BUDStateProof) EndHeight() abevm.EvmHeight {
 	appHashData, _ := p.parts()
 	return appHashData.BlockHeight()
 }
@@ -129,7 +131,7 @@ func (p *BUDStateProof) EndHeight() uint64 {
 // must not mutate the payload.
 func (p *BUDStateProof) ValueAt(
 	// The block height to look up.
-	height uint64,
+	height abevm.EvmHeight,
 ) ([]byte, bool) {
 	if p.budProof == nil || height < p.StartHeight() || height > p.EndHeight() {
 		return nil, false

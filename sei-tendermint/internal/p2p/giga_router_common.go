@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -96,7 +98,7 @@ func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpe
 func BuildDataState(
 	cfg *GigaRouterCommonConfig,
 	blockStore *ablockstore.Store,
-	app *abevm.Proxy,
+	app *abapp.Proxy,
 	genesisTimestamp time.Time,
 ) (*data.State, error) {
 	if err := cfg.Verify(); err != nil {
@@ -114,7 +116,7 @@ func BuildDataState(
 // each one, so it never runs ahead of execution.
 func (r *GigaRouterCommon) runPushAppHashes(ctx context.Context) error {
 	for n := r.data.NextAppProposal(); ; n++ {
-		entry, err := r.cfg.AppHashBuilder.GetAppHash(ctx, uint64(n))
+		entry, err := r.cfg.AppHashBuilder.GetAppHash(ctx, abevm.EvmHeight(n))
 		if err != nil {
 			return fmt.Errorf("AppHashBuilder.GetAppHash(%v): %w", n, err)
 		}

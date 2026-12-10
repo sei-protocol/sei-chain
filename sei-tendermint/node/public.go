@@ -8,6 +8,10 @@ import (
 	"math/big"
 	"runtime/debug"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 	"github.com/sei-protocol/seilog"
@@ -19,7 +23,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
@@ -169,7 +172,7 @@ func makeEVMApplication(
 	conf *config.Config,
 	giga gigaconfig.Config,
 	genDoc *tmtypes.GenesisDoc,
-) (_ abevm.Application, _ *bootstrap.GigaStorageManager, _ stateSyncStart, err error) {
+) (_ abapp.Application, _ *bootstrap.GigaStorageManager, _ stateSyncStart, err error) {
 	committee, _, err := loadAutobahnCommittee(conf.AutobahnConfigFile)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("load Autobahn committee: %w", err)
@@ -247,11 +250,11 @@ func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisD
 	if !ok {
 		return utils.None[evmonlyapp.GenesisAlloc]()
 	}
-	return utils.Some(evmonlyapp.GenesisAlloc{InitialHeight: genDoc.InitialHeight, Accounts: accounts})
+	return utils.Some(evmonlyapp.GenesisAlloc{InitialHeight: atypes.RoadHeight(genDoc.InitialHeight), Accounts: accounts}) //nolint:gosec // G115: application initialization validates the height is positive and fits in int64.
 }
 
-func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeights, error) {
-	weights := make(abevm.CommitteeWeights, len(fc.Validators))
+func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abapp.CommitteeWeights, error) {
+	weights := make(abapp.CommitteeWeights, len(fc.Validators))
 	for _, validator := range fc.Validators {
 		if _, duplicate := weights[validator.ValidatorKey]; duplicate {
 			return nil, fmt.Errorf("duplicate public key %s", validator.ValidatorKey)
@@ -266,7 +269,7 @@ func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeig
 // committee sets evm_governance, with each validator's evm_voter voting at that
 // validator's power, skipping upgrade plans at skipUpgradeHeights, and running
 // staking from its evm_staking genesis when that is set.
-func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, skipUpgradeHeights []uint64) (utils.Option[precompiles.Registry], error) {
+func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abapp.CommitteeWeights, skipUpgradeHeights []uint64) (utils.Option[precompiles.Registry], error) {
 	governance, ok := fc.EVMGovernance.Get()
 	if !ok {
 		return utils.None[precompiles.Registry](), nil
@@ -283,9 +286,13 @@ func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.Co
 	if err != nil {
 		return utils.None[precompiles.Registry](), err
 	}
+	skipHeights := make([]abevm.EvmHeight, len(skipUpgradeHeights))
+	for i, height := range skipUpgradeHeights {
+		skipHeights[i] = abevm.EvmHeight(height)
+	}
 	return utils.Some(evmonlyapp.NewGovRegistry(params, governance.StartingProposalID, electorate, evmonlyapp.GovUpgrades{
 		Applied:     governance.AppliedUpgrades,
-		SkipHeights: skipUpgradeHeights,
+		SkipHeights: skipHeights,
 	}, stakingGenesis)), nil
 }
 
@@ -349,7 +356,7 @@ func checkEVMAllocPaysSelfDelegations(fc *config.AutobahnFileConfig, validators 
 	return nil
 }
 
-func evmOnlyGenesisElectorate(fc *config.AutobahnFileConfig, weights abevm.CommitteeWeights) (gov.GenesisElectorate, error) {
+func evmOnlyGenesisElectorate(fc *config.AutobahnFileConfig, weights abapp.CommitteeWeights) (gov.GenesisElectorate, error) {
 	electorate := make(gov.GenesisElectorate, len(fc.Validators))
 	for i, validator := range fc.Validators {
 		voter, ok := validator.EVMVoter.Get()

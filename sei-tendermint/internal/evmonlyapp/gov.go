@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -26,7 +28,7 @@ type GovUpgrades struct {
 	Applied []string
 	// SkipHeights are the blocks at which this node clears a due plan instead
 	// of applying it or halting.
-	SkipHeights []uint64
+	SkipHeights []abevm.EvmHeight
 }
 
 // NewGovRegistry returns a registry running gov, weighing votes by electorate;
@@ -109,7 +111,7 @@ func (g govPrecompile) EndBlock(block precompiles.BlockContext, state precompile
 }
 
 // genesisWriter writes one precompile's genesis state, recorded at height.
-type genesisWriter func(state precompiles.State, height uint64) error
+type genesisWriter func(state precompiles.State, height abevm.EvmHeight) error
 
 // genesisWriters returns the genesis writers gov's first EndBlock runs, in
 // order.
@@ -121,7 +123,7 @@ func (g govPrecompile) genesisWriters() []genesisWriter {
 }
 
 // writeGovGenesis writes gov's params and, when set, its starting proposal ID.
-func (g govPrecompile) writeGovGenesis(state precompiles.State, _ uint64) error {
+func (g govPrecompile) writeGovGenesis(state precompiles.State, _ abevm.EvmHeight) error {
 	if err := gov.SetParams(state, g.params); err != nil {
 		return err
 	}
@@ -132,13 +134,13 @@ func (g govPrecompile) writeGovGenesis(state precompiles.State, _ uint64) error 
 }
 
 // writeEVMGenesis writes evmOnlyGenesisEVMParams as the evm params.
-func writeEVMGenesis(state precompiles.State, _ uint64) error {
+func writeEVMGenesis(state precompiles.State, _ abevm.EvmHeight) error {
 	return chainparams.WriteEVM(state, evmOnlyGenesisEVMParams)
 }
 
 // writeUpgradeGenesis records the upgrades the chain starts past as applied
 // at height.
-func (g govPrecompile) writeUpgradeGenesis(state precompiles.State, height uint64) error {
+func (g govPrecompile) writeUpgradeGenesis(state precompiles.State, height abevm.EvmHeight) error {
 	return upgrade.WriteGenesis(state, g.appliedUpgrades, height)
 }
 

@@ -3,6 +3,8 @@ package evmonlyapp
 import (
 	"testing"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/export"
@@ -20,7 +22,7 @@ import (
 
 // requireHistoryOfTwoBlocks finalizes blocks 1 and 2 of app and requires the history storage
 // contract to hold block 1's hash.
-func requireHistoryOfTwoBlocks(t *testing.T, app abevm.Application) {
+func requireHistoryOfTwoBlocks(t *testing.T, app abapp.Application) {
 	t.Helper()
 	first := evmOnlyTestBlock(app, 1)
 	finalizeEVMOnlyTestBlock(t, app, first)
@@ -71,7 +73,7 @@ func TestEVMOnlyApplicationTraceContextReadsBlockHistory(t *testing.T) {
 	finalizeEVMOnlyTestBlock(t, app, second)
 	third := evmOnlyTestBlock(app, 3)
 	finalizeEVMOnlyTestBlock(t, app, third)
-	parent, err := app.EvmStateAt(t.Context(), 3)
+	parent, err := app.EvmStateAt(t.Context(), utils.Some(abevm.EvmHeight(3)))
 	require.NoError(t, err)
 	defer parent.Close()
 

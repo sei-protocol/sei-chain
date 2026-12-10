@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -34,12 +36,12 @@ func TestWorkloadResultRejectsSkippedTransactions(t *testing.T) {
 
 // stallingWorkload holds the build of one height until released, standing in for a slow builder.
 type stallingWorkload struct {
-	stalledHeight uint64
+	stalledHeight abevm.EvmHeight
 	release       chan struct{}
 	started       atomic.Int64
 }
 
-func (w *stallingWorkload) BuildBlock(ctx context.Context, height uint64) (evmonly.BlockRequest, error) {
+func (w *stallingWorkload) BuildBlock(ctx context.Context, height abevm.EvmHeight) (evmonly.BlockRequest, error) {
 	w.started.Add(1)
 	if height == w.stalledHeight {
 		select {

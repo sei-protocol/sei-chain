@@ -7,10 +7,11 @@ import (
 	"net/url"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
@@ -31,7 +32,7 @@ type GigaRouterCommonConfig struct {
 	// App is the application the blocks run on. The router reads its committed
 	// height and validator set, and NewGigaValidatorRouter passes it to the
 	// producer's mempool.
-	App *abevm.Proxy
+	App *abapp.Proxy
 	// AppHashBuilder is the source of every Autobahn application hash. The
 	// storage manager owns it. The router reads each executed block's app hash
 	// from it.

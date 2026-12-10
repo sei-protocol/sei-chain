@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/eth/tracers"
@@ -156,9 +159,9 @@ func (api *debugAPI) traceBlockNumber(number ethrpc.BlockNumber) (ethrpc.BlockNu
 	case headBlock:
 		return number, true, nil
 	case earliestBlock:
-		return ethrpc.BlockNumber(earliestRetainedHeight(api.txs.backend, api.store)), false, nil
+		return utils.Clamp[ethrpc.BlockNumber](earliestRetainedHeight(api.txs.backend, api.store)), false, nil
 	}
-	if number.Int64() < firstBlockHeight(api.txs.backend) {
+	if abevm.EvmHeight(number) < firstBlockHeight(api.txs.backend) { //nolint:gosec // classifyBlockNumber resolved a positive concrete height.
 		return 0, false, fmt.Errorf("%w: %d", errBlockNotFound, number)
 	}
 	return number, false, nil

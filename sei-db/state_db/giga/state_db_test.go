@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/bud"
@@ -50,7 +52,7 @@ func (w *fakeStateWAL) Write(blockNumber uint64, mutations []mutation.Mutation) 
 func newDiscardingBUDHasher(t *testing.T) bud.BUDHasher {
 	t.Helper()
 	hasher, err := bud.NewStandardBUDHasher(t.Context(), bud.DefaultBUDHasherConfig(),
-		func(context.Context, uint64, [32]byte) error { return nil })
+		func(context.Context, abevm.EvmHeight, [32]byte) error { return nil })
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, hasher.Close()) })
 	return hasher
@@ -144,14 +146,13 @@ func TestCommitStateChangesRefusesASkippedHeight(t *testing.T) {
 	require.Equal(t, int64(1), liveStateDB.Version(), "a refused block must not advance the live state DB")
 }
 
-// The WAL numbers blocks with a uint64. An unguarded negative height converts to a block far in the
-// future, which the WAL accepts and which strands every real block behind it.
-func TestCommitStateChangesRefusesANegativeBlockNumber(t *testing.T) {
+// A height outside the storage version range must reach neither the WAL nor the live state DB.
+func TestCommitStateChangesRefusesAnUnrepresentableBlockNumber(t *testing.T) {
 	stateDB, wal, liveStateDB := newTestStateDB(t)
 
-	err := stateDB.CommitStateChanges(-1, changeset("key", "value"))
+	err := stateDB.CommitStateChanges(abevm.EvmHeight(1<<63), changeset("key", "value"))
 
-	require.ErrorContains(t, err, "block number must not be negative")
+	require.ErrorContains(t, err, "block number exceeds int64")
 	require.Empty(t, wal.writtenBlocks, "a refused block must reach neither the WAL nor the live state DB")
 	require.Equal(t, int64(0), liveStateDB.Version())
 }

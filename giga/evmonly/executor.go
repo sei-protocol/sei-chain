@@ -93,7 +93,7 @@ func WithMissingAccountState(state StateReader) Option {
 // at the start of block height, the chain's initial height. NewExecutor panics
 // if alloc sets a protocol account, or credits a balance and is combined with
 // WithMissingAccountState, whose balances it would be credited on top of.
-func WithGenesisAlloc(height uint64, alloc map[common.Address]GenesisAccount) Option {
+func WithGenesisAlloc(height abevm.EvmHeight, alloc map[common.Address]GenesisAccount) Option {
 	return func(e *Executor) {
 		e.genesis = newGenesisAlloc(height, alloc)
 	}
@@ -147,8 +147,8 @@ func NewExecutor(cfg Config, opts ...Option) *Executor {
 	if e.cfg.EarlySpeculationWorkers > 0 && e.stateStore != nil && e.occPool != nil {
 		e.speculationSlots = utils.NewSemaphore(e.cfg.EarlySpeculationWorkers)
 		e.speculation = utils.NewMutex(&speculationState{
-			blocks:        map[uint64]*earlySpeculation{},
-			recentChanges: map[uint64]*pendingIndex{},
+			blocks:        map[abevm.EvmHeight]*earlySpeculation{},
+			recentChanges: map[abevm.EvmHeight]*pendingIndex{},
 		})
 	}
 	return e
@@ -254,7 +254,7 @@ func (e *Executor) PrepareBlock(req BlockRequest) (PreparedBlock, error) {
 	if err := validateBlockContext(e.chainConfig(req.Context), req.Context); err != nil {
 		return PreparedBlock{}, err
 	}
-	signer := ethtypes.MakeSigner(e.chainConfig(req.Context), new(big.Int).SetUint64(req.Context.Number), req.Context.Unix())
+	signer := ethtypes.MakeSigner(e.chainConfig(req.Context), new(big.Int).SetUint64(uint64(req.Context.Number)), req.Context.Unix())
 	resolved, err := abevm.NewSigner(signer, 0, e.cfg.ParseWorkers).ParseTxs(req.Txs)
 	if err != nil {
 		return PreparedBlock{}, err
@@ -267,7 +267,7 @@ func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, 
 	if err := validateBlockContext(e.chainConfig(block), block); err != nil {
 		return PreparedBlock{}, err
 	}
-	signer := abevm.NewSigner(ethtypes.MakeSigner(e.chainConfig(block), new(big.Int).SetUint64(block.Number), block.Unix()), 0, e.cfg.ParseWorkers)
+	signer := abevm.NewSigner(ethtypes.MakeSigner(e.chainConfig(block), new(big.Int).SetUint64(uint64(block.Number)), block.Unix()), 0, e.cfg.ParseWorkers)
 	for i, tx := range txs {
 		if err := validateSupportedTx(tx.Transaction()); err != nil {
 			return PreparedBlock{}, fmt.Errorf("parse tx %d: %w", i, err)
@@ -346,7 +346,7 @@ func (e *Executor) acquireBlockResult(ctx context.Context, txCapacity int) (*Blo
 	return e.resultPool.acquire(ctx, txCapacity)
 }
 
-func (e *Executor) sinkBlockResult(ctx context.Context, height uint64, result *BlockResult) error {
+func (e *Executor) sinkBlockResult(ctx context.Context, height abevm.EvmHeight, result *BlockResult) error {
 	if e.resultSink == nil || result == nil {
 		return nil
 	}
@@ -485,7 +485,7 @@ func (e *Executor) executeTx(
 
 	txLogs := append([]*ethtypes.Log(nil), stateDB.logs[logStart:]...)
 	for _, log := range txLogs {
-		log.BlockNumber = block.Number
+		log.BlockNumber = uint64(block.Number)
 		log.BlockHash = block.BlockHash
 		log.TxHash = tx.Hash()
 		log.TxIndex = txIndexUint
@@ -503,7 +503,7 @@ func (e *Executor) executeTx(
 		GasUsed:           execResult.UsedGas,
 		EffectiveGasPrice: EffectiveGasPrice(tx, baseFee),
 		BlockHash:         block.BlockHash,
-		BlockNumber:       new(big.Int).SetUint64(block.Number),
+		BlockNumber:       new(big.Int).SetUint64(uint64(block.Number)),
 		TransactionIndex:  txIndexUint,
 	}
 	if tx.To() == nil {
@@ -547,7 +547,7 @@ func rejectedTx(
 		TxHash:            tx.Hash(),
 		EffectiveGasPrice: EffectiveGasPrice(tx, baseFee),
 		BlockHash:         block.BlockHash,
-		BlockNumber:       new(big.Int).SetUint64(block.Number),
+		BlockNumber:       new(big.Int).SetUint64(uint64(block.Number)),
 		TransactionIndex:  txIndexUint,
 	}
 	receipt.Bloom = ethtypes.CreateBloom(receipt)
@@ -615,13 +615,16 @@ func EVMBlockContext(ctx BlockContext, history HistoryReader) vm.BlockContext {
 	prevRandao := ctx.PrevRandao
 	baseFee := new(big.Int).Set(ctx.BaseFee)
 	blobBaseFee := cloneOptionalBig(ctx.BlobBaseFee)
+	hashes := newBlockHashes(ctx, history)
 	return vm.BlockContext{
 		CanTransfer: core.CanTransfer,
 		Transfer:    core.Transfer,
-		GetHash:     newBlockHashes(ctx, history).get,
+		GetHash: func(n uint64) common.Hash {
+			return hashes.get(abevm.EvmHeight(n))
+		},
 		Coinbase:    ctx.Coinbase,
 		GasLimit:    ctx.GasLimit,
-		BlockNumber: new(big.Int).SetUint64(ctx.Number),
+		BlockNumber: new(big.Int).SetUint64(uint64(ctx.Number)),
 		Time:        ctx.Unix(),
 		SeiTimeNano: ctx.UnixNano,
 		Difficulty:  new(big.Int),
@@ -647,7 +650,7 @@ func newBlockHashes(ctx BlockContext, history HistoryReader) *blockHashes {
 }
 
 // get returns the hash of block n: zero unless n is one of the blockHashWindow blocks before ctx's.
-func (b *blockHashes) get(n uint64) common.Hash {
+func (b *blockHashes) get(n abevm.EvmHeight) common.Hash {
 	if n >= b.ctx.Number || b.ctx.Number-n > blockHashWindow {
 		return common.Hash{}
 	}
@@ -663,7 +666,7 @@ func (b *blockHashes) get(n uint64) common.Hash {
 // lookup returns the hash of block n, a block within blockHashWindow before ctx's. The parent comes
 // from ctx when ctx sets it, every other block from history. A block's history is fixed from its
 // start: only the system call at block start writes the contract's storage.
-func (b *blockHashes) lookup(n uint64) common.Hash {
+func (b *blockHashes) lookup(n abevm.EvmHeight) common.Hash {
 	if n == b.ctx.Number-1 && b.ctx.ParentHash != (common.Hash{}) {
 		return b.ctx.ParentHash
 	}
@@ -674,9 +677,9 @@ func (b *blockHashes) lookup(n uint64) common.Hash {
 }
 
 // historySlot returns the EIP-2935 history storage slot holding the hash of block n.
-func historySlot(n uint64) common.Hash {
+func historySlot(n abevm.EvmHeight) common.Hash {
 	var slot common.Hash
-	binary.BigEndian.PutUint64(slot[common.HashLength-8:], n%params.HistoryServeWindow)
+	binary.BigEndian.PutUint64(slot[common.HashLength-8:], uint64(n)%params.HistoryServeWindow)
 	return slot
 }
 
@@ -739,7 +742,7 @@ func validateBlockContext(chainConfig *params.ChainConfig, ctx BlockContext) err
 	if ctx.GasLimit == 0 {
 		return errInvalidBlockGasLimit
 	}
-	if !chainConfig.IsCancun(new(big.Int).SetUint64(ctx.Number), ctx.Unix()) {
+	if !chainConfig.IsCancun(new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Unix()) {
 		return errPreCancunBlock
 	}
 	if ctx.BaseFee == nil {

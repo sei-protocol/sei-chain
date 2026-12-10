@@ -191,12 +191,12 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 	state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
 
 	type report struct {
-		blockHeight uint64
+		blockHeight abevm.EvmHeight
 		receiptHash apphash.ReceiptHash
 	}
 	reported := make(chan report, 1)
 	hasher, err := receipthash.NewReceiptHasher(t.Context(), receipthash.DefaultReceiptHasherConfig(),
-		func(_ context.Context, blockHeight uint64, receiptHash apphash.ReceiptHash) error {
+		func(_ context.Context, blockHeight abevm.EvmHeight, receiptHash apphash.ReceiptHash) error {
 			reported <- report{blockHeight: blockHeight, receiptHash: receiptHash}
 			return nil
 		})
@@ -225,7 +225,7 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 	require.Equal(t, report{blockHeight: 1, receiptHash: want}, <-reported)
 }
 
-func finalizeReceiptTestBlock(t *testing.T, number uint64, result *BlockResult) finalizedBlock {
+func finalizeReceiptTestBlock(t *testing.T, number abevm.EvmHeight, result *BlockResult) finalizedBlock {
 	t.Helper()
 	input := OrderedBlock{Context: BlockContext{Number: number, BaseFee: new(big.Int)}}
 	for i, tx := range result.Txs {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -78,7 +80,7 @@ func (api *subscribeAPI) streamLogs(
 	notifier *ethrpc.Notifier,
 	rpcSub *ethrpc.Subscription,
 	crit filters.FilterCriteria,
-	cursor uint64,
+	cursor abevm.EvmHeight,
 ) {
 	// This goroutine is outside go-ethereum's per-call recovery, so a panic ends the subscription
 	// rather than the node.
@@ -91,7 +93,7 @@ func (api *subscribeAPI) streamLogs(
 	defer cancel()
 	head := api.store.Head()
 	for {
-		if _, err := head.Wait(ctx, func(latest int64) bool { return latest >= 0 && uint64(latest) >= cursor }); err != nil {
+		if _, err := head.Wait(ctx, func(latest abevm.EvmHeight) bool { return latest >= cursor }); err != nil {
 			return
 		}
 		logs, next, err := api.logs.pollLogs(ctx, crit, cursor)
@@ -180,7 +182,7 @@ func (api *subscribeAPI) streamHeads(
 	ctx context.Context,
 	notifier *ethrpc.Notifier,
 	rpcSub *ethrpc.Subscription,
-	last int64,
+	last abevm.EvmHeight,
 ) (err error) {
 	ctx, cancel := subscriptionContext(ctx, rpcSub.Err())
 	defer cancel()
@@ -205,7 +207,7 @@ func (api *subscribeAPI) streamHeads(
 }
 
 // header renders the header of an indexed block.
-func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]any, error) {
+func (api *subscribeAPI) header(ctx context.Context, height abevm.EvmHeight) (map[string]any, error) {
 	block, err := api.backend.EvmWaitForBlock(ctx, height)
 	if err != nil {
 		return nil, err

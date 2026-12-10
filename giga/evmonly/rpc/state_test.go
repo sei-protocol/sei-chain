@@ -52,7 +52,7 @@ func TestGetBalanceReadsNumberedBlocksFromHistory(t *testing.T) {
 			t.Fatal("a numbered block read the latest state")
 			return uint256.Int{}
 		},
-		balanceAt: func(got common.Address, height int64) (uint256.Int, error) {
+		balanceAt: func(got common.Address, height abevm.EvmHeight) (uint256.Int, error) {
 			require.Equal(t, address, got)
 			return *uint256.NewInt(uint64(height) * 100), nil //nolint:gosec // test heights are small
 		},
@@ -97,7 +97,7 @@ func pastBlocksBackend(head int64) *testBackend {
 		blockNumber: func() uint64 { return uint64(head) }, //nolint:gosec // G115: test heights are positive.
 		gasLimit:    func() uint64 { return traceGasLimit },
 		baseFee:     func() *big.Int { return new(big.Int) },
-		chainID:     func() uint64 { return traceChainID },
+		chainID:     func() abevm.ChainID { return traceChainID },
 	}
 }
 
@@ -111,9 +111,9 @@ func TestStateHeight(t *testing.T) {
 		name          string
 		block         ethrpc.BlockNumberOrHash
 		byHashErr     error
-		initialHeight int64
+		initialHeight abevm.EvmHeight
 		pruneTo       uint64
-		wantHeight    int64
+		wantHeight    abevm.EvmHeight
 		wantLatest    bool
 		wantErr       error
 	}{
@@ -167,26 +167,26 @@ func TestStateHeight(t *testing.T) {
 func TestHandlerServesStateAtABlockHash(t *testing.T) {
 	address := common.HexToAddress("0x7000000000000000000000000000000000000007")
 	backend := pastBlocksBackend(5)
-	wantHeight := func(height int64) {
-		require.Equal(t, int64(3), height)
+	wantHeight := func(height abevm.EvmHeight) {
+		require.Equal(t, abevm.EvmHeight(3), height)
 	}
 	wantBlock := func(ref abevm.BlockRef) {
 		require.Equal(t, int64(3), int64(ref.Height))
 		require.Equal(t, traceBlockHash(2), ref.ParentHash)
 	}
-	backend.balanceAt = func(_ common.Address, height int64) (uint256.Int, error) {
+	backend.balanceAt = func(_ common.Address, height abevm.EvmHeight) (uint256.Int, error) {
 		wantHeight(height)
 		return *uint256.NewInt(0x30), nil
 	}
-	backend.codeAt = func(_ common.Address, height int64) ([]byte, error) {
+	backend.codeAt = func(_ common.Address, height abevm.EvmHeight) ([]byte, error) {
 		wantHeight(height)
 		return []byte{0x31}, nil
 	}
-	backend.storageAt = func(_ common.Address, _ common.Hash, height int64) (common.Hash, error) {
+	backend.storageAt = func(_ common.Address, _ common.Hash, height abevm.EvmHeight) (common.Hash, error) {
 		wantHeight(height)
 		return common.Hash{0x32}, nil
 	}
-	backend.transactionCountAt = func(_ common.Address, height int64) (uint64, error) {
+	backend.transactionCountAt = func(_ common.Address, height abevm.EvmHeight) (uint64, error) {
 		wantHeight(height)
 		return 0x33, nil
 	}
@@ -281,9 +281,9 @@ func TestGetCodeReadsNumberedBlocksFromHistory(t *testing.T) {
 	address := common.Address{1}
 	api := &stateAPI{backend: &testBackend{
 		blockNumber: func() uint64 { return 9 },
-		codeAt: func(got common.Address, height int64) ([]byte, error) {
+		codeAt: func(got common.Address, height abevm.EvmHeight) ([]byte, error) {
 			require.Equal(t, address, got)
-			require.Equal(t, int64(7), height)
+			require.Equal(t, abevm.EvmHeight(7), height)
 			return []byte{0xfe}, nil
 		},
 	}}
@@ -315,7 +315,7 @@ func TestHandlerServesGetCode(t *testing.T) {
 			return nil, nil
 		},
 		blockNumber: func() uint64 { return 5 },
-		codeAt:      func(common.Address, int64) ([]byte, error) { return nil, nil },
+		codeAt:      func(common.Address, abevm.EvmHeight) ([]byte, error) { return nil, nil },
 	}
 	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
@@ -408,7 +408,7 @@ func TestGetStorageAtReadsNumberedBlocksFromHistory(t *testing.T) {
 			t.Fatal("a numbered block read the latest state")
 			return common.Hash{}, nil
 		},
-		storageAt: func(gotAddress common.Address, gotKey common.Hash, height int64) (common.Hash, error) {
+		storageAt: func(gotAddress common.Address, gotKey common.Hash, height abevm.EvmHeight) (common.Hash, error) {
 			require.Equal(t, address, gotAddress)
 			require.Equal(t, slot, gotKey)
 			return common.Hash{byte(height)}, nil //nolint:gosec // test heights are small
@@ -435,7 +435,7 @@ func TestHandlerServesGetStorageAt(t *testing.T) {
 			}
 			return common.Hash{}, nil
 		},
-		storageAt: func(address common.Address, key common.Hash, height int64) (common.Hash, error) {
+		storageAt: func(address common.Address, key common.Hash, height abevm.EvmHeight) (common.Hash, error) {
 			if address == contract && key == slot && height == 3 {
 				return common.BigToHash(big.NewInt(0x11)), nil
 			}

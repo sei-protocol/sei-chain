@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -24,28 +26,32 @@ import (
 
 type stubAppHashBuilder struct{}
 
-func (stubAppHashBuilder) ReportBlockHash(context.Context, uint64, [32]byte) error { return nil }
-func (stubAppHashBuilder) ReportStateHash(context.Context, uint64, [32]byte, map[string][]byte) error {
+func (stubAppHashBuilder) ReportBlockHash(context.Context, abevm.EvmHeight, common.Hash) error {
 	return nil
 }
-func (stubAppHashBuilder) ReportBUDHash(context.Context, uint64, [32]byte) error { return nil }
-func (stubAppHashBuilder) ReportReceiptHash(context.Context, uint64, apphash.ReceiptHash) error {
+func (stubAppHashBuilder) ReportStateHash(context.Context, abevm.EvmHeight, [32]byte, map[string][]byte) error {
 	return nil
 }
-func (stubAppHashBuilder) SetupComplete(context.Context, uint64) error { return nil }
-func (stubAppHashBuilder) GetAppHash(ctx context.Context, _ uint64) (*apphash.AppHashData, error) {
+func (stubAppHashBuilder) ReportBUDHash(context.Context, abevm.EvmHeight, [32]byte) error { return nil }
+func (stubAppHashBuilder) ReportReceiptHash(context.Context, abevm.EvmHeight, apphash.ReceiptHash) error {
+	return nil
+}
+func (stubAppHashBuilder) SetupComplete(context.Context, abevm.EvmHeight) error { return nil }
+func (stubAppHashBuilder) GetAppHash(ctx context.Context, _ abevm.EvmHeight) (*apphash.AppHashData, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
-func (stubAppHashBuilder) Flush(context.Context) error           { return nil }
-func (stubAppHashBuilder) Bounds() (uint64, uint64, bool, error) { return 0, 0, false, nil }
-func (stubAppHashBuilder) Close() error                          { return nil }
+func (stubAppHashBuilder) Flush(context.Context) error { return nil }
+func (stubAppHashBuilder) Bounds() (abevm.EvmHeight, abevm.EvmHeight, bool, error) {
+	return 0, 0, false, nil
+}
+func (stubAppHashBuilder) Close() error { return nil }
 
-type broadcastEVMApp struct{ abevm.Application }
+type broadcastEVMApp struct{ abapp.Application }
 
-func (broadcastEVMApp) LastBlockHeight() int64 { return 0 }
-func (broadcastEVMApp) EvmBlockNumber() utils.AtomicRecv[int64] {
-	head := utils.NewAtomicSend[int64](0)
+func (broadcastEVMApp) LastBlockHeight() atypes.RoadHeight { return 0 }
+func (broadcastEVMApp) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
+	head := utils.NewAtomicSend[abevm.EvmHeight](0)
 	return head.Subscribe()
 }
 
@@ -64,15 +70,15 @@ func newAutobahnFullnodeEnv(t *testing.T) *GigaEnvironment {
 
 func newAutobahnEnv(t *testing.T, validator bool) *GigaEnvironment {
 	t.Helper()
-	return newAutobahnEnvWithApp(t, validator, abevm.NewProxy(broadcastEVMApp{}))
+	return newAutobahnEnvWithApp(t, validator, abapp.NewProxy(broadcastEVMApp{}))
 }
 
-func newAutobahnEnvWithApp(t *testing.T, validator bool, app *abevm.Proxy) *GigaEnvironment {
+func newAutobahnEnvWithApp(t *testing.T, validator bool, app *abapp.Proxy) *GigaEnvironment {
 	t.Helper()
 	return newAutobahnEnvWithSigner(t, validator, app, newTestSigner(app.EvmChainID(), 0))
 }
 
-func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, signer *abevm.Signer) *GigaEnvironment {
+func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abapp.Proxy, signer *abevm.Signer) *GigaEnvironment {
 	t.Helper()
 	rng := utils.TestRng()
 	committee, keys := atypes.GenCommittee(rng, 1)
@@ -102,7 +108,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 	}
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
 	require.NoError(t, err)
-	dataState, err := p2p.BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	dataState, err := p2p.BuildDataState(&commonCfg, blockStore, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 	var giga p2p.GigaRouter
 	if validator {
@@ -134,4 +140,4 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 	}
 }
 
-func (broadcastEVMApp) EvmChainID() uint64 { return 1 }
+func (broadcastEVMApp) EvmChainID() abevm.ChainID { return 1 }

@@ -9,6 +9,8 @@ import (
 	_ "embed"
 	"errors"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -56,7 +58,7 @@ var retiredMethods = map[string]string{
 // applying it or halting.
 type Precompile struct {
 	Handlers    map[string]Handler
-	SkipHeights []uint64
+	SkipHeights []abevm.EvmHeight
 }
 
 var (

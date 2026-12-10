@@ -490,11 +490,11 @@ func TestEditValidatorChangesTheCommissionRateAtTheEndOfTheNextEpoch(t *testing.
 	require.Equal(t, created, got.CommissionUpdateTime)
 	require.True(t, got.CommissionRatePending)
 	require.Equal(t, percent(11), got.PendingCommissionRate)
-	require.Equal(t, epoch+1, got.PendingCommissionEpoch, "it takes effect at the end of the epoch after this one")
+	require.Equal(t, uint64(epoch+1), got.PendingCommissionEpoch, "it takes effect at the end of the epoch after this one")
 	require.Empty(t, hooks, "BeforeValidatorModified runs when the rate changes")
 	data, err := ABI.Events[ValidatorEditedEvent].Inputs.NonIndexed().Unpack(h.state.logs[len(h.state.logs)-1].Data)
 	require.NoError(t, err)
-	require.Equal(t, []interface{}{testDescription.Moniker, percent(10), true, percent(11), epoch + 1, sei(1)}, data)
+	require.Equal(t, []interface{}{testDescription.Moniker, percent(10), true, percent(11), uint64(epoch + 1), sei(1)}, data)
 
 	require.ErrorIs(t, h.edit(dave, keepDescription, percent(10), new(big.Int)), errCommissionChangePending, "a second change waits for the first to take effect")
 	require.NoError(t, h.edit(dave, Description{Moniker: "renamed", Identity: doNotModify, Website: doNotModify, SecurityContact: doNotModify, Details: doNotModify},

@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 )
@@ -20,7 +22,7 @@ type pollFilter struct {
 	// mu serializes polls of the filter, so each poll resumes where the previous one stopped.
 	mu sync.Mutex
 	// cursor is the first block height the next eth_getFilterChanges scans.
-	cursor uint64
+	cursor abevm.EvmHeight
 
 	// lastPolled is when the filter was installed or last read, guarded by the registry's mutex.
 	lastPolled time.Time

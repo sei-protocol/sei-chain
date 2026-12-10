@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 )
@@ -36,7 +38,7 @@ type Config struct {
 	// FirstBlockHeight is the height of the first block a run builds, genesis having taken the ones
 	// below it. Sender indices count from there, so the pool's first pass carries nonce zero. Zero
 	// means one.
-	FirstBlockHeight uint64
+	FirstBlockHeight abevm.EvmHeight
 
 	// Accounts bounds the sender pool, so a run reuses accounts instead of minting one per
 	// transaction. Zero mints a fresh account every time, which leaves no account ever read twice.
@@ -71,7 +73,7 @@ type State interface {
 }
 
 type Workload interface {
-	BuildBlock(context.Context, uint64) (evmonly.BlockRequest, error)
+	BuildBlock(context.Context, abevm.EvmHeight) (evmonly.BlockRequest, error)
 }
 
 // PoolSeeder is implemented by workloads that draw senders from a bounded pool. A run that builds

@@ -3,22 +3,26 @@ package rpc
 import (
 	"context"
 	"errors"
+	"math/big"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
+
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -29,12 +33,12 @@ type floorReceiptStore struct {
 	floors []int64
 }
 
-func (s *floorReceiptStore) EarliestVersion() int64 {
+func (s *floorReceiptStore) EarliestVersion() abevm.EvmHeight {
 	floor := s.floors[0]
 	if len(s.floors) > 1 {
 		s.floors = s.floors[1:]
 	}
-	return floor
+	return abevm.EvmHeight(floor)
 }
 
 // receiptTxHashes returns the transactionHash of each encoded receipt, in order.
@@ -49,9 +53,9 @@ func receiptTxHashes(receipts []map[string]any) []common.Hash {
 func TestGetBlockReceipts(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
 	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
-	emptyBlock := &abevm.EvmBlock{Hash: blockHash, Height: 4, Time: time.Unix(1_700_000_000, 0)}
+	emptyBlock := &abevm.EvmBlock{Hash: blockHash, Height: 4, Timestamp: time.Unix(1_700_000_000, 0)}
 
-	unindexedBlock := &abevm.EvmBlock{Hash: blockHash, Height: 10, Time: time.Unix(1_700_000_000, 0)}
+	unindexedBlock := &abevm.EvmBlock{Hash: blockHash, Height: 10, Timestamp: time.Unix(1_700_000_000, 0)}
 
 	backendErr := errors.New("block store unavailable")
 	byNumber := ethrpc.BlockNumberOrHashWithNumber
@@ -150,10 +154,10 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 	}
 	blockHash := common.HexToHash("0x9")
 	block := &abevm.EvmBlock{
-		Hash:   blockHash,
-		Height: 9,
-		Time:   time.Unix(1_700_000_000, 0),
-		Txs:    []abevm.RawTx{raw1, raw2},
+		Hash:      blockHash,
+		Height:    9,
+		Timestamp: time.Unix(1_700_000_000, 0),
+		Txs:       []abevm.RawTx{raw1, raw2},
 	}
 
 	for _, tc := range []struct {
@@ -183,7 +187,7 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
-			require.NoError(t, memory.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), tc.records))
+			require.NoError(t, memory.SetReceipts(t.Context(), 9, utils.None[*big.Int](), tc.records))
 			backend := &testBackend{
 				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 					return block, nil
@@ -221,7 +225,7 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 		{
 			name: "block read error",
 			store: stubBlockReceiptsStore{GigaReceiptStore: memory,
-				blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+				blockReceipts: func(abevm.EvmHeight) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 					return utils.None[[]receipttypes.ReceiptRecord](), blockReadErr
 				}},
 			wantErr: blockReadErr,

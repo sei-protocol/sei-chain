@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethcore "github.com/ethereum/go-ethereum/core"
@@ -50,7 +52,7 @@ func initCode(runtime []byte) []byte {
 	return append(code, runtime...)
 }
 
-func signedEVMOnlyCreateTx(t *testing.T, chainID uint64, data []byte, gas uint64) (raw []byte, sender, contractAddr common.Address) {
+func signedEVMOnlyCreateTx(t *testing.T, chainID abevm.ChainID, data []byte, gas uint64) (raw []byte, sender, contractAddr common.Address) {
 	t.Helper()
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
@@ -62,7 +64,7 @@ func signedEVMOnlyCreateTx(t *testing.T, chainID uint64, data []byte, gas uint64
 		Value:    big.NewInt(0),
 		Data:     data,
 	})
-	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), key)
+	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(chainID.ToBig()), key)
 	require.NoError(t, err)
 	raw, err = signed.MarshalBinary()
 	require.NoError(t, err)
@@ -89,7 +91,7 @@ func TestEVMOnlyApplicationEvmCallReadsCommittedContractCode(t *testing.T) {
 	runtime := storeCode(slot, value)
 	deployRaw, sender, contractAddr := signedEVMOnlyCreateTx(t, evmOnlyTestChainID, initCode(runtime), 300_000)
 
-	_, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{deployRaw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
@@ -112,7 +114,7 @@ func TestEVMOnlyApplicationEvmCallDoesNotMutateCommittedState(t *testing.T) {
 	runtime := storeCode(slot, writtenValue)
 	deployRaw, sender, contractAddr := signedEVMOnlyCreateTx(t, evmOnlyTestChainID, initCode(runtime), 300_000)
 
-	_, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{deployRaw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
@@ -138,7 +140,7 @@ func TestEVMOnlyApplicationEvmCallAfterFinalization(t *testing.T) {
 	evmApp := app.(*evmOnlyApplication)
 	deploy, sender, contract := signedEVMOnlyCreateTx(t, evmOnlyTestChainID, initCode(blockInfoCode), 300_000)
 
-	_, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{deploy})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
@@ -166,7 +168,7 @@ func TestEVMOnlyApplicationExposesChainMetadata(t *testing.T) {
 	// Verify: InitChain values, not the BaseApplication zeros.
 	require.Equal(t, evmOnlyTestChainID, chainID)
 	require.NotNil(t, chainConfig)
-	require.Equal(t, new(big.Int).SetUint64(evmOnlyTestChainID), chainConfig.ChainID)
+	require.Equal(t, evmOnlyTestChainID.ToBig(), chainConfig.ChainID)
 	require.Zero(t, big.NewInt(evmOnlyGenesisMinFeePerGas).Cmp(baseFee), "a chain starts at its minimum fee")
 	require.Equal(t, uint64(30_000_000), gasLimit)
 }
@@ -385,7 +387,7 @@ func TestEVMOnlyApplicationDerivesPrevRandaoFromTheFullBlockTime(t *testing.T) {
 		// The reference the RPC builds for the first block, carrying its base fee and PREVRANDAO.
 		block := abevm.BlockRef{
 			Height:     1,
-			UnixNano:   uint64(first.Time.Unix()) * uint64(time.Second), //nolint:gosec // G115: test times are positive.
+			Timestamp:  first.Time,
 			BaseFee:    utils.Some(big.NewInt(evmOnlyGenesisMinFeePerGas)),
 			PrevRandao: firstPrevRandao,
 		}

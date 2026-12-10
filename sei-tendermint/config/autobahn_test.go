@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -71,7 +73,7 @@ func validAutobahnFileConfig() AutobahnFileConfig {
 func TestAutobahnFileConfig_EVMChainID(t *testing.T) {
 	fc := validAutobahnFileConfig()
 	require.NoError(t, json.Unmarshal([]byte(`{"evm_chain_id":713701}`), &fc))
-	require.Equal(t, uint64(713701), fc.EVMChainID)
+	require.Equal(t, abevm.ChainID(713701), fc.EVMChainID)
 	require.NoError(t, fc.Validate())
 
 	fc.EVMChainID = 0

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -38,13 +40,13 @@ func openHashLoggingBuilder(t *testing.T, dir string) *StandardAppHashBuilder {
 }
 
 // testComponentHashes returns the debugging hashes tests report with the state hash of blockHeight.
-func testComponentHashes(blockHeight uint64) map[string][]byte {
+func testComponentHashes(blockHeight abevm.EvmHeight) map[string][]byte {
 	return map[string][]byte{hashlog.FlatKVDBHashPrefix + "storage": {byte(blockHeight)}}
 }
 
 // reportLoggedBlock reports every input for blockHeight, with testComponentHashes() alongside the state hash. The
 // BUD hash is reported with budHashSalt.
-func reportLoggedBlock(t *testing.T, b AppHashBuilder, blockHeight uint64, budHashSalt byte) {
+func reportLoggedBlock(t *testing.T, b AppHashBuilder, blockHeight abevm.EvmHeight, budHashSalt byte) {
 	t.Helper()
 	ctx := context.Background()
 	stateHash := inputValue(stateHashInput, blockHeight, 0)
@@ -74,7 +76,7 @@ func loggedRow(record *apphash.AppHashData, componentHashes map[string][]byte) m
 // gives.
 func requireLoggedRow(t *testing.T, dir string, record *apphash.AppHashData) {
 	t.Helper()
-	logs, err := hashlog.ReadHashForBlock(hashLogDir(dir), record.BlockHeight())
+	logs, err := hashlog.ReadHashForBlock(hashLogDir(dir), uint64(record.BlockHeight()))
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
 	require.Equal(t, loggedRow(record, testComponentHashes(record.BlockHeight())), logs[0].Hashes)
@@ -84,7 +86,7 @@ func TestHashLogRecordsEachAppHashBuilt(t *testing.T) {
 	dir := t.TempDir()
 	b := openHashLoggingBuilder(t, dir)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
-	for height := uint64(1); height <= 3; height++ {
+	for height := abevm.EvmHeight(1); height <= 3; height++ {
 		reportLoggedBlock(t, b, height, 0)
 	}
 	awaitAppHashes(t, b, 1, 3)
@@ -122,14 +124,14 @@ func TestFlushWritesTheHashLogWithoutClosing(t *testing.T) {
 	dir := t.TempDir()
 	b := openHashLoggingBuilder(t, dir)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
-	for height := uint64(1); height <= 3; height++ {
+	for height := abevm.EvmHeight(1); height <= 3; height++ {
 		reportLoggedBlock(t, b, height, 0)
 	}
 	require.NoError(t, b.Flush(t.Context()))
 	_, highest, ok, err := b.Bounds()
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, uint64(3), highest)
+	require.Equal(t, abevm.EvmHeight(3), highest)
 
 	for _, record := range expectedChain(1, 1, 3) {
 		requireLoggedRow(t, dir, record)

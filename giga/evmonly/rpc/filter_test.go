@@ -9,19 +9,21 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
+
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-
-	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
+
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -63,13 +65,13 @@ func filterFixtureStore(t *testing.T) *evmonly.MemoryReceiptStore {
 			Logs:             logs,
 		}}
 	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{
+	ctx := t.Context()
+	require.NoError(t, store.SetReceipts(ctx, 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{
 		stored(5, 0, log(filterContractB, 0, filterTopicY)),
 		stored(5, 1, log(filterContractA, 1, filterTopicX), log(filterContractA, 2, filterTopicY)),
 	}))
-	require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{stored(6, 0)}))
-	require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{stored(8, 0, log(filterContractA, 0, filterTopicX))}))
+	require.NoError(t, store.SetReceipts(ctx, 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{stored(6, 0)}))
+	require.NoError(t, store.SetReceipts(ctx, 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{stored(8, 0, log(filterContractA, 0, filterTopicX))}))
 	require.NoError(t, store.SetLatestVersion(9))
 	return store
 }
@@ -81,12 +83,12 @@ func filterFixtureBackend(t *testing.T, head uint64) *testBackend {
 		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			require.NotNil(t, req.Height)
 			height := uint64(*req.Height)
-			return &abevm.EvmBlock{Hash: filterBlockHash(height), Height: atypes.RoadHeight(height)}, nil
+			return &abevm.EvmBlock{Hash: filterBlockHash(height), Height: abevm.EvmHeight(height)}, nil
 		},
 		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 			for height := uint64(1); height <= head; height++ {
 				if common.BytesToHash(req.Hash) == filterBlockHash(height) {
-					return &abevm.EvmBlock{Hash: common.BytesToHash(req.Hash), Height: atypes.RoadHeight(height)}, nil
+					return &abevm.EvmBlock{Hash: common.BytesToHash(req.Hash), Height: abevm.EvmHeight(height)}, nil
 				}
 			}
 			return nil, nil
@@ -259,8 +261,8 @@ type pruningReceiptStore struct {
 }
 
 func (s pruningReceiptStore) FilterLogs(
-	ctx sdk.Context,
-	fromBlock, toBlock uint64,
+	ctx context.Context,
+	fromBlock, toBlock abevm.EvmHeight,
 	crit filters.FilterCriteria,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
@@ -306,7 +308,7 @@ func TestGetLogsEnforcesLogBudget(t *testing.T) {
 		logs[i] = &evmtypes.Log{Address: filterContractA.Hex(), Index: uint32(i)} //nolint:gosec // small test count
 	}
 	hash := filterTxHash(1, 0)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
 		TxHash:  hash,
 		Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 1, Logs: logs},
 	}}))
@@ -338,7 +340,7 @@ func TestGetLogsSurfacesStoreAndBlockErrors(t *testing.T) {
 
 	api = &filterAPI{backend: filterFixtureBackend(t, 9), store: stubReceiptStore{
 		GigaReceiptStore: filterFixtureStore(t),
-		get:              func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) { return nil, boom },
+		get:              func(context.Context, common.Hash) (*evmtypes.Receipt, error) { return nil, boom },
 	}}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(5)})
 	require.ErrorIs(t, err, boom)

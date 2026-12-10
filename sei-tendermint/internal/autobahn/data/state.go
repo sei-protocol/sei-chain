@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -29,7 +29,7 @@ var ErrAppHashDivergence = errors.New("AppHash divergence")
 // Config is the config for the data State.
 type Config struct {
 	// App supplies the retained epoch window at startup and epoch transitions.
-	App *abevm.Proxy
+	App *abapp.Proxy
 	// GenesisTimestamp is the timestamp of the first proposal.
 	GenesisTimestamp time.Time
 }

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -24,16 +26,16 @@ import (
 )
 
 type gigaEvmTestFixture struct {
-	Proxy  *abevm.Proxy
+	Proxy  *abapp.Proxy
 	Router *GigaRouterCommon
 	common *GigaRouterCommon
 }
 
-type evmStateApp struct{ abevm.Application }
+type evmStateApp struct{ abapp.Application }
 
-func (a evmStateApp) EvmChainID() uint64 { return 1 }
+func (a evmStateApp) EvmChainID() abevm.ChainID { return 1 }
 
-func (a evmStateApp) LastBlockHeight() int64                       { return 17 }
+func (a evmStateApp) LastBlockHeight() atypes.RoadHeight           { return 17 }
 func (a evmStateApp) EvmNonce(common.Address) uint64               { return 3 }
 func (a evmStateApp) EvmCommittedNonce(addr common.Address) uint64 { return a.EvmNonce(addr) }
 
@@ -58,17 +60,17 @@ type senderCacheApp struct {
 	checkErr utils.Option[error]
 }
 
-func (a *senderCacheApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
+func (a *senderCacheApp) CheckTx(tx abevm.EvmTx) (abapp.CheckTxResp, error) {
 	a.sender = utils.Some(tx.Sender())
 	if err, ok := a.checkErr.Get(); ok {
-		return abevm.CheckTxResp{}, err
+		return abapp.CheckTxResp{}, err
 	}
-	return abevm.CheckTxResp{CommittedNonce: a.EvmNonce(tx.Sender())}, nil
+	return abapp.CheckTxResp{CommittedNonce: a.EvmNonce(tx.Sender())}, nil
 }
 
-type broadcastEVMApp struct{ abevm.Application }
+type broadcastEVMApp struct{ abapp.Application }
 
-func (broadcastEVMApp) LastBlockHeight() int64 { return 0 }
+func (broadcastEVMApp) LastBlockHeight() atypes.RoadHeight { return 0 }
 
 // EvmNonce is the nonce the producer reports before its mempool is running.
 func (broadcastEVMApp) EvmNonce(common.Address) uint64 { return 7 }
@@ -85,17 +87,17 @@ func newAutobahnFullnodeEnv(t *testing.T, rng utils.Rng) *gigaEvmTestFixture {
 
 func newAutobahnEnv(t *testing.T, rng utils.Rng, validator bool) *gigaEvmTestFixture {
 	t.Helper()
-	return newAutobahnEnvWithApp(t, rng, validator, abevm.NewProxy(broadcastEVMApp{}))
+	return newAutobahnEnvWithApp(t, rng, validator, abapp.NewProxy(broadcastEVMApp{}))
 }
 
-func newAutobahnEnvWithApp(t *testing.T, rng utils.Rng, validator bool, app *abevm.Proxy) *gigaEvmTestFixture {
+func newAutobahnEnvWithApp(t *testing.T, rng utils.Rng, validator bool, app *abapp.Proxy) *gigaEvmTestFixture {
 	t.Helper()
 	return newAutobahnEnvWithSigner(t, rng, validator, app, newTestSigner(app.EvmChainID(), 0))
 }
 
 func newAutobahnProxyEnv(t *testing.T, rng utils.Rng, validator bool, client *ethrpc.Client) *gigaEvmTestFixture {
 	t.Helper()
-	app := abevm.NewProxy(broadcastEVMApp{})
+	app := abapp.NewProxy(broadcastEVMApp{})
 	env := newAutobahnEnvWithApp(t, rng, validator, app)
 	env.setEvmProxy(client)
 	return env
@@ -111,14 +113,14 @@ func (env *gigaEvmTestFixture) setEvmProxy(client *ethrpc.Client) {
 	}
 }
 
-func newAutobahnEnvWithSigner(t *testing.T, rng utils.Rng, validator bool, app *abevm.Proxy, signer *abevm.Signer) *gigaEvmTestFixture {
+func newAutobahnEnvWithSigner(t *testing.T, rng utils.Rng, validator bool, app *abapp.Proxy, signer *abevm.Signer) *gigaEvmTestFixture {
 	t.Helper()
 	return newAutobahnEnvWithCommittee(t, rng, validator, app, signer, 1)
 }
 
 // newAutobahnEnvWithCommittee returns a router fixture over a genesis committee
 // of n validators. A validator router runs as the first of them.
-func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, app *abevm.Proxy, signer *abevm.Signer, n int) *gigaEvmTestFixture {
+func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, app *abapp.Proxy, signer *abevm.Signer, n int) *gigaEvmTestFixture {
 	t.Helper()
 	committee, keys := atypes.GenCommittee(rng, n)
 	valKey := keys[0]
@@ -153,7 +155,7 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 	}
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
 	require.NoError(t, err)
-	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	dataState, err := BuildDataState(&commonCfg, blockStore, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 	var giga GigaRouter
 	var common *GigaRouterCommon
@@ -187,4 +189,4 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 	return &gigaEvmTestFixture{Proxy: app, Router: giga.Common(), common: common}
 }
 
-func (broadcastEVMApp) EvmChainID() uint64 { return 1 }
+func (broadcastEVMApp) EvmChainID() abevm.ChainID { return 1 }

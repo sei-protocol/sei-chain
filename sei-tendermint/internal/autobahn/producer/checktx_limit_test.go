@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/synctest"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -26,11 +28,11 @@ func newWaitingApp(app *testApp, check func(*waitingApp) error) *waitingApp {
 	return &waitingApp{testApp: app, check: check}
 }
 
-func (a *waitingApp) CheckTx(req abevm.EvmTx) (abevm.CheckTxResp, error) {
+func (a *waitingApp) CheckTx(req abevm.EvmTx) (abapp.CheckTxResp, error) {
 	a.ongoing.Add(1)
 	defer a.ongoing.Add(-1)
 	if err := a.check(a); err != nil {
-		return abevm.CheckTxResp{}, err
+		return abapp.CheckTxResp{}, err
 	}
 	return a.testApp.CheckTx(req)
 }

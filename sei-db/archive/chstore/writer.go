@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 	"golang.org/x/sync/errgroup"
@@ -187,7 +189,7 @@ func retriedTables() []string {
 
 // claimChain records chainID in the metadata of an empty archive, and refuses an archive whose metadata records
 // another chain or none.
-func (w *writer) claimChain(ctx context.Context, chainID uint64) error {
+func (w *writer) claimChain(ctx context.Context, chainID abevm.ChainID) error {
 	rows, recorded, commits, err := w.readMeta(ctx)
 	if err == nil && rows == 0 && commits == 0 {
 		// Read back, so that nodes recording at once both see both rows.
@@ -213,7 +215,7 @@ func (w *writer) claimChain(ctx context.Context, chainID uint64) error {
 
 // readMeta returns how many rows archive_meta holds, the chain one of them records, and how many rows
 // archive_commits holds.
-func (w *writer) readMeta(ctx context.Context) (rows, chainID, commits uint64, err error) {
+func (w *writer) readMeta(ctx context.Context) (rows uint64, chainID abevm.ChainID, commits uint64, err error) {
 	var n, id, c proto.ColUInt64
 	err = w.client.Do(ctx, ch.Query{
 		Body: "SELECT count() AS n, any(chain_id) AS id, assumeNotNull((SELECT count() FROM " + tableCommits +
@@ -221,7 +223,7 @@ func (w *writer) readMeta(ctx context.Context) (rows, chainID, commits uint64, e
 		Result: proto.Results{{Name: "n", Data: &n}, {Name: "id", Data: &id}, {Name: "c", Data: &c}},
 		OnResult: func(context.Context, proto.Block) error {
 			if n.Rows() > 0 {
-				rows, chainID, commits = n[0], id[0], c[0]
+				rows, chainID, commits = n[0], abevm.ChainID(id[0]), c[0]
 			}
 			return nil
 		},
@@ -233,11 +235,11 @@ func (w *writer) readMeta(ctx context.Context) (rows, chainID, commits uint64, e
 }
 
 // insertMeta records the archive's metadata row, holding chainID.
-func (w *writer) insertMeta(ctx context.Context, chainID uint64) error {
+func (w *writer) insertMeta(ctx context.Context, chainID abevm.ChainID) error {
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
 	var id proto.ColUInt64
-	id.Append(chainID)
+	id.Append(uint64(chainID))
 	if err := w.client.Insert(ctx, tableMeta, proto.Input{{Name: "chain_id", Data: &id}}); err != nil {
 		return fmt.Errorf("record the archive's chain %d: %w", chainID, err)
 	}

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
@@ -68,7 +70,7 @@ var argChecks = map[string]func(args []interface{}) error{
 		if err := checkText(args[0].(string), args[1].(string)); err != nil {
 			return err
 		}
-		return upgradePlanArg(args[3]).ValidateBasic()
+		return upgradePlanArg(args[3]).executionPlan().ValidateBasic()
 	},
 	SubmitCancelUpgradeMethod: func(args []interface{}) error {
 		if err := checkText(args[0].(string), args[1].(string)); err != nil {
@@ -94,8 +96,19 @@ func paramChangesArg(arg interface{}) []chainparams.Change {
 	return changes
 }
 
-func upgradePlanArg(arg interface{}) upgrade.Plan {
-	var plan upgrade.Plan
+// upgradePlan is the ABI tuple submitSoftwareUpgradeProposal takes.
+type upgradePlan struct {
+	Name   string
+	Height uint64
+	Info   string
+}
+
+func (p upgradePlan) executionPlan() upgrade.Plan {
+	return upgrade.Plan{Name: p.Name, Height: abevm.EvmHeight(p.Height), Info: p.Info}
+}
+
+func upgradePlanArg(arg interface{}) upgradePlan {
+	var plan upgradePlan
 	abi.ConvertType(arg, &plan)
 	return plan
 }

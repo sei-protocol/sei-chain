@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
@@ -17,7 +19,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 )
 
-const testAppHashChainID uint64 = 713700
+const testAppHashChainID abevm.ChainID = 713700
 
 // How long a test waits for the app hash builder to publish an app hash.
 const appHashPublishTimeout = 10 * time.Second
@@ -39,7 +41,7 @@ func publishedAppHashes(t *testing.T, manager *GigaStorageManager, first uint64,
 	defer cancel()
 	appHashes := make([]*apphash.AppHashData, 0, last-first+1)
 	for height := first; height <= last; height++ {
-		appHash, err := manager.AppHashBuilder().GetAppHash(ctx, height)
+		appHash, err := manager.AppHashBuilder().GetAppHash(ctx, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		appHashes = append(appHashes, appHash)
 	}
@@ -51,7 +53,7 @@ func requireNotPublished(t *testing.T, manager *GigaStorageManager, height uint6
 	t.Helper()
 	_, highest, ok, err := manager.AppHashBuilder().Bounds()
 	require.NoError(t, err)
-	require.False(t, ok && highest >= height, msgAndArgs...)
+	require.False(t, ok && highest >= abevm.EvmHeight(height), msgAndArgs...)
 }
 
 // requireCrashes runs the test calling it again in a child test process, where crash runs, and requires the child
@@ -81,7 +83,7 @@ func TestAppHashesBuiltFromCommittedBlocks(t *testing.T) {
 	appHashes := publishedAppHashes(t, manager, 1, 3)
 	for i, appHash := range appHashes {
 		height := uint64(i) + 1 //nolint:gosec // small test heights
-		require.Equal(t, height, appHash.BlockHeight())
+		require.Equal(t, abevm.EvmHeight(height), appHash.BlockHeight())
 		require.Equal(t, testAppHashChainID, appHash.ChainID())
 		require.Equal(t, testBlockHash(height), appHash.BlockHash())
 		require.NotEqual(t, [32]byte{}, appHash.StateHash())
@@ -93,7 +95,7 @@ func TestAppHashesBuiltFromCommittedBlocks(t *testing.T) {
 	_, highest, ok, err := manager.AppHashBuilder().Bounds()
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, uint64(3), highest)
+	require.Equal(t, abevm.EvmHeight(3), highest)
 }
 
 // A crash can leave the state ahead of the app hash vault. Recovery lowers the target to the vault head, so the
@@ -113,7 +115,7 @@ func TestRestartWithStateAheadOfTheAppHashVault(t *testing.T) {
 	commitBlock(t, manager, 4, evmBlock(4, 4))
 	commitBlock(t, manager, 5, evmBlock(5, 5))
 	rebuilt := publishedAppHashes(t, manager, 4, 5)
-	require.Equal(t, uint64(4), rebuilt[0].BlockHeight())
+	require.Equal(t, abevm.EvmHeight(4), rebuilt[0].BlockHeight())
 	require.Equal(t, stored.AppHash(), rebuilt[0].PreviousAppHash())
 }
 
@@ -138,7 +140,7 @@ func TestRestartWithTheAppHashVaultAheadOfState(t *testing.T) {
 	require.NoError(t, manager.Close())
 	head, err := builder.GetLatestBlock(*cfg.AppHashBuilderConfig)
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), head, "the app hashes above the recovered height are kept")
+	require.Equal(t, abevm.EvmHeight(5), head, "the app hashes above the recovered height are kept")
 }
 
 // A startup that replays WAL blocks into the live state DB hashes them in the background. The app hash builder is
@@ -160,7 +162,7 @@ func TestStartupThatReplaysBlocksSetsUpTheAppHashBuilderAtTheLiveStateDBHeight(t
 	_, published, ok, err := manager.AppHashBuilder().Bounds()
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, uint64(10), published)
+	require.Equal(t, abevm.EvmHeight(10), published)
 	commitBlock(t, manager, 11, evmBlock(11, 11))
 	awaitAppHashes(t, manager, 11)
 }

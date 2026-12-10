@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	dbm "github.com/tendermint/tm-db"
@@ -41,7 +43,7 @@ const stakingNetworkSelfDelegation = 25
 type stakingNetworkValidator struct {
 	key      atypes.SecretKey
 	operator testAccount
-	app      abevm.Application
+	app      abapp.Application
 	router   *p2p.GigaRouterCommon
 	blocks   *ablockstore.Store
 	// firstRoad is the first road of epoch 0.
@@ -123,7 +125,7 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 		cfg.AutobahnConfigFile = writeAutobahnConfig(t, fc)
 		buildStakingNetworkValidator(t, v, cfg, nodeKeys[i], genDoc)
 	}
-	net.ethSigner = ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(net.validators[0].app.EvmChainID()))
+	net.ethSigner = ethtypes.LatestSignerForChainID(net.validators[0].app.EvmChainID().ToBig())
 	return net
 }
 
@@ -133,8 +135,8 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	t.Helper()
 	app, manager, start, err := makeEVMApplication(storageContext(t), cfg, gigaconfig.DefaultConfig, genDoc)
 	require.NoError(t, err)
-	proxy := abevm.NewProxy(app)
-	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID())), 1<<10, 0)
+	proxy := abapp.NewProxy(app)
+	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(app.EvmChainID().ToBig()), 1<<10, 0)
 	nodeInfo, err := makeNodeInfo(cfg, nodeKey, nil, genDoc, version.Consensus{Block: version.BlockProtocol}, false)
 	require.NoError(t, err)
 	memDB := func(*config.DBContext) (dbm.DB, error) { return dbm.NewMemDB(), nil }
@@ -185,7 +187,7 @@ func (r runningValidator) stop(ctx context.Context) error {
 
 // waitForBlock waits until v has executed EVM block height.
 func (v *stakingNetworkValidator) waitForBlock(ctx context.Context, height atypes.RoadHeight) error {
-	_, err := v.app.EvmBlockNumber().Wait(ctx, func(head int64) bool { return atypes.RoadHeight(head) >= height }) //nolint:gosec // block numbers are non-negative
+	_, err := v.app.EvmBlockNumber().Wait(ctx, func(head abevm.EvmHeight) bool { return head >= abevm.EvmHeight(height) }) //nolint:gosec // block numbers are non-negative
 	return err
 }
 
@@ -242,7 +244,7 @@ func (v *stakingNetworkValidator) stagedOperations(ctx context.Context, delegato
 	var queryErr error
 	// The block that stages it is not known in advance, and committed state
 	// trails the receipt head, so each new block reads the state again.
-	if _, err := v.app.EvmBlockNumber().Wait(ctx, func(int64) bool {
+	if _, err := v.app.EvmBlockNumber().Wait(ctx, func(abevm.EvmHeight) bool {
 		staged, queryErr = stagedOperations(ctx, v.app, delegator)
 		return queryErr != nil || len(staged) > 0
 	}); err != nil {

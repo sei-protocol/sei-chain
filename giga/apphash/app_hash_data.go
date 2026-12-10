@@ -1,6 +1,10 @@
 package apphash
 
-import "crypto/sha256"
+import (
+	"crypto/sha256"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+)
 
 // appHashVersion is the version of the app hash schema produced by this package.
 const appHashVersion uint8 = 1
@@ -15,11 +19,11 @@ type AppHashData struct {
 	version uint8
 
 	// The EVM chain ID of the chain the block belongs to.
-	chainID uint64
+	chainID abevm.ChainID
 
 	// The block height corresponding to this
 	// app hash.
-	blockHeight uint64
+	blockHeight abevm.EvmHeight
 
 	// The hash of the block.
 	blockHash [32]byte
@@ -61,9 +65,9 @@ type ReceiptHash [32]byte
 // Construct a new AppHashData object at the current schema version.
 func NewAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
-	chainID uint64,
+	chainID abevm.ChainID,
 	// The block height corresponding to this app hash.
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 	// The hash of the block.
 	blockHash [32]byte,
 	// The hash of the state lattice hash.
@@ -94,9 +98,9 @@ func NewAppHashData(
 // zeros. It cannot be serialized.
 func NewZeroAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
-	chainID uint64,
+	chainID abevm.ChainID,
 	// The first block whose app hash is computed. Must be at least 1.
-	gigaActivationHeight uint64,
+	gigaActivationHeight abevm.EvmHeight,
 ) *AppHashData {
 	return &AppHashData{
 		version:     appHashVersion,
@@ -111,9 +115,9 @@ func NewZeroAppHashData(
 // current app hash schema version, not the one the app hash was computed under.
 func NewRestoreAnchorAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
-	chainID uint64,
+	chainID abevm.ChainID,
 	// The block height corresponding to this app hash.
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 	// The app hash of the block.
 	appHash [32]byte,
 ) *AppHashData {
@@ -137,12 +141,12 @@ func (ahd *AppHashData) Version() uint8 {
 }
 
 // ChainID returns the EVM chain ID of the chain the block belongs to.
-func (ahd *AppHashData) ChainID() uint64 {
+func (ahd *AppHashData) ChainID() abevm.ChainID {
 	return ahd.chainID
 }
 
 // BlockHeight returns the block height corresponding to this app hash.
-func (ahd *AppHashData) BlockHeight() uint64 {
+func (ahd *AppHashData) BlockHeight() abevm.EvmHeight {
 	return ahd.blockHeight
 }
 

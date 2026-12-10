@@ -8,7 +8,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 )
@@ -18,9 +17,6 @@ import (
 type transactionReceiptClient struct {
 	// Ends the client.
 	ctx context.Context
-
-	// The context each GetReceipt() call is made under.
-	queryCtx sdk.Context
 
 	// The store read from.
 	store receiptdb.GigaReceiptStore
@@ -50,7 +46,6 @@ func newTransactionReceiptClient(
 ) *transactionReceiptClient {
 	c := &transactionReceiptClient{
 		ctx:                  ctx,
-		queryCtx:             sdk.Context{}.WithContext(ctx),
 		store:                store,
 		rand:                 rand,
 		transactionsPerBlock: config.TransactionsPerBlock,
@@ -77,7 +72,7 @@ func (c *transactionReceiptClient) readRandomReceipt() error {
 	block, index := c.chooseTransaction()
 	hash := syntheticTxHash(c.rand, block, index)
 	start := time.Now()
-	receipt, err := c.store.GetReceipt(c.queryCtx, hash)
+	receipt, err := c.store.GetReceipt(c.ctx, hash)
 	latency := time.Since(start)
 	if err != nil && !errors.Is(err, receiptdb.ErrNotFound) {
 		return fmt.Errorf("GetReceipt of transaction %d of block %d: %w", index, block, err)

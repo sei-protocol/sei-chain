@@ -13,6 +13,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var (
@@ -129,7 +130,7 @@ func materializeAccount(db vm.StateDB, addr common.Address) {
 
 func precompileBlockContext(evm *vm.EVM) precompiles.BlockContext {
 	block := precompiles.BlockContext{
-		Number:      evm.Context.BlockNumber.Uint64(),
+		Number:      abevm.EvmHeight(evm.Context.BlockNumber.Uint64()),
 		UnixNano:    evm.Context.SeiTimeNano,
 		ChainID:     cloneOptionalBig(evm.ChainConfig().ChainID),
 		BaseFee:     cloneOptionalBig(evm.Context.BaseFee),

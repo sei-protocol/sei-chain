@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/spf13/cobra"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
@@ -93,7 +95,7 @@ than twice the archived checkpoint.`,
 type target struct {
 	layout     node.AutobahnLayout
 	chainID    string
-	evmChainID uint64
+	evmChainID abevm.ChainID
 	mode       string
 	genDoc     *tmtypes.GenesisDoc
 	storage    gigaconfig.StorageConfig

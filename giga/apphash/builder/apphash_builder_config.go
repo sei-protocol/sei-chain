@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-db/seiwal"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/hashlog"
 )
@@ -12,11 +14,11 @@ import (
 type AppHashBuilderConfig struct {
 
 	// The EVM chain ID committed to by every app hash.
-	ChainID uint64
+	ChainID abevm.ChainID
 
 	// The giga activation height: the first block with an app hash, whose previous app hash is all zeros. Inputs
 	// for blocks below it are discarded. Must be the same on every node of the chain.
-	GigaActivationHeight uint64
+	GigaActivationHeight abevm.EvmHeight
 
 	// The number of calls that may wait for the builder before callers block. Higher values absorb longer stalls,
 	// at the cost of memory.

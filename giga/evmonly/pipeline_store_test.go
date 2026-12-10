@@ -65,7 +65,7 @@ func TestPipelinedBlockSeesThePreviousBlocksUncommittedState(t *testing.T) {
 	})
 
 	require.NoError(t, executor.AwaitCommits())
-	require.Equal(t, []int64{41, 42}, store.commitBlock, "commits must land in block order")
+	require.Equal(t, []abevm.EvmHeight{41, 42}, store.commitBlock, "commits must land in block order")
 }
 
 // A commit that fails has to fail the run, even though the block that produced it already returned.
@@ -239,7 +239,7 @@ func TestCloseWaitsForTheCommitOfABlockInFlight(t *testing.T) {
 
 	close(store.release)
 	<-closed
-	require.Equal(t, []int64{41}, store.commitBlock, "Close returned before the in-flight block committed")
+	require.Equal(t, []abevm.EvmHeight{41}, store.commitBlock, "Close returned before the in-flight block committed")
 	require.NoError(t, <-blockErr)
 }
 
@@ -260,7 +260,7 @@ func TestBlockAfterCloseCommitsSynchronously(t *testing.T) {
 	executePipelinedBlock(t, executor, chainID, 41,
 		signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(7), nil))
 
-	require.Equal(t, []int64{41}, store.commitBlock)
+	require.Equal(t, []abevm.EvmHeight{41}, store.commitBlock)
 }
 
 // A block large enough to encode its receipts across the worker pool still executes once that pool
@@ -291,7 +291,7 @@ func TestLargeBlockWithAClosedPoolStoresItsReceipts(t *testing.T) {
 
 			require.Len(t, result.Receipts, occParallelReceiptThreshold)
 			for _, ethReceipt := range result.Receipts {
-				stored, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), ethReceipt.TxHash)
+				stored, err := receipts.GetReceipt(t.Context(), ethReceipt.TxHash)
 				require.NoError(t, err)
 				require.Equal(t, ethReceipt.TxHash.Hex(), stored.TxHashHex)
 			}
@@ -301,7 +301,7 @@ func TestLargeBlockWithAClosedPoolStoresItsReceipts(t *testing.T) {
 
 // executePipelinedBlock runs one block through the pipelined path, which returns before the block's
 // commit has landed.
-func executePipelinedBlock(t *testing.T, executor *Executor, chainID *big.Int, number uint64, txs ...abevm.RawTx) *BlockResult {
+func executePipelinedBlock(t *testing.T, executor *Executor, chainID *big.Int, number abevm.EvmHeight, txs ...abevm.RawTx) *BlockResult {
 	t.Helper()
 	blockCtx := blockContext(chainID)
 	blockCtx.Number = number
@@ -318,7 +318,7 @@ type heldCommitStore struct {
 	release chan struct{}
 }
 
-func (s *heldCommitStore) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
+func (s *heldCommitStore) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
 	<-s.release
 	return s.recordingGigaStore.CommitStateChanges(blockNum, changes)
 }
@@ -353,5 +353,5 @@ func TestBlockEncoderReadsTheStateItsBlockLeft(t *testing.T) {
 	executePipelinedBlock(t, executor, chainID, 42, signLegacyTx(t, key, chainID, 1, &recipient, big.NewInt(5), nil))
 	require.NoError(t, executor.AwaitCommits())
 	require.Equal(t, []*big.Int{big.NewInt(7), big.NewInt(12)}, seen)
-	require.Equal(t, []int64{41, 42}, store.commitBlock)
+	require.Equal(t, []abevm.EvmHeight{41, 42}, store.commitBlock)
 }

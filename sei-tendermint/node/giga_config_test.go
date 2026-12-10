@@ -8,13 +8,16 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	commonerrors "github.com/sei-protocol/sei-chain/sei-db/common/errors"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -62,13 +65,13 @@ func TestBuildGigaStorageConfigDefaultsMatchAutobahnStorageConfig(t *testing.T) 
 	require.Equal(t, want.ReceiptDBConfig.Enable, got.ReceiptDBConfig.Enable)
 	require.Equal(t, want.PruningConfig, got.PruningConfig)
 	require.Equal(t, want.CheckpointConfig, got.CheckpointConfig)
-	require.Equal(t, uint64(1), got.AppHashBuilderConfig.GigaActivationHeight)
-	require.Equal(t, uint64(testEVMChainID), got.AppHashBuilderConfig.ChainID)
+	require.Equal(t, abevm.EvmHeight(1), got.AppHashBuilderConfig.GigaActivationHeight)
+	require.Equal(t, abevm.ChainID(testEVMChainID), got.AppHashBuilderConfig.ChainID)
 
 	higher, err := buildGigaStorageConfig(
 		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(5), testEVMChainID)
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), higher.AppHashBuilderConfig.GigaActivationHeight)
+	require.Equal(t, abevm.EvmHeight(5), higher.AppHashBuilderConfig.GigaActivationHeight)
 	_, err = buildGigaStorageConfig(
 		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(0), testEVMChainID)
 	require.Error(t, err)
@@ -161,7 +164,7 @@ func TestMakeEVMApplicationEVMOnlyUsesConfiguredChainID(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 
-	require.Equal(t, uint64(713701), app.EvmChainID())
+	require.Equal(t, abevm.ChainID(713701), app.EvmChainID())
 }
 
 func TestMakeEVMApplicationRemovesTheStagingDirOfAStoppedImport(t *testing.T) {
@@ -204,22 +207,22 @@ func TestFirstAppHashFollowsTheGenesisHeight(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 
-	err = app.InitChain(abevm.InitConfig{
+	err = app.InitChain(abapp.InitConfig{
 		InitialHeight: atypes.RoadHeight(initialHeight),
 		GasLimit:      30_000_000})
 	require.NoError(t, err)
 
 	var blockHash [32]byte
 	binary.BigEndian.PutUint64(blockHash[:], uint64(initialHeight))
-	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), uint64(initialHeight), blockHash))
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), abevm.EvmHeight(initialHeight), blockHash))
+	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Hash:   common.BytesToHash(blockHash[:]),
 		Height: atypes.RoadHeight(initialHeight),
 		Time:   time.Unix(1_700_000_000+initialHeight, 0)})
 	require.NoError(t, err)
-	got, err := manager.AppHashBuilder().GetAppHash(t.Context(), uint64(initialHeight))
+	got, err := manager.AppHashBuilder().GetAppHash(t.Context(), abevm.EvmHeight(initialHeight))
 	require.NoError(t, err)
-	require.Equal(t, uint64(initialHeight), got.BlockHeight())
+	require.Equal(t, abevm.EvmHeight(initialHeight), got.BlockHeight())
 }
 
 func TestStateSyncUpload(t *testing.T) {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
@@ -83,7 +85,7 @@ func makeSeedNode(
 		nodeKey,
 		utils.None[atypes.SecretKey](),
 		cfg,
-		utils.None[*abevm.Proxy](),
+		utils.None[*abapp.Proxy](),
 		utils.None[*abevm.Signer](),
 		genDoc,
 		dbProvider,

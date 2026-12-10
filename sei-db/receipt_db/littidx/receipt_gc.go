@@ -45,7 +45,7 @@ func (s *littReceiptStore) GetRollbackFloor(rollbackWindow uint64) uint64 {
 
 // GetLatestBlock returns the newest block whose receipts have been written, or 0 when none have.
 func (s *littReceiptStore) GetLatestBlock() (uint64, error) {
-	latest := s.latestVersion.Load()
+	latest := s.LatestVersion()
 	if latest <= 0 {
 		return 0, nil
 	}

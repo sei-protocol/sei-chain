@@ -58,7 +58,7 @@ type (
 	softwareUpgradeContent struct {
 		Title       string
 		Description string
-		Plan        upgrade.Plan
+		Plan        upgradePlan
 		IsExpedited bool
 	}
 
@@ -178,11 +178,11 @@ func (textContent) execute(precompiles.BlockContext, store, uint64) error { retu
 func (softwareUpgradeContent) contentType() uint8 { return contentSoftwareUpgrade }
 
 func (c softwareUpgradeContent) validate(block precompiles.BlockContext, s store) error {
-	return upgrade.Check(s.State, block.Number, c.Plan)
+	return upgrade.Check(s.State, block.Number, c.Plan.executionPlan())
 }
 
 func (c softwareUpgradeContent) execute(block precompiles.BlockContext, s store, _ uint64) error {
-	return upgrade.Schedule(s.State, block.Number, c.Plan)
+	return upgrade.Schedule(s.State, block.Number, c.Plan.executionPlan())
 }
 
 func (cancelSoftwareUpgradeContent) contentType() uint8 { return contentCancelSoftwareUpgrade }

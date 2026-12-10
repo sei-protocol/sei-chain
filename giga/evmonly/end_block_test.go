@@ -192,7 +192,7 @@ func TestFailedCallKeepsStorageAPrecompileWrote(t *testing.T) {
 	block := blockContext(big.NewInt(testChainID))
 	for nonce, to := range []common.Address{firstEndBlocker, target} {
 		tx := signLegacyTxWithGasPrice(t, key, big.NewInt(testChainID), uint64(nonce), &to, big.NewInt(0), nil, 100_000, big.NewInt(1))
-		block.Number = uint64(nonce) + 1
+		block.Number = abevm.EvmHeight(nonce) + 1
 		result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: registry}, withTestState(state)).
 			ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: []abevm.RawTx{tx}})
 		require.NoError(t, err)
@@ -204,13 +204,13 @@ func TestFailedCallKeepsStorageAPrecompileWrote(t *testing.T) {
 func TestEndBlockerRunsOnEmptyBlocks(t *testing.T) {
 	state := NewMemoryState()
 	executor := NewExecutor(Config{CustomPrecompiles: recorderRegistry(endBlockRecorder{address: firstEndBlocker})}, withTestState(state))
-	for number := uint64(1); number <= 3; number++ {
+	for number := abevm.EvmHeight(1); number <= 3; number++ {
 		block := blockContext(big.NewInt(testChainID))
 		block.Number = number
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: block})
 		require.NoError(t, err)
 		state.ApplyChangeSet(result.ChangeSet)
-		require.Equal(t, new(big.Int).SetUint64(number), state.GetState(firstEndBlocker, blocksSlot).Big())
+		require.Equal(t, new(big.Int).SetUint64(uint64(number)), state.GetState(firstEndBlocker, blocksSlot).Big())
 	}
 }
 
@@ -267,8 +267,8 @@ func TestEndBlockerSeesThePreviousBlockBeforeItsCommitLands(t *testing.T) {
 	t.Cleanup(executor.Close)
 
 	var last *BlockResult
-	for number := uint64(1); number <= 3; number++ {
-		tx, _ := recorderCall(t, number-1)
+	for number := abevm.EvmHeight(1); number <= 3; number++ {
+		tx, _ := recorderCall(t, uint64(number-1))
 		last = executePipelinedBlock(t, executor, big.NewInt(testChainID), number, tx)
 	}
 	require.NoError(t, executor.AwaitCommits())
@@ -299,16 +299,16 @@ type flatKVStateDB struct {
 
 func (s flatKVStateDB) OpenView() gigatypes.StateView { return stateview.New(s.CommitStore.OpenView()) }
 
-func (flatKVStateDB) OpenViewAt(int64) (gigatypes.StateView, bool) { return nil, false }
+func (flatKVStateDB) OpenViewAt(abevm.EvmHeight) (gigatypes.StateView, bool) { return nil, false }
 
-func (s flatKVStateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
+func (s flatKVStateDB) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
 	prior := s.OpenView()
 	mutations, err := flatkv.MutationsFromStateChangeSet(changes, uint64(blockNum), prior, s.cfg)
 	prior.Close()
 	if err != nil {
 		return err
 	}
-	return s.CommitStore.CommitStateChanges(blockNum, mutations)
+	return s.CommitStore.CommitStateChanges(int64(blockNum), mutations)
 }
 
 func TestEndBlockerStorageReadsBackFromFlatKV(t *testing.T) {
@@ -323,7 +323,7 @@ func TestEndBlockerStorageReadsBackFromFlatKV(t *testing.T) {
 	t.Cleanup(executor.Close)
 
 	block := blockContext(big.NewInt(testChainID))
-	for number := uint64(1); number <= 2; number++ {
+	for number := abevm.EvmHeight(1); number <= 2; number++ {
 		block.Number = number
 		_, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: block})
 		require.NoError(t, err)

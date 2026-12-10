@@ -3,12 +3,13 @@ package evmonlyapp
 import (
 	"fmt"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -35,7 +36,7 @@ type epochRegistryState struct{ registry *atypes.EpochRegistry }
 func OpenEpochRegistry(
 	storage *bootstrap.GigaStorageManager,
 	firstRoad, length atypes.RoadHeight,
-	validators abevm.CommitteeWeights,
+	validators abapp.CommitteeWeights,
 ) (*EpochRegistry, error) {
 	weights, err := epochWeights(validators)
 	if err != nil {
@@ -79,7 +80,7 @@ func (e *EpochRegistry) Registry() *atypes.EpochRegistry {
 }
 
 // epochWeights maps each validator with positive power to its voting weight.
-func epochWeights(validators abevm.CommitteeWeights) (map[atypes.PublicKey]uint64, error) {
+func epochWeights(validators abapp.CommitteeWeights) (map[atypes.PublicKey]uint64, error) {
 	weights := make(map[atypes.PublicKey]uint64, len(validators))
 	for key, weight := range validators {
 		if weight > 0 {

@@ -7,7 +7,8 @@ import (
 	"runtime"
 	"time"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
@@ -43,7 +44,7 @@ func (c *Config) maxTxsPerBlock() uint64 {
 // State is the block producer state.
 type State struct {
 	cfg        *Config
-	app        *abevm.Proxy
+	app        *abapp.Proxy
 	mempool    utils.AtomicSend[utils.Option[*mempool]] // None when not producing
 	consensus  *consensus.State
 	checkTxSem *utils.Semaphore // bounds CheckTx calls.
@@ -51,7 +52,7 @@ type State struct {
 
 // NewState constructs a new block producer state.
 // Mempool starts None; alignMempool creates it for each produce session.
-func NewState(cfg *Config, consensus *consensus.State, app *abevm.Proxy) *State {
+func NewState(cfg *Config, consensus *consensus.State, app *abapp.Proxy) *State {
 	return &State{
 		cfg:        cfg,
 		app:        app,

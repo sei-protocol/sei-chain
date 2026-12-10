@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -122,8 +124,8 @@ func verifyGoldenRecord(t *testing.T, index int, version uint8, record goldenRec
 	decoded, err := Deserialize(serialization)
 	require.NoError(t, err, "record %d", index)
 	require.Equal(t, version, decoded.Version(), "record %d", index)
-	require.Equal(t, chainID, decoded.ChainID(), "record %d", index)
-	require.Equal(t, blockHeight, decoded.BlockHeight(), "record %d", index)
+	require.Equal(t, abevm.ChainID(chainID), decoded.ChainID(), "record %d", index)
+	require.Equal(t, abevm.EvmHeight(blockHeight), decoded.BlockHeight(), "record %d", index)
 	require.Equal(t, blockHash, decoded.BlockHash(), "record %d", index)
 	require.Equal(t, stateHash, decoded.StateHash(), "record %d", index)
 	require.Equal(t, BUDHash(budHash), decoded.BUDHash(), "record %d", index)
@@ -134,7 +136,7 @@ func verifyGoldenRecord(t *testing.T, index int, version uint8, record goldenRec
 
 	if version == appHashVersion {
 		constructed := NewAppHashData(
-			chainID, blockHeight, blockHash, stateHash, budHash, receiptHash, previousAppHash)
+			abevm.ChainID(chainID), abevm.EvmHeight(blockHeight), blockHash, stateHash, budHash, receiptHash, previousAppHash)
 		require.Equal(t, serialization, mustSerialize(t, constructed), "record %d", index)
 		require.Equal(t, appHash, constructed.AppHash(), "record %d", index)
 	}
@@ -200,7 +202,7 @@ func buildGoldenChain() []*AppHashData {
 		return h
 	}
 
-	chainID := rng.Uint64()
+	chainID := abevm.ChainID(rng.Uint64())
 	startHeight := rng.Uint64() >> 1
 	chain := make([]*AppHashData, 0, goldenChainLength)
 	var previousAppHash [32]byte
@@ -211,7 +213,7 @@ func buildGoldenChain() []*AppHashData {
 		receiptHash := randomHash()
 
 		ahd := NewAppHashData(
-			chainID, startHeight+i, blockHash, stateHash, budHash, receiptHash, previousAppHash)
+			chainID, abevm.EvmHeight(startHeight+i), blockHash, stateHash, budHash, receiptHash, previousAppHash)
 		chain = append(chain, ahd)
 		previousAppHash = ahd.AppHash()
 	}
@@ -228,8 +230,8 @@ func newGoldenRecord(t *testing.T, ahd *AppHashData) goldenRecord {
 	previousAppHash := ahd.PreviousAppHash()
 	appHash := ahd.AppHash()
 	return goldenRecord{
-		ChainID:         strconv.FormatUint(ahd.ChainID(), 10),
-		BlockHeight:     strconv.FormatUint(ahd.BlockHeight(), 10),
+		ChainID:         strconv.FormatUint(uint64(ahd.ChainID()), 10),
+		BlockHeight:     strconv.FormatUint(uint64(ahd.BlockHeight()), 10),
 		BlockHash:       hex.EncodeToString(blockHash[:]),
 		StateHash:       hex.EncodeToString(stateHash[:]),
 		BUDHash:         hex.EncodeToString(budHash[:]),

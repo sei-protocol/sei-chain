@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash/bud"
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
@@ -122,7 +124,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	timer.SetPhase("archive")
 	// An empty archive starts at the block the node executes next: the one after target, or on a fresh chain
 	// the giga activation height.
-	archiveStore, archiveReader, err := openArchive(ctx, cfg, max(target+1, cfg.AppHashBuilderConfig.GigaActivationHeight))
+	archiveStore, archiveReader, err := openArchive(ctx, cfg, max(target+1, uint64(cfg.AppHashBuilderConfig.GigaActivationHeight)))
 	if err != nil {
 		return nil, fmt.Errorf("open archive: %w", err)
 	}
@@ -131,7 +133,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		defer closeOnFailure(&retErr, "archive reader", archiveReader.Close)
 		// The archive is never rolled back, so the stores align at or below its head and the node executes the
 		// blocks it lacks again. Like the app hash vault's, its head counts even when it is 0.
-		target = min(target, archiveStore.LatestBlock())
+		target = min(target, uint64(archiveStore.LatestBlock()))
 	}
 	timer.SetPhase("align_stores")
 	if err := alignStores(ctx, cfg, target); err != nil {
@@ -189,7 +191,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	if err := connectLiveStateDBToAppHashBuilder(ctx, stateDB, appHashBuilder, height); err != nil {
 		return nil, fmt.Errorf("connect the live state DB to the app hash builder: %w", err)
 	}
-	if err := appHashBuilder.SetupComplete(ctx, height); err != nil {
+	if err := appHashBuilder.SetupComplete(ctx, abevm.EvmHeight(height)); err != nil {
 		return nil, fmt.Errorf("complete the app hash builder setup at block %d: %w", height, err)
 	}
 
@@ -289,7 +291,7 @@ func connectLiveStateDBToAppHashBuilder(
 	height uint64,
 ) error {
 	reportStateHash := func(ctx context.Context, _ int64, hash *lthash.BlockHash) error {
-		height := uint64(hash.BlockNumber) //nolint:gosec // block heights are never negative
+		height := abevm.EvmHeight(hash.BlockNumber) //nolint:gosec // block heights are never negative
 		stateHash := hash.Global.Checksum()
 		componentHashes := hashlog.FlatKVComponentHashes(hash)
 		if err := appHashBuilder.ReportStateHash(ctx, height, stateHash, componentHashes); err != nil {

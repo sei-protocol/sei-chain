@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	"github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
@@ -553,7 +555,7 @@ func (g *GigaSim) persistExecutionResults(
 	// The benchmark runs no EVM, so its blocks have no transactions to hash receipts for. Without a receipt
 	// hash the block's app hash is never built, so the submission is not abandoned when the run is cancelled:
 	// the state is already committed, and closing waits for that block's app hash.
-	if err := g.storage.ReceiptHasher().Submit(context.Background(), height, nil); err != nil {
+	if err := g.storage.ReceiptHasher().Submit(context.Background(), abevm.EvmHeight(height), nil); err != nil {
 		return fmt.Errorf("failed to submit the receipts of block %d: %w", number, err)
 	}
 	return nil

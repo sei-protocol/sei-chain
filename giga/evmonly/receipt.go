@@ -8,11 +8,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -45,7 +42,7 @@ func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecor
 		CumulativeGasUsed: ethReceipt.CumulativeGasUsed,
 		TxHashHex:         ethReceipt.TxHash.Hex(),
 		GasUsed:           ethReceipt.GasUsed,
-		BlockNumber:       block.context.Number,
+		BlockNumber:       uint64(block.context.Number),
 		TransactionIndex:  transactionIndex,
 		Status:            status,
 		From:              txResult.Sender.Hex(),
@@ -109,10 +106,6 @@ func (e *Executor) receiptRecordsParallel(ctx context.Context, block finalizedBl
 // occParallelReceiptThreshold is the block size below which fanning receipt encoding out costs more
 // than it saves.
 const occParallelReceiptThreshold = 64
-
-func newReceiptContext(ctx context.Context, blockHeight int64) sdk.Context {
-	return sdk.NewContext(nil, tmproto.Header{Height: blockHeight}, false).WithContext(ctx)
-}
 
 // PriorityFee returns effectiveGasPrice minus baseFee, or None when the price is below it.
 func PriorityFee(effectiveGasPrice, baseFee *big.Int) utils.Option[*big.Int] {

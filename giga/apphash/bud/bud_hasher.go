@@ -3,6 +3,8 @@ package bud
 import (
 	"context"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 )
 
@@ -12,7 +14,7 @@ type BUDHasher interface {
 	Submit(
 		ctx context.Context,
 		// The height of the block the mutations belong to.
-		blockHeight uint64,
+		blockHeight abevm.EvmHeight,
 		// The block's mutations, one per key the block writes, in any order. Retained along with the bytes they
 		// reference, so neither may be modified after the call.
 		mutations []mutation.Mutation,

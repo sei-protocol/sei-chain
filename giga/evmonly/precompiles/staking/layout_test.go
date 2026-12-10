@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -309,7 +311,7 @@ func TestStoreReadsCompilerWrites(t *testing.T) {
 	require.Equal(t, uint64(82), s.Uint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset))
 	require.Equal(t, other, s.AddressAt(at(e, validatorQueueOperator), validatorQueueOperator.offset))
 
-	require.Equal(t, uint64(9), s.currentEpoch())
+	require.Equal(t, atypes.EpochIndex(9), s.currentEpoch())
 	sq := s.stagedQueue()
 	require.Equal(t, uint64(2), sq.head())
 	_, due = sq.due(9)

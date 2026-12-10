@@ -9,6 +9,8 @@ import (
 	"math/big"
 	"slices"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -89,7 +91,7 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 // staking applies, completes the validators whose unbonding period is over,
 // adopts the params precompile's staking params, and snapshots the bonded set as
 // it will be once the operations still staged take effect under them.
-func (p Precompile) closeEpoch(block precompiles.BlockContext, s store, epoch uint64, failures *[]error) {
+func (p Precompile) closeEpoch(block precompiles.BlockContext, s store, epoch atypes.EpochIndex, failures *[]error) {
 	s.setStagedWork(0)
 	// A rate changes only here, so whatever reads it during an epoch, up to
 	// staking's own EndBlock in the epoch's last block, reads the rate that held
@@ -322,7 +324,7 @@ func (p Precompile) completeValidatorUnbonding(block precompiles.BlockContext, s
 	v, ok := s.validator(op)
 	if !ok || v.status != statusUnbonding ||
 		v.unbondingTime != s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset) ||
-		v.unbondingHeight != s.Uint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset) {
+		uint64(v.unbondingHeight) != s.Uint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset) {
 		return nil
 	}
 	v.status = statusUnbonded

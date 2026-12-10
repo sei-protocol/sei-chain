@@ -10,18 +10,21 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
+
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-
-	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
+
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -62,7 +65,7 @@ func (fx *pollFixture) commit(t *testing.T) uint64 {
 func (fx *pollFixture) index(t *testing.T, height uint64) {
 	t.Helper()
 	hash := filterTxHash(height, 0)
-	require.NoError(t, fx.store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+	require.NoError(t, fx.store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
 		TxHash: hash,
 		Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: []*evmtypes.Log{
 			{Address: filterContractA.Hex(), Topics: []string{filterTopicX.Hex()}},
@@ -85,7 +88,7 @@ func TestNewFilterPollStart(t *testing.T) {
 		name        string
 		crit        filters.FilterCriteria
 		pruneTo     uint64
-		want        uint64
+		want        abevm.EvmHeight
 		wantPruned  bool
 		wantInvalid bool
 	}{
@@ -273,7 +276,7 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 					logs[i] = &evmtypes.Log{Address: filterContractA.Hex(), Index: uint32(i)} //nolint:gosec // small test count
 				}
 				hash := filterTxHash(height, 0)
-				require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+				require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
 					TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: logs},
 				}}))
 			}

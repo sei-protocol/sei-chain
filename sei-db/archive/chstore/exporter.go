@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/sei-protocol/seilog"
@@ -87,13 +89,13 @@ var _ archive.ArchivalStore = (*Exporter)(nil)
 // interrupted before its commit is expected again, and written with the same blocks. An empty archive
 // records first as its start before StartExporter returns. onCommit, when not nil, is called with the
 // archive's newest committed block before StartExporter returns, and again after every commit.
-func StartExporter(ctx context.Context, cfg clickhouse.Config, chainID, first uint64,
+func StartExporter(ctx context.Context, cfg clickhouse.Config, chainID abevm.ChainID, first uint64,
 	onCommit func(block uint64)) (*Exporter, error) {
 	return startExporter(ctx, cfg, chainID, first, onCommit, otel.Meter(meterName))
 }
 
 // startExporter is StartExporter recording the exporter's metrics in meter.
-func startExporter(ctx context.Context, cfg clickhouse.Config, chainID, first uint64, onCommit func(block uint64),
+func startExporter(ctx context.Context, cfg clickhouse.Config, chainID abevm.ChainID, first uint64, onCommit func(block uint64),
 	meter metric.Meter) (*Exporter, error) {
 	if chainID == 0 {
 		return nil, errors.New("an archive needs an EVM chain ID")
@@ -158,7 +160,7 @@ func startExporter(ctx context.Context, cfg clickhouse.Config, chainID, first ui
 func (e *Exporter) ArchiveBlock(_ context.Context, block *archive.ExecutedBlock) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	number := block.Number
+	number := uint64(block.Number)
 	if e.closed {
 		return fmt.Errorf("archive exporter is closed; block %d not archived", number)
 	}
@@ -188,8 +190,8 @@ func (e *Exporter) ArchiveBlock(_ context.Context, block *archive.ExecutedBlock)
 
 // LatestBlock returns the newest block the archive has committed, or the block before its first when it
 // holds none.
-func (e *Exporter) LatestBlock() uint64 {
-	return e.latest.Load()
+func (e *Exporter) LatestBlock() abevm.EvmHeight {
+	return abevm.EvmHeight(e.latest.Load())
 }
 
 // Close writes the blocks the exporter holds, giving up on a batch after closingAttempts, and stops it,

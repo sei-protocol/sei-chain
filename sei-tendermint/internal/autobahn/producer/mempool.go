@@ -6,6 +6,8 @@ import (
 	"hash/maphash"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/txpool"
@@ -188,12 +190,12 @@ func (s *State) WaitForMempool(ctx context.Context) error {
 
 // checkTx runs the app CheckTx for tx, holding one of cfg.MaxConcurrentCheckTx permits
 // for the duration of the call. Waiting for a permit is cancelled with ctx.
-func (s *State) checkTx(ctx context.Context, tx abevm.EvmTx) (abevm.CheckTxResp, error) {
+func (s *State) checkTx(ctx context.Context, tx abevm.EvmTx) (abapp.CheckTxResp, error) {
 	start := time.Now()
 	release, err := s.checkTxSem.Acquire(ctx)
 	metrics.ObserveCheckTxWait(time.Since(start))
 	if err != nil {
-		return abevm.CheckTxResp{}, err
+		return abapp.CheckTxResp{}, err
 	}
 	defer release()
 	return s.app.CheckTx(tx)
@@ -370,7 +372,7 @@ func insertTxResult(err error) string {
 		return "nonce_too_low"
 	case errors.Is(err, errNonceTooHigh):
 		return "nonce_too_high"
-	case errors.Is(err, abevm.ErrTxRejected):
+	case errors.Is(err, abapp.ErrTxRejected):
 		return "rejected"
 	case err != nil:
 		return "error"

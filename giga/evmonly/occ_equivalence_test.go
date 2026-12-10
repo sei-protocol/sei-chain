@@ -135,10 +135,10 @@ func (s *occScenario) genesis() *MemoryState {
 }
 
 // block returns the transactions of block number, counted from 1.
-func (s *occScenario) block(t testing.TB, number uint64) BlockRequest {
+func (s *occScenario) block(t testing.TB, number abevm.EvmHeight) BlockRequest {
 	ctx := blockContext(s.chainID)
 	ctx.Number = number
-	ctx.UnixNano = number * uint64(time.Second)
+	ctx.UnixNano = uint64(number) * uint64(time.Second)
 	// A long block needs more than the default limit to fit its transfers.
 	ctx.GasLimit = max(ctx.GasLimit, uint64(s.profile.blockTxs)*2*params.TxGas) //nolint:gosec // the block size is positive.
 	txs := make([]abevm.RawTx, 0, s.profile.blockTxs)
@@ -267,7 +267,7 @@ func occScenarioBlocks(t *testing.T, profile occScenarioProfile, seed uint64, bl
 	scenario := newOCCScenario(t, profile, seed)
 	reqs := make([]BlockRequest, 0, blocks)
 	for number := range uint64(blocks) { //nolint:gosec // blocks is small and positive.
-		reqs = append(reqs, scenario.block(t, number+1))
+		reqs = append(reqs, scenario.block(t, abevm.EvmHeight(number+1)))
 	}
 	return scenario, reqs
 }

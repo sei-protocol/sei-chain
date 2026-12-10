@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
@@ -71,7 +70,7 @@ func (api *estimateAPI) estimateAfterCalls(
 		return 0, err
 	}
 	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
-	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
+	chainID := api.backend.EvmChainID().ToBig()
 	gasCap := callGasCap(api.backend.EvmChainConfig())
 	callMsgs := make([]*core.Message, len(calls))
 	for i := range calls {
@@ -102,7 +101,7 @@ func (api *estimateAPI) estimateAfterCalls(
 
 // estimate searches msg's gas up to gasCap with overrides and then calls applied, against the
 // latest committed state, or else against the state after the block at height.
-func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, height int64, latest bool, overrides abevm.CallOverrides) (uint64, []byte, error) {
+func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, height abevm.EvmHeight, latest bool, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	if latest {
 		if len(calls) == 0 {
 			return api.backend.EvmEstimateGas(ctx, msg, gasCap, overrides)

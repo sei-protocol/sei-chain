@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -63,7 +65,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	require.NoError(t, genDoc.ValidateAndComplete())
 
 	app := newTestApp(genDoc.AppState)
-	proxyApp := abevm.NewProxy(app)
+	proxyApp := abapp.NewProxy(app)
 
 	dir := t.TempDir()
 	// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
@@ -81,7 +83,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 		AppHashBuilder:     newPublishingAppHashBuilder(),
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
-	dataState, err := BuildDataState(cfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	dataState, err := BuildDataState(cfg, blockStore, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 
 	// Fullnodes have no validator key and no Producer config.
@@ -156,7 +158,7 @@ func (s *laneNumberService) GetTransactionCount(context.Context, common.Address,
 
 func TestGigaFullnode_SendAndPendingNonceReachTheLaneOfTheSender(t *testing.T) {
 	rng := utils.TestRng()
-	app := abevm.NewProxy(broadcastEVMApp{})
+	app := abapp.NewProxy(broadcastEVMApp{})
 	env := newAutobahnEnvWithCommittee(t, rng, false, app, newTestSigner(app.EvmChainID(), 0), 5)
 	epoch := env.common.data.Anchor().Load().NextHeightEpoch()
 	committee := epoch.Committee()
@@ -254,7 +256,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 		disconnect = append(disconnect, make(chan struct{}))
 		addrs[key.Public()] = atypes.ValidatorAddr{NodeKey: nodeKey.Public(), HostPort: tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()}}
 	}
-	cfg := testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng))))
+	cfg := testGigaCommonConfig(t, abapp.NewProxy(newTestApp(testAppStateJSON(rng))))
 	cfg.ValidatorAddrs = addrs
 	cfg.AllowLocalAddrs = true
 	router, err := NewGigaFullnodeRouter(&cfg, makeKey(rng), state, newTestSigner(1, 0))

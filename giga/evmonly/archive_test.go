@@ -34,7 +34,7 @@ func TestArchiveBlock(t *testing.T) {
 	finalized, err := finalizeBlock(block, result)
 	require.NoError(t, err)
 	got := archiveBlock(finalized)
-	require.Equal(t, uint64(7), got.Number)
+	require.Equal(t, abevm.EvmHeight(7), got.Number)
 	require.Equal(t, common.Hash{0xb7}, got.Hash)
 	require.Equal(t, common.Hash{0xb6}, got.ParentHash)
 	require.Equal(t, uint64(70_000_000_500), got.UnixNano)
@@ -56,7 +56,7 @@ func TestArchiveBlock(t *testing.T) {
 
 type recordingArchive struct {
 	latest uint64
-	blocks []uint64
+	blocks []abevm.EvmHeight
 }
 
 func (a *recordingArchive) ArchiveBlock(_ context.Context, block *archive.ExecutedBlock) error {
@@ -64,16 +64,16 @@ func (a *recordingArchive) ArchiveBlock(_ context.Context, block *archive.Execut
 	return nil
 }
 
-func (a *recordingArchive) LatestBlock() uint64 { return a.latest }
+func (a *recordingArchive) LatestBlock() abevm.EvmHeight { return abevm.EvmHeight(a.latest) }
 
 func (a *recordingArchive) Close() error { return nil }
 
 func TestExecutorArchivesOnlyBlocksTheArchiveLacks(t *testing.T) {
 	for _, tc := range []struct {
 		latest   uint64
-		archived []uint64
+		archived []abevm.EvmHeight
 	}{
-		{latest: 40, archived: []uint64{41}},
+		{latest: 40, archived: []abevm.EvmHeight{41}},
 		{latest: 41, archived: nil},
 	} {
 		store := &recordingArchive{latest: tc.latest}

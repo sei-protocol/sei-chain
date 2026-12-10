@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
@@ -44,7 +46,7 @@ func ResolveAutobahnLayout(conf *config.Config) (AutobahnLayout, error) {
 }
 
 // ResolveAutobahnEVMChainID returns the EVM chain ID that the autobahn config file of conf sets.
-func ResolveAutobahnEVMChainID(conf *config.Config) (uint64, error) {
+func ResolveAutobahnEVMChainID(conf *config.Config) (abevm.ChainID, error) {
 	fc, _, err := loadAutobahnCommittee(conf.AutobahnConfigFile)
 	if err != nil {
 		return 0, fmt.Errorf("load the autobahn config: %w", err)
@@ -81,7 +83,7 @@ func FlatKVConfig(
 	mode string,
 	storage gigaconfig.StorageConfig,
 	genDoc *types.GenesisDoc,
-	evmChainID uint64,
+	evmChainID abevm.ChainID,
 ) (*flatkvconfig.Config, error) {
 	storageConfig, err := buildGigaStorageConfig(layout.PersistentStateDir, mode, storage, genDoc, evmChainID)
 	if err != nil {

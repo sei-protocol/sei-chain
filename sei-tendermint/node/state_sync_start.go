@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
@@ -133,7 +135,7 @@ func requireStoresAtRoad(storageConfig *seidbconfig.GigaStorageConfig, road atyp
 	if err != nil {
 		return fmt.Errorf("read the app-hash vault head: %w", err)
 	}
-	if vaultHead != uint64(road) {
+	if vaultHead != abevm.EvmHeight(road) {
 		return fmt.Errorf("the app-hash vault ends at %d", vaultHead)
 	}
 	return nil
@@ -210,7 +212,7 @@ func requireSeededBlockStore(
 	if !ok {
 		return fmt.Errorf("the BlockDB holds no AppQC of road %d, and this home holds no state sync proof file to seed it from", road)
 	}
-	entry, err := appHashBuilder.GetAppHash(ctx, uint64(road))
+	entry, err := appHashBuilder.GetAppHash(ctx, abevm.EvmHeight(road))
 	if err != nil {
 		return fmt.Errorf("read the restore anchor of road %d: %w", road, err)
 	}
@@ -227,7 +229,7 @@ func warnUnseededStart(cfg *p2p.GigaRouterCommonConfig, blockStore *ablockstore.
 		return
 	}
 	appHeight := cfg.App.LastBlockHeight()
-	if appHeight < initialHeight {
+	if appHeight < atypes.RoadHeight(initialHeight) { //nolint:gosec // G115: the genesis initial height is validated before node initialization.
 		return
 	}
 	// Without a seed the node fetches blocks from genesis, and once every peer has pruned them

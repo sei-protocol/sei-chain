@@ -46,6 +46,6 @@ func TestTraceBackendReplaysAtTheBlockNanoseconds(t *testing.T) {
 	require.Len(t, got, 4)
 	for _, ref := range got {
 		require.Equal(t, uint64(3), uint64(ref.Height))
-		require.Equal(t, want, ref.UnixNano)
+		require.Equal(t, want, uint64(ref.Timestamp.UnixNano()))
 	}
 }

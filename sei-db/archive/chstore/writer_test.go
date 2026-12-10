@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/stretchr/testify/require"
@@ -265,7 +267,7 @@ func TestStartExporterWritesAnInterruptedBatchAgain(t *testing.T) {
 	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
-	require.Equal(t, uint64(2), exporter.LatestBlock())
+	require.Equal(t, abevm.EvmHeight(2), exporter.LatestBlock())
 	block := testBlock(4)
 	require.ErrorContains(t, exporter.ArchiveBlock(t.Context(), &block), "expects block 3")
 	for n := uint64(3); n <= 4; n++ {
@@ -274,7 +276,7 @@ func TestStartExporterWritesAnInterruptedBatchAgain(t *testing.T) {
 	}
 	// The batch is written only once it holds every block it held before, whatever the time.
 	time.Sleep(3 * flushInterval)
-	require.Equal(t, uint64(2), exporter.LatestBlock())
+	require.Equal(t, abevm.EvmHeight(2), exporter.LatestBlock())
 	block = testBlock(5)
 	require.NoError(t, exporter.ArchiveBlock(t.Context(), &block))
 	require.Eventually(t, func() bool { return exporter.LatestBlock() == 5 }, 30*time.Second, 50*time.Millisecond)
@@ -331,7 +333,7 @@ func TestExporterWritesExecutedBlocks(t *testing.T) {
 	// A restarted exporter expects the block after the archived ones and refuses one it holds.
 	exporter, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), exporter.LatestBlock())
+	require.Equal(t, abevm.EvmHeight(3), exporter.LatestBlock())
 	block := testBlock(3)
 	require.ErrorContains(t, exporter.ArchiveBlock(t.Context(), &block), "expects block 4")
 	store(4)
@@ -339,7 +341,7 @@ func TestExporterWritesExecutedBlocks(t *testing.T) {
 	block = testBlock(6)
 	require.ErrorContains(t, exporter.ArchiveBlock(t.Context(), &block), "expects block 5")
 	require.NoError(t, exporter.Close())
-	require.Equal(t, uint64(4), exporter.LatestBlock())
+	require.Equal(t, abevm.EvmHeight(4), exporter.LatestBlock())
 	counts := rowCounts(t, cfg)
 	require.Equal(t, uint64(4), counts[tableBlocks])
 	require.Equal(t, uint64(8), counts[tableTxs])
@@ -474,7 +476,7 @@ func TestEmptyArchiveStartsMidChain(t *testing.T) {
 	exporter, err := StartExporter(t.Context(), cfg, testChain, 234234, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
-	require.Equal(t, uint64(234233), exporter.LatestBlock())
+	require.Equal(t, abevm.EvmHeight(234233), exporter.LatestBlock())
 	block := testBlock(234234)
 	require.NoError(t, exporter.ArchiveBlock(t.Context(), &block))
 }
@@ -495,7 +497,7 @@ func TestArchiveRefusesAnotherChain(t *testing.T) {
 	// A lost or removed metadata row leaves an archive no chain can claim, until the row is restored.
 	exec(t, cfg, cfg.Database, "TRUNCATE TABLE "+tableMeta)
 	for _, chain := range []uint64{1328, 1329} {
-		_, err = StartExporter(t.Context(), cfg, chain, 1, nil)
+		_, err = StartExporter(t.Context(), cfg, abevm.ChainID(chain), 1, nil)
 		require.ErrorContains(t, err, "the archive is not empty but records no chain")
 	}
 	exec(t, cfg, cfg.Database, "INSERT INTO "+tableMeta+" VALUES (1329)")

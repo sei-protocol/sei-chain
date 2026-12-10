@@ -1,7 +1,6 @@
 package evmonlyapp
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -23,7 +22,7 @@ var (
 // preinstall, and commits its first block.
 func newEVMOnlyTestAppWithPreinstalls(t *testing.T) (*evmOnlyApplication, []preinstalls.Account) {
 	t.Helper()
-	full, err := preinstalls.Accounts(preinstalls.Full, new(big.Int).SetUint64(evmOnlyTestChainID))
+	full, err := preinstalls.Accounts(preinstalls.Full, evmOnlyTestChainID.ToBig())
 	require.NoError(t, err)
 	accounts := map[common.Address]evmonly.GenesisAccount{{0xf1}: {Balance: uint256.NewInt(1_000)}}
 	for _, account := range full {
@@ -74,7 +73,7 @@ func TestEVMOnlyPreinstalledPermit2HasTheChainsDomainSeparator(t *testing.T) {
 	require.False(t, result.Failed(), "%v", result.Err)
 	typeHash := crypto.Keccak256([]byte("EIP712Domain(string name,uint256 chainId,address verifyingContract)"))
 	nameHash := crypto.Keccak256([]byte("Permit2"))
-	chainID := common.BigToHash(new(big.Int).SetUint64(evmOnlyTestChainID))
+	chainID := common.BigToHash(evmOnlyTestChainID.ToBig())
 	want := crypto.Keccak256(typeHash, nameHash, chainID[:], common.BytesToHash(permit2[:]).Bytes())
 	require.Equal(t, want, result.ReturnData)
 }

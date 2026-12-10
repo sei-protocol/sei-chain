@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
@@ -13,7 +15,7 @@ import (
 
 func TestNetVersion(t *testing.T) {
 	api := &netAPI{backend: &testBackend{
-		chainID: func() uint64 { return 1329 },
+		chainID: func() abevm.ChainID { return 1329 },
 	}}
 
 	require.Equal(t, "1329", api.Version(t.Context()))
@@ -21,7 +23,7 @@ func TestNetVersion(t *testing.T) {
 
 func TestHandlerServesNetVersion(t *testing.T) {
 	backend := &testBackend{
-		chainID: func() uint64 { return 1329 },
+		chainID: func() abevm.ChainID { return 1329 },
 	}
 	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)

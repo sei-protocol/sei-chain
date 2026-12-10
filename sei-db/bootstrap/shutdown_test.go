@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/config"
@@ -119,8 +121,8 @@ func commitBlockWithoutReceipts(t *testing.T, manager *GigaStorageManager, heigh
 	t.Helper()
 	blockHeight := uint64(height) //nolint:gosec // small test heights
 	reportTestBlockHash(t, manager, blockHeight)
-	require.NoError(t, manager.StateDB().CommitStateChanges(height, evmBlock(byte(height), byte(height))))
-	require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), blockHeight, nil))
+	require.NoError(t, manager.StateDB().CommitStateChanges(abevm.EvmHeight(height), evmBlock(byte(height), byte(height))))
+	require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.EvmHeight(blockHeight), nil))
 }
 
 // Close accepts a store that stands at another block than the live state DB in one case only: the store holds no

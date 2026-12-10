@@ -376,7 +376,7 @@ func (h *harness) parityState(validators, accounts []common.Address) stakingStat
 			tokens:            v.tokens.String(),
 			shares:            v.delegatorShares.String(),
 			minSelfDelegation: v.minSelfDelegation.String(),
-			unbondingHeight:   v.unbondingHeight,
+			unbondingHeight:   uint64(v.unbondingHeight),
 			unbondingTime:     v.unbondingTime,
 		}
 		if delegators := addresses(s.delegators(op)); len(delegators) > 0 {
@@ -395,7 +395,7 @@ func (h *harness) parityState(validators, accounts []common.Address) stakingStat
 			for _, e := range must(s.unbondingEntries(a, op)) {
 				key := delegationKey{a, op}
 				st.unbonding[key] = append(st.unbonding[key], unbondingEntryState{
-					creationHeight: e.creationHeight,
+					creationHeight: uint64(e.creationHeight),
 					completionTime: e.completionTime,
 					initialBalance: e.initialBalance.String(),
 					balance:        e.balance.String(),

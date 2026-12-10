@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -14,7 +16,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
@@ -68,7 +69,7 @@ func newEVMOnlyBaseFeeTestApp(t *testing.T) *evmOnlyApplication {
 
 // evmOnlyBaseFeeTestInitChain is evmOnlyTestInitChain with a gas limit of
 // evmOnlyBaseFeeTestGasLimit.
-func evmOnlyBaseFeeTestInitChain() abevm.InitConfig {
+func evmOnlyBaseFeeTestInitChain() abapp.InitConfig {
 	req := evmOnlyTestInitChain()
 	req.GasLimit = evmOnlyBaseFeeTestGasLimit
 	return req
@@ -81,7 +82,7 @@ func signedEVMOnlyTestTxAtPrice(t *testing.T, gasPrice *big.Int) []byte {
 	require.NoError(t, err)
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	tx := ethtypes.NewTx(&ethtypes.LegacyTx{GasPrice: gasPrice, Gas: 21_000, To: &recipient, Value: big.NewInt(1)})
-	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evmOnlyTestChainID)), key)
+	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(evmOnlyTestChainID.ToBig()), key)
 	require.NoError(t, err)
 	raw, err := signed.MarshalBinary()
 	require.NoError(t, err)
@@ -89,7 +90,7 @@ func signedEVMOnlyTestTxAtPrice(t *testing.T, gasPrice *big.Int) []byte {
 }
 
 // threeTransfersBlock returns app's block height holding three transfers, 63,000 gas.
-func threeTransfersBlock(t *testing.T, app abevm.Application, height int64) abevm.FinalizeBlockReq {
+func threeTransfersBlock(t *testing.T, app abapp.Application, height int64) abapp.FinalizeBlockReq {
 	t.Helper()
 	return evmOnlyTestBlock(app, height, oneEVMOnlyTestTx(t), oneEVMOnlyTestTx(t), oneEVMOnlyTestTx(t))
 }

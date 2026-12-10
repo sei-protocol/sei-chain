@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/gorilla/websocket"
@@ -125,7 +127,7 @@ func TestWebsocketAdmissionTimeout(t *testing.T) {
 			backend := &testBackend{
 				blockNumber: func() uint64 { return 42 },
 				// eth_chainId stays in flight until the test ends.
-				chainID: func() uint64 {
+				chainID: func() abevm.ChainID {
 					close(entered)
 					<-unblock
 					return 713700

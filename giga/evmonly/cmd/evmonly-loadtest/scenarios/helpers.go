@@ -10,12 +10,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 )
 
-func workloadRecipient(cfg Config, pool []common.Address, conflictParticipants int, uniquePrefix string, conflictPrefix string, blockNumber uint64, txIndex int, accountIndex uint64) common.Address {
+func workloadRecipient(cfg Config, pool []common.Address, conflictParticipants int, uniquePrefix string, conflictPrefix string, blockNumber abevm.EvmHeight, txIndex int, accountIndex uint64) common.Address {
 	if cfg.FixedRecipient != nil {
 		return *cfg.FixedRecipient
 	}
@@ -66,7 +68,7 @@ func uint64FromNonNegativeInt(value int) uint64 {
 	return uint64(value) //nolint:gosec // negative values are rejected above.
 }
 
-func BlockContext(cfg Config, number uint64) evmonly.BlockContext {
+func BlockContext(cfg Config, number abevm.EvmHeight) evmonly.BlockContext {
 	gasLimit := cfg.BlockGasLimit
 	if gasLimit == 0 {
 		gasLimit = math.MaxUint64
@@ -79,20 +81,20 @@ func BlockContext(cfg Config, number uint64) evmonly.BlockContext {
 		BaseFee:     big.NewInt(0),
 		BlobBaseFee: big.NewInt(0),
 		Coinbase:    cfg.Coinbase,
-		ParentHash:  hashFromSeed("sei-evmonly-loadtest-parent", number-1),
-		BlockHash:   hashFromSeed("sei-evmonly-loadtest-block", number),
-		PrevRandao:  hashFromSeed("sei-evmonly-loadtest-randao", number),
+		ParentHash:  hashFromSeed("sei-evmonly-loadtest-parent", uint64(number-1)),
+		BlockHash:   hashFromSeed("sei-evmonly-loadtest-block", uint64(number)),
+		PrevRandao:  hashFromSeed("sei-evmonly-loadtest-randao", uint64(number)),
 	}
 }
 
 // maxUnix is the latest whole second a block's Unix nanoseconds can hold.
 const maxUnix = math.MaxUint64 / uint64(time.Second)
 
-func blockTimestamp(number uint64) uint64 {
-	if number > maxUnix-DefaultGenesisTimestamp {
+func blockTimestamp(number abevm.EvmHeight) uint64 {
+	if number > abevm.EvmHeight(maxUnix-DefaultGenesisTimestamp) {
 		return maxUnix
 	}
-	return DefaultGenesisTimestamp + number
+	return DefaultGenesisTimestamp + uint64(number)
 }
 
 func DeterministicPrivateKey(index uint64) (*ecdsa.PrivateKey, error) {
@@ -116,9 +118,9 @@ func addressFromSeed(prefix string, index uint64) common.Address {
 	return common.BytesToAddress(hash[12:])
 }
 
-func blockScopedAddressFromSeed(prefix string, blockNumber uint64, index uint64) common.Address {
+func blockScopedAddressFromSeed(prefix string, blockNumber abevm.EvmHeight, index uint64) common.Address {
 	var buf [16]byte
-	binary.BigEndian.PutUint64(buf[:8], blockNumber)
+	binary.BigEndian.PutUint64(buf[:8], uint64(blockNumber))
 	binary.BigEndian.PutUint64(buf[8:], index)
 	hash := crypto.Keccak256Hash([]byte(prefix), buf[:])
 	return common.BytesToAddress(hash[12:])
@@ -157,7 +159,7 @@ func seedAccountPool(ctx context.Context, cfg Config, seed func(common.Address))
 // range and its senders would carry nonces the earlier height has not spent. Counting from the
 // first block rather than from height zero matters for the same reason, a skipped range leaving the
 // accounts in it starting above the nonce their state holds.
-func senderRangeBase(cfg Config, number uint64, cursor *atomic.Uint64) uint64 {
+func senderRangeBase(cfg Config, number abevm.EvmHeight, cursor *atomic.Uint64) uint64 {
 	if cfg.Accounts == 0 {
 		// No pool, so every sender is used once and indices only have to be unique. A counter gives
 		// that without assuming anything about the heights a caller builds.
@@ -170,5 +172,5 @@ func senderRangeBase(cfg Config, number uint64, cursor *atomic.Uint64) uint64 {
 	if number < first {
 		return 0
 	}
-	return (number - first) * uint64(cfg.TxsPerBlock) //nolint:gosec // txsPerBlock is validated positive
+	return uint64(number-first) * uint64(cfg.TxsPerBlock) //nolint:gosec // txsPerBlock is validated positive
 }

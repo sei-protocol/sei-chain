@@ -1,15 +1,19 @@
 package rpc
 
 import (
+	"context"
 	"errors"
 	"math/big"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/stretchr/testify/require"
+
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 )
 
@@ -18,14 +22,14 @@ import (
 func TestBlockBaseFee(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockBaseFee(t, store, 1, 7)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(2), nil))
+	require.NoError(t, store.SetReceipts(t.Context(), 2, tmutils.None[*big.Int](), nil))
 	backend := &testBackend{
 		blockNumber: func() uint64 { return 2 },
 		baseFee:     func() *big.Int { return big.NewInt(8) },
 		nextBaseFee: func() *big.Int { return big.NewInt(9) },
 	}
 
-	for height, want := range map[int64]int64{1: 7, 2: 8, 3: 9} {
+	for height, want := range map[abevm.EvmHeight]int64{1: 7, 2: 8, 3: 9} {
 		got, err := blockBaseFee(t.Context(), backend, store, height)
 		require.NoError(t, err)
 		require.Equal(t, big.NewInt(want), got, "block %d", height)
@@ -36,7 +40,7 @@ type failingBlockStatsStore struct {
 	receiptdb.GigaReceiptStore
 }
 
-func (failingBlockStatsStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
+func (failingBlockStatsStore) GetBlockStats(context.Context, abevm.EvmHeight) (receipttypes.BlockStats, error) {
 	return receipttypes.BlockStats{}, errors.New("disk failed")
 }
 

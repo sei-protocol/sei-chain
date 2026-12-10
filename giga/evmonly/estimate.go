@@ -177,7 +177,7 @@ func buildEstimateHeader(ctx BlockContext) *ethtypes.Header {
 	return &ethtypes.Header{
 		ParentHash: ctx.ParentHash,
 		Coinbase:   ctx.Coinbase,
-		Number:     new(big.Int).SetUint64(ctx.Number),
+		Number:     new(big.Int).SetUint64(uint64(ctx.Number)),
 		GasLimit:   ctx.GasLimit,
 		Time:       ctx.Unix(),
 		Difficulty: new(big.Int),
@@ -201,7 +201,7 @@ func (c estimateChainContext) GetHeader(_ common.Hash, number uint64) *ethtypes.
 	if number == 0 {
 		return nil
 	}
-	parent := c.hashes.get(number - 1)
+	parent := c.hashes.get(abevm.EvmHeight(number - 1))
 	if parent == (common.Hash{}) {
 		return nil
 	}

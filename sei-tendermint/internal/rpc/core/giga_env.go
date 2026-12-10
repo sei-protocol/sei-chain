@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -13,19 +15,19 @@ import (
 
 // GigaEnvironment provides RPC services for Autobahn and the EVM-only application.
 type GigaEnvironment struct {
-	*abevm.Proxy
+	*abapp.Proxy
 	Router *p2p.GigaRouterCommon
 	GenDoc *types.GenesisDoc
 }
 
 // BlockByNumber returns a finalized EVM block at height, or the latest servable height when omitted.
 // Future heights return None; pruned or unrepresentable heights return a pruning error.
-func (env *GigaEnvironment) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
+func (env *GigaEnvironment) BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error) {
 	return env.Router.BlockByNumber(ctx, height)
 }
 
 // EvmWaitForBlock waits for a queryable block at height.
-func (env *GigaEnvironment) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+func (env *GigaEnvironment) EvmWaitForBlock(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
 	return env.Router.EvmWaitForBlock(ctx, height)
 }
 
@@ -52,10 +54,14 @@ func (env *GigaEnvironment) EvmPendingNonce(ctx context.Context, address common.
 }
 
 // HighestFinalizedBlock returns the highest block this node holds a CommitQC for.
-func (env *GigaEnvironment) HighestFinalizedBlock() int64 { return env.Router.HighestFinalizedBlock() }
+func (env *GigaEnvironment) HighestFinalizedBlock() abevm.EvmHeight {
+	return env.Router.HighestFinalizedBlock()
+}
 
 // PeerCount returns the number of remote nodes this node holds a Giga connection with.
 func (env *GigaEnvironment) PeerCount() int { return env.Router.PeerCount() }
 
 // GenesisInitialHeight returns the height of the chain's first block.
-func (env *GigaEnvironment) GenesisInitialHeight() int64 { return env.GenDoc.InitialHeight }
+func (env *GigaEnvironment) GenesisInitialHeight() abevm.EvmHeight {
+	return utils.Clamp[abevm.EvmHeight](env.GenDoc.InitialHeight)
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -50,14 +53,14 @@ func registerEvmProxyForTest(t *testing.T, router *GigaRouterCommon, validator a
 }
 
 type fixedHeightApp struct {
-	abevm.Application
+	abapp.Application
 	height int64
 }
 
-func (a *fixedHeightApp) LastBlockHeight() int64 { return a.height }
+func (a *fixedHeightApp) LastBlockHeight() atypes.RoadHeight { return atypes.RoadHeight(a.height) }
 
-func (a *fixedHeightApp) Info() *abevm.ResponseInfo {
-	return &abevm.ResponseInfo{LastBlockHeight: a.height}
+func (a *fixedHeightApp) Info() *abapp.ResponseInfo {
+	return &abapp.ResponseInfo{LastBlockHeight: atypes.RoadHeight(a.height)}
 }
 
 // manualAppHashBuilder is an AppHashBuilder whose app hashes become available
@@ -71,12 +74,12 @@ type manualAppHashBuilder struct {
 }
 
 type manualAppHashBuilderState struct {
-	appHashes map[uint64]*apphash.AppHashData
+	appHashes map[abevm.EvmHeight]*apphash.AppHashData
 }
 
 func newManualAppHashBuilder() *manualAppHashBuilder {
 	return &manualAppHashBuilder{state: utils.NewWatch(&manualAppHashBuilderState{
-		appHashes: map[uint64]*apphash.AppHashData{},
+		appHashes: map[abevm.EvmHeight]*apphash.AppHashData{},
 	})}
 }
 
@@ -86,7 +89,7 @@ func newPublishingAppHashBuilder() *manualAppHashBuilder {
 	return builder
 }
 
-func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight uint64, blockHash [32]byte) error {
+func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight abevm.EvmHeight, blockHash common.Hash) error {
 	if b.publishOnReport {
 		b.add(apphash.NewAppHashData(
 			0, blockHeight, blockHash, [32]byte{}, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{}))
@@ -94,17 +97,19 @@ func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight ui
 	return nil
 }
 
-func (b *manualAppHashBuilder) ReportStateHash(context.Context, uint64, [32]byte, map[string][]byte) error {
+func (b *manualAppHashBuilder) ReportStateHash(context.Context, abevm.EvmHeight, [32]byte, map[string][]byte) error {
 	return nil
 }
 
-func (b *manualAppHashBuilder) ReportBUDHash(context.Context, uint64, [32]byte) error { return nil }
-
-func (b *manualAppHashBuilder) ReportReceiptHash(context.Context, uint64, apphash.ReceiptHash) error {
+func (b *manualAppHashBuilder) ReportBUDHash(context.Context, abevm.EvmHeight, [32]byte) error {
 	return nil
 }
 
-func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight uint64) (*apphash.AppHashData, error) {
+func (b *manualAppHashBuilder) ReportReceiptHash(context.Context, abevm.EvmHeight, apphash.ReceiptHash) error {
+	return nil
+}
+
+func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
 	var appHash *apphash.AppHashData
 	for state, ctrl := range b.state.Lock() {
 		if err := ctrl.WaitUntil(ctx, func() bool { return state.appHashes[blockHeight] != nil }); err != nil {
@@ -117,8 +122,8 @@ func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight uint6
 
 func (b *manualAppHashBuilder) Flush(context.Context) error { return nil }
 
-func (b *manualAppHashBuilder) Bounds() (uint64, uint64, bool, error) {
-	var lowest, highest uint64
+func (b *manualAppHashBuilder) Bounds() (abevm.EvmHeight, abevm.EvmHeight, bool, error) {
+	var lowest, highest abevm.EvmHeight
 	var ok bool
 	for state := range b.state.Lock() {
 		for height := range state.appHashes {
@@ -134,7 +139,7 @@ func (b *manualAppHashBuilder) Bounds() (uint64, uint64, bool, error) {
 	return lowest, highest, ok, nil
 }
 
-func (b *manualAppHashBuilder) SetupComplete(context.Context, uint64) error { return nil }
+func (b *manualAppHashBuilder) SetupComplete(context.Context, abevm.EvmHeight) error { return nil }
 
 func (b *manualAppHashBuilder) Close() error { return nil }
 
@@ -150,7 +155,7 @@ func testAppHashData(height atypes.RoadHeight) *apphash.AppHashData {
 	var blockHash [32]byte
 	blockHash[0] = byte(height)
 	sum := [32]byte{byte(height)}
-	return apphash.NewAppHashData(0, uint64(height), blockHash, sum, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{})
+	return apphash.NewAppHashData(0, abevm.EvmHeight(height), blockHash, sum, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{})
 }
 
 // newAppHashTestRouter returns a single-validator router over an in-memory
@@ -180,11 +185,11 @@ func newAppHashTestRouter(
 		DialInterval:       time.Second,
 		ValidatorAddrs:     map[atypes.PublicKey]atypes.ValidatorAddr{key.Public(): {}},
 		PersistentStateDir: t.TempDir(),
-		App:                abevm.NewProxy(app),
+		App:                abapp.NewProxy(app),
 		AppHashBuilder:     hashBuilder,
 	}
 	registry := testGenesisEpochs(t, genDoc, cfg.ValidatorAddrs)
-	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	state, err := BuildDataState(cfg, db, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 	signer := newTestSigner(cfg.App.EvmChainID(), 0)
 	router := &GigaRouterCommon{
@@ -320,10 +325,10 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 		DialInterval:       time.Second,
 		ValidatorAddrs:     validatorAddrs,
 		PersistentStateDir: t.TempDir(),
-		App:                abevm.NewProxy(&fixedHeightApp{height: int64(last)}),
+		App:                abapp.NewProxy(&fixedHeightApp{height: int64(last)}),
 		AppHashBuilder:     newPublishingAppHashBuilder(),
 	}
-	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	state, err := BuildDataState(cfg, db, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 	got, err := state.TryBlock(atypes.LaneBlockPos{Height: last})
 	require.NoError(t, err)
@@ -331,13 +336,15 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 }
 
 type emptyExecutedBlocksApp struct {
-	abevm.Application
-	head utils.AtomicSend[int64]
+	abapp.Application
+	head utils.AtomicSend[abevm.EvmHeight]
 }
 
-func (a *emptyExecutedBlocksApp) EvmBlockNumber() utils.AtomicRecv[int64] { return a.head.Subscribe() }
+func (a *emptyExecutedBlocksApp) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
+	return a.head.Subscribe()
+}
 
-func (a *emptyExecutedBlocksApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
+func (a *emptyExecutedBlocksApp) EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
 	if height > a.head.Load() {
 		return utils.None[[]common.Hash](), nil
 	}
@@ -349,14 +356,14 @@ func TestGigaRouterCommon_BlockByNumberWithoutReceiptHead(t *testing.T) {
 	committee, _ := atypes.GenCommittee(rng, 3)
 	state, _ := testDataState(t, committee)
 	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
-		App: abevm.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(int64(0))}),
+		App: abapp.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(abevm.EvmHeight(0))}),
 	}}
 
-	block, err := router.BlockByNumber(t.Context(), utils.None[int64]())
+	block, err := router.BlockByNumber(t.Context(), utils.None[abevm.EvmHeight]())
 	require.NoError(t, err)
 	require.False(t, block.IsPresent())
 
-	block, err = router.BlockByNumber(t.Context(), utils.Some(int64(0)))
+	block, err = router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(0)))
 	require.True(t, errors.Is(err, abevm.ErrPruned))
 	require.False(t, block.IsPresent())
 }
@@ -372,11 +379,11 @@ func TestGigaRouterCommon_BlockByNumberLinksConsecutiveRoadBlocks(t *testing.T) 
 	second, secondBlocks := data.TestCommitQCOnLane(ep, keys, utils.Some(first.QC()), ep.Committee().Lanes().At(1))
 	require.NoError(t, state.PushPartialBlock(t.Context(), first, data.TestBlockMap(firstBlocks)))
 	require.NoError(t, state.PushPartialBlock(t.Context(), second, data.TestBlockMap(secondBlocks)))
-	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{App: abevm.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(int64(second.Height()))})}}
+	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{App: abapp.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(abevm.EvmHeight(second.Height()))})}}
 
-	gotFirst, err := router.BlockByNumber(t.Context(), utils.Some(int64(first.Height())))
+	gotFirst, err := router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(first.Height())))
 	require.NoError(t, err)
-	gotSecond, err := router.BlockByNumber(t.Context(), utils.Some(int64(second.Height())))
+	gotSecond, err := router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(second.Height())))
 	require.NoError(t, err)
 	require.Equal(t, common.Hash{}, gotFirst.OrPanic("first block").ParentHash)
 	require.Equal(t, gotFirst.OrPanic("first block").Hash, gotSecond.OrPanic("second block").ParentHash)
@@ -392,12 +399,12 @@ func TestGigaRouterCommon_HighestFinalizedBlockFollowsCommitQCs(t *testing.T) {
 	first, _ := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
 	second, _ := data.TestCommitQCOnLane(ep, keys, utils.Some(first.QC()), ep.Committee().Lanes().At(1))
 	router := &GigaRouterCommon{data: state}
-	require.True(t, router.HighestFinalizedBlock() < int64(first.Height()))
+	require.True(t, router.HighestFinalizedBlock() < abevm.EvmHeight(first.Height()))
 
 	require.NoError(t, state.PushPartialBlock(t.Context(), first, nil))
 	require.NoError(t, state.PushPartialBlock(t.Context(), second, nil))
 
-	require.Equal(t, int64(second.Height()), router.HighestFinalizedBlock())
+	require.Equal(t, abevm.EvmHeight(second.Height()), router.HighestFinalizedBlock())
 }
 
 func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
@@ -409,13 +416,13 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 				state, registry := testDataState(t, committee)
 				ep := registry.MustEpoch(0)
 				partial, blocks := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
-				height := int64(partial.Height())
+				height := abevm.EvmHeight(partial.Height())
 				app := &emptyExecutedBlocksApp{head: utils.NewAtomicSend(height - 1)}
 				if cancelWhileWaiting {
 					app.head.Store(height)
 				}
 				router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
-					App: abevm.NewProxy(app),
+					App: abapp.NewProxy(app),
 				}}
 				require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 					waitCtx, cancel := context.WithCancel(ctx)
@@ -455,7 +462,7 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 					}
 					return utils.TestDiff(common.Hash(partial.Header().Hash()), block.Hash)
 				}))
-				_, err := router.EvmWaitForBlock(t.Context(), -1)
+				_, err := router.EvmWaitForBlock(t.Context(), math.MaxInt64+1)
 				require.ErrorIs(t, err, abevm.ErrPruned)
 			})
 		})
@@ -468,7 +475,7 @@ func testDataState(t *testing.T, committee *atypes.Committee) (*data.State, *epo
 	require.NoError(t, err)
 	db := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, db)
+	state, err := data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, db)
 	require.NoError(t, err)
 	return state, registry
 }
@@ -591,7 +598,7 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(peerKey.Public()), Hostname: "validator.example", Port: 26656}
 	dummy := atypes.GenSecretKey(rng)
 	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{validatorKey.Public(): 1}))
-	app := abevm.NewProxy(newTestApp(testAppStateJSON(rng)))
+	app := abapp.NewProxy(newTestApp(testAppStateJSON(rng)))
 	cfg := testGigaCommonConfig(t, app)
 	cfg.MaxInboundFullnodePeers = 10
 	router, err := NewGigaFullnodeRouter(&cfg, localKey, epochs.state, newTestSigner(1, 0))
@@ -957,7 +964,7 @@ func testStateAtRoad(t *testing.T, registry *epoch.TestRegistry, qc *atypes.Full
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	utils.OrPanic(db.WriteBlock(t.Context(), atypes.NewRoadBlock(qc, blocks)))
 	utils.OrPanic(db.Flush())
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, db)
+	state, err := data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, db)
 	require.NoError(t, err)
 	return state
 }
@@ -1164,7 +1171,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 			validator.Public(): {NodeKey: makeKey(rng).Public()},
 		},
 		PersistentStateDir:      t.TempDir(),
-		App:                     abevm.NewProxy(&fixedHeightApp{height: 1}),
+		App:                     abapp.NewProxy(&fixedHeightApp{height: 1}),
 		AppHashBuilder:          newPublishingAppHashBuilder(),
 		MaxInboundFullnodePeers: 3,
 		PersistentPeerIDs: map[tmtypes.NodeID]struct{}{
@@ -1173,7 +1180,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		},
 	}
 	registry := testGenesisEpochs(t, genDoc, cfg.ValidatorAddrs)
-	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	state, err := BuildDataState(cfg, db, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 	router, err := NewGigaFullnodeRouter(cfg, localKey, state, newTestSigner(cfg.App.EvmChainID(), 0))
 	require.NoError(t, err)
@@ -1268,7 +1275,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 	}))
 }
 
-func (fixedHeightApp) EvmChainID() uint64 { return 1 }
+func (fixedHeightApp) EvmChainID() abevm.ChainID { return 1 }
 
 func TestGigaRouterCommon_EvmProxyRejectsLocalAddrs(t *testing.T) {
 	for _, endpoint := range []string{
@@ -1279,7 +1286,7 @@ func TestGigaRouterCommon_EvmProxyRejectsLocalAddrs(t *testing.T) {
 			rng := utils.TestRng()
 			committee, keys := atypes.GenCommittee(rng, 1)
 			state, _ := testDataState(t, committee)
-			cfg := testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng))))
+			cfg := testGigaCommonConfig(t, abapp.NewProxy(newTestApp(testAppStateJSON(rng))))
 			router, err := NewGigaFullnodeRouter(&cfg, makeKey(rng), state, newTestSigner(1, 0))
 			require.NoError(t, err)
 			require.NoError(t, router.runEvmProxy(t.Context(), validatorHandshake{
@@ -1352,7 +1359,7 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 				},
 			},
 			DialInterval:       time.Second,
-			App:                abevm.NewProxy(newTestApp(testAppStateJSON(rng))),
+			App:                abapp.NewProxy(newTestApp(testAppStateJSON(rng))),
 			AppHashBuilder:     newManualAppHashBuilder(),
 			PersistentStateDir: dir,
 		}

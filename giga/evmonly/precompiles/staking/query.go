@@ -134,7 +134,7 @@ func unbondingDelegationQuery(s store, method *abi.Method, args []interface{}) (
 	out := UnbondingDelegation{Delegator: delegator, Validator: op, Entries: make([]UnbondingDelegationEntry, len(entries))}
 	for i, e := range entries {
 		out.Entries[i] = UnbondingDelegationEntry{
-			CreationHeight: e.creationHeight,
+			CreationHeight: uint64(e.creationHeight),
 			CompletionTime: e.completionTime,
 			InitialBalance: e.initialBalance,
 			Balance:        e.balance,
@@ -176,7 +176,7 @@ func stagedOperationsQuery(s store, method *abi.Method, args []interface{}) ([]b
 // source validator's current exchange rate.
 func stagedOperationData(s store, op stagedOperation) (StagedOperation, error) {
 	out := StagedOperation{
-		Epoch:        op.epoch,
+		Epoch:        uint64(op.epoch),
 		Kind:         op.kind,
 		Delegator:    op.delegator,
 		Validator:    op.validator,
@@ -237,7 +237,7 @@ func validatorData(s store, op common.Address, v validator) Validator {
 		Tokens:                  v.tokens,
 		DelegatorShares:         v.delegatorShares,
 		Description:             s.description(op),
-		UnbondingHeight:         v.unbondingHeight,
+		UnbondingHeight:         uint64(v.unbondingHeight),
 		UnbondingTime:           v.unbondingTime,
 		CommissionRate:          c.rate,
 		CommissionMaxRate:       c.maxRate,
@@ -246,7 +246,7 @@ func validatorData(s store, op common.Address, v validator) Validator {
 		MinSelfDelegation:       v.minSelfDelegation,
 		CommissionRatePending:   hasPending,
 		PendingCommissionRate:   pending.rate,
-		PendingCommissionEpoch:  pending.epoch,
+		PendingCommissionEpoch:  uint64(pending.epoch),
 	}
 }
 

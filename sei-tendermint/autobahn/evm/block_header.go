@@ -2,7 +2,6 @@ package evm
 
 import (
 	"math/big"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -22,7 +21,7 @@ func EVMBlockHeader(block BlockRef, gasLimit, gasUsed uint64, logsBloom ethtypes
 		GasLimit:   gasLimit,
 		GasUsed:    gasUsed,
 		Bloom:      logsBloom,
-		Time:       block.UnixNano / uint64(time.Second),
+		Time:       uint64(block.Timestamp.Unix()), //nolint:gosec // G115: application and RPC boundaries validate timestamps are non-negative.
 		Difficulty: new(big.Int),
 		BaseFee:    baseFee,
 		MixDigest:  block.PrevRandao,

@@ -3,17 +3,19 @@ package receiptsim
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"sync/atomic"
 	"time"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 )
 
 // setupProgressInterval is how often setup prints its progress.
@@ -168,17 +170,15 @@ func (w *blockWriter) writeBlock() error {
 	if err != nil {
 		return fmt.Errorf("build block %d's receipts: %w", w.nextBlock, err)
 	}
-	//nolint:gosec // G115 - block heights fit within int64
-	ctx := sdk.NewContext(nil, tmproto.Header{Height: int64(w.nextBlock)}, false)
 	start := time.Now()
-	if err := w.store.SetReceipts(ctx, records); err != nil {
+	if err := w.store.SetReceipts(context.WithoutCancel(w.ctx), abevm.EvmHeight(w.nextBlock), tmutils.None[*big.Int](), records); err != nil {
 		return fmt.Errorf("write the receipts of block %d: %w", w.nextBlock, err)
 	}
 	callTime := time.Since(start)
 	w.writeCalls.Record(callTime)
 	w.blocksWritten.Add(1)
 	w.receiptsWritten.Add(uint64(len(records)))
-	w.metrics.ReportBlockWritten(len(records), callTime, w.store.LatestVersion())
+	w.metrics.ReportBlockWritten(len(records), callTime, tmutils.Clamp[int64](w.store.LatestVersion()))
 	w.nextBlock++
 	return nil
 }

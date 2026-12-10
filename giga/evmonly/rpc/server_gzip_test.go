@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
@@ -18,7 +20,7 @@ import (
 // gzipServer serves a test backend through the HTTP listener's handler.
 func gzipServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	backend := &testBackend{chainID: func() uint64 { return 713700 }}
+	backend := &testBackend{chainID: func() abevm.ChainID { return 713700 }}
 	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)

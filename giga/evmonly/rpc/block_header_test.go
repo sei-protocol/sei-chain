@@ -33,7 +33,7 @@ func TestServedHeaderMatchesEVMBlockHash(t *testing.T) {
 	backend.baseFee = func() *big.Int { return baseFee }
 	block.Hash = abevm.EVMBlockHash(abevm.BlockRef{
 		Height:     9,
-		UnixNano:   uint64(blockTime.UnixNano()),
+		Timestamp:  blockTime,
 		ParentHash: block.ParentHash,
 		BaseFee:    utils.Some(baseFee),
 		PrevRandao: evmonly.PrevRandao(blockTime),

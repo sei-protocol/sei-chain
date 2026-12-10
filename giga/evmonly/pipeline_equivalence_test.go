@@ -73,7 +73,7 @@ func (s *pipelineScenario) genesis() *MemoryState {
 }
 
 // block returns the transactions of block number, counted from 1.
-func (s *pipelineScenario) block(t *testing.T, number uint64) []abevm.RawTx {
+func (s *pipelineScenario) block(t *testing.T, number abevm.EvmHeight) []abevm.RawTx {
 	txs := make([]abevm.RawTx, 0, len(s.ring)+2)
 	for i, key := range s.ring {
 		nonce := number - 1
@@ -82,7 +82,7 @@ func (s *pipelineScenario) block(t *testing.T, number uint64) []abevm.RawTx {
 			nonce = number
 		}
 		to := crypto.PubkeyToAddress(s.ring[(i+1)%len(s.ring)].PublicKey)
-		txs = append(txs, signLegacyTx(t, key, s.chainID, nonce, &to, big.NewInt(int64(1000+i)), nil))
+		txs = append(txs, signLegacyTx(t, key, s.chainID, uint64(nonce), &to, big.NewInt(int64(1000+i)), nil))
 	}
 	fresh := crypto.PubkeyToAddress(s.fresh.PublicKey)
 	switch number {
@@ -139,9 +139,9 @@ func (s *laggingStore) OpenView() gigatypes.StateView {
 	return s.MemoryStore.OpenView()
 }
 
-func (s *laggingStore) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
+func (s *laggingStore) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
 	s.mu.Lock()
-	for s.opened <= blockNum && !s.released {
+	for s.opened <= int64(blockNum) && !s.released {
 		s.cond.Wait()
 	}
 	s.mu.Unlock()
@@ -168,7 +168,7 @@ func TestPipelinedExecutionMatchesSynchronousExecution(t *testing.T) {
 	pipeExecutor := NewExecutor(cfg, withTestStores(pipeStore, NewMemoryReceiptStore()))
 	defer pipeExecutor.Close()
 
-	for number := uint64(1); number <= 4; number++ {
+	for number := abevm.EvmHeight(1); number <= 4; number++ {
 		txs := scenario.block(t, number)
 		blockCtx := blockContext(scenario.chainID)
 		blockCtx.Number = number

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -64,7 +66,7 @@ func stakingRegistry() precompiles.Registry {
 
 // executeStakingBlock runs txs in block on state, requiring each to succeed with
 // a staking event as its last log, applies the result, and moves block on to the next.
-func executeStakingBlock(t *testing.T, state *MemoryState, cfg Config, block *BlockContext, closing utils.Option[uint64], txs ...abevm.RawTx) *BlockResult {
+func executeStakingBlock(t *testing.T, state *MemoryState, cfg Config, block *BlockContext, closing utils.Option[atypes.EpochIndex], txs ...abevm.RawTx) *BlockResult {
 	t.Helper()
 	block.ClosingEpoch = closing
 	result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: *block, Txs: txs})
@@ -100,7 +102,7 @@ func TestStakingPrecompileThroughExecutor(t *testing.T) {
 	cfg := Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}
 	block := blockContext(chainID)
 
-	result := executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](0),
+	result := executeStakingBlock(t, state, cfg, &block, utils.Some[atypes.EpochIndex](0),
 		signLegacyTxWithGasPrice(t, key, chainID, 0, &to, seiWei(10), delegate, 2_000_000, big.NewInt(0)))
 	// The delegate carries value, so EIP-7708 logs its transfer ahead of the staking event.
 	require.Len(t, result.Receipts[0].Logs, 2)
@@ -108,21 +110,21 @@ func TestStakingPrecompileThroughExecutor(t *testing.T) {
 	require.Equal(t, seiWei(90), state.GetBalance(sender))
 	require.Zero(t, state.GetBalance(staking.Address).Sign())
 	require.Equal(t, seiWei(10), state.GetBalance(staking.StagedEscrow), "staged in epoch 0, the delegation waits for the end of epoch 1")
-	executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](1))
+	executeStakingBlock(t, state, cfg, &block, utils.Some[atypes.EpochIndex](1))
 	require.Zero(t, state.GetBalance(staking.StagedEscrow).Sign())
 	require.Equal(t, seiWei(60), state.GetBalance(staking.BondedEscrow))
 
-	executeStakingBlock(t, state, cfg, &block, utils.None[uint64](),
+	executeStakingBlock(t, state, cfg, &block, utils.None[atypes.EpochIndex](),
 		signLegacyTxWithGasPrice(t, key, chainID, 1, &to, big.NewInt(0), undelegate, 2_000_000, big.NewInt(0)),
 		signLegacyTxWithGasPrice(t, key, chainID, 2, &to, big.NewInt(0), redelegate, 2_000_000, big.NewInt(0)))
-	executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](2))
+	executeStakingBlock(t, state, cfg, &block, utils.Some[atypes.EpochIndex](2))
 	require.Equal(t, seiWei(60), state.GetBalance(staking.BondedEscrow), "staged in epoch 2, they wait for the end of epoch 3")
-	executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](3))
+	executeStakingBlock(t, state, cfg, &block, utils.Some[atypes.EpochIndex](3))
 	require.Equal(t, seiWei(56), state.GetBalance(staking.BondedEscrow), "both validators are bonded")
 	require.Equal(t, seiWei(4), state.GetBalance(staking.NotBondedEscrow), "the unbonding entry waits")
 
 	block.UnixNano += uint64(100 * time.Second)
-	executeStakingBlock(t, state, cfg, &block, utils.None[uint64]())
+	executeStakingBlock(t, state, cfg, &block, utils.None[atypes.EpochIndex]())
 	require.Equal(t, seiWei(94), state.GetBalance(sender), "the unbonding entry is paid")
 	require.Zero(t, state.GetBalance(staking.NotBondedEscrow).Sign())
 }
@@ -165,8 +167,8 @@ func TestStakingPrecompileOCCMatchesSequential(t *testing.T) {
 		}
 		block := blockContext(chainID)
 		cfg := Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}
-		executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](0), delegations...)
-		executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](1))
+		executeStakingBlock(t, state, cfg, &block, utils.Some[atypes.EpochIndex](0), delegations...)
+		executeStakingBlock(t, state, cfg, &block, utils.Some[atypes.EpochIndex](1))
 		cfg.OCCWorkers = workers
 		result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: txs})
 		require.NoError(t, err)

@@ -37,7 +37,7 @@ func NewERC20TransferWorkload(cfg Config, state State) (*ERC20TransferWorkload, 
 	}, nil
 }
 
-func (w *ERC20TransferWorkload) BuildBlock(ctx context.Context, number uint64) (evmonly.BlockRequest, error) {
+func (w *ERC20TransferWorkload) BuildBlock(ctx context.Context, number abevm.EvmHeight) (evmonly.BlockRequest, error) {
 	txs := make([]abevm.RawTx, w.cfg.TxsPerBlock)
 	base := senderRangeBase(w.cfg, number, &w.accountCursor)
 	for i := 0; i < w.cfg.TxsPerBlock; i++ {
@@ -81,7 +81,7 @@ func (w *ERC20TransferWorkload) buildTransferTx(slot senderSlot, recipient commo
 	return raw, sender, nil
 }
 
-func (w *ERC20TransferWorkload) Recipient(blockNumber uint64, txIndex int, accountIndex uint64) common.Address {
+func (w *ERC20TransferWorkload) Recipient(blockNumber abevm.EvmHeight, txIndex int, accountIndex uint64) common.Address {
 	return workloadRecipient(w.cfg, w.pool, w.conflictParticipants, "sei-evmonly-loadtest-erc20-recipient", "sei-evmonly-loadtest-erc20-conflict-recipient", blockNumber, txIndex, accountIndex)
 }
 

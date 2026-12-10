@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 )
@@ -20,7 +22,7 @@ type vaultReadCursor struct {
 	current *apphash.AppHashData
 
 	// The last block iterator reads.
-	end uint64
+	end abevm.EvmHeight
 
 	// When the cursor last served a read.
 	lastServed time.Time
@@ -32,8 +34,8 @@ type vaultReadCursor struct {
 // Opens a cursor over the stored records of blocks start through end, positioned on block start.
 func openVaultReadCursor(
 	hashVault vault.HashVault,
-	start uint64,
-	end uint64,
+	start abevm.EvmHeight,
+	end abevm.EvmHeight,
 	// How long the cursor may go without serving a read before it should be retired.
 	idleTimeout time.Duration,
 ) (*vaultReadCursor, error) {
@@ -56,14 +58,14 @@ func openVaultReadCursor(
 }
 
 // CanRead reports whether Read() can return blockHeight: the block the cursor is on, or the one after it.
-func (c *vaultReadCursor) CanRead(blockHeight uint64) bool {
+func (c *vaultReadCursor) CanRead(blockHeight abevm.EvmHeight) bool {
 	current := c.current.BlockHeight()
 	return blockHeight == current || (blockHeight == current+1 && current < c.end)
 }
 
 // Read returns the stored record of blockHeight, which CanRead() must allow, and moves the cursor onto it. After
 // an error, only Close() may be called.
-func (c *vaultReadCursor) Read(blockHeight uint64) (*apphash.AppHashData, error) {
+func (c *vaultReadCursor) Read(blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
 	c.lastServed = time.Now()
 	if blockHeight == c.current.BlockHeight() {
 		return c.current, nil

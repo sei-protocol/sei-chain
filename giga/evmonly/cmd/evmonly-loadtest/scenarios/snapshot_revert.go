@@ -39,7 +39,7 @@ func NewSnapshotRevertWorkload(cfg Config, state State) *SnapshotRevertWorkload 
 	}
 }
 
-func (w *SnapshotRevertWorkload) BuildBlock(ctx context.Context, number uint64) (evmonly.BlockRequest, error) {
+func (w *SnapshotRevertWorkload) BuildBlock(ctx context.Context, number abevm.EvmHeight) (evmonly.BlockRequest, error) {
 	txs := make([]abevm.RawTx, w.cfg.TxsPerBlock)
 	for i := 0; i < w.cfg.TxsPerBlock; i++ {
 		select {

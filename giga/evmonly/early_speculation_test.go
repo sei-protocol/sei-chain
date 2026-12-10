@@ -16,7 +16,7 @@ import (
 )
 
 // waitEarlySpeculation blocks until the early speculation of block number, if any, has finished.
-func waitEarlySpeculation(e *Executor, number uint64) {
+func waitEarlySpeculation(e *Executor, number abevm.EvmHeight) {
 	var s *earlySpeculation
 	for state := range e.speculation.Lock() {
 		s = state.blocks[number]
@@ -27,14 +27,14 @@ func waitEarlySpeculation(e *Executor, number uint64) {
 }
 
 // setSpeculation registers s as the early speculation of block number.
-func setSpeculation(e *Executor, number uint64, s *earlySpeculation) {
+func setSpeculation(e *Executor, number abevm.EvmHeight, s *earlySpeculation) {
 	for state := range e.speculation.Lock() {
 		state.blocks[number] = s
 	}
 }
 
 // setRecentChanges records changes as those of executed block number.
-func setRecentChanges(e *Executor, number uint64, changes *pendingIndex) {
+func setRecentChanges(e *Executor, number abevm.EvmHeight, changes *pendingIndex) {
 	for state := range e.speculation.Lock() {
 		state.recentChanges[number] = changes
 	}
@@ -126,7 +126,7 @@ func TestEarlySpeculationMatchesSynchronousExecution(t *testing.T) {
 
 	requests := make([]BlockRequest, 0, 4)
 	prepared := make([]PreparedBlock, 0, 4)
-	for number := uint64(1); number <= 4; number++ {
+	for number := abevm.EvmHeight(1); number <= 4; number++ {
 		blockCtx := blockContext(scenario.chainID)
 		blockCtx.Number = number
 		req := BlockRequest{Context: blockCtx, Txs: scenario.block(t, number)}
@@ -392,7 +392,7 @@ func TestEarlySpeculationKeepsChangesOnlyWhileASpeculationNeedsThem(t *testing.T
 	scenario := newPipelineScenario(t)
 	executor := newEarlyExecutor(NewMemoryStore(scenario.genesis()))
 	defer executor.Close()
-	recorded := func() []uint64 {
+	recorded := func() []abevm.EvmHeight {
 		for state := range executor.speculation.Lock() {
 			return slices.Sorted(maps.Keys(state.recentChanges))
 		}
@@ -400,14 +400,14 @@ func TestEarlySpeculationKeepsChangesOnlyWhileASpeculationNeedsThem(t *testing.T
 	}
 
 	setSpeculation(executor, 9, &earlySpeculation{base: 1, cancel: func() {}})
-	for number := uint64(2); number <= 8; number++ {
+	for number := abevm.EvmHeight(2); number <= 8; number++ {
 		executor.recordExecutedChanges(number, newPendingIndex(&StateChangeSet{}))
 	}
-	require.Equal(t, []uint64{2, 3, 4, 5, 6, 7, 8}, recorded())
+	require.Equal(t, []abevm.EvmHeight{2, 3, 4, 5, 6, 7, 8}, recorded())
 
 	executor.stopEarlySpeculation()
 	executor.recordExecutedChanges(9, newPendingIndex(&StateChangeSet{}))
-	require.Equal(t, []uint64{9}, recorded())
+	require.Equal(t, []abevm.EvmHeight{9}, recorded())
 }
 
 // A block speculated before the blocks ahead of it start has no stored hashes for them, so a
@@ -436,15 +436,15 @@ func TestEarlySpeculationRerunsABlockHashReadOfAnUnstartedBlock(t *testing.T) {
 	earlyExecutor := NewExecutor(cfg, withTestStores(genesis(), NewMemoryReceiptStore()), WithGenesisAlloc(1, nil))
 	defer earlyExecutor.Close()
 
-	request := func(number uint64, txs []abevm.RawTx) BlockRequest {
+	request := func(number abevm.EvmHeight, txs []abevm.RawTx) BlockRequest {
 		ctx := blockContext(chainID)
 		ctx.Number = number
 		if number > 1 {
-			ctx.ParentHash = historyTestHash(number - 1)
+			ctx.ParentHash = historyTestHash(uint64(number - 1))
 		}
 		return BlockRequest{Context: ctx, Txs: txs}
 	}
-	for number := uint64(1); number <= 8; number++ {
+	for number := abevm.EvmHeight(1); number <= 8; number++ {
 		for _, executor := range []*Executor{syncExecutor, earlyExecutor} {
 			result, err := executor.ExecuteBlock(t.Context(), request(number, nil))
 			require.NoError(t, err)

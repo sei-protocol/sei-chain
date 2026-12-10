@@ -10,25 +10,35 @@ import (
 	"github.com/holiman/uint256"
 
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
 func TestEVMOnlyCursorRoundTrip(t *testing.T) {
 	cursor := evmOnlyCursor{
-		height:    0x0102030405060708,
-		appHash:   common.HexToHash("0xaa"),
-		blockHash: common.HexToHash("0xbb"),
-		gasLimit:  0x1112131415161718,
-		baseFees:  evmOnlyBaseFees{*uint256.NewInt(0x21), *uint256.NewInt(0x22), *uint256.NewInt(0x23)},
+		roadHeight: 0x0102030405060708,
+		evmHeight:  0x0203040506070809,
+		evmHash:    common.HexToHash("0xcc"),
+		unixNano:   1_700_000_000_123_456_789,
+		prevRandao: common.HexToHash("0xdd"),
+		appHash:    common.HexToHash("0xaa"),
+		roadHash:   common.HexToHash("0xbb"),
+		gasLimit:   0x1112131415161718,
+		baseFees:   evmOnlyBaseFees{*uint256.NewInt(0x21), *uint256.NewInt(0x22), *uint256.NewInt(0x23)},
 	}
 	raw := cursor.encode()
 	require.Equal(t, evmOnlyCursorHeaderSize+3*32, len(raw))
-	require.Equal(t, uint64(cursor.height), binary.BigEndian.Uint64(raw[:8])) //nolint:gosec // G115: fixture height is non-negative.
-	require.Equal(t, cursor.appHash, common.BytesToHash(raw[8:40]))
-	require.Equal(t, cursor.blockHash, common.BytesToHash(raw[40:72]))
-	require.Equal(t, cursor.gasLimit, binary.BigEndian.Uint64(raw[72:80]))
+	require.Equal(t, uint64(cursor.roadHeight), binary.BigEndian.Uint64(raw[:8]))
+	require.Equal(t, cursor.evmHeight, abevm.EvmHeight(binary.BigEndian.Uint64(raw[8:16])))
+	require.Equal(t, cursor.evmHash, common.BytesToHash(raw[80:112]))
+	require.Equal(t, cursor.unixNano, binary.BigEndian.Uint64(raw[120:128]))
+	require.Equal(t, cursor.prevRandao, common.BytesToHash(raw[128:160]))
+	require.Equal(t, cursor.appHash, common.BytesToHash(raw[16:48]))
+	require.Equal(t, cursor.roadHash, common.BytesToHash(raw[48:80]))
+	require.Equal(t, cursor.gasLimit, binary.BigEndian.Uint64(raw[112:120]))
 	for i, fee := range cursor.baseFees {
-		require.Equal(t, fee.Bytes32(), [32]byte(raw[80+32*i:80+32*(i+1)]))
+		require.Equal(t, fee.Bytes32(), [32]byte(raw[evmOnlyCursorHeaderSize+32*i:evmOnlyCursorHeaderSize+32*(i+1)]))
 	}
 
 	decoded, err := decodeEVMOnlyCursor(raw)
@@ -40,7 +50,7 @@ func TestEVMOnlyCursorRoundTrip(t *testing.T) {
 // most any lag needs.
 func TestEVMOnlyCursorRoundTripsEveryLag(t *testing.T) {
 	for _, fees := range []int{2, int(chainparams.MaxBaseFeeLag) + 1} {
-		cursor := evmOnlyCursor{height: 1, baseFees: make(evmOnlyBaseFees, fees)}
+		cursor := evmOnlyCursor{roadHeight: 1, baseFees: make(evmOnlyBaseFees, fees)}
 		for i := range cursor.baseFees {
 			cursor.baseFees[i].SetUint64(uint64(i) + 1) //nolint:gosec // G115: i is a small index.
 		}
@@ -53,7 +63,7 @@ func TestEVMOnlyCursorRoundTripsEveryLag(t *testing.T) {
 }
 
 func TestEVMOnlyCursorDecodeRejectsMalformed(t *testing.T) {
-	valid := evmOnlyCursor{height: 1, baseFees: make(evmOnlyBaseFees, 3)}.encode()
+	valid := evmOnlyCursor{roadHeight: 1, baseFees: make(evmOnlyBaseFees, 3)}.encode()
 	negativeHeight := make([]byte, len(valid))
 	binary.BigEndian.PutUint64(negativeHeight, math.MaxUint64)
 	for name, raw := range map[string][]byte{
@@ -100,10 +110,10 @@ func TestEVMOnlyCursorNextBaseFeesLagsGasUseByTwoBlocks(t *testing.T) {
 // the blocks the cursor sets a base fee for gets the last it set.
 func TestEVMOnlyCursorScheduledBaseFee(t *testing.T) {
 	cursor := evmOnlyCursor{
-		height:   10,
-		baseFees: evmOnlyBaseFees{*uint256.NewInt(100), *uint256.NewInt(200), *uint256.NewInt(300)},
+		roadHeight: 10,
+		baseFees:   evmOnlyBaseFees{*uint256.NewInt(100), *uint256.NewInt(200), *uint256.NewInt(300)},
 	}
-	for height, want := range map[int64]int64{10: 100, 11: 200, 12: 300, 13: 300} {
+	for height, want := range map[atypes.RoadHeight]int64{9: 100, 10: 100, 11: 200, 12: 300, 13: 300} {
 		require.Equal(t, big.NewInt(want), cursor.scheduledBaseFee(height), "height %d", height)
 	}
 }

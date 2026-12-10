@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -25,7 +27,7 @@ func testBlock(number uint64) archive.ExecutedBlock {
 	reverted := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: 2*number + 1, Gas: 21_000, GasPrice: big.NewInt(10), To: &sender})
 	lg := &ethtypes.Log{Address: contract, Topics: []common.Hash{{0x70}}, Data: []byte{0xd0}, Index: 0}
 	return archive.ExecutedBlock{
-		Number:     number,
+		Number:     abevm.EvmHeight(number),
 		Hash:       common.BytesToHash([]byte{0xb0, byte(number)}),
 		ParentHash: common.BytesToHash([]byte{0xb0, byte(number - 1)}),
 		// A sub-second time, so a store that keeps whole seconds fails.

@@ -12,6 +12,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -87,8 +89,8 @@ func decodeTxSpecData(data []byte) (*txSpec, error) {
 	return &tx, nil
 }
 
-func (tx *txSpec) asResponse() abevm.CheckTxResp {
-	return abevm.CheckTxResp{GasEstimated: tx.GasEstimated}
+func (tx *txSpec) asResponse() abapp.CheckTxResp {
+	return abapp.CheckTxResp{GasEstimated: tx.GasEstimated}
 }
 
 func (env *testEnv) genTx(rng utils.Rng, addr common.Address, nonce uint64) abevm.EvmTxRaw {
@@ -118,7 +120,7 @@ type testAppInner struct {
 
 // Application tracking evm nonces.
 type testApp struct {
-	abevm.Application
+	abapp.Application
 	inner   utils.Mutex[*testAppInner]
 	checked utils.AtomicSend[uint64]
 }
@@ -152,7 +154,7 @@ func (a *testApp) SigningKey(addr common.Address) [32]byte {
 }
 
 type accountApp interface {
-	abevm.Application
+	abapp.Application
 	SigningKey(common.Address) [32]byte
 }
 
@@ -165,7 +167,7 @@ func (a *testApp) Cfg() *Config {
 	}
 }
 
-func (a *testApp) EvmChainID() uint64 { return 1 }
+func (a *testApp) EvmChainID() abevm.ChainID { return 1 }
 
 func (a *testApp) EvmNonce(addr common.Address) uint64 {
 	for inner := range a.inner.Lock() {
@@ -179,7 +181,7 @@ func (a *testApp) EvmCommittedNonce(addr common.Address) uint64 {
 	return a.EvmNonce(addr)
 }
 
-func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
+func (a *testApp) CheckTx(tx abevm.EvmTx) (abapp.CheckTxResp, error) {
 	defer func() {
 		for range a.inner.Lock() {
 			a.checked.Store(a.checked.Load() + 1)
@@ -187,19 +189,19 @@ func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	}()
 	spec, err := decodeTxSpecData(tx.Data())
 	if err != nil {
-		return abevm.CheckTxResp{}, err
+		return abapp.CheckTxResp{}, err
 	}
 	resp := spec.asResponse()
 	resp.CommittedNonce = a.EvmNonce(tx.Sender())
 	return resp, nil
 }
 
-func (a *testApp) FinalizeBlock(_ context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
+func (a *testApp) FinalizeBlock(_ context.Context, req abapp.FinalizeBlockReq) (abapp.FinalizeBlockResp, error) {
 	for inner := range a.inner.Lock() {
 		for _, txRaw := range req.Txs {
 			tx, err := decodeTxSpecData(txRaw.Data())
 			if err != nil {
-				return abevm.FinalizeBlockResp{}, fmt.Errorf("decodeTxSpec(): %w", err)
+				return abapp.FinalizeBlockResp{}, fmt.Errorf("decodeTxSpec(): %w", err)
 			}
 			if inner.nonces[tx.Address] == tx.Nonce && !tx.ShouldFail {
 				inner.nonces[tx.Address] += 1
@@ -207,7 +209,7 @@ func (a *testApp) FinalizeBlock(_ context.Context, req abevm.FinalizeBlockReq) (
 		}
 		h := sha256.Sum256(slices.Concat(req.Hash[:], inner.appHash[:]))
 		inner.appHash = h[:]
-		return abevm.FinalizeBlockResp{}, nil
+		return abapp.FinalizeBlockResp{}, nil
 	}
 	panic("unreachable")
 }
@@ -221,7 +223,7 @@ type testEnv struct {
 	state     *State
 	consensus *consensus.State
 	data      *data.State
-	app       *abevm.Proxy
+	app       *abapp.Proxy
 	signer    *abevm.Signer
 	accounts  accountApp
 
@@ -298,7 +300,7 @@ func (env *testEnv) Run(ctx context.Context) error {
 			}
 			txs := utils.OrPanic1(env.signer.ParseTxs(raw))
 			env.signer.ForgetTxs(txs)
-			_, err = env.app.FinalizeBlock(ctx, abevm.FinalizeBlockReq{Txs: txs, Hash: common.Hash(b.Header().Hash())})
+			_, err = env.app.FinalizeBlock(ctx, abapp.FinalizeBlockReq{Txs: txs, Hash: common.Hash(b.Header().Hash())})
 			if err != nil {
 				return fmt.Errorf("app.FinalizeBlock(): %w", err)
 			}
@@ -318,7 +320,7 @@ func newTestEnv(t testing.TB, rng utils.Rng, cfg *Config, app accountApp) *testE
 func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp) (*testEnv, *epoch.TestRegistry, []types.SecretKey) {
 	registry, keys := epoch.GenRegistry(rng, n)
 	store := blockstore.NewTestStore(t)
-	dataState := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
+	dataState := utils.OrPanic1(data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, store))
 	var consensusState *consensus.State
 	consensusState = utils.OrPanic1(consensus.NewState(&consensus.Config{
 		SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
@@ -329,7 +331,7 @@ func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp
 		ProposalTimeout:    time.Hour,
 		PersistentStateDir: utils.None[string](),
 	}, dataState))
-	evm := abevm.NewProxy(app)
+	evm := abapp.NewProxy(app)
 	signer := newTestSigner(app.EvmChainID(), 0)
 	return &testEnv{
 		executionPaused: utils.NewWatch(new(bool)),
@@ -463,7 +465,7 @@ func TestInsertTx_AppRejectsTx(t *testing.T) {
 		}
 		// Should be rejected by app.
 		err = env.state.InsertTx(ctx, env.parseTx(tx))
-		if !errors.Is(err, abevm.ErrTxRejected) {
+		if !errors.Is(err, abapp.ErrTxRejected) {
 			return fmt.Errorf("unexpected successful CheckTx response")
 		}
 		if app.checked.Load() != 1 {
@@ -1397,15 +1399,15 @@ func TestInsertTx_AdmissionAfterExecution(t *testing.T) {
 	})
 }
 
-func (a *testApp) Info() *abevm.ResponseInfo {
+func (a *testApp) Info() *abapp.ResponseInfo {
 	for inner := range a.inner.Lock() {
-		return &abevm.ResponseInfo{LastBlockAppHash: slices.Clone(inner.appHash)}
+		return &abapp.ResponseInfo{LastBlockAppHash: slices.Clone(inner.appHash)}
 	}
 	panic("unreachable")
 }
 
-func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }
 
 func pendingTxCount(s *State) uint64 {

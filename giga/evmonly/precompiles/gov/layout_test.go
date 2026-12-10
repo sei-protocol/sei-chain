@@ -18,7 +18,6 @@ import (
 
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
-	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 )
 
 // forgeLayout is `forge inspect GovStorage storage-layout --json`.
@@ -263,7 +262,7 @@ func TestContentEncodingMatchesSolc(t *testing.T) {
 	for fn, c := range map[string]govContent{
 		"textContent": textContent{Title: "t", Description: long, IsExpedited: true},
 		"softwareUpgradeContent": softwareUpgradeContent{Title: "t", Description: long, IsExpedited: true,
-			Plan: upgrade.Plan{Name: "v7.0", Height: 1 << 40, Info: long}},
+			Plan: upgradePlan{Name: "v7.0", Height: 1 << 40, Info: long}},
 		"cancelSoftwareUpgradeContent": cancelSoftwareUpgradeContent{Title: long, Description: "d", Name: "v7.0", IsExpedited: true},
 		"paramChangeContent": paramChangeContent{Title: long, Description: "d", IsExpedited: true, Changes: []chainparams.Change{
 			{Subspace: "gov", Key: "votingparams.voting_period", Value: common.BigToHash(big.NewInt(7)).Bytes()},

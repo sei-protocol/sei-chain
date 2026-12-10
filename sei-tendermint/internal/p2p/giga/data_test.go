@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 
@@ -39,7 +39,7 @@ func defaultViewTimeout(view types.View) time.Duration { return time.Hour }
 func newTestNode(t testing.TB, registry *epoch.TestRegistry, cfg *consensus.Config) *testNode {
 	cfg.PersistentStateDir = utils.None[string]()
 	store := blockstore.NewTestStore(t)
-	dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store)
+	dataState, err := data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, store)
 	if err != nil {
 		panic(fmt.Sprintf("data.NewState: %v", err))
 	}

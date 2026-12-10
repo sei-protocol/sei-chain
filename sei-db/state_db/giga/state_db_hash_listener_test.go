@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -51,7 +53,7 @@ func TestCommittedBlockHashesReachARealHashLogArchive(t *testing.T) {
 
 	for height := int64(1); height <= blocks; height++ {
 		cs := changeset("key", "value")
-		require.NoError(t, stateDB.CommitStateChanges(height, cs))
+		require.NoError(t, stateDB.CommitStateChanges(abevm.EvmHeight(height), cs))
 
 		// Without a changeset report no block is ever complete and none reaches disk. A nil one
 		// completes the block without recording a changeset, which this test does not check.

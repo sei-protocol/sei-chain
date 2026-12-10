@@ -12,7 +12,6 @@ import (
 	"github.com/holiman/uint256"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -32,8 +31,8 @@ var noRPCLimits = gigaconfig.RPCConfig{
 }
 
 type testBackend struct {
-	blockNumberUpdates func() utils.AtomicRecv[int64]
-	waitForEvmBlock    func(context.Context, int64) (*abevm.EvmBlock, error)
+	blockNumberUpdates func() utils.AtomicRecv[abevm.EvmHeight]
+	waitForEvmBlock    func(context.Context, abevm.EvmHeight) (*abevm.EvmBlock, error)
 	balance            func(common.Address) uint256.Int
 	baseFee            func() *big.Int
 	block              func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error)
@@ -42,7 +41,7 @@ type testBackend struct {
 	insertTx           func(context.Context, abevm.RawTx) (common.Hash, error)
 	call               func(context.Context, *core.Message) (*core.ExecutionResult, error)
 	chainConfig        func() *params.ChainConfig
-	chainID            func() uint64
+	chainID            func() abevm.ChainID
 	code               func(common.Address) ([]byte, error)
 	estimateGas        func(context.Context, *core.Message, uint64) (uint64, []byte, error)
 	gasLimit           func() uint64
@@ -52,16 +51,16 @@ type testBackend struct {
 	transactionCount   func(common.Address) uint64
 	pendingNonce       func(context.Context, common.Address) (uint64, error)
 	// initialHeight is the genesis InitialHeight GenesisInitialHeight reports.
-	initialHeight int64
+	initialHeight abevm.EvmHeight
 	// peerCount is the count PeerCount reports.
 	peerCount int
 	// highestFinalizedBlock is the height HighestFinalizedBlock reports.
-	highestFinalizedBlock int64
+	highestFinalizedBlock abevm.EvmHeight
 
-	balanceAt          func(common.Address, int64) (uint256.Int, error)
-	codeAt             func(common.Address, int64) ([]byte, error)
-	storageAt          func(common.Address, common.Hash, int64) (common.Hash, error)
-	transactionCountAt func(common.Address, int64) (uint64, error)
+	balanceAt          func(common.Address, abevm.EvmHeight) (uint256.Int, error)
+	codeAt             func(common.Address, abevm.EvmHeight) ([]byte, error)
+	storageAt          func(common.Address, common.Hash, abevm.EvmHeight) (common.Hash, error)
+	transactionCountAt func(common.Address, abevm.EvmHeight) (uint64, error)
 
 	// gotOverrides is the overrides the last call or estimate ran with.
 	gotOverrides abevm.CallOverrides
@@ -74,7 +73,7 @@ type testBackend struct {
 	createAccessListAt      func(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
 
 	blockContext  func(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error)
-	stateAt       func(context.Context, int64) (vm.SeiStateDB, func(), error)
+	stateAt       func(context.Context, utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error)
 	stateBeforeTx func(context.Context, abevm.BlockRef, []abevm.RawTx) (vm.SeiStateDB, func(), error)
 }
 
@@ -82,7 +81,7 @@ func (b *testBackend) EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (v
 	return b.blockContext(block, state)
 }
 
-func (b *testBackend) EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
+func (b *testBackend) EvmStateAt(ctx context.Context, height utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error) {
 	return b.stateAt(ctx, height)
 }
 
@@ -94,7 +93,7 @@ func (b *testBackend) InsertTx(ctx context.Context, tx abevm.RawTx) (common.Hash
 	return b.insertTx(ctx, tx)
 }
 
-func (b *testBackend) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
+func (b *testBackend) BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error) {
 	req := &coretypes.RequestBlockInfo{}
 	if h, ok := height.Get(); ok {
 		value := coretypes.Int64(h)
@@ -120,19 +119,19 @@ func (b *testBackend) EvmBalance(address common.Address) uint256.Int {
 	return b.balance(address)
 }
 
-func (b *testBackend) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
+func (b *testBackend) EvmBalanceAt(address common.Address, height abevm.EvmHeight) (uint256.Int, error) {
 	return b.balanceAt(address, height)
 }
 
-func (b *testBackend) EvmCodeAt(address common.Address, height int64) ([]byte, error) {
+func (b *testBackend) EvmCodeAt(address common.Address, height abevm.EvmHeight) ([]byte, error) {
 	return b.codeAt(address, height)
 }
 
-func (b *testBackend) EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
+func (b *testBackend) EvmStorageAt(address common.Address, key common.Hash, height abevm.EvmHeight) (common.Hash, error) {
 	return b.storageAt(address, key, height)
 }
 
-func (b *testBackend) EvmNonceAt(address common.Address, height int64) (uint64, error) {
+func (b *testBackend) EvmNonceAt(address common.Address, height abevm.EvmHeight) (uint64, error) {
 	return b.transactionCountAt(address, height)
 }
 
@@ -152,7 +151,7 @@ func (b *testBackend) EvmNextBaseFee() *big.Int {
 	return b.nextBaseFee()
 }
 
-func (b *testBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+func (b *testBackend) EvmWaitForBlock(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
 	if b.waitForEvmBlock != nil {
 		return b.waitForEvmBlock(ctx, height)
 	}
@@ -160,23 +159,23 @@ func (b *testBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abevm
 	return nil, ctx.Err()
 }
 
-func (b *testBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (b *testBackend) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
 	if b.blockNumberUpdates != nil {
 		return b.blockNumberUpdates()
 	}
-	var height int64
+	var height abevm.EvmHeight
 	if b.blockNumber != nil {
-		height = utils.Clamp[int64](b.blockNumber())
+		height = abevm.EvmHeight(b.blockNumber())
 	}
 	head := utils.NewAtomicSend(height)
 	return head.Subscribe()
 }
 
-func (b *testBackend) GenesisInitialHeight() int64 {
+func (b *testBackend) GenesisInitialHeight() abevm.EvmHeight {
 	return b.initialHeight
 }
 
-func (b *testBackend) HighestFinalizedBlock() int64 {
+func (b *testBackend) HighestFinalizedBlock() abevm.EvmHeight {
 	return b.highestFinalizedBlock
 }
 
@@ -211,7 +210,7 @@ func (b *testBackend) EvmChainConfig() *params.ChainConfig {
 // testChainID is the EVM chain ID testBackend reports when chainID is unset.
 const testChainID = 713700
 
-func (b *testBackend) EvmChainID() uint64 {
+func (b *testBackend) EvmChainID() abevm.ChainID {
 	if b.chainID == nil {
 		return testChainID
 	}
@@ -272,10 +271,10 @@ func (b *testBackend) EvmPendingNonce(ctx context.Context, address common.Addres
 // inject a store error or a nil receipt without ErrNotFound.
 type stubReceiptStore struct {
 	receiptdb.GigaReceiptStore
-	get func(sdk.Context, common.Hash) (*evmtypes.Receipt, error)
+	get func(context.Context, common.Hash) (*evmtypes.Receipt, error)
 }
 
-func (s stubReceiptStore) GetReceipt(ctx sdk.Context, hash common.Hash) (*evmtypes.Receipt, error) {
+func (s stubReceiptStore) GetReceipt(ctx context.Context, hash common.Hash) (*evmtypes.Receipt, error) {
 	return s.get(ctx, hash)
 }
 
@@ -286,8 +285,8 @@ type stubBlockStatsStore struct {
 	holeHeights map[uint64]bool
 }
 
-func (s stubBlockStatsStore) GetBlockStats(ctx sdk.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
-	if s.holeHeights[blockNumber] {
+func (s stubBlockStatsStore) GetBlockStats(ctx context.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error) {
+	if s.holeHeights[uint64(blockNumber)] {
 		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
 	}
 	return s.GigaReceiptStore.GetBlockStats(ctx, blockNumber)
@@ -297,11 +296,11 @@ func (s stubBlockStatsStore) GetBlockStats(ctx sdk.Context, blockNumber uint64) 
 // the one-block read.
 type stubBlockReceiptsStore struct {
 	receiptdb.GigaReceiptStore
-	blockReceipts func(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
+	blockReceipts func(blockNumber abevm.EvmHeight) (utils.Option[[]receipttypes.ReceiptRecord], error)
 }
 
 func (s stubBlockReceiptsStore) GetBlockReceipts(
-	blockNumber uint64,
+	blockNumber abevm.EvmHeight,
 ) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 	return s.blockReceipts(blockNumber)
 }

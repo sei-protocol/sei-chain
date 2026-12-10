@@ -53,7 +53,7 @@ func dialTransports(t *testing.T, backend Backend, limits gigaconfig.RPCConfig) 
 // callBackend returns a backend whose eth_call runs call.
 func callBackend(call func(context.Context, *core.Message) (*core.ExecutionResult, error)) *testBackend {
 	return &testBackend{
-		chainID: func() uint64 { return 713715 },
+		chainID: func() abevm.ChainID { return 713715 },
 		baseFee: func() *big.Int { return new(big.Int) },
 		call:    call,
 	}
@@ -128,7 +128,7 @@ func TestStateReadPastDeadlineReportsTimeout(t *testing.T) {
 			slow()
 			return *uint256.NewInt(1)
 		},
-		balanceAt: func(common.Address, int64) (uint256.Int, error) {
+		balanceAt: func(common.Address, abevm.EvmHeight) (uint256.Int, error) {
 			slow()
 			return *uint256.NewInt(1), nil
 		},
@@ -136,7 +136,7 @@ func TestStateReadPastDeadlineReportsTimeout(t *testing.T) {
 			slow()
 			return []byte{0x01}, nil
 		},
-		codeAt: func(common.Address, int64) ([]byte, error) {
+		codeAt: func(common.Address, abevm.EvmHeight) ([]byte, error) {
 			slow()
 			return []byte{0x01}, nil
 		},
@@ -144,7 +144,7 @@ func TestStateReadPastDeadlineReportsTimeout(t *testing.T) {
 			slow()
 			return common.Hash{0x01}, nil
 		},
-		storageAt: func(common.Address, common.Hash, int64) (common.Hash, error) {
+		storageAt: func(common.Address, common.Hash, abevm.EvmHeight) (common.Hash, error) {
 			slow()
 			return common.Hash{0x01}, nil
 		},
@@ -152,7 +152,7 @@ func TestStateReadPastDeadlineReportsTimeout(t *testing.T) {
 			slow()
 			return 1
 		},
-		transactionCountAt: func(common.Address, int64) (uint64, error) {
+		transactionCountAt: func(common.Address, abevm.EvmHeight) (uint64, error) {
 			slow()
 			return 1, nil
 		},

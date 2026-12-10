@@ -1,13 +1,13 @@
 package littidx_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
-	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
-	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -22,11 +22,9 @@ import (
 func setupLittIdxForGC(
 	t *testing.T,
 	keepRecent int,
-) (receiptdb.GigaReceiptStore, controllertypes.PrunableStore, sdk.Context) {
+) (receiptdb.GigaReceiptStore, controllertypes.PrunableStore, context.Context) {
 	t.Helper()
-	storeKey := storetypes.NewKVStoreKey("evm")
-	tkey := storetypes.NewTransientStoreKey("evm_transient")
-	ctx := testutil.DefaultContext(storeKey, tkey).WithBlockHeight(1)
+	ctx := t.Context()
 
 	cfg := dbconfig.DefaultReceiptStoreConfig()
 	cfg.DBDirectory = t.TempDir()
@@ -69,9 +67,7 @@ func TestReceiptGCExternalPruningDefaultsOff(t *testing.T) {
 // Pays a real wait because the pruner is on a jittered timer and there is no way to observe it
 // otherwise; TestRunsLocalPruner covers the decision itself without waiting.
 func TestReceiptLocalPrunerAdvancesFloorWithoutCollector(t *testing.T) {
-	storeKey := storetypes.NewKVStoreKey("evm")
-	tkey := storetypes.NewTransientStoreKey("evm_transient")
-	ctx := testutil.DefaultContext(storeKey, tkey).WithBlockHeight(1)
+	ctx := t.Context()
 
 	cfg := dbconfig.DefaultReceiptStoreConfig()
 	cfg.DBDirectory = t.TempDir()
@@ -124,7 +120,7 @@ func TestReceiptGCPruneSnapshotsIsANoOp(t *testing.T) {
 	}
 
 	require.NoError(t, prunable.PruneSnapshots(3))
-	require.Equal(t, int64(0), store.EarliestVersion(), "a snapshot prune must not move the floor")
+	require.Equal(t, abevm.EvmHeight(0), store.EarliestVersion(), "a snapshot prune must not move the floor")
 
 	kept, err := store.GetReceipt(ctx, litTxHash(1, 0))
 	require.NoError(t, err)
@@ -149,7 +145,7 @@ func TestReceiptGCLatestBlock(t *testing.T) {
 	latest, err = prunable.GetLatestBlock()
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), latest)
-	require.Equal(t, int64(3), store.LatestVersion(),
+	require.Equal(t, abevm.EvmHeight(3), store.LatestVersion(),
 		"the head reported to the collector must agree with the store's own version")
 }
 
@@ -175,7 +171,7 @@ func TestReceiptGCRollbackFloorAndPruneHistory(t *testing.T) {
 	require.Equal(t, uint64(0), prunable.GetRollbackFloor(1_000))
 
 	require.NoError(t, prunable.PruneHistory(3))
-	require.Equal(t, int64(3), store.EarliestVersion(), "PruneHistory must advance the retention floor")
+	require.Equal(t, abevm.EvmHeight(3), store.EarliestVersion(), "PruneHistory must advance the retention floor")
 
 	_, err := store.GetReceipt(ctx, litTxHash(1, 0))
 	require.ErrorIs(t, err, receiptdb.ErrNotFound, "a receipt below the floor must not be served")
@@ -185,7 +181,7 @@ func TestReceiptGCRollbackFloorAndPruneHistory(t *testing.T) {
 
 	// The floor only advances: a later, lower cycle must not re-expose what was pruned.
 	require.NoError(t, prunable.PruneHistory(1))
-	require.Equal(t, int64(3), store.EarliestVersion())
+	require.Equal(t, abevm.EvmHeight(3), store.EarliestVersion())
 }
 
 // PruneHistory carries a minimum taken across every managed store, so it can arrive above this
@@ -199,7 +195,7 @@ func TestReceiptGCPruneHistoryAboveHead(t *testing.T) {
 		store, prunable, _ := setupLittIdxForGC(t, 0)
 
 		require.NoError(t, prunable.PruneHistory(1_000))
-		require.Equal(t, int64(0), store.EarliestVersion(),
+		require.Equal(t, abevm.EvmHeight(0), store.EarliestVersion(),
 			"a floor above an empty store would have to be walked back once blocks arrive")
 	})
 
@@ -210,7 +206,7 @@ func TestReceiptGCPruneHistoryAboveHead(t *testing.T) {
 		}
 
 		require.NoError(t, prunable.PruneHistory(1_000))
-		require.Equal(t, int64(3), store.EarliestVersion(), "the floor stops at the head, not the request")
+		require.Equal(t, abevm.EvmHeight(3), store.EarliestVersion(), "the floor stops at the head, not the request")
 
 		kept, err := store.GetReceipt(ctx, litTxHash(3, 0))
 		require.NoError(t, err, "honoring the request literally would drop every block the store holds")

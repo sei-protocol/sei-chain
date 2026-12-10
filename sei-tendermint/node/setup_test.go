@@ -10,6 +10,10 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 
 	"github.com/stretchr/testify/assert"
@@ -19,7 +23,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
@@ -78,10 +81,10 @@ func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *con
 // testGenesisMaxGas is the gas limit baked into the test genesis doc.
 const testGenesisMaxGas int64 = 50_000_000
 
-type setupEVMApp struct{ abevm.Application }
+type setupEVMApp struct{ abapp.Application }
 
-func makeTestGigaDeps() (*abevm.Proxy, *types.GenesisDoc) {
-	app := abevm.NewProxy(setupEVMApp{})
+func makeTestGigaDeps() (*abapp.Proxy, *types.GenesisDoc) {
+	app := abapp.NewProxy(setupEVMApp{})
 	genDoc := &types.GenesisDoc{
 		ChainID: "test-chain",
 		// Nontrivial InitialHeight so any future code that assumes the
@@ -482,7 +485,7 @@ func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 	}
 }
 
-func (setupEVMApp) EvmChainID() uint64 { return 1 }
+func (setupEVMApp) EvmChainID() abevm.ChainID { return 1 }
 
 func TestBuildGigaConfigLocalEVMRPC(t *testing.T) {
 	validator := makeValidator([]byte("local-rpc-validator"), []byte("local-rpc-node"), "localhost:26660")

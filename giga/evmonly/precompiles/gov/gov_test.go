@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -134,7 +136,7 @@ func requireReverts(t *testing.T, err error, want error, msgAndArgs ...interface
 }
 
 func (h *harness) block() precompiles.BlockContext {
-	return precompiles.BlockContext{Number: h.number, UnixNano: h.time}
+	return precompiles.BlockContext{Number: abevm.EvmHeight(h.number), UnixNano: h.time}
 }
 
 // endBlock ends the block, keeping its failures, then starts the next one dt

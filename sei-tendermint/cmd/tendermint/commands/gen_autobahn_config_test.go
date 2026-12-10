@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 
@@ -90,7 +92,7 @@ func TestGenAutobahnConfigWithEVMGovernance(t *testing.T) {
 func TestGenAutobahnConfigWithoutEVMGovernance(t *testing.T) {
 	cfg, err := runGenAutobahnConfig(t, genNodeDir(t, "node0", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"))
 	require.NoError(t, err)
-	require.Equal(t, uint64(713700), cfg.EVMChainID)
+	require.Equal(t, abevm.ChainID(713700), cfg.EVMChainID)
 	require.False(t, cfg.EVMGovernance.IsPresent())
 	require.False(t, cfg.Validators[0].EVMVoter.IsPresent(), "evm_voter.txt is ignored without governance")
 }

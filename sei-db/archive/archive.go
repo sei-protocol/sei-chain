@@ -7,6 +7,8 @@ import (
 	"errors"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
@@ -21,7 +23,7 @@ type ArchivalStore interface {
 	ArchiveBlock(ctx context.Context, block *ExecutedBlock) error
 	// LatestBlock returns the newest block the store holds, or the block before its first when it holds
 	// none.
-	LatestBlock() uint64
+	LatestBlock() abevm.EvmHeight
 	// Close stores the blocks the store still holds and releases it.
 	Close() error
 }
@@ -43,10 +45,10 @@ type ArchivalReader interface {
 	// ErrUnchanged when the archive starts after the chain's first block and no block it holds changed the
 	// account, which then holds after block what it holds after the newest one. It returns ErrNotFound when the
 	// archive does not hold block or the account's state after it.
-	AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error)
+	AccountAt(ctx context.Context, addr common.Address, block abevm.EvmHeight) (gigatypes.Account, abevm.EvmHeight, error)
 	// StorageAt returns the value at slot in addr's storage after block, the zero hash for a cleared slot, and
 	// the newest block the archive holds. It fails as AccountAt does.
-	StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error)
+	StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block abevm.EvmHeight) (common.Hash, abevm.EvmHeight, error)
 	// Code returns the bytecode whose hash is codeHash, or ErrNotFound when the archive holds none.
 	Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
 	// Close releases the reader.
@@ -59,7 +61,7 @@ type Transaction struct {
 	Sender common.Address
 	// Index is the transaction's position in its block.
 	Index       uint32
-	BlockNumber uint64
+	BlockNumber abevm.EvmHeight
 	BlockHash   common.Hash
 	// BlockTime is the block's unix time in seconds.
 	BlockTime uint64
@@ -68,7 +70,7 @@ type Transaction struct {
 
 // ExecutedBlock is a block and the result of executing it, as an archive stores it.
 type ExecutedBlock struct {
-	Number     uint64
+	Number     abevm.EvmHeight
 	Hash       common.Hash
 	ParentHash common.Hash
 	UnixNano   uint64

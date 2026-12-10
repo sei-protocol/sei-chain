@@ -5,12 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/app/upgradenames"
@@ -52,7 +53,8 @@ Output is written to the file specified by --output.`,
 			if output == "" {
 				return fmt.Errorf("--output flag is required")
 			}
-			evmChainID, _ := cmd.Flags().GetUint64("evm-chain-id")
+			rawEVMChainID, _ := cmd.Flags().GetUint64("evm-chain-id")
+			evmChainID := abevm.ChainID(rawEVMChainID)
 			if evmChainID == 0 {
 				return fmt.Errorf("--evm-chain-id flag is required")
 			}
@@ -204,7 +206,7 @@ func genEVMStake(operator common.Address, selfDelegationSei uint64) config.EVMGe
 // and preinstalls.None otherwise. A file that funds no account, any other level
 // without a funded account, and a file account at a preinstall's address are
 // refused.
-func buildGenEVMAlloc(path, level string, chainID uint64) (utils.Option[map[common.Address]config.EVMGenesisAccount], error) {
+func buildGenEVMAlloc(path, level string, chainID abevm.ChainID) (utils.Option[map[common.Address]config.EVMGenesisAccount], error) {
 	none := utils.None[map[common.Address]config.EVMGenesisAccount]()
 	alloc := map[common.Address]config.EVMGenesisAccount{}
 	if path != "" {
@@ -229,7 +231,7 @@ func buildGenEVMAlloc(path, level string, chainID uint64) (utils.Option[map[comm
 	if level != preinstalls.None && !funded {
 		return none, fmt.Errorf("--evm-preinstalls %s needs --evm-alloc to fund an account", level)
 	}
-	accounts, err := preinstalls.Accounts(level, new(big.Int).SetUint64(chainID))
+	accounts, err := preinstalls.Accounts(level, chainID.ToBig())
 	if err != nil {
 		return none, fmt.Errorf("--evm-preinstalls: %w", err)
 	}

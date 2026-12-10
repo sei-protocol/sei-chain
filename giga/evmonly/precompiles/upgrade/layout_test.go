@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm/runtime"
 	"github.com/stretchr/testify/require"
@@ -95,8 +97,8 @@ func TestReadsCompilerWrites(t *testing.T) {
 		Info:   `{"upgradeType":"minor","binaries":{"linux/amd64":"https://example.com/seid"}}`,
 	}, plan)
 	require.True(t, plan.IsMinorRelease())
-	require.Equal(t, uint64(42), Applied(state, "v6.8"))
-	require.Equal(t, uint64(43), Applied(state, "an upgrade name longer than thirty-one bytes"))
+	require.Equal(t, abevm.EvmHeight(42), Applied(state, "v6.8"))
+	require.Equal(t, abevm.EvmHeight(43), Applied(state, "an upgrade name longer than thirty-one bytes"))
 	last, err := LastApplied(state)
 	require.NoError(t, err)
 	require.Equal(t, "an upgrade name longer than thirty-one bytes", last)

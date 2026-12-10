@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 )
@@ -36,7 +38,7 @@ func newResultSinks(cfg config, metrics *loadMetrics) (*resultSinks, error) {
 	}
 }
 
-func (s *resultSinks) StoreBlockResult(ctx context.Context, height uint64, result *evmonly.BlockResult, release func()) error {
+func (s *resultSinks) StoreBlockResult(ctx context.Context, height abevm.EvmHeight, result *evmonly.BlockResult, release func()) error {
 	return s.sink.StoreBlockResult(ctx, height, result, release)
 }
 
@@ -59,7 +61,7 @@ func (s *resultSinks) Cleanup() error {
 
 type discardResultSink struct{}
 
-func (discardResultSink) StoreBlockResult(_ context.Context, _ uint64, _ *evmonly.BlockResult, release func()) error {
+func (discardResultSink) StoreBlockResult(_ context.Context, _ abevm.EvmHeight, _ *evmonly.BlockResult, release func()) error {
 	defer release()
 	return nil
 }
@@ -131,7 +133,7 @@ func (s *fileResultSinks) Cleanup() error {
 	return errors.Join(errs...)
 }
 
-func (s *fileResultSinks) WriteRecord(kind string, height uint64, value any) error {
+func (s *fileResultSinks) WriteRecord(kind string, height abevm.EvmHeight, value any) error {
 	var file *appendRLPFile
 	switch kind {
 	case resultSinkChangeSet:
@@ -151,7 +153,7 @@ func (s *fileResultSinks) WriteRecord(kind string, height uint64, value any) err
 }
 
 type resultSinkRecord struct {
-	height  uint64
+	height  abevm.EvmHeight
 	result  *evmonly.BlockResult
 	release func()
 }
@@ -181,7 +183,7 @@ func newAsyncFileResultSinks(files *fileResultSinks, queueSize int, metrics *loa
 	return s
 }
 
-func (s *asyncFileResultSinks) StoreBlockResult(ctx context.Context, height uint64, result *evmonly.BlockResult, release func()) error {
+func (s *asyncFileResultSinks) StoreBlockResult(ctx context.Context, height abevm.EvmHeight, result *evmonly.BlockResult, release func()) error {
 	return s.enqueue(ctx, resultSinkRecord{
 		height:  height,
 		result:  result,
@@ -312,13 +314,13 @@ func newAppendRLPFile(path string, bufferSize int, syncOnWrite bool) (*appendRLP
 	}, nil
 }
 
-func (f *appendRLPFile) WriteRecord(height uint64, value any) (int, error) {
+func (f *appendRLPFile) WriteRecord(height abevm.EvmHeight, value any) (int, error) {
 	payload, err := rlp.EncodeToBytes(value)
 	if err != nil {
 		return 0, fmt.Errorf("encode rlp record for height %d: %w", height, err)
 	}
 	var header [16]byte
-	binary.BigEndian.PutUint64(header[:8], height)
+	binary.BigEndian.PutUint64(header[:8], uint64(height))
 	binary.BigEndian.PutUint64(header[8:], uint64(len(payload)))
 
 	f.mu.Lock()

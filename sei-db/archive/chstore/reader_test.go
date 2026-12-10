@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -70,7 +72,7 @@ func TestTransactionByHash(t *testing.T) {
 	}
 	got, err := r.TransactionByHash(t.Context(), replayed.Tx.Hash())
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), got.BlockNumber, "a hash found twice resolves to the earliest")
+	require.Equal(t, abevm.EvmHeight(1), got.BlockNumber, "a hash found twice resolves to the earliest")
 }
 
 func TestTransactionByHashFindsOnlyCommittedTransactions(t *testing.T) {
@@ -167,7 +169,7 @@ func TestAccountAt(t *testing.T) {
 	got, newest, err := r.AccountAt(t.Context(), sender, 2)
 	require.NoError(t, err)
 	require.Equal(t, gigatypes.Account{Balance: common.BigToHash(big.NewInt(900)), Nonce: 6, CodeHash: ethtypes.EmptyCodeHash}, got)
-	require.Equal(t, uint64(3), newest, "the newest committed block")
+	require.Equal(t, abevm.EvmHeight(3), newest, "the newest committed block")
 
 	got, _, err = r.AccountAt(t.Context(), contractOf(1).Address, 3)
 	require.NoError(t, err)
@@ -180,11 +182,11 @@ func TestAccountAt(t *testing.T) {
 		got, newest, err = r.AccountAt(t.Context(), addr, 2)
 		require.NoError(t, err, "%s", addr)
 		require.Equal(t, gigatypes.Account{CodeHash: ethtypes.EmptyCodeHash}, got, "%s", addr)
-		require.Equal(t, uint64(3), newest)
+		require.Equal(t, abevm.EvmHeight(3), newest)
 	}
 
 	for _, block := range []uint64{0, 4} {
-		_, _, err = r.AccountAt(t.Context(), sender, block)
+		_, _, err = r.AccountAt(t.Context(), sender, abevm.EvmHeight(block))
 		require.ErrorIs(t, err, archive.ErrNotFound, "block %d is outside the archive", block)
 	}
 }
@@ -222,13 +224,13 @@ func TestAccountAtAroundTheArchivesFirstBlock(t *testing.T) {
 	got, newest, err := r.AccountAt(t.Context(), sender, 5)
 	require.NoError(t, err)
 	require.Equal(t, uint64(12), got.Nonce, "the nonce block 5 left")
-	require.Equal(t, uint64(6), newest)
+	require.Equal(t, abevm.EvmHeight(6), newest)
 
 	// The archive starts after the chain's first block, so it holds an account's state before its first block
 	// only when no block it holds changed the account.
 	_, newest, err = r.AccountAt(t.Context(), common.Address{0x99}, 5)
 	require.ErrorIs(t, err, archive.ErrUnchanged, "an account no block of the archive changed")
-	require.Equal(t, uint64(6), newest)
+	require.Equal(t, abevm.EvmHeight(6), newest)
 	_, _, err = r.AccountAt(t.Context(), contractOf(6).Address, 5)
 	require.ErrorIs(t, err, archive.ErrNotFound, "an account the archive changes only after block 5")
 }
@@ -270,7 +272,7 @@ func TestStorageAt(t *testing.T) {
 	got, newest, err := r.StorageAt(t.Context(), written.Address, common.Hash{0x99}, 2)
 	require.NoError(t, err)
 	require.Zero(t, got, "a slot never changed")
-	require.Equal(t, uint64(3), newest)
+	require.Equal(t, abevm.EvmHeight(3), newest)
 }
 
 func TestCode(t *testing.T) {

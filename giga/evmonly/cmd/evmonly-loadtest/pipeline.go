@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/cmd/evmonly-loadtest/scenarios"
@@ -148,7 +150,7 @@ func runPrebuilt(ctx context.Context, cfg config, state *generatedState, workloa
 	if err != nil {
 		return fmt.Errorf("configure storage manager: %w", err)
 	}
-	storageConfig.AppHashBuilderConfig.ChainID = cfg.chainID.Uint64()
+	storageConfig.AppHashBuilderConfig.ChainID = abevm.ChainID(cfg.chainID.Uint64())
 	storage, err := bootstrap.NewGigaStorageManager(ctx, storageConfig)
 	if err != nil {
 		return fmt.Errorf("open storage manager: %w", err)
@@ -158,7 +160,7 @@ func runPrebuilt(ctx context.Context, cfg config, state *generatedState, workloa
 	}()
 	genesisChanges := state.changeSet()
 	genesisHash := scenarios.BlockContext(scenarioConfig(cfg), 1).BlockHash
-	if err := storage.AppHashBuilder().ReportBlockHash(ctx, 1, [32]byte(genesisHash)); err != nil {
+	if err := storage.AppHashBuilder().ReportBlockHash(ctx, 1, genesisHash); err != nil {
 		return fmt.Errorf("report the block hash of block 1: %w", err)
 	}
 	if err := storage.StateDB().CommitStateChanges(1, &genesisChanges); err != nil {
@@ -262,7 +264,7 @@ func prebuildBlockRequests(ctx context.Context, cfg config, workload blockWorklo
 				if number > cfg.blocks {
 					return nil
 				}
-				request, err := workload.BuildBlock(groupCtx, number+1)
+				request, err := workload.BuildBlock(groupCtx, abevm.EvmHeight(number+1))
 				if err != nil {
 					if groupCtx.Err() != nil {
 						return nil
@@ -329,7 +331,7 @@ func streamBlocks(
 				}
 				number := nextToBuild.Add(1)
 				timer.SetPhase(phaseBuildBlock)
-				request, err := workload.BuildBlock(groupCtx, number+1)
+				request, err := workload.BuildBlock(groupCtx, abevm.EvmHeight(number+1))
 				if err != nil {
 					if groupCtx.Err() != nil {
 						return nil
@@ -585,7 +587,7 @@ func executeBlocks(
 			if !ok {
 				return nil
 			}
-			blockHash := [32]byte(block.block.Context.BlockHash)
+			blockHash := block.block.Context.BlockHash
 			if err := storage.AppHashBuilder().ReportBlockHash(ctx, block.block.Context.Number, blockHash); err != nil {
 				return fmt.Errorf("report the block hash of block %d: %w", block.block.Context.Number, err)
 			}

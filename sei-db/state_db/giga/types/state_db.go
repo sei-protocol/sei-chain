@@ -5,6 +5,8 @@ package types
 import (
 	"context"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/lthash"
 )
 
@@ -15,7 +17,7 @@ type HashListener func(ctx context.Context, blockNum int64, hash *lthash.BlockHa
 type StateDB interface {
 
 	// Ingest a block's state changes.
-	CommitStateChanges(blockNum int64, changes *StateChangeSet) error
+	CommitStateChanges(blockNum abevm.EvmHeight, changes *StateChangeSet) error
 
 	// OpenView returns a read-only view of the latest committed block. The caller must Close it.
 	OpenView() StateView
@@ -24,7 +26,7 @@ type StateDB interface {
 	// committed block height. The bool is false when no
 	// view exists at that height. When true, the caller must Close the
 	// returned view when done.
-	OpenViewAt(blockNum int64) (StateView, bool)
+	OpenViewAt(blockNum abevm.EvmHeight) (StateView, bool)
 
 	// Register a callback function that gets called for each hash produced by the database. Will be called for
 	// each block in order with no gaps. Returning an error from the listener bricks the DB and will eventually

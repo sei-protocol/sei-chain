@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"testing"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/stretchr/testify/require"
@@ -30,7 +32,7 @@ func TestAStagedOperationTakesEffectAtTheEndOfTheNextEpoch(t *testing.T) {
 	h.endEpoch(0)
 	require.Empty(t, h.failures)
 	require.Zero(t, h.shares(alice, val1).Sign(), "the end of the epoch it was staged in is too soon")
-	require.Equal(t, uint64(1), h.store().currentEpoch())
+	require.Equal(t, atypes.EpochIndex(1), h.store().currentEpoch())
 	require.Equal(t, []BondedValidator{
 		{Operator: val1, ConsensusPubkey: common.BytesToHash(val1[:]), Power: 36},
 		{Operator: val2, ConsensusPubkey: common.BytesToHash(val2[:]), Power: 20},
@@ -237,12 +239,12 @@ func TestAnEpochStakingIsNotGivenKeepsTheOneItCounted(t *testing.T) {
 	h := newHarness(t, testParams)
 	h.endEpoch(0)
 	block := h.block()
-	block.Epoch = utils.None[uint64]()
+	block.Epoch = utils.None[atypes.EpochIndex]()
 	h.endBlockWith(block)
-	require.Equal(t, uint64(1), h.store().currentEpoch(), "an unknown epoch leaves it")
+	require.Equal(t, atypes.EpochIndex(1), h.store().currentEpoch(), "an unknown epoch leaves it")
 	h.epoch = 0
 	h.endBlock()
-	require.Equal(t, uint64(1), h.store().currentEpoch(), "it never moves back")
+	require.Equal(t, atypes.EpochIndex(1), h.store().currentEpoch(), "it never moves back")
 }
 
 // TestAStagedDelegationMeetsTheValidatorItsProjectionCounted stages a
@@ -463,7 +465,7 @@ func TestADroppedDelegationIsRefundedWhenItsValidatorCannotBeRemoved(t *testing.
 // validators.
 func TestAFailingHookFailsTheBlock(t *testing.T) {
 	errHook := errors.New("hook failed")
-	closing := func(h *harness, epoch uint64) precompiles.BlockContext {
+	closing := func(h *harness, epoch atypes.EpochIndex) precompiles.BlockContext {
 		block := h.block()
 		block.Epoch, block.ClosingEpoch = utils.Some(epoch), utils.Some(epoch)
 		return block
@@ -621,7 +623,7 @@ func TestTheEpochAdvancesWhenItsSnapshotFails(t *testing.T) {
 	require.ErrorIs(t, errors.Join(h.failures...), errUnknownValidator, "epoch 0 is not snapshotted")
 	require.NoError(t, h.stageDelegate(bob, val1, sei(1)))
 	q := h.store().stagedQueue()
-	require.Equal(t, uint64(2), h.store().stagedOperationAt(q.entry(q.head())).epoch, "staged in epoch 1, it waits for the end of epoch 2")
+	require.Equal(t, atypes.EpochIndex(2), h.store().stagedOperationAt(q.entry(q.head())).epoch, "staged in epoch 1, it waits for the end of epoch 2")
 }
 
 func TestStagedTotalsThatDoNotAddUpAreReported(t *testing.T) {

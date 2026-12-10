@@ -48,12 +48,12 @@ var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 // Backend submits transactions and reads EVM state and finalized blocks.
 type Backend interface {
 	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
-	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.
-	BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error)
+	// Future heights return None; zero, out-of-range and pruned heights return abevm.ErrPruned.
+	BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error)
 	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
 	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
 	EvmBalance(address common.Address) uint256.Int
-	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)
+	EvmBalanceAt(address common.Address, height abevm.EvmHeight) (uint256.Int, error)
 	EvmBaseFee() *big.Int
 	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
 	EvmNextBaseFee() *big.Int
@@ -62,14 +62,14 @@ type Backend interface {
 	// answers only the parent's hash.
 	EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error)
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-	EvmBlockNumber() utils.AtomicRecv[int64]
+	EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight]
 	// HighestFinalizedBlock returns the highest block this node holds proof of finality for, which
 	// EvmBlockNumber trails while the node executes and indexes the blocks up to it.
-	HighestFinalizedBlock() int64
+	HighestFinalizedBlock() abevm.EvmHeight
 	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.
-	EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error)
+	EvmWaitForBlock(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error)
 	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.
-	GenesisInitialHeight() int64
+	GenesisInitialHeight() abevm.EvmHeight
 	// PeerCount returns the number of remote nodes this node exchanges blocks with.
 	PeerCount() int
 	EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
@@ -77,9 +77,9 @@ type Backend interface {
 	// the context that block executed at, with overrides applied.
 	EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	EvmChainConfig() *params.ChainConfig
-	EvmChainID() uint64
+	EvmChainID() abevm.ChainID
 	EvmCode(address common.Address) ([]byte, error)
-	EvmCodeAt(address common.Address, height int64) ([]byte, error)
+	EvmCodeAt(address common.Address, height abevm.EvmHeight) ([]byte, error)
 	// EvmEstimateGas returns the lowest gas limit that lets msg succeed with overrides applied,
 	// and any revert data if it still fails at gasCap.
 	EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error)
@@ -104,15 +104,15 @@ type Backend interface {
 	// transaction at.
 	EvmMinGasPrice() *big.Int
 	EvmStorage(address common.Address, key common.Hash) (common.Hash, error)
-	EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error)
+	EvmStorageAt(address common.Address, key common.Hash, height abevm.EvmHeight) (common.Hash, error)
 	// EvmStateAt returns the committed EVM state after height, or the latest committed state when
-	// height is ethrpc.LatestBlockNumber, and the function that releases it.
-	EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error)
+	// height is None, and the function that releases it.
+	EvmStateAt(ctx context.Context, height utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs) of block executed
 	// against, and the function that releases it.
 	EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error)
 	EvmTransactionCount(address common.Address) uint64
-	EvmNonceAt(address common.Address, height int64) (uint64, error)
+	EvmNonceAt(address common.Address, height abevm.EvmHeight) (uint64, error)
 	// EvmPendingNonce returns the next nonce of the address, counting the txs that
 	// the node's mempool or the sender's lane admitted.
 	EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error)
@@ -196,7 +196,7 @@ type headPinKey struct{}
 // still read live state.
 func pinHeadPerRequest(backend Backend, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		head := sync.OnceValue(func() int64 { return backend.EvmBlockNumber().Load() })
+		head := sync.OnceValue(func() abevm.EvmHeight { return backend.EvmBlockNumber().Load() })
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headPinKey{}, head)))
 	})
 }
@@ -251,15 +251,15 @@ func readGzipBody(compressed io.Reader, maxBytes int) ([]byte, error) {
 }
 
 // pinnedHead returns the servable head the request carrying ctx pins, if any.
-func pinnedHead(ctx context.Context) utils.Option[int64] {
-	if head, ok := ctx.Value(headPinKey{}).(func() int64); ok {
+func pinnedHead(ctx context.Context) utils.Option[abevm.EvmHeight] {
+	if head, ok := ctx.Value(headPinKey{}).(func() abevm.EvmHeight); ok {
 		return utils.Some(head())
 	}
-	return utils.None[int64]()
+	return utils.None[abevm.EvmHeight]()
 }
 
 // committedHead returns the servable head the request carrying ctx pins, or else backend's.
-func committedHead(ctx context.Context, backend Backend) int64 {
+func committedHead(ctx context.Context, backend Backend) abevm.EvmHeight {
 	if head, ok := pinnedHead(ctx).Get(); ok {
 		return head
 	}

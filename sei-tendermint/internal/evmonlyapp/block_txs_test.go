@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -19,7 +21,6 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	evmonlyrpc "github.com/sei-protocol/sei-chain/giga/evmonly/rpc"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -48,8 +49,8 @@ func TestEvmBlockTxHashes(t *testing.T) {
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
 	store := app.(*evmOnlyApplication).storage.ReceiptDB()
 	require.NoError(t, store.Flush())
-	proxy := abevm.NewProxy(app)
-	require.Equal(t, int64(3), proxy.EvmBlockNumber().Load())
+	proxy := abapp.NewProxy(app)
+	require.Equal(t, abevm.EvmHeight(3), proxy.EvmBlockNumber().Load())
 	hashes, err := proxy.EvmBlockTxHashes(1)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{crypto.Keccak256Hash(first)}, hashes.OrPanic("executed block"))
@@ -67,7 +68,7 @@ func TestEvmBlockTxHashes(t *testing.T) {
 	require.ErrorIs(t, err, abevm.ErrPruned)
 	var pruned *abevm.PrunedError
 	require.True(t, errors.As(err, &pruned))
-	require.Equal(t, int64(2), pruned.Height)
+	require.Equal(t, abevm.EvmHeight(2), pruned.Height)
 	require.False(t, pruned.Base.IsPresent())
 }
 
@@ -136,7 +137,7 @@ func TestEvmBlockTxHashesWithoutReceipts(t *testing.T) {
 	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
 	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
-	require.Equal(t, int64(1), app.LastBlockHeight())
+	require.Equal(t, atypes.RoadHeight(1), app.LastBlockHeight())
 	require.Zero(t, app.EvmBlockNumber().Load())
 }
 
@@ -145,12 +146,12 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 		t.Run(fmt.Sprintf("workers=%d", workers), func(t *testing.T) {
 			rng := utils.TestRng()
 			committee, keys := atypes.GenCommittee(rng, 1)
-			validators := abevm.CommitteeWeights{keys[0].Public(): committee.Weight(keys[0].Public())}
+			validators := abapp.CommitteeWeights{keys[0].Public(): committee.Weight(keys[0].Public())}
 			execution := gigaconfig.DefaultConfig.Execution
 			execution.OCCWorkers = workers
 			app := newEVMOnlyTestAppWithExecution(t, validators, execution)
 			require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
-			proxy := abevm.NewProxy(app)
+			proxy := abapp.NewProxy(app)
 			storage := app.(*evmOnlyApplication).storage
 			registry, err := app.EpochRegistry()
 			require.NoError(t, err)
@@ -168,7 +169,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			rejectedTx, err := ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{
 				GasPrice: big.NewInt(2 * evmOnlyMinGasPrice), Gas: 21_000,
 				To: &recipient, Value: new(big.Int).Lsh(big.NewInt(1), 255),
-			}), ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evmOnlyTestChainID)), rejectedKey)
+			}), ethtypes.LatestSignerForChainID(evmOnlyTestChainID.ToBig()), rejectedKey)
 			require.NoError(t, err)
 			rejectedRaw, err := rejectedTx.MarshalBinary()
 			require.NoError(t, err)
@@ -201,7 +202,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			}
 			txs, err := signer.ParseTxs(raw)
 			require.NoError(t, err)
-			response, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+			response, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 				Height: header.Height(), Time: header.Timestamp(), Hash: common.Hash(header.Hash()), Txs: txs,
 			})
 			require.NoError(t, err)
@@ -213,11 +214,11 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, []common.Hash{abevm.RawTx(first).Hash(), abevm.RawTx(second).Hash()}, hashes.OrPanic("executed block"))
 			for i, raw := range []abevm.RawTx{first, second} {
-				receipt, err := storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), raw.Hash())
+				receipt, err := storage.ReceiptDB().GetReceipt(t.Context(), raw.Hash())
 				require.NoError(t, err)
 				require.Equal(t, uint32(i), receipt.TransactionIndex) //nolint:gosec // i indexes two transactions.
 			}
-			_, err = storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), rejectedTx.Hash())
+			_, err = storage.ReceiptDB().GetReceipt(t.Context(), rejectedTx.Hash())
 			require.ErrorIs(t, err, receiptdb.ErrNotFound)
 
 			genDoc := &types.GenesisDoc{ChainID: "reordered-block-test", InitialHeight: 1}
@@ -227,7 +228,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 				AppHashBuilder: storage.AppHashBuilder(), PersistentStateDir: t.TempDir(),
 			}, p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, signer)
 			require.NoError(t, err)
-			found, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
+			found, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[abevm.EvmHeight](header.Height())))
 			require.NoError(t, err)
 			byNumber := found.OrPanic("finalized block")
 			require.Equal(t, []abevm.RawTx{first, second}, byNumber.Txs)
@@ -244,7 +245,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, app.AwaitCommits())
 			require.NoError(t, storage.ReceiptDB().Flush())
 			require.NoError(t, storage.ReceiptDB().PruneHistory(2))
-			pruned, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
+			pruned, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[abevm.EvmHeight](header.Height())))
 			require.ErrorIs(t, err, abevm.ErrPruned)
 			require.False(t, pruned.IsPresent())
 		})

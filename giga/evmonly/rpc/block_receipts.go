@@ -26,7 +26,7 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	if err != nil || block == nil {
 		return nil, err
 	}
-	height := uint64(block.Height)
+	height := block.Height
 	if _, latest := indexedRange(ctx, api.backend, api.store); height > latest {
 		return nil, nil
 	}
@@ -63,7 +63,7 @@ func (api *blockAPI) resolveReceiptsBlock(ctx context.Context, blockNrOrHash eth
 	}
 	if kind == headBlock {
 		_, latest := indexedRange(ctx, api.backend, api.store)
-		return api.fetchBlock(ctx, utils.Some(int64(latest))) //nolint:gosec // G115: an indexed height fits in int64.
+		return api.fetchBlock(ctx, utils.Some(latest))
 	}
 	return api.resolveBlockByNumber(ctx, number)
 }

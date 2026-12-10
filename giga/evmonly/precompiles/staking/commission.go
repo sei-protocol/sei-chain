@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math/big"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -14,7 +16,7 @@ import (
 // editValidator call set and the epoch at whose end it takes effect.
 type pendingCommission struct {
 	rate  *big.Int
-	epoch uint64
+	epoch atypes.EpochIndex
 }
 
 func (s store) pendingCommissionSet() solstorage.Set {
@@ -34,14 +36,14 @@ func (s store) pendingCommission(op common.Address) (pendingCommission, bool) {
 	base := pendingCommissionBase(op)
 	return pendingCommission{
 		rate:  s.Uint256(at(base, pendingCommissionRate)),
-		epoch: s.Uint64(at(base, pendingCommissionEpoch), pendingCommissionEpoch.offset),
+		epoch: atypes.EpochIndex(s.Uint64(at(base, pendingCommissionEpoch), pendingCommissionEpoch.offset)),
 	}, true
 }
 
 func (s store) setPendingCommission(op common.Address, p pendingCommission) {
 	base := pendingCommissionBase(op)
 	s.SetUint256(at(base, pendingCommissionRate), p.rate)
-	s.SetUint64(at(base, pendingCommissionEpoch), pendingCommissionEpoch.offset, p.epoch)
+	s.SetUint64(at(base, pendingCommissionEpoch), pendingCommissionEpoch.offset, uint64(p.epoch))
 	s.pendingCommissionSet().Add(solstorage.AddressKey(op))
 }
 
@@ -81,7 +83,7 @@ func stageCommissionChange(ctx *precompiles.Context, s store, op common.Address,
 // applyCommissionChanges applies every pending commission rate change due by
 // the end of epoch ended, as applyCommissionChange does, and clears it. A change
 // that fails is reverted, reported in failures and cleared.
-func (p Precompile) applyCommissionChanges(block precompiles.BlockContext, s store, ended uint64, failures *[]error) {
+func (p Precompile) applyCommissionChanges(block precompiles.BlockContext, s store, ended atypes.EpochIndex, failures *[]error) {
 	set := s.pendingCommissionSet()
 	// No budget: the calls that staged these changes, and those passed over
 	// here, paid stagingGas for this work. From the last member down, so

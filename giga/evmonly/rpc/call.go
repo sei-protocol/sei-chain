@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -55,7 +54,7 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 		return nil, err
 	}
 	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
-	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
+	chainID := api.backend.EvmChainID().ToBig()
 	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}
@@ -76,7 +75,7 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 
 // execute runs msg with overrides against the latest committed state, or else
 // against the state after the block at height.
-func (api *callAPI) execute(ctx context.Context, msg *core.Message, height int64, latest bool, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
+func (api *callAPI) execute(ctx context.Context, msg *core.Message, height abevm.EvmHeight, latest bool, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
 	if latest {
 		return api.backend.EvmCall(ctx, msg, overrides)
 	}

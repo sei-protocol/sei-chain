@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ethereum/go-ethereum/common"
@@ -159,7 +161,7 @@ func (r *Reader) findTransaction(ctx context.Context, hash common.Hash) (*archiv
 		OnResult: func(context.Context, proto.Block) error {
 			if tx == nil && number.Rows() > 0 {
 				tx = &archive.Transaction{
-					BlockNumber: number[0],
+					BlockNumber: abevm.EvmHeight(number[0]),
 					Index:       index[0],
 					Sender:      common.BytesToAddress(sender.Row(0)),
 				}
@@ -225,34 +227,34 @@ func bigFromU256(v proto.UInt256) *big.Int {
 // AccountAt returns addr's account after block, and the newest block the archive holds. It returns
 // archive.ErrUnchanged or archive.ErrNotFound as archive.ArchivalReader's AccountAt does, and gives up after
 // lookupTimeout.
-func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error) {
+func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block abevm.EvmHeight) (gigatypes.Account, abevm.EvmHeight, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	changed, head, err := r.changeAt(ctx, accountChangeQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, block)
+	changed, head, err := r.changeAt(ctx, accountChangeQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, uint64(block))
 	if err != nil {
-		return gigatypes.Account{}, head, err
+		return gigatypes.Account{}, abevm.EvmHeight(head), err
 	}
 	if changed == 0 {
-		return gigatypes.Account{CodeHash: gigatypes.EmptyCodeHash}, head, nil
+		return gigatypes.Account{CodeHash: gigatypes.EmptyCodeHash}, abevm.EvmHeight(head), nil
 	}
 	account, err := r.readAccount(ctx, addr, changed)
-	return account, head, err
+	return account, abevm.EvmHeight(head), err
 }
 
 // StorageAt returns the value at slot in addr's storage after block, and the newest block the archive holds.
 // It fails as AccountAt does, and gives up after lookupTimeout.
-func (r *Reader) StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error) {
+func (r *Reader) StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block abevm.EvmHeight) (common.Hash, abevm.EvmHeight, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	changed, head, err := r.changeAt(ctx, storageChangeQuery, map[string]any{
 		"address": hex.EncodeToString(addr[:]),
 		"slot":    hex.EncodeToString(slot[:]),
-	}, block)
+	}, uint64(block))
 	if err != nil || changed == 0 {
-		return common.Hash{}, head, err
+		return common.Hash{}, abevm.EvmHeight(head), err
 	}
 	value, err := r.readStorage(ctx, addr, slot, changed)
-	return value, head, err
+	return value, abevm.EvmHeight(head), err
 }
 
 // Code returns the bytecode whose hash is codeHash, or archive.ErrNotFound when the archive holds none. It

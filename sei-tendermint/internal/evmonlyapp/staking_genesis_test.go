@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -12,7 +14,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -32,7 +33,7 @@ var stakingGenesisTestGenesis = staking.Genesis{
 // openStakingGenesisTestApp opens the application at home with gov's registry,
 // which runs staking with genesis when it is set, and with
 // stakingGenesisTestOperator holding 10 SEI at genesis.
-func openStakingGenesisTestApp(t *testing.T, home string, genesis utils.Option[staking.Genesis]) (abevm.Application, *bootstrap.GigaStorageManager) {
+func openStakingGenesisTestApp(t *testing.T, home string, genesis utils.Option[staking.Genesis]) (abapp.Application, *bootstrap.GigaStorageManager) {
 	t.Helper()
 	registry := NewGovRegistry(gov.DefaultParams(), 0, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, genesis)
 	alloc := GenesisAlloc{InitialHeight: 1, Accounts: balanceAlloc(map[common.Address]*uint256.Int{
@@ -53,7 +54,7 @@ func openStakingGenesisTestApp(t *testing.T, home string, genesis utils.Option[s
 
 // stakingGenesisTestValidator returns staking's validator for
 // stakingGenesisTestOperator, or an error when staking has none.
-func stakingGenesisTestValidator(t *testing.T, app abevm.Application) (staking.Validator, error) {
+func stakingGenesisTestValidator(t *testing.T, app abapp.Application) (staking.Validator, error) {
 	t.Helper()
 	out, err := precompileCall(t, app, staking.Address, staking.ABI, staking.ValidatorMethod, stakingGenesisTestOperator)
 	if err != nil {

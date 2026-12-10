@@ -20,7 +20,7 @@ func TestGenesisAllocCreditsOnlyItsHeight(t *testing.T) {
 	executor := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(state),
 		WithGenesisAlloc(1, map[common.Address]GenesisAccount{a: {Balance: uint256.NewInt(5)}, b: {Balance: uint256.NewInt(7)}}))
 
-	for number := uint64(1); number <= 2; number++ {
+	for number := abevm.EvmHeight(1); number <= 2; number++ {
 		ctx := blockContext(big.NewInt(testChainID))
 		ctx.Number = number
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: ctx})

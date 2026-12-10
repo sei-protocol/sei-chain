@@ -96,10 +96,10 @@ func (m *GigaStorageManager) verifyStoreAlignment(height uint64) error {
 	if err != nil {
 		return fmt.Errorf("read the app hash vault's range: %w", err)
 	}
-	if vaultPresent && vaultHead != height {
+	if vaultPresent && uint64(vaultHead) != height {
 		return fmt.Errorf("the app hash vault stands at block %d", vaultHead)
 	}
-	if !vaultPresent && height >= m.cfg.AppHashBuilderConfig.GigaActivationHeight {
+	if !vaultPresent && height >= uint64(m.cfg.AppHashBuilderConfig.GigaActivationHeight) {
 		return fmt.Errorf("the app hash vault holds no app hash")
 	}
 	logger.Info("Every store stands at the same block", "height", height)

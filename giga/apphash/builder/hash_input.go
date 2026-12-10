@@ -3,6 +3,8 @@ package builder
 import (
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 )
 
@@ -61,7 +63,7 @@ type reportTracker struct {
 	startingPointKnown bool
 
 	// The only block height the input may report next. A report at any other height stops the builder.
-	nextHeight uint64
+	nextHeight abevm.EvmHeight
 
 	// Used only before setup, while the input reports blocks already in the hash vault: the stored records of
 	// those blocks, which each report is checked against. Nil at any other time.

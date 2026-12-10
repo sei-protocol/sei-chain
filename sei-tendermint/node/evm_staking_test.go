@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -74,7 +76,7 @@ func newTestAccount(t *testing.T, seed string) testAccount {
 // B self-delegating 20 SEI.
 type stakingTestChain struct {
 	t         *testing.T
-	app       abevm.Application
+	app       abapp.Application
 	storage   *bootstrap.GigaStorageManager
 	ethSigner ethtypes.Signer
 	signer    *abevm.Signer
@@ -131,9 +133,9 @@ func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *sta
 		require.NoError(t, app.AwaitCommits())
 		require.NoError(t, manager.Close())
 	})
-	require.NoError(t, app.InitChain(abevm.InitConfig{InitialHeight: 1, GasLimit: 30_000_000}))
+	require.NoError(t, app.InitChain(abapp.InitConfig{InitialHeight: 1, GasLimit: 30_000_000}))
 	c.app, c.storage = app, manager
-	c.ethSigner = ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(fc.EVMChainID))
+	c.ethSigner = ethtypes.LatestSignerForChainID(fc.EVMChainID.ToBig())
 	c.signer = abevm.NewSigner(c.ethSigner, 1024, 0)
 	return c
 }
@@ -156,8 +158,8 @@ func (c *stakingTestChain) finalize(txs ...[]byte) {
 	//nolint:gosec // G115: test heights are positive.
 	hash := common.BytesToHash(crypto.Keccak256(binary.BigEndian.AppendUint64([]byte("block-"), uint64(c.height))))
 	// Storage closes only once it holds the app hash of every block it committed.
-	require.NoError(c.t, c.storage.AppHashBuilder().ReportBlockHash(c.t.Context(), uint64(c.height), hash)) //nolint:gosec // G115: test heights are positive.
-	_, err = c.app.FinalizeBlock(c.t.Context(), abevm.FinalizeBlockReq{
+	require.NoError(c.t, c.storage.AppHashBuilder().ReportBlockHash(c.t.Context(), abevm.EvmHeight(c.height), hash)) //nolint:gosec // G115: test heights are positive.
+	_, err = c.app.FinalizeBlock(c.t.Context(), abapp.FinalizeBlockReq{
 		Txs:    parsed,
 		Hash:   hash,
 		Height: atypes.RoadHeight(c.height),
@@ -236,7 +238,7 @@ func (c *stakingTestChain) query(method string, args ...any) ([]any, error) {
 
 // stakingQuery runs a read-only call of staking's method against app's current
 // state.
-func stakingQuery(ctx context.Context, app abevm.Application, method string, args ...any) ([]any, error) {
+func stakingQuery(ctx context.Context, app abapp.Application, method string, args ...any) ([]any, error) {
 	input, err := staking.ABI.Pack(method, args...)
 	if err != nil {
 		return nil, err
@@ -280,7 +282,7 @@ func (c *stakingTestChain) stagedOperations(delegator common.Address) []staking.
 
 // stagedOperations returns delegator's operations still staged in app's
 // current state.
-func stagedOperations(ctx context.Context, app abevm.Application, delegator common.Address) ([]staking.StagedOperation, error) {
+func stagedOperations(ctx context.Context, app abapp.Application, delegator common.Address) ([]staking.StagedOperation, error) {
 	out, err := stakingQuery(ctx, app, staking.StagedOperationsMethod, delegator, []byte{})
 	if err != nil {
 		return nil, err

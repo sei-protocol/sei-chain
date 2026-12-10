@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -102,7 +102,7 @@ func addrService(t *testing.T, anchor data.Anchor, anns ...*types.SignedValidato
 	t.Helper()
 	registry, err := epoch.TestGenesisRegistry(anchor.Epochs[0].Committee(), 1, epoch.DefaultEpochLength)
 	require.NoError(t, err)
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t))
+	state, err := data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, blockstore.NewTestStore(t))
 	require.NoError(t, err)
 	data.TestSetAnchor(state, anchor)
 	addrs := NewValidatorAddrs(state, true)
@@ -345,7 +345,7 @@ func TestValidatorAddrsReachValidatorsAndFullNodes(t *testing.T) {
 	v1.service = NewService(v1.consensus, validatorAddrs1)
 	v2.service = NewService(v2.consensus, validatorAddrs2)
 	newFullNode := func() (*data.State, *testAddrs, *Service) {
-		dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t))
+		dataState, err := data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, blockstore.NewTestStore(t))
 		require.NoError(t, err)
 		addrs := newAddrsOn(t, dataState.Anchor())
 		return dataState, addrs, NewFullNodeService(dataState, addrs)

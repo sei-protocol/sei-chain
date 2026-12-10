@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
@@ -171,7 +173,7 @@ func assertSuperblockAlignment(t *testing.T, config *GigasimConfig, highest int6
 	defer view.Close()
 	require.Equal(t, highest, view.GetBlockHeight(),
 		"the state DB should commit once per superblock")
-	require.Equal(t, highest, manager.ReceiptDB().LatestVersion(),
+	require.Equal(t, abevm.EvmHeight(highest), manager.ReceiptDB().LatestVersion(),
 		"the receipt store should commit once per superblock")
 
 	stored, err := manager.BlockStore().ReadBlock(autobahn.RoadHeight(blockStoreHead))

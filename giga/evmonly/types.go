@@ -11,6 +11,7 @@ import (
 
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -39,7 +40,7 @@ type PreparedBlockExecutor interface {
 // result. If StoreBlockResult returns an error, the executor releases that sink
 // reference.
 type ResultSink interface {
-	StoreBlockResult(ctx context.Context, height uint64, result *BlockResult, release func()) error
+	StoreBlockResult(ctx context.Context, height abevm.EvmHeight, result *BlockResult, release func()) error
 }
 
 // BlockRequest contains raw transactions and their execution context.
@@ -66,7 +67,7 @@ type OrderedBlock struct {
 
 // BlockContext contains block-constant EVM execution data.
 type BlockContext struct {
-	Number      uint64
+	Number      abevm.EvmHeight
 	UnixNano    uint64
 	GasLimit    uint64
 	ChainID     *big.Int
@@ -77,10 +78,10 @@ type BlockContext struct {
 	BlockHash   common.Hash
 	PrevRandao  common.Hash
 	// Epoch is the consensus epoch this block is in, when the app knows it.
-	Epoch utils.Option[uint64]
+	Epoch utils.Option[atypes.EpochIndex]
 	// ClosingEpoch is the consensus epoch this block is the last block of, if
 	// it is one.
-	ClosingEpoch utils.Option[uint64]
+	ClosingEpoch utils.Option[atypes.EpochIndex]
 }
 
 // Unix returns the block time in whole Unix seconds, the resolution the EVM sees.

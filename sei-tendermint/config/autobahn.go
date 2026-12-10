@@ -9,6 +9,8 @@ import (
 	"math/big"
 	"net/url"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -265,7 +267,7 @@ type AutobahnFileConfig struct {
 	// EVMChainID is the EIP-155 chain ID the EVM-only executor signs and
 	// serves. Required, and identical on every node; a node refuses to resume
 	// a chain that ran on any other ID.
-	EVMChainID uint64 `json:"evm_chain_id"`
+	EVMChainID abevm.ChainID `json:"evm_chain_id"`
 }
 
 // EVMGenesisAlloc returns the accounts EVMAlloc sets, or None when it is absent.

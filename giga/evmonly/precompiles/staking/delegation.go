@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"math/big"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -46,7 +50,7 @@ func (p Precompile) delegateCall(ctx *precompiles.Context, s store, method *abi.
 	if err != nil {
 		return nil, err
 	}
-	if err := emit(ctx, DelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(op)}, amount, epoch); err != nil {
+	if err := emit(ctx, DelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(op)}, amount, uint64(epoch)); err != nil {
 		return nil, err
 	}
 	return method.Outputs.Pack(true)
@@ -55,7 +59,7 @@ func (p Precompile) delegateCall(ctx *precompiles.Context, s store, method *abi.
 // stageDelegation stages delegating amount of the call's value from the caller
 // to op's validator v, holding it in StagedEscrow until it takes effect, and
 // returns the epoch it takes effect at the end of.
-func stageDelegation(ctx *precompiles.Context, s store, op common.Address, v *validator, amount *big.Int) (uint64, error) {
+func stageDelegation(ctx *precompiles.Context, s store, op common.Address, v *validator, amount *big.Int) (atypes.EpochIndex, error) {
 	if err := checkDelegation(ctx.Block, s.lastTotalPower(), s.params(), v, amount); err != nil {
 		return 0, err
 	}
@@ -82,7 +86,7 @@ func (p Precompile) undelegateCall(ctx *precompiles.Context, s store, method *ab
 	if err != nil {
 		return nil, err
 	}
-	if err := emit(ctx, UndelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(op)}, v.unbondedTokens(shares), epoch); err != nil {
+	if err := emit(ctx, UndelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(op)}, v.unbondedTokens(shares), uint64(epoch)); err != nil {
 		return nil, err
 	}
 	return method.Outputs.Pack(true)
@@ -116,7 +120,7 @@ func (p Precompile) redelegateCall(ctx *precompiles.Context, s store, method *ab
 	if err != nil {
 		return nil, err
 	}
-	if err := emit(ctx, RedelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(src), addressTopic(dst)}, tokens, epoch); err != nil {
+	if err := emit(ctx, RedelegateEvent, []common.Hash{addressTopic(ctx.Caller), addressTopic(src), addressTopic(dst)}, tokens, uint64(epoch)); err != nil {
 		return nil, err
 	}
 	return method.Outputs.Pack(true)
@@ -379,7 +383,7 @@ func (p Precompile) redelegate(
 		return nil, 0, err
 	}
 	s.SetAddressAt(at(e, redelegationQueueDelegator), redelegationQueueDelegator.offset, delegator)
-	s.SetUint64(at(e, redelegationQueueCreationHeight), redelegationQueueCreationHeight.offset, creationHeight)
+	s.SetUint64(at(e, redelegationQueueCreationHeight), redelegationQueueCreationHeight.offset, uint64(creationHeight))
 	s.SetAddressAt(at(e, redelegationQueueSrcValidator), redelegationQueueSrcValidator.offset, src)
 	s.SetAddressAt(at(e, redelegationQueueDstValidator), redelegationQueueDstValidator.offset, dst)
 	s.SetUint256(at(e, redelegationQueueInitialBalance), amount)
@@ -395,7 +399,7 @@ func (p Precompile) redelegate(
 // the height it counts from, as x/staking's getBeginInfo does: one unbonding
 // period from now when src is bonded or gone, src's own unbonding end when it
 // is unbonding, and now, with completeNow, when it is unbonded.
-func redelegationBeginInfo(block precompiles.BlockContext, s store, params chainparams.Staking, src common.Address) (completionTime, height uint64, completeNow bool) {
+func redelegationBeginInfo(block precompiles.BlockContext, s store, params chainparams.Staking, src common.Address) (completionTime uint64, height abevm.EvmHeight, completeNow bool) {
 	v, ok := s.validator(src)
 	switch {
 	case !ok || v.status == statusBonded:

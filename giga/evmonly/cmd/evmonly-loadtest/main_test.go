@@ -14,6 +14,10 @@ import (
 	"testing"
 	"time"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -23,7 +27,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/cmd/evmonly-loadtest/scenarios"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
@@ -40,7 +43,7 @@ type readOnlyGeneratedStore struct {
 	*evmonly.MemoryStore
 }
 
-func (*readOnlyGeneratedStore) CommitStateChanges(int64, *gigatypes.StateChangeSet) error {
+func (*readOnlyGeneratedStore) CommitStateChanges(abevm.EvmHeight, *gigatypes.StateChangeSet) error {
 	return nil
 }
 
@@ -48,7 +51,7 @@ type readOnlyReceiptStore struct {
 	*evmonly.MemoryReceiptStore
 }
 
-func (*readOnlyReceiptStore) SetReceipts(sdk.Context, []receipttypes.ReceiptRecord) error {
+func (*readOnlyReceiptStore) SetReceipts(context.Context, abevm.EvmHeight, tmutils.Option[*big.Int], []receipttypes.ReceiptRecord) error {
 	return nil
 }
 
@@ -858,7 +861,7 @@ func TestExecutorResultPoolReusesSlotsWithFileSink(t *testing.T) {
 	defer executor.Close()
 
 	for blockNumber := uint64(1); blockNumber <= 20; blockNumber++ {
-		request, err := workload.BuildBlock(t.Context(), blockNumber)
+		request, err := workload.BuildBlock(t.Context(), abevm.EvmHeight(blockNumber))
 		require.NoError(t, err)
 		result, err := executor.ExecuteBlock(t.Context(), request)
 		require.NoError(t, err)

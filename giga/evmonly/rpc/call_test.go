@@ -45,7 +45,7 @@ func TestCallHappyPath(t *testing.T) {
 	from := common.HexToAddress("0x2000000000000000000000000000000000000002")
 	var gotMsg *core.Message
 	backend := &testBackend{
-		chainID: func() uint64 { return 713700 },
+		chainID: func() abevm.ChainID { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
 		call: func(_ context.Context, msg *core.Message) (*core.ExecutionResult, error) {
 			gotMsg = msg
@@ -70,7 +70,7 @@ func TestCallCapsExplicitGasAboveDefault(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	var gotMsg *core.Message
 	backend := &testBackend{
-		chainID: func() uint64 { return 713700 },
+		chainID: func() abevm.ChainID { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
 		call: func(_ context.Context, msg *core.Message) (*core.ExecutionResult, error) {
 			gotMsg = msg
@@ -91,7 +91,7 @@ func TestCallPreservesExplicitGasBelowDefault(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	var gotMsg *core.Message
 	backend := &testBackend{
-		chainID: func() uint64 { return 713700 },
+		chainID: func() abevm.ChainID { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
 		call: func(_ context.Context, msg *core.Message) (*core.ExecutionResult, error) {
 			gotMsg = msg
@@ -112,7 +112,7 @@ func TestCallSurfacesRevertReason(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	revert := revertData("insufficient balance")
 	backend := &testBackend{
-		chainID: func() uint64 { return 713700 },
+		chainID: func() abevm.ChainID { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
 		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
 			return &core.ExecutionResult{Err: vm.ErrExecutionReverted, ReturnData: revert}, nil
@@ -135,7 +135,7 @@ func TestCallPassesThroughNonRevertExecutionError(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	wantErr := errors.New("out of gas")
 	backend := &testBackend{
-		chainID: func() uint64 { return 713700 },
+		chainID: func() abevm.ChainID { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
 		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
 			return &core.ExecutionResult{Err: wantErr}, nil
@@ -170,7 +170,7 @@ func requirePastBlock(t *testing.T, number int64, ref abevm.BlockRef) {
 		return
 	}
 	executedAt := traceBlockTime.Add(time.Duration(number) * time.Second)
-	require.Equal(t, uint64(executedAt.UnixNano()), ref.UnixNano, "the block's own nanoseconds") //nolint:gosec // G115: test times are positive.
+	require.Equal(t, uint64(executedAt.UnixNano()), uint64(ref.Timestamp.UnixNano()), "the block's own nanoseconds") //nolint:gosec // G115: test times are positive.
 	require.Equal(t, traceBlockHash(number-1), ref.ParentHash)
 	require.Equal(t, evmonly.PrevRandao(executedAt), ref.PrevRandao)
 }
@@ -240,7 +240,7 @@ func TestCallRunsAtTheOldestRetainedBlock(t *testing.T) {
 	stored := backend.block
 	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		if req.Height != nil && *req.Height < 3 {
-			return nil, &abevm.PrunedError{Height: int64(*req.Height), Base: utils.Some(int64(3))}
+			return nil, &abevm.PrunedError{Height: abevm.EvmHeight(*req.Height), Base: utils.Some(abevm.EvmHeight(3))}
 		}
 		return stored(ctx, req)
 	}
@@ -294,7 +294,7 @@ func TestCallRefusesAnUnresolvableBlock(t *testing.T) {
 func TestHandlerServesCall(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	backend := &testBackend{
-		chainID: func() uint64 { return 713700 },
+		chainID: func() abevm.ChainID { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
 		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
 			return &core.ExecutionResult{ReturnData: []byte{0x01, 0x02}}, nil
@@ -318,7 +318,7 @@ func TestCallBackendError(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	want := errors.New("executor unavailable")
 	backend := &testBackend{
-		chainID: func() uint64 { return 713700 },
+		chainID: func() abevm.ChainID { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
 		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
 			return nil, want
@@ -337,7 +337,7 @@ func TestCallUndecodableRevertKeepsGenericMessage(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	revert := []byte{0xff, 0xff, 0xff, 0xff}
 	backend := &testBackend{
-		chainID: func() uint64 { return 713700 },
+		chainID: func() abevm.ChainID { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
 		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
 			return &core.ExecutionResult{Err: vm.ErrExecutionReverted, ReturnData: revert}, nil

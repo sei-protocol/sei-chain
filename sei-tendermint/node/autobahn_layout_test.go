@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
@@ -88,7 +90,7 @@ func TestFlatKVConfig(t *testing.T) {
 func TestResolveAutobahnEVMChainID(t *testing.T) {
 	evmChainID, err := ResolveAutobahnEVMChainID(layoutConfig(t, t.TempDir()))
 	require.NoError(t, err)
-	require.Equal(t, uint64(testEVMChainID), evmChainID)
+	require.Equal(t, abevm.ChainID(testEVMChainID), evmChainID)
 
 	_, err = ResolveAutobahnEVMChainID(&config.Config{BaseConfig: config.BaseConfig{RootDir: t.TempDir()}})
 	require.Error(t, err)

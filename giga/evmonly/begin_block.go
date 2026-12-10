@@ -13,6 +13,7 @@ import (
 	"github.com/sei-protocol/seilog"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var beginBlockLogger = seilog.NewLogger("giga", "evmonly", "beginblock")
@@ -78,7 +79,7 @@ func (e *Executor) runBlockStart(block BlockContext, source StateReader, replay 
 // nothing before Prague or when block.ParentHash is zero, which marks a block without a parent.
 func (e *Executor) storeParentHash(block BlockContext, stateDB *nativeStateDB) error {
 	chainConfig := e.chainConfig(block)
-	if block.ParentHash == (common.Hash{}) || !chainConfig.IsPrague(new(big.Int).SetUint64(block.Number), block.Unix()) {
+	if block.ParentHash == (common.Hash{}) || !chainConfig.IsPrague(new(big.Int).SetUint64(uint64(block.Number)), block.Unix()) {
 		return nil
 	}
 	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(block, stateDB), stateDB, chainConfig, vm.Config{}, e.customContracts)
@@ -120,7 +121,7 @@ func (e *Executor) runBeginBlockers(block BlockContext, stateDB *nativeStateDB, 
 // logBeginBlockFailures logs each of a begin blocker's failures, its message
 // cut to maxFailureLength bytes: a failure over stored data that does not add
 // up as an error, any other at info.
-func logBeginBlockFailures(height uint64, address common.Address, failures []error) {
+func logBeginBlockFailures(height abevm.EvmHeight, address common.Address, failures []error) {
 	for _, failure := range failures {
 		msg := truncateUTF8(failure.Error(), maxFailureLength)
 		if errors.Is(failure, precompiles.ErrDegraded) {

@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -31,8 +30,8 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 	t.Helper()
 	backend.blockNumberUpdates = store.Head
 	waitForBlock := backend.waitForEvmBlock
-	backend.waitForEvmBlock = func(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
-		if _, err := store.Head().Wait(ctx, func(latest int64) bool { return latest >= height }); err != nil {
+	backend.waitForEvmBlock = func(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
+		if _, err := store.Head().Wait(ctx, func(latest abevm.EvmHeight) bool { return latest >= height }); err != nil {
 			return nil, err
 		}
 		if waitForBlock != nil {
@@ -69,7 +68,7 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 		return block, nil
 	})
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
+	require.NoError(t, store.SetReceipts(t.Context(), 7, utils.None[*big.Int](), records))
 	select {
 	case header := <-headers:
 		require.Equal(t, big.NewInt(7), header.Number)
@@ -102,7 +101,7 @@ func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 		return nil, fmt.Errorf("unexpected height %d", *req.Height)
 	})
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(8), append(records7, records8...)))
+	require.NoError(t, store.SetReceipts(t.Context(), 8, utils.None[*big.Int](), append(records7, records8...)))
 	for _, want := range []struct {
 		height int64
 		gas    uint64
@@ -126,10 +125,10 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 			store := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, store.SetLatestVersion(6))
 			ready := make(chan struct{})
-			waiting := make(chan int64, 1)
+			waiting := make(chan abevm.EvmHeight, 1)
 			stopped := make(chan struct{})
 			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) { return block, nil })
-			backend.waitForEvmBlock = func(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+			backend.waitForEvmBlock = func(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
 				defer close(stopped)
 				waiting <- height
 				select {
@@ -140,8 +139,8 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 				}
 			}
 			headers, sub, _ := subscribeTestHeads(t, backend, store)
-			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
-			require.Equal(t, int64(7), <-waiting)
+			require.NoError(t, store.SetReceipts(t.Context(), 7, utils.None[*big.Int](), records))
+			require.Equal(t, abevm.EvmHeight(7), <-waiting)
 			if cancelWhileWaiting {
 				sub.Unsubscribe()
 				<-stopped
@@ -164,21 +163,21 @@ func TestNewHeadsFailureClosesConnection(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, memory.SetLatestVersion(6))
 			var store receiptdb.GigaReceiptStore = memory
-			block := &abevm.EvmBlock{Height: 7, Time: time.Unix(1, 0)}
+			block := &abevm.EvmBlock{Height: 7, Timestamp: time.Unix(1, 0)}
 			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 				return block, nil
 			})
 			switch failure {
 			case "load":
-				backend.waitForEvmBlock = func(context.Context, int64) (*abevm.EvmBlock, error) {
+				backend.waitForEvmBlock = func(context.Context, abevm.EvmHeight) (*abevm.EvmBlock, error) {
 					return nil, fmt.Errorf("block load failed")
 				}
 			case "receipt read":
 				store = failingBlockStatsStore{GigaReceiptStore: memory}
 			case "encode":
-				block.Time = time.Unix(-1, 0)
+				block.Timestamp = time.Unix(-1, 0)
 			case "panic":
-				backend.waitForEvmBlock = func(context.Context, int64) (*abevm.EvmBlock, error) {
+				backend.waitForEvmBlock = func(context.Context, abevm.EvmHeight) (*abevm.EvmBlock, error) {
 					panic("block load panicked")
 				}
 			}

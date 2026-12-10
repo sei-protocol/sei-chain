@@ -4,22 +4,26 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math/big"
 	"testing"
 	"time"
 
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
-	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
-	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
+
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+
 	autobahn "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 )
@@ -58,7 +62,7 @@ func reportMissingBlockHashes(manager *bootstrap.GigaStorageManager) error {
 		return nil
 	}
 	//nolint:gosec // state heights are non-negative
-	height := uint64(version)
+	height := abevm.EvmHeight(version)
 	_, published, ok, err := manager.AppHashBuilder().Bounds()
 	if err != nil {
 		return fmt.Errorf("read the published app hash bounds: %w", err)
@@ -68,7 +72,7 @@ func reportMissingBlockHashes(manager *bootstrap.GigaStorageManager) error {
 	}
 	for n := published + 1; n <= height; n++ {
 		var blockHash [32]byte
-		binary.BigEndian.PutUint64(blockHash[:8], n)
+		binary.BigEndian.PutUint64(blockHash[:8], uint64(n))
 		if err := manager.AppHashBuilder().ReportBlockHash(context.Background(), n, blockHash); err != nil {
 			return fmt.Errorf("report the block hash of block %d: %w", n, err)
 		}
@@ -83,24 +87,23 @@ func reportMissingBlockHashes(manager *bootstrap.GigaStorageManager) error {
 
 // executeBlocks commits state and receipts for blocks [from, through], submits an empty receipt list
 // for each, and stores the app hash of every committed height the vault does not yet hold.
-func executeBlocks(t *testing.T, manager *bootstrap.GigaStorageManager, ctx sdk.Context, from, through uint64) {
+func executeBlocks(t *testing.T, manager *bootstrap.GigaStorageManager, ctx context.Context, from, through uint64) {
 	t.Helper()
 	for block := from; block <= through; block++ {
 		height := int64(block) //nolint:gosec // small test heights
-		require.NoError(t, manager.StateDB().CommitStateChanges(height, nonceChange(block)))
-		require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), block, nil))
-		require.NoError(t, manager.ReceiptDB().SetReceipts(ctx.WithBlockHeight(height),
-			[]receipttypes.ReceiptRecord{litReceipt(block, 0, startupAddr, startupTopic)}))
+		require.NoError(t, manager.StateDB().CommitStateChanges(abevm.EvmHeight(height), nonceChange(block)))
+		require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.EvmHeight(block), nil))
+		require.NoError(t, manager.ReceiptDB().SetReceipts(ctx, abevm.EvmHeight(height), tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{litReceipt(block, 0, startupAddr, startupTopic)}))
 	}
 	require.Eventually(t, func() bool {
-		return manager.ReceiptDB().LatestVersion() == int64(through) //nolint:gosec // small test heights
+		return manager.ReceiptDB().LatestVersion() == abevm.EvmHeight(through) //nolint:gosec // small test heights
 	}, 5*time.Second, time.Millisecond)
 	require.NoError(t, reportMissingBlockHashes(manager))
 }
 
 // requireEveryReceiptOnce checks that every block in [1, through] has block stats and is returned exactly
 // once by GetReceipt, FilterLogs and GetBlockReceipts.
-func requireEveryReceiptOnce(t *testing.T, store receiptdb.GigaReceiptStore, ctx sdk.Context, through uint64) {
+func requireEveryReceiptOnce(t *testing.T, store receiptdb.GigaReceiptStore, ctx context.Context, through uint64) {
 	t.Helper()
 	var want []uint64
 	for block := uint64(1); block <= through; block++ {
@@ -108,11 +111,11 @@ func requireEveryReceiptOnce(t *testing.T, store receiptdb.GigaReceiptStore, ctx
 		got, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoErrorf(t, err, "block %d", block)
 		require.Equal(t, block, got.BlockNumber)
-		_, err = store.GetBlockStats(ctx, block)
+		_, err = store.GetBlockStats(ctx, abevm.EvmHeight(block))
 		require.NoErrorf(t, err, "block %d's stats", block)
 	}
 
-	logs, err := store.FilterLogs(ctx, 1, through,
+	logs, err := store.FilterLogs(ctx, 1, abevm.EvmHeight(through),
 		filters.FilterCriteria{Addresses: []common.Address{startupAddr}}, nil)
 	require.NoError(t, err)
 	logBlocks := make([]uint64, 0, len(logs))
@@ -122,7 +125,7 @@ func requireEveryReceiptOnce(t *testing.T, store receiptdb.GigaReceiptStore, ctx
 	require.Equal(t, want, logBlocks)
 
 	for block := uint64(1); block <= through; block++ {
-		found, err := store.GetBlockReceipts(block)
+		found, err := store.GetBlockReceipts(abevm.EvmHeight(block))
 		require.NoErrorf(t, err, "block %d", block)
 		records, ok := found.Get()
 		require.Truef(t, ok, "block %d must be stored", block)
@@ -146,8 +149,7 @@ func TestStartupRecoveryRollsBackToTheLowerReceiptHead(t *testing.T) {
 			require.NoError(t, err)
 			cfg.AppHashBuilderConfig.ChainID = 713700
 			cfg.SSConfig.Enable = false
-			storeKey := storetypes.NewKVStoreKey("evm")
-			ctx := testutil.DefaultContext(storeKey, storetypes.NewTransientStoreKey("evm_transient"))
+			ctx := t.Context()
 
 			manager, err := bootstrap.NewGigaStorageManager(t.Context(), cfg)
 			require.NoError(t, err)
@@ -164,7 +166,7 @@ func TestStartupRecoveryRollsBackToTheLowerReceiptHead(t *testing.T) {
 			blockHead, err := manager.BlockStore().GetLatestBlock()
 			require.NoError(t, err)
 			require.Equal(t, uint64(6), blockHead, "recovery never cuts the block store")
-			require.Equal(t, int64(4), manager.ReceiptDB().LatestVersion())
+			require.Equal(t, abevm.EvmHeight(4), manager.ReceiptDB().LatestVersion())
 			require.Equal(t, int64(4), manager.StateDB().LiveStateDB().Version(),
 				"state must follow the receipt store back")
 

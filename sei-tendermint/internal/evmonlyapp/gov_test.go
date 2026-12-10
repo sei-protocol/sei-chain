@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -24,13 +26,13 @@ import (
 // anvilKey0 is anvil account 0 of the test mnemonic.
 const anvilKey0 = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 
-func newGovEVMOnlyTestApp(t *testing.T, params gov.Params, startingProposalID uint64) abevm.Application {
+func newGovEVMOnlyTestApp(t *testing.T, params gov.Params, startingProposalID uint64) abapp.Application {
 	t.Helper()
 	registry := NewGovRegistry(params, startingProposalID, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, utils.None[staking.Genesis]())
 	return newEVMOnlyTestAppWithRegistry(t, registry)
 }
 
-func newEVMOnlyTestAppWithRegistry(t *testing.T, registry precompiles.Registry) abevm.Application {
+func newEVMOnlyTestAppWithRegistry(t *testing.T, registry precompiles.Registry) abapp.Application {
 	t.Helper()
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
@@ -52,12 +54,12 @@ func newEVMOnlyTestAppWithRegistry(t *testing.T, registry precompiles.Registry) 
 }
 
 // govCall runs a read-only gov call against the app's committed state.
-func govCall(t *testing.T, app abevm.Application, method string, args ...interface{}) ([]interface{}, error) {
+func govCall(t *testing.T, app abapp.Application, method string, args ...interface{}) ([]interface{}, error) {
 	t.Helper()
 	return precompileCall(t, app, gov.Address, gov.ABI, method, args...)
 }
 
-func precompileCall(t *testing.T, app abevm.Application, to common.Address, contract abi.ABI, method string, args ...interface{}) ([]interface{}, error) {
+func precompileCall(t *testing.T, app abapp.Application, to common.Address, contract abi.ABI, method string, args ...interface{}) ([]interface{}, error) {
 	t.Helper()
 	input, err := contract.Pack(method, args...)
 	require.NoError(t, err)
@@ -87,7 +89,7 @@ func signedGovTx(t *testing.T, nonce uint64, value *big.Int, method string, args
 		Value:    value,
 		Data:     input,
 	})
-	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evmOnlyTestChainID)), key)
+	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(evmOnlyTestChainID.ToBig()), key)
 	require.NoError(t, err)
 	raw, err := signed.MarshalBinary()
 	require.NoError(t, err)

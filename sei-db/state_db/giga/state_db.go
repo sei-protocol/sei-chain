@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 
@@ -247,11 +250,10 @@ func (s *StateDB) PrunableStores() []controllertypes.PrunableStore {
 // CommitStateChanges writes a block's state changes to the state WAL, submits them to the BUD hasher, commits
 // them to the live state DB, and queues them for the historical state DB. Commits must be made one at a time.
 // Returns an error if writing this block or an earlier one has failed.
-func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
-	if blockNum < 0 {
-		// The WAL numbers blocks with a uint64, so a negative height converts to a block far in the
-		// future that the WAL has no way to recognize as a mistake.
-		return fmt.Errorf("commit block %d: block number must not be negative", blockNum)
+func (s *StateDB) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
+	if blockNum > math.MaxInt64 {
+		// Reject heights the signed storage engines cannot represent before any store advances.
+		return fmt.Errorf("commit block %d: block number exceeds int64", blockNum)
 	}
 	// Before the live state DB moves past the block the historical state DB resumes on.
 	if err := resumeHistoricalStateDB(s.liveStateDB, s.historicalStateDB); err != nil {
@@ -261,7 +263,7 @@ func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateCha
 	defer s.commitPhases.Reset()
 
 	s.commitPhases.SetPhase("convert_mutations")
-	mutations, err := s.liveStateDB.MutationsFromStateChangeSet(blockNum, changes)
+	mutations, err := s.liveStateDB.MutationsFromStateChangeSet(int64(blockNum), changes)
 	if err != nil {
 		return fmt.Errorf("convert block %d to mutations: %w", blockNum, err)
 	}
@@ -273,12 +275,12 @@ func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateCha
 	}
 
 	s.commitPhases.SetPhase("submit_bud_hash")
-	if err := s.budHasher.Submit(context.Background(), uint64(blockNum), mutations); err != nil {
+	if err := s.budHasher.Submit(context.Background(), blockNum, mutations); err != nil {
 		return fmt.Errorf("submit block %d to the BUD hasher: %w", blockNum, err)
 	}
 
 	s.commitPhases.SetPhase("commit_sc")
-	if err := s.liveStateDB.CommitStateChanges(blockNum, mutations); err != nil {
+	if err := s.liveStateDB.CommitStateChanges(int64(blockNum), mutations); err != nil {
 		return fmt.Errorf("commit block %d to live state DB: %w", blockNum, err)
 	}
 	// The historical state DB takes the live state DB's view along with the block. Opened before the next commit,
@@ -286,7 +288,7 @@ func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateCha
 	// so what is timed here is the wait to hand the block over.
 	if s.historicalStateDB != nil {
 		s.commitPhases.SetPhase("enqueue_ss")
-		s.historicalStateDB.ApplyBlock(blockNum, mutations, s.liveStateDB.OpenView())
+		s.historicalStateDB.ApplyBlock(int64(blockNum), mutations, s.liveStateDB.OpenView())
 	}
 
 	return nil
@@ -301,11 +303,11 @@ func (s *StateDB) OpenView() gigatypes.StateView {
 //
 // The view holds back the live state DB's flushes and the historical state DB's pruning until it is
 // closed, so it must be closed promptly.
-func (s *StateDB) OpenViewAt(blockNum int64) (gigatypes.StateView, bool) {
-	if s.historicalStateDB == nil {
+func (s *StateDB) OpenViewAt(blockNum abevm.EvmHeight) (gigatypes.StateView, bool) {
+	if s.historicalStateDB == nil || blockNum > math.MaxInt64 {
 		return nil, false
 	}
-	raw, ok := s.historicalStateDB.OpenView(blockNum)
+	raw, ok := s.historicalStateDB.OpenView(int64(blockNum))
 	if !ok {
 		return nil, false
 	}

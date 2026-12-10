@@ -4,10 +4,10 @@ import (
 	"os"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
-	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
-	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -119,7 +119,7 @@ func TestOfflinePruneAfter(t *testing.T) {
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
-	require.Equal(t, int64(keepThrough), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(keepThrough), store.LatestVersion())
 
 	for block := uint64(1); block <= count; block++ {
 		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
@@ -132,7 +132,7 @@ func TestOfflinePruneAfter(t *testing.T) {
 		}
 	}
 
-	logs, err := store.FilterLogs(ctx, 1, count, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	logs, err := store.FilterLogs(ctx, 1, abevm.EvmHeight(count), filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, keepThrough, "tag index should only report surviving blocks")
 }
@@ -159,7 +159,7 @@ func TestOfflinePruneAfterRemovesBlockStats(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	for block := uint64(1); block <= count; block++ {
-		stats, err := store.GetBlockStats(ctx, block)
+		stats, err := store.GetBlockStats(ctx, abevm.EvmHeight(block))
 		if block <= keepThrough {
 			require.NoErrorf(t, err, "block %d's stats should survive", block)
 			require.Equal(t, uint32(1), stats.TxCount)
@@ -189,7 +189,7 @@ func TestOfflinePruneAfterNoOp(t *testing.T) {
 
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.Equal(t, int64(count), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(count), store.LatestVersion())
 	for block := uint64(1); block <= count; block++ {
 		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoError(t, err)
@@ -201,9 +201,7 @@ func TestOfflinePruneAfterNoOp(t *testing.T) {
 // floor to the target, so the receipts rewritten above it are served.
 func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 	dir := t.TempDir()
-	storeKey := storetypes.NewKVStoreKey("evm")
-	tkey := storetypes.NewTransientStoreKey("evm_transient")
-	ctx := testutil.DefaultContext(storeKey, tkey).WithBlockHeight(1)
+	ctx := t.Context()
 
 	cfg := offlineCfg(dir)
 	cfg.ExternalPruning = true // drive PruneHistory directly, no jittered background pruner racing the test
@@ -226,8 +224,8 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.Equal(t, int64(3), store.LatestVersion())
-	require.Equal(t, int64(3), store.EarliestVersion(), "the floor must drop to the target")
+	require.Equal(t, abevm.EvmHeight(3), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(3), store.EarliestVersion(), "the floor must drop to the target")
 	writeLitBlock(t, store, ctx, 4, litReceipt(4, 0, addr, topic))
 	r, err := store.GetReceipt(ctx, litTxHash(4, 0))
 	require.NoError(t, err)
@@ -238,9 +236,7 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 // included, that the emptied store takes block 1 again, and that a rerun is a no-op.
 func TestOfflinePruneAfterToZero(t *testing.T) {
 	dir := t.TempDir()
-	storeKey := storetypes.NewKVStoreKey("evm")
-	tkey := storetypes.NewTransientStoreKey("evm_transient")
-	ctx := testutil.DefaultContext(storeKey, tkey).WithBlockHeight(1)
+	ctx := t.Context()
 
 	cfg := offlineCfg(dir)
 	cfg.ExternalPruning = true // drive PruneHistory directly, no jittered background pruner racing the test
@@ -314,14 +310,14 @@ func TestOfflinePruneAfterRefusesBelowOldestReceipt(t *testing.T) {
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
-	require.Equal(t, int64(highest), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(highest), store.LatestVersion())
 	for block := uint64(lowest); block <= highest; block++ {
 		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoErrorf(t, err, "block %d should still be readable", block)
 		require.Equal(t, block, r.BlockNumber)
 	}
 
-	logs, err := store.FilterLogs(ctx, 1, highest, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	logs, err := store.FilterLogs(ctx, 1, abevm.EvmHeight(highest), filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, highest-lowest+1, "tag index should be untouched")
 }

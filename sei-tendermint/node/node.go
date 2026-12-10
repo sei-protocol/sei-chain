@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"net"
 	"net/http"
 	_ "net/http/pprof" // nolint: gosec // securely exposed on separate, optional port
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	_ "github.com/grafana/pyroscope-go/godeltaprof/http/pprof"
@@ -157,7 +158,7 @@ type nodeImpl struct {
 	shutdownOps       closer
 	rpcEnv            *rpccore.Environment
 	gigaRPCEnv        utils.Option[*rpccore.GigaEnvironment]
-	evmApp            utils.Option[*abevm.Proxy]
+	evmApp            utils.Option[*abapp.Proxy]
 	prometheusSrv     utils.Option[*http.Server]
 }
 
@@ -186,7 +187,7 @@ func makeNode(
 
 	var (
 		proxyApp           utils.Option[*proxy.Proxy]
-		evmApp             utils.Option[*abevm.Proxy]
+		evmApp             utils.Option[*abapp.Proxy]
 		evmSigner          utils.Option[*abevm.Signer]
 		gigaStorageManager utils.Option[*bootstrap.GigaStorageManager]
 		gigaStart          stateSyncStart
@@ -198,10 +199,10 @@ func makeNode(
 			return nil, err
 		}
 		gigaStart = start
-		evmApp = utils.Some(abevm.NewProxy(evm))
+		evmApp = utils.Some(abapp.NewProxy(evm))
 		// The cap bounds each generation of senders retained for admitted transactions.
 		const senderCacheCapacity = 1 << 22
-		signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evm.EvmChainID()))
+		signer := ethtypes.LatestSignerForChainID(evm.EvmChainID().ToBig())
 		evmSigner = utils.Some(abevm.NewSigner(signer, senderCacheCapacity, opts.giga.Execution.ParseWorkers))
 		gigaStorageManager = utils.Some(storage)
 	} else {

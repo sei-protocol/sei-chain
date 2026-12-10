@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -16,19 +17,19 @@ import (
 
 // BlockByNumber returns a finalized EVM block at height, or the latest servable height when omitted.
 // Future heights return None; pruned or unrepresentable heights return ErrPruned.
-func (r *GigaRouterCommon) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
+func (r *GigaRouterCommon) BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error) {
 	latest := r.cfg.App.EvmBlockNumber().Load()
 	resolved := height.Or(latest)
 	if !height.IsPresent() && resolved <= 0 {
 		return utils.None[*abevm.EvmBlock](), nil
 	}
+	if resolved > math.MaxInt64 {
+		return utils.None[*abevm.EvmBlock](), abevm.ErrPruned
+	}
 	if resolved > latest {
 		return utils.None[*abevm.EvmBlock](), nil
 	}
-	n, ok := utils.SafeCast[atypes.RoadHeight](resolved)
-	if !ok {
-		return utils.None[*abevm.EvmBlock](), abevm.ErrPruned
-	}
+	n := atypes.RoadHeight(resolved)
 	block, err := r.data.RoadBlock(ctx, n)
 	if err != nil {
 		// The active lower bound lives in the block store's prune watermark.
@@ -42,20 +43,20 @@ func (r *GigaRouterCommon) BlockByNumber(ctx context.Context, height utils.Optio
 
 // HighestFinalizedBlock returns the highest block this node holds a CommitQC for, or 0 when it holds
 // none. The node holds CommitQCs only a bounded number of blocks past the ones it has executed.
-func (r *GigaRouterCommon) HighestFinalizedBlock() int64 {
+func (r *GigaRouterCommon) HighestFinalizedBlock() abevm.EvmHeight {
 	next := r.data.NextQC()
 	if next == 0 {
 		return 0
 	}
-	return utils.Clamp[int64](next - 1)
+	return abevm.EvmHeight(min(next-1, math.MaxInt64))
 }
 
 // EvmWaitForBlock waits for a queryable block at height.
-func (r *GigaRouterCommon) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
-	if _, ok := utils.SafeCast[atypes.RoadHeight](height); !ok {
+func (r *GigaRouterCommon) EvmWaitForBlock(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
+	if height > math.MaxInt64 {
 		return nil, abevm.ErrPruned
 	}
-	if _, err := r.cfg.App.EvmBlockNumber().Wait(ctx, func(latest int64) bool { return latest >= height }); err != nil {
+	if _, err := r.cfg.App.EvmBlockNumber().Wait(ctx, func(latest abevm.EvmHeight) bool { return latest >= height }); err != nil {
 		return nil, err
 	}
 	found, err := r.BlockByNumber(ctx, utils.Some(height))
@@ -85,10 +86,7 @@ func (r *GigaRouterCommon) BlockByHash(ctx context.Context, hash common.Hash) (u
 // evmBlock returns block with its receipt-backed transactions in execution order.
 func (r *GigaRouterCommon) evmBlock(block *atypes.RoadBlock) (utils.Option[*abevm.EvmBlock], error) {
 	header := block.Header()
-	height, ok := utils.SafeCast[int64](header.Height())
-	if !ok {
-		return utils.None[*abevm.EvmBlock](), fmt.Errorf("invalid block height %d", header.Height())
-	}
+	height := abevm.EvmHeight(header.Height())
 	found, err := r.cfg.App.EvmBlockTxHashes(height)
 	if err != nil {
 		return utils.None[*abevm.EvmBlock](), err
@@ -114,8 +112,8 @@ func (r *GigaRouterCommon) evmBlock(block *atypes.RoadBlock) (utils.Option[*abev
 	return utils.Some(&abevm.EvmBlock{
 		Hash:       common.Hash(header.Hash()),
 		ParentHash: common.Hash(header.ParentHash().Or(atypes.RoadBlockHeaderHash{})),
-		Height:     header.Height(),
-		Time:       header.Timestamp(),
+		Height:     height,
+		Timestamp:  header.Timestamp(),
 		Txs:        txs,
 	}), nil
 }

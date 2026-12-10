@@ -6,6 +6,10 @@ import (
 	"math"
 	"math/big"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -39,7 +43,7 @@ type validator struct {
 	ranked            bool
 	tokens            *big.Int
 	delegatorShares   *big.Int
-	unbondingHeight   uint64
+	unbondingHeight   abevm.EvmHeight
 	unbondingTime     uint64
 	minSelfDelegation *big.Int
 }
@@ -141,7 +145,7 @@ func (s store) validator(op common.Address) (validator, bool) {
 		ranked:            !s.Bool(at(base, validatorUnranked), validatorUnranked.offset),
 		tokens:            s.Uint256(at(base, validatorTokens)),
 		delegatorShares:   s.Uint256(at(base, validatorDelegatorShares)),
-		unbondingHeight:   s.Uint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset),
+		unbondingHeight:   abevm.EvmHeight(s.Uint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset)),
 		unbondingTime:     s.Uint64(at(base, validatorUnbondingTime), validatorUnbondingTime.offset),
 		minSelfDelegation: s.Uint256(at(base, validatorMinSelfDelegation)),
 	}, true
@@ -155,7 +159,7 @@ func (s store) setValidator(op common.Address, v validator) {
 	s.SetBool(at(base, validatorUnranked), validatorUnranked.offset, !v.ranked)
 	s.SetUint256(at(base, validatorTokens), v.tokens)
 	s.SetUint256(at(base, validatorDelegatorShares), v.delegatorShares)
-	s.SetUint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset, v.unbondingHeight)
+	s.SetUint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset, uint64(v.unbondingHeight))
 	s.SetUint64(at(base, validatorUnbondingTime), validatorUnbondingTime.offset, v.unbondingTime)
 	s.SetUint256(at(base, validatorMinSelfDelegation), v.minSelfDelegation)
 }
@@ -290,12 +294,12 @@ func (s store) setEpochValidators(set []BondedValidator) {
 
 // currentEpoch returns the epoch in progress as of the last EndBlock, or 0
 // before any.
-func (s store) currentEpoch() uint64 {
-	return s.Uint64(solstorage.Slot(slotCurrentEpoch), 0)
+func (s store) currentEpoch() atypes.EpochIndex {
+	return atypes.EpochIndex(s.Uint64(solstorage.Slot(slotCurrentEpoch), 0))
 }
 
-func (s store) setCurrentEpoch(epoch uint64) {
-	s.SetUint64(solstorage.Slot(slotCurrentEpoch), 0, epoch)
+func (s store) setCurrentEpoch(epoch atypes.EpochIndex) {
+	s.SetUint64(solstorage.Slot(slotCurrentEpoch), 0, uint64(epoch))
 }
 
 // stagedWork returns the work staged during the current epoch, one unit per
@@ -360,7 +364,7 @@ func (s store) removeDelegation(delegator, op common.Address) {
 
 // unbondingEntry is StakingStorage.UnbondingDelegationEntry.
 type unbondingEntry struct {
-	creationHeight uint64
+	creationHeight abevm.EvmHeight
 	completionTime uint64
 	initialBalance *big.Int
 	balance        *big.Int
@@ -389,7 +393,7 @@ func (s store) unbondingEntries(delegator, op common.Address) ([]unbondingEntry,
 	for i := uint64(0); i < n && !s.State.Failed(); i++ {
 		e := solstorage.Offset(data, i*unbondingEntrySlots)
 		out = append(out, unbondingEntry{
-			creationHeight: s.Uint64(at(e, unbondingEntryCreationHeight), unbondingEntryCreationHeight.offset),
+			creationHeight: abevm.EvmHeight(s.Uint64(at(e, unbondingEntryCreationHeight), unbondingEntryCreationHeight.offset)),
 			completionTime: s.Uint64(at(e, unbondingEntryCompletionTime), unbondingEntryCompletionTime.offset),
 			initialBalance: s.Uint256(at(e, unbondingEntryInitialBalance)),
 			balance:        s.Uint256(at(e, unbondingEntryBalance)),
@@ -424,7 +428,7 @@ func (s store) appendUnbondingEntry(delegator, op common.Address, entry unbondin
 
 func (s store) setUnbondingEntry(e common.Hash, entry unbondingEntry) {
 	s.SetWord(at(e, unbondingEntryCreationHeight), common.Hash{})
-	s.SetUint64(at(e, unbondingEntryCreationHeight), unbondingEntryCreationHeight.offset, entry.creationHeight)
+	s.SetUint64(at(e, unbondingEntryCreationHeight), unbondingEntryCreationHeight.offset, uint64(entry.creationHeight))
 	s.SetUint64(at(e, unbondingEntryCompletionTime), unbondingEntryCompletionTime.offset, entry.completionTime)
 	s.SetUint256(at(e, unbondingEntryInitialBalance), entry.initialBalance)
 	s.SetUint256(at(e, unbondingEntryBalance), entry.balance)
@@ -495,7 +499,7 @@ func (s store) stagedQueue() queue {
 
 // stagedOperation is StakingStorage.StagedOperation.
 type stagedOperation struct {
-	epoch        uint64
+	epoch        atypes.EpochIndex
 	kind         uint8
 	delegator    common.Address
 	validator    common.Address
@@ -506,7 +510,7 @@ type stagedOperation struct {
 // stagedOperationAt returns the staged operation at queue entry e.
 func (s store) stagedOperationAt(e common.Hash) stagedOperation {
 	return stagedOperation{
-		epoch:        s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset),
+		epoch:        atypes.EpochIndex(s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset)),
 		kind:         s.Uint8(at(e, stagedOperationKind), stagedOperationKind.offset),
 		delegator:    s.AddressAt(at(e, stagedOperationDelegator), stagedOperationDelegator.offset),
 		validator:    s.AddressAt(at(e, stagedOperationValidator), stagedOperationValidator.offset),

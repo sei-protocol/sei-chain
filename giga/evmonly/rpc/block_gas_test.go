@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -53,17 +52,17 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 					TxHashHex: tx2.Hash().Hex(), BlockNumber: tc.lastHeight, TransactionIndex: 1, GasUsed: 22_500, CumulativeGasUsed: 43_500,
 				}})
 			}
-			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
+			require.NoError(t, store.SetReceipts(t.Context(), 9, utils.None[*big.Int](), records))
 			trailing := raw2
 			if tc.replayFirst {
 				trailing = raw1
 			}
 			blockHash := common.HexToHash("0x9")
 			block := &abevm.EvmBlock{
-				Hash:   blockHash,
-				Height: 9,
-				Time:   time.Unix(1_700_000_000, 0),
-				Txs:    []abevm.RawTx{raw1, raw2, trailing},
+				Hash:      blockHash,
+				Height:    9,
+				Timestamp: time.Unix(1_700_000_000, 0),
+				Txs:       []abevm.RawTx{raw1, raw2, trailing},
 			}
 
 			backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -100,14 +99,14 @@ func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
 	require.NoError(t, memory.SetLatestVersion(9))
 	store := stubBlockReceiptsStore{
 		GigaReceiptStore: memory,
-		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+		blockReceipts: func(abevm.EvmHeight) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 			return utils.None[[]receipttypes.ReceiptRecord](), readErr
 		},
 	}
 	block := &abevm.EvmBlock{
-		Height: 9,
-		Time:   time.Unix(1_700_000_000, 0),
-		Txs:    []abevm.RawTx{raw, trailing},
+		Height:    9,
+		Timestamp: time.Unix(1_700_000_000, 0),
+		Txs:       []abevm.RawTx{raw, trailing},
 	}
 
 	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -136,9 +135,9 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			store := &countingReceiptStore{GigaReceiptStore: memory}
 			_, raw := testSignedTransaction(t)
 			block := &abevm.EvmBlock{
-				Height: 9,
-				Time:   time.Unix(1_700_000_000, 0),
-				Txs:    make([]abevm.RawTx, 100),
+				Height:    9,
+				Timestamp: time.Unix(1_700_000_000, 0),
+				Txs:       make([]abevm.RawTx, 100),
 			}
 
 			for i := range block.Txs {

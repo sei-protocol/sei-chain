@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -213,10 +215,10 @@ func verifyBUDGoldenStateProof(
 	}
 
 	require.Equal(t, recorded.Key, hex.EncodeToString(stateProof.Key()), "state proof %d key", index)
-	require.Equal(t, recorded.ChainID, strconv.FormatUint(stateProof.ChainID(), 10), "state proof %d", index)
-	require.Equal(t, recorded.StartHeight, strconv.FormatUint(stateProof.StartHeight(), 10),
+	require.Equal(t, recorded.ChainID, strconv.FormatUint(uint64(stateProof.ChainID()), 10), "state proof %d", index)
+	require.Equal(t, recorded.StartHeight, strconv.FormatUint(uint64(stateProof.StartHeight()), 10),
 		"state proof %d", index)
-	require.Equal(t, recorded.EndHeight, strconv.FormatUint(stateProof.EndHeight(), 10), "state proof %d", index)
+	require.Equal(t, recorded.EndHeight, strconv.FormatUint(uint64(stateProof.EndHeight()), 10), "state proof %d", index)
 	appHash := stateProof.AppHash()
 	require.Equal(t, recorded.AppHash, hex.EncodeToString(appHash[:]), "state proof %d app hash", index)
 
@@ -243,7 +245,7 @@ func requireBUDGoldenValueAt(
 	// The state proof to ask.
 	stateProof *BUDStateProof,
 	// The height to ask about.
-	height uint64,
+	height abevm.EvmHeight,
 	// The value the state proof must give.
 	want []byte,
 ) {
@@ -276,9 +278,9 @@ func newBUDGoldenStateProof(t *testing.T, stateProof *BUDStateProof) budGoldenSt
 	return budGoldenStateProof{
 		Proof:       hex.EncodeToString(mustSerializeBUDStateProof(t, stateProof)),
 		Key:         hex.EncodeToString(stateProof.Key()),
-		ChainID:     strconv.FormatUint(stateProof.ChainID(), 10),
-		StartHeight: strconv.FormatUint(stateProof.StartHeight(), 10),
-		EndHeight:   strconv.FormatUint(stateProof.EndHeight(), 10),
+		ChainID:     strconv.FormatUint(uint64(stateProof.ChainID()), 10),
+		StartHeight: strconv.FormatUint(uint64(stateProof.StartHeight()), 10),
+		EndHeight:   strconv.FormatUint(uint64(stateProof.EndHeight()), 10),
 		AppHash:     hex.EncodeToString(appHash[:]),
 		StartValue:  hex.EncodeToString(startValue),
 		EndValue:    hex.EncodeToString(endValue),
@@ -296,7 +298,7 @@ func decodeBUDGoldenBudlet(t *testing.T, recordIndex int, budletIndex int, recor
 	notModifiedSince, err := strconv.ParseUint(recorded.NotModifiedSince, 10, 64)
 	require.NoError(t, err, "record %d budlet %d not-modified-since height", recordIndex, budletIndex)
 
-	budlet, err := NewBudlet(key, value, previousValue, notModifiedSince)
+	budlet, err := NewBudlet(key, value, previousValue, abevm.EvmHeight(notModifiedSince))
 	require.NoError(t, err, "record %d budlet %d", recordIndex, budletIndex)
 	return budlet
 }
@@ -363,7 +365,7 @@ func newBUDGoldenRecord(t *testing.T, budlets []*Budlet) budGoldenRecord {
 			Key:              hex.EncodeToString(budlet.Key()),
 			Value:            hex.EncodeToString(budlet.Value()),
 			PreviousValue:    hex.EncodeToString(budlet.PreviousValue()),
-			NotModifiedSince: strconv.FormatUint(budlet.NotModifiedSince(), 10),
+			NotModifiedSince: strconv.FormatUint(uint64(budlet.NotModifiedSince()), 10),
 		})
 		proof := mustNewBUDProof(t, budlets, budlet.Key())
 		record.Proofs = append(record.Proofs, hex.EncodeToString(proof.Serialize()))

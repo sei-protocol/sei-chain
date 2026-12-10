@@ -2,7 +2,8 @@ package rpc
 
 import (
 	"context"
-	"math/big"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
@@ -32,7 +33,7 @@ func (api *callAPI) CreateAccessList(ctx context.Context, args export.Transactio
 		return nil, err
 	}
 	baseFee := api.backend.EvmBaseFee()
-	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
+	chainID := api.backend.EvmChainID().ToBig()
 	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}
@@ -49,7 +50,7 @@ func (api *callAPI) CreateAccessList(ctx context.Context, args export.Transactio
 
 // createAccessList builds msg's access list against the latest committed state, or else against
 // the state after the block at height.
-func (api *callAPI) createAccessList(ctx context.Context, msg *core.Message, height int64, latest bool) (ethtypes.AccessList, *core.ExecutionResult, error) {
+func (api *callAPI) createAccessList(ctx context.Context, msg *core.Message, height abevm.EvmHeight, latest bool) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	if latest {
 		return api.backend.EvmCreateAccessList(ctx, msg)
 	}

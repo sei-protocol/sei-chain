@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,8 +58,8 @@ func TestConstructorAndGetters(t *testing.T) {
 	ahd := goldenData()
 
 	require.Equal(t, uint8(1), ahd.Version())
-	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
-	require.Equal(t, uint64(0x0102030405060708), ahd.BlockHeight())
+	require.Equal(t, abevm.ChainID(0x1112131415161718), ahd.ChainID())
+	require.Equal(t, abevm.EvmHeight(0x0102030405060708), ahd.BlockHeight())
 	require.Equal(t, filledHash(0xa1), ahd.BlockHash())
 	require.Equal(t, filledHash(0xb2), ahd.StateHash())
 	require.Equal(t, BUDHash(filledHash(0xc3)), ahd.BUDHash())
@@ -172,8 +174,8 @@ func TestZeroAppHashData(t *testing.T) {
 	ahd := NewZeroAppHashData(0x1112131415161718, 5)
 
 	require.Equal(t, uint8(1), ahd.Version())
-	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
-	require.Equal(t, uint64(4), ahd.BlockHeight())
+	require.Equal(t, abevm.ChainID(0x1112131415161718), ahd.ChainID())
+	require.Equal(t, abevm.EvmHeight(4), ahd.BlockHeight())
 	require.Equal(t, [32]byte{}, ahd.BlockHash())
 	require.Equal(t, [32]byte{}, ahd.StateHash())
 	require.Equal(t, BUDHash{}, ahd.BUDHash())
@@ -192,8 +194,8 @@ func TestRestoreAnchorAppHashData(t *testing.T) {
 
 	require.True(t, ahd.IsRestoreAnchor())
 	require.Equal(t, uint8(1), ahd.Version())
-	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
-	require.Equal(t, uint64(42), ahd.BlockHeight())
+	require.Equal(t, abevm.ChainID(0x1112131415161718), ahd.ChainID())
+	require.Equal(t, abevm.EvmHeight(42), ahd.BlockHeight())
 	require.Equal(t, appHash, ahd.AppHash())
 	require.Equal(t, [32]byte{}, ahd.BlockHash())
 	require.Equal(t, [32]byte{}, ahd.StateHash())

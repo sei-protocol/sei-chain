@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // Budlet is the 4-tuple (key, value, previous value, not-modified-since height) for one key a block modified: a
@@ -20,7 +22,7 @@ type Budlet struct {
 	previousValue []byte
 
 	// The inclusive lower bound of the heights at which this budlet proves the key held previousValue.
-	notModifiedSince uint64
+	notModifiedSince abevm.EvmHeight
 }
 
 // NewBudlet returns the budlet for one key a block modified, or an error if a parameter is out of bounds.
@@ -36,7 +38,7 @@ func NewBudlet(
 	previousValue []byte,
 	// The inclusive lower bound of the heights at which this budlet proves the key held previousValue. Must be
 	// below the block's height.
-	notModifiedSince uint64,
+	notModifiedSince abevm.EvmHeight,
 ) (*Budlet, error) {
 	budlet := &Budlet{key: key, value: value, previousValue: previousValue, notModifiedSince: notModifiedSince}
 	if err := budlet.validate(); err != nil {
@@ -80,7 +82,7 @@ func (b *Budlet) PreviousValue() []byte {
 
 // NotModifiedSince returns the inclusive lower bound of the heights at which the budlet proves the key held
 // PreviousValue().
-func (b *Budlet) NotModifiedSince() uint64 {
+func (b *Budlet) NotModifiedSince() abevm.EvmHeight {
 	return b.notModifiedSince
 }
 
@@ -103,7 +105,7 @@ func (b *Budlet) appendSerialized(
 	dst = appendBudletField(dst, b.key)
 	dst = appendBudletField(dst, b.value)
 	dst = appendBudletField(dst, b.previousValue)
-	return binary.BigEndian.AppendUint64(dst, b.notModifiedSince)
+	return binary.BigEndian.AppendUint64(dst, uint64(b.notModifiedSince))
 }
 
 // appendBudletField appends the serialization of a budlet's key, value, or previous value: its length, then its
@@ -140,7 +142,7 @@ func readBudlet(
 	if len(data) < 8 {
 		return nil, nil, fmt.Errorf("serialized budlet ends before its not-modified-since height")
 	}
-	notModifiedSince := binary.BigEndian.Uint64(data)
+	notModifiedSince := abevm.EvmHeight(binary.BigEndian.Uint64(data))
 	rest := data[8:]
 
 	budlet, err := NewBudlet(key, value, previousValue, notModifiedSince)

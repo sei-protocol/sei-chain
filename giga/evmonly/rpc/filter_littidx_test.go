@@ -6,14 +6,15 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 
-	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
-	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
-
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
+
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -22,9 +23,7 @@ import (
 // backend and checks that eth_getLogs reports the same logIndex as
 // eth_getTransactionReceipt does for the same log.
 func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
-	storeKey := storetypes.NewKVStoreKey("evm")
-	tkey := storetypes.NewTransientStoreKey("evm_transient")
-	ctx := testutil.DefaultContext(storeKey, tkey)
+	ctx := t.Context()
 	cfg := dbconfig.DefaultReceiptStoreConfig()
 	cfg.Backend = "littidx"
 	cfg.DBDirectory = t.TempDir()
@@ -58,10 +57,10 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 		stored(2, log(filterContractA, 3, filterTopicX)),
 	}
 	for h := int64(1); h < height; h++ {
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(h), nil))
+		require.NoError(t, store.SetReceipts(ctx, abevm.EvmHeight(h), tmutils.None[*big.Int](), nil))
 	}
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(height), records))
-	require.Equal(t, int64(height), store.LatestVersion())
+	require.NoError(t, store.SetReceipts(ctx, abevm.EvmHeight(height), tmutils.None[*big.Int](), records))
+	require.Equal(t, abevm.EvmHeight(height), store.LatestVersion())
 
 	api := &filterAPI{backend: filterFixtureBackend(t, height), store: store}
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{

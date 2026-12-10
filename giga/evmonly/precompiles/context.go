@@ -7,6 +7,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -84,7 +86,7 @@ type GasMeter interface {
 
 // BlockContext is the block data custom precompiles may read.
 type BlockContext struct {
-	Number      uint64
+	Number      abevm.EvmHeight
 	UnixNano    uint64 // block time in Unix nanoseconds
 	ChainID     *big.Int
 	BaseFee     *big.Int
@@ -97,10 +99,10 @@ type BlockContext struct {
 	Replay bool
 	// Epoch is the consensus epoch this block is in, when the app knows it.
 	// Only BeginBlock and EndBlock are given it.
-	Epoch utils.Option[uint64]
+	Epoch utils.Option[atypes.EpochIndex]
 	// ClosingEpoch is the consensus epoch this block is the last block of, if
 	// it is one.
-	ClosingEpoch utils.Option[uint64]
+	ClosingEpoch utils.Option[atypes.EpochIndex]
 }
 
 // State is the precompile-facing state API. Implementations must make these
