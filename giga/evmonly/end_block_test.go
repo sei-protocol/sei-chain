@@ -282,15 +282,6 @@ func TestEndBlockerSeesThePreviousBlockBeforeItsCommitLands(t *testing.T) {
 	require.Empty(t, want)
 }
 
-// fundedState answers for every address absent from the store with a balance
-// and nothing else, as the EVM-only application's fallback does.
-type fundedState struct{}
-
-func (fundedState) GetBalance(common.Address) *big.Int               { return big.NewInt(behaviorSenderFunds) }
-func (fundedState) GetNonce(common.Address) uint64                   { return 0 }
-func (fundedState) GetCode(common.Address) []byte                    { return nil }
-func (fundedState) GetState(common.Address, common.Hash) common.Hash { return common.Hash{} }
-
 // flatKVStateDB serves a flatkv store as the executor's store, with no history.
 type flatKVStateDB struct {
 	*flatkv.CommitStore
@@ -319,7 +310,7 @@ func TestEndBlockerStorageReadsBackFromFlatKV(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.NoError(t, store.LoadLatest())
 	executor := NewExecutor(Config{CustomPrecompiles: recorderRegistry(endBlockRecorder{address: firstEndBlocker})},
-		withTestStores(flatKVStateDB{store, cfg}, NewMemoryReceiptStore()), WithMissingAccountState(fundedState{}))
+		withTestStores(flatKVStateDB{store, cfg}, NewMemoryReceiptStore()))
 	t.Cleanup(executor.Close)
 
 	block := blockContext(big.NewInt(testChainID))

@@ -63,6 +63,9 @@ func validAutobahnFileConfig() AutobahnFileConfig {
 		MaxTxsPerBlock: 1,
 		DialInterval:   jsonutil.Duration(time.Second),
 		EVMChainID:     713700,
+		EVMAlloc: map[common.Address]EVMGenesisAccount{
+			common.HexToAddress("0xa1"): {Balance: utils.Some(hexutil.U256(*uint256.NewInt(1)))},
+		},
 
 		PersistentStateDir: "autobahn",
 	}
@@ -325,18 +328,14 @@ func TestAutobahnFileConfig_EVMStakingJSON(t *testing.T) {
 }
 
 func TestAutobahnFileConfig_EVMAllocJSON(t *testing.T) {
-	plain := validAutobahnFileConfig()
-	require.False(t, plain.EVMGenesisAlloc().IsPresent())
-	encoded, err := json.Marshal(plain)
-	require.NoError(t, err)
-	require.NotContains(t, string(encoded), "evm_alloc")
+	fc := validAutobahnFileConfig()
+	fc.EVMAlloc = nil
+	require.Error(t, fc.Validate(), "evm_alloc is required")
 
 	addr := common.HexToAddress("0xa1")
 	var got AutobahnFileConfig
 	require.NoError(t, json.Unmarshal([]byte(`{"evm_alloc":{"`+addr.Hex()+`":"0xde0b6b3a7640000"}}`), &got))
-	alloc, ok := got.EVMGenesisAlloc().Get()
-	require.True(t, ok)
-	require.Equal(t, map[common.Address]evmonly.GenesisAccount{addr: {Balance: uint256.NewInt(1_000_000_000_000_000_000)}}, alloc)
+	require.Equal(t, map[common.Address]evmonly.GenesisAccount{addr: {Balance: uint256.NewInt(1_000_000_000_000_000_000)}}, got.EVMGenesisAlloc())
 
 	for _, balance := range []string{`"-0x1"`, `"0x1` + strings.Repeat("0", 64) + `"`, `1`} {
 		require.Error(t, json.Unmarshal([]byte(`{"evm_alloc":{"`+addr.Hex()+`":`+balance+`}}`), &got), balance)
@@ -365,8 +364,7 @@ func TestAutobahnFileConfig_EVMAllocAccountObjects(t *testing.T) {
 		"`+addr.Hex()+`":{"balance":"0x3e8"},
 		"`+contract.Hex()+`":{"nonce":"0x2","code":"0x6000f3","storage":{"`+slot.Hex()+`":"`+common.BigToHash(big.NewInt(1)).Hex()+`"}}
 	}}`), &got))
-	alloc, ok := got.EVMAlloc.Get()
-	require.True(t, ok)
+	alloc := got.EVMAlloc
 	require.Equal(t, map[common.Address]EVMGenesisAccount{
 		addr: {Balance: utils.Some(hexutil.U256(*uint256.NewInt(1_000)))},
 		contract: {

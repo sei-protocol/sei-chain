@@ -47,7 +47,6 @@ type Executor struct {
 	// blockEncoderReadsStore is false only for an encoder registered as
 	// store-independent, which lets encoding overlap the previous commit.
 	blockEncoderReadsStore bool
-	missingState           StateReader
 	genesis                genesisAlloc
 	closed                 atomic.Bool
 
@@ -80,19 +79,9 @@ func WithResultSink(sink ResultSink) Option {
 	}
 }
 
-// WithMissingAccountState supplies the balance, nonce and code of accounts
-// absent from the persistent state snapshot. Storage is always read from the
-// snapshot.
-func WithMissingAccountState(state StateReader) Option {
-	return func(e *Executor) {
-		e.missingState = state
-	}
-}
-
 // WithGenesisAlloc sets up each account in alloc, and every protocol account,
 // at the start of block height, the chain's initial height. NewExecutor panics
-// if alloc sets a protocol account, or credits a balance and is combined with
-// WithMissingAccountState, whose balances it would be credited on top of.
+// if alloc sets a protocol account.
 func WithGenesisAlloc(height uint64, alloc map[common.Address]GenesisAccount) Option {
 	return func(e *Executor) {
 		e.genesis = newGenesisAlloc(height, alloc)
@@ -135,9 +124,6 @@ func NewExecutor(cfg Config, opts ...Option) *Executor {
 	}
 	for _, opt := range opts {
 		opt(e)
-	}
-	if e.genesis.creditsBalance() && e.missingState != nil {
-		panic("a genesis alloc that credits a balance cannot be combined with a missing account state")
 	}
 	for addr := range ProtocolAccounts() {
 		if _, ok := e.customContracts[addr]; ok {

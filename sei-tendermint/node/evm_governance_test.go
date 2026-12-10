@@ -49,8 +49,10 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 	_, ok = r.Get(staking.Address)
 	require.False(t, ok, "no evm_staking, no staking")
 
+	fc.EVMAlloc = map[common.Address]config.EVMGenesisAccount{}
 	for i, operator := range []common.Address{common.HexToAddress("0xb1"), common.HexToAddress("0xb2")} {
 		fc.Validators[i].EVMStake = utils.Some(config.EVMGenesisStake{Operator: operator, SelfDelegation: seiAmount(1), MinSelfDelegation: seiAmount(1)})
+		fc.EVMAlloc[operator] = stakingTestAccount(sei(1))
 	}
 	fc.EVMStaking = utils.Some(config.EVMStaking{})
 	registry, err = evmOnlyCustomPrecompiles(fc, validators, nil)
@@ -126,6 +128,10 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 				{ValidatorKey: second, EVMStake: utils.Some(config.EVMGenesisStake{Operator: secondOperator, SelfDelegation: seiAmount(20), MinSelfDelegation: seiAmount(1)})},
 			},
 			EVMStaking: utils.Some(config.EVMStaking{}),
+			EVMAlloc: map[common.Address]config.EVMGenesisAccount{
+				firstOperator:  stakingTestAccount(sei(30)),
+				secondOperator: stakingTestAccount(sei(20)),
+			},
 		}
 	}
 	withParams := func(fc *config.AutobahnFileConfig, edit func(*chainparams.Staking)) {
@@ -152,12 +158,8 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 
 	fc := staked()
 	withParams(fc, func(p *chainparams.Staking) { p.UnbondingTime, p.MaxValidators = uint64(time.Hour), 2 })
-	fc.EVMAlloc = utils.Some(map[common.Address]config.EVMGenesisAccount{
-		firstOperator:  stakingTestAccount(sei(30)),
-		secondOperator: stakingTestAccount(sei(20)),
-	})
 	genesis, err = evmOnlyStakingGenesis(fc)
-	require.NoError(t, err, "an alloc that pays every self-delegation")
+	require.NoError(t, err)
 	require.Equal(t, uint64(time.Hour), genesis.OrPanic("evm_staking is set").Params.UnbondingTime)
 
 	for name, tc := range map[string]struct {
@@ -178,13 +180,13 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 			withParams(fc, func(p *chainparams.Staking) { p.MaxValidators = 1 })
 		}, "more genesis validators than max_validators bonds"},
 		"alloc short of a self-delegation": {func(fc *config.AutobahnFileConfig) {
-			fc.EVMAlloc = utils.Some(map[common.Address]config.EVMGenesisAccount{
+			fc.EVMAlloc = map[common.Address]config.EVMGenesisAccount{
 				firstOperator:  stakingTestAccount(sei(30)),
 				secondOperator: stakingTestAccount(new(big.Int).Sub(sei(20), big.NewInt(1))),
-			})
+			}
 		}, "less than its self_delegation"},
 		"operator missing from alloc": {func(fc *config.AutobahnFileConfig) {
-			fc.EVMAlloc = utils.Some(map[common.Address]config.EVMGenesisAccount{firstOperator: stakingTestAccount(sei(30))})
+			fc.EVMAlloc = map[common.Address]config.EVMGenesisAccount{firstOperator: stakingTestAccount(sei(30))}
 		}, "less than its self_delegation"},
 	} {
 		t.Run(name, func(t *testing.T) {

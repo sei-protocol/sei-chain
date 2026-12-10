@@ -259,34 +259,28 @@ type AutobahnFileConfig struct {
 	// validator's evm_stake. Like evm_governance, this section and every
 	// evm_stake must be identical on every node.
 	EVMStaking utils.Option[EVMStaking] `json:"evm_staking,omitzero"`
-	// EVMAlloc, when set, is each listed EVM account's balance, nonce, code and
-	// storage at the chain's initial height, and every other account starts
-	// empty. Absent ⇒ every account the state holds nothing for has 2^200 wei.
-	// Set it only in a new chain's genesis and identically on every node; a
-	// node refuses to resume a chain that started with any other alloc, or
-	// without one.
-	EVMAlloc utils.Option[map[common.Address]EVMGenesisAccount] `json:"evm_alloc,omitzero"`
+	// EVMAlloc is each listed EVM account's balance, nonce, code and storage
+	// at the chain's initial height, and every other account starts empty.
+	// Required, and identical on every node; a node refuses to resume a chain
+	// that started with any other alloc, or without one.
+	EVMAlloc map[common.Address]EVMGenesisAccount `json:"evm_alloc"`
 	// EVMChainID is the EIP-155 chain ID the EVM-only executor signs and
 	// serves. Required, and identical on every node; a node refuses to resume
 	// a chain that ran on any other ID.
 	EVMChainID uint64 `json:"evm_chain_id"`
 }
 
-// EVMGenesisAlloc returns the accounts EVMAlloc sets, or None when it is absent.
-func (fc *AutobahnFileConfig) EVMGenesisAlloc() utils.Option[map[common.Address]evmonly.GenesisAccount] {
-	alloc, ok := fc.EVMAlloc.Get()
-	if !ok {
-		return utils.None[map[common.Address]evmonly.GenesisAccount]()
-	}
-	accounts := make(map[common.Address]evmonly.GenesisAccount, len(alloc))
-	for addr, account := range alloc {
+// EVMGenesisAlloc returns the accounts EVMAlloc sets.
+func (fc *AutobahnFileConfig) EVMGenesisAlloc() map[common.Address]evmonly.GenesisAccount {
+	accounts := make(map[common.Address]evmonly.GenesisAccount, len(fc.EVMAlloc))
+	for addr, account := range fc.EVMAlloc {
 		genesis := evmonly.GenesisAccount{Nonce: uint64(account.Nonce), Code: account.Code, Storage: account.Storage}
 		if balance, ok := account.Balance.Get(); ok {
 			genesis.Balance = new(uint256.Int).Set((*uint256.Int)(&balance))
 		}
 		accounts[addr] = genesis
 	}
-	return utils.Some(accounts)
+	return accounts
 }
 
 // EVMGenesisAccount is an evm_alloc entry: an account's balance, nonce, code
@@ -350,6 +344,9 @@ func (fc *AutobahnFileConfig) Validate() error {
 	}
 	if fc.EVMChainID == 0 {
 		return errors.New("evm_chain_id must be set")
+	}
+	if len(fc.EVMAlloc) == 0 {
+		return errors.New("evm_alloc must be set")
 	}
 	if err := fc.validateEVMGovernance(); err != nil {
 		return fmt.Errorf("evm_governance: %w", err)

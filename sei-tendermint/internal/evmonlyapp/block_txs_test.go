@@ -38,8 +38,7 @@ import (
 func TestEvmBlockTxHashes(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t)
 	require.Zero(t, app.EvmBlockNumber().Load())
-	key, err := crypto.GenerateKey()
-	require.NoError(t, err)
+	key := fundedEVMOnlyTestKey()
 	first := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)
 	second := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 1)
 	third := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 2)
@@ -103,8 +102,7 @@ func TestFinalizeBlockPreservesOrderedTransactions(t *testing.T) {
 				require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
 				raw := make([]abevm.RawTx, 2)
 				for i := range raw {
-					key, err := crypto.GenerateKey()
-					require.NoError(t, err)
+					key := fundedEVMOnlyTestKey()
 					raw[i] = signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)
 				}
 				slices.SortFunc(raw, func(a, b abevm.RawTx) int {
@@ -157,8 +155,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			ep, err := registry.Epoch(0)
 			require.NoError(t, err)
 
-			key, err := crypto.GenerateKey()
-			require.NoError(t, err)
+			key := fundedEVMOnlyTestKey()
 			first := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)
 			second := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 1)
 			afterGap := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 3)

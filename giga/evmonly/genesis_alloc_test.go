@@ -36,23 +36,10 @@ func TestGenesisAllocCreditsOnlyItsHeight(t *testing.T) {
 	}
 }
 
-func TestGenesisAllocRefusesMissingAccountState(t *testing.T) {
-	alloc := WithGenesisAlloc(1, map[common.Address]GenesisAccount{{1}: {Balance: uint256.NewInt(5)}})
-	require.Panics(t, func() {
-		NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(NewMemoryState()), WithMissingAccountState(NewMemoryState()), alloc)
-	})
-}
-
 func TestGenesisAllocRefusesAProtocolAccount(t *testing.T) {
 	alloc := WithGenesisAlloc(1, map[common.Address]GenesisAccount{params.HistoryStorageAddress: {Balance: uint256.NewInt(5)}})
 	require.Panics(t, func() {
 		NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(NewMemoryState()), alloc)
-	})
-}
-
-func TestGenesisAllocWithoutBalancesAcceptsMissingAccountState(t *testing.T) {
-	require.NotPanics(t, func() {
-		NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(NewMemoryState()), WithMissingAccountState(NewMemoryState()), WithGenesisAlloc(1, nil))
 	})
 }
 

@@ -18,25 +18,9 @@ import (
 // a returned balance or code in place would corrupt the pending state for every other reader.
 type pendingOverlay struct {
 	base StateReader
-	// store answers an unchanged balance for an overlay that stands in for a commit. It is nil for an
-	// overlay of the block's own changes, which serves recorded balances as they are.
-	store storedBalanceReader
 
-	accounts map[common.Address]overlayAccount
+	accounts map[common.Address]AccountState
 	storage  map[storageChangeKey]common.Hash
-}
-
-// overlayAccount is one account the pending block changed. balanceChanged reports
-// whether that block wrote the balance; an unchanged balance is not in the commit.
-type overlayAccount struct {
-	state          AccountState
-	balanceChanged bool
-}
-
-// storedBalanceReader returns the balance the store holds for an address, without a
-// missing-account fallback.
-type storedBalanceReader interface {
-	StoredBalance(common.Address) *big.Int
 }
 
 // newPendingOverlay indexes changes for lookup. It returns base unchanged when there is nothing to
@@ -50,11 +34,11 @@ func newPendingOverlay(base StateReader, changes *StateChangeSet) StateReader {
 }
 
 // indexChanges maps changes' accounts by address and their storage by address and slot.
-func indexChanges(changes *StateChangeSet) (map[common.Address]overlayAccount, map[storageChangeKey]common.Hash) {
-	accounts := make(map[common.Address]overlayAccount, len(changes.Accounts))
+func indexChanges(changes *StateChangeSet) (map[common.Address]AccountState, map[storageChangeKey]common.Hash) {
+	accounts := make(map[common.Address]AccountState, len(changes.Accounts))
 	storage := make(map[storageChangeKey]common.Hash, len(changes.Storage))
 	for _, change := range changes.Accounts {
-		accounts[change.Address] = overlayAccount{state: change.Account, balanceChanged: change.BalanceChanged()}
+		accounts[change.Address] = change.Account
 	}
 	for _, change := range changes.Storage {
 		if change.Delete {
@@ -72,7 +56,7 @@ type pendingIndex struct {
 	changes *StateChangeSet
 	// ready is closed once accounts and storage are built.
 	ready    chan struct{}
-	accounts map[common.Address]overlayAccount
+	accounts map[common.Address]AccountState
 	storage  map[storageChangeKey]common.Hash
 }
 
@@ -93,36 +77,26 @@ func (idx *pendingIndex) overlay(base StateReader) StateReader {
 		return base
 	}
 	<-idx.ready
-	store, _ := base.(storedBalanceReader)
-	return &pendingOverlay{base: base, store: store, accounts: idx.accounts, storage: idx.storage}
+	return &pendingOverlay{base: base, accounts: idx.accounts, storage: idx.storage}
 }
 
 func (o *pendingOverlay) GetBalance(addr common.Address) *big.Int {
 	if account, ok := o.accounts[addr]; ok {
-		return cloneBig(o.accountBalance(addr, account))
+		return cloneBig(account.Balance)
 	}
 	return o.base.GetBalance(addr)
 }
 
-// accountBalance returns the balance a later block reads. A balance the pending block
-// left unchanged is read from the store, which the commit does not write it to.
-func (o *pendingOverlay) accountBalance(addr common.Address, account overlayAccount) *big.Int {
-	if account.balanceChanged || o.store == nil {
-		return account.state.Balance
-	}
-	return o.store.StoredBalance(addr)
-}
-
 func (o *pendingOverlay) GetNonce(addr common.Address) uint64 {
 	if account, ok := o.accounts[addr]; ok {
-		return account.state.Nonce
+		return account.Nonce
 	}
 	return o.base.GetNonce(addr)
 }
 
 func (o *pendingOverlay) GetCode(addr common.Address) []byte {
 	if account, ok := o.accounts[addr]; ok {
-		return cloneBytes(account.state.Code)
+		return cloneBytes(account.Code)
 	}
 	return o.base.GetCode(addr)
 }
@@ -138,11 +112,7 @@ func (o *pendingOverlay) GetState(addr common.Address, key common.Hash) common.H
 // single-row read the view beneath it offers.
 func (o *pendingOverlay) ReadAccount(addr common.Address) (AccountState, common.Hash, bool) {
 	if account, ok := o.accounts[addr]; ok {
-		return AccountState{
-			Balance: cloneBig(o.accountBalance(addr, account)),
-			Nonce:   account.state.Nonce,
-			Code:    cloneBytes(account.state.Code),
-		}, common.Hash{}, true
+		return AccountState{Balance: cloneBig(account.Balance), Nonce: account.Nonce, Code: cloneBytes(account.Code)}, common.Hash{}, true
 	}
 	if reader, ok := o.base.(baseAccountReader); ok {
 		return reader.ReadAccount(addr)

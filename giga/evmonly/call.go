@@ -36,7 +36,7 @@ func (e *Executor) CallAt(ctx context.Context, view gigatypes.EVMStateView, bloc
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	reader := gigaSnapshotStateReader{snapshot: view, missingState: e.missingState}
+	reader := gigaSnapshotStateReader{snapshot: view}
 	evmCtx, err := overrides.BlockContext(EVMBlockContext(blockCtx, reader))
 	if err != nil {
 		return nil, err

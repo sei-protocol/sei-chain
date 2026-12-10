@@ -83,11 +83,10 @@ func TestHistoryStorageGetReturnsAStoredParentHash(t *testing.T) {
 	require.True(t, result.Failed(), "the current block has no stored hash")
 }
 
-func TestHistoryStorageLeavesTheSystemAddressAloneUnderMissingAccountState(t *testing.T) {
+func TestHistoryStorageLeavesAFundedSystemAddressAlone(t *testing.T) {
 	state := NewMemoryState()
-	funded := NewMemoryState()
-	funded.SetBalance(params.SystemAddress, big.NewInt(1_000))
-	executor := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(state), WithMissingAccountState(funded), WithGenesisAlloc(1, nil))
+	state.SetBalance(params.SystemAddress, big.NewInt(1_000))
+	executor := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(state), WithGenesisAlloc(1, nil))
 	executeHistoryBlock(t, executor, state, 1, common.Hash{})
 
 	changes := executeHistoryBlock(t, executor, state, 2, common.Hash{0xee})

@@ -44,8 +44,6 @@ import (
 
 var logger = seilog.NewLogger("tendermint", "internal", "evmonlyapp")
 
-var evmOnlyBaseBalance = new(big.Int).Lsh(big.NewInt(1), 200)
-
 // evmOnlyBalanceLimit is 2^256, the exclusive upper bound on total genesis
 // balance.
 var evmOnlyBalanceLimit = new(big.Int).Lsh(big.NewInt(1), 256)
@@ -61,10 +59,9 @@ type evmOnlyApplication struct {
 	epochRegistry *EpochRegistry
 	// customPrecompiles are the native contracts every executor runs.
 	customPrecompiles utils.Option[precompiles.Registry]
-	// alloc, when set, funds the chain at its initial height, and every
-	// other account starts empty. Without it, every account the store holds
-	// nothing for has evmOnlyBaseBalance.
-	alloc utils.Option[GenesisAlloc]
+	// alloc funds the chain at its initial height, and every other account
+	// starts empty.
+	alloc GenesisAlloc
 	// upgradeInfoPath is where a halt on a due upgrade plan writes
 	// UpgradeInfoFileName.
 	upgradeInfoPath utils.Option[string]
@@ -128,7 +125,7 @@ var _ abevm.Application = (*evmOnlyApplication)(nil)
 // NewEVMOnlyApplication returns the raw-Ethereum application Autobahn runs.
 // Storage owns state, receipts and blocks; execution sizes the executor and
 // prices admission; customPrecompiles are the native contracts the chain runs;
-// alloc, when set, is the chain's genesis accounts. epochRegistry is the registry each block
+// alloc is the chain's genesis accounts. epochRegistry is the registry each block
 // advances; it is opened from storage with OpenEpochRegistry.
 // A block that halts on a due upgrade plan writes UpgradeInfoFileName under
 // homeDir's data directory, when homeDir is set, and prints the halt line to
@@ -140,25 +137,23 @@ func NewEVMOnlyApplication(
 	epochRegistry *EpochRegistry,
 	execution gigaconfig.ExecutionConfig,
 	customPrecompiles utils.Option[precompiles.Registry],
-	alloc utils.Option[GenesisAlloc],
+	alloc GenesisAlloc,
 	homeDir utils.Option[string],
 ) (abevm.Application, error) {
 	if epochRegistry == nil {
 		return nil, errors.New("EVM-only application requires an epoch registry")
 	}
-	if alloc, ok := alloc.Get(); ok {
-		if alloc.InitialHeight <= 0 {
-			return nil, fmt.Errorf("EVM-only genesis alloc initial height must be positive: %d", alloc.InitialHeight)
-		}
-		if !alloc.setsBalance() {
-			return nil, errors.New("EVM-only genesis alloc funds no account")
-		}
-		if addr, ok := alloc.protocolAccount(); ok {
-			return nil, fmt.Errorf("EVM-only genesis alloc sets protocol account %s", addr)
-		}
-		if err := alloc.checkBalanceSum(); err != nil {
-			return nil, err
-		}
+	if alloc.InitialHeight <= 0 {
+		return nil, fmt.Errorf("EVM-only genesis alloc initial height must be positive: %d", alloc.InitialHeight)
+	}
+	if !alloc.setsBalance() {
+		return nil, errors.New("EVM-only genesis alloc funds no account")
+	}
+	if addr, ok := alloc.protocolAccount(); ok {
+		return nil, fmt.Errorf("EVM-only genesis alloc sets protocol account %s", addr)
+	}
+	if err := alloc.checkBalanceSum(); err != nil {
+		return nil, err
 	}
 	chainConfig := *evmonly.DefaultChainConfig()
 	chainConfig.ChainID = new(big.Int).SetUint64(chainID)
@@ -189,8 +184,7 @@ func NewEVMOnlyApplication(
 			return nil, err
 		}
 		for executor := range a.executor.Lock() {
-			// A chain without an alloc resumes past its initial height, so it has nothing to set up.
-			a.installExecutor(executor, a.allocInitialHeight())
+			a.installExecutor(executor)
 		}
 		for state := range a.cursor.Lock() {
 			state.committed = cursor
@@ -199,28 +193,22 @@ func NewEVMOnlyApplication(
 	return a, nil
 }
 
-// installExecutor creates the executor, setting up the chain at initialHeight when given, and
-// publishes it to both the block serializer and the settler. Called with the executor lock held.
-func (a *evmOnlyApplication) installExecutor(slot *utils.Option[*evmonly.Executor], initialHeight utils.Option[int64]) {
-	executor := a.newExecutor(initialHeight)
+// installExecutor creates the executor and publishes it to both the block serializer and the
+// settler. Called with the executor lock held.
+func (a *evmOnlyApplication) installExecutor(slot *utils.Option[*evmonly.Executor]) {
+	executor := a.newExecutor()
 	*slot = utils.Some(executor)
 	a.settler.Store(utils.Some(executor))
 }
 
 // newExecutor returns an executor for the chain that sets up the genesis alloc and the protocol
-// accounts at initialHeight, when given.
-func (a *evmOnlyApplication) newExecutor(initialHeight utils.Option[int64]) *evmonly.Executor {
+// accounts at the alloc's initial height.
+func (a *evmOnlyApplication) newExecutor() *evmonly.Executor {
 	opts := []evmonly.Option{
 		evmonly.WithStorageManager(a.storage),
 		evmonly.WithStoreIndependentBlockChangeSetEncoder(a.encodeCursorChangeSet),
-	}
-	if !a.alloc.IsPresent() {
-		opts = append(opts, evmonly.WithMissingAccountState(evmOnlyFundedState{}))
-	}
-	if height, ok := initialHeight.Get(); ok {
-		accounts := a.alloc.Map(func(g GenesisAlloc) map[common.Address]evmonly.GenesisAccount { return g.Accounts })
-		// NewEVMOnlyApplication and InitChain refuse a height that is not positive.
-		opts = append(opts, evmonly.WithGenesisAlloc(uint64(height), accounts.Or(nil))) //nolint:gosec // G115: positive.
+		// NewEVMOnlyApplication refuses an initial height that is not positive.
+		evmonly.WithGenesisAlloc(uint64(a.alloc.InitialHeight), a.alloc.Accounts), //nolint:gosec // G115: positive.
 	}
 	return evmonly.NewExecutor(evmonly.Config{
 		DisableGasPriceCheck:    true,
@@ -278,8 +266,8 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 		state.pendingBlockUnixNano = block.UnixNano
 		state.pendingPrevRandao = block.PrevRandao
 		changes := append([]gigatypes.MiscChange{next.miscChange(), a.chainIDMiscChange()}, epochChanges...)
-		if alloc, ok := a.alloc.Get(); ok && height == alloc.InitialHeight {
-			changes = append(changes, alloc.miscChange())
+		if height == a.alloc.InitialHeight {
+			changes = append(changes, a.alloc.miscChange())
 		}
 		return changes, nil
 	}
@@ -295,8 +283,8 @@ func (a *evmOnlyApplication) InitChain(req abevm.InitConfig) error {
 	if gasLimit == 0 || gasLimit > math.MaxInt64 {
 		return fmt.Errorf("EVM-only gas limit must be positive and fit in int64: %d", gasLimit)
 	}
-	if alloc, ok := a.alloc.Get(); ok && alloc.InitialHeight != initialHeight {
-		return fmt.Errorf("EVM-only genesis alloc is for initial height %d, not %d", alloc.InitialHeight, req.InitialHeight)
+	if a.alloc.InitialHeight != initialHeight {
+		return fmt.Errorf("EVM-only genesis alloc is for initial height %d, not %d", a.alloc.InitialHeight, req.InitialHeight)
 	}
 	for executor := range a.executor.Lock() {
 		if executor.IsPresent() {
@@ -305,7 +293,7 @@ func (a *evmOnlyApplication) InitChain(req abevm.InitConfig) error {
 		if err := a.seedInitialStateVersion(initialHeight); err != nil {
 			return err
 		}
-		a.installExecutor(executor, utils.Some(initialHeight))
+		a.installExecutor(executor)
 		for state := range a.cursor.Lock() {
 			state.committed = evmOnlyCursor{
 				height:   initialHeight - 1,
@@ -522,8 +510,8 @@ func (a *evmOnlyApplication) checkSenderCanPay(view gigatypes.StateView, tx *eth
 
 // admissionBalance returns sender's balance in view, or its alloc before the alloc's block commits.
 func (a *evmOnlyApplication) admissionBalance(view gigatypes.StateView, sender common.Address) uint256.Int {
-	if alloc, ok := a.alloc.Get(); ok && view.GetBlockHeight() < alloc.InitialHeight {
-		if account, ok := alloc.Accounts[sender]; ok && account.Balance != nil {
+	if view.GetBlockHeight() < a.alloc.InitialHeight {
+		if account, ok := a.alloc.Accounts[sender]; ok && account.Balance != nil {
 			return *account.Balance
 		}
 		return uint256.Int{}
@@ -598,12 +586,8 @@ func (a *evmOnlyApplication) EvmBalance(address common.Address) uint256.Int {
 	return a.balance(snapshot, address)
 }
 
-// balance reads address's balance from view. Without a genesis alloc, an account view holds no state
-// for has evmOnlyBaseBalance.
+// balance reads address's balance from view.
 func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Address) uint256.Int {
-	if !a.alloc.IsPresent() && !view.AccountExists(evmOnlyStoreAddress(address)) {
-		return *uint256.MustFromBig(evmOnlyBaseBalance)
-	}
 	balance := view.GetBalance(evmOnlyStoreAddress(address))
 	return *new(uint256.Int).SetBytes(balance[:])
 }
@@ -750,11 +734,9 @@ func (a *evmOnlyApplication) localStorageAt(address common.Address, key common.H
 }
 
 // archiveServes reports whether the archive serves a state read that failed on this node with err: an
-// archive is configured, the chain has a genesis alloc, and this node no longer holds the height read.
+// archive is configured and this node no longer holds the height read.
 func (a *evmOnlyApplication) archiveServes(err error) bool {
-	// Without a genesis alloc, an account the store holds nothing for has a balance the archive does not
-	// record, so the archive's accounts can differ from this node's.
-	return a.storage.ArchiveReader() != nil && a.alloc.IsPresent() && errors.Is(err, abevm.ErrPruned)
+	return a.storage.ArchiveReader() != nil && errors.Is(err, abevm.ErrPruned)
 }
 
 // archiveError returns err, from reading the state after height from the archive, as callers see it.
@@ -1278,11 +1260,6 @@ type GenesisAlloc struct {
 	Accounts      map[common.Address]evmonly.GenesisAccount
 }
 
-// allocInitialHeight returns the genesis alloc's initial height, or None without an alloc.
-func (a *evmOnlyApplication) allocInitialHeight() utils.Option[int64] {
-	return a.alloc.Map(func(g GenesisAlloc) int64 { return g.InitialHeight })
-}
-
 // protocolAccount returns an account g sets that every chain holds as a
 // protocol account.
 func (g GenesisAlloc) protocolAccount() (common.Address, bool) {
@@ -1390,18 +1367,14 @@ func (g GenesisAlloc) miscChange() gigatypes.MiscChange {
 	}
 }
 
-// checkStartedWithAlloc refuses to resume a chain with an alloc other than the one it started with:
-// adding one would empty every account the chain has not written, and dropping one would give each
-// 2^200 wei.
+// checkStartedWithAlloc refuses to resume a chain that started without a genesis alloc, or with one
+// other than a's.
 func (a *evmOnlyApplication) checkStartedWithAlloc(store gigatypes.LiveStateStore) error {
 	started, found := store.Get(evmOnlyCursorModule, []byte(evmOnlyGenesisAllocKey))
-	alloc, ok := a.alloc.Get()
 	switch {
-	case !ok && found:
-		return errors.New("EVM-only chain started with a genesis alloc, but none is set")
-	case ok && !found:
-		return errors.New("EVM-only chain started without a genesis alloc, but one is set")
-	case ok && !bytes.Equal(started, alloc.digest().Bytes()):
+	case !found:
+		return errors.New("EVM-only chain started without a genesis alloc; reset it onto one in evm_alloc")
+	case !bytes.Equal(started, a.alloc.digest().Bytes()):
 		return errors.New("EVM-only genesis alloc differs from the one the chain started with")
 	}
 	return nil
@@ -1435,12 +1408,3 @@ func (a *evmOnlyApplication) checkStartedWithChainID(store gigatypes.LiveStateSt
 	}
 	return nil
 }
-
-type evmOnlyFundedState struct{}
-
-func (evmOnlyFundedState) GetBalance(common.Address) *big.Int {
-	return new(big.Int).Set(evmOnlyBaseBalance)
-}
-func (evmOnlyFundedState) GetNonce(common.Address) uint64                   { return 0 }
-func (evmOnlyFundedState) GetCode(common.Address) []byte                    { return nil }
-func (evmOnlyFundedState) GetState(common.Address, common.Hash) common.Hash { return common.Hash{} }

@@ -64,7 +64,7 @@ func (e *Executor) EstimateGasAfterCallsAt(ctx context.Context, view gigatypes.E
 	if err := ctx.Err(); err != nil {
 		return 0, nil, err
 	}
-	reader := gigaSnapshotStateReader{snapshot: view, missingState: e.missingState}
+	reader := gigaSnapshotStateReader{snapshot: view}
 	hashes := newBlockHashes(blockCtx, reader)
 	evmCtx, err := overrides.BlockContext(EVMBlockContext(blockCtx, reader))
 	if err != nil {

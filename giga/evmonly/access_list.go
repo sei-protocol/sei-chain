@@ -41,7 +41,7 @@ func (e *Executor) CreateAccessListAt(ctx context.Context, view gigatypes.EVMSta
 	if uint64(len(msg.SetCodeAuthorizations)) > msg.GasLimit/params.CallNewAccountGas {
 		return nil, nil, errors.New("insufficient gas to process all authorizations")
 	}
-	reader := gigaSnapshotStateReader{snapshot: view, missingState: e.missingState}
+	reader := gigaSnapshotStateReader{snapshot: view}
 
 	excluded := e.accessListExclusions(chainConfig, blockCtx, reader, msg)
 	// Each run may touch what the previous list warmed differently, so rerun until the list is stable.

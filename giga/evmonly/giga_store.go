@@ -68,10 +68,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	// The previous block's commit may still be running, and this view cannot see it: a view "never
 	// observes writes made after the view was opened". The overlay supplies exactly that block's
 	// changes, so execution reads the state its predecessor produced without waiting for the write.
-	source := pending.overlay(gigaSnapshotStateReader{
-		snapshot:     snapshot,
-		missingState: e.missingState,
-	})
+	source := pending.overlay(gigaSnapshotStateReader{snapshot: snapshot})
 
 	ordered := req.orderTxs(source)
 
@@ -278,45 +275,29 @@ func (e *Executor) startPipelineCommit(blockNumber int64, misc []gigatypes.MiscC
 }
 
 type gigaSnapshotStateReader struct {
-	snapshot     gigatypes.EVMStateView
-	missingState StateReader
+	snapshot gigatypes.EVMStateView
 }
-
-// A non-zero balance, nonce, or code proves the account exists in the snapshot,
-// so the getters below only pay for the AccountExists probe when the field read
-// back zero and a missingState fallback could change the answer.
 
 func (r gigaSnapshotStateReader) GetBalance(addr common.Address) *big.Int {
 	balance := r.snapshot.GetBalance(addr)
-	if balance == (common.Hash{}) && r.useMissingState(addr) {
-		return cloneBig(r.missingState.GetBalance(addr))
-	}
 	return new(big.Int).SetBytes(balance[:])
 }
 
 func (r gigaSnapshotStateReader) GetNonce(addr common.Address) uint64 {
-	nonce := r.snapshot.GetNonce(addr)
-	if nonce == 0 && r.useMissingState(addr) {
-		return r.missingState.GetNonce(addr)
-	}
-	return nonce
+	return r.snapshot.GetNonce(addr)
 }
 
 func (r gigaSnapshotStateReader) GetCode(addr common.Address) []byte {
-	code := r.snapshot.GetCode(addr)
-	if len(code) == 0 && r.useMissingState(addr) {
-		return cloneBytes(r.missingState.GetCode(addr))
-	}
-	return cloneBytes(code)
+	return cloneBytes(r.snapshot.GetCode(addr))
 }
 
 // ReadAccount returns addr's balance, nonce, code and stored code hash in one row read, and fetches
-// code only for an account that has some. It declines an account the snapshot lacks when
-// missingState must answer for it. Satisfies baseAccountReader.
+// code only for an account that has some. An account the snapshot lacks is empty. Satisfies
+// baseAccountReader.
 func (r gigaSnapshotStateReader) ReadAccount(addr common.Address) (AccountState, common.Hash, bool) {
 	row, exists := r.snapshot.ReadAccount(addr)
 	if !exists {
-		return AccountState{}, common.Hash{}, r.missingState == nil
+		return AccountState{}, common.Hash{}, true
 	}
 	account := AccountState{
 		Balance: new(big.Int).SetBytes(row.Balance[:]),
@@ -332,17 +313,4 @@ func (r gigaSnapshotStateReader) ReadAccount(addr common.Address) (AccountState,
 // GetState reads addr's slot from the snapshot, whether or not addr has an account there.
 func (r gigaSnapshotStateReader) GetState(addr common.Address, key common.Hash) common.Hash {
 	return r.snapshot.GetStorage(addr, key)
-}
-
-// StoredBalance returns addr's balance in the snapshot, 0 when it has no account row.
-func (r gigaSnapshotStateReader) StoredBalance(addr common.Address) *big.Int {
-	balance := r.snapshot.GetBalance(addr)
-	return new(big.Int).SetBytes(balance[:])
-}
-
-// useMissingState reports whether addr's balance, nonce and code must be served
-// from missingState: a fallback is configured and the snapshot holds no account
-// for addr.
-func (r gigaSnapshotStateReader) useMissingState(addr common.Address) bool {
-	return r.missingState != nil && !r.snapshot.AccountExists(addr)
 }

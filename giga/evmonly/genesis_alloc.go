@@ -53,16 +53,6 @@ func (g genesisAlloc) appliesTo(height uint64) bool {
 	return len(g.accounts) > 0 && height == g.height
 }
 
-// creditsBalance reports whether any account has a nonzero Balance.
-func (g genesisAlloc) creditsBalance() bool {
-	for _, account := range g.alloc {
-		if account.Balance != nil && !account.Balance.IsZero() {
-			return true
-		}
-	}
-	return false
-}
-
 // apply credits each account its balance and sets its nonce, code and storage,
 // in address order and each account's storage in key order.
 func (g genesisAlloc) apply(stateDB *nativeStateDB) {

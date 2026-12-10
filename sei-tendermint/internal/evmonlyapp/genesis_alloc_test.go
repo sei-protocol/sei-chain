@@ -39,7 +39,7 @@ func TestEVMOnlyApplicationRefusesAnAllocThatFundsNoAccount(t *testing.T) {
 		openEVMOnlyTestEpochs(t, storage, nil, 1),
 		gigaconfig.DefaultConfig.Execution,
 		utils.None[precompiles.Registry](),
-		utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{{0xc0}: genesisTestContract()}}),
+		GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{{0xc0}: genesisTestContract()}},
 		utils.None[string](),
 	)
 	require.Error(t, err)
@@ -83,7 +83,7 @@ func TestEVMOnlyApplicationChecksGenesisBalanceSum(t *testing.T) {
 				openEVMOnlyTestEpochs(t, storage, nil, 1),
 				gigaconfig.DefaultConfig.Execution,
 				utils.None[precompiles.Registry](),
-				utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: tc.accounts}),
+				GenesisAlloc{InitialHeight: 1, Accounts: tc.accounts},
 				utils.None[string](),
 			)
 			if tc.wantErr {

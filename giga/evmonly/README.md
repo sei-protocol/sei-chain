@@ -108,12 +108,10 @@ app hash and parent hash) in the same `CommitStateChanges` call as the block's
 EVM state, so the two can never disagree on disk.
 
 The FlatKV encoder persists balance, nonce, code, and storage changes, and the
-executor reads them through the current Giga state view. EVM-only Autobahn load
-tests use `WithMissingAccountState(...)` to supply the initial funded state for
-synthetic accounts that have not appeared in FlatKV yet; after their first
-change, subsequent reads come from the persisted account row. The fallback
-answers only for balance, nonce, and code: storage is always read from FlatKV,
+executor reads them through the current Giga state view. An address with no
+account row reads as an empty account, and storage is always read from FlatKV,
 so a slot written at an address with no account row reads back.
+`WithGenesisAlloc(...)` sets up a chain's funded accounts at its initial height.
 
 `MemoryStore` and `MemoryReceiptStore` are non-persistent unit-test doubles.
 `MemoryStore` wraps an immutable `StateReader`, retains committed values in

@@ -68,7 +68,7 @@ func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView,
 func (e *Executor) recordingReader(view gigatypes.EVMStateView) (failedReadRecorder, *failedRead) {
 	reads := &failedRead{}
 	return failedReadRecorder{
-		reader:  gigaSnapshotStateReader{snapshot: view, missingState: e.missingState},
+		reader:  gigaSnapshotStateReader{snapshot: view},
 		failure: reads,
 	}, reads
 }

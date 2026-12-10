@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 
 	"github.com/stretchr/testify/assert"
@@ -72,7 +73,13 @@ func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *con
 		PersistentStateDir: t.TempDir(),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         testEVMChainID,
+		EVMAlloc:           testEVMAlloc(),
 	}
+}
+
+// testEVMAlloc returns an evm_alloc that funds one account with 1 SEI.
+func testEVMAlloc() map[common.Address]config.EVMGenesisAccount {
+	return map[common.Address]config.EVMGenesisAccount{common.HexToAddress("0xa1"): stakingTestAccount(sei(1))}
 }
 
 // testGenesisMaxGas is the gas limit baked into the test genesis doc.
@@ -153,6 +160,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 		PersistentStateDir: "/tmp/autobahn-state",
 		DialInterval:       jsonutil.Duration(5 * time.Second),
 		EVMChainID:         713700,
+		EVMAlloc:           testEVMAlloc(),
 	}
 	cfgFile := writeAutobahnConfig(t, fc)
 

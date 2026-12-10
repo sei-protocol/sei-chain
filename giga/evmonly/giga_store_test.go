@@ -172,7 +172,8 @@ func TestGigaSnapshotStateReader(t *testing.T) {
 	require.Equal(t, byte(0x60), snapshot.code[addr][0])
 }
 
-func TestGigaSnapshotStateReaderMissingStateFallback(t *testing.T) {
+// The reader serves each account as the snapshot holds it, and one the snapshot lacks as empty.
+func TestGigaSnapshotStateReaderServesTheSnapshot(t *testing.T) {
 	present := testAddress(0xb0)
 	nonceOnly := testAddress(0xb1)
 	absent := testAddress(0xb2)
@@ -183,15 +184,7 @@ func TestGigaSnapshotStateReaderMissingStateFallback(t *testing.T) {
 	snapshot.setBalance(present, big.NewInt(5))
 	snapshot.nonces[nonceOnly] = 2
 	snapshot.storage[gigaStorageKey{address: storageOnly, key: slot}] = common.HexToHash("0x42")
-
-	fallback := NewMemoryState()
-	for _, addr := range []common.Address{present, nonceOnly, absent, storageOnly} {
-		fallback.SetBalance(addr, big.NewInt(1000))
-		fallback.SetNonce(addr, 77)
-		fallback.SetCode(addr, []byte{0xfe})
-		fallback.SetState(addr, slot, common.HexToHash("0x99"))
-	}
-	reader := gigaSnapshotStateReader{snapshot: snapshot, missingState: fallback}
+	reader := gigaSnapshotStateReader{snapshot: snapshot}
 
 	require.Equal(t, big.NewInt(5), reader.GetBalance(present))
 	require.Equal(t, uint64(0), reader.GetNonce(present))
@@ -201,18 +194,12 @@ func TestGigaSnapshotStateReaderMissingStateFallback(t *testing.T) {
 	require.Zero(t, reader.GetBalance(nonceOnly).Sign())
 	require.Equal(t, uint64(2), reader.GetNonce(nonceOnly))
 
-	require.Equal(t, big.NewInt(1000), reader.GetBalance(absent))
-	require.Equal(t, uint64(77), reader.GetNonce(absent))
-	require.Equal(t, []byte{0xfe}, reader.GetCode(absent))
-	require.Equal(t, common.Hash{}, reader.GetState(absent, slot), "storage never falls back")
+	require.Zero(t, reader.GetBalance(absent).Sign())
+	require.Equal(t, uint64(0), reader.GetNonce(absent))
+	require.Empty(t, reader.GetCode(absent))
+	require.Equal(t, common.Hash{}, reader.GetState(absent, slot))
 
 	require.Equal(t, common.HexToHash("0x42"), reader.GetState(storageOnly, slot))
-
-	noFallback := gigaSnapshotStateReader{snapshot: snapshot}
-	require.Zero(t, noFallback.GetBalance(absent).Sign())
-	require.Equal(t, uint64(0), noFallback.GetNonce(absent))
-	require.Empty(t, noFallback.GetCode(absent))
-	require.Equal(t, common.Hash{}, noFallback.GetState(absent, slot))
 }
 
 func TestExecutorCommitsGigaStoreStateChanges(t *testing.T) {

@@ -138,12 +138,10 @@ func TestEVMOnlyEstimateGasCustomPrecompile_Behavior(t *testing.T) {
 	t.Run("panic from state reader mid-estimate propagates", func(t *testing.T) {
 		state := NewMemoryState()
 		state.SetBalance(sender, big.NewInt(behaviorSenderFunds))
-		store := NewMemoryStore(state)
-		executor := NewExecutor(cfg,
-			withTestStores(store, NewMemoryReceiptStore()),
-			WithMissingAccountState(panickingStateReader{}))
-
 		target := testAddress(0x7e)
+		store := NewMemoryStore(panickingStateReader{state: state, target: target})
+		executor := NewExecutor(cfg, withTestStores(store, NewMemoryReceiptStore()))
+
 		msg := callMessage(sender, &target)
 		require.PanicsWithValue(t, "behavior: state read panic", func() {
 			_, _, _ = executor.EstimateGas(t.Context(), blockContext(chainID), msg, 0)
@@ -151,11 +149,34 @@ func TestEVMOnlyEstimateGasCustomPrecompile_Behavior(t *testing.T) {
 	})
 }
 
-type panickingStateReader struct{}
+// panickingStateReader serves state, and panics on any read of target.
+type panickingStateReader struct {
+	state  StateReader
+	target common.Address
+}
 
-func (panickingStateReader) GetBalance(common.Address) *big.Int { panic("behavior: state read panic") }
-func (panickingStateReader) GetNonce(common.Address) uint64     { panic("behavior: state read panic") }
-func (panickingStateReader) GetCode(common.Address) []byte      { panic("behavior: state read panic") }
-func (panickingStateReader) GetState(common.Address, common.Hash) common.Hash {
-	panic("behavior: state read panic")
+func (r panickingStateReader) read(addr common.Address) {
+	if addr == r.target {
+		panic("behavior: state read panic")
+	}
+}
+
+func (r panickingStateReader) GetBalance(addr common.Address) *big.Int {
+	r.read(addr)
+	return r.state.GetBalance(addr)
+}
+
+func (r panickingStateReader) GetNonce(addr common.Address) uint64 {
+	r.read(addr)
+	return r.state.GetNonce(addr)
+}
+
+func (r panickingStateReader) GetCode(addr common.Address) []byte {
+	r.read(addr)
+	return r.state.GetCode(addr)
+}
+
+func (r panickingStateReader) GetState(addr common.Address, key common.Hash) common.Hash {
+	r.read(addr)
+	return r.state.GetState(addr, key)
 }

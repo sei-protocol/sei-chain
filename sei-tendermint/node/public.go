@@ -239,14 +239,9 @@ func genesisFirstRoad(genDoc *tmtypes.GenesisDoc) (atypes.RoadHeight, error) {
 	return first, nil
 }
 
-// evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height, or None when it
-// sets none.
-func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisDoc) utils.Option[evmonlyapp.GenesisAlloc] {
-	accounts, ok := fc.EVMGenesisAlloc().Get()
-	if !ok {
-		return utils.None[evmonlyapp.GenesisAlloc]()
-	}
-	return utils.Some(evmonlyapp.GenesisAlloc{InitialHeight: genDoc.InitialHeight, Accounts: accounts})
+// evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height.
+func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisDoc) evmonlyapp.GenesisAlloc {
+	return evmonlyapp.GenesisAlloc{InitialHeight: genDoc.InitialHeight, Accounts: fc.EVMGenesisAlloc()}
 }
 
 func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeights, error) {
@@ -292,8 +287,7 @@ func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.Co
 // evmOnlyStakingGenesis returns the staking genesis evm_staking describes, with
 // each validator staking its evm_stake under its validator_key, or None when
 // evm_staking is absent. It fails when staking's Genesis.Validate refuses that
-// genesis, or when evm_alloc is set and does not pay a validator's
-// self-delegation.
+// genesis, or when evm_alloc does not pay a validator's self-delegation.
 func evmOnlyStakingGenesis(fc *config.AutobahnFileConfig) (utils.Option[staking.Genesis], error) {
 	stakingConfig, ok := fc.EVMStaking.Get()
 	if !ok {
@@ -330,13 +324,10 @@ func evmOnlyStakingGenesis(fc *config.AutobahnFileConfig) (utils.Option[staking.
 	return utils.Some(genesis), nil
 }
 
-// checkEVMAllocPaysSelfDelegations requires, when fc sets evm_alloc, that it
-// gives each validator's operator at least its self-delegation.
+// checkEVMAllocPaysSelfDelegations requires that evm_alloc gives each
+// validator's operator at least its self-delegation.
 func checkEVMAllocPaysSelfDelegations(fc *config.AutobahnFileConfig, validators []staking.GenesisValidator) error {
-	alloc, ok := fc.EVMGenesisAlloc().Get()
-	if !ok {
-		return nil
-	}
+	alloc := fc.EVMGenesisAlloc()
 	for _, v := range validators {
 		balance := new(big.Int)
 		if b := alloc[v.Operator].Balance; b != nil {

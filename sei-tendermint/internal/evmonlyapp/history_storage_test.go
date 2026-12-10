@@ -57,7 +57,7 @@ func TestEVMOnlyApplicationRefusesAnAllocSettingAProtocolAccount(t *testing.T) {
 		openEVMOnlyTestEpochs(t, storage, nil, 1),
 		gigaconfig.DefaultConfig.Execution,
 		utils.None[precompiles.Registry](),
-		utils.Some(alloc),
+		alloc,
 		utils.None[string](),
 	)
 	require.Error(t, err)

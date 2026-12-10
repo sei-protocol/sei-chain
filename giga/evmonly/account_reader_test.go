@@ -45,7 +45,7 @@ func TestSnapshotReaderServesAnAccountFromOneRead(t *testing.T) {
 }
 
 // An absent account is a real answer — zero balance, zero nonce, no code — so the combined read
-// serves it. It declines only when something else has to answer instead.
+// serves it.
 func TestSnapshotReaderServesAnAbsentAccountAsEmpty(t *testing.T) {
 	reading := &countingAccountView{memoryGigaSnapshot: newMemoryGigaSnapshot(7)}
 	reader := gigaSnapshotStateReader{snapshot: reading}
@@ -54,16 +54,6 @@ func TestSnapshotReaderServesAnAbsentAccountAsEmpty(t *testing.T) {
 
 	require.True(t, served)
 	require.Equal(t, AccountState{}, account)
-}
-
-// With a missing-account reader configured, an account the view does not hold is that reader's to
-// answer, so the combined read declines and the caller falls back per field.
-func TestSnapshotReaderDeclinesWhenMissingStateOwnsTheAccount(t *testing.T) {
-	reading := &countingAccountView{memoryGigaSnapshot: newMemoryGigaSnapshot(7)}
-	reader := gigaSnapshotStateReader{snapshot: reading, missingState: NewMemoryState()}
-
-	_, _, served := reader.ReadAccount(testAddress(0xb2))
-	require.False(t, served)
 }
 
 func TestSnapshotReaderFetchesCodeOnlyWhenTheAccountHasSome(t *testing.T) {
