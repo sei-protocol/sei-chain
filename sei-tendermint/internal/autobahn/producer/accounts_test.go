@@ -32,7 +32,7 @@ func TestInsertTx_RefusesTxsTheSenderCannotPayForTogether(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, executingCfg(app), app)
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		mp, err := env.waitForMempool(ctx)
@@ -94,7 +94,7 @@ func TestInsertTx_ChecksNonceAndBalanceInOneState(t *testing.T) {
 		base.SetBalance(addr, 0)
 		return nil
 	}}
-	env := newTestEnv(t, rng, executingCfg(base), app)
+	env := newTestEnvWithParams(t, rng, base.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -120,7 +120,7 @@ func TestInsertTx_HoldsTheNonceOfATxPrunedDuringCheckTx(t *testing.T) {
 	rng := utils.TestRng()
 	base := newTestApp()
 	app := &readHookApp{testApp: base, afterRead: func() error { return nil }}
-	env := newTestEnv(t, rng, executingCfg(base), app)
+	env := newTestEnvWithParams(t, rng, base.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		mp, err := env.waitForMempool(ctx)
@@ -152,7 +152,7 @@ func TestInsertTx_CountsTheCostlierOfAReplacedTx(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, executingCfg(app), app)
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -192,7 +192,7 @@ func TestInsertTx_LimitsADelegatedSender(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, executingCfg(app), app)
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		mp, err := env.waitForMempool(ctx)
@@ -235,7 +235,7 @@ func TestInsertTx_LimitsAnAccountNamedByAPendingAuthorization(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, executingCfg(app), app)
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -267,7 +267,7 @@ func TestInsertTx_LimitsASenderAuthorizingItself(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, executingCfg(app), app)
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -298,7 +298,7 @@ func TestInsertTx_RefusesASelfAuthorizingReplacementOnlyWithTxsAfterIt(t *testin
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, executingCfg(app), app)
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		if _, err := env.waitForMempool(ctx); err != nil {
@@ -331,7 +331,7 @@ func TestInsertTx_RefusesAnAuthorizationNamingAnAccountWithPendingTxs(t *testing
 	ctx := t.Context()
 	rng := utils.TestRng()
 	app := newTestApp()
-	env := newTestEnv(t, rng, executingCfg(app), app)
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
 		mp, err := env.waitForMempool(ctx)
@@ -368,7 +368,8 @@ func TestAccountCountsTxsPrunedAfterTheSnapshot(t *testing.T) {
 	pendingCosting := func(cost uint64) *pendingTx {
 		return &pendingTx{pendingNonce: pendingNonce{addr: addr}, cost: *uint256.NewInt(cost)}
 	}
-	mp := newMempool(1, types.GenLaneID(rng), 0)
+	committee, _ := types.GenCommittee(rng, 1)
+	mp := newMempool(types.GenEpochWithCommittee(rng, committee), types.GenLaneID(rng), 0)
 	for m := range mp.inner.Lock() {
 		pruned := pendingCosting(5)
 		m.account(addr)
