@@ -41,7 +41,7 @@ func (p *Proof) AppQC() *types.AppQC {
 }
 
 // Verify returns an error unless the AppQC is for the road block, the road block verifies against
-// ep and chainID, and a quorum of the committee of ep signed the AppQC of chainID.
+// chainID and ep, and a quorum of the committee of ep signed the AppQC of chainID.
 func (p *Proof) Verify(chainID types.ChainID, ep *types.Epoch) error {
 	if err := p.appQC.Proposal().Verify(p.block.QC().QC()); err != nil {
 		return fmt.Errorf("AppQC does not match road block: %w", err)
