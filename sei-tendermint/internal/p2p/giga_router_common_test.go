@@ -20,6 +20,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -65,7 +66,10 @@ func (a *fixedHeightApp) Info() *abevm.ResponseInfo {
 // router only when the test says so. With publishOnReport set, ReportBlockHash
 // makes the block's app hash available immediately, which is what a router
 // under test needs in order to propose the block it just ran.
+// It implements only ReportBlockHash and GetAppHash, the methods the executor
+// and the router call.
 type manualAppHashBuilder struct {
+	builder.AppHashBuilder
 	state           utils.Watch[*manualAppHashBuilderState]
 	publishOnReport bool
 }
@@ -94,16 +98,6 @@ func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight ui
 	return nil
 }
 
-func (b *manualAppHashBuilder) ReportStateHash(context.Context, uint64, [32]byte, map[string][]byte) error {
-	return nil
-}
-
-func (b *manualAppHashBuilder) ReportBUDHash(context.Context, uint64, [32]byte) error { return nil }
-
-func (b *manualAppHashBuilder) ReportReceiptHash(context.Context, uint64, apphash.ReceiptHash) error {
-	return nil
-}
-
 func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight uint64) (*apphash.AppHashData, error) {
 	var appHash *apphash.AppHashData
 	for state, ctrl := range b.state.Lock() {
@@ -114,29 +108,6 @@ func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight uint6
 	}
 	return appHash, nil
 }
-
-func (b *manualAppHashBuilder) Flush(context.Context) error { return nil }
-
-func (b *manualAppHashBuilder) Bounds() (uint64, uint64, bool, error) {
-	var lowest, highest uint64
-	var ok bool
-	for state := range b.state.Lock() {
-		for height := range state.appHashes {
-			if !ok || height < lowest {
-				lowest = height
-			}
-			if !ok || height > highest {
-				highest = height
-			}
-			ok = true
-		}
-	}
-	return lowest, highest, ok, nil
-}
-
-func (b *manualAppHashBuilder) SetupComplete(context.Context, uint64) error { return nil }
-
-func (b *manualAppHashBuilder) Close() error { return nil }
 
 // add makes appHash available.
 func (b *manualAppHashBuilder) add(appHash *apphash.AppHashData) {
@@ -206,7 +177,7 @@ func testGenesisEpochs(t *testing.T, genDoc *tmtypes.GenesisDoc, addrs map[atype
 	}
 	committee, err := atypes.NewCommittee(weights)
 	require.NoError(t, err)
-	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	return registry
 }
@@ -301,7 +272,7 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 
 	committee, err := atypes.NewCommittee(map[atypes.PublicKey]uint64{key.Public(): 1})
 	require.NoError(t, err)
-	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	ep0 := registry.MustEpoch(0)
 	qc, blocks := data.TestCommitQC(rng, ep0, keys, utils.None[*atypes.CommitQC]())
@@ -464,7 +435,7 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 
 func testDataState(t *testing.T, committee *atypes.Committee) (*data.State, *epoch.TestRegistry) {
 	t.Helper()
-	registry, err := epoch.TestGenesisRegistry(committee, 1, epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, 1, atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	db := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
@@ -482,7 +453,7 @@ func testDataWithAnchor(t *testing.T, anchor data.Anchor) *data.State {
 
 func testEpoch(index atypes.EpochIndex, weights map[atypes.PublicKey]uint64) *atypes.Epoch {
 	committee := utils.OrPanic1(atypes.NewCommittee(weights))
-	return atypes.NewEpoch(index, atypes.RoadRange{First: atypes.RoadHeight(index), Next: atypes.RoadHeight(index) + 1}, committee)
+	return atypes.NewEpoch(index, atypes.RoadHeight(index), committee, atypes.TestEpochParams(1))
 }
 
 func testAnchor(ep *atypes.Epoch) data.Anchor { return data.TestAnchor(ep) }
@@ -540,7 +511,7 @@ func TestGigaRouterCommon_PeerCountCountsEachRemoteNodeOnce(t *testing.T) {
 	dialledInOnly := atypes.GenSecretKey(rng).Public()
 	fullnode := makeKey(rng).Public()
 	router := &GigaRouterCommon{
-		poolIn:          giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
+		poolIn:          giga.NewPool[atypes.NodePublicKey, rpc.Server[giga.API]](),
 		poolInCommittee: giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 		poolOut:         giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 		validatorKey:    utils.Some(self),
@@ -588,7 +559,7 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 	validatorKey := atypes.GenSecretKey(rng)
 	localKey := makeKey(rng)
 	peerKey := makeKey(rng)
-	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(peerKey.Public()), Hostname: "validator.example", Port: 26656}
+	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDFromPubKey(peerKey.Public()), HostPort: tcp.HostPort{Hostname: "validator.example", Port: 26656}}
 	dummy := atypes.GenSecretKey(rng)
 	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{validatorKey.Public(): 1}))
 	app := abevm.NewProxy(newTestApp(testAppStateJSON(rng)))
@@ -600,7 +571,7 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 	cappedCfg.MaxInboundFullnodePeers = 0
 	cappedRouter, err := NewGigaFullnodeRouter(&cappedCfg, localKey, epochs.state, newTestSigner(1, 0))
 	require.NoError(t, err)
-	gigaAddr := NodeAddress{NodeID: giga.NodeIDOf(localKey.Public()), Hostname: "giga.example", Port: 26656}
+	gigaAddr := NodeAddress{NodeID: tmtypes.NodeIDFromPubKey(localKey.Public()), HostPort: tcp.HostPort{Hostname: "giga.example", Port: 26656}}
 	joinerKey := makeKey(rng)
 	outsider := handshakePairIn(t,
 		[2]handshakeSpec{
@@ -928,11 +899,11 @@ func testRegistryThrough(t *testing.T, genesis map[atypes.PublicKey]uint64, late
 	t.Helper()
 	committee, err := atypes.NewCommittee(genesis)
 	require.NoError(t, err)
-	registry, err := epoch.TestGenesisRegistry(committee, 1, epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, 1, atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	for i, weights := range later {
 		// Epoch i+2 is derived when the last road of epoch i is reached.
-		require.NoError(t, registry.TestTryPushEpoch(registry.LastRoad(atypes.EpochIndex(i)), weights))
+		require.NoError(t, registry.TryPushEpoch(registry.LastRoad(atypes.EpochIndex(i)), weights))
 	}
 	return registry
 }
@@ -1148,7 +1119,7 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 	rng := utils.TestRng()
 	localKey := makeKey(rng)
-	persistentKeys := []NodeSecretKey{makeKey(rng), makeKey(rng)}
+	persistentKeys := []types.NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validator := atypes.GenSecretKey(rng)
 	genDoc := &tmtypes.GenesisDoc{
 		ChainID:         "persistent-peer-cap",
@@ -1168,8 +1139,8 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		AppHashBuilder:          newPublishingAppHashBuilder(),
 		MaxInboundFullnodePeers: 3,
 		PersistentPeerIDs: map[tmtypes.NodeID]struct{}{
-			giga.NodeIDOf(persistentKeys[0].Public()): {},
-			giga.NodeIDOf(persistentKeys[1].Public()): {},
+			tmtypes.NodeIDFromPubKey(persistentKeys[0].Public()): {},
+			tmtypes.NodeIDFromPubKey(persistentKeys[1].Public()): {},
 		},
 	}
 	registry := testGenesisEpochs(t, genDoc, cfg.ValidatorAddrs)
@@ -1183,7 +1154,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 	nodeInfo.ListenAddr = endpoint.AddrPort.String()
 	nodeInfo.Network = genDoc.ChainID
 	p2pRouter, err := NewRouter(localKey, func() *tmtypes.NodeInfo { return &nodeInfo }, dbm.NewMemDB(), &RouterOptions{
-		SelfAddress:              utils.Some(endpoint.NodeAddress(giga.NodeIDOf(localKey.Public()))),
+		SelfAddress:              utils.Some(endpoint.NodeAddress(tmtypes.NodeIDFromPubKey(localKey.Public()))),
 		Endpoint:                 endpoint,
 		Connection:               conn.DefaultMConnConfig(),
 		IncomingConnectionWindow: utils.Some(time.Duration(0)),
@@ -1199,7 +1170,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		if err := p2pRouter.WaitForStart(ctx); err != nil {
 			return err
 		}
-		connect := func(peer NodeSecretKey) error {
+		connect := func(peer types.NodeSecretKey) error {
 			// A refused peer completes the handshake and then closes the socket
 			// without opening a ping stream. Ping.Call waits until this context
 			// ends, so a dead mux has to cancel it. Admitted peers keep connCtx

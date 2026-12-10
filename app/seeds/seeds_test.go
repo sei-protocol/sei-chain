@@ -45,7 +45,7 @@ func TestSeedAddressesParseAndAreUnique(t *testing.T) {
 
 			// Seeds publish DNS names, not bare hosts, so the address outlives
 			// any IP change behind it.
-			require.Containsf(t, addr.Hostname, ".",
+			require.Containsf(t, addr.HostPort.Hostname, ".",
 				"%s: %q should publish a DNS name", chainID, entry)
 
 			id := string(addr.NodeID)
@@ -53,9 +53,9 @@ func TestSeedAddressesParseAndAreUnique(t *testing.T) {
 				"NodeID %s appears in both %s and %s", id, seenID[id], chainID)
 			seenID[id] = chainID
 
-			require.NotContainsf(t, seenHost, addr.Hostname,
-				"host %s appears in both %s and %s", addr.Hostname, seenHost[addr.Hostname], chainID)
-			seenHost[addr.Hostname] = chainID
+			require.NotContainsf(t, seenHost, addr.HostPort.Hostname,
+				"host %s appears in both %s and %s", addr.HostPort.Hostname, seenHost[addr.HostPort.Hostname], chainID)
+			seenHost[addr.HostPort.Hostname] = chainID
 		}
 	}
 }

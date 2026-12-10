@@ -2,9 +2,6 @@ package consensus
 
 import (
 	"context"
-	"time"
-
-	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
@@ -12,9 +9,15 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
-// TestSpecLimiter returns a fresh consensus limiter with a 50 ms interval.
+// TestSpecLimiter returns a fresh epoch-paced consensus limiter.
 func TestSpecLimiter() SpecLimiterFunc {
-	return NewRateSpecLimiter(rate.Every(50 * time.Millisecond))
+	return NewRateSpecLimiter()
+}
+
+// TestViewTimeout waits until ctx is canceled.
+func TestViewTimeout(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
+	_, err := utils.Recv(ctx, ctx.Done())
+	return err
 }
 
 func RunTestConn(ctx context.Context, from *State, to *State) error {
