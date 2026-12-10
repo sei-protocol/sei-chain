@@ -117,14 +117,11 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, loaded *loadedStat
 
 // restoreBlocks loads WAL proposals into lane queues. The anchor is persisted
 // first and blocks are written sequentially per lane, so gaps, parent-hash
-// mismatches, and over-capacity indicate corruption or a bug.
+// mismatches indicate corruption or a bug. Capacity is enforced lazily across epochs.
 func (i *inner) restoreBlocks(blocks map[types.LaneID][]persist.LoadedBlock) error {
 	for lane, ls := range i.lanes {
 		q := ls.blocks
 		for _, b := range blocks[lane] {
-			if q.Len() >= BlocksPerLane {
-				return fmt.Errorf("lane %s: loaded %d blocks exceeds capacity %d", lane, len(blocks[lane]), BlocksPerLane)
-			}
 			if b.Height < q.next {
 				continue
 			}

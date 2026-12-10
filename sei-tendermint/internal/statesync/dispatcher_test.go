@@ -212,7 +212,7 @@ func TestDispatcherCleanupKeepsNewerCall(t *testing.T) {
 			return fmt.Errorf("blockCh.Recv(): %w", err)
 		}
 		// Claim the older call as Respond does, so that its cleanup runs after the newer call is dispatched.
-		olderCh, ok := ts.dispatcher.pendingCall(peer.NodeID)
+		olderCh, _, ok := ts.dispatcher.pendingCall(peer.NodeID)
 		if !ok || !ts.dispatcher.takeCall(peer.NodeID, olderCh) {
 			return errors.New("takeCall(): no pending call")
 		}
@@ -266,7 +266,7 @@ func TestDispatcherRejectsResponseForReplacedCall(t *testing.T) {
 			return nil, err
 		}
 		// The older request times out while Respond decodes its response, and a newer request replaces it.
-		olderCh, ok := ts.dispatcher.pendingCall(peer.NodeID)
+		olderCh, _, ok := ts.dispatcher.pendingCall(peer.NodeID)
 		if !ok {
 			return nil, errors.New("pendingCall(): no pending call")
 		}
@@ -290,6 +290,49 @@ func TestDispatcherRejectsResponseForReplacedCall(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.ErrorIs(t, olderErr, context.Canceled)
+	if assert.NotNil(t, newer) {
+		assert.Equal(t, int64(2), newer.Height)
+	}
+}
+
+func TestDispatcherRejectsLateResponseForEndedCall(t *testing.T) {
+	ts := dispatcherSetup(t)
+	peer := ts.AddPeer(t)
+	late, err := mockLBResp(t.Context(), peer.NodeID, 1, time.Now()).block.ToProto()
+	require.NoError(t, err)
+	block, err := mockLBResp(t.Context(), peer.NodeID, 2, time.Now()).block.ToProto()
+	require.NoError(t, err)
+	var olderErr, lateErr error
+	newer, err := scope.Run1(t.Context(), func(ctx context.Context, s scope.Scope) (*types.LightBlock, error) {
+		olderCtx, cancelOlder := context.WithCancel(ctx)
+		defer cancelOlder()
+		older := s.Spawn1(func() (struct{}, error) {
+			_, olderErr = ts.dispatcher.LightBlock(olderCtx, 1, peer.NodeID)
+			return struct{}{}, nil
+		})
+		if _, err := peer.blockCh.Recv(ctx); err != nil {
+			return nil, err
+		}
+		cancelOlder()
+		if _, err := older.Join(ctx); err != nil {
+			return nil, err
+		}
+		newer := s.Spawn1(func() (*types.LightBlock, error) {
+			return ts.dispatcher.LightBlock(ctx, 2, peer.NodeID)
+		})
+		if _, err := peer.blockCh.Recv(ctx); err != nil {
+			return nil, err
+		}
+		// The response to the older call arrives only after the newer call was dispatched.
+		lateErr = ts.dispatcher.Respond(ctx, late, peer.NodeID)
+		if err := ts.dispatcher.Respond(ctx, block, peer.NodeID); err != nil {
+			return nil, err
+		}
+		return newer.Join(ctx)
+	})
+	require.NoError(t, err)
+	assert.ErrorIs(t, olderErr, context.Canceled)
+	assert.ErrorIs(t, lateErr, ErrUnsolicitedResponse)
 	if assert.NotNil(t, newer) {
 		assert.Equal(t, int64(2), newer.Height)
 	}

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -122,7 +124,7 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 	t.Helper()
 	committee, keys := atypes.GenCommittee(rng, n)
 	valKey := keys[0]
-	nodeKey := NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
+	nodeKey := atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	genDoc := &types.GenesisDoc{
 		ChainID:         "rpc-autobahn",
 		InitialHeight:   1,
@@ -151,7 +153,7 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 		App:                app,
 		AppHashBuilder:     newManualAppHashBuilder(),
 	}
-	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
@@ -162,15 +164,9 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 			EVMRPC:                 url.URL{Scheme: "ws", Host: "127.0.0.1:8546"},
 			GigaRouterCommonConfig: commonCfg,
 			ValidatorKey:           valKey,
-			ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
-			ProposalTimeout:        time.Hour,
-			MinRoadBlockInterval:   50 * time.Millisecond,
-			Producer: &producer.Config{
-				MaxGasWantedPerBlock:    1,
-				MaxGasEstimatedPerBlock: 1,
-				MaxTxsPerBlock:          1,
-				BlockInterval:           time.Second,
-			},
+			ViewTimeout:            consensus.TestViewTimeout,
+
+			Producer: &producer.Config{},
 		}, nodeKey, dataState, signer)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, router.consensus.Close()) })

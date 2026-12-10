@@ -6,14 +6,37 @@ import (
 	"strings"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // NodeSecretKey is the secret key of a node's p2p identity.
-type NodeSecretKey ed25519.SecretKey
+type NodeSecretKey struct{ key ed25519.SecretKey }
+
+// NodeSecretKeyFromED25519 constructs a node secret key from an Ed25519 secret key.
+func NodeSecretKeyFromED25519(key ed25519.SecretKey) NodeSecretKey {
+	return NodeSecretKey{key: key}
+}
 
 // NodePublicKey is the public key of a node's p2p identity.
-type NodePublicKey ed25519.PublicKey
+// nolint:recvcheck
+type NodePublicKey struct {
+	utils.ReadOnly
+	key ed25519.PublicKey
+}
+
+// ED25519 returns the underlying Ed25519 public key.
+func (k NodePublicKey) ED25519() ed25519.PublicKey { return k.key }
+
+// NodePublicKeyFromBytes constructs a node public key from bytes.
+func NodePublicKeyFromBytes(b []byte) (NodePublicKey, error) {
+	key, err := ed25519.PublicKeyFromBytes(b)
+	if err != nil {
+		return NodePublicKey{}, err
+	}
+	return NodePublicKey{key: key}, nil
+}
 
 // NodePublicKeyFromString parses a NodePublicKey from its string representation ("node:ed25519:public:hex").
 func NodePublicKeyFromString(s string) (NodePublicKey, error) {
@@ -25,10 +48,10 @@ func NodePublicKeyFromString(s string) (NodePublicKey, error) {
 	if err != nil {
 		return NodePublicKey{}, err
 	}
-	return NodePublicKey(k), nil
+	return NodePublicKey{key: k}, nil
 }
 
-func (k NodePublicKey) String() string   { return fmt.Sprintf("node:%v", ed25519.PublicKey(k).String()) }
+func (k NodePublicKey) String() string   { return fmt.Sprintf("node:%v", k.key.String()) }
 func (k NodePublicKey) GoString() string { return k.String() }
 
 // MarshalText implements the encoding.TextMarshaler interface.
@@ -50,10 +73,24 @@ func (k NodeSecretKey) String() string   { return fmt.Sprintf("<secret of %v>", 
 func (k NodeSecretKey) GoString() string { return k.String() }
 
 // Bytes returns the raw public key bytes.
-func (k NodePublicKey) Bytes() []byte { return ed25519.PublicKey(k).Bytes() }
+func (k NodePublicKey) Bytes() []byte { return k.key.Bytes() }
 
 // Public returns the public key of the node secret key.
-func (k NodeSecretKey) Public() NodePublicKey { return NodePublicKey(ed25519.SecretKey(k).Public()) }
+func (k NodeSecretKey) Public() NodePublicKey { return NodePublicKey{key: k.key.Public()} }
+
+// NodePublicKeyConv is the protobuf converter for NodePublicKey.
+var NodePublicKeyConv = protoutils.Conv[NodePublicKey, *pb.NodePublicKey]{
+	Encode: func(k NodePublicKey) *pb.NodePublicKey {
+		return &pb.NodePublicKey{Ed25519: k.Bytes()}
+	},
+	Decode: func(p *pb.NodePublicKey) (NodePublicKey, error) {
+		k, err := NodePublicKeyFromBytes(p.Ed25519)
+		if err != nil {
+			return NodePublicKey{}, fmt.Errorf("ed25519: %w", err)
+		}
+		return k, nil
+	},
+}
 
 // NodeChallengeSig is a signature by a node's p2p key over a connection's SessionKey.
 type NodeChallengeSig struct {
@@ -69,7 +106,8 @@ func NewNodeChallengeSig(key NodePublicKey, sig ed25519.Signature) NodeChallenge
 
 // SignNodeChallenge signs the session key with the node key.
 func SignNodeChallenge(k NodeSecretKey, sessionKey SessionKey) NodeChallengeSig {
-	return NodeChallengeSig{key: k.Public(), sig: ed25519.SecretKey(k).Sign(sessionKey[:])}
+	// Challenge signatures omit a domain separation tag (DST) for compatibility with sei-v2.
+	return NodeChallengeSig{key: k.Public(), sig: k.key.Sign(sessionKey[:])}
 }
 
 // Key returns the public key that produced the signature.
@@ -80,5 +118,5 @@ func (s NodeChallengeSig) Signature() ed25519.Signature { return s.sig }
 
 // Verify checks that the signature is by Key over sessionKey.
 func (s NodeChallengeSig) Verify(sessionKey SessionKey) error {
-	return ed25519.PublicKey(s.key).Verify(sessionKey[:], s.sig)
+	return s.key.key.Verify(sessionKey[:], s.sig)
 }

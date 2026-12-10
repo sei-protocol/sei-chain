@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/app"
 	tmcli "github.com/sei-protocol/sei-chain/sei-tendermint/libs/cli"
-	"github.com/sei-protocol/sei-chain/sei-wasmd/app"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 

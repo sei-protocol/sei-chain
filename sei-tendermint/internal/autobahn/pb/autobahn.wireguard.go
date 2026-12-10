@@ -4,11 +4,16 @@ package pb
 import (
 	runtime "github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils/runtime"
 	utils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	pb "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb"
 	reflect "reflect"
 )
 
 func (*Timestamp) MaxSize() int {
 	return 22
+}
+
+func (*NodePublicKey) MaxSize() int {
+	return 34
 }
 
 func (*PublicKey) MaxSize() int {
@@ -80,7 +85,7 @@ func (*CommitQC) MaxSize() int {
 }
 
 func (*FullCommitQC) MaxSize() int {
-	return 152201
+	return 283201
 }
 
 func (*TimeoutVote) MaxSize() int {
@@ -148,11 +153,15 @@ func (*Committee) MaxSize() int {
 }
 
 func (*Epoch) MaxSize() int {
-	return 6236
+	return 6326
+}
+
+func (*EpochParams) MaxSize() int {
+	return 88
 }
 
 func (*StateSyncProof) MaxSize() int {
-	return 2056347666
+	return 4112663666
 }
 
 func (*EpochMember) MaxSize() int {
@@ -171,16 +180,16 @@ func (*SignedChallenge) MaxSize() int {
 	return 142
 }
 
-func (*ValidatorAddrAnnouncement) MaxSize() int {
-	return 315
+func (*ValidatorAddr) MaxSize() int {
+	return 306
 }
 
-func (*HostPort) MaxSize() int {
-	return 267
+func (*ValidatorAddrAnnouncement) MaxSize() int {
+	return 320
 }
 
 func (*SignedValidatorAddrAnnouncement) MaxSize() int {
-	return 422
+	return 427
 }
 
 func init() {
@@ -222,6 +231,11 @@ func init() {
 		1: {MaxCount: 1},
 		2: {MaxCount: 1},
 		3: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.NodePublicKey.
+	runtime.MustRegister[*NodePublicKey](runtime.Schema{
+		1: {MaxCount: 1, MaxSize: 32},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.PublicKey.
@@ -340,7 +354,7 @@ func init() {
 	// Register the wireguard.Schema generated for autobahn.FullCommitQC.
 	runtime.MustRegister[*FullCommitQC](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*CommitQC]())},
-		3: {MaxCount: 1000, Nested: utils.Some(reflect.TypeFor[*LaneBlockHeader]())},
+		3: {MaxCount: 2000, Nested: utils.Some(reflect.TypeFor[*LaneBlockHeader]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.TimeoutVote.
@@ -465,12 +479,25 @@ func init() {
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Committee]())},
 		3: {MaxCount: 1},
 		4: {MaxCount: 1},
+		5: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*EpochParams]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.EpochParams.
+	runtime.MustRegister[*EpochParams](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1},
+		3: {MaxCount: 1},
+		4: {MaxCount: 1},
+		5: {MaxCount: 1},
+		6: {MaxCount: 1},
+		7: {MaxCount: 1},
+		8: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.StateSyncProof.
 	runtime.MustRegister[*StateSyncProof](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*FullCommitQC]())},
-		4: {MaxCount: 1000, Nested: utils.Some(reflect.TypeFor[*LaneBlock]())},
+		4: {MaxCount: 2000, Nested: utils.Some(reflect.TypeFor[*LaneBlock]())},
 		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppQC]())},
 	})
 
@@ -503,17 +530,16 @@ func init() {
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
 	})
 
+	// Register the wireguard.Schema generated for autobahn.ValidatorAddr.
+	runtime.MustRegister[*ValidatorAddr](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*NodePublicKey]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.HostPort]())},
+	})
+
 	// Register the wireguard.Schema generated for autobahn.ValidatorAddrAnnouncement.
 	runtime.MustRegister[*ValidatorAddrAnnouncement](runtime.Schema{
 		1: {MaxCount: 1},
-		2: {MaxCount: 1, MaxSize: 32},
-		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*HostPort]())},
-	})
-
-	// Register the wireguard.Schema generated for autobahn.HostPort.
-	runtime.MustRegister[*HostPort](runtime.Schema{
-		1: {MaxCount: 1, MaxSize: 253},
-		2: {MaxCount: 1},
+		4: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddr]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.SignedValidatorAddrAnnouncement.

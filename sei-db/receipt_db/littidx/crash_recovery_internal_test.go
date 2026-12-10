@@ -147,7 +147,7 @@ func TestRecoveryRollsTheIndexBackBelowTheRetentionFloor(t *testing.T) {
 
 	s = openStore(t, dir)
 	require.Equal(t, int64(5), s.LatestVersion())
-	require.Equal(t, int64(5), s.EarliestVersion(), "the floor drops to the rollback target")
+	require.Equal(t, int64(6), s.EarliestVersion(), "the floor names the block after the rollback target")
 	ctx, _ := newTestContext()
 	require.NoError(t, s.SetReceipts(ctx.WithBlockHeight(6), []receipttypes.ReceiptRecord{crashRecord(6)}))
 	requireReceiptVersion(t, s, 6)
@@ -194,6 +194,41 @@ func TestPruneAfterRefusesAnIndexHeadWithEmptyLitt(t *testing.T) {
 	require.ErrorContains(t, PruneAfter(littIdxCfg(dir), 3), "no receipts are present on disk")
 }
 
+// When litt loses a store's only block, PruneAfter returns an error instead of letting the store open with a
+// floor and head that promise that block. That block is the store's first write, or the first block written
+// after a rollback below the floor.
+func TestPruneAfterRefusesAFloorBlockMissingFromLitt(t *testing.T) {
+	writeBlocks := func(t *testing.T, dir string, from, through uint64) {
+		t.Helper()
+		s := openStore(t, dir)
+		ctx, _ := newTestContext()
+		for block := from; block <= through; block++ {
+			//nolint:gosec // small test heights
+			require.NoError(t, s.SetReceipts(ctx.WithBlockHeight(int64(block)),
+				[]receipttypes.ReceiptRecord{crashRecord(block)}))
+		}
+		require.NoError(t, s.Close())
+	}
+
+	t.Run("first write", func(t *testing.T) {
+		dir := t.TempDir()
+		writeBlocks(t, dir, 5, 5)
+		require.NoError(t, LoseLittAbove(dir, 4))
+
+		require.ErrorContains(t, PruneAfter(littIdxCfg(dir), 5), "no receipts are present on disk")
+	})
+
+	t.Run("first write after a rollback", func(t *testing.T) {
+		dir := t.TempDir()
+		writeBlocks(t, dir, 3, 5)
+		require.NoError(t, PruneAfter(littIdxCfg(dir), 1))
+		writeBlocks(t, dir, 2, 2)
+		require.NoError(t, LoseLittAbove(dir, 1))
+
+		require.ErrorContains(t, PruneAfter(littIdxCfg(dir), 2), "no receipts are present on disk")
+	})
+}
+
 // A rollback to 0 interrupted after discarding every receipt but before rewinding the index leaves no receipts
 // beside the old latest version. Nothing at or below 0 has to survive, so the rerun completes it.
 func TestPruneAfterToZeroCompletesAfterAnInterruption(t *testing.T) {
@@ -223,7 +258,7 @@ func TestPruneAfterBelowTheRetentionFloorCompletesAfterAnInterruption(t *testing
 
 	s = openStore(t, dir)
 	require.Equal(t, int64(3), s.LatestVersion())
-	require.Equal(t, int64(3), s.EarliestVersion())
+	require.Equal(t, int64(4), s.EarliestVersion())
 }
 
 // A write for a block below the head is refused, so the newest block in LittDB is always the highest one.

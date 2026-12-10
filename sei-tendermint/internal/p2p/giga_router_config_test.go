@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
@@ -19,15 +21,15 @@ func testGigaCommonConfig(t testing.TB, app *abevm.Proxy) GigaRouterCommonConfig
 	return GigaRouterCommonConfig{DialInterval: time.Second, PersistentStateDir: t.TempDir(), App: app, AppHashBuilder: newPublishingAppHashBuilder()}
 }
 
-func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig, NodeSecretKey) {
+func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig, atypes.NodeSecretKey) {
 	t.Helper()
 	key := makeKey(rng)
 	validator := atypes.GenSecretKey(rng)
 	cfg := &GigaValidatorConfig{
 		GigaRouterCommonConfig: testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng)))),
 		ValidatorKey:           validator, EVMRPC: testEVMRPCURL(),
-		ViewTimeout: func(atypes.View) time.Duration { return time.Hour }, ProposalTimeout: time.Hour,
-		MinRoadBlockInterval: 50 * time.Millisecond, Producer: &producer.Config{},
+		ViewTimeout: consensus.TestViewTimeout,
+		Producer:    &producer.Config{},
 	}
 	cfg.ValidatorAddrs = map[atypes.PublicKey]atypes.ValidatorAddr{validator.Public(): {NodeKey: key.Public(), HostPort: tcp.HostPort{Hostname: "validator.example.com", Port: 26656}}}
 	return cfg, key
@@ -65,14 +67,11 @@ func TestGigaValidatorConfigVerify(t *testing.T) {
 		name   string
 		change func(*GigaValidatorConfig)
 	}{
-		{"negative road interval", func(c *GigaValidatorConfig) { c.MinRoadBlockInterval = -time.Second }},
-		{"zero proposal timeout", func(c *GigaValidatorConfig) { c.ProposalTimeout = 0 }},
-		{"negative proposal timeout", func(c *GigaValidatorConfig) { c.ProposalTimeout = -time.Second }},
 		{"missing local validator", func(c *GigaValidatorConfig) { delete(c.ValidatorAddrs, c.ValidatorKey.Public()) }},
 		{"invalid rpc url", func(c *GigaValidatorConfig) { c.EVMRPC = url.URL{} }},
 		{"overlong local hostname", func(c *GigaValidatorConfig) {
 			addr := c.ValidatorAddrs[c.ValidatorKey.Public()]
-			addr.HostPort.Hostname = strings.Repeat("a", atypes.MaxHostnameLen+1)
+			addr.HostPort.Hostname = strings.Repeat("a", tcp.MaxHostnameLen+1)
 			c.ValidatorAddrs[c.ValidatorKey.Public()] = addr
 		}},
 	} {
@@ -87,10 +86,5 @@ func TestGigaValidatorConfigVerify(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
-	t.Run("unlimited rate", func(t *testing.T) {
-		rng := utils.TestRng()
-		cfg, _ := testGigaValidatorConfig(t, rng)
-		cfg.MinRoadBlockInterval = 0
-		require.NoError(t, cfg.Verify())
-	})
+
 }

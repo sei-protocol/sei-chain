@@ -26,7 +26,7 @@ import (
 )
 
 // receiveOK admits ann to a and returns the error Receive returns.
-func receiveOK(a *testAddrs, ann *types.SignedValidatorAddrAnnouncement) error {
+func receiveOK(a *testAddrs, ann *types.Signed[types.ValidatorAddrAnnouncement]) error {
 	return a.Receive(ann)
 }
 
@@ -38,7 +38,7 @@ type testSnapshot = ValidatorAddrSnapshot
 
 // newAddrsOn returns a ValidatorAddrs that reads its Anchor from anchor, admits local hosts, and holds
 // anns once each is received without refusal.
-func newAddrsOn(t *testing.T, anchor utils.AtomicRecv[data.Anchor], anns ...*types.SignedValidatorAddrAnnouncement) *testAddrs {
+func newAddrsOn(t *testing.T, anchor utils.AtomicRecv[data.Anchor], anns ...*types.Signed[types.ValidatorAddrAnnouncement]) *testAddrs {
 	a := newValidatorAddrs(anchor, true)
 	for _, ann := range anns {
 		require.NoError(t, receiveOK(a, ann))
@@ -65,12 +65,12 @@ func waitAddrs(ctx context.Context, a *testAddrs, n int) error {
 	return err
 }
 
-func signedAddr(key types.SecretKey, version uint64) *types.SignedValidatorAddrAnnouncement {
+func signedAddr(key types.SecretKey, version uint64) *types.Signed[types.ValidatorAddrAnnouncement] {
 	return signedAddrAt(key, version, tcp.HostPort{Hostname: "validator.example", Port: 26656})
 }
 
 // signedAddrAt returns an announcement by key at version, pointing at hostPort.
-func signedAddrAt(key types.SecretKey, version uint64, hostPort tcp.HostPort) *types.SignedValidatorAddrAnnouncement {
+func signedAddrAt(key types.SecretKey, version uint64, hostPort tcp.HostPort) *types.Signed[types.ValidatorAddrAnnouncement] {
 	node := addrNodeKey(utils.TestRng())
 	return key.Sign(types.ValidatorAddrAnnouncement{
 		Version: version,
@@ -87,8 +87,7 @@ func addrEpoch(index types.EpochIndex, keys ...types.SecretKey) *types.Epoch {
 	for _, key := range keys {
 		weights[key.Public()] = 1
 	}
-	roads := types.RoadRange{First: types.RoadHeight(index), Next: types.RoadHeight(index) + 1}
-	return types.NewEpoch(index, roads, utils.OrPanic1(types.NewCommittee(weights)))
+	return types.NewEpoch(index, types.RoadHeight(index), utils.OrPanic1(types.NewCommittee(weights)), types.TestEpochParams(1))
 }
 
 // addrAnchor returns the Anchor of the epochs cur and next.
@@ -98,9 +97,9 @@ func addrAnchor(cur, next *types.Epoch) data.Anchor {
 
 // addrService returns a Service whose Anchor is anchor and whose table verifies announcements as
 // NewValidatorAddrs does, holding anns. Call it inside synctest.Test for a test that runs in one.
-func addrService(t *testing.T, anchor data.Anchor, anns ...*types.SignedValidatorAddrAnnouncement) *Service {
+func addrService(t *testing.T, anchor data.Anchor, anns ...*types.Signed[types.ValidatorAddrAnnouncement]) *Service {
 	t.Helper()
-	registry, err := epoch.TestGenesisRegistry(anchor.Epochs[0].Committee(), 1, epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistryWithParams(anchor.Epochs[0].Committee(), 1, types.DefaultEpochParams())
 	require.NoError(t, err)
 	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t))
 	require.NoError(t, err)
@@ -113,7 +112,7 @@ func addrService(t *testing.T, anchor data.Anchor, anns ...*types.SignedValidato
 }
 
 // admit receives ann if anchor has its signer, and returns an error otherwise.
-func admit(a *testAddrs, anchor data.Anchor, ann *types.SignedValidatorAddrAnnouncement) error {
+func admit(a *testAddrs, anchor data.Anchor, ann *types.Signed[types.ValidatorAddrAnnouncement]) error {
 	if !InAnchor(anchor, ann.Key()) {
 		return fmt.Errorf("signer %v is in neither epoch of the Anchor", ann.Key())
 	}
@@ -126,7 +125,7 @@ func helloMsg(index types.EpochIndex) *pb.ValidatorAddrMsg {
 }
 
 // annMsg is the message that carries ann on the stream of epoch index.
-func annMsg(index types.EpochIndex, ann *types.SignedValidatorAddrAnnouncement) *pb.ValidatorAddrMsg {
+func annMsg(index types.EpochIndex, ann *types.Signed[types.ValidatorAddrAnnouncement]) *pb.ValidatorAddrMsg {
 	return ValidatorAddrMsgConv.Encode(ValidatorAddrMsg{Epoch: index, Announcement: utils.Some(ann)})
 }
 
@@ -157,7 +156,7 @@ func TestValidatorAddrStreamRelaysFullTable(t *testing.T) {
 	rng := utils.TestRng()
 	keys0 := rng.GenSliceN(types.MaxValidators, types.GenSecretKey)
 	keys1 := rng.GenSliceN(types.MaxValidators, types.GenSecretKey)
-	var anns []*types.SignedValidatorAddrAnnouncement
+	var anns []*types.Signed[types.ValidatorAddrAnnouncement]
 	for i, key := range append(keys0, keys1...) {
 		anns = append(anns, signedAddr(key, uint64(i+1)))
 	}
@@ -209,7 +208,7 @@ func TestValidatorAddrStreamSendsFullTableOnEveryConnection(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	keys := rng.GenSliceN(3, types.GenSecretKey)
-	var anns []*types.SignedValidatorAddrAnnouncement
+	var anns []*types.Signed[types.ValidatorAddrAnnouncement]
 	for i, key := range keys {
 		anns = append(anns, signedAddr(key, uint64(i+1)))
 	}
@@ -273,12 +272,15 @@ func TestValidatorAddrSnapshotSame(t *testing.T) {
 	a, b := types.GenSecretKey(rng), types.GenSecretKey(rng)
 	node := addrNodeKey(rng)
 	msg := types.ValidatorAddrAnnouncement{
-		Version:       1,
-		ValidatorAddr: types.ValidatorAddr{NodeKey: node.Public(), HostPort: tcp.HostPort{Hostname: "a.example", Port: 26656}},
+		Version: 1,
+		ValidatorAddr: types.ValidatorAddr{
+			NodeKey:  node.Public(),
+			HostPort: tcp.HostPort{Hostname: "a.example", Port: 26656},
+		},
 	}
 	newer := msg
 	newer.Version = 2
-	snapshot := func(anns ...*types.SignedValidatorAddrAnnouncement) testSnapshot {
+	snapshot := func(anns ...*types.Signed[types.ValidatorAddrAnnouncement]) testSnapshot {
 		s := emptyValidatorAddrSnapshot()
 		for _, ann := range anns {
 			s = s.with(ann)
@@ -471,11 +473,11 @@ func TestValidatorAddrViolationEndsServerStream(t *testing.T) {
 	badSig := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
 	badSig.Msg.Version = new(uint64(2))
 	tooLong := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	tooLong.Msg.HostPort.Hostname = new(strings.Repeat("h", 254))
+	tooLong.Msg.Addr.HostPort.Hostname = new(strings.Repeat("h", 254))
 	badKeyLen := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	badKeyLen.Msg.NodeKey = []byte("short")
+	badKeyLen.Msg.Addr.NodeKey.Ed25519 = []byte("short")
 	badPort := types.SignedValidatorAddrAnnouncementConv.Encode(signedAddr(member, 1))
-	badPort.Msg.HostPort.Port = new(uint32(1 << 16))
+	badPort.Msg.Addr.HostPort.Port = new(uint32(1 << 16))
 	for _, tc := range []struct {
 		name string
 		msgs []*pb.ValidatorAddrMsg

@@ -10,6 +10,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
+	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
@@ -18,6 +19,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -374,6 +376,15 @@ func (m *GigaStorageManager) BlockStore() *blockstore.Store { return m.blockStor
 // ReceiptDB returns the receipt store, or nil when receipts are disabled.
 func (m *GigaStorageManager) ReceiptDB() receiptdb.GigaReceiptStore { return m.receiptDB }
 
+// ReceiptReader returns the receipt store to serve reads from: ReceiptDB, reading from the history archive the
+// block stats ReceiptDB no longer holds when an archive is configured.
+func (m *GigaStorageManager) ReceiptReader() receiptdb.GigaReceiptStore {
+	if m.receiptDB == nil || m.archiveReader == nil {
+		return m.receiptDB
+	}
+	return &archiveReceiptStore{GigaReceiptStore: m.receiptDB, archive: m.archiveReader}
+}
+
 // Archive returns the history archive, or nil when no archive is configured.
 func (m *GigaStorageManager) Archive() archive.ArchivalStore { return m.archive }
 
@@ -466,4 +477,46 @@ func (m *GigaStorageManager) Close() error {
 		}
 	}
 	return errs
+}
+
+// archiveReceiptStore is a receipt store that reads from a history archive the block stats its local store no
+// longer holds.
+type archiveReceiptStore struct {
+	receiptdb.GigaReceiptStore
+	archive archive.ArchivalReader
+}
+
+// GetBlockStats returns blockNumber's stats from the local store, or its gas used and base fee from the archive
+// when the local store no longer holds the block. It returns receiptdb.ErrNotFound when neither does.
+func (s *archiveReceiptStore) GetBlockStats(ctx sdk.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
+	stats, err := s.GigaReceiptStore.GetBlockStats(ctx, blockNumber)
+	if !errors.Is(err, receiptdb.ErrNotFound) {
+		return stats, err
+	}
+	reqCtx := requestContext(ctx)
+	header, err := s.archive.BlockHeader(reqCtx, blockNumber)
+	if err != nil {
+		return receipttypes.BlockStats{}, archiveReadError(reqCtx, err, fmt.Sprintf("block %d", blockNumber))
+	}
+	return receipttypes.BlockStats{TotalGasUsed: header.GasUsed, BaseFee: header.BaseFee}, nil
+}
+
+// requestContext returns the request context ctx carries, or the background context when it carries none.
+func requestContext(ctx sdk.Context) context.Context {
+	if reqCtx := ctx.Context(); reqCtx != nil {
+		return reqCtx
+	}
+	return context.Background()
+}
+
+// archiveReadError returns err, the failure of the archive read of what under ctx, as a receipt store reports it.
+func archiveReadError(ctx context.Context, err error, what string) error {
+	switch {
+	case errors.Is(err, archive.ErrNotFound):
+		return receiptdb.ErrNotFound
+	case ctx.Err() != nil:
+		// A read cut short by the request can fail with a connection error rather than the request's own.
+		return ctx.Err()
+	}
+	return fmt.Errorf("read %s from the archive: %w", what, err)
 }
