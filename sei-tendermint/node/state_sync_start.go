@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	evmonlyapp "github.com/sei-protocol/sei-chain/sei-tendermint/internal/evmonlyapp"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
@@ -40,13 +42,18 @@ var (
 	ErrRestoreAnchorNotSigned = errors.New("the AppQC of the BlockDB does not sign the restore anchor of the app-hash vault")
 )
 
+// restorePoint identifies the committed RoadBlock and final EVM block in a restored checkpoint.
+type restorePoint struct {
+	roadHeight atypes.RoadHeight
+	evmHeight  abevm.EvmHeight
+}
+
 // stateSyncStart is the giga state sync state of a home at node start.
 type stateSyncStart struct {
 	// enabled is the [giga.state_sync] enabled switch.
 	enabled bool
-	// pendingRestore is the road that the state sync restore marker of the home names, or None
-	// when the home holds no marker.
-	pendingRestore utils.Option[atypes.RoadHeight]
+	// pendingRestore identifies the checkpoint of the pending restore, or None when no marker exists.
+	pendingRestore utils.Option[restorePoint]
 	// seed is the verified records of the state sync proof file of the pending restore, or None
 	// when the home holds no state sync proof file.
 	seed utils.Option[ablockstore.Seed]
@@ -55,8 +62,8 @@ type stateSyncStart struct {
 // readStateSyncStart returns the giga state sync state of the home that conf, the Autobahn config
 // file fc, giga and genDoc configure. It must run before the Giga storage opens. It returns an
 // error for a home with a pending restore that this start cannot finish: the switch is off, the
-// node runs as a validator, FlatKV and the app-hash vault are not both at the road of the
-// restore, or the state sync proof file does not verify against the FlatKV checkpoint.
+// node runs as a validator, FlatKV or the app-hash vault disagrees with the restored cursor,
+// or the state sync proof file does not verify against the FlatKV checkpoint.
 func readStateSyncStart(
 	conf *config.Config,
 	fc *config.AutobahnFileConfig,
@@ -87,7 +94,8 @@ func readStateSyncStart(
 	if err != nil {
 		return stateSyncStart{}, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
-	if err := requireStoresAtRoad(storageConfig, road); err != nil {
+	evmHeight, err := requireStoresAtRoad(storageConfig, road)
+	if err != nil {
 		return stateSyncStart{}, fmt.Errorf("the pending giga state sync restore of %d on this home is incomplete; run seid statesync import again: %w", road, err)
 	}
 	checkpoint := filepath.Join(storageConfig.FlatKVConfig.DataDir, flatkv.SnapshotDirName(int64(road))) //nolint:gosec // a marked road fits in int64.
@@ -95,7 +103,7 @@ func readStateSyncStart(
 	if err != nil {
 		return stateSyncStart{}, fmt.Errorf("read the BlockDB seed of the pending giga state sync restore of %d: %w", road, err)
 	}
-	start.pendingRestore = marked
+	start.pendingRestore = utils.Some(restorePoint{roadHeight: road, evmHeight: evmHeight})
 	start.seed = seed
 	return start, nil
 }
@@ -119,26 +127,34 @@ func readRestoreMarker(psd string) (utils.Option[atypes.RoadHeight], error) {
 	return utils.Some(atypes.RoadHeight(road)), nil
 }
 
-// requireStoresAtRoad returns an error unless FlatKV and the app-hash vault of storageConfig
-// are both at road.
-func requireStoresAtRoad(storageConfig *seidbconfig.GigaStorageConfig, road atypes.RoadHeight) error {
+// requireStoresAtRoad returns the final EVM height of the checkpoint at road. It refuses a
+// checkpoint whose FlatKV version, cursor or app-hash vault disagree.
+func requireStoresAtRoad(storageConfig *seidbconfig.GigaStorageConfig, road atypes.RoadHeight) (abevm.EvmHeight, error) {
 	flatKVVersion, err := flatkv.ActiveSnapshotVersion(storageConfig.FlatKVConfig.DataDir)
 	if errors.Is(err, os.ErrNotExist) {
 		flatKVVersion = 0
 	} else if err != nil {
-		return fmt.Errorf("read the FlatKV version: %w", err)
+		return 0, fmt.Errorf("read the FlatKV version: %w", err)
 	}
 	if flatKVVersion != int64(road) { //nolint:gosec // a marked road fits in int64.
-		return fmt.Errorf("FlatKV is at %d", flatKVVersion)
+		return 0, fmt.Errorf("FlatKV is at %d", flatKVVersion)
+	}
+	checkpoint := filepath.Join(storageConfig.FlatKVConfig.DataDir, flatkv.SnapshotDirName(flatKVVersion))
+	cursorRoad, evmHeight, err := evmonlyapp.ReadCheckpointHeights(checkpoint)
+	if err != nil {
+		return 0, err
+	}
+	if cursorRoad != road {
+		return 0, fmt.Errorf("the checkpoint cursor is at road %d, want %d", cursorRoad, road)
 	}
 	vaultHead, err := builder.GetLatestBlock(*storageConfig.AppHashBuilderConfig)
 	if err != nil {
-		return fmt.Errorf("read the app-hash vault head: %w", err)
+		return 0, fmt.Errorf("read the app-hash vault head: %w", err)
 	}
-	if vaultHead != abevm.EvmHeight(road) {
-		return fmt.Errorf("the app-hash vault ends at %d", vaultHead)
+	if vaultHead != evmHeight {
+		return 0, fmt.Errorf("the app-hash vault ends at %d", vaultHead)
 	}
-	return nil
+	return evmHeight, nil
 }
 
 // readRestoreSeed returns the road block and the AppQC of road from the state sync proof file at
@@ -169,14 +185,14 @@ func buildFullnodeDataState(
 	ctx context.Context,
 	cfg *p2p.GigaRouterCommonConfig,
 	blockStore *ablockstore.Store,
-	initialHeight int64,
+	initialHeight atypes.RoadHeight,
 	genesisTimestamp time.Time,
 	start stateSyncStart,
 ) (*data.State, error) {
-	road, pending := start.pendingRestore.Get()
+	restore, pending := start.pendingRestore.Get()
 	if pending {
-		if err := requireSeededBlockStore(ctx, cfg.AppHashBuilder, blockStore, road); err != nil {
-			return nil, fmt.Errorf("the pending giga state sync restore of %d: %w; run seid statesync import again", road, err)
+		if err := requireSeededBlockStore(ctx, cfg.AppHashBuilder, blockStore, restore.roadHeight, restore.evmHeight); err != nil {
+			return nil, fmt.Errorf("the pending giga state sync restore of %d: %w; run seid statesync import again", restore.roadHeight, err)
 		}
 	} else if start.enabled {
 		warnUnseededStart(cfg, blockStore, initialHeight)
@@ -191,18 +207,19 @@ func buildFullnodeDataState(
 		if err := removeRestoreFiles(cfg.PersistentStateDir); err != nil {
 			return nil, err
 		}
-		logger.Info("Started the BlockDB at the road of the giga state sync restore", "road", road)
+		logger.Info("Started the BlockDB at the road of the giga state sync restore", "road", restore.roadHeight)
 	}
 	return dataState, nil
 }
 
 // requireSeededBlockStore returns an error unless blockStore holds the AppQC of road, and that
-// AppQC signs the app hash that appHashBuilder holds for road.
+// AppQC signs the app hash that appHashBuilder holds for its final EVM block.
 func requireSeededBlockStore(
 	ctx context.Context,
 	appHashBuilder builder.AppHashBuilder,
 	blockStore *ablockstore.Store,
 	road atypes.RoadHeight,
+	evmHeight abevm.EvmHeight,
 ) error {
 	stored, err := blockStore.ReadAppQC(road)
 	if err != nil {
@@ -212,7 +229,7 @@ func requireSeededBlockStore(
 	if !ok {
 		return fmt.Errorf("the BlockDB holds no AppQC of road %d, and this home holds no state sync proof file to seed it from", road)
 	}
-	entry, err := appHashBuilder.GetAppHash(ctx, abevm.EvmHeight(road))
+	entry, err := appHashBuilder.GetAppHash(ctx, evmHeight)
 	if err != nil {
 		return fmt.Errorf("read the restore anchor of road %d: %w", road, err)
 	}
@@ -224,12 +241,12 @@ func requireSeededBlockStore(
 }
 
 // warnUnseededStart logs a warning when blockStore is empty and cfg.App has reached initialHeight.
-func warnUnseededStart(cfg *p2p.GigaRouterCommonConfig, blockStore *ablockstore.Store, initialHeight int64) {
+func warnUnseededStart(cfg *p2p.GigaRouterCommonConfig, blockStore *ablockstore.Store, initialHeight atypes.RoadHeight) {
 	if blockStore.Status().IsPresent() {
 		return
 	}
 	appHeight := cfg.App.LastBlockHeight()
-	if appHeight < atypes.RoadHeight(initialHeight) { //nolint:gosec // G115: the genesis initial height is validated before node initialization.
+	if appHeight < initialHeight {
 		return
 	}
 	// Without a seed the node fetches blocks from genesis, and once every peer has pruned them

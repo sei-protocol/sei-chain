@@ -51,10 +51,11 @@ func TestConsensusClientServer(t *testing.T) {
 				if err := roadBlockDiff(want, got); err != nil {
 					return err
 				}
-				if !wantAppProposal.IsPresent() {
-					wantAppProposal = utils.Some(types.NewAppProposal(qc.QC().View(), types.GenAppHash(rng)))
+				p, ok := wantAppProposal.Get()
+				if !ok {
+					p = types.NewAppProposal(qc.QC().View(), types.GenAppHash(rng))
+					wantAppProposal = utils.Some(p)
 				}
-				p := wantAppProposal.OrPanic("missing app proposal")
 				if err := n.data.PushAppHash(ctx, height, p.AppHash()); err != nil {
 					return fmt.Errorf("ds.PushAppProposal(): %w", err)
 				}

@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/stretchr/testify/require"
@@ -121,7 +123,7 @@ func (p *producer) commit(t *testing.T, n byte) int64 {
 	registryPairs := []*proto.KVPair{{Key: fixture.Key, Value: fixture.Value}}
 	height, ok := utils.SafeCast[uint64](p.store.Version() + 1)
 	require.True(t, ok)
-	cursorModule, cursorKey, cursorValue := node.EVMOnlyCursorRowForTesting(height)
+	cursorModule, cursorKey, cursorValue := node.EVMOnlyCursorRowForTesting(atypes.RoadHeight(height), abevm.EvmHeight(height))
 	_, chainIDKey, chainIDValue := node.EVMOnlyChainIDRowForTesting(testEVMChainID)
 	evmOnlyPairs := []*proto.KVPair{{Key: cursorKey, Value: cursorValue}, {Key: chainIDKey, Value: chainIDValue}}
 	require.NoError(t, p.store.ApplyChangeSets(p.store.Version()+1, []*proto.NamedChangeSet{
@@ -188,7 +190,9 @@ func archiveWithProof(t *testing.T, dir string, chainID string, height int64, pr
 // commits at height, and a state sync proof file of height that verifies against it.
 func fixtureAt(t *testing.T, height int64) node.StateSyncProofFixture {
 	t.Helper()
-	fixture, err := node.GenStateSyncProofFixture(utils.TestRngFromSeed(height), height)
+	roadHeight, ok := utils.SafeCast[atypes.RoadHeight](height)
+	require.True(t, ok)
+	fixture, err := node.GenStateSyncProofFixture(utils.TestRngFromSeed(height), roadHeight)
 	require.NoError(t, err)
 	return fixture
 }

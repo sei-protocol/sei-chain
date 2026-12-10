@@ -1244,17 +1244,20 @@ func requireEveryBlockHasItsQC(t *testing.T, store *Store, blocks []*types.RoadB
 		requireStorageBlock(t, want, block)
 		byHash, err := store.ReadBlockByHash(want.Header().Hash())
 		require.NoError(t, err)
-		require.True(t, byHash.IsPresent())
-		requireStorageBlock(t, want, byHash.OrPanic("surviving hash"))
+		storedBlock, ok := byHash.Get()
+		require.True(t, ok)
+		requireStorageBlock(t, want, storedBlock)
 		qc, err := store.ReadQC(want.QC().Height())
 		require.NoError(t, err)
-		require.True(t, qc.IsPresent())
-		require.Equal(t, types.FullCommitQCConv.Marshal(want.QC()), types.FullCommitQCConv.Marshal(qc.OrPanic("surviving QC")))
+		storedQC, ok := qc.Get()
+		require.True(t, ok)
+		require.Equal(t, types.FullCommitQCConv.Marshal(want.QC()), types.FullCommitQCConv.Marshal(storedQC))
 		for offset, lane := range want.LaneBlocks() {
 			got, err := store.ReadLaneBlock(types.LaneBlockPos{Height: want.QC().Height(), Offset: uint64(offset)})
 			require.NoError(t, err)
-			require.True(t, got.IsPresent())
-			require.Equal(t, types.LaneBlockConv.Marshal(lane), types.LaneBlockConv.Marshal(got.OrPanic("surviving lane block")))
+			storedLane, ok := got.Get()
+			require.True(t, ok)
+			require.Equal(t, types.LaneBlockConv.Marshal(lane), types.LaneBlockConv.Marshal(storedLane))
 			count++
 		}
 	}
@@ -1357,9 +1360,10 @@ func TestPackedQCRecoversAtomically(t *testing.T) {
 					want := n < types.RoadHeight(cohorts-1)
 					got, err := db.ReadBlock(n)
 					require.NoError(t, err)
-					require.Equal(t, want, got.IsPresent())
-					if want {
-						requireStorageBlock(t, wantBlock, got.OrPanic("surviving block"))
+					storedBlock, ok := got.Get()
+					require.Equal(t, want, ok)
+					if ok {
+						requireStorageBlock(t, wantBlock, storedBlock)
 					}
 					qc, err := db.ReadQC(n)
 					require.NoError(t, err)

@@ -104,13 +104,13 @@ func TestReceiptBlockPresence(t *testing.T) {
 					for height, want := range map[abevm.EvmHeight]bool{4999: false, 5000: true, 5001: true, 5002: false, 5003: false, 5004: false} {
 						present, err := store.GetBlockTxHashes(height)
 						require.NoError(t, err)
-						require.Equal(t, want, present.IsPresent(), "block %d", height)
+						records, ok := present.Get()
+						require.Equal(t, want, ok, "block %d", height)
 						if height == 5000 && want {
-							records := present.OrPanic("stored nonempty block")
 							require.Len(t, records, 1)
 							require.Equal(t, hash, records[0])
 						} else if height == 5001 && want {
-							require.Empty(t, present.OrPanic("stored empty block"))
+							require.Empty(t, records)
 						}
 					}
 				}

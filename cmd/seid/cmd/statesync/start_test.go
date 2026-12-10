@@ -74,13 +74,13 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 
 // startFullnode runs the node start of home up to its giga router and returns the BlockDB range
 // and the app height.
-func startFullnode(home fullnodeHome, t *testing.T) (utils.Option[blockstore.SuffixRange], int64, error) {
+func startFullnode(home fullnodeHome, t *testing.T) (utils.Option[blockstore.SuffixRange], atypes.RoadHeight, error) {
 	t.Helper()
 	return node.BuildFullnodeRouterForTesting(t.Context(), home.conf, home.giga, home.genDoc)
 }
 
 // startRestoredFullnode is startFullnode for a restored home, which must start and close cleanly.
-func startRestoredFullnode(home fullnodeHome, t *testing.T) (utils.Option[blockstore.SuffixRange], int64) {
+func startRestoredFullnode(home fullnodeHome, t *testing.T) (utils.Option[blockstore.SuffixRange], atypes.RoadHeight) {
 	t.Helper()
 	status, appHeight, err := startFullnode(home, t)
 	require.NoError(t, err)
@@ -105,7 +105,7 @@ func TestARestoredFullnodeStartsAtTheCheckpoint(t *testing.T) {
 
 	for range 2 {
 		status, appHeight := startRestoredFullnode(home, t)
-		require.Equal(t, h, appHeight)
+		require.Equal(t, atypes.RoadHeight(h), appHeight) //nolint:gosec // Test commit heights are positive.
 		require.Equal(t, seeded(h), status)
 		require.NoFileExists(t, home.target.layout.RestoreMarkerFile)
 		require.NoFileExists(t, home.target.layout.RestoreProofFile)
@@ -146,7 +146,7 @@ func TestAnInterruptedImportDoesNotStart(t *testing.T) {
 
 	require.NoError(t, runImport(t.Context(), home.target, bytesSource(archive), io.Discard))
 	status, appHeight := startRestoredFullnode(home, t)
-	require.Equal(t, h, appHeight)
+	require.Equal(t, atypes.RoadHeight(h), appHeight) //nolint:gosec // Test commit heights are positive.
 	require.Equal(t, seeded(h), status)
 	require.NoFileExists(t, home.target.layout.RestoreMarkerFile)
 }
@@ -172,7 +172,7 @@ func TestAStartWithoutASeedImportsAgain(t *testing.T) {
 
 	require.NoError(t, runImport(t.Context(), home.target, bytesSource(archive), io.Discard))
 	status, appHeight := startRestoredFullnode(home, t)
-	require.Equal(t, h, appHeight)
+	require.Equal(t, atypes.RoadHeight(h), appHeight) //nolint:gosec // Test commit heights are positive.
 	require.Equal(t, seeded(h), status)
 	require.NoFileExists(t, home.target.layout.RestoreMarkerFile)
 }
@@ -205,7 +205,7 @@ func TestAStartRefusesARestoreAnchorThatTheAppQCDoesNotSign(t *testing.T) {
 
 	writeAnchor(t, home, h, fixtureAt(t, h).AppHash)
 	status, appHeight := startRestoredFullnode(home, t)
-	require.Equal(t, h, appHeight)
+	require.Equal(t, atypes.RoadHeight(h), appHeight) //nolint:gosec // Test commit heights are positive.
 	require.Equal(t, seeded(h), status)
 	require.NoFileExists(t, home.target.layout.RestoreMarkerFile)
 	require.NoFileExists(t, home.target.layout.RestoreProofFile)
@@ -237,7 +237,7 @@ func TestAStartThatStoppedBeforeItRemovedTheRestoreFilesFinishes(t *testing.T) {
 				require.NoError(t, os.WriteFile(home.target.layout.RestoreProofFile, proofAt(t, h), 0o600))
 			}
 			status, appHeight := startRestoredFullnode(home, t)
-			require.Equal(t, h, appHeight)
+			require.Equal(t, atypes.RoadHeight(h), appHeight) //nolint:gosec // Test commit heights are positive.
 			require.Equal(t, seeded(h), status)
 			require.NoFileExists(t, home.target.layout.RestoreMarkerFile)
 			require.NoFileExists(t, home.target.layout.RestoreProofFile)

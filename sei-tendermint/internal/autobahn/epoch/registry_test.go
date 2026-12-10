@@ -60,8 +60,8 @@ func TestAdvanceOnlyDerivesAtTheRoadBeforeTheBoundary(t *testing.T) {
 	}
 	next, err := registry.Advance(10, weights)
 	require.NoError(t, err)
-	require.True(t, next.IsPresent())
-	advanced := next.OrPanic("registry")
+	advanced, ok := next.Get()
+	require.True(t, ok)
 	got := advanced.Epochs()
 	require.Len(t, got, 3)
 	require.Equal(t, types.EpochIndex(2), got[2].EpochIndex())

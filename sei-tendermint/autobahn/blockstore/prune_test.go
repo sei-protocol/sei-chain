@@ -674,8 +674,9 @@ func requireRetainedBlocks(t *testing.T, store *Store, blocks []*types.RoadBlock
 		block, err := store.ReadBlock(n)
 		if retained {
 			require.NoError(t, err)
-			require.True(t, block.IsPresent())
-			requireStorageBlock(t, wantBlock, block.OrPanic("retained block"))
+			retainedBlock, ok := block.Get()
+			require.True(t, ok)
+			requireStorageBlock(t, wantBlock, retainedBlock)
 		} else {
 			require.ErrorIs(t, err, types.ErrPruned)
 			require.False(t, block.IsPresent())

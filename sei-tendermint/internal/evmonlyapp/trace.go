@@ -104,10 +104,10 @@ func (a *evmOnlyApplication) openTraceState(height utils.Option[abevm.EvmHeight]
 // traceView opens the committed EVM state after height, or the latest committed state when height is
 // None.
 func (a *evmOnlyApplication) traceView(height utils.Option[abevm.EvmHeight]) (gigatypes.StateView, error) {
-	if !height.IsPresent() {
-		return a.openSettledView(), nil
+	if height, ok := height.Get(); ok {
+		return a.evmStateAt(height)
 	}
-	return a.evmStateAt(height.OrPanic("historical height"))
+	return a.openSettledView(), nil
 }
 
 // loadedExecutor returns the executor, which exists once the chain is initialized. action names the

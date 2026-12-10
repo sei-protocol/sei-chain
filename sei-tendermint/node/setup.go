@@ -373,7 +373,7 @@ func buildGigaRouter(
 	fnCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 	fnCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 	logger.Info("Autobahn: starting as fullnode", "mode", cfg.Mode, "validators", len(validatorAddrs))
-	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, genDoc.InitialHeight, genDoc.GenesisTime, start)
+	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, atypes.RoadHeight(genDoc.InitialHeight), genDoc.GenesisTime, start) //nolint:gosec // The genesis initial height is validated before node initialization.
 	if err != nil {
 		return nil, err
 	}

@@ -28,6 +28,13 @@ func checkpointWithRow(t *testing.T, module string, key, value []byte) string {
 // It returns the FlatKV checkpoint of that block.
 func commitRow(t *testing.T, dataDir string, module string, key, value []byte) string {
 	t.Helper()
+	return commitCheckpointRows(t, dataDir, &proto.NamedChangeSet{
+		Name: module, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: key, Value: value}}},
+	})
+}
+
+func commitCheckpointRows(t *testing.T, dataDir string, changes ...*proto.NamedChangeSet) string {
+	t.Helper()
 	cfg := flatkvconfig.DefaultTestConfig(t)
 	cfg.DataDir = dataDir
 	cfg.SnapshotInterval = 1
@@ -37,9 +44,7 @@ func commitRow(t *testing.T, dataDir string, module string, key, value []byte) s
 	require.NoError(t, err)
 	defer func() { require.NoError(t, store.Close()) }()
 	require.NoError(t, store.LoadLatest())
-	require.NoError(t, store.ApplyChangeSets(1, []*proto.NamedChangeSet{
-		{Name: module, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: key, Value: value}}}},
-	}))
+	require.NoError(t, store.ApplyChangeSets(1, changes))
 	version, err := store.Commit(1)
 	require.NoError(t, err)
 	require.NoError(t, store.FlushSnapshots())

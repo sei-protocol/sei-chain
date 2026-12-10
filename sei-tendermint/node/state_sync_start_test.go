@@ -6,6 +6,10 @@ import (
 	"strconv"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
+	proto "github.com/sei-protocol/sei-chain/sei-db/proto"
+
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
@@ -53,7 +57,11 @@ func (s *stateSyncStartTest) mark(t *testing.T, height int64) {
 // FlatKV at 1 with the epoch registry row of fixture, the restore marker and the restore anchor.
 func (s *stateSyncStartTest) restore(t *testing.T, fixture StateSyncProofFixture) {
 	t.Helper()
-	commitRow(t, s.layout.FlatKVDir, fixture.Module, fixture.Key, fixture.Value)
+	module, key, value := EVMOnlyCursorRowForTesting(1, 1)
+	commitCheckpointRows(t, s.layout.FlatKVDir,
+		&proto.NamedChangeSet{Name: fixture.Module, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: fixture.Key, Value: fixture.Value}}}},
+		&proto.NamedChangeSet{Name: module, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: key, Value: value}}}},
+	)
 	s.mark(t, 1)
 }
 
@@ -146,7 +154,7 @@ func TestReadStateSyncStartReadsTheSeedOfAPendingRestore(t *testing.T) {
 
 	start, err := s.readStart(t)
 	require.NoError(t, err)
-	require.Equal(t, utils.Some[atypes.RoadHeight](1), start.pendingRestore)
+	require.Equal(t, utils.Some(restorePoint{roadHeight: 1, evmHeight: 1}), start.pendingRestore)
 	seed := start.seed.OrPanic("the seed of the pending restore")
 	require.Equal(t, atypes.RoadHeight(1), seed.Block.QC().Height())
 	require.Equal(t, atypes.AppHash(fixture.AppHash[:]), seed.AppQC.Proposal().AppHash())
@@ -159,7 +167,7 @@ func TestReadStateSyncStartWithoutAProofFileReadsNoSeed(t *testing.T) {
 
 	start, err := s.readStart(t)
 	require.NoError(t, err)
-	require.Equal(t, utils.Some[atypes.RoadHeight](1), start.pendingRestore)
+	require.Equal(t, utils.Some(restorePoint{roadHeight: 1, evmHeight: 1}), start.pendingRestore)
 	require.False(t, start.seed.IsPresent())
 }
 
@@ -216,4 +224,40 @@ func TestMakeEVMApplicationRefusesAPendingRestoreItCannotFinish(t *testing.T) {
 	s.mark(t, 10)
 	_, _, _, err := makeEVMApplication(storageContext(t), s.conf, s.giga, genesisAt(1))
 	require.ErrorIs(t, err, errRestoreNeedsStateSync)
+}
+
+func TestReadStateSyncStartChecksCheckpointHeights(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		cursorRoad  atypes.RoadHeight
+		evmHeight   abevm.EvmHeight
+		vaultHeight abevm.EvmHeight
+		wantErr     bool
+	}{
+		{name: "distinct road and EVM heights", cursorRoad: 1, evmHeight: 7, vaultHeight: 7},
+		{name: "vault at road height", cursorRoad: 1, evmHeight: 7, vaultHeight: 1, wantErr: true},
+		{name: "cursor at another road", cursorRoad: 2, evmHeight: 7, vaultHeight: 7, wantErr: true},
+		{name: "missing cursor", vaultHeight: 7, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStateSyncStartTest(t)
+			fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 1))
+			rows := []*proto.NamedChangeSet{{Name: fixture.Module, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: fixture.Key, Value: fixture.Value}}}}}
+			if tc.cursorRoad != 0 {
+				module, key, value := EVMOnlyCursorRowForTesting(tc.cursorRoad, tc.evmHeight)
+				rows = append(rows, &proto.NamedChangeSet{Name: module, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: key, Value: value}}}})
+			}
+			commitCheckpointRows(t, s.layout.FlatKVDir, rows...)
+			require.NoError(t, os.WriteFile(s.layout.RestoreMarkerFile, []byte("1\n"), 0o600))
+			require.NoError(t, WriteRestoredAppHash(s.layout, s.conf.Mode, s.giga.Storage, genesisAt(1), testEVMChainID,
+				int64(tc.vaultHeight), fixture.AppHash)) //nolint:gosec // Test heights are small positive constants.
+			start, err := s.readStart(t)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, utils.Some(restorePoint{roadHeight: 1, evmHeight: tc.evmHeight}), start.pendingRestore)
+		})
+	}
 }

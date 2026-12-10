@@ -14,10 +14,10 @@ func EpochRegistryRowForTesting(registry *atypes.EpochRegistry) (string, []byte,
 	return epochRegistryModule, []byte(epochRegistryKey), epoch.Encode(registry)
 }
 
-// CursorRowForTesting returns the module, key and value of the cursor row of block height, with the
+// CursorRowForTesting returns the cursor row for the committed road and final EVM block, with the
 // genesis base fees. Intended for use in tests only.
-func CursorRowForTesting(height uint64) (string, []byte, []byte) {
-	cursor := evmOnlyCursor{roadHeight: atypes.RoadHeight(height), evmHeight: abevm.EvmHeight(height), baseFees: genesisBaseFees()}
+func CursorRowForTesting(roadHeight atypes.RoadHeight, evmHeight abevm.EvmHeight) (string, []byte, []byte) {
+	cursor := evmOnlyCursor{roadHeight: roadHeight, evmHeight: evmHeight, baseFees: genesisBaseFees()}
 	return evmOnlyCursorModule, []byte(evmOnlyCursorKey), cursor.encode()
 }
 

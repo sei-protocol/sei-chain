@@ -37,13 +37,13 @@ type StateSyncProofFixture struct {
 
 // GenStateSyncProofFixture returns a StateSyncProofFixture of road height. Its registry holds the genesis epochs
 // of a committee that rng generates, with epoch 0 starting at height. Intended for use in tests only.
-func GenStateSyncProofFixture(rng utils.Rng, height int64) (StateSyncProofFixture, error) {
+func GenStateSyncProofFixture(rng utils.Rng, height atypes.RoadHeight) (StateSyncProofFixture, error) {
 	keys := rng.GenSliceN(4, atypes.GenSecretKey)
 	weights := make(map[atypes.PublicKey]uint64, len(keys))
 	for _, k := range keys {
 		weights[k.Public()] = 1
 	}
-	registry, err := atypes.GenesisRegistry(weights, atypes.RoadHeight(height), 10) //nolint:gosec // test heights are positive.
+	registry, err := atypes.GenesisRegistry(weights, height, 10)
 	if err != nil {
 		return StateSyncProofFixture{}, err
 	}
@@ -65,7 +65,7 @@ func BuildFullnodeRouterForTesting(
 	conf *config.Config,
 	giga gigaconfig.Config,
 	genDoc *types.GenesisDoc,
-) (_ utils.Option[ablockstore.SuffixRange], _ int64, retErr error) {
+) (_ utils.Option[ablockstore.SuffixRange], _ atypes.RoadHeight, retErr error) {
 	none := utils.None[ablockstore.SuffixRange]()
 	app, manager, start, err := makeEVMApplication(ctx, conf, giga, genDoc)
 	if err != nil {
@@ -80,13 +80,13 @@ func BuildFullnodeRouterForTesting(
 	if err != nil {
 		return none, 0, err
 	}
-	return manager.BlockStore().Status(), int64(app.LastBlockHeight()), nil //nolint:gosec // G115: application heights are bounded by signed storage versions.
+	return manager.BlockStore().Status(), app.LastBlockHeight(), nil
 }
 
 // EVMOnlyCursorRowForTesting returns the module, key and value of the cursor row that the
-// EVM-only application commits with block height. Intended for use in tests only.
-func EVMOnlyCursorRowForTesting(height uint64) (string, []byte, []byte) {
-	return evmonlyapp.CursorRowForTesting(height)
+// EVM-only application commits for roadHeight and evmHeight. Intended for use in tests only.
+func EVMOnlyCursorRowForTesting(roadHeight atypes.RoadHeight, evmHeight abevm.EvmHeight) (string, []byte, []byte) {
+	return evmonlyapp.CursorRowForTesting(roadHeight, evmHeight)
 }
 
 // EVMOnlyChainIDRowForTesting returns the module, key and value of the chain ID row that the

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 
@@ -229,7 +231,7 @@ func TestRewriteAcceptsAnArchiveOfAnOlderPebbleFormat(t *testing.T) {
 func TestImportRejectsAProofOfAnotherCommittee(t *testing.T) {
 	p := newProducer(t)
 	height := p.commit(t, 1)
-	other, err := node.GenStateSyncProofFixture(utils.TestRngFromSeed(height+1000), height)
+	other, err := node.GenStateSyncProofFixture(utils.TestRngFromSeed(height+1000), atypes.RoadHeight(height)) //nolint:gosec // Test commit heights are positive.
 	require.NoError(t, err)
 	tg := freshHome(t)
 

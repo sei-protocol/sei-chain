@@ -6,6 +6,8 @@ import (
 	"math"
 	"math/big"
 
+	flatkv "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
@@ -143,6 +145,22 @@ func decodeEVMOnlyCursor(raw []byte) (evmOnlyCursor, error) {
 		cursor.baseFees[i].SetBytes32(raw[i*32:])
 	}
 	return cursor, nil
+}
+
+// ReadCheckpointHeights returns the committed RoadBlock and final EVM block heights in a checkpoint.
+func ReadCheckpointHeights(dir string) (atypes.RoadHeight, abevm.EvmHeight, error) {
+	raw, found, err := flatkv.ReadSnapshotMiscValue(dir, evmOnlyCursorModule, []byte(evmOnlyCursorKey))
+	if err != nil {
+		return 0, 0, fmt.Errorf("read the EVM-only cursor row: %w", err)
+	}
+	if !found {
+		return 0, 0, fmt.Errorf("the checkpoint in %s holds no EVM-only cursor row", dir)
+	}
+	cursor, err := decodeEVMOnlyCursor(raw)
+	if err != nil {
+		return 0, 0, err
+	}
+	return cursor.roadHeight, cursor.evmHeight, nil
 }
 
 // loadEVMOnlyCursor reads the cursor of the store's latest version. It is None
