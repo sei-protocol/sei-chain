@@ -63,26 +63,28 @@ func (a *account) authorizedSince(s accountSnapshot) bool {
 	return s.auths > 0 || a.addedAuths != s.addedAuths
 }
 
-// candidate is a transaction ready for the mempool lock: what admission learned about it before
+// candidateTx is a transaction ready for the mempool lock: what admission learned about it before
 // taking the lock.
-type candidate struct {
+type candidateTx struct {
 	tx abevm.EvmTxRaw
 	// seen is the sender's account, snapshotted before the application read the sender's state.
 	seen accountSnapshot
 	resp abevm.CheckTxResp
-	// cost is tx's gas limit at its fee cap plus its value, which execution requires up front. It is
-	// the largest 256-bit value when that exceeds 256 bits, as costOverflow reports.
-	cost         uint256.Int
-	costOverflow bool
+	// cost is tx's gas limit at its fee cap plus its value, which execution requires up front, or
+	// None when that exceeds 256 bits.
+	cost utils.Option[uint256.Int]
 	// authorities are the distinct addresses tx's set-code authorizations name.
 	authorities []common.Address
 }
 
-// newCandidate returns tx as a candidate.
-func newCandidate(tx abevm.EvmTxRaw, seen accountSnapshot, resp abevm.CheckTxResp) *candidate {
-	cost, overflow := uint256.FromBig(tx.Cost())
-	if overflow {
-		cost.SetAllOne()
+// maxUint256 is the largest 256-bit value, to which a candidateTx's cost saturates.
+var maxUint256 = *new(uint256.Int).SetAllOne()
+
+// newCandidateTx returns what admission learned about tx before taking the mempool lock.
+func newCandidateTx(tx abevm.EvmTxRaw, seen accountSnapshot, resp abevm.CheckTxResp) *candidateTx {
+	cost := utils.None[uint256.Int]()
+	if c, overflow := uint256.FromBig(tx.Cost()); !overflow {
+		cost = utils.Some(*c)
 	}
 	// Each authorization costs a signature recovery, as much as recovering the sender, and a
 	// transaction within the EIP-7825 gas cap can carry about 670: roughly 11 ms at about 17 µs each.
@@ -90,26 +92,26 @@ func newCandidate(tx abevm.EvmTxRaw, seen accountSnapshot, resp abevm.CheckTxRes
 	// admission bottleneck, cap the authorizations an admitted transaction may carry, or recover them
 	// only once the balance and delegation checks have passed.
 	authorities := tx.SetCodeAuthorities()
-	return &candidate{
-		tx:           tx,
-		seen:         seen,
-		resp:         resp,
-		cost:         *cost,
-		costOverflow: overflow,
-		authorities:  authorities,
+	return &candidateTx{
+		tx:          tx,
+		seen:        seen,
+		resp:        resp,
+		cost:        cost,
+		authorities: authorities,
 	}
 }
 
 // pendingCostIncrease returns how much c adds to its sender's pending cost: its cost, or, when it
 // replaces a pending transaction, how far its cost exceeds that one's, since either may execute.
-func pendingCostIncrease(c *candidate, replaced utils.Option[*pendingTx]) uint256.Int {
+func pendingCostIncrease(c *candidateTx, replaced utils.Option[*pendingTx]) uint256.Int {
+	cost := c.cost.Or(maxUint256)
 	p, ok := replaced.Get()
 	if !ok {
-		return c.cost
+		return cost
 	}
 	var increase uint256.Int
-	if p.maxCost.Lt(&c.cost) {
-		increase.Sub(&c.cost, &p.maxCost)
+	if p.maxCost.Lt(&cost) {
+		increase.Sub(&cost, &p.maxCost)
 	}
 	return increase
 }
@@ -152,7 +154,7 @@ func (m *mempool) remAccountRef(addr common.Address) {
 // pending transactions, or when it breaks a limit on accounts whose balance another account's
 // transaction can move. replaced is the pending transaction c replaces, if any, and followed reports
 // whether c's sender has pending transactions at nonces after c's.
-func (m *mempoolInner) checkAccounts(c *candidate, replaced utils.Option[*pendingTx], followed bool) error {
+func (m *mempoolInner) checkAccounts(c *candidateTx, replaced utils.Option[*pendingTx], followed bool) error {
 	sender := m.accounts[c.tx.Sender()]
 	if err := checkCoveredByBalance(sender, c, replaced); err != nil {
 		return err
@@ -166,7 +168,7 @@ func (m *mempoolInner) checkAccounts(c *candidate, replaced utils.Option[*pendin
 // checkCoveredByBalance refuses c when what it adds to its sender's pending cost, on top of the cost
 // of every transaction the sender had pending when the balance was read or added since, exceeds the
 // sender's balance.
-func checkCoveredByBalance(sender *account, c *candidate, replaced utils.Option[*pendingTx]) error {
+func checkCoveredByBalance(sender *account, c *candidateTx, replaced utils.Option[*pendingTx]) error {
 	balance, ok := c.resp.SenderBalance.Get()
 	if !ok {
 		return nil
@@ -177,8 +179,9 @@ func checkCoveredByBalance(sender *account, c *candidate, replaced utils.Option[
 	increase := pendingCostIncrease(c, replaced)
 	var need uint256.Int
 	_, needOverflow := need.AddOverflow(&pending, &increase)
-	if c.costOverflow || overflow || needOverflow || balance.Lt(&need) {
-		return fmt.Errorf("%w: balance %s, queued cost %s, tx cost %s", core.ErrInsufficientFunds, balance.Dec(), pending.Dec(), c.cost.Dec())
+	if !c.cost.IsPresent() || overflow || needOverflow || balance.Lt(&need) {
+		cost := c.cost.Or(maxUint256)
+		return fmt.Errorf("%w: balance %s, queued cost %s, tx cost %s", core.ErrInsufficientFunds, balance.Dec(), pending.Dec(), cost.Dec())
 	}
 	return nil
 }
@@ -186,7 +189,7 @@ func checkCoveredByBalance(sender *account, c *candidate, replaced utils.Option[
 // checkDelegatedSenderLimit refuses c when its sender's balance can be moved by another account's
 // transaction and c neither replaces a pending transaction nor is its sender's only one, or when c is
 // larger than maxDelegatedTxBytes.
-func checkDelegatedSenderLimit(sender *account, c *candidate, replacing bool) error {
+func checkDelegatedSenderLimit(sender *account, c *candidateTx, replacing bool) error {
 	if !c.resp.SenderDelegated && !sender.authorizedSince(c.seen) {
 		return nil
 	}
@@ -203,7 +206,7 @@ func checkDelegatedSenderLimit(sender *account, c *candidate, replacing bool) er
 
 // checkAuthoritiesHaveNoPendingTxs refuses c when an account its authorizations name has a pending
 // transaction that may execute after c, which c could leave unpaid.
-func (m *mempoolInner) checkAuthoritiesHaveNoPendingTxs(c *candidate, followed bool) error {
+func (m *mempoolInner) checkAuthoritiesHaveNoPendingTxs(c *candidateTx, followed bool) error {
 	for _, authority := range c.authorities {
 		a, ok := m.accounts[authority]
 		if !ok || a.txs == 0 {
@@ -230,7 +233,7 @@ func (m *mempoolInner) addToAccounts(p *pendingTx) {
 
 // replaceInAccounts records c, which replaces the pending transaction p, in the accounts. Either may
 // execute, so p keeps the larger cost and the authorizations of both.
-func (m *mempoolInner) replaceInAccounts(p *pendingTx, c *candidate) {
+func (m *mempoolInner) replaceInAccounts(p *pendingTx, c *candidateTx) {
 	increase := pendingCostIncrease(c, utils.Some(p))
 	m.accounts[p.addr].addCost(&increase)
 	p.maxCost.Add(&p.maxCost, &increase)

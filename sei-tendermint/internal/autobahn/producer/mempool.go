@@ -287,7 +287,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if gasEstimated > s.epochParams().MaxGas() {
 		return errGasLimit
 	}
-	c := newCandidate(tx, seen, resp)
+	c := newCandidateTx(tx, seen, resp)
 	// If app nonce is outside of the pending range, reset the pending range (tracking has derailed).
 	r, ok := mr.Get()
 	if !ok || resp.CommittedNonce < r.first || r.next < resp.CommittedNonce {
@@ -382,7 +382,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 				hash:         tx.Hash(),
 				tipCap:       tipCap,
 				feeCap:       feeCap,
-				maxCost:      c.cost,
+				maxCost:      c.cost.Or(maxUint256),
 				authorities:  c.authorities,
 			}
 			m.pendingTxs[key] = p
