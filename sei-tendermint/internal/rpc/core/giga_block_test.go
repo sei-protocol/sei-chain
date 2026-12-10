@@ -173,7 +173,7 @@ func newArchiveTestEnv(t *testing.T, app abevm.Application, raw []byte, history 
 	t.Helper()
 	rng := utils.TestRng()
 	committee, keys := atypes.GenCommittee(rng, 1)
-	registry, err := epoch.TestGenesisRegistry(committee, 1, epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, 1, atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	ep, err := registry.Snapshot().Epoch(0)
 	require.NoError(t, err)
