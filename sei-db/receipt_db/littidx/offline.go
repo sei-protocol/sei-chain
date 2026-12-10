@@ -97,7 +97,8 @@ func newestOrOldestBlock(littConfig *litt.Config, newest bool) (block uint64, ok
 }
 
 // PruneAfter rolls back the closed receipt store described by cfg so that it ends at the lower of
-// highestBlockToKeep and its own head, lowering its retention floor to that block when the floor is above it.
+// highestBlockToKeep and its own head. When its retention floor is above that block, the store keeps no
+// receipt, and the floor drops to the block after it, or to 0 when the store ends at 0.
 // A store already ending there, or one that was never written, is left unchanged. One that failed or was
 // interrupted completes when run again.
 func PruneAfter(cfg dbconfig.ReceiptStoreConfig, highestBlockToKeep uint64) (err error) {
@@ -137,9 +138,10 @@ func PruneAfter(cfg dbconfig.ReceiptStoreConfig, highestBlockToKeep uint64) (err
 	}
 	newLatestVersion := slices.Min(heights)
 
-	if !hasReceipts && latestVersionRecorded && newLatestVersion > retentionFloor {
+	if !hasReceipts && latestVersionRecorded && newLatestVersion > 0 && newLatestVersion >= retentionFloor {
 		// Judged on the store as rolled back: one interrupted after discarding its receipts still records its
-		// old latest version, and a new latest version at or below the retention floor promises no receipt.
+		// old latest version. The floor is the first block the store holds, so a new latest version at or
+		// above it promises at least that block, while one below it or at 0 promises no receipt.
 		return fmt.Errorf("cannot roll back receipt store to block %d: its latest version is block %d but no "+
 			"receipts are present on disk", highestBlockToKeep, latestVersion)
 	}
@@ -170,12 +172,16 @@ func PruneAfter(cfg dbconfig.ReceiptStoreConfig, highestBlockToKeep uint64) (err
 		}
 	}
 	if lowerRetentionFloor {
-		// Last, so the floor never drops while pruned receipts it would expose are still on disk. The block
-		// after the new latest version is written next, and a floor above it would hide that block and let it
-		// be collected.
-		newRetentionFloor := encodeBlockNumber(newLatestVersion)
-		if err := index.Set(receiptEarliestVersionKey, newRetentionFloor, dbtypes.WriteOptions{}); err != nil {
-			return fmt.Errorf("failed to lower the retention floor to block %d: %w", newLatestVersion, err)
+		// Last, so the floor never drops while pruned receipts it would expose are still on disk. No receipt at
+		// or below the new latest version survives, so the floor names the block written next: lower would
+		// advertise a block the store does not hold, and higher would hide that block and let it be collected.
+		// A store rolled back to 0 is empty, and its next write sets the floor.
+		newRetentionFloor := uint64(0)
+		if newLatestVersion > 0 {
+			newRetentionFloor = newLatestVersion + 1
+		}
+		if err := index.Set(receiptEarliestVersionKey, encodeBlockNumber(newRetentionFloor), dbtypes.WriteOptions{}); err != nil {
+			return fmt.Errorf("failed to lower the retention floor to block %d: %w", newRetentionFloor, err)
 		}
 	}
 	return nil
