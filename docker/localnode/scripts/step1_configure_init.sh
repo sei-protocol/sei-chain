@@ -33,11 +33,7 @@ cp docker/localnode/config/config.toml "$TENDERMINT_CONFIG_FILE"
 
 # Set up persistent peers
 SEI_NODE_ID=$(seid tendermint show-node-id)
-if [ -n "$ADVERTISE_IP" ]; then
-  NODE_IP="$ADVERTISE_IP"
-else
-  NODE_IP=$(hostname -i | awk '{print $1}')
-fi
+NODE_IP=$(hostname -i | awk '{print $1}')
 P2P_PORT=26656  # Must match [p2p] laddr in config.toml
 EVMWS_PORT=8546  # Must match the EVM RPC WebSocket port (evmrpc DefaultConfig WSPort).
 echo "$SEI_NODE_ID@$NODE_IP:$P2P_PORT" >> build/generated/persistent_peers.txt
