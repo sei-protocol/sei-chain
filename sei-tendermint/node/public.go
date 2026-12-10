@@ -208,6 +208,10 @@ func makeEVMApplication(
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("load EVM-only governance and staking: %w", err)
 	}
+	alloc, err := evmOnlyGenesisAlloc(committee, genDoc)
+	if err != nil {
+		return nil, nil, stateSyncStart{}, err
+	}
 	logger.Info("Autobahn EVM-only execution enabled with disk-backed Giga storage")
 	app, err := evmonlyapp.NewEVMOnlyApplication(
 		committee.EVMChainID,
@@ -215,7 +219,7 @@ func makeEVMApplication(
 		epochs,
 		giga.Execution,
 		customPrecompiles,
-		evmOnlyGenesisAlloc(committee, genDoc),
+		alloc,
 		utils.Some(conf.RootDir),
 	)
 	if err != nil {
@@ -239,14 +243,14 @@ func genesisFirstRoad(genDoc *tmtypes.GenesisDoc) (atypes.RoadHeight, error) {
 	return first, nil
 }
 
-// evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height, or None when it
-// sets none.
-func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisDoc) utils.Option[evmonlyapp.GenesisAlloc] {
+// evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height. It fails when
+// the committee sets none.
+func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisDoc) (evmonlyapp.GenesisAlloc, error) {
 	accounts, ok := fc.EVMGenesisAlloc().Get()
 	if !ok {
-		return utils.None[evmonlyapp.GenesisAlloc]()
+		return evmonlyapp.GenesisAlloc{}, errors.New("autobahn config sets no evm_alloc")
 	}
-	return utils.Some(evmonlyapp.GenesisAlloc{InitialHeight: genDoc.InitialHeight, Accounts: accounts})
+	return evmonlyapp.GenesisAlloc{InitialHeight: genDoc.InitialHeight, Accounts: accounts}, nil
 }
 
 func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeights, error) {

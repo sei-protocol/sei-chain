@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 
 	"github.com/stretchr/testify/assert"
@@ -72,6 +74,7 @@ func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *con
 		PersistentStateDir: t.TempDir(),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         testEVMChainID,
+		EVMAlloc:           utils.Some(map[common.Address]config.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))}),
 	}
 }
 

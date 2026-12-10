@@ -259,12 +259,11 @@ type AutobahnFileConfig struct {
 	// validator's evm_stake. Like evm_governance, this section and every
 	// evm_stake must be identical on every node.
 	EVMStaking utils.Option[EVMStaking] `json:"evm_staking,omitzero"`
-	// EVMAlloc, when set, is each listed EVM account's balance, nonce, code and
-	// storage at the chain's initial height, and every other account starts
-	// empty. Absent ⇒ every account the state holds nothing for has 2^200 wei.
+	// EVMAlloc is each listed EVM account's balance, nonce, code and storage at
+	// the chain's initial height, and every other account starts empty. A node
+	// refuses to start without one, or with one that funds no account.
 	// Set it only in a new chain's genesis and identically on every node; a
-	// node refuses to resume a chain that started with any other alloc, or
-	// without one.
+	// node refuses to resume a chain that started with any other alloc.
 	EVMAlloc utils.Option[map[common.Address]EVMGenesisAccount] `json:"evm_alloc,omitzero"`
 	// EVMChainID is the EIP-155 chain ID the EVM-only executor signs and
 	// serves. Required, and identical on every node; a node refuses to resume
