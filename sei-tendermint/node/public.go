@@ -196,7 +196,11 @@ func makeEVMApplication(
 	if err != nil {
 		return nil, nil, stateSyncStart{}, err
 	}
-	epochs, err := evmonlyapp.OpenEpochRegistry(storage, firstRoad, genesisEpochLength(genDoc), validators)
+	epochParams, err := genDoc.GetAutobahn().GetEpochParams()
+	if err != nil {
+		return nil, nil, stateSyncStart{}, fmt.Errorf("epoch parameters: %w", err)
+	}
+	epochs, err := evmonlyapp.OpenEpochRegistry(storage, firstRoad, validators, epochParams)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("open epoch registry: %w", err)
 	}
@@ -235,11 +239,6 @@ func genesisFirstRoad(genDoc *tmtypes.GenesisDoc) (atypes.RoadHeight, error) {
 	return first, nil
 }
 
-// genesisEpochLength returns the number of roads in each epoch genDoc configures.
-func genesisEpochLength(genDoc *tmtypes.GenesisDoc) atypes.RoadHeight {
-	return genDoc.GetAutobahn().GetEpochLength()
-}
-
 // evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height, or None when it
 // sets none.
 func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisDoc) utils.Option[evmonlyapp.GenesisAlloc] {
@@ -263,9 +262,10 @@ func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeig
 }
 
 // evmOnlyCustomPrecompiles returns the gov precompile registry when the
-// committee sets evm_governance, with each validator's evm_voter voting at that
-// validator's power, skipping upgrade plans at skipUpgradeHeights, and running
-// staking from its evm_staking genesis when that is set.
+// committee sets evm_governance, skipping upgrade plans at skipUpgradeHeights.
+// With evm_staking it also runs staking from that genesis, and gov weighs votes
+// by staking's bonded set once staking bonds one. Until then, and without
+// evm_staking, each validator's evm_voter votes at that validator's power.
 func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, skipUpgradeHeights []uint64) (utils.Option[precompiles.Registry], error) {
 	governance, ok := fc.EVMGovernance.Get()
 	if !ok {
