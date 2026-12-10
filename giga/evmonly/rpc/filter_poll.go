@@ -35,7 +35,7 @@ func (api *filterAPI) NewBlockFilter(ctx context.Context) (ethrpc.ID, error) {
 
 // NewPendingTransactionFilter returns the regular RPC's not-supported error.
 func (api *filterAPI) NewPendingTransactionFilter(context.Context, *bool) (ethrpc.ID, error) {
-	return "", rpcerr.ServerError(errors.New("eth_newPendingTransactionFilter is not supported on Sei EVM RPC"))
+	return "", rpcerr.MethodNotSupported(errors.New("eth_newPendingTransactionFilter is not supported on Sei EVM RPC"))
 }
 
 // GetFilterChanges returns what filter id matched since its previous poll: block hashes for a

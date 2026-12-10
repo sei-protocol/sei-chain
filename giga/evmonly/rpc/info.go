@@ -72,7 +72,7 @@ func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 
 // BlobBaseFee implements eth_blobBaseFee, matching v2: Sei supports no blobs.
 func (*infoAPI) BlobBaseFee(context.Context) (*hexutil.Big, error) {
-	return nil, rpcerr.ServerError(errors.New("blobs not supported on this chain"))
+	return nil, rpcerr.MethodNotSupported(errors.New("blobs not supported on this chain"))
 }
 
 // gasPriceCongestionThresholdPercent is the gasUsedRatio above which GasPrice escalates to the

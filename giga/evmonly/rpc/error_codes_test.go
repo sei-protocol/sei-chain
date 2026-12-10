@@ -12,8 +12,10 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/txpool"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
@@ -198,4 +200,45 @@ func TestSendPassesProxiedErrorCodeThrough(t *testing.T) {
 	var hash common.Hash
 	err := client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", hexutil.Bytes(raw))
 	requireErrorCode(t, err, rpcerr.CodeTransactionRejected)
+}
+
+// A transaction the signer refuses to parse reaches the client as rejected, with the reason.
+func TestSendParseRefusalsOnTheWire(t *testing.T) {
+	chainID := big.NewInt(713700)
+	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID), 0, 1)
+	client := dialHandler(t, &testBackend{
+		insertTx: func(_ context.Context, raw abevm.RawTx) (common.Hash, error) {
+			_, err := signer.ParseTx(raw)
+			return common.Hash{}, err
+		},
+	}, noRPCLimits)
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	unprotected, err := ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{Gas: 21000}), ethtypes.HomesteadSigner{}, key)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name        string
+		tx          hexutil.Bytes
+		wantMessage string
+	}{
+		{name: "undecodable", tx: hexutil.Bytes{1}, wantMessage: "transaction rejected: typed transaction too short"},
+		{name: "unprotected", tx: utils.OrPanic1(unprotected.MarshalBinary()), wantMessage: "transaction rejected: unprotected Ethereum transaction"},
+		{
+			name:        "blob",
+			tx:          utils.OrPanic1(ethtypes.NewTx(&ethtypes.BlobTx{ChainID: uint256.MustFromBig(chainID)}).MarshalBinary()),
+			wantMessage: "transaction rejected: unsupported transaction type: transaction type not supported",
+		},
+		{
+			name:        "invalid signature",
+			tx:          utils.OrPanic1(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: chainID}).MarshalBinary()),
+			wantMessage: "transaction rejected: invalid transaction v, r, s values",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hash common.Hash
+			err := client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", tc.tx)
+			requireErrorCode(t, err, rpcerr.CodeTransactionRejected)
+			require.EqualError(t, err, tc.wantMessage)
+		})
+	}
 }

@@ -18,7 +18,9 @@ var errCause = errors.New("cause")
 // failingService returns the error its method is named for.
 type failingService struct{}
 
-func (failingService) ServerError() error   { return rpcerr.ServerError(errCause) }
+func (failingService) MethodNotSupported() error {
+	return rpcerr.MethodNotSupported(errCause)
+}
 func (failingService) InvalidParams() error { return rpcerr.InvalidParams(errCause) }
 func (failingService) LimitExceeded() error { return rpcerr.LimitExceeded(errCause) }
 func (failingService) ResourceNotFound() error {
@@ -57,7 +59,7 @@ func TestErrorCodeOnTheWire(t *testing.T) {
 		wantCode int
 		wantData any
 	}{
-		{method: "test_serverError", wantCode: rpcerr.CodeServerError},
+		{method: "test_methodNotSupported", wantCode: rpcerr.CodeMethodNotSupported},
 		{method: "test_invalidParams", wantCode: rpcerr.CodeInvalidParams},
 		{method: "test_limitExceeded", wantCode: rpcerr.CodeLimitExceeded},
 		{method: "test_resourceNotFound", wantCode: rpcerr.CodeResourceNotFound},
@@ -85,5 +87,5 @@ func TestErrorUnwrapsToItsCause(t *testing.T) {
 	require.ErrorIs(t, rpcerr.ResourceNotFound(errCause), errCause)
 	require.ErrorIs(t, rpcerr.ResourceUnavailable(errCause), errCause)
 	require.ErrorIs(t, rpcerr.TransactionRejected(errCause), errCause)
-	require.ErrorIs(t, rpcerr.ServerError(errCause), errCause)
+	require.ErrorIs(t, rpcerr.MethodNotSupported(errCause), errCause)
 }

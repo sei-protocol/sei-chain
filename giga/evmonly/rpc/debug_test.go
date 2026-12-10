@@ -777,7 +777,7 @@ func TestDebugRawDataIsNotSupported(t *testing.T) {
 		t.Run(tc.method, func(t *testing.T) {
 			var got any
 			err := client.CallContext(t.Context(), &got, tc.method, tc.param)
-			requireErrorCode(t, err, rpcerr.CodeServerError)
+			requireErrorCode(t, err, rpcerr.CodeMethodNotSupported)
 			require.Equal(t, tc.method+" is not supported on Sei EVM RPC", err.Error())
 		})
 	}

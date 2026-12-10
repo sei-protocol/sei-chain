@@ -57,6 +57,24 @@ func TestParseTxRejectsMalformedInput(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestParseTxMarksRefusalsRejected(t *testing.T) {
+	key := utils.OrPanic1(crypto.GenerateKey())
+	unprotected := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{}), ethtypes.HomesteadSigner{}, key))
+	wrongChain := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: big.NewInt(2)}), ethtypes.LatestSignerForChainID(big.NewInt(2)), key))
+	for name, raw := range map[string]RawTx{
+		"malformed":         {1},
+		"unprotected":       utils.OrPanic1(unprotected.MarshalBinary()),
+		"blob":              utils.OrPanic1(ethtypes.NewTx(&ethtypes.BlobTx{ChainID: uint256.NewInt(1)}).MarshalBinary()),
+		"wrong chain":       utils.OrPanic1(wrongChain.MarshalBinary()),
+		"invalid signature": utils.OrPanic1(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: big.NewInt(1)}).MarshalBinary()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := newTestSigner(1, 0).ParseTx(raw)
+			require.ErrorIs(t, err, ErrTxRejected)
+		})
+	}
+}
+
 func signedProxyTestTx(nonce uint64) *ethtypes.Transaction {
 	key := utils.OrPanic1(crypto.HexToECDSA("4c0883a69102937d6231471b5dbb6204fe512961708279011d44f4d6b2c7d7f7"))
 	tx := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: nonce}), ethtypes.LatestSignerForChainID(big.NewInt(1)), key))

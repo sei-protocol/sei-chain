@@ -31,6 +31,8 @@ const (
 	CodeResourceUnavailable = -32002
 	// CodeTransactionRejected reports a transaction the node refused to accept.
 	CodeTransactionRejected = -32003
+	// CodeMethodNotSupported reports a method the node does not serve.
+	CodeMethodNotSupported = -32004
 	// CodeLimitExceeded reports a request exceeding a limit of the node; it may succeed when retried.
 	CodeLimitExceeded = -32005
 	// CodeExecutionReverted reports an EVM call that reverted, with the revert data as error data.
@@ -82,9 +84,9 @@ func (e *Error) Unwrap() error {
 	return e.err
 }
 
-// ServerError returns err as an error with CodeServerError.
-func ServerError(err error) *Error {
-	return &Error{code: CodeServerError, err: err}
+// MethodNotSupported returns err as an error with CodeMethodNotSupported.
+func MethodNotSupported(err error) *Error {
+	return &Error{code: CodeMethodNotSupported, err: err}
 }
 
 // InvalidParams returns err as an error with CodeInvalidParams.

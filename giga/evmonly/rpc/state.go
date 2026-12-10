@@ -158,7 +158,7 @@ func (api *stateAPI) GetStorageAt(ctx context.Context, address common.Address, h
 
 // GetProof implements eth_getProof, matching v2: Sei serves no state proofs.
 func (*stateAPI) GetProof(context.Context, common.Address, []string, ethrpc.BlockNumberOrHash) (any, error) {
-	return nil, rpcerr.ServerError(errors.New("eth_getProof is not supported yet; please reach out to the Sei Labs if you need this endpoint"))
+	return nil, rpcerr.MethodNotSupported(errors.New("eth_getProof is not supported yet; please reach out to the Sei Labs if you need this endpoint"))
 }
 
 // decodeStorageKey decodes a hex storage slot of at most 32 bytes, with or

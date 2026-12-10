@@ -166,22 +166,22 @@ func (api *debugAPI) traceBlockNumber(number ethrpc.BlockNumber) (ethrpc.BlockNu
 
 // GetRawHeader implements debug_getRawHeader, matching v2: Sei serves no raw header.
 func (*debugAPI) GetRawHeader(context.Context, ethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
-	return nil, rpcerr.ServerError(errors.New("debug_getRawHeader is not supported on Sei EVM RPC"))
+	return nil, rpcerr.MethodNotSupported(errors.New("debug_getRawHeader is not supported on Sei EVM RPC"))
 }
 
 // GetRawBlock implements debug_getRawBlock, matching v2: Sei serves no raw block.
 func (*debugAPI) GetRawBlock(context.Context, ethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
-	return nil, rpcerr.ServerError(errors.New("debug_getRawBlock is not supported on Sei EVM RPC"))
+	return nil, rpcerr.MethodNotSupported(errors.New("debug_getRawBlock is not supported on Sei EVM RPC"))
 }
 
 // GetRawReceipts implements debug_getRawReceipts, matching v2: Sei serves no raw receipts.
 func (*debugAPI) GetRawReceipts(context.Context, ethrpc.BlockNumberOrHash) ([]hexutil.Bytes, error) {
-	return nil, rpcerr.ServerError(errors.New("debug_getRawReceipts is not supported on Sei EVM RPC"))
+	return nil, rpcerr.MethodNotSupported(errors.New("debug_getRawReceipts is not supported on Sei EVM RPC"))
 }
 
 // GetRawTransaction implements debug_getRawTransaction, matching v2: Sei serves no raw transaction.
 func (*debugAPI) GetRawTransaction(context.Context, common.Hash) (hexutil.Bytes, error) {
-	return nil, rpcerr.ServerError(errors.New("debug_getRawTransaction is not supported on Sei EVM RPC"))
+	return nil, rpcerr.MethodNotSupported(errors.New("debug_getRawTransaction is not supported on Sei EVM RPC"))
 }
 
 // trace runs one trace under config, once the config is accepted and a trace slot is free, bounded

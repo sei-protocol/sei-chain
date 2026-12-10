@@ -148,7 +148,7 @@ func TestBlobsAndProofsAreNotSupported(t *testing.T) {
 		t.Run(tc.method, func(t *testing.T) {
 			var got any
 			err := client.CallContext(t.Context(), &got, tc.method, tc.params...)
-			requireErrorCode(t, err, rpcerr.CodeServerError)
+			requireErrorCode(t, err, rpcerr.CodeMethodNotSupported)
 			require.Equal(t, tc.message, err.Error())
 		})
 	}

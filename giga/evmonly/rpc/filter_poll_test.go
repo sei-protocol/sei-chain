@@ -513,4 +513,5 @@ func TestFilterMethodsEndToEnd(t *testing.T) {
 	var pending string
 	err = client.CallContext(t.Context(), &pending, "eth_newPendingTransactionFilter")
 	require.ErrorContains(t, err, "eth_newPendingTransactionFilter is not supported")
+	requireErrorCode(t, err, rpcerr.CodeMethodNotSupported)
 }
