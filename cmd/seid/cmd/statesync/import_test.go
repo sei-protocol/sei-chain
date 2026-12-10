@@ -27,7 +27,7 @@ func TestImportRoundTrip(t *testing.T) {
 	height := p.commit(t, 2)
 	staged := p.stage(t, height)
 	archive := archiveOf(t, staged, testChainID, height)
-	tg := freshHome(t)
+	tg := freshHomeAt(t, height)
 
 	require.NoError(t, runImport(t.Context(), tg, bytesSource(archive), io.Discard))
 
@@ -44,7 +44,7 @@ func TestImportInstallsTheLayoutOfAStoreAtThatHeight(t *testing.T) {
 	p := newProducer(t)
 	p.commit(t, 1)
 	height := p.commit(t, 2)
-	tg := freshHome(t)
+	tg := freshHomeAt(t, height)
 	snapshot := flatkv.SnapshotDirName(height)
 
 	require.NoError(t, runImport(t.Context(), tg, bytesSource(p.archive(t, testChainID, height)), io.Discard))
@@ -140,21 +140,21 @@ func TestImportFromABucket(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("latest", func(t *testing.T) {
-		tg := freshHome(t)
+		tg := freshHomeAt(t, second)
 		src, err := bucketSource(t.Context(), store, testChainID, 0)
 		require.NoError(t, err)
 		require.NoError(t, runImport(t.Context(), tg, src, io.Discard))
 		requireRestored(t, tg, p, second)
 	})
 	t.Run("height", func(t *testing.T) {
-		tg := freshHome(t)
+		tg := freshHomeAt(t, first)
 		src, err := bucketSource(t.Context(), store, testChainID, first)
 		require.NoError(t, err)
 		require.NoError(t, runImport(t.Context(), tg, src, io.Discard))
 		requireRestored(t, tg, p, first)
 	})
 	t.Run("archive of another height", func(t *testing.T) {
-		tg := freshHome(t)
+		tg := freshHomeAt(t, first)
 		src, err := bucketSource(t.Context(), store, testChainID, first)
 		require.NoError(t, err)
 		src.height = second
@@ -439,14 +439,16 @@ func TestImportRemovesTheLeftoversOfAKilledImport(t *testing.T) {
 	require.NoDirExists(t, staging)
 }
 
+// TestImportReplacesAnEarlierImport interrupts a second import of the archive that a home already
+// holds, and checks that a retry replaces the earlier layout. Archives of one chain at different
+// heights carry different registries, so one home takes a single height.
 func TestImportReplacesAnEarlierImport(t *testing.T) {
 	p := newProducer(t)
-	first := p.commit(t, 1)
-	firstArchive := p.archive(t, testChainID, first)
-	second := p.commit(t, 2)
-	secondArchive := p.archive(t, testChainID, second)
-	tg := freshHome(t)
-	require.NoError(t, runImport(t.Context(), tg, bytesSource(firstArchive), io.Discard))
+	p.commit(t, 1)
+	height := p.commit(t, 2)
+	archive := p.archive(t, testChainID, height)
+	tg := freshHomeAt(t, height)
+	require.NoError(t, runImport(t.Context(), tg, bytesSource(archive), io.Discard))
 	stopAt := func(s string) error {
 		if s == importStepFlatKVCleared {
 			return errStopped
@@ -454,10 +456,10 @@ func TestImportReplacesAnEarlierImport(t *testing.T) {
 		return nil
 	}
 
-	require.ErrorIs(t, importWith(t.Context(), tg, bytesSource(secondArchive), io.Discard, stopAt), errStopped)
-	require.NoError(t, runImport(t.Context(), tg, bytesSource(secondArchive), io.Discard))
+	require.ErrorIs(t, importWith(t.Context(), tg, bytesSource(archive), io.Discard, stopAt), errStopped)
+	require.NoError(t, runImport(t.Context(), tg, bytesSource(archive), io.Discard))
 
-	requireRestored(t, tg, p, second)
+	requireRestored(t, tg, p, height)
 }
 
 func TestImportRejectsALockedHome(t *testing.T) {

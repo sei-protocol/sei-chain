@@ -1,6 +1,7 @@
 package evmonlyapp
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -44,12 +45,9 @@ func OpenEpochRegistry(
 	row, found := storage.StateDB().LiveStateDB().Get(epochRegistryModule, []byte(epochRegistryKey))
 	var registry *atypes.EpochRegistry
 	if found {
-		registry, err = epoch.Decode(row, utils.Some(epochConfig))
+		registry, err = decodeStoredEpochRegistry(row, epochConfig)
 		if err != nil {
 			return nil, fmt.Errorf("open epoch registry: %w", err)
-		}
-		if !registry.Config().Equal(epochConfig) {
-			return nil, fmt.Errorf("open epoch registry: stored epoch config does not match genesis")
 		}
 	} else {
 		registry, err = atypes.GenesisRegistry(weights, epochConfig, params)
@@ -71,7 +69,20 @@ func ReadCheckpointEpochRegistry(dir string, genesis atypes.EpochConfig) (*atype
 	if !found {
 		return nil, fmt.Errorf("the checkpoint in %s holds no epoch registry row", dir)
 	}
-	return epoch.Decode(row, utils.Some(genesis))
+	return decodeStoredEpochRegistry(row, genesis)
+}
+
+// decodeStoredEpochRegistry decodes a stored registry row and returns an error when the config
+// it carries, or the genesis config when it carries none, differs from genesis.
+func decodeStoredEpochRegistry(row []byte, genesis atypes.EpochConfig) (*atypes.EpochRegistry, error) {
+	registry, err := epoch.Decode(row, utils.Some(genesis))
+	if err != nil {
+		return nil, err
+	}
+	if !registry.Config().Equal(genesis) {
+		return nil, errors.New("stored epoch config does not match genesis")
+	}
+	return registry, nil
 }
 
 // Registry returns the application's retained epoch window.

@@ -84,6 +84,16 @@ func TestVerifyRestoreProofAcceptsALegacyCheckpoint(t *testing.T) {
 	require.Equal(t, fixture.AppHash, appHash)
 }
 
+func TestVerifyRestoreProofRejectsACheckpointOfAnotherGenesis(t *testing.T) {
+	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
+	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
+	other := restoreGenesis(5)
+	other.Autobahn = utils.Some(types.AutobahnParams{DefaultEpochLength: utils.Some(jsonutil.Uint64(11))})
+
+	_, err := VerifyRestoreProof(checkpoint, other, 5, fixture.Proof)
+	require.ErrorContains(t, err, "stored epoch config does not match genesis")
+}
+
 func TestVerifyRestoreProofRejectsAProofOfAnotherCommittee(t *testing.T) {
 	rng := utils.TestRng()
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(rng, 5))

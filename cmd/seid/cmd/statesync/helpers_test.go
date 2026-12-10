@@ -65,6 +65,15 @@ func freshHome(t *testing.T) target {
 	}
 }
 
+// freshHomeAt is freshHome with a genesis that starts at initialHeight, the height of the archives
+// it imports.
+func freshHomeAt(t *testing.T, initialHeight int64) target {
+	t.Helper()
+	tg := freshHome(t)
+	tg.genDoc.InitialHeight = initialHeight
+	return tg
+}
+
 // testAutobahn sets the default epoch length of test genesis docs to the length that
 // node.GenStateSyncProofFixture writes, so a restored registry row matches its genesis.
 func testAutobahn() utils.Option[tmtypes.AutobahnParams] {

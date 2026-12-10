@@ -38,7 +38,7 @@ func (s *stateSyncStartTest) readStart(t *testing.T) (stateSyncStart, error) {
 	t.Helper()
 	fc, _, err := loadAutobahnCommittee(s.conf.AutobahnConfigFile)
 	require.NoError(t, err)
-	return readStateSyncStart(s.conf, fc, s.giga, genesisAt(1))
+	return readStateSyncStart(s.conf, fc, s.giga, restoreGenesis(1))
 }
 
 // mark writes the state sync restore marker for height and the restore anchor of height.

@@ -21,9 +21,15 @@ import (
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-// commandHome returns the server context of a fullnode home of chain testChainID with giga state
-// sync enabled, and the Autobahn layout of that home.
+// commandHome returns commandHomeAt for a genesis starting at height 1.
 func commandHome(t *testing.T) (*server.Context, node.AutobahnLayout) {
+	t.Helper()
+	return commandHomeAt(t, 1)
+}
+
+// commandHomeAt returns the server context of a fullnode home of chain testChainID whose genesis
+// starts at initialHeight, with giga state sync enabled, and the Autobahn layout of that home.
+func commandHomeAt(t *testing.T, initialHeight int64) (*server.Context, node.AutobahnLayout) {
 	t.Helper()
 	home := t.TempDir()
 	cfg := tmcfg.DefaultConfig()
@@ -31,7 +37,7 @@ func commandHome(t *testing.T) (*server.Context, node.AutobahnLayout) {
 	cfg.Mode = tmcfg.ModeFull
 	cfg.AutobahnConfigFile = writeAutobahnConfig(t, home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.GenesisFile()), 0o750))
-	genDoc := &tmtypes.GenesisDoc{ChainID: testChainID, InitialHeight: 1, GenesisTime: time.Unix(1, 0).UTC()}
+	genDoc := &tmtypes.GenesisDoc{ChainID: testChainID, InitialHeight: initialHeight, GenesisTime: time.Unix(1, 0).UTC(), Autobahn: testAutobahn()}
 	require.NoError(t, genDoc.SaveAs(cfg.GenesisFile()))
 
 	v := viper.New()
@@ -84,7 +90,7 @@ func TestImportCommandImportsALocalArchive(t *testing.T) {
 	height := p.commit(t, 2)
 	path := filepath.Join(t.TempDir(), "archive.tar")
 	require.NoError(t, os.WriteFile(path, p.archive(t, testChainID, height), 0o600))
-	sctx, _ := commandHome(t)
+	sctx, _ := commandHomeAt(t, height)
 
 	require.NoError(t, runCmd(t, sctx, "import", "--from", path))
 
