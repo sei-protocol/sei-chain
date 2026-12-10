@@ -149,16 +149,18 @@ func handshake(
 				return nil, fmt.Errorf("handshakeMsg.SelfAddr.NodeID = %v, want %v", got, want)
 			}
 		}
-		// Runs before the expected-peer checks, so that the node reached refuses a peer of
-		// another chain with ErrWrongChainID and not with a key mismatch.
-		if err := verifyGigaHandshake(spec, sc.Challenge(), msg.Giga); err != nil {
-			// The peer reads the chain ID of this node only if the message is sent before the
-			// connection closes, and otherwise reports EOF instead of the wrong chain ID. A failed
-			// Join means that the write failed or ctx ended, and the handshake fails either way.
-			_, _ = written.Join(ctx)
-			return nil, err
-		}
 		if giga, ok := msg.Giga.Get(); ok {
+			// Runs before the expected-peer checks, so that the node reached refuses a peer of
+			// another chain with ErrWrongChainID and not with a key mismatch.
+			if gs, ok := spec.Giga.Get(); ok {
+				if err := gs.verifyPeer(giga, spec.IsServer, sc.Challenge()); err != nil {
+					// The peer reads the chain ID of this node only if the message is sent before the
+					// connection closes, and otherwise reports EOF instead of the wrong chain ID. A failed
+					// Join means that the write failed or ctx ended, and the handshake fails either way.
+					_, _ = written.Join(ctx)
+					return nil, err
+				}
+			}
 			// Only the node reached checks the claim. A dialer checks the key it proved
 			// against its expectation in dialAndRunConn, after this handshake returns.
 			if spec.IsServer {
@@ -179,27 +181,24 @@ func handshake(
 	})
 }
 
-// verifyGigaHandshake checks the Giga part giga of a peer against the Giga part of spec and the
-// session challenge. It checks nothing unless both spec and the peer have a Giga part. The caller
-// decides whether a connection without a Giga part may continue.
-func verifyGigaHandshake(spec handshakeSpec, challenge conn.Challenge, giga utils.Option[gigaHandshake]) error {
-	gs, ok := spec.Giga.Get()
-	if !ok {
-		return nil
-	}
-	peer, ok := giga.Get()
-	if !ok {
-		return nil
-	}
-	if err := gs.ChainID.Check(peer.ChainID); err != nil {
+// verifyPeer checks peerGiga, the Giga part that a peer sent, against s and the session challenge
+// that both sides share. selfIsServer is the role of the local node in the session.
+func (s gigaHandshakeSpec) verifyPeer(peerGiga gigaHandshake, selfIsServer bool, challenge conn.Challenge) error {
+	if err := s.ChainID.Check(peerGiga.ChainID); err != nil {
 		return fmt.Errorf("handshakeMsg.giga.chain_id: %w", err)
 	}
-	if validator, ok := peer.Validator.Get(); ok {
+	if validator, ok := peerGiga.Validator.Get(); ok {
 		// The chain ID of the challenge is checked by VerifySig.
-		if auth := validator.auth.Msg(); auth.SessionKey != challenge || auth.IsServer == spec.IsServer {
-			return fmt.Errorf("handshakeMsg.auth: challenge mismatch")
+		peerClaim := validator.auth.Msg()
+		if peerClaim.SessionKey != challenge {
+			return fmt.Errorf("handshakeMsg.auth.SessionKey: claim is for another session")
 		}
-		if err := validator.auth.VerifySig(gs.ChainID); err != nil {
+		// The peer must sign the role opposite to the local node's role, so that a peer cannot send
+		// back the claim that the local node signed for this session.
+		if peerClaim.IsServer == selfIsServer {
+			return fmt.Errorf("handshakeMsg.auth.IsServer = %v, want %v", peerClaim.IsServer, !selfIsServer)
+		}
+		if err := validator.auth.VerifySig(s.ChainID); err != nil {
 			return fmt.Errorf("handshakeMsg.auth: %w", err)
 		}
 	}
