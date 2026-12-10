@@ -15,6 +15,7 @@ import (
 	tmbytes "github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
 	tmtime "github.com/sei-protocol/sei-chain/sei-tendermint/libs/time"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 )
 
 const (
@@ -79,9 +80,19 @@ type GenesisDoc struct {
 	Autobahn        utils.Option[AutobahnParams] `json:"autobahn,omitzero"`
 }
 
-// GetAutobahn returns the configured Autobahn parameters, or empty parameters when absent.
+// GetAutobahn returns the Autobahn parameters for this genesis document. Gas limits left unset
+// take consensus_params.block.max_gas and max_gas_wanted, with -1 mapped to math.MaxUint64.
 func (genDoc *GenesisDoc) GetAutobahn() AutobahnParams {
-	return genDoc.Autobahn.Or(AutobahnParams{})
+	p := genDoc.Autobahn.Or(AutobahnParams{})
+	if genDoc.ConsensusParams != nil {
+		if !p.MaxGas.IsPresent() && genDoc.ConsensusParams.Block.MaxGas != 0 {
+			p.MaxGas = utils.Some(jsonutil.Uint64(genDoc.ConsensusParams.Block.MaxGasUint64()))
+		}
+		if !p.MaxGasWanted.IsPresent() && genDoc.ConsensusParams.Block.MaxGasWanted != 0 {
+			p.MaxGasWanted = utils.Some(jsonutil.Uint64(genDoc.ConsensusParams.Block.MaxGasWantedUint64()))
+		}
+	}
+	return p
 }
 
 func (genDoc *GenesisDoc) ToRequestInitChain() *abci.RequestInitChain {

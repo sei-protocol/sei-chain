@@ -370,7 +370,7 @@ func TestNewState_PreservesExecutionDerivedEpoch(t *testing.T) {
 			store := newTestStore(t)
 			qc, blocks := commitQCAtRoad(ep, keys, registry.LastRoad(0))
 			writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
-			require.NoError(t, registry.TestTryPushEpoch(qc.Height(), map[types.PublicKey]uint64{keys[0].Public(): 9}))
+			require.NoError(t, registry.TryPushEpoch(qc.Height(), map[types.PublicKey]uint64{keys[0].Public(): 9}))
 			if certified {
 				writeAppDataToBlockStore(t, rng, store, keys, qc)
 			}

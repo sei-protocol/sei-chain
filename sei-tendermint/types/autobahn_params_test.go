@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ func TestAutobahnParamsValidate(t *testing.T) {
 		interval time.Duration
 		valid    bool
 	}{
-		{"unlimited", time.Second, 0, true},
+		{"zero interval", time.Second, 0, false},
 		{"zero timeout", 0, 0, false},
 		{"negative timeout", -time.Second, 0, false},
 		{"negative interval", time.Second, -time.Nanosecond, false},
@@ -30,7 +31,7 @@ func TestAutobahnParamsValidate(t *testing.T) {
 		{"just too long", time.Second, time.Second + time.Nanosecond, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			params := AutobahnParams{ViewTimeout: utils.Some(jsonutil.Duration(tc.timeout)), MinRoadBlockInterval: utils.Some(jsonutil.Duration(tc.interval))}
+			params := AutobahnParams{ViewTimeout: utils.Some(jsonutil.Duration(tc.timeout)), RoadInterval: utils.Some(jsonutil.Duration(tc.interval))}
 			doc := &GenesisDoc{ChainID: "test-chain", Autobahn: utils.Some(params)}
 			if !tc.valid {
 				require.Error(t, params.Validate())
@@ -50,36 +51,25 @@ func TestAutobahnParamsValidate(t *testing.T) {
 
 func TestAutobahnParamsPartialJSON(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		raw   string
-		want  AutobahnParams
-		view  time.Duration
-		road  time.Duration
-		epoch atypes.RoadHeight
-		lane  time.Duration
+		name string
+		raw  string
+		want AutobahnParams
 	}{
-		{"empty", `{}`, AutobahnParams{}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
-		{"legacy view timeout", `{"view_timeout":"1500000000"}`, AutobahnParams{ViewTimeout: utils.Some(jsonutil.Duration(1500 * time.Millisecond))}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
-		{"view only", `{"view_timeout":"3s"}`, AutobahnParams{ViewTimeout: utils.Some(jsonutil.Duration(3 * time.Second))}, 3 * time.Second, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
-		{"road only", `{"min_road_block_interval":"500ms"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(jsonutil.Duration(500 * time.Millisecond))}, 1500 * time.Millisecond, 500 * time.Millisecond, 108000, 150 * time.Millisecond},
-		{"explicit unlimited", `{"min_road_block_interval":"0s"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(jsonutil.Duration(0))}, 1500 * time.Millisecond, 0, 108000, 150 * time.Millisecond},
-		{"legacy epoch", `{"epoch_length":"108000"}`, AutobahnParams{EpochLength: utils.Some(jsonutil.Uint64(108000))}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
-		{"epoch only", `{"epoch_length":"3"}`, AutobahnParams{EpochLength: utils.Some(jsonutil.Uint64(3))}, 1500 * time.Millisecond, 200 * time.Millisecond, 3, 150 * time.Millisecond},
-		{"lane only", `{"lane_block_interval":"50ms"}`, AutobahnParams{LaneBlockInterval: utils.Some(jsonutil.Duration(50 * time.Millisecond))}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 50 * time.Millisecond},
-		{"null fields", `{"view_timeout":null,"min_road_block_interval":null,"epoch_length":null,"lane_block_interval":null}`, AutobahnParams{}, 1500 * time.Millisecond, 200 * time.Millisecond, 108000, 150 * time.Millisecond},
+		{"empty", `{}`, AutobahnParams{}},
+		{"epoch only", `{"epoch_length":"3"}`, AutobahnParams{EpochLength: utils.Some(jsonutil.Uint64(3))}},
+		{"view only", `{"view_timeout":"3s"}`, AutobahnParams{ViewTimeout: utils.Some(jsonutil.Duration(3 * time.Second))}},
+		{"road only", `{"road_interval":"500ms"}`, AutobahnParams{RoadInterval: utils.Some(jsonutil.Duration(500 * time.Millisecond))}},
+		{"range cap only", `{"lane_range_cap":"7"}`, AutobahnParams{LaneRangeCap: utils.Some(jsonutil.Uint64(7))}},
+		{"buffer cap only", `{"lane_buffer_cap":"90"}`, AutobahnParams{LaneBufferCap: utils.Some(jsonutil.Uint64(90))}},
+		{"deprecated intervals ignored", `{"min_road_block_interval":"-1s","lane_block_interval":"0s"}`, AutobahnParams{MinRoadBlockInterval: utils.Some(jsonutil.Duration(-time.Second)), LaneBlockInterval: utils.Some(jsonutil.Duration(0))}},
+		{"null fields", `{"road_interval":null,"lane_range_cap":null,"lane_buffer_cap":null}`, AutobahnParams{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, err := GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":` + tc.raw + `}`))
 			require.NoError(t, err)
-			params := doc.Autobahn.OrPanic("expected Autobahn params")
+			params := doc.Autobahn.OrPanic("params")
 			require.Equal(t, tc.want, params)
-			require.Equal(t, tc.view, params.GetViewTimeout())
-			require.Equal(t, tc.road, params.GetMinRoadBlockInterval())
-			require.Equal(t, tc.epoch, params.GetEpochLength())
-			require.Equal(t, tc.lane, params.GetLaneBlockInterval())
-			require.NoError(t, params.Validate())
 			require.NoError(t, doc.ValidateAndComplete())
-			require.Equal(t, utils.Some(tc.want), doc.Autobahn)
 			encoded, err := json.Marshal(doc)
 			require.NoError(t, err)
 			decoded, err := GenesisDocFromJSON(encoded)
@@ -92,15 +82,19 @@ func TestAutobahnParamsPartialJSON(t *testing.T) {
 func TestAutobahnParamsInvalidOverrides(t *testing.T) {
 	for _, raw := range []string{
 		`{"view_timeout":"0s"}`,
-		`{"view_timeout":"100ms"}`,
-		`{"min_road_block_interval":"-1ns"}`,
+		`{"view_timeout":"100ms","road_interval":"100ms"}`,
+		`{"road_interval":"-1ns"}`,
 		`{"epoch_length":"0"}`,
 		`{"epoch_length":"-1"}`,
 		`{"epoch_length":"18446744073709551616"}`,
 		`{"epoch_length":0}`,
 		`{"epoch_length":-1}`,
-		`{"lane_block_interval":"0s"}`,
-		`{"lane_block_interval":"-1ns"}`,
+		`{"road_interval":"0s"}`,
+		`{"lane_range_cap":"0"}`,
+		`{"lane_buffer_cap":"0"}`,
+		`{"lane_buffer_cap":"9","lane_range_cap":"10"}`,
+		fmt.Sprintf(`{"lane_range_cap":"%d"}`, atypes.MaxLaneRangeCap+1),
+		`{"lane_buffer_cap":"18446744073709551615"}`,
 		`{"view_timeout":1500000000}`,
 		`{"min_road_block_interval":200000000}`,
 		`{"epoch_length":3}`,
@@ -122,7 +116,7 @@ func TestAutobahnParamsIntervalEncoding(t *testing.T) {
 		{"unset fields are omitted", AutobahnParams{}, `{}`},
 		{"road override", AutobahnParams{MinRoadBlockInterval: utils.Some(jsonutil.Duration(200 * time.Millisecond))}, `{"min_road_block_interval":"200ms"}`},
 		{"explicit zero is retained", AutobahnParams{MinRoadBlockInterval: utils.Some(jsonutil.Duration(0))}, `{"min_road_block_interval":"0s"}`},
-		{"all overrides", AutobahnParams{ViewTimeout: utils.Some(jsonutil.Duration(1500 * time.Millisecond)), MinRoadBlockInterval: utils.Some(jsonutil.Duration(500 * time.Millisecond)), EpochLength: utils.Some(jsonutil.Uint64(108000)), LaneBlockInterval: utils.Some(jsonutil.Duration(150 * time.Millisecond))}, `{"view_timeout":"1.5s","min_road_block_interval":"500ms","epoch_length":"108000","lane_block_interval":"150ms"}`},
+		{"all overrides", AutobahnParams{ViewTimeout: utils.Some(jsonutil.Duration(1500 * time.Millisecond)), MinRoadBlockInterval: utils.Some(jsonutil.Duration(500 * time.Millisecond)), EpochLength: utils.Some(jsonutil.Uint64(108000)), LaneBlockInterval: utils.Some(jsonutil.Duration(150 * time.Millisecond))}, `{"view_timeout":"1.5s","epoch_length":"108000","min_road_block_interval":"500ms","lane_block_interval":"150ms"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			encoded, err := json.Marshal(tc.params)
@@ -136,14 +130,30 @@ func TestAutobahnParamsIntervalEncoding(t *testing.T) {
 }
 
 func TestAutobahnParamsJSONUpdates(t *testing.T) {
-	params := AutobahnParams{ViewTimeout: utils.Some(jsonutil.Duration(3 * time.Second)), MinRoadBlockInterval: utils.Some(jsonutil.Duration(0))}
+	params := AutobahnParams{RoadInterval: utils.Some(jsonutil.Duration(500 * time.Millisecond))}
 	require.NoError(t, json.Unmarshal([]byte(`{"epoch_length":"3"}`), &params))
-	require.Equal(t, 3*time.Second, params.GetViewTimeout())
-	require.Equal(t, time.Duration(0), params.GetMinRoadBlockInterval())
-	require.Equal(t, atypes.RoadHeight(3), params.GetEpochLength())
-	require.NoError(t, json.Unmarshal([]byte(`{"min_road_block_interval":null}`), &params))
-	require.False(t, params.MinRoadBlockInterval.IsPresent())
-	require.Equal(t, 200*time.Millisecond, params.GetMinRoadBlockInterval())
+	require.Equal(t, utils.Some(jsonutil.Duration(500*time.Millisecond)), params.RoadInterval)
+	require.Equal(t, utils.Some(jsonutil.Uint64(3)), params.EpochLength)
+	require.NoError(t, json.Unmarshal([]byte(`{"road_interval":null}`), &params))
+	require.False(t, params.RoadInterval.IsPresent())
+	require.Equal(t, utils.Some(jsonutil.Uint64(3)), params.EpochLength)
+}
+
+func TestAutobahnParamsOverrides(t *testing.T) {
+	var params AutobahnParams
+	require.NoError(t, json.Unmarshal([]byte(`{"epoch_length":"3","view_timeout":"3s","road_interval":"75ms","lane_range_cap":"7","lane_buffer_cap":"19","max_gas":"200000000","max_gas_wanted":"80000000","max_txs":"500"}`), &params))
+	epochParams, err := params.GetEpochParams()
+	require.NoError(t, err)
+	require.Equal(t, atypes.EpochParamsBuilder{
+		EpochLength:   3,
+		ViewTimeout:   3 * time.Second,
+		RoadInterval:  75 * time.Millisecond,
+		LaneRangeCap:  7,
+		LaneBufferCap: 19,
+		MaxGas:        200_000_000,
+		MaxGasWanted:  80_000_000,
+		MaxTxs:        500,
+	}, epochParams.ToBuilder())
 }
 
 func TestGenesisPreservesAbsentAutobahn(t *testing.T) {
@@ -165,4 +175,60 @@ func TestGenesisPreservesAbsentAutobahn(t *testing.T) {
 			require.False(t, present)
 		})
 	}
+}
+
+func TestGenesisAutobahnGasFallback(t *testing.T) {
+	defaults := atypes.DefaultEpochParams()
+
+	t.Run("falls back to consensus_params.block", func(t *testing.T) {
+		cp := DefaultConsensusParams()
+		cp.Block.MaxGas = 42_000_000
+		cp.Block.MaxGasWanted = 21_000_000
+		doc := &GenesisDoc{ChainID: "test-chain", ConsensusParams: cp}
+		ep, err := doc.GetAutobahn().GetEpochParams()
+		require.NoError(t, err)
+		require.Equal(t, uint64(42_000_000), ep.MaxGas())
+		require.Equal(t, uint64(21_000_000), ep.MaxGasWanted())
+		require.Equal(t, defaults.MaxTxs(), ep.MaxTxs())
+	})
+
+	t.Run("maps -1 to MaxUint64", func(t *testing.T) {
+		cp := DefaultConsensusParams()
+		cp.Block.MaxGas = -1
+		cp.Block.MaxGasWanted = -1
+		doc := &GenesisDoc{ChainID: "test-chain", ConsensusParams: cp}
+		ep, err := doc.GetAutobahn().GetEpochParams()
+		require.NoError(t, err)
+		require.Equal(t, utils.Max[uint64](), ep.MaxGas())
+		require.Equal(t, utils.Max[uint64](), ep.MaxGasWanted())
+	})
+
+	t.Run("autobahn overrides consensus_params.block", func(t *testing.T) {
+		cp := DefaultConsensusParams()
+		cp.Block.MaxGas = 42_000_000
+		cp.Block.MaxGasWanted = 21_000_000
+		doc := &GenesisDoc{
+			ChainID:         "test-chain",
+			ConsensusParams: cp,
+			Autobahn: utils.Some(AutobahnParams{
+				MaxGas:       utils.Some(jsonutil.Uint64(99_000_000)),
+				MaxGasWanted: utils.Some(jsonutil.Uint64(55_000_000)),
+			}),
+		}
+		ep, err := doc.GetAutobahn().GetEpochParams()
+		require.NoError(t, err)
+		require.Equal(t, uint64(99_000_000), ep.MaxGas())
+		require.Equal(t, uint64(55_000_000), ep.MaxGasWanted())
+	})
+
+	t.Run("zero consensus_params.block falls back to defaults", func(t *testing.T) {
+		cp := DefaultConsensusParams()
+		cp.Block.MaxGas = 0
+		cp.Block.MaxGasWanted = 0
+		doc := &GenesisDoc{ChainID: "test-chain", ConsensusParams: cp}
+		ep, err := doc.GetAutobahn().GetEpochParams()
+		require.NoError(t, err)
+		require.Equal(t, defaults.MaxGas(), ep.MaxGas())
+		require.Equal(t, defaults.MaxGasWanted(), ep.MaxGasWanted())
+	})
 }

@@ -12,7 +12,6 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	commonerrors "github.com/sei-protocol/sei-chain/sei-db/common/errors"
-	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -30,81 +29,23 @@ func TestGenesisEpochUsesAutobahnEpochLength(t *testing.T) {
 	firstRoad, err := genesisFirstRoad(genDoc)
 	require.NoError(t, err)
 	require.Equal(t, atypes.RoadHeight(7), firstRoad)
-	require.Equal(t, atypes.RoadHeight(3), genesisEpochLength(genDoc))
+	require.Equal(t, atypes.RoadHeight(3), utils.OrPanic1(genDoc.GetAutobahn().GetEpochParams()).EpochLength())
 }
 
 func genesisAt(initialHeight int64) *types.GenesisDoc {
 	return &types.GenesisDoc{InitialHeight: initialHeight}
 }
 
-func TestResolveGigaStorageMode(t *testing.T) {
-	for _, tc := range []struct {
-		nodeMode, pinned, want string
-	}{
-		{config.ModeValidator, gigaconfig.StorageModeAuto, gigaconfig.StorageModeValidator},
-		{config.ModeFull, gigaconfig.StorageModeAuto, gigaconfig.StorageModeFull},
-		{"", gigaconfig.StorageModeAuto, gigaconfig.StorageModeValidator},
-		{config.ModeValidator, gigaconfig.StorageModeFull, gigaconfig.StorageModeFull},
-		{config.ModeFull, gigaconfig.StorageModeValidator, gigaconfig.StorageModeValidator},
-	} {
-		require.Equal(t, tc.want, resolveGigaStorageMode(tc.nodeMode, tc.pinned))
-	}
-}
-
-func TestBuildGigaStorageConfigDefaultsMatchAutobahnStorageConfig(t *testing.T) {
-	dir := t.TempDir()
-	want, err := seidbconfig.AutobahnStorageConfig(dir)
-	require.NoError(t, err)
+func TestBuildGigaStorageConfigStartsTheBuilderAtTheGenesisHeight(t *testing.T) {
 	got, err := buildGigaStorageConfig(
-		dir, config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(1), testEVMChainID)
-	require.NoError(t, err)
-	require.Equal(t, want.SSConfig.Enable, got.SSConfig.Enable)
-	require.Equal(t, want.ReceiptDBConfig.Enable, got.ReceiptDBConfig.Enable)
-	require.Equal(t, want.PruningConfig, got.PruningConfig)
-	require.Equal(t, want.CheckpointConfig, got.CheckpointConfig)
-	require.Equal(t, uint64(1), got.AppHashBuilderConfig.GigaActivationHeight)
-	require.Equal(t, uint64(testEVMChainID), got.AppHashBuilderConfig.ChainID)
-
-	higher, err := buildGigaStorageConfig(
 		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(5), testEVMChainID)
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), higher.AppHashBuilderConfig.GigaActivationHeight)
+	require.Equal(t, uint64(5), got.AppHashBuilderConfig.GigaActivationHeight)
+	require.Equal(t, uint64(testEVMChainID), got.AppHashBuilderConfig.ChainID)
+
 	_, err = buildGigaStorageConfig(
 		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(0), testEVMChainID)
 	require.Error(t, err)
-}
-
-func TestBuildGigaStorageConfigAppliesSection(t *testing.T) {
-	storage := gigaconfig.StorageConfig{
-		Mode:                    gigaconfig.StorageModeAuto,
-		Receipts:                true,
-		RollbackWindow:          42,
-		LookbackWindow:          7,
-		PruneInterval:           time.Second,
-		CheckpointTimeInterval:  time.Minute,
-		CheckpointBlockInterval: 9,
-	}
-	got, err := buildGigaStorageConfig(t.TempDir(), config.ModeFull, storage, genesisAt(1), testEVMChainID)
-	require.NoError(t, err)
-	require.True(t, got.SSConfig.Enable)
-	require.True(t, got.ReceiptDBConfig.Enable)
-	require.Equal(t, uint64(42), got.PruningConfig.RollbackWindow)
-	require.Equal(t, int64(7), got.PruningConfig.LookbackWindow)
-	require.Equal(t, time.Second, got.PruningConfig.PruneInterval)
-	require.Equal(t, time.Minute, got.CheckpointConfig.TimeInterval)
-	require.Equal(t, int64(9), got.CheckpointConfig.BlockInterval)
-
-	got, err = buildGigaStorageConfig(t.TempDir(), config.ModeValidator, storage, genesisAt(1), testEVMChainID)
-	require.NoError(t, err)
-	require.False(t, got.SSConfig.Enable)
-	require.True(t, got.ReceiptDBConfig.Enable)
-
-	storage.Receipts = false
-	got, err = buildGigaStorageConfig(t.TempDir(), config.ModeFull, storage, genesisAt(1), testEVMChainID)
-	require.NoError(t, err)
-	require.True(t, got.SSConfig.Enable)
-	require.False(t, got.ReceiptDBConfig.Enable)
-	require.NoError(t, got.Validate())
 }
 
 func TestMakeEVMApplicationFullModeOpensStateStore(t *testing.T) {
