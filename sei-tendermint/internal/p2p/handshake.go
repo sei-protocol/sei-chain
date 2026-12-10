@@ -97,12 +97,14 @@ func handshake(
 	c conn.Conn,
 	spec handshakeSpec,
 ) (*handshakedConn, error) {
-	return scope.Run1(ctx, func(ctx context.Context, s scope.Scope) (*handshakedConn, error) {
-		sc, err := conn.MakeSecretConnection(ctx, c)
-		if err != nil {
-			return nil, err
-		}
-		written := s.Spawn1(func() (struct{}, error) {
+	sc, err := conn.MakeSecretConnection(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	// The scope waits for both the write and the read, so that the peer receives the message of
+	// this node, and learns its chain ID, even when a check below fails.
+	msg, err := scope.Run1(ctx, func(ctx context.Context, s scope.Scope) (*handshakeMsg, error) {
+		s.Spawn(func() error {
 			msg := &handshakeMsg{
 				NodeAuth: atypes.SignNodeChallenge(spec.NodeKey, sc.Challenge()),
 				SelfAddr: spec.SelfAddr,
@@ -126,12 +128,12 @@ func handshake(
 				}),
 			}
 			if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
-				return struct{}{}, fmt.Errorf("conn.WriteSizedMsg(): %w", err)
+				return fmt.Errorf("conn.WriteSizedMsg(): %w", err)
 			}
 			if err := sc.Flush(ctx); err != nil {
-				return struct{}{}, fmt.Errorf("c.Flush(): %w", err)
+				return fmt.Errorf("c.Flush(): %w", err)
 			}
-			return struct{}{}, nil
+			return nil
 		})
 		msgBytes, err := conn.ReadSizedMsg(ctx, sc, handshakeMsgMaxSize)
 		if err != nil {
@@ -141,44 +143,44 @@ func handshake(
 		if err != nil {
 			return nil, fmt.Errorf("handshakeMsgConv.Unmarshal(): %w", err)
 		}
-		if err := msg.NodeAuth.Verify(sc.Challenge()); err != nil {
-			return nil, fmt.Errorf("handshakeMsg.NodeAuth.Verify(): %w", err)
-		}
-		if selfAddr, ok := msg.SelfAddr.Get(); ok {
-			if got, want := selfAddr.NodeID, giga.NodeIDOf(msg.NodeAuth.Key()); got != want {
-				return nil, fmt.Errorf("handshakeMsg.SelfAddr.NodeID = %v, want %v", got, want)
-			}
-		}
-		if giga, ok := msg.Giga.Get(); ok {
-			// Runs before the expected-peer checks, so that the node reached refuses a peer of
-			// another chain with ErrWrongChainID and not with a key mismatch.
-			if gs, ok := spec.Giga.Get(); ok {
-				if err := gs.verifyPeer(giga, spec.IsServer, sc.Challenge()); err != nil {
-					// The peer reads the chain ID of this node only if the message is sent before the
-					// connection closes, and otherwise reports EOF instead of the wrong chain ID. A failed
-					// Join means that the write failed or ctx ended, and the handshake fails either way.
-					_, _ = written.Join(ctx)
-					return nil, err
-				}
-			}
-			// Only the node reached checks the claim. A dialer checks the key it proved
-			// against its expectation in dialAndRunConn, after this handshake returns.
-			if spec.IsServer {
-				// Runs before the caller registers the connection. A dialer that expected
-				// another node would otherwise displace this node's live connection to the peer.
-				if err := checkExpectedNodeKey(giga, spec.NodeKey.Public()); err != nil {
-					return nil, err
-				}
-				if err := checkExpectedValidator(giga, spec.selfValidator()); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if len(msg.PexAddrs) > MaxPexAddrs {
-			return nil, fmt.Errorf("len(handshakeMsg.PexAddrs) = %v, want <= %v", len(msg.PexAddrs), MaxPexAddrs)
-		}
-		return &handshakedConn{conn: sc, msg: msg}, nil
+		return msg, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if err := msg.NodeAuth.Verify(sc.Challenge()); err != nil {
+		return nil, fmt.Errorf("handshakeMsg.NodeAuth.Verify(): %w", err)
+	}
+	if selfAddr, ok := msg.SelfAddr.Get(); ok {
+		if got, want := selfAddr.NodeID, giga.NodeIDOf(msg.NodeAuth.Key()); got != want {
+			return nil, fmt.Errorf("handshakeMsg.SelfAddr.NodeID = %v, want %v", got, want)
+		}
+	}
+	if giga, ok := msg.Giga.Get(); ok {
+		// Runs before the expected-peer checks, so that the node reached refuses a peer of
+		// another chain with ErrWrongChainID and not with a key mismatch.
+		if gs, ok := spec.Giga.Get(); ok {
+			if err := gs.verifyPeer(giga, spec.IsServer, sc.Challenge()); err != nil {
+				return nil, err
+			}
+		}
+		// Only the node reached checks the claim. A dialer checks the key it proved
+		// against its expectation in dialAndRunConn, after this handshake returns.
+		if spec.IsServer {
+			// Runs before the caller registers the connection. A dialer that expected
+			// another node would otherwise displace this node's live connection to the peer.
+			if err := checkExpectedNodeKey(giga, spec.NodeKey.Public()); err != nil {
+				return nil, err
+			}
+			if err := checkExpectedValidator(giga, spec.selfValidator()); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if len(msg.PexAddrs) > MaxPexAddrs {
+		return nil, fmt.Errorf("len(handshakeMsg.PexAddrs) = %v, want <= %v", len(msg.PexAddrs), MaxPexAddrs)
+	}
+	return &handshakedConn{conn: sc, msg: msg}, nil
 }
 
 // verifyPeer checks peerGiga, the Giga part that a peer sent, against s and the session challenge
