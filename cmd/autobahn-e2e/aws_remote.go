@@ -243,21 +243,18 @@ func seiLoadAWSConfig(privateIPs []string) (string, error) {
 			"count":          5000,
 			"newAccountRate": 0,
 		},
+		"funding": map[string]any{"rootKeyEnv": "SEI_LOAD_ROOT_KEY"},
 		"scenarios": []map[string]any{
 			{"name": "EVMTransfer", "weight": 1},
 		},
 		"settings": map[string]any{
-			"workers":               1,
 			"tps":                   250,
 			"statsInterval":         "5s",
-			"bufferSize":            1000,
 			"dryRun":                false,
 			"debug":                 false,
 			"trackReceipts":         false,
 			"trackBlocks":           false,
-			"trackUserLatency":      false,
 			"prewarm":               false,
-			"rampUp":                false,
 			"postSummaryFlushDelay": "1s",
 		},
 	}

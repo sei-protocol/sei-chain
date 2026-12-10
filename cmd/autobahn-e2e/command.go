@@ -26,7 +26,10 @@ const (
 	defaultLoadVolumeSizeGiB      = 100
 	defaultLoadVolumeIOPS         = 3000
 	defaultLoadVolumeThroughputMB = 125
-	seiLoadVersion                = "v0.0.1"
+	seiLoadVersion                = "v0.0.2-0.20261209180647-dd34651d98e3"
+	// localnetRootKey is the key of test-mnemonic account 0, which the localnet's default
+	// evm_alloc funds and sei-load funds its senders from.
+	localnetRootKey = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 )
 
 func grafanaPublicURL(host string) string {

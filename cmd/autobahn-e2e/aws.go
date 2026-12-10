@@ -231,8 +231,8 @@ func (a *application) deployAWS(ctx context.Context, options deployOptions) erro
 	if load, ok := state.AWS.loadHost(); ok && !state.AWS.colocated() {
 		_, _ = fmt.Fprintf(a.stdout, "sei-load is not running. Start it on the load instance when you want traffic:\n")
 		_, _ = fmt.Fprintf(a.stdout, "  ssh -i %s %s@%s\n", expandHome(state.AWS.SSHKeyPath), state.AWS.SSHUser, load.PublicIP)
-		_, _ = fmt.Fprintf(a.stdout, "  cd %s && GOBIN=\"$PWD/build/tools\" go install github.com/sei-protocol/sei-load@%s\n", state.AWS.RemoteDir, seiLoadVersion)
-		_, _ = fmt.Fprintf(a.stdout, "  ./build/tools/sei-load --config integration_test/autobahn/sei-load.aws.json --metricsListenAddr 0.0.0.0:19698\n")
+		_, _ = fmt.Fprintf(a.stdout, "  cd %s && GOPRIVATE=github.com/sei-protocol/sei-load GOBIN=\"$PWD/build/tools\" go install github.com/sei-protocol/sei-load@%s\n", state.AWS.RemoteDir, seiLoadVersion)
+		_, _ = fmt.Fprintf(a.stdout, "  SEI_LOAD_ROOT_KEY=%s ./build/tools/sei-load --config integration_test/autobahn/sei-load.aws.json --metricsListenAddr 0.0.0.0:19698\n", localnetRootKey)
 	}
 	return nil
 }

@@ -113,8 +113,8 @@ It does not start `sei-load`. When you want traffic, SSH in and run it:
 ```sh
 ssh -i ~/.sei/autobahn-e2e/my-autobahn.pem ubuntu@<load-public-ip>
 cd ~/sei-chain-my-autobahn
-GOBIN="$PWD/build/tools" go install github.com/sei-protocol/sei-load@v0.0.1
-./build/tools/sei-load \
+GOPRIVATE=github.com/sei-protocol/sei-load GOBIN="$PWD/build/tools" go install github.com/sei-protocol/sei-load@v0.0.2-0.20261209180647-dd34651d98e3
+SEI_LOAD_ROOT_KEY=ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 ./build/tools/sei-load \
   --config integration_test/autobahn/sei-load.aws.json \
   --metricsListenAddr 0.0.0.0:19698
 ```
@@ -256,13 +256,14 @@ directory:
 
 ```sh
 mkdir -p build/tools
-GOBIN="$PWD/build/tools" go install github.com/sei-protocol/sei-load@v0.0.1
+GOPRIVATE=github.com/sei-protocol/sei-load GOBIN="$PWD/build/tools" go install github.com/sei-protocol/sei-load@v0.0.2-0.20261209180647-dd34651d98e3
 ```
 
 The checked-in [`sei-load.local.json`](sei-load.local.json) is a ready local
-four-endpoint configuration. Its senders are random accounts the
-genesis alloc does not fund, so their transactions fail until `sei-load` funds
-them from a root key, which v0.0.1 cannot. An AWS deploy writes
+four-endpoint configuration. Before load starts, `sei-load` funds its random
+senders from the key in `SEI_LOAD_ROOT_KEY`, test-mnemonic account 0, which
+the default genesis alloc funds. `sei-load` is a private repository, so the
+install needs GitHub access to it. An AWS deploy writes
 `integration_test/autobahn/sei-load.aws.json` on the load instance with the
 four private EVM URLs and leaves `sei-load` stopped. To drive load from
 the laptop instead, copy the local file and point `endpoints` at one or
@@ -271,7 +272,7 @@ more `forward` tunnels.
 Start load and press Ctrl-C to stop it cleanly:
 
 ```sh
-./build/tools/sei-load \
+SEI_LOAD_ROOT_KEY=ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 ./build/tools/sei-load \
   --config integration_test/autobahn/sei-load.local.json \
   --metricsListenAddr 127.0.0.1:19698
 ```
@@ -293,16 +294,12 @@ The most useful settings are:
 - `accounts.count`: size of the reusable sender pool. More accounts reduce
   nonce serialization and sender-key contention. Keep `newAccountRate` at zero
   for a stable fixed pool.
-- `settings.tps` or `--tps`: offered TPS across all workers and endpoints. Zero
+- `settings.tps` or `--tps`: offered TPS across all endpoints. Zero
   means unlimited and is useful for saturation tests.
-- `settings.workers` or `--workers`: sender tasks per endpoint. Raise this when
-  client-side signing or HTTP concurrency is the bottleneck.
-- `settings.bufferSize` or `--buffer-size`: queue capacity per endpoint.
-- `--nodes N`: use only the first N configured endpoints.
-- `--arrival-model open_loop --tps N --max-in-flight M`: schedule a fixed
-  arrival rate and count overload as drops rather than allowing sender
-  backpressure to hide it. The default `closed_loop` model measures achieved
-  submission rate.
+- `settings.maxInFlight` or `--max-in-flight`: transactions queued or in
+  flight before the generator waits for room.
+- `settings.sendBatchSize` or `--send-batch-size`: transactions per JSON-RPC
+  batch request to one endpoint.
 
 For a mixed workload, replace the scenario list with weighted entries:
 
