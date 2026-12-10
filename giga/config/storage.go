@@ -11,6 +11,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // Storage modes an operator may pin. The empty string follows the node's own mode.
@@ -33,6 +34,18 @@ type StorageConfig struct {
 	RollbackWindow uint64 `mapstructure:"rollback_window"`
 	// LookbackWindow is how many queryable blocks are kept below the rollback window; -1 keeps all.
 	LookbackWindow int64 `mapstructure:"lookback_window"`
+	// BlockDBLookbackWindow replaces LookbackWindow for the block store; nil keeps LookbackWindow.
+	BlockDBLookbackWindow *int64 `mapstructure:"block_db_lookback_window"`
+	// ReceiptDBLookbackWindow replaces LookbackWindow for the receipt store, and may not keep more history
+	// than the block store; nil keeps LookbackWindow.
+	ReceiptDBLookbackWindow *int64 `mapstructure:"receipt_db_lookback_window"`
+	// StateWALLookbackWindow replaces LookbackWindow for the state WAL; nil keeps LookbackWindow.
+	StateWALLookbackWindow *int64 `mapstructure:"state_wal_lookback_window"`
+	// HistoricalStateLookbackWindow replaces LookbackWindow for the historical state store; nil keeps
+	// LookbackWindow.
+	HistoricalStateLookbackWindow *int64 `mapstructure:"historical_state_lookback_window"`
+	// AppHashVaultLookbackWindow replaces LookbackWindow for the app hash vault; nil keeps LookbackWindow.
+	AppHashVaultLookbackWindow *int64 `mapstructure:"app_hash_vault_lookback_window"`
 	// PruneInterval is how often the storage garbage collector runs.
 	PruneInterval time.Duration `mapstructure:"prune_interval"`
 	// CheckpointTimeInterval is the wall-clock gap between state-commit checkpoints.
@@ -56,6 +69,12 @@ const (
 	FlagStorageCheckpointBlockInterval = "giga.storage.checkpoint_block_interval"
 	FlagStorageBlockDBRetention        = "giga.storage.block_db_retention"
 	FlagStorageBlockDBGCPeriod         = "giga.storage.block_db_gc_period"
+
+	FlagStorageBlockDBLookbackWindow         = "giga.storage.block_db_lookback_window"
+	FlagStorageReceiptDBLookbackWindow       = "giga.storage.receipt_db_lookback_window"
+	FlagStorageStateWALLookbackWindow        = "giga.storage.state_wal_lookback_window"
+	FlagStorageHistoricalStateLookbackWindow = "giga.storage.historical_state_lookback_window"
+	FlagStorageAppHashVaultLookbackWindow    = "giga.storage.app_hash_vault_lookback_window"
 )
 
 // defaultStorageConfig returns the [giga.storage] defaults.
@@ -98,6 +117,31 @@ func (c *StorageConfig) read(opts AppOptions) error {
 			return fmt.Errorf("%s: %w", FlagStorageLookbackWindow, err)
 		}
 	}
+	if v := opts.Get(FlagStorageBlockDBLookbackWindow); v != nil {
+		if c.BlockDBLookbackWindow, err = toInt64Ptr(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagStorageBlockDBLookbackWindow, err)
+		}
+	}
+	if v := opts.Get(FlagStorageReceiptDBLookbackWindow); v != nil {
+		if c.ReceiptDBLookbackWindow, err = toInt64Ptr(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagStorageReceiptDBLookbackWindow, err)
+		}
+	}
+	if v := opts.Get(FlagStorageStateWALLookbackWindow); v != nil {
+		if c.StateWALLookbackWindow, err = toInt64Ptr(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagStorageStateWALLookbackWindow, err)
+		}
+	}
+	if v := opts.Get(FlagStorageHistoricalStateLookbackWindow); v != nil {
+		if c.HistoricalStateLookbackWindow, err = toInt64Ptr(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagStorageHistoricalStateLookbackWindow, err)
+		}
+	}
+	if v := opts.Get(FlagStorageAppHashVaultLookbackWindow); v != nil {
+		if c.AppHashVaultLookbackWindow, err = toInt64Ptr(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagStorageAppHashVaultLookbackWindow, err)
+		}
+	}
 	if v := opts.Get(FlagStoragePruneInterval); v != nil {
 		if c.PruneInterval, err = cast.ToDurationE(v); err != nil {
 			return fmt.Errorf("%s: %w", FlagStoragePruneInterval, err)
@@ -137,6 +181,23 @@ func (c StorageConfig) validate() error {
 	if c.LookbackWindow < -1 {
 		return fmt.Errorf("%s: must be >= 0, or -1 to keep all history, got %d", FlagStorageLookbackWindow,
 			c.LookbackWindow)
+	}
+	if w := c.BlockDBLookbackWindow; w != nil && *w < -1 {
+		return fmt.Errorf("%s: must be >= 0, or -1 to keep all history, got %d", FlagStorageBlockDBLookbackWindow, *w)
+	}
+	if w := c.ReceiptDBLookbackWindow; w != nil && *w < -1 {
+		return fmt.Errorf("%s: must be >= 0, or -1 to keep all history, got %d", FlagStorageReceiptDBLookbackWindow, *w)
+	}
+	if w := c.StateWALLookbackWindow; w != nil && *w < -1 {
+		return fmt.Errorf("%s: must be >= 0, or -1 to keep all history, got %d", FlagStorageStateWALLookbackWindow, *w)
+	}
+	if w := c.HistoricalStateLookbackWindow; w != nil && *w < -1 {
+		return fmt.Errorf("%s: must be >= 0, or -1 to keep all history, got %d",
+			FlagStorageHistoricalStateLookbackWindow, *w)
+	}
+	if w := c.AppHashVaultLookbackWindow; w != nil && *w < -1 {
+		return fmt.Errorf("%s: must be >= 0, or -1 to keep all history, got %d",
+			FlagStorageAppHashVaultLookbackWindow, *w)
 	}
 	if c.PruneInterval <= 0 {
 		return fmt.Errorf("%s: must be positive, got %s", FlagStoragePruneInterval, c.PruneInterval)
@@ -178,6 +239,27 @@ rollback_window = {{ .Giga.Storage.RollbackWindow }}
 # lookback_window is how many queryable blocks are kept below the rollback window.
 # -1 keeps all history.
 lookback_window = {{ .Giga.Storage.LookbackWindow }}
+
+# block_db_lookback_window, receipt_db_lookback_window, state_wal_lookback_window,
+# historical_state_lookback_window and app_hash_vault_lookback_window each replace lookback_window
+# for one store, and take the same values. A store whose key is absent keeps lookback_window. The
+# receipt store may not keep more history than the block store, since a receipt is served only
+# together with its block.
+{{- with .Giga.Storage.BlockDBLookbackWindow }}
+block_db_lookback_window = {{ . }}
+{{- end }}
+{{- with .Giga.Storage.ReceiptDBLookbackWindow }}
+receipt_db_lookback_window = {{ . }}
+{{- end }}
+{{- with .Giga.Storage.StateWALLookbackWindow }}
+state_wal_lookback_window = {{ . }}
+{{- end }}
+{{- with .Giga.Storage.HistoricalStateLookbackWindow }}
+historical_state_lookback_window = {{ . }}
+{{- end }}
+{{- with .Giga.Storage.AppHashVaultLookbackWindow }}
+app_hash_vault_lookback_window = {{ . }}
+{{- end }}
 
 # prune_interval is how often the storage garbage collector runs.
 prune_interval = "{{ .Giga.Storage.PruneInterval }}"
@@ -224,6 +306,11 @@ func (c StorageConfig) GigaStorageConfig(
 	storageConfig.AppHashBuilderConfig.GigaActivationHeight = activationHeight
 	storageConfig.PruningConfig.RollbackWindow = c.RollbackWindow
 	storageConfig.PruningConfig.LookbackWindow = c.LookbackWindow
+	storageConfig.PruningConfig.BlockDBLookbackWindow = optionFromPtr(c.BlockDBLookbackWindow)
+	storageConfig.PruningConfig.ReceiptDBLookbackWindow = optionFromPtr(c.ReceiptDBLookbackWindow)
+	storageConfig.PruningConfig.StateWALLookbackWindow = optionFromPtr(c.StateWALLookbackWindow)
+	storageConfig.PruningConfig.HistoricalStateLookbackWindow = optionFromPtr(c.HistoricalStateLookbackWindow)
+	storageConfig.PruningConfig.AppHashVaultLookbackWindow = optionFromPtr(c.AppHashVaultLookbackWindow)
 	storageConfig.PruningConfig.PruneInterval = c.PruneInterval
 	storageConfig.CheckpointConfig.TimeInterval = c.CheckpointTimeInterval
 	storageConfig.CheckpointConfig.BlockInterval = c.CheckpointBlockInterval
@@ -235,6 +322,23 @@ func (c StorageConfig) GigaStorageConfig(
 		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
 	}
 	return storageConfig, nil
+}
+
+// toInt64Ptr casts v to an int64 and returns a pointer to it.
+func toInt64Ptr(v interface{}) (*int64, error) {
+	n, err := cast.ToInt64E(v)
+	if err != nil {
+		return nil, err
+	}
+	return &n, nil
+}
+
+// optionFromPtr returns the value p points at, or None when p is nil.
+func optionFromPtr[T any](p *T) utils.Option[T] {
+	if p == nil {
+		return utils.None[T]()
+	}
+	return utils.Some(*p)
 }
 
 // BlockDBConfig returns the block store config rooted at dir, with these settings applied over the defaults. Fsync
