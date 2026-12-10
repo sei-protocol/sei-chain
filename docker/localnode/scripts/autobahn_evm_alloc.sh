@@ -5,7 +5,8 @@
 # It is the file EVM_ALLOC_FILE names when set, otherwise EVM_ALLOC. Without
 # either, it gives 1,000,000,000 SEI to each of the first 11 accounts of the
 # test mnemonic, whose last one is the Autobahn admin key (step2_genesis.sh),
-# and to the seilocal accounts of contracts/hardhat.config.js.
+# to the seilocal accounts of contracts/hardhat.config.js, and to the
+# TestAutobahnStartup sender (integration_test/runner).
 set -e
 
 OUT=${1:?usage: autobahn_evm_alloc.sh <output file>}
@@ -30,7 +31,8 @@ SEP=""
     0x976EA74026E726554dB657fA54763abd0C3a0aa9 0x14dC79964da2C08b23698B3D3cc7Ca32193d9955 \
     0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f 0xa0Ee7A142d267C1f36714E4a8F75612F20a79720 \
     0xBcd4042DE499D14e55001CcbB24a551F3b954096 \
-    0xF87A299e6bC7bEba58dbBe5a5Aa21d49bCD16D52 0x817E1414b633948e50101Df0b722DeA5f8C29109; do
+    0xF87A299e6bC7bEba58dbBe5a5Aa21d49bCD16D52 0x817E1414b633948e50101Df0b722DeA5f8C29109 \
+    0x08366467d4463b3Ba5cc37d9F687F7A1Ad25EfEB; do
     printf '%s"%s":"%s"' "$SEP" "$address" "$BALANCE"
     SEP=","
   done
