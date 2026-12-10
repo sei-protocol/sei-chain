@@ -230,7 +230,7 @@ func (s *State) pushProposal(ctx context.Context, proposal *types.FullProposal) 
 	if vs.View() != proposal.View() {
 		return nil
 	}
-	if err := proposal.Verify(s.chainID(), vs, s.cfg.ProposalTimeout); err != nil {
+	if err := proposal.Verify(s.chainID(), vs); err != nil {
 		return fmt.Errorf("proposal.Verify(): %w", err)
 	}
 	// Update.

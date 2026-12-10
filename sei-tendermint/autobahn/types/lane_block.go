@@ -124,7 +124,9 @@ func (h *LaneBlockHeader) Verify(c *Committee) error {
 
 const standardTxBytes uint64 = 1024
 
-// Maximum number of transactions in a block.
+// MaxTxsPerLaneBlock is the maximum number of transactions in a lane block.
+// EpochParams.MaxTxs cannot exceed it. Raising it also requires raising the
+// wireguard max_count on Payload.txs in autobahn.proto, or decoding rejects larger blocks.
 const MaxTxsPerLaneBlock uint64 = 2000
 
 // Maximum total size of all the transactions.

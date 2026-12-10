@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
+
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 
@@ -110,15 +112,9 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				EVMRPC:                 testEVMRPCURL(),
 				GigaRouterCommonConfig: commonCfg,
 				ValidatorKey:           cfg.validatorKey,
-				ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
-				ProposalTimeout:        time.Hour,
-				MinRoadBlockInterval:   50 * time.Millisecond,
-				Producer: &producer.Config{
-					MaxGasWantedPerBlock:    txGasUsed * maxTxsPerBlock,
-					MaxGasEstimatedPerBlock: txGasUsed * maxTxsPerBlock,
-					MaxTxsPerBlock:          maxTxsPerBlock,
-					BlockInterval:           100 * time.Millisecond,
-				},
+				ViewTimeout:            consensus.TestViewTimeout,
+
+				Producer: &producer.Config{},
 			}, cfg.nodeKey, dataState, signer)
 			if err != nil {
 				return fmt.Errorf("NewGigaValidatorRouter[%v]: %w", i, err)
@@ -315,15 +311,9 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		EVMRPC:                 testEVMRPCURL(),
 		GigaRouterCommonConfig: commonCfg,
 		ValidatorKey:           validatorKeys[0],
-		ViewTimeout:            func(atypes.View) time.Duration { return time.Second },
-		ProposalTimeout:        time.Hour,
-		MinRoadBlockInterval:   50 * time.Millisecond,
-		Producer: &producer.Config{
-			MaxGasWantedPerBlock:    1,
-			MaxGasEstimatedPerBlock: 1,
-			MaxTxsPerBlock:          1,
-			BlockInterval:           time.Second,
-		},
+		ViewTimeout:            consensus.TestViewTimeout,
+
+		Producer: &producer.Config{},
 	}, nodeKeys[0], dataState, newTestSigner(1, 0))
 	require.NoError(t, err)
 

@@ -186,16 +186,15 @@ func TestRestoreInner_LoadedBlocks(t *testing.T) {
 		require.Contains(t, err.Error(), "parent hash mismatch")
 	})
 
-	t.Run("over capacity", func(t *testing.T) {
+	t.Run("restores above current capacity", func(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 4)
 		lane0 := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("keys[0]")
-		bs := contiguousBlocks(keys[0], lane0, BlocksPerLane+5, rng)
+		bs := contiguousBlocks(keys[0], lane0, int(types.DefaultEpochParams().LaneBufferCap())+5, rng)
 		_, err := newInner(data.Anchor{Epochs: [2]*types.Epoch{registry.MustEpoch(0), registry.MustEpoch(1)}}, testGenesisTimestamp, types.TestChainID, &loadedState{
 			blocks: map[types.LaneID][]persist.LoadedBlock{lane0: bs},
 		})
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "exceeds capacity")
+		require.NoError(t, err)
 	})
 }
 
@@ -312,8 +311,8 @@ func TestPrune_WithoutFirst(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 2)
 	genesis := data.Anchor{Epochs: [2]*types.Epoch{registry.MustEpoch(0), registry.MustEpoch(1)}}
 	weights := map[types.PublicKey]uint64{keys[0].Public(): 1}
-	require.NoError(t, registry.TestPushEpoch(0, weights))
-	require.NoError(t, registry.TestPushEpoch(1, weights))
+	require.NoError(t, registry.PushEpoch(0, weights))
+	require.NoError(t, registry.PushEpoch(1, weights))
 	i := utils.OrPanic1(newInner(genesis, time.Time{}, types.TestChainID, &loadedState{}))
 	closedLane := i.applied().Committee().Lane(keys[1].Public()).OrPanic("genesis lane")
 	anchor := data.Anchor{Epochs: [2]*types.Epoch{registry.MustEpoch(2), registry.MustEpoch(3)}}
@@ -332,7 +331,7 @@ func TestNewInnerInitializesGenesis(t *testing.T) {
 	registry, _ := epoch.GenRegistry(rng, 3)
 	ep0 := registry.MustEpoch(0)
 	timestamp := time.Unix(42, 0)
-	registry, err := epoch.TestGenesisRegistry(ep0.Committee(), 7, epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(ep0.Committee(), 7, types.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	ep := ep0
 	i := utils.OrPanic1(newInner(data.TestAnchor(ep), timestamp, types.TestChainID, &loadedState{}))

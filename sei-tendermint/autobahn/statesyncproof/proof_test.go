@@ -87,7 +87,7 @@ func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
 	require.NoError(t, err)
 	other, _ := types.GenCommittee(rng, 4)
 
-	require.Error(t, proof.Verify(types.TestChainID, types.NewEpoch(epoch.EpochIndex(), epoch.RoadRange(), other)))
+	require.Error(t, proof.Verify(types.TestChainID, types.NewEpoch(epoch.EpochIndex(), epoch.RoadRange().First, other, epoch.Params())))
 }
 
 func TestVerifyRejectsAnAppQCBelowQuorum(t *testing.T) {
@@ -157,11 +157,11 @@ func TestDecodeRejectsTooManyLaneBlocks(t *testing.T) {
 		return msg
 	}
 
-	_, err := protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(1000)))
+	_, err := protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(types.MaxValidators * types.MaxLaneRangeCap)))
 	require.NoError(t, err)
-	_, err = protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(1001)))
+	_, err = protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(types.MaxValidators*types.MaxLaneRangeCap + 1)))
 	require.Error(t, err)
-	_, err = Decode(frame(laneBlocks(1001)), 0)
+	_, err = Decode(frame(laneBlocks(types.MaxValidators*types.MaxLaneRangeCap+1)), 0)
 	require.Error(t, err)
 }
 

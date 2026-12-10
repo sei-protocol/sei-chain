@@ -49,11 +49,6 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// ErrGenesisMaxGasInvalid is returned by buildGigaConfig when the genesis
-// consensus_params.block.max_gas is missing or non-positive. Producer.MaxGasPerBlock
-// must be a positive integer derived from this value; tests assert via errors.Is.
-var ErrGenesisMaxGasInvalid = errors.New("genesis consensus_params.block.max_gas must be > 0")
-
 var errDataLakeOnValidator = errors.New("the data lake is not supported in validator mode")
 
 type closer func() error
@@ -251,14 +246,10 @@ func buildValidatorGigaConfig(
 	if selfAddr.NodeKey != selfNodePub {
 		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.NodeKey, selfNodePub)
 	}
-	if _, err := genesisMaxGas(genDoc); err != nil {
-		return nil, err
-	}
 	endpoint, ok := fc.EVMRPC.Get()
 	if !ok {
 		return nil, fmt.Errorf("local validator evmrpc URL is required")
 	}
-	params := genDoc.GetAutobahn()
 	return &p2p.GigaValidatorConfig{
 		GigaRouterCommonConfig: p2p.GigaRouterCommonConfig{
 			AllowLocalAddrs:    false,
@@ -271,17 +262,11 @@ func buildValidatorGigaConfig(
 		},
 		ValidatorKey: validatorKey,
 		EVMRPC:       *endpoint.URL,
-		ViewTimeout: func(atypes.View) time.Duration {
-			return params.GetViewTimeout()
+		ViewTimeout: func(ctx context.Context, spec atypes.ConsensusSpec, _ atypes.View) error {
+			return utils.Sleep(ctx, spec.Epoch.Params().ViewTimeout())
 		},
-		ProposalTimeout:      params.GetViewTimeout(),
-		MinRoadBlockInterval: params.GetMinRoadBlockInterval(),
 		Producer: &producer.Config{
-			MaxGasWantedPerBlock:    genDoc.ConsensusParams.Block.MaxGasWantedUint64(),
-			MaxGasEstimatedPerBlock: genDoc.ConsensusParams.Block.MaxGasUint64(),
-			MaxTxsPerBlock:          fc.MaxTxsPerBlock,
-			BlockInterval:           params.GetLaneBlockInterval(),
-			MaxConcurrentCheckTx:    fc.MaxConcurrentCheckTx,
+			MaxConcurrentCheckTx: fc.MaxConcurrentCheckTx,
 		},
 	}, nil
 }
@@ -524,16 +509,6 @@ func resolveMaxInboundFullnodePeers(o utils.Option[uint64]) int {
 	return config.DefaultMaxInboundFullnodePeers
 }
 
-// genesisMaxGas returns consensus_params.block.max_gas as uint64. Errors
-// when missing or <= 0 (CometBFT uses -1 for "unlimited" which neither
-// path supports).
-func genesisMaxGas(genDoc *types.GenesisDoc) (uint64, error) {
-	if genDoc.ConsensusParams == nil || genDoc.ConsensusParams.Block.MaxGas <= 0 {
-		return 0, fmt.Errorf("%w (got %v)", ErrGenesisMaxGasInvalid, genDoc.ConsensusParams)
-	}
-	return uint64(genDoc.ConsensusParams.Block.MaxGas), nil //nolint:gosec // validated > 0 above
-}
-
 // buildFullnodeGigaConfig assembles the common config for a fullnode
 // GigaRouter. No consensus/producer/mempool — fullnodes pull blocks rather
 // than producing them and forward every EVM tx to the lane of its sender.
@@ -544,10 +519,6 @@ func buildFullnodeGigaConfig(
 ) (*p2p.GigaRouterCommonConfig, error) {
 	fc, validatorAddrs, err := loadAutobahnCommittee(autobahnConfigFile)
 	if err != nil {
-		return nil, err
-	}
-	// Validate the block gas budget before constructing the router.
-	if _, err := genesisMaxGas(genDoc); err != nil {
 		return nil, err
 	}
 	return &p2p.GigaRouterCommonConfig{

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
@@ -162,7 +163,7 @@ func TestPrune_AnchorEpochDropsClosedLane(t *testing.T) {
 		lane0 := state.LocalLane().OrPanic("genesis")
 		sub := state.SubscribeLaneProposals(lane0, 0)
 
-		if err := registry.TestPushEpoch(0, map[types.PublicKey]uint64{b.Public(): 1}); err != nil {
+		if err := registry.PushEpoch(0, map[types.PublicKey]uint64{b.Public(): 1}); err != nil {
 			return err
 		}
 		epLeave := registry.MustEpoch(2)
@@ -1010,7 +1011,7 @@ func TestFullCommitQCCollectsPreviousEpochVotes(t *testing.T) {
 		for _, key := range newKeys {
 			weights[key.Public()] = 1
 		}
-		require.NoError(t, registry.TestPushEpoch(0, weights))
+		require.NoError(t, registry.PushEpoch(0, weights))
 		ep, next := registry.MustEpoch(1), registry.MustEpoch(2)
 		ds := newTestDataStateAtRoad(t, rng, registry, keys, registry.LastRoad(1)-1)
 		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds))
@@ -1138,9 +1139,9 @@ func TestPushCommitQC_StaleAfterAdvanceSoftDrops(t *testing.T) {
 func TestAdvanceRequiresAnchorAndSeal(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	ep0 := types.NewEpoch(0, types.RoadRange{First: 1, Next: 3}, registry.MustEpoch(0).Committee())
-	ep1 := types.NewEpoch(1, types.RoadRange{First: 3, Next: 5}, registry.MustEpoch(1).Committee())
-	ep2 := types.NewEpoch(2, types.RoadRange{First: 5, Next: 7}, registry.MustEpoch(1).Committee())
+	ep0 := types.NewEpoch(0, 1, registry.MustEpoch(0).Committee(), types.TestEpochParams(2))
+	ep1 := types.NewEpoch(1, 3, registry.MustEpoch(1).Committee(), types.TestEpochParams(2))
+	ep2 := types.NewEpoch(2, 5, registry.MustEpoch(1).Committee(), types.TestEpochParams(2))
 	// epochs: [1,3),[3,5),[5,7). qc0 through qc3 cover roads 1 through 4.
 	qc0 := types.BuildCommitQC(ep0, keys, utils.None[*types.CommitQC](), nil)
 	qc1 := types.BuildCommitQC(ep0, keys, utils.Some(qc0), nil)
@@ -1178,7 +1179,7 @@ func deriveEpochs(t *testing.T, registry *epoch.TestRegistry, keys []types.Secre
 		weights[key.Public()] = 1000
 	}
 	for idx := types.EpochIndex(2); idx <= through; idx++ {
-		require.NoError(t, registry.TestPushEpoch(idx-2, weights))
+		require.NoError(t, registry.PushEpoch(idx-2, weights))
 		epochs = append(epochs, registry.MustEpoch(idx))
 	}
 	return epochs
@@ -1262,7 +1263,7 @@ func TestPushVoteWaitsForAnchorEpoch(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 1)
 		joiner := types.GenSecretKey(rng)
-		require.NoError(t, registry.TestPushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1, joiner.Public(): 1}))
+		require.NoError(t, registry.PushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1, joiner.Public(): 1}))
 		ep := registry.MustEpoch(2)
 		state := utils.OrPanic1(NewState(&Config{Key: joiner, PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 		defer func() { require.NoError(t, state.Close()) }()
@@ -1311,7 +1312,7 @@ func TestBlockVotes_EpochAdvance(t *testing.T) {
 	for _, key := range newKeys {
 		weights[key.Public()] = 1
 	}
-	require.NoError(t, registry.TestPushEpoch(0, weights))
+	require.NoError(t, registry.PushEpoch(0, weights))
 	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
 	defer func() { require.NoError(t, state.Close()) }()
 	lane := state.LocalLane().OrPanic("lane")
@@ -1357,7 +1358,7 @@ func TestEpochPruningUnblocksVoteAndHeaderWaits(t *testing.T) {
 		defer func() { require.NoError(t, state.Close()) }()
 		lane := state.LocalLane().OrPanic("lane")
 		first := types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)).Header()
-		future := types.NewLaneBlock(types.TestChainID, lane, BlocksPerLane, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng)).Header()
+		future := types.NewLaneBlock(types.TestChainID, lane, types.LaneHeight(ep.Params().LaneBufferCap()), types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng)).Header()
 		vote := keys[0].Sign(types.NewLaneVote(ep.EpochIndex(), future))
 		var oldVotes *queue[types.LaneHeight, *blockVotes]
 		for inner := range state.inner.Lock() {
@@ -1448,7 +1449,7 @@ func TestPushCommitQCRejectsARoadFromAnotherHistory(t *testing.T) {
 // roadWithForgedParent returns the CommitQC of the road after parentHeight, built on a parent
 // CommitQC that no honest chain holds at that height.
 func roadWithForgedParent(ep *types.Epoch, keys []types.SecretKey, parentHeight types.RoadHeight) *types.CommitQC {
-	at := types.NewEpoch(ep.EpochIndex(), types.RoadRange{First: parentHeight, Next: ep.RoadRange().Next}, ep.Committee())
+	at := types.NewEpoch(ep.EpochIndex(), parentHeight, ep.Committee(), ep.Params())
 	parent := types.BuildCommitQC(at, keys, utils.None[*types.CommitQC](), nil)
 	qc, _ := data.TestCommitQCOnLane(ep, keys, utils.Some(parent), ep.Committee().Lanes().At(0))
 	return qc.QC()
@@ -1588,4 +1589,120 @@ func TestGetLaneQCs(t *testing.T) {
 	spec = state.ConsensusSpec().Load()
 	qcs = utils.OrPanic1(state.GetLaneQCs(spec.Height())).OrPanic("current consensus height")
 	require.Equal(t, header, qcs[lane].Header())
+}
+
+func TestLaneCapacityWaitKeepsEpochParams(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		t.Run(fmt.Sprintf("remote=%v", remote), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rng := utils.TestRng()
+				params := utils.OrPanic1(types.EpochParamsBuilder{
+					EpochLength:   108_000,
+					ViewTimeout:   1500 * time.Millisecond,
+					RoadInterval:  time.Second,
+					LaneRangeCap:  2,
+					LaneBufferCap: 8,
+					MaxGas:        100_000_000,
+					MaxGasWanted:  50_000_000,
+					MaxTxs:        types.MaxTxsPerLaneBlock,
+				}.Build())
+				registry, keys := epoch.GenRegistryWithParams(rng, 1, params)
+				weights := map[types.PublicKey]uint64{keys[0].Public(): 1}
+				paramsBuilder := params.ToBuilder()
+				paramsBuilder.LaneBufferCap = 3
+				params = utils.OrPanic1(paramsBuilder.Build())
+				require.NoError(t, registry.PushEpochWithParams(0, weights, params))
+				state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
+				defer func() { require.NoError(t, state.Close()) }()
+				lane := state.LocalLane().OrPanic("lane")
+				var last *types.LaneBlockHeader
+				for range 8 {
+					block, err := state.ProduceLocalBlock(lane, state.NextBlock(lane), types.GenPayload(rng))
+					require.NoError(t, err)
+					last = block.Msg().Block().Header()
+				}
+				require.NoError(t, TestAdvanceToEpoch(t.Context(), state, keys, registry, 2))
+				block := keys[0].Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, lane, 8, last.Hash(), types.GenPayload(rng))))
+				done := false
+				require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
+					sc.Spawn(func() error {
+						if remote {
+							if err := state.PushBlock(ctx, block); err != nil {
+								return err
+							}
+						} else {
+							if err := state.WaitForCapacity(ctx, lane, 8); err != nil {
+								return err
+							}
+							if _, err := state.ProduceLocalBlock(lane, 8, block.Msg().Block().Payload()); err != nil {
+								return err
+							}
+						}
+						done = true
+						return nil
+					})
+					synctest.Wait()
+					if done || state.NextBlock(lane) != 8 {
+						return fmt.Errorf("accepted a block above the smaller epoch buffer")
+					}
+					paramsBuilder := params.ToBuilder()
+					paramsBuilder.LaneRangeCap = 10
+					paramsBuilder.LaneBufferCap = 10
+					params = utils.OrPanic1(paramsBuilder.Build())
+					if err := registry.PushEpochWithParams(1, weights, params); err != nil {
+						return err
+					}
+					if err := TestAdvanceToEpoch(ctx, state, keys, registry, 3); err != nil {
+						return err
+					}
+					synctest.Wait()
+					if done {
+						return fmt.Errorf("capacity wait adopted the newer epoch buffer")
+					}
+					pruneToHeader(state, keys, last)
+					return nil
+				}))
+				require.True(t, done)
+				require.Equal(t, types.LaneHeight(9), state.NextBlock(lane))
+			})
+		})
+	}
+}
+
+func TestProduceLocalBlockAllowsCapacityShrinkAfterWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		params := utils.OrPanic1(types.EpochParamsBuilder{
+			EpochLength:   108_000,
+			ViewTimeout:   1500 * time.Millisecond,
+			RoadInterval:  time.Second,
+			LaneRangeCap:  1,
+			LaneBufferCap: 4,
+			MaxGas:        100_000_000,
+			MaxGasWanted:  50_000_000,
+			MaxTxs:        types.MaxTxsPerLaneBlock,
+		}.Build())
+		registry, keys := epoch.GenRegistryWithParams(rng, 1, params)
+		paramsBuilder := params.ToBuilder()
+		paramsBuilder.LaneBufferCap = 2
+		params = utils.OrPanic1(paramsBuilder.Build())
+		require.NoError(t, registry.PushEpochWithParams(0, map[types.PublicKey]uint64{keys[0].Public(): 1}, params))
+		state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})))
+		defer func() { require.NoError(t, state.Close()) }()
+		lane := state.LocalLane().OrPanic("lane")
+		for range 3 {
+			n := state.NextBlock(lane)
+			require.NoError(t, state.WaitForCapacity(t.Context(), lane, n))
+			_, err := state.ProduceLocalBlock(lane, n, types.GenPayload(rng))
+			require.NoError(t, err)
+		}
+
+		n := state.NextBlock(lane)
+		require.NoError(t, state.WaitForCapacity(t.Context(), lane, n))
+		require.NoError(t, TestAdvanceToEpoch(t.Context(), state, keys, registry, 2))
+		block, err := state.ProduceLocalBlock(lane, n, types.GenPayload(rng))
+		require.NoError(t, err)
+		require.Equal(t, n, block.Msg().Block().Header().Height())
+		require.Equal(t, n+1, state.NextBlock(lane))
+	})
 }

@@ -80,7 +80,7 @@ func (*CommitQC) MaxSize() int {
 }
 
 func (*FullCommitQC) MaxSize() int {
-	return 163212
+	return 305212
 }
 
 func (*TimeoutVote) MaxSize() int {
@@ -148,11 +148,15 @@ func (*Committee) MaxSize() int {
 }
 
 func (*Epoch) MaxSize() int {
-	return 6236
+	return 6326
+}
+
+func (*EpochParams) MaxSize() int {
+	return 88
 }
 
 func (*StateSyncProof) MaxSize() int {
-	return 2056369688
+	return 4112707688
 }
 
 func (*EpochMember) MaxSize() int {
@@ -342,7 +346,7 @@ func init() {
 	// Register the wireguard.Schema generated for autobahn.FullCommitQC.
 	runtime.MustRegister[*FullCommitQC](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*CommitQC]())},
-		3: {MaxCount: 1000, Nested: utils.Some(reflect.TypeFor[*LaneBlockHeader]())},
+		3: {MaxCount: 2000, Nested: utils.Some(reflect.TypeFor[*LaneBlockHeader]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.TimeoutVote.
@@ -469,12 +473,25 @@ func init() {
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Committee]())},
 		3: {MaxCount: 1},
 		4: {MaxCount: 1},
+		5: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*EpochParams]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.EpochParams.
+	runtime.MustRegister[*EpochParams](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1},
+		3: {MaxCount: 1},
+		4: {MaxCount: 1},
+		5: {MaxCount: 1},
+		6: {MaxCount: 1},
+		7: {MaxCount: 1},
+		8: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.StateSyncProof.
 	runtime.MustRegister[*StateSyncProof](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*FullCommitQC]())},
-		4: {MaxCount: 1000, Nested: utils.Some(reflect.TypeFor[*LaneBlock]())},
+		4: {MaxCount: 2000, Nested: utils.Some(reflect.TypeFor[*LaneBlock]())},
 		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppQC]())},
 	})
 

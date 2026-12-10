@@ -101,16 +101,16 @@ func (vs *ViewSpec) NextTimestamp() time.Time {
 }
 
 // TimestampRange returns the earliest and latest proposal timestamps accepted
-// for this view, inclusive. The width is viewTimeout * (view number + 1).
-func (vs *ViewSpec) TimestampRange(viewTimeout time.Duration) (earliest, latest time.Time) {
+// for this view, inclusive. The width is the epoch view timeout * (view number + 1).
+func (vs *ViewSpec) TimestampRange() (earliest, latest time.Time) {
 	earliest = vs.NextTimestamp()
-	latest = earliest.Add(viewTimeout * time.Duration(vs.View().Number+1)) //nolint:gosec // view number stays far below 2^63
+	latest = earliest.Add(vs.Epoch.Params().ViewTimeout() * time.Duration(vs.View().Number+1)) //nolint:gosec // view number stays far below 2^63
 	return earliest, latest
 }
 
-// ClampTimestamp returns timestamp limited to TimestampRange(viewTimeout).
-func (vs *ViewSpec) ClampTimestamp(timestamp time.Time, viewTimeout time.Duration) time.Time {
-	earliest, latest := vs.TimestampRange(viewTimeout)
+// ClampTimestamp returns timestamp limited to TimestampRange().
+func (vs *ViewSpec) ClampTimestamp(timestamp time.Time) time.Time {
+	earliest, latest := vs.TimestampRange()
 	if timestamp.Before(earliest) {
 		return earliest
 	}
@@ -209,8 +209,8 @@ func buildProposal(
 				return nil, fmt.Errorf("laneQC %v for lane %v", lQC.Header().Lane(), lane)
 			}
 			laneRange := NewLaneRange(lane, first, utils.Some(lQC.Header()))
-			if got := laneRange.Len(); got > MaxLaneRangeInProposal {
-				return nil, fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", lane, got, MaxLaneRangeInProposal)
+			if got := laneRange.Len(); got > viewSpec.Epoch.Params().LaneRangeCap() {
+				return nil, fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", lane, got, viewSpec.Epoch.Params().LaneRangeCap())
 			}
 			laneRanges = append(laneRanges, laneRange)
 		} else {
@@ -273,8 +273,8 @@ func (m *FullProposal) TimeoutQC() utils.Option[*TimeoutQC] {
 }
 
 // Verify checks the FullProposal of chainID against vs.
-// Timestamps outside TimestampRange(viewTimeout) are rejected.
-func (m *FullProposal) Verify(chainID ChainID, vs ViewSpec, viewTimeout time.Duration) error {
+// Timestamps outside the epoch's timestamp range are rejected.
+func (m *FullProposal) Verify(chainID ChainID, vs ViewSpec) error {
 	c := vs.Epoch.Committee()
 	return scope.Parallel(func(s scope.ParallelScope) error {
 		// Does the view match?
@@ -282,7 +282,7 @@ func (m *FullProposal) Verify(chainID ChainID, vs ViewSpec, viewTimeout time.Dur
 			return fmt.Errorf("view = %v, want %v", m.View(), vs.View())
 		}
 
-		earliest, latest := vs.TimestampRange(viewTimeout)
+		earliest, latest := vs.TimestampRange()
 		if got := m.Header().Timestamp(); got.Before(earliest) || got.After(latest) {
 			return fmt.Errorf("proposal.Header().Timestamp() = %v, want >= %v and <= %v", got, earliest, latest)
 		}

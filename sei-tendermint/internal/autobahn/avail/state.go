@@ -21,10 +21,6 @@ import (
 // SubscribeLaneProposals.Recv after that lane's maps are dropped.
 var ErrLaneClosed = errors.New("lane closed")
 
-// BlocksPerLane is the number of unpruned blocks every node holds per lane, in memory and in the
-// block WAL. It also bounds the sealed blocks a producer's mempool holds until they execute locally.
-const BlocksPerLane = 6 * types.MaxLaneRangeInProposal
-
 var (
 	meters     = metrics.Get()
 	consMeters = consmetrics.Get()
@@ -346,6 +342,9 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 	// From here we don't care if block belongs to the applied epoch.
 	// This is a valid simplification: we need to keep around lanes for both epochs anyway.
 	for inner, ctrl := range s.inner.Lock() {
+		// Perfect synchronization with epoch changes is unnecessary: the queue may
+		// already exceed the new capacity when an epoch transition lowers the limit.
+		laneBufferCap := types.LaneHeight(inner.applied().Params().LaneBufferCap())
 		if err := ctrl.WaitUntil(ctx, func() bool {
 			ls, ok := inner.lanes[lane]
 			// Block not needed any more.
@@ -353,7 +352,7 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 				return true
 			}
 			// No capacity, or not needed yet.
-			if n > ls.blocks.next || n >= ls.blocks.first+BlocksPerLane {
+			if n > ls.blocks.next || n >= ls.blocks.first+laneBufferCap {
 				return false
 			}
 			// Extends the persisted chain. We tolerate equivocating lane producer,
@@ -416,12 +415,13 @@ func (s *State) PushVote(ctx context.Context, vote *types.Signed[*types.LaneVote
 	if err := vote.VerifySig(s.data.ChainID()); err != nil {
 		return fmt.Errorf("VerifySig(): %w", err)
 	}
+	params := epoch.Params()
 	for inner, ctrl := range s.inner.Lock() {
 		h := vote.Msg().Header()
 		lane := h.Lane()
 		n := h.Height()
 		if err := ctrl.WaitUntil(ctx, func() bool {
-			return !inner.anchor.Epoch(ei).IsPresent() || n < inner.lanes[lane].votes[ei].first+BlocksPerLane
+			return !inner.anchor.Epoch(ei).IsPresent() || n < inner.lanes[lane].votes[ei].first+types.LaneHeight(params.LaneBufferCap())
 		}); err != nil {
 			return err
 		}
@@ -516,9 +516,10 @@ func (s *State) WaitForCapacity(ctx context.Context, lane types.LaneID, toProduc
 		}
 	}()
 	for inner, ctrl := range s.inner.Lock() {
+		params := inner.applied().Params()
 		ready := func() bool {
 			ls, ok := inner.lanes[lane]
-			return !ok || toProduce < ls.blocks.first+BlocksPerLane
+			return !ok || toProduce < ls.blocks.first+types.LaneHeight(params.LaneBufferCap())
 		}
 		if !ready() {
 			meters.LaneCapacityInFlight.Add(1)
@@ -563,7 +564,7 @@ func (i *inner) laneQCs(spec types.ConsensusSpec) map[types.LaneID]*types.LaneQC
 	for lane := range spec.Epoch.Committee().Lanes().All() {
 		first := types.LaneRangeOpt(spec.CommitQC, lane).Next()
 		votes := i.lanes[lane].votes[spec.Epoch.EpochIndex()]
-		for i := range types.LaneHeight(types.MaxLaneRangeInProposal) {
+		for i := range types.LaneHeight(spec.Epoch.Params().LaneRangeCap()) {
 			if entry, ok := votes.q[first+i]; ok {
 				if qc, ok := entry.qc.Get(); ok {
 					laneQCs[lane] = qc
@@ -613,7 +614,7 @@ func (s *State) LaneTips() map[types.LaneID]LaneTip {
 }
 
 // ProduceLocalBlock appends a new block to the producers lane.
-// Fails in case there is not enough capacity in the lane, or it is not the next block expected.
+// Call WaitForCapacity first. Capacity is best effort across epoch transitions.
 func (s *State) ProduceLocalBlock(lane types.LaneID, n types.LaneHeight, payload *types.Payload) (*types.Signed[*types.LaneProposal], error) {
 	if lane.Validator != s.cfg.Key.Public() {
 		return nil, fmt.Errorf("ProduceLocalBlock: lane validator %v != local %v", lane.Validator, s.cfg.Key.Public())
@@ -623,9 +624,6 @@ func (s *State) ProduceLocalBlock(lane types.LaneID, n types.LaneHeight, payload
 		ls, ok := inner.lanes[lane]
 		if !ok {
 			return nil, ErrLaneClosed
-		}
-		if n >= ls.blocks.first+BlocksPerLane {
-			return nil, fmt.Errorf("lane full")
 		}
 		if ls.blocks.next != n {
 			return nil, fmt.Errorf("unexpected block number: got %v, want %v", n, ls.blocks.next)

@@ -88,8 +88,7 @@ func addrEpoch(index types.EpochIndex, keys ...types.SecretKey) *types.Epoch {
 	for _, key := range keys {
 		weights[key.Public()] = 1
 	}
-	roads := types.RoadRange{First: types.RoadHeight(index), Next: types.RoadHeight(index) + 1}
-	return types.NewEpoch(index, roads, utils.OrPanic1(types.NewCommittee(weights)))
+	return types.NewEpoch(index, types.RoadHeight(index), utils.OrPanic1(types.NewCommittee(weights)), types.TestEpochParams(1))
 }
 
 // addrAnchor returns the Anchor of the epochs cur and next.
@@ -100,7 +99,7 @@ func addrAnchor(cur, next *types.Epoch) data.Anchor {
 // addrState returns a data state of chainID whose Anchor is anchor.
 func addrState(t *testing.T, anchor data.Anchor, chainID types.ChainID) *data.State {
 	t.Helper()
-	registry, err := epoch.TestGenesisRegistry(anchor.Epochs[0].Committee(), 1, epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistryWithParams(anchor.Epochs[0].Committee(), 1, types.DefaultEpochParams())
 	require.NoError(t, err)
 	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: chainID}, blockstore.NewTestStore(t))
 	require.NoError(t, err)

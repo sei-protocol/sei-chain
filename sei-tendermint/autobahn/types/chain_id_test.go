@@ -217,8 +217,8 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 		}
 		vs := ViewSpec{ConsensusSpec: fresh.ConsensusSpec, TimeoutQC: utils.Some(NewTimeoutQC(votes))}
 		fp := utils.OrPanic1(NewProposal(TestChainID, leaderKey(ep.Committee(), keys, vs.View()), vs, vs.NextTimestamp(), oneBlockLaneQCMap(vs, keys)))
-		require.NoError(t, fp.Verify(TestChainID, vs, testViewTimeout))
-		RequireWrongChainID(t, fp.Verify(want, vs, testViewTimeout), got, want)
+		require.NoError(t, fp.Verify(TestChainID, vs))
+		RequireWrongChainID(t, fp.Verify(want, vs), got, want)
 	})
 	t.Run("RoadBlock", func(t *testing.T) {
 		p, blocks := ProposalAtBlocks(ep, view, 1)

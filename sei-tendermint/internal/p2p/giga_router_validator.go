@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -41,10 +39,10 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 	}
 	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(key.Public()), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
 	consensusState, err := consensus.NewState(&consensus.Config{
-		SpecLimiter:        consensus.NewRateSpecLimiter(rate.Every(cfg.MinRoadBlockInterval)),
-		Key:                cfg.ValidatorKey,
-		ViewTimeout:        cfg.ViewTimeout,
-		ProposalTimeout:    cfg.ProposalTimeout,
+		SpecLimiter: consensus.NewRateSpecLimiter(),
+		Key:         cfg.ValidatorKey,
+		ViewTimeout: cfg.ViewTimeout,
+
 		PersistentStateDir: utils.Some(cfg.PersistentStateDir),
 	}, dataState)
 	if err != nil {

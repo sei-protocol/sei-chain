@@ -104,10 +104,9 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 		InitialHeight:   1,
 		ConsensusParams: params,
 		Autobahn: utils.Some(types.AutobahnParams{
-			ViewTimeout:          utils.Some(jsonutil.Duration(500 * time.Millisecond)),
-			MinRoadBlockInterval: utils.Some(jsonutil.Duration(50 * time.Millisecond)),
-			EpochLength:          utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
-			LaneBlockInterval:    utils.Some(jsonutil.Duration(50 * time.Millisecond)),
+			ViewTimeout:  utils.Some(jsonutil.Duration(500 * time.Millisecond)),
+			RoadInterval: utils.Some(jsonutil.Duration(50 * time.Millisecond)),
+			EpochLength:  utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
 		}),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
@@ -154,6 +153,7 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	first, err := registry.Epoch(0)
 	require.NoError(t, err)
 
+	require.Equal(t, utils.OrPanic1(genDoc.GetAutobahn().GetEpochParams()), first.Params())
 	chainID := atypes.ChainID(app.EvmChainID())
 
 	v.app, v.router, v.blocks, v.firstRoad = app, giga.Common(), manager.BlockStore(), first.RoadRange().First
@@ -280,7 +280,7 @@ func withWeights(e *atypes.Epoch, weights map[atypes.PublicKey]uint64) (*atypes.
 	if err != nil {
 		return nil, err
 	}
-	return atypes.NewEpoch(e.EpochIndex(), e.RoadRange(), committee), nil
+	return atypes.NewEpoch(e.EpochIndex(), e.RoadRange().First, committee, e.Params()), nil
 }
 
 // quorumsHeld returns the names of the committees in others that road's

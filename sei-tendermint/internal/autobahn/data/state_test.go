@@ -165,7 +165,7 @@ func TestNextHeightEpoch_AfterAppQCActivation(t *testing.T) {
 	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return utils.IgnoreCancel(state.Run(ctx)) })
-		if err := registry.TestTryPushEpoch(qc.Height(), map[types.PublicKey]uint64{keys[0].Public(): 9}); err != nil {
+		if err := registry.TryPushEpoch(qc.Height(), map[types.PublicKey]uint64{keys[0].Public(): 9}); err != nil {
 			return err
 		}
 		if err := state.PushAppHash(ctx, qc.Height(), types.GenAppHash(rng)); err != nil {
@@ -270,7 +270,7 @@ func TestPushConflictingBadCommitQC(t *testing.T) {
 	}
 	blocks := map[types.LaneID][]*types.LaneBlock{}
 	maliciousBlocksTotal := len(blocks1) + 1
-	require.LessOrEqual(t, maliciousBlocksTotal, committee.Lanes().Len()*types.MaxLaneRangeInProposal)
+	require.LessOrEqual(t, uint64(maliciousBlocksTotal), uint64(committee.Lanes().Len())*types.DefaultEpochParams().LaneRangeCap())
 	for i := range maliciousBlocksTotal {
 		lane := committee.Lanes().At(i % committee.Lanes().Len())
 		var b *types.LaneBlock
@@ -485,7 +485,7 @@ func TestCommitteeFill_DerivedBeforeAppQC(t *testing.T) {
 			return err
 		}
 		n := qc.Height()
-		if err := registry.TestTryPushEpoch(n, map[types.PublicKey]uint64{keeper: 9}); err != nil {
+		if err := registry.TryPushEpoch(n, map[types.PublicKey]uint64{keeper: 9}); err != nil {
 			return err
 		}
 		if err := state.PushAppHash(ctx, n, types.GenAppHash(rng)); err != nil {
@@ -536,7 +536,7 @@ func TestCommitteeFill_DivergentLastRoadKeepsExecutionDerivedEpoch(t *testing.T)
 		if err := state.PushPartialBlock(ctx, qc0, TestBlockMap(blocks0)); err != nil {
 			return err
 		}
-		if err := registry.TestTryPushEpoch(qc0.Height(), map[types.PublicKey]uint64{keeper: 9}); err != nil {
+		if err := registry.TryPushEpoch(qc0.Height(), map[types.PublicKey]uint64{keeper: 9}); err != nil {
 			return err
 		}
 		if err := state.PushAppHash(ctx, qc0.Height(), types.GenAppHash(rng)); err != nil {
@@ -930,7 +930,7 @@ func TestPersistFetchesEpochRegistryAtTransition(t *testing.T) {
 						return err
 					}
 					if (road == 2 || road == 5) && tc.ready {
-						if err := registry.TestPushEpoch(types.EpochIndex(road/3), weights); err != nil {
+						if err := registry.PushEpoch(types.EpochIndex(road/3), weights); err != nil {
 							return err
 						}
 					}
@@ -1617,7 +1617,7 @@ func TestLaneBlockCacheBound(t *testing.T) {
 		var qcs []*types.FullCommitQC
 		var blocks [][]*types.LaneBlock
 		prev := utils.None[*types.CommitQC]()
-		for count := 0; count <= maxLaneBlock; {
+		for count := 0; uint64(count) <= ep.TotalLaneBufferCap(); {
 			qc, bs := testCommitQCBlocks(rng, ep, keys, prev, 20)
 			require.NoError(t, state.PushPartialBlock(t.Context(), qc, nil))
 			qcs, blocks = append(qcs, qc), append(blocks, bs)
@@ -1667,7 +1667,7 @@ func TestLaneBlockCacheAllowsOvershoot(t *testing.T) {
 	ep := registry.MustEpoch(0)
 	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	prev := utils.None[*types.CommitQC]()
-	for count := 0; count < maxLaneBlock; {
+	for count := 0; uint64(count) < ep.TotalLaneBufferCap(); {
 		qc, blocks := testCommitQCBlocks(rng, ep, keys, prev, 20)
 		require.NoError(t, state.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks)))
 		prev = utils.Some(qc.QC())
@@ -1686,7 +1686,11 @@ func TestLaneBlockCacheAllowsOvershoot(t *testing.T) {
 
 func TestRoadBlockCacheManySmallRoads(t *testing.T) {
 	rng := utils.TestRng()
-	registry, keys := epoch.GenRegistry(rng, 1)
+	params := types.DefaultEpochParams()
+	paramsBuilder := params.ToBuilder()
+	paramsBuilder.LaneBufferCap = maxRoadBlocks + 1
+	params = utils.OrPanic1(paramsBuilder.Build())
+	registry, keys := epoch.GenRegistryWithParams(rng, 1, params)
 	ep := registry.MustEpoch(0)
 	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	lane := ep.Committee().Lanes().At(0)
@@ -1735,7 +1739,7 @@ func TestRoadBlockCacheEmptyRoads(t *testing.T) {
 func TestAnchorEpochAt(t *testing.T) {
 	rng := utils.TestRng()
 	registry, _ := epoch.GenRegistry(rng, 1)
-	anchor := TestAnchor(types.NewEpoch(0, types.RoadRange{First: 10, Next: 12}, registry.MustEpoch(0).Committee()))
+	anchor := TestAnchor(types.NewEpoch(0, 10, registry.MustEpoch(0).Committee(), types.TestEpochParams(2)))
 	for _, tc := range []struct {
 		road types.RoadHeight
 		want utils.Option[*types.Epoch]
@@ -1789,7 +1793,7 @@ func TestPushPartialBlockRejectsARoadFromAnotherHistory(t *testing.T) {
 // parent, which no honest road block at that height does.
 func firstRoadWithParent(ep *types.Epoch, keys []types.SecretKey) (*types.FullCommitQC, []*types.LaneBlock) {
 	r := ep.RoadRange()
-	before := types.NewEpoch(ep.EpochIndex(), types.RoadRange{First: r.First - 1, Next: r.Next}, ep.Committee())
+	before := types.NewEpoch(ep.EpochIndex(), r.First-1, ep.Committee(), ep.Params())
 	return TestCommitQCOnLane(ep, keys, utils.Some(types.CommitQCAt(before, keys)), ep.Committee().Lanes().At(0))
 }
 
@@ -1849,4 +1853,75 @@ func TestPushPartialBlockRejectsARoadOfAnotherChain(t *testing.T) {
 
 	own := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
 	require.NoError(t, own.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks)))
+}
+
+func TestLaneBufferCapShrinksAtEpochBoundary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		committee, keys := types.GenCommittee(rng, 1)
+		params := utils.OrPanic1(types.EpochParamsBuilder{
+			EpochLength:   108_000,
+			ViewTimeout:   1500 * time.Millisecond,
+			RoadInterval:  time.Second,
+			LaneRangeCap:  3,
+			LaneBufferCap: 10,
+			MaxGas:        100_000_000,
+			MaxGasWanted:  50_000_000,
+			MaxTxs:        types.MaxTxsPerLaneBlock,
+		}.Build())
+		paramsBuilder := params.ToBuilder()
+		paramsBuilder.EpochLength = 2
+		params = utils.OrPanic1(paramsBuilder.Build())
+		registry := utils.OrPanic1(epoch.TestGenesisRegistryWithParams(committee, 1, params))
+		paramsBuilder = params.ToBuilder()
+		paramsBuilder.LaneRangeCap = 1
+		paramsBuilder.LaneBufferCap = 1
+		params = utils.OrPanic1(paramsBuilder.Build())
+		require.NoError(t, registry.PushEpochWithParams(0, map[types.PublicKey]uint64{keys[0].Public(): 1}, params))
+		state := newTestState(t, &Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, newTestStore(t))
+		var qcs []*types.FullCommitQC
+		prev := utils.None[*types.CommitQC]()
+		for n := types.RoadHeight(1); n <= 4; n++ {
+			ep := registry.MustEpoch((types.EpochIndex(n) - 1) / 2)
+			qc, blocks := testCommitQCBlocks(rng, ep, keys, prev, 3)
+			require.NoError(t, state.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks)))
+			qcs = append(qcs, qc)
+			prev = utils.Some(qc.QC())
+		}
+		nextQC, blocks := testCommitQCBlocks(rng, registry.MustEpoch(2), keys, prev, 1)
+		done := false
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
+			sc.SpawnBg(func() error { return utils.IgnoreCancel(state.Run(ctx)) })
+			sc.Spawn(func() error {
+				if err := state.PushPartialBlock(ctx, nextQC, TestBlockMap(blocks)); err != nil {
+					return err
+				}
+				done = true
+				return nil
+			})
+			certify := func(i int) error {
+				if err := state.PushAppHash(ctx, qcs[i].Height(), types.GenAppHash(rng)); err != nil {
+					return err
+				}
+				if err := pushAppQCForBlock(ctx, state, keys, qcs[i].Height()); err != nil {
+					return err
+				}
+				_, err := state.Anchor().Wait(ctx, func(a Anchor) bool { return a.NextHeight() > qcs[i].Height() })
+				return err
+			}
+			for i := range 3 {
+				if err := certify(i); err != nil {
+					return err
+				}
+			}
+			synctest.Wait()
+			if done || state.NextQC() != nextQC.Height() {
+				return fmt.Errorf("QC admitted above the smaller epoch buffer with two retained roads")
+			}
+			// With one retained road, allow progress even though that old road alone exceeds the new cap.
+			return certify(3)
+		}))
+		require.True(t, done)
+		require.Equal(t, nextQC.Height()+1, state.NextQC())
+	})
 }
