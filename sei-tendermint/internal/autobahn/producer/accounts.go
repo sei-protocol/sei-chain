@@ -6,6 +6,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/core/txpool"
+	"github.com/ethereum/go-ethereum/core/txpool/legacypool"
 	"github.com/holiman/uint256"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -17,25 +19,25 @@ import (
 // set-code authorization.
 const maxDelegatedTxSize = 4 * 1024
 
-// errInflightTxLimitReached matches geth's txpool.ErrInflightTxLimitReached.
-var errInflightTxLimitReached = errors.New("in-flight transaction limit reached for delegated accounts")
-
-// errAuthorityReserved matches geth's legacypool.ErrAuthorityReserved.
-var errAuthorityReserved = errors.New("authority already reserved")
-
+var errInflightTxLimitReached = txpool.ErrInflightTxLimitReached
+var errAuthorityReserved = legacypool.ErrAuthorityReserved
 var errDelegatedTxTooLarge = errors.New("transaction too large for a delegated account")
 
 // account is what the mempool holds for one address until the lane blocks holding it are pruned:
 // the transactions it sent, and the pending set-code authorizations that name it.
 type account struct {
-	txs   int
-	cost  uint256.Int // summed maximum cost of txs.
+	// txs is the number of pending transactions the address sent.
+	txs  int
+	cost uint256.Int // summed maximum cost of txs.
+	// auths is the number of pending set-code authorizations that name the address.
 	auths int
 	// Totals ever added, which only grow, so an insert can tell what was added after its snapshot.
 	// addedCost wraps, and only differences of it are read.
 	addedCost  uint256.Int
 	addedAuths uint64
-	// Inserts holding a snapshot of this account. The account is kept while any does.
+	// pins is the number of inserts from the address that have snapshotted the account and not yet
+	// finished. Their transactions are not in txs, and may still be refused. The account is kept while
+	// pins is nonzero, even with no txs or auths, so their snapshots can still be compared with it.
 	pins int
 }
 
