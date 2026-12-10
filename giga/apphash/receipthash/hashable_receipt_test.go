@@ -94,6 +94,7 @@ func TestConvertToHashableReceiptIgnoresFieldsTheHashLeavesOut(t *testing.T) {
 	receipt := ConvertFromHashableReceipt(want)
 	receipt.CumulativeGasUsed = 1 << 40
 	receipt.BlockNumber = 9
+	receipt.TransactionIndex = 4
 	receipt.LogsBloom = []byte{0xff}
 	receipt.PreExecutionFailure = true
 	for _, log := range receipt.Logs {

@@ -136,7 +136,7 @@ func withByte(data []byte, offset int, value byte) []byte {
 // receiptFieldOffsets are the byte offsets of fields of the serialization of specReceipts()[0].
 const (
 	statusOffset        = 1
-	logCountOffset      = 1 + 1 + 32 + 1 + 3
+	logCountOffset      = 1 + 1 + 32 + 3
 	toPresenceOffset    = logCountOffset + 1 + 1 + 20
 	firstTopicCountByte = toPresenceOffset + 1 + 20 + 1 + 5 + 1 + 20
 )
@@ -187,7 +187,6 @@ func TestDeserializeReceiptRejectsOversizedLengths(t *testing.T) {
 	header = append(header, make([]byte, 32)...)
 	header = binary.AppendUvarint(header, 0)
 	header = binary.AppendUvarint(header, 0)
-	header = binary.AppendUvarint(header, 0)
 	header = append(header, 0)
 	header = append(header, make([]byte, 20)...)
 	header = append(header, 0, 0)
@@ -197,20 +196,13 @@ func TestDeserializeReceiptRejectsOversizedLengths(t *testing.T) {
 	require.Error(t, err, "VM error longer than the input")
 
 	withLog := binary.AppendUvarint(bytes.Clone(header), 0)
-	withLog[1+1+32+2] = 1
+	withLog[1+1+32+1] = 1
 	withLog = append(withLog, make([]byte, 20)...)
 	withLog = append(withLog, 0)
 	_, err = DeserializeReceipt(binary.AppendUvarint(bytes.Clone(withLog), 1<<62))
 	require.Error(t, err, "log data longer than the input")
 	_, err = DeserializeReceipt(binary.AppendUvarint(bytes.Clone(withLog), 0))
 	require.NoError(t, err, "the same receipt with empty log data decodes")
-
-	blockIndexTooBig := append([]byte{receiptSerializationVersion, 1}, make([]byte, 32)...)
-	blockIndexTooBig = binary.AppendUvarint(blockIndexTooBig, 1<<32)
-	blockIndexTooBig = append(blockIndexTooBig, header[1+1+32+1:]...)
-	blockIndexTooBig = binary.AppendUvarint(blockIndexTooBig, 0)
-	_, err = DeserializeReceipt(blockIndexTooBig)
-	require.Error(t, err, "block index above the largest transaction index")
 }
 
 func TestDeserializeReceiptsRejectsMalformedInput(t *testing.T) {

@@ -77,23 +77,17 @@ func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecor
 }
 
 // extractHashableReceipts extracts from a finalized block the fields of its receipts that the receipt hash commits to.
-func extractHashableReceipts(block finalizedBlock) ([]receipthash.HashableReceipt, error) {
+func extractHashableReceipts(block finalizedBlock) []receipthash.HashableReceipt {
 	receipts := make([]receipthash.HashableReceipt, len(block.receipts))
 	for i, ethReceipt := range block.receipts {
 		txResult := block.results[i]
-		blockIndex, ok := utils.SafeCast[uint32](ethReceipt.TransactionIndex)
-		if !ok {
-			return nil, fmt.Errorf("receipt %d transaction index %d exceeds uint32",
-				i, ethReceipt.TransactionIndex)
-		}
 		receipt := receipthash.HashableReceipt{
-			Succeeded:  ethReceipt.Status == ethtypes.ReceiptStatusSuccessful,
-			TxHash:     ethReceipt.TxHash,
-			BlockIndex: blockIndex,
-			GasUsed:    ethReceipt.GasUsed,
-			TxType:     ethReceipt.Type,
-			From:       txResult.Sender,
-			Logs:       make([]receipthash.HashableLog, len(ethReceipt.Logs)),
+			Succeeded: ethReceipt.Status == ethtypes.ReceiptStatusSuccessful,
+			TxHash:    ethReceipt.TxHash,
+			GasUsed:   ethReceipt.GasUsed,
+			TxType:    ethReceipt.Type,
+			From:      txResult.Sender,
+			Logs:      make([]receipthash.HashableLog, len(ethReceipt.Logs)),
 		}
 		if txResult.To != nil {
 			receipt.To = utils.Some(*txResult.To)
@@ -116,7 +110,7 @@ func extractHashableReceipts(block finalizedBlock) ([]receipthash.HashableReceip
 		}
 		receipts[i] = receipt
 	}
-	return receipts, nil
+	return receipts
 }
 
 // ArchivedReceipt returns the receipt of tx, as read from the archive, in the form the receipt store keeps it.

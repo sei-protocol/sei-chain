@@ -70,9 +70,6 @@ type receiptHashGoldenReceipt struct {
 	// The hash of the receipt's transaction.
 	TxHash string `json:"txHash"`
 
-	// The transaction's position in the block, counting every transaction.
-	BlockIndex string `json:"blockIndex"`
-
 	// The gas used by the transaction alone.
 	GasUsed string `json:"gasUsed"`
 
@@ -162,7 +159,6 @@ func decodeReceiptHashGoldenReceipt(
 	receipt := HashableReceipt{
 		Succeeded:         status == 1,
 		TxHash:            common.BytesToHash(decodeReceiptHashGoldenHex(t, recorded.TxHash, context)),
-		BlockIndex:        uint32(decodeReceiptHashGoldenUint(t, recorded.BlockIndex, 32, context)),
 		GasUsed:           decodeReceiptHashGoldenUint(t, recorded.GasUsed, 64, context),
 		Logs:              make([]HashableLog, 0, len(recorded.Logs)),
 		TxType:            uint8(decodeReceiptHashGoldenUint(t, recorded.TxType, 8, context)),
@@ -258,7 +254,6 @@ func newReceiptHashGoldenRecord(t *testing.T, receipts []HashableReceipt) receip
 		recorded := receiptHashGoldenReceipt{
 			Status:            status,
 			TxHash:            hex.EncodeToString(receipt.TxHash[:]),
-			BlockIndex:        strconv.FormatUint(uint64(receipt.BlockIndex), 10),
 			GasUsed:           strconv.FormatUint(receipt.GasUsed, 10),
 			Logs:              make([]receiptHashGoldenLog, 0, len(receipt.Logs)),
 			TxType:            strconv.FormatUint(uint64(receipt.TxType), 10),

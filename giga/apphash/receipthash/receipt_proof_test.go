@@ -34,7 +34,6 @@ func requireProofsRecomputeReceiptHash(t *testing.T, receipts []HashableReceipt)
 		require.NoError(t, err, "receipt %d", i)
 		require.Equal(t, receiptHash, proofHash, "receipt %d", i)
 		require.Equal(t, receipt.TxHash, proof.TxHash())
-		require.Equal(t, receipt.BlockIndex, proof.BlockIndex())
 		require.Equal(t, receipt.Succeeded, proof.Succeeded())
 		require.Equal(t, receipt.GasUsed, proof.GasUsed())
 		require.Equal(t, uint64(len(receipt.Logs)), proof.LogCount())
@@ -51,20 +50,19 @@ func requireProofsRecomputeReceiptHash(t *testing.T, receipts []HashableReceipt)
 			require.Equal(t, log.Data, logProof.Data())
 			require.Equal(t, uint64(j), logProof.LogIndex()) //nolint:gosec // G115 - a slice index
 			require.Equal(t, receipt.TxHash, logProof.TxHash())
-			require.Equal(t, receipt.BlockIndex, logProof.BlockIndex())
+			require.Equal(t, uint64(i), logProof.ReceiptIndex()) //nolint:gosec // G115 - a slice index
 		}
 	}
 }
 
 // receiptMutations change one field of the receipt a proof holds.
 var receiptMutations = map[string]func(receipt *HashableReceipt){
-	"status":      func(receipt *HashableReceipt) { receipt.Succeeded = !receipt.Succeeded },
-	"tx hash":     func(receipt *HashableReceipt) { receipt.TxHash[0] ^= 0x01 },
-	"block index": func(receipt *HashableReceipt) { receipt.BlockIndex++ },
-	"gas used":    func(receipt *HashableReceipt) { receipt.GasUsed++ },
-	"tx type":     func(receipt *HashableReceipt) { receipt.TxType++ },
-	"from":        func(receipt *HashableReceipt) { receipt.From[0] ^= 0x01 },
-	"to":          func(receipt *HashableReceipt) { receipt.To = utils.None[common.Address]() },
+	"status":   func(receipt *HashableReceipt) { receipt.Succeeded = !receipt.Succeeded },
+	"tx hash":  func(receipt *HashableReceipt) { receipt.TxHash[0] ^= 0x01 },
+	"gas used": func(receipt *HashableReceipt) { receipt.GasUsed++ },
+	"tx type":  func(receipt *HashableReceipt) { receipt.TxType++ },
+	"from":     func(receipt *HashableReceipt) { receipt.From[0] ^= 0x01 },
+	"to":       func(receipt *HashableReceipt) { receipt.To = utils.None[common.Address]() },
 	"contract address": func(receipt *HashableReceipt) {
 		receipt.ContractAddress = utils.Some(common.Address{})
 	},

@@ -11,16 +11,13 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// randomReceipts returns count random receipts with strictly increasing block indices, leaving random gaps for
-// rejected transactions. About a quarter of them create a contract and have no recipient.
+// randomReceipts returns count random receipts. About a quarter of them create a contract and have no recipient.
 func randomReceipts(rng *rand.Rand, count int) []HashableReceipt {
 	receipts := make([]HashableReceipt, 0, count)
-	blockIndex := uint32(rng.Intn(3)) //nolint:gosec // G115 - small test values
 	for range count {
 		receipt := HashableReceipt{
 			Succeeded:         rng.Intn(2) == 1,
 			TxHash:            randomHash(rng),
-			BlockIndex:        blockIndex,
 			GasUsed:           rng.Uint64() >> rng.Intn(64),
 			Logs:              randomLogs(rng, rng.Intn(5)),
 			TxType:            uint8(rng.Intn(5)), //nolint:gosec // G115 - small test values
@@ -40,7 +37,6 @@ func randomReceipts(rng *rand.Rand, count int) []HashableReceipt {
 			receipt.VMError = string(vmError)
 		}
 		receipts = append(receipts, receipt)
-		blockIndex += 1 + uint32(rng.Intn(3)) //nolint:gosec // G115 - small test values
 	}
 	return receipts
 }
@@ -111,7 +107,6 @@ func specReceipts() []HashableReceipt {
 		{
 			Succeeded:         true,
 			TxHash:            repeatedHash(0xaa),
-			BlockIndex:        0,
 			GasUsed:           21000,
 			Logs:              []HashableLog{log0, log1},
 			TxType:            2,
@@ -122,7 +117,6 @@ func specReceipts() []HashableReceipt {
 		{
 			Succeeded:         false,
 			TxHash:            repeatedHash(0xbb),
-			BlockIndex:        2,
 			GasUsed:           250000,
 			Logs:              []HashableLog{},
 			TxType:            0,
@@ -134,7 +128,6 @@ func specReceipts() []HashableReceipt {
 		{
 			Succeeded:         true,
 			TxHash:            repeatedHash(0xcc),
-			BlockIndex:        3,
 			GasUsed:           50000,
 			Logs:              []HashableLog{log1Copy},
 			TxType:            2,
@@ -149,12 +142,6 @@ func TestComputeReceiptHashRejectsInvalidReceipts(t *testing.T) {
 	testCases := map[string]func(receipts []HashableReceipt){
 		"five topics": func(receipts []HashableReceipt) {
 			receipts[0].Logs[0].Topics = make([]common.Hash, maxLogTopics+1)
-		},
-		"repeated block index": func(receipts []HashableReceipt) {
-			receipts[2].BlockIndex = receipts[1].BlockIndex
-		},
-		"decreasing block index": func(receipts []HashableReceipt) {
-			receipts[0], receipts[1] = receipts[1], receipts[0]
 		},
 	}
 	for name, corrupt := range testCases {

@@ -155,11 +155,6 @@ func (p *ReceiptProof) TxHash() common.Hash {
 	return p.receipt.TxHash
 }
 
-// BlockIndex returns the proven receipt's transaction's position in the block, counting every transaction.
-func (p *ReceiptProof) BlockIndex() uint32 {
-	return p.receipt.BlockIndex
-}
-
 // Succeeded returns whether the proven receipt's transaction succeeded.
 func (p *ReceiptProof) Succeeded() bool {
 	return p.receipt.Succeeded
@@ -175,7 +170,8 @@ func (p *ReceiptProof) LogCount() uint64 {
 	return p.logCount
 }
 
-// Index returns the proven receipt's position among the block's receipts.
+// Index returns the proven receipt's position among the block's receipts, which is also its transaction's index in
+// the block.
 func (p *ReceiptProof) Index() uint64 {
 	return p.index
 }
@@ -224,8 +220,8 @@ func (p *LogProof) TxHash() common.Hash {
 	return p.receipt.TxHash
 }
 
-// BlockIndex returns the position in the block of the transaction that emitted the proven log, counting every
-// transaction.
-func (p *LogProof) BlockIndex() uint32 {
-	return p.receipt.BlockIndex
+// ReceiptIndex returns the position among the block's receipts of the proven log's receipt, which is also the index in
+// the block of the transaction that emitted the log.
+func (p *LogProof) ReceiptIndex() uint64 {
+	return p.receiptIndex
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"math"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -55,7 +54,6 @@ func appendReceiptFields(
 	}
 	dst = append(dst, status)
 	dst = append(dst, receipt.TxHash[:]...)
-	dst = binary.AppendUvarint(dst, uint64(receipt.BlockIndex))
 	dst = binary.AppendUvarint(dst, receipt.GasUsed)
 	dst = binary.AppendUvarint(dst, logCount)
 	dst = append(dst, receipt.TxType)
@@ -122,14 +120,6 @@ func readReceiptFields(data []byte) (HashableReceipt, uint64, []byte, error) {
 	if err != nil {
 		return HashableReceipt{}, 0, nil, fmt.Errorf("reading the tx hash: %w", err)
 	}
-	blockIndex, data, err := readUvarint(data)
-	if err != nil {
-		return HashableReceipt{}, 0, nil, fmt.Errorf("reading the block index: %w", err)
-	}
-	if blockIndex > math.MaxUint32 {
-		return HashableReceipt{}, 0, nil, fmt.Errorf("block index %d is above the largest transaction index",
-			blockIndex)
-	}
 	gasUsed, data, err := readUvarint(data)
 	if err != nil {
 		return HashableReceipt{}, 0, nil, fmt.Errorf("reading the gas used: %w", err)
@@ -169,7 +159,6 @@ func readReceiptFields(data []byte) (HashableReceipt, uint64, []byte, error) {
 	receipt := HashableReceipt{
 		Succeeded:         status == 1,
 		TxHash:            common.Hash(txHash),
-		BlockIndex:        uint32(blockIndex), //nolint:gosec // G115 - bounded to MaxUint32 above
 		GasUsed:           gasUsed,
 		TxType:            txType,
 		From:              common.Address(from),

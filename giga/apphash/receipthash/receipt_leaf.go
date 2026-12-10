@@ -43,8 +43,7 @@ func receiptLeafHashes(
 	return leafHashes, nil
 }
 
-// validateReceipts returns an error unless every receipt passes validateReceipt() and their block indices are
-// strictly increasing.
+// validateReceipts returns an error unless every receipt passes validateReceipt().
 func validateReceipts(
 	// The block's receipts, in block order.
 	receipts []HashableReceipt,
@@ -52,10 +51,6 @@ func validateReceipts(
 	for i := range receipts {
 		if err := validateReceipt(&receipts[i]); err != nil {
 			return fmt.Errorf("receipt %d: %w", i, err)
-		}
-		if i > 0 && receipts[i].BlockIndex <= receipts[i-1].BlockIndex {
-			return fmt.Errorf("receipt %d: block index %d does not follow block index %d",
-				i, receipts[i].BlockIndex, receipts[i-1].BlockIndex)
 		}
 	}
 	return nil

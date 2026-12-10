@@ -19,9 +19,6 @@ type HashableReceipt struct {
 	// The hash of the transaction.
 	TxHash common.Hash
 
-	// The transaction's position in the block, counting every transaction.
-	BlockIndex uint32
-
 	// The gas used by this transaction alone.
 	GasUsed uint64
 
@@ -94,7 +91,6 @@ func ConvertToHashableReceipt(receipt *evmtypes.Receipt) (HashableReceipt, error
 	return HashableReceipt{
 		Succeeded:         receipt.Status == 1,
 		TxHash:            txHash,
-		BlockIndex:        receipt.TransactionIndex,
 		GasUsed:           receipt.GasUsed,
 		TxType:            uint8(receipt.TxType), //nolint:gosec // G115 - bounded to a byte above
 		From:              from,
@@ -112,7 +108,6 @@ func ConvertToHashableReceipt(receipt *evmtypes.Receipt) (HashableReceipt, error
 func ConvertFromHashableReceipt(hashable HashableReceipt) *evmtypes.Receipt {
 	receipt := &evmtypes.Receipt{
 		TxHashHex:         hashable.TxHash.Hex(),
-		TransactionIndex:  hashable.BlockIndex,
 		GasUsed:           hashable.GasUsed,
 		TxType:            uint32(hashable.TxType),
 		From:              hashable.From.Hex(),

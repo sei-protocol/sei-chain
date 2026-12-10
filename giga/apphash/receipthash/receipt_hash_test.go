@@ -35,9 +35,6 @@ func TestReceiptHashCommitsToEveryField(t *testing.T) {
 		"tx hash": func(receipts []HashableReceipt) {
 			receipts[1].TxHash = repeatedHash(0xbc)
 		},
-		"block index": func(receipts []HashableReceipt) {
-			receipts[1].BlockIndex = 1
-		},
 		"gas used": func(receipts []HashableReceipt) {
 			receipts[1].GasUsed++
 		},

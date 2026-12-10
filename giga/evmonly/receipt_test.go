@@ -213,8 +213,8 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 
 	require.True(t, result.Txs[1].Rejected)
 	want, err := receipthash.ComputeReceiptHash([]receipthash.HashableReceipt{
-		hashableTransferReceipt(result.Receipts[0], 0, sender, recipient),
-		hashableTransferReceipt(result.Receipts[2], 1, sender, recipient),
+		hashableTransferReceipt(result.Receipts[0], sender, recipient),
+		hashableTransferReceipt(result.Receipts[2], sender, recipient),
 	})
 	require.NoError(t, err)
 	require.Equal(t, report{blockHeight: 1, receiptHash: want}, <-reported)
@@ -223,8 +223,6 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 // hashableTransferReceipt returns the fields of a transfer's receipt that a receipt hash commits to.
 func hashableTransferReceipt(
 	receipt *ethtypes.Receipt,
-	// The transaction's position in the block, counting only the transactions that were not rejected.
-	blockIndex uint32,
 	sender common.Address,
 	recipient common.Address,
 ) receipthash.HashableReceipt {
@@ -235,7 +233,6 @@ func hashableTransferReceipt(
 	return receipthash.HashableReceipt{
 		Succeeded:         receipt.Status == ethtypes.ReceiptStatusSuccessful,
 		TxHash:            receipt.TxHash,
-		BlockIndex:        blockIndex,
 		GasUsed:           receipt.GasUsed,
 		TxType:            receipt.Type,
 		From:              sender,
@@ -283,8 +280,7 @@ func TestHashableReceiptsMatchTheStoredRecords(t *testing.T) {
 
 	records, err := receiptRecords(block)
 	require.NoError(t, err)
-	hashable, err := extractHashableReceipts(block)
-	require.NoError(t, err)
+	hashable := extractHashableReceipts(block)
 	require.Len(t, hashable, len(records))
 	for i, record := range records {
 		stored, err := receipthash.ConvertToHashableReceipt(record.Receipt)

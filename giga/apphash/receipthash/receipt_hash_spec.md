@@ -51,7 +51,7 @@ Each receipt `r` in `receipts(N)` is a leaf of the receipts tree:
 ```
 receiptPreimage(r)     = receiptFields(r) ‖ logsRoot(r)
 
-receiptFields(r)       = u8(r.status) ‖ r.txHash ‖ varint(r.blockIndex) ‖ varint(r.gasUsed) ‖ varint(r.logCount)
+receiptFields(r)       = u8(r.status) ‖ r.txHash ‖ varint(r.gasUsed) ‖ varint(r.logCount)
                        ‖ u8(r.txType) ‖ r.from ‖ optAddress(r.to) ‖ optAddress(r.contractAddress)
                        ‖ varint(r.effectiveGasPrice) ‖ varint(len(r.vmError)) ‖ r.vmError
 
@@ -63,7 +63,6 @@ optAddress(a)          = u8(0)       if a is absent
 |---------------------|--------------------------------------------------------------------------------------------------------------------------------------|
 | `status`            | `u8`; `0` = failed, `1` = success                                                                                                    |
 | `txHash`            | raw bytes; the hash of the receipt's transaction                                                                                     |
-| `blockIndex`        | `varint`; the transaction's position in block `N`'s transaction list, counting every transaction, rejected ones included             |
 | `gasUsed`           | `varint`; gas used by this transaction alone, not cumulative across the block                                                        |
 | `logCount`          | `varint`; `len(r.logs)` — see [Rationale](#logcount) for why this is committed here                                                  |
 | `txType`            | `u8`; the transaction's EIP-2718 type, `0` for a legacy transaction                                                                  |
@@ -74,14 +73,14 @@ optAddress(a)          = u8(0)       if a is absent
 | `vmError`           | `varint` length, then that many bytes; the text of the error the EVM stopped the transaction with, empty when it stopped without one |
 | `logsRoot`          | raw bytes, see below                                                                                                                 |
 
-`blockIndex`, `gasUsed`, `logCount`, and `effectiveGasPrice` are LEB128, not fixed-width, matching
+`gasUsed`, `logCount`, and `effectiveGasPrice` are LEB128, not fixed-width, matching
 the same choice `blockHash` already makes for `totalGasWanted`/`totalGasEstimated`/`block_number` in
 the App Hash specification: these figures are almost always far smaller than 2⁶⁴, so a realistic value fits in a few bytes instead of
 a fixed-width field. `varint` is self-delimiting — every byte but the last has its continuation bit
 set, and that last byte (continuation bit clear) is *included* in the value it terminates, not a
 separator before the next field. So each varint runs through and including its first
 clear-continuation-bit byte, and the next field starts at the byte immediately after that.
-`receiptPreimage` is therefore not a fixed size: it is at least 93 bytes, and has no upper bound,
+`receiptPreimage` is therefore not a fixed size: it is at least 92 bytes, and has no upper bound,
 since `vmError` has no length limit. It is not itself a leaf hash — `MTH` applies the leaf tag
 (`0x00`) when hashing it.
 
@@ -173,8 +172,8 @@ slots of `logLeaf` are padding a verifier rebuilds, and the length lets logs fol
 
 A decoder rejects an unknown serialization version, a `varint` not written in its fewest bytes, a
 `status` other than `0` or `1`, an `optAddress` whose first byte is not `0` or `1`, a `topicCount`
-above 4, a `blockIndex` above 2³² − 1, and bytes left over after the last field. It checks every count
-and length against the bytes that remain before it allocates for them.
+above 4, and bytes left over after the last field. It checks every count and length against the
+bytes that remain before it allocates for them.
 
 ## Test vectors
 
@@ -208,45 +207,44 @@ logsRoot({logLeaf(0), logLeaf(1)}) = c6ab01a590f123c121f3dad8fcc5e8a59ef73156492
 logsRoot({})                       = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-**Receipt 0** — `status` 1, `txHash` 32 bytes of `0xaa`, `blockIndex` 0 (`varint` = `00`),
-`gasUsed` 21000 (`varint` = `88a401`), `logCount` 2 (`varint` = `02`), `txType` 2, `from` 20 bytes of
-`0x44`, `to` 20 bytes of `0x55`, no `contractAddress`, `effectiveGasPrice` 1000000000
-(`varint` = `8094ebdc03`), an empty `vmError`, and `logsRoot` as computed above from the two logs.
+**Receipt 0** — `status` 1, `txHash` 32 bytes of `0xaa`, `gasUsed` 21000 (`varint` = `88a401`),
+`logCount` 2 (`varint` = `02`), `txType` 2, `from` 20 bytes of `0x44`, `to` 20 bytes of `0x55`, no
+`contractAddress`, `effectiveGasPrice` 1000000000 (`varint` = `8094ebdc03`), an empty `vmError`, and
+`logsRoot` as computed above from the two logs.
 
 ```
-receiptPreimage(0) = 01 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 00 88a401 02
+receiptPreimage(0) = 01 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 88a401 02
                      02 4444444444444444444444444444444444444444 01 5555555555555555555555555555555555555555 00 8094ebdc03 00
                      c6ab01a590f123c121f3dad8fcc5e8a59ef73156492f384931e0158cd6d12e4e
 ```
 
-**Receipt 1** — `status` 0 (failed), `txHash` 32 bytes of `0xbb`, `blockIndex` 2 (`varint` = `02`;
-the transaction at position 1 was rejected, so it has no receipt), `gasUsed` 250000
+**Receipt 1** — `status` 0 (failed), `txHash` 32 bytes of `0xbb`, `gasUsed` 250000
 (`varint` = `90a10f`), `logCount` 0, `txType` 0, `from` 20 bytes of `0x66`, `to` 20 bytes of `0x55`,
 no `contractAddress`, `effectiveGasPrice` 7, `vmError` `execution reverted` (18 bytes), and no logs.
 
 ```
-receiptPreimage(1) = 00 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 02 90a10f 00
+receiptPreimage(1) = 00 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 90a10f 00
                      00 6666666666666666666666666666666666666666 01 5555555555555555555555555555555555555555 00 07
                      12 657865637574696f6e207265766572746564
                      e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-**Receipt 2** — `status` 1, `txHash` 32 bytes of `0xcc`, `blockIndex` 3 (`varint` = `03`),
-`gasUsed` 50000 (`varint` = `d08603`), `logCount` 1, `txType` 2, `from` 20 bytes of `0x44`, no `to`,
-`contractAddress` 20 bytes of `0x77`, `effectiveGasPrice` 1000000000, an empty `vmError`, and Log 1 as
-its only log, so `logsRoot` is the leaf hash of `logLeaf(1)`.
+**Receipt 2** — `status` 1, `txHash` 32 bytes of `0xcc`, `gasUsed` 50000 (`varint` = `d08603`),
+`logCount` 1, `txType` 2, `from` 20 bytes of `0x44`, no `to`, `contractAddress` 20 bytes of `0x77`,
+`effectiveGasPrice` 1000000000, an empty `vmError`, and Log 1 as its only log, so `logsRoot` is the
+leaf hash of `logLeaf(1)`.
 
 ```
-receiptPreimage(2) = 01 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc 03 d08603 01
+receiptPreimage(2) = 01 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc d08603 01
                      02 4444444444444444444444444444444444444444 00 01 7777777777777777777777777777777777777777 8094ebdc03 00
                      17cfcd0320b8675c9e08a6306059ce867f9e113f50c52f987a81cc2abdc4d71c
 ```
 
 ```
 receiptHash({})                                                           = 9f16add2e709f5ab1f19738f6582eec8caf098a8621da124e611149602db86dd
-receiptHash({receiptPreimage(0)})                                         = cbedc300d9a794f1b915d8e99b782724ea9ab57773c402b80416da6ded8c2321
-receiptHash({receiptPreimage(0), receiptPreimage(1)})                     = d47aca6dbe8c552af7ef02c2ff2a5d514d57656bed30c2d8888e364935e115d0
-receiptHash({receiptPreimage(0), receiptPreimage(1), receiptPreimage(2)}) = 8af51e1985dfc7a4bfbef097bfede10468569000e94f620049ada9fed6ed1786
+receiptHash({receiptPreimage(0)})                                         = 16472f7c2d6e99c62445093323ec694160d8618e5469cf365b9b78b6ed0cee49
+receiptHash({receiptPreimage(0), receiptPreimage(1)})                     = 997eb4365fe3a9b3f7fb00f9cb973de90dc88c5424c9495cc99149a02984c010
+receiptHash({receiptPreimage(0), receiptPreimage(1), receiptPreimage(2)}) = c33e843ff719358326e072541b5b52615d6603280057f7accc9d77d01f18ba56
 ```
 
 ### Serialization
@@ -255,26 +253,26 @@ The receipts above serialize as
 
 ```
 serializeReceipt(0) = 01
-                      01 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 00 88a401 02
+                      01 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 88a401 02
                       02 4444444444444444444444444444444444444444 01 5555555555555555555555555555555555555555 00 8094ebdc03 00
                       1111111111111111111111111111111111111111 01 2222222222222222222222222222222222222222222222222222222222222222 02 beef
                       3333333333333333333333333333333333333333 00 00
 
 serializeReceipt(1) = 01
-                      00 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 02 90a10f 00
+                      00 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 90a10f 00
                       00 6666666666666666666666666666666666666666 01 5555555555555555555555555555555555555555 00 07
                       12 657865637574696f6e207265766572746564
 
 serializeReceipt(2) = 01
-                      01 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc 03 d08603 01
+                      01 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc d08603 01
                       02 4444444444444444444444444444444444444444 00 01 7777777777777777777777777777777777777777 8094ebdc03 00
                       3333333333333333333333333333333333333333 00 00
 ```
 
-and together, the three entries being 166 (`varint` = `a601`), 102 (`66`) and 110 (`6e`) bytes long, as
+and together, the three entries being 165 (`varint` = `a501`), 101 (`65`) and 109 (`6d`) bytes long, as
 
 ```
-serializeReceipts(receipts) = 01 03 a601 serializeReceipt(0) 66 serializeReceipt(1) 6e serializeReceipt(2)
+serializeReceipts(receipts) = 01 03 a501 serializeReceipt(0) 65 serializeReceipt(1) 6d serializeReceipt(2)
 ```
 
 Verified by [`TestReceiptHashSpecVector`](receipt_hash_spec_vector_test.go) (receipt hash) and
@@ -293,11 +291,8 @@ therefore belongs in the commitment if the receipt store holds it and it cannot 
 block's other committed receipt fields. Data that crosses a trust boundary carries only fields
 `receiptHash` commits to.
 
-`txHash` and `blockIndex` identify the transaction a receipt belongs to. `receipts(N)` leaves out
-rejected transactions, and which transactions were rejected is itself only known by executing, so
-a receipt's position in the tree does not identify its transaction. `txHash` identifies it without
-the block; `blockIndex` places it in the block's transaction list, which can hold the same
-transaction more than once.
+`txHash` identifies the transaction a receipt belongs to, since a transaction hash appears in at most
+one receipt.
 
 What the commitment leaves out is derivable from the fields it commits, or is not receipt data:
 
@@ -305,6 +300,7 @@ What the commitment leaves out is derivable from the fields it commits, or is no
 |-------------------------------------------|----------------------------------------------------------------------------------------------------|
 | cumulative gas used                       | the running sum of `gasUsed` in block order; a rejected transaction uses no gas and has no receipt |
 | block number                              | `N`, the block whose app hash commits `receiptHash`                                                |
+| transaction index                         | the receipt's position in `receipts(N)`                                                            |
 | log index                                 | the running count of logs across the block's receipts, in block order                              |
 | `logs_bloom`                              | a pure function of the logs                                                                        |
 | pre-execution failure, log synthetic flag | never set by Giga                                                                                  |
