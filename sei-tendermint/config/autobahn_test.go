@@ -22,6 +22,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 func TestURLJSONReencode(t *testing.T) {
@@ -59,7 +60,7 @@ func TestURLUnmarshalRejectsNonWebSocket(t *testing.T) {
 
 func validAutobahnFileConfig() AutobahnFileConfig {
 	return AutobahnFileConfig{
-		Validators:     []AutobahnValidator{{}},
+		Validators:     []AutobahnValidator{{Address: tcp.HostPort{Hostname: "validator.example", Port: 26656}}},
 		MaxTxsPerBlock: 1,
 		DialInterval:   jsonutil.Duration(time.Second),
 		EVMChainID:     713700,
@@ -232,6 +233,8 @@ func TestAutobahnFileConfig_ValidateEVMStaking(t *testing.T) {
 			}
 		}, "needs evm_governance"},
 		"missing stake": {func(fc *AutobahnFileConfig) { fc.Validators[1].EVMStake = utils.None[EVMGenesisStake]() }, "missing evm_stake"},
+		// evm_voter votes until staking bonds its first set.
+		"missing voter": {func(fc *AutobahnFileConfig) { fc.Validators[1].EVMVoter = utils.None[common.Address]() }, "missing evm_voter"},
 		"no operator": {func(fc *AutobahnFileConfig) {
 			setEVMStake(fc, 1, func(s *EVMGenesisStake) { s.Operator = common.Address{} })
 		}, "operator is the zero address"},

@@ -263,7 +263,7 @@ func TestLaneRing_MatchesOnlyCommitteesWithItsValidators(t *testing.T) {
 
 // epochOf returns epoch index with committee c.
 func epochOf(index atypes.EpochIndex, c *atypes.Committee) *atypes.Epoch {
-	return atypes.NewEpoch(index, atypes.RoadRange{}, c)
+	return atypes.NewEpoch(index, 0, c, atypes.DefaultEpochParams())
 }
 
 func TestLaneRingCache_RebuildsOnlyWhenValidatorsChange(t *testing.T) {

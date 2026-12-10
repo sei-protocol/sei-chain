@@ -116,14 +116,14 @@ func TestSubscribeLaneProposals_StayLeaveRejoin(t *testing.T) {
 
 	// Leave: peer drops from committee at epoch 2 (first vacant after genesis seeds).
 	// Anchor-epoch prune drops closed lane maps (same path as runEvict) and ends the subscribe.
-	require.NoError(t, registry.TestPushEpoch(0, map[types.PublicKey]uint64{b.Public(): 1}))
+	require.NoError(t, registry.PushEpoch(0, map[types.PublicKey]uint64{b.Public(): 1}))
 	epLeave := registry.MustEpoch(2)
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, sc scope.Scope) error {
 		return TestAdvanceToEpoch(ctx, state, keys, registry, epLeave.EpochIndex())
 	}))
 	require.False(t, state.LocalLane().IsPresent())
 
-	require.NoError(t, registry.TestPushEpoch(1, map[types.PublicKey]uint64{a.Public(): 1, b.Public(): 1}))
+	require.NoError(t, registry.PushEpoch(1, map[types.PublicKey]uint64{a.Public(): 1, b.Public(): 1}))
 	epJoin := registry.MustEpoch(3)
 	prev := testAnchorAt(registry.MustEpoch(1), epLeave, keys, registry.LastRoad(1)).CommitQC()
 	firstLeave := types.BuildCommitQC(epLeave, []types.SecretKey{b}, prev, nil)
@@ -229,7 +229,7 @@ func TestSubscribeLaneVotes_PreviousAndCurrentEpochs(t *testing.T) {
 				rng := utils.TestRng()
 				registry, keys := epoch.GenRegistry(rng, 2)
 				keys = append(keys, types.GenSecretKey(rng))
-				require.NoError(t, registry.TestPushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1, keys[2].Public(): 1}))
+				require.NoError(t, registry.PushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1, keys[2].Public(): 1}))
 				state := utils.OrPanic1(NewState(&Config{Key: keys[tc.voter], PersistentStateDir: utils.None[string]()}, newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})))
 				defer func() { require.NoError(t, state.Close()) }()
 				lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("staying lane")
@@ -298,7 +298,7 @@ func TestBlock_WaitForFutureLane(t *testing.T) {
 		{keys[0].Public(): 1},
 		{keys[0].Public(): 1},
 	} {
-		require.NoError(t, registry.TestPushEpoch(types.EpochIndex(len(epochs)-2), weights))
+		require.NoError(t, registry.PushEpoch(types.EpochIndex(len(epochs)-2), weights))
 		epochs = append(epochs, registry.MustEpoch(types.EpochIndex(len(epochs))))
 	}
 	ep1, ep2, ep3, ep4 := epochs[1], epochs[2], epochs[3], epochs[4]
