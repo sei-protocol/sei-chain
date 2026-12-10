@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
@@ -131,8 +132,7 @@ func TestLoadBackendBlockRejectsNonPositiveHeights(t *testing.T) {
 		block, err := loadBackendBlock(t.Context(), &testBackend{}, utils.Some(height))
 		require.Nil(t, block)
 		require.ErrorIs(t, err, errZeroOrNegativeHeight)
-		var invalid *invalidParamsError
-		require.ErrorAs(t, err, &invalid)
+		requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 	}
 }
 
@@ -184,8 +184,7 @@ func TestGetBlockByNumberEarliestNamesTheEarliestRetainedBlock(t *testing.T) {
 func TestGetBlockByNumberRejectsAnUnknownTag(t *testing.T) {
 	got, err := (&blockAPI{backend: &testBackend{}, store: evmonly.NewMemoryReceiptStore()}).GetBlockByNumber(t.Context(), ethrpc.BlockNumber(-6), false)
 
-	var invalid *invalidParamsError
-	require.ErrorAs(t, err, &invalid)
+	requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 	require.ErrorIs(t, err, errBlockTagUnsupported)
 	require.Nil(t, got)
 }

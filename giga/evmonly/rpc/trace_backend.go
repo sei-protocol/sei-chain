@@ -17,6 +17,7 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -188,7 +189,7 @@ func tracedBlockRef(block *ethtypes.Block) abevm.BlockRef {
 func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) ([]*ethtypes.Transaction, error) {
 	height := uint64(block.Height)
 	if _, latest := indexedRange(ctx, b.backend, b.blocks.store); height > latest {
-		return nil, fmt.Errorf("%w: block %d", errTraceBlockNotIndexed, height)
+		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d", errTraceBlockNotIndexed, height))
 	}
 	records, err := storedBlockReceiptRecords(b.blocks.store, height)
 	if err != nil {
@@ -196,7 +197,7 @@ func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) (
 	}
 	// Checked after the read, so a retention floor that rose during it is caught too.
 	if earliest, _ := indexedRange(ctx, b.backend, b.blocks.store); height < earliest {
-		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", errTraceBlockPruned, height, earliest)
+		return nil, prunedError(errTraceBlockPruned, height, earliest)
 	}
 	txs := make([]*ethtypes.Transaction, 0, len(records))
 	for _, record := range records {

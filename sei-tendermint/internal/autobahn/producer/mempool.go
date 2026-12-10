@@ -24,7 +24,7 @@ var errNonceTooLow = core.ErrNonceTooLow
 var errNonceTooHigh = core.ErrNonceTooHigh
 var errReplaceUnderpriced = txpool.ErrReplaceUnderpriced
 var errAlreadyKnown = txpool.ErrAlreadyKnown
-var ErrNotProducing = errors.New("not producing")
+var ErrNotProducing = abevm.ErrNotProducing
 
 type blockSpec struct {
 	gasEstimated uint64

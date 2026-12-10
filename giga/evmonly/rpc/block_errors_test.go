@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -60,7 +61,6 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 			for i, call := range []struct {
 				method string
 				args   []any
-				prefix string
 			}{
 				{method: "eth_getBlockByNumber", args: []any{"0x4", false}},
 				{method: "eth_getBlockByHash", args: []any{blockHash, false}},
@@ -72,18 +72,16 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 				{method: "eth_getBlockReceipts", args: []any{blockHash}},
 				{method: "eth_getLogs", args: []any{map[string]any{"blockHash": blockHash}}},
 				{method: "eth_getBalance", args: []any{common.Address{}, map[string]any{"blockHash": blockHash}}},
-				{method: "eth_getTransactionByHash", args: []any{txHash}, prefix: "read receipt block 4: "},
-				{method: "eth_getTransactionReceipt", args: []any{txHash}, prefix: "read receipt block 4: "},
+				{method: "eth_getTransactionByHash", args: []any{txHash}},
+				{method: "eth_getTransactionReceipt", args: []any{txHash}},
 				{method: "debug_traceBlockByNumber", args: []any{"0x4", nil}},
 				{method: "debug_traceBlockByHash", args: []any{blockHash, nil}},
 			} {
 				t.Run(fmt.Sprintf("%s/%d", call.method, i), func(t *testing.T) {
 					var result json.RawMessage
 					err := client.CallContext(t.Context(), &result, call.method, call.args...)
-					var rpcErr ethrpc.Error
-					require.ErrorAs(t, err, &rpcErr)
-					require.Equal(t, -32000, rpcErr.ErrorCode())
-					require.EqualError(t, err, call.prefix+tc.want)
+					requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
+					require.EqualError(t, err, tc.want)
 				})
 			}
 		})

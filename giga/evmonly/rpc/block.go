@@ -16,6 +16,7 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
@@ -53,9 +54,9 @@ func translateBlockError(err error, height utils.Option[int64]) error {
 		base = pruned.Base
 	}
 	if h, ok := height.Get(); ok {
-		return &prunedBlockError{error: err, height: h, base: base}
+		return rpcerr.ResourceUnavailable(&prunedBlockError{error: err, height: h, base: base})
 	}
-	return err
+	return rpcerr.ResourceUnavailable(err)
 }
 
 type blockAPI struct {
@@ -192,7 +193,7 @@ func (api *blockAPI) resolveBlockByNumber(ctx context.Context, number ethrpc.Blo
 }
 
 // fetchBlock returns the block at height, or the latest committed block when height is omitted.
-// It returns nil for an unknown height.
+// It returns nil for an unknown height, and a resource unavailable error for a pruned height.
 func (api *blockAPI) fetchBlock(ctx context.Context, height utils.Option[int64]) (*abevm.EvmBlock, error) {
 	block, err := loadBackendBlock(ctx, api.backend, height)
 	if errors.Is(err, errBlockAboveHead) || errors.Is(err, errZeroOrNegativeHeight) {
@@ -215,7 +216,7 @@ func (api *blockAPI) executionBlockAt(ctx context.Context, height int64) (abevm.
 		return abevm.BlockRef{}, err
 	}
 	if block == nil {
-		return abevm.BlockRef{}, fmt.Errorf("%w: %d", errBlockNotFound, height)
+		return abevm.BlockRef{}, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, height))
 	}
 	return executionBlockRef(ctx, api.backend, api.store, block)
 }
@@ -431,7 +432,7 @@ func logsBloom(records []receipttypes.ReceiptRecord) ethtypes.Bloom {
 // loadBackendBlock returns a block or an error identifying an invalid, future, or pruned height.
 func loadBackendBlock(ctx context.Context, backend Backend, height utils.Option[int64]) (*abevm.EvmBlock, error) {
 	if h, ok := height.Get(); ok && h <= 0 {
-		return nil, &invalidParamsError{error: fmt.Errorf("%w (requested height: %d)", errZeroOrNegativeHeight, h)}
+		return nil, rpcerr.InvalidParams(fmt.Errorf("%w (requested height: %d)", errZeroOrNegativeHeight, h))
 	}
 	found, err := backend.BlockByNumber(ctx, height)
 	if err != nil {
