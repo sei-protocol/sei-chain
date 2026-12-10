@@ -21,6 +21,8 @@ const (
 	slotVotersByProposal = 9
 	slotTallies          = 10
 	slotTallyDeductions  = 11
+	slotElectorateIDs    = 12
+	slotElectorates      = 13
 )
 
 // member is a struct member's position relative to the struct's base slot.
@@ -35,6 +37,12 @@ var (
 	startingProposalID = member{0, 8}
 )
 
+// Electorate id counters, packed into slotElectorateIDs.
+var (
+	capturedElectorates = member{0, 0}
+	releasedElectorates = member{0, 8}
+)
+
 // GovStorage.Tally members.
 var (
 	tallyYes        = member{0, 0}
@@ -43,6 +51,23 @@ var (
 	tallyNoWithVeto = member{3, 0}
 	tallyPower      = member{4, 0}
 	tallyCounting   = member{5, 0}
+	tallyElectorate = member{5, 1}
+)
+
+// GovStorage.Electorate members.
+var (
+	electorateUntil            = member{0, 0}
+	electorateOperators        = member{1, 0}
+	electorateValidators       = member{2, 0}
+	electorateDelegators       = member{3, 0}
+	electorateFrozenValidators = member{5, 0}
+	electorateFrozenShares     = member{6, 0}
+)
+
+// GovStorage.TallyValidator members.
+var (
+	tallyValidatorBondedTokens    = member{0, 0}
+	tallyValidatorDelegatorShares = member{1, 0}
 )
 
 // GovStorage.Proposal members.

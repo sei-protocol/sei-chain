@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -18,7 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/rpc"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
+	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 type gigaValidatorRouter struct {
@@ -30,7 +28,7 @@ type gigaValidatorRouter struct {
 // NewGigaValidatorRouter constructs a validator GigaRouter over an already-built
 // data.State. The caller owns the BlockDB that backs dataState (see BuildDataState);
 // close it if this constructor returns an error.
-func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataState *data.State, signer *abevm.Signer) (*gigaValidatorRouter, error) {
+func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key atypes.NodeSecretKey, dataState *data.State, signer *abevm.Signer) (*gigaValidatorRouter, error) {
 	if err := cfg.Verify(); err != nil {
 		return nil, err
 	}
@@ -39,12 +37,12 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 	if self.NodeKey != key.Public() {
 		return nil, fmt.Errorf("local validator node key = %v, want %v", self.NodeKey, key.Public())
 	}
-	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(key.Public()), Hostname: self.HostPort.Hostname, Port: self.HostPort.Port}
+	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDFromPubKey(key.Public()), HostPort: self.HostPort}
 	consensusState, err := consensus.NewState(&consensus.Config{
-		SpecLimiter:        consensus.NewRateSpecLimiter(rate.Every(cfg.MinRoadBlockInterval)),
-		Key:                cfg.ValidatorKey,
-		ViewTimeout:        cfg.ViewTimeout,
-		ProposalTimeout:    cfg.ProposalTimeout,
+		SpecLimiter: consensus.NewRateSpecLimiter(),
+		Key:         cfg.ValidatorKey,
+		ViewTimeout: cfg.ViewTimeout,
+
 		PersistentStateDir: utils.Some(cfg.PersistentStateDir),
 	}, dataState)
 	if err != nil {
@@ -59,7 +57,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key NodeSecretKey, dataSta
 			key:             key,
 			data:            dataState,
 			service:         giga.NewService(consensusState, validatorAddrs),
-			poolIn:          giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
+			poolIn:          giga.NewPool[atypes.NodePublicKey, rpc.Server[giga.API]](),
 			poolInCommittee: giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 			poolOut:         giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 			proxies:         utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
@@ -176,18 +174,18 @@ func (r *gigaValidatorRouter) publishValidatorAddr(version uint64) bool {
 	if err := r.validatorAddrs.Receive(ann); err != nil {
 		return false
 	}
-	held, ok := r.validatorAddrs.HeldVersion(ann.Key())
-	return ok && held >= version
+	held, ok := r.validatorAddrs.Get(ann.Key())
+	return ok && held.Msg().Version >= version
 }
 
 // signValidatorAddr signs the announcement of this validator's dial address.
-func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedValidatorAddrAnnouncement {
+func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 	self := r.selfAddr.OrPanic("validator router has no self address")
 	return r.gigaSpec.ValidatorKey.OrPanic("validator router has no validator key").Sign(atypes.ValidatorAddrAnnouncement{
 		Version: version,
 		ValidatorAddr: atypes.ValidatorAddr{
 			NodeKey:  r.key.Public(),
-			HostPort: tcp.HostPort{Hostname: self.Hostname, Port: self.Port},
+			HostPort: self.HostPort,
 		},
 	})
 }
@@ -197,7 +195,7 @@ func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.SignedVa
 // catch-up heights and can starve the contiguous prefix while higher gap-fills
 // keep retrying. Compare against the p2p node key (r.key.Public), not
 // validatorKey (consensus signing key): atypes.ValidatorAddr.NodeKey is a
-// NodePublicKey.
+// atypes.NodePublicKey.
 func (r *gigaValidatorRouter) runCommitteePeer(ctx context.Context, validatorKey atypes.PublicKey, addr atypes.ValidatorAddr) error {
 	getBlock := addr.NodeKey != r.key.Public()
 	for {

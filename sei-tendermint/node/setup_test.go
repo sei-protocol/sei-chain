@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -17,7 +18,6 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -40,7 +40,7 @@ func makeTestValidatorKey(seed []byte) atypes.SecretKey {
 
 func makeValidator(valSeed, nodeSeed []byte, address string) config.AutobahnValidator {
 	valKey := atypes.SecretKeyFromED25519(ed25519.TestSecretKey(valSeed))
-	nodeKey := p2p.NodeSecretKey(ed25519.TestSecretKey(nodeSeed))
+	nodeKey := atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(nodeSeed))
 	hp, err := tcp.ParseHostPort(address)
 	if err != nil {
 		panic(err)
@@ -132,30 +132,6 @@ func TestBuildGigaConfig_MissingPersistentStateDir(t *testing.T) {
 	require.ErrorContains(t, err, "persistent_state_dir must not be empty")
 }
 
-func TestBuildAutobahnBlockDBConfig_Overrides(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "blockdb")
-	storage := gigaconfig.StorageConfig{
-		BlockDBRetention: 30 * time.Second,
-		BlockDBGCPeriod:  5 * time.Second,
-	}
-	littCfg, err := buildAutobahnBlockDBConfig(dir, storage)
-	require.NoError(t, err)
-	require.NotNil(t, littCfg.Litt)
-	assert.Equal(t, 30*time.Second, littCfg.RetentionTime)
-	assert.Equal(t, 5*time.Second, littCfg.Litt.GCPeriod)
-	assert.True(t, littCfg.Litt.Fsync)
-}
-
-func TestBuildAutobahnBlockDBConfig_ZeroKeepsDefaults(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "blockdb")
-	littCfg, err := buildAutobahnBlockDBConfig(dir, gigaconfig.StorageConfig{})
-	require.NoError(t, err)
-	require.NotNil(t, littCfg.Litt)
-	assert.Equal(t, ablockstore.DefaultRetentionTime, littCfg.RetentionTime)
-	assert.Equal(t, litt.DefaultConfigNoPaths().GCPeriod, littCfg.Litt.GCPeriod)
-	assert.True(t, littCfg.Litt.Fsync)
-}
-
 func TestBuildGigaConfig_EmptyPathErrors(t *testing.T) {
 	nodeKey := makeTestNodeKey([]byte("test-node-key"))
 	valKey := makeTestValidatorKey([]byte("val-seed"))
@@ -185,8 +161,6 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	txMempool, genDoc := makeTestGigaDeps()
 	params := types.AutobahnParams{}
 	params.ViewTimeout = utils.Some(jsonutil.Duration(3 * time.Second))
-	params.MinRoadBlockInterval = utils.Some(jsonutil.Duration(75 * time.Millisecond))
-	params.LaneBlockInterval = utils.Some(jsonutil.Duration(200 * time.Millisecond))
 	genDoc.Autobahn = utils.Some(params)
 
 	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
@@ -196,9 +170,22 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	assert.Len(t, result.ValidatorAddrs, 3)
 	assert.Equal(t, 5*time.Second, result.DialInterval)
 
-	assert.Equal(t, 3*time.Second, result.ViewTimeout(atypes.View{}))
-	assert.Equal(t, 3*time.Second, result.ProposalTimeout)
-	assert.Equal(t, 75*time.Millisecond, result.MinRoadBlockInterval)
+	ep := atypes.NewEpoch(0, 0, utils.OrPanic1(atypes.NewCommittee(map[atypes.PublicKey]uint64{result.ValidatorKey.Public(): 1})), utils.OrPanic1(params.GetEpochParams()))
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ConsensusSpec{Epoch: ep}, atypes.View{}))
+		require.Equal(t, 3*time.Second, time.Since(start))
+	})
+	nextParams := ep.Params()
+	nextParamsBuilder := nextParams.ToBuilder()
+	nextParamsBuilder.ViewTimeout = 5 * time.Second
+	nextParams = utils.OrPanic1(nextParamsBuilder.Build())
+	next := atypes.NewEpoch(1, 0, ep.Committee(), nextParams)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ConsensusSpec{Epoch: next}, atypes.View{}))
+		require.Equal(t, 5*time.Second, time.Since(start))
+	})
 	assert.Equal(t, "/tmp/autobahn-state", result.PersistentStateDir)
 
 	// Verify the validator key is derived from the validator-key seed, not the node key.
@@ -207,13 +194,9 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 
 	// Producer config.
 	require.NotNil(t, result.Producer)
-	assert.Equal(t, uint64(testGenesisMaxGas), result.Producer.MaxGasEstimatedPerBlock)
-	assert.Equal(t, uint64(5_000), result.Producer.MaxTxsPerBlock)
-	assert.Equal(t, 200*time.Millisecond, result.Producer.BlockInterval)
-
 }
 
-func TestBuildGigaConfig_DefaultLaneBlockInterval(t *testing.T) {
+func TestBuildGigaConfig_DefaultEpochTiming(t *testing.T) {
 	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
 	cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{v1}))
 	nodeKey := makeTestNodeKey([]byte("node-seed"))
@@ -223,8 +206,7 @@ func TestBuildGigaConfig_DefaultLaneBlockInterval(t *testing.T) {
 
 	result, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
 	require.NoError(t, err)
-	assert.Equal(t, 150*time.Millisecond, result.Producer.BlockInterval)
-	assert.Equal(t, 200*time.Millisecond, result.MinRoadBlockInterval)
+	require.NotNil(t, result)
 }
 
 func TestBuildGigaConfig_InvalidConfigFile(t *testing.T) {
@@ -250,36 +232,6 @@ func TestBuildGigaConfig_InvalidConfigFile(t *testing.T) {
 		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "validators must not be empty")
-	})
-}
-
-// TestBuildGigaConfig_GenesisMaxGas covers the genesis-sourced
-// Producer.MaxGasPerBlock validation.
-func TestBuildGigaConfig_GenesisMaxGas(t *testing.T) {
-	nodeKey := makeTestNodeKey([]byte("node-seed"))
-	valKey := makeTestValidatorKey([]byte("val-seed"))
-	v := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
-	cfgFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{v}))
-
-	t.Run("nil ConsensusParams", func(t *testing.T) {
-		txMempool, genDoc := makeTestGigaDeps()
-		genDoc.ConsensusParams = nil
-		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-		assert.ErrorIs(t, err, ErrGenesisMaxGasInvalid)
-	})
-
-	t.Run("zero MaxGas", func(t *testing.T) {
-		txMempool, genDoc := makeTestGigaDeps()
-		genDoc.ConsensusParams.Block.MaxGas = 0
-		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-		assert.ErrorIs(t, err, ErrGenesisMaxGasInvalid)
-	})
-
-	t.Run("negative MaxGas", func(t *testing.T) {
-		txMempool, genDoc := makeTestGigaDeps()
-		genDoc.ConsensusParams.Block.MaxGas = -1
-		_, err := buildValidatorGigaConfig(cfgFile, nodeKey, valKey, txMempool, genDoc)
-		assert.ErrorIs(t, err, ErrGenesisMaxGasInvalid)
 	})
 }
 

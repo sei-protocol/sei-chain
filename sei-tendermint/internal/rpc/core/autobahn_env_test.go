@@ -6,9 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -22,24 +25,16 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-type stubAppHashBuilder struct{}
+// stubAppHashBuilder is an app hash builder that never makes an app hash available.
+// It implements only ReportBlockHash and GetAppHash, the methods the executor and
+// the router call.
+type stubAppHashBuilder struct{ builder.AppHashBuilder }
 
 func (stubAppHashBuilder) ReportBlockHash(context.Context, uint64, [32]byte) error { return nil }
-func (stubAppHashBuilder) ReportStateHash(context.Context, uint64, [32]byte, map[string][]byte) error {
-	return nil
-}
-func (stubAppHashBuilder) ReportBUDHash(context.Context, uint64, [32]byte) error { return nil }
-func (stubAppHashBuilder) ReportReceiptHash(context.Context, uint64, apphash.ReceiptHash) error {
-	return nil
-}
-func (stubAppHashBuilder) SetupComplete(context.Context, uint64) error { return nil }
 func (stubAppHashBuilder) GetAppHash(ctx context.Context, _ uint64) (*apphash.AppHashData, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
-func (stubAppHashBuilder) Flush(context.Context) error           { return nil }
-func (stubAppHashBuilder) Bounds() (uint64, uint64, bool, error) { return 0, 0, false, nil }
-func (stubAppHashBuilder) Close() error                          { return nil }
 
 type broadcastEVMApp struct{ abevm.Application }
 
@@ -77,7 +72,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 	rng := utils.TestRng()
 	committee, keys := atypes.GenCommittee(rng, 1)
 	valKey := keys[0]
-	nodeKey := p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
+	nodeKey := atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	genDoc := &types.GenesisDoc{
 		ChainID:         "rpc-autobahn",
 		InitialHeight:   1,
@@ -100,7 +95,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 		App:                app,
 		AppHashBuilder:     stubAppHashBuilder{},
 	}
-	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	dataState, err := p2p.BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
@@ -110,15 +105,9 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 			EVMRPC:                 url.URL{Scheme: "ws", Host: "127.0.0.1:8546"},
 			GigaRouterCommonConfig: commonCfg,
 			ValidatorKey:           valKey,
-			ViewTimeout:            func(atypes.View) time.Duration { return time.Hour },
-			ProposalTimeout:        time.Hour,
-			MinRoadBlockInterval:   50 * time.Millisecond,
-			Producer: &producer.Config{
-				MaxGasWantedPerBlock:    1,
-				MaxGasEstimatedPerBlock: 1,
-				MaxTxsPerBlock:          1,
-				BlockInterval:           time.Second,
-			},
+			ViewTimeout:            consensus.TestViewTimeout,
+
+			Producer: &producer.Config{},
 		}, nodeKey, dataState, signer)
 		require.NoError(t, err)
 		giga = router

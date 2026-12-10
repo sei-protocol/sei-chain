@@ -12,8 +12,9 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
 )
 
-// maxSlashEvents is the most slash events a validator's stored list may hold.
-// It is far above any count slashing can produce, and bounds a corrupt length.
+// maxSlashEvents is the most slash events a validator's stored list may hold:
+// far above any count slashing produces, and low enough that no event's slot
+// offset overflows.
 const maxSlashEvents = 1 << 32
 
 var errInvalidStoredSlashEvents = errors.New("invalid stored slash events")
