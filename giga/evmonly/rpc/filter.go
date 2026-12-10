@@ -7,7 +7,6 @@ import (
 	"math"
 	"math/big"
 	"sort"
-	"sync/atomic"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -58,8 +57,6 @@ func (e *invalidParamsError) Unwrap() error {
 const (
 	// archiveFloorTimeout bounds the read of the archive's first block.
 	archiveFloorTimeout = 2 * time.Second
-	// archiveFloorRetryDelay is how long a failed or empty read of the archive's first block is not repeated.
-	archiveFloorRetryDelay = 10 * time.Second
 )
 
 type filterAPI struct {
@@ -71,10 +68,6 @@ type filterAPI struct {
 	maxBlockFilterHashes uint64
 	// history serves the log ranges below the store's retention floor. A nil history serves none.
 	history archive.ArchivalReader
-	// archiveFirst is the archive's first block once it is read, or 0.
-	archiveFirst atomic.Uint64
-	// archiveRetryAt is the unix time in nanoseconds before which the archive's first block is not read again.
-	archiveRetryAt atomic.Int64
 }
 
 // GetLogs returns the logs matching crit from finalized blocks. Open and tag
@@ -221,24 +214,15 @@ func (api *filterAPI) logIndexedRange(ctx context.Context) (uint64, uint64) {
 	return earliest, latest
 }
 
-// archiveFirstBlock returns the archive's first block and whether it is known. A block that was read is kept; a
-// failed or empty read is not repeated until archiveFloorRetryDelay has passed. The read is not bound to ctx, so a
-// request that ends during it does not fail the read for every later request.
+// archiveFirstBlock returns the archive's first block and whether it is known.
 func (api *filterAPI) archiveFirstBlock(ctx context.Context) (uint64, bool) {
-	if first := api.archiveFirst.Load(); first != 0 {
-		return first, true
-	}
-	if time.Now().UnixNano() < api.archiveRetryAt.Load() {
-		return 0, false
-	}
+	// Not bound to ctx: a request that ends during the read must not fail it for the requests after.
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), archiveFloorTimeout)
 	defer cancel()
 	first, err := api.history.FirstBlock(readCtx)
 	if err != nil || first == 0 {
-		api.archiveRetryAt.Store(time.Now().Add(archiveFloorRetryDelay).UnixNano())
 		return 0, false
 	}
-	api.archiveFirst.Store(first)
 	return first, true
 }
 
