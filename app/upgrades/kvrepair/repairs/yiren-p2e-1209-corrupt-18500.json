@@ -1,0 +1,12 @@
+{
+  "name": "yiren-p2e-1209-corrupt-18500",
+  "chain_id": "yiren-p2e-1209",
+  "target_repair_height": 18500,
+  "state_height": 18499,
+  "source": "A8 rehearsal: deliberate divergence on production nodes. Modify a bank balance left of the boundary, delete one right of it, create one.",
+  "entries": [
+    {"store":"bank","key":"0214832dad619a29a190c036a749084a9f3462350dc875736569","new":"0a0475736569120131"},
+    {"store":"bank","key":"021485f729acfd2e9b64fc28d19771b2008c6f94fc9075736569","new":null},
+    {"store":"bank","key":"0214777777777777777777777777777777777777777775736569","new":"0a04757365691203393939"}
+  ]
+}
