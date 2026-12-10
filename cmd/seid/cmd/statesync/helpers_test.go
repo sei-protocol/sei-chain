@@ -26,6 +26,7 @@ import (
 	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/node"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -60,8 +61,14 @@ func freshHome(t *testing.T) target {
 		chainID:    testChainID,
 		evmChainID: testEVMChainID,
 		mode:       tmcfg.ModeFull,
-		genDoc:     &tmtypes.GenesisDoc{ChainID: testChainID, InitialHeight: 1},
+		genDoc:     &tmtypes.GenesisDoc{ChainID: testChainID, InitialHeight: 1, Autobahn: testAutobahn()},
 	}
+}
+
+// testAutobahn sets the default epoch length of test genesis docs to the length that
+// node.GenStateSyncProofFixture writes, so a restored registry row matches its genesis.
+func testAutobahn() utils.Option[tmtypes.AutobahnParams] {
+	return utils.Some(tmtypes.AutobahnParams{DefaultEpochLength: utils.Some(jsonutil.Uint64(10))})
 }
 
 // producer is a FlatKV store that writes a checkpoint every block.
@@ -125,7 +132,8 @@ func (p *producer) commit(t *testing.T, n byte) int64 {
 	registryPairs := []*proto.KVPair{{Key: fixture.Key, Value: fixture.Value}}
 	cursorModule, cursorKey, cursorValue := node.EVMOnlyCursorRowForTesting(p.store.Version() + 1)
 	_, chainIDKey, chainIDValue := node.EVMOnlyChainIDRowForTesting(testEVMChainID)
-	_, allocKey, allocValue := node.EVMOnlyGenesisAllocRowForTesting(&tmcfg.AutobahnFileConfig{EVMAlloc: testEVMAlloc}, 1)
+	// The alloc digest names the chain's initial height, so it is the committed height, as the fixture's road is.
+	_, allocKey, allocValue := node.EVMOnlyGenesisAllocRowForTesting(&tmcfg.AutobahnFileConfig{EVMAlloc: testEVMAlloc}, p.store.Version()+1)
 	evmOnlyPairs := []*proto.KVPair{{Key: cursorKey, Value: cursorValue}, {Key: chainIDKey, Value: chainIDValue}, {Key: allocKey, Value: allocValue}}
 	require.NoError(t, p.store.ApplyChangeSets(p.store.Version()+1, []*proto.NamedChangeSet{
 		{Name: "evm", Changeset: proto.ChangeSet{Pairs: evmPairs}},

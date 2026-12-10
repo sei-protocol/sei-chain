@@ -13,6 +13,15 @@ func TestEpochConfigValidation(t *testing.T) {
 	_, err := NewEpochConfig(0, 0)
 	require.Error(t, err, "default length must be positive")
 
+	overrides := make([]EpochLengthEntry, maxEpochOverrides+1)
+	for i := range overrides {
+		overrides[i] = EpochLengthEntry{StartEpoch: EpochIndex(i + 1), Length: 10}
+	}
+	_, err = NewEpochConfig(0, 10, overrides...)
+	require.Error(t, err, "more overrides than the wire cap")
+	_, err = NewEpochConfig(0, 10, overrides[:maxEpochOverrides]...)
+	require.NoError(t, err, "the wire cap itself is accepted")
+
 	_, err = NewEpochConfig(0, 10, EpochLengthEntry{StartEpoch: 0, Length: 20})
 	require.Error(t, err, "override must start after epoch 0")
 

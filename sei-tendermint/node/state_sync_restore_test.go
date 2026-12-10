@@ -10,7 +10,10 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -44,11 +47,39 @@ func commitRow(t *testing.T, dataDir string, module string, key, value []byte) s
 	return filepath.Join(cfg.DataDir, flatkv.SnapshotDirName(version))
 }
 
+// restoreGenesis returns the genesis of GenStateSyncProofFixture at height: epoch 0 starts at
+// height and lasts 10 roads.
+func restoreGenesis(height int64) *types.GenesisDoc {
+	return &types.GenesisDoc{
+		InitialHeight: height,
+		Autobahn:      utils.Some(types.AutobahnParams{DefaultEpochLength: utils.Some(jsonutil.Uint64(10))}),
+	}
+}
+
+// withoutEpochConfig returns row with its config field cleared, as a registry row written before
+// the config field holds it.
+func withoutEpochConfig(t *testing.T, row []byte) []byte {
+	t.Helper()
+	raw, err := protoutils.Unmarshal[*pb.EpochRegistry](row)
+	require.NoError(t, err)
+	raw.Config = nil
+	return protoutils.Marshal(raw)
+}
+
 func TestVerifyRestoreProofReturnsTheSignedAppHash(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	appHash, err := VerifyRestoreProof(checkpoint, 5, fixture.Proof)
+	appHash, err := VerifyRestoreProof(checkpoint, restoreGenesis(5), 5, fixture.Proof)
+	require.NoError(t, err)
+	require.Equal(t, fixture.AppHash, appHash)
+}
+
+func TestVerifyRestoreProofAcceptsALegacyCheckpoint(t *testing.T) {
+	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
+	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, withoutEpochConfig(t, fixture.Value))
+
+	appHash, err := VerifyRestoreProof(checkpoint, restoreGenesis(5), 5, fixture.Proof)
 	require.NoError(t, err)
 	require.Equal(t, fixture.AppHash, appHash)
 }
@@ -59,7 +90,7 @@ func TestVerifyRestoreProofRejectsAProofOfAnotherCommittee(t *testing.T) {
 	other := utils.OrPanic1(GenStateSyncProofFixture(rng, 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	_, err := VerifyRestoreProof(checkpoint, 5, other.Proof)
+	_, err := VerifyRestoreProof(checkpoint, restoreGenesis(5), 5, other.Proof)
 	require.Error(t, err)
 }
 
@@ -67,7 +98,7 @@ func TestVerifyRestoreProofRejectsARoadOutsideTheRegistry(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
-	_, err := VerifyRestoreProof(checkpoint, 4, fixture.Proof)
+	_, err := VerifyRestoreProof(checkpoint, restoreGenesis(5), 4, fixture.Proof)
 	require.Error(t, err)
 }
 
@@ -76,7 +107,7 @@ func TestVerifyRestoreProofRejectsACheckpointWithoutTheNextEpoch(t *testing.T) {
 	short := withoutNextEpoch(t, fixture)
 	checkpoint := checkpointWithRow(t, short.Module, short.Key, short.Value)
 
-	_, err := VerifyRestoreProof(checkpoint, 5, fixture.Proof)
+	_, err := VerifyRestoreProof(checkpoint, restoreGenesis(5), 5, fixture.Proof)
 	require.ErrorIs(t, err, errRestoreNeedsNextEpoch)
 }
 
@@ -84,7 +115,7 @@ func TestVerifyRestoreProofRejectsACheckpointWithoutARegistry(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, "bank", []byte("balance"), []byte{1})
 
-	_, err := VerifyRestoreProof(checkpoint, 5, fixture.Proof)
+	_, err := VerifyRestoreProof(checkpoint, restoreGenesis(5), 5, fixture.Proof)
 	require.Error(t, err)
 }
 

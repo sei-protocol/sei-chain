@@ -192,15 +192,11 @@ func makeEVMApplication(
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("load EVM-only validator set: %w", err)
 	}
-	firstRoad, err := genesisFirstRoad(genDoc)
-	if err != nil {
-		return nil, nil, stateSyncStart{}, err
-	}
 	epochParams, err := genDoc.GetAutobahn().GetEpochParams()
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("epoch parameters: %w", err)
 	}
-	epochConfig, err := genDoc.GetAutobahn().GetEpochConfig(firstRoad)
+	epochConfig, err := genesisEpochConfig(genDoc)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("epoch config: %w", err)
 	}
@@ -245,6 +241,15 @@ func genesisFirstRoad(genDoc *tmtypes.GenesisDoc) (atypes.RoadHeight, error) {
 		return 0, fmt.Errorf("GenDoc.InitialHeight = %v, want >=1", genDoc.InitialHeight)
 	}
 	return first, nil
+}
+
+// genesisEpochConfig returns the epoch-length schedule genDoc starts, with epoch 0 at its initial height.
+func genesisEpochConfig(genDoc *tmtypes.GenesisDoc) (atypes.EpochConfig, error) {
+	firstRoad, err := genesisFirstRoad(genDoc)
+	if err != nil {
+		return atypes.EpochConfig{}, err
+	}
+	return genDoc.GetAutobahn().GetEpochConfig(firstRoad)
 }
 
 // evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height. It fails when

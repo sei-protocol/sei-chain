@@ -14,6 +14,10 @@ import (
 // default_epoch_length. A genesis default_epoch_length overrides it.
 const DefaultEpochLength RoadHeight = 108_000
 
+// maxEpochOverrides caps the overrides of an EpochConfig. It must equal the wireguard.max_count
+// of EpochConfig.overrides in autobahn.proto, so a config that encodes always decodes.
+const maxEpochOverrides = 100
+
 // EpochLengthEntry overrides the epoch length in road blocks for all epochs
 // starting at StartEpoch until the next override.
 type EpochLengthEntry struct {
@@ -36,6 +40,9 @@ type EpochConfig struct {
 func NewEpochConfig(firstRoad, defaultLength RoadHeight, overrides ...EpochLengthEntry) (EpochConfig, error) {
 	if defaultLength == 0 {
 		return EpochConfig{}, errors.New("epoch config: default length must be positive")
+	}
+	if len(overrides) > maxEpochOverrides {
+		return EpochConfig{}, fmt.Errorf("epoch config: %d overrides, at most %d allowed", len(overrides), maxEpochOverrides)
 	}
 	for i, e := range overrides {
 		if e.StartEpoch == 0 {

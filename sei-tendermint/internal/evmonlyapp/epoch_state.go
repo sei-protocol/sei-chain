@@ -61,8 +61,9 @@ func OpenEpochRegistry(
 }
 
 // ReadCheckpointEpochRegistry returns the epoch registry that the FlatKV checkpoint in dir holds.
+// A row written before the config field takes genesis as its config.
 // It returns an error when the checkpoint holds no epoch registry row.
-func ReadCheckpointEpochRegistry(dir string) (*atypes.EpochRegistry, error) {
+func ReadCheckpointEpochRegistry(dir string, genesis atypes.EpochConfig) (*atypes.EpochRegistry, error) {
 	row, found, err := flatkv.ReadSnapshotMiscValue(dir, epochRegistryModule, []byte(epochRegistryKey))
 	if err != nil {
 		return nil, fmt.Errorf("read the epoch registry row: %w", err)
@@ -70,7 +71,7 @@ func ReadCheckpointEpochRegistry(dir string) (*atypes.EpochRegistry, error) {
 	if !found {
 		return nil, fmt.Errorf("the checkpoint in %s holds no epoch registry row", dir)
 	}
-	return epoch.Decode(row, utils.None[atypes.EpochConfig]())
+	return epoch.Decode(row, utils.Some(genesis))
 }
 
 // Registry returns the application's retained epoch window.

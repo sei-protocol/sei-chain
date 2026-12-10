@@ -41,6 +41,7 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 		ChainID:       testChainID,
 		InitialHeight: 1,
 		GenesisTime:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Autobahn:      testAutobahn(),
 	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(conf.GenesisFile()), 0o750))
 	require.NoError(t, genDoc.SaveAs(conf.GenesisFile()))
@@ -102,6 +103,8 @@ func TestARestoredFullnodeStartsAtTheCheckpoint(t *testing.T) {
 	p.commit(t, 1)
 	h := p.commit(t, 2)
 	home := newFullnodeHome(t)
+	// The restored registry starts at the checkpoint road, so genesis must start there too.
+	home.genDoc.InitialHeight = h
 	require.NoError(t, runImport(t.Context(), home.target, bytesSource(p.archive(t, testChainID, h)), io.Discard))
 
 	for range 2 {

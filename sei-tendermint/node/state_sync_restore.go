@@ -21,20 +21,24 @@ var errRestoreNeedsNextEpoch = errors.New("the epoch registry of the FlatKV chec
 // for road height. It returns an error unless the epoch registry of the FlatKV checkpoint in
 // checkpointDir holds the epoch of height and the epoch after it, and proof verifies against the
 // epoch of height.
-func VerifyRestoreProof(checkpointDir string, height int64, proof []byte) ([32]byte, error) {
+func VerifyRestoreProof(checkpointDir string, genDoc *types.GenesisDoc, height int64, proof []byte) ([32]byte, error) {
 	if height < 1 {
 		return [32]byte{}, fmt.Errorf("checkpoint height %d is not positive", height)
 	}
-	_, appHash, err := verifyRestoreProof(checkpointDir, atypes.RoadHeight(height), proof)
+	_, appHash, err := verifyRestoreProof(checkpointDir, genDoc, atypes.RoadHeight(height), proof)
 	return appHash, err
 }
 
 // verifyRestoreProof returns the state sync proof file proof of road and the app hash that its
 // AppQC signs. It returns an error unless the epoch registry of the FlatKV checkpoint in
 // checkpointDir holds the epoch of road and the epoch after it, and proof verifies against the
-// epoch of road.
-func verifyRestoreProof(checkpointDir string, road atypes.RoadHeight, proof []byte) (*statesyncproof.Proof, [32]byte, error) {
-	registry, err := evmonlyapp.ReadCheckpointEpochRegistry(checkpointDir)
+// epoch of road. Legacy registry rows in the checkpoint take the epoch config of genDoc.
+func verifyRestoreProof(checkpointDir string, genDoc *types.GenesisDoc, road atypes.RoadHeight, proof []byte) (*statesyncproof.Proof, [32]byte, error) {
+	genesis, err := genesisEpochConfig(genDoc)
+	if err != nil {
+		return nil, [32]byte{}, fmt.Errorf("genesis epoch config: %w", err)
+	}
+	registry, err := evmonlyapp.ReadCheckpointEpochRegistry(checkpointDir, genesis)
 	if err != nil {
 		return nil, [32]byte{}, err
 	}

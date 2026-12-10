@@ -89,7 +89,7 @@ func readStateSyncStart(
 		return stateSyncStart{}, fmt.Errorf("the pending giga state sync restore of %d on this home is incomplete; run seid statesync import again: %w", road, err)
 	}
 	checkpoint := filepath.Join(storageConfig.FlatKVConfig.DataDir, flatkv.SnapshotDirName(int64(road))) //nolint:gosec // a marked road fits in int64.
-	seed, err := readRestoreSeed(p2p.RestoreProofFile(psd), checkpoint, road)
+	seed, err := readRestoreSeed(p2p.RestoreProofFile(psd), checkpoint, genDoc, road)
 	if err != nil {
 		return stateSyncStart{}, fmt.Errorf("read the BlockDB seed of the pending giga state sync restore of %d: %w", road, err)
 	}
@@ -142,7 +142,7 @@ func requireStoresAtRoad(storageConfig *seidbconfig.GigaStorageConfig, road atyp
 // readRestoreSeed returns the road block and the AppQC of road from the state sync proof file at
 // proofPath, or None when that file does not exist. It returns the error of verifyRestoreProof for
 // a proof that the FlatKV checkpoint in checkpointDir does not accept.
-func readRestoreSeed(proofPath, checkpointDir string, road atypes.RoadHeight) (utils.Option[ablockstore.Seed], error) {
+func readRestoreSeed(proofPath, checkpointDir string, genDoc *types.GenesisDoc, road atypes.RoadHeight) (utils.Option[ablockstore.Seed], error) {
 	none := utils.None[ablockstore.Seed]()
 	proofFile, err := os.ReadFile(proofPath) //nolint:gosec // proofPath is the proof file under the node's own state dir.
 	// A start removes the proof file before the marker, so a start that stopped between the two
@@ -153,7 +153,7 @@ func readRestoreSeed(proofPath, checkpointDir string, road atypes.RoadHeight) (u
 	if err != nil {
 		return none, fmt.Errorf("read the state sync proof file: %w", err)
 	}
-	proof, _, err := verifyRestoreProof(checkpointDir, road, proofFile)
+	proof, _, err := verifyRestoreProof(checkpointDir, genDoc, road, proofFile)
 	if err != nil {
 		return none, err
 	}
