@@ -225,22 +225,52 @@ func TestScanAndSeekFindTheSameCandidates(t *testing.T) {
 	require.Greater(t, nonEmpty, 40, "too few queries matched any log")
 }
 
-// TestScanRejectsCorruptTagKey pins that a malformed key in the scanned range is an error, as it is
-// on the seek path, and not skipped.
-func TestScanRejectsCorruptTagKey(t *testing.T) {
-	s := setupScanTestStore(t, rand.New(rand.NewSource(3))) //nolint:gosec // deterministic test data
+// TestScanAndSeekTreatMalformedKeysAlike pins that a malformed key fails a query only when it sits
+// under a tag the query names, whichever path answers the group, and never panics the scan.
+func TestScanAndSeekTreatMalformedKeysAlike(t *testing.T) {
+	const block = 5
+	named := scanTestAddress(scanTestAbsentBase)
+	unnamed := scanTestAddress(scanTestAbsentBase + 1)
+	addressTag := func(addr common.Address) []byte { return append([]byte{tagKindAddress}, addr[:]...) }
 
-	// An address key one byte short of the width its kind requires.
-	corrupt := littTagTagKey(5, append([]byte{tagKindAddress}, make([]byte, littAddrTagLen-1+littTagSuffixLen)...))
-	require.NoError(t, s.index.Set(corrupt, nil, dbtypes.WriteOptions{Sync: true}))
+	for _, tc := range []struct {
+		name string
+		// key is the malformed key stored in block, built from the tag's kind byte and bytes.
+		key     func() []byte
+		wantErr bool
+	}{
+		{
+			name:    "under a named tag",
+			key:     func() []byte { return littTagTagKey(block, append(addressTag(named), make([]byte, 5)...)) },
+			wantErr: true,
+		},
+		{
+			name: "under a tag the query does not name",
+			key:  func() []byte { return littTagTagKey(block, append(addressTag(unnamed), make([]byte, 5)...)) },
+		},
+		{
+			name: "too short to hold a tag",
+			key:  func() []byte { return littTagTagKey(block, []byte{tagKindAddress, 0x01, 0x02, 0x03}) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := setupScanTestStore(t, rand.New(rand.NewSource(3))) //nolint:gosec // deterministic test data
+			require.NoError(t, s.index.Set(tc.key(), nil, dbtypes.WriteOptions{Sync: true}))
 
-	tags := make([][]byte, scanMinTags+1)
-	for i := range tags {
-		addr := scanTestAddress(scanTestAbsentBase + i)
-		tags[i] = append([]byte{tagKindAddress}, addr[:]...)
+			group := newTagGroup(tagKindAddress, [][]byte{addressTag(named), addressTag(scanTestAddress(0))})
+			bySeek, seekErr := s.groupCandidates(block, withSeeks([]tagGroup{group})[0])
+			byScan, scanErr := s.groupCandidates(block, withScans([]tagGroup{group})[0])
+
+			if tc.wantErr {
+				require.ErrorContains(t, seekErr, "corrupt receipt tag key")
+				require.ErrorContains(t, scanErr, "corrupt receipt tag key")
+				return
+			}
+			require.NoError(t, seekErr)
+			require.NoError(t, scanErr)
+			require.Equal(t, bySeek, byScan)
+		})
 	}
-	_, err := s.groupCandidates(5, newTagGroup(tagKindAddress, tags))
-	require.ErrorContains(t, err, "corrupt receipt tag key")
 }
 
 // iterCountingIndex counts the iterators opened on the index it wraps.
