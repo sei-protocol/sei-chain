@@ -11,6 +11,7 @@ pragma solidity 0.8.30;
 /// - Int: uint256.
 /// - uint32: uint32.
 /// - bool: bool.
+/// - Address: address, for a param that has no V2 counterpart.
 /// Other V2 types have no stored form until a param needs one.
 ///
 /// Once a public network runs this, the layout only grows: a new param takes
@@ -55,7 +56,16 @@ contract ParamsStorage {
         uint256[6] __gap;
     }
 
+    /// @dev x/distribution's withdrawaddrenabled, and the DAO address that
+    /// receives the fees and rewards not paid to validators.
+    struct Distribution {
+        bool withdrawAddrEnabled; // withdrawaddrenabled
+        address daoAddress; // daoaddress
+        uint256[8] __gap;
+    }
+
     Gov internal gov; // subspace "gov"
     Staking internal staking; // subspace "staking"
     EVM internal evm; // subspace "evm"
+    Distribution internal distribution; // subspace "distribution"
 }

@@ -2,10 +2,10 @@ package types
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/jsontypes"
@@ -25,7 +25,9 @@ type nodeKeyJSON struct {
 	PrivKey json.RawMessage `json:"priv_key"`
 }
 
-func (nk NodeKey) ID() NodeID { return NodeIDFromPubKey(nk.PubKey()) }
+func (nk NodeKey) ID() NodeID {
+	return NodeIDFromPubKey(atypes.NodeSecretKeyFromED25519(crypto.PrivKey(nk)).Public())
+}
 
 func (nk NodeKey) MarshalJSON() ([]byte, error) {
 	pk, err := jsontypes.Marshal(crypto.PrivKey(nk))
@@ -60,8 +62,7 @@ func (nk NodeKey) SaveAs(filePath string) error {
 		return err
 	}
 	// Write pubkey in autobahn-compatible format alongside the key file.
-	// TODO: use p2p.NodePublicKey.String() directly to avoid duplicating the "node:" prefix.
-	pubKeyStr := fmt.Sprintf("node:%s", nk.PubKey())
+	pubKeyStr := atypes.NodeSecretKeyFromED25519(crypto.PrivKey(nk)).Public().String()
 	pubKeyPath := filepath.Join(filepath.Dir(filePath), "node_pubkey.txt")
 	return os.WriteFile(pubKeyPath, []byte(pubKeyStr), 0600)
 }

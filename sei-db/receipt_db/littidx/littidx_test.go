@@ -512,6 +512,28 @@ func TestLittIdxReopen(t *testing.T) {
 	require.Len(t, logs, 5)
 }
 
+// A store first written above block 1, as when receipts are enabled on an existing home, reports
+// its first written block as its earliest, and keeps reporting it after a reopen.
+func TestLittIdxFirstWriteSetsEarliestVersion(t *testing.T) {
+	dir := t.TempDir()
+	store, ctx := setupLittIdx(t, dir)
+	require.Zero(t, store.EarliestVersion(), "an empty store has no history")
+
+	addr := common.HexToAddress("0xc0de")
+	topic := common.HexToHash("0xdead")
+	const first = 5241
+	for block := uint64(first); block < first+3; block++ {
+		writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
+	}
+	require.Equal(t, int64(first), store.EarliestVersion())
+	require.NoError(t, store.Close())
+
+	store, _ = setupLittIdx(t, dir)
+	defer func() { _ = store.Close() }()
+	require.Equal(t, int64(first), store.EarliestVersion())
+	require.Equal(t, int64(first+2), store.LatestVersion())
+}
+
 func TestLittIdxPrune(t *testing.T) {
 	dir := t.TempDir()
 	store, ctx := setupLittIdx(t, dir)

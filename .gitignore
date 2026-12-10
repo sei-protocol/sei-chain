@@ -48,6 +48,7 @@ contracts/artifacts
 
 # Integration tests build artifacts
 integration_test/dapp_tests/artifacts
+integration_test/autobahn/evm_alloc.json
 
 # DB benchmark data and artifacts
 sei-db/bench/gigasim/bin/

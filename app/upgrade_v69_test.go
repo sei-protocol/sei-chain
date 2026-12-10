@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/sei-protocol/sei-chain/app/retiredauthz"
 	"github.com/sei-protocol/sei-chain/precompiles"
+	jsonprecompile "github.com/sei-protocol/sei-chain/precompiles/json"
 	"github.com/sei-protocol/sei-chain/precompiles/p256"
 	putils "github.com/sei-protocol/sei-chain/precompiles/utils"
 	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
@@ -62,6 +63,11 @@ import (
 // and a call without value gets a reason that names 0x…100. The retirement is a
 // binary constant too. The cross-version test verifies the same signature at
 // both addresses before and after.
+//
+// The v6.9 binary also retires Sei's JSON precompile at 0x…1003. It keeps its ABI
+// and reverts every call, and a call without value gets a reason that tells the
+// caller to parse JSON in its own contract. The retirement is a binary constant
+// as well. The cross-version test makes the same call to 0x…1003 before and after.
 //
 // The v6.9 binary also refuses to store a multisig public key on an account that
 // has none, so a native multisig that has never signed cannot send its first
@@ -138,6 +144,22 @@ func v69SeiP256Call(t *testing.T) (input, verified []byte) {
 	verified, err = precompile.ABI.Methods["verify"].Outputs.Pack(v69P256Valid)
 	require.NoError(t, err)
 	return input, verified
+}
+
+// v69JSONAddress is Sei's JSON precompile, which v6.9 retires.
+var v69JSONAddress = common.HexToAddress(jsonprecompile.JSONAddress)
+
+// v69JSONCall returns the calldata of an extractAsBytes call to the JSON
+// precompile, and the response v6.8 returns for it.
+func v69JSONCall(t *testing.T) (input, extracted []byte) {
+	t.Helper()
+	precompile, err := jsonprecompile.NewPrecompile(&putils.EmptyKeepers{})
+	require.NoError(t, err)
+	input, err = precompile.ABI.Pack("extractAsBytes", []byte(`{"key":"value"}`), "key")
+	require.NoError(t, err)
+	extracted, err = precompile.ABI.Methods["extractAsBytes"].Outputs.Pack([]byte("value"))
+	require.NoError(t, err)
+	return input, extracted
 }
 
 // v69PushZeros returns n PUSH1 0 instructions.
@@ -313,6 +335,23 @@ func TestV69RetiresTheP256Precompile(t *testing.T) {
 	ret, err := a.EvmKeeper.StaticCallEVM(ctx, caller, &v69P256VerifyAddress, v69P256Signature)
 	require.NoError(t, err)
 	require.Equal(t, v69P256Valid, ret, "v6.9 does not verify the signature at 0x…100")
+}
+
+// TestV69RetiresTheJSONPrecompile calls Sei's JSON precompile with a document it
+// parsed on the v6.9 binary after the upgrade.
+func TestV69RetiresTheJSONPrecompile(t *testing.T) {
+	a := newV69Chain(t)
+	// The harness builds the app without Sei's custom precompiles.
+	a.EvmKeeper.SetCustomPrecompiles(precompiles.GetCustomPrecompiles(a.GetPrecompileKeepers()))
+	a.RunBlock([]signing.Tx{})
+	applyV69ToCommitStore(t, a)
+	a.RunBlock([]signing.Tx{})
+
+	caller := a.NewAccount()
+	ctx := a.Ctx().WithGasMeter(sdk.NewGasMeter(10_000_000, 1, 1))
+	input, _ := v69JSONCall(t)
+	_, err := a.EvmKeeper.StaticCallEVM(ctx, caller, &v69JSONAddress, input)
+	require.ErrorIs(t, err, vm.ErrExecutionReverted, "v6.9 still runs the JSON precompile at 0x…1003")
 }
 
 // TestV69ChangesOnlyTheAuthzAndParamsModuleVersions applies v6.9 to the version
@@ -546,10 +585,10 @@ func TestV69CrossVersion(t *testing.T) {
 // seedV68State records the v6.8 version map, which carries authz and params at
 // consensus version 2, requires v6.8 not to store the disabled message type
 // URLs, requires v6.8 to refuse CLZ and DUPN, to verify a P256 signature at
-// 0x…1011 and to serve nothing at 0x…100, has the admin account grant
-// node_admin a send authorization that v6.8 serves, funds the registered and
-// unregistered multisigs, and has the registered one send its first
-// transaction, which stores its key.
+// 0x…1011, to serve nothing at 0x…100 and to parse a JSON document at 0x…1003,
+// has the admin account grant node_admin a send authorization that v6.8 serves,
+// funds the registered and unregistered multisigs, and has the registered one
+// send its first transaction, which stores its key.
 func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Equal(t, v69UpgradeName, chain.UpgradeName(t))
 
@@ -573,6 +612,11 @@ func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 	result, callErr = v69EthCall(t, chain, &v69P256VerifyAddress, v69P256Signature)
 	require.Empty(t, callErr, "v6.8 refuses the P256VERIFY call")
 	require.Empty(t, result, "v6.8 already serves P256VERIFY at 0x…100")
+
+	jsonInput, jsonExtracted := v69JSONCall(t)
+	result, callErr = v69EthCall(t, chain, &v69JSONAddress, jsonInput)
+	require.Empty(t, callErr, "v6.8 refuses the JSON precompile call")
+	require.Equal(t, jsonExtracted, result, "v6.8 does not parse the document at 0x…1003")
 
 	granter := chain.KeyAddress(t, "sei-node-0", "admin")
 	grantee := chain.KeyAddress(t, "sei-node-0", "node_admin")
@@ -614,9 +658,9 @@ func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 // gone, params to be at consensus version 3 with nothing else in the version map
 // changed, the disabled message type URLs to be stored as an empty list, CLZ and
 // DUPN to run, 0x…1011 to revert the P256 signature with the retirement reason
-// while 0x…100 verifies it, a bank send to succeed, the registered multisig to
-// send again, and CheckTx to refuse the unregistered multisig's first
-// transaction.
+// while 0x…100 verifies it, 0x…1003 to revert the JSON call with the retirement
+// reason, a bank send to succeed, the registered multisig to send again, and
+// CheckTx to refuse the unregistered multisig's first transaction.
 func verifyV69State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Equal(t, v69UpgradeName, chain.UpgradeName(t))
 
@@ -671,6 +715,10 @@ func verifyV69State(t *testing.T, chain *upgradetest.CrossVersion) {
 	p256Result, callErr := v69EthCall(t, chain, &v69P256VerifyAddress, v69P256Signature)
 	require.Empty(t, callErr, "v6.9 refuses the P256VERIFY call")
 	require.Equal(t, v69P256Valid, p256Result, "v6.9 does not verify the signature at 0x…100")
+
+	jsonInput, _ := v69JSONCall(t)
+	_, callErr = v69EthCall(t, chain, &v69JSONAddress, jsonInput)
+	require.Contains(t, callErr, jsonprecompile.ErrJSONPrecompileRetired.Error(), "v6.9 still runs the JSON precompile at 0x…1003")
 
 	receiverBefore := v69UseiBalance(t, chain, v69PostUpgradeBankReceiver.String())
 	chain.RequireDeliverTxSuccess(t, "v6.9 bank send", chain.Seid(v69KeyringPassword,

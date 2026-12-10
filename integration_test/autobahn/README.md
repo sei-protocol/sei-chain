@@ -89,9 +89,6 @@ subscription other than `newHeads` and `logs`:
   height, block hash, or `earliest` only on a node that keeps the EVM state
   store (a full node, not a validator), and only within its retention window.
   A validator answers only the latest block.
-- Any address that has never been written reports `2^200` wei, including
-  inside `eth_call` and `eth_estimateGas`. This is the test network's funding
-  rule, in place of genesis allocations.
 - `pending` in other methods means the latest committed state, and there is no
   mempool view, so a submitted transaction is not returned by hash until it
   executes. Only `eth_getTransactionCount` reads the pending nonce.
@@ -210,30 +207,29 @@ curl -s -X POST http://127.0.0.1:8545 -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"debug_traceTransaction","params":["0xYOUR_TX_HASH",{"tracer":"callTracer"}]}'
 ```
 
-### Fetch balances with `cast`
+### Fetch balances
 
 `eth_getBalance` accepts `latest`, `safe`, `finalized`, and `pending`; all four
 read the current committed state because Sei has instant finality. An explicit
-height (`--block`) or block hash (`{"blockHash": ...}`, as in EIP-1898) reads
+height or block hash (`{"blockHash": ...}`, as in EIP-1898) reads
 the balance after that block, and `earliest` reads block 0. Every block is
 final, so `requireCanonical` changes nothing. A past block is served from the
 EVM state store, so it needs a node that keeps one (a full node, not a
 validator), and fails once that height is pruned. An unknown hash, or a block
 above the current head, returns an error.
 
-Every previously unseen address starts with the test-only `2^200` wei balance:
+An address the genesis alloc does not fund starts with a zero balance:
 
 ```sh
-cast balance \
-  --rpc-url http://127.0.0.1:8545 \
-  0x000000000000000000000000000000000000dEaD
+curl -s http://127.0.0.1:8545 -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"eth_getBalance","params":["0x000000000000000000000000000000000000dEaD","latest"]}'
 ```
 
+At height 100:
+
 ```sh
-cast balance \
-  --rpc-url http://127.0.0.1:8545 \
-  --block 100 \
-  0x000000000000000000000000000000000000dEaD
+curl -s http://127.0.0.1:8545 -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"eth_getBalance","params":["0x000000000000000000000000000000000000dEaD","0x64"]}'
 ```
 
 ### Fetch receipts with `cast`
@@ -506,3 +502,4 @@ go test -tags yaml_integration -v ./integration_test/runner/... -run TestAutobah
 
 The cases are in `integration_test/gov_module/*_autobahn_test.yaml`, next to
 the V2 cases they mirror.
+

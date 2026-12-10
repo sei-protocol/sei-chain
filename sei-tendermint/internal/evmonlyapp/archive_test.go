@@ -58,14 +58,14 @@ func emptyArchiveTestConfig(t *testing.T) clickhouse.Config {
 
 // newArchivedTestApp returns an initialized application of a chain with alloc, which writes its blocks to an
 // empty archive on the package's ClickHouse server and holds the state after its newest block only.
-func newArchivedTestApp(t *testing.T, alloc utils.Option[GenesisAlloc]) *evmOnlyApplication {
+func newArchivedTestApp(t *testing.T, alloc GenesisAlloc) *evmOnlyApplication {
 	t.Helper()
 	return openArchivedTestApp(t, emptyArchiveTestConfig(t), alloc)
 }
 
 // openArchivedTestApp returns an initialized application of a chain with alloc, which writes its blocks to the
 // archive in archiveConfig and holds the state after its newest block only.
-func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, alloc utils.Option[GenesisAlloc]) *evmOnlyApplication {
+func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, alloc GenesisAlloc) *evmOnlyApplication {
 	t.Helper()
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
@@ -120,10 +120,10 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	contract, slot := common.Address{0xc0}, common.Hash{0x02}
-	app := newArchivedTestApp(t, utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+	app := newArchivedTestApp(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender:   {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
 		contract: genesisTestContract(),
-	}}))
+	}})
 
 	type state struct {
 		senderNonce                     uint64
@@ -190,9 +190,9 @@ func TestStateFirstSetAfterAPrunedHeightIsEmptyThere(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
-	app := newArchivedTestApp(t, utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+	app := newArchivedTestApp(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender: {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
-	}}))
+	}})
 	funded, contract, slot := common.Address{0xf0}, crypto.CreateAddress(sender, 2), common.BigToHash(big.NewInt(2))
 	// Sets slot to 1, then deploys evmOnlyTestInitCode's contract.
 	initCode := append([]byte{0x60, 0x01, 0x60, 0x02, 0x55}, evmOnlyTestInitCode...)
@@ -241,10 +241,10 @@ func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	exporter, err := chstore.StartExporter(t.Context(), archiveConfig, evmOnlyTestChainID, 3, nil)
 	require.NoError(t, err)
 	require.NoError(t, exporter.Close())
-	app := openArchivedTestApp(t, archiveConfig, utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+	app := openArchivedTestApp(t, archiveConfig, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender:   {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
 		contract: genesisTestContract(),
-	}}))
+	}})
 
 	for height := int64(1); height <= 3; height++ {
 		tx := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, uint64(height-1)) //nolint:gosec // G115: test heights are positive.
@@ -272,20 +272,6 @@ func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	require.ErrorIs(t, err, abevm.ErrPruned, "a block before the archive's first")
 }
 
-// Without a genesis alloc, every account the store holds nothing for has evmOnlyBaseBalance, which the archive
-// does not record.
-func TestStateIsNotReadFromTheArchiveWithoutAGenesisAlloc(t *testing.T) {
-	app := newArchivedTestApp(t, utils.None[GenesisAlloc]())
-	for height := int64(1); height <= 2; height++ {
-		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, height))
-	}
-	awaitArchive(t, app, 2)
-
-	_, err := app.EvmNonceAt(common.Address{0xaa}, 1)
-	require.ErrorIs(t, err, abevm.ErrPruned)
-	require.NotContains(t, err.Error(), "archive")
-}
-
 func TestArchiveReadErrors(t *testing.T) {
 	err := archiveError(5, archive.ErrNotFound)
 	require.ErrorIs(t, err, abevm.ErrPruned)
@@ -308,9 +294,9 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	app := newArchivedTestApp(t, utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+	app := newArchivedTestApp(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender: {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
-	}}))
+	}})
 	// logging creates a contract without code that logs byte 0x42 under topic 0xaa: PUSH1 0x42, PUSH1 0, MSTORE8,
 	// PUSH1 0xaa, PUSH1 1, PUSH1 0, LOG1, STOP.
 	logging := []byte{0x60, 0x42, 0x60, 0x00, 0x53, 0x60, 0xaa, 0x60, 0x01, 0x60, 0x00, 0xa1, 0x00}

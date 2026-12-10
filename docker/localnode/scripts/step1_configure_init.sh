@@ -43,8 +43,8 @@ cp ~/.sei/config/validator_pubkey.txt "$NODE_DIR/" || { echo "ERROR: failed to c
 cp ~/.sei/config/node_pubkey.txt "$NODE_DIR/" || { echo "ERROR: failed to copy node_pubkey.txt"; exit 1; }
 echo "$NODE_IP:$P2P_PORT" > "$NODE_DIR/autobahn_address.txt"
 # Autobahn EVM governance votes for node N, and EVM staking self-delegates node
-# N's stake, with anvil account N of the test mnemonic. An EVM_ALLOC must fund
-# each operator with its self-delegation.
+# N's stake, with anvil account N of the test mnemonic. The genesis alloc
+# (autobahn_evm_alloc.sh) must fund each operator with its self-delegation.
 if [ -n "$EVM_GOVERNANCE_VOTING_PERIOD" ] || [ -n "$EVM_STAKING_SELF_DELEGATION_SEI" ]; then
   set -- 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 \
     0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC 0x90F79bf6EB2c4f870365E785982E1f101E93b906 \

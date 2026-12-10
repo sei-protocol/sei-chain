@@ -9,7 +9,6 @@ import (
 	gogoproto "github.com/gogo/protobuf/proto"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 
@@ -24,11 +23,12 @@ const handshakeMsgMaxSize = 1024 * 1024
 var (
 	errMissingValidatorAuth   = errors.New("missing validator_auth")
 	errMissingExpectedNodeKey = errors.New("gigaHandshake.ExpectedNodeKey missing")
+	errUnexpectedValidator    = errors.New("unexpected validator")
 )
 
 func init() {
-	if m := (&pb.Handshake{}).MaxSize(); m > handshakeMsgMaxSize {
-		panic(fmt.Sprintf("*pb.Handshake.MaxSize() = %d exceeds handshakeMsgMaxSize %d", m, handshakeMsgMaxSize))
+	if m := (&pb.HandshakeV2{}).MaxSize(); m > handshakeMsgMaxSize {
+		panic(fmt.Sprintf("*pb.HandshakeV2.MaxSize() = %d exceeds handshakeMsgMaxSize %d", m, handshakeMsgMaxSize))
 	}
 }
 
@@ -37,7 +37,7 @@ type gigaHandshakeSpec struct {
 	ValidatorKey utils.Option[atypes.SecretKey]
 	EVMRPC       url.URL
 	// ExpectedNodeKey is the node key of the peer being dialed. Set only by a dialer.
-	ExpectedNodeKey utils.Option[NodePublicKey]
+	ExpectedNodeKey utils.Option[atypes.NodePublicKey]
 	// ExpectedValidator is the validator key of the peer being dialed, when the dialer expects one. Set only by a dialer.
 	ExpectedValidator utils.Option[atypes.PublicKey]
 }
@@ -48,7 +48,7 @@ type handshakedConn struct {
 }
 
 type handshakeSpec struct {
-	NodeKey  NodeSecretKey
+	NodeKey  atypes.NodeSecretKey
 	IsServer bool
 	SelfAddr utils.Option[NodeAddress]
 	PexAddrs []NodeAddress
@@ -56,7 +56,7 @@ type handshakeSpec struct {
 }
 
 // checkExpectedNodeKey returns an error unless the dialer named self as the node it expects.
-func checkExpectedNodeKey(giga gigaHandshake, self NodePublicKey) error {
+func checkExpectedNodeKey(giga gigaHandshake, self atypes.NodePublicKey) error {
 	want, ok := giga.ExpectedNodeKey.Get()
 	if !ok {
 		return errMissingExpectedNodeKey
@@ -76,7 +76,7 @@ func checkExpectedValidator(giga gigaHandshake, self utils.Option[atypes.PublicK
 		return nil
 	}
 	if got, ok := self.Get(); !ok || got != want {
-		return fmt.Errorf("gigaHandshake.ExpectedValidator = %v, this node is not that validator", want)
+		return fmt.Errorf("gigaHandshake.ExpectedValidator = %v, this node is not that validator: %w", want, errUnexpectedValidator)
 	}
 	return nil
 }
@@ -141,7 +141,7 @@ func handshake(
 			return nil, fmt.Errorf("handshakeMsg.NodeAuth.Verify(): %w", err)
 		}
 		if selfAddr, ok := msg.SelfAddr.Get(); ok {
-			if got, want := selfAddr.NodeID, giga.NodeIDOf(msg.NodeAuth.Key()); got != want {
+			if got, want := selfAddr.NodeID, types.NodeIDFromPubKey(msg.NodeAuth.Key()); got != want {
 				return nil, fmt.Errorf("handshakeMsg.SelfAddr.NodeID = %v, want %v", got, want)
 			}
 		}
@@ -166,9 +166,6 @@ func handshake(
 					return nil, fmt.Errorf("handshakeMsg.auth: %w", err)
 				}
 			}
-		}
-		if len(msg.PexAddrs) > MaxPexAddrs {
-			return nil, fmt.Errorf("len(handshakeMsg.PexAddrs) = %v, want <= %v", len(msg.PexAddrs), MaxPexAddrs)
 		}
 		return &handshakedConn{conn: sc, msg: msg}, nil
 	})
@@ -200,7 +197,7 @@ func exchangeNodeInfo(ctx context.Context, hConn *handshakedConn, nodeInfo types
 		}
 
 		// Authenticate the peer first.
-		peerID := giga.NodeIDOf(hConn.msg.NodeAuth.Key())
+		peerID := types.NodeIDFromPubKey(hConn.msg.NodeAuth.Key())
 		if peerID != peerInfo.NodeID {
 			return types.NodeInfo{}, fmt.Errorf("peer's public key did not match its node ID %q (expected %q)", peerInfo.NodeID, peerID)
 		}
