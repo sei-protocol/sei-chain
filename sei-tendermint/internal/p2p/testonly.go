@@ -16,7 +16,6 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
@@ -240,7 +239,7 @@ type TestNode struct {
 	NodeID      types.NodeID
 	NodeInfo    types.NodeInfo
 	NodeAddress NodeAddress
-	PrivKey     NodeSecretKey
+	PrivKey     atypes.NodeSecretKey
 	Router      *Router
 }
 
@@ -306,8 +305,8 @@ func (n *TestNode) Disconnect(ctx context.Context, target types.NodeID) {
 // running peer manager, but does not add it to the existing
 // network. Callers are responsible for updating peering relationships.
 func (n *TestNetwork) MakeNode(t *testing.T, opts TestNodeOptions) *TestNode {
-	privKey := NodeSecretKey(ed25519.GenerateSecretKey())
-	nodeID := giga.NodeIDOf(privKey.Public())
+	privKey := atypes.NodeSecretKeyFromED25519(ed25519.GenerateSecretKey())
+	nodeID := types.NodeIDFromPubKey(privKey.Public())
 	endpoint := Endpoint{AddrPort: tcp.TestReserveAddr()}
 	routerOpts := &RouterOptions{
 		PexOnHandshake:           opts.PexOnHandshake,

@@ -25,23 +25,16 @@ message Packet {
   }
 }
 
-message NodePublicKey {
-  option (wireguard.sized) = true;
-  bytes ed25519 = 1 [(wireguard.max_size) = 32];
-  reserved 2, 3;
-  reserved "secp256k1", "sr25519";
-}
-
 message Preface {
   // ephemeral curve25519 key for Diffie-Hellman secret sharing.
   bytes sts_public_key = 1;
 }
 
-message Handshake {
+message HandshakeV2 {
   option (wireguard.sized) = true;
   // Node signature on the encrypted session challenge
   // derived from the secret. It authenticates the node.
-  NodePublicKey node_auth_key = 1;
+  autobahn.NodePublicKey node_auth_key = 1;
   bytes node_auth_sig = 2 [(wireguard.max_size) = 64];
   // NodeAddress that this peer can be dialed at.
   // 320 fits the longest NodeAddress: "mconn://" + 40-hex node ID + "@" + a
@@ -55,19 +48,19 @@ message Handshake {
     (wireguard.max_size) = 320
   ];
 
-  optional GigaHandshake giga = 12;
+  optional GigaHandshakeV2 giga = 12;
   reserved 3, 6, 7, 8, 9, 10, 11;
   reserved "sei_giga_connection", "validator";
   reserved "validator_auth_key", "validator_auth_sig", "evm_rpc", "validator_auth", "evm_rpc_url";
 }
 
-message GigaHandshake {
+message GigaHandshakeV2 {
   option (wireguard.sized) = true;
   optional uint64 chain_id = 4; // required
   optional ValidatorHandshake validator = 1; // optional
   // The node key the dialer expects at this address. The node reached refuses the connection
   // during the handshake when this is missing or not its own key, before the caller registers it.
-  optional NodePublicKey expected_node_key = 2; // required from a dialer
+  optional autobahn.NodePublicKey expected_node_key = 2; // required from a dialer
   // The validator the dialer expects at this address, when it expects one. The node reached refuses
   // the connection during the handshake when it is not that validator.
   optional autobahn.PublicKey expected_validator = 3;

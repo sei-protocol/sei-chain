@@ -21,6 +21,7 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
 func TestURLJSONReencode(t *testing.T) {
@@ -58,7 +59,7 @@ func TestURLUnmarshalRejectsNonWebSocket(t *testing.T) {
 
 func validAutobahnFileConfig() AutobahnFileConfig {
 	return AutobahnFileConfig{
-		Validators:     []AutobahnValidator{{}},
+		Validators:     []AutobahnValidator{{Address: tcp.HostPort{Hostname: "validator.example", Port: 26656}}},
 		MaxTxsPerBlock: 1,
 		DialInterval:   jsonutil.Duration(time.Second),
 		EVMChainID:     713700,
@@ -231,6 +232,8 @@ func TestAutobahnFileConfig_ValidateEVMStaking(t *testing.T) {
 			}
 		}, "needs evm_governance"},
 		"missing stake": {func(fc *AutobahnFileConfig) { fc.Validators[1].EVMStake = utils.None[EVMGenesisStake]() }, "missing evm_stake"},
+		// evm_voter votes until staking bonds its first set.
+		"missing voter": {func(fc *AutobahnFileConfig) { fc.Validators[1].EVMVoter = utils.None[common.Address]() }, "missing evm_voter"},
 		"no operator": {func(fc *AutobahnFileConfig) {
 			setEVMStake(fc, 1, func(s *EVMGenesisStake) { s.Operator = common.Address{} })
 		}, "operator is the zero address"},
@@ -323,7 +326,7 @@ func TestAutobahnFileConfig_EVMStakingJSON(t *testing.T) {
 
 func TestAutobahnFileConfig_EVMAllocJSON(t *testing.T) {
 	plain := validAutobahnFileConfig()
-	require.False(t, plain.EVMGenesisAlloc().IsPresent())
+	require.Empty(t, plain.EVMGenesisAlloc())
 	encoded, err := json.Marshal(plain)
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "evm_alloc")
@@ -331,8 +334,7 @@ func TestAutobahnFileConfig_EVMAllocJSON(t *testing.T) {
 	addr := common.HexToAddress("0xa1")
 	var got AutobahnFileConfig
 	require.NoError(t, json.Unmarshal([]byte(`{"evm_alloc":{"`+addr.Hex()+`":"0xde0b6b3a7640000"}}`), &got))
-	alloc, ok := got.EVMGenesisAlloc().Get()
-	require.True(t, ok)
+	alloc := got.EVMGenesisAlloc()
 	require.Equal(t, map[common.Address]evmonly.GenesisAccount{addr: {Balance: uint256.NewInt(1_000_000_000_000_000_000)}}, alloc)
 
 	for _, balance := range []string{`"-0x1"`, `"0x1` + strings.Repeat("0", 64) + `"`, `1`} {
@@ -362,8 +364,7 @@ func TestAutobahnFileConfig_EVMAllocAccountObjects(t *testing.T) {
 		"`+addr.Hex()+`":{"balance":"0x3e8"},
 		"`+contract.Hex()+`":{"nonce":"0x2","code":"0x6000f3","storage":{"`+slot.Hex()+`":"`+common.BigToHash(big.NewInt(1)).Hex()+`"}}
 	}}`), &got))
-	alloc, ok := got.EVMAlloc.Get()
-	require.True(t, ok)
+	alloc := got.EVMAlloc
 	require.Equal(t, map[common.Address]EVMGenesisAccount{
 		addr: {Balance: utils.Some(hexutil.U256(*uint256.NewInt(1_000)))},
 		contract: {

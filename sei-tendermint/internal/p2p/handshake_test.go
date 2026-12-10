@@ -3,11 +3,13 @@ package p2p
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
+
+	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -64,11 +66,11 @@ func handshakePairIn(
 
 func TestHandshakeAuthenticatesValidatorAuth(t *testing.T) {
 	rng := utils.TestRng()
-	nodeKeys := [2]NodeSecretKey{makeKey(rng), makeKey(rng)}
+	nodeKeys := [2]atypes.NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validatorKeys := [2]atypes.SecretKey{atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)}
 	selfAddrs := [2]NodeAddress{
-		{NodeID: giga.NodeIDOf(nodeKeys[0].Public()), Hostname: "validator-a.example", Port: 26656},
-		{NodeID: giga.NodeIDOf(nodeKeys[1].Public()), Hostname: "validator-b.example", Port: 26656},
+		{NodeID: tmtypes.NodeIDFromPubKey(nodeKeys[0].Public()), HostPort: tcp.HostPort{Hostname: "validator-a.example", Port: 26656}},
+		{NodeID: tmtypes.NodeIDFromPubKey(nodeKeys[1].Public()), HostPort: tcp.HostPort{Hostname: "validator-b.example", Port: 26656}},
 	}
 	got := handshakePairIn(t,
 		[2]handshakeSpec{
@@ -107,9 +109,8 @@ func TestHandshakeAcceptsFullnodeWithoutClaim(t *testing.T) {
 	fullnodeNode := makeKey(rng)
 	validatorKey := atypes.GenSecretKey(rng)
 	selfAddr := NodeAddress{
-		NodeID:   giga.NodeIDOf(validatorNode.Public()),
-		Hostname: "validator.example",
-		Port:     26656,
+		NodeID:   tmtypes.NodeIDFromPubKey(validatorNode.Public()),
+		HostPort: tcp.HostPort{Hostname: "validator.example", Port: 26656},
 	}
 
 	got := handshakePairIn(t,
@@ -208,7 +209,7 @@ func TestHandshakeRejectsBadValidatorAuthSig(t *testing.T) {
 	rng := utils.TestRng()
 	nodeKey := makeKey(rng)
 	validatorKey := atypes.GenSecretKey(rng)
-	selfAddr := NodeAddress{NodeID: giga.NodeIDOf(nodeKey.Public()), Hostname: "validator.example", Port: 26656}
+	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDFromPubKey(nodeKey.Public()), HostPort: tcp.HostPort{Hostname: "validator.example", Port: 26656}}
 
 	err := handshakeAgainst(t,
 		handshakeSpec{
@@ -281,7 +282,7 @@ func TestHandshakeRejectsDifferentChallenge(t *testing.T) {
 
 func TestHandshakeAcceptsClaimWithoutSelfAddr(t *testing.T) {
 	rng := utils.TestRng()
-	nodeKeys := [2]NodeSecretKey{makeKey(rng), makeKey(rng)}
+	nodeKeys := [2]atypes.NodeSecretKey{makeKey(rng), makeKey(rng)}
 	validatorKey := atypes.GenSecretKey(rng)
 	got := handshakePairIn(t,
 		[2]handshakeSpec{
@@ -346,19 +347,42 @@ func TestHandshakeAcceptsExpectedNodeKey(t *testing.T) {
 	require.Equal(t, dialer.Public(), got[0].msg.NodeAuth.Key())
 }
 
+func TestHandshakeSkipsInvalidPexAddrs(t *testing.T) {
+	for _, hostnameLen := range []int{254, 265} {
+		t.Run(fmt.Sprint(hostnameLen), func(t *testing.T) {
+			rng := utils.TestRng()
+			valid := makeAddr(rng)
+			invalid := valid
+			invalid.HostPort.Hostname = strings.Repeat("h", hostnameLen)
+			require.LessOrEqual(t, len(invalid.String()), 320)
+			got := handshakePairIn(t, [2]handshakeSpec{
+				{NodeKey: makeKey(rng)},
+				{NodeKey: makeKey(rng), PexAddrs: []NodeAddress{invalid, valid, invalid}},
+			})
+			require.Equal(t, []NodeAddress{valid}, got[0].msg.PexAddrs)
+		})
+	}
+}
+
 // A dialer that expects a validator is refused by a node that does not serve as that validator, even when
 // the node key it expects is the node's own.
 func TestHandshakeRefusesUnexpectedValidator(t *testing.T) {
-	rng := utils.TestRng()
-	nodeKey := makeKey(rng)
-	dialer := makeKey(rng)
-	validatorKey := atypes.GenSecretKey(rng)
-	other := atypes.GenSecretKey(rng)
-	for name, reached := range map[string]utils.Option[gigaHandshakeSpec]{
-		"other validator": utils.Some(gigaHandshakeSpec{ChainID: atypes.TestChainID, ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
-		"not a validator": utils.None[gigaHandshakeSpec](),
+	for _, tc := range []struct {
+		name            string
+		servesValidator bool
+	}{
+		{"other validator", true},
+		{"not a validator", false},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			rng := utils.TestRng()
+			nodeKey := makeKey(rng)
+			dialer := makeKey(rng)
+			other := atypes.GenSecretKey(rng)
+			reached := utils.None[gigaHandshakeSpec]()
+			if tc.servesValidator {
+				reached = utils.Some(gigaHandshakeSpec{ChainID: atypes.TestChainID, ValidatorKey: utils.Some(atypes.GenSecretKey(rng)), EVMRPC: testEVMRPCURL()})
+			}
 			err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 				_, err := handshakePair(ctx, s, [2]handshakeSpec{
 					{NodeKey: nodeKey, Giga: reached},
@@ -370,7 +394,7 @@ func TestHandshakeRefusesUnexpectedValidator(t *testing.T) {
 				})
 				return err
 			})
-			require.ErrorContains(t, err, "ExpectedValidator")
+			require.ErrorIs(t, err, errUnexpectedValidator)
 		})
 	}
 }

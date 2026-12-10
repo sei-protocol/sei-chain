@@ -224,7 +224,7 @@ func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int
 	// nothing follows the hole.
 	var lastGoodResult *FeeHistoryResult
 	start := end - blockCount + 1
-	first := firstBlockHeight(api.backend)
+	first := earliestRetainedHeight(api.backend, api.store)
 	for height := start; height <= end; height++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err

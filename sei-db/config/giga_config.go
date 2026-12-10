@@ -7,6 +7,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
+	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	flatkvConfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -162,6 +163,11 @@ func (c *GigaStorageConfig) Validate() error {
 	if err := c.PruningConfig.Validate(); err != nil {
 		return fmt.Errorf("pruning config is invalid: %w", err)
 	}
+	if c.ReceiptDBConfig.Enable {
+		if err := requireBlocksOutliveReceipts(c.PruningConfig); err != nil {
+			return fmt.Errorf("pruning config is invalid: %w", err)
+		}
+	}
 	if !c.FlatKVConfig.ExternalPruning {
 		return fmt.Errorf("flatkv ExternalPruning must be true")
 	}
@@ -196,4 +202,25 @@ func (c *GigaStorageConfig) Validate() error {
 			"with neither the node takes no snapshots and its state WAL grows without bound")
 	}
 	return nil
+}
+
+// requireBlocksOutliveReceipts errors when cfg keeps more receipt history than block history.
+func requireBlocksOutliveReceipts(cfg *StorageGarbageCollectorConfig) error {
+	receipts := cfg.LookbackWindowFor(controllertypes.ReceiptDBStoreName)
+	blocks := cfg.LookbackWindowFor(controllertypes.BlockDBStoreName)
+	// The EVM RPC serves a receipt only together with its block.
+	if keepsMoreHistory(receipts, blocks) {
+		return fmt.Errorf("the receipt store's lookback window (%d) keeps more history than the block store's (%d); "+
+			"the block store must keep at least as much, where -1 keeps all", receipts, blocks)
+	}
+	return nil
+}
+
+// keepsMoreHistory reports whether lookback window a keeps more history than lookback window b, where -1
+// keeps all history.
+func keepsMoreHistory(a, b int64) bool {
+	if b < 0 {
+		return false
+	}
+	return a < 0 || a > b
 }

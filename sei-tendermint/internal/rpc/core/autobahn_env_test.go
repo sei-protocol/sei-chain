@@ -72,7 +72,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 	rng := utils.TestRng()
 	committee, keys := atypes.GenCommittee(rng, 1)
 	valKey := keys[0]
-	nodeKey := p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
+	nodeKey := atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	genDoc := &types.GenesisDoc{
 		ChainID:         "rpc-autobahn",
 		InitialHeight:   1,

@@ -5,23 +5,22 @@ import (
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-	apb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
-// addrNodeKey returns a node key for an announcement. The announcement is co-signed with the secret.
+// addrNodeKey returns a node key for an announcement.
 func addrNodeKey(rng utils.Rng) atypes.NodeSecretKey {
-	return atypes.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
+	return atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 }
 
 // tamperedAddr returns ann with HostPort replaced on the wire. The signature still covers the
 // original announcement, so it no longer verifies against the decoded one.
-func tamperedAddr(t *testing.T, ann *atypes.SignedValidatorAddrAnnouncement, hostPort tcp.HostPort) *atypes.SignedValidatorAddrAnnouncement {
+func tamperedAddr(t *testing.T, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement], hostPort tcp.HostPort) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 	t.Helper()
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(ann)
-	raw.Msg.HostPort = &apb.HostPort{Hostname: new(hostPort.Hostname), Port: new(uint32(hostPort.Port))}
+	raw.Msg.Addr.HostPort = tcp.HostPortConv.Encode(hostPort)
 	out, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
 	return out
@@ -61,7 +60,7 @@ func TestValidatorAddrRoutable(t *testing.T) {
 	rng := utils.TestRng()
 	member := atypes.GenSecretKey(rng)
 	node := addrNodeKey(rng)
-	signed := func(hostname string) *atypes.SignedValidatorAddrAnnouncement {
+	signed := func(hostname string) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 		return member.Sign(atypes.ValidatorAddrAnnouncement{
 			Version: 1,
 			ChainID: atypes.TestChainID,
@@ -88,4 +87,25 @@ func TestValidatorAddrRoutable(t *testing.T) {
 			require.Equal(t, tc.routable, routableAddr(signed(tc.hostname), tc.allowLocal))
 		})
 	}
+}
+
+// A validator may announce a node key without a signature by that node.
+func TestValidatorAddrVerificationAcceptsValidatorSignedNodeKey(t *testing.T) {
+	rng := utils.TestRng()
+	member := atypes.GenSecretKey(rng)
+	msg := atypes.ValidatorAddrAnnouncement{
+		Version: 1,
+		ChainID: atypes.TestChainID,
+		ValidatorAddr: atypes.ValidatorAddr{HostPort: tcp.HostPort{Hostname: "node.example", Port: 26656},
+			NodeKey: addrNodeKey(rng).Public(),
+		},
+	}
+	signed := member.Sign(msg)
+	require.NoError(t, verifyValidatorAddr(atypes.TestChainID, signed))
+
+	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(signed)
+	raw.Msg.Addr.NodeKey = atypes.NodePublicKeyConv.Encode(addrNodeKey(rng).Public())
+	tampered, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
+	require.NoError(t, err)
+	require.ErrorIs(t, verifyValidatorAddr(atypes.TestChainID, tampered), errValidatorAddrViolation)
 }

@@ -17,7 +17,7 @@ func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
 
 // verifyValidatorAddr checks that ann names chainID and that its signature verifies. An announcement
 // that does not verify is a protocol violation.
-func verifyValidatorAddr(chainID atypes.ChainID, ann *atypes.SignedValidatorAddrAnnouncement) error {
+func verifyValidatorAddr(chainID atypes.ChainID, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
 	if err := ann.VerifySig(chainID); err != nil {
 		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
@@ -26,6 +26,6 @@ func verifyValidatorAddr(chainID atypes.ChainID, ann *atypes.SignedValidatorAddr
 
 // routableAddr reports whether ann's host may be dialed. A loopback or link-local host is not routable
 // unless allowLocal is set.
-func routableAddr(ann *atypes.SignedValidatorAddrAnnouncement, allowLocal bool) bool {
+func routableAddr(ann *atypes.Signed[atypes.ValidatorAddrAnnouncement], allowLocal bool) bool {
 	return allowLocal || !utils.IsLoopbackOrLinkLocalURL(url.URL{Host: ann.Msg().HostPort.String()})
 }

@@ -8,7 +8,6 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -68,6 +67,10 @@ func (r epochRecorder) EndBlock(block precompiles.BlockContext, _ precompiles.St
 	return nil, nil
 }
 
+// stakingTestOperators are the operators of the genesis validators the tests bond, funded with
+// their self-delegations.
+var stakingTestOperators = []common.Address{common.HexToAddress("0xa1"), common.HexToAddress("0xa2")}
+
 // openStakingTestChain opens the application over the storage under home, with contract as staking
 // when it is some. The caller initializes a fresh chain; a reopened one is already initialized.
 func openStakingTestChain(
@@ -88,7 +91,7 @@ func openStakingTestChain(
 		openEVMOnlyTestEpochsWithLength(t, storage, configured, 1, stakingTestEpochLength),
 		gigaconfig.DefaultConfig.Execution,
 		registry,
-		utils.None[GenesisAlloc](),
+		evmOnlyTestAlloc(1, stakingTestOperators...),
 		utils.None[string](),
 	)
 	require.NoError(t, err)
@@ -235,8 +238,7 @@ func TestEVMOnlyApplicationKeepsAClosedEpochsCommitteeThroughAStakeChangeAndRest
 	// Block 4 is in epoch 1. Staking stages the delegation for epoch 2, so epoch 1's close at
 	// road 6 projects it into epoch 3's committee, and the bonded set only takes it at epoch 2's
 	// close at road 9.
-	delegator, err := crypto.GenerateKey()
-	require.NoError(t, err)
+	delegator := newEVMOnlyTestKey()
 	delegate := signedStakingDelegateTx(t, delegator, operator, testSei(10))
 	staked := map[types.PublicKey]uint64{autobahnKey(key1): 30, autobahnKey(key2): 20}
 	delegated := map[types.PublicKey]uint64{autobahnKey(key1): 40, autobahnKey(key2): 20}

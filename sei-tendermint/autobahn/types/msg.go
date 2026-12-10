@@ -15,23 +15,23 @@ import (
 
 var autobahnTag = utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
 
-// Msg is the interface for all messages signable by a stream node.
+// Msg is a message signable by a validator key.
 type Msg interface {
 	asMsg() *pb.Msg
 	msgChainID() ChainID
 }
-
-func (m Challenge) asMsg() *pb.Msg {
-	return &pb.Msg{T: &pb.Msg_Challenge{Challenge: ChallengeConv.Encode(m)}}
-}
-
-func (m Challenge) msgChainID() ChainID { return m.ChainID }
 
 func (m ValidatorAddrAnnouncement) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_ValidatorAddrAnnouncement{ValidatorAddrAnnouncement: ValidatorAddrAnnouncementConv.Encode(m)}}
 }
 
 func (m ValidatorAddrAnnouncement) msgChainID() ChainID { return m.ChainID }
+
+func (m Challenge) asMsg() *pb.Msg {
+	return &pb.Msg{T: &pb.Msg_Challenge{Challenge: ChallengeConv.Encode(m)}}
+}
+
+func (m Challenge) msgChainID() ChainID { return m.ChainID }
 
 func (m *LaneProposal) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_LaneProposalV2{LaneProposalV2: LaneProposalConv.Encode(m)}}
@@ -214,9 +214,6 @@ func (m *Signed[T]) Msg() T { return m.hashed.msg }
 // Hash returns the hash of the message.
 func (m *Signed[T]) Hash() Hash[T] { return m.hashed.hash }
 
-// Sig returns the signature of the message.
-func (m *Signed[T]) Sig() *Signature { return m.sig }
-
 // Key returns the key whish signed the message.
 func (m *Signed[T]) Key() PublicKey { return m.sig.key }
 
@@ -353,7 +350,7 @@ var SignedLaneProposalConv = protoutils.Conv[*Signed[*LaneProposal], *pb.SignedL
 	Encode: func(m *Signed[*LaneProposal]) *pb.SignedLaneBlock {
 		return &pb.SignedLaneBlock{
 			Msg: LaneProposalConv.Encode(m.Msg()),
-			Sig: SignatureConv.Encode(m.Sig()),
+			Sig: SignatureConv.Encode(m.sig),
 		}
 	},
 	Decode: func(m *pb.SignedLaneBlock) (*Signed[*LaneProposal], error) {
@@ -374,7 +371,7 @@ var SignedLaneVoteConv = protoutils.Conv[*Signed[*LaneVote], *pb.SignedLaneVote]
 	Encode: func(m *Signed[*LaneVote]) *pb.SignedLaneVote {
 		return &pb.SignedLaneVote{
 			Msg: LaneVoteConv.Encode(m.Msg()),
-			Sig: SignatureConv.Encode(m.Sig()),
+			Sig: SignatureConv.Encode(m.sig),
 		}
 	},
 	Decode: func(m *pb.SignedLaneVote) (*Signed[*LaneVote], error) {
@@ -395,7 +392,7 @@ var SignedProposalConv = protoutils.Conv[*Signed[*Proposal], *pb.SignedProposal]
 	Encode: func(m *Signed[*Proposal]) *pb.SignedProposal {
 		return &pb.SignedProposal{
 			Msg: ProposalConv.Encode(m.Msg()),
-			Sig: SignatureConv.Encode(m.Sig()),
+			Sig: SignatureConv.Encode(m.sig),
 		}
 	},
 	Decode: func(m *pb.SignedProposal) (*Signed[*Proposal], error) {
@@ -416,7 +413,7 @@ var SignedPrepareVoteConv = protoutils.Conv[*Signed[*PrepareVote], *pb.SignedPre
 	Encode: func(m *Signed[*PrepareVote]) *pb.SignedPrepareVote {
 		return &pb.SignedPrepareVote{
 			Msg: PrepareVoteConv.Encode(m.Msg()),
-			Sig: SignatureConv.Encode(m.Sig()),
+			Sig: SignatureConv.Encode(m.sig),
 		}
 	},
 	Decode: func(m *pb.SignedPrepareVote) (*Signed[*PrepareVote], error) {
@@ -437,7 +434,7 @@ var SignedCommitVoteConv = protoutils.Conv[*Signed[*CommitVote], *pb.SignedCommi
 	Encode: func(m *Signed[*CommitVote]) *pb.SignedCommitVote {
 		return &pb.SignedCommitVote{
 			Msg: CommitVoteConv.Encode(m.Msg()),
-			Sig: SignatureConv.Encode(m.Sig()),
+			Sig: SignatureConv.Encode(m.sig),
 		}
 	},
 	Decode: func(m *pb.SignedCommitVote) (*Signed[*CommitVote], error) {
@@ -458,7 +455,7 @@ var SignedTimeoutVoteConv = protoutils.Conv[*Signed[*TimeoutVote], *pb.SignedTim
 	Encode: func(m *Signed[*TimeoutVote]) *pb.SignedTimeoutVote {
 		return &pb.SignedTimeoutVote{
 			Msg: TimeoutVoteConv.Encode(m.Msg()),
-			Sig: SignatureConv.Encode(m.Sig()),
+			Sig: SignatureConv.Encode(m.sig),
 		}
 	},
 	Decode: func(m *pb.SignedTimeoutVote) (*Signed[*TimeoutVote], error) {
@@ -479,7 +476,7 @@ var SignedAppVoteConv = protoutils.Conv[*Signed[*AppVote], *pb.SignedAppVote]{
 	Encode: func(m *Signed[*AppVote]) *pb.SignedAppVote {
 		return &pb.SignedAppVote{
 			Msg: AppVoteConv.Encode(m.Msg()),
-			Sig: SignatureConv.Encode(m.Sig()),
+			Sig: SignatureConv.Encode(m.sig),
 		}
 	},
 	Decode: func(m *pb.SignedAppVote) (*Signed[*AppVote], error) {

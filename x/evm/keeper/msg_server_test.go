@@ -5,16 +5,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	"math"
 	"math/big"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/sei-protocol/sei-chain/precompiles/json"
+	pcommon "github.com/sei-protocol/sei-chain/precompiles/common"
+	putils "github.com/sei-protocol/sei-chain/precompiles/utils"
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
@@ -259,20 +264,22 @@ func TestEVMTransactionPrecompileOutOfGas(t *testing.T) {
 	testPrivHex := hex.EncodeToString(privKey.Bytes())
 	key, _ := crypto.HexToECDSA(testPrivHex)
 
-	jsonPrecompile, err := json.NewPrecompile(testkeeper.EVMTestApp.GetPrecompileKeepers())
+	burnerAddr := common.HexToAddress("0x000000000000000000000000000000000000b0b0")
+	burnerABI, err := abi.JSON(strings.NewReader(`[{"type":"function","name":"burn","inputs":[],"outputs":[],"stateMutability":"view"}]`))
 	require.Nil(t, err)
-	// 1000 payload bytes cost 100,000 Cosmos gas to parse, far more than the gas
-	// left after the intrinsic charge, so the precompile runs out of gas.
-	payload := []byte(`{"key":"` + strings.Repeat("a", 1000) + `"}`)
-	data, err := jsonPrecompile.Pack(json.ExtractAsBytesMethod, payload, "key")
+	precompiles := k.CustomPrecompiles()
+	withBurner := maps.Clone(precompiles)
+	withBurner[burnerAddr] = pcommon.NewDynamicGasPrecompile(burnerABI, gasBurner{k: k}, burnerAddr, "burner")
+	k.SetCustomPrecompiles(withBurner)
+	t.Cleanup(func() { k.SetCustomPrecompiles(precompiles) })
+	data, err := burnerABI.Pack("burn")
 	require.Nil(t, err)
-	jsonAddr := jsonPrecompile.Address()
 	const gasLimit uint64 = 70000
 	const gasPrice int64 = 1000000000000
 	txData := ethtypes.LegacyTx{
 		GasPrice: big.NewInt(gasPrice),
 		Gas:      gasLimit,
-		To:       &jsonAddr,
+		To:       &burnerAddr,
 		Value:    big.NewInt(0),
 		Data:     data,
 		Nonce:    0,
@@ -319,6 +326,20 @@ func TestEVMTransactionPrecompileOutOfGas(t *testing.T) {
 	require.Equal(t, gasLimit, receipt.GasUsed)
 	require.Equal(t, uint64(gasPrice), receipt.EffectiveGasPrice)
 	require.Equal(t, vm.ErrOutOfGas.Error(), receipt.VmError)
+}
+
+// gasBurner is a dynamic-gas precompile executor that consumes more Cosmos gas than any transaction supplies.
+type gasBurner struct {
+	k *keeper.Keeper
+}
+
+func (b gasBurner) Execute(ctx sdk.Context, _ *abi.Method, _ common.Address, _ common.Address, _ []interface{}, _ *big.Int, _ bool, _ *vm.EVM, _ uint64, _ *tracing.Hooks) ([]byte, uint64, error) {
+	ctx.GasMeter().ConsumeGas(math.MaxUint64/2, "burn")
+	return nil, 0, nil
+}
+
+func (b gasBurner) EVMKeeper() putils.EVMKeeper {
+	return b.k
 }
 
 func TestEVMDynamicFeeTransaction(t *testing.T) {

@@ -24,6 +24,7 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/blocksync"
@@ -206,7 +207,7 @@ func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfi
 		return nil, nil, fmt.Errorf("loading autobahn config from %q: %w", autobahnConfigFile, err)
 	}
 	validatorAddrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
-	seenNodeKeys := map[p2p.NodePublicKey]bool{}
+	seenNodeKeys := map[atypes.NodePublicKey]bool{}
 	for _, entry := range fc.Validators {
 		if _, exists := validatorAddrs[entry.ValidatorKey]; exists {
 			return nil, nil, fmt.Errorf("duplicate validator key in autobahn validators: %s", entry.ValidatorKey)
@@ -242,7 +243,7 @@ func buildValidatorGigaConfig(
 	if !ok {
 		return nil, fmt.Errorf("node's own validator key not found in autobahn validators; the node must be a committee member")
 	}
-	selfNodePub := p2p.NodeSecretKey(nodeKey).Public()
+	selfNodePub := atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)).Public()
 	if selfAddr.NodeKey != selfNodePub {
 		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.NodeKey, selfNodePub)
 	}
@@ -337,7 +338,7 @@ func buildGigaRouter(
 		if err != nil {
 			return nil, err
 		}
-		giga, err := p2p.NewGigaValidatorRouter(valCfg, p2p.NodeSecretKey(nodeKey), dataState, signer)
+		giga, err := p2p.NewGigaValidatorRouter(valCfg, atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)), dataState, signer)
 		if err != nil {
 			return nil, err
 		}
@@ -360,7 +361,7 @@ func buildGigaRouter(
 	if err != nil {
 		return nil, err
 	}
-	giga, err := p2p.NewGigaFullnodeRouter(fnCfg, p2p.NodeSecretKey(nodeKey), dataState, signer)
+	giga, err := p2p.NewGigaFullnodeRouter(fnCfg, atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)), dataState, signer)
 	if err != nil {
 		return nil, err
 	}
@@ -699,7 +700,7 @@ func createRouter(
 	}
 	closer = peerDB.Close
 	router, err := p2p.NewRouter(
-		p2p.NodeSecretKey(nodeKey),
+		atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)),
 		nodeInfoProducer,
 		peerDB,
 		options,

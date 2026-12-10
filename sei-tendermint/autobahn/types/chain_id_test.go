@@ -51,7 +51,7 @@ func TestSignatureCoversChainID(t *testing.T) {
 			// The chain ID changes the hash of the message.
 			require.NotEqual(t, NewHashed(msg).Hash(), NewHashed(there[name]).Hash())
 			// A signature made for another chain does not verify on a message that names the local chain.
-			forged := newSigned(msg, key.Sign(there[name]).Sig())
+			forged := newSigned(msg, key.Sign(there[name]).sig)
 			RequireBadSig(t, forged.VerifySig(TestChainID))
 			require.NoError(t, key.Sign(msg).VerifySig(TestChainID))
 		})
@@ -73,7 +73,7 @@ func TestSignatureUsesTheFixedTag(t *testing.T) {
 	rng := utils.TestRng()
 	signed := GenSecretKey(rng).Sign(GenLaneVote(rng))
 	tag := utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
-	require.NoError(t, signed.Key().ED25519().VerifyWithTag(tag, signed.hashed.hash[:], signed.Sig().sig))
+	require.NoError(t, signed.Key().ED25519().VerifyWithTag(tag, signed.hashed.hash[:], signed.sig.sig))
 }
 
 func TestHeaderHashCoversChainID(t *testing.T) {
@@ -238,7 +238,7 @@ func TestQCWithWrongChainIDIsRejectedBeforeItsSignatures(t *testing.T) {
 	// Each signature signs another vote, so only a chain ID check that runs first returns ErrWrongChainID.
 	votes := make([]*Signed[*PrepareVote], len(keys))
 	for i, k := range keys {
-		votes[i] = SignedForTesting(vote, k.Sign(GenPrepareVote(rng)).Sig())
+		votes[i] = SignedForTesting(vote, k.Sign(GenPrepareVote(rng)).sig)
 	}
 	qc := NewPrepareQC(votes)
 	RequireWrongChainID(t, qc.Verify(OtherTestChainID, ep, utils.None[*CommitQC]()), TestChainID, OtherTestChainID)

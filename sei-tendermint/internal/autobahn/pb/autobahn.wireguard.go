@@ -4,11 +4,16 @@ package pb
 import (
 	runtime "github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils/runtime"
 	utils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	pb "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb"
 	reflect "reflect"
 )
 
 func (*Timestamp) MaxSize() int {
 	return 22
+}
+
+func (*NodePublicKey) MaxSize() int {
+	return 34
 }
 
 func (*PublicKey) MaxSize() int {
@@ -175,16 +180,16 @@ func (*SignedChallenge) MaxSize() int {
 	return 153
 }
 
-func (*ValidatorAddrAnnouncement) MaxSize() int {
-	return 326
+func (*ValidatorAddr) MaxSize() int {
+	return 306
 }
 
-func (*HostPort) MaxSize() int {
-	return 267
+func (*ValidatorAddrAnnouncement) MaxSize() int {
+	return 331
 }
 
 func (*SignedValidatorAddrAnnouncement) MaxSize() int {
-	return 433
+	return 438
 }
 
 func init() {
@@ -226,6 +231,11 @@ func init() {
 		1: {MaxCount: 1},
 		2: {MaxCount: 1},
 		3: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.NodePublicKey.
+	runtime.MustRegister[*NodePublicKey](runtime.Schema{
+		1: {MaxCount: 1, MaxSize: 32},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.PublicKey.
@@ -525,18 +535,17 @@ func init() {
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
 	})
 
-	// Register the wireguard.Schema generated for autobahn.ValidatorAddrAnnouncement.
-	runtime.MustRegister[*ValidatorAddrAnnouncement](runtime.Schema{
-		4: {MaxCount: 1},
-		1: {MaxCount: 1},
-		2: {MaxCount: 1, MaxSize: 32},
-		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*HostPort]())},
+	// Register the wireguard.Schema generated for autobahn.ValidatorAddr.
+	runtime.MustRegister[*ValidatorAddr](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*NodePublicKey]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.HostPort]())},
 	})
 
-	// Register the wireguard.Schema generated for autobahn.HostPort.
-	runtime.MustRegister[*HostPort](runtime.Schema{
-		1: {MaxCount: 1, MaxSize: 253},
-		2: {MaxCount: 1},
+	// Register the wireguard.Schema generated for autobahn.ValidatorAddrAnnouncement.
+	runtime.MustRegister[*ValidatorAddrAnnouncement](runtime.Schema{
+		5: {MaxCount: 1},
+		1: {MaxCount: 1},
+		4: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddr]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.SignedValidatorAddrAnnouncement.
