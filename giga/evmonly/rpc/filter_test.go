@@ -521,3 +521,54 @@ func TestGetLogsRefusesABlockNeitherArchivedNorRetained(t *testing.T) {
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(2)})
 	require.NoError(t, err, "a range the archive holds in full is still served")
 }
+
+// cancelSensitiveHistory is an archive whose first-block read fails once its context ends, as a client read does.
+type cancelSensitiveHistory struct {
+	logHistory
+}
+
+func (h cancelSensitiveHistory) FirstBlock(ctx context.Context) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return h.first, nil
+}
+
+func TestArchiveFirstBlockSurvivesACancelledRequest(t *testing.T) {
+	local := filterFixtureStore(t)
+	require.NoError(t, local.SetEarliestVersion(6))
+	history := cancelSensitiveHistory{logHistory{logs: archivedFixtureLogs(), first: 1, head: 9}}
+	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: local, history: history}
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	earliest, _ := api.logIndexedRange(cancelled)
+	require.EqualValues(t, 1, earliest, "a cancelled request does not fail the read for the others")
+	earliest, _ = api.logIndexedRange(t.Context())
+	require.EqualValues(t, 1, earliest, "the next request gets the archive's first block without waiting out a retry")
+}
+
+// connectionErrorHistory is an archive whose scans fail with a connection error, as ClickHouse reports a cancelled
+// scan.
+type connectionErrorHistory struct {
+	logHistory
+}
+
+func (connectionErrorHistory) FilterLogs(context.Context, uint64, uint64, filters.FilterCriteria,
+	func(*ethtypes.Log) error) error {
+	return errors.New("write: connection reset by peer")
+}
+
+func TestArchiveScanReportsARequestsCancellation(t *testing.T) {
+	local := filterFixtureStore(t)
+	require.NoError(t, local.SetEarliestVersion(6))
+	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: local, history: connectionErrorHistory{logHistory{first: 1, head: 9}}}
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := api.archiveLogs(cancelled, filters.FilterCriteria{}, 1, 5, logfilter.NewLogBudget(10, logfilter.DefaultMaxLogBytes))
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = api.archiveLogs(t.Context(), filters.FilterCriteria{}, 1, 5, logfilter.NewLogBudget(10, logfilter.DefaultMaxLogBytes))
+	require.ErrorContains(t, err, "connection reset", "a scan the request did not cancel reports its own error")
+}

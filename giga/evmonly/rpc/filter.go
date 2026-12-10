@@ -109,9 +109,8 @@ func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria
 	return logs, nil
 }
 
-// readLogs returns the logs in [fromBlock, toBlock] that crit matches. A range that starts below the local retention
-// floor is read from the archive in full, and any other range from the local store in full, so an answer never mixes
-// the two.
+// readLogs returns the logs in [fromBlock, toBlock] that crit matches, reading a range that starts below the local
+// retention floor through the archive and any other range from the local store.
 func (api *filterAPI) readLogs(
 	ctx context.Context,
 	crit filters.FilterCriteria,
@@ -199,6 +198,10 @@ func (api *filterAPI) archiveLogs(
 		return nil, fmt.Errorf("filter logs: %w", budgetErr)
 	}
 	if err != nil {
+		// A cancelled scan can fail in the client as a connection error, so the request's own error is reported.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, fmt.Errorf("filter logs from the archive: %w", err)
 	}
 	return logs, nil
@@ -219,7 +222,8 @@ func (api *filterAPI) logIndexedRange(ctx context.Context) (uint64, uint64) {
 }
 
 // archiveFirstBlock returns the archive's first block and whether it is known. A block that was read is kept; a
-// failed or empty read is not repeated until archiveFloorRetryDelay has passed.
+// failed or empty read is not repeated until archiveFloorRetryDelay has passed. The read is not bound to ctx, so a
+// request that ends during it does not fail the read for every later request.
 func (api *filterAPI) archiveFirstBlock(ctx context.Context) (uint64, bool) {
 	if first := api.archiveFirst.Load(); first != 0 {
 		return first, true
@@ -227,7 +231,7 @@ func (api *filterAPI) archiveFirstBlock(ctx context.Context) (uint64, bool) {
 	if time.Now().UnixNano() < api.archiveRetryAt.Load() {
 		return 0, false
 	}
-	readCtx, cancel := context.WithTimeout(ctx, archiveFloorTimeout)
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), archiveFloorTimeout)
 	defer cancel()
 	first, err := api.history.FirstBlock(readCtx)
 	if err != nil || first == 0 {
