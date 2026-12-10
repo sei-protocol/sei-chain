@@ -274,6 +274,7 @@ func (api *txAPI) lookupReceipt(ctx context.Context, hash common.Hash) (*evmtype
 }
 
 // finalizedBlock returns the block of stored's transaction, or nil when that block is not yet finalized.
+// It returns a resource unavailable error when that block is pruned.
 func (api *txAPI) finalizedBlock(ctx context.Context, stored *evmtypes.Receipt) (*abevm.EvmBlock, error) {
 	if stored.BlockNumber > math.MaxInt64 {
 		return nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
@@ -282,6 +283,10 @@ func (api *txAPI) finalizedBlock(ctx context.Context, stored *evmtypes.Receipt) 
 	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
 	if errors.Is(err, errBlockAboveHead) {
 		return nil, nil
+	}
+	if errors.Is(err, abevm.ErrPruned) {
+		// Returned unwrapped so the client receives its resource unavailable code.
+		return nil, err
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read receipt block %d: %w", stored.BlockNumber, err)

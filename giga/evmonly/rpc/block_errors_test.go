@@ -61,7 +61,6 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 			for i, call := range []struct {
 				method string
 				args   []any
-				prefix string
 			}{
 				{method: "eth_getBlockByNumber", args: []any{"0x4", false}},
 				{method: "eth_getBlockByHash", args: []any{blockHash, false}},
@@ -73,20 +72,16 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 				{method: "eth_getBlockReceipts", args: []any{blockHash}},
 				{method: "eth_getLogs", args: []any{map[string]any{"blockHash": blockHash}}},
 				{method: "eth_getBalance", args: []any{common.Address{}, map[string]any{"blockHash": blockHash}}},
-				{method: "eth_getTransactionByHash", args: []any{txHash}, prefix: "read receipt block 4: "},
-				{method: "eth_getTransactionReceipt", args: []any{txHash}, prefix: "read receipt block 4: "},
+				{method: "eth_getTransactionByHash", args: []any{txHash}},
+				{method: "eth_getTransactionReceipt", args: []any{txHash}},
 				{method: "debug_traceBlockByNumber", args: []any{"0x4", nil}},
 				{method: "debug_traceBlockByHash", args: []any{blockHash, nil}},
 			} {
 				t.Run(fmt.Sprintf("%s/%d", call.method, i), func(t *testing.T) {
 					var result json.RawMessage
 					err := client.CallContext(t.Context(), &result, call.method, call.args...)
-					wantCode := rpcerr.CodeResourceUnavailable
-					if call.prefix != "" {
-						wantCode = rpcerr.CodeServerError
-					}
-					requireErrorCode(t, err, wantCode)
-					require.EqualError(t, err, call.prefix+tc.want)
+					requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
+					require.EqualError(t, err, tc.want)
 				})
 			}
 		})
