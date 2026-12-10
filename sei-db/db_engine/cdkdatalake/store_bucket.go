@@ -164,10 +164,12 @@ func (o *storeBucket) Get(
 	}
 	defer func() { _ = reader.Close() }()
 
-	//nolint:gosec // an object's size is never negative
-	size = uint64(reader.Size())
-	if maxSize != 0 && size > maxSize {
-		return nil, size, true, nil
+	// The reported size is negative when the backing store does not know it. The bytes read below give the size
+	// either way.
+	//nolint:gosec // max() leaves no negative size
+	expectedSize := uint64(max(reader.Size(), 0))
+	if maxSize != 0 && expectedSize > maxSize {
+		return nil, expectedSize, true, nil
 	}
 	var source io.Reader = reader
 	if maxSize != 0 && maxSize < math.MaxInt64 {
@@ -176,7 +178,8 @@ func (o *storeBucket) Get(
 		//nolint:gosec // maxSize is below math.MaxInt64
 		source = io.LimitReader(reader, int64(maxSize)+1)
 	}
-	buffer := bytes.NewBuffer(make([]byte, 0, size))
+	// ReadFrom() grows a buffer left with fewer than bytes.MinRead free bytes, even when all that remains is EOF.
+	buffer := bytes.NewBuffer(make([]byte, 0, expectedSize+bytes.MinRead))
 	read, err := buffer.ReadFrom(source)
 	if err != nil {
 		return nil, 0, false, fmt.Errorf("read key %d: %w", key, err)

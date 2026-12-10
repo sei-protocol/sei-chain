@@ -28,6 +28,14 @@ type StateChangesDataLake struct {
 	next utils.Option[uint64]
 }
 
+// DefaultStateChangesDataLakeConfig returns the default configuration of the state changes data lake store.
+func DefaultStateChangesDataLakeConfig() cdkdatalake.DataLakeConfig {
+	config := cdkdatalake.DefaultDataLakeConfig()
+	// Sized like the blocks store, since the seidb datalake tool reads every store with the blocks store's config.
+	config.MaxValueSize = 4 << 30 // 4 GiB
+	return config
+}
+
 // NewStateChangesDataLake opens the state changes data lake store in the configured bucket.
 func NewStateChangesDataLake(
 	ctx context.Context,

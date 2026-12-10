@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 )
 
@@ -30,7 +31,7 @@ func DefaultGigaDataLakeConfig() GigaDataLakeConfig {
 	blocks.Enabled = false
 	appQCs := cdkdatalake.DefaultDataLakeConfig()
 	appQCs.Enabled = false
-	stateChanges := cdkdatalake.DefaultDataLakeConfig()
+	stateChanges := statelake.DefaultStateChangesDataLakeConfig()
 	stateChanges.Enabled = false
 	return GigaDataLakeConfig{
 		BlockConfig:            blocks,
@@ -53,6 +54,8 @@ func NewGigaDataLakeConfig(
 	storeAppQCs bool,
 	// Whether state changes are written.
 	storeStateChanges bool,
+	// The largest value, in bytes, the state changes store writes or reads. 0 disables the limit.
+	stateChangesMaxValueSize uint64,
 ) GigaDataLakeConfig {
 	config := DefaultGigaDataLakeConfig()
 	config.BlockConfig.Enabled = enabled && storeBlocks
@@ -61,6 +64,7 @@ func NewGigaDataLakeConfig(
 	config.AppQCConfig.BucketURL = bucketURL
 	config.StateChangeConfig.Enabled = enabled && storeStateChanges
 	config.StateChangeConfig.BucketURL = bucketURL
+	config.StateChangeConfig.MaxValueSize = stateChangesMaxValueSize
 	return config
 }
 
