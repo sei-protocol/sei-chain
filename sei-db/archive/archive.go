@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/eth/filters"
 
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
@@ -60,6 +61,12 @@ type ArchivalReader interface {
 	StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error)
 	// Code returns the bytecode whose hash is codeHash, or ErrNotFound when the archive holds none.
 	Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
+	// FirstBlock returns the archive's first block, or 0 when it has recorded no start.
+	FirstBlock(ctx context.Context) (uint64, error)
+	// FilterLogs calls yield with each log the archive holds in blocks fromBlock through toBlock, inclusive, in
+	// block and log order, that crit matches under go-ethereum's filter rules, including its strict topic count: a
+	// log with fewer topics than crit has positions never matches. It stops and returns the error yield returns.
+	FilterLogs(ctx context.Context, fromBlock, toBlock uint64, crit filters.FilterCriteria, yield func(*ethtypes.Log) error) error
 	// Close releases the reader.
 	Close() error
 }

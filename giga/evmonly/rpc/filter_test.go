@@ -17,6 +17,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
@@ -405,4 +406,85 @@ func TestGetLogsEndToEnd(t *testing.T) {
 	var rpcErr ethrpc.Error
 	require.ErrorAs(t, err, &rpcErr)
 	require.Equal(t, -32602, rpcErr.ErrorCode())
+}
+
+// logHistory is an archive holding logs, which it answers FilterLogs from as an archive does, and whose first block
+// is first.
+type logHistory struct {
+	archive.ArchivalReader
+	logs  []*ethtypes.Log
+	first uint64
+}
+
+func (h logHistory) FirstBlock(context.Context) (uint64, error) { return h.first, nil }
+
+func (h logHistory) FilterLogs(
+	_ context.Context,
+	from uint64,
+	to uint64,
+	_ filters.FilterCriteria,
+	yield func(*ethtypes.Log) error,
+) error {
+	for _, lg := range h.logs {
+		if lg.BlockNumber < from || lg.BlockNumber > to {
+			continue
+		}
+		if err := yield(lg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// archivedFixtureLogs returns the logs of the filter fixture's blocks 5 and 8, carrying the block hash and the
+// block-wide index the archive stores.
+func archivedFixtureLogs() []*ethtypes.Log {
+	return []*ethtypes.Log{
+		{Address: filterContractB, Topics: []common.Hash{filterTopicY}, Data: []byte{0}, BlockNumber: 5,
+			BlockHash: filterBlockHash(5), TxHash: filterTxHash(5, 0), TxIndex: 0, Index: 0},
+		{Address: filterContractA, Topics: []common.Hash{filterTopicX}, Data: []byte{1}, BlockNumber: 5,
+			BlockHash: filterBlockHash(5), TxHash: filterTxHash(5, 1), TxIndex: 1, Index: 1},
+		{Address: filterContractA, Topics: []common.Hash{filterTopicY}, Data: []byte{2}, BlockNumber: 5,
+			BlockHash: filterBlockHash(5), TxHash: filterTxHash(5, 1), TxIndex: 1, Index: 2},
+		{Address: filterContractA, Topics: []common.Hash{filterTopicX}, Data: []byte{0}, BlockNumber: 8,
+			BlockHash: filterBlockHash(8), TxHash: filterTxHash(8, 0), TxIndex: 0, Index: 0},
+	}
+}
+
+func TestGetLogsServesARangeBelowTheLocalFloorFromTheArchive(t *testing.T) {
+	local := filterFixtureStore(t)
+	require.NoError(t, local.SetEarliestVersion(6))
+	backend := filterFixtureBackend(t, 9)
+	// The backend no longer serves block 5, so a log that asked the backend for its block hash would fail.
+	block := backend.block
+	boom := errors.New("block 5 is pruned from the node")
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		if req.Height != nil && *req.Height == 5 {
+			return nil, boom
+		}
+		return block(ctx, req)
+	}
+	api := &filterAPI{backend: backend, store: local, history: logHistory{logs: archivedFixtureLogs(), first: 1}}
+	// Block and state reads keep the local floor; only eth_getLogs reaches back into the archive.
+	require.EqualValues(t, 6, earliestRetainedHeight(backend, local))
+	earliest, _ := api.logIndexedRange(t.Context())
+	require.EqualValues(t, 1, earliest)
+	crit := filters.FilterCriteria{
+		FromBlock: big.NewInt(1),
+		ToBlock:   big.NewInt(9),
+		Addresses: []common.Address{filterContractA},
+	}
+
+	got, err := api.GetLogs(t.Context(), crit)
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	require.Equal(t, filterBlockHash(5), got[0].BlockHash)
+	require.Equal(t, uint(1), got[0].Index, "the block-wide index the receipt reports")
+	require.Equal(t, uint(2), got[1].Index)
+	require.Equal(t, filterBlockHash(8), got[2].BlockHash)
+
+	// A range the archive does not reach is refused as pruned, not answered with an empty list.
+	reaching := &filterAPI{backend: backend, store: local, history: logHistory{logs: archivedFixtureLogs(), first: 3}}
+	_, err = reaching.GetLogs(t.Context(), crit)
+	require.ErrorIs(t, err, errLogRangePruned)
 }

@@ -7,11 +7,14 @@ import (
 	"math"
 	"math/big"
 	"sort"
+	"sync/atomic"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
 
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -52,6 +55,13 @@ func (e *invalidParamsError) Unwrap() error {
 	return e.error
 }
 
+const (
+	// archiveFloorTimeout bounds the read of the archive's first block.
+	archiveFloorTimeout = 2 * time.Second
+	// archiveFloorRetryDelay is how long a failed or empty read of the archive's first block is not repeated.
+	archiveFloorRetryDelay = 10 * time.Second
+)
+
 type filterAPI struct {
 	backend Backend
 	store   receiptdb.GigaReceiptStore
@@ -59,6 +69,12 @@ type filterAPI struct {
 	// maxBlockFilterHashes caps the unpolled blocks a block filter may fall behind by; zero
 	// disables the cap.
 	maxBlockFilterHashes uint64
+	// history serves the log ranges below the store's retention floor. A nil history serves none.
+	history archive.ArchivalReader
+	// archiveFirst is the archive's first block once it is read, or 0.
+	archiveFirst atomic.Uint64
+	// archiveRetryAt is the unix time in nanoseconds before which the archive's first block is not read again.
+	archiveRetryAt atomic.Int64
 }
 
 // GetLogs returns the logs matching crit from finalized blocks. Open and tag
@@ -80,14 +96,9 @@ func (api *filterAPI) GetLogs(ctx context.Context, crit filters.FilterCriteria) 
 // through toBlock, within the per-query log caps.
 func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria, fromBlock, toBlock uint64) ([]*ethtypes.Log, error) {
 	budget := logfilter.NewLogBudget(maxLogsPerQuery, logfilter.DefaultMaxLogBytes)
-	logs, err := api.store.FilterLogs(receiptContext(logfilter.WithStrictTopicCount(ctx)), fromBlock, toBlock, crit, budget)
+	logs, err := api.readLogs(ctx, crit, fromBlock, toBlock, budget)
 	if err != nil {
-		return nil, fmt.Errorf("filter logs: %w", err)
-	}
-	// The store clamps to the retention floor it sees at read time. A floor
-	// that rose since resolveLogRange means the answer covers less than asked.
-	if floor := api.store.EarliestVersion(); floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
-		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", errLogRangePruned, fromBlock, floor)
+		return nil, err
 	}
 	if err := api.normalizeLogs(ctx, logs); err != nil {
 		return nil, err
@@ -96,6 +107,96 @@ func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria
 		logs = []*ethtypes.Log{}
 	}
 	return logs, nil
+}
+
+// readLogs returns the logs in [fromBlock, toBlock] that crit matches. A range that starts below the local retention
+// floor is read from the archive in full, and any other range from the local store in full, so an answer never mixes
+// the two.
+func (api *filterAPI) readLogs(
+	ctx context.Context,
+	crit filters.FilterCriteria,
+	fromBlock, toBlock uint64,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	strict := logfilter.WithStrictTopicCount(ctx)
+	if floor := api.store.EarliestVersion(); api.history != nil && floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
+		return api.archiveLogs(strict, crit, fromBlock, toBlock, budget)
+	}
+	logs, err := api.store.FilterLogs(receiptContext(strict), fromBlock, toBlock, crit, budget)
+	if err != nil {
+		return nil, fmt.Errorf("filter logs: %w", err)
+	}
+	// The store clamps to the retention floor it sees at read time. A floor
+	// that rose since resolveLogRange means the answer covers less than asked.
+	if floor := api.store.EarliestVersion(); floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
+		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", errLogRangePruned, fromBlock, floor)
+	}
+	return logs, nil
+}
+
+// archiveLogs returns the logs in [fromBlock, toBlock] the archive holds that crit matches, charging each to budget.
+func (api *filterAPI) archiveLogs(
+	ctx context.Context,
+	crit filters.FilterCriteria,
+	fromBlock, toBlock uint64,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	var logs []*ethtypes.Log
+	// The budget's error is kept apart from the read's, so the caller sees the budget's message as the local
+	// store reports it.
+	var budgetErr error
+	err := api.history.FilterLogs(ctx, fromBlock, toBlock, crit, func(lg *ethtypes.Log) error {
+		if !logfilter.MatchLogForQuery(ctx, lg, crit) {
+			return nil
+		}
+		if err := budget.Reserve(lg); err != nil {
+			budgetErr = err
+			return err
+		}
+		logs = append(logs, lg)
+		return nil
+	})
+	if budgetErr != nil {
+		return nil, fmt.Errorf("filter logs: %w", budgetErr)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("filter logs from the archive: %w", err)
+	}
+	return logs, nil
+}
+
+// logIndexedRange returns the inclusive range eth_getLogs answers for. It starts at the archive's first block when
+// the archive holds blocks below the local retention floor, and ends at the lower of the committed head and the
+// last block the store indexed.
+func (api *filterAPI) logIndexedRange(ctx context.Context) (uint64, uint64) {
+	earliest, latest := indexedRange(ctx, api.backend, api.store)
+	if api.history == nil || api.store.EarliestVersion() <= 0 {
+		return earliest, latest
+	}
+	if first, ok := api.archiveFirstBlock(ctx); ok && first < earliest {
+		earliest = first
+	}
+	return earliest, latest
+}
+
+// archiveFirstBlock returns the archive's first block and whether it is known. A block that was read is kept; a
+// failed or empty read is not repeated until archiveFloorRetryDelay has passed.
+func (api *filterAPI) archiveFirstBlock(ctx context.Context) (uint64, bool) {
+	if first := api.archiveFirst.Load(); first != 0 {
+		return first, true
+	}
+	if time.Now().UnixNano() < api.archiveRetryAt.Load() {
+		return 0, false
+	}
+	readCtx, cancel := context.WithTimeout(ctx, archiveFloorTimeout)
+	defer cancel()
+	first, err := api.history.FirstBlock(readCtx)
+	if err != nil || first == 0 {
+		api.archiveRetryAt.Store(time.Now().Add(archiveFloorRetryDelay).UnixNano())
+		return 0, false
+	}
+	api.archiveFirst.Store(first)
+	return first, true
 }
 
 // resolveLogRange turns crit into an inclusive [fromBlock, toBlock] height
@@ -111,11 +212,11 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 			return 0, 0, errUnknownBlock
 		}
 		height := uint64(block.Height)
-		earliest, latest := indexedRange(ctx, api.backend, api.store)
+		earliest, latest := api.logIndexedRange(ctx)
 		return height, height, checkIndexed(height, height, earliest, latest)
 	}
 
-	earliest, latest := indexedRange(ctx, api.backend, api.store)
+	earliest, latest := api.logIndexedRange(ctx)
 	fromBlock, err := resolveLogBound(crit.FromBlock, earliest, latest)
 	if err != nil {
 		return 0, 0, err
@@ -170,12 +271,16 @@ func resolveLogBound(bound *big.Int, earliest, latest uint64) (uint64, error) {
 	return bound.Uint64(), nil
 }
 
-// normalizeLogs sets each log's BlockHash from the finalized block and orders logs by block and index.
+// normalizeLogs fills the BlockHash the store left zero, from the finalized block, and orders logs by block and
+// index. A log that already names its block keeps it, as an archived log does.
 func (api *filterAPI) normalizeLogs(ctx context.Context, logs []*ethtypes.Log) error {
 	blockHashes := make(map[uint64]common.Hash)
 	for _, lg := range logs {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if lg.BlockHash != (common.Hash{}) {
+			continue
 		}
 		blockHash, ok := blockHashes[lg.BlockNumber]
 		if !ok {

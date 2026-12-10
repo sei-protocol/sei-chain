@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -396,6 +398,118 @@ func (r *Reader) readTransactionLogs(ctx context.Context, receipt *ethtypes.Rece
 		return nil, fmt.Errorf("read the logs of archived transaction %d of block %d: %w", receipt.TransactionIndex, number, err)
 	}
 	return logs, nil
+}
+
+// filterLogsTimeout bounds one FilterLogs call, which scans a range of blocks rather than looking up a row.
+const filterLogsTimeout = 10 * time.Second
+
+// logsInRangeQuery returns the committed logs of blocks {from} through {to} that the filter parameters admit, in
+// block, transaction and log order. Each address and topic parameter is a comma-separated list of hex values, and
+// an empty one leaves its position unconstrained. {ntopics} is the filter's topic-position count, and a log must
+// have at least that many topics, as go-ethereum's filter requires.
+const logsInRangeQuery = `SELECT block_number, transaction_index, log_index, block_hash, transaction_hash, address, topics, data
+FROM ` + tableLogs + `
+WHERE block_number BETWEEN {from:UInt64} AND {to:UInt64}
+  AND block_number <= {head:UInt64}
+  AND length(topics) >= {ntopics:UInt64}
+  AND (empty({addrs:String}) OR has(arrayMap(a -> toFixedString(unhex(a), 20), splitByChar(',', {addrs:String})), address))
+  AND (empty({t0:String}) OR has(arrayMap(t -> toFixedString(unhex(t), 32), splitByChar(',', {t0:String})), topics[1]))
+  AND (empty({t1:String}) OR has(arrayMap(t -> toFixedString(unhex(t), 32), splitByChar(',', {t1:String})), topics[2]))
+  AND (empty({t2:String}) OR has(arrayMap(t -> toFixedString(unhex(t), 32), splitByChar(',', {t2:String})), topics[3]))
+  AND (empty({t3:String}) OR has(arrayMap(t -> toFixedString(unhex(t), 32), splitByChar(',', {t3:String})), topics[4]))
+ORDER BY block_number, transaction_index, log_index`
+
+// FirstBlock returns the archive's first block, or 0 when it has recorded no start.
+func (r *Reader) FirstBlock(ctx context.Context) (uint64, error) { return r.firstBlock(ctx) }
+
+// FilterLogs calls yield with each committed log in blocks fromBlock through toBlock whose address and topic
+// positions crit names. It stops and returns the error yield returns.
+func (r *Reader) FilterLogs(ctx context.Context, fromBlock, toBlock uint64, crit filters.FilterCriteria, yield func(*ethtypes.Log) error) error {
+	ctx, cancel := context.WithTimeout(ctx, filterLogsTimeout)
+	defer cancel()
+	var (
+		number    proto.ColUInt64
+		txIndex   proto.ColUInt32
+		logIndex  proto.ColUInt32
+		blockHash = fixedString(32)
+		txHash    = fixedString(32)
+		address   = fixedString(20)
+		topics    = proto.NewArray[[32]byte](new(proto.ColFixedStr32))
+		data      proto.ColStr
+		yieldErr  error
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:       logsInRangeQuery,
+		Parameters: ch.Parameters(logFilterParameters(fromBlock, toBlock, r.head.Load(), crit)),
+		Result: proto.Results{
+			{Name: "block_number", Data: &number},
+			{Name: "transaction_index", Data: &txIndex},
+			{Name: "log_index", Data: &logIndex},
+			{Name: "block_hash", Data: blockHash},
+			{Name: "transaction_hash", Data: txHash},
+			{Name: "address", Data: address},
+			{Name: "topics", Data: topics},
+			{Name: "data", Data: &data},
+		},
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range number {
+				var logTopics []common.Hash
+				for _, topic := range topics.Row(i) {
+					logTopics = append(logTopics, topic)
+				}
+				lg := &ethtypes.Log{
+					Address: common.BytesToAddress(address.Row(i)),
+					Topics:  logTopics,
+					// The column reuses its buffer for the next block of rows.
+					Data:        append([]byte(nil), data.RowBytes(i)...),
+					BlockNumber: number[i],
+					BlockHash:   common.BytesToHash(blockHash.Row(i)),
+					TxHash:      common.BytesToHash(txHash.Row(i)),
+					TxIndex:     uint(txIndex[i]),
+					Index:       uint(logIndex[i]),
+				}
+				if yieldErr = yield(lg); yieldErr != nil {
+					return yieldErr
+				}
+			}
+			return nil
+		},
+	})
+	// yield's error is returned as it is, so the caller can tell its own failure from a failed read.
+	if yieldErr != nil {
+		return yieldErr
+	}
+	if err != nil {
+		return fmt.Errorf("read the logs of archived blocks %d through %d: %w", fromBlock, toBlock, err)
+	}
+	return nil
+}
+
+// logFilterParameters returns the parameters of logsInRangeQuery for crit over blocks from through to, read at head.
+// Each address and topic position is a comma-separated list of hex values, so the values never enter the SQL text.
+func logFilterParameters(from, to, head uint64, crit filters.FilterCriteria) map[string]any {
+	addrs := make([]string, 0, len(crit.Addresses))
+	for _, addr := range crit.Addresses {
+		addrs = append(addrs, hex.EncodeToString(addr[:]))
+	}
+	params := map[string]any{
+		"from":    from,
+		"to":      to,
+		"head":    head,
+		"ntopics": uint64(len(crit.Topics)),
+		"addrs":   strings.Join(addrs, ","),
+	}
+	// logsInRangeQuery constrains the first four topic positions, the most a log holds.
+	for i, key := range [...]string{"t0", "t1", "t2", "t3"} {
+		var topics []string
+		if i < len(crit.Topics) {
+			for _, topic := range crit.Topics[i] {
+				topics = append(topics, hex.EncodeToString(topic[:]))
+			}
+		}
+		params[key] = strings.Join(topics, ",")
+	}
+	return params
 }
 
 // BlockByNumber returns the committed block numbered number, or archive.ErrNotFound when there is none. It gives
