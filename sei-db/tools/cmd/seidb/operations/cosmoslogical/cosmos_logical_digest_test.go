@@ -616,6 +616,43 @@ func TestChangelogModeRefusesAModuleAnUpgradeAddsAboveTheSnapshot(t *testing.T) 
 	require.Equal(t, replay.Modules[:1], requireDigest(t, onlyBank).Modules, "a module the upgrade does not touch still reads")
 }
 
+// TestChangelogModeOmitsATreeAnUpgradeDeletesAboveTheSnapshot requires changelog mode to agree
+// with replay mode on a store that an upgrade deletes above the snapshot.
+func TestChangelogModeOmitsATreeAnUpgradeDeletesAboveTheSnapshot(t *testing.T) {
+	const deleted = "authz"
+	require.NotContains(t, cosmosModules(), deleted)
+	home := t.TempDir()
+	store := memiavl.NewCommitStore(home, testMemiavlConfig())
+	store.Initialize([]string{keys.BankStoreKey, keys.EVMStoreKey, deleted})
+	_, err := store.LoadVersion(0, false)
+	require.NoError(t, err)
+	require.NoError(t, store.ApplyChangeSets([]*proto.NamedChangeSet{
+		{Name: keys.BankStoreKey, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: []byte("a"), Value: []byte("1")}}}},
+		{Name: deleted, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: []byte("g"), Value: []byte("1")}}}},
+	}))
+	_, err = store.Commit(1)
+	require.NoError(t, err)
+	require.NoError(t, store.GetDB().RewriteSnapshot(context.Background()))
+	require.NoError(t, store.ApplyUpgrades([]*proto.TreeNameUpgrade{{Name: deleted, Delete: true}}))
+	_, err = store.Commit(2)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	dir := utils.GetCosmosSCStorePath(home)
+
+	flags := func(mode string, height int64) map[string]string {
+		return map[string]string{"backend": backendMemiavl, "db-dir": dir,
+			"height": strconv.FormatInt(height, 10), "memiavl-open-mode": mode}
+	}
+	before, err := runDigest(t, flags(openModeChangelog, 1))
+	require.ErrorContains(t, err, "integrity check failed")
+	require.Equal(t, []string{deleted}, before.Integrity.UnexpectedMemiavlTrees)
+	replay := requireDigest(t, flags(openModeReplay, 2))
+	require.Empty(t, replay.Integrity.UnexpectedMemiavlTrees)
+	changelog := requireDigest(t, flags(openModeChangelog, 2))
+	require.Equal(t, replay.Integrity, changelog.Integrity)
+	require.Equal(t, replay.Final, changelog.Final)
+}
+
 // TestCosmosBoundaryRefusesANodeInMigrateEVM requires the composite backend to refuse a node whose
 // boundary is the EVM migration's.
 func TestCosmosBoundaryRefusesANodeInMigrateEVM(t *testing.T) {

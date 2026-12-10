@@ -282,4 +282,48 @@ func TestReplayTreesChangelogRefusesAnUpgradeOfAnyTree(t *testing.T) {
 	require.ErrorContains(t, err, `changelog version 2 upgrades tree "evm"`)
 }
 
+// TestReplayTreesChangelogUpgradesMatchOpenDB requires the snapshot trees with the upgrades a
+// replay returns applied to name the trees that OpenDB loads.
+func TestReplayTreesChangelogUpgradesMatchOpenDB(t *testing.T) {
+	dir := t.TempDir()
+	db := openChangelogRangeDB(t, dir, changelogRangeOtherTree, "a", "b", "c")
+	commitChangelogRangeBlock(t, db)
+	require.NoError(t, db.RewriteSnapshot(context.Background()))
+	require.NoError(t, db.ApplyUpgrades([]*proto.TreeNameUpgrade{{Name: "a", Delete: true}, {Name: "d", RenameFrom: "b"}}))
+	commitChangelogRangeBlock(t, db)
+	require.NoError(t, db.ApplyUpgrades([]*proto.TreeNameUpgrade{{Name: "e"}, {Name: "b", RenameFrom: "c"}}))
+	commitChangelogRangeBlock(t, db)
+	require.NoError(t, db.Close())
+
+	snapshotTrees := []string{"a", "b", "c", changelogRangeOtherTree}
+	for _, target := range []int64{1, 2, 3} {
+		r, err := ReplayTreesChangelog(dir, target, []string{changelogRangeOtherTree},
+			func(int64, string, proto.ChangeSet) error { return nil })
+		require.NoError(t, err, "target %d", target)
+		got, err := UpgradeTreeNames(snapshotTrees, r.Upgrades)
+		require.NoError(t, err, "target %d", target)
+
+		opened, err := OpenDB(target, Options{Dir: dir, ReadOnly: true, NoChangelogRepair: true})
+		require.NoError(t, err, "target %d", target)
+		var want []string
+		for _, tree := range opened.Trees() {
+			want = append(want, tree.Name)
+		}
+		require.NoError(t, opened.Close())
+		require.Equal(t, want, got, "target %d", target)
+	}
+}
+
+func TestUpgradeTreeNamesRefusesWhatOpenDBRefuses(t *testing.T) {
+	for name, upgrade := range map[string]*proto.TreeNameUpgrade{
+		"delete absent": {Name: "x", Delete: true},
+		"rename absent": {Name: "y", RenameFrom: "x"},
+		"add present":   {Name: "a"},
+		"rename onto":   {Name: "a", RenameFrom: "b"},
+	} {
+		_, err := UpgradeTreeNames([]string{"a", "b"}, []*proto.TreeNameUpgrade{upgrade})
+		require.Error(t, err, name)
+	}
+}
+
 func nopChangeSet(int64, proto.ChangeSet) error { return nil }

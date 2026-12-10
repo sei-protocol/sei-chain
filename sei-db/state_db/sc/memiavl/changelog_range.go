@@ -24,6 +24,40 @@ type TreeChangelogRange struct {
 	StartVersion int64
 	// Version is the version the replay reaches. It is SnapshotVersion when nothing is replayed.
 	Version int64
+	// Upgrades are the upgrades of other trees in the replayed versions, in changelog order.
+	Upgrades []*proto.TreeNameUpgrade
+}
+
+// UpgradeTreeNames returns names with upgrades applied in order the way OpenDB applies them,
+// ordered by name. It refuses an upgrade that deletes or renames an absent tree, and a result that
+// names a tree twice.
+func UpgradeTreeNames(names []string, upgrades []*proto.TreeNameUpgrade) ([]string, error) {
+	result := slices.Clone(names)
+	for _, upgrade := range upgrades {
+		switch {
+		case upgrade.Delete:
+			i := slices.Index(result, upgrade.Name)
+			if i < 0 {
+				return nil, fmt.Errorf("unknown tree name %s", upgrade.Name)
+			}
+			result = slices.Delete(result, i, i+1)
+		case upgrade.RenameFrom != "":
+			i := slices.Index(result, upgrade.RenameFrom)
+			if i < 0 {
+				return nil, fmt.Errorf("unknown tree name %s", upgrade.RenameFrom)
+			}
+			result[i] = upgrade.Name
+		default:
+			result = append(result, upgrade.Name)
+		}
+	}
+	slices.Sort(result)
+	for i := 1; i < len(result); i++ {
+		if result[i] == result[i-1] {
+			return nil, fmt.Errorf("memiavl tree name conflicts: %s", result[i])
+		}
+	}
+	return result, nil
 }
 
 // ErrSnapshotPruned reports that a snapshot a reader selected was pruned before the reader
@@ -119,10 +153,12 @@ func replayTreeChangelogFrom(
 	if endVersion < r.StartVersion {
 		return r, nil
 	}
-	if err := replayTreeChangeSets(stream, span, r.StartVersion, endVersion, treeNames, fn); err != nil {
+	upgrades, err := replayTreeChangeSets(stream, span, r.StartVersion, endVersion, treeNames, fn)
+	if err != nil {
 		return TreeChangelogRange{}, err
 	}
 	r.Version = endVersion
+	r.Upgrades = upgrades
 	return r, nil
 }
 
@@ -206,18 +242,19 @@ func (s changelogSpan) String() string {
 }
 
 // replayTreeChangeSets passes the changesets of treeNames in versions startVersion to endVersion
-// to fn. It refuses an entry whose version does not match its index, and an upgrade of a tree in
-// treeNames.
+// to fn, and returns the upgrades of the other trees in those versions. It refuses an entry whose
+// version does not match its index, and an upgrade of a tree in treeNames.
 func replayTreeChangeSets(
 	stream wal.ChangelogWAL,
 	span changelogSpan,
 	startVersion, endVersion int64,
 	treeNames []string,
 	fn func(version int64, treeName string, changeSet proto.ChangeSet) error,
-) error {
+) ([]*proto.TreeNameUpgrade, error) {
 	// #nosec G115 -- replayEnd placed both versions inside the span, so both indexes are positive
 	startIndex, endIndex := uint64(startVersion-span.delta), uint64(endVersion-span.delta)
-	return stream.Replay(startIndex, endIndex, func(index uint64, entry proto.ChangelogEntry) error {
+	var upgrades []*proto.TreeNameUpgrade
+	err := stream.Replay(startIndex, endIndex, func(index uint64, entry proto.ChangelogEntry) error {
 		// #nosec G115 -- changelog indexes are far below MaxInt64
 		if want := int64(index) + span.delta; entry.Version != want {
 			return fmt.Errorf("changelog entry at index %d has version %d, want %d", index, entry.Version, want)
@@ -230,6 +267,7 @@ func replayTreeChangeSets(
 				}
 			}
 		}
+		upgrades = append(upgrades, entry.Upgrades...)
 		for _, cs := range entry.Changesets {
 			if !slices.Contains(treeNames, cs.Name) {
 				continue
@@ -240,4 +278,8 @@ func replayTreeChangeSets(
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return upgrades, nil
 }

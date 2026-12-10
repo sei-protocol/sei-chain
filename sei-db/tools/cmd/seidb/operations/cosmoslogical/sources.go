@@ -86,10 +86,11 @@ func openMemiavlSnapshotSource(dbDir string, height int64, modules []string) (*m
 	}, nil
 }
 
-// openMemiavlChangelogSource reads the newest snapshot at or below height merged with the
-// changelog writes above it up to height. It holds the changelog writes of every selected module
-// in memory, keeps reading the snapshot after the node prunes it, and refuses a selected module
-// that an upgrade adds, deletes, or renames above the snapshot.
+// openMemiavlChangelogSource reads the newest snapshot at or below height with the changelog above
+// it up to height applied: the writes to every selected module, and the upgrades that add, delete,
+// or rename the other trees. It holds the changelog writes in memory, keeps reading the snapshot
+// after the node prunes it, and refuses a selected module that an upgrade adds, deletes, or
+// renames above the snapshot.
 func openMemiavlChangelogSource(dbDir string, height int64, modules []string) (*memiavlSource, error) {
 	src, err := openMemiavlChangelogSourceOnce(dbDir, height, modules)
 	if !errors.Is(err, memiavl.ErrSnapshotPruned) {
@@ -105,11 +106,15 @@ func openMemiavlChangelogSourceOnce(dbDir string, height int64, modules []string
 	if err != nil {
 		return nil, err
 	}
-	trees, err := listSnapshotTrees(r.SnapshotDir)
+	snapshotTrees, err := listSnapshotTrees(r.SnapshotDir)
 	if err != nil {
 		return nil, memiavl.SnapshotPrunedError(r.SnapshotDir, err)
 	}
-	kvs, err := openSnapshotKVs(r.SnapshotDir, trees, modules)
+	trees, err := memiavl.UpgradeTreeNames(snapshotTrees, r.Upgrades)
+	if err != nil {
+		return nil, fmt.Errorf("apply the changelog tree upgrades above %s: %w", r.SnapshotDir, err)
+	}
+	kvs, err := openSnapshotKVs(r.SnapshotDir, snapshotTrees, modules)
 	if err != nil {
 		return nil, err
 	}
