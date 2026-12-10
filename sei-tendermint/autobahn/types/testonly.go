@@ -18,10 +18,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// testViewTimeout is the genesis view timeout. The accepted range is
-// [NextTimestamp(), NextTimestamp() + (view number + 1) * testViewTimeout].
-const testViewTimeout = 1500 * time.Millisecond
-
 // BuildPrepareQC builds a PrepareQC over proposal signed by keys.
 func BuildPrepareQC(keys []SecretKey, proposal *Proposal) *PrepareQC {
 	vote := NewPrepareVote(proposal)
@@ -53,7 +49,7 @@ func BuildCommitQC(
 			break
 		}
 	}
-	proposal := utils.OrPanic1(NewProposal(leaderKey, vs, vs.ClampTimestamp(time.Now(), testViewTimeout), laneQCs))
+	proposal := utils.OrPanic1(NewProposal(leaderKey, vs, vs.ClampTimestamp(time.Now()), laneQCs))
 	votes := make([]*Signed[*CommitVote], 0, len(keys))
 	prepareQC := BuildPrepareQC(keys, proposal.Proposal().Msg())
 	for _, k := range keys {
@@ -198,12 +194,12 @@ func GenLaneHeight(rng utils.Rng) LaneHeight {
 	return LaneHeight(rng.Uint64())
 }
 
-// GenLaneRangeFor generates a random LaneRange that starts at 0 and whose lane ID is drawn from c.
-func GenLaneRangeFor(rng utils.Rng, c *Committee) *LaneRange {
-	lanes := c.Lanes()
+// GenLaneRangeFor generates a random LaneRange starting at 0 within ep's committee and lane overload.
+func GenLaneRangeFor(rng utils.Rng, ep *Epoch) *LaneRange {
+	lanes := ep.Committee().Lanes()
 	lane := lanes.At(rng.Intn(lanes.Len()))
 	first := LaneHeight(0)
-	length := rng.Uint64() % (MaxLaneRangeInProposal + 1)
+	length := rng.Uint64() % (ep.Params().LaneRangeCap() + 1)
 	if length == 0 {
 		return NewLaneRange(lane, first, utils.None[*LaneBlockHeader]())
 	}
@@ -220,7 +216,7 @@ func GenLaneRangeFor(rng utils.Rng, c *Committee) *LaneRange {
 func GenLaneRange(rng utils.Rng) *LaneRange {
 	lane := GenLaneID(rng)
 	first := GenLaneHeight(rng)
-	length := rng.Uint64() % (MaxLaneRangeInProposal + 1)
+	length := rng.Uint64() % (DefaultEpochParams().LaneRangeCap() + 1)
 	if length == 0 {
 		return NewLaneRange(lane, first, utils.None[*LaneBlockHeader]())
 	}
@@ -339,15 +335,21 @@ func GenEpochIndex(rng utils.Rng) EpochIndex {
 	return EpochIndex(rng.Uint64() % 100)
 }
 
+// TestEpochParams returns default epoch parameters with the given epoch length.
+func TestEpochParams(length RoadHeight) *EpochParams {
+	params := DefaultEpochParams().ToBuilder()
+	params.EpochLength = length
+	return utils.OrPanic1(params.Build())
+}
+
 // GenEpochWithCommittee returns a random Epoch wrapping committee.
 // epochIndex and Roads.First are randomized so that tests
 // exercise epoch-binding checks rather than silently passing on zero values.
 func GenEpochWithCommittee(rng utils.Rng, committee *Committee) *Epoch {
 	first := RoadHeight(rng.Uint64() % 1000)
-	return NewEpoch(
-		GenEpochIndex(rng),
-		RoadRange{First: first, Next: first + RoadHeight(rng.Uint64()%10000) + 10},
-		committee)
+	index := GenEpochIndex(rng)
+	length := RoadHeight(rng.Uint64()%10000) + 10
+	return NewEpoch(index, first, committee, TestEpochParams(length))
 }
 
 // CommitQCAt creates a CommitQC at ep.RoadRange().First, signed by all keys.
@@ -432,9 +434,8 @@ func proposalAtBlocks(ep *Epoch, view View, n int, parent utils.Option[*CommitQC
 // QCs against a known Epoch.
 func GenProposalForEpoch(rng utils.Rng, ep *Epoch, view View) *Proposal {
 	view.EpochIndex = ep.EpochIndex()
-	c := ep.Committee()
 	// The lane ranges start at 0, so they continue from an empty parent.
-	laneRanges := rng.GenSlice(func(rng utils.Rng) *LaneRange { return GenLaneRangeFor(rng, c) })
+	laneRanges := rng.GenSlice(func(rng utils.Rng) *LaneRange { return GenLaneRangeFor(rng, ep) })
 	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), utils.GenTimestamp(rng), laneRanges)}
 }
 

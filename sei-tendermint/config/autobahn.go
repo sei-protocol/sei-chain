@@ -217,9 +217,10 @@ func (p EVMGovernanceParams) Gov() (gov.Params, error) {
 // AutobahnFileConfig is the JSON structure of the autobahn config file.
 type AutobahnFileConfig struct {
 	// EVMRPC is this validator's advertised WebSocket RPC endpoint. Fullnodes omit it.
-	EVMRPC         utils.Option[URL]   `json:"evmrpc,omitzero"`
-	Validators     []AutobahnValidator `json:"validators"`
-	MaxTxsPerBlock uint64              `json:"max_txs_per_block"`
+	EVMRPC     utils.Option[URL]   `json:"evmrpc,omitzero"`
+	Validators []AutobahnValidator `json:"validators"`
+	// Deprecated: use epoch params max_txs. This field is ignored.
+	MaxTxsPerBlock uint64 `json:"max_txs_per_block,omitempty"`
 	// PersistentStateDir is the on-disk root for Autobahn's durable state
 	// (Giga storage, BlockDB, hashvault, epoch snapshots, and the validator's
 	// consensus persister, each in a subdirectory). A relative path is
@@ -337,9 +338,6 @@ func (fc *AutobahnFileConfig) Validate() error {
 		if err := utils.CheckRPCURL(*endpoint.URL); err != nil {
 			return fmt.Errorf("evmrpc: %w", err)
 		}
-	}
-	if fc.MaxTxsPerBlock == 0 {
-		return errors.New("max_txs_per_block must be > 0")
 	}
 	if fc.DialInterval <= 0 {
 		return errors.New("dial_interval must be > 0")
