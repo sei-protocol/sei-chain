@@ -3,6 +3,7 @@ package p2p
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -273,19 +274,42 @@ func TestHandshakeAcceptsExpectedNodeKey(t *testing.T) {
 	require.Equal(t, dialer.Public(), got[0].msg.NodeAuth.Key())
 }
 
+func TestHandshakeSkipsInvalidPexAddrs(t *testing.T) {
+	for _, hostnameLen := range []int{254, 265} {
+		t.Run(fmt.Sprint(hostnameLen), func(t *testing.T) {
+			rng := utils.TestRng()
+			valid := makeAddr(rng)
+			invalid := valid
+			invalid.HostPort.Hostname = strings.Repeat("h", hostnameLen)
+			require.LessOrEqual(t, len(invalid.String()), 320)
+			got := handshakePairIn(t, [2]handshakeSpec{
+				{NodeKey: makeKey(rng)},
+				{NodeKey: makeKey(rng), PexAddrs: []NodeAddress{invalid, valid, invalid}},
+			})
+			require.Equal(t, []NodeAddress{valid}, got[0].msg.PexAddrs)
+		})
+	}
+}
+
 // A dialer that expects a validator is refused by a node that does not serve as that validator, even when
 // the node key it expects is the node's own.
 func TestHandshakeRefusesUnexpectedValidator(t *testing.T) {
-	rng := utils.TestRng()
-	nodeKey := makeKey(rng)
-	dialer := makeKey(rng)
-	validatorKey := atypes.GenSecretKey(rng)
-	other := atypes.GenSecretKey(rng)
-	for name, reached := range map[string]utils.Option[gigaHandshakeSpec]{
-		"other validator": utils.Some(gigaHandshakeSpec{ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
-		"not a validator": utils.None[gigaHandshakeSpec](),
+	for _, tc := range []struct {
+		name            string
+		servesValidator bool
+	}{
+		{"other validator", true},
+		{"not a validator", false},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			rng := utils.TestRng()
+			nodeKey := makeKey(rng)
+			dialer := makeKey(rng)
+			other := atypes.GenSecretKey(rng)
+			reached := utils.None[gigaHandshakeSpec]()
+			if tc.servesValidator {
+				reached = utils.Some(gigaHandshakeSpec{ValidatorKey: utils.Some(atypes.GenSecretKey(rng)), EVMRPC: testEVMRPCURL()})
+			}
 			err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 				_, err := handshakePair(ctx, s, [2]handshakeSpec{
 					{NodeKey: nodeKey, Giga: reached},
@@ -296,7 +320,7 @@ func TestHandshakeRefusesUnexpectedValidator(t *testing.T) {
 				})
 				return err
 			})
-			require.Error(t, err)
+			require.ErrorIs(t, err, errUnexpectedValidator)
 		})
 	}
 }

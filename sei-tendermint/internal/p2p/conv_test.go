@@ -2,6 +2,8 @@ package p2p
 
 import (
 	"crypto/ed25519"
+	"slices"
+	"strings"
 	"testing"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -113,6 +115,29 @@ func TestHandshakeMsgConvRejectsInvalidNodeSignature(t *testing.T) {
 		_, err := handshakeMsgConv.Decode(raw)
 		require.Error(t, err)
 	}
+}
+
+func TestHandshakeMsgConvRejectsInvalidSelfAddr(t *testing.T) {
+	rng := utils.TestRng()
+	key := makeKey(rng)
+	self := makeAddrFor(rng, tmtypes.NodeIDFromPubKey(key.Public()))
+	self.HostPort.Hostname = strings.Repeat("h", 254)
+	msg := &handshakeMsg{
+		NodeAuth: atypes.SignNodeChallenge(key, atypes.GetChallenge(rng).SessionKey),
+		SelfAddr: utils.Some(self),
+	}
+	_, err := handshakeMsgConv.Decode(handshakeMsgConv.Encode(msg))
+	require.Error(t, err)
+}
+
+func TestHandshakeMsgConvRejectsTooManyPexAddrs(t *testing.T) {
+	rng := utils.TestRng()
+	msg := &handshakeMsg{NodeAuth: atypes.SignNodeChallenge(makeKey(rng), atypes.GetChallenge(rng).SessionKey)}
+	raw := handshakeMsgConv.Encode(msg)
+	// Invalid entries still count towards the message's address budget.
+	raw.PexAddrs = slices.Repeat([]string{"invalid"}, MaxPexAddrs+1)
+	_, err := handshakeMsgConv.Decode(raw)
+	require.Error(t, err)
 }
 
 func TestNodePublicKeyFromString(t *testing.T) {

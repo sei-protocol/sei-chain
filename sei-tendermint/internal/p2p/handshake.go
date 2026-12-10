@@ -23,6 +23,7 @@ const handshakeMsgMaxSize = 1024 * 1024
 var (
 	errMissingValidatorAuth   = errors.New("missing validator_auth")
 	errMissingExpectedNodeKey = errors.New("gigaHandshake.ExpectedNodeKey missing")
+	errUnexpectedValidator    = errors.New("unexpected validator")
 )
 
 func init() {
@@ -75,7 +76,7 @@ func checkExpectedValidator(giga gigaHandshake, self utils.Option[atypes.PublicK
 		return nil
 	}
 	if got, ok := self.Get(); !ok || got != want {
-		return fmt.Errorf("gigaHandshake.ExpectedValidator = %v, this node is not that validator", want)
+		return fmt.Errorf("gigaHandshake.ExpectedValidator = %v, this node is not that validator: %w", want, errUnexpectedValidator)
 	}
 	return nil
 }
@@ -165,9 +166,6 @@ func handshake(
 					return nil, fmt.Errorf("handshakeMsg.auth: %w", err)
 				}
 			}
-		}
-		if len(msg.PexAddrs) > MaxPexAddrs {
-			return nil, fmt.Errorf("len(handshakeMsg.PexAddrs) = %v, want <= %v", len(msg.PexAddrs), MaxPexAddrs)
 		}
 		return &handshakedConn{conn: sc, msg: msg}, nil
 	})

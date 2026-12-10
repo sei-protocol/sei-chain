@@ -3,6 +3,8 @@ package pex
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,6 +38,34 @@ func TestReactorBasic(t *testing.T) {
 	t.Log("assert that when a mock node sends a request it receives a response")
 	testNet.sendRequest(t, 0, 1)
 	testNet.listenForResponse(ctx, t, 1, 0, shortWait)
+}
+
+func TestReactorSkipsInvalidAddresses(t *testing.T) {
+	for _, hostnameLen := range []int{254, 265} {
+		t.Run(fmt.Sprint(hostnameLen), func(t *testing.T) {
+			ctx := t.Context()
+			testNet := setupNetwork(t, testOptions{MockNodes: 1, TotalNodes: 2})
+			testNet.connectAll(t)
+			testNet.start(ctx, t)
+			senderID, receiverID := testNet.nodes[0], testNet.nodes[1]
+			receiver := testNet.network.Node(receiverID)
+			originalConn := receiver.WaitForConnAndGet(ctx, senderID)
+			target := testNet.network.MakeNode(t, p2p.TestNodeOptions{})
+			_, err := target.Router.OpenChannel(ChannelDescriptor())
+			require.NoError(t, err)
+			invalid := target.NodeAddress
+			invalid.HostPort.Hostname = strings.Repeat("h", hostnameLen)
+			require.LessOrEqual(t, len(invalid.String()), 320)
+			testNet.pexChannels[senderID].Send(wrap(&pb.PexResponse{Addresses: []*pb.PexAddress{
+				{Url: invalid.String()},
+				{Url: target.NodeAddress.String()},
+				{},
+				{Url: "invalid"},
+			}}), receiverID)
+			require.NoError(t, receiver.WaitForConn(ctx, target.NodeID, true))
+			require.Equal(t, originalConn, receiver.WaitForConnAndGet(ctx, senderID))
+		})
+	}
 }
 
 func TestReactorConnectFullNetwork(t *testing.T) {

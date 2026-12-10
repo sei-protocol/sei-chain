@@ -116,13 +116,9 @@ var handshakeMsgConv = protoutils.Conv[*handshakeMsg, *pb.HandshakeV2]{
 			}
 			selfAddr = utils.Some(addr)
 		}
-		pexAddrs := make([]NodeAddress, len(p.PexAddrs))
-		for i, addrString := range p.PexAddrs {
-			addr, err := ParseNodeAddress(addrString)
-			if err != nil {
-				return nil, fmt.Errorf("pex_addrs[%v]: %w", i, err)
-			}
-			pexAddrs[i] = addr
+		pexAddrs, err := ParsePexAddrs(p.PexAddrs)
+		if err != nil {
+			return nil, fmt.Errorf("pex_addrs: %w", err)
 		}
 		gigaMsg, err := gigaHandshakeConv.DecodeOpt(p.Giga)
 		if err != nil {

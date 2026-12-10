@@ -35,6 +35,28 @@ type NodeAddress struct {
 	HostPort tcp.HostPort
 }
 
+// ParsePexAddrs parses at most MaxPexAddrs addresses, skipping invalid entries.
+func ParsePexAddrs(raw []string) ([]NodeAddress, error) {
+	// Verify that the address list does not exceed the safety limit before filtering entries.
+	if len(raw) > MaxPexAddrs {
+		return nil, fmt.Errorf("too many PEX addresses (%d > %d)", len(raw), MaxPexAddrs)
+	}
+	addrs := make([]NodeAddress, 0, len(raw))
+	for _, value := range raw {
+		addr, err := ParseNodeAddress(value)
+		if err != nil {
+			// Older peers can advertise hostnames longer than 253 bytes that still fit
+			// the handshake wire limit. Skip those entries so valid addresses in the
+			// same batch are usable and the peer stays connected.
+			// TODO: Remove this tolerance when every supported peer version enforces
+			// the hostname limit before advertising PEX addresses, including cached ones.
+			continue
+		}
+		addrs = append(addrs, addr)
+	}
+	return addrs, nil
+}
+
 // ParseNodeAddress parses a node address URL into a NodeAddress, normalizing
 // and validating it.
 func ParseNodeAddress(urlString string) (NodeAddress, error) {

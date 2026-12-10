@@ -2,7 +2,6 @@ package types
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -63,8 +62,7 @@ func (nk NodeKey) SaveAs(filePath string) error {
 		return err
 	}
 	// Write pubkey in autobahn-compatible format alongside the key file.
-	// TODO: use atypes.NodePublicKey.String() directly to avoid duplicating the "node:" prefix.
-	pubKeyStr := fmt.Sprintf("node:%s", nk.PubKey())
+	pubKeyStr := atypes.NodeSecretKeyFromED25519(crypto.PrivKey(nk)).Public().String()
 	pubKeyPath := filepath.Join(filepath.Dir(filePath), "node_pubkey.txt")
 	return os.WriteFile(pubKeyPath, []byte(pubKeyStr), 0600)
 }
