@@ -155,6 +155,7 @@ func TestLookbackWindowOverridesAreIndependent(t *testing.T) {
 	require.Nil(t, cfg.Storage.BlockDBLookbackWindow)
 	require.Nil(t, cfg.Storage.StateWALLookbackWindow)
 	require.Nil(t, cfg.Storage.HistoricalStateLookbackWindow)
+	require.Nil(t, cfg.Storage.AppHashVaultLookbackWindow)
 	require.Equal(t, gigaconfig.DefaultConfig.Storage.LookbackWindow, cfg.Storage.LookbackWindow)
 }
 
@@ -266,6 +267,7 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		"giga.storage.receipt_db_lookback_window":       "100",
 		"giga.storage.state_wal_lookback_window":        "0",
 		"giga.storage.historical_state_lookback_window": "-1",
+		"giga.storage.app_hash_vault_lookback_window":   "300",
 	})
 	require.NoError(t, err)
 	want := gigaconfig.Config{
@@ -284,6 +286,7 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 			ReceiptDBLookbackWindow:       ptr(int64(100)),
 			StateWALLookbackWindow:        ptr(int64(0)),
 			HistoricalStateLookbackWindow: ptr(int64(-1)),
+			AppHashVaultLookbackWindow:    ptr(int64(300)),
 		},
 		Execution: gigaconfig.ExecutionConfig{
 			MinGasPrice:             7,
@@ -361,6 +364,7 @@ func TestReadConfigRejectsUnusableValues(t *testing.T) {
 		"receipt db lookback below -1":    {"giga.storage.receipt_db_lookback_window": "-2"},
 		"state wal lookback below -1":     {"giga.storage.state_wal_lookback_window": "-2"},
 		"historical lookback below -1":    {"giga.storage.historical_state_lookback_window": "-2"},
+		"vault lookback below -1":         {"giga.storage.app_hash_vault_lookback_window": "-2"},
 		"non-numeric receipt db lookback": {"giga.storage.receipt_db_lookback_window": "forever"},
 		"zero prune interval":             {"giga.storage.prune_interval": "0s"},
 		"negative occ workers":            {"giga.execution.occ_workers": "-1"},

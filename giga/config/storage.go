@@ -44,6 +44,8 @@ type StorageConfig struct {
 	// HistoricalStateLookbackWindow replaces LookbackWindow for the historical state store; nil keeps
 	// LookbackWindow.
 	HistoricalStateLookbackWindow *int64 `mapstructure:"historical_state_lookback_window"`
+	// AppHashVaultLookbackWindow replaces LookbackWindow for the app hash vault; nil keeps LookbackWindow.
+	AppHashVaultLookbackWindow *int64 `mapstructure:"app_hash_vault_lookback_window"`
 	// PruneInterval is how often the storage garbage collector runs.
 	PruneInterval time.Duration `mapstructure:"prune_interval"`
 	// CheckpointTimeInterval is the wall-clock gap between state-commit checkpoints.
@@ -72,6 +74,7 @@ const (
 	FlagStorageReceiptDBLookbackWindow       = "giga.storage.receipt_db_lookback_window"
 	FlagStorageStateWALLookbackWindow        = "giga.storage.state_wal_lookback_window"
 	FlagStorageHistoricalStateLookbackWindow = "giga.storage.historical_state_lookback_window"
+	FlagStorageAppHashVaultLookbackWindow    = "giga.storage.app_hash_vault_lookback_window"
 )
 
 // defaultStorageConfig returns the [giga.storage] defaults.
@@ -134,6 +137,11 @@ func (c *StorageConfig) read(opts AppOptions) error {
 			return fmt.Errorf("%s: %w", FlagStorageHistoricalStateLookbackWindow, err)
 		}
 	}
+	if v := opts.Get(FlagStorageAppHashVaultLookbackWindow); v != nil {
+		if c.AppHashVaultLookbackWindow, err = toInt64Ptr(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagStorageAppHashVaultLookbackWindow, err)
+		}
+	}
 	if v := opts.Get(FlagStoragePruneInterval); v != nil {
 		if c.PruneInterval, err = cast.ToDurationE(v); err != nil {
 			return fmt.Errorf("%s: %w", FlagStoragePruneInterval, err)
@@ -187,6 +195,10 @@ func (c StorageConfig) validate() error {
 		return fmt.Errorf("%s: must be >= 0, or -1 to keep all history, got %d",
 			FlagStorageHistoricalStateLookbackWindow, *w)
 	}
+	if w := c.AppHashVaultLookbackWindow; w != nil && *w < -1 {
+		return fmt.Errorf("%s: must be >= 0, or -1 to keep all history, got %d",
+			FlagStorageAppHashVaultLookbackWindow, *w)
+	}
 	if c.PruneInterval <= 0 {
 		return fmt.Errorf("%s: must be positive, got %s", FlagStoragePruneInterval, c.PruneInterval)
 	}
@@ -228,10 +240,11 @@ rollback_window = {{ .Giga.Storage.RollbackWindow }}
 # -1 keeps all history.
 lookback_window = {{ .Giga.Storage.LookbackWindow }}
 
-# block_db_lookback_window, receipt_db_lookback_window, state_wal_lookback_window and
-# historical_state_lookback_window each replace lookback_window for one store, and take the same
-# values. A store whose key is absent keeps lookback_window. The receipt store may not keep more
-# history than the block store, since a receipt is served only together with its block.
+# block_db_lookback_window, receipt_db_lookback_window, state_wal_lookback_window,
+# historical_state_lookback_window and app_hash_vault_lookback_window each replace lookback_window
+# for one store, and take the same values. A store whose key is absent keeps lookback_window. The
+# receipt store may not keep more history than the block store, since a receipt is served only
+# together with its block.
 {{- with .Giga.Storage.BlockDBLookbackWindow }}
 block_db_lookback_window = {{ . }}
 {{- end }}
@@ -243,6 +256,9 @@ state_wal_lookback_window = {{ . }}
 {{- end }}
 {{- with .Giga.Storage.HistoricalStateLookbackWindow }}
 historical_state_lookback_window = {{ . }}
+{{- end }}
+{{- with .Giga.Storage.AppHashVaultLookbackWindow }}
+app_hash_vault_lookback_window = {{ . }}
 {{- end }}
 
 # prune_interval is how often the storage garbage collector runs.
@@ -294,6 +310,7 @@ func (c StorageConfig) GigaStorageConfig(
 	storageConfig.PruningConfig.ReceiptDBLookbackWindow = optionFromPtr(c.ReceiptDBLookbackWindow)
 	storageConfig.PruningConfig.StateWALLookbackWindow = optionFromPtr(c.StateWALLookbackWindow)
 	storageConfig.PruningConfig.HistoricalStateLookbackWindow = optionFromPtr(c.HistoricalStateLookbackWindow)
+	storageConfig.PruningConfig.AppHashVaultLookbackWindow = optionFromPtr(c.AppHashVaultLookbackWindow)
 	storageConfig.PruningConfig.PruneInterval = c.PruneInterval
 	storageConfig.CheckpointConfig.TimeInterval = c.CheckpointTimeInterval
 	storageConfig.CheckpointConfig.BlockInterval = c.CheckpointBlockInterval

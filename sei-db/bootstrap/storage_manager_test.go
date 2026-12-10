@@ -326,6 +326,7 @@ func TestLookbackWindowOverridesReachTheirStores(t *testing.T) {
 		cfg.PruningConfig.ReceiptDBLookbackWindow = utils.Some[int64](2)
 		cfg.PruningConfig.StateWALLookbackWindow = utils.Some[int64](4)
 		cfg.PruningConfig.HistoricalStateLookbackWindow = utils.Some[int64](5)
+		cfg.PruningConfig.AppHashVaultLookbackWindow = utils.Some[int64](6)
 	})
 
 	windows := make(map[string]int64)
@@ -338,7 +339,7 @@ func TestLookbackWindowOverridesReachTheirStores(t *testing.T) {
 		"SS undo":      5,
 		"ReceiptDB":    2,
 		"BlockDB":      3,
-		"AppHashVault": 1,
+		"AppHashVault": 6,
 	}, windows)
 }
 

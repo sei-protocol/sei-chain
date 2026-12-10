@@ -523,14 +523,15 @@ func TestLookbackWindowFor(t *testing.T) {
 	cfg.ReceiptDBLookbackWindow = utils.Some[int64](2)
 	cfg.StateWALLookbackWindow = utils.Some[int64](0)
 	cfg.HistoricalStateLookbackWindow = utils.Some[int64](-1)
+	cfg.AppHashVaultLookbackWindow = utils.Some[int64](3)
 
 	for store, want := range map[string]int64{
 		controllertypes.BlockDBStoreName:         1,
 		controllertypes.ReceiptDBStoreName:       2,
 		controllertypes.StateWALStoreName:        0,
 		controllertypes.HistoricalStateStoreName: -1,
+		controllertypes.AppHashVaultStoreName:    3,
 		"FlatKV":                                 100,
-		"AppHashVault":                           100,
 	} {
 		require.Equalf(t, want, cfg.LookbackWindowFor(store), "%s lookback window", store)
 	}
@@ -550,6 +551,9 @@ func TestValidateLookbackWindowOverrides(t *testing.T) {
 		},
 		controllertypes.HistoricalStateStoreName: func(c *config.StorageGarbageCollectorConfig, w int64) {
 			c.HistoricalStateLookbackWindow = utils.Some(w)
+		},
+		controllertypes.AppHashVaultStoreName: func(c *config.StorageGarbageCollectorConfig, w int64) {
+			c.AppHashVaultLookbackWindow = utils.Some(w)
 		},
 	} {
 		for _, window := range []int64{-1, 0, 50_000} {

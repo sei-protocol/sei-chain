@@ -7,6 +7,7 @@ const (
 	ReceiptDBStoreName       = "ReceiptDB"
 	StateWALStoreName        = "StateWAL"
 	HistoricalStateStoreName = "SS undo"
+	AppHashVaultStoreName    = "AppHashVault"
 )
 
 // PrunableStore is a store whose old data may be dropped by the StorageGarbageCollector.

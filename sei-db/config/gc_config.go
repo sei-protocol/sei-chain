@@ -51,6 +51,9 @@ type StorageGarbageCollectorConfig struct {
 	// HistoricalStateLookbackWindow replaces LookbackWindow for the historical state store.
 	HistoricalStateLookbackWindow utils.Option[int64]
 
+	// AppHashVaultLookbackWindow replaces LookbackWindow for the app hash vault.
+	AppHashVaultLookbackWindow utils.Option[int64]
+
 	// PruneInterval is how often the collector runs a prune cycle. Must be > 0.
 	PruneInterval time.Duration
 }
@@ -99,5 +102,6 @@ func (c *StorageGarbageCollectorConfig) lookbackWindowOverrides() map[string]uti
 		controllertypes.ReceiptDBStoreName:       c.ReceiptDBLookbackWindow,
 		controllertypes.StateWALStoreName:        c.StateWALLookbackWindow,
 		controllertypes.HistoricalStateStoreName: c.HistoricalStateLookbackWindow,
+		controllertypes.AppHashVaultStoreName:    c.AppHashVaultLookbackWindow,
 	}
 }
