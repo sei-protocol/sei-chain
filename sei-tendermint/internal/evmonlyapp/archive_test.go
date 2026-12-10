@@ -115,7 +115,8 @@ func awaitArchive(t *testing.T, app *evmOnlyApplication, block uint64) {
 
 // A node serves the state after a block it no longer holds from the archive, as it served it after the block.
 func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
-	key := newEVMOnlyTestKey()
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	contract, slot := common.Address{0xc0}, common.Hash{0x02}
@@ -186,7 +187,8 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 // An account or slot that a block after height first sets holds after height, as the archive serves it, the
 // empty state the chain started with.
 func TestStateFirstSetAfterAPrunedHeightIsEmptyThere(t *testing.T) {
-	key := newEVMOnlyTestKey()
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	app := newArchivedTestApp(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender: {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
@@ -230,7 +232,8 @@ func TestStateFirstSetAfterAPrunedHeightIsEmptyThere(t *testing.T) {
 // An archive that starts after the chain's first block does not hold the state before that block. It serves
 // what no block it holds changed from this node's state after its newest block.
 func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
-	key := newEVMOnlyTestKey()
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	contract, slot, funded := common.Address{0xc0}, common.Hash{0x02}, common.Address{0xf0}
 	archiveConfig := emptyArchiveTestConfig(t)
@@ -287,7 +290,8 @@ func TestArchiveReadErrors(t *testing.T) {
 
 // The archive serves the receipts and stats of a block the node no longer holds as the node served them before.
 func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
-	key := newEVMOnlyTestKey()
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	app := newArchivedTestApp(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
@@ -310,7 +314,6 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.NoError(t, local.Flush())
 	ctx := sdk.Context{}.WithContext(t.Context())
 	want := make([]*evmtypes.Receipt, len(txs))
-	var err error
 	for i, raw := range txs {
 		want[i], err = local.GetReceipt(ctx, raw.Hash())
 		require.NoError(t, err, "transaction %d", i)
