@@ -17,6 +17,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -336,12 +337,28 @@ func TestGetLogsSurfacesStoreAndBlockErrors(t *testing.T) {
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(5)})
 	require.ErrorIs(t, err, boom)
 
-	api = &filterAPI{backend: filterFixtureBackend(t, 9), store: stubReceiptStore{
+	api = &filterAPI{backend: filterFixtureBackend(t, 9), store: logFailingStore{
 		GigaReceiptStore: filterFixtureStore(t),
-		get:              func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) { return nil, boom },
+		err:              boom,
 	}}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(5)})
 	require.ErrorIs(t, err, boom)
+}
+
+// logFailingStore fails every FilterLogs with err.
+type logFailingStore struct {
+	receiptdb.GigaReceiptStore
+	err error
+}
+
+func (s logFailingStore) FilterLogs(
+	sdk.Context,
+	uint64,
+	uint64,
+	filters.FilterCriteria,
+	*logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	return nil, s.err
 }
 
 func TestGetLogsEndToEnd(t *testing.T) {
