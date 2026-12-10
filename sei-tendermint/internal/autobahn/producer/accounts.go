@@ -133,26 +133,26 @@ func (m *mempool) remAccountRef(addr common.Address) {
 // whether c's sender has pending transactions at nonces after c's.
 func (m *mempoolInner) checkAccounts(c *candidateTx, replaced utils.Option[*pendingTx], followed bool) error {
 	sender := m.referencedAccount(c.tx.Sender())
-	if err := checkCoveredByBalance(sender, c, replaced); err != nil {
+	if err := sender.checkCoveredByBalance(c, replaced); err != nil {
 		return err
 	}
-	if err := checkDelegatedSenderLimit(sender, c, replaced.IsPresent()); err != nil {
+	if err := sender.checkDelegatedSenderLimit(c, replaced.IsPresent()); err != nil {
 		return err
 	}
 	return m.checkAuthoritiesHaveNoPendingTxs(c, followed)
 }
 
-// checkCoveredByBalance refuses c when what it adds to its sender's pending cost, on top of the cost
-// of every transaction the sender had pending when the balance was read or added since, exceeds the
-// sender's balance.
-func checkCoveredByBalance(sender *account, c *candidateTx, replaced utils.Option[*pendingTx]) error {
+// checkCoveredByBalance refuses c, a transaction the account sent, when what it adds to the account's
+// pending cost, on top of the cost of every transaction the account had pending when the balance was
+// read or added since, exceeds the account's balance.
+func (a *account) checkCoveredByBalance(c *candidateTx, replaced utils.Option[*pendingTx]) error {
 	balance, ok := c.resp.SenderBalance.Get()
 	if !ok {
 		return nil
 	}
 	// A transaction pruned after the snapshot may have executed after the balance was read, so
 	// it still counts. One pruned before the snapshot is in the balance already.
-	pending, overflow := sender.pendingCostSince(c.seen)
+	pending, overflow := a.pendingCostSince(c.seen)
 	increase := c.pendingCostIncrease(replaced)
 	var need uint256.Int
 	_, needOverflow := need.AddOverflow(&pending, &increase)
@@ -163,14 +163,14 @@ func checkCoveredByBalance(sender *account, c *candidateTx, replaced utils.Optio
 	return nil
 }
 
-// checkDelegatedSenderLimit refuses c when its sender's balance can be moved by another account's
-// transaction and c neither replaces a pending transaction nor is its sender's only one, or when c is
-// larger than maxDelegatedTxBytes.
-func checkDelegatedSenderLimit(sender *account, c *candidateTx, replacing bool) error {
-	if !c.resp.SenderDelegated && !sender.authorizedAtOrAfter(c.seen) {
+// checkDelegatedSenderLimit refuses c, a transaction the account sent, when another account's
+// transaction can move the account's balance and c neither replaces a pending transaction nor is the
+// account's only one, or when c is larger than maxDelegatedTxBytes.
+func (a *account) checkDelegatedSenderLimit(c *candidateTx, replacing bool) error {
+	if !c.resp.SenderDelegated && !a.authorizedAtOrAfter(c.seen) {
 		return nil
 	}
-	if sender.txs > 0 && !replacing {
+	if a.txs > 0 && !replacing {
 		return errInflightTxLimitReached
 	}
 	// Moving the balance before c executes leaves c unpaid and takes a call of about 35,000 gas,
