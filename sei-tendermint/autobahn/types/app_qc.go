@@ -30,7 +30,7 @@ func NewAppQC(votes []*Signed[*AppVote]) *AppQC {
 // Proposal .
 func (m *AppQC) Proposal() *AppProposal { return m.vote.Msg().Proposal() }
 
-// Verify verifies the AppQC of chainID against the committee.
+// Verify verifies the AppQC against chainID and the committee.
 func (m *AppQC) Verify(chainID ChainID, c *Committee) error {
 	return m.vote.verifyQC(chainID, c, c.AppQuorum(), m.sigs)
 }
