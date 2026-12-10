@@ -22,19 +22,18 @@ const epochRegistryKey = "epoch_registry"
 
 // EpochRegistry is the retained epoch window an application advances.
 type EpochRegistry struct {
-	state     utils.Mutex[*epochRegistryState]
-	firstRoad atypes.RoadHeight
-	weights   map[atypes.PublicKey]uint64
+	state   utils.Mutex[*epochRegistryState]
+	weights map[atypes.PublicKey]uint64
 }
 
 type epochRegistryState struct{ registry *atypes.EpochRegistry }
 
 // OpenEpochRegistry returns the epoch registry storage holds, or the genesis registry for validators
-// when storage holds none. The genesis registry starts epoch 0 at firstRoad and lasts params.EpochLength() roads
-// per epoch.
+// when storage holds none. The genesis registry uses epochConfig for its first road and epoch-length
+// schedule; on reopen, the stored config must match epochConfig.
 func OpenEpochRegistry(
 	storage *bootstrap.GigaStorageManager,
-	firstRoad atypes.RoadHeight,
+	epochConfig atypes.EpochConfig,
 	validators abevm.CommitteeWeights,
 	params *atypes.EpochParams,
 ) (*EpochRegistry, error) {
@@ -45,17 +44,20 @@ func OpenEpochRegistry(
 	row, found := storage.StateDB().LiveStateDB().Get(epochRegistryModule, []byte(epochRegistryKey))
 	var registry *atypes.EpochRegistry
 	if found {
-		registry, err = epoch.Decode(row)
+		registry, err = epoch.Decode(row, utils.Some(epochConfig))
 		if err != nil {
 			return nil, fmt.Errorf("open epoch registry: %w", err)
 		}
+		if !registry.Config().Equal(epochConfig) {
+			return nil, fmt.Errorf("open epoch registry: stored epoch config does not match genesis")
+		}
 	} else {
-		registry, err = atypes.GenesisRegistry(weights, firstRoad, params)
+		registry, err = atypes.GenesisRegistry(weights, epochConfig, params)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return &EpochRegistry{state: utils.NewMutex(&epochRegistryState{registry: registry}), firstRoad: firstRoad, weights: weights}, nil
+	return &EpochRegistry{state: utils.NewMutex(&epochRegistryState{registry: registry}), weights: weights}, nil
 }
 
 // ReadCheckpointEpochRegistry returns the epoch registry that the FlatKV checkpoint in dir holds.
@@ -68,7 +70,7 @@ func ReadCheckpointEpochRegistry(dir string) (*atypes.EpochRegistry, error) {
 	if !found {
 		return nil, fmt.Errorf("the checkpoint in %s holds no epoch registry row", dir)
 	}
-	return epoch.Decode(row)
+	return epoch.Decode(row, utils.None[atypes.EpochConfig]())
 }
 
 // Registry returns the application's retained epoch window.
@@ -149,7 +151,7 @@ func (e *EpochRegistry) Changes(
 		}
 		if next, ok := advanced.Get(); ok {
 			state.registry = next
-		} else if road != e.firstRoad {
+		} else if road != state.registry.Config().FirstRoad() {
 			return nil, nil
 		}
 		return []gigatypes.MiscChange{{

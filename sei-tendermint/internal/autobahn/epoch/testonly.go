@@ -59,22 +59,20 @@ func GenRegistryThrough(rng utils.Rng, size int, last types.EpochIndex) (*TestRe
 // committee, with epoch 0 starting at firstRoad and each epoch lasting length roads.
 // Intended for use in tests only.
 func TestGenesisRegistry(committee *types.Committee, firstRoad, length types.RoadHeight) (*TestRegistry, error) {
-	paramsBuilder := types.DefaultEpochParams().ToBuilder()
-	paramsBuilder.EpochLength = length
-	params, err := paramsBuilder.Build()
-	if err != nil {
-		return nil, err
-	}
-	return TestGenesisRegistryWithParams(committee, firstRoad, params)
+	return TestGenesisRegistryWithParams(committee, firstRoad, length, types.DefaultEpochParams())
 }
 
 // TestGenesisRegistryWithParams returns a genesis registry using params for tests.
-func TestGenesisRegistryWithParams(committee *types.Committee, firstRoad types.RoadHeight, params *types.EpochParams) (*TestRegistry, error) {
+func TestGenesisRegistryWithParams(committee *types.Committee, firstRoad, length types.RoadHeight, params *types.EpochParams) (*TestRegistry, error) {
 	weights := make(map[types.PublicKey]uint64, committee.Lanes().Len())
 	for lane := range committee.Lanes().All() {
 		weights[lane.Validator] = committee.Weight(lane.Validator)
 	}
-	registry, err := types.GenesisRegistry(weights, firstRoad, params)
+	config, err := types.NewEpochConfig(firstRoad, length)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := types.GenesisRegistry(weights, config, params)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +86,8 @@ func genRegistry(rng utils.Rng, size int, params *types.EpochParams) (*TestRegis
 		weights[sk.Public()] = 1000 + uint64(rng.Intn(1000)) //nolint:gosec
 	}
 	firstHeight := types.GenRoadHeight(rng)%1000000 + 1
-	snapshot, err := types.GenesisRegistry(weights, firstHeight, params)
+	config := utils.OrPanic1(types.NewEpochConfig(firstHeight, types.DefaultEpochLength))
+	snapshot, err := types.GenesisRegistry(weights, config, params)
 	utils.OrPanic(err)
 	registry := newTestRegistry(snapshot)
 	return registry, sks, weights
@@ -116,7 +115,7 @@ func (r *TestRegistry) tryPushEpoch(road types.RoadHeight, weights map[types.Pub
 			last := len(epochs) - 1
 			ep := epochs[last]
 			record := types.EpochRegistryConv.Encode(registry)
-			record.Epochs[last] = types.EpochConv.Encode(types.NewEpoch(ep.EpochIndex(), ep.RoadRange().First, ep.Committee(), params))
+			record.Epochs[last] = types.EpochConv.Encode(types.NewEpoch(ep.EpochIndex(), ep.RoadRange(), ep.Committee(), params))
 			registry, err = types.EpochRegistryConv.DecodeReq(record)
 			if err != nil {
 				return err
@@ -145,21 +144,20 @@ func (r *TestRegistry) LastRoad(idx types.EpochIndex) types.RoadHeight {
 	return r.roadRange(idx).Next - 1
 }
 
-// roadRange returns the road range of epoch idx, extending the newest retained epoch by its length.
+// roadRange returns the road range of epoch idx, walking from the oldest retained epoch
+// through the config's lengths. idx may be older or newer than the retained window.
 func (r *TestRegistry) roadRange(idx types.EpochIndex) types.RoadRange {
-	epochs := r.Epochs()
-	for _, e := range epochs {
-		if e.EpochIndex() == idx {
-			return e.RoadRange()
-		}
+	snapshot := r.Snapshot()
+	config := snapshot.Config()
+	anchor := snapshot.Epochs()[0]
+	rr := anchor.RoadRange()
+	for i := anchor.EpochIndex(); i < idx; i++ {
+		rr = types.RoadRange{First: rr.Next, Next: rr.Next + config.Length(i+1)}
 	}
-	newest := epochs[len(epochs)-1]
-	if idx < newest.EpochIndex() {
-		panic(fmt.Sprintf("epoch %d is not retained", idx))
+	for i := anchor.EpochIndex(); i > idx; i-- {
+		rr = types.RoadRange{First: rr.First - config.Length(i-1), Next: rr.First}
 	}
-	length := newest.Params().EpochLength()
-	first := newest.RoadRange().Next + types.RoadHeight(idx-newest.EpochIndex()-1)*length
-	return types.RoadRange{First: first, Next: first + length}
+	return rr
 }
 
 // Epoch returns the retained epoch at idx. It returns ErrPruned if idx has been dropped, and

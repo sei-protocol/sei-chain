@@ -23,6 +23,8 @@ func (*Msg) IsHashable()                       {}
 func (*Committee) IsHashable()                 {}
 func (*Epoch) IsHashable()                     {}
 func (*EpochParams) IsHashable()               {}
+func (*EpochLengthEntry) IsHashable()          {}
+func (*EpochConfig) IsHashable()               {}
 func (*EpochRegistry) IsHashable()             {}
 func (*EpochMember) IsHashable()               {}
 func (*Challenge) IsHashable()                 {}

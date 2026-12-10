@@ -109,7 +109,8 @@ func TestBlockMap(blocks []*types.LaneBlock) map[uint64]*types.LaneBlock {
 
 // TestAnchor constructs an uncertified anchor and its successor with the same committee.
 func TestAnchor(ep *types.Epoch) Anchor {
-	next := types.NewEpoch(ep.EpochIndex()+1, ep.RoadRange().Next, ep.Committee(), ep.Params())
+	nextRoads := types.RoadRange{First: ep.RoadRange().Next, Next: ep.RoadRange().Next + types.RoadHeight(ep.RoadRange().Len())}
+	next := types.NewEpoch(ep.EpochIndex()+1, nextRoads, ep.Committee(), ep.Params())
 	return Anchor{Epochs: [2]*types.Epoch{ep, next}}
 }
 

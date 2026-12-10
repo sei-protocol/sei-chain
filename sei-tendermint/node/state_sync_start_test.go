@@ -67,7 +67,7 @@ func (s *stateSyncStartTest) writeProof(t *testing.T, proof []byte) {
 // epoch, which is the epoch after the epoch of the road of fixture.
 func withoutNextEpoch(t *testing.T, fixture StateSyncProofFixture) StateSyncProofFixture {
 	t.Helper()
-	registry, err := epoch.Decode(fixture.Value)
+	registry, err := epoch.Decode(fixture.Value, utils.None[atypes.EpochConfig]())
 	require.NoError(t, err)
 	short, err := registry.DiscardNewest()
 	require.NoError(t, err)

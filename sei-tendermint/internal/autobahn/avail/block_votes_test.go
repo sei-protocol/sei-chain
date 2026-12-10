@@ -15,7 +15,7 @@ func TestBlockVotes_CountsLaneQCOncePerBlock(t *testing.T) {
 	for _, k := range keys {
 		weights[k.Public()] = 1
 	}
-	ep := types.NewEpoch(0, 0, utils.OrPanic1(types.NewCommittee(weights)), types.TestEpochParams(10))
+	ep := types.TestEpoch{Length: 10, Committee: utils.OrPanic1(types.NewCommittee(weights))}.Build()
 	lane := ep.Committee().Lane(keys[0].Public()).OrPanic("lane")
 	h := types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, &types.Payload{}).Header()
 

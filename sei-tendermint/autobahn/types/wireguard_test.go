@@ -199,7 +199,7 @@ func TestFullProposalWireguardAcceptsMaxValidators(t *testing.T) {
 	}
 	proposal, err := NewProposal(
 		secretKeyFor(keys, committee.Leader(View{})),
-		ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: NewEpoch(0, 0, committee, DefaultEpochParams())}},
+		ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: TestEpoch{Committee: committee}.Build()}},
 		time.Unix(1, 2),
 		laneQCs,
 	)

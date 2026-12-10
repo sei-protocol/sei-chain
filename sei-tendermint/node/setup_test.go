@@ -173,7 +173,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	assert.Len(t, result.ValidatorAddrs, 3)
 	assert.Equal(t, 5*time.Second, result.DialInterval)
 
-	ep := atypes.NewEpoch(0, 0, utils.OrPanic1(atypes.NewCommittee(map[atypes.PublicKey]uint64{result.ValidatorKey.Public(): 1})), utils.OrPanic1(params.GetEpochParams()))
+	ep := atypes.TestEpoch{Committee: utils.OrPanic1(atypes.NewCommittee(map[atypes.PublicKey]uint64{result.ValidatorKey.Public(): 1})), Params: utils.OrPanic1(params.GetEpochParams())}.Build()
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ConsensusSpec{Epoch: ep}, atypes.View{}))
@@ -183,7 +183,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	nextParamsBuilder := nextParams.ToBuilder()
 	nextParamsBuilder.ViewTimeout = 5 * time.Second
 	nextParams = utils.OrPanic1(nextParamsBuilder.Build())
-	next := atypes.NewEpoch(1, 0, ep.Committee(), nextParams)
+	next := atypes.TestEpoch{Index: 1, Committee: ep.Committee(), Params: nextParams}.Build()
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ConsensusSpec{Epoch: next}, atypes.View{}))

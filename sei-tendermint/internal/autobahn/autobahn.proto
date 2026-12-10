@@ -398,7 +398,8 @@ message Epoch {
 message EpochParams {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
-  optional uint64 epoch_length = 1; // required
+  reserved 1;
+  reserved "epoch_length";
   optional int64 view_timeout = 2; // required, nanoseconds
   optional int64 road_interval = 3; // required, nanoseconds
   optional uint64 lane_range_cap = 4; // required
@@ -406,6 +407,25 @@ message EpochParams {
   optional uint64 max_gas = 6; // required
   optional uint64 max_gas_wanted = 7; // required
   optional uint64 max_txs = 8; // required
+}
+
+// Epoch length schedule entry: epochs >= start_epoch use length road blocks until the next entry.
+message EpochLengthEntry {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional uint64 start_epoch = 1; // required
+  optional uint64 length = 2; // required, > 0
+}
+
+// Epoch length schedule: default_length applies from first_road until the first override.
+message EpochConfig {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional uint64 first_road = 1; // required
+  optional uint64 default_length = 2; // required, > 0
+  // Sorted by start_epoch. Old entries may be truncated later, so the start road of every
+  // epoch cannot be computed reliably from this list.
+  repeated EpochLengthEntry overrides = 3 [(wireguard.max_count) = 100];
 }
 
 // StateSyncProof is the packed BlockDB row of the proof road: the three
@@ -423,7 +443,9 @@ message StateSyncProof {
 // Retained epoch registry state.
 message EpochRegistry {
   option (hashable.hashable) = true;
-  repeated Epoch epochs = 1;
+  option (wireguard.sized) = true;
+  repeated Epoch epochs = 1 [(wireguard.max_count) = 10];
+  optional EpochConfig config = 2; // required
 }
 
 message EpochMember {

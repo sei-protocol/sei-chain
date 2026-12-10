@@ -529,7 +529,6 @@ func TestBlockFetcherBoundsParallelismWithOvershoot(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rng := utils.TestRng()
 				params := utils.OrPanic1(types.EpochParamsBuilder{
-					EpochLength:   108_000,
 					ViewTimeout:   1500 * time.Millisecond,
 					RoadInterval:  time.Second,
 					LaneRangeCap:  10,
@@ -604,7 +603,6 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 		rng := utils.TestRng()
 		committee, keys := types.GenCommittee(rng, 2)
 		params := utils.OrPanic1(types.EpochParamsBuilder{
-			EpochLength:   108_000,
 			ViewTimeout:   1500 * time.Millisecond,
 			RoadInterval:  time.Second,
 			LaneRangeCap:  1,
@@ -613,10 +611,7 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 			MaxGasWanted:  50_000_000,
 			MaxTxs:        types.MaxTxsPerLaneBlock,
 		}.Build())
-		paramsBuilder := params.ToBuilder()
-		paramsBuilder.EpochLength = 1
-		params = utils.OrPanic1(paramsBuilder.Build())
-		registry := utils.OrPanic1(epoch.TestGenesisRegistryWithParams(committee, 1, params))
+		registry := utils.OrPanic1(epoch.TestGenesisRegistryWithParams(committee, 1, 1, params))
 		require.NoError(t, registry.PushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1}))
 		state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
 		service := NewFullNodeService(state, NewValidatorAddrs(state, true))

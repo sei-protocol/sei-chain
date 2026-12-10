@@ -51,7 +51,6 @@ const MaxLaneRangeCap = 20
 
 // EpochParamsBuilder builds epoch consensus parameters.
 type EpochParamsBuilder struct {
-	EpochLength  RoadHeight
 	ViewTimeout  time.Duration
 	RoadInterval time.Duration
 	// LaneRangeCap amortizes both elevated traffic (more frequent lane blocks)
@@ -75,9 +74,6 @@ type EpochParams struct {
 
 // ToBuilder converts the epoch parameters to a builder.
 func (p *EpochParams) ToBuilder() EpochParamsBuilder { return p.p }
-
-// EpochLength returns the number of road blocks per epoch.
-func (p *EpochParams) EpochLength() RoadHeight { return p.p.EpochLength }
 
 // ViewTimeout returns the base consensus view timeout and proposal timestamp window.
 func (p *EpochParams) ViewTimeout() time.Duration { return p.p.ViewTimeout }
@@ -103,7 +99,6 @@ func (p *EpochParams) MaxTxs() uint64 { return p.p.MaxTxs }
 // DefaultEpochParams returns the default epoch consensus parameters.
 func DefaultEpochParams() *EpochParams {
 	return utils.OrPanic1(EpochParamsBuilder{
-		EpochLength:   108_000,
 		ViewTimeout:   1500 * time.Millisecond,
 		RoadInterval:  150 * time.Millisecond,
 		LaneRangeCap:  10,
@@ -116,9 +111,6 @@ func DefaultEpochParams() *EpochParams {
 
 // Build builds the epoch consensus parameters.
 func (b EpochParamsBuilder) Build() (*EpochParams, error) {
-	if b.EpochLength == 0 {
-		return nil, errors.New("epoch_length must be positive")
-	}
 	if b.ViewTimeout <= 0 {
 		return nil, errors.New("view_timeout must be positive")
 	}
@@ -150,7 +142,6 @@ func (b EpochParamsBuilder) Build() (*EpochParams, error) {
 var EpochParamsConv = protoutils.Conv[*EpochParams, *pb.EpochParams]{
 	Encode: func(p *EpochParams) *pb.EpochParams {
 		return &pb.EpochParams{
-			EpochLength:   new(uint64(p.EpochLength())),
 			ViewTimeout:   new(int64(p.ViewTimeout())),
 			RoadInterval:  new(int64(p.RoadInterval())),
 			LaneRangeCap:  new(p.LaneRangeCap()),
@@ -164,11 +155,10 @@ var EpochParamsConv = protoutils.Conv[*EpochParams, *pb.EpochParams]{
 		if p == nil {
 			return nil, errors.New("missing")
 		}
-		if p.EpochLength == nil || p.ViewTimeout == nil || p.RoadInterval == nil || p.LaneRangeCap == nil || p.LaneBufferCap == nil || p.MaxGas == nil || p.MaxGasWanted == nil || p.MaxTxs == nil {
+		if p.ViewTimeout == nil || p.RoadInterval == nil || p.LaneRangeCap == nil || p.LaneBufferCap == nil || p.MaxGas == nil || p.MaxGasWanted == nil || p.MaxTxs == nil {
 			return nil, errors.New("epoch params: missing")
 		}
 		return EpochParamsBuilder{
-			EpochLength:   RoadHeight(*p.EpochLength),
 			ViewTimeout:   time.Duration(*p.ViewTimeout),
 			RoadInterval:  time.Duration(*p.RoadInterval),
 			LaneRangeCap:  *p.LaneRangeCap,
@@ -180,11 +170,11 @@ var EpochParamsConv = protoutils.Conv[*EpochParams, *pb.EpochParams]{
 	},
 }
 
-// NewEpoch constructs an epoch starting at first and spanning params.EpochLength() roads.
-func NewEpoch(index EpochIndex, first RoadHeight, committee *Committee, params *EpochParams) *Epoch {
+// NewEpoch constructs an epoch spanning roads.
+func NewEpoch(index EpochIndex, roads RoadRange, committee *Committee, params *EpochParams) *Epoch {
 	return &Epoch{
 		epochIndex: index,
-		roads:      RoadRange{First: first, Next: first + params.EpochLength()},
+		roads:      roads,
 		committee:  committee,
 		params:     params,
 	}
@@ -255,9 +245,6 @@ var EpochConv = protoutils.Conv[*Epoch, *pb.Epoch]{
 		if err != nil {
 			return nil, fmt.Errorf("params: %w", err)
 		}
-		if roads.Len() != uint64(params.EpochLength()) {
-			return nil, errors.New("roads: length does not match epoch_length")
-		}
-		return NewEpoch(idx, roads.First, committee, params), nil
+		return NewEpoch(idx, roads, committee, params), nil
 	},
 }

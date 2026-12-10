@@ -102,9 +102,9 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 		InitialHeight:   1,
 		ConsensusParams: params,
 		Autobahn: utils.Some(types.AutobahnParams{
-			ViewTimeout:  utils.Some(jsonutil.Duration(500 * time.Millisecond)),
-			RoadInterval: utils.Some(jsonutil.Duration(50 * time.Millisecond)),
-			EpochLength:  utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
+			ViewTimeout:        utils.Some(jsonutil.Duration(500 * time.Millisecond)),
+			RoadInterval:       utils.Some(jsonutil.Duration(50 * time.Millisecond)),
+			DefaultEpochLength: utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
 		}),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
@@ -275,7 +275,7 @@ func withWeights(e *atypes.Epoch, weights map[atypes.PublicKey]uint64) (*atypes.
 	if err != nil {
 		return nil, err
 	}
-	return atypes.NewEpoch(e.EpochIndex(), e.RoadRange().First, committee, e.Params()), nil
+	return atypes.TestEpoch{Index: e.EpochIndex(), Roads: e.RoadRange(), Committee: committee, Params: e.Params()}.Build(), nil
 }
 
 // quorumsHeld returns the names of the committees in others that road's

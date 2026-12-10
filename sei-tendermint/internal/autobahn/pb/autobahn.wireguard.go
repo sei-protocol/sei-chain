@@ -153,15 +153,27 @@ func (*Committee) MaxSize() int {
 }
 
 func (*Epoch) MaxSize() int {
-	return 6326
+	return 6315
 }
 
 func (*EpochParams) MaxSize() int {
-	return 88
+	return 77
+}
+
+func (*EpochLengthEntry) MaxSize() int {
+	return 22
+}
+
+func (*EpochConfig) MaxSize() int {
+	return 2422
 }
 
 func (*StateSyncProof) MaxSize() int {
 	return 4112663666
+}
+
+func (*EpochRegistry) MaxSize() int {
+	return 65605
 }
 
 func (*EpochMember) MaxSize() int {
@@ -484,7 +496,6 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.EpochParams.
 	runtime.MustRegister[*EpochParams](runtime.Schema{
-		1: {MaxCount: 1},
 		2: {MaxCount: 1},
 		3: {MaxCount: 1},
 		4: {MaxCount: 1},
@@ -492,6 +503,19 @@ func init() {
 		6: {MaxCount: 1},
 		7: {MaxCount: 1},
 		8: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.EpochLengthEntry.
+	runtime.MustRegister[*EpochLengthEntry](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.EpochConfig.
+	runtime.MustRegister[*EpochConfig](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1},
+		3: {MaxCount: 100, Nested: utils.Some(reflect.TypeFor[*EpochLengthEntry]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.StateSyncProof.
@@ -503,7 +527,8 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.EpochRegistry.
 	runtime.MustRegister[*EpochRegistry](runtime.Schema{
-		1: {Nested: utils.Some(reflect.TypeFor[*Epoch]())},
+		1: {MaxCount: 10, Nested: utils.Some(reflect.TypeFor[*Epoch]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*EpochConfig]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.EpochMember.

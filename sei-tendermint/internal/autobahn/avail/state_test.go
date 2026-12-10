@@ -1138,9 +1138,9 @@ func TestPushCommitQC_StaleAfterAdvanceSoftDrops(t *testing.T) {
 func TestAdvanceRequiresAnchorAndSeal(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	ep0 := types.NewEpoch(0, 1, registry.MustEpoch(0).Committee(), types.TestEpochParams(2))
-	ep1 := types.NewEpoch(1, 3, registry.MustEpoch(1).Committee(), types.TestEpochParams(2))
-	ep2 := types.NewEpoch(2, 5, registry.MustEpoch(1).Committee(), types.TestEpochParams(2))
+	ep0 := types.TestEpoch{Index: 0, First: 1, Length: 2, Committee: registry.MustEpoch(0).Committee()}.Build()
+	ep1 := types.TestEpoch{Index: 1, First: 3, Length: 2, Committee: registry.MustEpoch(1).Committee()}.Build()
+	ep2 := types.TestEpoch{Index: 2, First: 5, Length: 2, Committee: registry.MustEpoch(1).Committee()}.Build()
 	// epochs: [1,3),[3,5),[5,7). qc0 through qc3 cover roads 1 through 4.
 	qc0 := types.BuildCommitQC(ep0, keys, utils.None[*types.CommitQC](), nil)
 	qc1 := types.BuildCommitQC(ep0, keys, utils.Some(qc0), nil)
@@ -1448,7 +1448,7 @@ func TestPushCommitQCRejectsARoadFromAnotherHistory(t *testing.T) {
 // roadWithForgedParent returns the CommitQC of the road after parentHeight, built on a parent
 // CommitQC that no honest chain holds at that height.
 func roadWithForgedParent(ep *types.Epoch, keys []types.SecretKey, parentHeight types.RoadHeight) *types.CommitQC {
-	at := types.NewEpoch(ep.EpochIndex(), parentHeight, ep.Committee(), ep.Params())
+	at := types.NewEpoch(ep.EpochIndex(), types.RoadRange{First: parentHeight, Next: parentHeight + types.RoadHeight(ep.RoadRange().Len())}, ep.Committee(), ep.Params())
 	parent := types.BuildCommitQC(at, keys, utils.None[*types.CommitQC](), nil)
 	qc, _ := data.TestCommitQCOnLane(ep, keys, utils.Some(parent), ep.Committee().Lanes().At(0))
 	return qc.QC()
@@ -1521,7 +1521,6 @@ func TestLaneCapacityWaitKeepsEpochParams(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rng := utils.TestRng()
 				params := utils.OrPanic1(types.EpochParamsBuilder{
-					EpochLength:   108_000,
 					ViewTimeout:   1500 * time.Millisecond,
 					RoadInterval:  time.Second,
 					LaneRangeCap:  2,
@@ -1597,7 +1596,6 @@ func TestProduceLocalBlockAllowsCapacityShrinkAfterWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rng := utils.TestRng()
 		params := utils.OrPanic1(types.EpochParamsBuilder{
-			EpochLength:   108_000,
 			ViewTimeout:   1500 * time.Millisecond,
 			RoadInterval:  time.Second,
 			LaneRangeCap:  1,

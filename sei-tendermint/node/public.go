@@ -200,7 +200,11 @@ func makeEVMApplication(
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("epoch parameters: %w", err)
 	}
-	epochs, err := evmonlyapp.OpenEpochRegistry(storage, firstRoad, validators, epochParams)
+	epochConfig, err := genDoc.GetAutobahn().GetEpochConfig(firstRoad)
+	if err != nil {
+		return nil, nil, stateSyncStart{}, fmt.Errorf("epoch config: %w", err)
+	}
+	epochs, err := evmonlyapp.OpenEpochRegistry(storage, epochConfig, validators, epochParams)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("open epoch registry: %w", err)
 	}

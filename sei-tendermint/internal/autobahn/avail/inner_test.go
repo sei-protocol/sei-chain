@@ -331,7 +331,7 @@ func TestNewInnerInitializesGenesis(t *testing.T) {
 	registry, _ := epoch.GenRegistry(rng, 3)
 	ep0 := registry.MustEpoch(0)
 	timestamp := time.Unix(42, 0)
-	registry, err := epoch.TestGenesisRegistry(ep0.Committee(), 7, types.DefaultEpochParams().EpochLength())
+	registry, err := epoch.TestGenesisRegistry(ep0.Committee(), 7, types.DefaultEpochLength)
 	require.NoError(t, err)
 	ep := ep0
 	i := utils.OrPanic1(newInner(data.TestAnchor(ep), timestamp, &loadedState{}))

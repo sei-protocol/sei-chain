@@ -87,7 +87,7 @@ func addrEpoch(index types.EpochIndex, keys ...types.SecretKey) *types.Epoch {
 	for _, key := range keys {
 		weights[key.Public()] = 1
 	}
-	return types.NewEpoch(index, types.RoadHeight(index), utils.OrPanic1(types.NewCommittee(weights)), types.TestEpochParams(1))
+	return types.TestEpoch{Index: index, First: types.RoadHeight(index), Length: 1, Committee: utils.OrPanic1(types.NewCommittee(weights))}.Build()
 }
 
 // addrAnchor returns the Anchor of the epochs cur and next.
@@ -99,7 +99,7 @@ func addrAnchor(cur, next *types.Epoch) data.Anchor {
 // NewValidatorAddrs does, holding anns. Call it inside synctest.Test for a test that runs in one.
 func addrService(t *testing.T, anchor data.Anchor, anns ...*types.Signed[types.ValidatorAddrAnnouncement]) *Service {
 	t.Helper()
-	registry, err := epoch.TestGenesisRegistryWithParams(anchor.Epochs[0].Committee(), 1, types.DefaultEpochParams())
+	registry, err := epoch.TestGenesisRegistryWithParams(anchor.Epochs[0].Committee(), 1, types.DefaultEpochLength, types.DefaultEpochParams())
 	require.NoError(t, err)
 	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t))
 	require.NoError(t, err)

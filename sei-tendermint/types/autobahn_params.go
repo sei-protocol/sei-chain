@@ -1,6 +1,8 @@
 package types
 
 import (
+	"errors"
+
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -17,7 +19,9 @@ type AutobahnParams struct {
 	LaneRangeCap utils.Option[jsonutil.Uint64] `json:"lane_range_cap,omitzero"`
 	// LaneBufferCap is the maximum number of buffered blocks per lane.
 	LaneBufferCap utils.Option[jsonutil.Uint64] `json:"lane_buffer_cap,omitzero"`
-	// EpochLength is the number of road blocks per epoch.
+	// DefaultEpochLength is the number of road blocks per epoch before any epoch-length override.
+	DefaultEpochLength utils.Option[jsonutil.Uint64] `json:"default_epoch_length,omitzero"`
+	// Deprecated: renamed to DefaultEpochLength. Setting it is rejected by Validate.
 	EpochLength utils.Option[jsonutil.Uint64] `json:"epoch_length,omitzero"`
 	// MaxGas is the maximum estimated gas per lane block.
 	MaxGas utils.Option[jsonutil.Uint64] `json:"max_gas,omitzero"`
@@ -35,7 +39,6 @@ type AutobahnParams struct {
 func (p AutobahnParams) GetEpochParams() (*atypes.EpochParams, error) {
 	defaults := atypes.DefaultEpochParams()
 	return atypes.EpochParamsBuilder{
-		EpochLength:   atypes.RoadHeight(p.EpochLength.Or(jsonutil.Uint64(defaults.EpochLength()))),
 		ViewTimeout:   p.ViewTimeout.Or(jsonutil.Duration(defaults.ViewTimeout())).Duration(),
 		RoadInterval:  p.RoadInterval.Or(jsonutil.Duration(defaults.RoadInterval())).Duration(),
 		LaneRangeCap:  uint64(p.LaneRangeCap.Or(jsonutil.Uint64(defaults.LaneRangeCap()))),
@@ -46,8 +49,20 @@ func (p AutobahnParams) GetEpochParams() (*atypes.EpochParams, error) {
 	}.Build()
 }
 
+// GetEpochConfig returns the genesis epoch-length schedule starting at firstRoad.
+func (p AutobahnParams) GetEpochConfig(firstRoad atypes.RoadHeight) (atypes.EpochConfig, error) {
+	length := atypes.RoadHeight(p.DefaultEpochLength.Or(jsonutil.Uint64(atypes.DefaultEpochLength)))
+	return atypes.NewEpochConfig(firstRoad, length)
+}
+
 // Validate checks the effective Autobahn parameters and their timing constraints.
 func (p AutobahnParams) Validate() error {
-	_, err := p.GetEpochParams()
+	if p.EpochLength.IsPresent() {
+		return errors.New("epoch_length was renamed to default_epoch_length")
+	}
+	if _, err := p.GetEpochParams(); err != nil {
+		return err
+	}
+	_, err := p.GetEpochConfig(0)
 	return err
 }

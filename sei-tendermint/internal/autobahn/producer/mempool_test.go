@@ -1477,7 +1477,6 @@ func TestProducerUsesEpochInterval(t *testing.T) {
 		rng := utils.TestRng()
 		app := newTestApp()
 		params := utils.OrPanic1(types.EpochParamsBuilder{
-			EpochLength:   108_000,
 			ViewTimeout:   1500 * time.Millisecond,
 			RoadInterval:  10 * time.Millisecond,
 			LaneRangeCap:  2,
@@ -1516,7 +1515,6 @@ func TestInsertTx_EpochShrinkGasLimit(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
 	largeParams := utils.OrPanic1(types.EpochParamsBuilder{
-		EpochLength:   108_000,
 		ViewTimeout:   2 * time.Hour,
 		RoadInterval:  time.Hour,
 		LaneRangeCap:  2,
@@ -1546,7 +1544,8 @@ func TestInsertTx_EpochShrinkGasLimit(t *testing.T) {
 		smallBuilder.MaxGasWanted = 30_000
 		smallParams := utils.OrPanic1(smallBuilder.Build())
 		for m, ctrl := range mp.inner.Lock() {
-			m.epoch = types.NewEpoch(m.epoch.EpochIndex()+1, m.epoch.RoadRange().Next, m.epoch.Committee(), smallParams)
+			nextFirst := m.epoch.RoadRange().Next
+			m.epoch = types.NewEpoch(m.epoch.EpochIndex()+1, types.RoadRange{First: nextFirst, Next: nextFirst + types.RoadHeight(m.epoch.RoadRange().Len())}, m.epoch.Committee(), smallParams)
 			ctrl.Updated()
 		}
 		// A 40k-gas tx passes the early check (which still sees 100k) but must be rejected under the lock.
@@ -1579,7 +1578,6 @@ func TestInsertTx_EpochShrinkGasLimit(t *testing.T) {
 func TestInsertTx_EpochShrinkThroughRegistry(t *testing.T) {
 	type gas struct{ wanted, estimated uint64 }
 	largeParams := utils.OrPanic1(types.EpochParamsBuilder{
-		EpochLength:   108_000,
 		ViewTimeout:   2 * time.Hour,
 		RoadInterval:  time.Hour,
 		LaneRangeCap:  2,

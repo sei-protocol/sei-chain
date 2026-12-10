@@ -75,7 +75,7 @@ func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
 	require.NoError(t, err)
 	other, _ := types.GenCommittee(rng, 4)
 
-	require.Error(t, proof.Verify(types.NewEpoch(epoch.EpochIndex(), epoch.RoadRange().First, other, epoch.Params())))
+	require.Error(t, proof.Verify(types.TestEpoch{Index: epoch.EpochIndex(), Roads: epoch.RoadRange(), Committee: other, Params: epoch.Params()}.Build()))
 }
 
 func TestVerifyRejectsAnAppQCBelowQuorum(t *testing.T) {

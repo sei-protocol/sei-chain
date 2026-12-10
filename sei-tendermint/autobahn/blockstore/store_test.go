@@ -933,7 +933,7 @@ func buildFullCommitQC(
 			}
 		}
 	}
-	ep := types.NewEpoch(0, 0, committee, types.DefaultEpochParams())
+	ep := types.TestEpoch{Committee: committee}.Build()
 	cqc := types.BuildCommitQC(ep, keys, prev, laneQCs)
 	return types.NewFullCommitQC(cqc, headers), blockList
 }

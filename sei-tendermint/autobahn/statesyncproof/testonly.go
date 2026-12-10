@@ -11,7 +11,7 @@ import (
 // Intended for use in tests only.
 func EncodeForTesting(rng utils.Rng, height types.RoadHeight) ([]byte, error) {
 	committee, keys := types.GenCommittee(rng, 4)
-	epoch := types.NewEpoch(types.GenEpochIndex(rng), height, committee, types.TestEpochParams(10))
+	epoch := types.TestEpoch{Index: types.GenEpochIndex(rng), First: height, Length: 10, Committee: committee}.Build()
 	return EncodeWithKeysForTesting(rng, epoch, keys, []byte{1, 2, 3})
 }
 

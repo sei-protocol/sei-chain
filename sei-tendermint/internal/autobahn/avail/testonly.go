@@ -95,7 +95,7 @@ func testAnchorAt(ep, next *types.Epoch, keys []types.SecretKey, height types.Ro
 			cks = append(cks, key)
 		}
 	}
-	at := types.NewEpoch(ep.EpochIndex(), height, ep.Committee(), ep.Params())
+	at := types.NewEpoch(ep.EpochIndex(), types.RoadRange{First: height, Next: height + types.RoadHeight(ep.RoadRange().Len())}, ep.Committee(), ep.Params())
 	view := types.ViewSpec{ConsensusSpec: types.ConsensusSpec{Epoch: at}}
 	leader := ep.Committee().Leader(view.View())
 	leaderKey := cks[0]

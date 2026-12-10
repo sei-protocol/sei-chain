@@ -24,12 +24,13 @@ import (
 
 func TestGenesisEpochUsesAutobahnEpochLength(t *testing.T) {
 	params := types.AutobahnParams{}
-	params.EpochLength = utils.Some(jsonutil.Uint64(3))
+	params.DefaultEpochLength = utils.Some(jsonutil.Uint64(3))
 	genDoc := &types.GenesisDoc{InitialHeight: 7, GenesisTime: time.Unix(1, 0), Autobahn: utils.Some(params)}
 	firstRoad, err := genesisFirstRoad(genDoc)
 	require.NoError(t, err)
 	require.Equal(t, atypes.RoadHeight(7), firstRoad)
-	require.Equal(t, atypes.RoadHeight(3), utils.OrPanic1(genDoc.GetAutobahn().GetEpochParams()).EpochLength())
+	epochConfig := utils.OrPanic1(genDoc.GetAutobahn().GetEpochConfig(firstRoad))
+	require.Equal(t, atypes.RoadHeight(3), epochConfig.Length(0))
 }
 
 func genesisAt(initialHeight int64) *types.GenesisDoc {

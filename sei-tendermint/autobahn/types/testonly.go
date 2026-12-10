@@ -358,11 +358,35 @@ func GenEpochIndex(rng utils.Rng) EpochIndex {
 	return EpochIndex(rng.Uint64() % 100)
 }
 
-// TestEpochParams returns default epoch parameters with the given epoch length.
-func TestEpochParams(length RoadHeight) *EpochParams {
-	params := DefaultEpochParams().ToBuilder()
-	params.EpochLength = length
-	return utils.OrPanic1(params.Build())
+// TestEpoch constructs an Epoch for tests with sensible defaults so callers
+// only specify the fields they care about.
+type TestEpoch struct {
+	Index     EpochIndex
+	First     RoadHeight
+	Length    RoadHeight // defaults to DefaultEpochLength when zero and Roads is zero
+	Roads     RoadRange  // if non-zero, overrides First and Length
+	Committee *Committee
+	Params    *EpochParams // defaults to DefaultEpochParams() when nil
+}
+
+// Build returns the configured test Epoch.
+func (t TestEpoch) Build() *Epoch {
+	roads := t.Roads
+	if roads == (RoadRange{}) {
+		length := t.Length
+		if length == 0 {
+			length = DefaultEpochLength
+		}
+		roads = RoadRange{First: t.First, Next: t.First + length}
+	}
+	if roads.First >= roads.Next {
+		panic(fmt.Sprintf("TestEpoch: invalid road range %v", roads))
+	}
+	params := t.Params
+	if params == nil {
+		params = DefaultEpochParams()
+	}
+	return NewEpoch(t.Index, roads, t.Committee, params)
 }
 
 // GenEpochWithCommittee returns a random Epoch wrapping committee.
@@ -372,7 +396,7 @@ func GenEpochWithCommittee(rng utils.Rng, committee *Committee) *Epoch {
 	first := RoadHeight(rng.Uint64() % 1000)
 	index := GenEpochIndex(rng)
 	length := RoadHeight(rng.Uint64()%10000) + 10
-	return NewEpoch(index, first, committee, TestEpochParams(length))
+	return TestEpoch{Index: index, First: first, Length: length, Committee: committee}.Build()
 }
 
 // CommitQCAt creates a CommitQC at ep.RoadRange().First, signed by all keys.

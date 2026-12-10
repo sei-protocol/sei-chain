@@ -181,7 +181,6 @@ func TestEpochRegistryRowSurvivesReopen(t *testing.T) {
 	require.NoError(t, err)
 	storage := openEVMOnlyTestStorage(t, storageConfig)
 	params := utils.OrPanic1(atypes.EpochParamsBuilder{
-		EpochLength:   7,
 		ViewTimeout:   3 * time.Second,
 		RoadInterval:  75 * time.Millisecond,
 		LaneRangeCap:  7,
@@ -190,7 +189,8 @@ func TestEpochRegistryRowSurvivesReopen(t *testing.T) {
 		MaxGasWanted:  50_000_000,
 		MaxTxs:        atypes.MaxTxsPerLaneBlock,
 	}.Build())
-	epochs, err := OpenEpochRegistry(storage, 1, evmOnlyTestGenesisValidators(nil), params)
+	epochConfig := utils.OrPanic1(atypes.NewEpochConfig(1, 7))
+	epochs, err := OpenEpochRegistry(storage, epochConfig, evmOnlyTestGenesisValidators(nil), params)
 	require.NoError(t, err)
 	app, err := NewEVMOnlyApplication(
 		evmOnlyTestChainID,
@@ -208,7 +208,7 @@ func TestEpochRegistryRowSurvivesReopen(t *testing.T) {
 	require.NoError(t, app.(*evmOnlyApplication).AwaitCommits())
 	want := epochRegistryRow(t, storage)
 
-	resumed, reopened := reopenEVMOnlyTestApp(t, app, storage, home)
+	resumed, reopened := reopenEVMOnlyTestAppWithEpochs(t, app, storage, home, 7)
 	t.Cleanup(func() { closeEVMOnlyTestApp(t, resumed, reopened) })
 	require.Equal(t, want, epochRegistryRow(t, reopened))
 	registry, err := resumed.EpochRegistry()
@@ -216,6 +216,43 @@ func TestEpochRegistryRowSurvivesReopen(t *testing.T) {
 	for _, ep := range registry.Epochs() {
 		require.Equal(t, params, ep.Params())
 	}
+}
+
+func TestOpenEpochRegistryRejectsGenesisConfigMismatch(t *testing.T) {
+	home := t.TempDir()
+	storage := openEVMOnlyTestStorageAt(t, home)
+	epochConfig := utils.OrPanic1(atypes.NewEpochConfig(1, 7))
+	epochs, err := OpenEpochRegistry(storage, epochConfig, evmOnlyTestGenesisValidators(nil), atypes.DefaultEpochParams())
+	require.NoError(t, err)
+	app, err := NewEVMOnlyApplication(
+		evmOnlyTestChainID,
+		storage,
+		epochs,
+		gigaconfig.DefaultConfig.Execution,
+		utils.None[precompiles.Registry](),
+		evmOnlyTestAlloc(1),
+		utils.None[string](),
+	)
+	require.NoError(t, err)
+	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
+	require.NoError(t, app.(*evmOnlyApplication).AwaitCommits())
+	closeEVMOnlyTestApp(t, app, storage)
+
+	reopened := openEVMOnlyTestStorageAt(t, home)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+
+	wrongFirstRoad := utils.OrPanic1(atypes.NewEpochConfig(2, 7))
+	_, err = OpenEpochRegistry(reopened, wrongFirstRoad, evmOnlyTestGenesisValidators(nil), atypes.DefaultEpochParams())
+	require.Error(t, err, "mismatched firstRoad")
+
+	wrongDefaultLength := utils.OrPanic1(atypes.NewEpochConfig(1, 8))
+	_, err = OpenEpochRegistry(reopened, wrongDefaultLength, evmOnlyTestGenesisValidators(nil), atypes.DefaultEpochParams())
+	require.Error(t, err, "mismatched defaultLength")
+
+	wrongOverrides := utils.OrPanic1(atypes.NewEpochConfig(1, 7, atypes.EpochLengthEntry{StartEpoch: 2, Length: 5}))
+	_, err = OpenEpochRegistry(reopened, wrongOverrides, evmOnlyTestGenesisValidators(nil), atypes.DefaultEpochParams())
+	require.Error(t, err, "mismatched overrides")
 }
 
 // TestEpochRegistryWritesOnGenesisAndClosingRoads pins which blocks write the registry row. The
@@ -484,7 +521,7 @@ func closeEVMOnlyTestApp(t *testing.T, app abevm.Application, storage *bootstrap
 // over the same home, the way a restarted process does.
 func reopenEVMOnlyTestApp(t *testing.T, app abevm.Application, storage *bootstrap.GigaStorageManager, home string) (abevm.Application, *bootstrap.GigaStorageManager) {
 	t.Helper()
-	return reopenEVMOnlyTestAppWithEpochs(t, app, storage, home, atypes.DefaultEpochParams().EpochLength())
+	return reopenEVMOnlyTestAppWithEpochs(t, app, storage, home, atypes.DefaultEpochLength)
 }
 
 // reopenEVMOnlyTestAppWithEpochs is reopenEVMOnlyTestApp for a chain whose epochs have length roads.
@@ -522,7 +559,7 @@ func openEVMOnlyTestEpochs(
 	initialHeight int64,
 ) *EpochRegistry {
 	t.Helper()
-	return openEVMOnlyTestEpochsWithLength(t, storage, validators, initialHeight, atypes.DefaultEpochParams().EpochLength())
+	return openEVMOnlyTestEpochsWithLength(t, storage, validators, initialHeight, atypes.DefaultEpochLength)
 }
 
 // openEVMOnlyTestEpochsWithLength is openEVMOnlyTestEpochs with epochs of length roads.
@@ -534,11 +571,8 @@ func openEVMOnlyTestEpochsWithLength(
 	length atypes.RoadHeight,
 ) *EpochRegistry {
 	t.Helper()
-	epochParams := atypes.DefaultEpochParams()
-	epochParamsBuilder := epochParams.ToBuilder()
-	epochParamsBuilder.EpochLength = length
-	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	epochs, err := OpenEpochRegistry(storage, atypes.RoadHeight(initialHeight), evmOnlyTestGenesisValidators(validators), epochParams) //nolint:gosec // G115: test heights are positive.
+	epochConfig := utils.OrPanic1(atypes.NewEpochConfig(atypes.RoadHeight(initialHeight), length)) //nolint:gosec // G115: test heights are positive.
+	epochs, err := OpenEpochRegistry(storage, epochConfig, evmOnlyTestGenesisValidators(validators), atypes.DefaultEpochParams())
 	require.NoError(t, err)
 	return epochs
 }

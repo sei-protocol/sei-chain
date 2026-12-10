@@ -121,7 +121,7 @@ func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *sta
 	}
 
 	genDoc := &types.GenesisDoc{InitialHeight: 1, Autobahn: utils.Some(types.AutobahnParams{
-		EpochLength: utils.Some(jsonutil.Uint64(stakingTestEpochLength)),
+		DefaultEpochLength: utils.Some(jsonutil.Uint64(stakingTestEpochLength)),
 	})}
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: writeAutobahnConfig(t, fc),

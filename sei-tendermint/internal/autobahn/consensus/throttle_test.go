@@ -37,7 +37,7 @@ func TestNewRateSpecLimiterUpdatesRoadInterval(t *testing.T) {
 			params := ep.Params().ToBuilder()
 			params.RoadInterval = interval
 			first := ep.RoadRange().Next
-			ep = types.NewEpoch(ep.EpochIndex()+1, first, ep.Committee(), utils.OrPanic1(params.Build()))
+			ep = types.NewEpoch(ep.EpochIndex()+1, types.RoadRange{First: first, Next: first + types.RoadHeight(ep.RoadRange().Len())}, ep.Committee(), utils.OrPanic1(params.Build()))
 			spec = types.ConsensusSpec{Epoch: ep}
 			// An epoch change must use the new interval without granting another burst.
 			for range 2 {
