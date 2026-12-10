@@ -409,15 +409,20 @@ func (s *littReceiptStore) scanKindRange(blockNumber uint64, group tagGroup, dst
 	tagEnd := tagStart + tagWidth(group.kind)
 	for ; iter.Valid(); iter.Next() {
 		key := iter.Key()
-		// Parsing first checks the key's length, so the tag slice below is in range.
+		// Only a key under a member tag is parsed, as when each tag is seeked: a malformed key under
+		// any other tag, or too short to hold one, is not this query's to report.
+		if len(key) < tagEnd {
+			continue
+		}
+		// The conversion in a map index does not allocate.
+		if _, ok := group.members[string(key[tagStart:tagEnd])]; !ok {
+			continue
+		}
 		txIndex, ref, err := parseLittTagKey(key)
 		if err != nil {
 			return err
 		}
-		// The conversion in a map index does not allocate.
-		if _, ok := group.members[string(key[tagStart:tagEnd])]; ok {
-			dst[txIndex] = ref
-		}
+		dst[txIndex] = ref
 	}
 	return iter.Error()
 }
