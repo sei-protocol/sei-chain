@@ -57,9 +57,9 @@ func (a *account) pendingCostSince(s accountSnapshot) (uint256.Int, bool) {
 	return total, overflow
 }
 
-// authorizedSince reports whether a set-code authorization naming the account was pending at s or
-// was added after it.
-func (a *account) authorizedSince(s accountSnapshot) bool {
+// authorizedAtOrAfter reports whether a set-code authorization naming the account was pending at
+// s, or one was added after s, whether or not it is still pending.
+func (a *account) authorizedAtOrAfter(s accountSnapshot) bool {
 	return s.auths > 0 || a.addedAuths != s.addedAuths
 }
 
@@ -70,33 +70,27 @@ type candidateTx struct {
 	// seen is the sender's account, snapshotted before the application read the sender's state.
 	seen accountSnapshot
 	resp abevm.CheckTxResp
-	// cost is tx's gas limit at its fee cap plus its value, which execution requires up front, or
-	// None when that exceeds 256 bits.
-	cost utils.Option[uint256.Int]
+	// cost is tx's gas limit at its fee cap plus its value, which execution requires up front.
+	cost uint256.Int
 	// authorities are the distinct addresses tx's set-code authorizations name.
 	authorities []common.Address
 }
 
-// maxUint256 is the largest 256-bit value, to which a candidateTx's cost saturates.
-var maxUint256 = *new(uint256.Int).SetAllOne()
-
 // newCandidateTx returns what admission learned about tx before taking the mempool lock.
 func newCandidateTx(tx abevm.EvmTxRaw, seen accountSnapshot, resp abevm.CheckTxResp) *candidateTx {
-	cost := utils.None[uint256.Int]()
-	if c, overflow := uint256.FromBig(tx.Cost()); !overflow {
-		cost = utils.Some(*c)
-	}
-	// Each authorization costs a signature recovery, as much as recovering the sender, and a
-	// transaction within the EIP-7825 gas cap can carry about 670: roughly 11 ms at about 17 µs each.
-	// Like geth's pool, admission recovers every one and does not cap their number. If this becomes an
-	// admission bottleneck, cap the authorizations an admitted transaction may carry, or recover them
-	// only once the balance and delegation checks have passed.
+	// SetCodeAuthorities recovers a signature for each authorization on every call, about 17 µs
+	// each, so the authorities are recovered once here, outside the mempool lock, and kept for the
+	// checks under the lock and for pruning. A transaction within the EIP-7825 gas cap can carry
+	// about 670 authorizations, roughly 11 ms. Like geth's pool, admission recovers every one and
+	// does not cap their number. If this becomes an admission bottleneck, cap the authorizations an
+	// admitted transaction may carry, or recover them only once the balance and delegation checks
+	// have passed.
 	authorities := tx.SetCodeAuthorities()
 	return &candidateTx{
 		tx:          tx,
 		seen:        seen,
 		resp:        resp,
-		cost:        cost,
+		cost:        tx.Cost(),
 		authorities: authorities,
 	}
 }
@@ -104,14 +98,13 @@ func newCandidateTx(tx abevm.EvmTxRaw, seen accountSnapshot, resp abevm.CheckTxR
 // pendingCostIncrease returns how much c adds to its sender's pending cost: its cost, or, when it
 // replaces a pending transaction, how far its cost exceeds that one's, since either may execute.
 func pendingCostIncrease(c *candidateTx, replaced utils.Option[*pendingTx]) uint256.Int {
-	cost := c.cost.Or(maxUint256)
 	p, ok := replaced.Get()
 	if !ok {
-		return cost
+		return c.cost
 	}
 	var increase uint256.Int
-	if p.maxCost.Lt(&cost) {
-		increase.Sub(&cost, &p.maxCost)
+	if p.maxCost.Lt(&c.cost) {
+		increase.Sub(&c.cost, &p.maxCost)
 	}
 	return increase
 }
@@ -179,9 +172,8 @@ func checkCoveredByBalance(sender *account, c *candidateTx, replaced utils.Optio
 	increase := pendingCostIncrease(c, replaced)
 	var need uint256.Int
 	_, needOverflow := need.AddOverflow(&pending, &increase)
-	if !c.cost.IsPresent() || overflow || needOverflow || balance.Lt(&need) {
-		cost := c.cost.Or(maxUint256)
-		return fmt.Errorf("%w: balance %s, queued cost %s, tx cost %s", core.ErrInsufficientFunds, balance.Dec(), pending.Dec(), cost.Dec())
+	if overflow || needOverflow || balance.Lt(&need) {
+		return fmt.Errorf("%w: balance %s, queued cost %s, tx cost %s", core.ErrInsufficientFunds, balance.Dec(), pending.Dec(), c.cost.Dec())
 	}
 	return nil
 }
@@ -190,7 +182,7 @@ func checkCoveredByBalance(sender *account, c *candidateTx, replaced utils.Optio
 // transaction and c neither replaces a pending transaction nor is its sender's only one, or when c is
 // larger than maxDelegatedTxBytes.
 func checkDelegatedSenderLimit(sender *account, c *candidateTx, replacing bool) error {
-	if !c.resp.SenderDelegated && !sender.authorizedSince(c.seen) {
+	if !c.resp.SenderDelegated && !sender.authorizedAtOrAfter(c.seen) {
 		return nil
 	}
 	if sender.txs > 0 && !replacing {

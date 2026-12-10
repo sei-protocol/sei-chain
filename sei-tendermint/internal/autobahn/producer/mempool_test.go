@@ -921,6 +921,8 @@ func TestInsertTx_HigherTipReplacement(t *testing.T) {
 			{maxPrice, errReplaceUnderpriced},
 		} {
 			spec := env.genTxSpec(rng, addr, nonce)
+			// A gas limit of 1 keeps the cost of a price up to max uint256 within 256 bits.
+			spec.GasWanted, spec.GasEstimated = 1, 1
 			raw, err := spec.transactionWithGasPrice(tc.price).MarshalBinary()
 			if err != nil {
 				return err

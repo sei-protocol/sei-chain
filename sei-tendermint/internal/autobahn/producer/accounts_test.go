@@ -383,12 +383,3 @@ func TestAccountCountsTxsPrunedAfterTheSnapshot(t *testing.T) {
 		require.Equal(t, uint64(7), m.accounts[addr].cost.Uint64())
 	}
 }
-
-// A transaction whose cost exceeds 256 bits is refused against even the largest balance.
-func TestCheckCoveredByBalance_RefusesACostBeyond256Bits(t *testing.T) {
-	var maxBalance uint256.Int
-	maxBalance.SetAllOne()
-	c := &candidateTx{resp: abevm.CheckTxResp{SenderBalance: utils.Some(maxBalance)}, cost: utils.None[uint256.Int]()}
-	err := checkCoveredByBalance(&account{}, c, utils.None[*pendingTx]())
-	require.True(t, errors.Is(err, core.ErrInsufficientFunds), "got %v", err)
-}

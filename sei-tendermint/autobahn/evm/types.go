@@ -124,6 +124,12 @@ func (tx EvmTx) GasFeeCap() uint256.Int {
 	return *uint256.MustFromBig(tx.tx.GasFeeCap())
 }
 
+// Cost returns the transaction's gas limit at its fee cap plus its value.
+func (tx EvmTx) Cost() uint256.Int {
+	// Signer checks that the cost fits in 256 bits.
+	return *uint256.MustFromBig(tx.tx.Cost())
+}
+
 // Transaction returns the underlying Ethereum transaction for read-only use.
 func (tx EvmTx) Transaction() *ethtypes.Transaction { return tx.tx }
 
