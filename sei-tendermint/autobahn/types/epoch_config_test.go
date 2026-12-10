@@ -143,3 +143,15 @@ func TestAdvanceRejectsRoadOverflow(t *testing.T) {
 	_, err = reg.Advance(lastEpoch0Road, weights)
 	require.Error(t, err)
 }
+
+func TestEpochRegistryDecodeRejectsShiftedEpochZero(t *testing.T) {
+	rng := utils.TestRng()
+	committee := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{GenSecretKey(rng).Public(): 1}))
+	reg, err := GenesisRegistry(weightsOf(committee), utils.OrPanic1(NewEpochConfig(10, 5)), DefaultEpochParams())
+	require.NoError(t, err)
+	raw := EpochRegistryConv.Encode(reg)
+	other := uint64(20)
+	raw.Config.FirstRoad = &other
+	_, err = EpochRegistryConv.Decode(raw)
+	require.ErrorContains(t, err, "epoch 0 starts at road 10, config says 20")
+}

@@ -180,6 +180,9 @@ func checkEpochs(config EpochConfig, epochs []*Epoch) error {
 		return errors.New("no epochs")
 	}
 	for i, cur := range epochs {
+		if cur.EpochIndex() == 0 && cur.RoadRange().First != config.FirstRoad() {
+			return fmt.Errorf("epoch 0 starts at road %d, config says %d", cur.RoadRange().First, config.FirstRoad())
+		}
 		if got, want := cur.RoadRange().Len(), uint64(config.Length(cur.EpochIndex())); got != want {
 			return fmt.Errorf("epoch %d has %d roads, config says %d", cur.EpochIndex(), got, want)
 		}
