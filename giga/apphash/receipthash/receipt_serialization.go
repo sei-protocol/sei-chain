@@ -19,6 +19,10 @@ const receiptsSerializationVersion uint8 = 1
 // minSerializedLogSize is the fewest bytes a serialized log takes: its address, its topic count and its data length.
 const minSerializedLogSize = common.AddressLength + 1 + 1
 
+// minSerializedReceiptSize is the fewest bytes SerializeReceipt() writes: those of a receipt with no logs, no recipient
+// or contract address, and an empty VM error.
+const minSerializedReceiptSize = 1 + 1 + common.HashLength + 1 + 1 + 1 + common.AddressLength + 1 + 1 + 1 + 1
+
 // SerializeReceipt encodes a receipt. It returns an error for a receipt ComputeReceiptHash() would reject.
 func SerializeReceipt(receipt HashableReceipt) ([]byte, error) {
 	if err := validateReceipt(&receipt); err != nil {
@@ -256,8 +260,8 @@ func DeserializeReceipts(data []byte) ([]HashableReceipt, error) {
 	if err != nil {
 		return nil, fmt.Errorf("deserializing receipts: reading the receipt count: %w", err)
 	}
-	// Each receipt takes at least the byte of its length.
-	if count > uint64(len(data)) {
+	if count > uint64(len(data)/(1+minSerializedReceiptSize)) {
+		// Each receipt takes the byte of its length and at least minSerializedReceiptSize bytes.
 		return nil, fmt.Errorf("deserializing receipts: %d receipts cannot fit in the %d bytes left",
 			count, len(data))
 	}

@@ -50,6 +50,17 @@ func TestReceiptRoundTrip(t *testing.T) {
 	}
 }
 
+// The smallest receipt serializes to minSerializedReceiptSize bytes, and a block of only such receipts decodes.
+func TestMinSerializedReceiptSize(t *testing.T) {
+	smallest := HashableReceipt{Logs: []HashableLog{}}
+	require.Len(t, serializeReceipt(t, smallest), minSerializedReceiptSize)
+
+	receipts := []HashableReceipt{smallest, smallest, smallest}
+	decoded, err := DeserializeReceipts(serializeReceipts(t, receipts))
+	require.NoError(t, err)
+	require.Equal(t, receipts, decoded)
+}
+
 func TestReceiptsRoundTrip(t *testing.T) {
 	blocks := append([][]HashableReceipt{specReceipts()}, randomBlocks(6)...)
 	for i, receipts := range blocks {
@@ -207,12 +218,14 @@ func TestDeserializeReceiptRejectsOversizedLengths(t *testing.T) {
 
 func TestDeserializeReceiptsRejectsMalformedInput(t *testing.T) {
 	valid := serializeReceipts(t, specReceipts())
+	smallest := serializeReceipts(t, []HashableReceipt{{Logs: []HashableLog{}}})
 
 	testCases := map[string][]byte{
 		"empty":                         {},
 		"unknown version":               withByte(valid, 0, 2),
 		"trailing byte":                 append(bytes.Clone(valid), 0),
 		"count beyond the input":        binary.AppendUvarint([]byte{receiptsSerializationVersion}, 1<<60),
+		"more receipts than fit":        append([]byte{receiptsSerializationVersion, 2}, smallest[2:]...),
 		"entry length beyond the input": {receiptsSerializationVersion, 1, 0x7f, 0x01},
 		"entry with trailing byte":      append([]byte{receiptsSerializationVersion, 1, 1}, 0x01),
 		"one more receipt than encoded": withByte(valid, 1, 4),
