@@ -115,7 +115,7 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 		fc.EnableEvmProxy = utils.Some(false)
 		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
 		fc.EVMStaking = utils.Some(config.EVMStaking{})
-		fc.EVMAlloc = utils.Some(alloc)
+		fc.EVMAlloc = alloc
 		cfg := config.TestConfig().SetRoot(t.TempDir())
 		cfg.Mode = config.ModeValidator
 		cfg.P2P.ListenAddress = "tcp://" + entries[i].Address.String()
