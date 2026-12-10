@@ -20,32 +20,30 @@ import (
 
 var meters = metrics.Get()
 
-// ViewTimeoutFunc is a function that specifies the timeout for the given view.
-// - constant for production
-// - custom for tests.
-type ViewTimeoutFunc = func(types.View) time.Duration
+// ViewTimeoutFunc waits until a view times out under the consensus spec.
+// It must return when ctx is canceled.
+type ViewTimeoutFunc = func(ctx context.Context, spec types.ConsensusSpec, view types.View) error
 
 // SpecLimiterFunc waits until consensus may participate in an instance.
 // It must return when ctx is canceled.
 type SpecLimiterFunc = func(ctx context.Context, spec types.ConsensusSpec) error
 
-// NewRateSpecLimiter returns a limiter for consensus instances with a burst of five.
-// maxRate must be positive and finite, or rate.Inf.
-func NewRateSpecLimiter(maxRate rate.Limit) SpecLimiterFunc {
+// NewRateSpecLimiter returns a consensus-instance limiter paced by each epoch's road interval.
+func NewRateSpecLimiter() SpecLimiterFunc {
 	// Limits the number of consensus instances/s this validator should participate in.
-	// This effectively limits the rate of finalized RoadBlocks, which has following consequences (under uniform traffic):
-	// * expected avg e2e latency of tx finalization increased by up to 1/(2*maxRate)
-	// * n-2f of honest nodes are required to produce a roadblock, so
-	//   road block rate <= (n-f)/(n-2f) * maxRate < 2 * maxRate (if all honest validators have consistent rate limit)
-	// * If all validators are either honest or offline, you can expect road block rate <= maxRate
-	// * avg RoadBlock size >= lane block rate / road block rate
-	// * make sure that 1/maxRate < ViewTimeout
-	// Purpose of maxRate is to throttle consensus which is TOO FAST, which is usually not the case.
-	// Set to rate.Inf unless you know what you are doing.
-	// TODO(gprusak): should be a consensus param in Epoch.
+	// With only honest or offline validators AND synchronous network, road block rate is ~ participation rate.
+	// In a byzantine setup, road block rate is at most 2 * participation rate.
+	//
+	// If lane blocks are not full and consensus is faster than RoadInterval, we target 1 lane block per lane per road block.
+	// If consensus is slower than RoadInterval, it is NOT additionally rate limited.
+	// If traffic exceeds lane block capacity, we get >1 lane blocks per lane per road block, capped by LaneRangeCap.
 	// We set nontrivial burst to smoothen rate limiting across validators (who rate limit independently).
-	limiter := rate.NewLimiter(maxRate, 5)
-	return func(ctx context.Context, _ types.ConsensusSpec) error { return limiter.Wait(ctx) }
+	// Keep the bucket across epoch changes so a transition does not grant another burst.
+	limiter := rate.NewLimiter(rate.Inf, 5)
+	return func(ctx context.Context, spec types.ConsensusSpec) error {
+		limiter.SetLimit(rate.Every(spec.Epoch.Params().RoadInterval()))
+		return limiter.Wait(ctx)
+	}
 }
 
 // Config holds the configuration for the consensus state.
@@ -53,10 +51,6 @@ type Config struct {
 	SpecLimiter SpecLimiterFunc
 	Key         types.SecretKey
 	ViewTimeout ViewTimeoutFunc
-	// ProposalTimeout bounds proposal timestamps and must be greater than 0.
-	// The accepted width is ProposalTimeout * (view number + 1).
-	// TODO(gprusak): should be a consensus param in Epoch.
-	ProposalTimeout time.Duration
 	// PersistentStateDir is the directory where the consensus state is persisted.
 	// If None, persistence is disabled - DANGEROUS, may lead to SLASHING on restart.
 	PersistentStateDir utils.Option[string]
@@ -133,9 +127,6 @@ func newState(
 	pers utils.Option[persist.Persister[*pb.PersistedInner]],
 	persistedData utils.Option[*pb.PersistedInner],
 ) (*State, error) {
-	if cfg.ProposalTimeout <= 0 {
-		return nil, fmt.Errorf("ProposalTimeout must be greater than 0, got %v", cfg.ProposalTimeout)
-	}
 	availState, err := avail.NewState(&avail.Config{Key: cfg.Key, PersistentStateDir: cfg.PersistentStateDir}, data)
 	if err != nil {
 		return nil, fmt.Errorf("avail.NewState: %w", err)
@@ -341,7 +332,7 @@ func (s *State) runPropose(ctx context.Context) error {
 		fullProposal, err := types.NewProposal(
 			s.cfg.Key,
 			vs,
-			vs.ClampTimestamp(time.Now(), s.cfg.ProposalTimeout),
+			vs.ClampTimestamp(time.Now()),
 			laneQCsMap,
 		)
 		if err != nil {
@@ -452,7 +443,7 @@ func (s *State) Run(ctx context.Context) error {
 					return nil
 				}
 				nextView = view
-				if err := utils.Sleep(ctx, s.cfg.ViewTimeout(view)); err != nil {
+				if err := s.cfg.ViewTimeout(ctx, vs.ConsensusSpec, view); err != nil {
 					return err
 				}
 				return s.voteTimeout(ctx, view)
