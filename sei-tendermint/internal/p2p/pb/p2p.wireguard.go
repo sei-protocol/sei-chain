@@ -66,10 +66,10 @@ func init() {
 
 	// Register the wireguard.Schema generated for p2p.GigaHandshake.
 	runtime.MustRegister[*GigaHandshake](runtime.Schema{
+		4: {MaxCount: 1},
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorHandshake]())},
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*NodePublicKey]())},
 		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.PublicKey]())},
-		4: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for p2p.ValidatorHandshake.

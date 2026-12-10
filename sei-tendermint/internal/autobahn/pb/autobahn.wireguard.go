@@ -247,11 +247,11 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.LaneBlockHeader.
 	runtime.MustRegister[*LaneBlockHeader](runtime.Schema{
+		5: {MaxCount: 1},
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*LaneID]())},
 		2: {MaxCount: 1},
 		3: {MaxCount: 1, MaxSize: 32},
 		4: {MaxCount: 1, MaxSize: 32},
-		5: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.Payload.
@@ -297,8 +297,8 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.RoadBlockHeader.
 	runtime.MustRegister[*RoadBlockHeader](runtime.Schema{
-		3: {MaxCount: 1},
 		7: {MaxCount: 1},
+		3: {MaxCount: 1},
 		5: {MaxCount: 1},
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Timestamp]())},
 		2: {MaxCount: 100, Nested: utils.Some(reflect.TypeFor[*LaneRange]())},
@@ -351,9 +351,9 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.TimeoutVote.
 	runtime.MustRegister[*TimeoutVote](runtime.Schema{
+		3: {MaxCount: 1},
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*View]())},
 		2: {MaxCount: 1},
-		3: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.TimeoutQC.
@@ -386,8 +386,8 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.AppProposal.
 	runtime.MustRegister[*AppProposal](runtime.Schema{
-		4: {MaxCount: 1},
 		8: {MaxCount: 1},
+		4: {MaxCount: 1},
 		7: {MaxCount: 1},
 		3: {MaxCount: 1, MaxSize: 32},
 	})
@@ -514,9 +514,9 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.Challenge.
 	runtime.MustRegister[*Challenge](runtime.Schema{
+		3: {MaxCount: 1},
 		1: {MaxCount: 1, MaxSize: 32},
 		2: {MaxCount: 1},
-		3: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.SignedChallenge.
@@ -527,10 +527,10 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.ValidatorAddrAnnouncement.
 	runtime.MustRegister[*ValidatorAddrAnnouncement](runtime.Schema{
+		4: {MaxCount: 1},
 		1: {MaxCount: 1},
 		2: {MaxCount: 1, MaxSize: 32},
 		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*HostPort]())},
-		4: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.HostPort.
