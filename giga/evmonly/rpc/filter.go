@@ -170,16 +170,12 @@ func resolveLogBound(bound *big.Int, earliest, latest uint64) (uint64, error) {
 	return bound.Uint64(), nil
 }
 
-// normalizeLogs fills the BlockHash the receipt store left zero, from the finalized block, and orders logs by
-// block and index. A log that already names its block keeps it, as an archived log does.
+// normalizeLogs sets each log's BlockHash from the finalized block and orders logs by block and index.
 func (api *filterAPI) normalizeLogs(ctx context.Context, logs []*ethtypes.Log) error {
 	blockHashes := make(map[uint64]common.Hash)
 	for _, lg := range logs {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if lg.BlockHash != (common.Hash{}) {
-			continue
 		}
 		blockHash, ok := blockHashes[lg.BlockNumber]
 		if !ok {
