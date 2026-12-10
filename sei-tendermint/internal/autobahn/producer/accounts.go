@@ -70,8 +70,6 @@ type candidateTx struct {
 	// seen is the sender's account, snapshotted before the application read the sender's state.
 	seen accountSnapshot
 	resp abevm.CheckTxResp
-	// cost is tx's gas limit at its fee cap plus its value, which execution requires up front.
-	cost uint256.Int
 	// authorities are the distinct addresses tx's set-code authorizations name.
 	authorities []common.Address
 }
@@ -90,21 +88,21 @@ func newCandidateTx(tx abevm.EvmTxRaw, seen accountSnapshot, resp abevm.CheckTxR
 		tx:          tx,
 		seen:        seen,
 		resp:        resp,
-		cost:        tx.Cost(),
 		authorities: authorities,
 	}
 }
 
 // pendingCostIncrease returns how much c adds to its sender's pending cost: its cost, or, when it
 // replaces a pending transaction, how far its cost exceeds that one's, since either may execute.
-func pendingCostIncrease(c *candidateTx, replaced utils.Option[*pendingTx]) uint256.Int {
+func (c *candidateTx) pendingCostIncrease(replaced utils.Option[*pendingTx]) uint256.Int {
+	cost := c.tx.Cost()
 	p, ok := replaced.Get()
 	if !ok {
-		return c.cost
+		return cost
 	}
 	var increase uint256.Int
-	if p.maxCost.Lt(&c.cost) {
-		increase.Sub(&c.cost, &p.maxCost)
+	if p.maxCost.Lt(&cost) {
+		increase.Sub(&cost, &p.maxCost)
 	}
 	return increase
 }
@@ -169,11 +167,12 @@ func checkCoveredByBalance(sender *account, c *candidateTx, replaced utils.Optio
 	// A transaction pruned after the snapshot may have executed after the balance was read, so
 	// it still counts. One pruned before the snapshot is in the balance already.
 	pending, overflow := sender.pendingCostSince(c.seen)
-	increase := pendingCostIncrease(c, replaced)
+	increase := c.pendingCostIncrease(replaced)
 	var need uint256.Int
 	_, needOverflow := need.AddOverflow(&pending, &increase)
 	if overflow || needOverflow || balance.Lt(&need) {
-		return fmt.Errorf("%w: balance %s, queued cost %s, tx cost %s", core.ErrInsufficientFunds, balance.Dec(), pending.Dec(), c.cost.Dec())
+		cost := c.tx.Cost()
+		return fmt.Errorf("%w: balance %s, queued cost %s, tx cost %s", core.ErrInsufficientFunds, balance.Dec(), pending.Dec(), cost.Dec())
 	}
 	return nil
 }
@@ -226,7 +225,7 @@ func (m *mempoolInner) addToAccounts(p *pendingTx) {
 // replaceInAccounts records c, which replaces the pending transaction p, in the accounts. Either may
 // execute, so p keeps the larger cost and the authorizations of both.
 func (m *mempoolInner) replaceInAccounts(p *pendingTx, c *candidateTx) {
-	increase := pendingCostIncrease(c, utils.Some(p))
+	increase := c.pendingCostIncrease(utils.Some(p))
 	m.accounts[p.addr].addCost(&increase)
 	p.maxCost.Add(&p.maxCost, &increase)
 	p.authorities = append(p.authorities, c.authorities...)

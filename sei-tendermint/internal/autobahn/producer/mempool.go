@@ -382,7 +382,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 				hash:         tx.Hash(),
 				tipCap:       tipCap,
 				feeCap:       feeCap,
-				maxCost:      c.cost,
+				maxCost:      c.tx.Cost(),
 				authorities:  c.authorities,
 			}
 			m.pendingTxs[key] = p
