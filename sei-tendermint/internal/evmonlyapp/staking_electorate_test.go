@@ -406,17 +406,30 @@ func (c *registryTestChain) run(call registryCall) {
 	require.NoError(c.t, err, call.method)
 }
 
-// proposal returns proposal id as gov stores it.
-func (c *registryTestChain) proposal(id uint64) gov.ProposalData {
+// govQuery returns the first output of gov's read-only method called with
+// args.
+func (c *registryTestChain) govQuery(method string, args ...interface{}) interface{} {
 	c.t.Helper()
-	input, err := gov.ABI.Pack(gov.ProposalMethod, id)
+	input, err := gov.ABI.Pack(method, args...)
 	require.NoError(c.t, err)
 	contract, _ := c.registry.Get(gov.Address)
 	out, err := contract.Run(&precompiles.Context{Address: gov.Address, ReadOnly: true, Block: c.block(), State: c.state, Logs: c.state}, input)
 	require.NoError(c.t, err)
-	values, err := gov.ABI.Methods[gov.ProposalMethod].Outputs.Unpack(out)
+	values, err := gov.ABI.Methods[method].Outputs.Unpack(out)
 	require.NoError(c.t, err)
-	return *abi.ConvertType(values[0], new(gov.ProposalData)).(*gov.ProposalData)
+	return values[0]
+}
+
+// proposal returns proposal id as gov stores it.
+func (c *registryTestChain) proposal(id uint64) gov.ProposalData {
+	c.t.Helper()
+	return *abi.ConvertType(c.govQuery(gov.ProposalMethod, id), new(gov.ProposalData)).(*gov.ProposalData)
+}
+
+// tallyResult returns proposal id's tally as gov's tallyResult query does.
+func (c *registryTestChain) tallyResult(id uint64) gov.TallyResultData {
+	c.t.Helper()
+	return *abi.ConvertType(c.govQuery(gov.TallyResultMethod, id), new(gov.TallyResultData)).(*gov.TallyResultData)
 }
 
 func TestStakingElectorateIsTheGenesisElectorateUntilStakingBonds(t *testing.T) {
@@ -508,6 +521,7 @@ func TestStakedGovProposalsDueTogetherWeighTheSameStake(t *testing.T) {
 	require.Equal(t, gov.StatusVotingPeriod, c.proposal(1).Status, "the first count is not done")
 	require.Equal(t, gov.StatusVotingPeriod, c.proposal(2).Status, "the second count has not begun")
 	require.Zero(t, staking.DelegationShares(c.state, d, b).Sign(), "the end of epoch 3 undelegated the delegator")
+	require.Equal(t, [4]string{"20", "0", "55", "0"}, tallyInSei(c.tallyResult(2)), "the live tally weighs what the count will")
 
 	c.finalize()
 	got := c.proposal(2)

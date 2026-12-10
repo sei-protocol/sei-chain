@@ -209,18 +209,12 @@ func finishTally(s store, id uint64, prop proposal, params Params, snap electora
 	return out, nil
 }
 
-// liveTally returns proposal id's tally as if its voting ended now, without
-// writing state, as x/gov's TallyResult query does for a proposal in voting. A
-// tally being counted weighs its held electorate.
-func liveTally(electorate Electorate, s store, id uint64) (tallyOutcome, error) {
+// liveTally returns the tally of proposal id, whose voting ends at end, as if
+// its voting ended now, without writing state, as x/gov's TallyResult query
+// does for a proposal in voting.
+func liveTally(electorate Electorate, s store, id, end uint64) (tallyOutcome, error) {
 	t := s.tally(id)
-	var snap electorateSnapshot
-	var err error
-	if t.counting {
-		snap, err = s.electorate(t.electorate)
-	} else {
-		snap, err = readElectorate(s.State, electorate)
-	}
+	snap, err := liveElectorate(electorate, s, t, end)
 	if err != nil {
 		return tallyOutcome{}, err
 	}
@@ -244,6 +238,22 @@ func liveTally(electorate Electorate, s store, id uint64) (tallyOutcome, error) 
 		return tallyOutcome{}, err
 	}
 	return tallyOutcome{results: t.results}, nil
+}
+
+// liveElectorate returns the electorate tally t, of a proposal whose voting
+// ends at end, is weighed against if its voting ended now: the held electorate
+// t is being counted against, else the oldest held electorate that holds
+// through end, else electorate as it stands.
+func liveElectorate(electorate Electorate, s store, t tallyState, end uint64) (electorateSnapshot, error) {
+	if t.counting {
+		return s.electorate(t.electorate)
+	}
+	// A held electorate still holding is the electorate as it stands, so a
+	// proposal still in voting weighs the same either way.
+	if k, ok := s.electorateThrough(end); ok {
+		return s.electorate(k)
+	}
+	return readElectorate(s.State, electorate)
 }
 
 // creditVoter adds voter's vote on proposal id to t through each of its

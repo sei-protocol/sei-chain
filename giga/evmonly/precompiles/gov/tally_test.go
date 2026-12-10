@@ -214,6 +214,7 @@ func TestProposalsDueTogetherWeighTheSameElectorate(t *testing.T) {
 	require.Equal(t, end, s.electorateUntil(held), "the electorate may change after the block")
 
 	closeEpoch(h, e, true)
+	require.Equal(t, [4]string{"80", "0", "50", "0"}, tally(h.tallyResult(second)), "the live tally weighs what the count will")
 	h.endBlock(1)
 	got := h.proposal(second)
 	require.Equal(t, StatusPassed, got.Status)
@@ -222,6 +223,29 @@ func TestProposalsDueTogetherWeighTheSameElectorate(t *testing.T) {
 	h.endBlock(1)
 	requireNothingHeld(t, s, held)
 	requireNothingHeld(t, s, held+1)
+}
+
+func TestTallyResultOfAProposalEndingAfterTheHeldElectorateIsLive(t *testing.T) {
+	e := delegatedElectorate()
+	h := newElectedHarness(t, e)
+	first := h.open(textProposal, usei(10))
+	for d := range endBlockBudget {
+		h.vote(depositor(d), first, OptionNo)
+	}
+	h.time += testParams.VotingPeriod / 2
+	second := h.open(textProposal, usei(10))
+	h.vote(alice, second, OptionNo)
+	h.vote(v1, second, OptionYes)
+	h.time += testParams.VotingPeriod / 2
+	h.endBlock(0)
+	s := newStore(h.state)
+	held, _ := s.heldElectorates()
+	require.Zero(t, s.electorateUntil(held), "the held electorate still holds")
+
+	require.Equal(t, [4]string{"80", "0", "50", "0"}, tally(h.tallyResult(second)), "as TestTallyResultIsLiveDuringVoting")
+	closeEpoch(h, e, true)
+	s.setElectorateUntil(held, h.time)
+	require.Equal(t, [4]string{"180", "0", "90", "0"}, tally(h.tallyResult(second)), "a proposal ending after the electorate weighs the stake as it stands")
 }
 
 func TestFreezeDelegationRecordsInEachHeldElectorateWithTheValidator(t *testing.T) {

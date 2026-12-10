@@ -589,8 +589,9 @@ func TestLiveTallyStopsOnceReadsFail(t *testing.T) {
 	for i := range 50 {
 		h.vote(depositor(i), id, OptionYes)
 	}
+	end := h.proposal(id).VotingEndTime
 	h.state.failAt = h.state.reads + 21
-	_, _ = liveTally(h.gov.Electorate, newStore(h.state), id)
+	_, _ = liveTally(h.gov.Electorate, newStore(h.state), id, end)
 	require.True(t, h.state.Failed())
 	require.Equal(t, 1, h.state.readsAfterFailure, "neither the voter nor the validator loop reads on for free")
 }
