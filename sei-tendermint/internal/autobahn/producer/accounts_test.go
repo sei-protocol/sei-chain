@@ -366,7 +366,7 @@ func TestAccountCountsTxsPrunedAfterTheSnapshot(t *testing.T) {
 	rng := utils.TestRng()
 	addr := common.Address(utils.GenBytes(rng, common.AddressLength))
 	pendingCosting := func(cost uint64) *pendingTx {
-		return &pendingTx{pendingNonce: pendingNonce{addr: addr}, cost: *uint256.NewInt(cost)}
+		return &pendingTx{pendingNonce: pendingNonce{addr: addr}, maxCost: *uint256.NewInt(cost)}
 	}
 	committee, _ := types.GenCommittee(rng, 1)
 	mp := newMempool(types.GenEpochWithCommittee(rng, committee), types.GenLaneID(rng), 0)
@@ -374,7 +374,7 @@ func TestAccountCountsTxsPrunedAfterTheSnapshot(t *testing.T) {
 		pruned := pendingCosting(5)
 		m.account(addr)
 		m.addToAccounts(pruned)
-		seen := m.pinAccount(addr)
+		seen := m.addAccountRef(addr)
 		m.removeFromAccounts(pruned)
 		m.addToAccounts(pendingCosting(7))
 		got, overflow := m.accounts[addr].pendingCostSince(seen)

@@ -85,8 +85,9 @@ type pendingTx struct {
 	hash   common.Hash
 	tipCap uint256.Int
 	feeCap uint256.Int
-	// cost is the largest maximum cost among the transactions held at this nonce.
-	cost uint256.Int
+	// maxCost is the largest cost, gas limit at fee cap plus value, among the transactions held at
+	// this nonce.
+	maxCost uint256.Int
 	// authorities are the accounts named by the set-code authorizations of the transactions held at
 	// this nonce.
 	authorities []common.Address
@@ -270,9 +271,9 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if oldTx, ok := m.pendingTxs[pendingNonce{tx.Sender(), tx.Nonce()}]; ok {
 			previous = utils.Some(*oldTx)
 		}
-		seen = m.pinAccount(tx.Sender())
+		seen = m.addAccountRef(tx.Sender())
 	}
-	defer mp.unpinAccount(tx.Sender())
+	defer mp.remAccountRef(tx.Sender())
 	// Verify new tx against the chain state.
 	resp, err := s.checkTx(ctx, tx.EvmTx())
 	if err != nil {
@@ -381,7 +382,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 				hash:         tx.Hash(),
 				tipCap:       tipCap,
 				feeCap:       feeCap,
-				cost:         c.cost,
+				maxCost:      c.cost,
 				authorities:  c.authorities,
 			}
 			m.pendingTxs[key] = p

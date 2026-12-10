@@ -26,17 +26,18 @@ var errAuthorityReserved = legacypool.ErrAuthorityReserved
 type account struct {
 	// txs is the number of pending transactions the address sent.
 	txs  int
-	cost uint256.Int // summed maximum cost of txs.
+	cost uint256.Int // summed maxCost of txs.
 	// auths is the number of pending set-code authorizations that name the address.
 	auths int
 	// Totals ever added, which only grow, so an insert can tell what was added after its snapshot.
 	// addedCost wraps, and only differences of it are read.
 	addedCost  uint256.Int
 	addedAuths uint64
-	// pins is the number of inserts from the address that have snapshotted the account and not yet
-	// finished. Their transactions are not in txs, and may still be refused. The account is kept while
-	// pins is nonzero, even with no txs or auths, so their snapshots can still be compared with it.
-	pins int
+	// refCount is the number of inserts from the address that hold a reference to the account: they
+	// have snapshotted it and not yet finished. Their transactions are not in txs, and may still be
+	// refused. The account is kept while refCount is nonzero, even with no txs or auths, so their
+	// snapshots can still be compared with it.
+	refCount int
 }
 
 // accountSnapshot is a sender's account as an insert saw it before reading the sender's state.
@@ -47,7 +48,7 @@ type accountSnapshot struct {
 	addedAuths uint64
 }
 
-// pendingCostSince returns the summed maximum cost of the transactions that were pending at s or
+// pendingCostSince returns the summed maxCost of the transactions that were pending at s or
 // were added after it, pruned or not, and whether that sum overflows 256 bits.
 func (a *account) pendingCostSince(s accountSnapshot) (uint256.Int, bool) {
 	var added, total uint256.Int
@@ -107,8 +108,8 @@ func pendingCostIncrease(c *candidate, replaced utils.Option[*pendingTx]) uint25
 		return c.cost
 	}
 	var increase uint256.Int
-	if p.cost.Lt(&c.cost) {
-		increase.Sub(&c.cost, &p.cost)
+	if p.maxCost.Lt(&c.cost) {
+		increase.Sub(&c.cost, &p.maxCost)
 	}
 	return increase
 }
@@ -125,23 +126,24 @@ func (m *mempoolInner) account(addr common.Address) *account {
 
 // dropIdleAccount removes addr's account once nothing it records is pending.
 func (m *mempoolInner) dropIdleAccount(addr common.Address, a *account) {
-	if a.txs == 0 && a.auths == 0 && a.pins == 0 {
+	if a.txs == 0 && a.auths == 0 && a.refCount == 0 {
 		delete(m.accounts, addr)
 	}
 }
 
-// pinAccount returns addr's account as it is now, and keeps the account until unpinAccount.
-func (m *mempoolInner) pinAccount(addr common.Address) accountSnapshot {
+// addAccountRef takes a reference to addr's account, which keeps it until remAccountRef, and returns
+// the account as it is now.
+func (m *mempoolInner) addAccountRef(addr common.Address) accountSnapshot {
 	a := m.account(addr)
-	a.pins++
+	a.refCount++
 	return accountSnapshot{cost: a.cost, addedCost: a.addedCost, auths: a.auths, addedAuths: a.addedAuths}
 }
 
-// unpinAccount releases a pin pinAccount took.
-func (m *mempool) unpinAccount(addr common.Address) {
+// remAccountRef releases a reference addAccountRef took.
+func (m *mempool) remAccountRef(addr common.Address) {
 	for inner := range m.inner.Lock() {
 		a := inner.accounts[addr]
-		a.pins--
+		a.refCount--
 		inner.dropIdleAccount(addr, a)
 	}
 }
@@ -222,7 +224,7 @@ func (m *mempoolInner) checkAuthoritiesHaveNoPendingTxs(c *candidate, followed b
 func (m *mempoolInner) addToAccounts(p *pendingTx) {
 	sender := m.accounts[p.addr]
 	sender.txs++
-	sender.addCost(&p.cost)
+	sender.addCost(&p.maxCost)
 	m.addAuthorizations(p.authorities)
 }
 
@@ -231,7 +233,7 @@ func (m *mempoolInner) addToAccounts(p *pendingTx) {
 func (m *mempoolInner) replaceInAccounts(p *pendingTx, c *candidate) {
 	increase := pendingCostIncrease(c, utils.Some(p))
 	m.accounts[p.addr].addCost(&increase)
-	p.cost.Add(&p.cost, &increase)
+	p.maxCost.Add(&p.maxCost, &increase)
 	p.authorities = append(p.authorities, c.authorities...)
 	m.addAuthorizations(c.authorities)
 }
@@ -255,7 +257,7 @@ func (m *mempoolInner) addAuthorizations(authorities []common.Address) {
 func (m *mempoolInner) removeFromAccounts(tx *pendingTx) {
 	sender := m.accounts[tx.addr]
 	sender.txs--
-	sender.cost.Sub(&sender.cost, &tx.cost)
+	sender.cost.Sub(&sender.cost, &tx.maxCost)
 	m.dropIdleAccount(tx.addr, sender)
 	for _, authority := range tx.authorities {
 		a := m.accounts[authority]
