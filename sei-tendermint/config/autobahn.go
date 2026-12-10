@@ -45,7 +45,8 @@ type AutobahnValidator struct {
 	NodeKey      p2p.NodePublicKey `json:"node_key"`
 	Address      tcp.HostPort      `json:"address"`
 	// EVMVoter is the EVM address that votes for this validator in EVM
-	// governance, read at every start. Required for every validator when
+	// governance, read at every start. With evm_staking, it votes only until
+	// staking bonds its first set. Required for every validator when
 	// evm_governance is set, and forbidden otherwise.
 	EVMVoter utils.Option[common.Address] `json:"evm_voter,omitzero"`
 	// EVMStake is this validator's stake when EVM-only staking starts, with
@@ -77,11 +78,12 @@ func (s EVMGenesisStake) validate() error {
 }
 
 // EVMStaking enables the EVM-only staking precompile, whose bonded set becomes
-// the committee. It requires evm_governance. The chain's first block writes
-// Params and every validator's evm_stake into state, so later edits to them
-// have no effect. A node refuses to start when staking would refuse that
-// genesis or leave a validator unbonded, or when evm_alloc is set and does not
-// pay a validator's self-delegation.
+// the committee and the electorate gov weighs votes by. It requires
+// evm_governance. The chain's first block writes Params and every validator's
+// evm_stake into state, so later edits to them have no effect. A node refuses
+// to start when staking would refuse that genesis or leave a validator
+// unbonded, or when evm_alloc is set and does not pay a validator's
+// self-delegation.
 type EVMStaking struct {
 	// Params are staking's genesis params. Absent ⇒ the staking precompile's
 	// DefaultParams.
@@ -248,8 +250,9 @@ type AutobahnFileConfig struct {
 	// Deprecated: this option has no effect.
 	EnableEvmProxy utils.Option[bool] `json:"enable_evm_proxy,omitzero"`
 	// EVMGovernance enables the EVM-only gov precompile, voted on by the
-	// validators' evm_voter addresses. Voters are read from this file at every
-	// start and kept nowhere else, so this section and every evm_voter must be
+	// validators' evm_voter addresses, or with evm_staking by staked power once
+	// staking bonds its first set. Voters are read from this file at every start
+	// and kept nowhere else, so this section and every evm_voter must be
 	// identical on every node; a node that differs forks at its next tally.
 	EVMGovernance utils.Option[EVMGovernance] `json:"evm_governance,omitzero"`
 	// EVMStaking enables the EVM-only staking precompile, starting from every

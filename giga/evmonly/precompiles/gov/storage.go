@@ -295,11 +295,13 @@ func (q proposalQueue) due(now uint64) (id, end uint64, ok bool) {
 	return solstorage.MemberUint64(key), end, true
 }
 
-// tallyState is a tally in progress, in 1e18-scaled voting power.
+// tallyState is a tally in progress, in 1e18-scaled voting power, and the
+// held electorate it weighs once counting.
 type tallyState struct {
-	results  map[int32]*big.Int
-	power    *big.Int
-	counting bool
+	results    map[int32]*big.Int
+	power      *big.Int
+	counting   bool
+	electorate uint64
 }
 
 func tallyBase(id uint64) common.Hash {
@@ -315,8 +317,9 @@ func (s store) tally(id uint64) tallyState {
 			OptionNo:         s.Uint256(at(base, tallyNo)),
 			OptionNoWithVeto: s.Uint256(at(base, tallyNoWithVeto)),
 		},
-		power:    s.Uint256(at(base, tallyPower)),
-		counting: s.tallyCounting(id),
+		power:      s.Uint256(at(base, tallyPower)),
+		counting:   s.tallyCounting(id),
+		electorate: s.Uint64(at(base, tallyElectorate), tallyElectorate.offset),
 	}
 }
 
@@ -328,6 +331,7 @@ func (s store) setTally(id uint64, t tallyState) {
 	s.SetUint256(at(base, tallyNoWithVeto), t.results[OptionNoWithVeto])
 	s.SetUint256(at(base, tallyPower), t.power)
 	s.SetBool(at(base, tallyCounting), tallyCounting.offset, t.counting)
+	s.SetUint64(at(base, tallyElectorate), tallyElectorate.offset, t.electorate)
 }
 
 // tallyCounting reports whether proposal id's votes are being counted.
@@ -347,4 +351,139 @@ func (s store) tallyDeduction(id uint64, validator common.Address) *big.Int {
 
 func (s store) setTallyDeduction(id uint64, validator common.Address, shares *big.Int) {
 	s.SetUint256(tallyDeductionSlot(id, validator), shares)
+}
+
+// heldElectorates returns the ids of the electorates gov holds, first through
+// last, oldest first; it holds none when first is past last.
+func (s store) heldElectorates() (first, last uint64) {
+	slot := solstorage.Slot(slotElectorateIDs)
+	released := s.Uint64(at(slot, releasedElectorates), releasedElectorates.offset)
+	return released + 1, s.Uint64(at(slot, capturedElectorates), capturedElectorates.offset)
+}
+
+func electorateBase(k uint64) common.Hash {
+	return solstorage.MapUint64(solstorage.Slot(slotElectorates), k)
+}
+
+func electorateValidatorBase(k uint64, operator common.Address) common.Hash {
+	return solstorage.MapAddress(at(electorateBase(k), electorateValidators), operator)
+}
+
+// captureElectorate stores snap as the newest held electorate, holding until
+// the stake may change, and returns its id.
+func (s store) captureElectorate(snap electorateSnapshot) uint64 {
+	slot := solstorage.Slot(slotElectorateIDs)
+	k := s.Uint64(at(slot, capturedElectorates), capturedElectorates.offset) + 1
+	operators := at(electorateBase(k), electorateOperators)
+	data := solstorage.ArrayData(operators)
+	for i, v := range snap.validators {
+		s.SetWord(solstorage.Offset(data, uint64(i)), common.BytesToHash(v.Operator[:])) //nolint:gosec // i is non-negative
+		base := electorateValidatorBase(k, v.Operator)
+		s.SetUint256(at(base, tallyValidatorBondedTokens), v.BondedTokens)
+		s.SetUint256(at(base, tallyValidatorDelegatorShares), v.DelegatorShares)
+	}
+	s.SetWord(operators, solstorage.Slot(uint64(len(snap.validators))))
+	s.SetUint64(at(slot, capturedElectorates), capturedElectorates.offset, k)
+	return k
+}
+
+// electorateOperators returns electorate k's validators, failing when it holds
+// more than an electorate can.
+func (s store) electorateOperators(k uint64) ([]common.Address, error) {
+	base := at(electorateBase(k), electorateOperators)
+	n := s.Uint64(base, 0)
+	if n > maxElectorate {
+		return nil, fmt.Errorf("%w: electorate %d holds %d validators", errInvalidStoredElectorate, k, n)
+	}
+	data := solstorage.ArrayData(base)
+	operators := make([]common.Address, n)
+	for i := range operators {
+		operators[i] = s.AddressAt(solstorage.Offset(data, uint64(i)), 0) //nolint:gosec // i is below n
+	}
+	return operators, nil
+}
+
+// electorate returns held electorate k, failing when gov does not hold it or
+// it holds more validators than an electorate can.
+func (s store) electorate(k uint64) (electorateSnapshot, error) {
+	if first, last := s.heldElectorates(); k < first || k > last {
+		return electorateSnapshot{}, fmt.Errorf("%w: electorate %d is not held", errInvalidStoredElectorate, k)
+	}
+	operators, err := s.electorateOperators(k)
+	if err != nil {
+		return electorateSnapshot{}, err
+	}
+	validators := make([]Validator, len(operators))
+	for i, operator := range operators {
+		base := electorateValidatorBase(k, operator)
+		validators[i] = Validator{
+			Operator:        operator,
+			BondedTokens:    s.Uint256(at(base, tallyValidatorBondedTokens)),
+			DelegatorShares: s.Uint256(at(base, tallyValidatorDelegatorShares)),
+		}
+	}
+	snap := newElectorateSnapshot(validators)
+	snap.id = k
+	return snap, nil
+}
+
+// inElectorate reports whether operator is a validator of electorate k.
+func (s store) inElectorate(k uint64, operator common.Address) bool {
+	return s.Uint256(at(electorateValidatorBase(k, operator), tallyValidatorDelegatorShares)).Sign() != 0
+}
+
+// electorateUntil returns the time of the last block electorate k holds
+// through, or 0 while it still holds.
+func (s store) electorateUntil(k uint64) uint64 {
+	return s.Uint64(at(electorateBase(k), electorateUntil), electorateUntil.offset)
+}
+
+func (s store) setElectorateUntil(k, until uint64) {
+	s.SetUint64(at(electorateBase(k), electorateUntil), electorateUntil.offset, until)
+}
+
+// clearElectorate zeroes electorate k, holding operators, and releases it
+// along with every electorate older than it.
+func (s store) clearElectorate(k uint64, operators []common.Address) {
+	base := electorateBase(k)
+	data := solstorage.ArrayData(at(base, electorateOperators))
+	for i, operator := range operators {
+		s.SetWord(solstorage.Offset(data, uint64(i)), common.Hash{}) //nolint:gosec // i is non-negative
+		v := electorateValidatorBase(k, operator)
+		s.SetUint256(at(v, tallyValidatorBondedTokens), nil)
+		s.SetUint256(at(v, tallyValidatorDelegatorShares), nil)
+	}
+	s.SetWord(at(base, electorateOperators), common.Hash{})
+	s.SetWord(at(base, electorateUntil), common.Hash{})
+	s.setReleasedElectorates(k)
+}
+
+// setReleasedElectorates releases every electorate up to and including k.
+func (s store) setReleasedElectorates(k uint64) {
+	s.SetUint64(at(solstorage.Slot(slotElectorateIDs), releasedElectorates), releasedElectorates.offset, k)
+}
+
+// frozenDelegators is the delegators with a delegation frozen in electorate k.
+func (s store) frozenDelegators(k uint64) solstorage.Set {
+	return solstorage.Set{Store: s.Store, Base: at(electorateBase(k), electorateDelegators)}
+}
+
+// frozenValidators is the validators whose delegation from delegator staking
+// changed after electorate k's last block.
+func (s store) frozenValidators(k uint64, delegator common.Address) solstorage.Set {
+	return solstorage.Set{Store: s.Store, Base: solstorage.MapAddress(at(electorateBase(k), electorateFrozenValidators), delegator)}
+}
+
+func frozenSharesSlot(k uint64, delegator, validator common.Address) common.Hash {
+	return solstorage.MapAddress(solstorage.MapAddress(at(electorateBase(k), electorateFrozenShares), delegator), validator)
+}
+
+// frozenShares returns delegator's shares in validator through electorate k's
+// last block, as recorded when staking changed them.
+func (s store) frozenShares(k uint64, delegator, validator common.Address) *big.Int {
+	return s.Uint256(frozenSharesSlot(k, delegator, validator))
+}
+
+func (s store) setFrozenShares(k uint64, delegator, validator common.Address, shares *big.Int) {
+	s.SetUint256(frozenSharesSlot(k, delegator, validator), shares)
 }
