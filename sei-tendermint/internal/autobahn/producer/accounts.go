@@ -83,13 +83,19 @@ func newCandidate(tx abevm.EvmTxRaw, seen accountSnapshot, resp abevm.CheckTxRes
 	if overflow {
 		cost.SetAllOne()
 	}
+	// Each authorization costs a signature recovery, as much as recovering the sender, and a
+	// transaction within the EIP-7825 gas cap can carry about 670: roughly 11 ms at about 17 µs each.
+	// Like geth's pool, admission recovers every one and does not cap their number. If this becomes an
+	// admission bottleneck, cap the authorizations an admitted transaction may carry, or recover them
+	// only once the balance and delegation checks have passed.
+	authorities := tx.SetCodeAuthorities()
 	return &candidate{
 		tx:           tx,
 		seen:         seen,
 		resp:         resp,
 		cost:         *cost,
 		costOverflow: overflow,
-		authorities:  tx.SetCodeAuthorities(),
+		authorities:  authorities,
 	}
 }
 
