@@ -91,7 +91,8 @@ type EVMStaking struct {
 // EVMStakingParams are staking's genesis params. unbonding_time is a duration
 // string such as "504h". max_voting_power_ratio, scaled by 1e18, and
 // max_voting_power_enforcement_threshold, in consensus power, are hex strings
-// like evm_alloc balances. Every field is required.
+// like evm_alloc balances. Every field but create_validator_enabled is
+// required.
 type EVMStakingParams struct {
 	UnbondingTime       jsonutil.Duration `json:"unbonding_time"`
 	MaxValidators       uint32            `json:"max_validators"`
@@ -100,6 +101,9 @@ type EVMStakingParams struct {
 	// MaxVotingPowerEnforcementThreshold is None when the config leaves it
 	// out. Zero is a valid threshold, so a missing one cannot read as zero.
 	MaxVotingPowerEnforcementThreshold utils.Option[hexutil.U256] `json:"max_voting_power_enforcement_threshold,omitzero"`
+	// CreateValidatorEnabled lets staking's createValidator accept calls from
+	// the first block. Absent ⇒ off.
+	CreateValidatorEnabled bool `json:"create_validator_enabled,omitzero"`
 }
 
 // NewEVMStakingParams returns p as config params. It panics when p's ratio or
@@ -111,6 +115,7 @@ func NewEVMStakingParams(p chainparams.Staking) EVMStakingParams {
 		MaxEntries:                         p.MaxEntries,
 		MaxVotingPowerRatio:                hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerRatio)),
 		MaxVotingPowerEnforcementThreshold: utils.Some(hexutil.U256(*uint256.MustFromBig(p.MaxVotingPowerEnforcementThreshold))),
+		CreateValidatorEnabled:             p.CreateValidatorEnabled,
 	}
 }
 
@@ -130,6 +135,7 @@ func (p EVMStakingParams) Staking() (chainparams.Staking, error) {
 		MaxEntries:                         p.MaxEntries,
 		MaxVotingPowerRatio:                (*uint256.Int)(&p.MaxVotingPowerRatio).ToBig(),
 		MaxVotingPowerEnforcementThreshold: (*uint256.Int)(&threshold).ToBig(),
+		CreateValidatorEnabled:             p.CreateValidatorEnabled,
 	}, nil
 }
 
@@ -217,9 +223,10 @@ func (p EVMGovernanceParams) Gov() (gov.Params, error) {
 // AutobahnFileConfig is the JSON structure of the autobahn config file.
 type AutobahnFileConfig struct {
 	// EVMRPC is this validator's advertised WebSocket RPC endpoint. Fullnodes omit it.
-	EVMRPC         utils.Option[URL]   `json:"evmrpc,omitzero"`
-	Validators     []AutobahnValidator `json:"validators"`
-	MaxTxsPerBlock uint64              `json:"max_txs_per_block"`
+	EVMRPC     utils.Option[URL]   `json:"evmrpc,omitzero"`
+	Validators []AutobahnValidator `json:"validators"`
+	// Deprecated: use epoch params max_txs. This field is ignored.
+	MaxTxsPerBlock uint64 `json:"max_txs_per_block,omitempty"`
 	// PersistentStateDir is the on-disk root for Autobahn's durable state
 	// (Giga storage, BlockDB, hashvault, epoch snapshots, and the validator's
 	// consensus persister, each in a subdirectory). A relative path is
@@ -328,9 +335,6 @@ func (fc *AutobahnFileConfig) Validate() error {
 		if err := utils.CheckRPCURL(*endpoint.URL); err != nil {
 			return fmt.Errorf("evmrpc: %w", err)
 		}
-	}
-	if fc.MaxTxsPerBlock == 0 {
-		return errors.New("max_txs_per_block must be > 0")
 	}
 	if fc.DialInterval <= 0 {
 		return errors.New("dial_interval must be > 0")

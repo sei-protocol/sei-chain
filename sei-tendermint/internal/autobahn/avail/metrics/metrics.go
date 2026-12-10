@@ -88,7 +88,7 @@ func Get() *Metrics {
 	return &Metrics{
 		CommitRoadHeight:     Global.commitRoadHeightAt(),
 		LaneCapacityWait:     Global.laneCapacityWaitLatencyAt(),
-		LaneCapacityInFlight: Global.inFlightAt("lane_capacity"),
+		LaneCapacityInFlight: Global.inFlightAt("lane_buffer_cap"),
 		LaneQCs:              Global.laneQcsAt(),
 		LaneVotesIngested:    Global.laneVotesIngestedAt(),
 		LaneBlockReceive:     Global.laneBlockReceiveLatencyAt(),

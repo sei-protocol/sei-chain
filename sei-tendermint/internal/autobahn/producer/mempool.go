@@ -3,6 +3,7 @@ package producer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"hash/maphash"
 	"time"
 
@@ -95,7 +96,7 @@ type pendingTx struct {
 // the session; closed ends the session without replacing that pointer.
 type mempoolInner struct {
 	closed    bool
-	capacity  uint64
+	epoch     *types.Epoch
 	lane      types.LaneID
 	first     types.LaneHeight
 	next      types.LaneHeight
@@ -107,12 +108,12 @@ type mempoolInner struct {
 	accounts      map[common.Address]*account
 }
 
-func newMempool(capacity uint64, lane types.LaneID, n types.LaneHeight) *mempool {
+func newMempool(epoch *types.Epoch, lane types.LaneID, n types.LaneHeight) *mempool {
 	return &mempool{
 		senderSem:   newSemaphoreStripe(int(types.MaxTxsPerLaneBlock)),
 		insertTxSem: utils.NewSemaphore(1),
 		inner: utils.NewWatch(&mempoolInner{
-			capacity:      capacity,
+			epoch:         epoch,
 			lane:          lane,
 			first:         n,
 			next:          n,
@@ -126,11 +127,11 @@ func newMempool(capacity uint64, lane types.LaneID, n types.LaneHeight) *mempool
 }
 
 func (m *mempoolInner) IsFull() bool {
-	return uint64(m.next-m.first) >= m.capacity && m.nextBlock.txCount() > 0
+	return uint64(m.next-m.first) >= m.epoch.Params().LaneBufferCap() && m.nextBlock.txCount() > 0
 }
 
 func (m *mempoolInner) CanSealBlock() bool {
-	return uint64(m.next-m.first) < m.capacity && m.nextBlock.txCount() > 0
+	return uint64(m.next-m.first) < m.epoch.Params().LaneBufferCap() && m.nextBlock.txCount() > 0
 }
 
 func (m *mempoolInner) SealBlock() {
@@ -181,9 +182,11 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 				}
 			}
 		}
-		// n > m.next shouldn't really happen,
-		// because local mempool is the only source of local lane blocks,
-		// but we handle it gracefully anyway.
+		// Another producer using the same validator key can advance execution beyond
+		// this mempool's head. We handle it gracefully here and skip those heights
+		// in both cursors to avoid gaps. avail.State will protest that the next produced block
+		// has different number than expected but that WAI.
+		m.first = max(m.first, n)
 		m.next = max(m.next, n)
 	}
 }
@@ -223,6 +226,10 @@ func gethIsUnderpriced(old, new *uint256.Int) bool {
 	return !overflow && bump.Lt(old)
 }
 
+func (s *State) epochParams() *types.EpochParams {
+	return s.consensus.Avail().ConsensusSpec().Load().Epoch.Params()
+}
+
 // InsertTx inserts tx into the mempool, waiting for capacity when full.
 // Concurrent calls waiting for capacity are admitted in arrival order.
 func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
@@ -237,7 +244,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		return errOversizedData
 	}
 	gasWanted := tx.Gas()
-	if gasWanted > s.cfg.MaxGasWantedPerBlock {
+	if gasWanted > s.epochParams().MaxGasWanted() {
 		return errGasLimit
 	}
 	tipCap := tx.GasTipCap()
@@ -276,7 +283,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if gasEstimated < minTxGas || gasEstimated > gasWanted {
 		gasEstimated = gasWanted
 	}
-	if gasEstimated > s.cfg.MaxGasEstimatedPerBlock {
+	if gasEstimated > s.epochParams().MaxGas() {
 		return errGasLimit
 	}
 	c := newCandidate(tx, seen, resp)
@@ -340,12 +347,17 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 			return err
 		}
 
+		// An epoch change can shrink the gas limits after the unlocked fast-reject; this check and the `<=` guards below keep nextBlock within the current epoch's limits.
+		params := m.epoch.Params()
+		if gasWanted > params.MaxGasWanted() || gasEstimated > params.MaxGas() {
+			return errGasLimit
+		}
 		// If any limit would be exceeded, then construct a payload.
 		// Note that we use subtraction in a way avoiding arithmetic overflows.
-		ok := s.cfg.maxTxsPerBlock()-m.nextBlock.txCount() >= 1
+		ok := m.nextBlock.txCount() < params.MaxTxs()
 		ok = ok && types.MaxTxsBytesPerLaneBlock-m.nextBlock.sizeBytes >= tx.Size()
-		ok = ok && s.cfg.MaxGasWantedPerBlock-m.nextBlock.gasWanted >= gasWanted
-		ok = ok && s.cfg.MaxGasEstimatedPerBlock-m.nextBlock.gasEstimated >= gasEstimated
+		ok = ok && m.nextBlock.gasWanted <= params.MaxGasWanted() && params.MaxGasWanted()-m.nextBlock.gasWanted >= gasWanted
+		ok = ok && m.nextBlock.gasEstimated <= params.MaxGas() && params.MaxGas()-m.nextBlock.gasEstimated >= gasEstimated
 		if !ok {
 			m.SealBlock()
 		}
@@ -412,4 +424,45 @@ func insertTxResult(err error) string {
 	default:
 		return "ok"
 	}
+}
+
+// waitForPayload returns the next sealed payload, waiting for transactions and the epoch interval.
+func (mp *mempool) waitForPayload(ctx context.Context, n types.LaneHeight) (*types.Payload, error) {
+	for m, ctrl := range mp.inner.Lock() {
+		epoch := m.epoch
+		timeout := epoch.Params().RoadInterval()
+		// Capacity waits and the production interval are additive to avoid almost empty blocks.
+		_ = utils.WithTimeout(ctx, timeout, func(ctx context.Context) error {
+			return ctrl.WaitUntil(ctx, func() bool { return n < m.next })
+		})
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err := ctrl.WaitUntil(ctx, func() bool {
+			return n < m.next || (n == m.next && m.CanSealBlock())
+		}); err != nil {
+			return nil, err
+		}
+		if n == m.next {
+			m.SealBlock()
+			ctrl.Updated()
+		}
+		if n < m.first {
+			// Mempool retains blocks until execution, which follows inclusion in the lane.
+			return nil, fmt.Errorf("mempool mismatched block production")
+		}
+		b := m.blocks[n]
+		payload, err := types.PayloadBuilder{
+			CreatedAt:         time.Now(),
+			TotalGasWanted:    b.gasWanted,
+			TotalGasEstimated: b.gasEstimated,
+			Txs:               b.txs,
+		}.Build()
+		if err != nil {
+			// The mempool constructs blocks from correctly sized data.
+			panic(fmt.Errorf("PayloadBuilder{}.Build(): %w", err))
+		}
+		return payload, nil
+	}
+	panic("unreachable")
 }
