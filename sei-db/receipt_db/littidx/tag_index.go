@@ -394,7 +394,7 @@ func (s *littReceiptStore) candidateBlockLogs(
 		if err := stored.Unmarshal(data.Body); err != nil {
 			return nil, err
 		}
-		logs, err = appendReceiptLogs(ctx, logs, stored, uint(ref.firstLogIndex), crit, budget)
+		logs, err = appendReceiptLogs(ctx, logs, stored, crit, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -426,8 +426,6 @@ func (s *littReceiptStore) wholeBlockLogs(
 	}
 
 	var logs []*ethtypes.Log
-	// Logs are numbered block-wide, as stageTagKeys() numbers them in the tag keys.
-	firstLogIndex := uint(0)
 	for _, receipt := range receipts {
 		data, err := decodeReceiptData(receipt.record)
 		if err != nil {
@@ -438,11 +436,10 @@ func (s *littReceiptStore) wholeBlockLogs(
 		if err := stored.Unmarshal(data.Body); err != nil {
 			return nil, fmt.Errorf("unmarshal receipt %s: %w", receipt.txHash, err)
 		}
-		logs, err = appendReceiptLogs(ctx, logs, stored, firstLogIndex, crit, budget)
+		logs, err = appendReceiptLogs(ctx, logs, stored, crit, budget)
 		if err != nil {
 			return nil, err
 		}
-		firstLogIndex += uint(len(stored.Logs))
 	}
 	return logs, nil
 }
@@ -453,8 +450,6 @@ func appendReceiptLogs(
 	ctx context.Context,
 	logs []*ethtypes.Log,
 	stored *types.Receipt,
-	// The block-wide index of the receipt's first log.
-	firstLogIndex uint,
 	crit filters.FilterCriteria,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
@@ -465,7 +460,7 @@ func appendReceiptLogs(
 		if budget.Tripped() {
 			return nil, budget.Err()
 		}
-		lg := logfilter.ConvertLog(rawLog, stored, firstLogIndex)
+		lg := logfilter.ConvertLog(rawLog, stored)
 		if !logfilter.MatchLogForQuery(ctx, lg, crit) {
 			continue
 		}

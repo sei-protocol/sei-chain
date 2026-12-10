@@ -170,15 +170,16 @@ func resolveLogBound(bound *big.Int, earliest, latest uint64) (uint64, error) {
 	return bound.Uint64(), nil
 }
 
-// normalizeLogs completes the fields the receipt store cannot fill: BlockHash
-// from the finalized block, and Index rebased to the block-wide position that
-// eth_getTransactionReceipt reports for the same log.
+// normalizeLogs fills the BlockHash the receipt store left zero, from the finalized block, and orders logs by
+// block and index. A log that already names its block keeps it, as an archived log does.
 func (api *filterAPI) normalizeLogs(ctx context.Context, logs []*ethtypes.Log) error {
 	blockHashes := make(map[uint64]common.Hash)
-	firstLogIndexes := make(map[common.Hash]uint)
 	for _, lg := range logs {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if lg.BlockHash != (common.Hash{}) {
+			continue
 		}
 		blockHash, ok := blockHashes[lg.BlockNumber]
 		if !ok {
@@ -189,19 +190,6 @@ func (api *filterAPI) normalizeLogs(ctx context.Context, logs []*ethtypes.Log) e
 			blockHashes[lg.BlockNumber] = blockHash
 		}
 		lg.BlockHash = blockHash
-
-		firstLogIndex, ok := firstLogIndexes[lg.TxHash]
-		if !ok {
-			var err error
-			if firstLogIndex, err = api.firstLogIndex(ctx, lg.TxHash); err != nil {
-				return err
-			}
-			firstLogIndexes[lg.TxHash] = firstLogIndex
-		}
-		if lg.Index < firstLogIndex {
-			return fmt.Errorf("log index %d of transaction %s precedes its first log index %d", lg.Index, lg.TxHash, firstLogIndex)
-		}
-		lg.Index -= firstLogIndex
 	}
 	sort.SliceStable(logs, func(i, j int) bool {
 		if logs[i].BlockNumber != logs[j].BlockNumber {
@@ -227,19 +215,4 @@ func (api *filterAPI) blockHash(ctx context.Context, blockNumber uint64) (common
 		return common.Hash{}, fmt.Errorf("read log block %d: %w", blockNumber, err)
 	}
 	return block.Hash, nil
-}
-
-// firstLogIndex returns the block-wide index of txHash's first log. Stored
-// receipts carry block-wide log indexes, and the receipt store adds the same
-// offset again when it materializes range-query logs, so this is the amount to
-// subtract from each returned log's Index.
-func (api *filterAPI) firstLogIndex(ctx context.Context, txHash common.Hash) (uint, error) {
-	stored, err := api.store.GetReceipt(receiptContext(ctx), txHash)
-	if err != nil {
-		return 0, fmt.Errorf("read log receipt %s: %w", txHash, err)
-	}
-	if stored == nil || len(stored.Logs) == 0 || stored.Logs[0] == nil {
-		return 0, fmt.Errorf("receipt %s has no logs", txHash)
-	}
-	return uint(stored.Logs[0].Index), nil
 }
