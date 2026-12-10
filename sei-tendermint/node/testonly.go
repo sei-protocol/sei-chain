@@ -98,6 +98,14 @@ func EVMOnlyChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
 	return evmonlyapp.ChainIDRowForTesting(chainID)
 }
 
+// EVMOnlyGenesisAllocRowForTesting returns the module, key and value of the row that records the
+// evm_alloc of fc as the one an EVM-only chain started with at initialHeight. Intended for use in
+// tests only.
+func EVMOnlyGenesisAllocRowForTesting(fc *config.AutobahnFileConfig, initialHeight int64) (string, []byte, []byte) {
+	accounts, _ := fc.EVMGenesisAlloc().Get()
+	return evmonlyapp.GenesisAllocRowForTesting(evmonlyapp.GenesisAlloc{InitialHeight: initialHeight, Accounts: accounts})
+}
+
 // ReadNewestAppHashForTesting returns the newest record of the app-hash vault of layout on a chain
 // whose genesis is genDoc and whose EVM chain ID is evmChainID. Intended for use in tests only.
 func ReadNewestAppHashForTesting(
