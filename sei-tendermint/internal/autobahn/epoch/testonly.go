@@ -34,17 +34,23 @@ func (r *TestRegistry) Epochs() []*types.Epoch { return r.Snapshot().Epochs() }
 // Returns the generated secret keys as well.
 // Intended for use in tests only.
 func GenRegistry(rng utils.Rng, size int) (*TestRegistry, []types.SecretKey) {
-	r, sks, _ := genRegistry(rng, size)
+	r, sks, _ := genRegistry(rng, size, types.DefaultEpochParams())
 	return r, sks
+}
+
+// GenRegistryWithParams returns a test registry and keys using params.
+func GenRegistryWithParams(rng utils.Rng, size int, params *types.EpochParams) (*TestRegistry, []types.SecretKey) {
+	r, keys, _ := genRegistry(rng, size, params)
+	return r, keys
 }
 
 // GenRegistryThrough returns a Registry with genesis epochs 0 and 1 plus
 // execution-derived committees through last.
 // Intended for use in tests only.
 func GenRegistryThrough(rng utils.Rng, size int, last types.EpochIndex) (*TestRegistry, []types.SecretKey) {
-	registry, sks, weights := genRegistry(rng, size)
+	registry, sks, weights := genRegistry(rng, size, types.DefaultEpochParams())
 	for target := types.EpochIndex(2); target <= last; target++ {
-		utils.OrPanic(registry.TestTryPushEpoch(registry.LastRoad(target-2), weights))
+		utils.OrPanic(registry.TryPushEpoch(registry.LastRoad(target-2), weights))
 	}
 	return registry, sks
 }
@@ -53,33 +59,48 @@ func GenRegistryThrough(rng utils.Rng, size int, last types.EpochIndex) (*TestRe
 // committee, with epoch 0 starting at firstRoad and each epoch lasting length roads.
 // Intended for use in tests only.
 func TestGenesisRegistry(committee *types.Committee, firstRoad, length types.RoadHeight) (*TestRegistry, error) {
+	paramsBuilder := types.DefaultEpochParams().ToBuilder()
+	paramsBuilder.EpochLength = length
+	params, err := paramsBuilder.Build()
+	if err != nil {
+		return nil, err
+	}
+	return TestGenesisRegistryWithParams(committee, firstRoad, params)
+}
+
+// TestGenesisRegistryWithParams returns a genesis registry using params for tests.
+func TestGenesisRegistryWithParams(committee *types.Committee, firstRoad types.RoadHeight, params *types.EpochParams) (*TestRegistry, error) {
 	weights := make(map[types.PublicKey]uint64, committee.Lanes().Len())
 	for lane := range committee.Lanes().All() {
 		weights[lane.Validator] = committee.Weight(lane.Validator)
 	}
-	registry, err := types.GenesisRegistry(weights, firstRoad, length)
+	registry, err := types.GenesisRegistry(weights, firstRoad, params)
 	if err != nil {
 		return nil, err
 	}
 	return newTestRegistry(registry), nil
 }
 
-func genRegistry(rng utils.Rng, size int) (*TestRegistry, []types.SecretKey, map[types.PublicKey]uint64) {
+func genRegistry(rng utils.Rng, size int, params *types.EpochParams) (*TestRegistry, []types.SecretKey, map[types.PublicKey]uint64) {
 	sks := rng.GenSliceN(size, types.GenSecretKey)
 	weights := map[types.PublicKey]uint64{}
 	for _, sk := range sks {
 		weights[sk.Public()] = 1000 + uint64(rng.Intn(1000)) //nolint:gosec
 	}
 	firstHeight := types.GenRoadHeight(rng)%1000000 + 1
-	snapshot, err := types.GenesisRegistry(weights, firstHeight, DefaultEpochLength)
+	snapshot, err := types.GenesisRegistry(weights, firstHeight, params)
 	utils.OrPanic(err)
 	registry := newTestRegistry(snapshot)
 	return registry, sks, weights
 }
 
-// TestTryPushEpoch derives the next epoch when road is the road before the boundary of the newest
+// TryPushEpoch derives the next epoch when road is the road before the boundary of the newest
 // epoch, and publishes it. Other roads are ignored. Intended for use in tests only.
-func (r *TestRegistry) TestTryPushEpoch(road types.RoadHeight, weights map[types.PublicKey]uint64) error {
+func (r *TestRegistry) TryPushEpoch(road types.RoadHeight, weights map[types.PublicKey]uint64) error {
+	return r.tryPushEpoch(road, weights, utils.None[*types.EpochParams]())
+}
+
+func (r *TestRegistry) tryPushEpoch(road types.RoadHeight, weights map[types.PublicKey]uint64, override utils.Option[*types.EpochParams]) error {
 	for state := range r.state.Lock() {
 		next, err := state.registry.Advance(road, weights)
 		if err != nil {
@@ -89,16 +110,33 @@ func (r *TestRegistry) TestTryPushEpoch(road types.RoadHeight, weights map[types
 		if !ok {
 			return nil
 		}
+		if params, ok := override.Get(); ok {
+			// Decode fixture records with different parameters to exercise epoch transitions.
+			epochs := registry.Epochs()
+			last := len(epochs) - 1
+			ep := epochs[last]
+			record := types.EpochRegistryConv.Encode(registry)
+			record.Epochs[last] = types.EpochConv.Encode(types.NewEpoch(ep.EpochIndex(), ep.RoadRange().First, ep.Committee(), params))
+			registry, err = types.EpochRegistryConv.DecodeReq(record)
+			if err != nil {
+				return err
+			}
+		}
 		state.registry = registry
 		return nil
 	}
 	panic("unreachable")
 }
 
-// TestPushEpoch derives C_{endEpoch+2} from weights and publishes it.
+// PushEpoch derives C_{endEpoch+2} from weights and publishes it.
 // Intended for use in tests only.
-func (r *TestRegistry) TestPushEpoch(endEpoch types.EpochIndex, weights map[types.PublicKey]uint64) error {
-	return r.TestTryPushEpoch(r.LastRoad(endEpoch), weights)
+func (r *TestRegistry) PushEpoch(endEpoch types.EpochIndex, weights map[types.PublicKey]uint64) error {
+	return r.TryPushEpoch(r.LastRoad(endEpoch), weights)
+}
+
+// PushEpochWithParams derives an epoch using weights and params for tests.
+func (r *TestRegistry) PushEpochWithParams(endEpoch types.EpochIndex, weights map[types.PublicKey]uint64, params *types.EpochParams) error {
+	return r.tryPushEpoch(r.LastRoad(endEpoch), weights, utils.Some(params))
 }
 
 // LastRoad returns the last road height of epoch idx, which may be past the retained window.
@@ -119,7 +157,7 @@ func (r *TestRegistry) roadRange(idx types.EpochIndex) types.RoadRange {
 	if idx < newest.EpochIndex() {
 		panic(fmt.Sprintf("epoch %d is not retained", idx))
 	}
-	length := newest.RoadRange().Next - newest.RoadRange().First
+	length := newest.Params().EpochLength()
 	first := newest.RoadRange().Next + types.RoadHeight(idx-newest.EpochIndex()-1)*length
 	return types.RoadRange{First: first, Next: first + length}
 }

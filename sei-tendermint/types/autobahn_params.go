@@ -1,66 +1,53 @@
 package types
 
 import (
-	"errors"
-	"fmt"
-	"time"
-
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 )
 
 // AutobahnParams contains optional overrides for Autobahn's genesis parameters.
 type AutobahnParams struct {
+	// ViewTimeout is the base consensus view timeout and proposal timestamp window.
 	ViewTimeout utils.Option[jsonutil.Duration] `json:"view_timeout,omitzero"`
-	// MinRoadBlockInterval is the minimum interval between this validator's
-	// consensus instances. An explicit zero means that consensus is rate limited
-	// solely by network latency. Set to zero if your chain is truly decentralized
-	// (i.e. less than 2/3 nodes are run in the same geographical region).
-	MinRoadBlockInterval utils.Option[jsonutil.Duration] `json:"min_road_block_interval,omitzero"`
+	// RoadInterval is the target interval between road blocks and non-full lane blocks.
+	RoadInterval utils.Option[jsonutil.Duration] `json:"road_interval,omitzero"`
+	// LaneRangeCap is the maximum lane-block advance per lane in a road block.
+	LaneRangeCap utils.Option[jsonutil.Uint64] `json:"lane_range_cap,omitzero"`
+	// LaneBufferCap is the maximum number of buffered blocks per lane.
+	LaneBufferCap utils.Option[jsonutil.Uint64] `json:"lane_buffer_cap,omitzero"`
 	// EpochLength is the number of road blocks per epoch.
 	EpochLength utils.Option[jsonutil.Uint64] `json:"epoch_length,omitzero"`
-	// LaneBlockInterval is the delay after which a non-full lane block is produced.
+	// MaxGas is the maximum estimated gas per lane block.
+	MaxGas utils.Option[jsonutil.Uint64] `json:"max_gas,omitzero"`
+	// MaxGasWanted is the maximum gas wanted per lane block.
+	MaxGasWanted utils.Option[jsonutil.Uint64] `json:"max_gas_wanted,omitzero"`
+	// MaxTxs is the maximum number of transactions per lane block.
+	MaxTxs utils.Option[jsonutil.Uint64] `json:"max_txs,omitzero"`
+	// Deprecated: use RoadInterval. This field is ignored.
+	MinRoadBlockInterval utils.Option[jsonutil.Duration] `json:"min_road_block_interval,omitzero"`
+	// Deprecated: use RoadInterval. This field is ignored.
 	LaneBlockInterval utils.Option[jsonutil.Duration] `json:"lane_block_interval,omitzero"`
 }
 
-// GetViewTimeout returns the configured view timeout, or 1500 ms when unset.
-func (p AutobahnParams) GetViewTimeout() time.Duration {
-	return p.ViewTimeout.Or(jsonutil.Duration(1500 * time.Millisecond)).Duration()
-}
-
-// GetMinRoadBlockInterval returns the configured road interval, or 200 ms when unset.
-func (p AutobahnParams) GetMinRoadBlockInterval() time.Duration {
-	return p.MinRoadBlockInterval.Or(jsonutil.Duration(200 * time.Millisecond)).Duration()
-}
-
-// GetEpochLength returns the configured epoch length, or the default epoch length when unset.
-func (p AutobahnParams) GetEpochLength() atypes.RoadHeight {
-	return atypes.RoadHeight(p.EpochLength.Or(jsonutil.Uint64(epoch.DefaultEpochLength)))
-}
-
-// GetLaneBlockInterval returns the configured lane interval, or 150 ms when unset.
-func (p AutobahnParams) GetLaneBlockInterval() time.Duration {
-	return p.LaneBlockInterval.Or(jsonutil.Duration(150 * time.Millisecond)).Duration()
+// GetEpochParams returns the effective epoch consensus parameters.
+func (p AutobahnParams) GetEpochParams() (*atypes.EpochParams, error) {
+	defaults := atypes.DefaultEpochParams()
+	return atypes.EpochParamsBuilder{
+		EpochLength:   atypes.RoadHeight(p.EpochLength.Or(jsonutil.Uint64(defaults.EpochLength()))),
+		ViewTimeout:   p.ViewTimeout.Or(jsonutil.Duration(defaults.ViewTimeout())).Duration(),
+		RoadInterval:  p.RoadInterval.Or(jsonutil.Duration(defaults.RoadInterval())).Duration(),
+		LaneRangeCap:  uint64(p.LaneRangeCap.Or(jsonutil.Uint64(defaults.LaneRangeCap()))),
+		LaneBufferCap: uint64(p.LaneBufferCap.Or(jsonutil.Uint64(defaults.LaneBufferCap()))),
+		MaxGas:        uint64(p.MaxGas.Or(jsonutil.Uint64(defaults.MaxGas()))),
+		MaxGasWanted:  uint64(p.MaxGasWanted.Or(jsonutil.Uint64(defaults.MaxGasWanted()))),
+		MaxTxs:        uint64(p.MaxTxs.Or(jsonutil.Uint64(defaults.MaxTxs()))),
+	}.Build()
 }
 
 // Validate checks the effective Autobahn parameters and their timing constraints.
 func (p AutobahnParams) Validate() error {
-	if p.GetViewTimeout() <= 0 {
-		return fmt.Errorf("view_timeout must be greater than 0, got %v", p.GetViewTimeout())
-	}
-	if p.GetMinRoadBlockInterval() < 0 {
-		return errors.New("min_road_block_interval must not be negative")
-	}
-	if p.GetMinRoadBlockInterval() >= p.GetViewTimeout() {
-		return errors.New("min_road_block_interval must be shorter than view_timeout")
-	}
-	if p.GetEpochLength() == 0 {
-		return errors.New("epoch_length must be greater than 0")
-	}
-	if p.GetLaneBlockInterval() <= 0 {
-		return errors.New("lane_block_interval must be greater than 0")
-	}
-	return nil
+	_, err := p.GetEpochParams()
+	return err
 }

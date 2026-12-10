@@ -354,7 +354,7 @@ func TestOfflinePruneAfterBelowFirstWrittenBlock(t *testing.T) {
 	require.Equal(t, int64(lowest-1), store.LatestVersion())
 	require.Equal(t, int64(lowest), store.EarliestVersion(), "the floor drops to the block after the target")
 	writeLitBlock(t, store, ctx, lowest, litReceipt(lowest, 0, addr, topic))
-	r, err := store.GetReceiptFromStore(ctx, litTxHash(lowest, 0))
+	r, err := store.GetReceipt(ctx, litTxHash(lowest, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(lowest), r.BlockNumber)
 }
