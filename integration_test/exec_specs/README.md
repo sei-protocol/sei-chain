@@ -1,9 +1,22 @@
 # Ethereum Execution Specs
 
 This suite runs the upstream Ethereum execution-spec tests against a live,
-local Sei devnet through EEST's remote execution mode. It covers the Osaka
+local Sei devnet through EEST's remote execution mode. It covers the
 transaction, RLP, and state-transition vectors that can be represented on a
-persistent Sei chain.
+persistent Sei chain, for Osaka plus the four Amsterdam EIPs Sei activates
+(EIP-7708, EIP-7954, EIP-8024 and EIP-8246).
+
+The patch defines that rule set as the EEST fork `SeiAmsterdam`, and the suite
+runs with `--fork SeiAmsterdam`. Upstream vectors that branch on those EIPs
+therefore expect Sei's post-state, and the EIPs' own tests under
+`tests/amsterdam/` run too. Sei activates these EIPs at v6.9; against an older
+chain, run with `EEST_FORK=Osaka`. The twelve `test_eip_mainnet.py` smoke
+vectors under `tests/osaka/` are marked `valid_at("Osaka")` and so collect
+only under `EEST_FORK=Osaka`; the full test directories for the same EIPs run
+under SeiAmsterdam.
+
+Despite their names, the `config/osaka-*.list` files select vectors for the
+full SeiAmsterdam rule set.
 
 It also runs the legacy `ethereum/tests` `TransactionTests` and `RLPTests`
 directly through Sei's pinned go-ethereum fork. Those library-level suites are
@@ -64,7 +77,20 @@ as warnings and polling validates the transaction after block inclusion.
 
 Most of `patches/sei-compat.patch` adapts EEST's remote runner: it funds
 ephemeral accounts, submits transactions in order, polls delayed post-state,
-and handles Sei RPC compatibility. The upstream test-body changes are limited
+and handles Sei RPC compatibility. Beyond that, it changes three framework
+behaviours:
+
+- The `SeiAmsterdam` fork (`forks/forks/forks.py`, exported from
+  `forks/__init__.py`): Osaka plus EIP-7708, EIP-7954, EIP-8024 and EIP-8246.
+- `valid_before("EIP<n>")` also admits a fork that does not enable EIP-n even
+  when it is not an ancestor of the upstream fork that does, so SeiAmsterdam
+  keeps vectors such as those marked `valid_before("EIP8037")`. Without it,
+  about 400 vectors drop out of collection.
+- `Initcode` uses a `PUSH2` copy offset when its prefix is longer than a
+  `PUSH1` can address. The remote allocator seeds a contract's storage with
+  an `SSTORE` prefix, which exceeds 255 bytes from about 50 slots.
+
+The upstream test-body changes are limited
 to cases that cannot otherwise execute faithfully against a live Sei chain:
 
 - `test_chainid.py` and `test_eip150_selfdestruct.py` use the devnet gas price
@@ -79,21 +105,61 @@ to cases that cannot otherwise execute faithfully against a live Sei chain:
 - `test_selfdestruct.py` zeroes the byte its entry contracts return as runtime
   code. Upstream relies on that memory byte being zero, but it holds part of a
   live-chain contract address and is sometimes `0xEF`, which EIP-3541 rejects.
+- `test_transfer_logs.py` (EIP-7708) checks only the transfer log, not the
+  balance, for transfers to the system address, which a persistent chain may
+  already have funded.
 
-These changes adapt transaction construction or remote-state limitations; they
-do not alter expected post-state. Re-evaluate each hunk when updating the
-pinned EEST revision.
+These changes adapt transaction construction or remote-state limitations. They
+never change an expected value; at most they drop an assertion a persistent
+chain cannot make. Re-evaluate each hunk when updating the pinned EEST
+revision.
 
-## Known Sei deviations
+## Why a vector does not run
 
-- `eip7623-admission` and `eip7623-floor-data-gas` are tracked by
-  [#4068](https://github.com/sei-protocol/sei-chain/issues/4068).
-- `eip6780-repeated-selfdestruct` is tracked by
-  [#4069](https://github.com/sei-protocol/sei-chain/issues/4069).
+Every exclusion carries a comment (in the `config/*.list` files) or a `reason`
+string (in `plugin/eest_plugin.py`). Each falls into one of four groups.
 
-Other exclusions in `plugin/eest_plugin.py` and `config/osaka-ignores.list`
-describe persistent-chain or genesis-configuration limitations rather than
-known execution defects.
+### Sei chain defects
+
+- `eip7623-admission` and `eip7623-floor-data-gas`: Sei admission checks
+  intrinsic gas but not the EIP-7623 calldata floor, so it accepts a
+  transaction below the floor that it must reject
+  ([#4068](https://github.com/sei-protocol/sei-chain/issues/4068)). The defect
+  is unfixed. CI skips the affected vectors rather than failing them, so a
+  green run does not show it. The rules cover EIP-2930 access-list, EIP-7825
+  gas-cap and EIP-7954 initcode vectors. Delete both rules when admission
+  checks the floor, and do not extend them to vectors that fail for another
+  reason.
+
+An exclusion for a chain defect links the issue that reports it. When you add
+one, file the issue and put the link in the reason.
+
+### Vectors that assume a different rule set
+
+Sei is correct; the vector hard-codes a rule set without one of Sei's EIPs.
+No Sei fix is owed, and the skip can go once the upstream vector is updated.
+
+- `pre-eip7954-code-size`: a ported vector hard-codes the 24 KiB code limit
+  that EIP-7954 raises to 64 KiB.
+- `eip7954-initcode-floor-fixture`: an upstream fixture asserts the calldata
+  floor never exceeds intrinsic gas. That holds upstream only because the
+  module stops at EIP-8037, which Sei does not activate; 128 KiB of non-zero
+  initcode breaks it.
+
+### Deliberate protocol differences
+
+Sei has no blob transactions, Engine API, beacon roots or execution requests,
+and its consensus bounds block size. The `config/osaka-ignores.list` entries
+for those features fall in this group. The EIP-4844 point-evaluation
+precompile is live on Sei, so its two test files run even though the rest of
+`tests/cancun/eip4844_blobs` is ignored.
+
+### Harness and persistent-chain limitations
+
+Everything else: a persistent chain cannot restore a balance or reach genesis,
+remote mode cannot build a block or construct certain invalid transactions,
+and Sei's 1 MiB transaction size limit rejects some vectors before the rule
+under test applies.
 
 ## CI
 

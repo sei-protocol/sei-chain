@@ -1090,10 +1090,10 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 	wantErr := errors.New("disk on fire")
 	pers := utils.Some[persist.Persister[*pb.PersistedInner]](failPersister[*pb.PersistedInner]{err: wantErr})
 	cs, err := newState(&Config{
-		SpecLimiter:        TestSpecLimiter(),
-		Key:                keys[0],
-		ViewTimeout:        func(types.View) time.Duration { return time.Hour },
-		ProposalTimeout:    time.Hour,
+		SpecLimiter: TestSpecLimiter(),
+		Key:         keys[0],
+		ViewTimeout: TestViewTimeout,
+
 		PersistentStateDir: utils.Some(dir),
 	}, ds, pers, utils.None[*pb.PersistedInner]())
 	require.NoError(t, err)
@@ -1109,10 +1109,9 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 func newConsensusState(t *testing.T, registry *epoch.TestRegistry, key types.SecretKey) *State {
 	t.Helper()
 	s, err := NewState(&Config{
-		SpecLimiter:     TestSpecLimiter(),
-		Key:             key,
-		ViewTimeout:     func(types.View) time.Duration { return time.Hour },
-		ProposalTimeout: time.Hour,
+		SpecLimiter: TestSpecLimiter(),
+		Key:         key,
+		ViewTimeout: TestViewTimeout,
 	}, newTestDataState(t, registry))
 	require.NoError(t, err)
 	return s

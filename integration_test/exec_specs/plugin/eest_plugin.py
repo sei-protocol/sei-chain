@@ -26,13 +26,6 @@ EIP2930_FLOOR_GAS_CASES = {
     "access_list_1_address_empty_keys-data_set_66_bytes_half_zeros",
 }
 
-EIP6780_REPEATED_SELFDESTRUCT_CASES = {
-    "multiple_calls_single_self_recipient",
-    "multiple_calls_multiple_sendall_recipients_including_self_last",
-    "multiple_calls_multiple_repeating_sendall_recipients_including_self",
-    "multiple_calls_multiple_repeating_sendall_recipients_including_self_last",
-}
-
 UNAVAILABLE_SYSTEM_CONTRACTS = (
     "system_contract_0x0000f90827f1c53a10cb7a02335b175320002935",
     "system_contract_0x000f3df6d732807ef1319fb7b8bb8522d0beac02",
@@ -40,6 +33,8 @@ UNAVAILABLE_SYSTEM_CONTRACTS = (
 
 PRECOMPILE_ONE = "precompile_0x0000000000000000000000000000000000000001"
 PRECOMPILE_FOUR = "precompile_0x0000000000000000000000000000000000000004"
+
+EIP7708_PRECOMPILE_TARGETS = ("precompile_ecrecover", "precompile_sha256")
 
 
 @dataclass(frozen=True)
@@ -62,18 +57,40 @@ def _eip7623_admission(item: pytest.Item) -> bool:
 
 def _eip7623_floor_data_gas(item: pytest.Item) -> bool:
     return (
-        "tests/berlin/eip2930_access_list/test_tx_intrinsic_gas.py" in item.nodeid
-        and "fork_Osaka-" in item.name
-        and "below_intrinsic_True" in item.name
-        and any(case in item.name for case in EIP2930_FLOOR_GAS_CASES)
+        _floor_above_tx_gas_limit_cap(item)
+        or _floor_in_max_initcode_gas_metering(item)
+        or _floor_in_access_list_intrinsic_gas(item)
     )
 
 
-def _eip6780_repeated_selfdestruct(item: pytest.Item) -> bool:
+def _floor_above_tx_gas_limit_cap(item: pytest.Item) -> bool:
     return (
-        "tests/cancun/eip6780_selfdestruct/test_selfdestruct.py" in item.nodeid
-        and getattr(item, "originalname", None) == "test_create_selfdestruct_same_tx"
-        and any(case in item.name for case in EIP6780_REPEATED_SELFDESTRUCT_CASES)
+        "tests/osaka/eip7825_transaction_gas_limit_cap/test_tx_gas_limit.py"
+        in item.nodeid
+        and getattr(item, "originalname", None) == "test_tx_gas_limit_cap_full_calldata"
+        and item.name.endswith(
+            "-zero_byte_False-exceed_tx_gas_limit_True"
+            "-correct_intrinsic_cost_in_transaction_gas_limit_False]"
+        )
+    )
+
+
+def _floor_in_max_initcode_gas_metering(item: pytest.Item) -> bool:
+    return (
+        "tests/amsterdam/eip7954_increase_max_contract_size/test_max_initcode_size.py"
+        in item.nodeid
+        and getattr(item, "originalname", None) == "test_max_initcode_size_gas_metering"
+        and item.name.endswith("-short_one_gas]")
+    )
+
+
+def _floor_in_access_list_intrinsic_gas(item: pytest.Item) -> bool:
+    # The file runs from Berlin; only forks with EIP-7623 have a floor.
+    return (
+        "tests/berlin/eip2930_access_list/test_tx_intrinsic_gas.py" in item.nodeid
+        and "fork_SeiAmsterdam-" in item.name
+        and "below_intrinsic_True" in item.name
+        and any(item.name.endswith(f"-{case}]") for case in EIP2930_FLOOR_GAS_CASES)
     )
 
 
@@ -121,34 +138,38 @@ def _eip7702_reused_nonce_ordering(item: pytest.Item) -> bool:
     )
 
 
-SEI_AMSTERDAM_INITCODE_CASES = (
-    "initcode_name_over_limit_",
-    "initcode_outcome_code-too-big-",
-)
-
-
-def _sei_amsterdam_initcode_limit(item: pytest.Item) -> bool:
-    if any(case in item.name for case in SEI_AMSTERDAM_INITCODE_CASES):
-        return True
+def _pre_eip7954_code_size(item: pytest.Item) -> bool:
     return (
-        "tests/ported_static/stEIP3860_limitmeterinitcode/" in item.nodeid
-        and item.name.endswith("-invalid]")
+        "tests/ported_static/stCreateTest/test_create_contract_return_big_offset.py"
+        in item.nodeid
+        and item.name.endswith("-d0]")
     )
 
 
-def _sei_amsterdam_selfdestruct(item: pytest.Item) -> bool:
-    return "tests/paris/security/test_selfdestruct_balance_bug.py" in item.nodeid
+def _eip7954_initcode_floor_fixture(item: pytest.Item) -> bool:
+    return (
+        "tests/shanghai/eip3860_initcode/test_initcode.py" in item.nodeid
+        and getattr(item, "originalname", None) == "test_gas_usage"
+        and "-initcode_name_max_size_ones-" in item.name
+    )
 
 
-def _sei_amsterdam_random_statetest(item: pytest.Item) -> bool:
-    return "tests/ported_static/stRandom2/test_random_statetest646.py" in item.nodeid
+def _eip7708_precompile_transfer(item: pytest.Item) -> bool:
+    return (
+        "tests/amsterdam/eip7708_eth_transfer_logs/test_transfer_logs.py" in item.nodeid
+        and getattr(item, "originalname", None) == "test_transfer_to_special_address"
+        and any(
+            item.name.endswith(f"-{target}]") for target in EIP7708_PRECOMPILE_TARGETS
+        )
+    )
 
 
 SKIP_RULES: tuple[SkipRule, ...] = (
     SkipRule(
         id="eip7623-admission",
         reason=(
-            "Known Sei EIP-7623 transaction-admission issue "
+            "Sei admission does not check the EIP-7623 calldata floor, so a "
+            "transaction below it is accepted instead of rejected "
             "(https://github.com/sei-protocol/sei-chain/issues/4068)."
         ),
         matches=_eip7623_admission,
@@ -156,18 +177,11 @@ SKIP_RULES: tuple[SkipRule, ...] = (
     SkipRule(
         id="eip7623-floor-data-gas",
         reason=(
-            "Known Sei EIP-7623 floor-data-gas admission issue "
+            "Sei admission does not check the EIP-7623 calldata floor, so a "
+            "transaction whose floor exceeds its gas limit is accepted "
             "(https://github.com/sei-protocol/sei-chain/issues/4068)."
         ),
         matches=_eip7623_floor_data_gas,
-    ),
-    SkipRule(
-        id="eip6780-repeated-selfdestruct",
-        reason=(
-            "Known Sei EIP-6780 repeated-SELFDESTRUCT issue "
-            "(https://github.com/sei-protocol/sei-chain/issues/4069)."
-        ),
-        matches=_eip6780_repeated_selfdestruct,
     ),
     SkipRule(
         id="selfdestruct-precompile-balance",
@@ -194,19 +208,29 @@ SKIP_RULES: tuple[SkipRule, ...] = (
         matches=_eip7702_reused_nonce_ordering,
     ),
     SkipRule(
-        id="sei-amsterdam-initcode-limit",
-        reason="SeiAmsterdam raises the initcode limit to 128 KiB (EIP-7954).",
-        matches=_sei_amsterdam_initcode_limit,
+        id="pre-eip7954-code-size",
+        reason=(
+            "The vector expects a 64 KiB deployment to fail, which EIP-7954 "
+            "(SeiAmsterdam) allows; it hard-codes the pre-EIP-7954 limit."
+        ),
+        matches=_pre_eip7954_code_size,
     ),
     SkipRule(
-        id="sei-amsterdam-selfdestruct",
-        reason="SeiAmsterdam changes SELFDESTRUCT balance handling (EIP-8246).",
-        matches=_sei_amsterdam_selfdestruct,
+        id="eip7954-initcode-floor-fixture",
+        reason=(
+            "The fixture asserts the EIP-7623 calldata floor does not exceed "
+            "intrinsic gas, which is false for the 128 KiB non-zero initcode "
+            "that EIP-7954 allows."
+        ),
+        matches=_eip7954_initcode_floor_fixture,
     ),
     SkipRule(
-        id="sei-amsterdam-random-statetest",
-        reason="Expected post-state differs under SeiAmsterdam rules.",
-        matches=_sei_amsterdam_random_statetest,
+        id="eip7708-precompile-transfer",
+        reason=(
+            "The transfer leaves a balance at a precompile that a persistent "
+            "chain cannot clear, which breaks later precompile vectors."
+        ),
+        matches=_eip7708_precompile_transfer,
     ),
 )
 
