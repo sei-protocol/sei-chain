@@ -203,14 +203,14 @@ func TestInsertTx_LimitsADelegatedSender(t *testing.T) {
 		addr, nonce := app.NewAccount(rng)
 		app.SetDelegated(addr)
 		tooLarge := env.genTxSpec(rng, addr, nonce)
-		tooLarge.PaddingLen = maxDelegatedTxSize
+		tooLarge.PaddingLen = maxDelegatedTxBytes
 		first := env.genTxSpec(rng, addr, nonce)
 		replacement := env.genTxSpec(rng, addr, nonce)
 		replacement.GasPrice = first.GasPrice + 1
 		second := env.genTxSpec(rng, addr, nonce+1)
 
 		env.pauseExecution()
-		if err := env.insertWant(ctx, tooLarge, errDelegatedTxTooLarge); err != nil {
+		if err := env.insertWant(ctx, tooLarge, errOversizedData); err != nil {
 			return err
 		}
 		if err := env.insertWant(ctx, first, nil); err != nil {
@@ -247,13 +247,13 @@ func TestInsertTx_LimitsAnAccountNamedByAPendingAuthorization(t *testing.T) {
 		setCode := env.genTxSpec(rng, sponsor, sponsorNonce)
 		setCode.AuthorityKey = app.SigningKey(authority)
 		tooLarge := env.genTxSpec(rng, authority, authorityNonce)
-		tooLarge.PaddingLen = maxDelegatedTxSize
+		tooLarge.PaddingLen = maxDelegatedTxBytes
 
 		env.pauseExecution()
 		if err := env.insertWant(ctx, setCode, nil); err != nil {
 			return err
 		}
-		if err := env.insertWant(ctx, tooLarge, errDelegatedTxTooLarge); err != nil {
+		if err := env.insertWant(ctx, tooLarge, errOversizedData); err != nil {
 			return err
 		}
 		if err := env.insertWant(ctx, env.genTxSpec(rng, authority, authorityNonce), nil); err != nil {

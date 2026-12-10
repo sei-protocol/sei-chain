@@ -414,7 +414,6 @@ func insertTxResult(err error) string {
 	case errors.Is(err, core.ErrInsufficientFunds):
 		return "insufficient_funds"
 	case errors.Is(err, errInflightTxLimitReached),
-		errors.Is(err, errDelegatedTxTooLarge),
 		errors.Is(err, errAuthorityReserved):
 		return "delegation_limit"
 	case errors.Is(err, abevm.ErrTxRejected):

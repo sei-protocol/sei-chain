@@ -1,7 +1,6 @@
 package producer
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -14,14 +13,13 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// maxDelegatedTxSize is the largest transaction admitted from an account whose balance another
-// account's transaction can move: one holding an EIP-7702 delegation, or named by a pending
-// set-code authorization.
-const maxDelegatedTxSize = 4 * 1024
+// maxDelegatedTxBytes is the largest encoded size, in bytes, of a transaction admitted from an
+// account whose balance another account's transaction can move: one holding an EIP-7702 delegation,
+// or named by a pending set-code authorization.
+const maxDelegatedTxBytes = 4 * 1024
 
 var errInflightTxLimitReached = txpool.ErrInflightTxLimitReached
 var errAuthorityReserved = legacypool.ErrAuthorityReserved
-var errDelegatedTxTooLarge = errors.New("transaction too large for a delegated account")
 
 // account is what the mempool holds for one address until the lane blocks holding it are pruned:
 // the transactions it sent, and the pending set-code authorizations that name it.
@@ -185,7 +183,7 @@ func checkCoveredByBalance(sender *account, c *candidate, replaced utils.Option[
 
 // checkDelegatedSenderLimit refuses c when its sender's balance can be moved by another account's
 // transaction and c neither replaces a pending transaction nor is its sender's only one, or when c is
-// larger than maxDelegatedTxSize.
+// larger than maxDelegatedTxBytes.
 func checkDelegatedSenderLimit(sender *account, c *candidate, replacing bool) error {
 	if !c.resp.SenderDelegated && !sender.authorizedSince(c.seen) {
 		return nil
@@ -194,9 +192,9 @@ func checkDelegatedSenderLimit(sender *account, c *candidate, replacing bool) er
 		return errInflightTxLimitReached
 	}
 	// Moving the balance before c executes leaves c unpaid and takes a call of about 35,000 gas,
-	// which pays for about maxDelegatedTxSize bytes of calldata at the EIP-7623 floor.
-	if c.tx.Size() > maxDelegatedTxSize {
-		return fmt.Errorf("%w: size %d, limit %d", errDelegatedTxTooLarge, c.tx.Size(), maxDelegatedTxSize)
+	// which pays for about maxDelegatedTxBytes bytes of calldata at the EIP-7623 floor.
+	if c.tx.Size() > maxDelegatedTxBytes {
+		return fmt.Errorf("%w: delegated account, transaction size %d, limit %d", errOversizedData, c.tx.Size(), maxDelegatedTxBytes)
 	}
 	return nil
 }
