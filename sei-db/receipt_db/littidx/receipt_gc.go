@@ -10,7 +10,7 @@ import controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/type
 var _ controllertypes.PrunableStore = (*littReceiptStore)(nil)
 
 func (s *littReceiptStore) Name() string {
-	return controllertypes.ReceiptDBStoreName
+	return "ReceiptDB"
 }
 
 // ExternalPruning reports config.ExternalPruning, the same value runsLocalPruner consults before

@@ -58,19 +58,20 @@ type StorageConfig struct {
 
 // The [giga.storage] keys.
 const (
-	FlagStorageMode                          = "giga.storage.mode"
-	FlagStorageReceipts                      = "giga.storage.receipts"
-	FlagStorageRollbackWindow                = "giga.storage.rollback_window"
-	FlagStorageLookbackWindow                = "giga.storage.lookback_window"
+	FlagStorageMode                    = "giga.storage.mode"
+	FlagStorageReceipts                = "giga.storage.receipts"
+	FlagStorageRollbackWindow          = "giga.storage.rollback_window"
+	FlagStorageLookbackWindow          = "giga.storage.lookback_window"
+	FlagStoragePruneInterval           = "giga.storage.prune_interval"
+	FlagStorageCheckpointTimeInterval  = "giga.storage.checkpoint_time_interval"
+	FlagStorageCheckpointBlockInterval = "giga.storage.checkpoint_block_interval"
+	FlagStorageBlockDBRetention        = "giga.storage.block_db_retention"
+	FlagStorageBlockDBGCPeriod         = "giga.storage.block_db_gc_period"
+
 	FlagStorageBlockDBLookbackWindow         = "giga.storage.block_db_lookback_window"
 	FlagStorageReceiptDBLookbackWindow       = "giga.storage.receipt_db_lookback_window"
 	FlagStorageStateWALLookbackWindow        = "giga.storage.state_wal_lookback_window"
 	FlagStorageHistoricalStateLookbackWindow = "giga.storage.historical_state_lookback_window"
-	FlagStoragePruneInterval                 = "giga.storage.prune_interval"
-	FlagStorageCheckpointTimeInterval        = "giga.storage.checkpoint_time_interval"
-	FlagStorageCheckpointBlockInterval       = "giga.storage.checkpoint_block_interval"
-	FlagStorageBlockDBRetention              = "giga.storage.block_db_retention"
-	FlagStorageBlockDBGCPeriod               = "giga.storage.block_db_gc_period"
 )
 
 // defaultStorageConfig returns the [giga.storage] defaults.

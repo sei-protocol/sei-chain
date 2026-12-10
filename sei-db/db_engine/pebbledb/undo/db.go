@@ -740,7 +740,7 @@ func (db *Database) firstNeededBucket() uint64 {
 
 // Name identifies the store to the collector it is pruned by.
 func (db *Database) Name() string {
-	return controllertypes.HistoricalStateStoreName
+	return "SS undo"
 }
 
 // PruneHistory drops the history below blockNumber, clamped to the head, keeping blockNumber

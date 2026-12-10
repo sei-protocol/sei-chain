@@ -17,7 +17,7 @@ import (
 var _ controllertypes.PrunableStore = (*stateWALImpl)(nil)
 
 func (w *stateWALImpl) Name() string {
-	return controllertypes.StateWALStoreName
+	return "StateWAL"
 }
 
 // ExternalPruning is unconditionally true: the WAL prunes only when told to, so it has no pruner of
