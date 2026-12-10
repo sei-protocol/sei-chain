@@ -225,7 +225,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 				DialInterval:   time.Second,
 				App:            proxy,
 				AppHashBuilder: storage.AppHashBuilder(), PersistentStateDir: t.TempDir(),
-			}, p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, signer)
+			}, atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, signer)
 			require.NoError(t, err)
 			found, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
 			require.NoError(t, err)

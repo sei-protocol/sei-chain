@@ -40,7 +40,7 @@ func makeTestValidatorKey(seed []byte) atypes.SecretKey {
 
 func makeValidator(valSeed, nodeSeed []byte, address string) config.AutobahnValidator {
 	valKey := atypes.SecretKeyFromED25519(ed25519.TestSecretKey(valSeed))
-	nodeKey := p2p.NodeSecretKey(ed25519.TestSecretKey(nodeSeed))
+	nodeKey := atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(nodeSeed))
 	hp, err := tcp.ParseHostPort(address)
 	if err != nil {
 		panic(err)

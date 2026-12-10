@@ -21,7 +21,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/cmd/tendermint/commands/preinstalls"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -33,7 +32,7 @@ func genNodeDir(t *testing.T, name string, voter string) string {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	valKey, err := atypes.TestSecretKey(atypes.NodeID(name)).Public().MarshalText()
 	require.NoError(t, err)
-	nodeKey, err := p2p.NodeSecretKey(ed25519.TestSecretKey([]byte(name))).Public().MarshalText()
+	nodeKey, err := atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey([]byte(name))).Public().MarshalText()
 	require.NoError(t, err)
 	files := map[string]string{
 		"validator_pubkey.txt": string(valKey),

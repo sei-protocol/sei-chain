@@ -23,7 +23,6 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/cmd/tendermint/commands/preinstalls"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
@@ -83,7 +82,7 @@ Output is written to the file specified by --output.`,
 				if err != nil {
 					return fmt.Errorf("reading node_pubkey.txt from %s: %w", dir, err)
 				}
-				var nodeKey p2p.NodePublicKey
+				var nodeKey atypes.NodePublicKey
 				if err := nodeKey.UnmarshalText([]byte(strings.TrimSpace(string(nodeKeyRaw)))); err != nil {
 					return fmt.Errorf("parsing node key from %s: %w", dir, err)
 				}
