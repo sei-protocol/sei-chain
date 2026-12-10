@@ -127,8 +127,8 @@ func TestConfigTemplateRendersTheDefaults(t *testing.T) {
 	require.Equal(t, gigaconfig.DefaultConfig, cfg)
 }
 
-// TestConfigTemplateRendersLookbackWindowOverrides holds the template to writing a set override, 0 and
-// -1 included, and to leaving an unset one absent so it reads back as unset.
+// TestConfigTemplateRendersLookbackWindowOverrides holds that a set override, 0 and -1 included, reads back
+// through the template, and an unset one stays unset.
 func TestConfigTemplateRendersLookbackWindowOverrides(t *testing.T) {
 	tmpl := template.Must(template.New("giga").Parse(gigaconfig.ConfigTemplate))
 	want := gigaconfig.DefaultConfig

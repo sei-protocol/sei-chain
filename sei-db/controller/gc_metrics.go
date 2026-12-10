@@ -57,8 +57,8 @@ var (
 	))
 )
 
-// recordCycle records one cycle's decisions: each store's rollback floor and history cut line, and the
-// snapshot cut line taken from the floors.
+// recordCycle records one cycle's decisions: each store's rollback floor and the cut lines taken from
+// them.
 func recordCycle(
 	stores []controllertypes.PrunableStore,
 	decisions []storeDecision,

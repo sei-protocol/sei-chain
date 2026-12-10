@@ -122,9 +122,8 @@ func TestExternalPruningMustBeTrue(t *testing.T) {
 	require.NoError(t, cfg.Validate())
 }
 
-// TestTheReceiptStoreCannotOutliveTheBlockStore covers the per-store lookback windows: receipts are
-// served only together with their block, so a receipt store that keeps more history than the block
-// store is refused, and a disabled one is not checked.
+// TestTheReceiptStoreCannotOutliveTheBlockStore pins that a receipt store keeping more history than the
+// block store is refused, unless receipts are disabled.
 func TestTheReceiptStoreCannotOutliveTheBlockStore(t *testing.T) {
 	for _, tc := range []struct {
 		name            string

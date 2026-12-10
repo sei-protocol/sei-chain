@@ -455,9 +455,8 @@ func TestPruneUsesDifferentDepthsForSnapshotsAndHistory(t *testing.T) {
 		"a contiguous store is still called; it holds no snapshots and no-ops")
 }
 
-// A lookback window override changes only how much history its store keeps below the shared snapshot
-// cut line. Every store is still pruned to that one snapshot cut line, so the rollback promise holds for
-// the whole fleet whatever each store keeps for queries.
+// A lookback window override moves only its store's history cut line; every store is still pruned to
+// the one shared snapshot cut line.
 func TestPruneGivesEachStoreItsOwnLookbackWindow(t *testing.T) {
 	cfg := testConfig(t, 10_000, 5_000)
 	cfg.StateWALLookbackWindow = utils.Some[int64](0)
@@ -500,8 +499,7 @@ func (s recordingStore) PruneHistory(blockNumber uint64) error {
 	return s.mockStore.PruneHistory(blockNumber)
 }
 
-// Stores are pruned one at a time in the order they are handed over, which is what lets a caller keep
-// one store's floor at or below another's: Giga hands over the receipt store before the block store.
+// Stores are pruned one at a time, in the order they are handed over.
 func TestPruneStoresInOrder(t *testing.T) {
 	var order []string
 	stores := []controllertypes.PrunableStore{
@@ -709,8 +707,7 @@ func TestDescribeDecisionsRendersEveryStore(t *testing.T) {
 	)
 }
 
-// With lookback windows set per store, the history cut lines differ by store, so the prune log names
-// each one.
+// The prune log names each store's history cut line.
 func TestDescribeHistoryCutLinesRendersEveryStore(t *testing.T) {
 	stores := prunableStores(
 		contiguousStore("blockDB", 100_000),

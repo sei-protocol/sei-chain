@@ -30,9 +30,9 @@ type StorageGarbageCollectorConfig struct {
 	// rollback may target, or its newest snapshot if it keeps snapshots.
 	RollbackWindow uint64
 
-	// LookbackWindow is how much queryable history is kept below the rollback window, in blocks, by
-	// every store without an override below. It is extra on top of RollbackWindow rather than a total
-	// that includes it, so at least LookbackWindow blocks stay readable below wherever a rollback lands.
+	// LookbackWindow is how much queryable history is kept below the rollback window, in blocks.
+	// It is extra on top of RollbackWindow rather than a total that includes it, so at least
+	// LookbackWindow blocks stay readable below wherever a rollback lands.
 	//
 	// -1 means infinite: history is never pruned, though snapshots below the rollback floor are
 	// still reclaimed. Every other value is a block count and must be >= 0.

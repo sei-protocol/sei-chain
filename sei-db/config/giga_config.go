@@ -208,8 +208,7 @@ func (c *GigaStorageConfig) Validate() error {
 func requireBlocksOutliveReceipts(cfg *StorageGarbageCollectorConfig) error {
 	receipts := cfg.LookbackWindowFor(controllertypes.ReceiptDBStoreName)
 	blocks := cfg.LookbackWindowFor(controllertypes.BlockDBStoreName)
-	// The EVM RPC serves a receipt, its logs and its block only together, and names the receipt store's
-	// floor as the earliest block it serves, so a receipt whose block is pruned can never be served.
+	// The EVM RPC serves a receipt only together with its block.
 	if keepsMoreHistory(receipts, blocks) {
 		return fmt.Errorf("the receipt store's lookback window (%d) keeps more history than the block store's (%d); "+
 			"the block store must keep at least as much, where -1 keeps all", receipts, blocks)

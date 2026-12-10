@@ -292,10 +292,8 @@ func TestEveryStoreJoinsThePruneCycle(t *testing.T) {
 	for _, store := range managerPrunableStores(manager) {
 		names = append(names, store.Name())
 	}
-	// The three state stores arrive as one group, from the StateDB that owns them. The collector fixes
-	// both cut lines over every store before pruning any of them, then prunes in this order, and the
-	// receipt store must precede the block store so the block store's floor never passes the receipt
-	// store's.
+	// The three state stores arrive as one group, from the StateDB that owns them. The collector prunes
+	// in this order, so the receipt store must precede the block store.
 	require.Equal(t, []string{"FlatKV", "StateWAL", "SS undo", "ReceiptDB", "BlockDB", "AppHashVault"}, names)
 }
 
@@ -313,8 +311,8 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	}
 }
 
-// TestLookbackWindowOverridesReachTheirStores pins that each lookback window override applies to the store a Giga
-// node runs under that name, and that the stores without one keep LookbackWindow.
+// TestLookbackWindowOverridesReachTheirStores pins that each override applies to the Giga store of that name, and
+// that the other stores keep LookbackWindow.
 func TestLookbackWindowOverridesReachTheirStores(t *testing.T) {
 	manager, cfg := openManager(t, func(cfg *config.GigaStorageConfig) {
 		cfg.PruningConfig.LookbackWindow = 1
