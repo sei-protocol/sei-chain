@@ -41,58 +41,25 @@ type txSpec struct {
 	ID              common.Hash
 	Payload         [32]byte
 	Value           uint64
-	// PaddingLen zero bytes follow the encoded spec in the transaction's data.
-	PaddingLen uint32
-	// AuthorityKey, when set, makes the transaction a set-code transaction carrying one
-	// authorization signed with it.
-	AuthorityKey [32]byte
 }
 
 func (tx *txSpec) transaction() *ethtypes.Transaction {
-	if tx.AuthorityKey != ([32]byte{}) {
-		return tx.setCodeTransaction()
-	}
 	return tx.transactionWithGasPrice(new(big.Int).SetUint64(tx.GasPrice))
 }
 
-// data returns the encoded spec followed by PaddingLen zero bytes.
-func (tx *txSpec) data() []byte {
-	data := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
-	return append(data, make([]byte, tx.PaddingLen)...)
-}
-
 func (tx *txSpec) transactionWithGasPrice(price *big.Int) *ethtypes.Transaction {
+	encoded := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
 	return tx.signTransaction(&ethtypes.LegacyTx{
-		Nonce: tx.Nonce, Gas: tx.GasWanted, GasPrice: price, Value: new(big.Int).SetUint64(tx.Value), Data: tx.data(),
+		Nonce: tx.Nonce, Gas: tx.GasWanted, GasPrice: price, Value: new(big.Int).SetUint64(tx.Value), Data: encoded,
 	})
 }
 
 func (tx *txSpec) transactionWithFeeCaps(tip, fee uint64) *ethtypes.Transaction {
+	encoded := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
 	return tx.signTransaction(&ethtypes.DynamicFeeTx{
 		ChainID: big.NewInt(1), Nonce: tx.Nonce, Gas: tx.GasWanted,
 		GasTipCap: new(big.Int).SetUint64(tip), GasFeeCap: new(big.Int).SetUint64(fee),
-		Value: new(big.Int).SetUint64(tx.Value), Data: tx.data(),
-	})
-}
-
-// setCodeTransaction returns tx as a set-code transaction carrying one authorization signed with
-// AuthorityKey.
-func (tx *txSpec) setCodeTransaction() *ethtypes.Transaction {
-	authorityKey := utils.OrPanic1(crypto.ToECDSA(tx.AuthorityKey[:]))
-	auth := utils.OrPanic1(ethtypes.SignSetCode(authorityKey, ethtypes.SetCodeAuthorization{
-		ChainID: *uint256.NewInt(1),
-		Address: common.Address{1},
-	}))
-	return tx.signTransaction(&ethtypes.SetCodeTx{
-		ChainID:   uint256.NewInt(1),
-		Nonce:     tx.Nonce,
-		Gas:       tx.GasWanted,
-		GasFeeCap: uint256.NewInt(tx.GasPrice),
-		GasTipCap: uint256.NewInt(tx.GasPrice),
-		To:        common.Address{2},
-		Value:     uint256.NewInt(tx.Value),
-		Data:      tx.data(),
-		AuthList:  []ethtypes.SetCodeAuthorization{auth},
+		Value: new(big.Int).SetUint64(tx.Value), Data: encoded,
 	})
 }
 
@@ -118,7 +85,7 @@ func decodeTxSpecData(data []byte) (*txSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) != n+int(tx.PaddingLen) {
+	if len(data) != n {
 		return nil, fmt.Errorf("bad length")
 	}
 	return &tx, nil
@@ -157,8 +124,7 @@ type testAppInner struct {
 	nonces  map[common.Address]uint64
 	appHash types.AppHash
 	// balances CheckTx reports, for the accounts that have one.
-	balances  map[common.Address]uint256.Int
-	delegated map[common.Address]bool
+	balances map[common.Address]uint256.Int
 }
 
 // Application tracking evm nonces.
@@ -172,10 +138,9 @@ func newTestApp() *testApp {
 	return &testApp{
 		checked: utils.NewAtomicSend[uint64](0),
 		inner: utils.NewMutex(&testAppInner{
-			keys:      map[common.Address][32]byte{},
-			nonces:    map[common.Address]uint64{},
-			balances:  map[common.Address]uint256.Int{},
-			delegated: map[common.Address]bool{},
+			keys:     map[common.Address][32]byte{},
+			nonces:   map[common.Address]uint64{},
+			balances: map[common.Address]uint256.Int{},
 		}),
 	}
 }
@@ -191,13 +156,6 @@ func (a *testApp) SetBalance(addr common.Address, balance uint64) {
 func (a *testApp) SetNonce(addr common.Address, nonce uint64) {
 	for inner := range a.inner.Lock() {
 		inner.nonces[addr] = nonce
-	}
-}
-
-// SetDelegated makes CheckTx report that addr holds an EIP-7702 delegation.
-func (a *testApp) SetDelegated(addr common.Address) {
-	for inner := range a.inner.Lock() {
-		inner.delegated[addr] = true
 	}
 }
 
@@ -258,7 +216,6 @@ func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 		if balance, ok := inner.balances[tx.Sender()]; ok {
 			resp.SenderBalance = utils.Some(balance)
 		}
-		resp.SenderDelegated = inner.delegated[tx.Sender()]
 	}
 	return resp, nil
 }

@@ -424,15 +424,14 @@ func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) 
 	if err := a.checkGasCoversIntrinsic(tx.Transaction(), tx.Sender()); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
-	sender := a.admissionAccount(view, tx.Sender())
-	if err := checkSenderCanPay(tx.Transaction(), tx.Sender(), sender.balance); err != nil {
+	balance := a.admissionBalance(view, tx.Sender())
+	if err := checkSenderCanPay(tx.Transaction(), tx.Sender(), balance); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
 	return abevm.CheckTxResp{
-		GasEstimated:    tx.Gas(),
-		CommittedNonce:  view.GetNonce(evmOnlyStoreAddress(tx.Sender())),
-		SenderBalance:   utils.Some(sender.balance),
-		SenderDelegated: sender.delegated,
+		GasEstimated:   tx.Gas(),
+		CommittedNonce: view.GetNonce(evmOnlyStoreAddress(tx.Sender())),
+		SenderBalance:  utils.Some(balance),
 	}, nil
 }
 
@@ -522,25 +521,15 @@ func checkSenderCanPay(tx *ethtypes.Transaction, sender common.Address, balance 
 	return nil
 }
 
-// senderAccount is a sender's account as admission reads it.
-type senderAccount struct {
-	balance   uint256.Int
-	delegated bool
-}
-
-// admissionAccount returns sender's balance and whether it holds an EIP-7702 delegation in view, or
-// as its alloc holds them before the alloc's block commits.
-func (a *evmOnlyApplication) admissionAccount(view gigatypes.StateView, sender common.Address) senderAccount {
+// admissionBalance returns sender's balance in view, or its alloc before the alloc's block commits.
+func (a *evmOnlyApplication) admissionBalance(view gigatypes.StateView, sender common.Address) uint256.Int {
 	if alloc, ok := a.alloc.Get(); ok && view.GetBlockHeight() < alloc.InitialHeight {
-		account := alloc.Accounts[sender]
-		_, delegated := ethtypes.ParseDelegation(account.Code)
-		if account.Balance == nil {
-			return senderAccount{delegated: delegated}
+		if account, ok := alloc.Accounts[sender]; ok && account.Balance != nil {
+			return *account.Balance
 		}
-		return senderAccount{balance: *account.Balance, delegated: delegated}
+		return uint256.Int{}
 	}
-	_, delegated := ethtypes.ParseDelegation(view.GetCode(evmOnlyStoreAddress(sender)))
-	return senderAccount{balance: a.balance(view, sender), delegated: delegated}
+	return a.balance(view, sender)
 }
 
 func (a *evmOnlyApplication) checkAdmissionPolicy(tx abevm.EvmTx) error {

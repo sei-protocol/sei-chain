@@ -88,9 +88,6 @@ type pendingTx struct {
 	// maxCost is the largest cost, gas limit at fee cap plus value, among the transactions held at
 	// this nonce.
 	maxCost uint256.Int
-	// authorities are the accounts named by the set-code authorizations of the transactions held at
-	// this nonce.
-	authorities []common.Address
 }
 
 // mempoolInner is the lock-protected session state. The Watch value is fixed for
@@ -287,7 +284,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if gasEstimated > s.epochParams().MaxGas() {
 		return errGasLimit
 	}
-	c := newCandidateTx(tx, seen, resp)
+	c := &candidateTx{tx: tx, seen: seen, resp: resp}
 	// If app nonce is outside of the pending range, reset the pending range (tracking has derailed).
 	r, ok := mr.Get()
 	if !ok || resp.CommittedNonce < r.first || r.next < resp.CommittedNonce {
@@ -344,7 +341,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if key.nonce < r.next {
 			replaced = utils.Some(m.pendingTxs[key])
 		}
-		if err := m.checkAccounts(c, replaced, r.next-key.nonce > 1); err != nil {
+		if err := m.referencedAccount(tx.Sender()).checkCoveredByBalance(c, replaced); err != nil {
 			return err
 		}
 
@@ -383,7 +380,6 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 				tipCap:       tipCap,
 				feeCap:       feeCap,
 				maxCost:      c.tx.Cost(),
-				authorities:  c.authorities,
 			}
 			m.pendingTxs[key] = p
 			r.next += 1
@@ -414,9 +410,6 @@ func insertTxResult(err error) string {
 		return "nonce_too_high"
 	case errors.Is(err, core.ErrInsufficientFunds):
 		return "insufficient_funds"
-	case errors.Is(err, errInflightTxLimitReached),
-		errors.Is(err, errAuthorityReserved):
-		return "delegation_limit"
 	case errors.Is(err, abevm.ErrTxRejected):
 		return "rejected"
 	case err != nil:

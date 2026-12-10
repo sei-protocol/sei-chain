@@ -84,8 +84,6 @@ type CheckTxResp struct {
 	// SenderBalance is the sender's balance in the admission snapshot, or None when the application
 	// does not limit the sender's pending transactions by balance.
 	SenderBalance utils.Option[uint256.Int]
-	// SenderDelegated reports whether the sender's account holds an EIP-7702 delegation.
-	SenderDelegated bool
 }
 
 // BlockRef contains the execution context of a historical EVM block.

@@ -188,178 +188,6 @@ func TestInsertTx_CountsTheCostlierOfAReplacedTx(t *testing.T) {
 	}))
 }
 
-func TestInsertTx_LimitsADelegatedSender(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newTestApp()
-	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		mp, err := env.waitForMempool(ctx)
-		if err != nil {
-			return err
-		}
-
-		addr, nonce := app.NewAccount(rng)
-		app.SetDelegated(addr)
-		tooLarge := env.genTxSpec(rng, addr, nonce)
-		tooLarge.PaddingLen = maxDelegatedTxBytes
-		first := env.genTxSpec(rng, addr, nonce)
-		replacement := env.genTxSpec(rng, addr, nonce)
-		replacement.GasPrice = first.GasPrice + 1
-		second := env.genTxSpec(rng, addr, nonce+1)
-
-		env.pauseExecution()
-		if err := env.insertWant(ctx, tooLarge, errOversizedData); err != nil {
-			return err
-		}
-		if err := env.insertWant(ctx, first, nil); err != nil {
-			return err
-		}
-		if err := env.insertWant(ctx, second, errInflightTxLimitReached); err != nil {
-			return err
-		}
-		// Replacing the transaction in flight is still allowed.
-		if err := env.insertWant(ctx, replacement, nil); err != nil {
-			return err
-		}
-		env.resumeExecution()
-		if err := waitUntilPruned(ctx, mp, env.parseTx(first.encode()).EvmTx()); err != nil {
-			return err
-		}
-		return env.insertWant(ctx, second, nil)
-	}))
-}
-
-func TestInsertTx_LimitsAnAccountNamedByAPendingAuthorization(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newTestApp()
-	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-
-		sponsor, sponsorNonce := app.NewAccount(rng)
-		authority, authorityNonce := app.NewAccount(rng)
-		setCode := env.genTxSpec(rng, sponsor, sponsorNonce)
-		setCode.AuthorityKey = app.SigningKey(authority)
-		tooLarge := env.genTxSpec(rng, authority, authorityNonce)
-		tooLarge.PaddingLen = maxDelegatedTxBytes
-
-		env.pauseExecution()
-		if err := env.insertWant(ctx, setCode, nil); err != nil {
-			return err
-		}
-		if err := env.insertWant(ctx, tooLarge, errOversizedData); err != nil {
-			return err
-		}
-		if err := env.insertWant(ctx, env.genTxSpec(rng, authority, authorityNonce), nil); err != nil {
-			return err
-		}
-		return env.insertWant(ctx, env.genTxSpec(rng, authority, authorityNonce+1), errInflightTxLimitReached)
-	}))
-}
-
-func TestInsertTx_LimitsASenderAuthorizingItself(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newTestApp()
-	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-
-		addr, nonce := app.NewAccount(rng)
-		setCode := env.genTxSpec(rng, addr, nonce+1)
-		setCode.AuthorityKey = app.SigningKey(addr)
-
-		env.pauseExecution()
-		// Its own earlier transaction executes before the delegation, so it does not block it.
-		if err := env.insertWant(ctx, env.genTxSpec(rng, addr, nonce), nil); err != nil {
-			return err
-		}
-		if err := env.insertWant(ctx, setCode, nil); err != nil {
-			return err
-		}
-		// A later one executes after it, when another account's transaction can drain the sender.
-		return env.insertWant(ctx, env.genTxSpec(rng, addr, nonce+2), errInflightTxLimitReached)
-	}))
-}
-
-// A set-code replacement authorizing its own sender executes before the sender's later pending
-// transactions, which another account's transaction could then leave unpaid. Replacing the last one
-// leaves none after it.
-func TestInsertTx_RefusesASelfAuthorizingReplacementOnlyWithTxsAfterIt(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newTestApp()
-	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-
-		addr, nonce := app.NewAccount(rng)
-		selfAuthorizing := func(nonce uint64) *txSpec {
-			tx := env.genTxSpec(rng, addr, nonce)
-			tx.AuthorityKey = app.SigningKey(addr)
-			tx.GasPrice = 1
-			return tx
-		}
-
-		env.pauseExecution()
-		if err := env.insertWant(ctx, env.genTxSpec(rng, addr, nonce), nil); err != nil {
-			return err
-		}
-		if err := env.insertWant(ctx, env.genTxSpec(rng, addr, nonce+1), nil); err != nil {
-			return err
-		}
-		if err := env.insertWant(ctx, selfAuthorizing(nonce), errAuthorityReserved); err != nil {
-			return err
-		}
-		return env.insertWant(ctx, selfAuthorizing(nonce+1), nil)
-	}))
-}
-
-func TestInsertTx_RefusesAnAuthorizationNamingAnAccountWithPendingTxs(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newTestApp()
-	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		mp, err := env.waitForMempool(ctx)
-		if err != nil {
-			return err
-		}
-
-		sponsor, sponsorNonce := app.NewAccount(rng)
-		authority, authorityNonce := app.NewAccount(rng)
-		pending := env.genTxSpec(rng, authority, authorityNonce)
-		setCode := env.genTxSpec(rng, sponsor, sponsorNonce)
-		setCode.AuthorityKey = app.SigningKey(authority)
-
-		env.pauseExecution()
-		if err := env.insertWant(ctx, pending, nil); err != nil {
-			return err
-		}
-		if err := env.insertWant(ctx, setCode, errAuthorityReserved); err != nil {
-			return err
-		}
-		env.resumeExecution()
-		if err := waitUntilPruned(ctx, mp, env.parseTx(pending.encode()).EvmTx()); err != nil {
-			return err
-		}
-		return env.insertWant(ctx, setCode, nil)
-	}))
-}
-
 // A transaction pruned between an insert's snapshot and its check may have executed after
 // CheckTx read the balance, so it still counts against the sender.
 func TestAccountCountsTxsPrunedAfterTheSnapshot(t *testing.T) {
@@ -383,12 +211,11 @@ func TestAccountCountsTxsPrunedAfterTheSnapshot(t *testing.T) {
 	}
 }
 
-// An account is kept while an insert, a pending transaction or a pending authorization references it.
+// An account is kept while an insert or a pending transaction references it.
 func TestAccountIsDroppedWithItsLastReference(t *testing.T) {
 	rng := utils.TestRng()
 	sender := common.Address(utils.GenBytes(rng, common.AddressLength))
-	authority := common.Address(utils.GenBytes(rng, common.AddressLength))
-	p := &pendingTx{pendingNonce: pendingNonce{addr: sender}, authorities: []common.Address{authority}}
+	p := &pendingTx{pendingNonce: pendingNonce{addr: sender}}
 	committee, _ := types.GenCommittee(rng, 1)
 	mp := newMempool(types.GenEpochWithCommittee(rng, committee), types.GenLaneID(rng), 0)
 	for m := range mp.inner.Lock() {
@@ -398,9 +225,7 @@ func TestAccountIsDroppedWithItsLastReference(t *testing.T) {
 	mp.remAccountRef(sender)
 	for m := range mp.inner.Lock() {
 		require.True(t, m.accounts.get(sender).IsPresent())
-		require.True(t, m.accounts.get(authority).IsPresent())
 		m.removeFromAccounts(p)
 		require.False(t, m.accounts.get(sender).IsPresent())
-		require.False(t, m.accounts.get(authority).IsPresent())
 	}
 }
