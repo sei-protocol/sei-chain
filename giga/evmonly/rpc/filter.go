@@ -120,9 +120,48 @@ func (api *filterAPI) readLogs(
 ) ([]*ethtypes.Log, error) {
 	strict := logfilter.WithStrictTopicCount(ctx)
 	if floor := api.store.EarliestVersion(); api.history != nil && floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
-		return api.archiveLogs(strict, crit, fromBlock, toBlock, budget)
+		return api.readArchivedLogs(strict, crit, fromBlock, toBlock, budget)
 	}
-	logs, err := api.store.FilterLogs(receiptContext(strict), fromBlock, toBlock, crit, budget)
+	return api.readLocalLogs(strict, crit, fromBlock, toBlock, budget)
+}
+
+// readArchivedLogs returns the logs in [fromBlock, toBlock] for a range that starts below the local floor. The
+// archive answers up to its committed head, which trails the local store, so the blocks above that head are read
+// from the local store, which must still retain them.
+func (api *filterAPI) readArchivedLogs(
+	ctx context.Context,
+	crit filters.FilterCriteria,
+	fromBlock, toBlock uint64,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	head := api.history.LatestBlock()
+	if toBlock <= head {
+		return api.archiveLogs(ctx, crit, fromBlock, toBlock, budget)
+	}
+	// fromBlock is at or below head here: the floor is above fromBlock and at most head+1.
+	if floor := api.store.EarliestVersion(); floor > 0 && uint64(floor) > head+1 { //nolint:gosec // floor is positive
+		return nil, fmt.Errorf("%w: blocks %d through %d are neither archived nor retained",
+			errLogRangeNotIndexed, head+1, uint64(floor)-1) //nolint:gosec // floor is positive
+	}
+	older, err := api.archiveLogs(ctx, crit, fromBlock, head, budget)
+	if err != nil {
+		return nil, err
+	}
+	newer, err := api.readLocalLogs(ctx, crit, head+1, toBlock, budget)
+	if err != nil {
+		return nil, err
+	}
+	return append(older, newer...), nil
+}
+
+// readLocalLogs returns the logs in [fromBlock, toBlock] the local store holds that crit matches.
+func (api *filterAPI) readLocalLogs(
+	ctx context.Context,
+	crit filters.FilterCriteria,
+	fromBlock, toBlock uint64,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	logs, err := api.store.FilterLogs(receiptContext(ctx), fromBlock, toBlock, crit, budget)
 	if err != nil {
 		return nil, fmt.Errorf("filter logs: %w", err)
 	}

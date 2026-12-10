@@ -63,6 +63,8 @@ type ArchivalReader interface {
 	Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
 	// FirstBlock returns the archive's first block, or 0 when it has recorded no start.
 	FirstBlock(ctx context.Context) (uint64, error)
+	// LatestBlock returns the newest block the archive has committed. FilterLogs reads no block above it.
+	LatestBlock() uint64
 	// FilterLogs calls yield with each log the archive holds in blocks fromBlock through toBlock, inclusive, in
 	// block and log order, that crit matches under go-ethereum's filter rules, including its strict topic count: a
 	// log with fewer topics than crit has positions never matches. It stops and returns the error yield returns.

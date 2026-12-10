@@ -414,9 +414,12 @@ type logHistory struct {
 	archive.ArchivalReader
 	logs  []*ethtypes.Log
 	first uint64
+	head  uint64
 }
 
 func (h logHistory) FirstBlock(context.Context) (uint64, error) { return h.first, nil }
+
+func (h logHistory) LatestBlock() uint64 { return h.head }
 
 func (h logHistory) FilterLogs(
 	_ context.Context,
@@ -426,7 +429,7 @@ func (h logHistory) FilterLogs(
 	yield func(*ethtypes.Log) error,
 ) error {
 	for _, lg := range h.logs {
-		if lg.BlockNumber < from || lg.BlockNumber > to {
+		if lg.BlockNumber < from || lg.BlockNumber > to || lg.BlockNumber > h.head {
 			continue
 		}
 		if err := yield(lg); err != nil {
@@ -464,7 +467,7 @@ func TestGetLogsServesARangeBelowTheLocalFloorFromTheArchive(t *testing.T) {
 		}
 		return block(ctx, req)
 	}
-	api := &filterAPI{backend: backend, store: local, history: logHistory{logs: archivedFixtureLogs(), first: 1}}
+	api := &filterAPI{backend: backend, store: local, history: logHistory{logs: archivedFixtureLogs(), first: 1, head: 9}}
 	// Block and state reads keep the local floor; only eth_getLogs reaches back into the archive.
 	require.EqualValues(t, 6, earliestRetainedHeight(backend, local))
 	earliest, _ := api.logIndexedRange(t.Context())
@@ -484,7 +487,37 @@ func TestGetLogsServesARangeBelowTheLocalFloorFromTheArchive(t *testing.T) {
 	require.Equal(t, filterBlockHash(8), got[2].BlockHash)
 
 	// A range the archive does not reach is refused as pruned, not answered with an empty list.
-	reaching := &filterAPI{backend: backend, store: local, history: logHistory{logs: archivedFixtureLogs(), first: 3}}
+	reaching := &filterAPI{backend: backend, store: local, history: logHistory{logs: archivedFixtureLogs(), first: 3, head: 9}}
 	_, err = reaching.GetLogs(t.Context(), crit)
 	require.ErrorIs(t, err, errLogRangePruned)
+}
+
+func TestGetLogsSplitsAtTheArchivesHead(t *testing.T) {
+	local := filterFixtureStore(t)
+	require.NoError(t, local.SetEarliestVersion(6))
+	// The archive trails the local store: it holds blocks through 5, while the local store holds 6 through 9.
+	history := logHistory{logs: archivedFixtureLogs(), first: 1, head: 5}
+	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: local, history: history}
+	crit := filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(9), Addresses: []common.Address{filterContractA}}
+
+	got, err := api.GetLogs(t.Context(), crit)
+	require.NoError(t, err)
+	require.Len(t, got, 3, "the archive's block 5 logs, then the local store's block 8 log")
+	require.Equal(t, uint64(5), got[0].BlockNumber)
+	require.Equal(t, uint64(8), got[2].BlockNumber, "the block above the archive's head is not dropped")
+	require.Equal(t, filterBlockHash(8), got[2].BlockHash)
+}
+
+func TestGetLogsRefusesABlockNeitherArchivedNorRetained(t *testing.T) {
+	local := filterFixtureStore(t)
+	require.NoError(t, local.SetEarliestVersion(6))
+	// The archive holds through block 2 and the local store starts at 6, so blocks 3 through 5 are in neither.
+	history := logHistory{logs: archivedFixtureLogs(), first: 1, head: 2}
+	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: local, history: history}
+	crit := filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(9)}
+
+	_, err := api.GetLogs(t.Context(), crit)
+	require.ErrorIs(t, err, errLogRangeNotIndexed)
+	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(2)})
+	require.NoError(t, err, "a range the archive holds in full is still served")
 }

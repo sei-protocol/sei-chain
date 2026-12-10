@@ -149,6 +149,9 @@ func OpenReader(cfg clickhouse.Config, chainFirst uint64) (*Reader, error) {
 // SetHead records block as the newest block the archive has committed. The reader reads no block above it.
 func (r *Reader) SetHead(block uint64) { r.head.Store(block) }
 
+// LatestBlock returns the newest block the archive has committed, as SetHead last recorded it.
+func (r *Reader) LatestBlock() uint64 { return r.head.Load() }
+
 // Close closes the reader's connections.
 func (r *Reader) Close() error {
 	r.client.Close()
