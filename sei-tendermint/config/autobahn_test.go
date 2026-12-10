@@ -232,6 +232,8 @@ func TestAutobahnFileConfig_ValidateEVMStaking(t *testing.T) {
 			}
 		}, "needs evm_governance"},
 		"missing stake": {func(fc *AutobahnFileConfig) { fc.Validators[1].EVMStake = utils.None[EVMGenesisStake]() }, "missing evm_stake"},
+		// evm_voter votes until staking bonds its first set.
+		"missing voter": {func(fc *AutobahnFileConfig) { fc.Validators[1].EVMVoter = utils.None[common.Address]() }, "missing evm_voter"},
 		"no operator": {func(fc *AutobahnFileConfig) {
 			setEVMStake(fc, 1, func(s *EVMGenesisStake) { s.Operator = common.Address{} })
 		}, "operator is the zero address"},
