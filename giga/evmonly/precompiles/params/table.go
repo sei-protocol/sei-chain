@@ -24,6 +24,8 @@ const (
 	KindInt
 	// KindBool is a boolean, 1 for true and 0 for false.
 	KindBool
+	// KindAddress is an account address.
+	KindAddress
 )
 
 // valueKind is how a param's value is stored and ABI-encoded: its unit,
@@ -41,6 +43,7 @@ var (
 	intKind      = valueKind{kind: KindInt, solType: "uint256", bits: 256}
 	uint32Kind   = valueKind{kind: KindInt, solType: "uint32", bits: 32}
 	boolKind     = valueKind{kind: KindBool, solType: "bool", bits: 1}
+	addressKind  = valueKind{kind: KindAddress, solType: "address", bits: 160}
 )
 
 // param is one declared param.
@@ -68,7 +71,7 @@ type subspace struct {
 }
 
 // subspaces are the declared subspaces, in ParamsStorage order.
-var subspaces = []*subspace{&govSubspace, &stakingSubspace, &evmSubspace}
+var subspaces = []*subspace{&govSubspace, &stakingSubspace, &evmSubspace, &distributionSubspace}
 
 // Key is a declared param: its subspace, flat key, and the unit and Solidity
 // type of its value.
