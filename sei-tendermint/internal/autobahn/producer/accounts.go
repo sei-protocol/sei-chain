@@ -72,13 +72,16 @@ type candidateTx struct {
 
 // newCandidateTx returns what admission learned about tx before taking the mempool lock.
 func newCandidateTx(tx abevm.EvmTxRaw, seen accountSnapshot, resp abevm.CheckTxResp) *candidateTx {
-	// SetCodeAuthorities recovers a signature for each authorization on every call, about 17 µs
-	// each, so the authorities are recovered once here, outside the mempool lock, and kept for the
-	// checks under the lock and for pruning. A transaction within the EIP-7825 gas cap can carry
-	// about 670 authorizations, roughly 11 ms. Like geth's pool, admission recovers every one and
-	// does not cap their number. If this becomes an admission bottleneck, cap the authorizations an
-	// admitted transaction may carry, or recover them only once the balance and delegation checks
-	// have passed.
+	// SetCodeAuthorities recovers a signature for each authorization on every call, about 17 µs each,
+	// so the authorities are recovered once, here, outside the mempool lock, and kept for the checks
+	// under the lock and for pruning. Parsing does not recover them: block execution parses every
+	// transaction and geth's state transition recovers the authorities again from the authorization
+	// list, and admission parses transactions before the application refuses them.
+	//
+	// A transaction within the EIP-7825 gas cap can carry about 670 authorizations, roughly 11 ms. Like
+	// geth's pool, admission recovers every one and does not cap their number. If this becomes an
+	// admission bottleneck, cap the authorizations an admitted transaction may carry, or recover them
+	// only once the balance and delegation checks have passed.
 	authorities := tx.SetCodeAuthorities()
 	return &candidateTx{
 		tx:          tx,
