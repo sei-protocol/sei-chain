@@ -372,14 +372,35 @@ func TestAccountCountsTxsPrunedAfterTheSnapshot(t *testing.T) {
 	mp := newMempool(types.GenEpochWithCommittee(rng, committee), types.GenLaneID(rng), 0)
 	for m := range mp.inner.Lock() {
 		pruned := pendingCosting(5)
-		m.account(addr)
 		m.addToAccounts(pruned)
 		seen := m.addAccountRef(addr)
 		m.removeFromAccounts(pruned)
 		m.addToAccounts(pendingCosting(7))
-		got, overflow := m.accounts[addr].pendingCostSince(seen)
+		got, overflow := m.referencedAccount(addr).pendingCostSince(seen)
 		require.False(t, overflow)
 		require.Equal(t, uint64(5+7), got.Uint64())
-		require.Equal(t, uint64(7), m.accounts[addr].cost.Uint64())
+		require.Equal(t, uint64(7), m.referencedAccount(addr).cost.Uint64())
+	}
+}
+
+// An account is kept while an insert, a pending transaction or a pending authorization references it.
+func TestAccountIsDroppedWithItsLastReference(t *testing.T) {
+	rng := utils.TestRng()
+	sender := common.Address(utils.GenBytes(rng, common.AddressLength))
+	authority := common.Address(utils.GenBytes(rng, common.AddressLength))
+	p := &pendingTx{pendingNonce: pendingNonce{addr: sender}, authorities: []common.Address{authority}}
+	committee, _ := types.GenCommittee(rng, 1)
+	mp := newMempool(types.GenEpochWithCommittee(rng, committee), types.GenLaneID(rng), 0)
+	for m := range mp.inner.Lock() {
+		m.addAccountRef(sender)
+		m.addToAccounts(p)
+	}
+	mp.remAccountRef(sender)
+	for m := range mp.inner.Lock() {
+		require.True(t, m.accounts.get(sender).IsPresent())
+		require.True(t, m.accounts.get(authority).IsPresent())
+		m.removeFromAccounts(p)
+		require.False(t, m.accounts.get(sender).IsPresent())
+		require.False(t, m.accounts.get(authority).IsPresent())
 	}
 }

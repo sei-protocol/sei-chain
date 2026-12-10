@@ -21,8 +21,9 @@ const maxDelegatedTxBytes = 4 * 1024
 var errInflightTxLimitReached = txpool.ErrInflightTxLimitReached
 var errAuthorityReserved = legacypool.ErrAuthorityReserved
 
-// account is what the mempool holds for one address until the lane blocks holding it are pruned:
-// the transactions it sent, and the pending set-code authorizations that name it.
+// account is what the mempool holds for one address: the pending transactions it sent, and the
+// pending set-code authorizations that name it. The mempool keeps it while any of those, or an
+// insert from the address, references it.
 type account struct {
 	// txs is the number of pending transactions the address sent.
 	txs  int
@@ -33,11 +34,6 @@ type account struct {
 	// addedCost wraps, and only differences of it are read.
 	addedCost  uint256.Int
 	addedAuths uint64
-	// refCount is the number of inserts from the address that hold a reference to the account: they
-	// have snapshotted it and not yet finished. Their transactions are not in txs, and may still be
-	// refused. The account is kept while refCount is nonzero, even with no txs or auths, so their
-	// snapshots can still be compared with it.
-	refCount int
 }
 
 // accountSnapshot is a sender's account as an insert saw it before reading the sender's state.
@@ -107,37 +103,24 @@ func (c *candidateTx) pendingCostIncrease(replaced utils.Option[*pendingTx]) uin
 	return increase
 }
 
-// account returns addr's account, adding an empty one when there is none.
-func (m *mempoolInner) account(addr common.Address) *account {
-	a, ok := m.accounts[addr]
-	if !ok {
-		a = &account{}
-		m.accounts[addr] = a
-	}
-	return a
+// referencedAccount returns addr's account, which the caller knows to be referenced.
+func (m *mempoolInner) referencedAccount(addr common.Address) *account {
+	return m.accounts.get(addr).OrPanic("account is not referenced")
 }
 
-// dropIdleAccount removes addr's account once nothing it records is pending.
-func (m *mempoolInner) dropIdleAccount(addr common.Address, a *account) {
-	if a.txs == 0 && a.auths == 0 && a.refCount == 0 {
-		delete(m.accounts, addr)
-	}
-}
-
-// addAccountRef takes a reference to addr's account, which keeps it until remAccountRef, and returns
-// the account as it is now.
+// addAccountRef takes a reference to addr's account for an insert from addr, and returns the account
+// as it is now. The insert's transaction is not in the account and may still be refused; the
+// reference keeps the account, even with no txs or auths, so the snapshot can still be compared with
+// it, until remAccountRef.
 func (m *mempoolInner) addAccountRef(addr common.Address) accountSnapshot {
-	a := m.account(addr)
-	a.refCount++
+	a := m.accounts.addRef(addr)
 	return accountSnapshot{cost: a.cost, addedCost: a.addedCost, auths: a.auths, addedAuths: a.addedAuths}
 }
 
 // remAccountRef releases a reference addAccountRef took.
 func (m *mempool) remAccountRef(addr common.Address) {
 	for inner := range m.inner.Lock() {
-		a := inner.accounts[addr]
-		a.refCount--
-		inner.dropIdleAccount(addr, a)
+		inner.accounts.remRef(addr)
 	}
 }
 
@@ -146,7 +129,7 @@ func (m *mempool) remAccountRef(addr common.Address) {
 // transaction can move. replaced is the pending transaction c replaces, if any, and followed reports
 // whether c's sender has pending transactions at nonces after c's.
 func (m *mempoolInner) checkAccounts(c *candidateTx, replaced utils.Option[*pendingTx], followed bool) error {
-	sender := m.accounts[c.tx.Sender()]
+	sender := m.referencedAccount(c.tx.Sender())
 	if err := checkCoveredByBalance(sender, c, replaced); err != nil {
 		return err
 	}
@@ -199,7 +182,7 @@ func checkDelegatedSenderLimit(sender *account, c *candidateTx, replacing bool) 
 // transaction that may execute after c, which c could leave unpaid.
 func (m *mempoolInner) checkAuthoritiesHaveNoPendingTxs(c *candidateTx, followed bool) error {
 	for _, authority := range c.authorities {
-		a, ok := m.accounts[authority]
+		a, ok := m.accounts.get(authority).Get()
 		if !ok || a.txs == 0 {
 			continue
 		}
@@ -216,7 +199,7 @@ func (m *mempoolInner) checkAuthoritiesHaveNoPendingTxs(c *candidateTx, followed
 // addToAccounts records p, a new pending transaction, in its sender's account and its
 // authorizations in their authorities'.
 func (m *mempoolInner) addToAccounts(p *pendingTx) {
-	sender := m.accounts[p.addr]
+	sender := m.accounts.addRef(p.addr)
 	sender.txs++
 	sender.addCost(&p.maxCost)
 	m.addAuthorizations(p.authorities)
@@ -226,7 +209,7 @@ func (m *mempoolInner) addToAccounts(p *pendingTx) {
 // execute, so p keeps the larger cost and the authorizations of both.
 func (m *mempoolInner) replaceInAccounts(p *pendingTx, c *candidateTx) {
 	increase := c.pendingCostIncrease(utils.Some(p))
-	m.accounts[p.addr].addCost(&increase)
+	m.referencedAccount(p.addr).addCost(&increase)
 	p.maxCost.Add(&p.maxCost, &increase)
 	p.authorities = append(p.authorities, c.authorities...)
 	m.addAuthorizations(c.authorities)
@@ -241,7 +224,7 @@ func (a *account) addCost(cost *uint256.Int) {
 // addAuthorizations records a pending set-code authorization naming each of authorities.
 func (m *mempoolInner) addAuthorizations(authorities []common.Address) {
 	for _, authority := range authorities {
-		a := m.account(authority)
+		a := m.accounts.addRef(authority)
 		a.auths++
 		a.addedAuths++
 	}
@@ -249,13 +232,12 @@ func (m *mempoolInner) addAuthorizations(authorities []common.Address) {
 
 // removeFromAccounts undoes addToAccounts for a pruned transaction.
 func (m *mempoolInner) removeFromAccounts(tx *pendingTx) {
-	sender := m.accounts[tx.addr]
+	sender := m.referencedAccount(tx.addr)
 	sender.txs--
 	sender.cost.Sub(&sender.cost, &tx.maxCost)
-	m.dropIdleAccount(tx.addr, sender)
+	m.accounts.remRef(tx.addr)
 	for _, authority := range tx.authorities {
-		a := m.accounts[authority]
-		a.auths--
-		m.dropIdleAccount(authority, a)
+		m.referencedAccount(authority).auths--
+		m.accounts.remRef(authority)
 	}
 }

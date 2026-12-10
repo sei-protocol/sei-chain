@@ -106,7 +106,7 @@ type mempoolInner struct {
 
 	pendingRanges map[common.Address]pendingRange // ranges of pending txs by sender.
 	pendingTxs    map[pendingNonce]*pendingTx
-	accounts      map[common.Address]*account
+	accounts      refCountMap[common.Address, account]
 }
 
 func newMempool(epoch *types.Epoch, lane types.LaneID, n types.LaneHeight) *mempool {
@@ -122,7 +122,7 @@ func newMempool(epoch *types.Epoch, lane types.LaneID, n types.LaneHeight) *memp
 			nextBlock:     &blockSpec{},
 			pendingRanges: map[common.Address]pendingRange{},
 			pendingTxs:    map[pendingNonce]*pendingTx{},
-			accounts:      map[common.Address]*account{},
+			accounts:      newRefCountMap[common.Address, account](),
 		}),
 	}
 }
