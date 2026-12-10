@@ -1,6 +1,6 @@
 module github.com/sei-protocol/sei-chain
 
-go 1.27.4
+go 1.27.5
 
 require (
 	cosmossdk.io/errors v1.0.2

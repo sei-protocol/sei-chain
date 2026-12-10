@@ -18,8 +18,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
-func hourTimeout(types.View) time.Duration { return time.Hour }
-
 func secretKeyForView(reg *epoch.TestRegistry, keys []types.SecretKey, view types.View) types.SecretKey {
 	want := reg.MustEpoch(0).Committee().Leader(view)
 	for _, k := range keys {
@@ -50,10 +48,10 @@ func newTestStateWith(
 		key = pick(registry, keys)
 	}
 	s := utils.OrPanic1(NewState(&Config{
-		SpecLimiter:        TestSpecLimiter(),
-		Key:                key,
-		ViewTimeout:        timeout.Or(hourTimeout),
-		ProposalTimeout:    time.Hour,
+		SpecLimiter: TestSpecLimiter(),
+		Key:         key,
+		ViewTimeout: timeout.Or(TestViewTimeout),
+
 		PersistentStateDir: utils.None[string](),
 	}, newTestDataState(t, registry)))
 	return s, keys, registry
@@ -234,21 +232,6 @@ func (e liveEnv) enterEpoch1(ctx context.Context) error {
 		return vs.Epoch.EpochIndex() >= 1
 	})
 	return err
-}
-
-func TestNewStateRejectsNonPositiveProposalTimeout(t *testing.T) {
-	rng := utils.TestRng()
-	registry, keys := epoch.GenRegistry(rng, 3)
-	for _, timeout := range []time.Duration{0, -time.Millisecond} {
-		_, err := NewState(&Config{
-			SpecLimiter:        TestSpecLimiter(),
-			Key:                keys[0],
-			ViewTimeout:        hourTimeout,
-			ProposalTimeout:    timeout,
-			PersistentStateDir: utils.None[string](),
-		}, newTestDataState(t, registry))
-		require.Error(t, err)
-	}
 }
 
 // --- wait / verify / store (proposal, prepare QC, timeout QC) ---
@@ -828,11 +811,11 @@ func TestPushVoteEpoch(t *testing.T) {
 
 func weightedEpoch(idx types.EpochIndex, weights map[types.PublicKey]uint64) *types.Epoch {
 	c := utils.OrPanic1(types.NewCommittee(weights))
-	registry := utils.OrPanic1(epoch.TestGenesisRegistry(c, 0, epoch.DefaultEpochLength))
+	registry := utils.OrPanic1(epoch.TestGenesisRegistry(c, 0, types.DefaultEpochParams().EpochLength()))
 	roads := registry.MustEpoch(0).RoadRange()
 	length := roads.Next - roads.First
 	first := roads.First + types.RoadHeight(idx)*length
-	return types.NewEpoch(idx, types.RoadRange{First: first, Next: first + length}, c)
+	return types.NewEpoch(idx, first, c, types.DefaultEpochParams())
 }
 
 // --- propose ---
@@ -869,7 +852,7 @@ func TestRunPropose(t *testing.T) {
 				if got := p.Header().NumBlocks() > 0; got != withLaneQC {
 					return fmt.Errorf("proposal has lane blocks = %v, want %v", got, withLaneQC)
 				}
-				if err := p.Verify(e.vs, e.s.cfg.ProposalTimeout); err != nil {
+				if err := p.Verify(e.vs); err != nil {
 					return fmt.Errorf("proposal.Verify(): %w", err)
 				}
 				return nil
@@ -916,7 +899,7 @@ func TestRunPropose(t *testing.T) {
 			if !p.TimeoutQC().IsPresent() {
 				return fmt.Errorf("reproposal missing TimeoutQC")
 			}
-			if err := p.Verify(vs, e.s.cfg.ProposalTimeout); err != nil {
+			if err := p.Verify(vs); err != nil {
 				return fmt.Errorf("proposal.Verify(): %w", err)
 			}
 			return nil
@@ -991,7 +974,7 @@ func TestRun(t *testing.T) {
 	})
 
 	t.Run("vote timeout after view timeout", func(t *testing.T) {
-		e := newLiveEnvWith(t, utils.TestRng(), utils.None[testKeyPick](), utils.Some(ViewTimeoutFunc(func(types.View) time.Duration { return 0 })))
+		e := newLiveEnvWith(t, utils.TestRng(), utils.None[testKeyPick](), utils.Some(ViewTimeoutFunc(func(ctx context.Context, _ types.ConsensusSpec, _ types.View) error { return utils.Sleep(ctx, 0) })))
 		err := scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
 			e.spawnRun(ctx, sc)
 			_, err := e.s.innerRecv.Wait(ctx, func(i inner) bool { return i.TimeoutVote.IsPresent() })
@@ -1223,10 +1206,10 @@ func TestVoteTimeoutPrepareQC_PersistedRestart(t *testing.T) {
 
 	makeCfg := func() *Config {
 		return &Config{
-			SpecLimiter:        TestSpecLimiter(),
-			Key:                keys[0],
-			ViewTimeout:        func(types.View) time.Duration { return time.Hour },
-			ProposalTimeout:    time.Hour,
+			SpecLimiter: TestSpecLimiter(),
+			Key:         keys[0],
+			ViewTimeout: TestViewTimeout,
+
 			PersistentStateDir: utils.Some(dir),
 		}
 	}
@@ -1447,12 +1430,12 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 	for _, key := range keys {
 		weights[key.Public()] = committee.Weight(key.Public())
 	}
-	require.NoError(t, registry.TestPushEpoch(0, weights))
+	require.NoError(t, registry.PushEpoch(0, weights))
 	var states []*State
 	for _, key := range keys {
 		state := utils.OrPanic1(NewState(&Config{
 			SpecLimiter: TestSpecLimiter(),
-			Key:         key, ViewTimeout: hourTimeout, ProposalTimeout: time.Hour,
+			Key:         key, ViewTimeout: TestViewTimeout,
 		}, newTestDataState(t, registry)))
 		defer func() { require.NoError(t, state.Close()) }()
 		states = append(states, state)
