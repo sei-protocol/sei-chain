@@ -17,6 +17,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
@@ -68,6 +69,10 @@ type GigaStorageManager struct {
 
 	// appHashVault holds the app hashes appHashBuilder stores.
 	appHashVault vault.HashVault
+
+	// appHashDataLake receives the app hashes appHashBuilder stores. Nil when app hashes are not written to the
+	// data lake.
+	appHashDataLake *apphashlake.AppHashDataLake
 
 	// receiptHasher reports the receipt hash of each executed block to appHashBuilder.
 	receiptHasher *receipthash.ReceiptHasher
@@ -149,8 +154,20 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	}
 	defer closeOnFailure(&retErr, "app hash vault", hashVault.Close)
 
+	var appHashDataLake *apphashlake.AppHashDataLake
+	if cfg.DataLakeConfig.AppHashConfig.Enabled {
+		timer.SetPhase("app_hash_data_lake")
+		appHashDataLake, err = datalake.OpenAppHashDataLake(ctx, cfg.DataLakeConfig.AppHashConfig, hashVault,
+			cfg.AppHashBuilderConfig.GigaActivationHeight, target)
+		if err != nil {
+			return nil, fmt.Errorf("open the app hash data lake: %w", err)
+		}
+		defer closeOnFailure(&retErr, "app hash data lake", appHashDataLake.Close)
+	}
+
 	timer.SetPhase("app_hash_builder")
-	appHashBuilder, err := builder.NewStandardAppHashBuilder(ctx, *cfg.AppHashBuilderConfig, hashVault)
+	appHashBuilder, err := builder.NewStandardAppHashBuilder(
+		ctx, *cfg.AppHashBuilderConfig, hashVault, appHashDataLake)
 	if err != nil {
 		return nil, fmt.Errorf("open app hash builder: %w", err)
 	}
@@ -207,7 +224,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 
 	timer.SetPhase("gc")
 	gc, err := controller.NewStorageGarbageCollector(
-		ctx, cfg.PruningConfig, prunableStores(stateDB, receiptDB, blockStore, hashVault))
+		ctx, cfg.PruningConfig, prunableStores(stateDB, receiptDB, blockStore, hashVault, appHashDataLake))
 	if err != nil {
 		return nil, fmt.Errorf("start storage garbage collector: %w", err)
 	}
@@ -218,19 +235,20 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	timer.Log("Opened storage", "height", height)
 
 	return &GigaStorageManager{
-		cfg:            cfg,
-		openHeight:     height,
-		blockStore:     blockStore,
-		receiptDB:      receiptDB,
-		archive:        archiveStore,
-		archiveReader:  archiveReader,
-		dataLake:       dataLake,
-		stateDB:        stateDB,
-		gc:             gc,
-		appHashBuilder: appHashBuilder,
-		appHashVault:   hashVault,
-		receiptHasher:  receiptHasher,
-		budHasher:      budHasher,
+		cfg:             cfg,
+		openHeight:      height,
+		blockStore:      blockStore,
+		receiptDB:       receiptDB,
+		archive:         archiveStore,
+		archiveReader:   archiveReader,
+		dataLake:        dataLake,
+		stateDB:         stateDB,
+		gc:              gc,
+		appHashBuilder:  appHashBuilder,
+		appHashVault:    hashVault,
+		appHashDataLake: appHashDataLake,
+		receiptHasher:   receiptHasher,
+		budHasher:       budHasher,
 	}, nil
 }
 
@@ -359,13 +377,19 @@ func prunableStores(
 	receiptDB receiptdb.GigaReceiptStore,
 	blockStore *blockstore.Store,
 	hashVault vault.HashVault,
+	// Nil when app hashes are not written to the data lake.
+	appHashDataLake *apphashlake.AppHashDataLake,
 ) []controllertypes.PrunableStore {
-	stores := make([]controllertypes.PrunableStore, 0, 6)
+	stores := make([]controllertypes.PrunableStore, 0, 7)
 	stores = append(stores, stateDB.PrunableStores()...)
 	if receiptDB != nil {
 		stores = append(stores, receiptDB)
 	}
-	return append(stores, blockStore, hashVault)
+	stores = append(stores, blockStore, hashVault)
+	if appHashDataLake != nil {
+		stores = append(stores, appHashDataLake)
+	}
+	return stores
 }
 
 // BlockStore returns the block ledger consensus reads and writes.
@@ -462,6 +486,13 @@ func (m *GigaStorageManager) Close() error {
 	// After the state DB, whose hash listeners report into the builder until they stop.
 	if err := m.appHashBuilder.Close(); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("close app hash builder: %w", err))
+	}
+	if m.appHashDataLake != nil {
+		timer.SetPhase("app_hash_data_lake")
+		// After the builder, which writes to it until it stops, and the garbage collector, which reads it.
+		if err := m.appHashDataLake.Close(); err != nil {
+			errs = errors.Join(errs, fmt.Errorf("close app hash data lake: %w", err))
+		}
 	}
 	timer.SetPhase("app_hash_vault")
 	// After the builder, which stores into it until it stops.

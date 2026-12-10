@@ -481,6 +481,8 @@ type DataLakeConfig struct {
 	StoreAppQCs bool `mapstructure:"store_app_qcs"`
 	// StoreStateChanges writes the state changes of each block the node commits.
 	StoreStateChanges bool `mapstructure:"store_state_changes"`
+	// StoreAppHashes writes the app hash data of each block the node stores in its app hash vault.
+	StoreAppHashes bool `mapstructure:"store_app_hashes"`
 }
 
 // The [giga.data_lake] keys.
@@ -490,6 +492,7 @@ const (
 	FlagDataLakeStoreBlocks       = "giga.data_lake.store_blocks"
 	FlagDataLakeStoreAppQCs       = "giga.data_lake.store_app_qcs"
 	FlagDataLakeStoreStateChanges = "giga.data_lake.store_state_changes"
+	FlagDataLakeStoreAppHashes    = "giga.data_lake.store_app_hashes"
 )
 
 // defaultDataLakeConfig returns the [giga.data_lake] defaults.
@@ -499,6 +502,7 @@ func defaultDataLakeConfig() DataLakeConfig {
 		StoreBlocks:       true,
 		StoreAppQCs:       true,
 		StoreStateChanges: false,
+		StoreAppHashes:    false,
 	}
 }
 
@@ -528,6 +532,11 @@ func (c *DataLakeConfig) read(opts AppOptions) error {
 	if v := opts.Get(FlagDataLakeStoreStateChanges); v != nil {
 		if c.StoreStateChanges, err = cast.ToBoolE(v); err != nil {
 			return fmt.Errorf("%s: %w", FlagDataLakeStoreStateChanges, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeStoreAppHashes); v != nil {
+		if c.StoreAppHashes, err = cast.ToBoolE(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagDataLakeStoreAppHashes, err)
 		}
 	}
 	return nil
@@ -567,9 +576,15 @@ store_app_qcs = {{ .Giga.DataLake.StoreAppQCs }}
 # number and stored as the block's serialized mutations, in the state_changes/ directory of the
 # bucket.
 store_state_changes = {{ .Giga.DataLake.StoreStateChanges }}
+
+# store_app_hashes writes the app hash data of every block the node stores in its app hash vault,
+# keyed by block number and stored as the canonical serialization of the block's app hash data, in
+# the app_hashes/ directory of the bucket.
+store_app_hashes = {{ .Giga.DataLake.StoreAppHashes }}
 `
 
 // GigaDataLakeConfig returns the config of the data lake stores these settings enable.
 func (c DataLakeConfig) GigaDataLakeConfig() seidbconfig.GigaDataLakeConfig {
-	return seidbconfig.NewGigaDataLakeConfig(c.Enabled, c.BucketURL, c.StoreBlocks, c.StoreAppQCs, c.StoreStateChanges)
+	return seidbconfig.NewGigaDataLakeConfig(
+		c.Enabled, c.BucketURL, c.StoreBlocks, c.StoreAppQCs, c.StoreStateChanges, c.StoreAppHashes)
 }

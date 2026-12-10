@@ -7,10 +7,12 @@ import (
 	"os"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -385,9 +387,83 @@ func TestStateChangesDataLakeHoldsEveryCommittedBlock(t *testing.T) {
 	require.Equal(t, uint64(5), lake.GetDurableWatermark())
 }
 
+// TestAppHashDataLakeHoldsEveryAppHash pins the wiring: a manager given an app hashes data lake config backfills it
+// with the app hashes stored before it was enabled, writes each app hash stored after, offers it to the prune cycle,
+// and Close leaves every write durable.
+func TestAppHashDataLakeHoldsEveryAppHash(t *testing.T) {
+	cfg := newHome(t, nil)
+	manager, err := NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	commitBlocks(t, manager, 3)
+	require.NoError(t, manager.Close())
+
+	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	cfg.DataLakeConfig.AppHashConfig = lakeConfig
+	manager, err = NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	stores := managerPrunableStores(manager)
+	require.Equal(t, "AppHashDataLake", stores[len(stores)-1].Name())
+	commitBlock(t, manager, 4, evmBlock(4, 4))
+	appHashes := publishedAppHashes(t, manager, 1, 4)
+	require.NoError(t, manager.Close())
+
+	requireAppHashDataLake(t, lakeConfig, appHashes)
+}
+
+// TestAppHashDataLakeEndsAtTheRecoveryTarget pins that the app hashes data lake is aligned with the other stores: a
+// restart with the app hash vault ahead of the recovery target leaves the lake ending at that target, and a block
+// above it is written only once the node executes it again.
+func TestAppHashDataLakeEndsAtTheRecoveryTarget(t *testing.T) {
+	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
+		disableSS(cfg)
+		cfg.DataLakeConfig.AppHashConfig = lakeConfig
+	})
+	writeBlockLedger(t, cfg, 5)
+	writeState(t, cfg, 5)
+	// The receipt store behind the others sets the target.
+	writeReceipts(t, cfg, 3)
+	writeAppHashes(t, cfg, 5)
+
+	manager, err := NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	require.Equal(t, utils.Some(uint64(4)), manager.appHashDataLake.Next())
+	commitBlock(t, manager, 4, evmBlock(4, 4))
+	appHashes := publishedAppHashes(t, manager, 1, 4)
+	require.NoError(t, manager.Close())
+
+	requireAppHashDataLake(t, lakeConfig, appHashes)
+}
+
+// requireAppHashDataLake checks that the app hashes data lake store in the configured bucket holds exactly the
+// serialized appHashes, which are of consecutive blocks. The store must not be open.
+func requireAppHashDataLake(
+	t *testing.T,
+	lakeConfig cdkdatalake.DataLakeConfig,
+	appHashes []*apphash.AppHashData,
+) {
+	t.Helper()
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), apphashlake.AppHashesStoreName, false, lakeConfig)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, lake.Close()) }()
+	first, ok := lake.GetFirstKey()
+	require.True(t, ok)
+	require.Equal(t, appHashes[0].BlockHeight(), first)
+	require.Equal(t, appHashes[len(appHashes)-1].BlockHeight()+1, lake.GetDurableWatermark())
+	for _, appHash := range appHashes {
+		want, err := appHash.Serialize()
+		require.NoError(t, err)
+		stored, ok, err := lake.Get(t.Context(), appHash.BlockHeight())
+		require.NoError(t, err)
+		require.True(t, ok, "block %d", appHash.BlockHeight())
+		require.Equal(t, want, stored, "block %d", appHash.BlockHeight())
+	}
+}
+
 // managerPrunableStores returns the stores manager's prune cycle covers.
 func managerPrunableStores(manager *GigaStorageManager) []controllertypes.PrunableStore {
-	return prunableStores(manager.stateDB, manager.receiptDB, manager.blockStore, manager.appHashVault)
+	return prunableStores(
+		manager.stateDB, manager.receiptDB, manager.blockStore, manager.appHashVault, manager.appHashDataLake)
 }
 
 // brokenBlockDBConfig returns a copy of cfg's block ledger config that New rejects,

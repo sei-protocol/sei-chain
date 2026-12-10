@@ -91,7 +91,7 @@ func openBuilderWithConfig(ctx context.Context, config AppHashBuilderConfig) (*S
 	if err != nil {
 		return nil, fmt.Errorf("failed to open hash vault: %w", err)
 	}
-	b, err := NewStandardAppHashBuilder(ctx, config, hashVault)
+	b, err := NewStandardAppHashBuilder(ctx, config, hashVault, nil)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("failed to open app hash builder: %w", err), hashVault.Close())
 	}
