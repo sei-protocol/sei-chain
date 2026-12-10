@@ -1,4 +1,4 @@
-FROM golang:1.27.4-bookworm AS go-dist
+FROM golang:1.27.5-bookworm AS go-dist
 
 FROM ubuntu:latest
 ENV HOME="/root" PATH="/root/go/bin:$PATH"

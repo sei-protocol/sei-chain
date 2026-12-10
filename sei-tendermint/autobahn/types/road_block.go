@@ -13,9 +13,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// MaxLaneRangeInProposal is the maximum number of blocks a proposal may advance a lane by.
-const MaxLaneRangeInProposal = 10
-
 // LaneRange represents a range [first,next) of blocks of a lane.
 type LaneRange struct {
 	utils.ReadOnly
@@ -189,8 +186,8 @@ func (m *RoadBlockHeader) Verify(ep *Epoch) error {
 	}
 	c := ep.Committee()
 	for _, r := range m.laneRanges {
-		if got := r.Len(); got > MaxLaneRangeInProposal {
-			return fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", r.Lane(), got, MaxLaneRangeInProposal)
+		if got := r.Len(); got > ep.Params().LaneRangeCap() {
+			return fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", r.Lane(), got, ep.Params().LaneRangeCap())
 		}
 		if err := r.Verify(c); err != nil {
 			return fmt.Errorf("laneRange[%v]: %w", r.Lane(), err)

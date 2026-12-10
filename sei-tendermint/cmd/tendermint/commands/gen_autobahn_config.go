@@ -119,8 +119,7 @@ Output is written to the file specified by --output.`,
 			}
 
 			cfg := config.AutobahnFileConfig{
-				Validators:     validators,
-				MaxTxsPerBlock: 2_000,
+				Validators: validators,
 				// node/setup.go rootifies a relative path against cfg.RootDir at load time.
 				PersistentStateDir: persistentStateDir,
 				DialInterval:       jsonutil.Duration(10 * time.Second),

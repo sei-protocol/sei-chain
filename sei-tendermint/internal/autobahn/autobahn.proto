@@ -224,7 +224,7 @@ message FullCommitQC {
   reserved 2;
   option (wireguard.sized) = true;
   CommitQC qc = 1;
-  repeated LaneBlockHeader headers_v2 = 3 [(wireguard.max_count) = 1000];
+  repeated LaneBlockHeader headers_v2 = 3 [(wireguard.max_count) = 2000];
 }
 
 message TimeoutVote {
@@ -383,7 +383,7 @@ message Committee {
   repeated EpochMember members = 1 [(wireguard.max_count) = 100];
 }
 
-// Epoch index, road range, and committee.
+// Epoch index, road range, committee, and consensus parameters.
 message Epoch {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
@@ -391,6 +391,21 @@ message Epoch {
   optional Committee committee = 2; // required
   optional uint64 first_road = 3; // required
   optional uint64 next_road = 4; // required
+  optional EpochParams params = 5; // required
+}
+
+// Epoch consensus timing and buffering limits.
+message EpochParams {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional uint64 epoch_length = 1; // required
+  optional int64 view_timeout = 2; // required, nanoseconds
+  optional int64 road_interval = 3; // required, nanoseconds
+  optional uint64 lane_range_cap = 4; // required
+  optional uint64 lane_buffer_cap = 5; // required
+  optional uint64 max_gas = 6; // required
+  optional uint64 max_gas_wanted = 7; // required
+  optional uint64 max_txs = 8; // required
 }
 
 // StateSyncProof is the packed BlockDB row of the proof road: the three
@@ -401,7 +416,7 @@ message StateSyncProof {
   reserved 2;
   option (wireguard.sized) = true;
   optional FullCommitQC commit_qc = 1; // required
-  repeated LaneBlock blocks = 4 [(wireguard.max_count) = 1000];
+  repeated LaneBlock blocks = 4 [(wireguard.max_count) = 2000];
   optional AppQC app_qc = 3; // required
 }
 

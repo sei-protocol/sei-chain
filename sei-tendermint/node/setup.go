@@ -14,11 +14,9 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	seiversion "github.com/sei-protocol/sei-chain/sei-cosmos/version"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -51,11 +49,6 @@ import (
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
 )
-
-// ErrGenesisMaxGasInvalid is returned by buildGigaConfig when the genesis
-// consensus_params.block.max_gas is missing or non-positive. Producer.MaxGasPerBlock
-// must be a positive integer derived from this value; tests assert via errors.Is.
-var ErrGenesisMaxGasInvalid = errors.New("genesis consensus_params.block.max_gas must be > 0")
 
 var errDataLakeOnValidator = errors.New("the data lake is not supported in validator mode")
 
@@ -254,14 +247,10 @@ func buildValidatorGigaConfig(
 	if selfAddr.NodeKey != selfNodePub {
 		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.NodeKey, selfNodePub)
 	}
-	if _, err := genesisMaxGas(genDoc); err != nil {
-		return nil, err
-	}
 	endpoint, ok := fc.EVMRPC.Get()
 	if !ok {
 		return nil, fmt.Errorf("local validator evmrpc URL is required")
 	}
-	params := genDoc.GetAutobahn()
 	return &p2p.GigaValidatorConfig{
 		GigaRouterCommonConfig: p2p.GigaRouterCommonConfig{
 			AllowLocalAddrs:    false,
@@ -274,17 +263,11 @@ func buildValidatorGigaConfig(
 		},
 		ValidatorKey: validatorKey,
 		EVMRPC:       *endpoint.URL,
-		ViewTimeout: func(atypes.View) time.Duration {
-			return params.GetViewTimeout()
+		ViewTimeout: func(ctx context.Context, spec atypes.ConsensusSpec, _ atypes.View) error {
+			return utils.Sleep(ctx, spec.Epoch.Params().ViewTimeout())
 		},
-		ProposalTimeout:      params.GetViewTimeout(),
-		MinRoadBlockInterval: params.GetMinRoadBlockInterval(),
 		Producer: &producer.Config{
-			MaxGasWantedPerBlock:    genDoc.ConsensusParams.Block.MaxGasWantedUint64(),
-			MaxGasEstimatedPerBlock: genDoc.ConsensusParams.Block.MaxGasUint64(),
-			MaxTxsPerBlock:          fc.MaxTxsPerBlock,
-			BlockInterval:           params.GetLaneBlockInterval(),
-			MaxConcurrentCheckTx:    fc.MaxConcurrentCheckTx,
+			MaxConcurrentCheckTx: fc.MaxConcurrentCheckTx,
 		},
 	}, nil
 }
@@ -442,7 +425,7 @@ func openAutobahnStorageManager(
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
-	blockConfig, err := buildAutobahnBlockDBConfig(dbutils.GetAutobahnBlockDBPath(directory), storage)
+	blockConfig, err := storage.BlockDBConfig(dbutils.GetAutobahnBlockDBPath(directory))
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn block DB config: %w", err)
 	}
@@ -457,35 +440,9 @@ func openAutobahnStorageManager(
 		return nil, fmt.Errorf("apply the write cache size hack: %w", err)
 	}
 	storageConfig.RunningMarkerPath = filepath.Join(directory, "node_running")
-	if archiveConfig.Enabled() {
-		storageConfig.ArchiveConfig = &clickhouse.Config{
-			Addr:     archiveConfig.ClickHouseAddr,
-			Database: archiveConfig.Database,
-			User:     archiveConfig.User,
-			Password: archiveConfig.Password,
-		}
-	}
-	storageConfig.DataLakeConfig = seidbconfig.NewGigaDataLakeConfig(
-		dataLake.Enabled, dataLake.BucketURL, dataLake.StoreBlocks, dataLake.StoreAppQCs)
+	storageConfig.ArchiveConfig = archiveConfig.ClickHouseConfig()
+	storageConfig.DataLakeConfig = dataLake.GigaDataLakeConfig()
 	return bootstrap.NewGigaStorageManager(ctx, storageConfig)
-}
-
-// buildAutobahnBlockDBConfig returns blockstore.DefaultConfig(dir) with the
-// [giga.storage] BlockDB overrides applied. Fsync is always forced on.
-func buildAutobahnBlockDBConfig(dir string, storage gigaconfig.StorageConfig) (ablockstore.Config, error) {
-	cfg, err := ablockstore.DefaultConfig(dir)
-	if err != nil {
-		return ablockstore.Config{}, fmt.Errorf("blockstore.DefaultConfig: %w", err)
-	}
-	if storage.BlockDBRetention > 0 {
-		cfg.RetentionTime = storage.BlockDBRetention
-	}
-	if storage.BlockDBGCPeriod > 0 {
-		cfg.Litt.GCPeriod = storage.BlockDBGCPeriod
-	}
-	// NOT SAFE to set false: crash can lose acknowledged BlockDB writes.
-	cfg.Litt.Fsync = true
-	return *cfg, nil
 }
 
 // removeStoppedImport removes the staging dir of a state sync import into layout that stopped
@@ -511,29 +468,11 @@ func buildGigaStorageConfig(
 	// The EVM chain ID that every app hash commits to.
 	evmChainID uint64,
 ) (*seidbconfig.GigaStorageConfig, error) {
-	storageConfig, err := seidbconfig.AutobahnStorageConfig(directory)
-	if err != nil {
-		return nil, err
-	}
-	storageConfig.AppHashBuilderConfig.ChainID = evmChainID
 	activationHeight, err := gigaActivationHeight(genDoc)
 	if err != nil {
 		return nil, err
 	}
-	storageConfig.AppHashBuilderConfig.GigaActivationHeight = activationHeight
-	storageConfig.PruningConfig.RollbackWindow = storage.RollbackWindow
-	storageConfig.PruningConfig.LookbackWindow = storage.LookbackWindow
-	storageConfig.PruningConfig.PruneInterval = storage.PruneInterval
-	storageConfig.CheckpointConfig.TimeInterval = storage.CheckpointTimeInterval
-	storageConfig.CheckpointConfig.BlockInterval = storage.CheckpointBlockInterval
-	if resolveGigaStorageMode(nodeMode, storage.Mode) == gigaconfig.StorageModeFull {
-		storageConfig.WithFullNodeMode()
-	}
-	storageConfig.ReceiptDBConfig.Enable = storage.Receipts
-	if seidVersion := seiversion.Version; seidVersion != "" {
-		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
-	}
-	return storageConfig, nil
+	return storage.GigaStorageConfig(directory, nodeMode == config.ModeFull, activationHeight, evmChainID)
 }
 
 // gigaActivationHeight returns the first block that has an app hash on the chain that genDoc
@@ -548,18 +487,6 @@ func gigaActivationHeight(genDoc *types.GenesisDoc) (uint64, error) {
 	}
 	//nolint:gosec // G115: InitialHeight is at least 1.
 	return uint64(initialHeight), nil
-}
-
-// resolveGigaStorageMode returns the storage mode a node runs: the pinned one when set,
-// otherwise the one matching its node mode.
-func resolveGigaStorageMode(nodeMode string, pinned string) string {
-	if pinned != gigaconfig.StorageModeAuto {
-		return pinned
-	}
-	if nodeMode == config.ModeFull {
-		return gigaconfig.StorageModeFull
-	}
-	return gigaconfig.StorageModeValidator
 }
 
 // persistentPeerIDSet returns the node IDs in peers.
@@ -581,16 +508,6 @@ func resolveMaxInboundFullnodePeers(o utils.Option[uint64]) int {
 	return config.DefaultMaxInboundFullnodePeers
 }
 
-// genesisMaxGas returns consensus_params.block.max_gas as uint64. Errors
-// when missing or <= 0 (CometBFT uses -1 for "unlimited" which neither
-// path supports).
-func genesisMaxGas(genDoc *types.GenesisDoc) (uint64, error) {
-	if genDoc.ConsensusParams == nil || genDoc.ConsensusParams.Block.MaxGas <= 0 {
-		return 0, fmt.Errorf("%w (got %v)", ErrGenesisMaxGasInvalid, genDoc.ConsensusParams)
-	}
-	return uint64(genDoc.ConsensusParams.Block.MaxGas), nil //nolint:gosec // validated > 0 above
-}
-
 // buildFullnodeGigaConfig assembles the common config for a fullnode
 // GigaRouter. No consensus/producer/mempool — fullnodes pull blocks rather
 // than producing them and forward every EVM tx to the lane of its sender.
@@ -601,10 +518,6 @@ func buildFullnodeGigaConfig(
 ) (*p2p.GigaRouterCommonConfig, error) {
 	fc, validatorAddrs, err := loadAutobahnCommittee(autobahnConfigFile)
 	if err != nil {
-		return nil, err
-	}
-	// Validate the block gas budget before constructing the router.
-	if _, err := genesisMaxGas(genDoc); err != nil {
 		return nil, err
 	}
 	return &p2p.GigaRouterCommonConfig{
