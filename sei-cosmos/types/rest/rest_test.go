@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sei-protocol/sei-chain/sei-wasmd/app"
+	"github.com/sei-protocol/sei-chain/app"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 
