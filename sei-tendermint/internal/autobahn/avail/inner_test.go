@@ -339,7 +339,7 @@ func TestNewInnerInitializesGenesis(t *testing.T) {
 	require.Equal(t, ep.RoadRange().First, i.roads.next)
 	require.False(t, i.anchor.First.IsPresent())
 	require.False(t, i.consensusSpec.Load().CommitQC.IsPresent())
-	require.Equal(t, types.ConsensusSpec{Epoch: ep, GenesisTimestamp: timestamp}, i.consensusSpec.Load())
+	require.Equal(t, types.ConsensusSpec{Epoch: ep, GenesisTimestamp: timestamp, ChainID: types.TestChainID}, i.consensusSpec.Load())
 	require.NotNil(t, i.lanes)
 	for lane := range ep.Committee().Lanes().All() {
 		ls, ok := i.lanes[lane]
@@ -366,7 +366,7 @@ func TestRestoreInnerInitializesAnchor(t *testing.T) {
 			require.Equal(t, qc.Height()+1, i.roads.first)
 			require.Equal(t, qc.Height()+1, i.roads.next)
 			require.Equal(t, ep, i.anchor.Epochs[0])
-			require.Equal(t, types.ConsensusSpec{Epoch: ep, CommitQC: utils.Some(qc), GenesisTimestamp: timestamp}, i.consensusSpec.Load())
+			require.Equal(t, types.ConsensusSpec{Epoch: ep, CommitQC: utils.Some(qc), GenesisTimestamp: timestamp, ChainID: types.TestChainID}, i.consensusSpec.Load())
 			for lane := range ep.Committee().Lanes().All() {
 				lr := qc.LaneRange(lane)
 				firstBlock := lr.Next()

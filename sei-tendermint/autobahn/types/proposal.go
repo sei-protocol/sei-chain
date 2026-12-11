@@ -59,6 +59,8 @@ type ConsensusSpec struct {
 	CommitQC         utils.Option[*CommitQC]
 	Epoch            *Epoch
 	GenesisTimestamp time.Time
+	// ChainID is the chain ID that every consensus message names.
+	ChainID ChainID
 }
 
 // Height is the RoadHeight of the next view: CommitQC.Height()+1, or the start of

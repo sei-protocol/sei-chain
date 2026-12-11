@@ -60,7 +60,7 @@
 //   - TimeoutQC.View().Height != Index
 //   - WAL Index ahead of ConsensusSpec: ErrAvailBehindConsensus
 //   - Spec ahead of WAL Index: advance to spec, discard per-view WAL state
-//   - Equal Index: keep WAL votes/QCs if persistedInner.Verify(chainID, spec, self) passes
+//   - Equal Index: keep WAL votes/QCs if persistedInner.Verify(spec, self) passes
 //     (e.g. reject future-view votes, TimeoutQC height ≠ spec.Height(),
 //     bad signatures, CommitVote without PrepareQC)
 //
@@ -112,12 +112,11 @@ func (i inner) View() types.View {
 // newInner restores consensus state from avail's ConsensusSpec. The tip CommitQC
 // and next-view epoch always come from the spec. The WAL is kept only for
 // same-view votes / TimeoutQC / PrepareQC when Index matches spec.Height(); local
-// votes must be signed by self, and all votes and QCs must be of chainID.
+// votes must be signed by self, and all votes and QCs must be of spec.ChainID.
 // Returns ErrAvailBehindConsensus when WAL Index is ahead of the spec.
 func newInner(
 	loaded utils.Option[*pb.PersistedInner],
 	spec types.ConsensusSpec,
-	chainID types.ChainID,
 	self types.PublicKey,
 ) (inner, error) {
 	var persisted persistedInner
@@ -139,7 +138,7 @@ func newInner(
 
 	if specViewHeight == persistedViewHeight {
 		// Same view: keep WAL votes / view QCs; CommitQC+epoch from the spec.
-		if err := persisted.Verify(chainID, spec, self); err != nil {
+		if err := persisted.Verify(spec, self); err != nil {
 			return inner{}, err
 		}
 		logger.Info("restored consensus state", "state", innerProtoConv.Encode(&persisted))

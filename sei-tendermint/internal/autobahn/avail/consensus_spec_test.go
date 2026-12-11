@@ -24,7 +24,7 @@ func TestConsensusSpecRestoredFromWALAndAnchor(t *testing.T) {
 	// Let f be epoch 0's first road. No anchor QC or WAL: spec f, with no CommitQC.
 	i, err := newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{})
 	require.NoError(t, err)
-	require.Equal(t, types.ConsensusSpec{Epoch: anchor.Epochs[0], GenesisTimestamp: testGenesisTimestamp}, i.consensusSpec.Load())
+	require.Equal(t, types.ConsensusSpec{Epoch: anchor.Epochs[0], GenesisTimestamp: testGenesisTimestamp, ChainID: types.TestChainID}, i.consensusSpec.Load())
 
 	// qc0 and qc1 certify f and f+1. Restoring both moves the spec to f+2.
 	qc0 := types.BuildCommitQC(anchor.Epochs[0], keys, utils.None[*types.CommitQC](), nil)

@@ -212,6 +212,7 @@ func advancingSpec(keys []types.SecretKey, registry *epoch.TestRegistry) types.C
 	return types.ConsensusSpec{
 		CommitQC: utils.Some(qc),
 		Epoch:    utils.OrPanic1(registry.EpochAt(qc.Height() + 1)),
+		ChainID:  types.TestChainID,
 	}
 }
 

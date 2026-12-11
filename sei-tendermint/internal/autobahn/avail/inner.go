@@ -83,7 +83,7 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, chainID types.Chai
 	i := &inner{
 		anchor:                anchor,
 		nextCommitQCToPersist: first,
-		consensusSpec:         utils.NewAtomicSend(types.ConsensusSpec{CommitQC: anchor.CommitQC(), Epoch: epoch, GenesisTimestamp: genesisTimestamp}),
+		consensusSpec:         utils.NewAtomicSend(types.ConsensusSpec{CommitQC: anchor.CommitQC(), Epoch: epoch, GenesisTimestamp: genesisTimestamp, ChainID: chainID}),
 		roads:                 roads,
 		lanes:                 map[types.LaneID]*laneState{},
 	}

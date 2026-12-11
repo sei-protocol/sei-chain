@@ -132,7 +132,7 @@ func newState(
 		return nil, fmt.Errorf("avail.NewState: %w", err)
 	}
 
-	initialInner, err := newInner(persistedData, availState.ConsensusSpec().Load(), data.ChainID(), cfg.Key.Public())
+	initialInner, err := newInner(persistedData, availState.ConsensusSpec().Load(), cfg.Key.Public())
 	if err != nil {
 		_ = availState.Close()
 		return nil, fmt.Errorf("newInner: %w", err)

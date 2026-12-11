@@ -71,12 +71,12 @@ type persistedInner struct {
 }
 
 // Verify checks internal consistency, the chain ID and cryptographic signatures of persisted
-// state against chainID.
+// state against spec.ChainID.
 // Returns error on corrupt state. Index is checked against spec by newInner first.
 // PrepareQC and TimeoutQC may be assembled from any committee replicas; CommitVote,
 // PrepareVote, and TimeoutVote must be this node's.
-func (p *persistedInner) Verify(chainID types.ChainID, spec types.ConsensusSpec, self types.PublicKey) error {
-	ep := spec.Epoch
+func (p *persistedInner) Verify(spec types.ConsensusSpec, self types.PublicKey) error {
+	ep, chainID := spec.Epoch, spec.ChainID
 	// TimeoutQC index must equal ConsensusSpec.Height().
 	// Since we persist the entire inner state atomically, a mismatched index is always corrupt.
 	if tqc, ok := p.TimeoutQC.Get(); ok {
