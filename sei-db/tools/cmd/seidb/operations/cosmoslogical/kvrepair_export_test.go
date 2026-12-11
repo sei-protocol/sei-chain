@@ -135,6 +135,17 @@ func TestExportRefusesInputs(t *testing.T) {
 			edit: func(_, prod *report) { prod.Modules[0].Module = keys.StakingStoreKey },
 			err:  "module bank and production report module staking",
 		},
+		"reserve tree absent": {
+			edit: func(reserve, _ *report) { reserve.AbsentMemiavlTrees = []string{keys.BankStoreKey} },
+			err:  "reserve report has no memiavl tree for bank",
+		},
+		"reserve lists no rows": {
+			edit: func(reserve, _ *report) {
+				matched := uint64(0)
+				reserve.ListMatched, reserve.Entries = &matched, nil
+			},
+			err: "reserve report lists no rows",
+		},
 		"integrity not clean": {
 			edit: func(_, prod *report) { prod.Integrity.KeysInBothStores = 1 },
 			err:  "production report integrity is not clean",

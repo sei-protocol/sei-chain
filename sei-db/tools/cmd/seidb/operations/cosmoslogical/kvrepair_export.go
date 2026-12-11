@@ -147,7 +147,7 @@ func exportKVRepair(reserve, prod report, chainID, name string, targetRepairHeig
 
 // checkListPair returns an error unless reserve and prod are complete, clean lists of the same
 // Cosmos module and key prefix at the same height, from a memiavl reserve and a FlatKV or
-// composite production node.
+// composite production node, and the reserve list holds the module's tree and at least one row.
 func checkListPair(reserve, prod report) error {
 	switch {
 	case reserve.Backend != backendMemiavl:
@@ -177,9 +177,16 @@ func checkListPair(reserve, prod report) error {
 				side.name, r.Integrity)
 		}
 	}
-	if reserve.Modules[0].Module != prod.Modules[0].Module {
+	module := reserve.Modules[0].Module
+	switch {
+	case module != prod.Modules[0].Module:
 		return fmt.Errorf("reserve report lists module %s and production report module %s",
-			reserve.Modules[0].Module, prod.Modules[0].Module)
+			module, prod.Modules[0].Module)
+	case slices.Contains(reserve.AbsentMemiavlTrees, module):
+		return fmt.Errorf("reserve report has no memiavl tree for %s; check that it read the reserve", module)
+	case len(reserve.Entries) == 0:
+		return errors.New("reserve report lists no rows; a repair from it deletes every production " +
+			"row under the prefix, so check that it read the reserve")
 	}
 	return nil
 }
