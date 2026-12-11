@@ -74,7 +74,7 @@ func TestVerifyRejectsAProofOfAnotherChain(t *testing.T) {
 	proof, err := Decode(encoded, epoch.RoadRange().First)
 	require.NoError(t, err)
 
-	types.RequireWrongChainID(t, proof.Verify(types.OtherTestChainID, epoch), types.TestChainID, types.OtherTestChainID)
+	require.ErrorIs(t, proof.Verify(types.OtherTestChainID, epoch), types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 }
 
 func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {

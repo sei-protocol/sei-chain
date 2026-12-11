@@ -11,8 +11,8 @@ import (
 
 func TestVerify(t *testing.T) {
 	require.NoError(t, TestChainID.Verify(TestChainID))
-	RequireWrongChainID(t, OtherTestChainID.Verify(TestChainID), OtherTestChainID, TestChainID)
-	RequireWrongChainID(t, ChainID(0).Verify(TestChainID), 0, TestChainID)
+	require.ErrorIs(t, OtherTestChainID.Verify(TestChainID), ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
+	require.ErrorIs(t, ChainID(0).Verify(TestChainID), ErrWrongChainID{Got: 0, Want: TestChainID})
 }
 
 // msgsOfChain builds each of the 9 signed message types of chainID. Two calls with rngs of the
@@ -62,7 +62,7 @@ func TestVerifySigRejectsWrongChainIDBeforeTheSignature(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// The signature does not verify, so only a chain ID check that runs first returns ErrWrongChainID.
 			signed := SignedForTesting(msg, GenSignature(rng))
-			RequireWrongChainID(t, signed.VerifySig(TestChainID), OtherTestChainID, TestChainID)
+			require.ErrorIs(t, signed.VerifySig(TestChainID), ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
 		})
 	}
 }
@@ -175,36 +175,36 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 		vote := NewLaneVote(ep.EpochIndex(), NewLaneBlock(TestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
 		qc := NewLaneQC([]*Signed[*LaneVote]{keys[0].Sign(vote)})
 		require.NoError(t, qc.Verify(TestChainID, ep))
-		RequireWrongChainID(t, qc.Verify(want, ep), got, want)
+		require.ErrorIs(t, qc.Verify(want, ep), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("PrepareQC", func(t *testing.T) {
 		qc := BuildPrepareQC(keys, proposal)
 		require.NoError(t, qc.Verify(TestChainID, ep, none))
-		RequireWrongChainID(t, qc.Verify(want, ep, none), got, want)
+		require.ErrorIs(t, qc.Verify(want, ep, none), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("CommitQC", func(t *testing.T) {
 		vote := NewCommitVote(BuildPrepareQC(keys, proposal))
 		qc := NewCommitQC([]*Signed[*CommitVote]{keys[0].Sign(vote)})
 		require.NoError(t, qc.Verify(TestChainID, ep, none))
-		RequireWrongChainID(t, qc.Verify(want, ep, none), got, want)
+		require.ErrorIs(t, qc.Verify(want, ep, none), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("AppQC", func(t *testing.T) {
 		rng := utils.TestRng()
 		vote := NewAppVote(NewAppProposal(TestChainID, view, GenAppHash(rng)))
 		qc := NewAppQC([]*Signed[*AppVote]{keys[0].Sign(vote)})
 		require.NoError(t, qc.Verify(TestChainID, ep.Committee()))
-		RequireWrongChainID(t, qc.Verify(want, ep.Committee()), got, want)
+		require.ErrorIs(t, qc.Verify(want, ep.Committee()), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("TimeoutQC", func(t *testing.T) {
 		// The QC holds no PrepareQC, so only the chain ID check of the timeout votes can fail.
 		qc := NewTimeoutQC([]*FullTimeoutVote{NewFullTimeoutVote(TestChainID, keys[0], view, utils.None[*PrepareQC]())})
 		require.NoError(t, qc.Verify(TestChainID, ep, none))
-		RequireWrongChainID(t, qc.Verify(want, ep, none), got, want)
+		require.ErrorIs(t, qc.Verify(want, ep, none), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("FullTimeoutVote", func(t *testing.T) {
 		vote := NewFullTimeoutVote(TestChainID, keys[0], next, utils.Some(locked))
 		require.NoError(t, vote.Verify(TestChainID, ep))
-		RequireWrongChainID(t, vote.Verify(want, ep), got, want)
+		require.ErrorIs(t, vote.Verify(want, ep), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("FullProposal", func(t *testing.T) {
 		rng := utils.TestRng()
@@ -216,7 +216,7 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 		vs := ViewSpec{ConsensusSpec: fresh.ConsensusSpec, TimeoutQC: utils.Some(NewTimeoutQC(votes))}
 		fp := utils.OrPanic1(NewProposal(TestChainID, leaderKey(ep.Committee(), keys, vs.View()), vs, vs.NextTimestamp(), oneBlockLaneQCMap(vs, keys)))
 		require.NoError(t, fp.Verify(TestChainID, vs))
-		RequireWrongChainID(t, fp.Verify(want, vs), got, want)
+		require.ErrorIs(t, fp.Verify(want, vs), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("RoadBlock", func(t *testing.T) {
 		p, blocks := ProposalAtBlocks(ep, view, 1)
@@ -224,7 +224,7 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 		qc := NewFullCommitQC(NewCommitQC([]*Signed[*CommitVote]{keys[0].Sign(vote)}), []*LaneBlockHeader{blocks[0].Header()})
 		block := NewRoadBlock(qc, blocks)
 		require.NoError(t, block.VerifyWithoutParent(TestChainID, ep))
-		RequireWrongChainID(t, block.VerifyWithoutParent(want, ep), got, want)
+		require.ErrorIs(t, block.VerifyWithoutParent(want, ep), ErrWrongChainID{Got: got, Want: want})
 	})
 }
 
@@ -239,7 +239,7 @@ func TestQCWithWrongChainIDIsRejectedBeforeItsSignatures(t *testing.T) {
 		votes[i] = SignedForTesting(vote, k.Sign(GenPrepareVote(rng)).sig)
 	}
 	qc := NewPrepareQC(votes)
-	RequireWrongChainID(t, qc.Verify(OtherTestChainID, ep, utils.None[*CommitQC]()), TestChainID, OtherTestChainID)
+	require.ErrorIs(t, qc.Verify(OtherTestChainID, ep, utils.None[*CommitQC]()), ErrWrongChainID{Got: TestChainID, Want: OtherTestChainID})
 }
 
 func TestTimeoutQCWithAVoteOfAnotherChainIsRejected(t *testing.T) {
@@ -254,7 +254,7 @@ func TestTimeoutQCWithAVoteOfAnotherChainIsRejected(t *testing.T) {
 	// Every vote has a valid signature, and only the last one names another chain.
 	votes[last] = NewFullTimeoutVote(OtherTestChainID, keys[last], view, utils.None[*PrepareQC]())
 	qc := NewTimeoutQC(votes)
-	RequireWrongChainID(t, qc.Verify(TestChainID, ep, utils.None[*CommitQC]()), OtherTestChainID, TestChainID)
+	require.ErrorIs(t, qc.Verify(TestChainID, ep, utils.None[*CommitQC]()), ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
 }
 
 func TestAppProposalOfAnotherChainThanItsCommitQCIsRejected(t *testing.T) {
@@ -263,5 +263,5 @@ func TestAppProposalOfAnotherChainThanItsCommitQCIsRejected(t *testing.T) {
 	qc := CommitQCAt(ep, keys)
 	require.NoError(t, NewAppProposal(TestChainID, qc.View(), GenAppHash(rng)).Verify(qc))
 	err := NewAppProposal(OtherTestChainID, qc.View(), GenAppHash(rng)).Verify(qc)
-	RequireWrongChainID(t, err, OtherTestChainID, TestChainID)
+	require.ErrorIs(t, err, ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
 }

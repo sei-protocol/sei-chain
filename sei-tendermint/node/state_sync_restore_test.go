@@ -69,7 +69,7 @@ func TestVerifyRestoreProofRejectsAProofOfAnotherChain(t *testing.T) {
 	checkpoint := checkpointWithRow(t, fixture.Module, fixture.Key, fixture.Value)
 
 	_, err := VerifyRestoreProof(atypes.OtherTestChainID, checkpoint, 5, fixture.Proof)
-	atypes.RequireWrongChainID(t, err, atypes.TestChainID, atypes.OtherTestChainID)
+	require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.TestChainID, Want: atypes.OtherTestChainID})
 }
 
 func TestVerifyRestoreProofRejectsARoadOutsideTheRegistry(t *testing.T) {

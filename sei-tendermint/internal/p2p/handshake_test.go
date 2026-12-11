@@ -198,7 +198,7 @@ func TestHandshakeChecksTheChainIDOfEveryGigaPeer(t *testing.T) {
 						require.NoError(t, err)
 						return
 					}
-					atypes.RequireWrongChainID(t, err, atypes.OtherTestChainID, atypes.TestChainID)
+					require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.OtherTestChainID, Want: atypes.TestChainID})
 				})
 			}
 		}
@@ -254,7 +254,7 @@ func TestHandshakeRejectsValidatorAuthOfAnotherChain(t *testing.T) {
 			},
 				utils.Some(claim))
 		})
-	atypes.RequireWrongChainID(t, err, atypes.TestChainID, atypes.OtherTestChainID)
+	require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.TestChainID, Want: atypes.OtherTestChainID})
 }
 
 func TestHandshakeRejectsDifferentChallenge(t *testing.T) {
@@ -423,7 +423,7 @@ func TestHandshakeChecksTheChainIDBeforeTheExpectedPeer(t *testing.T) {
 				func(ctx context.Context, sc *conn.SecretConnection) error {
 					return writeHandshake(ctx, sc, handshakeSpec{NodeKey: dialer, Giga: utils.Some(dialerSpec)}, utils.None[*atypes.Signed[atypes.Challenge]]())
 				})
-			atypes.RequireWrongChainID(t, err, atypes.OtherTestChainID, atypes.TestChainID)
+			require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.OtherTestChainID, Want: atypes.TestChainID})
 		})
 	}
 }

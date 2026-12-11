@@ -334,7 +334,7 @@ func TestValidatorAddrsRefuseAnnouncementOfAnotherChain(t *testing.T) {
 	addrs := NewValidatorAddrs(addrState(t, anchor, types.OtherTestChainID), true)
 	err := addrs.Receive(signedAddr(member, 1))
 	require.ErrorIs(t, err, errValidatorAddrViolation)
-	types.RequireWrongChainID(t, err, types.TestChainID, types.OtherTestChainID)
+	require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 	_, held := addrs.Get(member.Public())
 	require.False(t, held)
 }

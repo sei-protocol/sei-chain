@@ -52,7 +52,7 @@ func TestValidatorAddrOfAnotherChainIsAViolation(t *testing.T) {
 	require.NoError(t, verifyValidatorAddr(atypes.OtherTestChainID, ann))
 	err := verifyValidatorAddr(atypes.TestChainID, ann)
 	require.ErrorIs(t, err, errValidatorAddrViolation)
-	atypes.RequireWrongChainID(t, err, atypes.OtherTestChainID, atypes.TestChainID)
+	require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.OtherTestChainID, Want: atypes.TestChainID})
 }
 
 // A loopback or link-local host is not routable unless local addresses are allowed.

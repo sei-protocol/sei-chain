@@ -1850,7 +1850,7 @@ func TestPushPartialBlockRejectsARoadOfAnotherChain(t *testing.T) {
 	other := types.OtherTestChainID
 	state := newTestState(t, &Config{App: abevm.TestEpochAppOnChain(registry, other)}, newTestStore(t))
 	err := state.PushPartialBlock(t.Context(), qc, TestBlockMap(blocks))
-	types.RequireWrongChainID(t, err, types.TestChainID, other)
+	require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: other})
 	require.Equal(t, ep.RoadRange().First, state.NextQC())
 
 	own := newTestState(t, &Config{App: abevm.TestEpochApp(registry)}, newTestStore(t))

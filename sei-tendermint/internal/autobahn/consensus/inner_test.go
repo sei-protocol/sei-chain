@@ -253,7 +253,7 @@ func TestNewInnerRejectsAWALOfAnotherChain(t *testing.T) {
 			otherSpec := spec
 			otherSpec.ChainID = types.OtherTestChainID
 			_, err = newInner(loaded, otherSpec, keys[0].Public())
-			types.RequireWrongChainID(t, err, types.TestChainID, types.OtherTestChainID)
+			require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 		})
 	}
 }
@@ -273,7 +273,7 @@ func TestNewInnerRejectsACommitVoteOfAnotherChain(t *testing.T) {
 	wal := persistedInner{Height: spec.Height(), PrepareQC: utils.Some(makePrepareQC(keys, nodeProposal)), CommitVote: utils.Some(commitVote)}
 	spec.ChainID = types.OtherTestChainID
 	_, err := newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, keys[0].Public())
-	types.RequireWrongChainID(t, err, types.TestChainID, types.OtherTestChainID)
+	require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 }
 
 // TestRestore_BoundaryCatchUpSpecCoversWAL is the restart invariant blind-Spec

@@ -132,15 +132,6 @@ func RequireBadSig(t *testing.T, err error) {
 	require.True(t, ok, "want ed25519.ErrBadSig, got %v", err)
 }
 
-// RequireWrongChainID fails the test unless err is an ErrWrongChainID that names got and want. Call
-// it from the main test goroutine only.
-func RequireWrongChainID(t *testing.T, err error, got ChainID, want ChainID) {
-	t.Helper()
-	wrong, ok := errors.AsType[ErrWrongChainID](err)
-	require.True(t, ok, "want ErrWrongChainID, got %v", err)
-	require.NoError(t, utils.TestDiff(ErrWrongChainID{Got: got, Want: want}, wrong))
-}
-
 // GenSecretKey generates a random SecretKey.
 func GenSecretKey(rng utils.Rng) SecretKey {
 	return SecretKey{key: ed25519.TestSecretKey(utils.GenBytes(rng, 32))}

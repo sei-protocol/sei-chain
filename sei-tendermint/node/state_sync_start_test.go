@@ -188,7 +188,7 @@ func TestReadStateSyncStartRefusesAProofOfAnotherChain(t *testing.T) {
 	s.conf.AutobahnConfigFile = writeAutobahnConfig(t, fc)
 
 	_, err = s.readStart(t)
-	atypes.RequireWrongChainID(t, err, atypes.TestChainID, atypes.OtherTestChainID)
+	require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.TestChainID, Want: atypes.OtherTestChainID})
 	require.FileExists(t, s.layout.RestoreMarkerFile)
 }
 
