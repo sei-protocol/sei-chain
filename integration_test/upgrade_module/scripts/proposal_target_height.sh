@@ -22,19 +22,33 @@ sample() {
     seid status | jq -r '.SyncInfo | "\(.latest_block_height) \(.latest_block_time)"'
 }
 
+# block_time_ms prints a block timestamp in Unix milliseconds, or nothing when
+# it is missing, unparsable or the zero time.
+block_time_ms() {
+    local ms
+    [ -n "$1" ] || return
+    ms=$(date -d "$1" +%s%3N 2>/dev/null) || return
+    if [[ "$ms" =~ ^[0-9]+$ ]] && [ "$ms" -gt 0 ]; then
+        echo "$ms"
+    fi
+}
+
 read -r H1 BLOCK_TIME1 <<<"$(sample)"
 sleep "$SAMPLE_WINDOW_SECONDS"
 read -r H2 BLOCK_TIME2 <<<"$(sample)"
-T1=$(date -d "$BLOCK_TIME1" +%s%3N)
-T2=$(date -d "$BLOCK_TIME2" +%s%3N)
 
-DELTA_BLOCKS=$((H2 - H1))
-DELTA_MS=$((T2 - T1))
+if ! [[ "$H2" =~ ^[0-9]+$ ]]; then
+    echo "cannot read the latest block height" >&2
+    exit 1
+fi
 
-if [ "$DELTA_BLOCKS" -gt 0 ] && [ "$DELTA_MS" -gt 0 ]; then
-    BLOCK_MS=$((DELTA_MS / DELTA_BLOCKS))
+T1=$(block_time_ms "$BLOCK_TIME1")
+T2=$(block_time_ms "$BLOCK_TIME2")
+
+if [[ "$H1" =~ ^[0-9]+$ && -n "$T1" && -n "$T2" ]] && [ "$H2" -gt "$H1" ] && [ "$T2" -gt "$T1" ]; then
+    BLOCK_MS=$(((T2 - T1) / (H2 - H1)))
 else
-    # Fallback if the sample produced no progress (chain stalled / restarting)
+    # Fallback if either sample is unusable or the chain made no progress
     BLOCK_MS=400
 fi
 
