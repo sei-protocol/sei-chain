@@ -18,18 +18,18 @@ import (
 
 // A BUD hash reported by a BUDHasher.
 type reportedBUDHash struct {
-	blockHeight abevm.EvmHeight
-	budHash     [32]byte
+	roadHeight abevm.RoadHeight
+	budHash    [32]byte
 }
 
 // recordBUDReports returns a report function that sends each BUD hash to the returned channel, which holds up to
 // capacity of them.
 func recordBUDReports(
 	capacity int,
-) (func(context.Context, abevm.EvmHeight, [32]byte) error, <-chan reportedBUDHash) {
+) (func(context.Context, abevm.RoadHeight, [32]byte) error, <-chan reportedBUDHash) {
 	reported := make(chan reportedBUDHash, capacity)
-	report := func(_ context.Context, blockHeight abevm.EvmHeight, budHash [32]byte) error {
-		reported <- reportedBUDHash{blockHeight: blockHeight, budHash: budHash}
+	report := func(_ context.Context, roadHeight abevm.RoadHeight, budHash [32]byte) error {
+		reported <- reportedBUDHash{roadHeight: roadHeight, budHash: budHash}
 		return nil
 	}
 	return report, reported
@@ -39,7 +39,7 @@ func recordBUDReports(
 func newBUDHasher(
 	t *testing.T,
 	bufferSize int,
-	report func(context.Context, abevm.EvmHeight, [32]byte) error,
+	report func(context.Context, abevm.RoadHeight, [32]byte) error,
 ) *StandardBUDHasher {
 	t.Helper()
 	config := DefaultBUDHasherConfig()
@@ -70,10 +70,10 @@ func budHashOfSorted(t *testing.T, mutations []mutation.Mutation) [32]byte {
 	return hash
 }
 
-// mustSerializeStorage returns the storage value holding value, written at blockHeight.
-func mustSerializeStorage(t *testing.T, blockHeight int64, value []byte) []byte {
+// mustSerializeStorage returns the storage value holding value, written at roadHeight.
+func mustSerializeStorage(t *testing.T, roadHeight int64, value []byte) []byte {
 	t.Helper()
-	serialized, err := vtype.SerializeStorage(blockHeight, value)
+	serialized, err := vtype.SerializeStorage(roadHeight, value)
 	require.NoError(t, err)
 	return serialized
 }
@@ -84,15 +84,15 @@ func TestBUDHasherReportsEveryBlockInOrderBeforeClosing(t *testing.T) {
 
 	blocks := [][]mutation.Mutation{insertsOf("a"), nil, insertsOf("c", "a", "b")}
 	for i, mutations := range blocks {
-		blockHeight := abevm.EvmHeight(10 + i) //nolint:gosec // small test heights
-		require.NoError(t, hasher.Submit(t.Context(), blockHeight, mutations))
+		roadHeight := abevm.RoadHeight(10 + i) //nolint:gosec // small test heights
+		require.NoError(t, hasher.Submit(t.Context(), roadHeight, mutations))
 	}
 	require.NoError(t, hasher.Close())
 
 	require.Len(t, reported, len(blocks))
 	for i, mutations := range blocks {
-		blockHeight := abevm.EvmHeight(10 + i) //nolint:gosec // small test heights
-		want := reportedBUDHash{blockHeight: blockHeight, budHash: budHashOfSorted(t, mutations)}
+		roadHeight := abevm.RoadHeight(10 + i) //nolint:gosec // small test heights
+		want := reportedBUDHash{roadHeight: roadHeight, budHash: budHashOfSorted(t, mutations)}
 		require.Equal(t, want, <-reported)
 	}
 }
@@ -126,7 +126,7 @@ func TestBUDHasherStopsOnMutationsItCannotHash(t *testing.T) {
 
 func TestBUDHasherStopsWhenAReportFails(t *testing.T) {
 	reportErr := errors.New("builder stopped")
-	hasher := newBUDHasher(t, 1, func(context.Context, abevm.EvmHeight, [32]byte) error {
+	hasher := newBUDHasher(t, 1, func(context.Context, abevm.RoadHeight, [32]byte) error {
 		return reportErr
 	})
 
@@ -141,7 +141,7 @@ func TestBUDHasherStopsWhenAReportFails(t *testing.T) {
 func TestBUDHasherSubmitGivesUpWhenItsContextIsDone(t *testing.T) {
 	release := make(chan struct{})
 	reporting := make(chan struct{}, 1)
-	hasher := newBUDHasher(t, 1, func(context.Context, abevm.EvmHeight, [32]byte) error {
+	hasher := newBUDHasher(t, 1, func(context.Context, abevm.RoadHeight, [32]byte) error {
 		select {
 		case reporting <- struct{}{}:
 		default:
@@ -156,8 +156,8 @@ func TestBUDHasherSubmitGivesUpWhenItsContextIsDone(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var err error
-	for blockHeight := abevm.EvmHeight(2); err == nil; blockHeight++ {
-		err = hasher.Submit(ctx, blockHeight, nil)
+	for roadHeight := abevm.RoadHeight(2); err == nil; roadHeight++ {
+		err = hasher.Submit(ctx, roadHeight, nil)
 	}
 	require.ErrorIs(t, err, context.Canceled)
 
@@ -180,7 +180,7 @@ func TestBudletFromMutation(t *testing.T) {
 		mutation                 mutation.Mutation
 		expectedValue            []byte
 		expectedPreviousValue    []byte
-		expectedNotModifiedSince abevm.EvmHeight
+		expectedNotModifiedSince abevm.RoadHeight
 	}{
 		{
 			name: "insert",

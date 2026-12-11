@@ -23,11 +23,11 @@ type recordingGigaStore struct {
 	snapshot    gigatypes.StateView
 	openCount   int
 	commitErr   error
-	commitBlock []abevm.EvmHeight
+	commitBlock []abevm.RoadHeight
 	commits     []*gigatypes.StateChangeSet
 }
 
-func (s *recordingGigaStore) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
+func (s *recordingGigaStore) CommitStateChanges(blockNum abevm.RoadHeight, changes *gigatypes.StateChangeSet) error {
 	s.commitBlock = append(s.commitBlock, blockNum)
 	s.commits = append(s.commits, changes)
 	return s.commitErr
@@ -42,7 +42,7 @@ func (s *recordingGigaStore) RegisterHashListener(gigatypes.HashListener) (lthas
 	return lthash.BlockHash{}, nil
 }
 
-func (s *recordingGigaStore) OpenViewAt(abevm.EvmHeight) (gigatypes.StateView, bool) {
+func (s *recordingGigaStore) OpenViewAt(abevm.RoadHeight) (gigatypes.StateView, bool) {
 	return nil, false
 }
 
@@ -120,6 +120,10 @@ func (s *memoryGigaSnapshot) ReadAccount(address gigatypes.Address) (gigatypes.A
 		Nonce:    s.nonces[address],
 		CodeHash: s.GetCodeHash(address),
 	}, true
+}
+
+func (s *memoryGigaSnapshot) RoadHeight() abevm.RoadHeight {
+	return abevm.RoadHeight(s.height) //nolint:gosec // Test snapshots use non-negative heights.
 }
 
 func (s *memoryGigaSnapshot) GetBlockHeight() int64 {
@@ -252,7 +256,7 @@ func TestExecutorCommitsGigaStoreStateChanges(t *testing.T) {
 	require.Zero(t, encodedSenderNonce, "the encoder reads the state the block executed against")
 	require.Equal(t, 1, store.openCount)
 	require.Equal(t, 1, snapshot.closeCount)
-	require.Equal(t, []abevm.EvmHeight{41}, store.commitBlock)
+	require.Equal(t, []abevm.RoadHeight{41}, store.commitBlock)
 	require.Len(t, store.commits, 1)
 	require.True(t, slices.ContainsFunc(store.commits[0].Accounts, func(change AccountChange) bool {
 		return change.Address == sender && change.Prior.Nonce == 0 && change.Account.Nonce == 1

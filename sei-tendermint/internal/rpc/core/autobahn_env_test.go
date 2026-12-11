@@ -26,23 +26,25 @@ import (
 
 type stubAppHashBuilder struct{}
 
-func (stubAppHashBuilder) ReportBlockHash(context.Context, abevm.EvmHeight, common.Hash) error {
+func (stubAppHashBuilder) ReportBlockHash(context.Context, abevm.RoadHeight, common.Hash) error {
 	return nil
 }
-func (stubAppHashBuilder) ReportStateHash(context.Context, abevm.EvmHeight, [32]byte, map[string][]byte) error {
+func (stubAppHashBuilder) ReportStateHash(context.Context, abevm.RoadHeight, [32]byte, map[string][]byte) error {
 	return nil
 }
-func (stubAppHashBuilder) ReportBUDHash(context.Context, abevm.EvmHeight, [32]byte) error { return nil }
-func (stubAppHashBuilder) ReportReceiptHash(context.Context, abevm.EvmHeight, apphash.ReceiptHash) error {
+func (stubAppHashBuilder) ReportBUDHash(context.Context, abevm.RoadHeight, [32]byte) error {
 	return nil
 }
-func (stubAppHashBuilder) SetupComplete(context.Context, abevm.EvmHeight) error { return nil }
-func (stubAppHashBuilder) GetAppHash(ctx context.Context, _ abevm.EvmHeight) (*apphash.AppHashData, error) {
+func (stubAppHashBuilder) ReportReceiptHash(context.Context, abevm.RoadHeight, apphash.ReceiptHash) error {
+	return nil
+}
+func (stubAppHashBuilder) SetupComplete(context.Context, abevm.RoadHeight) error { return nil }
+func (stubAppHashBuilder) GetAppHash(ctx context.Context, _ abevm.RoadHeight) (*apphash.AppHashData, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
 func (stubAppHashBuilder) Flush(context.Context) error { return nil }
-func (stubAppHashBuilder) Bounds() (abevm.EvmHeight, abevm.EvmHeight, bool, error) {
+func (stubAppHashBuilder) Bounds() (abevm.RoadHeight, abevm.RoadHeight, bool, error) {
 	return 0, 0, false, nil
 }
 func (stubAppHashBuilder) Close() error { return nil }

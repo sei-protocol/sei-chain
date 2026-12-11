@@ -24,6 +24,9 @@ func ChainIDFromBig(id *big.Int) (ChainID, error) {
 	return ChainID(id.Uint64()), nil
 }
 
+// RoadHeight is the height of an Autobahn RoadBlock.
+type RoadHeight uint64
+
 // EvmHeight is an EVM block number.
 type EvmHeight uint64
 

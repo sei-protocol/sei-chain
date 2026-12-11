@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
@@ -64,7 +65,7 @@ func (m *LaneRange) Verify(c *Committee) error {
 }
 
 // RoadHeight is the height of a road block.
-type RoadHeight uint64
+type RoadHeight = evm.RoadHeight
 
 // RoadBlockHeaderHash is the hash of a RoadBlockHeader.
 type RoadBlockHeaderHash hashable.Hash[*pb.RoadBlockHeader]

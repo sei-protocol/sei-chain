@@ -326,7 +326,7 @@ func (app *MockApp) commitEmptyBlock(ctx context.Context, block receiptdb.BlockM
 	if !ok {
 		return nil
 	}
-	if err := storage.StateDB().CommitStateChanges(abevm.EvmHeight(height), &gigatypes.StateChangeSet{Misc: misc}); err != nil { //nolint:gosec // G115: finalizeBlock bounds the RoadBlock height to int64.
+	if err := storage.StateDB().CommitStateChanges(height, &gigatypes.StateChangeSet{Misc: misc}); err != nil { //nolint:gosec // G115: finalizeBlock bounds the RoadBlock height to int64.
 		return fmt.Errorf("commit the state of block %d: %w", height, err)
 	}
 	if receiptDB := storage.ReceiptDB(); receiptDB != nil {
@@ -335,7 +335,7 @@ func (app *MockApp) commitEmptyBlock(ctx context.Context, block receiptdb.BlockM
 		}
 	}
 	//nolint:gosec // height is at least 1
-	if err := storage.ReceiptHasher().Submit(ctx, abevm.EvmHeight(height), nil); err != nil {
+	if err := storage.ReceiptHasher().Submit(ctx, height, nil); err != nil {
 		return fmt.Errorf("submit the receipts of block %d to be hashed: %w", height, err)
 	}
 	return nil

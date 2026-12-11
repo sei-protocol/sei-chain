@@ -9,6 +9,8 @@ import (
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 var _ gigatypes.StateView = (*stateView)(nil)
@@ -21,6 +23,15 @@ type stateView struct {
 // New returns a StateView that decodes the key-values raw holds. Closing it closes raw.
 func New(raw gigatypes.RawStateView) gigatypes.StateView {
 	return &stateView{RawStateView: raw}
+}
+
+func (v *stateView) RoadHeight() abevm.RoadHeight {
+	height := v.GetBlockHeight()
+	road, ok := utils.SafeCast[abevm.RoadHeight](height)
+	if !ok {
+		panic(fmt.Sprintf("state view has negative version %d", height))
+	}
+	return road
 }
 
 func (v *stateView) Get(module string, key []byte) ([]byte, bool) {

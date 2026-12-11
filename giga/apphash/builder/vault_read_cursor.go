@@ -22,7 +22,7 @@ type vaultReadCursor struct {
 	current *apphash.AppHashData
 
 	// The last block iterator reads.
-	end abevm.EvmHeight
+	end abevm.RoadHeight
 
 	// When the cursor last served a read.
 	lastServed time.Time
@@ -34,8 +34,8 @@ type vaultReadCursor struct {
 // Opens a cursor over the stored records of blocks start through end, positioned on block start.
 func openVaultReadCursor(
 	hashVault vault.HashVault,
-	start abevm.EvmHeight,
-	end abevm.EvmHeight,
+	start abevm.RoadHeight,
+	end abevm.RoadHeight,
 	// How long the cursor may go without serving a read before it should be retired.
 	idleTimeout time.Duration,
 ) (*vaultReadCursor, error) {
@@ -57,22 +57,22 @@ func openVaultReadCursor(
 	}, nil
 }
 
-// CanRead reports whether Read() can return blockHeight: the block the cursor is on, or the one after it.
-func (c *vaultReadCursor) CanRead(blockHeight abevm.EvmHeight) bool {
+// CanRead reports whether Read() can return roadHeight: the block the cursor is on, or the one after it.
+func (c *vaultReadCursor) CanRead(roadHeight abevm.RoadHeight) bool {
 	current := c.current.BlockHeight()
-	return blockHeight == current || (blockHeight == current+1 && current < c.end)
+	return roadHeight == current || (roadHeight == current+1 && current < c.end)
 }
 
-// Read returns the stored record of blockHeight, which CanRead() must allow, and moves the cursor onto it. After
+// Read returns the stored record of roadHeight, which CanRead() must allow, and moves the cursor onto it. After
 // an error, only Close() may be called.
-func (c *vaultReadCursor) Read(blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
+func (c *vaultReadCursor) Read(roadHeight abevm.RoadHeight) (*apphash.AppHashData, error) {
 	c.lastServed = time.Now()
-	if blockHeight == c.current.BlockHeight() {
+	if roadHeight == c.current.BlockHeight() {
 		return c.current, nil
 	}
-	record, err := nextStoredRecord(c.iterator, blockHeight)
+	record, err := nextStoredRecord(c.iterator, roadHeight)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read the stored app hash of block %d: %w", blockHeight, err)
+		return nil, fmt.Errorf("failed to read the stored app hash of block %d: %w", roadHeight, err)
 	}
 	c.current = record
 	return record, nil

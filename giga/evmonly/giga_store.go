@@ -37,7 +37,7 @@ var _ StateReader = gigaSnapshotStateReader{}
 // What it returns must not alias the result, since the commit outlives the block.
 type BlockChangeSetEncoder func(block BlockContext, execState StateReader, result *BlockResult, after func() precompiles.State) ([]gigatypes.MiscChange, error)
 
-func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req PreparedBlock) (*BlockResult, error) {
+func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req PreparedBlock, chunkRoad bool) (*BlockResult, error) {
 	stateStore := e.stateStore
 	if stateStore == nil {
 		return nil, errMissingStateStore
@@ -79,10 +79,17 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		missingState: e.missingState,
 	})
 
-	ordered := req.orderTxs(source)
-
 	e.blockPhases.SetPhase(phaseExecute)
-	result, err := e.executeOrderedBlock(ctx, ordered, source)
+	roadHeight := abevm.RoadHeight(req.Context.Number)
+	var blocks []finalizedBlock
+	var result *BlockResult
+	var err error
+	if chunkRoad {
+		roadHeight = req.Context.RoadHeight
+		blocks, result, err = e.executeRoadChunks(ctx, req, source)
+	} else {
+		blocks, result, err = e.executeSingleBlock(ctx, req.orderTxs(source), source)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -92,10 +99,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 			result.Release()
 		}
 	}()
-	finalized, err := finalizeBlock(ordered, result)
-	if err != nil {
-		return nil, fmt.Errorf("finalize block %d: %w", req.Context.Number, err)
-	}
+	last := blocks[len(blocks)-1].context
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -119,7 +123,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		after := func() precompiles.State {
 			return &precompileState{db: newNativeStateDB(newPendingOverlay(source, &result.ChangeSet)), readOnly: true}
 		}
-		misc, err = e.blockChangeSetEncoder(req.Context, source, result, after)
+		misc, err = e.blockChangeSetEncoder(last, source, result, after)
 		if err != nil {
 			return nil, fmt.Errorf("encode block changes for block %d: %w", req.Context.Number, err)
 		}
@@ -127,31 +131,15 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if receiptStore := e.receiptStore; receiptStore != nil {
-		e.blockPhases.SetPhase(phaseEncodeReceipts)
-		records, err := e.receiptRecordsParallel(ctx, finalized)
-		if err != nil {
-			return nil, fmt.Errorf("encode receipts for block %d: %w", req.Context.Number, err)
-		}
-		e.blockPhases.SetPhase(phaseWriteReceipts)
-		metadata := receiptdb.BlockMetadata{
-			EvmBlockHeader: abevm.EvmBlockHeader{
-				Height: req.Context.Number, Timestamp: req.Context.UnixNano,
-				ParentHash: req.Context.ParentHash, BaseFee: *uint256.MustFromBig(req.Context.BaseFee),
-				GasLimit: req.Context.GasLimit, GasUsed: finalized.gasUsed,
-				LogsBloom: ethtypes.MergeBloom(finalized.receipts),
-			},
-			RoadHeight: req.Context.RoadHeight,
-			Hash:       req.Context.BlockHash,
-		}
-		if err := receiptStore.SetBlock(ctx, metadata, records); err != nil {
-			return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
+	for i, block := range blocks {
+		if err := e.storeChunkReceipts(ctx, block, i+1 < len(blocks)); err != nil {
+			return nil, err
 		}
 	}
 	if receiptHasher := e.receiptHasher; receiptHasher != nil {
 		e.blockPhases.SetPhase(phaseSubmitReceiptHash)
-		if err := receiptHasher.Submit(ctx, req.Context.Number, finalized.receipts); err != nil {
-			return nil, fmt.Errorf("submit receipts to be hashed for block %d: %w", req.Context.Number, err)
+		if err := receiptHasher.Submit(ctx, roadHeight, roadReceipts(blocks)); err != nil {
+			return nil, fmt.Errorf("submit receipts to be hashed for block %d: %w", roadHeight, err)
 		}
 	}
 	// One commit is in flight at a time, so the previous one lands before this block starts its
@@ -163,18 +151,48 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		}
 	}
 	e.blockPhases.SetPhase(phaseCommitState)
-	if err := e.startPipelineCommit(req.Context.Number, misc, &result.ChangeSet); err != nil {
-		return nil, fmt.Errorf("commit state changes for block %d: %w", req.Context.Number, err)
+	if err := e.startPipelineCommit(roadHeight, last.Number, misc, &result.ChangeSet); err != nil {
+		return nil, fmt.Errorf("commit state changes for block %d: %w", roadHeight, err)
 	}
 	// A restart replays blocks the archive may already hold.
-	if store := e.archive; store != nil && req.Context.Number > store.LatestBlock() {
-		if err := store.ArchiveBlock(ctx, archiveBlock(finalized)); err != nil {
-			return nil, fmt.Errorf("archive block %d: %w", req.Context.Number, err)
+	if store := e.archive; store != nil {
+		for _, block := range blocks {
+			if block.context.Number > store.LatestBlock() {
+				if err := store.ArchiveBlock(ctx, archiveBlock(block)); err != nil {
+					return nil, fmt.Errorf("archive block %d: %w", block.context.Number, err)
+				}
+			}
 		}
 	}
-	logRejectedTxs(ctx, ordered.Context, ordered.Txs, result)
 	ok = true
 	return result, nil
+}
+
+func (e *Executor) storeChunkReceipts(ctx context.Context, block finalizedBlock, more bool) error {
+	if e.receiptStore == nil {
+		return nil
+	}
+	e.blockPhases.SetPhase(phaseEncodeReceipts)
+	records, err := e.receiptRecordsParallel(ctx, block)
+	if err != nil {
+		return fmt.Errorf("encode receipts for block %d: %w", block.context.Number, err)
+	}
+	e.blockPhases.SetPhase(phaseWriteReceipts)
+	metadata := receiptdb.BlockMetadata{
+		EvmBlockHeader: abevm.EvmBlockHeader{
+			Height: block.context.Number, Timestamp: block.context.UnixNano,
+			ParentHash: block.context.ParentHash, BaseFee: *uint256.MustFromBig(block.context.BaseFee),
+			GasLimit: block.context.GasLimit, GasUsed: block.gasUsed,
+			LogsBloom: ethtypes.MergeBloom(block.receipts),
+		},
+		RoadHeight:      block.context.RoadHeight,
+		Hash:            block.context.BlockHash,
+		MoreInRoadBlock: more,
+	}
+	if err := e.receiptStore.SetBlock(ctx, metadata, records); err != nil {
+		return fmt.Errorf("store receipts for block %d: %w", block.context.Number, err)
+	}
+	return nil
 }
 
 // encodingReadsTheStore reports whether encoding a block's changesets reads the store as well as
@@ -253,7 +271,7 @@ func (e *Executor) awaitPipelineCommit() error {
 //
 // Commits stay ordered because only one is ever in flight: awaitPipelineCommit lands the previous
 // one before this is called.
-func (e *Executor) startPipelineCommit(blockNumber abevm.EvmHeight, misc []gigatypes.MiscChange, changes *StateChangeSet) error {
+func (e *Executor) startPipelineCommit(roadHeight abevm.RoadHeight, evmHeight abevm.EvmHeight, misc []gigatypes.MiscChange, changes *StateChangeSet) error {
 	// A produced set is never modified, so the commit shares its arrays with the block result rather
 	// than copying them. Clipped so the misc writes cannot land in capacity the result still holds.
 	pending := &StateChangeSet{
@@ -267,7 +285,7 @@ func (e *Executor) startPipelineCommit(blockNumber abevm.EvmHeight, misc []gigat
 		if err := e.awaitPipelineCommit(); err != nil {
 			return err
 		}
-		return e.stateStore.CommitStateChanges(blockNumber, pending)
+		return e.stateStore.CommitStateChanges(roadHeight, pending)
 	}
 	done := make(chan struct{})
 	e.pipelineMu.Lock()
@@ -280,10 +298,10 @@ func (e *Executor) startPipelineCommit(blockNumber abevm.EvmHeight, misc []gigat
 	e.pipelineDone = done
 	e.pipelineErr = nil
 	e.pipelineMu.Unlock()
-	e.recordExecutedChanges(blockNumber, index)
+	e.recordExecutedChanges(evmHeight, index)
 
 	go func() {
-		err := e.stateStore.CommitStateChanges(blockNumber, pending)
+		err := e.stateStore.CommitStateChanges(roadHeight, pending)
 		e.pipelineMu.Lock()
 		e.pipelineErr = err
 		e.pipelineMu.Unlock()

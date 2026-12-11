@@ -21,7 +21,7 @@ import (
 func commitNonceBlocks(t *testing.T, db *StateDB, from int64, through int64) {
 	t.Helper()
 	for block := from; block <= through; block++ {
-		require.NoError(t, db.CommitStateChanges(abevm.EvmHeight(block), nonceChanges(common.Address{byte(block)}, 0, 1)))
+		require.NoError(t, db.CommitStateChanges(abevm.RoadHeight(block), nonceChanges(common.Address{byte(block)}, 0, 1)))
 	}
 }
 

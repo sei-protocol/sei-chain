@@ -373,7 +373,11 @@ func buildGigaRouter(
 	fnCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 	fnCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 	logger.Info("Autobahn: starting as fullnode", "mode", cfg.Mode, "validators", len(validatorAddrs))
-	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, atypes.RoadHeight(genDoc.InitialHeight), genDoc.GenesisTime, start) //nolint:gosec // The genesis initial height is validated before node initialization.
+	firstRoad, err := genesisFirstRoad(genDoc)
+	if err != nil {
+		return nil, err
+	}
+	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, firstRoad, genDoc.GenesisTime, start)
 	if err != nil {
 		return nil, err
 	}
@@ -521,7 +525,7 @@ func buildGigaStorageConfig(
 	if err != nil {
 		return nil, err
 	}
-	storageConfig.AppHashBuilderConfig.GigaActivationHeight = abevm.EvmHeight(activationHeight)
+	storageConfig.AppHashBuilderConfig.GigaActivationHeight = activationHeight
 	storageConfig.PruningConfig.RollbackWindow = storage.RollbackWindow
 	storageConfig.PruningConfig.LookbackWindow = storage.LookbackWindow
 	storageConfig.PruningConfig.PruneInterval = storage.PruneInterval
@@ -539,16 +543,11 @@ func buildGigaStorageConfig(
 
 // gigaActivationHeight returns the first block that has an app hash on the chain that genDoc
 // starts, which is its initial height.
-func gigaActivationHeight(genDoc *types.GenesisDoc) (uint64, error) {
-	initialHeight := int64(0)
-	if genDoc != nil {
-		initialHeight = genDoc.InitialHeight
+func gigaActivationHeight(genDoc *types.GenesisDoc) (atypes.RoadHeight, error) {
+	if genDoc == nil {
+		return 0, fmt.Errorf("initial height = 0, want >= 1")
 	}
-	if initialHeight < 1 {
-		return 0, fmt.Errorf("initial height = %d, want >= 1", initialHeight)
-	}
-	//nolint:gosec // G115: InitialHeight is at least 1.
-	return uint64(initialHeight), nil
+	return genesisFirstRoad(genDoc)
 }
 
 // resolveGigaStorageMode returns the storage mode a node runs: the pinned one when set,

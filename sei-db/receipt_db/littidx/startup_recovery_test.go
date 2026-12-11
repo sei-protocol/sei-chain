@@ -63,7 +63,7 @@ func reportMissingBlockHashes(manager *bootstrap.GigaStorageManager) error {
 		return nil
 	}
 	//nolint:gosec // state heights are non-negative
-	height := abevm.EvmHeight(version)
+	height := abevm.RoadHeight(version)
 	_, published, ok, err := manager.AppHashBuilder().Bounds()
 	if err != nil {
 		return fmt.Errorf("read the published app hash bounds: %w", err)
@@ -92,8 +92,8 @@ func executeBlocks(t *testing.T, manager *bootstrap.GigaStorageManager, ctx cont
 	t.Helper()
 	for block := from; block <= through; block++ {
 		height := int64(block) //nolint:gosec // small test heights
-		require.NoError(t, manager.StateDB().CommitStateChanges(abevm.EvmHeight(height), nonceChange(block)))
-		require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.EvmHeight(block), nil))
+		require.NoError(t, manager.StateDB().CommitStateChanges(abevm.RoadHeight(height), nonceChange(block)))
+		require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.RoadHeight(block), nil))
 		require.NoError(t, receiptdb.SetBlockForTesting(ctx, manager.ReceiptDB(), abevm.EvmHeight(height), uint256.Int{}, []receipttypes.ReceiptRecord{litReceipt(block, 0, startupAddr, startupTopic)}))
 	}
 	require.Eventually(t, func() bool {

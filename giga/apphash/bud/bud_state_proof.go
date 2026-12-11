@@ -116,13 +116,13 @@ func (p *BUDStateProof) ChainID() abevm.ChainID {
 }
 
 // StartHeight returns the lowest block height the proof covers: its budlet's not-modified-since height.
-func (p *BUDStateProof) StartHeight() abevm.EvmHeight {
+func (p *BUDStateProof) StartHeight() abevm.RoadHeight {
 	_, budProof := p.parts()
 	return budProof.budlet.notModifiedSince
 }
 
 // EndHeight returns the highest block height the proof covers: the height of the block that wrote the key.
-func (p *BUDStateProof) EndHeight() abevm.EvmHeight {
+func (p *BUDStateProof) EndHeight() abevm.RoadHeight {
 	appHashData, _ := p.parts()
 	return appHashData.BlockHeight()
 }
@@ -131,7 +131,7 @@ func (p *BUDStateProof) EndHeight() abevm.EvmHeight {
 // must not mutate the payload.
 func (p *BUDStateProof) ValueAt(
 	// The block height to look up.
-	height abevm.EvmHeight,
+	height abevm.RoadHeight,
 ) ([]byte, bool) {
 	if p.budProof == nil || height < p.StartHeight() || height > p.EndHeight() {
 		return nil, false

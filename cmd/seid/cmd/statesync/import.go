@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"golang.org/x/sys/unix"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
@@ -92,14 +94,20 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 
 	start := time.Now()
 	download := filepath.Join(staging, "download")
+	var road atypes.RoadHeight
 	m, proof, err := ssarchive.ReadArchive(ctx, ctxReader{ctx: ctx, r: in}, download, func(m *ssarchive.Manifest) error {
-		return prepareHome(t, lock, src, m, resume, stderr, stop)
+		height, ok := utils.SafeCast[atypes.RoadHeight](m.Height)
+		if !ok {
+			return fmt.Errorf("checkpoint height %d is not positive", m.Height)
+		}
+		road = height
+		return prepareHome(t, lock, src, m, road, resume, stderr, stop)
 	})
 	if err != nil {
 		return fmt.Errorf("read %s: %w", src.name, err)
 	}
 	_, _ = fmt.Fprintf(stderr, "Downloaded the checkpoint at height %d in %s\n", m.Height, time.Since(start).Round(time.Millisecond))
-	if err := checkDownload(download, m, proof); err != nil {
+	if err := checkDownload(download, m, road, proof); err != nil {
 		return err
 	}
 	start = time.Now()
@@ -108,7 +116,7 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 		return err
 	}
 	_, _ = fmt.Fprintf(stderr, "Rewrote %d rows, %d bytes in %s\n", m.RowCount, m.StateBytes, time.Since(start).Round(time.Millisecond))
-	appHash, err := node.VerifyRestoreProof(checkpoint, m.Height, proof)
+	appHash, err := node.VerifyRestoreProof(checkpoint, road, proof)
 	if err != nil {
 		return fmt.Errorf("verify the archived state sync proof file: %w", err)
 	}
@@ -118,7 +126,7 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 	if err := os.RemoveAll(download); err != nil {
 		return fmt.Errorf("remove the downloaded checkpoint: %w", err)
 	}
-	if err := installRestore(lock, t, m.Height, proof, appHash, checkpoint, stop); err != nil {
+	if err := installRestore(lock, t, road, proof, appHash, checkpoint, stop); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(staging); err != nil {
@@ -133,14 +141,14 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 // the archive against the giga activation height of t. It then removes the data of an earlier
 // import and of the start that did not finish it when resume is set, and checks that the home has
 // room for the import.
-func prepareHome(t target, lock *flatkv.RootLock, src source, m *ssarchive.Manifest, resume bool, stderr io.Writer, stop stepHook) error {
+func prepareHome(t target, lock *flatkv.RootLock, src source, m *ssarchive.Manifest, road atypes.RoadHeight, resume bool, stderr io.Writer, stop stepHook) error {
 	if m.ChainID != t.chainID {
 		return fmt.Errorf("%w: archive chain id %q, genesis chain id %q", errOtherChain, m.ChainID, t.chainID)
 	}
 	if src.height != 0 && m.Height != src.height {
 		return fmt.Errorf("%w: archive height %d, want %d", errOtherHeight, m.Height, src.height)
 	}
-	if err := node.RequireRestoreHeight(t.genDoc, m.Height); err != nil {
+	if err := node.RequireRestoreHeight(t.genDoc, road); err != nil {
 		return err
 	}
 	if resume {
@@ -171,11 +179,11 @@ func checkpointSize(m *ssarchive.Manifest) int64 {
 
 // checkDownload returns an error unless the downloaded checkpoint matches m and proof decodes as
 // the state sync proof file of the height of m.
-func checkDownload(download string, m *ssarchive.Manifest, proof []byte) error {
+func checkDownload(download string, m *ssarchive.Manifest, road atypes.RoadHeight, proof []byte) error {
 	if err := ssarchive.VerifyCheckpoint(download, m); err != nil {
 		return fmt.Errorf("verify the downloaded checkpoint: %w", err)
 	}
-	if _, err := statesyncproof.Decode(proof, atypes.RoadHeight(m.Height)); err != nil { //nolint:gosec // the manifest height is positive.
+	if _, err := statesyncproof.Decode(proof, road); err != nil {
 		return fmt.Errorf("decode the archived state sync proof file: %w", err)
 	}
 	return nil
@@ -241,13 +249,13 @@ func rewriteCheckpoint(
 func installRestore(
 	lock *flatkv.RootLock,
 	t target,
-	height int64,
+	road atypes.RoadHeight,
 	proof []byte,
 	appHash [32]byte,
 	checkpoint string,
 	stop stepHook,
 ) error {
-	if err := writeFileAtomic(t.layout.ImportStagingDir, t.layout.RestoreMarkerFile, []byte(strconv.FormatInt(height, 10)+"\n")); err != nil {
+	if err := writeFileAtomic(t.layout.ImportStagingDir, t.layout.RestoreMarkerFile, []byte(strconv.FormatUint(uint64(road), 10)+"\n")); err != nil {
 		return fmt.Errorf("write the restore marker: %w", err)
 	}
 	if err := stop(importStepMarked); err != nil {
@@ -260,13 +268,13 @@ func installRestore(
 		return err
 	}
 	if err := node.WriteRestoredAppHash(
-		t.layout, t.mode, t.storage, t.genDoc, t.evmChainID, height, appHash); err != nil {
+		t.layout, t.mode, t.storage, t.genDoc, t.evmChainID, road, appHash); err != nil {
 		return err
 	}
 	if err := stop(importStepAnchorStored); err != nil {
 		return err
 	}
-	if err := lock.InstallSnapshot(checkpoint, height); err != nil {
+	if err := lock.InstallSnapshot(checkpoint, int64(road)); err != nil { //nolint:gosec // WriteRestoredAppHash validated the signed storage range.
 		return fmt.Errorf("install the checkpoint: %w", err)
 	}
 	return stop(importStepInstalled)

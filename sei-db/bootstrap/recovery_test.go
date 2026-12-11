@@ -27,7 +27,7 @@ import (
 // running the block.
 func reportTestBlockHash(t *testing.T, manager *GigaStorageManager, height uint64) {
 	t.Helper()
-	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), abevm.EvmHeight(height), testBlockHash(height)))
+	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), abevm.RoadHeight(height), testBlockHash(height)))
 }
 
 // commitBlocks commits blocks 1 through through, and waits until their app hashes are published.
@@ -45,9 +45,9 @@ func commitBlock(t *testing.T, manager *GigaStorageManager, height int64, change
 	t.Helper()
 	blockHeight := uint64(height) //nolint:gosec // small test heights
 	reportTestBlockHash(t, manager, blockHeight)
-	require.NoError(t, manager.StateDB().CommitStateChanges(abevm.EvmHeight(height), changes))
+	require.NoError(t, manager.StateDB().CommitStateChanges(abevm.RoadHeight(height), changes))
 	writeBlockReceipts(t, manager, height)
-	require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.EvmHeight(blockHeight), nil))
+	require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.RoadHeight(blockHeight), nil))
 }
 
 // writeBlockReceipts writes an empty receipt list for block height to the manager's receipt store, if it has one.
@@ -578,7 +578,7 @@ func TestRecoveryReplaysTheStateWALIntoAHistoricalStateDBBehindTheOthers(t *test
 	historicalStateDB(manager).WaitForPendingWrites()
 	require.Zero(t, historicalStateDB(manager).GetEarliestVersion(), "the history it held must survive")
 	for height := int64(0); height <= 5; height++ {
-		view, ok := manager.StateDB().OpenViewAt(abevm.EvmHeight(height))
+		view, ok := manager.StateDB().OpenViewAt(abevm.RoadHeight(height))
 		require.True(t, ok, "height %d", height)
 		for addr := byte(1); addr <= 3; addr++ {
 			want := uint64(0)

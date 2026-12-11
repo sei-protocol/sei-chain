@@ -25,7 +25,7 @@ var logger = seilog.NewLogger("giga", "apphash", "bud")
 // FlatKV MUST start storing tombstones before Autobahn. The true tombstone horizon is the first block at which FlatKV
 // stores tombstones, but it is simpler to set it to the giga upgrade height. It must become that global chain
 // parameter before the mainnet app hash uses the BUD hash.
-const budTombstoneHorizon abevm.EvmHeight = 0
+const budTombstoneHorizon abevm.RoadHeight = 0
 
 var _ BUDHasher = (*StandardBUDHasher)(nil)
 
@@ -33,7 +33,7 @@ var _ BUDHasher = (*StandardBUDHasher)(nil)
 // stages run concurrently on consecutive blocks.
 type StandardBUDHasher struct {
 	// Called with each block's BUD hash. An error stops the hasher.
-	report func(ctx context.Context, blockHeight abevm.EvmHeight, budHash [32]byte) error
+	report func(ctx context.Context, roadHeight abevm.RoadHeight, budHash [32]byte) error
 
 	// The messages waiting to be sorted, in submission order: each a budHashRequest, budFlushRequest or
 	// budCloseRequest.
@@ -59,7 +59,7 @@ type StandardBUDHasher struct {
 // A block to hash.
 type budHashRequest struct {
 	// The height of the block the mutations belong to.
-	blockHeight abevm.EvmHeight
+	roadHeight abevm.RoadHeight
 
 	// The block's mutations: as submitted on the way to the sorting goroutine, and sorted by key on the way to the
 	// hashing goroutine.
@@ -86,7 +86,7 @@ func NewStandardBUDHasher(
 	config BUDHasherConfig,
 	// Called with each block's BUD hash, in submission order. An error stops the hasher. Its signature matches
 	// AppHashBuilder.ReportBUDHash().
-	report func(ctx context.Context, blockHeight abevm.EvmHeight, budHash [32]byte) error,
+	report func(ctx context.Context, roadHeight abevm.RoadHeight, budHash [32]byte) error,
 ) (*StandardBUDHasher, error) {
 	if err := config.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid BUD hasher config: %w", err)
@@ -104,10 +104,10 @@ func NewStandardBUDHasher(
 	return h, nil
 }
 
-func (h *StandardBUDHasher) Submit(ctx context.Context, blockHeight abevm.EvmHeight, mutations []mutation.Mutation) error {
-	request := budHashRequest{blockHeight: blockHeight, mutations: mutations}
+func (h *StandardBUDHasher) Submit(ctx context.Context, roadHeight abevm.RoadHeight, mutations []mutation.Mutation) error {
+	request := budHashRequest{roadHeight: roadHeight, mutations: mutations}
 	if err := h.enqueue(ctx, request); err != nil {
-		return fmt.Errorf("failed to submit the mutations of block %d: %w", blockHeight, err)
+		return fmt.Errorf("failed to submit the mutations of block %d: %w", roadHeight, err)
 	}
 	return nil
 }
@@ -229,10 +229,10 @@ func (h *StandardBUDHasher) fail(err error) {
 func (h *StandardBUDHasher) hashAndReport(request budHashRequest) error {
 	budHash, err := budHashFromMutations(request.mutations)
 	if err != nil {
-		return fmt.Errorf("failed to hash block %d: %w", request.blockHeight, err)
+		return fmt.Errorf("failed to hash block %d: %w", request.roadHeight, err)
 	}
-	if err := h.report(h.ctx, request.blockHeight, [32]byte(budHash)); err != nil {
-		return fmt.Errorf("failed to report the BUD hash of block %d: %w", request.blockHeight, err)
+	if err := h.report(h.ctx, request.roadHeight, [32]byte(budHash)); err != nil {
+		return fmt.Errorf("failed to report the BUD hash of block %d: %w", request.roadHeight, err)
 	}
 	return nil
 }
@@ -318,13 +318,13 @@ func budletFromMutation(
 func budPayload(
 	// The serialized VType.
 	value []byte,
-) ([]byte, abevm.EvmHeight, error) {
-	version, blockHeight, data, err := vtype.SplitValue(value)
+) ([]byte, abevm.RoadHeight, error) {
+	version, roadHeight, data, err := vtype.SplitValue(value)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to split value: %w", err)
 	}
 	payload := make([]byte, 0, 1+len(data))
 	payload = append(payload, version)
 	payload = append(payload, data...)
-	return payload, abevm.EvmHeight(blockHeight), nil
+	return payload, abevm.RoadHeight(roadHeight), nil
 }

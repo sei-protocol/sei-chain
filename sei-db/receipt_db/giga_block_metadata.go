@@ -15,6 +15,8 @@ import (
 type BlockMetadata struct {
 	abevm.EvmBlockHeader
 	RoadHeight types.RoadHeight
+	// MoreInRoadBlock indicates that another EVM chunk follows in the same RoadBlock.
+	MoreInRoadBlock bool
 	// TODO: Remove the stored hash once execution and hash reporting use EvmBlockHeader.Hash().
 	Hash common.Hash
 }

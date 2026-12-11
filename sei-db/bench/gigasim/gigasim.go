@@ -408,9 +408,9 @@ func (g *GigaSim) setupAccounts() error {
 // will during measurement.
 func (g *GigaSim) finalizeSetupBlock() error {
 	number := g.highestBlock.Load() + 1
-	firstLane := g.config.firstLaneBlock(number)
+	firstLane := g.config.firstLaneBlock(uint64(number)) //nolint:gosec // Setup advances a non-negative committed height.
 	for i := range g.config.LaneBlocksPerSuperblock {
-		if err := g.blocks.writeBlock(firstLane+int64(i), ledgerPayload(g.accounts.Rand(), g.config)); err != nil {
+		if err := g.blocks.writeBlock(firstLane+uint64(i), ledgerPayload(g.accounts.Rand(), g.config)); err != nil {
 			return err
 		}
 	}
@@ -536,7 +536,7 @@ func (g *GigaSim) persistExecutionResults(
 	receiptBytes int64,
 	writes blockWrites,
 ) error {
-	height, ok := tmutils.SafeCast[uint64](number)
+	height, ok := tmutils.SafeCast[abevm.RoadHeight](number)
 	if !ok {
 		return fmt.Errorf("block number %d does not fit in a uint64", number)
 	}
@@ -549,13 +549,13 @@ func (g *GigaSim) persistExecutionResults(
 			return err
 		}
 	}
-	if err := g.state.commitBlock(number, writes); err != nil {
+	if err := g.state.commitBlock(height, writes); err != nil {
 		return err
 	}
 	// The benchmark runs no EVM, so its blocks have no transactions to hash receipts for. Without a receipt
 	// hash the block's app hash is never built, so the submission is not abandoned when the run is cancelled:
 	// the state is already committed, and closing waits for that block's app hash.
-	if err := g.storage.ReceiptHasher().Submit(context.Background(), abevm.EvmHeight(height), nil); err != nil {
+	if err := g.storage.ReceiptHasher().Submit(context.Background(), height, nil); err != nil {
 		return fmt.Errorf("failed to submit the receipts of block %d: %w", number, err)
 	}
 	return nil

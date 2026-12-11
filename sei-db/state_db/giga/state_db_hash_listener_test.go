@@ -53,7 +53,7 @@ func TestCommittedBlockHashesReachARealHashLogArchive(t *testing.T) {
 
 	for height := int64(1); height <= blocks; height++ {
 		cs := changeset("key", "value")
-		require.NoError(t, stateDB.CommitStateChanges(abevm.EvmHeight(height), cs))
+		require.NoError(t, stateDB.CommitStateChanges(abevm.RoadHeight(height), cs))
 
 		// Without a changeset report no block is ever complete and none reaches disk. A nil one
 		// completes the block without recording a changeset, which this test does not check.

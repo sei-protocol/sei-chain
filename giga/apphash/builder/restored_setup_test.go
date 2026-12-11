@@ -17,7 +17,7 @@ var testRestoredAppHash = [32]byte{0x5e, 0x1d}
 
 // expectedChainFrom returns the app hash data of blocks first through last, chained from previous at block first-1,
 // built from the values inputValue() gives with salt 0.
-func expectedChainFrom(previous [32]byte, first abevm.EvmHeight, last abevm.EvmHeight) []*apphash.AppHashData {
+func expectedChainFrom(previous [32]byte, first abevm.RoadHeight, last abevm.RoadHeight) []*apphash.AppHashData {
 	chain := make([]*apphash.AppHashData, 0, last-first+1)
 	for height := first; height <= last; height++ {
 		record := apphash.NewAppHashData(
@@ -35,24 +35,24 @@ func expectedChainFrom(previous [32]byte, first abevm.EvmHeight, last abevm.EvmH
 	return chain
 }
 
-// requirePublishedAnchor fails unless b publishes the restore anchor of blockHeight with appHash.
-func requirePublishedAnchor(t *testing.T, b AppHashBuilder, blockHeight abevm.EvmHeight, appHash [32]byte) {
+// requirePublishedAnchor fails unless b publishes the restore anchor of roadHeight with appHash.
+func requirePublishedAnchor(t *testing.T, b AppHashBuilder, roadHeight abevm.RoadHeight, appHash [32]byte) {
 	t.Helper()
-	published := awaitAppHashes(t, b, blockHeight, blockHeight)[0]
+	published := awaitAppHashes(t, b, roadHeight, roadHeight)[0]
 	require.True(t, published.IsRestoreAnchor())
 	require.Equal(t, testChainID, published.ChainID())
-	require.Equal(t, blockHeight, published.BlockHeight())
+	require.Equal(t, roadHeight, published.BlockHeight())
 	require.Equal(t, appHash, published.AppHash())
 }
 
-// storeRestoreAnchor stores a restore anchor of blockHeight as the first record of a fresh vault in dir, as a
+// storeRestoreAnchor stores a restore anchor of roadHeight as the first record of a fresh vault in dir, as a
 // restore that installs the app hash alongside the state leaves it.
-func storeRestoreAnchor(t *testing.T, dir string, blockHeight abevm.EvmHeight) {
+func storeRestoreAnchor(t *testing.T, dir string, roadHeight abevm.RoadHeight) {
 	t.Helper()
 	config := testConfig(dir, 1)
 	hashVault, err := vault.NewStandardHashVault(config.HashVaultConfig, testChainID, 1)
 	require.NoError(t, err)
-	anchor := apphash.NewRestoreAnchorAppHashData(testChainID, blockHeight, testRestoredAppHash)
+	anchor := apphash.NewRestoreAnchorAppHashData(testChainID, roadHeight, testRestoredAppHash)
 	require.NoError(t, hashVault.Append([]*apphash.AppHashData{anchor}))
 	require.NoError(t, hashVault.Close())
 }

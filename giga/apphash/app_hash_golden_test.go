@@ -110,8 +110,8 @@ func verifyGoldenRecord(t *testing.T, index int, version uint8, record goldenRec
 
 	chainID, err := strconv.ParseUint(record.ChainID, 10, 64)
 	require.NoError(t, err, "record %d chainID", index)
-	blockHeight, err := strconv.ParseUint(record.BlockHeight, 10, 64)
-	require.NoError(t, err, "record %d blockHeight", index)
+	roadHeight, err := strconv.ParseUint(record.BlockHeight, 10, 64)
+	require.NoError(t, err, "record %d roadHeight", index)
 	blockHash := decodeGoldenHash(t, index, "blockHash", record.BlockHash)
 	stateHash := decodeGoldenHash(t, index, "stateHash", record.StateHash)
 	budHash := decodeGoldenHash(t, index, "budHash", record.BUDHash)
@@ -125,7 +125,7 @@ func verifyGoldenRecord(t *testing.T, index int, version uint8, record goldenRec
 	require.NoError(t, err, "record %d", index)
 	require.Equal(t, version, decoded.Version(), "record %d", index)
 	require.Equal(t, abevm.ChainID(chainID), decoded.ChainID(), "record %d", index)
-	require.Equal(t, abevm.EvmHeight(blockHeight), decoded.BlockHeight(), "record %d", index)
+	require.Equal(t, abevm.RoadHeight(roadHeight), decoded.BlockHeight(), "record %d", index)
 	require.Equal(t, blockHash, decoded.BlockHash(), "record %d", index)
 	require.Equal(t, stateHash, decoded.StateHash(), "record %d", index)
 	require.Equal(t, BUDHash(budHash), decoded.BUDHash(), "record %d", index)
@@ -136,7 +136,7 @@ func verifyGoldenRecord(t *testing.T, index int, version uint8, record goldenRec
 
 	if version == appHashVersion {
 		constructed := NewAppHashData(
-			abevm.ChainID(chainID), abevm.EvmHeight(blockHeight), blockHash, stateHash, budHash, receiptHash, previousAppHash)
+			abevm.ChainID(chainID), abevm.RoadHeight(roadHeight), blockHash, stateHash, budHash, receiptHash, previousAppHash)
 		require.Equal(t, serialization, mustSerialize(t, constructed), "record %d", index)
 		require.Equal(t, appHash, constructed.AppHash(), "record %d", index)
 	}
@@ -213,7 +213,7 @@ func buildGoldenChain() []*AppHashData {
 		receiptHash := randomHash()
 
 		ahd := NewAppHashData(
-			chainID, abevm.EvmHeight(startHeight+i), blockHash, stateHash, budHash, receiptHash, previousAppHash)
+			chainID, abevm.RoadHeight(startHeight+i), blockHash, stateHash, budHash, receiptHash, previousAppHash)
 		chain = append(chain, ahd)
 		previousAppHash = ahd.AppHash()
 	}

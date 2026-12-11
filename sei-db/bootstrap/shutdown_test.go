@@ -8,6 +8,7 @@ import (
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/config"
@@ -50,6 +51,8 @@ func TestCloseLeavesEveryStoreAtTheLastBlock(t *testing.T) {
 		liveStateDB:       5,
 		historicalStateDB: 5,
 		receiptStore:      5,
+		receiptEvmHeight:  5,
+		receiptBoundary:   littidx.RoadBoundary{RoadHeight: 5, EvmHeight: 5},
 		appHashVault:      5,
 	}, heads)
 	liveStateDB, err := flatkv.OpenLiveStateDB(t.Context(), cfg.FlatKVConfig)
@@ -110,6 +113,8 @@ func TestCloseARestoredHomeAfterItCommitsABlock(t *testing.T) {
 		liveStateDB:       4,
 		historicalStateDB: 4,
 		receiptStore:      4,
+		receiptEvmHeight:  4,
+		receiptBoundary:   littidx.RoadBoundary{RoadHeight: 4, EvmHeight: 4},
 		appHashVault:      4,
 	}, heads)
 	reopened := startManager(t, cfg)
@@ -121,8 +126,8 @@ func commitBlockWithoutReceipts(t *testing.T, manager *GigaStorageManager, heigh
 	t.Helper()
 	blockHeight := uint64(height) //nolint:gosec // small test heights
 	reportTestBlockHash(t, manager, blockHeight)
-	require.NoError(t, manager.StateDB().CommitStateChanges(abevm.EvmHeight(height), evmBlock(byte(height), byte(height))))
-	require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.EvmHeight(blockHeight), nil))
+	require.NoError(t, manager.StateDB().CommitStateChanges(abevm.RoadHeight(height), evmBlock(byte(height), byte(height))))
+	require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.RoadHeight(blockHeight), nil))
 }
 
 // Close accepts a store that stands at another block than the live state DB in one case only: the store holds no

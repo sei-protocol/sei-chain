@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+
 	"os"
 	"slices"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -37,8 +41,10 @@ type storeHeads struct {
 	// The newest block the historical state DB holds, or 0 when it holds none or is disabled.
 	historicalStateDB uint64
 
-	// The newest block the receipt store holds, or 0 when it holds none or is disabled.
-	receiptStore uint64
+	// The newest RoadBlock the receipt store has started, or 0 when it holds none.
+	receiptStore     abevm.RoadHeight
+	receiptEvmHeight abevm.EvmHeight
+	receiptBoundary  littidx.RoadBoundary
 
 	// The newest block whose app hash the vault holds, or the block before the giga activation height when it
 	// holds none.
@@ -70,9 +76,19 @@ func readStoreHeads(cfg *config.GigaStorageConfig) (storeHeads, error) {
 	}
 	if cfg.ReceiptDBConfig.Enable {
 		logger.Info("Reading a store head", "store", "receipt store")
-		heads.receiptStore, err = littidx.GetLatestBlock(cfg.ReceiptDBConfig)
+		receiptEvmHeight, err := littidx.GetLatestBlock(cfg.ReceiptDBConfig)
 		if err != nil {
 			return storeHeads{}, fmt.Errorf("read receipt store head: %w", err)
+		}
+		heads.receiptEvmHeight = abevm.EvmHeight(receiptEvmHeight)
+		heads.receiptBoundary, heads.receiptStore, err = littidx.ReadRoadBoundary(cfg.ReceiptDBConfig, heads.receiptEvmHeight, math.MaxUint64)
+		if err != nil {
+			return storeHeads{}, fmt.Errorf("read receipt RoadBlock boundary: %w", err)
+		}
+		if heads.receiptStore == 0 && heads.receiptEvmHeight > 0 {
+			// A store with a version marker and no metadata has no EVM-to-road mapping.
+			heads.receiptStore = abevm.RoadHeight(heads.receiptEvmHeight)
+			heads.receiptBoundary = littidx.RoadBoundary{RoadHeight: heads.receiptStore, EvmHeight: heads.receiptEvmHeight}
 		}
 	}
 	logger.Info("Reading a store head", "store", "app hash vault")
@@ -196,8 +212,8 @@ func requireNoStoreAheadOfTheBlockStore(
 	if heads.historicalStateDB > blockStoreHead {
 		return ahead("historical state DB", heads.historicalStateDB)
 	}
-	if heads.receiptStore > blockStoreHead {
-		return ahead("receipt store", heads.receiptStore)
+	if uint64(heads.receiptStore) > blockStoreHead {
+		return ahead("receipt store", uint64(heads.receiptStore))
 	}
 	// An empty vault reports the block before the giga activation height, which is not a record it holds.
 	if heads.appHashVault >= gigaActivationHeight && heads.appHashVault > blockStoreHead {
@@ -234,7 +250,15 @@ func recoveryTarget(heads storeHeads) uint64 {
 		heights = append(heights, heads.historicalStateReachableHeight())
 	}
 	if heads.receiptStore > 0 {
-		heights = append(heights, heads.receiptStore)
+		receiptRoad := heads.receiptStore
+		if heads.receiptEvmHeight > 0 {
+			receiptRoad = heads.receiptBoundary.RoadHeight
+			if receiptRoad == 0 {
+				// The receipt store started indexing a road but never indexed its last chunk.
+				receiptRoad = heads.receiptStore - 1
+			}
+		}
+		heights = append(heights, uint64(receiptRoad))
 	}
 	return slices.Min(heights)
 }
@@ -285,7 +309,19 @@ func alignStores(ctx context.Context, cfg *config.GigaStorageConfig, target uint
 	}
 	if cfg.ReceiptDBConfig.Enable {
 		timer.SetPhase("receipt_store")
-		if err := littidx.PruneAfter(cfg.ReceiptDBConfig, target); err != nil {
+		head, err := littidx.GetLatestBlock(cfg.ReceiptDBConfig)
+		if err != nil {
+			return fmt.Errorf("read receipt head for rollback: %w", err)
+		}
+		boundary, newestRoad, err := littidx.ReadRoadBoundary(cfg.ReceiptDBConfig, abevm.EvmHeight(head), abevm.RoadHeight(target))
+		if err != nil {
+			return fmt.Errorf("map RoadBlock %d to receipt height: %w", target, err)
+		}
+		evmTarget := uint64(boundary.EvmHeight)
+		if newestRoad == 0 {
+			evmTarget = target
+		}
+		if err := littidx.PruneAfter(cfg.ReceiptDBConfig, evmTarget); err != nil {
 			return fmt.Errorf("roll back the receipt store: %w", err)
 		}
 	}

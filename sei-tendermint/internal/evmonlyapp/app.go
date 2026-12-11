@@ -242,8 +242,8 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 		if !ok {
 			return nil, fmt.Errorf("EVM-only RoadBlock %d has not started", height)
 		}
-		if block.Number != state.committed.evmHeight+1 {
-			return nil, fmt.Errorf("EVM-only block number %d does not follow committed number %d", block.Number, state.committed.evmHeight)
+		if block.RoadHeight != height || block.Number <= state.committed.evmHeight {
+			return nil, fmt.Errorf("invalid EVM-only cursor advance to road %d, EVM block %d", block.RoadHeight, block.Number)
 		}
 		baseFee := state.committed.baseFees[1]
 		if block.BaseFee.Cmp(baseFee.ToBig()) != 0 {
@@ -259,6 +259,8 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 		if err != nil {
 			return nil, err
 		}
+		// Adjust fees once per road using the mean gas used per chunk.
+		gasPerChunk := result.GasUsed / uint64(block.Number-state.committed.evmHeight)
 		next := evmOnlyCursor{
 			roadHeight: height,
 			evmHeight:  block.Number,
@@ -267,7 +269,7 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 			unixNano:   block.UnixNano,
 			prevRandao: block.PrevRandao,
 			gasLimit:   block.GasLimit,
-			baseFees:   state.committed.nextBaseFees(baseFeeRules, result.GasUsed, block.GasLimit),
+			baseFees:   state.committed.nextBaseFees(baseFeeRules, gasPerChunk, block.GasLimit),
 		}
 		state.pending = utils.Some(next)
 		changes := append([]gigatypes.MiscChange{next.miscChange(), a.chainIDMiscChange()}, epochChanges...)
@@ -494,7 +496,7 @@ func (a *evmOnlyApplication) checkSenderCanPay(view gigatypes.StateView, tx *eth
 
 // admissionBalance returns sender's balance in view, or its alloc before the alloc's block commits.
 func (a *evmOnlyApplication) admissionBalance(view gigatypes.StateView, sender common.Address) uint256.Int {
-	if alloc, ok := a.alloc.Get(); ok && atypes.RoadHeight(view.GetBlockHeight()) < alloc.InitialHeight { //nolint:gosec // G115: committed state versions are non-negative.
+	if alloc, ok := a.alloc.Get(); ok && view.RoadHeight() < alloc.InitialHeight {
 		if account, ok := alloc.Accounts[sender]; ok && account.Balance != nil {
 			return *account.Balance
 		}
@@ -583,21 +585,51 @@ func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Ad
 // evmStateAt opens the committed EVM state after height: the settled view when it stands at height,
 // and the state store's history otherwise. It fails with abevm.ErrPruned when neither holds that height.
 func (a *evmOnlyApplication) evmStateAt(height abevm.EvmHeight) (gigatypes.StateView, error) {
-	version, ok := utils.SafeCast[int64](height)
-	if !ok {
+	road, err := a.stateVersionAt(height)
+	if err != nil {
+		return nil, err
+	}
+	if road > math.MaxInt64 {
 		return nil, abevm.ErrPruned
 	}
 	// The newest block is read from the settled view, since the state store applies blocks behind it.
 	view := a.openSettledView()
-	if view.GetBlockHeight() == version {
+	if view.RoadHeight() == road {
 		return view, nil
 	}
 	view.Close()
-	view, ok = a.storage.StateDB().OpenViewAt(height)
+	view, ok := a.storage.StateDB().OpenViewAt(road)
 	if !ok {
 		return nil, fmt.Errorf("the EVM state after block %d is not held by this node: %w", height, abevm.ErrPruned)
 	}
 	return view, nil
+}
+
+// stateVersionAt resolves the state version of an EVM block at a RoadBlock boundary.
+func (a *evmOnlyApplication) stateVersionAt(height abevm.EvmHeight) (atypes.RoadHeight, error) {
+	var committed evmOnlyCursor
+	for state := range a.cursor.Lock() {
+		committed = state.committed
+	}
+	if height == committed.evmHeight {
+		return committed.roadHeight, nil
+	}
+	if store := a.storage.ReceiptDB(); store != nil {
+		found, err := store.GetBlockMetadata(context.Background(), height)
+		if err != nil {
+			return 0, err
+		}
+		if block, ok := found.Get(); ok {
+			if block.MoreInRoadBlock || block.RoadHeight > committed.roadHeight {
+				return 0, fmt.Errorf("EVM block %d has no committed RoadBlock state version: %w", height, abevm.ErrPruned)
+			}
+			return block.RoadHeight, nil
+		}
+	}
+	if committed.evmHeight == abevm.EvmHeight(committed.roadHeight) {
+		return atypes.RoadHeight(height), nil
+	}
+	return 0, fmt.Errorf("no RoadBlock metadata for EVM block %d: %w", height, abevm.ErrPruned)
 }
 
 // EvmNonceAt returns address's nonce in the committed EVM state after height, from the archive when this
@@ -1054,17 +1086,17 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abapp.Finali
 		return abapp.FinalizeBlockResp{}, fmt.Errorf("EVM-only block height must be positive and fit in int64: %d", req.Height)
 	}
 	unixNano := req.Time
-	// TODO: Assign EVM block hashes when chunk execution is introduced.
+	// The executor derives temporary EVM hashes for roads with multiple chunks.
 	blockHash := req.Hash
 	executor, ok := a.settler.Load().Get()
 	if !ok {
 		return abapp.FinalizeBlockResp{}, fmt.Errorf("EVM-only block finalized before InitChain")
 	}
 	// Prepared before this block's turn, so it overlaps the previous block's execution.
-	parentHash, parentKnown := a.startBlock(height, blockHash)
+	firstEvmHeight, parentHash, parentKnown := a.startBlock(height, blockHash)
 	executor.WarmAccounts(ctx, req.Txs)
 	header := abevm.EvmBlockHeader{
-		Height:     abevm.EvmHeight(req.Height),
+		Height:     firstEvmHeight,
 		Timestamp:  req.Time,
 		ParentHash: parentHash,
 		GasLimit:   a.EvmGasLimit(),
@@ -1108,17 +1140,16 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abapp.Finali
 			block.ClosingEpoch = utils.Some(epoch)
 		}
 		prepared.Context = block
-		result, err := executor.ExecutePreparedBlock(ctx, prepared)
+		gasUsed, err := executor.ExecutePreparedRoadBlock(ctx, prepared)
 		// Closed while executor is held: a deferred Reset would run after the next block's turn starts.
 		a.finalizePhases.Reset()
 		if err != nil {
 			return abapp.FinalizeBlockResp{}, errors.Join(err, a.abandonPending(executor, height))
 		}
-		defer result.Release()
 		if err := a.finishBlock(height); err != nil {
 			return abapp.FinalizeBlockResp{}, err
 		}
-		return abapp.FinalizeBlockResp{GasUsed: result.GasUsed}, nil
+		return abapp.FinalizeBlockResp{GasUsed: gasUsed}, nil
 	}
 	panic("unreachable")
 }
@@ -1154,16 +1185,21 @@ func (a *evmOnlyApplication) abandonPending(executor *evmonly.Executor, height a
 	return commitErr
 }
 
-// startBlock records hash as the block at height and returns the hash of its
-// parent, if known.
-func (a *evmOnlyApplication) startBlock(height atypes.RoadHeight, hash common.Hash) (common.Hash, bool) {
+// startBlock records the RoadBlock hash and returns the preliminary EVM number and parent hash.
+func (a *evmOnlyApplication) startBlock(height atypes.RoadHeight, hash common.Hash) (abevm.EvmHeight, common.Hash, bool) {
 	for state := range a.cursor.Lock() {
 		state.started[height] = hash
+		number := state.committed.evmHeight + 1
 		if state.committed.roadHeight == height-1 {
-			return state.committed.evmHash, true
+			return number, state.committed.evmHash, true
+		}
+		// In-flight roads may add more than one EVM block. The actual first
+		// number and parent are resolved after this road acquires its turn.
+		if height > state.committed.roadHeight {
+			number = state.committed.evmHeight + abevm.EvmHeight(height-state.committed.roadHeight)
 		}
 		parent, ok := state.started[height-1]
-		return parent, ok
+		return number, parent, ok
 	}
 	panic("unreachable")
 }

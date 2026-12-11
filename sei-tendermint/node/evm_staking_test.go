@@ -158,7 +158,7 @@ func (c *stakingTestChain) finalize(txs ...[]byte) {
 	//nolint:gosec // G115: test heights are positive.
 	hash := common.BytesToHash(crypto.Keccak256(binary.BigEndian.AppendUint64([]byte("block-"), uint64(c.height))))
 	// Storage closes only once it holds the app hash of every block it committed.
-	require.NoError(c.t, c.storage.AppHashBuilder().ReportBlockHash(c.t.Context(), abevm.EvmHeight(c.height), hash)) //nolint:gosec // G115: test heights are positive.
+	require.NoError(c.t, c.storage.AppHashBuilder().ReportBlockHash(c.t.Context(), abevm.RoadHeight(c.height), hash)) //nolint:gosec // G115: test heights are positive.
 	_, err = c.app.FinalizeBlock(c.t.Context(), abapp.FinalizeBlockReq{
 		Txs:    parsed,
 		Hash:   hash,

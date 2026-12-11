@@ -50,7 +50,7 @@ func (s *stateSyncStartTest) mark(t *testing.T, height int64) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(s.layout.RestoreMarkerFile, []byte(strconv.FormatInt(height, 10)+"\n"), 0o600))
 	require.NoError(t, WriteRestoredAppHash(
-		s.layout, s.conf.Mode, s.giga.Storage, genesisAt(1), testEVMChainID, height, [32]byte{1}))
+		s.layout, s.conf.Mode, s.giga.Storage, genesisAt(1), testEVMChainID, atypes.RoadHeight(height), [32]byte{1})) //nolint:gosec // Test heights are positive.
 }
 
 // restore leaves the home as an import of road 1 leaves it, except for the state sync proof file:
@@ -154,7 +154,7 @@ func TestReadStateSyncStartReadsTheSeedOfAPendingRestore(t *testing.T) {
 
 	start, err := s.readStart(t)
 	require.NoError(t, err)
-	require.Equal(t, utils.Some(restorePoint{roadHeight: 1, evmHeight: 1}), start.pendingRestore)
+	require.Equal(t, utils.Some[atypes.RoadHeight](1), start.pendingRestore)
 	seed := start.seed.OrPanic("the seed of the pending restore")
 	require.Equal(t, atypes.RoadHeight(1), seed.Block.QC().Height())
 	require.Equal(t, atypes.AppHash(fixture.AppHash[:]), seed.AppQC.Proposal().AppHash())
@@ -167,7 +167,7 @@ func TestReadStateSyncStartWithoutAProofFileReadsNoSeed(t *testing.T) {
 
 	start, err := s.readStart(t)
 	require.NoError(t, err)
-	require.Equal(t, utils.Some(restorePoint{roadHeight: 1, evmHeight: 1}), start.pendingRestore)
+	require.Equal(t, utils.Some[atypes.RoadHeight](1), start.pendingRestore)
 	require.False(t, start.seed.IsPresent())
 }
 
@@ -231,11 +231,11 @@ func TestReadStateSyncStartChecksCheckpointHeights(t *testing.T) {
 		name        string
 		cursorRoad  atypes.RoadHeight
 		evmHeight   abevm.EvmHeight
-		vaultHeight abevm.EvmHeight
+		vaultHeight atypes.RoadHeight
 		wantErr     bool
 	}{
-		{name: "distinct road and EVM heights", cursorRoad: 1, evmHeight: 7, vaultHeight: 7},
-		{name: "vault at road height", cursorRoad: 1, evmHeight: 7, vaultHeight: 1, wantErr: true},
+		{name: "distinct road and EVM heights", cursorRoad: 1, evmHeight: 7, vaultHeight: 1},
+		{name: "vault at EVM height", cursorRoad: 1, evmHeight: 7, vaultHeight: 7, wantErr: true},
 		{name: "cursor at another road", cursorRoad: 2, evmHeight: 7, vaultHeight: 7, wantErr: true},
 		{name: "missing cursor", vaultHeight: 7, wantErr: true},
 	} {
@@ -250,14 +250,14 @@ func TestReadStateSyncStartChecksCheckpointHeights(t *testing.T) {
 			commitCheckpointRows(t, s.layout.FlatKVDir, rows...)
 			require.NoError(t, os.WriteFile(s.layout.RestoreMarkerFile, []byte("1\n"), 0o600))
 			require.NoError(t, WriteRestoredAppHash(s.layout, s.conf.Mode, s.giga.Storage, genesisAt(1), testEVMChainID,
-				int64(tc.vaultHeight), fixture.AppHash)) //nolint:gosec // Test heights are small positive constants.
+				tc.vaultHeight, fixture.AppHash))
 			start, err := s.readStart(t)
 			if tc.wantErr {
 				require.Error(t, err)
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, utils.Some(restorePoint{roadHeight: 1, evmHeight: tc.evmHeight}), start.pendingRestore)
+			require.Equal(t, utils.Some[atypes.RoadHeight](1), start.pendingRestore)
 		})
 	}
 }

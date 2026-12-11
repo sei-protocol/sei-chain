@@ -308,7 +308,7 @@ func newUndoLogEVMOnlyTestAppAt(t *testing.T, initialHeight int64) *evmOnlyAppli
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
 	// The chain's first block is the first one with an app hash.
-	storageConfig.AppHashBuilderConfig.GigaActivationHeight = abevm.EvmHeight(initialHeight) //nolint:gosec // G115: test heights are positive.
+	storageConfig.AppHashBuilderConfig.GigaActivationHeight = abevm.RoadHeight(initialHeight) //nolint:gosec // G115: test heights are positive.
 	storageConfig.WithFullNodeMode()
 	storage := openEVMOnlyTestStorage(t, storageConfig)
 	app, err := NewEVMOnlyApplication(
@@ -396,7 +396,7 @@ func openEVMOnlyTestStorageAt(t *testing.T, home string) *bootstrap.GigaStorageM
 func reportMissingBlockHashes(manager *bootstrap.GigaStorageManager) error {
 	version := manager.StateDB().LiveStateDB().Version()
 	//nolint:gosec // state heights are non-negative
-	height := abevm.EvmHeight(version)
+	height := abevm.RoadHeight(version)
 	_, published, ok, err := manager.AppHashBuilder().Bounds()
 	if err != nil {
 		return fmt.Errorf("read the published app hash bounds: %w", err)

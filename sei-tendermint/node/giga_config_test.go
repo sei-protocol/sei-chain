@@ -65,13 +65,13 @@ func TestBuildGigaStorageConfigDefaultsMatchAutobahnStorageConfig(t *testing.T) 
 	require.Equal(t, want.ReceiptDBConfig.Enable, got.ReceiptDBConfig.Enable)
 	require.Equal(t, want.PruningConfig, got.PruningConfig)
 	require.Equal(t, want.CheckpointConfig, got.CheckpointConfig)
-	require.Equal(t, abevm.EvmHeight(1), got.AppHashBuilderConfig.GigaActivationHeight)
+	require.Equal(t, abevm.RoadHeight(1), got.AppHashBuilderConfig.GigaActivationHeight)
 	require.Equal(t, abevm.ChainID(testEVMChainID), got.AppHashBuilderConfig.ChainID)
 
 	higher, err := buildGigaStorageConfig(
 		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(5), testEVMChainID)
 	require.NoError(t, err)
-	require.Equal(t, abevm.EvmHeight(5), higher.AppHashBuilderConfig.GigaActivationHeight)
+	require.Equal(t, abevm.RoadHeight(5), higher.AppHashBuilderConfig.GigaActivationHeight)
 	_, err = buildGigaStorageConfig(
 		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(0), testEVMChainID)
 	require.Error(t, err)
@@ -214,15 +214,15 @@ func TestFirstAppHashFollowsTheGenesisHeight(t *testing.T) {
 
 	var blockHash [32]byte
 	binary.BigEndian.PutUint64(blockHash[:], uint64(initialHeight))
-	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), abevm.EvmHeight(initialHeight), blockHash))
+	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), abevm.RoadHeight(initialHeight), blockHash))
 	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Hash:   common.BytesToHash(blockHash[:]),
 		Height: atypes.RoadHeight(initialHeight),
 		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000+initialHeight, 0)))})
 	require.NoError(t, err)
-	got, err := manager.AppHashBuilder().GetAppHash(t.Context(), abevm.EvmHeight(initialHeight))
+	got, err := manager.AppHashBuilder().GetAppHash(t.Context(), abevm.RoadHeight(initialHeight))
 	require.NoError(t, err)
-	require.Equal(t, abevm.EvmHeight(initialHeight), got.BlockHeight())
+	require.Equal(t, abevm.RoadHeight(initialHeight), got.BlockHeight())
 }
 
 func TestStateSyncUpload(t *testing.T) {

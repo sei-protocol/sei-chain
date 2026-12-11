@@ -37,7 +37,7 @@ func newTestWrite(
 	// The budlet to prove.
 	budlet *Budlet,
 	// The height of the block.
-	height abevm.EvmHeight,
+	height abevm.RoadHeight,
 ) (*apphash.AppHashData, *BUDProof) {
 	t.Helper()
 
@@ -65,7 +65,7 @@ func newTestBUDStateProof(
 	// The key's previous value.
 	previousValue []byte,
 	// The not-modified-since height of the write.
-	notModifiedSince abevm.EvmHeight,
+	notModifiedSince abevm.RoadHeight,
 ) *BUDStateProof {
 	t.Helper()
 
@@ -110,8 +110,8 @@ func TestBUDStateProofAccessors(t *testing.T) {
 
 	require.Equal(t, []byte(testStateKey), stateProof.Key())
 	require.Equal(t, abevm.ChainID(testChainID), stateProof.ChainID())
-	require.Equal(t, abevm.EvmHeight(testNotModifiedSince), stateProof.StartHeight())
-	require.Equal(t, abevm.EvmHeight(testWriteHeight), stateProof.EndHeight())
+	require.Equal(t, abevm.RoadHeight(testNotModifiedSince), stateProof.StartHeight())
+	require.Equal(t, abevm.RoadHeight(testWriteHeight), stateProof.EndHeight())
 	require.Equal(t, appHashData.AppHash(), stateProof.AppHash())
 }
 
@@ -119,7 +119,7 @@ func TestBUDStateProofValueAt(t *testing.T) {
 	testCases := map[string]struct {
 		value            []byte
 		previousValue    []byte
-		notModifiedSince abevm.EvmHeight
+		notModifiedSince abevm.RoadHeight
 	}{
 		"write over a value":         {[]byte("value"), []byte("previous value"), testNotModifiedSince},
 		"write over an empty value":  {[]byte("value"), []byte{}, testNotModifiedSince},
@@ -132,7 +132,7 @@ func TestBUDStateProofValueAt(t *testing.T) {
 			stateProof := newTestBUDStateProof(t, rand.New(rand.NewSource(7)), testCase.value,
 				testCase.previousValue, testCase.notModifiedSince)
 			require.Equal(t, testCase.notModifiedSince, stateProof.StartHeight())
-			require.Equal(t, abevm.EvmHeight(testWriteHeight), stateProof.EndHeight())
+			require.Equal(t, abevm.RoadHeight(testWriteHeight), stateProof.EndHeight())
 
 			for height := testCase.notModifiedSince; height < testWriteHeight; height++ {
 				value, covered := stateProof.ValueAt(height)
@@ -168,7 +168,7 @@ func TestNewBUDStateProofRejectsWrongBUDHash(t *testing.T) {
 
 func TestNewBUDStateProofRejectsNotModifiedSinceNotBelowBlockHeight(t *testing.T) {
 	rng := rand.New(rand.NewSource(9))
-	for _, notModifiedSince := range []abevm.EvmHeight{testWriteHeight, testWriteHeight + 1} {
+	for _, notModifiedSince := range []abevm.RoadHeight{testWriteHeight, testWriteHeight + 1} {
 		budlet := newTestBudlet(t, testStateKey, []byte("value"), []byte("previous value"), notModifiedSince)
 		_, err := NewBUDStateProof(newTestWrite(t, rng, budlet, testWriteHeight))
 		require.Error(t, err, "not-modified-since height %d", notModifiedSince)

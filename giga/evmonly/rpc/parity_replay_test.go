@@ -317,7 +317,7 @@ func (b *replayBackend) EvmNonceAt(address common.Address, height abevm.EvmHeigh
 
 // stateAt opens the replayed EVM state after the block at height.
 func (b *replayBackend) stateAt(height abevm.EvmHeight) (gigatypes.StateView, error) {
-	view, ok := b.store.OpenViewAt(height)
+	view, ok := b.store.OpenViewAt(abevm.RoadHeight(height))
 	if !ok {
 		return nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
 	}

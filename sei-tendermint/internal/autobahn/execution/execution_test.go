@@ -45,17 +45,17 @@ type recordingApp struct {
 }
 
 type recordingAppState struct {
-	last      int64
+	last      atypes.RoadHeight
 	inited    bool
 	finalized []abapp.FinalizeBlockReq
 	// entered counts the FinalizeBlock calls that have started.
 	entered int
 	// failFinalizeAt makes FinalizeBlock fail for the block of this height.
-	failFinalizeAt utils.Option[int64]
+	failFinalizeAt utils.Option[atypes.RoadHeight]
 	// holdFinalizeAt makes FinalizeBlock for this height wait until another FinalizeBlock has started.
-	holdFinalizeAt utils.Option[int64]
+	holdFinalizeAt utils.Option[atypes.RoadHeight]
 	// holdReturnAt makes FinalizeBlock for this height return only once the next block has finalized.
-	holdReturnAt utils.Option[int64]
+	holdReturnAt utils.Option[atypes.RoadHeight]
 }
 
 // testGasPerBlock is the gas FinalizeBlock reports for every block.
@@ -63,7 +63,7 @@ const testGasPerBlock = 7
 
 var errFinalizeFailed = errors.New("finalization failed")
 
-func newRecordingApp(events *eventLog, last int64) *recordingApp {
+func newRecordingApp(events *eventLog, last atypes.RoadHeight) *recordingApp {
 	return &recordingApp{events: events, state: utils.NewWatch(&recordingAppState{last: last})}
 }
 
@@ -75,7 +75,7 @@ func (a *recordingApp) Info() *abapp.ResponseInfo {
 
 func (a *recordingApp) LastBlockHeight() atypes.RoadHeight {
 	for state := range a.state.Lock() {
-		return atypes.RoadHeight(state.last)
+		return state.last
 	}
 	panic("unreachable")
 }
@@ -83,14 +83,14 @@ func (a *recordingApp) LastBlockHeight() atypes.RoadHeight {
 func (a *recordingApp) InitChain(req abapp.InitConfig) error {
 	for state := range a.state.Lock() {
 		state.inited = true
-		state.last = utils.Clamp[int64](req.InitialHeight) - 1
+		state.last = req.InitialHeight - 1
 	}
 	return nil
 }
 
 // FinalizeBlock waits until the previous block has finalized, as execution may call it ahead.
 func (a *recordingApp) FinalizeBlock(ctx context.Context, req abapp.FinalizeBlockReq) (abapp.FinalizeBlockResp, error) {
-	height := utils.Clamp[int64](req.Height)
+	height := req.Height
 	for state, ctrl := range a.state.Lock() {
 		state.entered++
 		ctrl.Updated()
@@ -132,7 +132,7 @@ type recordingBuilder struct {
 	events *eventLog
 }
 
-func (b recordingBuilder) ReportBlockHash(_ context.Context, blockHeight abevm.EvmHeight, _ common.Hash) error {
+func (b recordingBuilder) ReportBlockHash(_ context.Context, blockHeight abevm.RoadHeight, _ common.Hash) error {
 	logEvent(b.events, "report %d", blockHeight)
 	return nil
 }
@@ -233,7 +233,7 @@ func TestInitAppResumesAfterTheStoredTip(t *testing.T) {
 	env := newTestEnv(t, rng, 3)
 	require.NoError(t, env.write(t.Context(), 0, 3, true))
 	tip := env.road(1)
-	app := newRecordingApp(env.events, int64(tip))
+	app := newRecordingApp(env.events, tip)
 
 	next, err := env.executor(app).initApp(t.Context())
 	require.NoError(t, err)
@@ -249,7 +249,7 @@ func TestInitAppFailsWhenTheTipIsPruned(t *testing.T) {
 	require.NoError(t, env.write(t.Context(), 0, 1, true))
 	// A tip of 0 would read as a fresh app.
 	require.True(t, env.road(0) > 1)
-	app := newRecordingApp(env.events, int64(env.road(0))-1)
+	app := newRecordingApp(env.events, env.road(0)-1)
 
 	_, err := env.executor(app).initApp(t.Context())
 	require.ErrorIs(t, err, atypes.ErrPruned)
@@ -328,7 +328,7 @@ func TestNewPublishesTheAppTipAsExecuted(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 1)
 	tip := env.road(0)
-	executor := env.executor(newRecordingApp(env.events, int64(tip)))
+	executor := env.executor(newRecordingApp(env.events, tip))
 	require.Equal(t, atypes.ExecutedBlock{Height: tip}, executor.ExecutedBlocks().Load().Latest())
 }
 
@@ -338,7 +338,7 @@ func TestRunReplaysStoredBlocksAfterRestart(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 3)
 	require.NoError(t, env.write(t.Context(), 0, 3, true))
-	app := newRecordingApp(env.events, int64(env.road(0)))
+	app := newRecordingApp(env.events, env.road(0))
 	executor := env.executor(app)
 
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
@@ -347,8 +347,8 @@ func TestRunReplaysStoredBlocksAfterRestart(t *testing.T) {
 	}))
 	finalized := app.finalized()
 	require.Equal(t, 2, len(finalized))
-	require.Equal(t, int64(env.road(1)), int64(finalized[0].Height))
-	require.Equal(t, int64(env.road(2)), int64(finalized[1].Height))
+	require.Equal(t, env.road(1), finalized[0].Height)
+	require.Equal(t, env.road(2), finalized[1].Height)
 }
 
 // cancelingApp is a recordingApp that cancels the run's context from inside FinalizeBlock().
@@ -395,7 +395,7 @@ func TestRunCountsGasOnlyAfterFinalization(t *testing.T) {
 	require.NoError(t, env.write(t.Context(), 0, 1, true))
 	app := newRecordingApp(env.events, 0)
 	for state := range app.state.Lock() {
-		state.failFinalizeAt = utils.Some(int64(env.road(1)))
+		state.failFinalizeAt = utils.Some(env.road(1))
 	}
 	executor := env.executor(app)
 	before := gasUsedTotal(t)
@@ -449,7 +449,7 @@ func TestRunEntersTheNextBlockBeforeTheCurrentOneReturns(t *testing.T) {
 	app := newRecordingApp(env.events, 0)
 	// The first block finalizes only once the next one has entered FinalizeBlock.
 	for state := range app.state.Lock() {
-		state.holdFinalizeAt = utils.Some(int64(env.road(0)))
+		state.holdFinalizeAt = utils.Some(env.road(0))
 	}
 	executor := env.executor(app)
 
@@ -467,9 +467,9 @@ func TestRunPublishesExecutedBlocksInRoadOrder(t *testing.T) {
 	env := newTestEnv(t, rng, 4)
 	require.NoError(t, env.write(t.Context(), 0, 4, true))
 	// Starting from a committed tip makes the window contiguous from its first block.
-	app := newRecordingApp(env.events, int64(env.road(0)))
+	app := newRecordingApp(env.events, env.road(0))
 	for state := range app.state.Lock() {
-		state.holdReturnAt = utils.Some(int64(env.road(1)))
+		state.holdReturnAt = utils.Some(env.road(1))
 	}
 	executor := env.executor(app)
 

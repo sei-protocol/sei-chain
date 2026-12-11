@@ -18,7 +18,7 @@ func NewNoOpBUDHasher() BUDHasher {
 	return &noOpBUDHasher{}
 }
 
-func (n *noOpBUDHasher) Submit(context.Context, abevm.EvmHeight, []mutation.Mutation) error {
+func (n *noOpBUDHasher) Submit(context.Context, abevm.RoadHeight, []mutation.Mutation) error {
 	// intentional no-op
 	return nil
 }

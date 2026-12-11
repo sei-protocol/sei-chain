@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -23,11 +25,11 @@ var errRestoreNeedsNextEpoch = errors.New("the epoch registry of the FlatKV chec
 // for road height. It returns an error unless the epoch registry of the FlatKV checkpoint in
 // checkpointDir holds the epoch of height and the epoch after it, and proof verifies against the
 // epoch of height.
-func VerifyRestoreProof(checkpointDir string, height int64, proof []byte) ([32]byte, error) {
+func VerifyRestoreProof(checkpointDir string, height atypes.RoadHeight, proof []byte) ([32]byte, error) {
 	if height < 1 {
 		return [32]byte{}, fmt.Errorf("checkpoint height %d is not positive", height)
 	}
-	_, appHash, err := verifyRestoreProof(checkpointDir, atypes.RoadHeight(height), proof)
+	_, appHash, err := verifyRestoreProof(checkpointDir, height, proof)
 	return appHash, err
 }
 
@@ -53,12 +55,12 @@ var ErrBelowGigaActivation = errors.New("height is below the giga activation hei
 
 // RequireRestoreHeight returns ErrBelowGigaActivation unless height is at or above the giga
 // activation height of the chain that genDoc starts.
-func RequireRestoreHeight(genDoc *types.GenesisDoc, height int64) error {
+func RequireRestoreHeight(genDoc *types.GenesisDoc, height atypes.RoadHeight) error {
 	activationHeight, err := gigaActivationHeight(genDoc)
 	if err != nil {
 		return err
 	}
-	if height < 1 || uint64(height) < activationHeight { //nolint:gosec // height is positive.
+	if height < 1 || height < activationHeight {
 		return fmt.Errorf("%w: height %d, activation height %d", ErrBelowGigaActivation, height, activationHeight)
 	}
 	return nil
@@ -73,10 +75,14 @@ func WriteRestoredAppHash(
 	storage gigaconfig.StorageConfig,
 	genDoc *types.GenesisDoc,
 	evmChainID abevm.ChainID,
-	height int64,
+	roadHeight abevm.RoadHeight,
 	appHash [32]byte,
 ) (retErr error) {
-	if err := RequireRestoreHeight(genDoc, height); err != nil {
+	_, ok := utils.SafeCast[int64](roadHeight)
+	if !ok {
+		return fmt.Errorf("restore RoadBlock height %d exceeds int64", roadHeight)
+	}
+	if err := RequireRestoreHeight(genDoc, roadHeight); err != nil {
 		return err
 	}
 	storageConfig, err := buildGigaStorageConfig(layout.PersistentStateDir, mode, storage, genDoc, evmChainID)
@@ -90,9 +96,9 @@ func WriteRestoredAppHash(
 		return fmt.Errorf("open the app-hash vault: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, hashVault.Close()) }()
-	anchor := apphash.NewRestoreAnchorAppHashData(cfg.ChainID, abevm.EvmHeight(height), appHash) //nolint:gosec // height is positive.
+	anchor := apphash.NewRestoreAnchorAppHashData(cfg.ChainID, roadHeight, appHash)
 	if err := hashVault.Append([]*apphash.AppHashData{anchor}); err != nil {
-		return fmt.Errorf("store the restore anchor of height %d: %w", height, err)
+		return fmt.Errorf("store the restore anchor of RoadBlock %d: %w", roadHeight, err)
 	}
 	return nil
 }

@@ -19,6 +19,7 @@ import (
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -26,7 +27,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/hashlog"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/ss/undolog"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/seilog"
 )
 
@@ -122,9 +122,19 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	}
 	target := recoveryTarget(heads)
 	timer.SetPhase("archive")
-	// An empty archive starts at the block the node executes next: the one after target, or on a fresh chain
-	// the giga activation height.
-	archiveStore, archiveReader, err := openArchive(ctx, cfg, max(target+1, uint64(cfg.AppHashBuilderConfig.GigaActivationHeight)))
+	// The archive is numbered by EVM height. Resolve the recovery road's final chunk
+	// before selecting the initial height of an empty archive.
+	archiveStart := target + 1
+	if cfg.ArchiveConfig != nil && heads.receiptEvmHeight > 0 {
+		boundary, _, err := littidx.ReadRoadBoundary(cfg.ReceiptDBConfig, heads.receiptEvmHeight, abevm.RoadHeight(target))
+		if err != nil {
+			return nil, fmt.Errorf("resolve archive start: %w", err)
+		}
+		if uint64(boundary.RoadHeight) == target && boundary.EvmHeight != 0 {
+			archiveStart = uint64(boundary.EvmHeight) + 1
+		}
+	}
+	archiveStore, archiveReader, err := openArchive(ctx, cfg, max(archiveStart, uint64(cfg.AppHashBuilderConfig.GigaActivationHeight)))
 	if err != nil {
 		return nil, fmt.Errorf("open archive: %w", err)
 	}
@@ -133,7 +143,16 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		defer closeOnFailure(&retErr, "archive reader", archiveReader.Close)
 		// The archive is never rolled back, so the stores align at or below its head and the node executes the
 		// blocks it lacks again. Like the app hash vault's, its head counts even when it is 0.
-		target = min(target, uint64(archiveStore.LatestBlock()))
+		archiveHead := uint64(archiveStore.LatestBlock())
+		if heads.receiptEvmHeight > 0 {
+			boundary, _, err := littidx.ReadRoadBoundary(cfg.ReceiptDBConfig, min(abevm.EvmHeight(archiveHead), heads.receiptEvmHeight), abevm.RoadHeight(target))
+			if err != nil {
+				return nil, fmt.Errorf("map archive head to a RoadBlock: %w", err)
+			}
+			target = min(target, uint64(boundary.RoadHeight))
+		} else {
+			target = min(target, archiveHead)
+		}
 	}
 	timer.SetPhase("align_stores")
 	if err := alignStores(ctx, cfg, target); err != nil {
@@ -191,14 +210,14 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	if err := connectLiveStateDBToAppHashBuilder(ctx, stateDB, appHashBuilder, height); err != nil {
 		return nil, fmt.Errorf("connect the live state DB to the app hash builder: %w", err)
 	}
-	if err := appHashBuilder.SetupComplete(ctx, abevm.EvmHeight(height)); err != nil {
+	if err := appHashBuilder.SetupComplete(ctx, abevm.RoadHeight(height)); err != nil {
 		return nil, fmt.Errorf("complete the app hash builder setup at block %d: %w", height, err)
 	}
 
 	timer.SetPhase("data_lake")
 	// Before the garbage collector, which could prune a record the data lake still lacks while it is being written.
 	dataLake, err := datalake.NewGigaDataLake(
-		ctx, cfg.DataLakeConfig, blockStore, types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight))
+		ctx, cfg.DataLakeConfig, blockStore, cfg.AppHashBuilderConfig.GigaActivationHeight)
 	if err != nil {
 		return nil, fmt.Errorf("open data lake: %w", err)
 	}
@@ -291,7 +310,7 @@ func connectLiveStateDBToAppHashBuilder(
 	height uint64,
 ) error {
 	reportStateHash := func(ctx context.Context, _ int64, hash *lthash.BlockHash) error {
-		height := abevm.EvmHeight(hash.BlockNumber) //nolint:gosec // block heights are never negative
+		height := abevm.RoadHeight(hash.BlockNumber) //nolint:gosec // block heights are never negative
 		stateHash := hash.Global.Checksum()
 		componentHashes := hashlog.FlatKVComponentHashes(hash)
 		if err := appHashBuilder.ReportStateHash(ctx, height, stateHash, componentHashes); err != nil {

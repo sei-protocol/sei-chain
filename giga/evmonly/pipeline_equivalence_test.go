@@ -139,7 +139,7 @@ func (s *laggingStore) OpenView() gigatypes.StateView {
 	return s.MemoryStore.OpenView()
 }
 
-func (s *laggingStore) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
+func (s *laggingStore) CommitStateChanges(blockNum abevm.RoadHeight, changes *gigatypes.StateChangeSet) error {
 	s.mu.Lock()
 	for s.opened <= int64(blockNum) && !s.released {
 		s.cond.Wait()

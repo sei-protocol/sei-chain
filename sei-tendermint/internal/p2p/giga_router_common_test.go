@@ -53,13 +53,13 @@ func registerEvmProxyForTest(t *testing.T, router *GigaRouterCommon, validator a
 
 type fixedHeightApp struct {
 	abapp.Application
-	height int64
+	height atypes.RoadHeight
 }
 
-func (a *fixedHeightApp) LastBlockHeight() atypes.RoadHeight { return atypes.RoadHeight(a.height) }
+func (a *fixedHeightApp) LastBlockHeight() atypes.RoadHeight { return a.height }
 
 func (a *fixedHeightApp) Info() *abapp.ResponseInfo {
-	return &abapp.ResponseInfo{LastBlockHeight: atypes.RoadHeight(a.height)}
+	return &abapp.ResponseInfo{LastBlockHeight: a.height}
 }
 
 // manualAppHashBuilder is an AppHashBuilder whose app hashes become available
@@ -73,12 +73,12 @@ type manualAppHashBuilder struct {
 }
 
 type manualAppHashBuilderState struct {
-	appHashes map[abevm.EvmHeight]*apphash.AppHashData
+	appHashes map[abevm.RoadHeight]*apphash.AppHashData
 }
 
 func newManualAppHashBuilder() *manualAppHashBuilder {
 	return &manualAppHashBuilder{state: utils.NewWatch(&manualAppHashBuilderState{
-		appHashes: map[abevm.EvmHeight]*apphash.AppHashData{},
+		appHashes: map[abevm.RoadHeight]*apphash.AppHashData{},
 	})}
 }
 
@@ -88,7 +88,7 @@ func newPublishingAppHashBuilder() *manualAppHashBuilder {
 	return builder
 }
 
-func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight abevm.EvmHeight, blockHash common.Hash) error {
+func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight abevm.RoadHeight, blockHash common.Hash) error {
 	if b.publishOnReport {
 		b.add(apphash.NewAppHashData(
 			0, blockHeight, blockHash, [32]byte{}, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{}))
@@ -96,19 +96,19 @@ func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight ab
 	return nil
 }
 
-func (b *manualAppHashBuilder) ReportStateHash(context.Context, abevm.EvmHeight, [32]byte, map[string][]byte) error {
+func (b *manualAppHashBuilder) ReportStateHash(context.Context, abevm.RoadHeight, [32]byte, map[string][]byte) error {
 	return nil
 }
 
-func (b *manualAppHashBuilder) ReportBUDHash(context.Context, abevm.EvmHeight, [32]byte) error {
+func (b *manualAppHashBuilder) ReportBUDHash(context.Context, abevm.RoadHeight, [32]byte) error {
 	return nil
 }
 
-func (b *manualAppHashBuilder) ReportReceiptHash(context.Context, abevm.EvmHeight, apphash.ReceiptHash) error {
+func (b *manualAppHashBuilder) ReportReceiptHash(context.Context, abevm.RoadHeight, apphash.ReceiptHash) error {
 	return nil
 }
 
-func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
+func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight abevm.RoadHeight) (*apphash.AppHashData, error) {
 	var appHash *apphash.AppHashData
 	for state, ctrl := range b.state.Lock() {
 		if err := ctrl.WaitUntil(ctx, func() bool { return state.appHashes[blockHeight] != nil }); err != nil {
@@ -121,8 +121,8 @@ func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight abevm
 
 func (b *manualAppHashBuilder) Flush(context.Context) error { return nil }
 
-func (b *manualAppHashBuilder) Bounds() (abevm.EvmHeight, abevm.EvmHeight, bool, error) {
-	var lowest, highest abevm.EvmHeight
+func (b *manualAppHashBuilder) Bounds() (abevm.RoadHeight, abevm.RoadHeight, bool, error) {
+	var lowest, highest abevm.RoadHeight
 	var ok bool
 	for state := range b.state.Lock() {
 		for height := range state.appHashes {
@@ -138,7 +138,7 @@ func (b *manualAppHashBuilder) Bounds() (abevm.EvmHeight, abevm.EvmHeight, bool,
 	return lowest, highest, ok, nil
 }
 
-func (b *manualAppHashBuilder) SetupComplete(context.Context, abevm.EvmHeight) error { return nil }
+func (b *manualAppHashBuilder) SetupComplete(context.Context, abevm.RoadHeight) error { return nil }
 
 func (b *manualAppHashBuilder) Close() error { return nil }
 
@@ -154,7 +154,7 @@ func testAppHashData(height atypes.RoadHeight) *apphash.AppHashData {
 	var blockHash [32]byte
 	blockHash[0] = byte(height)
 	sum := [32]byte{byte(height)}
-	return apphash.NewAppHashData(0, abevm.EvmHeight(height), blockHash, sum, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{})
+	return apphash.NewAppHashData(0, height, blockHash, sum, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{})
 }
 
 // newAppHashTestRouter returns a single-validator router over an in-memory
@@ -324,7 +324,7 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 		DialInterval:       time.Second,
 		ValidatorAddrs:     validatorAddrs,
 		PersistentStateDir: t.TempDir(),
-		App:                abapp.NewProxy(&fixedHeightApp{height: int64(last)}),
+		App:                abapp.NewProxy(&fixedHeightApp{height: last}),
 		AppHashBuilder:     newPublishingAppHashBuilder(),
 	}
 	state, err := BuildDataState(cfg, db, abapp.TestEpochApp(registry), genDoc.GenesisTime)

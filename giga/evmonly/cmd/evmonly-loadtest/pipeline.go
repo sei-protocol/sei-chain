@@ -588,7 +588,7 @@ func executeBlocks(
 				return nil
 			}
 			blockHash := block.block.Context.BlockHash
-			if err := storage.AppHashBuilder().ReportBlockHash(ctx, block.block.Context.Number, blockHash); err != nil {
+			if err := storage.AppHashBuilder().ReportBlockHash(ctx, block.block.Context.RoadHeight, blockHash); err != nil {
 				return fmt.Errorf("report the block hash of block %d: %w", block.block.Context.Number, err)
 			}
 			result, err := executor.ExecutePreparedBlock(ctx, block.block)

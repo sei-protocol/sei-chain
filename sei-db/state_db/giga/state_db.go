@@ -250,45 +250,45 @@ func (s *StateDB) PrunableStores() []controllertypes.PrunableStore {
 // CommitStateChanges writes a block's state changes to the state WAL, submits them to the BUD hasher, commits
 // them to the live state DB, and queues them for the historical state DB. Commits must be made one at a time.
 // Returns an error if writing this block or an earlier one has failed.
-func (s *StateDB) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
-	if blockNum > math.MaxInt64 {
+func (s *StateDB) CommitStateChanges(roadHeight abevm.RoadHeight, changes *gigatypes.StateChangeSet) error {
+	if roadHeight > math.MaxInt64 {
 		// Reject heights the signed storage engines cannot represent before any store advances.
-		return fmt.Errorf("commit block %d: block number exceeds int64", blockNum)
+		return fmt.Errorf("commit block %d: block number exceeds int64", roadHeight)
 	}
 	// Before the live state DB moves past the block the historical state DB resumes on.
 	if err := resumeHistoricalStateDB(s.liveStateDB, s.historicalStateDB); err != nil {
-		return fmt.Errorf("commit block %d: %w", blockNum, err)
+		return fmt.Errorf("commit block %d: %w", roadHeight, err)
 	}
 	// Ends the phase in flight, so the gap until the next commit is not charged to the last store.
 	defer s.commitPhases.Reset()
 
 	s.commitPhases.SetPhase("convert_mutations")
-	mutations, err := s.liveStateDB.MutationsFromStateChangeSet(int64(blockNum), changes)
+	mutations, err := s.liveStateDB.MutationsFromStateChangeSet(int64(roadHeight), changes)
 	if err != nil {
-		return fmt.Errorf("convert block %d to mutations: %w", blockNum, err)
+		return fmt.Errorf("convert block %d to mutations: %w", roadHeight, err)
 	}
 
 	// No need to flush WAL, since this WAL isn't used for crash recoverability safety (that's the BlockDB's job).
 	s.commitPhases.SetPhase("write_state_wal")
-	if err := s.wal.Write(uint64(blockNum), mutations); err != nil {
-		return fmt.Errorf("write block %d to state WAL: %w", blockNum, err)
+	if err := s.wal.Write(uint64(roadHeight), mutations); err != nil {
+		return fmt.Errorf("write block %d to state WAL: %w", roadHeight, err)
 	}
 
 	s.commitPhases.SetPhase("submit_bud_hash")
-	if err := s.budHasher.Submit(context.Background(), blockNum, mutations); err != nil {
-		return fmt.Errorf("submit block %d to the BUD hasher: %w", blockNum, err)
+	if err := s.budHasher.Submit(context.Background(), roadHeight, mutations); err != nil {
+		return fmt.Errorf("submit block %d to the BUD hasher: %w", roadHeight, err)
 	}
 
 	s.commitPhases.SetPhase("commit_sc")
-	if err := s.liveStateDB.CommitStateChanges(int64(blockNum), mutations); err != nil {
-		return fmt.Errorf("commit block %d to live state DB: %w", blockNum, err)
+	if err := s.liveStateDB.CommitStateChanges(int64(roadHeight), mutations); err != nil {
+		return fmt.Errorf("commit block %d to live state DB: %w", roadHeight, err)
 	}
 	// The historical state DB takes the live state DB's view along with the block. Opened before the next commit,
 	// it describes exactly this block. The historical state DB may write in the background and is not waited on,
 	// so what is timed here is the wait to hand the block over.
 	if s.historicalStateDB != nil {
 		s.commitPhases.SetPhase("enqueue_ss")
-		s.historicalStateDB.ApplyBlock(int64(blockNum), mutations, s.liveStateDB.OpenView())
+		s.historicalStateDB.ApplyBlock(int64(roadHeight), mutations, s.liveStateDB.OpenView())
 	}
 
 	return nil
@@ -303,11 +303,11 @@ func (s *StateDB) OpenView() gigatypes.StateView {
 //
 // The view holds back the live state DB's flushes and the historical state DB's pruning until it is
 // closed, so it must be closed promptly.
-func (s *StateDB) OpenViewAt(blockNum abevm.EvmHeight) (gigatypes.StateView, bool) {
-	if s.historicalStateDB == nil || blockNum > math.MaxInt64 {
+func (s *StateDB) OpenViewAt(roadHeight abevm.RoadHeight) (gigatypes.StateView, bool) {
+	if s.historicalStateDB == nil || roadHeight > math.MaxInt64 {
 		return nil, false
 	}
-	raw, ok := s.historicalStateDB.OpenView(int64(blockNum))
+	raw, ok := s.historicalStateDB.OpenView(int64(roadHeight))
 	if !ok {
 		return nil, false
 	}

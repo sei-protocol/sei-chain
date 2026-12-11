@@ -7,24 +7,24 @@ import (
 
 // Asks the builder goroutine to take in one report (i.e. one call to a Report*() method).
 type reportRequest struct {
-	input       hashInput
-	blockHeight abevm.EvmHeight
-	value       [32]byte
+	input      hashInput
+	roadHeight abevm.RoadHeight
+	value      [32]byte
 
 	// The debugging hashes passed to ReportStateHash(), written to the hash log only. Nil for every other input.
 	componentHashes map[string][]byte
 }
 
-// Asks the builder goroutine to complete setup at the storage layer height blockHeight.
+// Asks the builder goroutine to complete setup at the storage layer height roadHeight.
 type setupCompleteRequest struct {
-	blockHeight abevm.EvmHeight
-	reply       chan callResult[struct{}]
+	roadHeight abevm.RoadHeight
+	reply      chan callResult[struct{}]
 }
 
-// Asks the builder goroutine for the published app hash of blockHeight.
+// Asks the builder goroutine for the published app hash of roadHeight.
 type getAppHashRequest struct {
-	blockHeight abevm.EvmHeight
-	reply       chan callResult[*apphash.AppHashData]
+	roadHeight abevm.RoadHeight
+	reply      chan callResult[*apphash.AppHashData]
 }
 
 // Asks the builder goroutine to store and publish every block completed by the requests ahead of it, then write the
@@ -42,10 +42,10 @@ type boundsRequest struct {
 type appHashBounds struct {
 
 	// The lowest block whose app hash is available. Valid only if ok.
-	lowest abevm.EvmHeight
+	lowest abevm.RoadHeight
 
 	// The highest block whose app hash is available. Valid only if ok.
-	highest abevm.EvmHeight
+	highest abevm.RoadHeight
 
 	// False if no app hash is available yet.
 	ok bool

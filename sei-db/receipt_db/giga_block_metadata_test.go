@@ -99,7 +99,7 @@ func TestBlockMetadataPreservesServedHash(t *testing.T) {
 func TestBlockMetadataEncoding(t *testing.T) {
 	encoded, err := hex.DecodeString("01" + "0102030405060708" + "1112131415161718" +
 		strings.Repeat("21", 32) + strings.Repeat("31", 32) + "4142434445464748" +
-		"0102030405060708" + strings.Repeat("51", 256) + "6162636465666768" + strings.Repeat("71", 32))
+		"0102030405060708" + strings.Repeat("51", 256) + "6162636465666768" + strings.Repeat("71", 32) + "01")
 	require.NoError(t, err)
 	var block BlockMetadata
 	block.Height = 0x0102030405060708
@@ -111,6 +111,7 @@ func TestBlockMetadataEncoding(t *testing.T) {
 	copy(block.LogsBloom[:], bytes.Repeat([]byte{0x51}, 256))
 	block.RoadHeight = 0x6162636465666768
 	copy(block.Hash[:], bytes.Repeat([]byte{0x71}, 32))
+	block.MoreInRoadBlock = true
 	got, err := block.MarshalBinary()
 	require.NoError(t, err)
 	require.Equal(t, encoded, got)

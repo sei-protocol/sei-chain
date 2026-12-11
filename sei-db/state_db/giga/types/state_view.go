@@ -3,6 +3,7 @@ package types
 import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // Address is an EVM account address.
@@ -61,6 +62,9 @@ type RawStateView interface {
 type StateView interface {
 	RawStateView
 	EVMStateView
+
+	// RoadHeight returns the committed RoadBlock of this view, or zero for empty state.
+	RoadHeight() abevm.RoadHeight
 
 	// Get returns the value stored under module's key, and whether it was found. The code-hash key of an
 	// account with no code is not found.

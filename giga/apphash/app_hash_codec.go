@@ -28,10 +28,10 @@ const (
 // Produces deterministic output. Errors on a record built by NewZeroAppHashData() or NewRestoreAnchorAppHashData().
 func (ahd *AppHashData) Serialize() ([]byte, error) {
 	if ahd.zeroHash {
-		return nil, fmt.Errorf("the zero app hash data of block %d cannot be serialized", ahd.blockHeight)
+		return nil, fmt.Errorf("the zero app hash data of block %d cannot be serialized", ahd.roadHeight)
 	}
 	if ahd.restoreAnchor {
-		return nil, fmt.Errorf("the restore anchor of block %d has no preimage to serialize", ahd.blockHeight)
+		return nil, fmt.Errorf("the restore anchor of block %d has no preimage to serialize", ahd.roadHeight)
 	}
 	return ahd.canonicalBytes(), nil
 }
@@ -41,7 +41,7 @@ func (ahd *AppHashData) canonicalBytes() []byte {
 	data := make([]byte, 0, serializedSize)
 	data = append(data, ahd.version)
 	data = binary.BigEndian.AppendUint64(data, uint64(ahd.chainID))
-	data = binary.BigEndian.AppendUint64(data, uint64(ahd.blockHeight))
+	data = binary.BigEndian.AppendUint64(data, uint64(ahd.roadHeight))
 	data = append(data, ahd.blockHash[:]...)
 	data = append(data, ahd.stateHash[:]...)
 	data = append(data, ahd.budHash[:]...)
@@ -64,7 +64,7 @@ func Deserialize(data []byte) (*AppHashData, error) {
 	}
 	return NewAppHashData(
 		abevm.ChainID(binary.BigEndian.Uint64(data[chainIDOffset:blockHeightOffset])),
-		abevm.EvmHeight(binary.BigEndian.Uint64(data[blockHeightOffset:blockHashOffset])),
+		abevm.RoadHeight(binary.BigEndian.Uint64(data[blockHeightOffset:blockHashOffset])),
 		[32]byte(data[blockHashOffset:stateHashOffset]),
 		[32]byte(data[stateHashOffset:budHashOffset]),
 		BUDHash(data[budHashOffset:receiptHashOffset]),

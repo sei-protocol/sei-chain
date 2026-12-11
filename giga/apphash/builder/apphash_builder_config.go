@@ -18,7 +18,7 @@ type AppHashBuilderConfig struct {
 
 	// The giga activation height: the first block with an app hash, whose previous app hash is all zeros. Inputs
 	// for blocks below it are discarded. Must be the same on every node of the chain.
-	GigaActivationHeight abevm.EvmHeight
+	GigaActivationHeight abevm.RoadHeight
 
 	// The number of calls that may wait for the builder before callers block. Higher values absorb longer stalls,
 	// at the cost of memory.

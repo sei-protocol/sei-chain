@@ -20,8 +20,11 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	evmonlyrpc "github.com/sei-protocol/sei-chain/giga/evmonly/rpc"
+	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -288,4 +291,97 @@ func fetchBlockOverRPC(ctx context.Context, env *rpccore.GigaEnvironment, receip
 		}
 		return got, nil
 	})
+}
+
+func TestFinalizeRoadBlockCommitsChunksTogether(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := seidbconfig.AutobahnStorageConfig(home)
+	require.NoError(t, err)
+	storage := openEVMOnlyTestStorage(t, cfg)
+	app, err := NewEVMOnlyApplication(
+		evmOnlyTestChainID, storage, openEVMOnlyTestEpochs(t, storage, nil, 1),
+		gigaconfig.DefaultConfig.Execution, utils.None[precompiles.Registry](),
+		utils.None[GenesisAlloc](), utils.None[string](),
+	)
+	require.NoError(t, err)
+	closed := false
+	defer func() {
+		if !closed {
+			closeEVMOnlyTestApp(t, app, storage)
+		}
+	}()
+	init := evmOnlyTestInitChain()
+	init.GasLimit = 30_000
+	require.NoError(t, app.InitChain(init))
+
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	first := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)
+	second := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 1)
+	req := evmOnlyTestBlock(app, 1, second, first)
+	req.Time += 123_456_789
+	resp, err := app.FinalizeBlock(t.Context(), req)
+	require.NoError(t, err)
+	require.Equal(t, uint64(42_000), resp.GasUsed)
+	require.NoError(t, app.AwaitCommits())
+
+	require.Equal(t, int64(1), storage.StateDB().LiveStateDB().Version())
+	store := storage.ReceiptDB()
+	require.NoError(t, store.Flush())
+	require.Equal(t, abevm.EvmHeight(2), store.LatestVersion())
+	var parent common.Hash
+	for i, raw := range []abevm.RawTx{first, second} {
+		h := abevm.EvmHeight(i + 1)
+		found, err := store.GetBlockMetadata(t.Context(), h)
+		require.NoError(t, err)
+		block := found.OrPanic("chunk metadata")
+		require.Equal(t, req.Height, block.RoadHeight)
+		require.Equal(t, req.Time, block.Timestamp)
+		require.Equal(t, init.GasLimit, block.GasLimit)
+		require.Equal(t, uint64(21_000), block.GasUsed)
+		require.Equal(t, i == 0, block.MoreInRoadBlock)
+		require.Equal(t, parent, block.ParentHash)
+		parent = block.Hash
+		receipt, err := store.GetReceipt(t.Context(), raw.Hash())
+		require.NoError(t, err)
+		require.Equal(t, uint64(h), receipt.BlockNumber)
+		require.Equal(t, uint32(0), receipt.TransactionIndex)
+	}
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	nonce, err := app.EvmNonceAt(sender, 2)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), nonce)
+
+	closed = true
+	closeEVMOnlyTestApp(t, app, storage)
+	// Model an interrupted next RoadBlock that published its first receipt chunk.
+	partial, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig)
+	require.NoError(t, err)
+	require.NoError(t, partial.SetBlock(t.Context(), receiptdb.BlockMetadata{
+		EvmBlockHeader: abevm.EvmBlockHeader{Height: 3, ParentHash: parent, GasLimit: init.GasLimit},
+		RoadHeight:     2, Hash: common.Hash{1}, MoreInRoadBlock: true,
+	}, nil))
+	require.NoError(t, partial.Close())
+
+	storage = openEVMOnlyTestStorageAt(t, home)
+	app, err = NewEVMOnlyApplication(
+		evmOnlyTestChainID, storage, openEVMOnlyTestEpochs(t, storage, nil, 1),
+		gigaconfig.DefaultConfig.Execution, utils.None[precompiles.Registry](),
+		utils.None[GenesisAlloc](), utils.None[string](),
+	)
+	require.NoError(t, err)
+	defer closeEVMOnlyTestApp(t, app, storage)
+	store = storage.ReceiptDB()
+	require.Equal(t, abevm.EvmHeight(2), store.LatestVersion())
+	require.Equal(t, atypes.RoadHeight(1), app.LastBlockHeight())
+	next := evmOnlyTestBlock(app, 2)
+	finalizeEVMOnlyTestBlock(t, app, next)
+	require.NoError(t, app.AwaitCommits())
+	require.NoError(t, store.Flush())
+	require.Equal(t, int64(2), storage.StateDB().LiveStateDB().Version())
+	found, err := store.GetBlockMetadata(t.Context(), 3)
+	require.NoError(t, err)
+	block := found.OrPanic("next road's EVM block")
+	require.Equal(t, next.Height, block.RoadHeight)
+	require.Equal(t, parent, block.ParentHash)
 }

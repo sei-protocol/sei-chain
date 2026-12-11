@@ -23,7 +23,7 @@ type AppHashData struct {
 
 	// The block height corresponding to this
 	// app hash.
-	blockHeight abevm.EvmHeight
+	roadHeight abevm.RoadHeight
 
 	// The hash of the block.
 	blockHash [32]byte
@@ -39,7 +39,7 @@ type AppHashData struct {
 	// produced by executing this block.
 	receiptHash ReceiptHash
 
-	// The app hash of block (blockHeight-1).
+	// The app hash of block (roadHeight-1).
 	// All 0s if this is the first block.
 	previousAppHash [32]byte
 
@@ -67,7 +67,7 @@ func NewAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
 	chainID abevm.ChainID,
 	// The block height corresponding to this app hash.
-	blockHeight abevm.EvmHeight,
+	roadHeight abevm.RoadHeight,
 	// The hash of the block.
 	blockHash [32]byte,
 	// The hash of the state lattice hash.
@@ -77,13 +77,13 @@ func NewAppHashData(
 	budHash BUDHash,
 	// The hash of the transaction receipts produced by executing this block.
 	receiptHash ReceiptHash,
-	// The app hash of block (blockHeight-1), or all 0s if this is the first block.
+	// The app hash of block (roadHeight-1), or all 0s if this is the first block.
 	previousAppHash [32]byte,
 ) *AppHashData {
 	ahd := &AppHashData{
 		version:         appHashVersion,
 		chainID:         chainID,
-		blockHeight:     blockHeight,
+		roadHeight:      roadHeight,
 		blockHash:       blockHash,
 		stateHash:       stateHash,
 		budHash:         budHash,
@@ -100,13 +100,13 @@ func NewZeroAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
 	chainID abevm.ChainID,
 	// The first block whose app hash is computed. Must be at least 1.
-	gigaActivationHeight abevm.EvmHeight,
+	gigaActivationHeight abevm.RoadHeight,
 ) *AppHashData {
 	return &AppHashData{
-		version:     appHashVersion,
-		chainID:     chainID,
-		blockHeight: gigaActivationHeight - 1,
-		zeroHash:    true,
+		version:    appHashVersion,
+		chainID:    chainID,
+		roadHeight: gigaActivationHeight - 1,
+		zeroHash:   true,
 	}
 }
 
@@ -117,14 +117,14 @@ func NewRestoreAnchorAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
 	chainID abevm.ChainID,
 	// The block height corresponding to this app hash.
-	blockHeight abevm.EvmHeight,
+	roadHeight abevm.RoadHeight,
 	// The app hash of the block.
 	appHash [32]byte,
 ) *AppHashData {
 	return &AppHashData{
 		version:       appHashVersion,
 		chainID:       chainID,
-		blockHeight:   blockHeight,
+		roadHeight:    roadHeight,
 		appHash:       appHash,
 		restoreAnchor: true,
 	}
@@ -146,8 +146,8 @@ func (ahd *AppHashData) ChainID() abevm.ChainID {
 }
 
 // BlockHeight returns the block height corresponding to this app hash.
-func (ahd *AppHashData) BlockHeight() abevm.EvmHeight {
-	return ahd.blockHeight
+func (ahd *AppHashData) BlockHeight() abevm.RoadHeight {
+	return ahd.roadHeight
 }
 
 // BlockHash returns the hash of the block.
@@ -171,7 +171,7 @@ func (ahd *AppHashData) ReceiptHash() ReceiptHash {
 	return ahd.receiptHash
 }
 
-// PreviousAppHash returns the app hash of block (blockHeight-1), or all 0s if this is the first block.
+// PreviousAppHash returns the app hash of block (roadHeight-1), or all 0s if this is the first block.
 func (ahd *AppHashData) PreviousAppHash() [32]byte {
 	return ahd.previousAppHash
 }

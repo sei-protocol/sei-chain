@@ -16,21 +16,21 @@ type AppHashBuilder interface {
 
 	// Reports the hash of the block.
 	//
-	// blockHeight must be one above the previous call's, except on the first call. Illegal input to this method
+	// roadHeight must be one above the previous call's, except on the first call. Illegal input to this method
 	// may not cause it to return an error immediately, since hash data may be ingested asynchronously. Illegal
 	// input will, however, eventually cause the app hash builder to shut down and start returning errors from all
 	// methods.
-	ReportBlockHash(ctx context.Context, blockHeight abevm.EvmHeight, blockHash common.Hash) error
+	ReportBlockHash(ctx context.Context, roadHeight abevm.RoadHeight, blockHash common.Hash) error
 
 	// Reports the state hash after executing the block, along with debugging hashes of the state's parts.
 	//
-	// blockHeight must be one above the previous call's, except on the first call. Illegal input to this method
+	// roadHeight must be one above the previous call's, except on the first call. Illegal input to this method
 	// may not cause it to return an error immediately, since hash data may be ingested asynchronously. Illegal
 	// input will, however, eventually cause the app hash builder to shut down and start returning errors from all
 	// methods.
 	ReportStateHash(
 		ctx context.Context,
-		blockHeight abevm.EvmHeight,
+		roadHeight abevm.RoadHeight,
 		stateHash [32]byte,
 		// Named hashes of the parts of the state, such as each flatKV database and module (see
 		// hashlog.FlatKVComponentHashes()). They exist for debugging only: they are written to the hash
@@ -41,27 +41,27 @@ type AppHashBuilder interface {
 
 	// Reports the BUD hash (Block Update Digest hash) of the block.
 	//
-	// blockHeight must be one above the previous call's, except on the first call. Illegal input to this method
+	// roadHeight must be one above the previous call's, except on the first call. Illegal input to this method
 	// may not cause it to return an error immediately, since hash data may be ingested asynchronously. Illegal
 	// input will, however, eventually cause the app hash builder to shut down and start returning errors from all
 	// methods.
-	ReportBUDHash(ctx context.Context, blockHeight abevm.EvmHeight, budHash [32]byte) error
+	ReportBUDHash(ctx context.Context, roadHeight abevm.RoadHeight, budHash [32]byte) error
 
 	// Reports the hash of the transaction receipts produced by executing the block.
 	//
-	// blockHeight must be one above the previous call's, except on the first call. Illegal input to this method
+	// roadHeight must be one above the previous call's, except on the first call. Illegal input to this method
 	// may not cause it to return an error immediately, since hash data may be ingested asynchronously. Illegal
 	// input will, however, eventually cause the app hash builder to shut down and start returning errors from all
 	// methods.
-	ReportReceiptHash(ctx context.Context, blockHeight abevm.EvmHeight, receiptHash apphash.ReceiptHash) error
+	ReportReceiptHash(ctx context.Context, roadHeight abevm.RoadHeight, receiptHash apphash.ReceiptHash) error
 
 	// Returns the app hash of the block, blocking until it is available. May be called before SetupComplete(). An
 	// available app hash never changes. Reading blocks in ascending order is cheap; reading them in random order is
 	// expensive.
 	//
-	// Errors if ctx is cancelled, if blockHeight is below the giga activation height or has been pruned, or once
+	// Errors if ctx is cancelled, if roadHeight is below the giga activation height or has been pruned, or once
 	// the builder stops.
-	GetAppHash(ctx context.Context, blockHeight abevm.EvmHeight) (*apphash.AppHashData, error)
+	GetAppHash(ctx context.Context, roadHeight abevm.RoadHeight) (*apphash.AppHashData, error)
 
 	// Fully processes all work submitted before the call.
 	Flush(ctx context.Context) error
@@ -69,24 +69,24 @@ type AppHashBuilder interface {
 	// Returns lowest and highest blocks whose app hashes are currently available.
 	Bounds() (
 		// The lowest block whose app hash is available. Valid only if ok.
-		lowest abevm.EvmHeight,
+		lowest abevm.RoadHeight,
 		// The highest block whose app hash is available. Valid only if ok.
-		highest abevm.EvmHeight,
+		highest abevm.RoadHeight,
 		// False if no app hash is available yet.
 		ok bool,
 		err error,
 	)
 
-	// Marks the end of startup. Afterwards, the app hash of every block through blockHeight is available.
+	// Marks the end of startup. Afterwards, the app hash of every block through roadHeight is available.
 	//
 	// Must be called once, after every call made during startup to the methods that report hashes (i.e. the
 	// Report*() methods), though some of them may never have been called. Afterwards, each Report*() method's next
-	// call must be for blockHeight+1. Errors if called again, or if an app hash at or below blockHeight cannot be
+	// call must be for roadHeight+1. Errors if called again, or if an app hash at or below roadHeight cannot be
 	// computed; either error shuts the builder down.
 	SetupComplete(
 		ctx context.Context,
 		// The height of the storage layer: the last block every store has applied.
-		blockHeight abevm.EvmHeight,
+		roadHeight abevm.RoadHeight,
 	) error
 
 	// Stores the app hash of every block whose inputs were all reported before the call, then stops the builder and

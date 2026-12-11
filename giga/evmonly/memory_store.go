@@ -44,18 +44,18 @@ type MemoryStore struct {
 	base StateReader
 
 	hasCurrentHeight bool
-	currentHeight    abevm.EvmHeight
-	committedHeights map[abevm.EvmHeight]struct{}
+	currentHeight    abevm.RoadHeight
+	committedHeights map[abevm.RoadHeight]struct{}
 
 	balances     map[common.Address]*memoryStoreValue[common.Hash]
 	nonces       map[common.Address]*memoryStoreValue[uint64]
 	code         map[common.Address]*memoryStoreValue[[]byte]
 	storage      map[memoryStoreStorageKey]*memoryStoreValue[common.Hash]
-	storageTouch map[common.Address]abevm.EvmHeight
+	storageTouch map[common.Address]abevm.RoadHeight
 }
 
 type memoryStoreValue[T any] struct {
-	height   abevm.EvmHeight
+	height   abevm.RoadHeight
 	value    T
 	delete   bool
 	previous *memoryStoreValue[T]
@@ -75,12 +75,12 @@ func NewMemoryStore(source StateReader) *MemoryStore {
 	}
 	return &MemoryStore{
 		base:             source,
-		committedHeights: map[abevm.EvmHeight]struct{}{},
+		committedHeights: map[abevm.RoadHeight]struct{}{},
 		balances:         map[common.Address]*memoryStoreValue[common.Hash]{},
 		nonces:           map[common.Address]*memoryStoreValue[uint64]{},
 		code:             map[common.Address]*memoryStoreValue[[]byte]{},
 		storage:          map[memoryStoreStorageKey]*memoryStoreValue[common.Hash]{},
-		storageTouch:     map[common.Address]abevm.EvmHeight{},
+		storageTouch:     map[common.Address]abevm.RoadHeight{},
 	}
 }
 
@@ -220,22 +220,22 @@ func (b *memoryStoreChangeSetBuilder) takeCodeValue(size int) []byte {
 }
 
 // CommitStateChanges commits a block's state changes. Non-EVM writes are rejected.
-func (s *MemoryStore) CommitStateChanges(blockNum abevm.EvmHeight, changes *StateChangeSet) error {
+func (s *MemoryStore) CommitStateChanges(roadHeight abevm.RoadHeight, changes *StateChangeSet) error {
 	if len(changes.Misc) != 0 {
 		return fmt.Errorf("memory store cannot hold the %d non-EVM writes of block %d",
-			len(changes.Misc), blockNum)
+			len(changes.Misc), roadHeight)
 	}
 	changesets, err := EncodeMemoryStoreChangeSet(*changes)
 	if err != nil {
-		return fmt.Errorf("encode block %d for the memory store: %w", blockNum, err)
+		return fmt.Errorf("encode block %d for the memory store: %w", roadHeight, err)
 	}
-	return s.commitChangeSets(blockNum, changesets)
+	return s.commitChangeSets(roadHeight, changesets)
 }
 
 // commitChangeSets commits a block's changesets in the memory store's key format.
-func (s *MemoryStore) commitChangeSets(blockNum abevm.EvmHeight, changesets []*proto.NamedChangeSet) error {
-	if blockNum > math.MaxInt64 {
-		return fmt.Errorf("memory store block number %d exceeds int64", blockNum)
+func (s *MemoryStore) commitChangeSets(roadHeight abevm.RoadHeight, changesets []*proto.NamedChangeSet) error {
+	if roadHeight > math.MaxInt64 {
+		return fmt.Errorf("memory store block number %d exceeds int64", roadHeight)
 	}
 
 	var counts memoryStorePairCounts
@@ -260,17 +260,17 @@ func (s *MemoryStore) commitChangeSets(blockNum abevm.EvmHeight, changesets []*p
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.hasCurrentHeight && blockNum <= s.currentHeight {
-		return fmt.Errorf("memory store block number %d is not after current height %d", blockNum, s.currentHeight)
+	if s.hasCurrentHeight && roadHeight <= s.currentHeight {
+		return fmt.Errorf("memory store block number %d is not after current height %d", roadHeight, s.currentHeight)
 	}
 	for _, named := range changesets {
 		for _, pair := range named.Changeset.Pairs {
-			s.applyPairLocked(blockNum, pair, &buffers)
+			s.applyPairLocked(roadHeight, pair, &buffers)
 		}
 	}
-	s.currentHeight = blockNum
+	s.currentHeight = roadHeight
 	s.hasCurrentHeight = true
-	s.committedHeights[blockNum] = struct{}{}
+	s.committedHeights[roadHeight] = struct{}{}
 	return nil
 }
 
@@ -315,7 +315,7 @@ func newMemoryStoreCommitBuffers(counts memoryStorePairCounts) memoryStoreCommit
 	}
 }
 
-func (s *MemoryStore) applyPairLocked(height abevm.EvmHeight, pair *proto.KVPair, buffers *memoryStoreCommitBuffers) {
+func (s *MemoryStore) applyPairLocked(height abevm.RoadHeight, pair *proto.KVPair, buffers *memoryStoreCommitBuffers) {
 	address := common.Address(pair.Key[1:memoryStoreAccountKeyLen])
 	switch pair.Key[0] {
 	case memoryStoreBalanceKey:
@@ -358,7 +358,7 @@ func (s *MemoryStore) applyPairLocked(height abevm.EvmHeight, pair *proto.KVPair
 	}
 }
 
-func (s *MemoryStore) touchStorageAccountLocked(height abevm.EvmHeight, address common.Address) {
+func (s *MemoryStore) touchStorageAccountLocked(height abevm.RoadHeight, address common.Address) {
 	if _, touched := s.storageTouch[address]; !touched {
 		s.storageTouch[address] = height
 	}
@@ -366,7 +366,7 @@ func (s *MemoryStore) touchStorageAccountLocked(height abevm.EvmHeight, address 
 
 func (s *MemoryStore) OpenView() gigatypes.StateView {
 	s.mu.RLock()
-	height := abevm.EvmHeight(0)
+	height := abevm.RoadHeight(0)
 	if s.hasCurrentHeight {
 		height = s.currentHeight
 	}
@@ -374,14 +374,14 @@ func (s *MemoryStore) OpenView() gigatypes.StateView {
 	return &memoryStoreSnapshot{store: s, height: height}
 }
 
-func (s *MemoryStore) OpenViewAt(blockNum abevm.EvmHeight) (gigatypes.StateView, bool) {
+func (s *MemoryStore) OpenViewAt(roadHeight abevm.RoadHeight) (gigatypes.StateView, bool) {
 	s.mu.RLock()
-	_, ok := s.committedHeights[blockNum]
+	_, ok := s.committedHeights[roadHeight]
 	s.mu.RUnlock()
 	if !ok {
 		return nil, false
 	}
-	return &memoryStoreSnapshot{store: s, height: blockNum}, true
+	return &memoryStoreSnapshot{store: s, height: roadHeight}, true
 }
 
 // RegisterHashListener reports that this store hashes nothing. It keeps state in maps rather than
@@ -395,7 +395,7 @@ func (s *MemoryStore) Close() error { return nil }
 
 type memoryStoreSnapshot struct {
 	store  *MemoryStore
-	height abevm.EvmHeight
+	height abevm.RoadHeight
 	closed atomic.Bool
 }
 
@@ -501,9 +501,13 @@ func (s *memoryStoreSnapshot) ReadAccount(address gigatypes.Address) (gigatypes.
 	}, true
 }
 
-func (s *memoryStoreSnapshot) GetBlockHeight() int64 {
+func (s *memoryStoreSnapshot) RoadHeight() abevm.RoadHeight {
 	s.requireOpen()
-	return int64(s.height) //nolint:gosec // Committed heights fit signed storage versions.
+	return s.height
+}
+
+func (s *memoryStoreSnapshot) GetBlockHeight() int64 {
+	return int64(s.RoadHeight()) //nolint:gosec // Committed heights fit signed storage versions.
 }
 
 func (s *memoryStoreSnapshot) Get(module string, key []byte) ([]byte, bool) {
@@ -598,7 +602,7 @@ func (s *memoryStoreSnapshot) requireOpen() {
 	}
 }
 
-func latestMemoryStoreValue[T any](value *memoryStoreValue[T], height abevm.EvmHeight) (*memoryStoreValue[T], bool) {
+func latestMemoryStoreValue[T any](value *memoryStoreValue[T], height abevm.RoadHeight) (*memoryStoreValue[T], bool) {
 	for value != nil && value.height > height {
 		value = value.previous
 	}

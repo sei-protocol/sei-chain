@@ -10,7 +10,7 @@ type readOnlyTestStore struct {
 	*MemoryStore
 }
 
-func (*readOnlyTestStore) CommitStateChanges(abevm.EvmHeight, *gigatypes.StateChangeSet) error {
+func (*readOnlyTestStore) CommitStateChanges(abevm.RoadHeight, *gigatypes.StateChangeSet) error {
 	return nil
 }
 

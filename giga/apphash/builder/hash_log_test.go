@@ -39,21 +39,21 @@ func openHashLoggingBuilder(t *testing.T, dir string) *StandardAppHashBuilder {
 	return b
 }
 
-// testComponentHashes returns the debugging hashes tests report with the state hash of blockHeight.
-func testComponentHashes(blockHeight abevm.EvmHeight) map[string][]byte {
-	return map[string][]byte{hashlog.FlatKVDBHashPrefix + "storage": {byte(blockHeight)}}
+// testComponentHashes returns the debugging hashes tests report with the state hash of roadHeight.
+func testComponentHashes(roadHeight abevm.RoadHeight) map[string][]byte {
+	return map[string][]byte{hashlog.FlatKVDBHashPrefix + "storage": {byte(roadHeight)}}
 }
 
-// reportLoggedBlock reports every input for blockHeight, with testComponentHashes() alongside the state hash. The
+// reportLoggedBlock reports every input for roadHeight, with testComponentHashes() alongside the state hash. The
 // BUD hash is reported with budHashSalt.
-func reportLoggedBlock(t *testing.T, b AppHashBuilder, blockHeight abevm.EvmHeight, budHashSalt byte) {
+func reportLoggedBlock(t *testing.T, b AppHashBuilder, roadHeight abevm.RoadHeight, budHashSalt byte) {
 	t.Helper()
 	ctx := context.Background()
-	stateHash := inputValue(stateHashInput, blockHeight, 0)
-	require.NoError(t, b.ReportStateHash(ctx, blockHeight, stateHash, testComponentHashes(blockHeight)))
-	reportInput(t, b, blockHashInput, blockHeight, 0)
-	reportInput(t, b, receiptHashInput, blockHeight, 0)
-	reportInput(t, b, budHashInput, blockHeight, budHashSalt)
+	stateHash := inputValue(stateHashInput, roadHeight, 0)
+	require.NoError(t, b.ReportStateHash(ctx, roadHeight, stateHash, testComponentHashes(roadHeight)))
+	reportInput(t, b, blockHashInput, roadHeight, 0)
+	reportInput(t, b, receiptHashInput, roadHeight, 0)
+	reportInput(t, b, budHashInput, roadHeight, budHashSalt)
 }
 
 // loggedRow returns the hash log row the builder writes for record when componentHashes was reported with it.
@@ -86,7 +86,7 @@ func TestHashLogRecordsEachAppHashBuilt(t *testing.T) {
 	dir := t.TempDir()
 	b := openHashLoggingBuilder(t, dir)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
-	for height := abevm.EvmHeight(1); height <= 3; height++ {
+	for height := abevm.RoadHeight(1); height <= 3; height++ {
 		reportLoggedBlock(t, b, height, 0)
 	}
 	awaitAppHashes(t, b, 1, 3)
@@ -124,14 +124,14 @@ func TestFlushWritesTheHashLogWithoutClosing(t *testing.T) {
 	dir := t.TempDir()
 	b := openHashLoggingBuilder(t, dir)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
-	for height := abevm.EvmHeight(1); height <= 3; height++ {
+	for height := abevm.RoadHeight(1); height <= 3; height++ {
 		reportLoggedBlock(t, b, height, 0)
 	}
 	require.NoError(t, b.Flush(t.Context()))
 	_, highest, ok, err := b.Bounds()
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, abevm.EvmHeight(3), highest)
+	require.Equal(t, abevm.RoadHeight(3), highest)
 
 	for _, record := range expectedChain(1, 1, 3) {
 		requireLoggedRow(t, dir, record)

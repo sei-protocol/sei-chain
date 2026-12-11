@@ -22,7 +22,7 @@ type Budlet struct {
 	previousValue []byte
 
 	// The inclusive lower bound of the heights at which this budlet proves the key held previousValue.
-	notModifiedSince abevm.EvmHeight
+	notModifiedSince abevm.RoadHeight
 }
 
 // NewBudlet returns the budlet for one key a block modified, or an error if a parameter is out of bounds.
@@ -38,7 +38,7 @@ func NewBudlet(
 	previousValue []byte,
 	// The inclusive lower bound of the heights at which this budlet proves the key held previousValue. Must be
 	// below the block's height.
-	notModifiedSince abevm.EvmHeight,
+	notModifiedSince abevm.RoadHeight,
 ) (*Budlet, error) {
 	budlet := &Budlet{key: key, value: value, previousValue: previousValue, notModifiedSince: notModifiedSince}
 	if err := budlet.validate(); err != nil {
@@ -82,7 +82,7 @@ func (b *Budlet) PreviousValue() []byte {
 
 // NotModifiedSince returns the inclusive lower bound of the heights at which the budlet proves the key held
 // PreviousValue().
-func (b *Budlet) NotModifiedSince() abevm.EvmHeight {
+func (b *Budlet) NotModifiedSince() abevm.RoadHeight {
 	return b.notModifiedSince
 }
 
@@ -142,7 +142,7 @@ func readBudlet(
 	if len(data) < 8 {
 		return nil, nil, fmt.Errorf("serialized budlet ends before its not-modified-since height")
 	}
-	notModifiedSince := abevm.EvmHeight(binary.BigEndian.Uint64(data))
+	notModifiedSince := abevm.RoadHeight(binary.BigEndian.Uint64(data))
 	rest := data[8:]
 
 	budlet, err := NewBudlet(key, value, previousValue, notModifiedSince)

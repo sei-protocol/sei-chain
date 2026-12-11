@@ -15,7 +15,7 @@ import (
 
 // A receipt hash reported by a ReceiptHasher.
 type reportedReceiptHash struct {
-	blockHeight abevm.EvmHeight
+	roadHeight  abevm.RoadHeight
 	receiptHash apphash.ReceiptHash
 }
 
@@ -23,10 +23,10 @@ type reportedReceiptHash struct {
 // capacity of them.
 func recordReports(
 	capacity int,
-) (func(context.Context, abevm.EvmHeight, apphash.ReceiptHash) error, <-chan reportedReceiptHash) {
+) (func(context.Context, abevm.RoadHeight, apphash.ReceiptHash) error, <-chan reportedReceiptHash) {
 	reported := make(chan reportedReceiptHash, capacity)
-	report := func(_ context.Context, blockHeight abevm.EvmHeight, receiptHash apphash.ReceiptHash) error {
-		reported <- reportedReceiptHash{blockHeight: blockHeight, receiptHash: receiptHash}
+	report := func(_ context.Context, roadHeight abevm.RoadHeight, receiptHash apphash.ReceiptHash) error {
+		reported <- reportedReceiptHash{roadHeight: roadHeight, receiptHash: receiptHash}
 		return nil
 	}
 	return report, reported
@@ -36,7 +36,7 @@ func recordReports(
 func newReceiptHasher(
 	t *testing.T,
 	bufferSize int,
-	report func(context.Context, abevm.EvmHeight, apphash.ReceiptHash) error,
+	report func(context.Context, abevm.RoadHeight, apphash.ReceiptHash) error,
 ) *ReceiptHasher {
 	t.Helper()
 	config := DefaultReceiptHasherConfig()
@@ -52,15 +52,15 @@ func TestReceiptHasherReportsEveryBlockInOrderBeforeClosing(t *testing.T) {
 
 	blocks := [][]*ethtypes.Receipt{specReceipts()[:1], nil, specReceipts()}
 	for i, receipts := range blocks {
-		blockHeight := abevm.EvmHeight(10 + i) //nolint:gosec // small test heights
-		require.NoError(t, hasher.Submit(t.Context(), blockHeight, receipts))
+		roadHeight := abevm.RoadHeight(10 + i) //nolint:gosec // small test heights
+		require.NoError(t, hasher.Submit(t.Context(), roadHeight, receipts))
 	}
 	require.NoError(t, hasher.Close())
 
 	require.Len(t, reported, len(blocks))
 	for i, receipts := range blocks {
-		blockHeight := abevm.EvmHeight(10 + i) //nolint:gosec // small test heights
-		want := reportedReceiptHash{blockHeight: blockHeight, receiptHash: receiptHashOf(t, receipts)}
+		roadHeight := abevm.RoadHeight(10 + i) //nolint:gosec // small test heights
+		want := reportedReceiptHash{roadHeight: roadHeight, receiptHash: receiptHashOf(t, receipts)}
 		require.Equal(t, want, <-reported)
 	}
 }
@@ -78,7 +78,7 @@ func TestReceiptHasherStopsOnReceiptsItCannotHash(t *testing.T) {
 
 func TestReceiptHasherStopsWhenAReportFails(t *testing.T) {
 	reportErr := errors.New("builder stopped")
-	hasher := newReceiptHasher(t, 1, func(context.Context, abevm.EvmHeight, apphash.ReceiptHash) error {
+	hasher := newReceiptHasher(t, 1, func(context.Context, abevm.RoadHeight, apphash.ReceiptHash) error {
 		return reportErr
 	})
 
@@ -93,7 +93,7 @@ func TestReceiptHasherStopsWhenAReportFails(t *testing.T) {
 func TestReceiptHasherSubmitGivesUpWhenItsContextIsDone(t *testing.T) {
 	release := make(chan struct{})
 	reporting := make(chan struct{}, 1)
-	hasher := newReceiptHasher(t, 1, func(context.Context, abevm.EvmHeight, apphash.ReceiptHash) error {
+	hasher := newReceiptHasher(t, 1, func(context.Context, abevm.RoadHeight, apphash.ReceiptHash) error {
 		reporting <- struct{}{}
 		<-release
 		return nil

@@ -23,14 +23,14 @@ type HashVault interface {
 	// whose hashes are all zeros, is known without being stored, and is the lowest until pruning removes the record
 	// of the giga activation height. Not safe for concurrent use with any other method, except those of
 	// controllertypes.PrunableStore.
-	Bounds() (lowest abevm.EvmHeight, highest abevm.EvmHeight, err error)
+	Bounds() (lowest abevm.RoadHeight, highest abevm.RoadHeight, err error)
 
 	// Returns an iterator over the records of the known blocks from start through end, inclusive.
 	//
 	// Errors unless start and end are within Bounds(). Not safe for concurrent use with any other method, except
 	// those of controllertypes.PrunableStore. The returned iterator may be used from any goroutine, and later calls
 	// on the vault do not change what it returns. It must be closed before Close().
-	Iterator(start abevm.EvmHeight, end abevm.EvmHeight) (apphash.AppHashIterator, error)
+	Iterator(start abevm.RoadHeight, end abevm.RoadHeight) (apphash.AppHashIterator, error)
 
 	// Releases the vault's resources. Safe to call more than once. Not safe for concurrent use with any other
 	// method, except those of controllertypes.PrunableStore.

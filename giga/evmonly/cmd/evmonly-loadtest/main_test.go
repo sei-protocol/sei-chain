@@ -43,7 +43,7 @@ type readOnlyGeneratedStore struct {
 	*evmonly.MemoryStore
 }
 
-func (*readOnlyGeneratedStore) CommitStateChanges(abevm.EvmHeight, *gigatypes.StateChangeSet) error {
+func (*readOnlyGeneratedStore) CommitStateChanges(abevm.RoadHeight, *gigatypes.StateChangeSet) error {
 	return nil
 }
 

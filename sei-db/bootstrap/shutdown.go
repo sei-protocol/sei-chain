@@ -87,9 +87,17 @@ func (m *GigaStorageManager) verifyStoreAlignment(height uint64) error {
 		}
 	}
 	if m.receiptDB != nil {
-		head := uint64(m.receiptDB.LatestVersion()) //nolint:gosec // heights are never negative
-		if !standsAtHeight(head) {
-			return fmt.Errorf("the receipt store stands at block %d", head)
+		head := m.receiptDB.LatestVersion()
+		block, err := m.receiptDB.GetBlockMetadata(context.Background(), head)
+		if err != nil {
+			return fmt.Errorf("read receipt head %d: %w", head, err)
+		}
+		if metadata, ok := block.Get(); ok {
+			if metadata.MoreInRoadBlock || uint64(metadata.RoadHeight) != height {
+				return fmt.Errorf("the receipt store stands at block %d (EVM height %d), expected the final chunk of RoadBlock %d", metadata.RoadHeight, head, height)
+			}
+		} else if !standsAtHeight(uint64(head)) {
+			return fmt.Errorf("the receipt store stands at block %d without RoadBlock metadata", head)
 		}
 	}
 	_, vaultHead, vaultPresent, err := m.appHashBuilder.Bounds()

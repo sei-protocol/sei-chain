@@ -76,7 +76,7 @@ func deserializeRestoreAnchor(data []byte) (*apphash.AppHashData, error) {
 	}
 	return apphash.NewRestoreAnchorAppHashData(
 		abevm.ChainID(binary.BigEndian.Uint64(data[restoreAnchorChainIDOffset:restoreAnchorBlockHeightOffset])),
-		abevm.EvmHeight(binary.BigEndian.Uint64(data[restoreAnchorBlockHeightOffset:restoreAnchorAppHashOffset])),
+		abevm.RoadHeight(binary.BigEndian.Uint64(data[restoreAnchorBlockHeightOffset:restoreAnchorAppHashOffset])),
 		[32]byte(data[restoreAnchorAppHashOffset:restoreAnchorRecordSize]),
 	), nil
 }

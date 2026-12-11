@@ -75,6 +75,19 @@ func (e *Executor) runBlockStart(block BlockContext, source StateReader, replay 
 	return changes, nil
 }
 
+// parentHashChanges records an EVM chunk's parent in the history contract.
+func (e *Executor) parentHashChanges(block BlockContext, source StateReader) (StateChangeSet, error) {
+	stateDB := e.acquireStateDB(source)
+	defer e.releaseStateDB(stateDB)
+	if err := e.storeParentHash(block, stateDB); err != nil {
+		return StateChangeSet{}, err
+	}
+	stateDB.Finalise(params.Rules{IsEIP158: true})
+	var changes StateChangeSet
+	stateDB.ChangeSetInto(&changes)
+	return changes, nil
+}
+
 // storeParentHash makes the EIP-2935 system call that records block's parent hash. It does
 // nothing before Prague or when block.ParentHash is zero, which marks a block without a parent.
 func (e *Executor) storeParentHash(block BlockContext, stateDB *nativeStateDB) error {

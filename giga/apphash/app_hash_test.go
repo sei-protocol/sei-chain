@@ -59,7 +59,7 @@ func TestConstructorAndGetters(t *testing.T) {
 
 	require.Equal(t, uint8(1), ahd.Version())
 	require.Equal(t, abevm.ChainID(0x1112131415161718), ahd.ChainID())
-	require.Equal(t, abevm.EvmHeight(0x0102030405060708), ahd.BlockHeight())
+	require.Equal(t, abevm.RoadHeight(0x0102030405060708), ahd.BlockHeight())
 	require.Equal(t, filledHash(0xa1), ahd.BlockHash())
 	require.Equal(t, filledHash(0xb2), ahd.StateHash())
 	require.Equal(t, BUDHash(filledHash(0xc3)), ahd.BUDHash())
@@ -120,7 +120,7 @@ func TestEveryFieldAffectsHash(t *testing.T) {
 	variants := map[string]*AppHashData{
 		"chainID": NewAppHashData(0, 0x0102030405060708, filledHash(0xa1), filledHash(0xb2), filledHash(0xc3),
 			filledHash(0xd4), filledHash(0xe5)),
-		"blockHeight": NewAppHashData(0x1112131415161718, 0, filledHash(0xa1), filledHash(0xb2),
+		"roadHeight": NewAppHashData(0x1112131415161718, 0, filledHash(0xa1), filledHash(0xb2),
 			filledHash(0xc3), filledHash(0xd4), filledHash(0xe5)),
 		"blockHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, other, filledHash(0xb2),
 			filledHash(0xc3), filledHash(0xd4), filledHash(0xe5)),
@@ -175,7 +175,7 @@ func TestZeroAppHashData(t *testing.T) {
 
 	require.Equal(t, uint8(1), ahd.Version())
 	require.Equal(t, abevm.ChainID(0x1112131415161718), ahd.ChainID())
-	require.Equal(t, abevm.EvmHeight(4), ahd.BlockHeight())
+	require.Equal(t, abevm.RoadHeight(4), ahd.BlockHeight())
 	require.Equal(t, [32]byte{}, ahd.BlockHash())
 	require.Equal(t, [32]byte{}, ahd.StateHash())
 	require.Equal(t, BUDHash{}, ahd.BUDHash())
@@ -195,7 +195,7 @@ func TestRestoreAnchorAppHashData(t *testing.T) {
 	require.True(t, ahd.IsRestoreAnchor())
 	require.Equal(t, uint8(1), ahd.Version())
 	require.Equal(t, abevm.ChainID(0x1112131415161718), ahd.ChainID())
-	require.Equal(t, abevm.EvmHeight(42), ahd.BlockHeight())
+	require.Equal(t, abevm.RoadHeight(42), ahd.BlockHeight())
 	require.Equal(t, appHash, ahd.AppHash())
 	require.Equal(t, [32]byte{}, ahd.BlockHash())
 	require.Equal(t, [32]byte{}, ahd.StateHash())

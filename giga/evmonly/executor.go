@@ -295,7 +295,7 @@ func (e *Executor) ExecutePreparedBlock(ctx context.Context, req PreparedBlock) 
 	if err := validateBlockContext(e.chainConfig(req.Context), req.Context); err != nil {
 		return nil, err
 	}
-	result, err := e.executePreparedBlockWithStore(ctx, req)
+	result, err := e.executePreparedBlockWithStore(ctx, req, false)
 	if err != nil {
 		return nil, err
 	}

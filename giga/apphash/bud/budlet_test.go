@@ -26,7 +26,7 @@ func randomBudlets(t *testing.T, rng *rand.Rand, count int) []*Budlet {
 		}
 		seen[string(key)] = true
 
-		notModifiedSince := abevm.EvmHeight(rng.Uint64() >> rng.Intn(64))
+		notModifiedSince := abevm.RoadHeight(rng.Uint64() >> rng.Intn(64))
 		budlet, err := NewBudlet(key, randomBudletValue(rng), randomBudletValue(rng), notModifiedSince)
 		require.NoError(t, err)
 		budlets = append(budlets, budlet)
@@ -45,7 +45,7 @@ func randomBudletValue(rng *rand.Rand) []byte {
 }
 
 // newTestBudlet returns NewBudlet(), failing the test on an error.
-func newTestBudlet(t *testing.T, key string, value []byte, previousValue []byte, notModifiedSince abevm.EvmHeight) *Budlet {
+func newTestBudlet(t *testing.T, key string, value []byte, previousValue []byte, notModifiedSince abevm.RoadHeight) *Budlet {
 	t.Helper()
 
 	budlet, err := NewBudlet([]byte(key), value, previousValue, notModifiedSince)

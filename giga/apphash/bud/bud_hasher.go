@@ -14,7 +14,7 @@ type BUDHasher interface {
 	Submit(
 		ctx context.Context,
 		// The height of the block the mutations belong to.
-		blockHeight abevm.EvmHeight,
+		roadHeight abevm.RoadHeight,
 		// The block's mutations, one per key the block writes, in any order. Retained along with the bytes they
 		// reference, so neither may be modified after the call.
 		mutations []mutation.Mutation,

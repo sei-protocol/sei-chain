@@ -12,7 +12,7 @@ import (
 
 // Metadata v1 uses fixed-width fields, with all integers in big-endian order:
 // [version:1][height:8][timestamp:8][parentHash:32][baseFee:32]
-// [gasLimit:8][gasUsed:8][logsBloom:256][roadHeight:8][hash:32].
+// [gasLimit:8][gasUsed:8][logsBloom:256][roadHeight:8][hash:32][moreInRoadBlock:1].
 const (
 	blockMetadataVersion          byte = 1
 	blockMetadataHeightOffset          = 1
@@ -24,7 +24,8 @@ const (
 	blockMetadataLogsBloomOffset       = blockMetadataGasUsedOffset + 8
 	blockMetadataRoadHeightOffset      = blockMetadataLogsBloomOffset + ethtypes.BloomByteLength
 	blockMetadataHashOffset            = blockMetadataRoadHeightOffset + 8
-	blockMetadataLen                   = blockMetadataHashOffset + common.HashLength
+	blockMetadataLen                   = blockMetadataMoreOffset + 1
+	blockMetadataMoreOffset            = blockMetadataHashOffset + common.HashLength
 )
 
 // MarshalBinary encodes a block's metadata, including its full-precision timestamp.
@@ -44,6 +45,9 @@ func (b BlockMetadata) MarshalBinary() ([]byte, error) {
 	copy(raw[blockMetadataLogsBloomOffset:], b.LogsBloom[:])
 	binary.BigEndian.PutUint64(raw[blockMetadataRoadHeightOffset:], uint64(b.RoadHeight))
 	copy(raw[blockMetadataHashOffset:], b.Hash[:])
+	if b.MoreInRoadBlock {
+		raw[blockMetadataMoreOffset] = 1
+	}
 	return raw, nil
 }
 
@@ -64,7 +68,14 @@ func DecodeBlockMetadata(raw []byte) (BlockMetadata, error) {
 	block.GasUsed = binary.BigEndian.Uint64(raw[blockMetadataGasUsedOffset:])
 	copy(block.LogsBloom[:], raw[blockMetadataLogsBloomOffset:blockMetadataRoadHeightOffset])
 	block.RoadHeight = types.RoadHeight(binary.BigEndian.Uint64(raw[blockMetadataRoadHeightOffset:]))
-	copy(block.Hash[:], raw[blockMetadataHashOffset:])
+	copy(block.Hash[:], raw[blockMetadataHashOffset:blockMetadataMoreOffset])
+	switch raw[blockMetadataMoreOffset] {
+	case 0:
+	case 1:
+		block.MoreInRoadBlock = true
+	default:
+		return BlockMetadata{}, fmt.Errorf("invalid EVM block metadata continuation flag %d", raw[blockMetadataMoreOffset])
+	}
 	if err := block.Validate(); err != nil {
 		return BlockMetadata{}, err
 	}

@@ -64,7 +64,7 @@ func (w *blockStoreWriter) nextHeight() (int64, bool) {
 }
 
 // writeBlock persists a block with its QC after finalizing prior blocks.
-func (w *blockStoreWriter) writeBlock(number int64, payload [][]byte) error {
+func (w *blockStoreWriter) writeBlock(number uint64, payload [][]byte) error {
 	w.phases.SetPhase("encode_block")
 	block, err := w.buildBlock(payload)
 	if err != nil {
@@ -72,7 +72,7 @@ func (w *blockStoreWriter) writeBlock(number int64, payload [][]byte) error {
 	}
 	pending := append(w.pending, block)
 	if len(pending) == w.config.LaneBlocksPerSuperblock {
-		height := autobahn.RoadHeight((number-1)/int64(w.config.LaneBlocksPerSuperblock) + 1) //nolint:gosec // generated heights are positive
+		height := autobahn.RoadHeight((number-1)/uint64(w.config.LaneBlocksPerSuperblock) + 1) //nolint:gosec // The lane count is validated positive.
 		if err := w.writeSuperBlock(height, pending); err != nil {
 			return err
 		}

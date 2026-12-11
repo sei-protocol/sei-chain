@@ -30,7 +30,7 @@ type hashVaultIterator struct {
 
 // Wraps inner, which iterates over serialized records indexed by block height. Errors, closing inner, unless the
 // first record inner yields is for block start.
-func newHashVaultIterator(inner seiwal.Iterator[[]byte], start abevm.EvmHeight) (*hashVaultIterator, error) {
+func newHashVaultIterator(inner seiwal.Iterator[[]byte], start abevm.RoadHeight) (*hashVaultIterator, error) {
 	it := &hashVaultIterator{inner: inner}
 	it.closed = utils.MustClose(it, "hash vault iterator")
 	first, err := it.readFirst(start)
@@ -54,7 +54,7 @@ func (it *hashVaultIterator) Prepend(record *apphash.AppHashData) {
 }
 
 // Reads the first record from inner, which must be for block start.
-func (it *hashVaultIterator) readFirst(start abevm.EvmHeight) (*apphash.AppHashData, error) {
+func (it *hashVaultIterator) readFirst(start abevm.RoadHeight) (*apphash.AppHashData, error) {
 	ok, err := it.read()
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the hash vault record of block %d: %w", start, err)
@@ -100,7 +100,7 @@ func (it *hashVaultIterator) read() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("failed to decode hash vault record at block %d: %w", index, err)
 	}
-	if record.BlockHeight() != abevm.EvmHeight(index) {
+	if record.BlockHeight() != abevm.RoadHeight(index) {
 		return false, fmt.Errorf("hash vault record stored at block %d is for block %d",
 			index, record.BlockHeight())
 	}

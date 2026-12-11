@@ -188,22 +188,27 @@ func (o CanonicalOrder) Run() []EvmTx {
 // Chunk partitions the canonical sequence into contiguous chunks by declared gas limit.
 // A transaction that exceeds GasLimit occupies its own chunk. An empty sequence yields one empty chunk.
 func (o CanonicalOrder) Chunk() [][]EvmTx {
-	txs := o.Run()
+	return ChunkTxs(o.Run(), o.GasLimit)
+}
+
+// ChunkTxs splits transactions in their supplied order by declared gas limit.
+// Oversized transactions occupy singleton chunks. An empty sequence yields one empty chunk.
+func ChunkTxs(txs []EvmTx, gasLimit uint64) [][]EvmTx {
 	if len(txs) == 0 {
 		return [][]EvmTx{txs}
 	}
 
 	var chunks [][]EvmTx
-	start, remaining := 0, o.GasLimit
+	start, remaining := 0, gasLimit
 	for i, tx := range txs {
 		gas := tx.Gas()
 		if gas > remaining && start < i {
 			chunks = append(chunks, txs[start:i:i])
-			start, remaining = i, o.GasLimit
+			start, remaining = i, gasLimit
 		}
-		if gas > o.GasLimit {
+		if gas > gasLimit {
 			chunks = append(chunks, txs[i:i+1:i+1])
-			start, remaining = i+1, o.GasLimit
+			start, remaining = i+1, gasLimit
 			continue
 		}
 		remaining -= gas

@@ -25,7 +25,7 @@ type StandardHashVault struct {
 	chainID abevm.ChainID
 
 	// The first block whose app hash is computed.
-	gigaActivationHeight abevm.EvmHeight
+	gigaActivationHeight abevm.RoadHeight
 
 	// The highest block height the vault knows. Advanced by Append().
 	head atomic.Uint64
@@ -40,7 +40,7 @@ func NewStandardHashVault(
 	chainID abevm.ChainID,
 	// The first block whose app hash is computed. The vault knows block gigaActivationHeight-1, whose hashes are
 	// all zeros, without storing it.
-	gigaActivationHeight abevm.EvmHeight,
+	gigaActivationHeight abevm.RoadHeight,
 ) (*StandardHashVault, error) {
 	start := time.Now()
 	logger.Info("Opening the hash vault")
@@ -73,8 +73,8 @@ func GetBounds(
 	// Configures the vault's WAL.
 	config seiwal.Config,
 	// The first block whose app hash is computed.
-	gigaActivationHeight abevm.EvmHeight,
-) (lowest abevm.EvmHeight, highest abevm.EvmHeight, err error) {
+	gigaActivationHeight abevm.RoadHeight,
+) (lowest abevm.RoadHeight, highest abevm.RoadHeight, err error) {
 	if gigaActivationHeight == 0 {
 		return 0, 0, fmt.Errorf("giga activation height must be at least 1")
 	}
@@ -82,7 +82,7 @@ func GetBounds(
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to read the hash vault range in %q: %w", config.Path, err)
 	}
-	lowest, highest = knownRange(stored, abevm.EvmHeight(storedLowest), abevm.EvmHeight(storedHighest), gigaActivationHeight)
+	lowest, highest = knownRange(stored, abevm.RoadHeight(storedLowest), abevm.RoadHeight(storedHighest), gigaActivationHeight)
 	return lowest, highest, nil
 }
 
@@ -93,12 +93,12 @@ func knownRange(
 	// Whether any record is stored.
 	stored bool,
 	// The lowest stored block height. Read only if stored.
-	storedLowest abevm.EvmHeight,
+	storedLowest abevm.RoadHeight,
 	// The highest stored block height. Read only if stored.
-	storedHighest abevm.EvmHeight,
+	storedHighest abevm.RoadHeight,
 	// The first block whose app hash is computed.
-	gigaActivationHeight abevm.EvmHeight,
-) (lowest abevm.EvmHeight, highest abevm.EvmHeight) {
+	gigaActivationHeight abevm.RoadHeight,
+) (lowest abevm.RoadHeight, highest abevm.RoadHeight) {
 	zeroHashHeight := gigaActivationHeight - 1
 	if !stored {
 		return zeroHashHeight, zeroHashHeight
@@ -155,16 +155,16 @@ func (v *StandardHashVault) checkRestoreAnchors(records []*apphash.AppHashData) 
 	return nil
 }
 
-func (v *StandardHashVault) Bounds() (abevm.EvmHeight, abevm.EvmHeight, error) {
+func (v *StandardHashVault) Bounds() (abevm.RoadHeight, abevm.RoadHeight, error) {
 	stored, storedLowest, storedHighest, err := v.wal.Bounds()
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to read hash vault bounds: %w", err)
 	}
-	lowest, highest := knownRange(stored, abevm.EvmHeight(storedLowest), abevm.EvmHeight(storedHighest), v.gigaActivationHeight)
+	lowest, highest := knownRange(stored, abevm.RoadHeight(storedLowest), abevm.RoadHeight(storedHighest), v.gigaActivationHeight)
 	return lowest, highest, nil
 }
 
-func (v *StandardHashVault) Iterator(start abevm.EvmHeight, end abevm.EvmHeight) (apphash.AppHashIterator, error) {
+func (v *StandardHashVault) Iterator(start abevm.RoadHeight, end abevm.RoadHeight) (apphash.AppHashIterator, error) {
 	if start == v.gigaActivationHeight-1 {
 		it, err := v.zeroHashIterator(end)
 		if err != nil {
@@ -180,7 +180,7 @@ func (v *StandardHashVault) Iterator(start abevm.EvmHeight, end abevm.EvmHeight)
 }
 
 // Returns an iterator over the record of block gigaActivationHeight-1 followed by the stored records through end.
-func (v *StandardHashVault) zeroHashIterator(end abevm.EvmHeight) (*hashVaultIterator, error) {
+func (v *StandardHashVault) zeroHashIterator(end abevm.RoadHeight) (*hashVaultIterator, error) {
 	zeroHash := apphash.NewZeroAppHashData(v.chainID, v.gigaActivationHeight)
 	if end == zeroHash.BlockHeight() {
 		lowest, _, err := v.Bounds()
@@ -201,7 +201,7 @@ func (v *StandardHashVault) zeroHashIterator(end abevm.EvmHeight) (*hashVaultIte
 }
 
 // Returns an iterator over the stored records from start through end. Errors unless a record is stored at start.
-func (v *StandardHashVault) storedRecordIterator(start abevm.EvmHeight, end abevm.EvmHeight) (*hashVaultIterator, error) {
+func (v *StandardHashVault) storedRecordIterator(start abevm.RoadHeight, end abevm.RoadHeight) (*hashVaultIterator, error) {
 	inner, err := v.wal.Iterator(uint64(start), uint64(end))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open WAL iterator: %w", err)

@@ -299,9 +299,9 @@ type flatKVStateDB struct {
 
 func (s flatKVStateDB) OpenView() gigatypes.StateView { return stateview.New(s.CommitStore.OpenView()) }
 
-func (flatKVStateDB) OpenViewAt(abevm.EvmHeight) (gigatypes.StateView, bool) { return nil, false }
+func (flatKVStateDB) OpenViewAt(abevm.RoadHeight) (gigatypes.StateView, bool) { return nil, false }
 
-func (s flatKVStateDB) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
+func (s flatKVStateDB) CommitStateChanges(blockNum abevm.RoadHeight, changes *gigatypes.StateChangeSet) error {
 	prior := s.OpenView()
 	mutations, err := flatkv.MutationsFromStateChangeSet(changes, uint64(blockNum), prior, s.cfg)
 	prior.Close()

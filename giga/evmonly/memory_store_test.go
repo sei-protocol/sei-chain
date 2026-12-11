@@ -134,7 +134,7 @@ func TestMemoryStoreRejectsInvalidCommits(t *testing.T) {
 	store := NewMemoryStore(NewMemoryState())
 	require.NoError(t, store.CommitStateChanges(1, &StateChangeSet{}))
 	require.ErrorContains(t, store.CommitStateChanges(1, &StateChangeSet{}), "not after current height")
-	require.ErrorContains(t, store.CommitStateChanges(abevm.EvmHeight(1<<63), &StateChangeSet{}), "exceeds int64")
+	require.ErrorContains(t, store.CommitStateChanges(abevm.RoadHeight(1<<63), &StateChangeSet{}), "exceeds int64")
 	require.ErrorContains(t, store.CommitStateChanges(2, &StateChangeSet{
 		Misc: []gigatypes.MiscChange{{Module: "bank", Key: []byte("key"), Value: []byte("value")}},
 	}), "cannot hold the 1 non-EVM writes")

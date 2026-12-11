@@ -21,7 +21,7 @@ var logger = seilog.NewLogger("giga", "apphash", "receipthash")
 type ReceiptHasher struct {
 
 	// Called with each block's receipt hash. An error stops the hasher.
-	report func(ctx context.Context, blockHeight abevm.EvmHeight, receiptHash apphash.ReceiptHash) error
+	report func(ctx context.Context, roadHeight abevm.RoadHeight, receiptHash apphash.ReceiptHash) error
 
 	// The messages waiting to be handled, in submission order: each a receiptHashRequest, receiptFlushRequest or
 	// receiptCloseRequest.
@@ -45,7 +45,7 @@ type ReceiptHasher struct {
 type receiptHashRequest struct {
 
 	// The height of the block whose receipts these are.
-	blockHeight abevm.EvmHeight
+	roadHeight abevm.RoadHeight
 
 	// The block's receipts, as passed to ComputeReceiptHash().
 	receipts []*ethtypes.Receipt
@@ -71,7 +71,7 @@ func NewReceiptHasher(
 	config ReceiptHasherConfig,
 	// Called with each block's receipt hash, in submission order. An error stops the hasher. Its signature matches
 	// AppHashBuilder.ReportReceiptHash().
-	report func(ctx context.Context, blockHeight abevm.EvmHeight, receiptHash apphash.ReceiptHash) error,
+	report func(ctx context.Context, roadHeight abevm.RoadHeight, receiptHash apphash.ReceiptHash) error,
 ) (*ReceiptHasher, error) {
 	if err := config.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid receipt hasher config: %w", err)
@@ -93,13 +93,13 @@ func NewReceiptHasher(
 func (h *ReceiptHasher) Submit(
 	ctx context.Context,
 	// The height of the block whose receipts these are.
-	blockHeight abevm.EvmHeight,
+	roadHeight abevm.RoadHeight,
 	// The block's receipts, as passed to ComputeReceiptHash(). Must not be mutated after the call.
 	receipts []*ethtypes.Receipt,
 ) error {
-	request := receiptHashRequest{blockHeight: blockHeight, receipts: receipts}
+	request := receiptHashRequest{roadHeight: roadHeight, receipts: receipts}
 	if err := h.enqueue(ctx, request); err != nil {
-		return fmt.Errorf("failed to submit the receipts of block %d: %w", blockHeight, err)
+		return fmt.Errorf("failed to submit the receipts of block %d: %w", roadHeight, err)
 	}
 	return nil
 }
@@ -200,10 +200,10 @@ func (h *ReceiptHasher) fail(err error) {
 func (h *ReceiptHasher) hashAndReport(request receiptHashRequest) error {
 	receiptHash, err := ComputeReceiptHash(request.receipts)
 	if err != nil {
-		return fmt.Errorf("failed to hash the receipts of block %d: %w", request.blockHeight, err)
+		return fmt.Errorf("failed to hash the receipts of block %d: %w", request.roadHeight, err)
 	}
-	if err := h.report(h.ctx, request.blockHeight, receiptHash); err != nil {
-		return fmt.Errorf("failed to report the receipt hash of block %d: %w", request.blockHeight, err)
+	if err := h.report(h.ctx, request.roadHeight, receiptHash); err != nil {
+		return fmt.Errorf("failed to report the receipt hash of block %d: %w", request.roadHeight, err)
 	}
 	return nil
 }

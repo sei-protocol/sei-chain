@@ -214,7 +214,7 @@ func makeEVMApplication(
 		epochs,
 		giga.Execution,
 		customPrecompiles,
-		evmOnlyGenesisAlloc(committee, genDoc),
+		evmOnlyGenesisAlloc(committee, firstRoad),
 		utils.Some(conf.RootDir),
 	)
 	if err != nil {
@@ -245,12 +245,12 @@ func genesisEpochLength(genDoc *tmtypes.GenesisDoc) atypes.RoadHeight {
 
 // evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height, or None when it
 // sets none.
-func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisDoc) utils.Option[evmonlyapp.GenesisAlloc] {
+func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, firstRoad atypes.RoadHeight) utils.Option[evmonlyapp.GenesisAlloc] {
 	accounts, ok := fc.EVMGenesisAlloc().Get()
 	if !ok {
 		return utils.None[evmonlyapp.GenesisAlloc]()
 	}
-	return utils.Some(evmonlyapp.GenesisAlloc{InitialHeight: atypes.RoadHeight(genDoc.InitialHeight), Accounts: accounts}) //nolint:gosec // G115: application initialization validates the height is positive and fits in int64.
+	return utils.Some(evmonlyapp.GenesisAlloc{InitialHeight: firstRoad, Accounts: accounts})
 }
 
 func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abapp.CommitteeWeights, error) {

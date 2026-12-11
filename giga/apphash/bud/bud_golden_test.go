@@ -245,7 +245,7 @@ func requireBUDGoldenValueAt(
 	// The state proof to ask.
 	stateProof *BUDStateProof,
 	// The height to ask about.
-	height abevm.EvmHeight,
+	height abevm.RoadHeight,
 	// The value the state proof must give.
 	want []byte,
 ) {
@@ -298,7 +298,7 @@ func decodeBUDGoldenBudlet(t *testing.T, recordIndex int, budletIndex int, recor
 	notModifiedSince, err := strconv.ParseUint(recorded.NotModifiedSince, 10, 64)
 	require.NoError(t, err, "record %d budlet %d not-modified-since height", recordIndex, budletIndex)
 
-	budlet, err := NewBudlet(key, value, previousValue, abevm.EvmHeight(notModifiedSince))
+	budlet, err := NewBudlet(key, value, previousValue, abevm.RoadHeight(notModifiedSince))
 	require.NoError(t, err, "record %d budlet %d", recordIndex, budletIndex)
 	return budlet
 }
