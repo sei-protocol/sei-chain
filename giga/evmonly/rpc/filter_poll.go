@@ -98,7 +98,7 @@ func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria
 	if crit.BlockHash != nil {
 		return crit, 0, nil
 	}
-	earliest, latest := indexedRange(ctx, api.backend, api.store)
+	earliest, latest := indexedRange(ctx, api.backend)
 	start := latest + 1
 	switch fromKind {
 	case headBlock:
@@ -147,7 +147,7 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 		}
 		return logs, cursor + 1, nil
 	}
-	earliest, latest := indexedRange(ctx, api.backend, api.store)
+	earliest, latest := indexedRange(ctx, api.backend)
 	if cursor < earliest {
 		// Pruned blocks cannot be served on a later poll either, so the filter moves on. A filter
 		// from block 0 asked for whatever the node has, so only one that lost blocks is told.

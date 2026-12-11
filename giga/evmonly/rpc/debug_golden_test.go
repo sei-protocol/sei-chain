@@ -376,7 +376,7 @@ func evmOnlyReplayContext(chainID uint64, block parity.Block) evmonly.BlockConte
 
 func (b *traceReplayBackend) client(t *testing.T) *ethrpc.Client {
 	t.Helper()
-	handler, err := newHandler(b, b.receipts, noRPCLimits)
+	handler, err := newHandler(b, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

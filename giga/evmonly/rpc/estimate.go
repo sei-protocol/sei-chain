@@ -12,14 +12,11 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 type estimateAPI struct {
 	backend Backend
-	store   receiptdb.GigaReceiptStore
-	blocks  *blockAPI
 	limits  overrideLimits
 	// maxCalls caps the calls one eth_estimateGasAfterCalls request may apply; zero disables the
 	// cap.
@@ -66,7 +63,7 @@ func (api *estimateAPI) estimateAfterCalls(
 	if block != nil {
 		selector = *block
 	}
-	height, latest, err := stateHeight(ctx, api.backend, api.store, selector)
+	height, latest, err := stateHeight(ctx, api.backend, selector)
 	if err != nil {
 		return 0, err
 	}
@@ -109,7 +106,7 @@ func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg
 		}
 		return api.backend.EvmEstimateGasAfterCalls(ctx, calls, msg, gasCap, overrides)
 	}
-	block, err := api.blocks.executionBlockAt(ctx, height)
+	block, err := executionBlockAt(ctx, api.backend, height)
 	if err != nil {
 		return 0, nil, err
 	}

@@ -12,12 +12,15 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -49,7 +52,7 @@ type replayBackend struct {
 func serveFixture(t *testing.T, fixture *parity.Fixture) parity.Caller {
 	t.Helper()
 	backend := replayFixture(t, fixture)
-	handler, err := newHandler(backend, backend.receipts, noRPCLimits)
+	handler, err := newHandler(backend, noRPCLimits)
 	require.NoError(t, err)
 	server := httptest.NewServer(handler)
 	t.Cleanup(func() {
@@ -327,6 +330,34 @@ func (b *replayBackend) EvmNonceAt(address common.Address, height int64) (uint64
 	}
 	defer view.Close()
 	return view.GetNonce(storeAddress(address)), nil
+}
+
+func (b *replayBackend) GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
+	return b.receipts.GetReceipt(receiptContext(ctx), txHash)
+}
+
+func (b *replayBackend) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+	return b.receipts.GetBlockReceipts(blockNumber)
+}
+
+func (b *replayBackend) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
+	return b.receipts.GetBlockStats(receiptContext(ctx), blockNumber)
+}
+
+func (b *replayBackend) LatestReceiptVersion() int64 { return b.receipts.LatestVersion() }
+
+func (b *replayBackend) EarliestReceiptVersion() int64 { return b.receipts.EarliestVersion() }
+
+func (b *replayBackend) ReceiptHead() utils.AtomicRecv[int64] { return b.receipts.Head() }
+
+func (b *replayBackend) FilterLogs(
+	ctx context.Context,
+	fromBlock uint64,
+	toBlock uint64,
+	crit filters.FilterCriteria,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	return b.receipts.FilterLogs(receiptContext(ctx), fromBlock, toBlock, crit, budget)
 }
 
 // stateAt opens the replayed EVM state after the block at height.
