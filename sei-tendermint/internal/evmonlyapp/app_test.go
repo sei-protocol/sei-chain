@@ -1079,10 +1079,8 @@ func TestEVMOnlyApplicationCheckTxSnapshotMetadata(t *testing.T) {
 		require.NoError(t, err)
 		resp, err := app.CheckTx(tx.EvmTx())
 		require.NoError(t, err)
-		require.Equal(t, abevm.CheckTxResp{
-			GasEstimated:   tx.Gas(),
-			CommittedNonce: nonce,
-		}, resp)
+		require.Equal(t, tx.Gas(), resp.GasEstimated)
+		require.Equal(t, nonce, resp.CommittedNonce)
 		require.Equal(t, nonce, app.EvmNonce(sender))
 	}
 }
@@ -1780,6 +1778,96 @@ func TestEVMOnlyApplicationAdmitsOnlyTxsTheSenderCanPayFor(t *testing.T) {
 		check(fmt.Sprintf("after finalization of block %d", height))
 		require.NoError(t, app.(*evmOnlyApplication).AwaitCommits())
 		check(fmt.Sprintf("after block %d's state commit", height))
+	}
+}
+
+func TestEVMOnlyApplicationReportsTheSendersBalance(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	balance := new(uint256.Int).Lsh(uint256.NewInt(1), 70)
+	app := newEVMOnlyTestAppWithAlloc(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+		crypto.PubkeyToAddress(key.PublicKey): {Balance: balance},
+	}})
+	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
+
+	check := func(when string) {
+		tx, err := newTestSigner(app.EvmChainID(), 0).ParseTx(signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0))
+		require.NoError(t, err)
+		admitted, err := app.CheckTx(tx.EvmTx())
+		require.NoError(t, err, when)
+		require.Equal(t, utils.Some(*balance), admitted.SenderBalance, when)
+	}
+	check("before block 1")
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
+	require.NoError(t, app.(*evmOnlyApplication).AwaitCommits())
+	check("after block 1's state commit")
+}
+
+// CheckTx reports the sender's balance and committed nonce from one state while blocks spending from
+// the sender commit.
+func TestEVMOnlyApplicationReportsTheSendersBalanceAndNonceFromOneState(t *testing.T) {
+	const blocks = 16
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	initial := new(uint256.Int).Lsh(uint256.NewInt(1), 70)
+	app := newEVMOnlyTestAppWithAlloc(t, GenesisAlloc{InitialHeight: 1, Accounts: balanceAlloc(map[common.Address]*uint256.Int{
+		sender: initial,
+	})})
+	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
+	settler := app.(*evmOnlyApplication)
+	txs := make([][]byte, blocks)
+	for i := range txs {
+		txs[i] = signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, uint64(i)) //nolint:gosec // G115: i is non-negative.
+	}
+	probe, err := newTestSigner(app.EvmChainID(), 0).ParseTx(signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, blocks))
+	require.NoError(t, err)
+
+	reported := map[uint64]uint256.Int{} // the balance CheckTx reported at each committed nonce.
+	report := func() error {
+		resp, err := app.CheckTx(probe.EvmTx())
+		if err != nil {
+			return err
+		}
+		balance := resp.SenderBalance.OrPanic("CheckTx reported no balance")
+		if prev, ok := reported[resp.CommittedNonce]; ok && !prev.Eq(&balance) {
+			return fmt.Errorf("nonce %d reported with balances %s and %s", resp.CommittedNonce, prev.Dec(), balance.Dec())
+		}
+		reported[resp.CommittedNonce] = balance
+		return nil
+	}
+	err = scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		var done atomic.Bool
+		s.Spawn(func() error {
+			for !done.Load() {
+				if err := report(); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		defer done.Store(true)
+		for height := range int64(blocks) {
+			if _, err := app.FinalizeBlock(ctx, evmOnlyTestBlock(app, height+1, txs[height])); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, settler.AwaitCommits())
+	require.NoError(t, report())
+
+	// Every block spends the same amount, so the balance follows from the nonce.
+	final := reported[blocks]
+	var perTx uint256.Int
+	perTx.Sub(initial, &final)
+	perTx.Div(&perTx, uint256.NewInt(blocks))
+	for nonce, balance := range reported {
+		var want uint256.Int
+		want.Mul(&perTx, uint256.NewInt(nonce))
+		want.Sub(initial, &want)
+		require.Equal(t, want.Dec(), balance.Dec(), "balance reported at nonce %d", nonce)
 	}
 }
 

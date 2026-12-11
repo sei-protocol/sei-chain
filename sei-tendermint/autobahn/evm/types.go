@@ -81,6 +81,9 @@ type CheckTxResp struct {
 	GasEstimated uint64
 	// CommittedNonce is the sender's nonce in the admission snapshot.
 	CommittedNonce uint64
+	// SenderBalance is the sender's balance in the admission snapshot, or None when the application
+	// reports none, in which case the mempool skips the balance check.
+	SenderBalance utils.Option[uint256.Int]
 }
 
 // BlockRef contains the execution context of a historical EVM block.
@@ -117,6 +120,12 @@ func (tx EvmTx) GasTipCap() uint256.Int {
 func (tx EvmTx) GasFeeCap() uint256.Int {
 	// Signer decodes non-negative fees and checks the fee cap's bit length.
 	return *uint256.MustFromBig(tx.tx.GasFeeCap())
+}
+
+// Cost returns the transaction's gas limit at its fee cap plus its value.
+func (tx EvmTx) Cost() uint256.Int {
+	// Signer checks that the cost fits in 256 bits.
+	return *uint256.MustFromBig(tx.tx.Cost())
 }
 
 // Transaction returns the underlying Ethereum transaction for read-only use.

@@ -147,7 +147,8 @@ func (s *Signer) ParseTxs(raw []RawTx) ([]EvmTx, error) {
 	return resolved, nil
 }
 
-// Admits checks replay protection, chain ID, transaction-type support, and fee widths.
+// Admits checks replay protection, chain ID, transaction-type support, and that the fees and cost
+// fit in 256 bits.
 func (s *Signer) Admits(tx *ethtypes.Transaction) error {
 	if !tx.Protected() {
 		return errors.New("unprotected Ethereum transaction")
@@ -165,6 +166,10 @@ func (s *Signer) Admits(tx *ethtypes.Transaction) error {
 	}
 	if tipCap := tx.GasTipCap(); tipCap.BitLen() > 256 {
 		return fmt.Errorf("%w: bit length: %d", core.ErrTipVeryHigh, tipCap.BitLen())
+	}
+	// No balance covers a cost beyond 256 bits, so execution would refuse the transaction anyway.
+	if cost := tx.Cost(); cost.BitLen() > 256 {
+		return fmt.Errorf("%w: required balance exceeds 256 bits", core.ErrInsufficientFunds)
 	}
 	// SignatureValues checks transaction-type support before inspecting the signature.
 	// A zero signature probes support without recovering the sender.
