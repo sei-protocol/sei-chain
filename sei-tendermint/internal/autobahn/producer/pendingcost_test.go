@@ -188,9 +188,46 @@ func TestInsertTx_CountsTheCostlierOfAReplacedTx(t *testing.T) {
 	}))
 }
 
-// A transaction pruned between an insert's snapshot and its check may have executed after
-// CheckTx read the balance, so it still counts against the sender.
-func TestAccountCountsTxsPrunedAfterTheSnapshot(t *testing.T) {
+// A transaction pruned while CheckTx reads its sender's state may have executed after the read, so
+// it still counts against the balance CheckTx read.
+func TestInsertTx_CountsATxPrunedDuringCheckTx(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	base := newTestApp()
+	app := &readHookApp{testApp: base, afterRead: func() error { return nil }}
+	env := newTestEnvWithParams(t, rng, base.Cfg(), app, executingParams())
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+
+		addr, nonce := base.NewAccount(rng)
+		spec := func(nonce uint64) *txSpec {
+			tx := env.genTxSpec(rng, addr, nonce)
+			tx.GasWanted, tx.GasPrice = 21_000, 1
+			return tx
+		}
+		first, next := spec(nonce), spec(nonce+1)
+		// The balance covers either transaction but not both.
+		base.SetBalance(addr, 21_000+20_000)
+
+		env.pauseExecution()
+		if err := env.insertWant(ctx, first, nil); err != nil {
+			return err
+		}
+		app.afterRead = func() error {
+			env.resumeExecution()
+			return waitUntilPruned(ctx, mp, env.parseTx(first.encode()).EvmTx())
+		}
+		return env.insertWant(ctx, next, core.ErrInsufficientFunds)
+	}))
+}
+
+// A sender's pending cost is dropped once it reaches zero, and pruning its remaining free
+// transactions leaves it dropped.
+func TestPendingCostIsDroppedAtZero(t *testing.T) {
 	rng := utils.TestRng()
 	addr := common.Address(utils.GenBytes(rng, common.AddressLength))
 	pendingCosting := func(cost uint64) *pendingTx {
@@ -199,33 +236,13 @@ func TestAccountCountsTxsPrunedAfterTheSnapshot(t *testing.T) {
 	committee, _ := types.GenCommittee(rng, 1)
 	mp := newMempool(types.GenEpochWithCommittee(rng, committee), types.GenLaneID(rng), 0)
 	for m := range mp.inner.Lock() {
-		pruned := pendingCosting(5)
-		m.addToAccounts(pruned)
-		seen := m.addAccountRef(addr)
-		m.removeFromAccounts(pruned)
-		m.addToAccounts(pendingCosting(7))
-		got, overflow := m.referencedAccount(addr).pendingCostSince(seen)
-		require.False(t, overflow)
-		require.Equal(t, uint64(5+7), got.Uint64())
-		require.Equal(t, uint64(7), m.referencedAccount(addr).cost.Uint64())
-	}
-}
-
-// An account is kept while an insert or a pending transaction references it.
-func TestAccountIsDroppedWithItsLastReference(t *testing.T) {
-	rng := utils.TestRng()
-	sender := common.Address(utils.GenBytes(rng, common.AddressLength))
-	p := &pendingTx{pendingNonce: pendingNonce{addr: sender}}
-	committee, _ := types.GenCommittee(rng, 1)
-	mp := newMempool(types.GenEpochWithCommittee(rng, committee), types.GenLaneID(rng), 0)
-	for m := range mp.inner.Lock() {
-		m.addAccountRef(sender)
-		m.addToAccounts(p)
-	}
-	mp.remAccountRef(sender)
-	for m := range mp.inner.Lock() {
-		require.True(t, m.accounts.get(sender).IsPresent())
-		m.removeFromAccounts(p)
-		require.False(t, m.accounts.get(sender).IsPresent())
+		free, costly := pendingCosting(0), pendingCosting(5)
+		m.addToPendingCosts(free)
+		m.addToPendingCosts(costly)
+		require.Equal(t, utils.Some(*uint256.NewInt(5)), utils.MapAt(m.pendingCosts, addr))
+		m.removeFromPendingCosts(costly)
+		require.False(t, utils.MapAt(m.pendingCosts, addr).IsPresent())
+		m.removeFromPendingCosts(free)
+		require.False(t, utils.MapAt(m.pendingCosts, addr).IsPresent())
 	}
 }
