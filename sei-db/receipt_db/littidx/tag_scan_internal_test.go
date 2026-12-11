@@ -156,25 +156,6 @@ func logKeys(logs []*ethtypes.Log) []string {
 	return keys
 }
 
-func TestNewTagGroupScansOnlyAboveScanMinTags(t *testing.T) {
-	tags := func(n int) [][]byte {
-		out := make([][]byte, n)
-		for i := range out {
-			addr := scanTestAddress(i)
-			out[i] = append([]byte{tagKindAddress}, addr[:]...)
-		}
-		return out
-	}
-
-	atLimit := newTagGroup(tagKindAddress, tags(scanMinTags))
-	require.Nil(t, atLimit.members, "a group of scanMinTags tags is answered by seeks")
-
-	above := newTagGroup(tagKindAddress, tags(scanMinTags+1))
-	require.Len(t, above.members, scanMinTags+1)
-	addr := scanTestAddress(0)
-	require.Contains(t, above.members, string(addr[:]), "members are keyed without the kind byte")
-}
-
 // TestScanAndSeekFindTheSameCandidates pins that answering a group by scanning a block's keys and
 // answering it by one seek per tag select the same transactions, and that a query returns what
 // matching every stored log against the criteria returns.

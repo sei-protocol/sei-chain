@@ -130,19 +130,13 @@ func tagMembers(tags [][]byte) map[string]struct{} {
 	return members
 }
 
-// addressTag and topicTag build the kind+tag bytes that key membership is
-// matched on; criteriaTagGroups turns filter criteria into tag groups (OR
-// within a group, AND across groups — logfilter.MatchLog semantics), one group per
-// constrained dimension (the address list, each non-empty topic position).
-func addressTag(addressHex string) []byte {
-	addr := common.HexToAddress(addressHex)
-	return append([]byte{tagKindAddress}, addr[:]...)
-}
-
+// topicTag returns the kind-prefixed tag of a topic at the given position.
 func topicTag(position int, topic common.Hash) []byte {
 	return append([]byte{tagKindTopic0 + byte(position)}, topic[:]...) //nolint:gosec // position < maxIndexedTopics
 }
 
+// criteriaTagGroups returns one tag group per constrained dimension of crit: the address list, then
+// each non-empty topic position. A log matches crit when it matches every group (logfilter.MatchLog).
 func criteriaTagGroups(crit filters.FilterCriteria) []tagGroup {
 	var groups []tagGroup
 	if len(crit.Addresses) > 0 {
