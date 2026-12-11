@@ -117,6 +117,11 @@ func (g govPrecompile) EndBlock(block precompiles.BlockContext, state precompile
 			}
 		}
 	}
+	if !chainparams.HasAutobahn(state) {
+		if err := g.writeAutobahnGenesis(state, block.Number); err != nil {
+			return nil, err
+		}
+	}
 	return g.Precompile.EndBlock(block, state)
 }
 
@@ -129,7 +134,7 @@ type genesisWriter func(state precompiles.State, height uint64) error
 // TODO(evmonly-initchain-genesis): run these from InitChain, at the chain's
 // initial height, instead of gov's first EndBlock.
 func (g govPrecompile) genesisWriters() []genesisWriter {
-	return []genesisWriter{g.writeGovGenesis, writeEVMGenesis, g.writeAutobahnGenesis, g.writeUpgradeGenesis}
+	return []genesisWriter{g.writeGovGenesis, writeEVMGenesis, g.writeUpgradeGenesis}
 }
 
 // writeGovGenesis writes gov's params and, when set, its starting proposal ID.
