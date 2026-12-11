@@ -196,6 +196,7 @@ func TestConfigTemplateRendersDataLake(t *testing.T) {
 	want.DataLake.StoreBlocks = false
 	want.DataLake.StoreAppQCs = false
 	want.DataLake.StoreStateChanges = true
+	want.DataLake.StoreAppHashes = true
 	var rendered bytes.Buffer
 	require.NoError(t, tmpl.Execute(&rendered, struct{ Giga gigaconfig.Config }{want}))
 	v := viper.New()
@@ -262,6 +263,7 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		"giga.data_lake.store_blocks":               "false",
 		"giga.data_lake.store_app_qcs":              "false",
 		"giga.data_lake.store_state_changes":        "true",
+		"giga.data_lake.store_app_hashes":           "true",
 
 		"giga.storage.block_db_lookback_window":         "200",
 		"giga.storage.receipt_db_lookback_window":       "100",
@@ -342,6 +344,7 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 			StoreBlocks:       false,
 			StoreAppQCs:       false,
 			StoreStateChanges: true,
+			StoreAppHashes:    true,
 		},
 	}
 	require.Equal(t, want, cfg)

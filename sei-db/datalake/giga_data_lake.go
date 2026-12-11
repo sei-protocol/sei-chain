@@ -6,36 +6,56 @@ import (
 	"errors"
 	"fmt"
 
-	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	"github.com/sei-protocol/sei-chain/giga/apphash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
+	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 )
 
-// GigaDataLake holds a Giga node's blocks and AppQCs data lake stores.
+// GigaDataLake holds the data lake stores a Giga node writes its blocks, AppQCs and app hashes to.
 type GigaDataLake struct {
 	// Whether blocks or AppQCs are stored.
 	blockDataLakeEnabled bool
 
 	// The block data lake. Nil when neither blocks nor AppQCs are stored.
 	blockDataLake *blocklake.BlockDataLake
+
+	// The app hash data lake. Nil when app hashes are not stored.
+	appHashDataLake *apphashlake.AppHashDataLake
 }
 
-// NewGigaDataLake opens the blocks and AppQCs data lake stores the config enables, rolls each back or backfills it to
-// match the block store, and has the block store write each later record to it. An empty block store counts as being
-// just below the initial height.
+// NewGigaDataLake opens the data lake stores the config enables. The blocks and AppQCs stores are rolled back or
+// backfilled to match the block store, which then writes each later record to them; an empty block store counts as
+// being just below the initial height. The app hashes store is rolled back to highestAppHashToKeep and backfilled from
+// the hash vault up to it.
 func NewGigaDataLake(
 	ctx context.Context,
-	config seidbconfig.GigaDataLakeConfig,
+	config GigaDataLakeConfig,
 	blockStore *blockstore.Store,
-	// The chain's initial height.
+	// The app hash vault. It must not be in use by anything else for the duration of the call.
+	hashVault vault.HashVault,
+	// The chain's initial height, which is the first block whose app hash is computed.
 	initialHeight types.RoadHeight,
+	// The app hashes store keeps no block above this one, and is backfilled up to it.
+	highestAppHashToKeep uint64,
 ) (*GigaDataLake, error) {
 	lake := &GigaDataLake{}
+	if config.AppHashConfig.Enabled {
+		appHashDataLake, err := OpenAppHashDataLake(
+			ctx, config.AppHashConfig, hashVault, uint64(initialHeight), highestAppHashToKeep)
+		if err != nil {
+			return nil, fmt.Errorf("open the app hash data lake: %w", err)
+		}
+		lake.appHashDataLake = appHashDataLake
+	}
 	if config.BlockConfig.Enabled || config.AppQCConfig.Enabled {
+		// Opened last: once it is open the block store writes to it, so no later failure may close it.
 		blockDataLake, err := openBlockDataLake(ctx, config, blockStore, initialHeight)
 		if err != nil {
-			return nil, fmt.Errorf("open the block data lake: %w", err)
+			return nil, fmt.Errorf("open the block data lake: %w", errors.Join(err, lake.Close()))
 		}
 		lake.blockDataLakeEnabled = true
 		lake.blockDataLake = blockDataLake
@@ -47,7 +67,7 @@ func NewGigaDataLake(
 // block store write each later block and AppQC to them.
 func openBlockDataLake(
 	ctx context.Context,
-	config seidbconfig.GigaDataLakeConfig,
+	config GigaDataLakeConfig,
 	blockStore *blockstore.Store,
 	// The chain's initial height.
 	initialHeight types.RoadHeight,
@@ -76,15 +96,40 @@ func openBlockDataLake(
 	return lake, nil
 }
 
-// Close makes every accepted write crash durable and closes the enabled blocks and AppQCs data lake stores.
-func (l *GigaDataLake) Close() error {
-	if !l.blockDataLakeEnabled {
+// WriteAppHash writes a block's app hash data to the app hashes data lake store, and does nothing when app hashes are
+// not stored. An empty store takes any block; after that, each block must follow the last one written.
+func (l *GigaDataLake) WriteAppHash(ctx context.Context, record *apphash.AppHashData) error {
+	if l.appHashDataLake == nil {
 		return nil
 	}
-	if err := l.blockDataLake.Close(); err != nil {
-		return fmt.Errorf("close the block data lake: %w", err)
+	if err := l.appHashDataLake.Write(ctx, record); err != nil {
+		return fmt.Errorf("write to the app hash data lake: %w", err)
 	}
 	return nil
+}
+
+// PrunableStores returns the opened data lake stores that can join a prune cycle.
+func (l *GigaDataLake) PrunableStores() []controllertypes.PrunableStore {
+	if l.appHashDataLake == nil {
+		return nil
+	}
+	return []controllertypes.PrunableStore{l.appHashDataLake}
+}
+
+// Close makes every accepted write crash durable and closes the enabled data lake stores.
+func (l *GigaDataLake) Close() error {
+	var errs error
+	if l.blockDataLakeEnabled {
+		if err := l.blockDataLake.Close(); err != nil {
+			errs = fmt.Errorf("close the block data lake: %w", err)
+		}
+	}
+	if l.appHashDataLake != nil {
+		if err := l.appHashDataLake.Close(); err != nil {
+			errs = errors.Join(errs, fmt.Errorf("close the app hash data lake: %w", err))
+		}
+	}
+	return errs
 }
 
 // WriteMissingBlockRecords backfills each enabled blocks or AppQCs data lake store with the records the block store
