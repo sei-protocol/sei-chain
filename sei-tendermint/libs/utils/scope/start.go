@@ -42,7 +42,11 @@ func (s Scope) Spawn(t func() error) {
 	s.main.Add(1)
 	s.SpawnBg(func() error {
 		defer s.main.Done()
-		return t()
+		// Cancel before Done, or Run may cancel the background tasks first and return their ctx error instead.
+		if err := t(); err != nil {
+			s.Cancel(err)
+		}
+		return nil
 	})
 }
 
