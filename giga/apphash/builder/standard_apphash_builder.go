@@ -13,6 +13,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/hashlog"
 )
 
@@ -42,6 +43,9 @@ type StandardAppHashBuilder struct {
 
 	// Holds the app hash data of every block built.
 	vault vault.HashVault
+
+	// Receives the app hash data of every block the builder builds, once it is published.
+	dataLake *datalake.GigaDataLake
 
 	// Receives each app hash built, as a debugging aid. Nil if hash logging is disabled or has failed. Owned by the
 	// builder goroutine, which closes it as it exits.
@@ -133,12 +137,15 @@ type startupState struct {
 	headAppHash [32]byte
 }
 
-// Starts the builder over hashVault, which must stay open until the builder is closed. Errors if the vault holds app
-// hashes of another chain.
+// Starts the builder over hashVault and dataLake, which must stay open until the builder is closed. Errors if the vault
+// holds app hashes of another chain.
 func NewStandardAppHashBuilder(
 	ctx context.Context,
 	config AppHashBuilderConfig,
 	hashVault vault.HashVault,
+	// Receives the app hash data of every block the builder builds, once it is published. Its app hashes store must
+	// be empty or end at the lower of hashVault's head and the block SetupComplete() is given.
+	dataLake *datalake.GigaDataLake,
 ) (*StandardAppHashBuilder, error) {
 	start := time.Now()
 	logger.Info("Opening the app hash builder")
@@ -154,6 +161,7 @@ func NewStandardAppHashBuilder(
 		chainID:              config.ChainID,
 		gigaActivationHeight: config.GigaActivationHeight,
 		vault:                hashVault,
+		dataLake:             dataLake,
 		hashLog:              openHashLog(config),
 		requests:             make(chan any, config.InputBufferSize),
 		maxBatchSize:         config.MaxBatchSize,
@@ -716,9 +724,10 @@ func (b *StandardAppHashBuilder) completeSetup(blockHeight uint64) error {
 	return nil
 }
 
-// Used by setup when the storage layer is ahead of the hash vault: builds and stores the app hash of every block
-// after the newest one already known (or from the giga activation height, if none is stored), using the inputs
-// reported (i.e. passed to the Report*() methods) before setup. Errors if any of those blocks is missing an input.
+// Used by setup when the storage layer is ahead of the hash vault: builds, stores, publishes and uploads the app hash
+// of every block after the newest one already known (or from the giga activation height, if none is stored), using
+// the inputs reported (i.e. passed to the Report*() methods) before setup. Errors if any of those blocks is missing an
+// input.
 func (b *StandardAppHashBuilder) storeSetupBlocks(
 	// The storage layer's height: the last block every store has applied, and the last block stored here.
 	blockHeight uint64,
@@ -740,6 +749,9 @@ func (b *StandardAppHashBuilder) storeSetupBlocks(
 	}
 	for _, record := range records {
 		b.publish(record)
+	}
+	if err := b.uploadToDataLake(records); err != nil {
+		return fmt.Errorf("failed to upload app hashes through block %d: %w", blockHeight, err)
 	}
 	return nil
 }
@@ -783,8 +795,8 @@ func (b *StandardAppHashBuilder) rewindHead(
 }
 
 // Builds every block whose inputs are all reported (i.e. passed to the Report*() methods), stores the ones not
-// already stored, and publishes them. Runs after each batch of requests, but does nothing during setup, when
-// storeSetupBlocks() builds the reported blocks instead.
+// already stored, then publishes and uploads them all. Runs after each batch of requests, but does nothing during
+// setup, when storeSetupBlocks() builds the reported blocks instead.
 func (b *StandardAppHashBuilder) publishCompleteBlocks() error {
 	if !b.setupDone {
 		return nil
@@ -821,6 +833,9 @@ func (b *StandardAppHashBuilder) publishCompleteBlocks() error {
 	}
 	for _, record := range toPublish {
 		b.publish(record)
+	}
+	if err := b.uploadToDataLake(toPublish); err != nil {
+		return fmt.Errorf("failed to upload app hashes through block %d: %w", b.headHeight, err)
 	}
 	if err := b.advancePublishedHeight(); err != nil {
 		return fmt.Errorf("failed to publish app hashes through block %d: %w", b.headHeight, err)
@@ -939,6 +954,17 @@ func (b *StandardAppHashBuilder) appendToVault(records []*apphash.AppHashData) e
 	if b.readCursor != nil && b.readCursor.ShouldBeRetired() {
 		if err := b.closeReadCursor(); err != nil {
 			return fmt.Errorf("failed to close the idle read cursor: %w", err)
+		}
+	}
+	return nil
+}
+
+// Writes records, each a block the builder built and has published, to the data lake.
+func (b *StandardAppHashBuilder) uploadToDataLake(records []*apphash.AppHashData) error {
+	for _, record := range records {
+		if err := b.dataLake.WriteAppHash(b.ctx, record); err != nil {
+			return fmt.Errorf("failed to write the app hash of block %d to the data lake: %w",
+				record.BlockHeight(), err)
 		}
 	}
 	return nil

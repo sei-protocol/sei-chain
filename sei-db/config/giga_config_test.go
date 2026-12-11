@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // TestDefaultGigaStorageConfigDirectories pins Giga's EVM-only SS layout: history is an
@@ -119,6 +120,42 @@ func TestExternalPruningMustBeTrue(t *testing.T) {
 	require.ErrorContains(t, cfg.Validate(), "receipt store ExternalPruning must be true")
 	cfg.ReceiptDBConfig.Enable = false
 	require.NoError(t, cfg.Validate())
+}
+
+// TestTheReceiptStoreCannotOutliveTheBlockStore pins that a receipt store keeping more history than the
+// block store is refused, unless receipts are disabled.
+func TestTheReceiptStoreCannotOutliveTheBlockStore(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		global          int64
+		blocks          tmutils.Option[int64]
+		receipts        tmutils.Option[int64]
+		wantErrContains string
+	}{
+		{name: "no overrides", global: 100},
+		{name: "receipts shorter than the global window", global: 100, receipts: tmutils.Some[int64](50)},
+		{name: "blocks longer than the global window", global: 100, blocks: tmutils.Some[int64](200), receipts: tmutils.Some[int64](150)},
+		{name: "equal windows", global: 100, blocks: tmutils.Some[int64](70), receipts: tmutils.Some[int64](70)},
+		{name: "blocks keep everything", global: 100, blocks: tmutils.Some[int64](-1), receipts: tmutils.Some[int64](-1)},
+		{name: "receipts longer than blocks", global: 100, blocks: tmutils.Some[int64](50), wantErrContains: "receipt store"},
+		{name: "receipts longer than the global window", global: 100, receipts: tmutils.Some[int64](101), wantErrContains: "receipt store"},
+		{name: "receipts keep everything", global: 100, receipts: tmutils.Some[int64](-1), wantErrContains: "receipt store"},
+		{name: "receipts keep everything by default", global: -1, blocks: tmutils.Some[int64](0), wantErrContains: "receipt store"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := defaultGigaConfig(t)
+			cfg.PruningConfig.LookbackWindow = tc.global
+			cfg.PruningConfig.BlockDBLookbackWindow = tc.blocks
+			cfg.PruningConfig.ReceiptDBLookbackWindow = tc.receipts
+			if tc.wantErrContains == "" {
+				require.NoError(t, cfg.Validate())
+				return
+			}
+			require.ErrorContains(t, cfg.Validate(), tc.wantErrContains)
+			cfg.ReceiptDBConfig.Enable = false
+			require.NoError(t, cfg.Validate(), "a disabled receipt store keeps no history")
+		})
+	}
 }
 
 // TestAScheduleThatPicksNoHeightIsRefused covers the config that reads as merely conservative and is

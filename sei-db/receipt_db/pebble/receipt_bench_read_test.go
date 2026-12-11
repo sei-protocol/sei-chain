@@ -325,7 +325,6 @@ func pebbleFilterLogs(
 		}
 
 		hashes := txIndex.blockTxHashes[block]
-		var logStartIndex uint
 		for _, txHash := range hashes {
 			receipt, err := store.GetReceipt(ctx, txHash)
 			if err != nil {
@@ -335,13 +334,11 @@ func pebbleFilterLogs(
 			if hasFilters && len(receipt.LogsBloom) > 0 {
 				txBloom := ethtypes.Bloom(receipt.LogsBloom)
 				if !ethbloom.MatchFilters(txBloom, filterIdxs) {
-					logStartIndex += uint(len(receipt.Logs))
 					continue
 				}
 			}
 
-			txLogs := logfilter.LogsForTx(receipt, logStartIndex)
-			logStartIndex += uint(len(txLogs))
+			txLogs := logfilter.LogsForTx(receipt)
 			for _, lg := range txLogs {
 				if ethbloom.MatchesCriteria(lg, crit) {
 					result = append(result, lg)
@@ -445,7 +442,7 @@ func makeDiverseReceiptBatch(
 			},
 		}
 
-		txBloom := ethtypes.CreateBloom(&ethtypes.Receipt{Logs: logfilter.LogsForTx(receipt, 0)})
+		txBloom := ethtypes.CreateBloom(&ethtypes.Receipt{Logs: logfilter.LogsForTx(receipt)})
 		receipt.LogsBloom = txBloom.Bytes()
 		for j := range blockBloom {
 			blockBloom[j] |= txBloom[j]

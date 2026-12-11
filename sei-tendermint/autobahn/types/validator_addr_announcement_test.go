@@ -16,7 +16,7 @@ import (
 
 // testNodeKey is the node key that testAnnouncement announces.
 func testNodeKey() NodeSecretKey {
-	return NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(utils.TestRng(), 32)))
+	return NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(utils.TestRng(), 32)))
 }
 
 func testAnnouncement() ValidatorAddrAnnouncement {
@@ -30,7 +30,7 @@ func testAnnouncement() ValidatorAddrAnnouncement {
 }
 
 // signTestAnnouncement signs testAnnouncement as validator.
-func signTestAnnouncement(validator SecretKey) *SignedValidatorAddrAnnouncement {
+func signTestAnnouncement(validator SecretKey) *Signed[ValidatorAddrAnnouncement] {
 	return validator.Sign(testAnnouncement())
 }
 
@@ -56,7 +56,7 @@ func TestValidatorAddrAnnouncementConv_RejectsBadPort(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := ValidatorAddrAnnouncementConv.Encode(testAnnouncement())
-			p.HostPort.Port = new(port)
+			p.Addr.HostPort.Port = new(port)
 			_, err := ValidatorAddrAnnouncementConv.Decode(p)
 			require.Error(t, err)
 		})
@@ -65,7 +65,7 @@ func TestValidatorAddrAnnouncementConv_RejectsBadPort(t *testing.T) {
 
 func TestValidatorAddrAnnouncementConv_RejectsBadNodeKey(t *testing.T) {
 	p := ValidatorAddrAnnouncementConv.Encode(testAnnouncement())
-	p.NodeKey = []byte("short")
+	p.Addr.NodeKey.Ed25519 = []byte("short")
 	_, err := ValidatorAddrAnnouncementConv.Decode(p)
 	require.Error(t, err)
 }
@@ -74,11 +74,12 @@ func TestValidatorAddrAnnouncementConv_RejectsMissingFields(t *testing.T) {
 	valid := ValidatorAddrAnnouncementConv.Encode(testAnnouncement())
 	for name, mutate := range map[string]func(*pb.ValidatorAddrAnnouncement){
 		"version":        func(p *pb.ValidatorAddrAnnouncement) { p.Version = nil },
-		"node_key":       func(p *pb.ValidatorAddrAnnouncement) { p.NodeKey = nil },
-		"host_port":      func(p *pb.ValidatorAddrAnnouncement) { p.HostPort = nil },
-		"hostname":       func(p *pb.ValidatorAddrAnnouncement) { p.HostPort.Hostname = nil },
-		"port":           func(p *pb.ValidatorAddrAnnouncement) { p.HostPort.Port = nil },
-		"empty hostname": func(p *pb.ValidatorAddrAnnouncement) { p.HostPort.Hostname = new("") },
+		"addr":           func(p *pb.ValidatorAddrAnnouncement) { p.Addr = nil },
+		"node_key":       func(p *pb.ValidatorAddrAnnouncement) { p.Addr.NodeKey = nil },
+		"host_port":      func(p *pb.ValidatorAddrAnnouncement) { p.Addr.HostPort = nil },
+		"hostname":       func(p *pb.ValidatorAddrAnnouncement) { p.Addr.HostPort.Hostname = nil },
+		"port":           func(p *pb.ValidatorAddrAnnouncement) { p.Addr.HostPort.Port = nil },
+		"empty hostname": func(p *pb.ValidatorAddrAnnouncement) { p.Addr.HostPort.Hostname = new("") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := protoutils.Clone(valid)
@@ -107,13 +108,42 @@ func TestSignedValidatorAddrAnnouncement_VerifiesAfterRoundTrip(t *testing.T) {
 	require.NoError(t, got.VerifySig())
 }
 
-func TestSignedValidatorAddrAnnouncement_RejectsChangedVersion(t *testing.T) {
+func TestSignedValidatorAddrAnnouncement_RejectsChangedFields(t *testing.T) {
 	rng := utils.TestRng()
-	p := SignedValidatorAddrAnnouncementConv.Encode(signTestAnnouncement(GenSecretKey(rng)))
-	p.Msg.Version = new(uint64(8))
-	got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
-	require.NoError(t, err)
-	require.Error(t, got.VerifySig())
+	valid := SignedValidatorAddrAnnouncementConv.Encode(signTestAnnouncement(GenSecretKey(rng)))
+	otherNode := NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32))).Public()
+	for name, mutate := range map[string]func(*pb.ValidatorAddrAnnouncement){
+		"version":  func(p *pb.ValidatorAddrAnnouncement) { p.Version = new(uint64(8)) },
+		"node key": func(p *pb.ValidatorAddrAnnouncement) { p.Addr.NodeKey = NodePublicKeyConv.Encode(otherNode) },
+		"hostname": func(p *pb.ValidatorAddrAnnouncement) { p.Addr.HostPort.Hostname = new("other.example") },
+		"port":     func(p *pb.ValidatorAddrAnnouncement) { p.Addr.HostPort.Port = new(uint32(26657)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := protoutils.Clone(valid)
+			mutate(p.Msg)
+			got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
+			require.NoError(t, err)
+			require.Error(t, got.VerifySig())
+		})
+	}
+}
+
+func TestSignedValidatorAddrAnnouncement_RejectsMissingFields(t *testing.T) {
+	valid := SignedValidatorAddrAnnouncementConv.Encode(signTestAnnouncement(GenSecretKey(utils.TestRng())))
+	for name, mutate := range map[string]func(*pb.SignedValidatorAddrAnnouncement){
+		"msg":      func(p *pb.SignedValidatorAddrAnnouncement) { p.Msg = nil },
+		"node_key": func(p *pb.SignedValidatorAddrAnnouncement) { p.Msg.Addr.NodeKey = nil },
+		"sig":      func(p *pb.SignedValidatorAddrAnnouncement) { p.Sig = nil },
+		"sig.key":  func(p *pb.SignedValidatorAddrAnnouncement) { p.Sig.Key = nil },
+		"sig.sig":  func(p *pb.SignedValidatorAddrAnnouncement) { p.Sig.Sig = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := protoutils.Clone(valid)
+			mutate(p)
+			_, err := SignedValidatorAddrAnnouncementConv.Decode(p)
+			require.Error(t, err)
+		})
+	}
 }
 
 // unknownField is a field number that no version of this code defines.
@@ -142,8 +172,6 @@ func TestSignedValidatorAddrAnnouncement_AcceptsLargestKnownFields(t *testing.T)
 	msg := testAnnouncement()
 	msg.HostPort.Hostname = strings.Repeat("h", 253)
 	msg.HostPort.Port = 65535
-	node := testNodeKey()
-	msg.NodeKey = node.Public()
 	signed := GenSecretKey(rng).Sign(msg)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
 	require.NoError(t, err)

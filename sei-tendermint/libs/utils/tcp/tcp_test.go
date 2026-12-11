@@ -3,11 +3,16 @@ package tcp
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/netip"
+	"strings"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb"
 )
 
 func TestTestReservePort(t *testing.T) {
@@ -59,6 +64,85 @@ func TestTestReservePort(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+		})
+	}
+}
+
+func TestHostPortValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		addr  HostPort
+		valid bool
+	}{
+		{"hostname", HostPort{Hostname: "example.com", Port: 26656}, true},
+		{"ipv6", HostPort{Hostname: "::1", Port: 1}, true},
+		{"maximum values", HostPort{Hostname: strings.Repeat("h", MaxHostnameLen), Port: math.MaxUint16}, true},
+		{"empty hostname", HostPort{Port: 26656}, false},
+		{"long hostname", HostPort{Hostname: strings.Repeat("h", MaxHostnameLen+1), Port: 26656}, false},
+		{"hostname byte limit", HostPort{Hostname: strings.Repeat("é", MaxHostnameLen/2+1), Port: 26656}, false},
+		{"zero port", HostPort{Hostname: "example.com"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.addr.Verify()
+			if tc.valid {
+				require.NoError(t, err)
+				parsed, err := ParseHostPort(tc.addr.String())
+				require.NoError(t, err)
+				require.Equal(t, tc.addr, parsed)
+			} else {
+				require.Error(t, err)
+				_, err := ParseHostPort(tc.addr.String())
+				require.Error(t, err)
+				_, err = tc.addr.Resolve(t.Context())
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
+func TestHostPortResolve(t *testing.T) {
+	for _, addr := range []netip.AddrPort{
+		netip.AddrPortFrom(IPv4Loopback(), 26656),
+		netip.AddrPortFrom(netip.IPv6Loopback(), 26656),
+	} {
+		t.Run(addr.String(), func(t *testing.T) {
+			hp := HostPort{Hostname: addr.Addr().String(), Port: addr.Port()}
+			resolved, err := hp.Resolve(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, 1, len(resolved))
+			require.Equal(t, addr.Addr(), resolved[0].Addr().Unmap())
+			require.Equal(t, addr.Port(), resolved[0].Port())
+		})
+	}
+}
+
+func TestHostPortConvRoundTrips(t *testing.T) {
+	for _, hp := range []HostPort{
+		{Hostname: "example.com", Port: 26656},
+		{Hostname: "127.0.0.1", Port: 1},
+		{Hostname: "::1", Port: math.MaxUint16},
+		{Hostname: strings.Repeat("h", MaxHostnameLen), Port: math.MaxUint16},
+	} {
+		require.NoError(t, HostPortConv.Test(hp))
+	}
+}
+
+func TestHostPortConvRejectsInvalidFields(t *testing.T) {
+	valid := HostPortConv.Encode(HostPort{Hostname: "example.com", Port: 26656})
+	for name, mutate := range map[string]func(*pb.HostPort){
+		"missing hostname": func(p *pb.HostPort) { p.Hostname = nil },
+		"missing port":     func(p *pb.HostPort) { p.Port = nil },
+		"empty hostname":   func(p *pb.HostPort) { p.Hostname = new("") },
+		"long hostname":    func(p *pb.HostPort) { p.Hostname = new(strings.Repeat("h", MaxHostnameLen+1)) },
+		"zero port":        func(p *pb.HostPort) { p.Port = new(uint32(0)) },
+		"overflow port":    func(p *pb.HostPort) { p.Port = new(uint32(math.MaxUint16 + 1)) },
+		"maximum port":     func(p *pb.HostPort) { p.Port = new(uint32(math.MaxUint32)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := protoutils.Clone(valid)
+			mutate(p)
+			_, err := HostPortConv.Decode(p)
+			require.Error(t, err)
 		})
 	}
 }

@@ -39,11 +39,11 @@ func TestSeedsAreReachableAndSpeakP2P(t *testing.T) {
 				require.NoErrorf(t, err, "%s: %q", chainID, entry)
 
 				if err := speaksP2P(addr); err != nil {
-					unreachable = append(unreachable, fmt.Sprintf("%s: %v", addr.Hostname, err))
-					t.Logf("UNREACHABLE  %s", addr.Hostname)
+					unreachable = append(unreachable, fmt.Sprintf("%s: %v", addr.HostPort.Hostname, err))
+					t.Logf("UNREACHABLE  %s", addr.HostPort.Hostname)
 					continue
 				}
-				t.Logf("ok           %s", addr.Hostname)
+				t.Logf("ok           %s", addr.HostPort.Hostname)
 			}
 
 			require.Emptyf(t, unreachable, "%s: %d of %d seeds are not serving P2P:\n  %v",
@@ -54,7 +54,7 @@ func TestSeedsAreReachableAndSpeakP2P(t *testing.T) {
 
 // speaksP2P dials the seed and waits for it to send its handshake preface.
 func speaksP2P(addr config.NodeAddress) error {
-	hostPort := net.JoinHostPort(addr.Hostname, strconv.Itoa(int(addr.Port)))
+	hostPort := net.JoinHostPort(addr.HostPort.Hostname, strconv.Itoa(int(addr.HostPort.Port)))
 
 	conn, err := net.DialTimeout("tcp", hostPort, dialTimeout)
 	if err != nil {

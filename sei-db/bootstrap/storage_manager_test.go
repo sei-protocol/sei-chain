@@ -2,13 +2,22 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
+	"math/big"
 	"os"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash"
+	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -292,9 +301,8 @@ func TestEveryStoreJoinsThePruneCycle(t *testing.T) {
 	for _, store := range managerPrunableStores(manager) {
 		names = append(names, store.Name())
 	}
-	// The three state stores arrive as one group, from the StateDB that owns them. Order carries no
-	// meaning to the collector: it fixes both cut lines as a minimum over every store before pruning
-	// any of them.
+	// The three state stores arrive as one group, from the StateDB that owns them. The collector prunes
+	// in this order, so the receipt store must precede the block store.
 	require.Equal(t, []string{"FlatKV", "StateWAL", "SS undo", "ReceiptDB", "BlockDB", "AppHashVault"}, names)
 }
 
@@ -312,12 +320,38 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	}
 }
 
+// TestLookbackWindowOverridesReachTheirStores pins that each override applies to the Giga store of that name, and
+// that the other stores keep LookbackWindow.
+func TestLookbackWindowOverridesReachTheirStores(t *testing.T) {
+	manager, cfg := openManager(t, func(cfg *config.GigaStorageConfig) {
+		cfg.PruningConfig.LookbackWindow = 1
+		cfg.PruningConfig.BlockDBLookbackWindow = utils.Some[int64](3)
+		cfg.PruningConfig.ReceiptDBLookbackWindow = utils.Some[int64](2)
+		cfg.PruningConfig.StateWALLookbackWindow = utils.Some[int64](4)
+		cfg.PruningConfig.HistoricalStateLookbackWindow = utils.Some[int64](5)
+		cfg.PruningConfig.AppHashVaultLookbackWindow = utils.Some[int64](6)
+	})
+
+	windows := make(map[string]int64)
+	for _, store := range managerPrunableStores(manager) {
+		windows[store.Name()] = cfg.PruningConfig.LookbackWindowFor(store.Name())
+	}
+	require.Equal(t, map[string]int64{
+		"FlatKV":       1,
+		"StateWAL":     4,
+		"SS undo":      5,
+		"ReceiptDB":    2,
+		"BlockDB":      3,
+		"AppHashVault": 6,
+	}, windows)
+}
+
 // TestBlockDataLakeWritesTheBlockStore pins the wiring: a manager given a data lake config writes each block its
 // block store writes to the data lake, after the blocks written before it opened, and Close leaves every write durable.
 func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
-		cfg.DataLakeConfig = config.GigaDataLakeConfig{BlockConfig: lakeConfig, AppQCConfig: lakeConfig}
+		cfg.DataLakeConfig = datalake.GigaDataLakeConfig{BlockConfig: lakeConfig, AppQCConfig: lakeConfig}
 	})
 	writeBlockLedger(t, cfg, 3)
 
@@ -379,9 +413,84 @@ func TestStateChangesDataLakeHoldsEveryCommittedBlock(t *testing.T) {
 	require.Equal(t, uint64(5), lake.GetDurableWatermark())
 }
 
+// TestAppHashDataLakeHoldsEveryAppHash pins the wiring: a manager given an app hashes data lake config backfills it
+// with the app hashes stored before it was enabled, writes each app hash stored after, offers it to the prune cycle,
+// and Close leaves every write durable.
+func TestAppHashDataLakeHoldsEveryAppHash(t *testing.T) {
+	cfg := newHome(t, nil)
+	manager, err := NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	commitBlocks(t, manager, 3)
+	require.NoError(t, manager.Close())
+
+	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	cfg.DataLakeConfig.AppHashConfig = lakeConfig
+	manager, err = NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	stores := managerPrunableStores(manager)
+	require.Equal(t, "AppHashDataLake", stores[len(stores)-1].Name())
+	commitBlock(t, manager, 4, evmBlock(4, 4))
+	appHashes := publishedAppHashes(t, manager, 1, 4)
+	require.NoError(t, manager.Close())
+
+	requireAppHashDataLake(t, lakeConfig, appHashes)
+}
+
+// TestAppHashDataLakeEndsAtTheRecoveryTarget pins that the app hashes data lake is aligned with the other stores: a
+// restart with the app hash vault ahead of the recovery target leaves the lake ending at that target, and a block
+// above it is written only once the node executes it again.
+func TestAppHashDataLakeEndsAtTheRecoveryTarget(t *testing.T) {
+	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
+		disableSS(cfg)
+		cfg.DataLakeConfig.AppHashConfig = lakeConfig
+	})
+	writeBlockLedger(t, cfg, 5)
+	writeState(t, cfg, 5)
+	// The receipt store behind the others sets the target.
+	writeReceipts(t, cfg, 3)
+	writeAppHashes(t, cfg, 5)
+
+	manager, err := NewGigaStorageManager(t.Context(), cfg)
+	require.NoError(t, err)
+	appHashDataLake := manager.dataLake.PrunableStores()[0].(*apphashlake.AppHashDataLake)
+	require.Equal(t, utils.Some(uint64(4)), appHashDataLake.Next())
+	commitBlock(t, manager, 4, evmBlock(4, 4))
+	appHashes := publishedAppHashes(t, manager, 1, 4)
+	require.NoError(t, manager.Close())
+
+	requireAppHashDataLake(t, lakeConfig, appHashes)
+}
+
+// requireAppHashDataLake checks that the app hashes data lake store in the configured bucket holds exactly the
+// serialized appHashes, which are of consecutive blocks. The store must not be open.
+func requireAppHashDataLake(
+	t *testing.T,
+	lakeConfig cdkdatalake.DataLakeConfig,
+	appHashes []*apphash.AppHashData,
+) {
+	t.Helper()
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), apphashlake.AppHashesStoreName, false, lakeConfig)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, lake.Close()) }()
+	first, ok := lake.GetFirstKey()
+	require.True(t, ok)
+	require.Equal(t, appHashes[0].BlockHeight(), first)
+	require.Equal(t, appHashes[len(appHashes)-1].BlockHeight()+1, lake.GetDurableWatermark())
+	for _, appHash := range appHashes {
+		want, err := appHash.Serialize()
+		require.NoError(t, err)
+		stored, ok, err := lake.Get(t.Context(), appHash.BlockHeight())
+		require.NoError(t, err)
+		require.True(t, ok, "block %d", appHash.BlockHeight())
+		require.Equal(t, want, stored, "block %d", appHash.BlockHeight())
+	}
+}
+
 // managerPrunableStores returns the stores manager's prune cycle covers.
 func managerPrunableStores(manager *GigaStorageManager) []controllertypes.PrunableStore {
-	return prunableStores(manager.stateDB, manager.receiptDB, manager.blockStore, manager.appHashVault)
+	return prunableStores(
+		manager.stateDB, manager.receiptDB, manager.blockStore, manager.appHashVault, manager.dataLake)
 }
 
 // brokenBlockDBConfig returns a copy of cfg's block ledger config that New rejects,
@@ -392,4 +501,98 @@ func brokenBlockDBConfig(cfg *config.GigaStorageConfig) *blockstore.Config {
 	litt.Paths = nil // New refuses an empty path list
 	broken.Litt = &litt
 	return &broken
+}
+
+// localStats is a receipt store holding block stats, answering a read of any other block with notFound.
+type localStats struct {
+	receiptdb.GigaReceiptStore
+	stats    map[uint64]receipttypes.BlockStats
+	notFound error
+}
+
+func (s *localStats) GetBlockStats(_ sdk.Context, n uint64) (receipttypes.BlockStats, error) {
+	if stats, ok := s.stats[n]; ok {
+		return stats, nil
+	}
+	return receipttypes.BlockStats{}, s.notFound
+}
+
+// archivedHeaders is an archive holding headers, or failing every read with err when it is set. reads counts
+// the reads it served.
+type archivedHeaders struct {
+	archive.ArchivalReader
+	headers map[uint64]*archive.Block
+	err     error
+	reads   int
+}
+
+func (a *archivedHeaders) BlockHeader(_ context.Context, n uint64) (*archive.Block, error) {
+	a.reads++
+	if a.err != nil {
+		return nil, a.err
+	}
+	if header, ok := a.headers[n]; ok {
+		return header, nil
+	}
+	return nil, archive.ErrNotFound
+}
+
+func requestCtx(ctx context.Context) sdk.Context { return sdk.Context{}.WithContext(ctx) }
+
+func TestArchiveReceiptStoreReadsTheArchiveForBlockStatsTheLocalStoreDoesNotHold(t *testing.T) {
+	local := &localStats{
+		stats:    map[uint64]receipttypes.BlockStats{9: {TotalGasUsed: 1}},
+		notFound: receiptdb.ErrNotFound,
+	}
+	history := &archivedHeaders{
+		headers: map[uint64]*archive.Block{5: {Number: 5, GasUsed: 81_000, BaseFee: big.NewInt(7)}},
+	}
+	store := (&GigaStorageManager{receiptDB: local, archiveReader: history}).ReceiptReader()
+	ctx := requestCtx(t.Context())
+
+	stats, err := store.GetBlockStats(ctx, 9)
+	require.NoError(t, err)
+	require.Equal(t, receipttypes.BlockStats{TotalGasUsed: 1}, stats)
+	require.Zero(t, history.reads, "what the local store holds is not read from the archive")
+
+	stats, err = store.GetBlockStats(ctx, 5)
+	require.NoError(t, err)
+	require.Equal(t, receipttypes.BlockStats{TotalGasUsed: 81_000, BaseFee: big.NewInt(7)}, stats)
+	_, err = store.GetBlockStats(ctx, 4)
+	require.ErrorIs(t, err, receiptdb.ErrNotFound, "a block neither holds")
+}
+
+func TestArchiveReceiptStoreReadsTheArchiveOnlyForBlockStatsTheLocalStoreDoesNotRetain(t *testing.T) {
+	failure := errors.New("local store failed")
+	history := &archivedHeaders{}
+	for _, err := range []error{failure, receiptdb.ErrBlockStatsNotSupported} {
+		store := (&GigaStorageManager{receiptDB: &localStats{notFound: err}, archiveReader: history}).ReceiptReader()
+		_, gotErr := store.GetBlockStats(requestCtx(t.Context()), 1)
+		require.ErrorIs(t, gotErr, err)
+	}
+	require.Zero(t, history.reads)
+}
+
+func TestArchiveReceiptStoreReportsAnArchiveFailure(t *testing.T) {
+	history := &archivedHeaders{err: errors.New("archive unreachable")}
+	store := (&GigaStorageManager{receiptDB: &localStats{notFound: receiptdb.ErrNotFound}, archiveReader: history}).ReceiptReader()
+
+	_, err := store.GetBlockStats(requestCtx(t.Context()), 1)
+	require.ErrorIs(t, err, history.err)
+	require.NotErrorIs(t, err, receiptdb.ErrNotFound)
+
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = store.GetBlockStats(requestCtx(ended), 1)
+	require.ErrorIs(t, err, context.Canceled, "a read the request ended reports the request's end")
+	_, err = store.GetBlockStats(sdk.Context{}, 1)
+	require.ErrorIs(t, err, history.err, "a context without a request")
+}
+
+func TestReceiptReaderReadsTheArchiveOnlyWhenOneIsConfigured(t *testing.T) {
+	local := &localStats{}
+	require.Same(t, local, (&GigaStorageManager{receiptDB: local}).ReceiptReader())
+	require.Nil(t, (&GigaStorageManager{archiveReader: &archivedHeaders{}}).ReceiptReader())
+	reader := (&GigaStorageManager{receiptDB: local, archiveReader: &archivedHeaders{}}).ReceiptReader()
+	require.IsType(t, &archiveReceiptStore{}, reader)
 }

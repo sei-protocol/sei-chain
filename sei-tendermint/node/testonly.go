@@ -42,7 +42,11 @@ func GenStateSyncProofFixture(rng utils.Rng, height int64) (StateSyncProofFixtur
 	for _, k := range keys {
 		weights[k.Public()] = 1
 	}
-	registry, err := atypes.GenesisRegistry(weights, atypes.RoadHeight(height), 10) //nolint:gosec // test heights are positive.
+	epochParams := atypes.DefaultEpochParams()
+	epochParamsBuilder := epochParams.ToBuilder()
+	epochParamsBuilder.EpochLength = 10
+	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
+	registry, err := atypes.GenesisRegistry(weights, atypes.RoadHeight(height), epochParams) //nolint:gosec // test heights are positive.
 	if err != nil {
 		return StateSyncProofFixture{}, err
 	}
@@ -92,6 +96,14 @@ func EVMOnlyCursorRowForTesting(height int64) (string, []byte, []byte) {
 // EVM-only application commits with every block on chain chainID. Intended for use in tests only.
 func EVMOnlyChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
 	return evmonlyapp.ChainIDRowForTesting(chainID)
+}
+
+// EVMOnlyGenesisAllocRowForTesting returns the module, key and value of the row that records the
+// evm_alloc of fc as the one an EVM-only chain started with at initialHeight. Intended for use in
+// tests only.
+func EVMOnlyGenesisAllocRowForTesting(fc *config.AutobahnFileConfig, initialHeight int64) (string, []byte, []byte) {
+	accounts := fc.EVMGenesisAlloc()
+	return evmonlyapp.GenesisAllocRowForTesting(evmonlyapp.GenesisAlloc{InitialHeight: initialHeight, Accounts: accounts})
 }
 
 // ReadNewestAppHashForTesting returns the newest record of the app-hash vault of layout on a chain

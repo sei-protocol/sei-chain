@@ -43,7 +43,7 @@ var SignedChallengeConv = protoutils.Conv[*Signed[Challenge], *pb.SignedChalleng
 	Encode: func(m *Signed[Challenge]) *pb.SignedChallenge {
 		return &pb.SignedChallenge{
 			Msg: ChallengeConv.Encode(m.Msg()),
-			Sig: SignatureConv.Encode(m.Sig()),
+			Sig: SignatureConv.Encode(m.sig),
 		}
 	},
 	Decode: func(m *pb.SignedChallenge) (*Signed[Challenge], error) {

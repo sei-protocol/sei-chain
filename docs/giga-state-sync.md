@@ -32,7 +32,8 @@ Each bucket needs:
 - A lifecycle rule that expires old objects and aborts incomplete multipart uploads. The nodes
   do not delete snapshots.
 - An interval much shorter than the time that the peers keep blocks. A peer keeps
-  `rollback_window` plus `lookback_window` blocks of `[giga.storage]`. See
+  `rollback_window` plus `block_db_lookback_window` blocks of `[giga.storage]`, or plus
+  `lookback_window` when `block_db_lookback_window` is absent. See
   [If the node stays at the snapshot height](#if-the-node-stays-at-the-snapshot-height).
 
 We recommend:

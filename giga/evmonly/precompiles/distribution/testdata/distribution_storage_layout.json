@@ -1,0 +1,382 @@
+{
+  "storage": [
+    {
+      "astId": 227,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "communityPool",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 229,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "previousProposer",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 233,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "validatorOutstandingRewards",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_mapping(t_address,t_uint256)"
+    },
+    {
+      "astId": 237,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "delegatorWithdrawAddr",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_address,t_address)"
+    },
+    {
+      "astId": 244,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "delegatorStartingInfo",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_mapping(t_address,t_mapping(t_address,t_struct(DelegatorStartingInfo)198_storage))"
+    },
+    {
+      "astId": 251,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "validatorHistoricalRewards",
+      "offset": 0,
+      "slot": "5",
+      "type": "t_mapping(t_address,t_mapping(t_uint64,t_struct(ValidatorHistoricalRewards)186_storage))"
+    },
+    {
+      "astId": 256,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "validatorCurrentRewards",
+      "offset": 0,
+      "slot": "6",
+      "type": "t_mapping(t_address,t_struct(ValidatorCurrentRewards)191_storage)"
+    },
+    {
+      "astId": 260,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "validatorAccumulatedCommission",
+      "offset": 0,
+      "slot": "7",
+      "type": "t_mapping(t_address,t_uint256)"
+    },
+    {
+      "astId": 266,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "validatorSlashEvents",
+      "offset": 0,
+      "slot": "8",
+      "type": "t_mapping(t_address,t_array(t_struct(ValidatorSlashEvent)209_storage)dyn_storage)"
+    },
+    {
+      "astId": 268,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "epochDAO",
+      "offset": 0,
+      "slot": "9",
+      "type": "t_address"
+    },
+    {
+      "astId": 270,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "nextSettlementEpoch",
+      "offset": 20,
+      "slot": "9",
+      "type": "t_uint64"
+    },
+    {
+      "astId": 274,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "releaseSchedule",
+      "offset": 0,
+      "slot": "10",
+      "type": "t_array(t_struct(ReleasePeriod)217_storage)dyn_storage"
+    },
+    {
+      "astId": 277,
+      "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+      "label": "mint",
+      "offset": 0,
+      "slot": "11",
+      "type": "t_struct(Mint)225_storage"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_struct(ReleasePeriod)217_storage)dyn_storage": {
+      "base": "t_struct(ReleasePeriod)217_storage",
+      "encoding": "dynamic_array",
+      "label": "struct DistributionStorage.ReleasePeriod[]",
+      "numberOfBytes": "32"
+    },
+    "t_array(t_struct(ValidatorSlashEvent)209_storage)dyn_storage": {
+      "base": "t_struct(ValidatorSlashEvent)209_storage",
+      "encoding": "dynamic_array",
+      "label": "struct DistributionStorage.ValidatorSlashEvent[]",
+      "numberOfBytes": "32"
+    },
+    "t_array(t_uint256)8_storage": {
+      "base": "t_uint256",
+      "encoding": "inplace",
+      "label": "uint256[8]",
+      "numberOfBytes": "256"
+    },
+    "t_mapping(t_address,t_address)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => address)",
+      "numberOfBytes": "32",
+      "value": "t_address"
+    },
+    "t_mapping(t_address,t_array(t_struct(ValidatorSlashEvent)209_storage)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct DistributionStorage.ValidatorSlashEvent[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_struct(ValidatorSlashEvent)209_storage)dyn_storage"
+    },
+    "t_mapping(t_address,t_mapping(t_address,t_struct(DelegatorStartingInfo)198_storage))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(address => struct DistributionStorage.DelegatorStartingInfo))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_struct(DelegatorStartingInfo)198_storage)"
+    },
+    "t_mapping(t_address,t_mapping(t_uint64,t_struct(ValidatorHistoricalRewards)186_storage))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(uint64 => struct DistributionStorage.ValidatorHistoricalRewards))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint64,t_struct(ValidatorHistoricalRewards)186_storage)"
+    },
+    "t_mapping(t_address,t_struct(DelegatorStartingInfo)198_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct DistributionStorage.DelegatorStartingInfo)",
+      "numberOfBytes": "32",
+      "value": "t_struct(DelegatorStartingInfo)198_storage"
+    },
+    "t_mapping(t_address,t_struct(ValidatorCurrentRewards)191_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct DistributionStorage.ValidatorCurrentRewards)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ValidatorCurrentRewards)191_storage"
+    },
+    "t_mapping(t_address,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint64,t_struct(ValidatorHistoricalRewards)186_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint64",
+      "label": "mapping(uint64 => struct DistributionStorage.ValidatorHistoricalRewards)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ValidatorHistoricalRewards)186_storage"
+    },
+    "t_struct(DelegatorStartingInfo)198_storage": {
+      "encoding": "inplace",
+      "label": "struct DistributionStorage.DelegatorStartingInfo",
+      "members": [
+        {
+          "astId": 193,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "previousPeriod",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 195,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "height",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 197,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "stake",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ],
+      "numberOfBytes": "64"
+    },
+    "t_struct(Mint)225_storage": {
+      "encoding": "inplace",
+      "label": "struct DistributionStorage.Mint",
+      "members": [
+        {
+          "astId": 220,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "periodEnd",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 222,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "lastMintTime",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 224,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "remaining",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ],
+      "numberOfBytes": "64"
+    },
+    "t_struct(ReleasePeriod)217_storage": {
+      "encoding": "inplace",
+      "label": "struct DistributionStorage.ReleasePeriod",
+      "members": [
+        {
+          "astId": 212,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "startTime",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 214,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "endTime",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 216,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "amount",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ],
+      "numberOfBytes": "64"
+    },
+    "t_struct(ValidatorCurrentRewards)191_storage": {
+      "encoding": "inplace",
+      "label": "struct DistributionStorage.ValidatorCurrentRewards",
+      "members": [
+        {
+          "astId": 188,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "rewards",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 190,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "period",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint64"
+        }
+      ],
+      "numberOfBytes": "64"
+    },
+    "t_struct(ValidatorHistoricalRewards)186_storage": {
+      "encoding": "inplace",
+      "label": "struct DistributionStorage.ValidatorHistoricalRewards",
+      "members": [
+        {
+          "astId": 183,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "cumulativeRewardRatio",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 185,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "referenceCount",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint32"
+        }
+      ],
+      "numberOfBytes": "64"
+    },
+    "t_struct(ValidatorSlashEvent)209_storage": {
+      "encoding": "inplace",
+      "label": "struct DistributionStorage.ValidatorSlashEvent",
+      "members": [
+        {
+          "astId": 200,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "height",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 202,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "validatorPeriod",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 204,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "fraction",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 208,
+          "contract": "giga-storage/DistributionStorage.sol:DistributionStorage",
+          "label": "__gap",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_array(t_uint256)8_storage"
+        }
+      ],
+      "numberOfBytes": "320"
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint32": {
+      "encoding": "inplace",
+      "label": "uint32",
+      "numberOfBytes": "4"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    }
+  }
+}
