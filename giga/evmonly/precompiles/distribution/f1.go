@@ -21,7 +21,7 @@ var (
 	errNegativeRewards       = errors.New("rewards would be negative")
 	errInvalidFraction       = errors.New("rate or fraction outside zero to one")
 	errOutstandingShort      = errors.New("outstanding rewards are less than what is taken from them")
-	errEscrowShort           = errors.New("distribution escrow holds less than it pays")
+	errBalanceShort          = errors.New("balance is less than the transfer")
 	errNoValidatorCommission = errors.New("no validator commission to withdraw")
 )
 
@@ -189,11 +189,8 @@ func (s store) delegationRewards(val common.Address, info startingInfo, endingPe
 	if err != nil {
 		return nil, err
 	}
-	for i := uint64(0); i < n && !s.State.Failed(); i++ {
+	for i := s.firstSlashEventAt(val, n, info.height); i < n && !s.State.Failed(); i++ {
 		e := s.slashEvent(val, i)
-		if e.height < info.height {
-			continue
-		}
 		if e.height > height {
 			break
 		}
@@ -269,8 +266,26 @@ func (s store) withdrawDelegationRewards(height uint64, val, delegator common.Ad
 	return rewards, nil
 }
 
-// pendingRewards returns the rewards delegator's delegation to val is owed, as
-// withdrawDelegationRewards would pay them at height, without writing.
+// firstSlashEventAt returns the index of the first of val's n slash events at
+// or after height, or n when there is none.
+func (s store) firstSlashEventAt(val common.Address, n, height uint64) uint64 {
+	// Events are stored in ascending height. The search halves the range each
+	// probe, so a list of at most maxSlashEvents takes at most 33.
+	lo, hi := uint64(0), n
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if s.slashEvent(val, mid).height < height {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+// pendingRewards returns the rewards delegator's delegation to val is owed at
+// height, without writing. Unlike withdrawDelegationRewards, it does not cap
+// them at val's outstanding rewards.
 func (s store) pendingRewards(height uint64, val, delegator common.Address) (*big.Int, error) {
 	info := s.startingInfo(val, delegator)
 	if info.previousPeriod == 0 {
@@ -364,15 +379,20 @@ func (s store) takeOutstanding(val common.Address, amount *big.Int) error {
 
 // pay moves amount from the escrow to to.
 func (s store) pay(to common.Address, amount *big.Int) error {
+	return s.transfer(DistributionEscrow, to, amount)
+}
+
+// transfer moves amount from from to to.
+func (s store) transfer(from, to common.Address, amount *big.Int) error {
 	if amount.Sign() == 0 {
 		return nil
 	}
 	// A balance change that fails marks the state failed for the rest of the
-	// block, so the escrow is checked first.
-	if held := s.State.GetBalance(DistributionEscrow); held.Cmp(amount) < 0 {
-		return fmt.Errorf("%w: holds %s, paying %s", errEscrowShort, held, amount)
+	// block, so the balance is checked first.
+	if held := s.State.GetBalance(from); held.Cmp(amount) < 0 {
+		return fmt.Errorf("%w: %s holds %s, sending %s", errBalanceShort, from, held, amount)
 	}
-	if err := s.State.SubBalance(DistributionEscrow, amount); err != nil {
+	if err := s.State.SubBalance(from, amount); err != nil {
 		return err
 	}
 	s.State.AddBalance(to, amount)
