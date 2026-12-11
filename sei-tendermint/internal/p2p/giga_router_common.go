@@ -58,6 +58,23 @@ type GigaRouterCommon struct {
 // Common returns the shared router services.
 func (r *GigaRouterCommon) Common() *GigaRouterCommon { return r }
 
+// PeerCount returns the number of remote nodes this node holds a Giga connection with: each committee
+// member other than this validator, dialled or dialling in, and each other node dialling in.
+func (r *GigaRouterCommon) PeerCount() int {
+	members := map[atypes.PublicKey]struct{}{}
+	for _, member := range r.poolOut.Keys() {
+		members[member] = struct{}{}
+	}
+	for _, member := range r.poolInCommittee.Keys() {
+		members[member] = struct{}{}
+	}
+	if self, ok := r.validatorKey.Get(); ok {
+		// A validator dials itself as a committee member.
+		delete(members, self)
+	}
+	return len(members) + len(r.poolIn.Keys())
+}
+
 func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpec {
 	spec.Giga = utils.Some(r.gigaSpec)
 	if r.selfAddr.IsPresent() {
