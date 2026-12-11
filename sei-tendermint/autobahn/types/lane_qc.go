@@ -36,13 +36,13 @@ func (m *LaneQC) EpochIndex() EpochIndex { return m.vote.Msg().EpochIndex() }
 // Next is the number of the first block not known to be available.
 func (m *LaneQC) Next() LaneHeight { return m.Header().Next() }
 
-// Verify verifies LaneQC against the epoch.
-func (m *LaneQC) Verify(epoch *Epoch) error {
+// Verify verifies LaneQC of chainID against the epoch.
+func (m *LaneQC) Verify(chainID ChainID, epoch *Epoch) error {
 	if err := m.vote.Msg().Verify(epoch); err != nil {
 		return err
 	}
 	c := epoch.Committee()
-	return m.vote.verifyQC(c, c.LaneQuorum(), m.sigs)
+	return m.vote.verifyQC(chainID, c, c.LaneQuorum(), m.sigs)
 }
 
 // LaneQCConv is a protobuf converter for LaneQC.

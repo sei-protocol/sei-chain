@@ -112,8 +112,8 @@ func (i inner) View() types.View {
 // newInner restores consensus state from avail's ConsensusSpec. The tip CommitQC
 // and next-view epoch always come from the spec. The WAL is kept only for
 // same-view votes / TimeoutQC / PrepareQC when Index matches spec.Height(); local
-// votes must be signed by self. Returns ErrAvailBehindConsensus when WAL Index
-// is ahead of the spec.
+// votes must be signed by self, and all votes and QCs must be of spec.ChainID.
+// Returns ErrAvailBehindConsensus when WAL Index is ahead of the spec.
 func newInner(
 	loaded utils.Option[*pb.PersistedInner],
 	spec types.ConsensusSpec,
@@ -194,7 +194,7 @@ func (s *State) pushTimeoutQC(ctx context.Context, qc *types.TimeoutQC) error {
 		return nil
 	}
 	// Verify checks the invariant: TimeoutQC.View().Height == CommitQC.Height + 1
-	if err := qc.Verify(i.spec.Epoch, i.spec.CommitQC); err != nil {
+	if err := qc.Verify(s.chainID(), i.spec.Epoch, i.spec.CommitQC); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
 	var leader types.PublicKey
@@ -229,7 +229,7 @@ func (s *State) pushProposal(ctx context.Context, proposal *types.FullProposal) 
 	if vs.View() != proposal.View() {
 		return nil
 	}
-	if err := proposal.Verify(vs); err != nil {
+	if err := proposal.Verify(s.chainID(), vs); err != nil {
 		return fmt.Errorf("proposal.Verify(): %w", err)
 	}
 	// Update.
@@ -256,7 +256,7 @@ func (s *State) pushPrepareQC(ctx context.Context, qc *types.PrepareQC) error {
 	if vs.View() != qc.View() {
 		return nil
 	}
-	if err := qc.Verify(vs.Epoch, vs.CommitQC); err != nil {
+	if err := qc.Verify(s.chainID(), vs.Epoch, vs.CommitQC); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
 	// Update.
@@ -297,7 +297,7 @@ func (s *State) voteTimeout(ctx context.Context, view types.View) error {
 		}
 		phase = i.timeoutPhase()
 		leader = i.spec.Epoch.Committee().Leader(view)
-		v := types.NewFullTimeoutVote(s.cfg.Key, view, pqc)
+		v := types.NewFullTimeoutVote(s.chainID(), s.cfg.Key, view, pqc)
 		i.TimeoutVote = utils.Some(v)
 		isend.Store(i)
 		voted = true

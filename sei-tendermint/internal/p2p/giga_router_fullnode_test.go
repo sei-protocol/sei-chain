@@ -274,6 +274,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 					hConn, err := handshake(ctx, c, handshakeSpec{
 						NodeKey: nodeKeys[i],
 						Giga: utils.Some(gigaHandshakeSpec{
+							ChainID:      atypes.TestChainID,
 							ValidatorKey: utils.Some(keys[i]),
 							EVMRPC:       peerURL,
 						}),

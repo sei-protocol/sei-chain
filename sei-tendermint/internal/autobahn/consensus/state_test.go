@@ -10,6 +10,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
@@ -61,7 +63,7 @@ func newTestStateWith(
 func makeTimeoutQC(keys []types.SecretKey, view types.View, pqc utils.Option[*types.PrepareQC]) *types.TimeoutQC {
 	votes := make([]*types.FullTimeoutVote, len(keys))
 	for i, k := range keys {
-		votes[i] = types.NewFullTimeoutVote(k, view, pqc)
+		votes[i] = types.NewFullTimeoutVote(types.TestChainID, k, view, pqc)
 	}
 	return types.NewTimeoutQC(votes)
 }
@@ -79,7 +81,7 @@ func makeFullProposalAt(rng utils.Rng, keys []types.SecretKey, vs types.ViewSpec
 	c := vs.Epoch.Committee()
 	lane := c.Lanes().At(0)
 	prev := types.LaneRangeOpt(vs.CommitQC, lane)
-	header := types.NewLaneBlock(lane, prev.Next(), prev.LastHash(), &types.Payload{}).Header()
+	header := types.NewLaneBlock(types.TestChainID, lane, prev.Next(), prev.LastHash(), &types.Payload{}).Header()
 	laneVote := types.NewLaneVote(vs.Epoch.EpochIndex(), header)
 	laneVotes := make([]*types.Signed[*types.LaneVote], 0, len(keys))
 	for _, key := range types.TestKeysWithWeight(c, keys, c.LaneQuorum()) {
@@ -88,12 +90,12 @@ func makeFullProposalAt(rng utils.Rng, keys []types.SecretKey, vs types.ViewSpec
 	laneQCs := map[types.LaneID]*types.LaneQC{lane: types.NewLaneQC(laneVotes)}
 
 	if !valid {
-		return utils.OrPanic1(types.NewProposalForTesting(c, vs, ts, laneQCs, types.GenSignature(rng)))
+		return utils.OrPanic1(types.NewProposalForTesting(types.TestChainID, c, vs, ts, laneQCs, types.GenSignature(rng)))
 	}
 	leader := c.Leader(vs.View())
 	for _, key := range keys {
 		if key.Public() == leader {
-			return utils.OrPanic1(types.NewProposal(key, vs, ts, laneQCs))
+			return utils.OrPanic1(types.NewProposal(types.TestChainID, key, vs, ts, laneQCs))
 		}
 	}
 	panic("leader key not found")
@@ -210,6 +212,7 @@ func advancingSpec(keys []types.SecretKey, registry *epoch.TestRegistry) types.C
 	return types.ConsensusSpec{
 		CommitQC: utils.Some(qc),
 		Epoch:    utils.OrPanic1(registry.EpochAt(qc.Height() + 1)),
+		ChainID:  types.TestChainID,
 	}
 }
 
@@ -516,7 +519,7 @@ func pushVoteCases() []pushVoteCase {
 			name:   "timeout",
 			quorum: (*types.Committee).TimeoutQuorum,
 			push: func(e liveEnv, k types.SecretKey, _ *types.Proposal) error {
-				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(k, e.vs.View(), utils.None[*types.PrepareQC]()))
+				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(types.TestChainID, k, e.vs.View(), utils.None[*types.PrepareQC]()))
 			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.timeoutQC().Load().Get()
@@ -648,7 +651,7 @@ func epochVoteCases() []epochVoteCase {
 			name:   "timeout",
 			quorum: (*types.Committee).TimeoutQuorum,
 			push: func(ctx context.Context, e liveEnv, p *types.Proposal, k types.SecretKey) error {
-				return e.s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(k, p.View(), utils.None[*types.PrepareQC]()))
+				return e.s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(types.TestChainID, k, p.View(), utils.None[*types.PrepareQC]()))
 			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.timeoutQC().Load().Get()
@@ -852,7 +855,7 @@ func TestRunPropose(t *testing.T) {
 				if got := p.Header().NumBlocks() > 0; got != withLaneQC {
 					return fmt.Errorf("proposal has lane blocks = %v, want %v", got, withLaneQC)
 				}
-				if err := p.Verify(e.vs); err != nil {
+				if err := p.Verify(types.TestChainID, e.vs); err != nil {
 					return fmt.Errorf("proposal.Verify(): %w", err)
 				}
 				return nil
@@ -899,7 +902,7 @@ func TestRunPropose(t *testing.T) {
 			if !p.TimeoutQC().IsPresent() {
 				return fmt.Errorf("reproposal missing TimeoutQC")
 			}
-			if err := p.Verify(vs); err != nil {
+			if err := p.Verify(types.TestChainID, vs); err != nil {
 				return fmt.Errorf("proposal.Verify(): %w", err)
 			}
 			return nil
@@ -934,7 +937,7 @@ func TestRun(t *testing.T) {
 			e.spawnRun(ctx, sc)
 			c := e.committee()
 			for _, k := range types.TestKeysWithWeight(c, e.keys, c.TimeoutQuorum()) {
-				if err := e.s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(k, e.vs.View(), utils.None[*types.PrepareQC]())); err != nil {
+				if err := e.s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(types.TestChainID, k, e.vs.View(), utils.None[*types.PrepareQC]())); err != nil {
 					return err
 				}
 			}
@@ -1456,7 +1459,7 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if err := qc.Verify(ep, previous); err != nil {
+				if err := qc.Verify(types.TestChainID, ep, previous); err != nil {
 					return err
 				}
 				if len(qc.Headers()) != 0 {
@@ -1490,4 +1493,38 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	other := types.OtherTestChainID
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, other)}, blockstore.NewTestStore(t)))
+	s := utils.OrPanic1(NewState(&Config{
+		SpecLimiter:        TestSpecLimiter(),
+		Key:                keys[0],
+		ViewTimeout:        TestViewTimeout,
+		PersistentStateDir: utils.None[string](),
+	}, ds))
+	vs := s.myView.Load()
+	p := types.GenProposalForEpoch(rng, vs.Epoch, vs.View())
+	for name, push := range map[string]func() error{
+		"PrepareVote": func() error { return s.PushPrepareVote(ctx, keys[1].Sign(types.NewPrepareVote(p))) },
+		"CommitVote": func() error {
+			return s.PushCommitVote(ctx, keys[1].Sign(types.NewCommitVote(types.BuildPrepareQC(keys, p))))
+		},
+		"TimeoutVote": func() error {
+			return s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(types.TestChainID, keys[1], vs.View(), utils.None[*types.PrepareQC]()))
+		},
+		"Proposal":  func() error { return s.PushProposal(ctx, makeFullProposal(rng, keys, vs, true)) },
+		"PrepareQC": func() error { return s.pushPrepareQC(ctx, makePrepareQC(keys, p)) },
+		"TimeoutQC": func() error {
+			return s.PushTimeoutQC(ctx, makeTimeoutQC(keys, vs.View(), utils.None[*types.PrepareQC]()))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, push(), types.ErrWrongChainID{Got: types.TestChainID, Want: other})
+		})
+	}
 }

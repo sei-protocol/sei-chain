@@ -48,7 +48,7 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 	address, err := tcp.ParseHostPort("localhost:26660")
 	require.NoError(t, err)
 	validator := tmcfg.AutobahnValidator{
-		ValidatorKey: atypes.SecretKeyFromED25519(ed25519.TestSecretKey([]byte("validator"))).Public(),
+		ValidatorKey: atypes.TestSecretKey(atypes.NodeID("validator")).Public(),
 		Address:      address,
 	}
 	nodeKey := ed25519.TestSecretKey([]byte("validator node")).Public()

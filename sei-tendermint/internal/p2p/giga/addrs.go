@@ -71,6 +71,8 @@ func (s ValidatorAddrSnapshot) without(validator atypes.PublicKey) ValidatorAddr
 // ValidatorAddrs holds the newest verified address announcement of each validator.
 type ValidatorAddrs struct {
 	anchor utils.AtomicRecv[data.Anchor]
+	// chainID is the chain ID that every stored announcement names.
+	chainID atypes.ChainID
 	// allowLocal admits loopback and link-local hosts, see routableAddr.
 	allowLocal bool
 	// held is the published snapshot. Receive and DropNonMembers store to it only while holding the lock,
@@ -80,11 +82,12 @@ type ValidatorAddrs struct {
 	heldRecv utils.AtomicRecv[ValidatorAddrSnapshot]
 }
 
-// newValidatorAddrs returns an empty ValidatorAddrs that reads its Anchor from anchor.
-func newValidatorAddrs(anchor utils.AtomicRecv[data.Anchor], allowLocal bool) *ValidatorAddrs {
+// newValidatorAddrs returns an empty ValidatorAddrs of chainID that reads its Anchor from anchor.
+func newValidatorAddrs(anchor utils.AtomicRecv[data.Anchor], chainID atypes.ChainID, allowLocal bool) *ValidatorAddrs {
 	held := new(utils.NewAtomicSend(emptyValidatorAddrSnapshot()))
 	return &ValidatorAddrs{
 		anchor:     anchor,
+		chainID:    chainID,
 		allowLocal: allowLocal,
 		held:       utils.NewMutex(held),
 		heldRecv:   held.Subscribe(),
@@ -101,10 +104,11 @@ func (a *ValidatorAddrs) Get(validator atypes.PublicKey) (*atypes.Signed[atypes.
 	return a.heldRecv.Load().Get(validator)
 }
 
-// Receive stores ann if its signature verifies, its host is routable, its signer is in the Anchor,
-// and it is newer than the held announcement of its validator. It returns errValidatorAddrViolation
-// when the signature does not verify, and nil otherwise, including when ann is dropped. Get
-// reports which announcement is held.
+// Receive stores ann if it is newer than the held announcement of its validator, names the chain of the
+// table, has a valid signature, has a routable host, and has a signer in the Anchor. An ann that is not
+// newer is dropped before any other check. It returns errValidatorAddrViolation when an ann that is newer
+// names another chain or has an invalid signature, and nil otherwise. Get reports which announcement is
+// held.
 func (a *ValidatorAddrs) Receive(ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
 	// A version already held is dropped before its signature is checked. The held version is a
 	// best-effort answer: a version that is not held yet is verified below and then checked again
@@ -112,7 +116,7 @@ func (a *ValidatorAddrs) Receive(ann *atypes.Signed[atypes.ValidatorAddrAnnounce
 	if held, ok := a.Get(ann.Key()); ok && held.Msg().Version >= ann.Msg().Version {
 		return nil
 	}
-	if err := verifyValidatorAddr(ann); err != nil {
+	if err := verifyValidatorAddr(a.chainID, ann); err != nil {
 		return err
 	}
 	if !routableAddr(ann, a.allowLocal) {

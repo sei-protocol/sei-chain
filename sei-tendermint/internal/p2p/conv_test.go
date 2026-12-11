@@ -91,6 +91,19 @@ func TestHandshakeMsgConvRejectsInvalidValidatorFields(t *testing.T) {
 	}
 }
 
+func TestHandshakeMsgConvRejectsAGigaPartWithoutChainID(t *testing.T) {
+	rng := utils.TestRng()
+	key := makeKey(rng)
+	msg := &handshakeMsg{
+		NodeAuth: atypes.SignNodeChallenge(key, atypes.GetChallenge(rng).SessionKey),
+		Giga:     utils.Some(gigaHandshake{ChainID: atypes.TestChainID}),
+	}
+	p := handshakeMsgConv.Encode(msg)
+	p.Giga.ChainId = nil
+	_, err := handshakeMsgConv.Decode(p)
+	require.Error(t, err)
+}
+
 func TestHandshakeMsgConvVerifiesNodeAuthAgainstLocalChallenge(t *testing.T) {
 	rng := utils.TestRng()
 	challenge := atypes.GetChallenge(rng).SessionKey

@@ -574,6 +574,7 @@ func (x *Signature) GetSig() []byte {
 
 type LaneBlockHeader struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	ChainId       *uint64                `protobuf:"varint,5,opt,name=chain_id,json=chainId,proto3,oneof" json:"chain_id,omitempty"`            // required
 	LaneId        *LaneID                `protobuf:"bytes,1,opt,name=lane_id,json=laneId,proto3,oneof" json:"lane_id,omitempty"`                // required
 	Height        *uint64                `protobuf:"varint,2,opt,name=height,proto3,oneof" json:"height,omitempty"`                             // required
 	ParentHash    []byte                 `protobuf:"bytes,3,opt,name=parent_hash,json=parentHash,proto3,oneof" json:"parent_hash,omitempty"`    // required
@@ -610,6 +611,13 @@ func (x *LaneBlockHeader) ProtoReflect() protoreflect.Message {
 // Deprecated: Use LaneBlockHeader.ProtoReflect.Descriptor instead.
 func (*LaneBlockHeader) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *LaneBlockHeader) GetChainId() uint64 {
+	if x != nil && x.ChainId != nil {
+		return *x.ChainId
+	}
+	return 0
 }
 
 func (x *LaneBlockHeader) GetLaneId() *LaneID {
@@ -994,6 +1002,7 @@ func (x *View) GetEpochIndex() uint64 {
 
 type RoadBlockHeader struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
+	ChainId    *uint64                `protobuf:"varint,7,opt,name=chain_id,json=chainId,proto3,oneof" json:"chain_id,omitempty"`          // required
 	EpochIndex *uint64                `protobuf:"varint,3,opt,name=epoch_index,json=epochIndex,proto3,oneof" json:"epoch_index,omitempty"` // required
 	Height     *uint64                `protobuf:"varint,5,opt,name=height,proto3,oneof" json:"height,omitempty"`                           // required
 	Timestamp  *Timestamp             `protobuf:"bytes,1,opt,name=timestamp,proto3,oneof" json:"timestamp,omitempty"`                      // required
@@ -1032,6 +1041,13 @@ func (x *RoadBlockHeader) ProtoReflect() protoreflect.Message {
 // Deprecated: Use RoadBlockHeader.ProtoReflect.Descriptor instead.
 func (*RoadBlockHeader) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *RoadBlockHeader) GetChainId() uint64 {
+	if x != nil && x.ChainId != nil {
+		return *x.ChainId
+	}
+	return 0
 }
 
 func (x *RoadBlockHeader) GetEpochIndex() uint64 {
@@ -1451,6 +1467,7 @@ func (x *FullCommitQC) GetHeadersV2() []*LaneBlockHeader {
 
 type TimeoutVote struct {
 	state                     protoimpl.MessageState `protogen:"open.v1"`
+	ChainId                   *uint64                `protobuf:"varint,3,opt,name=chain_id,json=chainId,proto3,oneof" json:"chain_id,omitempty"`                                                             // required
 	View                      *View                  `protobuf:"bytes,1,opt,name=view,proto3,oneof" json:"view,omitempty"`                                                                                   // required
 	LatestPrepareQcViewNumber *uint64                `protobuf:"varint,2,opt,name=latest_prepare_qc_view_number,json=latestPrepareQcViewNumber,proto3,oneof" json:"latest_prepare_qc_view_number,omitempty"` // optional
 	unknownFields             protoimpl.UnknownFields
@@ -1485,6 +1502,13 @@ func (x *TimeoutVote) ProtoReflect() protoreflect.Message {
 // Deprecated: Use TimeoutVote.ProtoReflect.Descriptor instead.
 func (*TimeoutVote) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *TimeoutVote) GetChainId() uint64 {
+	if x != nil && x.ChainId != nil {
+		return *x.ChainId
+	}
+	return 0
 }
 
 func (x *TimeoutVote) GetView() *View {
@@ -1748,6 +1772,8 @@ func (x *AppQC) GetSigs() []*Signature {
 
 type AppProposal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Chain this proposal belongs to.
+	ChainId *uint64 `protobuf:"varint,8,opt,name=chain_id,json=chainId,proto3,oneof" json:"chain_id,omitempty"` // required
 	// Epoch this proposal belongs to.
 	EpochIndex *uint64 `protobuf:"varint,4,opt,name=epoch_index,json=epochIndex,proto3,oneof" json:"epoch_index,omitempty"` // required
 	// Height of the commit qc finalizing the block.
@@ -1786,6 +1812,13 @@ func (x *AppProposal) ProtoReflect() protoreflect.Message {
 // Deprecated: Use AppProposal.ProtoReflect.Descriptor instead.
 func (*AppProposal) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *AppProposal) GetChainId() uint64 {
+	if x != nil && x.ChainId != nil {
+		return *x.ChainId
+	}
+	return 0
 }
 
 func (x *AppProposal) GetEpochIndex() uint64 {
@@ -2993,6 +3026,7 @@ func (x *LaneBlockPos) GetOffset() uint64 {
 
 type Challenge struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	ChainId       *uint64                `protobuf:"varint,3,opt,name=chain_id,json=chainId,proto3,oneof" json:"chain_id,omitempty"`         // required
 	SessionKey    []byte                 `protobuf:"bytes,1,opt,name=session_key,json=sessionKey,proto3,oneof" json:"session_key,omitempty"` // required
 	IsServer      *bool                  `protobuf:"varint,2,opt,name=is_server,json=isServer,proto3,oneof" json:"is_server,omitempty"`      // required
 	unknownFields protoimpl.UnknownFields
@@ -3027,6 +3061,13 @@ func (x *Challenge) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Challenge.ProtoReflect.Descriptor instead.
 func (*Challenge) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *Challenge) GetChainId() uint64 {
+	if x != nil && x.ChainId != nil {
+		return *x.ChainId
+	}
+	return 0
 }
 
 func (x *Challenge) GetSessionKey() []byte {
@@ -3154,8 +3195,9 @@ func (x *ValidatorAddr) GetHostPort() *pb.HostPort {
 // dropped on decode; if its signer covered that field, the signature fails and the peer is disconnected.
 type ValidatorAddrAnnouncement struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       *uint64                `protobuf:"varint,1,opt,name=version,proto3,oneof" json:"version,omitempty"` // required
-	Addr          *ValidatorAddr         `protobuf:"bytes,4,opt,name=addr,proto3,oneof" json:"addr,omitempty"`        // required
+	ChainId       *uint64                `protobuf:"varint,5,opt,name=chain_id,json=chainId,proto3,oneof" json:"chain_id,omitempty"` // required
+	Version       *uint64                `protobuf:"varint,1,opt,name=version,proto3,oneof" json:"version,omitempty"`                // required
+	Addr          *ValidatorAddr         `protobuf:"bytes,4,opt,name=addr,proto3,oneof" json:"addr,omitempty"`                       // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3188,6 +3230,13 @@ func (x *ValidatorAddrAnnouncement) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ValidatorAddrAnnouncement.ProtoReflect.Descriptor instead.
 func (*ValidatorAddrAnnouncement) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *ValidatorAddrAnnouncement) GetChainId() uint64 {
+	if x != nil && x.ChainId != nil {
+		return *x.ChainId
+	}
+	return 0
 }
 
 func (x *ValidatorAddrAnnouncement) GetVersion() uint64 {
@@ -3317,13 +3366,15 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\v2\x13.autobahn.PublicKeyH\x00R\x03key\x88\x01\x01\x12\x1d\n" +
 	"\x03sig\x18\x02 \x01(\fB\x06؈\xe2\xab\f@H\x01R\x03sig\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\x06\n" +
 	"\x04_keyB\x06\n" +
-	"\x04_sig\"\x82\x02\n" +
-	"\x0fLaneBlockHeader\x12.\n" +
-	"\alane_id\x18\x01 \x01(\v2\x10.autobahn.LaneIDH\x00R\x06laneId\x88\x01\x01\x12\x1b\n" +
-	"\x06height\x18\x02 \x01(\x04H\x01R\x06height\x88\x01\x01\x12,\n" +
-	"\vparent_hash\x18\x03 \x01(\fB\x06؈\xe2\xab\f H\x02R\n" +
+	"\x04_sig\"\xaf\x02\n" +
+	"\x0fLaneBlockHeader\x12\x1e\n" +
+	"\bchain_id\x18\x05 \x01(\x04H\x00R\achainId\x88\x01\x01\x12.\n" +
+	"\alane_id\x18\x01 \x01(\v2\x10.autobahn.LaneIDH\x01R\x06laneId\x88\x01\x01\x12\x1b\n" +
+	"\x06height\x18\x02 \x01(\x04H\x02R\x06height\x88\x01\x01\x12,\n" +
+	"\vparent_hash\x18\x03 \x01(\fB\x06؈\xe2\xab\f H\x03R\n" +
 	"parentHash\x88\x01\x01\x12.\n" +
-	"\fpayload_hash\x18\x04 \x01(\fB\x06؈\xe2\xab\f H\x03R\vpayloadHash\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\n" +
+	"\fpayload_hash\x18\x04 \x01(\fB\x06؈\xe2\xab\f H\x04R\vpayloadHash\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
+	"\t_chain_idB\n" +
 	"\n" +
 	"\b_lane_idB\t\n" +
 	"\a_heightB\x0e\n" +
@@ -3372,16 +3423,18 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"epochIndex\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\t\n" +
 	"\a_heightB\t\n" +
 	"\a_numberB\x0e\n" +
-	"\f_epoch_indexJ\x04\b\x01\x10\x02R\x05index\"\xcc\x02\n" +
-	"\x0fRoadBlockHeader\x12$\n" +
-	"\vepoch_index\x18\x03 \x01(\x04H\x00R\n" +
+	"\f_epoch_indexJ\x04\b\x01\x10\x02R\x05index\"\xf9\x02\n" +
+	"\x0fRoadBlockHeader\x12\x1e\n" +
+	"\bchain_id\x18\a \x01(\x04H\x00R\achainId\x88\x01\x01\x12$\n" +
+	"\vepoch_index\x18\x03 \x01(\x04H\x01R\n" +
 	"epochIndex\x88\x01\x01\x12\x1b\n" +
-	"\x06height\x18\x05 \x01(\x04H\x01R\x06height\x88\x01\x01\x126\n" +
-	"\ttimestamp\x18\x01 \x01(\v2\x13.autobahn.TimestampH\x02R\ttimestamp\x88\x01\x01\x12<\n" +
+	"\x06height\x18\x05 \x01(\x04H\x02R\x06height\x88\x01\x01\x126\n" +
+	"\ttimestamp\x18\x01 \x01(\v2\x13.autobahn.TimestampH\x03R\ttimestamp\x88\x01\x01\x12<\n" +
 	"\vlane_ranges\x18\x02 \x03(\v2\x13.autobahn.LaneRangeB\x06Ј\xe2\xab\fdR\n" +
 	"laneRanges\x12,\n" +
-	"\vparent_hash\x18\x06 \x01(\fB\x06؈\xe2\xab\f H\x03R\n" +
-	"parentHash\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\x0e\n" +
+	"\vparent_hash\x18\x06 \x01(\fB\x06؈\xe2\xab\f H\x04R\n" +
+	"parentHash\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
+	"\t_chain_idB\x0e\n" +
 	"\f_epoch_indexB\t\n" +
 	"\a_heightB\f\n" +
 	"\n" +
@@ -3425,10 +3478,12 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\fFullCommitQC\x12\"\n" +
 	"\x02qc\x18\x01 \x01(\v2\x12.autobahn.CommitQCR\x02qc\x12A\n" +
 	"\n" +
-	"headers_v2\x18\x03 \x03(\v2\x19.autobahn.LaneBlockHeaderB\aЈ\xe2\xab\f\xd0\x0fR\theadersV2:\x06\xe8\x88\xe2\xab\f\x01J\x04\b\x02\x10\x03R\aheaders\"\xb6\x01\n" +
-	"\vTimeoutVote\x12'\n" +
-	"\x04view\x18\x01 \x01(\v2\x0e.autobahn.ViewH\x00R\x04view\x88\x01\x01\x12E\n" +
-	"\x1dlatest_prepare_qc_view_number\x18\x02 \x01(\x04H\x01R\x19latestPrepareQcViewNumber\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\a\n" +
+	"headers_v2\x18\x03 \x03(\v2\x19.autobahn.LaneBlockHeaderB\aЈ\xe2\xab\f\xd0\x0fR\theadersV2:\x06\xe8\x88\xe2\xab\f\x01J\x04\b\x02\x10\x03R\aheaders\"\xe3\x01\n" +
+	"\vTimeoutVote\x12\x1e\n" +
+	"\bchain_id\x18\x03 \x01(\x04H\x00R\achainId\x88\x01\x01\x12'\n" +
+	"\x04view\x18\x01 \x01(\v2\x0e.autobahn.ViewH\x01R\x04view\x88\x01\x01\x12E\n" +
+	"\x1dlatest_prepare_qc_view_number\x18\x02 \x01(\x04H\x02R\x19latestPrepareQcViewNumber\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
+	"\t_chain_idB\a\n" +
 	"\x05_viewB \n" +
 	"\x1e_latest_prepare_qc_view_number\"\xbc\x01\n" +
 	"\tTimeoutQC\x12>\n" +
@@ -3458,12 +3513,14 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"R\x05indexR\vcommit_voteR\fprepare_voteR\tcommit_qcR\x0ecommit_vote_v2R\x0fprepare_vote_v2\"k\n" +
 	"\x05AppQC\x12)\n" +
 	"\x04vote\x18\x01 \x01(\v2\x15.autobahn.AppProposalR\x04vote\x12/\n" +
-	"\x04sigs\x18\x02 \x03(\v2\x13.autobahn.SignatureB\x06Ј\xe2\xab\fdR\x04sigs:\x06\xe8\x88\xe2\xab\f\x01\"\xfc\x01\n" +
-	"\vAppProposal\x12$\n" +
-	"\vepoch_index\x18\x04 \x01(\x04H\x00R\n" +
+	"\x04sigs\x18\x02 \x03(\v2\x13.autobahn.SignatureB\x06Ј\xe2\xab\fdR\x04sigs:\x06\xe8\x88\xe2\xab\f\x01\"\xa9\x02\n" +
+	"\vAppProposal\x12\x1e\n" +
+	"\bchain_id\x18\b \x01(\x04H\x00R\achainId\x88\x01\x01\x12$\n" +
+	"\vepoch_index\x18\x04 \x01(\x04H\x01R\n" +
 	"epochIndex\x88\x01\x01\x12\x1b\n" +
-	"\x06height\x18\a \x01(\x04H\x01R\x06height\x88\x01\x01\x12&\n" +
-	"\bapp_hash\x18\x03 \x01(\fB\x06؈\xe2\xab\f H\x02R\aappHash\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\x0e\n" +
+	"\x06height\x18\a \x01(\x04H\x02R\x06height\x88\x01\x01\x12&\n" +
+	"\bapp_hash\x18\x03 \x01(\fB\x06؈\xe2\xab\f H\x03R\aappHash\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
+	"\t_chain_idB\x0e\n" +
 	"\f_epoch_indexB\t\n" +
 	"\a_heightB\v\n" +
 	"\t_app_hashJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\n" +
@@ -3567,11 +3624,13 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\x06height\x18\x03 \x01(\x04H\x00R\x06height\x88\x01\x01\x12\x1b\n" +
 	"\x06offset\x18\x02 \x01(\x04H\x01R\x06offset\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\t\n" +
 	"\a_heightB\t\n" +
-	"\a_offsetJ\x04\b\x01\x10\x02R\x05index\"\x87\x01\n" +
-	"\tChallenge\x12,\n" +
-	"\vsession_key\x18\x01 \x01(\fB\x06؈\xe2\xab\f H\x00R\n" +
+	"\a_offsetJ\x04\b\x01\x10\x02R\x05index\"\xb4\x01\n" +
+	"\tChallenge\x12\x1e\n" +
+	"\bchain_id\x18\x03 \x01(\x04H\x00R\achainId\x88\x01\x01\x12,\n" +
+	"\vsession_key\x18\x01 \x01(\fB\x06؈\xe2\xab\f H\x01R\n" +
 	"sessionKey\x88\x01\x01\x12 \n" +
-	"\tis_server\x18\x02 \x01(\bH\x01R\bisServer\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\x0e\n" +
+	"\tis_server\x18\x02 \x01(\bH\x02R\bisServer\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
+	"\t_chain_idB\x0e\n" +
 	"\f_session_keyB\f\n" +
 	"\n" +
 	"_is_server\"\x81\x01\n" +
@@ -3585,10 +3644,12 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\thost_port\x18\x02 \x01(\v2\r.tcp.HostPortH\x01R\bhostPort\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
 	"\t_node_keyB\f\n" +
 	"\n" +
-	"_host_port\"\xb0\x01\n" +
-	"\x19ValidatorAddrAnnouncement\x12\x1d\n" +
-	"\aversion\x18\x01 \x01(\x04H\x00R\aversion\x88\x01\x01\x120\n" +
-	"\x04addr\x18\x04 \x01(\v2\x17.autobahn.ValidatorAddrH\x01R\x04addr\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\n" +
+	"_host_port\"\xdd\x01\n" +
+	"\x19ValidatorAddrAnnouncement\x12\x1e\n" +
+	"\bchain_id\x18\x05 \x01(\x04H\x00R\achainId\x88\x01\x01\x12\x1d\n" +
+	"\aversion\x18\x01 \x01(\x04H\x01R\aversion\x88\x01\x01\x120\n" +
+	"\x04addr\x18\x04 \x01(\v2\x17.autobahn.ValidatorAddrH\x02R\x04addr\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
+	"\t_chain_idB\n" +
 	"\n" +
 	"\b_versionB\a\n" +
 	"\x05_addrJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\bnode_keyR\thost_port\"\xa1\x01\n" +

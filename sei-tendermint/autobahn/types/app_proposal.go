@@ -15,14 +15,16 @@ type AppHash []byte
 // AppProposal .
 type AppProposal struct {
 	utils.ReadOnly
+	chainID    ChainID
 	epochIndex EpochIndex
 	height     RoadHeight
 	appHash    AppHash
 }
 
-// NewAppProposal creates a new AppProposal.
-func NewAppProposal(view View, appHash AppHash) *AppProposal {
+// NewAppProposal creates a new AppProposal of chainID.
+func NewAppProposal(chainID ChainID, view View, appHash AppHash) *AppProposal {
 	return &AppProposal{
+		chainID:    chainID,
 		epochIndex: view.EpochIndex,
 		height:     view.Height,
 		appHash:    appHash,
@@ -40,6 +42,9 @@ func (m *AppProposal) EpochIndex() EpochIndex { return m.epochIndex }
 
 // Verify verifies that the AppProposal is consistent with the CommitQC.
 func (m *AppProposal) Verify(qc *CommitQC) error {
+	if err := m.chainID.Verify(qc.Header().chainID); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
 	if got, want := m.Height(), qc.Height(); got != want {
 		return fmt.Errorf("Height() = %v, want %v", got, want)
 	}
@@ -57,6 +62,7 @@ var AppProposalConv = protoutils.Conv[*AppProposal, *pb.AppProposal]{
 			Height:     new(uint64(m.height)),
 			AppHash:    m.appHash,
 			EpochIndex: new(uint64(m.epochIndex)),
+			ChainId:    new(uint64(m.chainID)),
 		}
 	},
 	Decode: func(m *pb.AppProposal) (*AppProposal, error) {
@@ -69,7 +75,11 @@ var AppProposalConv = protoutils.Conv[*AppProposal, *pb.AppProposal]{
 		if len(m.AppHash) == 0 {
 			return nil, fmt.Errorf("app_hash: missing")
 		}
+		if m.ChainId == nil {
+			return nil, fmt.Errorf("chain_id: missing")
+		}
 		return &AppProposal{
+			chainID:    ChainID(*m.ChainId),
 			epochIndex: EpochIndex(*m.EpochIndex),
 			height:     RoadHeight(*m.Height),
 			appHash:    AppHash(m.AppHash),

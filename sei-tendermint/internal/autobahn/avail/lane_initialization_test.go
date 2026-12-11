@@ -21,19 +21,19 @@ func TestNewInnerInitializesBoundaryLanes(t *testing.T) {
 	stay := ep.Committee().Lane(keys[0].Public()).OrPanic("staying lane")
 	leave := ep.Committee().Lane(keys[1].Public()).OrPanic("departing lane")
 	join := next.Committee().Lane(joiner.Public()).OrPanic("joining lane")
-	committed := types.NewLaneBlock(stay, 5, types.LaneBlockHeaderHash{}, &types.Payload{})
+	committed := types.NewLaneBlock(types.TestChainID, stay, 5, types.LaneBlockHeaderHash{}, &types.Payload{})
 	qc := types.BuildCommitQC(ep, keys, utils.None[*types.CommitQC](), map[types.LaneID]*types.LaneQC{
 		stay: data.TestLaneQC(0, keys, committed.Header()),
 	})
 	anchor := data.Anchor{
-		First:  utils.Some(data.AnchorFirst{CommitQC: qc, AppQC: data.TestAppQC(keys, types.NewAppProposal(qc.View(), nil))}),
+		First:  utils.Some(data.AnchorFirst{CommitQC: qc, AppQC: data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.View(), nil))}),
 		Epochs: [2]*types.Epoch{ep, next},
 	}
 	committedProposal := keys[0].Sign(types.NewLaneProposal(committed))
-	stayProposal := keys[0].Sign(types.NewLaneProposal(types.NewLaneBlock(stay, 6, committed.Header().Hash(), &types.Payload{})))
-	leaveProposal := keys[1].Sign(types.NewLaneProposal(types.NewLaneBlock(leave, 0, types.LaneBlockHeaderHash{}, &types.Payload{})))
-	joinProposal := joiner.Sign(types.NewLaneProposal(types.NewLaneBlock(join, 0, types.LaneBlockHeaderHash{}, &types.Payload{})))
-	i, err := newInner(anchor, testGenesisTimestamp, &loadedState{blocks: map[types.LaneID][]persist.LoadedBlock{
+	stayProposal := keys[0].Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, stay, 6, committed.Header().Hash(), &types.Payload{})))
+	leaveProposal := keys[1].Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, leave, 0, types.LaneBlockHeaderHash{}, &types.Payload{})))
+	joinProposal := joiner.Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, join, 0, types.LaneBlockHeaderHash{}, &types.Payload{})))
+	i, err := newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{blocks: map[types.LaneID][]persist.LoadedBlock{
 		stay:  {{Height: 5, Proposal: committedProposal}, {Height: 6, Proposal: stayProposal}},
 		leave: {{Height: 0, Proposal: leaveProposal}},
 		join:  {{Height: 0, Proposal: joinProposal}},
@@ -48,7 +48,7 @@ func TestNewInnerInitializesBoundaryLanes(t *testing.T) {
 	require.Equal(t, leaveProposal, i.lanes[leave].blocks.q[0])
 	require.Equal(t, joinProposal, i.lanes[join].blocks.q[0])
 
-	restored, err := newInner(anchor, testGenesisTimestamp, &loadedState{})
+	restored, err := newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{})
 	require.NoError(t, err)
 	require.Equal(t, types.LaneHeight(6), restored.lanes[stay].blocks.first)
 	require.Equal(t, types.LaneHeight(6), restored.lanes[stay].blocks.next)
@@ -66,9 +66,9 @@ func TestPruneMaintainsBothAnchorCommittees(t *testing.T) {
 	leave := ep1.Committee().Lane(keys[1].Public()).OrPanic("departing lane")
 	join := ep2.Committee().Lane(joiner.Public()).OrPanic("joining lane")
 	rejoin := ep3.Committee().Lane(keys[1].Public()).OrPanic("rejoining lane")
-	proposal := joiner.Sign(types.NewLaneProposal(types.NewLaneBlock(join, 0, types.LaneBlockHeaderHash{}, &types.Payload{})))
+	proposal := joiner.Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, join, 0, types.LaneBlockHeaderHash{}, &types.Payload{})))
 	anchor := data.Anchor{Epochs: [2]*types.Epoch{ep1, ep2}}
-	i, err := newInner(anchor, testGenesisTimestamp, &loadedState{blocks: map[types.LaneID][]persist.LoadedBlock{
+	i, err := newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{blocks: map[types.LaneID][]persist.LoadedBlock{
 		join: {{Height: 0, Proposal: proposal}},
 	}})
 	require.NoError(t, err)
@@ -111,7 +111,7 @@ func TestRestartAcceptsFinalRoadCommitQC(t *testing.T) {
 	require.Equal(t, registry.LastRoad(0), spec.Height())
 	// Receiving the final CommitQC must not advance the spec before it is persisted.
 	last := types.BuildCommitQC(ep, keys, ds.Anchor().Load().CommitQC(), nil)
-	require.NoError(t, last.Verify(ep, ds.Anchor().Load().CommitQC()))
+	require.NoError(t, last.Verify(types.TestChainID, ep, ds.Anchor().Load().CommitQC()))
 	require.NoError(t, state.PushCommitQC(t.Context(), last))
 	require.Equal(t, last.Height()+1, nextRoad(state))
 	require.Equal(t, ep, state.ConsensusSpec().Load().Epoch)

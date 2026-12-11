@@ -142,7 +142,7 @@ func specAtTip(registry *epoch.TestRegistry, keys []types.SecretKey, tipHeight t
 	for height := registry.MustEpoch(0).RoadRange().First; height <= tipHeight; height++ {
 		tip = utils.Some(types.BuildCommitQC(utils.OrPanic1(registry.EpochAt(height)), keys, tip, nil))
 	}
-	return types.ConsensusSpec{CommitQC: tip, Epoch: utils.OrPanic1(registry.EpochAt(tipHeight + 1))}
+	return types.ConsensusSpec{CommitQC: tip, Epoch: utils.OrPanic1(registry.EpochAt(tipHeight + 1)), ChainID: types.TestChainID}
 }
 
 func TestNewInnerEmpty(t *testing.T) {
@@ -182,7 +182,7 @@ func TestNewInner_RejectsWALAheadOfSpec(t *testing.T) {
 	persistedTip := utils.Some(qcLast)
 	persisted := persistedInner{PrepareVote: utils.Some(vote)}
 
-	genesis := types.ConsensusSpec{CommitQC: utils.None[*types.CommitQC](), Epoch: ep0}
+	genesis := types.ConsensusSpec{CommitQC: utils.None[*types.CommitQC](), Epoch: ep0, ChainID: types.TestChainID}
 	_, err := newInner(utils.Some(encodeWal(persistedTip, &persisted)), genesis, keys[0].Public())
 	require.ErrorIs(t, err, ErrAvailBehindConsensus)
 }
@@ -232,6 +232,48 @@ func TestNewInnerRejectsAStoredPrepareQCWithAWrongParent(t *testing.T) {
 	i, err := load(spec.ParentHeader().Map((*types.RoadBlockHeader).Hash))
 	require.NoError(t, err)
 	require.True(t, i.PrepareQC.IsPresent())
+}
+
+func TestNewInnerRejectsAWALOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	spec := advancingSpec(keys, registry)
+	view := types.View{Height: spec.Height(), EpochIndex: spec.Epoch.EpochIndex()}
+	proposal := types.ProposalWithParentHash(spec.Epoch, view, spec.CommitQC, spec.ParentHeader().Map((*types.RoadBlockHeader).Hash))
+	for name, wal := range map[string]persistedInner{
+		"PrepareQC":   {Height: spec.Height(), PrepareQC: utils.Some(makePrepareQC(keys, proposal))},
+		"PrepareVote": {Height: spec.Height(), PrepareVote: utils.Some(keys[0].Sign(types.NewPrepareVote(proposal)))},
+		"TimeoutQC":   {Height: spec.Height(), TimeoutQC: utils.Some(makeTimeoutQC(keys, view, utils.None[*types.PrepareQC]()))},
+		"TimeoutVote": {Height: spec.Height(), TimeoutVote: utils.Some(types.NewFullTimeoutVote(types.TestChainID, keys[0], view, utils.None[*types.PrepareQC]()))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			loaded := utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal))
+			_, err := newInner(loaded, spec, keys[0].Public())
+			require.NoError(t, err)
+			otherSpec := spec
+			otherSpec.ChainID = types.OtherTestChainID
+			_, err = newInner(loaded, otherSpec, keys[0].Public())
+			require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
+		})
+	}
+}
+
+// A WAL whose PrepareQC passes the check of the node is still refused when its CommitVote names another chain.
+func TestNewInnerRejectsACommitVoteOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	spec := advancingSpec(keys, registry)
+	view := types.View{Height: spec.Height(), EpochIndex: spec.Epoch.EpochIndex()}
+	proposal := types.ProposalWithParentHash(spec.Epoch, view, spec.CommitQC, spec.ParentHeader().Map((*types.RoadBlockHeader).Hash))
+	commitVote := keys[0].Sign(types.NewCommitVote(makePrepareQC(keys, proposal)))
+	// The PrepareQC names the chain of the node, so only the CommitVote check can refuse the WAL.
+	raw := types.ProposalConv.Encode(proposal)
+	raw.Header.ChainId = new(uint64(types.OtherTestChainID))
+	nodeProposal := utils.OrPanic1(types.ProposalConv.Decode(raw))
+	wal := persistedInner{Height: spec.Height(), PrepareQC: utils.Some(makePrepareQC(keys, nodeProposal)), CommitVote: utils.Some(commitVote)}
+	spec.ChainID = types.OtherTestChainID
+	_, err := newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, keys[0].Public())
+	require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 }
 
 // TestRestore_BoundaryCatchUpSpecCoversWAL is the restart invariant blind-Spec
@@ -354,7 +396,7 @@ func TestNewInnerTimeoutVote(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 1)
 	ep0 := registry.MustEpoch(0)
 	key := keys[0]
-	vote := types.NewFullTimeoutVote(key, types.View{Height: ep0.RoadRange().First, Number: 0}, utils.None[*types.PrepareQC]())
+	vote := types.NewFullTimeoutVote(types.TestChainID, key, types.View{Height: ep0.RoadRange().First, Number: 0}, utils.None[*types.PrepareQC]())
 
 	seedPersistedInner(dir, utils.None[*types.CommitQC](), &persistedInner{
 		Height:      ep0.RoadRange().First,
@@ -381,7 +423,7 @@ func TestNewInnerAllVotes(t *testing.T) {
 	prepareQC := makePrepareQC([]types.SecretKey{key}, genesisProposal)
 	prepareVote := key.Sign(types.NewPrepareVote(genesisProposal))
 	commitVote := key.Sign(types.NewCommitVote(prepareQC))
-	timeoutVote := types.NewFullTimeoutVote(key, types.View{Height: ep0.RoadRange().First, Number: 0}, utils.None[*types.PrepareQC]())
+	timeoutVote := types.NewFullTimeoutVote(types.TestChainID, key, types.View{Height: ep0.RoadRange().First, Number: 0}, utils.None[*types.PrepareQC]())
 
 	seedPersistedInner(dir, utils.None[*types.CommitQC](), &persistedInner{
 		Height:      ep0.RoadRange().First,
@@ -469,7 +511,7 @@ func TestNewInnerTimeoutQC(t *testing.T) {
 	// Create TimeoutQC at (firstRoad+6, 2) - this advances view to (firstRoad+6, 3)
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 6, Number: 2}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 6, Number: 2}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -492,7 +534,7 @@ func TestNewInnerTimeoutQCOnlyGenesis(t *testing.T) {
 	// Create TimeoutQC at the genesis road, number 2 - no CommitQC needed
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First, Number: 2}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First, Number: 2}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -517,7 +559,7 @@ func TestNewInnerTimeoutQCWithoutCommitQCError(t *testing.T) {
 	// Create TimeoutQC at height firstRoad+6 WITHOUT CommitQC at height firstRoad+5
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -550,7 +592,7 @@ func TestNewInnerTimeoutQCAheadOfCommitQCError(t *testing.T) {
 	// Create TimeoutQC at height firstRoad+10 (way ahead of CommitQC)
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 10, Number: 0}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 10, Number: 0}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -581,7 +623,7 @@ func TestNewInnerViewSpecStaleTimeoutQC(t *testing.T) {
 	// Since inner is persisted atomically, a mismatched index is always corrupt.
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 5, Number: 2}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 5, Number: 2}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -611,7 +653,7 @@ func TestNewInnerViewSpecValidBothQCs(t *testing.T) {
 	// Create TimeoutQC at height firstRoad+6, number 2 (valid - exactly CommitQC.Height + 1)
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range keys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 6, Number: 2}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 6, Number: 2}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -723,7 +765,7 @@ func TestNewInnerFutureTimeoutVoteError(t *testing.T) {
 	commitQC := types.NewCommitQC(qcVotes)
 
 	// Create future timeout vote at view (firstRoad+10, 0)
-	futureVote := types.NewFullTimeoutVote(keys[0], types.View{Height: ep0.RoadRange().First + 10, Number: 0}, utils.None[*types.PrepareQC]())
+	futureVote := types.NewFullTimeoutVote(types.TestChainID, keys[0], types.View{Height: ep0.RoadRange().First + 10, Number: 0}, utils.None[*types.PrepareQC]())
 
 	seedPersistedInner(dir, utils.Some(commitQC), &persistedInner{TimeoutVote: utils.Some(futureVote)})
 
@@ -782,7 +824,7 @@ func TestNewInnerTimeoutQCInvalidSignatureError(t *testing.T) {
 	}
 	var timeoutVotes []*types.FullTimeoutVote
 	for _, k := range otherKeys {
-		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(k, types.View{Height: ep0.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))
+		timeoutVotes = append(timeoutVotes, types.NewFullTimeoutVote(types.TestChainID, k, types.View{Height: ep0.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))
 	}
 	timeoutQC := types.NewTimeoutQC(timeoutVotes)
 
@@ -837,7 +879,7 @@ func TestNewInnerVoteFromOtherReplicaError(t *testing.T) {
 		{
 			name: "timeout",
 			wal: func(_ utils.Rng, keys []types.SecretKey, ep *types.Epoch) persistedInner {
-				return persistedInner{TimeoutVote: utils.Some(types.NewFullTimeoutVote(keys[1], types.View{Height: ep.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))}
+				return persistedInner{TimeoutVote: utils.Some(types.NewFullTimeoutVote(types.TestChainID, keys[1], types.View{Height: ep.RoadRange().First + 6, Number: 0}, utils.None[*types.PrepareQC]()))}
 			},
 		},
 	} {
@@ -1057,10 +1099,10 @@ func TestNewInnerPrepareQCIncludedInTimeoutVote(t *testing.T) {
 
 	// Simulate what voteTimeout does: create a FullTimeoutVote using i.PrepareQC
 	currentView := i.View()
-	timeoutVote := types.NewFullTimeoutVote(voteKey, currentView, i.PrepareQC)
+	timeoutVote := types.NewFullTimeoutVote(types.TestChainID, voteKey, currentView, i.PrepareQC)
 
 	// The timeoutVote should pass verification (which checks prepareQC is correctly included)
-	err = timeoutVote.Verify(ep0)
+	err = timeoutVote.Verify(types.TestChainID, ep0)
 	require.NoError(t, err, "timeoutVote with loaded prepareQC should verify")
 
 	// Verify the loaded prepareQC matches what we persisted

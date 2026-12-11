@@ -47,7 +47,7 @@ func TestDecodeAndVerifyReturnsTheProofAndTheSignedAppHash(t *testing.T) {
 	v := newVerifyTest(t, utils.TestRng())
 	appHash := [32]byte{0xa1, 0x5e}
 
-	proof, got, err := DecodeAndVerify(v.registry, v.proof(t, appHash[:]), verifyRoad)
+	proof, got, err := DecodeAndVerify(types.TestChainID, v.registry, v.proof(t, appHash[:]), verifyRoad)
 	require.NoError(t, err)
 	require.Equal(t, appHash, got)
 	require.Equal(t, verifyRoad, proof.Height())
@@ -60,7 +60,7 @@ func TestDecodeAndVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
 	appHash := [32]byte{1}
 
 	// The proof differs from one that DecodeAndVerify accepts only in the committee that signs it.
-	_, _, err := DecodeAndVerify(v.registry, other.proof(t, appHash[:]), verifyRoad)
+	_, _, err := DecodeAndVerify(types.TestChainID, v.registry, other.proof(t, appHash[:]), verifyRoad)
 	require.Error(t, err)
 }
 
@@ -68,7 +68,7 @@ func TestDecodeAndVerifyRejectsARoadOutsideTheRegistry(t *testing.T) {
 	v := newVerifyTest(t, utils.TestRng())
 	appHash := [32]byte{1}
 
-	_, _, err := DecodeAndVerify(v.registry, v.proof(t, appHash[:]), verifyRoad-1)
+	_, _, err := DecodeAndVerify(types.TestChainID, v.registry, v.proof(t, appHash[:]), verifyRoad-1)
 	require.ErrorIs(t, err, errNoEpoch)
 }
 
@@ -77,7 +77,7 @@ func TestDecodeAndVerifyRejectsAFileOfAnotherRoad(t *testing.T) {
 	appHash := [32]byte{1}
 
 	// The epoch of verifyRoad also holds the next road, so only the road of the file is wrong.
-	_, _, err := DecodeAndVerify(v.registry, v.proof(t, appHash[:]), verifyRoad+1)
+	_, _, err := DecodeAndVerify(types.TestChainID, v.registry, v.proof(t, appHash[:]), verifyRoad+1)
 	require.Error(t, err)
 }
 
@@ -85,6 +85,6 @@ func TestDecodeAndVerifyRejectsAnAppHashThatIsNot32Bytes(t *testing.T) {
 	v := newVerifyTest(t, utils.TestRng())
 
 	// The proof differs from one that DecodeAndVerify accepts only in the length of its app hash.
-	_, _, err := DecodeAndVerify(v.registry, v.proof(t, []byte{1, 2, 3}), verifyRoad)
+	_, _, err := DecodeAndVerify(types.TestChainID, v.registry, v.proof(t, []byte{1, 2, 3}), verifyRoad)
 	require.Error(t, err)
 }

@@ -9,16 +9,16 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// NewValidatorAddrs returns an empty ValidatorAddrs that reads its Anchor from state. allowLocal admits
-// loopback and link-local hosts.
+// NewValidatorAddrs returns an empty ValidatorAddrs that takes its chain ID and its Anchor from state and
+// admits loopback and link-local hosts when allowLocal is set.
 func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
-	return newValidatorAddrs(state.Anchor(), allowLocal)
+	return newValidatorAddrs(state.Anchor(), state.ChainID(), allowLocal)
 }
 
-// verifyValidatorAddr checks that ann's signature verifies. An announcement that does not verify is a
-// protocol violation.
-func verifyValidatorAddr(ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
-	if err := ann.VerifySig(); err != nil {
+// verifyValidatorAddr checks that ann names chainID and that its signature verifies. An announcement
+// that does not verify is a protocol violation.
+func verifyValidatorAddr(chainID atypes.ChainID, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
+	if err := ann.VerifySig(chainID); err != nil {
 		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
 	return nil

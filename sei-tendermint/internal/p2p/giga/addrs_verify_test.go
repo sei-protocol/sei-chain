@@ -32,14 +32,27 @@ func TestValidatorAddrVerification(t *testing.T) {
 	member := atypes.GenSecretKey(rng)
 	ann := member.Sign(atypes.ValidatorAddrAnnouncement{
 		Version: 1,
+		ChainID: atypes.TestChainID,
 		ValidatorAddr: atypes.ValidatorAddr{
 			NodeKey:  addrNodeKey(rng).Public(),
 			HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
 		},
 	})
-	require.NoError(t, verifyValidatorAddr(ann))
+	require.NoError(t, verifyValidatorAddr(atypes.TestChainID, ann))
 	tampered := tamperedAddr(t, ann, tcp.HostPort{Hostname: "evil.example", Port: 26656})
-	require.ErrorIs(t, verifyValidatorAddr(tampered), errValidatorAddrViolation)
+	require.ErrorIs(t, verifyValidatorAddr(atypes.TestChainID, tampered), errValidatorAddrViolation)
+}
+
+// An announcement of another chain is a violation, even when its signature verifies.
+func TestValidatorAddrOfAnotherChainIsAViolation(t *testing.T) {
+	rng := utils.TestRng()
+	msg := atypes.GenValidatorAddrAnnouncement(rng)
+	msg.ChainID = atypes.OtherTestChainID
+	ann := atypes.GenSecretKey(rng).Sign(msg)
+	require.NoError(t, verifyValidatorAddr(atypes.OtherTestChainID, ann))
+	err := verifyValidatorAddr(atypes.TestChainID, ann)
+	require.ErrorIs(t, err, errValidatorAddrViolation)
+	require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.OtherTestChainID, Want: atypes.TestChainID})
 }
 
 // A loopback or link-local host is not routable unless local addresses are allowed.
@@ -50,6 +63,7 @@ func TestValidatorAddrRoutable(t *testing.T) {
 	signed := func(hostname string) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 		return member.Sign(atypes.ValidatorAddrAnnouncement{
 			Version: 1,
+			ChainID: atypes.TestChainID,
 			ValidatorAddr: atypes.ValidatorAddr{
 				NodeKey:  node.Public(),
 				HostPort: tcp.HostPort{Hostname: hostname, Port: 26656},
@@ -81,16 +95,17 @@ func TestValidatorAddrVerificationAcceptsValidatorSignedNodeKey(t *testing.T) {
 	member := atypes.GenSecretKey(rng)
 	msg := atypes.ValidatorAddrAnnouncement{
 		Version: 1,
+		ChainID: atypes.TestChainID,
 		ValidatorAddr: atypes.ValidatorAddr{HostPort: tcp.HostPort{Hostname: "node.example", Port: 26656},
 			NodeKey: addrNodeKey(rng).Public(),
 		},
 	}
 	signed := member.Sign(msg)
-	require.NoError(t, verifyValidatorAddr(signed))
+	require.NoError(t, verifyValidatorAddr(atypes.TestChainID, signed))
 
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(signed)
 	raw.Msg.Addr.NodeKey = atypes.NodePublicKeyConv.Encode(addrNodeKey(rng).Public())
 	tampered, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
-	require.ErrorIs(t, verifyValidatorAddr(tampered), errValidatorAddrViolation)
+	require.ErrorIs(t, verifyValidatorAddr(atypes.TestChainID, tampered), errValidatorAddrViolation)
 }

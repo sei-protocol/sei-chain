@@ -44,6 +44,8 @@ type stakingNetworkValidator struct {
 	app      abevm.Application
 	router   *p2p.GigaRouterCommon
 	blocks   *ablockstore.Store
+	// chainID is the chain ID of the Autobahn messages of the network.
+	chainID atypes.ChainID
 	// firstRoad is the first road of epoch 0.
 	firstRoad atypes.RoadHeight
 	// run runs the validator's p2p router, consensus and execution until ctx
@@ -152,7 +154,10 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	require.NoError(t, err)
 
 	require.Equal(t, utils.OrPanic1(genDoc.GetAutobahn().GetEpochParams()), first.Params())
+	chainID := atypes.ChainID(app.EvmChainID())
+
 	v.app, v.router, v.blocks, v.firstRoad = app, giga.Common(), manager.BlockStore(), first.RoadRange().First
+	v.chainID = chainID
 	v.run = func(ctx context.Context) error {
 		return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			s.SpawnBgNamed("p2p", func() error { return utils.IgnoreCancel(router.Run(ctx)) })
@@ -297,7 +302,7 @@ func (v *stakingNetworkValidator) quorumsHeld(ctx context.Context, road atypes.R
 	if err := utils.TestDiff(want, committeeWeights(e)); err != nil {
 		return nil, fmt.Errorf("its epoch's committee: %w", err)
 	}
-	if err := qc.Verify(e, utils.Some(parent.QC())); err != nil {
+	if err := qc.Verify(v.chainID, e, utils.Some(parent.QC())); err != nil {
 		return nil, fmt.Errorf("does not verify against its epoch: %w", err)
 	}
 	var held []string
@@ -306,7 +311,7 @@ func (v *stakingNetworkValidator) quorumsHeld(ctx context.Context, road atypes.R
 		if err != nil {
 			return nil, err
 		}
-		if qc.Verify(other, utils.Some(parent.QC())) == nil {
+		if qc.Verify(v.chainID, other, utils.Some(parent.QC())) == nil {
 			held = append(held, name)
 		}
 	}

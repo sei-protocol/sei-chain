@@ -44,6 +44,9 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	_, keys := atypes.GenCommittee(rng, 4)
+	// The chain ID is not atypes.TestChainID, so a node that builds or verifies messages under any
+	// other chain ID finalizes nothing.
+	chainID := atypes.OtherTestChainID
 	var cfgs []*testNodeCfg
 	for _, key := range keys {
 		cfgs = append(cfgs, &testNodeCfg{
@@ -101,7 +104,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			}
 			signer := newTestSigner(proxyApp.EvmChainID(), 0)
 			executor := newTestExecutor(&commonCfg, genDoc, blockStore, signer)
-			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochAppOnChain(registry, chainID), genDoc.GenesisTime)
 			if err != nil {
 				return fmt.Errorf("BuildDataState[%v]: %w", i, err)
 			}

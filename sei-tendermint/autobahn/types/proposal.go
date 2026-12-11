@@ -59,6 +59,8 @@ type ConsensusSpec struct {
 	CommitQC         utils.Option[*CommitQC]
 	Epoch            *Epoch
 	GenesisTimestamp time.Time
+	// ChainID is the chain ID that every consensus message names.
+	ChainID ChainID
 }
 
 // Height is the RoadHeight of the next view: CommitQC.Height()+1, or the start of
@@ -164,9 +166,10 @@ func NewReproposal(
 	}, true
 }
 
-// NewProposal creates a new FullProposal signed by key.
-// A reproposal re-signs the locked proposal and ignores timestamp and laneQCs.
+// NewProposal creates a new FullProposal of chainID signed by key.
+// A reproposal re-signs the locked proposal and ignores chainID, timestamp and laneQCs.
 func NewProposal(
+	chainID ChainID,
 	key SecretKey,
 	viewSpec ViewSpec,
 	timestamp time.Time,
@@ -179,7 +182,7 @@ func NewProposal(
 	if p, ok := NewReproposal(key, viewSpec); ok {
 		return p, nil
 	}
-	proposal, err := buildProposal(committee, viewSpec, timestamp, laneQCs)
+	proposal, err := buildProposal(chainID, committee, viewSpec, timestamp, laneQCs)
 	if err != nil {
 		return nil, err
 	}
@@ -194,6 +197,7 @@ func NewProposal(
 // (possibly cleared) appQC. It contains the non-signing body shared by NewProposal and
 // NewProposalForTesting.
 func buildProposal(
+	chainID ChainID,
 	committee *Committee,
 	viewSpec ViewSpec,
 	timestamp time.Time,
@@ -222,7 +226,7 @@ func buildProposal(
 	}
 	view := viewSpec.View()
 	parentHash := viewSpec.ParentHeader().Map((*RoadBlockHeader).Hash)
-	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, parentHash, timestamp, laneRanges)}, nil
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(chainID, view.EpochIndex, view.Height, parentHash, timestamp, laneRanges)}, nil
 }
 
 // NewProposalForTesting builds a FullProposal exactly like NewProposal but attaches the
@@ -230,13 +234,14 @@ func buildProposal(
 // TESTS/BENCHMARKS ONLY: the resulting proposal will NOT verify. Unlike NewProposal it
 // does not support the reproposal path, so viewSpec.TimeoutQC must be None.
 func NewProposalForTesting(
+	chainID ChainID,
 	committee *Committee,
 	viewSpec ViewSpec,
 	timestamp time.Time,
 	laneQCs map[LaneID]*LaneQC,
 	sig *Signature,
 ) (*FullProposal, error) {
-	proposal, err := buildProposal(committee, viewSpec, timestamp, laneQCs)
+	proposal, err := buildProposal(chainID, committee, viewSpec, timestamp, laneQCs)
 	if err != nil {
 		return nil, err
 	}
@@ -269,9 +274,9 @@ func (m *FullProposal) TimeoutQC() utils.Option[*TimeoutQC] {
 	return m.timeoutQC
 }
 
-// Verify checks the FullProposal against vs.
+// Verify checks the FullProposal of chainID against vs.
 // Timestamps outside the epoch's timestamp range are rejected.
-func (m *FullProposal) Verify(vs ViewSpec) error {
+func (m *FullProposal) Verify(chainID ChainID, vs ViewSpec) error {
 	c := vs.Epoch.Committee()
 	return scope.Parallel(func(s scope.ParallelScope) error {
 		// Does the view match?
@@ -288,7 +293,7 @@ func (m *FullProposal) Verify(vs ViewSpec) error {
 			return fmt.Errorf("proposer %q, want %q", got, want)
 		}
 		// Verify the proposer's signature.
-		if err := m.proposal.VerifySig(); err != nil {
+		if err := m.proposal.VerifySig(chainID); err != nil {
 			return fmt.Errorf("proposal signature: %w", err)
 		}
 		// Does the proposal, new or reproposed, follow the previous road block?
@@ -302,7 +307,7 @@ func (m *FullProposal) Verify(vs ViewSpec) error {
 		// Verify timeoutQC.
 		if tQC, ok := m.timeoutQC.Get(); ok {
 			s.Spawn(func() error {
-				if err := tQC.Verify(vs.Epoch, vs.CommitQC); err != nil {
+				if err := tQC.Verify(chainID, vs.Epoch, vs.CommitQC); err != nil {
 					return fmt.Errorf("timeoutQC: %w", err)
 				}
 				return nil
@@ -335,7 +340,7 @@ func (m *FullProposal) Verify(vs ViewSpec) error {
 					return fmt.Errorf("qc[%v].Header().Hash() = %v, want %v", r.Lane(), got, want)
 				}
 				s.Spawn(func() error {
-					if err := qc.Verify(vs.Epoch); err != nil {
+					if err := qc.Verify(chainID, vs.Epoch); err != nil {
 						return fmt.Errorf("qc[%v]: %w", r.Lane(), err)
 					}
 					return nil

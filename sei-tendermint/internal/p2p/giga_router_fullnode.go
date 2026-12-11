@@ -43,6 +43,7 @@ func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key atypes.NodeSecretKey
 			proxies:              utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
 			laneRings:            utils.Some(newLaneRingCache(seed)),
 			signer:               signer,
+			gigaSpec:             gigaHandshakeSpec{ChainID: dataState.ChainID()},
 			validatorAddrs:       validatorAddrs,
 			inboundFullnodeCount: utils.NewMutex(new(int64)),
 			inboundFullnodeCap:   int64(cfg.MaxInboundFullnodePeers),

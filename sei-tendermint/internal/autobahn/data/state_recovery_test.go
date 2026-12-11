@@ -238,6 +238,44 @@ func TestRecoveryRejectsIncompleteFirstBlockAfterPruning(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrQCBlocksMismatch)
 }
 
+// TestRecoveryRejectsARoadOfAnotherChain verifies that recovery checks the stored road blocks against
+// the configured chain ID, both at the first road height and when the parent is pruned.
+func TestRecoveryRejectsARoadOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ep0 := registry.MustEpoch(0)
+	qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
+	qc2, blocks2 := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
+	other := types.OtherTestChainID
+	for name, road := range map[string]*types.RoadBlock{
+		"first road":    types.NewRoadBlock(qc1, blocks1),
+		"parent pruned": types.NewRoadBlock(qc2, blocks2),
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newTestStore(t)
+			writeToBlockStore(t, store, []*types.FullCommitQC{road.QC()}, [][]*types.LaneBlock{road.LaneBlocks()})
+			_, err := NewState(&Config{App: abevm.TestEpochAppOnChain(registry, other)}, store)
+			require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: other})
+		})
+	}
+}
+
+func TestRecoveryRejectsAnAppQCOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	other := types.OtherTestChainID
+	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
+	store := newTestStore(t)
+	writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
+	appHash := types.GenAppHash(rng)
+	require.NoError(t, store.WriteAppProposal(types.NewAppProposal(types.TestChainID, qc.QC().View(), appHash)))
+	// Only the AppQC names the other chain, so the restore of the AppProposal passes and the AppQC fails.
+	require.NoError(t, store.WriteAppQC(t.Context(), TestAppQC(keys, types.NewAppProposal(other, qc.QC().View(), appHash))))
+	require.NoError(t, store.Flush())
+	_, err := NewState(&Config{App: abevm.TestEpochApp(registry)}, store)
+	require.ErrorIs(t, err, types.ErrWrongChainID{Got: other, Want: types.TestChainID})
+}
+
 func TestRecoveryAfterPruneNoGC(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)

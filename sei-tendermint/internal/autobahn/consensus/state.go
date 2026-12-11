@@ -271,7 +271,7 @@ func (s *State) PushPrepareVote(ctx context.Context, vote *types.Signed[*types.P
 		if err := verifyVoteEpoch(ep, vote.Key(), view); err != nil {
 			return err
 		}
-		if err := vote.VerifySig(); err != nil {
+		if err := vote.VerifySig(s.chainID()); err != nil {
 			return fmt.Errorf("vote.VerifySig(): %w", err)
 		}
 		return nil
@@ -287,7 +287,7 @@ func (s *State) PushCommitVote(ctx context.Context, vote *types.Signed[*types.Co
 		if err := verifyVoteEpoch(ep, vote.Key(), view); err != nil {
 			return err
 		}
-		if err := vote.VerifySig(); err != nil {
+		if err := vote.VerifySig(s.chainID()); err != nil {
 			return fmt.Errorf("vote.VerifySig(): %w", err)
 		}
 		return nil
@@ -298,7 +298,7 @@ func (s *State) PushCommitVote(ctx context.Context, vote *types.Signed[*types.Co
 // A vote from an earlier epoch is ignored.
 func (s *State) PushTimeoutVote(ctx context.Context, vote *types.FullTimeoutVote) error {
 	return s.pushPhaseVote(ctx, vote.View().EpochIndex, &s.timeoutVotes, func(ep *types.Epoch) error {
-		if err := vote.Verify(ep); err != nil {
+		if err := vote.Verify(s.chainID(), ep); err != nil {
 			return fmt.Errorf("vote.Verify(): %w", err)
 		}
 		return nil
@@ -308,6 +308,9 @@ func (s *State) PushTimeoutVote(ctx context.Context, vote *types.FullTimeoutVote
 // Data is the underlying data state.
 func (s *State) Data() *data.State   { return s.avail.Data() }
 func (s *State) Avail() *avail.State { return s.avail }
+
+// chainID returns the chain ID of the data state, which every message of the State names.
+func (s *State) chainID() types.ChainID { return s.avail.Data().ChainID() }
 
 // Constructs new proposals.
 func (s *State) runPropose(ctx context.Context) error {
@@ -330,6 +333,7 @@ func (s *State) runPropose(ctx context.Context) error {
 		}
 		// Construct a full proposal.
 		fullProposal, err := types.NewProposal(
+			s.chainID(),
 			s.cfg.Key,
 			vs,
 			vs.ClampTimestamp(time.Now()),

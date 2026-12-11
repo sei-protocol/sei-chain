@@ -24,7 +24,7 @@ func TestCommitQCOnLane(
 	parent utils.Option[*types.CommitQC],
 	lane types.LaneID,
 ) (*types.FullCommitQC, []*types.LaneBlock) {
-	block := types.NewLaneBlock(lane, types.LaneRangeOpt(parent, lane).Next(), types.LaneBlockHeaderHash{}, &types.Payload{})
+	block := types.NewLaneBlock(types.TestChainID, lane, types.LaneRangeOpt(parent, lane).Next(), types.LaneBlockHeaderHash{}, &types.Payload{})
 	laneQCs := map[types.LaneID]*types.LaneQC{lane: TestLaneQC(ep.EpochIndex(), keys, block.Header())}
 	qc := types.BuildCommitQC(ep, keys, parent, laneQCs)
 	return types.NewFullCommitQC(qc, []*types.LaneBlockHeader{block.Header()}), []*types.LaneBlock{block}
@@ -69,9 +69,9 @@ func testCommitQCBlocksWithPayload(rng utils.Rng, ep *types.Epoch, keys []types.
 	makeBlock := func(producer types.LaneID) *types.LaneBlock {
 		if bs := blocks[producer]; len(bs) > 0 {
 			parent := bs[len(bs)-1]
-			return types.NewLaneBlock(producer, parent.Header().Next(), parent.Header().Hash(), payload())
+			return types.NewLaneBlock(types.TestChainID, producer, parent.Header().Next(), parent.Header().Hash(), payload())
 		}
-		return types.NewLaneBlock(producer, types.LaneRangeOpt(prev, producer).Next(), types.GenLaneBlockHeaderHash(rng), payload())
+		return types.NewLaneBlock(types.TestChainID, producer, types.LaneRangeOpt(prev, producer).Next(), types.GenLaneBlockHeaderHash(rng), payload())
 	}
 	available := slices.Collect(committee.Lanes().All())
 	for range blockCount {

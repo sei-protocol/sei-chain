@@ -33,7 +33,7 @@ func TestRecoveryAfterGenesisEpochsPruned(t *testing.T) {
 			store := blockstore.NewTestStore(t)
 			t.Cleanup(func() { _ = store.Close() })
 			require.NoError(t, store.WriteBlock(t.Context(), types.NewRoadBlock(full, blocks)))
-			app := types.NewAppProposal(qc.View(), types.GenAppHash(rng))
+			app := types.NewAppProposal(types.TestChainID, qc.View(), types.GenAppHash(rng))
 			require.NoError(t, store.WriteAppProposal(app))
 			require.NoError(t, store.WriteAppQC(t.Context(), data.TestAppQC(keys, app)))
 			require.NoError(t, store.Flush())

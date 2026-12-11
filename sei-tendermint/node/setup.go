@@ -281,6 +281,7 @@ func buildValidatorGigaConfig(
 // operator misconfiguration is visible at startup.
 //
 // blockStore backs the returned router for its lifetime. The caller closes it.
+// The chain ID of the data state of the router is the evm_chain_id of the Autobahn config file.
 // A fullnode finishes the pending restore that start names.
 func buildGigaRouter(
 	ctx context.Context,

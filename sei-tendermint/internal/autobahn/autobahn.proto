@@ -90,6 +90,7 @@ message Signature {
 message LaneBlockHeader {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 5; // required
   optional LaneID lane_id = 1; // required
   optional uint64 height = 2; // required
   optional bytes parent_hash = 3 [(wireguard.max_size) = 32]; // required
@@ -158,6 +159,7 @@ message RoadBlockHeader {
   reserved 4;
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 7; // required
   optional uint64 epoch_index = 3; // required
   optional uint64 height = 5; // required
   optional Timestamp timestamp = 1; // required
@@ -230,6 +232,7 @@ message FullCommitQC {
 message TimeoutVote {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 3; // required
   optional View view = 1; // required
   optional uint64 latest_prepare_qc_view_number = 2; // optional
 }
@@ -279,6 +282,8 @@ message AppProposal {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
 
+  // Chain this proposal belongs to.
+  optional uint64 chain_id = 8; // required
   // Epoch this proposal belongs to.
   optional uint64 epoch_index = 4; // required
   // Height of the commit qc finalizing the block.
@@ -445,6 +450,7 @@ message LaneBlockPos {
 message Challenge {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 3; // required
   optional bytes session_key = 1 [(wireguard.max_size) = 32]; // required
   optional bool is_server = 2; // required
 }
@@ -472,6 +478,7 @@ message ValidatorAddrAnnouncement {
   option (wireguard.sized) = true;
   reserved 2, 3;
   reserved "node_key", "host_port";
+  optional uint64 chain_id = 5; // required
   optional uint64 version = 1; // required
   optional ValidatorAddr addr = 4; // required
 }
