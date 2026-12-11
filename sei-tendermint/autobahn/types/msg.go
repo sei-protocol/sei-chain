@@ -219,7 +219,7 @@ func (m *Signed[T]) Key() PublicKey { return m.sig.key }
 
 // VerifySig checks that the message names chainID and verifies the cryptographic signature.
 func (m *Signed[T]) VerifySig(chainID ChainID) error {
-	if err := chainID.Check(m.Msg().msgChainID()); err != nil {
+	if err := m.Msg().msgChainID().Verify(chainID); err != nil {
 		return err
 	}
 	return m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig)

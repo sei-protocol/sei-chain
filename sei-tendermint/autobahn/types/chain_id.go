@@ -23,14 +23,14 @@ func (e ErrWrongChainID) Error() string {
 	return fmt.Sprintf("wrong chain ID: got %d, want %d", e.Got, e.Want)
 }
 
-// Check returns nil when got equals c, ErrWrongChainID when got differs from c, and an error when c
-// is 0.
-func (c ChainID) Check(got ChainID) error {
-	if c == 0 {
+// Verify returns nil when c equals want, ErrWrongChainID when c differs from want, and an error
+// when want is 0.
+func (c ChainID) Verify(want ChainID) error {
+	if want == 0 {
 		return errZeroChainID
 	}
-	if got != c {
-		return ErrWrongChainID{Got: got, Want: c}
+	if c != want {
+		return ErrWrongChainID{Got: c, Want: want}
 	}
 	return nil
 }

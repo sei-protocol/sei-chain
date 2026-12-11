@@ -183,7 +183,7 @@ func handshake(
 // verifyPeer checks peerGiga, the Giga part that a peer sent, against s and the session challenge
 // that both sides share. selfIsServer is the role of the local node in the session.
 func (s gigaHandshakeSpec) verifyPeer(peerGiga gigaHandshake, selfIsServer bool, challenge conn.Challenge) error {
-	if err := s.ChainID.Check(peerGiga.ChainID); err != nil {
+	if err := peerGiga.ChainID.Verify(s.ChainID); err != nil {
 		return fmt.Errorf("handshakeMsg.giga.chain_id: %w", err)
 	}
 	if validator, ok := peerGiga.Validator.Get(); ok {
