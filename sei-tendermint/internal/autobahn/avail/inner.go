@@ -129,7 +129,7 @@ func (i *inner) restoreBlocks(chainID types.ChainID, blocks map[types.LaneID][]p
 				return fmt.Errorf("lane %s: non-contiguous persisted blocks: expected %d, got %d", lane, q.next, b.Height)
 			}
 			// The node votes for a restored block, so a block of another chain must not load.
-			if err := b.Proposal.VerifySig(chainID); err != nil {
+			if err := b.Proposal.Msg().Block().Header().ChainID().Verify(chainID); err != nil {
 				return fmt.Errorf("lane %s: persisted block %d: %w", lane, b.Height, err)
 			}
 			// We check the parent hash only for the blocks above the anchor, because:

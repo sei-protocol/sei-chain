@@ -105,6 +105,9 @@ func (h *LaneBlockHeader) Lane() LaneID { return h.lane }
 // Height returns the height of the lane block.
 func (h *LaneBlockHeader) Height() LaneHeight { return h.height }
 
+// ChainID returns the chain ID that the lane block names.
+func (h *LaneBlockHeader) ChainID() ChainID { return h.chainID }
+
 // ParentHash .
 func (h *LaneBlockHeader) ParentHash() LaneBlockHeaderHash { return h.parentHash }
 
