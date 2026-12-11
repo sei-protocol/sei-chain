@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/eth/filters"
 
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
@@ -39,6 +40,17 @@ type ArchivalReader interface {
 	// TransactionByHash returns the transaction found by hash, or ErrNotFound when the archive has
 	// committed none. A hash found at several locations resolves to the earliest.
 	TransactionByHash(ctx context.Context, hash common.Hash) (*Transaction, error)
+	// ReceiptByHash returns the transaction found by hash with its receipt, which holds its logs, its block
+	// number and hash and its index in the block, or ErrNotFound when the archive has committed none. A hash
+	// found at several locations resolves to the earliest.
+	ReceiptByHash(ctx context.Context, hash common.Hash) (*Tx, error)
+	// BlockByNumber returns the block numbered number, or ErrNotFound when the archive has committed none.
+	BlockByNumber(ctx context.Context, number uint64) (*Block, error)
+	// BlockByHash returns the block found by hash, or ErrNotFound when the archive has committed none.
+	BlockByHash(ctx context.Context, hash common.Hash) (*Block, error)
+	// BlockHeader returns the block numbered number without its transactions, or ErrNotFound when the archive
+	// has committed none.
+	BlockHeader(ctx context.Context, number uint64) (*Block, error)
 	// AccountAt returns addr's account after block, and the newest block the archive holds. It returns
 	// ErrUnchanged when the archive starts after the chain's first block and no block it holds changed the
 	// account, which then holds after block what it holds after the newest one. It returns ErrNotFound when the
@@ -49,6 +61,14 @@ type ArchivalReader interface {
 	StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error)
 	// Code returns the bytecode whose hash is codeHash, or ErrNotFound when the archive holds none.
 	Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
+	// FirstBlock returns the archive's first block, or 0 when it has recorded no start.
+	FirstBlock(ctx context.Context) (uint64, error)
+	// LatestBlock returns the newest block the archive has committed. FilterLogs reads no block above it.
+	LatestBlock() uint64
+	// FilterLogs calls yield with each log the archive holds in blocks fromBlock through toBlock, inclusive, in
+	// block and log order, that crit matches under go-ethereum's filter rules, including its strict topic count: a
+	// log with fewer topics than crit has positions never matches. It stops and returns the error yield returns.
+	FilterLogs(ctx context.Context, fromBlock, toBlock uint64, crit filters.FilterCriteria, yield func(*ethtypes.Log) error) error
 	// Close releases the reader.
 	Close() error
 }
@@ -61,9 +81,22 @@ type Transaction struct {
 	Index       uint32
 	BlockNumber uint64
 	BlockHash   common.Hash
-	// BlockTime is the block's unix time in seconds.
-	BlockTime uint64
-	BaseFee   *big.Int
+	// BlockUnixNano is the block's unix time in nanoseconds.
+	BlockUnixNano uint64
+	BaseFee       *big.Int
+}
+
+// Block is a block an archive has committed.
+type Block struct {
+	Number     uint64
+	Hash       common.Hash
+	ParentHash common.Hash
+	// UnixNano is the block's unix time in nanoseconds.
+	UnixNano uint64
+	GasUsed  uint64
+	BaseFee  *big.Int
+	// Txs holds the canonical encoding of each of the block's transactions, in the block's order.
+	Txs [][]byte
 }
 
 // ExecutedBlock is a block and the result of executing it, as an archive stores it.

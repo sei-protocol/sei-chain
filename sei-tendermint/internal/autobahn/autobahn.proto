@@ -3,6 +3,7 @@ syntax = "proto3";
 package autobahn;
 
 import "hashable/hashable.proto";
+import "utils/tcp/tcp.proto";
 import "wireguard/wireguard.proto";
 
 option go_package = "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb";
@@ -54,6 +55,14 @@ message TransactionResp {
   string hash = 1;
   bool success = 2;
   string message = 3;
+}
+
+message NodePublicKey {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional bytes ed25519 = 1 [(wireguard.max_size) = 32]; // required
+  reserved 2, 3;
+  reserved "secp256k1", "sr25519";
 }
 
 message PublicKey {
@@ -215,7 +224,7 @@ message FullCommitQC {
   reserved 2;
   option (wireguard.sized) = true;
   CommitQC qc = 1;
-  repeated LaneBlockHeader headers_v2 = 3 [(wireguard.max_count) = 1000];
+  repeated LaneBlockHeader headers_v2 = 3 [(wireguard.max_count) = 2000];
 }
 
 message TimeoutVote {
@@ -374,7 +383,7 @@ message Committee {
   repeated EpochMember members = 1 [(wireguard.max_count) = 100];
 }
 
-// Epoch index, road range, and committee.
+// Epoch index, road range, committee, and consensus parameters.
 message Epoch {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
@@ -382,6 +391,21 @@ message Epoch {
   optional Committee committee = 2; // required
   optional uint64 first_road = 3; // required
   optional uint64 next_road = 4; // required
+  optional EpochParams params = 5; // required
+}
+
+// Epoch consensus timing and buffering limits.
+message EpochParams {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional uint64 epoch_length = 1; // required
+  optional int64 view_timeout = 2; // required, nanoseconds
+  optional int64 road_interval = 3; // required, nanoseconds
+  optional uint64 lane_range_cap = 4; // required
+  optional uint64 lane_buffer_cap = 5; // required
+  optional uint64 max_gas = 6; // required
+  optional uint64 max_gas_wanted = 7; // required
+  optional uint64 max_txs = 8; // required
 }
 
 // StateSyncProof is the packed BlockDB row of the proof road: the three
@@ -392,7 +416,7 @@ message StateSyncProof {
   reserved 2;
   option (wireguard.sized) = true;
   optional FullCommitQC commit_qc = 1; // required
-  repeated LaneBlock blocks = 4 [(wireguard.max_count) = 1000];
+  repeated LaneBlock blocks = 4 [(wireguard.max_count) = 2000];
   optional AppQC app_qc = 3; // required
 }
 
@@ -431,6 +455,14 @@ message SignedChallenge {
   optional Signature sig = 2; // required
 }
 
+// ValidatorAddr is a validator's node key and dial address.
+message ValidatorAddr {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional NodePublicKey node_key = 1; // required
+  optional tcp.HostPort host_port = 2; // required
+}
+
 // ValidatorAddrAnnouncement advertises where a committee member can be dialed. Versions are
 // monotonic per validator; a newer version replaces an older one. It is signed as a Msg variant, so
 // the signature covers exactly the fields defined here. A field this version does not define is
@@ -438,18 +470,10 @@ message SignedChallenge {
 message ValidatorAddrAnnouncement {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  reserved 2, 3;
+  reserved "node_key", "host_port";
   optional uint64 version = 1; // required
-  optional bytes node_key = 2 [(wireguard.max_size) = 32]; // required
-  optional HostPort host_port = 3; // required
-}
-
-// HostPort is a host name and TCP port.
-message HostPort {
-  option (hashable.hashable) = true;
-  option (wireguard.sized) = true;
-  // A DNS name is at most 253 characters.
-  optional string hostname = 1 [(wireguard.max_size) = 253]; // required
-  optional uint32 port = 2; // required
+  optional ValidatorAddr addr = 4; // required
 }
 
 // SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of its validator.

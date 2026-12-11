@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -29,10 +31,9 @@ const (
 	lookupTimeout = 2 * time.Second
 )
 
-// transactionByHashQuery returns the earliest transaction with hash {hash} that transaction_hash_locator
-// places at or below block {head}, the archive's newest committed block. The rows above that block belong to
-// a batch not yet committed.
-const transactionByHashQuery = `SELECT block_number, transaction_index, sender, transaction_payload
+// txByHashFilter selects the earliest transaction with hash {hash} that transaction_hash_locator places at or below
+// block {head}, the archive's newest committed block. The rows above that block belong to a batch not yet committed.
+const txByHashFilter = `
 FROM ` + tableTxs + `
 WHERE (block_number, transaction_index) IN (
         SELECT block_number, transaction_index FROM ` + tableTxLocator + ` WHERE hash_prefix = {prefix:UInt64})
@@ -41,11 +42,47 @@ WHERE (block_number, transaction_index) IN (
 ORDER BY block_number, transaction_index
 LIMIT 1`
 
-// blockHeaderQuery returns the hash, unix time and base fee of block {number}.
-const blockHeaderQuery = `SELECT block_hash, toUnixTimestamp(block_time) AS time, base_fee_per_gas
+// transactionByHashQuery returns the transaction txByHashFilter selects.
+const transactionByHashQuery = `SELECT block_number, transaction_index, sender, transaction_payload` + txByHashFilter
+
+// receiptByHashQuery returns the transaction txByHashFilter selects with its receipt.
+const receiptByHashQuery = `SELECT block_number, transaction_index, sender, transaction_type, transaction_payload,
+    receipt_status, cumulative_gas_used, gas_used, effective_gas_price, has_contract_address, contract_address` +
+	txByHashFilter
+
+// transactionLogsQuery returns the logs of transaction {index} of block {number} in the block's order.
+const transactionLogsQuery = `SELECT log_index, address, topics, data
+FROM ` + tableLogs + `
+WHERE block_number = {number:UInt64} AND transaction_index = {index:UInt32}
+ORDER BY log_index`
+
+// blockHeaderQuery returns the hash, unix time in nanoseconds and base fee of block {number}.
+const blockHeaderQuery = `SELECT block_hash, toUInt64(toUnixTimestamp64Nano(block_time)) AS time, base_fee_per_gas
 FROM ` + tableBlocks + `
 WHERE block_number = {number:UInt64}
 LIMIT 1`
+
+// blockHeaderSelect selects the header columns of a block.
+const blockHeaderSelect = `SELECT block_number, block_hash, parent_hash, toUInt64(toUnixTimestamp64Nano(block_time)) AS time, transaction_count,
+    gas_used, base_fee_per_gas
+FROM ` + tableBlocks
+
+// blockByNumberQuery returns the header of block {number}.
+const blockByNumberQuery = blockHeaderSelect + `
+WHERE block_number = {number:UInt64}
+LIMIT 1`
+
+// blockByHashQuery returns the header of the block with hash {hash}, which block_hash_locator lists under {prefix}.
+const blockByHashQuery = blockHeaderSelect + `
+WHERE block_number IN (SELECT block_number FROM ` + tableBlockLocator + ` WHERE hash_prefix = {prefix:UInt64})
+  AND block_hash = unhex({hash:String})
+LIMIT 1`
+
+// blockTransactionsQuery returns the transactions of block {number} in the block's order.
+const blockTransactionsQuery = `SELECT transaction_payload
+FROM ` + tableTxs + `
+WHERE block_number = {number:UInt64}
+ORDER BY transaction_index`
 
 // firstBlockQuery returns the archive's first block, or 0 when it has recorded no start.
 const firstBlockQuery = `SELECT
@@ -112,6 +149,9 @@ func OpenReader(cfg clickhouse.Config, chainFirst uint64) (*Reader, error) {
 // SetHead records block as the newest block the archive has committed. The reader reads no block above it.
 func (r *Reader) SetHead(block uint64) { r.head.Store(block) }
 
+// LatestBlock returns the newest block the archive has committed, as SetHead last recorded it.
+func (r *Reader) LatestBlock() uint64 { return r.head.Load() }
+
 // Close closes the reader's connections.
 func (r *Reader) Close() error {
 	r.client.Close()
@@ -144,12 +184,8 @@ func (r *Reader) findTransaction(ctx context.Context, hash common.Hash) (*archiv
 		raw     []byte
 	)
 	err := r.client.Do(ctx, ch.Query{
-		Body: transactionByHashQuery,
-		Parameters: ch.Parameters(map[string]any{
-			"prefix": binary.BigEndian.Uint64(hash[:8]),
-			"hash":   hex.EncodeToString(hash[:]),
-			"head":   r.head.Load(),
-		}),
+		Body:       transactionByHashQuery,
+		Parameters: r.txByHashParameters(hash),
 		Result: proto.Results{
 			{Name: "block_number", Data: &number},
 			{Name: "transaction_index", Data: &index},
@@ -186,7 +222,7 @@ func (r *Reader) findTransaction(ctx context.Context, hash common.Hash) (*archiv
 func (r *Reader) readBlockHeader(ctx context.Context, tx *archive.Transaction) error {
 	var (
 		hash      proto.ColFixedStr32
-		blockTime proto.ColUInt32
+		blockTime proto.ColUInt64
 		baseFee   proto.ColUInt256
 		found     bool
 	)
@@ -202,7 +238,7 @@ func (r *Reader) readBlockHeader(ctx context.Context, tx *archive.Transaction) e
 			if !found && hash.Rows() > 0 {
 				found = true
 				tx.BlockHash = hash[0]
-				tx.BlockTime = uint64(blockTime[0])
+				tx.BlockUnixNano = blockTime[0]
 				tx.BaseFee = bigFromU256(baseFee[0])
 			}
 			return nil
@@ -220,6 +256,392 @@ func (r *Reader) readBlockHeader(ctx context.Context, tx *archive.Transaction) e
 // bigFromU256 returns v as a big.Int.
 func bigFromU256(v proto.UInt256) *big.Int {
 	return (&uint256.Int{v.Low.Low, v.Low.High, v.High.Low, v.High.High}).ToBig()
+}
+
+// ReceiptByHash returns the earliest committed transaction found by hash with its receipt, or
+// archive.ErrNotFound when there is none. It gives up after lookupTimeout.
+func (r *Reader) ReceiptByHash(ctx context.Context, hash common.Hash) (*archive.Tx, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	tx, err := r.findReceipt(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	// The transaction is at or below the newest committed block, so its block is committed.
+	block, _, err := r.findBlock(ctx, blockByNumberQuery, map[string]any{"number": tx.Receipt.BlockNumber.Uint64()})
+	if err != nil {
+		return nil, fmt.Errorf("read the block of archived transaction %s: %w", hash, err)
+	}
+	tx.Receipt.BlockHash = block.Hash
+	if tx.Receipt.Logs, err = r.readTransactionLogs(ctx, tx.Receipt); err != nil {
+		return nil, err
+	}
+	tx.Receipt.Bloom = ethtypes.CreateBloom(tx.Receipt)
+	return tx, nil
+}
+
+// txByHashParameters returns the parameters of txByHashFilter for hash.
+func (r *Reader) txByHashParameters(hash common.Hash) []proto.Parameter {
+	return ch.Parameters(map[string]any{
+		"prefix": binary.BigEndian.Uint64(hash[:8]),
+		"hash":   hex.EncodeToString(hash[:]),
+		"head":   r.head.Load(),
+	})
+}
+
+// findReceipt returns the earliest committed transaction found by hash with its receipt, without the receipt's
+// logs and bloom.
+func (r *Reader) findReceipt(ctx context.Context, hash common.Hash) (*archive.Tx, error) {
+	var (
+		number, cumGas, gasUsed     proto.ColUInt64
+		index                       proto.ColUInt32
+		sender, contract            = fixedString(20), fixedString(20)
+		txType, status, hasContract proto.ColUInt8
+		payload                     proto.ColStr
+		price                       proto.ColUInt256
+		tx                          *archive.Tx
+		raw                         []byte
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:       receiptByHashQuery,
+		Parameters: r.txByHashParameters(hash),
+		Result: proto.Results{
+			{Name: "block_number", Data: &number},
+			{Name: "transaction_index", Data: &index},
+			{Name: "sender", Data: sender},
+			{Name: "transaction_type", Data: &txType},
+			{Name: "transaction_payload", Data: &payload},
+			{Name: "receipt_status", Data: &status},
+			{Name: "cumulative_gas_used", Data: &cumGas},
+			{Name: "gas_used", Data: &gasUsed},
+			{Name: "effective_gas_price", Data: &price},
+			{Name: "has_contract_address", Data: &hasContract},
+			{Name: "contract_address", Data: contract},
+		},
+		OnResult: func(context.Context, proto.Block) error {
+			if tx == nil && number.Rows() > 0 {
+				receipt := &ethtypes.Receipt{
+					Type:              txType[0],
+					Status:            uint64(status[0]),
+					CumulativeGasUsed: cumGas[0],
+					TxHash:            hash,
+					GasUsed:           gasUsed[0],
+					EffectiveGasPrice: bigFromU256(price[0]),
+					BlockNumber:       new(big.Int).SetUint64(number[0]),
+					TransactionIndex:  uint(index[0]),
+				}
+				if hasContract[0] != 0 {
+					receipt.ContractAddress = common.BytesToAddress(contract.Row(0))
+				}
+				tx = &archive.Tx{Sender: common.BytesToAddress(sender.Row(0)), Receipt: receipt}
+				// The column reuses its buffer for the next block of rows.
+				raw = append([]byte(nil), payload.RowBytes(0)...)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("find transaction %s in the archive: %w", hash, err)
+	}
+	if tx == nil {
+		return nil, archive.ErrNotFound
+	}
+	tx.Tx = new(ethtypes.Transaction)
+	if err := tx.Tx.UnmarshalBinary(raw); err != nil {
+		return nil, fmt.Errorf("decode archived transaction %d of block %d: %w", tx.Receipt.TransactionIndex, tx.Receipt.BlockNumber, err)
+	}
+	return tx, nil
+}
+
+// readTransactionLogs returns the logs of receipt's transaction, which the archive has committed, in the block's
+// order.
+func (r *Reader) readTransactionLogs(ctx context.Context, receipt *ethtypes.Receipt) ([]*ethtypes.Log, error) {
+	var (
+		logIndex proto.ColUInt32
+		address  = fixedString(20)
+		topics   = proto.NewArray[[32]byte](new(proto.ColFixedStr32))
+		data     proto.ColStr
+		logs     []*ethtypes.Log
+	)
+	number := receipt.BlockNumber.Uint64()
+	err := r.client.Do(ctx, ch.Query{
+		Body: transactionLogsQuery,
+		Parameters: ch.Parameters(map[string]any{
+			"number": number,
+			"index":  receipt.TransactionIndex,
+		}),
+		Result: proto.Results{
+			{Name: "log_index", Data: &logIndex},
+			{Name: "address", Data: address},
+			{Name: "topics", Data: topics},
+			{Name: "data", Data: &data},
+		},
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range logIndex.Rows() {
+				var logTopics []common.Hash
+				for _, topic := range topics.Row(i) {
+					logTopics = append(logTopics, topic)
+				}
+				logs = append(logs, &ethtypes.Log{
+					Address: common.BytesToAddress(address.Row(i)),
+					Topics:  logTopics,
+					// The column reuses its buffer for the next block of rows.
+					Data:        append([]byte(nil), data.RowBytes(i)...),
+					BlockNumber: number,
+					BlockHash:   receipt.BlockHash,
+					TxHash:      receipt.TxHash,
+					TxIndex:     receipt.TransactionIndex,
+					Index:       uint(logIndex[i]),
+				})
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the logs of archived transaction %d of block %d: %w", receipt.TransactionIndex, number, err)
+	}
+	return logs, nil
+}
+
+// filterLogsTimeout bounds one FilterLogs call, which scans a range of blocks rather than looking up a row.
+const filterLogsTimeout = 10 * time.Second
+
+// logsInRangeQuery returns the committed logs of blocks {from} through {to} that the filter parameters admit, in
+// block, transaction and log order. Each address and topic parameter is a comma-separated list of hex values, and
+// an empty one leaves its position unconstrained. {ntopics} is the filter's topic-position count, and a log must
+// have at least that many topics, as go-ethereum's filter requires.
+const logsInRangeQuery = `SELECT block_number, transaction_index, log_index, block_hash, transaction_hash, address, topics, data
+FROM ` + tableLogs + `
+WHERE block_number BETWEEN {from:UInt64} AND {to:UInt64}
+  AND block_number <= {head:UInt64}
+  AND length(topics) >= {ntopics:UInt64}
+  AND (empty({addrs:String}) OR has(arrayMap(a -> toFixedString(unhex(a), 20), splitByChar(',', {addrs:String})), address))
+  AND (empty({t0:String}) OR has(arrayMap(t -> toFixedString(unhex(t), 32), splitByChar(',', {t0:String})), topics[1]))
+  AND (empty({t1:String}) OR has(arrayMap(t -> toFixedString(unhex(t), 32), splitByChar(',', {t1:String})), topics[2]))
+  AND (empty({t2:String}) OR has(arrayMap(t -> toFixedString(unhex(t), 32), splitByChar(',', {t2:String})), topics[3]))
+  AND (empty({t3:String}) OR has(arrayMap(t -> toFixedString(unhex(t), 32), splitByChar(',', {t3:String})), topics[4]))
+ORDER BY block_number, transaction_index, log_index`
+
+// FirstBlock returns the archive's first block, or 0 when it has recorded no start.
+func (r *Reader) FirstBlock(ctx context.Context) (uint64, error) { return r.firstBlock(ctx) }
+
+// FilterLogs calls yield with each committed log in blocks fromBlock through toBlock whose address and topic
+// positions crit names. It stops and returns the error yield returns.
+func (r *Reader) FilterLogs(ctx context.Context, fromBlock, toBlock uint64, crit filters.FilterCriteria, yield func(*ethtypes.Log) error) error {
+	ctx, cancel := context.WithTimeout(ctx, filterLogsTimeout)
+	defer cancel()
+	var (
+		number    proto.ColUInt64
+		txIndex   proto.ColUInt32
+		logIndex  proto.ColUInt32
+		blockHash = fixedString(32)
+		txHash    = fixedString(32)
+		address   = fixedString(20)
+		topics    = proto.NewArray[[32]byte](new(proto.ColFixedStr32))
+		data      proto.ColStr
+		yieldErr  error
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:       logsInRangeQuery,
+		Parameters: ch.Parameters(logFilterParameters(fromBlock, toBlock, r.head.Load(), crit)),
+		Result: proto.Results{
+			{Name: "block_number", Data: &number},
+			{Name: "transaction_index", Data: &txIndex},
+			{Name: "log_index", Data: &logIndex},
+			{Name: "block_hash", Data: blockHash},
+			{Name: "transaction_hash", Data: txHash},
+			{Name: "address", Data: address},
+			{Name: "topics", Data: topics},
+			{Name: "data", Data: &data},
+		},
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range number {
+				var logTopics []common.Hash
+				for _, topic := range topics.Row(i) {
+					logTopics = append(logTopics, topic)
+				}
+				lg := &ethtypes.Log{
+					Address: common.BytesToAddress(address.Row(i)),
+					Topics:  logTopics,
+					// The column reuses its buffer for the next block of rows.
+					Data:        append([]byte(nil), data.RowBytes(i)...),
+					BlockNumber: number[i],
+					BlockHash:   common.BytesToHash(blockHash.Row(i)),
+					TxHash:      common.BytesToHash(txHash.Row(i)),
+					TxIndex:     uint(txIndex[i]),
+					Index:       uint(logIndex[i]),
+				}
+				if yieldErr = yield(lg); yieldErr != nil {
+					return yieldErr
+				}
+			}
+			return nil
+		},
+	})
+	// yield's error is returned as it is, so the caller can tell its own failure from a failed read.
+	if yieldErr != nil {
+		return yieldErr
+	}
+	if err != nil {
+		return fmt.Errorf("read the logs of archived blocks %d through %d: %w", fromBlock, toBlock, err)
+	}
+	return nil
+}
+
+// logFilterParameters returns the parameters of logsInRangeQuery for crit over blocks from through to, read at head.
+// Each address and topic position is a comma-separated list of hex values, so the values never enter the SQL text.
+func logFilterParameters(from, to, head uint64, crit filters.FilterCriteria) map[string]any {
+	addrs := make([]string, 0, len(crit.Addresses))
+	for _, addr := range crit.Addresses {
+		addrs = append(addrs, hex.EncodeToString(addr[:]))
+	}
+	params := map[string]any{
+		"from":    from,
+		"to":      to,
+		"head":    head,
+		"ntopics": uint64(len(crit.Topics)),
+		"addrs":   strings.Join(addrs, ","),
+	}
+	// logsInRangeQuery constrains the first four topic positions, the most a log holds.
+	for i, key := range [...]string{"t0", "t1", "t2", "t3"} {
+		var topics []string
+		if i < len(crit.Topics) {
+			for _, topic := range crit.Topics[i] {
+				topics = append(topics, hex.EncodeToString(topic[:]))
+			}
+		}
+		params[key] = strings.Join(topics, ",")
+	}
+	return params
+}
+
+// BlockByNumber returns the committed block numbered number, or archive.ErrNotFound when there is none. It gives
+// up after lookupTimeout.
+func (r *Reader) BlockByNumber(ctx context.Context, number uint64) (*archive.Block, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	return r.readBlock(ctx, blockByNumberQuery, map[string]any{"number": number})
+}
+
+// BlockByHash returns the committed block found by hash, or archive.ErrNotFound when there is none. It gives up
+// after lookupTimeout.
+func (r *Reader) BlockByHash(ctx context.Context, hash common.Hash) (*archive.Block, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	return r.readBlock(ctx, blockByHashQuery, map[string]any{
+		"prefix": binary.BigEndian.Uint64(hash[:8]),
+		"hash":   hex.EncodeToString(hash[:]),
+	})
+}
+
+// BlockHeader returns the committed block numbered number without its transactions, or archive.ErrNotFound when
+// there is none. It gives up after lookupTimeout.
+func (r *Reader) BlockHeader(ctx context.Context, number uint64) (*archive.Block, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	block, _, err := r.findCommittedBlock(ctx, blockByNumberQuery, map[string]any{"number": number})
+	return block, err
+}
+
+// readBlock returns the committed block whose header query selects when run with params, or archive.ErrNotFound
+// when there is none.
+func (r *Reader) readBlock(ctx context.Context, query string, params map[string]any) (*archive.Block, error) {
+	block, txCount, err := r.findCommittedBlock(ctx, query, params)
+	if err != nil {
+		return nil, err
+	}
+	if block.Txs, err = r.readBlockTransactions(ctx, block.Number); err != nil {
+		return nil, err
+	}
+	if len(block.Txs) != int(txCount) {
+		return nil, fmt.Errorf("archived block %d lists %d transactions but holds %d", block.Number, txCount, len(block.Txs))
+	}
+	return block, nil
+}
+
+// findCommittedBlock returns the header of the committed block that query selects when run with params, without
+// its transactions, and the number of transactions the block lists. It returns archive.ErrNotFound when query
+// selects none.
+func (r *Reader) findCommittedBlock(ctx context.Context, query string, params map[string]any) (*archive.Block, uint32, error) {
+	block, txCount, err := r.findBlock(ctx, query, params)
+	if err == nil && block.Number > r.head.Load() {
+		// The rows above the newest committed block belong to a batch not yet committed.
+		return nil, 0, archive.ErrNotFound
+	}
+	return block, txCount, err
+}
+
+// findBlock returns the header of the block that query selects when run with params, without its transactions,
+// and the number of transactions the block lists. It returns archive.ErrNotFound when query selects none.
+func (r *Reader) findBlock(ctx context.Context, query string, params map[string]any) (*archive.Block, uint32, error) {
+	var (
+		number, gasUsed proto.ColUInt64
+		hash, parent    proto.ColFixedStr32
+		blockTime       proto.ColUInt64
+		txCount         proto.ColUInt32
+		baseFee         proto.ColUInt256
+		block           *archive.Block
+		count           uint32
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:       query,
+		Parameters: ch.Parameters(params),
+		Result: proto.Results{
+			{Name: "block_number", Data: &number},
+			{Name: "block_hash", Data: &hash},
+			{Name: "parent_hash", Data: &parent},
+			{Name: "time", Data: &blockTime},
+			{Name: "transaction_count", Data: &txCount},
+			{Name: "gas_used", Data: &gasUsed},
+			{Name: "base_fee_per_gas", Data: &baseFee},
+		},
+		OnResult: func(context.Context, proto.Block) error {
+			if block == nil && number.Rows() > 0 {
+				block = &archive.Block{
+					Number:     number[0],
+					Hash:       hash[0],
+					ParentHash: parent[0],
+					UnixNano:   blockTime[0],
+					GasUsed:    gasUsed[0],
+					BaseFee:    bigFromU256(baseFee[0]),
+				}
+				count = txCount[0]
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("find a block in the archive: %w", err)
+	}
+	if block == nil {
+		return nil, 0, archive.ErrNotFound
+	}
+	return block, count, nil
+}
+
+// readBlockTransactions returns the transactions of block number, which the archive has committed, in the block's
+// order.
+func (r *Reader) readBlockTransactions(ctx context.Context, number uint64) ([][]byte, error) {
+	var (
+		payload proto.ColStr
+		txs     [][]byte
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:       blockTransactionsQuery,
+		Parameters: ch.Parameters(map[string]any{"number": number}),
+		Result:     proto.Results{{Name: "transaction_payload", Data: &payload}},
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range payload.Rows() {
+				// The column reuses its buffer for the next block of rows.
+				txs = append(txs, append([]byte(nil), payload.RowBytes(i)...))
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the transactions of archived block %d: %w", number, err)
+	}
+	return txs, nil
 }
 
 // AccountAt returns addr's account after block, and the newest block the archive holds. It returns

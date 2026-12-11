@@ -30,12 +30,13 @@ type EpochRegistry struct {
 type epochRegistryState struct{ registry *atypes.EpochRegistry }
 
 // OpenEpochRegistry returns the epoch registry storage holds, or the genesis registry for validators
-// when storage holds none. The genesis registry starts epoch 0 at firstRoad and lasts length roads
+// when storage holds none. The genesis registry starts epoch 0 at firstRoad and lasts params.EpochLength() roads
 // per epoch.
 func OpenEpochRegistry(
 	storage *bootstrap.GigaStorageManager,
-	firstRoad, length atypes.RoadHeight,
+	firstRoad atypes.RoadHeight,
 	validators abevm.CommitteeWeights,
+	params *atypes.EpochParams,
 ) (*EpochRegistry, error) {
 	weights, err := epochWeights(validators)
 	if err != nil {
@@ -49,7 +50,7 @@ func OpenEpochRegistry(
 			return nil, fmt.Errorf("open epoch registry: %w", err)
 		}
 	} else {
-		registry, err = atypes.GenesisRegistry(weights, firstRoad, length)
+		registry, err = atypes.GenesisRegistry(weights, firstRoad, params)
 		if err != nil {
 			return nil, err
 		}

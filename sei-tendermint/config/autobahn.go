@@ -18,7 +18,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
@@ -41,11 +40,12 @@ func (u *URL) UnmarshalText(text []byte) error {
 
 // AutobahnValidator represents a validator entry in the autobahn config file.
 type AutobahnValidator struct {
-	ValidatorKey atypes.PublicKey  `json:"validator_key"`
-	NodeKey      p2p.NodePublicKey `json:"node_key"`
-	Address      tcp.HostPort      `json:"address"`
+	ValidatorKey atypes.PublicKey     `json:"validator_key"`
+	NodeKey      atypes.NodePublicKey `json:"node_key"`
+	Address      tcp.HostPort         `json:"address"`
 	// EVMVoter is the EVM address that votes for this validator in EVM
-	// governance, read at every start. Required for every validator when
+	// governance, read at every start. With evm_staking, it votes only until
+	// staking bonds its first set. Required for every validator when
 	// evm_governance is set, and forbidden otherwise.
 	EVMVoter utils.Option[common.Address] `json:"evm_voter,omitzero"`
 	// EVMStake is this validator's stake when EVM-only staking starts, with
@@ -77,11 +77,12 @@ func (s EVMGenesisStake) validate() error {
 }
 
 // EVMStaking enables the EVM-only staking precompile, whose bonded set becomes
-// the committee. It requires evm_governance. The chain's first block writes
-// Params and every validator's evm_stake into state, so later edits to them
-// have no effect. A node refuses to start when staking would refuse that
-// genesis or leave a validator unbonded, or when evm_alloc is set and does not
-// pay a validator's self-delegation.
+// the committee and the electorate gov weighs votes by. It requires
+// evm_governance. The chain's first block writes Params and every validator's
+// evm_stake into state, so later edits to them have no effect. A node refuses
+// to start when staking would refuse that genesis or leave a validator
+// unbonded, or when evm_alloc does not pay a validator's
+// self-delegation.
 type EVMStaking struct {
 	// Params are staking's genesis params. Absent ⇒ the staking precompile's
 	// DefaultParams.
@@ -223,9 +224,10 @@ func (p EVMGovernanceParams) Gov() (gov.Params, error) {
 // AutobahnFileConfig is the JSON structure of the autobahn config file.
 type AutobahnFileConfig struct {
 	// EVMRPC is this validator's advertised WebSocket RPC endpoint. Fullnodes omit it.
-	EVMRPC         utils.Option[URL]   `json:"evmrpc,omitzero"`
-	Validators     []AutobahnValidator `json:"validators"`
-	MaxTxsPerBlock uint64              `json:"max_txs_per_block"`
+	EVMRPC     utils.Option[URL]   `json:"evmrpc,omitzero"`
+	Validators []AutobahnValidator `json:"validators"`
+	// Deprecated: use epoch params max_txs. This field is ignored.
+	MaxTxsPerBlock uint64 `json:"max_txs_per_block,omitempty"`
 	// PersistentStateDir is the on-disk root for Autobahn's durable state
 	// (Giga storage, BlockDB, hashvault, epoch snapshots, and the validator's
 	// consensus persister, each in a subdirectory). A relative path is
@@ -247,42 +249,38 @@ type AutobahnFileConfig struct {
 	// Deprecated: this option has no effect.
 	EnableEvmProxy utils.Option[bool] `json:"enable_evm_proxy,omitzero"`
 	// EVMGovernance enables the EVM-only gov precompile, voted on by the
-	// validators' evm_voter addresses. Voters are read from this file at every
-	// start and kept nowhere else, so this section and every evm_voter must be
+	// validators' evm_voter addresses, or with evm_staking by staked power once
+	// staking bonds its first set. Voters are read from this file at every start
+	// and kept nowhere else, so this section and every evm_voter must be
 	// identical on every node; a node that differs forks at its next tally.
 	EVMGovernance utils.Option[EVMGovernance] `json:"evm_governance,omitzero"`
 	// EVMStaking enables the EVM-only staking precompile, starting from every
 	// validator's evm_stake. Like evm_governance, this section and every
 	// evm_stake must be identical on every node.
 	EVMStaking utils.Option[EVMStaking] `json:"evm_staking,omitzero"`
-	// EVMAlloc, when set, is each listed EVM account's balance, nonce, code and
-	// storage at the chain's initial height, and every other account starts
-	// empty. Absent ⇒ every account the state holds nothing for has 2^200 wei.
+	// EVMAlloc is each listed EVM account's balance, nonce, code and storage at
+	// the chain's initial height, and every other account starts empty. A node
+	// refuses to start without one, or with one that funds no account.
 	// Set it only in a new chain's genesis and identically on every node; a
-	// node refuses to resume a chain that started with any other alloc, or
-	// without one.
-	EVMAlloc utils.Option[map[common.Address]EVMGenesisAccount] `json:"evm_alloc,omitzero"`
+	// node refuses to resume a chain that started with any other alloc.
+	EVMAlloc map[common.Address]EVMGenesisAccount `json:"evm_alloc,omitempty"`
 	// EVMChainID is the EIP-155 chain ID the EVM-only executor signs and
 	// serves. Required, and identical on every node; a node refuses to resume
 	// a chain that ran on any other ID.
 	EVMChainID uint64 `json:"evm_chain_id"`
 }
 
-// EVMGenesisAlloc returns the accounts EVMAlloc sets, or None when it is absent.
-func (fc *AutobahnFileConfig) EVMGenesisAlloc() utils.Option[map[common.Address]evmonly.GenesisAccount] {
-	alloc, ok := fc.EVMAlloc.Get()
-	if !ok {
-		return utils.None[map[common.Address]evmonly.GenesisAccount]()
-	}
-	accounts := make(map[common.Address]evmonly.GenesisAccount, len(alloc))
-	for addr, account := range alloc {
+// EVMGenesisAlloc returns the accounts EVMAlloc sets.
+func (fc *AutobahnFileConfig) EVMGenesisAlloc() map[common.Address]evmonly.GenesisAccount {
+	accounts := make(map[common.Address]evmonly.GenesisAccount, len(fc.EVMAlloc))
+	for addr, account := range fc.EVMAlloc {
 		genesis := evmonly.GenesisAccount{Nonce: uint64(account.Nonce), Code: account.Code, Storage: account.Storage}
 		if balance, ok := account.Balance.Get(); ok {
 			genesis.Balance = new(uint256.Int).Set((*uint256.Int)(&balance))
 		}
 		accounts[addr] = genesis
 	}
-	return utils.Some(accounts)
+	return accounts
 }
 
 // EVMGenesisAccount is an evm_alloc entry: an account's balance, nonce, code
@@ -334,9 +332,6 @@ func (fc *AutobahnFileConfig) Validate() error {
 		if err := utils.CheckRPCURL(*endpoint.URL); err != nil {
 			return fmt.Errorf("evmrpc: %w", err)
 		}
-	}
-	if fc.MaxTxsPerBlock == 0 {
-		return errors.New("max_txs_per_block must be > 0")
 	}
 	if fc.DialInterval <= 0 {
 		return errors.New("dial_interval must be > 0")

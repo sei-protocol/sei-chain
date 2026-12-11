@@ -66,7 +66,7 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	proxyApp := abevm.NewProxy(app)
 
 	dir := t.TempDir()
-	// Match node/setup.go's buildAutobahnBlockDBConfig defaults (fsync forced on).
+	// Match gigaconfig.StorageConfig.BlockDBConfig defaults (fsync forced on).
 	littCfg, err := blockstore.DefaultConfig(filepath.Join(dir, "blockdb"))
 	require.NoError(t, err)
 	littCfg.Litt.Fsync = true
@@ -241,7 +241,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 	endpoint := *utils.OrPanic1(url.Parse("ws" + strings.TrimPrefix(httpServer.URL, "http")))
 	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
 	var listeners []*tcp.Listener
-	var nodeKeys []NodeSecretKey
+	var nodeKeys []atypes.NodeSecretKey
 	var disconnect []chan struct{}
 	for _, key := range keys {
 		nodeKey := makeKey(rng)

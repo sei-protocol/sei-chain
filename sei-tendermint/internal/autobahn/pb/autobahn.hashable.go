@@ -3,6 +3,7 @@ package pb
 
 func (*Timestamp) IsHashable()                 {}
 func (*Duration) IsHashable()                  {}
+func (*NodePublicKey) IsHashable()             {}
 func (*PublicKey) IsHashable()                 {}
 func (*LaneID) IsHashable()                    {}
 func (*Signature) IsHashable()                 {}
@@ -21,8 +22,9 @@ func (*AppProposal) IsHashable()               {}
 func (*Msg) IsHashable()                       {}
 func (*Committee) IsHashable()                 {}
 func (*Epoch) IsHashable()                     {}
+func (*EpochParams) IsHashable()               {}
 func (*EpochRegistry) IsHashable()             {}
 func (*EpochMember) IsHashable()               {}
 func (*Challenge) IsHashable()                 {}
+func (*ValidatorAddr) IsHashable()             {}
 func (*ValidatorAddrAnnouncement) IsHashable() {}
-func (*HostPort) IsHashable()                  {}

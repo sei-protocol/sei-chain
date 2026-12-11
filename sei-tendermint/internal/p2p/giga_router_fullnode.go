@@ -19,7 +19,7 @@ type gigaFullnodeRouter struct {
 
 // NewGigaFullnodeRouter constructs a fullnode GigaRouter over an already-built
 // data.State. The caller owns the BlockDB that backs dataState (see BuildDataState).
-func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key NodeSecretKey, dataState *data.State, signer *abevm.Signer) (*gigaFullnodeRouter, error) {
+func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key atypes.NodeSecretKey, dataState *data.State, signer *abevm.Signer) (*gigaFullnodeRouter, error) {
 	if err := cfg.Verify(); err != nil {
 		return nil, err
 	}
@@ -37,7 +37,7 @@ func NewGigaFullnodeRouter(cfg *GigaRouterCommonConfig, key NodeSecretKey, dataS
 			key:                  key,
 			data:                 dataState,
 			service:              giga.NewFullNodeService(dataState, validatorAddrs),
-			poolIn:               giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
+			poolIn:               giga.NewPool[atypes.NodePublicKey, rpc.Server[giga.API]](),
 			poolInCommittee:      giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 			poolOut:              giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 			proxies:              utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),

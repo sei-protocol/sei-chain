@@ -421,7 +421,7 @@ describe('staking precompile (0x1005)', function () {
 
         it('every method is rejected under DELEGATECALL (staking-wide guard)', async () => {
             // The delegatecall guard sits above method dispatch, so even a view
-            // method like params() rejects — unlike json/pointerview.
+            // method like params() rejects — unlike pointerview.
             const data = stakingIface.encodeFunctionData('params', []);
             await expectVmError(
                 caller.getFunction('delegatecallTarget').send(PRECOMPILE_ADDRESSES.staking, data, {
