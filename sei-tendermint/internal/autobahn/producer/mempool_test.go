@@ -663,7 +663,10 @@ func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
 			first = m.first
 		}
 		for _, n := range []uint64{nonce, nonce + 1} {
-			if err := env.state.InsertTx(ctx, env.genTx(rng, addr, n)); err != nil {
+			// A nonzero cost, so that a cost left behind by pruning shows.
+			spec := env.genTxSpec(rng, addr, n)
+			spec.Value = 1
+			if err := env.state.InsertTx(ctx, env.parseTx(spec.encode())); err != nil {
 				return err
 			}
 			if err := env.sealPendingBlock(ctx, mp); err != nil {
@@ -693,7 +696,7 @@ func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
 		}
 		env.state.pruneMempool(mp, first+4)
 		for m := range mp.inner.Lock() {
-			if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 {
+			if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 || len(m.pendingCosts) != 0 {
 				return fmt.Errorf("pruning latest range left pending entries")
 			}
 		}
@@ -860,7 +863,7 @@ func TestInsertTx_HigherTipReplacement(t *testing.T) {
 			}
 			env.state.pruneMempool(mp, first+1)
 			for m := range mp.inner.Lock() {
-				if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 {
+				if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 || len(m.pendingCosts) != 0 {
 					return fmt.Errorf("pruning original occurrence left replacement tracking")
 				}
 			}

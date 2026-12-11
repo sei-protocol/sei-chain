@@ -425,7 +425,7 @@ func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) 
 		return abevm.CheckTxResp{}, err
 	}
 	balance := a.admissionBalance(view, tx.Sender())
-	if err := checkSenderCanPay(tx.Transaction(), tx.Sender(), balance); err != nil {
+	if err := checkSenderCanPay(tx.Sender(), balance, tx.Cost()); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
 	return abevm.CheckTxResp{
@@ -508,15 +508,11 @@ func (a *evmOnlyApplication) nextBlockContext() evmonly.BlockContext {
 	panic("unreachable")
 }
 
-// checkSenderCanPay refuses tx when its sender's balance does not cover its gas limit at its fee cap
-// plus its value.
-func checkSenderCanPay(tx *ethtypes.Transaction, sender common.Address, balance uint256.Int) error {
-	cost, overflow := uint256.FromBig(tx.Cost())
-	if overflow {
-		return errors.New("ethereum transaction cost exceeds 256 bits")
-	}
-	if balance.Lt(cost) {
-		return fmt.Errorf("insufficient funds for gas * price + value: address %s have %s want %s", sender, balance.Dec(), cost.Dec())
+// checkSenderCanPay refuses a transaction from sender costing cost, its gas limit at its fee cap plus
+// its value, when sender's balance does not cover it.
+func checkSenderCanPay(sender common.Address, balance, cost uint256.Int) error {
+	if balance.Lt(&cost) {
+		return fmt.Errorf("%w: address %s have %s want %s", ethcore.ErrInsufficientFunds, sender, balance.Dec(), cost.Dec())
 	}
 	return nil
 }
