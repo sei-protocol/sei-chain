@@ -10,10 +10,13 @@ NUMBER_OF_SECONDS=$1
 # This matters because the script returns
 # `current_height + (seconds * 1000 / block_ms)`, used as the
 # upgrade-height in a software-upgrade proposal. If block_ms is
-# under-estimated, the target_height ends up too close to now: the
+# over-estimated, the target_height ends up too close to now: the
 # voting period elapses, the proposal tallies, and ScheduleUpgrade
 # rejects with "upgrade cannot be scheduled in the past".
 SAMPLE_WINDOW_SECONDS=3
+# A window that lands on a slow round reads as a slow chain, so block_ms is
+# capped at the slowest steady interval and errs towards a later target.
+MAX_BLOCK_MS=400
 
 H1=$(seid status | jq -r '.SyncInfo.latest_block_height')
 T1=$(date +%s%3N)
@@ -28,7 +31,10 @@ if [ "$DELTA_BLOCKS" -gt 0 ] && [ "$DELTA_MS" -gt 0 ]; then
     BLOCK_MS=$((DELTA_MS / DELTA_BLOCKS))
 else
     # Fallback if the sample produced no progress (chain stalled / restarting)
-    BLOCK_MS=400
+    BLOCK_MS=$MAX_BLOCK_MS
+fi
+if [ "$BLOCK_MS" -gt "$MAX_BLOCK_MS" ]; then
+    BLOCK_MS=$MAX_BLOCK_MS
 fi
 
 NUMBER_OF_BLOCKS=$((NUMBER_OF_SECONDS * 1000 / BLOCK_MS))
