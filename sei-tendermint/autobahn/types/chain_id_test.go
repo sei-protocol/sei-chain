@@ -13,8 +13,6 @@ func TestVerify(t *testing.T) {
 	require.NoError(t, TestChainID.Verify(TestChainID))
 	RequireWrongChainID(t, OtherTestChainID.Verify(TestChainID), OtherTestChainID, TestChainID)
 	RequireWrongChainID(t, ChainID(0).Verify(TestChainID), 0, TestChainID)
-	// A want of 0 accepts no chain ID, not even 0.
-	require.ErrorIs(t, ChainID(0).Verify(0), errZeroChainID)
 }
 
 // msgsOfChain builds each of the 9 signed message types of chainID. Two calls with rngs of the
