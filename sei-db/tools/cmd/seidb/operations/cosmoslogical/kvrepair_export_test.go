@@ -3,6 +3,7 @@ package cosmoslogical
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/migration"
 )
 
 type listRow struct {
@@ -84,8 +86,9 @@ func TestExportSetsDeletesAndCreatesKeys(t *testing.T) {
 
 func TestExportRefusesInputs(t *testing.T) {
 	valid := func() (report, report) {
-		return listReportOf(backendMemiavl, 10, keys.BankStoreKey, listRow{"a", "1"}),
-			listReportOf(backendFlatKV, 10, keys.BankStoreKey, listRow{"a", "2"})
+		prod := listReportOf(backendFlatKV, 10, keys.BankStoreKey, listRow{"a", "2"})
+		prod.MigrationBoundary = migration.MigrationBoundaryComplete.String()
+		return listReportOf(backendMemiavl, 10, keys.BankStoreKey, listRow{"a", "1"}), prod
 	}
 
 	for name, tc := range map[string]struct {
@@ -108,6 +111,21 @@ func TestExportRefusesInputs(t *testing.T) {
 		"different prefixes": {
 			edit: func(_, prod *report) { prod.KeyPrefix = "02" },
 			err:  "prefix",
+		},
+		"flatkv production still migrating": {
+			edit: func(_, prod *report) {
+				boundary := migration.NewMigrationBoundary(keys.BankStoreKey, []byte("m"))
+				prod.MigrationBoundary = boundary.String()
+			},
+			err: "list the production node with --backend composite",
+		},
+		"filtered list with no recorded prefix": {
+			edit: func(reserve, _ *report) { reserve.Modules[0].Count = 5 },
+			err:  "reserve report lists 1 of the module's 5 rows but records no key prefix",
+		},
+		"key outside the prefix": {
+			edit: func(reserve, prod *report) { reserve.KeyPrefix, prod.KeyPrefix = "62", "62" },
+			err:  "key 61 is outside the key prefix 62",
 		},
 		"not a list": {
 			edit: func(_, prod *report) { prod.ListMatched, prod.Entries = nil, nil },
@@ -142,7 +160,7 @@ func TestExportRefusesInputs(t *testing.T) {
 		"reserve lists no rows": {
 			edit: func(reserve, _ *report) {
 				matched := uint64(0)
-				reserve.ListMatched, reserve.Entries = &matched, nil
+				reserve.ListMatched, reserve.Entries, reserve.Modules[0].Count = &matched, nil, matched
 			},
 			err: "reserve report lists no rows",
 		},
@@ -162,7 +180,7 @@ func TestExportRefusesInputs(t *testing.T) {
 			edit: func(_, prod *report) {
 				prod.Entries = append(prod.Entries, prod.Entries[0])
 				matched := uint64(2)
-				prod.ListMatched = &matched
+				prod.ListMatched, prod.Modules[0].Count = &matched, matched
 			},
 			err: "listed twice",
 		},
@@ -225,13 +243,17 @@ func TestExportFromRealListReportsRepairsEveryDifference(t *testing.T) {
 	reserveDir := utils.GetCosmosSCStorePath(reserveHome)
 	prodCfg := flatkvconfig.DefaultTestConfig(t)
 
-	commitBank(t, reserveHome, prodCfg,
-		[]*proto.KVPair{
-			{Key: []byte("a"), Value: []byte("1")},
-			{Key: []byte("b"), Value: []byte("2")},
-			{Key: []byte("c"), Value: []byte("3")},
-			{Key: []byte("e"), Value: []byte{}},
-		}, nil)
+	initial := []*proto.KVPair{
+		{Key: []byte("a"), Value: []byte("1")},
+		{Key: []byte("b"), Value: []byte("2")},
+		{Key: []byte("c"), Value: []byte("3")},
+		{Key: []byte("e"), Value: []byte{}},
+	}
+	commitBank(t, reserveHome, prodCfg, initial, initial, &proto.NamedChangeSet{
+		Name: migration.MigrationStore, Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{
+			Key: []byte(migration.MigrationVersionKey), Value: binary.BigEndian.AppendUint64(nil, migration.Version2_FlatKVOnly),
+		}}},
+	})
 	commitBank(t, reserveHome, prodCfg,
 		[]*proto.KVPair{{Key: []byte("a"), Value: []byte("5")}},
 		[]*proto.KVPair{
@@ -297,9 +319,10 @@ func TestExportAcceptsRealListsOfAMigratingNode(t *testing.T) {
 }
 
 // commitBank commits one block to the reserve memiavl store under reserveHome and the production
-// FlatKV store prodCfg names, with the bank writes each side is given; nil prodPairs gives
-// production the reserve's writes. Both stores are closed when it returns.
-func commitBank(t *testing.T, reserveHome string, prodCfg *flatkvconfig.Config, reservePairs, prodPairs []*proto.KVPair) {
+// FlatKV store prodCfg names, with the bank writes each side is given and prodExtra on production;
+// nil prodPairs gives production the reserve's writes. Both stores are closed when it returns.
+func commitBank(t *testing.T, reserveHome string, prodCfg *flatkvconfig.Config, reservePairs, prodPairs []*proto.KVPair,
+	prodExtra ...*proto.NamedChangeSet) {
 	t.Helper()
 	if prodPairs == nil {
 		prodPairs = reservePairs
@@ -317,9 +340,9 @@ func commitBank(t *testing.T, reserveHome string, prodCfg *flatkvconfig.Config, 
 	prod, err := flatkv.NewCommitStore(context.Background(), prodCfg, wal)
 	require.NoError(t, err)
 	require.NoError(t, prod.LoadLatest())
-	require.NoError(t, prod.ApplyChangeSets(prod.Version()+1, []*proto.NamedChangeSet{{
+	require.NoError(t, prod.ApplyChangeSets(prod.Version()+1, append([]*proto.NamedChangeSet{{
 		Name: keys.BankStoreKey, Changeset: proto.ChangeSet{Pairs: prodPairs},
-	}}))
+	}}, prodExtra...)))
 	_, err = prod.Commit(prod.Version() + 1)
 	require.NoError(t, err)
 	require.NoError(t, prod.FlushSnapshots())

@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/kvrepair"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/migration"
 )
 
 // CosmosKVRepairExportCmd writes a kvrepair file from two cosmos-logical-digest list reports of
@@ -146,8 +147,10 @@ func exportKVRepair(reserve, prod report, chainID, name string, targetRepairHeig
 }
 
 // checkListPair returns an error unless reserve and prod are complete, clean lists of the same
-// Cosmos module and key prefix at the same height, from a memiavl reserve and a FlatKV or
-// composite production node, and the reserve list holds the module's tree and at least one row.
+// Cosmos module and key prefix at the same height, read from the memiavl store of a reserve and
+// from a production node through the composite backend, or through the FlatKV backend once its
+// migration is complete. A list with no key prefix must hold every row of the module, and the
+// reserve list must hold the module's tree and at least one row.
 func checkListPair(reserve, prod report) error {
 	switch {
 	case reserve.Backend != backendMemiavl:
@@ -158,6 +161,9 @@ func checkListPair(reserve, prod report) error {
 		return fmt.Errorf("reserve report is at height %d and production report at %d", reserve.Version, prod.Version)
 	case reserve.KeyPrefix != prod.KeyPrefix:
 		return fmt.Errorf("reserve report filters prefix %q and production report prefix %q", reserve.KeyPrefix, prod.KeyPrefix)
+	case prod.Backend == backendFlatKV && prod.MigrationBoundary != migration.MigrationBoundaryComplete.String():
+		return fmt.Errorf("production report reads only FlatKV at %s, so it leaves out the rows still in memiavl; "+
+			"list the production node with --backend %s", prod.MigrationBoundary, backendComposite)
 	}
 	for _, side := range []struct {
 		name   string
@@ -172,6 +178,10 @@ func checkListPair(reserve, prod report) error {
 				side.name, len(r.Entries), *r.ListMatched)
 		case len(r.Modules) != 1 || !slices.Contains(cosmosModules(), r.Modules[0].Module):
 			return fmt.Errorf("%s report does not list exactly one Cosmos module", side.name)
+		case r.KeyPrefix == "" && *r.ListMatched != r.Modules[0].Count:
+			// A seidb that predates key_prefix omits it even when --key-prefix filtered the list.
+			return fmt.Errorf("%s report lists %d of the module's %d rows but records no key prefix; "+
+				"produce both reports with a seidb that records key_prefix", side.name, *r.ListMatched, r.Modules[0].Count)
 		case !r.Integrity.clean():
 			return fmt.Errorf("%s report integrity is not clean (%+v); a repair file sets values and cannot fix it",
 				side.name, r.Integrity)
@@ -195,11 +205,15 @@ func checkListPair(reserve, prod report) error {
 // that the two reports list with different values. An entry sets the reserve value, or deletes
 // the key when the reserve has no row, and states the production value as its old value.
 func listDiffEntries(reserve, prod report) ([]kvrepair.Entry, error) {
-	reserveRows, err := listRows(reserve.Entries)
+	prefix, err := hex.DecodeString(reserve.KeyPrefix)
+	if err != nil {
+		return nil, fmt.Errorf("key prefix %q: %w", reserve.KeyPrefix, err)
+	}
+	reserveRows, err := listRows(reserve.Entries, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("reserve report: %w", err)
 	}
-	prodRows, err := listRows(prod.Entries)
+	prodRows, err := listRows(prod.Entries, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("production report: %w", err)
 	}
@@ -220,9 +234,9 @@ func listDiffEntries(reserve, prod report) ([]kvrepair.Entry, error) {
 	return entries, nil
 }
 
-// listRows decodes the listed rows into values keyed by store key. A listed row with an empty
-// value decodes to an empty, non-nil value.
-func listRows(entries []entryReport) (map[string][]byte, error) {
+// listRows decodes the listed rows into values keyed by store key, and fails on a key outside
+// prefix. A listed row with an empty value decodes to an empty, non-nil value.
+func listRows(entries []entryReport, prefix []byte) (map[string][]byte, error) {
 	rows := make(map[string][]byte, len(entries))
 	for _, e := range entries {
 		key, err := hex.DecodeString(e.Key)
@@ -231,6 +245,9 @@ func listRows(entries []entryReport) (map[string][]byte, error) {
 		}
 		if len(key) == 0 {
 			return nil, errors.New("a listed key is empty")
+		}
+		if !bytes.HasPrefix(key, prefix) {
+			return nil, fmt.Errorf("key %X is outside the key prefix %X", key, prefix)
 		}
 		value, err := hex.DecodeString(e.Value)
 		if err != nil {
