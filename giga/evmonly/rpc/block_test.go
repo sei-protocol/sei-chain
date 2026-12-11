@@ -1149,10 +1149,14 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 	case err := <-sub.Err():
 		t.Fatalf("subscription failed: %v", err)
 	}
+	// The subscription's background goroutine keeps reading backend for as long as it runs, so the
+	// blockAPI instances below get their own backend copy instead of mutating the one it holds.
+	sub.Unsubscribe()
 
 	// Stored block stats and recomputation from block receipts must agree.
 	for _, bloomStore := range []receiptdb.GigaReceiptStore{store, &statslessCountingStore{GigaReceiptStore: store}} {
-		blocks := &blockAPI{backend: withStore(backend, bloomStore)}
+		blockBackend := *backend
+		blocks := &blockAPI{backend: withStore(&blockBackend, bloomStore)}
 		for _, fullTx := range []bool{false, true} {
 			byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
 			require.NoError(t, err)
@@ -1165,7 +1169,8 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 
 	// A block without stored stats reads its receipts once for both its gas total and its bloom.
 	counting := &statslessCountingStore{GigaReceiptStore: store}
-	byNumber, err := (&blockAPI{backend: withStore(backend, counting)}).GetBlockByNumber(t.Context(), 9, false)
+	countingBackend := *backend
+	byNumber, err := (&blockAPI{backend: withStore(&countingBackend, counting)}).GetBlockByNumber(t.Context(), 9, false)
 	require.NoError(t, err)
 	require.Equal(t, hexutil.Uint64(43_500), byNumber["gasUsed"])
 	require.Equal(t, want, byNumber["logsBloom"])
