@@ -296,11 +296,10 @@ func buildGigaRouter(
 	persistentPeers []p2p.NodeAddress,
 	start stateSyncStart,
 ) (p2p.GigaRouter, error) {
-	fc, validatorAddrs, err := loadAutobahnCommittee(cfg.AutobahnConfigFile)
+	_, validatorAddrs, err := loadAutobahnCommittee(cfg.AutobahnConfigFile)
 	if err != nil {
 		return nil, err
 	}
-	chainID := atypes.ChainID(fc.EVMChainID)
 	if valKey, ok := validatorKey.Get(); ok {
 		_, inAddressBook := validatorAddrs[valKey.Public()]
 		switch {
@@ -334,7 +333,7 @@ func buildGigaRouter(
 		valCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 		valCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 		logger.Info("Autobahn: starting as validator", "validators", len(valCfg.ValidatorAddrs))
-		dataState, err := p2p.BuildDataState(&valCfg.GigaRouterCommonConfig, blockStore, app, genDoc.GenesisTime, chainID)
+		dataState, err := p2p.BuildDataState(&valCfg.GigaRouterCommonConfig, blockStore, app, genDoc.GenesisTime)
 		if err != nil {
 			return nil, err
 		}
@@ -357,7 +356,7 @@ func buildGigaRouter(
 	fnCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 	fnCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 	logger.Info("Autobahn: starting as fullnode", "mode", cfg.Mode, "validators", len(validatorAddrs))
-	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, genDoc.InitialHeight, genDoc.GenesisTime, chainID, start)
+	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, genDoc.InitialHeight, genDoc.GenesisTime, start)
 	if err != nil {
 		return nil, err
 	}

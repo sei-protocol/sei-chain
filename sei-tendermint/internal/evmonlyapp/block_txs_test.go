@@ -185,7 +185,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, qc.Verify(atypes.TestChainID, ep, utils.None[*atypes.CommitQC]()))
 			blockStore := blockstore.NewTestStore(t)
 			defer func() { require.NoError(t, blockStore.Close()) }()
-			state, err := data.NewState(&data.Config{App: proxy, GenesisTimestamp: time.Unix(1, 0), ChainID: atypes.TestChainID}, blockStore)
+			state, err := data.NewState(&data.Config{App: proxy, GenesisTimestamp: time.Unix(1, 0)}, blockStore)
 			require.NoError(t, err)
 			require.NoError(t, state.PushPartialBlock(t.Context(), qc, data.TestBlockMap([]*atypes.LaneBlock{laneBlock})))
 			header := qc.Header()

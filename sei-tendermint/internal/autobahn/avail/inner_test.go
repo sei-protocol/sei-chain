@@ -40,7 +40,7 @@ func newTestDataStateAtRoad(t *testing.T, rng utils.Rng, registry *epoch.TestReg
 	require.NoError(t, store.WriteAppProposal(app))
 	require.NoError(t, store.WriteAppQC(t.Context(), data.TestAppQC(keys, app)))
 	require.NoError(t, store.Flush())
-	return utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store))
+	return utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
 }
 
 func testSignedBlock(key types.SecretKey, lane types.LaneID, n types.LaneHeight, parent types.LaneBlockHeaderHash, rng utils.Rng) *types.Signed[*types.LaneProposal] {
@@ -85,7 +85,7 @@ func TestRestoreInner_LoadedBlocks(t *testing.T) {
 		registry, keys := epoch.GenRegistry(rng, 4)
 		ep0 := registry.MustEpoch(0)
 		lane0 := ep0.Committee().Lane(keys[0].Public()).OrPanic("keys[0]")
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
 		bs := contiguousBlocks(keys[0], lane0, 3, rng)
 		i, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), types.TestChainID, &loadedState{blocks: map[types.LaneID][]persist.LoadedBlock{lane0: bs}})
 		require.NoError(t, err)
@@ -203,7 +203,7 @@ func TestRestoreInner_LoadedCommitQCs(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 4)
 		ep0 := registry.MustEpoch(0)
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
 		qcs := make([]*types.CommitQC, 3)
 		prev := utils.None[*types.CommitQC]()
 		for i := range qcs {
@@ -229,7 +229,7 @@ func TestRestoreInner_LoadedCommitQCs(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 4)
 		ep0 := registry.MustEpoch(0)
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
 		qc0 := types.BuildCommitQC(ep0, keys, utils.None[*types.CommitQC](), nil)
 		qc1 := types.BuildCommitQC(ep0, keys, utils.Some(qc0), nil)
 		qc2 := types.BuildCommitQC(ep0, keys, utils.Some(qc1), nil)
@@ -241,7 +241,7 @@ func TestRestoreInner_LoadedCommitQCs(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 4)
 		ep0 := registry.MustEpoch(0)
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
 		none := utils.None[*types.CommitQC]()
 		lane0, lane1 := ep0.Committee().Lanes().At(0), ep0.Committee().Lanes().At(1)
 		qc0, _ := data.TestCommitQCOnLane(ep0, keys, none, lane0)
@@ -254,7 +254,7 @@ func TestRestoreInner_LoadedCommitQCs(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 4)
 		ep0 := registry.MustEpoch(0)
-		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID})
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
 		bad := roadWithForgedParent(ep0, keys, ep0.RoadRange().First-1)
 		_, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), types.TestChainID, &loadedState{commitQCs: []*types.CommitQC{bad}})
 		require.ErrorIs(t, err, types.ErrParentMismatch)

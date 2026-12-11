@@ -155,7 +155,7 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 	}
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
-	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime, atypes.TestChainID)
+	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 	var giga GigaRouter
 	var common *GigaRouterCommon

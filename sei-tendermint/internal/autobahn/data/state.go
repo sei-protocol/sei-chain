@@ -31,8 +31,6 @@ type Config struct {
 	App *abevm.Proxy
 	// GenesisTimestamp is the timestamp of the first proposal.
 	GenesisTimestamp time.Time
-	// ChainID is the chain ID that every message the State accepts or builds names.
-	ChainID types.ChainID
 }
 
 // blockEntry contains a FullCommitQC, its lane blocks, and its verifying epoch.
@@ -177,6 +175,7 @@ func (i *inner) updateNextFullBlock(m *metrics.Metrics) {
 // Contains blocks in global order and proofs of sequencing: (CommitQC) and execution result (AppQC).
 type State struct {
 	cfg        *Config
+	chainID    types.ChainID
 	metrics    *metrics.Metrics
 	inner      utils.Watch[*inner]
 	blockStore *blockstore.Store
@@ -187,10 +186,11 @@ type State struct {
 // The caller owns blockStore and must close it after State.Run returns (nodeImpl
 // owns this in production); State never closes it.
 func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
-	if cfg.ChainID == 0 {
-		return nil, fmt.Errorf("Config.ChainID = 0, want a chain ID")
+	chainID := types.ChainID(cfg.App.EvmChainID())
+	if chainID == 0 {
+		return nil, fmt.Errorf("App.EvmChainID() = 0, want a chain ID")
 	}
-	inner, err := loadFromBlockStore(cfg, blockStore)
+	inner, err := loadFromBlockStore(cfg, chainID, blockStore)
 	if err != nil {
 		return nil, fmt.Errorf("loadFromBlockStore: %w", err)
 	}
@@ -202,6 +202,7 @@ func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
 	m.NextBlock.Evict.Set(utils.Clamp[int64](inner.first))
 	return &State{
 		cfg:        cfg,
+		chainID:    chainID,
 		metrics:    m,
 		inner:      utils.NewWatch(inner),
 		blockStore: blockStore,
@@ -211,7 +212,7 @@ func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
 
 // loadFromBlockStore replays the persisted suffix from blockStore into s.inner.
 // Called from NewState before any goroutines are spawned.
-func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, error) {
+func loadFromBlockStore(cfg *Config, chainID types.ChainID, blockStore *blockstore.Store) (*inner, error) {
 	suffix, err := blockStore.ReadSuffix()
 	if err != nil {
 		return nil, fmt.Errorf("blockStore.ReadSuffix(): %w", err)
@@ -261,9 +262,9 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 		// The parent of the first stored road block may be pruned, so that road block is checked
 		// against its parent only at the first road height of the chain, where it has none.
 		if n > inner.first || (epoch.EpochIndex() == 0 && n == epoch.RoadRange().First) {
-			err = block.Verify(cfg.ChainID, epoch, inner.lastCommitQC())
+			err = block.Verify(chainID, epoch, inner.lastCommitQC())
 		} else {
-			err = block.VerifyWithoutParent(cfg.ChainID, epoch)
+			err = block.VerifyWithoutParent(chainID, epoch)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("load block %d from BlockStore: %w", n, err)
@@ -284,7 +285,7 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 		}
 	}
 	for _, appQC := range suffix.AppQCs {
-		if err := inner.insertAppQC(cfg.ChainID, appQC); err != nil {
+		if err := inner.insertAppQC(chainID, appQC); err != nil {
 			return nil, fmt.Errorf("load AppQC from BlockStore: %w", err)
 		}
 	}
@@ -309,8 +310,8 @@ func (s *State) First() types.RoadHeight {
 // GenesisTimestamp returns the timestamp of the first proposal.
 func (s *State) GenesisTimestamp() time.Time { return s.cfg.GenesisTimestamp }
 
-// ChainID returns the chain ID that every message the State accepts or builds names.
-func (s *State) ChainID() types.ChainID { return s.cfg.ChainID }
+// ChainID returns the chain ID of the app, which every message the State accepts or builds names.
+func (s *State) ChainID() types.ChainID { return s.chainID }
 
 // PushPartialBlock pushes FullCommitQC and a subset of blocks that were finalized by it.
 // Pushing the qc and blocks is atomic, so that no unnecessary GetBlock RPCs are issued.
@@ -354,7 +355,7 @@ func (s *State) PushPartialBlock(ctx context.Context, qc *types.FullCommitQC, bl
 		return nil
 	}
 	if n == nextPartialBlock {
-		if err := qc.Verify(s.cfg.ChainID, epoch, parent); err != nil {
+		if err := qc.Verify(s.chainID, epoch, parent); err != nil {
 			return fmt.Errorf("qc.Verify(): %w", err)
 		}
 	}
@@ -630,7 +631,7 @@ func (s *State) PushAppHash(ctx context.Context, n types.RoadHeight, hash types.
 			return fmt.Errorf("received appHash for %v: %w", n, ErrOutOfOrder)
 		}
 		e := inner.blocks[n]
-		proposal := types.NewAppProposal(s.cfg.ChainID, e.qc.QC().View(), hash)
+		proposal := types.NewAppProposal(s.chainID, e.qc.QC().View(), hash)
 		t := time.Now()
 		for _, b := range e.blocks {
 			latency := t.Sub(b.Payload().CreatedAt()).Seconds()
@@ -682,7 +683,7 @@ func (s *State) PushAppQC(ctx context.Context, appQC *types.AppQC) error {
 		if n != inner.nextAppQC {
 			return nil
 		}
-		if err := inner.insertAppQC(s.cfg.ChainID, appQC); err != nil {
+		if err := inner.insertAppQC(s.chainID, appQC); err != nil {
 			return err
 		}
 		t := time.Now()

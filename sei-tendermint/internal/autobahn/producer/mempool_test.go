@@ -327,7 +327,7 @@ func newTestEnvWithParams(t testing.TB, rng utils.Rng, cfg *Config, app accountA
 func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp, params *types.EpochParams) (*testEnv, *epoch.TestRegistry, []types.SecretKey) {
 	registry, keys := epoch.GenRegistryWithParams(rng, n, params)
 	store := blockstore.NewTestStore(t)
-	dataState := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store))
+	dataState := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
 	var consensusState *consensus.State
 	consensusState = utils.OrPanic1(consensus.NewState(&consensus.Config{
 		SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {

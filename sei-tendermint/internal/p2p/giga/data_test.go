@@ -37,7 +37,7 @@ type testNode struct {
 func newTestNode(t testing.TB, registry *epoch.TestRegistry, cfg *consensus.Config) *testNode {
 	cfg.PersistentStateDir = utils.None[string]()
 	store := blockstore.NewTestStore(t)
-	dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, store)
+	dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store)
 	if err != nil {
 		panic(fmt.Sprintf("data.NewState: %v", err))
 	}
@@ -541,7 +541,7 @@ func TestBlockFetcherBoundsParallelismWithOvershoot(t *testing.T) {
 				registry, keys := epoch.GenRegistryWithParams(rng, tc.validators, params)
 				ep := registry.MustEpoch(0)
 				limit := utils.Clamp[int](ep.TotalLaneBufferCap())
-				state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, blockstore.NewTestStore(t)))
+				state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
 				service := NewFullNodeService(state, NewValidatorAddrs(state, true))
 				prev := utils.None[*types.CommitQC]()
 				blocks := map[types.LaneBlockPos]*types.LaneBlock{}
@@ -618,7 +618,7 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 		params = utils.OrPanic1(paramsBuilder.Build())
 		registry := utils.OrPanic1(epoch.TestGenesisRegistryWithParams(committee, 1, params))
 		require.NoError(t, registry.PushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1}))
-		state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, blockstore.NewTestStore(t)))
+		state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
 		service := NewFullNodeService(state, NewValidatorAddrs(state, true))
 		lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
 		blocks := map[types.LaneBlockPos]*types.LaneBlock{}

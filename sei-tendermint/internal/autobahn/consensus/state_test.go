@@ -1499,7 +1499,7 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 	other := types.OtherTestChainID
-	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: other}, blockstore.NewTestStore(t)))
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, other)}, blockstore.NewTestStore(t)))
 	s := utils.OrPanic1(NewState(&Config{
 		SpecLimiter:        TestSpecLimiter(),
 		Key:                keys[0],

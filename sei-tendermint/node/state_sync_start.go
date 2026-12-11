@@ -169,7 +169,6 @@ func buildFullnodeDataState(
 	blockStore *ablockstore.Store,
 	initialHeight int64,
 	genesisTimestamp time.Time,
-	chainID atypes.ChainID,
 	start stateSyncStart,
 ) (*data.State, error) {
 	road, pending := start.pendingRestore.Get()
@@ -180,7 +179,7 @@ func buildFullnodeDataState(
 	} else if start.enabled {
 		warnUnseededStart(cfg, blockStore, initialHeight)
 	}
-	dataState, err := p2p.BuildDataState(cfg, blockStore, cfg.App, genesisTimestamp, chainID)
+	dataState, err := p2p.BuildDataState(cfg, blockStore, cfg.App, genesisTimestamp)
 	if err != nil {
 		return nil, err
 	}

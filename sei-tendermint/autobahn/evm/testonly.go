@@ -32,18 +32,27 @@ func (s *TestCountingSigner) Sender(tx *ethtypes.Transaction) (common.Address, e
 	return s.Signer.Sender(tx)
 }
 
-// epochSnapshotApp serves the current snapshot of a test epoch registry.
+// epochSnapshotApp serves the current snapshot of a test epoch registry and a fixed chain ID.
 type epochSnapshotApp struct {
 	Application
 	snapshot func() *types.EpochRegistry
+	chainID  types.ChainID
 }
 
 func (a epochSnapshotApp) EpochRegistry() (*types.EpochRegistry, error) {
 	return a.snapshot(), nil
 }
 
-// TestEpochApp returns an EVM proxy whose epoch registry is registry's current snapshot.
-// Intended for use in tests only.
+func (a epochSnapshotApp) EvmChainID() uint64 { return uint64(a.chainID) }
+
+// TestEpochApp returns an EVM proxy on types.TestChainID whose epoch registry is registry's
+// current snapshot. Intended for use in tests only.
 func TestEpochApp(registry interface{ Snapshot() *types.EpochRegistry }) *Proxy {
-	return NewProxy(epochSnapshotApp{snapshot: registry.Snapshot})
+	return TestEpochAppOnChain(registry, types.TestChainID)
+}
+
+// TestEpochAppOnChain returns an EVM proxy on chainID whose epoch registry is registry's current
+// snapshot. Intended for use in tests only.
+func TestEpochAppOnChain(registry interface{ Snapshot() *types.EpochRegistry }, chainID types.ChainID) *Proxy {
+	return NewProxy(epochSnapshotApp{snapshot: registry.Snapshot, chainID: chainID})
 }

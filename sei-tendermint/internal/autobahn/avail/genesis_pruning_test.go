@@ -41,7 +41,7 @@ func TestRecoveryAfterGenesisEpochsPruned(t *testing.T) {
 				_, err := registry.Epoch(types.EpochIndex(idx))
 				require.ErrorIs(t, err, types.ErrPruned)
 			}
-			ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), GenesisTimestamp: testGenesisTimestamp, ChainID: types.TestChainID}, store)
+			ds, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), GenesisTimestamp: testGenesisTimestamp}, store)
 			require.NoError(t, err)
 			stateDir := utils.None[string]()
 			wantTip := qc

@@ -101,7 +101,7 @@ func addrState(t *testing.T, anchor data.Anchor, chainID types.ChainID) *data.St
 	t.Helper()
 	registry, err := epoch.TestGenesisRegistryWithParams(anchor.Epochs[0].Committee(), 1, types.DefaultEpochParams())
 	require.NoError(t, err)
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: chainID}, blockstore.NewTestStore(t))
+	state, err := data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, chainID)}, blockstore.NewTestStore(t))
 	require.NoError(t, err)
 	data.TestSetAnchor(state, anchor)
 	return state
@@ -369,7 +369,7 @@ func TestValidatorAddrsReachValidatorsAndFullNodes(t *testing.T) {
 	v1.service = NewService(v1.consensus, validatorAddrs1)
 	v2.service = NewService(v2.consensus, validatorAddrs2)
 	newFullNode := func() (*data.State, *testAddrs, *Service) {
-		dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry), ChainID: types.TestChainID}, blockstore.NewTestStore(t))
+		dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t))
 		require.NoError(t, err)
 		addrs := newAddrsOn(t, dataState.Anchor())
 		return dataState, addrs, NewFullNodeService(dataState, addrs)
