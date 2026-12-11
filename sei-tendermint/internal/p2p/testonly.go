@@ -64,9 +64,8 @@ type TestNodeOptions struct {
 	SelfAddress    bool
 }
 
-// HandshakeChainIDForTesting returns the chain ID that r sends and checks in the Giga handshake.
-// Intended for use in tests only.
-func (r *GigaRouterCommon) HandshakeChainIDForTesting() atypes.ChainID {
+// TestHandshakeChainID returns the chain ID that r sends and checks in the Giga handshake.
+func (r *GigaRouterCommon) TestHandshakeChainID() atypes.ChainID {
 	return r.gigaSpec.ChainID
 }
 

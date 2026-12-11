@@ -393,7 +393,7 @@ func TestCreateRouterTakesTheChainIDFromEVMChainID(t *testing.T) {
 			require.NoError(t, err)
 
 			giga := router.Giga().OrPanic("an Autobahn node has a giga router")
-			require.Equal(t, atypes.OtherTestChainID, giga.Common().HandshakeChainIDForTesting())
+			require.Equal(t, atypes.OtherTestChainID, giga.Common().TestHandshakeChainID())
 		})
 	}
 }
