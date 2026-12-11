@@ -40,14 +40,15 @@ func (s Scope) SpawnBg(t func() error) {
 // Scope gets automatically canceled when all the main tasks return.
 func (s Scope) Spawn(t func() error) {
 	s.main.Add(1)
-	s.SpawnBg(func() error {
+	s.all.Add(1)
+	go func() {
+		defer s.all.Done()
 		defer s.main.Done()
 		// Cancel before Done, or Run may cancel the background tasks first and return their ctx error instead.
 		if err := t(); err != nil {
 			s.Cancel(err)
 		}
-		return nil
-	})
+	}()
 }
 
 // Cancels the scope.
