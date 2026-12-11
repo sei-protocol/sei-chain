@@ -14,15 +14,19 @@ NUMBER_OF_SECONDS=$1
 # voting period elapses, the proposal tallies, and ScheduleUpgrade
 # rejects with "upgrade cannot be scheduled in the past".
 SAMPLE_WINDOW_SECONDS=3
-# A window that lands on a slow round reads as a slow chain, so block_ms is
-# capped at the slowest steady interval and errs towards a later target.
-MAX_BLOCK_MS=400
 
-H1=$(seid status | jq -r '.SyncInfo.latest_block_height')
-T1=$(date +%s%3N)
+# Each sample pairs a height with that block's own timestamp from the same
+# status response, so a slow `seid status` cannot stretch the measured
+# interval the way a wall-clock read taken after the call does.
+sample() {
+    seid status | jq -r '.SyncInfo | "\(.latest_block_height) \(.latest_block_time)"'
+}
+
+read -r H1 BLOCK_TIME1 <<<"$(sample)"
 sleep "$SAMPLE_WINDOW_SECONDS"
-H2=$(seid status | jq -r '.SyncInfo.latest_block_height')
-T2=$(date +%s%3N)
+read -r H2 BLOCK_TIME2 <<<"$(sample)"
+T1=$(date -d "$BLOCK_TIME1" +%s%3N)
+T2=$(date -d "$BLOCK_TIME2" +%s%3N)
 
 DELTA_BLOCKS=$((H2 - H1))
 DELTA_MS=$((T2 - T1))
@@ -31,10 +35,7 @@ if [ "$DELTA_BLOCKS" -gt 0 ] && [ "$DELTA_MS" -gt 0 ]; then
     BLOCK_MS=$((DELTA_MS / DELTA_BLOCKS))
 else
     # Fallback if the sample produced no progress (chain stalled / restarting)
-    BLOCK_MS=$MAX_BLOCK_MS
-fi
-if [ "$BLOCK_MS" -gt "$MAX_BLOCK_MS" ]; then
-    BLOCK_MS=$MAX_BLOCK_MS
+    BLOCK_MS=400
 fi
 
 NUMBER_OF_BLOCKS=$((NUMBER_OF_SECONDS * 1000 / BLOCK_MS))
