@@ -27,7 +27,7 @@ func (api *callAPI) CreateAccessList(ctx context.Context, args export.Transactio
 	if block != nil {
 		selector = *block
 	}
-	height, latest, err := stateHeight(ctx, api.backend, api.store, selector)
+	height, latest, err := stateHeight(ctx, api.backend, selector)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func (api *callAPI) createAccessList(ctx context.Context, msg *core.Message, hei
 	if latest {
 		return api.backend.EvmCreateAccessList(ctx, msg)
 	}
-	block, err := api.blocks.executionBlockAt(ctx, height)
+	block, err := executionBlockAt(ctx, api.backend, height)
 	if err != nil {
 		return nil, nil, err
 	}

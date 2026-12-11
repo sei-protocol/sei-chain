@@ -191,7 +191,7 @@ func TestCallRunsAgainstAPastBlock(t *testing.T) {
 				return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
+			got, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Bytes{0x2a}, got)
@@ -224,7 +224,7 @@ func TestCallRunsAtTheFirstBlockOfALaterChain(t *testing.T) {
 				return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(number), nil, nil)
+			got, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(number), nil, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Bytes{0x2a}, got)
@@ -250,7 +250,7 @@ func TestCallRunsAtTheOldestRetainedBlock(t *testing.T) {
 		return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 	}
 
-	got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(3), nil, nil)
+	got, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(3), nil, nil)
 
 	require.NoError(t, err)
 	require.Equal(t, hexutil.Bytes{0x2a}, got)
@@ -283,7 +283,7 @@ func TestCallRefusesAnUnresolvableBlock(t *testing.T) {
 				return nil, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
+			got, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
 
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, got)
@@ -299,8 +299,9 @@ func TestHandlerServesCall(t *testing.T) {
 		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
 			return &core.ExecutionResult{ReturnData: []byte{0x01, 0x02}}, nil
 		},
+		store: evmonly.NewMemoryReceiptStore(),
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(backend, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -393,7 +394,7 @@ func TestCallGasCapFollowsOsakaSchedule(t *testing.T) {
 			_, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, gotMsg.GasLimit)
-			require.Equal(t, tc.want, newTraceBackend(backend, nil, nil).RPCGasCap())
+			require.Equal(t, tc.want, newTraceBackend(backend).RPCGasCap())
 		})
 	}
 }

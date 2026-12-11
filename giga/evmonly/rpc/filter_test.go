@@ -97,7 +97,7 @@ func filterFixtureBackend(t *testing.T, head uint64) *testBackend {
 }
 
 func TestGetLogsAddressRangeQuery(t *testing.T) {
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), filterFixtureStore(t))}
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{
 		FromBlock: big.NewInt(1),
 		ToBlock:   big.NewInt(9),
@@ -125,7 +125,7 @@ func TestGetLogsAddressRangeQuery(t *testing.T) {
 }
 
 func TestGetLogsTopicFilter(t *testing.T) {
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), filterFixtureStore(t))}
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{
 		FromBlock: big.NewInt(5),
 		ToBlock:   big.NewInt(5),
@@ -150,7 +150,7 @@ func TestGetLogsTopicFilter(t *testing.T) {
 // filter with more topic positions than a log has topics never matches it,
 // even when the extra positions are wildcards.
 func TestGetLogsTopicPositionsBeyondLogNeverMatch(t *testing.T) {
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), filterFixtureStore(t))}
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{
 		FromBlock: big.NewInt(5),
 		ToBlock:   big.NewInt(5),
@@ -169,7 +169,7 @@ func TestGetLogsTopicPositionsBeyondLogNeverMatch(t *testing.T) {
 }
 
 func TestGetLogsBlockHashForm(t *testing.T) {
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), filterFixtureStore(t))}
 	blockHash := filterBlockHash(5)
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{BlockHash: &blockHash})
 	require.NoError(t, err)
@@ -190,7 +190,7 @@ func TestGetLogsResolvesTagsAgainstIndexedRange(t *testing.T) {
 	head := uint64(20)
 	backend := filterFixtureBackend(t, 0)
 	backend.blockNumber = func() uint64 { return head }
-	api := &filterAPI{backend: backend, store: store}
+	api := &filterAPI{backend: withStore(backend, store)}
 
 	// Neither bound set: latest indexed..latest indexed.
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{})
@@ -227,7 +227,7 @@ func TestGetLogsResolvesTagsAgainstIndexedRange(t *testing.T) {
 
 func TestGetLogsRejectsBoundsOutsideIndexedRange(t *testing.T) {
 	store := filterFixtureStore(t)
-	api := &filterAPI{backend: filterFixtureBackend(t, 20), store: store}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 20), store)}
 
 	// An explicit toBlock between the indexed head and the committed head must
 	// not be answered partially: the caller would advance past unseen logs.
@@ -274,7 +274,7 @@ func (s pruningReceiptStore) FilterLogs(
 
 func TestGetLogsRejectsRangePrunedDuringQuery(t *testing.T) {
 	store := pruningReceiptStore{MemoryReceiptStore: filterFixtureStore(t), pruneTo: 7}
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: store}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), store)}
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(9)})
 	require.ErrorIs(t, err, errLogRangePruned)
 
@@ -284,13 +284,13 @@ func TestGetLogsRejectsRangePrunedDuringQuery(t *testing.T) {
 }
 
 func TestGetLogsRejectsBadRanges(t *testing.T) {
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), filterFixtureStore(t))}
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(8), ToBlock: big.NewInt(7)})
 	require.ErrorIs(t, err, errLogRangeInverted)
 
 	store := filterFixtureStore(t)
 	require.NoError(t, store.SetLatestVersion(5000))
-	api = &filterAPI{backend: filterFixtureBackend(t, 5000), store: store}
+	api = &filterAPI{backend: withStore(filterFixtureBackend(t, 5000), store)}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(2001)})
 	require.ErrorIs(t, err, errLogRangeTooWide)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(2000)})
@@ -312,7 +312,7 @@ func TestGetLogsEnforcesLogBudget(t *testing.T) {
 		TxHash:  hash,
 		Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 1, Logs: logs},
 	}}))
-	api := &filterAPI{backend: filterFixtureBackend(t, 1), store: store}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 1), store)}
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(1)})
 	require.Error(t, err)
 	require.ErrorContains(t, err, "filter logs")
@@ -334,14 +334,14 @@ func TestGetLogsSurfacesStoreAndBlockErrors(t *testing.T) {
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, boom
 	}
-	api := &filterAPI{backend: backend, store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(backend, filterFixtureStore(t))}
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(5)})
 	require.ErrorIs(t, err, boom)
 
-	api = &filterAPI{backend: filterFixtureBackend(t, 9), store: logFailingStore{
+	api = &filterAPI{backend: withStore(filterFixtureBackend(t, 9), logFailingStore{
 		GigaReceiptStore: filterFixtureStore(t),
 		err:              boom,
-	}}
+	})}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(5)})
 	require.ErrorIs(t, err, boom)
 }
@@ -363,7 +363,7 @@ func (s logFailingStore) FilterLogs(
 }
 
 func TestGetLogsEndToEnd(t *testing.T) {
-	handler, err := newHandler(filterFixtureBackend(t, 9), filterFixtureStore(t), noRPCLimits)
+	handler, err := newHandler(withStore(filterFixtureBackend(t, 9), filterFixtureStore(t)), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -467,9 +467,9 @@ func TestGetLogsServesARangeBelowTheLocalFloorFromTheArchive(t *testing.T) {
 		}
 		return block(ctx, req)
 	}
-	api := &filterAPI{backend: backend, store: local, history: logHistory{logs: archivedFixtureLogs(), first: 1, head: 9}}
+	api := &filterAPI{backend: withStore(backend, local), history: logHistory{logs: archivedFixtureLogs(), first: 1, head: 9}}
 	// Block and state reads keep the local floor; only eth_getLogs reaches back into the archive.
-	require.EqualValues(t, 6, earliestRetainedHeight(backend, local))
+	require.EqualValues(t, 6, earliestRetainedHeight(backend))
 	earliest, _ := api.logIndexedRange(t.Context())
 	require.EqualValues(t, 1, earliest)
 	crit := filters.FilterCriteria{
@@ -487,7 +487,7 @@ func TestGetLogsServesARangeBelowTheLocalFloorFromTheArchive(t *testing.T) {
 	require.Equal(t, filterBlockHash(8), got[2].BlockHash)
 
 	// A range the archive does not reach is refused as pruned, not answered with an empty list.
-	reaching := &filterAPI{backend: backend, store: local, history: logHistory{logs: archivedFixtureLogs(), first: 3, head: 9}}
+	reaching := &filterAPI{backend: withStore(backend, local), history: logHistory{logs: archivedFixtureLogs(), first: 3, head: 9}}
 	_, err = reaching.GetLogs(t.Context(), crit)
 	require.ErrorIs(t, err, errLogRangePruned)
 }
@@ -497,7 +497,7 @@ func TestGetLogsSplitsAtTheArchivesHead(t *testing.T) {
 	require.NoError(t, local.SetEarliestVersion(6))
 	// The archive trails the local store: it holds blocks through 5, while the local store holds 6 through 9.
 	history := logHistory{logs: archivedFixtureLogs(), first: 1, head: 5}
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: local, history: history}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), local), history: history}
 	crit := filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(9), Addresses: []common.Address{filterContractA}}
 
 	got, err := api.GetLogs(t.Context(), crit)
@@ -513,7 +513,7 @@ func TestGetLogsRefusesABlockNeitherArchivedNorRetained(t *testing.T) {
 	require.NoError(t, local.SetEarliestVersion(6))
 	// The archive holds through block 2 and the local store starts at 6, so blocks 3 through 5 are in neither.
 	history := logHistory{logs: archivedFixtureLogs(), first: 1, head: 2}
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: local, history: history}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), local), history: history}
 	crit := filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(9)}
 
 	_, err := api.GetLogs(t.Context(), crit)
@@ -538,7 +538,7 @@ func TestArchiveFirstBlockSurvivesACancelledRequest(t *testing.T) {
 	local := filterFixtureStore(t)
 	require.NoError(t, local.SetEarliestVersion(6))
 	history := cancelSensitiveHistory{logHistory{logs: archivedFixtureLogs(), first: 1, head: 9}}
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: local, history: history}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), local), history: history}
 
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -562,7 +562,7 @@ func (connectionErrorHistory) FilterLogs(context.Context, uint64, uint64, filter
 func TestArchiveScanReportsARequestsCancellation(t *testing.T) {
 	local := filterFixtureStore(t)
 	require.NoError(t, local.SetEarliestVersion(6))
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: local, history: connectionErrorHistory{logHistory{first: 1, head: 9}}}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), local), history: connectionErrorHistory{logHistory{first: 1, head: 9}}}
 
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()

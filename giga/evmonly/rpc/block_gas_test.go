@@ -75,7 +75,8 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 			backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
 			// Stored block stats and recomputation from block receipts must agree.
 			for _, gasStore := range []receiptdb.GigaReceiptStore{store, &statslessCountingStore{GigaReceiptStore: store}} {
-				blocks := &blockAPI{backend: backend, store: gasStore}
+				backend.store = gasStore
+				blocks := &blockAPI{backend: backend}
 				for _, fullTx := range []bool{false, true} {
 					byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
 					require.NoError(t, err)
@@ -85,7 +86,8 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 					require.Equal(t, hexutil.Uint64(tc.want), byHash["gasUsed"])
 				}
 			}
-			history, err := (&infoAPI{backend: backend, store: store}).FeeHistory(t.Context(), 1, ethrpc.BlockNumber(9), nil)
+			backend.store = store
+			history, err := (&infoAPI{backend: backend}).FeeHistory(t.Context(), 1, ethrpc.BlockNumber(9), nil)
 			require.NoError(t, err)
 			require.Equal(t, []float64{float64(tc.want) / 100_000}, history.GasUsedRatio)
 		})
@@ -114,8 +116,9 @@ func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
 		return block, nil
 	})
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
+	backend.store = store
 	for _, fullTx := range []bool{false, true} {
-		_, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), 9, fullTx)
+		_, err := (&blockAPI{backend: backend}).GetBlockByNumber(t.Context(), 9, fullTx)
 		require.ErrorIs(t, err, readErr)
 	}
 }
@@ -148,13 +151,14 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 				return block, nil
 			})
 			backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
-			got, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), 9, false)
+			backend.store = store
+			got, err := (&blockAPI{backend: backend}).GetBlockByNumber(t.Context(), 9, false)
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Uint64(0), got["gasUsed"])
 			require.Zero(t, store.reads)
 			// Gas lookup also skips decoding transactions for unavailable heights.
 			block.Txs[99] = abevm.RawTx("invalid transaction")
-			gas, _, err := blockTotals(t.Context(), store, block)
+			gas, _, err := blockTotals(t.Context(), backend, block)
 			require.NoError(t, err)
 			require.Zero(t, gas)
 		})

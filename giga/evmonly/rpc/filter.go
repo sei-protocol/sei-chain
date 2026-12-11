@@ -14,7 +14,6 @@ import (
 	"github.com/ethereum/go-ethereum/eth/filters"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -61,7 +60,6 @@ const (
 
 type filterAPI struct {
 	backend Backend
-	store   receiptdb.GigaReceiptStore
 	filters *filterRegistry
 	// maxBlockFilterHashes caps the unpolled blocks a block filter may fall behind by; zero
 	// disables the cap.
@@ -111,7 +109,7 @@ func (api *filterAPI) readLogs(
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
 	strict := logfilter.WithStrictTopicCount(ctx)
-	if floor := api.store.EarliestVersion(); api.history != nil && floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
+	if floor := api.backend.EarliestReceiptVersion(); api.history != nil && floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
 		return api.readArchivedLogs(strict, crit, fromBlock, toBlock, budget)
 	}
 	return api.readLocalLogs(strict, crit, fromBlock, toBlock, budget)
@@ -131,7 +129,7 @@ func (api *filterAPI) readArchivedLogs(
 		return api.archiveLogs(ctx, crit, fromBlock, toBlock, budget)
 	}
 	// fromBlock is at or below head here: the floor is above fromBlock and at most head+1.
-	if floor := api.store.EarliestVersion(); floor > 0 && uint64(floor) > head+1 { //nolint:gosec // floor is positive
+	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && uint64(floor) > head+1 { //nolint:gosec // floor is positive
 		return nil, fmt.Errorf("%w: blocks %d through %d are neither archived nor retained",
 			errLogRangeNotIndexed, head+1, uint64(floor)-1) //nolint:gosec // floor is positive
 	}
@@ -153,13 +151,13 @@ func (api *filterAPI) readLocalLogs(
 	fromBlock, toBlock uint64,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	logs, err := api.store.FilterLogs(receiptContext(ctx), fromBlock, toBlock, crit, budget)
+	logs, err := api.backend.FilterLogs(ctx, fromBlock, toBlock, crit, budget)
 	if err != nil {
 		return nil, fmt.Errorf("filter logs: %w", err)
 	}
 	// The store clamps to the retention floor it sees at read time. A floor
 	// that rose since resolveLogRange means the answer covers less than asked.
-	if floor := api.store.EarliestVersion(); floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
+	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
 		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", errLogRangePruned, fromBlock, floor)
 	}
 	return logs, nil
@@ -204,8 +202,8 @@ func (api *filterAPI) archiveLogs(
 // the archive holds blocks below the local retention floor, and ends at the lower of the committed head and the
 // last block the store indexed.
 func (api *filterAPI) logIndexedRange(ctx context.Context) (uint64, uint64) {
-	earliest, latest := indexedRange(ctx, api.backend, api.store)
-	if api.history == nil || api.store.EarliestVersion() <= 0 {
+	earliest, latest := indexedRange(ctx, api.backend)
+	if api.history == nil || api.backend.EarliestReceiptVersion() <= 0 {
 		return earliest, latest
 	}
 	if first, ok := api.archiveFirstBlock(ctx); ok && first < earliest {
@@ -261,12 +259,12 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 // indexedRange returns the inclusive height range the receipt store can
 // answer for: from its retention floor to the lower of the committed head and
 // the last block whose receipts it has indexed.
-func indexedRange(ctx context.Context, backend Backend, store receiptdb.GigaReceiptStore) (uint64, uint64) {
+func indexedRange(ctx context.Context, backend Backend) (uint64, uint64) {
 	latest := committedHead(ctx, backend)
-	if stored := store.LatestVersion(); stored >= 0 {
+	if stored := backend.LatestReceiptVersion(); stored >= 0 {
 		latest = min(latest, stored)
 	}
-	earliest := uint64(earliestRetainedHeight(backend, store)) //nolint:gosec // never below the first block
+	earliest := uint64(earliestRetainedHeight(backend)) //nolint:gosec // never below the first block
 	return earliest, utils.Clamp[uint64](latest)
 }
 

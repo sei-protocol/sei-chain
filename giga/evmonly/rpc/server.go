@@ -19,6 +19,7 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
@@ -28,9 +29,11 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/ratelimiter"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 const shutdownWait = 5 * time.Second
@@ -116,6 +119,23 @@ type Backend interface {
 	// EvmPendingNonce returns the next nonce of the address, counting the txs that
 	// the node's mempool or the sender's lane admitted.
 	EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error)
+
+	// GetReceipt returns the receipt for a committed transaction, by hash.
+	GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error)
+	// GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns
+	// Some(empty); an unrecorded or pruned block returns None.
+	GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
+	// GetBlockStats returns the aggregate stats recorded when the block's receipts were written.
+	GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error)
+	// LatestReceiptVersion is the highest block whose receipts are queryable.
+	LatestReceiptVersion() int64
+	// EarliestReceiptVersion is the lowest block whose receipts are queryable.
+	EarliestReceiptVersion() int64
+	// ReceiptHead observes the highest block whose receipts are queryable.
+	ReceiptHead() utils.AtomicRecv[int64]
+	// FilterLogs returns the logs in [fromBlock, toBlock] that crit matches, charging budget per
+	// matched log; nil disables query caps.
+	FilterLogs(ctx context.Context, fromBlock uint64, toBlock uint64, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error)
 }
 
 // Server serves the EVM-only JSON-RPC API over HTTP and over WebSocket.
@@ -143,8 +163,8 @@ func WithHistory(history archive.ArchivalReader) Option {
 
 // Start binds the EVM-only JSON-RPC HTTP listener on port and WebSocket listener on wsPort, on
 // all interfaces, and returns their server enforcing limits.
-func Start(backend Backend, receiptStore receiptdb.GigaReceiptStore, port int, wsPort int, limits gigaconfig.RPCConfig, opts ...Option) (*Server, error) {
-	rpcServer, err := newHandler(backend, receiptStore, limits, opts...)
+func Start(backend Backend, port int, wsPort int, limits gigaconfig.RPCConfig, opts ...Option) (*Server, error) {
+	rpcServer, err := newHandler(backend, limits, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -272,10 +292,7 @@ func websocketHandler(rpcServer *ethrpc.Server) http.Handler {
 	return rpcServer.WebsocketHandler(wsAllowedOrigins)
 }
 
-func newHandler(backend Backend, receiptStore receiptdb.GigaReceiptStore, limits gigaconfig.RPCConfig, opts ...Option) (*ethrpc.Server, error) {
-	if receiptStore == nil {
-		return nil, errors.New("EVM-only RPC requires a receipt store")
-	}
+func newHandler(backend Backend, limits gigaconfig.RPCConfig, opts ...Option) (*ethrpc.Server, error) {
 	var options handlerOptions
 	for _, opt := range opts {
 		opt(&options)
@@ -294,21 +311,21 @@ func newHandler(backend Backend, receiptStore receiptdb.GigaReceiptStore, limits
 	if err := rpcServer.RegisterName("eth", newSendAPI(backend, limits.MaxConcurrentSendCalls)); err != nil {
 		return nil, fmt.Errorf("register EVM-only send RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &txAPI{backend: backend, store: receiptStore, history: options.history}); err != nil {
+	if err := rpcServer.RegisterName("eth", &txAPI{backend: backend, history: options.history}); err != nil {
 		return nil, fmt.Errorf("register EVM-only transaction RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend, store: receiptStore}); err != nil {
+	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend}); err != nil {
 		return nil, fmt.Errorf("register EVM-only state RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, store: receiptStore, startingBlock: backend.EvmBlockNumber().Load()}); err != nil {
+	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, startingBlock: backend.EvmBlockNumber().Load()}); err != nil {
 		return nil, fmt.Errorf("register EVM-only info RPC: %w", err)
 	}
-	blocks := &blockAPI{backend: backend, store: receiptStore}
+	blocks := &blockAPI{backend: backend}
 	overrides := newOverrideLimits(limits)
-	if err := rpcServer.RegisterName("eth", &callAPI{backend: backend, store: receiptStore, blocks: blocks, limits: overrides}); err != nil {
+	if err := rpcServer.RegisterName("eth", &callAPI{backend: backend, limits: overrides}); err != nil {
 		return nil, fmt.Errorf("register EVM-only call RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &estimateAPI{backend: backend, store: receiptStore, blocks: blocks, limits: overrides, maxCalls: limits.MaxEstimateGasCalls}); err != nil {
+	if err := rpcServer.RegisterName("eth", &estimateAPI{backend: backend, limits: overrides, maxCalls: limits.MaxEstimateGasCalls}); err != nil {
 		return nil, fmt.Errorf("register EVM-only estimate RPC: %w", err)
 	}
 	if err := rpcServer.RegisterName("eth", blocks); err != nil {
@@ -316,7 +333,6 @@ func newHandler(backend Backend, receiptStore receiptdb.GigaReceiptStore, limits
 	}
 	logs := &filterAPI{
 		backend:              backend,
-		store:                receiptStore,
 		history:              options.history,
 		filters:              newFilterRegistry(limits.FilterTimeout, limits.MaxFilters),
 		maxBlockFilterHashes: limits.MaxBlockFilterHashes,
@@ -324,7 +340,7 @@ func newHandler(backend Backend, receiptStore receiptdb.GigaReceiptStore, limits
 	if err := rpcServer.RegisterName("eth", logs); err != nil {
 		return nil, fmt.Errorf("register EVM-only filter RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("debug", newDebugAPI(backend, receiptStore, limits)); err != nil {
+	if err := rpcServer.RegisterName("debug", newDebugAPI(backend, limits)); err != nil {
 		return nil, fmt.Errorf("register EVM-only debug RPC: %w", err)
 	}
 	if err := rpcServer.RegisterName("net", &netAPI{backend: backend}); err != nil {
@@ -334,7 +350,7 @@ func newHandler(backend Backend, receiptStore receiptdb.GigaReceiptStore, limits
 		return nil, fmt.Errorf("register EVM-only web3 RPC: %w", err)
 	}
 	subscriptions := newSubscriptionLimiter(limits.MaxSubscriptionsNewHead, limits.MaxSubscriptionsLogs, limits.MaxSubscriptionsPerConnection)
-	if err := rpcServer.RegisterName("eth", &subscribeAPI{backend: backend, store: receiptStore, logs: logs, limits: subscriptions}); err != nil {
+	if err := rpcServer.RegisterName("eth", &subscribeAPI{backend: backend, logs: logs, limits: subscriptions}); err != nil {
 		return nil, fmt.Errorf("register EVM-only subscription RPC: %w", err)
 	}
 	return rpcServer, nil

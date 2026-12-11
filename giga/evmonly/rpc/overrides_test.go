@@ -79,7 +79,7 @@ func TestHandlerPassesCallOverrides(t *testing.T) {
 	backend.estimateGasAfterCallsAt = func(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
 		return 30_000, nil, nil
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{
 		MaxRequestBodyBytes: testRequestBodyBytes, MaxStateOverrideAccounts: 1, MaxStateOverrideSlots: 1,
 	})
 	require.NoError(t, err)
@@ -151,7 +151,7 @@ func TestCallPricedAtOverriddenBaseFee(t *testing.T) {
 		record(msg)
 		return 30_000, nil, nil
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes})
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes})
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

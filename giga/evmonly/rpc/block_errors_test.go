@@ -48,7 +48,8 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 				TxHash:  txHash,
 				Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 4},
 			}}))
-			handler, err := newHandler(backend, store, noRPCLimits)
+			backend.store = store
+			handler, err := newHandler(backend, noRPCLimits)
 			require.NoError(t, err)
 			defer handler.Stop()
 			server := httptest.NewServer(handler)
@@ -128,8 +129,8 @@ func TestLoadBackendBlockResolvesPrunedLatestLazily(t *testing.T) {
 }
 
 func TestHandlerPreservesNullForNonPositiveResolvedHead(t *testing.T) {
-	backend := &testBackend{blockNumber: func() uint64 { return 0 }}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	backend := &testBackend{blockNumber: func() uint64 { return 0 }, store: evmonly.NewMemoryReceiptStore()}
+	handler, err := newHandler(backend, noRPCLimits)
 	require.NoError(t, err)
 	defer handler.Stop()
 	server := httptest.NewServer(pinHeadPerRequest(backend, handler))
