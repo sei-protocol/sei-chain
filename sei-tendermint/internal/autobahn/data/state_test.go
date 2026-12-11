@@ -701,83 +701,11 @@ func TestPushEmptyQC(t *testing.T) {
 	require.NoError(t, state.PushPartialBlock(t.Context(), previous, TestBlockMap(blocks)))
 	require.NoError(t, state.PushPartialBlock(t.Context(), qc, nil))
 	want := types.NewRoadBlock(qc, nil)
-	byHash, err := state.RoadBlockByHash(want.Header().Hash())
-	require.NoError(t, err)
-	require.True(t, byHash.IsPresent())
 	require.Equal(t, qc.Height()+1, state.NextQC())
 	got, err := state.RoadBlock(t.Context(), qc.Height())
 	require.NoError(t, err)
 	require.Equal(t, want.Header().Height(), got.Header().Height())
 	require.Empty(t, got.Txs())
-}
-
-func TestRoadBlockByHashDoesNotServeGaps(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	registry, keys := epoch.GenRegistry(rng, 3)
-	state := newTestState(t, &Config{App: abapp.TestEpochApp(registry)}, newTestStore(t))
-	ep := registry.MustEpoch(0)
-	qc1, blocks1 := TestCommitQC(rng, ep, keys, utils.None[*types.CommitQC]())
-	qc2, blocks2 := TestCommitQC(rng, ep, keys, utils.Some(qc1.QC()))
-	require.NoError(t, state.PushPartialBlock(ctx, qc1, nil))
-	require.NoError(t, state.PushPartialBlock(ctx, qc2, TestBlockMap(blocks2)))
-
-	for _, qc := range []*types.FullCommitQC{qc1, qc2} {
-		hash := qc.Header().Hash()
-		for inner := range state.inner.Lock() {
-			n, indexed := inner.byHash[hash]
-			require.True(t, indexed, "CommitQC must be indexed before the contiguous prefix advances")
-			require.Equal(t, qc.Height(), n)
-		}
-		got, err := state.RoadBlockByHash(hash)
-		require.NoError(t, err)
-		require.False(t, got.IsPresent(), "hash lookups must not serve incomplete blocks or skip gaps")
-	}
-
-	require.NoError(t, state.PushPartialBlock(ctx, qc1, TestBlockMap(blocks1)))
-	for _, qc := range []*types.FullCommitQC{qc1, qc2} {
-		got, err := state.RoadBlockByHash(qc.Header().Hash())
-		require.NoError(t, err)
-		block, ok := got.Get()
-		require.True(t, ok)
-		require.Equal(t, qc.Height(), block.Header().Height())
-		require.Equal(t, qc.Header().Hash(), block.Header().Hash())
-	}
-}
-
-func TestRoadBlockByHash(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	registry, keys := epoch.GenRegistry(rng, 3)
-
-	state := newTestState(t, &Config{App: abapp.TestEpochApp(registry)}, newTestBlockStore(t, t.TempDir()))
-
-	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
-	require.NoError(t, state.PushPartialBlock(ctx, qc, TestBlockMap(blocks)))
-	n := qc.Height()
-	wantBlock := types.NewRoadBlock(qc, blocks)
-	wantHash := wantBlock.Header().Hash()
-	gotOpt, err := state.RoadBlockByHash(wantHash)
-	require.NoError(t, err)
-	gotGB, ok := gotOpt.Get()
-	require.True(t, ok)
-	require.Equal(t, n, gotGB.Header().Height())
-	require.Equal(t, wantBlock.Txs(), gotGB.Txs())
-	require.Equal(t, wantBlock.LaneBlocks(), gotGB.LaneBlocks())
-
-	// Zero hash → None.
-	zeroOpt, err := state.RoadBlockByHash(types.RoadBlockHeaderHash{})
-	require.NoError(t, err)
-	_, ok = zeroOpt.Get()
-	require.False(t, ok, "RoadBlockByHash(zero) returned Some")
-
-	// Random unknown hash → None.
-	var randHash types.RoadBlockHeaderHash
-	rng.Read(randHash[:])
-	randOpt, err := state.RoadBlockByHash(randHash)
-	require.NoError(t, err)
-	_, ok = randOpt.Get()
-	require.False(t, ok, "RoadBlockByHash(random) returned Some")
 }
 
 // TestPushPartialBlockBeforeRunPersistsToBlockStore seeds in-memory QCs/blocks before Run
@@ -843,7 +771,7 @@ func TestRunPersistWaitsForCompleteQC(t *testing.T) {
 			return fmt.Errorf("incomplete QC was persisted: %v", got)
 		}
 		for range blocks2 {
-			got, err := store.ReadBlockByHash(qc2.Header().Hash())
+			got, err := store.ReadBlock(qc2.Height())
 			if err != nil {
 				return err
 			}
@@ -1407,16 +1335,14 @@ func TestPruningPreservesRAMAndRecoveryAnchor(t *testing.T) {
 		require.NotNil(t, got)
 	}
 	// Exclusive floor and above stay cached for AppVotes despite BlockDB prune.
-	// ByHash must match TryBlock here — not fall through to a pruned BlockDB.
+	// Full RoadBlocks must remain readable from RAM too.
 	for n := exclusiveFloor; n < qc2.Height()+1; n++ {
 		got, err := state1.TryBlock(types.LaneBlockPos{Height: n})
 		require.NoError(t, err, "height %d must remain readable from RAM (>= exclusive floor)", n)
 		require.NotNil(t, got)
-		byHash, err := state1.RoadBlockByHash(utils.OrPanic1(state1.RoadBlock(ctx, n)).Header().Hash())
+		road, err := state1.RoadBlock(ctx, n)
 		require.NoError(t, err)
-		gb, ok := byHash.Get()
-		require.True(t, ok, "RoadBlockByHash must serve RAM-cached height %d after BlockDB prune", n)
-		require.Equal(t, n, gb.Header().Height())
+		require.Equal(t, n, road.Header().Height())
 	}
 
 	// Consistent retained range: full qc2.
@@ -1499,9 +1425,6 @@ func TestTryBlockServesPartialBlocks(t *testing.T) {
 	require.False(t, state.NeedBlock(last))
 	require.True(t, state.NeedBlock(types.LaneBlockPos{Height: qc.Height()}))
 	want := types.NewRoadBlock(qc, blocks)
-	opt, err := state.RoadBlockByHash(want.Header().Hash())
-	require.NoError(t, err)
-	require.False(t, opt.IsPresent(), "incomplete RoadBlock must not be served")
 	for offset, block := range blocks {
 		require.NoError(t, state.PushBlock(ctx, types.LaneBlockPos{Height: qc.Height(), Offset: uint64(offset)}, block))
 	}
@@ -1509,9 +1432,6 @@ func TestTryBlockServesPartialBlocks(t *testing.T) {
 	got, err := state.RoadBlock(ctx, qc.Height())
 	require.NoError(t, err)
 	require.Equal(t, want.Txs(), got.Txs())
-	opt, err = state.RoadBlockByHash(want.Header().Hash())
-	require.NoError(t, err)
-	require.True(t, opt.IsPresent())
 }
 
 // gathered reads one series from the default registry. A missing label set is 0.

@@ -2,7 +2,6 @@ package receiptdb
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
@@ -21,7 +20,7 @@ type GigaReceiptStore interface {
 	controllertypes.PrunableStore
 
 	// LatestVersion is the highest block whose receipts are queryable. A write may land after
-	// SetReceipts returns, so a reader follows this rather than the height it last wrote.
+	// SetBlock returns, so a reader follows this rather than the height it last wrote.
 	LatestVersion() abevm.EvmHeight
 
 	// Head observes the highest block whose receipts are queryable.
@@ -29,22 +28,22 @@ type GigaReceiptStore interface {
 
 	EarliestVersion() abevm.EvmHeight
 
+	// SetBlock stores metadata and receipts together. Head advances only after both are queryable.
+	SetBlock(ctx context.Context, block BlockMetadata, receipts []receipttypes.ReceiptRecord) error
+
+	// GetBlockMetadata returns a retained block's metadata, or None when absent or pruned.
+	GetBlockMetadata(ctx context.Context, height abevm.EvmHeight) (tmutils.Option[BlockMetadata], error)
+
+	// GetBlockMetadataByHash returns a retained block's metadata by its served EVM block hash.
+	GetBlockMetadataByHash(ctx context.Context, hash common.Hash) (tmutils.Option[BlockMetadata], error)
+
 	// GetBlockTxHashes returns a block's transaction hashes in stored order. A stored empty
 	// block returns Some(empty); an unrecorded or pruned block returns None.
 	GetBlockTxHashes(height abevm.EvmHeight) (tmutils.Option[[]common.Hash], error)
 
 	GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error)
 
-	// SetReceipts writes the block's receipts, carrying the version markers with them. An
-	// implementation may apply the write in the background; LatestVersion reports when it lands.
-	//
-	// Every block must be written, one that produced no receipts included; an implementation may
-	// refuse a write that skips a block. A block's receipts arrive in one call; an implementation may
-	// refuse a second write of the same block. One that keeps BlockStats records baseFee as
-	// the block's BaseFee.
-	SetReceipts(ctx context.Context, height abevm.EvmHeight, baseFee tmutils.Option[*big.Int], receipts []receipttypes.ReceiptRecord) error
-
-	// Flush returns once every write made by a SetReceipts() call that returned before it has landed
+	// Flush returns once every write made by a SetBlock() call that returned before it has landed
 	// and is reflected in LatestVersion().
 	Flush() error
 

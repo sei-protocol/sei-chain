@@ -31,7 +31,7 @@ func testBlock(number uint64) archive.ExecutedBlock {
 		Hash:       common.BytesToHash([]byte{0xb0, byte(number)}),
 		ParentHash: common.BytesToHash([]byte{0xb0, byte(number - 1)}),
 		// A sub-second time, so a store that keeps whole seconds fails.
-		UnixNano: (1_700_000_000+number)*uint64(time.Second) + 123_456_789,
+		UnixNano: abevm.EvmTimestamp(1_700_000_000+number)*abevm.EvmTimestamp(time.Second) + 123_456_789,
 		GasLimit: 10_000_000,
 		GasUsed:  81_000,
 		BaseFee:  big.NewInt(7),

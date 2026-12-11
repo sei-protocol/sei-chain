@@ -104,7 +104,7 @@ func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria
 // range within the heights the receipt store has indexed.
 func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCriteria) (abevm.EvmHeight, abevm.EvmHeight, error) {
 	if crit.BlockHash != nil {
-		found, err := api.backend.BlockByHash(ctx, *crit.BlockHash)
+		found, err := api.store.GetBlockMetadataByHash(ctx, *crit.BlockHash)
 		if err != nil {
 			return 0, 0, translateBlockError(err, utils.None[abevm.EvmHeight]())
 		}
@@ -216,12 +216,7 @@ func (api *filterAPI) blockHash(ctx context.Context, blockNumber abevm.EvmHeight
 		return common.Hash{}, fmt.Errorf("log block number %d exceeds int64", blockNumber)
 	}
 	height := blockNumber
-	// TODO: Use a header-only backend lookup for the road header hash. loadBackendBlock
-	// rebuilds the EVM block, walking receipts in GetBlockTxHashes and hashing every
-	// lane transaction in evmBlock. pollBlockHashes pays this cost for every block;
-	// eth_getLogs and log filter polls pay it for each block with logs, so hash lookup
-	// cost grows with block size instead of just block count.
-	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
+	block, err := loadStoredBlock(ctx, api.backend, api.store, utils.Some(height), false)
 	if err != nil {
 		return common.Hash{}, fmt.Errorf("read log block %d: %w", blockNumber, err)
 	}

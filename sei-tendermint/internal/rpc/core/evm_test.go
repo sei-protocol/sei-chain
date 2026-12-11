@@ -27,7 +27,7 @@ type testEVMApp struct {
 	gotMsg       *ethcore.Message
 	gotCalls     []*ethcore.Message
 	gotGasCap    uint64
-	gotHeader    abevm.BlockRef
+	gotHeader    abevm.EvmBlockHeader
 	gotHeight    utils.Option[abevm.EvmHeight]
 	gotTxs       []abevm.RawTx
 	gotOverrides abevm.CallOverrides
@@ -57,13 +57,13 @@ func (app *testEVMApp) EvmEstimateGas(_ context.Context, msg *ethcore.Message, g
 	return 21_000, []byte{0x01}, nil
 }
 
-func (app *testEVMApp) EvmCallAt(_ context.Context, msg *ethcore.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*ethcore.ExecutionResult, error) {
+func (app *testEVMApp) EvmCallAt(_ context.Context, msg *ethcore.Message, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (*ethcore.ExecutionResult, error) {
 	app.gotOverrides = overrides
 	app.gotMsg, app.gotHeader = msg, block
 	return testExecutionResult, nil
 }
 
-func (app *testEVMApp) EvmEstimateGasAt(_ context.Context, msg *ethcore.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
+func (app *testEVMApp) EvmEstimateGasAt(_ context.Context, msg *ethcore.Message, gasCap uint64, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	app.gotOverrides = overrides
 	app.gotMsg, app.gotGasCap, app.gotHeader = msg, gasCap, block
 	return 22_000, []byte{0x02}, nil
@@ -75,7 +75,7 @@ func (app *testEVMApp) EvmEstimateGasAfterCalls(_ context.Context, calls []*ethc
 	return 42_000, []byte{0x02}, nil
 }
 
-func (app *testEVMApp) EvmEstimateGasAfterCallsAt(_ context.Context, calls []*ethcore.Message, msg *ethcore.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
+func (app *testEVMApp) EvmEstimateGasAfterCallsAt(_ context.Context, calls []*ethcore.Message, msg *ethcore.Message, gasCap uint64, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	app.gotOverrides = overrides
 	app.gotCalls, app.gotMsg, app.gotGasCap, app.gotHeader = calls, msg, gasCap, block
 	return 43_000, []byte{0x03}, nil
@@ -86,7 +86,7 @@ func (app *testEVMApp) EvmCreateAccessList(_ context.Context, msg *ethcore.Messa
 	return testAccessList, testExecutionResult, nil
 }
 
-func (app *testEVMApp) EvmCreateAccessListAt(_ context.Context, msg *ethcore.Message, block abevm.BlockRef) (ethtypes.AccessList, *ethcore.ExecutionResult, error) {
+func (app *testEVMApp) EvmCreateAccessListAt(_ context.Context, msg *ethcore.Message, block abevm.EvmBlockHeader) (ethtypes.AccessList, *ethcore.ExecutionResult, error) {
 	app.gotMsg, app.gotHeader = msg, block
 	return testAccessList, testExecutionResult, nil
 }
@@ -100,7 +100,7 @@ func (app *testEVMApp) EvmNextBaseFee() *big.Int            { return testNextBas
 func (app *testEVMApp) EvmGasLimit() uint64                 { return 35_000_000 }
 func (app *testEVMApp) EvmMinGasPrice() *big.Int            { return testMinGasPrice }
 
-func (app *testEVMApp) EvmBlockContext(block abevm.BlockRef, _ vm.StateDB) (vm.BlockContext, error) {
+func (app *testEVMApp) EvmBlockContext(block abevm.EvmBlockHeader, _ vm.StateDB) (vm.BlockContext, error) {
 	app.gotHeader = block
 	return vm.BlockContext{BlockNumber: new(big.Int).SetUint64(uint64(block.Height))}, nil
 }
@@ -110,7 +110,7 @@ func (app *testEVMApp) EvmStateAt(_ context.Context, height utils.Option[abevm.E
 	return abevm.NewStateHandle(&testStateDB{}, func() {}), nil
 }
 
-func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, block abevm.BlockRef, txs []abevm.RawTx) (*abevm.StateHandle, error) {
+func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, block abevm.EvmBlockHeader, txs []abevm.RawTx) (*abevm.StateHandle, error) {
 	app.gotHeader, app.gotTxs = block, txs
 	return abevm.NewStateHandle(&testStateDB{}, func() {}), nil
 }
@@ -147,7 +147,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 
 	t.Run("past block call", func(t *testing.T) {
-		block := abevm.BlockRef{Height: 5}
+		block := abevm.EvmBlockHeader{Height: 5}
 
 		// Test: EvmCallAt.
 		got, err := env.EvmCallAt(t.Context(), msg, block, testOverrides)
@@ -161,7 +161,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 
 	t.Run("past block gas estimate", func(t *testing.T) {
-		block := abevm.BlockRef{Height: 6}
+		block := abevm.EvmBlockHeader{Height: 6}
 
 		// Test: EvmEstimateGasAt with a gas cap.
 		got, revert, err := env.EvmEstimateGasAt(t.Context(), msg, 9_000_000, block, testOverrides)
@@ -192,7 +192,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 
 	t.Run("past block estimate gas after calls", func(t *testing.T) {
-		block := abevm.BlockRef{Height: 7}
+		block := abevm.EvmBlockHeader{Height: 7}
 		calls := []*ethcore.Message{{GasLimit: 30_000}}
 
 		// Test: EvmEstimateGasAfterCallsAt with one prior call and a gas cap.
@@ -221,7 +221,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 
 	t.Run("past block create access list", func(t *testing.T) {
-		block := abevm.BlockRef{Height: 8}
+		block := abevm.EvmBlockHeader{Height: 8}
 
 		// Test: EvmCreateAccessListAt.
 		accessList, result, err := env.EvmCreateAccessListAt(t.Context(), msg, block)
@@ -251,7 +251,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 
 	t.Run("trace reads", func(t *testing.T) {
-		block := abevm.BlockRef{Height: 5}
+		block := abevm.EvmBlockHeader{Height: 5}
 		txs := []abevm.RawTx{{1}, {2}}
 
 		// Test: the block context, the state after a block, and the state before a transaction.

@@ -1,8 +1,6 @@
 package app
 
 import (
-	"time"
-
 	"github.com/ethereum/go-ethereum/common"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -27,8 +25,8 @@ type InitConfig struct {
 // FinalizeBlockReq contains a block to execute.
 type FinalizeBlockReq struct {
 	Height types.RoadHeight
-	// Road block timestamp.
-	Time time.Time
+	// RoadBlock timestamp in Unix nanoseconds.
+	Time abevm.EvmTimestamp
 	Hash common.Hash
 	Txs  []abevm.EvmTx
 	// true if transactions have been already ordered,

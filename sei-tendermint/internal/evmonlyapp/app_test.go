@@ -85,7 +85,7 @@ func evmOnlyTestBlock(app abapp.Application, height int64, txs ...abevm.RawTx) a
 		Hash: common.BytesToHash(crypto.Keccak256(binary.BigEndian.AppendUint64([]byte("block-"), uint64(height)))), //nolint:gosec // G115: test heights are positive.
 
 		Height: atypes.RoadHeight(height),
-		Time:   evmOnlyTestBlockTime(height)}
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(evmOnlyTestBlockTime(height)))}
 }
 
 func evmOnlyTestBlockTime(height int64) time.Time {
@@ -519,7 +519,7 @@ func TestEVMOnlyApplicationExecutesRawEthereumBlock(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 	finalizedHash := applicationHash(t, app)
 	require.Len(t, finalizedHash, common.HashLength)
@@ -558,7 +558,7 @@ func TestEVMOnlyApplicationFinalizesBlocksWithoutReceiptStore(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 	require.Positive(t, response.GasUsed)
 	require.Equal(t, atypes.RoadHeight(1), app.LastBlockHeight())
@@ -719,7 +719,7 @@ func TestEVMOnlyApplicationProducesDeterministicRoot(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(first.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("same-block"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)}
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))}
 
 	_, err := first.FinalizeBlock(t.Context(), request)
 	require.NoError(t, err)
@@ -740,7 +740,7 @@ func TestEVMOnlyApplicationExecutesCheckedTxLikeUncheckedTx(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(checkedProxy.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("checked-block"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)}
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))}
 	_, checkErr := checkedProxy.CheckTx(utils.OrPanic1(newTestSigner(checkedProxy.EvmChainID(), 0).ParseTx(raw)).EvmTx())
 	require.NoError(t, checkErr)
 	checkedResponse, err := checkedProxy.FinalizeBlock(t.Context(), request)
@@ -805,7 +805,7 @@ func TestEVMOnlyApplicationRestoresExecutionContextFromCursor(t *testing.T) {
 	for height := range int64(blocks) {
 		last = evmOnlyTestBlock(app, height+1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, uint64(height))) //nolint:gosec // G115: test heights are positive.
 		// A fraction of a second, which the restored PREVRANDAO must keep.
-		last.Time = last.Time.Add(250 * time.Millisecond)
+		last.Time += abevm.EvmTimestamp(250 * time.Millisecond)
 		finalizeEVMOnlyTestBlock(t, app, last)
 	}
 
@@ -815,10 +815,9 @@ func TestEVMOnlyApplicationRestoresExecutionContextFromCursor(t *testing.T) {
 	resumed, ok := app.(*evmOnlyApplication)
 	require.True(t, ok)
 	for state := range resumed.cursor.Lock() {
-		require.Equal(t, uint64(last.Time.UnixNano()), state.committed.unixNano) //nolint:gosec // G115: test times are positive.
+		require.Equal(t, last.Time, state.committed.unixNano)
 		require.Equal(t, atypes.RoadHeight(blocks), state.committed.roadHeight)
 		require.Equal(t, abevm.EvmHeight(blocks), state.committed.evmHeight)
-		require.Equal(t, last.Hash, state.committed.roadHash)
 		require.Equal(t, last.Hash, state.committed.evmHash)
 	}
 
@@ -827,11 +826,11 @@ func TestEVMOnlyApplicationRestoresExecutionContextFromCursor(t *testing.T) {
 	result, err := resumed.EvmCall(t.Context(), callMessage(common.Address{}, &contract), codeOverride(contract, prevRandaoCode))
 	require.NoError(t, err)
 	require.NoError(t, result.Err)
-	require.Equal(t, evmonly.PrevRandao(last.Time).Bytes(), result.Return())
+	require.Equal(t, (abevm.EvmBlockHeader{Timestamp: last.Time}).PrevRandao().Bytes(), result.Return())
 
 	// The timestamp guard must also survive restart, at nanosecond precision.
 	next := evmOnlyTestBlock(app, blocks+1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, blocks))
-	next.Time = last.Time.Add(-time.Nanosecond)
+	next.Time = last.Time - 1
 	before := app.Info()
 	_, err = app.FinalizeBlock(t.Context(), next)
 	require.Error(t, err)
@@ -847,11 +846,11 @@ func TestEVMOnlyApplicationRestoresExecutionContextFromCursor(t *testing.T) {
 func TestEVMOnlyApplicationRequiresNonDecreasingTimestamps(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t)
 	first := evmOnlyTestBlock(app, 1)
-	first.Time = first.Time.Add(123_456_789 * time.Nanosecond)
+	first.Time += 123_456_789
 	finalizeEVMOnlyTestBlock(t, app, first)
 
 	second := evmOnlyTestBlock(app, 2)
-	second.Time = first.Time.Add(-time.Nanosecond)
+	second.Time = first.Time - 1
 	before := app.Info()
 	_, err := app.FinalizeBlock(t.Context(), second)
 	require.Error(t, err)
@@ -860,7 +859,7 @@ func TestEVMOnlyApplicationRequiresNonDecreasingTimestamps(t *testing.T) {
 	second.Time = first.Time
 	finalizeEVMOnlyTestBlock(t, app, second)
 	third := evmOnlyTestBlock(app, 3)
-	third.Time = second.Time.Add(time.Nanosecond)
+	third.Time = second.Time + 1
 	finalizeEVMOnlyTestBlock(t, app, third)
 	require.Equal(t, atypes.RoadHeight(3), app.LastBlockHeight())
 }
@@ -1028,7 +1027,7 @@ func TestEVMOnlyApplicationRequiresInitChain(t *testing.T) {
 	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 
 	require.Error(t, err)
 }
@@ -1048,7 +1047,7 @@ func TestEVMOnlyApplicationEvmGasLimitReflectsConsensusParams(t *testing.T) {
 	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 
 	require.Equal(t, uint64(30_000_000), gasLimiter.EvmGasLimit())
@@ -1145,7 +1144,7 @@ func TestEVMOnlyApplicationMinGasPriceIsAdmissionOnly(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(proposer.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)}
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))}
 	initChain := func(app abapp.Application) {
 		err := app.InitChain(abapp.InitConfig{
 			InitialHeight: 1,
@@ -1186,7 +1185,7 @@ func TestEVMOnlyApplicationServesDeployedCode(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 	require.Positive(t, response.GasUsed)
 
@@ -1212,7 +1211,7 @@ func TestEVMOnlyApplicationServesStoredStorage(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 	require.Positive(t, response.GasUsed)
 
@@ -1380,7 +1379,7 @@ func TestEVMOnlyApplicationTimesEveryFinalizeBlockPhase(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 
 	var rm metricdata.ResourceMetrics
@@ -2007,4 +2006,19 @@ func TestEVMOnlyApplicationFinalizesABlockWhoseTurnHasComeDespiteACancel(t *test
 		signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 1)))
 	require.NoError(t, err)
 	require.Equal(t, atypes.RoadHeight(1), app.LastBlockHeight())
+}
+
+func TestEVMOnlyApplicationFullWidthTimestamps(t *testing.T) {
+	for _, timestamp := range []abevm.EvmTimestamp{math.MaxInt64 + 1, math.MaxUint64} {
+		app := newInitializedEVMOnlyTestApp(t)
+		block := evmOnlyTestBlock(app, 1)
+		block.Time = timestamp
+		finalizeEVMOnlyTestBlock(t, app, block)
+		header := abevm.EvmBlockHeader{GasLimit: 30_000_000, Height: 1, Timestamp: timestamp}
+		ctx, err := app.EvmBlockContext(header, nil)
+		require.NoError(t, err)
+		require.Equal(t, uint64(timestamp), ctx.SeiTimeNano)
+		require.Equal(t, timestamp.Unix(), ctx.Time)
+		require.Equal(t, header.PrevRandao(), *ctx.Random)
+	}
 }

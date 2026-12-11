@@ -90,7 +90,7 @@ func readState[T any](ctx context.Context, read func() (T, error)) (T, error) {
 // retains and requireCanonical ignored.
 func stateHeight(ctx context.Context, backend Backend, store receiptdb.GigaReceiptStore, block ethrpc.BlockNumberOrHash) (height abevm.EvmHeight, latest bool, err error) {
 	if hash, ok := block.Hash(); ok {
-		if height, err = blockHeightByHash(ctx, backend, hash); err != nil {
+		if height, err = blockHeightByHash(ctx, store, hash); err != nil {
 			return 0, false, err
 		}
 	} else {
@@ -119,8 +119,8 @@ func stateHeight(ctx context.Context, backend Backend, store receiptdb.GigaRecei
 }
 
 // blockHeightByHash returns the height of the stored block with hash.
-func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (abevm.EvmHeight, error) {
-	block, err := backend.BlockByHash(ctx, hash)
+func blockHeightByHash(ctx context.Context, store receiptdb.GigaReceiptStore, hash common.Hash) (abevm.EvmHeight, error) {
+	block, err := store.GetBlockMetadataByHash(ctx, hash)
 	if err != nil {
 		return 0, translateBlockError(err, utils.None[abevm.EvmHeight]())
 	}

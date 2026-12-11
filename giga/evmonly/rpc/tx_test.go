@@ -39,7 +39,7 @@ import (
 func TestGetTransactionCountCurrentState(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	backend := &testBackend{transactionCount: func(common.Address) uint64 { return 7 }}
-	api := &txAPI{backend: backend}
+	api := &txAPI{store: fixtureStore(backend, nil), backend: backend}
 
 	for _, tag := range []ethrpc.BlockNumberOrHash{
 		ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber),
@@ -57,7 +57,7 @@ func TestGetTransactionCountPending(t *testing.T) {
 	pending := ethrpc.BlockNumberOrHashWithNumber(ethrpc.PendingBlockNumber)
 	t.Run("backend nonce", func(t *testing.T) {
 		ctx := t.Context()
-		api := &txAPI{backend: &testBackend{
+		api := fixtureTxAPI(&testBackend{
 			transactionCount: func(common.Address) uint64 {
 				t.Fatal("pending nonce read committed state")
 				return 0
@@ -67,20 +67,20 @@ func TestGetTransactionCountPending(t *testing.T) {
 				require.Equal(t, address, got)
 				return 5, nil
 			},
-		}}
+		}, nil, nil)
 		got, err := api.GetTransactionCount(ctx, address, pending)
 		require.NoError(t, err)
 		require.Equal(t, hexutil.Uint64(5), *got)
 	})
 	t.Run("backend error", func(t *testing.T) {
 		want := errors.New("nonce unavailable")
-		api := &txAPI{backend: &testBackend{
+		api := fixtureTxAPI(&testBackend{
 			transactionCount: func(common.Address) uint64 {
 				t.Fatal("failed pending nonce read committed state")
 				return 0
 			},
 			pendingNonce: func(context.Context, common.Address) (uint64, error) { return 0, want },
-		}}
+		}, nil, nil)
 		got, err := api.GetTransactionCount(t.Context(), address, pending)
 		require.ErrorIs(t, err, want)
 		require.Nil(t, got)
@@ -89,7 +89,7 @@ func TestGetTransactionCountPending(t *testing.T) {
 
 func TestGetTransactionCountReadsNumberedBlocksFromHistory(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	api := &txAPI{backend: &testBackend{
+	api := fixtureTxAPI(&testBackend{
 		blockNumber: func() uint64 { return 9 },
 		transactionCount: func(common.Address) uint64 {
 			t.Fatal("a numbered block read the latest state")
@@ -99,7 +99,7 @@ func TestGetTransactionCountReadsNumberedBlocksFromHistory(t *testing.T) {
 			require.Equal(t, address, got)
 			return uint64(height), nil //nolint:gosec // test heights are small
 		},
-	}}
+	}, nil, nil)
 
 	for height, want := range map[ethrpc.BlockNumber]hexutil.Uint64{ethrpc.EarliestBlockNumber: 1, 0: 1, 8: 8, 9: 9} {
 		got, err := api.GetTransactionCount(t.Context(), address, ethrpc.BlockNumberOrHashWithNumber(height))
@@ -113,7 +113,7 @@ func TestGetTransactionCountReadsNumberedBlocksFromHistory(t *testing.T) {
 func TestGetTransactionCountEndToEnd(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	backend := &testBackend{transactionCount: func(common.Address) uint64 { return 3 }}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -136,7 +136,7 @@ func TestGetTransactionReceipt(t *testing.T) {
 	topic := common.HexToHash("0x4567")
 	bloom := ethtypes.Bloom{9}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash: txHash,
 		Receipt: &evmtypes.Receipt{
 			TxType:            uint32(ethtypes.DynamicFeeTxType),
@@ -163,10 +163,10 @@ func TestGetTransactionReceipt(t *testing.T) {
 		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			require.NotNil(t, req.Height)
 			require.Equal(t, coretypes.Int64(7), *req.Height)
-			return &abevm.EvmBlock{Hash: blockHash}, nil
+			return &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{}, Hash: blockHash}, nil
 		},
 	}
-	handler, err := newHandler(backend, store, noRPCLimits)
+	handler, err := newFixtureHandler(backend, store, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -224,7 +224,7 @@ func TestGetTransactionReceipt(t *testing.T) {
 func TestGetTransactionReceiptReturnsNullBeforeBlockCommit(t *testing.T) {
 	txHash := common.Hash{1}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash: txHash,
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:   txHash.Hex(),
@@ -237,7 +237,7 @@ func TestGetTransactionReceiptReturnsNullBeforeBlockCommit(t *testing.T) {
 		},
 	}
 
-	got, err := (&txAPI{backend: backend, store: store}).GetTransactionReceipt(t.Context(), txHash)
+	got, err := (&txAPI{backend: backend, store: fixtureStore(backend, store)}).GetTransactionReceipt(t.Context(), txHash)
 
 	require.NoError(t, err)
 	require.Nil(t, got)
@@ -275,7 +275,7 @@ func TestGetTransactionByHash(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
 	blockTime := time.Unix(1_700_000_000, 0)
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        tx.Hash().Hex(),
@@ -290,17 +290,13 @@ func TestGetTransactionByHash(t *testing.T) {
 		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			require.NotNil(t, req.Height)
 			require.Equal(t, coretypes.Int64(9), *req.Height)
-			return &abevm.EvmBlock{
-				Hash:      blockHash,
-				Timestamp: blockTime,
-				Txs:       []abevm.RawTx{abevm.RawTx("some other transaction"), raw},
-			}, nil
+			return &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Timestamp: tmutils.OrPanic1(abevm.EvmTimestampFromTime(blockTime))}, Hash: blockHash, Txs: []abevm.RawTx{abevm.RawTx("some other transaction"), raw}}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },
 		baseFee:     func() *big.Int { return new(big.Int) },
 	}
 
-	got, err := (&txAPI{backend: backend, store: store}).GetTransactionByHash(t.Context(), tx.Hash())
+	got, err := (&txAPI{backend: backend, store: fixtureStore(backend, store)}).GetTransactionByHash(t.Context(), tx.Hash())
 
 	require.NoError(t, err)
 	require.NotNil(t, got)
@@ -343,7 +339,7 @@ func TestGetTransactionByHashPatchesFromWhenSenderDoesNotRecover(t *testing.T) {
 	require.NoError(t, err)
 
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        tx.Hash().Hex(),
@@ -355,17 +351,13 @@ func TestGetTransactionByHashPatchesFromWhenSenderDoesNotRecover(t *testing.T) {
 	chainConfig := testChainConfig(big.NewInt(713700))
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-			return &abevm.EvmBlock{
-				Hash:      common.HexToHash("0xabcd"),
-				Timestamp: time.Unix(1_700_000_000, 0),
-				Txs:       []abevm.RawTx{raw},
-			}, nil
+			return &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Timestamp: tmutils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))}, Hash: common.HexToHash("0xabcd"), Txs: []abevm.RawTx{raw}}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },
 		baseFee:     func() *big.Int { return new(big.Int) },
 	}
 
-	got, err := (&txAPI{backend: backend, store: store}).GetTransactionByHash(t.Context(), tx.Hash())
+	got, err := (&txAPI{backend: backend, store: fixtureStore(backend, store)}).GetTransactionByHash(t.Context(), tx.Hash())
 
 	require.NoError(t, err)
 	require.NotNil(t, got)
@@ -379,7 +371,7 @@ func TestGetTransactionByHashReturnsNullForUnknownHash(t *testing.T) {
 			return nil, nil
 		},
 	}
-	got, err := (&txAPI{backend: backend, store: evmonly.NewMemoryReceiptStore()}).GetTransactionByHash(t.Context(), common.Hash{9})
+	got, err := (&txAPI{backend: backend, store: fixtureStore(backend, evmonly.NewMemoryReceiptStore())}).GetTransactionByHash(t.Context(), common.Hash{9})
 	require.NoError(t, err)
 	require.Nil(t, got)
 }
@@ -387,7 +379,7 @@ func TestGetTransactionByHashReturnsNullForUnknownHash(t *testing.T) {
 func TestGetTransactionByHashReturnsNullBeforeBlockCommit(t *testing.T) {
 	txHash := common.Hash{1}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash: txHash,
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:   txHash.Hex(),
@@ -400,7 +392,7 @@ func TestGetTransactionByHashReturnsNullBeforeBlockCommit(t *testing.T) {
 		},
 	}
 
-	got, err := (&txAPI{backend: backend, store: store}).GetTransactionByHash(t.Context(), txHash)
+	got, err := (&txAPI{backend: backend, store: fixtureStore(backend, store)}).GetTransactionByHash(t.Context(), txHash)
 
 	require.NoError(t, err)
 	require.Nil(t, got)
@@ -448,21 +440,17 @@ func TestGetTransactionByHashReadsHistoryForATransactionTheNodeDoesNotHold(t *te
 	require.NoError(t, err)
 	blockHash := common.HexToHash("0xabcd")
 	chainConfig := testChainConfig(chainID)
-	api := &txAPI{
-		backend: &testBackend{
-			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-				t.Fatal("block lookup reached for a hash the node does not hold")
-				return nil, nil
-			},
-			blockNumber: func() uint64 { return 9 },
-			chainConfig: func() *params.ChainConfig { return chainConfig },
+	api := fixtureTxAPI(&testBackend{
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			t.Fatal("block lookup reached for a hash the node does not hold")
+			return nil, nil
 		},
-		store: evmonly.NewMemoryReceiptStore(),
-		history: &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
-			Tx: tx, Sender: sender, Index: 1, BlockNumber: 9, BlockHash: blockHash, BlockTime: 1_700_000_000,
-			BaseFee: big.NewInt(1_000_000_000),
-		}}},
-	}
+		blockNumber: func() uint64 { return 9 },
+		chainConfig: func() *params.ChainConfig { return chainConfig },
+	}, evmonly.NewMemoryReceiptStore(), &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
+		Tx: tx, Sender: sender, Index: 1, BlockNumber: 9, BlockHash: blockHash, BlockTime: 1_700_000_000,
+		BaseFee: big.NewInt(1_000_000_000),
+	}}})
 
 	got, err := api.GetTransactionByHash(t.Context(), tx.Hash())
 	require.NoError(t, err)
@@ -477,21 +465,17 @@ func TestGetTransactionByHashReadsHistoryForATransactionTheNodeDoesNotHold(t *te
 func TestGetTransactionByHashLeavesHistoryAloneForATransactionAwaitingFinalization(t *testing.T) {
 	txHash := common.Hash{1}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash:  txHash,
 		Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 7},
 	}}))
 	history := &testHistory{}
-	api := &txAPI{
-		backend: &testBackend{
-			// No block at height 7 yet: it is above the committed head.
-			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-				return nil, nil
-			},
+	api := fixtureTxAPI(&testBackend{
+		// No block at height 7 yet: it is above the committed head.
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return nil, nil
 		},
-		store:   store,
-		history: history,
-	}
+	}, store, history)
 
 	got, err := api.GetTransactionByHash(t.Context(), txHash)
 
@@ -504,16 +488,12 @@ func TestGetTransactionByHashLeavesOutATransactionAboveTheCommittedHead(t *testi
 	tx, _ := testSignedTransaction(t)
 	chainConfig := testChainConfig(big.NewInt(713700))
 	head := uint64(8)
-	api := &txAPI{
-		backend: &testBackend{
-			blockNumber: func() uint64 { return head },
-			chainConfig: func() *params.ChainConfig { return chainConfig },
-		},
-		store: evmonly.NewMemoryReceiptStore(),
-		history: &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
-			Tx: tx, Index: 0, BlockNumber: 9, BlockHash: common.Hash{0xb9}, BaseFee: big.NewInt(1_000_000_000),
-		}}},
-	}
+	api := fixtureTxAPI(&testBackend{
+		blockNumber: func() uint64 { return head },
+		chainConfig: func() *params.ChainConfig { return chainConfig },
+	}, evmonly.NewMemoryReceiptStore(), &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
+		Tx: tx, Index: 0, BlockNumber: 9, BlockHash: common.Hash{0xb9}, BaseFee: big.NewInt(1_000_000_000),
+	}}})
 
 	// A restarted node executes again blocks history already holds.
 	got, err := api.GetTransactionByHash(t.Context(), tx.Hash())
@@ -529,7 +509,7 @@ func TestGetTransactionByHashLeavesOutATransactionAboveTheCommittedHead(t *testi
 
 func TestGetTransactionByHashReportsAHistoryFailure(t *testing.T) {
 	down := errors.New("connection refused")
-	api := &txAPI{backend: &testBackend{}, store: evmonly.NewMemoryReceiptStore(), history: &testHistory{err: down}}
+	api := fixtureTxAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), &testHistory{err: down})
 
 	got, err := api.GetTransactionByHash(t.Context(), common.Hash{9})
 
@@ -539,11 +519,7 @@ func TestGetTransactionByHashReportsAHistoryFailure(t *testing.T) {
 }
 
 func TestGetTransactionByHashReturnsTheRequestErrorWhenTheRequestEnds(t *testing.T) {
-	api := &txAPI{
-		backend: &testBackend{},
-		store:   evmonly.NewMemoryReceiptStore(),
-		history: &testHistory{err: errors.New("use of closed network connection")},
-	}
+	api := fixtureTxAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), &testHistory{err: errors.New("use of closed network connection")})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -559,7 +535,7 @@ func TestGetTransactionByHashEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	blockHash := common.HexToHash("0xabcd")
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        tx.Hash().Hex(),
@@ -571,16 +547,12 @@ func TestGetTransactionByHashEndToEnd(t *testing.T) {
 	chainConfig := testChainConfig(big.NewInt(713700))
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-			return &abevm.EvmBlock{
-				Hash:      blockHash,
-				Timestamp: time.Unix(1_700_000_000, 0),
-				Txs:       []abevm.RawTx{raw},
-			}, nil
+			return &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Timestamp: tmutils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))}, Hash: blockHash, Txs: []abevm.RawTx{raw}}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },
 		baseFee:     func() *big.Int { return new(big.Int) },
 	}
-	handler, err := newHandler(backend, store, noRPCLimits)
+	handler, err := newFixtureHandler(backend, store, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -614,7 +586,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 	txHash := common.Hash{1}
 	// Setup: one real receipt so overflow/lookup cases have something to find.
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash: txHash,
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:   txHash.Hex(),
@@ -624,15 +596,12 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 
 	t.Run("store error", func(t *testing.T) {
 		want := errors.New("receipt db closed")
-		api := &txAPI{
-			backend: &testBackend{},
-			store: stubReceiptStore{
-				GigaReceiptStore: store,
-				get: func(context.Context, common.Hash) (*evmtypes.Receipt, error) {
-					return nil, want
-				},
+		api := fixtureTxAPI(&testBackend{}, stubReceiptStore{
+			GigaReceiptStore: store,
+			get: func(context.Context, common.Hash) (*evmtypes.Receipt, error) {
+				return nil, want
 			},
-		}
+		}, nil)
 
 		// Test: lookup hits a store failure that is not ErrNotFound.
 		got, err := api.GetTransactionReceipt(t.Context(), txHash)
@@ -644,15 +613,12 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 	})
 
 	t.Run("nil receipt without ErrNotFound", func(t *testing.T) {
-		api := &txAPI{
-			backend: &testBackend{},
-			store: stubReceiptStore{
-				GigaReceiptStore: store,
-				get: func(context.Context, common.Hash) (*evmtypes.Receipt, error) {
-					return nil, nil
-				},
+		api := fixtureTxAPI(&testBackend{}, stubReceiptStore{
+			GigaReceiptStore: store,
+			get: func(context.Context, common.Hash) (*evmtypes.Receipt, error) {
+				return nil, nil
 			},
-		}
+		}, nil)
 
 		// Test: store returns a nil receipt with a nil error.
 		got, err := api.GetTransactionReceipt(t.Context(), txHash)
@@ -664,18 +630,15 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 
 	t.Run("block number exceeds int64", func(t *testing.T) {
 		overflowHash := common.Hash{2}
-		api := &txAPI{
-			backend: &testBackend{},
-			store: stubReceiptStore{
-				GigaReceiptStore: store,
-				get: func(context.Context, common.Hash) (*evmtypes.Receipt, error) {
-					return &evmtypes.Receipt{
-						TxHashHex:   overflowHash.Hex(),
-						BlockNumber: math.MaxInt64 + 1,
-					}, nil
-				},
+		api := fixtureTxAPI(&testBackend{}, stubReceiptStore{
+			GigaReceiptStore: store,
+			get: func(context.Context, common.Hash) (*evmtypes.Receipt, error) {
+				return &evmtypes.Receipt{
+					TxHashHex:   overflowHash.Hex(),
+					BlockNumber: math.MaxInt64 + 1,
+				}, nil
 			},
-		}
+		}, nil)
 
 		// Test: receipt's height cannot be passed to Block().
 		got, err := api.GetTransactionReceipt(t.Context(), overflowHash)
@@ -687,14 +650,11 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 
 	t.Run("block lookup error", func(t *testing.T) {
 		want := errors.New("block store unavailable")
-		api := &txAPI{
-			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-					return nil, want
-				},
+		api := fixtureTxAPI(&testBackend{
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return nil, want
 			},
-			store: store,
-		}
+		}, store, nil)
 
 		// Test: Block fails with an error other than height-exceeds-head.
 		got, err := api.GetTransactionReceipt(t.Context(), txHash)
@@ -706,14 +666,11 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 	})
 
 	t.Run("nil block", func(t *testing.T) {
-		api := &txAPI{
-			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-					return nil, nil
-				},
+		api := fixtureTxAPI(&testBackend{
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return nil, nil
 			},
-			store: store,
-		}
+		}, store, nil)
 
 		// Test: Block returns a nil result without error.
 		got, err := api.GetTransactionReceipt(t.Context(), txHash)
@@ -727,7 +684,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        tx.Hash().Hex(),
@@ -738,14 +695,11 @@ func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T
 	}}))
 
 	t.Run("index exceeds block txs", func(t *testing.T) {
-		api := &txAPI{
-			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-					return &abevm.EvmBlock{Txs: []abevm.RawTx{raw}}, nil
-				},
+		api := fixtureTxAPI(&testBackend{
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{}, Txs: []abevm.RawTx{raw}}, nil
 			},
-			store: store,
-		}
+		}, store, nil)
 
 		// Test: receipt index 3 into a one-transaction block.
 		got, err := api.GetTransactionByHash(t.Context(), tx.Hash())
@@ -756,17 +710,11 @@ func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T
 	})
 
 	t.Run("undecodable tx bytes", func(t *testing.T) {
-		api := &txAPI{
-			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-					return &abevm.EvmBlock{
-						Height: 4,
-						Txs:    []abevm.RawTx{abevm.RawTx("not-an-rlp-tx"), abevm.RawTx("x"), abevm.RawTx("y"), abevm.RawTx("z")},
-					}, nil
-				},
+		api := fixtureTxAPI(&testBackend{
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 4}, Txs: []abevm.RawTx{abevm.RawTx("not-an-rlp-tx"), abevm.RawTx("x"), abevm.RawTx("y"), abevm.RawTx("z")}}, nil
 			},
-			store: store,
-		}
+		}, store, nil)
 
 		// Test: the bytes at the receipt index are not a transaction.
 		got, err := api.GetTransactionByHash(t.Context(), tx.Hash())
@@ -777,45 +725,12 @@ func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T
 	})
 }
 
-func TestGetTransactionByHashSurfacesBackendErrors(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
-	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
-		TxHash: tx.Hash(),
-		Receipt: &evmtypes.Receipt{
-			TxHashHex:        tx.Hash().Hex(),
-			BlockNumber:      4,
-			TransactionIndex: 0,
-		},
-	}}))
-
-	t.Run("negative block time", func(t *testing.T) {
-		api := &txAPI{
-			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-					return &abevm.EvmBlock{Timestamp: time.Unix(-1, 0), Txs: []abevm.RawTx{raw}}, nil
-				},
-				chainConfig: func() *params.ChainConfig { return testChainConfig(big.NewInt(713700)) },
-			},
-			store: store,
-		}
-
-		// Test: block timestamp cannot be a uint64.
-		got, err := api.GetTransactionByHash(t.Context(), tx.Hash())
-
-		// Verify: negative time is rejected.
-		require.Nil(t, got)
-		require.ErrorContains(t, err, "time is negative")
-	})
-
-}
-
 func TestGetTransactionReceiptIncludesContractAddressAndSkipsNilLogs(t *testing.T) {
 	txHash := common.Hash{1}
 	blockHash := common.HexToHash("0xabcd")
 	created := common.HexToAddress("0x4000000000000000000000000000000000000004")
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash: txHash,
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:        txHash.Hex(),
@@ -825,14 +740,11 @@ func TestGetTransactionReceiptIncludesContractAddressAndSkipsNilLogs(t *testing.
 			TransactionIndex: 0,
 		},
 	}}))
-	api := &txAPI{
-		backend: &testBackend{
-			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-				return &abevm.EvmBlock{Hash: blockHash}, nil
-			},
+	api := fixtureTxAPI(&testBackend{
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{}, Hash: blockHash}, nil
 		},
-		store: store,
-	}
+	}, store, nil)
 
 	// Test: receipt with a contract address and a nil log slot.
 	got, err := api.GetTransactionReceipt(t.Context(), txHash)
@@ -846,9 +758,9 @@ func TestGetTransactionReceiptIncludesContractAddressAndSkipsNilLogs(t *testing.
 func TestTransactionErrorMethods(t *testing.T) {
 	failed, succeeded, unfinalized := common.Hash{1}, common.Hash{2}, common.Hash{3}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{
 		{TxHash: failed, Receipt: &evmtypes.Receipt{TxHashHex: failed.Hex(), BlockNumber: 7, VmError: "execution reverted"}},
-		{TxHash: succeeded, Receipt: &evmtypes.Receipt{TxHashHex: succeeded.Hex(), BlockNumber: 7}},
+		{TxHash: succeeded, Receipt: &evmtypes.Receipt{TxHashHex: succeeded.Hex(), BlockNumber: 7, TransactionIndex: 1}},
 		{TxHash: unfinalized, Receipt: &evmtypes.Receipt{TxHashHex: unfinalized.Hex(), BlockNumber: 8}},
 	}))
 	backend := &testBackend{
@@ -856,10 +768,10 @@ func TestTransactionErrorMethods(t *testing.T) {
 			if *req.Height > 7 {
 				return nil, nil
 			}
-			return &abevm.EvmBlock{}, nil
+			return &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{}}, nil
 		},
 	}
-	handler, err := newHandler(backend, store, noRPCLimits)
+	handler, err := newFixtureHandler(backend, store, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -898,9 +810,9 @@ func TestTransactionErrorMethods(t *testing.T) {
 
 func TestTransactionErrorMethodsSurfaceStoreErrors(t *testing.T) {
 	storeErr := errors.New("store unavailable")
-	api := &txAPI{backend: &testBackend{}, store: stubReceiptStore{
+	api := fixtureTxAPI(&testBackend{}, stubReceiptStore{
 		get: func(context.Context, common.Hash) (*evmtypes.Receipt, error) { return nil, storeErr },
-	}}
+	}, nil)
 
 	for _, tc := range []struct {
 		name   string
@@ -921,22 +833,19 @@ func TestGetRawTransactionByHash(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	pendingHash := common.Hash{1}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{
 		{TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 4, TransactionIndex: 1}},
 		{TxHash: pendingHash, Receipt: &evmtypes.Receipt{TxHashHex: pendingHash.Hex(), BlockNumber: 7}},
 	}))
 	txs := []abevm.RawTx{abevm.RawTx("some other transaction"), raw}
-	api := &txAPI{
-		backend: &testBackend{
-			block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-				if *req.Height == 7 {
-					return nil, nil
-				}
-				return &abevm.EvmBlock{Height: 4, Txs: txs}, nil
-			},
+	api := fixtureTxAPI(&testBackend{
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			if *req.Height == 7 {
+				return nil, nil
+			}
+			return &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 4}, Txs: txs}, nil
 		},
-		store: store,
-	}
+	}, store, nil)
 
 	got, err := api.GetRawTransactionByHash(t.Context(), tx.Hash())
 	require.NoError(t, err)
@@ -961,19 +870,15 @@ func TestGetRawTransactionByHash(t *testing.T) {
 func TestGetRawTransactionByHashReadsHistoryForATransactionTheNodeDoesNotHold(t *testing.T) {
 	tx, _ := testSignedTransaction(t)
 	head := uint64(8)
-	api := &txAPI{
-		backend: &testBackend{
-			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-				t.Fatal("block lookup reached for a hash the node does not hold")
-				return nil, nil
-			},
-			blockNumber: func() uint64 { return head },
+	api := fixtureTxAPI(&testBackend{
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			t.Fatal("block lookup reached for a hash the node does not hold")
+			return nil, nil
 		},
-		store: evmonly.NewMemoryReceiptStore(),
-		history: &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
-			Tx: tx, Index: 1, BlockNumber: 9, BlockHash: common.Hash{0xb9}, BaseFee: big.NewInt(1_000_000_000),
-		}}},
-	}
+		blockNumber: func() uint64 { return head },
+	}, evmonly.NewMemoryReceiptStore(), &testHistory{txs: map[common.Hash]*archive.Transaction{tx.Hash(): {
+		Tx: tx, Index: 1, BlockNumber: 9, BlockHash: common.Hash{0xb9}, BaseFee: big.NewInt(1_000_000_000),
+	}}})
 
 	got, err := api.GetRawTransactionByHash(t.Context(), tx.Hash())
 	require.NoError(t, err)
@@ -994,21 +899,17 @@ func TestGetRawTransactionByHashReadsHistoryForATransactionTheNodeDoesNotHold(t 
 func TestGetRawTransactionByHashLeavesHistoryAloneForATransactionAwaitingFinalization(t *testing.T) {
 	txHash := common.Hash{1}
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash:  txHash,
 		Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 7},
 	}}))
 	history := &testHistory{}
-	api := &txAPI{
-		backend: &testBackend{
-			// No block at height 7 yet: it is above the committed head.
-			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-				return nil, nil
-			},
+	api := fixtureTxAPI(&testBackend{
+		// No block at height 7 yet: it is above the committed head.
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return nil, nil
 		},
-		store:   store,
-		history: history,
-	}
+	}, store, history)
 
 	got, err := api.GetRawTransactionByHash(t.Context(), txHash)
 
@@ -1019,7 +920,7 @@ func TestGetRawTransactionByHashLeavesHistoryAloneForATransactionAwaitingFinaliz
 
 func TestGetRawTransactionByHashReportsAHistoryFailure(t *testing.T) {
 	down := errors.New("connection refused")
-	api := &txAPI{backend: &testBackend{}, store: evmonly.NewMemoryReceiptStore(), history: &testHistory{err: down}}
+	api := fixtureTxAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), &testHistory{err: down})
 
 	got, err := api.GetRawTransactionByHash(t.Context(), common.Hash{9})
 
@@ -1031,15 +932,15 @@ func TestGetRawTransactionByHashReportsAHistoryFailure(t *testing.T) {
 func TestHandlerEncodesRawTransactions(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{
 		{TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 4}},
 	}))
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-			return &abevm.EvmBlock{Height: 4, Txs: []abevm.RawTx{raw}}, nil
+			return &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 4}, Txs: []abevm.RawTx{raw}}, nil
 		},
 	}
-	handler, err := newHandler(backend, store, noRPCLimits)
+	handler, err := newFixtureHandler(backend, store, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

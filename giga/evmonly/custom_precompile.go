@@ -86,6 +86,10 @@ func (p registeredCustomPrecompile) RunAndCalculateGas(
 	if hooks != nil && hooks.OnGasChange != nil {
 		hooks.OnGasChange(suppliedGas, suppliedGas-gasCost, tracing.GasChangeCallPrecompiledContract)
 	}
+	block, err := precompileBlockContext(evm)
+	if err != nil {
+		return nil, 0, err
+	}
 	if !readOnly {
 		materializeAccount(evm.StateDB, p.address)
 	}
@@ -99,7 +103,7 @@ func (p registeredCustomPrecompile) RunAndCalculateGas(
 		DelegateCall:  isFromDelegateCall,
 		GasRemaining:  start,
 		Gas:           state,
-		Block:         precompileBlockContext(evm),
+		Block:         block,
 		State:         state,
 		Logs:          state,
 	}
@@ -128,11 +132,15 @@ func materializeAccount(db vm.StateDB, addr common.Address) {
 	}
 }
 
-func precompileBlockContext(evm *vm.EVM) precompiles.BlockContext {
+func precompileBlockContext(evm *vm.EVM) (precompiles.BlockContext, error) {
+	chainID, err := abevm.ChainIDFromBig(evm.ChainConfig().ChainID)
+	if err != nil {
+		return precompiles.BlockContext{}, err
+	}
 	block := precompiles.BlockContext{
 		Number:      abevm.EvmHeight(evm.Context.BlockNumber.Uint64()),
-		UnixNano:    evm.Context.SeiTimeNano,
-		ChainID:     cloneOptionalBig(evm.ChainConfig().ChainID),
+		UnixNano:    abevm.EvmTimestamp(evm.Context.SeiTimeNano),
+		ChainID:     chainID,
 		BaseFee:     cloneOptionalBig(evm.Context.BaseFee),
 		BlobBaseFee: cloneOptionalBig(evm.Context.BlobBaseFee),
 		Coinbase:    evm.Context.Coinbase,
@@ -141,7 +149,7 @@ func precompileBlockContext(evm *vm.EVM) precompiles.BlockContext {
 	if evm.Context.Random != nil {
 		block.PrevRandao = *evm.Context.Random
 	}
-	return block
+	return block, nil
 }
 
 // precompileState exposes the calling EVM's StateDB to a custom precompile, so

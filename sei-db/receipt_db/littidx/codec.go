@@ -39,7 +39,7 @@ const (
 	receiptDataV1HeaderLen = versionLen + blockNumberLen + txOffsetLen + txLengthLen
 )
 
-// TxHeader locates a transaction's raw bytes in the block store: its block number,
+// TxHeader locates a transaction's raw bytes in the block store: its RoadBlock number,
 // and its (offset, length) within that block's marshalled proto(Block) body,
 // excluding the block store's value framing. Length is 0 when the location is unknown.
 type TxHeader struct {

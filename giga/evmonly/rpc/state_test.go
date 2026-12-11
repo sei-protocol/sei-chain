@@ -29,7 +29,7 @@ func TestGetBalance(t *testing.T) {
 			return *want
 		},
 	}
-	api := &stateAPI{backend: backend}
+	api := &stateAPI{store: fixtureStore(backend, nil), backend: backend}
 
 	for _, tag := range []ethrpc.BlockNumber{
 		ethrpc.LatestBlockNumber,
@@ -46,7 +46,17 @@ func TestGetBalance(t *testing.T) {
 // A numbered block, the head's own included, is read at that block rather than from the latest state.
 func TestGetBalanceReadsNumberedBlocksFromHistory(t *testing.T) {
 	address := common.Address{1}
-	api := &stateAPI{backend: &testBackend{
+	api := &stateAPI{store: fixtureStore(&testBackend{
+		blockNumber: func() uint64 { return 9 },
+		balance: func(common.Address) uint256.Int {
+			t.Fatal("a numbered block read the latest state")
+			return uint256.Int{}
+		},
+		balanceAt: func(got common.Address, height abevm.EvmHeight) (uint256.Int, error) {
+			require.Equal(t, address, got)
+			return *uint256.NewInt(uint64(height) * 100), nil //nolint:gosec // test heights are small
+		},
+	}, nil), backend: &testBackend{
 		blockNumber: func() uint64 { return 9 },
 		balance: func(common.Address) uint256.Int {
 			t.Fatal("a numbered block read the latest state")
@@ -149,7 +159,7 @@ func TestStateHeight(t *testing.T) {
 				}
 			}
 
-			height, latest, err := stateHeight(t.Context(), &backend, store, tc.block)
+			height, latest, err := stateHeight(t.Context(), &backend, fixtureStore(&backend, store), tc.block)
 
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -170,7 +180,7 @@ func TestHandlerServesStateAtABlockHash(t *testing.T) {
 	wantHeight := func(height abevm.EvmHeight) {
 		require.Equal(t, abevm.EvmHeight(3), height)
 	}
-	wantBlock := func(ref abevm.BlockRef) {
+	wantBlock := func(ref abevm.EvmBlockHeader) {
 		require.Equal(t, int64(3), int64(ref.Height))
 		require.Equal(t, traceBlockHash(2), ref.ParentHash)
 	}
@@ -190,15 +200,15 @@ func TestHandlerServesStateAtABlockHash(t *testing.T) {
 		wantHeight(height)
 		return 0x33, nil
 	}
-	backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
+	backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.EvmBlockHeader) (*core.ExecutionResult, error) {
 		wantBlock(ref)
 		return &core.ExecutionResult{ReturnData: []byte{0x34}}, nil
 	}
-	backend.estimateGasAt = func(_ context.Context, _ *core.Message, _ uint64, ref abevm.BlockRef) (uint64, []byte, error) {
+	backend.estimateGasAt = func(_ context.Context, _ *core.Message, _ uint64, ref abevm.EvmBlockHeader) (uint64, []byte, error) {
 		wantBlock(ref)
 		return 0x35, nil, nil
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -240,7 +250,7 @@ func TestHandlerServesGetBalance(t *testing.T) {
 			return *uint256.NewInt(42)
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -263,7 +273,7 @@ func TestGetCode(t *testing.T) {
 			return want, nil
 		},
 	}
-	api := &stateAPI{backend: backend}
+	api := &stateAPI{store: fixtureStore(backend, nil), backend: backend}
 
 	for _, tag := range []ethrpc.BlockNumber{
 		ethrpc.LatestBlockNumber,
@@ -279,7 +289,14 @@ func TestGetCode(t *testing.T) {
 
 func TestGetCodeReadsNumberedBlocksFromHistory(t *testing.T) {
 	address := common.Address{1}
-	api := &stateAPI{backend: &testBackend{
+	api := &stateAPI{store: fixtureStore(&testBackend{
+		blockNumber: func() uint64 { return 9 },
+		codeAt: func(got common.Address, height abevm.EvmHeight) ([]byte, error) {
+			require.Equal(t, address, got)
+			require.Equal(t, abevm.EvmHeight(7), height)
+			return []byte{0xfe}, nil
+		},
+	}, nil), backend: &testBackend{
 		blockNumber: func() uint64 { return 9 },
 		codeAt: func(got common.Address, height abevm.EvmHeight) ([]byte, error) {
 			require.Equal(t, address, got)
@@ -295,7 +312,9 @@ func TestGetCodeReadsNumberedBlocksFromHistory(t *testing.T) {
 
 func TestGetCodeReturnsBackendError(t *testing.T) {
 	want := errors.New("no code reader")
-	api := &stateAPI{backend: &testBackend{
+	api := &stateAPI{store: fixtureStore(&testBackend{
+		code: func(common.Address) ([]byte, error) { return nil, want },
+	}, nil), backend: &testBackend{
 		code: func(common.Address) ([]byte, error) { return nil, want },
 	}}
 
@@ -317,7 +336,7 @@ func TestHandlerServesGetCode(t *testing.T) {
 		blockNumber: func() uint64 { return 5 },
 		codeAt:      func(common.Address, abevm.EvmHeight) ([]byte, error) { return nil, nil },
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -374,7 +393,14 @@ func TestGetStorageAt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			read := false
-			api := &stateAPI{backend: &testBackend{
+			api := &stateAPI{store: fixtureStore(&testBackend{
+				storage: func(gotAddress common.Address, gotKey common.Hash) (common.Hash, error) {
+					read = true
+					require.Equal(t, address, gotAddress)
+					require.Equal(t, tc.wantKey, gotKey)
+					return value, tc.backendErr
+				},
+			}, nil), backend: &testBackend{
 				storage: func(gotAddress common.Address, gotKey common.Hash) (common.Hash, error) {
 					read = true
 					require.Equal(t, address, gotAddress)
@@ -402,7 +428,18 @@ func TestGetStorageAt(t *testing.T) {
 func TestGetStorageAtReadsNumberedBlocksFromHistory(t *testing.T) {
 	address := common.Address{1}
 	slot := common.BigToHash(big.NewInt(1))
-	api := &stateAPI{backend: &testBackend{
+	api := &stateAPI{store: fixtureStore(&testBackend{
+		blockNumber: func() uint64 { return 9 },
+		storage: func(common.Address, common.Hash) (common.Hash, error) {
+			t.Fatal("a numbered block read the latest state")
+			return common.Hash{}, nil
+		},
+		storageAt: func(gotAddress common.Address, gotKey common.Hash, height abevm.EvmHeight) (common.Hash, error) {
+			require.Equal(t, address, gotAddress)
+			require.Equal(t, slot, gotKey)
+			return common.Hash{byte(height)}, nil //nolint:gosec // test heights are small
+		},
+	}, nil), backend: &testBackend{
 		blockNumber: func() uint64 { return 9 },
 		storage: func(common.Address, common.Hash) (common.Hash, error) {
 			t.Fatal("a numbered block read the latest state")
@@ -442,7 +479,7 @@ func TestHandlerServesGetStorageAt(t *testing.T) {
 			return common.Hash{}, nil
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

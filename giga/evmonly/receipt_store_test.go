@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -25,7 +27,7 @@ func TestMemoryReceiptStoreIndexesOwnedReceiptCopies(t *testing.T) {
 		Receipt: &evmtypes.Receipt{
 			TxHashHex:   txHash.Hex(),
 			BlockNumber: 5,
-			LogsBloom:   []byte{2},
+			LogsBloom:   append([]byte{2}, make([]byte, 255)...),
 			Logs: []*evmtypes.Log{{
 				Address: common.Address{3}.Hex(),
 				Topics:  []string{common.Hash{4}.Hex()},
@@ -35,7 +37,7 @@ func TestMemoryReceiptStoreIndexesOwnedReceiptCopies(t *testing.T) {
 	}
 
 	receiptCtx := t.Context()
-	require.NoError(t, store.SetReceipts(receiptCtx, 5, utils.None[*big.Int](), []receipttypes.ReceiptRecord{record}))
+	require.NoError(t, receiptdb.SetBlockForTesting(receiptCtx, store, 5, uint256.Int{}, []receipttypes.ReceiptRecord{record}))
 	record.Receipt.LogsBloom[0] = 12
 	record.Receipt.Logs[0].Address = common.Address{13}.Hex()
 	record.Receipt.Logs[0].Topics[0] = common.Hash{14}.Hex()
@@ -43,7 +45,7 @@ func TestMemoryReceiptStoreIndexesOwnedReceiptCopies(t *testing.T) {
 
 	stored, err := store.GetReceipt(receiptCtx, txHash)
 	require.NoError(t, err)
-	require.Equal(t, []byte{2}, stored.LogsBloom)
+	require.Equal(t, append([]byte{2}, make([]byte, 255)...), stored.LogsBloom)
 	require.Equal(t, common.Address{3}.Hex(), stored.Logs[0].Address)
 	require.Equal(t, []string{common.Hash{4}.Hex()}, stored.Logs[0].Topics)
 	require.Equal(t, []byte{5}, stored.Logs[0].Data)
@@ -68,13 +70,13 @@ func TestMemoryReceiptStoreRefusesASecondWriteOfABlock(t *testing.T) {
 		Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{2}.Hex(), BlockNumber: 7, GasUsed: 30_000},
 	}
 	ctx := t.Context()
-	require.NoError(t, store.SetReceipts(ctx, 7, utils.None[*big.Int](), []receipttypes.ReceiptRecord{first}))
+	require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, 7, uint256.Int{}, []receipttypes.ReceiptRecord{first}))
 	stats, err := store.GetBlockStats(ctx, 7)
 	require.NoError(t, err)
 
-	err = store.SetReceipts(ctx, 7, utils.None[*big.Int](), []receipttypes.ReceiptRecord{second})
+	err = receiptdb.SetBlockForTesting(ctx, store, 7, uint256.Int{}, []receipttypes.ReceiptRecord{second})
 	require.ErrorContains(t, err, "receipt block 7 was already written")
-	err = store.SetReceipts(ctx, 7, utils.None[*big.Int](), nil)
+	err = receiptdb.SetBlockForTesting(ctx, store, 7, uint256.Int{}, nil)
 	require.ErrorContains(t, err, "receipt block 7 was already written")
 
 	hashes, err := store.GetBlockTxHashes(7)
@@ -87,30 +89,29 @@ func TestMemoryReceiptStoreRefusesASecondWriteOfABlock(t *testing.T) {
 	require.Equal(t, stats, statsAfter)
 }
 
-func TestMemoryReceiptStoreMovesReceiptsAndRecordsEmptyBlocks(t *testing.T) {
+func TestMemoryReceiptStoreRetainsReincludedReceiptsAndRecordsEmptyBlocks(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	txHash := common.Hash{1}
 	first := &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 7}
 	second := &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 8}
 
-	require.NoError(t, store.SetReceipts(t.Context(), 7, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: first}}))
-	require.NoError(t, store.SetReceipts(t.Context(), 8, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: second}}))
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 7, uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: first}}))
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 8, uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: second}}))
 
 	stored, err := store.GetReceipt(t.Context(), txHash)
 	require.NoError(t, err)
 	require.Equal(t, uint64(8), stored.BlockNumber)
 	block7, err := store.GetBlockTxHashes(7)
 	require.NoError(t, err)
-	require.Empty(t, block7.OrPanic("stored empty block"))
+	require.Equal(t, []common.Hash{txHash}, block7.OrPanic("stored block"))
 	require.Equal(t, abevm.EvmHeight(8), store.LatestVersion())
 
-	// Block 7 lost its only receipt to the move: its stats must read as a real, empty block, not
-	// the stale ones computed while the receipt still belonged to it.
+	// Re-inclusion leaves the earlier block and its stats intact.
 	stats7, err := store.GetBlockStats(t.Context(), 7)
 	require.NoError(t, err)
-	require.Zero(t, stats7.TxCount)
+	require.Equal(t, uint32(1), stats7.TxCount)
 
-	require.NoError(t, store.SetReceipts(t.Context(), 9, utils.None[*big.Int](), nil))
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 9, uint256.Int{}, nil))
 	require.Equal(t, abevm.EvmHeight(9), store.LatestVersion())
 
 	// Block 9 executed no receipts but is still a real, committed block.
@@ -127,7 +128,7 @@ func TestMemoryReceiptStorePrunesHistory(t *testing.T) {
 		{TxHash: oldHash, Receipt: &evmtypes.Receipt{TxHashHex: oldHash.Hex(), BlockNumber: 3}},
 		{TxHash: newHash, Receipt: &evmtypes.Receipt{TxHashHex: newHash.Hex(), BlockNumber: 4}},
 	}
-	require.NoError(t, store.SetReceipts(t.Context(), 4, utils.None[*big.Int](), records))
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, records))
 
 	require.NoError(t, store.PruneHistory(4))
 	_, err := store.GetReceipt(t.Context(), oldHash)
@@ -143,10 +144,10 @@ func TestMemoryReceiptStoreComputesBlockStats(t *testing.T) {
 	hash1, hash2 := common.Hash{1}, common.Hash{2}
 	records := []receipttypes.ReceiptRecord{
 		{TxHash: hash1, Receipt: &evmtypes.Receipt{TxHashHex: hash1.Hex(), BlockNumber: 5, GasUsed: 10}, Reward: utils.Some(big.NewInt(100))},
-		{TxHash: hash2, Receipt: &evmtypes.Receipt{TxHashHex: hash2.Hex(), BlockNumber: 5, GasUsed: 20}, Reward: utils.Some(big.NewInt(300))},
+		{TxHash: hash2, Receipt: &evmtypes.Receipt{TxHashHex: hash2.Hex(), BlockNumber: 5, TransactionIndex: 1, GasUsed: 20}, Reward: utils.Some(big.NewInt(300))},
 	}
 	receiptCtx := t.Context()
-	require.NoError(t, store.SetReceipts(receiptCtx, 5, utils.None[*big.Int](), records))
+	require.NoError(t, receiptdb.SetBlockForTesting(receiptCtx, store, 5, uint256.Int{}, records))
 
 	stats, err := store.GetBlockStats(receiptCtx, 5)
 	require.NoError(t, err)
@@ -160,25 +161,25 @@ func TestMemoryReceiptStoreComputesBlockStats(t *testing.T) {
 	require.ErrorIs(t, err, receiptdb.ErrBlockStatsNotSupported)
 }
 
-// TestMemoryReceiptStoreInvalidatesStatsOnAPartialMove verifies a moved receipt invalidates its
-// old block's cached stats even when other receipts remain there.
-func TestMemoryReceiptStoreInvalidatesStatsOnAPartialMove(t *testing.T) {
+// Re-including a receipt preserves its earlier block's receipts and stats.
+func TestMemoryReceiptStorePreservesStatsAfterReinclusion(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	hashA, hashB := common.Hash{1}, common.Hash{2}
-	require.NoError(t, store.SetReceipts(t.Context(), 7, utils.None[*big.Int](), []receipttypes.ReceiptRecord{
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 7, uint256.Int{}, []receipttypes.ReceiptRecord{
 		{TxHash: hashA, Receipt: &evmtypes.Receipt{TxHashHex: hashA.Hex(), BlockNumber: 7, GasUsed: 10}},
-		{TxHash: hashB, Receipt: &evmtypes.Receipt{TxHashHex: hashB.Hex(), BlockNumber: 7, GasUsed: 20}},
+		{TxHash: hashB, Receipt: &evmtypes.Receipt{TxHashHex: hashB.Hex(), BlockNumber: 7, TransactionIndex: 1, GasUsed: 20}},
 	}))
 	_, err := store.GetBlockStats(t.Context(), 7)
 	require.NoError(t, err, "sanity: block 7 has stats before the move")
 
 	// hashA is re-included at block 8; block 7 still holds hashB, so it is not empty.
-	require.NoError(t, store.SetReceipts(t.Context(), 8, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: hashA, Receipt: &evmtypes.Receipt{TxHashHex: hashA.Hex(), BlockNumber: 8, GasUsed: 10}}}))
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 8, uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: hashA, Receipt: &evmtypes.Receipt{TxHashHex: hashA.Hex(), BlockNumber: 8, GasUsed: 10}}}))
 
 	require.Contains(t, store.blocks, abevm.EvmHeight(7), "block 7 still holds hashB")
-	_, err = store.GetBlockStats(t.Context(), 7)
-	require.ErrorIs(t, err, receiptdb.ErrBlockStatsNotSupported,
-		"block 7's stats must be invalidated, not left reporting both receipts")
+	stats, err := store.GetBlockStats(t.Context(), 7)
+	require.NoError(t, err)
+	require.Equal(t, uint32(2), stats.TxCount)
+	require.Equal(t, uint64(30), stats.TotalGasUsed)
 }
 
 func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
@@ -189,7 +190,7 @@ func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
 		{TxHash: newHash, Receipt: &evmtypes.Receipt{TxHashHex: newHash.Hex(), BlockNumber: 4, GasUsed: 2}},
 	}
 	receiptCtx := t.Context()
-	require.NoError(t, store.SetReceipts(receiptCtx, 4, utils.None[*big.Int](), records))
+	require.NoError(t, receiptdb.SetBlocksForTesting(receiptCtx, store, records))
 	require.NoError(t, store.PruneHistory(4))
 
 	_, err := store.GetBlockStats(receiptCtx, 3)
@@ -201,8 +202,8 @@ func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
 
 func TestMemoryReceiptStorePruneHistoryRemovesEmptyBlocks(t *testing.T) {
 	store := NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(t.Context(), 3, utils.None[*big.Int](), nil)) // empty block
-	require.NoError(t, store.SetReceipts(t.Context(), 4, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: common.Hash{1}, Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{1}.Hex(), BlockNumber: 4}}}))
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 3, uint256.Int{}, nil)) // empty block
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 4, uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: common.Hash{1}, Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{1}.Hex(), BlockNumber: 4}}}))
 	block3, err := store.GetBlockTxHashes(3)
 	require.NoError(t, err)
 	require.Empty(t, block3.OrPanic("stored empty block"))
@@ -224,7 +225,7 @@ func TestMemoryReceiptStoreHonorsCanceledContext(t *testing.T) {
 	cancel()
 	receiptCtx := ctx
 
-	require.ErrorIs(t, store.SetReceipts(receiptCtx, 1, utils.None[*big.Int](), nil), context.Canceled)
+	require.ErrorIs(t, receiptdb.SetBlockForTesting(receiptCtx, store, 1, uint256.Int{}, nil), context.Canceled)
 	_, err := store.GetReceipt(receiptCtx, common.Hash{})
 	require.ErrorIs(t, err, context.Canceled)
 	_, err = store.FilterLogs(receiptCtx, 1, 1, filters.FilterCriteria{}, nil)
@@ -237,8 +238,8 @@ func TestMemoryReceiptStoreRecordsTheBlockBaseFee(t *testing.T) {
 	baseFee := big.NewInt(1_000_000_000)
 	txHash := common.Hash{1}
 
-	require.NoError(t, store.SetReceipts(t.Context(), 3, utils.Some(baseFee), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 3}}}))
-	require.NoError(t, store.SetReceipts(t.Context(), 4, utils.Some(baseFee), nil))
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 3, *uint256.MustFromBig(baseFee), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 3}}}))
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 4, *uint256.MustFromBig(baseFee), nil))
 	baseFee.SetInt64(1)
 
 	for _, height := range []abevm.EvmHeight{3, 4} {

@@ -90,10 +90,7 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 		return nil, err
 	}
 	chainConfig := api.backend.EvmChainConfig()
-	blockUnix, ok := utils.SafeCast[uint64](block.Timestamp.Unix())
-	if !ok {
-		return nil, fmt.Errorf("block %d time is negative: %s", stored.BlockNumber, block.Timestamp)
-	}
+	blockUnix := block.Timestamp.Unix()
 	baseFee, err := blockBaseFee(ctx, api.backend, api.store, abevm.EvmHeight(stored.BlockNumber))
 	if err != nil {
 		return nil, err
@@ -239,8 +236,8 @@ func (api *txAPI) finalizedBlock(ctx context.Context, stored *evmtypes.Receipt) 
 		return nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
 	}
 	height := abevm.EvmHeight(stored.BlockNumber)
-	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
-	if errors.Is(err, errBlockAboveHead) {
+	block, err := loadStoredBlock(ctx, api.backend, api.store, utils.Some(height), true)
+	if errors.Is(err, errBlockAboveHead) || errors.Is(err, errBlockNotFound) {
 		return nil, nil
 	}
 	if err != nil {

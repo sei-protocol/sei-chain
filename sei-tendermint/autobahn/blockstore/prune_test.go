@@ -86,7 +86,7 @@ func testPruneAtRoadRetainsQC(t *testing.T, build builder) {
 
 // testPruneRefusesBelowWatermark asserts the refuse direction of PruneBefore:
 // once the watermark advances past a block, that block is no longer served by
-// ReadBlock, ReadBlockByHash, or the Blocks iterator — so a caller can
+// ReadBlock or the Blocks iterator — so a caller can
 // never observe a block whose covering QC may have been pruned out from under it.
 func testPruneRefusesBelowWatermark(t *testing.T, build builder) {
 	committee, keys := buildCommittee()
@@ -108,10 +108,6 @@ func testPruneRefusesBelowWatermark(t *testing.T, build builder) {
 		byNum, err := db.ReadBlock(n)
 		require.ErrorIs(t, err, types.ErrPruned, "block %d below watermark %d must be reported pruned", n, watermark)
 		require.False(t, byNum.IsPresent(), "block %d below watermark %d must not be served", n, watermark)
-
-		byHash, err := db.ReadBlockByHash(below.qc.Header().Hash())
-		require.NoError(t, err)
-		require.False(t, byHash.IsPresent(), "block %d below watermark %d must not be served by hash", n, watermark)
 
 		appProposal, err := db.ReadAppProposal(n)
 		require.ErrorIs(t, err, types.ErrPruned, "AppProposal at block %d below watermark %d must be reported pruned", n, watermark)
@@ -293,12 +289,6 @@ func testPruneNeverEmpties(t *testing.T, build builder) {
 				got, ok := byNum.Get()
 				require.True(t, ok, "block %d in the newest cohort must survive PruneBefore(%d)", n, prune)
 				assertRoadBlocksEqual(t, blk, got)
-
-				byHash, err := db.ReadBlockByHash(last.qc.Header().Hash())
-				require.NoError(t, err)
-				bwn, ok := byHash.Get()
-				require.True(t, ok, "block %d must survive lookup by hash", n)
-				require.Equal(t, n, bwn.QC().Height())
 
 				qc, err := db.ReadQC(n)
 				require.NoError(t, err)
@@ -632,7 +622,7 @@ func TestRecoveredWatermarkTracksOldestBlock(t *testing.T) {
 	rng := utils.TestRng()
 	blocks := storageBlocks(rng, 4, 5)
 	dir := t.TempDir()
-	cfg := strandingConfig(t, dir, 8)
+	cfg := strandingConfig(t, dir, uint32(1+len(encodeBlock(blocks[0]).Aliases)))
 	store := openPersistedStore(t, cfg)
 	writeStorageBlocks(t, store, blocks)
 	writeStorageAppData(t, store, rng, blocks)
@@ -653,7 +643,7 @@ func TestReclaimsAcrossRestart(t *testing.T) {
 	rng := utils.TestRng()
 	blocks := storageBlocks(rng, 4, 5)
 	dir := t.TempDir()
-	cfg := strandingConfig(t, dir, 8)
+	cfg := strandingConfig(t, dir, uint32(1+len(encodeBlock(blocks[0]).Aliases)))
 	store := openPersistedStore(t, cfg)
 	writeStorageBlocks(t, store, blocks)
 	writeStorageAppData(t, store, rng, blocks)
@@ -681,11 +671,8 @@ func requireRetainedBlocks(t *testing.T, store *Store, blocks []*types.RoadBlock
 			require.ErrorIs(t, err, types.ErrPruned)
 			require.False(t, block.IsPresent())
 		}
-		byHash, err := store.ReadBlockByHash(wantBlock.Header().Hash())
-		require.NoError(t, err)
-		require.Equal(t, retained, byHash.IsPresent())
 		// Check LittDB itself: the typed read floor must not conceal stale primary or alias keys.
-		keys := []ledgerKey{(blockKey{Height: n}).encode(), (qcKey{Height: n}).encode(), (blockHashKey{Hash: wantBlock.Header().Hash()}).encode()}
+		keys := []ledgerKey{(blockKey{Height: n}).encode(), (qcKey{Height: n}).encode()}
 		for offset := range wantBlock.LaneBlocks() {
 			keys = append(keys, (laneBlockKey{Height: n, Offset: uint64(offset)}).encode())
 		}
@@ -702,7 +689,7 @@ func requireRetainedBlocks(t *testing.T, store *Store, blocks []*types.RoadBlock
 func TestPackedQCPruneRetainsWholeGroup(t *testing.T) {
 	rng := utils.TestRng()
 	blocks := storageBlocks(rng, 3, crashPerCohort)
-	cfg := strandingConfig(t, t.TempDir(), 8)
+	cfg := strandingConfig(t, t.TempDir(), uint32(1+len(encodeBlock(blocks[0]).Aliases)))
 	store := openPersistedStore(t, cfg)
 	writeStorageBlocks(t, store, blocks)
 	writeStorageAppData(t, store, rng, blocks)

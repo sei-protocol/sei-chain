@@ -21,7 +21,7 @@ const (
 
 type Config struct {
 	TxsPerBlock            int
-	ChainID                *big.Int
+	ChainID                abevm.ChainID
 	GasPrice               *big.Int
 	SenderBalance          *big.Int
 	TransferValue          *big.Int

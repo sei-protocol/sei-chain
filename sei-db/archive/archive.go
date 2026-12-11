@@ -73,7 +73,7 @@ type ExecutedBlock struct {
 	Number     abevm.EvmHeight
 	Hash       common.Hash
 	ParentHash common.Hash
-	UnixNano   uint64
+	UnixNano   abevm.EvmTimestamp
 	GasLimit   uint64
 	GasUsed    uint64
 	BaseFee    *big.Int

@@ -3,10 +3,9 @@ package evmonly_test
 import (
 	"fmt"
 	"math"
-	"math/big"
 	"testing"
 
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
@@ -45,7 +44,7 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				height := store.LatestVersion() + 1
 				hash := common.Hash{1}
 				ctx := t.Context()
-				require.NoError(t, store.SetReceipts(ctx, height, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
+				require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, height, uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
 					TxHashHex: hash.Hex(), BlockNumber: uint64(height), GasUsed: 21_000,
 				}}}))
 				published, err := head.Wait(t.Context(), func(latest abevm.EvmHeight) bool { return latest >= height })
@@ -55,7 +54,7 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, uint64(height), stored.BlockNumber)
 				require.Equal(t, uint64(21_000), stored.GasUsed)
-				require.NoError(t, store.SetReceipts(ctx, height+1, tmutils.None[*big.Int](), nil))
+				require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, height+1, uint256.Int{}, nil))
 				published, err = head.Wait(t.Context(), func(latest abevm.EvmHeight) bool { return latest >= height+1 })
 				require.NoError(t, err)
 				require.Equal(t, height+1, published)
@@ -91,10 +90,10 @@ func TestReceiptBlockPresence(t *testing.T) {
 				require.False(t, present.IsPresent())
 				ctx := t.Context()
 				hash := common.Hash{1}
-				require.NoError(t, store.SetReceipts(ctx, 5000, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
+				require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, 5000, uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
 					TxHashHex: hash.Hex(), BlockNumber: 5000,
 				}}}))
-				require.NoError(t, store.SetReceipts(ctx, 5001, tmutils.None[*big.Int](), nil))
+				require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, 5001, uint256.Int{}, nil))
 				require.NoError(t, store.Flush())
 				pinner, ok := store.(receiptdb.VersionPinner)
 				require.True(t, ok)
@@ -146,8 +145,8 @@ func TestReceiptBlockTxHashes(t *testing.T) {
 					}}
 				}
 				first, middle, last := record(0), record(1), record(2)
-				require.NoError(t, store.SetReceipts(ctx, 6, tmutils.None[*big.Int](), nil))
-				require.NoError(t, store.SetReceipts(ctx, 7, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{last, first, middle}))
+				require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, 6, uint256.Int{}, nil))
+				require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, 7, uint256.Int{}, []receipttypes.ReceiptRecord{last, first, middle}))
 				require.NoError(t, store.Flush())
 				for range 2 {
 					block, err := store.GetBlockTxHashes(7)
@@ -171,10 +170,10 @@ func TestReceiptStoreRejectsHeightBeyondInt64(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/async=%d", backend, async), func(t *testing.T) {
 				store := openTestReceiptStore(t, backend, async, t.TempDir())
 				defer func() { require.NoError(t, store.Close()) }()
-				require.Error(t, store.SetReceipts(t.Context(), abevm.EvmHeight(math.MaxInt64)+1, tmutils.None[*big.Int](), nil))
+				require.Error(t, receiptdb.SetBlockForTesting(t.Context(), store, abevm.EvmHeight(math.MaxInt64)+1, uint256.Int{}, nil))
 				require.NoError(t, store.Flush())
 				require.Zero(t, store.LatestVersion())
-				require.NoError(t, store.SetReceipts(t.Context(), 1, tmutils.None[*big.Int](), nil))
+				require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 1, uint256.Int{}, nil))
 				require.NoError(t, store.Flush())
 				require.Equal(t, abevm.EvmHeight(1), store.LatestVersion())
 			})

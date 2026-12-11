@@ -362,9 +362,9 @@ func newestAccountState(blocks []*pendingIndex, addr common.Address, prior *big.
 
 // sameBlockContext reports whether a and b give execution the same block constants.
 func sameBlockContext(a BlockContext, b BlockContext) bool {
-	return a.Number == b.Number && a.UnixNano == b.UnixNano && a.GasLimit == b.GasLimit &&
+	return a.RoadHeight == b.RoadHeight && a.Number == b.Number && a.UnixNano == b.UnixNano && a.GasLimit == b.GasLimit &&
 		a.Coinbase == b.Coinbase && a.ParentHash == b.ParentHash && a.BlockHash == b.BlockHash &&
-		a.PrevRandao == b.PrevRandao && sameOptionalBig(a.ChainID, b.ChainID) &&
+		a.PrevRandao == b.PrevRandao && a.ChainID == b.ChainID &&
 		a.BaseFee.Cmp(b.BaseFee) == 0 && sameOptionalBig(a.BlobBaseFee, b.BlobBaseFee)
 }
 

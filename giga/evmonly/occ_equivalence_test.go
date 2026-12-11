@@ -138,7 +138,7 @@ func (s *occScenario) genesis() *MemoryState {
 func (s *occScenario) block(t testing.TB, number abevm.EvmHeight) BlockRequest {
 	ctx := blockContext(s.chainID)
 	ctx.Number = number
-	ctx.UnixNano = uint64(number) * uint64(time.Second)
+	ctx.UnixNano = abevm.EvmTimestamp(number) * abevm.EvmTimestamp(time.Second)
 	// A long block needs more than the default limit to fit its transfers.
 	ctx.GasLimit = max(ctx.GasLimit, uint64(s.profile.blockTxs)*2*params.TxGas) //nolint:gosec // the block size is positive.
 	txs := make([]abevm.RawTx, 0, s.profile.blockTxs)

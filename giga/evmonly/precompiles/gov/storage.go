@@ -6,6 +6,8 @@ import (
 	"math"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -18,10 +20,10 @@ import (
 type proposal struct {
 	status          int32
 	isExpedited     bool
-	submitTime      uint64
-	depositEndTime  uint64
-	votingStartTime uint64
-	votingEndTime   uint64
+	submitTime      abevm.EvmTimestamp
+	depositEndTime  abevm.EvmTimestamp
+	votingStartTime abevm.EvmTimestamp
+	votingEndTime   abevm.EvmTimestamp
 	totalDeposit    *big.Int
 	tallyYes        *big.Int
 	tallyAbstain    *big.Int
@@ -106,10 +108,10 @@ func (s store) proposal(id uint64) (proposal, bool) {
 	return proposal{
 		status:          status,
 		isExpedited:     s.Bool(at(base, proposalIsExpedited), proposalIsExpedited.offset),
-		submitTime:      s.Uint64(at(base, proposalSubmitTime), proposalSubmitTime.offset),
-		depositEndTime:  s.Uint64(at(base, proposalDepositEndTime), proposalDepositEndTime.offset),
-		votingStartTime: s.Uint64(at(base, proposalVotingStartTime), proposalVotingStartTime.offset),
-		votingEndTime:   s.Uint64(at(base, proposalVotingEndTime), proposalVotingEndTime.offset),
+		submitTime:      abevm.EvmTimestamp(s.Uint64(at(base, proposalSubmitTime), proposalSubmitTime.offset)),
+		depositEndTime:  abevm.EvmTimestamp(s.Uint64(at(base, proposalDepositEndTime), proposalDepositEndTime.offset)),
+		votingStartTime: abevm.EvmTimestamp(s.Uint64(at(base, proposalVotingStartTime), proposalVotingStartTime.offset)),
+		votingEndTime:   abevm.EvmTimestamp(s.Uint64(at(base, proposalVotingEndTime), proposalVotingEndTime.offset)),
 		totalDeposit:    s.Uint256(at(base, proposalTotalDeposit)),
 		tallyYes:        s.Uint256(at(base, proposalTallyYes)),
 		tallyAbstain:    s.Uint256(at(base, proposalTallyAbstain)),
@@ -122,10 +124,10 @@ func (s store) setProposal(id uint64, p proposal) {
 	base := proposalBase(id)
 	s.SetInt32(at(base, proposalStatus), proposalStatus.offset, p.status)
 	s.SetBool(at(base, proposalIsExpedited), proposalIsExpedited.offset, p.isExpedited)
-	s.SetUint64(at(base, proposalSubmitTime), proposalSubmitTime.offset, p.submitTime)
-	s.SetUint64(at(base, proposalDepositEndTime), proposalDepositEndTime.offset, p.depositEndTime)
-	s.SetUint64(at(base, proposalVotingStartTime), proposalVotingStartTime.offset, p.votingStartTime)
-	s.SetUint64(at(base, proposalVotingEndTime), proposalVotingEndTime.offset, p.votingEndTime)
+	s.SetUint64(at(base, proposalSubmitTime), proposalSubmitTime.offset, uint64(p.submitTime))
+	s.SetUint64(at(base, proposalDepositEndTime), proposalDepositEndTime.offset, uint64(p.depositEndTime))
+	s.SetUint64(at(base, proposalVotingStartTime), proposalVotingStartTime.offset, uint64(p.votingStartTime))
+	s.SetUint64(at(base, proposalVotingEndTime), proposalVotingEndTime.offset, uint64(p.votingEndTime))
 	s.SetUint256(at(base, proposalTotalDeposit), p.totalDeposit)
 	s.SetUint256(at(base, proposalTallyYes), p.tallyYes)
 	s.SetUint256(at(base, proposalTallyAbstain), p.tallyAbstain)
@@ -248,9 +250,9 @@ func (s store) depositQueue() proposalQueue {
 }
 
 // queueKey orders a proposal queue by end time, then id.
-func queueKey(end, id uint64) common.Hash {
+func queueKey(end abevm.EvmTimestamp, id uint64) common.Hash {
 	var key common.Hash
-	binary.BigEndian.PutUint64(key[16:24], end)
+	binary.BigEndian.PutUint64(key[16:24], uint64(end))
 	binary.BigEndian.PutUint64(key[24:], id)
 	return key
 }
@@ -264,15 +266,15 @@ func (q proposalQueue) id(i uint64) uint64 {
 	return solstorage.MemberUint64(q.heap.At(i))
 }
 
-func (q proposalQueue) contains(id, end uint64) bool {
+func (q proposalQueue) contains(id uint64, end abevm.EvmTimestamp) bool {
 	return q.heap.Contains(queueKey(end, id))
 }
 
-func (q proposalQueue) add(id, end uint64) {
+func (q proposalQueue) add(id uint64, end abevm.EvmTimestamp) {
 	q.heap.Push(queueKey(end, id))
 }
 
-func (q proposalQueue) remove(id, end uint64) {
+func (q proposalQueue) remove(id uint64, end abevm.EvmTimestamp) {
 	q.heap.Remove(queueKey(end, id))
 }
 
@@ -283,12 +285,12 @@ func (q proposalQueue) popHead() {
 
 // due returns the id and end time of the queued proposal that ends first,
 // lowest id first, if it ends at or before now.
-func (q proposalQueue) due(now uint64) (id, end uint64, ok bool) {
+func (q proposalQueue) due(now abevm.EvmTimestamp) (id uint64, end abevm.EvmTimestamp, ok bool) {
 	if q.Len() == 0 {
 		return 0, 0, false
 	}
 	key := q.heap.At(0)
-	end = binary.BigEndian.Uint64(key[16:24])
+	end = abevm.EvmTimestamp(binary.BigEndian.Uint64(key[16:24]))
 	if end > now {
 		return 0, 0, false
 	}

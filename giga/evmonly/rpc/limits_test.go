@@ -27,7 +27,7 @@ import (
 // its ws:// URL.
 func serveWebsocket(t *testing.T, backend Backend, limits gigaconfig.RPCConfig) string {
 	t.Helper()
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(websocketHandler(handler))
@@ -192,7 +192,7 @@ func TestBatchLimits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := &testBackend{blockNumber: func() uint64 { return 42 }}
-			handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), tc.limits)
+			handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), tc.limits)
 			require.NoError(t, err)
 			t.Cleanup(handler.Stop)
 			server := httptest.NewServer(handler)
@@ -266,7 +266,7 @@ func TestRequestBodyLimit(t *testing.T) {
 				}
 				require.NoError(t, err)
 			} else {
-				handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+				handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
 				require.NoError(t, err)
 				t.Cleanup(handler.Stop)
 				server := httptest.NewServer(handler)

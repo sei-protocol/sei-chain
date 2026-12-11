@@ -113,7 +113,7 @@ func TestPrebuiltPooledRunPaysPoolMembers(t *testing.T) {
 		require.NoError(t, err)
 		pool[crypto.PubkeyToAddress(key.PublicKey)] = struct{}{}
 	}
-	signer := ethtypes.LatestSignerForChainID(cfg.chainID)
+	signer := ethtypes.LatestSignerForChainID(cfg.chainID.ToBig())
 	for _, block := range prebuilt {
 		for _, raw := range block.request.Txs {
 			var tx ethtypes.Transaction

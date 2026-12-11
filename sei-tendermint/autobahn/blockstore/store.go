@@ -3,7 +3,6 @@ package blockstore
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
 	"slices"
 	"sync/atomic"
@@ -27,7 +26,7 @@ const tableName = "blocks"
 var logger = seilog.NewLogger("tendermint", "autobahn", "blockstore")
 
 // Store is the durable backing store for the consensus state machine. It persists complete
-// CommitQC groups, indexed by RoadHeight and road block header hash, and execution records.
+// CommitQC groups indexed by RoadHeight, and execution records.
 // All methods are safe for concurrent use.
 //
 // Writes are visible immediately. Flush makes all previously completed writes
@@ -38,7 +37,7 @@ var logger = seilog.NewLogger("tendermint", "autobahn", "blockstore")
 // Each write stream must advance by one RoadHeight. At each road, WriteBlock must
 // precede WriteAppProposal, which must precede WriteAppQC. Rejected writes store
 // nothing. Reads below First return ErrPruned; absent records at or above First
-// return None. Hash lookups return None for unknown or pruned SuperBlocks.
+// return None.
 type Store struct {
 	status utils.Watch[*storeStatus]
 	first  atomic.Uint64
@@ -488,31 +487,6 @@ func (s *Store) ReadBlock(n types.RoadHeight) (utils.Option[*types.RoadBlock], e
 	block, err := DecodeBlock(value)
 	if err != nil {
 		return utils.None[*types.RoadBlock](), fmt.Errorf("DecodeBlock(): %w", err)
-	}
-	return utils.Some(block), nil
-}
-
-func (s *Store) ReadBlockByHash(hash types.RoadBlockHeaderHash) (utils.Option[*types.RoadBlock], error) {
-	value, exists, err := s.getRecord((blockHashKey{Hash: hash}).encode())
-	if err != nil {
-		return utils.None[*types.RoadBlock](), fmt.Errorf("s.getRecord(): %w", err)
-	}
-	if !exists {
-		return utils.None[*types.RoadBlock](), nil
-	}
-	// Pruned hash lookups do not decode values that are no longer served.
-	if len(value) >= 8 && types.RoadHeight(binary.BigEndian.Uint64(value)) < s.First() {
-		return utils.None[*types.RoadBlock](), nil
-	}
-	block, err := DecodeBlock(value)
-	if err != nil {
-		return utils.None[*types.RoadBlock](), fmt.Errorf("DecodeBlock(): %w", err)
-	}
-	if block.QC().Height() < s.First() {
-		return utils.None[*types.RoadBlock](), nil
-	}
-	if block.Header().Hash() != hash {
-		return utils.None[*types.RoadBlock](), types.ErrQCBlocksMismatch
 	}
 	return utils.Some(block), nil
 }

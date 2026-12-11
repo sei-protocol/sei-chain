@@ -25,7 +25,6 @@ var (
 	kindBlock     = kinds.register(0)
 	kindAppQC     = kinds.register(1)
 	kindLaneBlock = kinds.register(2)
-	kindBlockHash = kinds.register(3)
 	kindAppProp   = kinds.register(4)
 	kindQC        = kinds.register(5)
 )

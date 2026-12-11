@@ -35,19 +35,14 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	const index = 99
 	store := &countingReceiptStore{GigaReceiptStore: evmonly.NewMemoryReceiptStore()}
-	require.NoError(t, store.SetReceipts(t.Context(), 0, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
 			BlockNumber: 9, TransactionIndex: index, CumulativeGasUsed: 42_000,
 			Status: uint32(ethtypes.ReceiptStatusFailed), VmError: "nonce too low",
 		},
 	}}))
 	blockHash := common.HexToHash("0x9")
-	block := &abevm.EvmBlock{
-		Hash:      blockHash,
-		Height:    9,
-		Timestamp: time.Unix(1_700_000_000, 0),
-		Txs:       make([]abevm.RawTx, index+1),
-	}
+	block := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 9, Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))}, Hash: blockHash, Txs: make([]abevm.RawTx, index+1)}
 
 	for i := range block.Txs {
 		block.Txs[i] = raw
@@ -56,7 +51,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 		return block, nil
 	})
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
-	txs := &txAPI{backend: backend, store: store}
+	txs := &txAPI{backend: backend, store: fixtureStore(backend, store)}
 	gotReceipt, err := txs.GetTransactionReceipt(t.Context(), tx.Hash())
 	require.NoError(t, err)
 	require.Equal(t, 1, store.reads)
@@ -71,7 +66,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	require.Equal(t, hexutil.Uint64(index), *gotTx.TransactionIndex)
 
 	store.reads = 0
-	gotBlock, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), 9, false)
+	gotBlock, err := (&blockAPI{backend: backend, store: fixtureStore(backend, store)}).GetBlockByNumber(t.Context(), 9, false)
 	require.NoError(t, err)
 	// Block gas comes from the stored block stats, which count the stale
 	// transaction's zero gas rather than its cumulative total.
@@ -79,7 +74,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	require.Len(t, gotBlock["transactions"], index+1)
 	require.Equal(t, hexutil.Uint64(0), gotBlock["gasUsed"])
 
-	fullBlock, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), 9, true)
+	fullBlock, err := (&blockAPI{backend: backend, store: fixtureStore(backend, store)}).GetBlockByNumber(t.Context(), 9, true)
 	require.NoError(t, err)
 	transactions := fullBlock["transactions"].([]any)
 	require.Len(t, transactions, index+1)
@@ -97,7 +92,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	memory := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, memory.SetReceipts(t.Context(), 0, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), memory, []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
 			BlockNumber: 9, TransactionIndex: 0, GasUsed: 21_000, CumulativeGasUsed: 21_000, EffectiveGasPrice: 7,
 		},
@@ -106,12 +101,7 @@ func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
 	// Block 10 replays the transaction twice and has no receipts of its own.
 	require.NoError(t, memory.SetLatestVersion(10))
 	store := &statslessCountingStore{GigaReceiptStore: memory}
-	block := &abevm.EvmBlock{
-		Hash:      common.HexToHash("0xa"),
-		Height:    10,
-		Timestamp: time.Unix(1_700_000_000, 0),
-		Txs:       []abevm.RawTx{raw, raw},
-	}
+	block := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 10, Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))}, Hash: common.HexToHash("0xa"), Txs: []abevm.RawTx{raw, raw}}
 
 	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil

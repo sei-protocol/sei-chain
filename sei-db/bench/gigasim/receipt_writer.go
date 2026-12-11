@@ -3,7 +3,8 @@ package gigasim
 import (
 	"context"
 	"fmt"
-	"math/big"
+
+	"github.com/holiman/uint256"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -40,7 +41,7 @@ func (w *receiptWriter) writeBlock(number int64, records []receipttypes.ReceiptR
 	if !ok {
 		return fmt.Errorf("receipt block height must not be negative: %d", number)
 	}
-	if err := w.store.SetReceipts(context.Background(), height, tmutils.None[*big.Int](), records); err != nil {
+	if err := receiptdb.SetBlockForTesting(context.Background(), w.store, height, uint256.Int{}, records); err != nil {
 		return fmt.Errorf("failed to write the receipts for block %d: %w", number, err)
 	}
 	w.metrics.ReportReceiptsWritten(int64(len(records)))

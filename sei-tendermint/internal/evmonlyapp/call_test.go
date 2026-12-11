@@ -18,7 +18,6 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -95,7 +94,7 @@ func TestEVMOnlyApplicationEvmCallReadsCommittedContractCode(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{deployRaw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 
 	result, err := evmApp.EvmCall(t.Context(), callMessage(sender, &contractAddr), abevm.CallOverrides{})
@@ -118,7 +117,7 @@ func TestEVMOnlyApplicationEvmCallDoesNotMutateCommittedState(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{deployRaw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 
 	before := evmApp.storage.StateDB().OpenView()
@@ -144,7 +143,7 @@ func TestEVMOnlyApplicationEvmCallAfterFinalization(t *testing.T) {
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{deploy})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 
 	result, err := evmApp.EvmCall(t.Context(), callMessage(sender, &contract), abevm.CallOverrides{})
@@ -195,7 +194,7 @@ func TestEVMOnlyApplicationExecutesAgainstAPastBlock(t *testing.T) {
 
 	for _, tc := range []struct {
 		name       string
-		header     abevm.BlockRef
+		header     abevm.EvmBlockHeader
 		wantReturn []byte
 		wantCode   bool
 	}{
@@ -355,14 +354,14 @@ func TestEVMOnlyApplicationDerivesPrevRandaoFromTheFullBlockTime(t *testing.T) {
 	app := newUndoLogEVMOnlyTestApp(t)
 	deployRaw, sender, recorder := signedEVMOnlyCreateTx(t, evmOnlyTestChainID, prevRandaoRecorderInitCode(), 300_000)
 	first := evmOnlyTestBlock(app, 1, deployRaw)
-	first.Time = time.Unix(1_700_000_001, 250_000_000)
+	first.Time = utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 250_000_000)))
 	second := evmOnlyTestBlock(app, 2)
-	second.Time = time.Unix(1_700_000_001, 750_000_000)
+	second.Time = utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 750_000_000)))
 	finalizeEVMOnlyTestBlock(t, app, first)
 	finalizeEVMOnlyTestBlock(t, app, second)
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
-	firstPrevRandao := evmonly.PrevRandao(first.Time)
-	secondPrevRandao := evmonly.PrevRandao(second.Time)
+	firstPrevRandao := (abevm.EvmBlockHeader{Timestamp: first.Time}).PrevRandao()
+	secondPrevRandao := (abevm.EvmBlockHeader{Timestamp: second.Time}).PrevRandao()
 	require.NotEqual(t, firstPrevRandao, secondPrevRandao, "blocks in the same second must differ")
 	checker := common.HexToAddress("0x2000000000000000000000000000000000000002")
 
@@ -385,12 +384,7 @@ func TestEVMOnlyApplicationDerivesPrevRandaoFromTheFullBlockTime(t *testing.T) {
 
 	t.Run("past block", func(t *testing.T) {
 		// The reference the RPC builds for the first block, carrying its base fee and PREVRANDAO.
-		block := abevm.BlockRef{
-			Height:     1,
-			Timestamp:  first.Time,
-			BaseFee:    utils.Some(big.NewInt(evmOnlyGenesisMinFeePerGas)),
-			PrevRandao: firstPrevRandao,
-		}
+		block := abevm.EvmBlockHeader{GasLimit: 30_000_000, Height: 1, Timestamp: first.Time, BaseFee: *uint256.NewInt(evmOnlyGenesisMinFeePerGas)}
 		result, err := app.EvmCallAt(t.Context(), callMessage(sender, &recorder), block, abevm.CallOverrides{})
 		require.NoError(t, err)
 		require.NoError(t, result.Err)

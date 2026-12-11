@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
@@ -51,7 +51,7 @@ type readOnlyReceiptStore struct {
 	*evmonly.MemoryReceiptStore
 }
 
-func (*readOnlyReceiptStore) SetReceipts(context.Context, abevm.EvmHeight, tmutils.Option[*big.Int], []receipttypes.ReceiptRecord) error {
+func (*readOnlyReceiptStore) SetBlock(context.Context, receiptdb.BlockMetadata, []receipttypes.ReceiptRecord) error {
 	return nil
 }
 
@@ -143,7 +143,7 @@ func TestTransferWorkloadOCCScenarios(t *testing.T) {
 			request, err := workload.BuildBlock(t.Context(), 1)
 			require.NoError(t, err)
 
-			signer := ethtypes.LatestSignerForChainID(cfg.chainID)
+			signer := ethtypes.LatestSignerForChainID(cfg.chainID.ToBig())
 			senders := make([]common.Address, len(request.Txs))
 			recipients := make([]common.Address, len(request.Txs))
 			for i, raw := range request.Txs {
@@ -394,7 +394,7 @@ func TestSameSenderIsRejectedWithAnAccountPool(t *testing.T) {
 func TestDefaultChainIDIsLocal(t *testing.T) {
 	cfg, err := parseConfig([]string{"--blocks=1"})
 	require.NoError(t, err)
-	require.Equal(t, "1337", cfg.chainID.String())
+	require.Equal(t, "1337", cfg.chainID.ToBig().String())
 }
 
 func TestStorageDirFlag(t *testing.T) {

@@ -161,6 +161,10 @@ func (e *Executor) initApp(ctx context.Context) (atypes.RoadHeight, error) {
 func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (atypes.ExecutedBlock, error) {
 	app := e.cfg.App
 	header := b.Header()
+	timestamp, err := abevm.EvmTimestampFromTime(header.Timestamp())
+	if err != nil {
+		return atypes.ExecutedBlock{}, fmt.Errorf("invalid road block timestamp: %w", err)
+	}
 	blockTxs := b.Txs()
 	raw := make([]abevm.RawTx, len(blockTxs))
 	for i, tx := range blockTxs {
@@ -177,7 +181,7 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (atype
 		// The road block hash identifies the block before execution and is fed as the block hash to EVM contracts.
 		Hash:   common.Hash(header.Hash()),
 		Height: header.Height(),
-		Time:   header.Timestamp(),
+		Time:   timestamp,
 	})
 	if err != nil {
 		return atypes.ExecutedBlock{}, fmt.Errorf("app.FinalizeBlock(): %w", err)

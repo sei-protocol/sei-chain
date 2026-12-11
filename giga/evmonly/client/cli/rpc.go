@@ -21,6 +21,7 @@ import (
 
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client/flags"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // defaultGasAdjustment scales a gas estimate when --gas-adjustment is not set.
@@ -133,7 +134,7 @@ type txOpts struct {
 // unsignedTx is a legacy transaction ready to sign, with its sender and chain.
 type unsignedTx struct {
 	from    common.Address
-	chainID *big.Int
+	chainID abevm.ChainID
 	tx      *ethtypes.LegacyTx
 }
 
@@ -141,7 +142,11 @@ type unsignedTx struct {
 // and value, with its nonce, gas and gas price filled from the node where o
 // leaves them unset.
 func (c *evmClient) prepare(ctx context.Context, from, to common.Address, value *big.Int, data []byte, o txOpts) (unsignedTx, error) {
-	chainID, err := c.ec.ChainID(ctx)
+	id, err := c.ec.ChainID(ctx)
+	if err != nil {
+		return unsignedTx{}, fmt.Errorf("chain id: %w", err)
+	}
+	chainID, err := abevm.ChainIDFromBig(id)
 	if err != nil {
 		return unsignedTx{}, fmt.Errorf("chain id: %w", err)
 	}
@@ -178,18 +183,18 @@ func (u unsignedTx) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		From     common.Address `json:"from"`
 		To       common.Address `json:"to"`
-		ChainID  *hexutil.Big   `json:"chainId"`
+		ChainID  hexutil.Uint64 `json:"chainId"`
 		Nonce    hexutil.Uint64 `json:"nonce"`
 		Gas      hexutil.Uint64 `json:"gas"`
 		GasPrice *hexutil.Big   `json:"gasPrice"`
 		Value    *hexutil.Big   `json:"value"`
 		Input    hexutil.Bytes  `json:"input"`
-	}{u.from, *u.tx.To, (*hexutil.Big)(u.chainID), hexutil.Uint64(u.tx.Nonce), hexutil.Uint64(u.tx.Gas), (*hexutil.Big)(u.tx.GasPrice), (*hexutil.Big)(u.tx.Value), u.tx.Data})
+	}{u.from, *u.tx.To, hexutil.Uint64(u.chainID), hexutil.Uint64(u.tx.Nonce), hexutil.Uint64(u.tx.Gas), (*hexutil.Big)(u.tx.GasPrice), (*hexutil.Big)(u.tx.Value), u.tx.Data})
 }
 
 // sign signs u with key.
 func (u unsignedTx) sign(key *ecdsa.PrivateKey) (*ethtypes.Transaction, error) {
-	return ethtypes.SignNewTx(key, ethtypes.LatestSignerForChainID(u.chainID), u.tx)
+	return ethtypes.SignNewTx(key, ethtypes.LatestSignerForChainID(u.chainID.ToBig()), u.tx)
 }
 
 // broadcast sends tx and waits for its receipt.

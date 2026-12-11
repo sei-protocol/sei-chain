@@ -35,14 +35,6 @@ func TestKeyRoundTrip(t *testing.T) {
 			require.Equal(t, lane, gotLane)
 		}
 	}
-	var hash types.RoadBlockHeaderHash
-	for i := range hash {
-		hash[i] = byte(i)
-	}
-	key := blockHashKey{Hash: hash}
-	got, err := parseTestKey(t, key.encode()).decodeBlockHash()
-	require.NoError(t, err)
-	require.Equal(t, key, got)
 }
 
 func TestKeyBigEndianOrdering(t *testing.T) {
@@ -55,10 +47,6 @@ func TestKeyBigEndianOrdering(t *testing.T) {
 }
 
 func TestKeyLayouts(t *testing.T) {
-	var hash types.RoadBlockHeaderHash
-	for i := range hash {
-		hash[i] = byte(i)
-	}
 	cases := []struct {
 		key  ledgerKey
 		want []byte
@@ -66,7 +54,6 @@ func TestKeyLayouts(t *testing.T) {
 		{(blockKey{Height: 42}).encode(), binary.BigEndian.AppendUint64([]byte{0}, 42)},
 		{(appQCKey{Height: 42}).encode(), binary.BigEndian.AppendUint64([]byte{1}, 42)},
 		{(laneBlockKey{Height: 42, Offset: 7}).encode(), binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64([]byte{2}, 42), 7)},
-		{(blockHashKey{Hash: hash}).encode(), append([]byte{3}, hash[:]...)},
 		{(appProposalKey{Height: 42}).encode(), binary.BigEndian.AppendUint64([]byte{4}, 42)},
 		{(qcKey{Height: 42}).encode(), binary.BigEndian.AppendUint64([]byte{5}, 42)},
 	}
@@ -85,7 +72,6 @@ func TestKeyDecodersRejectInvalidKeys(t *testing.T) {
 		{(appQCKey{}).encode(), func(k ledgerKey) error { _, err := k.decodeAppQC(); return err }},
 		{(appProposalKey{}).encode(), func(k ledgerKey) error { _, err := k.decodeAppProposal(); return err }},
 		{(laneBlockKey{}).encode(), func(k ledgerKey) error { _, err := k.decodeLaneBlock(); return err }},
-		{(blockHashKey{}).encode(), func(k ledgerKey) error { _, err := k.decodeBlockHash(); return err }},
 	}
 	for i, tc := range cases {
 		for j, other := range cases {

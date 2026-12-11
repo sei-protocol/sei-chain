@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -16,54 +18,8 @@ import (
 
 // traceTestHeader returns the reference the RPC builds for a test block at height, with parentHash
 // the hash of the block before it.
-func traceTestHeader(height int64, parentHash common.Hash) abevm.BlockRef {
-	return abevm.BlockRef{
-		Height:     abevm.EvmHeight(height),
-		Timestamp:  evmOnlyTestBlockTime(height),
-		ParentHash: parentHash,
-		BaseFee:    utils.Some(big.NewInt(evmOnlyGenesisMinFeePerGas)),
-		PrevRandao: evmonly.PrevRandao(evmOnlyTestBlockTime(height)),
-	}
-}
-
-func TestEVMOnlyApplicationRequiresHistoricalBaseFee(t *testing.T) {
-	app := newUndoLogEVMOnlyTestApp(t)
-	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
-	block := traceTestHeader(1, common.Hash{})
-	block.BaseFee = utils.None[*big.Int]()
-	recipient := common.Address{1}
-	msg := callMessage(common.Address{}, &recipient)
-
-	for name, query := range map[string]func() error{
-		"block context": func() error {
-			_, err := app.EvmBlockContext(block, nil)
-			return err
-		},
-		"transaction prefix": func() error {
-			_, err := app.EvmStateBeforeTx(t.Context(), block, nil)
-			return err
-		},
-		"call": func() error {
-			_, err := app.EvmCallAt(t.Context(), msg, block, abevm.CallOverrides{})
-			return err
-		},
-		"gas estimate": func() error {
-			_, _, err := app.EvmEstimateGasAt(t.Context(), msg, msg.GasLimit, block, abevm.CallOverrides{})
-			return err
-		},
-		"gas estimate after calls": func() error {
-			_, _, err := app.EvmEstimateGasAfterCallsAt(t.Context(), nil, msg, msg.GasLimit, block, abevm.CallOverrides{})
-			return err
-		},
-		"access list": func() error {
-			_, _, err := app.EvmCreateAccessListAt(t.Context(), msg, block)
-			return err
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			require.ErrorIs(t, query(), abevm.ErrMissingBaseFee)
-		})
-	}
+func traceTestHeader(height int64, parentHash common.Hash) abevm.EvmBlockHeader {
+	return abevm.EvmBlockHeader{GasLimit: 30_000_000, Height: abevm.EvmHeight(height), Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(evmOnlyTestBlockTime(height))), ParentHash: parentHash, BaseFee: *uint256.NewInt(evmOnlyGenesisMinFeePerGas)}
 }
 
 // oneEVMOnlyTestTx returns a funded transfer, so the block holding it changes EVM state.
@@ -136,6 +92,7 @@ func TestEVMOnlyApplicationRebuildsABlockContext(t *testing.T) {
 	first := evmOnlyTestBlock(app, 1, oneEVMOnlyTestTx(t))
 	finalizeEVMOnlyTestBlock(t, app, first)
 	header := traceTestHeader(2, first.Hash)
+	header.GasLimit = 15_000_000
 	parent, err := app.EvmStateAt(t.Context(), utils.Some(abevm.EvmHeight(1)))
 	require.NoError(t, err)
 	defer parent.Close()
@@ -144,12 +101,12 @@ func TestEVMOnlyApplicationRebuildsABlockContext(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), got.BlockNumber.Uint64())
-	require.Equal(t, uint64(header.Timestamp.Unix()), got.Time)
-	require.Equal(t, uint64(header.Timestamp.UnixNano()), got.SeiTimeNano)
-	require.Equal(t, uint64(30_000_000), got.GasLimit)
+	require.Equal(t, header.Timestamp.Unix(), got.Time)
+	require.Equal(t, header.Timestamp.UnixNano(), got.SeiTimeNano)
+	require.Equal(t, header.GasLimit, got.GasLimit)
 	require.Equal(t, evmonly.FeeCollectorAddress, got.Coinbase)
-	require.Equal(t, header.BaseFee.OrPanic("base fee"), got.BaseFee)
-	require.Equal(t, header.PrevRandao, *got.Random)
+	require.Equal(t, header.BaseFee.ToBig(), got.BaseFee)
+	require.Equal(t, header.PrevRandao(), *got.Random)
 	require.Equal(t, first.Hash, got.GetHash(1))
 	require.Equal(t, common.Hash{}, got.GetHash(0))
 }

@@ -3,13 +3,13 @@ package littidx_test
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	"github.com/ethereum/go-ethereum/common"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -27,7 +27,7 @@ import (
 )
 
 // TestLittIdxSynchronousWriteBuffer pins the AsyncWriteBuffer <= 0 case: the write is applied on the
-// caller, so the block is queryable the moment SetReceipts returns.
+// caller, so the block is queryable the moment SetBlock returns.
 func TestLittIdxSynchronousWriteBuffer(t *testing.T) {
 	ctx := t.Context()
 	cfg := dbconfig.DefaultReceiptStoreConfig()
@@ -41,7 +41,7 @@ func TestLittIdxSynchronousWriteBuffer(t *testing.T) {
 
 	addr := common.HexToAddress("0xabc")
 	record := litReceipt(1, 0, addr, common.HexToHash("0xdead"))
-	require.NoError(t, store.SetReceipts(ctx, 1, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{record}))
+	require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, 1, uint256.Int{}, []receipttypes.ReceiptRecord{record}))
 
 	require.Equal(t, abevm.EvmHeight(1), store.LatestVersion())
 	got, err := store.GetReceipt(ctx, record.TxHash)
@@ -50,7 +50,7 @@ func TestLittIdxSynchronousWriteBuffer(t *testing.T) {
 }
 
 // setupLittIdxSync is setupLittIdx with the write buffer off, so a write is applied on the caller
-// and a refusal comes back from SetReceipts rather than latching for the next one.
+// and a refusal comes back from SetBlock rather than latching for the next one.
 func setupLittIdxSync(t *testing.T) (receiptdb.GigaReceiptStore, context.Context) {
 	t.Helper()
 	ctx := t.Context()
@@ -72,9 +72,9 @@ func TestLittIdxRefusesSkippedBlock(t *testing.T) {
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdead")
 
-	require.NoError(t, store.SetReceipts(ctx, 1, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{litReceipt(1, 0, addr, topic)}))
+	require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, 1, uint256.Int{}, []receipttypes.ReceiptRecord{litReceipt(1, 0, addr, topic)}))
 
-	err := store.SetReceipts(ctx, 3, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{litReceipt(3, 0, addr, topic)})
+	err := receiptdb.SetBlockForTesting(ctx, store, 3, uint256.Int{}, []receipttypes.ReceiptRecord{litReceipt(3, 0, addr, topic)})
 	require.ErrorContains(t, err, "skips block 2")
 	require.Equal(t, abevm.EvmHeight(1), store.LatestVersion(), "a refused write must not move the head")
 }
@@ -85,20 +85,20 @@ func TestLittIdxFirstWriteMayStartAboveGenesis(t *testing.T) {
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdead")
 
-	require.NoError(t, store.SetReceipts(ctx, 5000, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{litReceipt(5000, 0, addr, topic)}))
+	require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, 5000, uint256.Int{}, []receipttypes.ReceiptRecord{litReceipt(5000, 0, addr, topic)}))
 	require.Equal(t, abevm.EvmHeight(5000), store.LatestVersion())
 }
 
-// A block's receipts must arrive in one SetReceipts call. A second write of the block is refused, and the
+// A block's receipts must arrive in one SetBlock call. A second write of the block is refused, and the
 // first write's receipts, hashes and stats stay as they were.
 func TestLittIdxRefusesASecondWriteOfABlock(t *testing.T) {
 	store, ctx := setupLittIdxSync(t)
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdead")
 	first := litReceipt(1, 0, addr, topic)
-	require.NoError(t, store.SetReceipts(ctx, 1, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{first}))
+	require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, 1, uint256.Int{}, []receipttypes.ReceiptRecord{first}))
 
-	err := store.SetReceipts(ctx, 1, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{litReceipt(1, 1, addr, topic)})
+	err := receiptdb.SetBlockForTesting(ctx, store, 1, uint256.Int{}, []receipttypes.ReceiptRecord{litReceipt(1, 1, addr, topic)})
 	require.ErrorContains(t, err, "receipt block 1 was already written")
 	require.Equal(t, abevm.EvmHeight(1), store.LatestVersion())
 
@@ -135,7 +135,7 @@ func TestLittIdxWriteBufferBoundsLag(t *testing.T) {
 	for block := uint64(1); block <= blocks; block++ {
 		record := litReceipt(block, 0, addr, common.HexToHash("0xdead"))
 		height := int64(block) //nolint:gosec // small test heights
-		require.NoError(t, store.SetReceipts(ctx, abevm.EvmHeight(height), tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{record}))
+		require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, abevm.EvmHeight(height), uint256.Int{}, []receipttypes.ReceiptRecord{record}))
 		// One queued block, the one being staged and the one whose index commit is in flight is as far
 		// as the store may trail.
 		require.GreaterOrEqual(t, store.LatestVersion()+3, abevm.EvmHeight(block)) //nolint:gosec // small test heights
@@ -161,7 +161,7 @@ func TestLittIdxPipelinedIndexCommitsKeepEveryBlock(t *testing.T) {
 	const blocks = 40
 	for block := uint64(1); block <= blocks; block++ {
 		height := int64(block) //nolint:gosec // small test heights
-		require.NoError(t, store.SetReceipts(ctx, abevm.EvmHeight(height), tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{litReceipt(block, 0, addr, topic)}))
+		require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, abevm.EvmHeight(height), uint256.Int{}, []receipttypes.ReceiptRecord{litReceipt(block, 0, addr, topic)}))
 	}
 	require.Eventually(t, func() bool { return store.LatestVersion() == blocks },
 		5*time.Second, time.Millisecond)
@@ -230,7 +230,7 @@ func writeLitBlock(
 ) {
 	t.Helper()
 	height := int64(block) //nolint:gosec // small test heights
-	require.NoError(t, store.SetReceipts(ctx, abevm.EvmHeight(height), tmutils.None[*big.Int](), records))
+	require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, abevm.EvmHeight(height), uint256.Int{}, records))
 	if len(records) == 0 {
 		return
 	}
@@ -580,7 +580,7 @@ func TestLittIdxRefusesABlockThatRepeatsATxHash(t *testing.T) {
 	repeat.TxHash = first.TxHash
 	repeat.Receipt.TxHashHex = first.TxHash.Hex()
 
-	err := store.SetReceipts(ctx, 1, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{first, repeat})
-	require.ErrorContains(t, err, "duplicate key")
+	err := receiptdb.SetBlockForTesting(ctx, store, 1, uint256.Int{}, []receipttypes.ReceiptRecord{first, repeat})
+	require.ErrorContains(t, err, "duplicate transaction hash")
 	require.Equal(t, abevm.EvmHeight(0), store.LatestVersion())
 }

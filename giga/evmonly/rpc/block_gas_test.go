@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
@@ -52,18 +53,16 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 					TxHashHex: tx2.Hash().Hex(), BlockNumber: tc.lastHeight, TransactionIndex: 1, GasUsed: 22_500, CumulativeGasUsed: 43_500,
 				}})
 			}
-			require.NoError(t, store.SetReceipts(t.Context(), 9, utils.None[*big.Int](), records))
+			require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, records))
+			if store.LatestVersion() < 9 {
+				require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 9, uint256.Int{}, nil))
+			}
 			trailing := raw2
 			if tc.replayFirst {
 				trailing = raw1
 			}
 			blockHash := common.HexToHash("0x9")
-			block := &abevm.EvmBlock{
-				Hash:      blockHash,
-				Height:    9,
-				Timestamp: time.Unix(1_700_000_000, 0),
-				Txs:       []abevm.RawTx{raw1, raw2, trailing},
-			}
+			block := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 9, Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))}, Hash: blockHash, Txs: []abevm.RawTx{raw1, raw2, trailing}}
 
 			backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 				return block, nil
@@ -74,7 +73,7 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 			backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
 			// Stored block stats and recomputation from block receipts must agree.
 			for _, gasStore := range []receiptdb.GigaReceiptStore{store, &statslessCountingStore{GigaReceiptStore: store}} {
-				blocks := &blockAPI{backend: backend, store: gasStore}
+				blocks := &blockAPI{backend: backend, store: fixtureStore(backend, gasStore)}
 				for _, fullTx := range []bool{false, true} {
 					byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
 					require.NoError(t, err)
@@ -103,18 +102,14 @@ func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
 			return utils.None[[]receipttypes.ReceiptRecord](), readErr
 		},
 	}
-	block := &abevm.EvmBlock{
-		Height:    9,
-		Timestamp: time.Unix(1_700_000_000, 0),
-		Txs:       []abevm.RawTx{raw, trailing},
-	}
+	block := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 9, Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))}, Txs: []abevm.RawTx{raw, trailing}}
 
 	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
 	})
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
 	for _, fullTx := range []bool{false, true} {
-		_, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), 9, fullTx)
+		_, err := (&blockAPI{backend: backend, store: fixtureStore(backend, store)}).GetBlockByNumber(t.Context(), 9, fullTx)
 		require.ErrorIs(t, err, readErr)
 	}
 }
@@ -134,11 +129,7 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			require.NoError(t, memory.SetEarliestVersion(tc.earliest))
 			store := &countingReceiptStore{GigaReceiptStore: memory}
 			_, raw := testSignedTransaction(t)
-			block := &abevm.EvmBlock{
-				Height:    9,
-				Timestamp: time.Unix(1_700_000_000, 0),
-				Txs:       make([]abevm.RawTx, 100),
-			}
+			block := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 9, Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))}, Txs: make([]abevm.RawTx, 100)}
 
 			for i := range block.Txs {
 				block.Txs[i] = raw
@@ -146,10 +137,15 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 				return block, nil
 			})
+			backend.blockNumber = func() uint64 { return uint64(tc.latest) }
 			backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
-			got, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), 9, false)
-			require.NoError(t, err)
-			require.Equal(t, hexutil.Uint64(0), got["gasUsed"])
+			got, err := (&blockAPI{backend: backend, store: fixtureStore(backend, store)}).GetBlockByNumber(t.Context(), 9, false)
+			if tc.earliest > 9 {
+				require.ErrorIs(t, err, abevm.ErrPruned)
+			} else {
+				require.NoError(t, err)
+				require.Nil(t, got)
+			}
 			require.Zero(t, store.reads)
 			// Gas lookup also skips decoding transactions for unavailable heights.
 			block.Txs[99] = abevm.RawTx("invalid transaction")

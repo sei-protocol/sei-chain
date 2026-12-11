@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 
@@ -58,7 +60,7 @@ var (
 // rate was last set.
 type commission struct {
 	rate, maxRate, maxChangeRate *big.Int
-	updateTime                   uint64
+	updateTime                   abevm.EvmTimestamp
 }
 
 // createValidatorArgs are a createValidator call's operator, value and
@@ -329,9 +331,9 @@ func checkCommissionRates(c commission) error {
 // checkNewRate fails when c's rate may not become rate at now, as x/staking's
 // ValidateNewRate checks: within a day of the last change, above the max rate,
 // or rising by more than the max change rate.
-func (c commission) checkNewRate(rate *big.Int, now uint64) error {
+func (c commission) checkNewRate(rate *big.Int, now abevm.EvmTimestamp) error {
 	switch {
-	case now < c.updateTime || now-c.updateTime < commissionUpdatePeriod:
+	case now < c.updateTime || uint64(now-c.updateTime) < commissionUpdatePeriod:
 		return errCommissionUpdateTime
 	case rate.Cmp(c.maxRate) > 0:
 		return fmt.Errorf("%w: %s, max %s", errCommissionGTMaxRate, rate, c.maxRate)
@@ -406,7 +408,7 @@ func (s store) commission(op common.Address) commission {
 		rate:          s.Uint256(at(base, validatorCommissionRate)),
 		maxRate:       s.Uint256(at(base, validatorCommissionMaxRate)),
 		maxChangeRate: s.Uint256(at(base, validatorCommissionMaxChange)),
-		updateTime:    s.Uint64(at(base, validatorCommissionUpdate), validatorCommissionUpdate.offset),
+		updateTime:    abevm.EvmTimestamp(s.Uint64(at(base, validatorCommissionUpdate), validatorCommissionUpdate.offset)),
 	}
 }
 
@@ -415,5 +417,5 @@ func (s store) setCommission(op common.Address, c commission) {
 	s.SetUint256(at(base, validatorCommissionRate), c.rate)
 	s.SetUint256(at(base, validatorCommissionMaxRate), c.maxRate)
 	s.SetUint256(at(base, validatorCommissionMaxChange), c.maxChangeRate)
-	s.SetUint64(at(base, validatorCommissionUpdate), validatorCommissionUpdate.offset, c.updateTime)
+	s.SetUint64(at(base, validatorCommissionUpdate), validatorCommissionUpdate.offset, uint64(c.updateTime))
 }

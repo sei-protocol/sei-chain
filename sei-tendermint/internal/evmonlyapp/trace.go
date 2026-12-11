@@ -19,15 +19,12 @@ var errTraceGenesis = errors.New("block 0 has no parent state to trace against")
 
 // EvmBlockContext returns the EVM execution context of block, with BLOCKHASH reading earlier blocks'
 // hashes from state.
-func (a *evmOnlyApplication) EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
+func (a *evmOnlyApplication) EvmBlockContext(block abevm.EvmBlockHeader, state vm.StateDB) (vm.BlockContext, error) {
 	number, err := blockNumber(block)
 	if err != nil {
 		return vm.BlockContext{}, err
 	}
-	blockCtx, err := a.traceBlockContext(number, block)
-	if err != nil {
-		return vm.BlockContext{}, err
-	}
+	blockCtx := a.traceBlockContext(number, block)
 	return evmonly.EVMBlockContext(blockCtx, state), nil
 }
 
@@ -41,7 +38,7 @@ func (a *evmOnlyApplication) EvmStateAt(ctx context.Context, height utils.Option
 
 // EvmStateBeforeTx returns the state before transaction len(txs) in block, after replaying txs.
 // The caller must close the returned handle.
-func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (*abevm.StateHandle, error) {
+func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.EvmBlockHeader, txs []abevm.RawTx) (*abevm.StateHandle, error) {
 	number, err := blockNumber(block)
 	if err != nil {
 		return nil, err
@@ -49,10 +46,7 @@ func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.B
 	if number == 0 {
 		return nil, errTraceGenesis
 	}
-	blockCtx, err := a.traceBlockContext(number, block)
-	if err != nil {
-		return nil, err
-	}
+	blockCtx := a.traceBlockContext(number, block)
 	parent := utils.Some(number - 1)
 	req := evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true}
 	return a.openTraceState(parent, func(executor *evmonly.Executor, view gigatypes.StateView) (vm.SeiStateDB, error) {
@@ -60,19 +54,15 @@ func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.B
 	})
 }
 
-// traceBlockContext returns the historical execution context, or ErrMissingBaseFee when no fee is recorded.
-func (a *evmOnlyApplication) traceBlockContext(number abevm.EvmHeight, block abevm.BlockRef) (evmonly.BlockContext, error) {
-	baseFee, ok := block.BaseFee.Get()
-	if !ok {
-		return evmonly.BlockContext{}, abevm.ErrMissingBaseFee
-	}
-	// The gas limit is fixed at InitChain, so the committed one is every block's.
+// traceBlockContext returns the historical execution context.
+func (a *evmOnlyApplication) traceBlockContext(number abevm.EvmHeight, block abevm.EvmBlockHeader) evmonly.BlockContext {
 	// The block hash only stamps receipts, so replay leaves it zero.
-	unixNano, ok := utils.SafeCast[uint64](block.Timestamp.UnixNano())
-	if !ok {
-		return evmonly.BlockContext{}, fmt.Errorf("block %d timestamp is negative: %s", block.Height, block.Timestamp)
+	block.Height = number
+	if number == 0 {
+		// The synthetic pre-chain context has no stored header.
+		block.GasLimit = a.EvmGasLimit()
 	}
-	return a.blockContext(number, unixNano, a.EvmGasLimit(), baseFee, block.PrevRandao, block.ParentHash, common.Hash{}), nil
+	return a.blockContext(block, common.Hash{})
 }
 
 // openTraceState opens the committed EVM state after height, or the latest committed state when
@@ -124,7 +114,7 @@ func (a *evmOnlyApplication) loadedExecutor(action string) (*evmonly.Executor, e
 }
 
 // blockNumber returns the block height, which must fit in an int64.
-func blockNumber(block abevm.BlockRef) (abevm.EvmHeight, error) {
+func blockNumber(block abevm.EvmBlockHeader) (abevm.EvmHeight, error) {
 	if block.Height > math.MaxInt64 {
 		return 0, fmt.Errorf("block number %d is out of range", block.Height)
 	}

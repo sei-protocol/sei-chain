@@ -163,7 +163,7 @@ func (c *stakingTestChain) finalize(txs ...[]byte) {
 		Txs:    parsed,
 		Hash:   hash,
 		Height: atypes.RoadHeight(c.height),
-		Time:   time.Unix(1_700_000_000+c.height, 0),
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000+c.height, 0))),
 	})
 	require.NoError(c.t, err)
 }

@@ -2,13 +2,14 @@ package littidx
 
 import (
 	"context"
-	"math/big"
 	"path/filepath"
 	"testing"
 
+	"github.com/holiman/uint256"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	"github.com/ethereum/go-ethereum/common"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
@@ -41,7 +42,7 @@ func writeLittIdxReceipts(t *testing.T, dir string, blocks uint64) {
 		record := receipttypes.ReceiptRecord{TxHash: txHash, Receipt: makeTestReceipt(txHash, block, 0, addr,
 			[]common.Hash{topic})}
 		//nolint:gosec // small test heights
-		require.NoError(t, store.SetReceipts(ctx, abevm.EvmHeight(int64(block)), tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{record}))
+		require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, abevm.EvmHeight(int64(block)), uint256.Int{}, []receipttypes.ReceiptRecord{record}))
 		requireReceiptVersion(t, store, int64(block)) //nolint:gosec // small test heights
 	}
 	require.NoError(t, store.Close())

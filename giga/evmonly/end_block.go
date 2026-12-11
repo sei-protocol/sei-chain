@@ -66,7 +66,7 @@ func (e *Executor) runEndBlockers(block BlockContext, source StateReader, result
 	stateDB := e.acquireStateDB(newPendingOverlay(source, &result.ChangeSet))
 	defer e.releaseStateDB(stateDB)
 	chainConfig := e.chainConfig(block)
-	blockCtx := endBlockContext(block, chainConfig.ChainID)
+	blockCtx := endBlockContext(block, abevm.ChainID(chainConfig.ChainID.Uint64()))
 	for _, blocker := range e.endBlockers {
 		state := &precompileState{db: stateDB, sstoreSetGas: chainConfig.SstoreSetGasEIP2200()}
 		failures, err := blocker.contract.EndBlock(blockCtx, state)
@@ -114,11 +114,11 @@ func truncateUTF8(s string, n int) string {
 	return s[:n]
 }
 
-func endBlockContext(block BlockContext, chainID *big.Int) precompiles.BlockContext {
+func endBlockContext(block BlockContext, chainID abevm.ChainID) precompiles.BlockContext {
 	return precompiles.BlockContext{
 		Number:       block.Number,
 		UnixNano:     block.UnixNano,
-		ChainID:      cloneOptionalBig(chainID),
+		ChainID:      chainID,
 		BaseFee:      new(big.Int).Set(block.BaseFee),
 		BlobBaseFee:  cloneOptionalBig(block.BlobBaseFee),
 		Coinbase:     block.Coinbase,

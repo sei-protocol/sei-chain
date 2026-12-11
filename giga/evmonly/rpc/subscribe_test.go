@@ -3,12 +3,15 @@ package rpc
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http/httptest"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
@@ -29,17 +32,7 @@ import (
 func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.GigaReceiptStore) (<-chan *ethtypes.Header, ethereum.Subscription, *ethclient.Client) {
 	t.Helper()
 	backend.blockNumberUpdates = store.Head
-	waitForBlock := backend.waitForEvmBlock
-	backend.waitForEvmBlock = func(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
-		if _, err := store.Head().Wait(ctx, func(latest abevm.EvmHeight) bool { return latest >= height }); err != nil {
-			return nil, err
-		}
-		if waitForBlock != nil {
-			return waitForBlock(ctx, height)
-		}
-		return loadBackendBlock(ctx, backend, utils.Some(height))
-	}
-	handler, err := newHandler(backend, store, noRPCLimits)
+	handler, err := newFixtureHandler(backend, store, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(websocketHandler(handler))
@@ -56,7 +49,7 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 
 // New heads follow receipt publication, without an executed-block notification.
 func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
-	block, _, _, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	block, _, _, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0), 0)
 	records, err := storedBlockReceiptRecords(prepared, 7)
 	require.NoError(t, err)
 	store := evmonly.NewMemoryReceiptStore()
@@ -68,7 +61,7 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 		return block, nil
 	})
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(t.Context(), 7, utils.None[*big.Int](), records))
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 7, uint256.Int{}, records))
 	select {
 	case header := <-headers:
 		require.Equal(t, big.NewInt(7), header.Number)
@@ -81,8 +74,8 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 }
 
 func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
-	block7, _, _, prepared7 := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
-	block8, _, _, prepared8 := multiTxBlock(t, 8, common.HexToHash("0xabce"), time.Unix(1_700_000_001, 0))
+	block7, _, _, prepared7 := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0), 0)
+	block8, _, _, prepared8 := multiTxBlock(t, 8, common.HexToHash("0xabce"), time.Unix(1_700_000_001, 0), 0)
 	records7, err := storedBlockReceiptRecords(prepared7, 7)
 	require.NoError(t, err)
 	records8, err := storedBlockReceiptRecords(prepared8, 8)
@@ -101,7 +94,7 @@ func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 		return nil, fmt.Errorf("unexpected height %d", *req.Height)
 	})
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(t.Context(), 8, utils.None[*big.Int](), append(records7, records8...)))
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, append(records7, records8...)))
 	for _, want := range []struct {
 		height int64
 		gas    uint64
@@ -119,7 +112,7 @@ func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 	for _, cancelWhileWaiting := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelWhileWaiting), func(t *testing.T) {
-			block, _, _, prepared := multiTxBlock(t, 7, common.Hash{7}, time.Unix(1_700_000_000, 0))
+			block, _, _, prepared := multiTxBlock(t, 7, common.Hash{7}, time.Unix(1_700_000_000, 0), 0)
 			records, err := storedBlockReceiptRecords(prepared, 7)
 			require.NoError(t, err)
 			store := evmonly.NewMemoryReceiptStore()
@@ -128,7 +121,7 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 			waiting := make(chan abevm.EvmHeight, 1)
 			stopped := make(chan struct{})
 			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) { return block, nil })
-			backend.waitForEvmBlock = func(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
+			backend.metadataByHeight = func(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
 				defer close(stopped)
 				waiting <- height
 				select {
@@ -139,7 +132,7 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 				}
 			}
 			headers, sub, _ := subscribeTestHeads(t, backend, store)
-			require.NoError(t, store.SetReceipts(t.Context(), 7, utils.None[*big.Int](), records))
+			require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 7, uint256.Int{}, records))
 			require.Equal(t, abevm.EvmHeight(7), <-waiting)
 			if cancelWhileWaiting {
 				sub.Unsubscribe()
@@ -163,21 +156,21 @@ func TestNewHeadsFailureClosesConnection(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, memory.SetLatestVersion(6))
 			var store receiptdb.GigaReceiptStore = memory
-			block := &abevm.EvmBlock{Height: 7, Timestamp: time.Unix(1, 0)}
+			block := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 7, Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1, 0)))}}
 			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 				return block, nil
 			})
 			switch failure {
 			case "load":
-				backend.waitForEvmBlock = func(context.Context, abevm.EvmHeight) (*abevm.EvmBlock, error) {
+				backend.metadataByHeight = func(context.Context, abevm.EvmHeight) (*abevm.EvmBlock, error) {
 					return nil, fmt.Errorf("block load failed")
 				}
 			case "receipt read":
 				store = failingBlockStatsStore{GigaReceiptStore: memory}
 			case "encode":
-				block.Timestamp = time.Unix(-1, 0)
+				block.Height = math.MaxInt64 + 1
 			case "panic":
-				backend.waitForEvmBlock = func(context.Context, abevm.EvmHeight) (*abevm.EvmBlock, error) {
+				backend.metadataByHeight = func(context.Context, abevm.EvmHeight) (*abevm.EvmBlock, error) {
 					panic("block load panicked")
 				}
 			}
@@ -195,7 +188,7 @@ func TestNewHeadsFailureClosesConnection(t *testing.T) {
 
 func TestNewHeadsRejectedOverPlainHTTP(t *testing.T) {
 	backend := fixedGasLimitBackend(t, 35_000_000, nil)
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

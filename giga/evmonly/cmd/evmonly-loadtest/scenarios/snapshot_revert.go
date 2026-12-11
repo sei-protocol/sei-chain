@@ -35,7 +35,7 @@ func NewSnapshotRevertWorkload(cfg Config, state State) *SnapshotRevertWorkload 
 	return &SnapshotRevertWorkload{
 		cfg:    cfg,
 		state:  state,
-		signer: ethtypes.LatestSignerForChainID(cfg.ChainID),
+		signer: ethtypes.LatestSignerForChainID(cfg.ChainID.ToBig()),
 	}
 }
 

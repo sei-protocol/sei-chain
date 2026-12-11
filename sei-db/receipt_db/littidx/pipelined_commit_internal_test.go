@@ -2,13 +2,15 @@ package littidx
 
 import (
 	"context"
-	"math/big"
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
+
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	"github.com/ethereum/go-ethereum/common"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
@@ -60,12 +62,12 @@ func TestPipelinedWriteRefusesTheBlockInFlight(t *testing.T) {
 	s.index = index
 
 	txHash, rcpt := littCtxTestReceipt(2, 0, addr, topic, 1)
-	_, err := s.writeReceipts(2, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
+	_, err := s.writeBlockReceipts(receiptdb.BlockMetadata{EvmBlockHeader: abevm.EvmBlockHeader{Height: 2, GasLimit: 100_000}, RoadHeight: 2}, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
 	require.NoError(t, err)
 	<-index.entered
 
 	txHash, rcpt = littCtxTestReceipt(2, 1, addr, topic, 1)
-	_, err = s.writeReceipts(2, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
+	_, err = s.writeBlockReceipts(receiptdb.BlockMetadata{EvmBlockHeader: abevm.EvmBlockHeader{Height: 2, GasLimit: 100_000}, RoadHeight: 2}, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
 	require.ErrorContains(t, err, "receipt block 2 was already written")
 
 	close(index.release)
@@ -98,7 +100,7 @@ func TestPipelinedCommitFailureHoldsTheHead(t *testing.T) {
 
 	index.failing.Store(false)
 	txHash, rcpt := littCtxTestReceipt(3, 0, addr, topic, 1)
-	require.ErrorIs(t, s.SetReceipts(context.Background(), 3, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}), errIndexCommit)
+	require.ErrorIs(t, receiptdb.SetBlockForTesting(context.Background(), s, 3, uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}), errIndexCommit)
 	require.ErrorIs(t, s.Close(), errIndexCommit)
 	require.Equal(t, abevm.EvmHeight(1), s.LatestVersion())
 

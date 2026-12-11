@@ -3,7 +3,6 @@ package evmonlyapp
 import (
 	"encoding/binary"
 	"math"
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -23,7 +22,6 @@ func TestEVMOnlyCursorRoundTrip(t *testing.T) {
 		unixNano:   1_700_000_000_123_456_789,
 		prevRandao: common.HexToHash("0xdd"),
 		appHash:    common.HexToHash("0xaa"),
-		roadHash:   common.HexToHash("0xbb"),
 		gasLimit:   0x1112131415161718,
 		baseFees:   evmOnlyBaseFees{*uint256.NewInt(0x21), *uint256.NewInt(0x22), *uint256.NewInt(0x23)},
 	}
@@ -31,12 +29,11 @@ func TestEVMOnlyCursorRoundTrip(t *testing.T) {
 	require.Equal(t, evmOnlyCursorHeaderSize+3*32, len(raw))
 	require.Equal(t, uint64(cursor.roadHeight), binary.BigEndian.Uint64(raw[:8]))
 	require.Equal(t, cursor.evmHeight, abevm.EvmHeight(binary.BigEndian.Uint64(raw[8:16])))
-	require.Equal(t, cursor.evmHash, common.BytesToHash(raw[80:112]))
-	require.Equal(t, cursor.unixNano, binary.BigEndian.Uint64(raw[120:128]))
-	require.Equal(t, cursor.prevRandao, common.BytesToHash(raw[128:160]))
+	require.Equal(t, cursor.evmHash, common.BytesToHash(raw[48:80]))
+	require.Equal(t, cursor.unixNano, abevm.EvmTimestamp(binary.BigEndian.Uint64(raw[88:96])))
+	require.Equal(t, cursor.prevRandao, common.BytesToHash(raw[96:128]))
 	require.Equal(t, cursor.appHash, common.BytesToHash(raw[16:48]))
-	require.Equal(t, cursor.roadHash, common.BytesToHash(raw[48:80]))
-	require.Equal(t, cursor.gasLimit, binary.BigEndian.Uint64(raw[112:120]))
+	require.Equal(t, cursor.gasLimit, binary.BigEndian.Uint64(raw[80:88]))
 	for i, fee := range cursor.baseFees {
 		require.Equal(t, fee.Bytes32(), [32]byte(raw[evmOnlyCursorHeaderSize+32*i:evmOnlyCursorHeaderSize+32*(i+1)]))
 	}
@@ -101,9 +98,9 @@ func TestEVMOnlyCursorNextBaseFeesLagsGasUseByTwoBlocks(t *testing.T) {
 		cursor.baseFees[2],
 		rules.step.NextBaseFee(cursor.baseFees[2], gasUsed, gasLimit),
 	}, next)
-	require.Equal(t, cursor.baseFees[0].ToBig(), cursor.baseFee())
-	require.Equal(t, cursor.baseFees[1].ToBig(), cursor.nextBaseFee())
-	require.Equal(t, cursor.baseFees[2].ToBig(), cursor.highestScheduledBaseFee())
+	require.Equal(t, cursor.baseFees[0], cursor.baseFee())
+	require.Equal(t, cursor.baseFees[1], cursor.nextBaseFee())
+	require.Equal(t, cursor.baseFees[2], cursor.highestScheduledBaseFee())
 }
 
 // A block prepared ahead of its turn gets the base fee the cursor set for its height, and one past
@@ -113,8 +110,8 @@ func TestEVMOnlyCursorScheduledBaseFee(t *testing.T) {
 		roadHeight: 10,
 		baseFees:   evmOnlyBaseFees{*uint256.NewInt(100), *uint256.NewInt(200), *uint256.NewInt(300)},
 	}
-	for height, want := range map[atypes.RoadHeight]int64{9: 100, 10: 100, 11: 200, 12: 300, 13: 300} {
-		require.Equal(t, big.NewInt(want), cursor.scheduledBaseFee(height), "height %d", height)
+	for height, want := range map[atypes.RoadHeight]uint64{9: 100, 10: 100, 11: 200, 12: 300, 13: 300} {
+		require.Equal(t, *uint256.NewInt(want), cursor.scheduledBaseFee(height), "height %d", height)
 	}
 }
 

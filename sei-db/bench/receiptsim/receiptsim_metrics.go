@@ -35,7 +35,7 @@ type ReceiptsimMetrics struct {
 	// Receipts written to the store.
 	receiptsWrittenTotal metric.Int64Counter
 
-	// How long each SetReceipts() call blocked.
+	// How long each SetBlock() call blocked.
 	writeCallSeconds metric.Float64Histogram
 
 	// The highest block whose receipts are queryable.
@@ -80,7 +80,7 @@ func NewReceiptsimMetrics() *ReceiptsimMetrics {
 	)
 	writeCallSeconds, _ := meter.Float64Histogram(
 		"receiptsim_write_call_seconds",
-		metric.WithDescription("Time a SetReceipts() call blocked"),
+		metric.WithDescription("Time a SetBlock() call blocked"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(metrics.LatencyBuckets...),
 	)
@@ -146,7 +146,7 @@ func (m *ReceiptsimMetrics) ReportSkipped(
 func (m *ReceiptsimMetrics) ReportBlockWritten(
 	// The number of receipts in the block.
 	receipts int,
-	// How long the SetReceipts() call blocked.
+	// How long the SetBlock() call blocked.
 	callTime time.Duration,
 	// The store's head after the call.
 	head int64,

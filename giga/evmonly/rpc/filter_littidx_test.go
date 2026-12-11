@@ -4,10 +4,12 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
@@ -57,12 +59,12 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 		stored(2, log(filterContractA, 3, filterTopicX)),
 	}
 	for h := int64(1); h < height; h++ {
-		require.NoError(t, store.SetReceipts(ctx, abevm.EvmHeight(h), tmutils.None[*big.Int](), nil))
+		require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, abevm.EvmHeight(h), uint256.Int{}, nil))
 	}
-	require.NoError(t, store.SetReceipts(ctx, abevm.EvmHeight(height), tmutils.None[*big.Int](), records))
+	require.NoError(t, receiptdb.SetBlockForTesting(ctx, store, abevm.EvmHeight(height), uint256.Int{}, records))
 	require.Equal(t, abevm.EvmHeight(height), store.LatestVersion())
 
-	api := &filterAPI{backend: filterFixtureBackend(t, height), store: store}
+	api := &filterAPI{backend: filterFixtureBackend(t, height), store: fixtureStore(filterFixtureBackend(t, height), store)}
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{
 		FromBlock: big.NewInt(height),
 		ToBlock:   big.NewInt(height),

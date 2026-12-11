@@ -10,6 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -75,9 +79,10 @@ func BlockContext(cfg Config, number abevm.EvmHeight) evmonly.BlockContext {
 	}
 	return evmonly.BlockContext{
 		Number:      number,
-		UnixNano:    blockTimestamp(number) * uint64(time.Second),
+		RoadHeight:  atypes.RoadHeight(number),
+		UnixNano:    abevm.EvmTimestamp(blockTimestamp(number) * uint64(time.Second)),
 		GasLimit:    gasLimit,
-		ChainID:     new(big.Int).Set(cfg.ChainID),
+		ChainID:     utils.Some(cfg.ChainID),
 		BaseFee:     big.NewInt(0),
 		BlobBaseFee: big.NewInt(0),
 		Coinbase:    cfg.Coinbase,

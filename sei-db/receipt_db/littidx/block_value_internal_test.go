@@ -3,8 +3,10 @@ package littidx
 import (
 	"context"
 	"errors"
-	"math/big"
 	"testing"
+
+	"github.com/holiman/uint256"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
@@ -133,7 +135,7 @@ func TestBlockReadsOpenNoLittIterator(t *testing.T) {
 	firstHash, first := littCtxTestReceipt(7, 0, addr, topic, 1)
 	lastHash, last := littCtxTestReceipt(7, 1, addr, topic, 2)
 	// Handed over out of order: both reads follow the receipts' transaction indexes.
-	require.NoError(t, s.SetReceipts(context.Background(), 7, utils.None[*big.Int](), []receipttypes.ReceiptRecord{
+	require.NoError(t, receiptdb.SetBlockForTesting(context.Background(), s, 7, uint256.Int{}, []receipttypes.ReceiptRecord{
 		{TxHash: lastHash, Receipt: last},
 		{TxHash: firstHash, Receipt: first},
 	}))
@@ -157,7 +159,7 @@ func TestBlockReadsOpenNoLittIterator(t *testing.T) {
 func TestBlockReadsEmptyBlock(t *testing.T) {
 	s, _ := setupLittCtxStore(t)
 	defer func() { require.NoError(t, s.Close()) }()
-	require.NoError(t, s.SetReceipts(context.Background(), 5, utils.None[*big.Int](), nil))
+	require.NoError(t, receiptdb.SetBlockForTesting(context.Background(), s, 5, uint256.Int{}, nil))
 	require.NoError(t, s.Flush())
 
 	hashes, err := s.GetBlockTxHashes(5)
@@ -175,7 +177,7 @@ func TestBlockReadsReturnNoneOutsideTheRetainedRange(t *testing.T) {
 	addr, topic := common.HexToAddress("0x1"), common.Hash{2}
 	for block := uint64(1); block <= 3; block++ {
 		hash, rcpt := littCtxTestReceipt(block, 0, addr, topic, 1)
-		require.NoError(t, s.SetReceipts(context.Background(), abevm.EvmHeight(block), utils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: rcpt}}))
+		require.NoError(t, receiptdb.SetBlockForTesting(context.Background(), s, abevm.EvmHeight(block), uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: rcpt}}))
 	}
 	require.NoError(t, s.Flush())
 	require.NoError(t, s.pruneBlocksBelow(2))
@@ -200,7 +202,7 @@ func TestBlockReadsReturnNoneForAnAbsentBlock(t *testing.T) {
 	defer func() { require.NoError(t, s.Close()) }()
 	addr, topic := common.HexToAddress("0x1"), common.Hash{2}
 	hash, rcpt := littCtxTestReceipt(1, 0, addr, topic, 1)
-	require.NoError(t, s.SetReceipts(context.Background(), 1, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: rcpt}}))
+	require.NoError(t, receiptdb.SetBlockForTesting(context.Background(), s, 1, uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: rcpt}}))
 	require.NoError(t, s.Flush())
 	reader := readerOver(s, absentValuesTable{Table: s.receipts})
 

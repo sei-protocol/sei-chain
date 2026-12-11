@@ -96,7 +96,6 @@ func TestBlockEncodingMatchesPersistedLayout(t *testing.T) {
 			for i, lane := range lanes {
 				appendValue(types.LaneBlockConv.Marshal(lane), (laneBlockKey{Height: qc.Height(), Offset: uint64(i)}).encode())
 			}
-			want.Aliases = append(want.Aliases, &litttypes.SecondaryKey{Key: (blockHashKey{Hash: hash}).encode().bytes(), Length: uint32(len(want.Value))})
 			got := encodeBlock(block)
 			require.Equal(t, want, got)
 			decoded, err := DecodeBlock(got.Value)

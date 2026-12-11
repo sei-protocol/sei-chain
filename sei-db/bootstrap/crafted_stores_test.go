@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/holiman/uint256"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -211,7 +214,7 @@ func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) 
 			},
 		}}
 		//nolint:gosec // small test heights
-		require.NoError(t, receiptDB.SetReceipts(ctx.Context(), abevm.EvmHeight(int64(block)), utils.None[*big.Int](), records))
+		require.NoError(t, receiptdb.SetBlockForTesting(ctx.Context(), receiptDB, abevm.EvmHeight(int64(block)), uint256.Int{}, records))
 	}
 }
 

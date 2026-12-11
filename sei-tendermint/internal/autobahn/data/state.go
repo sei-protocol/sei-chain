@@ -58,11 +58,10 @@ func (e *blockEntry) FullBlock() utils.Option[*types.RoadBlock] {
 }
 
 type inner struct {
-	blocks         map[types.RoadHeight]*blockEntry               // [first, nextPartialBlock)
-	appProposals   map[types.RoadHeight]*types.AppProposal        // [first, nextAppProposal)
-	appQCs         map[types.RoadHeight]*types.AppQC              // [first, nextAppQC)
-	byHash         map[types.RoadBlockHeaderHash]types.RoadHeight // all blocks (including partial ones) by RoadBlockHeaderHash.
-	laneBlockCount uint64                                         // Total lane blocks (present and missing) of all partial and full blocks.
+	blocks         map[types.RoadHeight]*blockEntry        // [first, nextPartialBlock)
+	appProposals   map[types.RoadHeight]*types.AppProposal // [first, nextAppProposal)
+	appQCs         map[types.RoadHeight]*types.AppQC       // [first, nextAppQC)
+	laneBlockCount uint64                                  // Total lane blocks (present and missing) of all partial and full blocks.
 
 	// first is the inclusive low end of retained in-memory state: maps keep [first, next*).
 	// Advanced by runPersist(). Durable copies below first live in BlockStore.
@@ -236,7 +235,6 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 		blocks:           map[types.RoadHeight]*blockEntry{},
 		appQCs:           map[types.RoadHeight]*types.AppQC{},
 		appProposals:     map[types.RoadHeight]*types.AppProposal{},
-		byHash:           map[types.RoadBlockHeaderHash]types.RoadHeight{},
 		first:            status.First,
 		nextAppProposal:  status.First,
 		nextAppQC:        status.First,
@@ -268,7 +266,6 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 		for offset, laneBlock := range block.LaneBlocks() {
 			blocks[uint64(offset)] = laneBlock //nolint:gosec // non-negative slice index
 		}
-		inner.byHash[block.Header().Hash()] = n
 		inner.blocks[n] = &blockEntry{qc: block.QC(), epoch: epoch, blocks: blocks}
 		inner.laneBlockCount += uint64(len(block.QC().Headers()))
 		inner.nextPartialBlock += 1
@@ -367,7 +364,6 @@ func (s *State) PushPartialBlock(ctx context.Context, qc *types.FullCommitQC, bl
 			updated = true
 			inner.blocks[n] = &blockEntry{qc: qc, epoch: epoch, blocks: make(map[uint64]*types.LaneBlock, len(qc.Headers()))}
 			inner.laneBlockCount += uint64(len(qc.Headers()))
-			inner.byHash[qc.Header().Hash()] = n
 			inner.nextPartialBlock += 1
 			s.metrics.NextBlock.QC.Set(utils.Clamp[int64](inner.nextPartialBlock))
 		}
@@ -429,6 +425,14 @@ func (s *State) PushBlock(ctx context.Context, n types.LaneBlockPos, block *type
 	return nil
 }
 
+// SyncStatus returns a snapshot of the local application and consensus cursors.
+func (s *State) SyncStatus() types.SyncStatus {
+	for inner := range s.inner.Lock() {
+		return types.SyncStatus{Current: inner.nextAppProposal, Highest: inner.nextPartialBlock}
+	}
+	panic("unreachable")
+}
+
 // NextQC returns the next road height awaiting a CommitQC.
 func (s *State) NextQC() types.RoadHeight {
 	for inner := range s.inner.Lock() {
@@ -459,20 +463,6 @@ func (s *State) NextAppQC() types.RoadHeight {
 		return inner.nextAppQC
 	}
 	panic("unreachable")
-}
-
-// RoadBlockByHash returns a retained road block by its header hash.
-// Unknown, pruned, or incomplete blocks and roads beyond the contiguous complete prefix return None.
-func (s *State) RoadBlockByHash(hash types.RoadBlockHeaderHash) (utils.Option[*types.RoadBlock], error) {
-	for inner := range s.inner.Lock() {
-		if n, ok := inner.byHash[hash]; ok {
-			if n >= inner.nextFullBlock {
-				return utils.None[*types.RoadBlock](), nil
-			}
-			return utils.Some(inner.blocks[n].FullBlock().OrPanic("hash without full block")), nil
-		}
-	}
-	return s.blockStore.ReadBlockByHash(hash)
 }
 
 // Block returns the lane block at position n.
@@ -839,7 +829,6 @@ func (s *State) runPersist(ctx context.Context, writeAppProposal func(*types.App
 					s.metrics.BlockLatency.Evict.Observe(latency)
 					s.metrics.TxLatency.Evict.ObserveWithWeight(latency, uint64(len(b.Payload().Txs())))
 				}
-				delete(inner.byHash, e.qc.Header().Hash())
 				inner.laneBlockCount -= uint64(len(e.qc.Headers()))
 				delete(inner.blocks, inner.first)
 				delete(inner.appQCs, inner.first)

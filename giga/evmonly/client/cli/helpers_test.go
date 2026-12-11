@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -334,4 +335,12 @@ func args(words string, extra ...string) []string {
 // convertTo converts an unpacked ABI value into T.
 func convertTo[T any](v any) T {
 	return *abi.ConvertType(v, new(T)).(*T)
+}
+
+func TestUnixNanoFullWidthTimestamp(t *testing.T) {
+	const timestamp = uint64(1<<64 - 1)
+	got := unixNano(timestamp)
+	require.Equal(t, uint64(18_446_744_073), uint64(got.Unix()))
+	require.Equal(t, 709_551_615, got.Nanosecond())
+	require.Equal(t, time.Time{}, unixNano(0))
 }

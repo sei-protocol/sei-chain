@@ -218,7 +218,7 @@ func TestFirstAppHashFollowsTheGenesisHeight(t *testing.T) {
 	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Hash:   common.BytesToHash(blockHash[:]),
 		Height: atypes.RoadHeight(initialHeight),
-		Time:   time.Unix(1_700_000_000+initialHeight, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000+initialHeight, 0)))})
 	require.NoError(t, err)
 	got, err := manager.AppHashBuilder().GetAppHash(t.Context(), abevm.EvmHeight(initialHeight))
 	require.NoError(t, err)

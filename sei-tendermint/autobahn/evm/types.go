@@ -3,15 +3,11 @@ package evm
 import (
 	"errors"
 	"math/big"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
-
-	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // ChainID is an EVM chain identifier.
@@ -19,6 +15,14 @@ type ChainID uint64
 
 // ToBig returns the chain ID as a new big integer.
 func (id ChainID) ToBig() *big.Int { return new(big.Int).SetUint64(uint64(id)) }
+
+// ChainIDFromBig converts a non-negative chain ID that fits in uint64.
+func ChainIDFromBig(id *big.Int) (ChainID, error) {
+	if id == nil || !id.IsUint64() {
+		return 0, errors.New("chain ID must fit in uint64")
+	}
+	return ChainID(id.Uint64()), nil
+}
 
 // EvmHeight is an EVM block number.
 type EvmHeight uint64
@@ -44,31 +48,7 @@ var ErrLaneUnavailable = errors.New("the sender's lane is unavailable")
 var ErrMissingBaseFee = errors.New("missing base fee")
 
 // ErrPruned indicates that requested data is outside retained history.
-var ErrPruned = types.ErrPruned
-
-// PrunedError identifies a pruned block height and its retention floor when known.
-type PrunedError struct {
-	Height EvmHeight
-	Base   utils.Option[EvmHeight]
-}
-
-// Error returns the pruning sentinel's message.
-func (e *PrunedError) Error() string { return ErrPruned.Error() }
-
-// Unwrap returns ErrPruned.
-func (e *PrunedError) Unwrap() error { return ErrPruned }
-
-// BlockRef contains the execution context of a historical EVM block.
-type BlockRef struct {
-	Height EvmHeight
-	// Timestamp is the block timestamp at full precision.
-	Timestamp  time.Time
-	ParentHash common.Hash
-	// BaseFee is the base fee the block ran at, or None when absent.
-	BaseFee utils.Option[*big.Int]
-	// PrevRandao is the PREVRANDAO the block executed with.
-	PrevRandao common.Hash
-}
+var ErrPruned = errors.New("pruned: below retention watermark")
 
 // Private alias for private embedding.
 type tx = ethtypes.Transaction
@@ -111,12 +91,10 @@ func (tx EvmTxRaw) Raw() RawTx   { return tx.raw }
 
 // EvmBlock contains finalized block data used by EVM RPCs.
 type EvmBlock struct {
-	// ParentHash is zero for the first road block.
-	ParentHash common.Hash
-	Hash       common.Hash
-	Height     EvmHeight
-	Timestamp  time.Time
-	Txs        []RawTx
+	EvmBlockHeader
+	// TODO: Remove this temporary hash once block hashes are derived from EvmBlockHeader.
+	Hash common.Hash
+	Txs  []RawTx
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.

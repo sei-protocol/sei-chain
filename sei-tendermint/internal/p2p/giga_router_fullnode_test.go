@@ -134,10 +134,6 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	// at least once.
 	require.Equal(t, expectedRemoteClients, returnedRemoteClients)
 
-	// BlockByHash returns None for an unknown hash on both router roles.
-	rb, err := router.BlockByHash(t.Context(), common.Hash{})
-	require.NoError(t, err)
-	require.False(t, rb.IsPresent())
 }
 
 // laneNumberService answers both forwarded EVM calls with the number of its

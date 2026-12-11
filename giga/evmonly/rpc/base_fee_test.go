@@ -6,7 +6,7 @@ import (
 	"math/big"
 	"testing"
 
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -22,17 +22,17 @@ import (
 func TestBlockBaseFee(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockBaseFee(t, store, 1, 7)
-	require.NoError(t, store.SetReceipts(t.Context(), 2, tmutils.None[*big.Int](), nil))
+	require.NoError(t, receiptdb.SetBlockForTesting(t.Context(), store, 2, uint256.Int{}, nil))
 	backend := &testBackend{
 		blockNumber: func() uint64 { return 2 },
 		baseFee:     func() *big.Int { return big.NewInt(8) },
 		nextBaseFee: func() *big.Int { return big.NewInt(9) },
 	}
 
-	for height, want := range map[abevm.EvmHeight]int64{1: 7, 2: 8, 3: 9} {
+	for height, want := range map[abevm.EvmHeight]int64{1: 7, 2: 0, 3: 9} {
 		got, err := blockBaseFee(t.Context(), backend, store, height)
 		require.NoError(t, err)
-		require.Equal(t, big.NewInt(want), got, "block %d", height)
+		require.Zero(t, got.Cmp(big.NewInt(want)), "block %d", height)
 	}
 }
 

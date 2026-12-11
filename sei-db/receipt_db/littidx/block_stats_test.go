@@ -83,11 +83,3 @@ func TestDecodeBlockStatsRejectsMalformedInput(t *testing.T) {
 	_, err = decodeBlockStats(withBaseFee[:len(withBaseFee)-1])
 	require.Error(t, err)
 }
-
-func TestCheckBlockBaseFee(t *testing.T) {
-	require.NoError(t, checkBlockBaseFee(nil))
-	require.NoError(t, checkBlockBaseFee(new(big.Int)))
-	require.NoError(t, checkBlockBaseFee(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))))
-	require.Error(t, checkBlockBaseFee(big.NewInt(-1)))
-	require.Error(t, checkBlockBaseFee(new(big.Int).Lsh(big.NewInt(1), 256)))
-}

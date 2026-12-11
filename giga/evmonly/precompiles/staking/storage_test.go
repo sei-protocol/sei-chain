@@ -5,6 +5,8 @@ import (
 	"math/rand"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -34,14 +36,14 @@ func TestARankedValidatorStoresOnlyItsStatusInItsFlagsSlot(t *testing.T) {
 
 func TestQueueClampsToItsLastEntry(t *testing.T) {
 	q := newStore(newMemState()).unbondingQueue()
-	require.Equal(t, uint64(5), q.clamp(5), "an empty queue takes any time")
+	require.Equal(t, abevm.EvmTimestamp(5), q.clamp(5), "an empty queue takes any time")
 	_, err := q.push(10)
 	require.NoError(t, err)
-	require.Equal(t, uint64(10), q.clamp(5))
-	require.Equal(t, uint64(11), q.clamp(11))
+	require.Equal(t, abevm.EvmTimestamp(10), q.clamp(5))
+	require.Equal(t, abevm.EvmTimestamp(11), q.clamp(11))
 	q.pop()
 	require.Equal(t, q.head(), q.tail())
-	require.Equal(t, uint64(5), q.clamp(5), "a drained queue takes any time")
+	require.Equal(t, abevm.EvmTimestamp(5), q.clamp(5), "a drained queue takes any time")
 	_, ok := q.due(100)
 	require.False(t, ok)
 	require.Equal(t, common.Hash{}, q.s.Word(q.entry(0)), "pop zeroes the entry")

@@ -7,11 +7,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
-	"math/big"
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -62,7 +61,7 @@ var logger = seilog.NewLogger("db", "receipt-db", "littidx")
 // block's tx hashes and receipts (see block_value.go). Each tx hash is a
 // secondary key aliasing its receipt's byte range, so eth_getTransactionReceipt
 // is one LittDB lookup with no separate index. A block's receipts are written in
-// one SetReceipts() call, and a second write of the same block is refused. A block
+// one SetBlock() call, and a second write of the same block is refused. A block
 // that produced no receipts is written too, so every block the store accepted
 // has a key of its own.
 //
@@ -83,7 +82,7 @@ var logger = seilog.NewLogger("db", "receipt-db", "littidx")
 //   - set: the StorageGarbageCollector prunes through the gc.PrunableStore
 //     implementation in receipt_gc.go, and startPruning stands down.
 //
-// Writes are applied in the background, so a receipt is not necessarily readable when SetReceipts
+// Writes are applied in the background, so a receipt is not necessarily readable when SetBlock
 // returns. LatestVersion is the watermark of what has been applied; Close waits for the queue.
 type littReceiptStore struct {
 	writeMu  sync.Mutex
@@ -130,9 +129,7 @@ type littReceiptStore struct {
 
 // receiptWrite is one block's receipts, waiting to be applied.
 type receiptWrite struct {
-	height abevm.EvmHeight
-	// baseFee is the base fee block height ran at, or None.
-	baseFee  tmutils.Option[*big.Int]
+	block    receiptdb.BlockMetadata
 	receipts []receipttypes.ReceiptRecord
 }
 
@@ -488,29 +485,21 @@ func (s *littReceiptStore) GetBlockStats(_ context.Context, height abevm.EvmHeig
 	return stats, nil
 }
 
-// SetReceipts hands the block's receipts to the writer, blocking only when the queue is full, or
-// applies them inline when AsyncWriteBuffer is off. Once a queued write has failed it takes no
-// further block and returns that failure.
-func (s *littReceiptStore) SetReceipts(ctx context.Context, height abevm.EvmHeight, baseFee tmutils.Option[*big.Int], receipts []receipttypes.ReceiptRecord) error {
+// SetBlock queues metadata and receipts together, or applies them inline when AsyncWriteBuffer is off.
+func (s *littReceiptStore) SetBlock(ctx context.Context, block receiptdb.BlockMetadata, receipts []receipttypes.ReceiptRecord) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if height > math.MaxInt64 {
-		return fmt.Errorf("receipt block height %d exceeds int64", height)
-	}
-	if fee, ok := baseFee.Get(); ok {
-		if err := checkBlockBaseFee(fee); err != nil {
-			return err
-		}
-		baseFee = tmutils.Some(new(big.Int).Set(fee))
+	if err := receiptdb.ValidateBlockReceipts(block, receipts); err != nil {
+		return err
 	}
 	if s.writes == nil {
-		return s.applyReceipts(height, baseFee, receipts)
+		return s.applyBlock(block, receipts)
 	}
 	if err := s.writeFailure(); err != nil {
 		return err
 	}
-	return s.queueWrite(receiptWrite{height: height, baseFee: baseFee, receipts: receipts})
+	return s.queueWrite(receiptWrite{block: block, receipts: receipts})
 }
 
 func (s *littReceiptStore) Flush() error {
@@ -544,11 +533,11 @@ func (s *littReceiptStore) queueWrite(message any) error {
 	return nil
 }
 
-// applyReceipts writes a block's receipt bodies, log index and version marker, and reports what it
-// committed. The write itself is writeReceipts; this wrapper is where the count is taken, so a
+// applyBlock writes a block's receipt bodies, log index and version marker, and reports what it
+// committed. The write itself is writeBlockReceipts; this wrapper is where the count is taken, so a
 // failed write is not counted as one.
-func (s *littReceiptStore) applyReceipts(height abevm.EvmHeight, baseFee tmutils.Option[*big.Int], receipts []receipttypes.ReceiptRecord) error {
-	written, err := s.writeReceipts(height, baseFee, receipts)
+func (s *littReceiptStore) applyBlock(block receiptdb.BlockMetadata, receipts []receipttypes.ReceiptRecord) error {
+	written, err := s.writeBlockReceipts(block, receipts)
 	if err != nil {
 		return err
 	}
@@ -557,27 +546,20 @@ func (s *littReceiptStore) applyReceipts(height abevm.EvmHeight, baseFee tmutils
 	return nil
 }
 
-// writeReceipts writes the receipts to litt, then commits their tag keys, block stats and the new
-// head to the index in one batch. baseFee, when present, is block height's base fee. It returns the
-// records it wrote.
-func (s *littReceiptStore) writeReceipts(
-	height abevm.EvmHeight,
-	baseFee tmutils.Option[*big.Int],
+// writeBlockReceipts writes the receipts to litt, then commits their tag keys, block stats and the new
+// head to the index in one batch. It returns the records it wrote.
+func (s *littReceiptStore) writeBlockReceipts(
+	block receiptdb.BlockMetadata,
 	receipts []receipttypes.ReceiptRecord,
 ) ([]receipttypes.ReceiptRecord, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
-	blockNumbers, receiptsByBlock := groupReceiptRecordsByBlock(receipts)
-	if len(blockNumbers) == 0 {
-		// A block that produced no receipts is still written, with no receipts in it, so the block reads
-		// find it.
-		blockNumbers = []uint64{uint64(height)}
-	}
-	if err := s.requireNoSkippedBlock(blockNumbers); err != nil {
+	blockNumber := uint64(block.Height)
+	if err := s.requireNoSkippedBlock(block.Height); err != nil {
 		return nil, err
 	}
-	if err := s.requireNoBlockBelowHead(blockNumbers); err != nil {
+	if err := s.requireNoBlockBelowHead(block.Height); err != nil {
 		return nil, err
 	}
 
@@ -592,20 +574,12 @@ func (s *littReceiptStore) writeReceipts(
 		}
 	}()
 
-	var written []receipttypes.ReceiptRecord
-	for _, blockNumber := range blockNumbers {
-		var blockBaseFee tmutils.Option[*big.Int]
-		if blockNumber == uint64(height) {
-			blockBaseFee = baseFee
-		}
-		blockWritten, err := s.writeBlock(batch, blockNumber, blockBaseFee, receiptsByBlock[blockNumber])
-		if err != nil {
-			return nil, err
-		}
-		written = append(written, blockWritten...)
+	written, err := s.writeBlock(batch, block, receipts)
+	if err != nil {
+		return nil, err
 	}
 
-	maxBlock := blockNumbers[len(blockNumbers)-1]
+	maxBlock := blockNumber
 	newLatest := s.stagedVersion.Load()
 	if maxBlock > newLatest {
 		newLatest = maxBlock
@@ -654,13 +628,17 @@ func (s *littReceiptStore) awaitIndexCommit() error {
 	return s.writeFailure()
 }
 
-// writeBlock appends one block's value to LittDB and stages its tag keys and base-fee-aware stats.
+// writeBlock appends one block's receipts to LittDB and stages its metadata, tag keys, and stats.
 func (s *littReceiptStore) writeBlock(
 	batch dbtypes.Batch,
-	blockNumber uint64,
-	baseFee tmutils.Option[*big.Int],
+	block receiptdb.BlockMetadata,
 	records []receipttypes.ReceiptRecord,
 ) ([]receipttypes.ReceiptRecord, error) {
+	if err := stageBlockMetadata(batch, block); err != nil {
+		return nil, err
+	}
+	blockNumber := uint64(block.Height)
+	records = slices.Clone(records)
 	sortRecordsByTxIndex(records)
 	s.writePhases.SetPhase("require_unwritten_block")
 	if err := s.requireUnwrittenBlock(blockNumber); err != nil {
@@ -678,7 +656,7 @@ func (s *littReceiptStore) writeBlock(
 			txHash: record.TxHash,
 			record: encodeReceiptData(receiptData{
 				Header: TxHeader{
-					BlockNumber: blockNumber,
+					BlockNumber: uint64(block.RoadHeight),
 					Offset:      record.TxOffset,
 					Length:      record.TxLength,
 				},
@@ -716,63 +694,45 @@ func (s *littReceiptStore) writeBlock(
 	}
 
 	s.writePhases.SetPhase("stage_block_stats")
-	if err := s.stageBlockStats(batch, blockNumber, baseFee, records); err != nil {
+	if err := s.stageBlockStats(batch, block, records); err != nil {
 		return nil, err
 	}
 	return records, nil
 }
 
-// stageBlockStats stages the block's aggregate stats, with baseFee as its base fee, onto the index
-// batch.
+// stageBlockStats stages the block's aggregate stats and base fee onto the index batch.
 func (s *littReceiptStore) stageBlockStats(
 	batch dbtypes.Batch,
-	blockNumber uint64,
-	baseFee tmutils.Option[*big.Int],
+	block receiptdb.BlockMetadata,
 	records []receipttypes.ReceiptRecord,
 ) error {
 	stats := receiptmetrics.ComputeBlockStats(records, s.rewardPercentiles)
-	stats.BaseFee = baseFee.Or(nil)
-	return batch.Set(blockStatsKey(blockNumber), encodeBlockStats(stats))
+	stats.BaseFee = block.BaseFee.ToBig()
+	return batch.Set(blockStatsKey(uint64(block.Height)), encodeBlockStats(stats))
 }
 
-// requireNoSkippedBlock refuses a write that would leave a block unrecorded between the store's
-// head and this write, where the block reads would report it absent despite its lying within the
-// store's range. blockNumbers must be sorted ascending.
-//
-// Contiguity is the caller's to maintain, and Giga's startup convergence is what maintains it, so a
-// refusal here reports a broken invariant rather than a store that has fallen behind the chain.
-func (s *littReceiptStore) requireNoSkippedBlock(blockNumbers []uint64) error {
+// requireNoSkippedBlock refuses a write that leaves a gap after the store's head.
+func (s *littReceiptStore) requireNoSkippedBlock(height abevm.EvmHeight) error {
 	head := s.stagedVersion.Load()
-	if head <= 0 {
-		// Nothing is recorded yet, so this write establishes where the store's history begins.
-		return nil
-	}
-	next := head + 1
-	for _, blockNumber := range blockNumbers {
-		if blockNumber > next {
-			return fmt.Errorf("receipt write for block %d skips block %d; the store's head is %d",
-				blockNumber, next, head)
-		}
-		if blockNumber >= next {
-			next = blockNumber + 1
-		}
+	// The first write establishes the start of the store's history.
+	if head > 0 && uint64(height) > head+1 {
+		return fmt.Errorf("receipt write for block %d skips block %d; the store's head is %d", height, head+1, head)
 	}
 	return nil
 }
 
-// requireNoBlockBelowHead refuses a write for a block below the store's head. Recovery takes the newest
-// block in LittDB as the LittDB head, which holds only while blocks are written in ascending order.
-// blockNumbers must be sorted ascending.
-func (s *littReceiptStore) requireNoBlockBelowHead(blockNumbers []uint64) error {
+// requireNoBlockBelowHead refuses writes below the store's head.
+func (s *littReceiptStore) requireNoBlockBelowHead(height abevm.EvmHeight) error {
 	head := s.stagedVersion.Load()
-	if head <= 0 || blockNumbers[0] >= head {
-		return nil
+	// Recovery reads the newest LittDB entry as its head, so writes must be in ascending order.
+	if uint64(height) < head {
+		return fmt.Errorf("receipt write for block %d is below the store's head %d", height, head)
 	}
-	return fmt.Errorf("receipt write for block %d is below the store's head %d", blockNumbers[0], head)
+	return nil
 }
 
 // requireUnwrittenBlock returns an error if LittDB already holds blockNumber. A block's receipts must arrive in
-// one SetReceipts() call. A block above the store's head comes from a write whose index commit was lost, and
+// one SetBlock() call. A block above the store's head comes from a write whose index commit was lost, and
 // startup recovery deletes it.
 func (s *littReceiptStore) requireUnwrittenBlock(blockNumber uint64) error {
 	exists, err := s.receipts.Exists(littBlockKey(blockNumber))
@@ -788,7 +748,7 @@ func (s *littReceiptStore) requireUnwrittenBlock(blockNumber uint64) error {
 			"restart the node so recovery can remove it", blockNumber, head)
 	}
 	return fmt.Errorf("receipt block %d was already written; a block's receipts must arrive in one "+
-		"SetReceipts() call", blockNumber)
+		"SetBlock() call", blockNumber)
 }
 
 // FilterLogs answers eth_getLogs via the tag index or, when crit names no address
@@ -843,8 +803,8 @@ func (s *littReceiptStore) applyWrite(message any) {
 		if s.writeFailure() != nil {
 			return
 		}
-		if err := s.applyReceipts(m.height, m.baseFee, m.receipts); err != nil {
-			logger.Error("failed to write receipts", "height", m.height, "err", err)
+		if err := s.applyBlock(m.block, m.receipts); err != nil {
+			logger.Error("failed to write receipts", "height", m.block.Height, "err", err)
 			s.writeErr.CompareAndSwap(nil, &err)
 		}
 	default:
@@ -980,6 +940,9 @@ func (s *littReceiptStore) pruneBlocksBelow(cutoff uint64) error {
 	if err := s.deleteIndexRange(blockStatsKey(floor), blockStatsKey(cutoff)); err != nil {
 		return err
 	}
+	if err := deleteBlockMetadata(s.index, blockMetadataKey(0), blockMetadataKey(cutoff)); err != nil {
+		return err
+	}
 	err := s.index.Set(receiptEarliestVersionKey, encodeBlockNumber(cutoff), dbtypes.WriteOptions{})
 	if err != nil {
 		return err
@@ -1005,25 +968,6 @@ func (s *littReceiptStore) deleteIndexRange(lower, upper []byte) error {
 		return fmt.Errorf("receipt index %T does not support range delete", s.index)
 	}
 	return rd.DeleteRange(lower, upper, dbtypes.WriteOptions{})
-}
-
-// groupReceiptRecordsByBlock splits records by block number (dropping entries
-// without a receipt) and returns the block numbers in ascending order.
-func groupReceiptRecordsByBlock(receipts []receipttypes.ReceiptRecord) ([]uint64, map[uint64][]receipttypes.ReceiptRecord) {
-	byBlock := make(map[uint64][]receipttypes.ReceiptRecord)
-	var blockNumbers []uint64
-	for _, record := range receipts {
-		if record.Receipt == nil {
-			continue
-		}
-		block := record.Receipt.BlockNumber
-		if _, ok := byBlock[block]; !ok {
-			blockNumbers = append(blockNumbers, block)
-		}
-		byBlock[block] = append(byBlock[block], record)
-	}
-	sort.Slice(blockNumbers, func(i, j int) bool { return blockNumbers[i] < blockNumbers[j] })
-	return blockNumbers, byBlock
 }
 
 // sortRecordsByTxIndex orders a block's records by transaction index (tx hash

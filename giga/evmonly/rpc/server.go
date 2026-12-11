@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -47,10 +49,8 @@ var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 
 // Backend submits transactions and reads EVM state and finalized blocks.
 type Backend interface {
-	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
-	// Future heights return None; zero, out-of-range and pruned heights return abevm.ErrPruned.
-	BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error)
-	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
+	// EvmTransactions returns the requested transactions from a RoadBlock, in hash order.
+	EvmTransactions(ctx context.Context, height atypes.RoadHeight, hashes []common.Hash) ([]abevm.RawTx, error)
 	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
 	EvmBalance(address common.Address) uint256.Int
 	EvmBalanceAt(address common.Address, height abevm.EvmHeight) (uint256.Int, error)
@@ -60,14 +60,12 @@ type Backend interface {
 	// EvmBlockContext returns the block context block executed at, with BLOCKHASH reading earlier
 	// blocks' hashes from state, the state before the block or any state within it. A nil state
 	// answers only the parent's hash.
-	EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error)
+	EvmBlockContext(block abevm.EvmBlockHeader, state vm.StateDB) (vm.BlockContext, error)
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
 	EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight]
-	// HighestFinalizedBlock returns the highest block this node holds proof of finality for, which
-	// EvmBlockNumber trails while the node executes and indexes the blocks up to it.
-	HighestFinalizedBlock() abevm.EvmHeight
-	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.
-	EvmWaitForBlock(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error)
+	// SyncStatus returns this node's RoadBlock synchronization cursors.
+	// WARNING: Highest is NOT the highest block on the network.
+	SyncStatus() atypes.SyncStatus
 	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.
 	GenesisInitialHeight() abevm.EvmHeight
 	// PeerCount returns the number of remote nodes this node exchanges blocks with.
@@ -75,7 +73,7 @@ type Backend interface {
 	EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	// EvmCallAt executes msg as a read-only call against the committed EVM state after block, in
 	// the context that block executed at, with overrides applied.
-	EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
+	EvmCallAt(ctx context.Context, msg *core.Message, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	EvmChainConfig() *params.ChainConfig
 	EvmChainID() abevm.ChainID
 	EvmCode(address common.Address) ([]byte, error)
@@ -86,19 +84,19 @@ type Backend interface {
 	// EvmEstimateGasAt returns the lowest gas limit that lets msg succeed against the committed
 	// EVM state after block with overrides applied, and any revert data if it still fails at
 	// gasCap.
-	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCalls returns what EvmEstimateGas returns for msg with overrides and then
 	// calls applied to the committed state first, in order.
 	EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCallsAt returns what EvmEstimateGasAt returns for msg with overrides and
 	// then calls applied to the committed state after block first, in order.
-	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmCreateAccessList returns the access list msg touches against the committed state, and
 	// the result of executing msg with that list.
 	EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
 	// EvmCreateAccessListAt returns the access list msg touches against the committed state after
 	// block, in the context that block executed at, and the result of executing msg with that list.
-	EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
+	EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.EvmBlockHeader) (ethtypes.AccessList, *core.ExecutionResult, error)
 	EvmGasLimit() uint64
 	// EvmMinGasPrice returns the minimum effective gas price this application admits a
 	// transaction at.
@@ -110,7 +108,7 @@ type Backend interface {
 	EvmStateAt(ctx context.Context, height utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs) of block executed
 	// against, and the function that releases it.
-	EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error)
+	EvmStateBeforeTx(ctx context.Context, block abevm.EvmBlockHeader, txs []abevm.RawTx) (vm.SeiStateDB, func(), error)
 	EvmTransactionCount(address common.Address) uint64
 	EvmNonceAt(address common.Address, height abevm.EvmHeight) (uint64, error)
 	// EvmPendingNonce returns the next nonce of the address, counting the txs that
@@ -300,7 +298,7 @@ func newHandler(backend Backend, receiptStore receiptdb.GigaReceiptStore, limits
 	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend, store: receiptStore}); err != nil {
 		return nil, fmt.Errorf("register EVM-only state RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, store: receiptStore, startingBlock: backend.EvmBlockNumber().Load()}); err != nil {
+	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, store: receiptStore, startingBlock: backend.SyncStatus().Current}); err != nil {
 		return nil, fmt.Errorf("register EVM-only info RPC: %w", err)
 	}
 	blocks := &blockAPI{backend: backend, store: receiptStore}

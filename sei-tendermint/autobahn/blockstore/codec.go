@@ -17,7 +17,7 @@ type record struct {
 	Aliases []*litttypes.SecondaryKey
 }
 
-// encodeBlock encodes a complete road block with QC, hash, and lane-block aliases.
+// encodeBlock encodes a complete road block with QC and lane-block aliases.
 // It panics if the encoded record exceeds the uint32 size limit.
 func encodeBlock(block *types.RoadBlock) record {
 	height, hash := block.QC().Height(), block.Header().Hash()
@@ -35,13 +35,7 @@ func encodeBlock(block *types.RoadBlock) record {
 	for i, lane := range lanes {
 		r.appendBytes(lane, (laneBlockKey{Height: height, Offset: uint64(i)}).encode())
 	}
-	r.addAlias((blockHashKey{Hash: hash}).encode())
 	return r
-}
-
-// addAlias aliases the complete current value under key.
-func (r *record) addAlias(key ledgerKey) {
-	r.Aliases = append(r.Aliases, &litttypes.SecondaryKey{Key: key.bytes(), Length: checkedSize(uint64(len(r.Value)))})
 }
 
 // appendUint64 appends a big-endian uint64 to the record's value.

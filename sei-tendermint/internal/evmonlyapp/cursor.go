@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"math/big"
 
 	flatkv "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 
@@ -24,7 +23,7 @@ const (
 	evmOnlyCursorModule = "evmonly"
 	evmOnlyCursorKey    = "cursor"
 	// evmOnlyCursorHeaderSize is the size of the cursor's fields before its base fees.
-	evmOnlyCursorHeaderSize = 8 + 8 + 4*common.HashLength + 8 + 8
+	evmOnlyCursorHeaderSize = 8 + 8 + 3*common.HashLength + 8 + 8
 )
 
 // evmOnlyBaseFees are the base fee a block ran at, then those set for the blocks after it, in
@@ -38,44 +37,43 @@ type evmOnlyCursor struct {
 	roadHeight atypes.RoadHeight
 	evmHeight  abevm.EvmHeight
 	appHash    common.Hash
-	roadHash   common.Hash
 	evmHash    common.Hash
 	gasLimit   uint64
-	unixNano   uint64
+	unixNano   abevm.EvmTimestamp
 	prevRandao common.Hash
 	baseFees   evmOnlyBaseFees
 }
 
 // baseFee returns the base fee this block ran at.
-func (c evmOnlyCursor) baseFee() *big.Int {
-	return c.baseFees[0].ToBig()
+func (c evmOnlyCursor) baseFee() uint256.Int {
+	return c.baseFees[0]
 }
 
 // nextBaseFee returns the base fee the block after this one runs at.
-func (c evmOnlyCursor) nextBaseFee() *big.Int {
-	return c.baseFees[1].ToBig()
+func (c evmOnlyCursor) nextBaseFee() uint256.Int {
+	return c.baseFees[1]
 }
 
 // scheduledBaseFee returns the base fee set for the RoadBlock at height, or the nearest one set when
 // height is outside the blocks this cursor sets one for.
-func (c evmOnlyCursor) scheduledBaseFee(height atypes.RoadHeight) *big.Int {
+func (c evmOnlyCursor) scheduledBaseFee(height atypes.RoadHeight) uint256.Int {
 	if height <= c.roadHeight {
-		return c.baseFees[0].ToBig()
+		return c.baseFees[0]
 	}
 	i := min(height-c.roadHeight, atypes.RoadHeight(len(c.baseFees)-1)) //nolint:gosec // G115: baseFees has at least two entries.
-	return c.baseFees[i].ToBig()
+	return c.baseFees[i]
 }
 
 // highestScheduledBaseFee returns the highest base fee set for the blocks
 // after this one.
-func (c evmOnlyCursor) highestScheduledBaseFee() *big.Int {
+func (c evmOnlyCursor) highestScheduledBaseFee() uint256.Int {
 	highest := c.baseFees[1]
 	for _, fee := range c.baseFees[2:] {
 		if fee.Gt(&highest) {
 			highest = fee
 		}
 	}
-	return highest.ToBig()
+	return highest
 }
 
 // nextBaseFees returns the base fees of the next block's cursor when the next block used gasUsed
@@ -107,10 +105,9 @@ func (c evmOnlyCursor) encode() []byte {
 	buf = binary.BigEndian.AppendUint64(buf, uint64(c.roadHeight))
 	buf = binary.BigEndian.AppendUint64(buf, uint64(c.evmHeight))
 	buf = append(buf, c.appHash[:]...)
-	buf = append(buf, c.roadHash[:]...)
 	buf = append(buf, c.evmHash[:]...)
 	buf = binary.BigEndian.AppendUint64(buf, c.gasLimit)
-	buf = binary.BigEndian.AppendUint64(buf, c.unixNano)
+	buf = binary.BigEndian.AppendUint64(buf, uint64(c.unixNano))
 	buf = append(buf, c.prevRandao[:]...)
 	for _, fee := range c.baseFees {
 		raw := fee.Bytes32()
@@ -133,11 +130,10 @@ func decodeEVMOnlyCursor(raw []byte) (evmOnlyCursor, error) {
 		roadHeight: height,
 		evmHeight:  abevm.EvmHeight(binary.BigEndian.Uint64(raw[8:16])),
 		appHash:    common.BytesToHash(raw[16:48]),
-		roadHash:   common.BytesToHash(raw[48:80]),
-		evmHash:    common.BytesToHash(raw[80:112]),
-		gasLimit:   binary.BigEndian.Uint64(raw[112:120]),
-		unixNano:   binary.BigEndian.Uint64(raw[120:128]),
-		prevRandao: common.BytesToHash(raw[128:160]),
+		evmHash:    common.BytesToHash(raw[48:80]),
+		gasLimit:   binary.BigEndian.Uint64(raw[80:88]),
+		unixNano:   abevm.EvmTimestamp(binary.BigEndian.Uint64(raw[88:96])),
+		prevRandao: common.BytesToHash(raw[96:128]),
 		baseFees:   make(evmOnlyBaseFees, fees),
 	}
 	raw = raw[evmOnlyCursorHeaderSize:]

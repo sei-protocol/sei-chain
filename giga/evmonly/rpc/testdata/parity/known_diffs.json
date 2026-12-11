@@ -10,6 +10,18 @@
     "reason": "Same as eth_getBlockByNumber result.size."
   },
   {
+    "method": "eth_getBlockByNumber",
+    "path": "result.nanoTimestamp",
+    "v2": "<absent>",
+    "reason": "EVM-only block headers expose full Unix nanoseconds so clients can reconstruct the native EVM header hash; v2 exposes only second and millisecond timestamps."
+  },
+  {
+    "method": "eth_getBlockByHash",
+    "path": "result.nanoTimestamp",
+    "v2": "<absent>",
+    "reason": "Same as eth_getBlockByNumber result.nanoTimestamp."
+  },
+  {
     "method": "eth_getBalance",
     "path": "result",
     "params": ["\"0x27f7b8b8b5a4e71e8e9aa671f4e4031e3773303f\"", "\"latest\""],

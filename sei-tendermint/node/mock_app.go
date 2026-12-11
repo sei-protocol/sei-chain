@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"slices"
 
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -60,6 +62,7 @@ type mockAppState struct {
 	nextNonce        map[common.Address]uint64
 	lastBlockHeight  atypes.RoadHeight
 	lastBlockAppHash []byte
+	lastEvmHash      common.Hash
 	nextTransition   mockAppTransition
 	// finalized is the height of the last block whose FinalizeBlock has finished.
 	finalized utils.AtomicSend[abevm.EvmHeight]
@@ -109,19 +112,12 @@ func (app *MockApp) InitChain(req abapp.InitConfig) error {
 		}
 		state.lastBlockHeight = req.InitialHeight - 1
 		state.lastBlockAppHash = nil
+		state.lastEvmHash = common.Hash{}
 		state.nextTransition = mockAppTransitionFinalize
 		state.finalized.Store(abevm.EvmHeight(state.lastBlockHeight))
 		return nil
 	}
 	panic("unreachable")
-}
-
-// EvmBlockTxHashes returns an empty transaction list.
-func (app *MockApp) EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
-	if height > app.EvmBlockNumber().Load() {
-		return utils.None[[]common.Hash](), nil
-	}
-	return utils.Some([]common.Hash{}), nil
 }
 
 // EvmBlockNumber returns the receipt head, or finalized head without storage.
@@ -221,12 +217,12 @@ func (app *MockApp) EvmEstimateGas(context.Context, *ethcore.Message, uint64, ab
 }
 
 // EvmCallAt always errors: the mock app keeps no EVM state to execute against.
-func (app *MockApp) EvmCallAt(context.Context, *ethcore.Message, abevm.BlockRef, abevm.CallOverrides) (*ethcore.ExecutionResult, error) {
+func (app *MockApp) EvmCallAt(context.Context, *ethcore.Message, abevm.EvmBlockHeader, abevm.CallOverrides) (*ethcore.ExecutionResult, error) {
 	return nil, errMockAppNoExecution
 }
 
 // EvmEstimateGasAt always errors: the mock app keeps no EVM state to execute against.
-func (app *MockApp) EvmEstimateGasAt(context.Context, *ethcore.Message, uint64, abevm.BlockRef, abevm.CallOverrides) (uint64, []byte, error) {
+func (app *MockApp) EvmEstimateGasAt(context.Context, *ethcore.Message, uint64, abevm.EvmBlockHeader, abevm.CallOverrides) (uint64, []byte, error) {
 	return 0, nil, errMockAppNoExecution
 }
 
@@ -236,7 +232,7 @@ func (app *MockApp) EvmEstimateGasAfterCalls(context.Context, []*ethcore.Message
 }
 
 // EvmEstimateGasAfterCallsAt always errors: the mock app keeps no EVM state to execute against.
-func (app *MockApp) EvmEstimateGasAfterCallsAt(context.Context, []*ethcore.Message, *ethcore.Message, uint64, abevm.BlockRef, abevm.CallOverrides) (uint64, []byte, error) {
+func (app *MockApp) EvmEstimateGasAfterCallsAt(context.Context, []*ethcore.Message, *ethcore.Message, uint64, abevm.EvmBlockHeader, abevm.CallOverrides) (uint64, []byte, error) {
 	return 0, nil, errMockAppNoExecution
 }
 
@@ -246,7 +242,7 @@ func (app *MockApp) EvmCreateAccessList(context.Context, *ethcore.Message) (etht
 }
 
 // EvmCreateAccessListAt always errors: the mock app keeps no EVM state to execute against.
-func (app *MockApp) EvmCreateAccessListAt(context.Context, *ethcore.Message, abevm.BlockRef) (ethtypes.AccessList, *ethcore.ExecutionResult, error) {
+func (app *MockApp) EvmCreateAccessListAt(context.Context, *ethcore.Message, abevm.EvmBlockHeader) (ethtypes.AccessList, *ethcore.ExecutionResult, error) {
 	return nil, nil, errMockAppNoExecution
 }
 
@@ -260,7 +256,7 @@ func (app *MockApp) EvmGasLimit() uint64 { return 0 }
 func (app *MockApp) EvmMinGasPrice() *big.Int { return new(big.Int) }
 
 // EvmBlockContext always errors: the mock app keeps no EVM state to trace against.
-func (app *MockApp) EvmBlockContext(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error) {
+func (app *MockApp) EvmBlockContext(abevm.EvmBlockHeader, vm.StateDB) (vm.BlockContext, error) {
 	return vm.BlockContext{}, errMockAppNoExecution
 }
 
@@ -270,7 +266,7 @@ func (app *MockApp) EvmStateAt(context.Context, utils.Option[abevm.EvmHeight]) (
 }
 
 // EvmStateBeforeTx always errors: the mock app keeps no EVM state to trace against.
-func (app *MockApp) EvmStateBeforeTx(context.Context, abevm.BlockRef, []abevm.RawTx) (*abevm.StateHandle, error) {
+func (app *MockApp) EvmStateBeforeTx(context.Context, abevm.EvmBlockHeader, []abevm.RawTx) (*abevm.StateHandle, error) {
 	return nil, errMockAppNoExecution
 }
 
@@ -286,14 +282,20 @@ func (app *MockApp) FinalizeBlock(ctx context.Context, req abapp.FinalizeBlockRe
 	ctx = context.WithoutCancel(ctx)
 	var response abapp.FinalizeBlockResp
 	var height atypes.RoadHeight
+	var parentHash common.Hash
 	for state := range app.state.Lock() {
+		parentHash = state.lastEvmHash
 		response, err = state.finalizeBlock(req, txs)
 		if err != nil {
 			return abapp.FinalizeBlockResp{}, err
 		}
 		height = state.lastBlockHeight
 	}
-	if err := app.commitEmptyBlock(ctx, height); err != nil {
+	block := receiptdb.BlockMetadata{
+		EvmBlockHeader: abevm.EvmBlockHeader{Height: abevm.EvmHeight(height), ParentHash: parentHash, Timestamp: req.Time, GasLimit: math.MaxUint64},
+		RoadHeight:     height, Hash: req.Hash,
+	}
+	if err := app.commitEmptyBlock(ctx, block); err != nil {
 		return abapp.FinalizeBlockResp{}, err
 	}
 	for state := range app.state.Lock() {
@@ -305,7 +307,8 @@ func (app *MockApp) FinalizeBlock(ctx context.Context, req abapp.FinalizeBlockRe
 
 // commitEmptyBlock feeds a committed mock block to every store as a block with no account changes
 // and no receipts. It writes the epoch registry row of that road.
-func (app *MockApp) commitEmptyBlock(ctx context.Context, height atypes.RoadHeight) error {
+func (app *MockApp) commitEmptyBlock(ctx context.Context, block receiptdb.BlockMetadata) error {
+	height := block.RoadHeight
 	if height < 1 {
 		return fmt.Errorf("mock app commit height = %d, want >= 1", height)
 	}
@@ -327,7 +330,7 @@ func (app *MockApp) commitEmptyBlock(ctx context.Context, height atypes.RoadHeig
 		return fmt.Errorf("commit the state of block %d: %w", height, err)
 	}
 	if receiptDB := storage.ReceiptDB(); receiptDB != nil {
-		if err := receiptDB.SetReceipts(ctx, abevm.EvmHeight(height), utils.None[*big.Int](), nil); err != nil {
+		if err := receiptDB.SetBlock(ctx, block, nil); err != nil {
 			return fmt.Errorf("store the receipts of block %d: %w", height, err)
 		}
 	}
@@ -368,6 +371,7 @@ func (state *mockAppState) finalizeBlock(req abapp.FinalizeBlockReq, txs []mockA
 	}
 	state.lastBlockHeight = height
 	state.lastBlockAppHash = mockAppHash(state.lastBlockAppHash, req.Hash[:])
+	state.lastEvmHash = req.Hash
 	state.nextTransition = mockAppTransitionReportHashes
 	return abapp.FinalizeBlockResp{GasUsed: gasUsed}, nil
 }

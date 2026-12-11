@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"math/big"
 	"testing"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
@@ -93,7 +94,7 @@ func executeBlocks(t *testing.T, manager *bootstrap.GigaStorageManager, ctx cont
 		height := int64(block) //nolint:gosec // small test heights
 		require.NoError(t, manager.StateDB().CommitStateChanges(abevm.EvmHeight(height), nonceChange(block)))
 		require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.EvmHeight(block), nil))
-		require.NoError(t, manager.ReceiptDB().SetReceipts(ctx, abevm.EvmHeight(height), tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{litReceipt(block, 0, startupAddr, startupTopic)}))
+		require.NoError(t, receiptdb.SetBlockForTesting(ctx, manager.ReceiptDB(), abevm.EvmHeight(height), uint256.Int{}, []receipttypes.ReceiptRecord{litReceipt(block, 0, startupAddr, startupTopic)}))
 	}
 	require.Eventually(t, func() bool {
 		return manager.ReceiptDB().LatestVersion() == abevm.EvmHeight(through) //nolint:gosec // small test heights

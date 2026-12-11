@@ -626,7 +626,7 @@ func EVMBlockContext(ctx BlockContext, history HistoryReader) vm.BlockContext {
 		GasLimit:    ctx.GasLimit,
 		BlockNumber: new(big.Int).SetUint64(uint64(ctx.Number)),
 		Time:        ctx.Unix(),
-		SeiTimeNano: ctx.UnixNano,
+		SeiTimeNano: uint64(ctx.UnixNano),
 		Difficulty:  new(big.Int),
 		BaseFee:     baseFee,
 		BlobBaseFee: blobBaseFee,
@@ -720,8 +720,8 @@ func (e *Executor) chainConfig(ctx BlockContext) *params.ChainConfig {
 	} else {
 		cfg = *DefaultChainConfig()
 	}
-	if ctx.ChainID != nil {
-		cfg.ChainID = new(big.Int).Set(ctx.ChainID)
+	if id, ok := ctx.ChainID.Get(); ok {
+		cfg.ChainID = id.ToBig()
 	} else if cfg.ChainID != nil {
 		cfg.ChainID = new(big.Int).Set(cfg.ChainID)
 	} else {
@@ -739,6 +739,9 @@ func validateSupportedTx(tx *ethtypes.Transaction) error {
 }
 
 func validateBlockContext(chainConfig *params.ChainConfig, ctx BlockContext) error {
+	if _, err := abevm.ChainIDFromBig(chainConfig.ChainID); err != nil {
+		return err
+	}
 	if ctx.GasLimit == 0 {
 		return errInvalidBlockGasLimit
 	}
@@ -747,6 +750,9 @@ func validateBlockContext(chainConfig *params.ChainConfig, ctx BlockContext) err
 	}
 	if ctx.BaseFee == nil {
 		return abevm.ErrMissingBaseFee
+	}
+	if ctx.BaseFee.Sign() < 0 || ctx.BaseFee.BitLen() > 256 {
+		return fmt.Errorf("block base fee must fit in uint256")
 	}
 	if ctx.BlobBaseFee == nil {
 		return errMissingBlobBaseFee

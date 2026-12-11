@@ -3,9 +3,10 @@ package receiptsim
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"sync/atomic"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -54,7 +55,7 @@ type blockWriter struct {
 	// The number of receipts written.
 	receiptsWritten atomic.Uint64
 
-	// How long each SetReceipts() call blocked.
+	// How long each SetBlock() call blocked.
 	writeCalls latencyHistogram
 
 	// The benchmark's instruments.
@@ -110,7 +111,7 @@ func (w *blockWriter) ReceiptsWritten() uint64 {
 	return w.receiptsWritten.Load()
 }
 
-// WriteLatencies returns how long each SetReceipts() call blocked so far, setup included.
+// WriteLatencies returns how long each SetBlock() call blocked so far, setup included.
 func (w *blockWriter) WriteLatencies() latencySnapshot {
 	return w.writeCalls.Snapshot()
 }
@@ -163,7 +164,7 @@ func (w *blockWriter) run() error {
 	}
 }
 
-// writeBlock builds the next block's receipts and hands them to the store in one SetReceipts() call, as a node does
+// writeBlock builds the next block's receipts and hands them to the store in one SetBlock() call, as a node does
 // at commit.
 func (w *blockWriter) writeBlock() error {
 	records, err := buildBlockReceipts(w.rand, w.nextBlock, w.transactionsPerBlock, w.erc20Contracts)
@@ -171,7 +172,7 @@ func (w *blockWriter) writeBlock() error {
 		return fmt.Errorf("build block %d's receipts: %w", w.nextBlock, err)
 	}
 	start := time.Now()
-	if err := w.store.SetReceipts(context.WithoutCancel(w.ctx), abevm.EvmHeight(w.nextBlock), tmutils.None[*big.Int](), records); err != nil {
+	if err := receiptdb.SetBlockForTesting(context.WithoutCancel(w.ctx), w.store, abevm.EvmHeight(w.nextBlock), uint256.Int{}, records); err != nil {
 		return fmt.Errorf("write the receipts of block %d: %w", w.nextBlock, err)
 	}
 	callTime := time.Since(start)

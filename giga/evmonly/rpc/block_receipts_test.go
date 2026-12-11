@@ -3,7 +3,6 @@ package rpc
 import (
 	"context"
 	"errors"
-	"math/big"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -52,10 +51,10 @@ func receiptTxHashes(receipts []map[string]any) []common.Hash {
 
 func TestGetBlockReceipts(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
-	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
-	emptyBlock := &abevm.EvmBlock{Hash: blockHash, Height: 4, Timestamp: time.Unix(1_700_000_000, 0)}
+	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0), 0)
+	emptyBlock := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 4, Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))}, Hash: blockHash}
 
-	unindexedBlock := &abevm.EvmBlock{Hash: blockHash, Height: 10, Timestamp: time.Unix(1_700_000_000, 0)}
+	unindexedBlock := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 10, Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))}, Hash: blockHash}
 
 	backendErr := errors.New("block store unavailable")
 	byNumber := ethrpc.BlockNumberOrHashWithNumber
@@ -97,7 +96,7 @@ func TestGetBlockReceipts(t *testing.T) {
 		{name: "unknown hash", arg: byHash},
 		// A pruned height or receipts, a missing block selector, and any other backend failure are errors.
 		{name: "pruned height", arg: byNumber(1), wantHeight: heightOf(1), blockErr: abevm.ErrPruned, wantErr: abevm.ErrPruned},
-		{name: "pruned receipts", arg: byNumber(9), floors: []int64{10}, wantHeight: heightOf(9), block: twoTxBlock, wantErr: errBlockReceiptsPruned},
+		{name: "pruned receipts", arg: byNumber(9), floors: []int64{10}, wantHeight: heightOf(9), block: twoTxBlock, wantErr: abevm.ErrPruned},
 		{name: "neither number nor hash", wantErr: errBlockReceiptsNoBlock},
 		{name: "unexpected backend error by number", arg: byNumber(9), wantHeight: heightOf(9), blockErr: backendErr, wantErr: backendErr},
 		{name: "unexpected backend error by hash", arg: byHash, blockErr: backendErr, wantErr: backendErr},
@@ -109,7 +108,11 @@ func TestGetBlockReceipts(t *testing.T) {
 			}
 			backend := &testBackend{
 				block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-					require.Equal(t, tc.wantHeight, req.Height)
+					if tc.wantHeight == nil {
+						require.Equal(t, coretypes.Int64(9), *req.Height)
+					} else {
+						require.Equal(t, tc.wantHeight, req.Height)
+					}
 					return tc.block, tc.blockErr
 				},
 				blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
@@ -123,7 +126,7 @@ func TestGetBlockReceipts(t *testing.T) {
 				receipts = &floorReceiptStore{GigaReceiptStore: store, floors: tc.floors}
 			}
 
-			got, err := (&blockAPI{backend: backend, store: receipts}).GetBlockReceipts(t.Context(), tc.arg)
+			got, err := (&blockAPI{backend: backend, store: fixtureStore(backend, receipts)}).GetBlockReceipts(t.Context(), tc.arg)
 
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -153,12 +156,7 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 		}}
 	}
 	blockHash := common.HexToHash("0x9")
-	block := &abevm.EvmBlock{
-		Hash:      blockHash,
-		Height:    9,
-		Timestamp: time.Unix(1_700_000_000, 0),
-		Txs:       []abevm.RawTx{raw1, raw2},
-	}
+	block := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 9, Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))}, Hash: blockHash, Txs: []abevm.RawTx{raw1, raw2}}
 
 	for _, tc := range []struct {
 		name        string
@@ -187,19 +185,19 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
-			require.NoError(t, memory.SetReceipts(t.Context(), 9, utils.None[*big.Int](), tc.records))
+			require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), memory, tc.records))
 			backend := &testBackend{
 				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 					return block, nil
 				},
 				blockNumber: func() uint64 { return 9 },
 			}
-			got, err := (&blockAPI{backend: backend, store: memory}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
+			got, err := (&blockAPI{backend: backend, store: fixtureStore(backend, memory)}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
 			require.NoError(t, err)
 			require.Equal(t, tc.want, receiptTxHashes(got))
 			for i, r := range got {
 				require.Equal(t, tc.wantIndexes[i], r["transactionIndex"])
-				byHash, err := (&txAPI{backend: backend, store: memory}).GetTransactionReceipt(t.Context(), tc.want[i])
+				byHash, err := (&txAPI{backend: backend, store: fixtureStore(backend, memory)}).GetTransactionReceipt(t.Context(), tc.want[i])
 				require.NoError(t, err)
 				require.Equal(t, byHash, r)
 			}
@@ -208,7 +206,7 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 }
 
 func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
-	block, _, _, memory := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	block, _, _, memory := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0), 0)
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			return block, nil
@@ -237,7 +235,7 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := (&blockAPI{backend: backend, store: tc.store}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
+			got, err := (&blockAPI{backend: backend, store: fixtureStore(backend, tc.store)}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, got)
 		})
@@ -246,7 +244,7 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 
 func TestGetBlockReceiptsEndToEnd(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
-	block, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
+	block, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0), 0)
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			return block, nil
@@ -259,7 +257,7 @@ func TestGetBlockReceiptsEndToEnd(t *testing.T) {
 		},
 		blockNumber: func() uint64 { return 9 },
 	}
-	handler, err := newHandler(backend, store, noRPCLimits)
+	handler, err := newFixtureHandler(backend, store, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

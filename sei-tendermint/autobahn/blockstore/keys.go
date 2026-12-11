@@ -96,22 +96,6 @@ func (k ledgerKey) decodeLaneBlock() (laneBlockKey, error) {
 	return laneBlockKey{Height: types.RoadHeight(binary.BigEndian.Uint64(payload)), Offset: binary.BigEndian.Uint64(payload[8:])}, nil
 }
 
-// blockHashKey identifies a RoadBlock by its hash.
-type blockHashKey struct{ Hash types.RoadBlockHeaderHash }
-
-func (k blockHashKey) encode() ledgerKey {
-	return ledgerKey{kind: kindBlockHash, payload: k.Hash[:]}
-}
-
-func (k ledgerKey) decodeBlockHash() (blockHashKey, error) {
-	var hash types.RoadBlockHeaderHash
-	payload, err := k.checkedPayload(kindBlockHash, len(hash))
-	if err != nil {
-		return blockHashKey{}, err
-	}
-	return blockHashKey{Hash: types.RoadBlockHeaderHash(payload)}, nil
-}
-
 // checkedPayload returns the payload of a key with the expected kind and size.
 func (k ledgerKey) checkedPayload(expected recordKind, size int) ([]byte, error) {
 	if k.kind != expected || len(k.payload) != size {

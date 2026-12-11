@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -166,7 +168,7 @@ func createProposal(ctx *precompiles.Context, s store, content govContent, conte
 		status:          StatusDepositPeriod,
 		isExpedited:     isExpedited,
 		submitTime:      ctx.Block.UnixNano,
-		depositEndTime:  ctx.Block.UnixNano + params.MaxDepositPeriod,
+		depositEndTime:  ctx.Block.UnixNano + abevm.EvmTimestamp(params.MaxDepositPeriod),
 		totalDeposit:    new(big.Int),
 		tallyYes:        new(big.Int),
 		tallyAbstain:    new(big.Int),
@@ -231,13 +233,13 @@ func activateVotingPeriod(ctx *precompiles.Context, s store, params Params, id u
 	}
 	prop.status = StatusVotingPeriod
 	prop.votingStartTime = ctx.Block.UnixNano
-	prop.votingEndTime = ctx.Block.UnixNano + period
+	prop.votingEndTime = ctx.Block.UnixNano + abevm.EvmTimestamp(period)
 	s.depositQueue().remove(id, prop.depositEndTime)
 	s.votingQueue().add(id, prop.votingEndTime)
 }
 
 // votingOpen reports whether proposal id takes votes and deposits for voting at now.
-func votingOpen(s store, id uint64, prop proposal, now uint64) bool {
+func votingOpen(s store, id uint64, prop proposal, now abevm.EvmTimestamp) bool {
 	return prop.status == StatusVotingPeriod && now <= prop.votingEndTime && !s.tallyCounting(id)
 }
 

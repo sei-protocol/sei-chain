@@ -8,9 +8,12 @@ import (
 	"math/big"
 	"slices"
 
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/holiman/uint256"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
 
@@ -131,7 +134,17 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 			return nil, fmt.Errorf("encode receipts for block %d: %w", req.Context.Number, err)
 		}
 		e.blockPhases.SetPhase(phaseWriteReceipts)
-		if err := receiptStore.SetReceipts(ctx, req.Context.Number, tmutils.Some(req.Context.BaseFee), records); err != nil {
+		metadata := receiptdb.BlockMetadata{
+			EvmBlockHeader: abevm.EvmBlockHeader{
+				Height: req.Context.Number, Timestamp: req.Context.UnixNano,
+				ParentHash: req.Context.ParentHash, BaseFee: *uint256.MustFromBig(req.Context.BaseFee),
+				GasLimit: req.Context.GasLimit, GasUsed: finalized.gasUsed,
+				LogsBloom: ethtypes.MergeBloom(finalized.receipts),
+			},
+			RoadHeight: req.Context.RoadHeight,
+			Hash:       req.Context.BlockHash,
+		}
+		if err := receiptStore.SetBlock(ctx, metadata, records); err != nil {
 			return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
 		}
 	}

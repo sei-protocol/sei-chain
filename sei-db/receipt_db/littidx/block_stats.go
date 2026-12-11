@@ -37,7 +37,7 @@ func blockStatsKey(blockNumber uint64) []byte {
 //	  count * (percentile*100 rounded, 4 BE signed + reward, 8 BE) +
 //	  BaseFee (32 BE), present only when stats has one
 //
-// A BaseFee must pass checkBlockBaseFee.
+// BaseFee, when present, must fit in an unsigned 256-bit value.
 func encodeBlockStats(stats receipttypes.BlockStats) []byte {
 	size := 8 + 4 + 8 + 2 + len(stats.RewardPercentiles)*(percentileFixedPointLen+rewardLen)
 	if stats.BaseFee != nil {
@@ -67,15 +67,6 @@ func encodeBlockStats(stats receipttypes.BlockStats) []byte {
 		stats.BaseFee.FillBytes(buf[off : off+baseFeeLen])
 	}
 	return buf
-}
-
-// checkBlockBaseFee requires a block's base fee, when it has one, to be a non-negative value that
-// fits the 32 bytes encodeBlockStats gives it.
-func checkBlockBaseFee(baseFee *big.Int) error {
-	if baseFee != nil && (baseFee.Sign() < 0 || baseFee.BitLen() > 8*baseFeeLen) {
-		return fmt.Errorf("block base fee %s is not a 256-bit unsigned value", baseFee)
-	}
-	return nil
 }
 
 func decodeBlockStats(bz []byte) (receipttypes.BlockStats, error) {

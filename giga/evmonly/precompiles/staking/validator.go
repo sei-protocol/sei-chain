@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -295,7 +297,7 @@ func (p Precompile) beginUnbonding(block precompiles.BlockContext, s store, op c
 	}
 	q := s.validatorQueue()
 	v.status = statusUnbonding
-	v.unbondingTime = q.clamp(block.UnixNano + unbondingTime)
+	v.unbondingTime = q.clamp(block.UnixNano + abevm.EvmTimestamp(unbondingTime))
 	v.unbondingHeight = block.Number
 	s.setValidator(op, *v)
 	e, err := q.push(v.unbondingTime)

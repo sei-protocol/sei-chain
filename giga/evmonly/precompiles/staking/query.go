@@ -135,7 +135,7 @@ func unbondingDelegationQuery(s store, method *abi.Method, args []interface{}) (
 	for i, e := range entries {
 		out.Entries[i] = UnbondingDelegationEntry{
 			CreationHeight: uint64(e.creationHeight),
-			CompletionTime: e.completionTime,
+			CompletionTime: uint64(e.completionTime),
 			InitialBalance: e.initialBalance,
 			Balance:        e.balance,
 		}
@@ -238,11 +238,11 @@ func validatorData(s store, op common.Address, v validator) Validator {
 		DelegatorShares:         v.delegatorShares,
 		Description:             s.description(op),
 		UnbondingHeight:         uint64(v.unbondingHeight),
-		UnbondingTime:           v.unbondingTime,
+		UnbondingTime:           uint64(v.unbondingTime),
 		CommissionRate:          c.rate,
 		CommissionMaxRate:       c.maxRate,
 		CommissionMaxChangeRate: c.maxChangeRate,
-		CommissionUpdateTime:    c.updateTime,
+		CommissionUpdateTime:    uint64(c.updateTime),
 		MinSelfDelegation:       v.minSelfDelegation,
 		CommissionRatePending:   hasPending,
 		PendingCommissionRate:   pending.rate,

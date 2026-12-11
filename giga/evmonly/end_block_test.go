@@ -60,7 +60,7 @@ func (r endBlockRecorder) EndBlock(block precompiles.BlockContext, state precomp
 	blocks := state.GetState(r.address, blocksSlot).Big()
 	state.SetState(r.address, blocksSlot, common.BigToHash(blocks.Add(blocks, big.NewInt(1))))
 	state.SetState(r.address, observedSlot, state.GetState(r.address, callsSlot))
-	state.SetState(r.address, timeSlot, common.BigToHash(new(big.Int).SetUint64(block.UnixNano)))
+	state.SetState(r.address, timeSlot, common.BigToHash(new(big.Int).SetUint64(uint64(block.UnixNano))))
 	if r.pay != nil {
 		state.AddBalance(r.payee, r.pay)
 	}

@@ -52,7 +52,7 @@ func TestCallHappyPath(t *testing.T) {
 			return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 		},
 	}
-	api := &callAPI{backend: backend}
+	api := &callAPI{store: fixtureStore(backend, nil), backend: backend}
 	args := export.TransactionArgs{From: &from, To: &to}
 
 	got, err := api.Call(t.Context(), args, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
@@ -77,7 +77,7 @@ func TestCallCapsExplicitGasAboveDefault(t *testing.T) {
 			return &core.ExecutionResult{}, nil
 		},
 	}
-	api := &callAPI{backend: backend}
+	api := &callAPI{store: fixtureStore(backend, nil), backend: backend}
 	requested := hexutil.Uint64(params.MaxTxGas * 10)
 	args := export.TransactionArgs{To: &to, Gas: &requested}
 
@@ -98,7 +98,7 @@ func TestCallPreservesExplicitGasBelowDefault(t *testing.T) {
 			return &core.ExecutionResult{}, nil
 		},
 	}
-	api := &callAPI{backend: backend}
+	api := &callAPI{store: fixtureStore(backend, nil), backend: backend}
 	requested := hexutil.Uint64(21_000)
 	args := export.TransactionArgs{To: &to, Gas: &requested}
 
@@ -118,7 +118,7 @@ func TestCallSurfacesRevertReason(t *testing.T) {
 			return &core.ExecutionResult{Err: vm.ErrExecutionReverted, ReturnData: revert}, nil
 		},
 	}
-	api := &callAPI{backend: backend}
+	api := &callAPI{store: fixtureStore(backend, nil), backend: backend}
 
 	got, err := api.Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
 
@@ -141,7 +141,7 @@ func TestCallPassesThroughNonRevertExecutionError(t *testing.T) {
 			return &core.ExecutionResult{Err: wantErr}, nil
 		},
 	}
-	api := &callAPI{backend: backend}
+	api := &callAPI{store: fixtureStore(backend, nil), backend: backend}
 
 	got, err := api.Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
 
@@ -163,16 +163,16 @@ var pastBlockSelectors = []struct {
 }
 
 // requirePastBlock checks ref is block number's of a pastBlocksBackend, as it executed.
-func requirePastBlock(t *testing.T, number int64, ref abevm.BlockRef) {
+func requirePastBlock(t *testing.T, number int64, ref abevm.EvmBlockHeader) {
 	t.Helper()
 	require.Equal(t, number, int64(ref.Height)) //nolint:gosec // G115: test heights are small.
 	if number == 0 {
 		return
 	}
 	executedAt := traceBlockTime.Add(time.Duration(number) * time.Second)
-	require.Equal(t, uint64(executedAt.UnixNano()), uint64(ref.Timestamp.UnixNano()), "the block's own nanoseconds") //nolint:gosec // G115: test times are positive.
+	require.Equal(t, uint64(executedAt.UnixNano()), ref.Timestamp.UnixNano(), "the block's own nanoseconds") //nolint:gosec // G115: test times are positive.
 	require.Equal(t, traceBlockHash(number-1), ref.ParentHash)
-	require.Equal(t, evmonly.PrevRandao(executedAt), ref.PrevRandao)
+	require.Equal(t, (abevm.EvmBlockHeader{Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(executedAt))}).PrevRandao(), ref.PrevRandao())
 }
 
 // A past block's call runs against the state after that block, in the context it executed at.
@@ -185,13 +185,13 @@ func TestCallRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's call ran against the latest state")
 				return nil, nil
 			}
-			backend.callAt = func(_ context.Context, msg *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
+			backend.callAt = func(_ context.Context, msg *core.Message, ref abevm.EvmBlockHeader) (*core.ExecutionResult, error) {
 				require.Equal(t, &to, msg.To)
 				requirePastBlock(t, tc.wantNumber, ref)
 				return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
+			got, err := (&callAPI{store: fixtureStore(backend, nil), backend: backend, blocks: &blockAPI{store: fixtureStore(backend, nil), backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Bytes{0x2a}, got)
@@ -218,13 +218,13 @@ func TestCallRunsAtTheFirstBlockOfALaterChain(t *testing.T) {
 				}
 				return block, err
 			}
-			backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
+			backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.EvmBlockHeader) (*core.ExecutionResult, error) {
 				require.Equal(t, int64(3), int64(ref.Height))
 				require.Equal(t, common.Hash{}, ref.ParentHash)
 				return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(number), nil, nil)
+			got, err := (&callAPI{store: fixtureStore(backend, nil), backend: backend, blocks: &blockAPI{store: fixtureStore(backend, nil), backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(number), nil, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Bytes{0x2a}, got)
@@ -240,17 +240,17 @@ func TestCallRunsAtTheOldestRetainedBlock(t *testing.T) {
 	stored := backend.block
 	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		if req.Height != nil && *req.Height < 3 {
-			return nil, &abevm.PrunedError{Height: abevm.EvmHeight(*req.Height), Base: utils.Some(abevm.EvmHeight(3))}
+			return nil, abevm.ErrPruned
 		}
 		return stored(ctx, req)
 	}
-	backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
+	backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.EvmBlockHeader) (*core.ExecutionResult, error) {
 		require.Equal(t, int64(3), int64(ref.Height))
 		require.Equal(t, traceBlockHash(2), ref.ParentHash)
 		return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 	}
 
-	got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(3), nil, nil)
+	got, err := (&callAPI{store: fixtureStore(backend, nil), backend: backend, blocks: &blockAPI{store: fixtureStore(backend, nil), backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(3), nil, nil)
 
 	require.NoError(t, err)
 	require.Equal(t, hexutil.Bytes{0x2a}, got)
@@ -278,12 +278,12 @@ func TestCallRefusesAnUnresolvableBlock(t *testing.T) {
 				}
 				return stored(ctx, req)
 			}
-			backend.callAt = func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
+			backend.callAt = func(context.Context, *core.Message, abevm.EvmBlockHeader) (*core.ExecutionResult, error) {
 				t.Fatal("an unresolvable block's call reached the backend")
 				return nil, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
+			got, err := (&callAPI{store: fixtureStore(backend, nil), backend: backend, blocks: &blockAPI{store: fixtureStore(backend, nil), backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
 
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, got)
@@ -300,7 +300,7 @@ func TestHandlerServesCall(t *testing.T) {
 			return &core.ExecutionResult{ReturnData: []byte{0x01, 0x02}}, nil
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -326,7 +326,7 @@ func TestCallBackendError(t *testing.T) {
 	}
 
 	// Test: EvmCall itself fails.
-	got, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
+	got, err := (&callAPI{store: fixtureStore(backend, nil), backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
 
 	// Verify: that error is returned as-is.
 	require.Nil(t, got)
@@ -345,7 +345,7 @@ func TestCallUndecodableRevertKeepsGenericMessage(t *testing.T) {
 	}
 
 	// Test: revert payload is not ABI Error(string).
-	got, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
+	got, err := (&callAPI{store: fixtureStore(backend, nil), backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
 
 	// Verify: generic revert message, raw data still in ErrorData.
 	require.Nil(t, got)
@@ -390,7 +390,7 @@ func TestCallGasCapFollowsOsakaSchedule(t *testing.T) {
 					return &core.ExecutionResult{}, nil
 				},
 			}
-			_, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
+			_, err := (&callAPI{store: fixtureStore(backend, nil), backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, gotMsg.GasLimit)
 			require.Equal(t, tc.want, newTraceBackend(backend, nil, nil).RPCGasCap())

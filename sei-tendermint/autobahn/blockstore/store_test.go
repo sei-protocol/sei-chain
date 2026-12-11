@@ -119,10 +119,6 @@ func testEmptyDB(t *testing.T, build builder) {
 	require.NoError(t, err)
 	require.False(t, blk.IsPresent())
 
-	byHash, err := db.ReadBlockByHash(types.RoadBlockHeaderHash{1})
-	require.NoError(t, err)
-	require.False(t, byHash.IsPresent())
-
 	qc, err := db.ReadQC(0)
 	require.NoError(t, err)
 	require.False(t, qc.IsPresent())
@@ -303,9 +299,6 @@ func testReadRoundTrip(t *testing.T, build builder) {
 	require.NoError(t, err)
 	require.False(t, missNum.IsPresent())
 
-	missHash, err := db.ReadBlockByHash(types.RoadBlockHeaderHash{1})
-	require.NoError(t, err)
-	require.False(t, missHash.IsPresent())
 }
 
 func testQCByHeight(t *testing.T, build builder) {
@@ -740,9 +733,6 @@ func testWriteEmptyQC(t *testing.T, build builder) {
 	got, ok := block.Get()
 	require.True(t, ok)
 	require.Empty(t, got.LaneBlocks())
-	byHash, err := db.ReadBlockByHash(got.Header().Hash())
-	require.NoError(t, err)
-	require.True(t, byHash.IsPresent())
 	committee, keys := buildCommittee()
 	b := generateBatches(committee, keys)[1]
 	require.NoError(t, db.WriteBlock(t.Context(), types.NewRoadBlock(b.qc, b.blocks)))
@@ -769,9 +759,6 @@ func assertBlocksReadable(t *testing.T, db *Store, batches []batch) {
 			require.True(t, ok)
 			require.Equal(t, block.Header().Hash(), got.Header().Hash())
 			require.Equal(t, block.Payload().Txs(), got.Payload().Txs())
-			alias, err := db.ReadBlockByHash(types.RoadBlockHeaderHash(block.Header().Hash()))
-			require.NoError(t, err)
-			require.False(t, alias.IsPresent(), "lane block hashes must not index RoadBlocks")
 		}
 		missing, err := db.ReadLaneBlock(types.LaneBlockPos{Height: b.first, Offset: uint64(len(b.blocks))})
 		require.NoError(t, err)
@@ -790,12 +777,6 @@ func assertBlocksReadable(t *testing.T, db *Store, batches []batch) {
 				require.Equal(t, types.LaneBlockConv.Encode(block), types.LaneBlockConv.Encode(got.LaneBlocks()[offset]))
 			}
 
-			byHash, err := db.ReadBlockByHash(b.qc.Header().Hash())
-			require.NoError(t, err)
-			bwn, ok := byHash.Get()
-			require.True(t, ok, "block by hash should exist")
-			assertRoadBlocksEqual(t, blk, bwn)
-			require.Equal(t, n, bwn.QC().Height(), "block %d hash lookup should return its number", n)
 		}
 	}
 }
@@ -1242,11 +1223,6 @@ func requireEveryBlockHasItsQC(t *testing.T, store *Store, blocks []*types.RoadB
 		require.Equal(t, types.RoadHeight(i), block.QC().Height(), "recovery must preserve a contiguous prefix")
 		want := blocks[i]
 		requireStorageBlock(t, want, block)
-		byHash, err := store.ReadBlockByHash(want.Header().Hash())
-		require.NoError(t, err)
-		storedBlock, ok := byHash.Get()
-		require.True(t, ok)
-		requireStorageBlock(t, want, storedBlock)
 		qc, err := store.ReadQC(want.QC().Height())
 		require.NoError(t, err)
 		storedQC, ok := qc.Get()
@@ -1368,9 +1344,6 @@ func TestPackedQCRecoversAtomically(t *testing.T) {
 					qc, err := db.ReadQC(n)
 					require.NoError(t, err)
 					require.Equal(t, want, qc.IsPresent())
-					byHash, err := db.ReadBlockByHash(wantBlock.Header().Hash())
-					require.NoError(t, err)
-					require.Equal(t, want, byHash.IsPresent())
 					for offset := range wantBlock.LaneBlocks() {
 						lane, err := db.ReadLaneBlock(types.LaneBlockPos{Height: n, Offset: uint64(offset)})
 						require.NoError(t, err)

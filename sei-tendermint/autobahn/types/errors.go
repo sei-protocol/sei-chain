@@ -1,6 +1,10 @@
 package types
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+)
 
 // ErrNotFound indicates that requested data is not yet available.
 var ErrNotFound = errors.New("not found")
@@ -14,9 +18,8 @@ var ErrMissingQC = errors.New("missing CommitQC")
 // ErrMissingAppProposal indicates that an AppQC has no stored application proposal.
 var ErrMissingAppProposal = errors.New("missing AppProposal")
 
-// ErrPruned indicates that requested data is below the current retention floor.
-// The floor is re-derived on reopen, so hidden records may become readable again.
-var ErrPruned = errors.New("pruned: below retention watermark")
+// ErrPruned indicates that requested data is outside retained history.
+var ErrPruned = evm.ErrPruned
 
 // ErrQCBlocksMismatch indicates inconsistent RoadBlock metadata, hash, or lane blocks.
 var ErrQCBlocksMismatch = errors.New("QC blocks do not match headers")

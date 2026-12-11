@@ -39,7 +39,7 @@ func TestEstimateGasHappyPath(t *testing.T) {
 			return 21_000, nil, nil
 		},
 	}
-	api := &estimateAPI{backend: backend}
+	api := &estimateAPI{store: fixtureStore(backend, nil), backend: backend}
 
 	got, err := api.EstimateGas(t.Context(), export.TransactionArgs{From: &from, To: &to}, latestBlockSelector(), nil, nil)
 
@@ -63,7 +63,7 @@ func TestEstimateGasOmittedGasUsesGasEstimatorDefault(t *testing.T) {
 			return 21_000, nil, nil
 		},
 	}
-	api := &estimateAPI{backend: backend}
+	api := &estimateAPI{store: fixtureStore(backend, nil), backend: backend}
 
 	_, err := api.EstimateGas(t.Context(), export.TransactionArgs{To: &to}, latestBlockSelector(), nil, nil)
 
@@ -84,7 +84,7 @@ func TestEstimateGasPreservesExplicitGas(t *testing.T) {
 			return 21_000, nil, nil
 		},
 	}
-	api := &estimateAPI{backend: backend}
+	api := &estimateAPI{store: fixtureStore(backend, nil), backend: backend}
 	explicit := hexutil.Uint64(50_000)
 
 	_, err := api.EstimateGas(t.Context(), export.TransactionArgs{To: &to, Gas: &explicit}, latestBlockSelector(), nil, nil)
@@ -104,7 +104,7 @@ func TestEstimateGasCapsExplicitGasAboveDefault(t *testing.T) {
 			return 21_000, nil, nil
 		},
 	}
-	api := &estimateAPI{backend: backend}
+	api := &estimateAPI{store: fixtureStore(backend, nil), backend: backend}
 	explicit := hexutil.Uint64(params.MaxTxGas * 10)
 
 	_, err := api.EstimateGas(t.Context(), export.TransactionArgs{To: &to, Gas: &explicit}, latestBlockSelector(), nil, nil)
@@ -123,7 +123,7 @@ func TestEstimateGasSurfacesRevertReason(t *testing.T) {
 			return 0, revert, vm.ErrExecutionReverted
 		},
 	}
-	api := &estimateAPI{backend: backend}
+	api := &estimateAPI{store: fixtureStore(backend, nil), backend: backend}
 
 	got, err := api.EstimateGas(t.Context(), export.TransactionArgs{To: &to}, latestBlockSelector(), nil, nil)
 
@@ -146,7 +146,7 @@ func TestEstimateGasPassesThroughNonRevertError(t *testing.T) {
 			return 0, nil, wantErr
 		},
 	}
-	api := &estimateAPI{backend: backend}
+	api := &estimateAPI{store: fixtureStore(backend, nil), backend: backend}
 
 	got, err := api.EstimateGas(t.Context(), export.TransactionArgs{To: &to}, latestBlockSelector(), nil, nil)
 
@@ -164,14 +164,14 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's estimate ran against the latest state")
 				return 0, nil, nil
 			}
-			backend.estimateGasAt = func(_ context.Context, msg *core.Message, gasCap uint64, ref abevm.BlockRef) (uint64, []byte, error) {
+			backend.estimateGasAt = func(_ context.Context, msg *core.Message, gasCap uint64, ref abevm.EvmBlockHeader) (uint64, []byte, error) {
 				require.Equal(t, &to, msg.To)
 				require.Equal(t, params.MaxTxGas, gasCap)
 				requirePastBlock(t, tc.wantNumber, ref)
 				return 30_000, nil, nil
 			}
 
-			got, err := (&estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &tc.block, nil, nil)
+			got, err := (&estimateAPI{store: fixtureStore(backend, nil), backend: backend, blocks: &blockAPI{store: fixtureStore(backend, nil), backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &tc.block, nil, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Uint64(30_000), got)
@@ -180,12 +180,12 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 
 	t.Run("revert", func(t *testing.T) {
 		backend := pastBlocksBackend(5)
-		backend.estimateGasAt = func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
+		backend.estimateGasAt = func(context.Context, *core.Message, uint64, abevm.EvmBlockHeader) (uint64, []byte, error) {
 			return 0, revertData("too early"), vm.ErrExecutionReverted
 		}
 		block := ethrpc.BlockNumberOrHashWithNumber(3)
 
-		_, err := (&estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
+		_, err := (&estimateAPI{store: fixtureStore(backend, nil), backend: backend, blocks: &blockAPI{store: fixtureStore(backend, nil), backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
 
 		var revert *revertError
 		require.ErrorAs(t, err, &revert)
@@ -196,7 +196,7 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 		backend := pastBlocksBackend(5)
 		block := ethrpc.BlockNumberOrHashWithHash(common.Hash{0xaa}, false)
 
-		_, err := (&estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
+		_, err := (&estimateAPI{store: fixtureStore(backend, nil), backend: backend, blocks: &blockAPI{store: fixtureStore(backend, nil), backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
 
 		require.ErrorIs(t, err, errBlockNotFound)
 	})
@@ -211,7 +211,7 @@ func TestEstimateGasDefaultsBlockSelectorToLatest(t *testing.T) {
 			return 21_000, nil, nil
 		},
 	}
-	api := &estimateAPI{backend: backend}
+	api := &estimateAPI{store: fixtureStore(backend, nil), backend: backend}
 
 	got, err := api.EstimateGas(t.Context(), export.TransactionArgs{To: &to}, nil, nil, nil)
 
@@ -228,7 +228,7 @@ func TestHandlerServesEstimateGas(t *testing.T) {
 			return 21_000, nil, nil
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

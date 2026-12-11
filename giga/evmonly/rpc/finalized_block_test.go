@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -37,12 +39,12 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 			receipts := evmonly.NewMemoryReceiptStore()
 			executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: chainConfig, OCCWorkers: workers}, evmonly.WithStore(store), evmonly.WithReceiptStore(receipts))
 			defer executor.Close()
-			blockCtx := evmonly.BlockContext{Number: 1, UnixNano: 1_700_000_000_000_000_000, GasLimit: 1_000_000, ChainID: chainID, BaseFee: new(big.Int), BlobBaseFee: big.NewInt(1), BlockHash: common.Hash{1}}
+			blockCtx := evmonly.BlockContext{Number: 1, UnixNano: 1_700_000_000_000_000_000, GasLimit: 1_000_000, ChainID: utils.Some(utils.OrPanic1(abevm.ChainIDFromBig(chainID))), BaseFee: new(big.Int), BlobBaseFee: big.NewInt(1), BlockHash: common.Hash{1}}
 			result, err := executor.ExecuteBlock(t.Context(), evmonly.BlockRequest{Context: blockCtx, Txs: []abevm.RawTx{rawRejected, rawFirst, rawSecond}, TxsOrdered: true})
 			require.NoError(t, err)
 			defer result.Release()
 			require.True(t, result.Txs[0].Rejected)
-			block := &abevm.EvmBlock{Height: 1, Hash: blockCtx.BlockHash, Timestamp: time.Unix(0, int64(blockCtx.UnixNano))}
+			block := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{Height: 1, Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(0, int64(blockCtx.UnixNano))))}, Hash: blockCtx.BlockHash}
 			byHash := map[common.Hash]abevm.RawTx{first.Hash(): rawFirst, second.Hash(): rawSecond, rejected.Hash(): rawRejected}
 			hashes, err := receipts.GetBlockTxHashes(1)
 			require.NoError(t, err)
@@ -53,16 +55,16 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 			backend := fixedGasLimitBackend(t, blockCtx.GasLimit, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) { return block, nil })
 			backend.blockNumber = func() uint64 { return 1 }
 			backend.chainConfig = func() *params.ChainConfig { return chainConfig }
-			backend.blockContext = func(_ abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
+			backend.blockContext = func(_ abevm.EvmBlockHeader, state vm.StateDB) (vm.BlockContext, error) {
 				return evmonly.EVMBlockContext(blockCtx, state), nil
 			}
-			backend.stateBeforeTx = func(ctx context.Context, _ abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+			backend.stateBeforeTx = func(ctx context.Context, _ abevm.EvmBlockHeader, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 				view := evmonly.NewMemoryStore(initial).OpenView()
 				state, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true})
 				return state, view.Close, err
 			}
-			blocks := &blockAPI{backend: backend, store: receipts}
-			txs := &txAPI{backend: backend, store: receipts}
+			blocks := &blockAPI{backend: backend, store: fixtureStore(backend, receipts)}
+			txs := &txAPI{backend: backend, store: fixtureStore(backend, receipts)}
 			traces := &traceBackend{backend: backend, blocks: blocks, txs: txs}
 			for i, expected := range []*ethtypes.Transaction{first, second} {
 				got, err := txs.GetTransactionByHash(t.Context(), expected.Hash())

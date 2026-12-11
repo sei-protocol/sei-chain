@@ -261,7 +261,7 @@ func TestAStagedDelegationMeetsTheValidatorItsProjectionCounted(t *testing.T) {
 	require.Zero(t, v2.delegatorShares.Sign())
 
 	require.NoError(t, h.stageDelegate(bob, val2, sei(15)))
-	h.time = v2.unbondingTime - second
+	h.time = uint64(v2.unbondingTime) - second
 	h.endEpoch(2)
 	require.Empty(t, h.failures)
 	projected := []BondedValidator{
@@ -369,7 +369,7 @@ func TestAStagedDelegationKeepsItsValidatorPastItsUnbonding(t *testing.T) {
 	require.Zero(t, h.validator(val2).delegatorShares.Sign())
 
 	require.NoError(t, h.stageDelegate(bob, val2, sei(15)))
-	h.time = h.validator(val2).unbondingTime
+	h.time = uint64(h.validator(val2).unbondingTime)
 	h.endEpoch(2)
 	require.Empty(t, h.failures)
 	require.Equal(t, statusUnbonded, h.validator(val2).status, "val2 finishes unbonding with no shares and is kept")
@@ -400,7 +400,7 @@ func TestAStagedDelegationKeepsItsValidatorPastItsLastUndelegation(t *testing.T)
 
 	require.NoError(t, h.stageUndelegate(val2, val2, sei(20)))
 	require.NoError(t, h.stageDelegate(alice, val2, sei(26)))
-	h.time = h.validator(val2).unbondingTime
+	h.time = uint64(h.validator(val2).unbondingTime)
 	h.endEpoch(2)
 	require.Empty(t, h.failures)
 	require.Equal(t, statusUnbonded, h.validator(val2).status)

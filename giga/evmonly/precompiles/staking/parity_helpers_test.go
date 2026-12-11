@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -377,7 +379,7 @@ func (h *harness) parityState(validators, accounts []common.Address) stakingStat
 			shares:            v.delegatorShares.String(),
 			minSelfDelegation: v.minSelfDelegation.String(),
 			unbondingHeight:   uint64(v.unbondingHeight),
-			unbondingTime:     v.unbondingTime,
+			unbondingTime:     uint64(v.unbondingTime),
 		}
 		if delegators := addresses(s.delegators(op)); len(delegators) > 0 {
 			st.delegators[op] = delegators
@@ -396,7 +398,7 @@ func (h *harness) parityState(validators, accounts []common.Address) stakingStat
 				key := delegationKey{a, op}
 				st.unbonding[key] = append(st.unbonding[key], unbondingEntryState{
 					creationHeight: uint64(e.creationHeight),
-					completionTime: e.completionTime,
+					completionTime: uint64(e.completionTime),
 					initialBalance: e.initialBalance.String(),
 					balance:        e.balance.String(),
 				})
@@ -831,7 +833,7 @@ func (pr *pair) clampsRedelegation(src common.Address) bool {
 		return false
 	}
 	t := uint64(v.UnbondingTime.UnixNano()) //nolint:gosec // a block time
-	return pr.p.store().redelegationQueue().clamp(t) != t
+	return pr.p.store().redelegationQueue().clamp(abevm.EvmTimestamp(t)) != abevm.EvmTimestamp(t)
 }
 
 // sortDelegators orders each validator's delegators by address.

@@ -1,36 +1,65 @@
 package evm
 
 import (
-	"math/big"
+	"encoding/binary"
+	"fmt"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// EVMBlockHeader returns the Ethereum header for a block's context, gas limit and receipt totals.
-// State, transaction and receipt roots are zero, and extraData is empty. An absent BaseFee omits the fee field.
-func EVMBlockHeader(block BlockRef, gasLimit, gasUsed uint64, logsBloom ethtypes.Bloom) *ethtypes.Header {
-	var baseFee *big.Int
-	if fee, ok := block.BaseFee.Get(); ok {
-		baseFee = new(big.Int).Set(fee)
+// EvmTimestamp is a block timestamp in Unix nanoseconds.
+type EvmTimestamp uint64
+
+// EvmTimestampFromTime converts a time within the unsigned Unix nanosecond range.
+func EvmTimestampFromTime(t time.Time) (EvmTimestamp, error) {
+	timestamp := EvmTimestamp(t.Unix())*EvmTimestamp(time.Second) + EvmTimestamp(t.Nanosecond()) //nolint:gosec // The round-trip check rejects overflow and negative times.
+	if !timestamp.ToTime().Equal(t) {
+		return 0, fmt.Errorf("time %s is outside unsigned Unix nanoseconds", t)
 	}
-	return &ethtypes.Header{
-		ParentHash: block.ParentHash,
-		UncleHash:  ethtypes.EmptyUncleHash,
-		Number:     new(big.Int).SetUint64(uint64(block.Height)),
-		GasLimit:   gasLimit,
-		GasUsed:    gasUsed,
-		Bloom:      logsBloom,
-		Time:       uint64(block.Timestamp.Unix()), //nolint:gosec // G115: application and RPC boundaries validate timestamps are non-negative.
-		Difficulty: new(big.Int),
-		BaseFee:    baseFee,
-		MixDigest:  block.PrevRandao,
-	}
+	return timestamp, nil
 }
 
-// EVMBlockHash returns the Keccak-256 hash of the block's RLP-encoded Ethereum header.
-// It does not commit to transaction or receipt bodies, whose roots are zero.
-func EVMBlockHash(block BlockRef, gasLimit, gasUsed uint64, logsBloom ethtypes.Bloom) common.Hash {
-	// TODO: Populate transaction and receipt roots so the block hash commits to their bodies.
-	return EVMBlockHeader(block, gasLimit, gasUsed, logsBloom).Hash()
+// ToTime returns the timestamp as a UTC time.
+func (t EvmTimestamp) ToTime() time.Time {
+	return time.Unix(int64(t/1_000_000_000), int64(t%1_000_000_000)).UTC() //nolint:gosec // Quotient and remainder fit in int64.
+}
+
+// Unix returns the timestamp in whole Unix seconds.
+func (t EvmTimestamp) Unix() uint64 { return uint64(t) / 1_000_000_000 }
+
+// UnixMilli returns the timestamp in whole Unix milliseconds.
+func (t EvmTimestamp) UnixMilli() uint64 { return uint64(t) / 1_000_000 }
+
+// UnixNano returns the timestamp in Unix nanoseconds.
+func (t EvmTimestamp) UnixNano() uint64 { return uint64(t) }
+
+// EvmBlockHeader contains an EVM block's header and execution context.
+type EvmBlockHeader struct {
+	// WARNING: Adding, removing, or reordering fields, or changing their types or
+	// RLP tags, changes the consensus RLP encoding and block hashes.
+	Height     EvmHeight
+	Timestamp  EvmTimestamp
+	ParentHash common.Hash
+	BaseFee    uint256.Int
+	GasLimit   uint64
+	GasUsed    uint64
+	LogsBloom  ethtypes.Bloom
+}
+
+// PrevRandao returns the Keccak-256 hash of the timestamp encoded as a big-endian uint64.
+func (b EvmBlockHeader) PrevRandao() common.Hash {
+	return crypto.Keccak256Hash(binary.BigEndian.AppendUint64(nil, uint64(b.Timestamp)))
+}
+
+// Hash returns the Keccak-256 hash of the EVM header's RLP encoding.
+func (b EvmBlockHeader) Hash() common.Hash {
+	// TODO: Consider an explicit, versioned encoding independent of Go struct layout.
+	// TODO: Add transaction and receipt commitments to the header so the block hash commits to their bodies.
+	return crypto.Keccak256Hash(utils.OrPanic1(rlp.EncodeToBytes(b)))
 }

@@ -45,8 +45,8 @@ func stage(ctx *precompiles.Context, s store, op stagedOperation) (atypes.EpochI
 		return 0, err
 	}
 	q := s.stagedQueue()
-	op.epoch = atypes.EpochIndex(q.clamp(uint64(s.currentEpoch() + 1)))
-	e, err := q.push(uint64(op.epoch))
+	op.epoch = q.clamp(s.currentEpoch() + 1)
+	e, err := q.push(op.epoch)
 	if err != nil {
 		return 0, err
 	}
@@ -165,7 +165,7 @@ func (p Precompile) applyStaged(block precompiles.BlockContext, s store, params 
 	bondedPower := s.lastTotalPower()
 	// No budget: the calls that staged these operations paid stagingGas for
 	// this work.
-	drain(s.stagedQueue(), uint64(ended), "staged", failures, nil,
+	drain(s.stagedQueue(), ended, "staged", failures, nil,
 		func(e common.Hash) error {
 			return p.applyStagedOperation(block, s, params, bondedPower, s.stagedOperationAt(e))
 		},

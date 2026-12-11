@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math/big"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -34,8 +36,8 @@ const (
 type infoAPI struct {
 	backend Backend
 	store   receiptdb.GigaReceiptStore
-	// startingBlock is the indexed head when the server started.
-	startingBlock abevm.EvmHeight
+	// startingBlock is the application proposal cursor when the server started.
+	startingBlock atypes.RoadHeight
 }
 
 // syncProgress is the eth_syncing result of a node that is not caught up.
@@ -57,18 +59,18 @@ func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
 	return (*hexutil.Big)(api.backend.EvmChainID().ToBig())
 }
 
-// Syncing returns false when the indexed head has reached the highest finalized block the node
-// holds, and the node's sync progress otherwise.
+// Syncing returns false when application proposals have caught up with local CommitQCs,
+// and the node's RoadBlock sync progress otherwise.
+// WARNING: highestBlock is NOT the highest block on the network.
 func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
-	current := committedHead(ctx, api.backend)
-	highest := api.backend.HighestFinalizedBlock()
-	if current >= highest {
+	status := api.backend.SyncStatus()
+	if status.Current >= status.Highest {
 		return false, nil
 	}
 	return &syncProgress{
 		StartingBlock: utils.Clamp[hexutil.Uint64](api.startingBlock),
-		CurrentBlock:  utils.Clamp[hexutil.Uint64](current),
-		HighestBlock:  utils.Clamp[hexutil.Uint64](highest),
+		CurrentBlock:  utils.Clamp[hexutil.Uint64](status.Current),
+		HighestBlock:  utils.Clamp[hexutil.Uint64](status.Highest),
 	}, nil
 }
 

@@ -9,6 +9,8 @@ import (
 	"math/big"
 	"slices"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -269,7 +271,7 @@ func snapshotEpoch(block precompiles.BlockContext, s store, params chainparams.S
 // reverted and reported, fail, when given, records the outcome, and the entry is
 // removed all the same, so it holds up no other. A queue whose head is past its
 // tail is reported and left alone.
-func drain(q queue, now uint64, name string, failures *[]error, cost func(e common.Hash) uint64, complete, fail func(e common.Hash) error) {
+func drain[T ~uint64](q queue[T], now T, name string, failures *[]error, cost func(e common.Hash) uint64, complete, fail func(e common.Hash) error) {
 	if err := q.check(); err != nil {
 		*failures = append(*failures, fmt.Errorf("%w: %s queue: %w", precompiles.ErrDegraded, name, err))
 		return
@@ -293,7 +295,7 @@ func drain(q queue, now uint64, name string, failures *[]error, cost func(e comm
 
 // failInPlace runs fail on entry e of q, whose completion failed, reverting it
 // and reporting why when it fails too.
-func failInPlace(q queue, name string, e common.Hash, fail func(e common.Hash) error, failures *[]error) {
+func failInPlace[T ~uint64](q queue[T], name string, e common.Hash, fail func(e common.Hash) error, failures *[]error) {
 	snap := q.s.State.Snapshot()
 	if err := fail(e); err != nil {
 		q.s.State.RevertToSnapshot(snap)
@@ -323,7 +325,7 @@ func (p Precompile) completeValidatorUnbonding(block precompiles.BlockContext, s
 	op := s.AddressAt(at(e, validatorQueueOperator), validatorQueueOperator.offset)
 	v, ok := s.validator(op)
 	if !ok || v.status != statusUnbonding ||
-		v.unbondingTime != s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset) ||
+		v.unbondingTime != abevm.EvmTimestamp(s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset)) ||
 		uint64(v.unbondingHeight) != s.Uint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset) {
 		return nil
 	}

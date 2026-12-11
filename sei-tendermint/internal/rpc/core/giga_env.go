@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+
 	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -20,20 +22,9 @@ type GigaEnvironment struct {
 	GenDoc *types.GenesisDoc
 }
 
-// BlockByNumber returns a finalized EVM block at height, or the latest servable height when omitted.
-// Future heights return None; pruned or unrepresentable heights return a pruning error.
-func (env *GigaEnvironment) BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error) {
-	return env.Router.BlockByNumber(ctx, height)
-}
-
-// EvmWaitForBlock waits for a queryable block at height.
-func (env *GigaEnvironment) EvmWaitForBlock(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
-	return env.Router.EvmWaitForBlock(ctx, height)
-}
-
-// BlockByHash returns the finalized EVM block with hash, or None when unknown.
-func (env *GigaEnvironment) BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error) {
-	return env.Router.BlockByHash(ctx, hash)
+// EvmTransactions returns the requested transactions from a RoadBlock in hash order.
+func (env *GigaEnvironment) EvmTransactions(ctx context.Context, height atypes.RoadHeight, hashes []common.Hash) ([]abevm.RawTx, error) {
+	return env.Router.EvmTransactions(ctx, height, hashes)
 }
 
 // InsertTx admits input into this validator's mempool, or on a full node forwards
@@ -53,9 +44,9 @@ func (env *GigaEnvironment) EvmPendingNonce(ctx context.Context, address common.
 	return env.Router.EvmPendingNonce(ctx, address)
 }
 
-// HighestFinalizedBlock returns the highest block this node holds a CommitQC for.
-func (env *GigaEnvironment) HighestFinalizedBlock() abevm.EvmHeight {
-	return env.Router.HighestFinalizedBlock()
+// SyncStatus returns this node's RoadBlock synchronization cursors.
+func (env *GigaEnvironment) SyncStatus() atypes.SyncStatus {
+	return env.Router.SyncStatus()
 }
 
 // PeerCount returns the number of remote nodes this node holds a Giga connection with.

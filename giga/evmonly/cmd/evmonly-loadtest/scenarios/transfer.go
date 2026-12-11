@@ -92,7 +92,7 @@ func (w *TransferWorkload) Recipient(blockNumber abevm.EvmHeight, txIndex int, a
 
 func offlineConfig(cfg Config) loadoffline.Config {
 	return loadoffline.Config{
-		ChainID:       cfg.ChainID,
+		ChainID:       cfg.ChainID.ToBig(),
 		GasPrice:      cfg.GasPrice,
 		SenderBalance: cfg.SenderBalance,
 		TransferValue: cfg.TransferValue,

@@ -30,7 +30,7 @@ func TestEVMOnlyApplicationEvmEstimateGasReadsCommittedContractCode(t *testing.T
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{deployRaw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 
 	estimate, revert, err := evmApp.EvmEstimateGas(t.Context(), callMessage(sender, &contractAddr), 0, abevm.CallOverrides{})
@@ -53,7 +53,7 @@ func TestEVMOnlyApplicationEvmEstimateGasDoesNotMutateCommittedState(t *testing.
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{deployRaw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 
 	before := evmApp.storage.StateDB().OpenView()
@@ -76,7 +76,7 @@ func TestEVMOnlyApplicationEvmEstimateGasAfterFinalization(t *testing.T) {
 	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
-		Time:   time.Unix(1_700_000_001, 0)})
+		Time:   utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 
 	_, _, err = evmApp.EvmEstimateGas(t.Context(), callMessage(common.Address{}, nil), 0, abevm.CallOverrides{})

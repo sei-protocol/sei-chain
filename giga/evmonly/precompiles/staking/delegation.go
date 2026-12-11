@@ -313,7 +313,7 @@ func (p Precompile) unbond(block precompiles.BlockContext, s store, delegator, o
 // It returns the entry's balance and completion time.
 func (p Precompile) undelegate(
 	block precompiles.BlockContext, s store, params chainparams.Staking, delegator, op common.Address, shares *big.Int,
-) (*big.Int, uint64, error) {
+) (*big.Int, abevm.EvmTimestamp, error) {
 	v, ok := s.validator(op)
 	if !ok {
 		return nil, 0, fmt.Errorf("%w: %s", errNoValidatorFound, op)
@@ -329,7 +329,7 @@ func (p Precompile) undelegate(
 	}
 
 	q := s.unbondingQueue()
-	completionTime := q.clamp(block.UnixNano + params.UnbondingTime)
+	completionTime := q.clamp(block.UnixNano + abevm.EvmTimestamp(params.UnbondingTime))
 	s.appendUnbondingEntry(delegator, op, unbondingEntry{
 		creationHeight: block.Number,
 		completionTime: completionTime,
@@ -353,7 +353,7 @@ func (p Precompile) undelegate(
 // entry's completion time, or 0 for no entry.
 func (p Precompile) redelegate(
 	block precompiles.BlockContext, s store, params chainparams.Staking, bondedPower *big.Int, delegator, src, dst common.Address, shares *big.Int,
-) (*big.Int, uint64, error) {
+) (*big.Int, abevm.EvmTimestamp, error) {
 	srcValidator, dstValidator, err := checkRedelegation(s, delegator, src, dst, stagedDelegation{})
 	if err != nil {
 		return nil, 0, err
@@ -399,11 +399,11 @@ func (p Precompile) redelegate(
 // the height it counts from, as x/staking's getBeginInfo does: one unbonding
 // period from now when src is bonded or gone, src's own unbonding end when it
 // is unbonding, and now, with completeNow, when it is unbonded.
-func redelegationBeginInfo(block precompiles.BlockContext, s store, params chainparams.Staking, src common.Address) (completionTime uint64, height abevm.EvmHeight, completeNow bool) {
+func redelegationBeginInfo(block precompiles.BlockContext, s store, params chainparams.Staking, src common.Address) (completionTime abevm.EvmTimestamp, height abevm.EvmHeight, completeNow bool) {
 	v, ok := s.validator(src)
 	switch {
 	case !ok || v.status == statusBonded:
-		return block.UnixNano + params.UnbondingTime, block.Number, false
+		return block.UnixNano + abevm.EvmTimestamp(params.UnbondingTime), block.Number, false
 	case v.status == statusUnbonding:
 		return v.unbondingTime, v.unbondingHeight, false
 	default:

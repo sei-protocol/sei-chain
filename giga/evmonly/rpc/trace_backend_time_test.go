@@ -17,19 +17,20 @@ import (
 // header carries.
 func TestTraceBackendReplaysAtTheBlockNanoseconds(t *testing.T) {
 	backend := pastBlocksBackend(5)
-	var got []abevm.BlockRef
-	backend.blockContext = func(ref abevm.BlockRef, _ vm.StateDB) (vm.BlockContext, error) {
+	var got []abevm.EvmBlockHeader
+	backend.blockContext = func(ref abevm.EvmBlockHeader, _ vm.StateDB) (vm.BlockContext, error) {
 		got = append(got, ref)
 		return vm.BlockContext{}, nil
 	}
-	backend.stateBeforeTx = func(_ context.Context, ref abevm.BlockRef, _ []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+	backend.stateBeforeTx = func(_ context.Context, ref abevm.EvmBlockHeader, _ []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 		got = append(got, ref)
 		return nil, func() {}, nil
 	}
-	traces := newTraceBackend(backend, &blockAPI{backend: backend}, nil)
+	traces := newTraceBackend(backend, &blockAPI{store: fixtureStore(backend, nil), backend: backend}, nil)
 	block := func(height int64) *ethtypes.Block {
 		served, err := traces.forCalls().BlockByNumber(t.Context(), ethrpc.BlockNumber(height))
 		require.NoError(t, err)
+		require.Equal(t, uint64(0), served.Header().Nonce.Uint64())
 		return served
 	}
 
@@ -46,6 +47,6 @@ func TestTraceBackendReplaysAtTheBlockNanoseconds(t *testing.T) {
 	require.Len(t, got, 4)
 	for _, ref := range got {
 		require.Equal(t, uint64(3), uint64(ref.Height))
-		require.Equal(t, want, uint64(ref.Timestamp.UnixNano()))
+		require.Equal(t, want, ref.Timestamp.UnixNano())
 	}
 }

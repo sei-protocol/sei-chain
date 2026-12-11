@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
@@ -335,138 +334,29 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 	require.Equal(t, blocks2[0].Header().Hash(), got.Header().Hash())
 }
 
-type emptyExecutedBlocksApp struct {
-	abapp.Application
-	head utils.AtomicSend[abevm.EvmHeight]
-}
-
-func (a *emptyExecutedBlocksApp) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
-	return a.head.Subscribe()
-}
-
-func (a *emptyExecutedBlocksApp) EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
-	if height > a.head.Load() {
-		return utils.None[[]common.Hash](), nil
-	}
-	return utils.Some([]common.Hash{}), nil
-}
-
-func TestGigaRouterCommon_BlockByNumberWithoutReceiptHead(t *testing.T) {
-	rng := utils.TestRng()
-	committee, _ := atypes.GenCommittee(rng, 3)
-	state, _ := testDataState(t, committee)
-	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
-		App: abapp.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(abevm.EvmHeight(0))}),
-	}}
-
-	block, err := router.BlockByNumber(t.Context(), utils.None[abevm.EvmHeight]())
-	require.NoError(t, err)
-	require.False(t, block.IsPresent())
-
-	block, err = router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(0)))
-	require.True(t, errors.Is(err, abevm.ErrPruned))
-	require.False(t, block.IsPresent())
-}
-
-// The block RPC of a later road block names the previous road block as its parent, and that of the
-// first road block names none.
-func TestGigaRouterCommon_BlockByNumberLinksConsecutiveRoadBlocks(t *testing.T) {
+// Sync status tracks local CommitQCs even before their lane blocks arrive.
+func TestGigaRouterCommon_SyncStatusFollowsCommitQCs(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := atypes.GenCommittee(rng, 3)
 	state, registry := testDataState(t, committee)
 	ep := registry.MustEpoch(0)
-	first, firstBlocks := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
-	second, secondBlocks := data.TestCommitQCOnLane(ep, keys, utils.Some(first.QC()), ep.Committee().Lanes().At(1))
-	require.NoError(t, state.PushPartialBlock(t.Context(), first, data.TestBlockMap(firstBlocks)))
-	require.NoError(t, state.PushPartialBlock(t.Context(), second, data.TestBlockMap(secondBlocks)))
-	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{App: abapp.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(abevm.EvmHeight(second.Height()))})}}
-
-	gotFirst, err := router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(first.Height())))
-	require.NoError(t, err)
-	gotSecond, err := router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(second.Height())))
-	require.NoError(t, err)
-	require.Equal(t, common.Hash{}, gotFirst.OrPanic("first block").ParentHash)
-	require.Equal(t, gotFirst.OrPanic("first block").Hash, gotSecond.OrPanic("second block").ParentHash)
-}
-
-// A node's highest finalized block is the last road block it holds a CommitQC for, whether or not it
-// holds that block's lane blocks yet.
-func TestGigaRouterCommon_HighestFinalizedBlockFollowsCommitQCs(t *testing.T) {
-	rng := utils.TestRng()
-	committee, keys := atypes.GenCommittee(rng, 3)
-	state, registry := testDataState(t, committee)
-	ep := registry.MustEpoch(0)
-	first, _ := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
+	first, lanes := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
 	second, _ := data.TestCommitQCOnLane(ep, keys, utils.Some(first.QC()), ep.Committee().Lanes().At(1))
 	router := &GigaRouterCommon{data: state}
-	require.True(t, router.HighestFinalizedBlock() < abevm.EvmHeight(first.Height()))
+	require.Equal(t, atypes.SyncStatus{Current: first.Height(), Highest: first.Height()}, router.SyncStatus())
 
 	require.NoError(t, state.PushPartialBlock(t.Context(), first, nil))
 	require.NoError(t, state.PushPartialBlock(t.Context(), second, nil))
 
-	require.Equal(t, abevm.EvmHeight(second.Height()), router.HighestFinalizedBlock())
-}
-
-func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
-	for _, cancelWhileWaiting := range []bool{false, true} {
-		t.Run(fmt.Sprint(cancelWhileWaiting), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				rng := utils.TestRng()
-				committee, keys := atypes.GenCommittee(rng, 3)
-				state, registry := testDataState(t, committee)
-				ep := registry.MustEpoch(0)
-				partial, blocks := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
-				height := abevm.EvmHeight(partial.Height())
-				app := &emptyExecutedBlocksApp{head: utils.NewAtomicSend(height - 1)}
-				if cancelWhileWaiting {
-					app.head.Store(height)
-				}
-				router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
-					App: abapp.NewProxy(app),
-				}}
-				require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-					waitCtx, cancel := context.WithCancel(ctx)
-					defer cancel()
-					var finished bool
-					call := s.Spawn1(func() (*abevm.EvmBlock, error) {
-						defer func() { finished = true }()
-						block, err := router.EvmWaitForBlock(waitCtx, height)
-						if cancelWhileWaiting && errors.Is(err, context.Canceled) {
-							return nil, nil
-						}
-						return block, err
-					})
-					synctest.Wait()
-					if finished {
-						return fmt.Errorf("block wait finished before block data and receipts became available")
-					}
-					if cancelWhileWaiting {
-						cancel()
-						block, err := call.Join(ctx)
-						if err != nil {
-							return err
-						}
-						return utils.TestDiff((*abevm.EvmBlock)(nil), block)
-					}
-					if err := state.PushPartialBlock(ctx, partial, data.TestBlockMap(blocks)); err != nil {
-						return err
-					}
-					synctest.Wait()
-					if finished {
-						return fmt.Errorf("block wait finished before receipt publication")
-					}
-					app.head.Store(height)
-					block, err := call.Join(ctx)
-					if err != nil {
-						return err
-					}
-					return utils.TestDiff(common.Hash(partial.Header().Hash()), block.Hash)
-				}))
-				_, err := router.EvmWaitForBlock(t.Context(), math.MaxInt64+1)
-				require.ErrorIs(t, err, abevm.ErrPruned)
-			})
-		})
-	}
+	require.Equal(t, atypes.SyncStatus{Current: first.Height(), Highest: second.Height() + 1}, router.SyncStatus())
+	require.NoError(t, state.PushBlock(t.Context(), atypes.LaneBlockPos{Height: first.Height(), Offset: 0}, lanes[0]))
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return utils.IgnoreCancel(state.Run(ctx)) })
+		if err := state.PushAppHash(ctx, first.Height(), nil); err != nil {
+			return err
+		}
+		return utils.TestDiff(atypes.SyncStatus{Current: first.Height() + 1, Highest: second.Height() + 1}, router.SyncStatus())
+	}))
 }
 
 func testDataState(t *testing.T, committee *atypes.Committee) (*data.State, *epoch.TestRegistry) {
@@ -1535,4 +1425,26 @@ func TestGigaRouterCommon_RunPerCommitteeMemberDialsGossipedAddress(t *testing.T
 		return nil
 	})
 	require.NoError(t, err)
+}
+
+func TestGigaRouterCommon_EvmTransactions(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := atypes.GenCommittee(rng, 3)
+	state, registry := testDataState(t, committee)
+	ep := registry.MustEpoch(0)
+	first := abevm.RawTx{1, 2, 3}
+	second := abevm.RawTx{4, 5, 6}
+	qc, lanes := data.TestCommitQCWithPayload(rng, ep, keys, utils.None[*atypes.CommitQC](), func() *atypes.Payload {
+		return utils.OrPanic1((atypes.PayloadBuilder{Txs: [][]byte{first, second}}).Build())
+	})
+	require.NoError(t, state.PushPartialBlock(t.Context(), qc, data.TestBlockMap(lanes)))
+	router := &GigaRouterCommon{data: state}
+	txs, err := router.EvmTransactions(t.Context(), qc.Height(), []common.Hash{second.Hash(), first.Hash()})
+	require.NoError(t, err)
+	require.Equal(t, []abevm.RawTx{second, first}, txs)
+	_, err = router.EvmTransactions(t.Context(), qc.Height(), []common.Hash{{0xff}})
+	require.Error(t, err)
+	empty, err := router.EvmTransactions(t.Context(), math.MaxUint64, nil)
+	require.NoError(t, err)
+	require.Empty(t, empty)
 }

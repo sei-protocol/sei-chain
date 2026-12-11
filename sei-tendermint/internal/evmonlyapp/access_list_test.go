@@ -25,7 +25,7 @@ func TestEVMOnlyApplicationSimulatesAgainstCommittedState(t *testing.T) {
 	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{deployRaw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
-		Height: 1, Time: time.Unix(1_700_000_001, 0)})
+		Height: 1, Time: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_001, 0)))})
 	require.NoError(t, err)
 
 	t.Run("access list", func(t *testing.T) {
@@ -79,7 +79,7 @@ func TestEVMOnlyApplicationSimulatesAgainstAPastBlock(t *testing.T) {
 	t.Run("access list", func(t *testing.T) {
 		for _, tc := range []struct {
 			name   string
-			header abevm.BlockRef
+			header abevm.EvmBlockHeader
 			want   ethtypes.AccessList
 		}{
 			{name: "before the deploy", header: beforeDeploy, want: ethtypes.AccessList{}},
@@ -98,7 +98,7 @@ func TestEVMOnlyApplicationSimulatesAgainstAPastBlock(t *testing.T) {
 	withCode := codeOverride(contract, runtime)
 	for _, tc := range []struct {
 		name      string
-		header    abevm.BlockRef
+		header    abevm.EvmBlockHeader
 		overrides abevm.CallOverrides
 	}{
 		{name: "estimate gas after calls", header: deployed},

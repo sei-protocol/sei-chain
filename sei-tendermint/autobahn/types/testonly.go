@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
@@ -43,7 +44,7 @@ func BuildCommitQC(
 	prev utils.Option[*CommitQC],
 	laneQCs map[LaneID]*LaneQC,
 ) *CommitQC {
-	vs := ViewSpec{ConsensusSpec: ConsensusSpec{CommitQC: prev, Epoch: epoch}}
+	vs := ViewSpec{ConsensusSpec: ConsensusSpec{CommitQC: prev, Epoch: epoch, GenesisTimestamp: abevm.EvmTimestamp(0).ToTime()}}
 	if len(laneQCs) == 0 {
 		laneQCs = oneBlockLaneQCMap(vs, keys)
 	}

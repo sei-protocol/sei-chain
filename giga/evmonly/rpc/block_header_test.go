@@ -7,48 +7,45 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
 func TestServedHeaderMatchesEVMBlockHash(t *testing.T) {
 	blockTime := time.Unix(1_700_000_000, 123_456_789)
-	block, _, _, store := multiTxBlock(t, 9, common.Hash{1}, blockTime)
+	block, _, _, store := multiTxBlock(t, 9, common.Hash{1}, blockTime, 7)
 	block.ParentHash = common.Hash{2}
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
 	})
-	api := &blockAPI{backend: backend, store: store}
+	api := &blockAPI{backend: backend, store: fixtureStore(backend, store)}
 	gasUsed, bloom, err := blockTotals(t.Context(), store, block)
 	require.NoError(t, err)
 	baseFee := big.NewInt(7)
 	backend.baseFee = func() *big.Int { return baseFee }
-	block.Hash = abevm.EVMBlockHash(abevm.BlockRef{
-		Height:     9,
-		Timestamp:  blockTime,
-		ParentHash: block.ParentHash,
-		BaseFee:    utils.Some(baseFee),
-		PrevRandao: evmonly.PrevRandao(blockTime),
-	}, backend.EvmGasLimit(), gasUsed, bloom)
+	block.GasLimit = backend.EvmGasLimit()
+	block.GasUsed = gasUsed
+	block.LogsBloom = bloom
+	block.BaseFee = *uint256.MustFromBig(baseFee)
+	block.Hash = block.EvmBlockHeader.Hash()
 
 	for _, fullTx := range []bool{false, true} {
 		encoded, err := api.encodeBlock(t.Context(), block, fullTx)
 		require.NoError(t, err)
 		assertHeaderHash(t, encoded, block.Hash)
 		require.Equal(t, hexutil.Uint64(blockTime.UnixMilli()), encoded["milliTimestamp"])
+		require.Equal(t, hexutil.Uint64(block.Timestamp), encoded["nanoTimestamp"])
 		require.Equal(t, hexutil.Bytes{}, encoded["extraData"])
 	}
 
-	header, err := encodeHeader(t.Context(), backend, store, block, gasUsed, bloom)
-	require.NoError(t, err)
+	header := encodeHeader(block)
 	assertHeaderHash(t, header, block.Hash)
 }
 
@@ -58,6 +55,19 @@ func assertHeaderHash(t *testing.T, fields map[string]any, want common.Hash) {
 	require.NoError(t, err)
 	var header ethtypes.Header
 	require.NoError(t, json.Unmarshal(encoded, &header))
-	require.Equal(t, want, header.Hash())
+	var extensions struct {
+		NanoTimestamp hexutil.Uint64 `json:"nanoTimestamp"`
+	}
+	require.NoError(t, json.Unmarshal(encoded, &extensions))
+	fee, overflow := uint256.FromBig(header.BaseFee)
+	require.False(t, overflow)
+	native := abevm.EvmBlockHeader{
+		Height: abevm.EvmHeight(header.Number.Uint64()), Timestamp: abevm.EvmTimestamp(extensions.NanoTimestamp),
+		ParentHash: header.ParentHash, BaseFee: *fee,
+		GasLimit: header.GasLimit, GasUsed: header.GasUsed, LogsBloom: header.Bloom,
+	}
+	require.Equal(t, want, native.Hash())
+	require.Equal(t, native.Timestamp.Unix(), header.Time)
+	require.Equal(t, hexutil.Uint64(native.Timestamp.UnixMilli()), fields["milliTimestamp"])
 	require.Equal(t, want, fields["hash"])
 }

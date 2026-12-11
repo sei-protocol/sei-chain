@@ -316,7 +316,7 @@ func TestRunReportsEachBlockHashBeforeExecutingIt(t *testing.T) {
 	for i, req := range app.finalized() {
 		want := env.blocks[i]
 		require.Equal(t, want.Header().Height(), req.Height)
-		require.True(t, want.Header().Timestamp().Equal(req.Time))
+		require.Equal(t, utils.OrPanic1(abevm.EvmTimestampFromTime(want.Header().Timestamp())), req.Time)
 		require.Equal(t, common.Hash(want.Header().Hash()), req.Hash)
 		require.Equal(t, len(want.Txs()), len(req.Txs))
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gogo/protobuf/proto"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -341,10 +342,10 @@ func scaledFromDec(d sdk.Dec) *big.Int {
 
 // unixNano returns a Unix nanosecond time, with 0 as the zero time.
 func unixNano(ns uint64) time.Time {
-	if ns == 0 || ns > math.MaxInt64 {
+	if ns == 0 {
 		return time.Time{}
 	}
-	return time.Unix(0, int64(ns)).UTC()
+	return abevm.EvmTimestamp(ns).ToTime()
 }
 
 func toDuration(ns uint64) (time.Duration, error) {

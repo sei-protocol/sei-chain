@@ -136,7 +136,7 @@ func TestEstimateGasAfterCalls(t *testing.T) {
 					return estimate(calls, msg, gasCap)
 				},
 			}
-			api := &estimateAPI{backend: backend, maxCalls: tc.maxCalls}
+			api := &estimateAPI{store: fixtureStore(backend, nil), backend: backend, maxCalls: tc.maxCalls}
 			calls := make([]export.TransactionArgs, tc.calls)
 			for i := range calls {
 				value := hexutil.Big(*big.NewInt(int64(i)))
@@ -179,13 +179,13 @@ func TestCreateAccessListRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's access list was built against the latest state")
 				return nil, nil, nil
 			}
-			backend.createAccessListAt = func(_ context.Context, msg *core.Message, ref abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
+			backend.createAccessListAt = func(_ context.Context, msg *core.Message, ref abevm.EvmBlockHeader) (ethtypes.AccessList, *core.ExecutionResult, error) {
 				require.Equal(t, &to, msg.To)
 				requirePastBlock(t, tc.wantNumber, ref)
 				return accessList, &core.ExecutionResult{UsedGas: 30_000}, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).CreateAccessList(t.Context(), export.TransactionArgs{To: &to}, &tc.block)
+			got, err := (&callAPI{store: fixtureStore(backend, nil), backend: backend, blocks: &blockAPI{store: fixtureStore(backend, nil), backend: backend}}).CreateAccessList(t.Context(), export.TransactionArgs{To: &to}, &tc.block)
 
 			require.NoError(t, err)
 			require.Equal(t, &accessListResult{AccessList: &accessList, GasUsed: 30_000}, got)
@@ -204,14 +204,14 @@ func TestEstimateGasAfterCallsRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's estimate ran against the latest state")
 				return 0, nil, nil
 			}
-			backend.estimateGasAfterCallsAt = func(_ context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, ref abevm.BlockRef) (uint64, []byte, error) {
+			backend.estimateGasAfterCallsAt = func(_ context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, ref abevm.EvmBlockHeader) (uint64, []byte, error) {
 				require.Len(t, calls, 1)
 				require.Equal(t, &to, msg.To)
 				require.Equal(t, params.MaxTxGas, gasCap)
 				requirePastBlock(t, tc.wantNumber, ref)
 				return 30_000, nil, nil
 			}
-			api := &estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}
+			api := &estimateAPI{store: fixtureStore(backend, nil), backend: backend, blocks: &blockAPI{store: fixtureStore(backend, nil), backend: backend}}
 
 			got, err := api.EstimateGasAfterCalls(t.Context(), export.TransactionArgs{To: &to}, []export.TransactionArgs{{To: &to}}, &tc.block, nil)
 
@@ -239,7 +239,7 @@ func TestEstimateGasAfterCallsCapComesFromConfig(t *testing.T) {
 // dialHandler serves backend over HTTP under limits and returns a client for it.
 func dialHandler(t *testing.T, backend Backend, limits gigaconfig.RPCConfig) *ethrpc.Client {
 	t.Helper()
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	handler, err := newFixtureHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

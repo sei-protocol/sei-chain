@@ -14,7 +14,6 @@ import (
 var _ controllertypes.PrunableStore = (*Store)(nil)
 
 // reclaimable reports whether a key is eligible for reclamation below watermark.
-// Hash aliases are always eligible; their primary record and numbered aliases govern retention.
 func (k ledgerKey) reclaimable(watermark types.RoadHeight) (bool, error) {
 	var height types.RoadHeight
 	switch k.kind {
@@ -48,9 +47,6 @@ func (k ledgerKey) reclaimable(watermark types.RoadHeight) (bool, error) {
 			return false, err
 		}
 		height = key.Height
-	case kindBlockHash:
-		_, err := k.decodeBlockHash()
-		return err == nil, err
 	default:
 		return false, fmt.Errorf("unknown ledger key kind %d", k.kind)
 	}

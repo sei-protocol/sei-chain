@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
@@ -43,10 +45,10 @@ const failCost = 1
 func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
 	s := newStore(state)
 	var failures []error
-	drain(s, s.depositQueue(), block.UnixNano, &failures, func(id, end uint64, budget *uint64) (bool, error) {
+	drain(s, s.depositQueue(), block.UnixNano, &failures, func(id uint64, end abevm.EvmTimestamp, budget *uint64) (bool, error) {
 		return dropProposal(s, id, end, budget)
 	})
-	drain(s, s.votingQueue(), block.UnixNano, &failures, func(id, end uint64, budget *uint64) (bool, error) {
+	drain(s, s.votingQueue(), block.UnixNano, &failures, func(id uint64, end abevm.EvmTimestamp, budget *uint64) (bool, error) {
 		return p.endVoting(block, s, id, end, budget, &failures)
 	})
 	return failures, nil
@@ -58,7 +60,7 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 // reverted and the proposal is failed in place, so it holds up no other
 // proposal. A queue longer than the proposal ids ever assigned is reported and
 // still drained.
-func drain(s store, q proposalQueue, now uint64, failures *[]error, step func(id, end uint64, budget *uint64) (bool, error)) {
+func drain(s store, q proposalQueue, now abevm.EvmTimestamp, failures *[]error, step func(id uint64, end abevm.EvmTimestamp, budget *uint64) (bool, error)) {
 	if q.Len() > s.proposalIDCount() {
 		*failures = append(*failures, fmt.Errorf("%w: %w: %d entries", precompiles.ErrDegraded, errQueueCorrupt, q.Len()))
 	}
@@ -154,7 +156,7 @@ func take(budget *uint64, n uint64) bool {
 // dropProposal burns proposal id's deposits, deletes it, and removes it from
 // the deposit queue, where it is keyed by end, reporting whether the budget
 // covered it.
-func dropProposal(s store, id, end uint64, budget *uint64) (bool, error) {
+func dropProposal(s store, id uint64, end abevm.EvmTimestamp, budget *uint64) (bool, error) {
 	cost, err := dropCost(s, id)
 	if err != nil {
 		return false, err
@@ -175,7 +177,7 @@ func dropProposal(s store, id, end uint64, budget *uint64) (bool, error) {
 // regular one with a fresh round of voting for the rest of the regular period.
 // A passed proposal that fails to execute is marked Failed and adds its error to
 // failures.
-func (p Precompile) endVoting(block precompiles.BlockContext, s store, id, end uint64, budget *uint64, failures *[]error) (bool, error) {
+func (p Precompile) endVoting(block precompiles.BlockContext, s store, id uint64, end abevm.EvmTimestamp, budget *uint64, failures *[]error) (bool, error) {
 	prop, ok := s.proposal(id)
 	if !ok {
 		s.votingQueue().remove(id, end)
@@ -213,7 +215,7 @@ func (p Precompile) endVoting(block precompiles.BlockContext, s store, id, end u
 		}
 	case prop.isExpedited:
 		prop.isExpedited = false
-		prop.votingEndTime = block.UnixNano + params.VotingPeriod - min(params.ExpeditedVotingPeriod, params.VotingPeriod)
+		prop.votingEndTime = block.UnixNano + abevm.EvmTimestamp(params.VotingPeriod-min(params.ExpeditedVotingPeriod, params.VotingPeriod))
 		s.votingQueue().add(id, prop.votingEndTime)
 	default:
 		prop.status = StatusRejected

@@ -136,7 +136,7 @@ func requireReverts(t *testing.T, err error, want error, msgAndArgs ...interface
 }
 
 func (h *harness) block() precompiles.BlockContext {
-	return precompiles.BlockContext{Number: abevm.EvmHeight(h.number), UnixNano: h.time}
+	return precompiles.BlockContext{Number: abevm.EvmHeight(h.number), UnixNano: abevm.EvmTimestamp(h.time)}
 }
 
 // endBlock ends the block, keeping its failures, then starts the next one dt
@@ -191,7 +191,7 @@ func TestSubmitBelowMinimumWaitsForDeposits(t *testing.T) {
 	require.Equal(t, usei(4), h.state.GetBalance(DepositEscrow))
 	require.Zero(t, h.state.GetBalance(Address).Sign())
 	s := newStore(h.state)
-	require.True(t, s.depositQueue().contains(id, startTime+testParams.MaxDepositPeriod))
+	require.True(t, s.depositQueue().contains(id, abevm.EvmTimestamp(startTime+testParams.MaxDepositPeriod)))
 	require.Zero(t, s.votingQueue().Len())
 }
 
@@ -218,7 +218,7 @@ func TestDepositReachingMinimumOpensVoting(t *testing.T) {
 
 	s := newStore(h.state)
 	require.Zero(t, s.depositQueue().Len())
-	require.True(t, s.votingQueue().contains(id, h.time+testParams.VotingPeriod))
+	require.True(t, s.votingQueue().contains(id, abevm.EvmTimestamp(h.time+testParams.VotingPeriod)))
 	require.Equal(t, usei(10), h.state.GetBalance(DepositEscrow))
 
 	// Deposits stay open through the voting period and accumulate per depositor.

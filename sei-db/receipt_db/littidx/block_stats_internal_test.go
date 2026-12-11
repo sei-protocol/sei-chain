@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -26,7 +28,7 @@ func TestLittGetBlockStatsWriteRead(t *testing.T) {
 	r2.GasUsed = 20
 
 	ctx := t.Context()
-	require.NoError(t, s.SetReceipts(ctx, 1, utils.None[*big.Int](), []receipttypes.ReceiptRecord{
+	require.NoError(t, receiptdb.SetBlockForTesting(ctx, s, 1, uint256.Int{}, []receipttypes.ReceiptRecord{
 		{TxHash: txHash1, Receipt: r1, Reward: utils.Some(big.NewInt(100))},
 		{TxHash: txHash2, Receipt: r2}, // no Reward: excluded from the percentile walk
 	}))
@@ -56,9 +58,9 @@ func TestLittGetBlockStatsBelowRetentionFloorIsNotFound(t *testing.T) {
 	// pruneBlocksBelow caps its cutoff at the store's head (never prunes the block just written),
 	// so block 1 needs a later block ahead of it before a prune can retire it.
 	txHash1, r1 := littCtxTestReceipt(1, 0, [20]byte{}, [32]byte{}, 0)
-	require.NoError(t, s.SetReceipts(context.Background(), 1, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: txHash1, Receipt: r1}}))
+	require.NoError(t, receiptdb.SetBlockForTesting(context.Background(), s, 1, uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: txHash1, Receipt: r1}}))
 	txHash2, r2 := littCtxTestReceipt(2, 0, [20]byte{}, [32]byte{}, 0)
-	require.NoError(t, s.SetReceipts(context.Background(), 2, utils.None[*big.Int](), []receipttypes.ReceiptRecord{{TxHash: txHash2, Receipt: r2}}))
+	require.NoError(t, receiptdb.SetBlockForTesting(context.Background(), s, 2, uint256.Int{}, []receipttypes.ReceiptRecord{{TxHash: txHash2, Receipt: r2}}))
 	requireReceiptVersion(t, s, 2)
 
 	require.NoError(t, s.pruneBlocksBelow(2))
@@ -94,7 +96,7 @@ func TestLittGetBlockStatsForEmptyBlockIsZeroNotUnsupported(t *testing.T) {
 	s, cleanup := setupLittCtxStore(t)
 	defer cleanup()
 
-	require.NoError(t, s.SetReceipts(context.Background(), 1, utils.None[*big.Int](), nil))
+	require.NoError(t, receiptdb.SetBlockForTesting(context.Background(), s, 1, uint256.Int{}, nil))
 	requireReceiptVersion(t, s, 1)
 
 	stats, err := s.GetBlockStats(context.Background(), 1)
@@ -110,19 +112,11 @@ func TestLittGetBlockStatsRecordsTheBlockBaseFee(t *testing.T) {
 	defer cleanup()
 	baseFee := big.NewInt(1_000_000_000)
 
-	require.NoError(t, s.SetReceipts(context.Background(), 1, utils.Some(baseFee), nil))
+	require.NoError(t, receiptdb.SetBlockForTesting(context.Background(), s, 1, *uint256.MustFromBig(baseFee), nil))
 	baseFee.SetInt64(1)
 	requireReceiptVersion(t, s, 1)
 
 	stats, err := s.GetBlockStats(context.Background(), 1)
 	require.NoError(t, err)
 	require.Equal(t, big.NewInt(1_000_000_000).String(), stats.BaseFee.String())
-}
-
-func TestLittSetReceiptsRejectsABaseFeeThatDoesNotFit(t *testing.T) {
-	s, cleanup := setupLittCtxStore(t)
-	defer cleanup()
-
-	ctx := t.Context()
-	require.Error(t, s.SetReceipts(ctx, 1, utils.Some(new(big.Int).Lsh(big.NewInt(1), 256)), nil))
 }

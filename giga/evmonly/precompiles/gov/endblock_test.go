@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -390,7 +392,7 @@ func TestProposalQueueOrdersByEndThenID(t *testing.T) {
 	var order []uint64
 	for id, end, ok := q.due(200); ok; id, end, ok = q.due(200) {
 		order = append(order, id)
-		require.Equal(t, map[uint64]uint64{3: 200, 4: 100, 5: 100, 9: 50}[id], end)
+		require.Equal(t, map[uint64]abevm.EvmTimestamp{3: 200, 4: 100, 5: 100, 9: 50}[id], end)
 		require.True(t, q.contains(id, end))
 		q.remove(id, end)
 	}
@@ -544,8 +546,8 @@ func TestEndBlockDrainsQueuedMissingProposals(t *testing.T) {
 	h := newElectedHarness(t, equalElectorate)
 	s := newStore(h.state)
 	s.SetUint64(at(solstorage.Slot(slotProposalIDs), lastProposalID), lastProposalID.offset, 99) // ids issued, records gone
-	s.depositQueue().add(98, startTime)
-	s.votingQueue().add(99, startTime)
+	s.depositQueue().add(98, abevm.EvmTimestamp(startTime))
+	s.votingQueue().add(99, abevm.EvmTimestamp(startTime))
 	h.endBlock(1)
 	require.Zero(t, s.depositQueue().Len())
 	require.Zero(t, s.votingQueue().Len())

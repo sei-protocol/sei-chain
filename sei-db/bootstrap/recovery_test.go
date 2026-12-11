@@ -1,12 +1,12 @@
 package bootstrap
 
 import (
-	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
 
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/holiman/uint256"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -59,7 +59,7 @@ func writeBlockReceipts(t *testing.T, manager *GigaStorageManager, height int64)
 	}
 	storeKey := storetypes.NewKVStoreKey("evm")
 	ctx := testutil.DefaultContext(storeKey, storetypes.NewTransientStoreKey("evm_transient"))
-	require.NoError(t, receiptDB.SetReceipts(ctx.Context(), abevm.EvmHeight(height), tmutils.None[*big.Int](), nil))
+	require.NoError(t, receiptdb.SetBlockForTesting(ctx.Context(), receiptDB, abevm.EvmHeight(height), uint256.Int{}, nil))
 }
 
 // historicalStateDB returns the manager's historical state DB.

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/tracing"
@@ -46,11 +48,11 @@ type failingReceiptStore struct {
 	err error
 }
 
-func (s *failingReceiptStore) SetReceipts(ctx context.Context, height abevm.EvmHeight, baseFee tmutils.Option[*big.Int], records []receipttypes.ReceiptRecord) error {
+func (s *failingReceiptStore) SetBlock(ctx context.Context, block receiptdb.BlockMetadata, records []receipttypes.ReceiptRecord) error {
 	if s.err != nil {
 		return s.err
 	}
-	return s.MemoryReceiptStore.SetReceipts(ctx, height, baseFee, records)
+	return s.MemoryReceiptStore.SetBlock(ctx, block, records)
 }
 
 func (s *recordingResultSink) StoreBlockResult(_ context.Context, height abevm.EvmHeight, result *BlockResult, release func()) error {
@@ -145,6 +147,7 @@ func TestExecutorStoresReceipts(t *testing.T) {
 	executor := NewExecutor(Config{}, withTestStores(stateStore, receiptStore))
 	ctx := blockContext(chainID)
 	ctx.Number = 77
+	ctx.RoadHeight = 42
 	ctx.BaseFee = big.NewInt(3)
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
@@ -161,6 +164,17 @@ func TestExecutorStoresReceipts(t *testing.T) {
 	require.Equal(t, sender.Hex(), stored.From)
 	require.Equal(t, recipient.Hex(), stored.To)
 	require.Equal(t, uint64(ethtypes.ReceiptStatusSuccessful), uint64(stored.Status))
+	metadata, err := receiptStore.GetBlockMetadata(t.Context(), ctx.Number)
+	require.NoError(t, err)
+	block, ok := metadata.Get()
+	require.True(t, ok)
+	require.Equal(t, ctx.RoadHeight, block.RoadHeight)
+	require.Equal(t, ctx.Number, block.Height)
+	require.Equal(t, ctx.UnixNano, block.Timestamp)
+	require.Equal(t, ctx.GasLimit, block.GasLimit)
+	require.Equal(t, result.GasUsed, block.GasUsed)
+	require.Equal(t, result.Receipts[0].Bloom, block.LogsBloom)
+	require.Equal(t, *uint256.MustFromBig(ctx.BaseFee), block.BaseFee)
 	// The block's stats record the base fee it ran at.
 	stats, err := receiptStore.GetBlockStats(t.Context(), ctx.Number)
 	require.NoError(t, err)
@@ -2767,7 +2781,7 @@ func blockContext(chainID *big.Int) BlockContext {
 		Number:      1,
 		UnixNano:    1_000_000_000,
 		GasLimit:    30_000_000,
-		ChainID:     chainID,
+		ChainID:     tmutils.Some(tmutils.OrPanic1(abevm.ChainIDFromBig(chainID))),
 		BaseFee:     big.NewInt(0),
 		BlobBaseFee: big.NewInt(0),
 		Coinbase:    common.HexToAddress("0x00000000000000000000000000000000000000cb"),
@@ -2840,4 +2854,38 @@ func (staticPrecompileRegistry) BeginBlockers() []common.Address {
 
 func (staticPrecompileRegistry) EndBlockers() []common.Address {
 	return nil
+}
+
+func TestBlockContextChainIDFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		configured *big.Int
+		override   tmutils.Option[abevm.ChainID]
+		want       uint64
+	}{
+		{name: "configured", configured: big.NewInt(1329), want: 1329},
+		{name: "default", want: 1},
+		{name: "explicit zero", configured: big.NewInt(1329), override: tmutils.Some(abevm.ChainID(0))},
+		{name: "maximum override", configured: big.NewInt(1329), override: tmutils.Some(abevm.ChainID(math.MaxUint64)), want: math.MaxUint64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := *DefaultChainConfig()
+			cfg.ChainID = tc.configured
+			executor := Executor{cfg: Config{ChainConfig: &cfg}}
+			block := blockContext(big.NewInt(testChainID))
+			block.ChainID = tc.override
+			resolved := executor.chainConfig(block)
+			require.NoError(t, validateBlockContext(resolved, block))
+			require.Equal(t, tc.want, resolved.ChainID.Uint64())
+			if tc.configured != nil {
+				require.NotSame(t, tc.configured, resolved.ChainID)
+			}
+		})
+	}
+	cfg := *DefaultChainConfig()
+	cfg.ChainID = new(big.Int).Lsh(big.NewInt(1), 64)
+	executor := Executor{cfg: Config{ChainConfig: &cfg}}
+	block := blockContext(big.NewInt(testChainID))
+	block.ChainID = tmutils.None[abevm.ChainID]()
+	require.Error(t, validateBlockContext(executor.chainConfig(block), block))
 }

@@ -65,11 +65,11 @@ func TestMockAppServesTheEVMOnlyChainWithoutExecution(t *testing.T) {
 	require.ErrorIs(t, err, errMockAppNoExecution)
 	_, _, err = app.EvmEstimateGasAfterCalls(t.Context(), nil, &ethcore.Message{}, 0, abevm.CallOverrides{})
 	require.ErrorIs(t, err, errMockAppNoExecution)
-	_, _, err = app.EvmEstimateGasAfterCallsAt(t.Context(), nil, &ethcore.Message{}, 0, abevm.BlockRef{Height: 1}, abevm.CallOverrides{})
+	_, _, err = app.EvmEstimateGasAfterCallsAt(t.Context(), nil, &ethcore.Message{}, 0, abevm.EvmBlockHeader{Height: 1}, abevm.CallOverrides{})
 	require.ErrorIs(t, err, errMockAppNoExecution)
 	_, _, err = app.EvmCreateAccessList(t.Context(), &ethcore.Message{})
 	require.ErrorIs(t, err, errMockAppNoExecution)
-	_, _, err = app.EvmCreateAccessListAt(t.Context(), &ethcore.Message{}, abevm.BlockRef{Height: 1})
+	_, _, err = app.EvmCreateAccessListAt(t.Context(), &ethcore.Message{}, abevm.EvmBlockHeader{Height: 1})
 	require.ErrorIs(t, err, errMockAppNoExecution)
 }
 
@@ -264,9 +264,20 @@ func TestMockAppCommitAdvancesTheEpochRegistry(t *testing.T) {
 	app.epochRegistry = epochs
 	err = app.InitChain(abapp.InitConfig{InitialHeight: 1, GasLimit: 30_000_000})
 	require.NoError(t, err)
+	var parentHash common.Hash
 	for height := int64(1); height <= length; height++ {
-		_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{Height: atypes.RoadHeight(height)})
+		var hash common.Hash
+		binary.BigEndian.PutUint64(hash[:8], uint64(height))
+		_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{Height: atypes.RoadHeight(height), Hash: hash})
 		require.NoError(t, err)
+		require.NoError(t, storage.ReceiptDB().Flush())
+		found, err := storage.ReceiptDB().GetBlockMetadata(t.Context(), abevm.EvmHeight(height))
+		require.NoError(t, err)
+		metadata, ok := found.Get()
+		require.True(t, ok)
+		require.Equal(t, hash, metadata.Hash)
+		require.Equal(t, parentHash, metadata.ParentHash)
+		parentHash = hash
 	}
 	registry, err := app.EpochRegistry()
 	require.NoError(t, err)

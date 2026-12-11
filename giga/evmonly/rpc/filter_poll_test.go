@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+
 	"github.com/ethereum/go-ethereum/common"
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
@@ -46,7 +47,7 @@ func newPollFixture(t *testing.T) *pollFixture {
 	}
 	fx.api = &filterAPI{
 		backend:              backend,
-		store:                fx.store,
+		store:                fixtureStore(backend, fx.store),
 		filters:              newFilterRegistry(time.Hour, 0),
 		maxBlockFilterHashes: 5,
 	}
@@ -65,7 +66,7 @@ func (fx *pollFixture) commit(t *testing.T) uint64 {
 func (fx *pollFixture) index(t *testing.T, height uint64) {
 	t.Helper()
 	hash := filterTxHash(height, 0)
-	require.NoError(t, fx.store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), fx.store, []receipttypes.ReceiptRecord{{
 		TxHash: hash,
 		Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: []*evmtypes.Log{
 			{Address: filterContractA.Hex(), Topics: []string{filterTopicX.Hex()}},
@@ -276,12 +277,12 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 					logs[i] = &evmtypes.Log{Address: filterContractA.Hex(), Index: uint32(i)} //nolint:gosec // small test count
 				}
 				hash := filterTxHash(height, 0)
-				require.NoError(t, store.SetReceipts(t.Context(), 0, tmutils.None[*big.Int](), []receipttypes.ReceiptRecord{{
+				require.NoError(t, receiptdb.SetBlocksForTesting(t.Context(), store, []receipttypes.ReceiptRecord{{
 					TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: logs},
 				}}))
 			}
 			require.NoError(t, store.SetLatestVersion(int64(tc.head))) //nolint:gosec // test heights are small
-			api := &filterAPI{backend: filterFixtureBackend(t, tc.head), store: store, filters: newFilterRegistry(0, 0)}
+			api := &filterAPI{backend: filterFixtureBackend(t, tc.head), store: fixtureStore(filterFixtureBackend(t, tc.head), store), filters: newFilterRegistry(0, 0)}
 			id, err := api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1)})
 			require.NoError(t, err)
 
@@ -438,7 +439,7 @@ func TestUnknownBlockHashEndToEnd(t *testing.T) {
 	fx := newPollFixture(t)
 	limits := noRPCLimits
 	limits.MaxFilters = 1
-	handler, err := newHandler(fx.api.backend, fx.store, limits)
+	handler, err := newFixtureHandler(fx.api.backend, fx.store, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -474,7 +475,7 @@ func TestFilterMethodsEndToEnd(t *testing.T) {
 	fx := newPollFixture(t)
 	limits := noRPCLimits
 	limits.MaxFilters = 2
-	handler, err := newHandler(fx.api.backend, fx.store, limits)
+	handler, err := newFixtureHandler(fx.api.backend, fx.store, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

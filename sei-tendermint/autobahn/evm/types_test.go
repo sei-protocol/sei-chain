@@ -99,3 +99,29 @@ func TestEvmTxEffectiveGasTipZeroBaseFee(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, *uint256.NewInt(3), tip)
 }
+
+func TestChainIDFromBig(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value *big.Int
+		want  ChainID
+		valid bool
+	}{
+		{name: "missing"},
+		{name: "negative", value: big.NewInt(-1)},
+		{name: "overflow", value: new(big.Int).Lsh(big.NewInt(1), 64)},
+		{name: "zero", value: new(big.Int), valid: true},
+		{name: "maximum", value: new(big.Int).SetUint64(^uint64(0)), want: ChainID(^uint64(0)), valid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := ChainIDFromBig(tc.value)
+			if !tc.valid {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, id)
+			require.Equal(t, tc.value, id.ToBig())
+		})
+	}
+}

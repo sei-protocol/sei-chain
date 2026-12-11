@@ -53,7 +53,7 @@ func stakingGenesis(t *testing.T) *MemoryState {
 	}
 	genesis := blockContext(big.NewInt(testChainID))
 	genesis.Number, genesis.UnixNano = 0, 0
-	result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}, withTestState(state)).
+	result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}, WithStore(&readOnlyTestStore{MemoryStore: NewMemoryStore(state)})).
 		ExecuteBlock(t.Context(), BlockRequest{Context: genesis})
 	require.NoError(t, err)
 	state.ApplyChangeSet(result.ChangeSet)
@@ -80,7 +80,7 @@ func executeStakingBlock(t *testing.T, state *MemoryState, cfg Config, block *Bl
 	}
 	state.ApplyChangeSet(result.ChangeSet)
 	block.Number++
-	block.UnixNano += uint64(time.Second)
+	block.UnixNano += abevm.EvmTimestamp(time.Second)
 	return result
 }
 
@@ -123,7 +123,7 @@ func TestStakingPrecompileThroughExecutor(t *testing.T) {
 	require.Equal(t, seiWei(56), state.GetBalance(staking.BondedEscrow), "both validators are bonded")
 	require.Equal(t, seiWei(4), state.GetBalance(staking.NotBondedEscrow), "the unbonding entry waits")
 
-	block.UnixNano += uint64(100 * time.Second)
+	block.UnixNano += abevm.EvmTimestamp(100 * time.Second)
 	executeStakingBlock(t, state, cfg, &block, utils.None[atypes.EpochIndex]())
 	require.Equal(t, seiWei(94), state.GetBalance(sender), "the unbonding entry is paid")
 	require.Zero(t, state.GetBalance(staking.NotBondedEscrow).Sign())

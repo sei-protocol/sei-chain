@@ -2,7 +2,17 @@ package rpc
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"math/big"
+	"sync"
+
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
+
+	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/sei-protocol/sei-chain/giga/evmonly"
+
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
@@ -31,8 +41,11 @@ var noRPCLimits = gigaconfig.RPCConfig{
 }
 
 type testBackend struct {
+	fixtureMu          *sync.Mutex
+	fixtureBlocks      map[abevm.EvmHeight]*abevm.EvmBlock
+	transactions       func(context.Context, atypes.RoadHeight, []common.Hash) ([]abevm.RawTx, error)
 	blockNumberUpdates func() utils.AtomicRecv[abevm.EvmHeight]
-	waitForEvmBlock    func(context.Context, abevm.EvmHeight) (*abevm.EvmBlock, error)
+	metadataByHeight   func(context.Context, abevm.EvmHeight) (*abevm.EvmBlock, error)
 	balance            func(common.Address) uint256.Int
 	baseFee            func() *big.Int
 	block              func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error)
@@ -54,8 +67,8 @@ type testBackend struct {
 	initialHeight abevm.EvmHeight
 	// peerCount is the count PeerCount reports.
 	peerCount int
-	// highestFinalizedBlock is the height HighestFinalizedBlock reports.
-	highestFinalizedBlock abevm.EvmHeight
+	// syncStatus is the local synchronization progress.
+	syncStatus atypes.SyncStatus
 
 	balanceAt          func(common.Address, abevm.EvmHeight) (uint256.Int, error)
 	codeAt             func(common.Address, abevm.EvmHeight) ([]byte, error)
@@ -65,19 +78,46 @@ type testBackend struct {
 	// gotOverrides is the overrides the last call or estimate ran with.
 	gotOverrides abevm.CallOverrides
 
-	callAt                  func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error)
-	estimateGasAt           func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error)
+	callAt                  func(context.Context, *core.Message, abevm.EvmBlockHeader) (*core.ExecutionResult, error)
+	estimateGasAt           func(context.Context, *core.Message, uint64, abevm.EvmBlockHeader) (uint64, []byte, error)
 	estimateGasAfterCalls   func(context.Context, []*core.Message, *core.Message, uint64) (uint64, []byte, error)
-	estimateGasAfterCallsAt func(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error)
+	estimateGasAfterCallsAt func(context.Context, []*core.Message, *core.Message, uint64, abevm.EvmBlockHeader) (uint64, []byte, error)
 	createAccessList        func(context.Context, *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
-	createAccessListAt      func(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
+	createAccessListAt      func(context.Context, *core.Message, abevm.EvmBlockHeader) (ethtypes.AccessList, *core.ExecutionResult, error)
 
-	blockContext  func(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error)
+	blockContext  func(abevm.EvmBlockHeader, vm.StateDB) (vm.BlockContext, error)
 	stateAt       func(context.Context, utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error)
-	stateBeforeTx func(context.Context, abevm.BlockRef, []abevm.RawTx) (vm.SeiStateDB, func(), error)
+	stateBeforeTx func(context.Context, abevm.EvmBlockHeader, []abevm.RawTx) (vm.SeiStateDB, func(), error)
 }
 
-func (b *testBackend) EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
+func (b *testBackend) EvmTransactions(ctx context.Context, height atypes.RoadHeight, hashes []common.Hash) ([]abevm.RawTx, error) {
+	if b.transactions != nil {
+		return b.transactions(ctx, height, hashes)
+	}
+	block := b.fixtureBlock(abevm.EvmHeight(height))
+	if block == nil {
+		value := coretypes.Int64(height)
+		var err error
+		block, err = b.block(ctx, &coretypes.RequestBlockInfo{Height: &value})
+		if err != nil {
+			return nil, err
+		}
+		if block == nil {
+			return nil, fmt.Errorf("RoadBlock %d is unavailable", height)
+		}
+	}
+	byHash := make(map[common.Hash]abevm.RawTx, len(block.Txs))
+	for _, raw := range block.Txs {
+		byHash[raw.Hash()] = raw
+	}
+	txs := make([]abevm.RawTx, len(hashes))
+	for i, hash := range hashes {
+		txs[i] = byHash[hash]
+	}
+	return txs, nil
+}
+
+func (b *testBackend) EvmBlockContext(block abevm.EvmBlockHeader, state vm.StateDB) (vm.BlockContext, error) {
 	return b.blockContext(block, state)
 }
 
@@ -85,34 +125,12 @@ func (b *testBackend) EvmStateAt(ctx context.Context, height utils.Option[abevm.
 	return b.stateAt(ctx, height)
 }
 
-func (b *testBackend) EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+func (b *testBackend) EvmStateBeforeTx(ctx context.Context, block abevm.EvmBlockHeader, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 	return b.stateBeforeTx(ctx, block, txs)
 }
 
 func (b *testBackend) InsertTx(ctx context.Context, tx abevm.RawTx) (common.Hash, error) {
 	return b.insertTx(ctx, tx)
-}
-
-func (b *testBackend) BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error) {
-	req := &coretypes.RequestBlockInfo{}
-	if h, ok := height.Get(); ok {
-		value := coretypes.Int64(h)
-		req.Height = &value
-	}
-	result, err := b.block(ctx, req)
-	return optionalTestBlock(result, err)
-}
-
-func (b *testBackend) BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error) {
-	result, err := b.blockByHash(ctx, &coretypes.RequestBlockByHash{Hash: hash.Bytes()})
-	return optionalTestBlock(result, err)
-}
-
-func optionalTestBlock(block *abevm.EvmBlock, err error) (utils.Option[*abevm.EvmBlock], error) {
-	if err != nil || block == nil {
-		return utils.None[*abevm.EvmBlock](), err
-	}
-	return utils.Some(block), nil
 }
 
 func (b *testBackend) EvmBalance(address common.Address) uint256.Int {
@@ -151,14 +169,6 @@ func (b *testBackend) EvmNextBaseFee() *big.Int {
 	return b.nextBaseFee()
 }
 
-func (b *testBackend) EvmWaitForBlock(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
-	if b.waitForEvmBlock != nil {
-		return b.waitForEvmBlock(ctx, height)
-	}
-	<-ctx.Done()
-	return nil, ctx.Err()
-}
-
 func (b *testBackend) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
 	if b.blockNumberUpdates != nil {
 		return b.blockNumberUpdates()
@@ -175,8 +185,8 @@ func (b *testBackend) GenesisInitialHeight() abevm.EvmHeight {
 	return b.initialHeight
 }
 
-func (b *testBackend) HighestFinalizedBlock() abevm.EvmHeight {
-	return b.highestFinalizedBlock
+func (b *testBackend) SyncStatus() atypes.SyncStatus {
+	return b.syncStatus
 }
 
 func (b *testBackend) PeerCount() int {
@@ -188,12 +198,12 @@ func (b *testBackend) EvmCall(ctx context.Context, msg *core.Message, overrides 
 	return b.call(ctx, msg)
 }
 
-func (b *testBackend) EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
+func (b *testBackend) EvmCallAt(ctx context.Context, msg *core.Message, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
 	b.gotOverrides = overrides
 	return b.callAt(ctx, msg, block)
 }
 
-func (b *testBackend) EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
+func (b *testBackend) EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	b.gotOverrides = overrides
 	return b.estimateGasAt(ctx, msg, gasCap, block)
 }
@@ -227,7 +237,7 @@ func (b *testBackend) EvmEstimateGasAfterCalls(ctx context.Context, calls []*cor
 	return b.estimateGasAfterCalls(ctx, calls, msg, gasCap)
 }
 
-func (b *testBackend) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
+func (b *testBackend) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	b.gotOverrides = overrides
 	return b.estimateGasAfterCallsAt(ctx, calls, msg, gasCap, block)
 }
@@ -236,7 +246,7 @@ func (b *testBackend) EvmCreateAccessList(ctx context.Context, msg *core.Message
 	return b.createAccessList(ctx, msg)
 }
 
-func (b *testBackend) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
+func (b *testBackend) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.EvmBlockHeader) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	return b.createAccessListAt(ctx, msg, block)
 }
 
@@ -303,4 +313,121 @@ func (s stubBlockReceiptsStore) GetBlockReceipts(
 	blockNumber abevm.EvmHeight,
 ) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 	return s.blockReceipts(blockNumber)
+}
+
+// blockFixtureStore supplies metadata for RPC tests whose block fixtures are callbacks.
+type blockFixtureStore struct {
+	receiptdb.GigaReceiptStore
+	backend *testBackend
+}
+
+func fixtureStore(backend Backend, store receiptdb.GigaReceiptStore) receiptdb.GigaReceiptStore {
+	if store == nil {
+		store = evmonly.NewMemoryReceiptStore()
+	}
+	if _, ok := store.(*blockFixtureStore); ok {
+		return store
+	}
+	if b, ok := backend.(*testBackend); ok {
+		if b.fixtureMu == nil {
+			b.fixtureMu = new(sync.Mutex)
+		}
+		if b.blockNumber == nil && b.blockNumberUpdates == nil {
+			b.blockNumber = func() uint64 {
+				head := uint64(store.LatestVersion())
+				if b.block != nil || b.blockByHash != nil {
+					head = max(head, 9, uint64(b.initialHeight))
+				}
+				return head
+			}
+		}
+		return &blockFixtureStore{GigaReceiptStore: store, backend: b}
+	}
+	return store
+}
+
+func (s *blockFixtureStore) GetBlockMetadata(ctx context.Context, height abevm.EvmHeight) (utils.Option[receiptdb.BlockMetadata], error) {
+	if s.backend.metadataByHeight != nil {
+		block, err := s.backend.metadataByHeight(ctx, height)
+		return s.metadata(ctx, block, err)
+	}
+	if s.backend.block == nil {
+		return s.GigaReceiptStore.GetBlockMetadata(ctx, height)
+	}
+	value := coretypes.Int64(height)
+	block, err := s.backend.block(ctx, &coretypes.RequestBlockInfo{Height: &value})
+	return s.metadata(ctx, block, err)
+}
+
+func (s *blockFixtureStore) GetBlockMetadataByHash(ctx context.Context, hash common.Hash) (utils.Option[receiptdb.BlockMetadata], error) {
+	if s.backend.blockByHash == nil {
+		return s.GigaReceiptStore.GetBlockMetadataByHash(ctx, hash)
+	}
+	block, err := s.backend.blockByHash(ctx, &coretypes.RequestBlockByHash{Hash: hash.Bytes()})
+	return s.metadata(ctx, block, err)
+}
+
+func (s *blockFixtureStore) metadata(ctx context.Context, block *abevm.EvmBlock, err error) (utils.Option[receiptdb.BlockMetadata], error) {
+	if err != nil || block == nil {
+		return utils.None[receiptdb.BlockMetadata](), err
+	}
+	if block.Height > math.MaxInt64 {
+		return utils.None[receiptdb.BlockMetadata](), fmt.Errorf("block height %d exceeds int64 range", block.Height)
+	}
+	fee, err := blockBaseFee(ctx, s.backend, s.GigaReceiptStore, block.Height)
+	if err != nil {
+		return utils.None[receiptdb.BlockMetadata](), err
+	}
+	baseFee, overflow := uint256.FromBig(fee)
+	if overflow || fee.Sign() < 0 {
+		return utils.None[receiptdb.BlockMetadata](), fmt.Errorf("block %d base fee must fit in an unsigned 256-bit integer", block.Height)
+	}
+	gasUsed, bloom, err := blockTotals(ctx, s.GigaReceiptStore, block)
+	if err != nil {
+		return utils.None[receiptdb.BlockMetadata](), err
+	}
+	s.backend.fixtureMu.Lock()
+	if s.backend.fixtureBlocks == nil {
+		s.backend.fixtureBlocks = make(map[abevm.EvmHeight]*abevm.EvmBlock)
+	}
+	s.backend.fixtureBlocks[block.Height] = block
+	s.backend.fixtureMu.Unlock()
+	header := block.EvmBlockHeader
+	header.BaseFee = *baseFee
+	header.GasLimit = math.MaxUint64
+	if s.backend.gasLimit != nil {
+		header.GasLimit = s.backend.gasLimit()
+	}
+	header.GasUsed = gasUsed
+	header.LogsBloom = bloom
+	return utils.Some(receiptdb.BlockMetadata{EvmBlockHeader: header, Hash: block.Hash, RoadHeight: atypes.RoadHeight(block.Height)}), nil
+}
+
+func newFixtureHandler(backend Backend, store receiptdb.GigaReceiptStore, limits gigaconfig.RPCConfig, opts ...Option) (*ethrpc.Server, error) {
+	return newHandler(backend, fixtureStore(backend, store), limits, opts...)
+}
+
+func (s *blockFixtureStore) GetBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
+	block := s.backend.fixtureBlock(height)
+	if block == nil {
+		return s.GigaReceiptStore.GetBlockTxHashes(height)
+	}
+	hashes := make([]common.Hash, len(block.Txs))
+	for i, raw := range block.Txs {
+		hashes[i] = raw.Hash()
+	}
+	return utils.Some(hashes), nil
+}
+
+func (b *testBackend) fixtureBlock(height abevm.EvmHeight) *abevm.EvmBlock {
+	if b.fixtureMu == nil {
+		return nil
+	}
+	b.fixtureMu.Lock()
+	defer b.fixtureMu.Unlock()
+	return b.fixtureBlocks[height]
+}
+
+func fixtureTxAPI(backend *testBackend, store receiptdb.GigaReceiptStore, history archive.ArchivalReader) *txAPI {
+	return &txAPI{backend: backend, store: fixtureStore(backend, store), history: history}
 }

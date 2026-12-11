@@ -4,7 +4,6 @@ import (
 	"context"
 	"math/big"
 	"sync"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -67,10 +66,12 @@ type OrderedBlock struct {
 
 // BlockContext contains block-constant EVM execution data.
 type BlockContext struct {
-	Number      abevm.EvmHeight
-	UnixNano    uint64
-	GasLimit    uint64
-	ChainID     *big.Int
+	RoadHeight atypes.RoadHeight
+	Number     abevm.EvmHeight
+	UnixNano   abevm.EvmTimestamp
+	GasLimit   uint64
+	// ChainID overrides the configured chain ID when present.
+	ChainID     utils.Option[abevm.ChainID]
 	BaseFee     *big.Int
 	BlobBaseFee *big.Int
 	Coinbase    common.Address
@@ -86,7 +87,7 @@ type BlockContext struct {
 
 // Unix returns the block time in whole Unix seconds, the resolution the EVM sees.
 func (c BlockContext) Unix() uint64 {
-	return c.UnixNano / uint64(time.Second)
+	return c.UnixNano.Unix()
 }
 
 // BlockResult contains execution attempts and the state changes produced by a block.

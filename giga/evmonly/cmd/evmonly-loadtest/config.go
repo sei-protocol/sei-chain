@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/cmd/evmonly-loadtest/scenarios"
@@ -68,7 +70,7 @@ type config struct {
 	heapProfile            string
 	traceProfile           string
 	workload               string
-	chainID                *big.Int
+	chainID                abevm.ChainID
 	gasPrice               *big.Int
 	minGasPrice            *big.Int
 	senderBalance          *big.Int
@@ -168,12 +170,14 @@ func parseConfig(args []string) (config, error) {
 		return config{}, err
 	}
 	var err error
-	if cfg.chainID, err = parsePositiveBig("chain-id", *chainID); err != nil {
+	parsedChainID, err := parsePositiveBig("chain-id", *chainID)
+	if err != nil {
 		return config{}, err
 	}
-	if !cfg.chainID.IsUint64() {
+	if !parsedChainID.IsUint64() {
 		return config{}, fmt.Errorf("chain-id must fit in 64 bits")
 	}
+	cfg.chainID = abevm.ChainID(parsedChainID.Uint64())
 	if cfg.gasPrice, err = parseNonNegativeBig("gas-price-wei", *gasPrice); err != nil {
 		return config{}, err
 	}

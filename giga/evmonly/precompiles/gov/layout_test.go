@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -184,7 +186,7 @@ func TestStoreReadsCompilerWrites(t *testing.T) {
 	due, end, ok := s.votingQueue().due(1_700_000_004)
 	require.True(t, ok)
 	require.Equal(t, uint64(5), due)
-	require.Equal(t, uint64(1_700_000_004), end)
+	require.Equal(t, abevm.EvmTimestamp(1_700_000_004), end)
 	require.Equal(t, uint64(1), s.depositQueue().Len())
 	require.True(t, s.depositQueue().contains(3, 1_700_000_002))
 
