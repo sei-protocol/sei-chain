@@ -16,6 +16,10 @@ import (
 var autobahnTag = utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
 
 // Msg is a message signable by a validator key.
+//
+// A receiver checks a signed message cheapest first. It runs the checks that need no signature,
+// such as the Verify method of the message, before Signed.VerifySig, which checks the chain ID and
+// the signature. Signature checks run outside any lock where possible.
 type Msg interface {
 	asMsg() *pb.Msg
 	msgChainID() ChainID
