@@ -105,7 +105,7 @@ proposal_target_height() {
   fi
   delta_blocks=$((h2 - h1))
   delta_ms=$((t2 - t1))
-  # Match upgrade_module/scripts/proposal_target_height.sh's sampling and fallback.
+  # Match upgrade_module/scripts/proposal_target_height.sh's fallback.
   if [ "$delta_blocks" -gt 0 ] && [ "$delta_ms" -gt 0 ]; then
     block_ms=$((delta_ms / delta_blocks))
     [ "$block_ms" -gt 0 ] || block_ms=1
