@@ -82,7 +82,7 @@ type CheckTxResp struct {
 	// CommittedNonce is the sender's nonce in the admission snapshot.
 	CommittedNonce uint64
 	// SenderBalance is the sender's balance in the admission snapshot, or None when the application
-	// does not limit the sender's pending transactions by balance.
+	// reports none, in which case the mempool skips the balance check.
 	SenderBalance utils.Option[uint256.Int]
 }
 

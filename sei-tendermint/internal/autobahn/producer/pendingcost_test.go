@@ -225,6 +225,40 @@ func TestInsertTx_CountsATxPrunedDuringCheckTx(t *testing.T) {
 	}))
 }
 
+// A transaction below its sender's committed nonce has executed, so while it waits to be pruned its
+// cost is already out of the balance CheckTx reads and does not count again.
+func TestInsertTx_DoesNotCountATxBelowTheCommittedNonce(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		if _, err := env.waitForMempool(ctx); err != nil {
+			return err
+		}
+
+		addr, nonce := app.NewAccount(rng)
+		spec := func(nonce uint64) *txSpec {
+			tx := env.genTxSpec(rng, addr, nonce)
+			tx.GasWanted, tx.GasPrice = 21_000, 1
+			return tx
+		}
+		first, next := spec(nonce), spec(nonce+1)
+		app.SetBalance(addr, 50_000)
+
+		env.pauseExecution()
+		if err := env.insertWant(ctx, first, nil); err != nil {
+			return err
+		}
+		// first executes in the state CheckTx reads, but the mempool has not pruned it yet.
+		app.SetNonce(addr, nonce+1)
+		app.SetBalance(addr, 50_000-21_000)
+		// The balance left covers next, but not next and first again.
+		return env.insertWant(ctx, next, nil)
+	}))
+}
+
 // A sender's pending cost is dropped once it reaches zero, and pruning its remaining free
 // transactions leaves it dropped.
 func TestPendingCostIsDroppedAtZero(t *testing.T) {

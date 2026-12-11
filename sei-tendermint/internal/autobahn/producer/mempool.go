@@ -259,7 +259,8 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	var previous utils.Option[pendingTx]
 	var pendingCost uint256.Int
 	// IMPORTANT: first snapshot the sender's pending txs and pending cost THEN let CheckTx read the
-	// sender's state. There would be a race condition otherwise.
+	// sender's state. Otherwise a pending tx could execute and be pruned between the read and the
+	// snapshot, and its nonce and cost would be in neither.
 	for m := range mp.inner.Lock() {
 		// Read the current range of pending txs.
 		if r, ok := m.pendingRanges[tx.Sender()]; ok {
@@ -283,7 +284,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if gasEstimated > s.epochParams().MaxGas() {
 		return errGasLimit
 	}
-	c := &candidateTx{tx: tx, pendingCost: pendingCost, resp: resp}
+	c := &candidateTx{tx: tx, pendingNonces: mr, pendingCost: pendingCost, resp: resp}
 	// If app nonce is outside of the pending range, reset the pending range (tracking has derailed).
 	r, ok := mr.Get()
 	if !ok || resp.CommittedNonce < r.first || r.next < resp.CommittedNonce {
@@ -340,7 +341,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if key.nonce < r.next {
 			replaced = utils.Some(m.pendingTxs[key])
 		}
-		if err := c.checkCoveredByBalance(replaced); err != nil {
+		if err := m.checkCoveredByBalance(c, replaced); err != nil {
 			return err
 		}
 
