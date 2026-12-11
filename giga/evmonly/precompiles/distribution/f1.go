@@ -189,11 +189,8 @@ func (s store) delegationRewards(val common.Address, info startingInfo, endingPe
 	if err != nil {
 		return nil, err
 	}
-	for i := uint64(0); i < n && !s.State.Failed(); i++ {
+	for i := s.firstSlashEventAt(val, n, info.height); i < n && !s.State.Failed(); i++ {
 		e := s.slashEvent(val, i)
-		if e.height < info.height {
-			continue
-		}
 		if e.height > height {
 			break
 		}
@@ -269,8 +266,26 @@ func (s store) withdrawDelegationRewards(height uint64, val, delegator common.Ad
 	return rewards, nil
 }
 
-// pendingRewards returns the rewards delegator's delegation to val is owed, as
-// withdrawDelegationRewards would pay them at height, without writing.
+// firstSlashEventAt returns the index of the first of val's n slash events at
+// or after height, or n when there is none.
+func (s store) firstSlashEventAt(val common.Address, n, height uint64) uint64 {
+	// Events are stored in ascending height. The search halves the range each
+	// probe, so a list of at most maxSlashEvents takes at most 33.
+	lo, hi := uint64(0), n
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if s.slashEvent(val, mid).height < height {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+// pendingRewards returns the rewards delegator's delegation to val is owed at
+// height, without writing. Unlike withdrawDelegationRewards, it does not cap
+// them at val's outstanding rewards.
 func (s store) pendingRewards(height uint64, val, delegator common.Address) (*big.Int, error) {
 	info := s.startingInfo(val, delegator)
 	if info.previousPeriod == 0 {
