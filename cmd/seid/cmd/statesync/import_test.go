@@ -249,7 +249,7 @@ func TestImportRejectsAProofOfAnotherChain(t *testing.T) {
 
 	err := runImport(t.Context(), tg, bytesSource(p.archive(t, tg.chainID, height)), io.Discard)
 
-	atypes.RequireWrongChainID(t, err, atypes.TestChainID, atypes.OtherTestChainID)
+	require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.TestChainID, Want: atypes.OtherTestChainID})
 	requireUntouched(t, tg)
 }
 
