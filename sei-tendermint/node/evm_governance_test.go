@@ -32,12 +32,12 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 		{ValidatorKey: second, EVMVoter: utils.Some(common.HexToAddress("0xa2"))},
 	}}
 
-	none, err := evmOnlyCustomPrecompiles(&config.AutobahnFileConfig{Validators: make([]config.AutobahnValidator, 2)}, validators, nil)
+	none, err := evmOnlyCustomPrecompiles(&config.AutobahnFileConfig{Validators: make([]config.AutobahnValidator, 2)}, validators, nil, nil)
 	require.NoError(t, err)
 	require.False(t, none.IsPresent(), "no evm_governance, no precompiles")
 
 	fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
-	registry, err := evmOnlyCustomPrecompiles(fc, validators, nil)
+	registry, err := evmOnlyCustomPrecompiles(fc, validators, nil, nil)
 	require.NoError(t, err)
 	r, ok := registry.Get()
 	require.True(t, ok)
@@ -55,7 +55,7 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 		fc.EVMAlloc[operator] = stakingTestAccount(sei(1))
 	}
 	fc.EVMStaking = utils.Some(config.EVMStaking{})
-	registry, err = evmOnlyCustomPrecompiles(fc, validators, nil)
+	registry, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
 	require.NoError(t, err)
 	r, ok = registry.Get()
 	require.True(t, ok)
@@ -65,12 +65,12 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 	require.Equal(t, []common.Address{upgrade.Address, staking.Address}, r.BeginBlockers(), "staking begins each block after upgrade")
 
 	fc.Validators[1].EVMStake = utils.None[config.EVMGenesisStake]()
-	_, err = evmOnlyCustomPrecompiles(fc, validators, nil)
+	_, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
 	require.Error(t, err)
 
 	fc.EVMStaking = utils.None[config.EVMStaking]()
 	fc.Validators[1].EVMVoter = utils.None[common.Address]()
-	_, err = evmOnlyCustomPrecompiles(fc, validators, nil)
+	_, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
 	require.Error(t, err)
 }
 

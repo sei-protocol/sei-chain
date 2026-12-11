@@ -64,11 +64,11 @@ func TestAdvanceOnlyDerivesAtTheRoadBeforeTheBoundary(t *testing.T) {
 	registry := utils.OrPanic1(types.GenesisRegistry(weights, testFirstRoad, epochParams))
 	// Epoch 2 is derived at LastRoad(0) = 10, the road before epoch 1's boundary.
 	for road := types.RoadHeight(1); road < 10; road++ {
-		next, err := registry.Advance(road, weights)
+		next, err := registry.Advance(road, weights, epochParams)
 		require.NoError(t, err)
 		require.False(t, next.IsPresent(), "road %d", road)
 	}
-	next, err := registry.Advance(10, weights)
+	next, err := registry.Advance(10, weights, epochParams)
 	require.NoError(t, err)
 	require.True(t, next.IsPresent())
 	advanced := next.OrPanic("registry")
@@ -103,9 +103,9 @@ func TestAdvanceRejects(t *testing.T) {
 	epochParamsBuilder.EpochLength = 10
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
 	registry := utils.OrPanic1(types.GenesisRegistry(weights, testFirstRoad, epochParams))
-	_, err := registry.Advance(11, weights)
+	_, err := registry.Advance(11, weights, epochParams)
 	require.Error(t, err)
-	_, err = registry.Advance(10, map[types.PublicKey]uint64{})
+	_, err = registry.Advance(10, map[types.PublicKey]uint64{}, epochParams)
 	require.Error(t, err)
 }
 

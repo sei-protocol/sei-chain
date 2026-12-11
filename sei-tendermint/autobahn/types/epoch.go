@@ -100,6 +100,9 @@ func (p *EpochParams) MaxGasWanted() uint64 { return p.p.MaxGasWanted }
 // MaxTxs returns the maximum number of transactions per lane block.
 func (p *EpochParams) MaxTxs() uint64 { return p.p.MaxTxs }
 
+// MaxEpochLength is the maximum number of road blocks per epoch.
+const MaxEpochLength RoadHeight = 1_080_000
+
 // DefaultEpochParams returns the default epoch consensus parameters.
 func DefaultEpochParams() *EpochParams {
 	return utils.OrPanic1(EpochParamsBuilder{
@@ -116,8 +119,8 @@ func DefaultEpochParams() *EpochParams {
 
 // Build builds the epoch consensus parameters.
 func (b EpochParamsBuilder) Build() (*EpochParams, error) {
-	if b.EpochLength == 0 {
-		return nil, errors.New("epoch_length must be positive")
+	if b.EpochLength == 0 || b.EpochLength > MaxEpochLength {
+		return nil, fmt.Errorf("epoch_length must be in 1..%d", MaxEpochLength)
 	}
 	if b.ViewTimeout <= 0 {
 		return nil, errors.New("view_timeout must be positive")

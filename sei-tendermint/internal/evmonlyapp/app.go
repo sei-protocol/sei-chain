@@ -247,9 +247,11 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 		if block.BaseFee == nil || block.BaseFee.Cmp(baseFee.ToBig()) != 0 {
 			return nil, fmt.Errorf("EVM-only block %d executed at base fee %v, not its scheduled %s", height, block.BaseFee, &baseFee)
 		}
-		epochChanges, err := a.epochRegistry.Changes(atypes.RoadHeight(block.Number), func() (map[atypes.PublicKey]uint64, error) {
-			return stakingWeights(after())
-		})
+		epochChanges, err := a.epochRegistry.Changes(
+			atypes.RoadHeight(block.Number),
+			func() (map[atypes.PublicKey]uint64, error) { return stakingWeights(after()) },
+			func() (utils.Option[*atypes.EpochParams], error) { return autobahnEpochParams(after()) },
+		)
 		if err != nil {
 			return nil, err
 		}

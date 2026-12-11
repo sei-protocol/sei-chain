@@ -43,7 +43,7 @@ func TestLayoutMatchesForge(t *testing.T) {
 	for _, e := range layout.Storage {
 		got[e.Label] = member{slot: mustUint(t, e.Slot), offset: e.Offset}
 	}
-	require.Equal(t, map[string]member{"gov": {slotGov, 0}, "staking": {slotStaking, 0}, "evm": {slotEVM, 0}, "distribution": {slotDistribution, 0}}, got)
+	require.Equal(t, map[string]member{"gov": {slotGov, 0}, "staking": {slotStaking, 0}, "evm": {slotEVM, 0}, "distribution": {slotDistribution, 0}, "autobahn": {slotAutobahn, 0}}, got)
 
 	structs := map[string]map[string]member{
 		"Gov": {
@@ -80,8 +80,19 @@ func TestLayoutMatchesForge(t *testing.T) {
 			"daoAddress":          distributionDAOAddress,
 			"__gap":               {1, 0},
 		},
+		"Autobahn": {
+			"epochLength":   autobahnEpochLength,
+			"viewTimeout":   autobahnViewTimeout,
+			"roadInterval":  autobahnRoadInterval,
+			"laneRangeCap":  autobahnLaneRangeCap,
+			"laneBufferCap": autobahnLaneBufferCap,
+			"maxGas":        autobahnMaxGas,
+			"maxGasWanted":  autobahnMaxGasWanted,
+			"maxTxs":        autobahnMaxTxs,
+			"__gap":         {2, 0},
+		},
 	}
-	subspaceOf := map[string]*subspace{"Gov": &govSubspace, "Staking": &stakingSubspace, "EVM": &evmSubspace, "Distribution": &distributionSubspace}
+	subspaceOf := map[string]*subspace{"Gov": &govSubspace, "Staking": &stakingSubspace, "EVM": &evmSubspace, "Distribution": &distributionSubspace, "Autobahn": &autobahnSubspace}
 	seen := 0
 	for typeID, typ := range layout.Types {
 		name, ok := strings.CutPrefix(typeID, "t_struct(")
@@ -127,6 +138,11 @@ func TestLayoutCoversEveryDeclaredParam(t *testing.T) {
 		},
 		&distributionSubspace: {
 			distributionWithdrawAddrEnabled: true, distributionDAOAddress: true,
+		},
+		&autobahnSubspace: {
+			autobahnEpochLength: true, autobahnViewTimeout: true, autobahnRoadInterval: true,
+			autobahnLaneRangeCap: true, autobahnLaneBufferCap: true, autobahnMaxGas: true,
+			autobahnMaxGasWanted: true, autobahnMaxTxs: true,
 		},
 	} {
 		for _, p := range ss.params {
@@ -185,4 +201,14 @@ func TestReadsCompilerWrites(t *testing.T) {
 		WithdrawAddrEnabled: true,
 		DAOAddress:          common.HexToAddress("0x00000000000000000000000000000000000da0da"),
 	}, distributionFrom(distributionSubspace.read(s)))
+	require.Equal(t, Autobahn{
+		EpochLength:   108_000,
+		ViewTimeout:   1_500_000_000,
+		RoadInterval:  150_000_000,
+		LaneRangeCap:  10,
+		LaneBufferCap: 40,
+		MaxGas:        100_000_000,
+		MaxGasWanted:  50_000_000,
+		MaxTxs:        1000,
+	}, autobahnFrom(autobahnSubspace.read(s)))
 }

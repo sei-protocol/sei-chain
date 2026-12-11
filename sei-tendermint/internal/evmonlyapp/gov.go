@@ -11,6 +11,7 @@ import (
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -36,11 +37,11 @@ type GovUpgrades struct {
 // block writes params, startingProposalID, evmOnlyGenesisEVMParams,
 // upgrades.Applied and stakingGenesis. Until then gov and params refuse calls,
 // and staking refuses to stage operations.
-func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis]) precompiles.Registry {
-	return newGovRegistry(params, startingProposalID, electorate, upgrades, stakingGenesis, upgradeHandlers())
+func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], autobahnGenesis *atypes.EpochParams) precompiles.Registry {
+	return newGovRegistry(params, startingProposalID, electorate, upgrades, stakingGenesis, autobahnGenesis, upgradeHandlers())
 }
 
-func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], handlers map[string]upgrade.Handler) precompiles.Registry {
+func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], autobahnGenesis *atypes.EpochParams, handlers map[string]upgrade.Handler) precompiles.Registry {
 	stakingGenesisState, staked := stakingGenesis.Get()
 	govContract := gov.Precompile{Electorate: electorate}
 	if staked {
@@ -52,6 +53,7 @@ func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov
 			params:             params,
 			startingProposalID: startingProposalID,
 			appliedUpgrades:    slices.Clone(upgrades.Applied),
+			autobahnGenesis:    autobahnGenesis,
 		},
 		chainparams.Address: paramsPrecompile{},
 		upgrade.Address:     upgrade.Precompile{Handlers: handlers, SkipHeights: slices.Clone(upgrades.SkipHeights)},
@@ -97,6 +99,7 @@ type govPrecompile struct {
 	params             gov.Params
 	startingProposalID uint64
 	appliedUpgrades    []string
+	autobahnGenesis    *atypes.EpochParams
 }
 
 func (g govPrecompile) Run(ctx *precompiles.Context, input []byte) ([]byte, error) {
@@ -126,7 +129,7 @@ type genesisWriter func(state precompiles.State, height uint64) error
 // TODO(evmonly-initchain-genesis): run these from InitChain, at the chain's
 // initial height, instead of gov's first EndBlock.
 func (g govPrecompile) genesisWriters() []genesisWriter {
-	return []genesisWriter{g.writeGovGenesis, writeEVMGenesis, g.writeUpgradeGenesis}
+	return []genesisWriter{g.writeGovGenesis, writeEVMGenesis, g.writeAutobahnGenesis, g.writeUpgradeGenesis}
 }
 
 // writeGovGenesis writes gov's params and, when set, its starting proposal ID.
@@ -143,6 +146,14 @@ func (g govPrecompile) writeGovGenesis(state precompiles.State, _ uint64) error 
 // writeEVMGenesis writes evmOnlyGenesisEVMParams as the evm params.
 func writeEVMGenesis(state precompiles.State, _ uint64) error {
 	return chainparams.WriteEVM(state, evmOnlyGenesisEVMParams)
+}
+
+// writeAutobahnGenesis writes g.autobahnGenesis as the autobahn params.
+func (g govPrecompile) writeAutobahnGenesis(state precompiles.State, _ uint64) error {
+	if g.autobahnGenesis == nil {
+		return nil
+	}
+	return chainparams.WriteAutobahn(state, chainparams.AutobahnFromEpochParams(g.autobahnGenesis))
 }
 
 // writeUpgradeGenesis records the upgrades the chain starts past as applied

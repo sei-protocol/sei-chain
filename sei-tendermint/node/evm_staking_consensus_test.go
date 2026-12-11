@@ -66,6 +66,11 @@ type stakingNetwork struct {
 // validator's storage closes when the test ends.
 func newStakingNetwork(t *testing.T) *stakingNetwork {
 	t.Helper()
+	return newStakingNetworkWithGovParams(t, gov.DefaultParams())
+}
+
+func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *stakingNetwork {
+	t.Helper()
 	net := &stakingNetwork{delegator: newTestAccount(t, "staking-network-delegator")}
 	alloc := map[common.Address]config.EVMGenesisAccount{
 		net.delegator.address: stakingTestAccount(sei(1_000)),
@@ -113,7 +118,7 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 		fc := defaultFileConfig(t, entries)
 		fc.DialInterval = jsonutil.Duration(100 * time.Millisecond)
 		fc.EnableEvmProxy = utils.Some(false)
-		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
+		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(govParams)})
 		fc.EVMStaking = utils.Some(config.EVMStaking{})
 		fc.EVMAlloc = alloc
 		cfg := config.TestConfig().SetRoot(t.TempDir())
