@@ -1,6 +1,7 @@
 package chstore
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -452,4 +454,81 @@ func TestCode(t *testing.T) {
 	require.Equal(t, code, got)
 	_, err = r.Code(t.Context(), common.Hash{0x99})
 	require.ErrorIs(t, err, archive.ErrNotFound)
+}
+
+// logOf returns the log testBlock(n) holds, as FilterLogs yields it.
+func logOf(n uint64) *ethtypes.Log {
+	block := testBlock(n)
+	fixture := block.Txs[0].Receipt.Logs[0]
+	return &ethtypes.Log{
+		Address:     fixture.Address,
+		Topics:      fixture.Topics,
+		Data:        fixture.Data,
+		BlockNumber: n,
+		BlockHash:   block.Hash,
+		TxHash:      block.Txs[0].Receipt.TxHash,
+		Index:       fixture.Index,
+	}
+}
+
+// collectLogs returns the logs FilterLogs yields for blocks from through to that crit matches.
+func collectLogs(t *testing.T, r *Reader, from, to uint64, crit filters.FilterCriteria) []*ethtypes.Log {
+	t.Helper()
+	var got []*ethtypes.Log
+	require.NoError(t, r.FilterLogs(t.Context(), from, to, crit, func(lg *ethtypes.Log) error {
+		got = append(got, lg)
+		return nil
+	}))
+	return got
+}
+
+func TestFilterLogs(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	w := testWriter(t, cfg)
+	require.NoError(t, w.recordStart(t.Context(), 1))
+	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 3), time.Now()))
+	r := testReader(t, cfg, 3)
+
+	first, err := r.FirstBlock(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), first)
+
+	all := []*ethtypes.Log{logOf(1), logOf(2), logOf(3)}
+	require.Equal(t, all, collectLogs(t, r, 1, 3, filters.FilterCriteria{}), "every log, in block order")
+	require.Equal(t, []*ethtypes.Log{logOf(2)}, collectLogs(t, r, 2, 2, filters.FilterCriteria{}), "one block")
+
+	byAddress := filters.FilterCriteria{Addresses: []common.Address{logOf(1).Address, logOf(3).Address}}
+	require.Equal(t, []*ethtypes.Log{logOf(1), logOf(3)}, collectLogs(t, r, 1, 3, byAddress), "by address")
+
+	byTopic := filters.FilterCriteria{Topics: [][]common.Hash{{{0x70}}}}
+	require.Equal(t, all, collectLogs(t, r, 1, 3, byTopic), "by topic at position 0")
+	none := filters.FilterCriteria{Topics: [][]common.Hash{{{0x71}}}}
+	require.Empty(t, collectLogs(t, r, 1, 3, none), "a topic no log holds")
+	// The logs hold one topic, so a filter on position 1 matches none.
+	secondPosition := filters.FilterCriteria{Topics: [][]common.Hash{nil, {{0x70}}}}
+	require.Empty(t, collectLogs(t, r, 1, 3, secondPosition), "a position beyond the logs' topics")
+	// Under the strict topic count a filter with two positions needs two topics, even if both are wildcards.
+	wildcards := filters.FilterCriteria{Topics: [][]common.Hash{nil, nil}}
+	require.Empty(t, collectLogs(t, r, 1, 3, wildcards), "a wildcard position beyond the logs' topics")
+	// A position matches any of its listed topics, and an address any of its listed addresses.
+	anyOf := filters.FilterCriteria{
+		Addresses: []common.Address{logOf(1).Address, logOf(2).Address},
+		Topics:    [][]common.Hash{{{0x71}, {0x70}}},
+	}
+	require.Equal(t, []*ethtypes.Log{logOf(1), logOf(2)}, collectLogs(t, r, 1, 3, anyOf), "lists match any of their values")
+
+	// Blocks above the committed head are not read, even when the range asks for them.
+	behind := testReader(t, cfg, 2)
+	require.Equal(t, []*ethtypes.Log{logOf(1), logOf(2)}, collectLogs(t, behind, 1, 3, filters.FilterCriteria{}))
+
+	// A failure yield returns stops the scan and comes back as it is.
+	stop := errors.New("stop")
+	calls := 0
+	err = r.FilterLogs(t.Context(), 1, 3, filters.FilterCriteria{}, func(*ethtypes.Log) error {
+		calls++
+		return stop
+	})
+	require.ErrorIs(t, err, stop)
+	require.Equal(t, 1, calls, "no log after the one yield refused")
 }

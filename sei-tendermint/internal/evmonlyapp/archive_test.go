@@ -16,15 +16,23 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	"math/rand/v2"
+
+	filters "github.com/ethereum/go-ethereum/eth/filters"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/archive/chstore"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -58,14 +66,14 @@ func emptyArchiveTestConfig(t *testing.T) clickhouse.Config {
 
 // newArchivedTestApp returns an initialized application of a chain with alloc, which writes its blocks to an
 // empty archive on the package's ClickHouse server and holds the state after its newest block only.
-func newArchivedTestApp(t *testing.T, alloc utils.Option[GenesisAlloc]) *evmOnlyApplication {
+func newArchivedTestApp(t *testing.T, alloc GenesisAlloc) *evmOnlyApplication {
 	t.Helper()
 	return openArchivedTestApp(t, emptyArchiveTestConfig(t), alloc)
 }
 
 // openArchivedTestApp returns an initialized application of a chain with alloc, which writes its blocks to the
 // archive in archiveConfig and holds the state after its newest block only.
-func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, alloc utils.Option[GenesisAlloc]) *evmOnlyApplication {
+func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, alloc GenesisAlloc) *evmOnlyApplication {
 	t.Helper()
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
@@ -120,10 +128,10 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	contract, slot := common.Address{0xc0}, common.Hash{0x02}
-	app := newArchivedTestApp(t, utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+	app := newArchivedTestApp(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender:   {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
 		contract: genesisTestContract(),
-	}}))
+	}})
 
 	type state struct {
 		senderNonce                     uint64
@@ -190,9 +198,9 @@ func TestStateFirstSetAfterAPrunedHeightIsEmptyThere(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
-	app := newArchivedTestApp(t, utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+	app := newArchivedTestApp(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender: {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
-	}}))
+	}})
 	funded, contract, slot := common.Address{0xf0}, crypto.CreateAddress(sender, 2), common.BigToHash(big.NewInt(2))
 	// Sets slot to 1, then deploys evmOnlyTestInitCode's contract.
 	initCode := append([]byte{0x60, 0x01, 0x60, 0x02, 0x55}, evmOnlyTestInitCode...)
@@ -241,10 +249,10 @@ func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	exporter, err := chstore.StartExporter(t.Context(), archiveConfig, evmOnlyTestChainID, 3, nil)
 	require.NoError(t, err)
 	require.NoError(t, exporter.Close())
-	app := openArchivedTestApp(t, archiveConfig, utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+	app := openArchivedTestApp(t, archiveConfig, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender:   {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
 		contract: genesisTestContract(),
-	}}))
+	}})
 
 	for height := int64(1); height <= 3; height++ {
 		tx := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, uint64(height-1)) //nolint:gosec // G115: test heights are positive.
@@ -272,20 +280,6 @@ func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	require.ErrorIs(t, err, abevm.ErrPruned, "a block before the archive's first")
 }
 
-// Without a genesis alloc, every account the store holds nothing for has evmOnlyBaseBalance, which the archive
-// does not record.
-func TestStateIsNotReadFromTheArchiveWithoutAGenesisAlloc(t *testing.T) {
-	app := newArchivedTestApp(t, utils.None[GenesisAlloc]())
-	for height := int64(1); height <= 2; height++ {
-		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, height))
-	}
-	awaitArchive(t, app, 2)
-
-	_, err := app.EvmNonceAt(common.Address{0xaa}, 1)
-	require.ErrorIs(t, err, abevm.ErrPruned)
-	require.NotContains(t, err.Error(), "archive")
-}
-
 func TestArchiveReadErrors(t *testing.T) {
 	err := archiveError(5, archive.ErrNotFound)
 	require.ErrorIs(t, err, abevm.ErrPruned)
@@ -308,9 +302,9 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	app := newArchivedTestApp(t, utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+	app := newArchivedTestApp(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender: {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
-	}}))
+	}})
 	// logging creates a contract without code that logs byte 0x42 under topic 0xaa: PUSH1 0x42, PUSH1 0, MSTORE8,
 	// PUSH1 0xaa, PUSH1 1, PUSH1 0, LOG1, STOP.
 	logging := []byte{0x60, 0x42, 0x60, 0x00, 0x53, 0x60, 0xaa, 0x60, 0x01, 0x60, 0x00, 0xa1, 0x00}
@@ -355,4 +349,310 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, wantStats.TotalGasUsed, stats.TotalGasUsed)
 	require.Zero(t, wantStats.BaseFee.Cmp(stats.BaseFee), "base fee %s", stats.BaseFee)
+}
+
+// Parity: the archive answers eth_getLogs filters as the local stores do.
+
+// dataset is a generated chain: its blocks, and the addresses and topics its logs draw from.
+type dataset struct {
+	blocks []archive.ExecutedBlock
+	addrs  []common.Address
+	topics []common.Hash
+}
+
+// generate returns a deterministic chain of blocks 1 through n. Each block holds one to four transactions, each
+// with zero to three logs of zero to four topics drawn from a small pool that includes the zero hash, so filters
+// meet repeated and empty values. Log indexes are block-wide, as the executor numbers them.
+func generate(seed uint64, n uint64) dataset {
+	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	d := dataset{}
+	for i := range 5 {
+		d.addrs = append(d.addrs, common.Address{byte(0xa0 + i)})
+	}
+	d.topics = []common.Hash{{}, {0x01}, {0x02}, {0x03}, {0x04}, {0x05}}
+	for number := uint64(1); number <= n; number++ {
+		block := archive.ExecutedBlock{
+			Number:     number,
+			Hash:       common.BytesToHash([]byte{0xb0, byte(number)}),
+			ParentHash: common.BytesToHash([]byte{0xb0, byte(number - 1)}),
+			UnixNano:   (1_700_000_000 + number) * uint64(time.Second),
+			GasLimit:   10_000_000,
+			GasUsed:    21_000,
+			BaseFee:    big.NewInt(7),
+		}
+		var logIndex uint
+		for i := range 1 + rng.IntN(4) {
+			sender := d.addrs[rng.IntN(len(d.addrs))]
+			to := d.addrs[rng.IntN(len(d.addrs))]
+			tx := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: number*100 + uint64(i), Gas: 21_000, GasPrice: big.NewInt(1), To: &to})
+			receipt := &ethtypes.Receipt{
+				Type: ethtypes.LegacyTxType, Status: 1, TxHash: tx.Hash(),
+				GasUsed: 21_000, CumulativeGasUsed: uint64(i+1) * 21_000, EffectiveGasPrice: big.NewInt(1),
+			}
+			for range rng.IntN(4) {
+				lg := &ethtypes.Log{Address: d.addrs[rng.IntN(len(d.addrs))], Index: logIndex}
+				for range rng.IntN(5) {
+					lg.Topics = append(lg.Topics, d.topics[rng.IntN(len(d.topics))])
+				}
+				lg.Data = make([]byte, rng.IntN(4))
+				for j := range lg.Data {
+					lg.Data[j] = byte(rng.IntN(256))
+				}
+				logIndex++
+				receipt.Logs = append(receipt.Logs, lg)
+			}
+			block.Txs = append(block.Txs, archive.Tx{Tx: tx, Sender: sender, Receipt: receipt})
+		}
+		d.blocks = append(d.blocks, block)
+	}
+	return d
+}
+
+// writeArchive writes blocks through the exporter the node runs, and closes it so every block is committed.
+func writeArchive(t *testing.T, cfg clickhouse.Config, blocks []archive.ExecutedBlock) {
+	exporter, err := chstore.StartExporter(t.Context(), cfg, evmOnlyTestChainID, 1, nil)
+	require.NoError(t, err)
+	for i := range blocks {
+		require.NoError(t, exporter.ArchiveBlock(t.Context(), &blocks[i]))
+	}
+	require.NoError(t, exporter.Close())
+}
+
+// localKind is a local receipt store the node can run, opened over blocks.
+type localKind struct {
+	name string
+	open func(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaReceiptStore
+}
+
+// localKinds are the local stores the archive is compared against: the production store and the reference store.
+var localKinds = []localKind{
+	{name: "littidx", open: openLittIdx},
+	{name: "memory", open: openMemory},
+}
+
+// recordsOf returns the receipts the node writes for block: one per transaction, with the logs it emitted.
+func recordsOf(block *archive.ExecutedBlock) []receipttypes.ReceiptRecord {
+	var records []receipttypes.ReceiptRecord
+	for j, tx := range block.Txs {
+		stored := &evmtypes.Receipt{
+			TxHashHex:        tx.Tx.Hash().Hex(),
+			BlockNumber:      block.Number,
+			TransactionIndex: uint32(j), //nolint:gosec // a small test index
+			Status:           1,
+		}
+		for _, lg := range tx.Receipt.Logs {
+			topics := make([]string, len(lg.Topics))
+			for k, topic := range lg.Topics {
+				topics[k] = topic.Hex()
+			}
+			stored.Logs = append(stored.Logs, &evmtypes.Log{
+				Address: lg.Address.Hex(), Topics: topics, Data: lg.Data, Index: uint32(lg.Index), //nolint:gosec // small test index
+			})
+		}
+		records = append(records, receipttypes.ReceiptRecord{TxHash: tx.Tx.Hash(), Receipt: stored})
+	}
+	return records
+}
+
+// openMemory returns the reference in-memory store holding blocks.
+func openMemory(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaReceiptStore {
+	store := evmonly.NewMemoryReceiptStore()
+	ctx := sdk.Context{}.WithContext(t.Context())
+	for i := range blocks {
+		require.NoError(t, store.SetReceipts(ctx, recordsOf(&blocks[i])))
+	}
+	return store
+}
+
+// openLittIdx returns the production store, opened the way the node opens it, holding blocks. Its writes land
+// asynchronously, so the store is flushed before it is read.
+func openLittIdx(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaReceiptStore {
+	cfg := seidbconfig.DefaultReceiptStoreConfig()
+	cfg.DBDirectory = t.TempDir()
+	cfg.KeepRecent = 0
+	cfg.AsyncWriteBuffer = 0
+	store, err := littidx.NewReceiptStore(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := testutil.DefaultContext(storetypes.NewKVStoreKey("evm"), storetypes.NewTransientStoreKey("evm_transient"))
+	for i := range blocks {
+		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(int64(blocks[i].Number)), recordsOf(&blocks[i]))) //nolint:gosec // small test heights
+	}
+	require.NoError(t, store.Flush())
+	return store
+}
+
+// logKey is the part of a log both stores must agree on.
+type logKey struct {
+	block   uint64
+	txIndex uint
+	index   uint
+	txHash  common.Hash
+	address common.Address
+	topics  []common.Hash
+	data    []byte
+}
+
+func keyOf(lg *ethtypes.Log) logKey {
+	topics := append([]common.Hash{}, lg.Topics...)
+	data := append([]byte{}, lg.Data...)
+	return logKey{block: lg.BlockNumber, txIndex: lg.TxIndex, index: lg.Index, txHash: lg.TxHash,
+		address: lg.Address, topics: topics, data: data}
+}
+
+// localLogs returns the logs of the local store over [from, to] matching crit, as the RPC asks for them.
+func localLogs(t *testing.T, store receiptdb.GigaReceiptStore, from, to uint64, crit filters.FilterCriteria) []logKey {
+	ctx := sdk.Context{}.WithContext(logfilter.WithStrictTopicCount(t.Context()))
+	logs, err := store.FilterLogs(ctx, from, to, crit, nil)
+	require.NoError(t, err)
+	return keysOf(logs)
+}
+
+// archiveLogs returns the logs of the archive over [from, to] matching crit. It requires each log's block hash to
+// be the one the block was written with.
+func archiveLogs(t *testing.T, r *chstore.Reader, blocks []archive.ExecutedBlock, from, to uint64, crit filters.FilterCriteria) []logKey {
+	var logs []*ethtypes.Log
+	hashes := make(map[uint64]common.Hash, len(blocks))
+	for _, b := range blocks {
+		hashes[b.Number] = b.Hash
+	}
+	err := r.FilterLogs(t.Context(), from, to, crit, func(lg *ethtypes.Log) error {
+		require.Equal(t, hashes[lg.BlockNumber], lg.BlockHash, "block %d's hash", lg.BlockNumber)
+		logs = append(logs, lg)
+		return nil
+	})
+	require.NoError(t, err)
+	return keysOf(logs)
+}
+
+func keysOf(logs []*ethtypes.Log) []logKey {
+	keys := make([]logKey, 0, len(logs))
+	for _, lg := range logs {
+		keys = append(keys, keyOf(lg))
+	}
+	return keys
+}
+
+// requireSameLogs requires the two answers to be the same logs in the same order.
+func requireSameLogs(t *testing.T, want, got []logKey, format string, args ...any) {
+	t.Helper()
+	require.Equal(t, want, got, append([]any{format}, args...)...)
+}
+
+// openArchive returns a reader of the archive in cfg whose newest committed block is head.
+func openArchive(t *testing.T, cfg clickhouse.Config, head uint64) *chstore.Reader {
+	r, err := chstore.OpenReader(cfg, 1)
+	require.NoError(t, err)
+	r.SetHead(head)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+	return r
+}
+
+// randomFilter returns a filter over the dataset's values, including values no log holds, empty lists and
+// positions beyond the four a log can have.
+func randomFilter(rng *rand.Rand, d dataset) filters.FilterCriteria {
+	var crit filters.FilterCriteria
+	absent := common.Address{0xff}
+	for range rng.IntN(3) {
+		if rng.IntN(5) == 0 {
+			crit.Addresses = append(crit.Addresses, absent)
+			continue
+		}
+		crit.Addresses = append(crit.Addresses, d.addrs[rng.IntN(len(d.addrs))])
+	}
+	for range rng.IntN(6) {
+		if rng.IntN(3) == 0 {
+			crit.Topics = append(crit.Topics, nil)
+			continue
+		}
+		var options []common.Hash
+		for range 1 + rng.IntN(3) {
+			options = append(options, d.topics[rng.IntN(len(d.topics))])
+		}
+		crit.Topics = append(crit.Topics, options)
+	}
+	return crit
+}
+
+// TestArchiveAnswersLikeTheLocalStore compares the two stores over random filters and windows, with the archive
+// holding the whole chain and then holding more than the local store, which holds only up to a head.
+func TestArchiveAnswersLikeTheLocalStore(t *testing.T) {
+	const blocks = 8
+	cfg := emptyArchiveTestConfig(t)
+	d := generate(1, blocks)
+	writeArchive(t, cfg, d.blocks)
+	rng := rand.New(rand.NewPCG(7, 11))
+
+	matched, nonEmpty := 0, 0
+	for _, kind := range localKinds {
+		for _, head := range []uint64{blocks, 5} {
+			local := kind.open(t, d.blocks[:head])
+			archived := openArchive(t, cfg, head)
+			for range 300 {
+				crit := randomFilter(rng, d)
+				from := rng.Uint64N(blocks + 3)
+				to := from + rng.Uint64N(blocks+3-from)
+				want := localLogs(t, local, from, to, crit)
+				requireSameLogs(t, want, archiveLogs(t, archived, d.blocks, from, to, crit),
+					"%s, head %d, blocks %d through %d, filter %+v", kind.name, head, from, to, crit)
+				matched += len(want)
+				if len(want) > 0 {
+					nonEmpty++
+				}
+			}
+		}
+	}
+	// The comparison must cover real matches, or equal empty answers would pass trivially.
+	t.Logf("compared %d matching logs; %d of 600 filters matched any log", matched, nonEmpty)
+	require.Greater(t, matched, 300, "too few matching logs to compare")
+	require.Greater(t, nonEmpty, 100, "too few filters matched anything")
+}
+
+// TestArchiveAnswersEdgeCasesLikeTheLocalStore compares the two stores on filters picked for their edges: zero
+// topics, the zero hash, four and five positions, wildcards, duplicates, and windows at the chain's ends.
+func TestArchiveAnswersEdgeCasesLikeTheLocalStore(t *testing.T) {
+	const blocks = 8
+	cfg := emptyArchiveTestConfig(t)
+	d := generate(2, blocks)
+	writeArchive(t, cfg, d.blocks)
+	archived := openArchive(t, cfg, blocks)
+
+	a, b := d.addrs[0], d.addrs[1]
+	zero := common.Hash{}
+	one := common.Hash{0x01}
+	cases := map[string]filters.FilterCriteria{
+		"no criteria":                 {},
+		"zero hash in position 0":     {Topics: [][]common.Hash{{zero}}},
+		"two wildcards, strict count": {Topics: [][]common.Hash{nil, nil}},
+		"three positions, last set":   {Topics: [][]common.Hash{nil, nil, {one}}},
+		"four positions":              {Topics: [][]common.Hash{{one}, nil, nil, {{0x02}}}},
+		"five positions, never a log": {Topics: [][]common.Hash{nil, nil, nil, nil, {one}}},
+		"empty list is a wildcard":    {Topics: [][]common.Hash{{}, {one}}},
+		"duplicate addresses":         {Addresses: []common.Address{a, a, a}},
+		"duplicate topics in a list":  {Topics: [][]common.Hash{{one, one, one}}},
+		"address no log holds":        {Addresses: []common.Address{{0xee}}},
+		"two addresses, one topic":    {Addresses: []common.Address{a, b}, Topics: [][]common.Hash{{one}}},
+		"every value, every position": {Addresses: d.addrs, Topics: [][]common.Hash{d.topics, d.topics, d.topics, d.topics}},
+		"topic that no log has":       {Topics: [][]common.Hash{{{0x77}}}},
+	}
+	windows := [][2]uint64{{1, blocks}, {1, 1}, {4, 4}, {0, 3}, {blocks, blocks + 5}, {blocks + 1, blocks + 2}, {3, 2}}
+	matched := make(map[string]int, len(cases))
+	for _, kind := range localKinds {
+		local := kind.open(t, d.blocks)
+		for name, crit := range cases {
+			for _, w := range windows {
+				if w[0] > w[1] {
+					continue // an inverted range is rejected before it reaches the stores
+				}
+				want := localLogs(t, local, w[0], w[1], crit)
+				requireSameLogs(t, want, archiveLogs(t, archived, d.blocks, w[0], w[1], crit),
+					"%s, %s over blocks %d through %d", kind.name, name, w[0], w[1])
+				matched[name] += len(want)
+			}
+		}
+	}
+	for name, n := range matched {
+		t.Logf("%s: %d matching logs over the windows, both stores", name, n)
+	}
+	require.Greater(t, matched["no criteria"], 0, "the chain holds logs")
 }

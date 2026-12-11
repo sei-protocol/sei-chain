@@ -303,8 +303,8 @@ func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes
 
 // FilterLogs returns the logs in [fromBlock, toBlock] matching crit, in block
 // then transaction order, converted and matched by the same logfilter
-// code as the disk-backed stores: BlockHash is zero and Index carries the
-// block-wide first-log offset of its transaction on top of the stored index.
+// code as the disk-backed stores: BlockHash is zero and Index is the stored
+// block-wide index.
 func (s *MemoryReceiptStore) FilterLogs(
 	ctx sdk.Context,
 	fromBlock, toBlock uint64,
@@ -318,18 +318,12 @@ func (s *MemoryReceiptStore) FilterLogs(
 		return nil, fmt.Errorf("fromBlock (%d) > toBlock (%d)", fromBlock, toBlock)
 	}
 	var logs []*ethtypes.Log
-	var currentBlock uint64
-	firstLogIndex := uint(0)
 	for _, entry := range s.retainedReceiptsFrom(fromBlock) {
 		if entry.blockNumber > toBlock {
 			break
 		}
-		if entry.blockNumber != currentBlock {
-			currentBlock = entry.blockNumber
-			firstLogIndex = 0
-		}
 		stored := cloneStoredReceipt(entry.receipt)
-		for _, lg := range logfilter.LogsForTx(stored, firstLogIndex) {
+		for _, lg := range logfilter.LogsForTx(stored) {
 			if !logfilter.MatchLogForQuery(ctx.Context(), lg, crit) {
 				continue
 			}
@@ -338,7 +332,6 @@ func (s *MemoryReceiptStore) FilterLogs(
 			}
 			logs = append(logs, lg)
 		}
-		firstLogIndex += uint(len(stored.Logs))
 	}
 	return logs, nil
 }

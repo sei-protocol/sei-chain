@@ -33,7 +33,7 @@ var (
 
 	gcHistoryCutLine = must(gcMeter.Int64Gauge(
 		"storage_gc_history_cut_line",
-		metric.WithDescription("Height the last prune cycle pruned history below; 0 retains all history"),
+		metric.WithDescription("Height the last prune cycle pruned history below, by store; 0 retains all history"),
 		metric.WithUnit("{height}"),
 	))
 
@@ -63,14 +63,13 @@ func recordCycle(
 	stores []controllertypes.PrunableStore,
 	decisions []storeDecision,
 	snapshotCutLine uint64,
-	historyCutLine uint64,
 ) {
 	ctx := context.Background()
 	gcPruneCycles.Add(ctx, 1)
 	gcSnapshotCutLine.Record(ctx, clampToInt64(snapshotCutLine))
-	gcHistoryCutLine.Record(ctx, clampToInt64(historyCutLine))
 	for i, store := range stores {
 		gcRollbackFloor.Record(ctx, clampToInt64(decisions[i].floor), storeAttribute(store))
+		gcHistoryCutLine.Record(ctx, clampToInt64(decisions[i].historyCutLine), storeAttribute(store))
 	}
 }
 

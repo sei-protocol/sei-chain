@@ -5,9 +5,9 @@ import (
 	"crypto/sha256"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/app"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
-	"github.com/sei-protocol/sei-chain/sei-wasmd/app"
 	"github.com/stretchr/testify/require"
 	dbm "github.com/tendermint/tm-db"
 
