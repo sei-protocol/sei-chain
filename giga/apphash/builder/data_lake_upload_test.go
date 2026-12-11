@@ -7,20 +7,32 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 )
 
-// openBuilderWithDataLake opens the hash vault in dir and a builder over it that uploads to lake.
-func openBuilderWithDataLake(t *testing.T, dir string, lake *apphashlake.AppHashDataLake) *StandardAppHashBuilder {
+// openBuilderWithDataLake opens the hash vault in dir, a data lake whose app hashes store is in lakeConfig's bucket and
+// ends at highestAppHashToKeep, and a builder over both.
+func openBuilderWithDataLake(
+	t *testing.T,
+	dir string,
+	lakeConfig cdkdatalake.DataLakeConfig,
+	highestAppHashToKeep uint64,
+) (*StandardAppHashBuilder, *datalake.GigaDataLake) {
 	t.Helper()
 	config := testConfig(dir, 1)
 	hashVault, err := vault.NewStandardHashVault(
 		config.HashVaultConfig, config.ChainID, config.GigaActivationHeight)
 	require.NoError(t, err)
-	b, err := NewStandardAppHashBuilder(t.Context(), config, hashVault, lake)
+	lakeConfigs := datalake.GigaDataLakeConfig{AppHashConfig: lakeConfig}
+	dataLake, err := datalake.NewGigaDataLake(t.Context(), lakeConfigs, nil, hashVault,
+		types.RoadHeight(config.GigaActivationHeight), highestAppHashToKeep)
 	require.NoError(t, err)
-	return b
+	b, err := NewStandardAppHashBuilder(t.Context(), config, hashVault, dataLake)
+	require.NoError(t, err)
+	return b, dataLake
 }
 
 // requireUploaded checks that the configured bucket holds exactly the serialized app hash data of expected, which
@@ -46,9 +58,7 @@ func requireUploaded(t *testing.T, lakeConfig cdkdatalake.DataLakeConfig, expect
 // reaches the data lake as its serialized app hash data.
 func TestUploadsEveryBuiltAppHashToTheDataLake(t *testing.T) {
 	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := apphashlake.NewAppHashDataLake(t.Context(), lakeConfig)
-	require.NoError(t, err)
-	b := openBuilderWithDataLake(t, t.TempDir(), lake)
+	b, lake := openBuilderWithDataLake(t, t.TempDir(), lakeConfig, 0)
 
 	reportBlocks(t, b, 1, 3)
 	require.NoError(t, b.SetupComplete(t.Context(), 3))
@@ -66,12 +76,8 @@ func TestUploadsTheStoredAppHashesAboveTheSetupHeightOnceRebuilt(t *testing.T) {
 	dir := t.TempDir()
 	buildChain(t, dir, 5)
 	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := apphashlake.NewAppHashDataLake(t.Context(), lakeConfig)
-	require.NoError(t, err)
-	for _, record := range expectedChain(1, 1, 2) {
-		require.NoError(t, lake.Write(t.Context(), record))
-	}
-	b := openBuilderWithDataLake(t, dir, lake)
+	// Opening the data lake backfills it with blocks 1 and 2 from the vault.
+	b, lake := openBuilderWithDataLake(t, dir, lakeConfig, 2)
 
 	require.NoError(t, b.SetupComplete(t.Context(), 2))
 	reportBlocks(t, b, 3, 7)

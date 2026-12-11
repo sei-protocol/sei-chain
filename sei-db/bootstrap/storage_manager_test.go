@@ -12,6 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
@@ -325,7 +326,7 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
-		cfg.DataLakeConfig = config.GigaDataLakeConfig{BlockConfig: lakeConfig, AppQCConfig: lakeConfig}
+		cfg.DataLakeConfig = datalake.GigaDataLakeConfig{BlockConfig: lakeConfig, AppQCConfig: lakeConfig}
 	})
 	writeBlockLedger(t, cfg, 3)
 
@@ -427,7 +428,8 @@ func TestAppHashDataLakeEndsAtTheRecoveryTarget(t *testing.T) {
 
 	manager, err := NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
-	require.Equal(t, utils.Some(uint64(4)), manager.appHashDataLake.Next())
+	appHashDataLake := manager.dataLake.PrunableStores()[0].(*apphashlake.AppHashDataLake)
+	require.Equal(t, utils.Some(uint64(4)), appHashDataLake.Next())
 	commitBlock(t, manager, 4, evmBlock(4, 4))
 	appHashes := publishedAppHashes(t, manager, 1, 4)
 	require.NoError(t, manager.Close())
@@ -463,7 +465,7 @@ func requireAppHashDataLake(
 // managerPrunableStores returns the stores manager's prune cycle covers.
 func managerPrunableStores(manager *GigaStorageManager) []controllertypes.PrunableStore {
 	return prunableStores(
-		manager.stateDB, manager.receiptDB, manager.blockStore, manager.appHashVault, manager.appHashDataLake)
+		manager.stateDB, manager.receiptDB, manager.blockStore, manager.appHashVault, manager.dataLake)
 }
 
 // brokenBlockDBConfig returns a copy of cfg's block ledger config that New rejects,

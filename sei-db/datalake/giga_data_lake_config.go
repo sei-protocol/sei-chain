@@ -1,4 +1,4 @@
-package config
+package datalake
 
 import (
 	"fmt"

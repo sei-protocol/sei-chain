@@ -13,7 +13,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
-	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/hashlog"
 )
 
@@ -44,9 +44,8 @@ type StandardAppHashBuilder struct {
 	// Holds the app hash data of every block built.
 	vault vault.HashVault
 
-	// Receives the app hash data of every block the builder builds, once it is published. Nil if app hashes are not
-	// written to the data lake.
-	dataLake *apphashlake.AppHashDataLake
+	// Receives the app hash data of every block the builder builds, once it is published.
+	dataLake *datalake.GigaDataLake
 
 	// Receives each app hash built, as a debugging aid. Nil if hash logging is disabled or has failed. Owned by the
 	// builder goroutine, which closes it as it exits.
@@ -144,9 +143,9 @@ func NewStandardAppHashBuilder(
 	ctx context.Context,
 	config AppHashBuilderConfig,
 	hashVault vault.HashVault,
-	// Receives the app hash data of every block the builder builds, once it is published. It must be empty or end
-	// at the lower of hashVault's head and the block SetupComplete() is given. Nil writes no data lake.
-	dataLake *apphashlake.AppHashDataLake,
+	// Receives the app hash data of every block the builder builds, once it is published. Its app hashes store must
+	// be empty or end at the lower of hashVault's head and the block SetupComplete() is given.
+	dataLake *datalake.GigaDataLake,
 ) (*StandardAppHashBuilder, error) {
 	start := time.Now()
 	logger.Info("Opening the app hash builder")
@@ -960,13 +959,10 @@ func (b *StandardAppHashBuilder) appendToVault(records []*apphash.AppHashData) e
 	return nil
 }
 
-// Writes records, each a block the builder built and has published, to the data lake, if there is one.
+// Writes records, each a block the builder built and has published, to the data lake.
 func (b *StandardAppHashBuilder) uploadToDataLake(records []*apphash.AppHashData) error {
-	if b.dataLake == nil {
-		return nil
-	}
 	for _, record := range records {
-		if err := b.dataLake.Write(b.ctx, record); err != nil {
+		if err := b.dataLake.WriteAppHash(b.ctx, record); err != nil {
 			return fmt.Errorf("failed to write the app hash of block %d to the data lake: %w",
 				record.BlockHeight(), err)
 		}

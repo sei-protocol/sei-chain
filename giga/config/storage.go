@@ -8,6 +8,7 @@ import (
 
 	seiversion "github.com/sei-protocol/sei-chain/sei-cosmos/version"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -584,7 +585,7 @@ store_app_hashes = {{ .Giga.DataLake.StoreAppHashes }}
 `
 
 // GigaDataLakeConfig returns the config of the data lake stores these settings enable.
-func (c DataLakeConfig) GigaDataLakeConfig() seidbconfig.GigaDataLakeConfig {
-	return seidbconfig.NewGigaDataLakeConfig(
+func (c DataLakeConfig) GigaDataLakeConfig() datalake.GigaDataLakeConfig {
+	return datalake.NewGigaDataLakeConfig(
 		c.Enabled, c.BucketURL, c.StoreBlocks, c.StoreAppQCs, c.StoreStateChanges, c.StoreAppHashes)
 }
