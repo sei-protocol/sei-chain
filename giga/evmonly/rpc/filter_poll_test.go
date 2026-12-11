@@ -41,9 +41,9 @@ func newPollFixture(t *testing.T) *pollFixture {
 	backend.blockByHash = func(ctx context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 		return filterFixtureBackend(t, fx.head.Load()).blockByHash(ctx, req)
 	}
+	backend.store = fx.store
 	fx.api = &filterAPI{
 		backend:              backend,
-		store:                fx.store,
 		filters:              newFilterRegistry(time.Hour, 0),
 		maxBlockFilterHashes: 5,
 	}
@@ -278,7 +278,7 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 				}}))
 			}
 			require.NoError(t, store.SetLatestVersion(int64(tc.head))) //nolint:gosec // test heights are small
-			api := &filterAPI{backend: filterFixtureBackend(t, tc.head), store: store, filters: newFilterRegistry(0, 0)}
+			api := &filterAPI{backend: withStore(filterFixtureBackend(t, tc.head), store), filters: newFilterRegistry(0, 0)}
 			id, err := api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1)})
 			require.NoError(t, err)
 
@@ -435,7 +435,7 @@ func TestUnknownBlockHashEndToEnd(t *testing.T) {
 	fx := newPollFixture(t)
 	limits := noRPCLimits
 	limits.MaxFilters = 1
-	handler, err := newHandler(fx.api.backend, fx.store, limits)
+	handler, err := newHandler(fx.api.backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -471,7 +471,7 @@ func TestFilterMethodsEndToEnd(t *testing.T) {
 	fx := newPollFixture(t)
 	limits := noRPCLimits
 	limits.MaxFilters = 2
-	handler, err := newHandler(fx.api.backend, fx.store, limits)
+	handler, err := newHandler(fx.api.backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

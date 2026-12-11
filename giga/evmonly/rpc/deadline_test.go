@@ -32,10 +32,14 @@ func limitsWithDeadlines(defaultTimeout time.Duration, methodTimeouts ...string)
 	return limits
 }
 
-// dialTransports returns a client for handler-under-limits over each transport, keyed by name.
-func dialTransports(t *testing.T, backend Backend, limits gigaconfig.RPCConfig) map[string]*ethrpc.Client {
+// dialTransports returns a client for handler-under-limits over each transport, keyed by name. It
+// defaults backend to an empty memory receipt store when it has none.
+func dialTransports(t *testing.T, backend *testBackend, limits gigaconfig.RPCConfig) map[string]*ethrpc.Client {
 	t.Helper()
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	if backend.store == nil {
+		backend.store = evmonly.NewMemoryReceiptStore()
+	}
+	handler, err := newHandler(backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -114,7 +118,7 @@ func TestZeroMethodDeadlineLeavesCallUnbounded(t *testing.T) {
 }
 
 func TestNewHandlerRejectsMalformedMethodTimeouts(t *testing.T) {
-	_, err := newHandler(&testBackend{}, evmonly.NewMemoryReceiptStore(), limitsWithDeadlines(0, "eth_call"))
+	_, err := newHandler(&testBackend{store: evmonly.NewMemoryReceiptStore()}, limitsWithDeadlines(0, "eth_call"))
 	require.ErrorContains(t, err, gigaconfig.FlagRPCMethodTimeouts)
 }
 

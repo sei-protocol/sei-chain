@@ -23,7 +23,7 @@ func TestHandlerServesNetVersion(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 1329 },
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -38,7 +38,7 @@ func TestHandlerServesNetVersion(t *testing.T) {
 }
 
 func TestHandlerServesNetPeerCount(t *testing.T) {
-	handler, err := newHandler(&testBackend{peerCount: 25}, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(&testBackend{peerCount: 25}, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

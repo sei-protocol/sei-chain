@@ -13,7 +13,7 @@ import (
 )
 
 func TestHandlerServesClientVersion(t *testing.T) {
-	handler, err := newHandler(&testBackend{}, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

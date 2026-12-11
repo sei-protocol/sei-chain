@@ -31,7 +31,7 @@ func newLogsSubscriptionFixture(t *testing.T, limits gigaconfig.RPCConfig) *logs
 	}
 	backend := fx.api.backend.(*testBackend)
 	backend.blockNumberUpdates = fx.store.Head
-	handler, err := newHandler(backend, fx.store, limits)
+	handler, err := newHandler(backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(websocketHandler(handler))
@@ -198,7 +198,7 @@ func TestLogsSubscriptionFreesItsSlotWhenItsStreamEnds(t *testing.T) {
 
 func TestLogsSubscriptionRejectedOverPlainHTTP(t *testing.T) {
 	fx := newPollFixture(t)
-	handler, err := newHandler(fx.api.backend, fx.store, noRPCLimits)
+	handler, err := newHandler(fx.api.backend, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

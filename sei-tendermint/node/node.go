@@ -775,7 +775,8 @@ func (n *nodeImpl) OnStart(ctx context.Context) (err error) {
 		}
 		if receipts := storage.ReceiptReader(); receipts != nil {
 			evmEnv := n.gigaRPCEnv.OrPanic("Autobahn RPC requires a Giga environment")
-			n.evmOnlyRPC, err = evmonlyrpc.Start(evmEnv, receipts, n.evmOnlyRPCPort, n.evmOnlyWSPort, n.evmOnlyRPCLimits,
+			evmEnv.Receipts = receipts
+			n.evmOnlyRPC, err = evmonlyrpc.Start(evmEnv, n.evmOnlyRPCPort, n.evmOnlyWSPort, n.evmOnlyRPCLimits,
 				evmonlyrpc.WithHistory(storage.ArchiveReader()))
 			if err != nil {
 				return err

@@ -7,13 +7,20 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/eth/filters"
 
+	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
+	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // GigaEnvironment provides RPC services for Autobahn and the EVM-only application.
@@ -23,6 +30,56 @@ type GigaEnvironment struct {
 	GenDoc *types.GenesisDoc
 	// Archive serves the blocks this node no longer holds. It is nil when the node has no archive.
 	Archive archive.ArchivalReader
+	// Receipts serves this node's receipt and log reads.
+	Receipts receiptdb.GigaReceiptStore
+}
+
+// GetReceipt returns the receipt for a committed transaction, by hash.
+func (env *GigaEnvironment) GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
+	return env.Receipts.GetReceipt(receiptContext(ctx), txHash)
+}
+
+// GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns
+// Some(empty); an unrecorded or pruned block returns None.
+func (env *GigaEnvironment) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+	return env.Receipts.GetBlockReceipts(blockNumber)
+}
+
+// GetBlockStats returns the aggregate stats recorded when the block's receipts were written.
+func (env *GigaEnvironment) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
+	return env.Receipts.GetBlockStats(receiptContext(ctx), blockNumber)
+}
+
+// LatestReceiptVersion is the highest block whose receipts are queryable.
+func (env *GigaEnvironment) LatestReceiptVersion() int64 {
+	return env.Receipts.LatestVersion()
+}
+
+// EarliestReceiptVersion is the lowest block whose receipts are queryable.
+func (env *GigaEnvironment) EarliestReceiptVersion() int64 {
+	return env.Receipts.EarliestVersion()
+}
+
+// ReceiptHead observes the highest block whose receipts are queryable.
+func (env *GigaEnvironment) ReceiptHead() utils.AtomicRecv[int64] {
+	return env.Receipts.Head()
+}
+
+// FilterLogs returns the logs in [fromBlock, toBlock] that crit matches, charging budget per
+// matched log; nil disables query caps.
+func (env *GigaEnvironment) FilterLogs(
+	ctx context.Context,
+	fromBlock uint64,
+	toBlock uint64,
+	crit filters.FilterCriteria,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	return env.Receipts.FilterLogs(receiptContext(ctx), fromBlock, toBlock, crit, budget)
+}
+
+// receiptContext returns ctx as the receipt store reads it.
+func receiptContext(ctx context.Context) sdk.Context {
+	return sdk.Context{}.WithContext(ctx)
 }
 
 // BlockByNumber returns a finalized EVM block at height, or the latest servable height when omitted, from the

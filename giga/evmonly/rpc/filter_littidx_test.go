@@ -63,7 +63,7 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(height), records))
 	require.Equal(t, int64(height), store.LatestVersion())
 
-	api := &filterAPI{backend: filterFixtureBackend(t, height), store: store}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, height), store)}
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{
 		FromBlock: big.NewInt(height),
 		ToBlock:   big.NewInt(height),
@@ -125,7 +125,7 @@ func TestGetLogsLittIdxRefusesBlocksBeforeFirstWrite(t *testing.T) {
 		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(h), nil))
 	}
 
-	api := &filterAPI{backend: filterFixtureBackend(t, head), store: store}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, head), store)}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(2), ToBlock: big.NewInt(2)})
 	require.ErrorIs(t, err, errLogRangePruned)
 
@@ -159,7 +159,7 @@ func TestGetLogsLittIdxRefusesRollbackTarget(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(target+1), nil))
 
-	api := &filterAPI{backend: filterFixtureBackend(t, target+1), store: store}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, target+1), store)}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(target), ToBlock: big.NewInt(target)})
 	require.ErrorIs(t, err, errLogRangePruned)
 

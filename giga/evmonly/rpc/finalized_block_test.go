@@ -61,9 +61,10 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 				state, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true})
 				return state, view.Close, err
 			}
-			blocks := &blockAPI{backend: backend, store: receipts}
-			txs := &txAPI{backend: backend, store: receipts}
-			traces := &traceBackend{backend: backend, blocks: blocks, txs: txs}
+			backend.store = receipts
+			blocks := &blockAPI{backend: backend}
+			txs := &txAPI{backend: backend}
+			traces := &traceBackend{backend: backend}
 			for i, expected := range []*ethtypes.Transaction{first, second} {
 				got, err := txs.GetTransactionByHash(t.Context(), expected.Hash())
 				require.NoError(t, err)

@@ -143,13 +143,14 @@ func TestStateHeight(t *testing.T) {
 			store := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, store.SetLatestVersion(5))
 			require.NoError(t, store.PruneHistory(tc.pruneTo))
+			backend.store = store
 			if tc.byHashErr != nil {
 				backend.blockByHash = func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 					return nil, tc.byHashErr
 				}
 			}
 
-			height, latest, err := stateHeight(t.Context(), &backend, store, tc.block)
+			height, latest, err := stateHeight(t.Context(), &backend, tc.block)
 
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -198,7 +199,7 @@ func TestHandlerServesStateAtABlockHash(t *testing.T) {
 		wantBlock(ref)
 		return 0x35, nil, nil
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -240,7 +241,7 @@ func TestHandlerServesGetBalance(t *testing.T) {
 			return *uint256.NewInt(42)
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -317,7 +318,7 @@ func TestHandlerServesGetCode(t *testing.T) {
 		blockNumber: func() uint64 { return 5 },
 		codeAt:      func(common.Address, int64) ([]byte, error) { return nil, nil },
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -442,7 +443,7 @@ func TestHandlerServesGetStorageAt(t *testing.T) {
 			return common.Hash{}, nil
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
