@@ -97,7 +97,7 @@ func (e *Executor) runBeginBlockers(block BlockContext, stateDB *nativeStateDB, 
 		return nil
 	}
 	chainConfig := e.chainConfig(block)
-	blockCtx := endBlockContext(block, chainConfig.ChainID)
+	blockCtx := endBlockContext(block, chainConfig.ChainID, 0)
 	blockCtx.Replay = replay
 	for _, blocker := range e.beginBlockers {
 		state := &precompileState{db: stateDB, sstoreSetGas: chainConfig.SstoreSetGasEIP2200()}

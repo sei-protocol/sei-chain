@@ -51,7 +51,7 @@ import (
 	"github.com/stretchr/testify/require"
 	dbm "github.com/tendermint/tm-db"
 
-	wasmappparams "github.com/sei-protocol/sei-chain/sei-wasmd/app/params"
+	appparams "github.com/sei-protocol/sei-chain/app/params"
 
 	"github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm/types"
 )
@@ -71,8 +71,8 @@ var ModuleBasics = module.NewBasicManager(
 	evidence.AppModuleBasic{},
 )
 
-func MakeEncodingConfig(_ testing.TB) wasmappparams.EncodingConfig {
-	encodingConfig := wasmappparams.MakeEncodingConfig()
+func MakeEncodingConfig(_ testing.TB) appparams.EncodingConfig {
+	encodingConfig := appparams.MakeEncodingConfig()
 	amino := encodingConfig.Amino
 	interfaceRegistry := encodingConfig.InterfaceRegistry
 
@@ -154,7 +154,7 @@ type TestKeepers struct {
 	ContractKeeper types.ContractOpsKeeper
 	WasmKeeper     *Keeper
 	Router         *baseapp.Router
-	EncodingConfig wasmappparams.EncodingConfig
+	EncodingConfig appparams.EncodingConfig
 	Faucet         *TestFaucet
 	MultiStore     sdk.CommitMultiStore
 }

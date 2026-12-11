@@ -452,10 +452,11 @@ func TestLittIdxBlockWideLogIndex(t *testing.T) {
 
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdef")
-	mk := func(txIndex uint32, nLogs int) receipttypes.ReceiptRecord {
+	// mk stores a transaction whose first log has block-wide index first, numbering its logs as the executor does.
+	mk := func(txIndex uint32, first uint32, nLogs int) receipttypes.ReceiptRecord {
 		logs := make([]*types.Log, nLogs)
 		for i := range logs {
-			logIndex := uint32(i) //nolint:gosec // small test indices
+			logIndex := first + uint32(i) //nolint:gosec // small test indices
 			logs[i] = &types.Log{Address: addr.Hex(), Topics: []string{topic.Hex()}, Index: logIndex}
 		}
 		txHash := litTxHash(8, txIndex)
@@ -470,7 +471,7 @@ func TestLittIdxBlockWideLogIndex(t *testing.T) {
 		}
 	}
 	// tx0: 2 logs, tx1: 1 log, tx2: 3 logs -> contiguous block-wide indices 0..5.
-	writeLitBlock(t, store, ctx, 8, mk(0, 2), mk(1, 1), mk(2, 3))
+	writeLitBlock(t, store, ctx, 8, mk(0, 0, 2), mk(1, 2, 1), mk(2, 3, 3))
 
 	logs, err := store.FilterLogs(ctx, 8, 8, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
@@ -510,6 +511,28 @@ func TestLittIdxReopen(t *testing.T) {
 	logs, err := store.FilterLogs(ctx, 1, 5, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 5)
+}
+
+// A store first written above block 1, as when receipts are enabled on an existing home, reports
+// its first written block as its earliest, and keeps reporting it after a reopen.
+func TestLittIdxFirstWriteSetsEarliestVersion(t *testing.T) {
+	dir := t.TempDir()
+	store, ctx := setupLittIdx(t, dir)
+	require.Zero(t, store.EarliestVersion(), "an empty store has no history")
+
+	addr := common.HexToAddress("0xc0de")
+	topic := common.HexToHash("0xdead")
+	const first = 5241
+	for block := uint64(first); block < first+3; block++ {
+		writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
+	}
+	require.Equal(t, int64(first), store.EarliestVersion())
+	require.NoError(t, store.Close())
+
+	store, _ = setupLittIdx(t, dir)
+	defer func() { _ = store.Close() }()
+	require.Equal(t, int64(first), store.EarliestVersion())
+	require.Equal(t, int64(first+2), store.LatestVersion())
 }
 
 func TestLittIdxPrune(t *testing.T) {

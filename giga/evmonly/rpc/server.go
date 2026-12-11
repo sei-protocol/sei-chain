@@ -317,6 +317,7 @@ func newHandler(backend Backend, receiptStore receiptdb.GigaReceiptStore, limits
 	logs := &filterAPI{
 		backend:              backend,
 		store:                receiptStore,
+		history:              options.history,
 		filters:              newFilterRegistry(limits.FilterTimeout, limits.MaxFilters),
 		maxBlockFilterHashes: limits.MaxBlockFilterHashes,
 	}
