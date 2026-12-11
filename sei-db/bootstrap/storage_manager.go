@@ -364,6 +364,8 @@ func prunableStores(
 ) []controllertypes.PrunableStore {
 	stores := make([]controllertypes.PrunableStore, 0, 7)
 	stores = append(stores, stateDB.PrunableStores()...)
+	// The collector prunes in this order: the receipt store must precede the block store, so the block
+	// store's floor does not pass the receipt store's while the receipt store's prunes succeed.
 	if receiptDB != nil {
 		stores = append(stores, receiptDB)
 	}

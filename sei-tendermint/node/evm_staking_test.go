@@ -114,11 +114,11 @@ func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *sta
 	}
 	fc.EVMStaking = utils.Some(config.EVMStaking{Params: utils.Some(config.NewEVMStakingParams(params))})
 	// Each operator holds its self-delegation and 1 SEI for gas.
-	fc.EVMAlloc = utils.Some(map[common.Address]config.EVMGenesisAccount{
+	fc.EVMAlloc = map[common.Address]config.EVMGenesisAccount{
 		c.opA.address:       stakingTestAccount(sei(31)),
 		c.opB.address:       stakingTestAccount(sei(21)),
 		c.delegator.address: stakingTestAccount(stakingTestDelegatorFunds),
-	})
+	}
 
 	genDoc := &types.GenesisDoc{InitialHeight: 1, Autobahn: utils.Some(types.AutobahnParams{
 		EpochLength: utils.Some(jsonutil.Uint64(stakingTestEpochLength)),

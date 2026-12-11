@@ -65,6 +65,10 @@ func withInvalidLastSignature(t *testing.T, block *types.Block, flag tmproto.Blo
 	return invalidCommitBlock
 }
 
+// peerHeight is the height the test peers report. It keeps the pool, stuck at height 1,
+// from counting as caught up, which would let poolRoutine hand off to consensus.
+const peerHeight = 3
+
 func TestPoolRoutine_DoesNotReturnOnValidationFailure(t *testing.T) {
 	ctx := t.Context()
 
@@ -73,8 +77,8 @@ func TestPoolRoutine_DoesNotReturnOnValidationFailure(t *testing.T) {
 	invalidCommitPeer := types.NodeID(strings.Repeat("a", 40))
 	correctPeer := types.NodeID(strings.Repeat("b", 40))
 	router := makeRouter(testPeers{
-		invalidCommitPeer: {id: invalidCommitPeer, base: 1, height: 2, inputChan: make(chan inputData, 1)},
-		correctPeer:       {id: correctPeer, base: 1, height: 2, inputChan: make(chan inputData, 1)},
+		invalidCommitPeer: {id: invalidCommitPeer, base: 1, height: peerHeight, inputChan: make(chan inputData, 1)},
+		correctPeer:       {id: correctPeer, base: 1, height: peerHeight, inputChan: make(chan inputData, 1)},
 	})
 	pool := NewBlockPool(1, router)
 	done := make(chan error, 1)
@@ -84,7 +88,7 @@ func TestPoolRoutine_DoesNotReturnOnValidationFailure(t *testing.T) {
 			t.Fatalf("pool.run(): %v", err)
 		}
 	})
-	pool.SetPeerRange(invalidCommitPeer, 1, 2)
+	pool.SetPeerRange(invalidCommitPeer, 1, peerHeight)
 
 	evictNetwork := p2p.MakeTestNetwork(t, p2p.TestNetworkOptions{NumNodes: 1})
 	syncer := &syncController{
@@ -95,10 +99,13 @@ func TestPoolRoutine_DoesNotReturnOnValidationFailure(t *testing.T) {
 	go func() {
 		_, err := syncer.poolRoutine(ctx, pool, initialState, false)
 		results <- err
+		close(results)
 	}()
 	t.Cleanup(func() {
-		err := <-results
-		require.ErrorIs(t, err, context.Canceled)
+		// The loop below takes the result if poolRoutine returns early.
+		if err, ok := <-results; ok {
+			require.ErrorIs(t, err, context.Canceled)
+		}
 	})
 
 	introducedCorrectPeer := false
@@ -118,7 +125,7 @@ func TestPoolRoutine_DoesNotReturnOnValidationFailure(t *testing.T) {
 				_ = pool.AddBlock(request.PeerID, invalidCommitBlock2, invalidCommitBlock2.Size())
 				if !introducedCorrectPeer {
 					introducedCorrectPeer = true
-					pool.SetPeerRange(correctPeer, 1, 2)
+					pool.SetPeerRange(correctPeer, 1, peerHeight)
 				}
 			}
 		}
@@ -135,13 +142,13 @@ func TestPoolRoutine_RetriesAfterValidationFailure(t *testing.T) {
 	correctPeer1 := types.NodeID(strings.Repeat("b", 40))
 	correctPeer2 := types.NodeID(strings.Repeat("c", 40))
 	peers := testPeers{
-		invalidCommitPeer: {id: invalidCommitPeer, base: 1, height: 2, inputChan: make(chan inputData, 1)},
-		correctPeer1:      {id: correctPeer1, base: 1, height: 2, inputChan: make(chan inputData, 1)},
-		correctPeer2:      {id: correctPeer2, base: 1, height: 2, inputChan: make(chan inputData, 1)},
+		invalidCommitPeer: {id: invalidCommitPeer, base: 1, height: peerHeight, inputChan: make(chan inputData, 1)},
+		correctPeer1:      {id: correctPeer1, base: 1, height: peerHeight, inputChan: make(chan inputData, 1)},
+		correctPeer2:      {id: correctPeer2, base: 1, height: peerHeight, inputChan: make(chan inputData, 1)},
 	}
 	pool := NewBlockPool(1, makeRouter(peers))
 	runPoolForTest(t, pool)
-	pool.SetPeerRange(invalidCommitPeer, 1, 2)
+	pool.SetPeerRange(invalidCommitPeer, 1, peerHeight)
 
 	syncer := &syncController{
 		router: network.Node(network.NodeIDs()[0]).Router,
@@ -151,10 +158,13 @@ func TestPoolRoutine_RetriesAfterValidationFailure(t *testing.T) {
 	go func() {
 		_, err := syncer.poolRoutine(ctx, pool, initialState, false)
 		results <- err
+		close(results)
 	}()
 	t.Cleanup(func() {
-		err := <-results
-		require.ErrorIs(t, err, context.Canceled)
+		// The loop below takes the result if poolRoutine returns early.
+		if err, ok := <-results; ok {
+			require.ErrorIs(t, err, context.Canceled)
+		}
 	})
 
 	introducedCorrectPeers := false
@@ -174,8 +184,8 @@ func TestPoolRoutine_RetriesAfterValidationFailure(t *testing.T) {
 
 			if request.PeerID == invalidCommitPeer && request.Height == 2 && !introducedCorrectPeers {
 				introducedCorrectPeers = true
-				pool.SetPeerRange(correctPeer1, 1, 2)
-				pool.SetPeerRange(correctPeer2, 1, 2)
+				pool.SetPeerRange(correctPeer1, 1, peerHeight)
+				pool.SetPeerRange(correctPeer2, 1, peerHeight)
 			}
 
 			if request.PeerID == invalidCommitPeer {

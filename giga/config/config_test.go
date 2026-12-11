@@ -127,6 +127,38 @@ func TestConfigTemplateRendersTheDefaults(t *testing.T) {
 	require.Equal(t, gigaconfig.DefaultConfig, cfg)
 }
 
+// TestConfigTemplateRendersLookbackWindowOverrides holds that a set override, 0 and -1 included, reads back
+// through the template, and an unset one stays unset.
+func TestConfigTemplateRendersLookbackWindowOverrides(t *testing.T) {
+	tmpl := template.Must(template.New("giga").Parse(gigaconfig.ConfigTemplate))
+	want := gigaconfig.DefaultConfig
+	want.Storage.ReceiptDBLookbackWindow = ptr(int64(50_000))
+	want.Storage.StateWALLookbackWindow = ptr(int64(0))
+	want.Storage.HistoricalStateLookbackWindow = ptr(int64(-1))
+	var rendered bytes.Buffer
+	require.NoError(t, tmpl.Execute(&rendered, struct{ Giga gigaconfig.Config }{want}))
+	v := viper.New()
+	v.SetConfigType("toml")
+	require.NoError(t, v.ReadConfig(&rendered))
+	cfg, err := gigaconfig.ReadConfig(v)
+	require.NoError(t, err)
+	require.Equal(t, want, cfg)
+	require.Nil(t, cfg.Storage.BlockDBLookbackWindow)
+}
+
+// TestLookbackWindowOverridesAreIndependent holds each override to its own key: setting one leaves the
+// others unset, and lookback_window unchanged.
+func TestLookbackWindowOverridesAreIndependent(t *testing.T) {
+	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{"giga.storage.receipt_db_lookback_window": "100"})
+	require.NoError(t, err)
+	require.Equal(t, ptr(int64(100)), cfg.Storage.ReceiptDBLookbackWindow)
+	require.Nil(t, cfg.Storage.BlockDBLookbackWindow)
+	require.Nil(t, cfg.Storage.StateWALLookbackWindow)
+	require.Nil(t, cfg.Storage.HistoricalStateLookbackWindow)
+	require.Nil(t, cfg.Storage.AppHashVaultLookbackWindow)
+	require.Equal(t, gigaconfig.DefaultConfig.Storage.LookbackWindow, cfg.Storage.LookbackWindow)
+}
+
 func TestConfigTemplateRendersSkipUpgrades(t *testing.T) {
 	tmpl := template.Must(template.New("giga").Parse(gigaconfig.ConfigTemplate))
 	want := gigaconfig.DefaultConfig
@@ -232,6 +264,12 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		"giga.data_lake.store_app_qcs":              "false",
 		"giga.data_lake.store_state_changes":        "true",
 		"giga.data_lake.store_app_hashes":           "true",
+
+		"giga.storage.block_db_lookback_window":         "200",
+		"giga.storage.receipt_db_lookback_window":       "100",
+		"giga.storage.state_wal_lookback_window":        "0",
+		"giga.storage.historical_state_lookback_window": "-1",
+		"giga.storage.app_hash_vault_lookback_window":   "300",
 	})
 	require.NoError(t, err)
 	want := gigaconfig.Config{
@@ -245,6 +283,12 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 			CheckpointBlockInterval: 5000,
 			BlockDBRetention:        30 * time.Second,
 			BlockDBGCPeriod:         5 * time.Second,
+
+			BlockDBLookbackWindow:         ptr(int64(200)),
+			ReceiptDBLookbackWindow:       ptr(int64(100)),
+			StateWALLookbackWindow:        ptr(int64(0)),
+			HistoricalStateLookbackWindow: ptr(int64(-1)),
+			AppHashVaultLookbackWindow:    ptr(int64(300)),
 		},
 		Execution: gigaconfig.ExecutionConfig{
 			MinGasPrice:             7,
@@ -319,6 +363,12 @@ func TestReadConfigRejectsUnusableValues(t *testing.T) {
 		},
 		"non-boolean receipts":            {"giga.storage.receipts": "maybe"},
 		"lookback below -1":               {"giga.storage.lookback_window": "-2"},
+		"block db lookback below -1":      {"giga.storage.block_db_lookback_window": "-2"},
+		"receipt db lookback below -1":    {"giga.storage.receipt_db_lookback_window": "-2"},
+		"state wal lookback below -1":     {"giga.storage.state_wal_lookback_window": "-2"},
+		"historical lookback below -1":    {"giga.storage.historical_state_lookback_window": "-2"},
+		"vault lookback below -1":         {"giga.storage.app_hash_vault_lookback_window": "-2"},
+		"non-numeric receipt db lookback": {"giga.storage.receipt_db_lookback_window": "forever"},
 		"zero prune interval":             {"giga.storage.prune_interval": "0s"},
 		"negative occ workers":            {"giga.execution.occ_workers": "-1"},
 		"negative early speculation":      {"giga.execution.early_speculation_workers": "-1"},
@@ -461,4 +511,8 @@ func TestGCPercentDefaultAndZero(t *testing.T) {
 	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{"giga.execution.gc_percent": "0"})
 	require.NoError(t, err)
 	require.Zero(t, cfg.Execution.GCPercent)
+}
+
+func ptr[T any](v T) *T {
+	return &v
 }

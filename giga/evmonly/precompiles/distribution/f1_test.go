@@ -123,6 +123,31 @@ func TestSlashEventLowersStake(t *testing.T) {
 	h.requireBacked(val1, val2)
 }
 
+// TestSlashEventsLowerOnlyTheDelegationsTheyFollow records a slash event
+// before alice delegates and another after: hers is lowered by the second
+// only, and val1's self-delegation by both.
+func TestSlashEventsLowerOnlyTheDelegationsTheyFollow(t *testing.T) {
+	h := newHarness(t)
+	slash := func() {
+		s := h.store()
+		v, _ := staking.ReadValidatorStake(h.state, val1)
+		period, err := s.incrementValidatorPeriod(val1, v.Tokens)
+		require.NoError(t, err)
+		require.NoError(t, s.incrementReferenceCount(val1, period))
+		require.NoError(t, s.appendSlashEvent(val1, slashEvent{height: h.number, validatorPeriod: period, fraction: pct(50)}))
+		h.endBlock()
+	}
+	slash()
+	h.delegate(alice, val1, ether(100))
+
+	h.settle(val1, ether(40))
+	slash()
+	h.settle(val1, ether(40))
+	require.Equal(t, ether(30), h.owed(alice, val1), "20 on her whole stake, then 10 on half")
+	require.Equal(t, ether(15), h.owed(val1, val1), "10 on half the stake, then 5 on a quarter")
+	h.requireBacked(val1, val2)
+}
+
 func TestRemovedValidatorPaysCommissionAndRetiresTheRest(t *testing.T) {
 	h := newHarness(t)
 	h.settleAt(val2, new(big.Int).Add(ether(3), big.NewInt(1)), pct(50))
@@ -163,7 +188,7 @@ func TestRetireKeepsFundsWithoutADAO(t *testing.T) {
 	s.setEpochDAO(other)
 	require.NoError(t, s.retire(big.NewInt(4)))
 	require.Equal(t, big.NewInt(4), state.GetBalance(other), "the epoch's DAO")
-	require.ErrorIs(t, s.retire(big.NewInt(1)), errEscrowShort)
+	require.ErrorIs(t, s.retire(big.NewInt(1)), errBalanceShort)
 }
 
 func TestReferenceCountsStayInRange(t *testing.T) {

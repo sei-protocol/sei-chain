@@ -52,8 +52,7 @@ func initCode(runtime []byte) []byte {
 
 func signedEVMOnlyCreateTx(t *testing.T, chainID uint64, data []byte, gas uint64) (raw []byte, sender, contractAddr common.Address) {
 	t.Helper()
-	key, err := crypto.GenerateKey()
-	require.NoError(t, err)
+	key := newEVMOnlyTestKey()
 	sender = crypto.PubkeyToAddress(key.PublicKey)
 	tx := ethtypes.NewTx(&ethtypes.LegacyTx{
 		Nonce:    0,

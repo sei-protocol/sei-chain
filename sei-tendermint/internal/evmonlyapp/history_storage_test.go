@@ -32,14 +32,8 @@ func requireHistoryOfTwoBlocks(t *testing.T, app abevm.Application) {
 	require.Equal(t, first.Hash, got)
 }
 
-func TestEVMOnlyChainWithoutAnAllocKeepsBlockHistory(t *testing.T) {
+func TestEVMOnlyChainKeepsBlockHistory(t *testing.T) {
 	requireHistoryOfTwoBlocks(t, newInitializedEVMOnlyTestApp(t))
-}
-
-func TestEVMOnlyChainWithAnAllocKeepsBlockHistory(t *testing.T) {
-	app := newEVMOnlyTestAppWithAlloc(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{{0xf1}: {Balance: uint256.NewInt(1_000)}}})
-	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
-	requireHistoryOfTwoBlocks(t, app)
 }
 
 func TestEVMOnlyApplicationRefusesAnAllocSettingAProtocolAccount(t *testing.T) {
@@ -57,7 +51,7 @@ func TestEVMOnlyApplicationRefusesAnAllocSettingAProtocolAccount(t *testing.T) {
 		openEVMOnlyTestEpochs(t, storage, nil, 1),
 		gigaconfig.DefaultConfig.Execution,
 		utils.None[precompiles.Registry](),
-		utils.Some(alloc),
+		alloc,
 		utils.None[string](),
 	)
 	require.Error(t, err)

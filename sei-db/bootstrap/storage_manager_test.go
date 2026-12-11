@@ -301,9 +301,8 @@ func TestEveryStoreJoinsThePruneCycle(t *testing.T) {
 	for _, store := range managerPrunableStores(manager) {
 		names = append(names, store.Name())
 	}
-	// The three state stores arrive as one group, from the StateDB that owns them. Order carries no
-	// meaning to the collector: it fixes both cut lines as a minimum over every store before pruning
-	// any of them.
+	// The three state stores arrive as one group, from the StateDB that owns them. The collector prunes
+	// in this order, so the receipt store must precede the block store.
 	require.Equal(t, []string{"FlatKV", "StateWAL", "SS undo", "ReceiptDB", "BlockDB", "AppHashVault"}, names)
 }
 
@@ -319,6 +318,32 @@ func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	for _, store := range stores {
 		require.NotEqual(t, "ReceiptDB", store.Name())
 	}
+}
+
+// TestLookbackWindowOverridesReachTheirStores pins that each override applies to the Giga store of that name, and
+// that the other stores keep LookbackWindow.
+func TestLookbackWindowOverridesReachTheirStores(t *testing.T) {
+	manager, cfg := openManager(t, func(cfg *config.GigaStorageConfig) {
+		cfg.PruningConfig.LookbackWindow = 1
+		cfg.PruningConfig.BlockDBLookbackWindow = utils.Some[int64](3)
+		cfg.PruningConfig.ReceiptDBLookbackWindow = utils.Some[int64](2)
+		cfg.PruningConfig.StateWALLookbackWindow = utils.Some[int64](4)
+		cfg.PruningConfig.HistoricalStateLookbackWindow = utils.Some[int64](5)
+		cfg.PruningConfig.AppHashVaultLookbackWindow = utils.Some[int64](6)
+	})
+
+	windows := make(map[string]int64)
+	for _, store := range managerPrunableStores(manager) {
+		windows[store.Name()] = cfg.PruningConfig.LookbackWindowFor(store.Name())
+	}
+	require.Equal(t, map[string]int64{
+		"FlatKV":       1,
+		"StateWAL":     4,
+		"SS undo":      5,
+		"ReceiptDB":    2,
+		"BlockDB":      3,
+		"AppHashVault": 6,
+	}, windows)
 }
 
 // TestBlockDataLakeWritesTheBlockStore pins the wiring: a manager given a data lake config writes each block its
