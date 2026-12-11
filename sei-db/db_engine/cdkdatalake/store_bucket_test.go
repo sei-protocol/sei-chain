@@ -50,7 +50,8 @@ func TestStoreBucketPutStreamReturnsObjectSize(t *testing.T) {
 	storeBucket := newStoreBucket(bucket, "store")
 
 	value := []byte(strings.Repeat("snapshot", 1000))
-	stream := newDataObjectPutStream(newTestStream(value))
+	stream, err := newDataObjectPutStream(newTestStream(value), testCompressionConfig(CompressionNone))
+	require.NoError(t, err)
 	written, streamFailed, err := storeBucket.PutStream(ctx, 1, stream, false)
 	require.NoError(t, err)
 	require.False(t, streamFailed)
@@ -82,4 +83,31 @@ func TestParseInverseKeyRejectsMalformedNames(t *testing.T) {
 	key, err := parseInverseKey("18446744073709551614")
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), key)
+}
+
+func TestStoreBucketGetRefusesObjectsAboveTheMaxSize(t *testing.T) {
+	ctx := context.Background()
+	bucket := memblob.OpenBucket(nil)
+	defer func() { require.NoError(t, bucket.Close()) }()
+	storeBucket := newStoreBucket(bucket, "store")
+	content := []byte("0123456789")
+	require.NoError(t, storeBucket.Put(ctx, 1, content))
+
+	for _, maxSize := range []uint64{0, uint64(len(content)), math.MaxUint64} {
+		object, size, ok, err := storeBucket.Get(ctx, 1, maxSize)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, uint64(len(content)), size)
+		require.Equal(t, content, object, maxSize)
+	}
+
+	object, size, ok, err := storeBucket.Get(ctx, 1, uint64(len(content))-1)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Nil(t, object)
+	require.Equal(t, uint64(len(content)), size)
+
+	_, _, ok, err = storeBucket.Get(ctx, 2, 1)
+	require.NoError(t, err)
+	require.False(t, ok)
 }

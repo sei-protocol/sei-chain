@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 )
 
 // RollBackCDKDataLake deletes every key at or above rollbackWatermark from the store named storeName in the bucket
@@ -33,10 +35,17 @@ func RollBackCDKDataLake(
 			err = errors.Join(err, fmt.Errorf("close bucket: %w", closeErr))
 		}
 	}()
+	// A rollback reads and writes no values, so its reader and writer leave this codec idle.
+	pool := threading.NewFixedPool("cdkdatalake-compression", 1, 1)
+	defer pool.Close()
+	codec, err := newDataObjectCodec(config, pool)
+	if err != nil {
+		return fmt.Errorf("create the codec of store %q: %w", storeName, err)
+	}
 	storeBucket := newStoreBucket(bucket, storeName)
-	reader := newBucketReader(ctx, storeBucket, config)
+	reader := newBucketReader(ctx, storeBucket, config, codec)
 	defer reader.Close()
-	writer := newBucketWriter(ctx, storeBucket, config, storeName)
+	writer := newBucketWriter(ctx, storeBucket, config, storeName, codec)
 	defer writer.Close()
 
 	metadata, found, err := loadStoreMetadata(ctx, reader)

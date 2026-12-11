@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -57,7 +59,8 @@ func PlanStoreUpload(
 		return UploadPlan{}, err
 	}
 
-	destination, found, err := cdkdatalake.OpenReadOnlyDataLake(ctx, storeName, config)
+	destination, found, err := cdkdatalake.OpenReadOnlyDataLake(
+		ctx, storeName, config, utils.None[threading.Pool]())
 	if err != nil {
 		return UploadPlan{}, fmt.Errorf("open store %q: %w", storeName, err)
 	}
@@ -162,7 +165,8 @@ func UploadStore(
 	plan UploadPlan,
 	progress ProgressReporter,
 ) (err error) {
-	lake, err := cdkdatalake.NewCDKDataLake(ctx, plan.StoreName, plan.GapsAllowed, config)
+	lake, err := cdkdatalake.NewCDKDataLake(
+		ctx, plan.StoreName, plan.GapsAllowed, config, utils.None[threading.Pool]())
 	if err != nil {
 		return fmt.Errorf("open store %q for writing: %w", plan.StoreName, err)
 	}

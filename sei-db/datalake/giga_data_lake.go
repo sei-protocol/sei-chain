@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // GigaDataLake holds a Giga node's blocks and AppQCs data lake stores.
@@ -30,10 +32,13 @@ func NewGigaDataLake(
 	blockStore *blockstore.Store,
 	// The chain's initial height.
 	initialHeight types.RoadHeight,
+	// Compresses and decompresses the stores' values. Must stay open until Close() returns. Unused when neither
+	// blocks nor AppQCs are stored.
+	compressionPool threading.Pool,
 ) (*GigaDataLake, error) {
 	lake := &GigaDataLake{}
 	if config.BlockConfig.Enabled || config.AppQCConfig.Enabled {
-		blockDataLake, err := openBlockDataLake(ctx, config, blockStore, initialHeight)
+		blockDataLake, err := openBlockDataLake(ctx, config, blockStore, initialHeight, compressionPool)
 		if err != nil {
 			return nil, fmt.Errorf("open the block data lake: %w", err)
 		}
@@ -51,6 +56,8 @@ func openBlockDataLake(
 	blockStore *blockstore.Store,
 	// The chain's initial height.
 	initialHeight types.RoadHeight,
+	// Compresses and decompresses the values of the stores. Must stay open until the block data lake closes.
+	compressionPool threading.Pool,
 ) (*blocklake.BlockDataLake, error) {
 	status, stored := blockStore.Status().Get()
 	nextBlock := status.NextBlock
@@ -65,7 +72,8 @@ func openBlockDataLake(
 	if err != nil {
 		return nil, fmt.Errorf("roll back the block data lake: %w", err)
 	}
-	lake, err := blocklake.NewBlockDataLake(ctx, config.BlockConfig, config.AppQCConfig)
+	lake, err := blocklake.NewBlockDataLake(
+		ctx, config.BlockConfig, config.AppQCConfig, utils.Some(compressionPool))
 	if err != nil {
 		return nil, fmt.Errorf("open the stores: %w", err)
 	}

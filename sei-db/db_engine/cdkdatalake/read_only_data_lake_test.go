@@ -16,7 +16,7 @@ import (
 
 // openTestReadOnlyDataLake opens a store for reading, closed when the test ends. The store must exist.
 func openTestReadOnlyDataLake(t *testing.T, storeName string, config DataLakeConfig) *ReadOnlyDataLake {
-	lake, found, err := OpenReadOnlyDataLake(context.Background(), storeName, config)
+	lake, found, err := OpenReadOnlyDataLake(context.Background(), storeName, config, noPool())
 	require.NoError(t, err)
 	require.True(t, found)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
@@ -95,7 +95,7 @@ func TestReadOnlyDataLakeReportsTheStoreItsMetadataRecords(t *testing.T) {
 
 func TestReadOnlyDataLakeOfAStoreWithoutMetadataIsNotFound(t *testing.T) {
 	config := DefaultTestDataLakeConfig(t.TempDir())
-	lake, found, err := OpenReadOnlyDataLake(context.Background(), "store", config)
+	lake, found, err := OpenReadOnlyDataLake(context.Background(), "store", config, noPool())
 	require.NoError(t, err)
 	require.False(t, found)
 	require.Nil(t, lake)
@@ -103,7 +103,7 @@ func TestReadOnlyDataLakeOfAStoreWithoutMetadataIsNotFound(t *testing.T) {
 
 func TestReadOnlyDataLakeRejectsInvalidStoreNames(t *testing.T) {
 	config := DefaultTestDataLakeConfig(t.TempDir())
-	_, _, err := OpenReadOnlyDataLake(context.Background(), "bad/name", config)
+	_, _, err := OpenReadOnlyDataLake(context.Background(), "bad/name", config, noPool())
 	require.Error(t, err)
 }
 
@@ -149,7 +149,7 @@ func TestReadOnlyDataLakeIteratesTheKeysTheWriterIterates(t *testing.T) {
 func TestReadOnlyDataLakeTreatsObjectsAboveTheDurableWatermarkAsAbsent(t *testing.T) {
 	ctx := context.Background()
 	config := DefaultTestDataLakeConfig(t.TempDir())
-	writer, err := newCDKDataLake(ctx, "store", false, config)
+	writer, err := NewCDKDataLake(ctx, "store", false, config, noPool())
 	require.NoError(t, err)
 	putTestKeys(t, writer, keyRange(0, 9)...)
 	require.NoError(t, writer.Close())
@@ -169,7 +169,7 @@ func TestReadOnlyDataLakeTreatsObjectsAboveTheDurableWatermarkAsAbsent(t *testin
 func TestReadOnlyDataLakeHonorsAPendingRollback(t *testing.T) {
 	ctx := context.Background()
 	config := DefaultTestDataLakeConfig(t.TempDir())
-	writer, err := newCDKDataLake(ctx, "store", false, config)
+	writer, err := NewCDKDataLake(ctx, "store", false, config, noPool())
 	require.NoError(t, err)
 	putTestKeys(t, writer, keyRange(0, 9)...)
 	require.NoError(t, writer.Close())
@@ -190,7 +190,7 @@ func TestReadOnlyDataLakeHonorsAPendingRollback(t *testing.T) {
 func TestReadOnlyDataLakeHasReportsAnObjectDeletedByHand(t *testing.T) {
 	ctx := context.Background()
 	config := DefaultTestDataLakeConfig(t.TempDir())
-	writer, err := newCDKDataLake(ctx, "store", false, config)
+	writer, err := NewCDKDataLake(ctx, "store", false, config, noPool())
 	require.NoError(t, err)
 	putTestKeys(t, writer, keyRange(0, 9)...)
 	require.NoError(t, writer.Close())
@@ -214,7 +214,7 @@ func TestReadOnlyDataLakeNeverWrites(t *testing.T) {
 	for _, allowGaps := range []bool{false, true} {
 		dir := t.TempDir()
 		config := DefaultTestDataLakeConfig(dir)
-		writer, err := newCDKDataLake(ctx, "store", allowGaps, config)
+		writer, err := NewCDKDataLake(ctx, "store", allowGaps, config, noPool())
 		require.NoError(t, err)
 		putTestKeys(t, writer, keyRange(0, 9)...)
 		require.NoError(t, writer.Close())
@@ -225,7 +225,7 @@ func TestReadOnlyDataLakeNeverWrites(t *testing.T) {
 		require.NoError(t, storeBucket.WriteMetadata(ctx, metadata.Serialize()))
 		before := bucketContents(t, dir)
 
-		lake, found, err := OpenReadOnlyDataLake(ctx, "store", config)
+		lake, found, err := OpenReadOnlyDataLake(ctx, "store", config, noPool())
 		require.NoError(t, err)
 		require.True(t, found)
 		lake.GetFirstKey()
@@ -247,7 +247,7 @@ func TestListStoresListsTheStoresWithMetadata(t *testing.T) {
 	ctx := context.Background()
 	config := DefaultTestDataLakeConfig(t.TempDir())
 	for _, name := range []string{"b_store", "a-store"} {
-		writer, err := newCDKDataLake(ctx, name, false, config)
+		writer, err := NewCDKDataLake(ctx, name, false, config, noPool())
 		require.NoError(t, err)
 		putTestKeys(t, writer, 1)
 		require.NoError(t, writer.Close())

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
@@ -27,9 +28,23 @@ type StateChangesDataLake struct {
 	next utils.Option[uint64]
 }
 
+// DefaultStateChangesDataLakeConfig returns the default configuration of the state changes data lake store.
+func DefaultStateChangesDataLakeConfig() cdkdatalake.DataLakeConfig {
+	config := cdkdatalake.DefaultDataLakeConfig()
+	// Sized like the blocks store, since the seidb datalake tool reads every store with the blocks store's config.
+	config.MaxValueSize = 4 << 30 // 4 GiB
+	return config
+}
+
 // NewStateChangesDataLake opens the state changes data lake store in the configured bucket.
-func NewStateChangesDataLake(ctx context.Context, config cdkdatalake.DataLakeConfig) (*StateChangesDataLake, error) {
-	lake, err := cdkdatalake.NewCDKDataLake(ctx, StateChangesStoreName, false, config)
+func NewStateChangesDataLake(
+	ctx context.Context,
+	config cdkdatalake.DataLakeConfig,
+	// Compresses and decompresses the store's blocks. Must stay open until Close() returns. When None, the store
+	// runs a single-worker pool of its own.
+	pool utils.Option[threading.Pool],
+) (*StateChangesDataLake, error) {
+	lake, err := cdkdatalake.NewCDKDataLake(ctx, StateChangesStoreName, false, config, pool)
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", StateChangesStoreName, err)
 	}

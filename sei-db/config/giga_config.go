@@ -83,6 +83,7 @@ func DefaultGigaStorageConfig(homePath string) (*GigaStorageConfig, error) {
 		BlockDBConfig:        blockDBConfig,
 		PruningConfig:        DefaultStorageGarbageCollectorConfig(),
 		CheckpointConfig:     DefaultCheckpointConfig(),
+		DataLakeConfig:       DefaultGigaDataLakeConfig(),
 		AppHashBuilderConfig: &appHashBuilderConfig,
 		ReceiptHasherConfig:  &receiptHasherConfig,
 		BUDHasherConfig:      &budHasherConfig,

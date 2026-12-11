@@ -9,6 +9,7 @@ import (
 
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
@@ -348,7 +349,9 @@ func TestLookbackWindowOverridesReachTheirStores(t *testing.T) {
 func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
-		cfg.DataLakeConfig = config.GigaDataLakeConfig{BlockConfig: lakeConfig, AppQCConfig: lakeConfig}
+		cfg.DataLakeConfig = config.DefaultGigaDataLakeConfig()
+		cfg.DataLakeConfig.BlockConfig = lakeConfig
+		cfg.DataLakeConfig.AppQCConfig = lakeConfig
 	})
 	writeBlockLedger(t, cfg, 3)
 
@@ -357,7 +360,8 @@ func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	writeLedgerBlock(t, utils.TestRng(), manager.BlockStore(), 4)
 	require.NoError(t, manager.Close())
 
-	blocks, err := cdkdatalake.NewCDKDataLake(t.Context(), "blocks", false, lakeConfig)
+	blocks, err := cdkdatalake.NewCDKDataLake(
+		t.Context(), "blocks", false, lakeConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, blocks.Close()) }()
 	first, ok := blocks.GetFirstKey()
@@ -365,7 +369,8 @@ func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	require.Equal(t, uint64(1), first)
 	require.Equal(t, uint64(5), blocks.GetDurableWatermark())
 
-	appQCs, err := cdkdatalake.NewCDKDataLake(t.Context(), "app_qcs", false, lakeConfig)
+	appQCs, err := cdkdatalake.NewCDKDataLake(
+		t.Context(), "app_qcs", false, lakeConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, appQCs.Close()) }()
 	_, ok = appQCs.GetFirstKey()
@@ -401,7 +406,8 @@ func TestStateChangesDataLakeHoldsEveryCommittedBlock(t *testing.T) {
 	awaitAppHashes(t, manager, 4)
 	require.NoError(t, manager.Close())
 
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), statelake.StateChangesStoreName, false, lakeConfig)
+	lake, err := cdkdatalake.NewCDKDataLake(
+		t.Context(), statelake.StateChangesStoreName, false, lakeConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	first, ok := lake.GetFirstKey()

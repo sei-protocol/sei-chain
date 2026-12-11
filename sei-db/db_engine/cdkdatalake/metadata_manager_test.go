@@ -16,7 +16,7 @@ func newTestMetadataManager(
 ) (*metadataManager, *contiguousDeleter, *storeBucket) {
 	config := DefaultTestDataLakeConfig(t.TempDir())
 	bucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), bucket, config, "test")
+	writer := newBucketWriter(context.Background(), bucket, config, "test", newTestCodec(t, config))
 	t.Cleanup(writer.Close)
 	metadata := *newStoreMetadata(false)
 	deleter := newContiguousDeleter(writer, metadata)

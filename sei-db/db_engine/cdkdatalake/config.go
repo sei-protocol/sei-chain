@@ -51,6 +51,15 @@ type DataLakeConfig struct {
 
 	// The number of values a prefetching iterator fetches ahead of its position.
 	PrefetchDepth int
+
+	// The compression of the values the store writes. The store reads a value whatever its compression.
+	Compression CompressionSchema
+
+	// The largest value, in bytes, the store writes or reads. 0 disables the limit.
+	MaxValueSize uint64
+
+	// Configures the zstd compression and decompression of values.
+	Zstd ZstdConfig
 }
 
 // DefaultDataLakeConfig returns the default configuration for a datalaketypes.DataLake opened by NewCDKDataLake().
@@ -68,6 +77,9 @@ func DefaultDataLakeConfig() DataLakeConfig {
 		InfiniteRetries:       false,
 		MaxRetries:            64,
 		PrefetchDepth:         8,
+		Compression:           CompressionZstd,
+		MaxValueSize:          128 << 20, // 128 MiB
+		Zstd:                  DefaultZstdConfig(),
 	}
 }
 
@@ -120,6 +132,13 @@ func (c DataLakeConfig) Validate() error {
 	}
 	if c.PrefetchDepth <= 0 {
 		return fmt.Errorf("prefetch depth must be positive, got %d", c.PrefetchDepth)
+	}
+	if err := c.Compression.Validate(); err != nil {
+		return fmt.Errorf("invalid compression: %w", err)
+	}
+	// Checked whatever the compression, since the store reads zstd values whatever compression it writes.
+	if err := c.Zstd.Validate(); err != nil {
+		return fmt.Errorf("invalid zstd config: %w", err)
 	}
 	return nil
 }

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/spf13/cobra"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
@@ -50,7 +53,8 @@ func runLsKeysRaw(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	storeName := args[1]
-	lake, found, err := cdkdatalake.OpenReadOnlyDataLake(cmd.Context(), storeName, config)
+	lake, found, err := cdkdatalake.OpenReadOnlyDataLake(
+		cmd.Context(), storeName, config, utils.None[threading.Pool]())
 	if err != nil {
 		return fmt.Errorf("open store %q: %w", storeName, err)
 	}
