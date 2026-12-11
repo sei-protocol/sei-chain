@@ -37,19 +37,19 @@ func TestChangesReplacesTheUncommittedEpoch(t *testing.T) {
 	const length atypes.RoadHeight = 10
 	epochs := testEpochRegistry(weights, first, length)
 
-	got, err := epochs.Changes(5, staked(nil))
+	got, err := epochs.Changes(5, staked(nil), nil)
 	require.NoError(t, err)
 	require.Empty(t, got)
 
 	closing := first + length - 1
-	firstWrite, err := epochs.Changes(closing, staked(nil))
+	firstWrite, err := epochs.Changes(closing, staked(nil), nil)
 	require.NoError(t, err)
 	require.Len(t, firstWrite, 1)
 	kept := epochs.Registry().Epochs()
 	require.Len(t, kept, 3)
 	require.False(t, kept[2].Committee().HasReplica(secondKey.Public()))
 
-	secondWrite, err := epochs.Changes(closing, staked(map[atypes.PublicKey]uint64{firstKey.Public(): 1, secondKey.Public(): 2}))
+	secondWrite, err := epochs.Changes(closing, staked(map[atypes.PublicKey]uint64{firstKey.Public(): 1, secondKey.Public(): 2}), nil)
 	require.NoError(t, err)
 	require.NotEqual(t, firstWrite, secondWrite)
 	window := epochs.Registry().Epochs()
@@ -59,12 +59,12 @@ func TestChangesReplacesTheUncommittedEpoch(t *testing.T) {
 	require.Equal(t, atypes.EpochIndex(2), window[2].EpochIndex())
 	require.Equal(t, uint64(2), window[2].Committee().Weight(secondKey.Public()))
 
-	got, err = epochs.Changes(closing+1, staked(nil))
+	got, err = epochs.Changes(closing+1, staked(nil), nil)
 	require.NoError(t, err)
 	require.Empty(t, got)
 
 	nextClosing := first + 2*length - 1
-	nextWrite, err := epochs.Changes(nextClosing, staked(nil))
+	nextWrite, err := epochs.Changes(nextClosing, staked(nil), nil)
 	require.NoError(t, err)
 	require.Len(t, nextWrite, 1)
 	advanced := epochs.Registry().Epochs()
@@ -87,11 +87,11 @@ func TestChangesCommitsAClosingRoadsEpochToStakingsWeights(t *testing.T) {
 	}
 
 	for road := atypes.RoadHeight(1); road < 3; road++ {
-		_, err := epochs.Changes(road, read)
+		_, err := epochs.Changes(road, read, nil)
 		require.NoError(t, err)
 	}
 	require.Zero(t, reads, "only a closing road reads staking")
-	_, err := epochs.Changes(3, read)
+	_, err := epochs.Changes(3, read, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, reads)
 	window := epochs.Registry().Epochs()
@@ -106,7 +106,7 @@ func TestChangesFailsWhenStakingCannotBeRead(t *testing.T) {
 	epochs := testEpochRegistry(map[atypes.PublicKey]uint64{atypes.GenSecretKey(rng).Public(): 1}, 1, 3)
 	before := epochs.Registry()
 	errUnreadable := errors.New("unreadable")
-	_, err := epochs.Changes(3, func() (map[atypes.PublicKey]uint64, error) { return nil, errUnreadable })
+	_, err := epochs.Changes(3, func() (map[atypes.PublicKey]uint64, error) { return nil, errUnreadable }, nil)
 	require.ErrorIs(t, err, errUnreadable)
 	require.Equal(t, before, epochs.Registry(), "the window does not advance")
 }
@@ -135,7 +135,7 @@ func TestClosingEpochIsTheLastRoadOfARetainedEpoch(t *testing.T) {
 	require.Equal(t, none, epochs.ClosingEpoch(first+3*length-1), "epoch 2 is not derived yet")
 
 	for road := first; road < first+length; road++ {
-		_, err := epochs.Changes(road, staked(nil))
+		_, err := epochs.Changes(road, staked(nil), nil)
 		require.NoError(t, err)
 	}
 	require.Equal(t, utils.Some[atypes.EpochIndex](2), epochs.ClosingEpoch(first+3*length-1))

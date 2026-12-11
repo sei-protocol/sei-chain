@@ -64,8 +64,22 @@ contract ParamsStorage {
         uint256[8] __gap;
     }
 
+    /// @dev Autobahn consensus epoch parameters.
+    struct Autobahn {
+        uint64 epochLength; // epoch_length
+        uint64 viewTimeout; // view_timeout
+        uint64 roadInterval; // road_interval
+        uint64 laneRangeCap; // lane_range_cap
+        uint64 laneBufferCap; // lane_buffer_cap
+        uint64 maxGas; // max_gas
+        uint64 maxGasWanted; // max_gas_wanted
+        uint64 maxTxs; // max_txs
+        uint256[8] __gap;
+    }
+
     Gov internal gov; // subspace "gov"
     Staking internal staking; // subspace "staking"
     EVM internal evm; // subspace "evm"
     Distribution internal distribution; // subspace "distribution"
+    Autobahn internal autobahn; // subspace "autobahn"
 }

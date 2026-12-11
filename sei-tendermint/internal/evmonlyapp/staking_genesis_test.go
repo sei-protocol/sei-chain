@@ -34,7 +34,7 @@ var stakingGenesisTestGenesis = staking.Genesis{
 // stakingGenesisTestOperator holding 10 SEI at genesis.
 func openStakingGenesisTestApp(t *testing.T, home string, genesis utils.Option[staking.Genesis]) (abevm.Application, *bootstrap.GigaStorageManager) {
 	t.Helper()
-	registry := NewGovRegistry(gov.DefaultParams(), 0, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, genesis)
+	registry := NewGovRegistry(gov.DefaultParams(), 0, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, genesis, nil)
 	alloc := GenesisAlloc{InitialHeight: 1, Accounts: balanceAlloc(map[common.Address]*uint256.Int{
 		stakingGenesisTestOperator: uint256.MustFromBig(testSei(10)),
 	})}

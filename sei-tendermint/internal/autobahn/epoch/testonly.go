@@ -102,25 +102,15 @@ func (r *TestRegistry) TryPushEpoch(road types.RoadHeight, weights map[types.Pub
 
 func (r *TestRegistry) tryPushEpoch(road types.RoadHeight, weights map[types.PublicKey]uint64, override utils.Option[*types.EpochParams]) error {
 	for state := range r.state.Lock() {
-		next, err := state.registry.Advance(road, weights)
+		epochs := state.registry.Epochs()
+		params := override.Or(epochs[len(epochs)-1].Params())
+		next, err := state.registry.Advance(road, weights, params)
 		if err != nil {
 			return err
 		}
 		registry, ok := next.Get()
 		if !ok {
 			return nil
-		}
-		if params, ok := override.Get(); ok {
-			// Decode fixture records with different parameters to exercise epoch transitions.
-			epochs := registry.Epochs()
-			last := len(epochs) - 1
-			ep := epochs[last]
-			record := types.EpochRegistryConv.Encode(registry)
-			record.Epochs[last] = types.EpochConv.Encode(types.NewEpoch(ep.EpochIndex(), ep.RoadRange().First, ep.Committee(), params))
-			registry, err = types.EpochRegistryConv.DecodeReq(record)
-			if err != nil {
-				return err
-			}
 		}
 		state.registry = registry
 		return nil
