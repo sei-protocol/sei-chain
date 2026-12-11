@@ -78,6 +78,8 @@ has (nonce 0, tip 4) followed by (nonce 1, tip 10), the tip sequence is
 */
 type CanonicalOrder struct {
 	BaseFee *big.Int
+	// GasLimit is the per-chunk gas budget used by Chunk.
+	GasLimit uint64
 	// Nonces that will be used for execution.
 	GetNonce func(common.Address) uint64
 	Txs      []EvmTx
@@ -181,4 +183,33 @@ func (o CanonicalOrder) Run() []EvmTx {
 		txs[pos] = o.Txs[i]
 	}
 	return txs
+}
+
+// Chunk partitions the canonical sequence into contiguous chunks by declared gas limit.
+// A transaction that exceeds GasLimit occupies its own chunk. An empty sequence yields one empty chunk.
+func (o CanonicalOrder) Chunk() [][]EvmTx {
+	txs := o.Run()
+	if len(txs) == 0 {
+		return [][]EvmTx{txs}
+	}
+
+	var chunks [][]EvmTx
+	start, remaining := 0, o.GasLimit
+	for i, tx := range txs {
+		gas := tx.Gas()
+		if gas > remaining && start < i {
+			chunks = append(chunks, txs[start:i:i])
+			start, remaining = i, o.GasLimit
+		}
+		if gas > o.GasLimit {
+			chunks = append(chunks, txs[i:i+1:i+1])
+			start, remaining = i+1, o.GasLimit
+			continue
+		}
+		remaining -= gas
+	}
+	if start < len(txs) {
+		chunks = append(chunks, txs[start:])
+	}
+	return chunks
 }

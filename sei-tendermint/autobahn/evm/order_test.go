@@ -334,3 +334,43 @@ func BenchmarkCanonicalOrder(b *testing.B) {
 		})
 	}
 }
+
+func TestCanonicalOrderChunk(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit uint64
+		gas   []uint64
+		sizes []int
+	}{
+		{name: "empty", limit: 100_000, sizes: []int{0}},
+		{name: "exact fit", limit: 100_000, gas: []uint64{60_000, 40_000}, sizes: []int{2}},
+		{name: "contiguous chunks", limit: 100_000, gas: []uint64{60_000, 60_000, 40_000}, sizes: []int{1, 2}},
+		{name: "oversized transactions", limit: 100_000, gas: []uint64{21_000, 100_001, math.MaxUint64, 0, 40_000, 150_000}, sizes: []int{1, 1, 1, 2, 1}},
+		{name: "uint64 gas accounting", limit: math.MaxUint64, gas: []uint64{math.MaxUint64 - 1, 21_000}, sizes: []int{1, 1}},
+		{name: "zero limit", gas: []uint64{0, 21_000, 0}, sizes: []int{1, 1, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			txs := make([]EvmTx, len(tc.gas))
+			for i, gas := range tc.gas {
+				txs[i] = TestEvmTx(ethtypes.NewTx(&ethtypes.LegacyTx{
+					Nonce:    uint64(i),
+					Gas:      gas,
+					GasPrice: big.NewInt(2),
+				}), testAddress(1))
+			}
+			input := slices.Clone(txs)
+			slices.Reverse(input)
+			order := CanonicalOrder{BaseFee: big.NewInt(1), GasLimit: tc.limit, GetNonce: func(common.Address) uint64 { return 0 }, Txs: input}
+			chunks := order.Chunk()
+
+			sizes := make([]int, len(chunks))
+			flattened := make([]EvmTx, 0, len(txs))
+			for i, chunk := range chunks {
+				sizes[i] = len(chunk)
+				flattened = append(flattened, chunk...)
+			}
+			require.Equal(t, tc.sizes, sizes)
+			require.Equal(t, orderHashes(txs), orderHashes(flattened))
+		})
+	}
+}
