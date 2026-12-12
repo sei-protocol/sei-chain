@@ -16,9 +16,10 @@ func (s *littReceiptStore) ExternalPruning() bool {
 	return s.externalPruning
 }
 
-// SetPruningHeight advances the retention floor to blockNumber and drops the tag-index entries below it.
-// Receipt bodies are released to litt's GC rather than deleted here, and are reclaimed once they are
-// also past the TTL (see gcFilter). Reads below the floor return not-found in the meantime.
+// SetPruningHeight advances the retention floor to blockNumber. It runs inline, but only writes two range
+// tombstones for the index entries below the floor and the floor itself, whatever the number of blocks
+// dropped. Pebble compaction reclaims the index entries, and litt's GC reclaims the receipt bodies once
+// they are also past the TTL (see gcFilter). Reads below the floor return not-found in the meantime.
 func (s *littReceiptStore) SetPruningHeight(blockNumber uint64) error {
 	return s.pruneBlocksBelow(blockNumber)
 }
