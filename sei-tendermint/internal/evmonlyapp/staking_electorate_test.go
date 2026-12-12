@@ -70,7 +70,7 @@ func stakedGovParams(votingPeriod time.Duration) gov.Params {
 // stakedGovRegistry returns the registry a node with evm_staking runs, with
 // the staked gov tests' genesis and gov voting for votingPeriod.
 func stakedGovRegistry(votingPeriod time.Duration) precompiles.Registry {
-	return NewGovRegistry(stakedGovParams(votingPeriod), 0, stakedGovGenesisElectorate, GovUpgrades{Applied: testAppliedUpgrades}, utils.Some(stakedGovStakingGenesis()))
+	return NewGovRegistry(stakedGovParams(votingPeriod), 0, stakedGovGenesisElectorate, GovUpgrades{Applied: testAppliedUpgrades}, utils.Some(stakedGovStakingGenesis()), nil)
 }
 
 // stakedGovBalances returns the staked gov tests' genesis balances: each

@@ -208,7 +208,7 @@ func makeEVMApplication(
 	if err != nil {
 		return nil, nil, stateSyncStart{}, err
 	}
-	customPrecompiles, err := evmOnlyCustomPrecompiles(committee, validators, giga.Execution.UnsafeSkipUpgrades)
+	customPrecompiles, err := evmOnlyCustomPrecompiles(committee, validators, giga.Execution.UnsafeSkipUpgrades, epochParams)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("load EVM-only governance and staking: %w", err)
 	}
@@ -269,7 +269,7 @@ func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeig
 // With evm_staking it also runs staking from that genesis, and gov weighs votes
 // by staking's bonded set once staking bonds one. Until then, and without
 // evm_staking, each validator's evm_voter votes at that validator's power.
-func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, skipUpgradeHeights []uint64) (utils.Option[precompiles.Registry], error) {
+func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, skipUpgradeHeights []uint64, epochParams *atypes.EpochParams) (utils.Option[precompiles.Registry], error) {
 	governance, ok := fc.EVMGovernance.Get()
 	if !ok {
 		return utils.None[precompiles.Registry](), nil
@@ -289,7 +289,7 @@ func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.Co
 	return utils.Some(evmonlyapp.NewGovRegistry(params, governance.StartingProposalID, electorate, evmonlyapp.GovUpgrades{
 		Applied:     governance.AppliedUpgrades,
 		SkipHeights: skipUpgradeHeights,
-	}, stakingGenesis)), nil
+	}, stakingGenesis, epochParams)), nil
 }
 
 // evmOnlyStakingGenesis returns the staking genesis evm_staking describes, with

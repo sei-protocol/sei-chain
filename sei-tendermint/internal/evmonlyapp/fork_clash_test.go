@@ -18,7 +18,7 @@ import (
 // A custom precompile at an upstream precompile's address is shadowed by the upstream one.
 func TestGovRegistryDoesNotClashWithUpstreamPrecompiles(t *testing.T) {
 	rules := evmonly.DefaultChainConfig().Rules(new(big.Int).SetUint64(math.MaxInt64), true, math.MaxUint64)
-	custom := NewGovRegistry(gov.DefaultParams(), 1, gov.GenesisElectorate{}, GovUpgrades{}, utils.Some(staking.Genesis{})).Addresses()
+	custom := NewGovRegistry(gov.DefaultParams(), 1, gov.GenesisElectorate{}, GovUpgrades{}, utils.Some(staking.Genesis{}), nil).Addresses()
 	require.Contains(t, custom, staking.Address)
 	for _, upstream := range vm.ActivePrecompiles(rules) {
 		require.False(t, slices.Contains(custom, upstream), "custom precompile at upstream precompile address %s", upstream.Hex())

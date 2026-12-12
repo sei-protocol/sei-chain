@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -78,7 +79,7 @@ func TestEpochParamsPersistAndAdvance(t *testing.T) {
 	params = utils.OrPanic1(paramsBuilder.Build())
 	registry, err := GenesisRegistry(weights, 1, params)
 	require.NoError(t, err)
-	next, err := registry.Advance(3, weights)
+	next, err := registry.Advance(3, weights, params)
 	require.NoError(t, err)
 	encoded := protoutils.Marshal(EpochRegistryConv.Encode(next.OrPanic("next registry")))
 	raw, err := protoutils.Unmarshal[*pb.EpochRegistry](encoded)
@@ -185,4 +186,56 @@ func TestEpochParamsBuilder(t *testing.T) {
 	_, err = builder.Build()
 	require.Error(t, err)
 	require.Equal(t, RoadHeight(7), params.EpochLength())
+}
+
+func TestAdvanceAdoptsTheGivenParams(t *testing.T) {
+	rng := utils.TestRng()
+	committee, _ := GenCommittee(rng, 3)
+	weights := weightsOf(committee)
+	genesisBuilder := DefaultEpochParams().ToBuilder()
+	genesisBuilder.EpochLength = 3
+	genesis := utils.OrPanic1(genesisBuilder.Build())
+	nextBuilder := genesis.ToBuilder()
+	nextBuilder.LaneRangeCap = 11
+	next := utils.OrPanic1(nextBuilder.Build())
+	registry, err := GenesisRegistry(weights, 1, genesis)
+	require.NoError(t, err)
+
+	advanced, err := registry.Advance(3, weights, next)
+	require.NoError(t, err)
+	epochs := advanced.OrPanic("advanced registry").Epochs()
+	newest := epochs[len(epochs)-1]
+	require.Equal(t, next, newest.Params())
+	require.Equal(t, genesis, epochs[len(epochs)-2].Params())
+}
+
+func TestGenesisRegistryRejectsRoadOverflow(t *testing.T) {
+	rng := utils.TestRng()
+	committee, _ := GenCommittee(rng, 3)
+	builder := DefaultEpochParams().ToBuilder()
+	builder.EpochLength = 3
+	params := utils.OrPanic1(builder.Build())
+	_, err := GenesisRegistry(weightsOf(committee), math.MaxUint64-2, params)
+	require.ErrorContains(t, err, "overflow RoadHeight")
+}
+
+func TestAdvanceRejectsRoadOverflow(t *testing.T) {
+	rng := utils.TestRng()
+	committee, _ := GenCommittee(rng, 3)
+	weights := weightsOf(committee)
+	builder := DefaultEpochParams().ToBuilder()
+	builder.EpochLength = 3
+	params := utils.OrPanic1(builder.Build())
+	// Epoch 0: [Max-6, Max-3), epoch 1: [Max-3, Max). Advancing epoch 2 with length 3 overflows.
+	registry, err := GenesisRegistry(weights, math.MaxUint64-6, params)
+	require.NoError(t, err)
+	_, err = registry.Advance(math.MaxUint64-4, weights, params)
+	require.ErrorContains(t, err, "overflow RoadHeight")
+}
+
+func TestEpochParamsBuilderRejectsEpochLengthAboveMax(t *testing.T) {
+	builder := DefaultEpochParams().ToBuilder()
+	builder.EpochLength = MaxEpochLength + 1
+	_, err := builder.Build()
+	require.ErrorContains(t, err, "epoch_length must be in")
 }
