@@ -170,7 +170,7 @@ func TestGetBlockByNumberEarliestNamesTheEarliestRetainedBlock(t *testing.T) {
 			backend.initialHeight = tc.initialHeight
 			store := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, store.SetLatestVersion(5))
-			require.NoError(t, store.PruneHistory(tc.pruneTo))
+			require.NoError(t, store.SetPruningHeight(tc.pruneTo))
 
 			got, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), tc.number, false)
 

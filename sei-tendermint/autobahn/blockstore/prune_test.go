@@ -511,16 +511,12 @@ func TestCollectorSurface(t *testing.T) {
 	t.Run("EmptyStore", func(t *testing.T) { testCollectorEmptyStore(t, build) })
 	t.Run("LatestBlock", func(t *testing.T) { testCollectorLatestBlock(t, build) })
 	t.Run("RollbackFloor", func(t *testing.T) { testCollectorRollbackFloor(t, build) })
-	t.Run("PruneHistory", func(t *testing.T) { testCollectorPruneHistory(t, build) })
-	t.Run("PruneSnapshotsIsANoOp", func(t *testing.T) { testCollectorPruneSnapshots(t, build) })
+	t.Run("SetPruningHeight", func(t *testing.T) { testCollectorSetPruningHeight(t, build) })
 }
 
 func testCollectorEmptyStore(t *testing.T, build collectorBuilder) {
 	db := build(t)
 	defer func() { _ = db.Close() }()
-
-	require.NotEmpty(t, db.Name(), "the collector reports the store by name")
-	require.True(t, db.ExternalPruning(), "this store reclaims only what the collector released")
 
 	latest, err := db.GetLatestBlock()
 	require.NoError(t, err)
@@ -531,8 +527,7 @@ func testCollectorEmptyStore(t *testing.T, build collectorBuilder) {
 	// The collector prunes every store to a shared minimum, so a store holding
 	// nothing is still asked. Answering with an error would fail a cycle that has
 	// nothing to do with this store.
-	require.NoError(t, db.PruneHistory(1_000))
-	require.NoError(t, db.PruneSnapshots(1_000))
+	require.NoError(t, db.SetPruningHeight(1_000))
 	require.Equal(t, uint64(0), uint64(db.First()), "a prune before the first write must not move the floor")
 	require.Equal(t, int64(0), gatherPruneWatermark(t), "New on an empty store seeds prune_watermark at 0")
 }
@@ -567,7 +562,7 @@ func testCollectorRollbackFloor(t *testing.T, build collectorBuilder) {
 	require.Equal(t, uint64(0), db.GetRollbackFloor(head+1))
 }
 
-func testCollectorPruneHistory(t *testing.T, build collectorBuilder) {
+func testCollectorSetPruningHeight(t *testing.T, build collectorBuilder) {
 	committee, keys := buildCommittee()
 	batches := generateBatches(committee, keys)
 	db := build(t)
@@ -576,27 +571,12 @@ func testCollectorPruneHistory(t *testing.T, build collectorBuilder) {
 	writeAll(t, db, batches)
 	writeAppData(t, db, utils.TestRng(), keys, batches)
 
-	// PruneHistory is the collector's spelling of PruneBefore, so the floor it
+	// SetPruningHeight is the collector's spelling of PruneBefore, so the floor it
 	// settles on is bound by the same rules: rounded down to a cohort start and
 	// capped so the store never empties.
-	require.NoError(t, db.PruneHistory(uint64(batches[1].first)))
+	require.NoError(t, db.SetPruningHeight(uint64(batches[1].first)))
 	require.Equal(t, batches[1].first, db.First())
 	require.Equal(t, int64(db.First()), gatherPruneWatermark(t), "prune_watermark tracks the clamped BlockDB floor")
-}
-
-func testCollectorPruneSnapshots(t *testing.T, build collectorBuilder) {
-	committee, keys := buildCommittee()
-	batches := generateBatches(committee, keys)
-	db := build(t)
-	defer func() { _ = db.Close() }()
-
-	writeAll(t, db, batches)
-	writeAppData(t, db, utils.TestRng(), keys, batches)
-
-	// This store keeps no snapshots, so its half of the collector's split contract
-	// does nothing. It is still called every cycle.
-	require.NoError(t, db.PruneSnapshots(uint64(batches[1].first)))
-	require.Equal(t, uint64(0), uint64(db.First()), "a snapshot prune must not move the history floor")
 }
 
 func gatherPruneWatermark(t *testing.T) int64 {

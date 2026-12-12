@@ -47,8 +47,6 @@ type EVMStateStore struct {
 	// Only the commit path writes, so one timer serves the store.
 	commitPhases *metrics.PhaseTimer
 
-	externalPruning bool
-
 	// Closed by Close().
 	closed utils.CloseMarker[EVMStateStore]
 }
@@ -57,12 +55,11 @@ type EVMStateStore struct {
 // or one MVCC DB per EVM sub-type.
 func NewEVMStateStore(dir string, ssConfig config.StateStoreConfig) (*EVMStateStore, error) {
 	store := &EVMStateStore{
-		subDBs:          make(map[EVMStoreType]sstypes.StateStore, NumEVMStoreTypes),
-		dir:             dir,
-		ssConfig:        ssConfig,
-		separateDBs:     ssConfig.SeparateEVMSubDBs,
-		commitPhases:    metrics.NewPhaseTimer(otel.Meter("seidb_ss_evm"), "ss_evm_commit"),
-		externalPruning: ssConfig.ExternalPruning,
+		subDBs:       make(map[EVMStoreType]sstypes.StateStore, NumEVMStoreTypes),
+		dir:          dir,
+		ssConfig:     ssConfig,
+		separateDBs:  ssConfig.SeparateEVMSubDBs,
+		commitPhases: metrics.NewPhaseTimer(otel.Meter("seidb_ss_evm"), "ss_evm_commit"),
 	}
 	store.closed = utils.MustClose(store, "EVM state store")
 	if err := store.openDBs(); err != nil {
@@ -658,7 +655,6 @@ func (s *EVMStateStore) StartSnapshots(
 		return err
 	}
 	s.snapshotMgr = manager
-	s.externalPruning = ssConfig.ExternalPruning
 	return nil
 }
 

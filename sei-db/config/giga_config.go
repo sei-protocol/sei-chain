@@ -7,7 +7,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
-	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	flatkvConfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
@@ -207,8 +206,8 @@ func (c *GigaStorageConfig) Validate() error {
 
 // requireBlocksOutliveReceipts errors when cfg keeps more receipt history than block history.
 func requireBlocksOutliveReceipts(cfg *StorageGarbageCollectorConfig) error {
-	receipts := cfg.LookbackWindowFor(controllertypes.ReceiptDBStoreName)
-	blocks := cfg.LookbackWindowFor(controllertypes.BlockDBStoreName)
+	receipts := cfg.ReceiptDBLookbackWindow.Or(cfg.LookbackWindow)
+	blocks := cfg.BlockDBLookbackWindow.Or(cfg.LookbackWindow)
 	// The EVM RPC serves a receipt only together with its block.
 	if keepsMoreHistory(receipts, blocks) {
 		return fmt.Errorf("the receipt store's lookback window (%d) keeps more history than the block store's (%d); "+

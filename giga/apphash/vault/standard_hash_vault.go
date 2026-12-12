@@ -207,27 +207,13 @@ func (v *StandardHashVault) storedRecordIterator(start uint64, end uint64) (*has
 	return newHashVaultIterator(inner, start)
 }
 
-func (v *StandardHashVault) Name() string {
-	return "AppHashVault"
-}
-
-// ExternalPruning is unconditionally true: the vault prunes only when told to.
-func (v *StandardHashVault) ExternalPruning() bool {
-	return true
-}
-
-// PruneHistory schedules removal of the records below blockNumber, capped at the head so the newest record is kept.
+// SetPruningHeight schedules removal of the records below blockNumber, capped at the head so the newest record is kept.
 // It does not wait for the removal.
-func (v *StandardHashVault) PruneHistory(blockNumber uint64) error {
+func (v *StandardHashVault) SetPruningHeight(blockNumber uint64) error {
 	target := min(blockNumber, v.head.Load())
 	if err := v.wal.PruneBefore(target); err != nil {
 		return fmt.Errorf("failed to prune hash vault below block %d: %w", target, err)
 	}
-	return nil
-}
-
-// PruneSnapshots does nothing: the vault keeps no snapshots.
-func (v *StandardHashVault) PruneSnapshots(uint64) error {
 	return nil
 }
 

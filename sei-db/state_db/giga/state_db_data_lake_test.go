@@ -53,15 +53,13 @@ func TestCommitStateChangesStopsWhenTheStateChangesDataLakeWriteFails(t *testing
 	require.Zero(t, liveStateDB.Version(), "the live state DB must not commit a block the data lake refused")
 }
 
-// The collector keeps the state WAL's blocks the data lake could still lose only if the data lake reports its floor.
-func TestPrunableStoresIncludeTheStateChangesDataLakeOnlyWhenItIsSet(t *testing.T) {
+// The collector keeps the state WAL's blocks the data lake could still lose only if it is handed the data lake.
+func TestStateChangesDataLakeIsReportedOnlyWhenItIsSet(t *testing.T) {
 	without, _, _ := newTestStateDBWithDataLake(t, nil)
-	require.Len(t, without.PrunableStores(), 2)
+	require.Nil(t, without.StateChangesDataLake())
 
 	lake := openTestStateChangesDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	with, _, _ := newTestStateDBWithDataLake(t, lake)
-	stores := with.PrunableStores()
-	require.Len(t, stores, 3)
-	require.Same(t, lake, stores[2])
+	require.Same(t, lake, with.StateChangesDataLake())
 }

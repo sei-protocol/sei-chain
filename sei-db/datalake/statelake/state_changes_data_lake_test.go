@@ -181,7 +181,7 @@ func TestPruningTheStateChangesDataLakeKeepsEveryBlock(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	lake := writeDurableBlocks(t, config, 1, 10)
 
-	require.NoError(t, lake.PruneHistory(100))
+	require.NoError(t, lake.SetPruningHeight(100))
 	require.NoError(t, lake.Close())
 	requireStored(t, config, 1, 10)
 }
