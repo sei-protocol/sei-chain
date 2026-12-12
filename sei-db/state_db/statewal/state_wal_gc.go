@@ -11,6 +11,9 @@ import (
 //
 // This is the only surface of stateWALImpl usable from another goroutine (see the type doc). Every
 // method here reads a single atomic, or sends a request to the WAL's goroutine.
+//
+// SC and SS must be managed by the same collector, since they replay from this WAL and it is their
+// reported floors that keep the blocks they need.
 var _ controllertypes.PrunableStore = (*stateWALImpl)(nil)
 
 // SetPruningHeight schedules removal of the blocks below blockNumber. Prune is the equivalent for the WAL's

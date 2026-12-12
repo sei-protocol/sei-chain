@@ -9,9 +9,8 @@ import (
 
 // A WAL for state. Each block is written and read back as mutations.
 //
-// A StateWAL is not safe for concurrent use, except for its PrunableStore methods. Callers must serialize
-// their calls to a single instance; in particular Write maintains write-ordering state that is not
-// internally locked.
+// A StateWAL is not safe for concurrent use. Callers must serialize their calls to a single instance;
+// in particular Write maintains write-ordering state that is not internally locked.
 //
 // The mutations returned by the iterator own their bytes, which may be retained and must not be modified.
 type StateWAL interface {

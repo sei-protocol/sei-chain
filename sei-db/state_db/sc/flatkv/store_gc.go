@@ -29,7 +29,7 @@ func (s *CommitStore) ExternalPruning() bool {
 	return s.config.ExternalPruning
 }
 
-// SetPruningHeight hands blockNumber to the snapshot writer as a snapshot retention cut line and returns
+// SetPruningHeight hands blockNumber to the snapshot writer as a retention cut line and returns
 // without waiting for the deletion. It reports only that the cut line was refused, which happens
 // when the writer has already failed.
 //

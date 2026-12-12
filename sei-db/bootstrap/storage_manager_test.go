@@ -282,8 +282,7 @@ func TestStateDBCommitsEVMChangesToSS(t *testing.T) {
 	require.Equal(t, uint64(1), view.GetNonce(gigatypes.Address{1}))
 }
 
-// TestEveryStoreJoinsThePruneCycle pins that the collector is handed each store a Giga node runs in the role it
-// is pruned in.
+// TestEveryStoreJoinsThePruneCycle pins that the collector is handed every store a Giga node runs.
 //
 // The rollback floor is a minimum over the floors the collector asks for, so a store left out cannot hold it
 // down to the height it can still restore to: a rollback inside the configured window can find that store
@@ -306,8 +305,8 @@ func TestEveryStoreJoinsThePruneCycle(t *testing.T) {
 	require.Nil(t, stores.AppHashDataLake, "no data lake is configured")
 }
 
-// TestGigaStoresOmitsDisabledReceipts pins that a store that was never opened is not offered to the collector.
-func TestGigaStoresOmitsDisabledReceipts(t *testing.T) {
+// TestPrunableStoresOmitsDisabledReceipts pins that a store that was never opened is not offered to the collector.
+func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	manager, _ := openManager(t, func(cfg *config.GigaStorageConfig) {
 		cfg.ReceiptDBConfig.Enable = false
 	})

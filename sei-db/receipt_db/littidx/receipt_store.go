@@ -78,7 +78,7 @@ var logger = seilog.NewLogger("db", "receipt-db", "littidx")
 // Exactly one driver enforces that retention, selected by cfg.ExternalPruning:
 //
 //   - unset: the background pruner below keeps the last KeepRecent blocks.
-//   - set: the StorageGarbageCollector prunes through the PrunableStore
+//   - set: the StorageGarbageCollector prunes through the gc.PrunableStore
 //     implementation in receipt_gc.go, and startPruning stands down.
 //
 // Writes are applied in the background, so a receipt is not necessarily readable when SetReceipts
