@@ -1,7 +1,7 @@
 package evm
 
-// checkpointStoreName identifies this store to the checkpoint schedule.
-const checkpointStoreName = "EVM SS"
+// prunableStoreName identifies this store to the schedule it checkpoints on.
+const prunableStoreName = "EVM SS"
 
 // GetLatestBlock returns the highest version applied to this store, or 0 when nothing has been
 // applied. This is the store's ingest position, not its newest snapshot.
