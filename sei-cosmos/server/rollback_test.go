@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/server/api"
 	serverconfig "github.com/sei-protocol/sei-chain/sei-cosmos/server/config"
 	servertypes "github.com/sei-protocol/sei-chain/sei-cosmos/server/types"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/snapshots"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/store/rootmulti"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -39,11 +41,16 @@ import (
 
 // mockApplication is a mock implementation of types.Application for testing
 type mockApplication struct {
-	cms sdk.CommitMultiStore
+	cms       sdk.CommitMultiStore
+	snapshots *snapshots.Manager
 }
 
 func (m *mockApplication) CommitMultiStore() sdk.CommitMultiStore {
 	return m.cms
+}
+
+func (m *mockApplication) SnapshotManager() *snapshots.Manager {
+	return m.snapshots
 }
 
 func (m *mockApplication) GetValidators() []abci.ValidatorUpdate {
@@ -606,4 +613,71 @@ func TestRollbackWithNumBlocks(t *testing.T) {
 	tmState, err := tmcmd.LoadTendermintState(cfg)
 	require.NoError(t, err)
 	require.Equal(t, targetHeight, tmState.LastBlockHeight)
+}
+
+// executeRollback runs the rollback command against app and cfg with the given flags.
+func executeRollback(t *testing.T, app *mockApplication, cfg *tmconfig.Config, home string, args ...string) error {
+	t.Helper()
+	appCreator := func(dbm.DB, io.Writer, *tmconfig.Config, servertypes.AppOptions) servertypes.Application {
+		return app
+	}
+	cmd := NewRollbackCmd(appCreator, home)
+	cmd.SetArgs(args)
+	cmdCtx := context.WithValue(context.Background(), ServerContextKey, &Context{Config: cfg})
+	return cmd.ExecuteContext(cmdCtx)
+}
+
+func TestRollbackRejectsNumBlocksBelowOne(t *testing.T) {
+	for _, n := range []string{"0", "-3"} {
+		t.Run(n, func(t *testing.T) {
+			app, tempDir := setupTestApp(t, 10)
+			cfg := setupTendermintStateDB(t, tempDir, 10)
+
+			err := executeRollback(t, app, cfg, tempDir, "--num-blocks", n)
+			require.ErrorContains(t, err, "--num-blocks must be at least 1")
+
+			require.Equal(t, int64(10), app.CommitMultiStore().LastCommitID().Version)
+			tmState, err := tmcmd.LoadTendermintState(cfg)
+			require.NoError(t, err)
+			require.Equal(t, int64(10), tmState.LastBlockHeight)
+		})
+	}
+}
+
+func TestRollbackRetiresConsensusWAL(t *testing.T) {
+	app, tempDir := setupTestApp(t, 10)
+	cfg := setupTendermintStateDB(t, tempDir, 10)
+	walDir := filepath.Dir(cfg.Consensus.WalFile())
+	require.NoError(t, os.MkdirAll(walDir, 0o700))
+	require.NoError(t, os.WriteFile(cfg.Consensus.WalFile(), []byte("height 10 messages"), 0o600))
+
+	require.NoError(t, executeRollback(t, app, cfg, tempDir, "--num-blocks", "3"))
+
+	require.NoDirExists(t, walDir)
+	retired, err := filepath.Glob(walDir + ".rollback-7-*")
+	require.NoError(t, err)
+	require.Len(t, retired, 1)
+	require.FileExists(t, filepath.Join(retired[0], filepath.Base(cfg.Consensus.WalFile())))
+}
+
+func TestRollbackPrunesSnapshotsAboveTarget(t *testing.T) {
+	app, tempDir := setupTestApp(t, 10)
+	cfg := setupTendermintStateDB(t, tempDir, 10)
+	store, err := snapshots.NewStore(dbm.NewMemDB(), filepath.Join(tempDir, "snapshots"))
+	require.NoError(t, err)
+	for _, h := range []uint64{5, 8, 9} {
+		chunks := make(chan io.ReadCloser, 1)
+		chunks <- io.NopCloser(bytes.NewReader([]byte{byte(h)}))
+		close(chunks)
+		_, err := store.Save(h, 1, chunks)
+		require.NoError(t, err)
+	}
+	app.snapshots = snapshots.NewManager(store, nil)
+
+	require.NoError(t, executeRollback(t, app, cfg, tempDir, "--num-blocks", "3"))
+
+	list, err := app.snapshots.List()
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.EqualValues(t, 5, list[0].Height)
 }
