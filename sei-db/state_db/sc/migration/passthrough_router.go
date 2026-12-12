@@ -64,7 +64,7 @@ func (p *PassthroughRouter) ApplyChangeSets(changesets []*proto.NamedChangeSet, 
 // was supplied, returns an error describing the limitation.
 func (p *PassthroughRouter) GetProof(store string, key []byte) (*ics23.CommitmentProof, error) {
 	if p.proofBuilder == nil {
-		return nil, fmt.Errorf("proofs not supported by passthrough router (store=%q)", store)
+		return nil, fmt.Errorf("%w by passthrough router (store=%q)", ErrProofNotSupported, store)
 	}
 	return p.proofBuilder(store, key)
 }

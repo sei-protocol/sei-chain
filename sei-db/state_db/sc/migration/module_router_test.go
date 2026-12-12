@@ -749,6 +749,7 @@ func TestGetProof_NoBuilderReturnsError(t *testing.T) {
 	got, err := r.GetProof("evm", []byte("k"))
 	require.Error(t, err)
 	require.Nil(t, got)
+	require.ErrorIs(t, err, ErrProofNotSupported)
 	require.Contains(t, err.Error(), "evm")
 	require.Contains(t, err.Error(), "not supported")
 	require.NotContains(t, err.Error(), "not registered",

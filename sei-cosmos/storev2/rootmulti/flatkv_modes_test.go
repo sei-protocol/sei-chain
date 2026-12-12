@@ -9,6 +9,7 @@ import (
 
 	storerootmulti "github.com/sei-protocol/sei-chain/sei-cosmos/store/rootmulti"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
+	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/stretchr/testify/require"
@@ -308,5 +309,33 @@ func TestFlatKVSSAsyncRestartConsistency(t *testing.T) {
 			require.Equalf(t, rec.evmVal, resp.Value,
 				"SS evm value at v%d should match committed value", v)
 		}
+	}
+}
+
+// TestFlatKVOnlyProofQueryReturnsNotSupported checks that a proof query against a store served from
+// flatkv returns ErrNotSupported at the latest and at a historical height.
+func TestFlatKVOnlyProofQueryReturnsNotSupported(t *testing.T) {
+	store, storeKeys := newTestRootMulti(t, t.TempDir(), flatKVOnlyConfig())
+	defer func() { require.NoError(t, store.Close()) }()
+	evmData := newEVMTestData(0x5A)
+	c1 := simulateFlatKVOnlyBlock(t, store, storeKeys, 1, evmData)
+	simulateFlatKVOnlyBlock(t, store, storeKeys, 2, evmData)
+
+	for _, tc := range []struct {
+		path   string
+		key    []byte
+		height int64
+	}{
+		{"/acc/key", []byte("acct1"), 0},
+		{"/evm/key", evmData.storKey, 0},
+		{"/acc/key", []byte("acct1"), c1.version},
+	} {
+		var resp abci.ResponseQuery
+		require.NotPanics(t, func() {
+			resp = store.Query(context.Background(), abci.RequestQuery{Path: tc.path, Data: tc.key, Height: tc.height, Prove: true})
+		})
+		require.Equalf(t, sdkerrors.ErrNotSupported.ABCICode(), resp.Code, "%s at %d: %s", tc.path, tc.height, resp.Log)
+		require.Equal(t, sdkerrors.ErrNotSupported.Codespace(), resp.Codespace)
+		require.Contains(t, resp.Log, "state proofs not supported")
 	}
 }
