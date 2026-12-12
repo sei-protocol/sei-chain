@@ -109,20 +109,11 @@ func (s *Store) First() types.RoadHeight {
 	return types.RoadHeight(s.first.Load())
 }
 
-// Name identifies the store in the garbage collector's logs and errors.
-func (s *Store) Name() string { return "BlockDB" }
-
-// ExternalPruning is unconditionally true: this store has no pruner of its own.
-func (s *Store) ExternalPruning() bool { return true }
-
 // PruneHistory advances the retention watermark to height, capping it at the newest retained
 // (block, QC) pair. Reclaiming the data happens later, on the block database's own schedule.
 func (s *Store) PruneHistory(height uint64) error {
 	return s.PruneBefore(types.RoadHeight(height))
 }
-
-// PruneSnapshots does nothing: the block store keeps no snapshots.
-func (s *Store) PruneSnapshots(uint64) error { return nil }
 
 // GetRollbackFloor returns head - rollbackWindow, measured against this store's own head. It returns
 // 0 — nothing here is eligible for pruning — when the window is deeper than the whole history, which

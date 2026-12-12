@@ -10,21 +10,8 @@ import (
 // retention floor up to its head, so any height in between can serve a rollback.
 //
 // This is the only surface of stateWALImpl usable from another goroutine (see the type doc). Every
-// method here reads a constant or a single atomic, or sends a request to the WAL's goroutine.
-//
-// SC and SS must be managed by the same collector, since they replay from this WAL and it is their
-// reported floors that keep the blocks they need.
+// method here reads a single atomic, or sends a request to the WAL's goroutine.
 var _ controllertypes.PrunableStore = (*stateWALImpl)(nil)
-
-func (w *stateWALImpl) Name() string {
-	return "StateWAL"
-}
-
-// ExternalPruning is unconditionally true: the WAL prunes only when told to, so it has no pruner of
-// its own for the collector to collide with.
-func (w *stateWALImpl) ExternalPruning() bool {
-	return true
-}
 
 // PruneHistory schedules removal of the blocks below blockNumber. Prune is the equivalent for the WAL's
 // own owner; this one is safe to call from the collector's goroutine, and leaves the WAL usable on failure
@@ -33,11 +20,6 @@ func (w *stateWALImpl) PruneHistory(blockNumber uint64) error {
 	if err := w.prune(blockNumber); err != nil {
 		return fmt.Errorf("failed to prune state WAL below block %d: %w", blockNumber, err)
 	}
-	return nil
-}
-
-// PruneSnapshots does nothing: the WAL keeps no snapshots.
-func (w *stateWALImpl) PruneSnapshots(uint64) error {
 	return nil
 }
 

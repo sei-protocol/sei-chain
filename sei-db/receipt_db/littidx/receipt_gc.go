@@ -9,27 +9,60 @@ import controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/type
 // prunes on its own KeepRecent schedule.
 var _ controllertypes.PrunableStore = (*littReceiptStore)(nil)
 
-func (s *littReceiptStore) Name() string {
-	return "ReceiptDB"
-}
-
-// ExternalPruning reports config.ExternalPruning, the same value runsLocalPruner consults before
-// starting the KeepRecent pruner. It is fixed at construction, and false for a store running without
-// a collector.
+// ExternalPruning reports config.ExternalPruning, the value runsLocalPruner consults before starting
+// the KeepRecent pruner. It is fixed at construction, and false for a store running without a collector.
 func (s *littReceiptStore) ExternalPruning() bool {
 	return s.externalPruning
 }
 
-// PruneHistory advances the retention floor to blockNumber and drops the tag-index entries below it.
-// Receipt bodies are released to litt's GC rather than deleted here, and are reclaimed once they are
-// also past the TTL (see gcFilter). Reads below the floor return not-found in the meantime.
+// PruneHistory sets the block the collector pruner advances the retention floor to, and returns without
+// waiting for it. A block at or below one already set is a no-op. Reads below the floor return
+// not-found once the pruner has advanced it (see pruneBlocksBelow).
 func (s *littReceiptStore) PruneHistory(blockNumber uint64) error {
-	return s.pruneBlocksBelow(blockNumber)
+	for {
+		current := s.pruneBelow.Load()
+		if blockNumber <= current {
+			return nil
+		}
+		if s.pruneBelow.CompareAndSwap(current, blockNumber) {
+			break
+		}
+	}
+	select {
+	case s.pruneRequested <- struct{}{}:
+	default: // a signal is already pending, and the pruner reads pruneBelow when it takes it
+	}
+	return nil
 }
 
-// PruneSnapshots does nothing: this store keeps no snapshots.
-func (s *littReceiptStore) PruneSnapshots(uint64) error {
-	return nil
+// startCollectorPruning starts the pruner that applies each block PruneHistory sets. A block set
+// before Close is applied before the pruner exits.
+func (s *littReceiptStore) startCollectorPruning() {
+	s.backgroundWg.Add(1)
+	go func() {
+		defer s.backgroundWg.Done()
+		for {
+			select {
+			case <-s.pruneRequested:
+				s.applyPruneRequest()
+			case <-s.stopBackground:
+				select {
+				case <-s.pruneRequested:
+					s.applyPruneRequest()
+				default:
+				}
+				return
+			}
+		}
+	}()
+}
+
+// applyPruneRequest prunes below the block PruneHistory last set.
+func (s *littReceiptStore) applyPruneRequest() {
+	cutoff := s.pruneBelow.Load()
+	if err := s.pruneBlocksBelow(cutoff); err != nil {
+		logger.Error("failed to prune littdb receipt store", "before-block", cutoff, "err", err)
+	}
 }
 
 // GetRollbackFloor returns head - rollbackWindow, measured against this store's own head. It returns

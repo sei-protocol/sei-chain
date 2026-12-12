@@ -113,10 +113,19 @@ type Database struct {
 	historyMu    sync.Mutex
 	prunedBucket uint64
 
-	pending     chan pendingBlock
-	writerDone  chan struct{}
-	queue       *seidbmetrics.QueueMeter
-	stopMetrics func()
+	pending    chan pendingBlock
+	writerDone chan struct{}
+
+	// pruneBelow is the highest block PruneHistory has asked for, which the pruner drops history below.
+	pruneBelow atomic.Uint64
+	// pruneRequested holds a signal while pruneBelow has risen since the pruner last read it.
+	pruneRequested chan struct{}
+	// stopPruner stops the pruner, which closes prunerDone on its way out.
+	stopPruner     chan struct{}
+	prunerDone     chan struct{}
+	stopPrunerOnce sync.Once
+	queue          *seidbmetrics.QueueMeter
+	stopMetrics    func()
 }
 
 // pendingBlock is one entry of the write queue: a block, or, with done set, a barrier.
@@ -198,16 +207,20 @@ func newDatabase(storage *pebble.DB, dataDir string, cfg config.StateStoreConfig
 		return nil, err
 	}
 	db := &Database{
-		storage:    storage,
-		bucketSize: bucketSize,
-		openViews:  map[uint64]int{},
-		pending:    make(chan pendingBlock, max(cfg.AsyncWriteBuffer, 1)),
-		writerDone: make(chan struct{}),
-		queue:      seidbmetrics.NewQueueMeter(meter, "pebble_undo_pending_changes"),
+		storage:        storage,
+		bucketSize:     bucketSize,
+		openViews:      map[uint64]int{},
+		pending:        make(chan pendingBlock, max(cfg.AsyncWriteBuffer, 1)),
+		writerDone:     make(chan struct{}),
+		pruneRequested: make(chan struct{}, 1),
+		stopPruner:     make(chan struct{}),
+		prunerDone:     make(chan struct{}),
+		queue:          seidbmetrics.NewQueueMeter(meter, "pebble_undo_pending_changes"),
 	}
 	db.latestHeight.Store(latest)
 	db.earliestHeight.Store(earliest)
 	go db.writeInBackground()
+	go db.pruneInBackground()
 
 	name := dataDir
 	if abs, err := filepath.Abs(dataDir); err == nil {
@@ -738,15 +751,57 @@ func (db *Database) firstNeededBucket() uint64 {
 	return (lowest + 1) / db.bucketSize
 }
 
-// Name identifies the store to the collector it is pruned by.
-func (db *Database) Name() string {
-	return "SS undo"
+// PruneHistory sets the block below which the background pruner drops history, and returns without
+// waiting for it. A block at or below one already set is a no-op. It fails once the store is closed.
+func (db *Database) PruneHistory(blockNumber uint64) error {
+	db.lifecycleMu.RLock()
+	defer db.lifecycleMu.RUnlock()
+	if db.closed {
+		return errors.New("undo: prune on a closed store")
+	}
+	for {
+		current := db.pruneBelow.Load()
+		if blockNumber <= current {
+			return nil
+		}
+		if db.pruneBelow.CompareAndSwap(current, blockNumber) {
+			break
+		}
+	}
+	select {
+	case db.pruneRequested <- struct{}{}:
+	default: // a signal is already pending, and the pruner reads pruneBelow when it takes it
+	}
+	return nil
 }
 
-// PruneHistory drops the history below blockNumber, clamped to the head, keeping blockNumber
+// pruneInBackground drops history below pruneBelow each time PruneHistory raises it, until stopPruner
+// is closed.
+func (db *Database) pruneInBackground() {
+	defer close(db.prunerDone)
+	for {
+		select {
+		case <-db.stopPruner:
+			return
+		case <-db.pruneRequested:
+		}
+		blockNumber := db.pruneBelow.Load()
+		if err := db.pruneHistoryBelow(blockNumber); err != nil {
+			logger.Error("failed to prune undo history", "below", blockNumber, "err", err)
+		}
+	}
+}
+
+// stopPruning stops the background pruner and waits for a pass in flight to finish. Idempotent.
+func (db *Database) stopPruning() {
+	db.stopPrunerOnce.Do(func() { close(db.stopPruner) })
+	<-db.prunerDone
+}
+
+// pruneHistoryBelow drops the history below blockNumber, clamped to the head, keeping blockNumber
 // readable. It excises every bucket no read from there on needs, except those an open view still
 // reads, which a later call excises. It fails once the store is closed.
-func (db *Database) PruneHistory(blockNumber uint64) error {
+func (db *Database) pruneHistoryBelow(blockNumber uint64) error {
 	db.lifecycleMu.RLock()
 	defer db.lifecycleMu.RUnlock()
 	if db.closed {
@@ -778,16 +833,6 @@ func (db *Database) PruneHistory(blockNumber uint64) error {
 		"earliest", db.earliestHeight.Load(), "elapsed", time.Since(start))
 	db.prunedBucket = firstKept
 	return nil
-}
-
-// PruneSnapshots does nothing: the undo log keeps no snapshots.
-func (db *Database) PruneSnapshots(uint64) error {
-	return nil
-}
-
-// ExternalPruning reports true: the undo log has no pruner of its own.
-func (db *Database) ExternalPruning() bool {
-	return true
 }
 
 // GetRollbackFloor returns head - rollbackWindow, or 0 when the window reaches below genesis: the
@@ -960,6 +1005,8 @@ func (db *Database) deleteRecordsAbove(bucket uint64, height uint64) error {
 // Close drains the write queue, releases the current-state view and closes Pebble. Views still open
 // fail their reads from then on. Idempotent.
 func (db *Database) Close() error {
+	// Before lifecycleMu, which a prune pass in flight holds shared.
+	db.stopPruning()
 	db.lifecycleMu.Lock()
 	defer db.lifecycleMu.Unlock()
 	if db.closed {

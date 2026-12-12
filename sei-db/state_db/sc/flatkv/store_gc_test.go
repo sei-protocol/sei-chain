@@ -18,7 +18,7 @@ import (
 // The GC surface reads the snapshot directory and two plain fields, so most of it can be exercised
 // without opening the five PebbleDBs a real store carries. Only the tests that assert against
 // snapshots the writer produced, or against a concurrent committer, pay for a live store.
-func gcStore(t *testing.T, dir string) (*CommitStore, controllertypes.PrunableStore) {
+func gcStore(t *testing.T, dir string) (*CommitStore, *CommitStore) {
 	t.Helper()
 	s := &CommitStore{config: config.Config{DataDir: dir}}
 	return s, s
@@ -26,7 +26,7 @@ func gcStore(t *testing.T, dir string) (*CommitStore, controllertypes.PrunableSt
 
 // gcStoreAtHead is gcStore with a committed head. The head is what the rollback window is resolved
 // against, so a test that wants a particular depth sets one rather than passing a height in.
-func gcStoreAtHead(t *testing.T, dir string, head int64) (*CommitStore, controllertypes.PrunableStore) {
+func gcStoreAtHead(t *testing.T, dir string, head int64) (*CommitStore, *CommitStore) {
 	t.Helper()
 	s, store := gcStore(t, dir)
 	s.committedVersion = head
@@ -58,18 +58,6 @@ func snapshotVersions(t *testing.T, dir string) []int64 {
 		return false, nil
 	}))
 	return found
-}
-
-// This store's history is the state WAL, which the collector manages as a store in its own right and
-// prunes to the shared minimum. So PruneHistory here is a no-op, and must not reach the snapshots
-// PruneSnapshots owns.
-func TestGCPruneHistoryIsANoOp(t *testing.T) {
-	s, store := gcStore(t, t.TempDir())
-	dir := s.flatkvDir()
-	mkSnapshots(t, dir, 5, 10, 20)
-
-	require.NoError(t, store.PruneHistory(20))
-	require.Equal(t, []int64{5, 10, 20}, snapshotVersions(t, dir))
 }
 
 // The head is the committed version, not the newest snapshot: it is this store's ingest position, and
@@ -214,9 +202,9 @@ func TestGCRollbackFloorScanFailureHoldsHistory(t *testing.T) {
 }
 
 // The retention policy drops everything strictly below the height it is given, and the height need
-// not have a snapshot on it. Exercised directly rather than through PruneSnapshots, which only hands
-// the cut line to the snapshot writer — see TestGCPruneSnapshotsDefersToTheWriter.
-func TestGCPruneSnapshotsDeletesBelowTheCutLine(t *testing.T) {
+// not have a snapshot on it. Exercised directly rather than through PruneHistory, which only hands
+// the cut line to the snapshot writer — see TestSnapshotWriterPruneWaitsForTheWritersGoroutine.
+func TestGCPruneSnapshotsBelowDeletesBelowTheCutLine(t *testing.T) {
 	dir := t.TempDir()
 	mkSnapshots(t, dir, 0, 5, 10, 20, 30)
 	require.NoError(t, updateCurrentSymlink(dir, snapshotName(30)))
@@ -234,7 +222,7 @@ func TestGCPruneSnapshotsDeletesBelowTheCutLine(t *testing.T) {
 // collector's minimum meaningful: history is held at a floor the store still has the snapshot for.
 // The collector's cut line is the minimum across stores and so is at or below this store's own
 // answer, which the loop walks the tightest case of.
-func TestGCPruneSnapshotsKeepsTheSnapshotItReported(t *testing.T) {
+func TestGCPruneSnapshotsBelowKeepsTheSnapshotItReported(t *testing.T) {
 	s, store := gcStoreAtHead(t, t.TempDir(), 40)
 	dir := s.flatkvDir()
 	mkSnapshots(t, dir, 5, 10, 20, 30)
@@ -272,33 +260,33 @@ func TestGCPruneSnapshotsBelowTheOldestSnapshotIsNoOp(t *testing.T) {
 
 // The collector never passes 0 — it means nothing is eligible — but the store absorbs it as a no-op
 // rather than reading it as an empty range to delete against.
-func TestGCPruneSnapshotsAtZeroIsNoOp(t *testing.T) {
+func TestGCPruneHistoryAtZeroIsNoOp(t *testing.T) {
 	s, store := gcStoreAtHead(t, t.TempDir(), 10)
 	dir := s.flatkvDir()
 	mkSnapshots(t, dir, 5, 10)
 	require.NoError(t, updateCurrentSymlink(dir, snapshotName(10)))
 
-	require.NoError(t, store.PruneSnapshots(0))
+	require.NoError(t, store.PruneHistory(0))
 	require.Equal(t, []int64{5, 10}, snapshotVersions(t, dir))
 }
 
 // A store with no snapshot writer has no goroutine to do the deletion on, so the cycle is skipped
 // rather than performed here. The next cycle carries a cut line at or above this one, so nothing is
 // lost by declining. This is the shape of a read-only store, a closed one, and one reopening.
-func TestGCPruneSnapshotsWithoutAWriterIsSkipped(t *testing.T) {
+func TestGCPruneHistoryWithoutAWriterIsSkipped(t *testing.T) {
 	s, store := gcStoreAtHead(t, t.TempDir(), 30)
 	dir := s.flatkvDir()
 	mkSnapshots(t, dir, 5, 10, 20)
 	require.NoError(t, updateCurrentSymlink(dir, snapshotName(20)))
 
 	require.Nil(t, s.snapshotWriter, "the fixture builds a store that never opened")
-	require.NoError(t, store.PruneSnapshots(20))
+	require.NoError(t, store.PruneHistory(20))
 	require.Equal(t, []int64{5, 10, 20}, snapshotVersions(t, dir))
 }
 
 // A store with no snapshots has nothing to prune, which is not a failure — and notably not an error
 // about the missing active symlink, since there is no deletion to protect.
-func TestGCPruneSnapshotsWithoutSnapshots(t *testing.T) {
+func TestGCPruneSnapshotsBelowWithoutSnapshots(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, pruneSnapshotsBelow(t.Context(), dir, 10))
 
@@ -311,7 +299,7 @@ func TestGCPruneSnapshotsWithoutSnapshots(t *testing.T) {
 // leaves behind: snapshot 10 is on disk while "current" is still 5. Deleting 5 would leave a dangling
 // symlink, which os.Readlink resolves happily, so the store would open against a directory that is
 // not there.
-func TestGCPruneSnapshotsKeepsActiveSnapshotBelowTheCutLine(t *testing.T) {
+func TestGCPruneSnapshotsBelowKeepsActiveSnapshotBelowTheCutLine(t *testing.T) {
 	dir := t.TempDir()
 	mkSnapshots(t, dir, 3, 5, 10)
 	require.NoError(t, updateCurrentSymlink(dir, snapshotName(5)))
@@ -324,7 +312,7 @@ func TestGCPruneSnapshotsKeepsActiveSnapshotBelowTheCutLine(t *testing.T) {
 // Without a resolvable active snapshot there is nothing to bound the deletion by, so the prune is
 // refused rather than run blind. The refusal reaches the snapshot writer, which stops on it — see
 // TestSnapshotWriterPruneFailureBricks.
-func TestGCPruneSnapshotsRefusesWithoutActiveSnapshot(t *testing.T) {
+func TestGCPruneSnapshotsBelowRefusesWithoutActiveSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	mkSnapshots(t, dir, 5, 10)
 	require.NoError(t, os.Remove(currentPath(dir)))
@@ -461,18 +449,17 @@ func TestGCPrunesRealSnapshotsAndStoreStillOpens(t *testing.T) {
 	// A fresh store starts at the initial snapshot; the interval adds one every other block.
 	require.Equal(t, []int64{0, 2, 4, 6}, snapshotVersions(t, cfg.DataDir))
 
-	store, ok := any(s).(controllertypes.PrunableStore)
-	require.True(t, ok, "a FlatKV commit store must satisfy gc.PrunableStore")
+	var store controllertypes.PrunableStore = s
 
-	latest, err := store.GetLatestBlock()
+	latest, err := s.GetLatestBlock()
 	require.NoError(t, err)
 	require.Equal(t, uint64(6), latest)
 
 	floor := store.GetRollbackFloor(1)
 	require.Equal(t, uint64(4), floor, "newest snapshot at or below head - 1")
 
-	// The deletion runs on the writer's goroutine, so it is not done when PruneSnapshots returns.
-	require.NoError(t, store.PruneSnapshots(floor))
+	// The deletion runs on the writer's goroutine, so it is not done when PruneHistory returns.
+	require.NoError(t, store.PruneHistory(floor))
 	require.Eventually(t, func() bool {
 		return slices.Equal([]int64{4, 6}, snapshotVersions(t, cfg.DataDir))
 	}, 5*time.Second, 10*time.Millisecond)
@@ -503,7 +490,7 @@ func TestGCConcurrentWithCommitter(t *testing.T) {
 	require.NoError(t, s.LoadLatest())
 	defer func() { require.NoError(t, s.Close()) }()
 
-	store := controllertypes.PrunableStore(s)
+	store := s
 
 	const blocks = 30
 	done := make(chan struct{})
@@ -526,7 +513,6 @@ func TestGCConcurrentWithCommitter(t *testing.T) {
 		// so any relation to the head read above is racy by construction. What is under test is
 		// that reading and pruning concurrently with a committer is safe at all.
 		floor := store.GetRollbackFloor(10)
-		require.NoError(t, store.PruneSnapshots(floor))
 		require.NoError(t, store.PruneHistory(floor))
 	}
 	<-done

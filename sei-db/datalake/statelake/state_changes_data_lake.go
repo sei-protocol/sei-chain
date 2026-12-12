@@ -97,23 +97,8 @@ func (l *StateChangesDataLake) Close() error {
 	return nil
 }
 
-// Name returns the name of the state changes data lake store.
-func (l *StateChangesDataLake) Name() string {
-	return "StateChangesDataLake"
-}
-
-// ExternalPruning returns true: the state changes data lake store never prunes itself.
-func (l *StateChangesDataLake) ExternalPruning() bool {
-	return true
-}
-
 // PruneHistory does nothing: the state changes data lake store is never pruned.
 func (l *StateChangesDataLake) PruneHistory(uint64) error {
-	return nil
-}
-
-// PruneSnapshots does nothing: the state changes data lake store keeps no snapshots.
-func (l *StateChangesDataLake) PruneSnapshots(uint64) error {
 	return nil
 }
 

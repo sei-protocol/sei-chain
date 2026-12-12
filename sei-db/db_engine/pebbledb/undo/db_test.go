@@ -368,7 +368,7 @@ func TestRandomHistoryMatchesTheModel(t *testing.T) {
 				}
 			}
 
-			require.NoError(t, c.db.PruneHistory(61))
+			require.NoError(t, c.db.pruneHistoryBelow(61))
 			require.Equal(t, int64(61), c.db.GetEarliestVersion())
 			for h := c.base; h <= c.head(); h++ {
 				if h < 61 {
@@ -394,7 +394,7 @@ func TestPruneExcisesOnlyExpiredBuckets(t *testing.T) {
 	}
 
 	// Bucket 2 spans 20-29 and holds records a read at 25 needs, so only buckets 0 and 1 go.
-	require.NoError(t, c.db.PruneHistory(25))
+	require.NoError(t, c.db.pruneHistoryBelow(25))
 	require.Equal(t, int64(20), records(t, c.db)[0].height)
 	for h := int64(25); h <= 45; h++ {
 		c.requireRead(h, hot)
@@ -402,13 +402,13 @@ func TestPruneExcisesOnlyExpiredBuckets(t *testing.T) {
 	}
 
 	// A prune that crosses no bucket boundary excises nothing more.
-	require.NoError(t, c.db.PruneHistory(28))
+	require.NoError(t, c.db.pruneHistoryBelow(28))
 	require.Equal(t, uint64(2), c.db.prunedBucket)
-	require.NoError(t, c.db.PruneHistory(29))
+	require.NoError(t, c.db.pruneHistoryBelow(29))
 	require.Equal(t, uint64(3), c.db.prunedBucket)
 
 	// A cut line above the head is clamped to it.
-	require.NoError(t, c.db.PruneHistory(1_000))
+	require.NoError(t, c.db.pruneHistoryBelow(1_000))
 	require.Equal(t, int64(45), c.db.GetEarliestVersion())
 	c.requireRead(45, hot)
 }
@@ -423,7 +423,7 @@ func TestOpenViewsKeepTheirBucketsThroughAPrune(t *testing.T) {
 
 	view, ok := c.db.OpenView(7)
 	require.True(t, ok)
-	require.NoError(t, c.db.PruneHistory(20))
+	require.NoError(t, c.db.pruneHistoryBelow(20))
 	_, ok = c.db.OpenView(7)
 	require.False(t, ok, "no new view opens below the earliest height")
 	got, err := view.Get([]byte(slot))
@@ -432,7 +432,7 @@ func TestOpenViewsKeepTheirBucketsThroughAPrune(t *testing.T) {
 	require.Equal(t, uint64(1), c.db.prunedBucket, "only the bucket below the view went")
 
 	view.Close()
-	require.NoError(t, c.db.PruneHistory(20))
+	require.NoError(t, c.db.pruneHistoryBelow(20))
 	require.Equal(t, uint64(4), c.db.prunedBucket, "the next prune excises what the view held back")
 	c.requireRead(20, slot)
 }
@@ -491,7 +491,7 @@ func TestReadersNeverSeeExcisedHistory(t *testing.T) {
 	for h := uint64(21); h <= 400; h++ {
 		c.apply(map[string][]byte{storageKey(contract, h%slots): word(h)}, true)
 		if h%10 == 0 {
-			require.NoError(t, c.db.PruneHistory(h-29))
+			require.NoError(t, c.db.pruneHistoryBelow(h-29))
 		}
 	}
 	c.db.WaitForPendingWrites()
@@ -533,7 +533,7 @@ func TestReopenKeepsMarkersAndBucketSize(t *testing.T) {
 		c.apply(map[string][]byte{key: word(h)}, true)
 	}
 	c.db.WaitForPendingWrites()
-	require.NoError(t, c.db.PruneHistory(22))
+	require.NoError(t, c.db.pruneHistoryBelow(22))
 	require.NoError(t, c.db.Close())
 
 	// The bucket size is fixed when the database is created.
@@ -790,7 +790,7 @@ func TestRollbackBelowTheEarliestHeightServesTheTarget(t *testing.T) {
 	for h := uint64(1); h <= 35; h++ {
 		c.apply(map[string][]byte{slot: word(h)}, false)
 	}
-	require.NoError(t, c.db.PruneHistory(30))
+	require.NoError(t, c.db.pruneHistoryBelow(30))
 	require.NoError(t, c.db.Close())
 
 	require.NoError(t, DiscardStateAbove(dir, testConfig(), 25))
@@ -827,7 +827,7 @@ func TestConcurrentPrunesKeepEarliestOnDiskAndInMemory(t *testing.T) {
 		for worker := range uint64(8) {
 			wg.Go(func() {
 				<-start
-				if err := c.db.PruneHistory(base + worker); err != nil {
+				if err := c.db.pruneHistoryBelow(base + worker); err != nil {
 					t.Error(err)
 				}
 			})
@@ -861,7 +861,7 @@ func TestResumeAndPruningKeepEarliestOnDisk(t *testing.T) {
 	for height := uint64(1); height <= 10; height++ {
 		wg.Go(func() {
 			<-start
-			if err := db.PruneHistory(height); err != nil {
+			if err := db.pruneHistoryBelow(height); err != nil {
 				t.Error(err)
 			}
 		})
@@ -1036,6 +1036,23 @@ func TestOpenViewRacesWithClose(t *testing.T) {
 			require.Equal(t, c.created.Load(), c.closes.Load())
 		})
 	}
+}
+
+// PruneHistory only records the block, and the background pruner drops the history below it.
+func TestPruneHistoryPrunesInTheBackground(t *testing.T) {
+	c := newChain(t, t.TempDir(), 10, 0)
+	defer func() { require.NoError(t, c.db.Close()) }()
+	slot := storageKey(contract, 1)
+	for h := uint64(1); h <= 45; h++ {
+		c.apply(map[string][]byte{slot: word(h)}, false)
+	}
+
+	require.NoError(t, c.db.PruneHistory(25))
+	require.NoError(t, c.db.PruneHistory(5), "a lower block than the one set is a no-op")
+	require.Eventually(t, func() bool { return c.db.GetEarliestVersion() == 25 }, 10*time.Second, time.Millisecond)
+	_, ok := c.db.OpenView(24)
+	require.False(t, ok, "history below the block is no longer served")
+	c.requireRead(25, slot)
 }
 
 func TestPruneAfterCloseFails(t *testing.T) {

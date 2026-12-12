@@ -20,13 +20,8 @@ import (
 // it replays from, but never prunes that WAL itself.
 var _ controllertypes.PrunableStore = (*CommitStore)(nil)
 
-// checkpointStoreName identifies this store to the collector it is pruned by and to the schedule it
-// checkpoints on, which name it independently of each other.
+// checkpointStoreName identifies this store to the schedule it checkpoints on.
 const checkpointStoreName = "FlatKV"
-
-func (s *CommitStore) Name() string {
-	return checkpointStoreName
-}
 
 // ExternalPruning reports config.ExternalPruning, the same field pruneSnapshotsByCount and
 // tryTruncateWAL consult to stand down. It is fixed at construction.
@@ -34,20 +29,14 @@ func (s *CommitStore) ExternalPruning() bool {
 	return s.config.ExternalPruning
 }
 
-// PruneHistory does nothing: the history this store replays over is the state WAL, which the
-// collector manages as a store in its own right.
-func (s *CommitStore) PruneHistory(uint64) error {
-	return nil
-}
-
-// PruneSnapshots hands blockNumber to the snapshot writer as a retention cut line and returns
+// PruneHistory hands blockNumber to the snapshot writer as a snapshot retention cut line and returns
 // without waiting for the deletion. It reports only that the cut line was refused, which happens
 // when the writer has already failed.
 //
 // Deletion runs on the writer's goroutine because that goroutine is the only one allowed to mutate
 // the snapshot tree on a live store: it is also what publishes snapshots into that tree. Doing it
 // here instead would race a publication that is renaming a directory in and moving "current".
-func (s *CommitStore) PruneSnapshots(blockNumber uint64) error {
+func (s *CommitStore) PruneHistory(blockNumber uint64) error {
 	if blockNumber == 0 {
 		return nil
 	}

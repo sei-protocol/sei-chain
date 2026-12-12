@@ -18,7 +18,7 @@ var _ StateWAL = (*stateWALImpl)(nil)
 // Each block is serialized and appended on the WAL's own goroutine, in write order. Every request that must stay
 // ordered with writes passes through that goroutine.
 //
-// Not safe for concurrent use; see the StateWAL interface doc. The gc.PrunableStore surface in
+// Not safe for concurrent use; see the StateWAL interface doc. The PrunableStore surface in
 // state_wal_gc.go is the exception: it runs on the collector's goroutine, and touches only lastBlock and
 // requestChan.
 type stateWALImpl struct {

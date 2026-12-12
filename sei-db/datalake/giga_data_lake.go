@@ -8,7 +8,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
-	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -108,12 +107,9 @@ func (l *GigaDataLake) WriteAppHash(ctx context.Context, record *apphash.AppHash
 	return nil
 }
 
-// PrunableStores returns the opened data lake stores that can join a prune cycle.
-func (l *GigaDataLake) PrunableStores() []controllertypes.PrunableStore {
-	if l.appHashDataLake == nil {
-		return nil
-	}
-	return []controllertypes.PrunableStore{l.appHashDataLake}
+// AppHashDataLake returns the app hash data lake, or nil when app hashes are not stored.
+func (l *GigaDataLake) AppHashDataLake() *apphashlake.AppHashDataLake {
+	return l.appHashDataLake
 }
 
 // Close makes every accepted write crash durable and closes the enabled data lake stores.

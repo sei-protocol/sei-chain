@@ -3,20 +3,18 @@ package statewal
 import (
 	"testing"
 
-	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
-
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 )
 
-// openWALForGC opens a WAL and returns it as the collector sees it, closing it on cleanup.
-func openWALForGC(t *testing.T, cfg *Config) (StateWAL, controllertypes.PrunableStore) {
+// openWALForGC opens a WAL and returns it along with its implementation, closing it on cleanup.
+func openWALForGC(t *testing.T, cfg *Config) (StateWAL, *stateWALImpl) {
 	t.Helper()
 	w := openWAL(t, cfg)
 	t.Cleanup(func() { require.NoError(t, w.Close()) })
-	store, ok := w.(controllertypes.PrunableStore)
-	require.True(t, ok, "a state WAL must satisfy gc.PrunableStore")
+	store, ok := w.(*stateWALImpl)
+	require.True(t, ok)
 	return w, store
 }
 
@@ -57,30 +55,6 @@ func TestGCLatestBlockRecoveredOnOpen(t *testing.T) {
 	latest, err := store.GetLatestBlock()
 	require.NoError(t, err)
 	require.Equal(t, uint64(5), latest)
-}
-
-// The WAL keeps no snapshots — it is what snapshots replay forward from — so its half of the split
-// contract is a no-op that must not touch the stored range. Its depth is instead set by SC/SS
-// answering their oldest live snapshot as a rollback floor, which reaches the WAL as the shared
-// minimum PruneHistory receives.
-func TestGCPruneSnapshotsIsANoOp(t *testing.T) {
-	cfg := testConfig(t.TempDir())
-	cfg.TargetFileSize = 1
-	w, store := openWALForGC(t, cfg)
-
-	for block := uint64(1); block <= 10; block++ {
-		writeBlock(t, w, block)
-	}
-	require.NoError(t, w.Flush())
-
-	require.NoError(t, store.PruneSnapshots(8))
-	require.NoError(t, w.Flush())
-
-	ok, first, last, err := w.GetStoredRange()
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, uint64(1), first, "a snapshot prune must not move the WAL floor")
-	require.Equal(t, uint64(10), last)
 }
 
 // A contiguous store resolves the window against its own head, and reports 0 where the window is
@@ -199,7 +173,7 @@ func TestGCPruneHistoryBeforeClose(t *testing.T) {
 	for block := uint64(1); block <= 5; block++ {
 		writeBlock(t, w, block)
 	}
-	require.NoError(t, w.(controllertypes.PrunableStore).PruneHistory(4))
+	require.NoError(t, w.PruneHistory(4))
 	require.NoError(t, w.Close())
 
 	w2, store := openWALForGC(t, cfg)
@@ -224,7 +198,7 @@ func TestGCPruneHistoryAfterClose(t *testing.T) {
 	for block := uint64(1); block <= 5; block++ {
 		writeBlock(t, w, block)
 	}
-	store, ok := w.(controllertypes.PrunableStore)
+	store, ok := w.(*stateWALImpl)
 	require.True(t, ok)
 	require.NoError(t, w.Close())
 
