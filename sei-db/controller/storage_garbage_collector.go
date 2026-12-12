@@ -123,6 +123,7 @@ func (s *StorageGarbageCollector) prune() error {
 			pruneHeight(rollbackFloor, cfg.StateWALLookbackWindow.Or(defaultLookback))),
 		setPruningHeight("HistoricalStateStore", s.stores.HistoricalStateStore,
 			pruneHeight(rollbackFloor, cfg.HistoricalStateLookbackWindow.Or(defaultLookback))),
+		// ReceiptDB precedes BlockDB: the EVM RPC serves a receipt only together with its block.
 		setPruningHeight("ReceiptDB", s.stores.ReceiptStore,
 			pruneHeight(rollbackFloor, cfg.ReceiptDBLookbackWindow.Or(defaultLookback))),
 		setPruningHeight("BlockDB", s.stores.BlockStore,

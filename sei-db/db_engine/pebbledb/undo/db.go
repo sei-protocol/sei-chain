@@ -752,7 +752,8 @@ func (db *Database) firstNeededBucket() uint64 {
 }
 
 // SetPruningHeight sets the block below which the background pruner drops history, and returns without
-// waiting for it. A block at or below one already set is a no-op. It fails once the store is closed.
+// waiting for it. Repeating the block already set runs the pruner again, and a lower block is a no-op.
+// It fails once the store is closed.
 func (db *Database) SetPruningHeight(blockNumber uint64) error {
 	db.lifecycleMu.RLock()
 	defer db.lifecycleMu.RUnlock()
@@ -761,10 +762,11 @@ func (db *Database) SetPruningHeight(blockNumber uint64) error {
 	}
 	for {
 		current := db.pruneBelow.Load()
-		if blockNumber <= current {
+		if blockNumber < current {
 			return nil
 		}
-		if db.pruneBelow.CompareAndSwap(current, blockNumber) {
+		// A repeat still signals, retrying buckets a failed pass or an open view left behind.
+		if blockNumber == current || db.pruneBelow.CompareAndSwap(current, blockNumber) {
 			break
 		}
 	}

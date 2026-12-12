@@ -1055,6 +1055,33 @@ func TestSetPruningHeightPrunesInTheBackground(t *testing.T) {
 	c.requireRead(25, slot)
 }
 
+// Setting the same block again excises the buckets an open view held back from the earlier pass.
+func TestRepeatedPruningHeightExcisesWhatAViewHeldBack(t *testing.T) {
+	c := newChain(t, t.TempDir(), 5, 0)
+	defer func() { require.NoError(t, c.db.Close()) }()
+	slot := storageKey(contract, 1)
+	for h := uint64(1); h <= 30; h++ {
+		c.apply(map[string][]byte{slot: word(h)}, false)
+	}
+	prunedBucket := func() uint64 {
+		c.db.historyMu.Lock()
+		defer c.db.historyMu.Unlock()
+		return c.db.prunedBucket
+	}
+
+	view, ok := c.db.OpenView(7)
+	require.True(t, ok)
+	require.NoError(t, c.db.SetPruningHeight(20))
+	require.Eventually(t, func() bool { return prunedBucket() == 1 }, 10*time.Second, time.Millisecond,
+		"only the bucket below the view goes")
+
+	view.Close()
+	require.NoError(t, c.db.SetPruningHeight(20))
+	require.Eventually(t, func() bool { return prunedBucket() == 4 }, 10*time.Second, time.Millisecond,
+		"the repeated block excises what the view held back")
+	c.requireRead(20, slot)
+}
+
 func TestPruneAfterCloseFails(t *testing.T) {
 	for _, head := range []int64{0, 1} {
 		c := newChain(t, t.TempDir(), 10, head)
