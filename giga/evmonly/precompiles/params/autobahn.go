@@ -43,14 +43,14 @@ var autobahnSubspace = subspace{
 
 // Autobahn is ParamsStorage.Autobahn, the Autobahn epoch consensus parameters.
 type Autobahn struct {
-	EpochLength   uint64
-	ViewTimeout   uint64
-	RoadInterval  uint64
-	LaneRangeCap  uint64
-	LaneBufferCap uint64
-	MaxGas        uint64
-	MaxGasWanted  uint64
-	MaxTxs        uint64
+	EpochLength   uint64 // road blocks per epoch
+	ViewTimeout   uint64 // nanoseconds
+	RoadInterval  uint64 // nanoseconds
+	LaneRangeCap  uint64 // lane blocks per lane per road block
+	LaneBufferCap uint64 // buffered lane blocks per lane
+	MaxGas        uint64 // gas per lane block
+	MaxGasWanted  uint64 // gas per lane block
+	MaxTxs        uint64 // transactions per lane block
 }
 
 // AutobahnFromEpochParams converts p to its stored params representation.
