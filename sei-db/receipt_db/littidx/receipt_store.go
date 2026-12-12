@@ -104,13 +104,9 @@ type littReceiptStore struct {
 	// rewardPercentiles is the gas-weighted eth_feeHistory percentile set computed and stored
 	// alongside each block's receipts (see ReceiptStoreConfig.RewardPercentiles).
 	rewardPercentiles []float64
-	// pruneBelow is the highest block PruneHistory has asked for, which the collector pruner prunes below.
-	pruneBelow atomic.Uint64
-	// pruneRequested holds a signal while pruneBelow has risen since the collector pruner last read it.
-	pruneRequested chan struct{}
-	stopBackground chan struct{}
-	backgroundWg   sync.WaitGroup
-	closeOnce      sync.Once
+	stopBackground    chan struct{}
+	backgroundWg      sync.WaitGroup
+	closeOnce         sync.Once
 
 	// Breaks a write into its stages. Only the writer goroutine records, so one timer serves the store.
 	writePhases *seidbmetrics.PhaseTimer
@@ -271,7 +267,6 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceipt
 		externalPruning:      cfg.ExternalPruning,
 		logFilterParallelism: logFilterParallelism,
 		rewardPercentiles:    rewardPercentiles,
-		pruneRequested:       make(chan struct{}, 1),
 		stopBackground:       make(chan struct{}),
 	}
 
@@ -319,7 +314,6 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceipt
 	s.stagedVersion.Store(s.latestVersion.Load())
 	s.earliestVersion.Store(s.readMeta(receiptEarliestVersionKey))
 	s.startPruning()
-	s.startCollectorPruning()
 	s.startFlusher()
 	return s, nil
 }
@@ -981,7 +975,7 @@ func (s *littReceiptStore) startPruning() {
 // Receipt bodies are released to litt's GC rather than deleted here (see gcFilter), and the read-time
 // floor keeps them invisible in the meantime.
 //
-// It is shared by both retention drivers, startPruning and startCollectorPruning. A cutoff
+// It is shared by both retention drivers, startPruning and the collector's PruneHistory. A cutoff
 // above this store's head is capped at the head rather than honored.
 func (s *littReceiptStore) pruneBlocksBelow(cutoff uint64) error {
 	head := s.latestVersion.Load()

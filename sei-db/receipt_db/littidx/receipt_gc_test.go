@@ -49,13 +49,6 @@ type gcStore interface {
 	GetLatestBlock() (uint64, error)
 }
 
-// requireEarliestVersion waits for the collector pruner to advance store's retention floor to want.
-func requireEarliestVersion(t *testing.T, store receiptdb.GigaReceiptStore, want int64) {
-	t.Helper()
-	require.Eventually(t, func() bool { return store.EarliestVersion() == want },
-		10*time.Second, time.Millisecond, "the retention floor should reach %d", want)
-}
-
 // ExternalPruning is off unless asked for: a store built without a collector must keep pruning
 // itself, since standing down with nothing to replace it grows the tag index without bound.
 func TestReceiptGCExternalPruningDefaultsOff(t *testing.T) {
@@ -171,7 +164,7 @@ func TestReceiptGCRollbackFloorAndPruneHistory(t *testing.T) {
 	require.Equal(t, uint64(0), prunable.GetRollbackFloor(1_000))
 
 	require.NoError(t, prunable.PruneHistory(3))
-	requireEarliestVersion(t, store, 3)
+	require.Equal(t, int64(3), store.EarliestVersion(), "PruneHistory must advance the retention floor")
 
 	_, err := store.GetReceipt(ctx, litTxHash(1, 0))
 	require.ErrorIs(t, err, receiptdb.ErrNotFound, "a receipt below the floor must not be served")
@@ -195,7 +188,6 @@ func TestReceiptGCPruneHistoryAboveHead(t *testing.T) {
 		store, prunable, _ := setupLittIdxForGC(t, 0)
 
 		require.NoError(t, prunable.PruneHistory(1_000))
-		require.NoError(t, store.Close(), "Close applies the block set before it")
 		require.Equal(t, int64(0), store.EarliestVersion(),
 			"a floor above an empty store would have to be walked back once blocks arrive")
 	})
@@ -207,7 +199,7 @@ func TestReceiptGCPruneHistoryAboveHead(t *testing.T) {
 		}
 
 		require.NoError(t, prunable.PruneHistory(1_000))
-		requireEarliestVersion(t, store, 3)
+		require.Equal(t, int64(3), store.EarliestVersion(), "the floor stops at the head, not the request")
 
 		kept, err := store.GetReceipt(ctx, litTxHash(3, 0))
 		require.NoError(t, err, "honoring the request literally would drop every block the store holds")

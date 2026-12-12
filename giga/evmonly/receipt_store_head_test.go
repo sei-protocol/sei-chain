@@ -2,7 +2,6 @@ package evmonly_test
 
 import (
 	"testing"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
@@ -115,11 +114,9 @@ func TestReceiptBlockPresence(t *testing.T) {
 					check()
 				}
 				require.NoError(t, store.PruneHistory(5001))
-				require.Eventually(t, func() bool {
-					pruned, err := store.GetBlockTxHashes(5000)
-					require.NoError(t, err)
-					return !pruned.IsPresent()
-				}, 5*time.Second, 10*time.Millisecond)
+				present, err = store.GetBlockTxHashes(5000)
+				require.NoError(t, err)
+				require.False(t, present.IsPresent())
 				present, err = store.GetBlockTxHashes(5001)
 				require.NoError(t, err)
 				require.True(t, present.IsPresent())

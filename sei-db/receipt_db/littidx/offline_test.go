@@ -9,6 +9,7 @@ import (
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
 	"github.com/stretchr/testify/require"
@@ -216,8 +217,10 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 	for block := uint64(1); block <= count; block++ {
 		writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
 	}
-	require.NoError(t, store.PruneHistory(6))
-	require.NoError(t, store.Close()) // applies the prune, so the retention floor is now at block 6
+	prunable, ok := store.(controllertypes.PrunableStore)
+	require.True(t, ok)
+	require.NoError(t, prunable.PruneHistory(6)) // retention floor now at block 6
+	require.NoError(t, store.Close())
 
 	require.NoError(t, littidx.PruneAfter(cfg, 3)) // below the floor
 	require.NoError(t, littidx.PruneAfter(cfg, 3), "a rerun must be a no-op")
@@ -251,8 +254,10 @@ func TestOfflinePruneAfterToZero(t *testing.T) {
 	for block := uint64(1); block <= count; block++ {
 		writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
 	}
-	require.NoError(t, store.PruneHistory(6))
-	require.NoError(t, store.Close()) // applies the prune, so the retention floor is now at block 6
+	prunable, ok := store.(controllertypes.PrunableStore)
+	require.True(t, ok)
+	require.NoError(t, prunable.PruneHistory(6)) // retention floor now at block 6
+	require.NoError(t, store.Close())
 
 	require.NoError(t, littidx.PruneAfter(cfg, 0))
 	require.NoError(t, littidx.PruneAfter(cfg, 0), "a rerun must be a no-op")

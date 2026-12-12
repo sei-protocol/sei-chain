@@ -62,10 +62,8 @@ func TestEvmBlockTxHashes(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, hashes.IsPresent())
 	require.NoError(t, store.PruneHistory(3))
-	require.Eventually(t, func() bool {
-		_, err = proxy.EvmBlockTxHashes(2)
-		return errors.Is(err, abevm.ErrPruned)
-	}, 5*time.Second, 10*time.Millisecond)
+	_, err = proxy.EvmBlockTxHashes(2)
+	require.ErrorIs(t, err, abevm.ErrPruned)
 	var pruned *abevm.PrunedError
 	require.True(t, errors.As(err, &pruned))
 	require.Equal(t, int64(2), pruned.Height)
@@ -243,10 +241,9 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, app.AwaitCommits())
 			require.NoError(t, storage.ReceiptDB().Flush())
 			require.NoError(t, storage.ReceiptDB().PruneHistory(2))
-			require.Eventually(t, func() bool {
-				pruned, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
-				return errors.Is(err, abevm.ErrPruned) && !pruned.IsPresent()
-			}, 5*time.Second, 10*time.Millisecond)
+			pruned, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
+			require.ErrorIs(t, err, abevm.ErrPruned)
+			require.False(t, pruned.IsPresent())
 		})
 	}
 }
