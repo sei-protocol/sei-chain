@@ -207,7 +207,7 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 	ctx := testutil.DefaultContext(storeKey, tkey).WithBlockHeight(1)
 
 	cfg := offlineCfg(dir)
-	cfg.ExternalPruning = true // drive PruneHistory directly, no jittered background pruner racing the test
+	cfg.ExternalPruning = true // drive SetPruningHeight directly, no jittered background pruner racing the test
 	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 
@@ -219,7 +219,7 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 	}
 	prunable, ok := store.(controllertypes.PrunableStore)
 	require.True(t, ok)
-	require.NoError(t, prunable.PruneHistory(6)) // retention floor now at block 6
+	require.NoError(t, prunable.SetPruningHeight(6)) // retention floor now at block 6
 	require.NoError(t, store.Close())
 
 	require.NoError(t, littidx.PruneAfter(cfg, 3)) // below the floor
@@ -244,7 +244,7 @@ func TestOfflinePruneAfterToZero(t *testing.T) {
 	ctx := testutil.DefaultContext(storeKey, tkey).WithBlockHeight(1)
 
 	cfg := offlineCfg(dir)
-	cfg.ExternalPruning = true // drive PruneHistory directly, no jittered background pruner racing the test
+	cfg.ExternalPruning = true // drive SetPruningHeight directly, no jittered background pruner racing the test
 	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 
@@ -256,7 +256,7 @@ func TestOfflinePruneAfterToZero(t *testing.T) {
 	}
 	prunable, ok := store.(controllertypes.PrunableStore)
 	require.True(t, ok)
-	require.NoError(t, prunable.PruneHistory(6)) // retention floor now at block 6
+	require.NoError(t, prunable.SetPruningHeight(6)) // retention floor now at block 6
 	require.NoError(t, store.Close())
 
 	require.NoError(t, littidx.PruneAfter(cfg, 0))

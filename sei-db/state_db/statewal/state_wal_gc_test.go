@@ -74,10 +74,10 @@ func TestGCRollbackFloorComesFromOwnHead(t *testing.T) {
 		"a window deeper than the head leaves nothing eligible for pruning")
 }
 
-// PruneHistory goes straight to the WAL, so reclamation does not wait on write traffic. A WAL that has
+// SetPruningHeight goes straight to the WAL, so reclamation does not wait on write traffic. A WAL that has
 // stopped receiving blocks is exactly where a deferred prune would strand history indefinitely, so no
 // further block is written here before the result is checked.
-func TestGCPruneHistoryDoesNotWaitForTheNextBlock(t *testing.T) {
+func TestGCSetPruningHeightDoesNotWaitForTheNextBlock(t *testing.T) {
 	cfg := testConfig(t.TempDir())
 	cfg.TargetFileSize = 1 // seal after every block, so whole-file pruning can act per block
 	w, store := openWALForGC(t, cfg)
@@ -87,7 +87,7 @@ func TestGCPruneHistoryDoesNotWaitForTheNextBlock(t *testing.T) {
 	}
 	require.NoError(t, w.Flush())
 
-	require.NoError(t, store.PruneHistory(6))
+	require.NoError(t, store.SetPruningHeight(6))
 	require.NoError(t, w.Flush()) // the prune is async; order behind it
 
 	ok, first, last, err := w.GetStoredRange()
@@ -103,7 +103,7 @@ func TestGCPruneHistoryDoesNotWaitForTheNextBlock(t *testing.T) {
 // performed. Nothing here enforces that — a prune only ever deletes — but the collector is free to
 // issue a lower floor after a rollback, and this pins that doing so is harmless rather than a way to
 // resurrect blocks or corrupt the range.
-func TestGCPruneHistoryIgnoresALowerFloor(t *testing.T) {
+func TestGCSetPruningHeightIgnoresALowerFloor(t *testing.T) {
 	cfg := testConfig(t.TempDir())
 	cfg.TargetFileSize = 1
 	w, store := openWALForGC(t, cfg)
@@ -113,8 +113,8 @@ func TestGCPruneHistoryIgnoresALowerFloor(t *testing.T) {
 	}
 	require.NoError(t, w.Flush())
 
-	require.NoError(t, store.PruneHistory(8))
-	require.NoError(t, store.PruneHistory(3))
+	require.NoError(t, store.SetPruningHeight(8))
+	require.NoError(t, store.SetPruningHeight(3))
 	require.NoError(t, w.Flush())
 
 	ok, first, _, err := w.GetStoredRange()
@@ -151,7 +151,7 @@ func TestGCConcurrentWithWriter(t *testing.T) {
 		require.NoError(t, err)
 		require.LessOrEqual(t, head, uint64(blocks))
 		if head > 20 {
-			require.NoError(t, store.PruneHistory(store.GetRollbackFloor(20)))
+			require.NoError(t, store.SetPruningHeight(store.GetRollbackFloor(20)))
 		}
 	}
 	<-done
@@ -165,7 +165,7 @@ func TestGCConcurrentWithWriter(t *testing.T) {
 
 // A prune issued before a close is ordered ahead of it rather than dropped, and survives into the next
 // session. What must not happen is the close failing, or the WAL bricking, because of it.
-func TestGCPruneHistoryBeforeClose(t *testing.T) {
+func TestGCSetPruningHeightBeforeClose(t *testing.T) {
 	cfg := testConfig(t.TempDir())
 	cfg.TargetFileSize = 1
 
@@ -173,7 +173,7 @@ func TestGCPruneHistoryBeforeClose(t *testing.T) {
 	for block := uint64(1); block <= 5; block++ {
 		writeBlock(t, w, block)
 	}
-	require.NoError(t, w.PruneHistory(4))
+	require.NoError(t, w.SetPruningHeight(4))
 	require.NoError(t, w.Close())
 
 	w2, store := openWALForGC(t, cfg)
@@ -190,7 +190,7 @@ func TestGCPruneHistoryBeforeClose(t *testing.T) {
 
 // The collector can still be mid-cycle when the node shuts down, so a prune arriving after the close
 // must be reported rather than panic, and must not brick the WAL on the way out.
-func TestGCPruneHistoryAfterClose(t *testing.T) {
+func TestGCSetPruningHeightAfterClose(t *testing.T) {
 	cfg := testConfig(t.TempDir())
 	cfg.TargetFileSize = 1
 
@@ -202,7 +202,7 @@ func TestGCPruneHistoryAfterClose(t *testing.T) {
 	require.True(t, ok)
 	require.NoError(t, w.Close())
 
-	require.Error(t, store.PruneHistory(4))
+	require.Error(t, store.SetPruningHeight(4))
 
 	// The head is still readable, and the close committed what was written.
 	latest, err := store.GetLatestBlock()

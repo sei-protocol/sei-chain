@@ -13,10 +13,10 @@ import (
 // method here reads a single atomic, or sends a request to the WAL's goroutine.
 var _ controllertypes.PrunableStore = (*stateWALImpl)(nil)
 
-// PruneHistory schedules removal of the blocks below blockNumber. Prune is the equivalent for the WAL's
+// SetPruningHeight schedules removal of the blocks below blockNumber. Prune is the equivalent for the WAL's
 // own owner; this one is safe to call from the collector's goroutine, and leaves the WAL usable on failure
 // rather than bricking it.
-func (w *stateWALImpl) PruneHistory(blockNumber uint64) error {
+func (w *stateWALImpl) SetPruningHeight(blockNumber uint64) error {
 	if err := w.prune(blockNumber); err != nil {
 		return fmt.Errorf("failed to prune state WAL below block %d: %w", blockNumber, err)
 	}

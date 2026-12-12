@@ -104,8 +104,7 @@ func (g GigaPrunableStores) runnableStores() []controllertypes.PrunableStore {
 	return slices.DeleteFunc(all, func(store controllertypes.PrunableStore) bool { return store == nil })
 }
 
-// prune sets on every store the block it may drop data below. Stores delete in the background, so
-// prune never waits on a deletion.
+// prune sets every store's pruning height. Each store deletes on its own schedule.
 func (s *StorageGarbageCollector) prune() error {
 	if len(s.runnableStores) == 0 {
 		return nil
@@ -119,28 +118,28 @@ func (s *StorageGarbageCollector) prune() error {
 	cfg := s.config
 	defaultLookback := cfg.LookbackWindow
 	return errors.Join(
-		pruneStore("LiveStateStore", s.stores.LiveStateStore, rollbackFloor),
-		pruneStore("StateWAL", s.stores.StateWAL,
+		setPruningHeight("LiveStateStore", s.stores.LiveStateStore, rollbackFloor),
+		setPruningHeight("StateWAL", s.stores.StateWAL,
 			pruneHeight(rollbackFloor, cfg.StateWALLookbackWindow.Or(defaultLookback))),
-		pruneStore("HistoricalStateStore", s.stores.HistoricalStateStore,
+		setPruningHeight("HistoricalStateStore", s.stores.HistoricalStateStore,
 			pruneHeight(rollbackFloor, cfg.HistoricalStateLookbackWindow.Or(defaultLookback))),
-		pruneStore("ReceiptDB", s.stores.ReceiptStore,
+		setPruningHeight("ReceiptDB", s.stores.ReceiptStore,
 			pruneHeight(rollbackFloor, cfg.ReceiptDBLookbackWindow.Or(defaultLookback))),
-		pruneStore("BlockDB", s.stores.BlockStore,
+		setPruningHeight("BlockDB", s.stores.BlockStore,
 			pruneHeight(rollbackFloor, cfg.BlockDBLookbackWindow.Or(defaultLookback))),
-		pruneStore("AppHashVault", s.stores.HashVault,
+		setPruningHeight("AppHashVault", s.stores.HashVault,
 			pruneHeight(rollbackFloor, cfg.AppHashVaultLookbackWindow.Or(defaultLookback))),
 	)
 }
 
-// pruneStore hands store the height it may drop data below, doing nothing for a nil store or a height of 0.
-func pruneStore(name string, store controllertypes.PrunableStore, pruneHeight uint64) error {
+// setPruningHeight sets store's pruning height, doing nothing for a nil store or a height of 0.
+func setPruningHeight(name string, store controllertypes.PrunableStore, pruneHeight uint64) error {
 	if store == nil || pruneHeight == 0 {
 		return nil
 	}
-	logger.Info("pruning store", "store", name, "pruneHeight", pruneHeight)
-	if err := store.PruneHistory(pruneHeight); err != nil {
-		return fmt.Errorf("failed to prune %s below %d: %w", name, pruneHeight, err)
+	logger.Info("setting pruning height", "store", name, "pruneHeight", pruneHeight)
+	if err := store.SetPruningHeight(pruneHeight); err != nil {
+		return fmt.Errorf("failed to set %s pruning height to %d: %w", name, pruneHeight, err)
 	}
 	return nil
 }

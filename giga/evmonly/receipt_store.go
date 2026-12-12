@@ -362,8 +362,8 @@ func (*MemoryReceiptStore) Close() error {
 	return nil
 }
 
-// PruneHistory removes receipts strictly below blockNumber.
-func (s *MemoryReceiptStore) PruneHistory(blockNumber uint64) error {
+// SetPruningHeight removes receipts strictly below blockNumber.
+func (s *MemoryReceiptStore) SetPruningHeight(blockNumber uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.latestVersion.Load() <= 0 || blockNumber > uint64(s.latestVersion.Load()) { //nolint:gosec // latestVersion is positive.

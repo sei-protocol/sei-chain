@@ -116,7 +116,7 @@ type Database struct {
 	pending    chan pendingBlock
 	writerDone chan struct{}
 
-	// pruneBelow is the highest block PruneHistory has asked for, which the pruner drops history below.
+	// pruneBelow is the highest block SetPruningHeight has asked for, which the pruner drops history below.
 	pruneBelow atomic.Uint64
 	// pruneRequested holds a signal while pruneBelow has risen since the pruner last read it.
 	pruneRequested chan struct{}
@@ -751,9 +751,9 @@ func (db *Database) firstNeededBucket() uint64 {
 	return (lowest + 1) / db.bucketSize
 }
 
-// PruneHistory sets the block below which the background pruner drops history, and returns without
+// SetPruningHeight sets the block below which the background pruner drops history, and returns without
 // waiting for it. A block at or below one already set is a no-op. It fails once the store is closed.
-func (db *Database) PruneHistory(blockNumber uint64) error {
+func (db *Database) SetPruningHeight(blockNumber uint64) error {
 	db.lifecycleMu.RLock()
 	defer db.lifecycleMu.RUnlock()
 	if db.closed {
@@ -775,7 +775,7 @@ func (db *Database) PruneHistory(blockNumber uint64) error {
 	return nil
 }
 
-// pruneInBackground drops history below pruneBelow each time PruneHistory raises it, until stopPruner
+// pruneInBackground drops history below pruneBelow each time SetPruningHeight raises it, until stopPruner
 // is closed.
 func (db *Database) pruneInBackground() {
 	defer close(db.prunerDone)

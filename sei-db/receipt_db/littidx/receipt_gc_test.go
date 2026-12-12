@@ -146,7 +146,7 @@ func TestReceiptGCLatestBlock(t *testing.T) {
 // retention floor to the height it is given — which is what makes the receipts below it stop being
 // served. Reclaiming their bodies lags that, since litt also waits for the TTL, but it can no
 // longer lead it (see TestGCFilterMakesLittReclamationFollowTheBlockFloor).
-func TestReceiptGCRollbackFloorAndPruneHistory(t *testing.T) {
+func TestReceiptGCRollbackFloorAndSetPruningHeight(t *testing.T) {
 	store, prunable, ctx := setupLittIdxForGC(t, 0)
 	addr := common.HexToAddress("0xabcd")
 	topic := common.HexToHash("0x1111")
@@ -163,8 +163,8 @@ func TestReceiptGCRollbackFloorAndPruneHistory(t *testing.T) {
 	// is eligible for pruning yet.
 	require.Equal(t, uint64(0), prunable.GetRollbackFloor(1_000))
 
-	require.NoError(t, prunable.PruneHistory(3))
-	require.Equal(t, int64(3), store.EarliestVersion(), "PruneHistory must advance the retention floor")
+	require.NoError(t, prunable.SetPruningHeight(3))
+	require.Equal(t, int64(3), store.EarliestVersion(), "SetPruningHeight must advance the retention floor")
 
 	_, err := store.GetReceipt(ctx, litTxHash(1, 0))
 	require.ErrorIs(t, err, receiptdb.ErrNotFound, "a receipt below the floor must not be served")
@@ -173,21 +173,21 @@ func TestReceiptGCRollbackFloorAndPruneHistory(t *testing.T) {
 	require.Equal(t, uint64(3), kept.BlockNumber)
 
 	// The floor only advances: a later, lower cycle must not re-expose what was pruned.
-	require.NoError(t, prunable.PruneHistory(1))
+	require.NoError(t, prunable.SetPruningHeight(1))
 	require.Equal(t, int64(3), store.EarliestVersion())
 }
 
-// PruneHistory carries a minimum taken across every managed store, so it can arrive above this
+// SetPruningHeight carries a minimum taken across every managed store, so it can arrive above this
 // store's head whenever this one lags or has ingested nothing. Both cases are the store's own to
 // survive: this store's own floor of 0 makes them unlikely, but that is a property of the caller.
-func TestReceiptGCPruneHistoryAboveHead(t *testing.T) {
+func TestReceiptGCSetPruningHeightAboveHead(t *testing.T) {
 	addr := common.HexToAddress("0xabcd")
 	topic := common.HexToHash("0x1111")
 
 	t.Run("empty store keeps its floor at zero", func(t *testing.T) {
 		store, prunable, _ := setupLittIdxForGC(t, 0)
 
-		require.NoError(t, prunable.PruneHistory(1_000))
+		require.NoError(t, prunable.SetPruningHeight(1_000))
 		require.Equal(t, int64(0), store.EarliestVersion(),
 			"a floor above an empty store would have to be walked back once blocks arrive")
 	})
@@ -198,7 +198,7 @@ func TestReceiptGCPruneHistoryAboveHead(t *testing.T) {
 			writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
 		}
 
-		require.NoError(t, prunable.PruneHistory(1_000))
+		require.NoError(t, prunable.SetPruningHeight(1_000))
 		require.Equal(t, int64(3), store.EarliestVersion(), "the floor stops at the head, not the request")
 
 		kept, err := store.GetReceipt(ctx, litTxHash(3, 0))

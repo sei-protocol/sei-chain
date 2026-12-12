@@ -1038,8 +1038,8 @@ func TestOpenViewRacesWithClose(t *testing.T) {
 	}
 }
 
-// PruneHistory only records the block, and the background pruner drops the history below it.
-func TestPruneHistoryPrunesInTheBackground(t *testing.T) {
+// SetPruningHeight only records the block, and the background pruner drops the history below it.
+func TestSetPruningHeightPrunesInTheBackground(t *testing.T) {
 	c := newChain(t, t.TempDir(), 10, 0)
 	defer func() { require.NoError(t, c.db.Close()) }()
 	slot := storageKey(contract, 1)
@@ -1047,8 +1047,8 @@ func TestPruneHistoryPrunesInTheBackground(t *testing.T) {
 		c.apply(map[string][]byte{slot: word(h)}, false)
 	}
 
-	require.NoError(t, c.db.PruneHistory(25))
-	require.NoError(t, c.db.PruneHistory(5), "a lower block than the one set is a no-op")
+	require.NoError(t, c.db.SetPruningHeight(25))
+	require.NoError(t, c.db.SetPruningHeight(5), "a lower block than the one set is a no-op")
 	require.Eventually(t, func() bool { return c.db.GetEarliestVersion() == 25 }, 10*time.Second, time.Millisecond)
 	_, ok := c.db.OpenView(24)
 	require.False(t, ok, "history below the block is no longer served")
@@ -1059,8 +1059,8 @@ func TestPruneAfterCloseFails(t *testing.T) {
 	for _, head := range []int64{0, 1} {
 		c := newChain(t, t.TempDir(), 10, head)
 		require.NoError(t, c.db.Close())
-		require.ErrorContains(t, c.db.PruneHistory(0), "closed")
-		require.ErrorContains(t, c.db.PruneHistory(1), "closed")
+		require.ErrorContains(t, c.db.SetPruningHeight(0), "closed")
+		require.ErrorContains(t, c.db.SetPruningHeight(1), "closed")
 	}
 }
 
@@ -1091,7 +1091,7 @@ func TestCloseRacesWithQueueAndPruning(t *testing.T) {
 			})
 			wg.Go(func() {
 				<-start
-				if err := c.db.PruneHistory(20); err != nil && err.Error() != "undo: prune on a closed store" {
+				if err := c.db.SetPruningHeight(20); err != nil && err.Error() != "undo: prune on a closed store" {
 					t.Error(err)
 				}
 			})

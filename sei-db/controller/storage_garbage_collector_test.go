@@ -42,7 +42,7 @@ func (m *mockSnapshotStore) GetRollbackFloor(rollbackWindow uint64) uint64 {
 	return newest
 }
 
-func (m *mockSnapshotStore) PruneHistory(blockNumber uint64) error {
+func (m *mockSnapshotStore) SetPruningHeight(blockNumber uint64) error {
 	m.pruned.Store(true)
 	m.prunedBelow.Store(blockNumber)
 	return m.pruneErr
@@ -67,7 +67,7 @@ func (m *mockHistoryStore) GetRollbackFloor(rollbackWindow uint64) uint64 {
 	return m.head - rollbackWindow
 }
 
-func (m *mockHistoryStore) PruneHistory(blockNumber uint64) error {
+func (m *mockHistoryStore) SetPruningHeight(blockNumber uint64) error {
 	m.pruned.Store(true)
 	m.prunedBelow.Store(blockNumber)
 	m.pruneCalls.Add(1)
@@ -405,8 +405,8 @@ func TestPruneErrorContinuesRemainingStores(t *testing.T) {
 	err := pruneOnce(testConfig(t, 10_000, 0), f.stores())
 	require.ErrorIs(t, err, snapshotErr)
 	require.ErrorIs(t, err, receiptErr)
-	require.ErrorContains(t, err, "LiveStateStore below 80000")
-	require.ErrorContains(t, err, "ReceiptDB below 80000")
+	require.ErrorContains(t, err, "LiveStateStore pruning height to 80000")
+	require.ErrorContains(t, err, "ReceiptDB pruning height to 80000")
 	for _, store := range f.historyStores() {
 		requireHistoryPrunedBelow(t, store, 80_000)
 	}

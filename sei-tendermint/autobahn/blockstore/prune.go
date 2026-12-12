@@ -109,9 +109,9 @@ func (s *Store) First() types.RoadHeight {
 	return types.RoadHeight(s.first.Load())
 }
 
-// PruneHistory advances the retention watermark to height, capping it at the newest retained
+// SetPruningHeight advances the retention watermark to height, capping it at the newest retained
 // (block, QC) pair. Reclaiming the data happens later, on the block database's own schedule.
-func (s *Store) PruneHistory(height uint64) error {
+func (s *Store) SetPruningHeight(height uint64) error {
 	return s.PruneBefore(types.RoadHeight(height))
 }
 

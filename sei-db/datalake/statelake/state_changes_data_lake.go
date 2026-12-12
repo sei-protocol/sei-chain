@@ -97,8 +97,8 @@ func (l *StateChangesDataLake) Close() error {
 	return nil
 }
 
-// PruneHistory does nothing: the state changes data lake store is never pruned.
-func (l *StateChangesDataLake) PruneHistory(uint64) error {
+// SetPruningHeight does nothing: the state changes data lake store is never pruned.
+func (l *StateChangesDataLake) SetPruningHeight(uint64) error {
 	return nil
 }
 

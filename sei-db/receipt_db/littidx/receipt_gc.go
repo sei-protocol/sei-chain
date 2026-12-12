@@ -16,10 +16,10 @@ func (s *littReceiptStore) ExternalPruning() bool {
 	return s.externalPruning
 }
 
-// PruneHistory advances the retention floor to blockNumber and drops the tag-index entries below it.
+// SetPruningHeight advances the retention floor to blockNumber and drops the tag-index entries below it.
 // Receipt bodies are released to litt's GC rather than deleted here, and are reclaimed once they are
 // also past the TTL (see gcFilter). Reads below the floor return not-found in the meantime.
-func (s *littReceiptStore) PruneHistory(blockNumber uint64) error {
+func (s *littReceiptStore) SetPruningHeight(blockNumber uint64) error {
 	return s.pruneBlocksBelow(blockNumber)
 }
 

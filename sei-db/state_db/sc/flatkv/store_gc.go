@@ -29,14 +29,14 @@ func (s *CommitStore) ExternalPruning() bool {
 	return s.config.ExternalPruning
 }
 
-// PruneHistory hands blockNumber to the snapshot writer as a snapshot retention cut line and returns
+// SetPruningHeight hands blockNumber to the snapshot writer as a snapshot retention cut line and returns
 // without waiting for the deletion. It reports only that the cut line was refused, which happens
 // when the writer has already failed.
 //
 // Deletion runs on the writer's goroutine because that goroutine is the only one allowed to mutate
 // the snapshot tree on a live store: it is also what publishes snapshots into that tree. Doing it
 // here instead would race a publication that is renaming a directory in and moving "current".
-func (s *CommitStore) PruneHistory(blockNumber uint64) error {
+func (s *CommitStore) SetPruningHeight(blockNumber uint64) error {
 	if blockNumber == 0 {
 		return nil
 	}

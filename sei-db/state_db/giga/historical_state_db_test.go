@@ -216,7 +216,7 @@ func TestUndoStateDBPrunesThroughTheCollectorInterface(t *testing.T) {
 	}
 	db.HistoricalStateDB().WaitForPendingWrites()
 
-	require.NoError(t, db.HistoricalStateDB().PruneHistory(11))
+	require.NoError(t, db.HistoricalStateDB().SetPruningHeight(11))
 	require.Eventually(t, func() bool { return db.HistoricalStateDB().GetEarliestVersion() == 11 },
 		10*time.Second, time.Millisecond, "the undo log prunes in the background")
 

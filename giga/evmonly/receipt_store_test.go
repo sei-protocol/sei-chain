@@ -125,7 +125,7 @@ func TestMemoryReceiptStorePrunesHistory(t *testing.T) {
 	}
 	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 4), records))
 
-	require.NoError(t, store.PruneHistory(4))
+	require.NoError(t, store.SetPruningHeight(4))
 	_, err := store.GetReceipt(newReceiptContext(t.Context(), 4), oldHash)
 	require.ErrorIs(t, err, receiptdb.ErrNotFound)
 	_, err = store.GetReceipt(newReceiptContext(t.Context(), 4), newHash)
@@ -178,7 +178,7 @@ func TestMemoryReceiptStoreInvalidatesStatsOnAPartialMove(t *testing.T) {
 		"block 7's stats must be invalidated, not left reporting both receipts")
 }
 
-func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
+func TestMemoryReceiptStoreSetPruningHeightRemovesBlockStats(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	oldHash, newHash := common.Hash{1}, common.Hash{2}
 	records := []receipttypes.ReceiptRecord{
@@ -187,7 +187,7 @@ func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
 	}
 	receiptCtx := newReceiptContext(t.Context(), 4)
 	require.NoError(t, store.SetReceipts(receiptCtx, records))
-	require.NoError(t, store.PruneHistory(4))
+	require.NoError(t, store.SetPruningHeight(4))
 
 	_, err := store.GetBlockStats(receiptCtx, 3)
 	require.ErrorIs(t, err, receiptdb.ErrNotFound)
@@ -196,7 +196,7 @@ func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
 	require.Equal(t, uint64(2), stats.TotalGasUsed)
 }
 
-func TestMemoryReceiptStorePruneHistoryRemovesEmptyBlocks(t *testing.T) {
+func TestMemoryReceiptStoreSetPruningHeightRemovesEmptyBlocks(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 3), nil)) // empty block
 	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 4), []receipttypes.ReceiptRecord{{TxHash: common.Hash{1}, Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{1}.Hex(), BlockNumber: 4}}}))
@@ -206,7 +206,7 @@ func TestMemoryReceiptStorePruneHistoryRemovesEmptyBlocks(t *testing.T) {
 	_, err = store.GetBlockStats(newReceiptContext(t.Context(), 3), 3)
 	require.NoError(t, err)
 
-	require.NoError(t, store.PruneHistory(4))
+	require.NoError(t, store.SetPruningHeight(4))
 
 	block3, err = store.GetBlockTxHashes(3)
 	require.NoError(t, err)

@@ -99,8 +99,8 @@ func (l *AppHashDataLake) Close() error {
 	return nil
 }
 
-// PruneHistory does nothing: the app hashes data lake store is never pruned.
-func (l *AppHashDataLake) PruneHistory(uint64) error {
+// SetPruningHeight does nothing: the app hashes data lake store is never pruned.
+func (l *AppHashDataLake) SetPruningHeight(uint64) error {
 	return nil
 }
 

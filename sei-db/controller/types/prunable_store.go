@@ -7,7 +7,7 @@ type PrunableStore interface {
 	// restore to.
 	GetRollbackFloor(rollbackWindow uint64) uint64
 
-	// PruneHistory sets the block below which this store may drop data, and returns without waiting for the
-	// deletion. A nil return means the block was recorded, not that the data is gone.
-	PruneHistory(blockNumber uint64) error
+	// SetPruningHeight sets the block below which this store may drop data. The store deletes on its own
+	// schedule, so a nil return means the height was recorded, not that the data is gone.
+	SetPruningHeight(blockNumber uint64) error
 }

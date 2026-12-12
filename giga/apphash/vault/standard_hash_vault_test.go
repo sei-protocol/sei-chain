@@ -231,7 +231,7 @@ func TestIteratorUnaffectedByLaterAppends(t *testing.T) {
 func TestPruneKeepsRecordsAtAndAboveHeight(t *testing.T) {
 	v := openTestVault(t, t.TempDir())
 	require.NoError(t, v.Append(testRecords(1, 10)))
-	require.NoError(t, v.PruneHistory(6))
+	require.NoError(t, v.SetPruningHeight(6))
 
 	lowest, highest, err := v.Bounds()
 	require.NoError(t, err)
@@ -255,7 +255,7 @@ func openOneRecordPerFileVault(t *testing.T, dir string) *StandardHashVault {
 func TestIteratorFromPrunedBlockFails(t *testing.T) {
 	v := openOneRecordPerFileVault(t, t.TempDir())
 	require.NoError(t, v.Append(testRecords(1, 10)))
-	require.NoError(t, v.PruneHistory(6))
+	require.NoError(t, v.SetPruningHeight(6))
 
 	// Bounds() is handled after the prune, so it observes the records removed.
 	lowest, _, err := v.Bounds()
@@ -274,7 +274,7 @@ func TestPruningPastGigaActivationForgetsBlockBeforeIt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(0), lowest)
 
-	require.NoError(t, v.PruneHistory(2))
+	require.NoError(t, v.SetPruningHeight(2))
 	lowest, _, err = v.Bounds()
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), lowest)
@@ -287,7 +287,7 @@ func TestPruningPastGigaActivationForgetsBlockBeforeIt(t *testing.T) {
 func TestPruneAboveHeadKeepsNewestRecord(t *testing.T) {
 	v := openOneRecordPerFileVault(t, t.TempDir())
 	require.NoError(t, v.Append(testRecords(1, 10)))
-	require.NoError(t, v.PruneHistory(100))
+	require.NoError(t, v.SetPruningHeight(100))
 
 	lowest, highest, err := v.Bounds()
 	require.NoError(t, err)

@@ -219,7 +219,7 @@ func TestGetLogsResolvesTagsAgainstIndexedRange(t *testing.T) {
 	require.Len(t, logs, 4)
 	head = 20
 	store.SetLatestVersion(9)
-	require.NoError(t, store.PruneHistory(6))
+	require.NoError(t, store.SetPruningHeight(6))
 	logs, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(ethrpc.EarliestBlockNumber.Int64())})
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
@@ -242,7 +242,7 @@ func TestGetLogsRejectsBoundsOutsideIndexedRange(t *testing.T) {
 	require.ErrorIs(t, err, errLogRangeNotIndexed)
 
 	// A pruned fromBlock is reported rather than silently skipped.
-	require.NoError(t, store.PruneHistory(6))
+	require.NoError(t, store.SetPruningHeight(6))
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(8)})
 	require.ErrorIs(t, err, errLogRangePruned)
 	blockHash = filterBlockHash(5)
@@ -266,7 +266,7 @@ func (s pruningReceiptStore) FilterLogs(
 	crit filters.FilterCriteria,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	if err := s.PruneHistory(s.pruneTo); err != nil {
+	if err := s.SetPruningHeight(s.pruneTo); err != nil {
 		return nil, err
 	}
 	return s.MemoryReceiptStore.FilterLogs(ctx, fromBlock, toBlock, crit, budget)

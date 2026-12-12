@@ -734,7 +734,7 @@ func TestReadOfPrunedAppHashFails(t *testing.T) {
 	b := openCachingTestBuilder(t, t.TempDir(), 4, true)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
 	publishBlocks(t, b, 1, 10)
-	require.NoError(t, b.vault.PruneHistory(6))
+	require.NoError(t, b.vault.SetPruningHeight(6))
 
 	_, err := b.GetAppHash(context.Background(), 3)
 	require.Error(t, err)
@@ -858,7 +858,7 @@ func TestBoundsRiseAsAppHashesArePruned(t *testing.T) {
 	b := openCachingTestBuilder(t, t.TempDir(), 4, true)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
 	publishBlocks(t, b, 1, 10)
-	require.NoError(t, b.vault.PruneHistory(6))
+	require.NoError(t, b.vault.SetPruningHeight(6))
 
 	requireBounds(t, b, 6, 10)
 }
@@ -867,7 +867,7 @@ func TestBoundsIncludeCachedAppHashesAfterPruning(t *testing.T) {
 	b := openCachingTestBuilder(t, t.TempDir(), 8, true)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
 	publishBlocks(t, b, 1, 10)
-	require.NoError(t, b.vault.PruneHistory(6))
+	require.NoError(t, b.vault.SetPruningHeight(6))
 
 	requireBounds(t, b, 3, 10)
 	requireSameAppHashes(t, expectedChain(1, 3, 10), readAppHashes(t, b, 3, 10))

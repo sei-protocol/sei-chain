@@ -202,7 +202,7 @@ func TestGCRollbackFloorScanFailureHoldsHistory(t *testing.T) {
 }
 
 // The retention policy drops everything strictly below the height it is given, and the height need
-// not have a snapshot on it. Exercised directly rather than through PruneHistory, which only hands
+// not have a snapshot on it. Exercised directly rather than through SetPruningHeight, which only hands
 // the cut line to the snapshot writer — see TestSnapshotWriterPruneWaitsForTheWritersGoroutine.
 func TestGCPruneSnapshotsBelowDeletesBelowTheCutLine(t *testing.T) {
 	dir := t.TempDir()
@@ -260,27 +260,27 @@ func TestGCPruneSnapshotsBelowTheOldestSnapshotIsNoOp(t *testing.T) {
 
 // The collector never passes 0 — it means nothing is eligible — but the store absorbs it as a no-op
 // rather than reading it as an empty range to delete against.
-func TestGCPruneHistoryAtZeroIsNoOp(t *testing.T) {
+func TestGCSetPruningHeightAtZeroIsNoOp(t *testing.T) {
 	s, store := gcStoreAtHead(t, t.TempDir(), 10)
 	dir := s.flatkvDir()
 	mkSnapshots(t, dir, 5, 10)
 	require.NoError(t, updateCurrentSymlink(dir, snapshotName(10)))
 
-	require.NoError(t, store.PruneHistory(0))
+	require.NoError(t, store.SetPruningHeight(0))
 	require.Equal(t, []int64{5, 10}, snapshotVersions(t, dir))
 }
 
 // A store with no snapshot writer has no goroutine to do the deletion on, so the cycle is skipped
 // rather than performed here. The next cycle carries a cut line at or above this one, so nothing is
 // lost by declining. This is the shape of a read-only store, a closed one, and one reopening.
-func TestGCPruneHistoryWithoutAWriterIsSkipped(t *testing.T) {
+func TestGCSetPruningHeightWithoutAWriterIsSkipped(t *testing.T) {
 	s, store := gcStoreAtHead(t, t.TempDir(), 30)
 	dir := s.flatkvDir()
 	mkSnapshots(t, dir, 5, 10, 20)
 	require.NoError(t, updateCurrentSymlink(dir, snapshotName(20)))
 
 	require.Nil(t, s.snapshotWriter, "the fixture builds a store that never opened")
-	require.NoError(t, store.PruneHistory(20))
+	require.NoError(t, store.SetPruningHeight(20))
 	require.Equal(t, []int64{5, 10, 20}, snapshotVersions(t, dir))
 }
 
@@ -458,8 +458,8 @@ func TestGCPrunesRealSnapshotsAndStoreStillOpens(t *testing.T) {
 	floor := store.GetRollbackFloor(1)
 	require.Equal(t, uint64(4), floor, "newest snapshot at or below head - 1")
 
-	// The deletion runs on the writer's goroutine, so it is not done when PruneHistory returns.
-	require.NoError(t, store.PruneHistory(floor))
+	// The deletion runs on the writer's goroutine, so it is not done when SetPruningHeight returns.
+	require.NoError(t, store.SetPruningHeight(floor))
 	require.Eventually(t, func() bool {
 		return slices.Equal([]int64{4, 6}, snapshotVersions(t, cfg.DataDir))
 	}, 5*time.Second, 10*time.Millisecond)
@@ -513,7 +513,7 @@ func TestGCConcurrentWithCommitter(t *testing.T) {
 		// so any relation to the head read above is racy by construction. What is under test is
 		// that reading and pruning concurrently with a committer is safe at all.
 		floor := store.GetRollbackFloor(10)
-		require.NoError(t, store.PruneHistory(floor))
+		require.NoError(t, store.SetPruningHeight(floor))
 	}
 	<-done
 }
