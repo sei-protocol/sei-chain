@@ -901,38 +901,6 @@ func TestReplaceFromWithEmptyAddress(t *testing.T) {
 	}
 }
 
-func TestGetEvmTxIndexWithWasmMsg(t *testing.T) {
-	// Test coverage for lines 397-400: MsgExecuteContract case
-	// This tests the wasm message handling in GetEvmTxIndex
-	// The function should handle both EVM and Wasm messages
-	txHash := common.HexToHash("0x3333444400000000000000000000000000000000000000000000000033334444")
-
-	receipt := &types.Receipt{
-		TxHashHex:        txHash.Hex(),
-		BlockNumber:      8,
-		Status:           1,
-		GasUsed:          21000,
-		TransactionIndex: 0,
-		From:             "0x1234567890123456789012345678901234567890",
-	}
-	testkeeper.MustMockReceipt(t, EVMKeeper, Ctx, txHash, receipt)
-	waitForReceipt(t, Ctx, txHash)
-
-	body := fmt.Sprintf(`{"jsonrpc": "2.0","method": "eth_getTransactionReceipt","params":["%s"],"id":"test"}`, txHash.Hex())
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s:%d", TestAddr, TestPort), strings.NewReader(body))
-	require.Nil(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
-	require.Nil(t, err)
-	resBody, err := io.ReadAll(res.Body)
-	require.Nil(t, err)
-	resObj := map[string]interface{}{}
-	require.Nil(t, json.Unmarshal(resBody, &resObj))
-
-	// Should handle receipt encoding
-	_ = resObj["result"]
-}
-
 func TestEncodeReceiptWithLogs(t *testing.T) {
 	// Test coverage for lines 426-429: log processing
 	txHash := common.HexToHash("0x4444555500000000000000000000000000000000000000000000000044445555")

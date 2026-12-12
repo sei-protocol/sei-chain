@@ -3,7 +3,6 @@ package evmrpc_test
 import (
 	"crypto/sha256"
 	"errors"
-	"math/big"
 	"sync"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/export"
 	"github.com/sei-protocol/sei-chain/evmrpc"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -40,7 +38,7 @@ func TestEncodeTmBlock_EmptyTransactions(t *testing.T) {
 	}
 
 	// Call EncodeTmBlock with empty transactions
-	result, err := evmrpc.EncodeTmBlock(func(i int64) sdk.Context { return ctx }, func(i int64) client.TxConfig { return TxConfig }, block, k, true, false, evmrpc.NewBlockCache(3000), &sync.Mutex{})
+	result, err := evmrpc.EncodeTmBlock(func(i int64) sdk.Context { return ctx }, func(i int64) client.TxConfig { return TxConfig }, block, k, true, evmrpc.NewBlockCache(3000), &sync.Mutex{})
 	require.Nil(t, err)
 
 	// Assert txHash is equal to ethtypes.EmptyTxsHash
@@ -66,7 +64,7 @@ func TestEncodeTmBlockReturnsErrorWhenParentStateUnavailable(t *testing.T) {
 		return ctx
 	}
 
-	result, err := evmrpc.EncodeTmBlock(ctxProvider, func(int64) client.TxConfig { return TxConfig }, block, k, true, false, evmrpc.NewBlockCache(3000), &sync.Mutex{})
+	result, err := evmrpc.EncodeTmBlock(ctxProvider, func(int64) client.TxConfig { return TxConfig }, block, k, true, evmrpc.NewBlockCache(3000), &sync.Mutex{})
 	require.ErrorIs(t, err, cause)
 	require.Nil(t, result)
 }
@@ -90,7 +88,7 @@ func TestEncodeTmBlockMilliTimestamp(t *testing.T) {
 		},
 	}
 
-	result, err := evmrpc.EncodeTmBlock(func(i int64) sdk.Context { return ctx }, func(i int64) client.TxConfig { return TxConfig }, block, k, true, false, evmrpc.NewBlockCache(3000), &sync.Mutex{})
+	result, err := evmrpc.EncodeTmBlock(func(i int64) sdk.Context { return ctx }, func(i int64) client.TxConfig { return TxConfig }, block, k, true, evmrpc.NewBlockCache(3000), &sync.Mutex{})
 	require.Nil(t, err)
 
 	require.Equal(t, hexutil.Uint64(1696941649), result["timestamp"])
@@ -120,12 +118,13 @@ func TestEncodeBankMsg(t *testing.T) {
 			},
 		},
 	}
-	res, err := evmrpc.EncodeTmBlock(func(i int64) sdk.Context { return ctx }, func(i int64) client.TxConfig { return TxConfig }, &resBlock, k, true, false, evmrpc.NewBlockCache(3000), &sync.Mutex{})
+	res, err := evmrpc.EncodeTmBlock(func(i int64) sdk.Context { return ctx }, func(i int64) client.TxConfig { return TxConfig }, &resBlock, k, true, evmrpc.NewBlockCache(3000), &sync.Mutex{})
 	require.Nil(t, err)
 	txs := res["transactions"].([]any)
 	require.Equal(t, 0, len(txs))
 }
 
+// A CosmWasm execute transaction is left out of the block and its gasUsed even when it has a receipt.
 func TestEncodeWasmExecuteMsg(t *testing.T) {
 	k := &testkeeper.EVMTestApp.EvmKeeper
 	ctx := testkeeper.EVMTestApp.GetContextForDeliverTx(nil).WithBlockHeight(MockHeight8)
@@ -142,12 +141,12 @@ func TestEncodeWasmExecuteMsg(t *testing.T) {
 	txHash := sha256.Sum256(bz)
 	hash := common.BytesToHash(txHash[:])
 	testkeeper.MustMockReceipt(t, k, ctx, hash, &types.Receipt{
-		TransactionIndex: 1,
-		From:             fromEvmAddr.Hex(),
-		TxHashHex:        hash.Hex(),
+		BlockNumber: MockHeight8,
+		From:        fromEvmAddr.Hex(),
+		TxHashHex:   hash.Hex(),
+		GasUsed:     54321,
 	})
-	receipt := testkeeper.WaitForReceipt(t, k, ctx, hash)
-	require.Equal(t, hash.Hex(), receipt.TxHashHex)
+	testkeeper.WaitForReceipt(t, k, ctx, hash)
 	resBlock := coretypes.ResultBlock{
 		BlockID: MockBlockID,
 		Block: &tmtypes.Block{
@@ -160,66 +159,10 @@ func TestEncodeWasmExecuteMsg(t *testing.T) {
 			},
 		},
 	}
-	res, err := evmrpc.EncodeTmBlock(func(i int64) sdk.Context { return ctx }, func(i int64) client.TxConfig { return TxConfig }, &resBlock, k, true, true, evmrpc.NewBlockCache(3000), &sync.Mutex{})
+	res, err := evmrpc.EncodeTmBlock(func(i int64) sdk.Context { return ctx }, func(i int64) client.TxConfig { return TxConfig }, &resBlock, k, true, evmrpc.NewBlockCache(3000), &sync.Mutex{})
 	require.Nil(t, err)
-	txs := res["transactions"].([]any)
-	require.Equal(t, 1, len(txs))
-	ti := uint64(0)
-	bh := common.HexToHash(MockBlockID.Hash.String())
-	to := common.Address(toSeiAddr)
-	require.Equal(t, &export.RPCTransaction{
-		BlockHash:        &bh,
-		BlockNumber:      (*hexutil.Big)(big.NewInt(MockHeight8)),
-		From:             fromEvmAddr,
-		To:               &to,
-		Input:            []byte{1, 2, 3},
-		Hash:             common.Hash(sha256.Sum256(bz)),
-		TransactionIndex: (*hexutil.Uint64)(&ti),
-		V:                nil,
-		R:                nil,
-		S:                nil,
-	}, txs[0].(*export.RPCTransaction))
-}
-
-// Wasm-execute txs contribute receipt.GasUsed to the block's gasUsed total.
-func TestEncodeWasmExecuteMsg_GasUsedFromReceipt(t *testing.T) {
-	k := &testkeeper.EVMTestApp.EvmKeeper
-	ctx := testkeeper.EVMTestApp.GetContextForDeliverTx(nil).WithBlockHeight(MockHeight8)
-	fromSeiAddr, fromEvmAddr := testkeeper.MockAddressPair()
-	toSeiAddr, _ := testkeeper.MockAddressPair()
-	b := TxConfig.NewTxBuilder()
-	b.SetMsgs(&wasmtypes.MsgExecuteContract{
-		Sender:   fromSeiAddr.String(),
-		Contract: toSeiAddr.String(),
-		Msg:      []byte{1, 2, 3},
-	})
-	tx := b.GetTx()
-	bz, _ := Encoder(tx)
-	txHash := sha256.Sum256(bz)
-	hash := common.BytesToHash(txHash[:])
-	testkeeper.MustMockReceipt(t, k, ctx, hash, &types.Receipt{
-		TransactionIndex: 1,
-		From:             fromEvmAddr.Hex(),
-		TxHashHex:        hash.Hex(),
-		GasUsed:          54321,
-	})
-	resBlock := coretypes.ResultBlock{
-		BlockID: MockBlockID,
-		Block: &tmtypes.Block{
-			Header: mockBlockHeader(MockHeight8),
-			Data: tmtypes.Data{
-				Txs: []tmtypes.Tx{bz},
-			},
-			LastCommit: &tmtypes.Commit{
-				Height: MockHeight8 - 1,
-			},
-		},
-	}
-	res, err := evmrpc.EncodeTmBlock(func(i int64) sdk.Context { return ctx }, func(i int64) client.TxConfig { return TxConfig }, &resBlock, k, true, true, evmrpc.NewBlockCache(3000), &sync.Mutex{})
-	require.Nil(t, err)
-	require.Equal(t, hexutil.Uint64(54321), res["gasUsed"])
-	txs := res["transactions"].([]any)
-	require.Equal(t, 1, len(txs))
+	require.Empty(t, res["transactions"].([]any))
+	require.Equal(t, hexutil.Uint64(0), res["gasUsed"])
 }
 
 func TestEVMLaunchHeightValidation(t *testing.T) {

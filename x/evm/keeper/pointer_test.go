@@ -10,9 +10,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/app"
 	testkeeper "github.com/sei-protocol/sei-chain/testutil/keeper"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/cw1155"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/cw20"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/cw721"
 	evmkeeper "github.com/sei-protocol/sei-chain/x/evm/keeper"
 )
 
@@ -354,54 +351,6 @@ func TestCWtoEVMPointers(t *testing.T) {
 			require.Error(t, handlers.cwSetter(ctx, evmAddress2, cwAddress2.String()), evmkeeper.ErrorPointerToPointerNotAllowed)
 		})
 	}
-}
-
-func TestGetAnyPointeeInfo(t *testing.T) {
-	k := &testkeeper.EVMTestApp.EvmKeeper
-	ctx := testkeeper.EVMTestApp.GetContextForDeliverTx([]byte{}).WithBlockTime(time.Now())
-	cwAddress, evmAddress := testkeeper.MockAddressPair()
-
-	// Test case 1: No pointers exist
-	addr, version, exists := k.GetAnyPointeeInfo(ctx, cwAddress.String())
-	require.Equal(t, common.Address{}, addr)
-	require.Equal(t, uint16(0), version)
-	require.False(t, exists)
-
-	// EVMTestApp is shared across tests, so each case writes to a discarded branch of its state.
-
-	// Test case 2: ERC20CW20 pointer exists
-	caseCtx, _ := ctx.CacheContext()
-	require.Nil(t, k.SetERC20CW20Pointer(caseCtx, cwAddress.String(), evmAddress))
-	addr, version, exists = k.GetAnyPointeeInfo(caseCtx, cwAddress.String())
-	require.Equal(t, evmAddress, addr)
-	require.Equal(t, cw20.CurrentVersion, version)
-	require.True(t, exists)
-
-	// Test case 3: ERC721CW721 pointer exists
-	caseCtx, _ = ctx.CacheContext()
-	require.Nil(t, k.SetERC721CW721Pointer(caseCtx, cwAddress.String(), evmAddress))
-	addr, version, exists = k.GetAnyPointeeInfo(caseCtx, cwAddress.String())
-	require.Equal(t, evmAddress, addr)
-	require.Equal(t, cw721.CurrentVersion, version)
-	require.True(t, exists)
-
-	// Test case 4: ERC1155CW1155 pointer exists
-	caseCtx, _ = ctx.CacheContext()
-	require.Nil(t, k.SetERC1155CW1155Pointer(caseCtx, cwAddress.String(), evmAddress))
-	addr, version, exists = k.GetAnyPointeeInfo(caseCtx, cwAddress.String())
-	require.Equal(t, evmAddress, addr)
-	require.Equal(t, cw1155.CurrentVersion, version)
-	require.True(t, exists)
-
-	// Test case 5: Multiple pointers exist - should return first match (ERC20CW20)
-	caseCtx, _ = ctx.CacheContext()
-	require.Nil(t, k.SetERC20CW20Pointer(caseCtx, cwAddress.String(), evmAddress))
-	require.Nil(t, k.SetERC721CW721Pointer(caseCtx, cwAddress.String(), evmAddress))
-	require.Nil(t, k.SetERC1155CW1155Pointer(caseCtx, cwAddress.String(), evmAddress))
-	addr, version, exists = k.GetAnyPointeeInfo(caseCtx, cwAddress.String())
-	require.Equal(t, evmAddress, addr)
-	require.Equal(t, cw20.CurrentVersion, version)
-	require.True(t, exists)
 }
 
 func TestPointerLookupsIgnoreUpgradeName(t *testing.T) {

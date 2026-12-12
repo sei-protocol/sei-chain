@@ -51,7 +51,7 @@ func TestTryFilterLogsRangeWithoutReceiptStore(t *testing.T) {
 
 func TestFilterTransactionsWithoutReceiptStore(t *testing.T) {
 	t.Parallel()
-	_, err := filterTransactions(&keeper.Keeper{}, nil, nil, nil, false, nil, nil)
+	_, err := filterTransactions(&keeper.Keeper{}, nil, nil, nil, nil, nil)
 	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
 }
 

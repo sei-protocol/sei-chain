@@ -130,10 +130,6 @@ async function waitForCondition(check, description, timeoutMs=30000, intervalMs=
     throw new Error(`timed out waiting for ${description} within ${timeoutMs}ms`)
 }
 
-async function getCosmosTx(provider, evmTxHash) {
-    return await provider.send("sei_getCosmosTx", [evmTxHash])
-}
-
 async function fundAddress(addr, amount="1000000000000000000000") {
     // Under Autobahn the receipt can be served before the block's state is
     // visible to admission, so a tx from addr sent right after the receipt
@@ -989,7 +985,6 @@ module.exports = {
     bankSend,
     evmSend,
     waitForReceipt,
-    getCosmosTx,
     isDocker,
     generateWallet,
     printClaimMsg,

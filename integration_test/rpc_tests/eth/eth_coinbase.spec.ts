@@ -8,16 +8,21 @@ import { claimPool } from "../utils/testUtils";
 import { isSeiDocker, seiAddressFromMnemonic, feeCollectorCosmosAddress } from "../utils/cosmosUtils";
 import { bankBalanceUsei } from "../utils/cosmosUtils";
 import { rawSei, rawGeth, expectJsonRpcError } from "../utils/chainUtils";
-import { WEI_PER_USEI, ZERO_ADDRESS } from "../utils/constants";
+import { ADDR_PRECOMPILE_ADDRESS, WEI_PER_USEI, ZERO_ADDRESS } from "../utils/constants";
 
 describe('eth_coinbase Tests', function () {
     this.timeout(120 * 1000);
 
     let seiProvider: ethers.JsonRpcProvider;
+    let addrPrecompile: ethers.Contract;
     let feeCollectorAddr: string;
 
     before(async () => {
         seiProvider = seiRpc();
+        addrPrecompile = new ethers.Contract(ADDR_PRECOMPILE_ADDRESS, [
+            'function getEvmAddr(string addr) view returns (address)',
+            'function getSeiAddr(address addr) view returns (string)',
+        ], seiProvider);
         const { adminMnemonic } = readRuntimeState().funded;
         const { prefix } = fromBech32(await seiAddressFromMnemonic(adminMnemonic));
         feeCollectorAddr = feeCollectorCosmosAddress(prefix);
@@ -41,14 +46,14 @@ describe('eth_coinbase Tests', function () {
     it('eth_coinbase equals the EVM-mapped address of the cosmos fee_collector module account', async () => {
         const coinbase = (await seiProvider.send('eth_coinbase', [])).toLowerCase();
 
-        const evmAddress: string = await seiProvider.send('sei_getEVMAddress', [feeCollectorAddr]);
+        const evmAddress: string = await addrPrecompile.getEvmAddr(feeCollectorAddr);
         expect(evmAddress.toLowerCase()).to.equal(coinbase);
     });
 
-    it('eth_coinbase round-trips: sei_getSeiAddress(coinbase) equals the derived fee_collector address', async () => {
+    it('eth_coinbase round-trips: getSeiAddr(coinbase) equals the derived fee_collector address', async () => {
         const coinbase = await seiProvider.send('eth_coinbase', []);
 
-        const seiAddress: string = await seiProvider.send('sei_getSeiAddress', [coinbase]);
+        const seiAddress: string = await addrPrecompile.getSeiAddr(coinbase);
         expect(seiAddress).to.equal(feeCollectorAddr);
     });
 

@@ -204,13 +204,3 @@ max_concurrent_simulation_calls = 0
 # Native debug tracers allowed in TraceConfig.Tracer. JavaScript tracer source is disabled.
 trace_allowed_tracers = ["callTracer", "prestateTracer", "flatCallTracer", "4byteTracer", "noopTracer", "muxTracer"]
 trace_allow_js_tracers = false
-
-# Legacy sei_* JSON-RPC (EVM HTTP only).
-# DEPRECATION: All sei_* methods are deprecated and scheduled for removal - no new integrations.
-# HTTP 200; gate errors: JSON-RPC error (data legacy_sei_deprecated). Success: unchanged body; optional header Sei-Legacy-RPC-Deprecation.
-# Same allowlist as docker/localnode (all remaining gated methods).
-enabled_legacy_sei_apis = [
-  "sei_getCosmosTx",
-  "sei_getEVMAddress",
-  "sei_getSeiAddress",
-]

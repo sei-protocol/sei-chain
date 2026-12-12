@@ -142,9 +142,7 @@ func (server msgServer) EVMTransaction(goCtx context.Context, msg *types.MsgEVMT
 		}
 
 		surplus = surplus.Add(extraSurplus)
-		bloom := ethtypes.Bloom{}
-		bloom.SetBytes(receipt.LogsBloom)
-		server.AppendToEvmTxDeferredInfo(ctx, bloom, tx.Hash(), surplus)
+		server.AppendToEvmTxDeferredInfo(ctx, tx.Hash(), surplus)
 
 		// GasUsed in serverRes is in EVM's gas unit, not Sei's gas unit.
 		// PriorityNormalizer is the coefficient that's used to adjust EVM
