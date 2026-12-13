@@ -65,30 +65,40 @@ var cwPointerPrefixes = [][]byte{
 	types.PointerCW20ERC20Prefix, types.PointerCW721ERC721Prefix, types.PointerCW1155ERC1155Prefix,
 }
 
-// DeleteCWPointers deletes every pointer to or from a CW20, CW721 or CW1155 contract, at every
-// version, and the code IDs the CW wrappers were instantiated from.
+// DeleteCWPointers deletes every pointer to or from a CW20, CW721 or CW1155 contract: their
+// registry entries at every version, every reverse registry entry that maps a pointer back to
+// one of their pointees, and the code IDs the CW wrappers were instantiated from.
 func (k *Keeper) DeleteCWPointers(ctx sdk.Context) {
-	for _, pointeePrefix := range cwPointerPrefixes {
-		k.deletePointers(ctx, pointeePrefix)
-	}
+	pointees := k.deleteCWRegistryEntries(ctx)
+	k.deleteReverseEntries(ctx, pointees)
 	k.PurgePrefix(ctx, types.PointerCWCodePrefix)
 }
 
-// deletePointers deletes every registry entry under pointeePrefix, and each reverse registry
-// entry that maps one of those pointers back to its pointee at the same version.
-func (k *Keeper) deletePointers(ctx sdk.Context, pointeePrefix []byte) {
+// deleteCWRegistryEntries deletes the registry entries of every pointer to or from a CW20,
+// CW721 or CW1155 contract, at every version, and returns the set of their pointees.
+func (k *Keeper) deleteCWRegistryEntries(ctx sdk.Context) map[string]bool {
+	pointees := map[string]bool{}
+	for _, pointeePrefix := range cwPointerPrefixes {
+		registry := prefix.NewStore(k.PrefixStore(ctx, types.PointerRegistryPrefix), pointeePrefix)
+		keys, _ := storeEntries(registry)
+		for _, key := range keys {
+			registry.Delete(key)
+			pointees[string(key[:len(key)-2])] = true
+		}
+	}
+	return pointees
+}
+
+// deleteReverseEntries deletes every reverse registry entry that maps a pointer back to one of
+// pointees, under any pointer address and at any version.
+func (k *Keeper) deleteReverseEntries(ctx sdk.Context, pointees map[string]bool) {
 	reverseRegistry := k.PrefixStore(ctx, types.PointerReverseRegistryPrefix)
-	registry := prefix.NewStore(k.PrefixStore(ctx, types.PointerRegistryPrefix), pointeePrefix)
-	keys, pointers := storeEntries(registry)
+	keys, values := storeEntries(reverseRegistry)
 	for i, key := range keys {
-		registry.Delete(key)
-		pointee, version := key[:len(key)-2], key[len(key)-2:]
-		// The reverse registry keys a pointer by its last 20 bytes, which for a CW wrapper are
-		// the tail of its bech32 address.
-		reverseKey := append(common.BytesToAddress(pointers[i]).Bytes(), version...)
-		// Another pointer registered under the same reverse key and version keeps its entry.
-		if bytes.Equal(reverseRegistry.Get(reverseKey), pointee) {
-			reverseRegistry.Delete(reverseKey)
+		// A reverse entry outlives the forward entry that named its pointer when the pointee
+		// was registered again at the same version, so entries are matched by pointee.
+		if pointees[string(values[i])] {
+			reverseRegistry.Delete(key)
 		}
 	}
 }

@@ -63,6 +63,7 @@ func TestV69OfflineUpgradeSource(t *testing.T) {
 		"v6.8 already stores the disabled message type URLs")
 	retained := seedV69OfflineAuthzGrant(t, testApp, ctx)
 	seedV69OfflinePointers(t, testApp, ctx)
+	seedV69OfflineReplacedPointers(t, testApp, ctx)
 	upgradeHeight := ctx.BlockHeight() + 2
 	require.NoError(t, testApp.UpgradeKeeper.ScheduleUpgrade(ctx, upgradetypes.Plan{
 		Name: v69OfflineUpgradeName, Height: upgradeHeight,
@@ -186,6 +187,29 @@ func seedV69OfflinePointers(t *testing.T, testApp *App, ctx sdk.Context) {
 	require.Equal(t, v69OfflineCW20WrapperCodeID, k.GetStoredPointerCodeID(ctx, evmtypes.PointerType_ERC20),
 		"v6.8 does not serve the CW20 wrapper code ID")
 	require.NoError(t, k.SetERC20NativePointer(ctx, v69OfflineNativeDenom, v69OfflineNativePointer))
+}
+
+// seedV69OfflineReplacedPointers gives the CW20 contract and the ERC20 contract that
+// seedV69OfflinePointers registered a new pointer and a new wrapper at the same version,
+// and requires v6.8 to keep the reverse entries of the ones they replace.
+func seedV69OfflineReplacedPointers(t *testing.T, testApp *App, ctx sdk.Context) {
+	t.Helper()
+	k := &testApp.EvmKeeper
+	store := ctx.KVStore(testApp.GetKey(evmtypes.StoreKey))
+
+	cwAddress := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0}, 32)).String()
+	replacedPointer, version, _ := k.GetERC20CW20Pointer(ctx, cwAddress)
+	require.NoError(t, k.SetERC20CW20Pointer(ctx, cwAddress, common.BytesToAddress([]byte{0x69, 0xc0, 0xff})))
+	replacedPointerReverseKey := append(evmtypes.PointerReverseRegistryKey(replacedPointer), artifactsutils.GetVersionBz(version)...)
+	require.Equal(t, []byte(cwAddress), store.Get(replacedPointerReverseKey),
+		"v6.8 removed the reverse entry of the CW20 pointer it replaced")
+
+	ercAddress := common.BytesToAddress([]byte{0x69, 0xe0, 0})
+	replacedWrapper, version, _ := k.GetCW20ERC20Pointer(ctx, ercAddress)
+	require.NoError(t, k.SetCW20ERC20Pointer(ctx, ercAddress, sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0xc1, 0xff}, 32)).String()))
+	replacedWrapperReverseKey := append(evmtypes.PointerReverseRegistryKey(common.BytesToAddress([]byte(replacedWrapper.String()))), artifactsutils.GetVersionBz(version)...)
+	require.Equal(t, ercAddress.Bytes(), store.Get(replacedWrapperReverseKey),
+		"v6.8 removed the reverse entry of the CW20 wrapper it replaced")
 }
 
 // requireV69OfflineUnupgradedHalt drives a copy of the pre-upgrade database

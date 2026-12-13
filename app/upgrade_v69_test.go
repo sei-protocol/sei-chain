@@ -286,9 +286,10 @@ func seedV68EVMForks(t *testing.T, a *processblock.App) {
 
 // seedV68CWPointers writes the registry entries the v6.8 keeper wrote for a CW20
 // pointer and a CW20 wrapper, each registered at versions 1 and 2, a CW721 pointer and
-// wrapper and a CW1155 pointer and wrapper, stores the wrappers' code IDs, and returns
-// the keys. Like every write through the harness context, it must happen before the
-// chain's first block.
+// wrapper and a CW1155 pointer and wrapper, and the reverse entries it kept for an
+// earlier CW20 pointer and wrapper, which registering the same contracts again at
+// version 1 replaced. It stores the wrappers' code IDs and returns the keys. Like every
+// write through the harness context, it must happen before the chain's first block.
 func seedV68CWPointers(t *testing.T, a *processblock.App) [][]byte {
 	t.Helper()
 	cw20 := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0x20}, 32)).String()
@@ -326,6 +327,19 @@ func seedV68CWPointers(t *testing.T, a *processblock.App) [][]byte {
 		store.Set(forward, pointer.pointer)
 		store.Set(reverse, pointer.pointee)
 		keys = append(keys, forward, reverse)
+	}
+	replacedCW20Pointer := common.HexToAddress("0x0000000000000000000000000000000000692019")
+	replacedCW20Wrapper := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0xc2, 0x01}, 32)).String()
+	for _, replaced := range []struct {
+		pointer []byte
+		pointee []byte
+	}{
+		{replacedCW20Pointer.Bytes(), []byte(cw20)},
+		{[]byte(replacedCW20Wrapper), erc20.Bytes()},
+	} {
+		reverse := append(evmtypes.PointerReverseRegistryKey(common.BytesToAddress(replaced.pointer)), artifactsutils.GetVersionBz(1)...)
+		store.Set(reverse, replaced.pointee)
+		keys = append(keys, reverse)
 	}
 	for _, wrapper := range []struct {
 		pointeePrefix []byte
@@ -471,8 +485,9 @@ func TestV69RetiresTheJSONPrecompile(t *testing.T) {
 
 // TestV69DeletesTheCWPointers applies v6.9 to an EVM store that holds pointers to and
 // from a CW20, a CW721 and a CW1155 contract next to a native pointer, and requires the
-// CW pointers' registry entries and the wrappers' code IDs to be gone and every other
-// entry, apart from the EVM fork activation times, to be unchanged.
+// CW pointers' registry entries, the reverse entries replaced CW20 pointers left behind
+// and the wrappers' code IDs to be gone, and every other entry, apart from the EVM fork
+// activation times, to be unchanged.
 func TestV69DeletesTheCWPointers(t *testing.T) {
 	a := newV69Chain(t)
 	cwPointerKeys := seedV68CWPointers(t, a)

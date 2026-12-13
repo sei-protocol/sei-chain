@@ -176,7 +176,8 @@ func requireV69OfflinePointers(t *testing.T, testApp *App) {
 }
 
 // requireV69OfflineCWPointersDeleted requires the EVM store to hold no registry
-// entry of a pointer to or from a CW20, CW721 or CW1155 contract, and no code ID
+// entry of a pointer to or from a CW20, CW721 or CW1155 contract, no reverse
+// registry entry that maps a pointer back to a CW or ERC contract, and no code ID
 // of a CW wrapper.
 func requireV69OfflineCWPointersDeleted(t *testing.T, ctx sdk.Context, testApp *App) {
 	t.Helper()
@@ -193,6 +194,23 @@ func requireV69OfflineCWPointersDeleted(t *testing.T, ctx sdk.Context, testApp *
 		left := iterator.Valid()
 		require.NoError(t, iterator.Close())
 		require.False(t, left, "v6.9 left an entry of a CW pointer under %x", prefix)
+	}
+	requireV69OfflineReverseRegistryNamesNoContract(t, store)
+}
+
+// requireV69OfflineReverseRegistryNamesNoContract requires no reverse registry entry
+// to map a pointer back to a CW contract, which it names by its bech32 address, or to
+// an ERC contract, which it names by 20 address bytes that do not form a denom.
+func requireV69OfflineReverseRegistryNamesNoContract(t *testing.T, store sdk.KVStore) {
+	t.Helper()
+	iterator := sdk.KVStorePrefixIterator(store, evmtypes.PointerReverseRegistryPrefix)
+	defer func() { require.NoError(t, iterator.Close()) }()
+	for ; iterator.Valid(); iterator.Next() {
+		pointee := iterator.Value()
+		_, err := sdk.AccAddressFromBech32(string(pointee))
+		require.Error(t, err, "v6.9 left reverse entry %x, which maps back to CW contract %s", iterator.Key(), pointee)
+		ercContract := len(pointee) == common.AddressLength && sdk.ValidateDenom(string(pointee)) != nil
+		require.False(t, ercContract, "v6.9 left reverse entry %x, which maps back to ERC contract %x", iterator.Key(), pointee)
 	}
 }
 
@@ -475,8 +493,8 @@ func signV69OfflineTx(t *testing.T, testApp *App, priv *secp256k1.PrivKey, msg s
 // testV69OfflineUpgradeTargetSnapshot applies v6.9 to a real pre-v6.9 node home
 // and requires the authz version-map entry to be removed, params to move to
 // consensus version 3, nothing else in the module version map to change, the
-// disabled message type URLs to be stored as an empty list, and no CW pointer to
-// remain in the registry.
+// disabled message type URLs to be stored as an empty list, and no entry of a CW
+// pointer to remain in the registry or the reverse registry.
 func testV69OfflineUpgradeTargetSnapshot(t *testing.T) {
 	home := requireOfflineUpgradeSnapshotHome(t)
 	t.Setenv("UPGRADE_VERSION_LIST", v69OfflineUpgradeName)

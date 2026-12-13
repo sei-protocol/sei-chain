@@ -18,9 +18,11 @@ import (
 
 // TestDeleteCWPointers registers pointers to a CW20, a CW721 and a CW1155 contract and CW
 // wrappers of an ERC20, an ERC721 and an ERC1155 contract, the CW20 ones at two versions, and
-// stores the wrappers' code IDs. Next to them sit a native pointer and a native pointer that
-// shares a CW pointer's address and version. Deleting the CW pointers must remove their
-// forward and reverse entries and the code IDs, and change nothing else in the EVM store.
+// stores the wrappers' code IDs. At version 1 the CW20 pointer and wrapper replace earlier ones,
+// whose reverse entries remain. Next to them sit a native pointer and a native pointer that
+// shares a CW pointer's address and version. Deleting the CW pointers must remove their forward
+// and reverse entries, the replaced pointers' reverse entries and the code IDs, and change
+// nothing else in the EVM store.
 func TestDeleteCWPointers(t *testing.T) {
 	k := &testkeeper.EVMTestApp.EvmKeeper
 	ctx, _ := testkeeper.EVMTestApp.GetContextForDeliverTx([]byte{}).CacheContext()
@@ -31,7 +33,11 @@ func TestDeleteCWPointers(t *testing.T) {
 	cw721Wrapper, erc721 := testkeeper.MockAddressPair()
 	cw1155Wrapper, erc1155 := testkeeper.MockAddressPair()
 	shared, sharedPointer := testkeeper.MockAddressPair()
-	var deleted [][]byte
+	_, replacedCW20Pointer := testkeeper.MockAddressPair()
+	replacedCW20Wrapper, _ := testkeeper.MockAddressPair()
+	_, replacedPointerReverse := setPointer(ctx, k, evmtypes.PointerERC20CW20Key(cw20.String()), []byte(cw20.String()), replacedCW20Pointer.Bytes(), 1)
+	_, replacedWrapperReverse := setPointer(ctx, k, evmtypes.PointerCW20ERC20Key(erc20), erc20.Bytes(), []byte(replacedCW20Wrapper.String()), 1)
+	deleted := [][]byte{replacedPointerReverse, replacedWrapperReverse}
 	for _, pointer := range []struct {
 		pointeeKey []byte
 		pointee    []byte
