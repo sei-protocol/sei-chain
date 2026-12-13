@@ -65,9 +65,11 @@ func TestValidatorSetFromExistingValidatorsRejectsExcessiveTotalPower(t *testing
 }
 
 func TestValidatorSetFromExistingValidatorsRejectsDuplicateAddress(t *testing.T) {
-	// The copy has the same address and the same proposer priority as the original.
+	// The second entry has the address of the first, another public key, and the same proposer priority.
 	val, _ := types.RandValidator(false, 10)
-	vals, err := types.ValidatorSetFromExistingValidators([]*types.Validator{val, val.Copy()})
+	dup, _ := types.RandValidator(false, 10)
+	dup.Address = val.Address
+	vals, err := types.ValidatorSetFromExistingValidators([]*types.Validator{val, dup})
 	require.ErrorIs(t, err, types.ErrDuplicateValidatorAddress)
 	require.Nil(t, vals)
 }
