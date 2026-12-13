@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"testing"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
 	"github.com/sei-protocol/sei-chain/sei-db/common/testutil"
+	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -1648,30 +1650,72 @@ func loadLatestError(t *testing.T, dir string, cfg config.StateCommitConfig) err
 }
 
 // TestComposite_PinnedFlatKVOnly_RefusesRollbackIntoMigrateCosmos rolls a store pinned to FlatKVOnly back
-// below MigrateCosmos completion. The rollback and every later pinned open must fail, and reopening
-// in Auto must recover the canonical state at the target and reproduce the rolled-back blocks.
+// below MigrateCosmos completion, with memIAVL kept and with memIAVL deleted. The rollback must fail
+// before any backend moves, so the pinned store reopens at its latest state. With memIAVL kept, a store
+// reopened in Auto must still roll back to the target and reproduce the rolled-back blocks.
 func TestComposite_PinnedFlatKVOnly_RefusesRollbackIntoMigrateCosmos(t *testing.T) {
+	for _, deleteMemIAVL := range []bool{false, true} {
+		t.Run(fmt.Sprintf("delete_memiavl=%v", deleteMemIAVL), func(t *testing.T) {
+			dir := t.TempDir()
+			workload := newMigrationWorkload(0xB0A7)
+			const batch = 8
+
+			cs := openAutoStore(t, dir, batch)
+			walkToMigrateCosmos(t, cs, workload)
+			target := commitRecorded(t, cs, workload.generateBlock(0, 2, 1, 0, 2))
+			rolledBack := commitUntilAtMigrationVersion(t, cs, workload, migration.Version2_FlatKVOnly, 800)
+			latest := cloneCommitInfo(cs.LastCommitInfo())
+			require.NoError(t, cs.Close())
+			if deleteMemIAVL {
+				require.NoError(t, os.RemoveAll(utils.GetCosmosSCStorePath(dir)))
+			}
+
+			pinned := pinnedConfig(types.FlatKVOnly)
+			cs = openAutoStoreWithConfig(t, dir, pinned, batch)
+			require.ErrorContains(t, cs.Rollback(target.info.Version), `persisted migration state is "migrate_cosmos"`)
+			require.Equal(t, latest.Version, cs.loadFlatKV().Version(), "a refused rollback must not move flatkv")
+			require.NoError(t, cs.Close())
+
+			cs = openAutoStoreWithConfig(t, dir, pinned, batch)
+			requireCommitInfoEqual(t, latest, cs.LastCommitInfo(), "pinned commit info after the refused rollback")
+			require.NoError(t, cs.Close())
+			if deleteMemIAVL {
+				return
+			}
+
+			cs = openAutoStore(t, dir, batch)
+			defer func() { _ = cs.Close() }()
+			require.NoError(t, cs.Rollback(target.info.Version))
+			require.Equal(t, types.MigrateCosmos, cs.loadWriteMode())
+			requireCommitInfoEqual(t, target.info, cs.LastCommitInfo(), "commit info after rolling back in Auto")
+			replayRecorded(t, cs, rolledBack, "replay after rolling back in Auto")
+		})
+	}
+}
+
+// TestComposite_PinnedFlatKVOnly_RollsBackAboveCompletion rolls a store pinned to FlatKVOnly, with memIAVL
+// deleted, back to the MigrateCosmos completion height, and requires it to reproduce the rolled-back blocks.
+func TestComposite_PinnedFlatKVOnly_RollsBackAboveCompletion(t *testing.T) {
 	dir := t.TempDir()
-	workload := newMigrationWorkload(0xB0A7)
+	workload := newMigrationWorkload(0xB0A9)
 	const batch = 8
 
 	cs := openAutoStore(t, dir, batch)
 	walkToMigrateCosmos(t, cs, workload)
-	target := commitRecorded(t, cs, workload.generateBlock(0, 2, 1, 0, 2))
-	rolledBack := commitUntilAtMigrationVersion(t, cs, workload, migration.Version2_FlatKVOnly, 800)
+	completion := commitUntilAtMigrationVersion(t, cs, workload, migration.Version2_FlatKVOnly, 800)
+	target := completion[len(completion)-1]
+	var rolledBack []recordedBlock
+	for i := 0; i < 3; i++ {
+		rolledBack = append(rolledBack, commitRecorded(t, cs, workload.generateBlock(0, 2, 1, 1, 1)))
+	}
 	require.NoError(t, cs.Close())
+	require.NoError(t, os.RemoveAll(utils.GetCosmosSCStorePath(dir)))
 
-	pinned := pinnedConfig(types.FlatKVOnly)
-	cs = openAutoStoreWithConfig(t, dir, pinned, batch)
-	require.ErrorContains(t, cs.Rollback(target.info.Version), `persisted migration state is "migrate_cosmos"`)
-	require.NoError(t, cs.Close())
-	require.ErrorContains(t, loadLatestError(t, dir, pinned), `persisted migration state is "migrate_cosmos"`)
-
-	cs = openAutoStore(t, dir, batch)
+	cs = openAutoStoreWithConfig(t, dir, pinnedConfig(types.FlatKVOnly), batch)
 	defer func() { _ = cs.Close() }()
-	require.Equal(t, types.MigrateCosmos, cs.loadWriteMode())
-	requireCommitInfoEqual(t, target.info, cs.LastCommitInfo(), "commit info after reopening in Auto")
-	replayRecorded(t, cs, rolledBack, "replay after reopening in Auto")
+	require.NoError(t, cs.Rollback(target.info.Version))
+	requireCommitInfoEqual(t, target.info, cs.LastCommitInfo(), "commit info after rolling back to completion")
+	replayRecorded(t, cs, rolledBack, "replay after rolling back to completion")
 }
 
 // TestComposite_PinnedSteadyStateModes_RefuseInFlightMigration opens a store whose EVM migration is in

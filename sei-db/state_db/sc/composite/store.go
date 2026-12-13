@@ -544,14 +544,24 @@ func (cs *CompositeCommitStore) resolveCurrentWriteMode(closeIdleFlatKV bool) er
 // A store whose history began in flatkv carries no migration metadata and
 // derives MemiavlOnly, so that state is accepted for any pin.
 func (cs *CompositeCommitStore) requirePinnedModeMatchesMigration() error {
-	pinned := cs.config.WriteMode
-	switch pinned {
+	return requirePinServesMigrationState(cs.config.WriteMode, cs.loadFlatKV())
+}
+
+// isMigrationCheckedPin reports whether a store pinned to mode must check the migration state
+// persisted in flatkv.
+func isMigrationCheckedPin(mode types.WriteMode) bool {
+	switch mode {
 	case types.EVMMigrated, types.FlatKVOnly, types.MigrateEVM, types.MigrateCosmos:
+		return true
 	default:
-		return nil
+		return false
 	}
-	flatKV := cs.loadFlatKV()
-	if flatKV == nil {
+}
+
+// requirePinServesMigrationState returns an error when a store pinned to pinned cannot serve the
+// migration state persisted in flatKV, under the rules described on requirePinnedModeMatchesMigration.
+func requirePinServesMigrationState(pinned types.WriteMode, flatKV *flatkv.CommitStore) error {
+	if !isMigrationCheckedPin(pinned) || flatKV == nil {
 		return nil
 	}
 	persisted, err := migration.DeriveWriteMode(flatKV)
@@ -1586,7 +1596,8 @@ func (cs *CompositeCommitStore) Rollback(targetVersion int64) error {
 }
 
 // requireRollbackReachable refuses a rollback before any backend moves when FlatKV cannot reconstruct
-// the target version from its retained history.
+// the target version from its retained history, or when the pinned write mode cannot serve the
+// migration state at the target version.
 func (cs *CompositeCommitStore) requireRollbackReachable(targetVersion int64) error {
 	if cs.loadFlatKV() == nil {
 		return nil
@@ -1594,6 +1605,23 @@ func (cs *CompositeCommitStore) requireRollbackReachable(targetVersion int64) er
 	if err := cs.loadFlatKV().CheckVersionReachable(targetVersion); err != nil {
 		return fmt.Errorf("flatkv cannot roll back to version %d: %w; use state sync instead",
 			targetVersion, err)
+	}
+	return cs.requirePinServesVersion(targetVersion)
+}
+
+// requirePinServesVersion returns an error when the configured write mode is a pin that cannot serve
+// the migration state flatkv holds at version.
+func (cs *CompositeCommitStore) requirePinServesVersion(version int64) error {
+	if !isMigrationCheckedPin(cs.config.WriteMode) {
+		return nil
+	}
+	view, err := cs.loadFlatKV().LoadVersionReadOnly(version)
+	if err != nil {
+		return fmt.Errorf("flatkv cannot load version %d to check the pinned write mode: %w", version, err)
+	}
+	defer func() { _ = view.Close() }()
+	if err := requirePinServesMigrationState(cs.config.WriteMode, view); err != nil {
+		return fmt.Errorf("cannot roll back to version %d: %w", version, err)
 	}
 	return nil
 }
