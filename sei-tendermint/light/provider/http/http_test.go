@@ -137,7 +137,8 @@ func (c *validatorPagesClient) Validators(_ context.Context, _ *int64, page, _ *
 }
 
 func TestLightBlockRejectsDuplicateValidatorAcrossPages(t *testing.T) {
-	// The copy sits on another page, not next to the original, and has another proposer priority.
+	// The copy sits on a later page, after another validator, and has another proposer priority,
+	// so a check that compares only adjacent entries or only equal priorities does not catch it.
 	val, _ := types.RandValidator(false, 10)
 	other, _ := types.RandValidator(false, 10)
 	dup := val.Copy()

@@ -65,7 +65,9 @@ func TestValidatorSetFromExistingValidatorsRejectsExcessiveTotalPower(t *testing
 }
 
 func TestValidatorSetFromExistingValidatorsRejectsDuplicateAddress(t *testing.T) {
-	// The second entry has the address of the first, another public key, and the same proposer priority.
+	// The second entry has the address of the first, another public key, and the same proposer
+	// priority. findPreviousProposer cannot order that pair, and a check keyed on the public key
+	// does not catch it.
 	val, _ := types.RandValidator(false, 10)
 	dup, _ := types.RandValidator(false, 10)
 	dup.Address = val.Address
