@@ -42,7 +42,8 @@ var ErrTotalVotingPowerOverflow = fmt.Errorf("total voting power of resulting va
 // ErrProposerNotInVals is returned if the proposer is not in the validator set.
 var ErrProposerNotInVals = errors.New("proposer not in validator set")
 
-// ErrDuplicateValidatorAddress is returned when two validators in a list have the same address.
+// ErrDuplicateValidatorAddress is returned by ValidatorSetFromExistingValidators when two
+// validators in its list have the same address.
 var ErrDuplicateValidatorAddress = errors.New("duplicate validator address")
 
 // ValidatorSet represent a set of *Validator at a given height.
