@@ -935,7 +935,9 @@ func ValidatorSetFromExistingValidators(valz []*Validator) (*ValidatorSet, error
 			return nil, fmt.Errorf("can't create validator set: %w", err)
 		}
 	}
-	// findPreviousProposer cannot order two entries with the same address and the same priority.
+	// The check runs after the loop above, which rejects a nil entry, and before
+	// findPreviousProposer, which cannot order two entries with the same address and the same
+	// priority. It rejects every repeated address, because a correct validator list never has one.
 	if err := validateUniqueAddresses(valz); err != nil {
 		return nil, fmt.Errorf("can't create validator set: %w", err)
 	}

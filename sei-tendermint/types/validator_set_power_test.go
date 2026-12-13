@@ -72,6 +72,13 @@ func TestValidatorSetFromExistingValidatorsRejectsDuplicateAddress(t *testing.T)
 	require.Nil(t, vals)
 }
 
+func TestValidatorSetFromExistingValidatorsRejectsNilEntry(t *testing.T) {
+	val, _ := types.RandValidator(false, 10)
+	vals, err := types.ValidatorSetFromExistingValidators([]*types.Validator{val, nil})
+	require.ErrorIs(t, err, types.ErrNilValidator)
+	require.Nil(t, vals)
+}
+
 func TestValidatorValidateBasicRejectsPowerAboveMax(t *testing.T) {
 	valSet, _ := types.RandValidatorSet(1, 1)
 	val := valSet.Validators[0]
