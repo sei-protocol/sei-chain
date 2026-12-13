@@ -64,6 +64,14 @@ func TestValidatorSetFromExistingValidatorsRejectsExcessiveTotalPower(t *testing
 	require.ErrorIs(t, err, types.ErrTotalVotingPowerOverflow)
 }
 
+func TestValidatorSetFromExistingValidatorsRejectsDuplicateAddress(t *testing.T) {
+	// The copy has the same address and the same proposer priority as the original.
+	val, _ := types.RandValidator(false, 10)
+	vals, err := types.ValidatorSetFromExistingValidators([]*types.Validator{val, val.Copy()})
+	require.ErrorIs(t, err, types.ErrDuplicateValidatorAddress)
+	require.Nil(t, vals)
+}
+
 func TestValidatorValidateBasicRejectsPowerAboveMax(t *testing.T) {
 	valSet, _ := types.RandValidatorSet(1, 1)
 	val := valSet.Validators[0]

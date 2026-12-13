@@ -42,6 +42,9 @@ var ErrTotalVotingPowerOverflow = fmt.Errorf("total voting power of resulting va
 // ErrProposerNotInVals is returned if the proposer is not in the validator set.
 var ErrProposerNotInVals = errors.New("proposer not in validator set")
 
+// ErrDuplicateValidatorAddress is returned when two validators in a list have the same address.
+var ErrDuplicateValidatorAddress = errors.New("duplicate validator address")
+
 // ValidatorSet represent a set of *Validator at a given height.
 //
 // The validators can be fetched by address or index.
@@ -931,6 +934,10 @@ func ValidatorSetFromExistingValidators(valz []*Validator) (*ValidatorSet, error
 			return nil, fmt.Errorf("can't create validator set: %w", err)
 		}
 	}
+	// findPreviousProposer cannot order two entries with the same address and the same priority.
+	if err := validateUniqueAddresses(valz); err != nil {
+		return nil, fmt.Errorf("can't create validator set: %w", err)
+	}
 
 	vals := &ValidatorSet{
 		Validators: valz,
@@ -941,6 +948,20 @@ func ValidatorSetFromExistingValidators(valz []*Validator) (*ValidatorSet, error
 	}
 	sort.Sort(ValidatorsByVotingPower(vals.Validators))
 	return vals, nil
+}
+
+// validateUniqueAddresses returns an error wrapping ErrDuplicateValidatorAddress when two
+// validators in vals have the same address.
+func validateUniqueAddresses(vals []*Validator) error {
+	seen := make(map[string]struct{}, len(vals))
+	for _, val := range vals {
+		addr := string(val.Address)
+		if _, ok := seen[addr]; ok {
+			return fmt.Errorf("%w: %X", ErrDuplicateValidatorAddress, val.Address)
+		}
+		seen[addr] = struct{}{}
+	}
+	return nil
 }
 
 //----------------------------------------
