@@ -157,9 +157,9 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 	prev := utils.Some(CommitQCAt(ep, keys))
 	next := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First + 1}
 	locked := BuildPrepareQC(keys, ProposalWithParent(ep, next, prev))
-	want, got := OtherTestChainID, TestChainID
+	committeeChain, msgChain := OtherTestChainID, TestChainID
 	// other is ep with a committee of another chain.
-	other := TestEpochOnChain(ep, want)
+	other := TestEpochOnChain(ep, committeeChain)
 
 	t.Run("LaneQC", func(t *testing.T) {
 		rng := utils.TestRng()
@@ -167,35 +167,35 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 		vote := NewLaneVote(ep.EpochIndex(), NewLaneBlock(TestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
 		qc := NewLaneQC([]*Signed[*LaneVote]{ForgedForTesting(keys[0].Sign(vote))})
 		RequireBadSig(t, qc.Verify(ep))
-		require.ErrorIs(t, qc.Verify(other), ErrWrongChainID{Got: got, Want: want})
+		require.ErrorIs(t, qc.Verify(other), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
 	t.Run("PrepareQC", func(t *testing.T) {
 		qc := NewPrepareQC([]*Signed[*PrepareVote]{ForgedForTesting(keys[0].Sign(NewPrepareVote(proposal)))})
 		RequireBadSig(t, qc.Verify(ep, none))
-		require.ErrorIs(t, qc.Verify(other, none), ErrWrongChainID{Got: got, Want: want})
+		require.ErrorIs(t, qc.Verify(other, none), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
 	t.Run("CommitQC", func(t *testing.T) {
 		vote := NewCommitVote(BuildPrepareQC(keys, proposal))
 		qc := NewCommitQC([]*Signed[*CommitVote]{ForgedForTesting(keys[0].Sign(vote))})
 		RequireBadSig(t, qc.Verify(ep, none))
-		require.ErrorIs(t, qc.Verify(other, none), ErrWrongChainID{Got: got, Want: want})
+		require.ErrorIs(t, qc.Verify(other, none), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
 	t.Run("AppQC", func(t *testing.T) {
 		rng := utils.TestRng()
 		vote := NewAppVote(NewAppProposal(TestChainID, view, GenAppHash(rng)))
 		qc := NewAppQC([]*Signed[*AppVote]{ForgedForTesting(keys[0].Sign(vote))})
 		RequireBadSig(t, qc.Verify(ep.Committee()))
-		require.ErrorIs(t, qc.Verify(other.Committee()), ErrWrongChainID{Got: got, Want: want})
+		require.ErrorIs(t, qc.Verify(other.Committee()), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
 	t.Run("TimeoutQC", func(t *testing.T) {
 		qc := NewTimeoutQC([]*FullTimeoutVote{forgedTimeoutVote(NewFullTimeoutVote(TestChainID, keys[0], view, utils.None[*PrepareQC]()))})
 		RequireBadSig(t, qc.Verify(ep, none))
-		require.ErrorIs(t, qc.Verify(other, none), ErrWrongChainID{Got: got, Want: want})
+		require.ErrorIs(t, qc.Verify(other, none), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
 	t.Run("FullTimeoutVote", func(t *testing.T) {
 		vote := forgedTimeoutVote(NewFullTimeoutVote(TestChainID, keys[0], next, utils.Some(locked)))
 		RequireBadSig(t, vote.Verify(ep))
-		require.ErrorIs(t, vote.Verify(other), ErrWrongChainID{Got: got, Want: want})
+		require.ErrorIs(t, vote.Verify(other), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
 	t.Run("FullProposal", func(t *testing.T) {
 		rng := utils.TestRng()
@@ -208,8 +208,8 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 		fp := utils.OrPanic1(NewProposal(TestChainID, leaderKey(ep.Committee(), keys, vs.View()), vs, vs.NextTimestamp(), oneBlockLaneQCMap(vs, keys)))
 		fp = &FullProposal{proposal: ForgedForTesting(fp.proposal), laneQCs: fp.laneQCs, timeoutQC: fp.timeoutQC}
 		RequireBadSig(t, fp.Verify(vs))
-		vs.Epoch = TestEpochOnChain(vs.Epoch, want)
-		require.ErrorIs(t, fp.Verify(vs), ErrWrongChainID{Got: got, Want: want})
+		vs.Epoch = TestEpochOnChain(vs.Epoch, committeeChain)
+		require.ErrorIs(t, fp.Verify(vs), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
 	t.Run("RoadBlock", func(t *testing.T) {
 		p, blocks := ProposalAtBlocks(ep, view, 1)
@@ -217,7 +217,7 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 		qc := NewFullCommitQC(NewCommitQC([]*Signed[*CommitVote]{ForgedForTesting(keys[0].Sign(vote))}), []*LaneBlockHeader{blocks[0].Header()})
 		block := NewRoadBlock(qc, blocks)
 		RequireBadSig(t, block.VerifyWithoutParent(ep))
-		require.ErrorIs(t, block.VerifyWithoutParent(other), ErrWrongChainID{Got: got, Want: want})
+		require.ErrorIs(t, block.VerifyWithoutParent(other), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
 }
 

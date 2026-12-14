@@ -183,13 +183,13 @@ func (m *RoadBlockHeader) NextTimestamp() time.Time { return m.Timestamp().Add(m
 
 // Verify checks the chain ID, epoch binding, road range, and lane-range validity.
 func (m *RoadBlockHeader) Verify(ep *Epoch) error {
-	if err := m.chainID.Verify(ep.Committee().ChainID()); err != nil {
+	c := ep.Committee()
+	if err := m.chainID.Verify(c.ChainID()); err != nil {
 		return fmt.Errorf("chain_id: %w", err)
 	}
 	if err := m.view(0).Verify(ep); err != nil {
 		return fmt.Errorf("view: %w", err)
 	}
-	c := ep.Committee()
 	for _, r := range m.laneRanges {
 		if got := r.Len(); got > ep.Params().LaneRangeCap() {
 			return fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", r.Lane(), got, ep.Params().LaneRangeCap())

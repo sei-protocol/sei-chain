@@ -70,7 +70,8 @@ type persistedInner struct {
 	TimeoutVote utils.Option[*types.FullTimeoutVote]
 }
 
-// Verify checks internal consistency and cryptographic signatures of persisted state.
+// Verify checks the internal consistency of persisted state, each message against spec.Epoch, and
+// the cryptographic signatures.
 // Returns error on corrupt state. Index is checked against spec by newInner first.
 // PrepareQC and TimeoutQC may be assembled from any committee replicas; CommitVote,
 // PrepareVote, and TimeoutVote must be this node's.
@@ -130,6 +131,8 @@ func (p *persistedInner) Verify(spec types.ConsensusSpec, self types.PublicKey) 
 	return nil
 }
 
+// verifyLocalVote checks that v is signed by self, that its message verifies against ep, and that
+// its signature verifies.
 func verifyLocalVote[M epochMsg](self types.PublicKey, v *types.Signed[M], ep *types.Epoch) error {
 	if v.Key() != self {
 		return fmt.Errorf("signed by %q, not this node", v.Key())
