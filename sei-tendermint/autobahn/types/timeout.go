@@ -156,6 +156,8 @@ func (m *TimeoutQC) LatestPrepareQC() utils.Option[*PrepareQC] {
 // since observing prior TimeoutQCs is not required in the pb.
 func (m *TimeoutQC) Verify(ep *Epoch, prev utils.Option[*CommitQC]) error {
 	view := m.View()
+	// The loop below checks each vote again. This check runs first, so that a QC of another epoch
+	// or chain returns that error and not the height error below.
 	if err := m.votes[0].Msg().Verify(ep); err != nil {
 		return err
 	}
