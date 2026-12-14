@@ -1,8 +1,6 @@
 package solo_test
 
 import (
-	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -22,7 +20,6 @@ import (
 	authsigning "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/signing"
 	authtx "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/tx"
 	authtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/types"
-	wasmkeeper "github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm/keeper"
 	testkeeper "github.com/sei-protocol/sei-chain/testutil/keeper"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
@@ -33,7 +30,7 @@ func TestExecute(t *testing.T) {
 	ctx := testkeeper.EVMTestApp.GetContextForDeliverTx(nil).WithChainID("sei-test").WithIsEVM(true)
 	txConfig := testkeeper.EVMTestApp.GetTxConfig()
 	a := pcommon.MustGetABI(solo.F, "abi.json")
-	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), wasmkeeper.NewDefaultPermissionKeeper(testkeeper.EVMTestApp.WasmKeeper), testkeeper.EVMTestApp.WasmKeeper, txConfig)
+	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), txConfig)
 	evm := vm.NewEVMWithCustomPrecompiles(vm.BlockContext{}, nil, &params.ChainConfig{}, vm.Config{}, nil)
 	_, _, err := p.Execute(ctx.WithEVMPrecompileCalledFromDelegateCall(true), &abi.Method{}, common.Address{}, common.Address{}, []interface{}{}, nil, false, evm, 0, nil)
 	require.Error(t, err, "cannot delegatecall claim")
@@ -53,7 +50,7 @@ func TestClaim(t *testing.T) {
 	txConfig := testkeeper.EVMTestApp.GetTxConfig()
 	a := pcommon.MustGetABI(solo.F, "abi.json")
 	method := a.Methods["claim"]
-	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), wasmkeeper.NewDefaultPermissionKeeper(testkeeper.EVMTestApp.WasmKeeper), testkeeper.EVMTestApp.WasmKeeper, txConfig)
+	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), txConfig)
 	claimeeKey := testkeeper.MockPrivateKey()
 	claimee, _ := testkeeper.PrivateKeyToAddresses(claimeeKey)
 	claimerKey := testkeeper.MockPrivateKey()
@@ -141,37 +138,13 @@ func TestClaim(t *testing.T) {
 	require.Error(t, err, "message for Claim must not be MsgClaimSpecific type")
 }
 
-func TestClaimSpecificCW20(t *testing.T) {
-	k := &testkeeper.EVMTestApp.EvmKeeper
-	origCtx := testkeeper.EVMTestApp.GetContextForDeliverTx(nil).WithChainID("sei-test").WithBlockTime(time.Now())
-	txConfig := testkeeper.EVMTestApp.GetTxConfig()
-	a := pcommon.MustGetABI(solo.F, "abi.json")
-	method := a.Methods["claimSpecific"]
-	wKeeper := wasmkeeper.NewDefaultPermissionKeeper(testkeeper.EVMTestApp.WasmKeeper)
-	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), wKeeper, testkeeper.EVMTestApp.WasmKeeper, txConfig)
-	claimeeKey := testkeeper.MockPrivateKey()
-	claimee, _ := testkeeper.PrivateKeyToAddresses(claimeeKey)
-	claimerKey := testkeeper.MockPrivateKey()
-	_, claimer := testkeeper.PrivateKeyToAddresses(claimerKey)
-	acc := authtypes.NewBaseAccount(claimee, claimeeKey.PubKey(), 10, 0)
-	k.AccountKeeper().SetAccount(origCtx, acc)
-	contractAddr := setupCW20Contract(origCtx, claimeeKey, *wKeeper)
-	ctx, _ := origCtx.CacheContext()
-	ctx = ctx.WithGasMeter(sdk.NewGasMeter(1000000, 1, 1))
-	_, remainingGas, err := p.ClaimSpecific(ctx, claimer, &method, []interface{}{signClaimMsg(t, evmtypes.NewMsgClaimSpecific(claimee, claimer, &evmtypes.Asset{AssetType: evmtypes.AssetType_TYPECW20, ContractAddress: contractAddr.String()}), claimee, claimer, acc, claimeeKey)}, false)
-	require.NoError(t, err)
-	require.Greater(t, remainingGas, uint64(800000))
-	require.Equal(t, sdk.ZeroInt(), queryCW20Balance(ctx, testkeeper.EVMTestApp.WasmKeeper, contractAddr, claimee))
-	require.Equal(t, sdk.NewInt(1000000000), queryCW20Balance(ctx, testkeeper.EVMTestApp.WasmKeeper, contractAddr, k.GetSeiAddressOrDefault(ctx, claimer)))
-}
-
 func TestClaimSpecificNative(t *testing.T) {
 	k := &testkeeper.EVMTestApp.EvmKeeper
 	origCtx := testkeeper.EVMTestApp.GetContextForDeliverTx(nil).WithChainID("sei-test").WithBlockTime(time.Now())
 	txConfig := testkeeper.EVMTestApp.GetTxConfig()
 	a := pcommon.MustGetABI(solo.F, "abi.json")
 	method := a.Methods["claimSpecific"]
-	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), nil, testkeeper.EVMTestApp.WasmKeeper, txConfig)
+	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), txConfig)
 	claimeeKey := testkeeper.MockPrivateKey()
 	claimee, _ := testkeeper.PrivateKeyToAddresses(claimeeKey)
 	claimerKey := testkeeper.MockPrivateKey()
@@ -188,6 +161,43 @@ func TestClaimSpecificNative(t *testing.T) {
 	require.Equal(t, sdk.ZeroInt(), k.BankKeeper().GetBalance(ctx, claimee, "foo").Amount)
 }
 
+// TestClaimSpecificRefusesNonNativeAssets claims a native asset followed by a CW20 asset, a
+// CW721 collection, a single CW721 token or an asset of unknown type, and requires each claim
+// to be refused with the native asset still held by the claimee.
+func TestClaimSpecificRefusesNonNativeAssets(t *testing.T) {
+	k := &testkeeper.EVMTestApp.EvmKeeper
+	origCtx := testkeeper.EVMTestApp.GetContextForDeliverTx(nil).WithChainID("sei-test")
+	txConfig := testkeeper.EVMTestApp.GetTxConfig()
+	a := pcommon.MustGetABI(solo.F, "abi.json")
+	method := a.Methods["claimSpecific"]
+	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), txConfig)
+	claimeeKey := testkeeper.MockPrivateKey()
+	claimee, _ := testkeeper.PrivateKeyToAddresses(claimeeKey)
+	claimerKey := testkeeper.MockPrivateKey()
+	_, claimer := testkeeper.PrivateKeyToAddresses(claimerKey)
+	acc := authtypes.NewBaseAccount(claimee, claimeeKey.PubKey(), 10, 0)
+	k.AccountKeeper().SetAccount(origCtx, acc)
+	require.NoError(t, k.BankKeeper().AddCoins(origCtx, claimee, sdk.NewCoins(sdk.NewCoin("foo", sdk.OneInt())), false))
+	contract, _ := testkeeper.MockAddressPair()
+	for name, asset := range map[string]*evmtypes.Asset{
+		"CW20":             {AssetType: evmtypes.AssetType_TYPECW20, ContractAddress: contract.String()},
+		"CW721 collection": {AssetType: evmtypes.AssetType_TYPECW721, ContractAddress: contract.String()},
+		"CW721 token":      {AssetType: evmtypes.AssetType_TYPECW721, ContractAddress: contract.String(), Denom: "1"},
+		"unknown":          {AssetType: evmtypes.AssetType_TYPEUNKNOWN, ContractAddress: contract.String()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, _ := origCtx.CacheContext()
+			ctx = ctx.WithGasMeter(sdk.NewGasMeter(1000000, 1, 1))
+			msg := evmtypes.NewMsgClaimSpecific(claimee, claimer, &evmtypes.Asset{AssetType: evmtypes.AssetType_TYPENATIVE, Denom: "foo"}, asset)
+			_, remainingGas, err := p.ClaimSpecific(ctx, claimer, &method, []interface{}{signClaimMsg(t, msg, claimee, claimer, acc, claimeeKey)}, false)
+			require.ErrorIs(t, err, solo.ErrCWClaimRetired)
+			require.Equal(t, uint64(0), remainingGas)
+			require.Equal(t, sdk.OneInt(), k.BankKeeper().GetBalance(ctx, claimee, "foo").Amount)
+			require.Equal(t, sdk.ZeroInt(), k.BankKeeper().GetBalance(ctx, k.GetSeiAddressOrDefault(ctx, claimer), "foo").Amount)
+		})
+	}
+}
+
 // TestClaimLegacyAminoJSON covers claim txs signed with
 // SIGN_MODE_LEGACY_AMINO_JSON — the only sign mode Ledger devices support. The
 // precompile does not pin a sign mode: verification dispatches on the mode
@@ -199,7 +209,7 @@ func TestClaimLegacyAminoJSON(t *testing.T) {
 	txConfig := testkeeper.EVMTestApp.GetTxConfig()
 	a := pcommon.MustGetABI(solo.F, "abi.json")
 	method := a.Methods["claim"]
-	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), wasmkeeper.NewDefaultPermissionKeeper(testkeeper.EVMTestApp.WasmKeeper), testkeeper.EVMTestApp.WasmKeeper, txConfig)
+	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), txConfig)
 	claimeeKey := testkeeper.MockPrivateKey()
 	claimee, _ := testkeeper.PrivateKeyToAddresses(claimeeKey)
 	claimerKey := testkeeper.MockPrivateKey()
@@ -282,42 +292,37 @@ func TestClaimLegacyAminoJSON(t *testing.T) {
 	require.ErrorContains(t, err, "does not support protobuf extension options")
 }
 
-// TestClaimSpecificLegacyAminoJSON claims a CW20 and a native asset with a single
-// amino-signed MsgClaimSpecific. This exercises the amino JSON encoding of the
-// repeated assets field, the asset_type enum, and the optional denom in one sign
-// doc — the parts of the message most likely to drift between client and chain
-// serialization.
+// TestClaimSpecificLegacyAminoJSON claims two native assets with a single amino-signed
+// MsgClaimSpecific, whose sign doc carries the repeated assets field, the asset_type enum and
+// each asset's denom.
 func TestClaimSpecificLegacyAminoJSON(t *testing.T) {
 	k := &testkeeper.EVMTestApp.EvmKeeper
 	origCtx := testkeeper.EVMTestApp.GetContextForDeliverTx(nil).WithChainID("sei-test").WithBlockTime(time.Now())
 	txConfig := testkeeper.EVMTestApp.GetTxConfig()
 	a := pcommon.MustGetABI(solo.F, "abi.json")
 	method := a.Methods["claimSpecific"]
-	wKeeper := wasmkeeper.NewDefaultPermissionKeeper(testkeeper.EVMTestApp.WasmKeeper)
-	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), wKeeper, testkeeper.EVMTestApp.WasmKeeper, txConfig)
+	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), txConfig)
 	claimeeKey := testkeeper.MockPrivateKey()
 	claimee, _ := testkeeper.PrivateKeyToAddresses(claimeeKey)
 	claimerKey := testkeeper.MockPrivateKey()
 	_, claimer := testkeeper.PrivateKeyToAddresses(claimerKey)
 	acc := authtypes.NewBaseAccount(claimee, claimeeKey.PubKey(), 10, 0)
 	k.AccountKeeper().SetAccount(origCtx, acc)
-	cw20Addr := setupCW20Contract(origCtx, claimeeKey, *wKeeper)
-	require.NoError(t, k.BankKeeper().AddCoins(origCtx, claimee, sdk.NewCoins(sdk.NewCoin("foo", sdk.OneInt())), false))
+	require.NoError(t, k.BankKeeper().AddCoins(origCtx, claimee, sdk.NewCoins(sdk.NewCoin("foo", sdk.OneInt()), sdk.NewCoin("bar", sdk.NewInt(2))), false))
 	aminoMode := signing.SignMode_SIGN_MODE_LEGACY_AMINO_JSON
 	msg := evmtypes.NewMsgClaimSpecific(claimee, claimer,
-		&evmtypes.Asset{AssetType: evmtypes.AssetType_TYPECW20, ContractAddress: cw20Addr.String()},
 		&evmtypes.Asset{AssetType: evmtypes.AssetType_TYPENATIVE, Denom: "foo"},
+		&evmtypes.Asset{AssetType: evmtypes.AssetType_TYPENATIVE, Denom: "bar"},
 	)
 	ctx, _ := origCtx.CacheContext()
-	ctx = ctx.WithGasMeter(sdk.NewGasMeter(5000000, 1, 1))
+	ctx = ctx.WithGasMeter(sdk.NewGasMeter(1000000, 1, 1))
 	_, _, err := p.ClaimSpecific(ctx, claimer, &method, []interface{}{signClaimMsgWithModes(t, msg, acc, claimeeKey, aminoMode, aminoMode, acc.GetSequence())}, false)
-	ctx = ctx.WithGasMeter(sdk.NewInfiniteGasMeterWithMultiplier(ctx))
 	require.NoError(t, err)
 	claimerSei := k.GetSeiAddressOrDefault(ctx, claimer)
-	require.Equal(t, sdk.ZeroInt(), queryCW20Balance(ctx, testkeeper.EVMTestApp.WasmKeeper, cw20Addr, claimee))
-	require.Equal(t, sdk.NewInt(1000000000), queryCW20Balance(ctx, testkeeper.EVMTestApp.WasmKeeper, cw20Addr, claimerSei))
 	require.Equal(t, sdk.OneInt(), k.BankKeeper().GetBalance(ctx, claimerSei, "foo").Amount)
+	require.Equal(t, sdk.NewInt(2), k.BankKeeper().GetBalance(ctx, claimerSei, "bar").Amount)
 	require.Equal(t, sdk.ZeroInt(), k.BankKeeper().GetBalance(ctx, claimee, "foo").Amount)
+	require.Equal(t, sdk.ZeroInt(), k.BankKeeper().GetBalance(ctx, claimee, "bar").Amount)
 }
 
 // TestClaimRefusesNewMultisig claims with a multisig's signature, which is refused while the
@@ -329,7 +334,7 @@ func TestClaimRefusesNewMultisig(t *testing.T) {
 	txConfig := testkeeper.EVMTestApp.GetTxConfig()
 	a := pcommon.MustGetABI(solo.F, "abi.json")
 	method := a.Methods["claim"]
-	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), wasmkeeper.NewDefaultPermissionKeeper(testkeeper.EVMTestApp.WasmKeeper), testkeeper.EVMTestApp.WasmKeeper, txConfig)
+	p := solo.NewExecutor(a, k, k.BankKeeper(), k.AccountKeeper(), txConfig)
 	_, claimer := testkeeper.MockAddressPair()
 	members := []cryptotypes.PrivKey{testkeeper.MockPrivateKey(), testkeeper.MockPrivateKey(), testkeeper.MockPrivateKey()}
 	memberPubKeys := make([]cryptotypes.PubKey, len(members))
@@ -503,33 +508,4 @@ func signMultisigClaimMsg(t *testing.T, msg sdk.Msg, acc authtypes.AccountI, mul
 	txbz, err := txConfig.TxEncoder()(tb.GetTx())
 	require.NoError(t, err)
 	return txbz
-}
-
-func setupCW20Contract(ctx sdk.Context, creatorKey cryptotypes.PrivKey, wKeeper wasmkeeper.PermissionedKeeper) sdk.AccAddress {
-	code, err := os.ReadFile("../../contracts/wasm/cw20_base.wasm")
-	if err != nil {
-		panic(err)
-	}
-	creator, _ := testkeeper.PrivateKeyToAddresses(creatorKey)
-	codeID, err := wKeeper.Create(ctx, creator, code, nil)
-	if err != nil {
-		panic(err)
-	}
-	contractAddr, _, err := wKeeper.Instantiate(ctx, codeID, creator, creator, []byte(fmt.Sprintf("{\"name\":\"test\",\"symbol\":\"test\",\"decimals\":6,\"initial_balances\":[{\"address\":\"%s\",\"amount\":\"1000000000\"}]}", creator.String())), "test", sdk.NewCoins())
-	if err != nil {
-		panic(err)
-	}
-	return contractAddr
-}
-
-func queryCW20Balance(ctx sdk.Context, wKeeper wasmkeeper.Keeper, contractAddr sdk.AccAddress, addr sdk.AccAddress) sdk.Int {
-	bz, err := wKeeper.QuerySmart(ctx, contractAddr, solo.CW20BalanceQueryPayload(addr))
-	if err != nil {
-		panic(bz)
-	}
-	res, err := solo.ParseCW20BalanceQueryResponse(bz)
-	if err != nil {
-		panic(bz)
-	}
-	return res
 }

@@ -94,6 +94,10 @@ import (
 // stored. The refusal is a binary constant. The cross-version test registers
 // a multisig on v6.8 and has it sign again on v6.9, where a second multisig,
 // funded on v6.8 but never used, is refused.
+//
+// The v6.9 binary also refuses a Solo claim that names any asset but a native
+// one, so CW20 and CW721 tokens can no longer be claimed. The refusal is a binary
+// constant, tested in precompiles/solo rather than here.
 
 const (
 	v69UpgradeName       = "v6.9"

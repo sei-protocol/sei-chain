@@ -8,10 +8,10 @@ import (
 )
 
 func TestAssetType(t *testing.T) {
-	asset := types.Asset{AssetType: types.AssetType_TYPECW20}
-	require.True(t, asset.IsCW20())
-	asset.AssetType = types.AssetType_TYPECW721
-	require.True(t, asset.IsCW721())
-	asset.AssetType = types.AssetType_TYPENATIVE
+	asset := types.Asset{AssetType: types.AssetType_TYPENATIVE}
 	require.True(t, asset.IsNative())
+	for _, assetType := range []types.AssetType{types.AssetType_TYPEUNKNOWN, types.AssetType_TYPECW20, types.AssetType_TYPECW721} {
+		asset.AssetType = assetType
+		require.False(t, asset.IsNative(), assetType.String())
+	}
 }
