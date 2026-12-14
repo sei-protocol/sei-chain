@@ -32,10 +32,12 @@ type GovUpgrades struct {
 // NewGovRegistry returns a registry running gov; the params precompile; the
 // upgrade precompile, with a handler for every upgrade name this build ships;
 // and staking, when stakingGenesis is set. Gov weighs votes by electorate, or,
-// with staking, by staking's bonded set once staking has bonded one. The first
-// block writes params, startingProposalID, evmOnlyGenesisEVMParams,
-// upgrades.Applied and stakingGenesis. Until then gov and params refuse calls,
-// and staking refuses to stage operations.
+// with staking, by staking's bonded set once staking has bonded one. The
+// chain's first block writes params, startingProposalID,
+// evmOnlyGenesisEVMParams, upgrades.Applied and stakingGenesis, and gov and
+// params refuse calls until it does. On a chain that began without staking,
+// the block that applies stakingStartUpgrade writes stakingGenesis. Staking
+// refuses to stage operations until stakingGenesis is written.
 func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis]) precompiles.Registry {
 	return newGovRegistry(params, startingProposalID, electorate, upgrades, stakingGenesis, upgradeHandlers())
 }
@@ -54,14 +56,16 @@ func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov
 			appliedUpgrades:    slices.Clone(upgrades.Applied),
 		},
 		chainparams.Address: paramsPrecompile{},
-		upgrade.Address:     upgrade.Precompile{Handlers: handlers, SkipHeights: slices.Clone(upgrades.SkipHeights)},
 	}
 	if staked {
-		contracts[staking.Address] = stakingPrecompile{
+		stakingContract := stakingPrecompile{
 			Precompile: staking.Precompile{Hooks: govStakingHooks{gov: govContract}},
 			genesis:    stakingGenesisState,
 		}
+		contracts[staking.Address] = stakingContract
+		handlers = withStakingStart(handlers, stakingContract)
 	}
+	contracts[upgrade.Address] = upgrade.Precompile{Handlers: handlers, SkipHeights: slices.Clone(upgrades.SkipHeights)}
 	return precompiles.NewStaticRegistry(contracts, registered(contracts, endBlockOrder)...).
 		WithBeginBlockers(registered(contracts, beginBlockOrder)...)
 }
@@ -152,7 +156,7 @@ func (g govPrecompile) writeUpgradeGenesis(state precompiles.State, height uint6
 }
 
 // stakingPrecompile is staking with the genesis it writes at the chain's first
-// BeginBlock.
+// BeginBlock, or in the block that applies stakingStartUpgrade.
 type stakingPrecompile struct {
 	staking.Precompile
 	genesis staking.Genesis
@@ -171,6 +175,17 @@ func (p stakingPrecompile) BeginBlock(block precompiles.BlockContext, state prec
 		return nil, nil
 	}
 	return nil, p.WriteGenesis(block, state, p.genesis)
+}
+
+// startAtUpgrade writes genesis at the start of block, which applies
+// stakingStartUpgrade, unless staking already has params.
+func (p stakingPrecompile) startAtUpgrade(block precompiles.BlockContext, state precompiles.State) error {
+	// A chain that began with staking wrote its genesis at its first block, and
+	// writing it again would fail the block.
+	if staking.HasParams(state) {
+		return nil
+	}
+	return p.WriteGenesis(block, state, p.genesis)
 }
 
 // paramsPrecompile is the params precompile, refusing calls until the first
