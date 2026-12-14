@@ -176,8 +176,8 @@ func (m *TimeoutQC) Verify(ep *Epoch, prev utils.Option[*CommitQC]) error {
 		if !c.HasReplica(v.Key()) {
 			return fmt.Errorf("%q is not a replica", v.Key())
 		}
-		if err := v.Msg().chainID.Verify(c.ChainID()); err != nil {
-			return fmt.Errorf("votes[%q].chain_id: %w", v.Key(), err)
+		if err := v.Msg().Verify(ep); err != nil {
+			return fmt.Errorf("votes[%q]: %w", v.Key(), err)
 		}
 		if err := v.VerifySig(); err != nil {
 			return err
