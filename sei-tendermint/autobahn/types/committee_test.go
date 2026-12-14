@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
@@ -324,22 +323,19 @@ func TestDeriveNext_StayLeaveRejoin(t *testing.T) {
 
 func TestCommitteeConv_RejectsZeroWeight(t *testing.T) {
 	rng := utils.TestRng()
-	lane := GenLaneID(rng)
-	_, err := CommitteeConv.Decode(&pb.Committee{Members: []*pb.EpochMember{{
-		LaneId: LaneIDConv.Encode(lane),
-		Weight: new(uint64(0)),
-	}}})
+	committee, _ := GenCommittee(rng, 3)
+	record := CommitteeConv.Encode(committee)
+	record.Members[1].Weight = new(uint64(0))
+	_, err := CommitteeConv.Decode(record)
 	require.Error(t, err)
 }
 
 func TestCommitteeConv_RejectsDuplicatePublicKey(t *testing.T) {
 	rng := utils.TestRng()
-	lane := GenLaneID(rng)
-	member := &pb.EpochMember{
-		LaneId: LaneIDConv.Encode(lane),
-		Weight: new(uint64(1)),
-	}
-	_, err := CommitteeConv.Decode(&pb.Committee{Members: []*pb.EpochMember{member, member}})
+	committee, _ := GenCommittee(rng, 3)
+	record := CommitteeConv.Encode(committee)
+	record.Members[1] = record.Members[0]
+	_, err := CommitteeConv.Decode(record)
 	require.Error(t, err)
 }
 
