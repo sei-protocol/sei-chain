@@ -113,10 +113,10 @@ func WriteAutobahn(state precompiles.State, a Autobahn) error {
 	if HasAutobahn(state) {
 		return errAutobahnWritten
 	}
-	v := a.values()
-	if err := autobahnSubspace.validate(v); err != nil {
+	if err := a.Validate(); err != nil {
 		return err
 	}
+	v := a.values()
 	s := newStore(state)
 	for _, p := range autobahnSubspace.params {
 		autobahnSubspace.set(s, p, v[p.key])
@@ -124,9 +124,14 @@ func WriteAutobahn(state precompiles.State, a Autobahn) error {
 	return nil
 }
 
-// checkAutobahn requires the params to pass Autobahn.Validate.
+// checkAutobahn requires the params to pass Autobahn.Validate and to keep epoch_length within
+// MaxAutobahnEpochLength. Only governance changes run it, so genesis may set a longer epoch.
 func checkAutobahn(v values) error {
-	return autobahnFrom(v).Validate()
+	a := autobahnFrom(v)
+	if a.EpochLength > MaxAutobahnEpochLength {
+		return fmt.Errorf("epoch_length %d exceeds max %d", a.EpochLength, MaxAutobahnEpochLength)
+	}
+	return a.Validate()
 }
 
 func autobahnFrom(v values) Autobahn {
@@ -158,12 +163,8 @@ func (a Autobahn) values() values {
 // MaxAutobahnEpochLength is the maximum epoch_length governance may set.
 const MaxAutobahnEpochLength uint64 = 1_080_000
 
-// Validate checks that a builds a valid *atypes.EpochParams within the
-// contract's governance bounds.
+// Validate checks that a builds a valid *atypes.EpochParams.
 func (a Autobahn) Validate() error {
-	if a.EpochLength > MaxAutobahnEpochLength {
-		return fmt.Errorf("epoch_length %d exceeds max %d", a.EpochLength, MaxAutobahnEpochLength)
-	}
 	_, err := a.ToEpochParams()
 	return err
 }

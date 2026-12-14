@@ -45,7 +45,6 @@ func TestWriteAutobahnRefusesOnceWritten(t *testing.T) {
 func TestWriteAutobahnRejectsInvalidParamsAndWritesNothing(t *testing.T) {
 	cases := map[string]func(a *Autobahn){
 		"epoch_length zero":        func(a *Autobahn) { a.EpochLength = 0 },
-		"epoch_length over max":    func(a *Autobahn) { a.EpochLength = MaxAutobahnEpochLength + 1 },
 		"view_timeout zero":        func(a *Autobahn) { a.ViewTimeout = 0 },
 		"road_interval zero":       func(a *Autobahn) { a.RoadInterval = 0 },
 		"road_interval >= view":    func(a *Autobahn) { a.RoadInterval = a.ViewTimeout },
@@ -66,6 +65,26 @@ func TestWriteAutobahnRejectsInvalidParamsAndWritesNothing(t *testing.T) {
 			require.False(t, HasAutobahn(state), "nothing is written")
 		})
 	}
+}
+
+func TestWriteAutobahnAcceptsEpochLengthAboveGovernanceCap(t *testing.T) {
+	state := newMemState()
+	genesis := testAutobahn
+	genesis.EpochLength = MaxAutobahnEpochLength + 1
+	require.NoError(t, WriteAutobahn(state, genesis))
+	require.Equal(t, genesis, ReadAutobahn(state))
+}
+
+func TestCheckAutobahnCapsEpochLength(t *testing.T) {
+	require.NoError(t, checkAutobahn(testAutobahn.values()))
+
+	atCap := testAutobahn
+	atCap.EpochLength = MaxAutobahnEpochLength
+	require.NoError(t, checkAutobahn(atCap.values()))
+
+	overCap := testAutobahn
+	overCap.EpochLength = MaxAutobahnEpochLength + 1
+	require.Error(t, checkAutobahn(overCap.values()))
 }
 
 func TestAutobahnRejectsDurationsOverInt64(t *testing.T) {
