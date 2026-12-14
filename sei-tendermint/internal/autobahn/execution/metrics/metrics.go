@@ -11,7 +11,12 @@ const MetricsSubsystem = "internal_autobahn_execution"
 type metrics struct {
 	// gas used by executed blocks
 	gasUsed prometheus.CounterIntVec
+	// 1 while execution is waiting for a binary upgrade, 0 otherwise
+	upgradeHalted prometheus.GaugeIntVec
 }
 
 // GasUsed counts the gas used by the blocks the executor commits.
 var GasUsed = Global.gasUsedAt()
+
+// UpgradeHalted is 1 while execution is waiting for a binary upgrade.
+var UpgradeHalted = Global.upgradeHaltedAt()

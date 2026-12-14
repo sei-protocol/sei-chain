@@ -217,11 +217,30 @@ func TestHaltForUpgradeReportsAFailedWrite(t *testing.T) {
 	// A file where the data directory belongs makes the write fail.
 	require.NoError(t, os.WriteFile(filepath.Join(home, "data"), nil, 0o600))
 	app := &evmOnlyApplication{upgradeInfoPath: utils.Some(upgradeInfoPath(home))}
-	needed := &upgrade.NeededError{Plan: upgrade.Plan{Name: "v7.0", Height: 9}, Block: 9}
+	needed := &upgrade.NeededError{Plan: upgrade.Plan{Name: "v7.0", Height: 9, Info: "release details"}, Block: 9}
 
-	err := app.haltForUpgrade(needed, needed)
+	var err error
+	line := captureStderr(t, func() { err = app.haltForUpgrade(needed, needed) })
+	require.Equal(t, "UPGRADE \"v7.0\" NEEDED at height: 9: release details\n", line)
 	require.ErrorIs(t, err, needed)
 	require.Contains(t, err.Error(), UpgradeInfoFileName)
+}
+
+// captureStderr returns what f writes to os.Stderr.
+func captureStderr(t *testing.T, f func()) string {
+	t.Helper()
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	require.NoError(t, err)
+	original := os.Stderr
+	os.Stderr = file
+	func() {
+		defer func() { os.Stderr = original }()
+		f()
+	}()
+	require.NoError(t, file.Close())
+	out, err := os.ReadFile(file.Name())
+	require.NoError(t, err)
+	return string(out)
 }
 
 func TestEVMOnlyApplicationTracesABlockBeforeAPlansHeight(t *testing.T) {

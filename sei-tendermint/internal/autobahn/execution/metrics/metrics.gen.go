@@ -12,6 +12,7 @@ var Global = newMetrics()
 func init() {
 	prometheus.MustRegister(
 		Global.gasUsed,
+		Global.upgradeHalted,
 	)
 }
 
@@ -23,9 +24,19 @@ func newMetrics() *metrics {
 			Name:      "gas_used",
 			Help:      "gas used by executed blocks",
 		}, nil),
+		upgradeHalted: tmprometheus.NewGaugeIntVec(prometheus.GaugeOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "upgrade_halted",
+			Help:      "1 while execution is waiting for a binary upgrade, 0 otherwise",
+		}, nil),
 	}
 }
 
 func (m *metrics) gasUsedAt() *tmprometheus.CounterInt {
 	return m.gasUsed.WithLabelValues()
+}
+
+func (m *metrics) upgradeHaltedAt() *tmprometheus.GaugeInt {
+	return m.upgradeHalted.WithLabelValues()
 }

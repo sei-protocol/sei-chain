@@ -3,6 +3,7 @@ package upgrade
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -21,6 +22,12 @@ type NeededError struct {
 
 func (e *NeededError) Error() string {
 	return fmt.Sprintf("UPGRADE \"%s\" NEEDED at height: %d: %s", e.Plan.Name, e.Plan.Height, e.Plan.Info)
+}
+
+// PrintHaltLine prints e's message to stderr as a line of its own, unescaped,
+// which is the form upgrade tooling matches.
+func (e *NeededError) PrintHaltLine() {
+	fmt.Fprintln(os.Stderr, e.Error())
 }
 
 // ErrBinaryUpdatedBeforeTrigger halts a binary that has the handler for a

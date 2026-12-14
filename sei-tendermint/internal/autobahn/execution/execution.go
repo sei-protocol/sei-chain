@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -61,8 +63,8 @@ func (e *Executor) ExecutedBlocks() utils.AtomicRecv[atypes.ExecutedBlocks] {
 }
 
 // Run initializes the app, then executes the durable blocks after its tip in
-// road order until ctx is canceled or a block fails. Up to MaxBlocksInFlight
-// blocks are in flight at once: one executing, and the rest being prepared.
+// road order with up to MaxBlocksInFlight blocks executing or in preparation.
+// A missing upgrade handler stops execution and holds Run until ctx is canceled.
 func (e *Executor) Run(ctx context.Context) error {
 	next, err := e.initApp(ctx)
 	if err != nil {
@@ -114,7 +116,24 @@ func (e *Executor) Run(ctx context.Context) error {
 	})
 	// The app's height, not the executed window's: a block in flight at a cancel finishes unpublished.
 	logger.Info("Execution stopped", "last_executed", e.cfg.App.LastBlockHeight())
+	if needed, ok := errors.AsType[*upgrade.NeededError](err); ok {
+		holdForUpgrade(ctx, needed)
+		return nil
+	}
 	return err
+}
+
+// holdForUpgrade sets UpgradeHalted and repeats needed's log entry and halt
+// line every minute until ctx is canceled.
+func holdForUpgrade(ctx context.Context, needed *upgrade.NeededError) {
+	metrics.UpgradeHalted.Set(1)
+	defer metrics.UpgradeHalted.Set(0)
+
+	// FinalizeBlock already emitted the initial upgrade signal.
+	for utils.Sleep(ctx, time.Minute) == nil {
+		logger.Error(needed.Error())
+		needed.PrintHaltLine()
+	}
 }
 
 // initApp brings the app to a state execution can extend: InitChain on a fresh

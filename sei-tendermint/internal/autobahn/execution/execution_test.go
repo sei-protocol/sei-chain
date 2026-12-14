@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -53,6 +56,7 @@ type recordingAppState struct {
 	entered int
 	// failFinalizeAt makes FinalizeBlock fail for the block of this height.
 	failFinalizeAt utils.Option[int64]
+	finalizeErr    error
 	// holdFinalizeAt makes FinalizeBlock for this height wait until another FinalizeBlock has started.
 	holdFinalizeAt utils.Option[int64]
 	// holdReturnAt makes FinalizeBlock for this height return only once the next block has finalized.
@@ -65,7 +69,7 @@ const testGasPerBlock = 7
 var errFinalizeFailed = errors.New("finalization failed")
 
 func newRecordingApp(events *eventLog, last int64) *recordingApp {
-	return &recordingApp{events: events, state: utils.NewWatch(&recordingAppState{last: last})}
+	return &recordingApp{events: events, state: utils.NewWatch(&recordingAppState{last: last, finalizeErr: errFinalizeFailed})}
 }
 
 func (a *recordingApp) EvmChainID() uint64 { return 1 }
@@ -112,7 +116,7 @@ func (a *recordingApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBloc
 		logEvent(a.events, "finalize %d", height)
 		state.finalized = append(state.finalized, req)
 		if fail, ok := state.failFinalizeAt.Get(); ok && fail == height {
-			return abevm.FinalizeBlockResp{}, errFinalizeFailed
+			return abevm.FinalizeBlockResp{}, state.finalizeErr
 		}
 		state.last = height
 		ctrl.Updated()
@@ -392,6 +396,43 @@ func TestRunCompletesTheBlockInFlightWhenCanceled(t *testing.T) {
 	require.Equal(t, env.road(0), app.finalized()[0].Height)
 }
 
+func TestRunHoldsForUpgradeUntilShutdown(t *testing.T) {
+	rng := utils.TestRng()
+	env := newTestEnv(t, rng, 3)
+	require.NoError(t, env.write(t.Context(), 0, 3, true))
+	synctest.Test(t, func(t *testing.T) {
+		app := newRecordingApp(env.events, int64(env.road(0)))
+		height := uint64(env.road(1))
+		needed := &upgrade.NeededError{Plan: upgrade.Plan{Name: "v7.0", Height: height}, Block: height}
+		for state := range app.state.Lock() {
+			state.failFinalizeAt = utils.Some(int64(height))
+			state.finalizeErr = needed
+		}
+		executor := env.executor(app)
+		var held, stopped dto.Metric
+		repeated := captureStderr(t, func() {
+			err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+				s.Spawn(func() error { return executor.Run(ctx) })
+				synctest.Wait()
+				defer s.Cancel(nil)
+				if err := metrics.UpgradeHalted.Write(&held); err != nil {
+					return err
+				}
+				time.Sleep(time.Minute + time.Second)
+				synctest.Wait()
+				return nil
+			})
+			require.NoError(t, err)
+		})
+		require.Equal(t, needed.Error()+"\n", repeated)
+		require.Equal(t, 1.0, held.GetGauge().GetValue())
+		require.NoError(t, metrics.UpgradeHalted.Write(&stopped))
+		require.Equal(t, 0.0, stopped.GetGauge().GetValue())
+		require.Equal(t, 1, len(app.finalized()))
+		require.Equal(t, env.road(0), executor.ExecutedBlocks().Load().Latest().Height)
+	})
+}
+
 func gasUsedTotal(t *testing.T) float64 {
 	t.Helper()
 	var m dto.Metric
@@ -496,4 +537,21 @@ func TestRunPublishesExecutedBlocksInRoadOrder(t *testing.T) {
 		require.Equal(t, env.road(i), block.Height)
 	}
 	require.Equal(t, env.road(3), executed.Latest().Height)
+}
+
+// captureStderr returns what f writes to os.Stderr.
+func captureStderr(t *testing.T, f func()) string {
+	t.Helper()
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	require.NoError(t, err)
+	original := os.Stderr
+	os.Stderr = file
+	func() {
+		defer func() { os.Stderr = original }()
+		f()
+	}()
+	require.NoError(t, file.Close())
+	out, err := os.ReadFile(file.Name())
+	require.NoError(t, err)
+	return string(out)
 }

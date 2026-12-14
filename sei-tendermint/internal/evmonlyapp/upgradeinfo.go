@@ -28,19 +28,18 @@ func upgradeInfoPath(homeDir string) string {
 	return filepath.Join(homeDir, "data", UpgradeInfoFileName)
 }
 
-// haltForUpgrade writes UpgradeInfoFileName for needed, when the app has a
-// path for it, then logs the halt and prints it to stderr. It returns err,
-// joined with the write's error when the write fails, in which case nothing is
-// printed.
+// haltForUpgrade writes UpgradeInfoFileName for needed when the app has a path
+// for it, then logs the halt and prints its halt line. It returns err, joined
+// with the write's error when the write fails.
 func (a *evmOnlyApplication) haltForUpgrade(needed *upgrade.NeededError, err error) error {
 	if path, ok := a.upgradeInfoPath.Get(); ok {
 		if writeErr := writeUpgradeInfo(path, needed); writeErr != nil {
-			return errors.Join(err, writeErr)
+			logger.Error("Failed to write upgrade info", "err", writeErr)
+			err = errors.Join(err, writeErr)
 		}
 	}
 	logger.Error(needed.Error())
-	// The raw line, unescaped, is what cosmovisor-style tooling matches.
-	fmt.Fprintln(os.Stderr, needed.Error())
+	needed.PrintHaltLine()
 	return err
 }
 
