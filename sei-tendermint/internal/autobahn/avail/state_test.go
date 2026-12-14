@@ -387,7 +387,7 @@ func TestRestoreInnerNextEpoch(t *testing.T) {
 		rng := utils.TestRng()
 		registry, _ := epoch.GenRegistry(rng, 3)
 		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
-		i, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), types.TestChainID, &loadedState{})
+		i, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), &loadedState{})
 		require.NoError(t, err)
 		require.Equal(t, registry.MustEpoch(0), i.applied())
 	})
@@ -397,7 +397,7 @@ func TestRestoreInnerNextEpoch(t *testing.T) {
 			registry, keys := epoch.GenRegistryThrough(rng, 3, 2)
 			last := registry.LastRoad(idx)
 			ds := newTestDataStateAtRoad(t, rng, registry, keys, last)
-			i, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), types.TestChainID, &loadedState{})
+			i, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), &loadedState{})
 			require.NoError(t, err)
 			spec := i.consensusSpec.Load()
 			cqc, ok := spec.CommitQC.Get()
@@ -1147,7 +1147,7 @@ func TestAdvanceRequiresAnchorAndSeal(t *testing.T) {
 	qc2 := types.BuildCommitQC(ep1, keys, utils.Some(qc1), nil)
 	qc3 := types.BuildCommitQC(ep1, keys, utils.Some(qc2), nil)
 	anchor := data.Anchor{Epochs: [2]*types.Epoch{ep0, ep1}}
-	i, err := newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{commitQCs: []*types.CommitQC{qc0, qc1, qc2, qc3}})
+	i, err := newInner(anchor, testGenesisTimestamp, &loadedState{commitQCs: []*types.CommitQC{qc0, qc1, qc2, qc3}})
 	require.NoError(t, err)
 	// Road 4 seals epoch 1, but the spec cannot advance to 5 while epoch 2 is missing.
 	require.Equal(t, ep1, i.applied())
@@ -1162,7 +1162,7 @@ func TestAdvanceRequiresAnchorAndSeal(t *testing.T) {
 	require.Equal(t, ep2, i.applied())
 	require.Equal(t, utils.Some(qc3), i.consensusSpec.Load().CommitQC)
 	// With the same anchor but no persisted qc3, the spec stays at road 4 in epoch 1.
-	beforeSeal, err := newInner(anchor, testGenesisTimestamp, types.TestChainID, &loadedState{})
+	beforeSeal, err := newInner(anchor, testGenesisTimestamp, &loadedState{})
 	require.NoError(t, err)
 	require.Equal(t, ep1, beforeSeal.applied())
 	require.Equal(t, utils.Some(qc2), beforeSeal.consensusSpec.Load().CommitQC)

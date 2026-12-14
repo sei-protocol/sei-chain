@@ -121,7 +121,7 @@ func NewState(cfg *Config, data *data.State) (_ *State, err error) {
 	if err != nil {
 		return nil, err
 	}
-	inner, err := newInner(data.Anchor().Load(), data.GenesisTimestamp(), data.ChainID(), loaded)
+	inner, err := newInner(data.Anchor().Load(), data.GenesisTimestamp(), loaded)
 	if err != nil {
 		_ = pers.close()
 		return nil, err

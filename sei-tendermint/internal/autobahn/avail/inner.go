@@ -74,8 +74,8 @@ type loadedState struct {
 	blocks    map[types.LaneID][]persist.LoadedBlock
 }
 
-// newInner restores WAL records of chainID under the anchor's epochs.
-func newInner(anchor data.Anchor, genesisTimestamp time.Time, chainID types.ChainID, loaded *loadedState) (*inner, error) {
+// newInner restores WAL records under the anchor's epochs.
+func newInner(anchor data.Anchor, genesisTimestamp time.Time, loaded *loadedState) (*inner, error) {
 	first := anchor.NextHeight()
 	epoch := anchor.EpochAt(first).OrPanic("anchor first road epoch")
 	roads := newQueue[types.RoadHeight, *road]()
@@ -106,7 +106,7 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, chainID types.Chai
 	}
 	i.nextCommitQCToPersist = i.roads.next
 	i.advance()
-	if err := i.restoreBlocks(chainID, loaded.blocks); err != nil {
+	if err := i.restoreBlocks(loaded.blocks); err != nil {
 		return nil, err
 	}
 	if qc, ok := i.persistedCommitQC().Get(); ok {
@@ -115,12 +115,17 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, chainID types.Chai
 	return i, nil
 }
 
-// restoreBlocks loads WAL proposals of chainID into lane queues. The anchor is persisted
+// restoreBlocks loads WAL proposals into lane queues. The anchor is persisted
 // first and blocks are written sequentially per lane, so gaps, parent-hash
 // mismatches indicate corruption or a bug. Capacity is enforced lazily across epochs.
-func (i *inner) restoreBlocks(chainID types.ChainID, blocks map[types.LaneID][]persist.LoadedBlock) error {
+func (i *inner) restoreBlocks(blocks map[types.LaneID][]persist.LoadedBlock) error {
 	for lane, ls := range i.lanes {
 		q := ls.blocks
+		// setAnchor keeps only the lanes of the anchor epochs, so one of them has lane.
+		ep := i.anchor.Epochs[0]
+		if !ep.Committee().HasLane(lane) {
+			ep = i.anchor.Epochs[1]
+		}
 		for _, b := range blocks[lane] {
 			if b.Height < q.next {
 				continue
@@ -129,7 +134,7 @@ func (i *inner) restoreBlocks(chainID types.ChainID, blocks map[types.LaneID][]p
 				return fmt.Errorf("lane %s: non-contiguous persisted blocks: expected %d, got %d", lane, q.next, b.Height)
 			}
 			// The node votes for a restored block, so a block of another chain must not load.
-			if err := b.Proposal.Msg().Block().Header().ChainID().Verify(chainID); err != nil {
+			if err := b.Proposal.Msg().Verify(ep); err != nil {
 				return fmt.Errorf("lane %s: persisted block %d: %w", lane, b.Height, err)
 			}
 			// We check the parent hash only for the blocks above the anchor, because:
