@@ -64,6 +64,25 @@ func TestValidatorSetFromExistingValidatorsRejectsExcessiveTotalPower(t *testing
 	require.ErrorIs(t, err, types.ErrTotalVotingPowerOverflow)
 }
 
+func TestValidatorSetFromExistingValidatorsRejectsDuplicateAddress(t *testing.T) {
+	// The second entry has the address of the first, another public key, and the same proposer
+	// priority. findPreviousProposer cannot order that pair, and a check keyed on the public key
+	// does not catch it.
+	val, _ := types.RandValidator(false, 10)
+	dup, _ := types.RandValidator(false, 10)
+	dup.Address = val.Address
+	vals, err := types.ValidatorSetFromExistingValidators([]*types.Validator{val, dup})
+	require.ErrorIs(t, err, types.ErrDuplicateValidatorAddress)
+	require.Nil(t, vals)
+}
+
+func TestValidatorSetFromExistingValidatorsRejectsNilEntry(t *testing.T) {
+	val, _ := types.RandValidator(false, 10)
+	vals, err := types.ValidatorSetFromExistingValidators([]*types.Validator{val, nil})
+	require.ErrorIs(t, err, types.ErrNilValidator)
+	require.Nil(t, vals)
+}
+
 func TestValidatorValidateBasicRejectsPowerAboveMax(t *testing.T) {
 	valSet, _ := types.RandValidatorSet(1, 1)
 	val := valSet.Validators[0]
