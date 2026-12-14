@@ -122,6 +122,13 @@ func TestDecodeRejectsMissingChainID(t *testing.T) {
 			_, err := ValidatorAddrAnnouncementConv.Unmarshal(protoutils.Marshal(p))
 			return err
 		}},
+		{"Committee", func(chainID *uint64) error {
+			committee, _ := GenCommittee(rng, 3)
+			p := CommitteeConv.Encode(committee)
+			p.ChainId = chainID
+			_, err := CommitteeConv.Unmarshal(protoutils.Marshal(p))
+			return err
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
