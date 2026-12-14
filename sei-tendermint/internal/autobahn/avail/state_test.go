@@ -752,6 +752,24 @@ func TestPushBlockRejectsWrongSigner(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestPushBlockRejectsAPayloadThatDoesNotMatchTheHeader(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds))
+
+	lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
+	block := types.NewLaneBlock(types.TestChainID, lane, 0, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
+	record := types.LaneBlockConv.Encode(block)
+	record.Payload = types.PayloadConv.Encode(types.GenPayload(rng))
+	replaced := utils.OrPanic1(types.LaneBlockConv.Decode(record))
+
+	require.Error(t, state.PushBlock(ctx, keys[0].Sign(types.NewLaneProposal(replaced))))
+	require.NoError(t, state.PushBlock(ctx, keys[0].Sign(types.NewLaneProposal(block))))
+}
+
 func TestNewStateRestoresLaneBehindCommit(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
