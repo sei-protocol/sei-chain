@@ -46,8 +46,7 @@ func (m *PrepareQC) Verify(ep *Epoch, parent utils.Option[*CommitQC]) error {
 }
 
 // verifyWithoutParent checks that the header of the PrepareQC is valid in ep and that a prepare
-// quorum of the committee of ep signed the PrepareQC. It does not check the previous
-// road block.
+// quorum of the committee of ep signed the PrepareQC. It does not check the previous road block.
 func (m *PrepareQC) verifyWithoutParent(ep *Epoch) error {
 	if err := m.vote.Msg().Verify(ep); err != nil {
 		return err

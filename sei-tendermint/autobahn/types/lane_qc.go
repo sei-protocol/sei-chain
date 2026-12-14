@@ -36,7 +36,7 @@ func (m *LaneQC) EpochIndex() EpochIndex { return m.vote.Msg().EpochIndex() }
 // Next is the number of the first block not known to be available.
 func (m *LaneQC) Next() LaneHeight { return m.Header().Next() }
 
-// Verify verifies the LaneQC against the epoch.
+// Verify verifies LaneQC against the epoch.
 func (m *LaneQC) Verify(epoch *Epoch) error {
 	if err := m.vote.Msg().Verify(epoch); err != nil {
 		return err

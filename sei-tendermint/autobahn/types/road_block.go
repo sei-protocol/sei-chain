@@ -248,9 +248,9 @@ func (b *RoadBlock) Verify(ep *Epoch, parent utils.Option[*CommitQC]) error {
 	return b.Header().verifyParent(ep, parent)
 }
 
-// VerifyWithoutParent checks the FullCommitQC of the RoadBlock against ep, and checks
-// that the lane blocks of the RoadBlock are the ones that the FullCommitQC finalizes, in header
-// order. It does not check that the RoadBlock follows the previous road block.
+// VerifyWithoutParent checks the FullCommitQC of the RoadBlock against ep without a parent, and
+// checks that the lane blocks of the RoadBlock are the ones that the FullCommitQC finalizes, in
+// header order. It does not check that the RoadBlock follows the previous road block.
 func (b *RoadBlock) VerifyWithoutParent(ep *Epoch) error {
 	if err := b.qc.verifyWithoutParent(ep); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)

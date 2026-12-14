@@ -53,8 +53,7 @@ func (m *CommitQC) Verify(ep *Epoch, parent utils.Option[*CommitQC]) error {
 }
 
 // verifyWithoutParent checks that the header of the CommitQC is valid in ep and that a commit
-// quorum of the committee of ep signed the CommitQC. It does not check the previous
-// road block.
+// quorum of the committee of ep signed the CommitQC. It does not check the previous road block.
 func (m *CommitQC) verifyWithoutParent(ep *Epoch) error {
 	if err := m.vote.Msg().Verify(ep); err != nil {
 		return err
