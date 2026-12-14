@@ -19,7 +19,7 @@ type streamPutWrite struct {
 	// The key written.
 	key uint64
 
-	// The data object written. Closed when the write finishes.
+	// The value written. Closed when the write finishes.
 	stream datalaketypes.DataLakeStream
 
 	// Receives the outcome.
