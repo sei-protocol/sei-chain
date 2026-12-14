@@ -15,7 +15,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
-	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -208,7 +207,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 
 	timer.SetPhase("gc")
 	gc, err := controller.NewStorageGarbageCollector(
-		ctx, cfg.PruningConfig, prunableStores(stateDB, receiptDB, blockStore, hashVault, dataLake))
+		ctx, cfg.PruningConfig, gigaPrunableStores(stateDB, receiptDB, blockStore, hashVault, dataLake))
 	if err != nil {
 		return nil, fmt.Errorf("start storage garbage collector: %w", err)
 	}
@@ -352,25 +351,31 @@ func closeOnFailure(
 	}
 }
 
-// prunableStores returns the stores that join the shared prune cycle. The state stores come from the
-// StateDB that owns them.
-func prunableStores(
+// gigaPrunableStores returns the stores the garbage collector prunes.
+func gigaPrunableStores(
 	stateDB *giga.StateDB,
 	// Nil when receipts are disabled.
 	receiptDB receiptdb.GigaReceiptStore,
 	blockStore *blockstore.Store,
 	hashVault vault.HashVault,
 	dataLake *datalake.GigaDataLake,
-) []controllertypes.PrunableStore {
-	stores := make([]controllertypes.PrunableStore, 0, 7)
-	stores = append(stores, stateDB.PrunableStores()...)
-	// The collector prunes in this order: the receipt store must precede the block store, so the block
-	// store's floor does not pass the receipt store's while the receipt store's prunes succeed.
-	if receiptDB != nil {
-		stores = append(stores, receiptDB)
+) controller.GigaPrunableStores {
+	stores := controller.GigaPrunableStores{
+		LiveStateStore:       stateDB.LiveStateDB(),
+		StateWAL:             stateDB.WAL(),
+		HistoricalStateStore: stateDB.HistoricalStateDB(),
+		ReceiptStore:         receiptDB,
+		BlockStore:           blockStore,
+		HashVault:            hashVault,
 	}
-	stores = append(stores, blockStore, hashVault)
-	return append(stores, dataLake.PrunableStores()...)
+	// A nil lake pointer must stay out of its interface field, which would otherwise be non-nil.
+	if lake := stateDB.StateChangesDataLake(); lake != nil {
+		stores.StateChangesDataLake = lake
+	}
+	if lake := dataLake.AppHashDataLake(); lake != nil {
+		stores.AppHashDataLake = lake
+	}
+	return stores
 }
 
 // BlockStore returns the block ledger consensus reads and writes.

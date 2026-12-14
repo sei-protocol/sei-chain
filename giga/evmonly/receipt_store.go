@@ -50,11 +50,6 @@ func NewMemoryReceiptStore() *MemoryReceiptStore {
 	}
 }
 
-// Name returns the store name used by storage lifecycle logs.
-func (*MemoryReceiptStore) Name() string {
-	return "ReceiptDB"
-}
-
 // LatestVersion returns the greatest block height recorded by the store.
 func (s *MemoryReceiptStore) LatestVersion() int64 {
 	return s.latestVersion.Load()
@@ -367,13 +362,8 @@ func (*MemoryReceiptStore) Close() error {
 	return nil
 }
 
-// ExternalPruning reports that retention is controlled by the shared collector.
-func (*MemoryReceiptStore) ExternalPruning() bool {
-	return true
-}
-
-// PruneHistory removes receipts strictly below blockNumber.
-func (s *MemoryReceiptStore) PruneHistory(blockNumber uint64) error {
+// SetPruningHeight removes receipts strictly below blockNumber.
+func (s *MemoryReceiptStore) SetPruningHeight(blockNumber uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.latestVersion.Load() <= 0 || blockNumber > uint64(s.latestVersion.Load()) { //nolint:gosec // latestVersion is positive.
@@ -399,11 +389,6 @@ func (s *MemoryReceiptStore) PruneHistory(blockNumber uint64) error {
 	if n, ok := tutils.SafeCast[int64](blockNumber); ok {
 		s.earliestVersion = max(s.earliestVersion, n)
 	}
-	return nil
-}
-
-// PruneSnapshots is a no-op because receipts have no snapshots.
-func (*MemoryReceiptStore) PruneSnapshots(uint64) error {
 	return nil
 }
 

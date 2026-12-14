@@ -6,13 +6,12 @@ import (
 	"slices"
 	"time"
 
-	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // StorageGarbageCollectorConfig configures a StorageGarbageCollector.
 //
-// With F = LatestBlock - RollbackWindow - W, where W is a store's lookback window (see LookbackWindowFor),
+// With F = LatestBlock - RollbackWindow - W, where W is a store's lookback window (its override when set),
 // storage garbage collection guarantees the following invariants for each store:
 //
 //  1. Garbage collection will not delete any data that is necessary to roll back to any block
@@ -67,12 +66,6 @@ func DefaultStorageGarbageCollectorConfig() *StorageGarbageCollectorConfig {
 	}
 }
 
-// LookbackWindowFor returns the lookback window of the store named store: its override when one is set,
-// LookbackWindow otherwise.
-func (c *StorageGarbageCollectorConfig) LookbackWindowFor(store string) int64 {
-	return c.lookbackWindowOverrides()[store].Or(c.LookbackWindow)
-}
-
 // Validate checks that required fields are set to usable values. Every lookback window must be >= 0, or
 // -1 for infinite retention.
 func (c *StorageGarbageCollectorConfig) Validate() error {
@@ -98,10 +91,10 @@ func (c *StorageGarbageCollectorConfig) Validate() error {
 // lookbackWindowOverrides maps each store that can take a lookback window override to its override.
 func (c *StorageGarbageCollectorConfig) lookbackWindowOverrides() map[string]utils.Option[int64] {
 	return map[string]utils.Option[int64]{
-		controllertypes.BlockDBStoreName:         c.BlockDBLookbackWindow,
-		controllertypes.ReceiptDBStoreName:       c.ReceiptDBLookbackWindow,
-		controllertypes.StateWALStoreName:        c.StateWALLookbackWindow,
-		controllertypes.HistoricalStateStoreName: c.HistoricalStateLookbackWindow,
-		controllertypes.AppHashVaultStoreName:    c.AppHashVaultLookbackWindow,
+		"BlockDB":              c.BlockDBLookbackWindow,
+		"ReceiptDB":            c.ReceiptDBLookbackWindow,
+		"StateWAL":             c.StateWALLookbackWindow,
+		"HistoricalStateStore": c.HistoricalStateLookbackWindow,
+		"AppHashVault":         c.AppHashVaultLookbackWindow,
 	}
 }

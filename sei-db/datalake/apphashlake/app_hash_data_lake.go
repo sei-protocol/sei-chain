@@ -99,23 +99,8 @@ func (l *AppHashDataLake) Close() error {
 	return nil
 }
 
-// Name returns the name of the app hashes data lake store.
-func (l *AppHashDataLake) Name() string {
-	return "AppHashDataLake"
-}
-
-// ExternalPruning returns true: the app hashes data lake store never prunes itself.
-func (l *AppHashDataLake) ExternalPruning() bool {
-	return true
-}
-
-// PruneHistory does nothing: the app hashes data lake store is never pruned.
-func (l *AppHashDataLake) PruneHistory(uint64) error {
-	return nil
-}
-
-// PruneSnapshots does nothing: the app hashes data lake store keeps no snapshots.
-func (l *AppHashDataLake) PruneSnapshots(uint64) error {
+// SetPruningHeight does nothing: the app hashes data lake store is never pruned.
+func (l *AppHashDataLake) SetPruningHeight(uint64) error {
 	return nil
 }
 

@@ -113,7 +113,7 @@ func TestReceiptBlockPresence(t *testing.T) {
 					store = openTestReceiptStore(t, backend, async, directory)
 					check()
 				}
-				require.NoError(t, store.PruneHistory(5001))
+				require.NoError(t, store.SetPruningHeight(5001))
 				present, err = store.GetBlockTxHashes(5000)
 				require.NoError(t, err)
 				require.False(t, present.IsPresent())

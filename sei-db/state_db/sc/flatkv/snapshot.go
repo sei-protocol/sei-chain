@@ -567,7 +567,7 @@ func publishSnapshot(
 // still needs as a base. memiavl's pruneSnapshots applies the same guard.
 //
 // Does nothing when externalPruning is set, which hands retention to the
-// StorageGarbageCollector and its by-block-height PruneSnapshots.
+// StorageGarbageCollector and its by-block-height SetPruningHeight.
 func pruneSnapshotsByCount(
 	ctx context.Context,
 	dir string,

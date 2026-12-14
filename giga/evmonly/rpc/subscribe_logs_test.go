@@ -155,7 +155,7 @@ func TestLogsSubscriptionRefusals(t *testing.T) {
 			require.NoError(t, err)
 			if tc.pruneTo > 0 {
 				first.Unsubscribe()
-				require.NoError(t, fx.store.PruneHistory(tc.pruneTo))
+				require.NoError(t, fx.store.SetPruningHeight(tc.pruneTo))
 			}
 			// An unsubscribe frees its slot asynchronously.
 			require.Eventually(t, func() bool {

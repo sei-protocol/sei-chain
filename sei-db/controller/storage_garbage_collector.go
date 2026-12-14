@@ -5,27 +5,41 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strings"
+	"slices"
 	"sync"
 	"time"
-
-	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 
 	"github.com/sei-protocol/seilog"
 
 	"github.com/sei-protocol/sei-chain/sei-db/config"
+	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 )
 
 var logger = seilog.NewLogger("db", "gc")
 
-// StorageGarbageCollector periodically prunes a set of PrunableStores which prune
-// old snapshots/checkpoints and history data based on RollbackWindow and LookbackWindow setting.
+// GigaPrunableStores are the stores of a Giga node whose rollback floors the StorageGarbageCollector
+// combines. Every store except the data lakes is also pruned. A nil store is one the node does not run.
+type GigaPrunableStores struct {
+	LiveStateStore       controllertypes.PrunableStore
+	StateWAL             controllertypes.PrunableStore
+	HistoricalStateStore controllertypes.PrunableStore
+	ReceiptStore         controllertypes.PrunableStore
+	BlockStore           controllertypes.PrunableStore
+	HashVault            controllertypes.PrunableStore
+	StateChangesDataLake controllertypes.PrunableStore
+	AppHashDataLake      controllertypes.PrunableStore
+}
+
+// StorageGarbageCollector periodically sets how far back each store of a Giga node may drop its
+// snapshots and history, based on the RollbackWindow and LookbackWindow settings.
 type StorageGarbageCollector struct {
 	config *config.StorageGarbageCollectorConfig
-	stores []controllertypes.PrunableStore
-	ctx    context.Context
-	stopCh chan struct{}
-	wg     sync.WaitGroup
+	stores GigaPrunableStores
+	// runnableStores holds the non-nil stores, which together set the rollback floor.
+	runnableStores []controllertypes.PrunableStore
+	ctx            context.Context
+	stopCh         chan struct{}
+	wg             sync.WaitGroup
 }
 
 // NewStorageGarbageCollector starts a collector that prunes stores every cfg.PruneInterval until
@@ -33,7 +47,7 @@ type StorageGarbageCollector struct {
 func NewStorageGarbageCollector(
 	ctx context.Context,
 	cfg *config.StorageGarbageCollectorConfig,
-	stores []controllertypes.PrunableStore,
+	stores GigaPrunableStores,
 ) (*StorageGarbageCollector, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("context is required")
@@ -43,10 +57,11 @@ func NewStorageGarbageCollector(
 	}
 
 	s := &StorageGarbageCollector{
-		config: cfg,
-		stores: stores,
-		ctx:    ctx,
-		stopCh: make(chan struct{}),
+		config:         cfg,
+		stores:         stores,
+		runnableStores: stores.runnableStores(),
+		ctx:            ctx,
+		stopCh:         make(chan struct{}),
 	}
 	s.wg.Add(1)
 	go s.run()
@@ -73,140 +88,68 @@ func (s *StorageGarbageCollector) run() {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
-			if err := prune(s.config, s.stores); err != nil {
+			if err := s.prune(); err != nil {
 				logger.Error("prune cycle failed", "err", err)
 			}
 		}
 	}
 }
 
-// prune runs one prune cycle. Each cycle:
-//
-//  1. every store reports GetRollbackFloor(RollbackWindow)
-//  2. snapshotCutLine = the minimum of those answers
-//  3. each store's historyCutLine = snapshotCutLine - LookbackWindowFor(store), or 0 when that window
-//     is -1
-//  4. every store reporting ExternalPruning gets PruneSnapshots(snapshotCutLine), then
-//     PruneHistory(its historyCutLine)
-func prune(cfg *config.StorageGarbageCollectorConfig, stores []controllertypes.PrunableStore) error {
-	if len(stores) == 0 {
+// runnableStores returns the non-nil stores.
+func (g GigaPrunableStores) runnableStores() []controllertypes.PrunableStore {
+	all := []controllertypes.PrunableStore{
+		g.LiveStateStore, g.StateWAL, g.HistoricalStateStore, g.ReceiptStore, g.BlockStore, g.HashVault,
+		g.StateChangesDataLake, g.AppHashDataLake,
+	}
+	return slices.DeleteFunc(all, func(store controllertypes.PrunableStore) bool { return store == nil })
+}
+
+// prune sets every store's pruning height. Each store deletes on its own schedule.
+func (s *StorageGarbageCollector) prune() error {
+	if len(s.runnableStores) == 0 {
 		return nil
 	}
-
-	// Answers are positional so duplicate Name() values cannot mis-attribute one.
-	decisions := make([]storeDecision, len(stores))
-	snapshotCutLine := uint64(math.MaxUint64)
-	for i, store := range stores {
-		decisions[i].externalPruning = store.ExternalPruning()
-		decisions[i].floor = store.GetRollbackFloor(cfg.RollbackWindow)
-		snapshotCutLine = min(snapshotCutLine, decisions[i].floor)
+	rollbackFloor := uint64(math.MaxUint64)
+	for _, store := range s.runnableStores {
+		rollbackFloor = min(rollbackFloor, store.GetRollbackFloor(s.config.RollbackWindow))
 	}
-	for i, store := range stores {
-		decisions[i].historyCutLine = getHistoryCutLine(snapshotCutLine, cfg.LookbackWindowFor(store.Name()))
-	}
+	recordMetrics(rollbackFloor)
 
-	logger.Info("pruning stores",
-		"rollbackWindow", cfg.RollbackWindow,
-		"lookbackWindow", cfg.LookbackWindow,
-		"snapshotCutLine", snapshotCutLine,
-		"historyCutLineByStore", describeHistoryCutLines(stores, decisions),
-		"decisionByStore", describeDecisions(stores, decisions),
+	cfg := s.config
+	defaultLookback := cfg.LookbackWindow
+	return errors.Join(
+		setPruningHeight("LiveStateStore", s.stores.LiveStateStore, rollbackFloor),
+		setPruningHeight("StateWAL", s.stores.StateWAL,
+			pruneHeight(rollbackFloor, cfg.StateWALLookbackWindow.Or(defaultLookback))),
+		setPruningHeight("HistoricalStateStore", s.stores.HistoricalStateStore,
+			pruneHeight(rollbackFloor, cfg.HistoricalStateLookbackWindow.Or(defaultLookback))),
+		// ReceiptDB precedes BlockDB: the EVM RPC serves a receipt only together with its block.
+		setPruningHeight("ReceiptDB", s.stores.ReceiptStore,
+			pruneHeight(rollbackFloor, cfg.ReceiptDBLookbackWindow.Or(defaultLookback))),
+		setPruningHeight("BlockDB", s.stores.BlockStore,
+			pruneHeight(rollbackFloor, cfg.BlockDBLookbackWindow.Or(defaultLookback))),
+		setPruningHeight("AppHashVault", s.stores.HashVault,
+			pruneHeight(rollbackFloor, cfg.AppHashVaultLookbackWindow.Or(defaultLookback))),
 	)
-	recordCycle(stores, decisions, snapshotCutLine)
-	return pruneStores(stores, decisions, snapshotCutLine)
 }
 
-// pruneStores issues the cycle's deletions one store at a time, in store order: snapshots below
-// snapshotHeight and each store's history below its own history cut line. A height of 0 is skipped,
-// and a store that prunes itself is left alone.
-func pruneStores(
-	stores []controllertypes.PrunableStore,
-	decisions []storeDecision,
-	snapshotHeight uint64,
-) error {
-	// No history cut line is above snapshotHeight, so at 0 there is nothing to delete.
-	if snapshotHeight == 0 {
+// setPruningHeight sets store's pruning height, doing nothing for a nil store or a height of 0.
+func setPruningHeight(name string, store controllertypes.PrunableStore, pruneHeight uint64) error {
+	if store == nil || pruneHeight == 0 {
 		return nil
 	}
-	var errs error
-	for i, store := range stores {
-		if !decisions[i].externalPruning {
-			continue
-		}
-		started := time.Now()
-		err := pruneStore(store, snapshotHeight, decisions[i].historyCutLine)
-		recordStorePrune(store, time.Since(started), err)
-		errs = errors.Join(errs, err)
+	logger.Info("setting pruning height", "store", name, "pruneHeight", pruneHeight)
+	if err := store.SetPruningHeight(pruneHeight); err != nil {
+		return fmt.Errorf("failed to set %s pruning height to %d: %w", name, pruneHeight, err)
 	}
-	return errs
+	return nil
 }
 
-// pruneStore removes one store's snapshots below snapshotHeight and its history below historyHeight,
-// skipping a height of 0. A failure to prune snapshots does not stop history from being pruned.
-func pruneStore(store controllertypes.PrunableStore, snapshotHeight uint64, historyHeight uint64) error {
-	var errs error
-	if snapshotHeight > 0 {
-		if err := store.PruneSnapshots(snapshotHeight); err != nil {
-			errs = errors.Join(errs, fmt.Errorf("failed to prune %s snapshots below %d: %w",
-				store.Name(), snapshotHeight, err))
-		}
-	}
-	if historyHeight > 0 {
-		if err := store.PruneHistory(historyHeight); err != nil {
-			errs = errors.Join(errs, fmt.Errorf("failed to prune %s history below %d: %w",
-				store.Name(), historyHeight, err))
-		}
-	}
-	return errs
-}
-
-// storeDecision records what one store answered and the history cut line the cycle gave it.
-type storeDecision struct {
-	floor           uint64
-	externalPruning bool
-	historyCutLine  uint64
-}
-
-// describeDecisions renders one "name=floor" entry per store, in store order, for the prune log. A
-// store that prunes itself is tagged selfPruned.
-func describeDecisions(stores []controllertypes.PrunableStore, decisions []storeDecision) string {
-	var sb strings.Builder
-	for i, store := range stores {
-		if i > 0 {
-			sb.WriteString(" ")
-		}
-		if decisions[i].externalPruning {
-			fmt.Fprintf(&sb, "%s=%d", store.Name(), decisions[i].floor)
-			continue
-		}
-		fmt.Fprintf(&sb, "%s=%d(selfPruned)", store.Name(), decisions[i].floor)
-	}
-	return sb.String()
-}
-
-// describeHistoryCutLines renders one "name=historyCutLine" entry per store, in store order, for the
-// prune log.
-func describeHistoryCutLines(stores []controllertypes.PrunableStore, decisions []storeDecision) string {
-	var sb strings.Builder
-	for i, store := range stores {
-		if i > 0 {
-			sb.WriteString(" ")
-		}
-		fmt.Fprintf(&sb, "%s=%d", store.Name(), decisions[i].historyCutLine)
-	}
-	return sb.String()
-}
-
-// getHistoryCutLine returns the height history may be pruned below: snapshotCutLine less
-// lookbackWindow. It returns 0 — keep everything — when lookbackWindow is -1 (infinite retention)
-// or when the window reaches below genesis.
-func getHistoryCutLine(snapshotCutLine uint64, lookbackWindow int64) uint64 {
-	if lookbackWindow < 0 {
-		return 0 // infinite retention
-	}
-	window := uint64(lookbackWindow)
-	if snapshotCutLine <= window {
+// pruneHeight returns rollbackFloor less lookbackWindow. It returns 0, keeping everything, when
+// lookbackWindow is -1 (infinite retention) or reaches below genesis.
+func pruneHeight(rollbackFloor uint64, lookbackWindow int64) uint64 {
+	if lookbackWindow < 0 || rollbackFloor <= uint64(lookbackWindow) {
 		return 0
 	}
-	return snapshotCutLine - window
+	return rollbackFloor - uint64(lookbackWindow)
 }

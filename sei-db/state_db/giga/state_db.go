@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
-
 	"github.com/sei-protocol/seilog"
 	"go.opentelemetry.io/otel"
 
@@ -248,16 +246,9 @@ func (s *StateDB) WAL() statewal.StateWAL { return s.wal }
 // CheckpointScheduler returns the schedule the live state DB takes its snapshot boundaries from.
 func (s *StateDB) CheckpointScheduler() *controller.CheckpointScheduler { return s.checkpointer }
 
-// PrunableStores returns the opened stores that can join a prune cycle.
-func (s *StateDB) PrunableStores() []controllertypes.PrunableStore {
-	stores := []controllertypes.PrunableStore{s.liveStateDB, s.wal}
-	if s.historicalStateDB != nil {
-		stores = append(stores, s.historicalStateDB)
-	}
-	if s.stateChangesDataLake != nil {
-		stores = append(stores, s.stateChangesDataLake)
-	}
-	return stores
+// StateChangesDataLake returns the state changes data lake, or nil when state changes are not stored.
+func (s *StateDB) StateChangesDataLake() *statelake.StateChangesDataLake {
+	return s.stateChangesDataLake
 }
 
 // CommitStateChanges writes a block's state changes to every store the StateDB owns, and submits them to the BUD

@@ -975,7 +975,7 @@ func (s *littReceiptStore) startPruning() {
 // Receipt bodies are released to litt's GC rather than deleted here (see gcFilter), and the read-time
 // floor keeps them invisible in the meantime.
 //
-// It is shared by both retention drivers, startPruning and the collector's PruneHistory. A cutoff
+// It is shared by both retention drivers, startPruning and the collector's SetPruningHeight. A cutoff
 // above this store's head is capped at the head rather than honored.
 func (s *littReceiptStore) pruneBlocksBelow(cutoff uint64) error {
 	head := s.latestVersion.Load()

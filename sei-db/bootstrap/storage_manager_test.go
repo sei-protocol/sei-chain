@@ -11,7 +11,7 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
-	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/controller"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
@@ -74,7 +74,6 @@ func TestOpenLoadsTheCommitStore(t *testing.T) {
 	manager, _ := openManager(t, nil)
 
 	require.Zero(t, manager.StateDB().LiveStateDB().Version(), "a fresh home is at genesis")
-	require.NotNil(t, manager.StateDB().LiveStateDB().Name(), "a loaded store answers as a prunable store")
 }
 
 // TestReceiptsDisabled pins that Enable is what decides whether the receipt store is opened at
@@ -154,14 +153,12 @@ func TestStateStoreDisabled(t *testing.T) {
 
 	require.NotNil(t, manager.StateDB().CheckpointScheduler(),
 		"SC still needs the schedule that replaces its own interval")
-	require.True(t, manager.StateDB().LiveStateDB().ExternalPruning())
+	require.True(t, manager.cfg.FlatKVConfig.ExternalPruning)
 
-	names := make([]string, 0, 5)
-	for _, store := range managerPrunableStores(manager) {
-		names = append(names, store.Name())
-	}
-	require.Equal(t, []string{"FlatKV", "StateWAL", "ReceiptDB", "BlockDB", "AppHashVault"}, names,
+	stores := managerGigaPrunableStores(manager)
+	require.Nil(t, stores.HistoricalStateStore,
 		"a store this node never opened must not be offered to the collector")
+	require.NotNil(t, stores.ReceiptStore)
 }
 
 // TestStateStoreDisabledNeedsNoEVMDirectory pins that the path SS would have opened under is not
@@ -285,65 +282,36 @@ func TestStateDBCommitsEVMChangesToSS(t *testing.T) {
 	require.Equal(t, uint64(1), view.GetNonce(gigatypes.Address{1}))
 }
 
-// TestEveryStoreJoinsThePruneCycle pins which stores the shared cut line covers.
+// TestEveryStoreJoinsThePruneCycle pins that the collector is handed every store a Giga node runs.
 //
-// The cut line is a minimum over the floors the collector is handed, so a store left out cannot hold
-// that line down to the height it can still restore to: a rollback inside the configured window can
-// find that store already pruned past the target. Every store a Giga node runs is in, which is why
-// prunableStores warns about any that is not.
+// The rollback floor is a minimum over the floors the collector asks for, so a store left out cannot hold it
+// down to the height it can still restore to: a rollback inside the configured window can find that store
+// already pruned past the target.
 func TestEveryStoreJoinsThePruneCycle(t *testing.T) {
 	manager, _ := openManager(t, nil)
 
-	require.True(t, manager.StateDB().LiveStateDB().ExternalPruning())
-	require.True(t, historicalStateDB(manager).ExternalPruning())
+	require.True(t, manager.cfg.FlatKVConfig.ExternalPruning)
+	require.True(t, manager.cfg.SSConfig.ExternalPruning)
+	require.True(t, manager.cfg.ReceiptDBConfig.ExternalPruning)
 
-	names := make([]string, 0, 6)
-	for _, store := range managerPrunableStores(manager) {
-		names = append(names, store.Name())
-	}
-	// The three state stores arrive as one group, from the StateDB that owns them. The collector prunes
-	// in this order, so the receipt store must precede the block store.
-	require.Equal(t, []string{"FlatKV", "StateWAL", "SS undo", "ReceiptDB", "BlockDB", "AppHashVault"}, names)
+	stores := managerGigaPrunableStores(manager)
+	require.Equal(t, manager.StateDB().LiveStateDB(), stores.LiveStateStore)
+	require.Equal(t, manager.StateDB().WAL(), stores.StateWAL)
+	require.Equal(t, historicalStateDB(manager), stores.HistoricalStateStore)
+	require.Equal(t, manager.ReceiptDB(), stores.ReceiptStore)
+	require.Equal(t, manager.BlockStore(), stores.BlockStore)
+	require.Equal(t, manager.appHashVault, stores.HashVault)
+	require.Nil(t, stores.StateChangesDataLake, "no data lake is configured")
+	require.Nil(t, stores.AppHashDataLake, "no data lake is configured")
 }
 
-// TestPrunableStoresOmitsDisabledReceipts pins that a store that was never opened is not offered
-// to the collector.
+// TestPrunableStoresOmitsDisabledReceipts pins that a store that was never opened is not offered to the collector.
 func TestPrunableStoresOmitsDisabledReceipts(t *testing.T) {
 	manager, _ := openManager(t, func(cfg *config.GigaStorageConfig) {
 		cfg.ReceiptDBConfig.Enable = false
 	})
 
-	var stores []controllertypes.PrunableStore
-	stores = append(stores, managerPrunableStores(manager)...)
-	for _, store := range stores {
-		require.NotEqual(t, "ReceiptDB", store.Name())
-	}
-}
-
-// TestLookbackWindowOverridesReachTheirStores pins that each override applies to the Giga store of that name, and
-// that the other stores keep LookbackWindow.
-func TestLookbackWindowOverridesReachTheirStores(t *testing.T) {
-	manager, cfg := openManager(t, func(cfg *config.GigaStorageConfig) {
-		cfg.PruningConfig.LookbackWindow = 1
-		cfg.PruningConfig.BlockDBLookbackWindow = utils.Some[int64](3)
-		cfg.PruningConfig.ReceiptDBLookbackWindow = utils.Some[int64](2)
-		cfg.PruningConfig.StateWALLookbackWindow = utils.Some[int64](4)
-		cfg.PruningConfig.HistoricalStateLookbackWindow = utils.Some[int64](5)
-		cfg.PruningConfig.AppHashVaultLookbackWindow = utils.Some[int64](6)
-	})
-
-	windows := make(map[string]int64)
-	for _, store := range managerPrunableStores(manager) {
-		windows[store.Name()] = cfg.PruningConfig.LookbackWindowFor(store.Name())
-	}
-	require.Equal(t, map[string]int64{
-		"FlatKV":       1,
-		"StateWAL":     4,
-		"SS undo":      5,
-		"ReceiptDB":    2,
-		"BlockDB":      3,
-		"AppHashVault": 6,
-	}, windows)
+	require.Nil(t, managerGigaPrunableStores(manager).ReceiptStore)
 }
 
 // TestBlockDataLakeWritesTheBlockStore pins the wiring: a manager given a data lake config writes each block its
@@ -400,6 +368,7 @@ func TestStateChangesDataLakeHoldsEveryCommittedBlock(t *testing.T) {
 	cfg.DataLakeConfig.StateChangeConfig = lakeConfig
 	manager, err = NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
+	require.Same(t, manager.StateDB().StateChangesDataLake(), managerGigaPrunableStores(manager).StateChangesDataLake)
 	commitBlock(t, manager, 4, evmBlock(4, 4))
 	awaitAppHashes(t, manager, 4)
 	require.NoError(t, manager.Close())
@@ -427,8 +396,7 @@ func TestAppHashDataLakeHoldsEveryAppHash(t *testing.T) {
 	cfg.DataLakeConfig.AppHashConfig = lakeConfig
 	manager, err = NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
-	stores := managerPrunableStores(manager)
-	require.Equal(t, "AppHashDataLake", stores[len(stores)-1].Name())
+	require.Same(t, manager.dataLake.AppHashDataLake(), managerGigaPrunableStores(manager).AppHashDataLake)
 	commitBlock(t, manager, 4, evmBlock(4, 4))
 	appHashes := publishedAppHashes(t, manager, 1, 4)
 	require.NoError(t, manager.Close())
@@ -453,7 +421,8 @@ func TestAppHashDataLakeEndsAtTheRecoveryTarget(t *testing.T) {
 
 	manager, err := NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
-	appHashDataLake := manager.dataLake.PrunableStores()[0].(*apphashlake.AppHashDataLake)
+	appHashDataLake := manager.dataLake.AppHashDataLake()
+	require.NotNil(t, appHashDataLake)
 	require.Equal(t, utils.Some(uint64(4)), appHashDataLake.Next())
 	commitBlock(t, manager, 4, evmBlock(4, 4))
 	appHashes := publishedAppHashes(t, manager, 1, 4)
@@ -487,10 +456,9 @@ func requireAppHashDataLake(
 	}
 }
 
-// managerPrunableStores returns the stores manager's prune cycle covers.
-func managerPrunableStores(manager *GigaStorageManager) []controllertypes.PrunableStore {
-	return prunableStores(
-		manager.stateDB, manager.receiptDB, manager.blockStore, manager.appHashVault, manager.dataLake)
+// managerGigaPrunableStores returns the stores manager's prune cycle covers.
+func managerGigaPrunableStores(manager *GigaStorageManager) controller.GigaPrunableStores {
+	return gigaPrunableStores(manager.stateDB, manager.receiptDB, manager.blockStore, manager.appHashVault, manager.dataLake)
 }
 
 // brokenBlockDBConfig returns a copy of cfg's block ledger config that New rejects,
