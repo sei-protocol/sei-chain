@@ -123,10 +123,7 @@ func (i *inner) insertAppProposal(appProposal *types.AppProposal) error {
 		return fmt.Errorf("AppProposal gap: got %d, want %d", n, i.nextAppProposal)
 	}
 	entry := i.blocks[n]
-	if err := appProposal.VerifyChainID(entry.epoch.Committee()); err != nil {
-		return fmt.Errorf("appProposal.VerifyChainID(): %w", err)
-	}
-	if err := appProposal.Verify(entry.qc.QC()); err != nil {
+	if err := appProposal.Verify(entry.epoch.Committee(), entry.qc.QC()); err != nil {
 		return fmt.Errorf("appProposal.Verify(): %w", err)
 	}
 	i.appProposals[n] = appProposal

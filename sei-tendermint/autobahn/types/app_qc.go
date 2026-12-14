@@ -32,7 +32,7 @@ func (m *AppQC) Proposal() *AppProposal { return m.vote.Msg().Proposal() }
 
 // Verify verifies the AppQC against the committee.
 func (m *AppQC) Verify(c *Committee) error {
-	if err := m.Proposal().VerifyChainID(c); err != nil {
+	if err := m.Proposal().verifyChainID(c); err != nil {
 		return err
 	}
 	return m.vote.verifyQC(c, c.AppQuorum(), m.sigs)

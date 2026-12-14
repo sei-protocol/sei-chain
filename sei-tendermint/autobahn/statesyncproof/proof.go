@@ -43,7 +43,7 @@ func (p *Proof) AppQC() *types.AppQC {
 // Verify returns an error unless the AppQC is for the road block, the road block verifies against
 // ep, and a quorum of the committee of ep signed the AppQC.
 func (p *Proof) Verify(ep *types.Epoch) error {
-	if err := p.appQC.Proposal().Verify(p.block.QC().QC()); err != nil {
+	if err := p.appQC.Proposal().VerifyView(p.block.QC().QC()); err != nil {
 		return fmt.Errorf("AppQC does not match road block: %w", err)
 	}
 	// A restoring node holds no road block before this one, so it has no parent to check against.
@@ -92,7 +92,7 @@ func Encode(block *types.RoadBlock, appQC *types.AppQC) ([]byte, error) {
 		return nil, fmt.Errorf("road block height %d does not match AppQC height %d",
 			block.QC().Height(), appQC.Proposal().Height())
 	}
-	if err := appQC.Proposal().Verify(block.QC().QC()); err != nil {
+	if err := appQC.Proposal().VerifyView(block.QC().QC()); err != nil {
 		return nil, fmt.Errorf("AppQC does not match road block: %w", err)
 	}
 	return frame(&pb.StateSyncProof{
@@ -144,7 +144,7 @@ func Decode(data []byte, wantHeight types.RoadHeight) (*Proof, error) {
 	if qc.Height() != appQC.Proposal().Height() {
 		return nil, fmt.Errorf("CommitQC height %d does not match AppQC height %d", qc.Height(), appQC.Proposal().Height())
 	}
-	if err := appQC.Proposal().Verify(qc.QC()); err != nil {
+	if err := appQC.Proposal().VerifyView(qc.QC()); err != nil {
 		return nil, fmt.Errorf("AppQC does not match CommitQC: %w", err)
 	}
 	if qc.Height() != wantHeight {

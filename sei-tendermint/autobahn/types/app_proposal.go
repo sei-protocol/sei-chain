@@ -40,8 +40,17 @@ func (m *AppProposal) AppHash() AppHash { return m.appHash }
 // EpochIndex returns the epoch this proposal belongs to.
 func (m *AppProposal) EpochIndex() EpochIndex { return m.epochIndex }
 
-// Verify checks that the AppProposal is for the height and epoch of qc.
-func (m *AppProposal) Verify(qc *CommitQC) error {
+// Verify checks the AppProposal against the chain ID of the committee c and against qc, the
+// CommitQC of its height.
+func (m *AppProposal) Verify(c *Committee, qc *CommitQC) error {
+	if err := m.verifyChainID(c); err != nil {
+		return err
+	}
+	return m.VerifyView(qc)
+}
+
+// VerifyView checks that the AppProposal is for the height and epoch of qc.
+func (m *AppProposal) VerifyView(qc *CommitQC) error {
 	if got, want := m.Height(), qc.Height(); got != want {
 		return fmt.Errorf("Height() = %v, want %v", got, want)
 	}
@@ -52,8 +61,8 @@ func (m *AppProposal) Verify(qc *CommitQC) error {
 	return nil
 }
 
-// VerifyChainID checks the chain ID of the AppProposal against the committee c.
-func (m *AppProposal) VerifyChainID(c *Committee) error {
+// verifyChainID checks the chain ID of the AppProposal against the committee c.
+func (m *AppProposal) verifyChainID(c *Committee) error {
 	if err := m.chainID.Verify(c.ChainID()); err != nil {
 		return fmt.Errorf("chain_id: %w", err)
 	}
