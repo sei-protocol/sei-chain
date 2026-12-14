@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"net/url"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 
@@ -52,6 +53,63 @@ type AutobahnValidator struct {
 	// validator_key as its consensus key. Required for every validator when
 	// evm_staking is set, and forbidden otherwise.
 	EVMStake utils.Option[EVMGenesisStake] `json:"evm_stake,omitzero"`
+}
+
+// EVMDistribution enables the EVM-only distribution precompile: each block's
+// base fees go to the DAO, and each epoch's tips and token release are paid to
+// the bonded set's validators and their delegators. It requires evm_staking.
+// The chain's first block writes it into state, before staking's genesis, so
+// later edits to it have no effect, and a chain that began without it never
+// starts distribution. A node refuses to start when distribution would refuse
+// its token release schedule.
+type EVMDistribution struct {
+	// DAOAddress receives the base fees, half of each epoch's tips, and what
+	// x/distribution would add to the community pool. Required.
+	DAOAddress common.Address `json:"dao_address"`
+	// WithdrawAddrEnabled lets delegators set a withdraw address. Absent ⇒ on,
+	// x/distribution's default.
+	WithdrawAddrEnabled utils.Option[bool] `json:"withdraw_addr_enabled,omitzero"`
+	// TokenReleaseSchedule is x/mint's token release schedule, minted from the
+	// chain's first block. Absent ⇒ nothing is minted.
+	TokenReleaseSchedule []EVMReleasePeriod `json:"token_release_schedule,omitempty"`
+}
+
+// EVMReleasePeriod releases Amount evenly from StartTime until EndTime. Times
+// are RFC 3339, and the amount is wei, written as a hex string like evm_alloc
+// balances.
+type EVMReleasePeriod struct {
+	StartTime time.Time    `json:"start_time"`
+	EndTime   time.Time    `json:"end_time"`
+	Amount    hexutil.U256 `json:"amount"`
+}
+
+// Params returns d's params.
+func (d EVMDistribution) Params() chainparams.Distribution {
+	return chainparams.Distribution{
+		WithdrawAddrEnabled: d.WithdrawAddrEnabled.Or(true),
+		DAOAddress:          d.DAOAddress,
+	}
+}
+
+// UnixNano returns p's start and end times in Unix nanoseconds, failing on a
+// time before 1970 or after 2262, which Unix nanoseconds cannot hold.
+func (p EVMReleasePeriod) UnixNano() (start, end uint64, err error) {
+	if start, err = unixNano(p.StartTime); err != nil {
+		return 0, 0, fmt.Errorf("start_time: %w", err)
+	}
+	if end, err = unixNano(p.EndTime); err != nil {
+		return 0, 0, fmt.Errorf("end_time: %w", err)
+	}
+	return start, end, nil
+}
+
+// unixNano returns t in Unix nanoseconds, failing when t is before 1970 or
+// past what an int64 of nanoseconds holds.
+func unixNano(t time.Time) (uint64, error) {
+	if t.Before(time.Unix(0, 0)) || t.After(time.Unix(0, math.MaxInt64)) {
+		return 0, fmt.Errorf("%s is outside 1970 to 2262", t.Format(time.RFC3339))
+	}
+	return uint64(t.UnixNano()), nil //nolint:gosec // checked non-negative
 }
 
 // EVMGenesisStake is a validator's stake when EVM-only staking starts, paid
@@ -258,6 +316,10 @@ type AutobahnFileConfig struct {
 	// validator's evm_stake. Like evm_governance, this section and every
 	// evm_stake must be identical on every node.
 	EVMStaking utils.Option[EVMStaking] `json:"evm_staking,omitzero"`
+	// EVMDistribution enables the EVM-only distribution precompile, which pays
+	// staking rewards. Like evm_staking, this section must be identical on
+	// every node.
+	EVMDistribution utils.Option[EVMDistribution] `json:"evm_distribution,omitzero"`
 	// EVMAlloc is each listed EVM account's balance, nonce, code and storage at
 	// the chain's initial height, and every other account starts empty. A node
 	// refuses to start without one, or with one that funds no account.
@@ -351,6 +413,9 @@ func (fc *AutobahnFileConfig) Validate() error {
 	if err := fc.validateEVMStaking(); err != nil {
 		return fmt.Errorf("evm_staking: %w", err)
 	}
+	if err := fc.validateEVMDistribution(); err != nil {
+		return fmt.Errorf("evm_distribution: %w", err)
+	}
 	return nil
 }
 
@@ -422,6 +487,28 @@ func (fc *AutobahnFileConfig) validateEVMStaking() error {
 		}
 		if err := stake.validate(); err != nil {
 			return fmt.Errorf("validator %s evm_stake: %w", v.ValidatorKey, err)
+		}
+	}
+	return nil
+}
+
+// validateEVMDistribution checks that evm_distribution comes with evm_staking
+// and valid params, and that every release period's times are in Unix
+// nanoseconds' range.
+func (fc *AutobahnFileConfig) validateEVMDistribution() error {
+	distributionConfig, enabled := fc.EVMDistribution.Get()
+	if !enabled {
+		return nil
+	}
+	if !fc.EVMStaking.IsPresent() {
+		return errors.New("needs evm_staking")
+	}
+	if err := distributionConfig.Params().Validate(); err != nil {
+		return err
+	}
+	for i, p := range distributionConfig.TokenReleaseSchedule {
+		if _, _, err := p.UnixNano(); err != nil {
+			return fmt.Errorf("token_release_schedule[%d]: %w", i, err)
 		}
 	}
 	return nil

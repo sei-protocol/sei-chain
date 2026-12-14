@@ -15,6 +15,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/distribution"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
@@ -269,6 +270,7 @@ func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeig
 // With evm_staking it also runs staking from that genesis, and gov weighs votes
 // by staking's bonded set once staking bonds one. Until then, and without
 // evm_staking, each validator's evm_voter votes at that validator's power.
+// With evm_distribution as well, it runs distribution from that genesis.
 func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, skipUpgradeHeights []uint64) (utils.Option[precompiles.Registry], error) {
 	governance, ok := fc.EVMGovernance.Get()
 	if !ok {
@@ -286,10 +288,44 @@ func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.Co
 	if err != nil {
 		return utils.None[precompiles.Registry](), err
 	}
+	distributionGenesis, err := evmOnlyDistributionGenesis(fc)
+	if err != nil {
+		return utils.None[precompiles.Registry](), err
+	}
 	return utils.Some(evmonlyapp.NewGovRegistry(params, governance.StartingProposalID, electorate, evmonlyapp.GovUpgrades{
 		Applied:     governance.AppliedUpgrades,
 		SkipHeights: skipUpgradeHeights,
-	}, stakingGenesis)), nil
+	}, stakingGenesis, distributionGenesis)), nil
+}
+
+// evmOnlyDistributionGenesis returns the distribution genesis evm_distribution
+// describes, or None when evm_distribution is absent. It fails when
+// evm_staking is absent, or when distribution's Genesis.Validate refuses that
+// genesis.
+func evmOnlyDistributionGenesis(fc *config.AutobahnFileConfig) (utils.Option[distribution.Genesis], error) {
+	distributionConfig, ok := fc.EVMDistribution.Get()
+	if !ok {
+		return utils.None[distribution.Genesis](), nil
+	}
+	if !fc.EVMStaking.IsPresent() {
+		return utils.None[distribution.Genesis](), errors.New("evm_distribution needs evm_staking")
+	}
+	genesis := distribution.Genesis{Params: distributionConfig.Params()}
+	for i, p := range distributionConfig.TokenReleaseSchedule {
+		start, end, err := p.UnixNano()
+		if err != nil {
+			return utils.None[distribution.Genesis](), fmt.Errorf("token_release_schedule[%d]: %w", i, err)
+		}
+		genesis.ReleaseSchedule = append(genesis.ReleaseSchedule, distribution.ReleasePeriod{
+			StartTime: start,
+			EndTime:   end,
+			Amount:    (*uint256.Int)(&p.Amount).ToBig(),
+		})
+	}
+	if err := genesis.Validate(); err != nil {
+		return utils.None[distribution.Genesis](), err
+	}
+	return utils.Some(genesis), nil
 }
 
 // evmOnlyStakingGenesis returns the staking genesis evm_staking describes, with

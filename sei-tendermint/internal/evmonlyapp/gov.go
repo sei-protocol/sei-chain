@@ -7,6 +7,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/distribution"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
@@ -31,18 +32,22 @@ type GovUpgrades struct {
 
 // NewGovRegistry returns a registry running gov; the params precompile; the
 // upgrade precompile, with a handler for every upgrade name this build ships;
-// and staking, when stakingGenesis is set. Gov weighs votes by electorate, or,
+// staking, when stakingGenesis is set; and distribution, when stakingGenesis
+// and distributionGenesis are both set. Gov weighs votes by electorate, or,
 // with staking, by staking's bonded set once staking has bonded one. The
 // chain's first block writes params, startingProposalID,
-// evmOnlyGenesisEVMParams, upgrades.Applied and stakingGenesis, and gov and
-// params refuse calls until it does. On a chain that began without staking,
-// the block that applies stakingStartUpgrade writes stakingGenesis. Staking
-// refuses to stage operations until stakingGenesis is written.
-func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis]) precompiles.Registry {
-	return newGovRegistry(params, startingProposalID, electorate, upgrades, stakingGenesis, upgradeHandlers())
+// evmOnlyGenesisEVMParams, upgrades.Applied, distributionGenesis and
+// stakingGenesis, and gov and params refuse calls until it does. On a chain
+// that began without staking, the block that applies stakingStartUpgrade
+// writes stakingGenesis. Staking refuses to stage operations until
+// stakingGenesis is written, and distribution does nothing until
+// distributionGenesis is, so on a chain past its first block without it,
+// distribution never starts.
+func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], distributionGenesis utils.Option[distribution.Genesis]) precompiles.Registry {
+	return newGovRegistry(params, startingProposalID, electorate, upgrades, stakingGenesis, distributionGenesis, upgradeHandlers())
 }
 
-func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], handlers map[string]upgrade.Handler) precompiles.Registry {
+func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], distributionGenesis utils.Option[distribution.Genesis], handlers map[string]upgrade.Handler) precompiles.Registry {
 	stakingGenesisState, staked := stakingGenesis.Get()
 	govContract := gov.Precompile{Electorate: electorate}
 	if staked {
@@ -58,8 +63,14 @@ func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov
 		chainparams.Address: paramsPrecompile{},
 	}
 	if staked {
+		var hooks staking.Hooks = govStakingHooks{gov: govContract}
+		if genesis, ok := distributionGenesis.Get(); ok {
+			contracts[distribution.Address] = distributionPrecompile{genesis: genesis}
+			// x/staking's order: distribution's hooks, then the rest.
+			hooks = staking.MultiHooks{distribution.Hooks{}, hooks}
+		}
 		stakingContract := stakingPrecompile{
-			Precompile: staking.Precompile{Hooks: govStakingHooks{gov: govContract}},
+			Precompile: staking.Precompile{Hooks: hooks},
 			genesis:    stakingGenesisState,
 		}
 		contracts[staking.Address] = stakingContract
@@ -88,11 +99,14 @@ var (
 	// V2's BeginBlock (app/legacyabci/begin_block.go): upgrade, distribution,
 	// slashing, evidence, staking. Upgrade stays first, so a halt or an
 	// upgrade's handler comes before any other precompile's begin block.
-	beginBlockOrder = []common.Address{upgrade.Address, staking.Address}
-	// V2's EndBlock (app/legacyabci/end_block.go): gov, then staking. Gov
-	// tallies against the bonded set the block began with, and staking then
-	// applies the block's changes to that set.
-	endBlockOrder = []common.Address{gov.Address, staking.Address}
+	// Distribution writes its genesis before staking writes its own, so the
+	// hooks keep records of the genesis validators.
+	beginBlockOrder = []common.Address{upgrade.Address, distribution.Address, staking.Address}
+	// V2's EndBlock (app/legacyabci/end_block.go): gov, distribution, staking.
+	// Gov tallies against the bonded set the block began with, distribution
+	// settles an epoch against it, and staking then applies the block's
+	// changes to that set.
+	endBlockOrder = []common.Address{gov.Address, distribution.Address, staking.Address}
 )
 
 // govPrecompile is gov with the genesis state it writes at its first EndBlock.
@@ -186,6 +200,28 @@ func (p stakingPrecompile) startAtUpgrade(block precompiles.BlockContext, state 
 		return nil
 	}
 	return p.WriteGenesis(block, state, p.genesis)
+}
+
+// distributionPrecompile is distribution with the genesis it writes at the
+// chain's first BeginBlock.
+type distributionPrecompile struct {
+	distribution.Precompile
+	genesis distribution.Genesis
+}
+
+var _ precompiles.BeginBlocker = distributionPrecompile{}
+
+// BeginBlock writes genesis at the start of the chain's first block, with
+// minting starting at the block's time.
+//
+// TODO(evmonly-initchain-genesis): write genesis from InitChain instead.
+func (p distributionPrecompile) BeginBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
+	// Gov writes its genesis at the end of the chain's first block, so a block
+	// that begins before gov has params is the first.
+	if gov.HasParams(state) || chainparams.HasDistribution(state) {
+		return nil, nil
+	}
+	return nil, distribution.WriteGenesis(state, p.genesis, block.UnixNano)
 }
 
 // paramsPrecompile is the params precompile, refusing calls until the first
