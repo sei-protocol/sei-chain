@@ -17,67 +17,47 @@ var autobahnTag = utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
 
 // Msg is a message signable by a validator key.
 //
-// A receiver checks a signed message cheapest first. It runs the checks that need no signature,
-// such as the Verify method of the message, before Signed.VerifySig, which checks the chain ID and
-// the signature. Signature checks run outside any lock where possible.
-type Msg interface {
-	asMsg() *pb.Msg
-	msgChainID() ChainID
-}
+// A receiver checks a signed message cheapest first. It runs the checks that need no signature
+// before Signed.VerifySig. The Verify method of a message checks its chain ID against the
+// committee. A Challenge and a ValidatorAddrAnnouncement have no committee, so their receiver checks
+// the chain ID against the local one. Signature checks run outside any lock where possible.
+type Msg interface{ asMsg() *pb.Msg }
 
 func (m ValidatorAddrAnnouncement) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_ValidatorAddrAnnouncement{ValidatorAddrAnnouncement: ValidatorAddrAnnouncementConv.Encode(m)}}
 }
 
-func (m ValidatorAddrAnnouncement) msgChainID() ChainID { return m.ChainID }
-
 func (m Challenge) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_Challenge{Challenge: ChallengeConv.Encode(m)}}
 }
-
-func (m Challenge) msgChainID() ChainID { return m.ChainID }
 
 func (m *LaneProposal) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_LaneProposalV2{LaneProposalV2: LaneProposalConv.Encode(m)}}
 }
 
-func (m *LaneProposal) msgChainID() ChainID { return m.block.header.chainID }
-
 func (m *LaneVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_LaneVoteV3{LaneVoteV3: LaneVoteConv.Encode(m)}}
 }
-
-func (m *LaneVote) msgChainID() ChainID { return m.header.chainID }
 
 func (m *AppVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_AppVote{AppVote: AppVoteConv.Encode(m)}}
 }
 
-func (m *AppVote) msgChainID() ChainID { return m.proposal.chainID }
-
 func (m *Proposal) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_Proposal{Proposal: ProposalConv.Encode(m)}}
 }
-
-func (m *Proposal) msgChainID() ChainID { return m.header.chainID }
 
 func (m *PrepareVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_PrepareVoteV2{PrepareVoteV2: PrepareVoteConv.Encode(m)}}
 }
 
-func (m *PrepareVote) msgChainID() ChainID { return m.header.chainID }
-
 func (m *CommitVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_CommitVoteV2{CommitVoteV2: CommitVoteConv.Encode(m)}}
 }
 
-func (m *CommitVote) msgChainID() ChainID { return m.header.chainID }
-
 func (m *TimeoutVote) asMsg() *pb.Msg {
 	return &pb.Msg{T: &pb.Msg_TimeoutVote{TimeoutVote: TimeoutVoteConv.Encode(m)}}
 }
-
-func (m *TimeoutVote) msgChainID() ChainID { return m.chainID }
 
 // Hash is the hash of a message.
 type Hash[T Msg] hashable.Hash[*pb.Msg]
@@ -221,17 +201,13 @@ func (m *Signed[T]) Hash() Hash[T] { return m.hashed.hash }
 // Key returns the key whish signed the message.
 func (m *Signed[T]) Key() PublicKey { return m.sig.key }
 
-// VerifySig checks that the message names chainID and verifies the cryptographic signature.
-func (m *Signed[T]) VerifySig(chainID ChainID) error {
-	if err := m.Msg().msgChainID().Verify(chainID); err != nil {
-		return err
-	}
+// VerifySig verifies the cryptographic signature.
+func (m *Signed[T]) VerifySig() error {
 	return m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig)
 }
 
-// verifyQC verifies each signature of sigs on the message with VerifySig(chainID), and checks that
-// the signers form a quorum of c.
-func (m *Hashed[T]) verifyQC(chainID ChainID, c *Committee, quorumWeight uint64, sigs []*Signature) error {
+// verifyQC verifies a slice of signatures and checks if they form a quorum.
+func (m *Hashed[T]) verifyQC(c *Committee, quorumWeight uint64, sigs []*Signature) error {
 	done := map[PublicKey]struct{}{}
 	weight := uint64(0)
 	for _, sig := range sigs {
@@ -244,7 +220,7 @@ func (m *Hashed[T]) verifyQC(chainID ChainID, c *Committee, quorumWeight uint64,
 		if !c.HasReplica(sm.Key()) {
 			return fmt.Errorf("%q is not a replica", sm.Key())
 		}
-		if err := sm.VerifySig(chainID); err != nil {
+		if err := sm.VerifySig(); err != nil {
 			return err
 		}
 	}

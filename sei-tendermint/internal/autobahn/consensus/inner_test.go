@@ -142,7 +142,7 @@ func specAtTip(registry *epoch.TestRegistry, keys []types.SecretKey, tipHeight t
 	for height := registry.MustEpoch(0).RoadRange().First; height <= tipHeight; height++ {
 		tip = utils.Some(types.BuildCommitQC(utils.OrPanic1(registry.EpochAt(height)), keys, tip, nil))
 	}
-	return types.ConsensusSpec{CommitQC: tip, Epoch: utils.OrPanic1(registry.EpochAt(tipHeight + 1)), ChainID: types.TestChainID}
+	return types.ConsensusSpec{CommitQC: tip, Epoch: utils.OrPanic1(registry.EpochAt(tipHeight + 1))}
 }
 
 func TestNewInnerEmpty(t *testing.T) {
@@ -182,7 +182,7 @@ func TestNewInner_RejectsWALAheadOfSpec(t *testing.T) {
 	persistedTip := utils.Some(qcLast)
 	persisted := persistedInner{PrepareVote: utils.Some(vote)}
 
-	genesis := types.ConsensusSpec{CommitQC: utils.None[*types.CommitQC](), Epoch: ep0, ChainID: types.TestChainID}
+	genesis := types.ConsensusSpec{CommitQC: utils.None[*types.CommitQC](), Epoch: ep0}
 	_, err := newInner(utils.Some(encodeWal(persistedTip, &persisted)), genesis, keys[0].Public())
 	require.ErrorIs(t, err, ErrAvailBehindConsensus)
 }
@@ -251,7 +251,7 @@ func TestNewInnerRejectsAWALOfAnotherChain(t *testing.T) {
 			_, err := newInner(loaded, spec, keys[0].Public())
 			require.NoError(t, err)
 			otherSpec := spec
-			otherSpec.ChainID = types.OtherTestChainID
+			otherSpec.Epoch = types.TestEpochOnChain(spec.Epoch, types.OtherTestChainID)
 			_, err = newInner(loaded, otherSpec, keys[0].Public())
 			require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 		})
@@ -271,7 +271,7 @@ func TestNewInnerRejectsACommitVoteOfAnotherChain(t *testing.T) {
 	raw.Header.ChainId = new(uint64(types.OtherTestChainID))
 	nodeProposal := utils.OrPanic1(types.ProposalConv.Decode(raw))
 	wal := persistedInner{Height: spec.Height(), PrepareQC: utils.Some(makePrepareQC(keys, nodeProposal)), CommitVote: utils.Some(commitVote)}
-	spec.ChainID = types.OtherTestChainID
+	spec.Epoch = types.TestEpochOnChain(spec.Epoch, types.OtherTestChainID)
 	_, err := newInner(utils.Some(encodeWal(utils.None[*types.CommitQC](), &wal)), spec, keys[0].Public())
 	require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 }
@@ -1102,7 +1102,7 @@ func TestNewInnerPrepareQCIncludedInTimeoutVote(t *testing.T) {
 	timeoutVote := types.NewFullTimeoutVote(types.TestChainID, voteKey, currentView, i.PrepareQC)
 
 	// The timeoutVote should pass verification (which checks prepareQC is correctly included)
-	err = timeoutVote.Verify(types.TestChainID, ep0)
+	err = timeoutVote.Verify(ep0)
 	require.NoError(t, err, "timeoutVote with loaded prepareQC should verify")
 
 	// Verify the loaded prepareQC matches what we persisted

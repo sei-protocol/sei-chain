@@ -106,7 +106,7 @@ func TestSignedValidatorAddrAnnouncement_VerifiesAfterRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, key.Public(), got.Key())
 	require.Equal(t, testAnnouncement(), got.Msg())
-	require.NoError(t, got.VerifySig(TestChainID))
+	require.NoError(t, got.VerifySig())
 }
 
 func TestSignedValidatorAddrAnnouncement_RejectsChangedFields(t *testing.T) {
@@ -124,7 +124,7 @@ func TestSignedValidatorAddrAnnouncement_RejectsChangedFields(t *testing.T) {
 			mutate(p.Msg)
 			got, err := SignedValidatorAddrAnnouncementConv.Decode(p)
 			require.NoError(t, err)
-			require.Error(t, got.VerifySig(TestChainID))
+			require.Error(t, got.VerifySig())
 		})
 	}
 }
@@ -164,7 +164,7 @@ func TestSignedValidatorAddrAnnouncement_DropsUnknownFieldOnDecode(t *testing.T)
 	require.NotEqual(t, SignedValidatorAddrAnnouncementConv.Marshal(signed), raw)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(raw)
 	require.NoError(t, err)
-	require.NoError(t, got.VerifySig(TestChainID))
+	require.NoError(t, got.VerifySig())
 }
 
 // The largest known fields fit their bounds.
@@ -176,5 +176,5 @@ func TestSignedValidatorAddrAnnouncement_AcceptsLargestKnownFields(t *testing.T)
 	signed := GenSecretKey(rng).Sign(msg)
 	got, err := SignedValidatorAddrAnnouncementConv.Unmarshal(SignedValidatorAddrAnnouncementConv.Marshal(signed))
 	require.NoError(t, err)
-	require.NoError(t, got.VerifySig(TestChainID))
+	require.NoError(t, got.VerifySig())
 }

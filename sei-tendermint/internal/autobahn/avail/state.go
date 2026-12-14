@@ -231,7 +231,7 @@ func (s *State) PushCommitQC(ctx context.Context, qc *types.CommitQC) error {
 		// The qc is the next road here, so its parent is fixed until the next road advances.
 		parent = inner.lastCommitQC()
 	}
-	if err := qc.Verify(s.data.ChainID(), epoch, parent); err != nil {
+	if err := qc.Verify(epoch, parent); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
 	for inner, ctrl := range s.inner.Lock() {
@@ -268,7 +268,7 @@ func (s *State) PushAppVote(ctx context.Context, v *types.Signed[*types.AppVote]
 	if !c.HasReplica(v.Key()) {
 		return fmt.Errorf("%q is not a replica", v.Key())
 	}
-	if err := v.VerifySig(s.data.ChainID()); err != nil {
+	if err := v.VerifySig(); err != nil {
 		return fmt.Errorf("v.VerifySig(): %w", err)
 	}
 	for inner, ctrl := range s.inner.Lock() {
@@ -336,7 +336,10 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 	if !epoch.Committee().HasLane(lane) {
 		return nil
 	}
-	if err := p.VerifySig(s.data.ChainID()); err != nil {
+	if err := h.Verify(epoch.Committee()); err != nil {
+		return fmt.Errorf("header.Verify(): %w", err)
+	}
+	if err := p.VerifySig(); err != nil {
 		return fmt.Errorf("VerifySig(): %w", err)
 	}
 	// From here we don't care if block belongs to the applied epoch.
@@ -412,7 +415,7 @@ func (s *State) PushVote(ctx context.Context, vote *types.Signed[*types.LaneVote
 	if err := vote.Msg().Verify(epoch); err != nil {
 		return fmt.Errorf("Verify(): %w", err)
 	}
-	if err := vote.VerifySig(s.data.ChainID()); err != nil {
+	if err := vote.VerifySig(); err != nil {
 		return fmt.Errorf("VerifySig(): %w", err)
 	}
 	params := epoch.Params()

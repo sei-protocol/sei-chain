@@ -119,6 +119,9 @@ func (h *LaneBlockHeader) Next() LaneHeight { return h.height + 1 }
 
 // Verify verifies the LaneBlockHeader against the committee.
 func (h *LaneBlockHeader) Verify(c *Committee) error {
+	if err := h.chainID.Verify(c.ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
 	if !c.HasLane(h.lane) {
 		return fmt.Errorf("%q is not a lane", h.lane)
 	}

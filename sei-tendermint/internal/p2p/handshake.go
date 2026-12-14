@@ -187,8 +187,10 @@ func (s gigaHandshakeSpec) verifyPeer(peerGiga gigaHandshake, selfIsServer bool,
 		return fmt.Errorf("handshakeMsg.giga.chain_id: %w", err)
 	}
 	if validator, ok := peerGiga.Validator.Get(); ok {
-		// The chain ID of the challenge is checked by VerifySig.
 		peerClaim := validator.auth.Msg()
+		if err := peerClaim.ChainID.Verify(s.ChainID); err != nil {
+			return fmt.Errorf("handshakeMsg.auth.chain_id: %w", err)
+		}
 		if peerClaim.SessionKey != challenge {
 			return fmt.Errorf("handshakeMsg.auth.SessionKey: claim is for another session")
 		}
@@ -197,7 +199,7 @@ func (s gigaHandshakeSpec) verifyPeer(peerGiga gigaHandshake, selfIsServer bool,
 		if peerClaim.IsServer == selfIsServer {
 			return fmt.Errorf("handshakeMsg.auth.IsServer = %v, want %v", peerClaim.IsServer, !selfIsServer)
 		}
-		if err := validator.auth.VerifySig(s.ChainID); err != nil {
+		if err := validator.auth.VerifySig(); err != nil {
 			return fmt.Errorf("handshakeMsg.auth: %w", err)
 		}
 	}

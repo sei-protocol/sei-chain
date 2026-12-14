@@ -30,9 +30,12 @@ func NewAppQC(votes []*Signed[*AppVote]) *AppQC {
 // Proposal .
 func (m *AppQC) Proposal() *AppProposal { return m.vote.Msg().Proposal() }
 
-// Verify verifies the AppQC against chainID and the committee.
-func (m *AppQC) Verify(chainID ChainID, c *Committee) error {
-	return m.vote.verifyQC(chainID, c, c.AppQuorum(), m.sigs)
+// Verify verifies the AppQC against the committee.
+func (m *AppQC) Verify(c *Committee) error {
+	if err := m.Proposal().chainID.Verify(c.ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
+	return m.vote.verifyQC(c, c.AppQuorum(), m.sigs)
 }
 
 // AppQCConv is a protobuf converter for AppQC.

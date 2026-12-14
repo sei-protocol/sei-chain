@@ -83,7 +83,7 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, chainID types.Chai
 	i := &inner{
 		anchor:                anchor,
 		nextCommitQCToPersist: first,
-		consensusSpec:         utils.NewAtomicSend(types.ConsensusSpec{CommitQC: anchor.CommitQC(), Epoch: epoch, GenesisTimestamp: genesisTimestamp, ChainID: chainID}),
+		consensusSpec:         utils.NewAtomicSend(types.ConsensusSpec{CommitQC: anchor.CommitQC(), Epoch: epoch, GenesisTimestamp: genesisTimestamp}),
 		roads:                 roads,
 		lanes:                 map[types.LaneID]*laneState{},
 	}
@@ -99,7 +99,7 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, chainID types.Chai
 		if !ok {
 			return nil, fmt.Errorf("persisted commitQC %d is outside anchor epochs", qc.Height())
 		}
-		if err := qc.Verify(chainID, ep, i.lastCommitQC()); err != nil {
+		if err := qc.Verify(ep, i.lastCommitQC()); err != nil {
 			return nil, fmt.Errorf("persisted commitQC %d verify: %w", qc.Height(), err)
 		}
 		i.roads.pushBack(newRoad(qc, ep))

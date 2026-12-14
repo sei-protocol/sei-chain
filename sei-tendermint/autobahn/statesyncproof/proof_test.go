@@ -47,7 +47,7 @@ func TestVerifyAcceptsAProofOfTheEpochCommittee(t *testing.T) {
 	proof, err := Decode(encoded, epoch.RoadRange().First)
 	require.NoError(t, err)
 
-	require.NoError(t, proof.Verify(types.TestChainID, epoch))
+	require.NoError(t, proof.Verify(epoch))
 }
 
 func TestVerifyAcceptsAProofAboveTheFirstRoad(t *testing.T) {
@@ -62,7 +62,7 @@ func TestVerifyAcceptsAProofAboveTheFirstRoad(t *testing.T) {
 	proof, err := Decode(encoded, qc.Height())
 	require.NoError(t, err)
 
-	require.NoError(t, proof.Verify(types.TestChainID, epoch))
+	require.NoError(t, proof.Verify(epoch))
 }
 
 func TestVerifyRejectsAProofOfAnotherChain(t *testing.T) {
@@ -74,7 +74,7 @@ func TestVerifyRejectsAProofOfAnotherChain(t *testing.T) {
 	proof, err := Decode(encoded, epoch.RoadRange().First)
 	require.NoError(t, err)
 
-	require.ErrorIs(t, proof.Verify(types.OtherTestChainID, epoch), types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
+	require.ErrorIs(t, proof.Verify(types.TestEpochOnChain(epoch, types.OtherTestChainID)), types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 }
 
 func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
@@ -87,7 +87,7 @@ func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
 	require.NoError(t, err)
 	other, _ := types.GenCommittee(rng, 4)
 
-	require.Error(t, proof.Verify(types.TestChainID, types.NewEpoch(epoch.EpochIndex(), epoch.RoadRange().First, other, epoch.Params())))
+	require.Error(t, proof.Verify(types.NewEpoch(epoch.EpochIndex(), epoch.RoadRange().First, other, epoch.Params())))
 }
 
 func TestVerifyRejectsAnAppQCBelowQuorum(t *testing.T) {
@@ -101,7 +101,7 @@ func TestVerifyRejectsAnAppQCBelowQuorum(t *testing.T) {
 	proof, err := Decode(encoded, epoch.RoadRange().First)
 	require.NoError(t, err)
 
-	require.Error(t, proof.Verify(types.TestChainID, epoch))
+	require.Error(t, proof.Verify(epoch))
 }
 
 func TestVerifyRejectsAnAppQCOfAnotherView(t *testing.T) {
@@ -115,7 +115,7 @@ func TestVerifyRejectsAnAppQCOfAnotherView(t *testing.T) {
 			// Decode rejects this file, so the proof is built directly.
 			proof := &Proof{block: types.NewRoadBlock(qc, blocks), appQC: appQC}
 
-			require.ErrorContains(t, proof.Verify(types.TestChainID, epoch), "AppQC does not match road block")
+			require.ErrorContains(t, proof.Verify(epoch), "AppQC does not match road block")
 		})
 	}
 }

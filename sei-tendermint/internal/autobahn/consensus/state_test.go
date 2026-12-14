@@ -212,7 +212,6 @@ func advancingSpec(keys []types.SecretKey, registry *epoch.TestRegistry) types.C
 	return types.ConsensusSpec{
 		CommitQC: utils.Some(qc),
 		Epoch:    utils.OrPanic1(registry.EpochAt(qc.Height() + 1)),
-		ChainID:  types.TestChainID,
 	}
 }
 
@@ -855,7 +854,7 @@ func TestRunPropose(t *testing.T) {
 				if got := p.Header().NumBlocks() > 0; got != withLaneQC {
 					return fmt.Errorf("proposal has lane blocks = %v, want %v", got, withLaneQC)
 				}
-				if err := p.Verify(types.TestChainID, e.vs); err != nil {
+				if err := p.Verify(e.vs); err != nil {
 					return fmt.Errorf("proposal.Verify(): %w", err)
 				}
 				return nil
@@ -902,7 +901,7 @@ func TestRunPropose(t *testing.T) {
 			if !p.TimeoutQC().IsPresent() {
 				return fmt.Errorf("reproposal missing TimeoutQC")
 			}
-			if err := p.Verify(types.TestChainID, vs); err != nil {
+			if err := p.Verify(vs); err != nil {
 				return fmt.Errorf("proposal.Verify(): %w", err)
 			}
 			return nil
@@ -1459,7 +1458,7 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if err := qc.Verify(types.TestChainID, ep, previous); err != nil {
+				if err := qc.Verify(ep, previous); err != nil {
 					return err
 				}
 				if len(qc.Headers()) != 0 {
@@ -1509,10 +1508,14 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	}, ds))
 	vs := s.myView.Load()
 	p := types.GenProposalForEpoch(rng, vs.Epoch, vs.View())
+	// The PrepareVote and CommitVote signatures are forged, so only a chain ID check that runs before
+	// the signature check returns ErrWrongChainID.
 	for name, push := range map[string]func() error{
-		"PrepareVote": func() error { return s.PushPrepareVote(ctx, keys[1].Sign(types.NewPrepareVote(p))) },
+		"PrepareVote": func() error {
+			return s.PushPrepareVote(ctx, types.SignedForTesting(types.NewPrepareVote(p), fakeSig(keys[1].Public())))
+		},
 		"CommitVote": func() error {
-			return s.PushCommitVote(ctx, keys[1].Sign(types.NewCommitVote(types.BuildPrepareQC(keys, p))))
+			return s.PushCommitVote(ctx, types.SignedForTesting(types.NewCommitVote(types.BuildPrepareQC(keys, p)), fakeSig(keys[1].Public())))
 		},
 		"TimeoutVote": func() error {
 			return s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(types.TestChainID, keys[1], vs.View(), utils.None[*types.PrepareQC]()))

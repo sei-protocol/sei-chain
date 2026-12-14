@@ -977,7 +977,7 @@ func TestFullCommitQCAfterMismatchingLaneQC(t *testing.T) {
 		// b2 LaneQC gets constructed and finalized remotely. Then pushed to state.
 		remoteQC := data.TestLaneQC(epoch.EpochIndex(), b2keys, b2.Header())
 		qc := types.BuildCommitQC(epoch, keys, utils.None[*types.CommitQC](), map[types.LaneID]*types.LaneQC{lane: remoteQC})
-		if err := qc.Verify(types.TestChainID, epoch, utils.None[*types.CommitQC]()); err != nil {
+		if err := qc.Verify(epoch, utils.None[*types.CommitQC]()); err != nil {
 			return err
 		}
 		if err := state.PushCommitQC(ctx, qc); err != nil {
@@ -996,7 +996,7 @@ func TestFullCommitQCAfterMismatchingLaneQC(t *testing.T) {
 		if err := utils.TestDiff(qc.Header(), fullQC.QC().Header()); err != nil {
 			return err
 		}
-		return fullQC.Verify(types.TestChainID, epoch, utils.None[*types.CommitQC]())
+		return fullQC.Verify(epoch, utils.None[*types.CommitQC]())
 	}))
 }
 
@@ -1024,7 +1024,7 @@ func TestFullCommitQCCollectsPreviousEpochVotes(t *testing.T) {
 			lane: data.TestLaneQC(ep.EpochIndex(), keys, last),
 		})
 		require.Equal(t, registry.LastRoad(1), qc.Height())
-		require.NoError(t, qc.Verify(types.TestChainID, ep, prev))
+		require.NoError(t, qc.Verify(ep, prev))
 
 		// Retain one header before persistence advances the applied epoch.
 		firstVote := keys[0].Sign(types.NewLaneVote(ep.EpochIndex(), first))
@@ -1052,7 +1052,7 @@ func TestFullCommitQCCollectsPreviousEpochVotes(t *testing.T) {
 			}, oldVotes.q[n].byHash)
 			require.False(t, oldVotes.q[n].qc.IsPresent())
 			votes := inner.lanes[lane].votes[next.EpochIndex()]
-			require.NoError(t, votes.q[n].qc.OrPanic("current epoch QC").Verify(types.TestChainID, next))
+			require.NoError(t, votes.q[n].qc.OrPanic("current epoch QC").Verify(next))
 		}
 
 		var full *types.FullCommitQC
@@ -1079,7 +1079,7 @@ func TestFullCommitQCCollectsPreviousEpochVotes(t *testing.T) {
 			return nil
 		}))
 		require.Equal(t, []*types.LaneBlockHeader{first, last}, full.Headers())
-		require.NoError(t, full.Verify(types.TestChainID, ep, prev))
+		require.NoError(t, full.Verify(ep, prev))
 
 		// Anchor pruning removes both epochs' collections for the executed blocks.
 		for inner, ctrl := range state.inner.Lock() {
@@ -1297,7 +1297,7 @@ func TestPushVoteWaitsForAnchorEpoch(t *testing.T) {
 		for inner := range state.inner.Lock() {
 			votes := inner.lanes[lane].votes[ep.EpochIndex()]
 			require.Equal(t, map[types.PublicKey]struct{}{joiner.Public(): {}}, votes.q[0].byKey)
-			require.NoError(t, votes.q[0].qc.OrPanic("joining epoch QC").Verify(types.TestChainID, ep))
+			require.NoError(t, votes.q[0].qc.OrPanic("joining epoch QC").Verify(ep))
 		}
 	})
 }
@@ -1324,7 +1324,7 @@ func TestBlockVotes_EpochAdvance(t *testing.T) {
 	}
 	qcs := utils.OrPanic1(state.GetLaneQCs(state.ConsensusSpec().Load().Height())).OrPanic("current consensus height")
 	require.Equal(t, header, qcs[lane].Header())
-	require.NoError(t, qcs[lane].Verify(types.TestChainID, registry.MustEpoch(0)))
+	require.NoError(t, qcs[lane].Verify(registry.MustEpoch(0)))
 
 	// Advance past epoch 0's retention window. Pruned votes are ignored on reinsert.
 	require.NoError(t, TestAdvanceToEpoch(ctx, state, keys, registry, 2))
@@ -1344,7 +1344,7 @@ func TestBlockVotes_EpochAdvance(t *testing.T) {
 	}
 	qcs = utils.OrPanic1(state.GetLaneQCs(state.ConsensusSpec().Load().Height())).OrPanic("current consensus height")
 	require.Equal(t, header, qcs[lane].Header())
-	require.NoError(t, qcs[lane].Verify(types.TestChainID, registry.MustEpoch(2)))
+	require.NoError(t, qcs[lane].Verify(registry.MustEpoch(2)))
 }
 
 func TestEpochPruningUnblocksVoteAndHeaderWaits(t *testing.T) {
@@ -1512,12 +1512,19 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	lane := ep.Committee().Lane(signer.Public()).OrPanic("lane")
 	block := types.NewLaneBlock(other, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))
 	appProposal := types.NewAppProposal(other, qc.View(), types.GenAppHash(rng))
+	// Each signature is forged, so only a chain ID check that runs before the signature check
+	// returns ErrWrongChainID.
+	sig := utils.OrPanic1(types.SignatureForTesting(signer.Public(), make([]byte, 64)))
 	for name, push := range map[string]func() error{
-		"LaneProposal": func() error { return state.PushBlock(ctx, signer.Sign(types.NewLaneProposal(block))) },
-		"LaneVote": func() error {
-			return state.PushVote(ctx, signer.Sign(types.NewLaneVote(ep.EpochIndex(), block.Header())))
+		"LaneProposal": func() error {
+			return state.PushBlock(ctx, types.SignedForTesting(types.NewLaneProposal(block), sig))
 		},
-		"AppVote": func() error { return state.PushAppVote(ctx, signer.Sign(types.NewAppVote(appProposal))) },
+		"LaneVote": func() error {
+			return state.PushVote(ctx, types.SignedForTesting(types.NewLaneVote(ep.EpochIndex(), block.Header()), sig))
+		},
+		"AppVote": func() error {
+			return state.PushAppVote(ctx, types.SignedForTesting(types.NewAppVote(appProposal), sig))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := push()
@@ -1573,7 +1580,7 @@ func TestGetLaneQCs(t *testing.T) {
 	qcs := utils.OrPanic1(state.GetLaneQCs(height)).OrPanic("current consensus height")
 	require.Len(t, qcs, 1)
 	require.Equal(t, header, qcs[lane].Header())
-	require.NoError(t, qcs[lane].Verify(types.TestChainID, ep))
+	require.NoError(t, qcs[lane].Verify(ep))
 	require.False(t, utils.OrPanic1(state.GetLaneQCs(height-1)).IsPresent())
 	future, err := state.GetLaneQCs(height + 1)
 	require.Error(t, err)

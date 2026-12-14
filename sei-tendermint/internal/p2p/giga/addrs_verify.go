@@ -18,7 +18,10 @@ func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
 // verifyValidatorAddr checks that ann names chainID and that its signature verifies. An announcement
 // that does not verify is a protocol violation.
 func verifyValidatorAddr(chainID atypes.ChainID, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
-	if err := ann.VerifySig(chainID); err != nil {
+	if err := ann.Msg().ChainID.Verify(chainID); err != nil {
+		return fmt.Errorf("%w: chain_id: %w", errValidatorAddrViolation, err)
+	}
+	if err := ann.VerifySig(); err != nil {
 		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
 	return nil

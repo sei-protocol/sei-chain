@@ -50,19 +50,8 @@ func TestSignatureCoversChainID(t *testing.T) {
 			require.NotEqual(t, NewHashed(msg).Hash(), NewHashed(there[name]).Hash())
 			// A signature made for another chain does not verify on a message that names the local chain.
 			forged := newSigned(msg, key.Sign(there[name]).sig)
-			RequireBadSig(t, forged.VerifySig(TestChainID))
-			require.NoError(t, key.Sign(msg).VerifySig(TestChainID))
-		})
-	}
-}
-
-func TestVerifySigRejectsWrongChainIDBeforeTheSignature(t *testing.T) {
-	rng := utils.TestRng()
-	for name, msg := range msgsOfChain(rng, OtherTestChainID) {
-		t.Run(name, func(t *testing.T) {
-			// The signature does not verify, so only a chain ID check that runs first returns ErrWrongChainID.
-			signed := SignedForTesting(msg, GenSignature(rng))
-			require.ErrorIs(t, signed.VerifySig(TestChainID), ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
+			RequireBadSig(t, forged.VerifySig())
+			require.NoError(t, key.Sign(msg).VerifySig())
 		})
 	}
 }
@@ -88,19 +77,6 @@ func TestHeaderHashCoversChainID(t *testing.T) {
 		there := newRoadBlockHeader(OtherTestChainID, view.EpochIndex, view.Height, parent, timestamp, ranges)
 		require.NotEqual(t, here.Hash(), there.Hash())
 	})
-}
-
-func TestChildMessageCarriesTheChainIDOfItsParent(t *testing.T) {
-	rng := utils.TestRng()
-	ep, keys := makeEpoch(rng)
-	view := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First}
-	lane := ep.Committee().Lanes().At(0)
-	header := NewLaneBlock(OtherTestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header()
-	proposal := &Proposal{header: newRoadBlockHeader(OtherTestChainID, view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), utils.GenTimestamp(rng), nil)}
-	want := OtherTestChainID
-	require.Equal(t, want, NewLaneVote(ep.EpochIndex(), header).msgChainID())
-	require.Equal(t, want, NewPrepareVote(proposal).msgChainID())
-	require.Equal(t, want, NewCommitVote(BuildPrepareQC(keys, proposal)).msgChainID())
 }
 
 func TestDecodeRejectsMissingChainID(t *testing.T) {
@@ -157,6 +133,18 @@ func TestDecodeRejectsMissingChainID(t *testing.T) {
 	}
 }
 
+// forged returns s with a zero signature under the same key, which does not verify.
+func forged[T Msg](s *Signed[T]) *Signed[T] {
+	return SignedForTesting(s.Msg(), utils.OrPanic1(SignatureForTesting(s.Key(), make([]byte, 64))))
+}
+
+// forgedTimeoutVote returns v with the vote signature of forged.
+func forgedTimeoutVote(v *FullTimeoutVote) *FullTimeoutVote {
+	return &FullTimeoutVote{vote: forged(v.vote), latestPrepareQC: v.latestPrepareQC}
+}
+
+// Each message carries a forged signature, so only a chain ID check that runs before the
+// signature check returns ErrWrongChainID.
 func TestVerifyRejectsAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
@@ -168,43 +156,44 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 	next := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First + 1}
 	locked := BuildPrepareQC(keys, ProposalWithParent(ep, next, prev))
 	want, got := OtherTestChainID, TestChainID
+	// other is ep with a committee of another chain.
+	other := TestEpochOnChain(ep, want)
 
 	t.Run("LaneQC", func(t *testing.T) {
 		rng := utils.TestRng()
 		lane := ep.Committee().Lane(keys[0].Public()).OrPanic("keys[0]")
 		vote := NewLaneVote(ep.EpochIndex(), NewLaneBlock(TestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
-		qc := NewLaneQC([]*Signed[*LaneVote]{keys[0].Sign(vote)})
-		require.NoError(t, qc.Verify(TestChainID, ep))
-		require.ErrorIs(t, qc.Verify(want, ep), ErrWrongChainID{Got: got, Want: want})
+		qc := NewLaneQC([]*Signed[*LaneVote]{forged(keys[0].Sign(vote))})
+		RequireBadSig(t, qc.Verify(ep))
+		require.ErrorIs(t, qc.Verify(other), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("PrepareQC", func(t *testing.T) {
-		qc := BuildPrepareQC(keys, proposal)
-		require.NoError(t, qc.Verify(TestChainID, ep, none))
-		require.ErrorIs(t, qc.Verify(want, ep, none), ErrWrongChainID{Got: got, Want: want})
+		qc := NewPrepareQC([]*Signed[*PrepareVote]{forged(keys[0].Sign(NewPrepareVote(proposal)))})
+		RequireBadSig(t, qc.Verify(ep, none))
+		require.ErrorIs(t, qc.Verify(other, none), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("CommitQC", func(t *testing.T) {
 		vote := NewCommitVote(BuildPrepareQC(keys, proposal))
-		qc := NewCommitQC([]*Signed[*CommitVote]{keys[0].Sign(vote)})
-		require.NoError(t, qc.Verify(TestChainID, ep, none))
-		require.ErrorIs(t, qc.Verify(want, ep, none), ErrWrongChainID{Got: got, Want: want})
+		qc := NewCommitQC([]*Signed[*CommitVote]{forged(keys[0].Sign(vote))})
+		RequireBadSig(t, qc.Verify(ep, none))
+		require.ErrorIs(t, qc.Verify(other, none), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("AppQC", func(t *testing.T) {
 		rng := utils.TestRng()
 		vote := NewAppVote(NewAppProposal(TestChainID, view, GenAppHash(rng)))
-		qc := NewAppQC([]*Signed[*AppVote]{keys[0].Sign(vote)})
-		require.NoError(t, qc.Verify(TestChainID, ep.Committee()))
-		require.ErrorIs(t, qc.Verify(want, ep.Committee()), ErrWrongChainID{Got: got, Want: want})
+		qc := NewAppQC([]*Signed[*AppVote]{forged(keys[0].Sign(vote))})
+		RequireBadSig(t, qc.Verify(ep.Committee()))
+		require.ErrorIs(t, qc.Verify(other.Committee()), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("TimeoutQC", func(t *testing.T) {
-		// The QC holds no PrepareQC, so only the chain ID check of the timeout votes can fail.
-		qc := NewTimeoutQC([]*FullTimeoutVote{NewFullTimeoutVote(TestChainID, keys[0], view, utils.None[*PrepareQC]())})
-		require.NoError(t, qc.Verify(TestChainID, ep, none))
-		require.ErrorIs(t, qc.Verify(want, ep, none), ErrWrongChainID{Got: got, Want: want})
+		qc := NewTimeoutQC([]*FullTimeoutVote{forgedTimeoutVote(NewFullTimeoutVote(TestChainID, keys[0], view, utils.None[*PrepareQC]()))})
+		RequireBadSig(t, qc.Verify(ep, none))
+		require.ErrorIs(t, qc.Verify(other, none), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("FullTimeoutVote", func(t *testing.T) {
-		vote := NewFullTimeoutVote(TestChainID, keys[0], next, utils.Some(locked))
-		require.NoError(t, vote.Verify(TestChainID, ep))
-		require.ErrorIs(t, vote.Verify(want, ep), ErrWrongChainID{Got: got, Want: want})
+		vote := forgedTimeoutVote(NewFullTimeoutVote(TestChainID, keys[0], next, utils.Some(locked)))
+		RequireBadSig(t, vote.Verify(ep))
+		require.ErrorIs(t, vote.Verify(other), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("FullProposal", func(t *testing.T) {
 		rng := utils.TestRng()
@@ -215,31 +204,19 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 		}
 		vs := ViewSpec{ConsensusSpec: fresh.ConsensusSpec, TimeoutQC: utils.Some(NewTimeoutQC(votes))}
 		fp := utils.OrPanic1(NewProposal(TestChainID, leaderKey(ep.Committee(), keys, vs.View()), vs, vs.NextTimestamp(), oneBlockLaneQCMap(vs, keys)))
-		require.NoError(t, fp.Verify(TestChainID, vs))
-		require.ErrorIs(t, fp.Verify(want, vs), ErrWrongChainID{Got: got, Want: want})
+		fp = &FullProposal{proposal: forged(fp.proposal), laneQCs: fp.laneQCs, timeoutQC: fp.timeoutQC}
+		RequireBadSig(t, fp.Verify(vs))
+		vs.Epoch = TestEpochOnChain(vs.Epoch, want)
+		require.ErrorIs(t, fp.Verify(vs), ErrWrongChainID{Got: got, Want: want})
 	})
 	t.Run("RoadBlock", func(t *testing.T) {
 		p, blocks := ProposalAtBlocks(ep, view, 1)
 		vote := NewCommitVote(BuildPrepareQC(keys, p))
-		qc := NewFullCommitQC(NewCommitQC([]*Signed[*CommitVote]{keys[0].Sign(vote)}), []*LaneBlockHeader{blocks[0].Header()})
+		qc := NewFullCommitQC(NewCommitQC([]*Signed[*CommitVote]{forged(keys[0].Sign(vote))}), []*LaneBlockHeader{blocks[0].Header()})
 		block := NewRoadBlock(qc, blocks)
-		require.NoError(t, block.VerifyWithoutParent(TestChainID, ep))
-		require.ErrorIs(t, block.VerifyWithoutParent(want, ep), ErrWrongChainID{Got: got, Want: want})
+		RequireBadSig(t, block.VerifyWithoutParent(ep))
+		require.ErrorIs(t, block.VerifyWithoutParent(other), ErrWrongChainID{Got: got, Want: want})
 	})
-}
-
-func TestQCWithWrongChainIDIsRejectedBeforeItsSignatures(t *testing.T) {
-	rng := utils.TestRng()
-	ep, keys := makeEpoch(rng)
-	proposal := ProposalAt(ep, View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First})
-	vote := NewPrepareVote(proposal)
-	// Each signature signs another vote, so only a chain ID check that runs first returns ErrWrongChainID.
-	votes := make([]*Signed[*PrepareVote], len(keys))
-	for i, k := range keys {
-		votes[i] = SignedForTesting(vote, k.Sign(GenPrepareVote(rng)).sig)
-	}
-	qc := NewPrepareQC(votes)
-	require.ErrorIs(t, qc.Verify(OtherTestChainID, ep, utils.None[*CommitQC]()), ErrWrongChainID{Got: TestChainID, Want: OtherTestChainID})
 }
 
 func TestTimeoutQCWithAVoteOfAnotherChainIsRejected(t *testing.T) {
@@ -251,10 +228,11 @@ func TestTimeoutQCWithAVoteOfAnotherChainIsRejected(t *testing.T) {
 	for i, k := range keys[:last] {
 		votes[i] = NewFullTimeoutVote(TestChainID, k, view, utils.None[*PrepareQC]())
 	}
-	// Every vote has a valid signature, and only the last one names another chain.
-	votes[last] = NewFullTimeoutVote(OtherTestChainID, keys[last], view, utils.None[*PrepareQC]())
+	// Only the last vote names another chain, and its signature is forged, so only a chain ID check
+	// of each vote that runs before the signature check of that vote returns ErrWrongChainID.
+	votes[last] = forgedTimeoutVote(NewFullTimeoutVote(OtherTestChainID, keys[last], view, utils.None[*PrepareQC]()))
 	qc := NewTimeoutQC(votes)
-	require.ErrorIs(t, qc.Verify(TestChainID, ep, utils.None[*CommitQC]()), ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
+	require.ErrorIs(t, qc.Verify(ep, utils.None[*CommitQC]()), ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
 }
 
 func TestAppProposalOfAnotherChainThanItsCommitQCIsRejected(t *testing.T) {

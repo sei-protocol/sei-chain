@@ -59,8 +59,6 @@ type ConsensusSpec struct {
 	CommitQC         utils.Option[*CommitQC]
 	Epoch            *Epoch
 	GenesisTimestamp time.Time
-	// ChainID is the chain ID that every consensus message names.
-	ChainID ChainID
 }
 
 // Height is the RoadHeight of the next view: CommitQC.Height()+1, or the start of
@@ -274,9 +272,9 @@ func (m *FullProposal) TimeoutQC() utils.Option[*TimeoutQC] {
 	return m.timeoutQC
 }
 
-// Verify checks the FullProposal of chainID against vs.
+// Verify checks the FullProposal against vs.
 // Timestamps outside the epoch's timestamp range are rejected.
-func (m *FullProposal) Verify(chainID ChainID, vs ViewSpec) error {
+func (m *FullProposal) Verify(vs ViewSpec) error {
 	c := vs.Epoch.Committee()
 	return scope.Parallel(func(s scope.ParallelScope) error {
 		// Does the view match?
@@ -292,13 +290,13 @@ func (m *FullProposal) Verify(chainID ChainID, vs ViewSpec) error {
 		if got, want := m.proposal.sig.key, c.Leader(vs.View()); got != want {
 			return fmt.Errorf("proposer %q, want %q", got, want)
 		}
-		// Verify the proposer's signature.
-		if err := m.proposal.VerifySig(chainID); err != nil {
-			return fmt.Errorf("proposal signature: %w", err)
-		}
 		// Does the proposal, new or reproposed, follow the previous road block?
 		if err := m.Header().VerifyWithParent(vs.Epoch, vs.CommitQC); err != nil {
 			return fmt.Errorf("proposal: %w", err)
+		}
+		// Verify the proposer's signature.
+		if err := m.proposal.VerifySig(); err != nil {
+			return fmt.Errorf("proposal signature: %w", err)
 		}
 		// Do we have the required timeoutQC?
 		if got, want := NextViewOpt(vs.TimeoutQC), NextViewOpt(m.timeoutQC); got != want {
@@ -307,7 +305,7 @@ func (m *FullProposal) Verify(chainID ChainID, vs ViewSpec) error {
 		// Verify timeoutQC.
 		if tQC, ok := m.timeoutQC.Get(); ok {
 			s.Spawn(func() error {
-				if err := tQC.Verify(chainID, vs.Epoch, vs.CommitQC); err != nil {
+				if err := tQC.Verify(vs.Epoch, vs.CommitQC); err != nil {
 					return fmt.Errorf("timeoutQC: %w", err)
 				}
 				return nil
@@ -340,7 +338,7 @@ func (m *FullProposal) Verify(chainID ChainID, vs ViewSpec) error {
 					return fmt.Errorf("qc[%v].Header().Hash() = %v, want %v", r.Lane(), got, want)
 				}
 				s.Spawn(func() error {
-					if err := qc.Verify(chainID, vs.Epoch); err != nil {
+					if err := qc.Verify(vs.Epoch); err != nil {
 						return fmt.Errorf("qc[%v]: %w", r.Lane(), err)
 					}
 					return nil

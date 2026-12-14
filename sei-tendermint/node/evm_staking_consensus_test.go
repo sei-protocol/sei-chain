@@ -302,7 +302,7 @@ func (v *stakingNetworkValidator) quorumsHeld(ctx context.Context, road atypes.R
 	if err := utils.TestDiff(want, committeeWeights(e)); err != nil {
 		return nil, fmt.Errorf("its epoch's committee: %w", err)
 	}
-	if err := qc.Verify(v.chainID, e, utils.Some(parent.QC())); err != nil {
+	if err := qc.Verify(e, utils.Some(parent.QC())); err != nil {
 		return nil, fmt.Errorf("does not verify against its epoch: %w", err)
 	}
 	var held []string
@@ -311,7 +311,7 @@ func (v *stakingNetworkValidator) quorumsHeld(ctx context.Context, road atypes.R
 		if err != nil {
 			return nil, err
 		}
-		if qc.Verify(v.chainID, other, utils.Some(parent.QC())) == nil {
+		if qc.Verify(other, utils.Some(parent.QC())) == nil {
 			held = append(held, name)
 		}
 	}

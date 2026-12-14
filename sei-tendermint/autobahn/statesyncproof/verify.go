@@ -21,7 +21,7 @@ func DecodeAndVerify(chainID types.ChainID, registry *types.EpochRegistry, data 
 	if err != nil {
 		return nil, [32]byte{}, fmt.Errorf("decode the state sync proof file of road %d: %w", road, err)
 	}
-	if err := proof.Verify(chainID, ep); err != nil {
+	if err := proof.Verify(ep); err != nil {
 		return nil, [32]byte{}, fmt.Errorf("verify the state sync proof file of road %d against epoch %d: %w", road, ep.EpochIndex(), err)
 	}
 	appHash := proof.AppQC().Proposal().AppHash()

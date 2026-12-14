@@ -181,8 +181,11 @@ const minTimestampDiff = time.Microsecond
 // NextTimestamp returns the lowest allowed timestamp for the next proposal.
 func (m *RoadBlockHeader) NextTimestamp() time.Time { return m.Timestamp().Add(minTimestampDiff) }
 
-// Verify checks epoch binding, road range, and lane-range validity.
+// Verify checks the chain ID, epoch binding, road range, and lane-range validity.
 func (m *RoadBlockHeader) Verify(ep *Epoch) error {
+	if err := m.chainID.Verify(ep.Committee().ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
 	if err := m.view(0).Verify(ep); err != nil {
 		return fmt.Errorf("view: %w", err)
 	}
@@ -238,18 +241,18 @@ func (b *RoadBlock) Txs() [][]byte {
 
 // Verify runs VerifyWithoutParent and then checks that the RoadBlock follows parent, the CommitQC of
 // the previous road block, or None for the first road block of the chain.
-func (b *RoadBlock) Verify(chainID ChainID, ep *Epoch, parent utils.Option[*CommitQC]) error {
-	if err := b.VerifyWithoutParent(chainID, ep); err != nil {
+func (b *RoadBlock) Verify(ep *Epoch, parent utils.Option[*CommitQC]) error {
+	if err := b.VerifyWithoutParent(ep); err != nil {
 		return err
 	}
 	return b.Header().verifyParent(ep, parent)
 }
 
-// VerifyWithoutParent checks the FullCommitQC of the RoadBlock against ep and chainID, and checks
+// VerifyWithoutParent checks the FullCommitQC of the RoadBlock against ep, and checks
 // that the lane blocks of the RoadBlock are the ones that the FullCommitQC finalizes, in header
 // order. It does not check that the RoadBlock follows the previous road block.
-func (b *RoadBlock) VerifyWithoutParent(chainID ChainID, ep *Epoch) error {
-	if err := b.qc.verifyWithoutParent(chainID, ep); err != nil {
+func (b *RoadBlock) VerifyWithoutParent(ep *Epoch) error {
+	if err := b.qc.verifyWithoutParent(ep); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
 	return b.verifyBlocks()
