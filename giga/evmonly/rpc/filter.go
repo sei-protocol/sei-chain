@@ -13,6 +13,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -37,21 +38,6 @@ var (
 	// errUnknownBlock is go-ethereum's error for a blockHash filter naming a block it does not have.
 	errUnknownBlock = errors.New("unknown block")
 )
-
-// invalidParamsError is a JSON-RPC error reporting that the request's
-// parameters are invalid.
-type invalidParamsError struct {
-	error
-}
-
-// ErrorCode returns the JSON-RPC invalid params error code.
-func (*invalidParamsError) ErrorCode() int {
-	return -32602
-}
-
-func (e *invalidParamsError) Unwrap() error {
-	return e.error
-}
 
 const (
 	// archiveFloorTimeout bounds the read of the archive's first block.
@@ -78,7 +64,7 @@ func (api *filterAPI) GetLogs(ctx context.Context, crit filters.FilterCriteria) 
 		return nil, err
 	}
 	if toBlock-fromBlock+1 > maxBlocksForLogs {
-		return nil, &invalidParamsError{error: errLogRangeTooWide}
+		return nil, rpcerr.LimitExceeded(errLogRangeTooWide)
 	}
 	return api.rangeLogs(ctx, crit, fromBlock, toBlock)
 }
@@ -88,6 +74,9 @@ func (api *filterAPI) GetLogs(ctx context.Context, crit filters.FilterCriteria) 
 func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria, fromBlock, toBlock uint64) ([]*ethtypes.Log, error) {
 	budget := logfilter.NewLogBudget(maxLogsPerQuery, logfilter.DefaultMaxLogBytes)
 	logs, err := api.readLogs(ctx, crit, fromBlock, toBlock, budget)
+	if exceedsLogCaps(err) {
+		return nil, rpcerr.LimitExceeded(err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -130,8 +119,8 @@ func (api *filterAPI) readArchivedLogs(
 	}
 	// fromBlock is at or below head here: the floor is above fromBlock and at most head+1.
 	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && uint64(floor) > head+1 { //nolint:gosec // floor is positive
-		return nil, fmt.Errorf("%w: blocks %d through %d are neither archived nor retained",
-			errLogRangeNotIndexed, head+1, uint64(floor)-1) //nolint:gosec // floor is positive
+		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: blocks %d through %d are neither archived nor retained",
+			errLogRangeNotIndexed, head+1, uint64(floor)-1)) //nolint:gosec // floor is positive
 	}
 	older, err := api.archiveLogs(ctx, crit, fromBlock, head, budget)
 	if err != nil {
@@ -158,7 +147,7 @@ func (api *filterAPI) readLocalLogs(
 	// The store clamps to the retention floor it sees at read time. A floor
 	// that rose since resolveLogRange means the answer covers less than asked.
 	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
-		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", errLogRangePruned, fromBlock, floor)
+		return nil, prunedError(errLogRangePruned, fromBlock, uint64(floor)) //nolint:gosec // floor is positive
 	}
 	return logs, nil
 }
@@ -234,7 +223,7 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 		}
 		block, ok := found.Get()
 		if !ok {
-			return 0, 0, errUnknownBlock
+			return 0, 0, rpcerr.ResourceNotFound(errUnknownBlock)
 		}
 		height := uint64(block.Height)
 		earliest, latest := api.logIndexedRange(ctx)
@@ -251,7 +240,7 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 		return 0, 0, err
 	}
 	if fromBlock > toBlock {
-		return 0, 0, &invalidParamsError{error: errLogRangeInverted}
+		return 0, 0, rpcerr.InvalidParams(errLogRangeInverted)
 	}
 	return fromBlock, toBlock, checkIndexed(fromBlock, toBlock, earliest, latest)
 }
@@ -268,16 +257,22 @@ func indexedRange(ctx context.Context, backend Backend) (uint64, uint64) {
 	return earliest, utils.Clamp[uint64](latest)
 }
 
-// checkIndexed reports whether [fromBlock, toBlock] lies within
-// [earliest, latest], naming the offending bound otherwise.
+// checkIndexed reports whether [fromBlock, toBlock] lies within [earliest, latest]: a resource
+// unavailable error for a pruned fromBlock, and an invalid params error for a toBlock above latest.
 func checkIndexed(fromBlock, toBlock, earliest, latest uint64) error {
 	if fromBlock < earliest {
-		return fmt.Errorf("%w: block %d; earliest available block is %d", errLogRangePruned, fromBlock, earliest)
+		return prunedError(errLogRangePruned, fromBlock, earliest)
 	}
 	if toBlock > latest {
-		return fmt.Errorf("%w: block %d; latest indexed block is %d", errLogRangeNotIndexed, toBlock, latest)
+		return rpcerr.InvalidParams(fmt.Errorf("%w: block %d; latest indexed block is %d", errLogRangeNotIndexed, toBlock, latest))
 	}
 	return nil
+}
+
+// prunedError returns a resource unavailable error reporting block, below earliest, as pruned, with
+// sentinel naming what was pruned.
+func prunedError(sentinel error, block, earliest uint64) error {
+	return rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d; earliest available block is %d", sentinel, block, earliest))
 }
 
 // resolveLogBound maps a filter bound to a height: an omitted bound or a head tag is latest,

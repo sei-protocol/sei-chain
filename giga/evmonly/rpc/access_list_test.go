@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math/big"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -240,16 +239,9 @@ func TestEstimateGasAfterCallsCapComesFromConfig(t *testing.T) {
 // backend to an empty memory receipt store when it has none.
 func dialHandler(t *testing.T, backend *testBackend, limits gigaconfig.RPCConfig) *ethrpc.Client {
 	t.Helper()
-	if backend.store == nil {
-		backend.store = evmonly.NewMemoryReceiptStore()
+	store := backend.store
+	if store == nil {
+		store = evmonly.NewMemoryReceiptStore()
 	}
-	handler, err := newHandler(backend, limits)
-	require.NoError(t, err)
-	t.Cleanup(handler.Stop)
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
-	client, err := ethrpc.DialHTTP(server.URL)
-	require.NoError(t, err)
-	t.Cleanup(client.Close)
-	return client
+	return dialStore(t, backend, store, limits)
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -403,9 +404,7 @@ func TestGetLogsEndToEnd(t *testing.T) {
 		"fromBlock": "0x8",
 		"toBlock":   "0x7",
 	})
-	var rpcErr ethrpc.Error
-	require.ErrorAs(t, err, &rpcErr)
-	require.Equal(t, -32602, rpcErr.ErrorCode())
+	requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 }
 
 // logHistory is an archive holding logs, which it answers FilterLogs from as an archive does, and whose first block
@@ -518,6 +517,7 @@ func TestGetLogsRefusesABlockNeitherArchivedNorRetained(t *testing.T) {
 
 	_, err := api.GetLogs(t.Context(), crit)
 	require.ErrorIs(t, err, errLogRangeNotIndexed)
+	requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(2)})
 	require.NoError(t, err, "a range the archive holds in full is still served")
 }

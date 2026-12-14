@@ -12,7 +12,7 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
 
-	"github.com/sei-protocol/sei-chain/evmrpc"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -92,7 +92,7 @@ func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberO
 	} else {
 		number, ok := block.Number()
 		if !ok {
-			return 0, false, errBlockNotSpecified
+			return 0, false, rpcerr.InvalidParams(errBlockNotSpecified)
 		}
 		kind, err := classifyBlockNumber(number)
 		if err != nil {
@@ -109,7 +109,7 @@ func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberO
 	}
 	head := committedHead(ctx, backend)
 	if height > head {
-		return 0, false, fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, height, head)
+		return 0, false, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, height, head))
 	}
 	return height, false, nil
 }
@@ -122,7 +122,7 @@ func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (
 	}
 	value, ok := block.Get()
 	if !ok {
-		return 0, fmt.Errorf("%w: %s", errBlockNotFound, hash)
+		return 0, rpcerr.ResourceNotFound(fmt.Errorf("%w: %s", errBlockNotFound, hash))
 	}
 	height, ok := utils.SafeCast[int64](value.Height)
 	if !ok {
@@ -140,7 +140,7 @@ func (api *stateAPI) GetStorageAt(ctx context.Context, address common.Address, h
 	}
 	key, err := decodeStorageKey(hexKey)
 	if err != nil {
-		return nil, fmt.Errorf("unable to decode storage key: %w", err)
+		return nil, rpcerr.InvalidParams(fmt.Errorf("unable to decode storage key: %w", err))
 	}
 	value, err := readState(ctx, func() (common.Hash, error) {
 		if latest {
@@ -156,7 +156,7 @@ func (api *stateAPI) GetStorageAt(ctx context.Context, address common.Address, h
 
 // GetProof implements eth_getProof, matching v2: Sei serves no state proofs.
 func (*stateAPI) GetProof(context.Context, common.Address, []string, ethrpc.BlockNumberOrHash) (any, error) {
-	return nil, &evmrpc.ErrEVMNotSupported{Msg: "eth_getProof is not supported yet; please reach out to the Sei Labs if you need this endpoint"}
+	return nil, rpcerr.MethodNotSupported(errors.New("eth_getProof is not supported yet; please reach out to the Sei Labs if you need this endpoint"))
 }
 
 // decodeStorageKey decodes a hex storage slot of at most 32 bytes, with or
