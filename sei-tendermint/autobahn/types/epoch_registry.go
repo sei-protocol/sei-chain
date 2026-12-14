@@ -176,6 +176,9 @@ func checkEpochs(epochs []*Epoch) error {
 
 // checkDerived returns an error if b's committee is not derived from a's.
 func checkDerived(a, b *Epoch) error {
+	if err := b.Committee().ChainID().Verify(a.Committee().ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
 	want, err := a.Committee().DeriveNext(weightsOf(b.Committee()), b.EpochIndex())
 	if err != nil {
 		return err

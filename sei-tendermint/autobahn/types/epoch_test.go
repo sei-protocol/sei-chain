@@ -100,7 +100,7 @@ func TestEpochRegistryDecodeRejectsEpochsOfTwoChains(t *testing.T) {
 	p := EpochRegistryConv.Encode(registry)
 	p.Epochs[len(p.Epochs)-1].Committee.ChainId = new(uint64(OtherTestChainID))
 	_, err := EpochRegistryConv.Decode(p)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
 }
 
 func TestEpochDecodeRejectsInvalidParams(t *testing.T) {
