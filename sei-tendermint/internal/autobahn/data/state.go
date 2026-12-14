@@ -25,6 +25,9 @@ var ErrOutOfOrder = errors.New("out of order")
 // the one local execution produced.
 var ErrAppHashDivergence = errors.New("AppHash divergence")
 
+// ErrNoChainID is returned when the app reports chain ID 0.
+var ErrNoChainID = errors.New("no chain ID")
+
 // Config is the config for the data State.
 type Config struct {
 	// App supplies the retained epoch window at startup and epoch transitions.
@@ -192,7 +195,7 @@ type State struct {
 func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
 	chainID := types.ChainID(cfg.App.EvmChainID())
 	if chainID == 0 {
-		return nil, fmt.Errorf("App.EvmChainID() = 0, want a chain ID")
+		return nil, fmt.Errorf("App.EvmChainID() = 0: %w", ErrNoChainID)
 	}
 	inner, err := loadFromBlockStore(cfg, blockStore)
 	if err != nil {

@@ -1839,7 +1839,7 @@ func TestLoadFromBlockStoreRejectsAStoredRoadWithTheWrongParent(t *testing.T) {
 func TestNewStateRequiresAChainID(t *testing.T) {
 	registry, _ := epoch.GenRegistry(utils.TestRng(), 3)
 	_, err := NewState(&Config{App: abevm.TestEpochAppOnChain(registry, 0)}, newTestStore(t))
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrNoChainID)
 }
 
 func TestPushPartialBlockRejectsARoadOfAnotherChain(t *testing.T) {
