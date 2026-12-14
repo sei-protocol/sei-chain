@@ -63,6 +63,14 @@ func TestCommitteeEqual_RejectsDifferentWeights(t *testing.T) {
 	require.False(t, c1.Equal(c2))
 }
 
+func TestCommitteeEqual_RejectsDifferentChainIDs(t *testing.T) {
+	rng := utils.TestRng()
+	weights := map[PublicKey]uint64{GenPublicKey(rng): 3, GenPublicKey(rng): 1}
+	c1 := utils.OrPanic1(NewCommittee(TestChainID, weights))
+	c2 := utils.OrPanic1(NewCommittee(OtherTestChainID, weights))
+	require.False(t, c1.Equal(c2))
+}
+
 func TestNewCommittee_RejectsZeroTotalWeight(t *testing.T) {
 	rng := utils.TestRng()
 
