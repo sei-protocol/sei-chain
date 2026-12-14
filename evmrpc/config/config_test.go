@@ -178,9 +178,6 @@ func (o *opts) Get(k string) interface{} {
 	if k == "evm.worker_queue_size" {
 		return o.workerQueueSize
 	}
-	if k == "evm.enabled_legacy_sei_apis" {
-		return nil
-	}
 	if k == "evm.trace_bake_tracers" {
 		return o.traceBakeTracers
 	}

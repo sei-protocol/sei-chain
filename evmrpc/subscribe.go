@@ -230,7 +230,7 @@ func (a *SubscriptionAPI) readReceiptTotals(height int64) (totals receiptTotals,
 	if err = requireReceiptsReadable(f, block); err != nil {
 		return receiptTotals{}, err
 	}
-	msgs, err := filterTransactions(f.k, f.ctxProvider, f.txConfigProvider, block, false, f.cacheCreationMutex, f.globalBlockCache)
+	msgs, err := filterTransactions(f.k, f.ctxProvider, f.txConfigProvider, block, f.cacheCreationMutex, f.globalBlockCache)
 	if err != nil {
 		return receiptTotals{}, err
 	}

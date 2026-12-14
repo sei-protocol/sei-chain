@@ -329,14 +329,6 @@ func TestAdditionalReceiptHandlersReturnDeadlineExceededDuringRead(t *testing.T)
 		read func(context.Context, func(int64) sdk.Context, *evmrpc.WatermarkManager) error
 	}{
 		{
-			name: "Cosmos transaction",
-			read: func(ctx context.Context, ctxProvider func(int64) sdk.Context, watermarks *evmrpc.WatermarkManager) error {
-				api := evmrpc.NewAssociationAPI(&MockClient{}, EVMKeeper, ctxProvider, evmrpc.ConnectionTypeHTTP, watermarks)
-				_, err := api.GetCosmosTx(ctx, common.Hash{})
-				return err
-			},
-		},
-		{
 			name: "block by number",
 			read: func(ctx context.Context, ctxProvider func(int64) sdk.Context, watermarks *evmrpc.WatermarkManager) error {
 				api := evmrpc.NewBlockAPI(&MockClient{}, EVMKeeper, ctxProvider, ctxProvider, func(int64) client.TxConfig { return TxConfig }, evmrpc.ConnectionTypeHTTP, watermarks, evmrpc.NewBlockCache(1), &sync.Mutex{})

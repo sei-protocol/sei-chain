@@ -12,7 +12,6 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	authtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
-	"github.com/sei-protocol/sei-chain/utils"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -146,7 +145,6 @@ func (k *Keeper) EndBlock(ctx sdk.Context, height int64, blockGasUsed int64) {
 			}
 		}
 	}
-	allBlooms := utils.Map(evmTxDeferredInfoList, func(i *types.DeferredInfo) ethtypes.Bloom { return ethtypes.BytesToBloom(i.TxBloom) })
 	evmOnlyBlooms := make([]ethtypes.Bloom, 0, len(evmTxDeferredInfoList))
 	for _, di := range evmTxDeferredInfoList {
 		if len(di.TxHash) == 0 {
@@ -156,19 +154,16 @@ func (k *Keeper) EndBlock(ctx sdk.Context, height int64, blockGasUsed int64) {
 		if err != nil {
 			continue
 		}
-		// Only EVM receipts in this block that are not synthetic
-		if r.TxType == types.ShellEVMTxType || r.BlockNumber != uint64(ctx.BlockHeight()) { //nolint:gosec
+		if r.BlockNumber != uint64(ctx.BlockHeight()) { //nolint:gosec
 			continue
 		}
 		if len(r.Logs) == 0 {
 			continue
 		}
-		// Re-create a per-tx bloom from EVM-only logs (exclude synthetic receipts but not synthetic logs)
 		evmOnlyBloom := ethtypes.CreateBloom(&ethtypes.Receipt{
 			Logs: GetLogsForTx(r, 0),
 		})
 		evmOnlyBlooms = append(evmOnlyBlooms, evmOnlyBloom)
 	}
-	k.SetBlockBloom(ctx, allBlooms)
 	k.SetEvmOnlyBlockBloom(ctx, evmOnlyBlooms)
 }

@@ -146,13 +146,10 @@ func (k *Keeper) CallEVM(ctx sdk.Context, from common.Address, to *common.Addres
 	if found {
 		surplus = surplus.Add(existingDeferredInfo.Surplus)
 	}
-	receipt, err := k.WriteReceipt(ctx, stateDB, evmMsg, ethtypes.LegacyTxType, ctx.TxSum(), res.UsedGas, vmErr, false)
-	if err != nil {
+	if _, err := k.WriteReceipt(ctx, stateDB, evmMsg, ethtypes.LegacyTxType, ctx.TxSum(), res.UsedGas, vmErr, false); err != nil {
 		return nil, err
 	}
-	bloom := ethtypes.Bloom{}
-	bloom.SetBytes(receipt.LogsBloom)
-	k.AppendToEvmTxDeferredInfo(ctx, bloom, ctx.TxSum(), surplus)
+	k.AppendToEvmTxDeferredInfo(ctx, ctx.TxSum(), surplus)
 	return res.ReturnData, nil
 }
 

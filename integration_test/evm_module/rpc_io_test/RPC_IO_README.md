@@ -17,11 +17,9 @@ Integration tests for Sei EVM RPC compatibility with Ethereum JSON-RPC. The suit
 
 When the target is localhost, the script sends one EVM tx and deploys one contract inside the node container before `go test`, so data-dependent `.iox` tests have block/tx/contract. Default RPC URL: `http://127.0.0.1:8545` (override with `SEI_EVM_RPC_URL`).
 
-**Legacy `sei_*` gating:** The docker localnet `app.toml` enables every remaining gated method. Deprecation is asserted in `testdata/sei_legacy_deprecation/*.iox`: **gate errors** use `error.data` `legacy_sei_deprecated` and messages mentioning disabled + deprecated; **forwarded** allowlisted calls use `@ expect_response_header Sei-Legacy-RPC-Deprecation`, including when the inner JSON-RPC handler returns an error. A batch with a trailing non-object element is rejected with HTTP 400 by the rate-limit admission layer before it reaches the `sei_*` gate, so it is covered by unit tests in `evmrpc` rather than here. Directives:
+**Directives:**
 - `@ expect_body_contains substring` - response body must contain the substring.
 - `@ expect_response_header Header-Name` - response must include that HTTP header (case-insensitive lookup).
-
-Production `seid init` defaults remain the three-method allowlist (`sei_getSeiAddress`, `sei_getEVMAddress`, `sei_getCosmosTx`).
 
 **EVM-only chain:** When `eth_chainId` returns the EVM chain ID the local Docker cluster gives the Autobahn EVM-only chain (`713700`), the fixture directories and files in `evmOnlySkips` (`rpc_io_test.go`) are skipped, each with the reason the EVM-only chain does not run them.
 
@@ -72,9 +70,9 @@ For a fair comparison, both endpoints should serve the **same chain** (same gene
 
 | Kind      | Count | Description                                                                                                                              |
 | --------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| **.io**   | 96    | Request/response fixtures; curated from [ethereum/execution-apis](https://github.com/ethereum/execution-apis) plus Sei-added.            |
-| **.iox**  | 60    | Sei-generated; use `@ bind` and optional `@ ref_pair N` so data comes from a first request; includes `not-supported.iox`, `sei_legacy_deprecation/*.iox`. |
-| **Total** | 156   | All under `testdata/`; runner executes every .io and .iox file.                                                                          |
+| **.io**   | 87    | Request/response fixtures; curated from [ethereum/execution-apis](https://github.com/ethereum/execution-apis) plus Sei-added.            |
+| **.iox**  | 52    | Sei-generated; use `@ bind` and optional `@ ref_pair N` so data comes from a first request; includes `not-supported.iox`.               |
+| **Total** | 139   | All under `testdata/`; runner executes every .io and .iox file.                                                                          |
 
 
 Fixtures live in `testdata/`; see `testdata/README.md` (do not overwrite with a raw copy from execution-apis).
@@ -90,7 +88,7 @@ The following fixtures were **removed** (no longer in the suite) because they de
 | `eth_estimateGas/estimate-call-abi-error.io` | Same fixed address, expects revert error | `eth_estimateGas/estimate-call-abi-error-sei.iox` (uses `__REVERTER__`) |
 | `eth_estimateGas/estimate-failed-call.io` | Fixed address `0x17e7ee...`, expects revert error | Revert (Error) and panic covered by `estimate-call-abi-error-sei.iox` and `estimate-call-abi-panic-sei.iox` (same `__REVERTER__`, input `0x01` / `0x02`) |
 
-The total count reflects the current `.io`/`.iox` set under `testdata/` (156 files: main baseline plus three sei deprecation `.iox`, including batch regression).
+The total count reflects the current `.io`/`.iox` set under `testdata/` (139 files).
 
 ## What is checked
 
@@ -122,7 +120,7 @@ So "seed" = a known-good block (and deploy tx) that the script creates and the r
 
 The latest reference run before the legacy endpoint trim passed all fixtures. Re-run the suite to record the current fixture count.
 
-The summary table below records historical suite snapshots. The current legacy batch fixture remains as regression coverage for `wrapSeiLegacyHTTP`.
+The summary table below records historical suite snapshots.
 
 ### Passed tests
 
@@ -266,10 +264,6 @@ The summary table below records historical suite snapshots. The current legacy b
 | eth_uninstallFilter                    | uninstallFilter-invalid-id.io                                  | Eth exec api |
 | eth_uninstallFilter                    | uninstallFilter-lifecycle.io                                   | Eth exec api |
 | net_version                            | get-network-id.io                                              | Eth exec api |
-| sei_getCosmosTx                        | getCosmosTx.io                                                 | Sei          |
-| sei_getEVMAddress                      | getEVMAddress-invalid.io                                       | Sei          |
-| sei_getSeiAddress                      | getSeiAddress-not-found.io                                     | Sei          |
-| sei_legacy_deprecation                 | deprecation-success.iox                                        | Sei          |
 | txpool_content                         | content.io                                                     | Sei          |
 | web3_clientVersion                     | clientVersion.io                                               | Sei          |
 
@@ -306,7 +300,7 @@ Use a comma-separated list to run up to a few files, e.g. `debug_getRawTransacti
 
 (1) **First run** / **Post-trim** = historical snapshots. (2) **unsupported-fix** = **157** fixtures with `not-supported.iox` and related explicit unsupported RPC behavior; representative run ~142 pass / ~15 fail. (3) **sei_* fix (159)** = **157** + two `sei_legacy_deprecation/*.iox`; docker `enabled_legacy_sei_apis` per `docker/localnode/config/app.toml`. Reference `TestEVMRPCSpecSummary`: **145 / 14 / 91.2%**. (4) **eth_call fix (159)** = same docker localnet + script after EIP-1559 fixture updates (`call-callenv-options-eip1559.iox`, `create-al-contract-eip1559.iox`); reference **147 / 12 / 92.5%**. (5) **getLogs range fix (159)** = **`filter-error-future-block-range.io`** updated so `toBlock` stays beyond head on long-lived localnet; reference **148 / 11 / 93.1%** (`TestEVMRPCSpec`, Mar 2026). (6) **eth parity pass (Mar 2026)** = **159 / 0 / 100%** after `evmrpc` + fixture fixes (`eth_getBlockByNumber` null for future height, `eth_getProof` `findQueryableKVStore`, funded `from` / valid `params` / `__SEED__` for remaining `.iox`). (7) **eth parity + legacy batch gate (Mar 2026)** = **160 / 0 / 100%** after adding **`batch-nonobject-tail-gate.iox`** and `sei_legacy_http` batch fixes (PLT-227).
 
-**Legacy `sei_*`:** All `sei_*` fixtures pass with expanded allowlist (including `sei_legacy_deprecation/*.iox` and filter lifecycle `.iox`). **All `eth_*` fixtures pass** on the **eth parity + legacy batch gate (Mar 2026)** reference run. **All `eth_getLogs` fixtures pass.**
+**All `eth_*` fixtures pass** on the **eth parity + legacy batch gate (Mar 2026)** reference run. **All `eth_getLogs` fixtures pass.**
 
 
 

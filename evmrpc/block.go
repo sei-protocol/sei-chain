@@ -2,9 +2,6 @@ package evmrpc
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"math/big"
 	"strings"
 	"sync"
@@ -19,16 +16,12 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	wasmtypes "github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm/types"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"golang.org/x/sync/errgroup"
 )
 
-const (
-	EthNamespace = "eth"
-	SeiNamespace = "sei"
-)
+const EthNamespace = "eth"
 
 // maxBlockReceiptsConcurrency is a hard cap on the number of goroutines
 // eth_getBlockReceipts will fan out to when fetching per-tx receipts.
@@ -94,7 +87,6 @@ type BlockAPI struct {
 	gasLimitCtxProvider func(int64) sdk.Context
 	txConfigProvider    func(int64) client.TxConfig
 	connectionType      ConnectionType
-	namespace           string
 	watermarks          *WatermarkManager
 	globalBlockCache    BlockCache
 	cacheCreationMutex  *sync.Mutex
@@ -108,7 +100,6 @@ func NewBlockAPI(tmClient client.LocalClient, k *keeper.Keeper, ctxProvider func
 		gasLimitCtxProvider: gasLimitCtxProvider,
 		txConfigProvider:    txConfigProvider,
 		connectionType:      connectionType,
-		namespace:           EthNamespace,
 		watermarks:          watermarks,
 		globalBlockCache:    globalBlockCache,
 		cacheCreationMutex:  cacheCreationMutex,
@@ -118,7 +109,7 @@ func NewBlockAPI(tmClient client.LocalClient, k *keeper.Keeper, ctxProvider func
 func (a *BlockAPI) GetBlockTransactionCountByNumber(ctx context.Context, number rpc.BlockNumber) (result *hexutil.Uint, returnErr error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_getBlockTransactionCountByNumber", a.namespace), a.connectionType, startTime, returnErr, recover())
+		recordMetricsWithError(ctx, "eth_getBlockTransactionCountByNumber", a.connectionType, startTime, returnErr, recover())
 	}()
 	if genesis, err := isGenesisBlockRequest(ctx, a.tmClient, number); err != nil {
 		return nil, err
@@ -146,7 +137,7 @@ func (a *BlockAPI) GetBlockTransactionCountByNumber(ctx context.Context, number 
 func (a *BlockAPI) GetBlockTransactionCountByHash(ctx context.Context, blockHash common.Hash) (result *hexutil.Uint, returnErr error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_getBlockTransactionCountByHash", a.namespace), a.connectionType, startTime, returnErr, recover())
+		recordMetricsWithError(ctx, "eth_getBlockTransactionCountByHash", a.connectionType, startTime, returnErr, recover())
 	}()
 	if blockHash == genesisBlockHash {
 		return genesisBlockTxCount, nil
@@ -172,7 +163,7 @@ func (a *BlockAPI) GetBlockByHash(ctx context.Context, blockHash common.Hash, fu
 func (a *BlockAPI) getBlockByHash(ctx context.Context, blockHash common.Hash, fullTx bool) (result map[string]any, returnErr error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_getBlockByHash", a.namespace), a.connectionType, startTime, returnErr, recover())
+		recordMetricsWithError(ctx, "eth_getBlockByHash", a.connectionType, startTime, returnErr, recover())
 	}()
 
 	// Ethereum spec: empty or non-existent block hash returns result=null, not error.
@@ -202,14 +193,14 @@ func (a *BlockAPI) getBlockByHash(ctx context.Context, blockHash common.Hash, fu
 	}
 
 	return readStores(ctx, a.ctxProvider, func(ctxProvider func(int64) sdk.Context) (map[string]any, error) {
-		return encodeTmBlock(ctxProvider, withRequestContext(ctx, a.gasLimitCtxProvider), a.txConfigProvider, block, a.keeper, fullTx, false, a.globalBlockCache, a.cacheCreationMutex)
+		return encodeTmBlock(ctxProvider, withRequestContext(ctx, a.gasLimitCtxProvider), a.txConfigProvider, block, a.keeper, fullTx, a.globalBlockCache, a.cacheCreationMutex)
 	})
 }
 
 func (a *BlockAPI) GetBlockByNumber(ctx context.Context, number rpc.BlockNumber, fullTx bool) (result map[string]any, returnErr error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_getBlockByNumber", a.namespace), a.connectionType, startTime, returnErr, recover())
+		recordMetricsWithError(ctx, "eth_getBlockByNumber", a.connectionType, startTime, returnErr, recover())
 	}()
 	return a.getBlockByNumber(ctx, number, fullTx)
 }
@@ -253,14 +244,14 @@ func (a *BlockAPI) getBlockByNumber(
 		return nil, err
 	}
 	return readStores(ctx, a.ctxProvider, func(ctxProvider func(int64) sdk.Context) (map[string]any, error) {
-		return encodeTmBlock(ctxProvider, withRequestContext(ctx, a.gasLimitCtxProvider), a.txConfigProvider, block, a.keeper, fullTx, false, a.globalBlockCache, a.cacheCreationMutex)
+		return encodeTmBlock(ctxProvider, withRequestContext(ctx, a.gasLimitCtxProvider), a.txConfigProvider, block, a.keeper, fullTx, a.globalBlockCache, a.cacheCreationMutex)
 	})
 }
 
 func (a *BlockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash rpc.BlockNumberOrHash) (result []map[string]any, returnErr error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_getBlockReceipts", a.namespace), a.connectionType, startTime, returnErr, recover())
+		recordMetricsWithError(ctx, "eth_getBlockReceipts", a.connectionType, startTime, returnErr, recover())
 	}()
 	// Ethereum spec: empty or non-existent block hash returns result=null, not error.
 	if blockNrOrHash.BlockHash != nil && *blockNrOrHash.BlockHash == (common.Hash{}) {
@@ -309,11 +300,11 @@ func (a *BlockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash rpc.Block
 		// Get all tx hashes for the block
 		height := block.Block.Height
 
-		msgs, err := filterTransactions(a.keeper, ctxProvider, a.txConfigProvider, block, false, a.cacheCreationMutex, a.globalBlockCache)
+		msgs, err := filterTransactions(a.keeper, ctxProvider, a.txConfigProvider, block, a.cacheCreationMutex, a.globalBlockCache)
 		if err != nil {
 			return nil, err
 		}
-		txHashes := typedTxHashesOf(block, msgs)
+		txHashes := msgTxHashes(msgs)
 		// Place every receipt from one walk; a walk per receipt is quadratic in the block's tx count.
 		sdkCtx, err := ctxAtHeight(ctxProvider, height)
 		if err != nil {
@@ -338,7 +329,7 @@ func (a *BlockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash rpc.Block
 				if err := groupCtx.Err(); err != nil {
 					return err
 				}
-				receipt, err := getOrSetCachedReceiptErr(a.cacheCreationMutex, a.globalBlockCache, groupCtxProvider(height), a.keeper, block, hash.hash)
+				receipt, err := getOrSetCachedReceiptErr(a.cacheCreationMutex, a.globalBlockCache, groupCtxProvider(height), a.keeper, block, hash)
 				if err != nil {
 					// A missing receipt is expected for some hashes and is not an
 					// error; skip it and leave allReceipts[i] empty.
@@ -378,11 +369,10 @@ func EncodeTmBlock(
 	block *coretypes.ResultBlock,
 	k *keeper.Keeper,
 	fullTx bool,
-	includeSyntheticTxs bool,
 	globalBlockCache BlockCache,
 	cacheCreationMutex *sync.Mutex,
 ) (map[string]any, error) {
-	return encodeTmBlock(ctxProvider, ctxProvider, txConfigProvider, block, k, fullTx, includeSyntheticTxs, globalBlockCache, cacheCreationMutex)
+	return encodeTmBlock(ctxProvider, ctxProvider, txConfigProvider, block, k, fullTx, globalBlockCache, cacheCreationMutex)
 }
 
 // encodeTmBlock is EncodeTmBlock, reading block.gasLimit from the ConsensusParams of
@@ -394,7 +384,6 @@ func encodeTmBlock(
 	block *coretypes.ResultBlock,
 	k *keeper.Keeper,
 	fullTx bool,
-	includeSyntheticTxs bool,
 	globalBlockCache BlockCache,
 	cacheCreationMutex *sync.Mutex,
 ) (map[string]any, error) {
@@ -418,53 +407,26 @@ func encodeTmBlock(
 	transactions := []any{}
 	latestCtx := ctxProvider(LatestCtxHeight)
 
-	msgs, err := filterTransactions(k, ctxProvider, txConfigProvider, block, includeSyntheticTxs, cacheCreationMutex, globalBlockCache)
+	msgs, err := filterTransactions(k, ctxProvider, txConfigProvider, block, cacheCreationMutex, globalBlockCache)
 	if err != nil {
 		return nil, err
 	}
 	totals := listedReceiptTotals(k, latestCtx, block, msgs, cacheCreationMutex, globalBlockCache)
 
 	for _, msg := range msgs {
-		switch m := msg.msg.(type) {
-		case *types.MsgEVMTransaction:
-			ethtx, _ := m.AsTransaction()
-			hash := ethtx.Hash()
-			receipt, found := getOrSetCachedReceipt(cacheCreationMutex, globalBlockCache, latestCtx, k, block, hash)
-			if !found {
-				continue
-			}
-			if !fullTx {
-				transactions = append(transactions, hash.Hex())
-			} else {
-				blockUnix := toUint64(blockTime.Unix())
-				newTx := export.NewRPCTransaction(ethtx, blockhash, number.Uint64(), blockUnix, uint64(len(transactions)), baseFeePerGas, chainConfig)
-				replaceFrom(newTx, receipt)
-				transactions = append(transactions, newTx)
-			}
-		case *wasmtypes.MsgExecuteContract:
-			th := sha256.Sum256(block.Block.Txs[msg.index])
-			receipt, _ := getOrSetCachedReceipt(cacheCreationMutex, globalBlockCache, latestCtx, k, block, th)
-			if !fullTx {
-				transactions = append(transactions, "0x"+hex.EncodeToString(th[:]))
-			} else {
-				ti := uint64(len(transactions))
-				var to common.Address
-				ercAddress, _, exists := k.GetAnyPointeeInfo(ctx, m.Contract)
-				if exists {
-					to = ercAddress
-				} else {
-					to = k.GetEVMAddressOrDefault(ctx, sdk.MustAccAddressFromBech32(m.Contract))
-				}
-				transactions = append(transactions, &export.RPCTransaction{
-					BlockHash:        &blockhash,
-					BlockNumber:      (*hexutil.Big)(number),
-					From:             common.HexToAddress(receipt.From),
-					To:               &to,
-					Input:            m.Msg.Bytes(),
-					Hash:             th,
-					TransactionIndex: (*hexutil.Uint64)(&ti),
-				})
-			}
+		ethtx, _ := msg.msg.AsTransaction()
+		hash := ethtx.Hash()
+		receipt, found := getOrSetCachedReceipt(cacheCreationMutex, globalBlockCache, latestCtx, k, block, hash)
+		if !found {
+			continue
+		}
+		if !fullTx {
+			transactions = append(transactions, hash.Hex())
+		} else {
+			blockUnix := toUint64(blockTime.Unix())
+			newTx := export.NewRPCTransaction(ethtx, blockhash, number.Uint64(), blockUnix, uint64(len(transactions)), baseFeePerGas, chainConfig)
+			replaceFrom(newTx, receipt)
+			transactions = append(transactions, newTx)
 		}
 	}
 	if len(transactions) == 0 {
@@ -535,8 +497,8 @@ func listedReceiptTotals(
 	globalBlockCache BlockCache,
 ) receiptTotals {
 	var totals receiptTotals
-	for _, tx := range typedTxHashesOf(block, msgs) {
-		receipt, found := getOrSetCachedReceipt(cacheCreationMutex, globalBlockCache, latestCtx, k, block, tx.hash)
+	for _, txHash := range msgTxHashes(msgs) {
+		receipt, found := getOrSetCachedReceipt(cacheCreationMutex, globalBlockCache, latestCtx, k, block, txHash)
 		if !found {
 			continue
 		}
@@ -559,8 +521,8 @@ func FullBloom() ethtypes.Bloom {
 	return ethtypes.BytesToBloom(bz)
 }
 
-// getEvmTxCount returns the same transaction count as EncodeTmBlock exposes: filterTransactions
-// plus the same per-msg rules as EncodeTmBlock (EVM messages need GetReceipt to succeed).
+// getEvmTxCount returns the number of transactions EncodeTmBlock lists for block: those
+// filterTransactions returns whose receipt can be read.
 func (a *BlockAPI) getEvmTxCount(ctx context.Context, block *coretypes.ResultBlock) (*hexutil.Uint, error) {
 	return readStores(ctx, a.ctxProvider, func(ctxProvider func(int64) sdk.Context) (*hexutil.Uint, error) {
 		n, err := countBlockTxsLikeEncodeTmBlock(
@@ -588,22 +550,17 @@ func countBlockTxsLikeEncodeTmBlock(
 	globalBlockCache BlockCache,
 ) (int, error) {
 	latestCtx := ctxProvider(LatestCtxHeight)
-	msgs, err := filterTransactions(k, ctxProvider, txConfigProvider, block, false, cacheCreationMutex, globalBlockCache)
+	msgs, err := filterTransactions(k, ctxProvider, txConfigProvider, block, cacheCreationMutex, globalBlockCache)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, msg := range msgs {
-		switch m := msg.msg.(type) {
-		case *types.MsgEVMTransaction:
-			ethtx, _ := m.AsTransaction()
-			if _, found := getOrSetCachedReceipt(cacheCreationMutex, globalBlockCache, latestCtx, k, block, ethtx.Hash()); !found {
-				continue
-			}
-			n++
-		case *wasmtypes.MsgExecuteContract:
-			n++
+		ethtx, _ := msg.msg.AsTransaction()
+		if _, found := getOrSetCachedReceipt(cacheCreationMutex, globalBlockCache, latestCtx, k, block, ethtx.Hash()); !found {
+			continue
 		}
+		n++
 	}
 	return n, nil
 }

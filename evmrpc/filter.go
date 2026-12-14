@@ -290,7 +290,6 @@ type FilterAPI struct {
 	filterConfig        *FilterConfig
 	logFetcher          *LogFetcher
 	connectionType      ConnectionType
-	namespace           string
 	shutdownCtx         context.Context
 	shutdownCancel      context.CancelFunc
 	globalRPSLimiter    *rate.Limiter
@@ -320,7 +319,6 @@ func NewFilterAPI(
 	txConfigProvider func(int64) client.TxConfig,
 	filterConfig *FilterConfig,
 	connectionType ConnectionType,
-	namespace string,
 	dbReadSemaphore chan struct{},
 	globalBlockCache BlockCache,
 	cacheCreationMutex *sync.Mutex,
@@ -346,21 +344,19 @@ func NewFilterAPI(
 
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	logFetcher := &LogFetcher{
-		tmClient:                 tmClient,
-		k:                        k,
-		ctxProvider:              ctxProvider,
-		txConfigProvider:         txConfigProvider,
-		filterConfig:             filterConfig,
-		includeSyntheticReceipts: shouldIncludeSynthetic(namespace),
-		dbReadSemaphore:          dbReadSemaphore,
-		globalBlockCache:         globalBlockCache,
-		cacheCreationMutex:       cacheCreationMutex,
-		globalLogSlicePool:       globalLogSlicePool,
-		watermarks:               watermarks,
+		tmClient:           tmClient,
+		k:                  k,
+		ctxProvider:        ctxProvider,
+		txConfigProvider:   txConfigProvider,
+		filterConfig:       filterConfig,
+		dbReadSemaphore:    dbReadSemaphore,
+		globalBlockCache:   globalBlockCache,
+		cacheCreationMutex: cacheCreationMutex,
+		globalLogSlicePool: globalLogSlicePool,
+		watermarks:         watermarks,
 	}
 	filters := make(map[ethrpc.ID]filter)
 	api := &FilterAPI{
-		namespace:           namespace,
 		tmClient:            tmClient,
 		filtersMu:           sync.RWMutex{},
 		filters:             filters,
@@ -535,7 +531,7 @@ func (a *FilterAPI) NewFilter(
 ) (id ethrpc.ID, err error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_newFilter", a.namespace), a.connectionType, startTime, err, recover())
+		recordMetricsWithError(ctx, "eth_newFilter", a.connectionType, startTime, err, recover())
 	}()
 
 	cursor, err := a.logFetcher.pollStart(ctx, crit)
@@ -564,7 +560,7 @@ func (a *FilterAPI) NewBlockFilter(
 ) (id ethrpc.ID, err error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_newBlockFilter", a.namespace), a.connectionType, startTime, err, recover())
+		recordMetricsWithError(ctx, "eth_newBlockFilter", a.connectionType, startTime, err, recover())
 	}()
 
 	var start int64
@@ -598,7 +594,7 @@ func (a *FilterAPI) NewPendingTransactionFilter(
 ) (id ethrpc.ID, err error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_newPendingTransactionFilter", a.namespace), a.connectionType, startTime, err, recover())
+		recordMetricsWithError(ctx, "eth_newPendingTransactionFilter", a.connectionType, startTime, err, recover())
 	}()
 	return "", &ErrEVMNotSupported{Msg: "eth_newPendingTransactionFilter is not supported on Sei EVM RPC"}
 }
@@ -611,7 +607,7 @@ func (a *FilterAPI) GetFilterChanges(
 ) (res interface{}, err error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_getFilterChanges", a.namespace), a.connectionType, startTime, err, recover())
+		recordMetricsWithError(ctx, "eth_getFilterChanges", a.connectionType, startTime, err, recover())
 	}()
 
 	// Read filter with read lock
@@ -661,7 +657,7 @@ func (a *FilterAPI) GetFilterLogs(
 ) (res []*ethtypes.Log, err error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_getFilterLogs", a.namespace), a.connectionType, startTime, err, recover())
+		recordMetricsWithError(ctx, "eth_getFilterLogs", a.connectionType, startTime, err, recover())
 	}()
 
 	// Read filter with read lock
@@ -699,7 +695,7 @@ func (a *FilterAPI) GetFilterLogs(
 func (a *FilterAPI) GetLogs(ctx context.Context, crit filters.FilterCriteria) (res []*ethtypes.Log, err error) {
 	startTime := time.Now()
 	defer func() {
-		recordMetricsWithError(ctx, fmt.Sprintf("%s_getLogs", a.namespace), a.connectionType, startTime, err, recover())
+		recordMetricsWithError(ctx, "eth_getLogs", a.connectionType, startTime, err, recover())
 	}()
 
 	begin, end, err := a.logFetcher.queryBounds(ctx, crit)
@@ -916,7 +912,7 @@ func (a *FilterAPI) UninstallFilter(
 ) (res bool) {
 	startTime := time.Now()
 	defer func() {
-		recordMetrics(ctx, fmt.Sprintf("%s_uninstallFilter", a.namespace), a.connectionType, startTime)
+		recordMetrics(ctx, "eth_uninstallFilter", a.connectionType, startTime)
 	}()
 	return a.removeFilter(filterID)
 }
@@ -937,17 +933,16 @@ func (a *FilterAPI) shutdown() {
 }
 
 type LogFetcher struct {
-	tmClient                 client.LocalClient
-	k                        *keeper.Keeper
-	txConfigProvider         func(int64) client.TxConfig
-	ctxProvider              func(int64) sdk.Context
-	filterConfig             *FilterConfig
-	includeSyntheticReceipts bool
-	dbReadSemaphore          chan struct{}
-	globalBlockCache         BlockCache
-	cacheCreationMutex       *sync.Mutex
-	globalLogSlicePool       *LogSlicePool
-	watermarks               *WatermarkManager
+	tmClient           client.LocalClient
+	k                  *keeper.Keeper
+	txConfigProvider   func(int64) client.TxConfig
+	ctxProvider        func(int64) sdk.Context
+	filterConfig       *FilterConfig
+	dbReadSemaphore    chan struct{}
+	globalBlockCache   BlockCache
+	cacheCreationMutex *sync.Mutex
+	globalLogSlicePool *LogSlicePool
+	watermarks         *WatermarkManager
 }
 
 // ComputeBlockBounds returns the block range crit requests, with tags such as latest
@@ -1558,7 +1553,7 @@ func (f *LogFetcher) normalizeRangeQueryLogs(ctx context.Context, candidateLogs 
 		}
 
 		// filterTransactions caches receipts in globalBlockCache
-		txHashes, err := getTxHashesFromBlock(ctxProvider, f.txConfigProvider, f.k, block, f.includeSyntheticReceipts, f.cacheCreationMutex, f.globalBlockCache)
+		txHashes, err := getTxHashesFromBlock(ctxProvider, f.txConfigProvider, f.k, block, f.cacheCreationMutex, f.globalBlockCache)
 		if err != nil {
 			return nil, err
 		}
@@ -1573,14 +1568,14 @@ func (f *LogFetcher) normalizeRangeQueryLogs(ctx context.Context, candidateLogs 
 		blockHash := common.BytesToHash(block.BlockID.Hash)
 
 		var logIndex uint
-		for txIdx, txHashEntry := range txHashes {
+		for txIdx, txHash := range txHashes {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 			if budget.Tripped() {
 				break
 			}
-			rcpt, found := getOrSetCachedReceipt(f.cacheCreationMutex, f.globalBlockCache, sdkCtx, f.k, block, txHashEntry.hash)
+			rcpt, found := getOrSetCachedReceipt(f.cacheCreationMutex, f.globalBlockCache, sdkCtx, f.k, block, txHash)
 			if !found {
 				continue
 			}
@@ -1596,7 +1591,7 @@ func (f *LogFetcher) normalizeRangeQueryLogs(ctx context.Context, candidateLogs 
 					Address:     common.HexToAddress(log.Address),
 					Data:        log.Data,
 					BlockNumber: uint64(height),
-					TxHash:      txHashEntry.hash,
+					TxHash:      txHash,
 					TxIndex:     uint(txIdx),
 					BlockHash:   blockHash,
 					Index:       logIndex,
@@ -1643,7 +1638,7 @@ func (f *LogFetcher) collectLogs(goCtx context.Context, block *coretypes.ResultB
 		return err
 	}
 
-	txHashes, err := getTxHashesFromBlock(ctxProvider, f.txConfigProvider, f.k, block, f.includeSyntheticReceipts, f.cacheCreationMutex, f.globalBlockCache)
+	txHashes, err := getTxHashesFromBlock(ctxProvider, f.txConfigProvider, f.k, block, f.cacheCreationMutex, f.globalBlockCache)
 	if err != nil {
 		return err
 	}
@@ -1663,8 +1658,8 @@ func (f *LogFetcher) collectLogs(goCtx context.Context, block *coretypes.ResultB
 
 	// Fetch receipts individually and filter logs locally
 	var logIndex uint
-	for txIdx, txHashEntry := range txHashes {
-		rcpt, err := getOrSetCachedReceiptErr(f.cacheCreationMutex, f.globalBlockCache, ctx, f.k, block, txHashEntry.hash)
+	for txIdx, txHash := range txHashes {
+		rcpt, err := getOrSetCachedReceiptErr(f.cacheCreationMutex, f.globalBlockCache, ctx, f.k, block, txHash)
 		if err != nil {
 			if ctxErr := goCtx.Err(); ctxErr != nil {
 				return ctxErr
@@ -1672,7 +1667,7 @@ func (f *LogFetcher) collectLogs(goCtx context.Context, block *coretypes.ResultB
 			if errors.Is(err, receiptdb.ErrNotConfigured) {
 				return err
 			}
-			logger.Error("collectLogs: unable to find receipt for hash", "hash", txHashEntry.hash, "err", err)
+			logger.Error("collectLogs: unable to find receipt for hash", "hash", txHash, "err", err)
 			continue
 		}
 
@@ -1689,7 +1684,7 @@ func (f *LogFetcher) collectLogs(goCtx context.Context, block *coretypes.ResultB
 				Address:     common.HexToAddress(log.Address),
 				Data:        log.Data,
 				BlockNumber: uint64(blockHeight),
-				TxHash:      txHashEntry.hash,
+				TxHash:      txHash,
 				TxIndex:     uint(txIdx),
 				BlockHash:   blockHash,
 				Index:       logIndex,
@@ -1892,9 +1887,6 @@ func (f *LogFetcher) readUncachedBlock(ctx context.Context, available blockWindo
 	if len(crit.Addresses) != 0 || len(crit.Topics) != 0 {
 		// Bloom cache miss - read from database.
 		blockBloom, err = readStoreAtHeight(ctx, height, f.ctxProvider, func(providerCtx sdk.Context) (ethtypes.Bloom, error) {
-			if f.includeSyntheticReceipts {
-				return f.k.GetBlockBloom(providerCtx), nil
-			}
 			return f.k.GetEvmOnlyBlockBloom(providerCtx), nil
 		})
 		if err != nil {

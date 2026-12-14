@@ -7,13 +7,13 @@ When JWT is configured, unauthenticated requests are rejected before the byte
 budget is touched:
 
 ```
-jwt → requestSizeLimiter → rateLimitMiddleware → seiLegacyHTTPGate → gzip → vhost → cors → rpc.Server
+jwt → requestSizeLimiter → rateLimitMiddleware → bodyBuffer → gzip → vhost → cors → rpc.Server
 ```
 
 Without JWT:
 
 ```
-requestSizeLimiter → rateLimitMiddleware → seiLegacyHTTPGate → gzip → vhost → cors → rpc.Server
+requestSizeLimiter → rateLimitMiddleware → bodyBuffer → gzip → vhost → cors → rpc.Server
 ```
 
 `requestSizeLimiter` caps each body with `http.MaxBytesReader`, charges the
@@ -22,6 +22,13 @@ read (64 KiB batches), and enforces `body_read_idle_timeout` between body
 chunks via an idle timer that only sets the connection read deadline when a
 stall actually expires (HTTP 408 on stall, HTTP 429 on mid-read budget
 exhaustion). net/http's `ReadTimeout` is left untouched during normal reads.
+
+`bodyBuffer` reads each body in full, up to the same cap, so `rpc.Server` decodes
+from memory and never reads the connection itself. Keep it even though the rate
+limiter also buffers: with `rate_limiting_enabled = false` nothing else does, and an
+`rpc.Server` that reads the connection truncates a chunked body at the cap instead of
+refusing it with 413, and answers a failed body read with a flushed HTTP 200 that
+preempts `requestSizeLimiter`'s 429 or 408.
 
 EVM RPCs prefixed by `eth_` and `debug_` on Sei generally follows [Ethereum's spec](https://www.quicknode.com/docs/ethereum/api-overview). However, there are some notable distinctions.
 
@@ -48,9 +55,7 @@ EVM RPCs prefixed by `eth_` and `debug_` on Sei generally follows [Ethereum's sp
 - **Block filters.** Under Autobahn, `eth_newBlockFilter` collects hashes from the `BlockHeaderNotifier`, and a filter holding `max_block_filter_hashes` unpolled hashes is removed. Otherwise there is no notifier, and the filter polls the CometBFT block store from a cursor that starts at the block after the head at creation, so no poll returns a block from before the filter existed. Each `eth_getFilterChanges` covers at most `max_block_filter_hashes` heights from the cursor up to the head and returns their hashes oldest first; later polls cover the rest. A block store read failure leaves the cursor where it was, so the next poll retries the same heights. When pruning passes the cursor, before or during a poll, that poll fails with a `-32000` error naming the pruned blocks, and the filter continues from the earliest block. Concurrent polls of one filter may return the same hashes. `eth_getFilterLogs` rejects a block filter as not existing, as geth does.
 
 ## `sei_` prefixed endpoints
-The legacy `sei_` namespace contains address and Cosmos transaction helpers.
-
-Legacy **`sei_*`** JSON-RPC (EVM HTTP only) are **gated** by the `[evm].enabled_legacy_sei_apis` list in `app.toml` (after `deny_list`). Enforcement is **centralized** in `wrapSeiLegacyHTTP` (see `sei_legacy_http.go`): it inspects the JSON-RPC `method` field only. Wired from `HTTPServer.EnableRPC` via `HTTPConfig.SeiLegacyAllowlist` — handlers do not duplicate gate logic. The surface is **deprecated** and scheduled for removal; **only methods named in that array** are allowed. `seid init` / `DefaultConfig` and **Docker localnet** (`docker/localnode/config/app.toml`) enable all three remaining address/Cosmos helpers. **HTTP 200** for all responses. **Disabled** methods return JSON-RPC `error` code `-32601`, `message` explains not enabled + deprecated, `data` `"legacy_sei_deprecated"`. **Allowed** single-object bodies pass through **unchanged**; JSON **batches** may be subset-forwarded with responses merged by `id` (for requests that include `id`). Per JSON-RPC 2.0, **notifications** (no `id` in the request) do not produce entries in the batch response array, so the merged array is **not** 1:1 with the request batch when notifications are present; if nothing would be returned, the gateway sends an **empty HTTP body** (not `[]`). Optional deprecation signal: HTTP header `Sei-Legacy-RPC-Deprecation` (`SeiLegacyDeprecationHTTPHeader` in `sei_legacy.go`). Coverage: `evmrpc/sei_legacy_test.go` and `integration_test/evm_module/rpc_io_test/testdata/sei_legacy_deprecation/*.iox`.
+There are none: no `sei` namespace is registered on EVM HTTP or WebSocket, so a `sei_*` call gets go-ethereum's `-32601` method-not-found. Address mapping between `sei1…` and `0x…` addresses is served by the Addr precompile at `0x0000000000000000000000000000000000001004` (`getEvmAddr`, `getSeiAddr`) through `eth_call`.
 
 ## `debug_` prefixed endpoints
 `debug_trace*` endpoints should faithfully replay historical execution. If a transaction encountered an error during its actual execution, a `debug_trace*` call for it should reflect so. If a transction consumed X amount of gas during its actual execution, a `debug_trace*` call should show that exact amount as well.
@@ -77,8 +82,8 @@ registered as a `Service` in `server.go` — there is no separate allowlist step
 for "internal" helper methods.
 
 **Any exported method added to a registered API struct is automatically a
-live, unaudited RPC endpoint** — with no request validation, no rate-limit
-review, and no `sei_*`-style gating unless someone deliberately adds it.
+live, unaudited RPC endpoint** — with no request validation and no rate-limit
+review unless someone deliberately adds them.
 
 **When reviewing or writing code in `evmrpc/`:** if a change adds, renames, or
 un-exports a method on any struct registered via `RegisterName` in

@@ -1944,8 +1944,7 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 		Data:      ethTx.Data(),
 		From:      sender,
 	}
-	receipt, rerr := app.GigaEvmKeeper.WriteReceipt(ctx, stateDB, evmMsg, uint32(ethTx.Type()), ethTx.Hash(), execResult.UsedGas, vmError, false)
-	if rerr != nil {
+	if _, rerr := app.GigaEvmKeeper.WriteReceipt(ctx, stateDB, evmMsg, uint32(ethTx.Type()), ethTx.Hash(), execResult.UsedGas, vmError, false); rerr != nil {
 		return &abci.ExecTxResult{
 			Code: 1,
 			Log:  fmt.Sprintf("failed to write receipt: %v", rerr),
@@ -1953,9 +1952,7 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 	}
 
 	// Append deferred info for EndBlock processing
-	bloom := ethtypes.Bloom{}
-	bloom.SetBytes(receipt.LogsBloom)
-	app.EvmKeeper.AppendToEvmTxDeferredInfo(ctx, bloom, ethTx.Hash(), surplus)
+	app.EvmKeeper.AppendToEvmTxDeferredInfo(ctx, ethTx.Hash(), surplus)
 
 	// Determine result code based on VM error
 	code := uint32(0)

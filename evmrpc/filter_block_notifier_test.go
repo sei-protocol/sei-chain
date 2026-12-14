@@ -47,7 +47,6 @@ func newTestFilterAPIWithClient(t *testing.T, notifier *BlockHeaderNotifier, fil
 		nil,
 		filterConfig,
 		ConnectionTypeHTTP,
-		"eth",
 		make(chan struct{}, 1),
 		NewBlockCache(1),
 		&sync.Mutex{},

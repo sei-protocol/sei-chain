@@ -229,7 +229,6 @@ func newAdmissionTestAPI(limiter *rate.Limiter, metrics *WorkerPoolMetrics, k *k
 			filterConfig: cfg,
 			watermarks:   newHeightTestWatermarks(newHeightTestClient(0, admissionEarliest, admissionHead), admissionHead),
 		},
-		namespace:        "eth",
 		shutdownCtx:      context.Background(),
 		globalRPSLimiter: limiter,
 		poolMetrics:      metrics,

@@ -81,17 +81,16 @@ func NewBlockFilterAPIForTest(t *testing.T, tmClient, heightClient cosmoclient.L
 
 // LogFetcherTestDeps wires a LogFetcher for range-path integration tests.
 type LogFetcherTestDeps struct {
-	TmClient                 cosmoclient.LocalClient
-	K                        *keeper.Keeper
-	TxConfigProvider         func(int64) cosmoclient.TxConfig
-	CtxProvider              func(int64) sdk.Context
-	FilterConfig             *FilterConfig
-	IncludeSyntheticReceipts bool
-	DbReadSemaphore          chan struct{}
-	GlobalBlockCache         BlockCache
-	CacheCreationMutex       *sync.Mutex
-	GlobalLogSlicePool       *LogSlicePool
-	Watermarks               *WatermarkManager
+	TmClient           cosmoclient.LocalClient
+	K                  *keeper.Keeper
+	TxConfigProvider   func(int64) cosmoclient.TxConfig
+	CtxProvider        func(int64) sdk.Context
+	FilterConfig       *FilterConfig
+	DbReadSemaphore    chan struct{}
+	GlobalBlockCache   BlockCache
+	CacheCreationMutex *sync.Mutex
+	GlobalLogSlicePool *LogSlicePool
+	Watermarks         *WatermarkManager
 }
 
 func NewLogFetcherForTest(deps LogFetcherTestDeps) *LogFetcher {
@@ -108,17 +107,16 @@ func NewLogFetcherForTest(deps LogFetcherTestDeps) *LogFetcher {
 		deps.GlobalLogSlicePool = NewLogSlicePool()
 	}
 	return &LogFetcher{
-		tmClient:                 deps.TmClient,
-		k:                        deps.K,
-		txConfigProvider:         deps.TxConfigProvider,
-		ctxProvider:              deps.CtxProvider,
-		filterConfig:             deps.FilterConfig,
-		includeSyntheticReceipts: deps.IncludeSyntheticReceipts,
-		dbReadSemaphore:          deps.DbReadSemaphore,
-		globalBlockCache:         deps.GlobalBlockCache,
-		cacheCreationMutex:       deps.CacheCreationMutex,
-		globalLogSlicePool:       deps.GlobalLogSlicePool,
-		watermarks:               deps.Watermarks,
+		tmClient:           deps.TmClient,
+		k:                  deps.K,
+		txConfigProvider:   deps.TxConfigProvider,
+		ctxProvider:        deps.CtxProvider,
+		filterConfig:       deps.FilterConfig,
+		dbReadSemaphore:    deps.DbReadSemaphore,
+		globalBlockCache:   deps.GlobalBlockCache,
+		cacheCreationMutex: deps.CacheCreationMutex,
+		globalLogSlicePool: deps.GlobalLogSlicePool,
+		watermarks:         deps.Watermarks,
 	}
 }
 
@@ -194,7 +192,7 @@ func (i *InfoAPI) CalculateGasUsedRatioForTest(ctx context.Context, blockHeight 
 // EncodeReceiptForTest exposes encodeReceipt, the eth_getTransactionReceipt encoder, so tests can
 // compare eth_getBlockReceipts bodies against it.
 func EncodeReceiptForTest(ctxProvider func(int64) sdk.Context, txConfigProvider func(int64) cosmoclient.TxConfig, receipt *evmtypes.Receipt, k *keeper.Keeper, block *coretypes.ResultBlock, globalBlockCache BlockCache, cacheCreationMutex *sync.Mutex) (map[string]any, error) {
-	return encodeReceipt(ctxProvider, txConfigProvider, receipt, k, block, false, globalBlockCache, cacheCreationMutex)
+	return encodeReceipt(ctxProvider, txConfigProvider, receipt, k, block, globalBlockCache, cacheCreationMutex)
 }
 
 // ReadReceiptTotalsForTest exposes the logsBloom and gasUsed a newHeads header reads from the receipts of

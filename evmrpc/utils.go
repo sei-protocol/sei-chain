@@ -3,7 +3,6 @@ package evmrpc
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -32,7 +31,6 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	wasmtypes "github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm/types"
 	utilmetrics "github.com/sei-protocol/sei-chain/utils/metrics"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
@@ -245,7 +243,7 @@ func ValidateEVMBlockHeight(chainID string, blockHeight int64) error {
 }
 
 type indexedMsg struct {
-	msg   sdk.Msg
+	msg   *types.MsgEVMTransaction
 	index int
 }
 
@@ -260,15 +258,13 @@ func requireReceiptStore(k *keeper.Keeper) error {
 }
 
 // filterTransactions returns, in block order, the block's EVM transaction messages that executed in
-// it, plus its CosmWasm execute messages when includeSyntheticTxs is set. A message whose receipt
-// cannot be read is omitted, so callers answering for a block identifier must reject heights below
-// the receipt floor before calling it.
+// it. A message whose receipt cannot be read is omitted, so callers answering for a block identifier
+// must reject heights below the receipt floor before calling it.
 func filterTransactions(
 	k *keeper.Keeper,
 	ctxProvider func(int64) sdk.Context,
 	txConfigProvider func(int64) client.TxConfig,
 	block *coretypes.ResultBlock,
-	includeSyntheticTxs bool,
 	cacheCreationMutex *sync.Mutex,
 	globalBlockCache BlockCache,
 ) ([]indexedMsg, error) {
@@ -294,53 +290,38 @@ func filterTransactions(
 			continue
 		}
 		for _, msg := range sdkTx.GetMsgs() {
-			switch m := msg.(type) {
-			case *types.MsgEVMTransaction:
-				if m.IsAssociateTx() {
-					continue
-				}
-				ethtx, _ := m.AsTransaction()
-				hash := ethtx.Hash()
-				receipt, err := getOrSetCachedReceiptErr(cacheCreationMutex, globalBlockCache, latestCtx, k, block, hash)
-				if err != nil {
-					if goCtx := latestCtx.Context(); goCtx != nil && goCtx.Err() != nil {
-						return nil, goCtx.Err()
-					}
-					continue
-				}
-				if receipt.BlockNumber != uint64(block.Block.Height) || isReceiptFromAnteError(ctx, receipt) { //nolint:gosec
-					continue
-				}
-				sender := receiptSender(receipt, ethtx, block)
-				txCount := txCounts[sender.Hex()]
-				if receipt.Status == 0 && receipt.EffectiveGasPrice == 0 {
-					// check if the transaction bumped nonce. If not, exclude it
-					if _, ok := startOfBlockNonce[sender.Hex()]; !ok {
-						startOfBlockNonce[sender.Hex()] = k.GetNonce(prevCtx, common.HexToAddress(sender.Hex()))
-					}
-					if txCount+startOfBlockNonce[sender.Hex()] != ethtx.Nonce() {
-						continue
-					}
-				}
-				if !includeSyntheticTxs && receipt.TxType == types.ShellEVMTxType {
-					continue
-				}
-				txCounts[sender.Hex()] = txCount + 1
-				txs = append(txs, indexedMsg{index: i, msg: msg})
-			case *wasmtypes.MsgExecuteContract:
-				if !includeSyntheticTxs {
-					continue
-				}
-				th := sha256.Sum256(block.Block.Txs[i])
-				_, err := getOrSetCachedReceiptErr(cacheCreationMutex, globalBlockCache, latestCtx, k, block, th)
-				if err != nil {
-					if goCtx := latestCtx.Context(); goCtx != nil && goCtx.Err() != nil {
-						return nil, goCtx.Err()
-					}
-					continue
-				}
-				txs = append(txs, indexedMsg{index: i, msg: msg})
+			m, ok := msg.(*types.MsgEVMTransaction)
+			if !ok || m.IsAssociateTx() {
+				continue
 			}
+			ethtx, _ := m.AsTransaction()
+			hash := ethtx.Hash()
+			receipt, err := getOrSetCachedReceiptErr(cacheCreationMutex, globalBlockCache, latestCtx, k, block, hash)
+			if err != nil {
+				if goCtx := latestCtx.Context(); goCtx != nil && goCtx.Err() != nil {
+					return nil, goCtx.Err()
+				}
+				continue
+			}
+			if receipt.BlockNumber != uint64(block.Block.Height) || isReceiptFromAnteError(ctx, receipt) { //nolint:gosec
+				continue
+			}
+			sender := receiptSender(receipt, ethtx, block)
+			txCount := txCounts[sender.Hex()]
+			if receipt.Status == 0 && receipt.EffectiveGasPrice == 0 {
+				// check if the transaction bumped nonce. If not, exclude it
+				if _, ok := startOfBlockNonce[sender.Hex()]; !ok {
+					startOfBlockNonce[sender.Hex()] = k.GetNonce(prevCtx, common.HexToAddress(sender.Hex()))
+				}
+				if txCount+startOfBlockNonce[sender.Hex()] != ethtx.Nonce() {
+					continue
+				}
+			}
+			if receipt.TxType == types.ShellEVMTxType {
+				continue
+			}
+			txCounts[sender.Hex()] = txCount + 1
+			txs = append(txs, indexedMsg{index: i, msg: m})
 		}
 	}
 	return txs, nil
@@ -384,45 +365,27 @@ func evmExists(ctx sdk.Context, k *keeper.Keeper) bool {
 	return ctx.KVStore(k.GetStoreKey()).VersionExists(ctx.BlockHeight())
 }
 
-func shouldIncludeSynthetic(namespace string) bool {
-	if namespace != EthNamespace && namespace != SeiNamespace {
-		panic(fmt.Sprintf("unknown namespace %s", namespace))
-	}
-	return namespace == SeiNamespace
-}
-
-type typedTxHash struct {
-	hash  common.Hash
-	isEvm bool
-}
-
 func getTxHashesFromBlock(
 	ctxProvider func(int64) sdk.Context,
 	txConfigProvider func(int64) client.TxConfig,
 	k *keeper.Keeper,
 	block *coretypes.ResultBlock,
-	shouldIncludeSynthetic bool,
 	cacheCreationMutex *sync.Mutex,
 	globalBlockCache BlockCache,
-) ([]typedTxHash, error) {
-	txs, err := filterTransactions(k, ctxProvider, txConfigProvider, block, shouldIncludeSynthetic, cacheCreationMutex, globalBlockCache)
+) ([]common.Hash, error) {
+	txs, err := filterTransactions(k, ctxProvider, txConfigProvider, block, cacheCreationMutex, globalBlockCache)
 	if err != nil {
 		return nil, err
 	}
-	return typedTxHashesOf(block, txs), nil
+	return msgTxHashes(txs), nil
 }
 
-// typedTxHashesOf returns the hash of each message in txs, in order.
-func typedTxHashesOf(block *coretypes.ResultBlock, txs []indexedMsg) []typedTxHash {
-	txHashes := []typedTxHash{}
-	for _, tx := range txs {
-		switch tx.msg.(type) {
-		case *types.MsgEVMTransaction:
-			ethtx, _ := tx.msg.(*types.MsgEVMTransaction).AsTransaction()
-			txHashes = append(txHashes, typedTxHash{hash: ethtx.Hash(), isEvm: true})
-		case *wasmtypes.MsgExecuteContract:
-			txHashes = append(txHashes, typedTxHash{hash: common.Hash(sha256.Sum256(block.Block.Txs[tx.index])), isEvm: false})
-		}
+// msgTxHashes returns the hash of each transaction in msgs, in order.
+func msgTxHashes(msgs []indexedMsg) []common.Hash {
+	txHashes := make([]common.Hash, 0, len(msgs))
+	for _, msg := range msgs {
+		ethtx, _ := msg.msg.AsTransaction()
+		txHashes = append(txHashes, ethtx.Hash())
 	}
 	return txHashes
 }

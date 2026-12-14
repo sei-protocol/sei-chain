@@ -320,16 +320,15 @@ func TestLogFetcherSkipsUnavailableCachedBlock(t *testing.T) {
 		Receipts: make(map[common.Hash]*evmtypes.Receipt),
 	})
 	fetcher := &LogFetcher{
-		tmClient:                 client,
-		k:                        nil,
-		txConfigProvider:         testTxConfigProvider,
-		ctxProvider:              testCtxProvider,
-		filterConfig:             &FilterConfig{maxLog: DefaultMaxLogLimit, maxBlock: DefaultMaxBlockRange},
-		includeSyntheticReceipts: false,
-		dbReadSemaphore:          make(chan struct{}, 1),
-		globalBlockCache:         cache,
-		globalLogSlicePool:       NewLogSlicePool(),
-		watermarks:               watermarks,
+		tmClient:           client,
+		k:                  nil,
+		txConfigProvider:   testTxConfigProvider,
+		ctxProvider:        testCtxProvider,
+		filterConfig:       &FilterConfig{maxLog: DefaultMaxLogLimit, maxBlock: DefaultMaxBlockRange},
+		dbReadSemaphore:    make(chan struct{}, 1),
+		globalBlockCache:   cache,
+		globalLogSlicePool: NewLogSlicePool(),
+		watermarks:         watermarks,
 	}
 
 	resCh := make(chan *coretypes.ResultBlock, 1)

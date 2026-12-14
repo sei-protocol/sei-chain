@@ -490,11 +490,11 @@ func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.Bloc
 	var txs []*ethtypes.Transaction
 	var metadata []tracersutils.TraceBlockMetadata
 	traceTxConfigProvider := traceCompatTxConfigProvider(b.txConfigProvider, b.isV65ActiveAtHeight, b.isV67ActiveAtHeight)
-	msgs, err := filterTransactions(b.keeper, ctxProvider, traceTxConfigProvider, tmBlock, false, b.cacheCreationMutex, b.globalBlockCache)
+	msgs, err := filterTransactions(b.keeper, ctxProvider, traceTxConfigProvider, tmBlock, b.cacheCreationMutex, b.globalBlockCache)
 	if err != nil {
 		return nil, nil, err
 	}
-	idxToMsgs := make(map[int]sdk.Msg, len(msgs))
+	idxToMsgs := make(map[int]*types.MsgEVMTransaction, len(msgs))
 	for _, msg := range msgs {
 		idxToMsgs[msg.index] = msg.msg
 	}
@@ -514,29 +514,26 @@ func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.Bloc
 			continue
 		}
 		shouldTrace := false
-		if msg, ok := idxToMsgs[i]; ok {
-			switch m := msg.(type) {
-			case *types.MsgEVMTransaction:
-				if m.IsAssociateTx() {
-					continue
-				}
-				ethtx, _ := m.AsTransaction()
-				if ethtx == nil {
-					// AsTransaction may return nil if it fails to unpack the tx data.
-					continue
-				}
-				receipt, found := getOrSetCachedReceipt(b.cacheCreationMutex, b.globalBlockCache, sdkCtx, b.keeper, tmBlock, ethtx.Hash())
-				if !found {
-					continue
-				}
-				TraceReceiptIfApplicable(ctx, receipt)
-				shouldTrace = true
-				metadata = append(metadata, tracersutils.TraceBlockMetadata{
-					ShouldIncludeInTraceResult: true,
-					IdxInEthBlock:              len(txs),
-				})
-				txs = append(txs, ethtx)
+		if m, ok := idxToMsgs[i]; ok {
+			if m.IsAssociateTx() {
+				continue
 			}
+			ethtx, _ := m.AsTransaction()
+			if ethtx == nil {
+				// AsTransaction may return nil if it fails to unpack the tx data.
+				continue
+			}
+			receipt, found := getOrSetCachedReceipt(b.cacheCreationMutex, b.globalBlockCache, sdkCtx, b.keeper, tmBlock, ethtx.Hash())
+			if !found {
+				continue
+			}
+			TraceReceiptIfApplicable(ctx, receipt)
+			shouldTrace = true
+			metadata = append(metadata, tracersutils.TraceBlockMetadata{
+				ShouldIncludeInTraceResult: true,
+				IdxInEthBlock:              len(txs),
+			})
+			txs = append(txs, ethtx)
 		}
 		if !shouldTrace {
 			txBytes := tmBlock.Block.Txs[i]

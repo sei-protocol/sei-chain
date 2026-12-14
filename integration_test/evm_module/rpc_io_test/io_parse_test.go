@@ -137,9 +137,9 @@ func TestParseIOFile_BareLTLTEmptyExpected(t *testing.T) {
 }
 
 func TestParseIOFile_ExpectResponseHeader(t *testing.T) {
-	content := `>> {"jsonrpc":"2.0","id":1,"method":"sei_getCosmosTx","params":[]}
-<< {"jsonrpc":"2.0","id":1,"result":{}}
-@ expect_response_header Sei-Legacy-RPC-Deprecation
+	content := `>> {"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}
+<< {"jsonrpc":"2.0","id":1,"result":"0x1"}
+@ expect_response_header Content-Type
 `
 	pairs, err := parseIOFile(content)
 	if err != nil {
@@ -148,7 +148,7 @@ func TestParseIOFile_ExpectResponseHeader(t *testing.T) {
 	if len(pairs) != 1 {
 		t.Fatalf("expected 1 pair, got %d", len(pairs))
 	}
-	if len(pairs[0].ExpectResponseHeaders) != 1 || pairs[0].ExpectResponseHeaders[0] != "Sei-Legacy-RPC-Deprecation" {
+	if len(pairs[0].ExpectResponseHeaders) != 1 || pairs[0].ExpectResponseHeaders[0] != "Content-Type" {
 		t.Fatalf("ExpectResponseHeaders: %+v", pairs[0].ExpectResponseHeaders)
 	}
 }

@@ -406,9 +406,9 @@ func TestJWTBeforeRequestSizeLimiter(t *testing.T) {
 }
 
 // TestRequestSizeLimiter_budgetOutcomeSurvivesInnerHandlerWrite runs the limiter through
-// seiLegacyHTTPGate (always present in production) to check two things the gate can
-// break: the limiter's own 429/408 must win over the gate's response, and the budget
-// must stay held through the first request's processing, not just its body read.
+// bodyBuffer (always present in production) to check two things bodyBuffer can break:
+// the limiter's own 429/408 must win over bodyBuffer's response, and the budget must
+// stay held through the first request's processing, not just its body read.
 func TestRequestSizeLimiter_budgetOutcomeSurvivesInnerHandlerWrite(t *testing.T) {
 	const maxBody = 1000
 	const budget = 1500
@@ -421,8 +421,7 @@ func TestRequestSizeLimiter_budgetOutcomeSurvivesInnerHandlerWrite(t *testing.T)
 		<-release
 		w.WriteHeader(http.StatusOK)
 	})
-	gated := wrapSeiLegacyHTTP(inner, map[string]struct{}{}, maxBody)
-	h := newRequestSizeLimiter(gated, maxBody, budget, 0)
+	h := newRequestSizeLimiter(newBodyBuffer(inner, maxBody), maxBody, budget, 0)
 
 	makeRequest := func() *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -435,7 +434,7 @@ func TestRequestSizeLimiter_budgetOutcomeSurvivesInnerHandlerWrite(t *testing.T)
 	<-admitted
 
 	rec := makeRequest()
-	require.Equal(t, http.StatusTooManyRequests, rec.Code, "gate's own 400 must not mask the limiter's 429")
+	require.Equal(t, http.StatusTooManyRequests, rec.Code, "bodyBuffer's own 400 must not mask the limiter's 429")
 	require.NotContains(t, rec.Body.String(), "budget exhausted", "internal error text must not leak to the client")
 
 	close(release)
