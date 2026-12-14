@@ -36,32 +36,53 @@ type GigaEnvironment struct {
 
 // GetReceipt returns the receipt for a committed transaction, by hash.
 func (env *GigaEnvironment) GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
+	if env.Receipts == nil {
+		return nil, receiptdb.ErrNotConfigured
+	}
 	return env.Receipts.GetReceipt(receiptContext(ctx), txHash)
 }
 
 // GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns
 // Some(empty); an unrecorded or pruned block returns None.
 func (env *GigaEnvironment) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+	if env.Receipts == nil {
+		return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrNotConfigured
+	}
 	return env.Receipts.GetBlockReceipts(blockNumber)
 }
 
 // GetBlockStats returns the aggregate stats recorded when the block's receipts were written.
 func (env *GigaEnvironment) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
+	if env.Receipts == nil {
+		return receipttypes.BlockStats{}, receiptdb.ErrNotConfigured
+	}
 	return env.Receipts.GetBlockStats(receiptContext(ctx), blockNumber)
 }
 
-// LatestReceiptVersion is the highest block whose receipts are queryable.
+// LatestReceiptVersion is the highest block whose receipts are queryable. It is -1 when Receipts is
+// not set, so a store-less environment resolves as having nothing indexed.
 func (env *GigaEnvironment) LatestReceiptVersion() int64 {
+	if env.Receipts == nil {
+		return -1
+	}
 	return env.Receipts.LatestVersion()
 }
 
-// EarliestReceiptVersion is the lowest block whose receipts are queryable.
+// EarliestReceiptVersion is the lowest block whose receipts are queryable. It is 0 when Receipts is
+// not set.
 func (env *GigaEnvironment) EarliestReceiptVersion() int64 {
+	if env.Receipts == nil {
+		return 0
+	}
 	return env.Receipts.EarliestVersion()
 }
 
 // ReceiptHead observes the highest block whose receipts are queryable.
 func (env *GigaEnvironment) ReceiptHead() utils.AtomicRecv[int64] {
+	if env.Receipts == nil {
+		send := utils.NewAtomicSend(int64(-1))
+		return send.Subscribe()
+	}
 	return env.Receipts.Head()
 }
 
@@ -74,6 +95,9 @@ func (env *GigaEnvironment) FilterLogs(
 	crit filters.FilterCriteria,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
+	if env.Receipts == nil {
+		return nil, receiptdb.ErrNotConfigured
+	}
 	return env.Receipts.FilterLogs(receiptContext(ctx), fromBlock, toBlock, crit, budget)
 }
 
