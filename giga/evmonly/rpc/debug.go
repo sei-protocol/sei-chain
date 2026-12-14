@@ -18,7 +18,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/evmrpc"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 )
 
 const (
@@ -55,7 +54,6 @@ type debugAPI struct {
 	txs *traceBackend
 	// calls traces calls, which read a block's header and state but not its transactions.
 	calls *tracers.API
-	store receiptdb.GigaReceiptStore
 	// slots holds one entry per running trace; nil when the number is unbounded.
 	slots             chan struct{}
 	timeout           time.Duration
@@ -63,13 +61,12 @@ type debugAPI struct {
 	overrides         overrideLimits
 }
 
-func newDebugAPI(backend Backend, store receiptdb.GigaReceiptStore, limits gigaconfig.RPCConfig) *debugAPI {
-	traces := newTraceBackend(backend, &blockAPI{backend: backend, store: store}, &txAPI{backend: backend, store: store})
+func newDebugAPI(backend Backend, limits gigaconfig.RPCConfig) *debugAPI {
+	traces := newTraceBackend(backend)
 	api := &debugAPI{
 		tracers:           tracers.NewAPI(traces),
 		txs:               traces,
 		calls:             tracers.NewAPI(traces.forCalls()),
-		store:             store,
 		timeout:           limits.TraceTimeout,
 		maxStructLogBytes: limits.MaxTraceStructLogBytes,
 		overrides:         newOverrideLimits(limits),
@@ -83,7 +80,7 @@ func newDebugAPI(backend Backend, store receiptdb.GigaReceiptStore, limits gigac
 // TraceTransaction replays the finalized transaction hash with a tracer and returns its trace. A
 // transaction its block rejected never executed, and is refused.
 func (api *debugAPI) TraceTransaction(ctx context.Context, hash common.Hash, config *tracers.TraceConfig) (any, error) {
-	stored, err := receiptFor(ctx, api.store, hash)
+	stored, err := receiptFor(ctx, api.txs.backend, hash)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +153,7 @@ func (api *debugAPI) traceBlockNumber(number ethrpc.BlockNumber) (ethrpc.BlockNu
 	case headBlock:
 		return number, true, nil
 	case earliestBlock:
-		return ethrpc.BlockNumber(earliestRetainedHeight(api.txs.backend, api.store)), false, nil
+		return ethrpc.BlockNumber(earliestRetainedHeight(api.txs.backend)), false, nil
 	}
 	if number.Int64() < firstBlockHeight(api.txs.backend) {
 		return 0, false, fmt.Errorf("%w: %d", errBlockNotFound, number)

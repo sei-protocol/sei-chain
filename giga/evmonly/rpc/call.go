@@ -13,7 +13,6 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
@@ -35,8 +34,6 @@ func callGasCap(cfg *params.ChainConfig) uint64 {
 
 type callAPI struct {
 	backend Backend
-	store   receiptdb.GigaReceiptStore
-	blocks  *blockAPI
 	limits  overrideLimits
 }
 
@@ -50,7 +47,7 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 	if err != nil {
 		return nil, err
 	}
-	height, latest, err := stateHeight(ctx, api.backend, api.store, block)
+	height, latest, err := stateHeight(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +77,7 @@ func (api *callAPI) execute(ctx context.Context, msg *core.Message, height int64
 	if latest {
 		return api.backend.EvmCall(ctx, msg, overrides)
 	}
-	block, err := api.blocks.executionBlockAt(ctx, height)
+	block, err := executionBlockAt(ctx, api.backend, height)
 	if err != nil {
 		return nil, err
 	}

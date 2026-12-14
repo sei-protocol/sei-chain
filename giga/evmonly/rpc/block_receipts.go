@@ -27,15 +27,15 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 		return nil, err
 	}
 	height := uint64(block.Height)
-	if _, latest := indexedRange(ctx, api.backend, api.store); height > latest {
+	if _, latest := indexedRange(ctx, api.backend); height > latest {
 		return nil, nil
 	}
-	records, err := storedBlockReceiptRecords(api.store, height)
+	records, err := storedBlockReceiptRecords(api.backend, height)
 	if err != nil {
 		return nil, err
 	}
 	// Checked after the read, so a retention floor that rose during it is caught too.
-	if earliest, _ := indexedRange(ctx, api.backend, api.store); height < earliest {
+	if earliest, _ := indexedRange(ctx, api.backend); height < earliest {
 		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", errBlockReceiptsPruned, height, earliest)
 	}
 	blockHash := block.Hash
@@ -51,7 +51,7 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 // are indexed rather than the committed head.
 func (api *blockAPI) resolveReceiptsBlock(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) (*abevm.EvmBlock, error) {
 	if hash, ok := blockNrOrHash.Hash(); ok {
-		return api.resolveBlockByHash(ctx, hash)
+		return resolveBlockByHash(ctx, api.backend, hash)
 	}
 	number, ok := blockNrOrHash.Number()
 	if !ok {
@@ -62,8 +62,8 @@ func (api *blockAPI) resolveReceiptsBlock(ctx context.Context, blockNrOrHash eth
 		return nil, err
 	}
 	if kind == headBlock {
-		_, latest := indexedRange(ctx, api.backend, api.store)
-		return api.fetchBlock(ctx, utils.Some(int64(latest))) //nolint:gosec // G115: an indexed height fits in int64.
+		_, latest := indexedRange(ctx, api.backend)
+		return fetchBlock(ctx, api.backend, utils.Some(int64(latest))) //nolint:gosec // G115: an indexed height fits in int64.
 	}
 	return api.resolveBlockByNumber(ctx, number)
 }

@@ -26,7 +26,7 @@ func TestTraceBackendReplaysAtTheBlockNanoseconds(t *testing.T) {
 		got = append(got, ref)
 		return nil, func() {}, nil
 	}
-	traces := newTraceBackend(backend, &blockAPI{backend: backend}, nil)
+	traces := newTraceBackend(backend)
 	block := func(height int64) *ethtypes.Block {
 		served, err := traces.forCalls().BlockByNumber(t.Context(), ethrpc.BlockNumber(height))
 		require.NoError(t, err)

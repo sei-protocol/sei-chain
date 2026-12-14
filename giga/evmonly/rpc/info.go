@@ -31,7 +31,6 @@ const (
 
 type infoAPI struct {
 	backend Backend
-	store   receiptdb.GigaReceiptStore
 	// startingBlock is the indexed head when the server started.
 	startingBlock int64
 }
@@ -101,7 +100,7 @@ func (api *infoAPI) GasPrice(ctx context.Context) (*hexutil.Big, error) {
 // congestionReward returns the latest block's median priority fee, once its gasUsedRatio exceeds
 // gasPriceCongestionThresholdPercent.
 func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
-	current := api.store.LatestVersion()
+	current := api.backend.LatestReceiptVersion()
 	if current <= 0 {
 		return nil, false
 	}
@@ -109,7 +108,7 @@ func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
 	if gasLimit == 0 {
 		return nil, false
 	}
-	stats, err := api.store.GetBlockStats(receiptContext(ctx), uint64(current)) //nolint:gosec // G115: current is positive here.
+	stats, err := api.backend.GetBlockStats(ctx, uint64(current)) //nolint:gosec // G115: current is positive here.
 	if err != nil {
 		return nil, false
 	}
@@ -125,7 +124,7 @@ func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
 
 // MaxPriorityFeePerGas returns the suggested priority fee for the latest block.
 func (api *infoAPI) MaxPriorityFeePerGas(ctx context.Context) (*hexutil.Big, error) {
-	current := api.store.LatestVersion()
+	current := api.backend.LatestReceiptVersion()
 	if current <= 0 {
 		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
 	}
@@ -192,7 +191,7 @@ func (api *infoAPI) FeeHistory(ctx context.Context, blockCount gmath.HexOrDecima
 
 // resolveEndHeight turns lastBlock's tag or explicit height into a concrete, committed height.
 func (api *infoAPI) resolveEndHeight(ctx context.Context, lastBlock ethrpc.BlockNumber) (int64, error) {
-	current := api.store.LatestVersion()
+	current := api.backend.LatestReceiptVersion()
 	if head, ok := pinnedHead(ctx).Get(); ok {
 		current = min(current, head)
 	}
@@ -207,7 +206,7 @@ func (api *infoAPI) resolveEndHeight(ctx context.Context, lastBlock ethrpc.Block
 		}
 		return current, nil
 	case earliestBlock:
-		return earliestRetainedHeight(api.backend, api.store), nil
+		return earliestRetainedHeight(api.backend), nil
 	}
 	if int64(lastBlock) > current {
 		return 0, fmt.Errorf("requested last block %d is not yet available; latest is %d", lastBlock, current)
@@ -224,7 +223,7 @@ func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int
 	// nothing follows the hole.
 	var lastGoodResult *FeeHistoryResult
 	start := end - blockCount + 1
-	first := earliestRetainedHeight(api.backend, api.store)
+	first := earliestRetainedHeight(api.backend)
 	for height := start; height <= end; height++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -271,7 +270,7 @@ func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int
 	// baseFeePerGas carries one more entry than gasUsedRatio: the base fee of the block after the
 	// newest one reported, which is set before that block runs.
 	newest := result.OldestBlock.ToInt().Int64() + int64(len(result.GasUsedRatio)) - 1
-	next, err := blockBaseFee(ctx, api.backend, api.store, newest+1)
+	next, err := blockBaseFee(ctx, api.backend, newest+1)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +291,7 @@ func gasUsedRatio(totalGasUsed, gasLimit uint64) float64 {
 // blockStatsForHeight answers height's BlockStats: cached when it covers every requested
 // percentile, otherwise recomputed from receipts (including on ErrBlockStatsNotSupported).
 func (api *infoAPI) blockStatsForHeight(ctx context.Context, height int64, rewardPercentiles []float64) (receipttypes.BlockStats, error) {
-	stats, err := api.store.GetBlockStats(receiptContext(ctx), uint64(height)) //nolint:gosec // G115: height is positive here.
+	stats, err := api.backend.GetBlockStats(ctx, uint64(height)) //nolint:gosec // G115: height is positive here.
 	switch {
 	case err == nil && coversRewardPercentiles(stats, rewardPercentiles):
 		return stats, nil
@@ -320,11 +319,11 @@ func coversRewardPercentiles(stats receipttypes.BlockStats, rewardPercentiles []
 // receiptmetrics.ComputeBlockStats over exactly rewardPercentiles, with each receipt's reward its
 // priority fee above the block's base fee.
 func (api *infoAPI) recomputeBlockStats(ctx context.Context, height int64, rewardPercentiles []float64) (receipttypes.BlockStats, error) {
-	baseFee, err := blockBaseFee(ctx, api.backend, api.store, height)
+	baseFee, err := blockBaseFee(ctx, api.backend, height)
 	if err != nil {
 		return receipttypes.BlockStats{}, err
 	}
-	records, err := storedBlockReceiptRecords(api.store, utils.Clamp[uint64](height))
+	records, err := storedBlockReceiptRecords(api.backend, utils.Clamp[uint64](height))
 	if err != nil {
 		return receipttypes.BlockStats{}, err
 	}
@@ -340,8 +339,8 @@ func (api *infoAPI) recomputeBlockStats(ctx context.Context, height int64, rewar
 
 // storedBlockReceiptRecords answers height's receipts from the store's one-block read. A block the
 // store does not retain has no records.
-func storedBlockReceiptRecords(store receiptdb.GigaReceiptStore, height uint64) ([]receipttypes.ReceiptRecord, error) {
-	found, err := store.GetBlockReceipts(height)
+func storedBlockReceiptRecords(backend Backend, height uint64) ([]receipttypes.ReceiptRecord, error) {
+	found, err := backend.GetBlockReceipts(height)
 	if err != nil {
 		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
 	}

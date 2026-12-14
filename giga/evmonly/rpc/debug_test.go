@@ -121,6 +121,7 @@ func newTraceChain(t *testing.T) *traceChain {
 		return stateDB, view.Close, err
 	}
 	chain.backend = &testBackend{
+		store: chain.store,
 		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			height := int64(2)
 			if req.Height != nil {
@@ -210,6 +211,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		return stateDB, view.Close, err
 	}
 	chain.backend = &testBackend{
+		store: chain.store,
 		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			height := int64(1)
 			if req.Height != nil {
@@ -298,7 +300,7 @@ func (c *traceChain) blockRef(height int64) abevm.BlockRef {
 // client serves the chain's debug API with limits and returns a client for it.
 func (c *traceChain) client(t *testing.T, limits gigaconfig.RPCConfig) *ethrpc.Client {
 	t.Helper()
-	handler, err := newHandler(c.backend, c.store, limits)
+	handler, err := newHandler(c.backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -637,7 +639,7 @@ func utilsPtr[T any](v T) *T {
 }
 
 func TestDebugTraceConcurrencyLimit(t *testing.T) {
-	api := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{MaxConcurrentTraceCalls: 1})
+	api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{MaxConcurrentTraceCalls: 1})
 
 	_, done, err := api.beginTrace(t.Context())
 	require.NoError(t, err)
@@ -648,7 +650,7 @@ func TestDebugTraceConcurrencyLimit(t *testing.T) {
 	require.NoError(t, err)
 	done()
 
-	unlimited := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{})
+	unlimited := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{})
 	for range 3 {
 		_, _, err := unlimited.beginTrace(t.Context())
 		require.NoError(t, err)
@@ -665,7 +667,7 @@ func TestDebugTraceTimeout(t *testing.T) {
 		{name: "zero disables the timeout", timeout: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			api := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{TraceTimeout: tc.timeout})
+			api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{TraceTimeout: tc.timeout})
 			ctx, done, err := api.beginTrace(t.Context())
 			require.NoError(t, err)
 			defer done()
@@ -675,7 +677,7 @@ func TestDebugTraceTimeout(t *testing.T) {
 	}
 
 	// An expired trace reports the deadline, not whatever partial result it returned.
-	api := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{TraceTimeout: time.Minute})
+	api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{TraceTimeout: time.Minute})
 	ctx, cancel := context.WithCancel(t.Context())
 	result, err := api.trace(ctx, nil, func(context.Context, *tracers.TraceConfig) (any, error) {
 		cancel()
@@ -743,7 +745,7 @@ func TestPrepareTraceConfigCapsTheStructLogger(t *testing.T) {
 		{name: "zero cap leaves the limit", config: &tracers.TraceConfig{Config: &tracerlogger.Config{Limit: 7}}, wantLimit: 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			api := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{MaxTraceStructLogBytes: tc.maxBytes})
+			api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{MaxTraceStructLogBytes: tc.maxBytes})
 			require.NoError(t, api.prepareTraceConfig(tc.config))
 			require.Equal(t, tc.wantLimit, tc.config.Limit)
 		})
@@ -751,13 +753,13 @@ func TestPrepareTraceConfigCapsTheStructLogger(t *testing.T) {
 
 	// A named tracer keeps no struct log, so its config is left alone.
 	config := tracer("callTracer")
-	api := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{MaxTraceStructLogBytes: capBytes})
+	api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{MaxTraceStructLogBytes: capBytes})
 	require.NoError(t, api.prepareTraceConfig(config))
 	require.Nil(t, config.Config)
 }
 
 func TestDebugRawDataIsNotSupported(t *testing.T) {
-	handler, err := newHandler(&testBackend{}, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -797,7 +799,7 @@ func TestDebugTraceTransactionSurfacesBlockReadError(t *testing.T) {
 	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, errBlockDown
 	}}
-	api := newDebugAPI(backend, store, gigaconfig.RPCConfig{})
+	api := newDebugAPI(withStore(backend, store), gigaconfig.RPCConfig{})
 
 	_, err := api.TraceTransaction(t.Context(), hash, nil)
 	require.ErrorIs(t, err, errBlockDown)

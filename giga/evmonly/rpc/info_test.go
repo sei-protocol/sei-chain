@@ -32,7 +32,7 @@ func TestBlockNumber(t *testing.T) {
 
 func TestBlockNumberEndToEnd(t *testing.T) {
 	backend := &testBackend{blockNumber: func() uint64 { return 42 }}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -54,7 +54,7 @@ func TestChainId(t *testing.T) {
 
 func TestChainIdEndToEnd(t *testing.T) {
 	backend := &testBackend{chainID: func() uint64 { return 713700 }}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -108,7 +108,7 @@ func TestSyncingEndToEnd(t *testing.T) {
 		{highest: 101, want: `{"startingBlock":"0x64","currentBlock":"0x64","highestBlock":"0x65"}`},
 	} {
 		backend := &testBackend{blockNumber: func() uint64 { return 100 }, highestFinalizedBlock: tc.highest}
-		handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+		handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 		require.NoError(t, err)
 		t.Cleanup(handler.Stop)
 		server := httptest.NewServer(handler)
@@ -124,7 +124,7 @@ func TestSyncingEndToEnd(t *testing.T) {
 }
 
 func TestBlobsAndProofsAreNotSupported(t *testing.T) {
-	handler, err := newHandler(&testBackend{}, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -211,7 +211,7 @@ func setBlockReceipt(t *testing.T, store receiptdb.GigaReceiptStore, blockNumber
 func TestGasPriceScalesFloorUp(t *testing.T) {
 	// No latest block at all: congestionReward has nothing to escalate from, so GasPrice falls
 	// back to the fixed margin over the admission floor.
-	api := &infoAPI{backend: testGasPriceBackend(0, 1_000_000_000), store: evmonly.NewMemoryReceiptStore()}
+	api := &infoAPI{backend: withStore(testGasPriceBackend(0, 1_000_000_000), evmonly.NewMemoryReceiptStore())}
 	price, err := api.GasPrice(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, big.NewInt(1_100_000_000), price.ToInt())
@@ -225,7 +225,7 @@ func TestGasPriceEscalatesWithCongestion(t *testing.T) {
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
 		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(500)},
 	}))
-	api := &infoAPI{backend: testGasPriceBackend(1000, 100), store: store}
+	api := &infoAPI{backend: withStore(testGasPriceBackend(1000, 100), store)}
 
 	price, err := api.GasPrice(t.Context())
 	require.NoError(t, err)
@@ -243,7 +243,7 @@ func TestGasPriceAddsTheMedianToTheBaseFeeNotTheFloor(t *testing.T) {
 	}))
 	backend := testGasPriceBackend(1000, 1000)
 	backend.nextBaseFee = func() *big.Int { return new(big.Int) }
-	api := &infoAPI{backend: backend, store: store}
+	api := &infoAPI{backend: withStore(backend, store)}
 
 	price, err := api.GasPrice(t.Context())
 	require.NoError(t, err)
@@ -259,7 +259,7 @@ func TestGasPriceFallsBackWhenTheMedianIsBelowTheMargin(t *testing.T) {
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
 		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(5)},
 	}))
-	api := &infoAPI{backend: testGasPriceBackend(1000, 100), store: store}
+	api := &infoAPI{backend: withStore(testGasPriceBackend(1000, 100), store)}
 
 	price, err := api.GasPrice(t.Context())
 	require.NoError(t, err)
@@ -275,7 +275,7 @@ func TestGasPriceCongestionNeverAnswersBelowTheMargin(t *testing.T) {
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
 		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(99)},
 	}))
-	api := &infoAPI{backend: testGasPriceBackend(1000, 1000), store: store}
+	api := &infoAPI{backend: withStore(testGasPriceBackend(1000, 1000), store)}
 
 	price, err := api.GasPrice(t.Context())
 	require.NoError(t, err)
@@ -290,7 +290,7 @@ func TestGasPriceNotCongestedAtExactlyTheThreshold(t *testing.T) {
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
 		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 800}, Reward: big.NewInt(500)},
 	}))
-	api := &infoAPI{backend: testGasPriceBackend(1000, 1_000_000_000), store: store}
+	api := &infoAPI{backend: withStore(testGasPriceBackend(1000, 1_000_000_000), store)}
 
 	price, err := api.GasPrice(t.Context())
 	require.NoError(t, err)
@@ -304,7 +304,7 @@ func TestGasPriceFallsBackWhenTheMedianIsntStored(t *testing.T) {
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
 		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}},
 	}))
-	api := &infoAPI{backend: testGasPriceBackend(1000, 1_000_000_000), store: store}
+	api := &infoAPI{backend: withStore(testGasPriceBackend(1000, 1_000_000_000), store)}
 
 	price, err := api.GasPrice(t.Context())
 	require.NoError(t, err)
@@ -349,7 +349,7 @@ func TestMaxPriorityFeePerGas(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			store := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), tt.records))
-			api := &infoAPI{backend: testInfoBackend(1000, 1), store: store}
+			api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 
 			got, err := api.MaxPriorityFeePerGas(t.Context())
 			require.NoError(t, err)
@@ -366,14 +366,13 @@ func TestMaxPriorityFeePerGasRecomputesUnstoredMedian(t *testing.T) {
 		Reward:  big.NewInt(500),
 	}}))
 	api := &infoAPI{
-		backend: testInfoBackend(1000, 1),
-		store: uncachedMedianBlockStatsStore{
+		backend: withStore(testInfoBackend(1000, 1), uncachedMedianBlockStatsStore{
 			GigaReceiptStore: store,
 			stats: receipttypes.BlockStats{
 				TotalGasUsed:      900,
 				RewardPercentiles: []receipttypes.RewardPercentile{{Percentile: 25, Reward: 500}},
 			},
-		},
+		}),
 	}
 
 	got, err := api.MaxPriorityFeePerGas(t.Context())
@@ -382,7 +381,7 @@ func TestMaxPriorityFeePerGasRecomputesUnstoredMedian(t *testing.T) {
 }
 
 func TestFeeHistoryEmptyBlockCountReturnsEmptyResult(t *testing.T) {
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: evmonly.NewMemoryReceiptStore()}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), evmonly.NewMemoryReceiptStore())}
 	result, err := api.FeeHistory(t.Context(), 0, ethrpc.LatestBlockNumber, nil)
 	require.NoError(t, err)
 	require.Equal(t, big.NewInt(0), result.OldestBlock.ToInt())
@@ -391,7 +390,7 @@ func TestFeeHistoryEmptyBlockCountReturnsEmptyResult(t *testing.T) {
 }
 
 func TestFeeHistoryValidatesRewardPercentiles(t *testing.T) {
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: evmonly.NewMemoryReceiptStore()}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), evmonly.NewMemoryReceiptStore())}
 	_, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{50, 25})
 	require.ErrorContains(t, err, "ascending")
 	_, err = api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{-1})
@@ -403,7 +402,7 @@ func TestFeeHistoryValidatesRewardPercentiles(t *testing.T) {
 func TestFeeHistoryRejectsAnUncommittedExplicitHeight(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockReceipt(t, store, 1, 10, 100)
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: store}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 	_, err := api.FeeHistory(t.Context(), 1, ethrpc.BlockNumber(5), nil)
 	require.ErrorContains(t, err, "not yet available")
 }
@@ -412,7 +411,7 @@ func TestFeeHistoryUsesStoredGasUsedRatio(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockReceipt(t, store, 1, 10, 100)
 	setBlockReceipt(t, store, 2, 20, 100)
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: store}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 
 	result, err := api.FeeHistory(t.Context(), 2, ethrpc.LatestBlockNumber, nil)
 	require.NoError(t, err)
@@ -435,7 +434,7 @@ func TestFeeHistoryReportsEachBlocksBaseFee(t *testing.T) {
 	backend := testInfoBackend(1000, 1)
 	backend.blockNumber = func() uint64 { return 2 }
 	backend.nextBaseFee = func() *big.Int { return big.NewInt(9) }
-	api := &infoAPI{backend: backend, store: store}
+	api := &infoAPI{backend: withStore(backend, store)}
 
 	latest, err := api.FeeHistory(t.Context(), 2, ethrpc.LatestBlockNumber, nil)
 	require.NoError(t, err)
@@ -450,7 +449,7 @@ func TestFeeHistorySkipsPrunedHeights(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockReceipt(t, store, 3, 10, 100)
 	require.NoError(t, store.PruneHistory(3)) // blocks 1-2 pruned; 3 is the oldest retained
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: store}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 
 	result, err := api.FeeHistory(t.Context(), 3, ethrpc.BlockNumber(3), nil)
 	require.NoError(t, err)
@@ -467,7 +466,7 @@ func TestFeeHistoryEarliestRespectsThePruneFloor(t *testing.T) {
 	}
 	require.NoError(t, store.PruneHistory(3)) // blocks 1-2 pruned; 3 is the oldest retained
 
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: store}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.EarliestBlockNumber, nil)
 	require.NoError(t, err)
 	require.Equal(t, big.NewInt(3), result.OldestBlock.ToInt())
@@ -481,7 +480,7 @@ func TestFeeHistoryZeroIsEarliest(t *testing.T) {
 	}
 	require.NoError(t, store.PruneHistory(3))
 
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: store}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.BlockNumber(0), nil)
 	require.NoError(t, err)
 	require.Equal(t, big.NewInt(3), result.OldestBlock.ToInt())
@@ -497,7 +496,7 @@ func TestFeeHistoryEarliestIsTheChainsFirstBlock(t *testing.T) {
 	backend := testInfoBackend(1000, 1)
 	backend.initialHeight = 3
 
-	api := &infoAPI{backend: backend, store: store}
+	api := &infoAPI{backend: withStore(backend, store)}
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.EarliestBlockNumber, nil)
 	require.NoError(t, err)
 	require.Equal(t, big.NewInt(3), result.OldestBlock.ToInt())
@@ -511,7 +510,7 @@ func TestFeeHistoryRestartsAfterAGenuineInteriorHole(t *testing.T) {
 		setBlockReceipt(t, store, h, h*10, 100)
 	}
 	holeStore := stubBlockStatsStore{GigaReceiptStore: store, holeHeights: map[uint64]bool{3: true}}
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: holeStore}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), holeStore)}
 
 	result, err := api.FeeHistory(t.Context(), 4, ethrpc.BlockNumber(4), nil)
 	require.NoError(t, err)
@@ -528,7 +527,7 @@ func TestFeeHistoryFallsBackToLastGoodRunOnAGenuineTrailingHole(t *testing.T) {
 		setBlockReceipt(t, store, h, h*10, 100)
 	}
 	holeStore := stubBlockStatsStore{GigaReceiptStore: store, holeHeights: map[uint64]bool{3: true, 4: true}}
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: holeStore}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), holeStore)}
 
 	result, err := api.FeeHistory(t.Context(), 4, ethrpc.BlockNumber(4), nil)
 	require.NoError(t, err, "a trailing hole through end must fall back to the prefix, not error")
@@ -543,7 +542,7 @@ func TestFeeHistoryRecomputesATrailingUnstatedHeight(t *testing.T) {
 	setBlockReceipt(t, store, 1, 10, 100)
 	setBlockReceipt(t, store, 2, 20, 100)
 	setBlockReceipt(t, store, 5, 50, 100) // pushes LatestVersion to 5; blocks 3-4 have no stats
-	api := &infoAPI{backend: emptyBlockBackend(1000, 1), store: store}
+	api := &infoAPI{backend: withStore(emptyBlockBackend(1000, 1), store)}
 
 	result, err := api.FeeHistory(t.Context(), 4, ethrpc.BlockNumber(4), nil)
 	require.NoError(t, err)
@@ -555,12 +554,12 @@ func TestFeeHistoryPropagatesBlockReceiptReadErrors(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockReceipt(t, store, 2, 20, 100) // block 1 has no BlockStats
 	readErr := errors.New("block receipts unavailable")
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: stubBlockReceiptsStore{
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), stubBlockReceiptsStore{
 		GigaReceiptStore: store,
 		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 			return utils.None[[]receipttypes.ReceiptRecord](), readErr
 		},
-	}}
+	})}
 
 	_, err := api.FeeHistory(t.Context(), 1, ethrpc.BlockNumber(1), nil)
 	require.ErrorIs(t, err, readErr)
@@ -574,7 +573,7 @@ func TestFeeHistoryRecomputesAnInteriorUnstatedHeight(t *testing.T) {
 	setBlockReceipt(t, store, 2, 20, 100)
 	// Block 3 has no BlockStats recorded, unlike its neighbors.
 	setBlockReceipt(t, store, 4, 40, 100)
-	api := &infoAPI{backend: emptyBlockBackend(1000, 1), store: store}
+	api := &infoAPI{backend: withStore(emptyBlockBackend(1000, 1), store)}
 
 	result, err := api.FeeHistory(t.Context(), 4, ethrpc.BlockNumber(4), nil)
 	require.NoError(t, err)
@@ -587,7 +586,7 @@ func TestFeeHistoryRewardFromStoredPercentiles(t *testing.T) {
 	// A single reward-eligible tx: every default percentile (0,10,25,50,75,90,100) equals its
 	// one reward value.
 	setBlockReceipt(t, store, 1, 10, 100)
-	api := &infoAPI{backend: testInfoBackend(1000, 1), store: store}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{0, 50, 100})
 	require.NoError(t, err)
@@ -612,7 +611,7 @@ func TestFeeHistoryRecomputesViaBlockRead(t *testing.T) {
 			return utils.Some(records), nil
 		},
 	}
-	api := &infoAPI{backend: testInfoBackend(1000, 1_000_000_000), store: store}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1_000_000_000), store)}
 
 	// 33 is not in receiptmetrics.DefaultRewardPercentiles, so this recomputes.
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{33})
@@ -635,7 +634,7 @@ func TestFeeHistoryRecomputesAnUncachedPercentileFromReceipts(t *testing.T) {
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return &abevm.EvmBlock{Txs: []abevm.RawTx{raw}}, nil
 	}
-	api := &infoAPI{backend: backend, store: store}
+	api := &infoAPI{backend: withStore(backend, store)}
 
 	// 33 is not in receiptmetrics.DefaultRewardPercentiles, so this recomputes from receipts.
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{33})
@@ -658,7 +657,7 @@ func TestFeeHistoryRecomputesRewardsAboveTheBaseFee(t *testing.T) {
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return &abevm.EvmBlock{Txs: []abevm.RawTx{raw}}, nil
 	}
-	api := &infoAPI{backend: backend, store: store}
+	api := &infoAPI{backend: withStore(backend, store)}
 
 	// 33 is not in receiptmetrics.DefaultRewardPercentiles, so this recomputes from receipts.
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{33})
@@ -681,7 +680,7 @@ func TestFeeHistoryRecomputesWholeRowWhenOnePercentileIsUncached(t *testing.T) {
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return &abevm.EvmBlock{Txs: []abevm.RawTx{raw1, raw2}}, nil
 	}
-	api := &infoAPI{backend: backend, store: store}
+	api := &infoAPI{backend: withStore(backend, store)}
 
 	// 0 and 100 are cached (min/max); 33 is not, so the whole row recomputes from receipts.
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{0, 33, 100})
@@ -697,7 +696,7 @@ func TestFeeHistoryRecomputesWholeRowWhenOnePercentileIsUncached(t *testing.T) {
 func TestFeeHistoryEmptyBlockReturnsZeros(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), nil))
-	api := &infoAPI{backend: testInfoBackend(1000, 1_000_000_000), store: store}
+	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1_000_000_000), store)}
 
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{25, 50, 75})
 	require.NoError(t, err)

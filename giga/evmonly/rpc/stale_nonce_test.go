@@ -56,7 +56,8 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 		return block, nil
 	})
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
-	txs := &txAPI{backend: backend, store: store}
+	backend.store = store
+	txs := &txAPI{backend: backend}
 	gotReceipt, err := txs.GetTransactionReceipt(t.Context(), tx.Hash())
 	require.NoError(t, err)
 	require.Equal(t, 1, store.reads)
@@ -71,7 +72,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	require.Equal(t, hexutil.Uint64(index), *gotTx.TransactionIndex)
 
 	store.reads = 0
-	gotBlock, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), 9, false)
+	gotBlock, err := (&blockAPI{backend: backend}).GetBlockByNumber(t.Context(), 9, false)
 	require.NoError(t, err)
 	// Block gas comes from the stored block stats, which count the stale
 	// transaction's zero gas rather than its cumulative total.
@@ -79,7 +80,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	require.Len(t, gotBlock["transactions"], index+1)
 	require.Equal(t, hexutil.Uint64(0), gotBlock["gasUsed"])
 
-	fullBlock, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), 9, true)
+	fullBlock, err := (&blockAPI{backend: backend}).GetBlockByNumber(t.Context(), 9, true)
 	require.NoError(t, err)
 	transactions := fullBlock["transactions"].([]any)
 	require.Len(t, transactions, index+1)
@@ -88,7 +89,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	}
 
 	store.reads = 0
-	history, err := (&infoAPI{backend: backend, store: store}).FeeHistory(t.Context(), 1, 9, nil)
+	history, err := (&infoAPI{backend: backend}).FeeHistory(t.Context(), 1, 9, nil)
 	require.NoError(t, err)
 	require.Zero(t, store.reads)
 	require.Equal(t, []float64{0}, history.GasUsedRatio)
@@ -117,8 +118,9 @@ func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
 		return block, nil
 	})
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1) }
+	backend.store = store
 
-	history, err := (&infoAPI{backend: backend, store: store}).FeeHistory(t.Context(), 1, 10, []float64{50})
+	history, err := (&infoAPI{backend: backend}).FeeHistory(t.Context(), 1, 10, []float64{50})
 	require.NoError(t, err)
 	require.Equal(t, []float64{0}, history.GasUsedRatio)
 	require.Len(t, history.Reward, 1)
