@@ -123,7 +123,7 @@ type testAppInner struct {
 	keys    map[common.Address][32]byte
 	nonces  map[common.Address]uint64
 	appHash types.AppHash
-	// balances CheckTx reports, for the accounts that have one.
+	// balances CheckTx reports; an account without one reports the largest balance.
 	balances map[common.Address]uint256.Int
 }
 
@@ -213,9 +213,7 @@ func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	resp := spec.asResponse()
 	for inner := range a.inner.Lock() {
 		resp.CommittedNonce = inner.nonces[tx.Sender()]
-		if balance, ok := inner.balances[tx.Sender()]; ok {
-			resp.SenderBalance = utils.Some(balance)
-		}
+		resp.SenderBalance = utils.MapAt(inner.balances, tx.Sender()).Or(*new(uint256.Int).SetAllOne())
 	}
 	return resp, nil
 }

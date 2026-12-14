@@ -34,19 +34,19 @@ func (c *candidateTx) pendingCostIncrease(replaced utils.Option[*pendingTx]) uin
 	return increase
 }
 
-// retireSettledTxs removes from c's sender's pending range the transactions that the state c's
-// CheckTx read rules out: those below its committed nonce, or the whole range when that nonce is below
-// c.pending. It returns their summed maxCost.
-func (m *mempoolInner) retireSettledTxs(c *candidateTx) uint256.Int {
-	var retired uint256.Int
+// pruneCommittedOrDiverged removes from c's sender's pending range the transactions below the
+// committed nonce c's CheckTx read, or the whole range when that nonce is below c.pending. It returns
+// their summed maxCost.
+func (m *mempoolInner) pruneCommittedOrDiverged(c *candidateTx) uint256.Int {
+	var prunedCost uint256.Int
 	snapshot, ok := c.pending.Get()
 	if !ok {
-		return retired
+		return prunedCost
 	}
 	addr := c.tx.Sender()
 	r, ok := m.pendingRanges[addr]
 	if !ok {
-		return retired
+		return prunedCost
 	}
 	// A transaction below the committed nonce executed, or another one used its nonce, so the balance
 	// read with that nonce reflects it.
@@ -60,30 +60,30 @@ func (m *mempoolInner) retireSettledTxs(c *candidateTx) uint256.Int {
 	}
 	for ; r.first < end; r.first++ {
 		key := pendingNonce{addr: addr, nonce: r.first}
-		if p, ok := m.pendingTxs[key]; ok {
-			retired.Add(&retired, &p.maxCost)
-			delete(m.pendingTxs, key)
-		}
+		prunedCost.Add(&prunedCost, &m.pendingTxs[key].maxCost)
+		delete(m.pendingTxs, key)
 	}
-	r.cost.Sub(&r.cost, &retired)
+	r.totalMaxCost.Sub(&r.totalMaxCost, &prunedCost)
 	m.setPendingRange(addr, r)
-	return retired
+	return prunedCost
 }
 
-// checkCoveredByBalance refuses c when what it adds to its sender's pending cost, on top of the
-// pending cost its sender's balance does not reflect yet, exceeds that balance. retired is the cost
-// retireSettledTxs removed for c.
-func (c *candidateTx) checkCoveredByBalance(retired uint256.Int, replaced utils.Option[*pendingTx]) error {
-	balance, ok := c.resp.SenderBalance.Get()
-	if !ok {
-		return nil
-	}
-	// Inserts from a sender are serialized, so nothing was added to its pending range since the
-	// snapshot. A transaction pruned since still counts, since it may have executed after the balance
-	// was read; one pruned before the snapshot is in the balance already.
+// checkCoveredByBalance refuses c when its sender's balance does not cover what c adds to the
+// sender's pending cost on top of the pending cost that balance does not reflect yet. prunedCost is
+// the cost pruneCommittedOrDiverged removed for c.
+func (c *candidateTx) checkCoveredByBalance(prunedCost uint256.Int, replaced utils.Option[*pendingTx]) error {
+	balance := c.resp.SenderBalance
+	// The pending cost is the snapshot's: inserts from a sender are serialized, so nothing was added to
+	// its range since. A transaction pruned before the snapshot is in the balance already, while one
+	// pruned since still counts, since it may have executed after the balance was read.
+	//
+	// prunedCost comes off it because none of it can be spent after the balance was read: a transaction
+	// below the committed nonce executed, or another used its nonce, so the balance reflects it, and a
+	// diverged range cannot execute in this lane. Without this, a sender whose pending txs commit could
+	// not queue new ones until pruning caught up, as both the debited balance and the cost would count.
 	var pending uint256.Int
 	if r, ok := c.pending.Get(); ok {
-		pending.Sub(&r.cost, &retired)
+		pending.Sub(&r.totalMaxCost, &prunedCost)
 	}
 	increase := c.pendingCostIncrease(replaced)
 	var need uint256.Int

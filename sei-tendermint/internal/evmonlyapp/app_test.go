@@ -1795,7 +1795,7 @@ func TestEVMOnlyApplicationReportsTheSendersBalance(t *testing.T) {
 		require.NoError(t, err)
 		admitted, err := app.CheckTx(tx.EvmTx())
 		require.NoError(t, err, when)
-		require.Equal(t, utils.Some(*balance), admitted.SenderBalance, when)
+		require.Equal(t, *balance, admitted.SenderBalance, when)
 	}
 	check("before block 1")
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
@@ -1829,7 +1829,7 @@ func TestEVMOnlyApplicationReportsTheSendersBalanceAndNonceFromOneState(t *testi
 		if err != nil {
 			return err
 		}
-		balance := resp.SenderBalance.OrPanic("CheckTx reported no balance")
+		balance := resp.SenderBalance
 		if prev, ok := reported[resp.CommittedNonce]; ok && !prev.Eq(&balance) {
 			return fmt.Errorf("nonce %d reported with balances %s and %s", resp.CommittedNonce, prev.Dec(), balance.Dec())
 		}

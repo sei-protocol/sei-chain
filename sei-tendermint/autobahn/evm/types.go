@@ -81,9 +81,8 @@ type CheckTxResp struct {
 	GasEstimated uint64
 	// CommittedNonce is the sender's nonce in the admission snapshot.
 	CommittedNonce uint64
-	// SenderBalance is the sender's balance in the admission snapshot, or None when the application
-	// reports none, in which case the mempool skips the balance check.
-	SenderBalance utils.Option[uint256.Int]
+	// SenderBalance is the sender's balance in the admission snapshot.
+	SenderBalance uint256.Int
 }
 
 // BlockRef contains the execution context of a historical EVM block.

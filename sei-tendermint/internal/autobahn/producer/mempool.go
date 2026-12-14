@@ -72,9 +72,9 @@ type mempool struct {
 
 // pendingRange is a sender's pending txs in lane + mempool: nonces [first,next) and their summed maxCost.
 type pendingRange struct {
-	first uint64
-	next  uint64
-	cost  uint256.Int
+	first        uint64
+	next         uint64
+	totalMaxCost uint256.Int
 }
 type pendingNonce struct {
 	addr  common.Address
@@ -178,7 +178,7 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 					delete(m.pendingTxs, tx.pendingNonce)
 					if r, ok := m.pendingRanges[tx.addr]; ok && r.first == tx.nonce {
 						r.first += 1
-						r.cost.Sub(&r.cost, &tx.maxCost)
+						r.totalMaxCost.Sub(&r.totalMaxCost, &tx.maxCost)
 						m.setPendingRange(tx.addr, r)
 					}
 				}
@@ -326,12 +326,11 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if m.closed {
 			return ErrNotProducing
 		}
-		// Retire what the state CheckTx read rules out, even if tx is refused below. When the range
-		// diverged from that state, this retires all of it.
-		retired := m.retireSettledTxs(c)
-		// Take up what retiring and pruning since the snapshot left of the range. When nothing is left,
-		// the range is empty at r.next: past the snapshotted txs, which hold their nonces even if pruned,
-		// or at the committed nonce after a reset.
+		// Prune what the state CheckTx read rules out, even if tx is refused below.
+		prunedCost := m.pruneCommittedOrDiverged(c)
+		// Take up what pruning since the snapshot left of the range. When nothing is left, the range is
+		// empty at r.next: past the snapshotted txs, which hold their nonces even if pruned, or at the
+		// committed nonce after a reset.
 		r = utils.MapAt(m.pendingRanges, tx.Sender()).Or(pendingRange{first: r.next, next: r.next})
 		// If this tx is overriding the old one, check that old one was not pruned yet.
 		// We already checked the fee caps, and since we are serializing txs from each sender, we don't need to recheck.
@@ -343,7 +342,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if key.nonce < r.next {
 			replaced = utils.Some(m.pendingTxs[key])
 		}
-		if err := c.checkCoveredByBalance(retired, replaced); err != nil {
+		if err := c.checkCoveredByBalance(prunedCost, replaced); err != nil {
 			return err
 		}
 
@@ -377,7 +376,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 			increase := c.pendingCostIncrease(replaced)
 			p.hash, p.tipCap, p.feeCap = tx.Hash(), tipCap, feeCap
 			p.maxCost.Add(&p.maxCost, &increase)
-			r.cost.Add(&r.cost, &increase)
+			r.totalMaxCost.Add(&r.totalMaxCost, &increase)
 		} else {
 			p := &pendingTx{
 				pendingNonce: key,
@@ -388,7 +387,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 			}
 			m.pendingTxs[key] = p
 			r.next += 1
-			r.cost.Add(&r.cost, &p.maxCost)
+			r.totalMaxCost.Add(&r.totalMaxCost, &p.maxCost)
 			b.trackedTxs = append(b.trackedTxs, p)
 		}
 		m.pendingRanges[key.addr] = r

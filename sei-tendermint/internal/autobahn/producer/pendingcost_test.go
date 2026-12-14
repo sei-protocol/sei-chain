@@ -459,8 +459,8 @@ func checkPendingRanges(m *mempoolInner) error {
 			cost.Add(&cost, &p.maxCost)
 			inRanges++
 		}
-		if cost != r.cost {
-			return fmt.Errorf("pending range [%d,%d) of %v costs %s, its transactions %s", r.first, r.next, addr, r.cost.Dec(), cost.Dec())
+		if cost != r.totalMaxCost {
+			return fmt.Errorf("pending range [%d,%d) of %v costs %s, its transactions %s", r.first, r.next, addr, r.totalMaxCost.Dec(), cost.Dec())
 		}
 	}
 	if outside := len(m.pendingTxs) - inRanges; outside != 0 {
