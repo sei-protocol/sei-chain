@@ -42,12 +42,6 @@ func (msg *MsgClaimSpecific) ValidateBasic() error {
 	if err != nil {
 		return sdkerrors.Wrapf(sdkerrors.ErrInvalidAddress, "Invalid sender address (%s)", err)
 	}
-	for _, asset := range msg.Assets {
-		_, err = sdk.AccAddressFromBech32(asset.ContractAddress)
-		if err != nil {
-			return sdkerrors.Wrapf(sdkerrors.ErrInvalidAddress, "Invalid contract address (%s)", err)
-		}
-	}
 
 	return nil
 }
