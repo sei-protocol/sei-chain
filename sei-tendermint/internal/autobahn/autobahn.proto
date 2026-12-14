@@ -385,6 +385,7 @@ message ConsensusMsg {
 message Committee {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 2; // required
   repeated EpochMember members = 1 [(wireguard.max_count) = 100];
 }
 

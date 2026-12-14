@@ -813,7 +813,7 @@ func TestPushVoteEpoch(t *testing.T) {
 }
 
 func weightedEpoch(idx types.EpochIndex, weights map[types.PublicKey]uint64) *types.Epoch {
-	c := utils.OrPanic1(types.NewCommittee(weights))
+	c := utils.OrPanic1(types.NewCommittee(types.TestChainID, weights))
 	registry := utils.OrPanic1(epoch.TestGenesisRegistry(c, 0, types.DefaultEpochParams().EpochLength()))
 	roads := registry.MustEpoch(0).RoadRange()
 	length := roads.Next - roads.First

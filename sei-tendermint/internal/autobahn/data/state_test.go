@@ -889,7 +889,7 @@ func TestPersistFetchesEpochRegistryAtTransition(t *testing.T) {
 			key := types.GenSecretKey(rng)
 			keys := []types.SecretKey{key}
 			weights := map[types.PublicKey]uint64{key.Public(): 1}
-			committee := utils.OrPanic1(types.NewCommittee(weights))
+			committee := utils.OrPanic1(types.NewCommittee(types.TestChainID, weights))
 			registry := utils.OrPanic1(epoch.TestGenesisRegistry(committee, 0, 3))
 			var fetches int
 			app := abevm.NewProxy(&epochTestApplication{fetch: func() (*types.EpochRegistry, error) {

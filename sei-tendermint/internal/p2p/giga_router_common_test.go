@@ -175,7 +175,7 @@ func testGenesisEpochs(t *testing.T, genDoc *tmtypes.GenesisDoc, addrs map[atype
 	for key := range addrs {
 		weights[key] = 1
 	}
-	committee, err := atypes.NewCommittee(weights)
+	committee, err := atypes.NewCommittee(atypes.TestChainID, weights)
 	require.NoError(t, err)
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
@@ -270,7 +270,7 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
 
-	committee, err := atypes.NewCommittee(map[atypes.PublicKey]uint64{key.Public(): 1})
+	committee, err := atypes.NewCommittee(atypes.TestChainID, map[atypes.PublicKey]uint64{key.Public(): 1})
 	require.NoError(t, err)
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
@@ -458,7 +458,7 @@ func testDataWithAnchor(t *testing.T, anchor data.Anchor) *data.State {
 }
 
 func testEpoch(index atypes.EpochIndex, weights map[atypes.PublicKey]uint64) *atypes.Epoch {
-	committee := utils.OrPanic1(atypes.NewCommittee(weights))
+	committee := utils.OrPanic1(atypes.NewCommittee(atypes.TestChainID, weights))
 	return atypes.NewEpoch(index, atypes.RoadHeight(index), committee, atypes.TestEpochParams(1))
 }
 
@@ -905,7 +905,7 @@ func TestGigaRouterCommon_RunPerCommitteeMemberDialsNextEpoch(t *testing.T) {
 // epochs 2, 3, ... take their committees from later, in order.
 func testRegistryThrough(t *testing.T, genesis map[atypes.PublicKey]uint64, later ...map[atypes.PublicKey]uint64) *epoch.TestRegistry {
 	t.Helper()
-	committee, err := atypes.NewCommittee(genesis)
+	committee, err := atypes.NewCommittee(atypes.TestChainID, genesis)
 	require.NoError(t, err)
 	registry, err := epoch.TestGenesisRegistry(committee, 1, atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)

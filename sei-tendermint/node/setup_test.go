@@ -173,7 +173,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	assert.Len(t, result.ValidatorAddrs, 3)
 	assert.Equal(t, 5*time.Second, result.DialInterval)
 
-	ep := atypes.NewEpoch(0, 0, utils.OrPanic1(atypes.NewCommittee(map[atypes.PublicKey]uint64{result.ValidatorKey.Public(): 1})), utils.OrPanic1(params.GetEpochParams()))
+	ep := atypes.NewEpoch(0, 0, utils.OrPanic1(atypes.NewCommittee(atypes.TestChainID, map[atypes.PublicKey]uint64{result.ValidatorKey.Public(): 1})), utils.OrPanic1(params.GetEpochParams()))
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ConsensusSpec{Epoch: ep}, atypes.View{}))

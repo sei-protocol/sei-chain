@@ -10,6 +10,9 @@ import (
 // DecodeAndVerify decodes the state sync proof file data of road and verifies it against the epoch of
 // road in registry and against chainID. It returns the proof and the app hash that its AppQC signs.
 func DecodeAndVerify(chainID types.ChainID, registry *types.EpochRegistry, data []byte, road types.RoadHeight) (*Proof, [32]byte, error) {
+	if err := registry.ChainID().Verify(chainID); err != nil {
+		return nil, [32]byte{}, fmt.Errorf("epoch registry: %w", err)
+	}
 	ep, err := epochOfRoad(registry, road)
 	if err != nil {
 		return nil, [32]byte{}, err

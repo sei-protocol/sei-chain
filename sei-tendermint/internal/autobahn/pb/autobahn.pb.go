@@ -2591,6 +2591,7 @@ func (*ConsensusMsg_TimeoutQc) isConsensusMsg_T() {}
 
 type Committee struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	ChainId       *uint64                `protobuf:"varint,2,opt,name=chain_id,json=chainId,proto3,oneof" json:"chain_id,omitempty"` // required
 	Members       []*EpochMember         `protobuf:"bytes,1,rep,name=members,proto3" json:"members,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2624,6 +2625,13 @@ func (x *Committee) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Committee.ProtoReflect.Descriptor instead.
 func (*Committee) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *Committee) GetChainId() uint64 {
+	if x != nil && x.ChainId != nil {
+		return *x.ChainId
+	}
+	return 0
 }
 
 func (x *Committee) GetMembers() []*EpochMember {
@@ -3569,9 +3577,11 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\ftimeout_vote\x18\x04 \x01(\v2\x19.autobahn.FullTimeoutVoteH\x00R\vtimeoutVote\x124\n" +
 	"\n" +
 	"timeout_qc\x18\x05 \x01(\v2\x13.autobahn.TimeoutQCH\x00R\ttimeoutQc:\x06\xe8\x88\xe2\xab\f\x01B\x03\n" +
-	"\x01tJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\fprepare_voteR\vcommit_voteR\x0fprepare_vote_v2R\x0ecommit_vote_v2\"R\n" +
-	"\tCommittee\x127\n" +
-	"\amembers\x18\x01 \x03(\v2\x15.autobahn.EpochMemberB\x06Ј\xe2\xab\fdR\amembers:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01\"\xa2\x02\n" +
+	"\x01tJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\fprepare_voteR\vcommit_voteR\x0fprepare_vote_v2R\x0ecommit_vote_v2\"\x7f\n" +
+	"\tCommittee\x12\x1e\n" +
+	"\bchain_id\x18\x02 \x01(\x04H\x00R\achainId\x88\x01\x01\x127\n" +
+	"\amembers\x18\x01 \x03(\v2\x15.autobahn.EpochMemberB\x06Ј\xe2\xab\fdR\amembers:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
+	"\t_chain_id\"\xa2\x02\n" +
 	"\x05Epoch\x12\x19\n" +
 	"\x05index\x18\x01 \x01(\x04H\x00R\x05index\x88\x01\x01\x126\n" +
 	"\tcommittee\x18\x02 \x01(\v2\x13.autobahn.CommitteeH\x01R\tcommittee\x88\x01\x01\x12\"\n" +
@@ -3867,6 +3877,7 @@ func file_autobahn_autobahn_proto_init() {
 		(*ConsensusMsg_TimeoutVote)(nil),
 		(*ConsensusMsg_TimeoutQc)(nil),
 	}
+	file_autobahn_autobahn_proto_msgTypes[41].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[42].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[43].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[44].OneofWrappers = []any{}

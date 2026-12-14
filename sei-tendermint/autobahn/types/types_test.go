@@ -38,7 +38,7 @@ func TestConv(t *testing.T) {
 	for range 10 {
 		if err := firstErr(
 			TimeConv.Test(utils.GenTimestamp(rng)),
-			EpochConv.Test(GenEpochWithCommittee(rng, utils.OrPanic1(NewCommittee(map[PublicKey]uint64{GenPublicKey(rng): 1})))),
+			EpochConv.Test(GenEpochWithCommittee(rng, utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{GenPublicKey(rng): 1})))),
 			DurationConv.Test(time.Duration(int64(rng.Uint64()))),
 			PublicKeyConv.Test(GenPublicKey(rng)),
 			LaneIDConv.Test(GenLaneID(rng)),

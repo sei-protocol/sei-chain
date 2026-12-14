@@ -153,7 +153,7 @@ func GenCommittee(rng utils.Rng, size int) (*Committee, []SecretKey) {
 		v := sk.Public()
 		prev[v] = LaneID{Validator: v, Joined: GenEpochIndex(rng)}
 	}
-	return utils.OrPanic1(newCommittee(prev, pks, 0)), sks
+	return utils.OrPanic1(newCommittee(TestChainID, prev, pks, 0)), sks
 }
 
 // TestKeysWithWeight returns a deterministic subset of keys whose committee weight reaches the requested threshold.
@@ -396,6 +396,23 @@ func GenEpochWithCommittee(rng utils.Rng, committee *Committee) *Epoch {
 	index := GenEpochIndex(rng)
 	length := RoadHeight(rng.Uint64()%10000) + 10
 	return NewEpoch(index, first, committee, TestEpochParams(length))
+}
+
+// TestEpochOnChain returns ep with a committee of chainID that has the lanes and weights of the
+// committee of ep.
+func TestEpochOnChain(ep *Epoch, chainID ChainID) *Epoch {
+	c := ep.Committee()
+	committee := utils.OrPanic1(newCommittee(chainID, c.lanes, c.weights, 0))
+	return NewEpoch(ep.EpochIndex(), ep.RoadRange().First, committee, ep.Params())
+}
+
+// TestRegistryOnChain returns r with each epoch replaced by TestEpochOnChain(epoch, chainID).
+func TestRegistryOnChain(r *EpochRegistry, chainID ChainID) *EpochRegistry {
+	epochs := make([]*Epoch, len(r.epochs))
+	for i, ep := range r.epochs {
+		epochs[i] = TestEpochOnChain(ep, chainID)
+	}
+	return utils.OrPanic1(newEpochRegistry(epochs))
 }
 
 // CommitQCAt creates a CommitQC at ep.RoadRange().First, signed by all keys.

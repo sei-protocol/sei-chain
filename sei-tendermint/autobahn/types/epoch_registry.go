@@ -22,6 +22,13 @@ type EpochRegistry struct {
 // Epochs returns the retained epochs, oldest first.
 func (r *EpochRegistry) Epochs() []*Epoch { return r.epochs }
 
+// ChainID returns the chain ID of the committees of the registry.
+func (r *EpochRegistry) ChainID() ChainID {
+	// checkEpochs rejects a committee that is not derived from the one before, and a derived
+	// committee keeps the chain ID, so every epoch has the chain ID of the first.
+	return r.epochs[0].Committee().ChainID()
+}
+
 // Epoch returns the retained epoch at idx.
 // ErrPruned means idx is older than the window. ErrNotFound means idx is newer.
 func (r *EpochRegistry) Epoch(idx EpochIndex) (*Epoch, error) {
@@ -54,11 +61,11 @@ func (r *EpochRegistry) ForAnchor(road RoadHeight) ([2]*Epoch, bool) {
 	return [2]*Epoch{}, false
 }
 
-// GenesisRegistry returns a registry holding genesis epochs 0 and 1, both committed to weights.
+// GenesisRegistry returns a registry of chainID holding genesis epochs 0 and 1, both committed to weights.
 // Epoch 0 starts at firstRoad and each epoch lasts params.EpochLength() roads.
-func GenesisRegistry(weights map[PublicKey]uint64, firstRoad RoadHeight, params *EpochParams) (*EpochRegistry, error) {
+func GenesisRegistry(chainID ChainID, weights map[PublicKey]uint64, firstRoad RoadHeight, params *EpochParams) (*EpochRegistry, error) {
 	length := params.EpochLength()
-	committee, err := NewCommittee(weights)
+	committee, err := NewCommittee(chainID, weights)
 	if err != nil {
 		return nil, fmt.Errorf("genesis committee: %w", err)
 	}

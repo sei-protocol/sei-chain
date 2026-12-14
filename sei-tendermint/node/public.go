@@ -200,7 +200,7 @@ func makeEVMApplication(
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("epoch parameters: %w", err)
 	}
-	epochs, err := evmonlyapp.OpenEpochRegistry(storage, firstRoad, validators, epochParams)
+	epochs, err := evmonlyapp.OpenEpochRegistry(storage, atypes.ChainID(committee.EVMChainID), firstRoad, validators, epochParams)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("open epoch registry: %w", err)
 	}

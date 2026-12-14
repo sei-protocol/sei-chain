@@ -25,7 +25,7 @@ func TestNewEpochDerivesRoadRange(t *testing.T) {
 		for _, length := range []RoadHeight{1, 10, DefaultEpochParams().EpochLength()} {
 			t.Run(fmt.Sprintf("first=%d/length=%d", first, length), func(t *testing.T) {
 				rng := utils.TestRng()
-				committee := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{GenPublicKey(rng): 1}))
+				committee := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{GenPublicKey(rng): 1}))
 				params := TestEpochParams(length)
 				ep := NewEpoch(0, first, committee, params)
 				require.Equal(t, RoadRange{First: first, Next: first + length}, ep.RoadRange())
@@ -44,7 +44,7 @@ func TestEpochIsClosed(t *testing.T) {
 	b := GenSecretKey(rng).Public()
 	c := GenSecretKey(rng).Public()
 
-	ep1 := NewEpoch(1, 0, utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 1, c: 1})), DefaultEpochParams())
+	ep1 := NewEpoch(1, 0, utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 1, c: 1})), DefaultEpochParams())
 
 	stay := LaneID{Validator: a, Joined: 0}
 	leave := LaneID{Validator: b, Joined: 0}
@@ -76,7 +76,7 @@ func TestEpochParamsPersistAndAdvance(t *testing.T) {
 	paramsBuilder := params.ToBuilder()
 	paramsBuilder.EpochLength = 3
 	params = utils.OrPanic1(paramsBuilder.Build())
-	registry, err := GenesisRegistry(weights, 1, params)
+	registry, err := GenesisRegistry(TestChainID, weights, 1, params)
 	require.NoError(t, err)
 	next, err := registry.Advance(3, weights)
 	require.NoError(t, err)
@@ -93,9 +93,19 @@ func TestEpochParamsPersistAndAdvance(t *testing.T) {
 	}
 }
 
+func TestEpochRegistryDecodeRejectsEpochsOfTwoChains(t *testing.T) {
+	rng := utils.TestRng()
+	weights := map[PublicKey]uint64{GenSecretKey(rng).Public(): 1}
+	registry := utils.OrPanic1(GenesisRegistry(TestChainID, weights, 1, DefaultEpochParams()))
+	p := EpochRegistryConv.Encode(registry)
+	p.Epochs[len(p.Epochs)-1].Committee.ChainId = new(uint64(OtherTestChainID))
+	_, err := EpochRegistryConv.Decode(p)
+	require.Error(t, err)
+}
+
 func TestEpochDecodeRejectsInvalidParams(t *testing.T) {
 	rng := utils.TestRng()
-	ep := GenEpochWithCommittee(rng, utils.OrPanic1(NewCommittee(map[PublicKey]uint64{GenSecretKey(rng).Public(): 1})))
+	ep := GenEpochWithCommittee(rng, utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{GenSecretKey(rng).Public(): 1})))
 	for _, tc := range []struct {
 		name   string
 		change func(*pb.Epoch)
@@ -136,7 +146,7 @@ func TestEpochDecodeChecksLength(t *testing.T) {
 	for _, length := range []uint64{9, 10, 11} {
 		t.Run(fmt.Sprint(length), func(t *testing.T) {
 			rng := utils.TestRng()
-			committee := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{GenPublicKey(rng): 1}))
+			committee := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{GenPublicKey(rng): 1}))
 			params := DefaultEpochParams().ToBuilder()
 			params.EpochLength = 10
 			ep := NewEpoch(0, 20, committee, utils.OrPanic1(params.Build()))
@@ -161,7 +171,7 @@ func TestEpochAcceptsLaneRangeCapForMaxValidators(t *testing.T) {
 	paramsBuilder.LaneRangeCap = MaxLaneRangeCap
 	paramsBuilder.EpochLength = 3
 	params = utils.OrPanic1(paramsBuilder.Build())
-	registry, err := GenesisRegistry(weightsOf(committee), 1, params)
+	registry, err := GenesisRegistry(TestChainID, weightsOf(committee), 1, params)
 	require.NoError(t, err)
 	e := registry.Epochs()[0]
 	require.Equal(t, uint64(MaxValidators*MaxLaneRangeCap), e.MaxLaneBlocksInProposal())

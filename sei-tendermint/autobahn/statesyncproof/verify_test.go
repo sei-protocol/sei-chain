@@ -30,7 +30,7 @@ func newVerifyTest(t *testing.T, rng utils.Rng) *verifyTest {
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = 10
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	registry, err := types.GenesisRegistry(weights, verifyRoad, epochParams)
+	registry, err := types.GenesisRegistry(types.TestChainID, weights, verifyRoad, epochParams)
 	require.NoError(t, err)
 	return &verifyTest{rng: rng, keys: keys, registry: registry}
 }

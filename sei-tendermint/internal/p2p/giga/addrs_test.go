@@ -88,7 +88,7 @@ func addrEpoch(index types.EpochIndex, keys ...types.SecretKey) *types.Epoch {
 	for _, key := range keys {
 		weights[key.Public()] = 1
 	}
-	return types.NewEpoch(index, types.RoadHeight(index), utils.OrPanic1(types.NewCommittee(weights)), types.TestEpochParams(1))
+	return types.NewEpoch(index, types.RoadHeight(index), utils.OrPanic1(types.NewCommittee(types.TestChainID, weights)), types.TestEpochParams(1))
 }
 
 // addrAnchor returns the Anchor of the epochs cur and next.

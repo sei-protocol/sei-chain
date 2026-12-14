@@ -15,7 +15,7 @@ func TestNewCommittee_FiltersOutZeroWeightValidators(t *testing.T) {
 	zeroWeightKey := GenPublicKey(rng)
 	nonZeroWeightKey := GenPublicKey(rng)
 
-	committee, err := NewCommittee(map[PublicKey]uint64{
+	committee, err := NewCommittee(TestChainID, map[PublicKey]uint64{
 		zeroWeightKey:    0,
 		nonZeroWeightKey: 7,
 	})
@@ -41,8 +41,8 @@ func TestCommitteeEqual_IgnoresMapOrder(t *testing.T) {
 	rng := utils.TestRng()
 	a := GenPublicKey(rng)
 	b := GenPublicKey(rng)
-	c1 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 3, b: 1}))
-	c2 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{b: 1, a: 3}))
+	c1 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 3, b: 1}))
+	c2 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{b: 1, a: 3}))
 	require.True(t, c1.Equal(c2))
 }
 
@@ -50,8 +50,8 @@ func TestCommitteeEqual_IgnoresZeroWeights(t *testing.T) {
 	rng := utils.TestRng()
 	a := GenPublicKey(rng)
 	b := GenPublicKey(rng)
-	c1 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 3}))
-	c2 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 3, b: 0}))
+	c1 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 3}))
+	c2 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 3, b: 0}))
 	require.True(t, c1.Equal(c2))
 }
 
@@ -59,15 +59,15 @@ func TestCommitteeEqual_RejectsDifferentWeights(t *testing.T) {
 	rng := utils.TestRng()
 	a := GenPublicKey(rng)
 	b := GenPublicKey(rng)
-	c1 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 3, b: 1}))
-	c2 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 3, b: 2}))
+	c1 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 3, b: 1}))
+	c2 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 3, b: 2}))
 	require.False(t, c1.Equal(c2))
 }
 
 func TestNewCommittee_RejectsZeroTotalWeight(t *testing.T) {
 	rng := utils.TestRng()
 
-	_, err := NewCommittee(map[PublicKey]uint64{
+	_, err := NewCommittee(TestChainID, map[PublicKey]uint64{
 		GenPublicKey(rng): 0,
 		GenPublicKey(rng): 0,
 	})
@@ -79,7 +79,7 @@ func TestNewCommittee_RejectsZeroTotalWeight(t *testing.T) {
 func TestNewCommittee_RejectsWeightOverflow(t *testing.T) {
 	rng := utils.TestRng()
 
-	_, err := NewCommittee(map[PublicKey]uint64{
+	_, err := NewCommittee(TestChainID, map[PublicKey]uint64{
 		GenPublicKey(rng): math.MaxUint64,
 		GenPublicKey(rng): 1,
 	})
@@ -96,7 +96,7 @@ func TestNewCommittee_RejectsTooManyValidators(t *testing.T) {
 		weights[GenPublicKey(rng)] = 1
 	}
 
-	_, err := NewCommittee(weights)
+	_, err := NewCommittee(TestChainID, weights)
 	if err == nil {
 		t.Fatal("NewCommittee() succeeded, want error")
 	}
@@ -108,7 +108,7 @@ func makeEpoch(rng utils.Rng) (*Epoch, []SecretKey) {
 		TestSecretKey("light1"),
 		TestSecretKey("light2"),
 	}
-	committee := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{
+	committee := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{
 		keys[0].Public(): 5,
 		keys[1].Public(): 1,
 		keys[2].Public(): 1,
@@ -252,7 +252,7 @@ func TestTimeoutQCVerifyChecksWeight(t *testing.T) {
 }
 
 func TestNewCommittee_RejectsEmptyWeights(t *testing.T) {
-	_, err := NewCommittee(map[PublicKey]uint64{})
+	_, err := NewCommittee(TestChainID, map[PublicKey]uint64{})
 	if err == nil {
 		t.Fatal("NewCommittee() succeeded with empty weights, want error")
 	}
@@ -274,7 +274,7 @@ func TestDeriveNext_StayLeaveRejoin(t *testing.T) {
 	}
 
 	// Epoch 0: A,B,D join.
-	c0, err := NewCommittee(map[PublicKey]uint64{a: 1, b: 1, d: 1})
+	c0, err := NewCommittee(TestChainID, map[PublicKey]uint64{a: 1, b: 1, d: 1})
 	require.NoError(t, err)
 	require.Equal(t, LaneID{Validator: a, Joined: 0}, c0.Lane(a).OrPanic("a"))
 	require.Equal(t, LaneID{Validator: b, Joined: 0}, c0.Lane(b).OrPanic("b"))
@@ -349,7 +349,7 @@ func TestCommitteeConv_PreservesJoined(t *testing.T) {
 	b := GenPublicKey(rng)
 	c := GenPublicKey(rng)
 	d := GenPublicKey(rng)
-	genesis := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 1, c: 3}))
+	genesis := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 1, c: 3}))
 	src := utils.OrPanic1(genesis.DeriveNext(map[PublicKey]uint64{a: 2, b: 4, c: 3}, 4))
 	got, err := CommitteeConv.Decode(CommitteeConv.Encode(src))
 	require.NoError(t, err)

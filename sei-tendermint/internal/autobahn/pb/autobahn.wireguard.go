@@ -149,11 +149,11 @@ func (*ConsensusMsg) MaxSize() int {
 }
 
 func (*Committee) MaxSize() int {
-	return 6200
+	return 6211
 }
 
 func (*Epoch) MaxSize() int {
-	return 6326
+	return 6337
 }
 
 func (*EpochParams) MaxSize() int {
@@ -474,6 +474,7 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.Committee.
 	runtime.MustRegister[*Committee](runtime.Schema{
+		2: {MaxCount: 1},
 		1: {MaxCount: 100, Nested: utils.Some(reflect.TypeFor[*EpochMember]())},
 	})
 
