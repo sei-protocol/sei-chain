@@ -3,8 +3,10 @@
 package app_test
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/sei-protocol/sei-chain/precompiles"
 	jsonprecompile "github.com/sei-protocol/sei-chain/precompiles/json"
 	"github.com/sei-protocol/sei-chain/precompiles/p256"
+	"github.com/sei-protocol/sei-chain/precompiles/pointerview"
 	putils "github.com/sei-protocol/sei-chain/precompiles/utils"
 	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
 	kmultisig "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/multisig"
@@ -35,6 +38,8 @@ import (
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/testutil/processblock"
 	"github.com/sei-protocol/sei-chain/upgradetest"
+	artifactsutils "github.com/sei-protocol/sei-chain/x/evm/artifacts/utils"
+	evmkeeper "github.com/sei-protocol/sei-chain/x/evm/keeper"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
 )
@@ -68,6 +73,19 @@ import (
 // and reverts every call, and a call without value gets a reason that tells the
 // caller to parse JSON in its own contract. The retirement is a binary constant
 // as well. The cross-version test makes the same call to 0x…1003 before and after.
+//
+// The handler also deletes every pointer to or from a CW20, CW721 or CW1155 contract:
+// the registry entries of the ERC20, ERC721 and ERC1155 pointers to CW contracts and of
+// the CW wrappers of ERC tokens, and the code IDs the wrappers were instantiated from.
+// The v6.9 binary refuses every lookup of such a pointer, so pointerview's
+// getCW20Pointer, getCW721Pointer and getCW1155Pointer revert with the retirement
+// reason, as does the pointer query for every type but NATIVE. The wasmd precompile
+// refuses every delegatecall to execute, which only the pointers to CW contracts make,
+// and the delegate_call_evm CosmWasm message, which only the wrappers send, is unknown.
+// No CW event produces a synthetic log any longer. The refusals are binary constants.
+// The in-process test requires the deletion to leave native pointers in place, and the
+// cross-version test makes the same getCW20Pointer call and CW20 wrapper query before
+// and after.
 //
 // The v6.9 binary also refuses to store a multisig public key on an account that
 // has none, so a native multisig that has never signed cannot send its first
@@ -162,6 +180,31 @@ func v69JSONCall(t *testing.T) (input, extracted []byte) {
 	return input, extracted
 }
 
+// v69PointerviewAddress is the pointer view precompile, whose CW lookups v6.9 retires.
+var v69PointerviewAddress = common.HexToAddress(pointerview.PointerViewAddress)
+
+// v69CWContract is a CW contract address that no pointer is registered for.
+var v69CWContract = sdk.AccAddress(common.LeftPadBytes([]byte{0x69}, 32))
+
+// v69ERCContract is an ERC contract address that no CW wrapper is registered for.
+var v69ERCContract = common.HexToAddress("0x0000000000000000000000000000000000006969")
+
+// v69CW20WrapperQuery is the CLI query for the CW20 wrapper of v69ERCContract.
+var v69CW20WrapperQuery = []string{"q", "evm", "pointer", evmtypes.PointerType_ERC20.String(), v69ERCContract.Hex(), "--output", "json"}
+
+// v69CWPointerLookupCall returns the calldata of a getCW20Pointer call for
+// v69CWContract, and the response v6.8 returns for it.
+func v69CWPointerLookupCall(t *testing.T) (input, unregistered []byte) {
+	t.Helper()
+	precompile, err := pointerview.NewPrecompile(&putils.EmptyKeepers{})
+	require.NoError(t, err)
+	input, err = precompile.ABI.Pack(pointerview.GetCW20Pointer, v69CWContract.String())
+	require.NoError(t, err)
+	unregistered, err = precompile.ABI.Methods[pointerview.GetCW20Pointer].Outputs.Pack(common.Address{}, uint16(0), false)
+	require.NoError(t, err)
+	return input, unregistered
+}
+
 // v69PushZeros returns n PUSH1 0 instructions.
 func v69PushZeros(n int) []byte {
 	code := make([]byte, 0, 2*n)
@@ -241,6 +284,79 @@ func seedV68EVMForks(t *testing.T, a *processblock.App) {
 	}
 }
 
+// seedV68CWPointers writes the registry entries the v6.8 keeper wrote for a CW20
+// pointer and a CW20 wrapper, each registered at versions 1 and 2, a CW721 pointer and
+// wrapper and a CW1155 pointer and wrapper, and the reverse entries it kept for an
+// earlier CW20 pointer and wrapper, which registering the same contracts again at
+// version 1 replaced. It stores the wrappers' code IDs and returns the keys. Like every
+// write through the harness context, it must happen before the chain's first block.
+func seedV68CWPointers(t *testing.T, a *processblock.App) [][]byte {
+	t.Helper()
+	cw20 := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0x20}, 32)).String()
+	cw721 := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0x07, 0x21}, 32)).String()
+	cw1155 := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0x11, 0x55}, 32)).String()
+	cw20Pointer := common.HexToAddress("0x0000000000000000000000000000000000692020")
+	cw721Pointer := common.HexToAddress("0x0000000000000000000000000000000000690721")
+	cw1155Pointer := common.HexToAddress("0x0000000000000000000000000000000000691155")
+	erc20 := common.HexToAddress("0x000000000000000000000000000000000069e020")
+	erc721 := common.HexToAddress("0x000000000000000000000000000000000069e721")
+	erc1155 := common.HexToAddress("0x00000000000000000000000000000000069e1155")
+	cw20Wrapper := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0xc2, 0x00}, 32)).String()
+	cw721Wrapper := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0xc7, 0x21}, 32)).String()
+	cw1155Wrapper := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0xc1, 0x55}, 32)).String()
+	store := a.Ctx().KVStore(a.GetKey(evmtypes.StoreKey))
+	var keys [][]byte
+	for _, pointer := range []struct {
+		pointeeKey []byte
+		pointee    []byte
+		pointer    []byte
+		version    uint16
+	}{
+		{evmtypes.PointerERC20CW20Key(cw20), []byte(cw20), cw20Pointer.Bytes(), 1},
+		{evmtypes.PointerERC20CW20Key(cw20), []byte(cw20), cw20Pointer.Bytes(), 2},
+		{evmtypes.PointerERC721CW721Key(cw721), []byte(cw721), cw721Pointer.Bytes(), 6},
+		{evmtypes.PointerERC1155CW1155Key(cw1155), []byte(cw1155), cw1155Pointer.Bytes(), 2},
+		{evmtypes.PointerCW20ERC20Key(erc20), erc20.Bytes(), []byte(cw20Wrapper), 1},
+		{evmtypes.PointerCW20ERC20Key(erc20), erc20.Bytes(), []byte(cw20Wrapper), 2},
+		{evmtypes.PointerCW721ERC721Key(erc721), erc721.Bytes(), []byte(cw721Wrapper), 6},
+		{evmtypes.PointerCW1155ERC1155Key(erc1155), erc1155.Bytes(), []byte(cw1155Wrapper), 1},
+	} {
+		version := artifactsutils.GetVersionBz(pointer.version)
+		forward := append(slices.Clone(pointer.pointeeKey), version...)
+		reverse := append(evmtypes.PointerReverseRegistryKey(common.BytesToAddress(pointer.pointer)), version...)
+		store.Set(forward, pointer.pointer)
+		store.Set(reverse, pointer.pointee)
+		keys = append(keys, forward, reverse)
+	}
+	replacedCW20Pointer := common.HexToAddress("0x0000000000000000000000000000000000692019")
+	replacedCW20Wrapper := sdk.AccAddress(common.LeftPadBytes([]byte{0x69, 0xc2, 0x01}, 32)).String()
+	for _, replaced := range []struct {
+		pointer []byte
+		pointee []byte
+	}{
+		{replacedCW20Pointer.Bytes(), []byte(cw20)},
+		{[]byte(replacedCW20Wrapper), erc20.Bytes()},
+	} {
+		reverse := append(evmtypes.PointerReverseRegistryKey(common.BytesToAddress(replaced.pointer)), artifactsutils.GetVersionBz(1)...)
+		store.Set(reverse, replaced.pointee)
+		keys = append(keys, reverse)
+	}
+	for _, wrapper := range []struct {
+		pointeePrefix []byte
+		version       uint16
+		codeID        uint64
+	}{
+		{evmtypes.PointerCW20ERC20Prefix, 2, 5052},
+		{evmtypes.PointerCW721ERC721Prefix, 6, 5053},
+		{evmtypes.PointerCW1155ERC1155Prefix, 1, 5346},
+	} {
+		key := append(append(slices.Clone(evmtypes.PointerCWCodePrefix), wrapper.pointeePrefix...), artifactsutils.GetVersionBz(wrapper.version)...)
+		store.Set(key, binary.BigEndian.AppendUint64(nil, wrapper.codeID))
+		keys = append(keys, key)
+	}
+	return keys
+}
+
 func v69StoreEntries(t *testing.T, store sdk.KVStore) map[string][]byte {
 	t.Helper()
 	iterator := store.Iterator(nil, nil)
@@ -248,6 +364,19 @@ func v69StoreEntries(t *testing.T, store sdk.KVStore) map[string][]byte {
 	entries := map[string][]byte{}
 	for ; iterator.Valid(); iterator.Next() {
 		entries[string(iterator.Key())] = append([]byte(nil), iterator.Value()...)
+	}
+	return entries
+}
+
+// v69EVMStoreEntries returns the entries of the EVM store other than the EVM fork
+// activation times, which the v6.9 handler records.
+func v69EVMStoreEntries(t *testing.T, store sdk.KVStore) map[string][]byte {
+	t.Helper()
+	entries := v69StoreEntries(t, store)
+	for key := range entries {
+		if strings.HasPrefix(key, string(evmtypes.EVMForkActivationTimePrefix)) {
+			delete(entries, key)
+		}
 	}
 	return entries
 }
@@ -352,6 +481,57 @@ func TestV69RetiresTheJSONPrecompile(t *testing.T) {
 	input, _ := v69JSONCall(t)
 	_, err := a.EvmKeeper.StaticCallEVM(ctx, caller, &v69JSONAddress, input)
 	require.ErrorIs(t, err, vm.ErrExecutionReverted, "v6.9 still runs the JSON precompile at 0x…1003")
+}
+
+// TestV69DeletesTheCWPointers applies v6.9 to an EVM store that holds pointers to and
+// from a CW20, a CW721 and a CW1155 contract next to a native pointer, and requires the
+// CW pointers' registry entries, the reverse entries replaced CW20 pointers left behind
+// and the wrappers' code IDs to be gone, and every other entry, apart from the EVM fork
+// activation times, to be unchanged.
+func TestV69DeletesTheCWPointers(t *testing.T) {
+	a := newV69Chain(t)
+	cwPointerKeys := seedV68CWPointers(t, a)
+	nativePointer := common.HexToAddress("0x0000000000000000000000000000000000006902")
+	require.NoError(t, a.EvmKeeper.SetERC20NativePointer(a.Ctx(), "uv69", nativePointer))
+	store := a.Ctx().KVStore(a.GetKey(evmtypes.StoreKey))
+	want := v69EVMStoreEntries(t, store)
+	for _, key := range cwPointerKeys {
+		require.Contains(t, want, string(key))
+		delete(want, string(key))
+	}
+
+	applyV69(t, a)
+
+	require.Equal(t, want, v69EVMStoreEntries(t, store),
+		"v6.9 changed the EVM store beyond deleting the CW pointers and recording the EVM fork activation times")
+	pointer, _, exists := a.EvmKeeper.GetERC20NativePointer(a.Ctx(), "uv69")
+	require.True(t, exists, "v6.9 deleted the native pointer")
+	require.Equal(t, nativePointer, pointer)
+}
+
+// TestV69RetiresTheCWPointerLookups looks up the CW20 pointer of a CW contract through
+// pointerview and through the pointer query, and the CW20 wrapper of an ERC contract
+// through the pointer query, on the v6.9 binary after the upgrade.
+func TestV69RetiresTheCWPointerLookups(t *testing.T) {
+	a := newV69Chain(t)
+	// The harness builds the app without Sei's custom precompiles.
+	a.EvmKeeper.SetCustomPrecompiles(precompiles.GetCustomPrecompiles(a.GetPrecompileKeepers()))
+	a.RunBlock([]signing.Tx{})
+	applyV69ToCommitStore(t, a)
+	a.RunBlock([]signing.Tx{})
+
+	caller := a.NewAccount()
+	ctx := a.Ctx().WithGasMeter(sdk.NewGasMeter(10_000_000, 1, 1))
+	input, _ := v69CWPointerLookupCall(t)
+	_, err := a.EvmKeeper.StaticCallEVM(ctx, caller, &v69PointerviewAddress, input)
+	require.ErrorIs(t, err, vm.ErrExecutionReverted, "v6.9 still serves CW pointer lookups at 0x…100A")
+	for _, lookup := range []*evmtypes.QueryPointerRequest{
+		{PointerType: evmtypes.PointerType_CW20, Pointee: v69CWContract.String()},
+		{PointerType: evmtypes.PointerType_ERC20, Pointee: v69ERCContract.Hex()},
+	} {
+		_, err = evmkeeper.NewQuerier(&a.EvmKeeper).Pointer(sdk.WrapSDKContext(ctx), lookup)
+		require.ErrorIs(t, err, evmtypes.ErrCWPointerRetired, "v6.9 still serves the %s pointer query", lookup.PointerType)
+	}
 }
 
 // TestV69ChangesOnlyTheAuthzAndParamsModuleVersions applies v6.9 to the version
@@ -585,8 +765,10 @@ func TestV69CrossVersion(t *testing.T) {
 // seedV68State records the v6.8 version map, which carries authz and params at
 // consensus version 2, requires v6.8 not to store the disabled message type
 // URLs, requires v6.8 to refuse CLZ and DUPN, to verify a P256 signature at
-// 0x…1011, to serve nothing at 0x…100 and to parse a JSON document at 0x…1003,
-// has the admin account grant node_admin a send authorization that v6.8 serves,
+// 0x…1011, to serve nothing at 0x…100, to parse a JSON document at 0x…1003, to
+// report a CW contract without a CW20 pointer at 0x…100A and an ERC contract
+// without a CW20 wrapper to the pointer query, has the admin account grant
+// node_admin a send authorization that v6.8 serves,
 // funds the registered and unregistered multisigs, and has the registered one
 // send its first transaction, which stores its key.
 func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
@@ -617,6 +799,18 @@ func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 	result, callErr = v69EthCall(t, chain, &v69JSONAddress, jsonInput)
 	require.Empty(t, callErr, "v6.8 refuses the JSON precompile call")
 	require.Equal(t, jsonExtracted, result, "v6.8 does not parse the document at 0x…1003")
+
+	cwLookupInput, cwLookupUnregistered := v69CWPointerLookupCall(t)
+	result, callErr = v69EthCall(t, chain, &v69PointerviewAddress, cwLookupInput)
+	require.Empty(t, callErr, "v6.8 refuses the CW20 pointer lookup")
+	require.Equal(t, cwLookupUnregistered, result, "v6.8 does not report the CW contract as having no CW20 pointer")
+
+	wrapperLookup := chain.MustSeid(t, "", v69CW20WrapperQuery...)
+	var wrapper struct {
+		Exists bool `json:"exists"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(wrapperLookup), &wrapper), wrapperLookup)
+	require.False(t, wrapper.Exists, "v6.8 reports a CW20 wrapper for an ERC contract without one")
 
 	granter := chain.KeyAddress(t, "sei-node-0", "admin")
 	grantee := chain.KeyAddress(t, "sei-node-0", "node_admin")
@@ -658,9 +852,11 @@ func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 // gone, params to be at consensus version 3 with nothing else in the version map
 // changed, the disabled message type URLs to be stored as an empty list, CLZ and
 // DUPN to run, 0x…1011 to revert the P256 signature with the retirement reason
-// while 0x…100 verifies it, 0x…1003 to revert the JSON call with the retirement
-// reason, a bank send to succeed, the registered multisig to send again, and
-// CheckTx to refuse the unregistered multisig's first transaction.
+// while 0x…100 verifies it, 0x…1003 to revert the JSON call and 0x…100A the CW20
+// pointer lookup with their retirement reasons, the pointer query to refuse the CW20
+// wrapper lookup with the same reason as 0x…100A, a bank send to succeed, the
+// registered multisig to send again, and CheckTx to refuse the unregistered
+// multisig's first transaction.
 func verifyV69State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Equal(t, v69UpgradeName, chain.UpgradeName(t))
 
@@ -719,6 +915,16 @@ func verifyV69State(t *testing.T, chain *upgradetest.CrossVersion) {
 	jsonInput, _ := v69JSONCall(t)
 	_, callErr = v69EthCall(t, chain, &v69JSONAddress, jsonInput)
 	require.Contains(t, callErr, jsonprecompile.ErrJSONPrecompileRetired.Error(), "v6.9 still runs the JSON precompile at 0x…1003")
+
+	cwLookupInput, _ := v69CWPointerLookupCall(t)
+	_, callErr = v69EthCall(t, chain, &v69PointerviewAddress, cwLookupInput)
+	require.Contains(t, callErr, evmtypes.ErrCWPointerRetired.Error(), "v6.9 still serves CW pointer lookups at 0x…100A")
+
+	wrapperLookup := chain.Seid("", v69CW20WrapperQuery...)
+	chain.WriteDiagnostic(t, "v69-cw20-wrapper-query.stdout", []byte(wrapperLookup.Stdout))
+	chain.WriteDiagnostic(t, "v69-cw20-wrapper-query.stderr", []byte(wrapperLookup.Stderr))
+	require.Error(t, wrapperLookup.Err, "v6.9 still serves the CW20 wrapper query")
+	require.Contains(t, wrapperLookup.Combined(), evmtypes.ErrCWPointerRetired.Error())
 
 	receiverBefore := v69UseiBalance(t, chain, v69PostUpgradeBankReceiver.String())
 	chain.RequireDeliverTxSuccess(t, "v6.9 bank send", chain.Seid(v69KeyringPassword,

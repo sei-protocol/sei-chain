@@ -10,14 +10,17 @@ interface IPointerview {
         string memory token
     ) view external returns (address addr, uint16 version, bool exists);
 
+    /// @notice Reverts with "pointers to and from CW20, CW721 and CW1155 contracts are retired"
     function getCW20Pointer(
         string memory cwAddr
     ) view external returns (address addr, uint16 version, bool exists);
 
+    /// @notice Reverts with "pointers to and from CW20, CW721 and CW1155 contracts are retired"
     function getCW721Pointer(
         string memory cwAddr
     ) view external returns (address addr, uint16 version, bool exists);
 
+    /// @notice Reverts with "pointers to and from CW20, CW721 and CW1155 contracts are retired"
     function getCW1155Pointer(
         string memory cwAddr
     ) view external returns (address addr, uint16 version, bool exists);
