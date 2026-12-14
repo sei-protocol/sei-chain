@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/holiman/uint256"
 
@@ -188,6 +187,39 @@ func TestInsertTx_CountsTheCostlierOfAReplacedTx(t *testing.T) {
 	}))
 }
 
+// A replacement that costs more than the transaction it replaces raises its sender's pending cost
+// by the difference.
+func TestInsertTx_CountsACostlierReplacement(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		if _, err := env.waitForMempool(ctx); err != nil {
+			return err
+		}
+
+		addr, nonce := app.NewAccount(rng)
+		spec := func(nonce, gasPrice uint64) *txSpec {
+			tx := env.genTxSpec(rng, addr, nonce)
+			tx.GasWanted, tx.GasPrice = 21_000, gasPrice
+			return tx
+		}
+		// The balance covers the replacement or the next transaction, but not both.
+		app.SetBalance(addr, 2*21_000+21_000-1)
+
+		env.pauseExecution()
+		if err := env.insertWant(ctx, spec(nonce, 1), nil); err != nil {
+			return err
+		}
+		if err := env.insertWant(ctx, spec(nonce, 2), nil); err != nil {
+			return err
+		}
+		return env.insertWant(ctx, spec(nonce+1, 1), core.ErrInsufficientFunds)
+	}))
+}
+
 // A transaction pruned while CheckTx reads its sender's state may have executed after the read, so
 // it still counts against the balance CheckTx read.
 func TestInsertTx_CountsATxPrunedDuringCheckTx(t *testing.T) {
@@ -225,6 +257,49 @@ func TestInsertTx_CountsATxPrunedDuringCheckTx(t *testing.T) {
 	}))
 }
 
+// A transaction pruned while CheckTx reads its sender's state may have executed after the read, so
+// the sender's transactions after it may execute too and still count against that balance.
+func TestInsertTx_CountsTheTxsAfterOnePrunedDuringCheckTx(t *testing.T) {
+	rng := utils.TestRng()
+	base := newTestApp()
+	app := &readHookApp{testApp: base, afterRead: func() error { return nil }}
+	env := newTestEnv(t, rng, base.Cfg(), app)
+	env.pauseExecution()
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+
+		addr, nonce := base.NewAccount(rng)
+		spec := func(nonce uint64) *txSpec {
+			tx := env.genTxSpec(rng, addr, nonce)
+			tx.GasWanted, tx.GasPrice = 21_000, 1
+			return tx
+		}
+		// The balance covers two of the transactions but not all three.
+		base.SetBalance(addr, 3*21_000-1)
+		var first types.LaneHeight
+		for m := range mp.inner.Lock() {
+			first = m.first
+		}
+		for _, n := range []uint64{nonce, nonce + 1} {
+			if err := env.insertWant(ctx, spec(n), nil); err != nil {
+				return err
+			}
+			if err := env.sealPendingBlock(ctx, mp); err != nil {
+				return err
+			}
+		}
+		app.afterRead = func() error {
+			env.state.pruneMempool(mp, first+1)
+			return nil
+		}
+		return env.insertWant(ctx, spec(nonce+2), core.ErrInsufficientFunds)
+	}))
+}
+
 // A transaction below its sender's committed nonce has executed, so while it waits to be pruned its
 // cost is already out of the balance CheckTx reads and does not count again.
 func TestInsertTx_DoesNotCountATxBelowTheCommittedNonce(t *testing.T) {
@@ -234,7 +309,8 @@ func TestInsertTx_DoesNotCountATxBelowTheCommittedNonce(t *testing.T) {
 	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
 	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
 			return err
 		}
 
@@ -255,28 +331,140 @@ func TestInsertTx_DoesNotCountATxBelowTheCommittedNonce(t *testing.T) {
 		app.SetNonce(addr, nonce+1)
 		app.SetBalance(addr, 50_000-21_000)
 		// The balance left covers next, but not next and first again.
-		return env.insertWant(ctx, next, nil)
+		if err := env.insertWant(ctx, next, nil); err != nil {
+			return err
+		}
+		// first left the sender's pending range, so later inserts do not look it up again.
+		for m := range mp.inner.Lock() {
+			if r := m.pendingRanges[addr]; r.first != nonce+1 {
+				return fmt.Errorf("pending range starts at %d, want %d", r.first, nonce+1)
+			}
+			return checkPendingRanges(m)
+		}
+		return nil
 	}))
 }
 
-// A sender's pending cost is dropped once it reaches zero, and pruning its remaining free
-// transactions leaves it dropped.
-func TestPendingCostIsDroppedAtZero(t *testing.T) {
+// Transactions whose nonces were used elsewhere can no longer execute, so once their sender's range
+// restarts past them, they do not count against any of its later transactions.
+func TestInsertTx_DoesNotCountTxsWhoseNoncesWereUsedElsewhere(t *testing.T) {
+	ctx := t.Context()
 	rng := utils.TestRng()
-	addr := common.Address(utils.GenBytes(rng, common.AddressLength))
-	pendingCosting := func(cost uint64) *pendingTx {
-		return &pendingTx{pendingNonce: pendingNonce{addr: addr}, maxCost: *uint256.NewInt(cost)}
+	app := newTestApp()
+	env := newTestEnvWithParams(t, rng, app.Cfg(), app, executingParams())
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+
+		addr, nonce := app.NewAccount(rng)
+		spec := func(nonce uint64) *txSpec {
+			tx := env.genTxSpec(rng, addr, nonce)
+			tx.GasWanted, tx.GasPrice = 21_000, 1
+			return tx
+		}
+		app.SetBalance(addr, 2*21_000)
+
+		env.pauseExecution()
+		for _, n := range []uint64{nonce, nonce + 1} {
+			if err := env.insertWant(ctx, spec(n), nil); err != nil {
+				return err
+			}
+		}
+		// Transactions in other lanes use both nonces and the next one.
+		app.SetNonce(addr, nonce+3)
+		// The balance covers two more transactions, but not those and the two dead ones as well.
+		for _, n := range []uint64{nonce + 3, nonce + 4} {
+			if err := env.insertWant(ctx, spec(n), nil); err != nil {
+				return err
+			}
+		}
+		for m := range mp.inner.Lock() {
+			return checkPendingRanges(m)
+		}
+		return nil
+	}))
+}
+
+// Transactions left behind a nonce that was pruned unused fail on their nonces in this lane, so they
+// stop counting against their sender once it reuses that nonce, even if that transaction is refused.
+func TestInsertTx_DoesNotCountTxsStrandedByAnUnusedNonce(t *testing.T) {
+	rng := utils.TestRng()
+	app := newTestApp()
+	env := newTestEnv(t, rng, app.Cfg(), app)
+	env.pauseExecution()
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return env.Run(ctx) })
+		mp, err := env.waitForMempool(ctx)
+		if err != nil {
+			return err
+		}
+
+		addr, nonce := app.NewAccount(rng)
+		spec := func(nonce, value uint64) *txSpec {
+			tx := env.genTxSpec(rng, addr, nonce)
+			tx.GasWanted, tx.GasPrice, tx.Value = 21_000, 1, value
+			return tx
+		}
+		app.SetBalance(addr, 2*21_000)
+		var first types.LaneHeight
+		for m := range mp.inner.Lock() {
+			first = m.first
+		}
+		for _, n := range []uint64{nonce, nonce + 1} {
+			if err := env.insertWant(ctx, spec(n, 0), nil); err != nil {
+				return err
+			}
+			if err := env.sealPendingBlock(ctx, mp); err != nil {
+				return err
+			}
+		}
+		// Simulate pruning a transaction that did not use its nonce.
+		env.state.pruneMempool(mp, first+1)
+
+		if err := env.insertWant(ctx, spec(nonce, 2*21_000), core.ErrInsufficientFunds); err != nil {
+			return err
+		}
+		for m := range mp.inner.Lock() {
+			if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 {
+				return fmt.Errorf("refused insert left the stranded transaction pending")
+			}
+		}
+		// The balance covers the nonce gap and the transaction after it, but not the stranded one as well.
+		for _, n := range []uint64{nonce, nonce + 1} {
+			if err := env.insertWant(ctx, spec(n, 0), nil); err != nil {
+				return err
+			}
+		}
+		for m := range mp.inner.Lock() {
+			return checkPendingRanges(m)
+		}
+		return nil
+	}))
+}
+
+// checkPendingRanges checks that every pending range has a pending transaction at each of its nonces
+// and their summed maxCost as its cost, and that no pending transaction lies outside its sender's range.
+func checkPendingRanges(m *mempoolInner) error {
+	inRanges := 0
+	for addr, r := range m.pendingRanges {
+		var cost uint256.Int
+		for nonce := r.first; nonce < r.next; nonce++ {
+			p, ok := m.pendingTxs[pendingNonce{addr: addr, nonce: nonce}]
+			if !ok {
+				return fmt.Errorf("pending range [%d,%d) of %v has no transaction at %d", r.first, r.next, addr, nonce)
+			}
+			cost.Add(&cost, &p.maxCost)
+			inRanges++
+		}
+		if cost != r.cost {
+			return fmt.Errorf("pending range [%d,%d) of %v costs %s, its transactions %s", r.first, r.next, addr, r.cost.Dec(), cost.Dec())
+		}
 	}
-	committee, _ := types.GenCommittee(rng, 1)
-	mp := newMempool(types.GenEpochWithCommittee(rng, committee), types.GenLaneID(rng), 0)
-	for m := range mp.inner.Lock() {
-		free, costly := pendingCosting(0), pendingCosting(5)
-		m.addToPendingCosts(free)
-		m.addToPendingCosts(costly)
-		require.Equal(t, utils.Some(*uint256.NewInt(5)), utils.MapAt(m.pendingCosts, addr))
-		m.removeFromPendingCosts(costly)
-		require.False(t, utils.MapAt(m.pendingCosts, addr).IsPresent())
-		m.removeFromPendingCosts(free)
-		require.False(t, utils.MapAt(m.pendingCosts, addr).IsPresent())
+	if outside := len(m.pendingTxs) - inRanges; outside != 0 {
+		return fmt.Errorf("%d pending transactions lie outside their sender's range", outside)
 	}
+	return nil
 }

@@ -70,10 +70,11 @@ type mempool struct {
 	inner       utils.Watch[*mempoolInner]
 }
 
-// range [first,next) of pending txs in lane + mempool
+// pendingRange is a sender's pending txs in lane + mempool: nonces [first,next) and their summed maxCost.
 type pendingRange struct {
 	first uint64
 	next  uint64
+	cost  uint256.Int
 }
 type pendingNonce struct {
 	addr  common.Address
@@ -103,7 +104,6 @@ type mempoolInner struct {
 
 	pendingRanges map[common.Address]pendingRange // ranges of pending txs by sender.
 	pendingTxs    map[pendingNonce]*pendingTx
-	pendingCosts  map[common.Address]uint256.Int // summed maxCost of the pending txs by sender.
 }
 
 func newMempool(epoch *types.Epoch, lane types.LaneID, n types.LaneHeight) *mempool {
@@ -119,9 +119,17 @@ func newMempool(epoch *types.Epoch, lane types.LaneID, n types.LaneHeight) *memp
 			nextBlock:     &blockSpec{},
 			pendingRanges: map[common.Address]pendingRange{},
 			pendingTxs:    map[pendingNonce]*pendingTx{},
-			pendingCosts:  map[common.Address]uint256.Int{},
 		}),
 	}
+}
+
+// setPendingRange stores addr's pending range, dropping it once empty.
+func (m *mempoolInner) setPendingRange(addr common.Address, r pendingRange) {
+	if r.first == r.next {
+		delete(m.pendingRanges, addr)
+		return
+	}
+	m.pendingRanges[addr] = r
 }
 
 func (m *mempoolInner) IsFull() bool {
@@ -166,16 +174,12 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 			delete(m.blocks, m.first)
 			m.first += 1
 			for _, tx := range b.trackedTxs {
-				m.removeFromPendingCosts(tx)
 				if m.pendingTxs[tx.pendingNonce] == tx {
 					delete(m.pendingTxs, tx.pendingNonce)
 					if r, ok := m.pendingRanges[tx.addr]; ok && r.first == tx.nonce {
 						r.first += 1
-						if r.first == r.next {
-							delete(m.pendingRanges, tx.addr)
-						} else {
-							m.pendingRanges[tx.addr] = r
-						}
+						r.cost.Sub(&r.cost, &tx.maxCost)
+						m.setPendingRange(tx.addr, r)
 					}
 				}
 			}
@@ -257,10 +261,9 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	defer release()
 	var mr utils.Option[pendingRange]
 	var previous utils.Option[pendingTx]
-	var pendingCost uint256.Int
-	// IMPORTANT: first snapshot the sender's pending txs and pending cost THEN let CheckTx read the
-	// sender's state. Otherwise a pending tx could execute and be pruned between the read and the
-	// snapshot, and its nonce and cost would be in neither.
+	// IMPORTANT: first snapshot the sender's pending range THEN let CheckTx read the sender's state.
+	// Otherwise a pending tx could execute and be pruned between the read and the snapshot, and its
+	// nonce and cost would be in neither.
 	for m := range mp.inner.Lock() {
 		// Read the current range of pending txs.
 		if r, ok := m.pendingRanges[tx.Sender()]; ok {
@@ -269,7 +272,6 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if oldTx, ok := m.pendingTxs[pendingNonce{tx.Sender(), tx.Nonce()}]; ok {
 			previous = utils.Some(*oldTx)
 		}
-		pendingCost = m.pendingCosts[tx.Sender()]
 	}
 	// Verify new tx against the chain state.
 	resp, err := s.checkTx(ctx, tx.EvmTx())
@@ -284,7 +286,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if gasEstimated > s.epochParams().MaxGas() {
 		return errGasLimit
 	}
-	c := &candidateTx{tx: tx, pendingNonces: mr, pendingCost: pendingCost, resp: resp}
+	c := &candidateTx{tx: tx, pending: mr, resp: resp}
 	// If app nonce is outside of the pending range, reset the pending range (tracking has derailed).
 	r, ok := mr.Get()
 	if !ok || resp.CommittedNonce < r.first || r.next < resp.CommittedNonce {
@@ -324,13 +326,13 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if m.closed {
 			return ErrNotProducing
 		}
-		// If prefix of the pending range was pruned, update it.
-		if oldRange, ok := m.pendingRanges[tx.Sender()]; !ok {
-			// The whole snapshotted range was pruned while waiting for capacity.
-			r.first = r.next
-		} else if oldRange.next == r.next {
-			r = oldRange
-		}
+		// Retire what the state CheckTx read rules out, even if tx is refused below. When the range
+		// diverged from that state, this retires all of it.
+		retired := m.retireSettledTxs(c)
+		// Take up what retiring and pruning since the snapshot left of the range. When nothing is left,
+		// the range is empty at r.next: past the snapshotted txs, which hold their nonces even if pruned,
+		// or at the committed nonce after a reset.
+		r = utils.MapAt(m.pendingRanges, tx.Sender()).Or(pendingRange{first: r.next, next: r.next})
 		// If this tx is overriding the old one, check that old one was not pruned yet.
 		// We already checked the fee caps, and since we are serializing txs from each sender, we don't need to recheck.
 		if tx.Nonce() < r.first {
@@ -341,7 +343,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if key.nonce < r.next {
 			replaced = utils.Some(m.pendingTxs[key])
 		}
-		if err := m.checkCoveredByBalance(c, replaced); err != nil {
+		if err := c.checkCoveredByBalance(retired, replaced); err != nil {
 			return err
 		}
 
@@ -371,22 +373,25 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		b.txs = append(b.txs, tx.Raw())
 		if p, ok := replaced.Get(); ok {
 			// Replacements share the original occurrence's lifetime and are sequenced best effort.
+			// Either may execute, so p keeps the larger cost.
+			increase := c.pendingCostIncrease(replaced)
 			p.hash, p.tipCap, p.feeCap = tx.Hash(), tipCap, feeCap
-			m.replaceInPendingCosts(p, c)
+			p.maxCost.Add(&p.maxCost, &increase)
+			r.cost.Add(&r.cost, &increase)
 		} else {
 			p := &pendingTx{
 				pendingNonce: key,
 				hash:         tx.Hash(),
 				tipCap:       tipCap,
 				feeCap:       feeCap,
-				maxCost:      c.tx.Cost(),
+				maxCost:      tx.Cost(),
 			}
 			m.pendingTxs[key] = p
 			r.next += 1
-			m.pendingRanges[key.addr] = r
+			r.cost.Add(&r.cost, &p.maxCost)
 			b.trackedTxs = append(b.trackedTxs, p)
-			m.addToPendingCosts(p)
 		}
+		m.pendingRanges[key.addr] = r
 	}
 	return nil
 }

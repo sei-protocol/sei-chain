@@ -675,6 +675,11 @@ func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
 		}
 		// Simulate pruning a transaction that did not advance the committed nonce.
 		env.state.pruneMempool(mp, first+1)
+		for m := range mp.inner.Lock() {
+			if err := checkPendingRanges(m); err != nil {
+				return err
+			}
+		}
 		var last abevm.EvmTxRaw
 		for _, n := range []uint64{nonce, nonce + 1} {
 			spec := env.genTxSpec(rng, addr, n)
@@ -687,6 +692,11 @@ func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
 				return err
 			}
 		}
+		for m := range mp.inner.Lock() {
+			if err := checkPendingRanges(m); err != nil {
+				return err
+			}
+		}
 		env.state.pruneMempool(mp, first+2)
 		if got := env.state.EvmNextPendingNonce(addr); got != nonce+2 {
 			return fmt.Errorf("pruning older range changed pending nonce: got %v, want %v", got, nonce+2)
@@ -696,7 +706,7 @@ func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
 		}
 		env.state.pruneMempool(mp, first+4)
 		for m := range mp.inner.Lock() {
-			if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 || len(m.pendingCosts) != 0 {
+			if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 {
 				return fmt.Errorf("pruning latest range left pending entries")
 			}
 		}
@@ -863,7 +873,7 @@ func TestInsertTx_HigherTipReplacement(t *testing.T) {
 			}
 			env.state.pruneMempool(mp, first+1)
 			for m := range mp.inner.Lock() {
-				if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 || len(m.pendingCosts) != 0 {
+				if len(m.pendingRanges) != 0 || len(m.pendingTxs) != 0 {
 					return fmt.Errorf("pruning original occurrence left replacement tracking")
 				}
 			}
