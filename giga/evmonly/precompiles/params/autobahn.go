@@ -34,7 +34,11 @@ var autobahnSubspace = subspace{
 		{key: KeyAutobahnRoadInterval, kind: durationKind, at: autobahnRoadInterval},
 		{key: KeyAutobahnLaneRangeCap, kind: uint64Kind, at: autobahnLaneRangeCap},
 		{key: KeyAutobahnLaneBufferCap, kind: uint64Kind, at: autobahnLaneBufferCap},
+		// WARNING: lowering max_gas or max_gas_wanted can invalidate lane blocks once
+		// receivers check lane block gas against the epoch params. TODO: redesign how
+		// these limits change before adding that check.
 		{key: KeyAutobahnMaxGas, kind: uint64Kind, at: autobahnMaxGas},
+		// WARNING: see max_gas above. TODO: redesign before adding a receiver-side gas check.
 		{key: KeyAutobahnMaxGasWanted, kind: uint64Kind, at: autobahnMaxGasWanted},
 		{key: KeyAutobahnMaxTxs, kind: uint64Kind, at: autobahnMaxTxs},
 	},
