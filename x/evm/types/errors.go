@@ -16,6 +16,10 @@ var ErrRegisterPointerDeprecated = sdkerrors.Register(ModuleName, 3, "MsgRegiste
 // ErrPointerProposalDeprecated is returned by every pointer governance proposal.
 var ErrPointerProposalDeprecated = sdkerrors.Register(ModuleName, 4, "pointer governance proposals are deprecated")
 
+// ErrCWPointerRetired is returned by every lookup of a pointer to or from a CW20, CW721 or
+// CW1155 contract.
+var ErrCWPointerRetired = sdkerrors.Register(ModuleName, 5, "pointers to and from CW20, CW721 and CW1155 contracts are retired")
+
 type AssociationMissingErr struct {
 	Address string
 }

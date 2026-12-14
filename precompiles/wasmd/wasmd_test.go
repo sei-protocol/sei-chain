@@ -188,18 +188,11 @@ func TestExecute(t *testing.T) {
 	_, _, err = p.RunAndCalculateGas(&evm, mockEVMAddr, mockEVMAddr, append(p.GetExecutor().(*wasmd.PrecompileExecutor).ExecuteID, args...), suppliedGas, big.NewInt(1000_000_000_000_000), nil, false, false)
 	require.NotNil(t, err)
 
-	// allowed delegatecall
-	contractAddrAllowed := common.BytesToAddress([]byte("contractA"))
-	testApp.EvmKeeper.SetERC20CW20Pointer(ctx, contractAddr.String(), contractAddrAllowed)
-	_, _, err = p.RunAndCalculateGas(&evm, mockEVMAddr, contractAddrAllowed, append(p.GetExecutor().(*wasmd.PrecompileExecutor).ExecuteID, args...), suppliedGas, nil, nil, false, false)
-	require.Nil(t, err)
-
-	// disallowed delegatecall
-	contractAddrDisallowed := common.BytesToAddress([]byte("contractB"))
+	// delegatecall
 	statedb.SetPrecompileError(nil)
-	_, _, err = p.RunAndCalculateGas(&evm, mockEVMAddr, contractAddrDisallowed, append(p.GetExecutor().(*wasmd.PrecompileExecutor).ExecuteID, args...), suppliedGas, nil, nil, false, true)
+	_, _, err = p.RunAndCalculateGas(&evm, mockEVMAddr, common.BytesToAddress([]byte("contractA")), append(p.GetExecutor().(*wasmd.PrecompileExecutor).ExecuteID, args...), suppliedGas, nil, nil, false, true)
 	require.NotNil(t, err)
-	require.NotNil(t, statedb.GetPrecompileError())
+	require.ErrorContains(t, statedb.GetPrecompileError(), "cannot delegatecall execute")
 
 	// bad contract address
 	args, _ = executeMethod.Inputs.Pack(mockAddr.String(), []byte("{\"echo\":{\"message\":\"test msg\"}}"), amtsbz)

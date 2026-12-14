@@ -10,7 +10,7 @@ The `x/evm` module integrates a full Ethereum Virtual Machine into the Sei Cosmo
 
 Every account can have both a Sei (bech32) address and an EVM (hex) address. The module maintains a bidirectional mapping between them.
 
-- **Explicit association** — users can link their addresses via an Associate transaction or by signing any Cosmos/EVM transaction (the EVM address is derived from their secp256k1 public key).
+- **Explicit association** — users can link their addresses via an Associate transaction or by signing any Cosmos/EVM transaction (the EVM address is derived from their secp256k1 public key). `MsgAssociateContractAddress` links a CosmWasm contract to its cast address.
 - **Default (cast) addresses** — when no explicit association exists, the module falls back to a deterministic byte-cast. Cast addresses have limitations on receiving funds compared to fully associated addresses.
 
 - **Why** - cast addresses will result in two views of the same account (e.g. two balances, etc.)
@@ -101,23 +101,29 @@ Fee "surplus" — the difference between what the user paid and what the protoco
 
 ## Pointer Contracts (CW ↔ ERC Interoperability)
 
-Pointer contracts let tokens on one VM be accessed from the other. **Both directions are
-retired: no pointer of any kind can be created.** Pointers registered before the
-retirement remain live and readable, and everything below describes that surviving
-surface.
+Pointer contracts let tokens on one VM be accessed from the other. **No pointer of any
+kind can be created, and only native pointers survive.** Native pointers registered before
+the retirement remain live and readable.
 
-**EVM pointers for CW/native tokens** — an ERC20 for a native Cosmos denom, an ERC20 for
-a CW20, an ERC721 for a CW721, an ERC1155 for a CW1155. The pointer precompile at
-`0x…100b` stays registered with its ABI so its four `add*` selectors still decode, but
-every call reverts with `ErrPointerPrecompileRetired`; unregistering the address would
-instead let the call succeed against empty code. `AddERCNativePointerProposalV2`, the last
-governance route that could create one, is retired with the other seven pointer proposals
-(see below).
+**EVM pointers for native tokens** — an ERC20 for a native Cosmos denom. The pointer
+precompile at `0x…100b` stays registered with its ABI so its four `add*` selectors still
+decode, but every call reverts with `ErrPointerPrecompileRetired`; unregistering the
+address would instead let the call succeed against empty code.
+`AddERCNativePointerProposalV2`, the last governance route that could create one, is
+retired with the other seven pointer proposals (see below).
 
-**CW wrappers for ERC tokens** — a CosmWasm wrapper for an ERC20/721/1155, once created
-through `MsgRegisterPointer`. That handler now returns `ErrRegisterPointerDeprecated` and
-the wrapper wasm is no longer shipped. `AssociateContractAddress` still gives a wrapper an
-EVM address.
+**Pointers to and from CW tokens** — an ERC20, ERC721 or ERC1155 pointer to a CW20, CW721
+or CW1155 contract, and a CW20, CW721 or CW1155 wrapper of an ERC token. The v6.9 upgrade
+deletes their registry and reverse registry entries and the code IDs the wrappers were
+instantiated from, and every lookup of one refuses with `ErrCWPointerRetired`:
+pointerview's `getCW20Pointer`, `getCW721Pointer` and `getCW1155Pointer` keep their ABI
+and revert with it, as do the `pointer`, `pointee` and `pointer-version` queries for every
+type but `NATIVE`. Both kinds of contract stay deployed. Every write through one fails:
+the wasmd precompile's `execute` refuses every delegatecall, which only the ERC pointers
+make, and the `delegate_call_evm` CosmWasm message, which only the wrappers send, is
+unknown. Reads through an ERC pointer revert at the retired JSON precompile, while a
+wrapper's queries still answer through the generic CosmWasm EVM query bindings.
+`MsgRegisterPointer`, which created the wrappers, returns `ErrRegisterPointerDeprecated`.
 
 **Pointer governance proposals** are decode-only. The eight `Add*Pointer*Proposal` types
 stay registered in the interface registry and keep the `evm` gov route, because gov never
@@ -127,8 +133,8 @@ still in the voting queue. Submission and execution both refuse with
 `ErrPointerProposalDeprecated`.
 
 Pointers are versioned, and a reverse registry looks up the original token from its
-pointer address. Both still work; the version can no longer be advanced, since doing so
-required redeploying the pointer.
+pointer address. Both still work for native pointers; the version can no longer be
+advanced, since doing so required redeploying the pointer.
 
 ---
 
@@ -161,10 +167,7 @@ Payable precompiles suppress transfer events to avoid double-counting when value
 - Block-level bloom filters are maintained for efficient log filtering. A separate EVM-only bloom excludes CW-originated logs.
 
 ### Synthetic Receipts and Logs
-There are several types of synthetic receipts/logs on Sei.
-- **CW->EVM** - if a Cosmos transaction calls an EVM contract, a synthetic receipt is created to carry any logs emitted on the EVM side.
-- **CW Pointee** - if a Cosmos transaction calls a CosmWasm contract that has an EVM pointer, a synthetic receipt is created and synthetic logs are emitted to represent activities from EVM lens.
-- **EVM->CW** - if an EVM transaction calls a CosmWasm contract that has an EVM pointer, synthetic logs are emitted and stored on the EVM transaction's receipt.
+If a Cosmos transaction calls an EVM contract, a synthetic receipt is created to carry any logs emitted on the EVM side. CosmWasm events never produce synthetic logs, whether a Cosmos or an EVM transaction triggered them.
 
 ### Receipts for Failure Scenarios
 
@@ -179,6 +182,6 @@ Unlike Ethereum, an EVM transaction on Sei could fail before it reaches the EVM 
 CosmWasm contracts can interact with the EVM through two mechanisms:
 
 - **Queries** — static EVM calls, ERC20/721/1155 token queries, address lookups.
-- **Messages** — `MsgInternalEVMCall` for regular calls and `MsgInternalEVMDelegateCall` for delegate calls (only a CW pointer may delegate-call, and only into the ERC token it wraps).
+- **Messages** — `MsgInternalEVMCall` for regular calls. `delegate_call_evm` is refused as an unknown message.
 
 ---

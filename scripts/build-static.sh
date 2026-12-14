@@ -18,10 +18,9 @@
 #
 # The link takes libgcc from third_party/alpine-gcc10-libgcc/<arch> instead of the build
 # image's toolchain: gcc >= 12's unwind-frame registry (a lock-free b-tree) corrupts
-# under wasmer's JIT frame registration and SIGSEGVs at the genesis wasm store on most
-# boots, on both architectures. See that directory's README.md for the full story and
-# provenance. The nm assertion below keeps a toolchain upgrade from silently
-# reintroducing the b-tree.
+# under wasmer's JIT frame registration and SIGSEGVs, on both architectures. See that
+# directory's README.md for the full story and provenance. The nm assertion below keeps
+# a toolchain upgrade from silently reintroducing the b-tree.
 set -euo pipefail
 
 ARCH="${1:-amd64}"

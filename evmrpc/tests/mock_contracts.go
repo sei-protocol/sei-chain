@@ -105,11 +105,6 @@ func mixedLogTesterInitializer() func(ctx sdk.Context, a *app.App) {
 		if err != nil {
 			panic(err)
 		}
-		r, _ := a.EvmKeeper.GetTransientReceipt(ctx, tx.Hash(), 0)
-
-		_ = a.EvmKeeper.SetERC20CW20Pointer(ctx,
-			"sei14hj2tavq8fpesdwxxcu44rty3hh90vhujrvcmstl4zr3txmfvw9sh9m79m",
-			common.HexToAddress(r.ContractAddress))
 	}
 }
 

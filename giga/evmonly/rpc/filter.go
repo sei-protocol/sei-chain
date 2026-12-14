@@ -13,8 +13,8 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -39,21 +39,6 @@ var (
 	errUnknownBlock = errors.New("unknown block")
 )
 
-// invalidParamsError is a JSON-RPC error reporting that the request's
-// parameters are invalid.
-type invalidParamsError struct {
-	error
-}
-
-// ErrorCode returns the JSON-RPC invalid params error code.
-func (*invalidParamsError) ErrorCode() int {
-	return -32602
-}
-
-func (e *invalidParamsError) Unwrap() error {
-	return e.error
-}
-
 const (
 	// archiveFloorTimeout bounds the read of the archive's first block.
 	archiveFloorTimeout = 2 * time.Second
@@ -61,7 +46,6 @@ const (
 
 type filterAPI struct {
 	backend Backend
-	store   receiptdb.GigaReceiptStore
 	filters *filterRegistry
 	// maxBlockFilterHashes caps the unpolled blocks a block filter may fall behind by; zero
 	// disables the cap.
@@ -80,7 +64,7 @@ func (api *filterAPI) GetLogs(ctx context.Context, crit filters.FilterCriteria) 
 		return nil, err
 	}
 	if toBlock-fromBlock+1 > maxBlocksForLogs {
-		return nil, &invalidParamsError{error: errLogRangeTooWide}
+		return nil, rpcerr.LimitExceeded(errLogRangeTooWide)
 	}
 	return api.rangeLogs(ctx, crit, fromBlock, toBlock)
 }
@@ -90,6 +74,9 @@ func (api *filterAPI) GetLogs(ctx context.Context, crit filters.FilterCriteria) 
 func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria, fromBlock, toBlock uint64) ([]*ethtypes.Log, error) {
 	budget := logfilter.NewLogBudget(maxLogsPerQuery, logfilter.DefaultMaxLogBytes)
 	logs, err := api.readLogs(ctx, crit, fromBlock, toBlock, budget)
+	if exceedsLogCaps(err) {
+		return nil, rpcerr.LimitExceeded(err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +98,7 @@ func (api *filterAPI) readLogs(
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
 	strict := logfilter.WithStrictTopicCount(ctx)
-	if floor := api.store.EarliestVersion(); api.history != nil && floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
+	if floor := api.backend.EarliestReceiptVersion(); api.history != nil && floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
 		return api.readArchivedLogs(strict, crit, fromBlock, toBlock, budget)
 	}
 	return api.readLocalLogs(strict, crit, fromBlock, toBlock, budget)
@@ -131,9 +118,9 @@ func (api *filterAPI) readArchivedLogs(
 		return api.archiveLogs(ctx, crit, fromBlock, toBlock, budget)
 	}
 	// fromBlock is at or below head here: the floor is above fromBlock and at most head+1.
-	if floor := api.store.EarliestVersion(); floor > 0 && uint64(floor) > head+1 { //nolint:gosec // floor is positive
-		return nil, fmt.Errorf("%w: blocks %d through %d are neither archived nor retained",
-			errLogRangeNotIndexed, head+1, uint64(floor)-1) //nolint:gosec // floor is positive
+	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && uint64(floor) > head+1 { //nolint:gosec // floor is positive
+		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: blocks %d through %d are neither archived nor retained",
+			errLogRangeNotIndexed, head+1, uint64(floor)-1)) //nolint:gosec // floor is positive
 	}
 	older, err := api.archiveLogs(ctx, crit, fromBlock, head, budget)
 	if err != nil {
@@ -153,14 +140,14 @@ func (api *filterAPI) readLocalLogs(
 	fromBlock, toBlock uint64,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	logs, err := api.store.FilterLogs(receiptContext(ctx), fromBlock, toBlock, crit, budget)
+	logs, err := api.backend.FilterLogs(ctx, fromBlock, toBlock, crit, budget)
 	if err != nil {
 		return nil, fmt.Errorf("filter logs: %w", err)
 	}
 	// The store clamps to the retention floor it sees at read time. A floor
 	// that rose since resolveLogRange means the answer covers less than asked.
-	if floor := api.store.EarliestVersion(); floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
-		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", errLogRangePruned, fromBlock, floor)
+	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
+		return nil, prunedError(errLogRangePruned, fromBlock, uint64(floor)) //nolint:gosec // floor is positive
 	}
 	return logs, nil
 }
@@ -204,8 +191,8 @@ func (api *filterAPI) archiveLogs(
 // the archive holds blocks below the local retention floor, and ends at the lower of the committed head and the
 // last block the store indexed.
 func (api *filterAPI) logIndexedRange(ctx context.Context) (uint64, uint64) {
-	earliest, latest := indexedRange(ctx, api.backend, api.store)
-	if api.history == nil || api.store.EarliestVersion() <= 0 {
+	earliest, latest := indexedRange(ctx, api.backend)
+	if api.history == nil || api.backend.EarliestReceiptVersion() <= 0 {
 		return earliest, latest
 	}
 	if first, ok := api.archiveFirstBlock(ctx); ok && first < earliest {
@@ -236,7 +223,7 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 		}
 		block, ok := found.Get()
 		if !ok {
-			return 0, 0, errUnknownBlock
+			return 0, 0, rpcerr.ResourceNotFound(errUnknownBlock)
 		}
 		height := uint64(block.Height)
 		earliest, latest := api.logIndexedRange(ctx)
@@ -253,7 +240,7 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 		return 0, 0, err
 	}
 	if fromBlock > toBlock {
-		return 0, 0, &invalidParamsError{error: errLogRangeInverted}
+		return 0, 0, rpcerr.InvalidParams(errLogRangeInverted)
 	}
 	return fromBlock, toBlock, checkIndexed(fromBlock, toBlock, earliest, latest)
 }
@@ -261,25 +248,31 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 // indexedRange returns the inclusive height range the receipt store can
 // answer for: from its retention floor to the lower of the committed head and
 // the last block whose receipts it has indexed.
-func indexedRange(ctx context.Context, backend Backend, store receiptdb.GigaReceiptStore) (uint64, uint64) {
+func indexedRange(ctx context.Context, backend Backend) (uint64, uint64) {
 	latest := committedHead(ctx, backend)
-	if stored := store.LatestVersion(); stored >= 0 {
+	if stored := backend.LatestReceiptVersion(); stored >= 0 {
 		latest = min(latest, stored)
 	}
-	earliest := uint64(earliestRetainedHeight(backend, store)) //nolint:gosec // never below the first block
+	earliest := uint64(earliestRetainedHeight(backend)) //nolint:gosec // never below the first block
 	return earliest, utils.Clamp[uint64](latest)
 }
 
-// checkIndexed reports whether [fromBlock, toBlock] lies within
-// [earliest, latest], naming the offending bound otherwise.
+// checkIndexed reports whether [fromBlock, toBlock] lies within [earliest, latest]: a resource
+// unavailable error for a pruned fromBlock, and an invalid params error for a toBlock above latest.
 func checkIndexed(fromBlock, toBlock, earliest, latest uint64) error {
 	if fromBlock < earliest {
-		return fmt.Errorf("%w: block %d; earliest available block is %d", errLogRangePruned, fromBlock, earliest)
+		return prunedError(errLogRangePruned, fromBlock, earliest)
 	}
 	if toBlock > latest {
-		return fmt.Errorf("%w: block %d; latest indexed block is %d", errLogRangeNotIndexed, toBlock, latest)
+		return rpcerr.InvalidParams(fmt.Errorf("%w: block %d; latest indexed block is %d", errLogRangeNotIndexed, toBlock, latest))
 	}
 	return nil
+}
+
+// prunedError returns a resource unavailable error reporting block, below earliest, as pruned, with
+// sentinel naming what was pruned.
+func prunedError(sentinel error, block, earliest uint64) error {
+	return rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d; earliest available block is %d", sentinel, block, earliest))
 }
 
 // resolveLogBound maps a filter bound to a height: an omitted bound or a head tag is latest,

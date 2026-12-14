@@ -27,25 +27,3 @@ func EncodeCallEVM(rawMsg json.RawMessage, sender sdk.AccAddress, info wasmvmtyp
 	}
 	return []sdk.Msg{&internalCallEVMMsg}, nil
 }
-
-func EncodeDelegateCallEVM(rawMsg json.RawMessage, sender sdk.AccAddress, info wasmvmtypes.MessageInfo) ([]sdk.Msg, error) {
-	encodedCallEVM := bindings.DelegateCallEVM{}
-	if err := json.Unmarshal(rawMsg, &encodedCallEVM); err != nil {
-		return []sdk.Msg{}, err
-	}
-	decodedData, err := base64.StdEncoding.DecodeString(encodedCallEVM.Data)
-	if err != nil {
-		return []sdk.Msg{}, err
-	}
-	s := sender
-	if origSender, err := sdk.AccAddressFromBech32(info.Sender); err == nil {
-		s = origSender
-	}
-	internalCallEVMMsg := types.MsgInternalEVMDelegateCall{
-		Sender:       s.String(),
-		To:           encodedCallEVM.To,
-		Data:         decodedData,
-		FromContract: sender.String(),
-	}
-	return []sdk.Msg{&internalCallEVMMsg}, nil
-}

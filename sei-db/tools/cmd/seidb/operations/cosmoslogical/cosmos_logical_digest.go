@@ -233,7 +233,7 @@ func warnIfLogsShareStdout() {
 // digest reads the backend that o names and returns its report.
 func digest(o options) (report, error) {
 	acc := newAccumulator(o)
-	r := report{Backend: o.backend, RequestedHeight: o.height}
+	r := report{Backend: o.backend, RequestedHeight: o.height, KeyPrefix: hex.EncodeToString(o.keyPrefix)}
 	var err error
 	switch o.backend {
 	case backendMemiavl:
@@ -584,6 +584,8 @@ type report struct {
 	Modules            []moduleReport  `json:"modules"`
 	Final              moduleReport    `json:"final"`
 	Integrity          integrityReport `json:"integrity"`
+	// KeyPrefix is the --key-prefix value in hex, empty when no prefix filters the rows.
+	KeyPrefix string `json:"key_prefix,omitempty"`
 	// ListMatched counts the rows that list or shard mode matched.
 	ListMatched *uint64       `json:"list_matched,omitempty"`
 	Entries     []entryReport `json:"entries,omitempty"`

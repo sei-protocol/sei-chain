@@ -53,8 +53,8 @@ type GigaStorageManager struct {
 	archive       archive.ArchivalStore
 	archiveReader archive.ArchivalReader
 
-	// dataLake writes blocks and AppQCs to their data lake stores when those are enabled, and does nothing
-	// otherwise.
+	// dataLake writes blocks, AppQCs and the app hashes appHashBuilder stores to their data lake stores when those
+	// are enabled, and does nothing otherwise.
 	dataLake *datalake.GigaDataLake
 
 	// dataLakePool compresses and decompresses the values of every data lake store. Nil when no data lake store
@@ -154,8 +154,32 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	}
 	defer closeOnFailure(&retErr, "app hash vault", hashVault.Close)
 
+	var dataLakePool threading.Pool
+	dataLakeConfig := cfg.DataLakeConfig
+	if dataLakeConfig.BlockConfig.Enabled || dataLakeConfig.AppQCConfig.Enabled ||
+		dataLakeConfig.StateChangeConfig.Enabled || dataLakeConfig.AppHashConfig.Enabled {
+		threads := dataLakeConfig.CompressionThreadCount
+		dataLakePool = threading.NewFixedPool("datalake-compression", threads, threads)
+		// Deferred before the data lake stores open, so it runs after they close.
+		defer func() {
+			if retErr != nil {
+				dataLakePool.Close()
+			}
+		}()
+	}
+
+	timer.SetPhase("data_lake")
+	// Before the app hash builder, which writes to it from its setup on, and the garbage collector, which could
+	// prune a record the data lake still lacks while it is being written.
+	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore, hashVault,
+		types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight), target, dataLakePool)
+	if err != nil {
+		return nil, fmt.Errorf("open data lake: %w", err)
+	}
+	defer closeOnFailure(&retErr, "data lake", dataLake.Close)
+
 	timer.SetPhase("app_hash_builder")
-	appHashBuilder, err := builder.NewStandardAppHashBuilder(ctx, *cfg.AppHashBuilderConfig, hashVault)
+	appHashBuilder, err := builder.NewStandardAppHashBuilder(ctx, *cfg.AppHashBuilderConfig, hashVault, dataLake)
 	if err != nil {
 		return nil, fmt.Errorf("open app hash builder: %w", err)
 	}
@@ -175,20 +199,6 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		return nil, fmt.Errorf("open BUD hasher: %w", err)
 	}
 	defer closeOnFailure(&retErr, "BUD hasher", budHasher.Close)
-
-	var dataLakePool threading.Pool
-	dataLakeConfig := cfg.DataLakeConfig
-	if dataLakeConfig.BlockConfig.Enabled || dataLakeConfig.AppQCConfig.Enabled ||
-		dataLakeConfig.StateChangeConfig.Enabled {
-		threads := dataLakeConfig.CompressionThreadCount
-		dataLakePool = threading.NewFixedPool("datalake-compression", threads, threads)
-		// Deferred before the data lake stores open, so it runs after they close.
-		defer func() {
-			if retErr != nil {
-				dataLakePool.Close()
-			}
-		}()
-	}
 
 	timer.SetPhase("state_db")
 	stateDB, err := openStateDB(ctx, cfg, budHasher, dataLakePool)
@@ -215,18 +225,9 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		return nil, fmt.Errorf("complete the app hash builder setup at block %d: %w", height, err)
 	}
 
-	timer.SetPhase("data_lake")
-	// Before the garbage collector, which could prune a record the data lake still lacks while it is being written.
-	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore,
-		types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight), dataLakePool)
-	if err != nil {
-		return nil, fmt.Errorf("open data lake: %w", err)
-	}
-	defer closeOnFailure(&retErr, "data lake", dataLake.Close)
-
 	timer.SetPhase("gc")
 	gc, err := controller.NewStorageGarbageCollector(
-		ctx, cfg.PruningConfig, prunableStores(stateDB, receiptDB, blockStore, hashVault))
+		ctx, cfg.PruningConfig, prunableStores(stateDB, receiptDB, blockStore, hashVault, dataLake))
 	if err != nil {
 		return nil, fmt.Errorf("start storage garbage collector: %w", err)
 	}
@@ -381,15 +382,17 @@ func prunableStores(
 	receiptDB receiptdb.GigaReceiptStore,
 	blockStore *blockstore.Store,
 	hashVault vault.HashVault,
+	dataLake *datalake.GigaDataLake,
 ) []controllertypes.PrunableStore {
-	stores := make([]controllertypes.PrunableStore, 0, 6)
+	stores := make([]controllertypes.PrunableStore, 0, 7)
 	stores = append(stores, stateDB.PrunableStores()...)
 	// The collector prunes in this order: the receipt store must precede the block store, so the block
 	// store's floor does not pass the receipt store's while the receipt store's prunes succeed.
 	if receiptDB != nil {
 		stores = append(stores, receiptDB)
 	}
-	return append(stores, blockStore, hashVault)
+	stores = append(stores, blockStore, hashVault)
+	return append(stores, dataLake.PrunableStores()...)
 }
 
 // BlockStore returns the block ledger consensus reads and writes.
@@ -436,11 +439,6 @@ func (m *GigaStorageManager) Close() error {
 	timer.SetPhase("state_sync_proof_export")
 	// Before the block store, which the export reads.
 	m.stateSyncProofExport.stop()
-	timer.SetPhase("data_lake")
-	// Before the stores it reads.
-	if err := m.dataLake.Close(); err != nil {
-		errs = errors.Join(errs, fmt.Errorf("close data lake: %w", err))
-	}
 	timer.SetPhase("gc")
 	if err := m.gc.Close(); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("close storage garbage collector: %w", err))
@@ -472,11 +470,6 @@ func (m *GigaStorageManager) Close() error {
 	if err := m.stateDB.Close(); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("close state DB: %w", err))
 	}
-	if m.dataLakePool != nil {
-		timer.SetPhase("data_lake_pool")
-		// After the data lake and the state DB, whose data lake stores compress on it until they close.
-		m.dataLakePool.Close()
-	}
 	timer.SetPhase("receipt_hasher")
 	// Before the builder, which it reports into until it stops.
 	if err := m.receiptHasher.Close(); err != nil {
@@ -491,6 +484,16 @@ func (m *GigaStorageManager) Close() error {
 	// After the state DB, whose hash listeners report into the builder until they stop.
 	if err := m.appHashBuilder.Close(); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("close app hash builder: %w", err))
+	}
+	timer.SetPhase("data_lake")
+	// After the builder, which writes to it until it stops, and the garbage collector, which reads it.
+	if err := m.dataLake.Close(); err != nil {
+		errs = errors.Join(errs, fmt.Errorf("close data lake: %w", err))
+	}
+	if m.dataLakePool != nil {
+		timer.SetPhase("data_lake_pool")
+		// After the data lake and the state DB, whose data lake stores compress on it until they close.
+		m.dataLakePool.Close()
 	}
 	timer.SetPhase("app_hash_vault")
 	// After the builder, which stores into it until it stops.

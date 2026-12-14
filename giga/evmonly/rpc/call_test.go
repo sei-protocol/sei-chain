@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -125,10 +126,10 @@ func TestCallSurfacesRevertReason(t *testing.T) {
 	require.Nil(t, got)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "insufficient balance")
-	var revertErr *revertError
-	require.ErrorAs(t, err, &revertErr)
-	require.Equal(t, 3, revertErr.ErrorCode())
-	require.Equal(t, hexutil.Encode(revert), revertErr.ErrorData())
+	requireErrorCode(t, err, rpcerr.CodeExecutionReverted)
+	var data ethrpc.DataError
+	require.ErrorAs(t, err, &data)
+	require.Equal(t, hexutil.Encode(revert), data.ErrorData())
 }
 
 func TestCallPassesThroughNonRevertExecutionError(t *testing.T) {
@@ -191,7 +192,7 @@ func TestCallRunsAgainstAPastBlock(t *testing.T) {
 				return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
+			got, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Bytes{0x2a}, got)
@@ -224,7 +225,7 @@ func TestCallRunsAtTheFirstBlockOfALaterChain(t *testing.T) {
 				return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(number), nil, nil)
+			got, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(number), nil, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Bytes{0x2a}, got)
@@ -250,7 +251,7 @@ func TestCallRunsAtTheOldestRetainedBlock(t *testing.T) {
 		return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 	}
 
-	got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(3), nil, nil)
+	got, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(3), nil, nil)
 
 	require.NoError(t, err)
 	require.Equal(t, hexutil.Bytes{0x2a}, got)
@@ -283,7 +284,7 @@ func TestCallRefusesAnUnresolvableBlock(t *testing.T) {
 				return nil, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
+			got, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, tc.block, nil, nil)
 
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, got)
@@ -299,8 +300,9 @@ func TestHandlerServesCall(t *testing.T) {
 		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
 			return &core.ExecutionResult{ReturnData: []byte{0x01, 0x02}}, nil
 		},
+		store: evmonly.NewMemoryReceiptStore(),
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(backend, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -350,10 +352,10 @@ func TestCallUndecodableRevertKeepsGenericMessage(t *testing.T) {
 	// Verify: generic revert message, raw data still in ErrorData.
 	require.Nil(t, got)
 	require.EqualError(t, err, "execution reverted")
-	var revertErr *revertError
-	require.ErrorAs(t, err, &revertErr)
-	require.Equal(t, 3, revertErr.ErrorCode())
-	require.Equal(t, hexutil.Encode(revert), revertErr.ErrorData())
+	requireErrorCode(t, err, rpcerr.CodeExecutionReverted)
+	var data ethrpc.DataError
+	require.ErrorAs(t, err, &data)
+	require.Equal(t, hexutil.Encode(revert), data.ErrorData())
 }
 
 // requireSimulationChecksSkipped checks msg skips the nonce, EOA and gas limit cap checks.
@@ -393,7 +395,7 @@ func TestCallGasCapFollowsOsakaSchedule(t *testing.T) {
 			_, err := (&callAPI{backend: backend}).Call(t.Context(), export.TransactionArgs{To: &to}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber), nil, nil)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, gotMsg.GasLimit)
-			require.Equal(t, tc.want, newTraceBackend(backend, nil, nil).RPCGasCap())
+			require.Equal(t, tc.want, newTraceBackend(backend).RPCGasCap())
 		})
 	}
 }

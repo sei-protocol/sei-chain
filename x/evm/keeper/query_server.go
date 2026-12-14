@@ -7,12 +7,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/cw1155"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/cw20"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/cw721"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/erc1155"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/erc20"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/erc721"
 	"github.com/sei-protocol/sei-chain/x/evm/artifacts/native"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -95,105 +89,23 @@ func (q Querier) Pointer(c context.Context, req *types.QueryPointerRequest) (*ty
 			Version: uint32(v),
 			Exists:  e,
 		}, nil
-	case types.PointerType_CW20:
-		p, v, e := q.GetERC20CW20Pointer(ctx, req.Pointee)
-		if !e {
-			return &types.QueryPointerResponse{Exists: e}, nil
-		}
-		return &types.QueryPointerResponse{
-			Pointer: p.Hex(),
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
-	case types.PointerType_CW721:
-		p, v, e := q.GetERC721CW721Pointer(ctx, req.Pointee)
-		if !e {
-			return &types.QueryPointerResponse{Exists: e}, nil
-		}
-		return &types.QueryPointerResponse{
-			Pointer: p.Hex(),
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
-	case types.PointerType_CW1155:
-		p, v, e := q.GetERC1155CW1155Pointer(ctx, req.Pointee)
-		if !e {
-			return &types.QueryPointerResponse{Exists: e}, nil
-		}
-		return &types.QueryPointerResponse{
-			Pointer: p.Hex(),
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
-	case types.PointerType_ERC20:
-		p, v, e := q.GetCW20ERC20Pointer(ctx, common.HexToAddress(req.Pointee))
-		if !e {
-			return &types.QueryPointerResponse{Exists: e}, nil
-		}
-		return &types.QueryPointerResponse{
-			Pointer: p.String(),
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
-	case types.PointerType_ERC721:
-		p, v, e := q.GetCW721ERC721Pointer(ctx, common.HexToAddress(req.Pointee))
-		if !e {
-			return &types.QueryPointerResponse{Exists: e}, nil
-		}
-		return &types.QueryPointerResponse{
-			Pointer: p.String(),
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
-	case types.PointerType_ERC1155:
-		p, v, e := q.GetCW1155ERC1155Pointer(ctx, common.HexToAddress(req.Pointee))
-		if !e {
-			return &types.QueryPointerResponse{Exists: e}, nil
-		}
-		return &types.QueryPointerResponse{
-			Pointer: p.String(),
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
+	case types.PointerType_CW20, types.PointerType_CW721, types.PointerType_CW1155,
+		types.PointerType_ERC20, types.PointerType_ERC721, types.PointerType_ERC1155:
+		return nil, types.ErrCWPointerRetired
 	default:
 		return nil, errors.ErrUnsupported
 	}
 }
 
-func (q Querier) PointerVersion(c context.Context, req *types.QueryPointerVersionRequest) (*types.QueryPointerVersionResponse, error) {
-	ctx := sdk.UnwrapSDKContext(c)
+func (q Querier) PointerVersion(_ context.Context, req *types.QueryPointerVersionRequest) (*types.QueryPointerVersionResponse, error) {
 	switch req.PointerType {
 	case types.PointerType_NATIVE:
 		return &types.QueryPointerVersionResponse{
 			Version: uint32(native.CurrentVersion),
 		}, nil
-	case types.PointerType_CW20:
-		return &types.QueryPointerVersionResponse{
-			Version: uint32(cw20.CurrentVersion),
-		}, nil
-	case types.PointerType_CW721:
-		return &types.QueryPointerVersionResponse{
-			Version: uint32(cw721.CurrentVersion),
-		}, nil
-	case types.PointerType_CW1155:
-		return &types.QueryPointerVersionResponse{
-			Version: uint32(cw1155.CurrentVersion),
-		}, nil
-	case types.PointerType_ERC20:
-		return &types.QueryPointerVersionResponse{
-			Version:  uint32(erc20.CurrentVersion),
-			CwCodeId: q.GetStoredPointerCodeID(ctx, types.PointerType_ERC20),
-		}, nil
-	case types.PointerType_ERC721:
-		return &types.QueryPointerVersionResponse{
-			Version:  uint32(erc721.CurrentVersion),
-			CwCodeId: q.GetStoredPointerCodeID(ctx, types.PointerType_ERC721),
-		}, nil
-	case types.PointerType_ERC1155:
-		return &types.QueryPointerVersionResponse{
-			Version:  uint32(erc1155.CurrentVersion),
-			CwCodeId: q.GetStoredPointerCodeID(ctx, types.PointerType_ERC1155),
-		}, nil
+	case types.PointerType_CW20, types.PointerType_CW721, types.PointerType_CW1155,
+		types.PointerType_ERC20, types.PointerType_ERC721, types.PointerType_ERC1155:
+		return nil, types.ErrCWPointerRetired
 	default:
 		return nil, errors.ErrUnsupported
 	}
@@ -215,66 +127,9 @@ func (q Querier) Pointee(c context.Context, req *types.QueryPointeeRequest) (*ty
 			Version: uint32(v),
 			Exists:  e,
 		}, nil
-	case types.PointerType_CW20:
-		p, v, e := q.GetCW20Pointee(ctx, common.HexToAddress(req.Pointer))
-		if !e {
-			return &types.QueryPointeeResponse{Exists: e}, nil
-		}
-		return &types.QueryPointeeResponse{
-			Pointee: p,
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
-	case types.PointerType_CW721:
-		p, v, e := q.GetCW721Pointee(ctx, common.HexToAddress(req.Pointer))
-		if !e {
-			return &types.QueryPointeeResponse{Exists: e}, nil
-		}
-		return &types.QueryPointeeResponse{
-			Pointee: p,
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
-	case types.PointerType_CW1155:
-		p, v, e := q.GetCW1155Pointee(ctx, common.HexToAddress(req.Pointer))
-		if !e {
-			return &types.QueryPointeeResponse{Exists: e}, nil
-		}
-		return &types.QueryPointeeResponse{
-			Pointee: p,
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
-	case types.PointerType_ERC20:
-		p, v, e := q.GetERC20Pointee(ctx, req.Pointer)
-		if !e {
-			return &types.QueryPointeeResponse{Exists: e}, nil
-		}
-		return &types.QueryPointeeResponse{
-			Pointee: p.Hex(),
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
-	case types.PointerType_ERC721:
-		p, v, e := q.GetERC721Pointee(ctx, req.Pointer)
-		if !e {
-			return &types.QueryPointeeResponse{Exists: e}, nil
-		}
-		return &types.QueryPointeeResponse{
-			Pointee: p.Hex(),
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
-	case types.PointerType_ERC1155:
-		p, v, e := q.GetERC1155Pointee(ctx, req.Pointer)
-		if !e {
-			return &types.QueryPointeeResponse{Exists: e}, nil
-		}
-		return &types.QueryPointeeResponse{
-			Pointee: p.Hex(),
-			Version: uint32(v),
-			Exists:  e,
-		}, nil
+	case types.PointerType_CW20, types.PointerType_CW721, types.PointerType_CW1155,
+		types.PointerType_ERC20, types.PointerType_ERC721, types.PointerType_ERC1155:
+		return nil, types.ErrCWPointerRetired
 	default:
 		return nil, errors.ErrUnsupported
 	}

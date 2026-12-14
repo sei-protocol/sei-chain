@@ -1,4 +1,4 @@
-package config
+package datalake
 
 import (
 	"fmt"
@@ -20,6 +20,9 @@ type GigaDataLakeConfig struct {
 	// The config of the state changes data lake store.
 	StateChangeConfig cdkdatalake.DataLakeConfig
 
+	// The config of the app hashes data lake store.
+	AppHashConfig cdkdatalake.DataLakeConfig
+
 	// The number of threads compressing and decompressing the values of every data lake store. Must be positive.
 	CompressionThreadCount int
 }
@@ -33,10 +36,13 @@ func DefaultGigaDataLakeConfig() GigaDataLakeConfig {
 	appQCs.Enabled = false
 	stateChanges := statelake.DefaultStateChangesDataLakeConfig()
 	stateChanges.Enabled = false
+	appHashes := cdkdatalake.DefaultDataLakeConfig()
+	appHashes.Enabled = false
 	return GigaDataLakeConfig{
 		BlockConfig:            blocks,
 		AppQCConfig:            appQCs,
 		StateChangeConfig:      stateChanges,
+		AppHashConfig:          appHashes,
 		CompressionThreadCount: 4,
 	}
 }
@@ -54,6 +60,8 @@ func NewGigaDataLakeConfig(
 	storeAppQCs bool,
 	// Whether state changes are written.
 	storeStateChanges bool,
+	// Whether app hashes are written.
+	storeAppHashes bool,
 	// The largest value, in bytes, the state changes store writes or reads. 0 disables the limit.
 	stateChangesMaxValueSize uint64,
 ) GigaDataLakeConfig {
@@ -65,6 +73,8 @@ func NewGigaDataLakeConfig(
 	config.StateChangeConfig.Enabled = enabled && storeStateChanges
 	config.StateChangeConfig.BucketURL = bucketURL
 	config.StateChangeConfig.MaxValueSize = stateChangesMaxValueSize
+	config.AppHashConfig.Enabled = enabled && storeAppHashes
+	config.AppHashConfig.BucketURL = bucketURL
 	return config
 }
 
@@ -82,6 +92,9 @@ func (c GigaDataLakeConfig) Validate() error {
 	}
 	if err := c.StateChangeConfig.Validate(); err != nil {
 		return fmt.Errorf("state changes data lake config is invalid: %w", err)
+	}
+	if err := c.AppHashConfig.Validate(); err != nil {
+		return fmt.Errorf("app hashes data lake config is invalid: %w", err)
 	}
 	return nil
 }
