@@ -315,9 +315,6 @@ func (s *State) PushTimeoutVote(ctx context.Context, vote *types.FullTimeoutVote
 func (s *State) Data() *data.State   { return s.avail.Data() }
 func (s *State) Avail() *avail.State { return s.avail }
 
-// chainID returns the chain ID of the data state, which every message of the State names.
-func (s *State) chainID() types.ChainID { return s.avail.Data().ChainID() }
-
 // Constructs new proposals.
 func (s *State) runPropose(ctx context.Context) error {
 	return s.myView.Iter(ctx, func(ctx context.Context, vs types.ViewSpec) error {
