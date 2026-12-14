@@ -191,13 +191,10 @@ func (s gigaHandshakeSpec) verifyPeer(peerGiga gigaHandshake, selfIsServer bool,
 		if err := peerClaim.ChainID.Verify(s.ChainID); err != nil {
 			return fmt.Errorf("handshakeMsg.auth.chain_id: %w", err)
 		}
-		if peerClaim.SessionKey != challenge {
-			return fmt.Errorf("handshakeMsg.auth.SessionKey: claim is for another session")
-		}
 		// The peer must sign the role opposite to the local node's role, so that a peer cannot send
 		// back the claim that the local node signed for this session.
-		if peerClaim.IsServer == selfIsServer {
-			return fmt.Errorf("handshakeMsg.auth.IsServer = %v, want %v", peerClaim.IsServer, !selfIsServer)
+		if peerClaim != (atypes.Challenge{ChainID: s.ChainID, SessionKey: challenge, IsServer: !selfIsServer}) {
+			return fmt.Errorf("handshakeMsg.auth: challenge mismatch")
 		}
 		if err := validator.auth.VerifySig(); err != nil {
 			return fmt.Errorf("handshakeMsg.auth: %w", err)
