@@ -30,7 +30,7 @@ var ErrNoChainID = errors.New("no chain ID")
 
 // Config is the config for the data State.
 type Config struct {
-	// App supplies the retained epoch window at startup and epoch transitions.
+	// App supplies the chain ID, and the retained epoch window at startup and epoch transitions.
 	App *abevm.Proxy
 	// GenesisTimestamp is the timestamp of the first proposal.
 	GenesisTimestamp time.Time
