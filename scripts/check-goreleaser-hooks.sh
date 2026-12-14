@@ -46,7 +46,7 @@ while IFS= read -r hook; do
   set -- $hook
 
   # `env` moves the real program along, so resolve past it and the VAR=value operands it
-  # consumes. Without this the one hook that needs `env` is the one hook not checked.
+  # consumes. Without this a hook run through `env` would go unchecked.
   if [ "$1" = "env" ] || [ "$1" = "/usr/bin/env" ]; then
     shift
     while [ $# -gt 0 ]; do

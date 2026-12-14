@@ -2,18 +2,15 @@ package rpc
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"math/big"
 
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/export"
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
@@ -35,8 +32,6 @@ func callGasCap(cfg *params.ChainConfig) uint64 {
 
 type callAPI struct {
 	backend Backend
-	store   receiptdb.GigaReceiptStore
-	blocks  *blockAPI
 	limits  overrideLimits
 }
 
@@ -50,7 +45,7 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 	if err != nil {
 		return nil, err
 	}
-	height, latest, err := stateHeight(ctx, api.backend, api.store, block)
+	height, latest, err := stateHeight(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +61,7 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 		return nil, err
 	}
 	if len(result.Revert()) > 0 {
-		return nil, newRevertError(result.Revert())
+		return nil, rpcerr.ExecutionReverted(result.Revert())
 	}
 	if result.Err != nil {
 		return nil, result.Err
@@ -80,37 +75,9 @@ func (api *callAPI) execute(ctx context.Context, msg *core.Message, height int64
 	if latest {
 		return api.backend.EvmCall(ctx, msg, overrides)
 	}
-	block, err := api.blocks.executionBlockAt(ctx, height)
+	block, err := executionBlockAt(ctx, api.backend, height)
 	if err != nil {
 		return nil, err
 	}
 	return api.backend.EvmCallAt(ctx, msg, block, overrides)
-}
-
-// newRevertError builds the JSON-RPC error for a reverted call: code 3 with
-// the raw revert data and, when decodable, the reason in the message.
-func newRevertError(revert []byte) *revertError {
-	reason, errUnpack := abi.UnpackRevert(revert)
-	err := errors.New("execution reverted")
-	if errUnpack == nil {
-		err = fmt.Errorf("execution reverted: %v", reason)
-	}
-	return &revertError{error: err, reason: hexutil.Encode(revert)}
-}
-
-// revertError is a JSON-RPC error carrying an EVM revert reason.
-type revertError struct {
-	error
-	reason string // revert reason, hex encoded
-}
-
-// ErrorCode returns the JSON-RPC error code for a revert.
-// See: https://github.com/ethereum/wiki/wiki/JSON-RPC-Error-Codes-Improvement-Proposal
-func (e *revertError) ErrorCode() int {
-	return 3
-}
-
-// ErrorData returns the hex encoded revert reason.
-func (e *revertError) ErrorData() any {
-	return e.reason
 }

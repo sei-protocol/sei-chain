@@ -9,9 +9,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/ethereum/go-ethereum/crypto"
 	pcommon "github.com/sei-protocol/sei-chain/precompiles/common"
 	"github.com/sei-protocol/sei-chain/precompiles/utils"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 const (
@@ -23,6 +25,8 @@ const (
 
 const PointerViewAddress = "0x000000000000000000000000000000000000100A"
 
+var cwPointerRetiredRevertData = mustEncodeRevertReason(types.ErrCWPointerRetired.Error())
+
 // Embed abi json file to the executable binary. Needed when importing as dependency.
 //
 //go:embed abi.json
@@ -32,29 +36,16 @@ type PrecompileExecutor struct {
 	evmKeeper utils.EVMKeeper
 
 	GetNativePointerID []byte
-	GetCW20PointerID   []byte
-	GetCW721PointerID  []byte
-	GetCW1155PointerID []byte
 }
 
+// NewPrecompile returns the pointer view precompile at 0x…100A. Its ABI keeps getCW20Pointer,
+// getCW721Pointer and getCW1155Pointer, and every call to them reverts.
 func NewPrecompile(keepers utils.Keepers) (*pcommon.DynamicGasPrecompile, error) {
 	newAbi := pcommon.MustGetABI(f, "abi.json")
 
 	p := &PrecompileExecutor{
-		evmKeeper: keepers.EVMK(),
-	}
-
-	for name, m := range newAbi.Methods {
-		switch name {
-		case GetNativePointer:
-			p.GetNativePointerID = m.ID
-		case GetCW20Pointer:
-			p.GetCW20PointerID = m.ID
-		case GetCW721Pointer:
-			p.GetCW721PointerID = m.ID
-		case GetCW1155Pointer:
-			p.GetCW1155PointerID = m.ID
-		}
+		evmKeeper:          keepers.EVMK(),
+		GetNativePointerID: newAbi.Methods[GetNativePointer].ID,
 	}
 
 	return pcommon.NewDynamicGasPrecompile(newAbi, p, common.HexToAddress(PointerViewAddress), "pointerview"), nil
@@ -74,12 +65,8 @@ func (p PrecompileExecutor) Execute(ctx sdk.Context, method *abi.Method, caller 
 	switch method.Name {
 	case GetNativePointer:
 		ret, err = p.GetNative(ctx, method, args)
-	case GetCW20Pointer:
-		ret, err = p.GetCW20(ctx, method, args)
-	case GetCW721Pointer:
-		ret, err = p.GetCW721(ctx, method, args)
-	case GetCW1155Pointer:
-		ret, err = p.GetCW1155(ctx, method, args)
+	case GetCW20Pointer, GetCW721Pointer, GetCW1155Pointer:
+		return cwPointerRetiredRevertData, pcommon.GetRemainingGas(ctx, p.evmKeeper), types.ErrCWPointerRetired
 	default:
 		err = fmt.Errorf("unknown method %s", method.Name)
 	}
@@ -98,29 +85,14 @@ func (p PrecompileExecutor) GetNative(ctx sdk.Context, method *abi.Method, args 
 	return method.Outputs.Pack(existingAddr, existingVersion, exists)
 }
 
-func (p PrecompileExecutor) GetCW20(ctx sdk.Context, method *abi.Method, args []interface{}) (ret []byte, err error) {
-	if err := pcommon.ValidateArgsLength(args, 1); err != nil {
-		return nil, err
+func mustEncodeRevertReason(reason string) []byte {
+	stringType, err := abi.NewType("string", "", nil)
+	if err != nil {
+		panic(err)
 	}
-	addr := args[0].(string)
-	existingAddr, existingVersion, exists := p.evmKeeper.GetERC20CW20Pointer(ctx, addr)
-	return method.Outputs.Pack(existingAddr, existingVersion, exists)
-}
-
-func (p PrecompileExecutor) GetCW721(ctx sdk.Context, method *abi.Method, args []interface{}) (ret []byte, err error) {
-	if err := pcommon.ValidateArgsLength(args, 1); err != nil {
-		return nil, err
+	reasonData, err := abi.Arguments{{Type: stringType}}.Pack(reason)
+	if err != nil {
+		panic(err)
 	}
-	addr := args[0].(string)
-	existingAddr, existingVersion, exists := p.evmKeeper.GetERC721CW721Pointer(ctx, addr)
-	return method.Outputs.Pack(existingAddr, existingVersion, exists)
-}
-
-func (p PrecompileExecutor) GetCW1155(ctx sdk.Context, method *abi.Method, args []interface{}) (ret []byte, err error) {
-	if err := pcommon.ValidateArgsLength(args, 1); err != nil {
-		return nil, err
-	}
-	addr := args[0].(string)
-	existingAddr, existingVersion, exists := p.evmKeeper.GetERC1155CW1155Pointer(ctx, addr)
-	return method.Outputs.Pack(existingAddr, existingVersion, exists)
+	return append(crypto.Keccak256([]byte("Error(string)"))[:4], reasonData...)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math/big"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -185,7 +184,7 @@ func TestCreateAccessListRunsAgainstAPastBlock(t *testing.T) {
 				return accessList, &core.ExecutionResult{UsedGas: 30_000}, nil
 			}
 
-			got, err := (&callAPI{backend: backend, blocks: &blockAPI{backend: backend}}).CreateAccessList(t.Context(), export.TransactionArgs{To: &to}, &tc.block)
+			got, err := (&callAPI{backend: backend}).CreateAccessList(t.Context(), export.TransactionArgs{To: &to}, &tc.block)
 
 			require.NoError(t, err)
 			require.Equal(t, &accessListResult{AccessList: &accessList, GasUsed: 30_000}, got)
@@ -211,7 +210,7 @@ func TestEstimateGasAfterCallsRunsAgainstAPastBlock(t *testing.T) {
 				requirePastBlock(t, tc.wantNumber, ref)
 				return 30_000, nil, nil
 			}
-			api := &estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}
+			api := &estimateAPI{backend: backend}
 
 			got, err := api.EstimateGasAfterCalls(t.Context(), export.TransactionArgs{To: &to}, []export.TransactionArgs{{To: &to}}, &tc.block, nil)
 
@@ -236,16 +235,13 @@ func TestEstimateGasAfterCallsCapComesFromConfig(t *testing.T) {
 	require.ErrorContains(t, err, "too many calls (2 > 1)")
 }
 
-// dialHandler serves backend over HTTP under limits and returns a client for it.
-func dialHandler(t *testing.T, backend Backend, limits gigaconfig.RPCConfig) *ethrpc.Client {
+// dialHandler serves backend over HTTP under limits and returns a client for it, defaulting
+// backend to an empty memory receipt store when it has none.
+func dialHandler(t *testing.T, backend *testBackend, limits gigaconfig.RPCConfig) *ethrpc.Client {
 	t.Helper()
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
-	require.NoError(t, err)
-	t.Cleanup(handler.Stop)
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
-	client, err := ethrpc.DialHTTP(server.URL)
-	require.NoError(t, err)
-	t.Cleanup(client.Close)
-	return client
+	store := backend.store
+	if store == nil {
+		store = evmonly.NewMemoryReceiptStore()
+	}
+	return dialStore(t, backend, store, limits)
 }

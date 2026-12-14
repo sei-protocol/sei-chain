@@ -937,8 +937,6 @@ func New(
 	app.HardForkManager.RegisterHandler(v0upgrade.NewHardForkUpgradeHandler(100_000, upgrades.ChainIDSeiHardForkTest, app.WasmKeeper))
 	kvrepair.Register(app.HardForkManager, keys)
 
-	app.RegisterDeliverTxHook(app.AddCosmosEventsToEVMReceiptIfApplicable)
-
 	app.txPrioritizer = NewSeiTxPrioritizer(&app.EvmKeeper, &app.UpgradeKeeper, &app.ParamsKeeper).GetTxPriorityHint
 	app.SetTxPrioritizer(app.txPrioritizer)
 

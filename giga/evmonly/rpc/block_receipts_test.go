@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
@@ -118,8 +119,9 @@ func TestGetBlockReceipts(t *testing.T) {
 			if tc.floors != nil {
 				receipts = &floorReceiptStore{GigaReceiptStore: store, floors: tc.floors}
 			}
+			backend.store = receipts
 
-			got, err := (&blockAPI{backend: backend, store: receipts}).GetBlockReceipts(t.Context(), tc.arg)
+			got, err := (&blockAPI{backend: backend}).GetBlockReceipts(t.Context(), tc.arg)
 
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -190,12 +192,13 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 				},
 				blockNumber: func() uint64 { return 9 },
 			}
-			got, err := (&blockAPI{backend: backend, store: memory}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
+			backend.store = memory
+			got, err := (&blockAPI{backend: backend}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
 			require.NoError(t, err)
 			require.Equal(t, tc.want, receiptTxHashes(got))
 			for i, r := range got {
 				require.Equal(t, tc.wantIndexes[i], r["transactionIndex"])
-				byHash, err := (&txAPI{backend: backend, store: memory}).GetTransactionReceipt(t.Context(), tc.want[i])
+				byHash, err := (&txAPI{backend: backend}).GetTransactionReceipt(t.Context(), tc.want[i])
 				require.NoError(t, err)
 				require.Equal(t, byHash, r)
 			}
@@ -233,7 +236,8 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := (&blockAPI{backend: backend, store: tc.store}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
+			backend.store = tc.store
+			got, err := (&blockAPI{backend: backend}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, got)
 		})
@@ -254,8 +258,9 @@ func TestGetBlockReceiptsEndToEnd(t *testing.T) {
 			return block, nil
 		},
 		blockNumber: func() uint64 { return 9 },
+		store:       store,
 	}
-	handler, err := newHandler(backend, store, noRPCLimits)
+	handler, err := newHandler(backend, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -284,7 +289,5 @@ func TestGetBlockReceiptsEndToEnd(t *testing.T) {
 	require.Nil(t, missing)
 
 	err = client.CallContext(t.Context(), &missing, "eth_getBlockReceipts", map[string]any{})
-	var rpcErr ethrpc.Error
-	require.ErrorAs(t, err, &rpcErr)
-	require.Equal(t, -32602, rpcErr.ErrorCode())
+	requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 }
