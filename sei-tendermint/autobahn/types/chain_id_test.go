@@ -9,15 +9,15 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
-func TestVerify(t *testing.T) {
+func TestChainIDVerify(t *testing.T) {
 	require.NoError(t, TestChainID.Verify(TestChainID))
 	require.ErrorIs(t, OtherTestChainID.Verify(TestChainID), ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
 	require.ErrorIs(t, ChainID(0).Verify(TestChainID), ErrWrongChainID{Got: 0, Want: TestChainID})
 }
 
-// msgsOfChain builds each of the 9 signed message types of chainID. Two calls with rngs of the
+// msgsOnChain builds each of the 9 signed message types of chainID. Two calls with rngs of the
 // same seed build messages that differ only in their chain ID.
-func msgsOfChain(rng utils.Rng, chainID ChainID) map[string]Msg {
+func msgsOnChain(rng utils.Rng, chainID ChainID) map[string]Msg {
 	ep, keys := makeEpoch(rng)
 	view := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First}
 	lane := ep.Committee().Lanes().At(0)
@@ -41,8 +41,8 @@ func msgsOfChain(rng utils.Rng, chainID ChainID) map[string]Msg {
 }
 
 func TestSignatureCoversChainID(t *testing.T) {
-	here := msgsOfChain(utils.TestRng(), TestChainID)
-	there := msgsOfChain(utils.TestRng(), OtherTestChainID)
+	here := msgsOnChain(utils.TestRng(), TestChainID)
+	there := msgsOnChain(utils.TestRng(), OtherTestChainID)
 	for name, msg := range here {
 		t.Run(name, func(t *testing.T) {
 			key := GenSecretKey(utils.TestRng())
@@ -164,7 +164,7 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 	t.Run("LaneQC", func(t *testing.T) {
 		rng := utils.TestRng()
 		lane := ep.Committee().Lane(keys[0].Public()).OrPanic("keys[0]")
-		vote := NewLaneVote(ep.EpochIndex(), NewLaneBlock(TestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
+		vote := NewLaneVote(ep.EpochIndex(), NewLaneBlock(msgChain, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
 		qc := NewLaneQC([]*Signed[*LaneVote]{ForgedForTesting(keys[0].Sign(vote))})
 		RequireBadSig(t, qc.Verify(ep))
 		require.ErrorIs(t, qc.Verify(other), ErrWrongChainID{Got: msgChain, Want: committeeChain})
@@ -182,18 +182,18 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 	})
 	t.Run("AppQC", func(t *testing.T) {
 		rng := utils.TestRng()
-		vote := NewAppVote(NewAppProposal(TestChainID, view, GenAppHash(rng)))
+		vote := NewAppVote(NewAppProposal(msgChain, view, GenAppHash(rng)))
 		qc := NewAppQC([]*Signed[*AppVote]{ForgedForTesting(keys[0].Sign(vote))})
 		RequireBadSig(t, qc.Verify(ep.Committee()))
 		require.ErrorIs(t, qc.Verify(other.Committee()), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
 	t.Run("TimeoutQC", func(t *testing.T) {
-		qc := NewTimeoutQC([]*FullTimeoutVote{forgedTimeoutVote(NewFullTimeoutVote(TestChainID, keys[0], view, utils.None[*PrepareQC]()))})
+		qc := NewTimeoutQC([]*FullTimeoutVote{forgedTimeoutVote(NewFullTimeoutVote(msgChain, keys[0], view, utils.None[*PrepareQC]()))})
 		RequireBadSig(t, qc.Verify(ep, none))
 		require.ErrorIs(t, qc.Verify(other, none), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
 	t.Run("FullTimeoutVote", func(t *testing.T) {
-		vote := forgedTimeoutVote(NewFullTimeoutVote(TestChainID, keys[0], next, utils.Some(locked)))
+		vote := forgedTimeoutVote(NewFullTimeoutVote(msgChain, keys[0], next, utils.Some(locked)))
 		RequireBadSig(t, vote.Verify(ep))
 		require.ErrorIs(t, vote.Verify(other), ErrWrongChainID{Got: msgChain, Want: committeeChain})
 	})
@@ -202,7 +202,7 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 		fresh := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: genFreshEpoch(rng, ep.Committee())}}
 		var votes []*FullTimeoutVote
 		for _, k := range keys {
-			votes = append(votes, NewFullTimeoutVote(TestChainID, k, fresh.View(), utils.None[*PrepareQC]()))
+			votes = append(votes, NewFullTimeoutVote(msgChain, k, fresh.View(), utils.None[*PrepareQC]()))
 		}
 		vs := ViewSpec{ConsensusSpec: fresh.ConsensusSpec, TimeoutQC: utils.Some(NewTimeoutQC(votes))}
 		fp := utils.OrPanic1(NewProposal(leaderKey(ep.Committee(), keys, vs.View()), vs, vs.NextTimestamp(), oneBlockLaneQCMap(vs, keys)))

@@ -435,11 +435,11 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 
 func testDataState(t *testing.T, committee *atypes.Committee) (*data.State, *epoch.TestRegistry) {
 	t.Helper()
-	return testDataStateOfChain(t, committee, atypes.TestChainID)
+	return testDataStateOnChain(t, committee, atypes.TestChainID)
 }
 
-// testDataStateOfChain returns a data state of chainID of a genesis registry of committee.
-func testDataStateOfChain(t *testing.T, committee *atypes.Committee, chainID atypes.ChainID) (*data.State, *epoch.TestRegistry) {
+// testDataStateOnChain returns a data state of chainID of a genesis registry of committee.
+func testDataStateOnChain(t *testing.T, committee *atypes.Committee, chainID atypes.ChainID) (*data.State, *epoch.TestRegistry) {
 	t.Helper()
 	registry, err := epoch.TestGenesisRegistry(committee, 1, atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
