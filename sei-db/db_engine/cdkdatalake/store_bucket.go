@@ -1,6 +1,7 @@
 package cdkdatalake
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -139,24 +140,56 @@ func (o *storeBucket) Delete(ctx context.Context, key uint64) error {
 	return nil
 }
 
-// Get reads the data object holding key, framing included.
+// Get reads the data object holding key, framing included. An object larger than maxSize is not read.
 func (o *storeBucket) Get(
 	ctx context.Context,
 	key uint64,
+	// The largest object read, or 0 to read an object of any size.
+	maxSize uint64,
 ) (
+	// Nil when the object is larger than maxSize.
 	object []byte,
+	// The object's size. For an object larger than maxSize, it may be any size above maxSize.
+	size uint64,
 	// False if the object does not exist.
 	ok bool,
 	err error,
 ) {
-	object, err = o.bucket.ReadAll(ctx, o.dataObjectKey(key))
+	reader, err := o.bucket.NewReader(ctx, o.dataObjectKey(key), nil)
 	if gcerrors.Code(err) == gcerrors.NotFound {
-		return nil, false, nil
+		return nil, 0, false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("read key %d: %w", key, err)
+		return nil, 0, false, fmt.Errorf("open reader for key %d: %w", key, err)
 	}
-	return object, true, nil
+	defer func() { _ = reader.Close() }()
+
+	// The reported size is negative when the backing store does not know it. The bytes read below give the size
+	// either way.
+	//nolint:gosec // max() leaves no negative size
+	expectedSize := uint64(max(reader.Size(), 0))
+	if maxSize != 0 && expectedSize > maxSize {
+		return nil, expectedSize, true, nil
+	}
+	var source io.Reader = reader
+	if maxSize != 0 && maxSize < math.MaxInt64 {
+		// A backing store may serve more bytes than the object's size. One byte past maxSize shows the object
+		// is too large.
+		//nolint:gosec // maxSize is below math.MaxInt64
+		source = io.LimitReader(reader, int64(maxSize)+1)
+	}
+	// ReadFrom() grows a buffer left with fewer than bytes.MinRead free bytes, even when all that remains is EOF.
+	buffer := bytes.NewBuffer(make([]byte, 0, expectedSize+bytes.MinRead))
+	read, err := buffer.ReadFrom(source)
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("read key %d: %w", key, err)
+	}
+	//nolint:gosec // a byte count is never negative
+	size = uint64(read)
+	if maxSize != 0 && size > maxSize {
+		return nil, size, true, nil
+	}
+	return buffer.Bytes(), size, true, nil
 }
 
 // GetStream opens a reader over the data object holding key, framing included.

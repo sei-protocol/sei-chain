@@ -8,11 +8,13 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // GigaDataLake holds the data lake stores a Giga node writes its blocks, AppQCs and app hashes to.
@@ -41,11 +43,14 @@ func NewGigaDataLake(
 	initialHeight types.RoadHeight,
 	// The app hashes store keeps no block above this one, and is backfilled up to it.
 	highestAppHashToKeep uint64,
+	// Compresses and decompresses the stores' values. Must stay open until Close() returns. Unused when the config
+	// enables no store.
+	compressionPool threading.Pool,
 ) (*GigaDataLake, error) {
 	lake := &GigaDataLake{}
 	if config.AppHashConfig.Enabled {
-		appHashDataLake, err := OpenAppHashDataLake(
-			ctx, config.AppHashConfig, hashVault, uint64(initialHeight), highestAppHashToKeep)
+		appHashDataLake, err := OpenAppHashDataLake(ctx, config.AppHashConfig, hashVault, uint64(initialHeight),
+			highestAppHashToKeep, compressionPool)
 		if err != nil {
 			return nil, fmt.Errorf("open the app hash data lake: %w", err)
 		}
@@ -53,7 +58,7 @@ func NewGigaDataLake(
 	}
 	if config.BlockConfig.Enabled || config.AppQCConfig.Enabled {
 		// Opened last: once it is open the block store writes to it, so no later failure may close it.
-		blockDataLake, err := openBlockDataLake(ctx, config, blockStore, initialHeight)
+		blockDataLake, err := openBlockDataLake(ctx, config, blockStore, initialHeight, compressionPool)
 		if err != nil {
 			return nil, fmt.Errorf("open the block data lake: %w", errors.Join(err, lake.Close()))
 		}
@@ -71,6 +76,8 @@ func openBlockDataLake(
 	blockStore *blockstore.Store,
 	// The chain's initial height.
 	initialHeight types.RoadHeight,
+	// Compresses and decompresses the values of the stores. Must stay open until the block data lake closes.
+	compressionPool threading.Pool,
 ) (*blocklake.BlockDataLake, error) {
 	status, stored := blockStore.Status().Get()
 	nextBlock := status.NextBlock
@@ -85,7 +92,8 @@ func openBlockDataLake(
 	if err != nil {
 		return nil, fmt.Errorf("roll back the block data lake: %w", err)
 	}
-	lake, err := blocklake.NewBlockDataLake(ctx, config.BlockConfig, config.AppQCConfig)
+	lake, err := blocklake.NewBlockDataLake(
+		ctx, config.BlockConfig, config.AppQCConfig, utils.Some(compressionPool))
 	if err != nil {
 		return nil, fmt.Errorf("open the stores: %w", err)
 	}
