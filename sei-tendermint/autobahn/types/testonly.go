@@ -215,27 +215,6 @@ func ForgedForTesting[T Msg](s *Signed[T]) *Signed[T] {
 	return newSigned(s.Msg(), utils.OrPanic1(SignatureForTesting(s.Key(), make([]byte, 64))))
 }
 
-// NewLaneBlockForTesting builds a LaneBlock with an injected payload hash instead of computing
-// payload.Hash(). FOR TESTS/BENCHMARKS ONLY: the header's payloadHash need not match the
-// payload, so LaneBlock.Verify will fail. This skips a full marshal + SHA-256 of the payload.
-func NewLaneBlockForTesting(
-	lane LaneID,
-	height LaneHeight,
-	parentHash LaneBlockHeaderHash,
-	payload *Payload,
-	payloadHash PayloadHash,
-) *LaneBlock {
-	return &LaneBlock{
-		header: &LaneBlockHeader{
-			lane:        lane,
-			height:      height,
-			parentHash:  parentHash,
-			payloadHash: payloadHash,
-		},
-		payload: payload,
-	}
-}
-
 // GenLaneHeight generates a random LaneHeight.
 func GenLaneHeight(rng utils.Rng) LaneHeight {
 	return LaneHeight(rng.Uint64())
