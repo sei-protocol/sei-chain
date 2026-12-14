@@ -48,11 +48,11 @@ func (a epochSnapshotApp) EvmChainID() uint64 { return uint64(a.chainID) }
 // TestEpochApp returns an EVM proxy on types.TestChainID whose epoch registry is registry's
 // current snapshot. Intended for use in tests only.
 func TestEpochApp(registry interface{ Snapshot() *types.EpochRegistry }) *Proxy {
-	return TestEpochAppOnChain(registry, types.TestChainID)
+	return NewProxy(epochSnapshotApp{snapshot: registry.Snapshot, chainID: types.TestChainID})
 }
 
-// TestEpochAppOnChain returns an EVM proxy on chainID whose epoch registry is registry's current
-// snapshot with committees of chainID. Intended for use in tests only.
+// TestEpochAppOnChain returns an EVM proxy on chainID whose epoch registry is a copy of registry's
+// current snapshot with every committee rebuilt on chainID. Intended for use in tests only.
 func TestEpochAppOnChain(registry interface{ Snapshot() *types.EpochRegistry }, chainID types.ChainID) *Proxy {
 	snapshot := func() *types.EpochRegistry { return types.TestRegistryOnChain(registry.Snapshot(), chainID) }
 	return NewProxy(epochSnapshotApp{snapshot: snapshot, chainID: chainID})
