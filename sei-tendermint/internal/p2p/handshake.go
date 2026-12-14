@@ -160,7 +160,7 @@ func handshake(
 		// Runs before the expected-peer checks, so that the node reached refuses a peer of
 		// another chain with ErrWrongChainID and not with a key mismatch.
 		if gs, ok := spec.Giga.Get(); ok {
-			if err := gs.verifyPeer(giga, spec.IsServer, sc.Challenge()); err != nil {
+			if err := giga.Verify(gs.ChainID, spec.IsServer, sc.Challenge()); err != nil {
 				return nil, err
 			}
 		}
@@ -180,20 +180,20 @@ func handshake(
 	return &handshakedConn{conn: sc, msg: msg}, nil
 }
 
-// verifyPeer checks peerGiga, the Giga part that a peer sent, against s and the session challenge
-// that both sides share. selfIsServer is the role of the local node in the session.
-func (s gigaHandshakeSpec) verifyPeer(peerGiga gigaHandshake, selfIsServer bool, challenge conn.Challenge) error {
-	if err := peerGiga.ChainID.Verify(s.ChainID); err != nil {
+// Verify checks g, the Giga part that a peer sent, against the local chainID and the session
+// challenge that both sides share. selfIsServer is the role of the local node in the session.
+func (g gigaHandshake) Verify(chainID atypes.ChainID, selfIsServer bool, challenge conn.Challenge) error {
+	if err := g.ChainID.Verify(chainID); err != nil {
 		return fmt.Errorf("handshakeMsg.giga.chain_id: %w", err)
 	}
-	if validator, ok := peerGiga.Validator.Get(); ok {
+	if validator, ok := g.Validator.Get(); ok {
 		peerClaim := validator.auth.Msg()
-		if err := peerClaim.ChainID.Verify(s.ChainID); err != nil {
+		if err := peerClaim.ChainID.Verify(chainID); err != nil {
 			return fmt.Errorf("handshakeMsg.auth.chain_id: %w", err)
 		}
 		// The peer must sign the role opposite to the local node's role, so that a peer cannot send
 		// back the claim that the local node signed for this session.
-		if peerClaim != (atypes.Challenge{ChainID: s.ChainID, SessionKey: challenge, IsServer: !selfIsServer}) {
+		if peerClaim != (atypes.Challenge{ChainID: chainID, SessionKey: challenge, IsServer: !selfIsServer}) {
 			return fmt.Errorf("handshakeMsg.auth: challenge mismatch")
 		}
 		if err := validator.auth.VerifySig(); err != nil {
