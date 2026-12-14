@@ -14,7 +14,7 @@ import (
 // SerializeReceipt() encodes a receipt as
 //
 //	[version:1][status:1][txHash:32][gasUsed:uvarint][logCount:uvarint][txType:1][from:20]
-//	[to:optionalAddress][contractAddress:optionalAddress][effectiveGasPrice:12 BE][vmErrorLen:uvarint][vmError]
+//	[to:optionalAddress][contractAddress:optionalAddress][effectiveGasPrice:12 BE]
 //	logCount × log
 //
 // and each log as
@@ -40,10 +40,10 @@ const effectiveGasPriceLen = 12
 // minSerializedLogSize is the fewest bytes a serialized log takes: its address, its topic count and its data length.
 const minSerializedLogSize = common.AddressLength + 1 + 1
 
-// minSerializedReceiptSize is the fewest bytes SerializeReceipt() writes: those of a receipt with no logs, no recipient
-// or contract address, and an empty VM error.
+// minSerializedReceiptSize is the fewest bytes SerializeReceipt() writes: those of a receipt with no logs and no
+// recipient or contract address.
 const minSerializedReceiptSize = 1 + 1 + common.HashLength + 1 + 1 + 1 + common.AddressLength + 1 + 1 +
-	effectiveGasPriceLen + 1
+	effectiveGasPriceLen
 
 // SerializeReceipt encodes a receipt.
 func SerializeReceipt(receipt HashableReceipt) []byte {
@@ -87,9 +87,7 @@ func appendReceiptFields(
 	if receipt.effectiveGasPrice != nil {
 		receipt.effectiveGasPrice.FillBytes(effectiveGasPrice[:])
 	}
-	dst = append(dst, effectiveGasPrice[:]...)
-	dst = binary.AppendUvarint(dst, uint64(len(receipt.vmError)))
-	return append(dst, receipt.vmError...)
+	return append(dst, effectiveGasPrice[:]...)
 }
 
 // appendOptionalAddress appends a 0 byte for an absent address, or a 1 byte followed by the address, to dst and
@@ -175,14 +173,6 @@ func readReceiptFields(data []byte) (HashableReceipt, uint64, []byte, error) {
 	if err != nil {
 		return HashableReceipt{}, 0, nil, fmt.Errorf("reading the effective gas price: %w", err)
 	}
-	vmErrorLength, data, err := readUvarint(data)
-	if err != nil {
-		return HashableReceipt{}, 0, nil, fmt.Errorf("reading the VM error length: %w", err)
-	}
-	vmError, data, err := readBytes(data, vmErrorLength)
-	if err != nil {
-		return HashableReceipt{}, 0, nil, fmt.Errorf("reading the VM error: %w", err)
-	}
 	receipt, err := NewHashableReceipt(
 		status == 1,
 		common.Hash(txHash),
@@ -192,7 +182,6 @@ func readReceiptFields(data []byte) (HashableReceipt, uint64, []byte, error) {
 		to,
 		contractAddress,
 		new(big.Int).SetBytes(effectiveGasPrice),
-		string(vmError),
 		nil,
 	)
 	if err != nil {

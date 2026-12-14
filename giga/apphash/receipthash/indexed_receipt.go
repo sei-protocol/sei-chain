@@ -8,8 +8,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// GigaReceipt is a receipt held by the Giga receipt store, with its place in its block.
-type GigaReceipt struct {
+// IndexedReceipt is a receipt with its block number and the fields its position in that block determines.
+type IndexedReceipt struct {
 	// The fields of the receipt that the receipt hash commits to.
 	Receipt HashableReceipt
 
@@ -26,15 +26,15 @@ type GigaReceipt struct {
 	FirstLogIndex uint32
 }
 
-// NewGigaReceipts returns a block's receipts, each with its place in the block. It returns an error if the block
-// holds more receipts or logs than a uint32 indexes.
-func NewGigaReceipts(
+// NewIndexedReceipts returns a block's receipts, each indexed within the block. It returns an error if the block holds
+// more receipts or logs than a uint32 indexes.
+func NewIndexedReceipts(
 	// The block that holds the receipts.
 	blockNumber uint64,
 	// The block's receipts, in block order.
 	receipts []HashableReceipt,
-) ([]GigaReceipt, error) {
-	placed := make([]GigaReceipt, len(receipts))
+) ([]IndexedReceipt, error) {
+	indexed := make([]IndexedReceipt, len(receipts))
 	var cumulativeGasUsed uint64
 	var logCount uint64
 	for i := range receipts {
@@ -48,7 +48,7 @@ func NewGigaReceipts(
 		}
 		cumulativeGasUsed += receipts[i].GasUsed()
 		logCount += uint64(len(receipts[i].Logs()))
-		placed[i] = GigaReceipt{
+		indexed[i] = IndexedReceipt{
 			Receipt:           receipts[i],
 			BlockNumber:       blockNumber,
 			TransactionIndex:  transactionIndex,
@@ -56,12 +56,12 @@ func NewGigaReceipts(
 			FirstLogIndex:     firstLogIndex,
 		}
 	}
-	return placed, nil
+	return indexed, nil
 }
 
 // ConvertToEthLogs returns the logs of receipt as go-ethereum logs, numbered across its block, with no block hash.
 // They share their topics and data with receipt, so neither may be mutated.
-func ConvertToEthLogs(receipt *GigaReceipt) []*ethtypes.Log {
+func ConvertToEthLogs(receipt *IndexedReceipt) []*ethtypes.Log {
 	receiptLogs := receipt.Receipt.Logs()
 	txHash := receipt.Receipt.TxHash()
 	logs := make([]*ethtypes.Log, len(receiptLogs))

@@ -33,13 +33,6 @@ func randomHashableReceipts(rng *rand.Rand, count int) []HashableReceipt {
 		} else {
 			receipt.to = utils.Some(randomAddress(rng))
 		}
-		if !receipt.succeeded {
-			vmError := make([]byte, rng.Intn(40))
-			for i := range vmError {
-				vmError[i] = byte('a' + rng.Intn(26))
-			}
-			receipt.vmError = string(vmError)
-		}
 		receipts = append(receipts, receipt)
 	}
 	return receipts
@@ -137,7 +130,6 @@ func specHashableReceipts() []HashableReceipt {
 			from:              repeatedAddress(0x66),
 			to:                utils.Some(repeatedAddress(0x55)),
 			effectiveGasPrice: big.NewInt(7),
-			vmError:           "execution reverted",
 		},
 		{
 			succeeded:         true,
@@ -171,7 +163,6 @@ func convertFromHashableReceipt(hashable HashableReceipt) *evmtypes.Receipt {
 		TxType:            uint32(hashable.txType),
 		From:              hashable.from.Hex(),
 		EffectiveGasPrice: hashable.EffectiveGasPrice().Uint64(),
-		VmError:           hashable.vmError,
 		Logs:              make([]*evmtypes.Log, len(hashable.logs)),
 	}
 	if hashable.succeeded {
@@ -227,7 +218,6 @@ func TestConvertFromHashableReceiptWritesFieldsAsTheExecutorDid(t *testing.T) {
 
 	failed := convertFromHashableReceipt(receipts[1])
 	require.Equal(t, uint32(0), failed.Status)
-	require.Equal(t, "execution reverted", failed.VmError)
 
 	creation := convertFromHashableReceipt(receipts[2])
 	require.Empty(t, creation.To)
@@ -250,6 +240,7 @@ func TestConvertToHashableReceiptRejectsMalformedReceipts(t *testing.T) {
 		"log address not hex": func(receipt *evmtypes.Receipt) {
 			receipt.Logs[0].Address = "0x" + strings.Repeat("z", 40)
 		},
+		"nil log":            func(receipt *evmtypes.Receipt) { receipt.Logs[0] = nil },
 		"log topic too long": func(receipt *evmtypes.Receipt) { receipt.Logs[0].Topics[0] += "00" },
 		"five topics": func(receipt *evmtypes.Receipt) {
 			receipt.Logs[0].Topics = make([]string, maxLogTopics+1)
@@ -266,6 +257,10 @@ func TestConvertToHashableReceiptRejectsMalformedReceipts(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+	t.Run("nil receipt", func(t *testing.T) {
+		_, err := ConvertToHashableReceipt(nil)
+		require.Error(t, err)
+	})
 }
 
 func TestConvertToHashableReceiptIgnoresHexCase(t *testing.T) {
@@ -277,10 +272,11 @@ func TestConvertToHashableReceiptIgnoresHexCase(t *testing.T) {
 	require.Equal(t, want, hashableReceiptOf(t, receipt))
 }
 
-// The fields the receipt hash leaves out can be derived from the ones it commits to, or are never set by Giga.
+// ConvertToHashableReceipt() drops every protobuf field that HashableReceipt does not hold.
 func TestConvertToHashableReceiptIgnoresFieldsTheHashLeavesOut(t *testing.T) {
 	want := specHashableReceipts()[0]
 	receipt := convertFromHashableReceipt(want)
+	receipt.VmError = "execution reverted"
 	receipt.CumulativeGasUsed = 1 << 40
 	receipt.BlockNumber = 9
 	receipt.TransactionIndex = 4
@@ -298,7 +294,7 @@ func TestConvertToHashableReceiptIgnoresFieldsTheHashLeavesOut(t *testing.T) {
 func newSpecReceiptWithPrice(price *big.Int) (HashableReceipt, error) {
 	spec := specHashableReceipts()[0]
 	return NewHashableReceipt(spec.succeeded, spec.txHash, spec.gasUsed, spec.txType, spec.from, spec.to,
-		spec.contractAddress, price, spec.vmError, spec.logs)
+		spec.contractAddress, price, spec.logs)
 }
 
 func TestNewHashableReceiptAcceptsEveryPriceOf96Bits(t *testing.T) {
@@ -360,6 +356,5 @@ func TestHashableReceiptGettersReturnItsFields(t *testing.T) {
 	require.Equal(t, utils.None[common.Address](), receipt.To())
 	require.Equal(t, utils.Some(repeatedAddress(0x77)), receipt.ContractAddress())
 	require.Equal(t, big.NewInt(1_000_000_000), receipt.EffectiveGasPrice())
-	require.Empty(t, receipt.VMError())
 	require.Len(t, receipt.Logs(), 1)
 }

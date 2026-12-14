@@ -43,9 +43,6 @@ type HashableReceipt struct {
 	// bits. Nil only in the zero HashableReceipt, where it reads as 0.
 	effectiveGasPrice *big.Int
 
-	// The text of the error the EVM stopped the transaction with. Empty when it stopped without one.
-	vmError string
-
 	// The logs the transaction emitted, in emission order.
 	logs []HashableLog
 }
@@ -81,8 +78,6 @@ func NewHashableReceipt(
 	contractAddress utils.Option[common.Address],
 	// The price per unit of gas the transaction paid, in wei. Copied, so the caller may mutate it afterward.
 	effectiveGasPrice *big.Int,
-	// The text of the error the EVM stopped the transaction with. Empty when it stopped without one.
-	vmError string,
 	// The logs the transaction emitted, in emission order.
 	logs []HashableLog,
 ) (HashableReceipt, error) {
@@ -102,7 +97,6 @@ func NewHashableReceipt(
 		to:                to,
 		contractAddress:   contractAddress,
 		effectiveGasPrice: new(big.Int).Set(effectiveGasPrice),
-		vmError:           vmError,
 		logs:              logs,
 	}, nil
 }
@@ -166,11 +160,6 @@ func (r *HashableReceipt) EffectiveGasPrice() *big.Int {
 	return new(big.Int).Set(r.effectiveGasPrice)
 }
 
-// VMError returns the text of the error the EVM stopped the transaction with, or "" when it stopped without one.
-func (r *HashableReceipt) VMError() string {
-	return r.vmError
-}
-
 // Logs returns the logs the transaction emitted, in emission order. The caller must not mutate them.
 func (r *HashableReceipt) Logs() []HashableLog {
 	return r.logs
@@ -191,10 +180,13 @@ func (l *HashableLog) Data() []byte {
 	return l.data
 }
 
-// ConvertToHashableReceipt converts a receipt to a HashableReceipt. It returns an error if a hash or address is not
-// 0x-prefixed hex of its length, the status is not 0 or 1, the tx type does not fit in a byte, or a log has more
-// than 4 topics. The result shares each log's data with receipt.
+// ConvertToHashableReceipt converts a receipt to a HashableReceipt. It returns an error if receipt is nil, a hash or
+// address is not 0x-prefixed hex of its length, the status is not 0 or 1, the tx type does not fit in a byte, or a log
+// is nil or has more than 4 topics. The result shares each log's data with receipt.
 func ConvertToHashableReceipt(receipt *evmtypes.Receipt) (HashableReceipt, error) {
+	if receipt == nil {
+		return HashableReceipt{}, fmt.Errorf("receipt is nil")
+	}
 	if receipt.Status > 1 {
 		return HashableReceipt{}, fmt.Errorf("status is %d, want 0 or 1", receipt.Status)
 	}
@@ -232,7 +224,6 @@ func ConvertToHashableReceipt(receipt *evmtypes.Receipt) (HashableReceipt, error
 		to,
 		contractAddress,
 		new(big.Int).SetUint64(receipt.EffectiveGasPrice),
-		receipt.VmError,
 		logs,
 	)
 	if err != nil {
@@ -241,10 +232,13 @@ func ConvertToHashableReceipt(receipt *evmtypes.Receipt) (HashableReceipt, error
 	return hashable, nil
 }
 
-// convertToHashableLog returns the fields of a log that the receipt hash commits to. It returns an error if the
-// address or a topic is not 0x-prefixed hex of its length, or the log has more than 4 topics. The result shares log's
-// data.
+// convertToHashableLog returns the fields of a log that the receipt hash commits to. It returns an error if log is
+// nil, its address or a topic is not 0x-prefixed hex of its length, or it has more than 4 topics. The result shares
+// log's data.
 func convertToHashableLog(log *evmtypes.Log) (HashableLog, error) {
+	if log == nil {
+		return HashableLog{}, fmt.Errorf("log is nil")
+	}
 	address, err := parseAddress(log.Address)
 	if err != nil {
 		return HashableLog{}, fmt.Errorf("parsing the address: %w", err)

@@ -75,7 +75,7 @@ const (
 	statusOffset        = 1
 	logCountOffset      = 1 + 1 + 32 + 3
 	toPresenceOffset    = logCountOffset + 1 + 1 + 20
-	firstTopicCountByte = toPresenceOffset + 1 + 20 + 1 + effectiveGasPriceLen + 1 + 20
+	firstTopicCountByte = toPresenceOffset + 1 + 20 + 1 + effectiveGasPriceLen + 20
 )
 
 func TestDeserializeReceiptRejectsMalformedInput(t *testing.T) {
@@ -129,14 +129,11 @@ func TestDeserializeReceiptRejectsOversizedLengths(t *testing.T) {
 	header = append(header, 0, 0)
 	header = append(header, make([]byte, effectiveGasPriceLen)...)
 
-	_, err := DeserializeReceipt(binary.AppendUvarint(bytes.Clone(header), 1<<62))
-	require.Error(t, err, "VM error longer than the input")
-
-	withLog := binary.AppendUvarint(bytes.Clone(header), 0)
+	withLog := bytes.Clone(header)
 	withLog[1+1+32+1] = 1
 	withLog = append(withLog, make([]byte, 20)...)
 	withLog = append(withLog, 0)
-	_, err = DeserializeReceipt(binary.AppendUvarint(bytes.Clone(withLog), 1<<62))
+	_, err := DeserializeReceipt(binary.AppendUvarint(bytes.Clone(withLog), 1<<62))
 	require.Error(t, err, "log data longer than the input")
 	_, err = DeserializeReceipt(binary.AppendUvarint(bytes.Clone(withLog), 0))
 	require.NoError(t, err, "the same receipt with empty log data decodes")

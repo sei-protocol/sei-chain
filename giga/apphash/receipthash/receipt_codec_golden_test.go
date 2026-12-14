@@ -54,7 +54,6 @@ func goldenHashableReceipts() []HashableReceipt {
 			from:              repeatedAddress(0x66),
 			to:                utils.Some(repeatedAddress(0x55)),
 			effectiveGasPrice: big.NewInt(7),
-			vmError:           "execution reverted",
 		},
 		{
 			succeeded: true,
