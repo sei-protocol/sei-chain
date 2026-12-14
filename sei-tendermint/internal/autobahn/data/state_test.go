@@ -306,7 +306,6 @@ func TestPushConflictingBadCommitQC(t *testing.T) {
 		}
 	}
 	proposal := utils.OrPanic1(types.NewProposal(
-		types.TestChainID,
 		leaderKey,
 		viewSpec,
 		time.Now(),
@@ -690,7 +689,7 @@ func TestPushEmptyQC(t *testing.T) {
 			break
 		}
 	}
-	proposal, err := types.NewProposal(types.TestChainID, leader, vs, vs.NextTimestamp(), nil)
+	proposal, err := types.NewProposal(leader, vs, vs.NextTimestamp(), nil)
 	require.NoError(t, err)
 	votes := make([]*types.Signed[*types.CommitVote], len(keys))
 	prepareQC := types.BuildPrepareQC(keys, proposal.Proposal().Msg())
@@ -1718,7 +1717,7 @@ func TestRoadBlockCacheEmptyRoads(t *testing.T) {
 		var nextQC *types.FullCommitQC
 		for i := range maxRoadBlocks + 1 {
 			vs := types.ViewSpec{ConsensusSpec: types.ConsensusSpec{CommitQC: prev, Epoch: ep}}
-			proposal, err := types.NewProposal(types.TestChainID, keys[0], vs, vs.NextTimestamp(), nil)
+			proposal, err := types.NewProposal(keys[0], vs, vs.NextTimestamp(), nil)
 			require.NoError(t, err)
 			vote := types.NewCommitVote(types.BuildPrepareQC(keys, proposal.Proposal().Msg()))
 			nextQC = types.NewFullCommitQC(types.NewCommitQC([]*types.Signed[*types.CommitVote]{keys[0].Sign(vote)}), nil)

@@ -109,7 +109,7 @@ func TestRoadBlockHeaderHashCanonicalLaneRanges(t *testing.T) {
 	committee, keys := GenCommittee(rng, 3)
 	ep := GenEpochWithCommittee(rng, committee)
 	vs := ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: ep}}
-	proposal, err := NewProposal(TestChainID, leaderKey(committee, keys, vs.View()), vs, vs.NextTimestamp(), nil)
+	proposal, err := NewProposal(leaderKey(committee, keys, vs.View()), vs, vs.NextTimestamp(), nil)
 	require.NoError(t, err)
 	header := proposal.Header()
 	wire := RoadBlockHeaderConv.Encode(header)

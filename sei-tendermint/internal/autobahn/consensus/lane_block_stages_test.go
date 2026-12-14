@@ -28,7 +28,7 @@ func TestLaneBlockStagesFollowTheCurrentProposal(t *testing.T) {
 		votes = append(votes, k.Sign(types.NewLaneVote(ep.EpochIndex(), tip)))
 	}
 	vs := types.ViewSpec{ConsensusSpec: types.ConsensusSpec{Epoch: ep}}
-	proposal := utils.OrPanic1(types.NewProposalForTesting(types.TestChainID, ep.Committee(), vs, vs.NextTimestamp(), map[types.LaneID]*types.LaneQC{
+	proposal := utils.OrPanic1(types.NewProposalForTesting(ep.Committee(), vs, vs.NextTimestamp(), map[types.LaneID]*types.LaneQC{
 		lane: types.NewLaneQC(votes),
 	}, types.GenSignature(rng))).Proposal().Msg()
 	tips := map[types.LaneID]avail.LaneTip{lane: {WithCommitQC: 0, WithLaneQC: 4, Held: 6}}
@@ -69,7 +69,7 @@ func TestLaneBlockStagesPartitionThePositionsPastTheCommittedTip(t *testing.T) {
 		votes = append(votes, k.Sign(types.NewLaneVote(ep.EpochIndex(), tip)))
 	}
 	vs := types.ViewSpec{ConsensusSpec: types.ConsensusSpec{Epoch: ep}}
-	proposal := utils.OrPanic1(types.NewProposalForTesting(types.TestChainID, ep.Committee(), vs, vs.NextTimestamp(), map[types.LaneID]*types.LaneQC{
+	proposal := utils.OrPanic1(types.NewProposalForTesting(ep.Committee(), vs, vs.NextTimestamp(), map[types.LaneID]*types.LaneQC{
 		lane: types.NewLaneQC(votes),
 	}, types.GenSignature(rng))).Proposal().Msg()
 	voted := inner{}

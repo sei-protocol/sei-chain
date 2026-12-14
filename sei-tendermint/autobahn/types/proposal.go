@@ -169,10 +169,9 @@ func NewReproposal(
 	}, true
 }
 
-// NewProposal creates a new FullProposal of chainID signed by key.
-// A reproposal re-signs the locked proposal and ignores chainID, timestamp and laneQCs.
+// NewProposal creates a new FullProposal signed by key.
+// A reproposal re-signs the locked proposal and ignores timestamp and laneQCs.
 func NewProposal(
-	chainID ChainID,
 	key SecretKey,
 	viewSpec ViewSpec,
 	timestamp time.Time,
@@ -185,7 +184,7 @@ func NewProposal(
 	if p, ok := NewReproposal(key, viewSpec); ok {
 		return p, nil
 	}
-	proposal, err := buildProposal(chainID, committee, viewSpec, timestamp, laneQCs)
+	proposal, err := buildProposal(committee, viewSpec, timestamp, laneQCs)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +199,6 @@ func NewProposal(
 // (possibly cleared) appQC. It contains the non-signing body shared by NewProposal and
 // NewProposalForTesting.
 func buildProposal(
-	chainID ChainID,
 	committee *Committee,
 	viewSpec ViewSpec,
 	timestamp time.Time,
@@ -229,7 +227,7 @@ func buildProposal(
 	}
 	view := viewSpec.View()
 	parentHash := viewSpec.ParentHeader().Map((*RoadBlockHeader).Hash)
-	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(chainID, view.EpochIndex, view.Height, parentHash, timestamp, laneRanges)}, nil
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(committee.ChainID(), view.EpochIndex, view.Height, parentHash, timestamp, laneRanges)}, nil
 }
 
 // NewProposalForTesting builds a FullProposal exactly like NewProposal but attaches the
@@ -237,14 +235,13 @@ func buildProposal(
 // TESTS/BENCHMARKS ONLY: the resulting proposal will NOT verify. Unlike NewProposal it
 // does not support the reproposal path, so viewSpec.TimeoutQC must be None.
 func NewProposalForTesting(
-	chainID ChainID,
 	committee *Committee,
 	viewSpec ViewSpec,
 	timestamp time.Time,
 	laneQCs map[LaneID]*LaneQC,
 	sig *Signature,
 ) (*FullProposal, error) {
-	proposal, err := buildProposal(chainID, committee, viewSpec, timestamp, laneQCs)
+	proposal, err := buildProposal(committee, viewSpec, timestamp, laneQCs)
 	if err != nil {
 		return nil, err
 	}

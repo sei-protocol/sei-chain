@@ -205,7 +205,7 @@ func TestVerifyRejectsAnotherChain(t *testing.T) {
 			votes = append(votes, NewFullTimeoutVote(TestChainID, k, fresh.View(), utils.None[*PrepareQC]()))
 		}
 		vs := ViewSpec{ConsensusSpec: fresh.ConsensusSpec, TimeoutQC: utils.Some(NewTimeoutQC(votes))}
-		fp := utils.OrPanic1(NewProposal(TestChainID, leaderKey(ep.Committee(), keys, vs.View()), vs, vs.NextTimestamp(), oneBlockLaneQCMap(vs, keys)))
+		fp := utils.OrPanic1(NewProposal(leaderKey(ep.Committee(), keys, vs.View()), vs, vs.NextTimestamp(), oneBlockLaneQCMap(vs, keys)))
 		fp = &FullProposal{proposal: ForgedForTesting(fp.proposal), laneQCs: fp.laneQCs, timeoutQC: fp.timeoutQC}
 		RequireBadSig(t, fp.Verify(vs))
 		vs.Epoch = TestEpochOnChain(vs.Epoch, committeeChain)

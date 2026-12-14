@@ -339,7 +339,6 @@ func (s *State) runPropose(ctx context.Context) error {
 		}
 		// Construct a full proposal.
 		fullProposal, err := types.NewProposal(
-			s.chainID(),
 			s.cfg.Key,
 			vs,
 			vs.ClampTimestamp(time.Now()),

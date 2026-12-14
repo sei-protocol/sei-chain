@@ -90,12 +90,12 @@ func makeFullProposalAt(rng utils.Rng, keys []types.SecretKey, vs types.ViewSpec
 	laneQCs := map[types.LaneID]*types.LaneQC{lane: types.NewLaneQC(laneVotes)}
 
 	if !valid {
-		return utils.OrPanic1(types.NewProposalForTesting(types.TestChainID, c, vs, ts, laneQCs, types.GenSignature(rng)))
+		return utils.OrPanic1(types.NewProposalForTesting(c, vs, ts, laneQCs, types.GenSignature(rng)))
 	}
 	leader := c.Leader(vs.View())
 	for _, key := range keys {
 		if key.Public() == leader {
-			return utils.OrPanic1(types.NewProposal(types.TestChainID, key, vs, ts, laneQCs))
+			return utils.OrPanic1(types.NewProposal(key, vs, ts, laneQCs))
 		}
 	}
 	panic("leader key not found")

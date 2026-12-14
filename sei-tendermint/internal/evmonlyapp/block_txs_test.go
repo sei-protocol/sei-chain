@@ -177,7 +177,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			laneBlock := atypes.NewLaneBlock(atypes.TestChainID, lane, atypes.LaneRangeOpt(utils.None[*atypes.CommitQC](), lane).Next(), atypes.LaneBlockHeaderHash{}, payload)
 			laneQC := data.TestLaneQC(ep.EpochIndex(), keys, laneBlock.Header())
 			view := atypes.ViewSpec{ConsensusSpec: atypes.ConsensusSpec{Epoch: ep, GenesisTimestamp: time.Unix(1, 0)}}
-			proposal, err := atypes.NewProposal(atypes.TestChainID, keys[0], view, view.NextTimestamp(), map[atypes.LaneID]*atypes.LaneQC{lane: laneQC})
+			proposal, err := atypes.NewProposal(keys[0], view, view.NextTimestamp(), map[atypes.LaneID]*atypes.LaneQC{lane: laneQC})
 			require.NoError(t, err)
 			prepareQC := atypes.BuildPrepareQC(keys, proposal.Proposal().Msg())
 			commitQC := atypes.NewCommitQC([]*atypes.Signed[*atypes.CommitVote]{keys[0].Sign(atypes.NewCommitVote(prepareQC))})

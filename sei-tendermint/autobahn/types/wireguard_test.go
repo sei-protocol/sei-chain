@@ -198,7 +198,6 @@ func TestFullProposalWireguardAcceptsMaxValidators(t *testing.T) {
 		laneQCs[lane] = NewLaneQC([]*Signed[*LaneVote]{key.Sign(vote)})
 	}
 	proposal, err := NewProposal(
-		TestChainID,
 		secretKeyFor(keys, committee.Leader(View{})),
 		ViewSpec{ConsensusSpec: ConsensusSpec{Epoch: NewEpoch(0, 0, committee, DefaultEpochParams())}},
 		time.Unix(1, 2),
