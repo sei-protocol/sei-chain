@@ -228,8 +228,8 @@ func (app *Proxy) EpochRegistry() (*types.EpochRegistry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := registry.ChainID().Verify(types.ChainID(app.app.EvmChainID())); err != nil {
-		return nil, fmt.Errorf("epoch registry: %w", err)
+	if err := registry.VerifyChainID(types.ChainID(app.app.EvmChainID())); err != nil {
+		return nil, err
 	}
 	return registry, nil
 }
