@@ -56,15 +56,16 @@ func (s *Signer) ForgetTxs(txs []EvmTx) {
 	}
 }
 
-// ParseTx parses a replay-protected transaction and returns its verified sender.
+// ParseTx parses a replay-protected transaction and returns its verified sender. Its errors are
+// marked with ErrTxRejected.
 func (s *Signer) ParseTx(raw RawTx) (EvmTxRaw, error) {
 	raw = append(RawTx(nil), raw...)
 	tx := new(ethtypes.Transaction)
 	if err := tx.UnmarshalBinary(raw); err != nil {
-		return EvmTxRaw{}, err
+		return EvmTxRaw{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
 	}
 	if err := s.Admits(tx); err != nil {
-		return EvmTxRaw{}, err
+		return EvmTxRaw{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
 	}
 	hash := tx.Hash()
 	if cached, ok := s.cache.Get(); ok {
@@ -76,7 +77,7 @@ func (s *Signer) ParseTx(raw RawTx) (EvmTxRaw, error) {
 	}
 	sender, err := ethtypes.Sender(s.signer, tx)
 	if err != nil {
-		return EvmTxRaw{}, err
+		return EvmTxRaw{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
 	}
 	return EvmTxRaw{tx: tx, sender: sender, raw: raw}, nil
 }

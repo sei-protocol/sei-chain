@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
@@ -33,7 +34,7 @@ func TestSendRawTransaction(t *testing.T) {
 			return returnedHash, nil
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -76,7 +77,7 @@ func TestSendRawTransactionWrongChainID(t *testing.T) {
 			return common.Hash{}, err
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -98,9 +99,7 @@ func TestSendRawTransactionWrongChainID(t *testing.T) {
 		var hash common.Hash
 		err = client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", hexutil.Bytes(raw))
 		require.EqualError(t, err, "invalid chain-id")
-		var rpcErr ethrpc.Error
-		require.ErrorAs(t, err, &rpcErr)
-		require.Equal(t, -32000, rpcErr.ErrorCode())
+		requireErrorCode(t, err, rpcerr.CodeTransactionRejected)
 	}
 }
 
@@ -164,7 +163,7 @@ func TestSendConcurrencyLimitSharedByHTTPAndWebsocket(t *testing.T) {
 	}
 	limits := noRPCLimits
 	limits.MaxConcurrentSendCalls = 1
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), limits)
 	require.NoError(t, err)
 	defer handler.Stop()
 	httpServer := httptest.NewServer(handler)
@@ -192,9 +191,7 @@ func TestSendConcurrencyLimitSharedByHTTPAndWebsocket(t *testing.T) {
 		}
 		require.NoError(t, client.BatchCallContext(t.Context(), batch))
 		for _, elem := range batch {
-			var rpcErr ethrpc.Error
-			require.ErrorAs(t, elem.Error, &rpcErr)
-			require.Equal(t, -32005, rpcErr.ErrorCode())
+			requireErrorCode(t, elem.Error, rpcerr.CodeLimitExceeded)
 		}
 	}
 	unblock()
@@ -252,7 +249,7 @@ func TestZeroSendConcurrencyDisablesSubmission(t *testing.T) {
 	}
 	limits := noRPCLimits
 	limits.MaxConcurrentSendCalls = 0
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), limits)
 	require.NoError(t, err)
 	defer handler.Stop()
 	httpServer := httptest.NewServer(handler)
@@ -269,9 +266,7 @@ func TestZeroSendConcurrencyDisablesSubmission(t *testing.T) {
 		for _, input := range []hexutil.Bytes{hexutil.Bytes(raw), {1}} {
 			var hash common.Hash
 			err := client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", input)
-			var rpcErr ethrpc.Error
-			require.ErrorAs(t, err, &rpcErr)
-			require.Equal(t, -32005, rpcErr.ErrorCode())
+			requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
 		}
 	}
 	require.Zero(t, broadcasts.Load())

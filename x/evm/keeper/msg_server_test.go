@@ -32,7 +32,6 @@ import (
 	"github.com/sei-protocol/sei-chain/example/contracts/simplestorage"
 	testkeeper "github.com/sei-protocol/sei-chain/testutil/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/ante"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/erc20"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
@@ -767,7 +766,8 @@ func TestAssociate(t *testing.T) {
 func TestRegisterPointerDeprecated(t *testing.T) {
 	k, ctx := testkeeper.MockEVMKeeper(t)
 	sender, _ := testkeeper.MockAddressPair()
-	pointer, pointee := testkeeper.MockAddressPair()
+	_, pointee := testkeeper.MockAddressPair()
+	before := evmStoreEntries(t, ctx, k)
 
 	for _, pointerType := range []types.PointerType{types.PointerType_ERC20, types.PointerType_ERC721, types.PointerType_ERC1155} {
 		res, err := keeper.NewMsgServerImpl(k).RegisterPointer(sdk.WrapSDKContext(ctx), &types.MsgRegisterPointer{
@@ -779,21 +779,8 @@ func TestRegisterPointerDeprecated(t *testing.T) {
 		require.ErrorIs(t, err, types.ErrRegisterPointerDeprecated)
 	}
 
-	_, _, exists := k.GetCW20ERC20Pointer(ctx, pointee)
-	require.False(t, exists)
-	_, _, exists = k.GetCW721ERC721Pointer(ctx, pointee)
-	require.False(t, exists)
-	_, _, exists = k.GetCW1155ERC1155Pointer(ctx, pointee)
-	require.False(t, exists)
-
+	require.Equal(t, before, evmStoreEntries(t, ctx, k), "MsgRegisterPointer changed the EVM store")
 	for _, e := range ctx.EventManager().Events() {
 		require.NotEqual(t, "pointer_registered", e.Type)
 	}
-
-	// pointers registered before the handler was retired stay readable
-	require.Nil(t, k.SetCW20ERC20PointerWithVersion(ctx, pointee, pointer.String(), erc20.CurrentVersion))
-	gotPointer, version, exists := k.GetCW20ERC20Pointer(ctx, pointee)
-	require.True(t, exists)
-	require.Equal(t, erc20.CurrentVersion, version)
-	require.Equal(t, pointer, gotPointer)
 }

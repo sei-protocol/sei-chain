@@ -9,9 +9,11 @@ import (
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/export"
 	"github.com/ethereum/go-ethereum/params"
 
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
@@ -267,6 +269,28 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 		require.Equal(t, block, app.gotHeader)
 		require.Equal(t, txs, app.gotTxs)
 	})
+}
+
+// A GigaEnvironment with no Receipts answers every receipt and log read with
+// receiptdb.ErrNotConfigured, or the equivalent not-yet-indexed value, rather than panicking.
+func TestGigaEnvironmentReceiptMethodsWithoutAReceiptStore(t *testing.T) {
+	env := &GigaEnvironment{}
+
+	_, err := env.GetReceipt(t.Context(), common.Hash{1})
+	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
+
+	_, err = env.GetBlockReceipts(1)
+	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
+
+	_, err = env.GetBlockStats(t.Context(), 1)
+	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
+
+	require.Equal(t, int64(-1), env.LatestReceiptVersion())
+	require.Equal(t, int64(0), env.EarliestReceiptVersion())
+	require.Equal(t, int64(-1), env.ReceiptHead().Load())
+
+	_, err = env.FilterLogs(t.Context(), 0, 1, filters.FilterCriteria{}, nil)
+	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
 }
 
 type testStateDB struct{ vm.SeiStateDB }

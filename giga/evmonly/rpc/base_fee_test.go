@@ -23,10 +23,11 @@ func TestBlockBaseFee(t *testing.T) {
 		blockNumber: func() uint64 { return 2 },
 		baseFee:     func() *big.Int { return big.NewInt(8) },
 		nextBaseFee: func() *big.Int { return big.NewInt(9) },
+		store:       store,
 	}
 
 	for height, want := range map[int64]int64{1: 7, 2: 8, 3: 9} {
-		got, err := blockBaseFee(t.Context(), backend, store, height)
+		got, err := blockBaseFee(t.Context(), backend, height)
 		require.NoError(t, err)
 		require.Equal(t, big.NewInt(want), got, "block %d", height)
 	}
@@ -41,7 +42,7 @@ func (failingBlockStatsStore) GetBlockStats(sdk.Context, uint64) (receipttypes.B
 }
 
 func TestBlockBaseFeeReturnsAStoreError(t *testing.T) {
-	_, err := blockBaseFee(t.Context(), &testBackend{}, failingBlockStatsStore{}, 1)
+	_, err := blockBaseFee(t.Context(), &testBackend{store: failingBlockStatsStore{}}, 1)
 
 	require.ErrorContains(t, err, "disk failed")
 }

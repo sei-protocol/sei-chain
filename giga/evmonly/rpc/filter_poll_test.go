@@ -16,8 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -41,9 +41,9 @@ func newPollFixture(t *testing.T) *pollFixture {
 	backend.blockByHash = func(ctx context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 		return filterFixtureBackend(t, fx.head.Load()).blockByHash(ctx, req)
 	}
+	backend.store = fx.store
 	fx.api = &filterAPI{
 		backend:              backend,
-		store:                fx.store,
 		filters:              newFilterRegistry(time.Hour, 0),
 		maxBlockFilterHashes: 5,
 	}
@@ -117,8 +117,7 @@ func TestNewFilterPollStart(t *testing.T) {
 				return
 			}
 			if tc.wantInvalid {
-				var invalid *invalidParamsError
-				require.ErrorAs(t, err, &invalid)
+				requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 				return
 			}
 			require.NoError(t, err)
@@ -278,7 +277,7 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 				}}))
 			}
 			require.NoError(t, store.SetLatestVersion(int64(tc.head))) //nolint:gosec // test heights are small
-			api := &filterAPI{backend: filterFixtureBackend(t, tc.head), store: store, filters: newFilterRegistry(0, 0)}
+			api := &filterAPI{backend: withStore(filterFixtureBackend(t, tc.head), store), filters: newFilterRegistry(0, 0)}
 			id, err := api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1)})
 			require.NoError(t, err)
 
@@ -435,7 +434,7 @@ func TestUnknownBlockHashEndToEnd(t *testing.T) {
 	fx := newPollFixture(t)
 	limits := noRPCLimits
 	limits.MaxFilters = 1
-	handler, err := newHandler(fx.api.backend, fx.store, limits)
+	handler, err := newHandler(fx.api.backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -459,9 +458,7 @@ func TestUnknownBlockHashEndToEnd(t *testing.T) {
 		t.Run(tc.method, func(t *testing.T) {
 			var logs []*ethtypes.Log
 			err := client.CallContext(t.Context(), &logs, tc.method, tc.param)
-			var rpcErr ethrpc.Error
-			require.ErrorAs(t, err, &rpcErr)
-			require.Equal(t, -32000, rpcErr.ErrorCode())
+			requireErrorCode(t, err, rpcerr.CodeResourceNotFound)
 			require.Equal(t, "unknown block", err.Error())
 		})
 	}
@@ -471,7 +468,7 @@ func TestFilterMethodsEndToEnd(t *testing.T) {
 	fx := newPollFixture(t)
 	limits := noRPCLimits
 	limits.MaxFilters = 2
-	handler, err := newHandler(fx.api.backend, fx.store, limits)
+	handler, err := newHandler(fx.api.backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -516,4 +513,5 @@ func TestFilterMethodsEndToEnd(t *testing.T) {
 	var pending string
 	err = client.CallContext(t.Context(), &pending, "eth_newPendingTransactionFilter")
 	require.ErrorContains(t, err, "eth_newPendingTransactionFilter is not supported")
+	requireErrorCode(t, err, rpcerr.CodeMethodNotSupported)
 }
