@@ -41,6 +41,7 @@ var (
 	durationKind = valueKind{kind: KindDuration, solType: "uint64", bits: 64}
 	coinsKind    = valueKind{kind: KindCoins, solType: "uint256", bits: 256}
 	intKind      = valueKind{kind: KindInt, solType: "uint256", bits: 256}
+	uint64Kind   = valueKind{kind: KindInt, solType: "uint64", bits: 64}
 	uint32Kind   = valueKind{kind: KindInt, solType: "uint32", bits: 32}
 	boolKind     = valueKind{kind: KindBool, solType: "bool", bits: 1}
 	addressKind  = valueKind{kind: KindAddress, solType: "address", bits: 160}
@@ -71,7 +72,7 @@ type subspace struct {
 }
 
 // subspaces are the declared subspaces, in ParamsStorage order.
-var subspaces = []*subspace{&govSubspace, &stakingSubspace, &evmSubspace, &distributionSubspace}
+var subspaces = []*subspace{&govSubspace, &stakingSubspace, &evmSubspace, &distributionSubspace, &autobahnSubspace}
 
 // Key is a declared param: its subspace, flat key, and the unit and Solidity
 // type of its value.

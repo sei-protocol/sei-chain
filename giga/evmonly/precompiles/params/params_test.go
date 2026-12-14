@@ -91,6 +91,14 @@ func TestKeys(t *testing.T) {
 		{"evm", "KeyBaseFeeLag", KindInt, "uint32"},
 		{"distribution", "withdrawaddrenabled", KindBool, "bool"},
 		{"distribution", "daoaddress", KindAddress, "address"},
+		{"autobahn", "epoch_length", KindInt, "uint64"},
+		{"autobahn", "view_timeout", KindDuration, "uint64"},
+		{"autobahn", "road_interval", KindDuration, "uint64"},
+		{"autobahn", "lane_range_cap", KindInt, "uint64"},
+		{"autobahn", "lane_buffer_cap", KindInt, "uint64"},
+		{"autobahn", "max_gas", KindInt, "uint64"},
+		{"autobahn", "max_gas_wanted", KindInt, "uint64"},
+		{"autobahn", "max_txs", KindInt, "uint64"},
 	}, Keys())
 }
 

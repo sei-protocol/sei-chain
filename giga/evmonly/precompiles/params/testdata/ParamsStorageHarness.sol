@@ -43,5 +43,16 @@ contract ParamsStorageHarness is ParamsStorage {
             daoAddress: address(0xda0da),
             __gap: [uint256(0), 0, 0, 0, 0, 0, 0, 0]
         });
+        autobahn = Autobahn({
+            epochLength: 108_000,
+            viewTimeout: 1_500_000_000,
+            roadInterval: 150_000_000,
+            laneRangeCap: 10,
+            laneBufferCap: 40,
+            maxGas: 100_000_000,
+            maxGasWanted: 50_000_000,
+            maxTxs: 1000,
+            __gap: [uint256(0), 0, 0, 0, 0, 0, 0, 0]
+        });
     }
 }

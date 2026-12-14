@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -129,6 +130,7 @@ func closingEpoch(registry *atypes.EpochRegistry, road atypes.RoadHeight) utils.
 func (e *EpochRegistry) Changes(
 	road atypes.RoadHeight,
 	staked func() (map[atypes.PublicKey]uint64, error),
+	nextParams func() (utils.Option[*atypes.EpochParams], error),
 ) ([]gigatypes.MiscChange, error) {
 	for state := range e.state.Lock() {
 		registry := state.registry
@@ -143,7 +145,11 @@ func (e *EpochRegistry) Changes(
 		if err != nil {
 			return nil, err
 		}
-		advanced, err := registry.Advance(road, weights)
+		params, err := e.epochParams(registry, road, nextParams)
+		if err != nil {
+			return nil, err
+		}
+		advanced, err := registry.Advance(road, weights, params)
 		if err != nil {
 			return nil, fmt.Errorf("advance epoch registry at road %d: %w", road, err)
 		}
@@ -180,6 +186,37 @@ func (e *EpochRegistry) committeeWeights(
 		return e.weights, nil
 	}
 	return weights, nil
+}
+
+// epochParams returns the params for the epoch road derives: nextParams' when road closes an
+// epoch and nextParams returns Some, and the newest retained epoch's params otherwise.
+func (e *EpochRegistry) epochParams(
+	registry *atypes.EpochRegistry,
+	road atypes.RoadHeight,
+	nextParams func() (utils.Option[*atypes.EpochParams], error),
+) (*atypes.EpochParams, error) {
+	epochs := registry.Epochs()
+	fallback := epochs[len(epochs)-1].Params()
+	if !closingEpoch(registry, road).IsPresent() || nextParams == nil {
+		return fallback, nil
+	}
+	got, err := nextParams()
+	if err != nil {
+		return nil, fmt.Errorf("read autobahn's params at road %d: %w", road, err)
+	}
+	return got.Or(fallback), nil
+}
+
+// autobahnEpochParams returns the autobahn params stored in state, or None when not yet written.
+func autobahnEpochParams(state chainparams.StorageReader) (utils.Option[*atypes.EpochParams], error) {
+	if !chainparams.HasAutobahn(state) {
+		return utils.None[*atypes.EpochParams](), nil
+	}
+	ep, err := chainparams.ReadAutobahn(state).ToEpochParams()
+	if err != nil {
+		return utils.None[*atypes.EpochParams](), err
+	}
+	return utils.Some(ep), nil
 }
 
 // stakingWeights returns the voting weight of each member of the bonded set staking snapshotted

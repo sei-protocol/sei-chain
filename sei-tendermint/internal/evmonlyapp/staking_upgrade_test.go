@@ -54,7 +54,7 @@ func openStakingStartTestNode(t *testing.T, home string, configured abevm.Commit
 	params.VotingPeriod = uint64(4 * time.Second)
 	params.ExpeditedVotingPeriod = uint64(2 * time.Second)
 	applied := slices.DeleteFunc(upgradenames.Giga(), func(name string) bool { return name == stakingStartUpgrade })
-	registry := newGovRegistry(params, 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: applied}, genesis, handlers)
+	registry := newGovRegistry(params, 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: applied}, genesis, nil, handlers)
 	storage := openEVMOnlyTestStorageAt(t, home)
 	app, err := NewEVMOnlyApplication(
 		evmOnlyTestChainID,
