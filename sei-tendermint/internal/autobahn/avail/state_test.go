@@ -1514,16 +1514,15 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	appProposal := types.NewAppProposal(other, qc.View(), types.GenAppHash(rng))
 	// Each signature is forged, so only a chain ID check that runs before the signature check
 	// returns ErrWrongChainID.
-	sig := utils.OrPanic1(types.SignatureForTesting(signer.Public(), make([]byte, 64)))
 	for name, push := range map[string]func() error{
 		"LaneProposal": func() error {
-			return state.PushBlock(ctx, types.SignedForTesting(types.NewLaneProposal(block), sig))
+			return state.PushBlock(ctx, types.ForgedForTesting(signer.Sign(types.NewLaneProposal(block))))
 		},
 		"LaneVote": func() error {
-			return state.PushVote(ctx, types.SignedForTesting(types.NewLaneVote(ep.EpochIndex(), block.Header()), sig))
+			return state.PushVote(ctx, types.ForgedForTesting(signer.Sign(types.NewLaneVote(ep.EpochIndex(), block.Header()))))
 		},
 		"AppVote": func() error {
-			return state.PushAppVote(ctx, types.SignedForTesting(types.NewAppVote(appProposal), sig))
+			return state.PushAppVote(ctx, types.ForgedForTesting(signer.Sign(types.NewAppVote(appProposal))))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

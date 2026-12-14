@@ -210,6 +210,11 @@ func SignedForTesting[T Msg](msg T, sig *Signature) *Signed[T] {
 	return newSigned(msg, sig)
 }
 
+// ForgedForTesting returns s with a signature under the same key that does not verify.
+func ForgedForTesting[T Msg](s *Signed[T]) *Signed[T] {
+	return newSigned(s.Msg(), utils.OrPanic1(SignatureForTesting(s.Key(), make([]byte, 64))))
+}
+
 // NewLaneBlockForTesting builds a LaneBlock with an injected payload hash instead of computing
 // payload.Hash(). FOR TESTS/BENCHMARKS ONLY: the header's payloadHash need not match the
 // payload, so LaneBlock.Verify will fail. This skips a full marshal + SHA-256 of the payload.
