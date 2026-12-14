@@ -326,6 +326,7 @@ type gigaBlockCache struct {
 	blockCtx    vm.BlockContext
 	chainConfig *ethparams.ChainConfig
 	baseFee     *big.Int
+	bench       *benchTxTrace // measurement-only timing hook (debug_benchTx); nil in block execution
 }
 
 func newGigaBlockCache(ctx sdk.Context, keeper *gigaevmkeeper.Keeper) (*gigaBlockCache, error) {
@@ -391,6 +392,7 @@ type App struct {
 	optimisticProcessingInfoMutex sync.RWMutex
 
 	txDecoder         sdk.TxDecoder
+	benchTxMu         sync.Mutex // debug_benchTx runs one request at a time
 	AnteHandler       sdk.AnteHandler
 	TracerAnteHandler sdk.AnteHandler
 
@@ -1842,6 +1844,10 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 	if ethTx == nil {
 		return nil, fmt.Errorf("failed to convert to eth transaction")
 	}
+	bench := cache.bench // measurement-only marks (debug_benchTx); nil in block execution
+	if bench != nil {
+		bench.mark("decode")
+	}
 
 	chainID := cache.chainID
 
@@ -1853,18 +1859,30 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 			Log:  fmt.Sprintf("failed to recover sender from signature: %v", recoverErr),
 		}, nil
 	}
+	if bench != nil {
+		bench.mark("recover")
+	}
 
 	// Prepare context for EVM transaction (set infinite gas meter like original flow)
 	ctx = ctx.WithGasMeter(sdk.NewInfiniteGasMeterWithMultiplier(ctx))
 
 	_, isAssociated := app.GigaEvmKeeper.GetEVMAddress(ctx, seiAddr)
+	if bench != nil {
+		bench.mark("assoc")
+	}
 
 	// Create state DB before validation so balance checks use DBImpl hooks.
 	stateDB := gigaevmstate.NewDBImpl(ctx, &app.GigaEvmKeeper, false)
 	defer stateDB.Cleanup()
+	if bench != nil {
+		bench.mark("statedb")
+	}
 
 	// Run validation checks (fee/nonce/balance - stateless checks done earlier)
 	validation := app.validateGigaEVMTx(ctx, stateDB, ethTx, sender, seiAddr, isAssociated)
+	if bench != nil {
+		bench.mark("validate")
+	}
 
 	if validation.err != nil {
 		// v2 rejects fee/nonce/balance failures in its ante chain, whose
@@ -1899,6 +1917,9 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 	}
 	gasFee := new(big.Int).Mul(new(big.Int).SetUint64(ethTx.Gas()), effectiveGasPrice)
 	stateDB.SubBalance(sender, uint256.MustFromBig(gasFee), tracing.BalanceDecreaseGasBuy)
+	if bench != nil {
+		bench.mark("feebuy")
+	}
 
 	// Get gas pool (mutated per tx, cannot be cached)
 	gp := app.GigaEvmKeeper.GetGasPool()
@@ -1908,10 +1929,24 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 	cfg := cache.chainConfig
 
 	// Create Giga executor VM
-	gigaExecutor := gigaexecutor.NewGethExecutor(blockCtx, stateDB, cfg, vm.Config{}, gigaprecompiles.AllCustomPrecompilesFailFast)
+	var execDB vm.StateDB = stateDB
+	vmCfg := vm.Config{}
+	if bench != nil {
+		if bench.wrap {
+			execDB = &benchTxStateDB{StateDB: stateDB, b: bench}
+		}
+		vmCfg = bench.vmConfig
+	}
+	gigaExecutor := gigaexecutor.NewGethExecutor(blockCtx, execDB, cfg, vmCfg, gigaprecompiles.AllCustomPrecompilesFailFast)
+	if bench != nil {
+		bench.mark("newevm")
+	}
 
 	// Execute with feeAlreadyCharged=true — matching V2's msg_server behavior
 	execResult, execErr := gigaExecutor.ExecuteTransactionFeeCharged(ethTx, sender, cache.baseFee, &gp)
+	if bench != nil {
+		bench.mark("execute_return")
+	}
 
 	// Self-destruct requires iterating the store, unsupported by giga. Fallback to v2.
 	if stateDB.AnySelfDestructed() {
@@ -1942,6 +1977,9 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 			Code: 1,
 			Log:  fmt.Sprintf("failed to finalize state: %v", ferr),
 		}, nil
+	}
+	if bench != nil {
+		bench.mark("finalize")
 	}
 
 	// Write receipt
@@ -1974,11 +2012,17 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 			Log:  fmt.Sprintf("failed to write receipt: %v", rerr),
 		}, nil
 	}
+	if bench != nil {
+		bench.mark("receipt")
+	}
 
 	// Append deferred info for EndBlock processing
 	bloom := ethtypes.Bloom{}
 	bloom.SetBytes(receipt.LogsBloom)
 	app.EvmKeeper.AppendToEvmTxDeferredInfo(ctx, bloom, ethTx.Hash(), surplus)
+	if bench != nil {
+		bench.mark("deferred")
+	}
 
 	// Determine result code based on VM error
 	code := uint32(0)
@@ -2025,6 +2069,9 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 		}, nil
 	}
 
+	if bench != nil {
+		bench.mark("result")
+	}
 	return &abci.ExecTxResult{
 		Code:      code,
 		Data:      txMsgDataBytes,
@@ -2557,6 +2604,9 @@ func (app *App) RegisterLocalServices(node client.LocalClient, txConfig client.T
 	// Autobahn serves the node's EVM-only JSON-RPC. Cosmos evmrpc would bind
 	// the same 8545 once Initialized fires (mock-app forwards InitChain).
 	if app.evmRPCConfig.HTTPEnabled && !app.autobahnEnabled {
+		if app.evmRPCConfig.EnableBenchAPI {
+			evmrpc.BenchTxRunner = app.BenchDeliverEVMTx // measurement-only delivery-path timing (debug_benchTx)
+		}
 		evmHTTPServer, err := evmrpc.NewEVMHTTPServer(app.evmRPCConfig, node, &app.EvmKeeper, app.BeginBlockKeepers, app.BaseApp, app.TracerAnteHandler, app.RPCContextProvider, app.RPCContextProviderWithoutConsensusParams, txConfigProvider, DefaultNodeHome, app.GetStateStore(), app.autobahnEnabled, headNotifier, traceCtxProvider)
 		if err != nil {
 			panic(err)
