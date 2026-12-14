@@ -8,6 +8,7 @@ import (
 
 	seiversion "github.com/sei-protocol/sei-chain/sei-cosmos/version"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -571,8 +572,7 @@ func (c ArchiveConfig) ClickHouseConfig() *clickhouse.Config {
 	}
 }
 
-// DataLakeConfig is the [giga.data_lake] sub-table: which data lake stores this node writes, and the bucket
-// they are kept in.
+// DataLakeConfig is the [giga.data_lake] sub-table: which data lake stores this node writes, and how.
 type DataLakeConfig struct {
 	// Enabled writes each data lake store whose switch is set. When it is not set, no data lake store is written.
 	// A validator refuses to start with it set.
@@ -585,24 +585,33 @@ type DataLakeConfig struct {
 	StoreAppQCs bool `mapstructure:"store_app_qcs"`
 	// StoreStateChanges writes the state changes of each block the node commits.
 	StoreStateChanges bool `mapstructure:"store_state_changes"`
+	// StoreAppHashes writes the app hash data of each block the node stores in its app hash vault.
+	StoreAppHashes bool `mapstructure:"store_app_hashes"`
+	// StateChangesMaxValueBytes is the largest value, in bytes, the state changes data lake store writes or reads.
+	// 0 disables the limit.
+	StateChangesMaxValueBytes uint64 `mapstructure:"state_changes_max_value_bytes"`
 }
 
 // The [giga.data_lake] keys.
 const (
-	FlagDataLakeEnabled           = "giga.data_lake.enabled"
-	FlagDataLakeBucketURL         = "giga.data_lake.bucket_url"
-	FlagDataLakeStoreBlocks       = "giga.data_lake.store_blocks"
-	FlagDataLakeStoreAppQCs       = "giga.data_lake.store_app_qcs"
-	FlagDataLakeStoreStateChanges = "giga.data_lake.store_state_changes"
+	FlagDataLakeEnabled                   = "giga.data_lake.enabled"
+	FlagDataLakeBucketURL                 = "giga.data_lake.bucket_url"
+	FlagDataLakeStoreBlocks               = "giga.data_lake.store_blocks"
+	FlagDataLakeStoreAppQCs               = "giga.data_lake.store_app_qcs"
+	FlagDataLakeStoreStateChanges         = "giga.data_lake.store_state_changes"
+	FlagDataLakeStoreAppHashes            = "giga.data_lake.store_app_hashes"
+	FlagDataLakeStateChangesMaxValueBytes = "giga.data_lake.state_changes_max_value_bytes"
 )
 
 // defaultDataLakeConfig returns the [giga.data_lake] defaults.
 func defaultDataLakeConfig() DataLakeConfig {
 	return DataLakeConfig{
-		Enabled:           false,
-		StoreBlocks:       true,
-		StoreAppQCs:       true,
-		StoreStateChanges: false,
+		Enabled:                   false,
+		StoreBlocks:               true,
+		StoreAppQCs:               true,
+		StoreStateChanges:         false,
+		StoreAppHashes:            false,
+		StateChangesMaxValueBytes: datalake.DefaultGigaDataLakeConfig().StateChangeConfig.MaxValueSize,
 	}
 }
 
@@ -632,6 +641,16 @@ func (c *DataLakeConfig) read(opts AppOptions) error {
 	if v := opts.Get(FlagDataLakeStoreStateChanges); v != nil {
 		if c.StoreStateChanges, err = cast.ToBoolE(v); err != nil {
 			return fmt.Errorf("%s: %w", FlagDataLakeStoreStateChanges, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeStoreAppHashes); v != nil {
+		if c.StoreAppHashes, err = cast.ToBoolE(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagDataLakeStoreAppHashes, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeStateChangesMaxValueBytes); v != nil {
+		if c.StateChangesMaxValueBytes, err = cast.ToUint64E(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagDataLakeStateChangesMaxValueBytes, err)
 		}
 	}
 	return nil
@@ -671,9 +690,19 @@ store_app_qcs = {{ .Giga.DataLake.StoreAppQCs }}
 # number and stored as the block's serialized mutations, in the state_changes/ directory of the
 # bucket.
 store_state_changes = {{ .Giga.DataLake.StoreStateChanges }}
+
+# store_app_hashes writes the app hash data of every block the node stores in its app hash vault,
+# keyed by block number and stored as the canonical serialization of the block's app hash data, in
+# the app_hashes/ directory of the bucket.
+store_app_hashes = {{ .Giga.DataLake.StoreAppHashes }}
+
+# state_changes_max_value_bytes caps the size, in bytes, of the serialized state changes of one block.
+# The node stops at a block whose state changes exceed it. 0 disables the limit.
+state_changes_max_value_bytes = {{ .Giga.DataLake.StateChangesMaxValueBytes }}
 `
 
 // GigaDataLakeConfig returns the config of the data lake stores these settings enable.
-func (c DataLakeConfig) GigaDataLakeConfig() seidbconfig.GigaDataLakeConfig {
-	return seidbconfig.NewGigaDataLakeConfig(c.Enabled, c.BucketURL, c.StoreBlocks, c.StoreAppQCs, c.StoreStateChanges)
+func (c DataLakeConfig) GigaDataLakeConfig() datalake.GigaDataLakeConfig {
+	return datalake.NewGigaDataLakeConfig(c.Enabled, c.BucketURL, c.StoreBlocks, c.StoreAppQCs, c.StoreStateChanges,
+		c.StoreAppHashes, c.StateChangesMaxValueBytes)
 }

@@ -185,6 +185,7 @@ func (app *App) RegisterUpgradeHandlers() {
 					app.UpgradeKeeper.DeleteModuleVersion(ctx, name)
 				}
 				app.EvmKeeper.ActivateEVMForks(ctx)
+				app.EvmKeeper.DeleteCWPointers(ctx)
 				return newVM, nil
 			}
 

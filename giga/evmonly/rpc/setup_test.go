@@ -8,12 +8,14 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -76,6 +78,79 @@ type testBackend struct {
 	blockContext  func(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error)
 	stateAt       func(context.Context, int64) (vm.SeiStateDB, func(), error)
 	stateBeforeTx func(context.Context, abevm.BlockRef, []abevm.RawTx) (vm.SeiStateDB, func(), error)
+
+	// store serves the receipt and log methods Backend requires; nil answers as an unconfigured
+	// receipt store would.
+	store receiptdb.GigaReceiptStore
+}
+
+// receiptContext returns ctx as the receipt store reads it.
+func receiptContext(ctx context.Context) sdk.Context {
+	return sdk.Context{}.WithContext(ctx)
+}
+
+// withStore sets backend's store and returns backend, for a one-line API construction.
+func withStore(backend *testBackend, store receiptdb.GigaReceiptStore) *testBackend {
+	backend.store = store
+	return backend
+}
+
+func (b *testBackend) GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
+	if b.store == nil {
+		return nil, receiptdb.ErrNotConfigured
+	}
+	return b.store.GetReceipt(receiptContext(ctx), txHash)
+}
+
+func (b *testBackend) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+	if b.store == nil {
+		return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrNotConfigured
+	}
+	return b.store.GetBlockReceipts(blockNumber)
+}
+
+func (b *testBackend) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
+	if b.store == nil {
+		return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
+	}
+	return b.store.GetBlockStats(receiptContext(ctx), blockNumber)
+}
+
+// LatestReceiptVersion answers -1 when store is unset, so a store-less backend always resolves
+// as having nothing indexed.
+func (b *testBackend) LatestReceiptVersion() int64 {
+	if b.store == nil {
+		return -1
+	}
+	return b.store.LatestVersion()
+}
+
+func (b *testBackend) EarliestReceiptVersion() int64 {
+	if b.store == nil {
+		return 0
+	}
+	return b.store.EarliestVersion()
+}
+
+func (b *testBackend) ReceiptHead() utils.AtomicRecv[int64] {
+	if b.store == nil {
+		send := utils.NewAtomicSend(int64(-1))
+		return send.Subscribe()
+	}
+	return b.store.Head()
+}
+
+func (b *testBackend) FilterLogs(
+	ctx context.Context,
+	fromBlock uint64,
+	toBlock uint64,
+	crit filters.FilterCriteria,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	if b.store == nil {
+		return nil, receiptdb.ErrNotConfigured
+	}
+	return b.store.FilterLogs(receiptContext(ctx), fromBlock, toBlock, crit, budget)
 }
 
 func (b *testBackend) EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {

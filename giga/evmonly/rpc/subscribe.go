@@ -9,13 +9,10 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
-
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 )
 
 type subscribeAPI struct {
 	backend Backend
-	store   receiptdb.GigaReceiptStore
 	logs    *filterAPI
 	limits  *subscriptionLimiter
 }
@@ -89,7 +86,7 @@ func (api *subscribeAPI) streamLogs(
 	}()
 	ctx, cancel := subscriptionContext(ctx, rpcSub.Err())
 	defer cancel()
-	head := api.store.Head()
+	head := api.backend.ReceiptHead()
 	for {
 		if _, err := head.Wait(ctx, func(latest int64) bool { return latest >= 0 && uint64(latest) >= cursor }); err != nil {
 			return
@@ -164,7 +161,7 @@ func (api *subscribeAPI) NewHeads(ctx context.Context) (*ethrpc.Subscription, er
 	}()
 	// The cursor is taken before the stream goroutine starts so a block committed
 	// in between is not skipped.
-	last := max(api.store.Head().Load(), firstBlockHeight(api.backend)-1)
+	last := max(api.backend.ReceiptHead().Load(), firstBlockHeight(api.backend)-1)
 	// The request ctx is canceled as soon as eth_subscribe returns; the stream
 	// lives until rpcSub.Err() closes instead.
 	go func() {
@@ -210,9 +207,9 @@ func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	gasUsed, logsBloom, err := blockTotals(ctx, api.store, block)
+	gasUsed, logsBloom, err := blockTotals(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	return encodeHeader(ctx, api.backend, api.store, block, gasUsed, logsBloom)
+	return encodeHeader(ctx, api.backend, block, gasUsed, logsBloom)
 }

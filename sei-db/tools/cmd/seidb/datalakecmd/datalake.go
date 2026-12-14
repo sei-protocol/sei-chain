@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
+
 	"github.com/spf13/cobra"
 
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/lakeops"
@@ -107,7 +109,8 @@ func bucketConfig(cmd *cobra.Command, bucketURL string) (cdkdatalake.DataLakeCon
 		return cdkdatalake.DataLakeConfig{}, fmt.Errorf(
 			"--%s must be at least 1, got %d", parallelismFlag, parallelism)
 	}
-	config := cdkdatalake.DefaultDataLakeConfig()
+	// The blocks store's defaults, since one config serves every store and blocks are the largest values.
+	config := blocklake.DefaultBlocksDataLakeConfig()
 	config.BucketURL = bucketURL
 	config.ReaderCount = parallelism
 	config.WriterCount = parallelism

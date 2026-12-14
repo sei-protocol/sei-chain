@@ -11,6 +11,7 @@ import (
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -32,15 +33,18 @@ type GovUpgrades struct {
 // NewGovRegistry returns a registry running gov; the params precompile; the
 // upgrade precompile, with a handler for every upgrade name this build ships;
 // and staking, when stakingGenesis is set. Gov weighs votes by electorate, or,
-// with staking, by staking's bonded set once staking has bonded one. The first
-// block writes params, startingProposalID, evmOnlyGenesisEVMParams,
-// upgrades.Applied and stakingGenesis. Until then gov and params refuse calls,
-// and staking refuses to stage operations.
-func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis]) precompiles.Registry {
-	return newGovRegistry(params, startingProposalID, electorate, upgrades, stakingGenesis, upgradeHandlers())
+// with staking, by staking's bonded set once staking has bonded one. The
+// chain's first block writes params, startingProposalID,
+// evmOnlyGenesisEVMParams, autobahnGenesis when set, upgrades.Applied and
+// stakingGenesis, and gov and
+// params refuse calls until it does. On a chain that began without staking,
+// the block that applies stakingStartUpgrade writes stakingGenesis. Staking
+// refuses to stage operations until stakingGenesis is written.
+func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], autobahnGenesis *atypes.EpochParams) precompiles.Registry {
+	return newGovRegistry(params, startingProposalID, electorate, upgrades, stakingGenesis, autobahnGenesis, upgradeHandlers())
 }
 
-func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], handlers map[string]upgrade.Handler) precompiles.Registry {
+func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], autobahnGenesis *atypes.EpochParams, handlers map[string]upgrade.Handler) precompiles.Registry {
 	stakingGenesisState, staked := stakingGenesis.Get()
 	govContract := gov.Precompile{Electorate: electorate}
 	if staked {
@@ -52,16 +56,19 @@ func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov
 			params:             params,
 			startingProposalID: startingProposalID,
 			appliedUpgrades:    slices.Clone(upgrades.Applied),
+			autobahnGenesis:    autobahnGenesis,
 		},
 		chainparams.Address: paramsPrecompile{},
-		upgrade.Address:     upgrade.Precompile{Handlers: handlers, SkipHeights: slices.Clone(upgrades.SkipHeights)},
 	}
 	if staked {
-		contracts[staking.Address] = stakingPrecompile{
+		stakingContract := stakingPrecompile{
 			Precompile: staking.Precompile{Hooks: govStakingHooks{gov: govContract}},
 			genesis:    stakingGenesisState,
 		}
+		contracts[staking.Address] = stakingContract
+		handlers = withStakingStart(handlers, stakingContract)
 	}
+	contracts[upgrade.Address] = upgrade.Precompile{Handlers: handlers, SkipHeights: slices.Clone(upgrades.SkipHeights)}
 	return precompiles.NewStaticRegistry(contracts, registered(contracts, endBlockOrder)...).
 		WithBeginBlockers(registered(contracts, beginBlockOrder)...)
 }
@@ -97,6 +104,7 @@ type govPrecompile struct {
 	params             gov.Params
 	startingProposalID uint64
 	appliedUpgrades    []string
+	autobahnGenesis    *atypes.EpochParams
 }
 
 func (g govPrecompile) Run(ctx *precompiles.Context, input []byte) ([]byte, error) {
@@ -112,6 +120,11 @@ func (g govPrecompile) EndBlock(block precompiles.BlockContext, state precompile
 			if err := write(state, block.Number); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if !chainparams.HasAutobahn(state) {
+		if err := g.writeAutobahnGenesis(state, block.Number); err != nil {
+			return nil, err
 		}
 	}
 	return g.Precompile.EndBlock(block, state)
@@ -145,6 +158,14 @@ func writeEVMGenesis(state precompiles.State, _ uint64) error {
 	return chainparams.WriteEVM(state, evmOnlyGenesisEVMParams)
 }
 
+// writeAutobahnGenesis writes g.autobahnGenesis as the autobahn params, when set.
+func (g govPrecompile) writeAutobahnGenesis(state precompiles.State, _ uint64) error {
+	if g.autobahnGenesis == nil {
+		return nil
+	}
+	return chainparams.WriteAutobahn(state, chainparams.AutobahnFromEpochParams(g.autobahnGenesis))
+}
+
 // writeUpgradeGenesis records the upgrades the chain starts past as applied
 // at height.
 func (g govPrecompile) writeUpgradeGenesis(state precompiles.State, height uint64) error {
@@ -152,7 +173,7 @@ func (g govPrecompile) writeUpgradeGenesis(state precompiles.State, height uint6
 }
 
 // stakingPrecompile is staking with the genesis it writes at the chain's first
-// BeginBlock.
+// BeginBlock, or in the block that applies stakingStartUpgrade.
 type stakingPrecompile struct {
 	staking.Precompile
 	genesis staking.Genesis
@@ -171,6 +192,17 @@ func (p stakingPrecompile) BeginBlock(block precompiles.BlockContext, state prec
 		return nil, nil
 	}
 	return nil, p.WriteGenesis(block, state, p.genesis)
+}
+
+// startAtUpgrade writes genesis at the start of block, which applies
+// stakingStartUpgrade, unless staking already has params.
+func (p stakingPrecompile) startAtUpgrade(block precompiles.BlockContext, state precompiles.State) error {
+	// A chain that began with staking wrote its genesis at its first block, and
+	// writing it again would fail the block.
+	if staking.HasParams(state) {
+		return nil
+	}
+	return p.WriteGenesis(block, state, p.genesis)
 }
 
 // paramsPrecompile is the params precompile, refusing calls until the first

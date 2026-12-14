@@ -320,7 +320,7 @@ func (app *MockApp) commitEmptyBlock(ctx context.Context, height int64) error {
 		}
 		var err error
 		// A mock block runs no staking, so each closing road derives the configured validators.
-		misc, err = app.epochRegistry.Changes(road, func() (map[atypes.PublicKey]uint64, error) { return nil, nil })
+		misc, err = app.epochRegistry.Changes(road, func() (map[atypes.PublicKey]uint64, error) { return nil, nil }, nil)
 		if err != nil {
 			return err
 		}

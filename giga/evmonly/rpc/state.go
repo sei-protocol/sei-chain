@@ -12,8 +12,7 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
 
-	"github.com/sei-protocol/sei-chain/evmrpc"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -28,12 +27,11 @@ var (
 
 type stateAPI struct {
 	backend Backend
-	store   receiptdb.GigaReceiptStore
 }
 
 // GetBalance returns the address balance in the committed EVM state after block.
 func (api *stateAPI) GetBalance(ctx context.Context, address common.Address, block ethrpc.BlockNumberOrHash) (*hexutil.Big, error) {
-	height, latest, err := stateHeight(ctx, api.backend, api.store, block)
+	height, latest, err := stateHeight(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +50,7 @@ func (api *stateAPI) GetBalance(ctx context.Context, address common.Address, blo
 // GetCode returns the contract code at address in the committed EVM state after
 // block. An account without code yields empty bytes, encoded as "0x".
 func (api *stateAPI) GetCode(ctx context.Context, address common.Address, block ethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
-	height, latest, err := stateHeight(ctx, api.backend, api.store, block)
+	height, latest, err := stateHeight(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +84,7 @@ func readState[T any](ctx context.Context, read func() (T, error)) (T, error) {
 // stateHeight returns the block a state query reads: the latest committed state for a head tag,
 // or else the block a number or hash names, with earliest and 0x0 naming the earliest block store
 // retains and requireCanonical ignored.
-func stateHeight(ctx context.Context, backend Backend, store receiptdb.GigaReceiptStore, block ethrpc.BlockNumberOrHash) (height int64, latest bool, err error) {
+func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberOrHash) (height int64, latest bool, err error) {
 	if hash, ok := block.Hash(); ok {
 		if height, err = blockHeightByHash(ctx, backend, hash); err != nil {
 			return 0, false, err
@@ -94,7 +92,7 @@ func stateHeight(ctx context.Context, backend Backend, store receiptdb.GigaRecei
 	} else {
 		number, ok := block.Number()
 		if !ok {
-			return 0, false, errBlockNotSpecified
+			return 0, false, rpcerr.InvalidParams(errBlockNotSpecified)
 		}
 		kind, err := classifyBlockNumber(number)
 		if err != nil {
@@ -104,14 +102,14 @@ func stateHeight(ctx context.Context, backend Backend, store receiptdb.GigaRecei
 		case headBlock:
 			return 0, true, nil
 		case earliestBlock:
-			height = earliestRetainedHeight(backend, store)
+			height = earliestRetainedHeight(backend)
 		case heightBlock:
 			height = number.Int64()
 		}
 	}
 	head := committedHead(ctx, backend)
 	if height > head {
-		return 0, false, fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, height, head)
+		return 0, false, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, height, head))
 	}
 	return height, false, nil
 }
@@ -124,7 +122,7 @@ func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (
 	}
 	value, ok := block.Get()
 	if !ok {
-		return 0, fmt.Errorf("%w: %s", errBlockNotFound, hash)
+		return 0, rpcerr.ResourceNotFound(fmt.Errorf("%w: %s", errBlockNotFound, hash))
 	}
 	height, ok := utils.SafeCast[int64](value.Height)
 	if !ok {
@@ -136,13 +134,13 @@ func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (
 // GetStorageAt returns the 32-byte value at hexKey in address's storage in the
 // committed EVM state after block. An unset slot yields 32 zero bytes.
 func (api *stateAPI) GetStorageAt(ctx context.Context, address common.Address, hexKey string, block ethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
-	height, latest, err := stateHeight(ctx, api.backend, api.store, block)
+	height, latest, err := stateHeight(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
 	key, err := decodeStorageKey(hexKey)
 	if err != nil {
-		return nil, fmt.Errorf("unable to decode storage key: %w", err)
+		return nil, rpcerr.InvalidParams(fmt.Errorf("unable to decode storage key: %w", err))
 	}
 	value, err := readState(ctx, func() (common.Hash, error) {
 		if latest {
@@ -158,7 +156,7 @@ func (api *stateAPI) GetStorageAt(ctx context.Context, address common.Address, h
 
 // GetProof implements eth_getProof, matching v2: Sei serves no state proofs.
 func (*stateAPI) GetProof(context.Context, common.Address, []string, ethrpc.BlockNumberOrHash) (any, error) {
-	return nil, &evmrpc.ErrEVMNotSupported{Msg: "eth_getProof is not supported yet; please reach out to the Sei Labs if you need this endpoint"}
+	return nil, rpcerr.MethodNotSupported(errors.New("eth_getProof is not supported yet; please reach out to the Sei Labs if you need this endpoint"))
 }
 
 // decodeStorageKey decodes a hex storage slot of at most 32 bytes, with or
