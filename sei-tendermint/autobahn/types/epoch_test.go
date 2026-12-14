@@ -232,10 +232,3 @@ func TestAdvanceRejectsRoadOverflow(t *testing.T) {
 	_, err = registry.Advance(math.MaxUint64-4, weights, params)
 	require.ErrorContains(t, err, "overflow RoadHeight")
 }
-
-func TestEpochParamsBuilderRejectsEpochLengthAboveMax(t *testing.T) {
-	builder := DefaultEpochParams().ToBuilder()
-	builder.EpochLength = MaxEpochLength + 1
-	_, err := builder.Build()
-	require.ErrorContains(t, err, "epoch_length must be in")
-}

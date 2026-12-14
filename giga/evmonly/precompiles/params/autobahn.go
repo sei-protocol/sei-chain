@@ -2,6 +2,7 @@ package params
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"time"
@@ -154,8 +155,15 @@ func (a Autobahn) values() values {
 	}
 }
 
-// Validate checks that a builds a valid *atypes.EpochParams.
+// MaxAutobahnEpochLength is the maximum epoch_length governance may set.
+const MaxAutobahnEpochLength uint64 = 1_080_000
+
+// Validate checks that a builds a valid *atypes.EpochParams within the
+// contract's governance bounds.
 func (a Autobahn) Validate() error {
+	if a.EpochLength > MaxAutobahnEpochLength {
+		return fmt.Errorf("epoch_length %d exceeds max %d", a.EpochLength, MaxAutobahnEpochLength)
+	}
 	_, err := a.ToEpochParams()
 	return err
 }

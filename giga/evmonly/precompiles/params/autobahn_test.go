@@ -45,7 +45,7 @@ func TestWriteAutobahnRefusesOnceWritten(t *testing.T) {
 func TestWriteAutobahnRejectsInvalidParamsAndWritesNothing(t *testing.T) {
 	cases := map[string]func(a *Autobahn){
 		"epoch_length zero":        func(a *Autobahn) { a.EpochLength = 0 },
-		"epoch_length over max":    func(a *Autobahn) { a.EpochLength = uint64(atypes.MaxEpochLength) + 1 },
+		"epoch_length over max":    func(a *Autobahn) { a.EpochLength = MaxAutobahnEpochLength + 1 },
 		"view_timeout zero":        func(a *Autobahn) { a.ViewTimeout = 0 },
 		"road_interval zero":       func(a *Autobahn) { a.RoadInterval = 0 },
 		"road_interval >= view":    func(a *Autobahn) { a.RoadInterval = a.ViewTimeout },
