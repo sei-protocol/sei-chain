@@ -212,7 +212,7 @@ func SignedForTesting[T Msg](msg T, sig *Signature) *Signed[T] {
 
 // NewLaneBlockForTesting builds a LaneBlock with an injected payload hash instead of computing
 // payload.Hash(). FOR TESTS/BENCHMARKS ONLY: the header's payloadHash need not match the
-// payload, so LaneProposal.Verify will fail. This skips a full marshal + SHA-256 of the payload.
+// payload, so LaneBlock.Verify will fail. This skips a full marshal + SHA-256 of the payload.
 func NewLaneBlockForTesting(
 	lane LaneID,
 	height LaneHeight,

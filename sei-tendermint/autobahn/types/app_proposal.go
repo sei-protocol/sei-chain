@@ -40,11 +40,8 @@ func (m *AppProposal) AppHash() AppHash { return m.appHash }
 // EpochIndex returns the epoch this proposal belongs to.
 func (m *AppProposal) EpochIndex() EpochIndex { return m.epochIndex }
 
-// Verify verifies that the AppProposal is consistent with the CommitQC.
+// Verify checks that the AppProposal is for the height and epoch of qc.
 func (m *AppProposal) Verify(qc *CommitQC) error {
-	if err := m.chainID.Verify(qc.Header().chainID); err != nil {
-		return fmt.Errorf("chain_id: %w", err)
-	}
 	if got, want := m.Height(), qc.Height(); got != want {
 		return fmt.Errorf("Height() = %v, want %v", got, want)
 	}
@@ -52,6 +49,14 @@ func (m *AppProposal) Verify(qc *CommitQC) error {
 		return fmt.Errorf("epoch_index = %d, want %d", got, want)
 	}
 
+	return nil
+}
+
+// VerifyChainID checks the chain ID of the AppProposal against the committee c.
+func (m *AppProposal) VerifyChainID(c *Committee) error {
+	if err := m.chainID.Verify(c.ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
 	return nil
 }
 

@@ -22,6 +22,14 @@ func NewAppVote(proposal *AppProposal) *AppVote {
 // Proposal returns the state proposal.
 func (m *AppVote) Proposal() *AppProposal { return m.proposal }
 
+// Verify checks the vote against the committee of ep and against qc, the CommitQC of its height.
+func (m *AppVote) Verify(ep *Epoch, qc *CommitQC) error {
+	if err := m.proposal.VerifyChainID(ep.Committee()); err != nil {
+		return err
+	}
+	return m.proposal.Verify(qc)
+}
+
 // AppVoteConv is the protobuf converter for AppVote.
 var AppVoteConv = protoutils.Conv[*AppVote, *pb.AppProposal]{
 	Encode: func(m *AppVote) *pb.AppProposal {

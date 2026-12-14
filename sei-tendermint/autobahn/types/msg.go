@@ -16,11 +16,6 @@ import (
 var autobahnTag = utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
 
 // Msg is a message signable by a validator key.
-//
-// A receiver checks a signed message cheapest first. It runs the checks that need no signature
-// before Signed.VerifySig. The Verify method of a message checks its chain ID against the
-// committee. A Challenge and a ValidatorAddrAnnouncement have no committee, so their receiver checks
-// the chain ID against the local one. Signature checks run outside any lock where possible.
 type Msg interface{ asMsg() *pb.Msg }
 
 func (m ValidatorAddrAnnouncement) asMsg() *pb.Msg {
@@ -201,7 +196,8 @@ func (m *Signed[T]) Hash() Hash[T] { return m.hashed.hash }
 // Key returns the key whish signed the message.
 func (m *Signed[T]) Key() PublicKey { return m.sig.key }
 
-// VerifySig verifies the cryptographic signature.
+// VerifySig verifies the cryptographic signature only. It checks no field of the message, the chain
+// ID included.
 func (m *Signed[T]) VerifySig() error {
 	return m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig)
 }

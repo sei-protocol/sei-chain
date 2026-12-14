@@ -276,6 +276,19 @@ func TestRecoveryRejectsAnAppQCOfAnotherChain(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrWrongChainID{Got: other, Want: types.TestChainID})
 }
 
+func TestRecoveryRejectsAnAppProposalOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	other := types.OtherTestChainID
+	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
+	store := newTestStore(t)
+	writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
+	require.NoError(t, store.WriteAppProposal(types.NewAppProposal(other, qc.QC().View(), types.GenAppHash(rng))))
+	require.NoError(t, store.Flush())
+	_, err := NewState(&Config{App: abevm.TestEpochApp(registry)}, store)
+	require.ErrorIs(t, err, types.ErrWrongChainID{Got: other, Want: types.TestChainID})
+}
+
 func TestRecoveryAfterPruneNoGC(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)

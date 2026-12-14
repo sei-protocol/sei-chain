@@ -242,11 +242,25 @@ func TestTimeoutQCWithAVoteOfAnotherChainIsRejected(t *testing.T) {
 	require.ErrorIs(t, qc.Verify(ep, utils.None[*CommitQC]()), ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
 }
 
-func TestAppProposalOfAnotherChainThanItsCommitQCIsRejected(t *testing.T) {
+func TestMsgVerifyRejectsAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
+	view := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First}
 	qc := CommitQCAt(ep, keys)
-	require.NoError(t, NewAppProposal(TestChainID, qc.View(), GenAppHash(rng)).Verify(qc))
-	err := NewAppProposal(OtherTestChainID, qc.View(), GenAppHash(rng)).Verify(qc)
-	require.ErrorIs(t, err, ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
+	lane := ep.Committee().Lanes().At(0)
+	laneProposal := NewLaneProposal(NewLaneBlock(TestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)))
+	proposal := ProposalAt(ep, view)
+	appVote := NewAppVote(NewAppProposal(TestChainID, qc.View(), GenAppHash(rng)))
+	// other is ep with a committee of another chain.
+	other := TestEpochOnChain(ep, OtherTestChainID)
+	for name, verify := range map[string]func(ep *Epoch) error{
+		"LaneProposal": func(ep *Epoch) error { return laneProposal.Verify(ep) },
+		"Proposal":     func(ep *Epoch) error { return proposal.Verify(ep, utils.None[*CommitQC]()) },
+		"AppVote":      func(ep *Epoch) error { return appVote.Verify(ep, qc) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, verify(ep))
+			require.ErrorIs(t, verify(other), ErrWrongChainID{Got: TestChainID, Want: OtherTestChainID})
+		})
+	}
 }

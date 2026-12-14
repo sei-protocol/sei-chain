@@ -136,6 +136,11 @@ func (m *Proposal) View() View { return m.header.view(m.viewNumber) }
 // Header returns the road block header.
 func (m *Proposal) Header() *RoadBlockHeader { return m.header }
 
+// Verify checks the proposal against ep and against parent, the CommitQC of the road block before it.
+func (m *Proposal) Verify(ep *Epoch, parent utils.Option[*CommitQC]) error {
+	return m.header.VerifyWithParent(ep, parent)
+}
+
 // FullProposal is a proposal with justification.
 type FullProposal struct {
 	utils.ReadOnly
@@ -291,7 +296,7 @@ func (m *FullProposal) Verify(vs ViewSpec) error {
 			return fmt.Errorf("proposer %q, want %q", got, want)
 		}
 		// Does the proposal, new or reproposed, follow the previous road block?
-		if err := m.Header().VerifyWithParent(vs.Epoch, vs.CommitQC); err != nil {
+		if err := m.proposal.Msg().Verify(vs.Epoch, vs.CommitQC); err != nil {
 			return fmt.Errorf("proposal: %w", err)
 		}
 		// Verify the proposer's signature.

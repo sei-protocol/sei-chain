@@ -261,7 +261,7 @@ func (s *State) PushAppVote(ctx context.Context, v *types.Signed[*types.AppVote]
 		}
 		return err
 	}
-	if err := v.Msg().Proposal().Verify(commitQC); err != nil {
+	if err := v.Msg().Verify(epoch, commitQC); err != nil {
 		return fmt.Errorf("invalid vote: %w", err)
 	}
 	c := epoch.Committee()
@@ -326,8 +326,8 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 	}
 	lane := h.Lane()
 	n := h.Height()
-	if err := p.Msg().Verify(); err != nil {
-		return fmt.Errorf("Verify(): %w", err)
+	if err := p.Msg().Block().Verify(); err != nil {
+		return fmt.Errorf("Block().Verify(): %w", err)
 	}
 	epoch, err := s.waitForEpoch(ctx, lane.Joined)
 	if err != nil {
@@ -336,8 +336,8 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 	if !epoch.Committee().HasLane(lane) {
 		return nil
 	}
-	if err := h.Verify(epoch.Committee()); err != nil {
-		return fmt.Errorf("header.Verify(): %w", err)
+	if err := p.Msg().Verify(epoch); err != nil {
+		return fmt.Errorf("Verify(): %w", err)
 	}
 	if err := p.VerifySig(); err != nil {
 		return fmt.Errorf("VerifySig(): %w", err)
