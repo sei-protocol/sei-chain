@@ -8,7 +8,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	genesistypes "github.com/sei-protocol/sei-chain/sei-cosmos/types/genesis"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 )
 
 // blockNumberKind is what a requested block number names.
@@ -56,10 +55,6 @@ func firstBlockHeight(backend Backend) int64 {
 
 // earliestRetainedHeight returns the lowest block height store retains, never below the chain's
 // first block.
-func earliestRetainedHeight(backend Backend, store receiptdb.GigaReceiptStore) int64 {
-	first := firstBlockHeight(backend)
-	if store == nil {
-		return first
-	}
-	return max(first, store.EarliestVersion())
+func earliestRetainedHeight(backend Backend) int64 {
+	return max(firstBlockHeight(backend), backend.EarliestReceiptVersion())
 }

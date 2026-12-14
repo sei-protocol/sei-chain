@@ -21,7 +21,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/cmd/tendermint/commands/preinstalls"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -33,7 +32,7 @@ func genNodeDir(t *testing.T, name string, voter string) string {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	valKey, err := atypes.TestSecretKey(atypes.NodeID(name)).Public().MarshalText()
 	require.NoError(t, err)
-	nodeKey, err := p2p.NodeSecretKey(ed25519.TestSecretKey([]byte(name))).Public().MarshalText()
+	nodeKey, err := atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey([]byte(name))).Public().MarshalText()
 	require.NoError(t, err)
 	files := map[string]string{
 		"validator_pubkey.txt": string(valKey),
@@ -53,7 +52,7 @@ func runGenAutobahnConfig(t *testing.T, args ...string) (config.AutobahnFileConf
 	t.Helper()
 	output := filepath.Join(t.TempDir(), "autobahn.json")
 	cmd := MakeGenAutobahnConfigCommand()
-	cmd.SetArgs(append([]string{"--output", output, "--evm-chain-id", "713700"}, args...))
+	cmd.SetArgs(append([]string{"--output", output, "--evm-chain-id", "713700", "--evm-alloc", genFundedAlloc(t)}, args...))
 	if err := cmd.Execute(); err != nil {
 		return config.AutobahnFileConfig{}, err
 	}
@@ -193,17 +192,10 @@ func genFundedAlloc(t *testing.T) string {
 	return writeGenAlloc(t, `{"`+genFunder.Hex()+`":"0xde0b6b3a7640000"}`)
 }
 
-func TestGenAutobahnConfigLeavesAllocOutByDefault(t *testing.T) {
-	cfg, err := runGenAutobahnConfig(t, genNodeDir(t, "node0", ""))
-	require.NoError(t, err)
-	require.False(t, cfg.EVMAlloc.IsPresent())
-}
-
 func TestGenAutobahnConfigPreinstallsFullWhenTheAllocFunds(t *testing.T) {
 	cfg, err := runGenAutobahnConfig(t, genNodeDir(t, "node0", ""), "--evm-alloc", genFundedAlloc(t))
 	require.NoError(t, err)
-	alloc, ok := cfg.EVMAlloc.Get()
-	require.True(t, ok)
+	alloc := cfg.EVMAlloc
 
 	full, err := preinstalls.Accounts(preinstalls.Full, big.NewInt(713700))
 	require.NoError(t, err)
@@ -221,14 +213,13 @@ func TestGenAutobahnConfigPreinstallsFullWhenTheAllocFunds(t *testing.T) {
 func TestGenAutobahnConfigPreinstallsNoneKeepsTheAllocAlone(t *testing.T) {
 	cfg, err := runGenAutobahnConfig(t, genNodeDir(t, "node0", ""), "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None)
 	require.NoError(t, err)
-	alloc, ok := cfg.EVMAlloc.Get()
-	require.True(t, ok)
+	alloc := cfg.EVMAlloc
 	require.Len(t, alloc, 1)
 }
 
 func TestGenAutobahnConfigRefusesABadAllocOrLevel(t *testing.T) {
 	for name, args := range map[string][]string{
-		"level without funds": {"--evm-preinstalls", preinstalls.Factories},
+		"no alloc":            {"--evm-alloc", ""},
 		"alloc without funds": {"--evm-alloc", writeGenAlloc(t, `{"0x00000000000000000000000000000000000000c0":{"code":"0x00"}}`), "--evm-preinstalls", preinstalls.None},
 		"empty alloc":         {"--evm-alloc", writeGenAlloc(t, `{}`)},
 		"null alloc":          {"--evm-alloc", writeGenAlloc(t, `null`)},

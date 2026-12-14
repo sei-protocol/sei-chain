@@ -36,7 +36,8 @@ type GigaReceiptStore interface {
 	// Every block must be written, one that produced no receipts included; an implementation may
 	// refuse a write that skips a block. A block's receipts arrive in one call; an implementation may
 	// refuse a second write of the same block. One that keeps BlockStats records BlockBaseFee(ctx) as
-	// the block's BaseFee.
+	// the block's BaseFee. Each log's Index is its position in the block, counted across the block's
+	// transactions, and is returned as stored.
 	SetReceipts(ctx sdk.Context, receipts []receipttypes.ReceiptRecord) error
 
 	// Flush returns once every write made by a SetReceipts() call that returned before it has landed

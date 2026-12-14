@@ -7,6 +7,7 @@ modules:
   - path: sei-cosmos/third_party/proto
   - path: sei-tendermint/proto
   - path: sei-tendermint/internal
+  - path: sei-tendermint/libs
   - path: sei-wasmd/proto
   - path: giga/proto
 

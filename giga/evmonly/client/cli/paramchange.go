@@ -118,8 +118,8 @@ func flatChanges(v2 []v2ParamChange) ([]paramChange, error) {
 // encodeParam returns raw, a V2 JSON value, as the 32-byte abi.encode of k's
 // value. A Dec is a decimal string or number, a Duration nanoseconds or a Go
 // duration string such as "30s", Coins a usei coin string or V2's coin array,
-// an Int a whole-number string or number, and a Bool true or false, bare or
-// quoted.
+// an Int a whole-number string or number, a Bool true or false, bare or
+// quoted, and an Address a 0x-prefixed hex string.
 func encodeParam(k chainparams.Key, raw json.RawMessage) ([]byte, error) {
 	var v *big.Int
 	var err error
@@ -134,6 +134,8 @@ func encodeParam(k chainparams.Key, raw json.RawMessage) ([]byte, error) {
 		v, err = parseIntValue(raw)
 	case chainparams.KindBool:
 		v, err = parseBoolValue(raw)
+	case chainparams.KindAddress:
+		v, err = parseAddressValue(raw)
 	default:
 		err = fmt.Errorf("unknown param kind %d", k.Kind)
 	}
@@ -244,9 +246,27 @@ func parseBoolValue(raw json.RawMessage) (*big.Int, error) {
 	return nil, fmt.Errorf("bool %s: want true or false", raw)
 }
 
+func parseAddressValue(raw json.RawMessage) (*big.Int, error) {
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, fmt.Errorf("want a 0x-prefixed address string: %w", err)
+	}
+	if !strings.HasPrefix(s, "0x") || !common.IsHexAddress(s) {
+		return nil, fmt.Errorf("address %q: want a 0x-prefixed 20-byte hex address", s)
+	}
+	// Mixed case carries an EIP-55 checksum, so a mistyped digit is refused
+	// rather than sending funds to an address nobody controls.
+	digits := s[2:]
+	if digits != strings.ToLower(digits) && digits != strings.ToUpper(digits) && s != common.HexToAddress(s).Hex() {
+		return nil, fmt.Errorf("address %q: EIP-55 checksum does not match", s)
+	}
+	return new(big.Int).SetBytes(common.HexToAddress(s).Bytes()), nil
+}
+
 // formatParam returns v, a value of k, as V2 JSON: a Dec as a decimal string,
 // a Duration as nanoseconds, Coins as a usei coin array, an Int as a number
-// when it is a uint32 and a string otherwise, and a Bool as true or false.
+// when it is a uint32 and a string otherwise, a Bool as true or false, and an
+// Address as a checksummed hex string.
 func formatParam(k chainparams.Key, v *big.Int) (json.RawMessage, error) {
 	switch k.Kind {
 	case chainparams.KindDec:
@@ -266,6 +286,8 @@ func formatParam(k chainparams.Key, v *big.Int) (json.RawMessage, error) {
 		return json.Marshal(v.String())
 	case chainparams.KindBool:
 		return json.Marshal(v.Sign() != 0)
+	case chainparams.KindAddress:
+		return json.Marshal(common.BigToAddress(v).Hex())
 	default:
 		return nil, fmt.Errorf("unknown param kind %d", k.Kind)
 	}

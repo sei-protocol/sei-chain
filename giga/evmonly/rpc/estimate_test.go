@@ -172,7 +172,7 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 				return 30_000, nil, nil
 			}
 
-			got, err := (&estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &tc.block, nil, nil)
+			got, err := (&estimateAPI{backend: backend}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &tc.block, nil, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Uint64(30_000), got)
@@ -186,7 +186,7 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 		}
 		block := ethrpc.BlockNumberOrHashWithNumber(3)
 
-		_, err := (&estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
+		_, err := (&estimateAPI{backend: backend}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
 
 		requireErrorCode(t, err, rpcerr.CodeExecutionReverted)
 		var data ethrpc.DataError
@@ -198,7 +198,7 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 		backend := pastBlocksBackend(5)
 		block := ethrpc.BlockNumberOrHashWithHash(common.Hash{0xaa}, false)
 
-		_, err := (&estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
+		_, err := (&estimateAPI{backend: backend}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
 
 		require.ErrorIs(t, err, errBlockNotFound)
 	})
@@ -230,7 +230,7 @@ func TestHandlerServesEstimateGas(t *testing.T) {
 			return 21_000, nil, nil
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

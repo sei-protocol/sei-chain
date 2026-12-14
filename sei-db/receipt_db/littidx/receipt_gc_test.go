@@ -123,8 +123,9 @@ func TestReceiptGCPruneSnapshotsIsANoOp(t *testing.T) {
 		writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
 	}
 
+	require.Equal(t, int64(1), store.EarliestVersion(), "the first write sets the floor")
 	require.NoError(t, prunable.PruneSnapshots(3))
-	require.Equal(t, int64(0), store.EarliestVersion(), "a snapshot prune must not move the floor")
+	require.Equal(t, int64(1), store.EarliestVersion(), "a snapshot prune must not move the floor")
 
 	kept, err := store.GetReceipt(ctx, litTxHash(1, 0))
 	require.NoError(t, err)

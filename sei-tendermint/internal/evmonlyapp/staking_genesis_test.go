@@ -44,7 +44,7 @@ func openStakingGenesisTestApp(t *testing.T, home string, genesis utils.Option[s
 		openEVMOnlyTestEpochs(t, storage, nil, 1),
 		gigaconfig.DefaultConfig.Execution,
 		utils.Some(registry),
-		utils.Some(alloc),
+		alloc,
 		utils.None[string](),
 	)
 	require.NoError(t, err)

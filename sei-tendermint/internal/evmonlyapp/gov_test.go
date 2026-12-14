@@ -41,7 +41,7 @@ func newEVMOnlyTestAppWithRegistry(t *testing.T, registry precompiles.Registry) 
 		openEVMOnlyTestEpochs(t, storage, nil, 1),
 		gigaconfig.DefaultConfig.Execution,
 		utils.Some(registry),
-		utils.None[GenesisAlloc](),
+		evmOnlyTestAlloc(1),
 		utils.None[string](),
 	)
 	require.NoError(t, err)

@@ -35,7 +35,7 @@ type StreamAppQCsReq struct {
 // hello that opens the stream.
 type ValidatorAddrMsg struct {
 	Epoch        types.EpochIndex
-	Announcement utils.Option[*types.SignedValidatorAddrAnnouncement]
+	Announcement utils.Option[*types.Signed[types.ValidatorAddrAnnouncement]]
 }
 
 // ValidatorAddrMsgConv is a protobuf converter for ValidatorAddrMsg.

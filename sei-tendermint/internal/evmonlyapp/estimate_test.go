@@ -115,8 +115,7 @@ func TestEVMOnlyApplicationChargesSstoreSetGasForANewSlot(t *testing.T) {
 	// The estimate's binary search stops within a tolerance above the gas used.
 	require.GreaterOrEqual(t, estimate, want)
 
-	key, err := crypto.GenerateKey()
-	require.NoError(t, err)
+	key := newEVMOnlyTestKey()
 	signed, err := ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{
 		GasPrice: big.NewInt(evmOnlyMinGasPrice),
 		Gas:      estimate,

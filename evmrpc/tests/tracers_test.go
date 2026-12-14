@@ -56,7 +56,7 @@ func TestTraceBlockByHash(t *testing.T) {
 
 func TestTraceHistoricalPrecompiles(t *testing.T) {
 	from := getAddrWithMnemonic(mnemonic1)
-	txData := jsonExtractAsBytesFromArray(0).(*ethtypes.DynamicFeeTx)
+	txData := pointerviewGetNativePointer(0).(*ethtypes.DynamicFeeTx)
 	SetupTestServer(t, [][][]byte{{}, {}, {}}, mnemonicInitializer(mnemonic1), mockUpgrade("v5.5.2", 1), mockUpgrade(app.LatestUpgrade, 3)).Run(
 		func(port int) {
 			args := export.TransactionArgs{

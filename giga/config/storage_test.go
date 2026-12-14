@@ -9,8 +9,10 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 const testEVMChainID = 713700
@@ -76,6 +78,25 @@ func TestStorageConfigAppliesSection(t *testing.T) {
 	require.True(t, got.SSConfig.Enable)
 	require.False(t, got.ReceiptDBConfig.Enable)
 	require.NoError(t, got.Validate())
+}
+
+func TestStorageConfigAppliesLookbackWindowOverrides(t *testing.T) {
+	storage := gigaconfig.DefaultConfig.Storage
+	storage.LookbackWindow = 7
+	storage.ReceiptDBLookbackWindow = ptr(int64(5))
+	storage.StateWALLookbackWindow = ptr(int64(0))
+	storage.AppHashVaultLookbackWindow = ptr(int64(-1))
+
+	got, err := storage.GigaStorageConfig(t.TempDir(), true, 1, testEVMChainID)
+	require.NoError(t, err)
+	require.NoError(t, got.Validate())
+	require.Equal(t, utils.Some[int64](5), got.PruningConfig.ReceiptDBLookbackWindow)
+	require.Equal(t, utils.Some[int64](0), got.PruningConfig.StateWALLookbackWindow)
+	require.Equal(t, utils.Some[int64](-1), got.PruningConfig.AppHashVaultLookbackWindow)
+	require.Equal(t, utils.None[int64](), got.PruningConfig.BlockDBLookbackWindow)
+	require.Equal(t, utils.None[int64](), got.PruningConfig.HistoricalStateLookbackWindow)
+	require.Equal(t, int64(7), got.PruningConfig.LookbackWindowFor(controllertypes.BlockDBStoreName))
+	require.Equal(t, int64(5), got.PruningConfig.LookbackWindowFor(controllertypes.ReceiptDBStoreName))
 }
 
 func TestStorageConfigBlockDBConfigOverrides(t *testing.T) {

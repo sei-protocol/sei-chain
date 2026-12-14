@@ -24,7 +24,7 @@ func testValidatorAddrs(state *data.State) *giga.ValidatorAddrs {
 }
 
 // testReceive admits ann to table if state's Anchor has its signer. It returns an error otherwise.
-func testReceive(table *giga.ValidatorAddrs, state *data.State, ann *atypes.SignedValidatorAddrAnnouncement) error {
+func testReceive(table *giga.ValidatorAddrs, state *data.State, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
 	if !giga.InAnchor(state.Anchor().Load(), ann.Key()) {
 		return fmt.Errorf("signer %v is in neither epoch of the Anchor", ann.Key())
 	}
@@ -37,7 +37,7 @@ func gossipedAddr(addrs *giga.ValidatorAddrs, validator atypes.PublicKey) (atype
 }
 
 // testAddrAnnouncement returns a valid announcement of key at version, pointing at host:port.
-func testAddrAnnouncement(rng utils.Rng, key atypes.SecretKey, version uint64, hostPort string) *atypes.SignedValidatorAddrAnnouncement {
+func testAddrAnnouncement(rng utils.Rng, key atypes.SecretKey, version uint64, hostPort string) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 	node := makeKey(rng)
 	return key.Sign(atypes.ValidatorAddrAnnouncement{
 		Version: version,
@@ -75,7 +75,7 @@ func TestValidatorAddrPersistentPeerBookWinsOverGossip(t *testing.T) {
 	router := &GigaRouterCommon{
 		cfg: &GigaRouterCommonConfig{
 			ValidatorAddrs:    map[atypes.PublicKey]atypes.ValidatorAddr{member.Public(): book},
-			PersistentPeerIDs: map[tmtypes.NodeID]struct{}{giga.NodeIDOf(nodeKey.Public()): {}},
+			PersistentPeerIDs: map[tmtypes.NodeID]struct{}{tmtypes.NodeIDFromPubKey(nodeKey.Public()): {}},
 		},
 		validatorAddrs: table,
 	}
@@ -237,7 +237,7 @@ func TestGigaRouterCommon_RunPerCommitteeMemberPacesRedials(t *testing.T) {
 }
 
 // testPublishingRouter returns a validator router that publishes key's announcement of nodeKey at hp into table.
-func testPublishingRouter(t *testing.T, state *data.State, table *giga.ValidatorAddrs, key atypes.SecretKey, nodeKey NodeSecretKey, hp tcp.HostPort) *gigaValidatorRouter {
+func testPublishingRouter(t *testing.T, state *data.State, table *giga.ValidatorAddrs, key atypes.SecretKey, nodeKey atypes.NodeSecretKey, hp tcp.HostPort) *gigaValidatorRouter {
 	t.Helper()
 	return &gigaValidatorRouter{
 		GigaRouterCommon: &GigaRouterCommon{
@@ -246,7 +246,7 @@ func testPublishingRouter(t *testing.T, state *data.State, table *giga.Validator
 			validatorAddrs: table,
 			key:            nodeKey,
 			validatorKey:   utils.Some(key.Public()),
-			selfAddr:       utils.Some(NodeAddress{NodeID: giga.NodeIDOf(nodeKey.Public()), Hostname: hp.Hostname, Port: hp.Port}),
+			selfAddr:       utils.Some(NodeAddress{NodeID: tmtypes.NodeIDFromPubKey(nodeKey.Public()), HostPort: hp}),
 			gigaSpec:       gigaHandshakeSpec{ValidatorKey: utils.Some(key), EVMRPC: testEVMRPCURL()},
 		},
 	}

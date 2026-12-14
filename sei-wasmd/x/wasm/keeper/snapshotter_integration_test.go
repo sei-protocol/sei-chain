@@ -3,26 +3,26 @@ package keeper_test
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm/types"
-
 	"github.com/stretchr/testify/assert"
-
-	cryptocodec "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/codec"
-	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/ed25519"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	authtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/types"
-	banktypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/types"
-	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
-	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
-	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	"github.com/stretchr/testify/require"
+	dbm "github.com/tendermint/tm-db"
 
-	"github.com/sei-protocol/sei-chain/sei-wasmd/app"
+	"github.com/sei-protocol/sei-chain/app"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/baseapp"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/snapshots"
+	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
+	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
+	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
+	"github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm"
 	"github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm/keeper"
+	"github.com/sei-protocol/sei-chain/sei-wasmd/x/wasm/types"
 )
 
 func TestSnapshotter(t *testing.T) {
@@ -42,26 +42,24 @@ func TestSnapshotter(t *testing.T) {
 	for name, spec := range specs {
 		t.Run(name, func(t *testing.T) {
 			// setup source app
-			srcWasmApp, genesisAddr := newWasmExampleApp(t)
+			srcWasmApp := newGenesisSnapshotApp(t)
+			creator := sdk.AccAddress(ed25519.GenPrivKey().PubKey().Address())
 
-			// close the block setup left open, then store wasm codes in the next block before its
-			// hash is taken
-			_, err := srcWasmApp.Commit(context.Background())
-			require.NoError(t, err)
+			// store wasm codes in the next block before its hash is taken
 			header := tmproto.Header{
 				ChainID: srcWasmApp.ChainID,
 				Height:  srcWasmApp.LastBlockHeight() + 1,
 				Time:    time.Now(),
 			}
 			ctx, writeCodes := srcWasmApp.NewUncachedContext(false, header).CacheContext()
-			wasmKeeper := app.NewTestSupport(t, srcWasmApp).WasmKeeper()
+			wasmKeeper := srcWasmApp.WasmKeeper
 			contractKeeper := keeper.NewDefaultPermissionKeeper(&wasmKeeper)
 
 			srcCodeIDToChecksum := make(map[uint64][]byte, len(spec.wasmFiles))
 			for i, v := range spec.wasmFiles {
 				wasmCode, err := os.ReadFile(v)
 				require.NoError(t, err)
-				codeID, err := contractKeeper.Create(ctx, genesisAddr, wasmCode, nil)
+				codeID, err := contractKeeper.Create(ctx, creator, wasmCode, nil)
 				require.NoError(t, err)
 				require.Equal(t, uint64(i+1), codeID)
 				hash := sha256.Sum256(wasmCode)
@@ -69,7 +67,7 @@ func TestSnapshotter(t *testing.T) {
 			}
 			writeCodes()
 			// create snapshot
-			_, err = srcWasmApp.FinalizeBlock(
+			_, err := srcWasmApp.FinalizeBlock(
 				context.Background(), &abci.RequestFinalizeBlock{Header: &header})
 			require.NoError(t, err)
 			_, err = srcWasmApp.Commit(context.Background())
@@ -80,7 +78,7 @@ func TestSnapshotter(t *testing.T) {
 			assert.NotNil(t, snapshot)
 
 			// when snapshot imported into dest app instance
-			destWasmApp := app.SetupWithEmptyStore(t)
+			destWasmApp := newSnapshotApp(t)
 			require.NoError(t, destWasmApp.SnapshotManager().Restore(*snapshot))
 			for i := uint32(0); i < snapshot.Chunks; i++ {
 				chunkBz, err := srcWasmApp.SnapshotManager().LoadChunk(snapshot.Height, snapshot.Format, i)
@@ -93,7 +91,7 @@ func TestSnapshotter(t *testing.T) {
 			}
 
 			// then all wasm contracts are imported
-			wasmKeeper = app.NewTestSupport(t, destWasmApp).WasmKeeper()
+			wasmKeeper = destWasmApp.WasmKeeper
 			ctx = destWasmApp.NewUncachedContext(false, tmproto.Header{
 				ChainID: "foo",
 				Height:  destWasmApp.LastBlockHeight() + 1,
@@ -114,23 +112,48 @@ func TestSnapshotter(t *testing.T) {
 	}
 }
 
-func newWasmExampleApp(t *testing.T) (*app.WasmApp, sdk.AccAddress) {
-	senderPrivKey := ed25519.GenPrivKey()
-	pubKey, err := cryptocodec.ToTmPubKeyInterface(senderPrivKey.PubKey())
-	require.NoError(t, err)
+// snapshotAppOpts are TestAppOpts for a node that can take a state sync snapshot at any
+// committed height.
+type snapshotAppOpts struct {
+	app.TestAppOpts
+}
 
-	senderAddr := senderPrivKey.PubKey().Address().Bytes()
-	acc := authtypes.NewBaseAccount(senderAddr, senderPrivKey.PubKey(), 0, 0)
-	amount, ok := sdk.NewIntFromString("10000000000000000000")
-	require.True(t, ok)
-
-	balance := banktypes.Balance{
-		Address: acc.GetAddress().String(),
-		Coins:   sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, amount)),
+func (o snapshotAppOpts) Get(key string) interface{} {
+	switch key {
+	case app.FlagSCSnapshotInterval:
+		return uint32(1)
+	case app.FlagSCSnapshotMinTimeInterval:
+		return uint32(0)
+	case app.FlagSCAsyncCommitBuffer:
+		return 0
 	}
-	validator := tmtypes.NewValidator(pubKey, 1)
-	valSet := tmtypes.NewValidatorSet([]*tmtypes.Validator{validator})
-	wasmApp := app.SetupWithGenesisValSet(t, "testing", valSet, []authtypes.GenesisAccount{acc}, nil, balance)
+	return o.TestAppOpts.Get(key)
+}
 
-	return wasmApp, senderAddr
+// newSnapshotApp returns an App with an empty store that keeps state sync snapshots.
+func newSnapshotApp(t *testing.T) *app.App {
+	snapshotStore, err := snapshots.NewStore(dbm.NewMemDB(), t.TempDir())
+	require.NoError(t, err)
+	a := app.New(dbm.NewMemDB(), nil, true, map[int64]bool{}, t.TempDir(), 1, false, tmcfg.TestConfig(),
+		app.MakeEncodingConfig(), wasm.EnableAllProposals, snapshotAppOpts{}, app.EmptyWasmOpts, nil,
+		baseapp.SetSnapshotStore(snapshotStore), baseapp.SetSnapshotKeepRecent(2))
+	t.Cleanup(func() { require.NoError(t, a.Close()) })
+	return a
+}
+
+// newGenesisSnapshotApp returns a newSnapshotApp with the default genesis committed.
+func newGenesisSnapshotApp(t *testing.T) *app.App {
+	a := newSnapshotApp(t)
+	genesis, err := json.Marshal(app.NewDefaultGenesisState(a.AppCodec()))
+	require.NoError(t, err)
+	_, err = a.InitChain(&abci.RequestInitChain{
+		ConsensusParams: app.DefaultConsensusParams,
+		ChainId:         a.ChainID,
+		AppStateBytes:   genesis,
+	})
+	require.NoError(t, err)
+	a.SetProcessProposalStateToCommit()
+	_, err = a.Commit(context.Background())
+	require.NoError(t, err)
+	return a
 }

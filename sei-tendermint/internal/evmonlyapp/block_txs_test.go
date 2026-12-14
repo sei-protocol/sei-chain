@@ -38,8 +38,7 @@ import (
 func TestEvmBlockTxHashes(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t)
 	require.Zero(t, app.EvmBlockNumber().Load())
-	key, err := crypto.GenerateKey()
-	require.NoError(t, err)
+	key := newEVMOnlyTestKey()
 	first := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)
 	second := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 1)
 	third := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 2)
@@ -103,8 +102,7 @@ func TestFinalizeBlockPreservesOrderedTransactions(t *testing.T) {
 				require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
 				raw := make([]abevm.RawTx, 2)
 				for i := range raw {
-					key, err := crypto.GenerateKey()
-					require.NoError(t, err)
+					key := newEVMOnlyTestKey()
 					raw[i] = signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)
 				}
 				slices.SortFunc(raw, func(a, b abevm.RawTx) int {
@@ -157,8 +155,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			ep, err := registry.Epoch(0)
 			require.NoError(t, err)
 
-			key, err := crypto.GenerateKey()
-			require.NoError(t, err)
+			key := newEVMOnlyTestKey()
 			first := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)
 			second := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 1)
 			afterGap := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 3)
@@ -225,7 +222,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 				DialInterval:   time.Second,
 				App:            proxy,
 				AppHashBuilder: storage.AppHashBuilder(), PersistentStateDir: t.TempDir(),
-			}, p2p.NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, signer)
+			}, atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, signer)
 			require.NoError(t, err)
 			found, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
 			require.NoError(t, err)
@@ -235,8 +232,9 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			byHash, err := router.Common().BlockByHash(t.Context(), byNumber.Hash)
 			require.NoError(t, err)
 			require.Equal(t, byNumber, byHash.OrPanic("executed block"))
-			requireRPCBlockGasMatchesListedReceipts(t, &rpccore.GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc},
-				storage.ReceiptDB(), response.GasUsed,
+			requireRPCBlockGasMatchesListedReceipts(t,
+				&rpccore.GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc, Receipts: storage.ReceiptDB()},
+				response.GasUsed,
 				[]common.Hash{abevm.RawTx(first).Hash(), abevm.RawTx(second).Hash()},
 				[]common.Hash{abevm.RawTx(afterGap).Hash(), rejectedTx.Hash()})
 
@@ -279,9 +277,9 @@ type blockRPCResult struct {
 // requireRPCBlockGasMatchesListedReceipts serves env's block 1 over the EVM-only JSON-RPC and
 // requires it to list executed in order, with a header gasUsed of gasUsed that equals the sum of
 // the listed transactions' receipts, each at its receipt's index, and dropped to be null by hash.
-func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvironment, receipts receiptdb.GigaReceiptStore, gasUsed uint64, executed, dropped []common.Hash) {
+func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvironment, gasUsed uint64, executed, dropped []common.Hash) {
 	t.Helper()
-	got, err := fetchBlockOverRPC(t.Context(), env, receipts, dropped)
+	got, err := fetchBlockOverRPC(t.Context(), env, dropped)
 	require.NoError(t, err)
 
 	require.Len(t, got.block.Transactions, len(executed))
@@ -310,8 +308,8 @@ func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvi
 
 // fetchBlockOverRPC starts the EVM-only JSON-RPC on env and queries block 1, its listed
 // transactions, and each of dropped by hash.
-func fetchBlockOverRPC(ctx context.Context, env *rpccore.GigaEnvironment, receipts receiptdb.GigaReceiptStore, dropped []common.Hash) (blockRPCResult, error) {
-	server, err := evmonlyrpc.Start(env, receipts, 0, 0, gigaconfig.DefaultConfig.RPC)
+func fetchBlockOverRPC(ctx context.Context, env *rpccore.GigaEnvironment, dropped []common.Hash) (blockRPCResult, error) {
+	server, err := evmonlyrpc.Start(env, 0, 0, gigaconfig.DefaultConfig.RPC)
 	if err != nil {
 		return blockRPCResult{}, err
 	}

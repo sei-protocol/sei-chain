@@ -23,6 +23,13 @@ func EpochValidators(state precompiles.State) ([]BondedValidator, error) {
 	return newStore(state).epochValidators()
 }
 
+// BondedValidators returns the bonded set the last EndBlock stored, in the
+// order it ranks them, with each member's consensus key. It fails when the
+// stored set does not add up.
+func BondedValidators(state precompiles.State) ([]BondedValidator, error) {
+	return bondedValidators(newStore(state))
+}
+
 // bondedValidators returns the bonded set the last EndBlock stored, with each
 // member's consensus key.
 func bondedValidators(s store) ([]BondedValidator, error) {

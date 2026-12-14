@@ -59,6 +59,7 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 		PersistentStateDir: filepath.Join("data", "autobahn"),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         testEVMChainID,
+		EVMAlloc:           testEVMAlloc,
 	}
 	data, err := json.Marshal(fc)
 	require.NoError(t, err)

@@ -8,6 +8,7 @@ package pb
 
 import (
 	_ "github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable/pb"
+	pb "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb"
 	_ "github.com/sei-protocol/sei-chain/sei-tendermint/proto/wireguard"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -377,6 +378,50 @@ func (x *TransactionResp) GetMessage() string {
 	return ""
 }
 
+type NodePublicKey struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ed25519       []byte                 `protobuf:"bytes,1,opt,name=ed25519,proto3,oneof" json:"ed25519,omitempty"` // required
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NodePublicKey) Reset() {
+	*x = NodePublicKey{}
+	mi := &file_autobahn_autobahn_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodePublicKey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodePublicKey) ProtoMessage() {}
+
+func (x *NodePublicKey) ProtoReflect() protoreflect.Message {
+	mi := &file_autobahn_autobahn_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodePublicKey.ProtoReflect.Descriptor instead.
+func (*NodePublicKey) Descriptor() ([]byte, []int) {
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *NodePublicKey) GetEd25519() []byte {
+	if x != nil {
+		return x.Ed25519
+	}
+	return nil
+}
+
 type PublicKey struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ed25519       []byte                 `protobuf:"bytes,1,opt,name=ed25519,proto3,oneof" json:"ed25519,omitempty"` // required
@@ -386,7 +431,7 @@ type PublicKey struct {
 
 func (x *PublicKey) Reset() {
 	*x = PublicKey{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[6]
+	mi := &file_autobahn_autobahn_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -398,7 +443,7 @@ func (x *PublicKey) String() string {
 func (*PublicKey) ProtoMessage() {}
 
 func (x *PublicKey) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[6]
+	mi := &file_autobahn_autobahn_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -411,7 +456,7 @@ func (x *PublicKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicKey.ProtoReflect.Descriptor instead.
 func (*PublicKey) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{6}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *PublicKey) GetEd25519() []byte {
@@ -433,7 +478,7 @@ type LaneID struct {
 
 func (x *LaneID) Reset() {
 	*x = LaneID{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[7]
+	mi := &file_autobahn_autobahn_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -445,7 +490,7 @@ func (x *LaneID) String() string {
 func (*LaneID) ProtoMessage() {}
 
 func (x *LaneID) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[7]
+	mi := &file_autobahn_autobahn_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -458,7 +503,7 @@ func (x *LaneID) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LaneID.ProtoReflect.Descriptor instead.
 func (*LaneID) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{7}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *LaneID) GetValidator() *PublicKey {
@@ -485,7 +530,7 @@ type Signature struct {
 
 func (x *Signature) Reset() {
 	*x = Signature{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[8]
+	mi := &file_autobahn_autobahn_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -497,7 +542,7 @@ func (x *Signature) String() string {
 func (*Signature) ProtoMessage() {}
 
 func (x *Signature) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[8]
+	mi := &file_autobahn_autobahn_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -510,7 +555,7 @@ func (x *Signature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Signature.ProtoReflect.Descriptor instead.
 func (*Signature) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{8}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Signature) GetKey() *PublicKey {
@@ -539,7 +584,7 @@ type LaneBlockHeader struct {
 
 func (x *LaneBlockHeader) Reset() {
 	*x = LaneBlockHeader{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[9]
+	mi := &file_autobahn_autobahn_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -551,7 +596,7 @@ func (x *LaneBlockHeader) String() string {
 func (*LaneBlockHeader) ProtoMessage() {}
 
 func (x *LaneBlockHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[9]
+	mi := &file_autobahn_autobahn_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -564,7 +609,7 @@ func (x *LaneBlockHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LaneBlockHeader.ProtoReflect.Descriptor instead.
 func (*LaneBlockHeader) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{9}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *LaneBlockHeader) GetLaneId() *LaneID {
@@ -607,7 +652,7 @@ type Payload struct {
 
 func (x *Payload) Reset() {
 	*x = Payload{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[10]
+	mi := &file_autobahn_autobahn_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -619,7 +664,7 @@ func (x *Payload) String() string {
 func (*Payload) ProtoMessage() {}
 
 func (x *Payload) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[10]
+	mi := &file_autobahn_autobahn_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -632,7 +677,7 @@ func (x *Payload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Payload.ProtoReflect.Descriptor instead.
 func (*Payload) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{10}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Payload) GetCreatedAt() *Timestamp {
@@ -673,7 +718,7 @@ type LaneBlock struct {
 
 func (x *LaneBlock) Reset() {
 	*x = LaneBlock{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[11]
+	mi := &file_autobahn_autobahn_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -685,7 +730,7 @@ func (x *LaneBlock) String() string {
 func (*LaneBlock) ProtoMessage() {}
 
 func (x *LaneBlock) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[11]
+	mi := &file_autobahn_autobahn_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -698,7 +743,7 @@ func (x *LaneBlock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LaneBlock.ProtoReflect.Descriptor instead.
 func (*LaneBlock) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{11}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *LaneBlock) GetHeader() *LaneBlockHeader {
@@ -725,7 +770,7 @@ type LaneVote struct {
 
 func (x *LaneVote) Reset() {
 	*x = LaneVote{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[12]
+	mi := &file_autobahn_autobahn_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -737,7 +782,7 @@ func (x *LaneVote) String() string {
 func (*LaneVote) ProtoMessage() {}
 
 func (x *LaneVote) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[12]
+	mi := &file_autobahn_autobahn_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -750,7 +795,7 @@ func (x *LaneVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LaneVote.ProtoReflect.Descriptor instead.
 func (*LaneVote) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{12}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *LaneVote) GetEpochIndex() uint64 {
@@ -777,7 +822,7 @@ type LaneQC struct {
 
 func (x *LaneQC) Reset() {
 	*x = LaneQC{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[13]
+	mi := &file_autobahn_autobahn_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -789,7 +834,7 @@ func (x *LaneQC) String() string {
 func (*LaneQC) ProtoMessage() {}
 
 func (x *LaneQC) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[13]
+	mi := &file_autobahn_autobahn_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -802,7 +847,7 @@ func (x *LaneQC) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LaneQC.ProtoReflect.Descriptor instead.
 func (*LaneQC) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{13}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *LaneQC) GetVoteV3() *LaneVote {
@@ -831,7 +876,7 @@ type LaneRange struct {
 
 func (x *LaneRange) Reset() {
 	*x = LaneRange{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[14]
+	mi := &file_autobahn_autobahn_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -843,7 +888,7 @@ func (x *LaneRange) String() string {
 func (*LaneRange) ProtoMessage() {}
 
 func (x *LaneRange) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[14]
+	mi := &file_autobahn_autobahn_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -856,7 +901,7 @@ func (x *LaneRange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LaneRange.ProtoReflect.Descriptor instead.
 func (*LaneRange) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{14}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *LaneRange) GetLaneId() *LaneID {
@@ -898,7 +943,7 @@ type View struct {
 
 func (x *View) Reset() {
 	*x = View{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[15]
+	mi := &file_autobahn_autobahn_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -910,7 +955,7 @@ func (x *View) String() string {
 func (*View) ProtoMessage() {}
 
 func (x *View) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[15]
+	mi := &file_autobahn_autobahn_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -923,7 +968,7 @@ func (x *View) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use View.ProtoReflect.Descriptor instead.
 func (*View) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{15}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *View) GetHeight() uint64 {
@@ -961,7 +1006,7 @@ type RoadBlockHeader struct {
 
 func (x *RoadBlockHeader) Reset() {
 	*x = RoadBlockHeader{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[16]
+	mi := &file_autobahn_autobahn_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -973,7 +1018,7 @@ func (x *RoadBlockHeader) String() string {
 func (*RoadBlockHeader) ProtoMessage() {}
 
 func (x *RoadBlockHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[16]
+	mi := &file_autobahn_autobahn_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -986,7 +1031,7 @@ func (x *RoadBlockHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoadBlockHeader.ProtoReflect.Descriptor instead.
 func (*RoadBlockHeader) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{16}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RoadBlockHeader) GetEpochIndex() uint64 {
@@ -1034,7 +1079,7 @@ type Proposal struct {
 
 func (x *Proposal) Reset() {
 	*x = Proposal{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[17]
+	mi := &file_autobahn_autobahn_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1046,7 +1091,7 @@ func (x *Proposal) String() string {
 func (*Proposal) ProtoMessage() {}
 
 func (x *Proposal) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[17]
+	mi := &file_autobahn_autobahn_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1059,7 +1104,7 @@ func (x *Proposal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Proposal.ProtoReflect.Descriptor instead.
 func (*Proposal) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{17}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Proposal) GetViewNumber() uint64 {
@@ -1086,7 +1131,7 @@ type PrepareVote struct {
 
 func (x *PrepareVote) Reset() {
 	*x = PrepareVote{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[18]
+	mi := &file_autobahn_autobahn_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1098,7 +1143,7 @@ func (x *PrepareVote) String() string {
 func (*PrepareVote) ProtoMessage() {}
 
 func (x *PrepareVote) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[18]
+	mi := &file_autobahn_autobahn_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1111,7 +1156,7 @@ func (x *PrepareVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareVote.ProtoReflect.Descriptor instead.
 func (*PrepareVote) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{18}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PrepareVote) GetViewNumber() uint64 {
@@ -1138,7 +1183,7 @@ type CommitVote struct {
 
 func (x *CommitVote) Reset() {
 	*x = CommitVote{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[19]
+	mi := &file_autobahn_autobahn_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1150,7 +1195,7 @@ func (x *CommitVote) String() string {
 func (*CommitVote) ProtoMessage() {}
 
 func (x *CommitVote) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[19]
+	mi := &file_autobahn_autobahn_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1163,7 +1208,7 @@ func (x *CommitVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitVote.ProtoReflect.Descriptor instead.
 func (*CommitVote) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{19}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *CommitVote) GetViewNumber() uint64 {
@@ -1192,7 +1237,7 @@ type FullProposal struct {
 
 func (x *FullProposal) Reset() {
 	*x = FullProposal{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[20]
+	mi := &file_autobahn_autobahn_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1204,7 +1249,7 @@ func (x *FullProposal) String() string {
 func (*FullProposal) ProtoMessage() {}
 
 func (x *FullProposal) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[20]
+	mi := &file_autobahn_autobahn_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1217,7 +1262,7 @@ func (x *FullProposal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FullProposal.ProtoReflect.Descriptor instead.
 func (*FullProposal) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{20}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *FullProposal) GetProposalV2() *SignedProposal {
@@ -1258,7 +1303,7 @@ type PrepareQC struct {
 
 func (x *PrepareQC) Reset() {
 	*x = PrepareQC{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[21]
+	mi := &file_autobahn_autobahn_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1270,7 +1315,7 @@ func (x *PrepareQC) String() string {
 func (*PrepareQC) ProtoMessage() {}
 
 func (x *PrepareQC) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[21]
+	mi := &file_autobahn_autobahn_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1283,7 +1328,7 @@ func (x *PrepareQC) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareQC.ProtoReflect.Descriptor instead.
 func (*PrepareQC) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{21}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PrepareQC) GetVoteV2() *PrepareVote {
@@ -1310,7 +1355,7 @@ type CommitQC struct {
 
 func (x *CommitQC) Reset() {
 	*x = CommitQC{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[22]
+	mi := &file_autobahn_autobahn_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1322,7 +1367,7 @@ func (x *CommitQC) String() string {
 func (*CommitQC) ProtoMessage() {}
 
 func (x *CommitQC) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[22]
+	mi := &file_autobahn_autobahn_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1335,7 +1380,7 @@ func (x *CommitQC) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitQC.ProtoReflect.Descriptor instead.
 func (*CommitQC) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{22}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CommitQC) GetVoteV2() *CommitVote {
@@ -1362,7 +1407,7 @@ type FullCommitQC struct {
 
 func (x *FullCommitQC) Reset() {
 	*x = FullCommitQC{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[23]
+	mi := &file_autobahn_autobahn_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1374,7 +1419,7 @@ func (x *FullCommitQC) String() string {
 func (*FullCommitQC) ProtoMessage() {}
 
 func (x *FullCommitQC) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[23]
+	mi := &file_autobahn_autobahn_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1387,7 +1432,7 @@ func (x *FullCommitQC) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FullCommitQC.ProtoReflect.Descriptor instead.
 func (*FullCommitQC) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{23}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *FullCommitQC) GetQc() *CommitQC {
@@ -1414,7 +1459,7 @@ type TimeoutVote struct {
 
 func (x *TimeoutVote) Reset() {
 	*x = TimeoutVote{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[24]
+	mi := &file_autobahn_autobahn_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1426,7 +1471,7 @@ func (x *TimeoutVote) String() string {
 func (*TimeoutVote) ProtoMessage() {}
 
 func (x *TimeoutVote) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[24]
+	mi := &file_autobahn_autobahn_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1439,7 +1484,7 @@ func (x *TimeoutVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimeoutVote.ProtoReflect.Descriptor instead.
 func (*TimeoutVote) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{24}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *TimeoutVote) GetView() *View {
@@ -1466,7 +1511,7 @@ type TimeoutQC struct {
 
 func (x *TimeoutQC) Reset() {
 	*x = TimeoutQC{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[25]
+	mi := &file_autobahn_autobahn_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1478,7 +1523,7 @@ func (x *TimeoutQC) String() string {
 func (*TimeoutQC) ProtoMessage() {}
 
 func (x *TimeoutQC) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[25]
+	mi := &file_autobahn_autobahn_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1491,7 +1536,7 @@ func (x *TimeoutQC) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimeoutQC.ProtoReflect.Descriptor instead.
 func (*TimeoutQC) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{25}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *TimeoutQC) GetVotesV2() []*SignedTimeoutVote {
@@ -1518,7 +1563,7 @@ type FullTimeoutVote struct {
 
 func (x *FullTimeoutVote) Reset() {
 	*x = FullTimeoutVote{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[26]
+	mi := &file_autobahn_autobahn_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1530,7 +1575,7 @@ func (x *FullTimeoutVote) String() string {
 func (*FullTimeoutVote) ProtoMessage() {}
 
 func (x *FullTimeoutVote) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[26]
+	mi := &file_autobahn_autobahn_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1543,7 +1588,7 @@ func (x *FullTimeoutVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FullTimeoutVote.ProtoReflect.Descriptor instead.
 func (*FullTimeoutVote) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{26}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *FullTimeoutVote) GetVoteV2() *SignedTimeoutVote {
@@ -1579,7 +1624,7 @@ type PersistedInner struct {
 
 func (x *PersistedInner) Reset() {
 	*x = PersistedInner{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[27]
+	mi := &file_autobahn_autobahn_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1591,7 +1636,7 @@ func (x *PersistedInner) String() string {
 func (*PersistedInner) ProtoMessage() {}
 
 func (x *PersistedInner) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[27]
+	mi := &file_autobahn_autobahn_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1604,7 +1649,7 @@ func (x *PersistedInner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PersistedInner.ProtoReflect.Descriptor instead.
 func (*PersistedInner) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{27}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *PersistedInner) GetHeight() uint64 {
@@ -1659,7 +1704,7 @@ type AppQC struct {
 
 func (x *AppQC) Reset() {
 	*x = AppQC{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[28]
+	mi := &file_autobahn_autobahn_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1671,7 +1716,7 @@ func (x *AppQC) String() string {
 func (*AppQC) ProtoMessage() {}
 
 func (x *AppQC) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[28]
+	mi := &file_autobahn_autobahn_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1684,7 +1729,7 @@ func (x *AppQC) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppQC.ProtoReflect.Descriptor instead.
 func (*AppQC) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{28}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *AppQC) GetVote() *AppProposal {
@@ -1715,7 +1760,7 @@ type AppProposal struct {
 
 func (x *AppProposal) Reset() {
 	*x = AppProposal{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[29]
+	mi := &file_autobahn_autobahn_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1727,7 +1772,7 @@ func (x *AppProposal) String() string {
 func (*AppProposal) ProtoMessage() {}
 
 func (x *AppProposal) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[29]
+	mi := &file_autobahn_autobahn_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1740,7 +1785,7 @@ func (x *AppProposal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppProposal.ProtoReflect.Descriptor instead.
 func (*AppProposal) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{29}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *AppProposal) GetEpochIndex() uint64 {
@@ -1786,7 +1831,7 @@ type Msg struct {
 
 func (x *Msg) Reset() {
 	*x = Msg{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[30]
+	mi := &file_autobahn_autobahn_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1798,7 +1843,7 @@ func (x *Msg) String() string {
 func (*Msg) ProtoMessage() {}
 
 func (x *Msg) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[30]
+	mi := &file_autobahn_autobahn_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1811,7 +1856,7 @@ func (x *Msg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Msg.ProtoReflect.Descriptor instead.
 func (*Msg) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{30}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *Msg) GetT() isMsg_T {
@@ -1975,7 +2020,7 @@ type SignedProposal struct {
 
 func (x *SignedProposal) Reset() {
 	*x = SignedProposal{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[31]
+	mi := &file_autobahn_autobahn_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1987,7 +2032,7 @@ func (x *SignedProposal) String() string {
 func (*SignedProposal) ProtoMessage() {}
 
 func (x *SignedProposal) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[31]
+	mi := &file_autobahn_autobahn_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2000,7 +2045,7 @@ func (x *SignedProposal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedProposal.ProtoReflect.Descriptor instead.
 func (*SignedProposal) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{31}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *SignedProposal) GetMsg() *Proposal {
@@ -2027,7 +2072,7 @@ type SignedPrepareVote struct {
 
 func (x *SignedPrepareVote) Reset() {
 	*x = SignedPrepareVote{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[32]
+	mi := &file_autobahn_autobahn_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2039,7 +2084,7 @@ func (x *SignedPrepareVote) String() string {
 func (*SignedPrepareVote) ProtoMessage() {}
 
 func (x *SignedPrepareVote) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[32]
+	mi := &file_autobahn_autobahn_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2052,7 +2097,7 @@ func (x *SignedPrepareVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedPrepareVote.ProtoReflect.Descriptor instead.
 func (*SignedPrepareVote) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{32}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SignedPrepareVote) GetMsg() *PrepareVote {
@@ -2079,7 +2124,7 @@ type SignedCommitVote struct {
 
 func (x *SignedCommitVote) Reset() {
 	*x = SignedCommitVote{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[33]
+	mi := &file_autobahn_autobahn_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2091,7 +2136,7 @@ func (x *SignedCommitVote) String() string {
 func (*SignedCommitVote) ProtoMessage() {}
 
 func (x *SignedCommitVote) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[33]
+	mi := &file_autobahn_autobahn_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2104,7 +2149,7 @@ func (x *SignedCommitVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedCommitVote.ProtoReflect.Descriptor instead.
 func (*SignedCommitVote) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{33}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SignedCommitVote) GetMsg() *CommitVote {
@@ -2131,7 +2176,7 @@ type SignedTimeoutVote struct {
 
 func (x *SignedTimeoutVote) Reset() {
 	*x = SignedTimeoutVote{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[34]
+	mi := &file_autobahn_autobahn_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2143,7 +2188,7 @@ func (x *SignedTimeoutVote) String() string {
 func (*SignedTimeoutVote) ProtoMessage() {}
 
 func (x *SignedTimeoutVote) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[34]
+	mi := &file_autobahn_autobahn_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2156,7 +2201,7 @@ func (x *SignedTimeoutVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedTimeoutVote.ProtoReflect.Descriptor instead.
 func (*SignedTimeoutVote) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{34}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SignedTimeoutVote) GetMsg() *TimeoutVote {
@@ -2183,7 +2228,7 @@ type SignedAppVote struct {
 
 func (x *SignedAppVote) Reset() {
 	*x = SignedAppVote{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[35]
+	mi := &file_autobahn_autobahn_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2195,7 +2240,7 @@ func (x *SignedAppVote) String() string {
 func (*SignedAppVote) ProtoMessage() {}
 
 func (x *SignedAppVote) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[35]
+	mi := &file_autobahn_autobahn_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2208,7 +2253,7 @@ func (x *SignedAppVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedAppVote.ProtoReflect.Descriptor instead.
 func (*SignedAppVote) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{35}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *SignedAppVote) GetMsg() *AppProposal {
@@ -2235,7 +2280,7 @@ type SignedLaneBlock struct {
 
 func (x *SignedLaneBlock) Reset() {
 	*x = SignedLaneBlock{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[36]
+	mi := &file_autobahn_autobahn_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2247,7 +2292,7 @@ func (x *SignedLaneBlock) String() string {
 func (*SignedLaneBlock) ProtoMessage() {}
 
 func (x *SignedLaneBlock) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[36]
+	mi := &file_autobahn_autobahn_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2260,7 +2305,7 @@ func (x *SignedLaneBlock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedLaneBlock.ProtoReflect.Descriptor instead.
 func (*SignedLaneBlock) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{36}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *SignedLaneBlock) GetMsg() *LaneBlock {
@@ -2287,7 +2332,7 @@ type SignedLaneVote struct {
 
 func (x *SignedLaneVote) Reset() {
 	*x = SignedLaneVote{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[37]
+	mi := &file_autobahn_autobahn_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2299,7 +2344,7 @@ func (x *SignedLaneVote) String() string {
 func (*SignedLaneVote) ProtoMessage() {}
 
 func (x *SignedLaneVote) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[37]
+	mi := &file_autobahn_autobahn_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2312,7 +2357,7 @@ func (x *SignedLaneVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedLaneVote.ProtoReflect.Descriptor instead.
 func (*SignedLaneVote) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{37}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *SignedLaneVote) GetMsg() *LaneVote {
@@ -2339,7 +2384,7 @@ type SignedAppProposal struct {
 
 func (x *SignedAppProposal) Reset() {
 	*x = SignedAppProposal{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[38]
+	mi := &file_autobahn_autobahn_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2351,7 +2396,7 @@ func (x *SignedAppProposal) String() string {
 func (*SignedAppProposal) ProtoMessage() {}
 
 func (x *SignedAppProposal) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[38]
+	mi := &file_autobahn_autobahn_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2364,7 +2409,7 @@ func (x *SignedAppProposal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedAppProposal.ProtoReflect.Descriptor instead.
 func (*SignedAppProposal) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{38}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *SignedAppProposal) GetMsg() *AppProposal {
@@ -2397,7 +2442,7 @@ type ConsensusMsg struct {
 
 func (x *ConsensusMsg) Reset() {
 	*x = ConsensusMsg{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[39]
+	mi := &file_autobahn_autobahn_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2409,7 +2454,7 @@ func (x *ConsensusMsg) String() string {
 func (*ConsensusMsg) ProtoMessage() {}
 
 func (x *ConsensusMsg) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[39]
+	mi := &file_autobahn_autobahn_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2422,7 +2467,7 @@ func (x *ConsensusMsg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsensusMsg.ProtoReflect.Descriptor instead.
 func (*ConsensusMsg) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{39}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ConsensusMsg) GetT() isConsensusMsg_T {
@@ -2520,7 +2565,7 @@ type Committee struct {
 
 func (x *Committee) Reset() {
 	*x = Committee{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[40]
+	mi := &file_autobahn_autobahn_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2532,7 +2577,7 @@ func (x *Committee) String() string {
 func (*Committee) ProtoMessage() {}
 
 func (x *Committee) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[40]
+	mi := &file_autobahn_autobahn_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2545,7 +2590,7 @@ func (x *Committee) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Committee.ProtoReflect.Descriptor instead.
 func (*Committee) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{40}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *Committee) GetMembers() []*EpochMember {
@@ -2569,7 +2614,7 @@ type Epoch struct {
 
 func (x *Epoch) Reset() {
 	*x = Epoch{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[41]
+	mi := &file_autobahn_autobahn_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2581,7 +2626,7 @@ func (x *Epoch) String() string {
 func (*Epoch) ProtoMessage() {}
 
 func (x *Epoch) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[41]
+	mi := &file_autobahn_autobahn_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2594,7 +2639,7 @@ func (x *Epoch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Epoch.ProtoReflect.Descriptor instead.
 func (*Epoch) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{41}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *Epoch) GetIndex() uint64 {
@@ -2649,7 +2694,7 @@ type EpochParams struct {
 
 func (x *EpochParams) Reset() {
 	*x = EpochParams{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[42]
+	mi := &file_autobahn_autobahn_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2661,7 +2706,7 @@ func (x *EpochParams) String() string {
 func (*EpochParams) ProtoMessage() {}
 
 func (x *EpochParams) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[42]
+	mi := &file_autobahn_autobahn_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2674,7 +2719,7 @@ func (x *EpochParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EpochParams.ProtoReflect.Descriptor instead.
 func (*EpochParams) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{42}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *EpochParams) GetEpochLength() uint64 {
@@ -2747,7 +2792,7 @@ type StateSyncProof struct {
 
 func (x *StateSyncProof) Reset() {
 	*x = StateSyncProof{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[43]
+	mi := &file_autobahn_autobahn_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2759,7 +2804,7 @@ func (x *StateSyncProof) String() string {
 func (*StateSyncProof) ProtoMessage() {}
 
 func (x *StateSyncProof) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[43]
+	mi := &file_autobahn_autobahn_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2772,7 +2817,7 @@ func (x *StateSyncProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateSyncProof.ProtoReflect.Descriptor instead.
 func (*StateSyncProof) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{43}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *StateSyncProof) GetCommitQc() *FullCommitQC {
@@ -2806,7 +2851,7 @@ type EpochRegistry struct {
 
 func (x *EpochRegistry) Reset() {
 	*x = EpochRegistry{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[44]
+	mi := &file_autobahn_autobahn_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2818,7 +2863,7 @@ func (x *EpochRegistry) String() string {
 func (*EpochRegistry) ProtoMessage() {}
 
 func (x *EpochRegistry) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[44]
+	mi := &file_autobahn_autobahn_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2831,7 +2876,7 @@ func (x *EpochRegistry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EpochRegistry.ProtoReflect.Descriptor instead.
 func (*EpochRegistry) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{44}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *EpochRegistry) GetEpochs() []*Epoch {
@@ -2851,7 +2896,7 @@ type EpochMember struct {
 
 func (x *EpochMember) Reset() {
 	*x = EpochMember{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[45]
+	mi := &file_autobahn_autobahn_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2863,7 +2908,7 @@ func (x *EpochMember) String() string {
 func (*EpochMember) ProtoMessage() {}
 
 func (x *EpochMember) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[45]
+	mi := &file_autobahn_autobahn_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2876,7 +2921,7 @@ func (x *EpochMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EpochMember.ProtoReflect.Descriptor instead.
 func (*EpochMember) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{45}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *EpochMember) GetLaneId() *LaneID {
@@ -2904,7 +2949,7 @@ type LaneBlockPos struct {
 
 func (x *LaneBlockPos) Reset() {
 	*x = LaneBlockPos{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[46]
+	mi := &file_autobahn_autobahn_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2916,7 +2961,7 @@ func (x *LaneBlockPos) String() string {
 func (*LaneBlockPos) ProtoMessage() {}
 
 func (x *LaneBlockPos) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[46]
+	mi := &file_autobahn_autobahn_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2929,7 +2974,7 @@ func (x *LaneBlockPos) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LaneBlockPos.ProtoReflect.Descriptor instead.
 func (*LaneBlockPos) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{46}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *LaneBlockPos) GetHeight() uint64 {
@@ -2956,7 +3001,7 @@ type Challenge struct {
 
 func (x *Challenge) Reset() {
 	*x = Challenge{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[47]
+	mi := &file_autobahn_autobahn_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2968,7 +3013,7 @@ func (x *Challenge) String() string {
 func (*Challenge) ProtoMessage() {}
 
 func (x *Challenge) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[47]
+	mi := &file_autobahn_autobahn_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2981,7 +3026,7 @@ func (x *Challenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Challenge.ProtoReflect.Descriptor instead.
 func (*Challenge) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{47}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *Challenge) GetSessionKey() []byte {
@@ -3008,7 +3053,7 @@ type SignedChallenge struct {
 
 func (x *SignedChallenge) Reset() {
 	*x = SignedChallenge{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[48]
+	mi := &file_autobahn_autobahn_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3020,7 +3065,7 @@ func (x *SignedChallenge) String() string {
 func (*SignedChallenge) ProtoMessage() {}
 
 func (x *SignedChallenge) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[48]
+	mi := &file_autobahn_autobahn_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3033,7 +3078,7 @@ func (x *SignedChallenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedChallenge.ProtoReflect.Descriptor instead.
 func (*SignedChallenge) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{48}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *SignedChallenge) GetMsg() *Challenge {
@@ -3050,22 +3095,74 @@ func (x *SignedChallenge) GetSig() *Signature {
 	return nil
 }
 
+// ValidatorAddr is a validator's node key and dial address.
+type ValidatorAddr struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeKey       *NodePublicKey         `protobuf:"bytes,1,opt,name=node_key,json=nodeKey,proto3,oneof" json:"node_key,omitempty"`    // required
+	HostPort      *pb.HostPort           `protobuf:"bytes,2,opt,name=host_port,json=hostPort,proto3,oneof" json:"host_port,omitempty"` // required
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidatorAddr) Reset() {
+	*x = ValidatorAddr{}
+	mi := &file_autobahn_autobahn_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidatorAddr) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidatorAddr) ProtoMessage() {}
+
+func (x *ValidatorAddr) ProtoReflect() protoreflect.Message {
+	mi := &file_autobahn_autobahn_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidatorAddr.ProtoReflect.Descriptor instead.
+func (*ValidatorAddr) Descriptor() ([]byte, []int) {
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *ValidatorAddr) GetNodeKey() *NodePublicKey {
+	if x != nil {
+		return x.NodeKey
+	}
+	return nil
+}
+
+func (x *ValidatorAddr) GetHostPort() *pb.HostPort {
+	if x != nil {
+		return x.HostPort
+	}
+	return nil
+}
+
 // ValidatorAddrAnnouncement advertises where a committee member can be dialed. Versions are
 // monotonic per validator; a newer version replaces an older one. It is signed as a Msg variant, so
 // the signature covers exactly the fields defined here. A field this version does not define is
 // dropped on decode; if its signer covered that field, the signature fails and the peer is disconnected.
 type ValidatorAddrAnnouncement struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       *uint64                `protobuf:"varint,1,opt,name=version,proto3,oneof" json:"version,omitempty"`                  // required
-	NodeKey       []byte                 `protobuf:"bytes,2,opt,name=node_key,json=nodeKey,proto3,oneof" json:"node_key,omitempty"`    // required
-	HostPort      *HostPort              `protobuf:"bytes,3,opt,name=host_port,json=hostPort,proto3,oneof" json:"host_port,omitempty"` // required
+	Version       *uint64                `protobuf:"varint,1,opt,name=version,proto3,oneof" json:"version,omitempty"` // required
+	Addr          *ValidatorAddr         `protobuf:"bytes,4,opt,name=addr,proto3,oneof" json:"addr,omitempty"`        // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ValidatorAddrAnnouncement) Reset() {
 	*x = ValidatorAddrAnnouncement{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[49]
+	mi := &file_autobahn_autobahn_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3077,7 +3174,7 @@ func (x *ValidatorAddrAnnouncement) String() string {
 func (*ValidatorAddrAnnouncement) ProtoMessage() {}
 
 func (x *ValidatorAddrAnnouncement) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[49]
+	mi := &file_autobahn_autobahn_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3090,7 +3187,7 @@ func (x *ValidatorAddrAnnouncement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidatorAddrAnnouncement.ProtoReflect.Descriptor instead.
 func (*ValidatorAddrAnnouncement) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{49}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ValidatorAddrAnnouncement) GetVersion() uint64 {
@@ -3100,72 +3197,11 @@ func (x *ValidatorAddrAnnouncement) GetVersion() uint64 {
 	return 0
 }
 
-func (x *ValidatorAddrAnnouncement) GetNodeKey() []byte {
+func (x *ValidatorAddrAnnouncement) GetAddr() *ValidatorAddr {
 	if x != nil {
-		return x.NodeKey
+		return x.Addr
 	}
 	return nil
-}
-
-func (x *ValidatorAddrAnnouncement) GetHostPort() *HostPort {
-	if x != nil {
-		return x.HostPort
-	}
-	return nil
-}
-
-// HostPort is a host name and TCP port.
-type HostPort struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// A DNS name is at most 253 characters.
-	Hostname      *string `protobuf:"bytes,1,opt,name=hostname,proto3,oneof" json:"hostname,omitempty"` // required
-	Port          *uint32 `protobuf:"varint,2,opt,name=port,proto3,oneof" json:"port,omitempty"`        // required
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *HostPort) Reset() {
-	*x = HostPort{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[50]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *HostPort) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*HostPort) ProtoMessage() {}
-
-func (x *HostPort) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[50]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use HostPort.ProtoReflect.Descriptor instead.
-func (*HostPort) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{50}
-}
-
-func (x *HostPort) GetHostname() string {
-	if x != nil && x.Hostname != nil {
-		return *x.Hostname
-	}
-	return ""
-}
-
-func (x *HostPort) GetPort() uint32 {
-	if x != nil && x.Port != nil {
-		return *x.Port
-	}
-	return 0
 }
 
 // SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of its validator.
@@ -3179,7 +3215,7 @@ type SignedValidatorAddrAnnouncement struct {
 
 func (x *SignedValidatorAddrAnnouncement) Reset() {
 	*x = SignedValidatorAddrAnnouncement{}
-	mi := &file_autobahn_autobahn_proto_msgTypes[51]
+	mi := &file_autobahn_autobahn_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3191,7 +3227,7 @@ func (x *SignedValidatorAddrAnnouncement) String() string {
 func (*SignedValidatorAddrAnnouncement) ProtoMessage() {}
 
 func (x *SignedValidatorAddrAnnouncement) ProtoReflect() protoreflect.Message {
-	mi := &file_autobahn_autobahn_proto_msgTypes[51]
+	mi := &file_autobahn_autobahn_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3204,7 +3240,7 @@ func (x *SignedValidatorAddrAnnouncement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedValidatorAddrAnnouncement.ProtoReflect.Descriptor instead.
 func (*SignedValidatorAddrAnnouncement) Descriptor() ([]byte, []int) {
-	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{51}
+	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *SignedValidatorAddrAnnouncement) GetMsg() *ValidatorAddrAnnouncement {
@@ -3225,7 +3261,7 @@ var File_autobahn_autobahn_proto protoreflect.FileDescriptor
 
 const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\n" +
-	"\x17autobahn/autobahn.proto\x12\bautobahn\x1a\x17hashable/hashable.proto\x1a\x19wireguard/wireguard.proto\"i\n" +
+	"\x17autobahn/autobahn.proto\x12\bautobahn\x1a\x17hashable/hashable.proto\x1a\x13utils/tcp/tcp.proto\x1a\x19wireguard/wireguard.proto\"i\n" +
 	"\tTimestamp\x12\x1d\n" +
 	"\aseconds\x18\x01 \x01(\x03H\x00R\aseconds\x88\x01\x01\x12\x19\n" +
 	"\x05nanos\x18\x02 \x01(\x05H\x01R\x05nanos\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\n" +
@@ -3262,7 +3298,11 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\x0fTransactionResp\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x18\n" +
 	"\asuccess\x18\x02 \x01(\bR\asuccess\x12\x18\n" +
-	"\amessage\x18\x03 \x01(\tR\amessage\"L\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\"p\n" +
+	"\rNodePublicKey\x12%\n" +
+	"\aed25519\x18\x01 \x01(\fB\x06؈\xe2\xab\f H\x00R\aed25519\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\n" +
+	"\n" +
+	"\b_ed25519J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\tsecp256k1R\asr25519\"L\n" +
 	"\tPublicKey\x12%\n" +
 	"\aed25519\x18\x01 \x01(\fB\x06؈\xe2\xab\f H\x00R\aed25519\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\n" +
 	"\n" +
@@ -3539,21 +3579,19 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\x03msg\x18\x01 \x01(\v2\x13.autobahn.ChallengeH\x00R\x03msg\x88\x01\x01\x12*\n" +
 	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x06\n" +
 	"\x04_msgB\x06\n" +
-	"\x04_sig\"\xcd\x01\n" +
-	"\x19ValidatorAddrAnnouncement\x12\x1d\n" +
-	"\aversion\x18\x01 \x01(\x04H\x00R\aversion\x88\x01\x01\x12&\n" +
-	"\bnode_key\x18\x02 \x01(\fB\x06؈\xe2\xab\f H\x01R\anodeKey\x88\x01\x01\x124\n" +
-	"\thost_port\x18\x03 \x01(\v2\x12.autobahn.HostPortH\x02R\bhostPort\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\n" +
-	"\n" +
-	"\b_versionB\v\n" +
+	"\x04_sig\"\xa2\x01\n" +
+	"\rValidatorAddr\x127\n" +
+	"\bnode_key\x18\x01 \x01(\v2\x17.autobahn.NodePublicKeyH\x00R\anodeKey\x88\x01\x01\x12/\n" +
+	"\thost_port\x18\x02 \x01(\v2\r.tcp.HostPortH\x01R\bhostPort\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
 	"\t_node_keyB\f\n" +
 	"\n" +
-	"_host_port\"q\n" +
-	"\bHostPort\x12(\n" +
-	"\bhostname\x18\x01 \x01(\tB\a؈\xe2\xab\f\xfd\x01H\x00R\bhostname\x88\x01\x01\x12\x17\n" +
-	"\x04port\x18\x02 \x01(\rH\x01R\x04port\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\v\n" +
-	"\t_hostnameB\a\n" +
-	"\x05_port\"\xa1\x01\n" +
+	"_host_port\"\xb0\x01\n" +
+	"\x19ValidatorAddrAnnouncement\x12\x1d\n" +
+	"\aversion\x18\x01 \x01(\x04H\x00R\aversion\x88\x01\x01\x120\n" +
+	"\x04addr\x18\x04 \x01(\v2\x17.autobahn.ValidatorAddrH\x01R\x04addr\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\n" +
+	"\n" +
+	"\b_versionB\a\n" +
+	"\x05_addrJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\bnode_keyR\thost_port\"\xa1\x01\n" +
 	"\x1fSignedValidatorAddrAnnouncement\x12:\n" +
 	"\x03msg\x18\x01 \x01(\v2#.autobahn.ValidatorAddrAnnouncementH\x00R\x03msg\x88\x01\x01\x12*\n" +
 	"\x03sig\x18\x02 \x01(\v2\x13.autobahn.SignatureH\x01R\x03sig\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x06\n" +
@@ -3572,7 +3610,7 @@ func file_autobahn_autobahn_proto_rawDescGZIP() []byte {
 	return file_autobahn_autobahn_proto_rawDescData
 }
 
-var file_autobahn_autobahn_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_autobahn_autobahn_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_autobahn_autobahn_proto_goTypes = []any{
 	(*Timestamp)(nil),                       // 0: autobahn.Timestamp
 	(*Duration)(nil),                        // 1: autobahn.Duration
@@ -3580,143 +3618,147 @@ var file_autobahn_autobahn_proto_goTypes = []any{
 	(*TransactionHeader)(nil),               // 3: autobahn.TransactionHeader
 	(*Transaction)(nil),                     // 4: autobahn.Transaction
 	(*TransactionResp)(nil),                 // 5: autobahn.TransactionResp
-	(*PublicKey)(nil),                       // 6: autobahn.PublicKey
-	(*LaneID)(nil),                          // 7: autobahn.LaneID
-	(*Signature)(nil),                       // 8: autobahn.Signature
-	(*LaneBlockHeader)(nil),                 // 9: autobahn.LaneBlockHeader
-	(*Payload)(nil),                         // 10: autobahn.Payload
-	(*LaneBlock)(nil),                       // 11: autobahn.LaneBlock
-	(*LaneVote)(nil),                        // 12: autobahn.LaneVote
-	(*LaneQC)(nil),                          // 13: autobahn.LaneQC
-	(*LaneRange)(nil),                       // 14: autobahn.LaneRange
-	(*View)(nil),                            // 15: autobahn.View
-	(*RoadBlockHeader)(nil),                 // 16: autobahn.RoadBlockHeader
-	(*Proposal)(nil),                        // 17: autobahn.Proposal
-	(*PrepareVote)(nil),                     // 18: autobahn.PrepareVote
-	(*CommitVote)(nil),                      // 19: autobahn.CommitVote
-	(*FullProposal)(nil),                    // 20: autobahn.FullProposal
-	(*PrepareQC)(nil),                       // 21: autobahn.PrepareQC
-	(*CommitQC)(nil),                        // 22: autobahn.CommitQC
-	(*FullCommitQC)(nil),                    // 23: autobahn.FullCommitQC
-	(*TimeoutVote)(nil),                     // 24: autobahn.TimeoutVote
-	(*TimeoutQC)(nil),                       // 25: autobahn.TimeoutQC
-	(*FullTimeoutVote)(nil),                 // 26: autobahn.FullTimeoutVote
-	(*PersistedInner)(nil),                  // 27: autobahn.PersistedInner
-	(*AppQC)(nil),                           // 28: autobahn.AppQC
-	(*AppProposal)(nil),                     // 29: autobahn.AppProposal
-	(*Msg)(nil),                             // 30: autobahn.Msg
-	(*SignedProposal)(nil),                  // 31: autobahn.SignedProposal
-	(*SignedPrepareVote)(nil),               // 32: autobahn.SignedPrepareVote
-	(*SignedCommitVote)(nil),                // 33: autobahn.SignedCommitVote
-	(*SignedTimeoutVote)(nil),               // 34: autobahn.SignedTimeoutVote
-	(*SignedAppVote)(nil),                   // 35: autobahn.SignedAppVote
-	(*SignedLaneBlock)(nil),                 // 36: autobahn.SignedLaneBlock
-	(*SignedLaneVote)(nil),                  // 37: autobahn.SignedLaneVote
-	(*SignedAppProposal)(nil),               // 38: autobahn.SignedAppProposal
-	(*ConsensusMsg)(nil),                    // 39: autobahn.ConsensusMsg
-	(*Committee)(nil),                       // 40: autobahn.Committee
-	(*Epoch)(nil),                           // 41: autobahn.Epoch
-	(*EpochParams)(nil),                     // 42: autobahn.EpochParams
-	(*StateSyncProof)(nil),                  // 43: autobahn.StateSyncProof
-	(*EpochRegistry)(nil),                   // 44: autobahn.EpochRegistry
-	(*EpochMember)(nil),                     // 45: autobahn.EpochMember
-	(*LaneBlockPos)(nil),                    // 46: autobahn.LaneBlockPos
-	(*Challenge)(nil),                       // 47: autobahn.Challenge
-	(*SignedChallenge)(nil),                 // 48: autobahn.SignedChallenge
-	(*ValidatorAddrAnnouncement)(nil),       // 49: autobahn.ValidatorAddrAnnouncement
-	(*HostPort)(nil),                        // 50: autobahn.HostPort
-	(*SignedValidatorAddrAnnouncement)(nil), // 51: autobahn.SignedValidatorAddrAnnouncement
-	nil,                                     // 52: autobahn.TransactionHeader.PropertiesEntry
+	(*NodePublicKey)(nil),                   // 6: autobahn.NodePublicKey
+	(*PublicKey)(nil),                       // 7: autobahn.PublicKey
+	(*LaneID)(nil),                          // 8: autobahn.LaneID
+	(*Signature)(nil),                       // 9: autobahn.Signature
+	(*LaneBlockHeader)(nil),                 // 10: autobahn.LaneBlockHeader
+	(*Payload)(nil),                         // 11: autobahn.Payload
+	(*LaneBlock)(nil),                       // 12: autobahn.LaneBlock
+	(*LaneVote)(nil),                        // 13: autobahn.LaneVote
+	(*LaneQC)(nil),                          // 14: autobahn.LaneQC
+	(*LaneRange)(nil),                       // 15: autobahn.LaneRange
+	(*View)(nil),                            // 16: autobahn.View
+	(*RoadBlockHeader)(nil),                 // 17: autobahn.RoadBlockHeader
+	(*Proposal)(nil),                        // 18: autobahn.Proposal
+	(*PrepareVote)(nil),                     // 19: autobahn.PrepareVote
+	(*CommitVote)(nil),                      // 20: autobahn.CommitVote
+	(*FullProposal)(nil),                    // 21: autobahn.FullProposal
+	(*PrepareQC)(nil),                       // 22: autobahn.PrepareQC
+	(*CommitQC)(nil),                        // 23: autobahn.CommitQC
+	(*FullCommitQC)(nil),                    // 24: autobahn.FullCommitQC
+	(*TimeoutVote)(nil),                     // 25: autobahn.TimeoutVote
+	(*TimeoutQC)(nil),                       // 26: autobahn.TimeoutQC
+	(*FullTimeoutVote)(nil),                 // 27: autobahn.FullTimeoutVote
+	(*PersistedInner)(nil),                  // 28: autobahn.PersistedInner
+	(*AppQC)(nil),                           // 29: autobahn.AppQC
+	(*AppProposal)(nil),                     // 30: autobahn.AppProposal
+	(*Msg)(nil),                             // 31: autobahn.Msg
+	(*SignedProposal)(nil),                  // 32: autobahn.SignedProposal
+	(*SignedPrepareVote)(nil),               // 33: autobahn.SignedPrepareVote
+	(*SignedCommitVote)(nil),                // 34: autobahn.SignedCommitVote
+	(*SignedTimeoutVote)(nil),               // 35: autobahn.SignedTimeoutVote
+	(*SignedAppVote)(nil),                   // 36: autobahn.SignedAppVote
+	(*SignedLaneBlock)(nil),                 // 37: autobahn.SignedLaneBlock
+	(*SignedLaneVote)(nil),                  // 38: autobahn.SignedLaneVote
+	(*SignedAppProposal)(nil),               // 39: autobahn.SignedAppProposal
+	(*ConsensusMsg)(nil),                    // 40: autobahn.ConsensusMsg
+	(*Committee)(nil),                       // 41: autobahn.Committee
+	(*Epoch)(nil),                           // 42: autobahn.Epoch
+	(*EpochParams)(nil),                     // 43: autobahn.EpochParams
+	(*StateSyncProof)(nil),                  // 44: autobahn.StateSyncProof
+	(*EpochRegistry)(nil),                   // 45: autobahn.EpochRegistry
+	(*EpochMember)(nil),                     // 46: autobahn.EpochMember
+	(*LaneBlockPos)(nil),                    // 47: autobahn.LaneBlockPos
+	(*Challenge)(nil),                       // 48: autobahn.Challenge
+	(*SignedChallenge)(nil),                 // 49: autobahn.SignedChallenge
+	(*ValidatorAddr)(nil),                   // 50: autobahn.ValidatorAddr
+	(*ValidatorAddrAnnouncement)(nil),       // 51: autobahn.ValidatorAddrAnnouncement
+	(*SignedValidatorAddrAnnouncement)(nil), // 52: autobahn.SignedValidatorAddrAnnouncement
+	nil,                                     // 53: autobahn.TransactionHeader.PropertiesEntry
+	(*pb.HostPort)(nil),                     // 54: tcp.HostPort
 }
 var file_autobahn_autobahn_proto_depIdxs = []int32{
-	52, // 0: autobahn.TransactionHeader.properties:type_name -> autobahn.TransactionHeader.PropertiesEntry
+	53, // 0: autobahn.TransactionHeader.properties:type_name -> autobahn.TransactionHeader.PropertiesEntry
 	2,  // 1: autobahn.TransactionHeader.timestamps:type_name -> autobahn.TransactionTimestamps
 	3,  // 2: autobahn.Transaction.header:type_name -> autobahn.TransactionHeader
-	6,  // 3: autobahn.LaneID.validator:type_name -> autobahn.PublicKey
-	6,  // 4: autobahn.Signature.key:type_name -> autobahn.PublicKey
-	7,  // 5: autobahn.LaneBlockHeader.lane_id:type_name -> autobahn.LaneID
+	7,  // 3: autobahn.LaneID.validator:type_name -> autobahn.PublicKey
+	7,  // 4: autobahn.Signature.key:type_name -> autobahn.PublicKey
+	8,  // 5: autobahn.LaneBlockHeader.lane_id:type_name -> autobahn.LaneID
 	0,  // 6: autobahn.Payload.created_at:type_name -> autobahn.Timestamp
-	9,  // 7: autobahn.LaneBlock.header:type_name -> autobahn.LaneBlockHeader
-	10, // 8: autobahn.LaneBlock.payload:type_name -> autobahn.Payload
-	9,  // 9: autobahn.LaneVote.header:type_name -> autobahn.LaneBlockHeader
-	12, // 10: autobahn.LaneQC.vote_v3:type_name -> autobahn.LaneVote
-	8,  // 11: autobahn.LaneQC.sigs:type_name -> autobahn.Signature
-	7,  // 12: autobahn.LaneRange.lane_id:type_name -> autobahn.LaneID
+	10, // 7: autobahn.LaneBlock.header:type_name -> autobahn.LaneBlockHeader
+	11, // 8: autobahn.LaneBlock.payload:type_name -> autobahn.Payload
+	10, // 9: autobahn.LaneVote.header:type_name -> autobahn.LaneBlockHeader
+	13, // 10: autobahn.LaneQC.vote_v3:type_name -> autobahn.LaneVote
+	9,  // 11: autobahn.LaneQC.sigs:type_name -> autobahn.Signature
+	8,  // 12: autobahn.LaneRange.lane_id:type_name -> autobahn.LaneID
 	0,  // 13: autobahn.RoadBlockHeader.timestamp:type_name -> autobahn.Timestamp
-	14, // 14: autobahn.RoadBlockHeader.lane_ranges:type_name -> autobahn.LaneRange
-	16, // 15: autobahn.Proposal.header:type_name -> autobahn.RoadBlockHeader
-	16, // 16: autobahn.PrepareVote.header:type_name -> autobahn.RoadBlockHeader
-	16, // 17: autobahn.CommitVote.header:type_name -> autobahn.RoadBlockHeader
-	31, // 18: autobahn.FullProposal.proposal_v2:type_name -> autobahn.SignedProposal
-	13, // 19: autobahn.FullProposal.lane_qcs:type_name -> autobahn.LaneQC
-	28, // 20: autobahn.FullProposal.app_qc:type_name -> autobahn.AppQC
-	25, // 21: autobahn.FullProposal.timeout_qc:type_name -> autobahn.TimeoutQC
-	18, // 22: autobahn.PrepareQC.vote_v2:type_name -> autobahn.PrepareVote
-	8,  // 23: autobahn.PrepareQC.sigs:type_name -> autobahn.Signature
-	19, // 24: autobahn.CommitQC.vote_v2:type_name -> autobahn.CommitVote
-	8,  // 25: autobahn.CommitQC.sigs:type_name -> autobahn.Signature
-	22, // 26: autobahn.FullCommitQC.qc:type_name -> autobahn.CommitQC
-	9,  // 27: autobahn.FullCommitQC.headers_v2:type_name -> autobahn.LaneBlockHeader
-	15, // 28: autobahn.TimeoutVote.view:type_name -> autobahn.View
-	34, // 29: autobahn.TimeoutQC.votes_v2:type_name -> autobahn.SignedTimeoutVote
-	21, // 30: autobahn.TimeoutQC.latest_prepare_qc:type_name -> autobahn.PrepareQC
-	34, // 31: autobahn.FullTimeoutVote.vote_v2:type_name -> autobahn.SignedTimeoutVote
-	21, // 32: autobahn.FullTimeoutVote.latest_prepare_qc:type_name -> autobahn.PrepareQC
-	21, // 33: autobahn.PersistedInner.prepare_qc:type_name -> autobahn.PrepareQC
-	25, // 34: autobahn.PersistedInner.timeout_qc:type_name -> autobahn.TimeoutQC
-	33, // 35: autobahn.PersistedInner.commit_vote_v3:type_name -> autobahn.SignedCommitVote
-	32, // 36: autobahn.PersistedInner.prepare_vote_v3:type_name -> autobahn.SignedPrepareVote
-	26, // 37: autobahn.PersistedInner.timeout_vote:type_name -> autobahn.FullTimeoutVote
-	29, // 38: autobahn.AppQC.vote:type_name -> autobahn.AppProposal
-	8,  // 39: autobahn.AppQC.sigs:type_name -> autobahn.Signature
-	11, // 40: autobahn.Msg.lane_proposal_v2:type_name -> autobahn.LaneBlock
-	12, // 41: autobahn.Msg.lane_vote_v3:type_name -> autobahn.LaneVote
-	17, // 42: autobahn.Msg.proposal:type_name -> autobahn.Proposal
-	18, // 43: autobahn.Msg.prepare_vote_v2:type_name -> autobahn.PrepareVote
-	19, // 44: autobahn.Msg.commit_vote_v2:type_name -> autobahn.CommitVote
-	24, // 45: autobahn.Msg.timeout_vote:type_name -> autobahn.TimeoutVote
-	29, // 46: autobahn.Msg.app_vote:type_name -> autobahn.AppProposal
-	47, // 47: autobahn.Msg.challenge:type_name -> autobahn.Challenge
-	49, // 48: autobahn.Msg.validator_addr_announcement:type_name -> autobahn.ValidatorAddrAnnouncement
-	17, // 49: autobahn.SignedProposal.msg:type_name -> autobahn.Proposal
-	8,  // 50: autobahn.SignedProposal.sig:type_name -> autobahn.Signature
-	18, // 51: autobahn.SignedPrepareVote.msg:type_name -> autobahn.PrepareVote
-	8,  // 52: autobahn.SignedPrepareVote.sig:type_name -> autobahn.Signature
-	19, // 53: autobahn.SignedCommitVote.msg:type_name -> autobahn.CommitVote
-	8,  // 54: autobahn.SignedCommitVote.sig:type_name -> autobahn.Signature
-	24, // 55: autobahn.SignedTimeoutVote.msg:type_name -> autobahn.TimeoutVote
-	8,  // 56: autobahn.SignedTimeoutVote.sig:type_name -> autobahn.Signature
-	29, // 57: autobahn.SignedAppVote.msg:type_name -> autobahn.AppProposal
-	8,  // 58: autobahn.SignedAppVote.sig:type_name -> autobahn.Signature
-	11, // 59: autobahn.SignedLaneBlock.msg:type_name -> autobahn.LaneBlock
-	8,  // 60: autobahn.SignedLaneBlock.sig:type_name -> autobahn.Signature
-	12, // 61: autobahn.SignedLaneVote.msg:type_name -> autobahn.LaneVote
-	8,  // 62: autobahn.SignedLaneVote.sig:type_name -> autobahn.Signature
-	29, // 63: autobahn.SignedAppProposal.msg:type_name -> autobahn.AppProposal
-	8,  // 64: autobahn.SignedAppProposal.sig:type_name -> autobahn.Signature
-	20, // 65: autobahn.ConsensusMsg.proposal:type_name -> autobahn.FullProposal
-	32, // 66: autobahn.ConsensusMsg.prepare_vote_v3:type_name -> autobahn.SignedPrepareVote
-	33, // 67: autobahn.ConsensusMsg.commit_vote_v3:type_name -> autobahn.SignedCommitVote
-	26, // 68: autobahn.ConsensusMsg.timeout_vote:type_name -> autobahn.FullTimeoutVote
-	25, // 69: autobahn.ConsensusMsg.timeout_qc:type_name -> autobahn.TimeoutQC
-	45, // 70: autobahn.Committee.members:type_name -> autobahn.EpochMember
-	40, // 71: autobahn.Epoch.committee:type_name -> autobahn.Committee
-	42, // 72: autobahn.Epoch.params:type_name -> autobahn.EpochParams
-	23, // 73: autobahn.StateSyncProof.commit_qc:type_name -> autobahn.FullCommitQC
-	11, // 74: autobahn.StateSyncProof.blocks:type_name -> autobahn.LaneBlock
-	28, // 75: autobahn.StateSyncProof.app_qc:type_name -> autobahn.AppQC
-	41, // 76: autobahn.EpochRegistry.epochs:type_name -> autobahn.Epoch
-	7,  // 77: autobahn.EpochMember.lane_id:type_name -> autobahn.LaneID
-	47, // 78: autobahn.SignedChallenge.msg:type_name -> autobahn.Challenge
-	8,  // 79: autobahn.SignedChallenge.sig:type_name -> autobahn.Signature
-	50, // 80: autobahn.ValidatorAddrAnnouncement.host_port:type_name -> autobahn.HostPort
-	49, // 81: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.ValidatorAddrAnnouncement
-	8,  // 82: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
-	83, // [83:83] is the sub-list for method output_type
-	83, // [83:83] is the sub-list for method input_type
-	83, // [83:83] is the sub-list for extension type_name
-	83, // [83:83] is the sub-list for extension extendee
-	0,  // [0:83] is the sub-list for field type_name
+	15, // 14: autobahn.RoadBlockHeader.lane_ranges:type_name -> autobahn.LaneRange
+	17, // 15: autobahn.Proposal.header:type_name -> autobahn.RoadBlockHeader
+	17, // 16: autobahn.PrepareVote.header:type_name -> autobahn.RoadBlockHeader
+	17, // 17: autobahn.CommitVote.header:type_name -> autobahn.RoadBlockHeader
+	32, // 18: autobahn.FullProposal.proposal_v2:type_name -> autobahn.SignedProposal
+	14, // 19: autobahn.FullProposal.lane_qcs:type_name -> autobahn.LaneQC
+	29, // 20: autobahn.FullProposal.app_qc:type_name -> autobahn.AppQC
+	26, // 21: autobahn.FullProposal.timeout_qc:type_name -> autobahn.TimeoutQC
+	19, // 22: autobahn.PrepareQC.vote_v2:type_name -> autobahn.PrepareVote
+	9,  // 23: autobahn.PrepareQC.sigs:type_name -> autobahn.Signature
+	20, // 24: autobahn.CommitQC.vote_v2:type_name -> autobahn.CommitVote
+	9,  // 25: autobahn.CommitQC.sigs:type_name -> autobahn.Signature
+	23, // 26: autobahn.FullCommitQC.qc:type_name -> autobahn.CommitQC
+	10, // 27: autobahn.FullCommitQC.headers_v2:type_name -> autobahn.LaneBlockHeader
+	16, // 28: autobahn.TimeoutVote.view:type_name -> autobahn.View
+	35, // 29: autobahn.TimeoutQC.votes_v2:type_name -> autobahn.SignedTimeoutVote
+	22, // 30: autobahn.TimeoutQC.latest_prepare_qc:type_name -> autobahn.PrepareQC
+	35, // 31: autobahn.FullTimeoutVote.vote_v2:type_name -> autobahn.SignedTimeoutVote
+	22, // 32: autobahn.FullTimeoutVote.latest_prepare_qc:type_name -> autobahn.PrepareQC
+	22, // 33: autobahn.PersistedInner.prepare_qc:type_name -> autobahn.PrepareQC
+	26, // 34: autobahn.PersistedInner.timeout_qc:type_name -> autobahn.TimeoutQC
+	34, // 35: autobahn.PersistedInner.commit_vote_v3:type_name -> autobahn.SignedCommitVote
+	33, // 36: autobahn.PersistedInner.prepare_vote_v3:type_name -> autobahn.SignedPrepareVote
+	27, // 37: autobahn.PersistedInner.timeout_vote:type_name -> autobahn.FullTimeoutVote
+	30, // 38: autobahn.AppQC.vote:type_name -> autobahn.AppProposal
+	9,  // 39: autobahn.AppQC.sigs:type_name -> autobahn.Signature
+	12, // 40: autobahn.Msg.lane_proposal_v2:type_name -> autobahn.LaneBlock
+	13, // 41: autobahn.Msg.lane_vote_v3:type_name -> autobahn.LaneVote
+	18, // 42: autobahn.Msg.proposal:type_name -> autobahn.Proposal
+	19, // 43: autobahn.Msg.prepare_vote_v2:type_name -> autobahn.PrepareVote
+	20, // 44: autobahn.Msg.commit_vote_v2:type_name -> autobahn.CommitVote
+	25, // 45: autobahn.Msg.timeout_vote:type_name -> autobahn.TimeoutVote
+	30, // 46: autobahn.Msg.app_vote:type_name -> autobahn.AppProposal
+	48, // 47: autobahn.Msg.challenge:type_name -> autobahn.Challenge
+	51, // 48: autobahn.Msg.validator_addr_announcement:type_name -> autobahn.ValidatorAddrAnnouncement
+	18, // 49: autobahn.SignedProposal.msg:type_name -> autobahn.Proposal
+	9,  // 50: autobahn.SignedProposal.sig:type_name -> autobahn.Signature
+	19, // 51: autobahn.SignedPrepareVote.msg:type_name -> autobahn.PrepareVote
+	9,  // 52: autobahn.SignedPrepareVote.sig:type_name -> autobahn.Signature
+	20, // 53: autobahn.SignedCommitVote.msg:type_name -> autobahn.CommitVote
+	9,  // 54: autobahn.SignedCommitVote.sig:type_name -> autobahn.Signature
+	25, // 55: autobahn.SignedTimeoutVote.msg:type_name -> autobahn.TimeoutVote
+	9,  // 56: autobahn.SignedTimeoutVote.sig:type_name -> autobahn.Signature
+	30, // 57: autobahn.SignedAppVote.msg:type_name -> autobahn.AppProposal
+	9,  // 58: autobahn.SignedAppVote.sig:type_name -> autobahn.Signature
+	12, // 59: autobahn.SignedLaneBlock.msg:type_name -> autobahn.LaneBlock
+	9,  // 60: autobahn.SignedLaneBlock.sig:type_name -> autobahn.Signature
+	13, // 61: autobahn.SignedLaneVote.msg:type_name -> autobahn.LaneVote
+	9,  // 62: autobahn.SignedLaneVote.sig:type_name -> autobahn.Signature
+	30, // 63: autobahn.SignedAppProposal.msg:type_name -> autobahn.AppProposal
+	9,  // 64: autobahn.SignedAppProposal.sig:type_name -> autobahn.Signature
+	21, // 65: autobahn.ConsensusMsg.proposal:type_name -> autobahn.FullProposal
+	33, // 66: autobahn.ConsensusMsg.prepare_vote_v3:type_name -> autobahn.SignedPrepareVote
+	34, // 67: autobahn.ConsensusMsg.commit_vote_v3:type_name -> autobahn.SignedCommitVote
+	27, // 68: autobahn.ConsensusMsg.timeout_vote:type_name -> autobahn.FullTimeoutVote
+	26, // 69: autobahn.ConsensusMsg.timeout_qc:type_name -> autobahn.TimeoutQC
+	46, // 70: autobahn.Committee.members:type_name -> autobahn.EpochMember
+	41, // 71: autobahn.Epoch.committee:type_name -> autobahn.Committee
+	43, // 72: autobahn.Epoch.params:type_name -> autobahn.EpochParams
+	24, // 73: autobahn.StateSyncProof.commit_qc:type_name -> autobahn.FullCommitQC
+	12, // 74: autobahn.StateSyncProof.blocks:type_name -> autobahn.LaneBlock
+	29, // 75: autobahn.StateSyncProof.app_qc:type_name -> autobahn.AppQC
+	42, // 76: autobahn.EpochRegistry.epochs:type_name -> autobahn.Epoch
+	8,  // 77: autobahn.EpochMember.lane_id:type_name -> autobahn.LaneID
+	48, // 78: autobahn.SignedChallenge.msg:type_name -> autobahn.Challenge
+	9,  // 79: autobahn.SignedChallenge.sig:type_name -> autobahn.Signature
+	6,  // 80: autobahn.ValidatorAddr.node_key:type_name -> autobahn.NodePublicKey
+	54, // 81: autobahn.ValidatorAddr.host_port:type_name -> tcp.HostPort
+	50, // 82: autobahn.ValidatorAddrAnnouncement.addr:type_name -> autobahn.ValidatorAddr
+	51, // 83: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.ValidatorAddrAnnouncement
+	9,  // 84: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
+	85, // [85:85] is the sub-list for method output_type
+	85, // [85:85] is the sub-list for method input_type
+	85, // [85:85] is the sub-list for extension type_name
+	85, // [85:85] is the sub-list for extension extendee
+	0,  // [0:85] is the sub-list for field type_name
 }
 
 func init() { file_autobahn_autobahn_proto_init() }
@@ -3733,19 +3775,20 @@ func file_autobahn_autobahn_proto_init() {
 	file_autobahn_autobahn_proto_msgTypes[10].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[11].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[12].OneofWrappers = []any{}
-	file_autobahn_autobahn_proto_msgTypes[14].OneofWrappers = []any{}
+	file_autobahn_autobahn_proto_msgTypes[13].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[15].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[16].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[17].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[18].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[19].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[20].OneofWrappers = []any{}
-	file_autobahn_autobahn_proto_msgTypes[24].OneofWrappers = []any{}
+	file_autobahn_autobahn_proto_msgTypes[21].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[25].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[26].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[27].OneofWrappers = []any{}
-	file_autobahn_autobahn_proto_msgTypes[29].OneofWrappers = []any{}
-	file_autobahn_autobahn_proto_msgTypes[30].OneofWrappers = []any{
+	file_autobahn_autobahn_proto_msgTypes[28].OneofWrappers = []any{}
+	file_autobahn_autobahn_proto_msgTypes[30].OneofWrappers = []any{}
+	file_autobahn_autobahn_proto_msgTypes[31].OneofWrappers = []any{
 		(*Msg_LaneProposalV2)(nil),
 		(*Msg_LaneVoteV3)(nil),
 		(*Msg_Proposal)(nil),
@@ -3756,30 +3799,30 @@ func file_autobahn_autobahn_proto_init() {
 		(*Msg_Challenge)(nil),
 		(*Msg_ValidatorAddrAnnouncement)(nil),
 	}
-	file_autobahn_autobahn_proto_msgTypes[39].OneofWrappers = []any{
+	file_autobahn_autobahn_proto_msgTypes[40].OneofWrappers = []any{
 		(*ConsensusMsg_Proposal)(nil),
 		(*ConsensusMsg_PrepareVoteV3)(nil),
 		(*ConsensusMsg_CommitVoteV3)(nil),
 		(*ConsensusMsg_TimeoutVote)(nil),
 		(*ConsensusMsg_TimeoutQc)(nil),
 	}
-	file_autobahn_autobahn_proto_msgTypes[41].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[42].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[43].OneofWrappers = []any{}
-	file_autobahn_autobahn_proto_msgTypes[45].OneofWrappers = []any{}
+	file_autobahn_autobahn_proto_msgTypes[44].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[46].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[47].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[48].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[49].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[50].OneofWrappers = []any{}
 	file_autobahn_autobahn_proto_msgTypes[51].OneofWrappers = []any{}
+	file_autobahn_autobahn_proto_msgTypes[52].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_autobahn_autobahn_proto_rawDesc), len(file_autobahn_autobahn_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   53,
+			NumMessages:   54,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

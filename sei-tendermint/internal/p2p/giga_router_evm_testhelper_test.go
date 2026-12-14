@@ -124,7 +124,7 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 	t.Helper()
 	committee, keys := atypes.GenCommittee(rng, n)
 	valKey := keys[0]
-	nodeKey := NodeSecretKey(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
+	nodeKey := atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	genDoc := &types.GenesisDoc{
 		ChainID:         "rpc-autobahn",
 		InitialHeight:   1,

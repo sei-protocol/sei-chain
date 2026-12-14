@@ -241,7 +241,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 	endpoint := *utils.OrPanic1(url.Parse("ws" + strings.TrimPrefix(httpServer.URL, "http")))
 	addrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
 	var listeners []*tcp.Listener
-	var nodeKeys []NodeSecretKey
+	var nodeKeys []atypes.NodeSecretKey
 	var disconnect []chan struct{}
 	for _, key := range keys {
 		nodeKey := makeKey(rng)

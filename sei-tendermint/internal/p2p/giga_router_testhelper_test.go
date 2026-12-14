@@ -209,7 +209,7 @@ func (a *testApp) Snapshot() testAppState {
 
 type testNodeCfg struct {
 	validatorKey atypes.SecretKey
-	nodeKey      NodeSecretKey
+	nodeKey      atypes.NodeSecretKey
 	addr         netip.AddrPort
 }
 

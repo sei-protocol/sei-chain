@@ -21,7 +21,7 @@ func testGigaCommonConfig(t testing.TB, app *abevm.Proxy) GigaRouterCommonConfig
 	return GigaRouterCommonConfig{DialInterval: time.Second, PersistentStateDir: t.TempDir(), App: app, AppHashBuilder: newPublishingAppHashBuilder()}
 }
 
-func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig, NodeSecretKey) {
+func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig, atypes.NodeSecretKey) {
 	t.Helper()
 	key := makeKey(rng)
 	validator := atypes.GenSecretKey(rng)
@@ -71,7 +71,7 @@ func TestGigaValidatorConfigVerify(t *testing.T) {
 		{"invalid rpc url", func(c *GigaValidatorConfig) { c.EVMRPC = url.URL{} }},
 		{"overlong local hostname", func(c *GigaValidatorConfig) {
 			addr := c.ValidatorAddrs[c.ValidatorKey.Public()]
-			addr.HostPort.Hostname = strings.Repeat("a", atypes.MaxHostnameLen+1)
+			addr.HostPort.Hostname = strings.Repeat("a", tcp.MaxHostnameLen+1)
 			c.ValidatorAddrs[c.ValidatorKey.Public()] = addr
 		}},
 	} {

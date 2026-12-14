@@ -12,8 +12,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb"
 )
 
 type call struct {
@@ -138,9 +140,26 @@ func Dial(ctx context.Context, addr netip.AddrPort) (Conn, error) {
 	}, nil
 }
 
+// MaxHostnameLen is the longest hostname, in bytes, that a HostPort may carry.
+const MaxHostnameLen = 253
+
 type HostPort struct {
 	Hostname string
 	Port     uint16
+}
+
+// Verify checks that the hostname is nonempty and within the size limit, and the port is nonzero.
+func (hp HostPort) Verify() error {
+	if hp.Hostname == "" {
+		return fmt.Errorf("hostname: empty")
+	}
+	if len(hp.Hostname) > MaxHostnameLen {
+		return fmt.Errorf("hostname: %d bytes exceeds %d", len(hp.Hostname), MaxHostnameLen)
+	}
+	if hp.Port == 0 {
+		return fmt.Errorf("port: zero")
+	}
+	return nil
 }
 
 func (hp HostPort) String() string {
@@ -171,10 +190,17 @@ func ParseHostPort(hp string) (HostPort, error) {
 	if err != nil {
 		return HostPort{}, err
 	}
-	return HostPort{h, uint16(port)}, nil
+	addr := HostPort{Hostname: h, Port: uint16(port)}
+	if err := addr.Verify(); err != nil {
+		return HostPort{}, err
+	}
+	return addr, nil
 }
 
 func (hp HostPort) Resolve(ctx context.Context) ([]netip.AddrPort, error) {
+	if err := hp.Verify(); err != nil {
+		return nil, err
+	}
 	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", hp.Hostname)
 	if err != nil {
 		return nil, err
@@ -188,6 +214,33 @@ func (hp HostPort) Resolve(ctx context.Context) ([]netip.AddrPort, error) {
 		addrs[i] = netip.AddrPortFrom(ip, hp.Port)
 	}
 	return addrs, nil
+}
+
+// HostPortConv is a protobuf converter for HostPort.
+var HostPortConv = protoutils.Conv[HostPort, *pb.HostPort]{
+	Encode: func(hp HostPort) *pb.HostPort {
+		return &pb.HostPort{
+			Hostname: new(hp.Hostname),
+			Port:     new(uint32(hp.Port)),
+		}
+	},
+	Decode: func(p *pb.HostPort) (HostPort, error) {
+		if p.Hostname == nil {
+			return HostPort{}, fmt.Errorf("hostname: missing")
+		}
+		if p.Port == nil {
+			return HostPort{}, fmt.Errorf("port: missing")
+		}
+		port, ok := utils.SafeCast[uint16](*p.Port)
+		if !ok {
+			return HostPort{}, fmt.Errorf("port: %d out of range", *p.Port)
+		}
+		hp := HostPort{Hostname: *p.Hostname, Port: port}
+		if err := hp.Verify(); err != nil {
+			return HostPort{}, err
+		}
+		return hp, nil
+	},
 }
 
 type Listener struct {

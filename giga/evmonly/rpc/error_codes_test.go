@@ -49,9 +49,10 @@ func requireWireCodes(t *testing.T, client *ethrpc.Client, cases []wireCase) {
 }
 
 // dialStore serves backend and store over HTTP under limits and returns a client for it.
-func dialStore(t *testing.T, backend Backend, store receiptdb.GigaReceiptStore, limits gigaconfig.RPCConfig) *ethrpc.Client {
+func dialStore(t *testing.T, backend *testBackend, store receiptdb.GigaReceiptStore, limits gigaconfig.RPCConfig) *ethrpc.Client {
 	t.Helper()
-	handler, err := newHandler(backend, store, limits)
+	backend.store = store
+	handler, err := newHandler(backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

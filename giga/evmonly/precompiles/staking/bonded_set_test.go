@@ -17,6 +17,7 @@ func TestBondedValidatorsAreTheSetTheLastEpochEndStored(t *testing.T) {
 		{Operator: val2, ConsensusPubkey: common.BytesToHash(val2[:]), Power: 20},
 	}
 	require.Equal(t, want, must(bondedValidators(h.store())))
+	require.Equal(t, want, must(BondedValidators(h.state)))
 
 	require.NoError(t, h.delegate(alice, val3, sei(15)))
 	require.Equal(t, want, must(bondedValidators(h.store())), "applying a delegation does not move the set")

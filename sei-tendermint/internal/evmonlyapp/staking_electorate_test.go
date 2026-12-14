@@ -107,7 +107,7 @@ func newStakedGovTestChain(t *testing.T, votingPeriod time.Duration) *stakedGovT
 		openEVMOnlyTestEpochsWithLength(t, storage, nil, 1, stakingTestEpochLength),
 		gigaconfig.DefaultConfig.Execution,
 		utils.Some(stakedGovRegistry(votingPeriod)),
-		utils.Some(GenesisAlloc{InitialHeight: 1, Accounts: balanceAlloc(balances)}),
+		GenesisAlloc{InitialHeight: 1, Accounts: balanceAlloc(balances)},
 		utils.None[string](),
 	)
 	require.NoError(t, err)

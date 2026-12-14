@@ -65,14 +65,19 @@ const (
 	// rpc-node container — used with `docker exec ... curl` for readiness
 	// checks (the rpc-node's 8545 isn't host-published).
 	evmRPCURLOnContainerLocalhost = "http://localhost:8545"
-	// fullnodeProbeAddress is read for readiness. Any address answers: an
-	// address absent from FlatKV reads as the EVM-only default balance.
+	// fullnodeProbeAddress is read for readiness. Any address answers, with a
+	// zero balance unless the genesis alloc funds it.
 	fullnodeProbeAddress   = "0x0000000000000000000000000000000000000001"
 	fullnodeReceiptTimeout = 2 * time.Minute
 	fullnodeReceiptPoll    = 1 * time.Second
 	// progressTxAccountBase is past the 4_000 deterministic senders EVMOnlyLoad
 	// uses, so a later progress tx is a nonce-0 transfer from a funded account.
 	progressTxAccountBase = 1_000_000
+	// progressTxAccounts is how many progress-tx senders the genesis alloc funds.
+	progressTxAccounts = 256
+	// evmOnlyAllocFile is the genesis evm_alloc the cluster starts with, outside
+	// build/, which the cluster build empties.
+	evmOnlyAllocFile = "integration_test/autobahn/evm_alloc.json"
 	// prebuiltImagesEnv selects the -ci make targets, which reuse the prebuilt
 	// sei-chain/localnode and sei-chain/rpcnode images and build/seid.
 	prebuiltImagesEnv = "AUTOBAHN_PREBUILT_IMAGES"
@@ -273,11 +278,14 @@ func setupCluster(ctx context.Context) error {
 	if err := os.RemoveAll("build/generated"); err != nil {
 		return fmt.Errorf("rm -rf build/generated: %w", err)
 	}
+	if err := writeEVMOnlyGenesisAlloc(evmOnlyAllocFile); err != nil {
+		return fmt.Errorf("write %s: %w", evmOnlyAllocFile, err)
+	}
 	target := "docker-cluster-start"
 	if prebuiltImages() {
 		target += "-ci"
 	}
-	if err := runMake(ctx, []string{"AUTOBAHN=true", "DOCKER_DETACH=true"}, target); err != nil {
+	if err := runMake(ctx, []string{"AUTOBAHN=true", "DOCKER_DETACH=true", "EVM_ALLOC_FILE=" + evmOnlyAllocFile}, target); err != nil {
 		return fmt.Errorf("%s: %w", target, err)
 	}
 	// Count created containers (they exist immediately post-compose-up) to
@@ -349,7 +357,7 @@ func setupFullnodeNode(ctx context.Context) error {
 		target += "-ci"
 	}
 	cmd := exec.Command("make", target)
-	cmd.Env = append(os.Environ(), "AUTOBAHN=true", fmt.Sprintf("CLUSTER_SIZE=%d", clusterSize))
+	cmd.Env = append(os.Environ(), "AUTOBAHN=true", "EVM_ALLOC_FILE="+evmOnlyAllocFile, fmt.Sprintf("CLUSTER_SIZE=%d", clusterSize))
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -588,13 +596,43 @@ func restartNode(t *testing.T, i int) {
 	}
 }
 
+// evmOnlyGenesisBalance is the genesis balance of each sender the tests sign
+// for, 1,000,000 SEI.
+var evmOnlyGenesisBalance = new(big.Int).Mul(big.NewInt(1_000_000), big.NewInt(params.Ether))
+
+// writeEVMOnlyGenesisAlloc writes to path an evm_alloc funding the
+// DeterministicPrivateKey senders the tests sign for: EVMOnlyLoad's, from 1,
+// the progress txs' and the contract deployers.
+func writeEVMOnlyGenesisAlloc(path string) error {
+	accounts := []uint64{evmOnlyContractDeployerAccount, evmOnlyFailingDeployerAccount}
+	for i := uint64(1); i <= evmOnlyLoadTxs; i++ {
+		accounts = append(accounts, i)
+	}
+	for i := uint64(1); i <= progressTxAccounts; i++ {
+		accounts = append(accounts, progressTxAccountBase+i)
+	}
+	alloc := make(map[common.Address]*hexutil.Big, len(accounts))
+	for _, account := range accounts {
+		key, err := scenarios.DeterministicPrivateKey(account)
+		if err != nil {
+			return fmt.Errorf("sender %d key: %w", account, err)
+		}
+		alloc[crypto.PubkeyToAddress(key.PublicKey)] = (*hexutil.Big)(evmOnlyGenesisBalance)
+	}
+	data, err := json.Marshal(alloc)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
 func evmOnlyTransferConfig(txs int) scenarios.Config {
 	return scenarios.Config{
 		TxsPerBlock: txs,
 		ChainID:     new(big.Int).SetUint64(clusterEVMChainID),
 		// Twice the 1 gwei minimum, since blocks the load fills past half raise the base fee above it.
 		GasPrice:      big.NewInt(2_000_000_000),
-		SenderBalance: new(big.Int).Lsh(big.NewInt(1), 200),
+		SenderBalance: evmOnlyGenesisBalance,
 		TransferValue: big.NewInt(1),
 		TxGasLimit:    21_000,
 	}
@@ -611,7 +649,11 @@ func buildProgressTx(t *testing.T) []byte {
 	if err != nil {
 		t.Fatalf("create progress-tx workload: %v", err)
 	}
-	block, err := workload.BuildBlock(t.Context(), progressTxAccountBase+progressTxSeq.Add(1))
+	seq := progressTxSeq.Add(1)
+	if seq > progressTxAccounts {
+		t.Fatalf("progress tx %d is past the %d funded progress-tx senders", seq, progressTxAccounts)
+	}
+	block, err := workload.BuildBlock(t.Context(), progressTxAccountBase+seq)
 	if err != nil {
 		t.Fatalf("build progress tx: %v", err)
 	}
@@ -820,7 +862,7 @@ func testEVMOnlyLoad(t *testing.T) {
 
 func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
 	t.Helper()
-	want := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 200), big.NewInt(1))
+	want := big.NewInt(1)
 	for nodeIndex, client := range clients {
 		tx := new(ethtypes.Transaction)
 		if err := tx.UnmarshalBinary(txs[nodeIndex]); err != nil {

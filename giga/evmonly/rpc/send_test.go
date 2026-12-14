@@ -34,7 +34,7 @@ func TestSendRawTransaction(t *testing.T) {
 			return returnedHash, nil
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -77,7 +77,7 @@ func TestSendRawTransactionWrongChainID(t *testing.T) {
 			return common.Hash{}, err
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -163,7 +163,7 @@ func TestSendConcurrencyLimitSharedByHTTPAndWebsocket(t *testing.T) {
 	}
 	limits := noRPCLimits
 	limits.MaxConcurrentSendCalls = 1
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), limits)
 	require.NoError(t, err)
 	defer handler.Stop()
 	httpServer := httptest.NewServer(handler)
@@ -249,7 +249,7 @@ func TestZeroSendConcurrencyDisablesSubmission(t *testing.T) {
 	}
 	limits := noRPCLimits
 	limits.MaxConcurrentSendCalls = 0
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), limits)
 	require.NoError(t, err)
 	defer handler.Stop()
 	httpServer := httptest.NewServer(handler)

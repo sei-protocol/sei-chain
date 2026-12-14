@@ -23,10 +23,13 @@ import (
 )
 
 // serveWebsocket serves a handler enforcing limits over WebSocket, returning
-// its ws:// URL.
-func serveWebsocket(t *testing.T, backend Backend, limits gigaconfig.RPCConfig) string {
+// its ws:// URL. It defaults backend to an empty memory receipt store when it has none.
+func serveWebsocket(t *testing.T, backend *testBackend, limits gigaconfig.RPCConfig) string {
 	t.Helper()
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	if backend.store == nil {
+		backend.store = evmonly.NewMemoryReceiptStore()
+	}
+	handler, err := newHandler(backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(websocketHandler(handler))
@@ -192,8 +195,8 @@ func TestBatchLimits(t *testing.T) {
 		{name: "batch over the response size limit", limits: gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, BatchResponseMaxSize: 1}, requests: 3, wantCodes: []int{0, rpcerr.CodeResponseTooLarge, rpcerr.CodeResponseTooLarge}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			backend := &testBackend{blockNumber: func() uint64 { return 42 }}
-			handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), tc.limits)
+			backend := &testBackend{blockNumber: func() uint64 { return 42 }, store: evmonly.NewMemoryReceiptStore()}
+			handler, err := newHandler(backend, tc.limits)
 			require.NoError(t, err)
 			t.Cleanup(handler.Stop)
 			server := httptest.NewServer(handler)
@@ -267,7 +270,8 @@ func TestRequestBodyLimit(t *testing.T) {
 				}
 				require.NoError(t, err)
 			} else {
-				handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+				backend.store = evmonly.NewMemoryReceiptStore()
+				handler, err := newHandler(backend, limits)
 				require.NoError(t, err)
 				t.Cleanup(handler.Stop)
 				server := httptest.NewServer(handler)
@@ -305,8 +309,8 @@ func TestStartLimitsWebsocketConnections(t *testing.T) {
 		{name: "zero disables the limit", maxConnections: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			backend := &testBackend{blockNumber: func() uint64 { return 42 }}
-			server, err := Start(backend, evmonly.NewMemoryReceiptStore(), 0, 0, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxWSConnections: tc.maxConnections})
+			backend := &testBackend{blockNumber: func() uint64 { return 42 }, store: evmonly.NewMemoryReceiptStore()}
+			server, err := Start(backend, 0, 0, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxWSConnections: tc.maxConnections})
 			require.NoError(t, err)
 			t.Cleanup(server.Stop)
 			go func() { _ = server.Serve(t.Context()) }()

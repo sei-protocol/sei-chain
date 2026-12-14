@@ -38,5 +38,10 @@ contract ParamsStorageHarness is ParamsStorage {
             baseFeeLag: 3,
             __gap: [uint256(0), 0, 0, 0, 0, 0]
         });
+        distribution = Distribution({
+            withdrawAddrEnabled: true,
+            daoAddress: address(0xda0da),
+            __gap: [uint256(0), 0, 0, 0, 0, 0, 0, 0]
+        });
     }
 }

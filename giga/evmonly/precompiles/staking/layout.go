@@ -2,7 +2,8 @@ package staking
 
 import (
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
+
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 )
 
 // Address is the staking precompile's address.
@@ -177,15 +178,11 @@ var (
 )
 
 // BondedEscrow holds the tokens of bonded validators.
-var BondedEscrow = escrow("bonded")
+var BondedEscrow = precompiles.Escrow(Address, "bonded")
 
 // NotBondedEscrow holds the tokens of unbonded and unbonding validators and the
 // balance of every unbonding entry.
-var NotBondedEscrow = escrow("not_bonded")
+var NotBondedEscrow = precompiles.Escrow(Address, "not_bonded")
 
 // StagedEscrow holds the tokens of staged delegations.
-var StagedEscrow = escrow("staged")
-
-func escrow(name string) common.Address {
-	return common.BytesToAddress(crypto.Keccak256([]byte("sei.evmonly.escrow"), Address[:], []byte(name))[12:])
-}
+var StagedEscrow = precompiles.Escrow(Address, "staged")

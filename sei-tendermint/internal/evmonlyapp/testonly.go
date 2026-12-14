@@ -25,3 +25,10 @@ func CursorRowForTesting(height int64) (string, []byte, []byte) {
 func ChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
 	return evmOnlyCursorModule, []byte(evmOnlyChainIDKey), binary.BigEndian.AppendUint64(nil, chainID)
 }
+
+// GenesisAllocRowForTesting returns the module, key and value of the row that records alloc as the
+// one the chain started with. Intended for use in tests only.
+func GenesisAllocRowForTesting(alloc GenesisAlloc) (string, []byte, []byte) {
+	change := alloc.miscChange()
+	return change.Module, change.Key, change.Value
+}

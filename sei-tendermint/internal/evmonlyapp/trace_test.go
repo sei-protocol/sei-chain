@@ -38,8 +38,7 @@ func oneEVMOnlyTestTx(t *testing.T) []byte {
 // skipping a transaction the block rejected, and replays the whole block to the state it committed.
 func TestEVMOnlyApplicationReplaysTheStateBeforeEachTransaction(t *testing.T) {
 	app := newUndoLogEVMOnlyTestApp(t)
-	key, err := crypto.GenerateKey()
-	require.NoError(t, err)
+	key := newEVMOnlyTestKey()
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	recipient := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	first := evmOnlyTestBlock(app, 1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0))
@@ -71,8 +70,8 @@ func TestEVMOnlyApplicationReplaysTheStateBeforeEachTransaction(t *testing.T) {
 			require.NoError(t, err)
 			defer state.Close()
 			require.Equal(t, tc.wantNonce, state.GetNonce(sender))
-			// The recipient was funded with the default balance and received 1 wei per transfer.
-			got := new(big.Int).Sub(state.GetBalance(recipient).ToBig(), evmOnlyBaseBalance)
+			// The recipient received 1 wei per transfer.
+			got := state.GetBalance(recipient).ToBig()
 			require.Equal(t, 0, big.NewInt(tc.wantRecipient).Cmp(got))
 		})
 	}
@@ -156,8 +155,7 @@ func TestEVMOnlyApplicationRefusesStateItDoesNotHold(t *testing.T) {
 // Block 1 traces against the state the chain started from.
 func TestEVMOnlyApplicationReplaysTheFirstBlock(t *testing.T) {
 	app := newUndoLogEVMOnlyTestApp(t)
-	key, err := crypto.GenerateKey()
-	require.NoError(t, err)
+	key := newEVMOnlyTestKey()
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)))
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()

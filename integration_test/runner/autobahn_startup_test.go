@@ -29,7 +29,8 @@ const (
 	autobahnStartupPoll      = 1 * time.Second
 	// Far from the Autobahn load-test sender range (1..4000). The two
 	// suites use separate clusters in CI; this only matters if someone
-	// points both at one leftover cluster.
+	// points both at one leftover cluster. docker/localnode/scripts/autobahn_evm_alloc.sh
+	// funds it in the genesis.
 	autobahnStartupSender = uint64(2_000_000)
 )
 
