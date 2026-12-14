@@ -7,8 +7,7 @@ import (
 // ChainID is the chain ID that every signed Autobahn message names. 0 is not a valid chain ID.
 type ChainID uint64
 
-// ErrWrongChainID is the error for a message or a value that names a chain ID other than the
-// local one.
+// ErrWrongChainID is the error for a chain ID that differs from the one it must match.
 type ErrWrongChainID struct {
 	Got  ChainID
 	Want ChainID
