@@ -251,7 +251,7 @@ func TestMsgVerifyRejectsAnotherChain(t *testing.T) {
 	for name, verify := range map[string]func(ep *Epoch) error{
 		"LaneProposal": func(ep *Epoch) error { return laneProposal.Verify(ep) },
 		"Proposal":     func(ep *Epoch) error { return proposal.Verify(ep, utils.None[*CommitQC]()) },
-		"AppVote":      func(ep *Epoch) error { return appVote.Verify(ep, qc) },
+		"AppVote":      func(ep *Epoch) error { return appVote.Verify(ep.Committee(), qc) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, verify(ep))

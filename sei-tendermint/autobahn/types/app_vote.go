@@ -22,9 +22,9 @@ func NewAppVote(proposal *AppProposal) *AppVote {
 // Proposal returns the state proposal.
 func (m *AppVote) Proposal() *AppProposal { return m.proposal }
 
-// Verify checks the vote against the committee of ep and against qc, the CommitQC of its height.
-func (m *AppVote) Verify(ep *Epoch, qc *CommitQC) error {
-	return m.proposal.Verify(ep.Committee(), qc)
+// Verify checks the vote against the committee c and against qc, the CommitQC of its height.
+func (m *AppVote) Verify(c *Committee, qc *CommitQC) error {
+	return m.proposal.Verify(c, qc)
 }
 
 // AppVoteConv is the protobuf converter for AppVote.

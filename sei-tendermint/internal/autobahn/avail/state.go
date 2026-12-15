@@ -261,10 +261,10 @@ func (s *State) PushAppVote(ctx context.Context, v *types.Signed[*types.AppVote]
 		}
 		return err
 	}
-	if err := v.Msg().Verify(epoch, commitQC); err != nil {
+	c := epoch.Committee()
+	if err := v.Msg().Verify(c, commitQC); err != nil {
 		return fmt.Errorf("invalid vote: %w", err)
 	}
-	c := epoch.Committee()
 	if !c.HasReplica(v.Key()) {
 		return fmt.Errorf("%q is not a replica", v.Key())
 	}
