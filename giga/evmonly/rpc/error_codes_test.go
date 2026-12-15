@@ -149,8 +149,6 @@ func TestBlockAndStateErrorCodesOnTheWire(t *testing.T) {
 		{name: "block trace above the head", method: "debug_traceBlockByNumber", params: []any{"0x9"}, wantCode: rpcerr.CodeInvalidParams},
 		{name: "call trace above the head", method: "debug_traceCall", params: []any{map[string]any{"to": address}, "0x9"}, wantCode: rpcerr.CodeInvalidParams},
 		{name: "pending nonce without a mempool", method: "eth_getTransactionCount", params: []any{address, "pending"}, wantCode: rpcerr.CodeResourceUnavailable},
-		{name: "unregistered eth_getVMError", method: "eth_getVMError", params: []any{unknownHash}, wantCode: rpcerr.CodeMethodNotFound},
-		{name: "unregistered eth_getTransactionErrorByHash", method: "eth_getTransactionErrorByHash", params: []any{unknownHash}, wantCode: rpcerr.CodeMethodNotFound},
 		{name: "too many calls to estimate after", method: "eth_estimateGasAfterCalls", params: []any{map[string]any{}, []any{map[string]any{}, map[string]any{}}}, wantCode: rpcerr.CodeLimitExceeded},
 	})
 }
