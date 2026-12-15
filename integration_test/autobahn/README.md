@@ -472,9 +472,10 @@ It checks that:
 2. A validator started on the `giga_test_upgrade` build before the plan's
    height halts with `BINARY UPDATED BEFORE TRIGGER`, and rejoins on the old
    binary.
-3. Every validator halts at the plan's height, logs
+3. Every validator stops executing at the plan's height, logs
    `UPGRADE "vX.Y-test" NEEDED` and writes `~/.sei/data/upgrade-info.json`
-   inside its container.
+   inside its container. It stays up and serves RPC at the block before the
+   plan's height.
 4. Every validator restarted on the `giga_test_upgrade` build, whose
    `vX.Y-test` handler sets gov's max deposit period to 72h, applies the plan
    at the block it halted at, serves the new period and agrees on that block's

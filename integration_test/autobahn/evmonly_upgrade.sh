@@ -3,8 +3,9 @@
 #
 #   1. an expedited proposal schedules vX.Y-test; a validator started early
 #      on the new binary halts with BINARY UPDATED BEFORE TRIGGER and rejoins on
-#      the old one; every validator halts at the plan's height with
-#      UPGRADE "vX.Y-test" NEEDED and writes upgrade-info.json;
+#      the old one; every validator stops executing at the plan's height with
+#      UPGRADE "vX.Y-test" NEEDED, writes upgrade-info.json, and stays up
+#      serving RPC at the block before it;
 #   2. every validator restarts on a giga_test_upgrade build, applies the plan
 #      at the height it halted at, its handler sets gov's max deposit period to
 #      72h, and the chain continues with one block hash;
@@ -307,12 +308,14 @@ check "node 3 runs the old binary again" "$(seid_running 3)" yes
 check "node 3 is not past the plan's height" "$([ "$(height 3)" -lt "$target" ] && echo yes || echo no)" yes
 
 log "Ticking to block $target"
-# Wait for the chain to reach the plan's height and halt.
+# Wait for the chain to reach the plan's height and hold there.
 tick_past $((target - 2))
 tick || true
 sleep 5
 for n in 0 1 2 3; do
-  check "node $n stopped" "$(seid_running "$n")" no
+  check "node $n stays up" "$(seid_running "$n")" yes
+  check "node $n serves RPC while held" "$(serving "$n" && echo yes || echo no)" yes
+  check "node $n holds at the block before $target" "$(height "$n")" $((target - 1))
   check "node $n logged the halt" \
     "$(node_sh "$n" "grep -q 'UPGRADE \"$TEST_UPGRADE\" NEEDED at height: $target' build/generated/logs/seid-$n.log" && echo yes || echo no)" yes
   check "node $n wrote upgrade-info.json" \
