@@ -157,11 +157,12 @@ func handshake(
 		}
 	}
 	if giga, ok := msg.Giga.Get(); ok {
+		gs, selfIsGiga := spec.Giga.Get()
 		// Runs before the expected-peer checks, so that the node reached refuses a peer of
 		// another chain with ErrWrongChainID and not with a key mismatch.
-		if gs, ok := spec.Giga.Get(); ok {
-			if err := giga.Verify(gs.ChainID, spec.IsServer, sc.Challenge()); err != nil {
-				return nil, err
+		if selfIsGiga {
+			if err := giga.ChainID.Verify(gs.ChainID); err != nil {
+				return nil, fmt.Errorf("handshakeMsg.giga.chain_id: %w", err)
 			}
 		}
 		// Only the node reached checks the claim. A dialer checks the key it proved
@@ -176,29 +177,30 @@ func handshake(
 				return nil, err
 			}
 		}
+		// Runs after the expected-peer checks, so that a dialer the node refuses costs no signature check.
+		if validator, ok := giga.Validator.Get(); ok && selfIsGiga {
+			if err := validator.Verify(gs.ChainID, spec.IsServer, sc.Challenge()); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return &handshakedConn{conn: sc, msg: msg}, nil
 }
 
-// Verify checks g, the Giga part that a peer sent, against the local chainID and the session
-// challenge that both sides share. selfIsServer is the role of the local node in the session.
-func (g gigaHandshake) Verify(chainID atypes.ChainID, selfIsServer bool, challenge conn.Challenge) error {
-	if err := g.ChainID.Verify(chainID); err != nil {
-		return fmt.Errorf("handshakeMsg.giga.chain_id: %w", err)
+// Verify checks the validator claim of a peer against the local chainID and the session challenge
+// that both sides share. selfIsServer is the role of the local node in the session.
+func (v validatorHandshake) Verify(chainID atypes.ChainID, selfIsServer bool, challenge conn.Challenge) error {
+	peerClaim := v.auth.Msg()
+	if err := peerClaim.ChainID.Verify(chainID); err != nil {
+		return fmt.Errorf("handshakeMsg.auth.chain_id: %w", err)
 	}
-	if validator, ok := g.Validator.Get(); ok {
-		peerClaim := validator.auth.Msg()
-		if err := peerClaim.ChainID.Verify(chainID); err != nil {
-			return fmt.Errorf("handshakeMsg.auth.chain_id: %w", err)
-		}
-		// The peer must sign the role opposite to the local node's role, so that a peer cannot send
-		// back the claim that the local node signed for this session.
-		if peerClaim != (atypes.Challenge{ChainID: chainID, SessionKey: challenge, IsServer: !selfIsServer}) {
-			return fmt.Errorf("handshakeMsg.auth: challenge mismatch")
-		}
-		if err := validator.auth.VerifySig(); err != nil {
-			return fmt.Errorf("handshakeMsg.auth: %w", err)
-		}
+	// The peer must sign the role opposite to the local node's role, so that a peer cannot send
+	// back the claim that the local node signed for this session.
+	if peerClaim != (atypes.Challenge{ChainID: chainID, SessionKey: challenge, IsServer: !selfIsServer}) {
+		return fmt.Errorf("handshakeMsg.auth: challenge mismatch")
+	}
+	if err := v.auth.VerifySig(); err != nil {
+		return fmt.Errorf("handshakeMsg.auth: %w", err)
 	}
 	return nil
 }

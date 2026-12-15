@@ -428,6 +428,32 @@ func TestHandshakeChecksTheChainIDBeforeTheExpectedPeer(t *testing.T) {
 	}
 }
 
+// The node reached refuses a dialer that expects another validator before it checks the dialer's
+// validator signature.
+func TestHandshakeRefusesUnexpectedValidatorBeforeTheClaimSignature(t *testing.T) {
+	rng := utils.TestRng()
+	reached, dialer := makeKey(rng), makeKey(rng)
+	validatorKey, otherValidator, dialerValidator := atypes.GenSecretKey(rng), atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)
+	err := handshakeAgainst(t,
+		handshakeSpec{
+			NodeKey:  reached,
+			IsServer: true,
+			Giga:     utils.Some(gigaHandshakeSpec{ChainID: atypes.TestChainID, ValidatorKey: utils.Some(validatorKey), EVMRPC: testEVMRPCURL()}),
+		},
+		func(ctx context.Context, sc *conn.SecretConnection) error {
+			claim := dialerValidator.Sign(atypes.Challenge{SessionKey: sc.Challenge(), IsServer: false, ChainID: atypes.TestChainID})
+			encoded := atypes.SignedChallengeConv.Encode(claim)
+			encoded.Sig.Sig[0] ^= 1
+			claim = utils.OrPanic1(atypes.SignedChallengeConv.Decode(encoded))
+			return writeHandshake(ctx, sc, handshakeSpec{NodeKey: dialer, Giga: utils.Some(gigaHandshakeSpec{
+				ChainID:           atypes.TestChainID,
+				ExpectedNodeKey:   utils.Some(reached.Public()),
+				ExpectedValidator: utils.Some(otherValidator.Public()),
+			})}, utils.Some(claim))
+		})
+	require.ErrorIs(t, err, errUnexpectedValidator)
+}
+
 func TestHandshakeValidatorLoopback(t *testing.T) {
 	t.Run("accepted", func(t *testing.T) {
 		rng := utils.TestRng()
