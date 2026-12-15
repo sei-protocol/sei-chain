@@ -114,8 +114,11 @@ func (a *ValidatorAddrs) Receive(ann *atypes.Signed[atypes.ValidatorAddrAnnounce
 		return nil
 	}
 	// Every epoch of the Anchor names one chain, so the committee of either epoch gives it.
-	if err := verifyValidatorAddr(a.anchor.Load().Epochs[1].Committee(), ann); err != nil {
-		return err
+	if err := ann.Msg().Verify(a.anchor.Load().Epochs[1].Committee()); err != nil {
+		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
+	}
+	if err := ann.VerifySig(); err != nil {
+		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
 	if !routableAddr(ann, a.allowLocal) {
 		return nil
