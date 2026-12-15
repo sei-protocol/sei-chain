@@ -118,50 +118,35 @@ func (o CanonicalOrder) Run() []EvmTx {
 	keys := make([]nTipHash, len(o.Txs))
 	nonces := make([]uint64, len(o.Txs))
 	ord := make([]int, 0, len(o.Txs))
-	var (
-		senders      []common.Address
-		txSender     []int
-		parentNonces []uint64
-	)
+	senderID := make(map[common.Address]int, len(o.Txs))
+	senders := make([]common.Address, 0, len(o.Txs))
+	txSender := make([]int, len(o.Txs))
+	for i, tx := range o.Txs {
+		tip, ok := tx.EffectiveGasTip(o.BaseFee)
+		if !ok {
+			metrics.TxsRejectedInvalidFee.Add(1)
+			continue
+		}
+		keys[i] = newNTipHash(tip, tx.Hash())
+		nonces[i] = tx.Nonce()
+		s := tx.Sender()
+		sid, ok := senderID[s]
+		if !ok {
+			sid = len(senders)
+			senderID[s] = sid
+			senders = append(senders, s)
+		}
+		txSender[i] = sid
+		ord = append(ord, i)
+	}
+	if len(ord) == 0 {
+		return []EvmTx{}
+	}
+	var parentNonces []uint64
 	if o.PrefetchNonces != nil {
-		senderID := make(map[common.Address]int, len(o.Txs))
-		senders = make([]common.Address, 0, len(o.Txs))
-		txSender = make([]int, len(o.Txs))
-		for i, tx := range o.Txs {
-			tip, ok := tx.EffectiveGasTip(o.BaseFee)
-			if !ok {
-				metrics.TxsRejectedInvalidFee.Add(1)
-				continue
-			}
-			keys[i] = newNTipHash(tip, tx.Hash())
-			nonces[i] = tx.Nonce()
-			s := tx.Sender()
-			sid, ok := senderID[s]
-			if !ok {
-				sid = len(senders)
-				senderID[s] = sid
-				senders = append(senders, s)
-			}
-			txSender[i] = sid
-			ord = append(ord, i)
-		}
-		if len(ord) == 0 {
-			return []EvmTx{}
-		}
 		parentNonces = o.PrefetchNonces(senders)
 		if len(parentNonces) != len(senders) {
 			return nil
-		}
-	} else {
-		for i, tx := range o.Txs {
-			tip, ok := tx.EffectiveGasTip(o.BaseFee)
-			if !ok {
-				metrics.TxsRejectedInvalidFee.Add(1)
-				continue
-			}
-			keys[i] = newNTipHash(tip, tx.Hash())
-			nonces[i] = tx.Nonce()
-			ord = append(ord, i)
 		}
 	}
 	// Sort by (nonce,-tip,hash).
@@ -175,32 +160,38 @@ func (o CanonicalOrder) Run() []EvmTx {
 	// Clamp the (-tip,hash) values by sender.
 	next := 0
 	var previousHash [4]uint64
-	if parentNonces != nil {
-		// Store tx index + 1 so zero means no retained tx for this sender yet.
-		last := make([]int, len(senders))
-		for pos, i := range ord {
-			hash := [4]uint64{keys[i][4], keys[i][5], keys[i][6], keys[i][7]}
-			// Equal hashes are adjacent in (nonce, -tip, hash) order.
-			if pos > 0 && hash == previousHash {
-				metrics.TxsRejectedDuplicate.Add(1)
+	// Store tx index + 1 so zero means no retained tx for this sender yet.
+	last := make([]int, len(senders))
+	for pos, i := range ord {
+		hash := [4]uint64{keys[i][4], keys[i][5], keys[i][6], keys[i][7]}
+		// Equal hashes are adjacent in (nonce, -tip, hash) order.
+		if pos > 0 && hash == previousHash {
+			metrics.TxsRejectedDuplicate.Add(1)
+			continue
+		}
+		previousHash = hash
+		sid := txSender[i]
+		if prev := last[sid]; prev != 0 {
+			j := prev - 1
+			if nonces[j]+1 != nonces[i] {
+				if nonces[j] == nonces[i] {
+					metrics.TxsRejectedNonceConflict.Add(1)
+				} else {
+					metrics.TxsRejectedNonceGap.Add(1)
+				}
 				continue
 			}
-			previousHash = hash
-			sid := txSender[i]
-			if prev := last[sid]; prev != 0 {
-				j := prev - 1
-				if nonces[j]+1 != nonces[i] {
-					if nonces[j] == nonces[i] {
-						metrics.TxsRejectedNonceConflict.Add(1)
-					} else {
-						metrics.TxsRejectedNonceGap.Add(1)
-					}
-					continue
-				}
-				if keys[i].Cmp(keys[j]) < 0 {
-					keys[i] = keys[j]
-				}
-			} else if parentNonce := parentNonces[sid]; parentNonce != nonces[i] {
+			if keys[i].Cmp(keys[j]) < 0 {
+				keys[i] = keys[j]
+			}
+		} else {
+			var parentNonce uint64
+			if parentNonces != nil {
+				parentNonce = parentNonces[sid]
+			} else {
+				parentNonce = o.GetNonce(senders[sid])
+			}
+			if parentNonce != nonces[i] {
 				if nonces[i] < parentNonce {
 					metrics.TxsRejectedNonceTooLow.Add(1)
 				} else {
@@ -208,45 +199,10 @@ func (o CanonicalOrder) Run() []EvmTx {
 				}
 				continue
 			}
-			last[sid] = i + 1
-			ord[next] = i
-			next++
 		}
-	} else {
-		last := make(map[common.Address]int, len(ord))
-		for pos, i := range ord {
-			hash := [4]uint64{keys[i][4], keys[i][5], keys[i][6], keys[i][7]}
-			// Equal hashes are adjacent in (nonce, -tip, hash) order.
-			if pos > 0 && hash == previousHash {
-				metrics.TxsRejectedDuplicate.Add(1)
-				continue
-			}
-			previousHash = hash
-			s := o.Txs[i].Sender()
-			if j, ok := last[s]; ok {
-				if nonces[j]+1 != nonces[i] {
-					if nonces[j] == nonces[i] {
-						metrics.TxsRejectedNonceConflict.Add(1)
-					} else {
-						metrics.TxsRejectedNonceGap.Add(1)
-					}
-					continue
-				}
-				if keys[i].Cmp(keys[j]) < 0 {
-					keys[i] = keys[j]
-				}
-			} else if parentNonce := o.GetNonce(s); parentNonce != nonces[i] {
-				if nonces[i] < parentNonce {
-					metrics.TxsRejectedNonceTooLow.Add(1)
-				} else {
-					metrics.TxsRejectedNonceGap.Add(1)
-				}
-				continue
-			}
-			last[s] = i
-			ord[next] = i
-			next++
-		}
+		last[sid] = i + 1
+		ord[next] = i
+		next++
 	}
 	ord = ord[:next]
 	// Sort by (-tip,hash,nonce). This is the core property of this implementation:
