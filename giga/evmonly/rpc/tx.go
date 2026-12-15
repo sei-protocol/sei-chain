@@ -90,7 +90,11 @@ func (api *txAPI) historyReceipt(ctx context.Context, hash common.Hash) (map[str
 	default:
 		return nil, fmt.Errorf("read transaction receipt from history: %w", err)
 	}
-	if tx.Receipt.BlockNumber.Uint64() > utils.Clamp[uint64](committedHead(ctx, api.backend)) {
+	head, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return nil, err
+	}
+	if tx.Receipt.BlockNumber.Uint64() > utils.Clamp[uint64](head) {
 		// A restarted node executes again blocks history already holds.
 		return nil, nil
 	}
@@ -184,7 +188,11 @@ func (api *txAPI) historyTransaction(ctx context.Context, hash common.Hash) (*ar
 	default:
 		return nil, fmt.Errorf("read transaction from history: %w", err)
 	}
-	if tx.BlockNumber > utils.Clamp[uint64](committedHead(ctx, api.backend)) {
+	head, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return nil, err
+	}
+	if tx.BlockNumber > utils.Clamp[uint64](head) {
 		// A restarted node executes again blocks history already holds.
 		return nil, nil
 	}

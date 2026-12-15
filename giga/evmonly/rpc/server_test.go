@@ -173,8 +173,8 @@ func TestHeadPinsReleaseEndedRequests(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	first, second := pins.attach(ctx), pins.attach(ctx)
 	require.Zero(t, holds.Load())
-	require.Equal(t, utils.Some(int64(7)), pinnedHead(first))
-	require.Equal(t, utils.Some(int64(7)), pinnedHead(second))
+	requirePinnedHead(t, first, 7)
+	requirePinnedHead(t, second, 7)
 	require.Equal(t, int32(1), holds.Load())
 	unread, cancelUnread := context.WithCancel(t.Context())
 	pins.attach(unread)
@@ -187,33 +187,83 @@ func TestHeadPinsReleaseEndedRequests(t *testing.T) {
 		defer pins.mu.Unlock()
 		return len(pins.requests) == 0
 	}, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return releases.Load() == 1 }, time.Second, time.Millisecond)
 	require.Equal(t, int32(1), holds.Load())
-	require.Equal(t, int32(1), releases.Load())
 }
 
-// A request's head resolves once the receipt store has indexed the block of the state it holds.
+// A dispatch needing its request's head after the request ended fails, and holds no state.
+func TestHeadOfAnEndedRequestFails(t *testing.T) {
+	var holds atomic.Int32
+	pins := newHeadPins(&testBackend{
+		blockNumber: func() uint64 { return 7 },
+		holdState: func() (int64, func()) {
+			holds.Add(1)
+			return 7, func() {}
+		},
+	})
+	request, cancel := context.WithCancel(t.Context())
+	dispatch := pins.attach(request)
+	head := dispatch.Value(headPinKey{}).(*requestHead)
+	cancel()
+	require.Eventually(t, func() bool {
+		head.mu.Lock()
+		defer head.mu.Unlock()
+		return head.ended
+	}, time.Second, time.Millisecond)
+
+	_, err := pinnedHead(dispatch)
+	require.ErrorIs(t, err, errRequestEnded)
+	require.Zero(t, holds.Load())
+}
+
+// A dispatch's head resolves once the receipt store has indexed the block of the state its request
+// holds. A dispatch whose deadline ends that wait fails, and the request's later dispatches still wait.
 func TestHeadWaitsForTheHeldBlockToBeIndexed(t *testing.T) {
 	indexed := utils.NewAtomicSend[int64](6)
 	pins := newHeadPins(&testBackend{
 		blockNumberUpdates: indexed.Subscribe,
 		holdState:          func() (int64, func()) { return 7, func() {} },
 	})
-	ctx := pins.attach(t.Context())
-	head := make(chan utils.Option[int64])
-	go func() { head <- pinnedHead(ctx) }()
+	request := t.Context()
+	expired, cancel := context.WithTimeout(pins.attach(request), 20*time.Millisecond)
+	defer cancel()
+	_, err := pinnedHead(expired)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	type resolved struct {
+		head utils.Option[int64]
+		err  error
+	}
+	later := make(chan resolved)
+	go func() {
+		head, err := pinnedHead(pins.attach(request))
+		later <- resolved{head: head, err: err}
+	}()
 	select {
-	case <-head:
-		t.Fatal("the head resolved before its block was indexed")
+	case <-later:
+		t.Fatal("a later dispatch resolved the head before its block was indexed")
 	case <-time.After(50 * time.Millisecond):
 	}
 	indexed.Store(7)
-	require.Equal(t, utils.Some(int64(7)), <-head)
+	got := <-later
+	require.NoError(t, got.err)
+	require.Equal(t, utils.Some(int64(7)), got.head)
+}
+
+// requirePinnedHead requires that the dispatch under ctx resolves its request's head to want.
+func requirePinnedHead(t *testing.T, ctx context.Context, want int64) {
+	t.Helper()
+	head, err := pinnedHead(ctx)
+	require.NoError(t, err)
+	require.Equal(t, utils.Some(want), head)
 }
 
 // A subscription stream started by a pinned dispatch follows the backend's head.
 func TestStreamContextIsUnpinned(t *testing.T) {
 	pins := newHeadPins(&testBackend{blockNumber: func() uint64 { return 7 }})
 	ctx := pins.attach(t.Context())
-	require.True(t, pinnedHead(ctx).IsPresent())
-	require.False(t, pinnedHead(streamContext(ctx)).IsPresent())
+	requirePinnedHead(t, ctx, 7)
+	head, err := pinnedHead(streamContext(ctx))
+	require.NoError(t, err)
+	require.False(t, head.IsPresent())
 }

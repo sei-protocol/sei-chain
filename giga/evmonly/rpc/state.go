@@ -90,14 +90,17 @@ func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberO
 		}
 		switch kind {
 		case headBlock:
-			return committedHead(ctx, backend), nil
+			return committedHead(ctx, backend)
 		case earliestBlock:
 			height = earliestRetainedHeight(backend)
 		case heightBlock:
 			height = number.Int64()
 		}
 	}
-	head := committedHead(ctx, backend)
+	head, err := committedHead(ctx, backend)
+	if err != nil {
+		return 0, err
+	}
 	if height > head {
 		return 0, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, height, head))
 	}

@@ -190,15 +190,18 @@ func (api *filterAPI) archiveLogs(
 // logIndexedRange returns the inclusive range eth_getLogs answers for. It starts at the archive's first block when
 // the archive holds blocks below the local retention floor, and ends at the lower of the committed head and the
 // last block the store indexed.
-func (api *filterAPI) logIndexedRange(ctx context.Context) (uint64, uint64) {
-	earliest, latest := indexedRange(ctx, api.backend)
+func (api *filterAPI) logIndexedRange(ctx context.Context) (uint64, uint64, error) {
+	earliest, latest, err := indexedRange(ctx, api.backend)
+	if err != nil {
+		return 0, 0, err
+	}
 	if api.history == nil || api.backend.EarliestReceiptVersion() <= 0 {
-		return earliest, latest
+		return earliest, latest, nil
 	}
 	if first, ok := api.archiveFirstBlock(ctx); ok && first < earliest {
 		earliest = first
 	}
-	return earliest, latest
+	return earliest, latest, nil
 }
 
 // archiveFirstBlock returns the archive's first block and whether it is known.
@@ -226,11 +229,17 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 			return 0, 0, rpcerr.ResourceNotFound(errUnknownBlock)
 		}
 		height := uint64(block.Height)
-		earliest, latest := api.logIndexedRange(ctx)
+		earliest, latest, err := api.logIndexedRange(ctx)
+		if err != nil {
+			return 0, 0, err
+		}
 		return height, height, checkIndexed(height, height, earliest, latest)
 	}
 
-	earliest, latest := api.logIndexedRange(ctx)
+	earliest, latest, err := api.logIndexedRange(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
 	fromBlock, err := resolveLogBound(crit.FromBlock, earliest, latest)
 	if err != nil {
 		return 0, 0, err
@@ -248,13 +257,16 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 // indexedRange returns the inclusive height range the receipt store can
 // answer for: from its retention floor to the lower of the committed head and
 // the last block whose receipts it has indexed.
-func indexedRange(ctx context.Context, backend Backend) (uint64, uint64) {
-	latest := committedHead(ctx, backend)
+func indexedRange(ctx context.Context, backend Backend) (uint64, uint64, error) {
+	latest, err := committedHead(ctx, backend)
+	if err != nil {
+		return 0, 0, err
+	}
 	if stored := backend.LatestReceiptVersion(); stored >= 0 {
 		latest = min(latest, stored)
 	}
 	earliest := uint64(earliestRetainedHeight(backend)) //nolint:gosec // never below the first block
-	return earliest, utils.Clamp[uint64](latest)
+	return earliest, utils.Clamp[uint64](latest), nil
 }
 
 // checkIndexed reports whether [fromBlock, toBlock] lies within [earliest, latest]: a resource

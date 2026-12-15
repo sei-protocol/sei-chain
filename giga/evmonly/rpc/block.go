@@ -181,10 +181,11 @@ func (api *blockAPI) resolveBlockByNumber(ctx context.Context, number ethrpc.Blo
 	}
 	switch kind {
 	case headBlock:
-		if head, ok := pinnedHead(ctx).Get(); ok {
-			return fetchBlock(ctx, api.backend, utils.Some(head))
+		head, err := pinnedHead(ctx)
+		if err != nil {
+			return nil, err
 		}
-		return fetchBlock(ctx, api.backend, utils.None[int64]())
+		return fetchBlock(ctx, api.backend, head)
 	case earliestBlock:
 		return fetchBlock(ctx, api.backend, utils.Some(earliestRetainedHeight(api.backend)))
 	}

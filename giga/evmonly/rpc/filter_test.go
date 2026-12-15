@@ -469,7 +469,8 @@ func TestGetLogsServesARangeBelowTheLocalFloorFromTheArchive(t *testing.T) {
 	api := &filterAPI{backend: withStore(backend, local), history: logHistory{logs: archivedFixtureLogs(), first: 1, head: 9}}
 	// Block and state reads keep the local floor; only eth_getLogs reaches back into the archive.
 	require.EqualValues(t, 6, earliestRetainedHeight(backend))
-	earliest, _ := api.logIndexedRange(t.Context())
+	earliest, _, err := api.logIndexedRange(t.Context())
+	require.NoError(t, err)
 	require.EqualValues(t, 1, earliest)
 	crit := filters.FilterCriteria{
 		FromBlock: big.NewInt(1),
@@ -542,9 +543,11 @@ func TestArchiveFirstBlockSurvivesACancelledRequest(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	earliest, _ := api.logIndexedRange(cancelled)
+	earliest, _, err := api.logIndexedRange(cancelled)
+	require.NoError(t, err)
 	require.EqualValues(t, 1, earliest, "a cancelled request does not fail the read for the others")
-	earliest, _ = api.logIndexedRange(t.Context())
+	earliest, _, err = api.logIndexedRange(t.Context())
+	require.NoError(t, err)
 	require.EqualValues(t, 1, earliest, "the next request gets the archive's first block without waiting out a retry")
 }
 

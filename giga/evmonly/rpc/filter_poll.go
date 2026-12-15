@@ -30,7 +30,11 @@ func (api *filterAPI) NewFilter(ctx context.Context, crit filters.FilterCriteria
 // NewBlockFilter installs a filter whose polls return the hashes of the blocks committed since
 // the previous poll, and returns its ID.
 func (api *filterAPI) NewBlockFilter(ctx context.Context) (ethrpc.ID, error) {
-	return api.filters.add(&pollFilter{cursor: utils.Clamp[uint64](committedHead(ctx, api.backend)) + 1})
+	head, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return "", err
+	}
+	return api.filters.add(&pollFilter{cursor: utils.Clamp[uint64](head) + 1})
 }
 
 // NewPendingTransactionFilter returns the regular RPC's not-supported error.
@@ -97,7 +101,10 @@ func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria
 	if crit.BlockHash != nil {
 		return crit, 0, nil
 	}
-	earliest, latest := indexedRange(ctx, api.backend)
+	earliest, latest, err := indexedRange(ctx, api.backend)
+	if err != nil {
+		return crit, 0, err
+	}
 	start := latest + 1
 	switch fromKind {
 	case headBlock:
@@ -146,7 +153,10 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 		}
 		return logs, cursor + 1, nil
 	}
-	earliest, latest := indexedRange(ctx, api.backend)
+	earliest, latest, err := indexedRange(ctx, api.backend)
+	if err != nil {
+		return nil, cursor, err
+	}
 	if cursor < earliest {
 		// Pruned blocks cannot be served on a later poll either, so the filter moves on. A filter
 		// from block 0 asked for whatever the node has, so only one that lost blocks is told.
@@ -175,7 +185,11 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 // than maxBlockFilterHashes blocks. A failed lookup returns cursor, so the next poll returns the
 // same blocks.
 func (api *filterAPI) pollBlockHashes(ctx context.Context, cursor uint64) ([]common.Hash, uint64, error) {
-	latest := utils.Clamp[uint64](committedHead(ctx, api.backend))
+	head, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return nil, cursor, err
+	}
+	latest := utils.Clamp[uint64](head)
 	if cursor > latest {
 		return []common.Hash{}, cursor, nil
 	}
