@@ -1494,6 +1494,34 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 	}))
 }
 
+// A prepare or commit vote that a committee member signs for a header with a lane outside the
+// committee is rejected when it arrives.
+func TestPushRejectsVoteForHeaderWithLaneOutsideTheCommittee(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, types.TestChainID)}, blockstore.NewTestStore(t)))
+	s := utils.OrPanic1(NewState(&Config{
+		SpecLimiter:        TestSpecLimiter(),
+		Key:                keys[0],
+		ViewTimeout:        TestViewTimeout,
+		PersistentStateDir: utils.None[string](),
+	}, ds))
+	vs := s.myView.Load()
+	// GenProposalAt draws lane ranges on random lanes, which the committee does not have.
+	p := types.GenProposalAt(rng, vs.View())
+	for name, push := range map[string]func() error{
+		"PrepareVote": func() error { return s.PushPrepareVote(ctx, keys[1].Sign(types.NewPrepareVote(p))) },
+		"CommitVote": func() error {
+			return s.PushCommitVote(ctx, keys[1].Sign(types.NewCommitVote(types.BuildPrepareQC(keys, p))))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, push(), types.ErrNotALane)
+		})
+	}
+}
+
 func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()

@@ -49,7 +49,7 @@ func (m *LaneRange) LastHash() LaneBlockHeaderHash { return m.lastHash }
 // Verify verifies the LaneRange against the committee.
 func (m *LaneRange) Verify(c *Committee) error {
 	if !c.HasLane(m.lane) {
-		return fmt.Errorf("%q is not a lane", m.lane)
+		return fmt.Errorf("%q: %w", m.lane, ErrNotALane)
 	}
 	if m.first > m.next {
 		return fmt.Errorf("invalid range [%v,%v)", m.first, m.next)
