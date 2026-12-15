@@ -476,6 +476,13 @@ func proposalAtBlocks(ep *Epoch, view View, n int, parent utils.Option[*CommitQC
 	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(TestChainID, view.EpochIndex, view.Height, parentHash, time.Time{}, laneRanges)}, blocks
 }
 
+// ProposalWithLaneRanges returns a Proposal of ep at view whose header holds laneRanges, with no
+// parent hash and a zero timestamp. It does not check laneRanges.
+func ProposalWithLaneRanges(ep *Epoch, view View, laneRanges ...*LaneRange) *Proposal {
+	view.EpochIndex = ep.EpochIndex()
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(ep.Committee().ChainID(), view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), time.Time{}, laneRanges)}
+}
+
 // GenProposalForEpoch generates a Proposal at a specific view whose epochIndex,
 // and lane IDs are consistent with ep. Use in tests that verify
 // QCs against a known Epoch.

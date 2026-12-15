@@ -1522,6 +1522,41 @@ func TestPushRejectsVoteForHeaderWithLaneOutsideTheCommittee(t *testing.T) {
 	}
 }
 
+// A prepare or commit vote that a committee member signs for a header with an invalid lane range of a
+// committee lane is rejected when it arrives.
+func TestPushRejectsVoteForHeaderWithInvalidLaneRange(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, types.TestChainID)}, blockstore.NewTestStore(t)))
+	s := utils.OrPanic1(NewState(&Config{
+		SpecLimiter:        TestSpecLimiter(),
+		Key:                keys[0],
+		ViewTimeout:        TestViewTimeout,
+		PersistentStateDir: utils.None[string](),
+	}, ds))
+	vs := s.myView.Load()
+	lane := vs.Epoch.Committee().Lanes().At(0)
+	capacity := types.LaneHeight(vs.Epoch.Params().LaneRangeCap())
+	block := func(height types.LaneHeight) *types.LaneBlockHeader {
+		return types.NewLaneBlock(types.TestChainID, lane, height, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng)).Header()
+	}
+	last := block(5)
+	for name, laneRange := range map[string]*types.LaneRange{
+		// The range [0, capacity+1) holds one block more than the lane range cap.
+		"longer than the lane range cap": types.NewLaneRange(lane, 0, utils.Some(block(capacity))),
+		// The range [next, next) is empty, and it names the hash of the block before next.
+		"empty with a non-zero hash": types.NewLaneRange(lane, last.Next(), utils.Some(last)),
+	} {
+		p := types.ProposalWithLaneRanges(vs.Epoch, vs.View(), laneRange)
+		t.Run(name+"/PrepareVote", func(t *testing.T) {
+			require.Error(t, s.PushPrepareVote(t.Context(), keys[1].Sign(types.NewPrepareVote(p))))
+		})
+		t.Run(name+"/CommitVote", func(t *testing.T) {
+			require.Error(t, s.PushCommitVote(t.Context(), keys[1].Sign(types.NewCommitVote(types.BuildPrepareQC(keys, p)))))
+		})
+	}
+}
+
 func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
