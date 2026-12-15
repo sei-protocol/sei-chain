@@ -189,7 +189,7 @@ func Start(backend Backend, port int, wsPort int, limits gigaconfig.RPCConfig, o
 	return &Server{
 		listener: listener,
 		http: &http.Server{
-			Handler:           httpHandler(backend, rpcServer, limits.MaxRequestBodyBytes),
+			Handler:           httpHandler(rpcServer, limits.MaxRequestBodyBytes),
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 		wsListener: wsListener,
@@ -203,22 +203,68 @@ func Start(backend Backend, port int, wsPort int, limits gigaconfig.RPCConfig, o
 
 // httpHandler returns the handler the HTTP listener serves rpcServer's methods through, accepting
 // request bodies of up to maxBodyBytes once decompressed.
-func httpHandler(backend Backend, rpcServer *ethrpc.Server, maxBodyBytes int) http.Handler {
-	return pinHeadPerRequest(backend, decompressGzipBodies(rpcServer, maxBodyBytes))
+func httpHandler(rpcServer *ethrpc.Server, maxBodyBytes int) http.Handler {
+	return decompressGzipBodies(rpcServer, maxBodyBytes)
 }
 
-// headPinKey is the context key of the servable head a request pins.
+// headPinKey is the context key of the servable head a method dispatch is pinned to.
 type headPinKey struct{}
 
-// pinHeadPerRequest serves each HTTP request through next with one servable head, read from
-// backend the first time a call in the request needs it. Block, receipt, fee-history, filter and
-// trace lookups in the request resolve current-state tags to that head; state reads at those tags
-// still read live state.
-func pinHeadPerRequest(backend Backend, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		head := sync.OnceValue(func() int64 { return backend.EvmBlockNumber().Load() })
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headPinKey{}, head)))
-	})
+// headPins gives the method dispatches of one request (an HTTP request, or a WebSocket message
+// or batch) one servable head, read from backend the first time a dispatch in the request needs
+// it. Current-state tags in the request resolve to that head.
+type headPins struct {
+	backend Backend
+
+	mu       sync.Mutex
+	requests map[<-chan struct{}]func() int64
+}
+
+// newHeadPins returns headPins reading each request's head from backend.
+func newHeadPins(backend Backend) *headPins {
+	return &headPins{backend: backend, requests: map[<-chan struct{}]func() int64{}}
+}
+
+// attach returns ctx, the context of a method dispatch, carrying the head of its request.
+func (p *headPins) attach(ctx context.Context) context.Context {
+	return context.WithValue(ctx, headPinKey{}, p.requestHead(ctx))
+}
+
+// requestHead returns the head of the request whose dispatch runs under ctx, creating it on the
+// request's first dispatch and dropping it once the request ends.
+func (p *headPins) requestHead(ctx context.Context) func() int64 {
+	// The RPC server runs the dispatches of a request, and no others, under a cancelable context it
+	// cancels when the request ends, so that context's Done channel identifies the request.
+	done := ctx.Done()
+	if done == nil {
+		return p.newHead()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	head, ok := p.requests[done]
+	if !ok {
+		head = p.newHead()
+		p.requests[done] = head
+		context.AfterFunc(ctx, func() { p.drop(done) })
+	}
+	return head
+}
+
+// newHead returns a head read from the backend on its first call.
+func (p *headPins) newHead() func() int64 {
+	return sync.OnceValue(func() int64 { return p.backend.EvmBlockNumber().Load() })
+}
+
+// drop forgets the head of the request done identifies.
+func (p *headPins) drop(done <-chan struct{}) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.requests, done)
+}
+
+// unpinned returns ctx without a pinned head, so current-state tags resolve to the backend's head.
+func unpinned(ctx context.Context) context.Context {
+	return context.WithValue(ctx, headPinKey{}, nil)
 }
 
 // decompressGzipBodies serves a request with a gzip-encoded body through next with that body
@@ -302,7 +348,7 @@ func newHandler(backend Backend, limits gigaconfig.RPCConfig, opts ...Option) (*
 		return nil, err
 	}
 	rpcServer := ethrpc.NewServer()
-	rpcServer.SetDeadlineHook(deadlineHook(ratelimiter.NewDeadlineEnforcer(deadlines)))
+	rpcServer.SetDeadlineHook(dispatchHook(ratelimiter.NewDeadlineEnforcer(deadlines), newHeadPins(backend)))
 	rpcServer.SetBatchLimits(limits.BatchRequestLimit, limits.BatchResponseMaxSize)
 	rpcServer.SetHTTPBodyLimit(limits.MaxRequestBodyBytes)
 	rpcServer.SetReadLimits(int64(limits.MaxRequestBodyBytes))
@@ -356,11 +402,13 @@ func newHandler(backend Backend, limits gigaconfig.RPCConfig, opts ...Option) (*
 	return rpcServer, nil
 }
 
-// deadlineHook bounds each method dispatch by enforcer's deadline for that method, and records
-// the dispatches that exceed it.
-func deadlineHook(enforcer *ratelimiter.DeadlineEnforcer) ethrpc.DeadlineHook {
+// dispatchHook pins each method dispatch to its request's head from pins, bounds it by enforcer's
+// deadline for that method, and records the dispatches that exceed it.
+func dispatchHook(enforcer *ratelimiter.DeadlineEnforcer, pins *headPins) ethrpc.DeadlineHook {
 	return func(ctx context.Context, method string) (context.Context, context.CancelFunc) {
-		return enforcer.WithDeadlineAndRecord(ctx, deadlinePlane, method)
+		// Pinned first: the request is identified by the context the server hands the dispatch,
+		// not by the one the deadline derives from it.
+		return enforcer.WithDeadlineAndRecord(pins.attach(ctx), deadlinePlane, method)
 	}
 }
 

@@ -30,9 +30,20 @@ import (
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
+// Current-state tags read the nonce after the head.
 func TestGetTransactionCountCurrentState(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	backend := &testBackend{transactionCount: func(common.Address) uint64 { return 7 }}
+	backend := &testBackend{
+		blockNumber: func() uint64 { return 9 },
+		transactionCount: func(common.Address) uint64 {
+			t.Fatal("a head tag read the latest state")
+			return 0
+		},
+		transactionCountAt: func(_ common.Address, height int64) (uint64, error) {
+			require.Equal(t, int64(9), height)
+			return 7, nil
+		},
+	}
 	api := &txAPI{backend: backend}
 
 	for _, tag := range []ethrpc.BlockNumberOrHash{
@@ -106,7 +117,7 @@ func TestGetTransactionCountReadsNumberedBlocksFromHistory(t *testing.T) {
 
 func TestGetTransactionCountEndToEnd(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	backend := &testBackend{transactionCount: func(common.Address) uint64 { return 3 }}
+	backend := &testBackend{transactionCountAt: func(common.Address, int64) (uint64, error) { return 3, nil }}
 	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)

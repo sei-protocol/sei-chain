@@ -131,7 +131,7 @@ func TestHandlerPreservesNullForNonPositiveResolvedHead(t *testing.T) {
 	handler, err := newHandler(backend, noRPCLimits)
 	require.NoError(t, err)
 	defer handler.Stop()
-	server := httptest.NewServer(pinHeadPerRequest(backend, handler))
+	server := httptest.NewServer(handler)
 	defer server.Close()
 	client, err := ethrpc.DialHTTP(server.URL)
 	require.NoError(t, err)
