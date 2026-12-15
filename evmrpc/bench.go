@@ -197,6 +197,8 @@ type BenchRequest struct {
 	Journal *BenchJournal `json:"journal"`
 	// call-output-copy isolation mode (bench_memset.go): the production Memory.Set copy outside a CALL, paired A/B
 	Memset *BenchMemset `json:"memset"`
+	// direct memory-expansion mode (bench_mexp.go): MemoryGasCost + Resize on fresh frames for a size list, paired A/B
+	Mexp *BenchMexp `json:"mexp"`
 }
 
 type BenchRound struct {
@@ -280,6 +282,7 @@ type BenchResponse struct {
 	Bitmap     *BenchBitmapInfo    `json:"bitmap,omitempty"`
 	Journal    *BenchJournalInfo   `json:"journal,omitempty"`
 	Memset     *BenchMemsetInfo    `json:"memset,omitempty"`
+	Mexp       *BenchMexpInfo      `json:"mexp,omitempty"`
 }
 
 func benchGCCycles() uint64 {
@@ -615,8 +618,8 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 	if req.Scope > 0 && !req.Timed {
 		return nil, errors.New("scope stamps need timed mode (one execution per round)")
 	}
-	if req.Precompile == nil && req.A == nil && req.Bn256 == nil && req.Bitmap == nil && req.Journal == nil && req.Memset == nil {
-		return nil, errors.New("need an arm, a precompile, a bn256, a bitmap, a journal or a memset request")
+	if req.Precompile == nil && req.A == nil && req.Bn256 == nil && req.Bitmap == nil && req.Journal == nil && req.Memset == nil && req.Mexp == nil {
+		return nil, errors.New("need an arm, a precompile, a bn256, a bitmap, a journal, a memset or a mexp request")
 	}
 	if req.Journal != nil && req.SubBatches > 1 {
 		return nil, errors.New("journal mode traverses each fixture once: subBatches must be 1")
@@ -782,6 +785,23 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			return resp, nil
 		}
 		runA = mk
+	} else if req.Mexp != nil {
+		req.Mexp.Rounds, req.Mexp.Iters, req.Mexp.SubBatches = req.Rounds, req.ItersA, req.SubBatches
+		if req.Mexp.SubBatches < 1 {
+			req.Mexp.SubBatches = 1
+		}
+		info, mkA, mkB, release, err := benchMexpPrepare(req.Mexp)
+		defer release() // frames of the last batch per arm, also on errors
+		resp.Mexp = info
+		if err != nil {
+			resp.GateNote = "FAIL mexp: " + err.Error()
+			return resp, nil
+		}
+		if info.Verify != "" {
+			resp.GateNote = "FAIL mexp verification: " + info.Verify
+			return resp, nil
+		}
+		runA, runB = mkA, mkB
 	} else if req.Memset != nil {
 		info, mkA, mkB, err := benchMemsetPrepare(req.Memset)
 		if err != nil {
