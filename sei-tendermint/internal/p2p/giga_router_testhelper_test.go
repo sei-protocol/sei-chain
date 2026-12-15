@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -128,7 +129,7 @@ func (a *testApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], e
 }
 
 func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
-	return abevm.CheckTxResp{GasEstimated: 1}, nil
+	return abevm.CheckTxResp{GasEstimated: 1, SenderBalance: *new(uint256.Int).SetAllOne()}, nil
 }
 
 func (a *testApp) InitChain(req abevm.InitConfig) error {
