@@ -53,8 +53,10 @@ type Backend interface {
 	BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error)
 	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
 	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
-	EvmBalance(address common.Address) uint256.Int
 	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)
+	// EvmHoldState holds the most recently committed EVM state, which the *At methods read at its
+	// height until release is called, and returns that height.
+	EvmHoldState() (height int64, release func())
 	EvmBaseFee() *big.Int
 	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
 	EvmNextBaseFee() *big.Int
@@ -73,30 +75,19 @@ type Backend interface {
 	GenesisInitialHeight() int64
 	// PeerCount returns the number of remote nodes this node exchanges blocks with.
 	PeerCount() int
-	EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	// EvmCallAt executes msg as a read-only call against the committed EVM state after block, in
 	// the context that block executed at, with overrides applied.
 	EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	EvmChainConfig() *params.ChainConfig
 	EvmChainID() uint64
-	EvmCode(address common.Address) ([]byte, error)
 	EvmCodeAt(address common.Address, height int64) ([]byte, error)
-	// EvmEstimateGas returns the lowest gas limit that lets msg succeed with overrides applied,
-	// and any revert data if it still fails at gasCap.
-	EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAt returns the lowest gas limit that lets msg succeed against the committed
 	// EVM state after block with overrides applied, and any revert data if it still fails at
 	// gasCap.
 	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error)
-	// EvmEstimateGasAfterCalls returns what EvmEstimateGas returns for msg with overrides and then
-	// calls applied to the committed state first, in order.
-	EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCallsAt returns what EvmEstimateGasAt returns for msg with overrides and
 	// then calls applied to the committed state after block first, in order.
 	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error)
-	// EvmCreateAccessList returns the access list msg touches against the committed state, and
-	// the result of executing msg with that list.
-	EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
 	// EvmCreateAccessListAt returns the access list msg touches against the committed state after
 	// block, in the context that block executed at, and the result of executing msg with that list.
 	EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
@@ -104,7 +95,6 @@ type Backend interface {
 	// EvmMinGasPrice returns the minimum effective gas price this application admits a
 	// transaction at.
 	EvmMinGasPrice() *big.Int
-	EvmStorage(address common.Address, key common.Hash) (common.Hash, error)
 	EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error)
 	// EvmStateAt returns the committed EVM state after height, or the latest committed state when
 	// height is ethrpc.LatestBlockNumber, and the function that releases it.
@@ -112,7 +102,6 @@ type Backend interface {
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs) of block executed
 	// against, and the function that releases it.
 	EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error)
-	EvmTransactionCount(address common.Address) uint64
 	EvmNonceAt(address common.Address, height int64) (uint64, error)
 	// EvmPendingNonce returns the next nonce of the address, counting the txs that
 	// the node's mempool or the sender's lane admitted.
@@ -206,55 +195,86 @@ func httpHandler(rpcServer *ethrpc.Server, maxBodyBytes int) http.Handler {
 type headPinKey struct{}
 
 // headPins gives the method dispatches of one request (an HTTP request, or a WebSocket message
-// or batch) one servable head, read from backend the first time a dispatch in the request needs
-// it. Current-state tags in the request resolve to that head.
+// or batch) one servable head, which current-state tags in the request resolve to.
 type headPins struct {
 	backend Backend
 
 	mu       sync.Mutex
-	requests map[<-chan struct{}]func() int64
+	requests map[<-chan struct{}]*requestHead
 }
 
-// newHeadPins returns headPins reading each request's head from backend.
+// newHeadPins returns headPins holding each request's head from backend.
 func newHeadPins(backend Backend) *headPins {
-	return &headPins{backend: backend, requests: map[<-chan struct{}]func() int64{}}
+	return &headPins{backend: backend, requests: map[<-chan struct{}]*requestHead{}}
 }
 
-// attach returns ctx, the context of a method dispatch, carrying the head of its request.
+// attach returns ctx, the context of a method dispatch, carrying the head of its request. A dispatch
+// whose context never ends carries none.
 func (p *headPins) attach(ctx context.Context) context.Context {
-	return context.WithValue(ctx, headPinKey{}, p.requestHead(ctx))
+	head, ok := p.requestHead(ctx)
+	if !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, headPinKey{}, head)
 }
 
 // requestHead returns the head of the request whose dispatch runs under ctx, creating it on the
-// request's first dispatch and dropping it once the request ends.
-func (p *headPins) requestHead(ctx context.Context) func() int64 {
+// request's first dispatch and ending it once the request ends. It returns false for a ctx that
+// never ends.
+func (p *headPins) requestHead(ctx context.Context) (*requestHead, bool) {
 	// The RPC server runs the dispatches of a request, and no others, under a cancelable context it
 	// cancels when the request ends, so that context's Done channel identifies the request.
 	done := ctx.Done()
 	if done == nil {
-		return p.newHead()
+		return nil, false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	head, ok := p.requests[done]
 	if !ok {
-		head = p.newHead()
+		head = &requestHead{backend: p.backend}
 		p.requests[done] = head
-		context.AfterFunc(ctx, func() { p.drop(done) })
+		context.AfterFunc(ctx, func() { p.end(done) })
 	}
-	return head
+	return head, true
 }
 
-// newHead returns a head read from the backend on its first call.
-func (p *headPins) newHead() func() int64 {
-	return sync.OnceValue(func() int64 { return p.backend.EvmBlockNumber().Load() })
-}
-
-// drop forgets the head of the request done identifies.
-func (p *headPins) drop(done <-chan struct{}) {
+// end ends the head of the request done identifies.
+func (p *headPins) end(done <-chan struct{}) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	head := p.requests[done]
 	delete(p.requests, done)
+	p.mu.Unlock()
+	head.end()
+}
+
+// requestHead is one request's servable head: the height of the committed state the request holds
+// from the first time a dispatch in it needs the head until the request ends.
+type requestHead struct {
+	backend Backend
+	once    sync.Once
+	height  int64
+	release func()
+}
+
+// load returns the head, holding the most recently committed state on the request's first call. ctx
+// bounds the wait for the receipt store to index the head's block.
+func (h *requestHead) load(ctx context.Context) int64 {
+	h.once.Do(func() {
+		h.height, h.release = h.backend.EvmHoldState()
+		// Block lookups at the head read the receipt store, which indexes a block apart from its
+		// state commit. A wait cut short by ctx leaves the head as held, for a request that is ending.
+		_, _ = h.backend.EvmBlockNumber().Wait(ctx, func(indexed int64) bool { return indexed >= h.height })
+	})
+	return h.height
+}
+
+// end releases the state the request holds, and keeps a later load from holding any.
+func (h *requestHead) end() {
+	h.once.Do(func() {})
+	if h.release != nil {
+		h.release()
+	}
 }
 
 // unpinned returns ctx without a pinned head, so current-state tags resolve to the backend's head.
@@ -313,8 +333,8 @@ func readGzipBody(compressed io.Reader, maxBytes int) ([]byte, error) {
 
 // pinnedHead returns the servable head the request carrying ctx pins, if any.
 func pinnedHead(ctx context.Context) utils.Option[int64] {
-	if head, ok := ctx.Value(headPinKey{}).(func() int64); ok {
-		return utils.Some(head())
+	if head, ok := ctx.Value(headPinKey{}).(*requestHead); ok {
+		return utils.Some(head.load(ctx))
 	}
 	return utils.None[int64]()
 }

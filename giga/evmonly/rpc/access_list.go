@@ -5,7 +5,6 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/export"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -27,16 +26,21 @@ func (api *callAPI) CreateAccessList(ctx context.Context, args export.Transactio
 	if block != nil {
 		selector = *block
 	}
-	height, head, err := stateHeight(ctx, api.backend, selector)
+	height, err := stateHeight(ctx, api.backend, selector)
 	if err != nil {
 		return nil, err
 	}
-	baseFee := api.backend.EvmBaseFee()
+	executionBlock, err := executionBlockAt(ctx, api.backend, height)
+	if err != nil {
+		return nil, err
+	}
+	// The message is priced at the base fee it executes under.
+	baseFee := executionBlock.BaseFee
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
 	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}
-	accessList, result, err := api.createAccessList(ctx, args.ToMessage(baseFee, true), height, head)
+	accessList, result, err := api.backend.EvmCreateAccessListAt(ctx, args.ToMessage(baseFee, true), executionBlock)
 	if err != nil {
 		return nil, err
 	}
@@ -45,18 +49,4 @@ func (api *callAPI) CreateAccessList(ctx context.Context, args export.Transactio
 		response.Error = result.Err.Error()
 	}
 	return response, nil
-}
-
-// createAccessList builds msg's access list against the state after the block at height, reached
-// through a head tag when head is set.
-func (api *callAPI) createAccessList(ctx context.Context, msg *core.Message, height int64, head bool) (ethtypes.AccessList, *core.ExecutionResult, error) {
-	block, err := executionBlockAt(ctx, api.backend, height)
-	if err != nil {
-		return nil, nil, err
-	}
-	accessList, result, err := api.backend.EvmCreateAccessListAt(ctx, msg, block)
-	if pinnedStateMissing(head, err) {
-		return api.backend.EvmCreateAccessList(ctx, msg)
-	}
-	return accessList, result, err
 }

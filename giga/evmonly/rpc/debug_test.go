@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -584,22 +585,28 @@ func TestDebugTraceCall(t *testing.T) {
 		})
 	}
 
-	t.Run("latest reads the newest state once a newer block commits, before its receipts are indexed", func(t *testing.T) {
-		// Like a validator after block 4 commits, the node holds no state by height, only the newest,
-		// while latest still names block 3, whose receipts are still being written.
+	t.Run("latest reads the state its request holds, on a node keeping no state by height", func(t *testing.T) {
+		// Like a validator after block 4 commits, the node keeps no state by height: block 3's is
+		// readable only while a request holds it.
 		chain.blocks[3] = traceResultBlock(3, nil)
 		chain.backend.blockNumber = func() uint64 { return 3 }
+		var held atomic.Bool
+		chain.backend.holdState = func() (int64, func()) {
+			held.Store(true)
+			return 3, func() { held.Store(false) }
+		}
 		stateAt := chain.backend.stateAt
 		chain.backend.stateAt = func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
-			if height != ethrpc.LatestBlockNumber.Int64() {
+			if height != 3 || !held.Load() {
 				return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
 			}
-			// Block 3 is empty, so the newest state is the one block 2 left.
+			// Block 3 is empty, so its state is the one block 2 left.
 			return stateAt(ctx, 2)
 		}
 		defer func() {
 			delete(chain.blocks, 3)
 			chain.backend.blockNumber = func() uint64 { return 2 }
+			chain.backend.holdState = nil
 			chain.backend.stateAt = stateAt
 		}()
 		config := map[string]any{"tracer": "prestateTracer"}
@@ -607,8 +614,7 @@ func TestDebugTraceCall(t *testing.T) {
 		var got map[common.Address]prestateAccount
 		require.NoError(t, client.CallContext(t.Context(), &got, "debug_traceCall", transfer, "latest", config))
 		require.Equal(t, uint64(2), got[chain.sender].Nonce)
-		// A numbered block still reads the state after it, which this node no longer holds.
-		require.Error(t, client.CallContext(t.Context(), &got, "debug_traceCall", transfer, "0x3", config))
+		require.Eventually(t, func() bool { return !held.Load() }, time.Second, time.Millisecond, "the request released the state")
 	})
 
 	t.Run("overrides apply", func(t *testing.T) {

@@ -194,6 +194,11 @@ func (app *Proxy) EvmStorage(addr common.Address, key common.Hash) (common.Hash,
 	return app.app.EvmStorage(addr, key), nil
 }
 
+func (app *Proxy) EvmHoldState() (int64, func()) {
+	defer proxymetrics.Observe("evm_hold_state", "sync")()
+	return app.app.EvmHoldState()
+}
+
 func (app *Proxy) EvmBalanceAt(addr common.Address, height int64) (uint256.Int, error) {
 	defer proxymetrics.Observe("evm_balance_at", "sync")()
 	return app.app.EvmBalanceAt(addr, height)

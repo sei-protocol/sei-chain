@@ -32,10 +32,6 @@ func TestGetTransactionCountCurrentState(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	backend := &testBackend{
 		blockNumber: func() uint64 { return 9 },
-		transactionCount: func(common.Address) uint64 {
-			t.Fatal("a head tag read the latest state")
-			return 0
-		},
 		transactionCountAt: func(_ common.Address, height int64) (uint64, error) {
 			require.Equal(t, int64(9), height)
 			return 7, nil
@@ -60,10 +56,6 @@ func TestGetTransactionCountPending(t *testing.T) {
 	t.Run("backend nonce", func(t *testing.T) {
 		ctx := t.Context()
 		api := &txAPI{backend: &testBackend{
-			transactionCount: func(common.Address) uint64 {
-				t.Fatal("pending nonce read committed state")
-				return 0
-			},
 			pendingNonce: func(gotCtx context.Context, got common.Address) (uint64, error) {
 				require.Equal(t, ctx, gotCtx)
 				require.Equal(t, address, got)
@@ -77,10 +69,6 @@ func TestGetTransactionCountPending(t *testing.T) {
 	t.Run("backend error", func(t *testing.T) {
 		want := errors.New("nonce unavailable")
 		api := &txAPI{backend: &testBackend{
-			transactionCount: func(common.Address) uint64 {
-				t.Fatal("failed pending nonce read committed state")
-				return 0
-			},
 			pendingNonce: func(context.Context, common.Address) (uint64, error) { return 0, want },
 		}}
 		got, err := api.GetTransactionCount(t.Context(), address, pending)
@@ -93,10 +81,6 @@ func TestGetTransactionCountReadsNumberedBlocksFromHistory(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	api := &txAPI{backend: &testBackend{
 		blockNumber: func() uint64 { return 9 },
-		transactionCount: func(common.Address) uint64 {
-			t.Fatal("a numbered block read the latest state")
-			return 0
-		},
 		transactionCountAt: func(got common.Address, height int64) (uint64, error) {
 			require.Equal(t, address, got)
 			return uint64(height), nil //nolint:gosec // test heights are small

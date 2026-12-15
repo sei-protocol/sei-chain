@@ -184,6 +184,12 @@ func (b *replayBackend) EvmBalance(address common.Address) uint256.Int {
 	return *new(uint256.Int).SetBytes(balance[:])
 }
 
+// EvmHoldState holds nothing, since the replayed state of every block stays readable, and returns the
+// receipt head.
+func (b *replayBackend) EvmHoldState() (int64, func()) {
+	return b.EvmBlockNumber().Load(), func() {}
+}
+
 func (b *replayBackend) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
 	view, err := b.stateAt(height)
 	if err != nil {

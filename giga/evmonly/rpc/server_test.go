@@ -159,21 +159,55 @@ func TestEachRequestPinsItsOwnHead(t *testing.T) {
 	}
 }
 
-// A request's head is forgotten once the request ends.
+// A request holds the state of its head once, from the first dispatch that reads the head until the
+// request ends, and a request that never reads it holds nothing.
 func TestHeadPinsReleaseEndedRequests(t *testing.T) {
-	pins := newHeadPins(&testBackend{blockNumber: func() uint64 { return 7 }})
+	var holds, releases atomic.Int32
+	pins := newHeadPins(&testBackend{
+		blockNumber: func() uint64 { return 7 },
+		holdState: func() (int64, func()) {
+			holds.Add(1)
+			return 7, func() { releases.Add(1) }
+		},
+	})
 	ctx, cancel := context.WithCancel(t.Context())
 	first, second := pins.attach(ctx), pins.attach(ctx)
+	require.Zero(t, holds.Load())
 	require.Equal(t, utils.Some(int64(7)), pinnedHead(first))
 	require.Equal(t, utils.Some(int64(7)), pinnedHead(second))
-	require.Len(t, pins.requests, 1)
+	require.Equal(t, int32(1), holds.Load())
+	unread, cancelUnread := context.WithCancel(t.Context())
+	pins.attach(unread)
+	require.Len(t, pins.requests, 2)
 
 	cancel()
+	cancelUnread()
 	require.Eventually(t, func() bool {
 		pins.mu.Lock()
 		defer pins.mu.Unlock()
 		return len(pins.requests) == 0
 	}, time.Second, time.Millisecond)
+	require.Equal(t, int32(1), holds.Load())
+	require.Equal(t, int32(1), releases.Load())
+}
+
+// A request's head resolves once the receipt store has indexed the block of the state it holds.
+func TestHeadWaitsForTheHeldBlockToBeIndexed(t *testing.T) {
+	indexed := utils.NewAtomicSend[int64](6)
+	pins := newHeadPins(&testBackend{
+		blockNumberUpdates: indexed.Subscribe,
+		holdState:          func() (int64, func()) { return 7, func() {} },
+	})
+	ctx := pins.attach(t.Context())
+	head := make(chan utils.Option[int64])
+	go func() { head <- pinnedHead(ctx) }()
+	select {
+	case <-head:
+		t.Fatal("the head resolved before its block was indexed")
+	case <-time.After(50 * time.Millisecond):
+	}
+	indexed.Store(7)
+	require.Equal(t, utils.Some(int64(7)), <-head)
 }
 
 // A subscription stream started by a pinned dispatch follows the backend's head.

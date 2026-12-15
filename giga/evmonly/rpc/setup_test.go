@@ -40,22 +40,16 @@ var noRPCLimits = gigaconfig.RPCConfig{
 type testBackend struct {
 	blockNumberUpdates func() utils.AtomicRecv[int64]
 	waitForEvmBlock    func(context.Context, int64) (*abevm.EvmBlock, error)
-	balance            func(common.Address) uint256.Int
 	baseFee            func() *big.Int
 	block              func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error)
 	blockByHash        func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error)
 	blockNumber        func() uint64
 	insertTx           func(context.Context, abevm.RawTx) (common.Hash, error)
-	call               func(context.Context, *core.Message) (*core.ExecutionResult, error)
 	chainConfig        func() *params.ChainConfig
 	chainID            func() uint64
-	code               func(common.Address) ([]byte, error)
-	estimateGas        func(context.Context, *core.Message, uint64) (uint64, []byte, error)
 	gasLimit           func() uint64
 	minGasPrice        func() *big.Int
 	nextBaseFee        func() *big.Int
-	storage            func(common.Address, common.Hash) (common.Hash, error)
-	transactionCount   func(common.Address) uint64
 	pendingNonce       func(context.Context, common.Address) (uint64, error)
 	// initialHeight is the genesis InitialHeight GenesisInitialHeight reports.
 	initialHeight int64
@@ -63,6 +57,9 @@ type testBackend struct {
 	peerCount int
 	// highestFinalizedBlock is the height HighestFinalizedBlock reports.
 	highestFinalizedBlock int64
+
+	// holdState answers EvmHoldState; unset, it holds nothing and returns the block head.
+	holdState func() (int64, func())
 
 	balanceAt          func(common.Address, int64) (uint256.Int, error)
 	codeAt             func(common.Address, int64) ([]byte, error)
@@ -74,9 +71,7 @@ type testBackend struct {
 
 	callAt                  func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error)
 	estimateGasAt           func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error)
-	estimateGasAfterCalls   func(context.Context, []*core.Message, *core.Message, uint64) (uint64, []byte, error)
 	estimateGasAfterCallsAt func(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error)
-	createAccessList        func(context.Context, *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
 	createAccessListAt      func(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
 
 	blockContext  func(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error)
@@ -280,8 +275,11 @@ func optionalTestBlock(block *abevm.EvmBlock, err error) (utils.Option[*abevm.Ev
 	return utils.Some(block), nil
 }
 
-func (b *testBackend) EvmBalance(address common.Address) uint256.Int {
-	return b.balance(address)
+func (b *testBackend) EvmHoldState() (int64, func()) {
+	if b.holdState != nil {
+		return b.holdState()
+	}
+	return b.EvmBlockNumber().Load(), func() {}
 }
 
 func (b *testBackend) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
@@ -348,11 +346,6 @@ func (b *testBackend) PeerCount() int {
 	return b.peerCount
 }
 
-func (b *testBackend) EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
-	b.gotOverrides = overrides
-	return b.call(ctx, msg)
-}
-
 func (b *testBackend) EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
 	b.gotOverrides = overrides
 	return b.callAt(ctx, msg, block)
@@ -382,31 +375,13 @@ func (b *testBackend) EvmChainID() uint64 {
 	return b.chainID()
 }
 
-func (b *testBackend) EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error) {
-	b.gotOverrides = overrides
-	return b.estimateGas(ctx, msg, gasCap)
-}
-
-func (b *testBackend) EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error) {
-	b.gotOverrides = overrides
-	return b.estimateGasAfterCalls(ctx, calls, msg, gasCap)
-}
-
 func (b *testBackend) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	b.gotOverrides = overrides
 	return b.estimateGasAfterCallsAt(ctx, calls, msg, gasCap, block)
 }
 
-func (b *testBackend) EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
-	return b.createAccessList(ctx, msg)
-}
-
 func (b *testBackend) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	return b.createAccessListAt(ctx, msg, block)
-}
-
-func (b *testBackend) EvmCode(address common.Address) ([]byte, error) {
-	return b.code(address)
 }
 
 func (b *testBackend) EvmGasLimit() uint64 {
@@ -415,14 +390,6 @@ func (b *testBackend) EvmGasLimit() uint64 {
 
 func (b *testBackend) EvmMinGasPrice() *big.Int {
 	return b.minGasPrice()
-}
-
-func (b *testBackend) EvmStorage(address common.Address, key common.Hash) (common.Hash, error) {
-	return b.storage(address, key)
-}
-
-func (b *testBackend) EvmTransactionCount(address common.Address) uint64 {
-	return b.transactionCount(address)
 }
 
 func (b *testBackend) EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error) {

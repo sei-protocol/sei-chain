@@ -46,6 +46,9 @@ type Application interface {
 	EvmCode(address common.Address) []byte
 	// EvmStorage returns the value at key in address's current EVM storage.
 	EvmStorage(address common.Address, key common.Hash) common.Hash
+	// EvmHoldState holds the most recently committed EVM state, which the *At methods read at its
+	// height until release is called, and returns that height.
+	EvmHoldState() (height int64, release func())
 	// EvmBalanceAt returns address's balance in the committed EVM state after height.
 	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)
 	// EvmCodeAt returns the contract code at address in the committed EVM state after height.
