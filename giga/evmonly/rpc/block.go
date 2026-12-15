@@ -145,8 +145,12 @@ func (api *blockAPI) transactionAtIndex(ctx context.Context, block *abevm.EvmBlo
 	if err != nil {
 		return nil, err
 	}
+	ethtx, err := decodeBlockTx(block.Txs[i], height, i)
+	if err != nil {
+		return nil, err
+	}
 	chainConfig := api.backend.EvmChainConfig()
-	return api.rpcTransaction(ctx, block, i, blockUnix, baseFee, chainConfig)
+	return api.rpcTransaction(ctx, block, i, ethtx, blockUnix, baseFee, chainConfig)
 }
 
 // transactionCount returns the number of transactions in block, counting every
@@ -272,25 +276,26 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	}
 	blockUnix, baseFee := header.Time, header.BaseFee
 
-	txs := block.Txs
+	txs := make([]*ethtypes.Transaction, len(block.Txs))
+	for i, raw := range block.Txs {
+		if txs[i], err = decodeBlockTx(raw, number, i); err != nil {
+			return nil, err
+		}
+	}
 	transactions := make([]any, len(txs))
 	if fullTx {
 		chainConfig := api.backend.EvmChainConfig()
 		// One receipt read per transaction here, not just for the last one:
 		// deferred pending a bulk receipt-load API on the receipt store.
-		for i := range txs {
-			result, err := api.rpcTransaction(ctx, block, i, blockUnix, baseFee, chainConfig)
+		for i, ethtx := range txs {
+			result, err := api.rpcTransaction(ctx, block, i, ethtx, blockUnix, baseFee, chainConfig)
 			if err != nil {
 				return nil, err
 			}
 			transactions[i] = result
 		}
 	} else {
-		for i, raw := range txs {
-			ethtx, err := decodeBlockTx(raw, number, i)
-			if err != nil {
-				return nil, err
-			}
+		for i, ethtx := range txs {
 			transactions[i] = ethtx.Hash()
 		}
 	}
@@ -299,12 +304,8 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 		return nil, err
 	}
 
-	size, err := blockSize(block, header, gasUsed, logsBloom)
-	if err != nil {
-		return nil, err
-	}
 	result := headerFields(block, header, gasUsed, logsBloom)
-	result["size"] = hexutil.Uint64(size)
+	result["size"] = hexutil.Uint64(blockSize(header, gasUsed, logsBloom, txs))
 	result["uncles"] = []common.Hash{} // inapplicable to Sei
 	result["transactions"] = transactions
 	if fullTx {
@@ -313,39 +314,23 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	return result, nil
 }
 
-// blockSize returns the length of block's RLP encoding as eth_getBlockBy* serves it: header, with
-// gasUsed and logsBloom, transactions, and an empty uncle list.
-func blockSize(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64, logsBloom ethtypes.Bloom) (uint64, error) {
-	number, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return 0, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	txs := make([]*ethtypes.Transaction, len(block.Txs))
-	for i, raw := range block.Txs {
-		ethtx, err := decodeBlockTx(raw, number, i)
-		if err != nil {
-			return 0, err
-		}
-		txs[i] = ethtx
-	}
+// blockSize returns the length of the RLP encoding of the block eth_getBlockBy* serves: header,
+// with gasUsed and logsBloom, txs, and an empty uncle list.
+func blockSize(header *ethtypes.Header, gasUsed uint64, logsBloom ethtypes.Bloom, txs []*ethtypes.Transaction) uint64 {
 	served := *header
 	served.UncleHash = ethtypes.EmptyUncleHash
 	served.GasUsed = gasUsed
 	served.Bloom = logsBloom
-	return ethtypes.NewBlockWithHeader(&served).WithBody(ethtypes.Body{Transactions: txs}).Size(), nil
+	return ethtypes.NewBlockWithHeader(&served).WithBody(ethtypes.Body{Transactions: txs}).Size()
 }
 
-// rpcTransaction renders the transaction at index in block as a full
+// rpcTransaction renders ethtx, the decoded transaction at index in block, as a full
 // eth_getBlockBy* transaction entry, taking its sender from the stored receipt
 // when the signature does not resolve one.
-func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, index int, blockUnix uint64, baseFee *big.Int, chainConfig *params.ChainConfig) (*export.RPCTransaction, error) {
+func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, index int, ethtx *ethtypes.Transaction, blockUnix uint64, baseFee *big.Int, chainConfig *params.ChainConfig) (*export.RPCTransaction, error) {
 	number, ok := utils.SafeCast[int64](block.Height)
 	if !ok {
 		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	ethtx, err := decodeBlockTx(block.Txs[index], number, index)
-	if err != nil {
-		return nil, err
 	}
 	stored, err := receiptFor(ctx, api.backend, ethtx.Hash())
 	if err != nil {
