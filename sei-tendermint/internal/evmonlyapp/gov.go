@@ -2,6 +2,7 @@ package evmonlyapp
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -182,13 +183,17 @@ type stakingPrecompile struct {
 var _ precompiles.BeginBlocker = stakingPrecompile{}
 
 // BeginBlock writes genesis at the start of the chain's first block, before
-// that block's transactions can spend an operator's self-delegation.
+// that block's transactions can spend an operator's self-delegation, and
+// later adds genesis validators until staking has bonded a set.
 //
 // TODO(evmonly-initchain-genesis): write genesis from InitChain instead.
 func (p stakingPrecompile) BeginBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
+	if staking.HasParams(state) {
+		return nil, p.addFundedValidators(block, state)
+	}
 	// Gov writes its genesis at the end of the chain's first block, so a block
 	// that begins before gov has params is the first.
-	if gov.HasParams(state) || staking.HasParams(state) {
+	if gov.HasParams(state) {
 		return nil, nil
 	}
 	return nil, p.WriteGenesis(block, state, p.genesis)
@@ -205,10 +210,27 @@ func (p stakingPrecompile) startAtUpgrade(block precompiles.BlockContext, state 
 	return p.WriteGenesis(block, state, fundedGenesis(state, p.genesis))
 }
 
+// addFundedValidators adds each genesis validator that staking does not hold
+// and whose operator holds its self-delegation, until staking has bonded a set.
+func (p stakingPrecompile) addFundedValidators(block precompiles.BlockContext, state precompiles.State) error {
+	if staking.Started(state) {
+		return nil
+	}
+	for _, v := range fundedGenesis(state, p.genesis).Validators {
+		if _, ok := staking.ReadValidatorStake(state, v.Operator); ok {
+			continue
+		}
+		if err := p.AddGenesisValidator(block, state, v); err != nil {
+			return fmt.Errorf("genesis validator %s: %w", v.Operator, err)
+		}
+	}
+	return nil
+}
+
 // fundedGenesis returns g without the validators whose operator holds less
 // than its self-delegation in state.
 func fundedGenesis(state precompiles.State, g staking.Genesis) staking.Genesis {
-	// Operators' balances move between configuration and the upgrade.
+	// Operators' balances move after the validators are configured.
 	g.Validators = slices.DeleteFunc(slices.Clone(g.Validators), func(v staking.GenesisValidator) bool {
 		return state.GetBalance(v.Operator).Cmp(v.SelfDelegation) < 0
 	})

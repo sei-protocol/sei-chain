@@ -9,6 +9,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/app/upgradenames"
@@ -185,21 +187,31 @@ func TestStakingStartUpgradeLeavesOutAValidatorWhoseOperatorCannotPayItsSelfDele
 	require.Equal(t, map[types.PublicKey]uint64{autobahnKey(stakingStartTestKey): 10}, committeeWeights(t, node.app, 4))
 }
 
-func TestStakingStartUpgradeKeepsTheConfiguredCommitteeWhenNoOperatorCanPay(t *testing.T) {
-	configuredKey := autobahnKey(ed25519.TestSecretKey([]byte("configured")).Public())
+func TestStakingStartUpgradeStartsStakingOnceAnOperatorCanPay(t *testing.T) {
 	operator := common.HexToAddress("0xc2")
+	funder := utils.OrPanic1(crypto.ToECDSA(crypto.Keccak256([]byte("staking-start-funder"))))
 	home := t.TempDir()
-	old := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.None[staking.Genesis]())
+	old := openStakingStartTestNode(t, home, nil, utils.None[staking.Genesis](), crypto.PubkeyToAddress(funder.PublicKey))
 	haltAtStakingStart(t, old)
 	old.close(t)
 
-	node := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.Some(stakingStartTestGenesis(operator)))
+	node := openStakingStartTestNode(t, home, nil, utils.Some(stakingStartTestGenesis(operator)), crypto.PubkeyToAddress(funder.PublicKey))
 	t.Cleanup(func() { node.close(t) })
 	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 8))
 	require.Equal(t, uint64(8), appliedAt(t, node.app, stakingStartUpgrade))
 	_, err := stakingValidator(t, node.app, operator)
-	require.Error(t, err, "the upgrade bonds no validator")
+	require.Error(t, err, "the upgrade bonds no validator while no operator can pay")
 
-	runEVMOnlyTestBlocks(t, node.app, 9, 12)
-	require.Equal(t, map[types.PublicKey]uint64{configuredKey: 1}, committeeWeights(t, node.app, 5), "and the configured committee carries on")
+	pay, err := ethtypes.SignNewTx(funder, ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evmOnlyTestChainID)),
+		&ethtypes.LegacyTx{GasPrice: big.NewInt(evmOnlyMinGasPrice), Gas: 21_000, To: &operator, Value: testSei(10)})
+	require.NoError(t, err)
+	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 9, utils.OrPanic1(pay.MarshalBinary())))
+	_, err = stakingValidator(t, node.app, operator)
+	require.Error(t, err, "nor in the block that pays the operator")
+
+	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 10))
+	validator, err := stakingValidator(t, node.app, operator)
+	require.NoError(t, err, "staking starts in the next block")
+	require.Equal(t, uint8(3), validator.Status)
+	require.Equal(t, testSei(10), validator.Tokens)
 }
