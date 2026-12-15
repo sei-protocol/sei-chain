@@ -1079,10 +1079,8 @@ func TestEVMOnlyApplicationCheckTxSnapshotMetadata(t *testing.T) {
 		require.NoError(t, err)
 		resp, err := app.CheckTx(tx.EvmTx())
 		require.NoError(t, err)
-		require.Equal(t, abevm.CheckTxResp{
-			GasEstimated:   tx.Gas(),
-			CommittedNonce: nonce,
-		}, resp)
+		require.Equal(t, tx.Gas(), resp.GasEstimated)
+		require.Equal(t, nonce, resp.CommittedNonce)
 		require.Equal(t, nonce, app.EvmNonce(sender))
 	}
 }
@@ -1781,6 +1779,28 @@ func TestEVMOnlyApplicationAdmitsOnlyTxsTheSenderCanPayFor(t *testing.T) {
 		require.NoError(t, app.(*evmOnlyApplication).AwaitCommits())
 		check(fmt.Sprintf("after block %d's state commit", height))
 	}
+}
+
+func TestEVMOnlyApplicationReportsTheSendersBalance(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	balance := new(uint256.Int).Lsh(uint256.NewInt(1), 70)
+	app := newEVMOnlyTestAppWithAlloc(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+		crypto.PubkeyToAddress(key.PublicKey): {Balance: balance},
+	}})
+	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
+
+	check := func(when string) {
+		tx, err := newTestSigner(app.EvmChainID(), 0).ParseTx(signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0))
+		require.NoError(t, err)
+		admitted, err := app.CheckTx(tx.EvmTx())
+		require.NoError(t, err, when)
+		require.Equal(t, utils.Some(*balance), admitted.SenderBalance, when)
+	}
+	check("before block 1")
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
+	require.NoError(t, app.(*evmOnlyApplication).AwaitCommits())
+	check("after block 1's state commit")
 }
 
 func TestEVMOnlyApplicationAdmitsOnlyTxsWhoseGasCoversIntrinsicGas(t *testing.T) {

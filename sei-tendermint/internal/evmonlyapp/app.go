@@ -416,12 +416,14 @@ func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) 
 	if err := a.checkGasCoversIntrinsic(tx.Transaction(), tx.Sender()); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
-	if err := a.checkSenderCanPay(view, tx.Transaction(), tx.Sender()); err != nil {
+	balance := a.admissionBalance(view, tx.Sender())
+	if err := checkSenderCanPay(tx.Transaction(), tx.Sender(), balance); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
 	return abevm.CheckTxResp{
 		GasEstimated:   tx.Gas(),
 		CommittedNonce: view.GetNonce(evmOnlyStoreAddress(tx.Sender())),
+		SenderBalance:  utils.Some(balance),
 	}, nil
 }
 
@@ -498,14 +500,13 @@ func (a *evmOnlyApplication) nextBlockContext() evmonly.BlockContext {
 	panic("unreachable")
 }
 
-// checkSenderCanPay refuses tx when sender's committed balance does not cover its gas limit at its fee
-// cap plus its value. Before the alloc's block commits, a sender holds its alloc.
-func (a *evmOnlyApplication) checkSenderCanPay(view gigatypes.StateView, tx *ethtypes.Transaction, sender common.Address) error {
+// checkSenderCanPay refuses tx when its sender's balance does not cover its gas limit at its fee cap
+// plus its value.
+func checkSenderCanPay(tx *ethtypes.Transaction, sender common.Address, balance uint256.Int) error {
 	cost, overflow := uint256.FromBig(tx.Cost())
 	if overflow {
 		return errors.New("ethereum transaction cost exceeds 256 bits")
 	}
-	balance := a.admissionBalance(view, sender)
 	if balance.Lt(cost) {
 		return fmt.Errorf("insufficient funds for gas * price + value: address %s have %s want %s", sender, balance.Dec(), cost.Dec())
 	}
