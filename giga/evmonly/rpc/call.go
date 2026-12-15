@@ -5,13 +5,11 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/export"
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // defaultCallGasCap is the call gas cap before Osaka. It matches evmrpc's simulation_gas_limit
@@ -44,18 +42,21 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 	if err != nil {
 		return nil, err
 	}
-	height, head, err := stateHeight(ctx, api.backend, block)
+	height, err := stateHeight(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
+	executionBlock, err := executionBlockAt(ctx, api.backend, height)
+	if err != nil {
+		return nil, err
+	}
+	// The message is priced at the base fee it executes under.
+	baseFee := overrides.BaseFee(executionBlock.BaseFee)
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
 	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}
-	msg := args.ToMessage(baseFee, true)
-
-	result, err := api.execute(ctx, msg, height, head, overrides)
+	result, err := api.backend.EvmCallAt(ctx, args.ToMessage(baseFee, true), executionBlock, overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -66,18 +67,4 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 		return nil, result.Err
 	}
 	return result.Return(), nil
-}
-
-// execute runs msg with overrides against the state after the block at height, reached through a
-// head tag when head is set.
-func (api *callAPI) execute(ctx context.Context, msg *core.Message, height int64, head bool, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
-	block, err := executionBlockAt(ctx, api.backend, height)
-	if err != nil {
-		return nil, err
-	}
-	result, err := api.backend.EvmCallAt(ctx, msg, block, overrides)
-	if pinnedStateMissing(head, err) {
-		return api.backend.EvmCall(ctx, msg, overrides)
-	}
-	return result, err
 }

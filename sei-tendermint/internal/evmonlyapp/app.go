@@ -78,6 +78,8 @@ type evmOnlyApplication struct {
 	// settleFailureLogged is set once a committed-state reader has logged a
 	// failed commit; the failure is latched, so it is logged once.
 	settleFailureLogged atomic.Bool
+	// held are the committed states EvmHoldState holds for reading at their heights.
+	held heldStates
 	// finalizePhases times FinalizeBlock's stages around the executor. It is a
 	// field so each application instance has its own last-phase clock.
 	// FinalizeBlock is serialized by executor, so one timer is enough per app.
@@ -596,9 +598,20 @@ func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Ad
 	return *new(uint256.Int).SetBytes(balance[:])
 }
 
-// evmStateAt opens the committed EVM state after height: the settled view when it stands at height,
-// and the state store's history otherwise. It fails with abevm.ErrPruned when neither holds that height.
+// EvmHoldState holds the most recently committed EVM state, which the *At methods read at its height
+// until release is called, and returns that height.
+func (a *evmOnlyApplication) EvmHoldState() (height int64, release func()) {
+	// The commit in flight is not waited for, so the held state is the newest one already committed.
+	return a.held.hold(a.storage.StateDB().OpenView())
+}
+
+// evmStateAt opens the committed EVM state after height: a held state at that height, the settled
+// view when it stands at height, and the state store's history otherwise. It fails with
+// abevm.ErrPruned when none of them holds that height.
 func (a *evmOnlyApplication) evmStateAt(height int64) (gigatypes.StateView, error) {
+	if view, ok := a.held.open(height); ok {
+		return view, nil
+	}
 	// The newest block is read from the settled view, since the state store applies blocks behind it.
 	view := a.openSettledView()
 	if view.GetBlockHeight() == height {

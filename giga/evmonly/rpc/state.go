@@ -13,7 +13,6 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -32,13 +31,11 @@ type stateAPI struct {
 
 // GetBalance returns the address balance in the committed EVM state after block.
 func (api *stateAPI) GetBalance(ctx context.Context, address common.Address, block ethrpc.BlockNumberOrHash) (*hexutil.Big, error) {
-	height, head, err := stateHeight(ctx, api.backend, block)
+	height, err := stateHeight(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	balance, err := readState(ctx, head,
-		func() (uint256.Int, error) { return api.backend.EvmBalanceAt(address, height) },
-		func() (uint256.Int, error) { return api.backend.EvmBalance(address), nil })
+	balance, err := readState(ctx, func() (uint256.Int, error) { return api.backend.EvmBalanceAt(address, height) })
 	if err != nil {
 		return nil, err
 	}
@@ -48,29 +45,21 @@ func (api *stateAPI) GetBalance(ctx context.Context, address common.Address, blo
 // GetCode returns the contract code at address in the committed EVM state after
 // block. An account without code yields empty bytes, encoded as "0x".
 func (api *stateAPI) GetCode(ctx context.Context, address common.Address, block ethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
-	height, head, err := stateHeight(ctx, api.backend, block)
+	height, err := stateHeight(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	return readState(ctx, head,
-		func() (hexutil.Bytes, error) { return api.backend.EvmCodeAt(address, height) },
-		func() (hexutil.Bytes, error) { return api.backend.EvmCode(address) })
+	return readState(ctx, func() (hexutil.Bytes, error) { return api.backend.EvmCodeAt(address, height) })
 }
 
-// readState returns readAt's result, or readLatest's when the query named a head tag and readAt
-// fails. It returns ctx's error when ctx has ended before the read starts or by the time it returns.
-func readState[T any](ctx context.Context, head bool, readAt, readLatest func() (T, error)) (T, error) {
+// readState returns read's result, or ctx's error when ctx has ended before read starts or by the
+// time it returns.
+func readState[T any](ctx context.Context, read func() (T, error)) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	value, err := readAt()
-	if head && err != nil {
-		// A point read at a height fails only when the state after it is out of reach: not held by
-		// this node, or not readable from its archive. The latest committed state answers a
-		// current-state query then.
-		value, err = readLatest()
-	}
+	value, err := read()
 	if err != nil {
 		return zero, err
 	}
@@ -82,48 +71,37 @@ func readState[T any](ctx context.Context, head bool, readAt, readLatest func() 
 	return value, nil
 }
 
-// pinnedStateMissing reports whether an execution that named a head tag failed with err because
-// this node holds no state after the request's pinned head. The latest committed state answers such
-// an execution instead.
-func pinnedStateMissing(head bool, err error) bool {
-	// The pinned head is the receipt-indexed one. The live state can move past it before this
-	// node's state history applies it, or on a node that keeps no history at all, and then only
-	// the latest state answers a current-state query. Any other failure is the execution's own,
-	// which running it again against the latest state would only repeat.
-	return head && errors.Is(err, abevm.ErrPruned)
-}
-
-// stateHeight returns the block a state query reads, and whether the query named a head tag: the
-// request's pinned head for a head tag, or else the block a number or hash names, with earliest and
-// 0x0 naming the earliest block store retains and requireCanonical ignored.
-func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberOrHash) (height int64, head bool, err error) {
+// stateHeight returns the block a state query reads: the request's pinned head for a head tag, or
+// else the block a number or hash names, with earliest and 0x0 naming the earliest block store
+// retains and requireCanonical ignored.
+func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberOrHash) (height int64, err error) {
 	if hash, ok := block.Hash(); ok {
 		if height, err = blockHeightByHash(ctx, backend, hash); err != nil {
-			return 0, false, err
+			return 0, err
 		}
 	} else {
 		number, ok := block.Number()
 		if !ok {
-			return 0, false, rpcerr.InvalidParams(errBlockNotSpecified)
+			return 0, rpcerr.InvalidParams(errBlockNotSpecified)
 		}
 		kind, err := classifyBlockNumber(number)
 		if err != nil {
-			return 0, false, err
+			return 0, err
 		}
 		switch kind {
 		case headBlock:
-			return committedHead(ctx, backend), true, nil
+			return committedHead(ctx, backend), nil
 		case earliestBlock:
 			height = earliestRetainedHeight(backend)
 		case heightBlock:
 			height = number.Int64()
 		}
 	}
-	latest := committedHead(ctx, backend)
-	if height > latest {
-		return 0, false, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, height, latest))
+	head := committedHead(ctx, backend)
+	if height > head {
+		return 0, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, height, head))
 	}
-	return height, false, nil
+	return height, nil
 }
 
 // blockHeightByHash returns the height of the stored block with hash.
@@ -146,7 +124,7 @@ func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (
 // GetStorageAt returns the 32-byte value at hexKey in address's storage in the
 // committed EVM state after block. An unset slot yields 32 zero bytes.
 func (api *stateAPI) GetStorageAt(ctx context.Context, address common.Address, hexKey string, block ethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
-	height, head, err := stateHeight(ctx, api.backend, block)
+	height, err := stateHeight(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
@@ -154,9 +132,7 @@ func (api *stateAPI) GetStorageAt(ctx context.Context, address common.Address, h
 	if err != nil {
 		return nil, rpcerr.InvalidParams(fmt.Errorf("unable to decode storage key: %w", err))
 	}
-	value, err := readState(ctx, head,
-		func() (common.Hash, error) { return api.backend.EvmStorageAt(address, key, height) },
-		func() (common.Hash, error) { return api.backend.EvmStorage(address, key) })
+	value, err := readState(ctx, func() (common.Hash, error) { return api.backend.EvmStorageAt(address, key, height) })
 	if err != nil {
 		return nil, err
 	}
