@@ -129,6 +129,10 @@ const (
 	accessBitBalance uint8 = 1 << stateAccessBalance
 	accessBitNonce   uint8 = 1 << stateAccessNonce
 	accessBitCode    uint8 = 1 << stateAccessCode
+
+	// occLinearLookupThreshold is the slice size above which per-tx address
+	// slices are sorted so lookups stay O(log N) instead of O(N).
+	occLinearLookupThreshold = 16
 )
 
 func stateAccessBit(kind stateAccessKind) uint8 {
@@ -142,18 +146,42 @@ type addrAccess struct {
 }
 
 // occAccessSet stores a transaction's deduplicated state accesses in flat pointer-free slices.
+// addrs is sorted ascending by address whenever len(addrs) > occLinearLookupThreshold.
 type occAccessSet struct {
 	addrs   []addrAccess
 	storage []storageChangeKey
 }
 
-func (s occAccessSet) hasBalanceWrite(addr common.Address) bool {
-	for i := range s.addrs {
-		if s.addrs[i].address == addr {
-			return s.addrs[i].kinds&accessBitBalance != 0
-		}
+func sortAddrAccesses(addrs []addrAccess) {
+	if len(addrs) <= occLinearLookupThreshold {
+		return
 	}
-	return false
+	slices.SortFunc(addrs, func(a, b addrAccess) int {
+		return bytes.Compare(a.address[:], b.address[:])
+	})
+}
+
+func (s occAccessSet) findAddr(addr common.Address) (uint8, bool) {
+	if len(s.addrs) <= occLinearLookupThreshold {
+		for i := range s.addrs {
+			if s.addrs[i].address == addr {
+				return s.addrs[i].kinds, true
+			}
+		}
+		return 0, false
+	}
+	idx, ok := slices.BinarySearchFunc(s.addrs, addr, func(entry addrAccess, target common.Address) int {
+		return bytes.Compare(entry.address[:], target[:])
+	})
+	if !ok {
+		return 0, false
+	}
+	return s.addrs[idx].kinds, true
+}
+
+func (s occAccessSet) hasBalanceWrite(addr common.Address) bool {
+	kinds, ok := s.findAddr(addr)
+	return ok && kinds&accessBitBalance != 0
 }
 
 func (s occAccessSet) hasKey(key stateAccessKey) bool {
@@ -166,13 +194,8 @@ func (s occAccessSet) hasKey(key stateAccessKey) bool {
 		}
 		return false
 	}
-	bit := stateAccessBit(key.kind)
-	for i := range s.addrs {
-		if s.addrs[i].address == key.address {
-			return s.addrs[i].kinds&bit != 0
-		}
-	}
-	return false
+	kinds, ok := s.findAddr(key.address)
+	return ok && kinds&stateAccessBit(key.kind) != 0
 }
 
 func occAccessSetFromKeys(keys ...stateAccessKey) occAccessSet {
@@ -194,6 +217,7 @@ func occAccessSetFromKeys(keys ...stateAccessKey) occAccessSet {
 		for addr, kinds := range addrs {
 			set.addrs = append(set.addrs, addrAccess{address: addr, kinds: kinds})
 		}
+		sortAddrAccesses(set.addrs)
 	}
 	if len(storage) > 0 {
 		set.storage = make([]storageChangeKey, 0, len(storage))
@@ -415,13 +439,31 @@ type commutativeBalanceDelta struct {
 	delta   *big.Int
 }
 
-func findCommutativeBalanceDelta(deltas []commutativeBalanceDelta, addr common.Address) *big.Int {
-	for i := range deltas {
-		if deltas[i].address == addr {
-			return deltas[i].delta
-		}
+func sortCommutativeBalanceDeltas(deltas []commutativeBalanceDelta) {
+	if len(deltas) <= occLinearLookupThreshold {
+		return
 	}
-	return nil
+	slices.SortFunc(deltas, func(a, b commutativeBalanceDelta) int {
+		return bytes.Compare(a.address[:], b.address[:])
+	})
+}
+
+func findCommutativeBalanceDelta(deltas []commutativeBalanceDelta, addr common.Address) *big.Int {
+	if len(deltas) <= occLinearLookupThreshold {
+		for i := range deltas {
+			if deltas[i].address == addr {
+				return deltas[i].delta
+			}
+		}
+		return nil
+	}
+	idx, ok := slices.BinarySearchFunc(deltas, addr, func(entry commutativeBalanceDelta, target common.Address) int {
+		return bytes.Compare(entry.address[:], target[:])
+	})
+	if !ok {
+		return nil
+	}
+	return deltas[idx].delta
 }
 
 func (s *nativeStateDB) takeCommutativeBalanceDeltas() []commutativeBalanceDelta {
@@ -432,6 +474,7 @@ func (s *nativeStateDB) takeCommutativeBalanceDeltas() []commutativeBalanceDelta
 	for addr, delta := range s.commutativeBalanceDeltas {
 		deltas = append(deltas, commutativeBalanceDelta{address: addr, delta: delta.ToBig()})
 	}
+	sortCommutativeBalanceDeltas(deltas)
 	return deltas
 }
 
@@ -882,10 +925,12 @@ func (s *nativeStateDB) takeAccessSets() (occAccessSet, occAccessSet) {
 		}
 		readEnd := len(buf)
 		readSet.addrs = buf[:readEnd:readEnd]
+		sortAddrAccesses(readSet.addrs)
 		for addr, kinds := range s.writeAddrs {
 			buf = append(buf, addrAccess{address: addr, kinds: kinds})
 		}
 		writeSet.addrs = buf[readEnd:]
+		sortAddrAccesses(writeSet.addrs)
 	}
 	if totalStorage := len(s.readStorage) + len(s.writeStorage); totalStorage > 0 {
 		buf := make([]storageChangeKey, 0, totalStorage)
