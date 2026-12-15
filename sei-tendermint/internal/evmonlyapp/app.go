@@ -1104,7 +1104,7 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 		// Closed while executor is held: a deferred Reset would run after the next block's turn starts.
 		a.finalizePhases.Reset()
 		if err != nil {
-			return abevm.FinalizeBlockResp{}, errors.Join(err, a.abandonPending(executor, height))
+			return abevm.FinalizeBlockResp{}, blockFailure(height, err, a.abandonPending(executor, height))
 		}
 		defer result.Release()
 		if err := a.finishBlock(height); err != nil {
@@ -1128,6 +1128,16 @@ func (a *evmOnlyApplication) beginBlock(height int64) (evmOnlyCursor, error) {
 		return state.committed, nil
 	}
 	panic("unreachable")
+}
+
+// blockFailure returns the error of block height, which failed with err after
+// settling the commits before it returned commitErr. A failed commit outranks
+// err, which is then kept only as text, so an upgrade halt cannot mask it.
+func blockFailure(height int64, err, commitErr error) error {
+	if commitErr == nil || errors.Is(err, commitErr) {
+		return err
+	}
+	return fmt.Errorf("%w; block %d also failed: %v", commitErr, height, err)
 }
 
 // abandonPending waits for storage commits and drops the staged cursor if its block is not durable.

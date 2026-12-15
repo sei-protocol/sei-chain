@@ -1433,14 +1433,17 @@ func TestEVMOnlyApplicationReadsSettleBehindFinalizeBlock(t *testing.T) {
 	require.Equal(t, int64(4), settler.storage.StateDB().LiveStateDB().Version())
 }
 
-// installUnwritableEVMExecutor replaces app's executor with one that also writes, with every block, a misc change
-// into the EVM module, which the state DB refuses to commit. Each block executes and encodes cleanly, and its commit
-// is the first thing that fails.
-func installUnwritableEVMExecutor(app *evmOnlyApplication) {
+// installUnwritableEVMExecutor replaces app's executor with one that also writes, with every block from block from on,
+// a misc change into the EVM module, which the state DB refuses to commit. Each such block executes and encodes
+// cleanly, and its commit is the first thing that fails.
+func installUnwritableEVMExecutor(app *evmOnlyApplication, from uint64) {
 	installEVMExecutorEncoder(app, func(block evmonly.BlockContext, state evmonly.StateReader, result *evmonly.BlockResult, after func() precompiles.State) ([]gigatypes.MiscChange, error) {
 		misc, err := app.encodeCursorChangeSet(block, state, result, after)
 		if err != nil {
 			return nil, fmt.Errorf("encode the cursor: %w", err)
+		}
+		if block.Number < from {
+			return misc, nil
 		}
 		return append(misc, gigatypes.MiscChange{
 			Module: keys.EVMStoreKey,
@@ -1482,7 +1485,7 @@ func TestEVMOnlyApplicationSurfacesAFailedCommitFromTheNextBlock(t *testing.T) {
 	require.NoError(t, err)
 	settler, ok := app.(*evmOnlyApplication)
 	require.True(t, ok)
-	installUnwritableEVMExecutor(settler)
+	installUnwritableEVMExecutor(settler, 1)
 
 	// Block 1 is unwritable, yet it finalizes: the write has not
 	// been waited for.

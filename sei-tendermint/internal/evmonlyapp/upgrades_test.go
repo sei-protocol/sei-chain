@@ -212,6 +212,30 @@ func TestEVMOnlyApplicationHaltsAnOldBinaryAfterAnUpgrade(t *testing.T) {
 	require.ErrorIs(t, err, upgrade.ErrWrongBinary)
 }
 
+func TestEVMOnlyApplicationDoesNotHaltForAnUpgradeOverAFailedCommit(t *testing.T) {
+	home := t.TempDir()
+	node := upgradeTestApp(t, home, false)
+	// The failed commit leaves the store behind the app, so the shutdown is not clean.
+	t.Cleanup(func() { require.Error(t, node.storage.Close()) })
+	require.NoError(t, node.app.InitChain(evmOnlyTestInitChain()))
+	settler, ok := node.app.(*evmOnlyApplication)
+	require.True(t, ok)
+	// Block 8's commit fails while block 9 halts on the plan.
+	installUnwritableEVMExecutor(settler, 8)
+	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 1))
+	next := passUpgrade(t, node.app, 2, upgrade.Plan{Name: testUpgradeName, Height: 9, Info: `{"binaries":{}}`})
+	for ; next < 9; next++ {
+		finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, next))
+	}
+
+	_, err := node.app.FinalizeBlock(t.Context(), evmOnlyTestBlock(node.app, 9))
+	require.Error(t, err)
+	_, halted := errors.AsType[*upgrade.NeededError](err)
+	require.False(t, halted, "a failed commit is reported as an upgrade halt: %v", err)
+	_, statErr := os.Stat(filepath.Join(home, "data", UpgradeInfoFileName))
+	require.ErrorIs(t, statErr, os.ErrNotExist)
+}
+
 func TestHaltForUpgradeReportsAFailedWrite(t *testing.T) {
 	home := t.TempDir()
 	// A file where the data directory belongs makes the write fail.
