@@ -1,8 +1,9 @@
 package evmonly
 
 import (
+	"bytes"
 	"context"
-	"iter"
+	"encoding/binary"
 	"math"
 	"slices"
 	"sync"
@@ -57,17 +58,6 @@ func (s occShardSet) with(shard int) occShardSet { return s | 1<<shard }
 
 func (s occShardSet) intersects(other occShardSet) bool { return s&other != 0 }
 
-// ownedChanges yields the items whose address, as reported by addrOf, falls in a shard of owns.
-func ownedChanges[T any](owns occShardSet, items []T, addrOf func(T) common.Address) iter.Seq[T] {
-	return func(yield func(T) bool) {
-		for _, item := range items {
-			if owns.has(occShardOf(addrOf(item))) && !yield(item) {
-				return
-			}
-		}
-	}
-}
-
 // occShardsOwnedBy assigns the shards round-robin across the pool's workers.
 func occShardsOwnedBy(workerID int, workers int) occShardSet {
 	var owned occShardSet
@@ -79,45 +69,76 @@ func occShardsOwnedBy(workerID int, workers int) occShardSet {
 
 // touchedShards returns the shards of every address the result wrote, credited, or changed, so a
 // worker can skip the result outright when none of them is its own.
-func (r occTxExecution) touchedShards() occShardSet {
+func (r *occTxExecution) touchedShards() occShardSet {
 	var touched occShardSet
-	for key := range r.writeSet {
-		touched = touched.with(occShardOf(key.address))
+	for i := range r.writeSet.addrs {
+		touched = touched.with(occShardOf(r.writeSet.addrs[i].address))
 	}
-	for addr := range r.commutativeBalanceDeltas {
-		touched = touched.with(occShardOf(addr))
+	for i := range r.writeSet.storage {
+		touched = touched.with(occShardOf(r.writeSet.storage[i].address))
 	}
-	for _, change := range r.changeSet.Accounts {
-		touched = touched.with(occShardOf(change.Address))
+	for i := range r.commutativeBalanceDeltas {
+		touched = touched.with(occShardOf(r.commutativeBalanceDeltas[i].address))
 	}
-	for _, change := range r.changeSet.Storage {
-		touched = touched.with(occShardOf(change.Address))
+	for i := range r.changeSet.Accounts {
+		touched = touched.with(occShardOf(r.changeSet.Accounts[i].Address))
+	}
+	for i := range r.changeSet.Storage {
+		touched = touched.with(occShardOf(r.changeSet.Storage[i].Address))
 	}
 	return touched
 }
 
 // indexResults records every result's writes, each worker filling the shards it owns.
-func (i *stateAccessIndex) indexResults(ctx context.Context, pool *occWorkerPool, results []occTxExecution) error {
+func (i *stateAccessIndex) indexResults(ctx context.Context, pool *occWorkerPool, results []occTxExecution, txShards []occShardSet) error {
 	if len(results) < occMinParallelValidation {
-		for txIndex, result := range results {
+		for txIndex := range results {
+			result := &results[txIndex]
 			i.addAllAt(txIndex, result.writeSet)
 			i.addCommutativeBalanceDeltasAt(txIndex, result.commutativeBalanceDeltas)
 		}
 		return ctx.Err()
 	}
+	shardHint := max(len(results)/32, 16)
 	return pool.Run(ctx, occStateShards, func(workerCtx context.Context, workerID int, workers int) error {
 		owns := occShardsOwnedBy(workerID, workers)
-		for txIndex, result := range results {
+		var lastCreditAddr common.Address
+		var lastCreditSpan txIndexSpan
+		hasLastCredit := false
+		for txIndex, shards := range txShards {
 			if txIndex%occCancellationCheckInterval == 0 {
 				if err := workerCtx.Err(); err != nil {
 					return err
 				}
 			}
-			if !result.shards.intersects(owns) {
+			if !shards.intersects(owns) {
 				continue
 			}
-			i.addSpan(txIndexSpan{first: txIndex, last: txIndex}, result.writeSet, owns)
-			i.addCommutativeBalanceDeltas(txIndex, result.commutativeBalanceDeltas, owns)
+			result := &results[txIndex]
+			idx := clampSpanBound(txIndex)
+			i.addSpan(txIndexSpan{first: idx, last: idx}, result.writeSet, owns, shardHint)
+			for j := range result.commutativeBalanceDeltas {
+				d := result.commutativeBalanceDeltas[j]
+				if d.delta == nil || d.delta.Sign() == 0 {
+					continue
+				}
+				if !owns.has(occShardOf(d.address)) {
+					continue
+				}
+				if hasLastCredit && d.address == lastCreditAddr {
+					lastCreditSpan.last = idx
+					continue
+				}
+				if hasLastCredit {
+					i.addCommutativeBalanceDeltaSpan(lastCreditAddr, lastCreditSpan, shardHint)
+				}
+				lastCreditAddr = d.address
+				lastCreditSpan = txIndexSpan{first: idx, last: idx}
+				hasLastCredit = true
+			}
+		}
+		if hasLastCredit {
+			i.addCommutativeBalanceDeltaSpan(lastCreditAddr, lastCreditSpan, shardHint)
 		}
 		return nil
 	})
@@ -149,7 +170,7 @@ func (e *Executor) acceptValidatedPrefix(
 	if stop == from {
 		return 0, nil
 	}
-	if err := state.prefix.applyRange(ctx, pool, results[from:stop]); err != nil {
+	if err := state.prefix.applyRange(ctx, pool, results[from:stop], state.txShards[from:stop]); err != nil {
 		return 0, err
 	}
 	validation.validationCount += uint64(stop - from) //nolint:gosec // stop > from.
@@ -200,7 +221,7 @@ func firstUnacceptedResult(
 					return err
 				}
 			}
-			if stmFrontierAccepts(results[i], writes, cumulative[i-from], blockGasLimit, i) {
+			if stmFrontierAccepts(&results[i], writes, cumulative[i-from], blockGasLimit, i) {
 				continue
 			}
 			lowerStop(&stop, int64(i))
@@ -222,20 +243,35 @@ func lowerStop(stop *atomic.Int64, index int64) {
 
 // stmFrontierAccepts mirrors the serial frontier's decision for a result at txIndex, without
 // recording anything: the frontier records the outcome itself when it reaches the result.
-func stmFrontierAccepts(result occTxExecution, writes *stateAccessIndex, cumulativeGasUsed uint64, blockGasLimit uint64, txIndex int) bool {
+func stmFrontierAccepts(result *occTxExecution, writes *stateAccessIndex, cumulativeGasUsed uint64, blockGasLimit uint64, txIndex int) bool {
 	if result.err != nil {
 		return false
 	}
 	if _, err := stmGasFailure(result, cumulativeGasUsed, blockGasLimit); err != nil {
 		return false
 	}
-	for key := range result.readSet {
-		if writes.conflictsWithin(key, result.sourcePrefix, txIndex) {
+	lo := result.sourcePrefix
+	for i := range result.readSet.addrs {
+		entry := result.readSet.addrs[i]
+		if writes.conflictsWithinAddrKinds(entry.address, entry.kinds, lo, txIndex) {
 			return false
 		}
 	}
-	for key := range result.writeSet {
-		if writes.conflictsWithin(key, result.sourcePrefix, txIndex) {
+	for i := range result.readSet.storage {
+		slot := result.readSet.storage[i]
+		if writes.conflictsWithinStorage(slot.address, slot.key, lo, txIndex) {
+			return false
+		}
+	}
+	for i := range result.writeSet.addrs {
+		entry := result.writeSet.addrs[i]
+		if writes.conflictsWithinAddrKinds(entry.address, entry.kinds, lo, txIndex) {
+			return false
+		}
+	}
+	for i := range result.writeSet.storage {
+		slot := result.writeSet.storage[i]
+		if writes.conflictsWithinStorage(slot.address, slot.key, lo, txIndex) {
 			return false
 		}
 	}
@@ -244,36 +280,157 @@ func stmFrontierAccepts(result occTxExecution, writes *stateAccessIndex, cumulat
 
 // applyRange folds a run of accepted results into the prefix in block order, each worker applying
 // the shards it owns.
-func (s *blockSTMState) applyRange(ctx context.Context, pool *occWorkerPool, results []occTxExecution) error {
+func (s *blockSTMState) applyRange(ctx context.Context, pool *occWorkerPool, results []occTxExecution, txShards []occShardSet) error {
+	shardHint := max(len(results)/32, 16)
 	return pool.Run(ctx, occStateShards, func(workerCtx context.Context, workerID int, workers int) error {
 		owns := occShardsOwnedBy(workerID, workers)
-		for txIndex, result := range results {
+		var cache occApplyCache
+		for txIndex, shards := range txShards {
 			if txIndex%occCancellationCheckInterval == 0 {
 				if err := workerCtx.Err(); err != nil {
 					return err
 				}
 			}
-			if result.shards.intersects(owns) {
-				s.applyOwned(result, owns)
+			if shards.intersects(owns) {
+				s.applyOwned(&results[txIndex], owns, shardHint, &cache)
 			}
 		}
 		return nil
 	})
 }
 
-// occChangeSetFragments holds one changeset per shard for a parallel merge to fill.
-type occChangeSetFragments [occStateShards]StateChangeSet
+type addrSortEntry struct {
+	address common.Address
+	index   int32
+}
 
-// occFragmentPool recycles fragment arrays so their capacity survives across blocks. It holds
-// only cleared fragments, so no block's balances or code stay reachable through it.
-var occFragmentPool = sync.Pool{New: func() any { return new(occChangeSetFragments) }}
+type storageSortEntry struct {
+	address common.Address
+	key     common.Hash
+	index   int32
+}
 
-// releaseOCCFragments clears every fragment and returns the array to occFragmentPool.
-func releaseOCCFragments(fragments *occChangeSetFragments) {
-	for i := range fragments {
-		fragments[i].Reset()
+func addrLess(a, b common.Address) bool {
+	if ah, bh := binary.BigEndian.Uint64(a[0:8]), binary.BigEndian.Uint64(b[0:8]); ah != bh {
+		return ah < bh
 	}
-	occFragmentPool.Put(fragments)
+	if am, bm := binary.BigEndian.Uint64(a[8:16]), binary.BigEndian.Uint64(b[8:16]); am != bm {
+		return am < bm
+	}
+	return binary.BigEndian.Uint32(a[16:20]) < binary.BigEndian.Uint32(b[16:20])
+}
+
+func compareAddrSortEntry(a, b addrSortEntry) int {
+	if addrLess(a.address, b.address) {
+		return -1
+	}
+	if a.address == b.address {
+		return 0
+	}
+	return 1
+}
+
+func insertionSortAddrEntries(entries []addrSortEntry) {
+	for i := 1; i < len(entries); i++ {
+		cur := entries[i]
+		j := i - 1
+		for j >= 0 && addrLess(cur.address, entries[j].address) {
+			entries[j+1] = entries[j]
+			j--
+		}
+		entries[j+1] = cur
+	}
+}
+
+// sortShardAddrEntries sorts entries belonging to a single shard (sharing addr[0]>>2) in canonical
+// lexicographical address order using a 256-bucket MSD radix pass on the next 8 address bits.
+func sortShardAddrEntries(entries []addrSortEntry, scratch []addrSortEntry) []addrSortEntry {
+	n := len(entries)
+	if n <= 32 {
+		insertionSortAddrEntries(entries)
+		return entries
+	}
+	var counts [256]int
+	for i := range entries {
+		b := (entries[i].address[0]&0x03)<<6 | (entries[i].address[1] >> 2)
+		counts[b]++
+	}
+	var offsets [256]int
+	total := 0
+	for b := range counts {
+		offsets[b] = total
+		total += counts[b]
+	}
+	if cap(scratch) < n {
+		scratch = make([]addrSortEntry, n)
+	} else {
+		scratch = scratch[:n]
+	}
+	pos := offsets
+	for i := range entries {
+		b := (entries[i].address[0]&0x03)<<6 | (entries[i].address[1] >> 2)
+		scratch[pos[b]] = entries[i]
+		pos[b]++
+	}
+	for b := range counts {
+		c := counts[b]
+		if c <= 1 {
+			continue
+		}
+		bucket := scratch[offsets[b] : offsets[b]+c]
+		if c <= 32 {
+			insertionSortAddrEntries(bucket)
+		} else {
+			slices.SortFunc(bucket, compareAddrSortEntry)
+		}
+	}
+	return scratch
+}
+
+func compareStorageSortEntry(a, b storageSortEntry) int {
+	if cmp := bytes.Compare(a.address[:], b.address[:]); cmp != 0 {
+		return cmp
+	}
+	return bytes.Compare(a.key[:], b.key[:])
+}
+
+type occSortBuffers struct {
+	accounts       [occStateShards][]addrSortEntry
+	accountScratch [occStateShards][]addrSortEntry
+	storage        [occStateShards][]storageSortEntry
+}
+
+var occSortBuffersPool = sync.Pool{
+	New: func() any { return new(occSortBuffers) },
+}
+
+func acquireOCCSortBuffers() *occSortBuffers {
+	return occSortBuffersPool.Get().(*occSortBuffers)
+}
+
+func releaseOCCSortBuffers(bufs *occSortBuffers) {
+	if bufs == nil {
+		return
+	}
+	const maxPooledEntries = 16384
+	for i := range bufs.accounts {
+		if cap(bufs.accounts[i]) > maxPooledEntries {
+			bufs.accounts[i] = nil
+		} else {
+			bufs.accounts[i] = bufs.accounts[i][:0]
+		}
+		if cap(bufs.accountScratch[i]) > maxPooledEntries {
+			bufs.accountScratch[i] = nil
+		} else {
+			bufs.accountScratch[i] = bufs.accountScratch[i][:0]
+		}
+		if cap(bufs.storage[i]) > maxPooledEntries {
+			bufs.storage[i] = nil
+		} else {
+			bufs.storage[i] = bufs.storage[i][:0]
+		}
+	}
+	occSortBuffersPool.Put(bufs)
 }
 
 // changeSetIntoParallel writes the block's net state changes, in canonical order, computing each
@@ -284,33 +441,91 @@ func (s *blockSTMState) changeSetIntoParallel(ctx context.Context, pool *occWork
 		return ctx.Err()
 	}
 	changes.Reset()
-	fragments := occFragmentPool.Get().(*occChangeSetFragments)
-	defer releaseOCCFragments(fragments)
+	bufs := acquireOCCSortBuffers()
+	defer releaseOCCSortBuffers(bufs)
 	err := pool.Run(ctx, occStateShards, func(workerCtx context.Context, workerID int, workers int) error {
-		for shard := workerID; shard < occStateShards; shard += workers {
+		for shardID := workerID; shardID < occStateShards; shardID += workers {
 			if err := workerCtx.Err(); err != nil {
 				return err
 			}
-			s.shards[shard].changeSetInto(&fragments[shard])
+			shard := &s.shards[shardID]
+			accBuf := bufs.accounts[shardID][:0]
+			if len(shard.accounts) > 0 {
+				accBuf = slices.Grow(accBuf, len(shard.accounts))
+				for idx := range shard.accounts {
+					change := &shard.accounts[idx].change
+					if change.NonceChanged() || change.CodeChanged() || change.BalanceChanged() {
+						accBuf = append(accBuf, addrSortEntry{address: change.Address, index: int32(idx)}) //nolint:gosec // shard size fits in int32.
+					}
+				}
+				sorted := sortShardAddrEntries(accBuf, bufs.accountScratch[shardID])
+				if len(accBuf) > 32 {
+					bufs.accountScratch[shardID] = accBuf
+					accBuf = sorted
+				}
+			}
+			bufs.accounts[shardID] = accBuf
+
+			stBuf := bufs.storage[shardID][:0]
+			if len(shard.storage) > 0 {
+				stBuf = slices.Grow(stBuf, len(shard.storage))
+				for idx := range shard.storage {
+					change := &shard.storage[idx]
+					if change.Value != change.PriorValue {
+						stBuf = append(stBuf, storageSortEntry{address: change.Address, key: change.Key, index: int32(idx)}) //nolint:gosec // shard size fits in int32.
+					}
+				}
+				slices.SortFunc(stBuf, compareStorageSortEntry)
+			}
+			bufs.storage[shardID] = stBuf
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	var accountOffsets, storageOffsets [occStateShards]int
 	accountCount, storageCount := 0, 0
-	for i := range fragments {
-		accountCount += len(fragments[i].Accounts)
-		storageCount += len(fragments[i].Storage)
+	for i := range occStateShards {
+		accountOffsets[i] = accountCount
+		storageOffsets[i] = storageCount
+		accountCount += len(bufs.accounts[i])
+		storageCount += len(bufs.storage[i])
 	}
-	changes.Accounts = slices.Grow(changes.Accounts, accountCount)
-	changes.Storage = slices.Grow(changes.Storage, storageCount)
-	for i := range fragments {
-		fragment := &fragments[i]
-		changes.Accounts = append(changes.Accounts, fragment.Accounts...)
-		changes.Storage = append(changes.Storage, fragment.Storage...)
+	if cap(changes.Accounts) < accountCount {
+		changes.Accounts = make([]AccountChange, accountCount)
+	} else {
+		changes.Accounts = changes.Accounts[:accountCount]
 	}
-	return nil
+	if cap(changes.Storage) < storageCount {
+		changes.Storage = make([]StorageChange, storageCount)
+	} else {
+		changes.Storage = changes.Storage[:storageCount]
+	}
+	return pool.Run(ctx, occStateShards, func(workerCtx context.Context, workerID int, workers int) error {
+		for shardID := workerID; shardID < occStateShards; shardID += workers {
+			if err := workerCtx.Err(); err != nil {
+				return err
+			}
+			accEntries := bufs.accounts[shardID]
+			if len(accEntries) > 0 {
+				dst := changes.Accounts[accountOffsets[shardID]:]
+				src := s.shards[shardID].accounts
+				for k, entry := range accEntries {
+					dst[k] = src[entry.index].change
+				}
+			}
+			stEntries := bufs.storage[shardID]
+			if len(stEntries) > 0 {
+				dst := changes.Storage[storageOffsets[shardID]:]
+				src := s.shards[shardID].storage
+				for k, entry := range stEntries {
+					dst[k] = src[entry.index]
+				}
+			}
+		}
+		return nil
+	})
 }
 
 // keyCount returns how many keys the accepted prefix holds across all shards.
