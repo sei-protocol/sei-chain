@@ -9,13 +9,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 // download runs DownloadStoreObjects on the store named "store" into dir, failing the test on an error.
 func download(
 	t *testing.T,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	dir string,
 	from uint64,
 	to uint64,
@@ -37,7 +37,7 @@ func keyFileContents(keys ...uint64) map[string][]byte {
 
 func TestDownloadStoreObjectsWritesEachObjectByKey(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(1, 9)...)
+	writeStore(t, config, "store", keysFrom(1, 9)...)
 	dir := t.TempDir()
 
 	downloaded, skipped := download(t, config, dir, 0, ^uint64(0))
@@ -48,7 +48,7 @@ func TestDownloadStoreObjectsWritesEachObjectByKey(t *testing.T) {
 
 func TestDownloadStoreObjectsDownloadsARange(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(1, 9)...)
+	writeStore(t, config, "store", keysFrom(1, 9)...)
 	dir := t.TempDir()
 
 	downloaded, _ := download(t, config, dir, 3, 5)
@@ -58,7 +58,7 @@ func TestDownloadStoreObjectsDownloadsARange(t *testing.T) {
 
 func TestDownloadStoreObjectsOfARangeOutsideTheStore(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(1, 9)...)
+	writeStore(t, config, "store", keysFrom(1, 9)...)
 	dir := t.TempDir()
 
 	downloaded, skipped := download(t, config, dir, 20, 30)
@@ -67,19 +67,9 @@ func TestDownloadStoreObjectsOfARangeOutsideTheStore(t *testing.T) {
 	require.Empty(t, directoryContents(t, dir))
 }
 
-func TestDownloadStoreObjectsOfAStoreWithGaps(t *testing.T) {
-	config := newTestBucket(t)
-	writeStore(t, config, "store", true, 4, 9, 30)
-	dir := t.TempDir()
-
-	downloaded, _ := download(t, config, dir, 0, ^uint64(0))
-	require.Equal(t, uint64(3), downloaded)
-	require.Equal(t, keyFileContents(4, 9, 30), directoryContents(t, dir))
-}
-
 func TestDownloadStoreObjectsSkipsFilesThatExist(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(1, 9)...)
+	writeStore(t, config, "store", keysFrom(1, 9)...)
 	dir := t.TempDir()
 	download(t, config, dir, 0, ^uint64(0))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "store", "3"), []byte("kept"), 0o600))
@@ -95,7 +85,7 @@ func TestDownloadStoreObjectsSkipsFilesThatExist(t *testing.T) {
 
 func TestDownloadStoreObjectsReplacesALeftoverTmpFile(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(1, 3)...)
+	writeStore(t, config, "store", keysFrom(1, 3)...)
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "store"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "store", "2.tmp"), []byte("partial"), 0o600))
@@ -107,7 +97,7 @@ func TestDownloadStoreObjectsReplacesALeftoverTmpFile(t *testing.T) {
 
 func TestDownloadStoreObjectsFailsOnAMissingObject(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(1, 9)...)
+	writeStore(t, config, "store", keysFrom(1, 9)...)
 	deleteObject(t, config, "store", 5)
 
 	_, _, err := DownloadStoreObjects(

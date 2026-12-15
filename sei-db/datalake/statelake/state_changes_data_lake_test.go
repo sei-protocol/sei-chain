@@ -3,18 +3,19 @@ package statelake
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // openTestDataLake opens a state changes data lake in the configured bucket, and closes it when the test finishes.
-func openTestDataLake(t *testing.T, config cdkdatalake.DataLakeConfig) *StateChangesDataLake {
+func openTestDataLake(t *testing.T, config seqlake.DataLakeConfig) *StateChangesDataLake {
 	t.Helper()
 	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
@@ -42,18 +43,28 @@ func writeBlocks(t *testing.T, lake *StateChangesDataLake, from uint64, to uint6
 	}
 }
 
-// requireStored checks that the configured bucket holds exactly the test mutations of blocks [first, next). The
-// state changes data lake store must not be open.
-func requireStored(t *testing.T, config cdkdatalake.DataLakeConfig, first uint64, next uint64) {
+// requireDurable waits until the store's durable watermark reaches watermark, which it does in the background.
+func requireDurable(t *testing.T, lake *StateChangesDataLake, watermark uint64) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(
-		t.Context(), StateChangesStoreName, false, config, utils.None[threading.Pool]())
+	require.Eventually(t, func() bool {
+		return lake.DurableWatermark() == watermark
+	}, 5*time.Second, 5*time.Millisecond)
+}
+
+// requireStored checks that the configured bucket holds exactly the test mutations of blocks [first, next).
+func requireStored(t *testing.T, config seqlake.DataLakeConfig, first uint64, next uint64) {
+	t.Helper()
+	lake, found, err := seqlake.OpenDataLakeReader(
+		t.Context(), StateChangesStoreName, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
+	require.True(t, found)
 	defer func() { require.NoError(t, lake.Close()) }()
 	firstKey, ok := lake.GetFirstKey()
 	require.True(t, ok)
 	require.Equal(t, first, firstKey)
-	require.Equal(t, next, lake.GetDurableWatermark())
+	highest, ok := lake.GetHighestKey()
+	require.True(t, ok)
+	require.Equal(t, next-1, highest)
 	for block := first; block < next; block++ {
 		got, ok, err := lake.Get(t.Context(), block)
 		require.NoError(t, err)
@@ -65,7 +76,7 @@ func requireStored(t *testing.T, config cdkdatalake.DataLakeConfig, first uint64
 }
 
 func TestAnEmptyStateChangesDataLakeTakesAnyFirstBlock(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.False(t, lake.Next().IsPresent())
@@ -77,7 +88,7 @@ func TestAnEmptyStateChangesDataLakeTakesAnyFirstBlock(t *testing.T) {
 }
 
 func TestTheStateChangesDataLakeRefusesAGap(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	lake := openTestDataLake(t, seqlake.DefaultTestDataLakeConfig(t.TempDir()))
 	writeBlocks(t, lake, 1, 3)
 
 	require.Error(t, lake.Write(t.Context(), 4, testMutations(4)))
@@ -85,7 +96,7 @@ func TestTheStateChangesDataLakeRefusesAGap(t *testing.T) {
 }
 
 func TestTheStateChangesDataLakeRefusesABlockItHolds(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	lake := openTestDataLake(t, seqlake.DefaultTestDataLakeConfig(t.TempDir()))
 	writeBlocks(t, lake, 1, 3)
 
 	require.Error(t, lake.Write(t.Context(), 2, testMutations(2)))
@@ -93,7 +104,7 @@ func TestTheStateChangesDataLakeRefusesABlockItHolds(t *testing.T) {
 }
 
 func TestTheStateChangesDataLakeResumesAfterItsHighestBlock(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	writeBlocks(t, lake, 1, 4)
@@ -107,44 +118,35 @@ func TestTheStateChangesDataLakeResumesAfterItsHighestBlock(t *testing.T) {
 	requireStored(t, config, 1, 6)
 }
 
-func TestTheStateChangesDurableWatermarkFollowsFlushes(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+func TestTheStateChangesDurableWatermarkFollowsWrites(t *testing.T) {
+	lake := openTestDataLake(t, seqlake.DefaultTestDataLakeConfig(t.TempDir()))
 	require.Equal(t, uint64(0), lake.DurableWatermark())
 	writeBlocks(t, lake, 3, 6)
-
-	require.NoError(t, lake.Flush(t.Context()))
-	require.Equal(t, uint64(6), lake.DurableWatermark())
+	requireDurable(t, lake, 6)
 }
 
-func TestRollingBackTheStateChangesDataLakeKeepsTheBlocksUpToTheGivenOne(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+func TestTheStateChangesDataLakeCatchesUpBlocksItHolds(t *testing.T) {
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
+	config.BatchSize = 4
 	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
-	writeBlocks(t, lake, 1, 8)
+	writeBlocks(t, lake, 1, 10)
 	require.NoError(t, lake.Close())
 
-	require.NoError(t, RollBackStateChangesDataLake(t.Context(), config, 4))
 	lake, err = NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
-	require.Equal(t, utils.Some(uint64(5)), lake.Next())
-	writeBlocks(t, lake, 5, 7)
+	require.Equal(t, utils.Some(uint64(10)), lake.Next(), "closing keeps the incomplete batch")
+	writeBlocks(t, lake, 4, 13)
+	require.Equal(t, utils.Some(uint64(13)), lake.Next())
 	require.NoError(t, lake.Close())
-	requireStored(t, config, 1, 7)
-}
-
-func TestRollingBackAMissingStateChangesDataLakeDoesNothing(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	require.NoError(t, RollBackStateChangesDataLake(t.Context(), config, 4))
-
-	lake := openTestDataLake(t, config)
-	require.False(t, lake.Next().IsPresent())
+	requireStored(t, config, 1, 13)
 }
 
 // writeDurableBlocks writes the test mutations of blocks [from, to) to a new state changes data lake store in the
-// configured bucket, makes them crash durable, and returns the open store.
+// configured bucket, waits until they are crash durable, and returns the open store.
 func writeDurableBlocks(
 	t *testing.T,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	from uint64,
 	to uint64,
 ) *StateChangesDataLake {
@@ -152,36 +154,36 @@ func writeDurableBlocks(
 	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	writeBlocks(t, lake, from, to)
-	require.NoError(t, lake.Flush(t.Context()))
+	requireDurable(t, lake, to)
 	return lake
 }
 
 func TestTheStateChangesRollbackFloorTrailsTheHighestDurableBlockByTheRollbackWindow(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	lake := openTestDataLake(t, seqlake.DefaultTestDataLakeConfig(t.TempDir()))
 	require.Zero(t, lake.GetRollbackFloor(0))
 
 	writeBlocks(t, lake, 3, 10)
-	require.NoError(t, lake.Flush(t.Context()))
+	requireDurable(t, lake, 10)
 	for window, want := range map[uint64]uint64{0: 9, 4: 5, 9: 0, 1_000: 0} {
 		require.Equal(t, want, lake.GetRollbackFloor(window), "rollback window %d", window)
 	}
 }
 
 func TestTheStateChangesLatestBlockIsTheHighestDurableBlock(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	lake := openTestDataLake(t, seqlake.DefaultTestDataLakeConfig(t.TempDir()))
 	latest, err := lake.GetLatestBlock()
 	require.NoError(t, err)
 	require.Zero(t, latest)
 
 	writeBlocks(t, lake, 3, 6)
-	require.NoError(t, lake.Flush(t.Context()))
+	requireDurable(t, lake, 6)
 	latest, err = lake.GetLatestBlock()
 	require.NoError(t, err)
 	require.Equal(t, uint64(5), latest)
 }
 
 func TestPruningTheStateChangesDataLakeKeepsEveryBlock(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	lake := writeDurableBlocks(t, config, 1, 10)
 
 	require.NoError(t, lake.PruneHistory(100))

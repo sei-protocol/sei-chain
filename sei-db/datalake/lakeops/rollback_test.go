@@ -6,11 +6,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 // planRollback runs PlanStoreRollback for the store named "store", failing the test on an error.
-func planRollback(t *testing.T, config cdkdatalake.DataLakeConfig, key uint64) RollbackPlan {
+func planRollback(t *testing.T, config seqlake.DataLakeConfig, key uint64) RollbackPlan {
 	plan, err := PlanStoreRollback(context.Background(), config, "store", key)
 	require.NoError(t, err)
 	return plan
@@ -23,7 +23,7 @@ func TestPlanStoreRollbackOfAMissingStore(t *testing.T) {
 
 func TestRollbackPlanCases(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(3, 9)...)
+	writeStore(t, config, "store", keysFrom(3, 9)...)
 	for _, testCase := range []struct {
 		key        uint64
 		removes    bool
@@ -42,8 +42,8 @@ func TestRollbackPlanCases(t *testing.T) {
 	}
 
 	empty := newTestBucket(t)
-	writeStore(t, empty, "store", false, keysFrom(3, 9)...)
-	require.NoError(t, cdkdatalake.RollBackCDKDataLake(context.Background(), "store", false, empty, 1))
+	writeStore(t, empty, "store", keysFrom(3, 9)...)
+	require.NoError(t, seqlake.RollBackDataLake(context.Background(), "store", empty, 1))
 	plan := planRollback(t, empty, 0)
 	require.False(t, plan.RemovesAnything())
 	require.False(t, plan.EmptiesStore())
@@ -51,7 +51,7 @@ func TestRollbackPlanCases(t *testing.T) {
 
 func TestRollBackStoreKeepsTheKey(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(1, 20)...)
+	writeStore(t, config, "store", keysFrom(1, 20)...)
 
 	require.NoError(t, RollBackStore(context.Background(), config, planRollback(t, config, 15)))
 	requireStoreKeys(t, config, "store", someKeys(1, 15))
@@ -61,7 +61,7 @@ func TestRollBackStoreKeepsTheKey(t *testing.T) {
 
 func TestRollBackStoreEmptiesAStore(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(3, 9)...)
+	writeStore(t, config, "store", keysFrom(3, 9)...)
 
 	require.NoError(t, RollBackStore(context.Background(), config, planRollback(t, config, 1)))
 	storeRange, err := ReadStoreRange(context.Background(), config, "store")
@@ -70,19 +70,9 @@ func TestRollBackStoreEmptiesAStore(t *testing.T) {
 	requireObjectsExist(t, config, "store", false, keysFrom(3, 9)...)
 }
 
-func TestRollBackStoreOfAStoreWithGaps(t *testing.T) {
-	config := newTestBucket(t)
-	writeStore(t, config, "store", true, 2, 6, 10, 14)
-
-	require.NoError(t, RollBackStore(context.Background(), config, planRollback(t, config, 7)))
-	requireStoreKeys(t, config, "store", someKeys(2, 6))
-	requireObjectsExist(t, config, "store", true, 2, 6)
-	requireObjectsExist(t, config, "store", false, 10, 14)
-}
-
 func TestRollBackStoreThatRemovesNothingStillRecoversTheStore(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(3, 9)...)
+	writeStore(t, config, "store", keysFrom(3, 9)...)
 	// Only the store's open-time recovery deletes an object above a gap past the durable watermark.
 	writeObject(t, config, "store", 12, testValue(12))
 

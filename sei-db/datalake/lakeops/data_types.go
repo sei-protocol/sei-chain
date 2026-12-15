@@ -18,9 +18,6 @@ type DataType struct {
 
 	// The name of the type's store in the bucket.
 	StoreName string
-
-	// Whether the type's store allows gaps between its keys.
-	GapsAllowed bool
 }
 
 // DataTypes returns every type a node uploads, each after the types it depends on. Operations that add objects
@@ -28,9 +25,9 @@ type DataType struct {
 // operation never leaves an object whose dependency is gone.
 func DataTypes() []DataType {
 	return []DataType{
-		{Name: BlocksTypeName, StoreName: blocklake.BlocksStoreName, GapsAllowed: false},
+		{Name: BlocksTypeName, StoreName: blocklake.BlocksStoreName},
 		// An AppQC depends on the block of the same number.
-		{Name: AppQCsTypeName, StoreName: blocklake.AppQCsStoreName, GapsAllowed: false},
+		{Name: AppQCsTypeName, StoreName: blocklake.AppQCsStoreName},
 	}
 }
 

@@ -19,7 +19,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -37,8 +37,8 @@ func (p *recordingProgress) ReportProgress(done uint64, total uint64) {
 }
 
 // newTestBucket returns the configuration of a new, empty bucket in a directory of its own.
-func newTestBucket(t *testing.T) cdkdatalake.DataLakeConfig {
-	return cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+func newTestBucket(t *testing.T) seqlake.DataLakeConfig {
+	return seqlake.DefaultTestDataLakeConfig(t.TempDir())
 }
 
 // testValue returns the value tests write at key.
@@ -63,13 +63,12 @@ func someKeys(first uint64, last uint64) utils.Option[KeyRun] {
 // writeStore writes testValue(key) at each of keys to the store named storeName, then closes it.
 func writeStore(
 	t *testing.T,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	storeName string,
-	allowGaps bool,
 	keys ...uint64,
 ) {
 	ctx := context.Background()
-	lake, err := cdkdatalake.NewCDKDataLake(ctx, storeName, allowGaps, config, utils.None[threading.Pool]())
+	lake, err := seqlake.NewDataLakeWriter(ctx, storeName, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	for _, key := range keys {
 		require.NoError(t, lake.Put(ctx, key, testValue(key)))
@@ -78,26 +77,27 @@ func writeStore(
 }
 
 // openTestBucket opens the bucket config names, closed when the test ends.
-func openTestBucket(t *testing.T, config cdkdatalake.DataLakeConfig) *blob.Bucket {
+func openTestBucket(t *testing.T, config seqlake.DataLakeConfig) *blob.Bucket {
 	bucket, err := blob.OpenBucket(context.Background(), config.BucketURL)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, bucket.Close()) })
 	return bucket
 }
 
-// objectPath returns the path in the bucket of the object holding key in the store named storeName.
+// objectPath returns the path in the bucket of the object holding key in the store named storeName, whose batches
+// hold one key each, as newTestBucket() configures.
 func objectPath(storeName string, key uint64) string {
-	return storeName + "/" + cdkdatalake.ObjectName(key)
+	return fmt.Sprintf("%s/%020d", storeName, key)
 }
 
 // deleteObject deletes the object holding key in the store named storeName, bypassing the store.
-func deleteObject(t *testing.T, config cdkdatalake.DataLakeConfig, storeName string, key uint64) {
+func deleteObject(t *testing.T, config seqlake.DataLakeConfig, storeName string, key uint64) {
 	bucket := openTestBucket(t, config)
 	require.NoError(t, bucket.Delete(context.Background(), objectPath(storeName, key)))
 }
 
 // writeObject writes value as the object holding key in the store named storeName, bypassing the store.
-func writeObject(t *testing.T, config cdkdatalake.DataLakeConfig, storeName string, key uint64, value []byte) {
+func writeObject(t *testing.T, config seqlake.DataLakeConfig, storeName string, key uint64, value []byte) {
 	bucket := openTestBucket(t, config)
 	require.NoError(t, bucket.WriteAll(context.Background(), objectPath(storeName, key), value, nil))
 }
@@ -105,7 +105,7 @@ func writeObject(t *testing.T, config cdkdatalake.DataLakeConfig, storeName stri
 // requireObjectsExist checks whether the object holding each of keys in the store named storeName exists.
 func requireObjectsExist(
 	t *testing.T,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	storeName string,
 	expected bool,
 	keys ...uint64,
@@ -121,7 +121,7 @@ func requireObjectsExist(
 // requireStoreKeys checks the keys the metadata of the store named storeName records.
 func requireStoreKeys(
 	t *testing.T,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	storeName string,
 	expected utils.Option[KeyRun],
 ) {
@@ -132,13 +132,13 @@ func requireStoreKeys(
 }
 
 // storeValues returns every key of the store named storeName with its value.
-func storeValues(t *testing.T, config cdkdatalake.DataLakeConfig, storeName string) map[uint64][]byte {
+func storeValues(t *testing.T, config seqlake.DataLakeConfig, storeName string) map[uint64][]byte {
 	ctx := context.Background()
-	lake, found, err := cdkdatalake.OpenReadOnlyDataLake(ctx, storeName, config, utils.None[threading.Pool]())
+	lake, found, err := seqlake.OpenDataLakeReader(ctx, storeName, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.True(t, found, storeName)
 	defer func() { require.NoError(t, lake.Close()) }()
-	iterator, err := lake.Iterator(ctx, 0, true, false)
+	iterator, err := lake.Iterator(ctx, 0, true)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, iterator.Close()) }()
 	values := map[uint64][]byte{}
@@ -212,7 +212,7 @@ func writeRoads(t *testing.T, rng utils.Rng, store *blockstore.Store, from types
 // config names, as a node does. It returns the block store, which is closed when the test ends.
 func populateLake(
 	t *testing.T,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	from types.RoadHeight,
 	to types.RoadHeight,
 ) *blockstore.Store {
@@ -241,13 +241,12 @@ func writeLocalRoads(t *testing.T, rng utils.Rng, stateDir string, from types.Ro
 	require.NoError(t, store.Close())
 }
 
-// putAfter waits delay, then puts key into lake and flushes it, and sends the outcome to done.
-func putAfter(lake datalaketypes.DataLake, key uint64, delay time.Duration, done chan<- error) {
+// putAfter waits delay, then puts key into lake and closes it, and sends the outcome to done.
+func putAfter(lake datalaketypes.DataLakeWriter, key uint64, delay time.Duration, done chan<- error) {
 	time.Sleep(delay)
-	ctx := context.Background()
-	if err := lake.Put(ctx, key, testValue(key)); err != nil {
+	if err := lake.Put(context.Background(), key, testValue(key)); err != nil {
 		done <- err
 		return
 	}
-	done <- lake.Flush(ctx)
+	done <- lake.Close()
 }

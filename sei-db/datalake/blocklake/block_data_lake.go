@@ -9,7 +9,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -27,18 +27,18 @@ type BlockDataLake struct {
 	blocksEnabled bool
 
 	// The blocks data lake store. Nil when blocks are not stored.
-	blocks datalaketypes.DataLake
+	blocks datalaketypes.DataLakeWriter
 
 	// Whether AppQCs are stored.
 	appQCsEnabled bool
 
 	// The AppQCs data lake store. Nil when AppQCs are not stored.
-	appQCs datalaketypes.DataLake
+	appQCs datalaketypes.DataLakeWriter
 }
 
 // DefaultBlocksDataLakeConfig returns the default configuration of the blocks data lake store.
-func DefaultBlocksDataLakeConfig() cdkdatalake.DataLakeConfig {
-	config := cdkdatalake.DefaultDataLakeConfig()
+func DefaultBlocksDataLakeConfig() seqlake.DataLakeConfig {
+	config := seqlake.DefaultDataLakeConfig()
 	// About twice the largest Road block consensus allows: up to 100 lanes, each advancing by up to 10 lane blocks
 	// of up to 2,048,000 transaction bytes.
 	config.MaxValueSize = 4 << 30 // 4 GiB
@@ -49,8 +49,8 @@ func DefaultBlocksDataLakeConfig() cdkdatalake.DataLakeConfig {
 // configured bucket. At least one of the two configs must be enabled.
 func NewBlockDataLake(
 	ctx context.Context,
-	blocks cdkdatalake.DataLakeConfig,
-	appQCs cdkdatalake.DataLakeConfig,
+	blocks seqlake.DataLakeConfig,
+	appQCs seqlake.DataLakeConfig,
 	// Compresses and decompresses the records of both stores. Must stay open until Close() returns. When None, each
 	// store runs a single-worker pool of its own.
 	pool utils.Option[threading.Pool],
@@ -60,7 +60,7 @@ func NewBlockDataLake(
 	}
 	lake := &BlockDataLake{}
 	if blocks.Enabled {
-		store, err := cdkdatalake.NewCDKDataLake(ctx, BlocksStoreName, false, blocks, pool)
+		store, err := seqlake.NewDataLakeWriter(ctx, BlocksStoreName, blocks, pool)
 		if err != nil {
 			return nil, fmt.Errorf("open store %q: %w", BlocksStoreName, err)
 		}
@@ -68,7 +68,7 @@ func NewBlockDataLake(
 		lake.blocks = store
 	}
 	if appQCs.Enabled {
-		store, err := cdkdatalake.NewCDKDataLake(ctx, AppQCsStoreName, false, appQCs, pool)
+		store, err := seqlake.NewDataLakeWriter(ctx, AppQCsStoreName, appQCs, pool)
 		if err != nil {
 			return nil, fmt.Errorf("open store %q: %w", AppQCsStoreName, errors.Join(err, lake.Close()))
 		}
@@ -76,41 +76,6 @@ func NewBlockDataLake(
 		lake.appQCs = store
 	}
 	return lake, nil
-}
-
-// RollBackBlockDataLake removes, from each enabled one of the blocks data lake store and the AppQCs data lake store,
-// every road at or above that store's given next road. A store that does not exist is left alone. The stores must not
-// be open, and nextAppQC must not be above nextBlock.
-func RollBackBlockDataLake(
-	ctx context.Context,
-	// The config of the blocks data lake store.
-	blocks cdkdatalake.DataLakeConfig,
-	// The config of the AppQCs data lake store.
-	appQCs cdkdatalake.DataLakeConfig,
-	// The blocks data lake store keeps every road below this one.
-	nextBlock types.RoadHeight,
-	// The AppQCs data lake store keeps every road below this one.
-	nextAppQC types.RoadHeight,
-) error {
-	if nextAppQC > nextBlock {
-		// The block store hands a block to execution only once it is crash durable, so no AppQC can outrun its
-		// block.
-		return fmt.Errorf("AppQCs cannot end above blocks, but the next AppQC is road %d and the next block "+
-			"road %d", nextAppQC, nextBlock)
-	}
-	if blocks.Enabled {
-		err := cdkdatalake.RollBackCDKDataLake(ctx, BlocksStoreName, false, blocks, uint64(nextBlock))
-		if err != nil {
-			return fmt.Errorf("roll store %q back to road %d: %w", BlocksStoreName, nextBlock, err)
-		}
-	}
-	if appQCs.Enabled {
-		err := cdkdatalake.RollBackCDKDataLake(ctx, AppQCsStoreName, false, appQCs, uint64(nextAppQC))
-		if err != nil {
-			return fmt.Errorf("roll store %q back to road %d: %w", AppQCsStoreName, nextAppQC, err)
-		}
-	}
-	return nil
 }
 
 // StoresBlocks reports whether blocks are stored.
@@ -124,8 +89,8 @@ func (l *BlockDataLake) StoresAppQCs() bool {
 }
 
 // WriteBlock writes the record of the block at a road: the bytes the block store holds for it. The road must be the
-// next road of the blocks data lake store, or any road while that store is empty. Every road is ignored while blocks
-// are not stored.
+// next road of the blocks data lake store, a road below its durable watermark, whose record the store compares with
+// the one it holds, or any road while that store is empty. Every road is ignored while blocks are not stored.
 func (l *BlockDataLake) WriteBlock(ctx context.Context, road types.RoadHeight, record []byte) error {
 	if !l.blocksEnabled {
 		return nil
@@ -137,8 +102,8 @@ func (l *BlockDataLake) WriteBlock(ctx context.Context, road types.RoadHeight, r
 }
 
 // WriteAppQC writes the record of the AppQC at a road: the bytes the block store holds for it. The road must be the
-// next road of the AppQCs data lake store, or any road while that store is empty. Every road is ignored while AppQCs
-// are not stored.
+// next road of the AppQCs data lake store, a road below its durable watermark, whose record the store compares with
+// the one it holds, or any road while that store is empty. Every road is ignored while AppQCs are not stored.
 func (l *BlockDataLake) WriteAppQC(ctx context.Context, road types.RoadHeight, record []byte) error {
 	if !l.appQCsEnabled {
 		return nil
@@ -186,26 +151,8 @@ func (l *BlockDataLake) DurableWatermark() types.RoadHeight {
 	return watermark
 }
 
-// Flush makes every accepted write crash durable.
-func (l *BlockDataLake) Flush(ctx context.Context) error {
-	var err error
-	if l.blocksEnabled {
-		if flushErr := l.blocks.Flush(ctx); flushErr != nil {
-			err = errors.Join(err, fmt.Errorf("flush store %q: %w", BlocksStoreName, flushErr))
-		}
-	}
-	if l.appQCsEnabled {
-		if flushErr := l.appQCs.Flush(ctx); flushErr != nil {
-			err = errors.Join(err, fmt.Errorf("flush store %q: %w", AppQCsStoreName, flushErr))
-		}
-	}
-	if err != nil {
-		return fmt.Errorf("flush block data lake: %w", err)
-	}
-	return nil
-}
-
-// Close makes every accepted write crash durable and closes the stores. A later write fails.
+// Close makes every batch each store has completed crash durable, abandons the batches not yet complete, and closes
+// the stores. A later write fails.
 func (l *BlockDataLake) Close() error {
 	var err error
 	if l.blocksEnabled {

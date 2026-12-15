@@ -14,7 +14,7 @@ import (
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 // lane writes one value per block into its own data lake, and prunes blocks that fall out of the retention window.
@@ -24,7 +24,7 @@ type lane struct {
 	name string
 
 	// The lane's data lake.
-	lake datalaketypes.DataLake
+	lake datalaketypes.DataLakeWriter
 
 	// The source of the lane's values.
 	rand *crand.CannedRandom
@@ -35,8 +35,11 @@ type lane struct {
 	// The number of most recent blocks to keep. 0 keeps every block.
 	retainedBlocks uint64
 
-	// The number of blocks beyond retainedBlocks the lane may hold while their deletes are pending.
+	// The number of blocks beyond retainedBlocks and one batch the lane may hold while their deletes are pending.
 	maxDeletionBacklog uint64
+
+	// The number of blocks each object of the lane's data lake holds.
+	batchSize uint64
 
 	// How often the lane reads its data lake's watermarks.
 	pollInterval time.Duration
@@ -81,7 +84,7 @@ func newLane(
 	metrics *LakesimMetrics,
 ) (*lane, error) {
 	name := fmt.Sprintf("lane%d", index)
-	lake, err := cdkdatalake.NewCDKDataLake(ctx, name, false, config.DataLakeConfig(), utils.None[threading.Pool]())
+	lake, err := seqlake.NewDataLakeWriter(ctx, name, config.DataLakeConfig(), utils.None[threading.Pool]())
 	if err != nil {
 		return nil, fmt.Errorf("open data lake of %s: %w", name, err)
 	}
@@ -93,6 +96,7 @@ func newLane(
 		valueSize:          config.Lanes[index].ValueSize,
 		retainedBlocks:     config.RetainedBlocks,
 		maxDeletionBacklog: config.MaxDeletionBacklog,
+		batchSize:          config.BatchSize,
 		pollInterval:       time.Duration(config.WatermarkPollIntervalMs) * time.Millisecond,
 		blocks:             make(chan struct{}),
 		done:               make(chan struct{}),
@@ -179,7 +183,9 @@ func (l *lane) deletionBacklogFull() bool {
 	if l.retainedBlocks == 0 {
 		return false
 	}
-	return l.nextKey-l.deletionWatermark > l.retainedBlocks+l.maxDeletionBacklog
+	// A pruned block stays until every block of its batch is pruned, so the deletion watermark trails the retention
+	// window by up to a batch.
+	return l.nextKey-l.deletionWatermark > l.retainedBlocks+l.batchSize+l.maxDeletionBacklog
 }
 
 // writeBlock puts the block's value, then prunes the block that falls out of the retention window.
@@ -216,14 +222,10 @@ func (l *lane) readWatermarks() {
 	l.metrics.ReportWatermarks(l.attributes, l.nextKey, l.durableWatermark, l.deletionWatermark, l.valueSize)
 }
 
-// shutdown makes every accepted write and delete durable, then closes the data lake.
+// shutdown closes the data lake, which makes every accepted write and delete durable.
 func (l *lane) shutdown() error {
-	var err error
-	if flushErr := l.lake.Flush(context.Background()); flushErr != nil {
-		err = fmt.Errorf("flush: %w", flushErr)
+	if err := l.lake.Close(); err != nil {
+		return fmt.Errorf("close: %w", err)
 	}
-	if closeErr := l.lake.Close(); closeErr != nil {
-		err = errors.Join(err, fmt.Errorf("close: %w", closeErr))
-	}
-	return err
+	return nil
 }

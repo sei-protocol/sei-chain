@@ -12,7 +12,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -24,8 +24,8 @@ type UploadPlan struct {
 	// The directory holding the store's files.
 	Dir string
 
-	// Whether the store allows gaps between its keys.
-	GapsAllowed bool
+	// The batch size the upload writes with: the store's own, or the configured one for a store that has none.
+	BatchSize uint64
 
 	// The keys to upload, ascending.
 	Keys []uint64
@@ -36,30 +36,26 @@ type UploadPlan struct {
 
 // PlanStoreUpload returns what uploading the files in inDir/<storeName>, as DownloadStoreObjects writes them, with
 // keys in [from, to] writes to the store named storeName. A store only grows upward: keys it already holds are
-// skipped, and the plan is refused if it would add a key below the store's highest, or leave a gap in a store that
-// does not allow them.
+// skipped, and the plan is refused if it would add a key below the store's first, or leave a gap.
 func PlanStoreUpload(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	storeName string,
 	inDir string,
 	from uint64,
 	to uint64,
-	// Whether the store allows gaps between its keys. An existing store's setting must match. None takes an
-	// existing store's setting, and creates a new store without gaps.
-	gapsAllowed utils.Option[bool],
 ) (plan UploadPlan, err error) {
 	plan = UploadPlan{
-		StoreName:   storeName,
-		Dir:         filepath.Join(inDir, storeName),
-		GapsAllowed: gapsAllowed.Or(false),
+		StoreName: storeName,
+		Dir:       filepath.Join(inDir, storeName),
+		BatchSize: config.BatchSize,
 	}
 	keys, err := uploadableKeys(plan.Dir, from, to)
 	if err != nil {
 		return UploadPlan{}, err
 	}
 
-	destination, found, err := cdkdatalake.OpenReadOnlyDataLake(
+	destination, found, err := seqlake.OpenDataLakeReader(
 		ctx, storeName, config, utils.None[threading.Pool]())
 	if err != nil {
 		return UploadPlan{}, fmt.Errorf("open store %q: %w", storeName, err)
@@ -69,11 +65,14 @@ func PlanStoreUpload(
 		return plan, requireNoGaps(plan, keys, false, 0)
 	}
 	defer func() { err = errors.Join(err, destination.Close()) }()
-	if given, ok := gapsAllowed.Get(); ok && destination.GapsAllowed() != given {
-		return UploadPlan{}, fmt.Errorf("store %q exists, and its setting for allowing gaps is %t, not %t",
-			storeName, destination.GapsAllowed(), given)
+	history, _, err := seqlake.ReadBatchHistory(ctx, storeName, config)
+	if err != nil {
+		return UploadPlan{}, fmt.Errorf("read the batch history of store %q: %w", storeName, err)
 	}
-	plan.GapsAllowed = destination.GapsAllowed()
+	if batchSize, ok := history.BatchSize(); ok {
+		// An upload leaves the store's batch size as it is.
+		plan.BatchSize = batchSize
+	}
 	first, nonEmpty := destination.GetFirstKey()
 	highest, _ := destination.GetHighestKey()
 	if !nonEmpty {
@@ -84,22 +83,11 @@ func PlanStoreUpload(
 		switch {
 		case key > highest:
 			plan.Keys = append(plan.Keys, key)
-		case !plan.GapsAllowed && key < first:
+		case key < first:
 			return UploadPlan{}, fmt.Errorf(
 				"key %d is below the first key %d of store %q, and a store only grows upward",
 				key, first, storeName)
-		case !plan.GapsAllowed:
-			plan.Skipped++
 		default:
-			held, err := destination.Has(ctx, key)
-			if err != nil {
-				return UploadPlan{}, fmt.Errorf("check key %d of store %q: %w", key, storeName, err)
-			}
-			if !held {
-				return UploadPlan{}, fmt.Errorf(
-					"key %d is below the highest key %d of store %q, and a store only grows upward",
-					key, highest, storeName)
-			}
 			plan.Skipped++
 		}
 	}
@@ -130,8 +118,8 @@ func uploadableKeys(dir string, from uint64, to uint64) ([]uint64, error) {
 	return keys, nil
 }
 
-// requireNoGaps returns an error if plan is for a store without gaps and keys would leave one: if they are not
-// consecutive, or, when the store holds keys, if the first does not follow the store's highest.
+// Returns an error if the provided keys would leave a gap in the plan's store: if they are not consecutive, or, when
+// the store holds keys, if the first of them does not follow the store's highest.
 func requireNoGaps(
 	plan UploadPlan,
 	keys []uint64,
@@ -140,7 +128,7 @@ func requireNoGaps(
 	// The store's highest key. Meaningless unless nonEmpty is true.
 	highest uint64,
 ) error {
-	if plan.GapsAllowed || len(keys) == 0 {
+	if len(keys) == 0 {
 		return nil
 	}
 	if nonEmpty && keys[0] != highest+1 {
@@ -157,16 +145,16 @@ func requireNoGaps(
 	return nil
 }
 
-// UploadStore finishes any interrupted rollback or prune of plan's store, then writes the keys of plan to it, through
-// the store's own writer, which keeps the store's metadata. Nothing else may write the store meanwhile.
+// UploadStore writes the keys of plan to its store, through the store's own writer, which keeps the store's metadata.
+// Every key written is crash durable once it returns. Nothing else may write the store meanwhile.
 func UploadStore(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	plan UploadPlan,
 	progress ProgressReporter,
 ) (err error) {
-	lake, err := cdkdatalake.NewCDKDataLake(
-		ctx, plan.StoreName, plan.GapsAllowed, config, utils.None[threading.Pool]())
+	config.BatchSize = plan.BatchSize
+	lake, err := seqlake.NewDataLakeWriter(ctx, plan.StoreName, config, utils.None[threading.Pool]())
 	if err != nil {
 		return fmt.Errorf("open store %q for writing: %w", plan.StoreName, err)
 	}

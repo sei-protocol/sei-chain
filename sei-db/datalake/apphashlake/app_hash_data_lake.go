@@ -9,7 +9,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -22,51 +22,36 @@ var _ controllertypes.PrunableStore = (*AppHashDataLake)(nil)
 // That data lake store never skips a block. Write() must not run concurrently with itself or Next().
 type AppHashDataLake struct {
 	// The app hashes data lake store.
-	lake datalaketypes.DataLake
+	lake datalaketypes.DataLakeWriter
 
-	// The next block the app hashes data lake store takes. None while that data lake store is empty.
+	// One above the highest block the app hashes data lake store holds. None while that data lake store is empty.
 	next utils.Option[uint64]
 }
 
 // NewAppHashDataLake opens the app hashes data lake store in the configured bucket.
 func NewAppHashDataLake(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	// Compresses and decompresses the store's values. Must stay open until Close() returns. When None, the store
 	// runs a single-worker pool of its own.
 	pool utils.Option[threading.Pool],
 ) (*AppHashDataLake, error) {
-	lake, err := cdkdatalake.NewCDKDataLake(ctx, AppHashesStoreName, false, config, pool)
+	lake, err := seqlake.NewDataLakeWriter(ctx, AppHashesStoreName, config, pool)
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", AppHashesStoreName, err)
 	}
 	next := utils.None[uint64]()
 	if _, ok := lake.GetFirstKey(); ok {
-		// Opening the data lake store makes every write it holds crash durable, so the durable watermark is one
-		// above its highest block.
+		// Every block an opened data lake store holds is crash durable, so the durable watermark is one above
+		// its highest block.
 		next = utils.Some(lake.GetDurableWatermark())
 	}
 	return &AppHashDataLake{lake: lake, next: next}, nil
 }
 
-// RollBackAppHashDataLake deletes the top blocks of the app hashes data lake store in the configured bucket, and
-// leaves a store that does not exist alone. The store must not be open.
-func RollBackAppHashDataLake(
-	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
-	// The app hashes data lake store keeps no block above this one.
-	highestBlockToKeep uint64,
-) error {
-	err := cdkdatalake.RollBackCDKDataLake(ctx, AppHashesStoreName, false, config, highestBlockToKeep+1)
-	if err != nil {
-		return fmt.Errorf("roll back store %q to block %d: %w", AppHashesStoreName, highestBlockToKeep, err)
-	}
-	return nil
-}
-
 // Write writes a block's app hash data as its canonical serialization, which it does not retain. An empty app hashes
-// data lake store takes any block; after that, the block must be Next(). Errors on a record that cannot be
-// serialized.
+// data lake store takes any block; after that, the block must be Next(), or below the durable watermark, in which case
+// the store compares it with the block it holds. Errors on a record that cannot be serialized.
 func (l *AppHashDataLake) Write(ctx context.Context, record *apphash.AppHashData) error {
 	block := record.BlockHeight()
 	serialized, err := record.Serialize()
@@ -76,11 +61,11 @@ func (l *AppHashDataLake) Write(ctx context.Context, record *apphash.AppHashData
 	if err := l.lake.Put(ctx, block, serialized); err != nil {
 		return fmt.Errorf("write block %d to %q: %w", block, AppHashesStoreName, err)
 	}
-	l.next = utils.Some(block + 1)
+	l.next = utils.Some(max(l.next.Or(0), block+1))
 	return nil
 }
 
-// Next returns the next block the app hashes data lake store takes, or None while it holds no block.
+// Next returns one above the highest block the app hashes data lake store holds, or None while it holds no block.
 func (l *AppHashDataLake) Next() utils.Option[uint64] {
 	return l.next
 }
@@ -90,15 +75,8 @@ func (l *AppHashDataLake) DurableWatermark() uint64 {
 	return l.lake.GetDurableWatermark()
 }
 
-// Flush makes every accepted write crash durable.
-func (l *AppHashDataLake) Flush(ctx context.Context) error {
-	if err := l.lake.Flush(ctx); err != nil {
-		return fmt.Errorf("flush store %q: %w", AppHashesStoreName, err)
-	}
-	return nil
-}
-
-// Close makes every accepted write crash durable and closes the app hashes data lake store. A later write fails.
+// Close makes every batch the store has completed crash durable, abandons the batch not yet complete, and closes the
+// app hashes data lake store. A later write fails.
 func (l *AppHashDataLake) Close() error {
 	if err := l.lake.Close(); err != nil {
 		return fmt.Errorf("close store %q: %w", AppHashesStoreName, err)

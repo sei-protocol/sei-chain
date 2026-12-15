@@ -8,7 +8,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/statewal"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -39,7 +39,7 @@ func openTestStateWAL(t *testing.T, from uint64, to uint64) statewal.StateWAL {
 
 // writeStateChanges writes the test mutations of blocks [from, to) to the state changes data lake store in the
 // configured bucket.
-func writeStateChanges(t *testing.T, config cdkdatalake.DataLakeConfig, from uint64, to uint64) {
+func writeStateChanges(t *testing.T, config seqlake.DataLakeConfig, from uint64, to uint64) {
 	t.Helper()
 	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
@@ -51,7 +51,7 @@ func writeStateChanges(t *testing.T, config cdkdatalake.DataLakeConfig, from uin
 
 // openStateChangesStore opens the state changes data lake store in the configured bucket, and closes it when the
 // test finishes.
-func openStateChangesStore(t *testing.T, config cdkdatalake.DataLakeConfig) *statelake.StateChangesDataLake {
+func openStateChangesStore(t *testing.T, config seqlake.DataLakeConfig) *statelake.StateChangesDataLake {
 	t.Helper()
 	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
@@ -59,18 +59,20 @@ func openStateChangesStore(t *testing.T, config cdkdatalake.DataLakeConfig) *sta
 	return lake
 }
 
-// requireStateChanges checks that the configured bucket holds exactly the test mutations of blocks [first, next). The
-// state changes data lake store must not be open.
-func requireStateChanges(t *testing.T, config cdkdatalake.DataLakeConfig, first uint64, next uint64) {
+// requireStateChanges checks that the configured bucket holds exactly the test mutations of blocks [first, next).
+func requireStateChanges(t *testing.T, config seqlake.DataLakeConfig, first uint64, next uint64) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(
-		t.Context(), statelake.StateChangesStoreName, false, config, utils.None[threading.Pool]())
+	lake, found, err := seqlake.OpenDataLakeReader(
+		t.Context(), statelake.StateChangesStoreName, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
+	require.True(t, found)
 	defer func() { require.NoError(t, lake.Close()) }()
 	firstKey, ok := lake.GetFirstKey()
 	require.True(t, ok)
 	require.Equal(t, first, firstKey)
-	require.Equal(t, next, lake.GetDurableWatermark())
+	highest, ok := lake.GetHighestKey()
+	require.True(t, ok)
+	require.Equal(t, next-1, highest)
 	for block := first; block < next; block++ {
 		stored, ok, err := lake.Get(t.Context(), block)
 		require.NoError(t, err)
@@ -82,7 +84,7 @@ func requireStateChanges(t *testing.T, config cdkdatalake.DataLakeConfig, first 
 }
 
 func TestBackfillsAnEmptyStateChangesDataLakeFromTheStateWAL(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	wal := openTestStateWAL(t, 3, 8)
 	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
 	require.NoError(t, err)
@@ -94,7 +96,7 @@ func TestBackfillsAnEmptyStateChangesDataLakeFromTheStateWAL(t *testing.T) {
 }
 
 func TestBackfillResumesAfterTheStateChangesDataLakesHighestBlock(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	writeStateChanges(t, config, 3, 5)
 	wal := openTestStateWAL(t, 3, 8)
 	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
@@ -106,7 +108,7 @@ func TestBackfillResumesAfterTheStateChangesDataLakesHighestBlock(t *testing.T) 
 }
 
 func TestBackfillRefusesAGapBelowTheStateWAL(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	writeStateChanges(t, config, 1, 3)
 	wal := openTestStateWAL(t, 5, 8)
 	lake := openStateChangesStore(t, config)
@@ -118,26 +120,26 @@ func TestBackfillRefusesAGapBelowTheStateWAL(t *testing.T) {
 
 func TestBackfillFromAnEmptyStateWALDoesNothing(t *testing.T) {
 	wal := openTestStateWAL(t, 0, 0)
-	lake := openStateChangesStore(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	lake := openStateChangesStore(t, seqlake.DefaultTestDataLakeConfig(t.TempDir()))
 
 	require.NoError(t, WriteMissingStateChanges(t.Context(), lake, wal))
 	require.False(t, lake.Next().IsPresent())
 }
 
-func TestOpeningTheStateChangesDataLakeRollsItBackToTheLiveStateDB(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+func TestOpeningTheStateChangesDataLakeKeepsTheBlocksAboveTheLiveStateDB(t *testing.T) {
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	writeStateChanges(t, config, 1, 10)
 	wal := openTestStateWAL(t, 1, 6)
 
 	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 5, newTestPool(t))
 	require.NoError(t, err)
-	require.Equal(t, utils.Some(uint64(6)), lake.Next())
+	require.Equal(t, utils.Some(uint64(10)), lake.Next())
 	require.NoError(t, lake.Close())
-	requireStateChanges(t, config, 1, 6)
+	requireStateChanges(t, config, 1, 10)
 }
 
 func TestOpeningTheStateChangesDataLakeBackfillsItFromTheStateWAL(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	writeStateChanges(t, config, 2, 4)
 	wal := openTestStateWAL(t, 2, 9)
 
@@ -149,7 +151,7 @@ func TestOpeningTheStateChangesDataLakeBackfillsItFromTheStateWAL(t *testing.T) 
 }
 
 func TestOpeningTheStateChangesDataLakeRefusesAStoreEndingBelowTheLiveStateDB(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	writeStateChanges(t, config, 1, 4)
 	wal := openTestStateWAL(t, 0, 0)
 
@@ -158,7 +160,7 @@ func TestOpeningTheStateChangesDataLakeRefusesAStoreEndingBelowTheLiveStateDB(t 
 }
 
 func TestOpeningAnEmptyStateChangesDataLakeOverAnEmptyStateWALLeavesItEmpty(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	wal := openTestStateWAL(t, 0, 0)
 
 	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 10, newTestPool(t))

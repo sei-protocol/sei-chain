@@ -9,7 +9,7 @@ import (
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -44,7 +44,7 @@ type blockDBInstall struct {
 // the node's Autobahn persistent state dir: blocks and AppQCs go to its block DB. The node must be stopped.
 func BootstrapLocalStorage(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	// The node's Autobahn persistent state dir.
 	stateDir string,
 	// The first block to write into an empty block DB. None writes from the lowest block every written type
@@ -85,7 +85,7 @@ func BootstrapLocalStorage(
 		return none, none, err
 	}
 	defer func() { err = errors.Join(err, blocks.Close()) }()
-	var appQCs *cdkdatalake.ReadOnlyDataLake
+	var appQCs datalaketypes.DataLakeReader
 	if !skipAppQCs {
 		appQCs, err = openExistingStore(ctx, config, blocklake.AppQCsStoreName)
 		if err != nil {
@@ -129,8 +129,8 @@ func BootstrapLocalStorage(
 func planBlockDBInstall(
 	ctx context.Context,
 	blockDir string,
-	blocks *cdkdatalake.ReadOnlyDataLake,
-	appQCs *cdkdatalake.ReadOnlyDataLake,
+	blocks datalaketypes.DataLakeReader,
+	appQCs datalaketypes.DataLakeReader,
 	store *blockstore.Store,
 	// The first block to write into an empty block DB, or None for the lowest block every written type holds.
 	from utils.Option[uint64],
@@ -204,8 +204,8 @@ func planBlockDBInstall(
 // byte-identical to the data lake's objects for them. AppQCs are not checked when appQCs is nil.
 func requireMatchingEnd(
 	ctx context.Context,
-	blocks *cdkdatalake.ReadOnlyDataLake,
-	appQCs *cdkdatalake.ReadOnlyDataLake,
+	blocks datalaketypes.DataLakeReader,
+	appQCs datalaketypes.DataLakeReader,
 	store *blockstore.Store,
 	status blockstore.SuffixRange,
 ) error {
@@ -240,12 +240,12 @@ func requireMatchingEnd(
 // holds in messages, such as "block".
 func requireSameObject(
 	ctx context.Context,
-	lake *cdkdatalake.ReadOnlyDataLake,
+	lake datalaketypes.DataLakeReader,
 	key uint64,
 	local []byte,
 	kind string,
 ) (err error) {
-	iterator, err := lake.Iterator(ctx, key, false, false)
+	iterator, err := lake.Iterator(ctx, key, false)
 	if err != nil {
 		return fmt.Errorf("iterate the data lake's %ss: %w", kind, err)
 	}
@@ -281,13 +281,13 @@ func roadSpan(first uint64, last uint64) string {
 // block, then its AppProposal and AppQC, as the block DB requires.
 func installBlockDB(
 	ctx context.Context,
-	blocks *cdkdatalake.ReadOnlyDataLake,
-	appQCs *cdkdatalake.ReadOnlyDataLake,
+	blocks datalaketypes.DataLakeReader,
+	appQCs datalaketypes.DataLakeReader,
 	store *blockstore.Store,
 	install blockDBInstall,
 	progress ProgressReporter,
 ) (err error) {
-	blockIterator, err := blocks.Iterator(ctx, install.nextBlock, true, false)
+	blockIterator, err := blocks.Iterator(ctx, install.nextBlock, true)
 	if err != nil {
 		return fmt.Errorf("iterate the blocks: %w", err)
 	}
@@ -295,7 +295,7 @@ func installBlockDB(
 	start := install.nextBlock
 	var appQCIterator datalaketypes.DataLakeIterator
 	if install.writeAppQCs {
-		appQCIterator, err = appQCs.Iterator(ctx, install.nextAppQC, true, false)
+		appQCIterator, err = appQCs.Iterator(ctx, install.nextAppQC, true)
 		if err != nil {
 			return fmt.Errorf("iterate the AppQCs: %w", err)
 		}

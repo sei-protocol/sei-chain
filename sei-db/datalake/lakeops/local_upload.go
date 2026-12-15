@@ -12,7 +12,7 @@ import (
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -67,7 +67,7 @@ func (p LocalUploadPlan) UploadsAnything() bool {
 // block the node holds, leaving a gap the node cannot fill. The node must be stopped.
 func PlanLocalStorageUpload(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	stateDir string,
 ) (plan LocalUploadPlan, err error) {
 	plan.BlockDBPath = dbutils.GetAutobahnBlockDBPath(stateDir)
@@ -96,7 +96,7 @@ func PlanLocalStorageUpload(
 // planLocalStoreUpload returns what uploading the node's keys in [first, next) writes to the store named storeName.
 func planLocalStoreUpload(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	storeName string,
 	first uint64,
 	next uint64,
@@ -125,7 +125,7 @@ func planLocalStoreUpload(
 // must be stopped, and nothing else may write the stores meanwhile.
 func UploadLocalStorage(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	plan LocalUploadPlan,
 	progress ProgressReporter,
 ) (err error) {
@@ -152,7 +152,7 @@ func UploadLocalStorage(
 // reportLocalUploadProgress reports how many of the blocks plan uploads the data lake holds so far.
 func reportLocalUploadProgress(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	plan LocalUploadPlan,
 	progress ProgressReporter,
 ) {
@@ -176,7 +176,7 @@ func reportLocalUploadProgress(
 // uploadMissing uploads every block and AppQC store holds that the data lake lacks, and sends the outcome to done.
 func uploadMissing(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	store *blockstore.Store,
 	done chan<- error,
 ) {

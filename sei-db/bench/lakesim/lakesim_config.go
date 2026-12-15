@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 var _ utils.Config = (*LakesimConfig)(nil)
@@ -28,17 +28,23 @@ type LakesimConfig struct {
 	// The number of most recent blocks each lane keeps. Older blocks are deleted. 0 keeps every block.
 	RetainedBlocks uint64
 
-	// The number of blocks beyond RetainedBlocks a lane may hold while their deletes are pending. A lane that
-	// reaches it stops accepting blocks until deletes catch up. Must cover the blocks produced in one
-	// MetadataWriteIntervalMs, since a lake starts deleting a key only once metadata recording its deletion is
+	// The number of blocks beyond RetainedBlocks and one batch a lane may hold while their deletes are pending. A
+	// lane that reaches it stops accepting blocks until deletes catch up. Must cover the blocks produced in one
+	// MetadataWriteIntervalMs, since a lake starts deleting a batch only once metadata recording its deletion is
 	// durable.
 	MaxDeletionBacklog uint64
 
-	// The maximum number of writes each lane's data lake performs at once.
+	// The number of blocks each object of a lane's data lake holds.
+	BatchSize uint64
+
+	// The number of uncompressed bytes after which a frame of an object of a lane's data lake ends.
+	FrameSize uint64
+
+	// The maximum number of deletes and metadata writes each lane's data lake performs at once.
 	ParallelWrites int
 
-	// The maximum number of accepted writes each lane's data lake holds waiting for one of its ParallelWrites. A
-	// put that finds it full blocks.
+	// The maximum number of accepted values each lane's data lake holds waiting to be written into an object. A put
+	// that finds it full blocks.
 	QueuedWrites int
 
 	// The Go CDK URL of the bucket holding every lane, such as s3://my-bucket?region=us-east-2 or
@@ -101,13 +107,15 @@ type LaneConfig struct {
 
 // DefaultLakesimConfig returns the default lakesim configuration. It names no bucket.
 func DefaultLakesimConfig() *LakesimConfig {
-	lakeDefaults := cdkdatalake.DefaultDataLakeConfig()
+	lakeDefaults := seqlake.DefaultDataLakeConfig()
 	return &LakesimConfig{
 		Lanes:                           []LaneConfig{{ValueSize: 1024 * 1024}},
 		BlocksPerSecond:                 0,
 		MaxBlocks:                       0,
 		RetainedBlocks:                  10_000,
 		MaxDeletionBacklog:              1_000,
+		BatchSize:                       lakeDefaults.BatchSize,
+		FrameSize:                       lakeDefaults.FrameSize,
 		ParallelWrites:                  lakeDefaults.WriterCount,
 		QueuedWrites:                    lakeDefaults.WorkBufferSize,
 		BucketURL:                       "",
@@ -165,9 +173,11 @@ func (c *LakesimConfig) Validate() error {
 }
 
 // DataLakeConfig returns the configuration of each lane's data lake.
-func (c *LakesimConfig) DataLakeConfig() cdkdatalake.DataLakeConfig {
-	config := cdkdatalake.DefaultDataLakeConfig()
+func (c *LakesimConfig) DataLakeConfig() seqlake.DataLakeConfig {
+	config := seqlake.DefaultDataLakeConfig()
 	config.BucketURL = c.BucketURL
+	config.BatchSize = c.BatchSize
+	config.FrameSize = c.FrameSize
 	config.WriterCount = c.ParallelWrites
 	config.WorkBufferSize = c.QueuedWrites
 	config.MetadataWriteInterval = time.Duration(c.MetadataWriteIntervalMs) * time.Millisecond

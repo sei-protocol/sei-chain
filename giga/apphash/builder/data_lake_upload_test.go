@@ -10,7 +10,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -20,7 +20,7 @@ import (
 func openBuilderWithDataLake(
 	t *testing.T,
 	dir string,
-	lakeConfig cdkdatalake.DataLakeConfig,
+	lakeConfig seqlake.DataLakeConfig,
 	highestAppHashToKeep uint64,
 ) (*StandardAppHashBuilder, *datalake.GigaDataLake) {
 	t.Helper()
@@ -41,17 +41,20 @@ func openBuilderWithDataLake(
 }
 
 // requireUploaded checks that the configured bucket holds exactly the serialized app hash data of expected, which
-// holds consecutive blocks. The app hashes data lake store must not be open.
-func requireUploaded(t *testing.T, lakeConfig cdkdatalake.DataLakeConfig, expected []*apphash.AppHashData) {
+// holds consecutive blocks.
+func requireUploaded(t *testing.T, lakeConfig seqlake.DataLakeConfig, expected []*apphash.AppHashData) {
 	t.Helper()
-	store, err := cdkdatalake.NewCDKDataLake(
-		t.Context(), apphashlake.AppHashesStoreName, false, lakeConfig, utils.None[threading.Pool]())
+	store, found, err := seqlake.OpenDataLakeReader(
+		t.Context(), apphashlake.AppHashesStoreName, lakeConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
+	require.True(t, found)
 	defer func() { require.NoError(t, store.Close()) }()
 	first, ok := store.GetFirstKey()
 	require.True(t, ok)
 	require.Equal(t, expected[0].BlockHeight(), first)
-	require.Equal(t, expected[len(expected)-1].BlockHeight()+1, store.GetDurableWatermark())
+	highest, ok := store.GetHighestKey()
+	require.True(t, ok)
+	require.Equal(t, expected[len(expected)-1].BlockHeight(), highest)
 	for _, record := range expected {
 		stored, ok, err := store.Get(t.Context(), record.BlockHeight())
 		require.NoError(t, err)
@@ -63,7 +66,7 @@ func requireUploaded(t *testing.T, lakeConfig cdkdatalake.DataLakeConfig, expect
 // TestUploadsEveryBuiltAppHashToTheDataLake pins that every block the builder builds, during setup and after it,
 // reaches the data lake as its serialized app hash data.
 func TestUploadsEveryBuiltAppHashToTheDataLake(t *testing.T) {
-	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lakeConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	b, lake := openBuilderWithDataLake(t, t.TempDir(), lakeConfig, 0)
 
 	reportBlocks(t, b, 1, 3)
@@ -81,7 +84,7 @@ func TestUploadsEveryBuiltAppHashToTheDataLake(t *testing.T) {
 func TestUploadsTheStoredAppHashesAboveTheSetupHeightOnceRebuilt(t *testing.T) {
 	dir := t.TempDir()
 	buildChain(t, dir, 5)
-	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lakeConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	// Opening the data lake backfills it with blocks 1 and 2 from the vault.
 	b, lake := openBuilderWithDataLake(t, dir, lakeConfig, 2)
 

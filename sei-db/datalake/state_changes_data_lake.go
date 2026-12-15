@@ -7,27 +7,23 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/statewal"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// OpenStateChangesDataLake opens the state changes data lake store with no block above highestBlockToKeep, and
-// backfills it with the blocks the state WAL holds that the store lacks. It errors unless the store is then empty or
-// ends at highestBlockToKeep.
+// OpenStateChangesDataLake opens the state changes data lake store and backfills it with the blocks the state WAL holds
+// that the store lacks. A store ahead of the live state DB keeps its blocks, and compares the node's blocks written
+// again with them. It errors unless the store is then empty or ends at or above highestBlockToKeep.
 func OpenStateChangesDataLake(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	stateWAL statewal.StateWAL,
 	// The block the live state DB stands at.
 	highestBlockToKeep uint64,
 	// Compresses and decompresses the store's blocks. Must stay open until the store closes.
 	compressionPool threading.Pool,
 ) (*statelake.StateChangesDataLake, error) {
-	// A crash or a rollback of the node can leave the store holding blocks the node no longer has.
-	if err := statelake.RollBackStateChangesDataLake(ctx, config, highestBlockToKeep); err != nil {
-		return nil, fmt.Errorf("roll the store back to block %d: %w", highestBlockToKeep, err)
-	}
 	lake, err := statelake.NewStateChangesDataLake(ctx, config, utils.Some(compressionPool))
 	if err != nil {
 		return nil, fmt.Errorf("open the store: %w", err)
@@ -35,7 +31,7 @@ func OpenStateChangesDataLake(
 	if err := WriteMissingStateChanges(ctx, lake, stateWAL); err != nil {
 		return nil, fmt.Errorf("write the state WAL's missing blocks: %w", errors.Join(err, lake.Close()))
 	}
-	if next, ok := lake.Next().Get(); ok && next != highestBlockToKeep+1 {
+	if next, ok := lake.Next().Get(); ok && next <= highestBlockToKeep {
 		// Only an empty state WAL leaves the store below highestBlockToKeep, and then the next block the node
 		// commits is not one the store can take.
 		err := fmt.Errorf("the store %q ends at block %d, but the live state DB stands at block %d",

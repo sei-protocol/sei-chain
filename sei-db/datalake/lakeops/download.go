@@ -8,15 +8,15 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
-// DownloadStoreObjects writes the object of each key of the store named storeName in [from, to], byte for byte, to
+// Writes the value of each key of the store named storeName in the provided inclusive range, decoded, to
 // outDir/<storeName>/<key>, with the key in plain decimal. A file that already exists is skipped, so calling it again
 // after an interruption resumes it. A file appears under its final name only once it is complete.
 func DownloadStoreObjects(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	storeName string,
 	outDir string,
 	from uint64,
@@ -50,17 +50,15 @@ func DownloadStoreObjects(
 	if err != nil {
 		return 0, 0, err
 	}
+	// Every key in the range is a key of the store. A run that stopped leaves a downloaded prefix of the range, so
+	// start after it rather than fetching it again.
 	start := low
-	if !lake.GapsAllowed() {
-		// Every key in the range is a key of the store. A run that stopped leaves a downloaded prefix of the
-		// range, so start after it rather than fetching it again.
-		for start < high && existing[start] {
-			start++
-		}
-		skipped = start - low
+	for start < high && existing[start] {
+		start++
 	}
+	skipped = start - low
 
-	iterator, err := lake.Iterator(ctx, start, true, false)
+	iterator, err := lake.Iterator(ctx, start, true)
 	if err != nil {
 		return 0, 0, fmt.Errorf("iterate store %q: %w", storeName, err)
 	}

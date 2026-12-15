@@ -16,7 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -350,7 +350,7 @@ func TestLookbackWindowOverridesReachTheirStores(t *testing.T) {
 // TestBlockDataLakeWritesTheBlockStore pins the wiring: a manager given a data lake config writes each block its
 // block store writes to the data lake, after the blocks written before it opened, and Close leaves every write durable.
 func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
-	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lakeConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
 		cfg.DataLakeConfig = datalake.DefaultGigaDataLakeConfig()
 		cfg.DataLakeConfig.BlockConfig = lakeConfig
@@ -363,8 +363,7 @@ func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	writeLedgerBlock(t, utils.TestRng(), manager.BlockStore(), 4)
 	require.NoError(t, manager.Close())
 
-	blocks, err := cdkdatalake.NewCDKDataLake(
-		t.Context(), "blocks", false, lakeConfig, utils.None[threading.Pool]())
+	blocks, err := seqlake.NewDataLakeWriter(t.Context(), "blocks", lakeConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, blocks.Close()) }()
 	first, ok := blocks.GetFirstKey()
@@ -372,8 +371,7 @@ func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	require.Equal(t, uint64(1), first)
 	require.Equal(t, uint64(5), blocks.GetDurableWatermark())
 
-	appQCs, err := cdkdatalake.NewCDKDataLake(
-		t.Context(), "app_qcs", false, lakeConfig, utils.None[threading.Pool]())
+	appQCs, err := seqlake.NewDataLakeWriter(t.Context(), "app_qcs", lakeConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, appQCs.Close()) }()
 	_, ok = appQCs.GetFirstKey()
@@ -383,7 +381,7 @@ func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 // TestAnInvalidDataLakeConfigIsRefused pins that the data lake config is validated with the rest.
 func TestAnInvalidDataLakeConfigIsRefused(t *testing.T) {
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
-		lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+		lakeConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 		lakeConfig.BucketURL = ""
 		cfg.DataLakeConfig.BlockConfig = lakeConfig
 	})
@@ -401,7 +399,7 @@ func TestStateChangesDataLakeHoldsEveryCommittedBlock(t *testing.T) {
 	commitBlocks(t, manager, 3)
 	require.NoError(t, manager.Close())
 
-	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lakeConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg.DataLakeConfig.StateChangeConfig = lakeConfig
 	manager, err = NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
@@ -409,8 +407,8 @@ func TestStateChangesDataLakeHoldsEveryCommittedBlock(t *testing.T) {
 	awaitAppHashes(t, manager, 4)
 	require.NoError(t, manager.Close())
 
-	lake, err := cdkdatalake.NewCDKDataLake(
-		t.Context(), statelake.StateChangesStoreName, false, lakeConfig, utils.None[threading.Pool]())
+	lake, err := seqlake.NewDataLakeWriter(
+		t.Context(), statelake.StateChangesStoreName, lakeConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	first, ok := lake.GetFirstKey()
@@ -429,7 +427,7 @@ func TestAppHashDataLakeHoldsEveryAppHash(t *testing.T) {
 	commitBlocks(t, manager, 3)
 	require.NoError(t, manager.Close())
 
-	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lakeConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg.DataLakeConfig.AppHashConfig = lakeConfig
 	manager, err = NewGigaStorageManager(t.Context(), cfg)
 	require.NoError(t, err)
@@ -446,7 +444,7 @@ func TestAppHashDataLakeHoldsEveryAppHash(t *testing.T) {
 // restart with the app hash vault ahead of the recovery target leaves the lake ending at that target, and a block
 // above it is written only once the node executes it again.
 func TestAppHashDataLakeEndsAtTheRecoveryTarget(t *testing.T) {
-	lakeConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lakeConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	cfg := newHome(t, func(cfg *config.GigaStorageConfig) {
 		disableSS(cfg)
 		cfg.DataLakeConfig.AppHashConfig = lakeConfig
@@ -469,21 +467,24 @@ func TestAppHashDataLakeEndsAtTheRecoveryTarget(t *testing.T) {
 }
 
 // requireAppHashDataLake checks that the app hashes data lake store in the configured bucket holds exactly the
-// serialized appHashes, which are of consecutive blocks. The store must not be open.
+// serialized appHashes, which are of consecutive blocks.
 func requireAppHashDataLake(
 	t *testing.T,
-	lakeConfig cdkdatalake.DataLakeConfig,
+	lakeConfig seqlake.DataLakeConfig,
 	appHashes []*apphash.AppHashData,
 ) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(
-		t.Context(), apphashlake.AppHashesStoreName, false, lakeConfig, utils.None[threading.Pool]())
+	lake, found, err := seqlake.OpenDataLakeReader(
+		t.Context(), apphashlake.AppHashesStoreName, lakeConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
+	require.True(t, found)
 	defer func() { require.NoError(t, lake.Close()) }()
 	first, ok := lake.GetFirstKey()
 	require.True(t, ok)
 	require.Equal(t, appHashes[0].BlockHeight(), first)
-	require.Equal(t, appHashes[len(appHashes)-1].BlockHeight()+1, lake.GetDurableWatermark())
+	highest, ok := lake.GetHighestKey()
+	require.True(t, ok)
+	require.Equal(t, appHashes[len(appHashes)-1].BlockHeight(), highest)
 	for _, appHash := range appHashes {
 		want, err := appHash.Serialize()
 		require.NoError(t, err)

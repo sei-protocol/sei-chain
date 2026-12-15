@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 // CheckNoLiveWriter returns an error if any of the stores named storeNames changes over interval, which means
 // something is writing it. A writer that changes nothing during interval goes undetected.
 func CheckNoLiveWriter(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	storeNames []string,
 	interval time.Duration,
 ) error {

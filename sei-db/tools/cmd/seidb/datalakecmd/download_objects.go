@@ -14,7 +14,7 @@ func newDownloadObjectsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "download-objects <bucket> <out-dir>",
 		Short: "Download the objects of every data type to a directory",
-		Long: "Writes the object of every block of every data type, byte for byte, to " +
+		Long: "Writes the value of every block of every data type, decoded, to " +
 			"<out-dir>/<store>/<block>. A file that already exists is skipped, so running the command " +
 			"again resumes it. The directory can be uploaded to a bucket with upload-objects.\n\n" +
 			bucketArgUsage,
@@ -61,7 +61,7 @@ func newDownloadObjectsRawCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "download-objects-raw <bucket> <store> <out-dir>",
 		Short: "Download the objects of one store to a directory",
-		Long: "Writes the object of every key of the store named <store>, byte for byte, to " +
+		Long: "Writes the value of every key of the store named <store>, decoded, to " +
 			"<out-dir>/<store>/<key>. A file that already exists is skipped, so running the command " +
 			"again resumes it. The directory can be uploaded to a bucket with upload-objects-raw.\n\n" +
 			bucketArgUsage,

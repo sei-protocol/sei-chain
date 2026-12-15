@@ -3,10 +3,9 @@ package lakeops
 import (
 	"context"
 	"fmt"
+	"math"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
-
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -15,33 +14,35 @@ type RollbackPlan struct {
 	// The name of the store rolled back.
 	StoreName string
 
-	// Whether the store allows gaps between its keys.
-	GapsAllowed bool
-
 	// The store's lowest and highest key, or None while it holds none.
 	Keys utils.Option[KeyRun]
 
-	// The highest key kept.
+	// The highest key the caller asked to keep.
 	Key uint64
+
+	// The first key the rollback removes: the first key of the batch after Key, or of the batch holding it if Key
+	// is not the last key of its batch. math.MaxUint64 when Key is at or above the highest key.
+	FirstRemoved uint64
 }
 
 // RemovesAnything reports whether the rollback removes any key.
 func (p RollbackPlan) RemovesAnything() bool {
 	keys, ok := p.Keys.Get()
-	return ok && p.Key < keys.Last
+	return ok && p.FirstRemoved <= keys.Last
 }
 
 // EmptiesStore reports whether the rollback removes every key of the store.
 func (p RollbackPlan) EmptiesStore() bool {
 	keys, ok := p.Keys.Get()
-	return ok && p.Key < keys.First
+	return ok && p.FirstRemoved <= keys.First
 }
 
-// PlanStoreRollback returns what rolling the store named storeName back to key removes: key is the highest key kept,
-// and every key above it is removed.
+// Returns what rolling the store named storeName back to the provided key removes: every key from the start of the
+// batch holding the key after it up, or nothing when the provided key is at or above the highest key. That keeps the
+// provided key when it is the last key of its batch, and otherwise removes the keys of its batch too.
 func PlanStoreRollback(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	storeName string,
 	key uint64,
 ) (RollbackPlan, error) {
@@ -52,33 +53,27 @@ func PlanStoreRollback(
 	if !storeRange.Found {
 		return RollbackPlan{}, fmt.Errorf("the bucket holds no store named %q", storeName)
 	}
+	// Keeping the highest key keeps every key.
+	firstRemoved := uint64(math.MaxUint64)
+	if keys, ok := storeRange.Keys.Get(); ok && key < keys.Last {
+		firstRemoved, err = batchStart(ctx, config, storeName, key+1)
+		if err != nil {
+			return RollbackPlan{}, fmt.Errorf("find the batch holding key %d: %w", key+1, err)
+		}
+	}
 	return RollbackPlan{
-		StoreName:   storeName,
-		GapsAllowed: storeRange.GapsAllowed,
-		Keys:        storeRange.Keys,
-		Key:         key,
+		StoreName:    storeName,
+		Keys:         storeRange.Keys,
+		Key:          key,
+		FirstRemoved: firstRemoved,
 	}, nil
 }
 
-// RollBackStore finishes any interrupted rollback of plan's store, then removes every key above plan's key. Nothing
-// else may write the store meanwhile. If interrupted, calling it again or the store's next open finishes the rollback.
-func RollBackStore(ctx context.Context, config cdkdatalake.DataLakeConfig, plan RollbackPlan) error {
-	if !plan.RemovesAnything() {
-		// Opening the store as its writer finishes an interrupted rollback, as when a node opens the store.
-		lake, err := cdkdatalake.NewCDKDataLake(
-			ctx, plan.StoreName, plan.GapsAllowed, config, utils.None[threading.Pool]())
-		if err != nil {
-			return fmt.Errorf("open store %q for writing: %w", plan.StoreName, err)
-		}
-		if err := lake.Close(); err != nil {
-			return fmt.Errorf("close store %q: %w", plan.StoreName, err)
-		}
-		return nil
-	}
-	// The rollback keeps every key strictly below its watermark.
-	watermark := plan.Key + 1
-	err := cdkdatalake.RollBackCDKDataLake(ctx, plan.StoreName, plan.GapsAllowed, config, watermark)
-	if err != nil {
+// RollBackStore removes every key from plan's first removed key up, deleting their objects, and deletes the objects a
+// crash or an interrupted rollback left at or above the store's durable watermark. Nothing else may use the store
+// meanwhile. If interrupted, calling it again or the store's next open finishes deleting.
+func RollBackStore(ctx context.Context, config seqlake.DataLakeConfig, plan RollbackPlan) error {
+	if err := seqlake.RollBackDataLake(ctx, plan.StoreName, config, plan.FirstRemoved); err != nil {
 		return fmt.Errorf("roll back store %q: %w", plan.StoreName, err)
 	}
 	return nil

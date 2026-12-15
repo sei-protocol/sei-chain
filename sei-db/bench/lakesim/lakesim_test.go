@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 // testConfig returns a configuration for a short run against a file bucket in dir.
@@ -22,6 +22,8 @@ func testConfig(dir string) *LakesimConfig {
 	config.BucketURL = (&url.URL{Scheme: "file", Path: filepath.ToSlash(dir)}).String()
 	config.Lanes = []LaneConfig{{ValueSize: 1024}, {ValueSize: 64}, {ValueSize: 0}}
 	config.MaxBlocks = 300
+	config.BatchSize = 10
+	config.FrameSize = 4 << 10
 	config.RetainedBlocks = 50
 	config.MaxDeletionBacklog = 20
 	config.ParallelWrites = 4
@@ -48,8 +50,8 @@ func runLakesim(t *testing.T, config *LakesimConfig) {
 func requireLaneBounds(t *testing.T, config *LakesimConfig, firstKey uint64, nextKey uint64) {
 	ctx := context.Background()
 	for i := range config.Lanes {
-		lake, err := cdkdatalake.NewCDKDataLake(
-			ctx, fmt.Sprintf("lane%d", i), false, config.DataLakeConfig(), utils.None[threading.Pool]())
+		lake, err := seqlake.NewDataLakeWriter(
+			ctx, fmt.Sprintf("lane%d", i), config.DataLakeConfig(), utils.None[threading.Pool]())
 		require.NoError(t, err)
 		require.Equal(t, nextKey, lake.GetDurableWatermark(), "lane %d", i)
 		first, ok := lake.GetFirstKey()

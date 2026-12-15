@@ -1,0 +1,90 @@
+package seqlake
+
+import (
+	"fmt"
+
+	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
+)
+
+// batchDeleter deletes, in key order, the objects of batches every key of which has been pruned, finding them by the
+// names the batch size history gives them. Not thread safe.
+type batchDeleter struct {
+	// Performs the deletes.
+	writer *bucketWriter
+
+	// The first key of the next batch whose delete has not started. Every object below it is deleted or being
+	// deleted.
+	nextKey uint64
+
+	// Deletes submitted and not yet finalized, in key order, each keyed by its batch's first key.
+	inFlight *structures.Deque[*writeResult]
+}
+
+// newBatchDeleter returns a deleter of a store whose objects below deletionWatermark are all deleted.
+func newBatchDeleter(writer *bucketWriter, deletionWatermark uint64) *batchDeleter {
+	return &batchDeleter{
+		writer:   writer,
+		nextKey:  deletionWatermark,
+		inFlight: structures.NewDeque[*writeResult](),
+	}
+}
+
+// SetFirstKey records the first key put into an empty store, below which no object needs deleting.
+func (d *batchDeleter) SetFirstKey(firstKey uint64) {
+	if d.inFlight.IsEmpty() {
+		d.nextKey = max(d.nextKey, firstKey)
+	}
+}
+
+// DeletionWatermark returns the lowest key whose object may still exist.
+func (d *batchDeleter) DeletionWatermark() uint64 {
+	if result, ok := d.inFlight.TryPeekFront(); ok {
+		return result.Key()
+	}
+	return d.nextKey
+}
+
+// Starts up to maxDeletes deletes of the next objects whose every key is below the provided bound, waiting while the
+// writer's queue is full.
+func (d *batchDeleter) DoBackgroundWork(
+	// Names the objects deleted.
+	history batchHistory,
+	// Only objects whose every key is below it are deleted.
+	bound uint64,
+	// The maximum number of deletes to start.
+	maxDeletes int,
+) {
+	for range maxDeletes {
+		batch, ok := history.BatchOf(d.nextKey)
+		if !ok {
+			entries := history.Entries()
+			if len(entries) == 0 || entries[0].start <= d.nextKey {
+				return
+			}
+			// No object exists below the history's first entry.
+			d.nextKey = entries[0].start
+			continue
+		}
+		if batch.Last >= bound {
+			return
+		}
+		d.inFlight.PushBack(d.writer.DeleteObject(batch.ObjectName(), batch.First))
+		d.nextKey = batch.End()
+	}
+}
+
+// FinalizeDeletes records every leading finished delete, stopping at the first still running.
+func (d *batchDeleter) FinalizeDeletes() error {
+	for !d.inFlight.IsEmpty() {
+		result := d.inFlight.PeekFront()
+		err, done := result.Check()
+		if !done {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("delete the batch at key %d: %w", result.Key(), err)
+		}
+		d.inFlight.PopFront()
+	}
+	return nil
+}

@@ -2,7 +2,7 @@ package types
 
 import "context"
 
-// DataLakeIterator visits the keys of a DataLake in key order. It is not safe for concurrent use.
+// DataLakeIterator visits the keys of a data lake store in key order. It is not safe for concurrent use.
 type DataLakeIterator interface {
 	// Next advances to the next key. It returns false once no keys remain.
 	Next(ctx context.Context) (bool, error)

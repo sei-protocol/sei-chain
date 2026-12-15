@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 // newLsKeysRawCmd returns the ls-keys-raw command.
@@ -53,7 +53,7 @@ func runLsKeysRaw(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	storeName := args[1]
-	lake, found, err := cdkdatalake.OpenReadOnlyDataLake(
+	lake, found, err := seqlake.OpenDataLakeReader(
 		cmd.Context(), storeName, config, utils.None[threading.Pool]())
 	if err != nil {
 		return fmt.Errorf("open store %q: %w", storeName, err)
@@ -62,38 +62,37 @@ func runLsKeysRaw(cmd *cobra.Command, args []string) (err error) {
 		return fmt.Errorf("the bucket holds no store named %q", storeName)
 	}
 	defer func() { err = errors.Join(err, lake.Close()) }()
-	startKey := from
-	if descending {
-		startKey = to
-	}
-	iterator, err := lake.Iterator(cmd.Context(), startKey, false, descending)
-	if err != nil {
-		return fmt.Errorf("list keys: %w", err)
-	}
-	defer func() { err = errors.Join(err, iterator.Close()) }()
 
+	// A store's keys run from its first key to its highest without a gap, so listing them reads no object.
+	first, nonEmpty := lake.GetFirstKey()
+	highest, _ := lake.GetHighestKey()
+	low := max(from, first)
+	high := min(to, highest)
 	out := bufio.NewWriter(cmd.OutOrStdout())
 	defer func() { err = errors.Join(err, out.Flush()) }()
-	var listed uint64
-	for {
-		ok, err := iterator.Next(cmd.Context())
-		if err != nil {
-			return fmt.Errorf("list keys: %w", err)
-		}
-		if !ok || iterator.Key() < from || iterator.Key() > to {
-			printf(cmd.ErrOrStderr(), "listing complete\n")
-			return nil
-		}
-		if limited && listed == limit {
-			continueFlag := "--from"
-			if descending {
-				continueFlag = "--to"
-			}
-			printf(cmd.ErrOrStderr(),
-				"more keys follow; continue with %s %d\n", continueFlag, iterator.Key())
-			return nil
-		}
-		printf(out, "%d\n", iterator.Key())
-		listed++
+	if !nonEmpty || low > high {
+		printf(cmd.ErrOrStderr(), "listing complete\n")
+		return nil
 	}
+	count := high - low + 1
+	if limited && limit < count {
+		count = limit
+	}
+	for i := uint64(0); i < count; i++ {
+		key := low + i
+		if descending {
+			key = high - i
+		}
+		printf(out, "%d\n", key)
+	}
+	if count == high-low+1 {
+		printf(cmd.ErrOrStderr(), "listing complete\n")
+		return nil
+	}
+	if descending {
+		printf(cmd.ErrOrStderr(), "more keys follow; continue with --to %d\n", high-count)
+	} else {
+		printf(cmd.ErrOrStderr(), "more keys follow; continue with --from %d\n", low+count)
+	}
+	return nil
 }

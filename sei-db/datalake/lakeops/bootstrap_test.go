@@ -8,7 +8,7 @@ import (
 
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -25,7 +25,7 @@ type bootstrapRequest struct {
 
 // bootstrap calls BootstrapLocalStorage with request.
 func bootstrap(
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	stateDir string,
 	request bootstrapRequest,
 ) (utils.Option[KeyRun], utils.Option[KeyRun], error) {
@@ -36,7 +36,7 @@ func bootstrap(
 // requireBootstrap calls BootstrapLocalStorage with request, and checks it succeeds writing blocks and AppQCs.
 func requireBootstrap(
 	t *testing.T,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	stateDir string,
 	request bootstrapRequest,
 	blocks utils.Option[KeyRun],

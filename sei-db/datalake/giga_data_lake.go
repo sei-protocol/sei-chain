@@ -29,10 +29,10 @@ type GigaDataLake struct {
 	appHashDataLake *apphashlake.AppHashDataLake
 }
 
-// NewGigaDataLake opens the data lake stores the config enables. The blocks and AppQCs stores are rolled back or
-// backfilled to match the block store, which then writes each later record to them; an empty block store counts as
-// being just below the initial height. The app hashes store is rolled back to highestAppHashToKeep and backfilled from
-// the hash vault up to it.
+// NewGigaDataLake opens the data lake stores the config enables. The blocks and AppQCs stores are backfilled from the
+// block store, which then writes each later record to them. The app hashes store is backfilled from the hash vault up
+// to highestAppHashToKeep. A store ahead of its source keeps its records, and compares the records written again with
+// them.
 func NewGigaDataLake(
 	ctx context.Context,
 	config GigaDataLakeConfig,
@@ -41,7 +41,7 @@ func NewGigaDataLake(
 	hashVault vault.HashVault,
 	// The chain's initial height, which is the first block whose app hash is computed.
 	initialHeight types.RoadHeight,
-	// The app hashes store keeps no block above this one, and is backfilled up to it.
+	// The app hashes store is backfilled up to this block.
 	highestAppHashToKeep uint64,
 	// Compresses and decompresses the stores' values. Must stay open until Close() returns. Unused when the config
 	// enables no store.
@@ -58,7 +58,7 @@ func NewGigaDataLake(
 	}
 	if config.BlockConfig.Enabled || config.AppQCConfig.Enabled {
 		// Opened last: once it is open the block store writes to it, so no later failure may close it.
-		blockDataLake, err := openBlockDataLake(ctx, config, blockStore, initialHeight, compressionPool)
+		blockDataLake, err := openBlockDataLake(ctx, config, blockStore, compressionPool)
 		if err != nil {
 			return nil, fmt.Errorf("open the block data lake: %w", errors.Join(err, lake.Close()))
 		}
@@ -68,30 +68,16 @@ func NewGigaDataLake(
 	return lake, nil
 }
 
-// openBlockDataLake opens the enabled blocks and AppQCs data lake stores at the block store's heights, and has the
-// block store write each later block and AppQC to them.
+// openBlockDataLake opens the enabled blocks and AppQCs data lake stores, backfills them from the block store, and has
+// the block store write each later block and AppQC to them. A store ahead of the block store keeps its records, and
+// compares the block store's records written again with them.
 func openBlockDataLake(
 	ctx context.Context,
 	config GigaDataLakeConfig,
 	blockStore *blockstore.Store,
-	// The chain's initial height.
-	initialHeight types.RoadHeight,
 	// Compresses and decompresses the values of the stores. Must stay open until the block data lake closes.
 	compressionPool threading.Pool,
 ) (*blocklake.BlockDataLake, error) {
-	status, stored := blockStore.Status().Get()
-	nextBlock := status.NextBlock
-	nextAppQC := status.NextAppQC
-	if !stored {
-		// The block store is empty only at genesis: any other start bootstraps it through state sync, which
-		// seeds it before the data lake opens. So the node writes the initial height first.
-		nextBlock = initialHeight
-		nextAppQC = initialHeight
-	}
-	err := blocklake.RollBackBlockDataLake(ctx, config.BlockConfig, config.AppQCConfig, nextBlock, nextAppQC)
-	if err != nil {
-		return nil, fmt.Errorf("roll back the block data lake: %w", err)
-	}
 	lake, err := blocklake.NewBlockDataLake(
 		ctx, config.BlockConfig, config.AppQCConfig, utils.Some(compressionPool))
 	if err != nil {

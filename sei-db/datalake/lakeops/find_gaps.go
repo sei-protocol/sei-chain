@@ -6,15 +6,13 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // GapReport is what FindStoreGaps found in one store.
 type GapReport struct {
-	// True if the store allows gaps between its keys, so gaps do not apply to it and it was not checked.
-	GapsAllowed bool
-
 	// The keys checked, or None if no key of the store lay in the range asked for.
 	Checked utils.Option[KeyRun]
 
@@ -31,23 +29,23 @@ type GapReport struct {
 	FirstUnlistedRun uint64
 }
 
-// keyCheck is the outcome of checking that one key's object exists.
+// keyCheck is the outcome of checking that the object holding a run of keys exists.
 type keyCheck struct {
-	// The key checked.
-	key uint64
+	// The keys checked, all held by one object.
+	keys KeyRun
 
-	// True if the key's object exists.
+	// True if the object exists.
 	exists bool
 
 	// The check's failure, if any.
 	err error
 }
 
-// FindStoreGaps checks, without downloading them, that the object of every key of the store named storeName in
-// [from, to] exists in the bucket. A missing object is data loss.
+// Checks, without downloading them, that the objects holding the keys of the store named storeName in the provided
+// inclusive range exist in the bucket, one check per object. A missing object is data loss.
 func FindStoreGaps(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	storeName string,
 	from uint64,
 	to uint64,
@@ -60,9 +58,9 @@ func FindStoreGaps(
 		return GapReport{}, err
 	}
 	defer func() { err = errors.Join(err, lake.Close()) }()
-	if lake.GapsAllowed() {
-		report.GapsAllowed = true
-		return report, nil
+	history, _, err := seqlake.ReadBatchHistory(ctx, storeName, config)
+	if err != nil {
+		return GapReport{}, fmt.Errorf("read the batch history of store %q: %w", storeName, err)
 	}
 	first, nonEmpty := lake.GetFirstKey()
 	highest, _ := lake.GetHighestKey()
@@ -73,46 +71,41 @@ func FindStoreGaps(
 	}
 	report.Checked = utils.Some(KeyRun{First: low, Last: high})
 
-	iterator, err := lake.Iterator(ctx, low, false, false)
-	if err != nil {
-		return GapReport{}, fmt.Errorf("iterate store %q: %w", storeName, err)
-	}
-	defer func() { err = errors.Join(err, iterator.Close()) }()
 	total := high - low + 1
 	var checkedCount uint64
 	var openRun KeyRun
 	runIsOpen := false
-	batch := make([]uint64, 0, config.ReaderCount)
-	for done := false; !done; {
-		batch = batch[:0]
-		for len(batch) < config.ReaderCount {
-			ok, err := iterator.Next(ctx)
-			if err != nil {
-				return GapReport{}, fmt.Errorf("iterate store %q: %w", storeName, err)
+	spans := make([]KeyRun, 0, config.ReaderCount)
+	for next := low; next <= high; {
+		// The next runs of keys, each the part of one batch that lies in the range.
+		spans = spans[:0]
+		for len(spans) < config.ReaderCount && next <= high {
+			_, last, ok := history.BatchOf(next)
+			if !ok {
+				return GapReport{}, fmt.Errorf("no batch of store %q holds key %d", storeName, next)
 			}
-			if !ok || iterator.Key() > high {
-				done = true
-				break
-			}
-			batch = append(batch, iterator.Key())
+			span := KeyRun{First: next, Last: min(last, high)}
+			spans = append(spans, span)
+			next = span.Last + 1
 		}
-		for _, check := range checkKeys(ctx, lake, batch) {
+		for _, check := range checkKeys(ctx, lake, spans) {
 			if check.err != nil {
+				span := keySpan(check.keys.First, check.keys.Last)
 				return GapReport{}, fmt.Errorf(
-					"check key %d of store %q: %w", check.key, storeName, check.err)
+					"check keys %s of store %q: %w", span, storeName, check.err)
 			}
 			switch {
 			case !check.exists && runIsOpen:
-				openRun.Last = check.key
+				openRun.Last = check.keys.Last
 			case !check.exists:
-				openRun = KeyRun{First: check.key, Last: check.key}
+				openRun = check.keys
 				runIsOpen = true
 			case runIsOpen:
 				report.addRun(openRun, maxRuns)
 				runIsOpen = false
 			}
+			checkedCount += check.keys.Last - check.keys.First + 1
 		}
-		checkedCount += uint64(len(batch))
 		progress.ReportProgress(checkedCount, total)
 	}
 	if runIsOpen {
@@ -132,12 +125,13 @@ func (r *GapReport) addRun(run KeyRun, maxRuns uint64) {
 	}
 }
 
-// checkKeys checks, concurrently, that each of keys has an object, and returns the outcomes in the order of keys.
-func checkKeys(ctx context.Context, lake *cdkdatalake.ReadOnlyDataLake, keys []uint64) []keyCheck {
-	checks := make([]keyCheck, len(keys))
+// checkKeys checks, concurrently, that the object holding each of spans exists, and returns the outcomes in the order
+// of spans.
+func checkKeys(ctx context.Context, lake datalaketypes.DataLakeReader, spans []KeyRun) []keyCheck {
+	checks := make([]keyCheck, len(spans))
 	var group sync.WaitGroup
-	for i, key := range keys {
-		checks[i].key = key
+	for i, span := range spans {
+		checks[i].keys = span
 		group.Add(1)
 		go checkKey(ctx, lake, &checks[i], &group)
 	}
@@ -145,8 +139,8 @@ func checkKeys(ctx context.Context, lake *cdkdatalake.ReadOnlyDataLake, keys []u
 	return checks
 }
 
-// checkKey checks that check.key has an object, records the outcome in check, and marks it done in group.
-func checkKey(ctx context.Context, lake *cdkdatalake.ReadOnlyDataLake, check *keyCheck, group *sync.WaitGroup) {
+// checkKey checks that the object holding check.keys exists, records the outcome in check, and marks it done in group.
+func checkKey(ctx context.Context, lake datalaketypes.DataLakeReader, check *keyCheck, group *sync.WaitGroup) {
 	defer group.Done()
-	check.exists, check.err = lake.Has(ctx, check.key)
+	check.exists, check.err = lake.Has(ctx, check.keys.First)
 }

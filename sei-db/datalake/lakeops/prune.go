@@ -8,7 +8,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -20,14 +20,15 @@ type PrunePlan struct {
 	// The name of the store pruned.
 	StoreName string
 
-	// Whether the store allows gaps between its keys.
-	GapsAllowed bool
-
 	// The store's lowest and highest key, or None while it holds none.
 	Keys utils.Option[KeyRun]
 
 	// The lowest key kept.
 	Key uint64
+
+	// The key below which the prune deletes objects: the first key of the batch holding Key, since an object stays
+	// until every key of its batch is pruned.
+	DeletionTarget uint64
 }
 
 // RemovesAnything reports whether the prune removes any key.
@@ -40,7 +41,7 @@ func (p PrunePlan) RemovesAnything() bool {
 // above the store's highest is refused, since a store never prunes its highest key.
 func PlanStorePrune(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	storeName string,
 	key uint64,
 ) (plan PrunePlan, err error) {
@@ -55,25 +56,27 @@ func PlanStorePrune(
 		return PrunePlan{}, fmt.Errorf(
 			"%d is above the highest key %d of store %q, which is never pruned", key, keys.Last, storeName)
 	}
+	deletionTarget, err := batchStart(ctx, config, storeName, key)
+	if err != nil {
+		return PrunePlan{}, err
+	}
 	return PrunePlan{
-		StoreName:   storeName,
-		GapsAllowed: storeRange.GapsAllowed,
-		Keys:        storeRange.Keys,
-		Key:         key,
+		StoreName:      storeName,
+		Keys:           storeRange.Keys,
+		Key:            key,
+		DeletionTarget: deletionTarget,
 	}, nil
 }
 
-// PruneStore finishes any interrupted rollback or prune of plan's store, then removes every key below plan's key, and
-// returns once their objects are deleted. Nothing else may write the store meanwhile. If interrupted, calling it
-// again or the store's next open finishes the deletes.
+// PruneStore removes every key below plan's key, and returns once the objects whose every key is pruned are deleted.
+// Nothing else may write the store meanwhile. If interrupted, calling it again finishes the deletes.
 func PruneStore(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	plan PrunePlan,
 	progress ProgressReporter,
 ) (err error) {
-	lake, err := cdkdatalake.NewCDKDataLake(
-		ctx, plan.StoreName, plan.GapsAllowed, config, utils.None[threading.Pool]())
+	lake, err := seqlake.NewDataLakeWriter(ctx, plan.StoreName, config, utils.None[threading.Pool]())
 	if err != nil {
 		return fmt.Errorf("open store %q for writing: %w", plan.StoreName, err)
 	}
@@ -83,7 +86,7 @@ func PruneStore(
 		}
 	}()
 	if !plan.RemovesAnything() {
-		// Opening the store finished an interrupted rollback, and closing it finishes an interrupted prune.
+		// Closing the store finishes the deletes of an interrupted prune.
 		return nil
 	}
 	keys, _ := plan.Keys.Get()
@@ -97,14 +100,14 @@ func PruneStore(
 	defer ticker.Stop()
 	for {
 		watermark := lake.GetDeletionWatermark()
-		if watermark >= plan.Key {
+		if watermark >= plan.DeletionTarget {
 			return nil
 		}
 		if lake.GetDurableWatermark() == 0 {
 			// The store has stopped; Close() returns why.
 			return nil
 		}
-		progress.ReportProgress(max(watermark, keys.First)-keys.First, plan.Key-keys.First)
+		progress.ReportProgress(max(watermark, keys.First)-keys.First, plan.DeletionTarget-keys.First)
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("wait for the deletes of store %q: %w", plan.StoreName, ctx.Err())

@@ -18,7 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/lakeops"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 // parallelismFlag names the flag setting how many requests a command keeps in flight to the bucket.
@@ -75,7 +75,7 @@ func DataLakeCmd() *cobra.Command {
 // confirmWrite checks that nothing is writing the stores named storeNames, then asks the user on the terminal to
 // approve the plan the command has printed. It returns false if the user declined, and refuses when standard input is
 // not a terminal.
-func confirmWrite(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, storeNames []string) (bool, error) {
+func confirmWrite(cmd *cobra.Command, config seqlake.DataLakeConfig, storeNames []string) (bool, error) {
 	if err := lakeops.CheckNoLiveWriter(cmd.Context(), config, storeNames, liveWriterCheckInterval); err != nil {
 		return false, err
 	}
@@ -100,13 +100,13 @@ func confirmWrite(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, storeNa
 }
 
 // bucketConfig returns the configuration the command opens the bucket named by bucketURL with.
-func bucketConfig(cmd *cobra.Command, bucketURL string) (cdkdatalake.DataLakeConfig, error) {
+func bucketConfig(cmd *cobra.Command, bucketURL string) (seqlake.DataLakeConfig, error) {
 	parallelism, err := cmd.Flags().GetInt(parallelismFlag)
 	if err != nil {
-		return cdkdatalake.DataLakeConfig{}, fmt.Errorf("read --%s: %w", parallelismFlag, err)
+		return seqlake.DataLakeConfig{}, fmt.Errorf("read --%s: %w", parallelismFlag, err)
 	}
 	if parallelism < 1 {
-		return cdkdatalake.DataLakeConfig{}, fmt.Errorf(
+		return seqlake.DataLakeConfig{}, fmt.Errorf(
 			"--%s must be at least 1, got %d", parallelismFlag, parallelism)
 	}
 	// The blocks store's defaults, since one config serves every store and blocks are the largest values.

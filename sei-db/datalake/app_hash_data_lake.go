@@ -9,28 +9,24 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// OpenAppHashDataLake opens the app hashes data lake store with no block above highestBlockToKeep, and backfills it
-// with the app hashes the hash vault holds up to that block that the store lacks. The vault must not be in use by
-// anything else for the duration of the call.
+// OpenAppHashDataLake opens the app hashes data lake store and backfills it with the app hashes the hash vault holds up
+// to highestBlockToKeep that the store lacks. A store ahead of that block keeps its blocks, and compares the node's
+// blocks written again with them. The vault must not be in use by anything else for the duration of the call.
 func OpenAppHashDataLake(
 	ctx context.Context,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	hashVault vault.HashVault,
 	// The first block whose app hash is computed.
 	gigaActivationHeight uint64,
-	// The store keeps no block above this one, and is backfilled up to it.
+	// The store is backfilled up to this block.
 	highestBlockToKeep uint64,
 	// Compresses and decompresses the store's values. Must stay open until the store closes.
 	compressionPool threading.Pool,
 ) (*apphashlake.AppHashDataLake, error) {
-	// A crash or a rollback of the node can leave the store holding blocks the node has yet to execute again.
-	if err := apphashlake.RollBackAppHashDataLake(ctx, config, highestBlockToKeep); err != nil {
-		return nil, fmt.Errorf("roll the store back to block %d: %w", highestBlockToKeep, err)
-	}
 	lake, err := apphashlake.NewAppHashDataLake(ctx, config, utils.Some(compressionPool))
 	if err != nil {
 		return nil, fmt.Errorf("open the store: %w", err)

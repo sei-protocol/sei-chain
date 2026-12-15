@@ -4,7 +4,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/lakeops"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 // newPruneBelowCmd returns the prune-below command.
@@ -14,9 +14,9 @@ func newPruneBelowCmd() *cobra.Command {
 		Short: "Remove every block below <block> from every data type",
 		Long: "Removes every block below <block> from the store of every data type; <block> is the lowest " +
 			"block kept. A block above any store's highest is refused, since a store never prunes its " +
-			"highest key. Nothing else may write the bucket's stores meanwhile. Interrupting is safe: " +
-			"running the command again, or the store's next open, finishes the deletes.\n\n" +
-			bucketArgUsage,
+			"highest key. A batch's object is deleted only once every block of it is pruned. Nothing " +
+			"else may write the bucket's stores meanwhile. Interrupting is safe: running the command " +
+			"again finishes the deletes.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(2),
 		RunE: runPruneBelow,
 	}
@@ -49,9 +49,10 @@ func newPruneBelowRawCmd() *cobra.Command {
 		Use:   "prune-below-raw <bucket> <store> <key>",
 		Short: "Remove every key below <key> from one store",
 		Long: "Removes every key below <key> from the store named <store>; <key> is the lowest key kept. A " +
-			"key above the store's highest is refused, since a store never prunes its highest key. " +
-			"Nothing else may write the store meanwhile. Interrupting is safe: running the command " +
-			"again, or the store's next open, finishes the deletes.\n\n" + bucketArgUsage,
+			"key above the store's highest is refused, since a store never prunes its highest key. A " +
+			"batch's object is deleted only once every key of it is pruned. Nothing else may write the " +
+			"store meanwhile. Interrupting is safe: running the command again finishes the deletes.\n\n" +
+			bucketArgUsage,
 		Args: cobra.ExactArgs(3),
 		RunE: runPruneBelowRaw,
 	}
@@ -75,7 +76,7 @@ func runPruneBelowRaw(cmd *cobra.Command, args []string) error {
 }
 
 // prune prints plans, and once the user approves them, carries them out in order.
-func prune(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeops.PrunePlan) error {
+func prune(cmd *cobra.Command, config seqlake.DataLakeConfig, plans []lakeops.PrunePlan) error {
 	storeNames := make([]string, 0, len(plans))
 	for _, plan := range plans {
 		storeNames = append(storeNames, plan.StoreName)

@@ -2,11 +2,12 @@ package blockstore
 
 import (
 	"testing"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -55,14 +56,15 @@ func TestReadRecordsReturnTheStoredBytes(t *testing.T) {
 // returns for the first road of each batch.
 func requireLakeRecords(
 	t *testing.T,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	name string,
 	batches []batch,
 	read func(types.RoadHeight) (utils.Option[[]byte], error),
 ) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config, utils.None[threading.Pool]())
+	lake, found, err := seqlake.OpenDataLakeReader(t.Context(), name, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
+	require.True(t, found)
 	defer func() { require.NoError(t, lake.Close()) }()
 	firstKey, ok := lake.GetFirstKey()
 	require.True(t, ok)
@@ -82,7 +84,7 @@ func TestWritesEachRecordToTheBlockDataLakeOnceSet(t *testing.T) {
 	batches := generateBatches(committee, keys)
 	writeBatch(t, store, batches[0])
 
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	store.SetBlockDataLake(lake)
@@ -91,7 +93,7 @@ func TestWritesEachRecordToTheBlockDataLakeOnceSet(t *testing.T) {
 	}
 	writeAppData(t, store, rng, keys, batches)
 	next := batches[len(batches)-1].next
-	require.NoError(t, lake.Flush(t.Context()))
+	require.Eventually(t, func() bool { return lake.DurableWatermark() == next }, 5*time.Second, 5*time.Millisecond)
 	require.Equal(t, utils.Some(next), lake.NextBlock())
 	require.Equal(t, utils.Some(next), lake.NextAppQC())
 	require.NoError(t, lake.Close())
@@ -104,7 +106,7 @@ func TestAWriteFailsWhenTheBlockDataLakeFailsIt(t *testing.T) {
 	store := newTestStore(t)
 	committee, keys := buildCommittee()
 	batches := generateBatches(committee, keys)
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
@@ -125,7 +127,7 @@ func TestPruningKeepsRecordsTheBlockDataLakeHasNotMadeDurable(t *testing.T) {
 		writeBatch(t, store, b)
 	}
 	writeAppData(t, store, rng, keys, batches[:3])
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
@@ -136,7 +138,8 @@ func TestPruningKeepsRecordsTheBlockDataLakeHasNotMadeDurable(t *testing.T) {
 
 	writeBatch(t, store, batches[3])
 	writeAppData(t, store, rng, keys, batches[3:])
-	require.NoError(t, lake.Flush(t.Context()))
+	next := batches[3].next
+	require.Eventually(t, func() bool { return lake.DurableWatermark() == next }, 5*time.Second, 5*time.Millisecond)
 	require.NoError(t, store.PruneBefore(batches[3].first))
 	require.Equal(t, batches[3].first, store.First())
 }

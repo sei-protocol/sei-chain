@@ -8,15 +8,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // openTestDataLake opens a block data lake storing blocks and AppQCs in the configured bucket, and closes it when the
 // test finishes.
-func openTestDataLake(t *testing.T, config cdkdatalake.DataLakeConfig) *BlockDataLake {
+func openTestDataLake(t *testing.T, config seqlake.DataLakeConfig) *BlockDataLake {
 	t.Helper()
 	lake, err := NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
@@ -29,16 +28,29 @@ func testRecord(kind string, road types.RoadHeight) []byte {
 	return []byte(fmt.Sprintf("%s %d", kind, road))
 }
 
-// requireStored checks that the data lake store holds exactly the test records of kind for roads [first, next).
-func requireStored(t *testing.T, store datalaketypes.DataLake, kind string, first, next types.RoadHeight) {
+// requireStored checks that the data lake store named storeName holds exactly the test records of kind for roads
+// [first, next).
+func requireStored(
+	t *testing.T,
+	config seqlake.DataLakeConfig,
+	storeName string,
+	kind string,
+	first types.RoadHeight,
+	next types.RoadHeight,
+) {
 	t.Helper()
-	require.NoError(t, store.Flush(t.Context()))
-	firstKey, ok := store.GetFirstKey()
+	reader, found, err := seqlake.OpenDataLakeReader(t.Context(), storeName, config, utils.None[threading.Pool]())
+	require.NoError(t, err)
+	require.True(t, found)
+	defer func() { require.NoError(t, reader.Close()) }()
+	firstKey, ok := reader.GetFirstKey()
 	require.True(t, ok)
 	require.Equal(t, uint64(first), firstKey)
-	require.Equal(t, uint64(next), store.GetDurableWatermark())
+	highest, ok := reader.GetHighestKey()
+	require.True(t, ok)
+	require.Equal(t, uint64(next-1), highest)
 	for road := first; road < next; road++ {
-		got, ok, err := store.Get(t.Context(), uint64(road))
+		got, ok, err := reader.Get(t.Context(), uint64(road))
 		require.NoError(t, err)
 		require.True(t, ok, "road %d", road)
 		require.Equal(t, testRecord(kind, road), got, "road %d", road)
@@ -46,49 +58,59 @@ func requireStored(t *testing.T, store datalaketypes.DataLake, kind string, firs
 }
 
 func TestWritesEachRecordToTheStoreOfItsKind(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
+	lake := openTestDataLake(t, config)
 	for road := types.RoadHeight(3); road < 6; road++ {
 		require.NoError(t, lake.WriteBlock(t.Context(), road, testRecord("block", road)))
 		require.NoError(t, lake.WriteAppQC(t.Context(), road, testRecord("AppQC", road)))
 	}
 
-	requireStored(t, lake.blocks, "block", 3, 6)
-	requireStored(t, lake.appQCs, "AppQC", 3, 6)
-	require.Equal(t, utils.Some(types.RoadHeight(6)), lake.NextBlock())
-	require.Equal(t, utils.Some(types.RoadHeight(6)), lake.NextAppQC())
+	require.NoError(t, lake.Close())
+
+	requireStored(t, config, BlocksStoreName, "block", 3, 6)
+	requireStored(t, config, AppQCsStoreName, "AppQC", 3, 6)
+	reopened := openTestDataLake(t, config)
+	require.Equal(t, utils.Some(types.RoadHeight(6)), reopened.NextBlock())
+	require.Equal(t, utils.Some(types.RoadHeight(6)), reopened.NextAppQC())
 }
 
 func TestAnEmptyDataLakeTakesAnyFirstRoad(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
+	lake := openTestDataLake(t, config)
 	require.False(t, lake.NextBlock().IsPresent())
 
 	require.NoError(t, lake.WriteBlock(t.Context(), 7, testRecord("block", 7)))
-	require.NoError(t, lake.Flush(t.Context()))
-	require.Equal(t, utils.Some(types.RoadHeight(8)), lake.NextBlock())
-	require.False(t, lake.NextAppQC().IsPresent())
+	require.NoError(t, lake.Close())
+	reopened := openTestDataLake(t, config)
+	require.Equal(t, utils.Some(types.RoadHeight(8)), reopened.NextBlock())
+	require.False(t, reopened.NextAppQC().IsPresent())
 }
 
 func TestRefusesARoadItAlreadyHolds(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
+	lake := openTestDataLake(t, config)
 	for road := types.RoadHeight(1); road < 4; road++ {
 		require.NoError(t, lake.WriteBlock(t.Context(), road, testRecord("block", road)))
 	}
 
 	require.Error(t, lake.WriteBlock(t.Context(), 2, []byte("another")))
-	requireStored(t, lake.blocks, "block", 1, 4)
+	require.NoError(t, lake.Close())
+	requireStored(t, config, BlocksStoreName, "block", 1, 4)
 }
 
 func TestRefusesAGap(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
+	lake := openTestDataLake(t, config)
 	require.NoError(t, lake.WriteBlock(t.Context(), 1, testRecord("block", 1)))
 
 	require.Error(t, lake.WriteBlock(t.Context(), 3, testRecord("block", 3)))
-	require.NoError(t, lake.Flush(t.Context()))
-	require.Equal(t, utils.Some(types.RoadHeight(2)), lake.NextBlock())
+	require.NoError(t, lake.Close())
+	require.Equal(t, utils.Some(types.RoadHeight(2)), openTestDataLake(t, config).NextBlock())
 }
 
 func TestDurableWatermarkIsTheLowerOfTheTwoStores(t *testing.T) {
-	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
+	lake := openTestDataLake(t, config)
 	require.Equal(t, types.RoadHeight(0), lake.DurableWatermark())
 	for road := types.RoadHeight(1); road < 6; road++ {
 		require.NoError(t, lake.WriteBlock(t.Context(), road, testRecord("block", road)))
@@ -97,12 +119,12 @@ func TestDurableWatermarkIsTheLowerOfTheTwoStores(t *testing.T) {
 		require.NoError(t, lake.WriteAppQC(t.Context(), road, testRecord("AppQC", road)))
 	}
 
-	require.NoError(t, lake.Flush(t.Context()))
-	require.Equal(t, types.RoadHeight(4), lake.DurableWatermark())
+	require.NoError(t, lake.Close())
+	require.Equal(t, types.RoadHeight(4), openTestDataLake(t, config).DurableWatermark())
 }
 
 func TestResumesAfterTheHighestRoadWhenReopened(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	lake, err := NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	for road := types.RoadHeight(1); road < 4; road++ {
@@ -113,18 +135,19 @@ func TestResumesAfterTheHighestRoadWhenReopened(t *testing.T) {
 	lake = openTestDataLake(t, config)
 	require.Equal(t, utils.Some(types.RoadHeight(4)), lake.NextBlock())
 	require.NoError(t, lake.WriteBlock(t.Context(), 4, testRecord("block", 4)))
-	requireStored(t, lake.blocks, "block", 1, 5)
+	require.NoError(t, lake.Close())
+	requireStored(t, config, BlocksStoreName, "block", 1, 5)
 }
 
 func TestRefusesToStoreNeitherBlocksNorAppQCs(t *testing.T) {
 	_, err := NewBlockDataLake(
-		t.Context(), cdkdatalake.DataLakeConfig{}, cdkdatalake.DataLakeConfig{}, utils.None[threading.Pool]())
+		t.Context(), seqlake.DataLakeConfig{}, seqlake.DataLakeConfig{}, utils.None[threading.Pool]())
 	require.Error(t, err)
 }
 
 func TestStoresOnlyBlocksWhenAppQCsAreOff(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewBlockDataLake(t.Context(), config, cdkdatalake.DataLakeConfig{}, utils.None[threading.Pool]())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
+	lake, err := NewBlockDataLake(t.Context(), config, seqlake.DataLakeConfig{}, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	require.True(t, lake.StoresBlocks())
@@ -134,15 +157,19 @@ func TestStoresOnlyBlocksWhenAppQCsAreOff(t *testing.T) {
 		require.NoError(t, lake.WriteAppQC(t.Context(), road, testRecord("AppQC", road)))
 	}
 
-	requireStored(t, lake.blocks, "block", 1, 4)
-	require.False(t, lake.NextAppQC().IsPresent())
-	require.Equal(t, types.RoadHeight(4), lake.DurableWatermark())
+	require.NoError(t, lake.Close())
+	requireStored(t, config, BlocksStoreName, "block", 1, 4)
 	requireNoStore(t, config, AppQCsStoreName)
+	reopened, err := NewBlockDataLake(t.Context(), config, seqlake.DataLakeConfig{}, utils.None[threading.Pool]())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	require.False(t, reopened.NextAppQC().IsPresent())
+	require.Equal(t, types.RoadHeight(4), reopened.DurableWatermark())
 }
 
 func TestStoresOnlyAppQCsWhenBlocksAreOff(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewBlockDataLake(t.Context(), cdkdatalake.DataLakeConfig{}, config, utils.None[threading.Pool]())
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
+	lake, err := NewBlockDataLake(t.Context(), seqlake.DataLakeConfig{}, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	require.False(t, lake.StoresBlocks())
@@ -152,31 +179,35 @@ func TestStoresOnlyAppQCsWhenBlocksAreOff(t *testing.T) {
 		require.NoError(t, lake.WriteAppQC(t.Context(), road, testRecord("AppQC", road)))
 	}
 
-	requireStored(t, lake.appQCs, "AppQC", 1, 4)
-	require.False(t, lake.NextBlock().IsPresent())
-	require.Equal(t, types.RoadHeight(4), lake.DurableWatermark())
+	require.NoError(t, lake.Close())
+	requireStored(t, config, AppQCsStoreName, "AppQC", 1, 4)
 	requireNoStore(t, config, BlocksStoreName)
+	reopened, err := NewBlockDataLake(t.Context(), seqlake.DataLakeConfig{}, config, utils.None[threading.Pool]())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	require.False(t, reopened.NextBlock().IsPresent())
+	require.Equal(t, types.RoadHeight(4), reopened.DurableWatermark())
 }
 
 func TestStoresBlocksAndAppQCsInTheirOwnBuckets(t *testing.T) {
-	blocksConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	appQCsConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	blocksConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
+	appQCsConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	lake, err := NewBlockDataLake(t.Context(), blocksConfig, appQCsConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	require.NoError(t, lake.WriteBlock(t.Context(), 1, testRecord("block", 1)))
 	require.NoError(t, lake.WriteAppQC(t.Context(), 1, testRecord("AppQC", 1)))
-	require.NoError(t, lake.Flush(t.Context()))
+	require.NoError(t, lake.Close())
 
 	requireNoStore(t, blocksConfig, AppQCsStoreName)
 	requireNoStore(t, appQCsConfig, BlocksStoreName)
-	requireStored(t, lake.blocks, "block", 1, 2)
-	requireStored(t, lake.appQCs, "AppQC", 1, 2)
+	requireStored(t, blocksConfig, BlocksStoreName, "block", 1, 2)
+	requireStored(t, appQCsConfig, AppQCsStoreName, "AppQC", 1, 2)
 }
 
 // writeTestRoads writes the test block and AppQC records of roads [1, next) to a new block data lake in the configured
 // bucket, then closes it.
-func writeTestRoads(t *testing.T, config cdkdatalake.DataLakeConfig, next types.RoadHeight) {
+func writeTestRoads(t *testing.T, config seqlake.DataLakeConfig, next types.RoadHeight) {
 	t.Helper()
 	lake, err := NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
@@ -187,43 +218,26 @@ func writeTestRoads(t *testing.T, config cdkdatalake.DataLakeConfig, next types.
 	require.NoError(t, lake.Close())
 }
 
-func TestRollBackBlockDataLakeCutsEachStoreToItsOwnNextRoad(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	writeTestRoads(t, config, 8)
-
-	require.NoError(t, RollBackBlockDataLake(t.Context(), config, config, 6, 4))
-
-	lake := openTestDataLake(t, config)
-	requireStored(t, lake.blocks, "block", 1, 6)
-	requireStored(t, lake.appQCs, "AppQC", 1, 4)
-}
-
-func TestRollBackBlockDataLakeLeavesADisabledStoreAlone(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	writeTestRoads(t, config, 8)
-	disabled := config
-	disabled.Enabled = false
-
-	require.NoError(t, RollBackBlockDataLake(t.Context(), config, disabled, 3, 3))
+func TestCatchesUpRoadsItHolds(t *testing.T) {
+	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
+	config.BatchSize = 4
+	writeTestRoads(t, config, 10)
 
 	lake := openTestDataLake(t, config)
-	requireStored(t, lake.blocks, "block", 1, 3)
-	requireStored(t, lake.appQCs, "AppQC", 1, 8)
-}
-
-func TestRollBackBlockDataLakeLeavesAMissingStoreAlone(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-
-	require.NoError(t, RollBackBlockDataLake(t.Context(), config, config, 3, 3))
-
-	requireNoStore(t, config, BlocksStoreName)
-	requireNoStore(t, config, AppQCsStoreName)
+	require.Equal(t, utils.Some(types.RoadHeight(10)), lake.NextBlock(), "closing keeps the incomplete batch")
+	for road := types.RoadHeight(5); road < 13; road++ {
+		require.NoError(t, lake.WriteBlock(t.Context(), road, testRecord("block", road)))
+		require.NoError(t, lake.WriteAppQC(t.Context(), road, testRecord("AppQC", road)))
+	}
+	require.NoError(t, lake.Close())
+	requireStored(t, config, BlocksStoreName, "block", 1, 13)
+	requireStored(t, config, AppQCsStoreName, "AppQC", 1, 13)
 }
 
 // requireNoStore checks that the configured bucket holds no data lake store with the given name.
-func requireNoStore(t *testing.T, config cdkdatalake.DataLakeConfig, name string) {
+func requireNoStore(t *testing.T, config seqlake.DataLakeConfig, name string) {
 	t.Helper()
-	_, found, err := cdkdatalake.OpenReadOnlyDataLake(t.Context(), name, config, utils.None[threading.Pool]())
+	_, found, err := seqlake.OpenDataLakeReader(t.Context(), name, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.False(t, found, name)
 }

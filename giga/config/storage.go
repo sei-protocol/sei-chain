@@ -590,6 +590,14 @@ type DataLakeConfig struct {
 	// StateChangesMaxValueBytes is the largest value, in bytes, the state changes data lake store writes or reads.
 	// 0 disables the limit.
 	StateChangesMaxValueBytes uint64 `mapstructure:"state_changes_max_value_bytes"`
+	// BlocksBatchSize is the number of blocks each object of the blocks data lake store holds.
+	BlocksBatchSize uint64 `mapstructure:"blocks_batch_size"`
+	// AppQCsBatchSize is the number of AppQCs each object of the AppQCs data lake store holds.
+	AppQCsBatchSize uint64 `mapstructure:"app_qcs_batch_size"`
+	// StateChangesBatchSize is the number of blocks each object of the state changes data lake store holds.
+	StateChangesBatchSize uint64 `mapstructure:"state_changes_batch_size"`
+	// AppHashesBatchSize is the number of blocks each object of the app hashes data lake store holds.
+	AppHashesBatchSize uint64 `mapstructure:"app_hashes_batch_size"`
 }
 
 // The [giga.data_lake] keys.
@@ -601,17 +609,26 @@ const (
 	FlagDataLakeStoreStateChanges         = "giga.data_lake.store_state_changes"
 	FlagDataLakeStoreAppHashes            = "giga.data_lake.store_app_hashes"
 	FlagDataLakeStateChangesMaxValueBytes = "giga.data_lake.state_changes_max_value_bytes"
+	FlagDataLakeBlocksBatchSize           = "giga.data_lake.blocks_batch_size"
+	FlagDataLakeAppQCsBatchSize           = "giga.data_lake.app_qcs_batch_size"
+	FlagDataLakeStateChangesBatchSize     = "giga.data_lake.state_changes_batch_size"
+	FlagDataLakeAppHashesBatchSize        = "giga.data_lake.app_hashes_batch_size"
 )
 
 // defaultDataLakeConfig returns the [giga.data_lake] defaults.
 func defaultDataLakeConfig() DataLakeConfig {
+	stores := datalake.DefaultGigaDataLakeConfig()
 	return DataLakeConfig{
 		Enabled:                   false,
 		StoreBlocks:               true,
 		StoreAppQCs:               true,
 		StoreStateChanges:         false,
 		StoreAppHashes:            false,
-		StateChangesMaxValueBytes: datalake.DefaultGigaDataLakeConfig().StateChangeConfig.MaxValueSize,
+		StateChangesMaxValueBytes: stores.StateChangeConfig.MaxValueSize,
+		BlocksBatchSize:           stores.BlockConfig.BatchSize,
+		AppQCsBatchSize:           stores.AppQCConfig.BatchSize,
+		StateChangesBatchSize:     stores.StateChangeConfig.BatchSize,
+		AppHashesBatchSize:        stores.AppHashConfig.BatchSize,
 	}
 }
 
@@ -651,6 +668,26 @@ func (c *DataLakeConfig) read(opts AppOptions) error {
 	if v := opts.Get(FlagDataLakeStateChangesMaxValueBytes); v != nil {
 		if c.StateChangesMaxValueBytes, err = cast.ToUint64E(v); err != nil {
 			return fmt.Errorf("%s: %w", FlagDataLakeStateChangesMaxValueBytes, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeBlocksBatchSize); v != nil {
+		if c.BlocksBatchSize, err = cast.ToUint64E(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagDataLakeBlocksBatchSize, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeAppQCsBatchSize); v != nil {
+		if c.AppQCsBatchSize, err = cast.ToUint64E(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagDataLakeAppQCsBatchSize, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeStateChangesBatchSize); v != nil {
+		if c.StateChangesBatchSize, err = cast.ToUint64E(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagDataLakeStateChangesBatchSize, err)
+		}
+	}
+	if v := opts.Get(FlagDataLakeAppHashesBatchSize); v != nil {
+		if c.AppHashesBatchSize, err = cast.ToUint64E(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagDataLakeAppHashesBatchSize, err)
 		}
 	}
 	return nil
@@ -699,10 +736,20 @@ store_app_hashes = {{ .Giga.DataLake.StoreAppHashes }}
 # state_changes_max_value_bytes caps the size, in bytes, of the serialized state changes of one block.
 # The node stops at a block whose state changes exceed it. 0 disables the limit.
 state_changes_max_value_bytes = {{ .Giga.DataLake.StateChangesMaxValueBytes }}
+
+# blocks_batch_size, app_qcs_batch_size, state_changes_batch_size and app_hashes_batch_size set how
+# many records each object of a data lake store holds. A record becomes durable only once its whole
+# object is written, so a larger batch means fewer, larger objects and a longer wait. A change takes
+# effect at the store's first batch after the node starts, and the store records it.
+blocks_batch_size = {{ .Giga.DataLake.BlocksBatchSize }}
+app_qcs_batch_size = {{ .Giga.DataLake.AppQCsBatchSize }}
+state_changes_batch_size = {{ .Giga.DataLake.StateChangesBatchSize }}
+app_hashes_batch_size = {{ .Giga.DataLake.AppHashesBatchSize }}
 `
 
 // GigaDataLakeConfig returns the config of the data lake stores these settings enable.
 func (c DataLakeConfig) GigaDataLakeConfig() datalake.GigaDataLakeConfig {
 	return datalake.NewGigaDataLakeConfig(c.Enabled, c.BucketURL, c.StoreBlocks, c.StoreAppQCs, c.StoreStateChanges,
-		c.StoreAppHashes, c.StateChangesMaxValueBytes)
+		c.StoreAppHashes, c.StateChangesMaxValueBytes, c.BlocksBatchSize, c.AppQCsBatchSize,
+		c.StateChangesBatchSize, c.AppHashesBatchSize)
 }

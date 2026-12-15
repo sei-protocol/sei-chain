@@ -8,20 +8,20 @@ import (
 
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // planLocalUpload runs PlanLocalStorageUpload for stateDir, failing the test on an error.
-func planLocalUpload(t *testing.T, config cdkdatalake.DataLakeConfig, stateDir string) LocalUploadPlan {
+func planLocalUpload(t *testing.T, config seqlake.DataLakeConfig, stateDir string) LocalUploadPlan {
 	plan, err := PlanLocalStorageUpload(context.Background(), config, stateDir)
 	require.NoError(t, err)
 	return plan
 }
 
 // uploadLocal plans and carries out an upload from stateDir, failing the test on an error.
-func uploadLocal(t *testing.T, config cdkdatalake.DataLakeConfig, stateDir string) {
+func uploadLocal(t *testing.T, config seqlake.DataLakeConfig, stateDir string) {
 	plan := planLocalUpload(t, config, stateDir)
 	require.NoError(t, UploadLocalStorage(context.Background(), config, plan, NoProgress{}))
 }

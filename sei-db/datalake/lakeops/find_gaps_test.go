@@ -6,14 +6,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // findGaps runs FindStoreGaps on the store named "store", failing the test on an error.
 func findGaps(
 	t *testing.T,
-	config cdkdatalake.DataLakeConfig,
+	config seqlake.DataLakeConfig,
 	from uint64,
 	to uint64,
 	maxRuns uint64,
@@ -24,9 +24,9 @@ func findGaps(
 }
 
 // newGappedTestStore returns a bucket holding the store "store" with keys 1 to 30, the objects of missing deleted.
-func newGappedTestStore(t *testing.T, missing ...uint64) cdkdatalake.DataLakeConfig {
+func newGappedTestStore(t *testing.T, missing ...uint64) seqlake.DataLakeConfig {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(1, 30)...)
+	writeStore(t, config, "store", keysFrom(1, 30)...)
 	for _, key := range missing {
 		deleteObject(t, config, "store", key)
 	}
@@ -104,14 +104,6 @@ func TestFindStoreGapsIgnoresObjectsAboveTheDurableWatermark(t *testing.T) {
 
 	report := findGaps(t, config, 0, ^uint64(0), 100)
 	require.Equal(t, GapReport{Checked: someKeys(1, 30)}, report)
-}
-
-func TestFindStoreGapsSkipsAStoreThatAllowsGaps(t *testing.T) {
-	config := newTestBucket(t)
-	writeStore(t, config, "store", true, 4, 9, 30)
-
-	report := findGaps(t, config, 0, ^uint64(0), 100)
-	require.Equal(t, GapReport{GapsAllowed: true}, report)
 }
 
 func TestFindStoreGapsOfAMissingStore(t *testing.T) {

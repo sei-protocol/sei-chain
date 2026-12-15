@@ -198,6 +198,10 @@ func TestConfigTemplateRendersDataLake(t *testing.T) {
 	want.DataLake.StoreStateChanges = true
 	want.DataLake.StoreAppHashes = true
 	want.DataLake.StateChangesMaxValueBytes = 0
+	want.DataLake.BlocksBatchSize = 64
+	want.DataLake.AppQCsBatchSize = 32
+	want.DataLake.StateChangesBatchSize = 16
+	want.DataLake.AppHashesBatchSize = 8
 	var rendered bytes.Buffer
 	require.NoError(t, tmpl.Execute(&rendered, struct{ Giga gigaconfig.Config }{want}))
 	v := viper.New()
@@ -266,6 +270,10 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		"giga.data_lake.store_state_changes":           "true",
 		"giga.data_lake.store_app_hashes":              "true",
 		"giga.data_lake.state_changes_max_value_bytes": "1048576",
+		"giga.data_lake.blocks_batch_size":             "256",
+		"giga.data_lake.app_qcs_batch_size":            "512",
+		"giga.data_lake.state_changes_batch_size":      "1024",
+		"giga.data_lake.app_hashes_batch_size":         "2048",
 
 		"giga.storage.block_db_lookback_window":         "200",
 		"giga.storage.receipt_db_lookback_window":       "100",
@@ -348,6 +356,10 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 			StoreStateChanges:         true,
 			StoreAppHashes:            true,
 			StateChangesMaxValueBytes: 1 << 20,
+			BlocksBatchSize:           256,
+			AppQCsBatchSize:           512,
+			StateChangesBatchSize:     1024,
+			AppHashesBatchSize:        2048,
 		},
 	}
 	require.Equal(t, want, cfg)
@@ -459,6 +471,7 @@ func TestReadConfigRejectsUnusableValues(t *testing.T) {
 		"data lake without bucket":     {"giga.data_lake.enabled": "true"},
 		"non-boolean data lake":        {"giga.data_lake.enabled": "maybe"},
 		"non-string data lake bucket":  {"giga.data_lake.bucket_url": []string{"a", "b"}},
+		"non-integer batch size":       {"giga.data_lake.blocks_batch_size": "many"},
 	} {
 		_, err := gigaconfig.ReadConfig(opts)
 		require.Error(t, err, name)

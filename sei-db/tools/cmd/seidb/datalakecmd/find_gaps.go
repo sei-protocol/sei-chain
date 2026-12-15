@@ -65,9 +65,9 @@ func newFindGapsRawCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "find-gaps-raw <bucket> <store>",
 		Short: "Find the keys of one store whose objects are missing",
-		Long: "Checks that the object of every key the metadata of the store named <store> records exists in " +
-			"the bucket, without downloading it. A missing object is data loss, and the command then " +
-			"exits 1. A store that allows gaps is not checked.\n\n" + bucketArgUsage,
+		Long: "Checks that the object holding the keys the metadata of the store named <store> records " +
+			"exists in the bucket, one check per object, without downloading it. A missing object is " +
+			"data loss, and the command then exits 1.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(2),
 		RunE: runFindGapsRaw,
 	}
@@ -104,16 +104,9 @@ func runFindGapsRaw(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// printGapReport prints report, about the store named storeName, to stdout, each line starting with indent, and
-// warns on stderr if the store was not checked.
+// Prints the provided report, about the store named storeName, to stdout, each line starting with the provided indent.
 func printGapReport(cmd *cobra.Command, storeName string, indent string, report lakeops.GapReport) {
 	out := cmd.OutOrStdout()
-	if report.GapsAllowed {
-		printf(cmd.ErrOrStderr(), "warning: store %q allows gaps between its keys, so gaps do not apply to "+
-			"it\n", storeName)
-		printf(out, "%snot checked: the store allows gaps\n", indent)
-		return
-	}
 	checked, ok := report.Checked.Get()
 	if !ok {
 		printf(out, "%sno keys in the range\n", indent)

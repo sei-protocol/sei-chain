@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 // newLsStoresCmd returns the ls-stores command.
@@ -26,7 +26,7 @@ func runLsStores(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	stores, err := cdkdatalake.ListStores(cmd.Context(), config)
+	stores, err := seqlake.ListStores(cmd.Context(), config)
 	if err != nil {
 		return fmt.Errorf("list the stores: %w", err)
 	}

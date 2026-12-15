@@ -64,8 +64,8 @@ func newShowRangeRawCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show-range-raw <bucket> <store>",
 		Short: "Show the first and last key of one store",
-		Long: "Shows the first and last key of the store named <store>, as its metadata records them, and " +
-			"whether it allows gaps between its keys.\n\n" + bucketArgUsage,
+		Long: "Shows the first and last key of the store named <store>, as its metadata records them.\n\n" +
+			bucketArgUsage,
 		Args: cobra.ExactArgs(2),
 		RunE: runShowRangeRaw,
 	}
@@ -86,13 +86,8 @@ func runShowRangeRaw(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("the bucket holds no store named %q", storeName)
 	}
 
-	gapsAllowed := "no"
-	if storeRange.GapsAllowed {
-		gapsAllowed = "yes"
-	}
 	table := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	printf(table, "store\t%s\n", storeName)
-	printf(table, "allows gaps\t%s\n", gapsAllowed)
 	if keys, ok := storeRange.Keys.Get(); ok {
 		printf(table, "first\t%d\n", keys.First)
 		printf(table, "last\t%d\n", keys.Last)

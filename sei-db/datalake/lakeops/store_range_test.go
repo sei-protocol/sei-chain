@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -18,27 +18,18 @@ func TestReadStoreRangeOfAMissingStore(t *testing.T) {
 
 func TestReadStoreRangeOfAStoreWithoutGaps(t *testing.T) {
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(3, 9)...)
+	writeStore(t, config, "store", keysFrom(3, 9)...)
 
 	storeRange, err := ReadStoreRange(context.Background(), config, "store")
 	require.NoError(t, err)
-	require.Equal(t, StoreRange{Found: true, Keys: someKeys(3, 9), GapsAllowed: false}, storeRange)
-}
-
-func TestReadStoreRangeOfAStoreWithGaps(t *testing.T) {
-	config := newTestBucket(t)
-	writeStore(t, config, "store", true, 4, 9, 30)
-
-	storeRange, err := ReadStoreRange(context.Background(), config, "store")
-	require.NoError(t, err)
-	require.Equal(t, StoreRange{Found: true, Keys: someKeys(4, 30), GapsAllowed: true}, storeRange)
+	require.Equal(t, StoreRange{Found: true, Keys: someKeys(3, 9)}, storeRange)
 }
 
 func TestReadStoreRangeOfAnEmptiedStore(t *testing.T) {
 	ctx := context.Background()
 	config := newTestBucket(t)
-	writeStore(t, config, "store", false, keysFrom(3, 9)...)
-	require.NoError(t, cdkdatalake.RollBackCDKDataLake(ctx, "store", false, config, 1))
+	writeStore(t, config, "store", keysFrom(3, 9)...)
+	require.NoError(t, seqlake.RollBackDataLake(ctx, "store", config, 1))
 
 	storeRange, err := ReadStoreRange(ctx, config, "store")
 	require.NoError(t, err)

@@ -10,8 +10,8 @@ import (
 
 func TestDataTypesListBlocksBeforeAppQCs(t *testing.T) {
 	require.Equal(t, []DataType{
-		{Name: BlocksTypeName, StoreName: blocklake.BlocksStoreName, GapsAllowed: false},
-		{Name: AppQCsTypeName, StoreName: blocklake.AppQCsStoreName, GapsAllowed: false},
+		{Name: BlocksTypeName, StoreName: blocklake.BlocksStoreName},
+		{Name: AppQCsTypeName, StoreName: blocklake.AppQCsStoreName},
 	}, DataTypes())
 }
 

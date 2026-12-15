@@ -9,8 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/lakeops"
-	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 )
 
 // newUploadObjectsCmd returns the upload-objects command.
@@ -21,9 +20,8 @@ func newUploadObjectsCmd() *cobra.Command {
 		Long: "Uploads the files <in-dir>/<store>/<block> that download-objects writes, through each store's " +
 			"own writer, so every store keeps its own metadata. A store only grows upward: blocks it " +
 			"already holds are skipped, so running the command again resumes it. Data types upload one " +
-			"at a time, each after the types it depends on. It first finishes any interrupted " +
-			"rollback or prune of each store, even when it uploads nothing. Nothing else may write the " +
-			"bucket's stores meanwhile.\n\n" + bucketArgUsage,
+			"at a time, each after the types it depends on. Each store keeps its own batch size. Nothing " +
+			"else may write the bucket's stores meanwhile.\n\n" + bucketArgUsage,
 		Args: cobra.ExactArgs(2),
 		RunE: runUploadObjects,
 	}
@@ -49,8 +47,7 @@ func runUploadObjects(cmd *cobra.Command, args []string) error {
 			printf(cmd.OutOrStdout(), "%s: no directory in %s, skipped\n", dataType.Name, inDir)
 			continue
 		}
-		plan, err := lakeops.PlanStoreUpload(
-			cmd.Context(), config, dataType.StoreName, inDir, from, to, utils.Some(dataType.GapsAllowed))
+		plan, err := lakeops.PlanStoreUpload(cmd.Context(), config, dataType.StoreName, inDir, from, to)
 		if err != nil {
 			return err
 		}
@@ -70,14 +67,12 @@ func newUploadObjectsRawCmd() *cobra.Command {
 		Long: "Uploads the files <in-dir>/<store>/<key> that download-objects-raw writes to the store named " +
 			"<store>, through the store's own writer, so the store keeps its own metadata. A store only " +
 			"grows upward: keys it already holds are skipped, so running the command again resumes it. " +
-			"It first finishes any interrupted rollback or prune of the store, even when it uploads " +
-			"nothing. Nothing else may write the store meanwhile.\n\n" + bucketArgUsage,
+			"The store keeps its own batch size. Nothing else may write the store meanwhile.\n\n" +
+			bucketArgUsage,
 		Args: cobra.ExactArgs(3),
 		RunE: runUploadObjectsRaw,
 	}
 	addKeyRangeFlags(cmd, "key")
-	cmd.Flags().Bool("allow-gaps", false,
-		"Create the store allowing gaps between its keys. An existing store keeps its own setting.")
 	return cmd
 }
 
@@ -91,15 +86,7 @@ func runUploadObjectsRaw(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	gapsAllowed := utils.None[bool]()
-	if cmd.Flags().Changed("allow-gaps") {
-		allowGaps, err := cmd.Flags().GetBool("allow-gaps")
-		if err != nil {
-			return fmt.Errorf("read --allow-gaps: %w", err)
-		}
-		gapsAllowed = utils.Some(allowGaps)
-	}
-	plan, err := lakeops.PlanStoreUpload(cmd.Context(), config, args[1], args[2], from, to, gapsAllowed)
+	plan, err := lakeops.PlanStoreUpload(cmd.Context(), config, args[1], args[2], from, to)
 	if err != nil {
 		return err
 	}
@@ -107,7 +94,7 @@ func runUploadObjectsRaw(cmd *cobra.Command, args []string) error {
 }
 
 // upload prints plans, and once the user approves them, carries them out in order.
-func upload(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeops.UploadPlan) error {
+func upload(cmd *cobra.Command, config seqlake.DataLakeConfig, plans []lakeops.UploadPlan) error {
 	storeNames := make([]string, 0, len(plans))
 	for _, plan := range plans {
 		storeNames = append(storeNames, plan.StoreName)
@@ -127,7 +114,7 @@ func upload(cmd *cobra.Command, config cdkdatalake.DataLakeConfig, plans []lakeo
 	for _, plan := range plans {
 		progress := newProgressPrinter(cmd.ErrOrStderr(), plan.StoreName+": keys uploaded")
 		if err := lakeops.UploadStore(cmd.Context(), config, plan, progress); err != nil {
-			return err
+			return fmt.Errorf("upload store %q: %w", plan.StoreName, err)
 		}
 		printf(cmd.ErrOrStderr(), "%s: %d uploaded, %d skipped\n", plan.StoreName, len(plan.Keys), plan.Skipped)
 	}
