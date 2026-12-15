@@ -53,12 +53,14 @@ body.
 - Node: `eth_chainId`, `net_version`, `net_peerCount`, which counts the nodes
   this node holds a Giga connection with, `web3_clientVersion`, which returns
   `Sei/<seid version>/<os>-<arch>/<go version>` (the regular RPC reports
-  `Geth/...`), and `eth_syncing`, which returns `false` while the node's head
-  is at most two view timeouts stale, and go-ethereum's `startingBlock`,
-  `currentBlock` and `highestBlock` otherwise. Staleness is the longer of the
-  head block's age by its timestamp and how long the node has served that head.
-  `highestBlock` estimates the chain's head from that staleness at one block per
-  road interval, and is never below the highest finalized block the node holds.
+  `Geth/...`), and `eth_syncing`, which returns `false` while the node is at
+  most two view timeouts behind the chain, and go-ethereum's `startingBlock`,
+  `currentBlock` and `highestBlock` otherwise. The node is as far behind as its
+  head is stale, the longer of the head block's age by its timestamp and how
+  long the node has served that head, or as the finalized blocks it holds but
+  has not executed take to produce at one block per road interval, whichever is
+  longer. `highestBlock` is the highest block the node knows is finalized, so a
+  node cut off from its validators reports its own head there.
 - Tracing: `debug_traceTransaction`, `debug_traceCall`,
   `debug_traceBlockByNumber`, and `debug_traceBlockByHash`, with
   go-ethereum's tracers (see
