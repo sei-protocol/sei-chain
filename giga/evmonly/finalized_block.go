@@ -13,7 +13,6 @@ import (
 type finalizedBlock struct {
 	context  BlockContext
 	txs      []abevm.EvmTx
-	results  []TxResult
 	receipts ethtypes.Receipts
 	gasUsed  uint64
 	changes  StateChangeSet
@@ -28,7 +27,6 @@ func finalizeBlock(block OrderedBlock, result *BlockResult) (finalizedBlock, err
 	finalized := finalizedBlock{
 		context:  block.Context,
 		txs:      make([]abevm.EvmTx, 0, len(block.Txs)),
-		results:  make([]TxResult, 0, len(block.Txs)),
 		receipts: make(ethtypes.Receipts, 0, len(block.Txs)),
 		gasUsed:  result.GasUsed,
 		changes:  result.ChangeSet,
@@ -52,10 +50,7 @@ func finalizeBlock(block OrderedBlock, result *BlockResult) (finalizedBlock, err
 			receipt.Logs[j] = &log
 			logIndex++
 		}
-		txResult := result.Txs[i]
-		txResult.Logs = receipt.Logs
 		finalized.txs = append(finalized.txs, tx)
-		finalized.results = append(finalized.results, txResult)
 		finalized.receipts = append(finalized.receipts, &receipt)
 	}
 	return finalized, nil

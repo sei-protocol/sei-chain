@@ -24,13 +24,15 @@ const evmOnlyChainID = 713700
 // evmOnlySkips maps a fixture directory, or one fixture file, to the reason the EVM-only chain
 // does not run it.
 var evmOnlySkips = map[string]string{
-	"debug_traceStateAccess": "EVM-only does not serve this Sei-specific debug method (CON-466)",
-	"echo_echo":              "the echo namespace is not ported to EVM-only (CON-454)",
-	"eth_accounts":           "EVM-only holds no server-side keys (CON-454)",
-	"eth_coinbase":           "EVM-only has no fee-collector module account (CON-454)",
-	"sei_getCosmosTx":        "EVM-only has no Cosmos transactions (CON-454)",
-	"sei_legacy_deprecation": "EVM-only serves no legacy sei_* methods to deprecate (CON-454)",
-	"txpool_content":         "EVM-only keeps no local mempool to list (CON-454)",
+	"debug_traceStateAccess":        "EVM-only does not serve this Sei-specific debug method (CON-466)",
+	"echo_echo":                     "the echo namespace is not ported to EVM-only (CON-454)",
+	"eth_accounts":                  "EVM-only holds no server-side keys (CON-454)",
+	"eth_coinbase":                  "EVM-only has no fee-collector module account (CON-454)",
+	"eth_getTransactionErrorByHash": "only V2 serves this transaction error method",
+	"eth_getVMError":                "only V2 serves this transaction error method",
+	"sei_getCosmosTx":               "EVM-only has no Cosmos transactions (CON-454)",
+	"sei_legacy_deprecation":        "EVM-only serves no legacy sei_* methods to deprecate (CON-454)",
+	"txpool_content":                "EVM-only keeps no local mempool to list (CON-454)",
 	// The blockHash names a block from another chain: v2 returns [] for it, EVM-only returns
 	// go-ethereum's "unknown block" error (CON-604).
 	"eth_getLogs/filter-with-blockHash.io":            "the blockHash names a block this chain does not have (CON-604)",
