@@ -120,7 +120,7 @@ func (h *LaneBlockHeader) Verify(c *Committee) error {
 		return fmt.Errorf("chain_id: %w", err)
 	}
 	if !c.HasLane(h.lane) {
-		return fmt.Errorf("%q is not a lane", h.lane)
+		return fmt.Errorf("%q: %w", h.lane, ErrNotALane)
 	}
 	return nil
 }

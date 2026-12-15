@@ -333,10 +333,12 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 	if err != nil {
 		return err
 	}
-	if !epoch.Committee().HasLane(lane) {
-		return nil
-	}
 	if err := p.Msg().Verify(epoch); err != nil {
+		// A lane missing from the current committee closed after its producer made the block, so the
+		// block is dropped. An error here ends the whole connection to the producer.
+		if errors.Is(err, types.ErrNotALane) {
+			return nil
+		}
 		return fmt.Errorf("Verify(): %w", err)
 	}
 	if err := p.VerifySig(); err != nil {
