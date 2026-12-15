@@ -195,14 +195,25 @@ func (p stakingPrecompile) BeginBlock(block precompiles.BlockContext, state prec
 }
 
 // startAtUpgrade writes genesis at the start of block, which applies
-// stakingStartUpgrade, unless staking already has params.
+// stakingStartUpgrade, unless staking already has params. It leaves out each
+// validator whose operator holds less than its self-delegation.
 func (p stakingPrecompile) startAtUpgrade(block precompiles.BlockContext, state precompiles.State) error {
 	// A chain that began with staking wrote its genesis at its first block, and
 	// writing it again would fail the block.
 	if staking.HasParams(state) {
 		return nil
 	}
-	return p.WriteGenesis(block, state, p.genesis)
+	return p.WriteGenesis(block, state, fundedGenesis(state, p.genesis))
+}
+
+// fundedGenesis returns g without the validators whose operator holds less
+// than its self-delegation in state.
+func fundedGenesis(state precompiles.State, g staking.Genesis) staking.Genesis {
+	// Operators' balances move between configuration and the upgrade.
+	g.Validators = slices.DeleteFunc(slices.Clone(g.Validators), func(v staking.GenesisValidator) bool {
+		return state.GetBalance(v.Operator).Cmp(v.SelfDelegation) < 0
+	})
+	return g
 }
 
 // paramsPrecompile is the params precompile, refusing calls until the first

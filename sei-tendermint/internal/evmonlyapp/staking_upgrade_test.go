@@ -1,6 +1,7 @@
 package evmonlyapp
 
 import (
+	"crypto/ecdsa"
 	"errors"
 	"math/big"
 	"slices"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/app/upgradenames"
@@ -90,13 +93,15 @@ func appliedAt(t *testing.T, app abevm.Application, name string) uint64 {
 
 // haltAtStakingStart runs node's chain from its first block to a halt at
 // block 8, where an expedited proposal schedules stakingStartUpgrade, as a
-// binary without its handler halts. Block 8 is in epoch 2, which block 9 closes.
-func haltAtStakingStart(t *testing.T, node upgradeTestNode) {
+// binary without its handler halts. txs land in the first block after the
+// proposal passes. Block 8 is in epoch 2, which block 9 closes.
+func haltAtStakingStart(t *testing.T, node upgradeTestNode, txs ...abevm.RawTx) {
 	t.Helper()
 	require.NoError(t, node.app.InitChain(evmOnlyTestInitChain()))
 	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 1))
 	next := passUpgrade(t, node.app, 2, upgrade.Plan{Name: stakingStartUpgrade, Height: 8})
-	runEVMOnlyTestBlocks(t, node.app, next, 7)
+	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, next, txs...))
+	runEVMOnlyTestBlocks(t, node.app, next+1, 7)
 	_, err := node.app.FinalizeBlock(t.Context(), evmOnlyTestBlock(node.app, 8))
 	var needed *upgrade.NeededError
 	require.True(t, errors.As(err, &needed), "the binary without the handler halts on the plan: %v", err)
@@ -161,17 +166,64 @@ func TestStakingStartUpgradeLeavesStakingThatBeganAtGenesisAsItIs(t *testing.T) 
 	require.Equal(t, before, after, "and takes no second self-delegation")
 }
 
-func TestStakingStartUpgradeFailsTheBlockWhenAnOperatorCannotPayItsSelfDelegation(t *testing.T) {
-	operator := common.HexToAddress("0xc2")
+// signedSendTx returns a raw transaction from key, at nonce 0, sending value to to.
+func signedSendTx(t *testing.T, key *ecdsa.PrivateKey, to common.Address, value *big.Int) []byte {
+	t.Helper()
+	tx := ethtypes.NewTx(&ethtypes.LegacyTx{GasPrice: big.NewInt(evmOnlyMinGasPrice), Gas: 21_000, To: &to, Value: value})
+	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evmOnlyTestChainID)), key)
+	require.NoError(t, err)
+	raw, err := signed.MarshalBinary()
+	require.NoError(t, err)
+	return raw
+}
+
+func TestStakingStartUpgradeLeavesOutAValidatorWhoseOperatorCannotPayItsSelfDelegation(t *testing.T) {
+	configuredKey := autobahnKey(ed25519.TestSecretKey([]byte("configured")).Public())
+	paying := common.HexToAddress("0xc2")
+	spenderKey := utils.OrPanic1(crypto.ToECDSA(crypto.Keccak256([]byte("staking-start-spender"))))
+	spender := crypto.PubkeyToAddress(spenderKey.PublicKey)
+	genesis := stakingStartTestGenesis(paying)
+	genesis.Validators = append(genesis.Validators, testGenesisValidator(spender, ed25519.TestSecretKey([]byte("spender")).Public(), 10))
 	home := t.TempDir()
-	old := openStakingStartTestNode(t, home, nil, utils.None[staking.Genesis]())
+	old := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.None[staking.Genesis](), paying, spender)
+	// Leaves the spender 1 SEI, short of its 10 SEI self-delegation.
+	haltAtStakingStart(t, old, signedSendTx(t, spenderKey, common.HexToAddress("0xd0"), new(big.Int).Sub(evmOnlyTestBalance, testSei(1))))
+	old.close(t)
+
+	node := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.Some(genesis), paying, spender)
+	t.Cleanup(func() { node.close(t) })
+	before := node.app.EvmBalance(spender)
+	require.True(t, before.ToBig().Cmp(testSei(10)) < 0, "the operator spent its balance before the upgrade")
+	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 8))
+	require.Equal(t, uint64(8), appliedAt(t, node.app, stakingStartUpgrade))
+	validator, err := stakingValidator(t, node.app, paying)
+	require.NoError(t, err, "the upgrade starts staking with the operator that can pay")
+	require.Equal(t, testSei(10), validator.Tokens)
+	_, err = stakingValidator(t, node.app, spender)
+	require.Error(t, err, "and leaves out the one that cannot")
+	after := node.app.EvmBalance(spender)
+	require.Equal(t, before, after, "taking nothing from it")
+
+	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 9))
+	require.Equal(t, map[types.PublicKey]uint64{autobahnKey(stakingStartTestKey): 10}, committeeWeights(t, node.app, 4))
+}
+
+func TestStakingStartUpgradeKeepsTheConfiguredCommitteeWhenNoOperatorCanPay(t *testing.T) {
+	configuredKey := autobahnKey(ed25519.TestSecretKey([]byte("configured")).Public())
+	configured := map[types.PublicKey]uint64{configuredKey: 1}
+	operator := common.HexToAddress("0xc3")
+	home := t.TempDir()
+	old := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.None[staking.Genesis]())
 	haltAtStakingStart(t, old)
 	old.close(t)
 
-	node := openStakingStartTestNode(t, home, nil, utils.Some(stakingStartTestGenesis(operator)))
+	node := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.Some(stakingStartTestGenesis(operator)))
 	t.Cleanup(func() { node.close(t) })
-	_, err := node.app.FinalizeBlock(t.Context(), evmOnlyTestBlock(node.app, 8))
-	require.Error(t, err)
-	require.Contains(t, err.Error(), `upgrade "g3" handler`)
-	require.Contains(t, err.Error(), operator.Hex())
+	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 8))
+	require.Equal(t, uint64(8), appliedAt(t, node.app, stakingStartUpgrade))
+	_, err := stakingValidator(t, node.app, operator)
+	require.Error(t, err, "the upgrade bonds no validator")
+
+	runEVMOnlyTestBlocks(t, node.app, 9, 12)
+	require.Equal(t, configured, committeeWeights(t, node.app, 5), "and the configured committee carries on")
 }
