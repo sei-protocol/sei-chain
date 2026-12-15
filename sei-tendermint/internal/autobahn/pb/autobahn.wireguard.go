@@ -4,11 +4,16 @@ package pb
 import (
 	runtime "github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils/runtime"
 	utils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	pb "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb"
 	reflect "reflect"
 )
 
 func (*Timestamp) MaxSize() int {
 	return 22
+}
+
+func (*NodePublicKey) MaxSize() int {
+	return 34
 }
 
 func (*PublicKey) MaxSize() int {
@@ -52,35 +57,35 @@ func (*View) MaxSize() int {
 }
 
 func (*RoadBlockHeader) MaxSize() int {
-	return 10746
+	return 10780
 }
 
 func (*Proposal) MaxSize() int {
-	return 10760
+	return 10794
 }
 
 func (*PrepareVote) MaxSize() int {
-	return 10760
+	return 10794
 }
 
 func (*CommitVote) MaxSize() int {
-	return 10760
+	return 10794
 }
 
 func (*FullProposal) MaxSize() int {
-	return 1112802
+	return 1112870
 }
 
 func (*PrepareQC) MaxSize() int {
-	return 21163
+	return 21197
 }
 
 func (*CommitQC) MaxSize() int {
-	return 21163
+	return 21197
 }
 
 func (*FullCommitQC) MaxSize() int {
-	return 152167
+	return 283201
 }
 
 func (*TimeoutVote) MaxSize() int {
@@ -88,11 +93,11 @@ func (*TimeoutVote) MaxSize() int {
 }
 
 func (*TimeoutQC) MaxSize() int {
-	return 36667
+	return 36701
 }
 
 func (*FullTimeoutVote) MaxSize() int {
-	return 21322
+	return 21356
 }
 
 func (*AppQC) MaxSize() int {
@@ -108,15 +113,15 @@ func (*Msg) MaxSize() int {
 }
 
 func (*SignedProposal) MaxSize() int {
-	return 10867
+	return 10901
 }
 
 func (*SignedPrepareVote) MaxSize() int {
-	return 10867
+	return 10901
 }
 
 func (*SignedCommitVote) MaxSize() int {
-	return 10867
+	return 10901
 }
 
 func (*SignedTimeoutVote) MaxSize() int {
@@ -140,7 +145,7 @@ func (*SignedAppProposal) MaxSize() int {
 }
 
 func (*ConsensusMsg) MaxSize() int {
-	return 1112806
+	return 1112874
 }
 
 func (*Committee) MaxSize() int {
@@ -148,11 +153,15 @@ func (*Committee) MaxSize() int {
 }
 
 func (*Epoch) MaxSize() int {
-	return 6236
+	return 6326
+}
+
+func (*EpochParams) MaxSize() int {
+	return 88
 }
 
 func (*StateSyncProof) MaxSize() int {
-	return 2056347891
+	return 4112663925
 }
 
 func (*EpochMember) MaxSize() int {
@@ -169,6 +178,18 @@ func (*Challenge) MaxSize() int {
 
 func (*SignedChallenge) MaxSize() int {
 	return 142
+}
+
+func (*ValidatorAddr) MaxSize() int {
+	return 306
+}
+
+func (*ValidatorAddrAnnouncement) MaxSize() int {
+	return 320
+}
+
+func (*SignedValidatorAddrAnnouncement) MaxSize() int {
+	return 427
 }
 
 func init() {
@@ -210,6 +231,11 @@ func init() {
 		1: {MaxCount: 1},
 		2: {MaxCount: 1},
 		3: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.NodePublicKey.
+	runtime.MustRegister[*NodePublicKey](runtime.Schema{
+		1: {MaxCount: 1, MaxSize: 32},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.PublicKey.
@@ -284,6 +310,7 @@ func init() {
 		5: {MaxCount: 1},
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Timestamp]())},
 		2: {MaxCount: 100, Nested: utils.Some(reflect.TypeFor[*LaneRange]())},
+		6: {MaxCount: 1, MaxSize: 32},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.Proposal.
@@ -327,7 +354,7 @@ func init() {
 	// Register the wireguard.Schema generated for autobahn.FullCommitQC.
 	runtime.MustRegister[*FullCommitQC](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*CommitQC]())},
-		3: {MaxCount: 1000, Nested: utils.Some(reflect.TypeFor[*LaneBlockHeader]())},
+		3: {MaxCount: 2000, Nested: utils.Some(reflect.TypeFor[*LaneBlockHeader]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.TimeoutVote.
@@ -381,6 +408,7 @@ func init() {
 		6:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*TimeoutVote]())},
 		7:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppProposal]())},
 		13: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Challenge]())},
+		14: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddrAnnouncement]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.SignedProposal.
@@ -451,12 +479,25 @@ func init() {
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Committee]())},
 		3: {MaxCount: 1},
 		4: {MaxCount: 1},
+		5: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*EpochParams]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.EpochParams.
+	runtime.MustRegister[*EpochParams](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1},
+		3: {MaxCount: 1},
+		4: {MaxCount: 1},
+		5: {MaxCount: 1},
+		6: {MaxCount: 1},
+		7: {MaxCount: 1},
+		8: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.StateSyncProof.
 	runtime.MustRegister[*StateSyncProof](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*FullCommitQC]())},
-		4: {MaxCount: 1000, Nested: utils.Some(reflect.TypeFor[*LaneBlock]())},
+		4: {MaxCount: 2000, Nested: utils.Some(reflect.TypeFor[*LaneBlock]())},
 		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppQC]())},
 		5: {MaxCount: 1, MaxSize: 256},
 	})
@@ -487,6 +528,24 @@ func init() {
 	// Register the wireguard.Schema generated for autobahn.SignedChallenge.
 	runtime.MustRegister[*SignedChallenge](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Challenge]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.ValidatorAddr.
+	runtime.MustRegister[*ValidatorAddr](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*NodePublicKey]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.HostPort]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.ValidatorAddrAnnouncement.
+	runtime.MustRegister[*ValidatorAddrAnnouncement](runtime.Schema{
+		1: {MaxCount: 1},
+		4: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddr]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.SignedValidatorAddrAnnouncement.
+	runtime.MustRegister[*SignedValidatorAddrAnnouncement](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddrAnnouncement]())},
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
 	})
 

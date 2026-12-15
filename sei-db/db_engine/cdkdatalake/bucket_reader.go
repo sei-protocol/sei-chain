@@ -18,6 +18,9 @@ type bucketReader struct {
 	// The store's configuration.
 	config DataLakeConfig
 
+	// Deserializes the values of reads that return whole values.
+	codec *dataObjectCodec
+
 	// Hands reads to idle reader goroutines. Each is a *getRead, *streamRead, *hasRead, *metadataRead or
 	// *keyPageRead.
 	queue chan any
@@ -34,11 +37,18 @@ type bucketReader struct {
 
 // newBucketReader returns a reader with config.ReaderCount goroutines, which stops when ctx ends or Close() is
 // called.
-func newBucketReader(ctx context.Context, storeBucket *storeBucket, config DataLakeConfig) *bucketReader {
+func newBucketReader(
+	ctx context.Context,
+	storeBucket *storeBucket,
+	config DataLakeConfig,
+	// Deserializes the values of reads that return whole values.
+	codec *dataObjectCodec,
+) *bucketReader {
 	ctx, cancel := context.WithCancel(ctx)
 	r := &bucketReader{
 		storeBucket: storeBucket,
 		config:      config,
+		codec:       codec,
 		queue:       make(chan any),
 		ctx:         ctx,
 		cancel:      cancel,
@@ -261,13 +271,31 @@ func (r *bucketReader) perform(read any) {
 
 // performGet reads the value at read.key.
 func (r *bucketReader) performGet(read *getRead) {
+	maxObjectSize := maxDataObjectSize(r.config.MaxValueSize)
 	for retries := 0; ; retries++ {
-		value, found, err := r.storeBucket.Get(r.ctx, read.key)
+		object, objectSize, found, err := r.storeBucket.Get(r.ctx, read.key, maxObjectSize)
 		retry, failure := r.retryAfter(fmt.Sprintf("read of key %d", read.key), err, retries)
-		if !retry {
-			read.result.complete(value, found, failure)
+		if retry {
+			continue
+		}
+		if failure != nil || !found {
+			read.result.complete(nil, found, failure)
 			return
 		}
+		// Outside the retry loop, since a malformed object reads the same on every attempt.
+		if maxObjectSize != 0 && objectSize > maxObjectSize {
+			err := fmt.Errorf("read of key %d: data object is %d bytes, larger than the limit of %d",
+				read.key, objectSize, maxObjectSize)
+			read.result.complete(nil, false, err)
+			return
+		}
+		value, err := r.codec.Deserialize(object)
+		if err != nil {
+			read.result.complete(nil, false, fmt.Errorf("read of key %d: %w", read.key, err))
+			return
+		}
+		read.result.complete(value, true, nil)
+		return
 	}
 }
 
@@ -275,13 +303,25 @@ func (r *bucketReader) performGet(read *getRead) {
 func (r *bucketReader) performStream(read *streamRead) {
 	defer close(read.done)
 	for retries := 0; ; retries++ {
-		var err error
-		read.stream, read.found, err = r.storeBucket.GetStream(r.ctx, read.key)
+		stream, found, err := r.storeBucket.GetStream(r.ctx, read.key)
 		retry, failure := r.retryAfter(fmt.Sprintf("stream read of key %d", read.key), err, retries)
-		if !retry {
+		if retry {
+			continue
+		}
+		if failure != nil || !found {
 			read.err = failure
 			return
 		}
+		// Outside the retry loop, since a malformed object reads the same on every attempt.
+		value, err := openDataObjectGetStream(stream, r.config)
+		if err != nil {
+			_ = stream.Close()
+			read.err = fmt.Errorf("stream read of key %d: %w", read.key, err)
+			return
+		}
+		read.stream = value
+		read.found = true
+		return
 	}
 }
 

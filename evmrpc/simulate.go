@@ -381,6 +381,11 @@ func (b *Backend) StateAndHeaderByNumberOrHash(ctx context.Context, blockNrOrHas
 		header.Time = toUint64(tmBlock.Block.Time.Unix())
 		header.ParentHash = common.BytesToHash(tmBlock.BlockID.Hash)
 		header.MixDigest = types.PrevRandao(tmBlock.Block.Time)
+		// A call at a block runs at that block's own base fee, as go-ethereum does.
+		header.BaseFee, err = pickHeadBaseFee(b.keeper.GetNextBaseFeePerGas, ctxProvider, tmBlock.Block.Height)
+		if err != nil {
+			return nil, nil, err
+		}
 		sdkCtx, err = ctxAtHeight(ctxProvider, tmBlock.Block.Height)
 		if err != nil {
 			return nil, nil, err
@@ -602,7 +607,7 @@ func validateStateOverrides(overrides *export.StateOverride, maxAccounts, maxSlo
 func (b *Backend) chainConfigForHeight(height int64) *params.ChainConfig {
 	ctx := b.ctxProvider(height)
 	sstore := b.keeper.GetSstoreSetGasEIP2200(ctx)
-	return types.DefaultChainConfig().EthereumConfigWithSstore(b.keeper.ChainID(ctx), &sstore)
+	return b.keeper.ChainConfig(ctx).EthereumConfigWithSstore(b.keeper.ChainID(ctx), &sstore)
 }
 
 func (b *Backend) ChainConfig() *params.ChainConfig {

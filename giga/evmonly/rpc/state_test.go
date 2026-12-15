@@ -11,12 +11,12 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
@@ -73,20 +73,20 @@ func TestGetBalanceReadsNumberedBlocksFromHistory(t *testing.T) {
 // executed yet, each hashed by traceBlockHash.
 func pastBlocksBackend(head int64) *testBackend {
 	return &testBackend{
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			height := head
 			if req.Height != nil {
 				height = int64(*req.Height)
 			}
 			if height <= 0 {
-				return nil, coretypes.ErrZeroOrNegativeHeight
+				return nil, abevm.ErrPruned
 			}
 			if height > head+1 {
-				return nil, coretypes.ErrHeightExceedsChainHead
+				return nil, nil
 			}
 			return traceResultBlock(height, nil), nil
 		},
-		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
+		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 			for height := int64(1); height <= head+1; height++ {
 				if traceBlockHash(height) == common.BytesToHash(req.Hash) {
 					return traceResultBlock(height, nil), nil
@@ -143,13 +143,14 @@ func TestStateHeight(t *testing.T) {
 			store := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, store.SetLatestVersion(5))
 			require.NoError(t, store.PruneHistory(tc.pruneTo))
+			backend.store = store
 			if tc.byHashErr != nil {
-				backend.blockByHash = func(context.Context, *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
+				backend.blockByHash = func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 					return nil, tc.byHashErr
 				}
 			}
 
-			height, latest, err := stateHeight(t.Context(), &backend, store, tc.block)
+			height, latest, err := stateHeight(t.Context(), &backend, tc.block)
 
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -170,9 +171,9 @@ func TestHandlerServesStateAtABlockHash(t *testing.T) {
 	wantHeight := func(height int64) {
 		require.Equal(t, int64(3), height)
 	}
-	wantHeader := func(header *ethtypes.Header) {
-		require.Equal(t, int64(3), header.Number.Int64())
-		require.Equal(t, traceBlockHash(2), header.ParentHash)
+	wantBlock := func(ref abevm.BlockRef) {
+		require.Equal(t, int64(3), int64(ref.Height))
+		require.Equal(t, traceBlockHash(2), ref.ParentHash)
 	}
 	backend.balanceAt = func(_ common.Address, height int64) (uint256.Int, error) {
 		wantHeight(height)
@@ -190,15 +191,15 @@ func TestHandlerServesStateAtABlockHash(t *testing.T) {
 		wantHeight(height)
 		return 0x33, nil
 	}
-	backend.callAt = func(_ context.Context, _ *core.Message, header *ethtypes.Header) (*core.ExecutionResult, error) {
-		wantHeader(header)
+	backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
+		wantBlock(ref)
 		return &core.ExecutionResult{ReturnData: []byte{0x34}}, nil
 	}
-	backend.estimateGasAt = func(_ context.Context, _ *core.Message, _ uint64, header *ethtypes.Header) (uint64, []byte, error) {
-		wantHeader(header)
+	backend.estimateGasAt = func(_ context.Context, _ *core.Message, _ uint64, ref abevm.BlockRef) (uint64, []byte, error) {
+		wantBlock(ref)
 		return 0x35, nil, nil
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -240,7 +241,7 @@ func TestHandlerServesGetBalance(t *testing.T) {
 			return *uint256.NewInt(42)
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -317,7 +318,7 @@ func TestHandlerServesGetCode(t *testing.T) {
 		blockNumber: func() uint64 { return 5 },
 		codeAt:      func(common.Address, int64) ([]byte, error) { return nil, nil },
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -442,7 +443,7 @@ func TestHandlerServesGetStorageAt(t *testing.T) {
 			return common.Hash{}, nil
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

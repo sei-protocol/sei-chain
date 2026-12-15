@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package tcp;
+
+import "hashable/hashable.proto";
+import "wireguard/wireguard.proto";
+
+option go_package = "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb";
+
+// HostPort is a host name and TCP port.
+message HostPort {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  // A DNS name is at most 253 characters.
+  optional string hostname = 1 [(wireguard.max_size) = 253]; // required
+  optional uint32 port = 2; // required
+}

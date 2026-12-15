@@ -2,7 +2,6 @@ package evmonly
 
 import (
 	"context"
-	"errors"
 	"math"
 	"math/big"
 	"testing"
@@ -10,11 +9,13 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
@@ -23,7 +24,6 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 	recipient := common.Address{3}
 	contract := common.Address{4}
 	topic := common.Hash{5}
-	vmErr := errors.New("execution reverted")
 	ethReceipt := &ethtypes.Receipt{
 		Type:              ethtypes.DynamicFeeTxType,
 		Status:            ethtypes.ReceiptStatusFailed,
@@ -36,6 +36,7 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 			Index:   8,
 		}},
 		TxHash:            txHash,
+		BlockNumber:       big.NewInt(11),
 		ContractAddress:   contract,
 		GasUsed:           22_000,
 		EffectiveGasPrice: big.NewInt(9),
@@ -48,11 +49,12 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 			Sender:          sender,
 			To:              &recipient,
 			ContractAddress: contract,
-			Err:             vmErr,
+			Err:             vm.ErrExecutionReverted,
 		}},
 	}
 
-	records, err := receiptRecords(11, result)
+	block := finalizeReceiptTestBlock(t, 11, result)
+	records, err := receiptRecords(block)
 
 	require.NoError(t, err)
 	require.Len(t, records, 1)
@@ -65,19 +67,49 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 	require.Equal(t, uint64(22_000), stored.GasUsed)
 	require.Equal(t, uint64(9), stored.EffectiveGasPrice)
 	require.Equal(t, uint64(11), stored.BlockNumber)
-	require.Equal(t, uint32(10), stored.TransactionIndex)
+	require.Equal(t, uint32(0), stored.TransactionIndex)
 	require.Equal(t, uint32(ethtypes.ReceiptStatusFailed), stored.Status)
 	require.Equal(t, sender.Hex(), stored.From)
 	require.Equal(t, recipient.Hex(), stored.To)
-	require.Equal(t, vmErr.Error(), stored.VmError)
+	require.Empty(t, stored.VmError)
+	require.Equal(t, stored, ArchivedReceipt(&archiveBlock(block).Txs[0]))
 	require.Equal(t, ethReceipt.Bloom[:], stored.LogsBloom)
 	require.Len(t, stored.Logs, 1)
 	require.Equal(t, recipient.Hex(), stored.Logs[0].Address)
 	require.Equal(t, []string{topic.Hex()}, stored.Logs[0].Topics)
 	require.Equal(t, []byte{7}, stored.Logs[0].Data)
-	require.Equal(t, uint32(8), stored.Logs[0].Index)
-	// Reward is the tx's effective gas price unfiltered: giga's base fee is always zero.
+	require.Equal(t, uint32(0), stored.Logs[0].Index)
+	// With no base fee, the reward is the whole effective gas price.
 	require.Equal(t, big.NewInt(9), records[0].Reward)
+}
+
+// A record's reward is the effective gas price above the block's base fee, and nil for a
+// transaction priced below it.
+func TestReceiptRecordsRewardThePriorityFee(t *testing.T) {
+	for name, tc := range map[string]struct {
+		baseFee *big.Int
+		want    *big.Int
+	}{
+		"above the base fee": {baseFee: big.NewInt(4), want: big.NewInt(5)},
+		"at the base fee":    {baseFee: big.NewInt(9), want: big.NewInt(0)},
+		"below the base fee": {baseFee: big.NewInt(10), want: nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			txHash := common.Hash{1}
+			result := &BlockResult{
+				Receipts: ethtypes.Receipts{{TxHash: txHash, GasUsed: 1, EffectiveGasPrice: big.NewInt(9)}},
+				Txs:      []TxResult{{Hash: txHash, Sender: common.Address{2}}},
+			}
+
+			block := finalizeReceiptTestBlock(t, 1, result)
+			block.context.BaseFee = tc.baseFee
+			records, err := receiptRecords(block)
+
+			require.NoError(t, err)
+			require.Len(t, records, 1)
+			require.Equal(t, tc.want.String(), records[0].Reward.String())
+		})
+	}
 }
 
 func TestReceiptRecordsLeaveRewardNilWithoutAnEffectiveGasPrice(t *testing.T) {
@@ -88,32 +120,26 @@ func TestReceiptRecordsLeaveRewardNilWithoutAnEffectiveGasPrice(t *testing.T) {
 		Txs:      []TxResult{{Hash: txHash, Sender: common.Address{2}}},
 	}
 
-	records, err := receiptRecords(1, result)
+	records, err := receiptRecords(finalizeReceiptTestBlock(t, 1, result))
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	require.Nil(t, records[0].Reward)
 }
 
-func TestReceiptRecordsRejectMalformedBlockResult(t *testing.T) {
-	_, err := receiptRecords(1, &BlockResult{Receipts: ethtypes.Receipts{{}}})
-	require.ErrorContains(t, err, "does not match")
-
-	_, err = receiptRecords(1, &BlockResult{Receipts: ethtypes.Receipts{nil}, Txs: []TxResult{{}}})
-	require.ErrorContains(t, err, "receipt 0 is nil")
-
-	_, err = receiptRecords(1, &BlockResult{
+func TestReceiptRecordsRejectInvalidStatus(t *testing.T) {
+	block := finalizeReceiptTestBlock(t, 1, &BlockResult{
 		Receipts: ethtypes.Receipts{{Status: uint64(math.MaxUint32) + 1}},
 		Txs:      []TxResult{{}},
 	})
+	_, err := receiptRecords(block)
 	require.ErrorContains(t, err, "status")
 }
 
-// The pooled path must store exactly the records the serial one does, including skipping a
-// curable rejection and keeping an existing receipt for a spent nonce.
+// The pooled and serial paths must encode the same finalized transactions and indexes.
 func TestParallelReceiptRecordsMatchSerial(t *testing.T) {
-	const txs = 2 * occParallelReceiptThreshold
+	const txs = 3 * occParallelReceiptThreshold
 	result := &BlockResult{}
-	curable := 0
+	rejected := 0
 	for i := range txs {
 		hash := common.BigToHash(big.NewInt(int64(i) + 1))
 		result.Receipts = append(result.Receipts, &ethtypes.Receipt{
@@ -126,24 +152,26 @@ func TestParallelReceiptRecordsMatchSerial(t *testing.T) {
 		switch i % 3 {
 		case 1:
 			tx.Rejected, tx.Err = true, core.ErrNonceTooHigh
-			curable++
+			rejected++
 		case 2:
 			tx.Rejected, tx.Err = true, core.ErrNonceTooLow
+			rejected++
 		}
 		result.Txs = append(result.Txs, tx)
 	}
 	executor := NewExecutor(Config{OCCWorkers: 4})
 	defer executor.Close()
 
-	serial, err := receiptRecords(7, result)
+	block := finalizeReceiptTestBlock(t, 7, result)
+	serial, err := receiptRecords(block)
 	require.NoError(t, err)
-	parallel, err := executor.receiptRecordsParallel(t.Context(), 7, result)
+	parallel, err := executor.receiptRecordsParallel(t.Context(), block)
 	require.NoError(t, err)
 
 	require.Equal(t, serial, parallel)
-	require.Len(t, parallel, txs-curable, "a curable rejection must store no receipt")
-	for _, record := range parallel {
-		require.NotEqual(t, core.ErrNonceTooHigh.Error(), record.Receipt.VmError)
+	require.Len(t, parallel, txs-rejected, "rejected attempts must store no receipts")
+	for i, record := range parallel {
+		require.Equal(t, result.Txs[3*i].Hash, record.TxHash)
 	}
 }
 
@@ -168,12 +196,13 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 			return nil
 		})
 	require.NoError(t, err)
-	executor := NewExecutor(Config{RejectUnappliableTxs: true}, withTestState(state))
+	executor := NewExecutor(Config{}, withTestState(state))
 	executor.receiptHasher = hasher
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
-		Context: blockContext(chainID),
-		Txs: [][]byte{
+		Context:    blockContext(chainID),
+		TxsOrdered: true,
+		Txs: []abevm.RawTx{
 			signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(5), nil),
 			signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(9), nil),
 			signLegacyTx(t, key, chainID, 1, &recipient, big.NewInt(6), nil),
@@ -184,7 +213,20 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 	require.NoError(t, hasher.Close())
 
 	require.True(t, result.Txs[1].Rejected)
-	want, err := receipthash.ComputeReceiptHash([]*ethtypes.Receipt{result.Receipts[0], result.Receipts[2]})
+	second := *result.Receipts[2]
+	second.TransactionIndex = 1
+	want, err := receipthash.ComputeReceiptHash([]*ethtypes.Receipt{result.Receipts[0], &second})
 	require.NoError(t, err)
 	require.Equal(t, report{blockHeight: 1, receiptHash: want}, <-reported)
+}
+
+func finalizeReceiptTestBlock(t *testing.T, number uint64, result *BlockResult) finalizedBlock {
+	t.Helper()
+	input := OrderedBlock{Context: BlockContext{Number: number}}
+	for i, tx := range result.Txs {
+		input.Txs = append(input.Txs, abevm.TestEvmTx(ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: uint64(i), To: tx.To}), tx.Sender))
+	}
+	block, err := finalizeBlock(input, result)
+	require.NoError(t, err)
+	return block
 }

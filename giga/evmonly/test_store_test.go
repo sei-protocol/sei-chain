@@ -20,7 +20,7 @@ func withTestState(state StateReader) Option {
 	return withTestStores(store, NewMemoryReceiptStore())
 }
 
-func withTestStores(store gigatypes.StateDB, receiptStore receiptdb.ReceiptStore) Option {
+func withTestStores(store gigatypes.StateDB, receiptStore receiptdb.GigaReceiptStore) Option {
 	return func(executor *Executor) {
 		WithStore(store)(executor)
 		WithReceiptStore(receiptStore)(executor)

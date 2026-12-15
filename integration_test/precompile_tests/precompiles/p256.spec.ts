@@ -1,163 +1,99 @@
 /**
- * p256 precompile (0x…1011) — RIP-7212-style secp256r1 verification.
+ * p256 precompile (0x…1011) — retirement assertion.
  *
- * The ABI wraps the raw RIP-7212 layout: verify(bytes) where the argument is
- * exactly 160 bytes = hash(32) || r(32) || s(32) || x(32) || y(32). A VALID
- * signature returns the 32-byte word 1; an INVALID signature returns EMPTY
- * output from a SUCCESSFUL call (not a revert) — so assertions go through raw
- * eth_call: ethers' decoder would throw BAD_DATA on the empty case.
+ * The p256 precompile is retired in favour of the EIP-7951 P256VERIFY precompile
+ * at 0x…100: verify unconditionally reverts with "p256 precompile is retired",
+ * followed by a pointer to 0x…100. Like the oracle and authz precompiles it
+ * returns REAL Error(string) revert data, so the reason is visible directly in
+ * eth_call errors — this spec pins that too. The input is a valid signature, so
+ * the revert is the retirement rather than a rejection.
  *
- * Test vectors are generated with node:crypto (P-256 keygen + ieee-p1363
- * signatures); the precompile does no hashing itself — the first 32 bytes are
- * the already-computed message digest.
+ * One ordering nuance: the non-payable check runs BEFORE the retirement
+ * revert, so a value-bearing call reverts WITHOUT the retirement reason.
  */
 import { ethers } from 'ethers';
 import { expect } from 'chai';
-import { generateKeyPairSync, sign, createHash } from 'node:crypto';
 import { seiRpc, rawSei } from '../utils/chainUtils';
 import { EvmAccount } from '../utils/evmUtils';
 import {
     PRECOMPILE_ADDRESSES,
+    PRECOMPILE_CALLER_ABI,
     precompileInterface,
-    callerContract,
-    expectVmError,
+    getVmError,
 } from '../utils/precompileUtils';
 import { readRuntimeState, RuntimeState } from '../utils/testUtils';
 
-const VALID_WORD = '0x' + '00'.repeat(31) + '01';
+const RETIRED = /p256 precompile is retired/;
 
-/** A fresh valid 160-byte verify() input: sha256(msg) || r || s || x || y. */
-function validVector(): Buffer {
-    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    const message = Buffer.from('sei p256 precompile e2e');
-    const rs = sign('sha256', message, { key: privateKey, dsaEncoding: 'ieee-p1363' });
-    const hash = createHash('sha256').update(message).digest();
-    const jwk = publicKey.export({ format: 'jwk' });
-    return Buffer.concat([
-        hash,
-        rs,
-        Buffer.from(jwk.x!, 'base64url'),
-        Buffer.from(jwk.y!, 'base64url'),
-    ]);
-}
+/** CallP256Verify from go-ethereum's core/vm/testdata/precompiles/p256Verify.json. */
+const VALID_SIGNATURE =
+    '0x4cee90eb86eaa050036147a12d49004b6b9c72bd725d39d4785011fe190f0b4da73bd4903f0ce3b639bbbf6e8e80d16931ff4bcf5993d58468e8fb19086e8cac36dbcd03009df8c59286b162af3bd7fcc0450c9aa81be5d10d312af6c66b1d604aebd3099c618202fcfe16ae7770b0c49ab5eadf74b754204a3bb6060e44eff37618b065f9832de4ca6ca971a7a1adc826d0f7c00181a5fb2ddf79ae00b4e10e';
 
 describe('p256 precompile (0x1011)', function () {
     this.timeout(120 * 1000);
 
     const provider = seiRpc();
     const p256Iface = precompileInterface('p256');
+    const verifyData = p256Iface.encodeFunctionData('verify', [VALID_SIGNATURE]);
 
     let runtime: RuntimeState;
     let admin: EvmAccount;
-    let caller: ethers.Contract;
 
-    const rawVerify = async (input: Buffer): Promise<string> => {
-        const envelope = await rawSei<string>('eth_call', [
-            {
-                to: PRECOMPILE_ADDRESSES.p256,
-                data: p256Iface.encodeFunctionData('verify', [input]),
-            },
-            'latest',
-        ]);
-        if (envelope.error) {
-            throw new Error(`verify eth_call failed: ${envelope.error.message}`);
-        }
-        return envelope.result!;
+    const expectRetired = async (data: string, to: string = PRECOMPILE_ADDRESSES.p256) => {
+        const envelope = await rawSei('eth_call', [{ to, data }, 'latest']);
+        expect(envelope.error, 'retired method must revert').to.not.equal(undefined);
+        expect(envelope.error!.message, 'retirement reason surfaces in eth_call').to.match(RETIRED);
     };
 
     before(() => {
         runtime = readRuntimeState();
         admin = EvmAccount.fromMnemonic(runtime.funded.adminMnemonic, provider);
-        caller = callerContract(runtime, admin.wallet);
     });
 
-    describe('happy path', () => {
-        it('a valid signature verifies to the 32-byte word 1', async () => {
-            const result = await rawVerify(validVector());
-            const [decoded] = p256Iface.decodeFunctionResult('verify', result);
-            expect(decoded).to.equal(VALID_WORD);
-        });
-    });
-
-    describe('invalid signatures return empty output, not a revert', () => {
-        it('a tampered message hash yields empty output', async () => {
-            const input = validVector();
-            input[0] ^= 0xff;
-            expect(await rawVerify(input)).to.equal('0x');
+    describe('error handling (retirement)', () => {
+        it('verify reverts with the retirement reason', async () => {
+            await expectRetired(verifyData);
         });
 
-        it('a tampered s component yields empty output', async () => {
-            const input = validVector();
-            input[80] ^= 0xff; // middle of s (bytes 64..96)
-            expect(await rawVerify(input)).to.equal('0x');
-        });
-
-        it('a public key not on the curve yields empty output', async () => {
-            const input = validVector();
-            input[159] ^= 0x01; // nudge y off the curve
-            expect(await rawVerify(input)).to.equal('0x');
-        });
-    });
-
-    describe('error handling', () => {
-        it('input shorter than 160 bytes reverts', async () => {
-            const envelope = await rawSei<string>('eth_call', [
-                {
-                    to: PRECOMPILE_ADDRESSES.p256,
-                    data: p256Iface.encodeFunctionData('verify', [validVector().subarray(0, 159)]),
-                },
-                'latest',
-            ]);
-            expect(envelope.error, 'short input must revert').to.not.equal(undefined);
-            expect(envelope.error!.message).to.match(/execution reverted|revert/i);
-        });
-
-        it('a mined failing tx carries the exact Go error in its VmError', async () => {
-            const data = p256Iface.encodeFunctionData('verify', [validVector().subarray(0, 100)]);
-            await expectVmError(
-                admin.wallet.sendTransaction({
-                    to: PRECOMPILE_ADDRESSES.p256,
-                    data,
-                    gasLimit: 200_000,
-                }),
-                'invalid input length',
-            );
-        });
-
-        it('rejects value (non-payable)', async () => {
+        it('a value-bearing call reverts on the non-payable check, without the retirement reason', async () => {
             const envelope = await rawSei('eth_call', [
                 {
                     from: admin.address,
                     to: PRECOMPILE_ADDRESSES.p256,
-                    data: p256Iface.encodeFunctionData('verify', [validVector()]),
+                    data: verifyData,
                     value: '0x1',
                 },
                 'latest',
             ]);
             expect(envelope.error, 'value-bearing call must revert').to.not.equal(undefined);
             expect(envelope.error!.message).to.match(/execution reverted|revert/i);
+            expect(
+                envelope.error!.message,
+                'the non-payable check fires before the retirement revert',
+            ).to.not.match(RETIRED);
+        });
+
+        it('a mined tx fails with the retirement reason in its VmError', async () => {
+            const tx = await admin.wallet.sendTransaction({
+                to: PRECOMPILE_ADDRESSES.p256,
+                data: verifyData,
+                gasLimit: 200_000,
+            });
+            const receipt = await tx.wait().catch((e: any) => e.receipt);
+            expect(receipt.status, 'tx must fail').to.equal(0);
+            expect(await getVmError(receipt.hash)).to.match(RETIRED);
         });
     });
 
     describe('dispatch semantics (via PrecompileCaller)', () => {
-        it('verifies under STATICCALL (no readOnly guard)', async () => {
-            const data = p256Iface.encodeFunctionData('verify', [validVector()]);
-            const ret: string = await caller.staticcallTarget.staticCall(
-                PRECOMPILE_ADDRESSES.p256,
-                data,
-            );
-            const [decoded] = p256Iface.decodeFunctionResult('verify', ret);
-            expect(decoded).to.equal(VALID_WORD);
-        });
-
-        it('is rejected under DELEGATECALL', async () => {
-            const data = p256Iface.encodeFunctionData('verify', [validVector()]);
-            await expectVmError(
-                caller.getFunction('delegatecallTarget').send(PRECOMPILE_ADDRESSES.p256, data, {
-                    gasLimit: 500_000,
-                }),
-                'cannot delegatecall P256Verify',
-            );
+        it('the retirement reason bubbles through CALL, STATICCALL and DELEGATECALL', async () => {
+            const callerIface = new ethers.Interface(PRECOMPILE_CALLER_ABI as unknown as string[]);
+            for (const fn of ['callTarget', 'staticcallTarget', 'delegatecallTarget']) {
+                await expectRetired(
+                    callerIface.encodeFunctionData(fn, [PRECOMPILE_ADDRESSES.p256, verifyData]),
+                    runtime.contracts.precompileCaller,
+                );
+            }
         });
     });
 });

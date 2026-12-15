@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"sync/atomic"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -72,7 +73,7 @@ func BlockContext(cfg Config, number uint64) evmonly.BlockContext {
 	}
 	return evmonly.BlockContext{
 		Number:      number,
-		Time:        blockTimestamp(number),
+		UnixNano:    blockTimestamp(number) * uint64(time.Second),
 		GasLimit:    gasLimit,
 		ChainID:     new(big.Int).Set(cfg.ChainID),
 		BaseFee:     big.NewInt(0),
@@ -84,9 +85,12 @@ func BlockContext(cfg Config, number uint64) evmonly.BlockContext {
 	}
 }
 
+// maxUnix is the latest whole second a block's Unix nanoseconds can hold.
+const maxUnix = math.MaxUint64 / uint64(time.Second)
+
 func blockTimestamp(number uint64) uint64 {
-	if number > math.MaxUint64-DefaultGenesisTimestamp {
-		return math.MaxUint64
+	if number > maxUnix-DefaultGenesisTimestamp {
+		return maxUnix
 	}
 	return DefaultGenesisTimestamp + number
 }

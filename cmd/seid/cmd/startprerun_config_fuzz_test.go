@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime/pprof"
 	"strconv"
 	"strings"
@@ -29,7 +31,7 @@ import (
 // later by newApp, where the same helper panics instead of returning.
 //
 // RunE then re-reads client.toml, compares its chain-id against --chain-id, and
-// panics on a mismatch before any app is constructed.
+// returns an error on a mismatch before any app is constructed.
 //
 // What is NOT reachable here, and is stated rather than silently skipped: cpu-profile,
 // trace-store, the second GetConfig, and the api gating all live inside unexported
@@ -174,16 +176,8 @@ func TestStartPreRunRebindsFlagsIntoTheApplyViper(t *testing.T) {
 	}
 }
 
-// TestStartChainIDMismatchPanics pins the comparison at the head of RunE.
-//
-// start treats client.toml as the authority and --chain-id as an assertion about it.
-// Disagreement is a panic, not an error, and the message names ~/.sei/config/client.toml
-// whatever --home says — so an operator with a non-default home is pointed at a file
-// the node is not reading.
-//
-// The panic fires before any app is constructed, which is the only reason this is
-// reachable at all.
-func TestStartChainIDMismatchPanics(t *testing.T) {
+// TestStartChainIDMismatchReturnsError checks that conflicting chain IDs stop startup.
+func TestStartChainIDMismatchReturnsError(t *testing.T) {
 	configtest.Isolate(t)
 	home := configtest.NewHome(t)
 	home.WriteClientTOML(t, []byte("chain-id = \"from-client-toml\"\nkeyring-backend = \"test\"\n"))
@@ -195,41 +189,26 @@ func TestStartChainIDMismatchPanics(t *testing.T) {
 	})
 
 	r, runErr := runEBounded(t, cmd, stop)
-	if r == nil {
-		t.Fatalf("a --chain-id that disagrees with client.toml must panic before the app is "+
-			"built; RunE returned %v instead", runErr)
+	if r != nil {
+		t.Fatalf("chain-id mismatch must return an error without panicking, got %v", r)
 	}
-	msg, ok := r.(string)
-	if !ok {
-		t.Fatalf("expected a string panic, got %T: %v", r, r)
+	if runErr == nil {
+		t.Fatal("chain-id mismatch must return an error before the app is built")
 	}
+	msg := runErr.Error()
 	if !strings.Contains(msg, "chain-id mismatch") {
-		t.Fatalf("the panic must name the mismatch, got %q", msg)
+		t.Fatalf("the error must name the mismatch, got %q", msg)
 	}
 	if !strings.Contains(msg, "from-client-toml") || !strings.Contains(msg, "a-different-chain") {
-		t.Fatalf("the panic must quote both values so an operator can see which is which, got %q", msg)
+		t.Fatalf("the error must quote both chain IDs, got %q", msg)
 	}
 	if !strings.Contains(msg, "~/.sei/config/client.toml") {
-		t.Fatalf("the message no longer hardcodes the default home (%q). Deriving it from --home "+
-			"is a fix, and this row is where that gets recorded rather than skipped past", msg)
+		t.Fatalf("the error must name the client config, got %q", msg)
 	}
 }
 
-// TestStartAfterChainIDAgreementHitsTheGenesisNilDeref pins what happens immediately
-// past the chain-id comparison, and is the reason the agreement case cannot be asserted
-// the obvious way.
-//
-// With matching values RunE continues to the genesis cross-check, which discards
-// GenesisDocFromFile's error and then dereferences the returned document. On a home with
-// no genesis.json that is a nil-pointer dereference, so a missing or corrupt genesis file
-// reports itself as a runtime fault with nothing naming the file.
-//
-// Pinning that keeps this test bounded, which matters more than it looks. Asserting
-// "agreement does not panic" would mean letting RunE continue into startInProcess, which
-// opens the state databases and binds the RPC, P2P and gRPC listeners: the call would
-// block instead of returning, and a node would keep running while later tests clear the
-// environment underneath it.
-func TestStartAfterChainIDAgreementHitsTheGenesisNilDeref(t *testing.T) {
+// TestStartAfterChainIDAgreementReturnsGenesisError checks missing-genesis errors after chain ID validation.
+func TestStartAfterChainIDAgreementReturnsGenesisError(t *testing.T) {
 	configtest.Isolate(t)
 	home := configtest.NewHome(t)
 	home.WriteClientTOML(t, []byte("chain-id = \"agreed-chain\"\nkeyring-backend = \"test\"\n"))
@@ -240,34 +219,30 @@ func TestStartAfterChainIDAgreementHitsTheGenesisNilDeref(t *testing.T) {
 		server.FlagChainID: "agreed-chain",
 	})
 	if home.Exists("genesis.json") {
-		t.Fatal("the fixture must carry no genesis.json for this row to reach the discarded error")
+		t.Fatal("the fixture must carry no genesis.json for this row to reach the read error")
 	}
 
 	r, runErr := runEBounded(t, cmd, stop)
-	if r == nil {
-		t.Fatalf("with no genesis.json the discarded GenesisDocFromFile error must surface as a "+
-			"nil-pointer dereference. RunE returned %v instead: a nil error means the read is now "+
-			"handled and this row becomes an assertion about a legible failure, while a non-nil "+
-			"error means RunE failed before reaching the genesis cross-check at all", runErr)
+	if r != nil {
+		t.Fatalf("missing genesis must return an error without panicking, got %v", r)
 	}
-	if msg, ok := r.(string); ok {
-		if strings.Contains(msg, "chain-id mismatch") {
-			t.Fatalf("matching chain-ids must not trip the mismatch panic, got %q", msg)
-		}
-		t.Fatalf("expected a nil-pointer dereference past the chain-id comparison, got %q", msg)
+	if !errors.Is(runErr, os.ErrNotExist) {
+		t.Fatalf("expected the missing-genesis error, got %v", runErr)
 	}
-	if err, ok := r.(error); ok &&
-		!strings.Contains(err.Error(), "nil pointer") &&
-		!strings.Contains(err.Error(), "invalid memory") {
-		t.Fatalf("expected a nil-pointer dereference past the chain-id comparison, got %v", err)
+	var pathErr *os.PathError
+	if !errors.As(runErr, &pathErr) {
+		t.Fatalf("expected a wrapped file error, got %v", runErr)
+	}
+	if want := filepath.Join(home.ConfigDir(), "genesis.json"); pathErr.Path != want {
+		t.Fatalf("expected an error reading %s, got %s", want, pathErr.Path)
 	}
 }
 
 // runEBounded runs a command's RunE on a goroutine and returns what it panicked with, or
 // nil if it returned cleanly.
 //
-// Both RunE rows need this. Each is stopped today by a panic firing before control
-// reaches startInProcess, and neither may depend on that: if either panic stops firing,
+// Both RunE rows need this. Each returns a configuration error before control
+// reaches startInProcess, and neither may depend on that: if either check stops firing,
 // RunE continues on to open the state databases and bind the RPC, P2P and gRPC
 // listeners, so the call never returns. The bound converts that into a failure naming
 // what happened.
@@ -291,8 +266,8 @@ func TestStartAfterChainIDAgreementHitsTheGenesisNilDeref(t *testing.T) {
 // being wrong. A bound that is too short no longer just files an early report: it aborts the
 // whole package on a loaded -race shard, destroying results for every other test on nothing
 // more than wall-clock evidence. A bound that is too long costs only a delayed report on a
-// path where something is already broken, since the happy path returns as soon as the panic
-// fires, in well under a second, and never waits at all. So the timeout is sized to outlast
+// path where something is already broken, since the happy path returns as soon as the error
+// is reported, in well under a second, and never waits at all. So the timeout is sized to outlast
 // any plausible shard rather than to fail fast, and the terminal branch is reached only after
 // a cancel, a grace period, and a final non-blocking check that RunE did not just finish.
 // runEBound is how long RunE gets before it is treated as having escaped its guard, and

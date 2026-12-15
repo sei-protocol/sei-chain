@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 )
 
-var _ datalake.DataLakeIterator = (*storeIterator)(nil)
+var _ datalaketypes.DataLakeIterator = (*storeIterator)(nil)
 
 // storeIterator visits a sequence of a store's keys, reading their values from the bucket on request. With
 // prefetching, it reads the values of the next keys in the background.
@@ -116,7 +116,7 @@ func keySequence(
 	}
 }
 
-// Next advances to the next key. See datalake.DataLakeIterator.
+// Next advances to the next key. See datalaketypes.DataLakeIterator.
 func (it *storeIterator) Next(ctx context.Context) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, fmt.Errorf("advance iterator: %w", err)
@@ -155,12 +155,12 @@ func (it *storeIterator) Next(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// Key returns the current key. See datalake.DataLakeIterator.
+// Key returns the current key. See datalaketypes.DataLakeIterator.
 func (it *storeIterator) Key() uint64 {
 	return it.key
 }
 
-// Value returns the value at the current key. See datalake.DataLakeIterator.
+// Value returns the value at the current key. See datalaketypes.DataLakeIterator.
 func (it *storeIterator) Value(ctx context.Context) ([]byte, error) {
 	if !it.positioned {
 		return nil, errors.New("iterator is not on a key")
@@ -178,7 +178,7 @@ func (it *storeIterator) Value(ctx context.Context) ([]byte, error) {
 	return value, nil
 }
 
-// Close releases the iterator. See datalake.DataLakeIterator.
+// Close releases the iterator. See datalaketypes.DataLakeIterator.
 func (it *storeIterator) Close() error {
 	return nil
 }

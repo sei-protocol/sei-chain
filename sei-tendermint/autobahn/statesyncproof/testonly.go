@@ -12,9 +12,16 @@ import (
 // Intended for use in tests only.
 func EncodeForTesting(rng utils.Rng, height types.RoadHeight) ([]byte, error) {
 	committee, keys := types.GenCommittee(rng, 4)
-	epoch := types.NewEpoch(types.GenEpochIndex(rng), types.RoadRange{First: height, Next: height + 10}, committee)
-	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
-	record := genAppHashData(rng, height)
+	epoch := types.NewEpoch(types.GenEpochIndex(rng), height, committee, types.TestEpochParams(10))
+	return EncodeWithKeysForTesting(rng, epoch, keys, genAppHashData(rng, height))
+}
+
+// EncodeWithKeysForTesting returns a state sync proof file of the first road of ep whose AppQC
+// signs the app hash of record, the app hash record of that road. keys are the keys of the
+// committee of ep, so the proof verifies against ep.
+// Intended for use in tests only.
+func EncodeWithKeysForTesting(rng utils.Rng, ep *types.Epoch, keys []types.SecretKey, record *apphash.AppHashData) ([]byte, error) {
+	qc, blocks := data.TestCommitQC(rng, ep, keys, utils.None[*types.CommitQC]())
 	appHash := record.AppHash()
 	proposal := types.NewAppProposal(qc.QC().View(), appHash[:])
 	return Encode(types.NewRoadBlock(qc, blocks), data.TestAppQC(keys, proposal), record)

@@ -2,6 +2,8 @@ package giga
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/google/btree"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -64,6 +66,14 @@ func (p *Pool[K, V]) InsertAndRun(ctx context.Context, key K, val V, task func(c
 		}
 	}
 	return err
+}
+
+// Keys returns the keys of the pool's current entries, in no particular order.
+func (p *Pool[K, V]) Keys() []K {
+	for inner := range p.inner.Lock() {
+		return slices.Collect(maps.Keys(inner.byKey))
+	}
+	panic("unreachable")
 }
 
 func (p *Pool[K, V]) Get(key K) (V, bool) {

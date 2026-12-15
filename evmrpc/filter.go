@@ -1473,7 +1473,12 @@ func (f *LogFetcher) tryFilterLogsRange(ctx context.Context, fromBlock, toBlock 
 		}
 		sdkCtx = sdkCtx.WithContext(ctx)
 
-		candidates, err := store.FilterLogs(sdkCtx, windowFrom, windowTo, crit, f.storeCandidateBudget())
+		reader, ok := store.(receiptdb.LogReader)
+		if !ok {
+			return nil, receiptdb.ErrRangeQueryNotSupported
+		}
+
+		candidates, err := reader.FilterLogs(sdkCtx, windowFrom, windowTo, crit, f.storeCandidateBudget())
 		if err != nil {
 			return nil, err
 		}

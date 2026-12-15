@@ -5,12 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
-
-	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -36,7 +32,7 @@ func TestAvailClientServer(t *testing.T) {
 		nodes = append(nodes, env.AddNode(t, key))
 	}
 
-	totalBlocks := 3 * avail.BlocksPerLane
+	totalBlocks := 3 * int(types.DefaultEpochParams().LaneBufferCap())
 	firstBlock := nodes[0].data.Anchor().Load().Epochs[0].RoadRange().First
 	if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		t.Log("Spawn network.")
@@ -54,10 +50,9 @@ func TestAvailClientServer(t *testing.T) {
 		// After an honest tip, corrupt PushBlocks are stale or parent-mismatch drops.
 		t.Log("Spawn task sending corrupted data of node 0 to node 2.")
 		corrupt := newTestNode(t, registry, &consensus.Config{
-			Key:             activeKeys[0],
-			ViewTimeout:     defaultViewTimeout,
-			ProposalTimeout: time.Hour,
-			MaxRate:         rate.Inf,
+			SpecLimiter: consensus.TestSpecLimiter(),
+			Key:         activeKeys[0],
+			ViewTimeout: consensus.TestViewTimeout,
 		})
 		corruptAvail := corrupt.consensus.Avail()
 		a2 := nodes[2].consensus.Avail()
@@ -67,9 +62,8 @@ func TestAvailClientServer(t *testing.T) {
 			if _, err := a2.Block(ctx, lane0, 0); err != nil && !errors.Is(err, types.ErrPruned) {
 				return utils.IgnoreCancel(fmt.Errorf("a2.Block(lane0, 0): %w", err))
 			}
-			// Corrupt is never Run, so lane capacity stays at the initial window —
-			// ProduceLocalBlock will fail loudly if this bound is raised past it.
-			for range avail.BlocksPerLane {
+			// Corrupt is never Run, so keep its production within the initial window.
+			for range types.DefaultEpochParams().LaneBufferCap() {
 				n := corruptAvail.NextBlock(lane0)
 				b, err := corruptAvail.ProduceLocalBlock(lane0, n, types.GenPayload(corruptRng))
 				if err != nil {
@@ -107,17 +101,17 @@ func TestAvailClientServer(t *testing.T) {
 				return err
 			}
 			finalized += len(qc.Headers())
-			want, err := nodes[0].data.SuperBlock(ctx, n)
+			want, err := nodes[0].data.RoadBlock(ctx, n)
 			if err != nil {
 				return err
 			}
 			h := types.GenAppHash(rng)
 			for _, node := range nodes {
-				got, err := node.data.SuperBlock(ctx, n)
+				got, err := node.data.RoadBlock(ctx, n)
 				if err != nil {
 					return err
 				}
-				if err := utils.TestDiff(want, got); err != nil {
+				if err := roadBlockDiff(want, got); err != nil {
 					return err
 				}
 				if err := node.data.PushAppHash(ctx, n, h); err != nil {

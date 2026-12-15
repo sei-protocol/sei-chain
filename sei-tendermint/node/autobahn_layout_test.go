@@ -45,6 +45,8 @@ func TestResolveAutobahnLayout(t *testing.T) {
 	require.Equal(t, filepath.Join(psd, "state-sync-proof"), layout.RestoreProofFile)
 	require.Equal(t, filepath.Join(psd, "data", "state_commit", "state_sync_proofs"), layout.StateSyncProofDir)
 	require.Equal(t, filepath.Join(psd, ".state-sync-import"), layout.ImportStagingDir)
+	// The app-hash vault dir is the one the storage manager opens at startup.
+	require.Equal(t, want.AppHashBuilderConfig.HashVaultConfig.Path, layout.AppHashVaultDir)
 }
 
 func TestResolveAutobahnLayoutAbsolutePersistentStateDir(t *testing.T) {
@@ -68,15 +70,27 @@ func TestFlatKVConfig(t *testing.T) {
 	layout, err := ResolveAutobahnLayout(layoutConfig(t, t.TempDir()))
 	require.NoError(t, err)
 
-	got, err := FlatKVConfig(layout, config.ModeFull, gigaconfig.DefaultConfig.Storage, genesisAt(1))
+	got, err := FlatKVConfig(
+		layout, config.ModeFull, gigaconfig.DefaultConfig.Storage, genesisAt(1), testEVMChainID)
 
 	require.NoError(t, err)
-	want, err := buildGigaStorageConfig(layout.PersistentStateDir, config.ModeFull, gigaconfig.DefaultConfig.Storage, genesisAt(1))
+	want, err := buildGigaStorageConfig(
+		layout.PersistentStateDir, config.ModeFull, gigaconfig.DefaultConfig.Storage, genesisAt(1),
+		testEVMChainID)
 	require.NoError(t, err)
 	require.Equal(t, want.FlatKVConfig, got)
 	require.Equal(t, layout.FlatKVDir, got.DataDir)
 
-	_, err = FlatKVConfig(layout, config.ModeFull, gigaconfig.DefaultConfig.Storage, genesisAt(0))
+	_, err = FlatKVConfig(layout, config.ModeFull, gigaconfig.DefaultConfig.Storage, genesisAt(0), testEVMChainID)
+	require.Error(t, err)
+}
+
+func TestResolveAutobahnEVMChainID(t *testing.T) {
+	evmChainID, err := ResolveAutobahnEVMChainID(layoutConfig(t, t.TempDir()))
+	require.NoError(t, err)
+	require.Equal(t, uint64(testEVMChainID), evmChainID)
+
+	_, err = ResolveAutobahnEVMChainID(&config.Config{BaseConfig: config.BaseConfig{RootDir: t.TempDir()}})
 	require.Error(t, err)
 }
 

@@ -241,35 +241,60 @@ func TestSubmitAcceptsContentAtLimits(t *testing.T) {
 	h.submit(alice, textSubmission(strings.Repeat("t", maxTitleLength), strings.Repeat("d", maxDescriptionLength), false), nil)
 }
 
-// delegatedElectorate has validators v1 (100 tokens, 50 shares) and v2 (60
-// tokens, 60 shares). alice delegates 10 shares to v1 and 30 to v2.
-type delegatedElectorate struct{}
+// testElectorate is an Electorate a test sets and changes directly. It may
+// change after every EndBlock when changes is set.
+type testElectorate struct {
+	validators  []Validator
+	delegations map[common.Address][]Delegation
+	changes     bool
+}
 
 var (
 	v1 = common.HexToAddress("0x00000000000000000000000000000000000000a1")
 	v2 = common.HexToAddress("0x00000000000000000000000000000000000000a2")
 )
 
-func (delegatedElectorate) BondedValidators(precompiles.State) []Validator {
-	return []Validator{
-		{Operator: v1, BondedTokens: big.NewInt(100), DelegatorShares: big.NewInt(50)},
-		{Operator: v2, BondedTokens: big.NewInt(60), DelegatorShares: big.NewInt(60)},
+// delegatedElectorate has validators v1 (100 tokens, 50 shares) and v2 (60
+// tokens, 60 shares). alice delegates 10 shares to v1 and 30 to v2.
+func delegatedElectorate() *testElectorate {
+	return &testElectorate{
+		validators: []Validator{
+			{Operator: v1, BondedTokens: big.NewInt(100), DelegatorShares: big.NewInt(50)},
+			{Operator: v2, BondedTokens: big.NewInt(60), DelegatorShares: big.NewInt(60)},
+		},
+		delegations: map[common.Address][]Delegation{
+			alice: {{Validator: v1, Shares: big.NewInt(10)}, {Validator: v2, Shares: big.NewInt(30)}},
+		},
 	}
 }
 
-func (delegatedElectorate) Delegations(_ precompiles.State, delegator common.Address) []Delegation {
-	if delegator != alice {
-		return nil
-	}
-	return []Delegation{{Validator: v1, Shares: big.NewInt(10)}, {Validator: v2, Shares: big.NewInt(30)}}
+func (e *testElectorate) BondedValidators(precompiles.State) ([]Validator, error) {
+	return e.validators, nil
 }
 
-func (delegatedElectorate) TotalBonded(precompiles.State) *big.Int {
-	return big.NewInt(160)
+func (e *testElectorate) DelegationCount(_ precompiles.State, delegator common.Address) uint64 {
+	return uint64(len(e.delegations[delegator]))
+}
+
+func (e *testElectorate) Delegations(_ precompiles.State, delegator common.Address) []Delegation {
+	return e.delegations[delegator]
+}
+
+func (e *testElectorate) Delegation(_ precompiles.State, delegator, validator common.Address) *big.Int {
+	for _, d := range e.delegations[delegator] {
+		if d.Validator == validator {
+			return d.Shares
+		}
+	}
+	return new(big.Int)
+}
+
+func (e *testElectorate) MayChange(precompiles.BlockContext, precompiles.State) bool {
+	return e.changes
 }
 
 func TestTallyDeductsDelegatorVotesFromValidators(t *testing.T) {
-	h := newElectedHarness(t, delegatedElectorate{})
+	h := newElectedHarness(t, delegatedElectorate())
 	id := h.open(textProposal, usei(10))
 	h.vote(alice, id, OptionNo) // 10 shares of v1 = 20 tokens, 30 of v2 = 30 tokens
 	h.vote(v1, id, OptionYes)   // v1 keeps 40 shares = 80 tokens
@@ -352,7 +377,7 @@ func TestSettleCostCountsContent(t *testing.T) {
 	short := h.submit(alice, textProposal, nil)
 	long := h.submit(alice, textSubmission("t", strings.Repeat("d", maxDescriptionLength), false), nil)
 	s := newStore(h.state)
-	snap := snapshotElectorate(h.state, equalElectorate)
+	snap := must(readElectorate(h.state, equalElectorate))
 	require.Equal(t, uint64(len(snap.validators))+1+must(s.proposalContentChunks(short)), must(settleCost(s, short, snap)))
 	require.Greater(t, must(settleCost(s, long, snap)), uint64(maxDescriptionLength/32), "a word per 32 bytes of content")
 }
@@ -476,20 +501,21 @@ func TestTakeRunsOversizedWorkAlone(t *testing.T) {
 	require.False(t, take(&budget, endBlockBudget), "a spent budget waits for the next block")
 }
 
-func TestEndBlockFinishesTallyLargerThanBudget(t *testing.T) {
-	electorate := GenesisElectorate{alice: big.NewInt(endBlockBudget)}
-	for v := range endBlockBudget {
-		electorate[depositor(v)] = big.NewInt(1)
+func TestElectorateLargerThanACommitteeFailsTheProposal(t *testing.T) {
+	electorate := GenesisElectorate{}
+	for v := range maxElectorate + 1 {
+		electorate[depositor(int(v))] = big.NewInt(1) //nolint:gosec // v is small
 	}
 	h := newElectedHarness(t, electorate)
 	id := h.open(textProposal, usei(10))
-	h.vote(alice, id, OptionYes)
+	h.vote(depositor(0), id, OptionYes)
 
 	h.time += testParams.VotingPeriod
 	h.endBlock(1)
-	require.Equal(t, StatusVotingPeriod, h.status(id), "counting the vote spent part of the budget")
-	h.endBlock(1)
-	require.Equal(t, StatusPassed, h.status(id), "the finish runs alone on a fresh budget")
+	require.Equal(t, StatusFailed, h.status(id))
+	require.Len(t, h.failures, 2)
+	require.ErrorIs(t, h.failures[0], errElectorate, "the electorate is not held")
+	require.ErrorIs(t, h.failures[1], errNoElectorate)
 }
 
 func (h *harness) tallyResult(id uint64) TallyResultData {
@@ -499,7 +525,7 @@ func (h *harness) tallyResult(id uint64) TallyResultData {
 }
 
 func TestTallyResultIsLiveDuringVoting(t *testing.T) {
-	h := newElectedHarness(t, delegatedElectorate{})
+	h := newElectedHarness(t, delegatedElectorate())
 	id := h.open(textProposal, usei(10))
 	h.vote(alice, id, OptionNo)
 	h.vote(v1, id, OptionYes)
@@ -555,7 +581,7 @@ func TestEndBlockDrainsQueuedMissingProposals(t *testing.T) {
 
 func TestLiveTallyStopsOnceReadsFail(t *testing.T) {
 	electorate := GenesisElectorate{}
-	for i := range 300 {
+	for i := range int(maxElectorate) {
 		electorate[depositor(1_000+i)] = big.NewInt(100)
 	}
 	h := newElectedHarness(t, electorate)
@@ -563,8 +589,9 @@ func TestLiveTallyStopsOnceReadsFail(t *testing.T) {
 	for i := range 50 {
 		h.vote(depositor(i), id, OptionYes)
 	}
-	h.state.failAt = h.state.reads + 20
-	_, _ = liveTally(h.gov.Electorate, newStore(h.state), id)
+	end := h.proposal(id).VotingEndTime
+	h.state.failAt = h.state.reads + 21
+	_, _ = liveTally(h.gov.Electorate, newStore(h.state), id, end)
 	require.True(t, h.state.Failed())
 	require.Equal(t, 1, h.state.readsAfterFailure, "neither the voter nor the validator loop reads on for free")
 }

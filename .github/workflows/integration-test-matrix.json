@@ -83,6 +83,14 @@
     ]
   },
   {
+    "_comment": "The gov module cases EVM-only runs, through seid over each node's EVM JSON-RPC. EVM_GOVERNANCE_VOTING_PERIOD turns on EVM governance, and EVM_STAKING_SELF_DELEGATION_SEI turns on EVM staking, which writes the staking params the staking case changes.",
+    "name": "Autobahn Gov Module",
+    "env": "AUTOBAHN=true GIGA_EXECUTOR=true GIGA_STORAGE=true GIGA_OCC=true EVM_GOVERNANCE_VOTING_PERIOD=30s EVM_STAKING_SELF_DELEGATION_SEI=100",
+    "scripts": [
+      "go test -tags yaml_integration -v -timeout $JOB_TIMEOUT ./integration_test/runner/... -run TestAutobahnGovModule"
+    ]
+  },
+  {
     "_comment": "Stays alone: disables the wasm module on the cluster, so no other suite may share this row.",
     "name": "Disable WASM Tests",
     "scripts": [

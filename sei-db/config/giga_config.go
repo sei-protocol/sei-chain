@@ -7,6 +7,8 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
+	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	flatkvConfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -26,6 +28,7 @@ type GigaStorageConfig struct {
 	ReceiptHasherConfig  *receipthash.ReceiptHasherConfig // required
 	BUDHasherConfig      *bud.BUDHasherConfig             // required
 	ArchiveConfig        *clickhouse.Config               // optional; nil disables the archive
+	DataLakeConfig       datalake.GigaDataLakeConfig
 	// The file present while a node holds these stores open. Empty disables it.
 	RunningMarkerPath string
 }
@@ -81,6 +84,7 @@ func DefaultGigaStorageConfig(homePath string) (*GigaStorageConfig, error) {
 		BlockDBConfig:        blockDBConfig,
 		PruningConfig:        DefaultStorageGarbageCollectorConfig(),
 		CheckpointConfig:     DefaultCheckpointConfig(),
+		DataLakeConfig:       datalake.DefaultGigaDataLakeConfig(),
 		AppHashBuilderConfig: &appHashBuilderConfig,
 		ReceiptHasherConfig:  &receiptHasherConfig,
 		BUDHasherConfig:      &budHasherConfig,
@@ -147,6 +151,9 @@ func (c *GigaStorageConfig) Validate() error {
 	if err := c.BlockDBConfig.Validate(); err != nil {
 		return fmt.Errorf("block db config is invalid: %w", err)
 	}
+	if err := c.DataLakeConfig.Validate(); err != nil {
+		return fmt.Errorf("data lake config is invalid: %w", err)
+	}
 
 	if c.SSConfig.Enable && c.SSConfig.EVMDBDirectory == "" {
 		return fmt.Errorf("state store EVM db directory is required")
@@ -157,6 +164,11 @@ func (c *GigaStorageConfig) Validate() error {
 	}
 	if err := c.PruningConfig.Validate(); err != nil {
 		return fmt.Errorf("pruning config is invalid: %w", err)
+	}
+	if c.ReceiptDBConfig.Enable {
+		if err := requireBlocksOutliveReceipts(c.PruningConfig); err != nil {
+			return fmt.Errorf("pruning config is invalid: %w", err)
+		}
 	}
 	if !c.FlatKVConfig.ExternalPruning {
 		return fmt.Errorf("flatkv ExternalPruning must be true")
@@ -192,4 +204,25 @@ func (c *GigaStorageConfig) Validate() error {
 			"with neither the node takes no snapshots and its state WAL grows without bound")
 	}
 	return nil
+}
+
+// requireBlocksOutliveReceipts errors when cfg keeps more receipt history than block history.
+func requireBlocksOutliveReceipts(cfg *StorageGarbageCollectorConfig) error {
+	receipts := cfg.LookbackWindowFor(controllertypes.ReceiptDBStoreName)
+	blocks := cfg.LookbackWindowFor(controllertypes.BlockDBStoreName)
+	// The EVM RPC serves a receipt only together with its block.
+	if keepsMoreHistory(receipts, blocks) {
+		return fmt.Errorf("the receipt store's lookback window (%d) keeps more history than the block store's (%d); "+
+			"the block store must keep at least as much, where -1 keeps all", receipts, blocks)
+	}
+	return nil
+}
+
+// keepsMoreHistory reports whether lookback window a keeps more history than lookback window b, where -1
+// keeps all history.
+func keepsMoreHistory(a, b int64) bool {
+	if b < 0 {
+		return false
+	}
+	return a < 0 || a > b
 }

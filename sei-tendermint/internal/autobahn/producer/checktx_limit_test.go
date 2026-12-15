@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -13,212 +15,185 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
-type gatedCheckTx struct {
-	open     bool
-	inflight uint64
-	maxSeen  uint64
-}
-
-// gatedApp is a testApp whose CheckTx blocks until the gate is opened,
-// tracking how many CheckTx calls are in flight at once.
-type gatedApp struct {
+// waitingApp waits for concurrent callers to block before checking admission state.
+type waitingApp struct {
 	*testApp
-	gate utils.Watch[*gatedCheckTx]
-	ctx  context.Context
+	ongoing atomic.Int64
+	check   func(*waitingApp) error
 }
 
-func newGatedApp(ctx context.Context) *gatedApp {
-	return &gatedApp{
-		testApp: newTestApp(),
-		ctx:     ctx,
-		gate:    utils.NewWatch(&gatedCheckTx{}),
-	}
+func newWaitingApp(app *testApp, check func(*waitingApp) error) *waitingApp {
+	return &waitingApp{testApp: app, check: check}
 }
 
-func (a *gatedApp) CheckTx(req abevm.EvmTx) (abevm.AdmittedTx, error) {
-	for g, ctrl := range a.gate.Lock() {
-		g.inflight += 1
-		g.maxSeen = max(g.maxSeen, g.inflight)
-		ctrl.Updated()
-		err := ctrl.WaitUntil(a.ctx, func() bool { return g.open })
-		g.inflight -= 1
-		ctrl.Updated()
-		if err != nil {
-			return abevm.AdmittedTx{}, err
-		}
+func (a *waitingApp) CheckTx(req abevm.EvmTx) (abevm.CheckTxResp, error) {
+	a.ongoing.Add(1)
+	defer a.ongoing.Add(-1)
+	if err := a.check(a); err != nil {
+		return abevm.CheckTxResp{}, err
 	}
 	return a.testApp.CheckTx(req)
-}
-
-// waitInflight blocks until exactly n CheckTx calls are in flight.
-func (a *gatedApp) waitInflight(ctx context.Context, n uint64) error {
-	for g, ctrl := range a.gate.Lock() {
-		return ctrl.WaitUntil(ctx, func() bool { return g.inflight == n })
-	}
-	panic("unreachable")
-}
-
-func (a *gatedApp) openGate() {
-	for g, ctrl := range a.gate.Lock() {
-		g.open = true
-		ctrl.Updated()
-	}
-}
-
-func (a *gatedApp) maxInflight() uint64 {
-	for g := range a.gate.Lock() {
-		return g.maxSeen
-	}
-	panic("unreachable")
 }
 
 // With limit N and M>N concurrent inserts, at most N CheckTx calls run at once
 // and every tx is still admitted.
 func TestInsertTx_BoundsConcurrentCheckTx(t *testing.T) {
-	limit := uint64(2)
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newGatedApp(ctx)
-	cfg := app.Cfg()
-	cfg.MaxConcurrentCheckTx = utils.Some(limit)
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		defer app.openGate()
-		env := newTestEnv(t, rng, cfg, app)
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-
-		const m = 6
-		txs := make([][]byte, 0, m)
-		for range m {
-			addr, nonce := app.NewAccount(rng)
-			txs = append(txs, env.genTx(rng, addr, nonce).encode())
-		}
-		if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			for _, tx := range txs {
-				s.Spawn(func() error {
-					_, err := env.state.InsertTx(ctx, tx)
-					return err
-				})
+	synctest.Test(t, func(t *testing.T) {
+		const limit = int64(2)
+		rng := utils.TestRng()
+		var reachedLimit atomic.Bool
+		app := newWaitingApp(newTestApp(), func(app *waitingApp) error {
+			utils.SyncTestWait(t)
+			ongoing := app.ongoing.Load()
+			if ongoing == limit {
+				reachedLimit.Store(true)
 			}
-			if err := app.waitInflight(ctx, limit); err != nil {
-				return err
+			if ongoing > limit {
+				return fmt.Errorf("ongoing CheckTx calls: got %d, limit %d", ongoing, limit)
 			}
-			app.openGate()
 			return nil
-		}); err != nil {
-			return err
-		}
-		if err := utils.TestDiff(limit, app.maxInflight()); err != nil {
-			return err
-		}
-		if err := utils.TestDiff(m, len(env.state.UnconfirmedTxs())); err != nil {
-			return err
-		}
-		return nil
-	}))
-}
-
-// Waiters cancelled while queued for a CheckTx permit return ctx error and
-// do not consume a permit, so later inserts still get through.
-func TestInsertTx_CancelledCheckTxWaiterReleasesPermit(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newGatedApp(ctx)
-	cfg := app.Cfg()
-	cfg.MaxConcurrentCheckTx = utils.Some[uint64](1)
-	env := newTestEnv(t, rng, cfg, app)
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-
-		newTx := func() []byte {
-			addr, nonce := app.NewAccount(rng)
-			return env.genTx(rng, addr, nonce).encode()
-		}
-		if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-			defer app.openGate()
-			holder := newTx()
-			s.Spawn(func() error {
-				_, err := env.state.InsertTx(ctx, holder)
-				return err
-			})
-			// The single permit is now held by holder, blocked in CheckTx.
-			if err := app.waitInflight(ctx, 1); err != nil {
+		})
+		cfg := app.Cfg()
+		cfg.MaxConcurrentCheckTx = utils.Some(uint64(limit))
+		env := newTestEnv(t, rng, cfg, app)
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.SpawnBg(func() error { return env.Run(ctx) })
+			if _, err := env.waitForMempool(ctx); err != nil {
 				return err
 			}
-			waitCtx, cancel := context.WithCancel(ctx)
-			if err := scope.Run(waitCtx, func(ctx context.Context, s scope.Scope) error {
-				for range 4 {
-					tx := newTx()
-					s.Spawn(func() error {
-						_, err := env.state.InsertTx(ctx, tx)
-						if !errors.Is(err, context.Canceled) {
-							return fmt.Errorf("InsertTx() = %v, want context.Canceled", err)
-						}
-						return nil
-					})
+			const count = 6
+			if err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+				for range count {
+					addr, nonce := app.NewAccount(rng)
+					tx := env.genTx(rng, addr, nonce)
+					s.Spawn(func() error { return env.state.InsertTx(ctx, tx) })
 				}
-				cancel()
 				return nil
 			}); err != nil {
 				return err
 			}
-			app.openGate()
-			// Once holder finishes, a fresh insert must acquire the permit.
-			_, err := env.state.InsertTx(ctx, newTx())
-			return err
-		}); err != nil {
-			return err
-		}
-		if err := utils.TestDiff(1, app.maxInflight()); err != nil {
-			return err
-		}
-		if err := utils.TestDiff(2, len(env.state.UnconfirmedTxs())); err != nil {
-			return err
-		}
-		return nil
-	}))
-}
-
-// TryInsertTx on a full mempool fails with errMempoolFull without running CheckTx.
-func TestTryInsertTx_FullSkipsCheckTx(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	app := newTestApp()
-	env := newTestEnv(t, rng, app.Cfg(), app)
-	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
-		s.SpawnBg(func() error { return env.Run(ctx) })
-		if _, err := env.waitForMempool(ctx); err != nil {
-			return err
-		}
-		if err := env.fillMempool(ctx, rng, app); err != nil {
-			return err
-		}
-
-		// On a full mempool, the capacity error wins over the app's rejection: an invalid tx
-		// gets the retryable errMempoolFull, not the CheckTx response it would get with room.
-		for _, tx := range [][]byte{env.fullTx(rng, app).encode(), {1}} {
-			calls := app.checked.Load()
-			resp, err := env.state.TryInsertTx(ctx, tx)
-			if resp != (abevm.AdmittedTx{}) {
-				return fmt.Errorf("expected nil response")
-			}
-			if !errors.Is(err, errMempoolFull) {
-				return fmt.Errorf("unexpected error: got %v, want %v", err, errMempoolFull)
-			}
-			if err := utils.TestDiff(calls, app.checked.Load()); err != nil {
+			if err := utils.TestDiff(true, reachedLimit.Load()); err != nil {
 				return err
 			}
-		}
-		return nil
-	}))
+			return utils.TestDiff(count, pendingTxCount(env.state))
+		}))
+	})
 }
 
-// An absent or zero limit resolves to at least one permit so inserts proceed.
+func TestInsertTx_CancelledCheckTxWaitersExitBeforeHolder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			insertCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			const count = 5
+			var finished atomic.Int64
+			app := newWaitingApp(newTestApp(), func(*waitingApp) error {
+				utils.SyncTestWait(t)
+				cancel()
+				utils.SyncTestWait(t)
+				return utils.TestDiff(int64(count-1), finished.Load())
+			})
+			cfg := app.Cfg()
+			cfg.MaxConcurrentCheckTx = utils.Some[uint64](1)
+			env := newTestEnv(t, rng, cfg, app)
+			s.SpawnBg(func() error { return env.Run(ctx) })
+			if _, err := env.waitForMempool(ctx); err != nil {
+				return err
+			}
+			for range count {
+				addr, nonce := app.NewAccount(rng)
+				tx := env.genTx(rng, addr, nonce)
+				s.Spawn(func() error {
+					err := env.state.InsertTx(insertCtx, tx)
+					finished.Add(1)
+					return utils.IgnoreCancel(err)
+				})
+			}
+			return nil
+		}))
+	})
+}
+
+func TestInsertTx_CancelledSenderWaiterReleasesPermit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		n := uint64(10)
+		var canceledCount atomic.Uint64
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			insertCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			baseApp := newTestApp()
+			app := newWaitingApp(baseApp, func(app *waitingApp) error {
+				utils.SyncTestWait(t)
+				cancel()
+				utils.SyncTestWait(t)
+				return utils.TestDiff(n-1, canceledCount.Load())
+			})
+			cfg := app.Cfg()
+			cfg.MaxConcurrentCheckTx = utils.Some(n)
+			env := newTestEnv(t, rng, cfg, app)
+			s.SpawnBg(func() error { return env.Run(ctx) })
+			if _, err := env.waitForMempool(ctx); err != nil {
+				return err
+			}
+			addr, nonce := baseApp.NewAccount(rng)
+			for range n {
+				tx := env.genTx(rng, addr, nonce)
+				s.Spawn(func() error {
+					err := env.state.InsertTx(insertCtx, tx)
+					if errors.Is(err, context.Canceled) {
+						canceledCount.Add(1)
+						return nil
+					}
+					return err
+				})
+			}
+			return nil
+		}))
+	})
+}
+
+func TestInsertTx_SerializesSameSender(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		rejection := errors.New("test admission rejection")
+		var calls atomic.Int64
+		app := newWaitingApp(newTestApp(), func(app *waitingApp) error {
+			calls.Add(1)
+			utils.SyncTestWait(t)
+			if got := app.ongoing.Load(); got != 1 {
+				return fmt.Errorf("ongoing CheckTx calls for one sender: got %d, want 1", got)
+			}
+			return rejection
+		})
+		cfg := app.Cfg()
+		const count = 20
+		cfg.MaxConcurrentCheckTx = utils.Some[uint64](count)
+		env := newTestEnv(t, rng, cfg, app)
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.SpawnBg(func() error { return env.Run(ctx) })
+			if _, err := env.waitForMempool(ctx); err != nil {
+				return err
+			}
+			addr, nonce := app.NewAccount(rng)
+			tx := env.genTx(rng, addr, nonce)
+			for range count {
+				s.Spawn(func() error {
+					// Rejection leaves the nonce slot empty, so every caller reaches CheckTx.
+					if err := env.state.InsertTx(ctx, tx); !errors.Is(err, rejection) {
+						return fmt.Errorf("InsertTx(): got %v, want %w", err, rejection)
+					}
+					return nil
+				})
+			}
+			return nil
+		}))
+		require.Equal(t, int64(count), calls.Load())
+		require.Equal(t, int64(0), app.ongoing.Load())
+	})
+}
+
 func TestConfig_MaxConcurrentCheckTxDefault(t *testing.T) {
 	cfg := &Config{}
 	require.True(t, cfg.maxConcurrentCheckTx() >= 1)

@@ -16,6 +16,20 @@ func TestAppQC(keys []types.SecretKey, proposal *types.AppProposal) *types.AppQC
 	return types.NewAppQC(votes)
 }
 
+// TestCommitQCOnLane builds the CommitQC of the road block after parent that finalizes one empty
+// lane block on lane, and returns it with that lane block.
+func TestCommitQCOnLane(
+	ep *types.Epoch,
+	keys []types.SecretKey,
+	parent utils.Option[*types.CommitQC],
+	lane types.LaneID,
+) (*types.FullCommitQC, []*types.LaneBlock) {
+	block := types.NewLaneBlock(lane, types.LaneRangeOpt(parent, lane).Next(), types.LaneBlockHeaderHash{}, &types.Payload{})
+	laneQCs := map[types.LaneID]*types.LaneQC{lane: TestLaneQC(ep.EpochIndex(), keys, block.Header())}
+	qc := types.BuildCommitQC(ep, keys, parent, laneQCs)
+	return types.NewFullCommitQC(qc, []*types.LaneBlockHeader{block.Header()}), []*types.LaneBlock{block}
+}
+
 func TestLaneQC(epochIndex types.EpochIndex, keys []types.SecretKey, header *types.LaneBlockHeader) *types.LaneQC {
 	vote := types.NewLaneVote(epochIndex, header)
 	votes := make([]*types.Signed[*types.LaneVote], 0, len(keys))
@@ -64,7 +78,7 @@ func testCommitQCBlocksWithPayload(rng utils.Rng, ep *types.Epoch, keys []types.
 		i := rng.Intn(len(available))
 		producer := available[i]
 		blocks[producer] = append(blocks[producer], makeBlock(producer))
-		if len(blocks[producer]) == types.MaxLaneRangeInProposal {
+		if uint64(len(blocks[producer])) == ep.Params().LaneRangeCap() {
 			available = slices.Delete(available, i, i+1)
 		}
 	}
@@ -95,7 +109,7 @@ func TestBlockMap(blocks []*types.LaneBlock) map[uint64]*types.LaneBlock {
 
 // TestAnchor constructs an uncertified anchor and its successor with the same committee.
 func TestAnchor(ep *types.Epoch) Anchor {
-	next := types.NewEpoch(ep.EpochIndex()+1, types.RoadRange{First: ep.RoadRange().Next, Next: ep.RoadRange().Next + (ep.RoadRange().Next - ep.RoadRange().First)}, ep.Committee())
+	next := types.NewEpoch(ep.EpochIndex()+1, ep.RoadRange().Next, ep.Committee(), ep.Params())
 	return Anchor{Epochs: [2]*types.Epoch{ep, next}}
 }
 

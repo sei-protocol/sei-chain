@@ -155,7 +155,7 @@ which accepts a path for the resulting pprof file.
 			flagChainID, _ := cmd.Flags().GetString(FlagChainID)
 			if flagChainID != "" {
 				if flagChainID != chainID {
-					panic(fmt.Sprintf("chain-id mismatch: %s vs %s. The chain-id passed in is different from the value in ~/.sei/config/client.toml \n", flagChainID, chainID))
+					return fmt.Errorf("chain-id mismatch: %s vs %s. The chain-id passed in is different from the value in ~/.sei/config/client.toml", flagChainID, chainID)
 				}
 				chainID = flagChainID
 			}
@@ -177,9 +177,12 @@ which accepts a path for the resulting pprof file.
 				return fmt.Errorf("failed to initialize telemetry: %w", err)
 			}
 			if !config.Genesis.StreamImport {
-				genesisFile, _ := tmtypes.GenesisDocFromFile(serverCtx.Config.GenesisFile())
+				genesisFile, err := tmtypes.GenesisDocFromFile(serverCtx.Config.GenesisFile())
+				if err != nil {
+					return err
+				}
 				if genesisFile.ChainID != clientCtx.ChainID {
-					panic(fmt.Sprintf("genesis file chain-id=%s does not equal config.toml chain-id=%s", genesisFile.ChainID, clientCtx.ChainID))
+					return fmt.Errorf("genesis file chain-id=%s does not equal config.toml chain-id=%s", genesisFile.ChainID, clientCtx.ChainID)
 				}
 			}
 
@@ -392,20 +395,15 @@ func startInProcess(
 			tmNode.Stop()
 		}
 	}()
-	// TODO: the config here is vague. RegisterLocalServices backs the REST API's
-	// tx and tendermint services but also starts the EVM JSON-RPC and admin
-	// servers, which have their own enable settings. Clean up the config so it
-	// is clear what api.enable controls. For now the behaviour is kept the same
-	// as before the gRPC server removal, when grpc.enable defaulted to true and
-	// local services started regardless of api.enable.
 	localClient, err := local.New(tmNode)
 	if err != nil {
 		return err
 	}
 	clientCtx = clientCtx.WithClient(localClient)
-	app.RegisterLocalServices(localClient, clientCtx.TxConfig)
+	app.RegisterLocalServices(localClient)
 
 	if config.API.Enable {
+		app.RegisterAPIServices(localClient, clientCtx.TxConfig)
 		var apiSrv *api.Server
 		clientCtx := clientCtx.WithHomeDir(home).WithChainID(clientCtx.ChainID)
 		apiSrv = api.New(clientCtx)

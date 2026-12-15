@@ -12,6 +12,7 @@ var Global = NewMetrics()
 func init() {
 	prometheus.MustRegister(
 		Global.MethodTiming,
+		Global.TxsRejected,
 	)
 }
 
@@ -24,9 +25,19 @@ func NewMetrics() *Metrics {
 			Help:      "Timing for each ABCI method.",
 			Buckets:   []float64{.0001, .0004, .002, .009, .02, .1, .65, 2, 6, 25},
 		}, []string{"method", "type"}),
+		TxsRejected: tmprometheus.NewCounterIntVec(prometheus.CounterOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "txs_rejected_total",
+			Help:      "Transaction occurrences excluded during canonical ordering, by reason.",
+		}, []string{"reason"}),
 	}
 }
 
 func (m *Metrics) MethodTimingAt(l0_method string, l1_type string) *tmprometheus.Histogram {
 	return m.MethodTiming.WithLabelValues(l0_method, l1_type)
+}
+
+func (m *Metrics) TxsRejectedAt(reason string) *tmprometheus.CounterInt {
+	return m.TxsRejected.WithLabelValues(reason)
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	gogoproto "github.com/gogo/protobuf/proto"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/service"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -36,7 +37,7 @@ type Router struct {
 	lc *metricsLabelCache
 
 	options     *RouterOptions
-	privKey     NodeSecretKey
+	privKey     atypes.NodeSecretKey
 	peerManager *PeerManager
 
 	peerDB           utils.Watch[*peerDB]
@@ -61,7 +62,7 @@ func (r *Router) getChannelDescs() []*conn.ChannelDescriptor {
 
 // NewRouter creates a new Router.
 func NewRouter(
-	privKey NodeSecretKey,
+	privKey atypes.NodeSecretKey,
 	nodeInfoProducer func() *types.NodeInfo,
 	db dbm.DB,
 	options *RouterOptions,
@@ -84,7 +85,7 @@ func NewRouter(
 		}
 		initialAddrs = append(initialAddrs, addr)
 	}
-	selfID := privKey.Public().NodeID()
+	selfID := types.NodeIDFromPubKey(privKey.Public())
 	peerManager := newPeerManager[*ConnV2](selfID, options)
 	// initialAddrs will stay around util pex table fills the whole "extra" cache.
 	if err := peerManager.PushPex(utils.None[types.NodeID](), initialAddrs); err != nil {
@@ -150,9 +151,7 @@ func (r *Router) Advertise(maxAddrs int) []NodeAddress {
 func (r *Router) ConnInfos() []PeerConnInfo { return r.peerManager.ConnInfos() }
 func (r *Router) AllAddrs() []NodeAddress   { return r.peerManager.AllAddrs() }
 
-// Giga returns the GigaRouter if Autobahn is enabled, None otherwise.
-// Consumers (e.g. the /status RPC handler) use this to reach Autobahn-specific
-// state like the last committed block number.
+// Giga returns the configured Autobahn router, or None when disabled.
 func (r *Router) Giga() utils.Option[GigaRouter] { return r.giga }
 
 // OpenChannel opens a new channel for the given message type.
@@ -244,7 +243,7 @@ func (r *Router) acceptPeersRoutine(ctx context.Context) error {
 					}
 					giga, hasGiga := r.giga.Get()
 					if hasGiga {
-						spec = giga.fillInboundHandshake(spec)
+						spec = giga.Common().fillInboundHandshake(spec)
 					}
 					hConn, err := handshake(handshakeCtx, tcpConn, spec)
 					if err != nil {
@@ -252,7 +251,7 @@ func (r *Router) acceptPeersRoutine(ctx context.Context) error {
 					}
 					if hasGiga && hConn.msg.Giga.IsPresent() {
 						release()
-						return giga.RunInboundConn(ctx, hConn)
+						return giga.Common().runInboundConn(ctx, hConn)
 					}
 					// The node info exchange is part of the handshake, so it runs under
 					// the same deadline. Without it a peer that loses connectivity
@@ -314,7 +313,7 @@ func (r *Router) dialPeersRoutine(ctx context.Context) error {
 						if err != nil {
 							return fmt.Errorf("handshake(): %w", err)
 						}
-						if got := hConn.msg.NodeAuth.Key().NodeID(); got != id {
+						if got := types.NodeIDFromPubKey(hConn.msg.NodeAuth.Key()); got != id {
 							return fmt.Errorf("peer NodeID = %v, want %v", got, id)
 						}
 						if r.options.PexOnHandshake {
@@ -337,7 +336,7 @@ func (r *Router) dialPeersRoutine(ctx context.Context) error {
 						return err
 					}
 					dialAddrRaw := hConn.conn.RemoteAddr()
-					dialAddr := NodeAddress{NodeID: id, Hostname: dialAddrRaw.Addr().String(), Port: dialAddrRaw.Port()}
+					dialAddr := NodeAddress{NodeID: id, HostPort: tcp.HostPort{Hostname: dialAddrRaw.Addr().String(), Port: dialAddrRaw.Port()}}
 					if err := r.runConn(ctx, hConn, info, utils.Some(dialAddr)); err != nil {
 						return fmt.Errorf("r.runConn(): %w", err)
 					}

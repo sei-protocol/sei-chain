@@ -5,9 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
-
-	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
@@ -33,12 +30,13 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 	shared, isolated := newTestDataState(t, registry), newTestDataState(t, registry)
 
 	// Only byzantine validator can be the leader.
-	viewTimeout := func(view types.View) time.Duration {
-		if committee.Leader(view) == keys[3].Public() {
-			return time.Hour
+	viewTimeout := func(ctx context.Context, spec types.ConsensusSpec, view types.View) error {
+		if spec.Epoch.Committee().Leader(view) == keys[3].Public() {
+			return TestViewTimeout(ctx, spec, view)
 		}
-		return 0
+		return nil
 	}
+	allowedSpec := utils.NewAtomicSend(types.RoadHeight(0))
 	var states []*State
 	for i, key := range keys {
 		ds := shared
@@ -46,7 +44,13 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 			ds = isolated
 		}
 		state := utils.OrPanic1(NewState(&Config{
-			Key: key, ViewTimeout: viewTimeout, ProposalTimeout: time.Hour, MaxRate: rate.Inf,
+			SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
+				_, err := allowedSpec.Wait(ctx, func(height types.RoadHeight) bool { return spec.Height() <= height })
+				return err
+			},
+			Key:         key,
+			ViewTimeout: viewTimeout,
+
 			PersistentStateDir: utils.None[string](),
 		}, ds))
 		t.Cleanup(func() { require.NoError(t, state.Close()) })
@@ -85,6 +89,10 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 					if _, err := av.ProduceLocalBlock(lane, av.NextBlock(lane), types.GenPayload(rng)); err != nil {
 						return err
 					}
+					if err := byzantine.Avail().TestWaitForLaneQCs(ctx, byzantine.Avail().ConsensusSpec().Load()); err != nil {
+						return err
+					}
+					allowedSpec.Store(road)
 					// Byzantine node is guaranteed to get CommitQC.
 					qc, err := byzantine.Avail().CommitQC(ctx, road)
 					if err != nil {

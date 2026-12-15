@@ -73,6 +73,7 @@ func TestConv(t *testing.T) {
 			msgTest(rng, GenTimeoutVote(rng), TimeoutVoteConv, SignedTimeoutVoteConv),
 			msgTest(rng, GenAppVote(rng), AppVoteConv, SignedAppVoteConv),
 			msgTest(rng, GetChallenge(rng), ChallengeConv, SignedChallengeConv),
+			msgTest(rng, GenValidatorAddrAnnouncement(rng), ValidatorAddrAnnouncementConv, SignedValidatorAddrAnnouncementConv),
 		); err != nil {
 			t.Error(err)
 		}
@@ -120,7 +121,7 @@ func TestNewTimeoutQC(t *testing.T) {
 			Number:     GenViewNumber(rng) % view.Number,
 			EpochIndex: view.EpochIndex,
 		}
-		p := &Proposal{viewNumber: pView.Number, header: newRoadBlockHeader(pView.EpochIndex, pView.Height, utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))}
+		p := &Proposal{viewNumber: pView.Number, header: newRoadBlockHeader(pView.EpochIndex, pView.Height, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))}
 		if wantView.Less(pView) {
 			wantView = pView
 		}
@@ -142,7 +143,7 @@ func TestNewTimeoutQC(t *testing.T) {
 func TestNewTimeoutQC_MixedPrepareQCs(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := GenCommittee(rng, 4)
-	ep := NewEpoch(GenEpochIndex(rng), OpenRoadRange(), committee)
+	ep := NewEpoch(GenEpochIndex(rng), 0, committee, DefaultEpochParams())
 	view := View{Height: 0, Number: 0, EpochIndex: ep.EpochIndex()}
 
 	voteProposal := ProposalAt(ep, view)
@@ -173,7 +174,7 @@ func TestNewTimeoutQC_MixedPrepareQCs(t *testing.T) {
 func TestNewTimeoutQC_AllNone(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := GenCommittee(rng, 4)
-	ep := NewEpoch(GenEpochIndex(rng), OpenRoadRange(), committee)
+	ep := NewEpoch(GenEpochIndex(rng), 0, committee, DefaultEpochParams())
 	view := View{Height: 0, Number: 0, EpochIndex: ep.EpochIndex()}
 
 	votes := make([]*FullTimeoutVote, len(keys))
@@ -195,7 +196,7 @@ func TestNewTimeoutQC_AllNone(t *testing.T) {
 func TestTimeoutQCVerify_HighestPrepareQCSelected(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := GenCommittee(rng, 4)
-	ep := NewEpoch(GenEpochIndex(rng), OpenRoadRange(), committee)
+	ep := NewEpoch(GenEpochIndex(rng), 0, committee, DefaultEpochParams())
 	view := View{Height: 0, Number: 5, EpochIndex: ep.EpochIndex()}
 
 	makePQCAt := func(vn ViewNumber) *PrepareQC {

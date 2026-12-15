@@ -39,8 +39,7 @@ type laneState struct {
 	// hash of the last lane block, used as parent hash ONLY for local lane production, NEVER for validation.
 	// Resetting the parent hash is a valid producer behavior, but makes other validators
 	// wait for previous blocks to be pruned before accepting, slowing lane production.
-	// None on startup (even if last block is not pruned), so that parent hash reset is
-	// exercised on every restart (instead of being an obscure corner case).
+	// Restored from the retained lane tip on startup; None when no blocks are restored.
 	lastHash utils.Option[types.LaneBlockHeaderHash]
 	// nextBlockToPersist tracks per-lane how far block persistence has progressed.
 	// Proposal and vote subscriptions only yield blocks below this cursor.
@@ -100,7 +99,7 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, loaded *loadedStat
 		if !ok {
 			return nil, fmt.Errorf("persisted commitQC %d is outside anchor epochs", qc.Height())
 		}
-		if err := qc.Verify(ep); err != nil {
+		if err := qc.Verify(ep, i.lastCommitQC()); err != nil {
 			return nil, fmt.Errorf("persisted commitQC %d verify: %w", qc.Height(), err)
 		}
 		i.roads.pushBack(newRoad(qc, ep))
@@ -118,14 +117,11 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, loaded *loadedStat
 
 // restoreBlocks loads WAL proposals into lane queues. The anchor is persisted
 // first and blocks are written sequentially per lane, so gaps, parent-hash
-// mismatches, and over-capacity indicate corruption or a bug.
+// mismatches indicate corruption or a bug. Capacity is enforced lazily across epochs.
 func (i *inner) restoreBlocks(blocks map[types.LaneID][]persist.LoadedBlock) error {
 	for lane, ls := range i.lanes {
 		q := ls.blocks
 		for _, b := range blocks[lane] {
-			if q.Len() >= BlocksPerLane {
-				return fmt.Errorf("lane %s: loaded %d blocks exceeds capacity %d", lane, len(blocks[lane]), BlocksPerLane)
-			}
 			if b.Height < q.next {
 				continue
 			}
@@ -143,6 +139,7 @@ func (i *inner) restoreBlocks(blocks map[types.LaneID][]persist.LoadedBlock) err
 				}
 			}
 			q.pushBack(b.Proposal)
+			ls.lastHash = utils.Some(b.Proposal.Msg().Block().Header().Hash())
 		}
 		ls.nextBlockToPersist = q.next
 	}
@@ -153,6 +150,15 @@ func (i *inner) restoreBlocks(blocks map[types.LaneID][]persist.LoadedBlock) err
 func (i *inner) persistedCommitQC() utils.Option[*types.CommitQC] {
 	if i.nextCommitQCToPersist > i.roads.first {
 		return utils.Some(i.roads.q[i.nextCommitQCToPersist-1].commitQC)
+	}
+	return i.anchor.CommitQC()
+}
+
+// lastCommitQC returns the CommitQC of the road before roads.next, from the retained roads or anchor.
+// It is None only when roads.next is the first road of the chain.
+func (i *inner) lastCommitQC() utils.Option[*types.CommitQC] {
+	if i.roads.next > i.roads.first {
+		return utils.Some(i.roads.q[i.roads.next-1].commitQC)
 	}
 	return i.anchor.CommitQC()
 }

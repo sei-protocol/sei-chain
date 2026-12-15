@@ -9,7 +9,6 @@ build/
 dist/
 cache/
 ./evm_stress
-/autobahn-e2e
 *.iml
 
 # Local .terraform directories
@@ -49,8 +48,10 @@ contracts/artifacts
 
 # Integration tests build artifacts
 integration_test/dapp_tests/artifacts
+integration_test/autobahn/evm_alloc.json
 
 # DB benchmark data and artifacts
 sei-db/bench/gigasim/bin/
 sei-db/bench/lakesim/bin/
+sei-db/bench/receiptsim/bin/
 sei-db/db_engine/litt/bin/

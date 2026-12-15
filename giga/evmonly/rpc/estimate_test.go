@@ -10,13 +10,15 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/export"
+	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 func latestBlockSelector() *ethrpc.BlockNumberOrHash {
@@ -48,7 +50,7 @@ func TestEstimateGasHappyPath(t *testing.T) {
 	require.Equal(t, from, gotMsg.From)
 	require.Equal(t, &to, gotMsg.To)
 	requireSimulationChecksSkipped(t, gotMsg)
-	require.Equal(t, uint64(defaultCallGasCap), gotGasCap)
+	require.Equal(t, params.MaxTxGas, gotGasCap)
 }
 
 func TestEstimateGasOmittedGasUsesGasEstimatorDefault(t *testing.T) {
@@ -68,7 +70,7 @@ func TestEstimateGasOmittedGasUsesGasEstimatorDefault(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, gotMsg)
-	// An omitted gas must reach the backend as 0, not defaultCallGasCap.
+	// An omitted gas must reach the backend as 0, not the call gas cap.
 	require.Zero(t, gotMsg.GasLimit)
 }
 
@@ -104,12 +106,12 @@ func TestEstimateGasCapsExplicitGasAboveDefault(t *testing.T) {
 		},
 	}
 	api := &estimateAPI{backend: backend}
-	explicit := hexutil.Uint64(defaultCallGasCap * 10)
+	explicit := hexutil.Uint64(params.MaxTxGas * 10)
 
 	_, err := api.EstimateGas(t.Context(), export.TransactionArgs{To: &to, Gas: &explicit}, latestBlockSelector(), nil, nil)
 
 	require.NoError(t, err)
-	require.Equal(t, uint64(defaultCallGasCap), gotMsg.GasLimit)
+	require.Equal(t, params.MaxTxGas, gotMsg.GasLimit)
 }
 
 func TestEstimateGasSurfacesRevertReason(t *testing.T) {
@@ -129,10 +131,10 @@ func TestEstimateGasSurfacesRevertReason(t *testing.T) {
 	require.Zero(t, got)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "insufficient balance")
-	var revertErr *revertError
-	require.ErrorAs(t, err, &revertErr)
-	require.Equal(t, 3, revertErr.ErrorCode())
-	require.Equal(t, hexutil.Encode(revert), revertErr.ErrorData())
+	requireErrorCode(t, err, rpcerr.CodeExecutionReverted)
+	var data ethrpc.DataError
+	require.ErrorAs(t, err, &data)
+	require.Equal(t, hexutil.Encode(revert), data.ErrorData())
 }
 
 func TestEstimateGasPassesThroughNonRevertError(t *testing.T) {
@@ -163,14 +165,14 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's estimate ran against the latest state")
 				return 0, nil, nil
 			}
-			backend.estimateGasAt = func(_ context.Context, msg *core.Message, gasCap uint64, header *ethtypes.Header) (uint64, []byte, error) {
+			backend.estimateGasAt = func(_ context.Context, msg *core.Message, gasCap uint64, ref abevm.BlockRef) (uint64, []byte, error) {
 				require.Equal(t, &to, msg.To)
-				require.Equal(t, uint64(defaultCallGasCap), gasCap)
-				requirePastHeader(t, tc.wantNumber, header)
+				require.Equal(t, params.MaxTxGas, gasCap)
+				requirePastBlock(t, tc.wantNumber, ref)
 				return 30_000, nil, nil
 			}
 
-			got, err := (&estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &tc.block, nil, nil)
+			got, err := (&estimateAPI{backend: backend}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &tc.block, nil, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Uint64(30_000), got)
@@ -179,23 +181,24 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 
 	t.Run("revert", func(t *testing.T) {
 		backend := pastBlocksBackend(5)
-		backend.estimateGasAt = func(context.Context, *core.Message, uint64, *ethtypes.Header) (uint64, []byte, error) {
+		backend.estimateGasAt = func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
 			return 0, revertData("too early"), vm.ErrExecutionReverted
 		}
 		block := ethrpc.BlockNumberOrHashWithNumber(3)
 
-		_, err := (&estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
+		_, err := (&estimateAPI{backend: backend}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
 
-		var revert *revertError
-		require.ErrorAs(t, err, &revert)
-		require.Equal(t, hexutil.Encode(revertData("too early")), revert.ErrorData())
+		requireErrorCode(t, err, rpcerr.CodeExecutionReverted)
+		var data ethrpc.DataError
+		require.ErrorAs(t, err, &data)
+		require.Equal(t, hexutil.Encode(revertData("too early")), data.ErrorData())
 	})
 
 	t.Run("unknown hash", func(t *testing.T) {
 		backend := pastBlocksBackend(5)
 		block := ethrpc.BlockNumberOrHashWithHash(common.Hash{0xaa}, false)
 
-		_, err := (&estimateAPI{backend: backend, blocks: &blockAPI{backend: backend}}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
+		_, err := (&estimateAPI{backend: backend}).EstimateGas(t.Context(), export.TransactionArgs{To: &to}, &block, nil, nil)
 
 		require.ErrorIs(t, err, errBlockNotFound)
 	})
@@ -227,7 +230,7 @@ func TestHandlerServesEstimateGas(t *testing.T) {
 			return 21_000, nil, nil
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

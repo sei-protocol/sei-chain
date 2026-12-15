@@ -64,10 +64,13 @@ type ConsensusSpec struct {
 // Height is the RoadHeight of the next view: CommitQC.Height()+1, or the start of
 // the genesis epoch if there is no tip.
 func (s ConsensusSpec) Height() RoadHeight {
-	if qc, ok := s.CommitQC.Get(); ok {
-		return qc.Height() + 1
-	}
-	return s.Epoch.RoadRange().First
+	return nextRoadHeight(s.Epoch, s.CommitQC)
+}
+
+// ParentHeader returns the header of the road block before the next view's, or None
+// if the next view is the first road block of the chain.
+func (s ConsensusSpec) ParentHeader() utils.Option[*RoadBlockHeader] {
+	return s.CommitQC.Map((*CommitQC).Header)
 }
 
 // ViewSpec is ConsensusSpec plus the TimeoutQC for the current view number.
@@ -98,16 +101,16 @@ func (vs *ViewSpec) NextTimestamp() time.Time {
 }
 
 // TimestampRange returns the earliest and latest proposal timestamps accepted
-// for this view, inclusive. The width is viewTimeout * (view number + 1).
-func (vs *ViewSpec) TimestampRange(viewTimeout time.Duration) (earliest, latest time.Time) {
+// for this view, inclusive. The width is the epoch view timeout * (view number + 1).
+func (vs *ViewSpec) TimestampRange() (earliest, latest time.Time) {
 	earliest = vs.NextTimestamp()
-	latest = earliest.Add(viewTimeout * time.Duration(vs.View().Number+1)) //nolint:gosec // view number stays far below 2^63
+	latest = earliest.Add(vs.Epoch.Params().ViewTimeout() * time.Duration(vs.View().Number+1)) //nolint:gosec // view number stays far below 2^63
 	return earliest, latest
 }
 
-// ClampTimestamp returns timestamp limited to TimestampRange(viewTimeout).
-func (vs *ViewSpec) ClampTimestamp(timestamp time.Time, viewTimeout time.Duration) time.Time {
-	earliest, latest := vs.TimestampRange(viewTimeout)
+// ClampTimestamp returns timestamp limited to TimestampRange().
+func (vs *ViewSpec) ClampTimestamp(timestamp time.Time) time.Time {
+	earliest, latest := vs.TimestampRange()
 	if timestamp.Before(earliest) {
 		return earliest
 	}
@@ -132,12 +135,6 @@ func (m *Proposal) View() View { return m.header.view(m.viewNumber) }
 
 // Header returns the road block header.
 func (m *Proposal) Header() *RoadBlockHeader { return m.header }
-
-// Verify checks epoch binding and lane-range bounds, lengths, committee membership,
-// and empty-range hashes. FullProposal.Verify additionally checks QC-chain continuity.
-func (m *Proposal) Verify(ep *Epoch) error {
-	return m.header.Verify(ep)
-}
 
 // FullProposal is a proposal with justification.
 type FullProposal struct {
@@ -210,8 +207,8 @@ func buildProposal(
 				return nil, fmt.Errorf("laneQC %v for lane %v", lQC.Header().Lane(), lane)
 			}
 			laneRange := NewLaneRange(lane, first, utils.Some(lQC.Header()))
-			if got := laneRange.Len(); got > MaxLaneRangeInProposal {
-				return nil, fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", lane, got, MaxLaneRangeInProposal)
+			if got := laneRange.Len(); got > viewSpec.Epoch.Params().LaneRangeCap() {
+				return nil, fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", lane, got, viewSpec.Epoch.Params().LaneRangeCap())
 			}
 			laneRanges = append(laneRanges, laneRange)
 		} else {
@@ -223,7 +220,9 @@ func buildProposal(
 			laneRanges = append(laneRanges, NewLaneRange(lane, first, utils.None[*LaneBlockHeader]()))
 		}
 	}
-	return &Proposal{viewNumber: viewSpec.View().Number, header: newRoadBlockHeader(viewSpec.View().EpochIndex, viewSpec.View().Height, timestamp, laneRanges)}, nil
+	view := viewSpec.View()
+	parentHash := viewSpec.ParentHeader().Map((*RoadBlockHeader).Hash)
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, parentHash, timestamp, laneRanges)}, nil
 }
 
 // NewProposalForTesting builds a FullProposal exactly like NewProposal but attaches the
@@ -271,8 +270,8 @@ func (m *FullProposal) TimeoutQC() utils.Option[*TimeoutQC] {
 }
 
 // Verify checks the FullProposal against vs.
-// Timestamps outside TimestampRange(viewTimeout) are rejected.
-func (m *FullProposal) Verify(vs ViewSpec, viewTimeout time.Duration) error {
+// Timestamps outside the epoch's timestamp range are rejected.
+func (m *FullProposal) Verify(vs ViewSpec) error {
 	c := vs.Epoch.Committee()
 	return scope.Parallel(func(s scope.ParallelScope) error {
 		// Does the view match?
@@ -280,7 +279,7 @@ func (m *FullProposal) Verify(vs ViewSpec, viewTimeout time.Duration) error {
 			return fmt.Errorf("view = %v, want %v", m.View(), vs.View())
 		}
 
-		earliest, latest := vs.TimestampRange(viewTimeout)
+		earliest, latest := vs.TimestampRange()
 		if got := m.Header().Timestamp(); got.Before(earliest) || got.After(latest) {
 			return fmt.Errorf("proposal.Header().Timestamp() = %v, want >= %v and <= %v", got, earliest, latest)
 		}
@@ -291,6 +290,10 @@ func (m *FullProposal) Verify(vs ViewSpec, viewTimeout time.Duration) error {
 		// Verify the proposer's signature.
 		if err := m.proposal.VerifySig(); err != nil {
 			return fmt.Errorf("proposal signature: %w", err)
+		}
+		// Does the proposal, new or reproposed, follow the previous road block?
+		if err := m.Header().VerifyWithParent(vs.Epoch, vs.CommitQC); err != nil {
+			return fmt.Errorf("proposal: %w", err)
 		}
 		// Do we have the required timeoutQC?
 		if got, want := NextViewOpt(vs.TimeoutQC), NextViewOpt(m.timeoutQC); got != want {
@@ -316,18 +319,9 @@ func (m *FullProposal) Verify(vs ViewSpec, viewTimeout time.Duration) error {
 				return nil
 			}
 		}
-		// Verify the proposal's epoch binding, road range, lane structure, and membership.
-		proposal := m.proposal.Msg()
-		if err := proposal.Verify(vs.Epoch); err != nil {
-			return fmt.Errorf("proposal: %w", err)
-		}
-		// Verify each lane range against the previous commitQC and its laneQC justification.
+		// Verify the laneQC justification of each lane range.
 		for lane := range c.Lanes().All() {
-			r := proposal.Header().LaneRange(lane)
-			// Verify that range matches previous commitQC.
-			if got, want := r.First(), LaneRangeOpt(vs.CommitQC, r.Lane()).Next(); got != want {
-				return fmt.Errorf("laneRange[%v].First() = %v, want %v", r.Lane(), got, want)
-			}
+			r := m.Header().LaneRange(lane)
 			// Verify that the necessary laneQC is present and valid.
 			if r.First() < r.Next() {
 				qc, ok := m.LaneQC(r.Lane())

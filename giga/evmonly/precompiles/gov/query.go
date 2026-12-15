@@ -137,7 +137,7 @@ func (p Precompile) tallyResultQuery(s store, method *abi.Method, args []interfa
 		return nil, fmt.Errorf("%w: %d", errUnknownProposal, id)
 	}
 	if prop.status == StatusVotingPeriod {
-		outcome, err := liveTally(p.Electorate, s, id)
+		outcome, err := liveTally(p.Electorate, s, id, prop.votingEndTime)
 		if err != nil {
 			return nil, err
 		}

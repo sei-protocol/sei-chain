@@ -41,12 +41,11 @@
 //
 // # PersistentStateDir Configuration
 //
-// At config level, PersistentStateDir is an Option[string]. NewState creates a persister when
-// it is Some(path). When None, no persister is created (persistence
-// disabled - DANGEROUS, may lead to SLASHING if the node restarts and double-votes;
-// only use for testing). When Some(path), the path must already exist and be
-// writable (verified by writing a temp file at startup); returns error otherwise.
-// TODO: surface the None warning in CLI --help (e.g. stream command or config docs).
+// PersistentStateDir is an Option[string]. NewState creates a persister when it is Some(path),
+// and the path must already exist and be writable (verified by writing a temp file at startup);
+// otherwise NewState returns an error. None disables persistence, which may lead to SLASHING if
+// the node restarts and double-votes. Only unit tests pass None; node config always requires a
+// persistent_state_dir.
 //
 // # Recovery Behavior
 //
@@ -158,8 +157,8 @@ func (s *State) pushSpec(ctx context.Context, spec types.ConsensusSpec) error {
 	if specViewHeight <= s.innerRecv.Load().spec.Height() {
 		return nil
 	}
-	if err := s.specLimiter.Wait(ctx); err != nil {
-		return err
+	if err := s.cfg.SpecLimiter(ctx, spec); err != nil {
+		return fmt.Errorf("SpecLimiter: %w", err)
 	}
 
 	for iSend := range s.inner.Lock() {
@@ -229,7 +228,7 @@ func (s *State) pushProposal(ctx context.Context, proposal *types.FullProposal) 
 	if vs.View() != proposal.View() {
 		return nil
 	}
-	if err := proposal.Verify(vs, s.cfg.ProposalTimeout); err != nil {
+	if err := proposal.Verify(vs); err != nil {
 		return fmt.Errorf("proposal.Verify(): %w", err)
 	}
 	// Update.
@@ -256,7 +255,7 @@ func (s *State) pushPrepareQC(ctx context.Context, qc *types.PrepareQC) error {
 	if vs.View() != qc.View() {
 		return nil
 	}
-	if err := qc.Verify(vs.Epoch); err != nil {
+	if err := qc.Verify(vs.Epoch, vs.CommitQC); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
 	// Update.

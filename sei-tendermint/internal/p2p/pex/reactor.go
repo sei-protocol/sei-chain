@@ -190,18 +190,13 @@ func (r *Reactor) handlePexMessage(m p2p.RecvMsg[*pb.PexMessage]) error {
 
 	case *pb.PexMessage_PexResponse:
 		resp := msg.PexResponse
-		// Verify that the response does not exceed the safety limit.
-		if got, wantMax := len(resp.Addresses), p2p.MaxPexAddrs; got > wantMax {
-			return fmt.Errorf("peer sent too many addresses (%d > maxiumum %d)", got, wantMax)
+		urls := make([]string, len(resp.Addresses))
+		for i, addr := range resp.Addresses {
+			urls[i] = addr.GetUrl()
 		}
-
-		var addrs []p2p.NodeAddress
-		for _, pexAddress := range resp.Addresses {
-			addr, err := p2p.ParseNodeAddress(pexAddress.Url)
-			if err != nil {
-				return fmt.Errorf("PEX parse node address error: %w", err)
-			}
-			addrs = append(addrs, addr)
+		addrs, err := p2p.ParsePexAddrs(urls)
+		if err != nil {
+			return fmt.Errorf("PEX parse node addresses: %w", err)
 		}
 		if err := r.router.AddAddrs(m.From, addrs); err != nil {
 			return fmt.Errorf("failed adding addresses from PEX response: %w", err)

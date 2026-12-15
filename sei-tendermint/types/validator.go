@@ -71,6 +71,7 @@ func NewValidator(pubKey crypto.PubKey, votingPower int64) *Validator {
 
 var ErrNilValidator = errors.New("nil validator")
 var ErrNegativeVotingPower = errors.New("validator has negative voting power")
+var ErrVotingPowerTooHigh = errors.New("validator voting power exceeds the maximum total voting power")
 var ErrBadAddressSize = errors.New("validator address has bad size")
 
 // ValidateBasic performs basic validation.
@@ -80,6 +81,9 @@ func (v *Validator) ValidateBasic() error {
 	}
 	if v.VotingPower < 0 {
 		return ErrNegativeVotingPower
+	}
+	if v.VotingPower > MaxTotalVotingPower {
+		return ErrVotingPowerTooHigh
 	}
 
 	if len(v.Address) != crypto.AddressSize {

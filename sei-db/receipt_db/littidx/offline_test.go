@@ -122,7 +122,7 @@ func TestOfflinePruneAfter(t *testing.T) {
 	require.Equal(t, int64(keepThrough), store.LatestVersion())
 
 	for block := uint64(1); block <= count; block++ {
-		r, err := store.GetReceiptFromStore(ctx, litTxHash(block, 0))
+		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		if block <= keepThrough {
 			require.NoErrorf(t, err, "block %d should survive", block)
 			require.Equal(t, block, r.BlockNumber)
@@ -191,14 +191,15 @@ func TestOfflinePruneAfterNoOp(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.Equal(t, int64(count), store.LatestVersion())
 	for block := uint64(1); block <= count; block++ {
-		r, err := store.GetReceiptFromStore(ctx, litTxHash(block, 0))
+		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoError(t, err)
 		require.Equal(t, block, r.BlockNumber)
 	}
 }
 
 // TestOfflinePruneAfterBelowRetentionFloor verifies that PruneAfter below the retention floor lowers the
-// floor to the target, so the receipts rewritten above it are served.
+// floor to the block after the target, so the store advertises no block it lacks and serves the receipts
+// rewritten above the target.
 func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 	dir := t.TempDir()
 	storeKey := storetypes.NewKVStoreKey("evm")
@@ -207,7 +208,7 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 
 	cfg := offlineCfg(dir)
 	cfg.ExternalPruning = true // drive PruneHistory directly, no jittered background pruner racing the test
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 
 	addr := common.HexToAddress("0xc0de")
@@ -227,9 +228,9 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.Equal(t, int64(3), store.LatestVersion())
-	require.Equal(t, int64(3), store.EarliestVersion(), "the floor must drop to the target")
+	require.Equal(t, int64(4), store.EarliestVersion(), "the floor must drop to the block after the target")
 	writeLitBlock(t, store, ctx, 4, litReceipt(4, 0, addr, topic))
-	r, err := store.GetReceiptFromStore(ctx, litTxHash(4, 0))
+	r, err := store.GetReceipt(ctx, litTxHash(4, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(4), r.BlockNumber)
 }
@@ -244,7 +245,7 @@ func TestOfflinePruneAfterToZero(t *testing.T) {
 
 	cfg := offlineCfg(dir)
 	cfg.ExternalPruning = true // drive PruneHistory directly, no jittered background pruner racing the test
-	store, err := littidx.NewReceiptStore(cfg, storeKey)
+	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 
 	addr := common.HexToAddress("0xc0de")
@@ -273,7 +274,7 @@ func TestOfflinePruneAfterToZero(t *testing.T) {
 	require.Zero(t, store.LatestVersion())
 	require.Zero(t, store.EarliestVersion(), "the floor must drop to 0")
 	writeLitBlock(t, store, ctx, 1, litReceipt(1, 0, addr, topic))
-	r, err := store.GetReceiptFromStore(ctx, litTxHash(1, 0))
+	r, err := store.GetReceipt(ctx, litTxHash(1, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), r.BlockNumber)
 }
@@ -304,6 +305,7 @@ func TestOfflinePruneAfterRefusesBelowOldestReceipt(t *testing.T) {
 		writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
 	}
 	require.NoError(t, store.Close())
+	require.NoError(t, littidx.ClearRetentionFloor(dir))
 
 	cfg := offlineCfg(dir)
 	err := littidx.PruneAfter(cfg, lowest-1)
@@ -316,7 +318,7 @@ func TestOfflinePruneAfterRefusesBelowOldestReceipt(t *testing.T) {
 
 	require.Equal(t, int64(highest), store.LatestVersion())
 	for block := uint64(lowest); block <= highest; block++ {
-		r, err := store.GetReceiptFromStore(ctx, litTxHash(block, 0))
+		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoErrorf(t, err, "block %d should still be readable", block)
 		require.Equal(t, block, r.BlockNumber)
 	}
@@ -324,4 +326,35 @@ func TestOfflinePruneAfterRefusesBelowOldestReceipt(t *testing.T) {
 	logs, err := store.FilterLogs(ctx, 1, highest, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, highest-lowest+1, "tag index should be untouched")
+}
+
+// TestOfflinePruneAfterBelowFirstWrittenBlock verifies that a store whose first write set its
+// retention floor rolls back below that block by discarding every receipt, as a pruned store does,
+// advertises no block at or below the target, and accepts the next block afterwards.
+func TestOfflinePruneAfterBelowFirstWrittenBlock(t *testing.T) {
+	dir := t.TempDir()
+	store, ctx := setupLittIdx(t, dir)
+
+	addr := common.HexToAddress("0xc0de")
+	topic := common.HexToHash("0xdead")
+	const lowest = 3
+	const highest = 9
+	for block := uint64(lowest); block <= highest; block++ {
+		writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
+	}
+	require.NoError(t, store.Close())
+
+	require.NoError(t, littidx.PruneAfter(offlineCfg(dir), lowest-1))
+	stored, _, _, err := littidx.GetRange(offlineCfg(dir))
+	require.NoError(t, err)
+	require.False(t, stored, "no receipt above the target may survive")
+
+	store, ctx = setupLittIdx(t, dir)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.Equal(t, int64(lowest-1), store.LatestVersion())
+	require.Equal(t, int64(lowest), store.EarliestVersion(), "the floor drops to the block after the target")
+	writeLitBlock(t, store, ctx, lowest, litReceipt(lowest, 0, addr, topic))
+	r, err := store.GetReceipt(ctx, litTxHash(lowest, 0))
+	require.NoError(t, err)
+	require.Equal(t, uint64(lowest), r.BlockNumber)
 }

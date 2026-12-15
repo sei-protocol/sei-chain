@@ -24,13 +24,14 @@ import (
 //	't' + block (u64 BE) + kind (1B) + tag (20B addr / 32B topic)
 //	    + txIndex (u32 BE) + firstLogIndex (u32 BE) + txHash (32B)  -> nil
 //
-// A query seeks the (block, tag) entries, intersects candidates across the
-// criteria dimensions, then point-reads only the matching receipts from litt
+// A query reads the (block, tag) entries it names, intersects candidates across
+// the criteria dimensions, then point-reads only the matching receipts from litt
 // by the tx hash carried in the key. The kind byte keeps the address and each
 // topic position in disjoint keyspaces (criteria are positional).
-// firstLogIndex is the receipt's block-wide first log index, stored so reads
-// can number logs without decoding the receipts before it. Pruning a block
-// range is a single range tombstone (see deleteIndexRange).
+// firstLogIndex is the receipt's block-wide first log index. Reads do not use
+// it, since each log's index is stored in its receipt; it stays in the key so
+// existing indexes keep their layout. Pruning a block range is a single range
+// tombstone (see deleteIndexRange).
 const (
 	littTagKeyPrefix = 't'
 
@@ -46,9 +47,12 @@ const (
 	littTagKeyMaxLen = 1 + blockNumLen + 1 + littTopicTagLen + littTagSuffixLen
 )
 
-// littTagRef is what a tag scan recovers per candidate transaction: the
-// receipt's block-wide first log index and the tx hash to look it up in litt.
+// littTagRef is what a tag scan recovers per candidate transaction: the tx
+// hash to look it up in litt.
 type littTagRef struct {
+	// firstLogIndex is decoded from the key and not used by reads, which take
+	// each log's index from its receipt. It stays in the key for compatibility
+	// with existing indexes.
 	firstLogIndex uint32
 	txHash        common.Hash
 }
@@ -60,11 +64,6 @@ func littTagBlockKey(blockNumber uint64) []byte {
 	key[0] = littTagKeyPrefix
 	binary.BigEndian.PutUint64(key[1:], blockNumber)
 	return key
-}
-
-// littTagKindKey bounds a single (block, kind) keyspace.
-func littTagKindKey(blockNumber uint64, kind byte) []byte {
-	return append(littTagBlockKey(blockNumber), kind)
 }
 
 // littTagTagKey is the scan prefix for one (block, kind+tag).
@@ -93,39 +92,79 @@ func appendLittTagKey(
 	return append(dst, txHash[:]...)
 }
 
-// addressTag and topicTag build the kind+tag bytes that key membership is
-// matched on; criteriaTagGroups turns filter criteria into tag groups (OR
-// within a group, AND across groups — logfilter.MatchLog semantics), one group per
-// constrained dimension (the address list, each non-empty topic position).
-func addressTag(addressHex string) []byte {
-	addr := common.HexToAddress(addressHex)
-	return append([]byte{tagKindAddress}, addr[:]...)
+// scanMinTags is the number of tags above which a group is answered by scanning a block's keys of the
+// group's kind, rather than by one seek per tag.
+const scanMinTags = 32
+
+// tagGroup is the tags one constrained dimension of a query accepts: a log matches the dimension
+// when it carries any one of them.
+type tagGroup struct {
+	// kind is the kind byte of every tag in the group.
+	kind byte
+	// tags are the kind-prefixed tags of the group.
+	tags [][]byte
+	// members holds the tags without their kind byte. It is nil for a group answered by seeks.
+	members map[string]struct{}
 }
 
+// newTagGroup returns the group of the kind-prefixed tags, all of the given kind.
+func newTagGroup(kind byte, tags [][]byte) tagGroup {
+	group := tagGroup{kind: kind, tags: tags}
+	// A seek per tag opens an iterator per tag, so its cost grows with the tag count. A scan visits
+	// the block's keys of the kind, so its cost grows with the block's logs and not with the tag count.
+	// At scanMinTags tags the seeks cost about what a scan of a 5,000-log block does. Beyond that the
+	// scan is the cheaper path for any block that size or smaller, and for a denser block its cost is
+	// still capped by the block's logs where the seeks' is not.
+	if len(tags) > scanMinTags {
+		group.members = tagMembers(tags)
+	}
+	return group
+}
+
+// tagMembers returns the set of the kind-prefixed tags with their kind bytes removed.
+func tagMembers(tags [][]byte) map[string]struct{} {
+	members := make(map[string]struct{}, len(tags))
+	for _, tag := range tags {
+		members[string(tag[1:])] = struct{}{}
+	}
+	return members
+}
+
+// topicTag returns the kind-prefixed tag of a topic at the given position.
 func topicTag(position int, topic common.Hash) []byte {
 	return append([]byte{tagKindTopic0 + byte(position)}, topic[:]...) //nolint:gosec // position < maxIndexedTopics
 }
 
-func criteriaTagGroups(crit filters.FilterCriteria) [][][]byte {
-	var groups [][][]byte
+// criteriaTagGroups returns one tag group per constrained dimension of crit: the address list, then
+// each non-empty topic position. A log matches crit when it matches every group (logfilter.MatchLog).
+func criteriaTagGroups(crit filters.FilterCriteria) []tagGroup {
+	var groups []tagGroup
 	if len(crit.Addresses) > 0 {
-		group := make([][]byte, 0, len(crit.Addresses))
+		tags := make([][]byte, 0, len(crit.Addresses))
 		for _, addr := range crit.Addresses {
-			group = append(group, append([]byte{tagKindAddress}, addr[:]...))
+			tags = append(tags, append([]byte{tagKindAddress}, addr[:]...))
 		}
-		groups = append(groups, group)
+		groups = append(groups, newTagGroup(tagKindAddress, tags))
 	}
 	for p, topicList := range crit.Topics {
 		if p >= maxIndexedTopics || len(topicList) == 0 {
 			continue
 		}
-		group := make([][]byte, 0, len(topicList))
+		tags := make([][]byte, 0, len(topicList))
 		for _, topic := range topicList {
-			group = append(group, topicTag(p, topic))
+			tags = append(tags, topicTag(p, topic))
 		}
-		groups = append(groups, group)
+		groups = append(groups, newTagGroup(tagKindTopic0+byte(p), tags)) //nolint:gosec // p < maxIndexedTopics
 	}
 	return groups
+}
+
+// tagWidth returns the byte width of a tag of the given kind.
+func tagWidth(kind byte) int {
+	if kind == tagKindAddress {
+		return littAddrTagLen
+	}
+	return littTopicTagLen
 }
 
 // parseLittTagKey extracts the transaction index and ref (first log index + tx
@@ -134,11 +173,7 @@ func parseLittTagKey(key []byte) (txIndex uint32, ref littTagRef, err error) {
 	if len(key) < 1+blockNumLen+1 {
 		return 0, littTagRef{}, fmt.Errorf("corrupt receipt tag key %x", key)
 	}
-	tagLen := littTopicTagLen
-	if key[1+blockNumLen] == tagKindAddress {
-		tagLen = littAddrTagLen
-	}
-	suffixStart := 1 + blockNumLen + 1 + tagLen
+	suffixStart := 1 + blockNumLen + 1 + tagWidth(key[1+blockNumLen])
 	if len(key) != suffixStart+littTagSuffixLen {
 		return 0, littTagRef{}, fmt.Errorf("corrupt receipt tag key %x", key)
 	}
@@ -166,9 +201,7 @@ func prefixSuccessor(prefix []byte) []byte {
 // stageTagKeys writes the tag keys for every log in the block (records already
 // sorted by transaction index) onto the index batch. Values are nil — all
 // information is in the key — so re-staging the same data (crash replay) is
-// idempotent. firstLogIndex is block-wide within a single call; a block split
-// across calls (legacy migration) restarts it per part — harmless, as the RPC
-// layer recomputes log indices from canonical block data.
+// idempotent.
 func (s *littReceiptStore) stageTagKeys(
 	batch dbtypes.Batch,
 	blockNumber uint64,
@@ -283,12 +316,17 @@ func (s *littReceiptStore) filterLogsByTags(
 func (s *littReceiptStore) blockLogs(
 	ctx context.Context,
 	block uint64,
-	groups [][][]byte,
+	groups []tagGroup,
 	crit filters.FilterCriteria,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(groups) == 0 {
+		// No address or topic narrows the candidates, so every log-bearing receipt would be one. One read
+		// of the block's value replaces a point read per transaction.
+		return s.wholeBlockLogs(ctx, block, crit, budget)
 	}
 	candidates, err := s.blockTagCandidates(block, groups)
 	if err != nil {
@@ -300,28 +338,13 @@ func (s *littReceiptStore) blockLogs(
 	return s.candidateBlockLogs(ctx, candidates, crit, budget)
 }
 
-// blockTagCandidates returns the block's candidate transactions. With no
-// criteria groups it scans the address keyspace (every log-bearing tx has an
-// address tag). Otherwise it scans exactly one tag's keys per (group, tag) —
-// the index iterator has no SeekGE, so a tight bounded scan is the
-// seek-equivalent — and intersects: a tx survives only if some tag of every
-// group named it.
-func (s *littReceiptStore) blockTagCandidates(blockNumber uint64, groups [][][]byte) (map[uint32]littTagRef, error) {
-	if len(groups) == 0 {
-		set := make(map[uint32]littTagRef)
-		err := s.scanTagRange(
-			littTagKindKey(blockNumber, tagKindAddress), littTagKindKey(blockNumber, tagKindAddress+1), set)
-		return set, err
-	}
-
+// blockTagCandidates returns the block's transactions that some tag of every group names. groups must not be empty.
+func (s *littReceiptStore) blockTagCandidates(blockNumber uint64, groups []tagGroup) (map[uint32]littTagRef, error) {
 	groupSets := make([]map[uint32]littTagRef, len(groups))
 	for gi, group := range groups {
-		set := make(map[uint32]littTagRef)
-		for _, tag := range group {
-			prefix := littTagTagKey(blockNumber, tag)
-			if err := s.scanTagRange(prefix, prefixSuccessor(prefix), set); err != nil {
-				return nil, err
-			}
+		set, err := s.groupCandidates(blockNumber, group)
+		if err != nil {
+			return nil, err
 		}
 		if len(set) == 0 {
 			return nil, nil // this dimension matched nothing; intersection empty
@@ -345,6 +368,57 @@ func (s *littReceiptStore) blockTagCandidates(blockNumber uint64, groups [][][]b
 		}
 	}
 	return result, nil
+}
+
+// groupCandidates returns the block's transactions that some tag of group names.
+func (s *littReceiptStore) groupCandidates(blockNumber uint64, group tagGroup) (map[uint32]littTagRef, error) {
+	set := make(map[uint32]littTagRef)
+	if group.members != nil {
+		if err := s.scanKindRange(blockNumber, group, set); err != nil {
+			return nil, err
+		}
+		return set, nil
+	}
+	for _, tag := range group.tags {
+		// The index iterator has no SeekGE, so a scan bounded to the tag's prefix stands in for a seek.
+		prefix := littTagTagKey(blockNumber, tag)
+		if err := s.scanTagRange(prefix, prefixSuccessor(prefix), set); err != nil {
+			return nil, err
+		}
+	}
+	return set, nil
+}
+
+// scanKindRange walks the block's keys of group's kind, adding the txIndex -> ref of every entry whose
+// tag is one of group's members into dst.
+func (s *littReceiptStore) scanKindRange(blockNumber uint64, group tagGroup, dst map[uint32]littTagRef) error {
+	prefix := littTagTagKey(blockNumber, []byte{group.kind})
+	iter, err := s.index.NewIter(&dbtypes.IterOptions{LowerBound: prefix, UpperBound: prefixSuccessor(prefix)})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = iter.Close() }()
+
+	tagStart := len(prefix)
+	tagEnd := tagStart + tagWidth(group.kind)
+	for ; iter.Valid(); iter.Next() {
+		key := iter.Key()
+		// Only a key under a member tag is parsed, as when each tag is seeked: a malformed key under
+		// any other tag, or too short to hold one, is not this query's to report.
+		if len(key) < tagEnd {
+			continue
+		}
+		// The conversion in a map index does not allocate.
+		if _, ok := group.members[string(key[tagStart:tagEnd])]; !ok {
+			continue
+		}
+		txIndex, ref, err := parseLittTagKey(key)
+		if err != nil {
+			return err
+		}
+		dst[txIndex] = ref
+	}
+	return iter.Error()
 }
 
 // scanTagRange walks [lower, upper) of the tag keyspace, adding every entry's
@@ -407,22 +481,80 @@ func (s *littReceiptStore) candidateBlockLogs(
 		if err := stored.Unmarshal(data.Body); err != nil {
 			return nil, err
 		}
-		for _, rawLog := range stored.Logs {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if budget.Tripped() {
-				return nil, budget.Err()
-			}
-			lg := logfilter.ConvertLog(rawLog, stored, uint(ref.firstLogIndex))
-			if !logfilter.MatchLogForQuery(ctx, lg, crit) {
-				continue
-			}
-			if err := budget.Reserve(lg); err != nil {
-				return nil, err
-			}
-			logs = append(logs, lg)
+		logs, err = appendReceiptLogs(ctx, logs, stored, crit, budget)
+		if err != nil {
+			return nil, err
 		}
+	}
+	return logs, nil
+}
+
+// wholeBlockLogs reads every receipt of the block from its block value, in execution order, and applies the exact
+// logfilter.MatchLogForQuery predicate. A block whose value litt TTL GC has reclaimed has no logs.
+func (s *littReceiptStore) wholeBlockLogs(
+	ctx context.Context,
+	block uint64,
+	crit filters.FilterCriteria,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	if budget.Tripped() {
+		return nil, budget.Err()
+	}
+	value, exists, err := s.receipts.Get(littBlockKey(block))
+	if err != nil {
+		return nil, fmt.Errorf("read receipts for block %d: %w", block, err)
+	}
+	if !exists {
+		return nil, nil
+	}
+	receipts, err := deserializeBlockValue(value)
+	if err != nil {
+		return nil, fmt.Errorf("decode receipts for block %d: %w", block, err)
+	}
+
+	var logs []*ethtypes.Log
+	for _, receipt := range receipts {
+		data, err := decodeReceiptData(receipt.record)
+		if err != nil {
+			return nil, fmt.Errorf("decode receipt %s: %w", receipt.txHash, err)
+		}
+		// gogoproto Unmarshal copies all byte and string fields, so it is safe over LittDB's shared buffer.
+		stored := &types.Receipt{}
+		if err := stored.Unmarshal(data.Body); err != nil {
+			return nil, fmt.Errorf("unmarshal receipt %s: %w", receipt.txHash, err)
+		}
+		logs, err = appendReceiptLogs(ctx, logs, stored, crit, budget)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return logs, nil
+}
+
+// appendReceiptLogs appends the logs of stored that crit matches to logs, charging each to budget. Its only errors
+// are ctx's and the budget's, returned as they are: the RPC layer shows the budget's message to the caller.
+func appendReceiptLogs(
+	ctx context.Context,
+	logs []*ethtypes.Log,
+	stored *types.Receipt,
+	crit filters.FilterCriteria,
+	budget *logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	for _, rawLog := range stored.Logs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if budget.Tripped() {
+			return nil, budget.Err()
+		}
+		lg := logfilter.ConvertLog(rawLog, stored)
+		if !logfilter.MatchLogForQuery(ctx, lg, crit) {
+			continue
+		}
+		if err := budget.Reserve(lg); err != nil {
+			return nil, err
+		}
+		logs = append(logs, lg)
 	}
 	return logs, nil
 }

@@ -203,6 +203,7 @@ Staking:
 |---|---|---|
 | `0x11` | last validator power | `lastValidators` (array, one slot per bonded validator) |
 | `0x12` | last total power | `lastTotalPower` |
+| none | the bonded set the latest epoch end projected | `epochValidators` (see *The epoch snapshot*) |
 | `0x21` | validators | `validators` (+ set) |
 | `0x22` | validator by consensus address | `validatorsByConsensusPubkey`, keyed by the key itself |
 | `0x23` | validators by power | `validatorsByPower` (sorted array) |
@@ -211,6 +212,10 @@ Staking:
 | `0x32`, `0x33` | unbonding delegations and their index | `unbondingDelegations`; the index is not carried over |
 | `0x34`–`0x36` | redelegations and their indexes | `redelegationEntryCounts` and `redelegationsByValDst`; entries live in the redelegation queue, and `0x35` is not carried over |
 | `0x41`–`0x43` | unbonding, redelegation, validator queues | three queues |
+| none | delegates, undelegates and redelegates waiting for their epoch's end | `currentEpoch`, `stagedQueue`, `stagedDelegations` and `stagedInbound` (see *Staged operations*) |
+| none | the work staged during the current epoch, which prices the next call | `stagedWork` (see *Staged operations*) |
+| none | commission rate changes waiting for their epoch's end | `pendingCommissionSet` and `pendingCommissions` (see *Staged operations*) |
+| none | the params staking applies | `params`, a copy of the params precompile's staking params (see *Staged operations*) |
 | `0x50` | historical info | not carried over (see below) |
 
 Distribution: prefixes `0x00`–`0x08` map one to one onto the nine state
@@ -227,11 +232,13 @@ staking `Validator`.
 
 V2 keeps validators sorted by power under `0x23`, and EndBlock walks that range
 from the top to pick the active set. The proposal keeps the same structure: a
-stored index, `validatorsByPower`, holding the same validators V2 indexes
-(jailed validators are left out), in V2's order: descending by consensus power,
-ties to the lower address. Because it is committed state, the index is the same
-on every node, survives restarts and state sync without a rebuild, and can be
-copied from V2's `0x23` range in order at cutover.
+stored index, `validatorsByPower`, holding the validators V2 indexes (jailed
+validators are left out), up to the cap described below, in V2's order:
+descending by consensus power, ties to the lower address. Because it is
+committed state, the index is the same on every node, survives restarts and
+state sync without a rebuild, and can be copied from V2's `0x23` range in order
+at cutover. A validator's `unranked` flag is stored negated, so a copied record,
+like any whose flag was never written, reads as ranked.
 
 Slots cannot keep keys sorted for free, so the index is an `address[]` that the
 precompile keeps in order. When a validator's power changes, its old position is
@@ -270,12 +277,24 @@ load the chain:
 
 A cheaper variant would be to register many validators with small, nearly equal
 stakes, so that small delegations cause long moves. That is bounded by a cap on
-validator records (a `maxValidatorRecords` param) and a minimum self-delegation
-to create a validator, together with the per-place gas charge. V2's index has
-the same economics for active-set churn; the difference is that V2 pays a fixed
-IAVL delete and insert, where slots pay per place moved.
+the index, `maxRankedValidators`, twice the most a committee holds, and a
+minimum self-delegation to create a validator, together with the per-place gas
+charge. V2's index has the same economics for active-set churn; the difference
+is that V2 pays a fixed IAVL delete and insert, where slots pay per place moved.
 
-**Scaling.** At tens of thousands of validator records, gaps shrink and changes
+The cap is on ranked validators, not on records, so filling it with small
+validators blocks nobody. A validator outside the index is never bonded. It
+enters when its stake changes, if the index has room or it outranks the last
+validator there, which then leaves the index keeping its stake and delegations,
+and enters again the same way. Holding a place in the index therefore takes
+more stake than anyone who wants it brings, as holding one in the bonded set
+does. A validator that
+leaves the index while bonded begins unbonding at the same epoch's end. An
+unranked validator that comes to outrank a ranked one, because the ranked one
+lost stake, stays out until its own stake next changes; finding it sooner would
+need the outsiders kept in order too.
+
+**Scaling.** At tens of thousands of ranked validators, gaps shrink and changes
 move further, so the per-place cost grows. The cap keeps N in the range where
 that cost is small.
 
@@ -288,6 +307,198 @@ that cost is small.
   The reorder is not gas-metered, and the cache must be rebuilt identically on
   every node, follow tx reverts and snapshots, and be rebuilt after state sync.
 - **Ordered flatkv keys**, V2's approach exactly. See *Prefix walks*.
+
+### The epoch snapshot
+
+V2 hands CometBFT a new validator set every block. Autobahn changes its
+committee once per epoch: on an epoch's last block, the app derives the
+committee two epochs ahead and writes it to the epoch registry.
+
+So at the end of an epoch's last block, EndBlock records in `epochValidators`,
+with each member's consensus key, the bonded set as it will be once the
+operations still staged take effect, and once the block has run the app derives
+the committee from it: the committee that serves a block in epoch E is the
+snapshot taken at the end of epoch E−2, or the configured validators until
+staking has taken one. The operations that snapshot counts
+take effect at the end of E−1, so the committee matches the delegations during
+E (see *Staged operations*). The snapshot is committed state, so every node
+reads the same one, and a node that state-syncs gets it too. The app tells
+EndBlock, from its epoch registry, which epoch each block is in and whether it
+closes it, so staking never needs the epoch length.
+
+Staking keeps only the latest snapshot: the app reads it in the block that takes
+it, and from then on the epoch registry holds the committee. A snapshot that
+fails leaves the one before it in place, and the keys are copied so that one
+still reads after a member has been removed. Rewards, which need the committee
+that served a block, would take it from the app rather than from staking.
+
+### Staged operations
+
+Staking treats an epoch as its unit: a delegate, undelegate or redelegate
+called during epoch T takes effect at the end of epoch T+1, so delegations hold
+still through every epoch and change only at its end. V2 applies each at once.
+
+A call checks the operation as V2 would at that block and queues it in
+`stagedQueue`, a first-in first-out queue like the others, under the epoch it
+waits for: `currentEpoch` plus one. Each EndBlock sets `currentEpoch` to the
+epoch the next block is in: the one after the epoch the block closes, whether or
+not the snapshot is taken, or else the block's own. A call reads it from
+storage, since the EVM's block context has no place for the epoch, and staking
+refuses calls until its first EndBlock has set it. At the end of each epoch,
+EndBlock applies the operations due, in the order they were called, through the
+same code V2's messages run, then updates the bonded set, completes the
+validators whose unbonding period is over and adopts the params precompile's
+staking params. Nothing else changes a delegation, the validator set or the
+params staking applies: EndBlock on any other block only completes unbonding
+and redelegation entries, which change none of them. So a validator finishes
+unbonding at the first epoch's end after its unbonding time, and a param change
+takes effect at the first epoch's end after the proposal passes, where V2 does
+both at once. Before staking has bonded a set, any EndBlock bonds the genesis
+validators, as V2 does at genesis, and once it has, its genesis writes of params
+and validators fail.
+
+EndBlock then projects the snapshot: it applies the operations still staged,
+those called during the epoch now ending, takes the bonded set they would
+produce, and reverts them, calling no hooks. So the snapshot taken at the end of
+T counts the operations called during T, and the committee of T+2, derived from
+it, changes in the same epoch as the delegations. Snapshotting the bonded set as
+it is would count each change one epoch late, and for that epoch part of a
+validator's voting power would be stake already unbonding, which staking does
+not slash.
+
+The projection is exact. Nothing between the ends of T and T+1 changes a
+delegation, the validator set or the params staking applies, so the operations
+it applies meet the same state, under the same params, when they take effect,
+and one that will be dropped then is left out of it too. Validators finish
+unbonding after the operations due and before the projection for the same
+reason. `stagedInbound` counts, for each validator, the delegates and
+redelegates staged to it, and a validator is not removed while that count is
+above zero, even once it is unbonded with no shares, so an operation finds its
+validator as the projection did. Unbonding and redelegation entries do mature in
+between, so `maxEntries`, which counts them, is checked only when an
+undelegation or redelegation is called; one already staged takes effect even if
+`maxEntries` has since been lowered. The projection calls no hooks, so a hook
+must not fail. An error a hook returns, or a state access it fails, fails the
+block, which halts the chain until an upgrade fixes the hook: dropping the
+operation would leave the committee holding power no stake backs, and making it
+without the hook would leave rewards out of step with stake unnoticed.
+
+The params need the same, so staking applies its own copy, `params`, rather
+than the params precompile's. A proposal can change those in any block, and a
+lower max voting power ratio or max validators in effect by the end of T+1 would
+apply the operations under other rules than the projection did: a delegation the
+snapshot counted could be dropped, and the committee would hold power no stake
+backs. Staking adopts the params precompile's at each epoch's end, after the
+validators finish unbonding and before the projection. A change made during T+1
+is adopted at its end, so it first shapes the snapshot taken there and then the
+end of T+2 that snapshot projects, as an operation called during T+1 does.
+Genesis writes both.
+
+Every operation staged during an epoch takes effect at the end of the next,
+however many there are, and the projection counts every one, so neither runs
+under EndBlock's budget. The calls pay for that work instead. `stagedWork`
+counts the work staged during the current epoch, one unit per delegation an
+operation changes, so a redelegation is two, and one per commission rate
+change. The first 10,000 units an epoch
+stages cost nothing extra. Past them each unit charges 100,000 gas through the
+call's gas meter, doubling every 2,000 units up to a quarter of the block's gas
+limit, so no operation needs more than half a block. From there the gas an
+epoch can spend bounds its work: with a base fee that rises once blocks use more
+than half their gas limit, about two units fit a block before block space gets
+dearer, so an epoch of 108,000 blocks stages about 240,000 units at most for
+the price of every block's target gas. An epoch's end applies the previous
+epoch's operations and rate changes, and projects its own epoch's operations and
+passes over its rate changes, so it does at most twice that.
+
+The tokens a delegate sends wait in `StagedEscrow`, apart from any validator's,
+and count toward no power until the delegation takes effect. Stake an
+undelegate or redelegate takes stays with its validator, and keeps counting,
+until then; the unbonding or redelegation period begins only when it takes
+effect.
+
+Because the operations a delegation has staged have not changed it yet, a call
+has to count them to be checked as V2 checks it: `stagedDelegations` holds, for
+each delegation, the shares staged to leave it and how many undelegations,
+redelegations out and redelegations in are staged, in two slots that are zero
+again once everything staged has taken effect. A call may not stage away shares
+already staged away, its undelegations count toward `maxEntries`, a staged
+redelegation into a validator blocks one out of it as a redelegation in progress
+does, and redelegations staged out of a validator count toward `maxEntries` for
+every destination, since they are not counted per destination.
+
+What can still change between the call and its epoch's end is what other
+operations, and the validators finishing unbonding before them, do, and the
+params, since a call is checked against those staking applies and the end of
+the epoch it is called in can adopt new ones. A delegation can reach the max
+voting power ratio once others ahead of it take effect, as it is checked against
+the bonded set's power as they leave it, not as last stored, or once the ratio
+is lowered. An operation that then fails is dropped and reported: a
+delegation's tokens go back to its delegator, the stake an undelegation or
+redelegation would have moved stays where it is, and a validator kept only for
+the stake it would have moved is removed.
+
+The other queries show a delegation as it stands, so `stagedOperations` pages
+through `stagedQueue` itself, filtered by delegator. Its page key is a queue
+index rather than an offset, so a walk that spans the end of an epoch resumes at
+the first operation still staged instead of skipping some.
+
+A validator is created when `createValidator` is called: its record is
+written at once, unbonded, holding no tokens and outside the power index, and
+its self-delegation is staged as a delegate. A record outside the index is never
+bonded, so it changes nothing a projection counts, and its stake arrives through
+the staged queue, so the snapshot taken at the end of the epoch it is created in
+counts it. Since the record exists from the call, a second create for the same
+operator or consensus key is refused at once, with no pending-create state, and
+delegations to the new validator can be staged behind its self-delegation.
+`stagedInbound` keeps the record until the self-delegation takes effect; if that
+is dropped, its tokens are refunded and the validator is removed unless another
+staged delegation names it. A created validator is ranked when its
+self-delegation takes effect, as *The power index* describes, so creation is
+never refused for want of room.
+
+`editValidator` changes the description and the minimum self-delegation at
+once, since neither is stake or power, but a commission rate change waits, as a
+staged operation does, for the end of the epoch after the one it is made in.
+Rewards for an epoch are paid in its last block at the rate found then, so a
+rate changed in that block would apply to the whole epoch, and delegators could
+not leave in time, since their undelegations are staged too. Taking effect when
+an undelegation staged alongside it does, a change never charges a delegator
+who reacts in the epoch it is made in, and charges one who reacts later for one
+epoch at most. The new rate is kept in `pendingCommissions`, with
+`pendingCommissionSet` listing the validators that have one, and each epoch's
+end applies those due before the staged operations, calling
+`BeforeValidatorModified` there; a hook that fails fails the block, as the other
+EndBlock hooks do.
+
+The checks V2 makes run at the call: a day since the rate in effect took effect,
+at most the max rate, and a rise of at most the max change rate over the rate in
+effect. The commission's update time is when its rate took effect, not when the
+change was asked for. A second change is refused while one is pending: the rate
+and update time it would be checked against have not moved yet, so two rises
+could pass the max change rate together, or come less than a day apart. A
+change is one unit of staged work, priced as a staged operation is, and a
+validator has at most one pending. An epoch's end applies the changes made
+during the epoch before and passes over those made during its own, and the
+calls made during those two epochs paid for both. The `validator` query and the
+`ValidatorEdited` event show the rate in effect beside the pending one and the
+epoch it takes effect at the end of.
+
+A new minimum self-delegation must rise and be at most the validator's tokens,
+as V2 requires, and those tokens still hold stake staged to leave it. Nothing
+enforces the minimum after the call, since a validator is never jailed, so
+checking it net of staged exits would bound nothing: the operator could stage
+an undelegation below it straight after.
+
+`createValidator` is refused while the params precompile's staking param
+`CreateValidatorEnabled` is off, as it is at genesis. A created validator joins
+the committee, but nodes dial only the members their static autobahn config
+lists, so nobody dials it and its weight never votes. More than a third of a
+committee's weight held that way stops every quorum for good, since a committee
+changes only through blocks the chain executes, so creation stays off until
+committee members can be found without that config. Staking reads the param as
+it stands rather than from the copy it adopts at an epoch's end, so turning
+creation off acts at once; the gate only refuses calls, so flipping it leaves
+what is staged, and the projection, as they were.
 
 ### Where the structures don't carry over
 
@@ -302,13 +513,12 @@ explicit enumeration set, and each set adds two or three slot writes whenever a
 member joins or leaves. The draft keeps three:
 
 - `delegationsByDelegator`, which gov's tally walks for each voter.
-- `delegationsByValidator`, which V2's staking precompile serves to contracts
-  as `validatorDelegations`. Its members are found only through the delegations
-  themselves, so it could not be filled after launch, and it is kept from the
-  start for a later method to page through.
-- `validatorSet`, every validator record. Nothing on chain walks it while
-  `validatorsByPower` holds the unjailed validators, so whether it stays is
-  open.
+- `delegationsByValidator`, which `validatorDelegations` pages through, as V2's
+  staking precompile serves it to contracts. Its members are found only through
+  the delegations themselves, so it could not be filled after launch.
+- `validatorSet`, every validator record, which `validators` pages through.
+  Nothing else walks it while `validatorsByPower` holds the unjailed
+  validators, so whether it stays is open.
 
 V2's other walks have no on-chain reader in giga:
 
@@ -355,9 +565,9 @@ clamped:
 - A redelegation from an unbonding validator. V2 completes it when that
   validator finishes unbonding. The clamp moves it to the completion time of the
   entry queued before it, up to one unbonding period from now. The stake moves
-  at once either way, so the entry only holds the delegator to the chaining rule
-  and `maxEntries` for longer, by at most the time since the source began
-  unbonding.
+  when the redelegation takes effect either way, so the entry only holds the
+  delegator to the chaining rule and `maxEntries` for longer, by at most the
+  time since the source began unbonding.
 - Every new entry after governance shortens `unbondingTime`, which waits behind
   older ones rather than overtaking them.
 
@@ -428,8 +638,8 @@ A possible sequence:
 1. **At the cutover height, copy everything per validator in one go**:
    validator records, power, the validator queue, every per-validator rewards
    record, slash events, the community pool, signing info and missed blocks,
-   params and escrow balances. This is about a hundred validators' worth of
-   state.
+   params, both the params precompile's and staking's copy, and escrow
+   balances. This is about a hundred validators' worth of state.
 2. **Sweep the per-delegation state over the following blocks.** Staking's
    EndBlock copies V2 records in V2 key order, a budgeted number per block, and
    saves its position in `migrationCursor`. Delegations first, each with its F1
@@ -501,7 +711,19 @@ of a million state writes per epoch.
 - The fee pot is for the rewards design to define. Giga's coinbase and base fee
   are zero today.
 - Minting belongs to the rewards design. pacific-1's release schedule is empty.
-- Power and the bonded set are read from staking, not copied.
+- Power and the bonded set are read, not copied: the committee that served a
+  block from the app, which holds it in the epoch registry, and delegations
+  from staking.
+- A block's rewards go only to the committee that served it, split by committee
+  power, and within each member among its delegators by the shares they hold,
+  as in V2. Both hold still through an epoch, and they match: committee power
+  is the snapshot taken two epochs before, which counts the operations that take
+  effect at the end of the epoch before, and delegations change only at epoch
+  ends (see *Staged operations*). A delegation's rewards are settled before every change to it,
+  through staking's delegation hooks, so staking keeps no history of past
+  delegations. Validators outside the committee earn nothing, as jailed
+  validators earn nothing in V2. A member with no delegator shares left cannot
+  pay its part to anyone, and V2 sends such a part to the community pool.
 - `communityTax` and the proposer reward params stay in distribution's params
   (all zero on pacific-1).
 
@@ -579,8 +801,6 @@ Known gaps that need an owner or a decision.
   on vesting accounts. Giga has no vesting accounts; what happens when a
   vesting delegator undelegates is undecided.
 - **Bank balances and escrow funding** at cutover belong to the bank migration.
-- **Dynamic validator sets in autobahn.** The giga application returns the
-  genesis validator set today, and validator updates have nowhere to go.
 - **Validator operations through authz.** Some operators run validator
   operations through authz grants, which the giga precompiles would not
   support.
@@ -598,7 +818,7 @@ Known gaps that need an owner or a decision.
 
 ## Open questions
 
-1. Power index: what cap on validator records, and what minimum to create
+1. Power index: what cap on ranked validators, and what minimum to create
    one? And is gas per place moved the right charge for a reorder?
 2. Prefix walks: does `validatorSet` stay? And do the remaining sets and the
    power index stay in slots, or move to ordered flatkv keys?

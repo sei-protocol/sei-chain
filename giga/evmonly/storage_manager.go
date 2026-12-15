@@ -27,7 +27,7 @@ func WithStore(store gigatypes.StateDB) Option {
 }
 
 // WithReceiptStore selects a receipt store independently of a storage manager.
-func WithReceiptStore(store receiptdb.ReceiptStore) Option {
+func WithReceiptStore(store receiptdb.GigaReceiptStore) Option {
 	return func(e *Executor) {
 		e.receiptStore = store
 	}

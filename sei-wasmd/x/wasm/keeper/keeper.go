@@ -688,7 +688,7 @@ func (k Keeper) QuerySmart(ctx sdk.Context, contractAddr sdk.AccAddress, req []b
 		return nil, sdkerrors.Wrap(types.ErrQueryFailed, qErr.Error())
 	}
 
-	recordContractQuerySmartGasUsed(ctx.Context(), gasUsed)
+	recordContractQuerySmartGasUsed(ctx.Context(), k.gasRegister.FromWasmVMGas(gasUsed))
 	return queryResult, nil
 }
 

@@ -38,7 +38,6 @@ func DeliverTx(
 	contextCacher func(sdk.Context) (sdk.Context, sdk.CacheMultiStore),
 	msgRunner func(ctx sdk.Context, msgs []sdk.Msg) (*sdk.Result, error), //TODO: remove
 	tracingInfo *tracing.Info,
-	evmHook func(ctx sdk.Context, tx sdk.Tx, checksum [32]byte, response sdk.DeliverTxHookInput),
 ) (
 	gInfo sdk.GasInfo,
 	result *sdk.Result,
@@ -120,22 +119,6 @@ func DeliverTx(
 	if result != nil && len(anteEvents) > 0 {
 		// append the events in the order of occurrence
 		result.Events = append(anteEvents, result.Events...)
-	}
-	// only apply hooks if no error
-	if err == nil && (!ctx.IsEVM() || result.EvmError == "") {
-		var evmTxInfo *abci.EvmTxInfo
-		if ctx.IsEVM() {
-			evmTxInfo = &abci.EvmTxInfo{
-				SenderAddress: ctx.EVMSenderAddress().Hex(),
-				Nonce:         ctx.EVMNonce(),
-				TxHash:        ctx.EVMTxHash().Hex(),
-				VmError:       result.EvmError,
-			}
-		}
-		evmHook(ctx, tx, checksum, sdk.DeliverTxHookInput{
-			EvmTxInfo: evmTxInfo,
-			Events:    result.Events,
-		})
 	}
 	return gInfo, result, anteEvents, ctx, err
 }

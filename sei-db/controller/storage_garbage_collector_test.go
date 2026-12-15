@@ -9,6 +9,7 @@ import (
 	"time"
 
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	"github.com/stretchr/testify/require"
 
@@ -454,6 +455,118 @@ func TestPruneUsesDifferentDepthsForSnapshotsAndHistory(t *testing.T) {
 		"a contiguous store is still called; it holds no snapshots and no-ops")
 }
 
+// A lookback window override moves only its store's history cut line; every store is still pruned to
+// the one shared snapshot cut line.
+func TestPruneGivesEachStoreItsOwnLookbackWindow(t *testing.T) {
+	cfg := testConfig(t, 10_000, 5_000)
+	cfg.StateWALLookbackWindow = utils.Some[int64](0)
+	cfg.ReceiptDBLookbackWindow = utils.Some[int64](50_000)
+	cfg.BlockDBLookbackWindow = utils.Some[int64](-1)
+	cfg.HistoricalStateLookbackWindow = utils.Some[int64](90_000)
+	require.NoError(t, cfg.Validate())
+
+	sc := snapshotStore("FlatKV", 100_000, 85_000)
+	wal := contiguousStore(controllertypes.StateWALStoreName, 100_000)
+	ss := contiguousStore(controllertypes.HistoricalStateStoreName, 100_000)
+	receipts := contiguousStore(controllertypes.ReceiptDBStoreName, 100_000)
+	blocks := contiguousStore(controllertypes.BlockDBStoreName, 100_000)
+	vault := contiguousStore("AppHashVault", 100_000)
+	stores := []*mockStore{sc, wal, ss, receipts, blocks, vault}
+
+	require.NoError(t, prune(cfg, prunableStores(stores...)))
+
+	for _, store := range stores {
+		require.Equalf(t, uint64(85_000), store.prunedSnapshotsBelow.Load(), "%s snapshot cut line", store.name)
+	}
+	// sc's snapshot at 85_000 binds the snapshot cut line, and each store's history goes its own
+	// window below that.
+	require.Equal(t, uint64(80_000), sc.prunedHistoryBelow.Load(), "a store without an override keeps LookbackWindow")
+	require.Equal(t, uint64(80_000), vault.prunedHistoryBelow.Load(), "a store without an override keeps LookbackWindow")
+	require.Equal(t, uint64(85_000), wal.prunedHistoryBelow.Load(), "an override of 0 keeps no lookback")
+	require.Equal(t, uint64(35_000), receipts.prunedHistoryBelow.Load(), "an override deeper than LookbackWindow")
+	require.False(t, blocks.historyPruned.Load(), "an override of -1 keeps all history")
+	require.False(t, ss.historyPruned.Load(), "an override reaching below genesis keeps all history")
+}
+
+// recordingStore appends its name to order each time it is asked to prune its history.
+type recordingStore struct {
+	*mockStore
+	order *[]string
+}
+
+func (s recordingStore) PruneHistory(blockNumber uint64) error {
+	*s.order = append(*s.order, s.name)
+	return s.mockStore.PruneHistory(blockNumber)
+}
+
+// Stores are pruned one at a time, in the order they are handed over.
+func TestPruneStoresInOrder(t *testing.T) {
+	var order []string
+	stores := []controllertypes.PrunableStore{
+		recordingStore{mockStore: contiguousStore("receiptDB", 100_000), order: &order},
+		recordingStore{mockStore: contiguousStore("blockDB", 100_000), order: &order},
+		recordingStore{mockStore: contiguousStore("stateWAL", 100_000), order: &order},
+	}
+
+	require.NoError(t, prune(testConfig(t, 1_000, 0), stores))
+
+	require.Equal(t, []string{"receiptDB", "blockDB", "stateWAL"}, order)
+}
+
+// Each override replaces LookbackWindow for the one store it names, and every other store keeps
+// LookbackWindow.
+func TestLookbackWindowFor(t *testing.T) {
+	cfg := testConfig(t, 1_000, 100)
+	require.Equal(t, int64(100), cfg.LookbackWindowFor(controllertypes.ReceiptDBStoreName), "no override is set")
+
+	cfg.BlockDBLookbackWindow = utils.Some[int64](1)
+	cfg.ReceiptDBLookbackWindow = utils.Some[int64](2)
+	cfg.StateWALLookbackWindow = utils.Some[int64](0)
+	cfg.HistoricalStateLookbackWindow = utils.Some[int64](-1)
+	cfg.AppHashVaultLookbackWindow = utils.Some[int64](3)
+
+	for store, want := range map[string]int64{
+		controllertypes.BlockDBStoreName:         1,
+		controllertypes.ReceiptDBStoreName:       2,
+		controllertypes.StateWALStoreName:        0,
+		controllertypes.HistoricalStateStoreName: -1,
+		controllertypes.AppHashVaultStoreName:    3,
+		"FlatKV":                                 100,
+	} {
+		require.Equalf(t, want, cfg.LookbackWindowFor(store), "%s lookback window", store)
+	}
+}
+
+// An override takes the values LookbackWindow takes: a block count, or -1 for infinite retention.
+func TestValidateLookbackWindowOverrides(t *testing.T) {
+	for store, set := range map[string]func(*config.StorageGarbageCollectorConfig, int64){
+		controllertypes.BlockDBStoreName: func(c *config.StorageGarbageCollectorConfig, w int64) {
+			c.BlockDBLookbackWindow = utils.Some(w)
+		},
+		controllertypes.ReceiptDBStoreName: func(c *config.StorageGarbageCollectorConfig, w int64) {
+			c.ReceiptDBLookbackWindow = utils.Some(w)
+		},
+		controllertypes.StateWALStoreName: func(c *config.StorageGarbageCollectorConfig, w int64) {
+			c.StateWALLookbackWindow = utils.Some(w)
+		},
+		controllertypes.HistoricalStateStoreName: func(c *config.StorageGarbageCollectorConfig, w int64) {
+			c.HistoricalStateLookbackWindow = utils.Some(w)
+		},
+		controllertypes.AppHashVaultStoreName: func(c *config.StorageGarbageCollectorConfig, w int64) {
+			c.AppHashVaultLookbackWindow = utils.Some(w)
+		},
+	} {
+		for _, window := range []int64{-1, 0, 50_000} {
+			cfg := testConfig(t, 1_000, 0)
+			set(cfg, window)
+			require.NoErrorf(t, cfg.Validate(), "%s lookback window %d", store, window)
+		}
+		cfg := testConfig(t, 1_000, 0)
+		set(cfg, -2)
+		require.ErrorContainsf(t, cfg.Validate(), store+" lookback window", "%s lookback window -2", store)
+	}
+}
+
 // One cut line reaching genesis must not silence the other. Here the rollback promise is satisfiable
 // so snapshots below the floor are dead weight and go, while the lookback window from that floor
 // lands below genesis and history is left untouched.
@@ -596,6 +709,20 @@ func TestDescribeDecisionsRendersEveryStore(t *testing.T) {
 		"blockDB=0 stateWAL=90000 selfSC=50000(selfPruned)",
 		describeDecisions(stores, decisions),
 	)
+}
+
+// The prune log names each store's history cut line.
+func TestDescribeHistoryCutLinesRendersEveryStore(t *testing.T) {
+	stores := prunableStores(
+		contiguousStore("blockDB", 100_000),
+		contiguousStore("receiptDB", 100_000),
+	)
+	decisions := []storeDecision{
+		{historyCutLine: 0},
+		{historyCutLine: 35_000},
+	}
+
+	require.Equal(t, "blockDB=0 receiptDB=35000", describeHistoryCutLines(stores, decisions))
 }
 
 // The whole point of ExternalPruning: a self-pruning store is still a full participant in the

@@ -5,16 +5,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	"math"
 	"math/big"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/sei-protocol/sei-chain/precompiles/json"
+	pcommon "github.com/sei-protocol/sei-chain/precompiles/common"
+	putils "github.com/sei-protocol/sei-chain/precompiles/utils"
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
@@ -27,7 +32,6 @@ import (
 	"github.com/sei-protocol/sei-chain/example/contracts/simplestorage"
 	testkeeper "github.com/sei-protocol/sei-chain/testutil/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/ante"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/erc20"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
@@ -259,20 +263,22 @@ func TestEVMTransactionPrecompileOutOfGas(t *testing.T) {
 	testPrivHex := hex.EncodeToString(privKey.Bytes())
 	key, _ := crypto.HexToECDSA(testPrivHex)
 
-	jsonPrecompile, err := json.NewPrecompile(testkeeper.EVMTestApp.GetPrecompileKeepers())
+	burnerAddr := common.HexToAddress("0x000000000000000000000000000000000000b0b0")
+	burnerABI, err := abi.JSON(strings.NewReader(`[{"type":"function","name":"burn","inputs":[],"outputs":[],"stateMutability":"view"}]`))
 	require.Nil(t, err)
-	// 1000 payload bytes cost 100,000 Cosmos gas to parse, far more than the gas
-	// left after the intrinsic charge, so the precompile runs out of gas.
-	payload := []byte(`{"key":"` + strings.Repeat("a", 1000) + `"}`)
-	data, err := jsonPrecompile.Pack(json.ExtractAsBytesMethod, payload, "key")
+	precompiles := k.CustomPrecompiles()
+	withBurner := maps.Clone(precompiles)
+	withBurner[burnerAddr] = pcommon.NewDynamicGasPrecompile(burnerABI, gasBurner{k: k}, burnerAddr, "burner")
+	k.SetCustomPrecompiles(withBurner)
+	t.Cleanup(func() { k.SetCustomPrecompiles(precompiles) })
+	data, err := burnerABI.Pack("burn")
 	require.Nil(t, err)
-	jsonAddr := jsonPrecompile.Address()
 	const gasLimit uint64 = 70000
 	const gasPrice int64 = 1000000000000
 	txData := ethtypes.LegacyTx{
 		GasPrice: big.NewInt(gasPrice),
 		Gas:      gasLimit,
-		To:       &jsonAddr,
+		To:       &burnerAddr,
 		Value:    big.NewInt(0),
 		Data:     data,
 		Nonce:    0,
@@ -319,6 +325,20 @@ func TestEVMTransactionPrecompileOutOfGas(t *testing.T) {
 	require.Equal(t, gasLimit, receipt.GasUsed)
 	require.Equal(t, uint64(gasPrice), receipt.EffectiveGasPrice)
 	require.Equal(t, vm.ErrOutOfGas.Error(), receipt.VmError)
+}
+
+// gasBurner is a dynamic-gas precompile executor that consumes more Cosmos gas than any transaction supplies.
+type gasBurner struct {
+	k *keeper.Keeper
+}
+
+func (b gasBurner) Execute(ctx sdk.Context, _ *abi.Method, _ common.Address, _ common.Address, _ []interface{}, _ *big.Int, _ bool, _ *vm.EVM, _ uint64, _ *tracing.Hooks) ([]byte, uint64, error) {
+	ctx.GasMeter().ConsumeGas(math.MaxUint64/2, "burn")
+	return nil, 0, nil
+}
+
+func (b gasBurner) EVMKeeper() putils.EVMKeeper {
+	return b.k
 }
 
 func TestEVMDynamicFeeTransaction(t *testing.T) {
@@ -746,7 +766,8 @@ func TestAssociate(t *testing.T) {
 func TestRegisterPointerDeprecated(t *testing.T) {
 	k, ctx := testkeeper.MockEVMKeeper(t)
 	sender, _ := testkeeper.MockAddressPair()
-	pointer, pointee := testkeeper.MockAddressPair()
+	_, pointee := testkeeper.MockAddressPair()
+	before := evmStoreEntries(t, ctx, k)
 
 	for _, pointerType := range []types.PointerType{types.PointerType_ERC20, types.PointerType_ERC721, types.PointerType_ERC1155} {
 		res, err := keeper.NewMsgServerImpl(k).RegisterPointer(sdk.WrapSDKContext(ctx), &types.MsgRegisterPointer{
@@ -758,21 +779,8 @@ func TestRegisterPointerDeprecated(t *testing.T) {
 		require.ErrorIs(t, err, types.ErrRegisterPointerDeprecated)
 	}
 
-	_, _, exists := k.GetCW20ERC20Pointer(ctx, pointee)
-	require.False(t, exists)
-	_, _, exists = k.GetCW721ERC721Pointer(ctx, pointee)
-	require.False(t, exists)
-	_, _, exists = k.GetCW1155ERC1155Pointer(ctx, pointee)
-	require.False(t, exists)
-
+	require.Equal(t, before, evmStoreEntries(t, ctx, k), "MsgRegisterPointer changed the EVM store")
 	for _, e := range ctx.EventManager().Events() {
 		require.NotEqual(t, "pointer_registered", e.Type)
 	}
-
-	// pointers registered before the handler was retired stay readable
-	require.Nil(t, k.SetCW20ERC20PointerWithVersion(ctx, pointee, pointer.String(), erc20.CurrentVersion))
-	gotPointer, version, exists := k.GetCW20ERC20Pointer(ctx, pointee)
-	require.True(t, exists)
-	require.Equal(t, erc20.CurrentVersion, version)
-	require.Equal(t, pointer, gotPointer)
 }

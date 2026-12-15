@@ -184,6 +184,8 @@ func (app *App) RegisterUpgradeHandlers() {
 				for _, name := range v69DeletedStores {
 					app.UpgradeKeeper.DeleteModuleVersion(ctx, name)
 				}
+				app.EvmKeeper.ActivateEVMForks(ctx)
+				app.EvmKeeper.DeleteCWPointers(ctx)
 				return newVM, nil
 			}
 

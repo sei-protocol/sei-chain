@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
@@ -31,10 +32,11 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
+	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
-	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -42,38 +44,24 @@ import (
 
 var logger = seilog.NewLogger("tendermint", "internal", "evmonlyapp")
 
-// evmOnlyBaseFee is the base fee this application executes every block at.
-// Admission and block validity both price against it, so they cannot diverge.
-func evmOnlyBaseFee() *big.Int { return new(big.Int) }
-
-// evmOnlyBlockMinGasPrice is the effective gas price, in wei, below which a
-// transaction invalidates the block containing it. Every node must agree on
-// it, so it is not an operator setting.
-const evmOnlyBlockMinGasPrice = 1_000_000_000
-
-// evmOnlyAdmissionMinGasPrice returns the local admission floor for a configured
-// value, never below the block-validity floor.
-func evmOnlyAdmissionMinGasPrice(configured uint64) *big.Int {
-	return new(big.Int).SetUint64(max(configured, evmOnlyBlockMinGasPrice))
-}
-
-var evmOnlyBaseBalance = new(big.Int).Lsh(big.NewInt(1), 200)
+// evmOnlyBalanceLimit is 2^256, the exclusive upper bound on total genesis
+// balance.
+var evmOnlyBalanceLimit = new(big.Int).Lsh(big.NewInt(1), 256)
 
 type evmOnlyApplication struct {
 	chainID     *big.Int
 	chainConfig *params.ChainConfig
 	execution   gigaconfig.ExecutionConfig
+	// minGasPrice is this node's floor on the effective gas price it admits a transaction at.
 	minGasPrice *big.Int
 	storage     *bootstrap.GigaStorageManager
 	// epochRegistry is the epoch registry each executed block advances.
 	epochRegistry *EpochRegistry
-	validators    abevm.CommitteeWeights
 	// customPrecompiles are the native contracts every executor runs.
 	customPrecompiles utils.Option[precompiles.Registry]
-	// alloc, when set, funds the chain at its initial height, and every
-	// other account starts empty. Without it, every account the store holds
-	// nothing for has evmOnlyBaseBalance.
-	alloc utils.Option[GenesisAlloc]
+	// alloc funds the chain at its initial height, and every other account
+	// starts empty.
+	alloc GenesisAlloc
 	// upgradeInfoPath is where a halt on a due upgrade plan writes
 	// UpgradeInfoFileName.
 	upgradeInfoPath utils.Option[string]
@@ -112,11 +100,24 @@ type evmOnlyCursorState struct {
 	// started holds the hash of each block above committed whose FinalizeBlock
 	// has started, so a block prepared before its turn knows its parent's hash.
 	started map[int64]common.Hash
-	// lastBlockTime is the Time of the most recently finalized block, used by
-	// EvmCall to reproduce that block's execution context for a read-only call.
-	lastBlockTime uint64
-	// pendingBlockTime is the timestamp of the block being finalized.
-	pendingBlockTime uint64
+	// lastBlockUnixNano is the time, in Unix nanoseconds, of the most recently finalized block,
+	// used by EvmCall to reproduce that block's execution context for a read-only call.
+	lastBlockUnixNano uint64
+	// pendingBlockUnixNano is the time, in Unix nanoseconds, of the block being finalized.
+	pendingBlockUnixNano uint64
+	// lastPrevRandao is the PREVRANDAO of the most recently finalized block.
+	lastPrevRandao common.Hash
+	// pendingPrevRandao is the PREVRANDAO of the block being finalized.
+	pendingPrevRandao common.Hash
+}
+
+// newEVMOnlyCursorState returns the cursor state of an app that neither InitChain nor a stored
+// cursor has set yet: its committed cursor schedules the genesis base fees.
+func newEVMOnlyCursorState() *evmOnlyCursorState {
+	return &evmOnlyCursorState{
+		committed: evmOnlyCursor{baseFees: genesisBaseFees()},
+		started:   map[int64]common.Hash{},
+	}
 }
 
 var _ abevm.Application = (*evmOnlyApplication)(nil)
@@ -124,7 +125,7 @@ var _ abevm.Application = (*evmOnlyApplication)(nil)
 // NewEVMOnlyApplication returns the raw-Ethereum application Autobahn runs.
 // Storage owns state, receipts and blocks; execution sizes the executor and
 // prices admission; customPrecompiles are the native contracts the chain runs;
-// alloc, when set, is the chain's genesis accounts. epochRegistry is the registry each block
+// alloc is the chain's genesis accounts, and must fund at least one. epochRegistry is the registry each block
 // advances; it is opened from storage with OpenEpochRegistry.
 // A block that halts on a due upgrade plan writes UpgradeInfoFileName under
 // homeDir's data directory, when homeDir is set, and prints the halt line to
@@ -132,24 +133,27 @@ var _ abevm.Application = (*evmOnlyApplication)(nil)
 // durable cursor, so Info reports the stored height and InitChain is refused.
 func NewEVMOnlyApplication(
 	chainID uint64,
-	validators abevm.CommitteeWeights,
 	storage *bootstrap.GigaStorageManager,
 	epochRegistry *EpochRegistry,
 	execution gigaconfig.ExecutionConfig,
 	customPrecompiles utils.Option[precompiles.Registry],
-	alloc utils.Option[GenesisAlloc],
+	alloc GenesisAlloc,
 	homeDir utils.Option[string],
 ) (abevm.Application, error) {
 	if epochRegistry == nil {
 		return nil, errors.New("EVM-only application requires an epoch registry")
 	}
-	if alloc, ok := alloc.Get(); ok {
-		if alloc.InitialHeight <= 0 {
-			return nil, fmt.Errorf("EVM-only genesis alloc initial height must be positive: %d", alloc.InitialHeight)
-		}
-		if !alloc.setsBalance() {
-			return nil, errors.New("EVM-only genesis alloc funds no account")
-		}
+	if alloc.InitialHeight <= 0 {
+		return nil, fmt.Errorf("EVM-only genesis alloc initial height must be positive: %d", alloc.InitialHeight)
+	}
+	if !alloc.setsBalance() {
+		return nil, errors.New("EVM-only genesis alloc funds no account")
+	}
+	if addr, ok := alloc.protocolAccount(); ok {
+		return nil, fmt.Errorf("EVM-only genesis alloc sets protocol account %s", addr)
+	}
+	if err := alloc.checkBalanceSum(); err != nil {
+		return nil, err
 	}
 	chainConfig := *evmonly.DefaultChainConfig()
 	chainConfig.ChainID = new(big.Int).SetUint64(chainID)
@@ -157,31 +161,30 @@ func NewEVMOnlyApplication(
 		chainID:           new(big.Int).SetUint64(chainID),
 		chainConfig:       &chainConfig,
 		execution:         execution,
-		minGasPrice:       evmOnlyAdmissionMinGasPrice(execution.MinGasPrice),
+		minGasPrice:       new(big.Int).SetUint64(execution.MinGasPrice),
 		storage:           storage,
 		epochRegistry:     epochRegistry,
-		validators:        maps.Clone(validators),
 		customPrecompiles: customPrecompiles,
 		alloc:             alloc,
 		upgradeInfoPath:   homeDir.Map(upgradeInfoPath),
 		executor:          utils.NewMutex(new(utils.Option[*evmonly.Executor])),
-		cursor:            utils.NewWatch(&evmOnlyCursorState{started: map[int64]common.Hash{}}),
+		cursor:            utils.NewWatch(newEVMOnlyCursorState()),
 		settler:           utils.NewAtomicSend(utils.None[*evmonly.Executor]()),
 		finalizePhases:    seidbmetrics.NewPhaseTimer(otel.Meter(finalizeMeterName), finalizeTimerName),
 	}
-	cursor, err := loadEVMOnlyCursor(storage.StateDB().SC())
+	cursor, err := loadEVMOnlyCursor(storage.StateDB().LiveStateDB())
 	if err != nil {
 		return nil, err
 	}
 	if cursor, ok := cursor.Get(); ok {
-		if err := a.checkStartedWithAlloc(storage.StateDB().SC()); err != nil {
+		if err := a.checkStartedWithAlloc(storage.StateDB().LiveStateDB()); err != nil {
 			return nil, err
 		}
-		if err := a.checkStartedWithChainID(storage.StateDB().SC()); err != nil {
+		if err := a.checkStartedWithChainID(storage.StateDB().LiveStateDB()); err != nil {
 			return nil, err
 		}
 		for executor := range a.executor.Lock() {
-			a.installExecutor(executor)
+			a.installExecutor(executor, utils.Some(a.alloc.InitialHeight))
 		}
 		for state := range a.cursor.Lock() {
 			state.committed = cursor
@@ -190,60 +193,69 @@ func NewEVMOnlyApplication(
 	return a, nil
 }
 
-// installExecutor creates the executor and publishes it to both the block
-// serializer and the settler. Called with the executor lock held.
-func (a *evmOnlyApplication) installExecutor(slot *utils.Option[*evmonly.Executor]) {
-	executor := a.newExecutor()
+// installExecutor creates the executor, setting up the chain at initialHeight when given, and
+// publishes it to both the block serializer and the settler. Called with the executor lock held.
+func (a *evmOnlyApplication) installExecutor(slot *utils.Option[*evmonly.Executor], initialHeight utils.Option[int64]) {
+	executor := a.newExecutor(initialHeight)
 	*slot = utils.Some(executor)
 	a.settler.Store(utils.Some(executor))
 }
 
-func (a *evmOnlyApplication) newExecutor() *evmonly.Executor {
+// newExecutor returns an executor for the chain that sets up the genesis alloc and the protocol
+// accounts at initialHeight, when given.
+func (a *evmOnlyApplication) newExecutor(initialHeight utils.Option[int64]) *evmonly.Executor {
 	opts := []evmonly.Option{
 		evmonly.WithStorageManager(a.storage),
 		evmonly.WithStoreIndependentBlockChangeSetEncoder(a.encodeCursorChangeSet),
 	}
-	if alloc, ok := a.alloc.Get(); ok {
-		// NewEVMOnlyApplication refuses a height that is not positive.
-		opts = append(opts, evmonly.WithGenesisAlloc(uint64(alloc.InitialHeight), alloc.Accounts)) //nolint:gosec // G115: positive.
-	} else {
-		opts = append(opts, evmonly.WithMissingAccountState(evmOnlyFundedState{}))
+	if height, ok := initialHeight.Get(); ok {
+		// NewEVMOnlyApplication and InitChain refuse a height that is not positive.
+		opts = append(opts, evmonly.WithGenesisAlloc(uint64(height), a.alloc.Accounts)) //nolint:gosec // G115: positive.
 	}
 	return evmonly.NewExecutor(evmonly.Config{
+		DisableGasPriceCheck:    true,
 		ChainConfig:             a.chainConfig,
-		MinGasPrice:             big.NewInt(evmOnlyBlockMinGasPrice),
 		OCCWorkers:              workersOrGOMAXPROCS(a.execution.OCCWorkers),
 		ParseWorkers:            workersOrGOMAXPROCS(a.execution.ParseWorkers),
 		EarlySpeculationWorkers: a.execution.EarlySpeculationWorkers,
-		// Autobahn orders transactions without validating them, so a block can hold one
-		// the executor cannot apply; failing the block would halt every validator.
-		RejectUnappliableTxs: true,
-		BlockResultPoolSize:  a.execution.BlockResultPoolSize,
-		CustomPrecompiles:    a.customPrecompiles.Or(nil),
+		BlockResultPoolSize:     a.execution.BlockResultPoolSize,
+		CustomPrecompiles:       a.customPrecompiles.Or(nil),
 	}, opts...)
 }
 
 // encodeCursorChangeSet chains the block into the app hash and stages the
 // resulting cursor as pending, returning it as the write committed with
 // the block's state. The epoch registry row is written with it when the block
-// is the initial road or closes an epoch.
+// is the initial road or closes an epoch. The block's base fee update follows
+// the params in execState, the state the block executed against.
 func (a *evmOnlyApplication) encodeCursorChangeSet(
 	block evmonly.BlockContext,
+	execState evmonly.StateReader,
 	result *evmonly.BlockResult,
+	after func() precompiles.State,
 ) ([]gigatypes.MiscChange, error) {
 	height, ok := utils.SafeCast[int64](block.Number)
 	if !ok {
 		return nil, fmt.Errorf("EVM-only block number exceeds int64: %d", block.Number)
 	}
+	baseFeeRules := evmOnlyBaseFeeRules(execState)
 	for state := range a.cursor.Lock() {
 		if height != state.committed.height+1 {
 			return nil, fmt.Errorf("EVM-only block height %d does not follow committed height %d", height, state.committed.height)
 		}
-		epochChanges, err := a.epochRegistry.Changes(atypes.RoadHeight(block.Number))
+		baseFee := state.committed.baseFees[1]
+		if block.BaseFee == nil || block.BaseFee.Cmp(baseFee.ToBig()) != 0 {
+			return nil, fmt.Errorf("EVM-only block %d executed at base fee %v, not its scheduled %s", height, block.BaseFee, &baseFee)
+		}
+		epochChanges, err := a.epochRegistry.Changes(
+			atypes.RoadHeight(block.Number),
+			func() (map[atypes.PublicKey]uint64, error) { return stakingWeights(after()) },
+			func() (utils.Option[*atypes.EpochParams], error) { return autobahnEpochParams(after()) },
+		)
 		if err != nil {
 			return nil, err
 		}
-		appHash, err := hashEVMOnlyResult(state.committed.appHash, block.Number, block.BlockHash, result)
+		appHash, err := hashEVMOnlyResult(state.committed.appHash, block.Number, block.BlockHash, &baseFee, result)
 		if err != nil {
 			return nil, err
 		}
@@ -252,12 +264,14 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 			appHash:   appHash,
 			blockHash: block.BlockHash,
 			gasLimit:  block.GasLimit,
+			baseFees:  state.committed.nextBaseFees(baseFeeRules, result.GasUsed, block.GasLimit),
 		}
 		state.pending = utils.Some(next)
-		state.pendingBlockTime = block.Time
+		state.pendingBlockUnixNano = block.UnixNano
+		state.pendingPrevRandao = block.PrevRandao
 		changes := append([]gigatypes.MiscChange{next.miscChange(), a.chainIDMiscChange()}, epochChanges...)
-		if alloc, ok := a.alloc.Get(); ok && height == alloc.InitialHeight {
-			changes = append(changes, alloc.miscChange())
+		if height == a.alloc.InitialHeight {
+			changes = append(changes, a.alloc.miscChange())
 		}
 		return changes, nil
 	}
@@ -273,8 +287,8 @@ func (a *evmOnlyApplication) InitChain(req abevm.InitConfig) error {
 	if gasLimit == 0 || gasLimit > math.MaxInt64 {
 		return fmt.Errorf("EVM-only gas limit must be positive and fit in int64: %d", gasLimit)
 	}
-	if alloc, ok := a.alloc.Get(); ok && alloc.InitialHeight != initialHeight {
-		return fmt.Errorf("EVM-only genesis alloc is for initial height %d, not %d", alloc.InitialHeight, req.InitialHeight)
+	if a.alloc.InitialHeight != initialHeight {
+		return fmt.Errorf("EVM-only genesis alloc is for initial height %d, not %d", a.alloc.InitialHeight, req.InitialHeight)
 	}
 	for executor := range a.executor.Lock() {
 		if executor.IsPresent() {
@@ -283,9 +297,13 @@ func (a *evmOnlyApplication) InitChain(req abevm.InitConfig) error {
 		if err := a.seedInitialStateVersion(initialHeight); err != nil {
 			return err
 		}
-		a.installExecutor(executor)
+		a.installExecutor(executor, utils.Some(initialHeight))
 		for state := range a.cursor.Lock() {
-			state.committed = evmOnlyCursor{height: initialHeight - 1, gasLimit: gasLimit}
+			state.committed = evmOnlyCursor{
+				height:   initialHeight - 1,
+				gasLimit: gasLimit,
+				baseFees: genesisBaseFees(),
+			}
 		}
 		return nil
 	}
@@ -297,11 +315,8 @@ func (a *evmOnlyApplication) InitChain(req abevm.InitConfig) error {
 // between InitChain and the first block leaves it that way; a store holding
 // any block is refused.
 func (a *evmOnlyApplication) seedInitialStateVersion(initialHeight int64) error {
-	stateStore := a.storage.StateDB().SC()
-	latest, err := stateStore.GetLatestVersion()
-	if err != nil {
-		return fmt.Errorf("read EVM-only state version: %w", err)
-	}
+	stateStore := a.storage.StateDB().LiveStateDB()
+	latest := stateStore.Version()
 	switch {
 	case latest == initialHeight-1:
 		return nil
@@ -317,7 +332,6 @@ func (a *evmOnlyApplication) seedInitialStateVersion(initialHeight int64) error 
 func (a *evmOnlyApplication) Info() *abevm.ResponseInfo {
 	for state := range a.cursor.Lock() {
 		return &abevm.ResponseInfo{
-			Data:             "evmonly",
 			LastBlockHeight:  state.committed.height,
 			LastBlockAppHash: append([]byte(nil), state.committed.appHash[:]...),
 		}
@@ -325,13 +339,15 @@ func (a *evmOnlyApplication) Info() *abevm.ResponseInfo {
 	panic("unreachable")
 }
 
-// RestoreBlockTime sets the committed block time after restart.
+// RestoreBlockTime sets the committed block time, and the PREVRANDAO derived from it, after restart.
 func (a *evmOnlyApplication) RestoreBlockTime(blockTime time.Time) {
-	if blockTime.Unix() < 0 {
+	unixNano, ok := utils.SafeCast[uint64](blockTime.UnixNano())
+	if !ok {
 		return
 	}
 	for state := range a.cursor.Lock() {
-		state.lastBlockTime = uint64(blockTime.Unix()) //nolint:gosec // The timestamp is non-negative above.
+		state.lastBlockUnixNano = unixNano
+		state.lastPrevRandao = evmonly.PrevRandao(blockTime)
 	}
 }
 
@@ -340,6 +356,34 @@ func (a *evmOnlyApplication) LastBlockHeight() int64 {
 		return state.committed.height
 	}
 	panic("unreachable")
+}
+
+// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[int64] {
+	if store := a.storage.ReceiptDB(); store != nil {
+		return store.Head()
+	}
+	head := utils.NewAtomicSend[int64](0)
+	return head.Subscribe()
+}
+
+// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
+func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
+	store := a.storage.ReceiptDB()
+	if store == nil {
+		return utils.None[[]common.Hash](), receiptdb.ErrNotConfigured
+	}
+	if height > a.EvmBlockNumber().Load() {
+		return utils.None[[]common.Hash](), nil
+	}
+	hashes, err := store.GetBlockTxHashes(height)
+	if err != nil {
+		return utils.None[[]common.Hash](), err
+	}
+	if !hashes.IsPresent() {
+		return utils.None[[]common.Hash](), &abevm.PrunedError{Height: height}
+	}
+	return hashes, nil
 }
 
 // EvmGasLimit returns the gas limit of the most recently committed block.
@@ -352,26 +396,62 @@ func (a *evmOnlyApplication) EvmGasLimit() uint64 {
 	panic("unreachable")
 }
 
-func (a *evmOnlyApplication) GetValidators() abevm.CommitteeWeights {
-	return maps.Clone(a.validators)
-}
-
-func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.AdmittedTx, error) {
+func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	// TODO(evmonly-production): close the gap between admission and block validity
 	// before accepting arbitrary traffic; this test app assumes executable load-test transactions.
 	if err := a.checkAdmissionPolicy(tx); err != nil {
-		return abevm.AdmittedTx{}, err
+		return abevm.CheckTxResp{}, err
+	}
+	if err := a.checkTxLimits(tx.Transaction()); err != nil {
+		return abevm.CheckTxResp{}, err
 	}
 	if tx.Gas() > math.MaxInt64 {
-		return abevm.AdmittedTx{}, errors.New("transaction gas limit exceeds int64")
+		return abevm.CheckTxResp{}, errors.New("transaction gas limit exceeds int64")
+	}
+	view := a.storage.StateDB().OpenView()
+	defer view.Close()
+	if err := a.checkStatelessRules(view, tx); err != nil {
+		return abevm.CheckTxResp{}, err
 	}
 	if err := a.checkGasCoversIntrinsic(tx.Transaction(), tx.Sender()); err != nil {
-		return abevm.AdmittedTx{}, err
+		return abevm.CheckTxResp{}, err
 	}
-	if err := a.checkSenderCanPay(tx.Transaction(), tx.Sender()); err != nil {
-		return abevm.AdmittedTx{}, err
+	balance := a.admissionBalance(view, tx.Sender())
+	if err := checkSenderCanPay(tx.Sender(), balance, tx.Cost()); err != nil {
+		return abevm.CheckTxResp{}, err
 	}
-	return abevm.AdmittedTx{GasEstimated: tx.Gas()}, nil
+	return abevm.CheckTxResp{
+		GasEstimated:   tx.Gas(),
+		CommittedNonce: view.GetNonce(evmOnlyStoreAddress(tx.Sender())),
+		SenderBalance:  balance,
+	}, nil
+}
+
+// checkTxLimits refuses tx when its gas limit exceeds the EIP-7825 cap or its initcode exceeds the
+// committed block's size limit.
+func (a *evmOnlyApplication) checkTxLimits(tx *ethtypes.Transaction) error {
+	// Gated on Osaka being scheduled rather than active: a tx admitted before
+	// the fork can land in a block after it, where the executor refuses it.
+	if a.chainConfig.OsakaTime != nil && tx.Gas() > params.MaxTxGas {
+		return fmt.Errorf("%w (cap: %d, tx: %d)", ethcore.ErrGasLimitTooHigh, params.MaxTxGas, tx.Gas())
+	}
+	if tx.To() == nil {
+		// The committed block's rules, not the next block's: a limit a fork raises
+		// stays at its old value until a block past the fork commits, so an admitted
+		// transaction is valid in the next block on either side of it.
+		rules := a.committedRules()
+		if err := vm.CheckMaxInitCodeSize(&rules, uint64(len(tx.Data()))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkStatelessRules refuses tx when execution in the next block would reject it before charging
+// gas or advancing the nonce, judged against the committed state.
+func (a *evmOnlyApplication) checkStatelessRules(view gigatypes.StateView, tx abevm.EvmTx) error {
+	// Admitting such a tx lets the same bytes be included repeatedly without payment.
+	return evmonly.CheckStatelessRules(view, a.chainConfig, a.nextBlockContext(), tx)
 }
 
 // checkGasCoversIntrinsic refuses tx when its gas limit is below the intrinsic gas, or the EIP-7623
@@ -405,34 +485,34 @@ func (a *evmOnlyApplication) checkGasCoversIntrinsic(tx *ethtypes.Transaction, s
 // nextBlockRules returns the fork rules of the block after the committed one, at the committed
 // block's time.
 func (a *evmOnlyApplication) nextBlockRules() params.Rules {
+	next := a.nextBlockContext()
+	// Every block's context sets PrevRandao, so the executor always runs post-merge rules.
+	return a.chainConfig.Rules(new(big.Int).SetUint64(next.Number), true, next.Unix())
+}
+
+// nextBlockContext returns the context of the block after the committed one, at the committed
+// block's time and gas limit and the base fee CheckTx prices against.
+func (a *evmOnlyApplication) nextBlockContext() evmonly.BlockContext {
 	for state := range a.cursor.Lock() {
-		// Every block's context sets PrevRandao, so the executor always runs post-merge rules.
-		return a.chainConfig.Rules(big.NewInt(state.committed.height+1), true, state.lastBlockTime)
+		number := uint64(state.committed.height + 1) //nolint:gosec // G115: committed heights are not negative.
+		return a.blockContext(number, state.lastBlockUnixNano, state.committed.gasLimit, state.committed.highestScheduledBaseFee(), state.lastPrevRandao, state.committed.blockHash, common.Hash{})
 	}
 	panic("unreachable")
 }
 
-// checkSenderCanPay refuses tx when sender's committed balance does not cover its gas limit at its fee
-// cap plus its value. Before the alloc's block commits, a sender holds its alloc.
-func (a *evmOnlyApplication) checkSenderCanPay(tx *ethtypes.Transaction, sender common.Address) error {
-	cost, overflow := uint256.FromBig(tx.Cost())
-	if overflow {
-		return errors.New("ethereum transaction cost exceeds 256 bits")
-	}
-	balance := a.admissionBalance(sender)
-	if balance.Lt(cost) {
-		return fmt.Errorf("insufficient funds for gas * price + value: address %s have %s want %s", sender, balance.Dec(), cost.Dec())
+// checkSenderCanPay refuses a transaction from sender costing cost, its gas limit at its fee cap plus
+// its value, when sender's balance does not cover it.
+func checkSenderCanPay(sender common.Address, balance, cost uint256.Int) error {
+	if balance.Lt(&cost) {
+		return fmt.Errorf("%w: address %s have %s want %s", ethcore.ErrInsufficientFunds, sender, balance.Dec(), cost.Dec())
 	}
 	return nil
 }
 
-// admissionBalance returns sender's balance in the latest committed state, which is its alloc until
-// that state holds the alloc's block.
-func (a *evmOnlyApplication) admissionBalance(sender common.Address) uint256.Int {
-	view := a.storage.StateDB().OpenView()
-	defer view.Close()
-	if alloc, ok := a.alloc.Get(); ok && view.GetBlockHeight() < alloc.InitialHeight {
-		if account, ok := alloc.Accounts[sender]; ok && account.Balance != nil {
+// admissionBalance returns sender's balance in view, or its alloc before the alloc's block commits.
+func (a *evmOnlyApplication) admissionBalance(view gigatypes.StateView, sender common.Address) uint256.Int {
+	if view.GetBlockHeight() < a.alloc.InitialHeight {
+		if account, ok := a.alloc.Accounts[sender]; ok && account.Balance != nil {
 			return *account.Balance
 		}
 		return uint256.Int{}
@@ -441,14 +521,23 @@ func (a *evmOnlyApplication) admissionBalance(sender common.Address) uint256.Int
 }
 
 func (a *evmOnlyApplication) checkAdmissionPolicy(tx abevm.EvmTx) error {
-	// The predicate block validity uses, not tx.GasPrice(): on a dynamic-fee tx
-	// that is the fee cap, so admitting on it let through transactions the
-	// executor then refused — and an executor refusal is a node panic, not a
-	// failed receipt.
-	if evmonly.EffectiveGasPrice(tx.Transaction(), evmOnlyBaseFee()).Cmp(a.minGasPrice) < 0 {
-		return fmt.Errorf("insufficient fee: effective gas price is below %s", a.minGasPrice)
+	// The effective price at baseFee, not tx.GasPrice(), which is a dynamic-fee tx's fee cap. It
+	// is below baseFee exactly when the fee cap is, so a transaction no block at the scheduled
+	// heights could execute is refused too.
+	baseFee := a.admissionBaseFee()
+	minGasPrice := a.admissionMinGasPrice(baseFee)
+	if evmonly.EffectiveGasPrice(tx.Transaction(), baseFee).Cmp(minGasPrice) < 0 {
+		return fmt.Errorf("insufficient fee: effective gas price is below %s", minGasPrice)
 	}
 	return nil
+}
+
+// committedRules returns the fork rules of the most recently committed block.
+func (a *evmOnlyApplication) committedRules() params.Rules {
+	for state := range a.cursor.Lock() {
+		return a.chainConfig.Rules(big.NewInt(state.committed.height), true, state.lastBlockUnixNano/uint64(time.Second))
+	}
+	panic("unreachable")
 }
 
 func evmOnlyStoreAddress(address common.Address) gigatypes.Address {
@@ -498,18 +587,14 @@ func (a *evmOnlyApplication) EvmBalance(address common.Address) uint256.Int {
 	return a.balance(snapshot, address)
 }
 
-// balance reads address's balance from view. Without a genesis alloc, an account view holds no state
-// for has evmOnlyBaseBalance.
+// balance reads address's balance from view.
 func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Address) uint256.Int {
-	if !a.alloc.IsPresent() && !view.AccountExists(evmOnlyStoreAddress(address)) {
-		return *uint256.MustFromBig(evmOnlyBaseBalance)
-	}
 	balance := view.GetBalance(evmOnlyStoreAddress(address))
 	return *new(uint256.Int).SetBytes(balance[:])
 }
 
 // evmStateAt opens the committed EVM state after height: the settled view when it stands at height,
-// and the state store's history otherwise. It fails when neither holds that height.
+// and the state store's history otherwise. It fails with abevm.ErrPruned when neither holds that height.
 func (a *evmOnlyApplication) evmStateAt(height int64) (gigatypes.StateView, error) {
 	// The newest block is read from the settled view, since the state store applies blocks behind it.
 	view := a.openSettledView()
@@ -519,13 +604,32 @@ func (a *evmOnlyApplication) evmStateAt(height int64) (gigatypes.StateView, erro
 	view.Close()
 	view, ok := a.storage.StateDB().OpenViewAt(height)
 	if !ok {
-		return nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
+		return nil, fmt.Errorf("the EVM state after block %d is not held by this node: %w", height, abevm.ErrPruned)
 	}
 	return view, nil
 }
 
-// EvmNonceAt returns address's nonce in the committed EVM state after height.
+// EvmNonceAt returns address's nonce in the committed EVM state after height, from the archive when this
+// node no longer holds height.
 func (a *evmOnlyApplication) EvmNonceAt(address common.Address, height int64) (uint64, error) {
+	nonce, err := a.localNonceAt(address, height)
+	if !a.archiveServes(err) {
+		return nonce, err
+	}
+	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
+	if errors.Is(err, archive.ErrUnchanged) {
+		// The account holds after height what it holds after the archive's newest block.
+		nonce, err := a.localNonceAt(address, utils.Clamp[int64](newest))
+		return nonce, unchangedError(height, err)
+	}
+	if err != nil {
+		return 0, archiveError(height, err)
+	}
+	return account.Nonce, nil
+}
+
+// localNonceAt returns address's nonce in the committed EVM state after height that this node holds.
+func (a *evmOnlyApplication) localNonceAt(address common.Address, height int64) (uint64, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return 0, err
@@ -534,8 +638,27 @@ func (a *evmOnlyApplication) EvmNonceAt(address common.Address, height int64) (u
 	return view.GetNonce(evmOnlyStoreAddress(address)), nil
 }
 
-// EvmBalanceAt returns address's balance in the committed EVM state after height.
+// EvmBalanceAt returns address's balance in the committed EVM state after height, from the archive when
+// this node no longer holds height.
 func (a *evmOnlyApplication) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
+	balance, err := a.localBalanceAt(address, height)
+	if !a.archiveServes(err) {
+		return balance, err
+	}
+	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
+	if errors.Is(err, archive.ErrUnchanged) {
+		// The account holds after height what it holds after the archive's newest block.
+		balance, err := a.localBalanceAt(address, utils.Clamp[int64](newest))
+		return balance, unchangedError(height, err)
+	}
+	if err != nil {
+		return uint256.Int{}, archiveError(height, err)
+	}
+	return *new(uint256.Int).SetBytes(account.Balance[:]), nil
+}
+
+// localBalanceAt returns address's balance in the committed EVM state after height that this node holds.
+func (a *evmOnlyApplication) localBalanceAt(address common.Address, height int64) (uint256.Int, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return uint256.Int{}, err
@@ -545,8 +668,34 @@ func (a *evmOnlyApplication) EvmBalanceAt(address common.Address, height int64) 
 }
 
 // EvmCodeAt returns the contract code at address in the committed EVM state after height, or nil when
-// the account held none.
+// the account held none, from the archive when this node no longer holds height.
 func (a *evmOnlyApplication) EvmCodeAt(address common.Address, height int64) ([]byte, error) {
+	code, err := a.localCodeAt(address, height)
+	if !a.archiveServes(err) {
+		return code, err
+	}
+	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
+	if errors.Is(err, archive.ErrUnchanged) {
+		// The account holds after height what it holds after the archive's newest block.
+		code, err := a.localCodeAt(address, utils.Clamp[int64](newest))
+		return code, unchangedError(height, err)
+	}
+	if err != nil {
+		return nil, archiveError(height, err)
+	}
+	if account.CodeHash == gigatypes.EmptyCodeHash {
+		return nil, nil
+	}
+	code, err = a.storage.ArchiveReader().Code(context.Background(), account.CodeHash)
+	if err != nil {
+		return nil, fmt.Errorf("read the code of %s after block %d from the archive: %w", address, height, err)
+	}
+	return code, nil
+}
+
+// localCodeAt returns the contract code at address in the committed EVM state after height that this node
+// holds, or nil when the account held none.
+func (a *evmOnlyApplication) localCodeAt(address common.Address, height int64) ([]byte, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return nil, err
@@ -556,8 +705,27 @@ func (a *evmOnlyApplication) EvmCodeAt(address common.Address, height int64) ([]
 }
 
 // EvmStorageAt returns the value at key in address's storage in the committed EVM state after height,
-// or the zero hash when the slot was unset.
+// or the zero hash when the slot was unset, from the archive when this node no longer holds height.
 func (a *evmOnlyApplication) EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
+	value, err := a.localStorageAt(address, key, height)
+	if !a.archiveServes(err) {
+		return value, err
+	}
+	value, newest, err := a.storage.ArchiveReader().StorageAt(context.Background(), evmOnlyStoreAddress(address), key, utils.Clamp[uint64](height))
+	if errors.Is(err, archive.ErrUnchanged) {
+		// The slot holds after height what it holds after the archive's newest block.
+		value, err := a.localStorageAt(address, key, utils.Clamp[int64](newest))
+		return value, unchangedError(height, err)
+	}
+	if err != nil {
+		return common.Hash{}, archiveError(height, err)
+	}
+	return value, nil
+}
+
+// localStorageAt returns the value at key in address's storage in the committed EVM state after height that
+// this node holds, or the zero hash when the slot was unset.
+func (a *evmOnlyApplication) localStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return common.Hash{}, err
@@ -566,9 +734,56 @@ func (a *evmOnlyApplication) EvmStorageAt(address common.Address, key common.Has
 	return view.GetStorage(evmOnlyStoreAddress(address), key), nil
 }
 
+// archiveServes reports whether the archive serves a state read that failed on this node with err: an
+// archive is configured and this node no longer holds the height read.
+func (a *evmOnlyApplication) archiveServes(err error) bool {
+	return a.storage.ArchiveReader() != nil && errors.Is(err, abevm.ErrPruned)
+}
+
+// archiveError returns err, from reading the state after height from the archive, as callers see it.
+func archiveError(height int64, err error) error {
+	if errors.Is(err, archive.ErrNotFound) {
+		return heldNeither(height, abevm.ErrPruned)
+	}
+	return fmt.Errorf("read the EVM state after block %d from the archive: %w", height, err)
+}
+
+// unchangedError returns err, from reading this node's state after the archive's newest block for the state
+// after height, as callers see it.
+func unchangedError(height int64, err error) error {
+	if err == nil {
+		return nil
+	}
+	return heldNeither(height, err)
+}
+
+// heldNeither returns the error for the state after height, which neither this node nor the archive holds,
+// with cause.
+func heldNeither(height int64, cause error) error {
+	return fmt.Errorf("the EVM state after block %d is held neither by this node nor by the archive: %w", height, cause)
+}
+
 // EvmMinGasPrice returns the minimum effective gas price this application admits a transaction
 // at. Admission and eth_gasPrice's suggestion both price against it, so they cannot diverge.
 func (a *evmOnlyApplication) EvmMinGasPrice() *big.Int {
+	return a.admissionMinGasPrice(a.admissionBaseFee())
+}
+
+// admissionBaseFee returns the highest base fee set for the blocks after the committed one.
+// CheckTx prices against it, so a transaction it admits is eligible at each of those heights.
+func (a *evmOnlyApplication) admissionBaseFee() *big.Int {
+	for state := range a.cursor.Lock() {
+		return state.committed.highestScheduledBaseFee()
+	}
+	panic("unreachable")
+}
+
+// admissionMinGasPrice returns the minimum effective gas price CheckTx admits a transaction at
+// when it prices against baseFee: this node's floor, or baseFee when that is higher.
+func (a *evmOnlyApplication) admissionMinGasPrice(baseFee *big.Int) *big.Int {
+	if baseFee.Cmp(a.minGasPrice) > 0 {
+		return new(big.Int).Set(baseFee)
+	}
 	return new(big.Int).Set(a.minGasPrice)
 }
 
@@ -605,29 +820,45 @@ func (a *evmOnlyApplication) EvmChainConfig() *params.ChainConfig {
 	return a.chainConfig
 }
 
-// EvmBaseFee returns the base fee this application executes every block at.
+// EvmBaseFee returns the base fee the most recently committed block ran at.
 func (a *evmOnlyApplication) EvmBaseFee() *big.Int {
-	return evmOnlyBaseFee()
+	for state := range a.cursor.Lock() {
+		return state.committed.baseFee()
+	}
+	panic("unreachable")
 }
 
-// evmOnlyPrevRandao derives a deterministic PrevRandao from a block timestamp.
-func evmOnlyPrevRandao(timestamp uint64) common.Hash {
-	return crypto.Keccak256Hash(binary.BigEndian.AppendUint64(nil, timestamp))
+// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
+func (a *evmOnlyApplication) EvmNextBaseFee() *big.Int {
+	for state := range a.cursor.Lock() {
+		return state.committed.nextBaseFee()
+	}
+	panic("unreachable")
 }
 
-// blockContext returns the context this application executes a block at. Coinbase is zero, and
-// the base fee and blob base fee are always zero.
-func (a *evmOnlyApplication) blockContext(number, timestamp, gasLimit uint64, parentHash, blockHash common.Hash) evmonly.BlockContext {
+// scheduledBaseFee returns the base fee the latest finalized block's cursor sets for the block at
+// height, or the nearest one it sets when it sets none for height.
+func (a *evmOnlyApplication) scheduledBaseFee(height int64) *big.Int {
+	for state := range a.cursor.Lock() {
+		return state.committed.scheduledBaseFee(height)
+	}
+	panic("unreachable")
+}
+
+// blockContext returns the context this application executes a block at. Its coinbase is
+// evmonly.FeeCollectorAddress and its blob base fee is zero.
+func (a *evmOnlyApplication) blockContext(number, unixNano, gasLimit uint64, baseFee *big.Int, prevRandao, parentHash, blockHash common.Hash) evmonly.BlockContext {
 	return evmonly.BlockContext{
 		Number:      number,
-		Time:        timestamp,
+		UnixNano:    unixNano,
 		GasLimit:    gasLimit,
 		ChainID:     new(big.Int).Set(a.chainID),
-		BaseFee:     evmOnlyBaseFee(),
+		Coinbase:    evmonly.FeeCollectorAddress,
+		BaseFee:     baseFee,
 		BlobBaseFee: new(big.Int),
 		ParentHash:  parentHash,
 		BlockHash:   blockHash,
-		PrevRandao:  evmOnlyPrevRandao(timestamp),
+		PrevRandao:  prevRandao,
 	}
 }
 
@@ -670,7 +901,7 @@ func (a *evmOnlyApplication) committedBlockContext(action string) (evmonly.Block
 			return evmonly.BlockContext{}, fmt.Errorf("EVM-only committed height exceeds uint64: %d", state.committed.height)
 		}
 		// ParentHash is left zero.
-		return a.blockContext(number, state.lastBlockTime, state.committed.gasLimit, common.Hash{}, state.committed.blockHash), nil
+		return a.blockContext(number, state.lastBlockUnixNano, state.committed.gasLimit, state.committed.baseFee(), state.lastPrevRandao, common.Hash{}, state.committed.blockHash), nil
 	}
 	panic("unreachable")
 }
@@ -821,10 +1052,11 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 		return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block height must be positive and fit in int64: %d", req.Height)
 	}
 	number := uint64(req.Height)
-	timestamp, ok := utils.SafeCast[uint64](req.Time.Unix())
+	unixNano, ok := utils.SafeCast[uint64](req.Time.UnixNano())
 	if !ok {
 		return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block timestamp is negative: %s", req.Time)
 	}
+	prevRandao := evmonly.PrevRandao(req.Time)
 	blockHash := req.Hash
 	executor, ok := a.settler.Load().Get()
 	if !ok {
@@ -832,12 +1064,13 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	}
 	// Prepared before this block's turn, so it overlaps the previous block's execution.
 	parentHash, parentKnown := a.startBlock(height, blockHash)
+	executor.WarmAccounts(ctx, req.Txs)
 	prepared, err := executor.PrepareDecodedBlock(ctx,
-		a.blockContext(number, timestamp, a.EvmGasLimit(), parentHash, blockHash), req.Txs)
+		a.blockContext(number, unixNano, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, parentHash, blockHash), req.Txs)
 	if err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
-	executor.WarmAccounts(ctx, prepared)
+	prepared.TxsOrdered = req.TxsOrdered
 	if parentKnown {
 		executor.SpeculateEarly(ctx, prepared)
 	}
@@ -856,7 +1089,14 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 			return abevm.FinalizeBlockResp{}, err
 		}
 		a.finalizePhases.SetPhase(finalizePhaseExecute)
-		prepared.Context = a.blockContext(number, timestamp, parent.gasLimit, parent.blockHash, blockHash)
+		block := a.blockContext(number, unixNano, parent.gasLimit, parent.nextBaseFee(), prevRandao, parent.blockHash, blockHash)
+		if epoch, ok := a.epochRegistry.EpochOf(atypes.RoadHeight(number)).Get(); ok {
+			block.Epoch = utils.Some(uint64(epoch))
+		}
+		if epoch, ok := a.epochRegistry.ClosingEpoch(atypes.RoadHeight(number)).Get(); ok {
+			block.ClosingEpoch = utils.Some(uint64(epoch))
+		}
+		prepared.Context = block
 		result, err := executor.ExecutePreparedBlock(ctx, prepared)
 		// Closed while executor is held: a deferred Reset would run after the next block's turn starts.
 		a.finalizePhases.Reset()
@@ -891,11 +1131,7 @@ func (a *evmOnlyApplication) beginBlock(height int64) (evmOnlyCursor, error) {
 // A durable cursor remains pending after a failed finalization.
 func (a *evmOnlyApplication) abandonPending(executor *evmonly.Executor, height int64) error {
 	commitErr := executor.AwaitCommits()
-	latest, err := a.storage.StateDB().SC().GetLatestVersion()
-	if err != nil {
-		return errors.Join(commitErr, fmt.Errorf("read EVM-only state version: %w", err))
-	}
-	if latest >= height {
+	if a.storage.StateDB().LiveStateDB().Version() >= height {
 		return commitErr
 	}
 	for state := range a.cursor.Lock() {
@@ -926,7 +1162,7 @@ func (a *evmOnlyApplication) waitTurn(ctx context.Context, height int64) error {
 	panic("unreachable")
 }
 
-// finishBlock publishes the cursor and timestamp of the finalized block.
+// finishBlock publishes the cursor, timestamp and PREVRANDAO of the finalized block.
 func (a *evmOnlyApplication) finishBlock(height int64) error {
 	for state, ctrl := range a.cursor.Lock() {
 		pending, ok := state.pending.Get()
@@ -934,7 +1170,8 @@ func (a *evmOnlyApplication) finishBlock(height int64) error {
 			return fmt.Errorf("EVM-only block %d finalized without staging its cursor", height)
 		}
 		state.committed = pending
-		state.lastBlockTime = state.pendingBlockTime
+		state.lastBlockUnixNano = state.pendingBlockUnixNano
+		state.lastPrevRandao = state.pendingPrevRandao
 		state.pending = utils.None[evmOnlyCursor]()
 		delete(state.started, height)
 		// Under the cursor lock, so it precedes the next block's turn and its PhaseExecution.
@@ -945,12 +1182,14 @@ func (a *evmOnlyApplication) finishBlock(height int64) error {
 	panic("unreachable")
 }
 
-func hashEVMOnlyResult(previous common.Hash, height uint64, blockHash common.Hash, result *evmonly.BlockResult) (common.Hash, error) {
+func hashEVMOnlyResult(previous common.Hash, height uint64, blockHash common.Hash, baseFee *uint256.Int, result *evmonly.BlockResult) (common.Hash, error) {
 	h := sha256.New()
 	w := newEVMOnlyHashWriter(h)
 	w.write(previous[:])
 	w.writeUint64(height)
 	w.write(blockHash[:])
+	baseFeeBytes := baseFee.Bytes32()
+	w.write(baseFeeBytes[:])
 	w.writeUint64(result.GasUsed)
 	changesets, err := evmonly.EncodeMemoryStoreChangeSet(result.ChangeSet)
 	if err != nil {
@@ -1022,6 +1261,17 @@ type GenesisAlloc struct {
 	Accounts      map[common.Address]evmonly.GenesisAccount
 }
 
+// protocolAccount returns an account g sets that every chain holds as a
+// protocol account.
+func (g GenesisAlloc) protocolAccount() (common.Address, bool) {
+	for addr := range evmonly.ProtocolAccounts() {
+		if _, ok := g.Accounts[addr]; ok {
+			return addr, true
+		}
+	}
+	return common.Address{}, false
+}
+
 // setsBalance reports whether any account has a Balance.
 func (g GenesisAlloc) setsBalance() bool {
 	for _, account := range g.Accounts {
@@ -1030,6 +1280,26 @@ func (g GenesisAlloc) setsBalance() bool {
 		}
 	}
 	return false
+}
+
+// checkBalanceSum requires that the balances in g and in
+// evmonly.ProtocolAccounts sum to less than 2^256 wei.
+func (g GenesisAlloc) checkBalanceSum() error {
+	total := new(big.Int)
+	for _, account := range g.Accounts {
+		if account.Balance != nil {
+			total.Add(total, account.Balance.ToBig())
+		}
+	}
+	for _, account := range evmonly.ProtocolAccounts() {
+		if account.Balance != nil {
+			total.Add(total, account.Balance.ToBig())
+		}
+	}
+	if total.Cmp(evmOnlyBalanceLimit) >= 0 {
+		return fmt.Errorf("evm_alloc balances sum to %s wei, at least 2^256", total)
+	}
+	return nil
 }
 
 // evmOnlyGenesisAllocKey holds the digest of the alloc a chain started with. Like the cursor it is
@@ -1098,18 +1368,14 @@ func (g GenesisAlloc) miscChange() gigatypes.MiscChange {
 	}
 }
 
-// checkStartedWithAlloc refuses to resume a chain with an alloc other than the one it started with:
-// adding one would empty every account the chain has not written, and dropping one would give each
-// 2^200 wei.
-func (a *evmOnlyApplication) checkStartedWithAlloc(store *flatkv.CommitStore) error {
+// checkStartedWithAlloc refuses to resume a chain with an alloc other than the one it started with,
+// which would change the balance of every account the chain has not written.
+func (a *evmOnlyApplication) checkStartedWithAlloc(store gigatypes.LiveStateStore) error {
 	started, found := store.Get(evmOnlyCursorModule, []byte(evmOnlyGenesisAllocKey))
-	alloc, ok := a.alloc.Get()
 	switch {
-	case !ok && found:
-		return errors.New("EVM-only chain started with a genesis alloc, but none is set")
-	case ok && !found:
-		return errors.New("EVM-only chain started without a genesis alloc, but one is set")
-	case ok && !bytes.Equal(started, alloc.digest().Bytes()):
+	case !found:
+		return errors.New("EVM-only chain started without a genesis alloc; reset it onto one")
+	case !bytes.Equal(started, a.alloc.digest().Bytes()):
 		return errors.New("EVM-only genesis alloc differs from the one the chain started with")
 	}
 	return nil
@@ -1129,7 +1395,7 @@ func (a *evmOnlyApplication) chainIDMiscChange() gigatypes.MiscChange {
 
 // checkStartedWithChainID refuses to resume a chain on a chain ID other than the one it ran on, which
 // would reject its transactions and change what CHAINID returns.
-func (a *evmOnlyApplication) checkStartedWithChainID(store *flatkv.CommitStore) error {
+func (a *evmOnlyApplication) checkStartedWithChainID(store gigatypes.LiveStateStore) error {
 	raw, found := store.Get(evmOnlyCursorModule, []byte(evmOnlyChainIDKey))
 	if !found {
 		return errors.New("EVM-only chain has no recorded chain ID; reset it onto a new evm_chain_id")
@@ -1143,12 +1409,3 @@ func (a *evmOnlyApplication) checkStartedWithChainID(store *flatkv.CommitStore) 
 	}
 	return nil
 }
-
-type evmOnlyFundedState struct{}
-
-func (evmOnlyFundedState) GetBalance(common.Address) *big.Int {
-	return new(big.Int).Set(evmOnlyBaseBalance)
-}
-func (evmOnlyFundedState) GetNonce(common.Address) uint64                   { return 0 }
-func (evmOnlyFundedState) GetCode(common.Address) []byte                    { return nil }
-func (evmOnlyFundedState) GetState(common.Address, common.Hash) common.Hash { return common.Hash{} }

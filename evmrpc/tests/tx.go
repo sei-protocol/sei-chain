@@ -11,7 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/sei-protocol/sei-chain/precompiles"
-	"github.com/sei-protocol/sei-chain/precompiles/json"
+	"github.com/sei-protocol/sei-chain/precompiles/pointerview"
 	"github.com/sei-protocol/sei-chain/precompiles/wasmd"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	banktypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/types"
@@ -125,8 +125,8 @@ func transferCW20MsgTo(mnemonic string, cw20Addr string, recipient sdk.AccAddres
 	}
 }
 
-func jsonExtractAsBytesFromArray(nonce uint64) ethtypes.TxData {
-	abiBz, err := os.ReadFile("../../precompiles/json/abi.json")
+func pointerviewGetNativePointer(nonce uint64) ethtypes.TxData {
+	abiBz, err := os.ReadFile("../../precompiles/pointerview/abi.json")
 	if err != nil {
 		panic(err)
 	}
@@ -134,11 +134,11 @@ func jsonExtractAsBytesFromArray(nonce uint64) ethtypes.TxData {
 	if err != nil {
 		panic(err)
 	}
-	input, err := newAbi.Pack("extractAsBytesFromArray", []byte("[\"1\"]"), uint16(0))
+	input, err := newAbi.Pack("getNativePointer", "unknown")
 	if err != nil {
 		panic(err)
 	}
-	to := common.HexToAddress(json.JSONAddress)
+	to := common.HexToAddress(pointerview.PointerViewAddress)
 	return &ethtypes.DynamicFeeTx{
 		Nonce:     nonce,
 		GasFeeCap: big.NewInt(1000000000),

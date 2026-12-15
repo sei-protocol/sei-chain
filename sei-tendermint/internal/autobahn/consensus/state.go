@@ -20,31 +20,37 @@ import (
 
 var meters = metrics.Get()
 
-// ViewTimeoutFunc is a function that specifies the timeout for the given view.
-// - constant for production
-// - custom for tests.
-type ViewTimeoutFunc = func(types.View) time.Duration
+// ViewTimeoutFunc waits until a view times out under the consensus spec.
+// It must return when ctx is canceled.
+type ViewTimeoutFunc = func(ctx context.Context, spec types.ConsensusSpec, view types.View) error
+
+// SpecLimiterFunc waits until consensus may participate in an instance.
+// It must return when ctx is canceled.
+type SpecLimiterFunc = func(ctx context.Context, spec types.ConsensusSpec) error
+
+// NewRateSpecLimiter returns a consensus-instance limiter paced by each epoch's road interval.
+func NewRateSpecLimiter() SpecLimiterFunc {
+	// Limits the number of consensus instances/s this validator should participate in.
+	// With only honest or offline validators AND synchronous network, road block rate is ~ participation rate.
+	// In a byzantine setup, road block rate is at most 2 * participation rate.
+	//
+	// If lane blocks are not full and consensus is faster than RoadInterval, we target 1 lane block per lane per road block.
+	// If consensus is slower than RoadInterval, it is NOT additionally rate limited.
+	// If traffic exceeds lane block capacity, we get >1 lane blocks per lane per road block, capped by LaneRangeCap.
+	// We set nontrivial burst to smoothen rate limiting across validators (who rate limit independently).
+	// Keep the bucket across epoch changes so a transition does not grant another burst.
+	limiter := rate.NewLimiter(rate.Inf, 5)
+	return func(ctx context.Context, spec types.ConsensusSpec) error {
+		limiter.SetLimit(rate.Every(spec.Epoch.Params().RoadInterval()))
+		return limiter.Wait(ctx)
+	}
+}
 
 // Config holds the configuration for the consensus state.
 type Config struct {
+	SpecLimiter SpecLimiterFunc
 	Key         types.SecretKey
 	ViewTimeout ViewTimeoutFunc
-	// Limits the number of consensus instances/s this validator should participate in.
-	// This effectively limits the rate of finalized RoadBlocks, which has following consequences (under uniform traffic):
-	// * expected avg e2e latency of tx finalization increased by up to 1/(2*cfg.MaxRate)
-	// * n-2f of honest nodes are required to produce a roadblock, so
-	//   road block rate <= (n-f)/(n-2f) * cfg.MaxRate < 2 * cfg.MaxRate (if all honest validators have consistent rate limit)
-	// * If all validators are either honest or offline, you can expect road block rate <= cfg.MaxRate
-	// * avg RoadBlock size >= lane block rate / road block rate
-	// * make sure that 1/MaxRate < ViewTimeout
-	// Purpose of MaxRate is to throttle consensus which is TOO FAST, which is usually not the case.
-	// Set to rate.Inf unless you know what you are doing.
-	// TODO(gprusak): should be a consensus param in Epoch.
-	MaxRate rate.Limit
-	// ProposalTimeout bounds proposal timestamps and must be greater than 0.
-	// The accepted width is ProposalTimeout * (view number + 1).
-	// TODO(gprusak): should be a consensus param in Epoch.
-	ProposalTimeout time.Duration
 	// PersistentStateDir is the directory where the consensus state is persisted.
 	// If None, persistence is disabled - DANGEROUS, may lead to SLASHING on restart.
 	PersistentStateDir utils.Option[string]
@@ -59,11 +65,10 @@ type Config struct {
 // NOTE: While this is the "brain", it relies on the "avail" package as its
 // primary data store and synchronization sequencer.
 type State struct {
-	cfg         *Config
-	avail       *avail.State
-	specLimiter *rate.Limiter
-	inner       utils.Mutex[*utils.AtomicSend[inner]]
-	innerRecv   utils.AtomicRecv[inner]
+	cfg       *Config
+	avail     *avail.State
+	inner     utils.Mutex[*utils.AtomicSend[inner]]
+	innerRecv utils.AtomicRecv[inner]
 
 	// persister writes inner's persistedInner to disk when PersistentStateDir is set; None when disabled.
 	persister utils.Option[persist.Persister[*pb.PersistedInner]]
@@ -122,13 +127,7 @@ func newState(
 	pers utils.Option[persist.Persister[*pb.PersistedInner]],
 	persistedData utils.Option[*pb.PersistedInner],
 ) (*State, error) {
-	if !(0 < cfg.MaxRate && cfg.MaxRate <= rate.Inf) {
-		return nil, fmt.Errorf("MaxRate must be positive and finite (or rate.Inf), got %v", cfg.MaxRate)
-	}
-	if cfg.ProposalTimeout <= 0 {
-		return nil, fmt.Errorf("ProposalTimeout must be greater than 0, got %v", cfg.ProposalTimeout)
-	}
-	availState, err := avail.NewState(cfg.Key, data, cfg.PersistentStateDir)
+	availState, err := avail.NewState(&avail.Config{Key: cfg.Key, PersistentStateDir: cfg.PersistentStateDir}, data)
 	if err != nil {
 		return nil, fmt.Errorf("avail.NewState: %w", err)
 	}
@@ -143,12 +142,10 @@ func newState(
 	s := &State{
 		cfg: cfg,
 		// metrics: NewMetrics(),
-		avail: availState,
-		// We set nontrivial burst to smoothen rate limiting across validators (who rate limit independently).
-		specLimiter: rate.NewLimiter(cfg.MaxRate, 5),
-		inner:       utils.NewMutex(innerSend),
-		innerRecv:   innerSend.Subscribe(),
-		persister:   pers,
+		avail:     availState,
+		inner:     utils.NewMutex(innerSend),
+		innerRecv: innerSend.Subscribe(),
+		persister: pers,
 
 		timeoutVotes: utils.NewMutex(newTimeoutVotes()),
 		prepareVotes: utils.NewMutex(newPrepareVotes()),
@@ -267,7 +264,7 @@ func (s *State) pushPhaseVote[V any, B comparable, QC any](
 
 // PushPrepareVote verifies a Prepare vote and counts it once myView has reached the vote's epoch.
 // A vote from an earlier epoch is ignored.
-// The Prepare vote contains only a proposal; Proposal.Verify runs when the QC is formed.
+// vote carries only a proposal, which PrepareQC.Verify checks when the QC is formed.
 func (s *State) PushPrepareVote(ctx context.Context, vote *types.Signed[*types.PrepareVote]) error {
 	view := vote.Msg().View()
 	return s.pushPhaseVote(ctx, view.EpochIndex, &s.prepareVotes, func(ep *types.Epoch) error {
@@ -283,7 +280,7 @@ func (s *State) PushPrepareVote(ctx context.Context, vote *types.Signed[*types.P
 
 // PushCommitVote verifies a Commit vote and counts it once myView has reached the vote's epoch.
 // A vote from an earlier epoch is ignored.
-// The Commit vote contains only a proposal; Proposal.Verify runs when the QC is formed.
+// vote carries only a proposal, which CommitQC.Verify checks when the QC is formed.
 func (s *State) PushCommitVote(ctx context.Context, vote *types.Signed[*types.CommitVote]) error {
 	view := vote.Msg().View()
 	return s.pushPhaseVote(ctx, view.EpochIndex, &s.commitVotes, func(ep *types.Epoch) error {
@@ -323,20 +320,23 @@ func (s *State) runPropose(ctx context.Context) error {
 			s.myProposal.Store(utils.Some(fullProposal))
 			return nil
 		}
-		// Wait for laneQCs.
-		laneQCsMap, err := s.avail.WaitForLaneQCs(ctx, vs.Height())
+		laneQCs, err := s.avail.GetLaneQCs(vs.Height())
 		if err != nil {
-			return fmt.Errorf("s.avail.WaitForLaneQCs(): %w", err)
+			return fmt.Errorf("s.avail.GetLaneQCs(): %w", err)
+		}
+		laneQCsMap, ok := laneQCs.Get()
+		if !ok {
+			return nil
 		}
 		// Construct a full proposal.
 		fullProposal, err := types.NewProposal(
 			s.cfg.Key,
 			vs,
-			vs.ClampTimestamp(time.Now(), s.cfg.ProposalTimeout),
+			vs.ClampTimestamp(time.Now()),
 			laneQCsMap,
 		)
 		if err != nil {
-			return fmt.Errorf("s.avail.WaitForProposal(): %w", err)
+			return fmt.Errorf("types.NewProposal(): %w", err)
 		}
 		s.myProposal.Store(utils.Some(fullProposal))
 		return nil
@@ -393,6 +393,10 @@ func (s *State) runOutputs(ctx context.Context) error {
 func (s *State) Run(ctx context.Context) error {
 	return scope.Run(ctx, func(ctx context.Context, scope scope.Scope) error {
 		scope.SpawnNamed("avail", func() error { return s.avail.Run(ctx) })
+		// Block the initial spec.
+		if err := s.cfg.SpecLimiter(ctx, s.innerRecv.Load().spec); err != nil {
+			return fmt.Errorf("initial SpecLimiter: %w", err)
+		}
 		scope.SpawnNamed("propose", func() error { return s.runPropose(ctx) })
 		scope.SpawnNamed("outputs", func() error { return s.runOutputs(ctx) })
 		scope.SpawnNamed("laneBlockStages", func() error { return s.runLaneBlockStages(ctx) })
@@ -439,7 +443,7 @@ func (s *State) Run(ctx context.Context) error {
 					return nil
 				}
 				nextView = view
-				if err := utils.Sleep(ctx, s.cfg.ViewTimeout(view)); err != nil {
+				if err := s.cfg.ViewTimeout(ctx, vs.ConsensusSpec, view); err != nil {
 					return err
 				}
 				return s.voteTimeout(ctx, view)

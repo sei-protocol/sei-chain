@@ -41,6 +41,76 @@ func TestEncodeForTestingDecodesAtItsHeight(t *testing.T) {
 	require.Equal(t, uint64(7), decoded.AppHashData().BlockHeight())
 }
 
+func TestVerifyAcceptsAProofOfTheEpochCommittee(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := types.GenCommittee(rng, 4)
+	epoch := types.GenEpochWithCommittee(rng, committee)
+	encoded, err := EncodeWithKeysForTesting(rng, epoch, keys, []byte{1, 2, 3})
+	require.NoError(t, err)
+	proof, err := Decode(encoded, epoch.RoadRange().First)
+	require.NoError(t, err)
+
+	require.NoError(t, proof.Verify(epoch))
+}
+
+func TestVerifyAcceptsAProofAboveTheFirstRoad(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := types.GenCommittee(rng, 4)
+	epoch := types.GenEpochWithCommittee(rng, committee)
+	parent, _ := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
+	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.Some(parent.QC()))
+	appQC := data.TestAppQC(keys, types.NewAppProposal(qc.QC().View(), []byte{1, 2, 3}))
+	encoded, err := Encode(types.NewRoadBlock(qc, blocks), appQC)
+	require.NoError(t, err)
+	proof, err := Decode(encoded, qc.Height())
+	require.NoError(t, err)
+
+	require.NoError(t, proof.Verify(epoch))
+}
+
+func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := types.GenCommittee(rng, 4)
+	epoch := types.GenEpochWithCommittee(rng, committee)
+	encoded, err := EncodeWithKeysForTesting(rng, epoch, keys, []byte{1, 2, 3})
+	require.NoError(t, err)
+	proof, err := Decode(encoded, epoch.RoadRange().First)
+	require.NoError(t, err)
+	other, _ := types.GenCommittee(rng, 4)
+
+	require.Error(t, proof.Verify(types.NewEpoch(epoch.EpochIndex(), epoch.RoadRange().First, other, epoch.Params())))
+}
+
+func TestVerifyRejectsAnAppQCBelowQuorum(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := types.GenCommittee(rng, 4)
+	epoch := types.GenEpochWithCommittee(rng, committee)
+	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
+	appQC := data.TestAppQC(keys[:1], types.NewAppProposal(qc.QC().View(), []byte{1, 2, 3}))
+	encoded, err := Encode(types.NewRoadBlock(qc, blocks), appQC)
+	require.NoError(t, err)
+	proof, err := Decode(encoded, epoch.RoadRange().First)
+	require.NoError(t, err)
+
+	require.Error(t, proof.Verify(epoch))
+}
+
+func TestVerifyRejectsAnAppQCOfAnotherView(t *testing.T) {
+	for name, otherView := range mismatchedViews() {
+		t.Run(name, func(t *testing.T) {
+			rng := utils.TestRng()
+			committee, keys := types.GenCommittee(rng, 4)
+			epoch := types.GenEpochWithCommittee(rng, committee)
+			qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
+			appQC := data.TestAppQC(keys, types.NewAppProposal(otherView(qc.QC().View()), []byte{1, 2, 3}))
+			// Decode rejects this file, so the proof is built directly.
+			proof := &Proof{block: types.NewRoadBlock(qc, blocks), appQC: appQC}
+
+			require.ErrorContains(t, proof.Verify(epoch), "AppQC does not match road block")
+		})
+	}
+}
+
 func TestDecodeRejectsMalformedFiles(t *testing.T) {
 	cases := map[string][]byte{
 		"empty":            {},
@@ -78,11 +148,11 @@ func TestDecodeRejectsTooManyLaneBlocks(t *testing.T) {
 		return msg
 	}
 
-	_, err := protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(1000)))
+	_, err := protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(types.MaxValidators * types.MaxLaneRangeCap)))
 	require.NoError(t, err)
-	_, err = protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(1001)))
+	_, err = protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(types.MaxValidators*types.MaxLaneRangeCap + 1)))
 	require.Error(t, err)
-	_, err = Decode(frame(laneBlocks(1001)), 0)
+	_, err = Decode(frame(laneBlocks(types.MaxValidators*types.MaxLaneRangeCap+1)), 0)
 	require.Error(t, err)
 }
 

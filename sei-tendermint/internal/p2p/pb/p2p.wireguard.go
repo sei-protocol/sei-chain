@@ -8,16 +8,12 @@ import (
 	reflect "reflect"
 )
 
-func (*NodePublicKey) MaxSize() int {
-	return 34
+func (*HandshakeV2) MaxSize() int {
+	return 34999
 }
 
-func (*Handshake) MaxSize() int {
-	return 34927
-}
-
-func (*GigaHandshake) MaxSize() int {
-	return 2199
+func (*GigaHandshakeV2) MaxSize() int {
+	return 2271
 }
 
 func (*ValidatorHandshake) MaxSize() int {
@@ -45,28 +41,25 @@ func init() {
 		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*PacketMsg]())},
 	})
 
-	// Register the wireguard.Schema generated for p2p.NodePublicKey.
-	runtime.MustRegister[*NodePublicKey](runtime.Schema{
-		1: {MaxCount: 1, MaxSize: 32},
-	})
-
 	// Register the wireguard.Schema generated for p2p.Preface.
 	runtime.MustRegister[*Preface](runtime.Schema{
 		1: {MaxCount: 1},
 	})
 
-	// Register the wireguard.Schema generated for p2p.Handshake.
-	runtime.MustRegister[*Handshake](runtime.Schema{
-		1:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*NodePublicKey]())},
+	// Register the wireguard.Schema generated for p2p.HandshakeV2.
+	runtime.MustRegister[*HandshakeV2](runtime.Schema{
+		1:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.NodePublicKey]())},
 		2:  {MaxCount: 1, MaxSize: 64},
 		4:  {MaxCount: 1, MaxSize: 320},
 		5:  {MaxCount: 100, MaxSize: 320},
-		12: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*GigaHandshake]())},
+		12: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*GigaHandshakeV2]())},
 	})
 
-	// Register the wireguard.Schema generated for p2p.GigaHandshake.
-	runtime.MustRegister[*GigaHandshake](runtime.Schema{
+	// Register the wireguard.Schema generated for p2p.GigaHandshakeV2.
+	runtime.MustRegister[*GigaHandshakeV2](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorHandshake]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.NodePublicKey]())},
+		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.PublicKey]())},
 	})
 
 	// Register the wireguard.Schema generated for p2p.ValidatorHandshake.

@@ -303,8 +303,8 @@ func (txmp *TxMempool) CheckTx(ctx context.Context, tx types.Tx) (*abci.Response
 
 	// Avoid processing same transaction in parallel.
 	if !txmp.txLocks.Lock(hTx.Hash()) {
-		// ErrTxInMempool wraps ErrTxInCache for backward compatibility.
-		return nil, types.ErrTxInMempool
+		// The tx may still fail its check, so it is not known to be in the mempool yet.
+		return nil, types.ErrTxInCache
 	}
 	defer txmp.txLocks.Unlock(hTx.Hash())
 

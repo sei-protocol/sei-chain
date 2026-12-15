@@ -102,7 +102,8 @@ func (c *Client) Do(ctx context.Context, q ch.Query) error {
 	return err
 }
 
-// Insert writes input into table and returns once the server has stored it.
+// Insert writes input into table and returns once the server has stored it. A table with a
+// deduplication window drops the parts of an insert that repeats a recent one row for row.
 func (c *Client) Insert(ctx context.Context, table string, input proto.Input) error {
 	return c.Do(ctx, ch.Query{
 		Body:  input.Into(table),
@@ -110,6 +111,10 @@ func (c *Client) Insert(ctx context.Context, table string, input proto.Input) er
 		Settings: []ch.Setting{
 			// A profile that turns async inserts on could answer before the rows are stored.
 			{Key: "async_insert", Value: "0"},
+			// A profile that turns deduplication off would store a retried insert twice, and one that
+			// sets a token would drop every insert after the first that carries it.
+			{Key: "deduplicate_insert", Value: "enable"},
+			{Key: "insert_deduplication_token", Value: ""},
 		},
 	})
 }

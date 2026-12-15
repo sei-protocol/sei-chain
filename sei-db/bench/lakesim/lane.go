@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"go.opentelemetry.io/otel/metric"
 
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
-	"github.com/sei-protocol/sei-chain/sei-db/datalake"
+	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 )
 
@@ -21,7 +24,7 @@ type lane struct {
 	name string
 
 	// The lane's data lake.
-	lake datalake.DataLake
+	lake datalaketypes.DataLake
 
 	// The source of the lane's values.
 	rand *crand.CannedRandom
@@ -78,7 +81,7 @@ func newLane(
 	metrics *LakesimMetrics,
 ) (*lane, error) {
 	name := fmt.Sprintf("lane%d", index)
-	lake, err := cdkdatalake.NewCDKDataLake(ctx, name, false, config.DataLakeConfig())
+	lake, err := cdkdatalake.NewCDKDataLake(ctx, name, false, config.DataLakeConfig(), utils.None[threading.Pool]())
 	if err != nil {
 		return nil, fmt.Errorf("open data lake of %s: %w", name, err)
 	}

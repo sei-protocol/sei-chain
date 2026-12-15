@@ -2,13 +2,11 @@ package consensus
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"testing"
 	"time"
-
-	"golang.org/x/time/rate"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -19,8 +17,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
-
-func hourTimeout(types.View) time.Duration { return time.Hour }
 
 func secretKeyForView(reg *epoch.TestRegistry, keys []types.SecretKey, view types.View) types.SecretKey {
 	want := reg.MustEpoch(0).Committee().Leader(view)
@@ -52,10 +48,10 @@ func newTestStateWith(
 		key = pick(registry, keys)
 	}
 	s := utils.OrPanic1(NewState(&Config{
-		Key:                key,
-		ViewTimeout:        timeout.Or(hourTimeout),
-		ProposalTimeout:    time.Hour,
-		MaxRate:            rate.Inf,
+		SpecLimiter: TestSpecLimiter(),
+		Key:         key,
+		ViewTimeout: timeout.Or(TestViewTimeout),
+
 		PersistentStateDir: utils.None[string](),
 	}, newTestDataState(t, registry)))
 	return s, keys, registry
@@ -236,21 +232,6 @@ func (e liveEnv) enterEpoch1(ctx context.Context) error {
 		return vs.Epoch.EpochIndex() >= 1
 	})
 	return err
-}
-
-func TestNewStateRejectsNonPositiveProposalTimeout(t *testing.T) {
-	rng := utils.TestRng()
-	registry, keys := epoch.GenRegistry(rng, 3)
-	for _, timeout := range []time.Duration{0, -time.Millisecond} {
-		_, err := NewState(&Config{
-			Key:                keys[0],
-			ViewTimeout:        hourTimeout,
-			ProposalTimeout:    timeout,
-			MaxRate:            rate.Inf,
-			PersistentStateDir: utils.None[string](),
-		}, newTestDataState(t, registry))
-		require.Error(t, err)
-	}
 }
 
 // --- wait / verify / store (proposal, prepare QC, timeout QC) ---
@@ -830,48 +811,55 @@ func TestPushVoteEpoch(t *testing.T) {
 
 func weightedEpoch(idx types.EpochIndex, weights map[types.PublicKey]uint64) *types.Epoch {
 	c := utils.OrPanic1(types.NewCommittee(weights))
-	registry := utils.OrPanic1(epoch.TestGenesisRegistry(c, 0, epoch.DefaultEpochLength))
+	registry := utils.OrPanic1(epoch.TestGenesisRegistry(c, 0, types.DefaultEpochParams().EpochLength()))
 	roads := registry.MustEpoch(0).RoadRange()
 	length := roads.Next - roads.First
 	first := roads.First + types.RoadHeight(idx)*length
-	return types.NewEpoch(idx, types.RoadRange{First: first, Next: first + length}, c)
+	return types.NewEpoch(idx, first, c, types.DefaultEpochParams())
 }
 
 // --- propose ---
 
 func TestRunPropose(t *testing.T) {
-	t.Run("fresh proposal", func(t *testing.T) {
-		rng := utils.TestRng()
-		e := newLiveEnvWith(t, rng, utils.Some(testKeyPick(func(reg *epoch.TestRegistry, keys []types.SecretKey) types.SecretKey {
-			return secretKeyForView(reg, keys, types.View{Height: reg.MustEpoch(0).RoadRange().First})
-		})), utils.None[ViewTimeoutFunc]())
-		require.Equal(t, e.s.cfg.Key.Public(), e.committee().Leader(e.vs.View()))
+	for _, withLaneQC := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fresh proposal with lane QC=%v", withLaneQC), func(t *testing.T) {
+			rng := utils.TestRng()
+			e := newLiveEnvWith(t, rng, utils.Some(testKeyPick(func(reg *epoch.TestRegistry, keys []types.SecretKey) types.SecretKey {
+				return secretKeyForView(reg, keys, types.View{Height: reg.MustEpoch(0).RoadRange().First})
+			})), utils.None[ViewTimeoutFunc]())
+			require.Equal(t, e.s.cfg.Key.Public(), e.committee().Leader(e.vs.View()))
 
-		err := scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
-			if err := e.seedLaneQC(ctx); err != nil {
-				return err
-			}
-			sc.SpawnBg(func() error { return utils.IgnoreCancel(e.s.runPropose(ctx)) })
-			got, err := e.s.SubscribeProposal().Wait(ctx, func(o utils.Option[*types.FullProposal]) bool {
-				return o.IsPresent()
+			err := scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
+				if withLaneQC {
+					if err := e.seedLaneQC(ctx); err != nil {
+						return err
+					}
+				}
+				sc.SpawnBg(func() error { return utils.IgnoreCancel(e.s.runPropose(ctx)) })
+				got, err := e.s.SubscribeProposal().Wait(ctx, func(o utils.Option[*types.FullProposal]) bool {
+					return o.IsPresent()
+				})
+				if err != nil {
+					return err
+				}
+				p, ok := got.Get()
+				if !ok {
+					return fmt.Errorf("proposal missing")
+				}
+				if p.View() != e.vs.View() {
+					return fmt.Errorf("proposal view %v, want %v", p.View(), e.vs.View())
+				}
+				if got := p.Header().NumBlocks() > 0; got != withLaneQC {
+					return fmt.Errorf("proposal has lane blocks = %v, want %v", got, withLaneQC)
+				}
+				if err := p.Verify(e.vs); err != nil {
+					return fmt.Errorf("proposal.Verify(): %w", err)
+				}
+				return nil
 			})
-			if err != nil {
-				return err
-			}
-			p, ok := got.Get()
-			if !ok {
-				return fmt.Errorf("proposal missing")
-			}
-			if p.View() != e.vs.View() {
-				return fmt.Errorf("proposal view %v, want %v", p.View(), e.vs.View())
-			}
-			if err := p.Verify(e.vs, e.s.cfg.ProposalTimeout); err != nil {
-				return fmt.Errorf("proposal.Verify(): %w", err)
-			}
-			return nil
+			require.NoError(t, err)
 		})
-		require.NoError(t, err)
-	})
+	}
 
 	t.Run("reproposal", func(t *testing.T) {
 		rng := utils.TestRng()
@@ -911,7 +899,7 @@ func TestRunPropose(t *testing.T) {
 			if !p.TimeoutQC().IsPresent() {
 				return fmt.Errorf("reproposal missing TimeoutQC")
 			}
-			if err := p.Verify(vs, e.s.cfg.ProposalTimeout); err != nil {
+			if err := p.Verify(vs); err != nil {
 				return fmt.Errorf("proposal.Verify(): %w", err)
 			}
 			return nil
@@ -986,7 +974,7 @@ func TestRun(t *testing.T) {
 	})
 
 	t.Run("vote timeout after view timeout", func(t *testing.T) {
-		e := newLiveEnvWith(t, utils.TestRng(), utils.None[testKeyPick](), utils.Some(ViewTimeoutFunc(func(types.View) time.Duration { return 0 })))
+		e := newLiveEnvWith(t, utils.TestRng(), utils.None[testKeyPick](), utils.Some(ViewTimeoutFunc(func(ctx context.Context, _ types.ConsensusSpec, _ types.View) error { return utils.Sleep(ctx, 0) })))
 		err := scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
 			e.spawnRun(ctx, sc)
 			_, err := e.s.innerRecv.Wait(ctx, func(i inner) bool { return i.TimeoutVote.IsPresent() })
@@ -1218,10 +1206,10 @@ func TestVoteTimeoutPrepareQC_PersistedRestart(t *testing.T) {
 
 	makeCfg := func() *Config {
 		return &Config{
-			Key:                keys[0],
-			ViewTimeout:        func(types.View) time.Duration { return time.Hour },
-			ProposalTimeout:    time.Hour,
-			MaxRate:            rate.Inf,
+			SpecLimiter: TestSpecLimiter(),
+			Key:         keys[0],
+			ViewTimeout: TestViewTimeout,
+
 			PersistentStateDir: utils.Some(dir),
 		}
 	}
@@ -1393,15 +1381,113 @@ func gathered(t *testing.T, name string, labels map[string]string) int64 {
 	return 0
 }
 
-func TestNewStateRejectsInvalidMaxRate(t *testing.T) {
-	for _, limit := range []rate.Limit{0, -1, rate.Limit(math.NaN()), rate.Limit(math.Inf(1))} {
-		t.Run(fmt.Sprint(limit), func(t *testing.T) {
-			rng := utils.TestRng()
-			registry, keys := epoch.GenRegistry(rng, 3)
-			_, err := NewState(&Config{
-				Key: keys[0], ViewTimeout: hourTimeout, ProposalTimeout: time.Hour, MaxRate: limit,
-			}, newTestDataState(t, registry))
-			require.Error(t, err)
-		})
+// A replica signs a CommitVote for a PrepareQC only when its header names the tip CommitQC as parent.
+func TestPushPrepareQCRejectsAWrongParent(t *testing.T) {
+	e := newLiveEnv(t, utils.TestRng())
+	spec := advancingSpec(e.keys, e.reg)
+	view := types.View{Height: spec.Height(), EpochIndex: spec.Epoch.EpochIndex()}
+	prepareQC := func(parentHash utils.Option[types.RoadBlockHeaderHash]) *types.PrepareQC {
+		return makePrepareQC(e.keys, types.ProposalWithParentHash(spec.Epoch, view, spec.CommitQC, parentHash))
 	}
+	err := scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
+		sc.SpawnBg(func() error { return utils.IgnoreCancel(e.s.runOutputs(ctx)) })
+		if err := e.s.pushSpec(ctx, spec); err != nil {
+			return err
+		}
+		if _, err := e.s.waitForView(ctx, view); err != nil {
+			return err
+		}
+		for _, wrong := range []utils.Option[types.RoadBlockHeaderHash]{
+			utils.None[types.RoadBlockHeaderHash](),
+			utils.Some(types.GenRoadBlockHeaderHash(e.rng)),
+		} {
+			if err := e.s.pushPrepareQC(ctx, prepareQC(wrong)); !errors.Is(err, types.ErrParentMismatch) {
+				return fmt.Errorf("pushPrepareQC(%v) = %v, want %v", wrong, err, types.ErrParentMismatch)
+			}
+		}
+		return e.s.pushPrepareQC(ctx, prepareQC(spec.ParentHeader().Map((*types.RoadBlockHeader).Hash)))
+	})
+	require.NoError(t, err)
+	require.True(t, e.inner().CommitVote.IsPresent())
+}
+
+// The first road block of the chain names no parent, so a PrepareQC that names a parent is not accepted.
+func TestPushPrepareQCRejectsAParentOnTheFirstRoadBlock(t *testing.T) {
+	e := newLiveEnv(t, utils.TestRng())
+	forged := makePrepareQC(e.keys, types.ProposalWithParentHash(e.vs.Epoch, e.vs.View(), e.vs.CommitQC, utils.Some(types.GenRoadBlockHeaderHash(e.rng))))
+	require.ErrorIs(t, e.s.pushPrepareQC(t.Context(), forged), types.ErrParentMismatch)
+	require.False(t, e.inner().CommitVote.IsPresent())
+	honest := makePrepareQC(e.keys, types.ProposalWithParent(e.vs.Epoch, e.vs.View(), e.vs.CommitQC))
+	require.NoError(t, e.s.pushPrepareQC(t.Context(), honest))
+	require.True(t, e.inner().CommitVote.IsPresent())
+}
+
+func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := types.GenCommittee(rng, 3)
+	registry := utils.OrPanic1(epoch.TestGenesisRegistry(committee, 1, 2))
+	weights := map[types.PublicKey]uint64{}
+	for _, key := range keys {
+		weights[key.Public()] = committee.Weight(key.Public())
+	}
+	require.NoError(t, registry.PushEpoch(0, weights))
+	var states []*State
+	for _, key := range keys {
+		state := utils.OrPanic1(NewState(&Config{
+			SpecLimiter: TestSpecLimiter(),
+			Key:         key, ViewTimeout: TestViewTimeout,
+		}, newTestDataState(t, registry)))
+		defer func() { require.NoError(t, state.Close()) }()
+		states = append(states, state)
+	}
+
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
+		for _, state := range states {
+			sc.SpawnBg(func() error { return utils.IgnoreCancel(state.Data().Run(ctx)) })
+			sc.SpawnBg(func() error { return utils.IgnoreCancel(state.Run(ctx)) })
+		}
+		sc.SpawnBg(func() error { return utils.IgnoreCancel(RunTestNetwork(ctx, states)) })
+		previous := utils.None[*types.CommitQC]()
+		for height := types.RoadHeight(1); height <= 3; height++ {
+			ep := registry.MustEpoch(types.EpochIndex((height - 1) / 2))
+			appHash := types.GenAppHash(rng)
+			for _, state := range states {
+				qc, err := state.Data().QC(ctx, height)
+				if err != nil {
+					return err
+				}
+				if err := qc.Verify(ep, previous); err != nil {
+					return err
+				}
+				if len(qc.Headers()) != 0 {
+					return fmt.Errorf("road %d contains lane blocks without production", height)
+				}
+				block, err := state.Data().RoadBlock(ctx, height)
+				if err != nil {
+					return err
+				}
+				if len(block.Txs()) != 0 {
+					return fmt.Errorf("road %d contains transactions without production", height)
+				}
+				if err := state.Data().PushAppHash(ctx, height, appHash); err != nil {
+					return err
+				}
+			}
+			for _, state := range states {
+				qc, err := state.Data().AppQC(ctx, height)
+				if err != nil {
+					return err
+				}
+				if err := utils.TestDiff(appHash, qc.Proposal().AppHash()); err != nil {
+					return err
+				}
+			}
+			qc, err := states[0].Data().QC(ctx, height)
+			if err != nil {
+				return err
+			}
+			previous = utils.Some(qc.QC())
+		}
+		return nil
+	}))
 }

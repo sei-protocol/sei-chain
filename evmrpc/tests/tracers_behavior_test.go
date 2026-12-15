@@ -31,12 +31,12 @@ var (
 	behaviorAddr  = common.HexToAddress("0xF5a6EAD936fb47f342Bb63E676479bDdf26EbE1d")
 	mnemonic1Addr = common.HexToAddress("0x5B4eba929F3811980f5AE0c5D04fa200f837DF4E")
 
-	jsonPrecompileAddr = common.HexToAddress("0x0000000000000000000000000000000000001003")
-	sha256BuiltinAddr  = common.HexToAddress("0x0000000000000000000000000000000000000002")
+	pointerviewAddr   = common.HexToAddress("0x000000000000000000000000000000000000100A")
+	sha256BuiltinAddr = common.HexToAddress("0x0000000000000000000000000000000000000002")
 
-	jsonProxyAddr   = common.HexToAddress("0x00000000000000000000000000000000000b0001") // -> Sei JSON precompile
-	sha256ProxyAddr = common.HexToAddress("0x00000000000000000000000000000000000b0002") // -> builtin sha256
-	outerProxyAddr  = common.HexToAddress("0x00000000000000000000000000000000000b0003") // -> jsonProxyAddr
+	pointerviewProxyAddr = common.HexToAddress("0x00000000000000000000000000000000000b0001") // -> pointerview precompile
+	sha256ProxyAddr      = common.HexToAddress("0x00000000000000000000000000000000000b0002") // -> builtin sha256
+	outerProxyAddr       = common.HexToAddress("0x00000000000000000000000000000000000b0003") // -> pointerviewProxyAddr
 
 	behaviorRecipient = common.HexToAddress("0x00000000000000000000000000000000000a0001")
 
@@ -98,26 +98,26 @@ func proxyCode(target common.Address) []byte {
 
 func behaviorProxyInitializer() func(ctx sdk.Context, a *app.App) {
 	return func(ctx sdk.Context, a *app.App) {
-		a.EvmKeeper.SetCode(ctx, jsonProxyAddr, proxyCode(jsonPrecompileAddr))
+		a.EvmKeeper.SetCode(ctx, pointerviewProxyAddr, proxyCode(pointerviewAddr))
 		a.EvmKeeper.SetCode(ctx, sha256ProxyAddr, proxyCode(sha256BuiltinAddr))
-		a.EvmKeeper.SetCode(ctx, outerProxyAddr, proxyCode(jsonProxyAddr))
+		a.EvmKeeper.SetCode(ctx, outerProxyAddr, proxyCode(pointerviewProxyAddr))
 	}
 }
 
-// jsonExtractInput is calldata for JSON precompile extractAsBytesFromArray(`["1"]`, 0).
-func jsonExtractInput(t *testing.T) []byte {
+// pointerviewInput is calldata for pointerview getNativePointer("unknown"), a denom with no pointer.
+func pointerviewInput(t *testing.T) []byte {
 	t.Helper()
-	abiBz, err := os.ReadFile("../../precompiles/json/abi.json")
+	abiBz, err := os.ReadFile("../../precompiles/pointerview/abi.json")
 	require.NoError(t, err)
 	newAbi, err := abi.JSON(bytes.NewReader(abiBz))
 	require.NoError(t, err)
-	input, err := newAbi.Pack("extractAsBytesFromArray", []byte("[\"1\"]"), uint16(0))
+	input, err := newAbi.Pack("getNativePointer", "unknown")
 	require.NoError(t, err)
 	return input
 }
 
-// jsonExtractOutput is the ABI-encoded bytes("1") returned by jsonExtractInput.
-const jsonExtractOutput = "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000013100000000000000000000000000000000000000000000000000000000000000"
+// pointerviewOutput is the (address(0), 0, false) that pointerviewInput returns.
+const pointerviewOutput = "0x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 
 // sha256("hello")
 const sha256HelloOutput = "0x2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
@@ -150,11 +150,11 @@ func behaviorSendTx(nonce uint64, to common.Address) ethtypes.TxData {
 //
 //	idx 0: cosmos bank send 1_000_000usei mnemonic1 -> behaviorMnemonic's sei address
 //	idx 1: EVM send of 2000wei from behaviorAddr (only funded by idx 0)
-//	idx 2: EVM call mnemonic1 -> jsonProxyAddr -> Sei JSON precompile
+//	idx 2: EVM call mnemonic1 -> pointerviewProxyAddr -> pointerview precompile
 //	idx 3: EVM call mnemonic1 -> sha256ProxyAddr -> builtin sha256 precompile
 type mixedBlock struct {
-	block              [][]byte
-	sendTx, jsonTx, sh *ethtypes.Transaction
+	block                     [][]byte
+	sendTx, pointerviewTx, sh *ethtypes.Transaction
 }
 
 func buildMixedBlock(t *testing.T) mixedBlock {
@@ -165,13 +165,13 @@ func buildMixedBlock(t *testing.T) mixedBlock {
 	}, mnemonic1, mnemonic1AcctNum, 0)
 	d1 := behaviorSendTx(0, behaviorRecipient)
 	tx1 := signTxWithMnemonic(d1, behaviorMnemonic)
-	d2 := behaviorCallTx(0, jsonProxyAddr, jsonExtractInput(t))
+	d2 := behaviorCallTx(0, pointerviewProxyAddr, pointerviewInput(t))
 	tx2 := signTxWithMnemonic(d2, mnemonic1)
 	d3 := behaviorCallTx(1, sha256ProxyAddr, []byte("hello"))
 	tx3 := signTxWithMnemonic(d3, mnemonic1)
 	return mixedBlock{
 		block:  [][]byte{cosmosTx, encodeEvmTx(d1, tx1), encodeEvmTx(d2, tx2), encodeEvmTx(d3, tx3)},
-		sendTx: tx1, jsonTx: tx2, sh: tx3,
+		sendTx: tx1, pointerviewTx: tx2, sh: tx3,
 	}
 }
 
@@ -182,15 +182,15 @@ func setupMixedBlockServer(t *testing.T) (TestServer, mixedBlock) {
 }
 
 // expectedCallFrames returns callTracer frames for the mixed block's EVM txs.
-func expectedCallFrames(t *testing.T, mb mixedBlock) (sendFrame, jsonFrame, shaFrame string) {
-	in := hexutil.Encode(jsonExtractInput(t))
+func expectedCallFrames(t *testing.T, mb mixedBlock) (sendFrame, pointerviewFrame, shaFrame string) {
+	in := hexutil.Encode(pointerviewInput(t))
 	sendFrame = fmt.Sprintf(`{"from":"%s","gas":"0x5208","gasUsed":"0x5208","to":"%s","input":"0x","value":"0x7d0","type":"CALL"}`,
 		strings.ToLower(behaviorAddr.Hex()), strings.ToLower(behaviorRecipient.Hex()))
-	jsonFrame = fmt.Sprintf(`{"from":"%s","gas":"0x30d40","gasUsed":"0x6683","to":"%s","input":"%s","output":"%s",
-		"calls":[{"from":"%s","gas":"0x2a387","gasUsed":"0x768","to":"%s","input":"%s","output":"%s","value":"0x0","type":"CALL"}],
+	pointerviewFrame = fmt.Sprintf(`{"from":"%s","gas":"0x30d40","gasUsed":"0x63f4","to":"%s","input":"%s","output":"%s",
+		"calls":[{"from":"%s","gas":"0x2a3f4","gasUsed":"0x547","to":"%s","input":"%s","output":"%s","value":"0x0","type":"CALL"}],
 		"value":"0x0","type":"CALL"}`,
-		strings.ToLower(mnemonic1Addr.Hex()), strings.ToLower(jsonProxyAddr.Hex()), in, jsonExtractOutput,
-		strings.ToLower(jsonProxyAddr.Hex()), strings.ToLower(jsonPrecompileAddr.Hex()), in, jsonExtractOutput)
+		strings.ToLower(mnemonic1Addr.Hex()), strings.ToLower(pointerviewProxyAddr.Hex()), in, pointerviewOutput,
+		strings.ToLower(pointerviewProxyAddr.Hex()), strings.ToLower(pointerviewAddr.Hex()), in, pointerviewOutput)
 	shaFrame = fmt.Sprintf(`{"from":"%s","gas":"0x30d40","gasUsed":"0x533d","to":"%s","input":"0x68656c6c6f","output":"%s",
 		"calls":[{"from":"%s","gas":"0x2af77","gasUsed":"0x48","to":"%s","input":"0x68656c6c6f","output":"%s","value":"0x0","type":"CALL"}],
 		"value":"0x0","type":"CALL"}`,
@@ -210,9 +210,9 @@ func TestBehaviorTraceBlockMixedCosmosAndEVM(t *testing.T) {
 		require.Equal(t, behaviorAddr, getAddrWithMnemonic(behaviorMnemonic))
 		require.Equal(t, mnemonic1Addr, getAddrWithMnemonic(mnemonic1))
 
-		sendFrame, jsonFrame, shaFrame := expectedCallFrames(t, mb)
+		sendFrame, pointerviewFrame, shaFrame := expectedCallFrames(t, mb)
 		expected := fmt.Sprintf(`[{"txHash":"%s","result":%s},{"txHash":"%s","result":%s},{"txHash":"%s","result":%s}]`,
-			mb.sendTx.Hash().Hex(), sendFrame, mb.jsonTx.Hash().Hex(), jsonFrame, mb.sh.Hash().Hex(), shaFrame)
+			mb.sendTx.Hash().Hex(), sendFrame, mb.pointerviewTx.Hash().Hex(), pointerviewFrame, mb.sh.Hash().Hex(), shaFrame)
 
 		// only the 3 EVM txs, in block order
 		byNumber := requireRPCResult(t, port, "debug_traceBlockByNumber", "0x2", map[string]any{"tracer": "callTracer"})
@@ -225,10 +225,10 @@ func TestBehaviorTraceBlockMixedCosmosAndEVM(t *testing.T) {
 			Transactions []string `json:"transactions"`
 		}
 		require.NoError(t, json.Unmarshal(requireRPCResult(t, port, "eth_getBlockByNumber", "0x2", false), &blk))
-		require.Equal(t, []string{mb.sendTx.Hash().Hex(), mb.jsonTx.Hash().Hex(), mb.sh.Hash().Hex()}, blk.Transactions)
+		require.Equal(t, []string{mb.sendTx.Hash().Hex(), mb.pointerviewTx.Hash().Hex(), mb.sh.Hash().Hex()}, blk.Transactions)
 
 		// receipts use the EVM-only index
-		for i, tx := range []*ethtypes.Transaction{mb.sendTx, mb.jsonTx, mb.sh} {
+		for i, tx := range []*ethtypes.Transaction{mb.sendTx, mb.pointerviewTx, mb.sh} {
 			var rcpt struct {
 				TransactionIndex string `json:"transactionIndex"`
 				Status           string `json:"status"`
@@ -267,7 +267,7 @@ func TestBehaviorFlatCallTracerTransactionPositionMixedBlock(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal(requireRPCResult(t, port, "debug_traceBlockByNumber", "0x2", map[string]any{"tracer": "flatCallTracer"}), &blockRes))
 		require.Len(t, blockRes, 3)
-		txs := []*ethtypes.Transaction{mb.sendTx, mb.jsonTx, mb.sh}
+		txs := []*ethtypes.Transaction{mb.sendTx, mb.pointerviewTx, mb.sh}
 		for i, tx := range txs {
 			require.Equal(t, tx.Hash().Hex(), blockRes[i].TxHash)
 			require.Len(t, blockRes[i].Result, 1)
@@ -291,21 +291,21 @@ func TestBehaviorFlatCallTracerTransactionPositionMixedBlock(t *testing.T) {
 func TestBehaviorTracersPrecompileFrames(t *testing.T) {
 	ts, mb := setupMixedBlockServer(t)
 	ts.Run(func(port int) {
-		_, jsonFrame, shaFrame := expectedCallFrames(t, mb)
+		_, pointerviewFrame, shaFrame := expectedCallFrames(t, mb)
 
 		// callTracer keeps nested precompile frames
-		res := requireRPCResult(t, port, "debug_traceTransaction", mb.jsonTx.Hash().Hex(), map[string]any{"tracer": "callTracer"})
-		require.JSONEq(t, jsonFrame, string(res))
+		res := requireRPCResult(t, port, "debug_traceTransaction", mb.pointerviewTx.Hash().Hex(), map[string]any{"tracer": "callTracer"})
+		require.JSONEq(t, pointerviewFrame, string(res))
 		res = requireRPCResult(t, port, "debug_traceTransaction", mb.sh.Hash().Hex(), map[string]any{"tracer": "callTracer"})
 		require.JSONEq(t, shaFrame, string(res))
 
 		// flatCallTracer drops nested precompile frames
-		in := hexutil.Encode(jsonExtractInput(t))
-		res = requireRPCResult(t, port, "debug_traceTransaction", mb.jsonTx.Hash().Hex(), map[string]any{"tracer": "flatCallTracer"})
+		in := hexutil.Encode(pointerviewInput(t))
+		res = requireRPCResult(t, port, "debug_traceTransaction", mb.pointerviewTx.Hash().Hex(), map[string]any{"tracer": "flatCallTracer"})
 		require.JSONEq(t, fmt.Sprintf(`[{"action":{"callType":"call","from":"%s","gas":"0x30d40","input":"%s","to":"%s","value":"0x0"},
-			"blockHash":"%s","blockNumber":2,"result":{"gasUsed":"0x6683","output":"%s"},"subtraces":0,"traceAddress":[],
+			"blockHash":"%s","blockNumber":2,"result":{"gasUsed":"0x63f4","output":"%s"},"subtraces":0,"traceAddress":[],
 			"transactionHash":"%s","transactionPosition":2,"type":"call"}]`,
-			strings.ToLower(mnemonic1Addr.Hex()), in, strings.ToLower(jsonProxyAddr.Hex()), mockedBlockHash, jsonExtractOutput, mb.jsonTx.Hash().Hex()), string(res))
+			strings.ToLower(mnemonic1Addr.Hex()), in, strings.ToLower(pointerviewProxyAddr.Hex()), mockedBlockHash, pointerviewOutput, mb.pointerviewTx.Hash().Hex()), string(res))
 		res = requireRPCResult(t, port, "debug_traceTransaction", mb.sh.Hash().Hex(), map[string]any{"tracer": "flatCallTracer"})
 		require.JSONEq(t, fmt.Sprintf(`[{"action":{"callType":"call","from":"%s","gas":"0x30d40","input":"0x68656c6c6f","to":"%s","value":"0x0"},
 			"blockHash":"%s","blockNumber":2,"result":{"gasUsed":"0x533d","output":"%s"},"subtraces":0,"traceAddress":[],
@@ -313,33 +313,33 @@ func TestBehaviorTracersPrecompileFrames(t *testing.T) {
 			strings.ToLower(mnemonic1Addr.Hex()), strings.ToLower(sha256ProxyAddr.Hex()), mockedBlockHash, sha256HelloOutput, mb.sh.Hash().Hex()), string(res))
 
 		// 4byteTracer skips precompile calls
-		res = requireRPCResult(t, port, "debug_traceTransaction", mb.jsonTx.Hash().Hex(), map[string]any{"tracer": "4byteTracer"})
-		require.JSONEq(t, `{"0xb0bf8a47-128":1}`, string(res))
+		res = requireRPCResult(t, port, "debug_traceTransaction", mb.pointerviewTx.Hash().Hex(), map[string]any{"tracer": "4byteTracer"})
+		require.JSONEq(t, `{"0x331df31c-96":1}`, string(res))
 		res = requireRPCResult(t, port, "debug_traceTransaction", mb.sh.Hash().Hex(), map[string]any{"tracer": "4byteTracer"})
 		require.JSONEq(t, `{"0x68656c6c-1":1}`, string(res))
 
 		// prestateTracer omits empty accounts, including precompiles, and reports codeHash
-		res = requireRPCResult(t, port, "debug_traceTransaction", mb.jsonTx.Hash().Hex(), map[string]any{"tracer": "prestateTracer"})
+		res = requireRPCResult(t, port, "debug_traceTransaction", mb.pointerviewTx.Hash().Hex(), map[string]any{"tracer": "prestateTracer"})
 		require.JSONEq(t, fmt.Sprintf(`{
 			"0x00000000000000000000000000000000000b0001":{"balance":"0x0","code":"%s","codeHash":"%s"},
 			"0x27f7b8b8b5a4e71e8e9aa671f4e4031e3773303f":{"balance":"0x1319718a5000"},
 			"%s":{"balance":"0x21dfe1f5c5363780000"}}`,
-			hexutil.Encode(proxyCode(jsonPrecompileAddr)), crypto.Keccak256Hash(proxyCode(jsonPrecompileAddr)).Hex(),
+			hexutil.Encode(proxyCode(pointerviewAddr)), crypto.Keccak256Hash(proxyCode(pointerviewAddr)).Hex(),
 			strings.ToLower(mnemonic1Addr.Hex())), string(res))
 
 		// direct precompile calls
 		from := mnemonic1Addr.Hex()
-		direct := map[string]any{"from": from, "to": jsonPrecompileAddr.Hex(), "input": in, "gas": "0x30d40"}
+		direct := map[string]any{"from": from, "to": pointerviewAddr.Hex(), "input": in, "gas": "0x30d40"}
 		res = requireRPCResult(t, port, "debug_traceCall", direct, "latest", map[string]any{"tracer": "4byteTracer"})
 		require.JSONEq(t, `{}`, string(res), "top-level call to a Sei precompile is skipped by 4byteTracer")
 		res = requireRPCResult(t, port, "debug_traceCall", direct, "latest", map[string]any{"tracer": "callTracer"})
-		require.JSONEq(t, fmt.Sprintf(`{"from":"%s","gas":"0x30d40","gasUsed":"0x5c04","to":"%s","input":"%s","output":"%s","value":"0x0","type":"CALL"}`,
-			strings.ToLower(from), strings.ToLower(jsonPrecompileAddr.Hex()), in, jsonExtractOutput), string(res))
+		require.JSONEq(t, fmt.Sprintf(`{"from":"%s","gas":"0x30d40","gasUsed":"0x597b","to":"%s","input":"%s","output":"%s","value":"0x0","type":"CALL"}`,
+			strings.ToLower(from), strings.ToLower(pointerviewAddr.Hex()), in, pointerviewOutput), string(res))
 		res = requireRPCResult(t, port, "debug_traceCall", direct, "latest", map[string]any{"tracer": "flatCallTracer"})
 		require.JSONEq(t, fmt.Sprintf(`[{"action":{"callType":"call","from":"%s","gas":"0x30d40","input":"%s","to":"%s","value":"0x0"},
-			"blockHash":null,"blockNumber":0,"result":{"gasUsed":"0x5c04","output":"%s"},"subtraces":0,"traceAddress":[],
+			"blockHash":null,"blockNumber":0,"result":{"gasUsed":"0x597b","output":"%s"},"subtraces":0,"traceAddress":[],
 			"transactionHash":null,"transactionPosition":0,"type":"call"}]`,
-			strings.ToLower(from), in, strings.ToLower(jsonPrecompileAddr.Hex()), jsonExtractOutput), string(res))
+			strings.ToLower(from), in, strings.ToLower(pointerviewAddr.Hex()), pointerviewOutput), string(res))
 		res = requireRPCResult(t, port, "debug_traceCall",
 			map[string]any{"from": from, "to": sha256BuiltinAddr.Hex(), "input": "0x68656c6c6f", "gas": "0x30d40"},
 			"latest", map[string]any{"tracer": "flatCallTracer"})
@@ -354,24 +354,24 @@ func TestBehaviorTracersPrecompileFrames(t *testing.T) {
 func TestBehaviorTraceCallStateOverrides(t *testing.T) {
 	ts, _ := setupMixedBlockServer(t)
 	ts.Run(func(port int) {
-		in := hexutil.Encode(jsonExtractInput(t))
+		in := hexutil.Encode(pointerviewInput(t))
 		from := strings.ToLower(mnemonic1Addr.Hex())
 
-		// code override: proxy -> Sei JSON precompile
+		// code override: proxy -> pointerview precompile
 		ov := common.HexToAddress("0x00000000000000000000000000000000000c0001")
 		ovLower := strings.ToLower(ov.Hex())
 		args := map[string]any{"from": mnemonic1Addr.Hex(), "to": ov.Hex(), "input": in, "gas": "0x30d40"}
-		overrides := map[string]any{ov.Hex(): map[string]any{"code": hexutil.Encode(proxyCode(jsonPrecompileAddr))}}
+		overrides := map[string]any{ov.Hex(): map[string]any{"code": hexutil.Encode(proxyCode(pointerviewAddr))}}
 
 		res := requireRPCResult(t, port, "debug_traceCall", args, "latest", map[string]any{"tracer": "callTracer", "stateOverrides": overrides})
-		require.JSONEq(t, fmt.Sprintf(`{"from":"%s","gas":"0x30d40","gasUsed":"0x6683","to":"%s","input":"%s","output":"%s",
-			"calls":[{"from":"%s","gas":"0x2a387","gasUsed":"0x768","to":"0x0000000000000000000000000000000000001003","input":"%s","output":"%s","value":"0x0","type":"CALL"}],
-			"value":"0x0","type":"CALL"}`, from, ovLower, in, jsonExtractOutput, ovLower, in, jsonExtractOutput), string(res))
+		require.JSONEq(t, fmt.Sprintf(`{"from":"%s","gas":"0x30d40","gasUsed":"0x63f4","to":"%s","input":"%s","output":"%s",
+			"calls":[{"from":"%s","gas":"0x2a3f4","gasUsed":"0x547","to":"0x000000000000000000000000000000000000100a","input":"%s","output":"%s","value":"0x0","type":"CALL"}],
+			"value":"0x0","type":"CALL"}`, from, ovLower, in, pointerviewOutput, ovLower, in, pointerviewOutput), string(res))
 
 		res = requireRPCResult(t, port, "debug_traceCall", args, "latest", map[string]any{"tracer": "flatCallTracer", "stateOverrides": overrides})
 		require.JSONEq(t, fmt.Sprintf(`[{"action":{"callType":"call","from":"%s","gas":"0x30d40","input":"%s","to":"%s","value":"0x0"},
-			"blockHash":null,"blockNumber":0,"result":{"gasUsed":"0x6683","output":"%s"},"subtraces":0,"traceAddress":[],
-			"transactionHash":null,"transactionPosition":0,"type":"call"}]`, from, in, ovLower, jsonExtractOutput), string(res))
+			"blockHash":null,"blockNumber":0,"result":{"gasUsed":"0x63f4","output":"%s"},"subtraces":0,"traceAddress":[],
+			"transactionHash":null,"transactionPosition":0,"type":"call"}]`, from, in, ovLower, pointerviewOutput), string(res))
 
 		// struct logger with the override
 		var structRes struct {
@@ -381,15 +381,15 @@ func TestBehaviorTraceCallStateOverrides(t *testing.T) {
 			StructLogs  []json.RawMessage `json:"structLogs"`
 		}
 		require.NoError(t, json.Unmarshal(requireRPCResult(t, port, "debug_traceCall", args, "latest", map[string]any{"stateOverrides": overrides}), &structRes))
-		require.Equal(t, uint64(26243), structRes.Gas)
+		require.Equal(t, uint64(25588), structRes.Gas)
 		require.False(t, structRes.Failed)
-		require.Equal(t, jsonExtractOutput, structRes.ReturnValue)
+		require.Equal(t, pointerviewOutput, structRes.ReturnValue)
 		require.Len(t, structRes.StructLogs, 20)
-		require.JSONEq(t, `{"pc":37,"op":"CALL","gas":178280,"gasCost":175535,"depth":1,"stack":["0x0","0x0","0x84","0x0","0x0","0x1003","0x2b868"]}`, string(structRes.StructLogs[11]))
+		require.JSONEq(t, `{"pc":37,"op":"CALL","gas":178390,"gasCost":175644,"depth":1,"stack":["0x0","0x0","0x64","0x0","0x0","0x100a","0x2b8d6"]}`, string(structRes.StructLogs[11]))
 
 		// no override: plain transfer
 		res = requireRPCResult(t, port, "debug_traceCall", args, "latest", map[string]any{"tracer": "callTracer"})
-		require.JSONEq(t, fmt.Sprintf(`{"from":"%s","gas":"0x30d40","gasUsed":"0x587a","to":"%s","input":"%s","value":"0x0","type":"CALL"}`, from, ovLower, in), string(res))
+		require.JSONEq(t, fmt.Sprintf(`{"from":"%s","gas":"0x30d40","gasUsed":"0x5776","to":"%s","input":"%s","value":"0x0","type":"CALL"}`, from, ovLower, in), string(res))
 
 		// balance override on an unfunded sender
 		poor := common.HexToAddress("0x00000000000000000000000000000000000e0001")

@@ -8,12 +8,15 @@ import (
 	"math/big"
 	"runtime/debug"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/sei-protocol/seilog"
 	"go.opentelemetry.io/otel/sdk/trace"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -111,6 +114,7 @@ func New(
 		)
 	case config.ModeSeed:
 		return makeSeedNode(
+			ctx,
 			conf,
 			config.DefaultDBProvider,
 			nodeKey,
@@ -156,22 +160,28 @@ func genesisDocument(conf *config.Config, gen *tmtypes.GenesisDoc) (*tmtypes.Gen
 	return gen, nil
 }
 
-// makeEVMApplication opens Autobahn storage and the epoch registry it holds, and constructs the EVM
-// application over both.
+// makeEVMApplication opens Autobahn storage and the epoch registry it holds, constructs the EVM
+// application over both, and returns them with the giga state sync state of the home. It returns
+// an error for a home with a pending restore that this start cannot finish.
 // The caller owns the returned storage after construction succeeds.
 func makeEVMApplication(
 	ctx context.Context,
 	conf *config.Config,
 	giga gigaconfig.Config,
 	genDoc *tmtypes.GenesisDoc,
-) (_ abevm.Application, _ *bootstrap.GigaStorageManager, err error) {
+) (_ abevm.Application, _ *bootstrap.GigaStorageManager, _ stateSyncStart, err error) {
 	committee, _, err := loadAutobahnCommittee(conf.AutobahnConfigFile)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load Autobahn committee: %w", err)
+		return nil, nil, stateSyncStart{}, fmt.Errorf("load Autobahn committee: %w", err)
 	}
-	storage, err := openAutobahnStorageManager(ctx, conf.RootDir, conf.Mode, committee, giga.Storage, giga.Archive, genDoc)
+	start, err := readStateSyncStart(conf, committee, giga, genDoc)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open Autobahn storage: %w", err)
+		return nil, nil, stateSyncStart{}, err
+	}
+	storage, err := openAutobahnStorageManager(
+		ctx, conf.RootDir, conf.Mode, committee, giga.Storage, giga.Archive, giga.DataLake, genDoc, start.seed)
+	if err != nil {
+		return nil, nil, stateSyncStart{}, fmt.Errorf("open Autobahn storage: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -180,41 +190,48 @@ func makeEVMApplication(
 	}()
 	validators, err := evmOnlyCommitteeWeights(committee)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load EVM-only validator set: %w", err)
+		return nil, nil, stateSyncStart{}, fmt.Errorf("load EVM-only validator set: %w", err)
 	}
 	firstRoad, err := genesisFirstRoad(genDoc)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, stateSyncStart{}, err
 	}
-	epochs, err := evmonlyapp.OpenEpochRegistry(storage, firstRoad, genesisEpochLength(genDoc), validators)
+	epochParams, err := genDoc.GetAutobahn().GetEpochParams()
 	if err != nil {
-		return nil, nil, fmt.Errorf("open epoch registry: %w", err)
+		return nil, nil, stateSyncStart{}, fmt.Errorf("epoch parameters: %w", err)
 	}
-	customPrecompiles, err := evmOnlyCustomPrecompiles(committee, validators, giga.Execution.UnsafeSkipUpgrades)
+	epochs, err := evmonlyapp.OpenEpochRegistry(storage, firstRoad, validators, epochParams)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load EVM-only governance: %w", err)
+		return nil, nil, stateSyncStart{}, fmt.Errorf("open epoch registry: %w", err)
+	}
+	alloc, err := evmOnlyGenesisAlloc(committee, genDoc)
+	if err != nil {
+		return nil, nil, stateSyncStart{}, err
+	}
+	customPrecompiles, err := evmOnlyCustomPrecompiles(committee, validators, giga.Execution.UnsafeSkipUpgrades, epochParams)
+	if err != nil {
+		return nil, nil, stateSyncStart{}, fmt.Errorf("load EVM-only governance and staking: %w", err)
 	}
 	logger.Info("Autobahn EVM-only execution enabled with disk-backed Giga storage")
 	app, err := evmonlyapp.NewEVMOnlyApplication(
 		committee.EVMChainID,
-		validators,
 		storage,
 		epochs,
 		giga.Execution,
 		customPrecompiles,
-		evmOnlyGenesisAlloc(committee, genDoc),
+		alloc,
 		utils.Some(conf.RootDir),
 	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("restore EVM-only application: %w", err)
+		return nil, nil, stateSyncStart{}, fmt.Errorf("restore EVM-only application: %w", err)
 	}
 	if conf.MockApp {
 		mockApp := NewMockApp(app)
 		mockApp.storage = utils.Some(storage)
 		mockApp.epochRegistry = epochs
-		return mockApp, storage, nil
+		return mockApp, storage, start, nil
 	}
-	return app, storage, nil
+	return app, storage, start, nil
 }
 
 // genesisFirstRoad returns the first road of epoch 0, which is the genesis initial height.
@@ -226,19 +243,13 @@ func genesisFirstRoad(genDoc *tmtypes.GenesisDoc) (atypes.RoadHeight, error) {
 	return first, nil
 }
 
-// genesisEpochLength returns the number of roads in each epoch genDoc configures.
-func genesisEpochLength(genDoc *tmtypes.GenesisDoc) atypes.RoadHeight {
-	return genDoc.Autobahn.Or(tmtypes.DefaultAutobahnParams()).EpochLength
-}
-
-// evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height, or None when it
-// sets none.
-func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisDoc) utils.Option[evmonlyapp.GenesisAlloc] {
-	accounts, ok := fc.EVMGenesisAlloc().Get()
-	if !ok {
-		return utils.None[evmonlyapp.GenesisAlloc]()
+// evmOnlyGenesisAlloc returns the committee's evm_alloc at the genesis initial height. It fails when
+// the committee sets none.
+func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisDoc) (evmonlyapp.GenesisAlloc, error) {
+	if len(fc.EVMAlloc) == 0 {
+		return evmonlyapp.GenesisAlloc{}, errors.New("autobahn config sets no evm_alloc")
 	}
-	return utils.Some(evmonlyapp.GenesisAlloc{InitialHeight: genDoc.InitialHeight, Accounts: accounts})
+	return evmonlyapp.GenesisAlloc{InitialHeight: genDoc.InitialHeight, Accounts: fc.EVMGenesisAlloc()}, nil
 }
 
 func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeights, error) {
@@ -254,9 +265,11 @@ func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeig
 }
 
 // evmOnlyCustomPrecompiles returns the gov precompile registry when the
-// committee sets evm_governance, with each validator's evm_voter voting at that
-// validator's power, skipping upgrade plans at skipUpgradeHeights.
-func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, skipUpgradeHeights []uint64) (utils.Option[precompiles.Registry], error) {
+// committee sets evm_governance, skipping upgrade plans at skipUpgradeHeights.
+// With evm_staking it also runs staking from that genesis, and gov weighs votes
+// by staking's bonded set once staking bonds one. Until then, and without
+// evm_staking, each validator's evm_voter votes at that validator's power.
+func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, skipUpgradeHeights []uint64, epochParams *atypes.EpochParams) (utils.Option[precompiles.Registry], error) {
 	governance, ok := fc.EVMGovernance.Get()
 	if !ok {
 		return utils.None[precompiles.Registry](), nil
@@ -269,10 +282,71 @@ func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.Co
 	if err != nil {
 		return utils.None[precompiles.Registry](), err
 	}
+	stakingGenesis, err := evmOnlyStakingGenesis(fc)
+	if err != nil {
+		return utils.None[precompiles.Registry](), err
+	}
 	return utils.Some(evmonlyapp.NewGovRegistry(params, governance.StartingProposalID, electorate, evmonlyapp.GovUpgrades{
 		Applied:     governance.AppliedUpgrades,
 		SkipHeights: skipUpgradeHeights,
-	})), nil
+	}, stakingGenesis, epochParams)), nil
+}
+
+// evmOnlyStakingGenesis returns the staking genesis evm_staking describes, with
+// each validator staking its evm_stake under its validator_key, or None when
+// evm_staking is absent. It fails when staking's Genesis.Validate refuses that
+// genesis, or when evm_alloc does not pay a validator's
+// self-delegation.
+func evmOnlyStakingGenesis(fc *config.AutobahnFileConfig) (utils.Option[staking.Genesis], error) {
+	stakingConfig, ok := fc.EVMStaking.Get()
+	if !ok {
+		return utils.None[staking.Genesis](), nil
+	}
+	genesis := staking.Genesis{Params: staking.DefaultParams(), Validators: make([]staking.GenesisValidator, 0, len(fc.Validators))}
+	if p, ok := stakingConfig.Params.Get(); ok {
+		params, err := p.Staking()
+		if err != nil {
+			return utils.None[staking.Genesis](), err
+		}
+		genesis.Params = params
+	}
+	for _, v := range fc.Validators {
+		stake, ok := v.EVMStake.Get()
+		if !ok {
+			return utils.None[staking.Genesis](), fmt.Errorf("validator %s is missing evm_stake", v.ValidatorKey)
+		}
+		genesis.Validators = append(genesis.Validators, staking.GenesisValidator{
+			Operator:          stake.Operator,
+			ConsensusPubkey:   common.BytesToHash(v.ValidatorKey.Bytes()),
+			SelfDelegation:    (*uint256.Int)(&stake.SelfDelegation).ToBig(),
+			MinSelfDelegation: (*uint256.Int)(&stake.MinSelfDelegation).ToBig(),
+		})
+	}
+	// Validate also requires every validator to bond at the first block, so the
+	// committee staking derives starts as the configured one.
+	if err := genesis.Validate(); err != nil {
+		return utils.None[staking.Genesis](), err
+	}
+	if err := checkEVMAllocPaysSelfDelegations(fc, genesis.Validators); err != nil {
+		return utils.None[staking.Genesis](), err
+	}
+	return utils.Some(genesis), nil
+}
+
+// checkEVMAllocPaysSelfDelegations requires fc's evm_alloc to give each
+// validator's operator at least its self-delegation.
+func checkEVMAllocPaysSelfDelegations(fc *config.AutobahnFileConfig, validators []staking.GenesisValidator) error {
+	alloc := fc.EVMGenesisAlloc()
+	for _, v := range validators {
+		balance := new(big.Int)
+		if b := alloc[v.Operator].Balance; b != nil {
+			balance = b.ToBig()
+		}
+		if balance.Cmp(v.SelfDelegation) < 0 {
+			return fmt.Errorf("operator %s holds %s wei in evm_alloc, less than its self_delegation %s", v.Operator, balance, v.SelfDelegation)
+		}
+	}
+	return nil
 }
 
 func evmOnlyGenesisElectorate(fc *config.AutobahnFileConfig, weights abevm.CommitteeWeights) (gov.GenesisElectorate, error) {

@@ -2,7 +2,6 @@ package littidx
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -80,8 +79,8 @@ func GetRange(cfg dbconfig.ReceiptStoreConfig) (ok bool, lowestBlock uint64, hig
 	return true, lowestBlock, highestBlock, nil
 }
 
-// newestOrOldestBlock returns the block of the newest receipt part in litt when newest is true, or of the
-// oldest when it is false. ok is false if litt holds no receipts.
+// newestOrOldestBlock returns the newest block in LittDB when newest is true, or the oldest when it is false.
+// ok is false if LittDB holds no receipts.
 func newestOrOldestBlock(littConfig *litt.Config, newest bool) (block uint64, ok bool, err error) {
 	it, err := offline.NewIterator(littConfig, littReceiptTableName, newest)
 	if err != nil {
@@ -98,7 +97,8 @@ func newestOrOldestBlock(littConfig *litt.Config, newest bool) (block uint64, ok
 }
 
 // PruneAfter rolls back the closed receipt store described by cfg so that it ends at the lower of
-// highestBlockToKeep and its own head, lowering its retention floor to that block when the floor is above it.
+// highestBlockToKeep and its own head. When its retention floor is above that block, the store keeps no
+// receipt, and the floor drops to the block after it, or to 0 when the store ends at 0.
 // A store already ending there, or one that was never written, is left unchanged. One that failed or was
 // interrupted completes when run again.
 func PruneAfter(cfg dbconfig.ReceiptStoreConfig, highestBlockToKeep uint64) (err error) {
@@ -138,9 +138,10 @@ func PruneAfter(cfg dbconfig.ReceiptStoreConfig, highestBlockToKeep uint64) (err
 	}
 	newLatestVersion := slices.Min(heights)
 
-	if !hasReceipts && latestVersionRecorded && newLatestVersion > retentionFloor {
+	if !hasReceipts && latestVersionRecorded && newLatestVersion > 0 && newLatestVersion >= retentionFloor {
 		// Judged on the store as rolled back: one interrupted after discarding its receipts still records its
-		// old latest version, and a new latest version at or below the retention floor promises no receipt.
+		// old latest version. The floor is the first block the store holds, so a new latest version at or
+		// above it promises at least that block, while one below it or at 0 promises no receipt.
 		return fmt.Errorf("cannot roll back receipt store to block %d: its latest version is block %d but no "+
 			"receipts are present on disk", highestBlockToKeep, latestVersion)
 	}
@@ -171,12 +172,16 @@ func PruneAfter(cfg dbconfig.ReceiptStoreConfig, highestBlockToKeep uint64) (err
 		}
 	}
 	if lowerRetentionFloor {
-		// Last, so the floor never drops while pruned receipts it would expose are still on disk. The block
-		// after the new latest version is written next, and a floor above it would hide that block and let it
-		// be collected.
-		newRetentionFloor := encodeBlockNumber(newLatestVersion)
-		if err := index.Set(receiptEarliestVersionKey, newRetentionFloor, dbtypes.WriteOptions{}); err != nil {
-			return fmt.Errorf("failed to lower the retention floor to block %d: %w", newLatestVersion, err)
+		// Last, so the floor never drops while pruned receipts it would expose are still on disk. No receipt at
+		// or below the new latest version survives, so the floor names the block written next: lower would
+		// advertise a block the store does not hold, and higher would hide that block and let it be collected.
+		// A store rolled back to 0 is empty, and its next write sets the floor.
+		newRetentionFloor := uint64(0)
+		if newLatestVersion > 0 {
+			newRetentionFloor = newLatestVersion + 1
+		}
+		if err := index.Set(receiptEarliestVersionKey, encodeBlockNumber(newRetentionFloor), dbtypes.WriteOptions{}); err != nil {
+			return fmt.Errorf("failed to lower the retention floor to block %d: %w", newRetentionFloor, err)
 		}
 	}
 	return nil
@@ -202,11 +207,11 @@ func rollBackLitt(
 			return false, fmt.Errorf("unexpected table %q under the receipt littdb", tableName)
 		}
 		if !isPrimary {
-			// Secondary keys are tx-hash aliases and carry no height, so they are never rollback points.
-			// Every group has a primary, so this never suppresses a whole table.
+			// Secondary keys alias part of a block's value and carry no height, so they are never rollback
+			// points. Every group has a primary, so this never suppresses a whole table.
 			return false, nil
 		}
-		height, err := decodePartKeyHeight(key)
+		height, err := decodeBlockKey(key)
 		if err != nil {
 			return false, err
 		}
@@ -242,9 +247,9 @@ func rollBackIndex(index dbtypes.KeyValueDB, highestBlockToKeep uint64) error {
 	return nil
 }
 
-// firstPrimaryKeyHeight advances it to the first primary key found and decodes the block height from its
-// littPartKey encoding. Secondary keys (tx-hash aliases) carry no height and are skipped. ok is false if
-// the iterator has no primary keys at all.
+// firstPrimaryKeyHeight advances it to the first primary key found and returns the block it names (see
+// littBlockKey()). Secondary keys carry no height and are skipped. ok is false if the iterator has no primary
+// keys at all.
 func firstPrimaryKeyHeight(it litt.Iterator) (height uint64, ok bool, err error) {
 	for {
 		hasNext, err := it.Next()
@@ -261,21 +266,12 @@ func firstPrimaryKeyHeight(it litt.Iterator) (height uint64, ok bool, err error)
 		if !isPrimary {
 			continue
 		}
-		height, err = decodePartKeyHeight(key)
+		height, err = decodeBlockKey(key)
 		if err != nil {
 			return 0, false, err
 		}
 		return height, true, nil
 	}
-}
-
-// decodePartKeyHeight decodes the block height encoded in a receipts-table primary key (see littPartKey).
-func decodePartKeyHeight(key []byte) (uint64, error) {
-	if len(key) != blockNumLen+littPartCountLen {
-		return 0, fmt.Errorf("unexpected primary receipt key length %d (want %d)",
-			len(key), blockNumLen+littPartCountLen)
-	}
-	return binary.BigEndian.Uint64(key[:blockNumLen]), nil
 }
 
 // readMetaOffline reads a version-metadata key directly from the receipt index, without a live store.

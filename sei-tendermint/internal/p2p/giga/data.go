@@ -14,7 +14,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
-func (s *Service) clientStreamFullCommitQCs(ctx context.Context, client rpc.Client[API]) error {
+func (s *Service) clientStreamFullCommitQCs(ctx context.Context, client rpc.Client[API], peer types.PublicKey) error {
 	stream, err := StreamFullCommitQCs.Call(ctx, client)
 	if err != nil {
 		recordFetch(ctx, resFullCommitQC, "open_stream")
@@ -43,6 +43,9 @@ func (s *Service) clientStreamFullCommitQCs(ctx context.Context, client rpc.Clie
 			recordFetch(ctx, resFullCommitQC, "out_of_order")
 			return fmt.Errorf("qc.Height() = %v, want >= %v: %w", qc.Height(), next, types.ErrUnexpectedHeight)
 		}
+		if qc.Height() > next {
+			s.reportSkippedFullCommitQCs(ctx, peer, qc.Height())
+		}
 		next = qc.Height() + 1
 		if err := s.data.PushPartialBlock(ctx, qc, nil); err != nil {
 			recordFetch(ctx, resFullCommitQC, "process")
@@ -53,6 +56,21 @@ func (s *Service) clientStreamFullCommitQCs(ctx context.Context, client rpc.Clie
 	return ctx.Err()
 }
 
+// reportSkippedFullCommitQCs counts and logs a FullCommitQC stream of peer that skips to the
+// FullCommitQC of road sent. A skip of FullCommitQCs that this node already holds is not reported.
+func (s *Service) reportSkippedFullCommitQCs(ctx context.Context, peer types.PublicKey, sent types.RoadHeight) {
+	need := s.data.NextQC()
+	if need >= sent {
+		return
+	}
+	// A peer skips the FullCommitQCs that it pruned. PushPartialBlock then waits for another peer
+	// to send them, with no error, so this report is the only sign of a node that no peer can serve.
+	recordFetch(ctx, resFullCommitQC, "skipped")
+	// The QC is not verified yet, so the line states what the peer sent and gives no instruction.
+	logger.Warn("A peer skipped FullCommitQCs that this node needs, as a peer that no longer keeps them does; the node waits for another peer to send them",
+		"peer", peer, "need", need, "peer_sent", sent)
+}
+
 func (x *Service) clientStreamAppQCs(ctx context.Context, c rpc.Client[API]) error {
 	stream, err := StreamAppQCs.Call(ctx, c)
 	if err != nil {
@@ -60,8 +78,9 @@ func (x *Service) clientStreamAppQCs(ctx context.Context, c rpc.Client[API]) err
 		return fmt.Errorf("client.StreamAppQCs(): %w", err)
 	}
 	defer stream.Close()
+	next := x.data.NextAppQC()
 	if err := stream.Send(ctx, StreamAppQCsReqConv.Encode(&StreamAppQCsReq{
-		NextBlock: x.data.NextAppQC(),
+		NextBlock: next,
 	})); err != nil {
 		recordFetch(ctx, resAppQC, "send")
 		return err
@@ -78,6 +97,13 @@ func (x *Service) clientStreamAppQCs(ctx context.Context, c rpc.Client[API]) err
 			return fmt.Errorf("StreamAppQCsRespConv.Decode(): %w", err)
 		}
 		Global.votesReceivedAt(qcApp).Add(1)
+		// A correct peer sends the requested height or a higher one first, and then only higher heights.
+		h := appQC.Proposal().Height()
+		if h < next {
+			recordFetch(ctx, resAppQC, "out_of_order")
+			return fmt.Errorf("appQC.Proposal().Height() = %v, want >= %v: %w", h, next, types.ErrUnexpectedHeight)
+		}
+		next = h + 1
 		if err := x.data.PushAppQC(ctx, appQC); err != nil {
 			recordFetch(ctx, resAppQC, "process")
 			return fmt.Errorf("s.PushFirstCommitQC(): %w", err)
@@ -85,9 +111,6 @@ func (x *Service) clientStreamAppQCs(ctx context.Context, c rpc.Client[API]) err
 		recordFetch(ctx, resAppQC, "ok")
 	}
 }
-
-// MaxConcurrentBlockFetches is the maximum number of blocks that client fetches concurrently.
-const MaxConcurrentBlockFetches = 100
 
 // BlockFetchTimeout after which the block fetch RPC is considered failed and needs to be retried.
 const BlockFetchTimeout = 2 * time.Second
@@ -157,50 +180,75 @@ func (s *Service) clientGetBlock(ctx context.Context, client rpc.Client[API]) er
 }
 
 func (x *Service) runBlockFetcher(ctx context.Context) error {
-	sem := utils.NewSemaphore(MaxConcurrentBlockFetches)
+	inFlight := utils.NewWatch(new(uint64))
 	return scope.Run(ctx, func(ctx context.Context, scope scope.Scope) error {
-		for n := x.data.NextFullBlock(); ; n += 1 {
+		for n := x.data.NextFullBlock(); ; n = max(x.data.NextFullBlock(), n+1) {
 			// Wait for the QC.
 			qc, err := x.data.QC(ctx, n)
+			if errors.Is(err, types.ErrPruned) {
+				continue
+			}
 			if err != nil {
 				return err
 			}
+			epoch, ok := x.data.Anchor().Load().EpochAt(n).Get()
+			if !ok {
+				// Roads below the retained epochs have already been fetched and certified.
+				continue
+			}
+			limit := epoch.TotalLaneBufferCap()
 			for offset := range qc.Headers() {
 				pos := types.LaneBlockPos{Height: n, Offset: uint64(offset)}
-				release, err := sem.Acquire(ctx)
-				if err != nil {
-					return err
+				if !x.data.NeedBlock(pos) {
+					continue
+				}
+				// Keep one count across roads and epochs, including any backlog above the cache cap.
+				for count, ctrl := range inFlight.Lock() {
+					if err := ctrl.WaitUntil(ctx, func() bool { return *count < limit }); err != nil {
+						return err
+					}
+					*count += 1
 				}
 				scope.Spawn(func() error {
-					defer release()
-					for first := true; ; first = false {
-						// NeedBlock skips received gap-fills without consulting BlockStore.
-						// Re-fetching them while a lower hole is empty wastes the
-						// shared per-peer GetBlock queue and can
-						// starve the contiguous prefix.
-						if !x.data.NeedBlock(pos) {
-							return nil
+					defer func() {
+						for count, ctrl := range inFlight.Lock() {
+							*count -= 1
+							ctrl.Updated()
 						}
-						// Back off between repeated requests for the same block —
-						// avoids hammering a peer that responded with an empty
-						// block (doesn't have it yet).
-						if !first {
-							if err := utils.Sleep(ctx, BlockFetchRetryInterval); err != nil {
-								return err
-							}
-						}
-						req := req{n: pos, done: make(chan struct{})}
-						if err := utils.Send(ctx, x.getBlockReqs, req); err != nil {
-							return err
-						}
-						if _, _, err := utils.RecvOrClosed(ctx, req.done); err != nil {
-							return err
-						}
-					}
+					}()
+					return x.fetchBlock(ctx, pos)
 				})
 			}
 		}
 	})
+}
+
+// fetchBlock fetches pos until it is no longer needed or ctx is canceled.
+func (x *Service) fetchBlock(ctx context.Context, pos types.LaneBlockPos) error {
+	for first := true; ; first = false {
+		// NeedBlock skips received gap-fills without consulting BlockStore.
+		// Re-fetching them while a lower hole is empty wastes the
+		// shared per-peer GetBlock queue and can
+		// starve the contiguous prefix.
+		if !x.data.NeedBlock(pos) {
+			return nil
+		}
+		// Back off between repeated requests for the same block —
+		// avoids hammering a peer that responded with an empty
+		// block (doesn't have it yet).
+		if !first {
+			if err := utils.Sleep(ctx, BlockFetchRetryInterval); err != nil {
+				return err
+			}
+		}
+		req := req{n: pos, done: make(chan struct{})}
+		if err := utils.Send(ctx, x.getBlockReqs, req); err != nil {
+			return err
+		}
+		if _, _, err := utils.RecvOrClosed(ctx, req.done); err != nil {
+			return err
+		}
+	}
 }
 
 func (s *Service) serverStreamFullCommitQCs(ctx context.Context, server rpc.Server[API]) error {

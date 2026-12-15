@@ -86,7 +86,8 @@ import (
 	upgradeclient "github.com/sei-protocol/sei-chain/sei-cosmos/x/upgrade/client"
 	upgradekeeper "github.com/sei-protocol/sei-chain/sei-cosmos/x/upgrade/keeper"
 	upgradetypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/upgrade/types"
-	seidb "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
+	sccomposite "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/composite"
+	sstypes "github.com/sei-protocol/sei-chain/sei-db/state_db/ss/types"
 	"github.com/sei-protocol/seilog"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
@@ -321,6 +322,7 @@ type gigaBlockCache struct {
 	chainID     *big.Int
 	blockCtx    vm.BlockContext
 	chainConfig *ethparams.ChainConfig
+	rules       ethparams.Rules
 	baseFee     *big.Int
 }
 
@@ -332,12 +334,13 @@ func newGigaBlockCache(ctx sdk.Context, keeper *gigaevmkeeper.Keeper) (*gigaBloc
 		return nil, err
 	}
 	sstore := keeper.GetSstoreSetGasEIP2200(ctx)
-	chainConfig := evmtypes.DefaultChainConfig().EthereumConfigWithSstore(chainID, &sstore)
+	cfg := keeper.ChainConfig(ctx)
 	baseFee := keeper.GetBaseFee(ctx)
 	return &gigaBlockCache{
 		chainID:     chainID,
 		blockCtx:    *blockCtx,
-		chainConfig: chainConfig,
+		chainConfig: cfg.EthereumConfigWithSstore(chainID, &sstore),
+		rules:       cfg.EthereumRules(ctx.BlockTime().Unix()),
 		baseFee:     baseFee,
 	}, nil
 }
@@ -418,7 +421,7 @@ type App struct {
 
 	genesisImportConfig genesistypes.GenesisImportConfig
 
-	stateStore   seidb.StateStore
+	stateStore   sstypes.StateStore
 	rootStore    *rootmulti.Store
 	receiptStore receiptdb.ReceiptStore
 
@@ -652,7 +655,8 @@ func New(
 
 		if app.evmRPCConfig.TraceBakeUseSnapshot {
 			if rs, ok := app.CommitMultiStore().(*rootmulti.Store); ok {
-				app.EvmKeeper.SetTraceSnapshotStore(evmkeeper.NewTraceSnapshotStore(app.evmRPCConfig.TraceBakeSnapshotWindow))
+				app.EvmKeeper.SetTraceSnapshotStore(evmkeeper.NewTraceSnapshotStore[*sccomposite.CompositeCommitStore](
+					app.evmRPCConfig.TraceBakeSnapshotWindow))
 				app.EvmKeeper.SetTraceSnapshotCapture(rs.SnapshotSCStore)
 			} else {
 				logger.Info("trace_bake_use_snapshot set but commit multistore is not storev2 rootmulti; falling back to SS-pebble")
@@ -933,8 +937,6 @@ func New(
 	app.HardForkManager.RegisterHandler(v0upgrade.NewHardForkUpgradeHandler(100_000, upgrades.ChainIDSeiHardForkTest, app.WasmKeeper))
 	kvrepair.Register(app.HardForkManager, keys)
 
-	app.RegisterDeliverTxHook(app.AddCosmosEventsToEVMReceiptIfApplicable)
-
 	app.txPrioritizer = NewSeiTxPrioritizer(&app.EvmKeeper, &app.UpgradeKeeper, &app.ParamsKeeper).GetTxPriorityHint
 	app.SetTxPrioritizer(app.txPrioritizer)
 
@@ -1086,7 +1088,7 @@ func (app *App) Name() string { return app.BaseApp.Name() }
 func (app *App) GetBaseApp() *baseapp.BaseApp { return app.BaseApp }
 
 // GetStateStore returns the state store of the application
-func (app *App) GetStateStore() seidb.StateStore { return app.stateStore }
+func (app *App) GetStateStore() sstypes.StateStore { return app.stateStore }
 
 // MidBlocker application updates every mid block
 func (app *App) MidBlocker(ctx sdk.Context, height int64) []abci.Event {
@@ -1395,7 +1397,7 @@ func (app *App) ProcessTxsSynchronousGiga(ctx sdk.Context, txs [][]byte, typedTx
 
 			// Validate Cosmos SDK envelope (memo, timeoutHeight, signerInfos, etc.)
 			// This prevents consensus divergence if a malicious proposer includes invalid envelope fields.
-			if err := appante.EvmStatelessChecks(ctx, typedTxs[i], cache.chainID); err != nil {
+			if err := appante.EvmStatelessChecks(ctx, typedTxs[i], cache.chainID, cache.rules); err != nil {
 				codespace, code, log := sdkerrors.ABCIInfo(err, false)
 				result = &abci.ExecTxResult{
 					Codespace: codespace,
@@ -2079,7 +2081,7 @@ func (app *App) makeGigaDeliverTx(cache *gigaBlockCache) func(sdk.Context, abci.
 
 		// Validate Cosmos SDK envelope (memo, timeoutHeight, signerInfos, etc.)
 		// This prevents consensus divergence if a malicious proposer includes invalid envelope fields.
-		if err := appante.EvmStatelessChecks(ctx, tx, cache.chainID); err != nil {
+		if err := appante.EvmStatelessChecks(ctx, tx, cache.chainID, cache.rules); err != nil {
 			codespace, code, log := sdkerrors.ABCIInfo(err, false)
 			return abci.ResponseDeliverTx{
 				Codespace: codespace,
@@ -2509,10 +2511,14 @@ func (app *App) SnapshotAwareRPCContextProvider() evmrpc.TraceContextProvider {
 	})
 }
 
-// RegisterTendermintService implements the Application.RegisterLocalServices method.
-func (app *App) RegisterLocalServices(node client.LocalClient, txConfig client.TxConfig) {
+// RegisterAPIServices implements the Application.RegisterAPIServices method.
+func (app *App) RegisterAPIServices(node client.LocalClient, txConfig client.TxConfig) {
 	authtx.RegisterTxService(app.QueryServiceRouter(), node, txConfig, app.interfaceRegistry)
 	tmservice.RegisterTendermintService(app.QueryServiceRouter(), node, app.interfaceRegistry)
+}
+
+// RegisterLocalServices implements the Application.RegisterLocalServices method.
+func (app *App) RegisterLocalServices(node client.LocalClient) {
 	txConfigProvider := func(height int64) client.TxConfig {
 		if app.ChainID != "pacific-1" {
 			return app.encodingConfig.TxConfig

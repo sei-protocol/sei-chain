@@ -35,10 +35,10 @@ func newTestDataStateAtRoad(t *testing.T, rng utils.Rng, registry *epoch.TestReg
 	full := types.NewFullCommitQC(qc, []*types.LaneBlockHeader{blocks[0].Header()})
 	store := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.NoError(t, store.WriteBlock(types.NewRoadBlock(full, blocks)))
+	require.NoError(t, store.WriteBlock(t.Context(), types.NewRoadBlock(full, blocks)))
 	app := types.NewAppProposal(qc.View(), types.GenAppHash(rng))
 	require.NoError(t, store.WriteAppProposal(app))
-	require.NoError(t, store.WriteAppQC(data.TestAppQC(keys, app)))
+	require.NoError(t, store.WriteAppQC(t.Context(), data.TestAppQC(keys, app)))
 	require.NoError(t, store.Flush())
 	return utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
 }
@@ -186,16 +186,15 @@ func TestRestoreInner_LoadedBlocks(t *testing.T) {
 		require.Contains(t, err.Error(), "parent hash mismatch")
 	})
 
-	t.Run("over capacity", func(t *testing.T) {
+	t.Run("restores above current capacity", func(t *testing.T) {
 		rng := utils.TestRng()
 		registry, keys := epoch.GenRegistry(rng, 4)
 		lane0 := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("keys[0]")
-		bs := contiguousBlocks(keys[0], lane0, BlocksPerLane+5, rng)
+		bs := contiguousBlocks(keys[0], lane0, int(types.DefaultEpochParams().LaneBufferCap())+5, rng)
 		_, err := newInner(data.Anchor{Epochs: [2]*types.Epoch{registry.MustEpoch(0), registry.MustEpoch(1)}}, testGenesisTimestamp, &loadedState{
 			blocks: map[types.LaneID][]persist.LoadedBlock{lane0: bs},
 		})
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "exceeds capacity")
+		require.NoError(t, err)
 	})
 }
 
@@ -237,6 +236,37 @@ func TestRestoreInner_LoadedCommitQCs(t *testing.T) {
 		_, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), &loadedState{commitQCs: []*types.CommitQC{qc0, qc2}})
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "non-contiguous")
+	})
+	t.Run("wrong parent", func(t *testing.T) {
+		rng := utils.TestRng()
+		registry, keys := epoch.GenRegistry(rng, 4)
+		ep0 := registry.MustEpoch(0)
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
+		none := utils.None[*types.CommitQC]()
+		lane0, lane1 := ep0.Committee().Lanes().At(0), ep0.Committee().Lanes().At(1)
+		qc0, _ := data.TestCommitQCOnLane(ep0, keys, none, lane0)
+		qc0Fork, _ := data.TestCommitQCOnLane(ep0, keys, none, lane1)
+		qc1, _ := data.TestCommitQCOnLane(ep0, keys, utils.Some(qc0Fork.QC()), lane0)
+		_, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), &loadedState{commitQCs: []*types.CommitQC{qc0.QC(), qc1.QC()}})
+		require.ErrorIs(t, err, types.ErrParentMismatch)
+	})
+	t.Run("first road names a parent", func(t *testing.T) {
+		rng := utils.TestRng()
+		registry, keys := epoch.GenRegistry(rng, 4)
+		ep0 := registry.MustEpoch(0)
+		ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
+		bad := roadWithForgedParent(ep0, keys, ep0.RoadRange().First-1)
+		_, err := newInner(ds.Anchor().Load(), ds.GenesisTimestamp(), &loadedState{commitQCs: []*types.CommitQC{bad}})
+		require.ErrorIs(t, err, types.ErrParentMismatch)
+	})
+	t.Run("wrong parent after the anchor", func(t *testing.T) {
+		rng := utils.TestRng()
+		registry, keys := epoch.GenRegistry(rng, 4)
+		ep0, ep1 := registry.MustEpoch(0), registry.MustEpoch(1)
+		anchor := testAnchorAt(ep0, ep1, keys, registry.LastRoad(0)-1)
+		bad := roadWithForgedParent(ep0, keys, registry.LastRoad(0)-1)
+		_, err := newInner(anchor, testGenesisTimestamp, &loadedState{commitQCs: []*types.CommitQC{bad}})
+		require.ErrorIs(t, err, types.ErrParentMismatch)
 	})
 }
 
@@ -281,8 +311,8 @@ func TestPrune_WithoutFirst(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 2)
 	genesis := data.Anchor{Epochs: [2]*types.Epoch{registry.MustEpoch(0), registry.MustEpoch(1)}}
 	weights := map[types.PublicKey]uint64{keys[0].Public(): 1}
-	require.NoError(t, registry.TestPushEpoch(0, weights))
-	require.NoError(t, registry.TestPushEpoch(1, weights))
+	require.NoError(t, registry.PushEpoch(0, weights))
+	require.NoError(t, registry.PushEpoch(1, weights))
 	i := utils.OrPanic1(newInner(genesis, time.Time{}, &loadedState{}))
 	closedLane := i.applied().Committee().Lane(keys[1].Public()).OrPanic("genesis lane")
 	anchor := data.Anchor{Epochs: [2]*types.Epoch{registry.MustEpoch(2), registry.MustEpoch(3)}}
@@ -301,7 +331,7 @@ func TestNewInnerInitializesGenesis(t *testing.T) {
 	registry, _ := epoch.GenRegistry(rng, 3)
 	ep0 := registry.MustEpoch(0)
 	timestamp := time.Unix(42, 0)
-	registry, err := epoch.TestGenesisRegistry(ep0.Committee(), 7, epoch.DefaultEpochLength)
+	registry, err := epoch.TestGenesisRegistry(ep0.Committee(), 7, types.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	ep := ep0
 	i := utils.OrPanic1(newInner(data.TestAnchor(ep), timestamp, &loadedState{}))

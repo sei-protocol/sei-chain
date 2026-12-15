@@ -43,8 +43,8 @@ type AppHashBuilderConfig struct {
 	HashLogConfig hashlog.HashLoggerConfig
 }
 
-// Returns an AppHashBuilderConfig holding every default. HashVaultConfig.Path and HashLogConfig.Path have no default
-// and must be set.
+// Returns an AppHashBuilderConfig holding every default. ChainID, HashVaultConfig.Path and HashLogConfig.Path have no
+// default and must be set.
 func DefaultAppHashBuilderConfig() AppHashBuilderConfig {
 	hashVault := seiwal.DefaultConfig("", "app_hash_vault")
 	hashVault.FsyncOnFlush = true
@@ -63,6 +63,9 @@ func DefaultAppHashBuilderConfig() AppHashBuilderConfig {
 
 // Returns an error if the configuration is invalid.
 func (c *AppHashBuilderConfig) Validate() error {
+	if c.ChainID == 0 {
+		return fmt.Errorf("chain ID must be set")
+	}
 	if c.GigaActivationHeight == 0 {
 		return fmt.Errorf("giga activation height must be at least 1")
 	}

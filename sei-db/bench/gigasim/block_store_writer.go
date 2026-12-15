@@ -1,6 +1,7 @@
 package gigasim
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -95,7 +96,7 @@ func (w *blockStoreWriter) writeSuperBlock(height autobahn.RoadHeight, blocks []
 		headers[i] = block.Header()
 	}
 	qc = autobahn.NewFullCommitQC(qc.QC(), headers)
-	if err := w.store.WriteBlock(autobahn.NewRoadBlock(qc, blocks)); err != nil {
+	if err := w.store.WriteBlock(context.Background(), autobahn.NewRoadBlock(qc, blocks)); err != nil {
 		return fmt.Errorf("failed to write SuperBlock %d: %w", height, err)
 	}
 	for _, block := range blocks {
@@ -175,7 +176,7 @@ func (w *blockStoreWriter) finalizeBlock(height autobahn.RoadHeight) error {
 			return fmt.Errorf("failed to write AppProposal %d: %w", height, err)
 		}
 	}
-	if err := w.store.WriteAppQC(autobahn.GenAppQCFor(w.rng, appProposal)); err != nil {
+	if err := w.store.WriteAppQC(context.Background(), autobahn.GenAppQCFor(w.rng, appProposal)); err != nil {
 		return fmt.Errorf("failed to write AppQC %d: %w", height, err)
 	}
 	return nil

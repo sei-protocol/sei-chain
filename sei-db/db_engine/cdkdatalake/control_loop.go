@@ -45,11 +45,15 @@ func (s *cdkDataLake) run() {
 	}
 }
 
-// releaseResources stops the writer and reader and closes the bucket, recording a failure to close the bucket in
-// closeErr.
+// releaseResources stops the writer and reader, closes the pool if the store created it, and closes the bucket,
+// recording a failure to close the bucket in closeErr.
 func (s *cdkDataLake) releaseResources() {
 	s.writer.Close()
 	s.reader.Close()
+	if s.ownsPool {
+		// After the writer and reader stop, since they submit to the pool until then.
+		s.pool.Close()
+	}
 	if err := s.bucket.Close(); err != nil {
 		s.closeErr = errors.Join(s.closeErr, fmt.Errorf("close bucket: %w", err))
 	}
@@ -89,6 +93,22 @@ func (s *cdkDataLake) isEmpty() bool {
 	return !ok
 }
 
+// keyCount returns the number of keys that have been accepted and not deleted.
+func (s *cdkDataLake) keyCount() uint64 {
+	if !s.allowGaps {
+		return s.nextKey - s.scheduledDeletionWatermark
+	}
+	// Pruned keys stay in keys, below the scheduled deletion watermark, until the deleter removes them.
+	var pruned int
+	for key := range s.keys.Forward() {
+		if key >= s.scheduledDeletionWatermark {
+			break
+		}
+		pruned++
+	}
+	return uint64(s.keys.Len() - pruned) //nolint:gosec // G115 - pruned never exceeds Len()
+}
+
 // contains reports whether key has been accepted and not deleted.
 func (s *cdkDataLake) contains(key uint64) bool {
 	if key < s.scheduledDeletionWatermark || key >= s.nextKey {
@@ -126,6 +146,8 @@ func (s *cdkDataLake) currentBounds() storeBounds {
 		deletionWatermark: deletionWatermark,
 		firstKey:          first,
 		firstKeyOK:        ok,
+		nextKey:           s.nextKey,
+		keyCount:          s.keyCount(),
 	}
 }
 

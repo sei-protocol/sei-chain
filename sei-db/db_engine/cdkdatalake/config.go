@@ -10,8 +10,12 @@ import (
 	"gocloud.dev/blob/fileblob"
 )
 
-// DataLakeConfig configures a datalake.DataLake opened by NewCDKDataLake().
+// DataLakeConfig configures a datalaketypes.DataLake opened by NewCDKDataLake().
 type DataLakeConfig struct {
+	// Whether the store is in use. When false, the rest of the config is not validated, and opening the store,
+	// listing its bucket or rolling it back fails.
+	Enabled bool
+
 	// The Go CDK URL of the bucket holding the store's objects, such as s3://my-bucket. Several stores may share a
 	// bucket, each keeping its objects under its own name.
 	BucketURL string
@@ -47,21 +51,35 @@ type DataLakeConfig struct {
 
 	// The number of values a prefetching iterator fetches ahead of its position.
 	PrefetchDepth int
+
+	// The compression of the values the store writes. The store reads a value whatever its compression.
+	Compression CompressionSchema
+
+	// The largest value, in bytes, the store writes or reads. 0 disables the limit.
+	MaxValueSize uint64
+
+	// Configures the zstd compression and decompression of values.
+	Zstd ZstdConfig
 }
 
-// DefaultDataLakeConfig returns the default configuration for a datalake.DataLake opened by NewCDKDataLake().
+// DefaultDataLakeConfig returns the default configuration for a datalaketypes.DataLake opened by NewCDKDataLake().
 func DefaultDataLakeConfig() DataLakeConfig {
+	// Each queued write holds its whole value, so the queues are sized for memory rather than throughput.
 	return DataLakeConfig{
+		Enabled:               true,
 		MetadataWriteInterval: time.Second,
 		WriterCount:           16,
 		ReaderCount:           16,
-		WorkBufferSize:        1024,
-		RequestBufferSize:     1024,
+		WorkBufferSize:        64,
+		RequestBufferSize:     64,
 		DeletesPerCycle:       8,
 		RetryBackoff:          time.Second,
 		InfiniteRetries:       false,
 		MaxRetries:            64,
 		PrefetchDepth:         8,
+		Compression:           CompressionZstd,
+		MaxValueSize:          128 << 20, // 128 MiB
+		Zstd:                  DefaultZstdConfig(),
 	}
 }
 
@@ -80,8 +98,11 @@ func DefaultTestDataLakeConfig(dir string) DataLakeConfig {
 	return config
 }
 
-// Validate returns an error if the configuration is unusable.
+// Validate returns an error if the configuration is unusable. A disabled configuration is always valid.
 func (c DataLakeConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
 	if c.BucketURL == "" {
 		return errors.New("bucket URL must be set")
 	}
@@ -111,6 +132,13 @@ func (c DataLakeConfig) Validate() error {
 	}
 	if c.PrefetchDepth <= 0 {
 		return fmt.Errorf("prefetch depth must be positive, got %d", c.PrefetchDepth)
+	}
+	if err := c.Compression.Validate(); err != nil {
+		return fmt.Errorf("invalid compression: %w", err)
+	}
+	// Checked whatever the compression, since the store reads zstd values whatever compression it writes.
+	if err := c.Zstd.Validate(); err != nil {
+		return fmt.Errorf("invalid zstd config: %w", err)
 	}
 	return nil
 }

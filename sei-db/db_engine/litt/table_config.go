@@ -36,13 +36,14 @@ type TableConfig struct {
 	ShardingFactor uint8
 
 	// The size of the write cache, in bytes, for the table. A write cache stores recently written values for fast
-	// access. The default is 0 (no cache). Cache size includes the size of both the key and the value. May be
-	// changed at runtime via Table.SetWriteCacheSize().
+	// access. The default is 0 (no cache). Every cached key counts toward the size along with an estimate of its
+	// bookkeeping, and each value counts once, however many secondary keys alias it. May be changed at runtime via
+	// Table.SetWriteCacheSize().
 	WriteCacheSize uint64
 
 	// The size of the read cache, in bytes, for the table. A read cache stores recently read values for fast
-	// access. The default is 0 (no cache). Cache size includes the size of both the key and the value. May be
-	// changed at runtime via Table.SetReadCacheSize().
+	// access. The default is 0 (no cache). Every cached key and value counts toward the size along with an estimate
+	// of the entry's bookkeeping. May be changed at runtime via Table.SetReadCacheSize().
 	ReadCacheSize uint64
 
 	// A function that is called to determine if a key is eligible for garbage collection. Keys are GC eligible once

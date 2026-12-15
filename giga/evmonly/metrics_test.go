@@ -1,6 +1,8 @@
 package evmonly
 
 import (
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"math/big"
 	"testing"
 
@@ -43,6 +45,7 @@ func bindTestExecutionMetrics(t *testing.T) *sdkmetric.ManualReader {
 	previous := executionMetrics
 	t.Cleanup(func() { executionMetrics = previous })
 	executionMetrics.txsExecuted = must(meter.Int64Counter("giga_evmonly_txs_executed_total"))
+	executionMetrics.txsRejected = must(meter.Int64Counter("giga_evmonly_txs_rejected_total"))
 	return reader
 }
 
@@ -107,7 +110,7 @@ func conflictingTransferBlock(t *testing.T, recipient common.Address, txCount in
 	t.Helper()
 	chainID := big.NewInt(testChainID)
 	state := NewMemoryState()
-	rawTxs := make([][]byte, 0, txCount)
+	rawTxs := make([]abevm.RawTx, 0, txCount)
 	for range txCount {
 		key, err := crypto.GenerateKey()
 		require.NoError(t, err)

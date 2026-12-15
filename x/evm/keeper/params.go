@@ -190,25 +190,6 @@ func (k *Keeper) GetTargetGasUsedPerBlock(ctx sdk.Context) uint64 {
 	}
 }
 
-func (k *Keeper) GetDeliverTxHookWasmGasLimit(ctx sdk.Context) uint64 {
-	if !ctx.IsTracing() {
-		return k.GetParams(ctx).DeliverTxHookWasmGasLimit
-	}
-	switch {
-	case semver.Compare(ctx.ClosestUpgradeName(), "v5.8.0") < 0:
-		// Not present in pre-5.8.0 params; use default
-		return types.DefaultDeliverTxHookWasmGasLimit
-	case semver.Compare(ctx.ClosestUpgradeName(), "v6.0.0") < 0:
-		return k.GetParamsPreV600(ctx).DeliverTxHookWasmGasLimit
-	case semver.Compare(ctx.ClosestUpgradeName(), "v6.0.1") < 0:
-		return k.GetParamsPreV601(ctx).DeliverTxHookWasmGasLimit
-	case semver.Compare(ctx.ClosestUpgradeName(), "v6.0.6") < 0:
-		return k.GetParamsPreV606(ctx).DeliverTxHookWasmGasLimit
-	default:
-		return k.GetParams(ctx).DeliverTxHookWasmGasLimit
-	}
-}
-
 func (k *Keeper) ChainID(ctx sdk.Context) *big.Int {
 	if k.EthReplayConfig.Enabled || k.EthBlockTestConfig.Enabled {
 		// replay is for eth mainnet so always return 1

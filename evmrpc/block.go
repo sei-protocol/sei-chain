@@ -410,17 +410,11 @@ func encodeTmBlock(
 	if err != nil {
 		return nil, err
 	}
-	var baseFeePerGas *big.Int
-	if block.Block.Height > 1 {
-		prevCtx, err := ctxAtHeight(ctxProvider, block.Block.Height-1)
-		if err != nil {
-			return nil, err
-		}
-		baseFeePerGas = k.GetNextBaseFeePerGas(prevCtx).TruncateInt().BigInt()
-	} else {
-		baseFeePerGas = types.DefaultMinFeePerGas.TruncateInt().BigInt()
+	baseFeePerGas, err := pickHeadBaseFee(k.GetNextBaseFeePerGas, ctxProvider, block.Block.Height)
+	if err != nil {
+		return nil, err
 	}
-	chainConfig := types.DefaultChainConfig().EthereumConfig(k.ChainID(ctx))
+	chainConfig := k.EthereumConfig(ctx)
 	transactions := []any{}
 	latestCtx := ctxProvider(LatestCtxHeight)
 
@@ -454,13 +448,7 @@ func encodeTmBlock(
 				transactions = append(transactions, "0x"+hex.EncodeToString(th[:]))
 			} else {
 				ti := uint64(len(transactions))
-				var to common.Address
-				ercAddress, _, exists := k.GetAnyPointeeInfo(ctx, m.Contract)
-				if exists {
-					to = ercAddress
-				} else {
-					to = k.GetEVMAddressOrDefault(ctx, sdk.MustAccAddressFromBech32(m.Contract))
-				}
+				to := k.GetEVMAddressOrDefault(ctx, sdk.MustAccAddressFromBech32(m.Contract))
 				transactions = append(transactions, &export.RPCTransaction{
 					BlockHash:        &blockhash,
 					BlockNumber:      (*hexutil.Big)(number),

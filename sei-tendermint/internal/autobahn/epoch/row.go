@@ -9,9 +9,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 )
 
-// DefaultEpochLength is the default number of road blocks per epoch.
-const DefaultEpochLength types.RoadHeight = 108_000
-
 // Decode returns the epoch registry a row holds.
 func Decode(row []byte) (*types.EpochRegistry, error) {
 	raw, err := protoutils.Unmarshal[*pb.EpochRegistry](row)

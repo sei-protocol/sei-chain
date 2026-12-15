@@ -13,8 +13,8 @@ import (
 // Recv yields proposals only after persistence and returns ErrLaneClosed after
 // that lane's maps are dropped.
 func (s *State) SubscribeLaneProposals(lane types.LaneID, first types.LaneHeight) *LaneProposalsRecv {
-	if lane.Validator != s.key.Public() {
-		panic(fmt.Sprintf("SubscribeLaneProposals: lane validator %v != local %v", lane.Validator, s.key.Public()))
+	if lane.Validator != s.cfg.Key.Public() {
+		panic(fmt.Sprintf("SubscribeLaneProposals: lane validator %v != local %v", lane.Validator, s.cfg.Key.Public()))
 	}
 	return &LaneProposalsRecv{s, lane, first}
 }
@@ -110,7 +110,7 @@ func (r *LaneVotesRecv) RecvBatch(ctx context.Context) ([]*types.Signed[*types.L
 					clear(r.next)
 				}
 				// Skip epoch if we are not in committee.
-				if !r.epoch.Committee().HasReplica(r.state.key.Public()) {
+				if !r.epoch.Committee().HasReplica(r.state.cfg.Key.Public()) {
 					continue
 				}
 				// Collect new votes.
@@ -135,7 +135,7 @@ func (r *LaneVotesRecv) RecvBatch(ctx context.Context) ([]*types.Signed[*types.L
 	// We should sign votes as soon as blocks arrive and cache them (in PushBlock and ProduceBlock).
 	votes := make([]*types.Signed[*types.LaneVote], len(batch))
 	for i, vote := range batch {
-		votes[i] = r.state.key.Sign(vote)
+		votes[i] = r.state.cfg.Key.Sign(vote)
 	}
 	return votes, nil
 }
@@ -160,6 +160,6 @@ func (r *AppVotesRecv) Recv(ctx context.Context) (*types.Signed[*types.AppVote],
 			return nil, err
 		}
 		r.next = vote.Proposal().Height() + 1
-		return r.state.key.Sign(vote), nil
+		return r.state.cfg.Key.Sign(vote), nil
 	}
 }

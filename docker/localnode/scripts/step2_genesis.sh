@@ -7,7 +7,14 @@ echo "Preparing genesis file"
 
 ACCOUNT_NAME="admin"
 echo "Adding account $ACCOUNT_NAME"
-printf "12345678\n12345678\ny\n" | seid keys add $ACCOUNT_NAME >/dev/null 2>&1
+if [ "$AUTOBAHN" = "true" ]; then
+  # Account 10 of the test mnemonic, which autobahn_evm_alloc.sh funds in the
+  # EVM genesis.
+  printf "test test test test test test test test test test test junk\n12345678\n12345678\n" |
+    seid keys add $ACCOUNT_NAME --recover --hd-path "m/44'/60'/0'/0/10" >/dev/null 2>&1
+else
+  printf "12345678\n12345678\ny\n" | seid keys add $ACCOUNT_NAME >/dev/null 2>&1
+fi
 
 override_genesis() {
   cat ~/.sei/config/genesis.json | jq "$1" > ~/.sei/config/tmp_genesis.json && mv ~/.sei/config/tmp_genesis.json ~/.sei/config/genesis.json;
@@ -21,8 +28,6 @@ override_genesis '.app_state["staking"]["params"]["max_validators"]="50"'
 override_genesis '.consensus_params["block"]["max_gas"]="35000000"'
 # Set MaxGasWanted to be 2x of MaxGas, similar to mainnet, in order to avoid false-positive gas related issue reports. 
 override_genesis '.consensus_params["block"]["max_gas_wanted"]="70000000"'
-# 1500ms, quoted nanoseconds, same encoding as the other genesis durations.
-override_genesis '.autobahn["view_timeout"]="1500000000"'
 override_genesis '.app_state["staking"]["params"]["unbonding_time"]="10s"'
 
 # Set a token release schedule for the genesis file

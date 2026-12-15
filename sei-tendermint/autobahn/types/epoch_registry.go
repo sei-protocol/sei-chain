@@ -3,6 +3,7 @@ package types
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
@@ -55,18 +56,23 @@ func (r *EpochRegistry) ForAnchor(road RoadHeight) ([2]*Epoch, bool) {
 }
 
 // GenesisRegistry returns a registry holding genesis epochs 0 and 1, both committed to weights.
-// Epoch 0 starts at firstRoad and each epoch lasts length roads.
-func GenesisRegistry(weights map[PublicKey]uint64, firstRoad, length RoadHeight) (*EpochRegistry, error) {
-	if length == 0 {
-		return nil, errors.New("epoch length must be greater than 0")
+// Epoch 0 starts at firstRoad and each epoch lasts params.EpochLength() roads.
+func GenesisRegistry(weights map[PublicKey]uint64, firstRoad RoadHeight, params *EpochParams) (*EpochRegistry, error) {
+	length := params.EpochLength()
+	first1, err := roadEnd(firstRoad, length)
+	if err != nil {
+		return nil, fmt.Errorf("epoch 0: %w", err)
+	}
+	if _, err := roadEnd(first1, length); err != nil {
+		return nil, fmt.Errorf("epoch 1: %w", err)
 	}
 	committee, err := NewCommittee(weights)
 	if err != nil {
 		return nil, fmt.Errorf("genesis committee: %w", err)
 	}
 	return newEpochRegistry([]*Epoch{
-		NewEpoch(0, RoadRange{First: firstRoad, Next: firstRoad + length}, committee),
-		NewEpoch(1, RoadRange{First: firstRoad + length, Next: firstRoad + 2*length}, committee),
+		NewEpoch(0, firstRoad, committee, params),
+		NewEpoch(1, first1, committee, params),
 	})
 }
 
@@ -87,10 +93,10 @@ func (r *EpochRegistry) DiscardNewest() (*EpochRegistry, error) {
 	return newEpochRegistry(slices.Clone(r.epochs[:len(r.epochs)-1]))
 }
 
-// Advance returns the registry after road executes.
-// On the last road of the epoch before the newest, it appends the next epoch and keeps the three
-// newest. It returns None for every other road, and an error when road is at or past the newest epoch.
-func (r *EpochRegistry) Advance(road RoadHeight, weights map[PublicKey]uint64) (utils.Option[*EpochRegistry], error) {
+// Advance derives the next epoch on the road immediately before the newest epoch starts,
+// using params and retaining up to three epochs. It returns None for earlier roads and an
+// error for roads in or beyond the newest epoch.
+func (r *EpochRegistry) Advance(road RoadHeight, weights map[PublicKey]uint64, params *EpochParams) (utils.Option[*EpochRegistry], error) {
 	newest := r.epochs[len(r.epochs)-1]
 	boundary := newest.RoadRange().First
 	if road >= boundary {
@@ -104,16 +110,27 @@ func (r *EpochRegistry) Advance(road RoadHeight, weights map[PublicKey]uint64) (
 	if err != nil {
 		return utils.None[*EpochRegistry](), fmt.Errorf("DeriveNext(%d): %w", next, err)
 	}
-	length := newest.RoadRange().Next - newest.RoadRange().First
 	first := newest.RoadRange().Next
+	if _, err := roadEnd(first, params.EpochLength()); err != nil {
+		return utils.None[*EpochRegistry](), fmt.Errorf("epoch %d: %w", next, err)
+	}
 	window := make([]*Epoch, len(r.epochs), len(r.epochs)+1)
 	copy(window, r.epochs)
-	window = append(window, NewEpoch(next, RoadRange{First: first, Next: first + length}, committee))
+	window = append(window, NewEpoch(next, first, committee, params))
 	registry, err := newEpochRegistry(retainNewest(window))
 	if err != nil {
 		return utils.None[*EpochRegistry](), err
 	}
 	return utils.Some(registry), nil
+}
+
+// roadEnd returns the road after the last of length roads starting at first.
+// It returns an error when that road does not fit in RoadHeight.
+func roadEnd(first, length RoadHeight) (RoadHeight, error) {
+	if length > math.MaxUint64-first {
+		return 0, fmt.Errorf("roads [%d, +%d) overflow RoadHeight", first, length)
+	}
+	return first + length, nil
 }
 
 // EpochRegistryConv converts an epoch registry to and from its protobuf record.

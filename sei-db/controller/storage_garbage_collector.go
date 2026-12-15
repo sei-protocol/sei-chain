@@ -84,9 +84,10 @@ func (s *StorageGarbageCollector) run() {
 //
 //  1. every store reports GetRollbackFloor(RollbackWindow)
 //  2. snapshotCutLine = the minimum of those answers
-//  3. historyCutLine = snapshotCutLine - LookbackWindow, or 0 when LookbackWindow is -1
+//  3. each store's historyCutLine = snapshotCutLine - LookbackWindowFor(store), or 0 when that window
+//     is -1
 //  4. every store reporting ExternalPruning gets PruneSnapshots(snapshotCutLine), then
-//     PruneHistory(historyCutLine)
+//     PruneHistory(its historyCutLine)
 func prune(cfg *config.StorageGarbageCollectorConfig, stores []controllertypes.PrunableStore) error {
 	if len(stores) == 0 {
 		return nil
@@ -100,29 +101,31 @@ func prune(cfg *config.StorageGarbageCollectorConfig, stores []controllertypes.P
 		decisions[i].floor = store.GetRollbackFloor(cfg.RollbackWindow)
 		snapshotCutLine = min(snapshotCutLine, decisions[i].floor)
 	}
-
-	historyCutLine := getHistoryCutLine(snapshotCutLine, cfg.LookbackWindow)
+	for i, store := range stores {
+		decisions[i].historyCutLine = getHistoryCutLine(snapshotCutLine, cfg.LookbackWindowFor(store.Name()))
+	}
 
 	logger.Info("pruning stores",
 		"rollbackWindow", cfg.RollbackWindow,
 		"lookbackWindow", cfg.LookbackWindow,
 		"snapshotCutLine", snapshotCutLine,
-		"historyCutLine", historyCutLine,
+		"historyCutLineByStore", describeHistoryCutLines(stores, decisions),
 		"decisionByStore", describeDecisions(stores, decisions),
 	)
-	recordCycle(stores, decisions, snapshotCutLine, historyCutLine)
-	return pruneStores(stores, decisions, snapshotCutLine, historyCutLine)
+	recordCycle(stores, decisions, snapshotCutLine)
+	return pruneStores(stores, decisions, snapshotCutLine)
 }
 
-// pruneStores issues the cycle's deletions: snapshots below snapshotHeight and history below
-// historyHeight. A height of 0 is skipped, and a store that prunes itself is left alone.
+// pruneStores issues the cycle's deletions one store at a time, in store order: snapshots below
+// snapshotHeight and each store's history below its own history cut line. A height of 0 is skipped,
+// and a store that prunes itself is left alone.
 func pruneStores(
 	stores []controllertypes.PrunableStore,
 	decisions []storeDecision,
 	snapshotHeight uint64,
-	historyHeight uint64,
 ) error {
-	if snapshotHeight == 0 && historyHeight == 0 {
+	// No history cut line is above snapshotHeight, so at 0 there is nothing to delete.
+	if snapshotHeight == 0 {
 		return nil
 	}
 	var errs error
@@ -131,7 +134,7 @@ func pruneStores(
 			continue
 		}
 		started := time.Now()
-		err := pruneStore(store, snapshotHeight, historyHeight)
+		err := pruneStore(store, snapshotHeight, decisions[i].historyCutLine)
 		recordStorePrune(store, time.Since(started), err)
 		errs = errors.Join(errs, err)
 	}
@@ -157,10 +160,11 @@ func pruneStore(store controllertypes.PrunableStore, snapshotHeight uint64, hist
 	return errs
 }
 
-// storeDecision records what one store answered, for the prune log.
+// storeDecision records what one store answered and the history cut line the cycle gave it.
 type storeDecision struct {
 	floor           uint64
 	externalPruning bool
+	historyCutLine  uint64
 }
 
 // describeDecisions renders one "name=floor" entry per store, in store order, for the prune log. A
@@ -176,6 +180,19 @@ func describeDecisions(stores []controllertypes.PrunableStore, decisions []store
 			continue
 		}
 		fmt.Fprintf(&sb, "%s=%d(selfPruned)", store.Name(), decisions[i].floor)
+	}
+	return sb.String()
+}
+
+// describeHistoryCutLines renders one "name=historyCutLine" entry per store, in store order, for the
+// prune log.
+func describeHistoryCutLines(stores []controllertypes.PrunableStore, decisions []storeDecision) string {
+	var sb strings.Builder
+	for i, store := range stores {
+		if i > 0 {
+			sb.WriteString(" ")
+		}
+		fmt.Fprintf(&sb, "%s=%d", store.Name(), decisions[i].historyCutLine)
 	}
 	return sb.String()
 }

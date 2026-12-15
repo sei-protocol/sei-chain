@@ -95,7 +95,7 @@ func testAnchorAt(ep, next *types.Epoch, keys []types.SecretKey, height types.Ro
 			cks = append(cks, key)
 		}
 	}
-	at := types.NewEpoch(ep.EpochIndex(), types.RoadRange{First: height, Next: ep.RoadRange().Next}, ep.Committee())
+	at := types.NewEpoch(ep.EpochIndex(), height, ep.Committee(), ep.Params())
 	view := types.ViewSpec{ConsensusSpec: types.ConsensusSpec{Epoch: at}}
 	leader := ep.Committee().Leader(view.View())
 	leaderKey := cks[0]
@@ -146,4 +146,15 @@ func TestAdvanceToEpoch(ctx context.Context, state *State, keys []types.SecretKe
 		}
 	}
 	return nil
+}
+
+// TestWaitForLaneQCs waits for a lane QC or for spec to become stale.
+func (s *State) TestWaitForLaneQCs(ctx context.Context, spec types.ConsensusSpec) error {
+	for inner, ctrl := range s.inner.Lock() {
+		return ctrl.WaitUntil(ctx, func() bool {
+			current := inner.consensusSpec.Load()
+			return current.Height() != spec.Height() || len(inner.laneQCs(current)) > 0
+		})
+	}
+	panic("unreachable")
 }

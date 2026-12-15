@@ -64,9 +64,10 @@ func (e *Executor) runEndBlockers(block BlockContext, source StateReader, result
 	}
 	stateDB := e.acquireStateDB(newPendingOverlay(source, &result.ChangeSet))
 	defer e.releaseStateDB(stateDB)
-	blockCtx := endBlockContext(block, e.chainConfig(block).ChainID)
+	chainConfig := e.chainConfig(block)
+	blockCtx := endBlockContext(block, chainConfig.ChainID, result.GasUsed)
 	for _, blocker := range e.endBlockers {
-		state := &precompileState{db: stateDB}
+		state := &precompileState{db: stateDB, sstoreSetGas: chainConfig.SstoreSetGasEIP2200()}
 		failures, err := blocker.contract.EndBlock(blockCtx, state)
 		logEndBlockFailures(block.Number, blocker.address, failures)
 		if err != nil {
@@ -112,15 +113,19 @@ func truncateUTF8(s string, n int) string {
 	return s[:n]
 }
 
-func endBlockContext(block BlockContext, chainID *big.Int) precompiles.BlockContext {
+func endBlockContext(block BlockContext, chainID *big.Int, gasUsed uint64) precompiles.BlockContext {
 	return precompiles.BlockContext{
-		Number:      block.Number,
-		UnixNano:    unixNano(block.Time),
-		ChainID:     cloneOptionalBig(chainID),
-		BaseFee:     cloneOptionalBig(block.BaseFee),
-		BlobBaseFee: cloneOptionalBig(block.BlobBaseFee),
-		Coinbase:    block.Coinbase,
-		PrevRandao:  block.PrevRandao,
+		Number:       block.Number,
+		UnixNano:     block.UnixNano,
+		ChainID:      cloneOptionalBig(chainID),
+		BaseFee:      cloneOptionalBig(block.BaseFee),
+		BlobBaseFee:  cloneOptionalBig(block.BlobBaseFee),
+		Coinbase:     block.Coinbase,
+		PrevRandao:   block.PrevRandao,
+		GasLimit:     block.GasLimit,
+		Epoch:        block.Epoch,
+		ClosingEpoch: block.ClosingEpoch,
+		GasUsed:      gasUsed,
 	}
 }
 

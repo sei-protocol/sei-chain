@@ -37,11 +37,7 @@ if [ "$VALIDATOR" != "true" ]; then
 fi
 
 # Override up persistent peers
-if [ -n "$ADVERTISE_IP" ]; then
-  NODE_IP="$ADVERTISE_IP"
-else
-  NODE_IP=$(hostname -i | awk '{print $1}')
-fi
+NODE_IP=$(hostname -i | awk '{print $1}')
 PEERS=$(cat build/generated/persistent_peers.txt |grep -v "$NODE_IP" | paste -sd "," -)
 sed -i'' -e 's/persistent-peers = ""/persistent-peers = "'$PEERS'"/g' ~/.sei/config/config.toml
 
@@ -190,16 +186,17 @@ if [ "$AUTOBAHN" = "true" ]; then
   if [ -n "$EVM_GOVERNANCE_VOTING_PERIOD" ]; then
     GOVERNANCE_FLAGS="--evm-governance-voting-period $EVM_GOVERNANCE_VOTING_PERIOD"
   fi
-  # contracts/test/lib.js and integration_test/autobahn sign for this EVM chain ID.
-  # EVM_ALLOC is the genesis accounts JSON; EVM_PREINSTALLS picks the standard
-  # contracts added to it, defaulting to all of them when EVM_ALLOC funds an
-  # account and none otherwise.
-  ALLOC_FLAGS=""
-  if [ -n "$EVM_ALLOC" ]; then
-    EVM_ALLOC_FILE="$HOME/.sei/config/evm_alloc.json"
-    printf '%s' "$EVM_ALLOC" > "$EVM_ALLOC_FILE"
-    ALLOC_FLAGS="--evm-alloc $EVM_ALLOC_FILE"
+  # EVM staking needs EVM governance, and reads each node's evm_stake_operator.txt.
+  if [ -n "$EVM_STAKING_SELF_DELEGATION_SEI" ]; then
+    GOVERNANCE_FLAGS="$GOVERNANCE_FLAGS --evm-staking-self-delegation-sei $EVM_STAKING_SELF_DELEGATION_SEI"
   fi
+  # contracts/test/lib.js and integration_test/autobahn sign for this EVM chain ID.
+  # autobahn_evm_alloc.sh writes the genesis accounts; EVM_PREINSTALLS picks
+  # the standard contracts added to them, defaulting to all of them.
+  EVM_ALLOC_JSON="$HOME/.sei/config/evm_alloc.json"
+  sh docker/localnode/scripts/autobahn_evm_alloc.sh "$EVM_ALLOC_JSON" ||
+    { echo "ERROR: writing the EVM genesis alloc failed" >&2; exit 1; }
+  ALLOC_FLAGS="--evm-alloc $EVM_ALLOC_JSON"
   if [ -n "$EVM_PREINSTALLS" ]; then
     ALLOC_FLAGS="$ALLOC_FLAGS --evm-preinstalls $EVM_PREINSTALLS"
   fi
@@ -209,6 +206,7 @@ if [ "$AUTOBAHN" = "true" ]; then
   # query surfaces it does not serve.
   sed -i '/^\[rpc\]/,/^\[/ s|^laddr = .*|laddr = ""|' ~/.sei/config/config.toml
   sed -i '/^\[api\]/,/^\[/ s/^enable = .*/enable = false/' ~/.sei/config/app.toml
+  sed -i '/^\[giga\.storage\]/,/^\[/ s/^block_db_retention = .*/block_db_retention = "30s"/' ~/.sei/config/app.toml
   echo "Enabled Autobahn for node $NODE_ID (EVM JSON-RPC only)"
   # Inject autobahn config file path into config.toml
   # Must be placed before any [section] header so TOML parser reads it as a top-level key.

@@ -3,27 +3,18 @@ package rpc
 import (
 	"context"
 	"errors"
-	"fmt"
-	"math/big"
 
 	"golang.org/x/sync/semaphore"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/core/txpool"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
-
-// limitExceededError reports a request exceeding an RPC resource limit.
-type limitExceededError struct{}
-
-func (limitExceededError) ErrorCode() int { return -32005 }
-func (limitExceededError) Error() string  { return "server busy" }
 
 type sendAPI struct {
 	backend        Backend
@@ -38,91 +29,45 @@ func newSendAPI(backend Backend, maxConcurrentSendCalls int) *sendAPI {
 }
 
 var (
-	// errUnprotectedTx rejects a transaction that is not replay-protected (EIP-155).
-	errUnprotectedTx = errors.New("only replay-protected (EIP-155) transactions allowed over RPC")
 	// errInvalidChainID rejects a transaction signed for another chain.
 	errInvalidChainID = errors.New("invalid chain-id")
+	// errSendBusy refuses a transaction while every send slot is taken.
+	errSendBusy = errors.New(rpcerr.MsgServerBusy)
 )
 
 // SendRawTransaction submits a signed raw Ethereum transaction to Autobahn and
 // returns its Ethereum transaction hash.
 func (api *sendAPI) SendRawTransaction(ctx context.Context, input hexutil.Bytes) (common.Hash, error) {
 	if !api.requestLimiter.TryAcquire(1) {
-		return common.Hash{}, limitExceededError{}
+		return common.Hash{}, rpcerr.LimitExceeded(errSendBusy)
 	}
 	defer api.requestLimiter.Release(1)
-	tx := new(ethtypes.Transaction)
-	if err := tx.UnmarshalBinary(input); err != nil {
-		return common.Hash{}, err
-	}
-	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
-	if err := checkChainID(tx, chainID); err != nil {
-		return common.Hash{}, err
-	}
-	hash := tx.Hash()
-
-	if client, ok := api.shardProxy(tx, chainID).Get(); ok {
-		if err := client.CallContext(ctx, &hash, "eth_sendRawTransaction", input); err != nil {
-			return hash, err
-		}
-		return hash, nil
-	}
-
-	if err := api.broadcast(ctx, input); err != nil {
-		api.backend.ForgetEvmSender(hash)
-		return hash, err
+	hash, err := api.backend.InsertTx(ctx, abevm.RawTx(input))
+	if err != nil {
+		return hash, sendError(err)
 	}
 	return hash, nil
 }
 
-// checkChainID rejects tx unless it is replay-protected and signed for chainID.
-func checkChainID(tx *ethtypes.Transaction, chainID *big.Int) error {
-	if !tx.Protected() {
-		return errUnprotectedTx
+// sendError returns the JSON-RPC error a client receives for err, InsertTx's refusal of a
+// transaction: a transaction rejected error when the node refused the transaction itself, and a
+// resource unavailable error while no lane or produce session can accept it. A proxied lane's
+// JSON-RPC error and any other failure, a deadline included, are returned as they are.
+func sendError(err error) error {
+	switch {
+	case errors.Is(err, ethtypes.ErrInvalidChainId):
+		return rpcerr.TransactionRejected(errInvalidChainID)
+	case errors.Is(err, abevm.ErrTxRejected),
+		errors.Is(err, txpool.ErrAlreadyKnown),
+		errors.Is(err, core.ErrNonceTooLow),
+		errors.Is(err, core.ErrNonceTooHigh),
+		errors.Is(err, txpool.ErrGasLimit),
+		errors.Is(err, txpool.ErrOversizedData),
+		errors.Is(err, txpool.ErrReplaceUnderpriced):
+		return rpcerr.TransactionRejected(err)
+	case errors.Is(err, abevm.ErrNotProducing),
+		errors.Is(err, abevm.ErrLaneUnavailable):
+		return rpcerr.ResourceUnavailable(err)
 	}
-	if tx.ChainId().Sign() == 0 || tx.ChainId().Cmp(chainID) != 0 {
-		return errInvalidChainID
-	}
-	return nil
-}
-
-// broadcast submits input to the local mempool, returning a CheckTx rejection as an error.
-func (api *sendAPI) broadcast(ctx context.Context, input hexutil.Bytes) error {
-	result, err := api.backend.BroadcastTx(ctx, &coretypes.RequestBroadcastTx{
-		Tx: append(tmtypes.Tx(nil), input...),
-	})
-	if err != nil {
-		return err
-	}
-	if result == nil {
-		return errors.New("missing broadcast response")
-	}
-	if result.Code != abci.CodeTypeOK {
-		message := result.Log
-		if message == "" {
-			message = fmt.Sprintf("transaction rejected with code %d", result.Code)
-		}
-		return errors.New(message)
-	}
-	return nil
-}
-
-// shardProxy returns the RPC client of the validator owning tx's sender shard,
-// or None when the transaction is handled locally. Sender recovery is skipped
-// entirely when the backend has no proxies, since CheckTx recovers it anyway. A
-// sender recovered for a transaction handled locally is handed to the backend,
-// so CheckTx need not recover it again.
-func (api *sendAPI) shardProxy(tx *ethtypes.Transaction, chainID *big.Int) utils.Option[*ethrpc.Client] {
-	if !api.backend.EvmProxyEnabled() {
-		return utils.None[*ethrpc.Client]()
-	}
-	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(chainID), tx)
-	if err != nil {
-		return utils.None[*ethrpc.Client]()
-	}
-	proxy := api.backend.EvmProxy(sender)
-	if !proxy.IsPresent() {
-		api.backend.RememberEvmSender(tx.Hash(), sender)
-	}
-	return proxy
+	return err
 }

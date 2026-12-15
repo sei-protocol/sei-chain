@@ -28,9 +28,6 @@ var (
 		errors        metric.Int64Counter
 		receiptStatus metric.Int64Counter
 
-		// Association errors
-		associationError metric.Int64Counter
-
 		// Zero-storage cleanup counters
 		zeroStorageProcessedKeys metric.Int64Counter
 		zeroStoragePrunedKeys    metric.Int64Counter
@@ -70,12 +67,6 @@ var (
 		receiptStatus: must(meter.Int64Counter(
 			"evm_receipt_status",
 			metric.WithDescription("EVM transaction receipt outcomes by status (success, failed)"),
-			metric.WithUnit("{count}"),
-		)),
-
-		associationError: must(meter.Int64Counter(
-			"evm_keeper_association_error",
-			metric.WithDescription("EVM address association errors by scenario and address type"),
 			metric.WithUnit("{count}"),
 		)),
 

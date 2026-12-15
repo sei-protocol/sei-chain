@@ -48,18 +48,18 @@ func TestBehaviorEstimateGasAfterCallsOverrides(t *testing.T) {
 // eth_createAccessList excludes precompiles reached directly or via proxies.
 func TestBehaviorCreateAccessListPrecompile(t *testing.T) {
 	SetupTestServer(t, nil, mnemonicInitializer(mnemonic1), behaviorProxyInitializer()).Run(func(port int) {
-		in := hexutil.Encode(jsonExtractInput(t))
+		in := hexutil.Encode(pointerviewInput(t))
 		from := mnemonic1Addr.Hex()
 
 		// direct Sei precompile
 		res := requireRPCResult(t, port, "eth_createAccessList",
-			map[string]any{"from": from, "to": jsonPrecompileAddr.Hex(), "input": in, "gas": "0x30d40"}, "latest")
-		require.JSONEq(t, `{"accessList":[],"gasUsed":"0x5c04"}`, string(res))
+			map[string]any{"from": from, "to": pointerviewAddr.Hex(), "input": in, "gas": "0x30d40"}, "latest")
+		require.JSONEq(t, `{"accessList":[],"gasUsed":"0x597b"}`, string(res))
 
 		// proxy -> Sei precompile
 		res = requireRPCResult(t, port, "eth_createAccessList",
-			map[string]any{"from": from, "to": jsonProxyAddr.Hex(), "input": in, "gas": "0x30d40"}, "latest")
-		require.JSONEq(t, `{"accessList":[],"gasUsed":"0x6683"}`, string(res))
+			map[string]any{"from": from, "to": pointerviewProxyAddr.Hex(), "input": in, "gas": "0x30d40"}, "latest")
+		require.JSONEq(t, `{"accessList":[],"gasUsed":"0x63f4"}`, string(res))
 
 		// proxy -> sha256
 		res = requireRPCResult(t, port, "eth_createAccessList",
@@ -69,7 +69,7 @@ func TestBehaviorCreateAccessListPrecompile(t *testing.T) {
 		// outer proxy -> inner proxy -> Sei precompile: only the inner proxy is listed
 		res = requireRPCResult(t, port, "eth_createAccessList",
 			map[string]any{"from": from, "to": outerProxyAddr.Hex(), "input": in, "gas": "0x30d40"}, "latest")
-		require.JSONEq(t, `{"accessList":[{"address":"0x00000000000000000000000000000000000b0001","storageKeys":[]}],"gasUsed":"0x709e"}`, string(res))
+		require.JSONEq(t, `{"accessList":[{"address":"0x00000000000000000000000000000000000b0001","storageKeys":[]}],"gasUsed":"0x6e09"}`, string(res))
 	})
 }
 

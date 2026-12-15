@@ -3,6 +3,7 @@ package types
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 	"time"
@@ -16,11 +17,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
-
-// testViewTimeout is the genesis view timeout. The accepted range is
-// [NextTimestamp(), NextTimestamp() + (view number + 1) * testViewTimeout].
-const testViewTimeout = 1500 * time.Millisecond
 
 // BuildPrepareQC builds a PrepareQC over proposal signed by keys.
 func BuildPrepareQC(keys []SecretKey, proposal *Proposal) *PrepareQC {
@@ -53,7 +51,7 @@ func BuildCommitQC(
 			break
 		}
 	}
-	proposal := utils.OrPanic1(NewProposal(leaderKey, vs, vs.ClampTimestamp(time.Now(), testViewTimeout), laneQCs))
+	proposal := utils.OrPanic1(NewProposal(leaderKey, vs, vs.ClampTimestamp(time.Now()), laneQCs))
 	votes := make([]*Signed[*CommitVote], 0, len(keys))
 	prepareQC := BuildPrepareQC(keys, proposal.Proposal().Msg())
 	for _, k := range keys {
@@ -81,6 +79,27 @@ func GetChallenge(rng utils.Rng) Challenge {
 	return Challenge{
 		SessionKey: SessionKey(utils.GenBytes(rng, len(SessionKey{}))),
 		IsServer:   utils.GenBool(rng),
+	}
+}
+
+// GenSignedValidatorAddrAnnouncement generates a validator-signed address announcement.
+func GenSignedValidatorAddrAnnouncement(rng utils.Rng) *Signed[ValidatorAddrAnnouncement] {
+	return GenSecretKey(rng).Sign(GenValidatorAddrAnnouncement(rng))
+}
+
+// GenValidatorAddrAnnouncement generates a random ValidatorAddrAnnouncement whose hostname is within
+// the size limit of the wire format.
+func GenValidatorAddrAnnouncement(rng utils.Rng) ValidatorAddrAnnouncement {
+	node := NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
+	return ValidatorAddrAnnouncement{
+		Version: rng.Uint64(),
+		ValidatorAddr: ValidatorAddr{
+			NodeKey: node.Public(),
+			HostPort: tcp.HostPort{
+				Hostname: utils.GenString(rng, 1+rng.Intn(tcp.MaxHostnameLen)),
+				Port:     utils.Clamp[uint16](1 + rng.Intn(math.MaxUint16)),
+			},
+		},
 	}
 }
 
@@ -198,12 +217,12 @@ func GenLaneHeight(rng utils.Rng) LaneHeight {
 	return LaneHeight(rng.Uint64())
 }
 
-// GenLaneRangeFor generates a random LaneRange whose lane ID is drawn from c.
-func GenLaneRangeFor(rng utils.Rng, c *Committee) *LaneRange {
-	lanes := c.Lanes()
+// GenLaneRangeFor generates a random LaneRange starting at 0 within ep's committee and lane overload.
+func GenLaneRangeFor(rng utils.Rng, ep *Epoch) *LaneRange {
+	lanes := ep.Committee().Lanes()
 	lane := lanes.At(rng.Intn(lanes.Len()))
-	first := GenLaneHeight(rng)
-	length := rng.Uint64() % (MaxLaneRangeInProposal + 1)
+	first := LaneHeight(0)
+	length := rng.Uint64() % (ep.Params().LaneRangeCap() + 1)
 	if length == 0 {
 		return NewLaneRange(lane, first, utils.None[*LaneBlockHeader]())
 	}
@@ -220,7 +239,7 @@ func GenLaneRangeFor(rng utils.Rng, c *Committee) *LaneRange {
 func GenLaneRange(rng utils.Rng) *LaneRange {
 	lane := GenLaneID(rng)
 	first := GenLaneHeight(rng)
-	length := rng.Uint64() % (MaxLaneRangeInProposal + 1)
+	length := rng.Uint64() % (DefaultEpochParams().LaneRangeCap() + 1)
 	if length == 0 {
 		return NewLaneRange(lane, first, utils.None[*LaneBlockHeader]())
 	}
@@ -339,15 +358,21 @@ func GenEpochIndex(rng utils.Rng) EpochIndex {
 	return EpochIndex(rng.Uint64() % 100)
 }
 
+// TestEpochParams returns default epoch parameters with the given epoch length.
+func TestEpochParams(length RoadHeight) *EpochParams {
+	params := DefaultEpochParams().ToBuilder()
+	params.EpochLength = length
+	return utils.OrPanic1(params.Build())
+}
+
 // GenEpochWithCommittee returns a random Epoch wrapping committee.
 // epochIndex and Roads.First are randomized so that tests
 // exercise epoch-binding checks rather than silently passing on zero values.
 func GenEpochWithCommittee(rng utils.Rng, committee *Committee) *Epoch {
 	first := RoadHeight(rng.Uint64() % 1000)
-	return NewEpoch(
-		GenEpochIndex(rng),
-		RoadRange{First: first, Next: first + RoadHeight(rng.Uint64()%10000) + 10},
-		committee)
+	index := GenEpochIndex(rng)
+	length := RoadHeight(rng.Uint64()%10000) + 10
+	return NewEpoch(index, first, committee, TestEpochParams(length))
 }
 
 // CommitQCAt creates a CommitQC at ep.RoadRange().First, signed by all keys.
@@ -361,6 +386,11 @@ func CommitQCAt(ep *Epoch, keys []SecretKey) *CommitQC {
 	return NewCommitQC(votes)
 }
 
+// GenRoadBlockHeaderHash generates a random RoadBlockHeaderHash.
+func GenRoadBlockHeaderHash(rng utils.Rng) RoadBlockHeaderHash {
+	return RoadBlockHeaderHash(hashable.GenHash[*pb.RoadBlockHeader](rng))
+}
+
 // GenProposal generates a random Proposal.
 func GenProposal(rng utils.Rng) *Proposal {
 	return GenProposalAt(rng, GenView(rng))
@@ -368,7 +398,7 @@ func GenProposal(rng utils.Rng) *Proposal {
 
 // GenProposalAt generates a Proposal at a specific view.
 func GenProposalAt(rng utils.Rng, view View) *Proposal {
-	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))}
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))}
 }
 
 // ProposalAt returns a Proposal at view, consistent with ep, with a single 1-block lane range.
@@ -377,21 +407,49 @@ func ProposalAt(ep *Epoch, view View) *Proposal {
 	return p
 }
 
+// ProposalWithParent is ProposalAt(ep, view) with lane ranges that continue from parent and a
+// header that names the hash of the parent header as its parent hash.
+func ProposalWithParent(ep *Epoch, view View, parent utils.Option[*CommitQC]) *Proposal {
+	return ProposalWithParentHash(ep, view, parent, parent.Map(func(qc *CommitQC) RoadBlockHeaderHash { return qc.Header().Hash() }))
+}
+
+// ProposalWithParentHash is ProposalWithParent with a header that names parentHash as its parent
+// hash, whatever parent is.
+func ProposalWithParentHash(ep *Epoch, view View, parent utils.Option[*CommitQC], parentHash utils.Option[RoadBlockHeaderHash]) *Proposal {
+	p, _ := proposalAtBlocks(ep, view, 1, parent, parentHash)
+	return p
+}
+
 // ProposalAtBlocks is ProposalAt with a lane range of n blocks, n >= 1.
 func ProposalAtBlocks(ep *Epoch, view View, n int) (*Proposal, []*LaneBlock) {
+	return proposalAtBlocks(ep, view, n, utils.None[*CommitQC](), utils.None[RoadBlockHeaderHash]())
+}
+
+// proposalAtBlocks returns a Proposal of ep at view, together with n >= 1 new lane blocks on the
+// first lane of the committee of ep. The header of the Proposal names parentHash as its parent hash,
+// and each of its lane ranges continues from parent.
+func proposalAtBlocks(ep *Epoch, view View, n int, parent utils.Option[*CommitQC], parentHash utils.Option[RoadBlockHeaderHash]) (*Proposal, []*LaneBlock) {
 	view.EpochIndex = ep.EpochIndex()
-	lane := ep.Committee().Lanes().At(0)
+	lanes := ep.Committee().Lanes()
+	lane := lanes.At(0)
+	prev := LaneRangeOpt(parent, lane)
 	blocks := make([]*LaneBlock, n)
-	var parent LaneBlockHeaderHash
-	num := LaneHeight(0)
+	prevHash := prev.LastHash()
+	num := prev.Next()
 	for i := 0; i < n; i++ {
-		b := NewLaneBlock(lane, num, parent, &Payload{})
+		b := NewLaneBlock(lane, num, prevHash, &Payload{})
 		blocks[i] = b
-		parent = b.Header().Hash()
+		prevHash = b.Header().Hash()
 		num = b.Header().Next()
 	}
-	header := blocks[n-1].Header()
-	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, time.Time{}, []*LaneRange{NewLaneRange(lane, 0, utils.Some(header))})}, blocks
+	laneRanges := []*LaneRange{NewLaneRange(lane, prev.Next(), utils.Some(blocks[n-1].Header()))}
+	for l := range lanes.All() {
+		// A lane that the header omits starts at 0, so only a lane that the parent advanced needs an empty range.
+		if next := LaneRangeOpt(parent, l).Next(); l != lane && next > 0 {
+			laneRanges = append(laneRanges, NewLaneRange(l, next, utils.None[*LaneBlockHeader]()))
+		}
+	}
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, parentHash, time.Time{}, laneRanges)}, blocks
 }
 
 // GenProposalForEpoch generates a Proposal at a specific view whose epochIndex,
@@ -399,9 +457,9 @@ func ProposalAtBlocks(ep *Epoch, view View, n int) (*Proposal, []*LaneBlock) {
 // QCs against a known Epoch.
 func GenProposalForEpoch(rng utils.Rng, ep *Epoch, view View) *Proposal {
 	view.EpochIndex = ep.EpochIndex()
-	c := ep.Committee()
-	laneRanges := rng.GenSlice(func(rng utils.Rng) *LaneRange { return GenLaneRangeFor(rng, c) })
-	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.GenTimestamp(rng), laneRanges)}
+	// The lane ranges start at 0, so they continue from an empty parent.
+	laneRanges := rng.GenSlice(func(rng utils.Rng) *LaneRange { return GenLaneRangeFor(rng, ep) })
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), utils.GenTimestamp(rng), laneRanges)}
 }
 
 // GenAppHash generates a random AppHash.
@@ -442,14 +500,6 @@ func GenFullProposal(rng utils.Rng) *FullProposal {
 		laneQCs:   laneQCs,
 		timeoutQC: utils.Some(GenTimeoutQC(rng)),
 	}
-}
-
-// GenSuperBlock generates a random SuperBlock.
-func GenSuperBlock(rng utils.Rng) *SuperBlock {
-	block := GenLaneBlock(rng)
-	qc := GenFullCommitQCAt(rng, GenRoadHeight(rng), 1)
-	qc = NewFullCommitQC(qc.QC(), []*LaneBlockHeader{block.Header()})
-	return NewRoadBlock(qc, []*LaneBlock{block}).SuperBlock()
 }
 
 // GenPrepareVote generates a random PrepareVote.
@@ -499,7 +549,7 @@ func GenFullCommitQCAt(rng utils.Rng, height RoadHeight, n int) *FullCommitQC {
 	}
 	view := GenView(rng)
 	view.Height = height
-	proposal := &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.GenTimestamp(rng), ranges)}
+	proposal := &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), utils.GenTimestamp(rng), ranges)}
 	qc := NewCommitQC([]*Signed[*CommitVote]{GenSigned(rng, NewCommitVote(BuildPrepareQC([]SecretKey{GenSecretKey(rng)}, proposal)))})
 	return NewFullCommitQC(qc, headers)
 }

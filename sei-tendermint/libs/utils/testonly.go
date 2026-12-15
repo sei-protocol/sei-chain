@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"math/big"
 	"math/rand"
+	"sync"
+	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gogo/protobuf/proto"
@@ -212,4 +215,23 @@ func IgnoreAfterCancel(ctx context.Context, err error) error {
 		return nil
 	}
 	return err
+}
+
+var syncTestWaitGroups sync.Map // map[*testing.T]chan struct{}
+
+// wrapper of synctest.Wait which support concurrent calls.
+// Semantics: synctest.Wait() calls are all woken up concurrently once the bubble is blocked.
+func SyncTestWait(t *testing.T) {
+	done := make(chan struct{})
+	actual, loaded := syncTestWaitGroups.LoadOrStore(t, done)
+	if loaded {
+		<-actual.(chan struct{})
+		return
+	}
+
+	// No race conditions within bubble, since after synctest.Wait()
+	// this is the only running goroutine.
+	synctest.Wait()
+	syncTestWaitGroups.Delete(t)
+	close(done)
 }

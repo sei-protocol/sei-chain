@@ -3,6 +3,7 @@ package gov
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -23,49 +24,170 @@ var (
 )
 
 // endBlockBudget bounds each of one EndBlock's two kinds of work, dropping
-// proposals and ending votes, as x/gov's MaxVotesProcessedPerBlock does. The
-// units are those dropCost and settleCost return, one per counted vote, and
-// failCost per failed proposal. Work past its budget waits for the next
-// EndBlock; work larger than a whole budget runs when nothing has spent that
-// budget, and uses it up. It drops more of the cheapest proposals than a block
-// at the default block gas limit can submit.
+// proposals and ending votes, as x/gov's MaxVotesProcessedPerBlock does. Its
+// units are those dropCost, holdElectorate, releaseElectorate, beginCount,
+// voterCost and settleCost charge, and failCost per failure. Work past its
+// budget waits for the next EndBlock; work larger than a whole budget runs when
+// nothing has spent that budget, and uses it up. It drops more of the cheapest
+// proposals than a block at the default block gas limit can submit.
 const endBlockBudget = 3_000
 
-// failCost is the budget failing a proposal in place costs.
+// failCost is the budget failing a proposal or an electorate in place costs.
 const failCost = 1
 
 // EndBlock drops proposals whose deposit period ended short of the minimum
 // deposit, then tallies and settles those whose voting period is over, each in
-// order of end time, then id, as x/gov's EndBlocker does. Its failures are
-// passed proposals that could not execute, which are marked Failed, and
-// proposals whose stored data does not add up, which are failed in place. It
+// order of end time, then id, as x/gov's EndBlocker does. Proposals whose
+// voting ended while the stake stood unchanged weigh the same electorate, held
+// from the first block one of them was due in. Its failures are passed
+// proposals that could not execute, which are marked Failed, and proposals or
+// electorates whose stored data does not add up, which are failed in place. It
 // returns no error.
 func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
 	s := newStore(state)
 	var failures []error
-	drain(s, s.depositQueue(), block.UnixNano, &failures, func(id, end uint64, budget *uint64) (bool, error) {
+	dropBudget := uint64(endBlockBudget)
+	drain(s, s.depositQueue(), block.UnixNano, &dropBudget, &failures, func(id, end uint64, budget *uint64) (bool, error) {
 		return dropProposal(s, id, end, budget)
 	})
-	drain(s, s.votingQueue(), block.UnixNano, &failures, func(id, end uint64, budget *uint64) (bool, error) {
+	budget := uint64(endBlockBudget)
+	p.holdElectorate(block, s, &budget, &failures)
+	releaseElectorates(s, block.UnixNano, &budget, &failures)
+	drain(s, s.votingQueue(), block.UnixNano, &budget, &failures, func(id, end uint64, budget *uint64) (bool, error) {
 		return p.endVoting(block, s, id, end, budget, &failures)
 	})
+	p.closeElectorate(block, s)
 	return failures, nil
 }
 
-// drain runs step on each proposal due in q, in queue order, under a budget of
-// its own, until the queue holds nothing due or a step reports it did not
-// finish. A step that fails, or that leaves its proposal at the head of q, is
-// reverted and the proposal is failed in place, so it holds up no other
-// proposal. A queue longer than the proposal ids ever assigned is reported and
-// still drained.
-func drain(s store, q proposalQueue, now uint64, failures *[]error, step func(id, end uint64, budget *uint64) (bool, error)) {
+// holdElectorate holds the electorate as it stands, charging budget one unit
+// plus one per validator, when the voting queue's head is due and no held
+// electorate still holds. It reports an electorate it cannot read, or one past
+// the most gov holds, and holds nothing.
+func (p Precompile) holdElectorate(block precompiles.BlockContext, s store, budget *uint64, failures *[]error) {
+	if _, _, due := s.votingQueue().due(block.UnixNano); !due {
+		return
+	}
+	first, last := s.heldElectorates()
+	if first <= last && s.electorateUntil(last) == 0 {
+		return
+	}
+	if first <= last && last-first+1 >= maxHeldElectorates {
+		*failures = append(*failures, fmt.Errorf("%w: electorate not held: %d already held", precompiles.ErrDegraded, last-first+1))
+		return
+	}
+	snap, err := readElectorate(s.State, p.Electorate)
+	if err != nil {
+		*failures = append(*failures, fmt.Errorf("%w: electorate not held: %w", precompiles.ErrDegraded, err))
+		return
+	}
+	take(budget, 1+uint64(len(snap.validators)))
+	s.captureElectorate(snap)
+}
+
+// closeElectorate ends the newest held electorate at block when the electorate
+// may change before the next block's EndBlock.
+func (p Precompile) closeElectorate(block precompiles.BlockContext, s store) {
+	if p.Electorate == nil || !p.Electorate.MayChange(block, s.State) {
+		return
+	}
+	if first, last := s.heldElectorates(); first <= last && s.electorateUntil(last) == 0 {
+		s.setElectorateUntil(last, block.UnixNano)
+	}
+}
+
+// releaseElectorates releases held electorates, oldest first, while the oldest
+// is one no proposal in the voting queue weighs and budget covers it. An
+// electorate whose stored data does not add up is reported and released
+// without clearing it.
+func releaseElectorates(s store, now uint64, budget *uint64, failures *[]error) {
+	for k, ok := s.releasableElectorate(now); ok; k, ok = s.releasableElectorate(now) {
+		snap := s.State.Snapshot()
+		released, err := releaseElectorate(s, k, budget)
+		if err == nil && !released {
+			return
+		}
+		if err == nil {
+			continue
+		}
+		s.State.RevertToSnapshot(snap)
+		*failures = append(*failures, fmt.Errorf("%w: electorate %d left in storage: %w", precompiles.ErrDegraded, k, err))
+		s.setReleasedElectorates(k)
+		if !take(budget, failCost) {
+			return
+		}
+	}
+}
+
+// releasableElectorate returns the oldest held electorate when it ended before
+// the voting queue's head ends, an electorate still holding ending now.
+func (s store) releasableElectorate(now uint64) (uint64, bool) {
+	first, last := s.heldElectorates()
+	if first > last {
+		return 0, false
+	}
+	until := s.electorateUntil(first)
+	if until == 0 {
+		until = now
+	}
+	if _, end, queued := s.votingQueue().due(math.MaxUint64); queued && end <= until {
+		return 0, false
+	}
+	return first, true
+}
+
+// releaseElectorate clears electorate k and releases it, reporting whether
+// budget covered it: one unit per delegator, plus one per delegation it froze,
+// then one unit plus one per validator. It fails when k's stored data does not
+// add up.
+func releaseElectorate(s store, k uint64, budget *uint64) (bool, error) {
+	operators, err := s.electorateOperators(k)
+	if err != nil {
+		return false, err
+	}
+	delegators := s.frozenDelegators(k)
+	for n := delegators.Len(); n > 0; n-- {
+		member := delegators.At(n - 1)
+		delegator := solstorage.MemberAddress(member)
+		frozen := s.frozenValidators(k, delegator)
+		count := frozen.Len()
+		if count > uint64(len(operators)) {
+			return false, fmt.Errorf("%w: %d for %s", errInvalidStoredFrozen, count, delegator)
+		}
+		if !take(budget, 1+count) {
+			return false, nil
+		}
+		for ; count > 0; count-- {
+			validator := frozen.At(count - 1)
+			s.setFrozenShares(k, delegator, solstorage.MemberAddress(validator), nil)
+			if !frozen.Remove(validator) {
+				return false, fmt.Errorf("%w: %s for %s", errInvalidStoredFrozen, solstorage.MemberAddress(validator), delegator)
+			}
+		}
+		if !delegators.Remove(member) {
+			return false, fmt.Errorf("%w: delegator %s", errInvalidStoredFrozen, delegator)
+		}
+	}
+	if !take(budget, 1+uint64(len(operators))) {
+		return false, nil
+	}
+	s.clearElectorate(k, operators)
+	return true, nil
+}
+
+// drain runs step on each proposal due in q, in queue order, under budget,
+// until the queue holds nothing due or a step reports it did not finish. A
+// step that fails, or that leaves its proposal at the head of q, is reverted
+// and the proposal is failed in place, so it holds up no other proposal. A
+// queue longer than the proposal ids ever assigned is reported and still
+// drained.
+func drain(s store, q proposalQueue, now uint64, budget *uint64, failures *[]error, step func(id, end uint64, budget *uint64) (bool, error)) {
 	if q.Len() > s.proposalIDCount() {
 		*failures = append(*failures, fmt.Errorf("%w: %w: %d entries", precompiles.ErrDegraded, errQueueCorrupt, q.Len()))
 	}
-	budget := uint64(endBlockBudget)
 	for id, end, ok := q.due(now); ok; id, end, ok = q.due(now) {
 		snap := s.State.Snapshot()
-		finished, err := step(id, end, &budget)
+		finished, err := step(id, end, budget)
 		if err == nil && !finished {
 			return
 		}
@@ -80,7 +202,7 @@ func drain(s store, q proposalQueue, now uint64, failures *[]error, step func(id
 		s.State.RevertToSnapshot(snap)
 		*failures = append(*failures, fmt.Errorf("%w: proposal %d: %w", precompiles.ErrDegraded, id, err))
 		failInPlace(s, q, id, failures)
-		if !take(&budget, failCost) {
+		if !take(budget, failCost) {
 			return
 		}
 	}
@@ -123,8 +245,8 @@ func dropCost(s store, id uint64) (uint64, error) {
 }
 
 // settleCost is the budget finishing proposal id's tally costs: one unit, plus
-// one per bonded validator credited, one per depositor settled, and one per word
-// of content read and executed.
+// one per bonded validator credited and cleared, one per depositor settled, and
+// one per word of content read and executed.
 func settleCost(s store, id uint64, snap electorateSnapshot) (uint64, error) {
 	depositors, err := s.depositorCount(id)
 	if err != nil {
@@ -181,7 +303,10 @@ func (p Precompile) endVoting(block precompiles.BlockContext, s store, id, end u
 		s.votingQueue().remove(id, end)
 		return true, nil
 	}
-	snap := snapshotElectorate(s.State, p.Electorate)
+	snap, begun, err := beginCount(s, id, end, budget)
+	if err != nil || !begun {
+		return false, err
+	}
 	if counted, err := countVotes(p.Electorate, s, id, snap, budget); err != nil || !counted {
 		return false, err
 	}
@@ -193,7 +318,7 @@ func (p Precompile) endVoting(block precompiles.BlockContext, s store, id, end u
 		return false, nil
 	}
 	params := s.params()
-	outcome, err := finishTally(p.Electorate, s, id, prop, params, snap)
+	outcome, err := finishTally(s, id, prop, params, snap)
 	if err != nil {
 		return false, err
 	}

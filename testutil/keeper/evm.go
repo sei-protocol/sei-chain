@@ -154,5 +154,4 @@ func WaitForReceiptFromStore(t *testing.T, k *evmkeeper.Keeper, ctx sdk.Context,
 func MustMockReceipt(t *testing.T, k *evmkeeper.Keeper, ctx sdk.Context, txHash common.Hash, receipt *evmtypes.Receipt) {
 	t.Helper()
 	require.NoError(t, k.MockReceipt(ctx, txHash, receipt))
-	WaitForReceipt(t, k, ctx, txHash)
 }

@@ -99,7 +99,7 @@ func TestEveryStoreAdvancesTogether(t *testing.T) {
 		"the state DB should be committed to the same height as the block store")
 
 	require.NotNil(t, manager.ReceiptDB(), "receipts were enabled, so the receipt store should be open")
-	require.NotNil(t, manager.StateDB().UndoSS(), "the state store was enabled, so it should be open")
+	require.NotNil(t, manager.StateDB().HistoricalStateDB(), "the state store was enabled, so it should be open")
 	require.True(t, dirHasContents(t, storageConfig.ReceiptDBConfig.DBDirectory),
 		"receipts were enabled, so the receipt store should hold data")
 }
@@ -129,9 +129,8 @@ func TestBlocksLargerThanALedgerBlockAreStoredAndReopened(t *testing.T) {
 	require.NoError(t, err)
 	block, ok := stored.Get()
 	require.True(t, ok, "the newest block should be in the ledger")
-	superBlock := block.SuperBlock()
-	require.Len(t, superBlock.Txs, maxLedgerEntries, "the transactions are packed into the ledger's entries")
-	require.Equal(t, int64(config.blockPayloadBytes()), payloadBytes(superBlock.Txs))
+	require.Len(t, block.Txs(), maxLedgerEntries, "the transactions are packed into the ledger's entries")
+	require.Equal(t, int64(config.blockPayloadBytes()), payloadBytes(block.Txs()))
 }
 
 // TestSuperblockWritesEveryLaneBlockAndCommitsOnce pins that a superblock stores each lane block and
@@ -179,7 +178,7 @@ func assertSuperblockAlignment(t *testing.T, config *GigasimConfig, highest int6
 	require.NoError(t, err)
 	block, ok := stored.Get()
 	require.True(t, ok, "the newest lane block should be in the ledger")
-	require.Equal(t, int64(config.blockPayloadBytes())*int64(lanes), payloadBytes(block.SuperBlock().Txs),
+	require.Equal(t, int64(config.blockPayloadBytes())*int64(lanes), payloadBytes(block.Txs()),
 		"SuperBlock merges every lane block payload")
 }
 
@@ -253,7 +252,7 @@ func TestDisabledStoresAreNeverWritten(t *testing.T) {
 	defer func() { require.NoError(t, manager.Close()) }()
 
 	require.Nil(t, manager.ReceiptDB(), "receipts were disabled, so no receipt store should be open")
-	require.Nil(t, manager.StateDB().UndoSS(), "the state store was disabled, so it should not be open")
+	require.Nil(t, manager.StateDB().HistoricalStateDB(), "the state store was disabled, so it should not be open")
 }
 
 // TestGenerationRunsAheadOfExecution pins the shape of the pipeline: the generator writes a block to

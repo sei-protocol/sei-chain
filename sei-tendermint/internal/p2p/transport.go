@@ -12,6 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -149,9 +150,11 @@ func ResolveEndpoint(addr string) (Endpoint, error) {
 // NodeAddress converts the endpoint into a NodeAddress for the given node ID.
 func (e Endpoint) NodeAddress(nodeID types.NodeID) NodeAddress {
 	return NodeAddress{
-		NodeID:   nodeID,
-		Hostname: e.Addr().String(),
-		Port:     e.Port(),
+		NodeID: nodeID,
+		HostPort: tcp.HostPort{
+			Hostname: e.Addr().String(),
+			Port:     e.Port(),
+		},
 	}
 }
 

@@ -9,6 +9,17 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
+// TestSpecLimiter returns a fresh epoch-paced consensus limiter.
+func TestSpecLimiter() SpecLimiterFunc {
+	return NewRateSpecLimiter()
+}
+
+// TestViewTimeout waits until ctx is canceled.
+func TestViewTimeout(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
+	_, err := utils.Recv(ctx, ctx.Done())
+	return err
+}
+
 func RunTestConn(ctx context.Context, from *State, to *State) error {
 	return scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		s.Spawn(func() error {

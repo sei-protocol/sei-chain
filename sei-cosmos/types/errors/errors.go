@@ -165,6 +165,10 @@ var (
 	// governance has disabled.
 	ErrMsgTypeDisabled = Register(RootCodespace, 47, "message type is disabled")
 
+	// ErrNewMultisigDisabled defines an error for a transaction that would store a multisig
+	// public key on an account that has none.
+	ErrNewMultisigDisabled = Register(RootCodespace, 48, "new multisig accounts are disabled")
+
 	// ErrPanic is only set when we recover from a panic, so we know to
 	// redact potentially sensitive system info
 	ErrPanic = Register(UndefinedCodespace, 111222, "panic")

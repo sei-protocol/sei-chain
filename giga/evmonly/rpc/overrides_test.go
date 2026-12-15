@@ -10,7 +10,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/export"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
@@ -18,6 +17,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -67,20 +67,20 @@ func TestHandlerPassesCallOverrides(t *testing.T) {
 	backend.call = func(context.Context, *core.Message) (*core.ExecutionResult, error) {
 		return &core.ExecutionResult{}, nil
 	}
-	backend.callAt = func(context.Context, *core.Message, *ethtypes.Header) (*core.ExecutionResult, error) {
+	backend.callAt = func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
 		return &core.ExecutionResult{}, nil
 	}
 	backend.estimateGas = func(context.Context, *core.Message, uint64) (uint64, []byte, error) { return 30_000, nil, nil }
-	backend.estimateGasAt = func(context.Context, *core.Message, uint64, *ethtypes.Header) (uint64, []byte, error) {
+	backend.estimateGasAt = func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
 		return 30_000, nil, nil
 	}
 	backend.estimateGasAfterCalls = func(context.Context, []*core.Message, *core.Message, uint64) (uint64, []byte, error) {
 		return 30_000, nil, nil
 	}
-	backend.estimateGasAfterCallsAt = func(context.Context, []*core.Message, *core.Message, uint64, *ethtypes.Header) (uint64, []byte, error) {
+	backend.estimateGasAfterCallsAt = func(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
 		return 30_000, nil, nil
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{
 		MaxRequestBodyBytes: testRequestBodyBytes, MaxStateOverrideAccounts: 1, MaxStateOverrideSlots: 1,
 	})
 	require.NoError(t, err)
@@ -103,9 +103,7 @@ func TestHandlerPassesCallOverrides(t *testing.T) {
 				tooMany := map[string]any{address.Hex(): map[string]any{}, common.Address{1}.Hex(): map[string]any{}}
 				err := client.CallContext(t.Context(), &got, method, call, block, tooMany)
 				require.ErrorContains(t, err, errStateOverrideTooManyAccounts.Error())
-				var rpcErr ethrpc.Error
-				require.ErrorAs(t, err, &rpcErr)
-				require.Equal(t, -32602, rpcErr.ErrorCode())
+				requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
 			})
 		}
 	}
@@ -121,9 +119,7 @@ func TestHandlerPassesCallOverrides(t *testing.T) {
 			tooMany := map[string]any{address.Hex(): map[string]any{}, common.Address{1}.Hex(): map[string]any{}}
 			err := client.CallContext(t.Context(), &got, "eth_estimateGasAfterCalls", call, []any{call}, block, tooMany)
 			require.ErrorContains(t, err, errStateOverrideTooManyAccounts.Error())
-			var rpcErr ethrpc.Error
-			require.ErrorAs(t, err, &rpcErr)
-			require.Equal(t, -32602, rpcErr.ErrorCode())
+			requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
 		})
 	}
 }
@@ -140,7 +136,7 @@ func TestCallPricedAtOverriddenBaseFee(t *testing.T) {
 		record(msg)
 		return &core.ExecutionResult{}, nil
 	}
-	backend.callAt = func(_ context.Context, msg *core.Message, _ *ethtypes.Header) (*core.ExecutionResult, error) {
+	backend.callAt = func(_ context.Context, msg *core.Message, _ abevm.BlockRef) (*core.ExecutionResult, error) {
 		record(msg)
 		return &core.ExecutionResult{}, nil
 	}
@@ -148,11 +144,11 @@ func TestCallPricedAtOverriddenBaseFee(t *testing.T) {
 		record(msg)
 		return 30_000, nil, nil
 	}
-	backend.estimateGasAt = func(_ context.Context, msg *core.Message, _ uint64, _ *ethtypes.Header) (uint64, []byte, error) {
+	backend.estimateGasAt = func(_ context.Context, msg *core.Message, _ uint64, _ abevm.BlockRef) (uint64, []byte, error) {
 		record(msg)
 		return 30_000, nil, nil
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes})
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes})
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)

@@ -11,20 +11,6 @@ import (
 	"github.com/sei-protocol/sei-chain/utils"
 )
 
-func (k *Keeper) GetBlockBloom(ctx sdk.Context) (res ethtypes.Bloom) {
-	store := k.GetKVStore(ctx)
-	bz := store.Get(types.BlockBloomPrefix)
-	if bz != nil {
-		res.SetBytes(bz)
-		return
-	}
-	cutoff := k.GetLegacyBlockBloomCutoffHeight(ctx)
-	if cutoff == 0 || ctx.BlockHeight() < cutoff {
-		res = k.GetLegacyBlockBloom(ctx, ctx.BlockHeight())
-	}
-	return
-}
-
 func (k *Keeper) GetEvmOnlyBlockBloom(ctx sdk.Context) (res ethtypes.Bloom) {
 	store := k.GetKVStore(ctx)
 	bz := store.Get(types.EvmOnlyBlockBloomPrefix)
@@ -51,11 +37,6 @@ func (k *Keeper) GetLegacyBlockBloom(ctx sdk.Context, height int64) (res ethtype
 func (k *Keeper) SetEvmOnlyBlockBloom(ctx sdk.Context, blooms []ethtypes.Bloom) {
 	store := k.GetKVStore(ctx)
 	store.Set(types.EvmOnlyBlockBloomPrefix, BloomsToBytes(blooms))
-}
-
-func (k *Keeper) SetBlockBloom(ctx sdk.Context, blooms []ethtypes.Bloom) {
-	store := k.GetKVStore(ctx)
-	store.Set(types.BlockBloomPrefix, BloomsToBytes(blooms))
 }
 
 func BloomsToBytes(blooms []ethtypes.Bloom) []byte {

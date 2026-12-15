@@ -11,6 +11,7 @@ import (
 
 	"github.com/fortytw2/leaktest"
 	gogoproto "github.com/gogo/protobuf/proto"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
 
@@ -30,7 +31,7 @@ func (r *Router) handshakeV2(ctx context.Context, conn tcp.Conn, dialAddr utils.
 	if err != nil {
 		return nil, types.NodeInfo{}, err
 	}
-	if dialAddr, ok := dialAddr.Get(); ok && dialAddr.NodeID != hConn.msg.NodeAuth.Key().NodeID() {
+	if dialAddr, ok := dialAddr.Get(); ok && dialAddr.NodeID != types.NodeIDFromPubKey(hConn.msg.NodeAuth.Key()) {
 		return nil, types.NodeInfo{}, fmt.Errorf("unexpected peer NodeID")
 	}
 	info, err := exchangeNodeInfo(ctx, hConn, *r.nodeInfoProducer())
@@ -263,7 +264,7 @@ func TestRouter_PexOnHandshake_ListenerPeersPropagated(t *testing.T) {
 	require.NoError(t, nodes[2].WaitForConn(ctx, nodes[1].NodeID, true))
 }
 
-func makeRouterWithOptionsAndKey(opts *RouterOptions, key NodeSecretKey) *Router {
+func makeRouterWithOptionsAndKey(opts *RouterOptions, key atypes.NodeSecretKey) *Router {
 	info := makeInfo(key)
 	return utils.OrPanic1(NewRouter(
 		key,
@@ -295,7 +296,7 @@ func makeRouterWithOptions(rng utils.Rng, opts *RouterOptions) *Router {
 	return makeRouterWithOptionsAndKey(opts, makeKey(rng))
 }
 
-func makeRouterWithKey(key NodeSecretKey) *Router {
+func makeRouterWithKey(key atypes.NodeSecretKey) *Router {
 	return makeRouterWithOptionsAndKey(makeRouterOptions(), key)
 }
 
@@ -309,7 +310,7 @@ func TestRouter_GigaNotSetByDefault(t *testing.T) {
 	require.False(t, router.giga.IsPresent(), "GigaRouter should not be set with default options")
 }
 
-func blindHandshake(ctx context.Context, c tcp.Conn, key NodeSecretKey, info types.NodeInfo) error {
+func blindHandshake(ctx context.Context, c tcp.Conn, key atypes.NodeSecretKey, info types.NodeInfo) error {
 	return utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		sc, err := conn.MakeSecretConnection(ctx, c)
 		if err != nil {
@@ -323,7 +324,7 @@ func blindHandshake(ctx context.Context, c tcp.Conn, key NodeSecretKey, info typ
 				}
 			}
 		})
-		msg := &handshakeMsg{NodeAuth: key.SignChallenge(sc.Challenge())}
+		msg := &handshakeMsg{NodeAuth: atypes.SignNodeChallenge(key, sc.Challenge())}
 		if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
 			return fmt.Errorf("conn.WriteSizedMsg(): %w", err)
 		}
@@ -342,7 +343,7 @@ func TestRouter_AcceptPeers(t *testing.T) {
 	badInfo.Network = "other-network"
 	testcases := map[string]struct {
 		info types.NodeInfo
-		key  NodeSecretKey
+		key  atypes.NodeSecretKey
 		ok   bool
 	}{
 		"valid handshake":      {makeInfo(peerKey), peerKey, true},
@@ -653,7 +654,7 @@ func TestRouter_EvictPeers(t *testing.T) {
 		}
 		s.SpawnBg(func() error { return blindHandshake(ctx, tcpConn, key, info) })
 		s.Spawn(func() error {
-			peerID := key.Public().NodeID()
+			peerID := types.NodeIDFromPubKey(key.Public())
 			RequireUpdate(t, sub, PeerUpdate{
 				NodeID: peerID,
 				Status: PeerStatusUp,
