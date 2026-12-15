@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
@@ -92,8 +91,8 @@ func WriteMissingAppHashes(
 }
 
 // appHashDataRange returns the lowest and highest blocks the hash vault holds the app hash data of: every block it
-// knows except the block before gigaActivationHeight and a restore anchor, which hold only an app hash. first is above
-// last when there is no such block.
+// knows except the block before gigaActivationHeight, which holds only an app hash. first is above last when there is
+// no such block.
 func appHashDataRange(
 	hashVault vault.HashVault,
 	// The first block whose app hash is computed.
@@ -103,38 +102,5 @@ func appHashDataRange(
 	if err != nil {
 		return 0, 0, fmt.Errorf("read the hash vault's bounds: %w", err)
 	}
-	first = max(lowest, gigaActivationHeight)
-	if first > highest {
-		return first, highest, nil
-	}
-	record, err := readVaultRecord(hashVault, first)
-	if err != nil {
-		return 0, 0, fmt.Errorf("read the lowest stored record: %w", err)
-	}
-	if record.IsRestoreAnchor() {
-		// A restore anchor can only be the lowest stored record.
-		first++
-	}
-	return first, highest, nil
-}
-
-// readVaultRecord returns the hash vault's record of a block it knows.
-func readVaultRecord(hashVault vault.HashVault, block uint64) (_ *apphash.AppHashData, retErr error) {
-	iterator, err := hashVault.Iterator(block, block)
-	if err != nil {
-		return nil, fmt.Errorf("iterate the hash vault at block %d: %w", block, err)
-	}
-	defer func() {
-		if err := iterator.Close(); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("close the hash vault iterator: %w", err))
-		}
-	}()
-	ok, err := iterator.Next()
-	if err != nil {
-		return nil, fmt.Errorf("read block %d from the hash vault: %w", block, err)
-	}
-	if !ok {
-		return nil, fmt.Errorf("the hash vault holds no record of block %d", block)
-	}
-	return iterator.Entry(), nil
+	return max(lowest, gigaActivationHeight), highest, nil
 }

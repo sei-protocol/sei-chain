@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
@@ -41,7 +42,7 @@ const (
 	importStepRewritten      = "import: checkpoint rewritten"
 	importStepMarked         = "import: marker written"
 	importStepProofInstalled = "import: state sync proof installed"
-	importStepAnchorStored   = "import: restore anchor stored"
+	importStepRecordStored   = "import: app hash record stored"
 	importStepInstalled      = "import: checkpoint installed"
 )
 
@@ -108,7 +109,7 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 		return err
 	}
 	_, _ = fmt.Fprintf(stderr, "Rewrote %d rows, %d bytes in %s\n", m.RowCount, m.StateBytes, time.Since(start).Round(time.Millisecond))
-	appHash, err := node.VerifyRestoreProof(checkpoint, m.Height, proof)
+	record, err := node.VerifyRestoreProof(checkpoint, m.Height, proof)
 	if err != nil {
 		return fmt.Errorf("verify the archived state sync proof file: %w", err)
 	}
@@ -118,7 +119,7 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 	if err := os.RemoveAll(download); err != nil {
 		return fmt.Errorf("remove the downloaded checkpoint: %w", err)
 	}
-	if err := installRestore(lock, t, m.Height, proof, appHash, checkpoint, stop); err != nil {
+	if err := installRestore(lock, t, m.Height, proof, record, checkpoint, stop); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(staging); err != nil {
@@ -236,14 +237,14 @@ func rewriteCheckpoint(
 }
 
 // installRestore installs the rewritten checkpoint at height into the home of t. It writes the
-// restore marker, the state sync proof file, appHash as the restore anchor of the app-hash vault,
-// and last the FlatKV checkpoint, so a home whose FlatKV is at height also holds the other three.
+// restore marker, the state sync proof file, record as the first record of the app-hash vault, and
+// last the FlatKV checkpoint, so a home whose FlatKV is at height also holds the other three.
 func installRestore(
 	lock *flatkv.RootLock,
 	t target,
 	height int64,
 	proof []byte,
-	appHash [32]byte,
+	record *apphash.AppHashData,
 	checkpoint string,
 	stop stepHook,
 ) error {
@@ -260,10 +261,10 @@ func installRestore(
 		return err
 	}
 	if err := node.WriteRestoredAppHash(
-		t.layout, t.mode, t.storage, t.genDoc, t.evmChainID, height, appHash); err != nil {
+		t.layout, t.mode, t.storage, t.genDoc, t.evmChainID, record); err != nil {
 		return err
 	}
-	if err := stop(importStepAnchorStored); err != nil {
+	if err := stop(importStepRecordStored); err != nil {
 		return err
 	}
 	if err := lock.InstallSnapshot(checkpoint, height); err != nil {

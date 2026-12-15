@@ -26,7 +26,7 @@ func TestImportRoundTrip(t *testing.T) {
 	p.commit(t, 1)
 	height := p.commit(t, 2)
 	staged := p.stage(t, height)
-	archive := archiveOf(t, staged, testChainID, height)
+	archive := p.archiveOf(t, staged, testChainID, height)
 	tg := freshHome(t)
 
 	require.NoError(t, runImport(t.Context(), tg, bytesSource(archive), io.Discard))
@@ -198,7 +198,7 @@ func TestImportRejectsAChangedRow(t *testing.T) {
 	changeOneRow(t, staged)
 	tg := freshHome(t)
 
-	err := runImport(t.Context(), tg, bytesSource(archiveOf(t, staged, testChainID, height)), io.Discard)
+	err := runImport(t.Context(), tg, bytesSource(p.archiveOf(t, staged, testChainID, height)), io.Discard)
 
 	require.ErrorContains(t, err, "verify the rewritten checkpoint")
 	requireUntouched(t, tg)
@@ -233,10 +233,28 @@ func TestImportRejectsAProofOfAnotherCommittee(t *testing.T) {
 	require.NoError(t, err)
 	tg := freshHome(t)
 
-	archive := archiveWithProof(t, p.stage(t, height), testChainID, height, other.Proof)
+	// The proof differs from one that import accepts only in the committee that signs it.
+	proof := proofOf(t, other, other.AppHashData(testEVMChainID, p.stateHashAt[height]))
+	archive := archiveWithProof(t, p.stage(t, height), testChainID, height, proof)
 	err = runImport(t.Context(), tg, bytesSource(archive), io.Discard)
 
 	require.ErrorContains(t, err, "verify the archived state sync proof file")
+	requireUntouched(t, tg)
+}
+
+func TestImportRejectsAProofOfAnotherState(t *testing.T) {
+	p := newProducer(t)
+	p.commit(t, 1)
+	height := p.commit(t, 2)
+	fixture := fixtureAt(t, height)
+	tg := freshHome(t)
+
+	// The proof differs from one that import accepts only in the state hash of its app hash record.
+	proof := proofOf(t, fixture, fixture.AppHashData(testEVMChainID, p.stateHashAt[height-1]))
+	archive := archiveWithProof(t, p.stage(t, height), testChainID, height, proof)
+	err := runImport(t.Context(), tg, bytesSource(archive), io.Discard)
+
+	require.ErrorIs(t, err, node.ErrRestoredStateNotSigned)
 	requireUntouched(t, tg)
 }
 
@@ -403,7 +421,7 @@ func TestImportRecoversFromAStopAtEachStep(t *testing.T) {
 		importStepRewritten,
 		importStepMarked,
 		importStepProofInstalled,
-		importStepAnchorStored,
+		importStepRecordStored,
 		importStepInstalled,
 	} {
 		t.Run(step, func(t *testing.T) {
