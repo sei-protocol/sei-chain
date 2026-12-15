@@ -13,7 +13,6 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -126,31 +125,6 @@ func transactionReceipt(ctx context.Context, backend Backend, hash common.Hash) 
 		return utils.None[*receipttypes.Receipt](), TranslateBlockError(err, utils.None[int64]())
 	}
 	return found, nil
-}
-
-// GetVMError returns the EVM error hash's transaction failed with, or "" when it succeeded or the
-// error is no longer recorded. It returns an error when no finalized block holds hash.
-func (api *txAPI) GetVMError(ctx context.Context, hash common.Hash) (string, error) {
-	found, err := transactionReceipt(ctx, api.backend, hash)
-	if err != nil {
-		return "", err
-	}
-	receipt, ok := found.Get()
-	if !ok {
-		return "", rpcerr.ResourceNotFound(receiptdb.ErrNotFound)
-	}
-	return receipt.Receipt.VmError, nil
-}
-
-// GetTransactionErrorByHash returns the EVM error hash's transaction failed with, or "" when it
-// succeeded, the error is no longer recorded, or no finalized block holds hash.
-func (api *txAPI) GetTransactionErrorByHash(ctx context.Context, hash common.Hash) (string, error) {
-	found, err := transactionReceipt(ctx, api.backend, hash)
-	receipt, ok := found.Get()
-	if err != nil || !ok {
-		return "", err
-	}
-	return receipt.Receipt.VmError, nil
 }
 
 // decodeBlockTx decodes the raw transaction bytes stored at index in block

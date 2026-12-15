@@ -275,7 +275,6 @@ func storeReceipt(tx *archive.Tx) *evmtypes.Receipt {
 		Status:            tmutils.Clamp[uint32](r.Status),
 		From:              tx.Sender.Hex(),
 		LogsBloom:         append([]byte(nil), r.Bloom[:]...),
-		// VmError stays empty: the archive does not record the error a failed transaction ran into.
 	}
 	if len(r.Logs) > 0 {
 		// A stored receipt without logs reads back with nil logs.
