@@ -94,6 +94,14 @@ import (
 // stored. The refusal is a binary constant. The cross-version test registers
 // a multisig on v6.8 and has it sign again on v6.9, where a second multisig,
 // funded on v6.8 but never used, is refused.
+//
+// The v6.9 binary also refuses a Solo claim that names any asset but a native
+// one, so CW20 and CW721 tokens can no longer be claimed. It also stops requiring
+// every asset in a MsgClaimSpecific to name a contract address. No handler accepts
+// that message, so a Cosmos transaction carrying one with an asset that names no
+// contract address now pays its fee and then fails, where v6.8 refuses it before
+// the fee. Both changes are binary constants, tested in precompiles/solo and
+// x/evm/types rather than here.
 
 const (
 	v69UpgradeName       = "v6.9"
