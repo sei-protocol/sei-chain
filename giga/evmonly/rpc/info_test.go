@@ -181,6 +181,49 @@ func TestSyncing(t *testing.T) {
 	}
 }
 
+// A head whose block timestamp runs ahead of this node's clock is still reported stale once it has
+// not advanced for two view timeouts, and current again once it advances.
+func TestSyncingReportsAStalledHeadAheadOfTheLocalClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		head := int64(100)
+		produced := time.Now().Add(time.Hour)
+		api := &infoAPI{
+			backend: &testBackend{
+				blockNumber: func() uint64 { return uint64(head) },
+				block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+					return &abevm.EvmBlock{Height: atypes.RoadHeight(*req.Height), Time: produced}, nil
+				},
+				highestFinalizedBlock: head,
+			},
+			startingBlock: 40,
+		}
+		syncing := func() any {
+			got, err := api.Syncing(t.Context())
+			require.NoError(t, err)
+			return got
+		}
+
+		require.Equal(t, false, syncing())
+		time.Sleep(3 * time.Second)
+		require.Equal(t, false, syncing(), "a head unchanged for two view timeouts is current")
+		time.Sleep(150 * time.Millisecond)
+		require.Equal(t, &syncProgress{StartingBlock: 40, CurrentBlock: 100, HighestBlock: 121}, syncing())
+		head++
+		require.Equal(t, false, syncing(), "an advancing head is current")
+	})
+}
+
+func TestHeadSightingIdle(t *testing.T) {
+	var seen headSighting
+	start := time.Now()
+
+	require.Equal(t, time.Duration(0), seen.idle(100, start), "the first call starts the clock")
+	require.Equal(t, 2*time.Second, seen.idle(100, start.Add(2*time.Second)))
+	require.Equal(t, 3*time.Second, seen.idle(99, start.Add(3*time.Second)), "a lower head does not restart the clock")
+	require.Equal(t, time.Duration(0), seen.idle(101, start.Add(4*time.Second)), "a higher head restarts the clock")
+	require.Equal(t, time.Second, seen.idle(101, start.Add(5*time.Second)))
+}
+
 func TestSyncingFailsWhenTheHeadBlockCannotBeRead(t *testing.T) {
 	errRead := errors.New("block store unavailable")
 	api := &infoAPI{backend: &testBackend{

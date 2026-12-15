@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -39,6 +40,27 @@ type infoAPI struct {
 	backend Backend
 	// startingBlock is the indexed head when the server started.
 	startingBlock int64
+	// headSeen records when Syncing first saw the servable head it last saw.
+	headSeen headSighting
+}
+
+// headSighting is the highest servable head Syncing has seen, and when it first saw it on this
+// node's monotonic clock. The zero value has seen no head.
+type headSighting struct {
+	mu     sync.Mutex
+	head   int64
+	seenAt time.Time
+}
+
+// idle returns how long Syncing has seen the servable head at head or above, as of now: zero on the
+// first call and whenever head is higher than any head seen before.
+func (s *headSighting) idle(head int64, now time.Time) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seenAt.IsZero() || head > s.head {
+		s.head, s.seenAt = head, now
+	}
+	return now.Sub(s.seenAt)
 }
 
 // syncProgress is the eth_syncing result of a node that is not caught up.
@@ -60,21 +82,22 @@ func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
 	return (*hexutil.Big)(new(big.Int).SetUint64(api.backend.EvmChainID()))
 }
 
-// Syncing returns false while the servable head block is at most staleHeadViewTimeouts view timeouts
-// old, and the node's sync progress once it is older or when the node serves no head block.
+// Syncing returns false while the servable head is at most staleHeadViewTimeouts view timeouts
+// stale, and the node's sync progress once it is staler or when the node serves no head block. A
+// local clock running that far ahead of the chain's block timestamps makes the node report progress.
 func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 	current := committedHead(ctx, api.backend)
-	age, err := headBlockAge(ctx, api.backend, current)
+	staleness, err := api.headStaleness(ctx, current)
 	if err != nil {
 		return nil, err
 	}
 	params := api.backend.EpochParams()
 	// A failed leader delays the next block by a view timeout even on a node that receives every
-	// block, and the node only learns of a block it is cut off from by its head growing old.
-	if headAge, ok := age.Get(); ok && headAge <= staleHeadViewTimeouts*params.ViewTimeout() {
+	// block, and the node only learns of a block it is cut off from by its head growing stale.
+	if stale, ok := staleness.Get(); ok && stale <= staleHeadViewTimeouts*params.ViewTimeout() {
 		return false, nil
 	}
-	highest := estimatedChainHead(current, age, params.RoadInterval(), api.backend.HighestFinalizedBlock())
+	highest := estimatedChainHead(current, staleness, params.RoadInterval(), api.backend.HighestFinalizedBlock())
 	return &syncProgress{
 		StartingBlock: utils.Clamp[hexutil.Uint64](api.startingBlock),
 		CurrentBlock:  utils.Clamp[hexutil.Uint64](current),
@@ -82,8 +105,22 @@ func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 	}, nil
 }
 
-// headBlockAge returns how long ago the block at head was produced, or None when the node serves no
-// block at head.
+// headStaleness returns the longer of the head block's age and how long Syncing has seen the
+// servable head at head, or None when the node serves no block at head.
+func (api *infoAPI) headStaleness(ctx context.Context, head int64) (utils.Option[time.Duration], error) {
+	age, err := headBlockAge(ctx, api.backend, head)
+	if err != nil {
+		return utils.None[time.Duration](), err
+	}
+	// The head block's timestamp is its leader's clock, which consensus bounds only by the
+	// previous block's, so a chain can run ahead of this node's clock; idleness on the monotonic
+	// clock still grows on a node that stops receiving blocks.
+	idle := api.headSeen.idle(head, time.Now())
+	return age.Map(func(age time.Duration) time.Duration { return max(age, idle) }), nil
+}
+
+// headBlockAge returns how long ago the block at head was produced by its timestamp, against this
+// node's clock, or None when the node serves no block at head.
 func headBlockAge(ctx context.Context, backend Backend, head int64) (utils.Option[time.Duration], error) {
 	found, err := backend.BlockByNumber(ctx, utils.Some(head))
 	if errors.Is(err, abevm.ErrPruned) {
@@ -97,12 +134,12 @@ func headBlockAge(ctx context.Context, backend Backend, head int64) (utils.Optio
 }
 
 // estimatedChainHead returns the highest block the chain has reached as far as this node can tell:
-// the block it reaches from head at one block per roadInterval over age, and never below the block
-// after head or the highest block the node holds finality for.
-func estimatedChainHead(head int64, age utils.Option[time.Duration], roadInterval time.Duration, highestFinalized int64) int64 {
+// the block it reaches from head at one block per roadInterval over staleness, and never below the
+// block after head or the highest block the node holds finality for.
+func estimatedChainHead(head int64, staleness utils.Option[time.Duration], roadInterval time.Duration, highestFinalized int64) int64 {
 	highest := max(head+1, highestFinalized)
-	if headAge, ok := age.Get(); ok {
-		highest = max(highest, head+int64(headAge/roadInterval))
+	if stale, ok := staleness.Get(); ok {
+		highest = max(highest, head+int64(stale/roadInterval))
 	}
 	return highest
 }

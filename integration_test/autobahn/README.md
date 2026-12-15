@@ -54,10 +54,11 @@ body.
   this node holds a Giga connection with, `web3_clientVersion`, which returns
   `Sei/<seid version>/<os>-<arch>/<go version>` (the regular RPC reports
   `Geth/...`), and `eth_syncing`, which returns `false` while the node's head
-  block is at most two view timeouts old, and go-ethereum's `startingBlock`,
-  `currentBlock` and `highestBlock` otherwise. `highestBlock` estimates the
-  chain's head from the head block's age at one block per road interval, and is
-  never below the highest finalized block the node holds.
+  is at most two view timeouts stale, and go-ethereum's `startingBlock`,
+  `currentBlock` and `highestBlock` otherwise. Staleness is the longer of the
+  head block's age by its timestamp and how long the node has served that head.
+  `highestBlock` estimates the chain's head from that staleness at one block per
+  road interval, and is never below the highest finalized block the node holds.
 - Tracing: `debug_traceTransaction`, `debug_traceCall`,
   `debug_traceBlockByNumber`, and `debug_traceBlockByHash`, with
   go-ethereum's tracers (see
