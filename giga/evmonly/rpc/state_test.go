@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -139,14 +140,7 @@ func TestHeadTagStateReadsFallBackToLatestState(t *testing.T) {
 	backend.createAccessList = func(context.Context, *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
 		return ethtypes.AccessList{}, &core.ExecutionResult{UsedGas: 21_000}, nil
 	}
-	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
-	require.NoError(t, err)
-	t.Cleanup(handler.Stop)
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
-	client, err := ethrpc.DialHTTP(server.URL)
-	require.NoError(t, err)
-	t.Cleanup(client.Close)
+	client := dialStateTestServer(t, backend)
 
 	account := common.Address{1}
 	call := map[string]any{"to": account}
@@ -171,6 +165,95 @@ func TestHeadTagStateReadsFallBackToLatestState(t *testing.T) {
 			require.ErrorContains(t, client.CallContext(t.Context(), &got, tc.method, tc.params("0x5")...), "not held")
 		})
 	}
+}
+
+// A head-tag point read answers from the latest committed state whatever its at-height read fails
+// with, such as an archive that cannot be reached, while a numbered block reports the failure.
+func TestHeadTagPointReadsFallBackOnAnyFailure(t *testing.T) {
+	unreachable := errors.New("read the EVM state after block 5 from the archive: connection refused")
+	backend := pastBlocksBackend(5)
+	backend.balanceAt = func(common.Address, int64) (uint256.Int, error) { return uint256.Int{}, unreachable }
+	backend.balance = func(common.Address) uint256.Int { return *uint256.NewInt(42) }
+	backend.codeAt = func(common.Address, int64) ([]byte, error) { return nil, unreachable }
+	backend.code = func(common.Address) ([]byte, error) { return []byte{0xfe}, nil }
+	backend.storageAt = func(common.Address, common.Hash, int64) (common.Hash, error) { return common.Hash{}, unreachable }
+	backend.storage = func(common.Address, common.Hash) (common.Hash, error) { return common.Hash{31: 0x2a}, nil }
+	backend.transactionCountAt = func(common.Address, int64) (uint64, error) { return 0, unreachable }
+	backend.transactionCount = func(common.Address) uint64 { return 3 }
+	client := dialStateTestServer(t, backend)
+
+	account := common.Address{1}
+	for _, tc := range []struct {
+		method string
+		params func(block string) []any
+		want   string
+	}{
+		{"eth_getBalance", func(block string) []any { return []any{account, block} }, `"0x2a"`},
+		{"eth_getCode", func(block string) []any { return []any{account, block} }, `"0xfe"`},
+		{"eth_getStorageAt", func(block string) []any { return []any{account, "0x0", block} }, `"0x000000000000000000000000000000000000000000000000000000000000002a"`},
+		{"eth_getTransactionCount", func(block string) []any { return []any{account, block} }, `"0x3"`},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			var got json.RawMessage
+			require.NoError(t, client.CallContext(t.Context(), &got, tc.method, tc.params("latest")...))
+			require.JSONEq(t, tc.want, string(got))
+
+			require.ErrorContains(t, client.CallContext(t.Context(), &got, tc.method, tc.params("0x5")...), "connection refused")
+		})
+	}
+}
+
+// A head-tag execution that fails for a reason of its own reports it, rather than running again
+// against the latest committed state.
+func TestHeadTagExecutionsReportTheirOwnFailures(t *testing.T) {
+	insufficient := errors.New("insufficient funds for gas * price + value")
+	var latestRuns atomic.Int32
+	backend := pastBlocksBackend(5)
+	backend.callAt = func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
+		return nil, insufficient
+	}
+	backend.call = func(context.Context, *core.Message) (*core.ExecutionResult, error) {
+		latestRuns.Add(1)
+		return &core.ExecutionResult{}, nil
+	}
+	backend.estimateGasAt = func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
+		return 0, nil, insufficient
+	}
+	backend.estimateGas = func(context.Context, *core.Message, uint64) (uint64, []byte, error) {
+		latestRuns.Add(1)
+		return 21_000, nil, nil
+	}
+	backend.createAccessListAt = func(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
+		return nil, nil, insufficient
+	}
+	backend.createAccessList = func(context.Context, *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
+		latestRuns.Add(1)
+		return ethtypes.AccessList{}, &core.ExecutionResult{UsedGas: 21_000}, nil
+	}
+	client := dialStateTestServer(t, backend)
+
+	call := map[string]any{"to": common.Address{1}}
+	for _, method := range []string{"eth_call", "eth_estimateGas", "eth_createAccessList"} {
+		t.Run(method, func(t *testing.T) {
+			var got json.RawMessage
+			require.ErrorContains(t, client.CallContext(t.Context(), &got, method, call, "latest"), "insufficient funds")
+		})
+	}
+	require.Zero(t, latestRuns.Load())
+}
+
+// dialStateTestServer returns a client of an HTTP server that serves backend.
+func dialStateTestServer(t *testing.T, backend *testBackend) *ethrpc.Client {
+	t.Helper()
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
+	require.NoError(t, err)
+	t.Cleanup(handler.Stop)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client, err := ethrpc.DialHTTP(server.URL)
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+	return client
 }
 
 // Every state query resolves its block here: a head tag to the head, earliest and 0x0 to the
@@ -369,7 +452,8 @@ func TestGetCodeReadsNumberedBlocksFromHistory(t *testing.T) {
 func TestGetCodeReturnsBackendError(t *testing.T) {
 	want := errors.New("no code reader")
 	api := &stateAPI{backend: &testBackend{
-		codeAt: func(common.Address, int64) ([]byte, error) { return nil, want },
+		codeAt: func(common.Address, int64) ([]byte, error) { return nil, errors.New("archive unreachable") },
+		code:   func(common.Address) ([]byte, error) { return nil, want },
 	}}
 
 	got, err := api.GetCode(t.Context(), common.Address{1}, ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber))
@@ -447,13 +531,18 @@ func TestGetStorageAt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			read := false
+			storage := func(gotAddress common.Address, gotKey common.Hash) (common.Hash, error) {
+				read = true
+				require.Equal(t, address, gotAddress)
+				require.Equal(t, tc.wantKey, gotKey)
+				return value, tc.backendErr
+			}
 			api := &stateAPI{backend: &testBackend{
-				storageAt: func(gotAddress common.Address, gotKey common.Hash, _ int64) (common.Hash, error) {
-					read = true
-					require.Equal(t, address, gotAddress)
-					require.Equal(t, tc.wantKey, gotKey)
-					return value, tc.backendErr
+				storageAt: func(address common.Address, key common.Hash, _ int64) (common.Hash, error) {
+					return storage(address, key)
 				},
+				// A head tag whose read at the head fails reads the latest state instead.
+				storage: storage,
 			}}
 
 			got, err := api.GetStorageAt(t.Context(), address, tc.key, tc.block)
