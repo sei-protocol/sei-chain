@@ -262,7 +262,7 @@ func CmdCallContract() *cobra.Command {
 
 	cmd.Flags().Uint64(FlagGasFeeCap, 1000000000000, "Gas fee cap for the transaction")
 	cmd.Flags().Uint64(FlagGas, 7000000, "Gas limit for the transaction")
-	cmd.Flags().String(FlagValue, "0", "Value for the transaction")
+	cmd.Flags().String(FlagValue, "0", "Value for the transaction, in wei")
 	cmd.Flags().String(FlagRPC, fmt.Sprintf("http://%s:8545", evmrpc.LocalAddress), "RPC endpoint to send request to")
 	cmd.Flags().Int64(FlagNonce, -1, "Nonce override for the transaction. Negative value means no override")
 	flags.AddTxFlagsToCmd(cmd)
@@ -397,7 +397,7 @@ func CmdCallPrecompile() *cobra.Command {
 	cmd.Flags().Uint64(FlagGas, 7000000, "Gas limit for the transaction")
 	cmd.Flags().String(FlagRPC, fmt.Sprintf("http://%s:8545", evmrpc.LocalAddress), "RPC endpoint to send request to")
 	cmd.Flags().Int64(FlagNonce, -1, "Nonce override for the transaction. Negative value means no override")
-	cmd.Flags().String(FlagValue, "0", "Value for the transaction")
+	cmd.Flags().String(FlagValue, "0", "Value for the transaction, in wei")
 	flags.AddTxFlagsToCmd(cmd)
 
 	return cmd
@@ -411,7 +411,7 @@ func getValue(cmd *cobra.Command) (*big.Int, error) {
 	}
 	valueBig, ok := new(big.Int).SetString(value, 10)
 	if !ok || valueBig.Cmp(utils.Big0) < 0 {
-		return nil, fmt.Errorf("%s is not a valid value. Must be a decimal nonnegative integer", value)
+		return nil, fmt.Errorf("%q is not a valid value. Must be a decimal nonnegative integer", value)
 	}
 	return valueBig, nil
 }
