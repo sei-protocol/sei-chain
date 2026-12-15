@@ -4,7 +4,7 @@ import (
 	"fmt"
 )
 
-// ChainID is the chain ID that every signed Autobahn message names.
+// ChainID is the chain ID that every signed Autobahn message names. 0 is not a valid chain ID.
 type ChainID uint64
 
 // ErrWrongChainID is the error for a chain ID that differs from the one it must match.
