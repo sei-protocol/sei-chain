@@ -194,6 +194,9 @@ func httpHandler(rpcServer *ethrpc.Server, maxBodyBytes int) http.Handler {
 // headPinKey is the context key of the servable head a method dispatch is pinned to.
 type headPinKey struct{}
 
+// errRequestEnded fails a dispatch that needs its request's head after the request has ended.
+var errRequestEnded = errors.New("the request has ended")
+
 // headPins gives the method dispatches of one request (an HTTP request, or a WebSocket message
 // or batch) one servable head, which current-state tags in the request resolve to.
 type headPins struct {
@@ -252,27 +255,51 @@ func (p *headPins) end(done <-chan struct{}) {
 // from the first time a dispatch in it needs the head until the request ends.
 type requestHead struct {
 	backend Backend
-	once    sync.Once
+
+	mu      sync.Mutex
+	held    bool
+	ended   bool
 	height  int64
 	release func()
 }
 
-// load returns the head, holding the most recently committed state on the request's first call. ctx
-// bounds the wait for the receipt store to index the head's block.
-func (h *requestHead) load(ctx context.Context) int64 {
-	h.once.Do(func() {
+// load returns the head once the receipt store has indexed its block, holding the most recently
+// committed state on the request's first call. It fails when ctx ends before the block is indexed,
+// and once the request has ended.
+func (h *requestHead) load(ctx context.Context) (int64, error) {
+	height, err := h.hold()
+	if err != nil {
+		return 0, err
+	}
+	// Block lookups at the head read the receipt store, which indexes a block apart from its state
+	// commit. Each dispatch waits under its own deadline, so one cut short leaves the others waiting.
+	if _, err := h.backend.EvmBlockNumber().Wait(ctx, func(indexed int64) bool { return indexed >= height }); err != nil {
+		return 0, err
+	}
+	return height, nil
+}
+
+// hold returns the height of the state the request holds, holding the most recently committed state
+// on the first call. It fails once the request has ended.
+func (h *requestHead) hold() (int64, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ended {
+		return 0, errRequestEnded
+	}
+	if !h.held {
 		h.height, h.release = h.backend.EvmHoldState()
-		// Block lookups at the head read the receipt store, which indexes a block apart from its
-		// state commit. A wait cut short by ctx leaves the head as held, for a request that is ending.
-		_, _ = h.backend.EvmBlockNumber().Wait(ctx, func(indexed int64) bool { return indexed >= h.height })
-	})
-	return h.height
+		h.held = true
+	}
+	return h.height, nil
 }
 
 // end releases the state the request holds, and keeps a later load from holding any.
 func (h *requestHead) end() {
-	h.once.Do(func() {})
-	if h.release != nil {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ended = true
+	if h.held {
 		h.release()
 	}
 }
@@ -331,20 +358,31 @@ func readGzipBody(compressed io.Reader, maxBytes int) ([]byte, error) {
 	return body, nil
 }
 
-// pinnedHead returns the servable head the request carrying ctx pins, if any.
-func pinnedHead(ctx context.Context) utils.Option[int64] {
-	if head, ok := ctx.Value(headPinKey{}).(*requestHead); ok {
-		return utils.Some(head.load(ctx))
+// pinnedHead returns the servable head the request carrying ctx pins, if any. It fails when the
+// pinned head cannot be served to ctx.
+func pinnedHead(ctx context.Context) (utils.Option[int64], error) {
+	head, ok := ctx.Value(headPinKey{}).(*requestHead)
+	if !ok {
+		return utils.None[int64](), nil
 	}
-	return utils.None[int64]()
+	height, err := head.load(ctx)
+	if err != nil {
+		return utils.None[int64](), err
+	}
+	return utils.Some(height), nil
 }
 
-// committedHead returns the servable head the request carrying ctx pins, or else backend's.
-func committedHead(ctx context.Context, backend Backend) int64 {
-	if head, ok := pinnedHead(ctx).Get(); ok {
-		return head
+// committedHead returns the servable head the request carrying ctx pins, or else backend's. It fails
+// when the pinned head cannot be served to ctx.
+func committedHead(ctx context.Context, backend Backend) (int64, error) {
+	head, err := pinnedHead(ctx)
+	if err != nil {
+		return 0, err
 	}
-	return backend.EvmBlockNumber().Load()
+	if height, ok := head.Get(); ok {
+		return height, nil
+	}
+	return backend.EvmBlockNumber().Load(), nil
 }
 
 // websocketHandler upgrades incoming connections to WebSocket and serves the

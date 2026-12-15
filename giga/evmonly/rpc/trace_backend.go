@@ -129,9 +129,12 @@ func (b *traceBackend) traceHeight(ctx context.Context, number ethrpc.BlockNumbe
 	switch kind {
 	case headBlock:
 		if b.headersOnly {
-			return committedHead(ctx, b.backend), nil
+			return committedHead(ctx, b.backend)
 		}
-		_, latest := indexedRange(ctx, b.backend)
+		_, latest, err := indexedRange(ctx, b.backend)
+		if err != nil {
+			return 0, err
+		}
 		return utils.Clamp[int64](latest), nil
 	case earliestBlock:
 		return earliestHeight(ctx, b.backend), nil
@@ -186,7 +189,11 @@ func tracedBlockRef(block *ethtypes.Block) abevm.BlockRef {
 // indexed receipts.
 func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) ([]*ethtypes.Transaction, error) {
 	height := uint64(block.Height)
-	if _, latest := indexedRange(ctx, b.backend); height > latest {
+	_, latest, err := indexedRange(ctx, b.backend)
+	if err != nil {
+		return nil, err
+	}
+	if height > latest {
 		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d", errTraceBlockNotIndexed, height))
 	}
 	found, err := b.backend.GetBlockReceipts(ctx, height)
@@ -195,7 +202,10 @@ func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) (
 	}
 	records, ok := found.Get()
 	if !ok {
-		earliest, _ := indexedRange(ctx, b.backend)
+		earliest, _, err := indexedRange(ctx, b.backend)
+		if err != nil {
+			return nil, err
+		}
 		return nil, prunedError(errTraceBlockPruned, height, earliest)
 	}
 	txs := make([]*ethtypes.Transaction, 0, len(records))

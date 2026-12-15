@@ -157,7 +157,11 @@ func (api *debugAPI) traceBlockNumber(ctx context.Context, number ethrpc.BlockNu
 	if number.Int64() < firstBlockHeight(api.txs.backend) {
 		return 0, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, number))
 	}
-	if head := committedHead(ctx, api.txs.backend); number.Int64() > head {
+	head, err := committedHead(ctx, api.txs.backend)
+	if err != nil {
+		return 0, err
+	}
+	if number.Int64() > head {
 		return 0, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, number, head))
 	}
 	return number, nil

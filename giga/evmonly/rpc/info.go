@@ -41,8 +41,12 @@ type syncProgress struct {
 }
 
 // BlockNumber returns the latest height available for EVM block queries.
-func (api *infoAPI) BlockNumber(ctx context.Context) hexutil.Uint64 {
-	return utils.Clamp[hexutil.Uint64](committedHead(ctx, api.backend))
+func (api *infoAPI) BlockNumber(ctx context.Context) (hexutil.Uint64, error) {
+	head, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return 0, err
+	}
+	return utils.Clamp[hexutil.Uint64](head), nil
 }
 
 // ChainId returns the EVM chain ID this Autobahn shard is configured for.
@@ -55,7 +59,10 @@ func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
 // Syncing returns false when the indexed head has reached the highest finalized block the node
 // holds, and the node's sync progress otherwise.
 func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
-	current := committedHead(ctx, api.backend)
+	current, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return nil, err
+	}
 	highest := api.backend.HighestFinalizedBlock()
 	if current >= highest {
 		return false, nil
@@ -195,7 +202,11 @@ func (api *infoAPI) FeeHistory(ctx context.Context, blockCount gmath.HexOrDecima
 // resolveEndHeight turns lastBlock's tag or explicit height into a concrete, committed height.
 func (api *infoAPI) resolveEndHeight(ctx context.Context, lastBlock ethrpc.BlockNumber) (int64, error) {
 	current := api.backend.LatestReceiptVersion()
-	if head, ok := pinnedHead(ctx).Get(); ok {
+	pinned, err := pinnedHead(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if head, ok := pinned.Get(); ok {
 		current = min(current, head)
 	}
 	kind, err := classifyBlockNumber(lastBlock)

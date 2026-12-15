@@ -27,7 +27,9 @@ import (
 func TestBlockNumber(t *testing.T) {
 	backend := &testBackend{blockNumber: func() uint64 { return 42 }}
 	api := &infoAPI{backend: backend}
-	require.Equal(t, hexutil.Uint64(42), api.BlockNumber(t.Context()))
+	number, err := api.BlockNumber(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, hexutil.Uint64(42), number)
 }
 
 func TestBlockNumberEndToEnd(t *testing.T) {
