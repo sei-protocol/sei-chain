@@ -50,6 +50,11 @@ func (r *GigaRouterCommon) HighestFinalizedBlock() int64 {
 	return utils.Clamp[int64](next - 1)
 }
 
+// EpochParams returns the consensus parameters of the epoch of the road after this node's certified anchor.
+func (r *GigaRouterCommon) EpochParams() *atypes.EpochParams {
+	return r.data.Anchor().Load().NextHeightEpoch().Params()
+}
+
 // EvmWaitForBlock waits for a queryable block at height.
 func (r *GigaRouterCommon) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
 	if _, ok := utils.SafeCast[atypes.RoadHeight](height); !ok {

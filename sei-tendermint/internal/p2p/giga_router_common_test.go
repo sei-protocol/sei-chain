@@ -371,6 +371,22 @@ func TestGigaRouterCommon_HighestFinalizedBlockFollowsCommitQCs(t *testing.T) {
 	require.Equal(t, int64(second.Height()), router.HighestFinalizedBlock())
 }
 
+// A node's epoch parameters are those of the epoch of the road after its certified anchor, not of the
+// anchor's own epoch.
+func TestGigaRouterCommon_EpochParamsAreThoseOfTheRoadAfterTheAnchor(t *testing.T) {
+	rng := utils.TestRng()
+	keys := []atypes.SecretKey{atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)}
+	current := testEpoch(1, map[atypes.PublicKey]uint64{keys[0].Public(): 1, keys[1].Public(): 1})
+	builder := current.Params().ToBuilder()
+	builder.ViewTimeout = 4 * time.Second
+	builder.RoadInterval = 400 * time.Millisecond
+	params := utils.OrPanic1(builder.Build())
+	next := atypes.NewEpoch(2, current.RoadRange().Next, current.Committee(), params)
+	router := &GigaRouterCommon{data: testDataWithAnchor(t, testCertifiedAnchor(current, next, keys))}
+
+	require.Equal(t, params, router.EpochParams())
+}
+
 func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 	for _, cancelWhileWaiting := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelWhileWaiting), func(t *testing.T) {

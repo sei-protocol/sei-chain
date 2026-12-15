@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	gmath "github.com/ethereum/go-ethereum/common/math"
@@ -15,12 +16,17 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // maxFeeHistoryBlockCount caps a single eth_feeHistory request, matching
 // go-ethereum's own default block-count cap.
 const maxFeeHistoryBlockCount = 1024
+
+// staleHeadViewTimeouts is how many view timeouts old the servable head may be while Syncing reports
+// the node as synced.
+const staleHeadViewTimeouts = 2
 
 // gasPriceSuggestionNumerator and gasPriceSuggestionDenominator scale the admission floor up for
 // eth_gasPrice's suggestion.
@@ -54,19 +60,51 @@ func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
 	return (*hexutil.Big)(new(big.Int).SetUint64(api.backend.EvmChainID()))
 }
 
-// Syncing returns false when the indexed head has reached the highest finalized block the node
-// holds, and the node's sync progress otherwise.
+// Syncing returns false while the servable head block is at most staleHeadViewTimeouts view timeouts
+// old, and the node's sync progress once it is older or when the node serves no head block.
 func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 	current := committedHead(ctx, api.backend)
-	highest := api.backend.HighestFinalizedBlock()
-	if current >= highest {
+	age, err := headBlockAge(ctx, api.backend, current)
+	if err != nil {
+		return nil, err
+	}
+	params := api.backend.EpochParams()
+	// A failed leader delays the next block by a view timeout even on a node that receives every
+	// block, and the node only learns of a block it is cut off from by its head growing old.
+	if headAge, ok := age.Get(); ok && headAge <= staleHeadViewTimeouts*params.ViewTimeout() {
 		return false, nil
 	}
+	highest := estimatedChainHead(current, age, params.RoadInterval(), api.backend.HighestFinalizedBlock())
 	return &syncProgress{
 		StartingBlock: utils.Clamp[hexutil.Uint64](api.startingBlock),
 		CurrentBlock:  utils.Clamp[hexutil.Uint64](current),
 		HighestBlock:  utils.Clamp[hexutil.Uint64](highest),
 	}, nil
+}
+
+// headBlockAge returns how long ago the block at head was produced, or None when the node serves no
+// block at head.
+func headBlockAge(ctx context.Context, backend Backend, head int64) (utils.Option[time.Duration], error) {
+	found, err := backend.BlockByNumber(ctx, utils.Some(head))
+	if errors.Is(err, abevm.ErrPruned) {
+		// Before the node indexes its first block its head is 0, which no block has.
+		return utils.None[time.Duration](), nil
+	}
+	if err != nil {
+		return utils.None[time.Duration](), fmt.Errorf("read head block %d: %w", head, err)
+	}
+	return found.Map(func(block *abevm.EvmBlock) time.Duration { return time.Since(block.Time) }), nil
+}
+
+// estimatedChainHead returns the highest block the chain has reached as far as this node can tell:
+// the block it reaches from head at one block per roadInterval over age, and never below the block
+// after head or the highest block the node holds finality for.
+func estimatedChainHead(head int64, age utils.Option[time.Duration], roadInterval time.Duration, highestFinalized int64) int64 {
+	highest := max(head+1, highestFinalized)
+	if headAge, ok := age.Get(); ok {
+		highest = max(highest, head+int64(headAge/roadInterval))
+	}
+	return highest
 }
 
 // BlobBaseFee implements eth_blobBaseFee, matching v2: Sei supports no blobs.

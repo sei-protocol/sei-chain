@@ -32,6 +32,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -69,6 +70,8 @@ type Backend interface {
 	// HighestFinalizedBlock returns the highest block this node holds proof of finality for, which
 	// EvmBlockNumber trails while the node executes and indexes the blocks up to it.
 	HighestFinalizedBlock() int64
+	// EpochParams returns the consensus parameters of the epoch this node is processing blocks in.
+	EpochParams() *atypes.EpochParams
 	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.
 	EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error)
 	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.

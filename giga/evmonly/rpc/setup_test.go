@@ -18,6 +18,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -59,6 +60,8 @@ type testBackend struct {
 	peerCount int
 	// highestFinalizedBlock is the height HighestFinalizedBlock reports.
 	highestFinalizedBlock int64
+	// epochParams is what EpochParams reports; nil reports the default epoch parameters.
+	epochParams *atypes.EpochParams
 
 	balanceAt          func(common.Address, int64) (uint256.Int, error)
 	codeAt             func(common.Address, int64) ([]byte, error)
@@ -253,6 +256,13 @@ func (b *testBackend) GenesisInitialHeight() int64 {
 
 func (b *testBackend) HighestFinalizedBlock() int64 {
 	return b.highestFinalizedBlock
+}
+
+func (b *testBackend) EpochParams() *atypes.EpochParams {
+	if b.epochParams == nil {
+		return atypes.DefaultEpochParams()
+	}
+	return b.epochParams
 }
 
 func (b *testBackend) PeerCount() int {

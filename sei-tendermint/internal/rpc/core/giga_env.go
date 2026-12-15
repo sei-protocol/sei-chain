@@ -195,6 +195,9 @@ func (env *GigaEnvironment) EvmPendingNonce(ctx context.Context, address common.
 // HighestFinalizedBlock returns the highest block this node holds a CommitQC for.
 func (env *GigaEnvironment) HighestFinalizedBlock() int64 { return env.Router.HighestFinalizedBlock() }
 
+// EpochParams returns the consensus parameters of the epoch this node is processing blocks in.
+func (env *GigaEnvironment) EpochParams() *atypes.EpochParams { return env.Router.EpochParams() }
+
 // PeerCount returns the number of remote nodes this node holds a Giga connection with.
 func (env *GigaEnvironment) PeerCount() int { return env.Router.PeerCount() }
 

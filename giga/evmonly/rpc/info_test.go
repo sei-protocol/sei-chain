@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -19,6 +22,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -68,46 +72,145 @@ func TestChainIdEndToEnd(t *testing.T) {
 	require.Equal(t, *big.NewInt(713700), big.Int(got))
 }
 
+// headBlockProducedAgo serves block head as produced age before now, and no block when age is None.
+func headBlockProducedAgo(head int64, age utils.Option[time.Duration]) func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	return func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		if req.Height == nil || int64(*req.Height) != head {
+			return nil, fmt.Errorf("read block %v, want head %d", req.Height, head)
+		}
+		producedAgo, ok := age.Get()
+		if !ok {
+			return nil, abevm.ErrPruned
+		}
+		return &abevm.EvmBlock{Height: atypes.RoadHeight(head), Time: time.Now().Add(-producedAgo)}, nil
+	}
+}
+
+// testEpochParams returns the default epoch parameters with viewTimeout and roadInterval.
+func testEpochParams(t *testing.T, viewTimeout, roadInterval time.Duration) *atypes.EpochParams {
+	t.Helper()
+	builder := atypes.DefaultEpochParams().ToBuilder()
+	builder.ViewTimeout = viewTimeout
+	builder.RoadInterval = roadInterval
+	params, err := builder.Build()
+	require.NoError(t, err)
+	return params
+}
+
 func TestSyncing(t *testing.T) {
+	const head = 100
+	// The default epoch parameters have a 1.5s view timeout and a 150ms road interval.
 	for _, tc := range []struct {
-		name    string
-		highest int64
-		want    any
+		name             string
+		params           *atypes.EpochParams
+		age              utils.Option[time.Duration]
+		highestFinalized int64
+		want             any
 	}{
-		{name: "finalized blocks the node holds are all indexed", highest: 100, want: false},
-		{name: "head ahead of the finalized blocks the node holds", highest: 90, want: false},
-		{name: "head trails by one block", highest: 101, want: &syncProgress{
-			StartingBlock: 40,
-			CurrentBlock:  100,
-			HighestBlock:  101,
-		}},
+		{name: "head produced just now", age: utils.Some(time.Duration(0)), highestFinalized: head, want: false},
+		{
+			name:             "recent head behind the finalized blocks the node holds",
+			age:              utils.Some(200 * time.Millisecond),
+			highestFinalized: head + 2,
+			want:             false,
+		},
+		{name: "head two view timeouts old", age: utils.Some(3 * time.Second), highestFinalized: head, want: false},
+		{
+			name:             "head just over two view timeouts old",
+			age:              utils.Some(3*time.Second + time.Nanosecond),
+			highestFinalized: head,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head + 20},
+		},
+		{
+			name:             "node cut off from the chain's blocks",
+			age:              utils.Some(79 * time.Second),
+			highestFinalized: head,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head + 526},
+		},
+		{
+			name:             "node holds finality for blocks past the estimate",
+			age:              utils.Some(30 * time.Second),
+			highestFinalized: head + 500,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head + 500},
+		},
+		{
+			name:             "slower epoch keeps an older head current",
+			params:           testEpochParams(t, 10*time.Second, time.Second),
+			age:              utils.Some(20 * time.Second),
+			highestFinalized: head,
+			want:             false,
+		},
+		{
+			name:             "slower epoch estimates fewer blocks since a stale head",
+			params:           testEpochParams(t, 10*time.Second, time.Second),
+			age:              utils.Some(25 * time.Second),
+			highestFinalized: head,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head + 25},
+		},
+		{
+			name:             "no head block",
+			age:              utils.None[time.Duration](),
+			highestFinalized: 0,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head + 1},
+		},
+		{
+			name:             "no head block, with finality for later blocks",
+			age:              utils.None[time.Duration](),
+			highestFinalized: head + 7,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head + 7},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			api := &infoAPI{
-				backend: &testBackend{
-					blockNumber:           func() uint64 { return 100 },
-					highestFinalizedBlock: tc.highest,
-				},
-				startingBlock: 40,
-			}
+			synctest.Test(t, func(t *testing.T) {
+				api := &infoAPI{
+					backend: &testBackend{
+						blockNumber:           func() uint64 { return head },
+						block:                 headBlockProducedAgo(head, tc.age),
+						highestFinalizedBlock: tc.highestFinalized,
+						epochParams:           tc.params,
+					},
+					startingBlock: 40,
+				}
 
-			got, err := api.Syncing(t.Context())
+				got, err := api.Syncing(t.Context())
 
-			require.NoError(t, err)
-			require.Equal(t, tc.want, got)
+				require.NoError(t, err)
+				require.Equal(t, tc.want, got)
+			})
 		})
 	}
 }
 
+func TestSyncingFailsWhenTheHeadBlockCannotBeRead(t *testing.T) {
+	errRead := errors.New("block store unavailable")
+	api := &infoAPI{backend: &testBackend{
+		blockNumber: func() uint64 { return 100 },
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return nil, errRead
+		},
+	}}
+
+	_, err := api.Syncing(t.Context())
+
+	require.ErrorIs(t, err, errRead)
+}
+
 func TestSyncingEndToEnd(t *testing.T) {
+	// Hour-long road intervals keep the estimate exact however long the request takes.
+	params := testEpochParams(t, 2*time.Hour, time.Hour)
 	for _, tc := range []struct {
-		highest int64
-		want    string
+		age  time.Duration
+		want string
 	}{
-		{highest: 100, want: `false`},
-		{highest: 101, want: `{"startingBlock":"0x64","currentBlock":"0x64","highestBlock":"0x65"}`},
+		{age: 0, want: `false`},
+		{age: 10*time.Hour + 30*time.Minute, want: `{"startingBlock":"0x64","currentBlock":"0x64","highestBlock":"0x6e"}`},
 	} {
-		backend := &testBackend{blockNumber: func() uint64 { return 100 }, highestFinalizedBlock: tc.highest}
+		backend := &testBackend{
+			blockNumber:           func() uint64 { return 100 },
+			block:                 headBlockProducedAgo(100, utils.Some(tc.age)),
+			highestFinalizedBlock: 100,
+			epochParams:           params,
+		}
 		handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 		require.NoError(t, err)
 		t.Cleanup(handler.Stop)
