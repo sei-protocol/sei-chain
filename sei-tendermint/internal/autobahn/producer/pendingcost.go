@@ -52,9 +52,11 @@ func (m *mempoolInner) pruneCommittedOrDiverged(c *candidateTx) uint256.Int {
 	// read with that nonce reflects it.
 	end := min(c.resp.CommittedNonce, r.next)
 	// A committed nonce below the snapshot means the transactions that were to use the nonces in
-	// between were pruned without using them, so in this lane the whole range fails on its nonces. The
-	// stored range does not tell this apart: a transaction pruned while CheckTx ran also leaves it
-	// starting above the committed nonce.
+	// between were pruned without using them. The range then executes only if another lane's block uses
+	// those nonces before its own blocks run, which this mempool does not see, so the whole range is
+	// pruned and stops counting even though it may still execute and spend the balance. The stored range
+	// does not tell divergence apart: a transaction pruned while CheckTx ran also leaves it starting
+	// above the committed nonce.
 	if c.resp.CommittedNonce < snapshot.first {
 		end = r.next
 	}
@@ -77,10 +79,11 @@ func (c *candidateTx) checkCoveredByBalance(prunedCost uint256.Int, replaced uti
 	// its range since. A transaction pruned before the snapshot is in the balance already, while one
 	// pruned since still counts, since it may have executed after the balance was read.
 	//
-	// prunedCost comes off it because none of it can be spent after the balance was read: a transaction
-	// below the committed nonce executed, or another used its nonce, so the balance reflects it, and a
-	// diverged range cannot execute in this lane. Without this, a sender whose pending txs commit could
-	// not queue new ones until pruning caught up, as both the debited balance and the cost would count.
+	// prunedCost comes off it. A transaction below the committed nonce executed, or another used its
+	// nonce, so the balance reflects it, and counting it again would refuse the sender's new transactions
+	// until pruning caught up. A diverged range is not in the balance, and spends from it only if
+	// another lane uses the nonces it waits on first; that case is accepted, as this mempool does not see
+	// other lanes.
 	var pending uint256.Int
 	if r, ok := c.pending.Get(); ok {
 		pending.Sub(&r.totalMaxCost, &prunedCost)

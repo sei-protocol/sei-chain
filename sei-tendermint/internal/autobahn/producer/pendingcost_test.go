@@ -320,21 +320,23 @@ func TestInsertTx_DoesNotCountATxBelowTheCommittedNonce(t *testing.T) {
 			tx.GasWanted, tx.GasPrice = 21_000, 1
 			return tx
 		}
-		first, next := spec(nonce), spec(nonce+1)
-		app.SetBalance(addr, 50_000)
+		first, second, third := spec(nonce), spec(nonce+1), spec(nonce+2)
+		app.SetBalance(addr, 70_000)
 
 		env.pauseExecution()
-		if err := env.insertWant(ctx, first, nil); err != nil {
-			return err
+		for _, tx := range []*txSpec{first, second} {
+			if err := env.insertWant(ctx, tx, nil); err != nil {
+				return err
+			}
 		}
 		// first executes in the state CheckTx reads, but the mempool has not pruned it yet.
 		app.SetNonce(addr, nonce+1)
-		app.SetBalance(addr, 50_000-21_000)
-		// The balance left covers next, but not next and first again.
-		if err := env.insertWant(ctx, next, nil); err != nil {
+		app.SetBalance(addr, 70_000-21_000)
+		// The balance left covers second and third, but not those and first again.
+		if err := env.insertWant(ctx, third, nil); err != nil {
 			return err
 		}
-		// first left the sender's pending range, so later inserts do not look it up again.
+		// Only first left the sender's pending range, and its cost left the range's total.
 		for m := range mp.inner.Lock() {
 			if r := m.pendingRanges[addr]; r.first != nonce+1 {
 				return fmt.Errorf("pending range starts at %d, want %d", r.first, nonce+1)
@@ -388,8 +390,8 @@ func TestInsertTx_DoesNotCountTxsWhoseNoncesWereUsedElsewhere(t *testing.T) {
 	}))
 }
 
-// Transactions left behind a nonce that was pruned unused fail on their nonces in this lane, so they
-// stop counting against their sender once it reuses that nonce, even if that transaction is refused.
+// Transactions left behind a nonce that was pruned unused stop counting against their sender once it
+// reuses that nonce, even if that transaction is refused.
 func TestInsertTx_DoesNotCountTxsStrandedByAnUnusedNonce(t *testing.T) {
 	rng := utils.TestRng()
 	app := newTestApp()
