@@ -218,29 +218,6 @@ func (api *txAPI) GetRawTransactionByHash(ctx context.Context, hash common.Hash)
 	return hexutil.Bytes(raw), nil
 }
 
-// GetVMError returns the EVM error hash's transaction failed with, or "" when it
-// succeeded. It returns an error when hash has no finalized receipt.
-func (api *txAPI) GetVMError(ctx context.Context, hash common.Hash) (string, error) {
-	stored, _, err := lookupFinalizedTx(ctx, api.backend, hash)
-	if err != nil {
-		return "", err
-	}
-	if stored == nil {
-		return "", rpcerr.ResourceNotFound(receiptdb.ErrNotFound)
-	}
-	return stored.VmError, nil
-}
-
-// GetTransactionErrorByHash returns the EVM error hash's transaction failed with,
-// or "" when it succeeded or has no finalized receipt.
-func (api *txAPI) GetTransactionErrorByHash(ctx context.Context, hash common.Hash) (string, error) {
-	stored, _, err := lookupFinalizedTx(ctx, api.backend, hash)
-	if err != nil || stored == nil {
-		return "", err
-	}
-	return stored.VmError, nil
-}
-
 // lookupFinalizedTx resolves hash's stored receipt and finalized block. It
 // returns a nil receipt with a nil error when hash is unknown or its block is
 // not yet finalized.

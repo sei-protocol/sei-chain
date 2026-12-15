@@ -2,7 +2,6 @@ package evmonly
 
 import (
 	"context"
-	"errors"
 	"math"
 	"math/big"
 	"testing"
@@ -10,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
@@ -24,7 +24,6 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 	recipient := common.Address{3}
 	contract := common.Address{4}
 	topic := common.Hash{5}
-	vmErr := errors.New("execution reverted")
 	ethReceipt := &ethtypes.Receipt{
 		Type:              ethtypes.DynamicFeeTxType,
 		Status:            ethtypes.ReceiptStatusFailed,
@@ -37,6 +36,7 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 			Index:   8,
 		}},
 		TxHash:            txHash,
+		BlockNumber:       big.NewInt(11),
 		ContractAddress:   contract,
 		GasUsed:           22_000,
 		EffectiveGasPrice: big.NewInt(9),
@@ -49,11 +49,12 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 			Sender:          sender,
 			To:              &recipient,
 			ContractAddress: contract,
-			Err:             vmErr,
+			Err:             vm.ErrExecutionReverted,
 		}},
 	}
 
-	records, err := receiptRecords(finalizeReceiptTestBlock(t, 11, result))
+	block := finalizeReceiptTestBlock(t, 11, result)
+	records, err := receiptRecords(block)
 
 	require.NoError(t, err)
 	require.Len(t, records, 1)
@@ -70,7 +71,8 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 	require.Equal(t, uint32(ethtypes.ReceiptStatusFailed), stored.Status)
 	require.Equal(t, sender.Hex(), stored.From)
 	require.Equal(t, recipient.Hex(), stored.To)
-	require.Equal(t, vmErr.Error(), stored.VmError)
+	require.Empty(t, stored.VmError)
+	require.Equal(t, stored, ArchivedReceipt(&archiveBlock(block).Txs[0]))
 	require.Equal(t, ethReceipt.Bloom[:], stored.LogsBloom)
 	require.Len(t, stored.Logs, 1)
 	require.Equal(t, recipient.Hex(), stored.Logs[0].Address)
@@ -168,8 +170,8 @@ func TestParallelReceiptRecordsMatchSerial(t *testing.T) {
 
 	require.Equal(t, serial, parallel)
 	require.Len(t, parallel, txs-rejected, "rejected attempts must store no receipts")
-	for _, record := range parallel {
-		require.NotEqual(t, core.ErrNonceTooHigh.Error(), record.Receipt.VmError)
+	for i, record := range parallel {
+		require.Equal(t, result.Txs[3*i].Hash, record.TxHash)
 	}
 }
 
@@ -222,7 +224,7 @@ func finalizeReceiptTestBlock(t *testing.T, number uint64, result *BlockResult) 
 	t.Helper()
 	input := OrderedBlock{Context: BlockContext{Number: number}}
 	for i, tx := range result.Txs {
-		input.Txs = append(input.Txs, abevm.TestEvmTx(ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: uint64(i)}), tx.Sender))
+		input.Txs = append(input.Txs, abevm.TestEvmTx(ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: uint64(i), To: tx.To}), tx.Sender))
 	}
 	block, err := finalizeBlock(input, result)
 	require.NoError(t, err)
