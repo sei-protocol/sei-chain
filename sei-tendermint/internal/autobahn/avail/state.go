@@ -326,9 +326,6 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 	}
 	lane := h.Lane()
 	n := h.Height()
-	if err := p.Msg().Block().Verify(); err != nil {
-		return fmt.Errorf("Block().Verify(): %w", err)
-	}
 	epoch, err := s.waitForEpoch(ctx, lane.Joined)
 	if err != nil {
 		return err

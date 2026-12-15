@@ -22,10 +22,12 @@ func NewLaneProposal(block *LaneBlock) *LaneProposal {
 // LaneBlock .
 func (m *LaneProposal) Block() *LaneBlock { return m.block }
 
-// Verify checks the block header against the committee of ep. It does not check the payload
-// against the header. LaneBlock.Verify checks the payload.
+// Verify checks the block header against the committee of ep and the payload against the header.
 func (m *LaneProposal) Verify(ep *Epoch) error {
-	return m.block.Header().Verify(ep.Committee())
+	if err := m.block.Header().Verify(ep.Committee()); err != nil {
+		return err
+	}
+	return m.block.Verify()
 }
 
 // LaneProposalConv is a protobuf converter for LaneProposal.
