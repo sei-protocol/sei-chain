@@ -206,6 +206,7 @@ func (env *testEnv) executor(app abevm.Application) *Executor {
 }
 
 func (env *testEnv) executorWithSigner(app abevm.Application, signer *abevm.Signer) *Executor {
+	held := utils.NewAtomicSend(false)
 	return New(&Config{
 		GenDoc:            env.genDoc,
 		App:               abevm.NewProxy(app),
@@ -213,6 +214,7 @@ func (env *testEnv) executorWithSigner(app abevm.Application, signer *abevm.Sign
 		BlockStore:        env.store,
 		Signer:            signer,
 		MaxBlocksInFlight: gigaconfig.DefaultConfig.Execution.MaxBlocksInFlight,
+		UpgradeHeld:       &held,
 	})
 }
 
@@ -409,12 +411,15 @@ func TestRunHoldsForUpgradeUntilShutdown(t *testing.T) {
 			state.finalizeErr = needed
 		}
 		executor := env.executor(app)
+		require.False(t, executor.cfg.UpgradeHeld.Load())
 		var held, stopped dto.Metric
+		heldSignal := false
 		repeated := captureStderr(t, func() {
 			err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 				s.Spawn(func() error { return executor.Run(ctx) })
 				synctest.Wait()
 				defer s.Cancel(nil)
+				heldSignal = executor.cfg.UpgradeHeld.Load()
 				if err := metrics.UpgradeHalted.Write(&held); err != nil {
 					return err
 				}
@@ -425,6 +430,8 @@ func TestRunHoldsForUpgradeUntilShutdown(t *testing.T) {
 			require.NoError(t, err)
 		})
 		require.Equal(t, needed.Error()+"\n", repeated)
+		require.True(t, heldSignal)
+		require.True(t, executor.cfg.UpgradeHeld.Load())
 		require.Equal(t, 1.0, held.GetGauge().GetValue())
 		require.NoError(t, metrics.UpgradeHalted.Write(&stopped))
 		require.Equal(t, 0.0, stopped.GetGauge().GetValue())

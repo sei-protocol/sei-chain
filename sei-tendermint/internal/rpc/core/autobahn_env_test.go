@@ -101,11 +101,14 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 	require.NoError(t, err)
 	var giga p2p.GigaRouter
 	if validator {
+		// No executor runs here, so execution never holds.
+		held := utils.NewAtomicSend(false)
 		router, err := p2p.NewGigaValidatorRouter(&p2p.GigaValidatorConfig{
 			EVMRPC:                 url.URL{Scheme: "ws", Host: "127.0.0.1:8546"},
 			GigaRouterCommonConfig: commonCfg,
 			ValidatorKey:           valKey,
 			ViewTimeout:            consensus.TestViewTimeout,
+			ExecutionHeld:          held.Subscribe(),
 
 			Producer: &producer.Config{},
 		}, nodeKey, dataState, signer)

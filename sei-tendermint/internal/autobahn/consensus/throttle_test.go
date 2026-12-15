@@ -114,3 +114,53 @@ func TestSpecLimiterGatesInitialInstance(t *testing.T) {
 		require.ErrorIs(t, runErr, wantErr)
 	})
 }
+
+func TestWaitWhileHeldWaitsUntilExecutionResumes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		registry, _ := epoch.GenRegistry(rng, 1)
+		spec := types.ConsensusSpec{Epoch: registry.MustEpoch(0)}
+		held := utils.NewAtomicSend(true)
+		calls := utils.NewAtomicSend(0)
+		limiter := WaitWhileHeld(held.Subscribe(), func(context.Context, types.ConsensusSpec) error {
+			calls.Store(calls.Load() + 1)
+			return nil
+		})
+		err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.Spawn(func() error { return limiter(ctx, spec) })
+			synctest.Wait()
+			if got := calls.Load(); got != 0 {
+				return fmt.Errorf("limiter ran %d times while execution was held", got)
+			}
+			held.Store(false)
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, 1, calls.Load())
+	})
+}
+
+func TestWaitWhileHeldReturnsOnCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		registry, _ := epoch.GenRegistry(rng, 1)
+		spec := types.ConsensusSpec{Epoch: registry.MustEpoch(0)}
+		held := utils.NewAtomicSend(true)
+		limiter := WaitWhileHeld(held.Subscribe(), func(context.Context, types.ConsensusSpec) error {
+			return errors.New("limiter ran while execution was held")
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		err := scope.Run(t.Context(), func(_ context.Context, s scope.Scope) error {
+			s.Spawn(func() error {
+				if err := limiter(ctx, spec); !errors.Is(err, context.Canceled) {
+					return fmt.Errorf("limiter(canceled) = %v, want context.Canceled", err)
+				}
+				return nil
+			})
+			synctest.Wait()
+			cancel()
+			return nil
+		})
+		require.NoError(t, err)
+	})
+}

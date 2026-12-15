@@ -52,6 +52,8 @@ type GigaValidatorConfig struct {
 	ValidatorKey atypes.SecretKey
 	EVMRPC       url.URL
 	ViewTimeout  consensus.ViewTimeoutFunc
+	// ExecutionHeld is set while execution holds for an upgrade; consensus does not advance then.
+	ExecutionHeld utils.AtomicRecv[bool]
 
 	Producer *producer.Config
 }

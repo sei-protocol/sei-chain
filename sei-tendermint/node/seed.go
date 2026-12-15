@@ -77,6 +77,8 @@ func makeSeedNode(
 		return nil, err
 	}
 
+	// A seed runs no execution, so nothing holds.
+	neverHeld := utils.NewAtomicSend(false)
 	router, peerCloser, _, err := createRouter(
 		ctx,
 		func() *types.NodeInfo { return &nodeInfo },
@@ -90,6 +92,7 @@ func makeSeedNode(
 		utils.None[*bootstrap.GigaStorageManager](),
 		gigaconfig.StateSyncConfig{},
 		stateSyncStart{},
+		neverHeld.Subscribe(),
 	)
 	closers = append(closers, peerCloser)
 	if err != nil {

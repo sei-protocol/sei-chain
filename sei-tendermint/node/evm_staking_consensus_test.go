@@ -142,15 +142,17 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	nodeInfo, err := makeNodeInfo(cfg, nodeKey, nil, genDoc, version.Consensus{Block: version.BlockProtocol}, false)
 	require.NoError(t, err)
 	memDB := func(*config.DBContext) (dbm.DB, error) { return dbm.NewMemDB(), nil }
+	upgradeHeld := utils.NewAtomicSend(false)
 	router, peerCloser, _, err := createRouter(
 		t.Context(), func() *types.NodeInfo { return &nodeInfo }, nodeKey, utils.Some(v.key), cfg,
 		utils.Some(proxy), utils.Some(signer), genDoc, memDB, utils.Some(manager), gigaconfig.StateSyncConfig{}, start,
+		upgradeHeld.Subscribe(),
 	)
 	require.NoError(t, err)
 	// As closeGigaStorage does: settle the commits in flight, then close storage.
 	t.Cleanup(func() { require.NoError(t, errors.Join(app.AwaitCommits(), manager.Close(), peerCloser())) })
 	giga := router.Giga().OrPanic("an Autobahn validator has a giga router")
-	executor := buildExecutor(proxy, signer, genDoc, manager, gigaconfig.DefaultConfig.Execution.MaxBlocksInFlight)
+	executor := buildExecutor(proxy, signer, genDoc, manager, gigaconfig.DefaultConfig.Execution.MaxBlocksInFlight, &upgradeHeld)
 	registry, err := app.EpochRegistry()
 	require.NoError(t, err)
 	first, err := registry.Epoch(0)

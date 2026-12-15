@@ -292,6 +292,7 @@ func buildGigaRouter(
 	genDoc *types.GenesisDoc,
 	blockStore *ablockstore.Store,
 	appHashBuilder builder.AppHashBuilder,
+	executionHeld utils.AtomicRecv[bool],
 	persistentPeers []p2p.NodeAddress,
 	start stateSyncStart,
 ) (p2p.GigaRouter, error) {
@@ -329,6 +330,7 @@ func buildGigaRouter(
 		}
 		valCfg.PersistentStateDir = stateDir
 		valCfg.AppHashBuilder = appHashBuilder
+		valCfg.ExecutionHeld = executionHeld
 		valCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 		valCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 		logger.Info("Autobahn: starting as validator", "validators", len(valCfg.ValidatorAddrs))
@@ -367,8 +369,9 @@ func buildGigaRouter(
 }
 
 // buildExecutor returns the Autobahn executor that runs the blocks in manager's
-// BlockStore on app, with up to maxBlocksInFlight blocks in flight at once.
-func buildExecutor(app *abevm.Proxy, signer *abevm.Signer, genDoc *types.GenesisDoc, manager *bootstrap.GigaStorageManager, maxBlocksInFlight int) *execution.Executor {
+// BlockStore on app, with up to maxBlocksInFlight blocks in flight at once. It
+// sets upgradeHeld once it holds for an upgrade.
+func buildExecutor(app *abevm.Proxy, signer *abevm.Signer, genDoc *types.GenesisDoc, manager *bootstrap.GigaStorageManager, maxBlocksInFlight int, upgradeHeld *utils.AtomicSend[bool]) *execution.Executor {
 	return execution.New(&execution.Config{
 		GenDoc:            genDoc,
 		App:               app,
@@ -376,6 +379,7 @@ func buildExecutor(app *abevm.Proxy, signer *abevm.Signer, genDoc *types.Genesis
 		AppHashBuilder:    manager.AppHashBuilder(),
 		BlockStore:        manager.BlockStore(),
 		MaxBlocksInFlight: maxBlocksInFlight,
+		UpgradeHeld:       upgradeHeld,
 	})
 }
 
@@ -605,6 +609,7 @@ func createRouter(
 	storageManager utils.Option[*bootstrap.GigaStorageManager],
 	stateSync gigaconfig.StateSyncConfig,
 	start stateSyncStart,
+	executionHeld utils.AtomicRecv[bool],
 ) (*p2p.Router, closer, utils.Option[*ablockstore.Store], error) {
 	closer := func() error { return nil }
 	noneDB := utils.None[*ablockstore.Store]()
@@ -673,7 +678,7 @@ func createRouter(
 		}
 		giga, err := buildGigaRouter(
 			ctx, cfg, nodeKey, validatorKey, proxyApp, signer.OrPanic("Autobahn requires a transaction signer"), genDoc,
-			manager.BlockStore(), manager.AppHashBuilder(),
+			manager.BlockStore(), manager.AppHashBuilder(), executionHeld,
 			options.PersistentPeers,
 			start,
 		)

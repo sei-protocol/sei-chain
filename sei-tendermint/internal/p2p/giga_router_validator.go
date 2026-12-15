@@ -39,7 +39,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key atypes.NodeSecretKey, 
 	}
 	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDFromPubKey(key.Public()), HostPort: self.HostPort}
 	consensusState, err := consensus.NewState(&consensus.Config{
-		SpecLimiter: consensus.NewRateSpecLimiter(),
+		SpecLimiter: consensus.WaitWhileHeld(cfg.ExecutionHeld, consensus.NewRateSpecLimiter()),
 		Key:         cfg.ValidatorKey,
 		ViewTimeout: cfg.ViewTimeout,
 

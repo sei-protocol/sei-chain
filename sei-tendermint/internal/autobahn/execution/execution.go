@@ -39,6 +39,8 @@ type Config struct {
 	// MaxBlocksInFlight is how many blocks Run may have in FinalizeBlock at once: one executing,
 	// and the rest being prepared. Values below 1 run blocks one at a time.
 	MaxBlocksInFlight int
+	// UpgradeHeld is set once Run holds for an upgrade this binary has no handler for.
+	UpgradeHeld *utils.AtomicSend[bool]
 }
 
 // Executor executes durable blocks on the app, one at a time in road order.
@@ -117,15 +119,17 @@ func (e *Executor) Run(ctx context.Context) error {
 	// The app's height, not the executed window's: a block in flight at a cancel finishes unpublished.
 	logger.Info("Execution stopped", "last_executed", e.cfg.App.LastBlockHeight())
 	if needed, ok := errors.AsType[*upgrade.NeededError](err); ok {
-		holdForUpgrade(ctx, needed)
+		e.holdForUpgrade(ctx, needed)
 		return nil
 	}
 	return err
 }
 
-// holdForUpgrade sets UpgradeHalted and repeats needed's log entry and halt
-// line every minute until ctx is canceled.
-func holdForUpgrade(ctx context.Context, needed *upgrade.NeededError) {
+// holdForUpgrade sets UpgradeHeld and UpgradeHalted, then repeats needed's log
+// entry and halt line every minute until ctx is canceled.
+func (e *Executor) holdForUpgrade(ctx context.Context, needed *upgrade.NeededError) {
+	// Left set at shutdown, so consensus does not resume before it stops.
+	e.cfg.UpgradeHeld.Store(true)
 	metrics.UpgradeHalted.Set(1)
 	defer metrics.UpgradeHalted.Set(0)
 

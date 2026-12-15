@@ -28,6 +28,19 @@ type ViewTimeoutFunc = func(ctx context.Context, spec types.ConsensusSpec, view 
 // It must return when ctx is canceled.
 type SpecLimiterFunc = func(ctx context.Context, spec types.ConsensusSpec) error
 
+// WaitWhileHeld returns a limiter that waits while held is set, then runs limiter.
+func WaitWhileHeld(held utils.AtomicRecv[bool], limiter SpecLimiterFunc) SpecLimiterFunc {
+	return func(ctx context.Context, spec types.ConsensusSpec) error {
+		if held.Load() {
+			logger.Info("Consensus paused while execution holds for an upgrade", "height", spec.Height())
+		}
+		if _, err := held.Wait(ctx, func(held bool) bool { return !held }); err != nil {
+			return err
+		}
+		return limiter(ctx, spec)
+	}
+}
+
 // NewRateSpecLimiter returns a consensus-instance limiter paced by each epoch's road interval.
 func NewRateSpecLimiter() SpecLimiterFunc {
 	// Limits the number of consensus instances/s this validator should participate in.

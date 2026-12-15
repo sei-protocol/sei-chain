@@ -100,7 +100,8 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				AppHashBuilder:     newPublishingAppHashBuilder(),
 			}
 			signer := newTestSigner(proxyApp.EvmChainID(), 0)
-			executor := newTestExecutor(&commonCfg, genDoc, blockStore, signer)
+			held := utils.NewAtomicSend(false)
+			executor := newTestExecutor(&commonCfg, genDoc, blockStore, signer, &held)
 			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
 			if err != nil {
 				return fmt.Errorf("BuildDataState[%v]: %w", i, err)
@@ -110,6 +111,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				GigaRouterCommonConfig: commonCfg,
 				ValidatorKey:           cfg.validatorKey,
 				ViewTimeout:            consensus.TestViewTimeout,
+				ExecutionHeld:          held.Subscribe(),
 
 				Producer: &producer.Config{},
 			}, cfg.nodeKey, dataState, signer)
@@ -309,6 +311,7 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		GigaRouterCommonConfig: commonCfg,
 		ValidatorKey:           validatorKeys[0],
 		ViewTimeout:            consensus.TestViewTimeout,
+		ExecutionHeld:          neverHeld(),
 
 		Producer: &producer.Config{},
 	}, nodeKeys[0], dataState, newTestSigner(1, 0))

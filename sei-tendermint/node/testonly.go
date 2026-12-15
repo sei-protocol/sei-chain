@@ -76,9 +76,11 @@ func BuildFullnodeRouterForTesting(
 	}
 	defer func() { retErr = errors.Join(retErr, manager.Close()) }()
 	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID())), 1024, giga.Execution.ParseWorkers)
+	// A fullnode router does not read it.
+	neverHeld := utils.NewAtomicSend(false)
 	_, err = buildGigaRouter(
 		ctx, conf, types.GenNodeKey(), utils.None[atypes.SecretKey](), abevm.NewProxy(app), signer, genDoc,
-		manager.BlockStore(), manager.AppHashBuilder(), nil, start,
+		manager.BlockStore(), manager.AppHashBuilder(), neverHeld.Subscribe(), nil, start,
 	)
 	if err != nil {
 		return none, 0, err

@@ -333,6 +333,8 @@ func makeNode(
 	if gigaEnabled {
 		gigaValidatorKey = utils.Some(atypes.SecretKeyFromED25519(filePrivval.Key.PrivKey))
 	}
+	// The executor sets it when it holds for an upgrade, and consensus stops advancing.
+	upgradeHeld := utils.NewAtomicSend(false)
 	router, peerCloser, _, err := createRouter(
 		ctx,
 		node.NodeInfo,
@@ -346,6 +348,7 @@ func makeNode(
 		gigaStorageManager,
 		opts.giga.StateSync,
 		gigaStart,
+		upgradeHeld.Subscribe(),
 	)
 	closers = append(closers, peerCloser)
 	if err != nil {
@@ -368,7 +371,7 @@ func makeNode(
 		if _, ok := node.giga.Get(); !ok {
 			return nil, errors.New("autobahn requires a router")
 		}
-		node.executor = utils.Some(buildExecutor(evmApp.OrPanic("Autobahn router requires an EVM application"), evmSigner.OrPanic("Autobahn requires a transaction signer"), genDoc, manager, opts.giga.Execution.MaxBlocksInFlight))
+		node.executor = utils.Some(buildExecutor(evmApp.OrPanic("Autobahn router requires an EVM application"), evmSigner.OrPanic("Autobahn requires a transaction signer"), genDoc, manager, opts.giga.Execution.MaxBlocksInFlight, &upgradeHeld))
 		node.gigaRPCEnv = utils.Some(&rpccore.GigaEnvironment{
 			Proxy:   evmApp.OrPanic("Autobahn RPC requires an EVM application"),
 			Router:  node.giga.OrPanic("Autobahn RPC requires a router").Common(),

@@ -164,7 +164,8 @@ func newAppHashTestRouter(
 		validatorAddrs: testValidatorAddrs(state),
 		signer:         signer,
 	}
-	return app, hashBuilder, state, router, newTestExecutor(cfg, genDoc, db, signer)
+	held := utils.NewAtomicSend(false)
+	return app, hashBuilder, state, router, newTestExecutor(cfg, genDoc, db, signer, &held)
 }
 
 // testGenesisEpochs returns a registry whose genesis epochs start at genDoc's initial height with

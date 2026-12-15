@@ -165,6 +165,7 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 			GigaRouterCommonConfig: commonCfg,
 			ValidatorKey:           valKey,
 			ViewTimeout:            consensus.TestViewTimeout,
+			ExecutionHeld:          neverHeld(),
 
 			Producer: &producer.Config{},
 		}, nodeKey, dataState, signer)

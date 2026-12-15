@@ -28,8 +28,9 @@ func testGigaValidatorConfig(t testing.TB, rng utils.Rng) (*GigaValidatorConfig,
 	cfg := &GigaValidatorConfig{
 		GigaRouterCommonConfig: testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng)))),
 		ValidatorKey:           validator, EVMRPC: testEVMRPCURL(),
-		ViewTimeout: consensus.TestViewTimeout,
-		Producer:    &producer.Config{},
+		ViewTimeout:   consensus.TestViewTimeout,
+		ExecutionHeld: neverHeld(),
+		Producer:      &producer.Config{},
 	}
 	cfg.ValidatorAddrs = map[atypes.PublicKey]atypes.ValidatorAddr{validator.Public(): {NodeKey: key.Public(), HostPort: tcp.HostPort{Hostname: "validator.example.com", Port: 26656}}}
 	return cfg, key

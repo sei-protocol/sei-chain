@@ -253,8 +253,8 @@ func TestInitChainThenFinalize(t *testing.T) {
 }
 
 // newTestExecutor returns an executor of cfg's app over the blocks store makes
-// durable.
-func newTestExecutor(cfg *GigaRouterCommonConfig, genDoc *tmtypes.GenesisDoc, store *blockstore.Store, signer *abevm.Signer) *execution.Executor {
+// durable, which sets held once it holds for an upgrade.
+func newTestExecutor(cfg *GigaRouterCommonConfig, genDoc *tmtypes.GenesisDoc, store *blockstore.Store, signer *abevm.Signer, held *utils.AtomicSend[bool]) *execution.Executor {
 	return execution.New(&execution.Config{
 		GenDoc:            genDoc,
 		App:               cfg.App,
@@ -262,7 +262,14 @@ func newTestExecutor(cfg *GigaRouterCommonConfig, genDoc *tmtypes.GenesisDoc, st
 		BlockStore:        store,
 		Signer:            signer,
 		MaxBlocksInFlight: gigaconfig.DefaultConfig.Execution.MaxBlocksInFlight,
+		UpgradeHeld:       held,
 	})
+}
+
+// neverHeld returns an execution hold signal that is never set.
+func neverHeld() utils.AtomicRecv[bool] {
+	held := utils.NewAtomicSend(false)
+	return held.Subscribe()
 }
 
 func testGigaConsensusParams() *tmtypes.ConsensusParams {
