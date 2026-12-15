@@ -229,6 +229,37 @@ func TestReceiptByHashFindsOnlyCommittedTransactions(t *testing.T) {
 	requireReceipt(t, testBlock(3), 0, got)
 }
 
+func TestBlockReceipts(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	w := testWriter(t, cfg)
+	b := testBatch(t, 1, 3)
+	empty := testBlock(4)
+	empty.Txs, empty.GasUsed = nil, 0
+	require.NoError(t, b.add(&empty))
+	require.NoError(t, w.write(t.Context(), b, time.Now()))
+	r := testReader(t, cfg, 3)
+
+	for n := uint64(1); n <= 3; n++ {
+		block := testBlock(n)
+		got, err := r.BlockReceipts(t.Context(), n)
+		require.NoError(t, err, "block %d", n)
+		require.Len(t, got, len(block.Txs))
+		for i := range block.Txs {
+			requireReceipt(t, block, uint(i), got[i]) //nolint:gosec // two transactions
+		}
+	}
+	_, err := r.BlockReceipts(t.Context(), 4)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block above the newest commit")
+
+	r.SetHead(4)
+	got, err := r.BlockReceipts(t.Context(), 4)
+	require.NoError(t, err)
+	require.Empty(t, got, "a block that executed no transactions")
+	_, err = r.BlockReceipts(t.Context(), 5)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block the archive does not hold")
+}
+
 // requireBlock requires that got is block.
 func requireBlock(t *testing.T, block archive.ExecutedBlock, got *archive.Block) {
 	t.Helper()

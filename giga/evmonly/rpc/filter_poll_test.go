@@ -18,6 +18,8 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -113,7 +115,7 @@ func TestNewFilterPollStart(t *testing.T) {
 			}
 			id, err := fx.api.NewFilter(t.Context(), tc.crit)
 			if tc.wantPruned {
-				require.ErrorIs(t, err, errLogRangePruned)
+				require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 				return
 			}
 			if tc.wantInvalid {
@@ -228,7 +230,7 @@ func TestGetFilterChangesReportsPrunedBlocksOnce(t *testing.T) {
 	require.NoError(t, fx.store.PruneHistory(7))
 
 	_, err = fx.api.GetFilterChanges(t.Context(), id)
-	require.ErrorIs(t, err, errLogRangePruned)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 	require.ErrorContains(t, err, "blocks 5 to 6")
 	got, err := fx.api.GetFilterChanges(t.Context(), id)
 	require.NoError(t, err)

@@ -336,7 +336,7 @@ func (b *replayBackend) GetReceipt(ctx context.Context, txHash common.Hash) (*ev
 	return b.receipts.GetReceipt(receiptContext(ctx), txHash)
 }
 
-func (b *replayBackend) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+func (b *replayBackend) GetBlockReceipts(_ context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 	return b.receipts.GetBlockReceipts(blockNumber)
 }
 
@@ -344,9 +344,15 @@ func (b *replayBackend) GetBlockStats(ctx context.Context, blockNumber uint64) (
 	return b.receipts.GetBlockStats(receiptContext(ctx), blockNumber)
 }
 
-func (b *replayBackend) LatestReceiptVersion() int64 { return b.receipts.LatestVersion() }
+func (b *replayBackend) TransactionByHash(ctx context.Context, hash common.Hash) (utils.Option[*receipttypes.Transaction], error) {
+	return storedTransaction(ctx, b, hash)
+}
 
-func (b *replayBackend) EarliestReceiptVersion() int64 { return b.receipts.EarliestVersion() }
+func (b *replayBackend) TransactionReceipt(ctx context.Context, hash common.Hash) (utils.Option[*receipttypes.Receipt], error) {
+	return storedTransactionReceipt(ctx, b, hash)
+}
+
+func (b *replayBackend) LatestReceiptVersion() int64 { return b.receipts.LatestVersion() }
 
 func (b *replayBackend) ReceiptHead() utils.AtomicRecv[int64] { return b.receipts.Head() }
 
@@ -358,6 +364,11 @@ func (b *replayBackend) FilterLogs(
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
 	return b.receipts.FilterLogs(receiptContext(ctx), fromBlock, toBlock, crit, budget)
+}
+
+// EarliestBlock answers the receipt store's floor: a replay serves fixture blocks only, so it has no archive.
+func (b *replayBackend) EarliestBlock(context.Context) uint64 {
+	return utils.Clamp[uint64](b.receipts.EarliestVersion())
 }
 
 // stateAt opens the replayed EVM state after the block at height.

@@ -10,7 +10,6 @@ import (
 	gmath "github.com/ethereum/go-ethereum/common/math"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
@@ -206,7 +205,7 @@ func (api *infoAPI) resolveEndHeight(ctx context.Context, lastBlock ethrpc.Block
 		}
 		return current, nil
 	case earliestBlock:
-		return earliestRetainedHeight(api.backend), nil
+		return earliestHeight(ctx, api.backend), nil
 	}
 	if int64(lastBlock) > current {
 		return 0, rpcerr.InvalidParams(fmt.Errorf("requested last block %d is not yet available; latest is %d", lastBlock, current))
@@ -223,7 +222,7 @@ func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int
 	// nothing follows the hole.
 	var lastGoodResult *FeeHistoryResult
 	start := end - blockCount + 1
-	first := earliestRetainedHeight(api.backend)
+	first := earliestHeight(ctx, api.backend)
 	for height := start; height <= end; height++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -323,28 +322,19 @@ func (api *infoAPI) recomputeBlockStats(ctx context.Context, height int64, rewar
 	if err != nil {
 		return receipttypes.BlockStats{}, err
 	}
-	records, err := storedBlockReceiptRecords(api.backend, utils.Clamp[uint64](height))
+	found, err := api.backend.GetBlockReceipts(ctx, utils.Clamp[uint64](height))
 	if err != nil {
-		return receipttypes.BlockStats{}, err
+		return receipttypes.BlockStats{}, fmt.Errorf("read receipts for block %d: %w", height, err)
 	}
+	records := found.Or(nil)
 	for i := range records {
 		if price := records[i].Receipt.EffectiveGasPrice; price != 0 {
-			records[i].Reward = evmonly.PriorityFee(new(big.Int).SetUint64(price), baseFee)
+			records[i].Reward = receiptmetrics.PriorityFee(new(big.Int).SetUint64(price), baseFee)
 		}
 	}
 	stats := receiptmetrics.ComputeBlockStats(records, rewardPercentiles)
 	stats.BaseFee = baseFee
 	return stats, nil
-}
-
-// storedBlockReceiptRecords answers height's receipts from the store's one-block read. A block the
-// store does not retain has no records.
-func storedBlockReceiptRecords(backend Backend, height uint64) ([]receipttypes.ReceiptRecord, error) {
-	found, err := backend.GetBlockReceipts(height)
-	if err != nil {
-		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
-	}
-	return found.Or(nil), nil
 }
 
 // rewardRow formats stats into the reward row eth_feeHistory returns for rewardPercentiles. stats

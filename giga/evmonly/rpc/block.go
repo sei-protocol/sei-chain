@@ -22,7 +22,6 @@ import (
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 var errZeroOrNegativeHeight = errors.New("height must be greater than zero")
@@ -42,8 +41,9 @@ func (e *prunedBlockError) Error() string {
 
 func (e *prunedBlockError) Unwrap() error { return e.error }
 
-// translateBlockError returns the RPC error for a backend block lookup failure.
-func translateBlockError(err error, height utils.Option[int64]) error {
+// TranslateBlockError returns the error a block lookup failed with as the RPC reports it: one naming the pruned
+// height when err is abevm.ErrPruned, and err itself otherwise. The height err carries takes precedence over height.
+func TranslateBlockError(err error, height utils.Option[int64]) error {
 	if !errors.Is(err, abevm.ErrPruned) {
 		return err
 	}
@@ -162,7 +162,7 @@ func transactionCount(block *abevm.EvmBlock) *hexutil.Uint {
 func resolveBlockByHash(ctx context.Context, backend Backend, hash common.Hash) (*abevm.EvmBlock, error) {
 	found, err := backend.BlockByHash(ctx, hash)
 	if err != nil {
-		return nil, translateBlockError(err, utils.None[int64]())
+		return nil, TranslateBlockError(err, utils.None[int64]())
 	}
 	block, ok := found.Get()
 	if !ok {
@@ -172,8 +172,8 @@ func resolveBlockByHash(ctx context.Context, backend Backend, hash common.Hash) 
 }
 
 // resolveBlockByNumber returns the block number names, with earliest and 0x0 naming the earliest
-// block the receipt store retains. It returns a nil block for a future height, and abevm.ErrPruned
-// for a pruned height.
+// block served. It returns a nil block for a future height, and abevm.ErrPruned for a height
+// neither this node nor the archive holds.
 func (api *blockAPI) resolveBlockByNumber(ctx context.Context, number ethrpc.BlockNumber) (*abevm.EvmBlock, error) {
 	kind, err := classifyBlockNumber(number)
 	if err != nil {
@@ -186,7 +186,7 @@ func (api *blockAPI) resolveBlockByNumber(ctx context.Context, number ethrpc.Blo
 		}
 		return fetchBlock(ctx, api.backend, utils.None[int64]())
 	case earliestBlock:
-		return fetchBlock(ctx, api.backend, utils.Some(earliestRetainedHeight(api.backend)))
+		return fetchBlock(ctx, api.backend, utils.Some(earliestHeight(ctx, api.backend)))
 	}
 	return fetchBlock(ctx, api.backend, utils.Some(number.Int64()))
 }
@@ -314,8 +314,8 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 }
 
 // rpcTransaction renders the transaction at index in block as a full
-// eth_getBlockBy* transaction entry, taking its sender from the stored receipt
-// when the signature does not resolve one.
+// eth_getBlockBy* transaction entry, taking its sender from the chain's record
+// of the transaction when the signature does not resolve one.
 func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, index int, blockUnix uint64, baseFee *big.Int, chainConfig *params.ChainConfig) (*export.RPCTransaction, error) {
 	number, ok := utils.SafeCast[int64](block.Height)
 	if !ok {
@@ -325,14 +325,16 @@ func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, 
 	if err != nil {
 		return nil, err
 	}
-	stored, err := receiptFor(ctx, api.backend, ethtx.Hash())
-	if err != nil {
-		return nil, fmt.Errorf("read transaction receipt at block %d index %d: %w", number, index, err)
-	}
-	blockHash := block.Hash
-	result := export.NewRPCTransaction(ethtx, blockHash, uint64(number), blockUnix, uint64(index), baseFee, chainConfig) //nolint:gosec // G115: number is a validated block height.
-	if stored != nil {
-		replaceFrom(result, stored)
+	result := export.NewRPCTransaction(ethtx, block.Hash, uint64(number), blockUnix, uint64(index), baseFee, chainConfig) //nolint:gosec // G115: number is a validated block height.
+	if result.From == (common.Address{}) {
+		// The signature did not resolve a sender, an edge case for some legacy transaction shapes.
+		found, err := transactionByHash(ctx, api.backend, ethtx.Hash())
+		if err != nil {
+			return nil, fmt.Errorf("read the sender of the transaction at block %d index %d: %w", number, index, err)
+		}
+		if tx, ok := found.Get(); ok {
+			result.From = tx.Sender
+		}
 	}
 	return result, nil
 }
@@ -371,21 +373,8 @@ func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64
 	}
 }
 
-// receiptFor returns hash's stored receipt, or nil with a nil error when no
-// receipt is stored for it.
-func receiptFor(ctx context.Context, backend Backend, hash common.Hash) (*evmtypes.Receipt, error) {
-	stored, err := backend.GetReceipt(ctx, hash)
-	if errors.Is(err, receiptdb.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return stored, nil
-}
-
 // blockTotals returns block's gas total and the union of its receipts' logs blooms, taking the gas
-// total from the block's stored stats when it has them. Both are zero when the store does not cover block.
+// total from the block's stats when they are recorded. Both are zero when block's receipts are not held.
 func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (uint64, ethtypes.Bloom, error) {
 	// The totals cover this lane's block; superblocks merging lanes would need
 	// combined totals instead.
@@ -393,7 +382,7 @@ func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (u
 	if !ok {
 		return 0, ethtypes.Bloom{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
 	}
-	if height > backend.LatestReceiptVersion() || height < backend.EarliestReceiptVersion() {
+	if height > backend.LatestReceiptVersion() {
 		return 0, ethtypes.Bloom{}, nil
 	}
 	stats, err := backend.GetBlockStats(ctx, uint64(height)) //nolint:gosec // G115: height is positive here.
@@ -401,15 +390,15 @@ func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (u
 	switch {
 	case statsRecorded, errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
 	case errors.Is(err, receiptdb.ErrNotFound):
-		// Pruned between the version check and the read.
 		return 0, ethtypes.Bloom{}, nil
 	default:
 		return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", height, err)
 	}
-	records, err := storedBlockReceiptRecords(backend, uint64(block.Height))
+	found, err := backend.GetBlockReceipts(ctx, uint64(block.Height))
 	if err != nil {
-		return 0, ethtypes.Bloom{}, err
+		return 0, ethtypes.Bloom{}, fmt.Errorf("read receipts for block %d: %w", block.Height, err)
 	}
+	records := found.Or(nil)
 	gasUsed := stats.TotalGasUsed
 	if !statsRecorded {
 		gasUsed = receiptmetrics.ComputeBlockStats(records, nil).TotalGasUsed
@@ -438,7 +427,7 @@ func loadBackendBlock(ctx context.Context, backend Backend, height utils.Option[
 		if errors.Is(err, abevm.ErrPruned) && !height.IsPresent() {
 			height = utils.Some(backend.EvmBlockNumber().Load())
 		}
-		return nil, translateBlockError(err, height)
+		return nil, TranslateBlockError(err, height)
 	}
 	block, ok := found.Get()
 	if !ok {

@@ -23,11 +23,18 @@ import (
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
-// floorReceiptStore overrides EarliestVersion on an otherwise real store,
-// answering successive calls from floors and repeating the last one.
+// floorReceiptStore is a real store whose retention floor reads as floors in turn, repeating the
+// last, and which holds no block below the floor it reports next, as a store pruned to it does.
 type floorReceiptStore struct {
 	receiptdb.GigaReceiptStore
 	floors []int64
+}
+
+func (s *floorReceiptStore) GetBlockReceipts(height uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+	if utils.Clamp[int64](height) < s.floors[0] {
+		return utils.None[[]receipttypes.ReceiptRecord](), nil
+	}
+	return s.GigaReceiptStore.GetBlockReceipts(height)
 }
 
 func (s *floorReceiptStore) EarliestVersion() int64 {
@@ -51,6 +58,7 @@ func TestGetBlockReceipts(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
 	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
 	emptyBlock := &abevm.EvmBlock{Hash: blockHash, Height: 4, Time: time.Unix(1_700_000_000, 0)}
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(4), []receipttypes.ReceiptRecord{}))
 
 	unindexedBlock := &abevm.EvmBlock{Hash: blockHash, Height: 10, Time: time.Unix(1_700_000_000, 0)}
 

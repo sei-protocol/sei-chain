@@ -45,10 +45,25 @@ LIMIT 1`
 // transactionByHashQuery returns the transaction txByHashFilter selects.
 const transactionByHashQuery = `SELECT block_number, transaction_index, sender, transaction_payload` + txByHashFilter
 
+// receiptSelect selects the columns receiptColumns decodes: a transaction with its receipt.
+const receiptSelect = `SELECT block_number, transaction_index, transaction_hash, sender, transaction_type,
+    transaction_payload, receipt_status, cumulative_gas_used, gas_used, effective_gas_price, has_contract_address,
+    contract_address`
+
 // receiptByHashQuery returns the transaction txByHashFilter selects with its receipt.
-const receiptByHashQuery = `SELECT block_number, transaction_index, sender, transaction_type, transaction_payload,
-    receipt_status, cumulative_gas_used, gas_used, effective_gas_price, has_contract_address, contract_address` +
-	txByHashFilter
+const receiptByHashQuery = receiptSelect + txByHashFilter
+
+// blockReceiptsQuery returns the transactions of block {number} with their receipts, in the block's order.
+const blockReceiptsQuery = receiptSelect + `
+FROM ` + tableTxs + `
+WHERE block_number = {number:UInt64}
+ORDER BY transaction_index`
+
+// blockLogsQuery returns the logs of block {number} in the block's order.
+const blockLogsQuery = `SELECT transaction_index, log_index, address, topics, data
+FROM ` + tableLogs + `
+WHERE block_number = {number:UInt64}
+ORDER BY transaction_index, log_index`
 
 // transactionLogsQuery returns the logs of transaction {index} of block {number} in the block's order.
 const transactionLogsQuery = `SELECT log_index, address, topics, data
@@ -293,51 +308,20 @@ func (r *Reader) txByHashParameters(hash common.Hash) []proto.Parameter {
 // logs and bloom.
 func (r *Reader) findReceipt(ctx context.Context, hash common.Hash) (*archive.Tx, error) {
 	var (
-		number, cumGas, gasUsed     proto.ColUInt64
-		index                       proto.ColUInt32
-		sender, contract            = fixedString(20), fixedString(20)
-		txType, status, hasContract proto.ColUInt8
-		payload                     proto.ColStr
-		price                       proto.ColUInt256
-		tx                          *archive.Tx
-		raw                         []byte
+		rows = newReceiptColumns()
+		tx   *archive.Tx
 	)
 	err := r.client.Do(ctx, ch.Query{
 		Body:       receiptByHashQuery,
 		Parameters: r.txByHashParameters(hash),
-		Result: proto.Results{
-			{Name: "block_number", Data: &number},
-			{Name: "transaction_index", Data: &index},
-			{Name: "sender", Data: sender},
-			{Name: "transaction_type", Data: &txType},
-			{Name: "transaction_payload", Data: &payload},
-			{Name: "receipt_status", Data: &status},
-			{Name: "cumulative_gas_used", Data: &cumGas},
-			{Name: "gas_used", Data: &gasUsed},
-			{Name: "effective_gas_price", Data: &price},
-			{Name: "has_contract_address", Data: &hasContract},
-			{Name: "contract_address", Data: contract},
-		},
+		Result:     rows.results(),
 		OnResult: func(context.Context, proto.Block) error {
-			if tx == nil && number.Rows() > 0 {
-				receipt := &ethtypes.Receipt{
-					Type:              txType[0],
-					Status:            uint64(status[0]),
-					CumulativeGasUsed: cumGas[0],
-					TxHash:            hash,
-					GasUsed:           gasUsed[0],
-					EffectiveGasPrice: bigFromU256(price[0]),
-					BlockNumber:       new(big.Int).SetUint64(number[0]),
-					TransactionIndex:  uint(index[0]),
-				}
-				if hasContract[0] != 0 {
-					receipt.ContractAddress = common.BytesToAddress(contract.Row(0))
-				}
-				tx = &archive.Tx{Sender: common.BytesToAddress(sender.Row(0)), Receipt: receipt}
-				// The column reuses its buffer for the next block of rows.
-				raw = append([]byte(nil), payload.RowBytes(0)...)
+			if tx != nil || rows.number.Rows() == 0 {
+				return nil
 			}
-			return nil
+			var err error
+			tx, err = rows.tx(0)
+			return err
 		},
 	})
 	if err != nil {
@@ -346,11 +330,169 @@ func (r *Reader) findReceipt(ctx context.Context, hash common.Hash) (*archive.Tx
 	if tx == nil {
 		return nil, archive.ErrNotFound
 	}
-	tx.Tx = new(ethtypes.Transaction)
-	if err := tx.Tx.UnmarshalBinary(raw); err != nil {
-		return nil, fmt.Errorf("decode archived transaction %d of block %d: %w", tx.Receipt.TransactionIndex, tx.Receipt.BlockNumber, err)
-	}
 	return tx, nil
+}
+
+// BlockReceipts returns the committed transactions of block number with their receipts, in the block's order, or
+// archive.ErrNotFound when there is no such block. It gives up after lookupTimeout.
+func (r *Reader) BlockReceipts(ctx context.Context, number uint64) ([]*archive.Tx, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	block, txCount, err := r.findCommittedBlock(ctx, blockByNumberQuery, map[string]any{"number": number})
+	if err != nil {
+		return nil, err
+	}
+	txs, err := r.readBlockReceipts(ctx, number)
+	if err != nil {
+		return nil, err
+	}
+	if len(txs) != int(txCount) {
+		return nil, fmt.Errorf("archived block %d lists %d transactions but holds %d", number, txCount, len(txs))
+	}
+	for _, tx := range txs {
+		tx.Receipt.BlockHash = block.Hash
+	}
+	if err := r.readBlockLogs(ctx, number, txs); err != nil {
+		return nil, err
+	}
+	for _, tx := range txs {
+		tx.Receipt.Bloom = ethtypes.CreateBloom(tx.Receipt)
+	}
+	return txs, nil
+}
+
+// readBlockReceipts returns the transactions of block number, which the archive has committed, with their receipts
+// without logs, block hash and bloom, in the block's order.
+func (r *Reader) readBlockReceipts(ctx context.Context, number uint64) ([]*archive.Tx, error) {
+	var (
+		rows = newReceiptColumns()
+		txs  []*archive.Tx
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:       blockReceiptsQuery,
+		Parameters: ch.Parameters(map[string]any{"number": number}),
+		Result:     rows.results(),
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range rows.number.Rows() {
+				tx, err := rows.tx(i)
+				if err != nil {
+					return err
+				}
+				txs = append(txs, tx)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the receipts of archived block %d: %w", number, err)
+	}
+	return txs, nil
+}
+
+// readBlockLogs sets the logs of each of txs, the transactions of block number in the block's order, which the
+// archive has committed.
+func (r *Reader) readBlockLogs(ctx context.Context, number uint64, txs []*archive.Tx) error {
+	var (
+		txIndex, logIndex proto.ColUInt32
+		address           = fixedString(20)
+		topics            = proto.NewArray[[32]byte](new(proto.ColFixedStr32))
+		data              proto.ColStr
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:       blockLogsQuery,
+		Parameters: ch.Parameters(map[string]any{"number": number}),
+		Result: proto.Results{
+			{Name: "transaction_index", Data: &txIndex},
+			{Name: "log_index", Data: &logIndex},
+			{Name: "address", Data: address},
+			{Name: "topics", Data: topics},
+			{Name: "data", Data: &data},
+		},
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range txIndex.Rows() {
+				if int(txIndex[i]) >= len(txs) {
+					return fmt.Errorf("log %d names transaction %d of a block of %d transactions", logIndex[i], txIndex[i], len(txs))
+				}
+				receipt := txs[txIndex[i]].Receipt
+				var logTopics []common.Hash
+				for _, topic := range topics.Row(i) {
+					logTopics = append(logTopics, topic)
+				}
+				receipt.Logs = append(receipt.Logs, &ethtypes.Log{
+					Address: common.BytesToAddress(address.Row(i)),
+					Topics:  logTopics,
+					// The column reuses its buffer for the next block of rows.
+					Data:        append([]byte(nil), data.RowBytes(i)...),
+					BlockNumber: number,
+					BlockHash:   receipt.BlockHash,
+					TxHash:      receipt.TxHash,
+					TxIndex:     receipt.TransactionIndex,
+					Index:       uint(logIndex[i]),
+				})
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("read the logs of archived block %d: %w", number, err)
+	}
+	return nil
+}
+
+// receiptColumns holds the rows a query selecting receiptSelect returns.
+type receiptColumns struct {
+	number, cumGas, gasUsed     proto.ColUInt64
+	index                       proto.ColUInt32
+	hash, sender, contract      *proto.ColFixedStr
+	txType, status, hasContract proto.ColUInt8
+	payload                     proto.ColStr
+	price                       proto.ColUInt256
+}
+
+// newReceiptColumns returns empty receiptColumns.
+func newReceiptColumns() *receiptColumns {
+	return &receiptColumns{hash: fixedString(32), sender: fixedString(20), contract: fixedString(20)}
+}
+
+// results returns the query results that fill c.
+func (c *receiptColumns) results() proto.Results {
+	return proto.Results{
+		{Name: "block_number", Data: &c.number},
+		{Name: "transaction_index", Data: &c.index},
+		{Name: "transaction_hash", Data: c.hash},
+		{Name: "sender", Data: c.sender},
+		{Name: "transaction_type", Data: &c.txType},
+		{Name: "transaction_payload", Data: &c.payload},
+		{Name: "receipt_status", Data: &c.status},
+		{Name: "cumulative_gas_used", Data: &c.cumGas},
+		{Name: "gas_used", Data: &c.gasUsed},
+		{Name: "effective_gas_price", Data: &c.price},
+		{Name: "has_contract_address", Data: &c.hasContract},
+		{Name: "contract_address", Data: c.contract},
+	}
+}
+
+// tx returns row i as a transaction with its receipt, without the receipt's logs, block hash and bloom.
+func (c *receiptColumns) tx(i int) (*archive.Tx, error) {
+	receipt := &ethtypes.Receipt{
+		Type:              c.txType[i],
+		Status:            uint64(c.status[i]),
+		CumulativeGasUsed: c.cumGas[i],
+		TxHash:            common.BytesToHash(c.hash.Row(i)),
+		GasUsed:           c.gasUsed[i],
+		EffectiveGasPrice: bigFromU256(c.price[i]),
+		BlockNumber:       new(big.Int).SetUint64(c.number[i]),
+		TransactionIndex:  uint(c.index[i]),
+	}
+	if c.hasContract[i] != 0 {
+		receipt.ContractAddress = common.BytesToAddress(c.contract.Row(i))
+	}
+	// Decoding copies the payload out of the column, which reuses its buffer for the next block of rows.
+	tx := new(ethtypes.Transaction)
+	if err := tx.UnmarshalBinary(c.payload.RowBytes(i)); err != nil {
+		return nil, fmt.Errorf("decode archived transaction %d of block %d: %w", c.index[i], c.number[i], err)
+	}
+	return &archive.Tx{Tx: tx, Sender: common.BytesToAddress(c.sender.Row(i)), Receipt: receipt}, nil
 }
 
 // readTransactionLogs returns the logs of receipt's transaction, which the archive has committed, in the block's

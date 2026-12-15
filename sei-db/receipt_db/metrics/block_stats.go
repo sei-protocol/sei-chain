@@ -13,6 +13,19 @@ import (
 // explorer/dashboard views ([25,50,75]).
 var DefaultRewardPercentiles = []float64{0, 10, 20, 25, 30, 50, 75, 90, 100}
 
+// PriorityFee returns effectiveGasPrice less baseFee, a nil baseFee counting as zero, or nil when
+// effectiveGasPrice is below baseFee. It is the reward a receipt records for its transaction.
+func PriorityFee(effectiveGasPrice, baseFee *big.Int) *big.Int {
+	fee := new(big.Int).Set(effectiveGasPrice)
+	if baseFee != nil {
+		fee.Sub(fee, baseFee)
+	}
+	if fee.Sign() < 0 {
+		return nil
+	}
+	return fee
+}
+
 type rewardEntry struct {
 	reward  *big.Int
 	gasUsed uint64

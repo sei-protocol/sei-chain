@@ -44,6 +44,9 @@ type ArchivalReader interface {
 	// number and hash and its index in the block, or ErrNotFound when the archive has committed none. A hash
 	// found at several locations resolves to the earliest.
 	ReceiptByHash(ctx context.Context, hash common.Hash) (*Tx, error)
+	// BlockReceipts returns the transactions of the block numbered number with their receipts, as ReceiptByHash
+	// returns them, in the block's order, or ErrNotFound when the archive has committed no such block.
+	BlockReceipts(ctx context.Context, number uint64) ([]*Tx, error)
 	// BlockByNumber returns the block numbered number, or ErrNotFound when the archive has committed none.
 	BlockByNumber(ctx context.Context, number uint64) (*Block, error)
 	// BlockByHash returns the block found by hash, or ErrNotFound when the archive has committed none.
