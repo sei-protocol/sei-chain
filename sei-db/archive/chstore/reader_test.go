@@ -107,6 +107,21 @@ func TestTransactionByHashWithoutClickHouse(t *testing.T) {
 	require.NotErrorIs(t, err, archive.ErrNotFound)
 }
 
+// A state read above the archive's head is answered without the server: the archive holds no such block.
+func TestStateReadsAboveTheHeadWithoutClickHouse(t *testing.T) {
+	r := testReader(t, clickhouse.Config{Addr: "127.0.0.1:1", Database: "sei_archive_test"}, 4)
+	_, newest, err := r.AccountAt(t.Context(), common.Address{1}, 5)
+	require.ErrorIs(t, err, archive.ErrNotFound)
+	require.Equal(t, uint64(4), newest)
+	_, newest, err = r.StorageAt(t.Context(), common.Address{1}, common.Hash{2}, 5)
+	require.ErrorIs(t, err, archive.ErrNotFound)
+	require.Equal(t, uint64(4), newest)
+
+	_, _, err = r.AccountAt(t.Context(), common.Address{1}, 4)
+	require.Error(t, err, "a read at the head reaches the server")
+	require.NotErrorIs(t, err, archive.ErrNotFound)
+}
+
 func TestTransactionByHashGivesUpOnAServerThatDoesNotAnswer(t *testing.T) {
 	// The listener accepts connections and never answers them.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

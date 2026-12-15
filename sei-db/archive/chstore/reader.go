@@ -715,11 +715,14 @@ func (r *Reader) Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
 // archive.ErrNotFound as AccountAt does.
 func (r *Reader) changeAt(ctx context.Context, query string, key map[string]any, block uint64) (uint64, uint64, error) {
 	head := r.head.Load()
+	if block > head {
+		return 0, head, archive.ErrNotFound
+	}
 	first, err := r.firstBlock(ctx)
 	if err != nil {
 		return 0, head, err
 	}
-	if block < first || block > head {
+	if block < first {
 		return 0, head, archive.ErrNotFound
 	}
 	changed, err := r.newestChange(ctx, query, key, block)

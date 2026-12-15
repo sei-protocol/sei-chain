@@ -48,13 +48,9 @@ func (api *txAPI) GetTransactionCount(ctx context.Context, address common.Addres
 	if err != nil {
 		return nil, err
 	}
-	nonce, err := readState(ctx, func() (uint64, error) {
-		nonce, err := api.backend.EvmNonceAt(address, height)
-		if pinnedStateMissing(head, err) {
-			return api.backend.EvmTransactionCount(address), nil
-		}
-		return nonce, err
-	})
+	nonce, err := readState(ctx, head,
+		func() (uint64, error) { return api.backend.EvmNonceAt(address, height) },
+		func() (uint64, error) { return api.backend.EvmTransactionCount(address), nil })
 	if err != nil {
 		return nil, err
 	}

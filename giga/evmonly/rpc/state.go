@@ -36,13 +36,9 @@ func (api *stateAPI) GetBalance(ctx context.Context, address common.Address, blo
 	if err != nil {
 		return nil, err
 	}
-	balance, err := readState(ctx, func() (uint256.Int, error) {
-		balance, err := api.backend.EvmBalanceAt(address, height)
-		if pinnedStateMissing(head, err) {
-			return api.backend.EvmBalance(address), nil
-		}
-		return balance, err
-	})
+	balance, err := readState(ctx, head,
+		func() (uint256.Int, error) { return api.backend.EvmBalanceAt(address, height) },
+		func() (uint256.Int, error) { return api.backend.EvmBalance(address), nil })
 	if err != nil {
 		return nil, err
 	}
@@ -56,23 +52,25 @@ func (api *stateAPI) GetCode(ctx context.Context, address common.Address, block 
 	if err != nil {
 		return nil, err
 	}
-	return readState(ctx, func() (hexutil.Bytes, error) {
-		code, err := api.backend.EvmCodeAt(address, height)
-		if pinnedStateMissing(head, err) {
-			return api.backend.EvmCode(address)
-		}
-		return code, err
-	})
+	return readState(ctx, head,
+		func() (hexutil.Bytes, error) { return api.backend.EvmCodeAt(address, height) },
+		func() (hexutil.Bytes, error) { return api.backend.EvmCode(address) })
 }
 
-// readState returns read's result, or ctx's error when ctx has ended before read starts or by the
-// time it returns.
-func readState[T any](ctx context.Context, read func() (T, error)) (T, error) {
+// readState returns readAt's result, or readLatest's when the query named a head tag and readAt
+// fails. It returns ctx's error when ctx has ended before the read starts or by the time it returns.
+func readState[T any](ctx context.Context, head bool, readAt, readLatest func() (T, error)) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	value, err := read()
+	value, err := readAt()
+	if head && err != nil {
+		// A point read at a height fails only when the state after it is out of reach: not held by
+		// this node, or not readable from its archive. The latest committed state answers a
+		// current-state query then.
+		value, err = readLatest()
+	}
 	if err != nil {
 		return zero, err
 	}
@@ -84,13 +82,14 @@ func readState[T any](ctx context.Context, read func() (T, error)) (T, error) {
 	return value, nil
 }
 
-// pinnedStateMissing reports whether a state query that named a head tag failed with err because
+// pinnedStateMissing reports whether an execution that named a head tag failed with err because
 // this node holds no state after the request's pinned head. The latest committed state answers such
-// a query instead.
+// an execution instead.
 func pinnedStateMissing(head bool, err error) bool {
 	// The pinned head is the receipt-indexed one. The live state can move past it before this
 	// node's state history applies it, or on a node that keeps no history at all, and then only
-	// the latest state answers a current-state query.
+	// the latest state answers a current-state query. Any other failure is the execution's own,
+	// which running it again against the latest state would only repeat.
 	return head && errors.Is(err, abevm.ErrPruned)
 }
 
@@ -155,13 +154,9 @@ func (api *stateAPI) GetStorageAt(ctx context.Context, address common.Address, h
 	if err != nil {
 		return nil, rpcerr.InvalidParams(fmt.Errorf("unable to decode storage key: %w", err))
 	}
-	value, err := readState(ctx, func() (common.Hash, error) {
-		value, err := api.backend.EvmStorageAt(address, key, height)
-		if pinnedStateMissing(head, err) {
-			return api.backend.EvmStorage(address, key)
-		}
-		return value, err
-	})
+	value, err := readState(ctx, head,
+		func() (common.Hash, error) { return api.backend.EvmStorageAt(address, key, height) },
+		func() (common.Hash, error) { return api.backend.EvmStorage(address, key) })
 	if err != nil {
 		return nil, err
 	}
