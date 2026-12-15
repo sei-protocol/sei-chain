@@ -38,9 +38,10 @@ func TestValidatorAddrVerification(t *testing.T) {
 			HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
 		},
 	})
-	require.NoError(t, verifyValidatorAddr(atypes.TestChainID, ann))
+	c := addrEpoch(0, member).Committee()
+	require.NoError(t, verifyValidatorAddr(c, ann))
 	tampered := tamperedAddr(t, ann, tcp.HostPort{Hostname: "evil.example", Port: 26656})
-	require.ErrorIs(t, verifyValidatorAddr(atypes.TestChainID, tampered), errValidatorAddrViolation)
+	require.ErrorIs(t, verifyValidatorAddr(c, tampered), errValidatorAddrViolation)
 }
 
 // An announcement of another chain is a violation, even when its signature verifies.
@@ -48,9 +49,11 @@ func TestValidatorAddrOfAnotherChainIsAViolation(t *testing.T) {
 	rng := utils.TestRng()
 	msg := atypes.GenValidatorAddrAnnouncement(rng)
 	msg.ChainID = atypes.OtherTestChainID
-	ann := atypes.GenSecretKey(rng).Sign(msg)
-	require.NoError(t, verifyValidatorAddr(atypes.OtherTestChainID, ann))
-	err := verifyValidatorAddr(atypes.TestChainID, ann)
+	key := atypes.GenSecretKey(rng)
+	ann := key.Sign(msg)
+	ep := addrEpoch(0, key)
+	require.NoError(t, verifyValidatorAddr(atypes.TestEpochOnChain(ep, atypes.OtherTestChainID).Committee(), ann))
+	err := verifyValidatorAddr(ep.Committee(), ann)
 	require.ErrorIs(t, err, errValidatorAddrViolation)
 	require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.OtherTestChainID, Want: atypes.TestChainID})
 }
@@ -101,11 +104,12 @@ func TestValidatorAddrVerificationAcceptsValidatorSignedNodeKey(t *testing.T) {
 		},
 	}
 	signed := member.Sign(msg)
-	require.NoError(t, verifyValidatorAddr(atypes.TestChainID, signed))
+	c := addrEpoch(0, member).Committee()
+	require.NoError(t, verifyValidatorAddr(c, signed))
 
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(signed)
 	raw.Msg.Addr.NodeKey = atypes.NodePublicKeyConv.Encode(addrNodeKey(rng).Public())
 	tampered, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
-	require.ErrorIs(t, verifyValidatorAddr(atypes.TestChainID, tampered), errValidatorAddrViolation)
+	require.ErrorIs(t, verifyValidatorAddr(c, tampered), errValidatorAddrViolation)
 }

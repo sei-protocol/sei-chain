@@ -39,7 +39,7 @@ type testSnapshot = ValidatorAddrSnapshot
 // newAddrsOn returns a ValidatorAddrs that reads its Anchor from anchor, admits local hosts, and holds
 // anns once each is received without refusal.
 func newAddrsOn(t *testing.T, anchor utils.AtomicRecv[data.Anchor], anns ...*types.Signed[types.ValidatorAddrAnnouncement]) *testAddrs {
-	a := newValidatorAddrs(anchor, types.TestChainID, true)
+	a := newValidatorAddrs(anchor, true)
 	for _, ann := range anns {
 		require.NoError(t, receiveOK(a, ann))
 	}
@@ -188,7 +188,7 @@ func TestValidatorAddrStreamSurvivesRejectedAnnouncement(t *testing.T) {
 		source := addrService(t, anchor, signedAddr(first, 1))
 		sink := addrService(t, anchor)
 		// A table that does not admit local hosts refuses bad's loopback announcement.
-		sink.validatorAddrs = newValidatorAddrs(sink.data.Anchor(), sink.data.ChainID(), false)
+		sink.validatorAddrs = newValidatorAddrs(sink.data.Anchor(), false)
 		loopback := tcp.HostPort{Hostname: "127.0.0.1", Port: 26656}
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)
@@ -330,7 +330,8 @@ func TestValidatorAddrsKeepNewestVersion(t *testing.T) {
 func TestValidatorAddrsRefuseAnnouncementOfAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	member := types.GenSecretKey(rng)
-	anchor := addrAnchor(addrEpoch(0, member), addrEpoch(1, types.GenSecretKey(rng)))
+	other := func(ep *types.Epoch) *types.Epoch { return types.TestEpochOnChain(ep, types.OtherTestChainID) }
+	anchor := addrAnchor(other(addrEpoch(0, member)), other(addrEpoch(1, types.GenSecretKey(rng))))
 	addrs := NewValidatorAddrs(addrState(t, anchor, types.OtherTestChainID), true)
 	err := addrs.Receive(signedAddr(member, 1))
 	require.ErrorIs(t, err, errValidatorAddrViolation)
@@ -412,7 +413,7 @@ func TestValidatorAddrsDropsSignerThatLeftAnchor(t *testing.T) {
 	key, next := types.GenSecretKey(rng), types.GenSecretKey(rng)
 	left := addrEpoch(0, key)
 	anchors := utils.NewAtomicSend(addrAnchor(left, addrEpoch(1, next)))
-	addrs := newValidatorAddrs(anchors.Subscribe(), types.TestChainID, true)
+	addrs := newValidatorAddrs(anchors.Subscribe(), true)
 	anchors.Store(addrAnchor(addrEpoch(1, next), addrEpoch(2, types.GenSecretKey(rng))))
 	addrs.DropNonMembers()
 	require.NoError(t, addrs.Receive(signedAddr(key, 1)))
@@ -425,7 +426,7 @@ func TestValidatorAddrsHeldVersionRepeatIsDropped(t *testing.T) {
 	rng := utils.TestRng()
 	member, other := types.GenSecretKey(rng), types.GenSecretKey(rng)
 	anchors := utils.NewAtomicSend(addrAnchor(addrEpoch(0, member), addrEpoch(1, other)))
-	addrs := newValidatorAddrs(anchors.Subscribe(), types.TestChainID, true)
+	addrs := newValidatorAddrs(anchors.Subscribe(), true)
 	held := signedAddr(member, 1)
 	require.NoError(t, addrs.Receive(held))
 
@@ -449,7 +450,7 @@ func TestValidatorAddrDroppedEntryReturnsOnReconnect(t *testing.T) {
 		sink := addrService(t, anchor)
 		// The sink's Anchor is moved on its own, so the stream's Anchor stays the same.
 		sinkAnchors := utils.NewAtomicSend(anchor)
-		sink.validatorAddrs = newValidatorAddrs(sinkAnchors.Subscribe(), types.TestChainID, true)
+		sink.validatorAddrs = newValidatorAddrs(sinkAnchors.Subscribe(), true)
 		var absentAfterMarker bool
 		err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 			startStream(ctx, s, source, sink)

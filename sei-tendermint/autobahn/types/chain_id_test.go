@@ -246,12 +246,14 @@ func TestMsgVerifyRejectsAnotherChain(t *testing.T) {
 	laneProposal := NewLaneProposal(NewLaneBlock(TestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)))
 	proposal := ProposalAt(ep, view)
 	appVote := NewAppVote(NewAppProposal(TestChainID, qc.View(), GenAppHash(rng)))
+	addrAnnouncement := GenValidatorAddrAnnouncement(rng)
 	// other is ep with a committee of another chain.
 	other := TestEpochOnChain(ep, OtherTestChainID)
 	for name, verify := range map[string]func(ep *Epoch) error{
-		"LaneProposal": func(ep *Epoch) error { return laneProposal.Verify(ep) },
-		"Proposal":     func(ep *Epoch) error { return proposal.Verify(ep, utils.None[*CommitQC]()) },
-		"AppVote":      func(ep *Epoch) error { return appVote.Verify(ep.Committee(), qc) },
+		"LaneProposal":              func(ep *Epoch) error { return laneProposal.Verify(ep) },
+		"Proposal":                  func(ep *Epoch) error { return proposal.Verify(ep, utils.None[*CommitQC]()) },
+		"AppVote":                   func(ep *Epoch) error { return appVote.Verify(ep.Committee(), qc) },
+		"ValidatorAddrAnnouncement": func(ep *Epoch) error { return addrAnnouncement.Verify(ep.Committee()) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, verify(ep))

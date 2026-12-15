@@ -9,17 +9,17 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// NewValidatorAddrs returns an empty ValidatorAddrs that takes its chain ID and its Anchor from state and
-// admits loopback and link-local hosts when allowLocal is set.
+// NewValidatorAddrs returns an empty ValidatorAddrs that takes its Anchor from state and admits loopback
+// and link-local hosts when allowLocal is set.
 func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
-	return newValidatorAddrs(state.Anchor(), state.ChainID(), allowLocal)
+	return newValidatorAddrs(state.Anchor(), allowLocal)
 }
 
-// verifyValidatorAddr checks that ann names chainID and that its signature verifies. An announcement
-// that does not verify is a protocol violation.
-func verifyValidatorAddr(chainID atypes.ChainID, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
-	if err := ann.Msg().ChainID.Verify(chainID); err != nil {
-		return fmt.Errorf("%w: chain_id: %w", errValidatorAddrViolation, err)
+// verifyValidatorAddr checks that ann names the chain of the committee c and that its signature
+// verifies. An announcement that does not verify is a protocol violation.
+func verifyValidatorAddr(c *atypes.Committee, ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
+	if err := ann.Msg().Verify(c); err != nil {
+		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
 	if err := ann.VerifySig(); err != nil {
 		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)

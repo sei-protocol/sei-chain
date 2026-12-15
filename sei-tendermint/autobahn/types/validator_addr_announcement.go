@@ -14,6 +14,14 @@ type ValidatorAddrAnnouncement struct {
 	ChainID ChainID
 }
 
+// Verify checks that the announcement names the chain of the committee c.
+func (m ValidatorAddrAnnouncement) Verify(c *Committee) error {
+	if err := m.ChainID.Verify(c.ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
+	return nil
+}
+
 // ValidatorAddrAnnouncementConv is a protobuf converter for ValidatorAddrAnnouncement.
 var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *pb.ValidatorAddrAnnouncement]{
 	Encode: func(m ValidatorAddrAnnouncement) *pb.ValidatorAddrAnnouncement {

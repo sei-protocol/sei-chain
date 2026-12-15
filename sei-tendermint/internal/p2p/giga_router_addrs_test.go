@@ -283,7 +283,7 @@ func TestGigaValidatorRouter_PublishValidatorAddrNamesTheChainOfItsDataState(t *
 	key := atypes.GenSecretKey(rng)
 	ep := testEpoch(1, map[atypes.PublicKey]uint64{key.Public(): 1})
 	state, _ := testDataStateOnChain(t, ep.Committee(), atypes.OtherTestChainID)
-	data.TestSetAnchor(state, testAnchor(ep))
+	data.TestSetAnchor(state, testAnchor(atypes.TestEpochOnChain(ep, atypes.OtherTestChainID)))
 	table := testValidatorAddrs(state)
 	router := testPublishingRouter(t, state, table, key, makeKey(rng), tcp.HostPort{Hostname: "self.example", Port: 26656})
 	router.publishValidatorAddr(1)
