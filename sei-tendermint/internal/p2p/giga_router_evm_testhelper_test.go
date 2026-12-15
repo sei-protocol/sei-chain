@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -65,7 +66,7 @@ func (a *senderCacheApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	if err, ok := a.checkErr.Get(); ok {
 		return abevm.CheckTxResp{}, err
 	}
-	return abevm.CheckTxResp{CommittedNonce: a.EvmNonce(tx.Sender())}, nil
+	return abevm.CheckTxResp{CommittedNonce: a.EvmNonce(tx.Sender()), SenderBalance: *new(uint256.Int).SetAllOne()}, nil
 }
 
 type broadcastEVMApp struct{ abevm.Application }

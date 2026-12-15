@@ -40,6 +40,7 @@ type txSpec struct {
 	ShouldFail      bool
 	ID              common.Hash
 	Payload         [32]byte
+	Value           uint64
 }
 
 func (tx *txSpec) transaction() *ethtypes.Transaction {
@@ -48,14 +49,17 @@ func (tx *txSpec) transaction() *ethtypes.Transaction {
 
 func (tx *txSpec) transactionWithGasPrice(price *big.Int) *ethtypes.Transaction {
 	encoded := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
-	return tx.signTransaction(&ethtypes.LegacyTx{Nonce: tx.Nonce, Gas: tx.GasWanted, GasPrice: price, Data: encoded})
+	return tx.signTransaction(&ethtypes.LegacyTx{
+		Nonce: tx.Nonce, Gas: tx.GasWanted, GasPrice: price, Value: new(big.Int).SetUint64(tx.Value), Data: encoded,
+	})
 }
 
 func (tx *txSpec) transactionWithFeeCaps(tip, fee uint64) *ethtypes.Transaction {
 	encoded := utils.OrPanic1(binary.Append(nil, binary.BigEndian, tx))
 	return tx.signTransaction(&ethtypes.DynamicFeeTx{
 		ChainID: big.NewInt(1), Nonce: tx.Nonce, Gas: tx.GasWanted,
-		GasTipCap: new(big.Int).SetUint64(tip), GasFeeCap: new(big.Int).SetUint64(fee), Data: encoded,
+		GasTipCap: new(big.Int).SetUint64(tip), GasFeeCap: new(big.Int).SetUint64(fee),
+		Value: new(big.Int).SetUint64(tx.Value), Data: encoded,
 	})
 }
 
@@ -119,6 +123,8 @@ type testAppInner struct {
 	keys    map[common.Address][32]byte
 	nonces  map[common.Address]uint64
 	appHash types.AppHash
+	// balances CheckTx reports; an account without one reports the largest balance.
+	balances map[common.Address]uint256.Int
 }
 
 // Application tracking evm nonces.
@@ -132,9 +138,24 @@ func newTestApp() *testApp {
 	return &testApp{
 		checked: utils.NewAtomicSend[uint64](0),
 		inner: utils.NewMutex(&testAppInner{
-			keys:   map[common.Address][32]byte{},
-			nonces: map[common.Address]uint64{},
+			keys:     map[common.Address][32]byte{},
+			nonces:   map[common.Address]uint64{},
+			balances: map[common.Address]uint256.Int{},
 		}),
+	}
+}
+
+// SetBalance makes CheckTx report balance for addr.
+func (a *testApp) SetBalance(addr common.Address, balance uint64) {
+	for inner := range a.inner.Lock() {
+		inner.balances[addr] = *uint256.NewInt(balance)
+	}
+}
+
+// SetNonce sets addr's committed nonce.
+func (a *testApp) SetNonce(addr common.Address, nonce uint64) {
+	for inner := range a.inner.Lock() {
+		inner.nonces[addr] = nonce
 	}
 }
 
@@ -190,7 +211,10 @@ func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
 		return abevm.CheckTxResp{}, err
 	}
 	resp := spec.asResponse()
-	resp.CommittedNonce = a.EvmNonce(tx.Sender())
+	for inner := range a.inner.Lock() {
+		resp.CommittedNonce = inner.nonces[tx.Sender()]
+		resp.SenderBalance = utils.MapAt(inner.balances, tx.Sender()).Or(*new(uint256.Int).SetAllOne())
+	}
 	return resp, nil
 }
 
@@ -637,7 +661,10 @@ func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
 			first = m.first
 		}
 		for _, n := range []uint64{nonce, nonce + 1} {
-			if err := env.state.InsertTx(ctx, env.genTx(rng, addr, n)); err != nil {
+			// A nonzero cost, so that a cost left behind by pruning shows.
+			spec := env.genTxSpec(rng, addr, n)
+			spec.Value = 1
+			if err := env.state.InsertTx(ctx, env.parseTx(spec.encode())); err != nil {
 				return err
 			}
 			if err := env.sealPendingBlock(ctx, mp); err != nil {
@@ -646,6 +673,11 @@ func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
 		}
 		// Simulate pruning a transaction that did not advance the committed nonce.
 		env.state.pruneMempool(mp, first+1)
+		for m := range mp.inner.Lock() {
+			if err := checkPendingRanges(m); err != nil {
+				return err
+			}
+		}
 		var last abevm.EvmTxRaw
 		for _, n := range []uint64{nonce, nonce + 1} {
 			spec := env.genTxSpec(rng, addr, n)
@@ -655,6 +687,11 @@ func TestInsertTx_RestartedRangeSurvivesOlderPrune(t *testing.T) {
 				return err
 			}
 			if err := env.sealPendingBlock(ctx, mp); err != nil {
+				return err
+			}
+		}
+		for m := range mp.inner.Lock() {
+			if err := checkPendingRanges(m); err != nil {
 				return err
 			}
 		}
@@ -852,6 +889,8 @@ func TestInsertTx_HigherTipReplacement(t *testing.T) {
 			{maxPrice, errReplaceUnderpriced},
 		} {
 			spec := env.genTxSpec(rng, addr, nonce)
+			// A gas limit of 1 keeps the cost of a price up to max uint256 within 256 bits.
+			spec.GasWanted, spec.GasEstimated = 1, 1
 			raw, err := spec.transactionWithGasPrice(tc.price).MarshalBinary()
 			if err != nil {
 				return err

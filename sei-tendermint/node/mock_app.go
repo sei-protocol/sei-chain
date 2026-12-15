@@ -425,7 +425,7 @@ func checkMockTx(ethTx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	if gas > math.MaxInt64 {
 		return abevm.CheckTxResp{}, fmt.Errorf("EVM gas wanted exceeds int64 max")
 	}
-	return abevm.CheckTxResp{GasEstimated: gas}, nil
+	return abevm.CheckTxResp{GasEstimated: gas, SenderBalance: *new(uint256.Int).SetAllOne()}, nil
 }
 
 // EpochRegistry returns the mock application's retained epoch window.

@@ -328,7 +328,6 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	}
 	require.NotEmpty(t, want[1].Logs, "the creation logs")
 	require.Zero(t, want[2].Status, "the failed creation")
-	require.NotEmpty(t, want[2].VmError)
 	wantStats, err := local.GetBlockStats(ctx, 1)
 	require.NoError(t, err)
 	require.NotNil(t, wantStats.BaseFee)
@@ -341,8 +340,6 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 		archived, err := history.ReceiptByHash(t.Context(), raw.Hash())
 		require.NoError(t, err, "transaction %d", i)
 		require.Equal(t, block.Hash, archived.Receipt.BlockHash, "transaction %d", i)
-		// The archive does not keep the error a failed transaction ran into.
-		want[i].VmError = ""
 		require.Equal(t, want[i], evmonly.ArchivedReceipt(archived), "transaction %d", i)
 	}
 	stats, err := app.storage.ReceiptReader().GetBlockStats(ctx, 1)

@@ -41,12 +41,11 @@
 //
 // # PersistentStateDir Configuration
 //
-// At config level, PersistentStateDir is an Option[string]. NewState creates a persister when
-// it is Some(path). When None, no persister is created (persistence
-// disabled - DANGEROUS, may lead to SLASHING if the node restarts and double-votes;
-// only use for testing). When Some(path), the path must already exist and be
-// writable (verified by writing a temp file at startup); returns error otherwise.
-// TODO: surface the None warning in CLI --help (e.g. stream command or config docs).
+// PersistentStateDir is an Option[string]. NewState creates a persister when it is Some(path),
+// and the path must already exist and be writable (verified by writing a temp file at startup);
+// otherwise NewState returns an error. None disables persistence, which may lead to SLASHING if
+// the node restarts and double-votes. Only unit tests pass None; node config always requires a
+// persistent_state_dir.
 //
 // # Recovery Behavior
 //

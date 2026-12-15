@@ -32,7 +32,7 @@ func receiptRecords(block finalizedBlock) ([]receipttypes.ReceiptRecord, error) 
 // encodeReceiptRecord builds the stored receipt for transaction i of a finalized block.
 func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecord, error) {
 	ethReceipt := block.receipts[i]
-	txResult := block.results[i]
+	tx := block.txs[i]
 	transactionIndex, ok := utils.SafeCast[uint32](ethReceipt.TransactionIndex)
 	if !ok {
 		return receipttypes.ReceiptRecord{}, fmt.Errorf("receipt %d transaction index %d exceeds uint32", i, ethReceipt.TransactionIndex)
@@ -49,21 +49,18 @@ func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecor
 		BlockNumber:       block.context.Number,
 		TransactionIndex:  transactionIndex,
 		Status:            status,
-		From:              txResult.Sender.Hex(),
+		From:              tx.Sender().Hex(),
 		Logs:              evmtypes.NewLogsFromEth(ethReceipt.Logs),
 		LogsBloom:         append([]byte(nil), ethReceipt.Bloom[:]...),
 	}
 	if ethReceipt.EffectiveGasPrice != nil {
 		stored.EffectiveGasPrice = ethReceipt.EffectiveGasPrice.Uint64()
 	}
-	if txResult.To != nil {
-		stored.To = txResult.To.Hex()
+	if to := tx.To(); to != nil {
+		stored.To = to.Hex()
 	}
-	if txResult.ContractAddress != (common.Address{}) {
-		stored.ContractAddress = txResult.ContractAddress.Hex()
-	}
-	if txResult.Err != nil {
-		stored.VmError = txResult.Err.Error()
+	if ethReceipt.ContractAddress != (common.Address{}) {
+		stored.ContractAddress = ethReceipt.ContractAddress.Hex()
 	}
 	var reward *big.Int
 	if ethReceipt.EffectiveGasPrice != nil {
@@ -87,7 +84,6 @@ func ArchivedReceipt(tx *archive.Tx) *evmtypes.Receipt {
 		Status:            utils.Clamp[uint32](r.Status),
 		From:              tx.Sender.Hex(),
 		LogsBloom:         append([]byte(nil), r.Bloom[:]...),
-		// TODO: the archive does not keep the error a failed transaction ran into, so VmError is empty.
 	}
 	if len(r.Logs) > 0 {
 		// A stored receipt without logs reads back with nil logs.
