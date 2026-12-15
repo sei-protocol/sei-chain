@@ -40,7 +40,7 @@ type infoAPI struct {
 	backend Backend
 	// startingBlock is the indexed head when the server started.
 	startingBlock int64
-	// headSeen records when Syncing first saw the servable head it last saw.
+	// headSeen records when Syncing first saw the node's live servable head.
 	headSeen headSighting
 }
 
@@ -105,8 +105,8 @@ func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 	}, nil
 }
 
-// headStaleness returns the longer of the head block's age and how long Syncing has seen the
-// servable head at head, or None when the node serves no block at head.
+// headStaleness returns the longer of the age of the block at head and how long Syncing has seen
+// the node's live servable head unchanged, or None when the node serves no block at head.
 func (api *infoAPI) headStaleness(ctx context.Context, head int64) (utils.Option[time.Duration], error) {
 	age, err := headBlockAge(ctx, api.backend, head)
 	if err != nil {
@@ -114,8 +114,9 @@ func (api *infoAPI) headStaleness(ctx context.Context, head int64) (utils.Option
 	}
 	// The head block's timestamp is its leader's clock, which consensus bounds only by the
 	// previous block's, so a chain can run ahead of this node's clock; idleness on the monotonic
-	// clock still grows on a node that stops receiving blocks.
-	idle := api.headSeen.idle(head, time.Now())
+	// clock still grows on a node that stops receiving blocks. It is sampled from the live head
+	// rather than head, which a request may have pinned before the node served newer blocks.
+	idle := api.headSeen.idle(api.backend.EvmBlockNumber().Load(), time.Now())
 	return age.Map(func(age time.Duration) time.Duration { return max(age, idle) }), nil
 }
 

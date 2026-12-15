@@ -213,6 +213,32 @@ func TestSyncingReportsAStalledHeadAheadOfTheLocalClock(t *testing.T) {
 	})
 }
 
+// A request whose pinned head the node has since moved past does not count the time since as idle.
+func TestSyncingMeasuresIdlenessOnTheLiveHead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		live := int64(100)
+		produced := time.Now().Add(time.Hour)
+		api := &infoAPI{backend: &testBackend{
+			blockNumber: func() uint64 { return uint64(live) },
+			block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return &abevm.EvmBlock{Height: atypes.RoadHeight(*req.Height), Time: produced}, nil
+			},
+			highestFinalizedBlock: live,
+		}}
+		got, err := api.Syncing(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, false, got)
+
+		time.Sleep(3*time.Second + 150*time.Millisecond)
+		live++
+		pinned := context.WithValue(t.Context(), headPinKey{}, func() int64 { return 100 })
+		got, err = api.Syncing(pinned)
+
+		require.NoError(t, err)
+		require.Equal(t, false, got)
+	})
+}
+
 func TestHeadSightingIdle(t *testing.T) {
 	var seen headSighting
 	start := time.Now()
