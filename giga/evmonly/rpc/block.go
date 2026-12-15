@@ -299,11 +299,11 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 		return nil, err
 	}
 
-	result := headerFields(block, header, gasUsed, logsBloom)
-	var size uint64
-	for _, raw := range txs {
-		size += uint64(len(raw)) //nolint:gosec // G115: transaction lengths are non-negative.
+	size, err := blockSize(block, header, gasUsed, logsBloom)
+	if err != nil {
+		return nil, err
 	}
+	result := headerFields(block, header, gasUsed, logsBloom)
 	result["size"] = hexutil.Uint64(size)
 	result["uncles"] = []common.Hash{} // inapplicable to Sei
 	result["transactions"] = transactions
@@ -311,6 +311,28 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 		result["totalDifficulty"] = (*hexutil.Big)(big.NewInt(0)) // inapplicable to Sei
 	}
 	return result, nil
+}
+
+// blockSize returns the length of block's RLP encoding as eth_getBlockBy* serves it: header, with
+// gasUsed and logsBloom, transactions, and an empty uncle list.
+func blockSize(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64, logsBloom ethtypes.Bloom) (uint64, error) {
+	number, ok := utils.SafeCast[int64](block.Height)
+	if !ok {
+		return 0, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+	}
+	txs := make([]*ethtypes.Transaction, len(block.Txs))
+	for i, raw := range block.Txs {
+		ethtx, err := decodeBlockTx(raw, number, i)
+		if err != nil {
+			return 0, err
+		}
+		txs[i] = ethtx
+	}
+	served := *header
+	served.UncleHash = ethtypes.EmptyUncleHash
+	served.GasUsed = gasUsed
+	served.Bloom = logsBloom
+	return ethtypes.NewBlockWithHeader(&served).WithBody(ethtypes.Body{Transactions: txs}).Size(), nil
 }
 
 // rpcTransaction renders the transaction at index in block as a full
