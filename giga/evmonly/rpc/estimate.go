@@ -14,6 +14,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 type estimateAPI struct {
@@ -68,7 +69,11 @@ func (api *estimateAPI) estimateAfterCalls(
 	if err != nil {
 		return 0, err
 	}
-	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
+	executionBlock, blockBaseFee, err := callBlock(ctx, api.backend, height, latest)
+	if err != nil {
+		return 0, err
+	}
+	baseFee := overrides.BaseFee(blockBaseFee)
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
 	gasCap := callGasCap(api.backend.EvmChainConfig())
 	callMsgs := make([]*core.Message, len(calls))
@@ -88,7 +93,7 @@ func (api *estimateAPI) estimateAfterCalls(
 	}
 	msg := args.ToMessage(baseFee, true)
 
-	estimate, revert, err := api.estimate(ctx, callMsgs, msg, gasCap, height, latest, overrides)
+	estimate, revert, err := api.estimate(ctx, callMsgs, msg, gasCap, executionBlock, overrides)
 	if err != nil {
 		if errors.Is(err, vm.ErrExecutionReverted) {
 			return 0, rpcerr.ExecutionReverted(revert)
@@ -98,21 +103,18 @@ func (api *estimateAPI) estimateAfterCalls(
 	return hexutil.Uint64(estimate), nil
 }
 
-// estimate searches msg's gas up to gasCap with overrides and then calls applied, against the
-// latest committed state, or else against the state after the block at height.
-func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, height int64, latest bool, overrides abevm.CallOverrides) (uint64, []byte, error) {
-	if latest {
+// estimate searches msg's gas up to gasCap with overrides and then calls applied, against the state
+// after block, or against the latest committed state when block is unset.
+func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block utils.Option[abevm.BlockRef], overrides abevm.CallOverrides) (uint64, []byte, error) {
+	ref, ok := block.Get()
+	if !ok {
 		if len(calls) == 0 {
 			return api.backend.EvmEstimateGas(ctx, msg, gasCap, overrides)
 		}
 		return api.backend.EvmEstimateGasAfterCalls(ctx, calls, msg, gasCap, overrides)
 	}
-	block, err := executionBlockAt(ctx, api.backend, height)
-	if err != nil {
-		return 0, nil, err
-	}
 	if len(calls) == 0 {
-		return api.backend.EvmEstimateGasAt(ctx, msg, gasCap, block, overrides)
+		return api.backend.EvmEstimateGasAt(ctx, msg, gasCap, ref, overrides)
 	}
-	return api.backend.EvmEstimateGasAfterCallsAt(ctx, calls, msg, gasCap, block, overrides)
+	return api.backend.EvmEstimateGasAfterCallsAt(ctx, calls, msg, gasCap, ref, overrides)
 }
