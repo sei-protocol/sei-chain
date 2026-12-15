@@ -195,8 +195,7 @@ func (p stakingPrecompile) BeginBlock(block precompiles.BlockContext, state prec
 }
 
 // startAtUpgrade writes genesis at the start of block, which applies
-// stakingStartUpgrade, unless staking already has params. It leaves out each
-// validator whose operator holds less than its self-delegation.
+// stakingStartUpgrade, unless staking already has params.
 func (p stakingPrecompile) startAtUpgrade(block precompiles.BlockContext, state precompiles.State) error {
 	// A chain that began with staking wrote its genesis at its first block, and
 	// writing it again would fail the block.
