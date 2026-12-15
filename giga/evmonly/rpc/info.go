@@ -12,7 +12,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -131,9 +130,14 @@ func (api *infoAPI) MaxPriorityFeePerGas(ctx context.Context) (*hexutil.Big, err
 	if gasLimit == 0 {
 		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
 	}
-	stats, err := api.blockStatsForHeight(ctx, current, []float64{gasPriceCongestionPercentile})
+	n := utils.Clamp[uint64](current)
+	rows, err := api.backend.BlockStatsRange(ctx, n, n, []float64{gasPriceCongestionPercentile}, api.backend.EvmBaseFee())
 	if err != nil {
 		return nil, fmt.Errorf("read block stats for priority fee: %w", err)
+	}
+	stats, ok := rows[n]
+	if !ok {
+		return nil, fmt.Errorf("read block stats for priority fee: %w", receiptdb.ErrNotFound)
 	}
 	if stats.TotalGasUsed <= gasLimit*gasPriceCongestionThresholdPercent/100 {
 		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
@@ -221,27 +225,24 @@ func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int
 	// lastGoodResult is the most recent contiguous run completed before a hole, returned if
 	// nothing follows the hole.
 	var lastGoodResult *FeeHistoryResult
-	start := end - blockCount + 1
-	first := earliestHeight(ctx, api.backend)
+	start := max(end-blockCount+1, earliestHeight(ctx, api.backend))
+	// A historical request also needs the next committed block's base fee.
+	last := end
+	if end < api.backend.LatestReceiptVersion() {
+		last++
+	}
+	rows, err := api.backend.BlockStatsRange(ctx, utils.Clamp[uint64](start), utils.Clamp[uint64](last), rewardPercentiles, api.backend.EvmBaseFee())
+	if err != nil {
+		return nil, err
+	}
 	for height := start; height <= end; height++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if height < first {
-			continue
-		}
-		stats, err := api.blockStatsForHeight(ctx, height, rewardPercentiles)
-		if err != nil {
-			if errors.Is(err, receiptdb.ErrNotFound) {
-				if result.OldestBlock != nil {
-					// A hole after rows are emitted restarts the accumulation, keeping the
-					// result a contiguous run.
-					lastGoodResult = result
-					result = &FeeHistoryResult{GasUsedRatio: []float64{}}
-				}
-				continue
+		stats, ok := rows[utils.Clamp[uint64](height)]
+		if !ok {
+			if result.OldestBlock != nil {
+				lastGoodResult = result
+				result = &FeeHistoryResult{GasUsedRatio: []float64{}}
 			}
-			return nil, fmt.Errorf("read block stats for block %d: %w", height, err)
+			continue
 		}
 		if result.OldestBlock == nil {
 			result.OldestBlock = (*hexutil.Big)(big.NewInt(height))
@@ -269,9 +270,9 @@ func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int
 	// baseFeePerGas carries one more entry than gasUsedRatio: the base fee of the block after the
 	// newest one reported, which is set before that block runs.
 	newest := result.OldestBlock.ToInt().Int64() + int64(len(result.GasUsedRatio)) - 1
-	next, err := blockBaseFee(ctx, api.backend, newest+1)
-	if err != nil {
-		return nil, err
+	next := rows[utils.Clamp[uint64](newest+1)].BaseFee
+	if next == nil {
+		next = unrecordedBaseFee(api.backend, newest+1)
 	}
 	result.BaseFee = append(result.BaseFee, (*hexutil.Big)(next))
 	return result, nil
@@ -287,58 +288,7 @@ func gasUsedRatio(totalGasUsed, gasLimit uint64) float64 {
 	return float64(ratioInt) / 10000.0
 }
 
-// blockStatsForHeight answers height's BlockStats: cached when it covers every requested
-// percentile, otherwise recomputed from receipts (including on ErrBlockStatsNotSupported).
-func (api *infoAPI) blockStatsForHeight(ctx context.Context, height int64, rewardPercentiles []float64) (receipttypes.BlockStats, error) {
-	stats, err := api.backend.GetBlockStats(ctx, uint64(height)) //nolint:gosec // G115: height is positive here.
-	switch {
-	case err == nil && coversRewardPercentiles(stats, rewardPercentiles):
-		return stats, nil
-	case err != nil && !errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
-		return receipttypes.BlockStats{}, err
-	}
-	return api.recomputeBlockStats(ctx, height, rewardPercentiles)
-}
-
-// coversRewardPercentiles reports whether stats alone answers every one of rewardPercentiles: a
-// block with no reward-eligible receipts always does, at zero.
-func coversRewardPercentiles(stats receipttypes.BlockStats, rewardPercentiles []float64) bool {
-	if len(rewardPercentiles) == 0 || len(stats.RewardPercentiles) == 0 {
-		return true
-	}
-	for _, p := range rewardPercentiles {
-		if _, ok := stats.RewardAt(p); !ok {
-			return false
-		}
-	}
-	return true
-}
-
-// recomputeBlockStats answers height's BlockStats by reading its receipts directly and running
-// receiptmetrics.ComputeBlockStats over exactly rewardPercentiles, with each receipt's reward its
-// priority fee above the block's base fee.
-func (api *infoAPI) recomputeBlockStats(ctx context.Context, height int64, rewardPercentiles []float64) (receipttypes.BlockStats, error) {
-	baseFee, err := blockBaseFee(ctx, api.backend, height)
-	if err != nil {
-		return receipttypes.BlockStats{}, err
-	}
-	found, err := api.backend.GetBlockReceipts(ctx, utils.Clamp[uint64](height))
-	if err != nil {
-		return receipttypes.BlockStats{}, fmt.Errorf("read receipts for block %d: %w", height, err)
-	}
-	records := found.Or(nil)
-	for i := range records {
-		if price := records[i].Receipt.EffectiveGasPrice; price != 0 {
-			records[i].Reward = receiptmetrics.PriorityFee(new(big.Int).SetUint64(price), baseFee)
-		}
-	}
-	stats := receiptmetrics.ComputeBlockStats(records, rewardPercentiles)
-	stats.BaseFee = baseFee
-	return stats, nil
-}
-
-// rewardRow formats stats into the reward row eth_feeHistory returns for rewardPercentiles. stats
-// must already cover every requested percentile (see blockStatsForHeight).
+// rewardRow formats the block's rewards in the order requested by the caller.
 func rewardRow(stats receipttypes.BlockStats, rewardPercentiles []float64) []*hexutil.Big {
 	row := make([]*hexutil.Big, len(rewardPercentiles))
 	for i, p := range rewardPercentiles {

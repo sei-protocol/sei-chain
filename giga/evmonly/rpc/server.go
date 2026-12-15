@@ -121,9 +121,13 @@ type Backend interface {
 	// GetBlockReceipts returns a block's receipts in execution order. A block that executed no
 	// transactions returns Some(empty); a block whose receipts are not held returns None.
 	GetBlockReceipts(ctx context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
+	// BlockBloom returns the union of the block's log blooms.
+	BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error)
 	// GetBlockStats returns the aggregate stats of the block's receipts, or receiptdb.ErrNotFound when
 	// they are not held.
 	GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error)
+	// BlockStatsRange returns the available blocks in [from, to] with the requested reward percentiles.
+	BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error)
 	// LatestReceiptVersion is the highest block whose receipts are queryable.
 	LatestReceiptVersion() int64
 	// ReceiptHead observes the highest block whose receipts are queryable.

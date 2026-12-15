@@ -11,6 +11,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
 
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
@@ -54,6 +55,10 @@ type ArchivalReader interface {
 	// BlockHeader returns the block numbered number without its transactions, or ErrNotFound when the archive
 	// has committed none.
 	BlockHeader(ctx context.Context, number uint64) (*Block, error)
+	// BlockBloom returns the union of a committed block's log blooms.
+	BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error)
+	// BlockStatsRange returns committed blocks in [from, to] with the requested gas-weighted rewards.
+	BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64) (map[uint64]receipttypes.BlockStats, error)
 	// AccountAt returns addr's account after block, and the newest block the archive holds. It returns
 	// ErrUnchanged when the archive starts after the chain's first block and no block it holds changed the
 	// account, which then holds after block what it holds after the newest one. It returns ErrNotFound when the
@@ -64,8 +69,8 @@ type ArchivalReader interface {
 	StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error)
 	// Code returns the bytecode whose hash is codeHash, or ErrNotFound when the archive holds none.
 	Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
-	// FirstBlock returns the archive's first block, or 0 when it has recorded no start.
-	FirstBlock(ctx context.Context) (uint64, error)
+	// FirstBlock returns the archive's recorded start.
+	FirstBlock() uint64
 	// LatestBlock returns the newest block the archive has committed. FilterLogs reads no block above it.
 	LatestBlock() uint64
 	// FilterLogs calls yield with each log the archive holds in blocks fromBlock through toBlock, inclusive, in

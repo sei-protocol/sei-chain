@@ -77,9 +77,12 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	if !ok {
 		return nil, fmt.Errorf("block %d time is negative: %s", tx.BlockNumber, tx.BlockTime)
 	}
-	baseFee, err := blockBaseFee(ctx, api.backend, utils.Clamp[int64](tx.BlockNumber))
-	if err != nil {
-		return nil, err
+	baseFee := tx.BaseFee
+	if baseFee == nil {
+		baseFee, err = blockBaseFee(ctx, api.backend, utils.Clamp[int64](tx.BlockNumber))
+		if err != nil {
+			return nil, err
+		}
 	}
 	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, blockUnix, uint64(tx.Index),
 		baseFee, api.backend.EvmChainConfig())

@@ -1,6 +1,7 @@
 package types
 
 import (
+	"math/big"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -19,6 +20,8 @@ type Transaction struct {
 	BlockNumber uint64
 	BlockHash   common.Hash
 	BlockTime   time.Time
+	// BaseFee is the block's base fee when supplied with the transaction.
+	BaseFee *big.Int
 }
 
 // Receipt is the receipt of a transaction committed in a finalized block.

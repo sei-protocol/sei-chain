@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"math/big"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -22,9 +24,6 @@ import (
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
-
-// archiveFirstBlockTimeout bounds the read of the archive's first block.
-const archiveFirstBlockTimeout = 2 * time.Second
 
 // ChainReader serves the blocks, transactions, receipts and logs of the blocks this node has executed: from its
 // block and receipt stores, and from the archive what those no longer hold.
@@ -62,6 +61,22 @@ func (r *ChainReader) GetBlockReceipts(ctx context.Context, blockNumber uint64) 
 	return tmutils.Some(records), nil
 }
 
+// BlockBloom returns the union of the block's log blooms.
+func (r *ChainReader) BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error) {
+	if r.archive != nil && number < r.retentionFloor() {
+		bloom, err := r.archive.BlockBloom(ctx, number)
+		if err != nil {
+			return ethtypes.Bloom{}, archiveError(ctx, err, fmt.Sprintf("read the bloom of block %d from the archive", number))
+		}
+		return bloom, nil
+	}
+	found, err := r.GetBlockReceipts(ctx, number)
+	if err != nil {
+		return ethtypes.Bloom{}, err
+	}
+	return receiptmetrics.LogsBloom(found.Or(nil)), nil
+}
+
 // GetBlockStats returns the aggregate stats recorded when the block's receipts were written, or, for a block the
 // receipt store no longer holds, the same stats computed from the archive over the default reward percentiles. It
 // returns receiptdb.ErrNotFound when neither holds the block.
@@ -70,33 +85,34 @@ func (r *ChainReader) GetBlockStats(ctx context.Context, blockNumber uint64) (re
 	if r.archive == nil || !errors.Is(err, receiptdb.ErrNotFound) {
 		return stats, err
 	}
-	return r.archivedBlockStats(ctx, blockNumber)
-}
-
-// archivedBlockStats returns the stats of block blockNumber computed from the archive as the receipt store records
-// them, or receiptdb.ErrNotFound when the archive does not hold the block.
-func (r *ChainReader) archivedBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
-	header, err := r.archive.BlockHeader(ctx, blockNumber)
-	var txs []*archive.Tx
-	if err == nil {
-		txs, err = r.archive.BlockReceipts(ctx, blockNumber)
-	}
-	switch {
-	case errors.Is(err, archive.ErrNotFound):
-		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
-	case err != nil:
+	rows, err := r.archive.BlockStatsRange(ctx, blockNumber, blockNumber, receiptmetrics.DefaultRewardPercentiles)
+	if err != nil {
 		return receipttypes.BlockStats{}, archiveError(ctx, err, fmt.Sprintf("read block %d from the archive", blockNumber))
 	}
-	records := make([]receipttypes.ReceiptRecord, len(txs))
-	for i, tx := range txs {
-		records[i] = receipttypes.ReceiptRecord{TxHash: tx.Receipt.TxHash, Receipt: storeReceipt(tx)}
-		if price := tx.Receipt.EffectiveGasPrice; price != nil {
-			records[i].Reward = receiptmetrics.PriorityFee(price, header.BaseFee)
-		}
+	stats, ok := rows[blockNumber]
+	if !ok {
+		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
 	}
-	stats := receiptmetrics.ComputeBlockStats(records, receiptmetrics.DefaultRewardPercentiles)
-	stats.BaseFee = header.BaseFee
 	return stats, nil
+}
+
+// BlockStatsRange returns the available blocks in [from, to] with the requested reward percentiles.
+func (r *ChainReader) BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error) {
+	floor := r.retentionFloor()
+	rows, err := receiptdb.BlockStatsRange(receiptContext(ctx), r.receipts, max(floor, from), to, percentiles, fallback)
+	if err != nil {
+		return nil, err
+	}
+	// A concurrent prune can move a local block into the archived prefix during the scan.
+	floor = r.retentionFloor()
+	if r.archive != nil && from < floor {
+		older, err := r.archive.BlockStatsRange(ctx, from, min(to, floor-1), percentiles)
+		if err != nil {
+			return nil, archiveError(ctx, err, "read fee history from the archive")
+		}
+		maps.Copy(rows, older)
+	}
+	return rows, nil
 }
 
 // LatestReceiptVersion is the highest block whose receipts are queryable.
@@ -242,6 +258,7 @@ func (r *ChainReader) archivedTransaction(ctx context.Context, hash common.Hash)
 		BlockNumber: tx.BlockNumber,
 		BlockHash:   tx.BlockHash,
 		BlockTime:   time.Unix(0, tmutils.Clamp[int64](tx.BlockUnixNano)),
+		BaseFee:     tx.BaseFee,
 	}), nil
 }
 
@@ -432,6 +449,7 @@ func evmBlockOf(block *archive.Block) *abevm.EvmBlock {
 		Hash:       block.Hash,
 		Height:     types.RoadHeight(block.Number),
 		Time:       time.Unix(0, tmutils.Clamp[int64](block.UnixNano)),
+		Execution:  tmutils.Some(abevm.BlockExecution{BaseFee: block.BaseFee, GasUsed: block.GasUsed}),
 		Txs:        txs,
 	}
 }
@@ -446,53 +464,43 @@ func (r *ChainReader) FilterLogs(
 	crit filters.FilterCriteria,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	if floor := r.retentionFloor(); r.archive != nil && floor > 0 && fromBlock < floor {
-		return r.logsFromBelowFloor(ctx, fromBlock, toBlock, crit, budget)
-	}
-	return r.storedLogs(ctx, fromBlock, toBlock, crit, budget)
-}
-
-// EarliestBlock returns the lowest block whose receipts and logs this reader serves: the archive's first block when
-// the archive starts below the receipt store's retention floor, and that floor otherwise. It returns 0 when the
-// receipt store has pruned no block.
-func (r *ChainReader) EarliestBlock(ctx context.Context) uint64 {
 	floor := r.retentionFloor()
-	if r.archive == nil || floor == 0 {
-		return floor
+	if fromBlock >= floor {
+		return r.storedLogs(ctx, fromBlock, toBlock, crit, budget)
 	}
-	if first, ok := r.archiveFirstBlock(ctx); ok && first < floor {
-		return first
+	first := r.earliestBlock(floor)
+	if fromBlock < first {
+		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", receiptdb.ErrLogRangePruned, fromBlock, first)
 	}
-	return floor
-}
-
-// logsFromBelowFloor returns the logs in [fromBlock, toBlock] for a range that starts below the retention floor:
-// from the archive up to its head, and from the receipt store above it.
-func (r *ChainReader) logsFromBelowFloor(
-	ctx context.Context,
-	fromBlock, toBlock uint64,
-	crit filters.FilterCriteria,
-	budget *logfilter.LogBudget,
-) ([]*ethtypes.Log, error) {
-	// The archive's head trails the receipt store's, so the store must still hold every block above it.
-	head := r.archive.LatestBlock()
-	if toBlock <= head {
-		return r.archivedLogs(ctx, fromBlock, toBlock, crit, budget)
-	}
-	// fromBlock is at or below head once the floor is at most head+1, as the floor is above fromBlock.
-	if floor := r.retentionFloor(); floor > head+1 {
+	last := min(toBlock, floor-1)
+	if head := r.archive.LatestBlock(); head < last {
 		return nil, fmt.Errorf("%w: blocks %d through %d are neither archived nor retained",
-			receiptdb.ErrLogRangeNotIndexed, head+1, floor-1)
+			receiptdb.ErrLogRangeNotIndexed, head+1, last)
 	}
-	older, err := r.archivedLogs(ctx, fromBlock, head, crit, budget)
-	if err != nil {
-		return nil, err
+	older, err := r.archivedLogs(ctx, fromBlock, last, crit, budget)
+	if err != nil || last == toBlock {
+		return older, err
 	}
-	newer, err := r.storedLogs(ctx, head+1, toBlock, crit, budget)
+	newer, err := r.storedLogs(ctx, floor, toBlock, crit, budget)
 	if err != nil {
 		return nil, err
 	}
 	return append(older, newer...), nil
+}
+
+// EarliestBlock returns the lowest retained block, or zero when no local blocks have been pruned.
+func (r *ChainReader) EarliestBlock(context.Context) uint64 {
+	return r.earliestBlock(r.retentionFloor())
+}
+
+func (r *ChainReader) earliestBlock(floor uint64) uint64 {
+	if r.archive != nil && floor > 0 {
+		first := r.archive.FirstBlock()
+		if first > 0 && first <= r.archive.LatestBlock() {
+			return min(first, floor)
+		}
+	}
+	return floor
 }
 
 // storedLogs returns the logs in [fromBlock, toBlock] the receipt store holds that crit matches.
@@ -543,18 +551,6 @@ func (r *ChainReader) archivedLogs(
 		return nil, archiveError(ctx, err, "filter logs from the archive")
 	}
 	return logs, nil
-}
-
-// archiveFirstBlock returns the archive's first block and whether it is known.
-func (r *ChainReader) archiveFirstBlock(ctx context.Context) (uint64, bool) {
-	// Not bound to ctx: a request that ends during the read must not fail it for the requests after.
-	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), archiveFirstBlockTimeout)
-	defer cancel()
-	first, err := r.archive.FirstBlock(readCtx)
-	if err != nil || first == 0 {
-		return 0, false
-	}
-	return first, true
 }
 
 // retentionFloor returns the lowest block the receipt store holds, or 0 when it has pruned none.

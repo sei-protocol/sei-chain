@@ -19,6 +19,7 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -110,6 +111,15 @@ func (b *testBackend) GetBlockReceipts(_ context.Context, blockNumber uint64) (u
 		return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrNotConfigured
 	}
 	return b.store.GetBlockReceipts(blockNumber)
+}
+
+func (b *testBackend) BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error) {
+	found, err := b.GetBlockReceipts(ctx, number)
+	return receiptmetrics.LogsBloom(found.Or(nil)), err
+}
+
+func (b *testBackend) BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error) {
+	return receiptdb.BlockStatsRange(receiptContext(ctx), b.store, from, to, percentiles, fallback)
 }
 
 func (b *testBackend) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {

@@ -110,7 +110,7 @@ func lookUpOverRPC(ctx context.Context, env *rpccore.GigaEnvironment, number uin
 		if err := client.CallContext(ctx, &got.blockReceipts, "eth_getBlockReceipts", hexutil.Uint64(number)); err != nil {
 			return got, fmt.Errorf("eth_getBlockReceipts %d: %w", number, err)
 		}
-		if err := client.CallContext(ctx, &got.feeHistory, "eth_feeHistory", hexutil.Uint(1), hexutil.Uint64(number), []float64{25, 50, 75}); err != nil {
+		if err := client.CallContext(ctx, &got.feeHistory, "eth_feeHistory", hexutil.Uint(1), hexutil.Uint64(number), []float64{25, 42, 50, 75}); err != nil {
 			return got, fmt.Errorf("eth_feeHistory of block %d: %w", number, err)
 		}
 		var earliest struct {
@@ -188,9 +188,8 @@ func TestLookupsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 		require.NoError(t, err)
 		return utils.OrPanic1(signed.MarshalBinary())
 	}
-	// logging creates a contract without code that logs byte 0x42 under topic 0xaa: PUSH1 0x42, PUSH1 0, MSTORE8,
-	// PUSH1 0xaa, PUSH1 1, PUSH1 0, LOG1, STOP.
-	logging := []byte{0x60, 0x42, 0x60, 0x00, 0x53, 0x60, 0xaa, 0x60, 0x01, 0x60, 0x00, 0xa1, 0x00}
+	// The creation emits byte 0x42 under topic 0xaa, then a LOG0 with no data or topics.
+	logging := []byte{0x60, 0x42, 0x60, 0x00, 0x53, 0x60, 0xaa, 0x60, 0x01, 0x60, 0x00, 0xa1, 0x60, 0, 0x60, 0, 0xa0, 0x00}
 	txs := []abevm.RawTx{
 		signedArchiveTestTx(t, key, 0, &recipient, nil),
 		signedArchiveTestTx(t, key, 1, nil, logging),
@@ -266,6 +265,11 @@ func TestLookupsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 		require.JSONEq(t, string(held.txs[i]), string(archived.txs[i]), "transaction %d", i)
 		require.Equal(t, held.raws[i], archived.raws[i], "binary transaction %d", i)
 	}
+	var logs []ethtypes.Log
+	require.NoError(t, json.Unmarshal(archived.logs, &logs))
+	topicless := logs[topicLogs[0].Index+1]
+	require.Equal(t, hashes[1], topicless.TxHash)
+	require.Equal(t, []common.Hash{}, topicless.Topics)
 	require.JSONEq(t, string(held.logs), string(archived.logs), "the block's logs")
 	require.JSONEq(t, string(held.topicLogs), string(archived.topicLogs), "the block's logs under a topic")
 	require.JSONEq(t, string(held.hashLogs), string(archived.hashLogs), "the block's logs, by its hash")

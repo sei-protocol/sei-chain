@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/bitutil"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/export"
@@ -19,7 +18,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -137,11 +135,7 @@ func (api *blockAPI) transactionAtIndex(ctx context.Context, block *abevm.EvmBlo
 	if !ok {
 		return nil, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
 	}
-	height, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	baseFee, err := blockBaseFee(ctx, api.backend, height)
+	baseFee, err := executionBaseFee(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
@@ -220,17 +214,24 @@ func executionBlockAt(ctx context.Context, backend Backend, height int64) (abevm
 	return executionBlockRef(ctx, backend, block)
 }
 
-// executionBlockRef returns the execution context block executed at.
-func executionBlockRef(ctx context.Context, backend Backend, block *abevm.EvmBlock) (abevm.BlockRef, error) {
+func executionBaseFee(ctx context.Context, backend Backend, block *abevm.EvmBlock) (*big.Int, error) {
 	height, ok := utils.SafeCast[int64](block.Height)
 	if !ok {
-		return abevm.BlockRef{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
 	}
+	if execution, ok := block.Execution.Get(); ok {
+		return execution.BaseFee, nil
+	}
+	return blockBaseFee(ctx, backend, height)
+}
+
+// executionBlockRef returns the execution context block executed at.
+func executionBlockRef(ctx context.Context, backend Backend, block *abevm.EvmBlock) (abevm.BlockRef, error) {
 	unixNano, ok := utils.SafeCast[uint64](block.Time.UnixNano())
 	if !ok {
 		return abevm.BlockRef{}, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
 	}
-	baseFee, err := blockBaseFee(ctx, backend, height)
+	baseFee, err := executionBaseFee(ctx, backend, block)
 	if err != nil {
 		return abevm.BlockRef{}, err
 	}
@@ -276,8 +277,6 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	transactions := make([]any, len(txs))
 	if fullTx {
 		chainConfig := api.backend.EvmChainConfig()
-		// One receipt read per transaction here, not just for the last one:
-		// deferred pending a bulk receipt-load API on the receipt store.
 		for i := range txs {
 			result, err := api.rpcTransaction(ctx, block, i, blockUnix, baseFee, chainConfig)
 			if err != nil {
@@ -385,36 +384,31 @@ func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (u
 	if height > backend.LatestReceiptVersion() {
 		return 0, ethtypes.Bloom{}, nil
 	}
-	stats, err := backend.GetBlockStats(ctx, uint64(height)) //nolint:gosec // G115: height is positive here.
-	statsRecorded := err == nil
-	switch {
-	case statsRecorded, errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
-	case errors.Is(err, receiptdb.ErrNotFound):
-		return 0, ethtypes.Bloom{}, nil
-	default:
-		return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", height, err)
-	}
-	found, err := backend.GetBlockReceipts(ctx, uint64(block.Height))
-	if err != nil {
-		return 0, ethtypes.Bloom{}, fmt.Errorf("read receipts for block %d: %w", block.Height, err)
-	}
-	records := found.Or(nil)
-	gasUsed := stats.TotalGasUsed
-	if !statsRecorded {
-		gasUsed = receiptmetrics.ComputeBlockStats(records, nil).TotalGasUsed
-	}
-	return gasUsed, logsBloom(records), nil
-}
-
-// logsBloom returns the union of records' logs blooms.
-func logsBloom(records []receipttypes.ReceiptRecord) ethtypes.Bloom {
-	var bloom ethtypes.Bloom
-	for _, record := range records {
-		if record.Receipt != nil {
-			bitutil.ORBytes(bloom[:], bloom[:], record.Receipt.LogsBloom)
+	number := uint64(block.Height)
+	execution, ok := block.Execution.Get()
+	if !ok {
+		stats, err := backend.GetBlockStats(ctx, number)
+		switch {
+		case errors.Is(err, receiptdb.ErrNotFound):
+			return 0, ethtypes.Bloom{}, nil
+		case errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
+			// A single receipt read supplies both totals when the block has no recorded gas.
+			found, err := backend.GetBlockReceipts(ctx, number)
+			if err != nil {
+				return 0, ethtypes.Bloom{}, fmt.Errorf("read receipts for block %d: %w", number, err)
+			}
+			records := found.Or(nil)
+			return receiptmetrics.ComputeBlockStats(records, nil).TotalGasUsed, receiptmetrics.LogsBloom(records), nil
+		case err != nil:
+			return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", number, err)
 		}
+		execution.GasUsed = stats.TotalGasUsed
 	}
-	return bloom
+	bloom, err := backend.BlockBloom(ctx, number)
+	if err != nil {
+		return 0, ethtypes.Bloom{}, fmt.Errorf("read logs bloom for block %d: %w", number, err)
+	}
+	return execution.GasUsed, bloom, nil
 }
 
 // loadBackendBlock returns a block or an error identifying an invalid, future, or pruned height.

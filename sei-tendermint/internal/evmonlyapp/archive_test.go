@@ -527,9 +527,8 @@ func requireSameLogs(t *testing.T, want, got []logKey, format string, args ...an
 
 // openArchive returns a reader of the archive in cfg whose newest committed block is head.
 func openArchive(t *testing.T, cfg clickhouse.Config, head uint64) *chstore.Reader {
-	r, err := chstore.OpenReader(cfg, 1)
+	r, err := chstore.OpenReader(t.Context(), cfg, 1, func() uint64 { return head })
 	require.NoError(t, err)
-	r.SetHead(head)
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	return r
 }

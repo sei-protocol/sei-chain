@@ -67,9 +67,6 @@ func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria
 	if err != nil {
 		return nil, logsReadError(err)
 	}
-	if err != nil {
-		return nil, err
-	}
 	if err := api.normalizeLogs(ctx, logs); err != nil {
 		return nil, err
 	}

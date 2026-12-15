@@ -147,6 +147,7 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 		}
 		return logs, cursor + 1, nil
 	}
+	initial := cursor
 	earliest, latest := indexedRange(ctx, api.backend)
 	if cursor < earliest {
 		// Pruned blocks cannot be served on a later poll either, so the filter moves on. A filter
@@ -166,7 +167,7 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 		return nil, oversized.height + 1, rpcerr.LimitExceeded(err)
 	}
 	if err != nil {
-		return nil, cursor, err
+		return nil, initial, err
 	}
 	return logs, end + 1, nil
 }

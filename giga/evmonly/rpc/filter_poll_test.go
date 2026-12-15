@@ -130,6 +130,24 @@ func TestNewFilterPollStart(t *testing.T) {
 	}
 }
 
+func TestGetFilterChangesRetriesEarliestAfterAReadFailure(t *testing.T) {
+	fx := newPollFixture(t)
+	id, err := fx.api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(0), Addresses: []common.Address{filterContractA}})
+	require.NoError(t, err)
+	backend := fx.api.backend.(*testBackend)
+	backend.store = logFailingStore{GigaReceiptStore: fx.store, err: errors.New("temporary read failure")}
+	_, err = fx.api.GetFilterChanges(t.Context(), id)
+	require.ErrorContains(t, err, "temporary read failure")
+	f, err := fx.api.filters.get(id)
+	require.NoError(t, err)
+	require.Zero(t, f.cursor)
+
+	backend.store = fx.store
+	got, err := fx.api.GetFilterChanges(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{5, 5, 8}, logBlocks(got.([]*ethtypes.Log)))
+}
+
 func TestGetFilterChangesPollsLogsFromCursor(t *testing.T) {
 	fx := newPollFixture(t)
 	poll := func(id ethrpc.ID) []*ethtypes.Log {

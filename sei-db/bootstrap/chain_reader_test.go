@@ -65,6 +65,29 @@ func (a *testArchive) BlockHeader(_ context.Context, number uint64) (*archive.Bl
 	return a.find(func(b *archive.Block) bool { return b.Number == number })
 }
 
+func (a *testArchive) BlockStatsRange(_ context.Context, from, to uint64, percentiles []float64) (map[uint64]receipttypes.BlockStats, error) {
+	a.reads++
+	if a.err != nil {
+		return nil, a.err
+	}
+	rows := make(map[uint64]receipttypes.BlockStats)
+	for _, b := range a.blocks {
+		if b.Number < from || b.Number > to {
+			continue
+		}
+		var builder receiptmetrics.BlockStatsBuilder
+		for _, tx := range a.receipts {
+			if tx.Receipt.BlockNumber.Uint64() == b.Number {
+				builder.Add(tx.Receipt.GasUsed, receiptmetrics.PriorityFee(tx.Receipt.EffectiveGasPrice, b.BaseFee))
+			}
+		}
+		stats := builder.Stats(percentiles)
+		stats.BaseFee = b.BaseFee
+		rows[b.Number] = stats
+	}
+	return rows, nil
+}
+
 func (a *testArchive) TransactionByHash(_ context.Context, hash common.Hash) (*archive.Transaction, error) {
 	return archivedByHash(a, a.txs, hash)
 }
@@ -113,16 +136,7 @@ func (a *testArchive) FilterLogs(_ context.Context, from, to uint64, _ filters.F
 	return nil
 }
 
-// FirstBlock fails once its context ends, as a client read does.
-func (a *testArchive) FirstBlock(ctx context.Context) (uint64, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	if a.err != nil {
-		return 0, a.err
-	}
-	return a.first, nil
-}
+func (a *testArchive) FirstBlock() uint64 { return a.first }
 
 func (a *testArchive) LatestBlock() uint64 { return a.head }
 
@@ -411,6 +425,7 @@ func TestChainReaderReadsTheBlocksThisNodeNoLongerHoldsFromTheArchive(t *testing
 		Hash:       hash,
 		Height:     1,
 		Time:       time.Unix(0, 1_700_000_000_123_456_789),
+		Execution:  utils.Some(abevm.BlockExecution{BaseFee: big.NewInt(7), GasUsed: 21_000}),
 		Txs:        []abevm.RawTx{raw},
 	}
 	byNumber, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
@@ -817,6 +832,26 @@ func TestFilterLogsSplitsARangeAtTheArchivesHead(t *testing.T) {
 	require.Equal(t, []uint64{3, 3, 5, 6, 8, 8}, blocksOf(got), "the archive's blocks, then the receipt store's")
 }
 
+func TestFilterLogsPrefersRetainedBlocksInAnOverlap(t *testing.T) {
+	reader, _, archived := newLogFixture(t, 9)
+	archived.logs = append(archived.logs, archivedLog(6, 0, contractB))
+	got, err := reader.FilterLogs(t.Context(), 5, 9, everyLog, nil)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{5, 6, 8, 8}, blocksOf(got))
+	require.Equal(t, contractA, got[1].Address)
+}
+
+func TestFilterLogsRejectsAMissingPrefixBeforeReading(t *testing.T) {
+	reader, _, archived := newLogFixture(t, 9)
+	archived.first = 3
+	for _, end := range []uint64{2, 5, 9} {
+		got, err := reader.FilterLogs(t.Context(), 1, end, everyLog, nil)
+		require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
+		require.Nil(t, got)
+	}
+	require.Zero(t, archived.reads)
+}
+
 func TestFilterLogsRefusesABlockNeitherSourceHolds(t *testing.T) {
 	reader, store, _ := newLogFixture(t, 3)
 
@@ -910,11 +945,12 @@ func TestEarliestBlock(t *testing.T) {
 		want   uint64
 	}{
 		{"without an archive", nil, logFloor},
-		{"an archive that starts below the floor", &testArchive{first: 2}, 2},
+		{"an archive that starts below the floor", &testArchive{first: 2, head: 2}, 2},
 		{"an archive that starts at the floor", &testArchive{first: logFloor}, logFloor},
 		{"an archive that starts above the floor", &testArchive{first: logFloor + 1}, logFloor},
 		{"an archive that recorded no start", &testArchive{first: 0}, logFloor},
-		{"an archive that fails", &testArchive{first: 2, err: errors.New("connection refused")}, logFloor},
+		{"an empty archive", &testArchive{first: 2, head: 1}, logFloor},
+		{"an unreachable archive retains its start", &testArchive{first: 2, head: 3, err: errors.New("connection refused")}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, store, _ := newLogFixture(t, 9)
@@ -948,6 +984,35 @@ func (s *localStats) GetBlockStats(_ sdk.Context, n uint64) (receipttypes.BlockS
 		return stats, nil
 	}
 	return receipttypes.BlockStats{}, s.notFound
+}
+
+func TestBlockStatsRangeReadsOnlyThePrunedPrefix(t *testing.T) {
+	store := evmonly.NewMemoryReceiptStore()
+	storeReceipts(t, store, 1025)
+	require.NoError(t, store.SetEarliestVersion(1025))
+	history := &testArchive{first: 1, head: 1025}
+	for n := uint64(1); n <= history.head; n++ {
+		history.blocks = append(history.blocks, &archive.Block{Number: n, BaseFee: big.NewInt(7)})
+	}
+	archiveTx(history, transfer(1), 1024, common.Hash{1}, 0)
+	archiveTx(history, transfer(2), 1025, common.Hash{2}, 0)
+	reader := logReader(t, store, history)
+
+	rows, err := reader.BlockStatsRange(t.Context(), 1, 1025, []float64{42}, big.NewInt(1))
+	require.NoError(t, err)
+	require.Len(t, rows, 1025)
+	require.Equal(t, 1, history.reads, "the archived range is one read")
+	reward, ok := rows[1024].RewardAt(42)
+	require.True(t, ok)
+	require.Equal(t, uint64(2), reward)
+	require.Zero(t, rows[1025].TxCount, "the retained block wins in the overlap")
+
+	history.err = errors.New("unavailable")
+	_, err = reader.BlockStatsRange(t.Context(), 1025, 1025, nil, nil)
+	require.NoError(t, err)
+	rows, err = reader.BlockStatsRange(t.Context(), 1024, 1025, nil, nil)
+	require.ErrorIs(t, err, history.err)
+	require.Nil(t, rows)
 }
 
 func TestGetBlockStatsReadsTheArchiveForTheStatsTheReceiptStoreDoesNotHold(t *testing.T) {

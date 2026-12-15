@@ -19,7 +19,9 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -338,6 +340,15 @@ func (b *replayBackend) GetReceipt(ctx context.Context, txHash common.Hash) (*ev
 
 func (b *replayBackend) GetBlockReceipts(_ context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 	return b.receipts.GetBlockReceipts(blockNumber)
+}
+
+func (b *replayBackend) BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error) {
+	found, err := b.GetBlockReceipts(ctx, number)
+	return receiptmetrics.LogsBloom(found.Or(nil)), err
+}
+
+func (b *replayBackend) BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error) {
+	return receiptdb.BlockStatsRange(receiptContext(ctx), b.receipts, from, to, percentiles, fallback)
 }
 
 func (b *replayBackend) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
