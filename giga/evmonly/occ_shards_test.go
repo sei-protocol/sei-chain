@@ -3,6 +3,7 @@ package evmonly
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"math"
 	"math/big"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
 
@@ -342,5 +344,39 @@ func TestOCCLargeBlockDeterminismAndPoolReuse(t *testing.T) {
 			require.Negative(t, bytes.Compare(par.ChangeSet.Accounts[k-1].Address[:], par.ChangeSet.Accounts[k].Address[:]), "block %d account order", i+1)
 		}
 		require.Equal(t, canonicalChangeSet(seq.ChangeSet), canonicalChangeSet(par.ChangeSet), "block %d changeset", i+1)
+	}
+}
+
+func TestOCCAccessSetAndDeltaLookupThreshold(t *testing.T) {
+	for _, count := range []int{8, occLinearLookupThreshold, occLinearLookupThreshold + 1, 128} {
+		t.Run(fmt.Sprintf("n=%d", count), func(t *testing.T) {
+			stateDB := newNativeStateDB(nil)
+			stateDB.enableAccessTracking()
+			addrs := make([]common.Address, count)
+			for i := range count {
+				addr := common.BigToAddress(big.NewInt(int64(count - i + 100)))
+				addrs[i] = addr
+				if i%2 == 0 {
+					stateDB.markWrite(stateAccessKey{kind: stateAccessBalance, address: addr})
+				} else {
+					stateDB.markWrite(stateAccessKey{kind: stateAccessNonce, address: addr})
+				}
+				stateDB.addCommutativeBalance(addr, uint256.NewInt(uint64(i+1)))
+			}
+
+			_, writes := stateDB.takeAccessSets()
+			deltas := stateDB.takeCommutativeBalanceDeltas()
+
+			for i, addr := range addrs {
+				require.Equal(t, i%2 == 0, writes.hasBalanceWrite(addr))
+				require.Equal(t, i%2 != 0, writes.hasKey(stateAccessKey{kind: stateAccessNonce, address: addr}))
+				got := findCommutativeBalanceDelta(deltas, addr)
+				require.NotNil(t, got)
+				require.Equal(t, int64(i+1), got.Int64())
+			}
+			absent := common.BigToAddress(big.NewInt(999999))
+			require.False(t, writes.hasBalanceWrite(absent))
+			require.Nil(t, findCommutativeBalanceDelta(deltas, absent))
+		})
 	}
 }
