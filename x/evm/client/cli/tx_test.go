@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -74,6 +75,45 @@ func TestGetNonce(t *testing.T) {
 		})
 	}
 }
+
+func TestGetValue(t *testing.T) {
+	commands := map[string]func() *cobra.Command{
+		"call-contract":   CmdCallContract,
+		"call-precompile": CmdCallPrecompile,
+	}
+	tests := []struct {
+		name  string
+		value *string
+		want  *big.Int
+	}{
+		{"default", nil, big.NewInt(0)},
+		{"zero", ptr("0"), big.NewInt(0)},
+		{"usei and wei", ptr("1000000000000123"), big.NewInt(1000000000000123)},
+		{"above uint64", ptr("100000000000000000000"), new(big.Int).Exp(big.NewInt(10), big.NewInt(20), nil)},
+		{"negative", ptr("-1"), nil},
+		{"not a number", ptr("1sei"), nil},
+		{"empty", ptr(""), nil},
+	}
+	for cmdName, newCmd := range commands {
+		for _, test := range tests {
+			t.Run(cmdName+"/"+test.name, func(t *testing.T) {
+				cmd := newCmd()
+				if test.value != nil {
+					require.NoError(t, cmd.Flags().Set(FlagValue, *test.value))
+				}
+				got, err := getValue(cmd)
+				if test.want == nil {
+					require.Error(t, err)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, 0, test.want.Cmp(got), "got %s", got)
+			})
+		}
+	}
+}
+
+func ptr(s string) *string { return &s }
 
 func getRPCServer(t *testing.T, result string) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
