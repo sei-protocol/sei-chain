@@ -206,6 +206,7 @@ func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) 
 				TxHashHex:   txHash.Hex(),
 				BlockNumber: block,
 				GasUsed:     21000,
+				From:        common.HexToAddress("0x5e5de4").Hex(),
 			},
 		}}
 		//nolint:gosec // small test heights

@@ -436,6 +436,7 @@ func recordsOf(block *archive.ExecutedBlock) []receipttypes.ReceiptRecord {
 			BlockNumber:      block.Number,
 			TransactionIndex: uint32(j), //nolint:gosec // a small test index
 			Status:           1,
+			From:             tx.Sender.Hex(),
 		}
 		for _, lg := range tx.Receipt.Logs {
 			topics := make([]string, len(lg.Topics))

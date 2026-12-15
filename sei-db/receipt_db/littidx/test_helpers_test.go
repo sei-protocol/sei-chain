@@ -7,9 +7,11 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"github.com/sei-protocol/sei-chain/utils"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
 )
@@ -21,6 +23,9 @@ func requireReceiptVersion(t *testing.T, store receiptdb.GigaReceiptStore, heigh
 	require.Eventually(t, func() bool { return store.LatestVersion() >= height },
 		5*time.Second, time.Millisecond)
 }
+
+// testSender is the account that sends every transaction of a test receipt.
+var testSender = common.HexToAddress("0x5e5de4")
 
 func newTestContext() (sdk.Context, storetypes.StoreKey) {
 	storeKey := storetypes.NewKVStoreKey("evm")
@@ -45,6 +50,7 @@ func makeTestReceipt(
 		TxHashHex:        txHash.Hex(),
 		BlockNumber:      blockNumber,
 		TransactionIndex: txIndex,
+		From:             testSender.Hex(),
 		Logs: []*types.Log{
 			{
 				Address: addr.Hex(),
@@ -54,4 +60,17 @@ func makeTestReceipt(
 			},
 		},
 	}
+}
+
+// testReceiptBloom returns the bloom of logs, as the executor stores it on a receipt.
+func testReceiptBloom(logs []*types.Log) []byte {
+	ethLogs := make([]*ethtypes.Log, len(logs))
+	for i, lg := range logs {
+		ethLogs[i] = &ethtypes.Log{
+			Address: common.HexToAddress(lg.Address),
+			Topics:  utils.Map(lg.Topics, common.HexToHash),
+		}
+	}
+	bloom := ethtypes.CreateBloom(&ethtypes.Receipt{Logs: ethLogs})
+	return bloom[:]
 }

@@ -48,6 +48,7 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 			TxHashHex:        hash.Hex(),
 			BlockNumber:      height,
 			TransactionIndex: txIndex,
+			From:             common.HexToAddress("0x5e5de4").Hex(),
 			Logs:             logs,
 		}}
 	}

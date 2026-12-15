@@ -62,6 +62,7 @@ func scanTestRecord(rng *rand.Rand, block uint64, txIndex uint32) receipttypes.R
 		TxHashHex:        txHash.Hex(),
 		BlockNumber:      block,
 		TransactionIndex: txIndex,
+		From:             testSender.Hex(),
 		Logs:             logs,
 	}}
 }

@@ -15,6 +15,9 @@ import (
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
+// testReceiptSender is the account that sends every transaction of a test receipt.
+var testReceiptSender = common.HexToAddress("0x5e5de4").Hex()
+
 func TestHeadPublishesQueryableReceipts(t *testing.T) {
 	for _, backend := range []string{"memory", "littidx"} {
 		for _, async := range []int{0, 2} {
@@ -40,6 +43,7 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(height)
 				require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
 					TxHashHex: hash.Hex(), BlockNumber: uint64(height), GasUsed: 21_000,
+					From: testReceiptSender,
 				}}}))
 				published, err := head.Wait(t.Context(), func(latest int64) bool { return latest >= height })
 				require.NoError(t, err)
@@ -85,7 +89,7 @@ func TestReceiptBlockPresence(t *testing.T) {
 				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(5000)
 				hash := common.Hash{1}
 				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(5000), []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
-					TxHashHex: hash.Hex(), BlockNumber: 5000,
+					TxHashHex: hash.Hex(), BlockNumber: 5000, From: testReceiptSender,
 				}}}))
 				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(5001), nil))
 				require.NoError(t, store.Flush())
@@ -136,6 +140,7 @@ func TestReceiptBlockTxHashes(t *testing.T) {
 					hash := common.Hash{index + 1}
 					return receipttypes.ReceiptRecord{TxHash: hash, Receipt: &evmtypes.Receipt{
 						TxHashHex: hash.Hex(), BlockNumber: 7, TransactionIndex: uint32(index), GasUsed: 21_000,
+						From: testReceiptSender,
 					}}
 				}
 				first, middle, last := record(0), record(1), record(2)
