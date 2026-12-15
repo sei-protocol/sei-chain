@@ -18,6 +18,7 @@ import (
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/ethclient"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/ethereum/go-ethereum/trie"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
@@ -57,7 +58,7 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 
 // New heads follow receipt publication, without an executed-block notification.
 func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
-	block, _, _, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	block, tx1, tx2, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
 	records, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared), 7)
 	require.NoError(t, err)
 	store := evmonly.NewMemoryReceiptStore()
@@ -76,6 +77,7 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 		require.Equal(t, uint64(43_500), header.GasUsed)
 		require.Equal(t, uint64(35_000_000), header.GasLimit)
 		require.Equal(t, uint64(1_700_000_000), header.Time)
+		require.Equal(t, ethtypes.DeriveSha(ethtypes.Transactions{tx1, tx2}, trie.NewStackTrie(nil)), header.TxHash)
 	case err := <-sub.Err():
 		t.Fatalf("subscription failed: %v", err)
 	}
