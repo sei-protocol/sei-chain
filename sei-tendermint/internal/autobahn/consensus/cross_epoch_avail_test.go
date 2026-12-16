@@ -90,7 +90,11 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 					if _, err := av.ProduceLocalBlock(lane, av.NextBlock(lane), types.GenPayload(rng)); err != nil {
 						return err
 					}
-					if err := byzantine.Avail().TestWaitForLaneQCs(ctx, byzantine.Avail().ConsensusSpec().Load()); err != nil {
+					spec, err := byzantine.Avail().ConsensusSpec().Wait(ctx, func(spec types.ConsensusSpec) bool { return spec.Height() >= road })
+					if err != nil {
+						return err
+					}
+					if err := byzantine.Avail().TestWaitForLaneQCs(ctx, spec); err != nil {
 						return err
 					}
 					allowedSpec.Store(road + 1)
