@@ -306,38 +306,33 @@ func (e *Executor) orderTxs(ctx context.Context, req PreparedBlock, source State
 	if e.occPool == nil || e.closed.Load() || len(req.Txs) < occParallelNoncePrefetchThreshold {
 		return req.orderTxs(source), nil
 	}
-	var prefetchErr error
+	senderIdx := make(map[common.Address]int, len(req.Txs))
+	senders := make([]common.Address, 0, len(req.Txs))
+	for _, tx := range req.Txs {
+		s := tx.Sender()
+		if _, ok := senderIdx[s]; !ok {
+			senderIdx[s] = len(senders)
+			senders = append(senders, s)
+		}
+	}
+	if len(senders) < occParallelNoncePrefetchThreshold {
+		return req.orderTxs(source), nil
+	}
+	nonces, err := e.prefetchNonces(ctx, senders, source)
+	if errors.Is(err, errOCCWorkerPoolClosed) {
+		return req.orderTxs(source), nil
+	}
+	if err != nil {
+		return OrderedBlock{}, err
+	}
 	txs := abevm.CanonicalOrder{
-		BaseFee:  req.Context.BaseFee,
-		GetNonce: source.GetNonce,
-		PrefetchNonces: func(senders []common.Address) []uint64 {
-			if len(senders) < occParallelNoncePrefetchThreshold {
-				return fetchNoncesSequential(senders, source)
-			}
-			nonces, err := e.prefetchNonces(ctx, senders, source)
-			if errors.Is(err, errOCCWorkerPoolClosed) {
-				return fetchNoncesSequential(senders, source)
-			}
-			if err != nil {
-				prefetchErr = err
-				return nil
-			}
-			return nonces
+		BaseFee: req.Context.BaseFee,
+		GetNonce: func(addr common.Address) uint64 {
+			return nonces[senderIdx[addr]]
 		},
 		Txs: req.Txs,
 	}.Run()
-	if prefetchErr != nil {
-		return OrderedBlock{}, prefetchErr
-	}
 	return OrderedBlock{Context: req.Context, Txs: txs}, nil
-}
-
-func fetchNoncesSequential(senders []common.Address, source StateReader) []uint64 {
-	nonces := make([]uint64, len(senders))
-	for i, sender := range senders {
-		nonces[i] = source.GetNonce(sender)
-	}
-	return nonces
 }
 
 func (e *Executor) prefetchNonces(ctx context.Context, senders []common.Address, source StateReader) ([]uint64, error) {

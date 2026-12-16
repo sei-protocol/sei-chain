@@ -124,19 +124,6 @@ func orderHashes(txs []EvmTx) []common.Hash {
 	return hashes
 }
 
-func runCanonicalOrderWithPrefetch(o CanonicalOrder) []EvmTx {
-	getNonce := o.GetNonce
-	o.GetNonce = nil
-	o.PrefetchNonces = func(senders []common.Address) []uint64 {
-		nonces := make([]uint64, len(senders))
-		for i, s := range senders {
-			nonces[i] = getNonce(s)
-		}
-		return nonces
-	}
-	return o.Run()
-}
-
 func TestCanonicalOrder(t *testing.T) {
 	a, b := testAddress(1), testAddress(2)
 	a0 := orderTestTx(a, 0, 5, 200, 0)
@@ -181,7 +168,6 @@ func TestCanonicalOrder(t *testing.T) {
 		run  func(CanonicalOrder) []EvmTx
 	}{
 		{"sort", CanonicalOrder.Run},
-		{"sort_prefetch", runCanonicalOrderWithPrefetch},
 		{"kahn", referenceCanonicalOrder},
 	} {
 		t.Run(algorithm.name, func(t *testing.T) {
@@ -206,7 +192,6 @@ func TestCanonicalOrderPermutationInvariant(t *testing.T) {
 		run  func(CanonicalOrder) []EvmTx
 	}{
 		{"sort", CanonicalOrder.Run},
-		{"sort_prefetch", runCanonicalOrderWithPrefetch},
 		{"kahn", referenceCanonicalOrder},
 	} {
 		t.Run(algorithm.name, func(t *testing.T) {
@@ -234,7 +219,6 @@ func TestCanonicalOrderMatchesReference(t *testing.T) {
 		run  func(CanonicalOrder) []EvmTx
 	}{
 		{"sort", CanonicalOrder.Run},
-		{"sort_prefetch", runCanonicalOrderWithPrefetch},
 		{"kahn", referenceCanonicalOrder},
 	} {
 		t.Run(algorithm.name, func(t *testing.T) {
@@ -266,30 +250,6 @@ func TestCanonicalOrderMatchesReference(t *testing.T) {
 				assertCanonicalOrderProperties(t, order, got)
 				require.Equal(t, orderHashes(referenceCanonicalOrder(order)), orderHashes(got), "batch %d", batch)
 			}
-		})
-	}
-}
-
-func TestCanonicalOrderPrefetchAbort(t *testing.T) {
-	txs := []EvmTx{
-		orderTestTx(testAddress(1), 0, 5, 200, 0),
-		orderTestTx(testAddress(2), 0, 5, 200, 1),
-	}
-	for _, tc := range []struct {
-		name string
-		fn   func([]common.Address) []uint64
-	}{
-		{"nil", func([]common.Address) []uint64 { return nil }},
-		{"short", func([]common.Address) []uint64 { return []uint64{0} }},
-		{"long", func([]common.Address) []uint64 { return []uint64{0, 0, 0} }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			order := CanonicalOrder{
-				BaseFee:        big.NewInt(10),
-				PrefetchNonces: tc.fn,
-				Txs:            txs,
-			}
-			require.Nil(t, order.Run())
 		})
 	}
 }
