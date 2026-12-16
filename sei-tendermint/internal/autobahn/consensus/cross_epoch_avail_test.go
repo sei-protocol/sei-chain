@@ -36,6 +36,7 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 		}
 		return nil
 	}
+	// Roads below allowedSpec may be proposed; a road is allowed only once its block has a LaneQC, so no road is empty.
 	allowedSpec := utils.NewAtomicSend(types.RoadHeight(0))
 	var states []*State
 	for i, key := range keys {
@@ -45,7 +46,7 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 		}
 		state := utils.OrPanic1(NewState(&Config{
 			SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
-				_, err := allowedSpec.Wait(ctx, func(height types.RoadHeight) bool { return spec.Height() <= height })
+				_, err := allowedSpec.Wait(ctx, func(height types.RoadHeight) bool { return spec.Height() < height })
 				return err
 			},
 			Key:         key,
@@ -92,7 +93,7 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 					if err := byzantine.Avail().TestWaitForLaneQCs(ctx, byzantine.Avail().ConsensusSpec().Load()); err != nil {
 						return err
 					}
-					allowedSpec.Store(road)
+					allowedSpec.Store(road + 1)
 					// Byzantine node is guaranteed to get CommitQC.
 					qc, err := byzantine.Avail().CommitQC(ctx, road)
 					if err != nil {
