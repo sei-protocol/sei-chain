@@ -150,7 +150,7 @@ func finalizeRoadBlock(t *testing.T, app *evmOnlyApplication, keys []atypes.Secr
 	payload, err := (atypes.PayloadBuilder{CreatedAt: time.Unix(1, 0), Txs: payloadTxs}).Build()
 	require.NoError(t, err)
 	lane := ep.Committee().Lanes().At(0)
-	laneBlock := atypes.NewLaneBlock(lane, atypes.LaneRangeOpt(utils.None[*atypes.CommitQC](), lane).Next(), atypes.LaneBlockHeaderHash{}, payload)
+	laneBlock := atypes.NewLaneBlock(ep.Committee().ChainID(), lane, atypes.LaneRangeOpt(utils.None[*atypes.CommitQC](), lane).Next(), atypes.LaneBlockHeaderHash{}, payload)
 	laneQC := data.TestLaneQC(ep.EpochIndex(), keys, laneBlock.Header())
 	view := atypes.ViewSpec{ConsensusSpec: atypes.ConsensusSpec{Epoch: ep, GenesisTimestamp: time.Unix(1, 0)}}
 	proposal, err := atypes.NewProposal(keys[0], view, view.NextTimestamp(), map[atypes.LaneID]*atypes.LaneQC{lane: laneQC})
