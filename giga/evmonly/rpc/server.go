@@ -385,6 +385,21 @@ func committedHead(ctx context.Context, backend Backend) (int64, error) {
 	return backend.EvmBlockNumber().Load(), nil
 }
 
+// receiptHead returns the highest block whose receipts are queryable, capped at the head the request
+// carrying ctx pins. It fails when the pinned head cannot be served to ctx.
+func receiptHead(ctx context.Context, backend Backend) (int64, error) {
+	head, err := pinnedHead(ctx)
+	if err != nil {
+		return 0, err
+	}
+	// Read after the pinned head's block is indexed, so the cap cannot fall below the pinned head.
+	latest := backend.LatestReceiptVersion()
+	if pinned, ok := head.Get(); ok {
+		latest = min(latest, pinned)
+	}
+	return latest, nil
+}
+
 // websocketHandler upgrades incoming connections to WebSocket and serves the
 // same JSON-RPC methods as the HTTP listener over them.
 func websocketHandler(rpcServer *ethrpc.Server) http.Handler {
