@@ -3,8 +3,8 @@ package consensus
 import (
 	"context"
 	"fmt"
-	"testing"
 	"sync/atomic"
+	"testing"
 	"testing/synctest"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -33,16 +33,16 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 				Key: key,
 				SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
 					utils.SyncTestWait(t)
-					if i==0 && stop0.Load() {
+					if i == 0 && stop0.Load() {
 						<-ctx.Done()
 					}
 					return ctx.Err()
 				},
 				ViewTimeout: func(ctx context.Context, spec types.ViewSpec) error {
-					utils.SyncTestWait(t)
 					if spec.View().Number == 0 {
 						view0Participated.Store(true)
 					}
+					utils.SyncTestWait(t)
 					return ctx.Err()
 				},
 			}, newTestDataState(t, registry)))
@@ -56,18 +56,18 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 				sc.SpawnBg(func() error { return utils.IgnoreCancel(state.Run(ctx)) })
 			}
 			sc.SpawnBg(func() error { return utils.IgnoreCancel(RunTestNetwork(ctx, states)) })
-		
+
 			state := states[0]
 			h := state.Data().NextAppProposal()
-			
+
 			t.Logf("Wait for all validators to produce a block.")
 			// All blocks should be finalized in view 0.
 			seen := map[types.PublicKey]bool{}
-			for ;len(seen)<len(keys); h += 1 {
+			for ; len(seen) < len(keys); h += 1 {
 				b := utils.OrPanic1(state.Data().RoadBlock(ctx, h))
-				view := b.QC().QC().View() 
+				view := b.QC().QC().View()
 				if view.Number != 0 {
-					return fmt.Errorf("expected view 0, got %v",view)
+					return fmt.Errorf("expected view 0, got %v", view)
 				}
 				seen[committee.Leader(view)] = true
 			}
@@ -76,7 +76,7 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 			// Other validators should eventually start skipping validator 0 views.
 			stop0.Store(true)
 			clear(seen)
-			for ;len(seen)+1<len(keys); h += 1 {
+			for ; len(seen)+1 < len(keys); h += 1 {
 				view0Participated.Store(false)
 				b := utils.OrPanic1(state.Data().RoadBlock(ctx, h))
 				view := b.QC().QC().View()
@@ -89,23 +89,24 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 				for i := range view.Number {
 					prevView := view
 					prevView.Number = i
-					if got,want := committee.Leader(prevView),keys[0].Public(); got!=want {
+					if got, want := committee.Leader(prevView), keys[0].Public(); got != want {
 						return fmt.Errorf("online validator view timed out")
 					}
 				}
-				if view.Number>0 && !view0Participated.Load() {
+				if view.Number > 0 && !view0Participated.Load() {
 					// Some views were properly skipped.
 					seen[leader] = true
 				}
 			}
 
 			t.Logf("Restart validator 0.")
+			stop0.Store(false)
 			// Eventually validator 0 should finalize blocks again.
-			for ;; h += 1 {
+			for ; ; h += 1 {
 				b := utils.OrPanic1(state.Data().RoadBlock(ctx, h))
 				view := b.QC().QC().View()
 				if committee.Leader(view) == keys[0].Public() {
-				  break	
+					break
 				}
 			}
 			return nil
