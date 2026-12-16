@@ -1,7 +1,7 @@
 const { expect } = require("chai");
 
 const { setupSigners, getAdmin, getSeiBalance, printClaimMsg, addKey, getKeySeiAddress, fundSeiAddress,hex2uint8,
-    deployWasm, printClaimSpecificMsg, WASM, queryWasm, printClaimMsgBySender, isEvmOnlyChain
+    printClaimMsgBySender, isEvmOnlyChain
 } = require("./lib");
 
 
@@ -11,8 +11,8 @@ describe("Sei Solo Tester", function () {
     let admin;
 
     before(async function () {
-        // Solo claims move a Sei account's bank and CW20 balances to an EVM
-        // address. The EVM-only Autobahn chain has no Sei accounts or CosmWasm.
+        // Solo claims move a Sei account's bank balances to an EVM address.
+        // The EVM-only Autobahn chain has no Sei accounts.
         if (await isEvmOnlyChain()) {
             this.skip()
             return
@@ -82,45 +82,6 @@ describe("Sei Solo Tester", function () {
             } catch (error) {
                 expect(error.receipt.status).to.equal(0);
             }
-        });
-    });
-
-    describe("Claim CW20 Tester", function () {
-        const SoloPrecompileContract = '0x000000000000000000000000000000000000100C';
-        let solo;
-        let soloAddr;
-        let cw20Address;
-
-        before(async function () {
-            const signer = accounts[0].signer
-            const contractABIPath = '../../precompiles/solo/abi.json';
-            const contractABI = require(contractABIPath);
-            // Get a contract instance
-            solo = new ethers.Contract(SoloPrecompileContract, contractABI, signer);
-            soloAddr = await getKeySeiAddress("solo");
-            await fundSeiAddress(soloAddr);
-            cw20Address = await deployWasm(WASM.CW20, soloAddr, "cw20", {
-                name: "Test",
-                symbol: "TEST",
-                decimals: 6,
-                initial_balances: [
-                    { address: soloAddr, amount: "2000000" },
-                ]
-            });
-
-        });
-
-        it("Claims all CW20 balances from the old account", async function () {
-            let signerAddr = await accounts[0].signer.getAddress();
-            let claimMsg = await printClaimSpecificMsg("solo", signerAddr, "CW20", cw20Address);
-            let payload = hex2uint8(claimMsg);
-            const claim = await solo.claimSpecific(payload, {gasLimit: 200000});
-            const receipt = await claim.wait();
-            expect(receipt.status).to.equal(1);
-            const result = await queryWasm(cw20Address, "balance", {address: soloAddr});
-            expect(result.data.balance).to.equal('0');
-            const claimerResult = await queryWasm(cw20Address, "balance", {address: accounts[0].seiAddress});
-            expect(claimerResult.data.balance).to.equal('2000000');
         });
     });
 });

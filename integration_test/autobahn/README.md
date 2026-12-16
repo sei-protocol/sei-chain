@@ -25,9 +25,6 @@ body.
   `eth_getRawTransactionByHash`, and `eth_getTransactionByBlockNumberAndIndex` /
   `eth_getTransactionByBlockHashAndIndex`, which return the transaction at a
   position in a block exactly as the full-transaction block lists it.
-  `eth_getVMError` and `eth_getTransactionErrorByHash` return the EVM error a
-  finalized transaction failed with, or `""` when it succeeded; for an unknown
-  hash the first returns an error and the second `""`, as on the regular RPC.
 - State: `eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`,
   `eth_getStorageAt`, `eth_call`, `eth_estimateGas`, `eth_createAccessList`,
   and `eth_estimateGasAfterCalls` (which applies up to
@@ -128,7 +125,7 @@ subscription other than `newHeads` and `logs`:
 - Blob (EIP-4844) transactions are not accepted.
 
 `make autobahn-integration-test` starts a local four-validator cluster and,
-after a 4,000-transfer load, one contract deploy, and one failing deploy,
+after a 4,000-transfer load and a contract deploy,
 checks every method above except the `debug_trace*` methods on all four
 validators, including that they return the same blocks and receipts. It traces
 the deploy and its block on the RPC node, which keeps the state history a past
