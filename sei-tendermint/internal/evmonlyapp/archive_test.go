@@ -3,7 +3,6 @@ package evmonlyapp
 import (
 	"context"
 	"crypto/ecdsa"
-	"errors"
 	"math/big"
 	"os"
 	"testing"
@@ -68,12 +67,13 @@ func emptyArchiveTestConfig(t *testing.T) clickhouse.Config {
 // empty archive on the package's ClickHouse server and holds the state after its newest block only.
 func newArchivedTestApp(t *testing.T, alloc GenesisAlloc) *evmOnlyApplication {
 	t.Helper()
-	return openArchivedTestApp(t, emptyArchiveTestConfig(t), alloc)
+	return openArchivedTestApp(t, emptyArchiveTestConfig(t), nil, alloc)
 }
 
-// openArchivedTestApp returns an initialized application of a chain with alloc, which writes its blocks to the
-// archive in archiveConfig and holds the state after its newest block only.
-func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, alloc GenesisAlloc) *evmOnlyApplication {
+// openArchivedTestApp returns an initialized application of a chain with alloc and the genesis validators
+// evmOnlyTestGenesisValidators makes of validators, which writes its blocks to the archive in archiveConfig and
+// holds the state after its newest block only.
+func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, validators abevm.CommitteeWeights, alloc GenesisAlloc) *evmOnlyApplication {
 	t.Helper()
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
@@ -82,7 +82,7 @@ func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, alloc Ge
 	app, err := NewEVMOnlyApplication(
 		evmOnlyTestChainID,
 		storage,
-		openEVMOnlyTestEpochs(t, storage, nil, 1),
+		openEVMOnlyTestEpochs(t, storage, validators, 1),
 		gigaconfig.DefaultConfig.Execution,
 		utils.None[precompiles.Registry](),
 		alloc,
@@ -158,7 +158,7 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 	awaitArchive(t, app, 3)
 
 	for height := int64(1); height <= 2; height++ {
-		_, err := app.localNonceAt(sender, height)
+		_, err := app.evmStateAt(height)
 		require.ErrorIs(t, err, abevm.ErrPruned, "the node no longer holds block %d", height)
 		want := after[height]
 
@@ -249,7 +249,7 @@ func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	exporter, err := chstore.StartExporter(t.Context(), archiveConfig, evmOnlyTestChainID, 3, nil)
 	require.NoError(t, err)
 	require.NoError(t, exporter.Close())
-	app := openArchivedTestApp(t, archiveConfig, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+	app := openArchivedTestApp(t, archiveConfig, nil, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender:   {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
 		contract: genesisTestContract(),
 	}})
@@ -278,22 +278,6 @@ func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	require.ErrorContains(t, err, "the EVM state after block 3 is held neither by this node nor by the archive")
 	_, err = app.EvmNonceAt(sender, 2)
 	require.ErrorIs(t, err, abevm.ErrPruned, "a block before the archive's first")
-}
-
-func TestArchiveReadErrors(t *testing.T) {
-	err := archiveError(5, archive.ErrNotFound)
-	require.ErrorIs(t, err, abevm.ErrPruned)
-	require.ErrorContains(t, err, "the EVM state after block 5 is held neither by this node nor by the archive")
-
-	down := errors.New("connection refused")
-	err = archiveError(5, down)
-	require.ErrorIs(t, err, down)
-	require.ErrorContains(t, err, "read the EVM state after block 5 from the archive")
-
-	require.NoError(t, unchangedError(5, nil))
-	err = unchangedError(5, abevm.ErrPruned)
-	require.ErrorIs(t, err, abevm.ErrPruned, "the archive's newest block, which this node no longer holds either")
-	require.ErrorContains(t, err, "the EVM state after block 5 is held neither by this node nor by the archive")
 }
 
 // The archive serves the receipts and stats of a block the node no longer holds as the node served them before.
@@ -335,14 +319,16 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.NoError(t, local.PruneHistory(2))
 	_, err = local.GetReceipt(ctx, txs[0].Hash())
 	require.ErrorIs(t, err, receiptdb.ErrNotFound, "the node no longer holds block 1")
-	history := app.storage.ArchiveReader()
+	chain := app.storage.ChainReader()
 	for i, raw := range txs {
-		archived, err := history.ReceiptByHash(t.Context(), raw.Hash())
+		found, err := chain.TransactionReceipt(t.Context(), raw.Hash())
 		require.NoError(t, err, "transaction %d", i)
-		require.Equal(t, block.Hash, archived.Receipt.BlockHash, "transaction %d", i)
-		require.Equal(t, want[i], evmonly.ArchivedReceipt(archived), "transaction %d", i)
+		archived, ok := found.Get()
+		require.True(t, ok, "transaction %d", i)
+		require.Equal(t, block.Hash, archived.BlockHash, "transaction %d", i)
+		require.Equal(t, want[i], archived.Receipt, "transaction %d", i)
 	}
-	stats, err := app.storage.ReceiptReader().GetBlockStats(ctx, 1)
+	stats, err := chain.GetBlockStats(t.Context(), 1)
 	require.NoError(t, err)
 	require.Equal(t, wantStats.TotalGasUsed, stats.TotalGasUsed)
 	require.Zero(t, wantStats.BaseFee.Cmp(stats.BaseFee), "base fee %s", stats.BaseFee)
@@ -538,9 +524,8 @@ func requireSameLogs(t *testing.T, want, got []logKey, format string, args ...an
 
 // openArchive returns a reader of the archive in cfg whose newest committed block is head.
 func openArchive(t *testing.T, cfg clickhouse.Config, head uint64) *chstore.Reader {
-	r, err := chstore.OpenReader(cfg, 1)
+	r, err := chstore.OpenReader(t.Context(), cfg, 1, func() uint64 { return head })
 	require.NoError(t, err)
-	r.SetHead(head)
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	return r
 }

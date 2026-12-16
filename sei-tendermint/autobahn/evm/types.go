@@ -150,6 +150,13 @@ type EvmBlock struct {
 	Height     types.RoadHeight
 	Time       time.Time
 	Txs        []RawTx
+	Execution  utils.Option[BlockExecution]
+}
+
+// BlockExecution holds the execution results available with a finalized block.
+type BlockExecution struct {
+	BaseFee *big.Int
+	GasUsed uint64
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.

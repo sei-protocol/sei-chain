@@ -100,7 +100,7 @@ func (b *traceBackend) BlockWithTraceMetadataByHash(ctx context.Context, hash co
 
 // BlockWithTraceMetadataByNumber returns the block at number, or nil when there is none. Head tags
 // name the latest block whose receipts are indexed, or for calls the latest committed block;
-// earliest names the earliest block the receipt store retains, and a height below the chain's
+// earliest names the earliest block served, and a height below the chain's
 // first block a block holding only its number.
 func (b *traceBackend) BlockWithTraceMetadataByNumber(ctx context.Context, number ethrpc.BlockNumber) (*ethtypes.Block, []tracersutils.TraceBlockMetadata, error) {
 	if number >= 0 && number.Int64() < firstBlockHeight(b.backend) {
@@ -134,7 +134,7 @@ func (b *traceBackend) traceHeight(ctx context.Context, number ethrpc.BlockNumbe
 		_, latest := indexedRange(ctx, b.backend)
 		return utils.Clamp[int64](latest), nil
 	case earliestBlock:
-		return earliestRetainedHeight(b.backend), nil
+		return earliestHeight(ctx, b.backend), nil
 	}
 	return number.Int64(), nil
 }
@@ -189,12 +189,13 @@ func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) (
 	if _, latest := indexedRange(ctx, b.backend); height > latest {
 		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d", errTraceBlockNotIndexed, height))
 	}
-	records, err := storedBlockReceiptRecords(b.backend, height)
+	found, err := b.backend.GetBlockReceipts(ctx, height)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
 	}
-	// Checked after the read, so a retention floor that rose during it is caught too.
-	if earliest, _ := indexedRange(ctx, b.backend); height < earliest {
+	records, ok := found.Get()
+	if !ok {
+		earliest, _ := indexedRange(ctx, b.backend)
 		return nil, prunedError(errTraceBlockPruned, height, earliest)
 	}
 	txs := make([]*ethtypes.Transaction, 0, len(records))
@@ -211,18 +212,15 @@ func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) (
 	return txs, nil
 }
 
-// GetTransaction locates a finalized transaction by its stored receipt. Its index is its position in
-// the stored block.
+// GetTransaction returns the finalized transaction with hash, its block hash and number, and its
+// index in its block.
 func (b *traceBackend) GetTransaction(ctx context.Context, hash common.Hash) (bool, *ethtypes.Transaction, common.Hash, uint64, uint64, error) {
-	stored, block, err := lookupFinalizedTx(ctx, b.backend, hash)
-	if err != nil || stored == nil {
+	found, err := transactionByHash(ctx, b.backend, hash)
+	tx, ok := found.Get()
+	if err != nil || !ok {
 		return false, nil, common.Hash{}, 0, 0, err
 	}
-	tx, err := blockTx(block, int(stored.TransactionIndex))
-	if err != nil {
-		return false, nil, common.Hash{}, 0, 0, err
-	}
-	return true, tx, block.Hash, stored.BlockNumber, uint64(stored.TransactionIndex), nil
+	return true, tx.Tx, tx.BlockHash, tx.BlockNumber, uint64(tx.Index), nil
 }
 
 // GetCanonicalTransaction returns the finalized transaction with hash, its block hash and number,

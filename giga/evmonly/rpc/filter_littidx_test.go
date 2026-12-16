@@ -11,6 +11,7 @@ import (
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
@@ -127,7 +128,7 @@ func TestGetLogsLittIdxRefusesBlocksBeforeFirstWrite(t *testing.T) {
 
 	api := &filterAPI{backend: withStore(filterFixtureBackend(t, head), store)}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(2), ToBlock: big.NewInt(2)})
-	require.ErrorIs(t, err, errLogRangePruned)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(first), ToBlock: big.NewInt(head)})
 	require.NoError(t, err)
@@ -161,7 +162,7 @@ func TestGetLogsLittIdxRefusesRollbackTarget(t *testing.T) {
 
 	api := &filterAPI{backend: withStore(filterFixtureBackend(t, target+1), store)}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(target), ToBlock: big.NewInt(target)})
-	require.ErrorIs(t, err, errLogRangePruned)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(target + 1), ToBlock: big.NewInt(target + 1)})
 	require.NoError(t, err)

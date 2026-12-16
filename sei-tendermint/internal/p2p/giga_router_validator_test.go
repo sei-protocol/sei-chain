@@ -181,75 +181,17 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 				return fmt.Errorf("state mismatch app[%v]: %w", i, err)
 			}
 		}
-		for i, gr := range gigas {
+		for i := range gigas {
 			committed := apps[i].LastBlockHeight()
 			if committed <= 0 {
 				return fmt.Errorf("app[%v].LastBlockHeight(): got %v, want positive", i, committed)
 			}
 			// Covers Executor.ExecutedBlocks — the watch behind
-			// eth_subscribe("newHeads"). It must reach the committed height,
-			// and the block it names must be readable via BlockByNumber.
-			executed, err := executors[i].ExecutedBlocks().Wait(ctx, func(w atypes.ExecutedBlocks) bool {
+			// eth_subscribe("newHeads"). It must reach the committed height.
+			if _, err := executors[i].ExecutedBlocks().Wait(ctx, func(w atypes.ExecutedBlocks) bool {
 				return int64(w.Latest().Height) >= committed
-			})
-			if err != nil {
+			}); err != nil {
 				return fmt.Errorf("executor[%v].ExecutedBlocks().Wait(): %w", i, err)
-			}
-			_, err = gr.BlockByNumber(ctx, utils.Some(utils.Clamp[int64](executed.Latest().Height)))
-			if err != nil {
-				return fmt.Errorf("router[%v].BlockByNumber(executed=%v): %w", i, executed.Latest().Height, err)
-			}
-			// Covers GigaRouter.BlockByNumber — the accessor used by the
-			// EVM-only RPC backend. Fetch the last committed block and verify its height and hash.
-			found, err := gr.BlockByNumber(ctx, utils.Some(committed))
-			if err != nil {
-				return fmt.Errorf("router[%v].BlockByNumber(%v): %w", i, committed, err)
-			}
-			rb := found.OrPanic("committed block")
-			if err := utils.TestDiff(atypes.RoadHeight(committed), rb.Height); err != nil { //nolint:gosec // committed is positive.
-				return fmt.Errorf("router[%v].BlockByNumber(%v) height: %w", i, committed, err)
-			}
-			if rb.Hash == (common.Hash{}) {
-				return fmt.Errorf("router[%v].BlockByNumber(%v): empty hash", i, committed)
-			}
-			// Round-trip the block hash and assert that both lookups return the same EvmBlock.
-			byHash, err := gr.BlockByHash(ctx, rb.Hash)
-			if err != nil {
-				return err
-			}
-			rbh, ok := byHash.Get()
-			if !ok {
-				return fmt.Errorf("router[%v].BlockByHash(%x): missing block", i, rb.Hash)
-			}
-			if err := utils.TestDiff(rb, rbh); err != nil {
-				return fmt.Errorf("router[%v].BlockByHash(%x) differs from BlockByNumber(%v): %w", i, rb.Hash, committed, err)
-			}
-		}
-		// Payload.Txs round-trips: for every retained block, the txs the
-		// data layer holds (RoadBlock.Txs()) must equal the txs
-		// surfaced through BlockByNumber. Iterates the full retain window
-		// rather than a fixed tail so the assertion holds regardless of
-		// where producers placed the test txs. Reaches into giga0.data
-		// directly — internal same-package access.
-		giga0 := gigas[0]
-		latest := apps[0].LastBlockHeight()
-		for h := int64(1); h <= latest; h++ {
-			gbn := atypes.RoadHeight(h) //nolint:gosec // h is positive
-			gb, err := giga0.data.RoadBlock(ctx, gbn)
-			if err != nil {
-				continue // pruned out of the retain window
-			}
-			found, err := giga0.BlockByNumber(ctx, utils.Some(h))
-			if err != nil {
-				return fmt.Errorf("router[0].BlockByNumber(%v): %w", h, err)
-			}
-			rb := found.OrPanic("retained block")
-			txs := make([]abevm.RawTx, len(gb.Txs()))
-			for i, raw := range gb.Txs() {
-				txs[i] = raw
-			}
-			if err := utils.TestDiff(txs, rb.Txs); err != nil {
-				return fmt.Errorf("router[0].BlockByNumber(%v).Txs differs from data.RoadBlock(%v).Txs: %w", h, h, err)
 			}
 		}
 		return nil
