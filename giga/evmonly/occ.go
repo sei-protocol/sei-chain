@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"slices"
 	"sort"
+	"sync"
 	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -34,11 +35,11 @@ type occTxExecution struct {
 	txResult                 TxResult
 	receipt                  *ethtypes.Receipt
 	changeSet                StateChangeSet
-	readSet                  map[stateAccessKey]struct{}
-	writeSet                 map[stateAccessKey]struct{}
+	readSet                  occAccessSet
+	writeSet                 occAccessSet
 	gasUsed                  uint64
 	gasLimit                 uint64
-	commutativeBalanceDeltas map[common.Address]*big.Int
+	commutativeBalanceDeltas []commutativeBalanceDelta
 	shards                   occShardSet
 	incarnation              int
 	sourcePrefix             int
@@ -100,6 +101,7 @@ func (e *Executor) executeBlockOCC(ctx context.Context, req OrderedBlock, source
 	if err != nil {
 		return nil, err
 	}
+	defer releaseBlockSTMState(finalState)
 	e.blockPhases.SetPhase(phaseOCCMerge)
 	result, err := e.mergeOCCResults(ctx, results, finalState)
 	if errors.Is(err, errOCCWorkerPoolClosed) {
@@ -311,7 +313,7 @@ func (e *Executor) executeTxSpeculative(
 		writeSet:                 writeSet,
 		gasUsed:                  txResult.GasUsed,
 		gasLimit:                 gasLimit,
-		commutativeBalanceDeltas: stateDB.commutativeBalanceDeltasBig(),
+		commutativeBalanceDeltas: stateDB.takeCommutativeBalanceDeltas(),
 	}
 	if err != nil {
 		return result, fmt.Errorf("execute tx %d %s: %w", txIndex, p.Hash(), err)
@@ -323,6 +325,7 @@ func (e *Executor) executeTxSpeculative(
 type blockSTMValidationState struct {
 	prefix            *blockSTMState
 	writes            *stateAccessIndex
+	txShards          []occShardSet
 	cumulativeGasUsed uint64
 	nextToValidate    int
 	// passLookahead is how many results the next parallel pass looks ahead over.
@@ -331,10 +334,20 @@ type blockSTMValidationState struct {
 	passCumulative []uint64
 }
 
-func newBlockSTMValidationState(source StateReader) *blockSTMValidationState {
+func newBlockSTMValidationState(source StateReader, txCount int) *blockSTMValidationState {
 	return &blockSTMValidationState{
 		prefix:        newBlockSTMState(source),
 		writes:        newStateAccessIndex(),
+		txShards:      make([]occShardSet, txCount),
+		passLookahead: occMinPassLookahead,
+	}
+}
+
+func acquireBlockSTMValidationState(source StateReader, txCount int) *blockSTMValidationState {
+	return &blockSTMValidationState{
+		prefix:        acquireBlockSTMState(source),
+		writes:        acquireStateAccessIndex(),
+		txShards:      make([]occShardSet, txCount),
 		passLookahead: occMinPassLookahead,
 	}
 }
@@ -346,9 +359,19 @@ func (e *Executor) validateBlockSTM(
 	source StateReader,
 	results []occTxExecution,
 ) ([]occTxExecution, *blockSTMState, occValidationResult, error) {
-	state := newBlockSTMValidationState(source)
+	state := acquireBlockSTMValidationState(source, len(results))
+	defer releaseStateAccessIndex(state.writes)
+	var returnedPrefix bool
+	defer func() {
+		if !returnedPrefix {
+			releaseBlockSTMState(state.prefix)
+		}
+	}()
 	validation := occValidationResult{}
-	if err := state.writes.indexResults(ctx, pool, results); err != nil {
+	for i := range results {
+		state.txShards[i] = results[i].shards
+	}
+	if err := state.writes.indexResults(ctx, pool, results, state.txShards); err != nil {
 		return nil, nil, validation, err
 	}
 	var backoff serialBackoff
@@ -374,11 +397,13 @@ func (e *Executor) validateBlockSTM(
 		if err := runner.runTasks(ctx, pool, []occExecutionTask{*rerun}, results); err != nil {
 			return nil, nil, validation, err
 		}
+		state.txShards[rerun.txIndex] = results[rerun.txIndex].shards
 		// The rerun's writes join the index; the previous incarnation's stay, which can only cost a
 		// later transaction a rerun it did not need, never miss a conflict.
 		state.writes.addAllAt(rerun.txIndex, results[rerun.txIndex].writeSet)
 		state.writes.addCommutativeBalanceDeltasAt(rerun.txIndex, results[rerun.txIndex].commutativeBalanceDeltas)
 	}
+	returnedPrefix = true
 	return results, state.prefix, validation, nil
 }
 
@@ -431,7 +456,7 @@ func validateBlockSTMFrontier(
 		}
 		txIndex := state.nextToValidate
 		txIndexUint := uint(txIndex) //nolint:gosec // transaction count is bounded by available memory.
-		result := results[txIndex]
+		result := &results[txIndex]
 		validation.validationCount++
 		needsRerun, err := needsSTMRerun(
 			validation,
@@ -474,7 +499,7 @@ func validateBlockSTMFrontier(
 func needsSTMRerun(
 	validation *occValidationResult,
 	writes *stateAccessIndex,
-	result occTxExecution,
+	result *occTxExecution,
 	cumulativeGasUsed uint64,
 	gasLimit uint64,
 	sourcePrefix int,
@@ -498,7 +523,7 @@ func needsSTMRerun(
 
 func newSTMRerunTask(
 	validation *occValidationResult,
-	result occTxExecution,
+	result *occTxExecution,
 	txIndex int,
 	txIndexUint uint,
 	source StateReader,
@@ -561,7 +586,7 @@ type occConflictAggregationKey struct {
 func validateSTMResultAgainstPrefix(
 	validation *occValidationResult,
 	writes *stateAccessIndex,
-	result occTxExecution,
+	result *occTxExecution,
 	cumulativeGasUsed uint64,
 	gasLimit uint64,
 	sourcePrefix int,
@@ -580,7 +605,7 @@ func validateSTMResultAgainstPrefix(
 	return false
 }
 
-func stmGasValidationError(validation *occValidationResult, result occTxExecution, cumulativeGasUsed uint64, gasLimit uint64) error {
+func stmGasValidationError(validation *occValidationResult, result *occTxExecution, cumulativeGasUsed uint64, gasLimit uint64) error {
 	reason, err := stmGasFailure(result, cumulativeGasUsed, gasLimit)
 	if err != nil {
 		validation.fallbackReason = reason
@@ -590,7 +615,7 @@ func stmGasValidationError(validation *occValidationResult, result occTxExecutio
 
 // stmGasFailure returns the fallback reason and error for a result that does not fit the block gas
 // accounting after cumulativeGasUsed, or an empty reason and nil error when it does.
-func stmGasFailure(result occTxExecution, cumulativeGasUsed uint64, gasLimit uint64) (string, error) {
+func stmGasFailure(result *occTxExecution, cumulativeGasUsed uint64, gasLimit uint64) (string, error) {
 	if result.gasUsed > math.MaxUint64-cumulativeGasUsed {
 		return occFallbackReasonGasOverflow, errors.New(occFallbackReasonGasOverflow)
 	}
@@ -600,22 +625,41 @@ func stmGasFailure(result occTxExecution, cumulativeGasUsed uint64, gasLimit uin
 	return "", nil
 }
 
-func (r *occValidationResult) addConflicts(access string, writes *stateAccessIndex, set map[stateAccessKey]struct{}, sourcePrefix int, txIndex int) {
-	for key := range set {
+func (r *occValidationResult) addConflicts(access string, writes *stateAccessIndex, set occAccessSet, sourcePrefix int, txIndex int) {
+	for i := range set.addrs {
+		entry := set.addrs[i]
+		for kind := stateAccessAccount; kind <= stateAccessCode; kind++ {
+			if entry.kinds&stateAccessBit(kind) == 0 {
+				continue
+			}
+			key := stateAccessKey{kind: kind, address: entry.address}
+			if !writes.conflictsWithin(key, sourcePrefix, txIndex) {
+				continue
+			}
+			r.recordConflict(access, key)
+		}
+	}
+	for i := range set.storage {
+		slot := set.storage[i]
+		key := stateAccessKey{kind: stateAccessStorage, address: slot.address, slot: slot.key}
 		if !writes.conflictsWithin(key, sourcePrefix, txIndex) {
 			continue
 		}
-		if r.conflicts == nil {
-			r.conflicts = map[occConflictAggregationKey]uint64{}
-		}
-		r.conflictCount++
-		r.conflicts[occConflictAggregationKey{
-			access:  access,
-			kind:    key.kind,
-			address: key.address,
-			slot:    key.slot,
-		}]++
+		r.recordConflict(access, key)
 	}
+}
+
+func (r *occValidationResult) recordConflict(access string, key stateAccessKey) {
+	if r.conflicts == nil {
+		r.conflicts = map[occConflictAggregationKey]uint64{}
+	}
+	r.conflictCount++
+	r.conflicts[occConflictAggregationKey{
+		access:  access,
+		kind:    key.kind,
+		address: key.address,
+		slot:    key.slot,
+	}]++
 }
 
 func (r occValidationResult) stats(fallback bool) OCCStats {
@@ -688,17 +732,23 @@ func fillMergedResults(ctx context.Context, pool *occWorkerPool, blockResult *Bl
 		blockResult.GasUsed, _ = fillMergedRange(blockResult, results, 0, len(results), 0, 0)
 		return ctx.Err()
 	}
-	chunks := (len(results) + occMergeChunk - 1) / occMergeChunk
+	chunkSize := min(occMergeChunk, max(256, (len(results)+pool.workers*2-1)/(pool.workers*2)))
+	chunks := (len(results) + chunkSize - 1) / chunkSize
 	gasBefore := make([]uint64, chunks+1)
 	logsBefore := make([]uint, chunks+1)
 	err := pool.Run(ctx, chunks, func(workerCtx context.Context, workerID int, workers int) error {
 		for c := workerID; c < chunks; c += workers {
-			for i := c * occMergeChunk; i < min((c+1)*occMergeChunk, len(results)); i++ {
-				gasBefore[c+1] += results[i].gasUsed
+			var gas uint64
+			var logs uint
+			end := min((c+1)*chunkSize, len(results))
+			for i := c * chunkSize; i < end; i++ {
+				gas += results[i].gasUsed
 				if results[i].receipt != nil {
-					logsBefore[c+1] += uint(len(results[i].receipt.Logs))
+					logs += uint(len(results[i].receipt.Logs))
 				}
 			}
+			gasBefore[c+1] = gas
+			logsBefore[c+1] = logs
 		}
 		return workerCtx.Err()
 	})
@@ -711,7 +761,7 @@ func fillMergedResults(ctx context.Context, pool *occWorkerPool, blockResult *Bl
 	}
 	err = pool.Run(ctx, chunks, func(workerCtx context.Context, workerID int, workers int) error {
 		for c := workerID; c < chunks; c += workers {
-			fillMergedRange(blockResult, results, c*occMergeChunk, min((c+1)*occMergeChunk, len(results)), gasBefore[c], logsBefore[c])
+			fillMergedRange(blockResult, results, c*chunkSize, min((c+1)*chunkSize, len(results)), gasBefore[c], logsBefore[c])
 		}
 		return workerCtx.Err()
 	})
@@ -767,27 +817,80 @@ type blockSTMState struct {
 	shards [occStateShards]blockSTMShard
 }
 
+// blockSTMAccount holds an accepted account change and whether its Account.Balance is owned by the
+// shard (safe to mutate in place for subsequent commutative credits).
+type blockSTMAccount struct {
+	change       AccountChange
+	balanceOwned bool
+}
+
 // blockSTMShard holds the accepted writes for the addresses of one shard.
 type blockSTMShard struct {
 	// An account's Prior, and a slot's PriorValue, is its value before the block: the prior the first
 	// accepted write to it carried. No transaction ahead of that writer wrote it, so what it read was
 	// the pre-block value. Later writers read an earlier writer's value.
-	accounts map[common.Address]*AccountChange
-	storage  map[storageChangeKey]StorageChange
+	accountIndex map[common.Address]int
+	accounts     []blockSTMAccount
+	storageIndex map[storageChangeKey]int
+	storage      []StorageChange
+}
+
+var blockSTMStatePool = sync.Pool{
+	New: func() any {
+		return &blockSTMState{}
+	},
 }
 
 func newBlockSTMState(source StateReader) *blockSTMState {
 	if source == nil {
 		source = NewMemoryState()
 	}
-	state := &blockSTMState{source: source}
+	return &blockSTMState{source: source}
+}
+
+func acquireBlockSTMState(source StateReader) *blockSTMState {
+	if source == nil {
+		source = NewMemoryState()
+	}
+	state := blockSTMStatePool.Get().(*blockSTMState)
+	state.source = source
+	return state
+}
+
+func releaseBlockSTMState(state *blockSTMState) {
+	if state == nil {
+		return
+	}
+	state.source = nil
+	const maxPooledShardEntries = 16384
 	for i := range state.shards {
-		state.shards[i] = blockSTMShard{
-			accounts: map[common.Address]*AccountChange{},
-			storage:  map[storageChangeKey]StorageChange{},
+		shard := &state.shards[i]
+		if len(shard.accounts) > 0 {
+			if cap(shard.accounts) > maxPooledShardEntries {
+				shard.accounts = nil
+				shard.accountIndex = nil
+			} else {
+				clear(shard.accounts)
+				shard.accounts = shard.accounts[:0]
+				clear(shard.accountIndex)
+			}
+		} else if len(shard.accountIndex) > 0 {
+			clear(shard.accountIndex)
+		}
+		if len(shard.storage) > 0 {
+			if cap(shard.storage) > maxPooledShardEntries {
+				shard.storage = nil
+				shard.storageIndex = nil
+			} else {
+				clear(shard.storage)
+				shard.storage = shard.storage[:0]
+				clear(shard.storageIndex)
+			}
+		} else if len(shard.storageIndex) > 0 {
+			clear(shard.storageIndex)
 		}
 	}
-	return state
+	blockSTMStatePool.Put(state)
 }
 
 func (s *blockSTMState) shard(addr common.Address) *blockSTMShard {
@@ -795,36 +898,46 @@ func (s *blockSTMState) shard(addr common.Address) *blockSTMShard {
 }
 
 func (s *blockSTMState) GetBalance(addr common.Address) *big.Int {
-	if change, ok := s.shard(addr).accounts[addr]; ok {
-		return cloneBig(change.Account.Balance)
+	shard := s.shard(addr)
+	if idx, ok := shard.accountIndex[addr]; ok {
+		return cloneBig(shard.accounts[idx].change.Account.Balance)
 	}
 	return s.source.GetBalance(addr)
 }
 
 func (s *blockSTMState) GetNonce(addr common.Address) uint64 {
-	if change, ok := s.shard(addr).accounts[addr]; ok {
-		return change.Account.Nonce
+	shard := s.shard(addr)
+	if idx, ok := shard.accountIndex[addr]; ok {
+		return shard.accounts[idx].change.Account.Nonce
 	}
 	return s.source.GetNonce(addr)
 }
 
 func (s *blockSTMState) GetCode(addr common.Address) []byte {
-	if change, ok := s.shard(addr).accounts[addr]; ok {
-		return cloneBytes(change.Account.Code)
+	shard := s.shard(addr)
+	if idx, ok := shard.accountIndex[addr]; ok {
+		return cloneBytes(shard.accounts[idx].change.Account.Code)
 	}
 	return s.source.GetCode(addr)
 }
 
 func (s *blockSTMState) GetState(addr common.Address, key common.Hash) common.Hash {
-	if change, ok := s.shard(addr).storage[storageChangeKey{address: addr, key: key}]; ok {
-		return change.Value
+	shard := s.shard(addr)
+	if idx, ok := shard.storageIndex[storageChangeKey{address: addr, key: key}]; ok {
+		return shard.storage[idx].Value
 	}
 	return s.source.GetState(addr, key)
 }
 
+type occApplyCache struct {
+	valid   bool
+	address common.Address
+	index   int
+}
+
 // apply folds one accepted result into the prefix.
-func (s *blockSTMState) apply(result occTxExecution) {
-	s.applyOwned(result, occAllShards)
+func (s *blockSTMState) apply(result *occTxExecution) {
+	s.applyOwned(result, occAllShards, 0, nil)
 }
 
 // applyOwned folds the parts of one accepted result whose addresses fall in the shards owns
@@ -832,27 +945,82 @@ func (s *blockSTMState) apply(result occTxExecution) {
 //
 // Results must be applied in block order, each once, for every account and slot to keep the first
 // writer's prior.
-func (s *blockSTMState) applyOwned(result occTxExecution, owns occShardSet) {
-	for change := range ownedChanges(owns, result.changeSet.Accounts, accountChangeAddr) {
-		shard := s.shard(change.Address)
-		accepted, ok := shard.accounts[change.Address]
-		if !ok {
-			accepted = &AccountChange{Address: change.Address, Account: change.Prior, Prior: change.Prior}
-			shard.accounts[change.Address] = accepted
+func (s *blockSTMState) applyOwned(result *occTxExecution, owns occShardSet, shardHint int, cache *occApplyCache) {
+	accounts := result.changeSet.Accounts
+	deltas := result.commutativeBalanceDeltas
+	hasDeltas := len(deltas) > 0
+	for i := range accounts {
+		change := &accounts[i]
+		shardID := occShardOf(change.Address)
+		if !owns.has(shardID) {
+			continue
 		}
-		// Only the fields the transaction wrote are folded in: one it left alone holds the value it
-		// read, which a transaction ahead of it may since have changed.
-		//
-		// A credit is never zero, so an account credited without a balance write has a changed
-		// balance, and so a change here; one whose credit a balance write undid has nothing to fold.
-		delta := result.commutativeBalanceDeltas[change.Address]
-		_, normalWrite := result.writeSet[stateAccessKey{kind: stateAccessBalance, address: change.Address}]
+		shard := &s.shards[shardID]
+		var delta *big.Int
+		if hasDeltas {
+			delta = findCommutativeBalanceDelta(deltas, change.Address)
+		}
+		var idx int
+		var ok bool
+		if cache != nil && cache.valid && cache.address == change.Address {
+			idx = cache.index
+			ok = true
+		} else {
+			idx, ok = shard.accountIndex[change.Address]
+		}
+		if !ok {
+			if shard.accountIndex == nil {
+				capHint := max(shardHint, 8)
+				shard.accountIndex = make(map[common.Address]int, capHint)
+				shard.accounts = make([]blockSTMAccount, 0, capHint)
+			}
+			entry := blockSTMAccount{change: AccountChange{Address: change.Address, Account: change.Prior, Prior: change.Prior}}
+			// Only the fields the transaction wrote are folded in: one it left alone holds the value it
+			// read, which a transaction ahead of it may since have changed.
+			//
+			// A credit is never zero, so an account credited without a balance write has a changed
+			// balance, and so a change here; one whose credit a balance write undid has nothing to fold.
+			switch {
+			case delta != nil && !result.writeSet.hasBalanceWrite(change.Address):
+				balance := cloneBig(entry.change.Account.Balance)
+				entry.change.Account.Balance = balance.Add(balance, delta)
+				entry.balanceOwned = true
+			case change.BalanceChanged():
+				entry.change.Account.Balance = change.Account.Balance
+			}
+			if change.NonceChanged() {
+				entry.change.Account.Nonce = change.Account.Nonce
+			}
+			if change.CodeChanged() {
+				entry.change.Account.Code = change.Account.Code
+			}
+			idx = len(shard.accounts)
+			shard.accountIndex[change.Address] = idx
+			shard.accounts = append(shard.accounts, entry)
+			if cache != nil && delta != nil {
+				cache.valid = true
+				cache.address = change.Address
+				cache.index = idx
+			}
+			continue
+		}
+		if cache != nil && delta != nil && (!cache.valid || cache.address != change.Address) {
+			cache.valid = true
+			cache.address = change.Address
+			cache.index = idx
+		}
+		entry := &shard.accounts[idx]
+		accepted := &entry.change
 		switch {
-		case delta != nil && !normalWrite:
-			balance := cloneBig(accepted.Account.Balance)
-			accepted.Account.Balance = balance.Add(balance, delta)
+		case delta != nil && !result.writeSet.hasBalanceWrite(change.Address):
+			if !entry.balanceOwned {
+				accepted.Account.Balance = cloneBig(accepted.Account.Balance)
+				entry.balanceOwned = true
+			}
+			accepted.Account.Balance.Add(accepted.Account.Balance, delta)
 		case change.BalanceChanged():
-			accepted.Account.Balance = cloneBig(change.Account.Balance)
+			accepted.Account.Balance = change.Account.Balance
+			entry.balanceOwned = false
 		}
 		if change.NonceChanged() {
 			accepted.Account.Nonce = change.Account.Nonce
@@ -861,18 +1029,27 @@ func (s *blockSTMState) applyOwned(result occTxExecution, owns occShardSet) {
 			accepted.Account.Code = change.Account.Code
 		}
 	}
-	for change := range ownedChanges(owns, result.changeSet.Storage, storageChangeAddr) {
-		shard := s.shard(change.Address)
-		key := storageChangeKey{address: change.Address, key: change.Key}
-		if accepted, ok := shard.storage[key]; ok {
-			change.PriorValue = accepted.PriorValue
+	storage := result.changeSet.Storage
+	for i := range storage {
+		change := storage[i]
+		shardID := occShardOf(change.Address)
+		if !owns.has(shardID) {
+			continue
 		}
-		shard.storage[key] = change
+		shard := &s.shards[shardID]
+		key := storageChangeKey{address: change.Address, key: change.Key}
+		if idx, ok := shard.storageIndex[key]; ok {
+			change.PriorValue = shard.storage[idx].PriorValue
+			shard.storage[idx] = change
+			continue
+		}
+		if shard.storageIndex == nil {
+			shard.storageIndex = make(map[storageChangeKey]int, 8)
+		}
+		shard.storageIndex[key] = len(shard.storage)
+		shard.storage = append(shard.storage, change)
 	}
 }
-
-func accountChangeAddr(c AccountChange) common.Address { return c.Address }
-func storageChangeAddr(c StorageChange) common.Address { return c.Address }
 
 func (s *blockSTMState) ChangeSet() StateChangeSet {
 	var changes StateChangeSet
@@ -896,30 +1073,55 @@ func (s *blockSTMState) ChangeSetInto(changes *StateChangeSet) {
 	}
 }
 
+func compareAccountChange(a, b AccountChange) int {
+	return bytes.Compare(a.Address[:], b.Address[:])
+}
+
 // changeSetInto appends the shard's net changes, in canonical order, to changes. Shards partition
 // the address space in canonical order, so appending shard by shard yields a canonically ordered
 // changeset.
 func (h *blockSTMShard) changeSetInto(changes *StateChangeSet) {
-	for _, addr := range sortedAddresses(h.accounts) {
-		if change := h.accounts[addr]; change.BalanceChanged() || change.NonceChanged() || change.CodeChanged() {
-			changes.Accounts = append(changes.Accounts, *change)
+	if len(h.accounts) > 0 {
+		start := len(changes.Accounts)
+		changes.Accounts = slices.Grow(changes.Accounts, len(h.accounts))
+		for i := range h.accounts {
+			change := &h.accounts[i].change
+			if change.NonceChanged() || change.CodeChanged() || change.BalanceChanged() {
+				changes.Accounts = append(changes.Accounts, *change)
+			}
 		}
+		slices.SortFunc(changes.Accounts[start:], compareAccountChange)
 	}
-	storageKeys := make([]storageChangeKey, 0, len(h.storage))
-	for key := range h.storage {
-		storageKeys = append(storageKeys, key)
-	}
-	sort.Slice(storageKeys, func(i, j int) bool {
-		if cmp := bytes.Compare(storageKeys[i].address[:], storageKeys[j].address[:]); cmp != 0 {
-			return cmp < 0
+	if len(h.storage) > 0 {
+		start := len(changes.Storage)
+		changes.Storage = slices.Grow(changes.Storage, len(h.storage))
+		for i := range h.storage {
+			if change := h.storage[i]; change.Value != change.PriorValue {
+				changes.Storage = append(changes.Storage, change)
+			}
 		}
-		return bytes.Compare(storageKeys[i].key[:], storageKeys[j].key[:]) < 0
-	})
-	for _, key := range storageKeys {
-		if change := h.storage[key]; change.Value != change.PriorValue {
-			changes.Storage = append(changes.Storage, change)
-		}
+		slices.SortFunc(changes.Storage[start:], compareStorageChange)
 	}
+}
+
+const (
+	spanAccount uint8 = 1 << iota
+	spanBalance
+	spanNonce
+	spanCode
+	spanTouched
+	spanCommutativeBalance
+)
+
+// addrWriteSpans records the write index spans for all non-storage access kinds on one address.
+type addrWriteSpans struct {
+	present            uint8
+	account            txIndexSpan
+	balance            txIndexSpan
+	nonce              txIndexSpan
+	code               txIndexSpan
+	touched            txIndexSpan
+	commutativeBalance txIndexSpan
 }
 
 // stateAccessIndex records, per state key and per address, the range of transaction indexes that
@@ -930,29 +1132,75 @@ type stateAccessIndex struct {
 
 // stateAccessShard indexes the writes to the addresses of one shard.
 type stateAccessShard struct {
-	exact              map[stateAccessKey]txIndexSpan
-	account            map[common.Address]txIndexSpan
-	touched            map[common.Address]txIndexSpan
-	commutativeBalance map[common.Address]txIndexSpan
+	addrs            map[common.Address]addrWriteSpans
+	storage          map[storageChangeKey]txIndexSpan
+	hasAccountWrites bool
 }
 
 // txIndexSpan is the lowest and highest transaction index recorded for one key.
 type txIndexSpan struct {
-	first int
-	last  int
+	first int32
+	last  int32
+}
+
+func (s txIndexSpan) overlaps(lo int32, hi int32) bool {
+	return s.last >= lo && s.first < hi
+}
+
+func clampSpanBound(index int) int32 {
+	if index >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if index <= math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(index)
+}
+
+func widenSpan(present *uint8, bit uint8, dst *txIndexSpan, span txIndexSpan) {
+	if *present&bit != 0 {
+		dst.first = min(dst.first, span.first)
+		dst.last = max(dst.last, span.last)
+		return
+	}
+	*present |= bit
+	*dst = span
+}
+
+var stateAccessIndexPool = sync.Pool{
+	New: func() any {
+		return &stateAccessIndex{}
+	},
 }
 
 func newStateAccessIndex() *stateAccessIndex {
-	index := &stateAccessIndex{}
-	for i := range index.shards {
-		index.shards[i] = stateAccessShard{
-			exact:              map[stateAccessKey]txIndexSpan{},
-			account:            map[common.Address]txIndexSpan{},
-			touched:            map[common.Address]txIndexSpan{},
-			commutativeBalance: map[common.Address]txIndexSpan{},
+	return &stateAccessIndex{}
+}
+
+func acquireStateAccessIndex() *stateAccessIndex {
+	return stateAccessIndexPool.Get().(*stateAccessIndex)
+}
+
+func releaseStateAccessIndex(idx *stateAccessIndex) {
+	if idx == nil {
+		return
+	}
+	const maxPooledShardEntries = 16384
+	for i := range idx.shards {
+		shard := &idx.shards[i]
+		shard.hasAccountWrites = false
+		if len(shard.addrs) > maxPooledShardEntries {
+			shard.addrs = nil
+		} else if len(shard.addrs) > 0 {
+			clear(shard.addrs)
+		}
+		if len(shard.storage) > maxPooledShardEntries {
+			shard.storage = nil
+		} else if len(shard.storage) > 0 {
+			clear(shard.storage)
 		}
 	}
-	return index
+	stateAccessIndexPool.Put(idx)
 }
 
 func (i *stateAccessIndex) shard(addr common.Address) *stateAccessShard {
@@ -965,97 +1213,164 @@ func (i *stateAccessIndex) shard(addr common.Address) *stateAccessShard {
 // the answer can be a false positive when both fall outside the range with a gap across it; it is
 // never a false negative, and a false positive costs one rerun, not correctness.
 func (i *stateAccessIndex) conflictsWithin(key stateAccessKey, lo int, hi int) bool {
-	shard := i.shard(key.address)
-	if writtenWithin(shard.exact, key, lo, hi) {
+	if lo >= hi {
+		return false
+	}
+	if key.kind == stateAccessStorage {
+		return i.conflictsWithinStorage(key.address, key.slot, lo, hi)
+	}
+	return i.conflictsWithinAddrKinds(key.address, stateAccessBit(key.kind), lo, hi)
+}
+
+func (i *stateAccessIndex) conflictsWithinAddrKinds(addr common.Address, kinds uint8, lo int, hi int) bool {
+	if lo >= hi || kinds == 0 {
+		return false
+	}
+	entry, ok := i.shard(addr).addrs[addr]
+	if !ok {
+		return false
+	}
+	lo32, hi32 := clampSpanBound(lo), clampSpanBound(hi)
+	if entry.present&spanAccount != 0 && entry.account.overlaps(lo32, hi32) {
 		return true
 	}
-	if writtenWithin(shard.account, key.address, lo, hi) {
-		return true
-	}
-	if key.kind == stateAccessAccount {
-		if writtenWithin(shard.touched, key.address, lo, hi) {
+	if kinds&accessBitAccount != 0 {
+		if (entry.present&spanTouched != 0 && entry.touched.overlaps(lo32, hi32)) ||
+			(entry.present&spanCommutativeBalance != 0 && entry.commutativeBalance.overlaps(lo32, hi32)) {
 			return true
 		}
 	}
-	if key.kind == stateAccessStorage {
-		return false
+	if kinds&accessBitBalance != 0 {
+		if (entry.present&spanBalance != 0 && entry.balance.overlaps(lo32, hi32)) ||
+			(entry.present&spanCommutativeBalance != 0 && entry.commutativeBalance.overlaps(lo32, hi32)) {
+			return true
+		}
 	}
-	if key.kind != stateAccessAccount && key.kind != stateAccessBalance {
-		return false
+	if kinds&accessBitNonce != 0 && entry.present&spanNonce != 0 && entry.nonce.overlaps(lo32, hi32) {
+		return true
 	}
-	return writtenWithin(shard.commutativeBalance, key.address, lo, hi)
+	if kinds&accessBitCode != 0 && entry.present&spanCode != 0 && entry.code.overlaps(lo32, hi32) {
+		return true
+	}
+	return false
 }
 
-// writtenWithin reports whether the span recorded for key may contain an index in [lo, hi).
-func writtenWithin[K comparable](writes map[K]txIndexSpan, key K, lo int, hi int) bool {
-	span, ok := writes[key]
-	return ok && lo < hi && span.last >= lo && span.first < hi
+func (i *stateAccessIndex) conflictsWithinStorage(addr common.Address, slot common.Hash, lo int, hi int) bool {
+	if lo >= hi {
+		return false
+	}
+	shard := i.shard(addr)
+	lo32, hi32 := clampSpanBound(lo), clampSpanBound(hi)
+	if len(shard.storage) > 0 {
+		if span, ok := shard.storage[storageChangeKey{address: addr, key: slot}]; ok && span.overlaps(lo32, hi32) {
+			return true
+		}
+	}
+	if shard.hasAccountWrites {
+		if entry, ok := shard.addrs[addr]; ok && entry.present&spanAccount != 0 && entry.account.overlaps(lo32, hi32) {
+			return true
+		}
+	}
+	return false
 }
 
 // addAll records the set as written by transactions at every index.
-func (i *stateAccessIndex) addAll(set map[stateAccessKey]struct{}) {
-	i.addSpan(txIndexSpan{first: 0, last: math.MaxInt}, set, occAllShards)
+func (i *stateAccessIndex) addAll(set occAccessSet) {
+	i.addSpan(txIndexSpan{first: 0, last: math.MaxInt32}, set, occAllShards, 0)
 }
 
 // addAllAt records the set as written by the transaction at txIndex.
-func (i *stateAccessIndex) addAllAt(txIndex int, set map[stateAccessKey]struct{}) {
-	i.addSpan(txIndexSpan{first: txIndex, last: txIndex}, set, occAllShards)
+func (i *stateAccessIndex) addAllAt(txIndex int, set occAccessSet) {
+	idx := clampSpanBound(txIndex)
+	i.addSpan(txIndexSpan{first: idx, last: idx}, set, occAllShards, 0)
 }
 
-func (i *stateAccessIndex) addSpan(span txIndexSpan, set map[stateAccessKey]struct{}, owns occShardSet) {
-	for key := range set {
-		if !owns.has(occShardOf(key.address)) {
+func (i *stateAccessIndex) addSpan(span txIndexSpan, set occAccessSet, owns occShardSet, shardHint int) {
+	for idx := range set.addrs {
+		entry := set.addrs[idx]
+		shardID := occShardOf(entry.address)
+		if !owns.has(shardID) {
 			continue
 		}
-		shard := i.shard(key.address)
-		recordSpan(shard.exact, key, span)
-		// Exist/Empty account reads depend on account metadata, not storage slots.
-		if key.kind != stateAccessStorage {
-			recordSpan(shard.touched, key.address, span)
+		shard := &i.shards[shardID]
+		if shard.addrs == nil {
+			shard.addrs = make(map[common.Address]addrWriteSpans, max(shardHint, 8))
 		}
-		if key.kind == stateAccessAccount {
-			recordSpan(shard.account, key.address, span)
+		spans := shard.addrs[entry.address]
+		// Exist/Empty account reads depend on account metadata, not storage slots.
+		widenSpan(&spans.present, spanTouched, &spans.touched, span)
+		if entry.kinds&accessBitAccount != 0 {
+			widenSpan(&spans.present, spanAccount, &spans.account, span)
+			shard.hasAccountWrites = true
+		}
+		if entry.kinds&accessBitBalance != 0 {
+			widenSpan(&spans.present, spanBalance, &spans.balance, span)
+		}
+		if entry.kinds&accessBitNonce != 0 {
+			widenSpan(&spans.present, spanNonce, &spans.nonce, span)
+		}
+		if entry.kinds&accessBitCode != 0 {
+			widenSpan(&spans.present, spanCode, &spans.code, span)
+		}
+		shard.addrs[entry.address] = spans
+	}
+	for idx := range set.storage {
+		slot := set.storage[idx]
+		shardID := occShardOf(slot.address)
+		if !owns.has(shardID) {
+			continue
+		}
+		shard := &i.shards[shardID]
+		if shard.storage == nil {
+			shard.storage = make(map[storageChangeKey]txIndexSpan, 8)
+		}
+		if existing, ok := shard.storage[slot]; ok {
+			shard.storage[slot] = txIndexSpan{
+				first: min(span.first, existing.first),
+				last:  max(span.last, existing.last),
+			}
+		} else {
+			shard.storage[slot] = span
 		}
 	}
 }
 
 // addCommutativeBalanceDeltasAt records the non-zero deltas as balance credits by the transaction
 // at txIndex.
-func (i *stateAccessIndex) addCommutativeBalanceDeltasAt(txIndex int, deltas map[common.Address]*big.Int) {
-	i.addCommutativeBalanceDeltas(txIndex, deltas, occAllShards)
+func (i *stateAccessIndex) addCommutativeBalanceDeltasAt(txIndex int, deltas []commutativeBalanceDelta) {
+	i.addCommutativeBalanceDeltas(txIndex, deltas, occAllShards, 0)
 }
 
-func (i *stateAccessIndex) addCommutativeBalanceDeltas(txIndex int, deltas map[common.Address]*big.Int, owns occShardSet) {
-	for addr, delta := range deltas {
-		if delta == nil || delta.Sign() == 0 || !owns.has(occShardOf(addr)) {
+func (i *stateAccessIndex) addCommutativeBalanceDeltaSpan(addr common.Address, span txIndexSpan, shardHint int) {
+	shard := &i.shards[occShardOf(addr)]
+	if shard.addrs == nil {
+		shard.addrs = make(map[common.Address]addrWriteSpans, max(shardHint, 8))
+	}
+	spans := shard.addrs[addr]
+	widenSpan(&spans.present, spanCommutativeBalance, &spans.commutativeBalance, span)
+	shard.addrs[addr] = spans
+}
+
+func (i *stateAccessIndex) addCommutativeBalanceDeltas(txIndex int, deltas []commutativeBalanceDelta, owns occShardSet, shardHint int) {
+	if len(deltas) == 0 {
+		return
+	}
+	idx := clampSpanBound(txIndex)
+	span := txIndexSpan{first: idx, last: idx}
+	for j := range deltas {
+		d := deltas[j]
+		if d.delta == nil || d.delta.Sign() == 0 {
 			continue
 		}
-		recordSpan(i.shard(addr).commutativeBalance, addr, txIndexSpan{first: txIndex, last: txIndex})
+		shardID := occShardOf(d.address)
+		if !owns.has(shardID) {
+			continue
+		}
+		i.addCommutativeBalanceDeltaSpan(d.address, span, shardHint)
 	}
-}
-
-// recordSpan widens the span recorded for key to include span.
-func recordSpan[K comparable](writes map[K]txIndexSpan, key K, span txIndexSpan) {
-	if existing, ok := writes[key]; ok {
-		span.first = min(span.first, existing.first)
-		span.last = max(span.last, existing.last)
-	}
-	writes[key] = span
 }
 
 type storageChangeKey struct {
 	address common.Address
 	key     common.Hash
-}
-
-// sortedAddresses returns the keys of values in canonical order.
-func sortedAddresses[V any](values map[common.Address]V) []common.Address {
-	addrs := make([]common.Address, 0, len(values))
-	for addr := range values {
-		addrs = append(addrs, addr)
-	}
-	sort.Slice(addrs, func(i, j int) bool {
-		return bytes.Compare(addrs[i][:], addrs[j][:]) < 0
-	})
-	return addrs
 }
