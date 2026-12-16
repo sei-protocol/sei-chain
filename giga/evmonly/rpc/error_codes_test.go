@@ -104,6 +104,15 @@ func TestLogErrorCodesOnTheWire(t *testing.T) {
 		{name: "logs over the caps", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x1", "toBlock": "0x9"}}, wantCode: rpcerr.CodeLimitExceeded},
 		{name: "filter poll of a block over the caps", method: "eth_getFilterChanges", params: []any{cappedFilter}, wantCode: rpcerr.CodeLimitExceeded},
 	})
+
+	// The backend reports a range it found pruned during the read, or one neither the node nor the archive holds.
+	allHeld := map[string]any{"fromBlock": "0x1", "toBlock": "0x9"}
+	for name, err := range map[string]error{"pruned during the read": receiptdb.ErrLogRangePruned, "held by neither source": receiptdb.ErrLogRangeNotIndexed} {
+		failing := dialStore(t, filterFixtureBackend(t, 9), logFailingStore{GigaReceiptStore: filterFixtureStore(t), err: err}, noRPCLimits)
+		requireWireCodes(t, failing, []wireCase{
+			{name: "logs " + name, method: "eth_getLogs", params: []any{allHeld}, wantCode: rpcerr.CodeResourceUnavailable},
+		})
+	}
 }
 
 // cappedReceiptStore fails every log query on the log count cap.
@@ -149,7 +158,6 @@ func TestBlockAndStateErrorCodesOnTheWire(t *testing.T) {
 		{name: "block trace above the head", method: "debug_traceBlockByNumber", params: []any{"0x9"}, wantCode: rpcerr.CodeInvalidParams},
 		{name: "call trace above the head", method: "debug_traceCall", params: []any{map[string]any{"to": address}, "0x9"}, wantCode: rpcerr.CodeInvalidParams},
 		{name: "pending nonce without a mempool", method: "eth_getTransactionCount", params: []any{address, "pending"}, wantCode: rpcerr.CodeResourceUnavailable},
-		{name: "VM error of an unknown transaction", method: "eth_getVMError", params: []any{unknownHash}, wantCode: rpcerr.CodeResourceNotFound},
 		{name: "too many calls to estimate after", method: "eth_estimateGasAfterCalls", params: []any{map[string]any{}, []any{map[string]any{}, map[string]any{}}}, wantCode: rpcerr.CodeLimitExceeded},
 	})
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 
-	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
@@ -233,53 +232,23 @@ func TestGetLogsRejectsBoundsOutsideIndexedRange(t *testing.T) {
 	// An explicit toBlock between the indexed head and the committed head must
 	// not be answered partially: the caller would advance past unseen logs.
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(8), ToBlock: big.NewInt(10)})
-	require.ErrorIs(t, err, errLogRangeNotIndexed)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangeNotIndexed)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(50)})
 	require.ErrorIs(t, err, errLogRangeInverted)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(50), ToBlock: big.NewInt(60)})
-	require.ErrorIs(t, err, errLogRangeNotIndexed)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangeNotIndexed)
 	blockHash := filterBlockHash(12)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{BlockHash: &blockHash})
-	require.ErrorIs(t, err, errLogRangeNotIndexed)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangeNotIndexed)
 
 	// A pruned fromBlock is reported rather than silently skipped.
 	require.NoError(t, store.PruneHistory(6))
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(8)})
-	require.ErrorIs(t, err, errLogRangePruned)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 	blockHash = filterBlockHash(5)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{BlockHash: &blockHash})
-	require.ErrorIs(t, err, errLogRangePruned)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(6), ToBlock: big.NewInt(9)})
-	require.NoError(t, err)
-	require.Len(t, logs, 1)
-}
-
-// pruningReceiptStore prunes the underlying store the moment FilterLogs is
-// called, after the RPC layer has already validated the range.
-type pruningReceiptStore struct {
-	*evmonly.MemoryReceiptStore
-	pruneTo uint64
-}
-
-func (s pruningReceiptStore) FilterLogs(
-	ctx sdk.Context,
-	fromBlock, toBlock uint64,
-	crit filters.FilterCriteria,
-	budget *logfilter.LogBudget,
-) ([]*ethtypes.Log, error) {
-	if err := s.PruneHistory(s.pruneTo); err != nil {
-		return nil, err
-	}
-	return s.MemoryReceiptStore.FilterLogs(ctx, fromBlock, toBlock, crit, budget)
-}
-
-func TestGetLogsRejectsRangePrunedDuringQuery(t *testing.T) {
-	store := pruningReceiptStore{MemoryReceiptStore: filterFixtureStore(t), pruneTo: 7}
-	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), store)}
-	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(9)})
-	require.ErrorIs(t, err, errLogRangePruned)
-
-	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(7), ToBlock: big.NewInt(9)})
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
 }
@@ -315,8 +284,7 @@ func TestGetLogsEnforcesLogBudget(t *testing.T) {
 	}}))
 	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 1), store)}
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(1)})
-	require.Error(t, err)
-	require.ErrorContains(t, err, "filter logs")
+	require.ErrorIs(t, err, logfilter.ErrTooManyLogs)
 
 	// Logs the topic-count rule excludes are never charged against the budget:
 	// [null, null] wants at least two topics, and none of these has any.
@@ -405,170 +373,4 @@ func TestGetLogsEndToEnd(t *testing.T) {
 		"toBlock":   "0x7",
 	})
 	requireErrorCode(t, err, rpcerr.CodeInvalidParams)
-}
-
-// logHistory is an archive holding logs, which it answers FilterLogs from as an archive does, and whose first block
-// is first.
-type logHistory struct {
-	archive.ArchivalReader
-	logs  []*ethtypes.Log
-	first uint64
-	head  uint64
-}
-
-func (h logHistory) FirstBlock(context.Context) (uint64, error) { return h.first, nil }
-
-func (h logHistory) LatestBlock() uint64 { return h.head }
-
-func (h logHistory) FilterLogs(
-	_ context.Context,
-	from uint64,
-	to uint64,
-	_ filters.FilterCriteria,
-	yield func(*ethtypes.Log) error,
-) error {
-	for _, lg := range h.logs {
-		if lg.BlockNumber < from || lg.BlockNumber > to || lg.BlockNumber > h.head {
-			continue
-		}
-		if err := yield(lg); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// archivedFixtureLogs returns the logs of the filter fixture's blocks 5 and 8, carrying the block hash and the
-// block-wide index the archive stores.
-func archivedFixtureLogs() []*ethtypes.Log {
-	return []*ethtypes.Log{
-		{Address: filterContractB, Topics: []common.Hash{filterTopicY}, Data: []byte{0}, BlockNumber: 5,
-			BlockHash: filterBlockHash(5), TxHash: filterTxHash(5, 0), TxIndex: 0, Index: 0},
-		{Address: filterContractA, Topics: []common.Hash{filterTopicX}, Data: []byte{1}, BlockNumber: 5,
-			BlockHash: filterBlockHash(5), TxHash: filterTxHash(5, 1), TxIndex: 1, Index: 1},
-		{Address: filterContractA, Topics: []common.Hash{filterTopicY}, Data: []byte{2}, BlockNumber: 5,
-			BlockHash: filterBlockHash(5), TxHash: filterTxHash(5, 1), TxIndex: 1, Index: 2},
-		{Address: filterContractA, Topics: []common.Hash{filterTopicX}, Data: []byte{0}, BlockNumber: 8,
-			BlockHash: filterBlockHash(8), TxHash: filterTxHash(8, 0), TxIndex: 0, Index: 0},
-	}
-}
-
-func TestGetLogsServesARangeBelowTheLocalFloorFromTheArchive(t *testing.T) {
-	local := filterFixtureStore(t)
-	require.NoError(t, local.SetEarliestVersion(6))
-	backend := filterFixtureBackend(t, 9)
-	// The backend no longer serves block 5, so a log that asked the backend for its block hash would fail.
-	block := backend.block
-	boom := errors.New("block 5 is pruned from the node")
-	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		if req.Height != nil && *req.Height == 5 {
-			return nil, boom
-		}
-		return block(ctx, req)
-	}
-	api := &filterAPI{backend: withStore(backend, local), history: logHistory{logs: archivedFixtureLogs(), first: 1, head: 9}}
-	// Block and state reads keep the local floor; only eth_getLogs reaches back into the archive.
-	require.EqualValues(t, 6, earliestRetainedHeight(backend))
-	earliest, _ := api.logIndexedRange(t.Context())
-	require.EqualValues(t, 1, earliest)
-	crit := filters.FilterCriteria{
-		FromBlock: big.NewInt(1),
-		ToBlock:   big.NewInt(9),
-		Addresses: []common.Address{filterContractA},
-	}
-
-	got, err := api.GetLogs(t.Context(), crit)
-	require.NoError(t, err)
-	require.Len(t, got, 3)
-	require.Equal(t, filterBlockHash(5), got[0].BlockHash)
-	require.Equal(t, uint(1), got[0].Index, "the block-wide index the receipt reports")
-	require.Equal(t, uint(2), got[1].Index)
-	require.Equal(t, filterBlockHash(8), got[2].BlockHash)
-
-	// A range the archive does not reach is refused as pruned, not answered with an empty list.
-	reaching := &filterAPI{backend: withStore(backend, local), history: logHistory{logs: archivedFixtureLogs(), first: 3, head: 9}}
-	_, err = reaching.GetLogs(t.Context(), crit)
-	require.ErrorIs(t, err, errLogRangePruned)
-}
-
-func TestGetLogsSplitsAtTheArchivesHead(t *testing.T) {
-	local := filterFixtureStore(t)
-	require.NoError(t, local.SetEarliestVersion(6))
-	// The archive trails the local store: it holds blocks through 5, while the local store holds 6 through 9.
-	history := logHistory{logs: archivedFixtureLogs(), first: 1, head: 5}
-	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), local), history: history}
-	crit := filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(9), Addresses: []common.Address{filterContractA}}
-
-	got, err := api.GetLogs(t.Context(), crit)
-	require.NoError(t, err)
-	require.Len(t, got, 3, "the archive's block 5 logs, then the local store's block 8 log")
-	require.Equal(t, uint64(5), got[0].BlockNumber)
-	require.Equal(t, uint64(8), got[2].BlockNumber, "the block above the archive's head is not dropped")
-	require.Equal(t, filterBlockHash(8), got[2].BlockHash)
-}
-
-func TestGetLogsRefusesABlockNeitherArchivedNorRetained(t *testing.T) {
-	local := filterFixtureStore(t)
-	require.NoError(t, local.SetEarliestVersion(6))
-	// The archive holds through block 2 and the local store starts at 6, so blocks 3 through 5 are in neither.
-	history := logHistory{logs: archivedFixtureLogs(), first: 1, head: 2}
-	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), local), history: history}
-	crit := filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(9)}
-
-	_, err := api.GetLogs(t.Context(), crit)
-	require.ErrorIs(t, err, errLogRangeNotIndexed)
-	requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
-	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(2)})
-	require.NoError(t, err, "a range the archive holds in full is still served")
-}
-
-// cancelSensitiveHistory is an archive whose first-block read fails once its context ends, as a client read does.
-type cancelSensitiveHistory struct {
-	logHistory
-}
-
-func (h cancelSensitiveHistory) FirstBlock(ctx context.Context) (uint64, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	return h.first, nil
-}
-
-func TestArchiveFirstBlockSurvivesACancelledRequest(t *testing.T) {
-	local := filterFixtureStore(t)
-	require.NoError(t, local.SetEarliestVersion(6))
-	history := cancelSensitiveHistory{logHistory{logs: archivedFixtureLogs(), first: 1, head: 9}}
-	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), local), history: history}
-
-	cancelled, cancel := context.WithCancel(t.Context())
-	cancel()
-	earliest, _ := api.logIndexedRange(cancelled)
-	require.EqualValues(t, 1, earliest, "a cancelled request does not fail the read for the others")
-	earliest, _ = api.logIndexedRange(t.Context())
-	require.EqualValues(t, 1, earliest, "the next request gets the archive's first block without waiting out a retry")
-}
-
-// connectionErrorHistory is an archive whose scans fail with a connection error, as ClickHouse reports a cancelled
-// scan.
-type connectionErrorHistory struct {
-	logHistory
-}
-
-func (connectionErrorHistory) FilterLogs(context.Context, uint64, uint64, filters.FilterCriteria,
-	func(*ethtypes.Log) error) error {
-	return errors.New("write: connection reset by peer")
-}
-
-func TestArchiveScanReportsARequestsCancellation(t *testing.T) {
-	local := filterFixtureStore(t)
-	require.NoError(t, local.SetEarliestVersion(6))
-	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), local), history: connectionErrorHistory{logHistory{first: 1, head: 9}}}
-
-	cancelled, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err := api.archiveLogs(cancelled, filters.FilterCriteria{}, 1, 5, logfilter.NewLogBudget(10, logfilter.DefaultMaxLogBytes))
-	require.ErrorIs(t, err, context.Canceled)
-
-	_, err = api.archiveLogs(t.Context(), filters.FilterCriteria{}, 1, 5, logfilter.NewLogBudget(10, logfilter.DefaultMaxLogBytes))
-	require.ErrorContains(t, err, "connection reset", "a scan the request did not cancel reports its own error")
 }

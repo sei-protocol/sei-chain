@@ -553,7 +553,7 @@ func TestEncodeBlockRejectsUndecodableTransactions(t *testing.T) {
 }
 
 func TestEncodeBlockReceiptReadError(t *testing.T) {
-	_, raw := testSignedTransaction(t)
+	_, raw := testSenderlessTransaction(t)
 	want := errors.New("receipt db closed")
 	memory := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, memory.SetLatestVersion(4))
@@ -569,13 +569,27 @@ func TestEncodeBlockReceiptReadError(t *testing.T) {
 	api := &blockAPI{backend: withStore(backend, store)}
 
 	t.Run("full tx", func(t *testing.T) {
-		// Test: full-tx encoding reads a receipt per transaction.
+		// Test: full-tx encoding reads the sender of a transaction whose signature does not resolve one.
 		got, err := api.GetBlockByNumber(t.Context(), ethrpc.LatestBlockNumber, true)
 
 		// Verify: wrapped receipt error names the index.
 		require.Nil(t, got)
 		require.ErrorIs(t, err, want)
-		require.ErrorContains(t, err, "read transaction receipt at block 4 index 0")
+		require.ErrorContains(t, err, "read the sender of the transaction at block 4 index 0")
+	})
+
+	t.Run("full tx with a resolvable sender", func(t *testing.T) {
+		_, signed := testSignedTransaction(t)
+		backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return &abevm.EvmBlock{Height: 4, Time: time.Unix(1_700_000_000, 0), Txs: []abevm.RawTx{signed}}, nil
+		})
+
+		// Test: full-tx encoding of a transaction whose signature resolves its sender.
+		got, err := (&blockAPI{backend: withStore(backend, store)}).GetBlockByNumber(t.Context(), ethrpc.LatestBlockNumber, true)
+
+		// Verify: no lookup reaches the failing store.
+		require.NoError(t, err)
+		require.NotNil(t, got)
 	})
 }
 
@@ -960,6 +974,7 @@ func TestGetTransactionByBlockAndIndexMatchesGetBlockFullTransactions(t *testing
 
 func TestGetTransactionByBlockAndIndexSurfacesRenderErrors(t *testing.T) {
 	_, raw := testSignedTransaction(t)
+	_, senderless := testSenderlessTransaction(t)
 	blockWith := func(txs []abevm.RawTx, blockTime time.Time) *abevm.EvmBlock {
 		return &abevm.EvmBlock{
 			Hash:   common.HexToHash("0xabcd"),
@@ -987,7 +1002,7 @@ func TestGetTransactionByBlockAndIndexSurfacesRenderErrors(t *testing.T) {
 	}{
 		{name: "negative block time", block: blockWith([]abevm.RawTx{raw}, time.Unix(-1, 0)), wantErrContains: "block 4 time is negative"},
 		{name: "undecodable transaction", block: blockWith([]abevm.RawTx{abevm.RawTx("not-an-rlp-tx")}, validTime), wantErrContains: "decode transaction at block 4 index 0"},
-		{name: "receipt read error", block: blockWith([]abevm.RawTx{raw}, validTime), store: failingReceipts, wantErr: receiptErr, wantErrContains: "read transaction receipt at block 4 index 0"},
+		{name: "receipt read error", block: blockWith([]abevm.RawTx{senderless}, validTime), store: failingReceipts, wantErr: receiptErr, wantErrContains: "read the sender of the transaction at block 4 index 0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {

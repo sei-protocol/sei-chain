@@ -28,12 +28,10 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/ratelimiter"
-	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 const shutdownWait = 5 * time.Second
@@ -120,22 +118,33 @@ type Backend interface {
 	// the node's mempool or the sender's lane admitted.
 	EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error)
 
-	// GetReceipt returns the receipt for a committed transaction, by hash.
-	GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error)
-	// GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns
-	// Some(empty); an unrecorded or pruned block returns None.
-	GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
-	// GetBlockStats returns the aggregate stats recorded when the block's receipts were written.
+	// GetBlockReceipts returns a block's receipts in execution order. A block that executed no
+	// transactions returns Some(empty); a block whose receipts are not held returns None.
+	GetBlockReceipts(ctx context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
+	// BlockBloom returns the union of the block's log blooms.
+	BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error)
+	// GetBlockStats returns the aggregate stats of the block's receipts, or receiptdb.ErrNotFound when
+	// they are not held.
 	GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error)
+	// BlockStatsRange returns the available blocks in [from, to] with the requested reward percentiles.
+	BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error)
 	// LatestReceiptVersion is the highest block whose receipts are queryable.
 	LatestReceiptVersion() int64
-	// EarliestReceiptVersion is the lowest block whose receipts are queryable.
-	EarliestReceiptVersion() int64
 	// ReceiptHead observes the highest block whose receipts are queryable.
 	ReceiptHead() utils.AtomicRecv[int64]
+	// EarliestBlock returns the lowest block whose receipts and logs are held, or 0 when none has
+	// been pruned.
+	EarliestBlock(ctx context.Context) uint64
 	// FilterLogs returns the logs in [fromBlock, toBlock] that crit matches, charging budget per
-	// matched log; nil disables query caps.
+	// matched log; nil disables query caps. A block whose logs are not held fails it with
+	// receiptdb.ErrLogRangePruned or receiptdb.ErrLogRangeNotIndexed.
 	FilterLogs(ctx context.Context, fromBlock uint64, toBlock uint64, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error)
+	// TransactionByHash returns the transaction with hash and its place in the chain, or None when
+	// no finalized block holds it.
+	TransactionByHash(ctx context.Context, hash common.Hash) (utils.Option[*receipttypes.Transaction], error)
+	// TransactionReceipt returns the receipt of the transaction with hash, or None when no finalized
+	// block holds it.
+	TransactionReceipt(ctx context.Context, hash common.Hash) (utils.Option[*receipttypes.Receipt], error)
 }
 
 // Server serves the EVM-only JSON-RPC API over HTTP and over WebSocket.
@@ -147,24 +156,10 @@ type Server struct {
 	rpc        *ethrpc.Server
 }
 
-// Option configures the EVM-only JSON-RPC API.
-type Option func(*handlerOptions)
-
-// handlerOptions holds what the Options passed to Start set.
-type handlerOptions struct {
-	history archive.ArchivalReader
-}
-
-// WithHistory serves the finalized transactions the node's own stores do not hold from history. A nil
-// history serves none.
-func WithHistory(history archive.ArchivalReader) Option {
-	return func(o *handlerOptions) { o.history = history }
-}
-
 // Start binds the EVM-only JSON-RPC HTTP listener on port and WebSocket listener on wsPort, on
 // all interfaces, and returns their server enforcing limits.
-func Start(backend Backend, port int, wsPort int, limits gigaconfig.RPCConfig, opts ...Option) (*Server, error) {
-	rpcServer, err := newHandler(backend, limits, opts...)
+func Start(backend Backend, port int, wsPort int, limits gigaconfig.RPCConfig) (*Server, error) {
+	rpcServer, err := newHandler(backend, limits)
 	if err != nil {
 		return nil, err
 	}
@@ -292,11 +287,7 @@ func websocketHandler(rpcServer *ethrpc.Server) http.Handler {
 	return rpcServer.WebsocketHandler(wsAllowedOrigins)
 }
 
-func newHandler(backend Backend, limits gigaconfig.RPCConfig, opts ...Option) (*ethrpc.Server, error) {
-	var options handlerOptions
-	for _, opt := range opts {
-		opt(&options)
-	}
+func newHandler(backend Backend, limits gigaconfig.RPCConfig) (*ethrpc.Server, error) {
 	deadlines, err := limits.DeadlineConfig()
 	if err != nil {
 		return nil, err
@@ -311,7 +302,7 @@ func newHandler(backend Backend, limits gigaconfig.RPCConfig, opts ...Option) (*
 	if err := rpcServer.RegisterName("eth", newSendAPI(backend, limits.MaxConcurrentSendCalls)); err != nil {
 		return nil, fmt.Errorf("register EVM-only send RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &txAPI{backend: backend, history: options.history}); err != nil {
+	if err := rpcServer.RegisterName("eth", &txAPI{backend: backend}); err != nil {
 		return nil, fmt.Errorf("register EVM-only transaction RPC: %w", err)
 	}
 	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend}); err != nil {
@@ -333,7 +324,6 @@ func newHandler(backend Backend, limits gigaconfig.RPCConfig, opts ...Option) (*
 	}
 	logs := &filterAPI{
 		backend:              backend,
-		history:              options.history,
 		filters:              newFilterRegistry(limits.FilterTimeout, limits.MaxFilters),
 		maxBlockFilterHashes: limits.MaxBlockFilterHashes,
 	}
