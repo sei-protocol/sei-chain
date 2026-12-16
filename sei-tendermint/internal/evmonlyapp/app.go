@@ -1,7 +1,6 @@
 package evmonlyapp
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -14,6 +13,7 @@ import (
 	"math/big"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -1202,73 +1202,122 @@ func (a *evmOnlyApplication) finishBlock(height int64) error {
 func hashEVMOnlyResult(previous common.Hash, height uint64, blockHash common.Hash, baseFee *uint256.Int, result *evmonly.BlockResult) (common.Hash, error) {
 	h := sha256.New()
 	w := newEVMOnlyHashWriter(h)
+	defer w.release()
 	w.write(previous[:])
 	w.writeUint64(height)
 	w.write(blockHash[:])
 	baseFeeBytes := baseFee.Bytes32()
 	w.write(baseFeeBytes[:])
 	w.writeUint64(result.GasUsed)
-	changesets, err := evmonly.EncodeMemoryStoreChangeSet(result.ChangeSet)
-	if err != nil {
+	w.writeSizedString(evmonly.MemoryStoreChangeSetName)
+	if err := evmonly.StreamMemoryStoreChangeSet(result.ChangeSet, w.writePair); err != nil {
 		return common.Hash{}, err
 	}
-	for _, changeset := range changesets {
-		w.writeSizedString(changeset.Name)
-		for _, pair := range changeset.Changeset.Pairs {
-			w.writeSized(pair.Key)
-			if pair.Delete {
-				w.writeByte(1)
-			} else {
-				w.writeByte(0)
-			}
-			w.writeSized(pair.Value)
-		}
-	}
-	if err := w.flush(); err != nil {
-		return common.Hash{}, err
-	}
-	return common.BytesToHash(h.Sum(nil)), nil
+	w.flush()
+	var sum [sha256.Size]byte
+	return common.BytesToHash(h.Sum(sum[:0])), nil
 }
 
 // evmOnlyHashBufferSize is the buffer between the stream and the hash.
 const evmOnlyHashBufferSize = 32 << 10
 
+var evmOnlyHashBufPool = sync.Pool{
+	New: func() any {
+		return new([evmOnlyHashBufferSize]byte)
+	},
+}
+
 // evmOnlyHashWriter buffers the app-hash byte stream into a hash; flush before reading the digest.
 type evmOnlyHashWriter struct {
-	buf     *bufio.Writer
-	scratch [8]byte
+	h   hash.Hash
+	raw *[evmOnlyHashBufferSize]byte
+	buf []byte
 }
 
 func newEVMOnlyHashWriter(h hash.Hash) *evmOnlyHashWriter {
-	return &evmOnlyHashWriter{buf: bufio.NewWriterSize(h, evmOnlyHashBufferSize)}
+	raw := evmOnlyHashBufPool.Get().(*[evmOnlyHashBufferSize]byte)
+	return &evmOnlyHashWriter{h: h, raw: raw, buf: raw[:0]}
+}
+
+func (w *evmOnlyHashWriter) release() {
+	if w.raw != nil {
+		evmOnlyHashBufPool.Put(w.raw)
+		w.raw = nil
+		w.buf = nil
+	}
 }
 
 func (w *evmOnlyHashWriter) write(value []byte) {
-	_, _ = w.buf.Write(value)
-}
-
-func (w *evmOnlyHashWriter) writeByte(value byte) {
-	_ = w.buf.WriteByte(value)
+	if len(w.buf)+len(value) > cap(w.buf) {
+		w.flush()
+		if len(value) > cap(w.buf) {
+			_, _ = w.h.Write(value)
+			return
+		}
+	}
+	w.buf = append(w.buf, value...)
 }
 
 func (w *evmOnlyHashWriter) writeUint64(value uint64) {
-	binary.BigEndian.PutUint64(w.scratch[:], value)
-	_, _ = w.buf.Write(w.scratch[:])
-}
-
-// writeSized writes value behind its length.
-func (w *evmOnlyHashWriter) writeSized(value []byte) {
-	w.writeUint64(uint64(len(value)))
-	_, _ = w.buf.Write(value)
+	if len(w.buf)+8 > cap(w.buf) {
+		w.flush()
+	}
+	w.buf = binary.BigEndian.AppendUint64(w.buf, value)
 }
 
 func (w *evmOnlyHashWriter) writeSizedString(value string) {
 	w.writeUint64(uint64(len(value)))
-	_, _ = w.buf.WriteString(value)
+	if len(w.buf)+len(value) > cap(w.buf) {
+		w.flush()
+		if len(value) > cap(w.buf) {
+			_, _ = w.h.Write([]byte(value))
+			return
+		}
+	}
+	w.buf = append(w.buf, value...)
 }
 
-func (w *evmOnlyHashWriter) flush() error {
-	return w.buf.Flush()
+func (w *evmOnlyHashWriter) writeByte(value byte) {
+	if len(w.buf) == cap(w.buf) {
+		w.flush()
+	}
+	w.buf = append(w.buf, value)
+}
+
+func (w *evmOnlyHashWriter) writePair(key []byte, del bool, value []byte) {
+	const overhead = 8 + 1 + 8
+	if len(key) <= cap(w.buf)-overhead && len(value) <= cap(w.buf)-overhead-len(key) {
+		need := overhead + len(key) + len(value)
+		if len(w.buf)+need > cap(w.buf) {
+			w.flush()
+		}
+		w.buf = binary.BigEndian.AppendUint64(w.buf, uint64(len(key)))
+		w.buf = append(w.buf, key...)
+		if del {
+			w.buf = append(w.buf, 1)
+		} else {
+			w.buf = append(w.buf, 0)
+		}
+		w.buf = binary.BigEndian.AppendUint64(w.buf, uint64(len(value)))
+		w.buf = append(w.buf, value...)
+		return
+	}
+	w.writeUint64(uint64(len(key)))
+	w.write(key)
+	if del {
+		w.writeByte(1)
+	} else {
+		w.writeByte(0)
+	}
+	w.writeUint64(uint64(len(value)))
+	w.write(value)
+}
+
+func (w *evmOnlyHashWriter) flush() {
+	if len(w.buf) > 0 {
+		_, _ = w.h.Write(w.buf)
+		w.buf = w.buf[:0]
+	}
 }
 
 // GenesisAlloc is each listed account's balance, nonce, code and storage at the chain's initial

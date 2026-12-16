@@ -3,6 +3,7 @@ package evmonly
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/big"
 	"sync"
@@ -279,6 +280,10 @@ func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, 
 	return PreparedBlock{Context: block, Txs: txs}, nil
 }
 
+// occParallelNoncePrefetchThreshold is the unique-sender count below which fanning nonce
+// prefetch out across workers costs more than sequential reads.
+const occParallelNoncePrefetchThreshold = 64
+
 func (b PreparedBlock) orderTxs(source StateReader) OrderedBlock {
 	txs := b.Txs
 	if !b.TxsOrdered {
@@ -289,6 +294,67 @@ func (b PreparedBlock) orderTxs(source StateReader) OrderedBlock {
 		}.Run()
 	}
 	return OrderedBlock{Context: b.Context, Txs: txs}
+}
+
+// orderTxs puts req's transactions in canonical execution order against source,
+// prefetching unique sender nonces across the executor's worker pool when the
+// block has enough distinct senders to amortize the fan-out.
+func (e *Executor) orderTxs(ctx context.Context, req PreparedBlock, source StateReader) (OrderedBlock, error) {
+	if req.TxsOrdered || len(req.Txs) == 0 {
+		return OrderedBlock{Context: req.Context, Txs: req.Txs}, nil
+	}
+	if e.occPool == nil || e.closed.Load() || len(req.Txs) < occParallelNoncePrefetchThreshold {
+		return req.orderTxs(source), nil
+	}
+	senderIdx := make(map[common.Address]int, len(req.Txs))
+	senders := make([]common.Address, 0, len(req.Txs))
+	for _, tx := range req.Txs {
+		s := tx.Sender()
+		if _, ok := senderIdx[s]; !ok {
+			senderIdx[s] = len(senders)
+			senders = append(senders, s)
+		}
+	}
+	if len(senders) < occParallelNoncePrefetchThreshold {
+		return req.orderTxs(source), nil
+	}
+	nonces, err := e.prefetchNonces(ctx, senders, source)
+	if errors.Is(err, errOCCWorkerPoolClosed) {
+		return req.orderTxs(source), nil
+	}
+	if err != nil {
+		return OrderedBlock{}, err
+	}
+	txs := abevm.CanonicalOrder{
+		BaseFee: req.Context.BaseFee,
+		GetNonce: func(addr common.Address) uint64 {
+			return nonces[senderIdx[addr]]
+		},
+		Txs: req.Txs,
+	}.Run()
+	return OrderedBlock{Context: req.Context, Txs: txs}, nil
+}
+
+func (e *Executor) prefetchNonces(ctx context.Context, senders []common.Address, source StateReader) ([]uint64, error) {
+	nonces := make([]uint64, len(senders))
+	chunk := occChunkSize(len(senders), e.cfg.OCCWorkers)
+	ranges := occRanges(len(senders), chunk)
+	err := e.occPool.Run(ctx, len(ranges), func(workerCtx context.Context, workerID int, workers int) error {
+		for rangeIndex := workerID; rangeIndex < len(ranges); rangeIndex += workers {
+			if err := workerCtx.Err(); err != nil {
+				return err
+			}
+			r := ranges[rangeIndex]
+			for i := r.start; i < r.end; i++ {
+				nonces[i] = source.GetNonce(senders[i])
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return nonces, nil
 }
 
 func (e *Executor) ExecutePreparedBlock(ctx context.Context, req PreparedBlock) (*BlockResult, error) {
