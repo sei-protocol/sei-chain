@@ -28,16 +28,37 @@ type ViewTimeoutFunc = func(ctx context.Context, spec types.ConsensusSpec, view 
 // It must return when ctx is canceled.
 type SpecLimiterFunc = func(ctx context.Context, spec types.ConsensusSpec) error
 
-// WaitWhileHeld returns a limiter that waits while held is set, then runs limiter.
+// WaitWhileHeld returns a limiter that runs limiter and returns only once held is clear.
 func WaitWhileHeld(held utils.AtomicRecv[bool], limiter SpecLimiterFunc) SpecLimiterFunc {
 	return func(ctx context.Context, spec types.ConsensusSpec) error {
+		return runUnheld(ctx, held, "instance", spec.Height(), func() error { return limiter(ctx, spec) })
+	}
+}
+
+// ViewTimeoutWhileHeld returns a view timeout that runs timeout and returns only once held
+// is clear, so a held validator casts no timeout votes.
+func ViewTimeoutWhileHeld(held utils.AtomicRecv[bool], timeout ViewTimeoutFunc) ViewTimeoutFunc {
+	return func(ctx context.Context, spec types.ConsensusSpec, view types.View) error {
+		return runUnheld(ctx, held, "view timeout", view.Height, func() error { return timeout(ctx, spec, view) })
+	}
+}
+
+// runUnheld runs run after held is clear and returns its result once held is still clear
+// when it finishes. A hold set while run was in progress waits out the hold and runs it again.
+func runUnheld(ctx context.Context, held utils.AtomicRecv[bool], step string, height types.RoadHeight, run func() error) error {
+	for {
 		if held.Load() {
-			logger.Info("Consensus paused while execution holds for an upgrade", "height", spec.Height())
+			logger.Info("Consensus paused while execution holds for an upgrade", "step", step, "height", height)
 		}
 		if _, err := held.Wait(ctx, func(held bool) bool { return !held }); err != nil {
 			return err
 		}
-		return limiter(ctx, spec)
+		if err := run(); err != nil {
+			return err
+		}
+		if !held.Load() {
+			return nil
+		}
 	}
 }
 

@@ -41,7 +41,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key atypes.NodeSecretKey, 
 	consensusState, err := consensus.NewState(&consensus.Config{
 		SpecLimiter: consensus.WaitWhileHeld(cfg.ExecutionHeld, consensus.NewRateSpecLimiter()),
 		Key:         cfg.ValidatorKey,
-		ViewTimeout: cfg.ViewTimeout,
+		ViewTimeout: consensus.ViewTimeoutWhileHeld(cfg.ExecutionHeld, cfg.ViewTimeout),
 
 		PersistentStateDir: utils.Some(cfg.PersistentStateDir),
 	}, dataState)

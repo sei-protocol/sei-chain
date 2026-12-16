@@ -164,3 +164,103 @@ func TestWaitWhileHeldReturnsOnCancel(t *testing.T) {
 		require.NoError(t, err)
 	})
 }
+
+func TestWaitWhileHeldRerunsLimiterWhenHeldDuringWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		registry, _ := epoch.GenRegistry(rng, 1)
+		spec := types.ConsensusSpec{Epoch: registry.MustEpoch(0)}
+		held := utils.NewAtomicSend(false)
+		gate := utils.NewAtomicSend(false)
+		calls := utils.NewAtomicSend(0)
+		limiter := WaitWhileHeld(held.Subscribe(), func(ctx context.Context, _ types.ConsensusSpec) error {
+			calls.Store(calls.Load() + 1)
+			_, err := gate.Wait(ctx, func(open bool) bool { return open })
+			return err
+		})
+		done := false
+		err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.Spawn(func() error {
+				err := limiter(ctx, spec)
+				done = true
+				return err
+			})
+			synctest.Wait()
+			held.Store(true)
+			gate.Store(true)
+			synctest.Wait()
+			if done {
+				return fmt.Errorf("limiter returned while execution was held")
+			}
+			held.Store(false)
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, 2, calls.Load())
+	})
+}
+
+func TestViewTimeoutWhileHeldWaitsUntilExecutionResumes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		registry, _ := epoch.GenRegistry(rng, 1)
+		spec := types.ConsensusSpec{Epoch: registry.MustEpoch(0)}
+		held := utils.NewAtomicSend(true)
+		calls := utils.NewAtomicSend(0)
+		timeout := ViewTimeoutWhileHeld(held.Subscribe(), func(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
+			calls.Store(calls.Load() + 1)
+			return utils.Sleep(ctx, time.Second)
+		})
+		done := false
+		err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.Spawn(func() error {
+				err := timeout(ctx, spec, types.View{})
+				done = true
+				return err
+			})
+			time.Sleep(time.Hour)
+			if got := calls.Load(); got != 0 {
+				return fmt.Errorf("view timeout ran %d times while execution was held", got)
+			}
+			held.Store(false)
+			time.Sleep(time.Second / 2)
+			// A hold set while the timeout runs keeps it from firing.
+			held.Store(true)
+			time.Sleep(time.Hour)
+			if done {
+				return fmt.Errorf("view timeout fired while execution was held")
+			}
+			held.Store(false)
+			return nil
+		})
+		require.NoError(t, err)
+		require.True(t, done)
+		require.Equal(t, 2, calls.Load())
+	})
+}
+
+func TestHeldConsensusCastsNoTimeoutVote(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		held := utils.NewAtomicSend(true)
+		viewTimeout := ViewTimeoutWhileHeld(held.Subscribe(), func(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
+			return utils.Sleep(ctx, time.Second)
+		})
+		state, _, _ := newTestStateWith(t, rng, utils.None[testKeyPick](), utils.Some(viewTimeout))
+		defer func() { require.NoError(t, state.Close()) }()
+		err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			s.SpawnBg(func() error { return utils.IgnoreCancel(state.Data().Run(ctx)) })
+			s.SpawnBg(func() error { return utils.IgnoreCancel(state.Run(ctx)) })
+			time.Sleep(time.Hour)
+			if state.SubscribeTimeoutVote().Load().IsPresent() {
+				return fmt.Errorf("held validator cast a timeout vote")
+			}
+			held.Store(false)
+			if _, err := state.SubscribeTimeoutVote().Wait(ctx, func(v utils.Option[*types.FullTimeoutVote]) bool { return v.IsPresent() }); err != nil {
+				return err
+			}
+			return nil
+		})
+		require.NoError(t, err)
+	})
+}
