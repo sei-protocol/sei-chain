@@ -263,7 +263,7 @@ func buildValidatorGigaConfig(
 		},
 		ValidatorKey: validatorKey,
 		EVMRPC:       *endpoint.URL,
-		ViewTimeout: func(ctx context.Context, spec atypes.ConsensusSpec, _ atypes.View) error {
+		ViewTimeout: func(ctx context.Context, spec atypes.ViewSpec) error {
 			return utils.Sleep(ctx, spec.Epoch.Params().ViewTimeout())
 		},
 		Producer: &producer.Config{

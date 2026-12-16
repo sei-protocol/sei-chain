@@ -13,6 +13,7 @@ func init() {
 	prometheus.MustRegister(
 		Global.timeouts,
 		Global.timeoutVotes,
+		Global.viewsSkipped,
 		Global.commits,
 		Global.votesIngested,
 		Global.viewNumber,
@@ -35,6 +36,12 @@ func newMetrics() *metrics {
 			Name:      "timeout_votes",
 			Help:      "Timeout votes this replica cast, labeled by leader address and local phase.",
 		}, []string{"leader", "phase"}),
+		viewsSkipped: tmprometheus.NewCounterIntVec(prometheus.CounterOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "views_skipped",
+			Help:      "Views for which this replica skipped waiting for the leader, labeled by leader address.",
+		}, []string{"leader"}),
 		commits: tmprometheus.NewCounterIntVec(prometheus.CounterOpts{
 			Namespace: MetricsNamespace,
 			Subsystem: MetricsSubsystem,
@@ -75,6 +82,10 @@ func (m *metrics) timeoutsAt(leader string) *tmprometheus.CounterInt {
 
 func (m *metrics) timeoutVotesAt(leader string, phase string) *tmprometheus.CounterInt {
 	return m.timeoutVotes.WithLabelValues(leader, phase)
+}
+
+func (m *metrics) viewsSkippedAt(leader string) *tmprometheus.CounterInt {
+	return m.viewsSkipped.WithLabelValues(leader)
 }
 
 func (m *metrics) commitsAt(leader string) *tmprometheus.CounterInt {

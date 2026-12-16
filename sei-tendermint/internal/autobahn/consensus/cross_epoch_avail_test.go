@@ -30,9 +30,9 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 	shared, isolated := newTestDataState(t, registry), newTestDataState(t, registry)
 
 	// Only byzantine validator can be the leader.
-	viewTimeout := func(ctx context.Context, spec types.ConsensusSpec, view types.View) error {
-		if spec.Epoch.Committee().Leader(view) == keys[3].Public() {
-			return TestViewTimeout(ctx, spec, view)
+	viewTimeout := func(ctx context.Context, spec types.ViewSpec) error {
+		if spec.Epoch.Committee().Leader(spec.View()) == keys[3].Public() {
+			return TestViewTimeout(ctx, spec)
 		}
 		return nil
 	}

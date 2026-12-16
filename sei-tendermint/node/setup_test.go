@@ -176,7 +176,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	ep := atypes.NewEpoch(0, 0, utils.OrPanic1(atypes.NewCommittee(map[atypes.PublicKey]uint64{result.ValidatorKey.Public(): 1})), utils.OrPanic1(params.GetEpochParams()))
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ConsensusSpec{Epoch: ep}, atypes.View{}))
+		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ViewSpec{ConsensusSpec: atypes.ConsensusSpec{Epoch: ep}}))
 		require.Equal(t, 3*time.Second, time.Since(start))
 	})
 	nextParams := ep.Params()
@@ -186,7 +186,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	next := atypes.NewEpoch(1, 0, ep.Committee(), nextParams)
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ConsensusSpec{Epoch: next}, atypes.View{}))
+		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ViewSpec{ConsensusSpec: atypes.ConsensusSpec{Epoch: next}}))
 		require.Equal(t, 5*time.Second, time.Since(start))
 	})
 	assert.Equal(t, "/tmp/autobahn-state", result.PersistentStateDir)

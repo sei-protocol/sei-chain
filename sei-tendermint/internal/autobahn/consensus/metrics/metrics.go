@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/prometheus"
 )
 
@@ -22,6 +23,8 @@ type metrics struct {
 	timeouts prometheus.CounterIntVec `metrics_labels:"leader"`
 	// Timeout votes this replica cast, labeled by leader address and local phase.
 	timeoutVotes prometheus.CounterIntVec `metrics_labels:"leader,phase"`
+	// Views for which this replica skipped waiting for the leader, labeled by leader address.
+	viewsSkipped prometheus.CounterIntVec `metrics_labels:"leader"`
 	// CommitQCs admitted by avail, labeled by the committed view's leader address.
 	commits prometheus.CounterIntVec `metrics_labels:"leader"`
 	// Votes the aggregator accepted (new for that replica, or a strictly later view), labeled by vote type and signer address.
@@ -34,19 +37,18 @@ type metrics struct {
 	laneBlocksInFlight prometheus.GaugeIntVec `metrics_labels:"stage"`
 }
 
+// VoteType is the vote category used by the votes_ingested counter.
+type VoteType string
+
 const (
-	VotePrepare = "prepare"
-	VoteCommit  = "commit"
-	VoteTimeout = "timeout"
+	VotePrepare VoteType = "prepare"
+	VoteCommit  VoteType = "commit"
+	VoteTimeout VoteType = "timeout"
 )
 
 // Metrics are the consensus instruments callers write directly.
 type Metrics struct {
-	ViewNumber    *prometheus.GaugeInt
-	Timeouts      prometheus.CounterIntVec
-	TimeoutVotes  prometheus.CounterIntVec
-	Commits       prometheus.CounterIntVec
-	VotesIngested prometheus.CounterIntVec
+	ViewNumber *prometheus.GaugeInt
 	// Latency from a proposal's construction to this replica's PrepareVote, PrepareQC and CommitQC.
 	PrepareVoteLatency *prometheus.Histogram
 	PrepareQCLatency   *prometheus.Histogram
@@ -59,14 +61,39 @@ type Metrics struct {
 	LaneBlocksAwaitingCommitQC  *prometheus.GaugeInt
 }
 
+// TimeoutsInc increments the timeout QC counter for leader.
+func (*Metrics) TimeoutsInc(leader types.PublicKey) {
+	Global.timeoutsAt(validatorLabel(leader)).Add(1)
+}
+
+// TimeoutVotesInc increments the local timeout vote counter for leader and phase.
+func (*Metrics) TimeoutVotesInc(leader types.PublicKey, phase string) {
+	Global.timeoutVotesAt(validatorLabel(leader), phase).Add(1)
+}
+
+// ViewsSkippedInc records a view for which this replica skipped waiting for the leader.
+func (*Metrics) ViewsSkippedInc(leader types.PublicKey) {
+	Global.viewsSkippedAt(validatorLabel(leader)).Add(1)
+}
+
+// CommitsInc increments the commit QC counter for leader.
+func (*Metrics) CommitsInc(leader types.PublicKey) {
+	Global.commitsAt(validatorLabel(leader)).Add(1)
+}
+
+// VotesIngestedInc increments the accepted-vote counter for voteType and validator.
+func (*Metrics) VotesIngestedInc(voteType VoteType, validator types.PublicKey) {
+	Global.votesIngestedAt(string(voteType), validatorLabel(validator)).Add(1)
+}
+
+func validatorLabel(key types.PublicKey) string {
+	return key.ED25519().Address().String()
+}
+
 // Get returns the consensus instruments.
 func Get() *Metrics {
 	return &Metrics{
-		ViewNumber:    Global.viewNumberAt(),
-		Timeouts:      Global.timeouts,
-		TimeoutVotes:  Global.timeoutVotes,
-		Commits:       Global.commits,
-		VotesIngested: Global.votesIngested,
+		ViewNumber: Global.viewNumberAt(),
 
 		PrepareVoteLatency: Global.proposalLatencyAt("prepare_vote"),
 		PrepareQCLatency:   Global.proposalLatencyAt("prepare_qc"),
