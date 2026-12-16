@@ -64,8 +64,8 @@ type testBackend struct {
 	peerCount int
 	// highestFinalizedBlock is the height HighestFinalizedBlock reports.
 	highestFinalizedBlock int64
-	// epochParams is what EpochParams reports; nil reports the default epoch parameters.
-	epochParams *atypes.EpochParams
+	// epoch is what Epoch reports; nil reports an epoch with the default parameters.
+	epoch *atypes.Epoch
 
 	balanceAt          func(common.Address, int64) (uint256.Int, error)
 	codeAt             func(common.Address, int64) ([]byte, error)
@@ -347,11 +347,17 @@ func (b *testBackend) HighestFinalizedBlock() int64 {
 	return b.highestFinalizedBlock
 }
 
-func (b *testBackend) EpochParams() *atypes.EpochParams {
-	if b.epochParams == nil {
-		return atypes.DefaultEpochParams()
+func (b *testBackend) Epoch() *atypes.Epoch {
+	if b.epoch == nil {
+		return testEpoch(atypes.DefaultEpochParams())
 	}
-	return b.epochParams
+	return b.epoch
+}
+
+// testEpoch returns the first epoch of a one-validator committee, with params.
+func testEpoch(params *atypes.EpochParams) *atypes.Epoch {
+	committee, _ := atypes.GenCommittee(utils.TestRng(), 1)
+	return atypes.NewEpoch(0, 0, committee, params)
 }
 
 func (b *testBackend) PeerCount() int {

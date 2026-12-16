@@ -93,7 +93,7 @@ func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	params := api.backend.EpochParams()
+	params := api.backend.Epoch().Params()
 	if lag, ok := live.lag(params).Get(); ok && lag <= maxSyncedLag(params) {
 		return false, nil
 	}

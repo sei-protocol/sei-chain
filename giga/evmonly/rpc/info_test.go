@@ -86,15 +86,15 @@ func headBlockProducedAgo(head int64, age utils.Option[time.Duration]) func(cont
 	}
 }
 
-// testEpochParams returns the default epoch parameters with viewTimeout and roadInterval.
-func testEpochParams(t *testing.T, viewTimeout, roadInterval time.Duration) *atypes.EpochParams {
+// testEpochWithTimings returns an epoch with the default parameters but viewTimeout and roadInterval.
+func testEpochWithTimings(t *testing.T, viewTimeout, roadInterval time.Duration) *atypes.Epoch {
 	t.Helper()
 	builder := atypes.DefaultEpochParams().ToBuilder()
 	builder.ViewTimeout = viewTimeout
 	builder.RoadInterval = roadInterval
 	params, err := builder.Build()
 	require.NoError(t, err)
-	return params
+	return testEpoch(params)
 }
 
 func TestSyncing(t *testing.T) {
@@ -103,7 +103,7 @@ func TestSyncing(t *testing.T) {
 	// be 3s, or 20 blocks, behind the chain.
 	for _, tc := range []struct {
 		name             string
-		params           *atypes.EpochParams
+		epoch            *atypes.Epoch
 		age              utils.Option[time.Duration]
 		highestFinalized int64
 		want             any
@@ -142,21 +142,21 @@ func TestSyncing(t *testing.T) {
 		},
 		{
 			name:             "slower epoch keeps an older head current",
-			params:           testEpochParams(t, 10*time.Second, time.Second),
+			epoch:            testEpochWithTimings(t, 10*time.Second, time.Second),
 			age:              utils.Some(20 * time.Second),
 			highestFinalized: head,
 			want:             false,
 		},
 		{
 			name:             "slower epoch reports a head staler than two of its view timeouts",
-			params:           testEpochParams(t, 10*time.Second, time.Second),
+			epoch:            testEpochWithTimings(t, 10*time.Second, time.Second),
 			age:              utils.Some(25 * time.Second),
 			highestFinalized: head,
 			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head},
 		},
 		{
 			name:             "shorter road interval keeps a longer backlog current",
-			params:           testEpochParams(t, 1500*time.Millisecond, 50*time.Millisecond),
+			epoch:            testEpochWithTimings(t, 1500*time.Millisecond, 50*time.Millisecond),
 			age:              utils.Some(time.Duration(0)),
 			highestFinalized: head + 60,
 			want:             false,
@@ -181,7 +181,7 @@ func TestSyncing(t *testing.T) {
 						blockNumber:           func() uint64 { return head },
 						block:                 headBlockProducedAgo(head, tc.age),
 						highestFinalizedBlock: tc.highestFinalized,
-						epochParams:           tc.params,
+						epoch:                 tc.epoch,
 					},
 					startingBlock: 40,
 				}

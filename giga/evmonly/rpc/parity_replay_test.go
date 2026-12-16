@@ -315,9 +315,9 @@ func (b *replayBackend) HighestFinalizedBlock() int64 {
 	return b.receipts.Head().Load()
 }
 
-// EpochParams are the default epoch parameters, as the replay runs on no consensus.
-func (*replayBackend) EpochParams() *atypes.EpochParams {
-	return atypes.DefaultEpochParams()
+// Epoch is an epoch with the default parameters, as the replay runs on no consensus.
+func (*replayBackend) Epoch() *atypes.Epoch {
+	return testEpoch(atypes.DefaultEpochParams())
 }
 
 // PeerCount is 0 because the replay runs on no network.
