@@ -19,6 +19,7 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 		ctx := t.Context()
 		const wantSkipped = 2
 		keys := utils.TestRng().GenSliceN(4, types.GenSecretKey)
+		validator0 := keys[0].Public()
 		weights := make(map[types.PublicKey]uint64, len(keys))
 		for _, key := range keys {
 			weights[key.Public()] = 1
@@ -26,7 +27,7 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 		committee := utils.OrPanic1(types.NewCommittee(weights))
 		registry := utils.OrPanic1(epoch.TestGenesisRegistry(committee, 27, 1000))
 		var stop0 atomic.Bool
-		var view0Participated atomic.Bool
+		var offlineView atomic.Bool
 		var states []*State
 		for i, key := range keys {
 			state := utils.OrPanic1(NewState(&Config{
@@ -39,8 +40,8 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 					return ctx.Err()
 				},
 				ViewTimeout: func(ctx context.Context, spec types.ViewSpec) error {
-					if spec.View().Number == 0 {
-						view0Participated.Store(true)
+					if stop0.Load() && committee.Leader(spec.View()) == validator0 {
+						offlineView.Store(true)
 					}
 					utils.SyncTestWait(t)
 					return ctx.Err()
@@ -77,23 +78,23 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 			stop0.Store(true)
 			clear(seen)
 			for ; len(seen)+1 < len(keys); h += 1 {
-				view0Participated.Store(false)
+				offlineView.Store(false)
 				b := utils.OrPanic1(state.Data().RoadBlock(ctx, h))
 				view := b.QC().QC().View()
 				// validator 0 is offline, shouldn't finalize any blocks.
 				leader := committee.Leader(view)
-				if leader == keys[0].Public() {
+				if leader == validator0 {
 					return fmt.Errorf("offline validator finalized block")
 				}
 				// All timed out views belong to validator 0.
 				for i := range view.Number {
 					prevView := view
 					prevView.Number = i
-					if got, want := committee.Leader(prevView), keys[0].Public(); got != want {
+					if committee.Leader(prevView) != validator0 {
 						return fmt.Errorf("online validator view timed out")
 					}
 				}
-				if view.Number > 0 && !view0Participated.Load() {
+				if view.Number > 0 && !offlineView.Load() {
 					// Some views were properly skipped.
 					seen[leader] = true
 				}
@@ -105,7 +106,7 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 			for ; ; h += 1 {
 				b := utils.OrPanic1(state.Data().RoadBlock(ctx, h))
 				view := b.QC().QC().View()
-				if committee.Leader(view) == keys[0].Public() {
+				if committee.Leader(view) == validator0 {
 					break
 				}
 			}
