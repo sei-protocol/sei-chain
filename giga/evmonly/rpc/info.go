@@ -83,8 +83,13 @@ func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
 
 // Syncing returns false while the node is at most syncedLagViewTimeouts view timeouts behind the
 // chain, and otherwise its sync progress, which names no block above those the node knows are
-// finalized. A node that serves no head block, or whose clock runs that far ahead of the chain's block
-// timestamps, reports progress.
+// finalized. A node that serves no head block reports progress.
+//
+// The result assumes this node's clock agrees with the timestamps leaders give blocks, and any skew
+// between them shifts the threshold. A node whose clock runs more than the threshold ahead of them
+// reports progress while it keeps up. A node whose clock runs behind them sees a stopped head only by
+// how long Syncing has seen it unchanged, so it reports a stall only once a call finds the same head
+// as a call more than the threshold earlier, which may be well after the head stopped.
 func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 	// current is read before the live head, so the highest block, taken from the live head, is never
 	// below it.

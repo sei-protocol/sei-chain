@@ -57,7 +57,11 @@ body.
   long the node has served that head, or as the finalized blocks it holds but
   has not executed take to produce at one block per road interval, whichever is
   longer. `highestBlock` is the highest block the node knows is finalized, so a
-  node cut off from its validators reports its own head there.
+  node cut off from its validators reports its own head there. The result
+  assumes the node's clock agrees with the block timestamps leaders choose: a
+  node whose clock runs more than two view timeouts ahead of them reports
+  syncing while it keeps up, and one whose clock runs behind them reports a
+  stalled head only once two calls far enough apart both find it unchanged.
 - Tracing: `debug_traceTransaction`, `debug_traceCall`,
   `debug_traceBlockByNumber`, and `debug_traceBlockByHash`, with
   go-ethereum's tracers (see
