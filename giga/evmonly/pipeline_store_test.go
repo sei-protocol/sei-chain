@@ -304,7 +304,7 @@ func TestLargeBlockWithAClosedPoolStoresItsReceipts(t *testing.T) {
 func executePipelinedBlock(t *testing.T, executor *Executor, chainID *big.Int, number uint64, txs ...abevm.RawTx) *BlockResult {
 	t.Helper()
 	blockCtx := blockContext(chainID)
-	blockCtx.Number = number
+	blockCtx.Number = abevm.EvmHeight(number)
 	prepared, err := executor.PrepareBlock(BlockRequest{Context: blockCtx, Txs: txs})
 	require.NoError(t, err)
 	result, err := executor.ExecutePreparedBlock(t.Context(), prepared)
@@ -318,7 +318,7 @@ type heldCommitStore struct {
 	release chan struct{}
 }
 
-func (s *heldCommitStore) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
+func (s *heldCommitStore) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
 	<-s.release
 	return s.recordingGigaStore.CommitStateChanges(blockNum, changes)
 }

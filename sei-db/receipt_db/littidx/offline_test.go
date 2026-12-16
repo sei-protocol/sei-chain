@@ -4,6 +4,8 @@ import (
 	"os"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
@@ -159,7 +161,7 @@ func TestOfflinePruneAfterRemovesBlockStats(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	for block := uint64(1); block <= count; block++ {
-		stats, err := store.GetBlockStats(ctx, block)
+		stats, err := store.GetBlockStats(ctx, abevm.EvmHeight(block))
 		if block <= keepThrough {
 			require.NoErrorf(t, err, "block %d's stats should survive", block)
 			require.Equal(t, uint32(1), stats.TxCount)

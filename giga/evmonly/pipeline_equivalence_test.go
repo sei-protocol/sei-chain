@@ -139,9 +139,9 @@ func (s *laggingStore) OpenView() gigatypes.StateView {
 	return s.MemoryStore.OpenView()
 }
 
-func (s *laggingStore) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
+func (s *laggingStore) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
 	s.mu.Lock()
-	for s.opened <= blockNum && !s.released {
+	for s.opened <= int64(blockNum) && !s.released {
 		s.cond.Wait()
 	}
 	s.mu.Unlock()
@@ -171,7 +171,7 @@ func TestPipelinedExecutionMatchesSynchronousExecution(t *testing.T) {
 	for number := uint64(1); number <= 4; number++ {
 		txs := scenario.block(t, number)
 		blockCtx := blockContext(scenario.chainID)
-		blockCtx.Number = number
+		blockCtx.Number = abevm.EvmHeight(number)
 		req := BlockRequest{Context: blockCtx, Txs: txs}
 
 		want, err := syncExecutor.ExecuteBlock(t.Context(), req)

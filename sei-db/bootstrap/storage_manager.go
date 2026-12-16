@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash/bud"
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
@@ -518,7 +520,7 @@ type archiveReceiptStore struct {
 
 // GetBlockStats returns blockNumber's stats from the local store, or its gas used and base fee from the archive
 // when the local store no longer holds the block. It returns receiptdb.ErrNotFound when neither does.
-func (s *archiveReceiptStore) GetBlockStats(ctx sdk.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
+func (s *archiveReceiptStore) GetBlockStats(ctx sdk.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error) {
 	stats, err := s.GigaReceiptStore.GetBlockStats(ctx, blockNumber)
 	if !errors.Is(err, receiptdb.ErrNotFound) {
 		return stats, err

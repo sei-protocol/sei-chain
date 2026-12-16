@@ -19,7 +19,7 @@ import (
 func executeHistoryBlock(t *testing.T, executor *Executor, state *MemoryState, number uint64, parent common.Hash) StateChangeSet {
 	t.Helper()
 	ctx := blockContext(big.NewInt(testChainID))
-	ctx.Number = number
+	ctx.Number = abevm.EvmHeight(number)
 	ctx.ParentHash = parent
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: ctx})
 	require.NoError(t, err)
@@ -167,7 +167,7 @@ func TestEstimateHeaderChainWalksBlockHashes(t *testing.T) {
 		history.SetState(params.HistoryStorageAddress, historySlot(n), historyTestHash(n))
 	}
 	ctx := blockContext(big.NewInt(testChainID))
-	ctx.Number = number
+	ctx.Number = abevm.EvmHeight(number)
 	hashes := newBlockHashes(ctx, history)
 
 	getHash := core.GetHashFn(estimateHeader(ctx, hashes, abevm.CallOverrides{}), estimateChainContext{hashes: hashes})

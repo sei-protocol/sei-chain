@@ -7,6 +7,8 @@ import (
 	"errors"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
@@ -45,20 +47,20 @@ type ArchivalReader interface {
 	// found at several locations resolves to the earliest.
 	ReceiptByHash(ctx context.Context, hash common.Hash) (*Tx, error)
 	// BlockByNumber returns the block numbered number, or ErrNotFound when the archive has committed none.
-	BlockByNumber(ctx context.Context, number uint64) (*Block, error)
+	BlockByNumber(ctx context.Context, number abevm.EvmHeight) (*Block, error)
 	// BlockByHash returns the block found by hash, or ErrNotFound when the archive has committed none.
 	BlockByHash(ctx context.Context, hash common.Hash) (*Block, error)
 	// BlockHeader returns the block numbered number without its transactions, or ErrNotFound when the archive
 	// has committed none.
-	BlockHeader(ctx context.Context, number uint64) (*Block, error)
+	BlockHeader(ctx context.Context, number abevm.EvmHeight) (*Block, error)
 	// AccountAt returns addr's account after block, and the newest block the archive holds. It returns
 	// ErrUnchanged when the archive starts after the chain's first block and no block it holds changed the
 	// account, which then holds after block what it holds after the newest one. It returns ErrNotFound when the
 	// archive does not hold block or the account's state after it.
-	AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error)
+	AccountAt(ctx context.Context, addr common.Address, block abevm.EvmHeight) (gigatypes.Account, abevm.EvmHeight, error)
 	// StorageAt returns the value at slot in addr's storage after block, the zero hash for a cleared slot, and
 	// the newest block the archive holds. It fails as AccountAt does.
-	StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error)
+	StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block abevm.EvmHeight) (common.Hash, abevm.EvmHeight, error)
 	// Code returns the bytecode whose hash is codeHash, or ErrNotFound when the archive holds none.
 	Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
 	// FirstBlock returns the archive's first block, or 0 when it has recorded no start.
@@ -79,7 +81,7 @@ type Transaction struct {
 	Sender common.Address
 	// Index is the transaction's position in its block.
 	Index       uint32
-	BlockNumber uint64
+	BlockNumber abevm.EvmHeight
 	BlockHash   common.Hash
 	// BlockUnixNano is the block's unix time in nanoseconds.
 	BlockUnixNano uint64
@@ -88,7 +90,7 @@ type Transaction struct {
 
 // Block is a block an archive has committed.
 type Block struct {
-	Number     uint64
+	Number     abevm.EvmHeight
 	Hash       common.Hash
 	ParentHash common.Hash
 	// UnixNano is the block's unix time in nanoseconds.
@@ -101,7 +103,7 @@ type Block struct {
 
 // ExecutedBlock is a block and the result of executing it, as an archive stores it.
 type ExecutedBlock struct {
-	Number     uint64
+	Number     abevm.EvmHeight
 	Hash       common.Hash
 	ParentHash common.Hash
 	UnixNano   uint64

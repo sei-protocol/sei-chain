@@ -192,20 +192,20 @@ func TestEVMOnlyApplicationExecutesAgainstAPastBlock(t *testing.T) {
 
 	for _, tc := range []struct {
 		name       string
-		header     abevm.BlockRef
+		header     abevm.EvmBlockHeader
 		wantReturn []byte
 		wantCode   bool
 	}{
 		{name: "before the deploy", header: traceTestHeader(1, common.Hash{})},
 		{
 			name:       "the deploy block",
-			header:     traceTestHeader(2, first.Hash),
+			header:     traceTestHeader(2, finalizedTestHeader(t, app, 1).Hash()),
 			wantReturn: append(common.BigToHash(big.NewInt(2)).Bytes(), common.BigToHash(big.NewInt(1_700_000_002)).Bytes()...),
 			wantCode:   true,
 		},
 		{
 			name:       "after the deploy",
-			header:     traceTestHeader(3, second.Hash),
+			header:     traceTestHeader(3, finalizedTestHeader(t, app, 2).Hash()),
 			wantReturn: append(common.BigToHash(big.NewInt(3)).Bytes(), common.BigToHash(big.NewInt(1_700_000_003)).Bytes()...),
 			wantCode:   true,
 		},
@@ -290,9 +290,9 @@ func TestEVMOnlyApplicationValidatorExecutesOnlyAgainstTheLatestBlock(t *testing
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
 	to := common.Address{1}
 
-	_, err := app.EvmCallAt(t.Context(), callMessage(common.Address{}, &to), traceTestHeader(2, first.Hash), abevm.CallOverrides{})
+	_, err := app.EvmCallAt(t.Context(), callMessage(common.Address{}, &to), traceTestHeader(2, finalizedTestHeader(t, app, 1).Hash()), abevm.CallOverrides{})
 	require.NoError(t, err)
-	_, _, err = app.EvmEstimateGasAt(t.Context(), callMessage(common.Address{}, &to), 0, traceTestHeader(2, first.Hash), abevm.CallOverrides{})
+	_, _, err = app.EvmEstimateGasAt(t.Context(), callMessage(common.Address{}, &to), 0, traceTestHeader(2, finalizedTestHeader(t, app, 1).Hash()), abevm.CallOverrides{})
 	require.NoError(t, err)
 
 	_, err = app.EvmCallAt(t.Context(), callMessage(common.Address{}, &to), traceTestHeader(1, common.Hash{}), abevm.CallOverrides{})
@@ -381,13 +381,7 @@ func TestEVMOnlyApplicationDerivesPrevRandaoFromTheFullBlockTime(t *testing.T) {
 	})
 
 	t.Run("past block", func(t *testing.T) {
-		// The reference the RPC builds for the first block, carrying its base fee and PREVRANDAO.
-		block := abevm.BlockRef{
-			Height:     1,
-			UnixNano:   uint64(first.Time.Unix()) * uint64(time.Second), //nolint:gosec // G115: test times are positive.
-			BaseFee:    big.NewInt(evmOnlyGenesisMinFeePerGas),
-			PrevRandao: firstPrevRandao,
-		}
+		block := finalizedTestHeader(t, app, 1)
 		result, err := app.EvmCallAt(t.Context(), callMessage(sender, &recorder), block, abevm.CallOverrides{})
 		require.NoError(t, err)
 		require.NoError(t, result.Err)

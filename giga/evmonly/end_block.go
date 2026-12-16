@@ -69,7 +69,7 @@ func (e *Executor) runEndBlockers(block BlockContext, source StateReader, result
 	for _, blocker := range e.endBlockers {
 		state := &precompileState{db: stateDB, sstoreSetGas: chainConfig.SstoreSetGasEIP2200()}
 		failures, err := blocker.contract.EndBlock(blockCtx, state)
-		logEndBlockFailures(block.Number, blocker.address, failures)
+		logEndBlockFailures(uint64(block.Number), blocker.address, failures)
 		if err != nil {
 			return fmt.Errorf("end block %d for custom precompile %s: %w", block.Number, blocker.address, err)
 		}
@@ -115,7 +115,7 @@ func truncateUTF8(s string, n int) string {
 
 func endBlockContext(block BlockContext, chainID *big.Int, gasUsed uint64) precompiles.BlockContext {
 	return precompiles.BlockContext{
-		Number:       block.Number,
+		Number:       uint64(block.Number),
 		UnixNano:     block.UnixNano,
 		ChainID:      cloneOptionalBig(chainID),
 		BaseFee:      cloneOptionalBig(block.BaseFee),

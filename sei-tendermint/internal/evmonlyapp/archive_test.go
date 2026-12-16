@@ -158,23 +158,23 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 	awaitArchive(t, app, 3)
 
 	for height := int64(1); height <= 2; height++ {
-		_, err := app.localNonceAt(sender, height)
+		_, err := app.localNonceAt(sender, utils.Clamp[abevm.EvmHeight](height))
 		require.ErrorIs(t, err, abevm.ErrPruned, "the node no longer holds block %d", height)
 		want := after[height]
 
-		nonce, err := app.EvmNonceAt(sender, height)
+		nonce, err := app.EvmNonceAt(sender, utils.Clamp[abevm.EvmHeight](height))
 		require.NoError(t, err)
 		require.Equal(t, want.senderNonce, nonce, "sender nonce after block %d", height)
-		balance, err := app.EvmBalanceAt(sender, height)
+		balance, err := app.EvmBalanceAt(sender, utils.Clamp[abevm.EvmHeight](height))
 		require.NoError(t, err)
 		require.Equal(t, want.senderBalance, balance, "sender balance after block %d", height)
-		balance, err = app.EvmBalanceAt(recipient, height)
+		balance, err = app.EvmBalanceAt(recipient, utils.Clamp[abevm.EvmHeight](height))
 		require.NoError(t, err)
 		require.Equal(t, want.recipientBalance, balance, "recipient balance after block %d", height)
-		code, err := app.EvmCodeAt(contract, height)
+		code, err := app.EvmCodeAt(contract, utils.Clamp[abevm.EvmHeight](height))
 		require.NoError(t, err)
 		require.Equal(t, want.code, code, "contract code after block %d", height)
-		value, err := app.EvmStorageAt(contract, slot, height)
+		value, err := app.EvmStorageAt(contract, slot, utils.Clamp[abevm.EvmHeight](height))
 		require.NoError(t, err)
 		require.Equal(t, want.value, value, "contract slot after block %d", height)
 	}
@@ -333,6 +333,7 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, wantStats.BaseFee)
 
+	evmHash := finalizedTestHeader(t, app, 1).Hash()
 	require.NoError(t, local.PruneHistory(2))
 	_, err = local.GetReceipt(ctx, txs[0].Hash())
 	require.ErrorIs(t, err, receiptdb.ErrNotFound, "the node no longer holds block 1")
@@ -340,7 +341,7 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	for i, raw := range txs {
 		archived, err := history.ReceiptByHash(t.Context(), raw.Hash())
 		require.NoError(t, err, "transaction %d", i)
-		require.Equal(t, block.Hash, archived.Receipt.BlockHash, "transaction %d", i)
+		require.Equal(t, evmHash, archived.Receipt.BlockHash, "transaction %d", i)
 		// The archive does not keep the error a failed transaction ran into.
 		want[i].VmError = ""
 		require.Equal(t, want[i], evmonly.ArchivedReceipt(archived), "transaction %d", i)
@@ -372,7 +373,7 @@ func generate(seed uint64, n uint64) dataset {
 	d.topics = []common.Hash{{}, {0x01}, {0x02}, {0x03}, {0x04}, {0x05}}
 	for number := uint64(1); number <= n; number++ {
 		block := archive.ExecutedBlock{
-			Number:     number,
+			Number:     abevm.EvmHeight(number),
 			Hash:       common.BytesToHash([]byte{0xb0, byte(number)}),
 			ParentHash: common.BytesToHash([]byte{0xb0, byte(number - 1)}),
 			UnixNano:   (1_700_000_000 + number) * uint64(time.Second),
@@ -436,7 +437,7 @@ func recordsOf(block *archive.ExecutedBlock) []receipttypes.ReceiptRecord {
 	for j, tx := range block.Txs {
 		stored := &evmtypes.Receipt{
 			TxHashHex:        tx.Tx.Hash().Hex(),
-			BlockNumber:      block.Number,
+			BlockNumber:      uint64(block.Number),
 			TransactionIndex: uint32(j), //nolint:gosec // a small test index
 			Status:           1,
 		}
@@ -514,7 +515,7 @@ func archiveLogs(t *testing.T, r *chstore.Reader, blocks []archive.ExecutedBlock
 	var logs []*ethtypes.Log
 	hashes := make(map[uint64]common.Hash, len(blocks))
 	for _, b := range blocks {
-		hashes[b.Number] = b.Hash
+		hashes[uint64(b.Number)] = b.Hash
 	}
 	err := r.FilterLogs(t.Context(), from, to, crit, func(lg *ethtypes.Log) error {
 		require.Equal(t, hashes[lg.BlockNumber], lg.BlockHash, "block %d's hash", lg.BlockNumber)

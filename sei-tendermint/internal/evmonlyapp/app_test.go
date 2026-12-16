@@ -336,7 +336,7 @@ func installRecordingEVMExecutor(app *evmOnlyApplication) *utils.Mutex[map[uint6
 			return nil, err
 		}
 		for blocks := range encoded.Lock() {
-			blocks[block.Number] = misc
+			blocks[uint64(block.Number)] = misc
 		}
 		return misc, nil
 	})
@@ -1257,13 +1257,13 @@ func TestEVMOnlyApplicationServesHistoryFromTheUndoLog(t *testing.T) {
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
 
 	for height, want := range history {
-		nonce, err := app.EvmNonceAt(sender, int64(height))
+		nonce, err := app.EvmNonceAt(sender, utils.Clamp[abevm.EvmHeight](height))
 		require.NoError(t, err)
 		require.Equal(t, want.senderNonce, nonce, "sender nonce at %d", height)
-		senderBalance, err := app.EvmBalanceAt(sender, int64(height))
+		senderBalance, err := app.EvmBalanceAt(sender, utils.Clamp[abevm.EvmHeight](height))
 		require.NoError(t, err)
 		require.Equal(t, want.senderBalance, senderBalance.ToBig(), "sender balance at %d", height)
-		recipientBalance, err := app.EvmBalanceAt(recipient, int64(height))
+		recipientBalance, err := app.EvmBalanceAt(recipient, utils.Clamp[abevm.EvmHeight](height))
 		require.NoError(t, err)
 		require.Equal(t, want.recipientBalance, recipientBalance.ToBig(), "recipient balance at %d", height)
 	}
@@ -1285,7 +1285,7 @@ func TestEVMOnlyApplicationCommitsEmptyBlocksOnTheUndoLog(t *testing.T) {
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
 
 	for height, want := range []uint64{0, 0, 0, 0, 1} {
-		nonce, err := app.EvmNonceAt(sender, int64(height))
+		nonce, err := app.EvmNonceAt(sender, utils.Clamp[abevm.EvmHeight](height))
 		require.NoError(t, err, "height %d", height)
 		require.Equal(t, want, nonce, "sender nonce at %d", height)
 	}
@@ -1306,7 +1306,7 @@ func TestEVMOnlyApplicationServesHistoryFromASeededHeightOnTheUndoLog(t *testing
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
 
 	for height, want := range map[int64]uint64{4: 0, 5: 1, 6: 2, 7: 3} {
-		nonce, err := app.EvmNonceAt(sender, height)
+		nonce, err := app.EvmNonceAt(sender, utils.Clamp[abevm.EvmHeight](height))
 		require.NoError(t, err, "height %d", height)
 		require.Equal(t, want, nonce, "sender nonce at %d", height)
 	}
@@ -1347,7 +1347,7 @@ func TestEVMOnlyApplicationServesStorageHistoryFromTheUndoLog(t *testing.T) {
 		{second, 1, common.Hash{}},
 		{second, 2, common.BigToHash(big.NewInt(0x2b))},
 	} {
-		got, err := app.EvmStorageAt(tc.contract, slot, tc.height)
+		got, err := app.EvmStorageAt(tc.contract, slot, utils.Clamp[abevm.EvmHeight](tc.height))
 		require.NoError(t, err, "contract %s at %d", tc.contract, tc.height)
 		require.Equal(t, tc.want, got, "contract %s at %d", tc.contract, tc.height)
 	}
@@ -1607,6 +1607,43 @@ func TestEVMOnlyApplicationAllocFundsOnlyListedAccounts(t *testing.T) {
 	require.Zero(t, app.EvmNonce(unfundedAddr))
 }
 
+func TestEVMHeadersStartAtTheRoadInitialHeight(t *testing.T) {
+	const initialHeight = 5
+	app := newUndoLogEVMOnlyTestAppAt(t, initialHeight)
+	require.Zero(t, app.EvmBlockNumber().Load())
+
+	first := evmOnlyTestBlock(app, initialHeight)
+	second := evmOnlyTestBlock(app, initialHeight+1)
+	second.Time = first.Time
+	finalizeEVMOnlyTestBlock(t, app, first)
+	finalizeEVMOnlyTestBlock(t, app, second)
+
+	firstHeader := finalizedTestHeader(t, app, initialHeight)
+	secondHeader := finalizedTestHeader(t, app, initialHeight+1)
+	require.Equal(t, abevm.EvmHeight(initialHeight), firstHeader.Height)
+	require.Equal(t, abevm.EvmHeight(initialHeight+1), secondHeader.Height)
+	require.Equal(t, common.Hash{}, firstHeader.ParentHash)
+	require.Equal(t, firstHeader.Hash(), secondHeader.ParentHash)
+	require.NotEqual(t, firstHeader.Hash(), secondHeader.Hash())
+	require.NotEqual(t, first.Hash, firstHeader.Hash())
+	store := app.storage.ReceiptDB()
+	missing, err := store.GetBlockMetadata(t.Context(), initialHeight-1)
+	require.NoError(t, err)
+	require.False(t, missing.IsPresent())
+	indexed, err := store.GetBlockMetadataByHash(t.Context(), secondHeader.Hash())
+	require.NoError(t, err)
+	require.Equal(t, secondHeader, indexed.OrPanic("second EVM header"))
+}
+
+func finalizedTestHeader(t *testing.T, app abevm.Application, height abevm.EvmHeight) abevm.EvmBlockHeader {
+	t.Helper()
+	store := app.(*evmOnlyApplication).storage.ReceiptDB()
+	require.NoError(t, store.Flush())
+	header, err := store.GetBlockMetadata(t.Context(), height)
+	require.NoError(t, err)
+	return header.OrPanic("finalized EVM header")
+}
+
 func TestEVMOnlyApplicationAllocRefusesAnotherInitialHeight(t *testing.T) {
 	app := newEVMOnlyTestAppWithAlloc(t, GenesisAlloc{InitialHeight: 5, Accounts: balanceAlloc(map[common.Address]*uint256.Int{{1}: uint256.NewInt(1)})})
 	err := app.InitChain(evmOnlyTestInitChain())
@@ -1648,7 +1685,7 @@ func TestEVMOnlyApplicationResumesOnlyWithTheAllocItStartedWith(t *testing.T) {
 			open := func(storage *bootstrap.GigaStorageManager, alloc GenesisAlloc) (abevm.Application, error) {
 				return NewEVMOnlyApplication(
 					evmOnlyTestChainID, storage,
-					openEVMOnlyTestEpochs(t, storage, nil, alloc.InitialHeight),
+					openEVMOnlyTestEpochs(t, storage, nil, 1),
 					gigaconfig.DefaultConfig.Execution,
 					utils.None[precompiles.Registry](),
 					alloc,

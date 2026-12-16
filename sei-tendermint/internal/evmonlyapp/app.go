@@ -97,9 +97,6 @@ const (
 type evmOnlyCursorState struct {
 	committed evmOnlyCursor
 	pending   utils.Option[evmOnlyCursor]
-	// started holds the hash of each block above committed whose FinalizeBlock
-	// has started, so a block prepared before its turn knows its parent's hash.
-	started map[int64]common.Hash
 	// lastBlockUnixNano is the time, in Unix nanoseconds, of the most recently finalized block,
 	// used by EvmCall to reproduce that block's execution context for a read-only call.
 	lastBlockUnixNano uint64
@@ -116,7 +113,6 @@ type evmOnlyCursorState struct {
 func newEVMOnlyCursorState() *evmOnlyCursorState {
 	return &evmOnlyCursorState{
 		committed: evmOnlyCursor{baseFees: genesisBaseFees()},
-		started:   map[int64]common.Hash{},
 	}
 }
 
@@ -207,6 +203,7 @@ func (a *evmOnlyApplication) newExecutor(initialHeight utils.Option[int64]) *evm
 	opts := []evmonly.Option{
 		evmonly.WithStorageManager(a.storage),
 		evmonly.WithStoreIndependentBlockChangeSetEncoder(a.encodeCursorChangeSet),
+		evmonly.WithEvmBlockHeaders(),
 	}
 	if height, ok := initialHeight.Get(); ok {
 		// NewEVMOnlyApplication and InitChain refuse a height that is not positive.
@@ -255,7 +252,7 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 		if err != nil {
 			return nil, err
 		}
-		appHash, err := hashEVMOnlyResult(state.committed.appHash, block.Number, block.BlockHash, &baseFee, result)
+		appHash, err := hashEVMOnlyResult(state.committed.appHash, block.Number, block.RoadHash, &baseFee, result)
 		if err != nil {
 			return nil, err
 		}
@@ -341,13 +338,13 @@ func (a *evmOnlyApplication) Info() *abevm.ResponseInfo {
 
 // RestoreBlockTime sets the committed block time, and the PREVRANDAO derived from it, after restart.
 func (a *evmOnlyApplication) RestoreBlockTime(blockTime time.Time) {
-	unixNano, ok := utils.SafeCast[uint64](blockTime.UnixNano())
-	if !ok {
+	timestamp, err := abevm.EvmTimestampFromTime(blockTime)
+	if err != nil {
 		return
 	}
 	for state := range a.cursor.Lock() {
-		state.lastBlockUnixNano = unixNano
-		state.lastPrevRandao = evmonly.PrevRandao(blockTime)
+		state.lastBlockUnixNano = timestamp.UnixNano()
+		state.lastPrevRandao = timestamp.PrevRandao()
 	}
 }
 
@@ -359,16 +356,16 @@ func (a *evmOnlyApplication) LastBlockHeight() int64 {
 }
 
 // EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
 	if store := a.storage.ReceiptDB(); store != nil {
 		return store.Head()
 	}
-	head := utils.NewAtomicSend[int64](0)
+	head := utils.NewAtomicSend[abevm.EvmHeight](0)
 	return head.Subscribe()
 }
 
 // EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
+func (a *evmOnlyApplication) EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
 	store := a.storage.ReceiptDB()
 	if store == nil {
 		return utils.None[[]common.Hash](), receiptdb.ErrNotConfigured
@@ -381,7 +378,7 @@ func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (utils.Option[[]comm
 		return utils.None[[]common.Hash](), err
 	}
 	if !hashes.IsPresent() {
-		return utils.None[[]common.Hash](), &abevm.PrunedError{Height: height}
+		return utils.None[[]common.Hash](), &abevm.PrunedError{Height: utils.Clamp[int64](height)}
 	}
 	return hashes, nil
 }
@@ -487,7 +484,7 @@ func (a *evmOnlyApplication) checkGasCoversIntrinsic(tx *ethtypes.Transaction, s
 func (a *evmOnlyApplication) nextBlockRules() params.Rules {
 	next := a.nextBlockContext()
 	// Every block's context sets PrevRandao, so the executor always runs post-merge rules.
-	return a.chainConfig.Rules(new(big.Int).SetUint64(next.Number), true, next.Unix())
+	return a.chainConfig.Rules(new(big.Int).SetUint64(uint64(next.Number)), true, next.Unix())
 }
 
 // nextBlockContext returns the context of the block after the committed one, at the committed
@@ -595,14 +592,18 @@ func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Ad
 
 // evmStateAt opens the committed EVM state after height: the settled view when it stands at height,
 // and the state store's history otherwise. It fails with abevm.ErrPruned when neither holds that height.
-func (a *evmOnlyApplication) evmStateAt(height int64) (gigatypes.StateView, error) {
+func (a *evmOnlyApplication) evmStateAt(height abevm.EvmHeight) (gigatypes.StateView, error) {
+	number, ok := utils.SafeCast[int64](height)
+	if !ok {
+		return nil, fmt.Errorf("block height %d exceeds int64", height)
+	}
 	// The newest block is read from the settled view, since the state store applies blocks behind it.
 	view := a.openSettledView()
-	if view.GetBlockHeight() == height {
+	if view.GetBlockHeight() == number {
 		return view, nil
 	}
 	view.Close()
-	view, ok := a.storage.StateDB().OpenViewAt(height)
+	view, ok = a.storage.StateDB().OpenViewAt(height)
 	if !ok {
 		return nil, fmt.Errorf("the EVM state after block %d is not held by this node: %w", height, abevm.ErrPruned)
 	}
@@ -611,15 +612,15 @@ func (a *evmOnlyApplication) evmStateAt(height int64) (gigatypes.StateView, erro
 
 // EvmNonceAt returns address's nonce in the committed EVM state after height, from the archive when this
 // node no longer holds height.
-func (a *evmOnlyApplication) EvmNonceAt(address common.Address, height int64) (uint64, error) {
+func (a *evmOnlyApplication) EvmNonceAt(address common.Address, height abevm.EvmHeight) (uint64, error) {
 	nonce, err := a.localNonceAt(address, height)
 	if !a.archiveServes(err) {
 		return nonce, err
 	}
-	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
+	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), height)
 	if errors.Is(err, archive.ErrUnchanged) {
 		// The account holds after height what it holds after the archive's newest block.
-		nonce, err := a.localNonceAt(address, utils.Clamp[int64](newest))
+		nonce, err := a.localNonceAt(address, newest)
 		return nonce, unchangedError(height, err)
 	}
 	if err != nil {
@@ -629,7 +630,7 @@ func (a *evmOnlyApplication) EvmNonceAt(address common.Address, height int64) (u
 }
 
 // localNonceAt returns address's nonce in the committed EVM state after height that this node holds.
-func (a *evmOnlyApplication) localNonceAt(address common.Address, height int64) (uint64, error) {
+func (a *evmOnlyApplication) localNonceAt(address common.Address, height abevm.EvmHeight) (uint64, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return 0, err
@@ -640,15 +641,15 @@ func (a *evmOnlyApplication) localNonceAt(address common.Address, height int64) 
 
 // EvmBalanceAt returns address's balance in the committed EVM state after height, from the archive when
 // this node no longer holds height.
-func (a *evmOnlyApplication) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
+func (a *evmOnlyApplication) EvmBalanceAt(address common.Address, height abevm.EvmHeight) (uint256.Int, error) {
 	balance, err := a.localBalanceAt(address, height)
 	if !a.archiveServes(err) {
 		return balance, err
 	}
-	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
+	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), height)
 	if errors.Is(err, archive.ErrUnchanged) {
 		// The account holds after height what it holds after the archive's newest block.
-		balance, err := a.localBalanceAt(address, utils.Clamp[int64](newest))
+		balance, err := a.localBalanceAt(address, newest)
 		return balance, unchangedError(height, err)
 	}
 	if err != nil {
@@ -658,7 +659,7 @@ func (a *evmOnlyApplication) EvmBalanceAt(address common.Address, height int64) 
 }
 
 // localBalanceAt returns address's balance in the committed EVM state after height that this node holds.
-func (a *evmOnlyApplication) localBalanceAt(address common.Address, height int64) (uint256.Int, error) {
+func (a *evmOnlyApplication) localBalanceAt(address common.Address, height abevm.EvmHeight) (uint256.Int, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return uint256.Int{}, err
@@ -669,15 +670,15 @@ func (a *evmOnlyApplication) localBalanceAt(address common.Address, height int64
 
 // EvmCodeAt returns the contract code at address in the committed EVM state after height, or nil when
 // the account held none, from the archive when this node no longer holds height.
-func (a *evmOnlyApplication) EvmCodeAt(address common.Address, height int64) ([]byte, error) {
+func (a *evmOnlyApplication) EvmCodeAt(address common.Address, height abevm.EvmHeight) ([]byte, error) {
 	code, err := a.localCodeAt(address, height)
 	if !a.archiveServes(err) {
 		return code, err
 	}
-	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
+	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), height)
 	if errors.Is(err, archive.ErrUnchanged) {
 		// The account holds after height what it holds after the archive's newest block.
-		code, err := a.localCodeAt(address, utils.Clamp[int64](newest))
+		code, err := a.localCodeAt(address, newest)
 		return code, unchangedError(height, err)
 	}
 	if err != nil {
@@ -695,7 +696,7 @@ func (a *evmOnlyApplication) EvmCodeAt(address common.Address, height int64) ([]
 
 // localCodeAt returns the contract code at address in the committed EVM state after height that this node
 // holds, or nil when the account held none.
-func (a *evmOnlyApplication) localCodeAt(address common.Address, height int64) ([]byte, error) {
+func (a *evmOnlyApplication) localCodeAt(address common.Address, height abevm.EvmHeight) ([]byte, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return nil, err
@@ -706,15 +707,15 @@ func (a *evmOnlyApplication) localCodeAt(address common.Address, height int64) (
 
 // EvmStorageAt returns the value at key in address's storage in the committed EVM state after height,
 // or the zero hash when the slot was unset, from the archive when this node no longer holds height.
-func (a *evmOnlyApplication) EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
+func (a *evmOnlyApplication) EvmStorageAt(address common.Address, key common.Hash, height abevm.EvmHeight) (common.Hash, error) {
 	value, err := a.localStorageAt(address, key, height)
 	if !a.archiveServes(err) {
 		return value, err
 	}
-	value, newest, err := a.storage.ArchiveReader().StorageAt(context.Background(), evmOnlyStoreAddress(address), key, utils.Clamp[uint64](height))
+	value, newest, err := a.storage.ArchiveReader().StorageAt(context.Background(), evmOnlyStoreAddress(address), key, height)
 	if errors.Is(err, archive.ErrUnchanged) {
 		// The slot holds after height what it holds after the archive's newest block.
-		value, err := a.localStorageAt(address, key, utils.Clamp[int64](newest))
+		value, err := a.localStorageAt(address, key, newest)
 		return value, unchangedError(height, err)
 	}
 	if err != nil {
@@ -725,7 +726,7 @@ func (a *evmOnlyApplication) EvmStorageAt(address common.Address, key common.Has
 
 // localStorageAt returns the value at key in address's storage in the committed EVM state after height that
 // this node holds, or the zero hash when the slot was unset.
-func (a *evmOnlyApplication) localStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
+func (a *evmOnlyApplication) localStorageAt(address common.Address, key common.Hash, height abevm.EvmHeight) (common.Hash, error) {
 	view, err := a.evmStateAt(height)
 	if err != nil {
 		return common.Hash{}, err
@@ -741,7 +742,7 @@ func (a *evmOnlyApplication) archiveServes(err error) bool {
 }
 
 // archiveError returns err, from reading the state after height from the archive, as callers see it.
-func archiveError(height int64, err error) error {
+func archiveError(height abevm.EvmHeight, err error) error {
 	if errors.Is(err, archive.ErrNotFound) {
 		return heldNeither(height, abevm.ErrPruned)
 	}
@@ -750,7 +751,7 @@ func archiveError(height int64, err error) error {
 
 // unchangedError returns err, from reading this node's state after the archive's newest block for the state
 // after height, as callers see it.
-func unchangedError(height int64, err error) error {
+func unchangedError(height abevm.EvmHeight, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -759,7 +760,7 @@ func unchangedError(height int64, err error) error {
 
 // heldNeither returns the error for the state after height, which neither this node nor the archive holds,
 // with cause.
-func heldNeither(height int64, cause error) error {
+func heldNeither(height abevm.EvmHeight, cause error) error {
 	return fmt.Errorf("the EVM state after block %d is held neither by this node nor by the archive: %w", height, cause)
 }
 
@@ -849,7 +850,7 @@ func (a *evmOnlyApplication) scheduledBaseFee(height int64) *big.Int {
 // evmonly.FeeCollectorAddress and its blob base fee is zero.
 func (a *evmOnlyApplication) blockContext(number, unixNano, gasLimit uint64, baseFee *big.Int, prevRandao, parentHash, blockHash common.Hash) evmonly.BlockContext {
 	return evmonly.BlockContext{
-		Number:      number,
+		Number:      abevm.EvmHeight(number),
 		UnixNano:    unixNano,
 		GasLimit:    gasLimit,
 		ChainID:     new(big.Int).Set(a.chainID),
@@ -938,7 +939,7 @@ func (a *evmOnlyApplication) EvmEstimateGas(ctx context.Context, msg *ethcore.Me
 }
 
 // EvmCallAt executes msg against the committed state after block, with overrides applied.
-func (a *evmOnlyApplication) EvmCallAt(ctx context.Context, msg *ethcore.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (_ *ethcore.ExecutionResult, err error) {
+func (a *evmOnlyApplication) EvmCallAt(ctx context.Context, msg *ethcore.Message, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (_ *ethcore.ExecutionResult, err error) {
 	executor, view, blockCtx, err := a.pastExecutionContext("call", block)
 	if err != nil {
 		return nil, err
@@ -951,7 +952,7 @@ func (a *evmOnlyApplication) EvmCallAt(ctx context.Context, msg *ethcore.Message
 // EvmEstimateGasAt returns the lowest gas limit that lets msg execute successfully against the
 // committed EVM state after block, in the context that block executed at, with overrides
 // applied.
-func (a *evmOnlyApplication) EvmEstimateGasAt(ctx context.Context, msg *ethcore.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (_ uint64, _ []byte, err error) {
+func (a *evmOnlyApplication) EvmEstimateGasAt(ctx context.Context, msg *ethcore.Message, gasCap uint64, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (_ uint64, _ []byte, err error) {
 	executor, view, blockCtx, err := a.pastExecutionContext("gas estimate", block)
 	if err != nil {
 		return 0, nil, err
@@ -964,7 +965,7 @@ func (a *evmOnlyApplication) EvmEstimateGasAt(ctx context.Context, msg *ethcore.
 // pastExecutionContext returns the executor, the committed EVM state after block, which the
 // caller must close, and the context that block executed at, for a read-only execution. action names
 // the caller for its error messages.
-func (a *evmOnlyApplication) pastExecutionContext(action string, block abevm.BlockRef) (*evmonly.Executor, gigatypes.StateView, evmonly.BlockContext, error) {
+func (a *evmOnlyApplication) pastExecutionContext(action string, block abevm.EvmBlockHeader) (*evmonly.Executor, gigatypes.StateView, evmonly.BlockContext, error) {
 	executor, err := a.loadedExecutor(action)
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
@@ -973,7 +974,7 @@ func (a *evmOnlyApplication) pastExecutionContext(action string, block abevm.Blo
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
 	}
-	view, err := a.evmStateAt(int64(number)) //nolint:gosec // G115: blockNumber bounds number to int64.
+	view, err := a.evmStateAt(block.Height)
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
 	}
@@ -1004,7 +1005,7 @@ func (a *evmOnlyApplication) EvmEstimateGasAfterCalls(ctx context.Context, calls
 }
 
 // EvmEstimateGasAfterCallsAt estimates msg after applying overrides and calls to the state after block.
-func (a *evmOnlyApplication) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*ethcore.Message, msg *ethcore.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (_ uint64, _ []byte, err error) {
+func (a *evmOnlyApplication) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*ethcore.Message, msg *ethcore.Message, gasCap uint64, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (_ uint64, _ []byte, err error) {
 	executor, view, blockCtx, err := a.pastExecutionContext("gas estimate", block)
 	if err != nil {
 		return 0, nil, err
@@ -1027,7 +1028,7 @@ func (a *evmOnlyApplication) EvmCreateAccessList(ctx context.Context, msg *ethco
 // EvmCreateAccessListAt returns the access list msg touches when executed against the committed EVM
 // state after block, in the context that block executed at, and the result of executing
 // msg with that list.
-func (a *evmOnlyApplication) EvmCreateAccessListAt(ctx context.Context, msg *ethcore.Message, block abevm.BlockRef) (_ ethtypes.AccessList, _ *ethcore.ExecutionResult, err error) {
+func (a *evmOnlyApplication) EvmCreateAccessListAt(ctx context.Context, msg *ethcore.Message, block abevm.EvmBlockHeader) (_ ethtypes.AccessList, _ *ethcore.ExecutionResult, err error) {
 	executor, view, blockCtx, err := a.pastExecutionContext("access list", block)
 	if err != nil {
 		return nil, nil, err
@@ -1052,21 +1053,21 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 		return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block height must be positive and fit in int64: %d", req.Height)
 	}
 	number := uint64(req.Height)
-	unixNano, ok := utils.SafeCast[uint64](req.Time.UnixNano())
-	if !ok {
-		return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block timestamp is negative: %s", req.Time)
+	timestamp, err := abevm.EvmTimestampFromTime(req.Time)
+	if err != nil {
+		return abevm.FinalizeBlockResp{}, err
 	}
-	prevRandao := evmonly.PrevRandao(req.Time)
-	blockHash := req.Hash
+	unixNano := timestamp.UnixNano()
+	prevRandao := timestamp.PrevRandao()
 	executor, ok := a.settler.Load().Get()
 	if !ok {
 		return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block finalized before InitChain")
 	}
 	// Prepared before this block's turn, so it overlaps the previous block's execution.
-	parentHash, parentKnown := a.startBlock(height, blockHash)
+	parentHash, parentKnown := a.knownParentHash(height)
 	executor.WarmAccounts(ctx, req.Txs)
 	prepared, err := executor.PrepareDecodedBlock(ctx,
-		a.blockContext(number, unixNano, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, parentHash, blockHash), req.Txs)
+		a.blockContext(number, unixNano, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, parentHash, common.Hash{}), req.Txs)
 	if err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
@@ -1089,7 +1090,8 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 			return abevm.FinalizeBlockResp{}, err
 		}
 		a.finalizePhases.SetPhase(finalizePhaseExecute)
-		block := a.blockContext(number, unixNano, parent.gasLimit, parent.nextBaseFee(), prevRandao, parent.blockHash, blockHash)
+		block := a.blockContext(number, unixNano, parent.gasLimit, parent.nextBaseFee(), prevRandao, parent.blockHash, common.Hash{})
+		block.RoadHash = req.Hash
 		if epoch, ok := a.epochRegistry.EpochOf(atypes.RoadHeight(number)).Get(); ok {
 			block.Epoch = utils.Some(uint64(epoch))
 		}
@@ -1140,16 +1142,13 @@ func (a *evmOnlyApplication) abandonPending(executor *evmonly.Executor, height i
 	return commitErr
 }
 
-// startBlock records hash as the block at height and returns the hash of its
-// parent, if known.
-func (a *evmOnlyApplication) startBlock(height int64, hash common.Hash) (common.Hash, bool) {
+// knownParentHash returns the finalized parent's hash when it is available for speculation.
+func (a *evmOnlyApplication) knownParentHash(height int64) (common.Hash, bool) {
 	for state := range a.cursor.Lock() {
-		state.started[height] = hash
-		if state.committed.height == height-1 {
-			return state.committed.blockHash, true
+		if state.committed.height != height-1 {
+			return common.Hash{}, false
 		}
-		parent, ok := state.started[height-1]
-		return parent, ok
+		return state.committed.blockHash, true
 	}
 	panic("unreachable")
 }
@@ -1173,7 +1172,6 @@ func (a *evmOnlyApplication) finishBlock(height int64) error {
 		state.lastBlockUnixNano = state.pendingBlockUnixNano
 		state.lastPrevRandao = state.pendingPrevRandao
 		state.pending = utils.None[evmOnlyCursor]()
-		delete(state.started, height)
 		// Under the cursor lock, so it precedes the next block's turn and its PhaseExecution.
 		gigametrics.SetPhase(gigametrics.PhaseConsensus)
 		ctrl.Updated()
@@ -1182,12 +1180,12 @@ func (a *evmOnlyApplication) finishBlock(height int64) error {
 	panic("unreachable")
 }
 
-func hashEVMOnlyResult(previous common.Hash, height uint64, blockHash common.Hash, baseFee *uint256.Int, result *evmonly.BlockResult) (common.Hash, error) {
+func hashEVMOnlyResult(previous common.Hash, height abevm.EvmHeight, roadHash common.Hash, baseFee *uint256.Int, result *evmonly.BlockResult) (common.Hash, error) {
 	h := sha256.New()
 	w := newEVMOnlyHashWriter(h)
 	w.write(previous[:])
-	w.writeUint64(height)
-	w.write(blockHash[:])
+	w.writeUint64(uint64(height))
+	w.write(roadHash[:])
 	baseFeeBytes := baseFee.Bytes32()
 	w.write(baseFeeBytes[:])
 	w.writeUint64(result.GasUsed)

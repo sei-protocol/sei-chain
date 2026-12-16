@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
-	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/bitutil"
@@ -15,7 +17,6 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
@@ -43,18 +44,18 @@ func (e *prunedBlockError) Error() string {
 func (e *prunedBlockError) Unwrap() error { return e.error }
 
 // translateBlockError returns the RPC error for a backend block lookup failure.
-func translateBlockError(err error, height utils.Option[int64]) error {
+func translateBlockError(err error, height utils.Option[abevm.EvmHeight]) error {
 	if !errors.Is(err, abevm.ErrPruned) {
 		return err
 	}
 	base := utils.None[int64]()
 	var pruned *abevm.PrunedError
 	if errors.As(err, &pruned) {
-		height = utils.Some(pruned.Height)
+		height = utils.Some(utils.Clamp[abevm.EvmHeight](pruned.Height))
 		base = pruned.Base
 	}
 	if h, ok := height.Get(); ok {
-		return rpcerr.ResourceUnavailable(&prunedBlockError{error: err, height: h, base: base})
+		return rpcerr.ResourceUnavailable(&prunedBlockError{error: err, height: utils.Clamp[int64](h), base: base})
 	}
 	return rpcerr.ResourceUnavailable(err)
 }
@@ -66,7 +67,7 @@ type blockAPI struct {
 // GetBlockByNumber returns the block for number, nil for a future height, or an
 // error for a pruned height.
 func (api *blockAPI) GetBlockByNumber(ctx context.Context, number ethrpc.BlockNumber, fullTx bool) (map[string]any, error) {
-	block, err := api.resolveBlockByNumber(ctx, number)
+	block, err := api.resolveBlockByNumber(ctx, number, true)
 	if err != nil || block == nil {
 		return nil, err
 	}
@@ -76,7 +77,7 @@ func (api *blockAPI) GetBlockByNumber(ctx context.Context, number ethrpc.BlockNu
 // GetBlockByHash returns the block with the given hash, or nil if hash is
 // unknown.
 func (api *blockAPI) GetBlockByHash(ctx context.Context, hash common.Hash, fullTx bool) (map[string]any, error) {
-	block, err := resolveBlockByHash(ctx, api.backend, hash)
+	block, err := resolveBlockByHash(ctx, api.backend, hash, true)
 	if err != nil || block == nil {
 		return nil, err
 	}
@@ -86,21 +87,21 @@ func (api *blockAPI) GetBlockByHash(ctx context.Context, hash common.Hash, fullT
 // GetBlockTransactionCountByNumber returns the number of transactions in the
 // block for number, nil for a future height, or an error for a pruned height.
 func (api *blockAPI) GetBlockTransactionCountByNumber(ctx context.Context, number ethrpc.BlockNumber) (*hexutil.Uint, error) {
-	block, err := api.resolveBlockByNumber(ctx, number)
+	block, err := api.resolveBlockByNumber(ctx, number, false)
 	if err != nil || block == nil {
 		return nil, err
 	}
-	return transactionCount(block), nil
+	return api.transactionCount(block)
 }
 
 // GetBlockTransactionCountByHash returns the number of transactions in the
 // block with the given hash, or nil if hash is unknown.
 func (api *blockAPI) GetBlockTransactionCountByHash(ctx context.Context, hash common.Hash) (*hexutil.Uint, error) {
-	block, err := resolveBlockByHash(ctx, api.backend, hash)
+	block, err := resolveBlockByHash(ctx, api.backend, hash, false)
 	if err != nil || block == nil {
 		return nil, err
 	}
-	return transactionCount(block), nil
+	return api.transactionCount(block)
 }
 
 // GetTransactionByBlockNumberAndIndex returns the transaction at index in the
@@ -108,7 +109,7 @@ func (api *blockAPI) GetBlockTransactionCountByHash(ctx context.Context, hash co
 // returns nil for a future height or an index past the end of the block, and an
 // error for a pruned height.
 func (api *blockAPI) GetTransactionByBlockNumberAndIndex(ctx context.Context, number ethrpc.BlockNumber, index hexutil.Uint) (*export.RPCTransaction, error) {
-	block, err := api.resolveBlockByNumber(ctx, number)
+	block, err := api.resolveBlockByNumber(ctx, number, true)
 	if err != nil || block == nil {
 		return nil, err
 	}
@@ -119,7 +120,7 @@ func (api *blockAPI) GetTransactionByBlockNumberAndIndex(ctx context.Context, nu
 // block with the given hash, as eth_getBlockByHash with full transactions lists
 // it. It returns nil if hash is unknown or index is past the end of the block.
 func (api *blockAPI) GetTransactionByBlockHashAndIndex(ctx context.Context, hash common.Hash, index hexutil.Uint) (*export.RPCTransaction, error) {
-	block, err := resolveBlockByHash(ctx, api.backend, hash)
+	block, err := resolveBlockByHash(ctx, api.backend, hash, true)
 	if err != nil || block == nil {
 		return nil, err
 	}
@@ -133,36 +134,37 @@ func (api *blockAPI) transactionAtIndex(ctx context.Context, block *abevm.EvmBlo
 	if !ok || i >= len(block.Txs) {
 		return nil, nil
 	}
-	blockUnix, ok := utils.SafeCast[uint64](block.Time.Unix())
-	if !ok {
-		return nil, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
-	}
-	height, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	baseFee, err := blockBaseFee(ctx, api.backend, height)
+	header, err := executionBlockHeader(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	chainConfig := api.backend.EvmChainConfig()
-	return api.rpcTransaction(ctx, block, i, blockUnix, baseFee, chainConfig)
+	return api.rpcTransaction(ctx, block, i, header.Timestamp.Unix(), header.BaseFee.ToBig(), api.backend.EvmChainConfig())
 }
 
-// transactionCount returns the number of transactions in block, counting every
-// transaction its body carries, as the transactions list of eth_getBlockBy*
-// does.
-func transactionCount(block *abevm.EvmBlock) *hexutil.Uint {
-	count := hexutil.Uint(len(block.Txs)) //nolint:gosec // G115: a slice length is non-negative.
-	return &count
+// transactionCount returns the number of indexed transactions in block.
+func (api *blockAPI) transactionCount(block *abevm.EvmBlock) (*hexutil.Uint, error) {
+	hashes := block.TxHashes
+	if hashes == nil {
+		found, err := api.backend.EvmBlockTxHashes(block.Height)
+		if err != nil {
+			return nil, translateBlockError(err, utils.Some(block.Height))
+		}
+		var ok bool
+		hashes, ok = found.Get()
+		if !ok {
+			return nil, rpcerr.ResourceUnavailable(fmt.Errorf("transaction hashes for block %d are unavailable", block.Height))
+		}
+	}
+	count := hexutil.Uint(len(hashes)) //nolint:gosec // Slice lengths are non-negative.
+	return &count, nil
 }
 
 // resolveBlockByHash returns the block with the given hash, or a nil block if
 // hash is unknown.
-func resolveBlockByHash(ctx context.Context, backend Backend, hash common.Hash) (*abevm.EvmBlock, error) {
-	found, err := backend.BlockByHash(ctx, hash)
+func resolveBlockByHash(ctx context.Context, backend Backend, hash common.Hash, transactions bool) (*abevm.EvmBlock, error) {
+	found, err := backend.BlockByHash(ctx, hash, transactions)
 	if err != nil {
-		return nil, translateBlockError(err, utils.None[int64]())
+		return nil, translateBlockError(err, utils.None[abevm.EvmHeight]())
 	}
 	block, ok := found.Get()
 	if !ok {
@@ -174,7 +176,7 @@ func resolveBlockByHash(ctx context.Context, backend Backend, hash common.Hash) 
 // resolveBlockByNumber returns the block number names, with earliest and 0x0 naming the earliest
 // block the receipt store retains. It returns a nil block for a future height, and abevm.ErrPruned
 // for a pruned height.
-func (api *blockAPI) resolveBlockByNumber(ctx context.Context, number ethrpc.BlockNumber) (*abevm.EvmBlock, error) {
+func (api *blockAPI) resolveBlockByNumber(ctx context.Context, number ethrpc.BlockNumber, transactions bool) (*abevm.EvmBlock, error) {
 	kind, err := classifyBlockNumber(number)
 	if err != nil {
 		return nil, err
@@ -182,19 +184,19 @@ func (api *blockAPI) resolveBlockByNumber(ctx context.Context, number ethrpc.Blo
 	switch kind {
 	case headBlock:
 		if head, ok := pinnedHead(ctx).Get(); ok {
-			return fetchBlock(ctx, api.backend, utils.Some(head))
+			return fetchBlock(ctx, api.backend, utils.Some(head), transactions)
 		}
-		return fetchBlock(ctx, api.backend, utils.None[int64]())
+		return fetchBlock(ctx, api.backend, utils.None[abevm.EvmHeight](), transactions)
 	case earliestBlock:
-		return fetchBlock(ctx, api.backend, utils.Some(earliestRetainedHeight(api.backend)))
+		return fetchBlock(ctx, api.backend, utils.Some(earliestRetainedHeight(api.backend)), transactions)
 	}
-	return fetchBlock(ctx, api.backend, utils.Some(number.Int64()))
+	return fetchBlock(ctx, api.backend, utils.Some(abevm.EvmHeight(number)), transactions) //nolint:gosec // classifyBlockNumber resolved a positive height.
 }
 
 // fetchBlock returns the block at height, or the latest committed block when height is omitted.
 // It returns nil for an unknown height, and a resource unavailable error for a pruned height.
-func fetchBlock(ctx context.Context, backend Backend, height utils.Option[int64]) (*abevm.EvmBlock, error) {
-	block, err := loadBackendBlock(ctx, backend, height)
+func fetchBlock(ctx context.Context, backend Backend, height utils.Option[abevm.EvmHeight], transactions bool) (*abevm.EvmBlock, error) {
+	block, err := loadBackendBlock(ctx, backend, height, transactions)
 	if errors.Is(err, errBlockAboveHead) || errors.Is(err, errZeroOrNegativeHeight) {
 		return nil, nil
 	}
@@ -204,73 +206,70 @@ func fetchBlock(ctx context.Context, backend Backend, height utils.Option[int64]
 	return block, nil
 }
 
-// executionBlockAt returns the execution context of the block at height. Block 0, which no store
-// holds, carries only its number and a zero base fee.
-func executionBlockAt(ctx context.Context, backend Backend, height int64) (abevm.BlockRef, error) {
+// executionBlockAt returns the execution header of the block at height.
+func executionBlockAt(ctx context.Context, backend Backend, height abevm.EvmHeight) (abevm.EvmBlockHeader, error) {
 	if height == 0 {
-		return abevm.BlockRef{BaseFee: new(big.Int)}, nil
+		return abevm.EvmBlockHeader{}, nil
 	}
-	block, err := fetchBlock(ctx, backend, utils.Some(height))
+	block, err := fetchBlock(ctx, backend, utils.Some(height), false)
 	if err != nil {
-		return abevm.BlockRef{}, err
+		return abevm.EvmBlockHeader{}, err
 	}
 	if block == nil {
-		return abevm.BlockRef{}, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, height))
+		return abevm.EvmBlockHeader{}, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, height))
 	}
-	return executionBlockRef(ctx, backend, block)
+	return executionBlockHeader(ctx, backend, block)
 }
 
-// executionBlockRef returns the execution context block executed at.
-func executionBlockRef(ctx context.Context, backend Backend, block *abevm.EvmBlock) (abevm.BlockRef, error) {
-	height, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return abevm.BlockRef{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+// executionBlockHeader fills execution fields for blocks written before headers were persisted.
+func executionBlockHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock) (abevm.EvmBlockHeader, error) {
+	header := block.EvmBlockHeader
+	if header.Height > math.MaxInt64 {
+		return abevm.EvmBlockHeader{}, fmt.Errorf("block height %d exceeds int64 range", header.Height)
 	}
-	unixNano, ok := utils.SafeCast[uint64](block.Time.UnixNano())
-	if !ok {
-		return abevm.BlockRef{}, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
+	if header.GasLimit != 0 {
+		return header, nil
 	}
-	baseFee, err := blockBaseFee(ctx, backend, height)
+	header.GasLimit = backend.EvmGasLimit()
+	baseFee, err := blockBaseFee(ctx, backend, block.Height)
 	if err != nil {
-		return abevm.BlockRef{}, err
+		return abevm.EvmBlockHeader{}, err
 	}
-	return abevm.BlockRef{
-		Height:     block.Height,
-		UnixNano:   unixNano,
-		ParentHash: block.ParentHash,
-		BaseFee:    baseFee,
-		PrevRandao: evmonly.PrevRandao(block.Time),
-	}, nil
+	fee, overflow := uint256.FromBig(baseFee)
+	if fee == nil || overflow || baseFee.Sign() < 0 {
+		return abevm.EvmBlockHeader{}, fmt.Errorf("invalid base fee for block %d: %v", block.Height, baseFee)
+	}
+	header.BaseFee = *fee
+	return header, nil
 }
 
-// executionHeader returns block's header with the fields its execution context reads.
+// executionHeader converts the block's execution header to the tracer's header type.
 func executionHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock) (*ethtypes.Header, error) {
-	ref, err := executionBlockRef(ctx, backend, block)
+	header, err := executionBlockHeader(ctx, backend, block)
 	if err != nil {
 		return nil, err
 	}
 	return &ethtypes.Header{
-		ParentHash: ref.ParentHash,
-		Number:     new(big.Int).SetUint64(uint64(ref.Height)),
-		GasLimit:   backend.EvmGasLimit(),
-		Time:       ref.UnixNano / uint64(time.Second),
+		ParentHash: header.ParentHash,
+		UncleHash:  ethtypes.EmptyUncleHash,
+		Number:     new(big.Int).SetUint64(uint64(header.Height)),
+		GasLimit:   header.GasLimit,
+		GasUsed:    header.GasUsed,
+		Bloom:      header.LogsBloom,
+		Time:       header.Timestamp.Unix(),
 		Difficulty: new(big.Int),
-		BaseFee:    ref.BaseFee,
-		MixDigest:  ref.PrevRandao,
+		BaseFee:    header.BaseFee.ToBig(),
+		MixDigest:  header.PrevRandao(),
 	}, nil
 }
 
 // encodeBlock renders block as an eth_getBlockBy* response.
 func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, fullTx bool) (map[string]any, error) {
-	number, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	header, err := executionHeader(ctx, api.backend, block)
+	header, err := blockResponseHeader(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	blockUnix, baseFee := header.Time, header.BaseFee
+	blockUnix, baseFee := header.Timestamp.Unix(), header.BaseFee.ToBig()
 
 	txs := block.Txs
 	transactions := make([]any, len(txs))
@@ -287,19 +286,14 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 		}
 	} else {
 		for i, raw := range txs {
-			ethtx, err := decodeBlockTx(raw, number, i)
+			ethtx, err := decodeBlockTx(raw, block.Height, i)
 			if err != nil {
 				return nil, err
 			}
 			transactions[i] = ethtx.Hash()
 		}
 	}
-	gasUsed, logsBloom, err := blockTotals(ctx, api.backend, block)
-	if err != nil {
-		return nil, err
-	}
-
-	result := headerFields(block, header, gasUsed, logsBloom)
+	result := headerFields(header, block.Hash)
 	var size uint64
 	for _, raw := range txs {
 		size += uint64(len(raw)) //nolint:gosec // G115: transaction lengths are non-negative.
@@ -317,10 +311,7 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 // eth_getBlockBy* transaction entry, taking its sender from the stored receipt
 // when the signature does not resolve one.
 func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, index int, blockUnix uint64, baseFee *big.Int, chainConfig *params.ChainConfig) (*export.RPCTransaction, error) {
-	number, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
+	number := block.Height
 	ethtx, err := decodeBlockTx(block.Txs[index], number, index)
 	if err != nil {
 		return nil, err
@@ -337,37 +328,48 @@ func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, 
 	return result, nil
 }
 
-// encodeHeader renders block's header in the shape go-ethereum's types.Header
-// decodes.
-func encodeHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock, gasUsed uint64, logsBloom ethtypes.Bloom) (map[string]any, error) {
-	header, err := executionHeader(ctx, backend, block)
+// encodeHeader renders the Ethereum JSON header.
+func encodeHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock) (map[string]any, error) {
+	header, err := blockResponseHeader(ctx, backend, block)
 	if err != nil {
 		return nil, err
 	}
-	return headerFields(block, header, gasUsed, logsBloom), nil
+	return headerFields(header, block.Hash), nil
 }
 
-// headerFields returns the Ethereum JSON header fields of block.
-func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64, logsBloom ethtypes.Bloom) map[string]any {
+// blockResponseHeader fills gas and bloom for blocks written without EVM metadata.
+func blockResponseHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock) (abevm.EvmBlockHeader, error) {
+	header, err := executionBlockHeader(ctx, backend, block)
+	if err != nil {
+		return abevm.EvmBlockHeader{}, err
+	}
+	if block.GasLimit == 0 {
+		header.GasUsed, header.LogsBloom, err = blockTotals(ctx, backend, block)
+	}
+	return header, err
+}
+
+// headerFields returns the Ethereum JSON fields of header.
+func headerFields(header abevm.EvmBlockHeader, hash common.Hash) map[string]any {
 	return map[string]any{
-		"number":           (*hexutil.Big)(new(big.Int).SetUint64(uint64(block.Height))),
-		"hash":             block.Hash,
-		"parentHash":       block.ParentHash,
+		"number":           (*hexutil.Big)(new(big.Int).SetUint64(uint64(header.Height))),
+		"hash":             hash,
+		"parentHash":       header.ParentHash,
 		"nonce":            ethtypes.BlockNonce{}, // inapplicable to Sei
-		"mixHash":          header.MixDigest,
+		"mixHash":          header.PrevRandao(),
 		"sha3Uncles":       ethtypes.EmptyUncleHash, // inapplicable to Sei
-		"logsBloom":        logsBloom,
+		"logsBloom":        header.LogsBloom,
 		"stateRoot":        common.Hash{},
 		"miner":            common.Address{},
 		"difficulty":       (*hexutil.Big)(big.NewInt(0)), // inapplicable to Sei
 		"extraData":        hexutil.Bytes{},               // inapplicable to Sei
 		"gasLimit":         hexutil.Uint64(header.GasLimit),
-		"gasUsed":          hexutil.Uint64(gasUsed),
-		"timestamp":        hexutil.Uint64(header.Time),
-		"milliTimestamp":   hexutil.Uint64(block.Time.UnixMilli()), //nolint:gosec // G115: block timestamps are positive.
+		"gasUsed":          hexutil.Uint64(header.GasUsed),
+		"timestamp":        hexutil.Uint64(header.Timestamp.Unix()),
+		"milliTimestamp":   hexutil.Uint64(header.Timestamp.UnixMilli()),
 		"transactionsRoot": common.Hash{},
 		"receiptsRoot":     common.Hash{},
-		"baseFeePerGas":    (*hexutil.Big)(header.BaseFee),
+		"baseFeePerGas":    (*hexutil.Big)(header.BaseFee.ToBig()),
 	}
 }
 
@@ -396,7 +398,7 @@ func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (u
 	if height > backend.LatestReceiptVersion() || height < backend.EarliestReceiptVersion() {
 		return 0, ethtypes.Bloom{}, nil
 	}
-	stats, err := backend.GetBlockStats(ctx, uint64(height)) //nolint:gosec // G115: height is positive here.
+	stats, err := backend.GetBlockStats(ctx, block.Height) //nolint:gosec // G115: height is positive here.
 	statsRecorded := err == nil
 	switch {
 	case statsRecorded, errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
@@ -406,7 +408,7 @@ func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (u
 	default:
 		return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", height, err)
 	}
-	records, err := storedBlockReceiptRecords(backend, uint64(block.Height))
+	records, err := storedBlockReceiptRecords(backend, block.Height)
 	if err != nil {
 		return 0, ethtypes.Bloom{}, err
 	}
@@ -429,14 +431,14 @@ func logsBloom(records []receipttypes.ReceiptRecord) ethtypes.Bloom {
 }
 
 // loadBackendBlock returns a block or an error identifying an invalid, future, or pruned height.
-func loadBackendBlock(ctx context.Context, backend Backend, height utils.Option[int64]) (*abevm.EvmBlock, error) {
+func loadBackendBlock(ctx context.Context, backend Backend, height utils.Option[abevm.EvmHeight], transactions bool) (*abevm.EvmBlock, error) {
 	if h, ok := height.Get(); ok && h <= 0 {
 		return nil, rpcerr.InvalidParams(fmt.Errorf("%w (requested height: %d)", errZeroOrNegativeHeight, h))
 	}
-	found, err := backend.BlockByNumber(ctx, height)
+	found, err := backend.BlockByNumber(ctx, height, transactions)
 	if err != nil {
 		if errors.Is(err, abevm.ErrPruned) && !height.IsPresent() {
-			height = utils.Some(backend.EvmBlockNumber().Load())
+			height = utils.Some(committedHead(ctx, backend))
 		}
 		return nil, translateBlockError(err, height)
 	}

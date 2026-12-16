@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -84,7 +86,7 @@ func readState[T any](ctx context.Context, read func() (T, error)) (T, error) {
 // stateHeight returns the block a state query reads: the latest committed state for a head tag,
 // or else the block a number or hash names, with earliest and 0x0 naming the earliest block store
 // retains and requireCanonical ignored.
-func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberOrHash) (height int64, latest bool, err error) {
+func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberOrHash) (height abevm.EvmHeight, latest bool, err error) {
 	if hash, ok := block.Hash(); ok {
 		if height, err = blockHeightByHash(ctx, backend, hash); err != nil {
 			return 0, false, err
@@ -104,7 +106,7 @@ func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberO
 		case earliestBlock:
 			height = earliestRetainedHeight(backend)
 		case heightBlock:
-			height = number.Int64()
+			height = abevm.EvmHeight(number) //nolint:gosec // classifyBlockNumber resolved a positive height.
 		}
 	}
 	head := committedHead(ctx, backend)
@@ -115,20 +117,16 @@ func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberO
 }
 
 // blockHeightByHash returns the height of the stored block with hash.
-func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (int64, error) {
-	block, err := backend.BlockByHash(ctx, hash)
+func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (abevm.EvmHeight, error) {
+	block, err := backend.BlockByHash(ctx, hash, false)
 	if err != nil {
-		return 0, translateBlockError(err, utils.None[int64]())
+		return 0, translateBlockError(err, utils.None[abevm.EvmHeight]())
 	}
 	value, ok := block.Get()
 	if !ok {
 		return 0, rpcerr.ResourceNotFound(fmt.Errorf("%w: %s", errBlockNotFound, hash))
 	}
-	height, ok := utils.SafeCast[int64](value.Height)
-	if !ok {
-		return 0, fmt.Errorf("block height %d exceeds int64 range", value.Height)
-	}
-	return height, nil
+	return value.Height, nil
 }
 
 // GetStorageAt returns the 32-byte value at hexKey in address's storage in the

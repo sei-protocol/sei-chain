@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ethereum/go-ethereum/common"
@@ -195,7 +197,7 @@ func (r *Reader) findTransaction(ctx context.Context, hash common.Hash) (*archiv
 		OnResult: func(context.Context, proto.Block) error {
 			if tx == nil && number.Rows() > 0 {
 				tx = &archive.Transaction{
-					BlockNumber: number[0],
+					BlockNumber: abevm.EvmHeight(number[0]),
 					Index:       index[0],
 					Sender:      common.BytesToAddress(sender.Row(0)),
 				}
@@ -228,7 +230,7 @@ func (r *Reader) readBlockHeader(ctx context.Context, tx *archive.Transaction) e
 	)
 	err := r.client.Do(ctx, ch.Query{
 		Body:       blockHeaderQuery,
-		Parameters: ch.Parameters(map[string]any{"number": tx.BlockNumber}),
+		Parameters: ch.Parameters(map[string]any{"number": uint64(tx.BlockNumber)}),
 		Result: proto.Results{
 			{Name: "block_hash", Data: &hash},
 			{Name: "time", Data: &blockTime},
@@ -517,10 +519,10 @@ func logFilterParameters(from, to, head uint64, crit filters.FilterCriteria) map
 
 // BlockByNumber returns the committed block numbered number, or archive.ErrNotFound when there is none. It gives
 // up after lookupTimeout.
-func (r *Reader) BlockByNumber(ctx context.Context, number uint64) (*archive.Block, error) {
+func (r *Reader) BlockByNumber(ctx context.Context, number abevm.EvmHeight) (*archive.Block, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	return r.readBlock(ctx, blockByNumberQuery, map[string]any{"number": number})
+	return r.readBlock(ctx, blockByNumberQuery, map[string]any{"number": uint64(number)})
 }
 
 // BlockByHash returns the committed block found by hash, or archive.ErrNotFound when there is none. It gives up
@@ -536,10 +538,10 @@ func (r *Reader) BlockByHash(ctx context.Context, hash common.Hash) (*archive.Bl
 
 // BlockHeader returns the committed block numbered number without its transactions, or archive.ErrNotFound when
 // there is none. It gives up after lookupTimeout.
-func (r *Reader) BlockHeader(ctx context.Context, number uint64) (*archive.Block, error) {
+func (r *Reader) BlockHeader(ctx context.Context, number abevm.EvmHeight) (*archive.Block, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	block, _, err := r.findCommittedBlock(ctx, blockByNumberQuery, map[string]any{"number": number})
+	block, _, err := r.findCommittedBlock(ctx, blockByNumberQuery, map[string]any{"number": uint64(number)})
 	return block, err
 }
 
@@ -550,7 +552,7 @@ func (r *Reader) readBlock(ctx context.Context, query string, params map[string]
 	if err != nil {
 		return nil, err
 	}
-	if block.Txs, err = r.readBlockTransactions(ctx, block.Number); err != nil {
+	if block.Txs, err = r.readBlockTransactions(ctx, uint64(block.Number)); err != nil {
 		return nil, err
 	}
 	if len(block.Txs) != int(txCount) {
@@ -564,7 +566,7 @@ func (r *Reader) readBlock(ctx context.Context, query string, params map[string]
 // selects none.
 func (r *Reader) findCommittedBlock(ctx context.Context, query string, params map[string]any) (*archive.Block, uint32, error) {
 	block, txCount, err := r.findBlock(ctx, query, params)
-	if err == nil && block.Number > r.head.Load() {
+	if err == nil && uint64(block.Number) > r.head.Load() {
 		// The rows above the newest committed block belong to a batch not yet committed.
 		return nil, 0, archive.ErrNotFound
 	}
@@ -598,7 +600,7 @@ func (r *Reader) findBlock(ctx context.Context, query string, params map[string]
 		OnResult: func(context.Context, proto.Block) error {
 			if block == nil && number.Rows() > 0 {
 				block = &archive.Block{
-					Number:     number[0],
+					Number:     abevm.EvmHeight(number[0]),
 					Hash:       hash[0],
 					ParentHash: parent[0],
 					UnixNano:   blockTime[0],
@@ -647,34 +649,34 @@ func (r *Reader) readBlockTransactions(ctx context.Context, number uint64) ([][]
 // AccountAt returns addr's account after block, and the newest block the archive holds. It returns
 // archive.ErrUnchanged or archive.ErrNotFound as archive.ArchivalReader's AccountAt does, and gives up after
 // lookupTimeout.
-func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error) {
+func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block abevm.EvmHeight) (gigatypes.Account, abevm.EvmHeight, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	changed, head, err := r.changeAt(ctx, accountChangeQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, block)
+	changed, head, err := r.changeAt(ctx, accountChangeQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, uint64(block))
 	if err != nil {
-		return gigatypes.Account{}, head, err
+		return gigatypes.Account{}, abevm.EvmHeight(head), err
 	}
 	if changed == 0 {
-		return gigatypes.Account{CodeHash: gigatypes.EmptyCodeHash}, head, nil
+		return gigatypes.Account{CodeHash: gigatypes.EmptyCodeHash}, abevm.EvmHeight(head), nil
 	}
 	account, err := r.readAccount(ctx, addr, changed)
-	return account, head, err
+	return account, abevm.EvmHeight(head), err
 }
 
 // StorageAt returns the value at slot in addr's storage after block, and the newest block the archive holds.
 // It fails as AccountAt does, and gives up after lookupTimeout.
-func (r *Reader) StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error) {
+func (r *Reader) StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block abevm.EvmHeight) (common.Hash, abevm.EvmHeight, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	changed, head, err := r.changeAt(ctx, storageChangeQuery, map[string]any{
 		"address": hex.EncodeToString(addr[:]),
 		"slot":    hex.EncodeToString(slot[:]),
-	}, block)
+	}, uint64(block))
 	if err != nil || changed == 0 {
-		return common.Hash{}, head, err
+		return common.Hash{}, abevm.EvmHeight(head), err
 	}
 	value, err := r.readStorage(ctx, addr, slot, changed)
-	return value, head, err
+	return value, abevm.EvmHeight(head), err
 }
 
 // Code returns the bytecode whose hash is codeHash, or archive.ErrNotFound when the archive holds none. It

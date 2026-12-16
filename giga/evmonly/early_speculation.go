@@ -44,7 +44,7 @@ func (e *Executor) SpeculateEarly(ctx context.Context, b PreparedBlock) {
 	if e.speculationSlots == nil || !e.useOCC(len(b.Txs)) {
 		return
 	}
-	number := b.Context.Number
+	number := uint64(b.Context.Number)
 	// Read in this order so that the state holds at least base's writes: a block finishing in between
 	// only adds writes that the check at execution treats as changes.
 	base := e.lastExecuted.Load()
@@ -136,7 +136,7 @@ type parentOnlyHashes struct {
 }
 
 func (h *parentOnlyHashes) get(n uint64) common.Hash {
-	if n+1 == h.block.Number && h.block.ParentHash != (common.Hash{}) {
+	if n+1 == uint64(h.block.Number) && h.block.ParentHash != (common.Hash{}) {
 		return h.block.ParentHash
 	}
 	h.missed = true
@@ -173,7 +173,7 @@ func (e *Executor) reuseEarlySpeculation(ctx context.Context, req OrderedBlock, 
 	if e.speculationSlots == nil {
 		return nil
 	}
-	number := req.Context.Number
+	number := uint64(req.Context.Number)
 	var s *earlySpeculation
 	var between []*pendingIndex
 	checkable := false

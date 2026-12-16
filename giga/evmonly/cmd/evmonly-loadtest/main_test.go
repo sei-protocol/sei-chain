@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -40,7 +42,7 @@ type readOnlyGeneratedStore struct {
 	*evmonly.MemoryStore
 }
 
-func (*readOnlyGeneratedStore) CommitStateChanges(int64, *gigatypes.StateChangeSet) error {
+func (*readOnlyGeneratedStore) CommitStateChanges(abevm.EvmHeight, *gigatypes.StateChangeSet) error {
 	return nil
 }
 
@@ -90,7 +92,7 @@ func TestTransferWorkloadExecutesAgainstEVMOnlyExecutor(t *testing.T) {
 	}
 
 	var released atomic.Bool
-	require.NoError(t, discardResultSink{}.StoreBlockResult(t.Context(), request.Context.Number, result, func() {
+	require.NoError(t, discardResultSink{}.StoreBlockResult(t.Context(), uint64(request.Context.Number), result, func() {
 		released.Store(true)
 	}))
 	require.True(t, released.Load())

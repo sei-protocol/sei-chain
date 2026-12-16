@@ -220,7 +220,7 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 
 func finalizeReceiptTestBlock(t *testing.T, number uint64, result *BlockResult) finalizedBlock {
 	t.Helper()
-	input := OrderedBlock{Context: BlockContext{Number: number}}
+	input := OrderedBlock{Context: BlockContext{Number: abevm.EvmHeight(number)}}
 	for i, tx := range result.Txs {
 		input.Txs = append(input.Txs, abevm.TestEvmTx(ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: uint64(i)}), tx.Sender))
 	}

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"golang.org/x/sync/errgroup"
 
@@ -27,7 +29,7 @@ type blockChaser struct {
 	store receiptdb.GigaReceiptStore
 
 	// The store's head.
-	head tmutils.AtomicRecv[int64]
+	head tmutils.AtomicRecv[abevm.EvmHeight]
 
 	// The number of receipts in every block, which each read's result must match.
 	transactionsPerBlock int
@@ -94,8 +96,8 @@ func (c *blockChaser) run() error {
 }
 
 // reached reports whether head has reached the next block to read.
-func (c *blockChaser) reached(head int64) bool {
-	return head >= int64(c.next) //nolint:gosec // G115 - block heights fit within int64
+func (c *blockChaser) reached(head abevm.EvmHeight) bool {
+	return head >= abevm.EvmHeight(c.next)
 }
 
 // readNextBlock reads c.next, records the read, and counts an error if its result does not hold the block's
@@ -134,7 +136,7 @@ func (c *blockChaser) readNextBlock() error {
 func (c *blockChaser) read() (int, bool, error) {
 	switch c.kind {
 	case queryBlockReceipts:
-		found, err := c.store.GetBlockReceipts(c.next)
+		found, err := c.store.GetBlockReceipts(abevm.EvmHeight(c.next))
 		if err != nil {
 			return 0, false, fmt.Errorf("get block receipts: %w", err)
 		}
@@ -153,7 +155,7 @@ func (c *blockChaser) read() (int, bool, error) {
 		retained := c.next >= uint64(c.store.EarliestVersion()) //nolint:gosec // G115 - non-negative
 		return len(logs), retained, nil
 	case queryBlockTxHashes:
-		found, err := c.store.GetBlockTxHashes(int64(c.next)) //nolint:gosec // G115 - fits within int64
+		found, err := c.store.GetBlockTxHashes(abevm.EvmHeight(c.next))
 		if err != nil {
 			return 0, false, fmt.Errorf("get block tx hashes: %w", err)
 		}

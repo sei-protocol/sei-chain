@@ -59,7 +59,7 @@ func customBeginBlockers(registry precompiles.Registry) []beginBlocker {
 func (e *Executor) runBlockStart(block BlockContext, source StateReader, replay bool) (StateChangeSet, error) {
 	stateDB := e.acquireStateDB(source)
 	defer e.releaseStateDB(stateDB)
-	if e.genesis.appliesTo(block.Number) {
+	if e.genesis.appliesTo(uint64(block.Number)) {
 		e.genesis.apply(stateDB)
 	}
 	if err := e.storeParentHash(block, stateDB); err != nil {
@@ -78,7 +78,7 @@ func (e *Executor) runBlockStart(block BlockContext, source StateReader, replay 
 // nothing before Prague or when block.ParentHash is zero, which marks a block without a parent.
 func (e *Executor) storeParentHash(block BlockContext, stateDB *nativeStateDB) error {
 	chainConfig := e.chainConfig(block)
-	if block.ParentHash == (common.Hash{}) || !chainConfig.IsPrague(new(big.Int).SetUint64(block.Number), block.Unix()) {
+	if block.ParentHash == (common.Hash{}) || !chainConfig.IsPrague(new(big.Int).SetUint64(uint64(block.Number)), block.Unix()) {
 		return nil
 	}
 	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(block, stateDB), stateDB, chainConfig, vm.Config{}, e.customContracts)
@@ -102,7 +102,7 @@ func (e *Executor) runBeginBlockers(block BlockContext, stateDB *nativeStateDB, 
 	for _, blocker := range e.beginBlockers {
 		state := &precompileState{db: stateDB, sstoreSetGas: chainConfig.SstoreSetGasEIP2200()}
 		failures, err := blocker.contract.BeginBlock(blockCtx, state)
-		logBeginBlockFailures(block.Number, blocker.address, failures)
+		logBeginBlockFailures(uint64(block.Number), blocker.address, failures)
 		if err != nil {
 			return fmt.Errorf("begin block %d for custom precompile %s: %w", block.Number, blocker.address, err)
 		}

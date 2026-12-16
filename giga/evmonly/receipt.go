@@ -46,7 +46,7 @@ func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecor
 		CumulativeGasUsed: ethReceipt.CumulativeGasUsed,
 		TxHashHex:         ethReceipt.TxHash.Hex(),
 		GasUsed:           ethReceipt.GasUsed,
-		BlockNumber:       block.context.Number,
+		BlockNumber:       uint64(block.context.Number),
 		TransactionIndex:  transactionIndex,
 		Status:            status,
 		From:              txResult.Sender.Hex(),

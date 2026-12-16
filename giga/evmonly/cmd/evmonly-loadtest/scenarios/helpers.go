@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
@@ -72,7 +74,7 @@ func BlockContext(cfg Config, number uint64) evmonly.BlockContext {
 		gasLimit = math.MaxUint64
 	}
 	return evmonly.BlockContext{
-		Number:      number,
+		Number:      abevm.EvmHeight(number),
 		UnixNano:    blockTimestamp(number) * uint64(time.Second),
 		GasLimit:    gasLimit,
 		ChainID:     new(big.Int).Set(cfg.ChainID),

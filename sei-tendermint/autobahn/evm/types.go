@@ -66,6 +66,7 @@ type FinalizeBlockReq struct {
 	Height types.RoadHeight
 	// Road block timestamp.
 	Time time.Time
+	// Hash identifies the RoadBlock.
 	Hash common.Hash
 	Txs  []EvmTx
 	// true if transactions have been already ordered,
@@ -83,18 +84,6 @@ type CheckTxResp struct {
 	CommittedNonce uint64
 	// SenderBalance is the sender's balance in the admission snapshot.
 	SenderBalance uint256.Int
-}
-
-// BlockRef contains the execution context of a historical EVM block.
-type BlockRef struct {
-	Height types.RoadHeight
-	// UnixNano is the block time in Unix nanoseconds.
-	UnixNano   uint64
-	ParentHash common.Hash
-	// BaseFee is the base fee the block ran at.
-	BaseFee *big.Int
-	// PrevRandao is the PREVRANDAO the block executed with.
-	PrevRandao common.Hash
 }
 
 // Private alias for private embedding.
@@ -142,14 +131,17 @@ type EvmTxRaw struct {
 func (tx EvmTxRaw) EvmTx() EvmTx { return tx.evmTx }
 func (tx EvmTxRaw) Raw() RawTx   { return tx.raw }
 
-// EvmBlock contains finalized block data used by EVM RPCs.
+// EvmHeight is an EVM block number. Each RoadBlock has one EVM block at the same height.
+type EvmHeight uint64
+
+// EvmBlock contains a finalized block and its indexed transactions in execution order.
 type EvmBlock struct {
-	// ParentHash is zero for the first road block.
-	ParentHash common.Hash
-	Hash       common.Hash
-	Height     types.RoadHeight
-	Time       time.Time
-	Txs        []RawTx
+	EvmBlockHeader
+	// Hash is the served block hash. Legacy blocks use their RoadBlock hash.
+	Hash     common.Hash
+	TxHashes []common.Hash
+	// Txs contains raw transaction bodies when requested.
+	Txs []RawTx
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.

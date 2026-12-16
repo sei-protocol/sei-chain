@@ -7,6 +7,8 @@ import (
 	"os"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -517,8 +519,8 @@ type localStats struct {
 	notFound error
 }
 
-func (s *localStats) GetBlockStats(_ sdk.Context, n uint64) (receipttypes.BlockStats, error) {
-	if stats, ok := s.stats[n]; ok {
+func (s *localStats) GetBlockStats(_ sdk.Context, n abevm.EvmHeight) (receipttypes.BlockStats, error) {
+	if stats, ok := s.stats[uint64(n)]; ok {
 		return stats, nil
 	}
 	return receipttypes.BlockStats{}, s.notFound
@@ -533,12 +535,12 @@ type archivedHeaders struct {
 	reads   int
 }
 
-func (a *archivedHeaders) BlockHeader(_ context.Context, n uint64) (*archive.Block, error) {
+func (a *archivedHeaders) BlockHeader(_ context.Context, n abevm.EvmHeight) (*archive.Block, error) {
 	a.reads++
 	if a.err != nil {
 		return nil, a.err
 	}
-	if header, ok := a.headers[n]; ok {
+	if header, ok := a.headers[uint64(n)]; ok {
 		return header, nil
 	}
 	return nil, archive.ErrNotFound

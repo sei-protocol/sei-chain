@@ -173,7 +173,7 @@ type uncachedMedianBlockStatsStore struct {
 	stats receipttypes.BlockStats
 }
 
-func (s uncachedMedianBlockStatsStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
+func (s uncachedMedianBlockStatsStore) GetBlockStats(sdk.Context, abevm.EvmHeight) (receipttypes.BlockStats, error) {
 	return s.stats, nil
 }
 

@@ -39,8 +39,8 @@ func (stubAppHashBuilder) GetAppHash(ctx context.Context, _ uint64) (*apphash.Ap
 type broadcastEVMApp struct{ abevm.Application }
 
 func (broadcastEVMApp) LastBlockHeight() int64 { return 0 }
-func (broadcastEVMApp) EvmBlockNumber() utils.AtomicRecv[int64] {
-	head := utils.NewAtomicSend[int64](0)
+func (broadcastEVMApp) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
+	head := utils.NewAtomicSend[abevm.EvmHeight](0)
 	return head.Subscribe()
 }
 

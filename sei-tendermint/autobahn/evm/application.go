@@ -24,9 +24,9 @@ type Application interface {
 	EpochRegistry() (*atypes.EpochRegistry, error)
 	LastBlockHeight() int64
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-	EvmBlockNumber() utils.AtomicRecv[int64]
+	EvmBlockNumber() utils.AtomicRecv[EvmHeight]
 	// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-	EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error)
+	EvmBlockTxHashes(height EvmHeight) (utils.Option[[]common.Hash], error)
 	InitChain(InitConfig) error
 	RestoreBlockTime(time.Time)
 
@@ -49,13 +49,13 @@ type Application interface {
 	// EvmStorage returns the value at key in address's current EVM storage.
 	EvmStorage(address common.Address, key common.Hash) common.Hash
 	// EvmBalanceAt returns address's balance in the committed EVM state after height.
-	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)
+	EvmBalanceAt(address common.Address, height EvmHeight) (uint256.Int, error)
 	// EvmCodeAt returns the contract code at address in the committed EVM state after height.
-	EvmCodeAt(address common.Address, height int64) ([]byte, error)
+	EvmCodeAt(address common.Address, height EvmHeight) ([]byte, error)
 	// EvmNonceAt returns address's nonce in the committed EVM state after height.
-	EvmNonceAt(address common.Address, height int64) (uint64, error)
+	EvmNonceAt(address common.Address, height EvmHeight) (uint64, error)
 	// EvmStorageAt returns the value at key in address's committed EVM storage after height.
-	EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error)
+	EvmStorageAt(address common.Address, key common.Hash, height EvmHeight) (common.Hash, error)
 
 	// EvmCall executes msg as a read-only call against the current EVM state,
 	// with overrides applied.
@@ -66,24 +66,24 @@ type Application interface {
 	// EvmCallAt executes msg as a read-only call against the committed EVM
 	// state after block, in the context that block executed at, with
 	// overrides applied.
-	EvmCallAt(ctx context.Context, msg *core.Message, block BlockRef, overrides CallOverrides) (*core.ExecutionResult, error)
+	EvmCallAt(ctx context.Context, msg *core.Message, block EvmBlockHeader, overrides CallOverrides) (*core.ExecutionResult, error)
 	// EvmEstimateGasAt returns the lowest gas limit at or below gasCap that
 	// lets msg succeed against the committed EVM state after block,
 	// with overrides applied, and any revert data.
-	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block BlockRef, overrides CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block EvmBlockHeader, overrides CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCalls returns what EvmEstimateGas returns for msg with overrides and
 	// then calls applied to the current EVM state first, in order.
 	EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, overrides CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCallsAt returns what EvmEstimateGasAt returns for msg with overrides and
 	// then calls applied to the committed EVM state after block first, in order.
-	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block BlockRef, overrides CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block EvmBlockHeader, overrides CallOverrides) (uint64, []byte, error)
 	// EvmCreateAccessList returns the access list msg touches against the current EVM state, and
 	// the result of executing msg with that list.
 	EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
 	// EvmCreateAccessListAt returns the access list msg touches against the committed EVM state
 	// after block, in the context that block executed at, and the result of executing
 	// msg with that list.
-	EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
+	EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block EvmBlockHeader) (ethtypes.AccessList, *core.ExecutionResult, error)
 	// EvmChainID returns the EVM chain ID transactions are signed for.
 	EvmChainID() uint64
 	// EvmChainConfig returns the EVM chain configuration transactions execute
@@ -101,11 +101,11 @@ type Application interface {
 	// EvmBlockContext returns the block context block executed at, with BLOCKHASH reading earlier
 	// blocks' hashes from state, the state before block or any state within it. A nil state
 	// answers only the parent's hash.
-	EvmBlockContext(block BlockRef, state vm.StateDB) (vm.BlockContext, error)
+	EvmBlockContext(block EvmBlockHeader, state vm.StateDB) (vm.BlockContext, error)
 	// EvmStateAt returns the committed EVM state after height, or the latest
-	// committed state when height is rpc.LatestBlockNumber, held until the returned handle is closed.
-	EvmStateAt(ctx context.Context, height int64) (*StateHandle, error)
+	// committed state when height is omitted, held until the returned handle is closed.
+	EvmStateAt(ctx context.Context, height utils.Option[EvmHeight]) (*StateHandle, error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs)
 	// of block executed against, held until the returned handle is closed.
-	EvmStateBeforeTx(ctx context.Context, block BlockRef, txs []RawTx) (*StateHandle, error)
+	EvmStateBeforeTx(ctx context.Context, block EvmBlockHeader, txs []RawTx) (*StateHandle, error)
 }

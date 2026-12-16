@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
@@ -74,7 +76,7 @@ func (m *undoModel) commitBlock(t *testing.T, db *StateDB, writes map[string][]b
 		next[key] = value
 	}
 	m.states = append(m.states, next)
-	require.NoError(t, db.CommitStateChanges(height, &changes))
+	require.NoError(t, db.CommitStateChanges(abevm.EvmHeight(height), &changes))
 }
 
 func storageKey(addr common.Address, slot byte) []byte {
@@ -116,7 +118,7 @@ func (m *undoModel) requireHistory(t *testing.T, db *StateDB, from, to int64, ke
 	t.Helper()
 	db.HistoricalStateDB().WaitForPendingWrites()
 	for h := from; h <= to; h++ {
-		view, ok := db.OpenViewAt(h)
+		view, ok := db.OpenViewAt(abevm.EvmHeight(h))
 		require.True(t, ok, "height %d", h)
 		require.Equal(t, h, view.GetBlockHeight())
 		for _, key := range keyList {
@@ -258,7 +260,7 @@ func TestUndoStateDBServesPriorBalanceAndCode(t *testing.T) {
 		balance int64
 		code    []byte
 	}{1: {4, oldCode}, 2: {9, newCode}} {
-		view, ok := db.OpenViewAt(height)
+		view, ok := db.OpenViewAt(abevm.EvmHeight(height))
 		require.True(t, ok)
 		require.Equal(t, common.BigToHash(big.NewInt(want.balance)), view.GetBalance(addr), "height %d", height)
 		require.Equal(t, want.code, view.GetCode(addr), "height %d", height)
@@ -287,7 +289,7 @@ func TestUndoStateDBServesHistoryOutsideTheEVMModule(t *testing.T) {
 		nonce uint64
 		head  []byte
 	}{{0, nil}, {1, nil}, {1, []byte{2}}, {1, []byte{3}}} {
-		view, ok := db.OpenViewAt(int64(height))
+		view, ok := db.OpenViewAt(abevm.EvmHeight(height))
 		require.True(t, ok, "height %d", height)
 		require.Equal(t, want.nonce, view.GetNonce(addr), "height %d", height)
 		head, found := view.Get("cursor", []byte("head"))
@@ -307,13 +309,13 @@ func TestUndoStateDBResumesOnASeededHeight(t *testing.T) {
 	addr := common.Address{4}
 	for block := int64(5); block <= 6; block++ {
 		nonce := uint64(block - 4) //nolint:gosec // positive
-		require.NoError(t, db.CommitStateChanges(block, nonceChanges(addr, nonce-1, nonce)))
+		require.NoError(t, db.CommitStateChanges(abevm.EvmHeight(block), nonceChanges(addr, nonce-1, nonce)))
 	}
 	db.HistoricalStateDB().WaitForPendingWrites()
 
 	require.Equal(t, int64(4), db.HistoricalStateDB().GetEarliestVersion())
 	for height, want := range map[int64]uint64{4: 0, 5: 1, 6: 2} {
-		view, ok := db.OpenViewAt(height)
+		view, ok := db.OpenViewAt(abevm.EvmHeight(height))
 		require.True(t, ok, "height %d", height)
 		require.Equal(t, want, view.GetNonce(addr), "height %d", height)
 		view.Close()

@@ -66,7 +66,7 @@ type OrderedBlock struct {
 
 // BlockContext contains block-constant EVM execution data.
 type BlockContext struct {
-	Number      uint64
+	Number      abevm.EvmHeight
 	UnixNano    uint64
 	GasLimit    uint64
 	ChainID     *big.Int
@@ -75,7 +75,9 @@ type BlockContext struct {
 	Coinbase    common.Address
 	ParentHash  common.Hash
 	BlockHash   common.Hash
-	PrevRandao  common.Hash
+	// RoadHash identifies the corresponding consensus block for the application hash.
+	RoadHash   common.Hash
+	PrevRandao common.Hash
 	// Epoch is the consensus epoch this block is in, when the app knows it.
 	Epoch utils.Option[uint64]
 	// ClosingEpoch is the consensus epoch this block is the last block of, if

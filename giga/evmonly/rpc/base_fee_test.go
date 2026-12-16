@@ -11,6 +11,7 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // A block's base fee is the one its stats recorded; without one, the latest committed block's,
@@ -26,7 +27,7 @@ func TestBlockBaseFee(t *testing.T) {
 		store:       store,
 	}
 
-	for height, want := range map[int64]int64{1: 7, 2: 8, 3: 9} {
+	for height, want := range map[abevm.EvmHeight]int64{1: 7, 2: 8, 3: 9} {
 		got, err := blockBaseFee(t.Context(), backend, height)
 		require.NoError(t, err)
 		require.Equal(t, big.NewInt(want), got, "block %d", height)
@@ -37,7 +38,7 @@ type failingBlockStatsStore struct {
 	receiptdb.GigaReceiptStore
 }
 
-func (failingBlockStatsStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
+func (failingBlockStatsStore) GetBlockStats(sdk.Context, abevm.EvmHeight) (receipttypes.BlockStats, error) {
 	return receipttypes.BlockStats{}, errors.New("disk failed")
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -16,7 +15,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -44,7 +42,7 @@ func (env *GigaEnvironment) GetReceipt(ctx context.Context, txHash common.Hash) 
 
 // GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns
 // Some(empty); an unrecorded or pruned block returns None.
-func (env *GigaEnvironment) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+func (env *GigaEnvironment) GetBlockReceipts(blockNumber abevm.EvmHeight) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 	if env.Receipts == nil {
 		return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrNotConfigured
 	}
@@ -52,7 +50,7 @@ func (env *GigaEnvironment) GetBlockReceipts(blockNumber uint64) (utils.Option[[
 }
 
 // GetBlockStats returns the aggregate stats recorded when the block's receipts were written.
-func (env *GigaEnvironment) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
+func (env *GigaEnvironment) GetBlockStats(ctx context.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error) {
 	if env.Receipts == nil {
 		return receipttypes.BlockStats{}, receiptdb.ErrNotConfigured
 	}
@@ -78,9 +76,9 @@ func (env *GigaEnvironment) EarliestReceiptVersion() int64 {
 }
 
 // ReceiptHead observes the highest block whose receipts are queryable.
-func (env *GigaEnvironment) ReceiptHead() utils.AtomicRecv[int64] {
+func (env *GigaEnvironment) ReceiptHead() utils.AtomicRecv[abevm.EvmHeight] {
 	if env.Receipts == nil {
-		send := utils.NewAtomicSend(int64(-1))
+		send := utils.NewAtomicSend[abevm.EvmHeight](0)
 		return send.Subscribe()
 	}
 	return env.Receipts.Head()
@@ -106,34 +104,96 @@ func receiptContext(ctx context.Context) sdk.Context {
 	return sdk.Context{}.WithContext(ctx)
 }
 
-// BlockByNumber returns a finalized EVM block at height, or the latest servable height when omitted, from the
-// archive when this node no longer holds it. Future heights return None; heights neither holds and
-// unrepresentable heights return a pruning error.
-func (env *GigaEnvironment) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
-	found, err := env.Router.BlockByNumber(ctx, height)
-	number, ok := height.Get()
-	if env.Archive == nil || !ok || number <= 0 || !errors.Is(err, abevm.ErrPruned) {
+// BlockByNumber returns a finalized EVM block at height, or the latest indexed block when omitted.
+// It consults the archive for pruned blocks.
+func (env *GigaEnvironment) BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight], transactions bool) (utils.Option[*abevm.EvmBlock], error) {
+	head := env.EvmBlockNumber().Load()
+	resolved := height.Or(head)
+	if resolved > head || (resolved == 0 && !height.IsPresent()) {
+		return utils.None[*abevm.EvmBlock](), nil
+	}
+	header, err := env.blockMetadata(ctx, resolved)
+	if err != nil {
+		return utils.None[*abevm.EvmBlock](), err
+	}
+	var found utils.Option[*abevm.EvmBlock]
+	if metadata, ok := header.Get(); ok {
+		found, err = env.indexedEvmBlock(ctx, metadata, transactions)
+	} else {
+		found, err = env.Router.BlockByNumber(ctx, utils.Some(resolved), transactions)
+	}
+	if env.Archive == nil || resolved == 0 || !errors.Is(err, abevm.ErrPruned) {
 		return found, err
 	}
-	archived, archiveErr := env.Archive.BlockByNumber(ctx, utils.Clamp[uint64](number))
-	return env.orArchived(ctx, found, err, archived, archiveErr)
+	archived, archiveErr := env.Archive.BlockByNumber(ctx, resolved)
+	return env.orArchived(ctx, found, err, archived, archiveErr, header, transactions)
+}
+
+func (env *GigaEnvironment) blockMetadata(ctx context.Context, height abevm.EvmHeight) (utils.Option[abevm.EvmBlockHeader], error) {
+	if env.Receipts == nil {
+		return utils.None[abevm.EvmBlockHeader](), nil
+	}
+	return env.Receipts.GetBlockMetadata(ctx, height)
 }
 
 // EvmWaitForBlock waits for a queryable block at height.
-func (env *GigaEnvironment) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
-	return env.Router.EvmWaitForBlock(ctx, height)
+func (env *GigaEnvironment) EvmWaitForBlock(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error) {
+	if err := env.Router.WaitForEvmHeight(ctx, height); err != nil {
+		return nil, err
+	}
+	found, err := env.BlockByNumber(ctx, utils.Some(height), false)
+	if err != nil {
+		return nil, err
+	}
+	block, ok := found.Get()
+	if !ok {
+		return nil, fmt.Errorf("block %d unavailable after waiting for receipt indexing", height)
+	}
+	return block, nil
 }
 
-// BlockByHash returns the finalized EVM block with hash, from the archive when this node no longer holds it,
-// or None when neither knows it.
-func (env *GigaEnvironment) BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error) {
-	found, err := env.Router.BlockByHash(ctx, hash)
-	// This node answers an unknown or pruned block with None, and a block whose receipts it pruned with ErrPruned.
+// BlockByHash returns the finalized EVM block with hash, or None when unknown.
+// It consults the archive for blocks no longer held by this node.
+func (env *GigaEnvironment) BlockByHash(ctx context.Context, hash common.Hash, transactions bool) (utils.Option[*abevm.EvmBlock], error) {
+	var header utils.Option[abevm.EvmBlockHeader]
+	if env.Receipts != nil {
+		var err error
+		header, err = env.Receipts.GetBlockMetadataByHash(ctx, hash)
+		if err != nil {
+			return utils.None[*abevm.EvmBlock](), err
+		}
+	}
+	var found utils.Option[*abevm.EvmBlock]
+	var err error
+	if metadata, ok := header.Get(); ok {
+		found, err = env.indexedEvmBlock(ctx, metadata, transactions)
+	} else {
+		found, err = env.legacyBlockByHash(ctx, hash, transactions)
+	}
 	if env.Archive == nil || found.IsPresent() || (err != nil && !errors.Is(err, abevm.ErrPruned)) {
 		return found, err
 	}
 	archived, archiveErr := env.Archive.BlockByHash(ctx, hash)
-	return env.orArchived(ctx, found, err, archived, archiveErr)
+	return env.orArchived(ctx, found, err, archived, archiveErr, header, transactions)
+}
+
+func (env *GigaEnvironment) legacyBlockByHash(ctx context.Context, hash common.Hash, transactions bool) (utils.Option[*abevm.EvmBlock], error) {
+	found, err := env.Router.BlockByHash(ctx, hash, false)
+	block, ok := found.Get()
+	if err != nil || !ok {
+		return found, err
+	}
+	header, err := env.blockMetadata(ctx, block.Height)
+	if err != nil || header.IsPresent() {
+		return utils.None[*abevm.EvmBlock](), err
+	}
+	if transactions {
+		block.Txs, err = env.Router.EvmTransactions(ctx, block.Height, block.TxHashes)
+		if err != nil {
+			return utils.None[*abevm.EvmBlock](), err
+		}
+	}
+	return found, nil
 }
 
 // orArchived returns the block the archive read returned with archiveErr, or found and err, this node's own
@@ -144,6 +204,8 @@ func (env *GigaEnvironment) orArchived(
 	err error,
 	archived *archive.Block,
 	archiveErr error,
+	header utils.Option[abevm.EvmBlockHeader],
+	transactions bool,
 ) (utils.Option[*abevm.EvmBlock], error) {
 	switch {
 	case errors.Is(archiveErr, archive.ErrNotFound):
@@ -153,26 +215,67 @@ func (env *GigaEnvironment) orArchived(
 		return utils.None[*abevm.EvmBlock](), ctx.Err()
 	case archiveErr != nil:
 		return utils.None[*abevm.EvmBlock](), fmt.Errorf("read the block from the archive: %w", archiveErr)
-	case archived.Number > utils.Clamp[uint64](env.EvmBlockNumber().Load()):
+	case archived.Number > env.EvmBlockNumber().Load():
 		// A restarted node executes again blocks the archive already holds.
 		return found, err
 	}
-	return utils.Some(archivedEvmBlock(archived)), nil
+	block := archivedEvmBlock(archived, transactions)
+	if metadata, ok := header.Get(); ok {
+		if metadata.Height != block.Height || metadata.Hash() != block.Hash {
+			return utils.None[*abevm.EvmBlock](), fmt.Errorf("archive block %d hash disagrees with EVM metadata", block.Height)
+		}
+		block.EvmBlockHeader = metadata
+	}
+	return utils.Some(block), nil
+}
+
+// indexedEvmBlock reads transaction bodies from the matching RoadBlock when requested.
+func (env *GigaEnvironment) indexedEvmBlock(ctx context.Context, header abevm.EvmBlockHeader, transactions bool) (utils.Option[*abevm.EvmBlock], error) {
+	block := &abevm.EvmBlock{EvmBlockHeader: header, Hash: header.Hash()}
+	if transactions {
+		hashes, err := env.Proxy.EvmBlockTxHashes(header.Height)
+		if err != nil {
+			return utils.None[*abevm.EvmBlock](), err
+		}
+		ordered, ok := hashes.Get()
+		if !ok {
+			return utils.None[*abevm.EvmBlock](), nil
+		}
+		block.TxHashes = ordered
+		block.Txs, err = env.Router.EvmTransactions(ctx, header.Height, ordered)
+		if err != nil {
+			return utils.None[*abevm.EvmBlock](), err
+		}
+	}
+	return utils.Some(block), nil
 }
 
 // archivedEvmBlock returns block as this node serves it.
-func archivedEvmBlock(block *archive.Block) *abevm.EvmBlock {
-	txs := make([]abevm.RawTx, len(block.Txs))
-	for i, tx := range block.Txs {
-		txs[i] = tx
+func archivedEvmBlock(block *archive.Block, transactions bool) *abevm.EvmBlock {
+	result := &abevm.EvmBlock{
+		TxHashes: make([]common.Hash, len(block.Txs)),
+		EvmBlockHeader: abevm.EvmBlockHeader{
+			ParentHash: block.ParentHash,
+			Height:     block.Number,
+			Timestamp:  abevm.EvmTimestamp(block.UnixNano),
+		},
+		Hash: block.Hash,
 	}
-	return &abevm.EvmBlock{
-		ParentHash: block.ParentHash,
-		Hash:       block.Hash,
-		Height:     atypes.RoadHeight(block.Number),
-		Time:       time.Unix(0, utils.Clamp[int64](block.UnixNano)),
-		Txs:        txs,
+	for i, raw := range block.Txs {
+		result.TxHashes[i] = abevm.RawTx(raw).Hash()
 	}
+	if transactions {
+		result.Txs = make([]abevm.RawTx, len(block.Txs))
+		for i, tx := range block.Txs {
+			result.Txs[i] = tx
+		}
+	}
+	return result
+}
+
+// EvmBlockTxHashes returns the indexed transaction hashes in execution order.
+func (env *GigaEnvironment) EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
+	return env.Proxy.EvmBlockTxHashes(height)
 }
 
 // InsertTx admits input into this validator's mempool, or on a full node forwards
@@ -199,4 +302,6 @@ func (env *GigaEnvironment) HighestFinalizedBlock() int64 { return env.Router.Hi
 func (env *GigaEnvironment) PeerCount() int { return env.Router.PeerCount() }
 
 // GenesisInitialHeight returns the height of the chain's first block.
-func (env *GigaEnvironment) GenesisInitialHeight() int64 { return env.GenDoc.InitialHeight }
+func (env *GigaEnvironment) GenesisInitialHeight() abevm.EvmHeight {
+	return utils.Clamp[abevm.EvmHeight](env.GenDoc.InitialHeight)
+}

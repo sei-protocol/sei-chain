@@ -123,7 +123,7 @@ func TestExecutorInvokesResultSink(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sink.results, 1)
 	require.Len(t, sink.releases, 1)
-	require.Equal(t, []uint64{ctx.Number}, sink.heights)
+	require.Equal(t, []uint64{uint64(ctx.Number)}, sink.heights)
 	require.Same(t, result, sink.results[0])
 	sink.releases[0]()
 }
@@ -155,7 +155,7 @@ func TestExecutorStoresReceipts(t *testing.T) {
 	stored, err := receiptStore.GetReceipt(newReceiptContext(t.Context(), int64(ctx.Number)), result.Receipts[0].TxHash)
 	require.NoError(t, err)
 	require.Equal(t, result.Receipts[0].TxHash.Hex(), stored.TxHashHex)
-	require.Equal(t, ctx.Number, stored.BlockNumber)
+	require.Equal(t, uint64(ctx.Number), stored.BlockNumber)
 	require.Equal(t, sender.Hex(), stored.From)
 	require.Equal(t, recipient.Hex(), stored.To)
 	require.Equal(t, uint64(ethtypes.ReceiptStatusSuccessful), uint64(stored.Status))
@@ -1295,7 +1295,7 @@ func TestExecutorReceiptAndLogMetadata(t *testing.T) {
 	require.Equal(t, transferTx.Hash(), result.Receipts[0].TxHash)
 	require.Equal(t, uint(0), result.Receipts[0].TransactionIndex)
 	require.Equal(t, ctx.BlockHash, result.Receipts[0].BlockHash)
-	require.Equal(t, new(big.Int).SetUint64(ctx.Number), result.Receipts[0].BlockNumber)
+	require.Equal(t, new(big.Int).SetUint64(uint64(ctx.Number)), result.Receipts[0].BlockNumber)
 	require.Equal(t, result.Txs[0].GasUsed, result.Receipts[0].CumulativeGasUsed)
 	require.Len(t, result.Receipts[0].Logs, 1, "EIP-7708 transfer log")
 
@@ -1305,7 +1305,7 @@ func TestExecutorReceiptAndLogMetadata(t *testing.T) {
 	require.Len(t, result.Receipts[1].Logs, 1)
 	log := result.Receipts[1].Logs[0]
 	require.Equal(t, logContract, log.Address)
-	require.Equal(t, ctx.Number, log.BlockNumber)
+	require.Equal(t, uint64(ctx.Number), log.BlockNumber)
 	require.Equal(t, ctx.BlockHash, log.BlockHash)
 	require.Equal(t, emitLogTx.Hash(), log.TxHash)
 	require.Equal(t, uint(1), log.TxIndex)

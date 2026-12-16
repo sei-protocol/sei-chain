@@ -78,7 +78,7 @@ func newBatch() *batch {
 
 // add appends the rows of block to the batch. On error the batch is unchanged.
 func (b *batch) add(block *archive.ExecutedBlock) error {
-	number := block.Number
+	number := uint64(block.Number)
 	n := len(block.Txs)
 	if number >= 1<<(64-txIndexBits) || n >= 1<<txIndexBits {
 		return fmt.Errorf("block %d with %d transactions exceeds the transaction_hash_locator encoding", number, n)
@@ -103,7 +103,7 @@ func (b *batch) add(block *archive.ExecutedBlock) error {
 // encodeTxs writes the canonical encoding of block's transactions to encoded, refusing a
 // transaction without its receipt.
 func (b *batch) encodeTxs(block *archive.ExecutedBlock) error {
-	number := block.Number
+	number := uint64(block.Number)
 	b.encoded.Reset()
 	b.payloads = b.payloads[:0]
 	for i := range block.Txs {
@@ -131,7 +131,7 @@ func (b *batch) encodeTxs(block *archive.ExecutedBlock) error {
 // addHeader appends the header of block.
 func (b *batch) addHeader(block *archive.ExecutedBlock) {
 	r := &b.blockRows
-	r.number.Append(block.Number)
+	r.number.Append(uint64(block.Number))
 	r.hash.Append(block.Hash)
 	r.parent.Append(block.ParentHash)
 	r.time.AppendRaw(proto.DateTime64(block.UnixNano)) //nolint:gosec // block times are far below 2^63
@@ -139,7 +139,7 @@ func (b *batch) addHeader(block *archive.ExecutedBlock) {
 	r.gasUsed.Append(block.GasUsed)
 	r.gasLimit.Append(block.GasLimit)
 	r.baseFee.Append(u256(block.BaseFee))
-	b.blockLocatorRows.append(block.Hash, block.Number)
+	b.blockLocatorRows.append(block.Hash, uint64(block.Number))
 }
 
 // addTx appends transaction i of block number, its receipt and its logs.

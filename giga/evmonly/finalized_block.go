@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/holiman/uint256"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
@@ -59,4 +60,30 @@ func finalizeBlock(block OrderedBlock, result *BlockResult) (finalizedBlock, err
 		finalized.receipts = append(finalized.receipts, &receipt)
 	}
 	return finalized, nil
+}
+
+// sealHeader assigns the finalized header hash to the block and its receipts and logs.
+func (b *finalizedBlock) sealHeader() (abevm.EvmBlockHeader, error) {
+	fee, overflow := uint256.FromBig(b.context.BaseFee)
+	if fee == nil || overflow || b.context.BaseFee.Sign() < 0 {
+		return abevm.EvmBlockHeader{}, fmt.Errorf("invalid base fee for block %d: %v", b.context.Number, b.context.BaseFee)
+	}
+	header := abevm.EvmBlockHeader{
+		Height:     b.context.Number,
+		Timestamp:  abevm.EvmTimestamp(b.context.UnixNano),
+		ParentHash: b.context.ParentHash,
+		BaseFee:    *fee,
+		GasLimit:   b.context.GasLimit,
+		GasUsed:    b.gasUsed,
+		LogsBloom:  ethtypes.MergeBloom(b.receipts),
+	}
+	hash := header.Hash()
+	b.context.BlockHash = hash
+	for _, receipt := range b.receipts {
+		receipt.BlockHash = hash
+		for _, log := range receipt.Logs {
+			log.BlockHash = hash
+		}
+	}
+	return header, nil
 }

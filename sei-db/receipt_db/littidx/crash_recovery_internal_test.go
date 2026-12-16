@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
@@ -72,7 +74,7 @@ func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, thro
 		got, err := s.GetReceipt(ctx, crashRecord(block).TxHash)
 		require.NoErrorf(t, err, "block %d", block)
 		require.Equal(t, block, got.BlockNumber)
-		_, err = s.GetBlockStats(ctx, block)
+		_, err = s.GetBlockStats(ctx, abevm.EvmHeight(block))
 		require.NoErrorf(t, err, "block %d's stats", block)
 	}
 
@@ -85,7 +87,7 @@ func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, thro
 	require.Equal(t, want, logBlocks)
 
 	for block := uint64(1); block <= through; block++ {
-		found, err := s.GetBlockReceipts(block)
+		found, err := s.GetBlockReceipts(abevm.EvmHeight(block))
 		require.NoErrorf(t, err, "block %d", block)
 		records, ok := found.Get()
 		require.Truef(t, ok, "block %d must be stored", block)

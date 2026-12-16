@@ -39,13 +39,13 @@ func (app *Proxy) LastBlockHeight() int64 {
 }
 
 // EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-func (app *Proxy) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (app *Proxy) EvmBlockNumber() utils.AtomicRecv[EvmHeight] {
 	defer proxymetrics.Observe("evm_block_number", "sync")()
 	return app.app.EvmBlockNumber()
 }
 
 // EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-func (app *Proxy) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
+func (app *Proxy) EvmBlockTxHashes(height EvmHeight) (utils.Option[[]common.Hash], error) {
 	defer proxymetrics.Observe("evm_block_tx_hashes", "sync")()
 	return app.app.EvmBlockTxHashes(height)
 }
@@ -97,12 +97,12 @@ func (app *Proxy) EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap 
 	return app.app.EvmEstimateGas(ctx, msg, gasCap, overrides)
 }
 
-func (app *Proxy) EvmCallAt(ctx context.Context, msg *core.Message, block BlockRef, overrides CallOverrides) (*core.ExecutionResult, error) {
+func (app *Proxy) EvmCallAt(ctx context.Context, msg *core.Message, block EvmBlockHeader, overrides CallOverrides) (*core.ExecutionResult, error) {
 	defer proxymetrics.Observe("evm_call_at", "sync")()
 	return app.app.EvmCallAt(ctx, msg, block, overrides)
 }
 
-func (app *Proxy) EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block BlockRef, overrides CallOverrides) (uint64, []byte, error) {
+func (app *Proxy) EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block EvmBlockHeader, overrides CallOverrides) (uint64, []byte, error) {
 	defer proxymetrics.Observe("evm_estimate_gas_at", "sync")()
 	return app.app.EvmEstimateGasAt(ctx, msg, gasCap, block, overrides)
 }
@@ -112,7 +112,7 @@ func (app *Proxy) EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Me
 	return app.app.EvmEstimateGasAfterCalls(ctx, calls, msg, gasCap, overrides)
 }
 
-func (app *Proxy) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block BlockRef, overrides CallOverrides) (uint64, []byte, error) {
+func (app *Proxy) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block EvmBlockHeader, overrides CallOverrides) (uint64, []byte, error) {
 	defer proxymetrics.Observe("evm_estimate_gas_after_calls_at", "sync")()
 	return app.app.EvmEstimateGasAfterCallsAt(ctx, calls, msg, gasCap, block, overrides)
 }
@@ -122,7 +122,7 @@ func (app *Proxy) EvmCreateAccessList(ctx context.Context, msg *core.Message) (e
 	return app.app.EvmCreateAccessList(ctx, msg)
 }
 
-func (app *Proxy) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
+func (app *Proxy) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block EvmBlockHeader) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	defer proxymetrics.Observe("evm_create_access_list_at", "sync")()
 	return app.app.EvmCreateAccessListAt(ctx, msg, block)
 }
@@ -157,12 +157,12 @@ func (app *Proxy) EvmMinGasPrice() *big.Int {
 	return app.app.EvmMinGasPrice()
 }
 
-func (app *Proxy) EvmBlockContext(block BlockRef, state vm.StateDB) (vm.BlockContext, error) {
+func (app *Proxy) EvmBlockContext(block EvmBlockHeader, state vm.StateDB) (vm.BlockContext, error) {
 	defer proxymetrics.Observe("evm_block_context", "sync")()
 	return app.app.EvmBlockContext(block, state)
 }
 
-func (app *Proxy) EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
+func (app *Proxy) EvmStateAt(ctx context.Context, height utils.Option[EvmHeight]) (vm.SeiStateDB, func(), error) {
 	defer proxymetrics.Observe("evm_state_at", "sync")()
 	state, err := app.app.EvmStateAt(ctx, height)
 	if err != nil {
@@ -171,7 +171,7 @@ func (app *Proxy) EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, 
 	return state, state.Close, nil
 }
 
-func (app *Proxy) EvmStateBeforeTx(ctx context.Context, block BlockRef, txs []RawTx) (vm.SeiStateDB, func(), error) {
+func (app *Proxy) EvmStateBeforeTx(ctx context.Context, block EvmBlockHeader, txs []RawTx) (vm.SeiStateDB, func(), error) {
 	defer proxymetrics.Observe("evm_state_before_tx", "sync")()
 	state, err := app.app.EvmStateBeforeTx(ctx, block, txs)
 	if err != nil {
@@ -200,22 +200,22 @@ func (app *Proxy) EvmStorage(addr common.Address, key common.Hash) (common.Hash,
 	return app.app.EvmStorage(addr, key), nil
 }
 
-func (app *Proxy) EvmBalanceAt(addr common.Address, height int64) (uint256.Int, error) {
+func (app *Proxy) EvmBalanceAt(addr common.Address, height EvmHeight) (uint256.Int, error) {
 	defer proxymetrics.Observe("evm_balance_at", "sync")()
 	return app.app.EvmBalanceAt(addr, height)
 }
 
-func (app *Proxy) EvmCodeAt(addr common.Address, height int64) ([]byte, error) {
+func (app *Proxy) EvmCodeAt(addr common.Address, height EvmHeight) ([]byte, error) {
 	defer proxymetrics.Observe("evm_code_at", "sync")()
 	return app.app.EvmCodeAt(addr, height)
 }
 
-func (app *Proxy) EvmNonceAt(addr common.Address, height int64) (uint64, error) {
+func (app *Proxy) EvmNonceAt(addr common.Address, height EvmHeight) (uint64, error) {
 	defer proxymetrics.Observe("evm_nonce_at", "sync")()
 	return app.app.EvmNonceAt(addr, height)
 }
 
-func (app *Proxy) EvmStorageAt(addr common.Address, key common.Hash, height int64) (common.Hash, error) {
+func (app *Proxy) EvmStorageAt(addr common.Address, key common.Hash, height EvmHeight) (common.Hash, error) {
 	defer proxymetrics.Observe("evm_storage_at", "sync")()
 	return app.app.EvmStorageAt(addr, key, height)
 }

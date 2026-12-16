@@ -567,7 +567,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	state := NewMemoryState()
 	state.SetBalance(sender, big.NewInt(1_000_000_000_000))
 	state.SetBalance(contract, contractBalance)
-	state.SetCode(contract, environmentRuntime(ctx.Number-1, slots))
+	state.SetCode(contract, environmentRuntime(uint64(ctx.Number)-1, slots))
 	rawTx := signLegacyTxWithGasPrice(t, key, chainID, 0, &contract, big.NewInt(0), nil, 1_000_000, big.NewInt(20))
 	cfg := Config{MinGasPrice: big.NewInt(0)}
 
@@ -587,7 +587,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	require.Equal(t, ctx.ParentHash, state.GetState(contract, slots.blockHash))
 	require.Equal(t, common.BytesToHash(ctx.Coinbase.Bytes()), state.GetState(contract, slots.coinbase))
 	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.Unix())), state.GetState(contract, slots.timestamp))
-	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.Number)), state.GetState(contract, slots.number))
+	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(uint64(ctx.Number))), state.GetState(contract, slots.number))
 	require.Equal(t, ctx.PrevRandao, state.GetState(contract, slots.prevRandao))
 	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.GasLimit)), state.GetState(contract, slots.gasLimit))
 	require.Equal(t, common.BigToHash(chainID), state.GetState(contract, slots.chainID))
@@ -972,12 +972,12 @@ func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, c
 	}
 	stateDB := newGethStateFromMemory(t, initial)
 	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(ctx, stateDB), stateDB, chainConfig, vm.Config{}, nil)
-	if ctx.ParentHash != (common.Hash{}) && chainConfig.IsPrague(new(big.Int).SetUint64(ctx.Number), ctx.Unix()) {
+	if ctx.ParentHash != (common.Hash{}) && chainConfig.IsPrague(new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Unix()) {
 		core.ProcessParentBlockHash(ctx.ParentHash, evm, nil)
 	}
 	gasPool := core.NewGasPool(ctx.GasLimit)
 	baseFee := cloneOptionalBig(ctx.BaseFee)
-	signer := ethtypes.MakeSigner(chainConfig, new(big.Int).SetUint64(ctx.Number), ctx.Unix())
+	signer := ethtypes.MakeSigner(chainConfig, new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Unix())
 	result := &gethReferenceResult{}
 
 	for txIndex, rawTx := range rawTxs {
@@ -1005,7 +1005,7 @@ func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, c
 		stateDB.Finalise(evm.GetRules())
 
 		txIndexUint := uint(txIndex)
-		txLogs := stateDB.GetLogs(tx.Hash(), ctx.Number, ctx.BlockHash, 0)
+		txLogs := stateDB.GetLogs(tx.Hash(), uint64(ctx.Number), ctx.BlockHash, 0)
 		status := ethtypes.ReceiptStatusSuccessful
 		if execResult.Failed() {
 			status = ethtypes.ReceiptStatusFailed
@@ -1018,7 +1018,7 @@ func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, c
 			GasUsed:           execResult.UsedGas,
 			EffectiveGasPrice: EffectiveGasPrice(&tx, baseFee),
 			BlockHash:         ctx.BlockHash,
-			BlockNumber:       new(big.Int).SetUint64(ctx.Number),
+			BlockNumber:       new(big.Int).SetUint64(uint64(ctx.Number)),
 			TransactionIndex:  txIndexUint,
 		}
 		if tx.To() == nil {

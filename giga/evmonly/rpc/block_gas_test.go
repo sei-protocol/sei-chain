@@ -60,10 +60,12 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 			}
 			blockHash := common.HexToHash("0x9")
 			block := &abevm.EvmBlock{
-				Hash:   blockHash,
-				Height: 9,
-				Time:   time.Unix(1_700_000_000, 0),
-				Txs:    []abevm.RawTx{raw1, raw2, trailing},
+				EvmBlockHeader: abevm.EvmBlockHeader{
+					Height:    9,
+					Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
+				},
+				Hash: blockHash,
+				Txs:  []abevm.RawTx{raw1, raw2, trailing},
 			}
 
 			backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -107,9 +109,11 @@ func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
 		},
 	}
 	block := &abevm.EvmBlock{
-		Height: 9,
-		Time:   time.Unix(1_700_000_000, 0),
-		Txs:    []abevm.RawTx{raw, trailing},
+		EvmBlockHeader: abevm.EvmBlockHeader{
+			Height:    9,
+			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
+		},
+		Txs: []abevm.RawTx{raw, trailing},
 	}
 
 	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -139,9 +143,11 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			store := &countingReceiptStore{GigaReceiptStore: memory}
 			_, raw := testSignedTransaction(t)
 			block := &abevm.EvmBlock{
-				Height: 9,
-				Time:   time.Unix(1_700_000_000, 0),
-				Txs:    make([]abevm.RawTx, 100),
+				EvmBlockHeader: abevm.EvmBlockHeader{
+					Height:    9,
+					Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
+				},
+				Txs: make([]abevm.RawTx, 100),
 			}
 
 			for i := range block.Txs {

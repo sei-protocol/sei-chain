@@ -22,7 +22,7 @@ func TestGenesisAllocCreditsOnlyItsHeight(t *testing.T) {
 
 	for number := uint64(1); number <= 2; number++ {
 		ctx := blockContext(big.NewInt(testChainID))
-		ctx.Number = number
+		ctx.Number = abevm.EvmHeight(number)
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: ctx})
 		require.NoError(t, err)
 		if number == 1 {

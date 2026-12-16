@@ -34,12 +34,12 @@ type blockTransactionsApp struct {
 
 func (*blockTransactionsApp) EvmChainID() uint64     { return 1 }
 func (*blockTransactionsApp) LastBlockHeight() int64 { return 2 }
-func (*blockTransactionsApp) EvmBlockNumber() utils.AtomicRecv[int64] {
-	head := utils.NewAtomicSend[int64](1)
+func (*blockTransactionsApp) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
+	head := utils.NewAtomicSend[abevm.EvmHeight](1)
 	return head.Subscribe()
 }
-func (a *blockTransactionsApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
-	a.gotHeight = height
+func (a *blockTransactionsApp) EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
+	a.gotHeight = utils.Clamp[int64](height)
 	if a.missing || height > a.EvmBlockNumber().Load() {
 		return utils.None[[]common.Hash](), nil
 	}
@@ -73,22 +73,20 @@ func TestGigaBlocksUseExecutedTransactions(t *testing.T) {
 	}, atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, newTestSigner(1, 0))
 	require.NoError(t, err)
 	env := &GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc}
-	require.Equal(t, int64(1), env.EvmBlockNumber().Load())
+	require.Equal(t, abevm.EvmHeight(1), env.EvmBlockNumber().Load())
 	require.Equal(t, int64(2), env.LastBlockHeight())
-	for _, height := range []int64{-1, 0} {
-		found, err := env.BlockByNumber(t.Context(), utils.Some(height))
-		require.ErrorIs(t, err, abevm.ErrPruned)
-		require.False(t, found.IsPresent())
-	}
-	future, err := env.BlockByNumber(t.Context(), utils.Some[int64](2))
+	invalid, err := env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](0), true)
+	require.ErrorIs(t, err, abevm.ErrPruned)
+	require.False(t, invalid.IsPresent())
+	future, err := env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](2), true)
 	require.NoError(t, err)
 	require.False(t, future.IsPresent())
 	// A finalized road block remains unavailable by hash until its EVM execution is indexed.
-	futureHash, err := env.BlockByHash(t.Context(), common.Hash(nextQC.Header().Hash()))
+	futureHash, err := env.BlockByHash(t.Context(), common.Hash(nextQC.Header().Hash()), true)
 	require.NoError(t, err)
 	require.False(t, futureHash.IsPresent())
 	for _, height := range []int64{0, 2} {
-		found, err := router.Common().BlockByNumber(t.Context(), utils.Some(height))
+		found, err := router.Common().BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(height)), true)
 		if height == 0 {
 			require.ErrorIs(t, err, abevm.ErrPruned)
 		} else {
@@ -97,41 +95,41 @@ func TestGigaBlocksUseExecutedTransactions(t *testing.T) {
 		require.False(t, found.IsPresent())
 	}
 
-	found, err := env.BlockByNumber(t.Context(), utils.Some[int64](1))
+	found, err := env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](1), true)
 	require.NoError(t, err)
 	byNumber := found.OrPanic("finalized block")
 	require.Equal(t, []abevm.RawTx{raw[2], raw[1]}, byNumber.Txs)
 	require.Equal(t, int64(1), app.gotHeight)
 	require.Equal(t, common.Hash(qc.Header().Hash()), byNumber.Hash)
-	require.Equal(t, qc.Header().Timestamp(), byNumber.Time)
-	latest, err := env.BlockByNumber(t.Context(), utils.None[int64]())
+	require.Equal(t, qc.Header().Timestamp().UTC(), byNumber.Timestamp.ToTime())
+	latest, err := env.BlockByNumber(t.Context(), utils.None[abevm.EvmHeight](), true)
 	require.NoError(t, err)
 	require.Equal(t, byNumber, latest.OrPanic("latest block"))
-	byHash, err := env.BlockByHash(t.Context(), byNumber.Hash)
+	byHash, err := env.BlockByHash(t.Context(), byNumber.Hash, true)
 	require.NoError(t, err)
 	require.Equal(t, byNumber, byHash.OrPanic("known block"))
 
 	app.hashes = []common.Hash{}
-	empty, err := env.BlockByNumber(t.Context(), utils.Some[int64](1))
+	empty, err := env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](1), true)
 	require.NoError(t, err)
 	require.Empty(t, empty.OrPanic("empty block").Txs)
 	app.hashes = []common.Hash{{0xff}}
-	_, err = env.BlockByNumber(t.Context(), utils.Some[int64](1))
+	_, err = env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](1), true)
 	require.Error(t, err)
 	app.missing = true
-	missing, err := env.BlockByNumber(t.Context(), utils.Some[int64](1))
+	missing, err := env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](1), true)
 	require.NoError(t, err)
 	require.False(t, missing.IsPresent())
-	missing, err = env.BlockByHash(t.Context(), byNumber.Hash)
+	missing, err = env.BlockByHash(t.Context(), byNumber.Hash, true)
 	require.NoError(t, err)
 	require.False(t, missing.IsPresent())
 	app.missing = false
 	app.err = errors.New("receipt store failure")
-	_, err = env.BlockByNumber(t.Context(), utils.Some[int64](1))
+	_, err = env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](1), true)
 	require.ErrorIs(t, err, app.err)
-	_, err = env.BlockByHash(t.Context(), byNumber.Hash)
+	_, err = env.BlockByHash(t.Context(), byNumber.Hash, true)
 	require.ErrorIs(t, err, app.err)
-	unknown, err := env.BlockByHash(t.Context(), common.Hash{})
+	unknown, err := env.BlockByHash(t.Context(), common.Hash{}, true)
 	require.NoError(t, err)
 	require.False(t, unknown.IsPresent())
 }
@@ -145,7 +143,7 @@ type testArchive struct {
 	reads  int
 }
 
-func (a *testArchive) BlockByNumber(_ context.Context, number uint64) (*archive.Block, error) {
+func (a *testArchive) BlockByNumber(_ context.Context, number abevm.EvmHeight) (*archive.Block, error) {
 	return a.find(func(b *archive.Block) bool { return b.Number == number })
 }
 
@@ -208,49 +206,52 @@ func TestGigaBlocksThisNodeNoLongerHoldsAreReadFromTheArchive(t *testing.T) {
 	ahead := &archive.Block{Number: 2, Hash: common.Hash{0xa2}, BaseFee: new(big.Int)}
 	history.blocks = []*archive.Block{archived, ahead}
 
-	held, err := env.BlockByNumber(t.Context(), utils.Some[int64](1))
+	held, err := env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](1), true)
 	require.NoError(t, err)
 	require.Equal(t, hash, held.OrPanic("held block").Hash)
-	future, err := env.BlockByNumber(t.Context(), utils.Some[int64](2))
+	future, err := env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](2), true)
 	require.NoError(t, err)
 	require.False(t, future.IsPresent())
-	_, err = env.BlockByNumber(t.Context(), utils.Some[int64](0))
+	_, err = env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](0), true)
 	require.ErrorIs(t, err, abevm.ErrPruned)
 	require.Zero(t, history.reads, "held, future and non-positive heights are not read from the archive")
 
 	// The node no longer holds block 1.
 	app.err = &abevm.PrunedError{Height: 1}
 	want := &abevm.EvmBlock{
-		ParentHash: archived.ParentHash,
-		Hash:       hash,
-		Height:     1,
-		Time:       time.Unix(0, 1_700_000_000_123_456_789),
-		Txs:        []abevm.RawTx{raw},
+		EvmBlockHeader: abevm.EvmBlockHeader{
+			ParentHash: archived.ParentHash,
+			Height:     1,
+			Timestamp:  utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(0, 1_700_000_000_123_456_789))),
+		},
+		Hash:     hash,
+		TxHashes: []common.Hash{abevm.RawTx(raw).Hash()},
+		Txs:      []abevm.RawTx{raw},
 	}
-	byNumber, err := env.BlockByNumber(t.Context(), utils.Some[int64](1))
+	byNumber, err := env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](1), true)
 	require.NoError(t, err)
 	require.Equal(t, want, byNumber.OrPanic("archived block by number"))
-	byHash, err := env.BlockByHash(t.Context(), hash)
+	byHash, err := env.BlockByHash(t.Context(), hash, true)
 	require.NoError(t, err)
 	require.Equal(t, want, byHash.OrPanic("archived block by hash"))
 
-	unknown, err := env.BlockByHash(t.Context(), common.Hash{0xee})
+	unknown, err := env.BlockByHash(t.Context(), common.Hash{0xee}, true)
 	require.NoError(t, err)
 	require.False(t, unknown.IsPresent(), "a hash neither holds")
-	aboveHead, err := env.BlockByHash(t.Context(), ahead.Hash)
+	aboveHead, err := env.BlockByHash(t.Context(), ahead.Hash, true)
 	require.NoError(t, err)
 	require.False(t, aboveHead.IsPresent(), "an archived block above the node's committed head")
 
 	history.blocks = nil
-	_, err = env.BlockByNumber(t.Context(), utils.Some[int64](1))
+	_, err = env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](1), true)
 	require.ErrorIs(t, err, abevm.ErrPruned, "a block neither holds")
-	_, err = env.BlockByHash(t.Context(), hash)
+	_, err = env.BlockByHash(t.Context(), hash, true)
 	require.ErrorIs(t, err, abevm.ErrPruned, "a block by hash neither holds")
 
 	history.err = errors.New("archive unreachable")
-	_, err = env.BlockByNumber(t.Context(), utils.Some[int64](1))
+	_, err = env.BlockByNumber(t.Context(), utils.Some[abevm.EvmHeight](1), true)
 	require.ErrorIs(t, err, history.err)
 	require.False(t, errors.Is(err, abevm.ErrPruned), "a failed archive read is not reported as pruned")
-	_, err = env.BlockByHash(t.Context(), common.Hash{0xee})
+	_, err = env.BlockByHash(t.Context(), common.Hash{0xee}, true)
 	require.ErrorIs(t, err, history.err)
 }

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -48,7 +50,7 @@ func (w *stallingWorkload) BuildBlock(ctx context.Context, height uint64) (evmon
 			return evmonly.BlockRequest{}, ctx.Err()
 		}
 	}
-	return evmonly.BlockRequest{Context: evmonly.BlockContext{Number: height}}, nil
+	return evmonly.BlockRequest{Context: evmonly.BlockContext{Number: abevm.EvmHeight(height)}}, nil
 }
 
 // A stalled height must not let the other builders run ahead without limit, and once it lands the

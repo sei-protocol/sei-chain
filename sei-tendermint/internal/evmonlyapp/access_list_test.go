@@ -71,13 +71,13 @@ func TestEVMOnlyApplicationSimulatesAgainstAPastBlock(t *testing.T) {
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
 	// The undo log applies blocks behind the commit; until it has, their history is not held.
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
-	beforeDeploy, deployed := traceTestHeader(1, common.Hash{}), traceTestHeader(2, first.Hash)
+	beforeDeploy, deployed := traceTestHeader(1, common.Hash{}), traceTestHeader(2, finalizedTestHeader(t, app, 1).Hash())
 	msg := func() *ethcore.Message { return callMessage(sender, &contract) }
 
 	t.Run("access list", func(t *testing.T) {
 		for _, tc := range []struct {
 			name   string
-			header abevm.BlockRef
+			header abevm.EvmBlockHeader
 			want   ethtypes.AccessList
 		}{
 			{name: "before the deploy", header: beforeDeploy, want: ethtypes.AccessList{}},
@@ -96,7 +96,7 @@ func TestEVMOnlyApplicationSimulatesAgainstAPastBlock(t *testing.T) {
 	withCode := codeOverride(contract, runtime)
 	for _, tc := range []struct {
 		name      string
-		header    abevm.BlockRef
+		header    abevm.EvmBlockHeader
 		overrides abevm.CallOverrides
 	}{
 		{name: "estimate gas after calls", header: deployed},

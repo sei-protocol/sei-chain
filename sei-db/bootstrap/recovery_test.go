@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
@@ -40,7 +42,7 @@ func commitBlock(t *testing.T, manager *GigaStorageManager, height int64, change
 	t.Helper()
 	blockHeight := uint64(height) //nolint:gosec // small test heights
 	reportTestBlockHash(t, manager, blockHeight)
-	require.NoError(t, manager.StateDB().CommitStateChanges(height, changes))
+	require.NoError(t, manager.StateDB().CommitStateChanges(abevm.EvmHeight(height), changes))
 	writeBlockReceipts(t, manager, height)
 	require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), blockHeight, nil))
 }
@@ -573,7 +575,7 @@ func TestRecoveryReplaysTheStateWALIntoAHistoricalStateDBBehindTheOthers(t *test
 	historicalStateDB(manager).WaitForPendingWrites()
 	require.Zero(t, historicalStateDB(manager).GetEarliestVersion(), "the history it held must survive")
 	for height := int64(0); height <= 5; height++ {
-		view, ok := manager.StateDB().OpenViewAt(height)
+		view, ok := manager.StateDB().OpenViewAt(abevm.EvmHeight(height))
 		require.True(t, ok, "height %d", height)
 		for addr := byte(1); addr <= 3; addr++ {
 			want := uint64(0)

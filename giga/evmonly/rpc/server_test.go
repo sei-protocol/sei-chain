@@ -14,7 +14,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
@@ -70,7 +70,12 @@ func TestHTTPBatchResolvesCurrentStateTagsToOneHead(t *testing.T) {
 		}
 		// A block commits after every read, so each batch call sees a newer head.
 		head.Add(1)
-		return &abevm.EvmBlock{Height: atypes.RoadHeight(height), Time: time.Unix(1_700_000_000, 0)}, nil
+		return &abevm.EvmBlock{
+			EvmBlockHeader: abevm.EvmBlockHeader{
+				Height:    utils.Clamp[abevm.EvmHeight](height),
+				Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
+			},
+		}, nil
 	})
 	backend.blockNumber = func() uint64 { return uint64(head.Load()) } //nolint:gosec // G115: the test head is positive.
 	store := evmonly.NewMemoryReceiptStore()

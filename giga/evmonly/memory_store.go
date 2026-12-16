@@ -8,6 +8,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
@@ -217,7 +220,11 @@ func (b *memoryStoreChangeSetBuilder) takeCodeValue(size int) []byte {
 }
 
 // CommitStateChanges commits a block's state changes. Non-EVM writes are rejected.
-func (s *MemoryStore) CommitStateChanges(blockNum int64, changes *StateChangeSet) error {
+func (s *MemoryStore) CommitStateChanges(height abevm.EvmHeight, changes *StateChangeSet) error {
+	blockNum, ok := utils.SafeCast[int64](height)
+	if !ok {
+		return fmt.Errorf("memory store block number exceeds int64: %d", height)
+	}
 	if len(changes.Misc) != 0 {
 		return fmt.Errorf("memory store cannot hold the %d non-EVM writes of block %d",
 			len(changes.Misc), blockNum)
@@ -371,9 +378,13 @@ func (s *MemoryStore) OpenView() gigatypes.StateView {
 	return &memoryStoreSnapshot{store: s, height: height}
 }
 
-func (s *MemoryStore) OpenViewAt(blockNum int64) (gigatypes.StateView, bool) {
+func (s *MemoryStore) OpenViewAt(height abevm.EvmHeight) (gigatypes.StateView, bool) {
+	blockNum, ok := utils.SafeCast[int64](height)
+	if !ok {
+		return nil, false
+	}
 	s.mu.RLock()
-	_, ok := s.committedHeights[blockNum]
+	_, ok = s.committedHeights[blockNum]
 	s.mu.RUnlock()
 	if !ok {
 		return nil, false

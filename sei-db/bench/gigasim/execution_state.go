@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
 	"github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
@@ -118,7 +120,7 @@ func (s *executionState) commitBlock(blockNum int64, writes blockWrites) error {
 	// The state DB splits the commit across the state WAL, SC and SS and times each itself, being the
 	// layer that can tell them apart. Standing down here keeps one commit out of two breakdowns.
 	s.lifecycle.Reset()
-	if err := s.db.CommitStateChanges(blockNum, writes.changes); err != nil {
+	if err := s.db.CommitStateChanges(abevm.EvmHeight(blockNum), writes.changes); err != nil {
 		return fmt.Errorf("failed to commit block %d to the state DB: %w", blockNum, err)
 	}
 	s.metrics.ReportStateCommit(keys)

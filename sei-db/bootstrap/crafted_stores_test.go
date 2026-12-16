@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -110,7 +112,7 @@ func openStandaloneStateDB(t *testing.T, cfg *config.GigaStorageConfig) *giga.St
 func commitStateBlocks(t *testing.T, stateDB *giga.StateDB, from byte, through byte) {
 	t.Helper()
 	for block := from; block <= through; block++ {
-		require.NoError(t, stateDB.CommitStateChanges(int64(block), evmBlock(block, block)))
+		require.NoError(t, stateDB.CommitStateChanges(abevm.EvmHeight(block), evmBlock(block, block)))
 	}
 }
 
@@ -135,7 +137,7 @@ func snapshotLiveStateDBAt(t *testing.T, stateDB *giga.StateDB, height byte) {
 	require.NoError(t, liveFlatKV(stateDB).FlushSnapshots())
 	liveFlatKV(stateDB).SetCheckpointScheduler(controller.NewCheckpointScheduler(
 		config.CheckpointConfig{BlockInterval: 1}))
-	require.NoError(t, stateDB.CommitStateChanges(int64(height), evmBlock(height, height)))
+	require.NoError(t, stateDB.CommitStateChanges(abevm.EvmHeight(height), evmBlock(height, height)))
 	require.NoError(t, liveFlatKV(stateDB).FlushSnapshots())
 }
 

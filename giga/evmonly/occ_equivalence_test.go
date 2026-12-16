@@ -137,7 +137,7 @@ func (s *occScenario) genesis() *MemoryState {
 // block returns the transactions of block number, counted from 1.
 func (s *occScenario) block(t testing.TB, number uint64) BlockRequest {
 	ctx := blockContext(s.chainID)
-	ctx.Number = number
+	ctx.Number = abevm.EvmHeight(number)
 	ctx.UnixNano = number * uint64(time.Second)
 	// A long block needs more than the default limit to fit its transfers.
 	ctx.GasLimit = max(ctx.GasLimit, uint64(s.profile.blockTxs)*2*params.TxGas) //nolint:gosec // the block size is positive.

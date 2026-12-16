@@ -17,6 +17,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
@@ -158,7 +159,7 @@ func TestStateHeight(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.wantLatest, latest)
-			require.Equal(t, tc.wantHeight, height)
+			require.Equal(t, utils.Clamp[abevm.EvmHeight](tc.wantHeight), height)
 		})
 	}
 }
@@ -171,7 +172,7 @@ func TestHandlerServesStateAtABlockHash(t *testing.T) {
 	wantHeight := func(height int64) {
 		require.Equal(t, int64(3), height)
 	}
-	wantBlock := func(ref abevm.BlockRef) {
+	wantBlock := func(ref abevm.EvmBlockHeader) {
 		require.Equal(t, int64(3), int64(ref.Height))
 		require.Equal(t, traceBlockHash(2), ref.ParentHash)
 	}
@@ -191,11 +192,11 @@ func TestHandlerServesStateAtABlockHash(t *testing.T) {
 		wantHeight(height)
 		return 0x33, nil
 	}
-	backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
+	backend.callAt = func(_ context.Context, _ *core.Message, ref abevm.EvmBlockHeader) (*core.ExecutionResult, error) {
 		wantBlock(ref)
 		return &core.ExecutionResult{ReturnData: []byte{0x34}}, nil
 	}
-	backend.estimateGasAt = func(_ context.Context, _ *core.Message, _ uint64, ref abevm.BlockRef) (uint64, []byte, error) {
+	backend.estimateGasAt = func(_ context.Context, _ *core.Message, _ uint64, ref abevm.EvmBlockHeader) (uint64, []byte, error) {
 		wantBlock(ref)
 		return 0x35, nil, nil
 	}

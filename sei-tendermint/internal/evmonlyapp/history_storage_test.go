@@ -29,7 +29,7 @@ func requireHistoryOfTwoBlocks(t *testing.T, app abevm.Application) {
 	require.Equal(t, params.HistoryStorageCode, app.EvmCode(params.HistoryStorageAddress))
 	got, err := app.EvmStorageAt(params.HistoryStorageAddress, common.BigToHash(common.Big1), 2)
 	require.NoError(t, err)
-	require.Equal(t, first.Hash, got)
+	require.Equal(t, finalizedTestHeader(t, app, 1).Hash(), got)
 }
 
 func TestEVMOnlyChainKeepsBlockHistory(t *testing.T) {
@@ -65,16 +65,16 @@ func TestEVMOnlyApplicationTraceContextReadsBlockHistory(t *testing.T) {
 	finalizeEVMOnlyTestBlock(t, app, second)
 	third := evmOnlyTestBlock(app, 3)
 	finalizeEVMOnlyTestBlock(t, app, third)
-	parent, err := app.EvmStateAt(t.Context(), 3)
+	parent, err := app.EvmStateAt(t.Context(), utils.Some[abevm.EvmHeight](3))
 	require.NoError(t, err)
 	defer parent.Close()
 
-	got, err := app.EvmBlockContext(traceTestHeader(4, third.Hash), parent)
+	got, err := app.EvmBlockContext(traceTestHeader(4, finalizedTestHeader(t, app, 3).Hash()), parent)
 
 	require.NoError(t, err)
-	require.Equal(t, first.Hash, got.GetHash(1))
-	require.Equal(t, second.Hash, got.GetHash(2))
-	require.Equal(t, third.Hash, got.GetHash(3))
+	require.Equal(t, finalizedTestHeader(t, app, 1).Hash(), got.GetHash(1))
+	require.Equal(t, finalizedTestHeader(t, app, 2).Hash(), got.GetHash(2))
+	require.Equal(t, finalizedTestHeader(t, app, 3).Hash(), got.GetHash(3))
 	require.Equal(t, common.Hash{}, got.GetHash(4))
 }
 
@@ -100,5 +100,5 @@ func TestEVMOnlyApplicationLatestCallReadsBlockHistory(t *testing.T) {
 
 	require.NoError(t, err)
 	require.False(t, result.Failed())
-	require.Equal(t, append(second.Hash.Bytes(), first.Hash.Bytes()...), result.ReturnData)
+	require.Equal(t, append(finalizedTestHeader(t, app, 2).Hash().Bytes(), finalizedTestHeader(t, app, 1).Hash().Bytes()...), result.ReturnData)
 }

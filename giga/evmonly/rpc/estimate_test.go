@@ -165,7 +165,7 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's estimate ran against the latest state")
 				return 0, nil, nil
 			}
-			backend.estimateGasAt = func(_ context.Context, msg *core.Message, gasCap uint64, ref abevm.BlockRef) (uint64, []byte, error) {
+			backend.estimateGasAt = func(_ context.Context, msg *core.Message, gasCap uint64, ref abevm.EvmBlockHeader) (uint64, []byte, error) {
 				require.Equal(t, &to, msg.To)
 				require.Equal(t, params.MaxTxGas, gasCap)
 				requirePastBlock(t, tc.wantNumber, ref)
@@ -181,7 +181,7 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 
 	t.Run("revert", func(t *testing.T) {
 		backend := pastBlocksBackend(5)
-		backend.estimateGasAt = func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
+		backend.estimateGasAt = func(context.Context, *core.Message, uint64, abevm.EvmBlockHeader) (uint64, []byte, error) {
 			return 0, revertData("too early"), vm.ErrExecutionReverted
 		}
 		block := ethrpc.BlockNumberOrHashWithNumber(3)

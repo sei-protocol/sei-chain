@@ -23,7 +23,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -84,12 +84,18 @@ func filterFixtureBackend(t *testing.T, head uint64) *testBackend {
 		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			require.NotNil(t, req.Height)
 			height := uint64(*req.Height)
-			return &abevm.EvmBlock{Hash: filterBlockHash(height), Height: atypes.RoadHeight(height)}, nil
+			return &abevm.EvmBlock{
+				EvmBlockHeader: abevm.EvmBlockHeader{Height: utils.Clamp[abevm.EvmHeight](height)},
+				Hash:           filterBlockHash(height),
+			}, nil
 		},
 		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 			for height := uint64(1); height <= head; height++ {
 				if common.BytesToHash(req.Hash) == filterBlockHash(height) {
-					return &abevm.EvmBlock{Hash: common.BytesToHash(req.Hash), Height: atypes.RoadHeight(height)}, nil
+					return &abevm.EvmBlock{
+						EvmBlockHeader: abevm.EvmBlockHeader{Height: utils.Clamp[abevm.EvmHeight](height)},
+						Hash:           common.BytesToHash(req.Hash),
+					}, nil
 				}
 			}
 			return nil, nil

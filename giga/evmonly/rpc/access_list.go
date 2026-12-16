@@ -4,6 +4,8 @@ import (
 	"context"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -49,7 +51,7 @@ func (api *callAPI) CreateAccessList(ctx context.Context, args export.Transactio
 
 // createAccessList builds msg's access list against the latest committed state, or else against
 // the state after the block at height.
-func (api *callAPI) createAccessList(ctx context.Context, msg *core.Message, height int64, latest bool) (ethtypes.AccessList, *core.ExecutionResult, error) {
+func (api *callAPI) createAccessList(ctx context.Context, msg *core.Message, height abevm.EvmHeight, latest bool) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	if latest {
 		return api.backend.EvmCreateAccessList(ctx, msg)
 	}

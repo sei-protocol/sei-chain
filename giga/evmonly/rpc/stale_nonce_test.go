@@ -17,6 +17,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -43,10 +44,12 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	}}))
 	blockHash := common.HexToHash("0x9")
 	block := &abevm.EvmBlock{
-		Hash:   blockHash,
-		Height: 9,
-		Time:   time.Unix(1_700_000_000, 0),
-		Txs:    make([]abevm.RawTx, index+1),
+		EvmBlockHeader: abevm.EvmBlockHeader{
+			Height:    9,
+			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
+		},
+		Hash: blockHash,
+		Txs:  make([]abevm.RawTx, index+1),
 	}
 
 	for i := range block.Txs {
@@ -108,10 +111,12 @@ func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
 	require.NoError(t, memory.SetLatestVersion(10))
 	store := &statslessCountingStore{GigaReceiptStore: memory}
 	block := &abevm.EvmBlock{
-		Hash:   common.HexToHash("0xa"),
-		Height: 10,
-		Time:   time.Unix(1_700_000_000, 0),
-		Txs:    []abevm.RawTx{raw, raw},
+		EvmBlockHeader: abevm.EvmBlockHeader{
+			Height:    10,
+			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
+		},
+		Hash: common.HexToHash("0xa"),
+		Txs:  []abevm.RawTx{raw, raw},
 	}
 
 	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {

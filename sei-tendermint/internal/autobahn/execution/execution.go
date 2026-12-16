@@ -176,7 +176,7 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (atype
 	e.cfg.Signer.ForgetTxs(txs)
 	resp, err := app.FinalizeBlock(ctx, abevm.FinalizeBlockReq{
 		Txs: txs,
-		// The road block hash identifies the block before execution and is fed as the block hash to EVM contracts.
+		// The road block hash identifies the consensus block this execution belongs to.
 		Hash:   common.Hash(header.Hash()),
 		Height: header.Height(),
 		Time:   header.Timestamp(),

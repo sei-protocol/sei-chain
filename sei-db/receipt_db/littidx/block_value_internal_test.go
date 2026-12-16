@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
@@ -116,7 +118,7 @@ func TestDeserializeBlockValueRejectsMalformedLengths(t *testing.T) {
 func readerOver(s *littReceiptStore, table litt.Table) *littReceiptStore {
 	reader := &littReceiptStore{
 		receipts:      table,
-		latestVersion: utils.NewAtomicSend(s.LatestVersion()),
+		latestVersion: utils.NewAtomicSend(utils.Clamp[abevm.EvmHeight](s.LatestVersion())),
 	}
 	reader.earliestVersion.Store(s.EarliestVersion())
 	return reader
@@ -178,15 +180,15 @@ func TestBlockReadsReturnNoneOutsideTheRetainedRange(t *testing.T) {
 	require.NoError(t, s.pruneBlocksBelow(2))
 
 	for _, block := range []uint64{1, 4} {
-		hashes, err := s.GetBlockTxHashes(int64(block)) //nolint:gosec // small test heights
+		hashes, err := s.GetBlockTxHashes(abevm.EvmHeight(block)) //nolint:gosec // small test heights
 		require.NoError(t, err)
 		require.False(t, hashes.IsPresent(), "block %d", block)
-		found, err := s.GetBlockReceipts(block)
+		found, err := s.GetBlockReceipts(abevm.EvmHeight(block))
 		require.NoError(t, err)
 		require.False(t, found.IsPresent(), "block %d", block)
 	}
 	for _, block := range []uint64{2, 3} {
-		found, err := s.GetBlockReceipts(block)
+		found, err := s.GetBlockReceipts(abevm.EvmHeight(block))
 		require.NoError(t, err)
 		require.Len(t, found.OrPanic("retained block"), 1, "block %d", block)
 	}

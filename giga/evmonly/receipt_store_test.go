@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -240,7 +242,7 @@ func TestMemoryReceiptStoreRecordsTheBlockBaseFee(t *testing.T) {
 	baseFee.SetInt64(1)
 
 	for _, height := range []uint64{3, 4} {
-		stats, err := store.GetBlockStats(newReceiptContext(t.Context(), int64(height)), height) //nolint:gosec // G115: test heights are small.
+		stats, err := store.GetBlockStats(newReceiptContext(t.Context(), int64(height)), abevm.EvmHeight(height)) //nolint:gosec // G115: test heights are small.
 		require.NoError(t, err)
 		require.Equal(t, "1000000000", stats.BaseFee.String(), "block %d", height)
 	}

@@ -3,13 +3,14 @@ package evmonly
 import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 type readOnlyTestStore struct {
 	*MemoryStore
 }
 
-func (*readOnlyTestStore) CommitStateChanges(int64, *gigatypes.StateChangeSet) error {
+func (*readOnlyTestStore) CommitStateChanges(abevm.EvmHeight, *gigatypes.StateChangeSet) error {
 	return nil
 }
 

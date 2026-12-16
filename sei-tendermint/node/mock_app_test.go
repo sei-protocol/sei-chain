@@ -42,7 +42,7 @@ func TestMockAppFinalizeBlockBumpsNoncesAndUsesGasWanted(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), app.EvmNonce(addr))
 	require.Equal(t, uint64(52_000), res.GasUsed)
-	require.Equal(t, int64(3), app.EvmBlockNumber().Load())
+	require.Equal(t, abevm.EvmHeight(3), app.EvmBlockNumber().Load())
 
 	decoded := utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTx(tx2))
 	_, checkErr := app.CheckTx(decoded.EvmTx())
@@ -64,11 +64,11 @@ func TestMockAppServesTheEVMOnlyChainWithoutExecution(t *testing.T) {
 	require.ErrorIs(t, err, errMockAppNoExecution)
 	_, _, err = app.EvmEstimateGasAfterCalls(t.Context(), nil, &ethcore.Message{}, 0, abevm.CallOverrides{})
 	require.ErrorIs(t, err, errMockAppNoExecution)
-	_, _, err = app.EvmEstimateGasAfterCallsAt(t.Context(), nil, &ethcore.Message{}, 0, abevm.BlockRef{Height: 1}, abevm.CallOverrides{})
+	_, _, err = app.EvmEstimateGasAfterCallsAt(t.Context(), nil, &ethcore.Message{}, 0, abevm.EvmBlockHeader{Height: 1}, abevm.CallOverrides{})
 	require.ErrorIs(t, err, errMockAppNoExecution)
 	_, _, err = app.EvmCreateAccessList(t.Context(), &ethcore.Message{})
 	require.ErrorIs(t, err, errMockAppNoExecution)
-	_, _, err = app.EvmCreateAccessListAt(t.Context(), &ethcore.Message{}, abevm.BlockRef{Height: 1})
+	_, _, err = app.EvmCreateAccessListAt(t.Context(), &ethcore.Message{}, abevm.EvmBlockHeader{Height: 1})
 	require.ErrorIs(t, err, errMockAppNoExecution)
 }
 

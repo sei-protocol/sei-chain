@@ -9,6 +9,8 @@ import (
 	"sort"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
@@ -217,9 +219,9 @@ func (api *filterAPI) archiveFirstBlock(ctx context.Context) (uint64, bool) {
 // range within the heights the receipt store has indexed.
 func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCriteria) (uint64, uint64, error) {
 	if crit.BlockHash != nil {
-		found, err := api.backend.BlockByHash(ctx, *crit.BlockHash)
+		found, err := api.backend.BlockByHash(ctx, *crit.BlockHash, false)
 		if err != nil {
-			return 0, 0, translateBlockError(err, utils.None[int64]())
+			return 0, 0, translateBlockError(err, utils.None[abevm.EvmHeight]())
 		}
 		block, ok := found.Get()
 		if !ok {
@@ -251,7 +253,7 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 func indexedRange(ctx context.Context, backend Backend) (uint64, uint64) {
 	latest := committedHead(ctx, backend)
 	if stored := backend.LatestReceiptVersion(); stored >= 0 {
-		latest = min(latest, stored)
+		latest = min(latest, abevm.EvmHeight(stored)) //nolint:gosec // stored is non-negative.
 	}
 	earliest := uint64(earliestRetainedHeight(backend)) //nolint:gosec // never below the first block
 	return earliest, utils.Clamp[uint64](latest)
@@ -325,13 +327,7 @@ func (api *filterAPI) blockHash(ctx context.Context, blockNumber uint64) (common
 	if blockNumber > math.MaxInt64 {
 		return common.Hash{}, fmt.Errorf("log block number %d exceeds int64", blockNumber)
 	}
-	height := int64(blockNumber)
-	// TODO: Use a header-only backend lookup for the road header hash. loadBackendBlock
-	// rebuilds the EVM block, walking receipts in GetBlockTxHashes and hashing every
-	// lane transaction in evmBlock. pollBlockHashes pays this cost for every block;
-	// eth_getLogs and log filter polls pay it for each block with logs, so hash lookup
-	// cost grows with block size instead of just block count.
-	block, err := loadBackendBlock(ctx, api.backend, utils.Some(height))
+	block, err := loadBackendBlock(ctx, api.backend, utils.Some(abevm.EvmHeight(blockNumber)), false)
 	if err != nil {
 		return common.Hash{}, fmt.Errorf("read log block %d: %w", blockNumber, err)
 	}

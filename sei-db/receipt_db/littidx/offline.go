@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"os"
 
 	errorutils "github.com/sei-protocol/sei-chain/sei-db/common/errors"
@@ -239,6 +241,9 @@ func rollBackIndex(index dbtypes.KeyValueDB, highestBlockToKeep uint64) error {
 	statsUpper := prefixSuccessor([]byte{blockStatsKeyPrefix})
 	if err := rd.DeleteRange(statsLower, statsUpper, dbtypes.WriteOptions{}); err != nil {
 		return fmt.Errorf("failed to delete block stats entries above block %d: %w", highestBlockToKeep, err)
+	}
+	if err := deleteBlockMetadata(index, blockMetadataKey(abevm.EvmHeight(highestBlockToKeep+1)), prefixSuccessor([]byte{blockMetadataKeyPrefix})); err != nil {
+		return err
 	}
 	newLatest := encodeBlockNumber(highestBlockToKeep)
 	if err := index.Set(receiptLatestVersionKey, newLatest, dbtypes.WriteOptions{}); err != nil {

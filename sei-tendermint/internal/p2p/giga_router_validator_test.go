@@ -192,25 +192,25 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			if err != nil {
 				return fmt.Errorf("executor[%v].ExecutedBlocks().Wait(): %w", i, err)
 			}
-			_, err = gr.BlockByNumber(ctx, utils.Some(utils.Clamp[int64](executed.Latest().Height)))
+			_, err = gr.BlockByNumber(ctx, utils.Some(utils.Clamp[abevm.EvmHeight](executed.Latest().Height)), true)
 			if err != nil {
 				return fmt.Errorf("router[%v].BlockByNumber(executed=%v): %w", i, executed.Latest().Height, err)
 			}
 			// Covers GigaRouter.BlockByNumber — the accessor used by the
 			// EVM-only RPC backend. Fetch the last committed block and verify its height and hash.
-			found, err := gr.BlockByNumber(ctx, utils.Some(committed))
+			found, err := gr.BlockByNumber(ctx, utils.Some(abevm.EvmHeight(committed)), true)
 			if err != nil {
 				return fmt.Errorf("router[%v].BlockByNumber(%v): %w", i, committed, err)
 			}
 			rb := found.OrPanic("committed block")
-			if err := utils.TestDiff(atypes.RoadHeight(committed), rb.Height); err != nil { //nolint:gosec // committed is positive.
+			if err := utils.TestDiff(abevm.EvmHeight(committed), rb.Height); err != nil { //nolint:gosec // committed is positive.
 				return fmt.Errorf("router[%v].BlockByNumber(%v) height: %w", i, committed, err)
 			}
 			if rb.Hash == (common.Hash{}) {
 				return fmt.Errorf("router[%v].BlockByNumber(%v): empty hash", i, committed)
 			}
 			// Round-trip the block hash and assert that both lookups return the same EvmBlock.
-			byHash, err := gr.BlockByHash(ctx, rb.Hash)
+			byHash, err := gr.BlockByHash(ctx, rb.Hash, true)
 			if err != nil {
 				return err
 			}
@@ -236,7 +236,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			if err != nil {
 				continue // pruned out of the retain window
 			}
-			found, err := giga0.BlockByNumber(ctx, utils.Some(h))
+			found, err := giga0.BlockByNumber(ctx, utils.Some(abevm.EvmHeight(h)), true)
 			if err != nil {
 				return fmt.Errorf("router[0].BlockByNumber(%v): %w", h, err)
 			}

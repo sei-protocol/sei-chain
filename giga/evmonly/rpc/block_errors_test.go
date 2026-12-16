@@ -95,12 +95,12 @@ func TestLoadBackendBlockTranslatesPrunedHeight(t *testing.T) {
 			return nil, abevm.ErrPruned
 		},
 	}
-	_, err := loadBackendBlock(t.Context(), backend, utils.Some[int64](4))
+	_, err := loadBackendBlock(t.Context(), backend, utils.Some[abevm.EvmHeight](4), false)
 	require.ErrorIs(t, err, abevm.ErrPruned)
 	require.EqualError(t, err, "height is not available (requested height: 4)")
 
 	want := errors.New("block read failed")
-	require.Same(t, want, translateBlockError(want, utils.Some[int64](4)))
+	require.Same(t, want, translateBlockError(want, utils.Some[abevm.EvmHeight](4)))
 }
 
 func TestLoadBackendBlockResolvesPrunedLatestLazily(t *testing.T) {
@@ -114,14 +114,14 @@ func TestLoadBackendBlockResolvesPrunedLatestLazily(t *testing.T) {
 			return nil, nil
 		},
 	}
-	_, err := loadBackendBlock(t.Context(), backend, utils.None[int64]())
+	_, err := loadBackendBlock(t.Context(), backend, utils.None[abevm.EvmHeight](), false)
 	require.ErrorIs(t, err, errBlockAboveHead)
 	require.Zero(t, headReads)
 
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, abevm.ErrPruned
 	}
-	_, err = loadBackendBlock(t.Context(), backend, utils.None[int64]())
+	_, err = loadBackendBlock(t.Context(), backend, utils.None[abevm.EvmHeight](), false)
 	require.EqualError(t, err, "height is not available (requested height: 4)")
 	require.Equal(t, 1, headReads)
 }

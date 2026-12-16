@@ -178,7 +178,7 @@ func TestCreateAccessListRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's access list was built against the latest state")
 				return nil, nil, nil
 			}
-			backend.createAccessListAt = func(_ context.Context, msg *core.Message, ref abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
+			backend.createAccessListAt = func(_ context.Context, msg *core.Message, ref abevm.EvmBlockHeader) (ethtypes.AccessList, *core.ExecutionResult, error) {
 				require.Equal(t, &to, msg.To)
 				requirePastBlock(t, tc.wantNumber, ref)
 				return accessList, &core.ExecutionResult{UsedGas: 30_000}, nil
@@ -203,7 +203,7 @@ func TestEstimateGasAfterCallsRunsAgainstAPastBlock(t *testing.T) {
 				t.Fatal("a past block's estimate ran against the latest state")
 				return 0, nil, nil
 			}
-			backend.estimateGasAfterCallsAt = func(_ context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, ref abevm.BlockRef) (uint64, []byte, error) {
+			backend.estimateGasAfterCallsAt = func(_ context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, ref abevm.EvmBlockHeader) (uint64, []byte, error) {
 				require.Len(t, calls, 1)
 				require.Equal(t, &to, msg.To)
 				require.Equal(t, params.MaxTxGas, gasCap)

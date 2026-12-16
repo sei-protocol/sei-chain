@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 
 	"github.com/sei-protocol/seilog"
@@ -263,11 +266,10 @@ func (s *StateDB) PrunableStores() []controllertypes.PrunableStore {
 // CommitStateChanges writes a block's state changes to every store the StateDB owns, and submits them to the BUD
 // hasher. The historical state DB may apply the block after the call returns. Commits must be made one at a time.
 // Returns an error if writing this block or an earlier one has failed.
-func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
-	if blockNum < 0 {
-		// The WAL numbers blocks with a uint64, so a negative height converts to a block far in the
-		// future that the WAL has no way to recognize as a mistake.
-		return fmt.Errorf("commit block %d: block number must not be negative", blockNum)
+func (s *StateDB) CommitStateChanges(height abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
+	blockNum, ok := tmutils.SafeCast[int64](height)
+	if !ok {
+		return fmt.Errorf("commit block %d: block number exceeds int64", height)
 	}
 	// Before the live state DB moves past the block the historical state DB resumes on.
 	if err := resumeHistoricalStateDB(s.liveStateDB, s.historicalStateDB); err != nil {
@@ -284,19 +286,19 @@ func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateCha
 
 	// No need to flush WAL, since this WAL isn't used for crash recoverability safety (that's the BlockDB's job).
 	s.commitPhases.SetPhase("write_state_wal")
-	if err := s.wal.Write(uint64(blockNum), mutations); err != nil {
+	if err := s.wal.Write(uint64(height), mutations); err != nil {
 		return fmt.Errorf("write block %d to state WAL: %w", blockNum, err)
 	}
 
 	if s.stateChangesDataLake != nil {
 		s.commitPhases.SetPhase("write_state_changes_data_lake")
-		if err := s.stateChangesDataLake.Write(context.Background(), uint64(blockNum), mutations); err != nil {
+		if err := s.stateChangesDataLake.Write(context.Background(), uint64(height), mutations); err != nil {
 			return fmt.Errorf("write block %d to the state changes data lake: %w", blockNum, err)
 		}
 	}
 
 	s.commitPhases.SetPhase("submit_bud_hash")
-	if err := s.budHasher.Submit(context.Background(), uint64(blockNum), mutations); err != nil {
+	if err := s.budHasher.Submit(context.Background(), uint64(height), mutations); err != nil {
 		return fmt.Errorf("submit block %d to the BUD hasher: %w", blockNum, err)
 	}
 
@@ -324,8 +326,9 @@ func (s *StateDB) OpenView() gigatypes.StateView {
 //
 // The view holds back the live state DB's flushes and the historical state DB's pruning until it is
 // closed, so it must be closed promptly.
-func (s *StateDB) OpenViewAt(blockNum int64) (gigatypes.StateView, bool) {
-	if s.historicalStateDB == nil {
+func (s *StateDB) OpenViewAt(height abevm.EvmHeight) (gigatypes.StateView, bool) {
+	blockNum, ok := tmutils.SafeCast[int64](height)
+	if !ok || s.historicalStateDB == nil {
 		return nil, false
 	}
 	raw, ok := s.historicalStateDB.OpenView(blockNum)

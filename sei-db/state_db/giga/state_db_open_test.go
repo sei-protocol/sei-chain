@@ -3,6 +3,8 @@ package giga
 import (
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -19,7 +21,7 @@ import (
 func commitNonceBlocks(t *testing.T, db *StateDB, from int64, through int64) {
 	t.Helper()
 	for block := from; block <= through; block++ {
-		require.NoError(t, db.CommitStateChanges(block, nonceChanges(common.Address{byte(block)}, 0, 1)))
+		require.NoError(t, db.CommitStateChanges(abevm.EvmHeight(block), nonceChanges(common.Address{byte(block)}, 0, 1)))
 	}
 }
 

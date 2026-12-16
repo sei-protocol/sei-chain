@@ -303,12 +303,14 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 
 type emptyExecutedBlocksApp struct {
 	abevm.Application
-	head utils.AtomicSend[int64]
+	head utils.AtomicSend[abevm.EvmHeight]
 }
 
-func (a *emptyExecutedBlocksApp) EvmBlockNumber() utils.AtomicRecv[int64] { return a.head.Subscribe() }
+func (a *emptyExecutedBlocksApp) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
+	return a.head.Subscribe()
+}
 
-func (a *emptyExecutedBlocksApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
+func (a *emptyExecutedBlocksApp) EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
 	if height > a.head.Load() {
 		return utils.None[[]common.Hash](), nil
 	}
@@ -320,14 +322,14 @@ func TestGigaRouterCommon_BlockByNumberWithoutReceiptHead(t *testing.T) {
 	committee, _ := atypes.GenCommittee(rng, 3)
 	state, _ := testDataState(t, committee)
 	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
-		App: abevm.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(int64(0))}),
+		App: abevm.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(abevm.EvmHeight(0))}),
 	}}
 
-	block, err := router.BlockByNumber(t.Context(), utils.None[int64]())
+	block, err := router.BlockByNumber(t.Context(), utils.None[abevm.EvmHeight](), true)
 	require.NoError(t, err)
 	require.False(t, block.IsPresent())
 
-	block, err = router.BlockByNumber(t.Context(), utils.Some(int64(0)))
+	block, err = router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(0)), true)
 	require.True(t, errors.Is(err, abevm.ErrPruned))
 	require.False(t, block.IsPresent())
 }
@@ -343,11 +345,11 @@ func TestGigaRouterCommon_BlockByNumberLinksConsecutiveRoadBlocks(t *testing.T) 
 	second, secondBlocks := data.TestCommitQCOnLane(ep, keys, utils.Some(first.QC()), ep.Committee().Lanes().At(1))
 	require.NoError(t, state.PushPartialBlock(t.Context(), first, data.TestBlockMap(firstBlocks)))
 	require.NoError(t, state.PushPartialBlock(t.Context(), second, data.TestBlockMap(secondBlocks)))
-	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{App: abevm.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(int64(second.Height()))})}}
+	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{App: abevm.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(abevm.EvmHeight(second.Height()))})}}
 
-	gotFirst, err := router.BlockByNumber(t.Context(), utils.Some(int64(first.Height())))
+	gotFirst, err := router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(first.Height())), true)
 	require.NoError(t, err)
-	gotSecond, err := router.BlockByNumber(t.Context(), utils.Some(int64(second.Height())))
+	gotSecond, err := router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(second.Height())), true)
 	require.NoError(t, err)
 	require.Equal(t, common.Hash{}, gotFirst.OrPanic("first block").ParentHash)
 	require.Equal(t, gotFirst.OrPanic("first block").Hash, gotSecond.OrPanic("second block").ParentHash)
@@ -381,9 +383,9 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 				ep := registry.MustEpoch(0)
 				partial, blocks := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
 				height := int64(partial.Height())
-				app := &emptyExecutedBlocksApp{head: utils.NewAtomicSend(height - 1)}
+				app := &emptyExecutedBlocksApp{head: utils.NewAtomicSend(utils.Clamp[abevm.EvmHeight](height - 1))}
 				if cancelWhileWaiting {
-					app.head.Store(height)
+					app.head.Store(utils.Clamp[abevm.EvmHeight](height))
 				}
 				router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
 					App: abevm.NewProxy(app),
@@ -394,11 +396,18 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 					var finished bool
 					call := s.Spawn1(func() (*abevm.EvmBlock, error) {
 						defer func() { finished = true }()
-						block, err := router.EvmWaitForBlock(waitCtx, height)
+						err := router.WaitForEvmHeight(waitCtx, utils.Clamp[abevm.EvmHeight](height))
 						if cancelWhileWaiting && errors.Is(err, context.Canceled) {
 							return nil, nil
 						}
-						return block, err
+						if err != nil {
+							return nil, err
+						}
+						block, err := router.BlockByNumber(waitCtx, utils.Some(utils.Clamp[abevm.EvmHeight](height)), true)
+						if cancelWhileWaiting && errors.Is(err, context.Canceled) {
+							return nil, nil
+						}
+						return block.Or(nil), err
 					})
 					synctest.Wait()
 					if finished {
@@ -419,14 +428,14 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 					if finished {
 						return fmt.Errorf("block wait finished before receipt publication")
 					}
-					app.head.Store(height)
+					app.head.Store(utils.Clamp[abevm.EvmHeight](height))
 					block, err := call.Join(ctx)
 					if err != nil {
 						return err
 					}
 					return utils.TestDiff(common.Hash(partial.Header().Hash()), block.Hash)
 				}))
-				_, err := router.EvmWaitForBlock(t.Context(), -1)
+				err := router.WaitForEvmHeight(t.Context(), 0)
 				require.ErrorIs(t, err, abevm.ErrPruned)
 			})
 		})

@@ -32,13 +32,13 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 	backend.blockNumberUpdates = store.Head
 	waitForBlock := backend.waitForEvmBlock
 	backend.waitForEvmBlock = func(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
-		if _, err := store.Head().Wait(ctx, func(latest int64) bool { return latest >= height }); err != nil {
+		if _, err := store.Head().Wait(ctx, func(latest abevm.EvmHeight) bool { return latest >= abevm.EvmHeight(height) }); err != nil {
 			return nil, err
 		}
 		if waitForBlock != nil {
 			return waitForBlock(ctx, height)
 		}
-		return loadBackendBlock(ctx, backend, utils.Some(height))
+		return loadBackendBlock(ctx, backend, utils.Some(utils.Clamp[abevm.EvmHeight](height)), false)
 	}
 	handler, err := newHandler(withStore(backend, store), noRPCLimits)
 	require.NoError(t, err)
@@ -159,12 +159,17 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 }
 
 func TestNewHeadsFailureClosesConnection(t *testing.T) {
-	for _, failure := range []string{"load", "receipt read", "encode", "panic"} {
+	for _, failure := range []string{"load", "receipt read", "panic"} {
 		t.Run(failure, func(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, memory.SetLatestVersion(6))
 			var store receiptdb.GigaReceiptStore = memory
-			block := &abevm.EvmBlock{Height: 7, Time: time.Unix(1, 0)}
+			block := &abevm.EvmBlock{
+				EvmBlockHeader: abevm.EvmBlockHeader{
+					Height:    7,
+					Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1, 0))),
+				},
+			}
 			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 				return block, nil
 			})
@@ -175,8 +180,6 @@ func TestNewHeadsFailureClosesConnection(t *testing.T) {
 				}
 			case "receipt read":
 				store = failingBlockStatsStore{GigaReceiptStore: memory}
-			case "encode":
-				block.Time = time.Unix(-1, 0)
 			case "panic":
 				backend.waitForEvmBlock = func(context.Context, int64) (*abevm.EvmBlock, error) {
 					panic("block load panicked")

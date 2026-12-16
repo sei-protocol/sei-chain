@@ -30,7 +30,7 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	if _, latest := indexedRange(ctx, api.backend); height > latest {
 		return nil, nil
 	}
-	records, err := storedBlockReceiptRecords(api.backend, height)
+	records, err := storedBlockReceiptRecords(api.backend, block.Height)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 // are indexed rather than the committed head.
 func (api *blockAPI) resolveReceiptsBlock(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) (*abevm.EvmBlock, error) {
 	if hash, ok := blockNrOrHash.Hash(); ok {
-		return resolveBlockByHash(ctx, api.backend, hash)
+		return resolveBlockByHash(ctx, api.backend, hash, false)
 	}
 	number, ok := blockNrOrHash.Number()
 	if !ok {
@@ -63,7 +63,7 @@ func (api *blockAPI) resolveReceiptsBlock(ctx context.Context, blockNrOrHash eth
 	}
 	if kind == headBlock {
 		_, latest := indexedRange(ctx, api.backend)
-		return fetchBlock(ctx, api.backend, utils.Some(int64(latest))) //nolint:gosec // G115: an indexed height fits in int64.
+		return fetchBlock(ctx, api.backend, utils.Some(abevm.EvmHeight(latest)), false)
 	}
-	return api.resolveBlockByNumber(ctx, number)
+	return api.resolveBlockByNumber(ctx, number, false)
 }

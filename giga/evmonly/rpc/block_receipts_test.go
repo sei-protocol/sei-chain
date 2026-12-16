@@ -50,9 +50,21 @@ func receiptTxHashes(receipts []map[string]any) []common.Hash {
 func TestGetBlockReceipts(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
 	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
-	emptyBlock := &abevm.EvmBlock{Hash: blockHash, Height: 4, Time: time.Unix(1_700_000_000, 0)}
+	emptyBlock := &abevm.EvmBlock{
+		EvmBlockHeader: abevm.EvmBlockHeader{
+			Height:    4,
+			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
+		},
+		Hash: blockHash,
+	}
 
-	unindexedBlock := &abevm.EvmBlock{Hash: blockHash, Height: 10, Time: time.Unix(1_700_000_000, 0)}
+	unindexedBlock := &abevm.EvmBlock{
+		EvmBlockHeader: abevm.EvmBlockHeader{
+			Height:    10,
+			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
+		},
+		Hash: blockHash,
+	}
 
 	backendErr := errors.New("block store unavailable")
 	byNumber := ethrpc.BlockNumberOrHashWithNumber
@@ -152,10 +164,12 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 	}
 	blockHash := common.HexToHash("0x9")
 	block := &abevm.EvmBlock{
-		Hash:   blockHash,
-		Height: 9,
-		Time:   time.Unix(1_700_000_000, 0),
-		Txs:    []abevm.RawTx{raw1, raw2},
+		EvmBlockHeader: abevm.EvmBlockHeader{
+			Height:    9,
+			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
+		},
+		Hash: blockHash,
+		Txs:  []abevm.RawTx{raw1, raw2},
 	}
 
 	for _, tc := range []struct {

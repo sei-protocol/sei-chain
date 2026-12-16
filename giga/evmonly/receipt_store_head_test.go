@@ -3,6 +3,9 @@ package evmonly_test
 import (
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -34,24 +37,24 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				}
 				t.Cleanup(func() { require.NoError(t, store.Close()) })
 				head := store.Head()
-				require.Equal(t, store.LatestVersion(), head.Load())
+				require.Equal(t, utils.Clamp[abevm.EvmHeight](store.LatestVersion()), head.Load())
 				height := store.LatestVersion() + 1
 				hash := common.Hash{1}
 				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(height)
 				require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
 					TxHashHex: hash.Hex(), BlockNumber: uint64(height), GasUsed: 21_000,
 				}}}))
-				published, err := head.Wait(t.Context(), func(latest int64) bool { return latest >= height })
+				published, err := head.Wait(t.Context(), func(latest abevm.EvmHeight) bool { return latest >= abevm.EvmHeight(height) })
 				require.NoError(t, err)
-				require.Equal(t, height, published)
+				require.Equal(t, abevm.EvmHeight(height), published)
 				stored, err := store.GetReceipt(ctx, hash)
 				require.NoError(t, err)
 				require.Equal(t, uint64(height), stored.BlockNumber)
 				require.Equal(t, uint64(21_000), stored.GasUsed)
 				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(height+1), nil))
-				published, err = head.Wait(t.Context(), func(latest int64) bool { return latest >= height+1 })
+				published, err = head.Wait(t.Context(), func(latest abevm.EvmHeight) bool { return latest > abevm.EvmHeight(height) })
 				require.NoError(t, err)
-				require.Equal(t, height+1, published)
+				require.Equal(t, abevm.EvmHeight(height+1), published)
 			})
 		}
 	}
@@ -95,7 +98,7 @@ func TestReceiptBlockPresence(t *testing.T) {
 				check := func() {
 					t.Helper()
 					for height, want := range map[int64]bool{4999: false, 5000: true, 5001: true, 5002: false, 5003: false, 5004: false} {
-						present, err := store.GetBlockTxHashes(height)
+						present, err := store.GetBlockTxHashes(abevm.EvmHeight(height))
 						require.NoError(t, err)
 						require.Equal(t, want, present.IsPresent(), "block %d", height)
 						if height == 5000 && want {

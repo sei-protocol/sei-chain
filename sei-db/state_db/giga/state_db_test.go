@@ -3,6 +3,7 @@ package giga
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -162,14 +163,13 @@ func TestCommitStateChangesRefusesASkippedHeight(t *testing.T) {
 	require.Equal(t, int64(1), liveStateDB.Version(), "a refused block must not advance the live state DB")
 }
 
-// The WAL numbers blocks with a uint64. An unguarded negative height converts to a block far in the
-// future, which the WAL accepts and which strands every real block behind it.
-func TestCommitStateChangesRefusesANegativeBlockNumber(t *testing.T) {
+// A height beyond the live store's signed version range must be refused before writing to the WAL.
+func TestCommitStateChangesRefusesAnOversizedBlockNumber(t *testing.T) {
 	stateDB, wal, liveStateDB := newTestStateDB(t)
 
-	err := stateDB.CommitStateChanges(-1, changeset("key", "value"))
+	err := stateDB.CommitStateChanges(math.MaxUint64, changeset("key", "value"))
 
-	require.ErrorContains(t, err, "block number must not be negative")
+	require.ErrorContains(t, err, "block number exceeds int64")
 	require.Empty(t, wal.writtenBlocks, "a refused block must reach neither the WAL nor the live state DB")
 	require.Equal(t, int64(0), liveStateDB.Version())
 }

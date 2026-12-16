@@ -2,6 +2,7 @@ package receiptdb
 
 import (
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -14,19 +15,20 @@ import (
 type GigaReceiptStore interface {
 	controllertypes.PrunableStore
 	LogReader
+	BlockHeaderReader
 
 	// LatestVersion is the highest block whose receipts are queryable. A write may land after
 	// SetReceipts returns, so a reader follows this rather than the height it last wrote.
 	LatestVersion() int64
 
 	// Head observes the highest block whose receipts are queryable.
-	Head() tmutils.AtomicRecv[int64]
+	Head() tmutils.AtomicRecv[abevm.EvmHeight]
 
 	EarliestVersion() int64
 
 	// GetBlockTxHashes returns a block's transaction hashes in stored order. A stored empty
 	// block returns Some(empty); an unrecorded or pruned block returns None.
-	GetBlockTxHashes(height int64) (tmutils.Option[[]common.Hash], error)
+	GetBlockTxHashes(height abevm.EvmHeight) (tmutils.Option[[]common.Hash], error)
 
 	GetReceipt(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error)
 
@@ -46,11 +48,11 @@ type GigaReceiptStore interface {
 
 	// GetBlockStats returns the aggregate stats recorded when the block's receipts were written.
 	// See ErrNotFound and ErrBlockStatsNotSupported.
-	GetBlockStats(ctx sdk.Context, blockNumber uint64) (receipttypes.BlockStats, error)
+	GetBlockStats(ctx sdk.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error)
 
 	// GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns
 	// Some(empty); an unrecorded or pruned block returns None.
-	GetBlockReceipts(blockNumber uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error)
+	GetBlockReceipts(blockNumber abevm.EvmHeight) (tmutils.Option[[]receipttypes.ReceiptRecord], error)
 
 	Close() error
 }

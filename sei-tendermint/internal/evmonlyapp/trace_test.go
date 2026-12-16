@@ -7,23 +7,22 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
 // traceTestHeader returns the reference the RPC builds for a test block at height, with parentHash
 // the hash of the block before it.
-func traceTestHeader(height int64, parentHash common.Hash) abevm.BlockRef {
-	return abevm.BlockRef{
-		Height:     atypes.RoadHeight(height),
-		UnixNano:   uint64(evmOnlyTestBlockTime(height).Unix()) * uint64(time.Second), //nolint:gosec // G115: test times are positive.
+func traceTestHeader(height int64, parentHash common.Hash) abevm.EvmBlockHeader {
+	return abevm.EvmBlockHeader{
+		Height:     utils.Clamp[abevm.EvmHeight](height),
+		Timestamp:  abevm.EvmTimestamp(uint64(evmOnlyTestBlockTime(height).Unix()) * uint64(time.Second)),
 		ParentHash: parentHash,
-		BaseFee:    big.NewInt(evmOnlyGenesisMinFeePerGas),
-		PrevRandao: evmonly.PrevRandao(evmOnlyTestBlockTime(height)),
+		BaseFee:    *uint256.MustFromBig(big.NewInt(evmOnlyGenesisMinFeePerGas)),
 	}
 }
 
@@ -52,7 +51,7 @@ func TestEVMOnlyApplicationReplaysTheStateBeforeEachTransaction(t *testing.T) {
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2, block...))
 	// The undo log applies blocks behind the commit; until it has, their history is not held.
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
-	header := traceTestHeader(2, first.Hash)
+	header := traceTestHeader(2, finalizedTestHeader(t, app, 1).Hash())
 
 	for _, tc := range []struct {
 		name          string
@@ -81,7 +80,7 @@ func TestEVMOnlyApplicationReplaysTheStateBeforeEachTransaction(t *testing.T) {
 	replayed, err := app.EvmStateBeforeTx(t.Context(), header, block)
 	require.NoError(t, err)
 	defer replayed.Close()
-	committed, err := app.EvmStateAt(t.Context(), 2)
+	committed, err := app.EvmStateAt(t.Context(), utils.Some[abevm.EvmHeight](2))
 	require.NoError(t, err)
 	defer committed.Close()
 	for _, address := range []common.Address{sender, recipient, evmonly.FeeCollectorAddress} {
@@ -95,8 +94,8 @@ func TestEVMOnlyApplicationRebuildsABlockContext(t *testing.T) {
 	app := newUndoLogEVMOnlyTestApp(t)
 	first := evmOnlyTestBlock(app, 1, oneEVMOnlyTestTx(t))
 	finalizeEVMOnlyTestBlock(t, app, first)
-	header := traceTestHeader(2, first.Hash)
-	parent, err := app.EvmStateAt(t.Context(), 1)
+	header := traceTestHeader(2, finalizedTestHeader(t, app, 1).Hash())
+	parent, err := app.EvmStateAt(t.Context(), utils.Some[abevm.EvmHeight](1))
 	require.NoError(t, err)
 	defer parent.Close()
 
@@ -104,13 +103,13 @@ func TestEVMOnlyApplicationRebuildsABlockContext(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), got.BlockNumber.Uint64())
-	require.Equal(t, header.UnixNano/uint64(time.Second), got.Time)
-	require.Equal(t, header.UnixNano, got.SeiTimeNano)
+	require.Equal(t, header.Timestamp.UnixNano()/uint64(time.Second), got.Time)
+	require.Equal(t, header.Timestamp.UnixNano(), got.SeiTimeNano)
 	require.Equal(t, uint64(30_000_000), got.GasLimit)
 	require.Equal(t, evmonly.FeeCollectorAddress, got.Coinbase)
-	require.Equal(t, header.BaseFee, got.BaseFee)
-	require.Equal(t, header.PrevRandao, *got.Random)
-	require.Equal(t, first.Hash, got.GetHash(1))
+	require.Equal(t, header.BaseFee.ToBig(), got.BaseFee)
+	require.Equal(t, header.PrevRandao(), *got.Random)
+	require.Equal(t, finalizedTestHeader(t, app, 1).Hash(), got.GetHash(1))
 	require.Equal(t, common.Hash{}, got.GetHash(0))
 }
 
@@ -121,7 +120,7 @@ func TestEVMOnlyApplicationRefusesStateItDoesNotHold(t *testing.T) {
 		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1, oneEVMOnlyTestTx(t)))
 		app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
 
-		_, err := app.EvmStateAt(t.Context(), 9)
+		_, err := app.EvmStateAt(t.Context(), utils.Some[abevm.EvmHeight](9))
 		require.Error(t, err)
 		_, err = app.EvmStateBeforeTx(t.Context(), traceTestHeader(0, common.Hash{}), nil)
 		require.ErrorIs(t, err, errTraceGenesis)
@@ -133,19 +132,19 @@ func TestEVMOnlyApplicationRefusesStateItDoesNotHold(t *testing.T) {
 		finalizeEVMOnlyTestBlock(t, app, first)
 		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
 
-		state, err := app.EvmStateAt(t.Context(), 2)
+		state, err := app.EvmStateAt(t.Context(), utils.Some[abevm.EvmHeight](2))
 		require.NoError(t, err)
 		state.Close()
 		require.NotNil(t, state)
 		// Without a state store there is no state after block 1 to replay block 2 from.
-		_, err = app.EvmStateBeforeTx(t.Context(), traceTestHeader(2, first.Hash), nil)
+		_, err = app.EvmStateBeforeTx(t.Context(), traceTestHeader(2, finalizedTestHeader(t, app, 1).Hash()), nil)
 		require.Error(t, err)
 
 		// Once block 3 commits, the state after block 2 is no longer held, and the latest one is.
 		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
-		_, err = app.EvmStateAt(t.Context(), 2)
+		_, err = app.EvmStateAt(t.Context(), utils.Some[abevm.EvmHeight](2))
 		require.Error(t, err)
-		latest, err := app.EvmStateAt(t.Context(), rpc.LatestBlockNumber.Int64())
+		latest, err := app.EvmStateAt(t.Context(), utils.None[abevm.EvmHeight]())
 		require.NoError(t, err)
 		latest.Close()
 		require.NotNil(t, latest)

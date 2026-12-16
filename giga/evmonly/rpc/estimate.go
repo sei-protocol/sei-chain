@@ -100,7 +100,7 @@ func (api *estimateAPI) estimateAfterCalls(
 
 // estimate searches msg's gas up to gasCap with overrides and then calls applied, against the
 // latest committed state, or else against the state after the block at height.
-func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, height int64, latest bool, overrides abevm.CallOverrides) (uint64, []byte, error) {
+func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, height abevm.EvmHeight, latest bool, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	if latest {
 		if len(calls) == 0 {
 			return api.backend.EvmEstimateGas(ctx, msg, gasCap, overrides)

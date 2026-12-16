@@ -128,7 +128,7 @@ func TestEarlySpeculationMatchesSynchronousExecution(t *testing.T) {
 	prepared := make([]PreparedBlock, 0, 4)
 	for number := uint64(1); number <= 4; number++ {
 		blockCtx := blockContext(scenario.chainID)
-		blockCtx.Number = number
+		blockCtx.Number = abevm.EvmHeight(number)
 		req := BlockRequest{Context: blockCtx, Txs: scenario.block(t, number)}
 		block, err := earlyExecutor.PrepareBlock(req)
 		require.NoError(t, err)
@@ -438,7 +438,7 @@ func TestEarlySpeculationRerunsABlockHashReadOfAnUnstartedBlock(t *testing.T) {
 
 	request := func(number uint64, txs []abevm.RawTx) BlockRequest {
 		ctx := blockContext(chainID)
-		ctx.Number = number
+		ctx.Number = abevm.EvmHeight(number)
 		if number > 1 {
 			ctx.ParentHash = historyTestHash(number - 1)
 		}

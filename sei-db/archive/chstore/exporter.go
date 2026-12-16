@@ -158,7 +158,7 @@ func startExporter(ctx context.Context, cfg clickhouse.Config, chainID, first ui
 func (e *Exporter) ArchiveBlock(_ context.Context, block *archive.ExecutedBlock) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	number := block.Number
+	number := uint64(block.Number)
 	if e.closed {
 		return fmt.Errorf("archive exporter is closed; block %d not archived", number)
 	}

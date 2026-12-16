@@ -2,6 +2,7 @@ package evmonly
 
 import (
 	"encoding/binary"
+	"math"
 	"math/big"
 	"testing"
 
@@ -134,7 +135,7 @@ func TestMemoryStoreRejectsInvalidCommits(t *testing.T) {
 	store := NewMemoryStore(NewMemoryState())
 	require.NoError(t, store.CommitStateChanges(1, &StateChangeSet{}))
 	require.ErrorContains(t, store.CommitStateChanges(1, &StateChangeSet{}), "not after current height")
-	require.ErrorContains(t, store.CommitStateChanges(-1, &StateChangeSet{}), "non-negative")
+	require.ErrorContains(t, store.CommitStateChanges(math.MaxUint64, &StateChangeSet{}), "exceeds int64")
 	require.ErrorContains(t, store.CommitStateChanges(2, &StateChangeSet{
 		Misc: []gigatypes.MiscChange{{Module: "bank", Key: []byte("key"), Value: []byte("value")}},
 	}), "cannot hold the 1 non-EVM writes")
@@ -200,7 +201,7 @@ func TestExecutorCommitsConsecutiveBlocksThroughMemoryStore(t *testing.T) {
 
 	for nonce := uint64(0); nonce < 2; nonce++ {
 		ctx := blockContext(chainID)
-		ctx.Number = nonce + 1
+		ctx.Number = abevm.EvmHeight(nonce + 1)
 		rawTx := signLegacyTx(t, key, chainID, nonce, &recipient, big.NewInt(1), nil)
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 			Context: ctx,

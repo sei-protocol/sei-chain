@@ -26,6 +26,7 @@ import (
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -285,9 +286,9 @@ func TestGetTransactionByHash(t *testing.T) {
 			require.NotNil(t, req.Height)
 			require.Equal(t, coretypes.Int64(9), *req.Height)
 			return &abevm.EvmBlock{
-				Hash: blockHash,
-				Time: blockTime,
-				Txs:  []abevm.RawTx{abevm.RawTx("some other transaction"), raw},
+				EvmBlockHeader: abevm.EvmBlockHeader{Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(blockTime))},
+				Hash:           blockHash,
+				Txs:            []abevm.RawTx{abevm.RawTx("some other transaction"), raw},
 			}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },
@@ -350,9 +351,9 @@ func TestGetTransactionByHashPatchesFromWhenSenderDoesNotRecover(t *testing.T) {
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			return &abevm.EvmBlock{
-				Hash: common.HexToHash("0xabcd"),
-				Time: time.Unix(1_700_000_000, 0),
-				Txs:  []abevm.RawTx{raw},
+				EvmBlockHeader: abevm.EvmBlockHeader{Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))},
+				Hash:           common.HexToHash("0xabcd"),
+				Txs:            []abevm.RawTx{raw},
 			}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },
@@ -435,11 +436,11 @@ func (h *testHistory) TransactionByHash(_ context.Context, hash common.Hash) (*a
 }
 
 // AccountAt, StorageAt and Code hold no state: state reads do not go through this API.
-func (h *testHistory) AccountAt(context.Context, common.Address, uint64) (gigatypes.Account, uint64, error) {
+func (h *testHistory) AccountAt(context.Context, common.Address, abevm.EvmHeight) (gigatypes.Account, abevm.EvmHeight, error) {
 	return gigatypes.Account{}, 0, archive.ErrNotFound
 }
 
-func (h *testHistory) StorageAt(context.Context, common.Address, common.Hash, uint64) (common.Hash, uint64, error) {
+func (h *testHistory) StorageAt(context.Context, common.Address, common.Hash, abevm.EvmHeight) (common.Hash, abevm.EvmHeight, error) {
 	return common.Hash{}, 0, archive.ErrNotFound
 }
 
@@ -696,9 +697,9 @@ func TestGetTransactionByHashEndToEnd(t *testing.T) {
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			return &abevm.EvmBlock{
-				Hash: blockHash,
-				Time: time.Unix(1_700_000_000, 0),
-				Txs:  []abevm.RawTx{raw},
+				EvmBlockHeader: abevm.EvmBlockHeader{Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0)))},
+				Hash:           blockHash,
+				Txs:            []abevm.RawTx{raw},
 			}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },
@@ -876,8 +877,8 @@ func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T
 			backend: &testBackend{
 				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 					return &abevm.EvmBlock{
-						Height: 4,
-						Txs:    []abevm.RawTx{abevm.RawTx("not-an-rlp-tx"), abevm.RawTx("x"), abevm.RawTx("y"), abevm.RawTx("z")},
+						EvmBlockHeader: abevm.EvmBlockHeader{Height: 4},
+						Txs:            []abevm.RawTx{abevm.RawTx("not-an-rlp-tx"), abevm.RawTx("x"), abevm.RawTx("y"), abevm.RawTx("z")},
 					}, nil
 				},
 				store: store,
@@ -891,39 +892,6 @@ func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T
 		require.Nil(t, got)
 		require.ErrorContains(t, err, "decode transaction at block 4 index 3")
 	})
-}
-
-func TestGetTransactionByHashSurfacesBackendErrors(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
-	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash: tx.Hash(),
-		Receipt: &evmtypes.Receipt{
-			TxHashHex:        tx.Hash().Hex(),
-			BlockNumber:      4,
-			TransactionIndex: 0,
-		},
-	}}))
-
-	t.Run("negative block time", func(t *testing.T) {
-		api := &txAPI{
-			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-					return &abevm.EvmBlock{Time: time.Unix(-1, 0), Txs: []abevm.RawTx{raw}}, nil
-				},
-				chainConfig: func() *params.ChainConfig { return testChainConfig(big.NewInt(713700)) },
-				store:       store,
-			},
-		}
-
-		// Test: block timestamp cannot be a uint64.
-		got, err := api.GetTransactionByHash(t.Context(), tx.Hash())
-
-		// Verify: negative time is rejected.
-		require.Nil(t, got)
-		require.ErrorContains(t, err, "time is negative")
-	})
-
 }
 
 func TestGetTransactionReceiptIncludesContractAddressAndSkipsNilLogs(t *testing.T) {
@@ -1048,7 +1016,10 @@ func TestGetRawTransactionByHash(t *testing.T) {
 				if *req.Height == 7 {
 					return nil, nil
 				}
-				return &abevm.EvmBlock{Height: 4, Txs: txs}, nil
+				return &abevm.EvmBlock{
+					EvmBlockHeader: abevm.EvmBlockHeader{Height: 4},
+					Txs:            txs,
+				}, nil
 			},
 			store: store,
 		},
@@ -1152,7 +1123,10 @@ func TestHandlerEncodesRawTransactions(t *testing.T) {
 	}))
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-			return &abevm.EvmBlock{Height: 4, Txs: []abevm.RawTx{raw}}, nil
+			return &abevm.EvmBlock{
+				EvmBlockHeader: abevm.EvmBlockHeader{Height: 4},
+				Txs:            []abevm.RawTx{raw},
+			}, nil
 		},
 	}
 	handler, err := newHandler(withStore(backend, store), noRPCLimits)

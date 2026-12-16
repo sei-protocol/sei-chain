@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -87,7 +89,7 @@ func executeBlocks(t *testing.T, manager *bootstrap.GigaStorageManager, ctx sdk.
 	t.Helper()
 	for block := from; block <= through; block++ {
 		height := int64(block) //nolint:gosec // small test heights
-		require.NoError(t, manager.StateDB().CommitStateChanges(height, nonceChange(block)))
+		require.NoError(t, manager.StateDB().CommitStateChanges(abevm.EvmHeight(height), nonceChange(block)))
 		require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), block, nil))
 		require.NoError(t, manager.ReceiptDB().SetReceipts(ctx.WithBlockHeight(height),
 			[]receipttypes.ReceiptRecord{litReceipt(block, 0, startupAddr, startupTopic)}))
@@ -108,7 +110,7 @@ func requireEveryReceiptOnce(t *testing.T, store receiptdb.GigaReceiptStore, ctx
 		got, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoErrorf(t, err, "block %d", block)
 		require.Equal(t, block, got.BlockNumber)
-		_, err = store.GetBlockStats(ctx, block)
+		_, err = store.GetBlockStats(ctx, abevm.EvmHeight(block))
 		require.NoErrorf(t, err, "block %d's stats", block)
 	}
 
@@ -122,7 +124,7 @@ func requireEveryReceiptOnce(t *testing.T, store receiptdb.GigaReceiptStore, ctx
 	require.Equal(t, want, logBlocks)
 
 	for block := uint64(1); block <= through; block++ {
-		found, err := store.GetBlockReceipts(block)
+		found, err := store.GetBlockReceipts(abevm.EvmHeight(block))
 		require.NoErrorf(t, err, "block %d", block)
 		records, ok := found.Get()
 		require.Truef(t, ok, "block %d must be stored", block)

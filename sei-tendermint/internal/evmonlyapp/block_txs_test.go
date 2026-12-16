@@ -48,7 +48,7 @@ func TestEvmBlockTxHashes(t *testing.T) {
 	store := app.(*evmOnlyApplication).storage.ReceiptDB()
 	require.NoError(t, store.Flush())
 	proxy := abevm.NewProxy(app)
-	require.Equal(t, int64(3), proxy.EvmBlockNumber().Load())
+	require.Equal(t, abevm.EvmHeight(3), proxy.EvmBlockNumber().Load())
 	hashes, err := proxy.EvmBlockTxHashes(1)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{crypto.Keccak256Hash(first)}, hashes.OrPanic("executed block"))
@@ -224,16 +224,26 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 				AppHashBuilder: storage.AppHashBuilder(), PersistentStateDir: t.TempDir(),
 			}, atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, signer)
 			require.NoError(t, err)
-			found, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
+			env := &rpccore.GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc, Receipts: storage.ReceiptDB()}
+			height := abevm.EvmHeight(header.Height())
+			found, err := env.BlockByNumber(t.Context(), utils.Some(height), true)
 			require.NoError(t, err)
 			byNumber := found.OrPanic("finalized block")
 			require.Equal(t, []abevm.RawTx{first, second}, byNumber.Txs)
-			require.Equal(t, common.Hash(header.Hash()), byNumber.Hash)
-			byHash, err := router.Common().BlockByHash(t.Context(), byNumber.Hash)
+			require.Equal(t, height, byNumber.Height)
+			require.Equal(t, byNumber.EvmBlockHeader.Hash(), byNumber.Hash)
+			require.Equal(t, response.GasUsed, byNumber.GasUsed)
+			legacy, err := env.BlockByHash(t.Context(), common.Hash(header.Hash()), false)
+			require.NoError(t, err)
+			require.False(t, legacy.IsPresent())
+			headerOnly, err := env.BlockByNumber(t.Context(), utils.Some(height), false)
+			require.NoError(t, err)
+			require.Empty(t, headerOnly.OrPanic("header-only block").Txs)
+			byHash, err := env.BlockByHash(t.Context(), byNumber.Hash, true)
 			require.NoError(t, err)
 			require.Equal(t, byNumber, byHash.OrPanic("executed block"))
 			requireRPCBlockGasMatchesListedReceipts(t,
-				&rpccore.GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc, Receipts: storage.ReceiptDB()},
+				env,
 				response.GasUsed,
 				[]common.Hash{abevm.RawTx(first).Hash(), abevm.RawTx(second).Hash()},
 				[]common.Hash{abevm.RawTx(afterGap).Hash(), rejectedTx.Hash()})
@@ -242,8 +252,11 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, app.AwaitCommits())
 			require.NoError(t, storage.ReceiptDB().Flush())
 			require.NoError(t, storage.ReceiptDB().PruneHistory(2))
-			pruned, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
+			pruned, err := env.BlockByNumber(t.Context(), utils.Some(height), true)
 			require.ErrorIs(t, err, abevm.ErrPruned)
+			require.False(t, pruned.IsPresent())
+			pruned, err = env.BlockByHash(t.Context(), byNumber.Hash, false)
+			require.NoError(t, err)
 			require.False(t, pruned.IsPresent())
 		})
 	}

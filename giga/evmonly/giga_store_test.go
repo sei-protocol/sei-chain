@@ -27,8 +27,8 @@ type recordingGigaStore struct {
 	commits     []*gigatypes.StateChangeSet
 }
 
-func (s *recordingGigaStore) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
-	s.commitBlock = append(s.commitBlock, blockNum)
+func (s *recordingGigaStore) CommitStateChanges(blockNum abevm.EvmHeight, changes *gigatypes.StateChangeSet) error {
+	s.commitBlock = append(s.commitBlock, int64(blockNum))
 	s.commits = append(s.commits, changes)
 	return s.commitErr
 }
@@ -42,7 +42,7 @@ func (s *recordingGigaStore) RegisterHashListener(gigatypes.HashListener) (lthas
 	return lthash.BlockHash{}, nil
 }
 
-func (s *recordingGigaStore) OpenViewAt(int64) (gigatypes.StateView, bool) {
+func (s *recordingGigaStore) OpenViewAt(abevm.EvmHeight) (gigatypes.StateView, bool) {
 	return nil, false
 }
 
@@ -467,7 +467,7 @@ func TestExecutorGigaStoreFailuresDoNotCommitPartialState(t *testing.T) {
 		store := &recordingGigaStore{snapshot: snapshot}
 		executor := NewExecutor(Config{}, withTestStores(store, NewMemoryReceiptStore()))
 		blockCtx := blockContext(big.NewInt(testChainID))
-		blockCtx.Number = uint64(utils.Max[int64]()) + 1
+		blockCtx.Number = abevm.EvmHeight(uint64(utils.Max[int64]()) + 1)
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: blockCtx})
 

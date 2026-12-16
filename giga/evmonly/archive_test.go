@@ -34,7 +34,7 @@ func TestArchiveBlock(t *testing.T) {
 	finalized, err := finalizeBlock(block, result)
 	require.NoError(t, err)
 	got := archiveBlock(finalized)
-	require.Equal(t, uint64(7), got.Number)
+	require.Equal(t, block.Context.Number, got.Number)
 	require.Equal(t, common.Hash{0xb7}, got.Hash)
 	require.Equal(t, common.Hash{0xb6}, got.ParentHash)
 	require.Equal(t, uint64(70_000_000_500), got.UnixNano)
@@ -60,7 +60,7 @@ type recordingArchive struct {
 }
 
 func (a *recordingArchive) ArchiveBlock(_ context.Context, block *archive.ExecutedBlock) error {
-	a.blocks = append(a.blocks, block.Number)
+	a.blocks = append(a.blocks, uint64(block.Number))
 	return nil
 }
 
