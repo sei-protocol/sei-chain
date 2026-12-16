@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -43,22 +42,17 @@ type Config struct {
 // Executor executes durable blocks on the app, one at a time in road order.
 type Executor struct {
 	cfg      *Config
-	executed utils.AtomicSend[atypes.ExecutedBlocks]
+	executed utils.AtomicSend[executedBlocks]
 }
 
 // New returns an Executor for cfg.
 func New(cfg *Config) *Executor {
 	return &Executor{
 		cfg: cfg,
-		executed: utils.NewAtomicSend(atypes.NewExecutedBlocks(atypes.ExecutedBlock{
-			Height: utils.Clamp[atypes.RoadHeight](cfg.App.LastBlockHeight()),
+		executed: utils.NewAtomicSend(newExecutedBlocks(executedBlock{
+			height: utils.Clamp[atypes.RoadHeight](cfg.App.LastBlockHeight()),
 		})),
 	}
-}
-
-// ExecutedBlocks publishes the most recently committed blocks.
-func (e *Executor) ExecutedBlocks() utils.AtomicRecv[atypes.ExecutedBlocks] {
-	return e.executed.Subscribe()
 }
 
 // Run initializes the app, then executes the durable blocks after its tip in
@@ -160,12 +154,6 @@ func (e *Executor) initApp(ctx context.Context) (atypes.RoadHeight, error) {
 	return last + 1, nil
 }
 
-// executedBlock is a block the app finalized, with the timestamp the block carries.
-type executedBlock struct {
-	atypes.ExecutedBlock
-	timestamp time.Time
-}
-
 // executeBlock finalizes b and returns its execution result. FinalizeBlock may
 // still be running for earlier blocks; the app finalizes them in road order.
 func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (executedBlock, error) {
@@ -192,18 +180,15 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (execu
 	if err != nil {
 		return executedBlock{}, fmt.Errorf("app.FinalizeBlock(): %w", err)
 	}
-	return executedBlock{
-		ExecutedBlock: atypes.ExecutedBlock{Height: header.Height(), GasUsed: resp.GasUsed},
-		timestamp:     header.Timestamp(),
-	}, nil
+	return executedBlock{height: header.Height(), gasUsed: resp.GasUsed, timestamp: header.Timestamp()}, nil
 }
 
 // publishExecuted records b in the executed-block window, the gas metric and the head block
 // timestamp metric. Blocks must be published in road order.
 func (e *Executor) publishExecuted(b executedBlock) {
 	gigametrics.SetStoragePhase(gigametrics.StoragePhaseBookkeeping)
-	metrics.GasUsed.Add(utils.Clamp[int64](b.GasUsed))
+	metrics.GasUsed.Add(utils.Clamp[int64](b.gasUsed))
 	metrics.HeadBlockTimestamp.Set(b.timestamp.Unix())
-	e.executed.Store(e.executed.Load().Push(b.ExecutedBlock))
+	e.executed.Store(e.executed.Load().push(b))
 	gigametrics.EndStoragePhase()
 }

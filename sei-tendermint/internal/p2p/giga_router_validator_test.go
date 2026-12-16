@@ -24,7 +24,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
@@ -68,7 +67,6 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 	err := scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		var apps []*testApp
 		var gigas []*gigaValidatorRouter
-		var executors []*execution.Executor
 		var allTxs [][]byte
 		for i, cfg := range cfgs {
 			nodeInfo := makeInfo(cfg.nodeKey)
@@ -138,7 +136,6 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			s.SpawnBgNamed(fmt.Sprintf("execution[%v]", i), func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
 			apps = append(apps, app)
 			gigas = append(gigas, gr)
-			executors = append(executors, executor)
 			var txs [][]byte
 			for range maxTxsPerBlock * blocksPerLane {
 				signed := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{Gas: 1, Data: utils.GenBytes(rng, 100)}), ethtypes.LatestSignerForChainID(big.NewInt(1)), utils.OrPanic1(crypto.ToECDSA(utils.GenBytes(rng, 32)))))
@@ -182,13 +179,6 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			committed := apps[i].LastBlockHeight()
 			if committed <= 0 {
 				return fmt.Errorf("app[%v].LastBlockHeight(): got %v, want positive", i, committed)
-			}
-			// Covers Executor.ExecutedBlocks — the watch behind
-			// eth_subscribe("newHeads"). It must reach the committed height.
-			if _, err := executors[i].ExecutedBlocks().Wait(ctx, func(w atypes.ExecutedBlocks) bool {
-				return int64(w.Latest().Height) >= committed
-			}); err != nil {
-				return fmt.Errorf("executor[%v].ExecutedBlocks().Wait(): %w", i, err)
 			}
 		}
 		return nil
