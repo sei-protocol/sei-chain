@@ -652,7 +652,7 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 				if err := state.PushAppHash(ctx, qc.Height(), hash); err != nil {
 					return err
 				}
-				if err := state.PushAppQC(ctx, data.TestAppQC(keys, types.NewAppProposal(qc.QC().View(), hash))); err != nil {
+				if err := state.PushAppQC(ctx, data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.QC().View(), hash))); err != nil {
 					return err
 				}
 			}

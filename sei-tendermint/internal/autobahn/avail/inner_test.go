@@ -36,7 +36,7 @@ func newTestDataStateAtRoad(t *testing.T, rng utils.Rng, registry *epoch.TestReg
 	store := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.NoError(t, store.WriteBlock(t.Context(), types.NewRoadBlock(full, blocks)))
-	app := types.NewAppProposal(qc.View(), types.GenAppHash(rng))
+	app := types.NewAppProposal(types.TestChainID, qc.View(), types.GenAppHash(rng))
 	require.NoError(t, store.WriteAppProposal(app))
 	require.NoError(t, store.WriteAppQC(t.Context(), data.TestAppQC(keys, app)))
 	require.NoError(t, store.Flush())
@@ -44,7 +44,7 @@ func newTestDataStateAtRoad(t *testing.T, rng utils.Rng, registry *epoch.TestReg
 }
 
 func testSignedBlock(key types.SecretKey, lane types.LaneID, n types.LaneHeight, parent types.LaneBlockHeaderHash, rng utils.Rng) *types.Signed[*types.LaneProposal] {
-	block := types.NewLaneBlock(lane, n, parent, types.GenPayload(rng))
+	block := types.NewLaneBlock(types.TestChainID, lane, n, parent, types.GenPayload(rng))
 	return key.Sign(types.NewLaneProposal(block))
 }
 
@@ -299,7 +299,7 @@ func TestPruneAdvancesAppliedEpoch(t *testing.T) {
 	qc := types.BuildCommitQC(ep2, keys, utils.Some(prev), nil)
 	i.setAnchor(data.Anchor{First: utils.Some(data.AnchorFirst{
 		CommitQC: qc,
-		AppQC:    data.TestAppQC(keys, types.NewAppProposal(qc.View(), types.AppHash{})),
+		AppQC:    data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.View(), types.AppHash{})),
 	}), Epochs: data.TestAnchor(ep2).Epochs})
 	require.Equal(t, types.EpochIndex(2), i.applied().EpochIndex())
 	ae := i.anchor.Epochs[0]
@@ -362,7 +362,7 @@ func TestRestoreInnerInitializesAnchor(t *testing.T) {
 			ep := registry.MustEpoch(idx)
 			qc := types.BuildCommitQC(ep, keys, utils.None[*types.CommitQC](), nil)
 			timestamp := time.Unix(42, 0)
-			i := utils.OrPanic1(newInner(data.Anchor{First: utils.Some(data.AnchorFirst{CommitQC: qc, AppQC: data.TestAppQC(keys, types.NewAppProposal(qc.View(), nil))}), Epochs: data.TestAnchor(ep).Epochs}, timestamp, &loadedState{}))
+			i := utils.OrPanic1(newInner(data.Anchor{First: utils.Some(data.AnchorFirst{CommitQC: qc, AppQC: data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.View(), nil))}), Epochs: data.TestAnchor(ep).Epochs}, timestamp, &loadedState{}))
 			require.Equal(t, qc.Height()+1, i.roads.first)
 			require.Equal(t, qc.Height()+1, i.roads.next)
 			require.Equal(t, ep, i.anchor.Epochs[0])

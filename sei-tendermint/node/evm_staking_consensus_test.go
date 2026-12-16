@@ -276,7 +276,7 @@ func committeeWeights(e *atypes.Epoch) map[atypes.PublicKey]uint64 {
 
 // withWeights returns e with a committee of weights in place of its own.
 func withWeights(e *atypes.Epoch, weights map[atypes.PublicKey]uint64) (*atypes.Epoch, error) {
-	committee, err := atypes.NewCommittee(weights)
+	committee, err := atypes.NewCommittee(e.Committee().ChainID(), weights)
 	if err != nil {
 		return nil, err
 	}

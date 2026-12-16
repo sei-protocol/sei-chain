@@ -212,7 +212,7 @@ func writeBlock(t *testing.T, blocks *blockstore.Store, height atypes.RoadHeight
 	t.Helper()
 	rng := utils.TestRng()
 	payload := utils.OrPanic1((atypes.PayloadBuilder{CreatedAt: time.Unix(1, 0), Txs: txs}).Build())
-	lane := atypes.NewLaneBlock(atypes.GenLaneID(rng), 0, atypes.LaneBlockHeaderHash{}, payload)
+	lane := atypes.NewLaneBlock(atypes.TestChainID, atypes.GenLaneID(rng), 0, atypes.LaneBlockHeaderHash{}, payload)
 	qc := atypes.NewFullCommitQC(atypes.GenFullCommitQCAt(rng, height, 1).QC(), []*atypes.LaneBlockHeader{lane.Header()})
 	block := atypes.NewRoadBlock(qc, []*atypes.LaneBlock{lane})
 	require.NoError(t, blocks.WriteBlock(t.Context(), block))
@@ -246,7 +246,7 @@ func writeLinkedBlocks(t *testing.T, blocks *blockstore.Store, n int) {
 	prev := utils.None[*atypes.CommitQC]()
 	for i := range n {
 		lane := committee.Lanes().At(i)
-		laneBlock := atypes.NewLaneBlock(lane, atypes.LaneRangeOpt(prev, lane).Next(), atypes.LaneBlockHeaderHash{}, &atypes.Payload{})
+		laneBlock := atypes.NewLaneBlock(committee.ChainID(), lane, atypes.LaneRangeOpt(prev, lane).Next(), atypes.LaneBlockHeaderHash{}, &atypes.Payload{})
 		vote := atypes.NewLaneVote(ep.EpochIndex(), laneBlock.Header())
 		votes := make([]*atypes.Signed[*atypes.LaneVote], len(keys))
 		for j, key := range keys {

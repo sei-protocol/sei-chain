@@ -27,7 +27,7 @@ func testRegistry(t *testing.T, weights map[types.PublicKey]uint64, length types
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = length
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	registry, err := types.GenesisRegistry(weights, testFirstRoad, epochParams)
+	registry, err := types.GenesisRegistry(types.TestChainID, weights, testFirstRoad, epochParams)
 	require.NoError(t, err)
 	return newTestRegistry(registry)
 }
@@ -39,7 +39,7 @@ func TestGenesisRegistryHoldsEpochsZeroAndOne(t *testing.T) {
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = 10
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	registry, err := types.GenesisRegistry(weights, testFirstRoad, epochParams)
+	registry, err := types.GenesisRegistry(types.TestChainID, weights, testFirstRoad, epochParams)
 	require.NoError(t, err)
 	epochs := registry.Epochs()
 	require.Len(t, epochs, 2)
@@ -50,7 +50,7 @@ func TestGenesisRegistryHoldsEpochsZeroAndOne(t *testing.T) {
 }
 
 func TestGenesisRegistryRejects(t *testing.T) {
-	_, err := types.GenesisRegistry(map[types.PublicKey]uint64{}, testFirstRoad, types.DefaultEpochParams())
+	_, err := types.GenesisRegistry(types.TestChainID, map[types.PublicKey]uint64{}, testFirstRoad, types.DefaultEpochParams())
 	require.Error(t, err)
 }
 
@@ -61,7 +61,7 @@ func TestAdvanceOnlyDerivesAtTheRoadBeforeTheBoundary(t *testing.T) {
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = 10
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	registry := utils.OrPanic1(types.GenesisRegistry(weights, testFirstRoad, epochParams))
+	registry := utils.OrPanic1(types.GenesisRegistry(types.TestChainID, weights, testFirstRoad, epochParams))
 	// Epoch 2 is derived at LastRoad(0) = 10, the road before epoch 1's boundary.
 	for road := types.RoadHeight(1); road < 10; road++ {
 		next, err := registry.Advance(road, weights, epochParams)
@@ -102,7 +102,7 @@ func TestAdvanceRejects(t *testing.T) {
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = 10
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	registry := utils.OrPanic1(types.GenesisRegistry(weights, testFirstRoad, epochParams))
+	registry := utils.OrPanic1(types.GenesisRegistry(types.TestChainID, weights, testFirstRoad, epochParams))
 	_, err := registry.Advance(11, weights, epochParams)
 	require.Error(t, err)
 	_, err = registry.Advance(10, map[types.PublicKey]uint64{}, epochParams)
@@ -111,7 +111,7 @@ func TestAdvanceRejects(t *testing.T) {
 
 func TestDecodeRejectsInvalidRows(t *testing.T) {
 	rng := utils.TestRng()
-	committee := utils.OrPanic1(types.NewCommittee(testWeights(rng, 3)))
+	committee := utils.OrPanic1(types.NewCommittee(types.TestChainID, testWeights(rng, 3)))
 	paramsBuilder := types.DefaultEpochParams().ToBuilder()
 	paramsBuilder.EpochLength = 10
 	params := utils.OrPanic1(paramsBuilder.Build())
@@ -132,6 +132,6 @@ func TestDecodeRejectsInvalidRows(t *testing.T) {
 	reject("missing index field", malformed)
 	_, err := Decode([]byte{0xff})
 	require.Error(t, err)
-	extra := utils.OrPanic1(types.NewCommittee(testWeights(rng, 1)))
+	extra := utils.OrPanic1(types.NewCommittee(types.TestChainID, testWeights(rng, 1)))
 	reject("committee does not follow", record(2, 20), types.EpochConv.Encode(types.NewEpoch(3, 30, extra, params)))
 }

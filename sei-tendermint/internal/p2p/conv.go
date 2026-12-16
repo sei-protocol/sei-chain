@@ -19,6 +19,7 @@ type handshakeMsg struct {
 }
 
 type gigaHandshake struct {
+	ChainID           atypes.ChainID
 	Validator         utils.Option[validatorHandshake]
 	ExpectedNodeKey   utils.Option[atypes.NodePublicKey]
 	ExpectedValidator utils.Option[atypes.PublicKey]
@@ -27,12 +28,16 @@ type gigaHandshake struct {
 var gigaHandshakeConv = protoutils.Conv[gigaHandshake, *pb.GigaHandshakeV2]{
 	Encode: func(m gigaHandshake) *pb.GigaHandshakeV2 {
 		return &pb.GigaHandshakeV2{
+			ChainId:           new(uint64(m.ChainID)),
 			Validator:         validatorHandshakeConv.EncodeOpt(m.Validator),
 			ExpectedNodeKey:   atypes.NodePublicKeyConv.EncodeOpt(m.ExpectedNodeKey),
 			ExpectedValidator: atypes.PublicKeyConv.EncodeOpt(m.ExpectedValidator),
 		}
 	},
 	Decode: func(p *pb.GigaHandshakeV2) (gigaHandshake, error) {
+		if p.ChainId == nil {
+			return gigaHandshake{}, fmt.Errorf("chain_id: missing")
+		}
 		validator, err := validatorHandshakeConv.DecodeOpt(p.Validator)
 		if err != nil {
 			return gigaHandshake{}, fmt.Errorf("validator: %w", err)
@@ -45,7 +50,12 @@ var gigaHandshakeConv = protoutils.Conv[gigaHandshake, *pb.GigaHandshakeV2]{
 		if err != nil {
 			return gigaHandshake{}, fmt.Errorf("expected_validator: %w", err)
 		}
-		return gigaHandshake{Validator: validator, ExpectedNodeKey: expectedNodeKey, ExpectedValidator: expectedValidator}, nil
+		return gigaHandshake{
+			ChainID:           atypes.ChainID(*p.ChainId),
+			Validator:         validator,
+			ExpectedNodeKey:   expectedNodeKey,
+			ExpectedValidator: expectedValidator,
+		}, nil
 	},
 }
 
