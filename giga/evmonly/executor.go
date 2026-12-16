@@ -303,9 +303,18 @@ func (e *Executor) orderTxs(ctx context.Context, req PreparedBlock, source State
 	if req.TxsOrdered || len(req.Txs) == 0 {
 		return OrderedBlock{Context: req.Context, Txs: req.Txs}, nil
 	}
-	if e.occPool == nil || e.closed.Load() || len(req.Txs) < occParallelNoncePrefetchThreshold {
-		return req.orderTxs(source), nil
+	order := abevm.CanonicalOrder{
+		BaseFee:  req.Context.BaseFee,
+		GetNonce: source.GetNonce,
+		Txs:      req.Txs,
+		OnPhase: utils.Some(func(phase abevm.OrderPhase) {
+			e.blockPhases.SetPhase(string(phase))
+		}),
 	}
+	if e.occPool == nil || e.closed.Load() || len(req.Txs) < occParallelNoncePrefetchThreshold {
+		return OrderedBlock{Context: req.Context, Txs: order.Run()}, nil
+	}
+	e.blockPhases.SetPhase(phaseOrderSenders)
 	senderIdx := make(map[common.Address]int, len(req.Txs))
 	senders := make([]common.Address, 0, len(req.Txs))
 	for _, tx := range req.Txs {
@@ -316,23 +325,20 @@ func (e *Executor) orderTxs(ctx context.Context, req PreparedBlock, source State
 		}
 	}
 	if len(senders) < occParallelNoncePrefetchThreshold {
-		return req.orderTxs(source), nil
+		return OrderedBlock{Context: req.Context, Txs: order.Run()}, nil
 	}
+	e.blockPhases.SetPhase(phaseOrderNonceFetch)
 	nonces, err := e.prefetchNonces(ctx, senders, source)
 	if errors.Is(err, errOCCWorkerPoolClosed) {
-		return req.orderTxs(source), nil
+		return OrderedBlock{Context: req.Context, Txs: order.Run()}, nil
 	}
 	if err != nil {
 		return OrderedBlock{}, err
 	}
-	txs := abevm.CanonicalOrder{
-		BaseFee: req.Context.BaseFee,
-		GetNonce: func(addr common.Address) uint64 {
-			return nonces[senderIdx[addr]]
-		},
-		Txs: req.Txs,
-	}.Run()
-	return OrderedBlock{Context: req.Context, Txs: txs}, nil
+	order.GetNonce = func(addr common.Address) uint64 {
+		return nonces[senderIdx[addr]]
+	}
+	return OrderedBlock{Context: req.Context, Txs: order.Run()}, nil
 }
 
 func (e *Executor) prefetchNonces(ctx context.Context, senders []common.Address, source StateReader) ([]uint64, error) {
@@ -375,15 +381,20 @@ func (e *Executor) ExecutePreparedBlock(ctx context.Context, req PreparedBlock) 
 }
 
 func (e *Executor) executeOrderedBlock(ctx context.Context, req OrderedBlock, source StateReader) (*BlockResult, error) {
+	e.blockPhases.SetPhase(phaseBeginBlock)
 	begin, err := e.runBlockStart(req.Context, source, false)
 	if err != nil {
 		return nil, err
 	}
-	result, err := e.executeBlockTxs(ctx, req, newPendingOverlay(source, &begin), &begin)
+	sourceWithBegin := newPendingOverlay(source, &begin)
+	e.blockPhases.SetPhase(phaseExecute)
+	result, err := e.executeBlockTxs(ctx, req, sourceWithBegin, &begin)
 	if err != nil {
 		return nil, err
 	}
+	e.blockPhases.SetPhase(phaseMergeBeginBlock)
 	mergeEarlierChangeSet(&result.ChangeSet, begin)
+	e.blockPhases.SetPhase(phaseEndBlock)
 	if err := e.runEndBlockers(req.Context, source, result); err != nil {
 		result.Release()
 		return nil, err

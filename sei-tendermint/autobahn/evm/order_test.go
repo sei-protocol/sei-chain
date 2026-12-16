@@ -124,6 +124,21 @@ func orderHashes(txs []EvmTx) []common.Hash {
 	return hashes
 }
 
+func TestCanonicalOrderInvalidBaseFee(t *testing.T) {
+	tx := orderTestTx(common.Address{}, 0, 3, 100, 0)
+	for _, baseFee := range []*big.Int{big.NewInt(-1), new(big.Int).Lsh(big.NewInt(1), 256)} {
+		order := CanonicalOrder{
+			BaseFee: baseFee,
+			Txs:     []EvmTx{tx},
+			GetNonce: func(common.Address) uint64 {
+				t.Fatal("invalid fees must be rejected before reading parent state")
+				return 0
+			},
+		}
+		require.Empty(t, order.Run())
+	}
+}
+
 func TestCanonicalOrder(t *testing.T) {
 	a, b := testAddress(1), testAddress(2)
 	a0 := orderTestTx(a, 0, 5, 200, 0)
