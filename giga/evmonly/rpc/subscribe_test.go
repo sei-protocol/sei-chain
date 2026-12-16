@@ -23,6 +23,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
@@ -58,8 +59,7 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 // New heads follow receipt publication, without an executed-block notification.
 func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 	block, _, _, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
-	records, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared), 7)
-	require.NoError(t, err)
+	records := heldReceipts(t, prepared, 7)
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetLatestVersion(6))
 	backend := fixedGasLimitBackend(t, 35_000_000, func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -84,10 +84,8 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 	block7, _, _, prepared7 := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
 	block8, _, _, prepared8 := multiTxBlock(t, 8, common.HexToHash("0xabce"), time.Unix(1_700_000_001, 0))
-	records7, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared7), 7)
-	require.NoError(t, err)
-	records8, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared8), 8)
-	require.NoError(t, err)
+	records7 := heldReceipts(t, prepared7, 7)
+	records8 := heldReceipts(t, prepared8, 8)
 	block8.Txs = block8.Txs[:1]
 	records8 = records8[:1]
 	store := evmonly.NewMemoryReceiptStore()
@@ -121,8 +119,7 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 	for _, cancelWhileWaiting := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelWhileWaiting), func(t *testing.T) {
 			block, _, _, prepared := multiTxBlock(t, 7, common.Hash{7}, time.Unix(1_700_000_000, 0))
-			records, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared), 7)
-			require.NoError(t, err)
+			records := heldReceipts(t, prepared, 7)
 			store := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, store.SetLatestVersion(6))
 			ready := make(chan struct{})
@@ -253,4 +250,12 @@ func TestSubscriptionLogCriteria(t *testing.T) {
 			require.Equal(t, tc.want, subscriptionLogCriteria(&tc.crit))
 		})
 	}
+}
+
+// heldReceipts returns the receipts store holds for block height.
+func heldReceipts(t *testing.T, store receiptdb.GigaReceiptStore, height uint64) []receipttypes.ReceiptRecord {
+	t.Helper()
+	found, err := store.GetBlockReceipts(height)
+	require.NoError(t, err)
+	return found.OrPanic("held block")
 }

@@ -68,6 +68,18 @@ func TestVerifyAcceptsAProofAboveTheFirstRoad(t *testing.T) {
 	require.NoError(t, proof.Verify(epoch))
 }
 
+func TestVerifyRejectsAProofOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := types.GenCommittee(rng, 4)
+	epoch := types.GenEpochWithCommittee(rng, committee)
+	encoded, err := EncodeWithKeysForTesting(rng, epoch, keys, genAppHashData(rng, epoch.RoadRange().First))
+	require.NoError(t, err)
+	proof, err := Decode(encoded, epoch.RoadRange().First)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, proof.Verify(types.TestEpochOnChain(epoch, types.OtherTestChainID)), types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
+}
+
 func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := types.GenCommittee(rng, 4)
@@ -102,7 +114,7 @@ func TestVerifyRejectsAnAppQCOfAnotherView(t *testing.T) {
 			committee, keys := types.GenCommittee(rng, 4)
 			epoch := types.GenEpochWithCommittee(rng, committee)
 			qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
-			appQC := data.TestAppQC(keys, types.NewAppProposal(otherView(qc.QC().View()), []byte{1, 2, 3}))
+			appQC := data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, otherView(qc.QC().View()), []byte{1, 2, 3}))
 			// Decode rejects this file, so the proof is built directly.
 			proof := &Proof{block: types.NewRoadBlock(qc, blocks), appQC: appQC}
 
@@ -328,10 +340,10 @@ func testProof(t *testing.T, rng utils.Rng) (*types.RoadBlock, *types.AppQC, *ap
 	return types.NewRoadBlock(qc, blocks), testAppQC(keys, qc.QC().View(), record), record
 }
 
-// testAppQC returns an AppQC of view, signed by keys, over the app hash of record.
+// testAppQC returns an AppQC of view on the test chain, signed by keys, over the app hash of record.
 func testAppQC(keys []types.SecretKey, view types.View, record *apphash.AppHashData) *types.AppQC {
 	appHash := record.AppHash()
-	return data.TestAppQC(keys, types.NewAppProposal(view, appHash[:]))
+	return data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, view, appHash[:]))
 }
 
 // testFile returns a state sync proof file of block, appQC and record without the checks of Encode.

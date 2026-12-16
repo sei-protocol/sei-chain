@@ -102,7 +102,7 @@ func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberO
 		case headBlock:
 			return 0, true, nil
 		case earliestBlock:
-			height = earliestRetainedHeight(backend)
+			height = earliestHeight(ctx, backend)
 		case heightBlock:
 			height = number.Int64()
 		}
@@ -118,7 +118,7 @@ func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberO
 func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (int64, error) {
 	block, err := backend.BlockByHash(ctx, hash)
 	if err != nil {
-		return 0, translateBlockError(err, utils.None[int64]())
+		return 0, TranslateBlockError(err, utils.None[int64]())
 	}
 	value, ok := block.Get()
 	if !ok {

@@ -25,9 +25,12 @@ var ErrOutOfOrder = errors.New("out of order")
 // the one local execution produced.
 var ErrAppHashDivergence = errors.New("AppHash divergence")
 
+// ErrNoChainID is returned when the app reports chain ID 0.
+var ErrNoChainID = errors.New("no chain ID")
+
 // Config is the config for the data State.
 type Config struct {
-	// App supplies the retained epoch window at startup and epoch transitions.
+	// App supplies the chain ID, and the retained epoch window at startup and epoch transitions.
 	App *abevm.Proxy
 	// GenesisTimestamp is the timestamp of the first proposal.
 	GenesisTimestamp time.Time
@@ -119,7 +122,8 @@ func (i *inner) insertAppProposal(appProposal *types.AppProposal) error {
 	if n != i.nextAppProposal {
 		return fmt.Errorf("AppProposal gap: got %d, want %d", n, i.nextAppProposal)
 	}
-	if err := appProposal.Verify(i.blocks[i.nextAppProposal].qc.QC()); err != nil {
+	entry := i.blocks[n]
+	if err := appProposal.Verify(entry.epoch.Committee(), entry.qc.QC()); err != nil {
 		return fmt.Errorf("appProposal.Verify(): %w", err)
 	}
 	i.appProposals[n] = appProposal
@@ -175,6 +179,7 @@ func (i *inner) updateNextFullBlock(m *metrics.Metrics) {
 // Contains blocks in global order and proofs of sequencing: (CommitQC) and execution result (AppQC).
 type State struct {
 	cfg        *Config
+	chainID    types.ChainID
 	metrics    *metrics.Metrics
 	inner      utils.Watch[*inner]
 	blockStore *blockstore.Store
@@ -185,6 +190,10 @@ type State struct {
 // The caller owns blockStore and must close it after State.Run returns (nodeImpl
 // owns this in production); State never closes it.
 func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
+	chainID := types.ChainID(cfg.App.EvmChainID())
+	if chainID == 0 {
+		return nil, fmt.Errorf("App.EvmChainID() = 0: %w", ErrNoChainID)
+	}
 	inner, err := loadFromBlockStore(cfg, blockStore)
 	if err != nil {
 		return nil, fmt.Errorf("loadFromBlockStore: %w", err)
@@ -197,6 +206,7 @@ func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
 	m.NextBlock.Evict.Set(utils.Clamp[int64](inner.first))
 	return &State{
 		cfg:        cfg,
+		chainID:    chainID,
 		metrics:    m,
 		inner:      utils.NewWatch(inner),
 		blockStore: blockStore,
@@ -303,6 +313,9 @@ func (s *State) First() types.RoadHeight {
 
 // GenesisTimestamp returns the timestamp of the first proposal.
 func (s *State) GenesisTimestamp() time.Time { return s.cfg.GenesisTimestamp }
+
+// ChainID returns the chain ID of the app, which every message the State accepts or builds names.
+func (s *State) ChainID() types.ChainID { return s.chainID }
 
 // PushPartialBlock pushes FullCommitQC and a subset of blocks that were finalized by it.
 // Pushing the qc and blocks is atomic, so that no unnecessary GetBlock RPCs are issued.
@@ -622,7 +635,7 @@ func (s *State) PushAppHash(ctx context.Context, n types.RoadHeight, hash types.
 			return fmt.Errorf("received appHash for %v: %w", n, ErrOutOfOrder)
 		}
 		e := inner.blocks[n]
-		proposal := types.NewAppProposal(e.qc.QC().View(), hash)
+		proposal := types.NewAppProposal(s.chainID, e.qc.QC().View(), hash)
 		t := time.Now()
 		for _, b := range e.blocks {
 			latency := t.Sub(b.Payload().CreatedAt()).Seconds()

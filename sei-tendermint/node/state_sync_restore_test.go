@@ -10,6 +10,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -74,7 +75,7 @@ func TestVerifyRestoreProofReturnsTheSignedAppHashRecord(t *testing.T) {
 	checkpoint := checkpointWithRow(t, 5, fixture.Module, fixture.Key, fixture.Value)
 	record := recordOfCheckpoint(t, fixture, checkpoint, 5)
 
-	got, err := VerifyRestoreProof(checkpoint, 5, proofOf(t, fixture, record))
+	got, err := VerifyRestoreProof(atypes.TestChainID, checkpoint, 5, proofOf(t, fixture, record))
 	require.NoError(t, err)
 	require.Equal(t, record, got)
 }
@@ -86,8 +87,16 @@ func TestVerifyRestoreProofRejectsAProofOfAnotherCommittee(t *testing.T) {
 	checkpoint := checkpointWithRow(t, 5, fixture.Module, fixture.Key, fixture.Value)
 
 	// The proof differs from one that VerifyRestoreProof accepts only in the committee that signs it.
-	_, err := VerifyRestoreProof(checkpoint, 5, proofOf(t, other, recordOfCheckpoint(t, other, checkpoint, 5)))
+	_, err := VerifyRestoreProof(atypes.TestChainID, checkpoint, 5, proofOf(t, other, recordOfCheckpoint(t, other, checkpoint, 5)))
 	require.Error(t, err)
+}
+
+func TestVerifyRestoreProofRejectsAProofOfAnotherChain(t *testing.T) {
+	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
+	checkpoint := checkpointWithRow(t, 5, fixture.Module, fixture.Key, fixture.Value)
+
+	_, err := VerifyRestoreProof(atypes.OtherTestChainID, checkpoint, 5, proofOf(t, fixture, recordOfCheckpoint(t, fixture, checkpoint, 5)))
+	require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.TestChainID, Want: atypes.OtherTestChainID})
 }
 
 func TestVerifyRestoreProofRejectsACheckpointOfAnotherState(t *testing.T) {
@@ -99,7 +108,7 @@ func TestVerifyRestoreProofRejectsACheckpointOfAnotherState(t *testing.T) {
 	otherState[0] ^= 1
 
 	// The proof differs from one that VerifyRestoreProof accepts only in the state hash of its record.
-	_, err = VerifyRestoreProof(checkpoint, 5, proofOf(t, fixture, fixture.AppHashData(testEVMChainID, otherState)))
+	_, err = VerifyRestoreProof(atypes.TestChainID, checkpoint, 5, proofOf(t, fixture, fixture.AppHashData(testEVMChainID, otherState)))
 	require.ErrorIs(t, err, ErrRestoredStateNotSigned)
 }
 
@@ -107,7 +116,7 @@ func TestVerifyRestoreProofRejectsARoadOutsideTheRegistry(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, 5, fixture.Module, fixture.Key, fixture.Value)
 
-	_, err := VerifyRestoreProof(checkpoint, 4, proofOf(t, fixture, recordOfCheckpoint(t, fixture, checkpoint, 5)))
+	_, err := VerifyRestoreProof(atypes.TestChainID, checkpoint, 4, proofOf(t, fixture, recordOfCheckpoint(t, fixture, checkpoint, 5)))
 	require.Error(t, err)
 }
 
@@ -116,7 +125,7 @@ func TestVerifyRestoreProofRejectsACheckpointWithoutTheNextEpoch(t *testing.T) {
 	short := withoutNextEpoch(t, fixture)
 	checkpoint := checkpointWithRow(t, 5, short.Module, short.Key, short.Value)
 
-	_, err := VerifyRestoreProof(checkpoint, 5, proofOf(t, fixture, recordOfCheckpoint(t, fixture, checkpoint, 5)))
+	_, err := VerifyRestoreProof(atypes.TestChainID, checkpoint, 5, proofOf(t, fixture, recordOfCheckpoint(t, fixture, checkpoint, 5)))
 	require.ErrorIs(t, err, errRestoreNeedsNextEpoch)
 }
 
@@ -124,7 +133,7 @@ func TestVerifyRestoreProofRejectsACheckpointWithoutARegistry(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 5))
 	checkpoint := checkpointWithRow(t, 5, "bank", []byte("balance"), []byte{1})
 
-	_, err := VerifyRestoreProof(checkpoint, 5, proofOf(t, fixture, recordOfCheckpoint(t, fixture, checkpoint, 5)))
+	_, err := VerifyRestoreProof(atypes.TestChainID, checkpoint, 5, proofOf(t, fixture, recordOfCheckpoint(t, fixture, checkpoint, 5)))
 	require.Error(t, err)
 }
 

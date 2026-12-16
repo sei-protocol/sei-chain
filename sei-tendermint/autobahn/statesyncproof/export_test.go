@@ -152,7 +152,7 @@ func TestExporterReturnsReadErrors(t *testing.T) {
 func TestExporterSkipsInconsistentRecords(t *testing.T) {
 	cases := map[string]func(*exportEnv, utils.Rng){
 		"AppHash mismatch": func(env *exportEnv, _ utils.Rng) {
-			env.store.appProposals[env.height] = types.NewAppProposal(env.block.QC().QC().View(), []byte{9, 9, 9})
+			env.store.appProposals[env.height] = types.NewAppProposal(types.TestChainID, env.block.QC().QC().View(), []byte{9, 9, 9})
 		},
 		"AppQC of another road": func(env *exportEnv, rng utils.Rng) {
 			next := env.addNextRoad(rng)
@@ -164,7 +164,7 @@ func TestExporterSkipsInconsistentRecords(t *testing.T) {
 		"AppQC of another epoch": func(env *exportEnv, _ utils.Rng) {
 			view := env.block.QC().QC().View()
 			view.EpochIndex++
-			proposal := types.NewAppProposal(view, env.appQC.Proposal().AppHash())
+			proposal := types.NewAppProposal(types.TestChainID, view, env.appQC.Proposal().AppHash())
 			env.store.appQCs[env.height] = data.TestAppQC(env.keys, proposal)
 		},
 		"road block of another road": func(env *exportEnv, rng utils.Rng) {
@@ -337,7 +337,7 @@ func TestExporterSkipsSettledCheckpoints(t *testing.T) {
 			delete(env.store.blocks, env.height)
 		},
 		"inconsistent": func(env *exportEnv) {
-			env.store.appProposals[env.height] = types.NewAppProposal(env.block.QC().QC().View(), []byte{9, 9, 9})
+			env.store.appProposals[env.height] = types.NewAppProposal(types.TestChainID, env.block.QC().QC().View(), []byte{9, 9, 9})
 		},
 		"pruned app hash data": func(env *exportEnv) {
 			env.appHashDataErr = fmt.Errorf("app hash data: %w", types.ErrPruned)
@@ -575,10 +575,10 @@ func (e *exportEnv) signAppHashData(record *apphash.AppHashData) {
 	e.appHashRecords[e.height] = record
 }
 
-// appProposalOf returns the AppProposal of the road of block over the app hash of record.
+// appProposalOf returns the AppProposal on the test chain of the road of block over the app hash of record.
 func appProposalOf(block *types.RoadBlock, record *apphash.AppHashData) *types.AppProposal {
 	appHash := record.AppHash()
-	return types.NewAppProposal(block.QC().QC().View(), appHash[:])
+	return types.NewAppProposal(types.TestChainID, block.QC().QC().View(), appHash[:])
 }
 
 func exportFailureCount(t *testing.T) float64 {

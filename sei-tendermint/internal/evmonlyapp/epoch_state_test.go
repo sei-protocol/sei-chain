@@ -15,7 +15,7 @@ func testEpochRegistry(weights map[atypes.PublicKey]uint64, first, length atypes
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = length
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	registry := utils.OrPanic1(atypes.GenesisRegistry(weights, first, epochParams))
+	registry := utils.OrPanic1(atypes.GenesisRegistry(atypes.TestChainID, weights, first, epochParams))
 	return &EpochRegistry{
 		state:     utils.NewMutex(&epochRegistryState{registry: registry}),
 		firstRoad: first,

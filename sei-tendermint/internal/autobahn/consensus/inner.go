@@ -296,7 +296,7 @@ func (s *State) voteTimeout(ctx context.Context, view types.View) error {
 		}
 		phase = i.timeoutPhase()
 		leader = i.spec.Epoch.Committee().Leader(view)
-		v := types.NewFullTimeoutVote(s.cfg.Key, view, pqc)
+		v := types.NewFullTimeoutVote(i.spec.Epoch.Committee().ChainID(), s.cfg.Key, view, pqc)
 		i.TimeoutVote = utils.Some(v)
 		isend.Store(i)
 		voted = true

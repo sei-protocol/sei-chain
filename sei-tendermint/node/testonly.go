@@ -53,7 +53,7 @@ func GenStateSyncProofFixture(rng utils.Rng, height int64) (StateSyncProofFixtur
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = 10
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	registry, err := atypes.GenesisRegistry(weights, atypes.RoadHeight(height), epochParams) //nolint:gosec // test heights are positive.
+	registry, err := atypes.GenesisRegistry(atypes.TestChainID, weights, atypes.RoadHeight(height), epochParams) //nolint:gosec // test heights are positive.
 	if err != nil {
 		return StateSyncProofFixture{}, err
 	}
@@ -84,7 +84,7 @@ func (f StateSyncProofFixture) AppHashData(evmChainID uint64, stateHash [32]byte
 // of f signs. Intended for use in tests only.
 func (f StateSyncProofFixture) Proof(record *apphash.AppHashData) ([]byte, error) {
 	appHash := record.AppHash()
-	appQC := data.TestAppQC(f.keys, atypes.NewAppProposal(f.block.QC().QC().View(), appHash[:]))
+	appQC := data.TestAppQC(f.keys, atypes.NewAppProposal(atypes.TestChainID, f.block.QC().QC().View(), appHash[:]))
 	return statesyncproof.Encode(f.block, appQC, record)
 }
 

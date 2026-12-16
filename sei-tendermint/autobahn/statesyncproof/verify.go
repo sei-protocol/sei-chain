@@ -8,8 +8,11 @@ import (
 )
 
 // DecodeAndVerify decodes the state sync proof file data of road and verifies it against the epoch of
-// road in registry.
-func DecodeAndVerify(registry *types.EpochRegistry, data []byte, road types.RoadHeight) (*Proof, error) {
+// road in registry and against chainID.
+func DecodeAndVerify(chainID types.ChainID, registry *types.EpochRegistry, data []byte, road types.RoadHeight) (*Proof, error) {
+	if err := registry.VerifyChainID(chainID); err != nil {
+		return nil, err
+	}
 	ep, err := epochOfRoad(registry, road)
 	if err != nil {
 		return nil, err

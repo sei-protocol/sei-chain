@@ -109,7 +109,7 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 		return err
 	}
 	_, _ = fmt.Fprintf(stderr, "Rewrote %d rows, %d bytes in %s\n", m.RowCount, m.StateBytes, time.Since(start).Round(time.Millisecond))
-	record, err := node.VerifyRestoreProof(checkpoint, m.Height, proof)
+	record, err := node.VerifyRestoreProof(atypes.ChainID(t.evmChainID), checkpoint, m.Height, proof)
 	if err != nil {
 		return fmt.Errorf("verify the archived state sync proof file: %w", err)
 	}

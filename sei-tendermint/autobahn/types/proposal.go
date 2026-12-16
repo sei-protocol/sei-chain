@@ -136,6 +136,11 @@ func (m *Proposal) View() View { return m.header.view(m.viewNumber) }
 // Header returns the road block header.
 func (m *Proposal) Header() *RoadBlockHeader { return m.header }
 
+// Verify checks the proposal against ep and against parent, the CommitQC of the road block before it.
+func (m *Proposal) Verify(ep *Epoch, parent utils.Option[*CommitQC]) error {
+	return m.header.VerifyWithParent(ep, parent)
+}
+
 // FullProposal is a proposal with justification.
 type FullProposal struct {
 	utils.ReadOnly
@@ -222,7 +227,7 @@ func buildProposal(
 	}
 	view := viewSpec.View()
 	parentHash := viewSpec.ParentHeader().Map((*RoadBlockHeader).Hash)
-	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, parentHash, timestamp, laneRanges)}, nil
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(committee.ChainID(), view.EpochIndex, view.Height, parentHash, timestamp, laneRanges)}, nil
 }
 
 // NewProposalForTesting builds a FullProposal exactly like NewProposal but attaches the
@@ -287,13 +292,13 @@ func (m *FullProposal) Verify(vs ViewSpec) error {
 		if got, want := m.proposal.sig.key, c.Leader(vs.View()); got != want {
 			return fmt.Errorf("proposer %q, want %q", got, want)
 		}
+		// Does the proposal, new or reproposed, follow the previous road block?
+		if err := m.proposal.Msg().Verify(vs.Epoch, vs.CommitQC); err != nil {
+			return fmt.Errorf("proposal: %w", err)
+		}
 		// Verify the proposer's signature.
 		if err := m.proposal.VerifySig(); err != nil {
 			return fmt.Errorf("proposal signature: %w", err)
-		}
-		// Does the proposal, new or reproposed, follow the previous road block?
-		if err := m.Header().VerifyWithParent(vs.Epoch, vs.CommitQC); err != nil {
-			return fmt.Errorf("proposal: %w", err)
 		}
 		// Do we have the required timeoutQC?
 		if got, want := NextViewOpt(vs.TimeoutQC), NextViewOpt(m.timeoutQC); got != want {

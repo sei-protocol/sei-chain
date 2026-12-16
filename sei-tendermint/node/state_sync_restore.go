@@ -25,12 +25,12 @@ var ErrRestoredStateNotSigned = errors.New("the FlatKV checkpoint does not have 
 // VerifyRestoreProof returns the app hash record of road height that the state sync proof file
 // proof carries. It returns an error unless the epoch registry of the FlatKV checkpoint in
 // checkpointDir holds the epoch of height and the epoch after it, proof verifies against the
-// epoch of height, and the checkpoint has the state hash of the record.
-func VerifyRestoreProof(checkpointDir string, height int64, proof []byte) (*apphash.AppHashData, error) {
+// epoch of height and against chainID, and the checkpoint has the state hash of the record.
+func VerifyRestoreProof(chainID atypes.ChainID, checkpointDir string, height int64, proof []byte) (*apphash.AppHashData, error) {
 	if height < 1 {
 		return nil, fmt.Errorf("checkpoint height %d is not positive", height)
 	}
-	verified, err := verifyRestoreProof(checkpointDir, atypes.RoadHeight(height), proof)
+	verified, err := verifyRestoreProof(chainID, checkpointDir, atypes.RoadHeight(height), proof)
 	if err != nil {
 		return nil, err
 	}
@@ -39,9 +39,9 @@ func VerifyRestoreProof(checkpointDir string, height int64, proof []byte) (*apph
 
 // verifyRestoreProof returns the state sync proof file proof of road. It returns an error unless
 // the epoch registry of the FlatKV checkpoint in checkpointDir holds the epoch of road and the
-// epoch after it, proof verifies against the epoch of road, and the checkpoint has the state hash
-// of the app hash record of proof.
-func verifyRestoreProof(checkpointDir string, road atypes.RoadHeight, proof []byte) (*statesyncproof.Proof, error) {
+// epoch after it, proof verifies against the epoch of road and against chainID, and the
+// checkpoint has the state hash of the app hash record of proof.
+func verifyRestoreProof(chainID atypes.ChainID, checkpointDir string, road atypes.RoadHeight, proof []byte) (*statesyncproof.Proof, error) {
 	registry, err := evmonlyapp.ReadCheckpointEpochRegistry(checkpointDir)
 	if err != nil {
 		return nil, err
@@ -50,7 +50,7 @@ func verifyRestoreProof(checkpointDir string, road atypes.RoadHeight, proof []by
 	if _, ok := registry.ForAnchor(road); !ok {
 		return nil, fmt.Errorf("%w; import a checkpoint of another height", errRestoreNeedsNextEpoch)
 	}
-	verified, err := statesyncproof.DecodeAndVerify(registry, proof, road)
+	verified, err := statesyncproof.DecodeAndVerify(chainID, registry, proof, road)
 	if err != nil {
 		return nil, err
 	}

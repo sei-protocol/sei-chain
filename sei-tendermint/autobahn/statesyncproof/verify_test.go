@@ -31,7 +31,7 @@ func newVerifyTest(t *testing.T, rng utils.Rng) *verifyTest {
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = 10
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	registry, err := types.GenesisRegistry(weights, verifyRoad, epochParams)
+	registry, err := types.GenesisRegistry(types.TestChainID, weights, verifyRoad, epochParams)
 	require.NoError(t, err)
 	return &verifyTest{rng: rng, keys: keys, registry: registry}
 }
@@ -53,7 +53,7 @@ func TestDecodeAndVerifyReturnsTheProofWithItsAppHashRecord(t *testing.T) {
 	v := newVerifyTest(t, utils.TestRng())
 	record := v.record()
 
-	proof, err := DecodeAndVerify(v.registry, v.proof(t, record), verifyRoad)
+	proof, err := DecodeAndVerify(types.TestChainID, v.registry, v.proof(t, record), verifyRoad)
 	require.NoError(t, err)
 	require.Equal(t, verifyRoad, proof.Height())
 	require.Equal(t, record, proof.AppHashData())
@@ -65,14 +65,14 @@ func TestDecodeAndVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
 	other := newVerifyTest(t, rng)
 
 	// The proof differs from one that DecodeAndVerify accepts only in the committee that signs it.
-	_, err := DecodeAndVerify(v.registry, other.proof(t, v.record()), verifyRoad)
+	_, err := DecodeAndVerify(types.TestChainID, v.registry, other.proof(t, v.record()), verifyRoad)
 	require.Error(t, err)
 }
 
 func TestDecodeAndVerifyRejectsARoadOutsideTheRegistry(t *testing.T) {
 	v := newVerifyTest(t, utils.TestRng())
 
-	_, err := DecodeAndVerify(v.registry, v.proof(t, v.record()), verifyRoad-1)
+	_, err := DecodeAndVerify(types.TestChainID, v.registry, v.proof(t, v.record()), verifyRoad-1)
 	require.ErrorIs(t, err, errNoEpoch)
 }
 
@@ -80,6 +80,6 @@ func TestDecodeAndVerifyRejectsAFileOfAnotherRoad(t *testing.T) {
 	v := newVerifyTest(t, utils.TestRng())
 
 	// The epoch of verifyRoad also holds the next road, so only the road of the file is wrong.
-	_, err := DecodeAndVerify(v.registry, v.proof(t, v.record()), verifyRoad+1)
+	_, err := DecodeAndVerify(types.TestChainID, v.registry, v.proof(t, v.record()), verifyRoad+1)
 	require.Error(t, err)
 }
