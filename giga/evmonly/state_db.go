@@ -3,6 +3,7 @@ package evmonly
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"math/big"
 	"slices"
 	"sort"
@@ -44,10 +45,11 @@ type nativeStateDB struct {
 	commutativeBalanceDeltas map[common.Address]*uint256.Int
 	journal                  []nativeJournalEntry
 	snapshots                []nativeSnapshot
-	readSet                  map[stateAccessKey]struct{}
-	writeSet                 map[stateAccessKey]struct{}
-	lastReadSetSize          int
-	lastWriteSetSize         int
+	trackingAccess           bool
+	readAddrs                map[common.Address]uint8
+	writeAddrs               map[common.Address]uint8
+	readStorage              map[storageChangeKey]struct{}
+	writeStorage             map[storageChangeKey]struct{}
 
 	txHash      common.Hash
 	txIndex     int
@@ -122,6 +124,110 @@ const (
 	stateAccessStorage
 )
 
+const (
+	accessBitAccount uint8 = 1 << stateAccessAccount
+	accessBitBalance uint8 = 1 << stateAccessBalance
+	accessBitNonce   uint8 = 1 << stateAccessNonce
+	accessBitCode    uint8 = 1 << stateAccessCode
+
+	// occLinearLookupThreshold is the slice size above which per-tx address
+	// slices are sorted so lookups stay O(log N) instead of O(N).
+	occLinearLookupThreshold = 16
+)
+
+func stateAccessBit(kind stateAccessKind) uint8 {
+	return 1 << kind
+}
+
+// addrAccess records the non-storage stateAccessKind bitmask touched on one address.
+type addrAccess struct {
+	address common.Address
+	kinds   uint8
+}
+
+// occAccessSet stores a transaction's deduplicated state accesses in flat pointer-free slices.
+// addrs is sorted ascending by address whenever len(addrs) > occLinearLookupThreshold.
+type occAccessSet struct {
+	addrs   []addrAccess
+	storage []storageChangeKey
+}
+
+func sortAddrAccesses(addrs []addrAccess) {
+	if len(addrs) <= occLinearLookupThreshold {
+		return
+	}
+	slices.SortFunc(addrs, func(a, b addrAccess) int {
+		return bytes.Compare(a.address[:], b.address[:])
+	})
+}
+
+func (s occAccessSet) findAddr(addr common.Address) (uint8, bool) {
+	if len(s.addrs) <= occLinearLookupThreshold {
+		for i := range s.addrs {
+			if s.addrs[i].address == addr {
+				return s.addrs[i].kinds, true
+			}
+		}
+		return 0, false
+	}
+	idx, ok := slices.BinarySearchFunc(s.addrs, addr, func(entry addrAccess, target common.Address) int {
+		return bytes.Compare(entry.address[:], target[:])
+	})
+	if !ok {
+		return 0, false
+	}
+	return s.addrs[idx].kinds, true
+}
+
+func (s occAccessSet) hasBalanceWrite(addr common.Address) bool {
+	kinds, ok := s.findAddr(addr)
+	return ok && kinds&accessBitBalance != 0
+}
+
+func (s occAccessSet) hasKey(key stateAccessKey) bool {
+	if key.kind == stateAccessStorage {
+		target := storageChangeKey{address: key.address, key: key.slot}
+		for i := range s.storage {
+			if s.storage[i] == target {
+				return true
+			}
+		}
+		return false
+	}
+	kinds, ok := s.findAddr(key.address)
+	return ok && kinds&stateAccessBit(key.kind) != 0
+}
+
+func occAccessSetFromKeys(keys ...stateAccessKey) occAccessSet {
+	var set occAccessSet
+	addrs := make(map[common.Address]uint8, len(keys))
+	var storage map[storageChangeKey]struct{}
+	for _, key := range keys {
+		if key.kind == stateAccessStorage {
+			if storage == nil {
+				storage = make(map[storageChangeKey]struct{})
+			}
+			storage[storageChangeKey{address: key.address, key: key.slot}] = struct{}{}
+			continue
+		}
+		addrs[key.address] |= stateAccessBit(key.kind)
+	}
+	if len(addrs) > 0 {
+		set.addrs = make([]addrAccess, 0, len(addrs))
+		for addr, kinds := range addrs {
+			set.addrs = append(set.addrs, addrAccess{address: addr, kinds: kinds})
+		}
+		sortAddrAccesses(set.addrs)
+	}
+	if len(storage) > 0 {
+		set.storage = make([]storageChangeKey, 0, len(storage))
+		for slot := range storage {
+			set.storage = append(set.storage, slot)
+		}
+	}
+	return set
+}
+
 type stateAccessKey struct {
 	kind    stateAccessKind
 	address common.Address
@@ -171,11 +277,18 @@ func (s *nativeStateDB) reset(source StateReader) {
 		clear(s.snapshots)
 		s.snapshots = s.snapshots[:0]
 	}
-	if s.readSet != nil {
-		clear(s.readSet)
+	s.trackingAccess = false
+	if s.readAddrs != nil {
+		clear(s.readAddrs)
 	}
-	if s.writeSet != nil {
-		clear(s.writeSet)
+	if s.writeAddrs != nil {
+		clear(s.writeAddrs)
+	}
+	if s.readStorage != nil {
+		clear(s.readStorage)
+	}
+	if s.writeStorage != nil {
+		clear(s.writeStorage)
 	}
 	s.txHash = common.Hash{}
 	s.txIndex = 0
@@ -319,6 +432,50 @@ func (s *nativeStateDB) addCommutativeBalance(addr common.Address, amount *uint2
 	}
 	delta.Add(delta, amount)
 	return prev
+}
+
+type commutativeBalanceDelta struct {
+	address common.Address
+	delta   *big.Int
+}
+
+func sortCommutativeBalanceDeltas(deltas []commutativeBalanceDelta) {
+	if len(deltas) <= occLinearLookupThreshold {
+		return
+	}
+	slices.SortFunc(deltas, func(a, b commutativeBalanceDelta) int {
+		return bytes.Compare(a.address[:], b.address[:])
+	})
+}
+
+func findCommutativeBalanceDelta(deltas []commutativeBalanceDelta, addr common.Address) *big.Int {
+	if len(deltas) <= occLinearLookupThreshold {
+		for i := range deltas {
+			if deltas[i].address == addr {
+				return deltas[i].delta
+			}
+		}
+		return nil
+	}
+	idx, ok := slices.BinarySearchFunc(deltas, addr, func(entry commutativeBalanceDelta, target common.Address) int {
+		return bytes.Compare(entry.address[:], target[:])
+	})
+	if !ok {
+		return nil
+	}
+	return deltas[idx].delta
+}
+
+func (s *nativeStateDB) takeCommutativeBalanceDeltas() []commutativeBalanceDelta {
+	if len(s.commutativeBalanceDeltas) == 0 {
+		return nil
+	}
+	deltas := make([]commutativeBalanceDelta, 0, len(s.commutativeBalanceDeltas))
+	for addr, delta := range s.commutativeBalanceDeltas {
+		deltas = append(deltas, commutativeBalanceDelta{address: addr, delta: delta.ToBig()})
+	}
+	sortCommutativeBalanceDeltas(deltas)
+	return deltas
 }
 
 func (s *nativeStateDB) commutativeBalanceDeltasBig() map[common.Address]*big.Int {
@@ -695,8 +852,11 @@ func (s *nativeStateDB) Copy() vm.SeiStateDB {
 		commutativeBalanceDeltas: cloneUint256Map(s.commutativeBalanceDeltas),
 		journal:                  cloneJournal(s.journal),
 		snapshots:                cloneSnapshots(s.snapshots),
-		readSet:                  cloneAccessSet(s.readSet),
-		writeSet:                 cloneAccessSet(s.writeSet),
+		trackingAccess:           s.trackingAccess,
+		readAddrs:                maps.Clone(s.readAddrs),
+		writeAddrs:               maps.Clone(s.writeAddrs),
+		readStorage:              maps.Clone(s.readStorage),
+		writeStorage:             maps.Clone(s.writeStorage),
 		txHash:                   s.txHash,
 		txIndex:                  s.txIndex,
 		txIndexUint:              s.txIndexUint,
@@ -738,37 +898,99 @@ func (s *nativeStateDB) SetEVM(evm *vm.EVM) {
 }
 
 func (s *nativeStateDB) enableAccessTracking() {
-	if s.readSet == nil {
-		s.readSet = make(map[stateAccessKey]struct{}, s.lastReadSetSize)
-	} else {
-		clear(s.readSet)
+	s.trackingAccess = true
+	if s.readAddrs != nil {
+		clear(s.readAddrs)
 	}
-	if s.writeSet == nil {
-		s.writeSet = make(map[stateAccessKey]struct{}, s.lastWriteSetSize)
-	} else {
-		clear(s.writeSet)
+	if s.writeAddrs != nil {
+		clear(s.writeAddrs)
+	}
+	if s.readStorage != nil {
+		clear(s.readStorage)
+	}
+	if s.writeStorage != nil {
+		clear(s.writeStorage)
 	}
 }
 
-// takeAccessSets hands the read and write sets to the caller and stops tracking;
+// takeAccessSets returns the transaction's deduplicated read and write accesses and stops tracking;
 // enableAccessTracking must be called again before further accesses are recorded.
-func (s *nativeStateDB) takeAccessSets() (map[stateAccessKey]struct{}, map[stateAccessKey]struct{}) {
-	readSet, writeSet := s.readSet, s.writeSet
-	s.lastReadSetSize, s.lastWriteSetSize = len(readSet), len(writeSet)
-	s.readSet, s.writeSet = nil, nil
+func (s *nativeStateDB) takeAccessSets() (occAccessSet, occAccessSet) {
+	s.trackingAccess = false
+	var readSet, writeSet occAccessSet
+	if totalAddrs := len(s.readAddrs) + len(s.writeAddrs); totalAddrs > 0 {
+		buf := make([]addrAccess, 0, totalAddrs)
+		for addr, kinds := range s.readAddrs {
+			buf = append(buf, addrAccess{address: addr, kinds: kinds})
+		}
+		readEnd := len(buf)
+		readSet.addrs = buf[:readEnd:readEnd]
+		sortAddrAccesses(readSet.addrs)
+		for addr, kinds := range s.writeAddrs {
+			buf = append(buf, addrAccess{address: addr, kinds: kinds})
+		}
+		writeSet.addrs = buf[readEnd:]
+		sortAddrAccesses(writeSet.addrs)
+	}
+	if totalStorage := len(s.readStorage) + len(s.writeStorage); totalStorage > 0 {
+		buf := make([]storageChangeKey, 0, totalStorage)
+		for slot := range s.readStorage {
+			buf = append(buf, slot)
+		}
+		readEnd := len(buf)
+		readSet.storage = buf[:readEnd:readEnd]
+		for slot := range s.writeStorage {
+			buf = append(buf, slot)
+		}
+		writeSet.storage = buf[readEnd:]
+	}
+	if s.readAddrs != nil {
+		clear(s.readAddrs)
+	}
+	if s.writeAddrs != nil {
+		clear(s.writeAddrs)
+	}
+	if s.readStorage != nil {
+		clear(s.readStorage)
+	}
+	if s.writeStorage != nil {
+		clear(s.writeStorage)
+	}
 	return readSet, writeSet
 }
 
 func (s *nativeStateDB) markRead(key stateAccessKey) {
-	if s.readSet != nil {
-		s.readSet[key] = struct{}{}
+	if !s.trackingAccess {
+		return
 	}
+	if key.kind == stateAccessStorage {
+		if s.readStorage == nil {
+			s.readStorage = make(map[storageChangeKey]struct{})
+		}
+		s.readStorage[storageChangeKey{address: key.address, key: key.slot}] = struct{}{}
+		return
+	}
+	if s.readAddrs == nil {
+		s.readAddrs = make(map[common.Address]uint8, 4)
+	}
+	s.readAddrs[key.address] |= stateAccessBit(key.kind)
 }
 
 func (s *nativeStateDB) markWrite(key stateAccessKey) {
-	if s.writeSet != nil {
-		s.writeSet[key] = struct{}{}
+	if !s.trackingAccess {
+		return
 	}
+	if key.kind == stateAccessStorage {
+		if s.writeStorage == nil {
+			s.writeStorage = make(map[storageChangeKey]struct{})
+		}
+		s.writeStorage[storageChangeKey{address: key.address, key: key.slot}] = struct{}{}
+		return
+	}
+	if s.writeAddrs == nil {
+		s.writeAddrs = make(map[common.Address]uint8, 4)
+	}
+	s.writeAddrs[key.address] |= stateAccessBit(key.kind)
 }
 
 func (s *nativeStateDB) recordAccount(addr common.Address) {
@@ -1305,17 +1527,6 @@ func cloneUint256Map(values map[common.Address]*uint256.Int) map[common.Address]
 		} else {
 			cp[addr] = value.Clone()
 		}
-	}
-	return cp
-}
-
-func cloneAccessSet(set map[stateAccessKey]struct{}) map[stateAccessKey]struct{} {
-	if set == nil {
-		return nil
-	}
-	cp := make(map[stateAccessKey]struct{}, len(set))
-	for key := range set {
-		cp[key] = struct{}{}
 	}
 	return cp
 }
