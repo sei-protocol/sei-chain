@@ -18,6 +18,10 @@ import (
 // uint64 bitmask, and 64 ranges give each worker several shards to balance over.
 const occStateShards = 64
 
+// occMaxPooledShardEntries caps per-shard slice/map capacity retained in sync.Pool so outlier
+// blocks do not pin heap memory indefinitely.
+const occMaxPooledShardEntries = 16384
+
 // occMinParallelValidation is the fewest results a parallel validation pass is worth running for;
 // below it, waking the pool costs more than validating on the calling goroutine. The value is the
 // package's pool threshold, shared with occParallelReceiptThreshold; it is not measured for validation.
@@ -342,6 +346,12 @@ func insertionSortAddrEntries(entries []addrSortEntry) {
 	}
 }
 
+// sortShardAddrEntries assumes every entry in a shard shares the top 6 address bits (occStateShards == 64).
+const (
+	_ uint = occStateShards - 64
+	_ uint = 64 - occStateShards
+)
+
 // sortShardAddrEntries sorts entries belonging to a single shard (sharing addr[0]>>2) in canonical
 // lexicographical address order using a 256-bucket MSD radix pass on the next 8 address bits.
 func sortShardAddrEntries(entries []addrSortEntry, scratch []addrSortEntry) []addrSortEntry {
@@ -412,19 +422,18 @@ func releaseOCCSortBuffers(bufs *occSortBuffers) {
 	if bufs == nil {
 		return
 	}
-	const maxPooledEntries = 16384
 	for i := range bufs.accounts {
-		if cap(bufs.accounts[i]) > maxPooledEntries {
+		if cap(bufs.accounts[i]) > occMaxPooledShardEntries {
 			bufs.accounts[i] = nil
 		} else {
 			bufs.accounts[i] = bufs.accounts[i][:0]
 		}
-		if cap(bufs.accountScratch[i]) > maxPooledEntries {
+		if cap(bufs.accountScratch[i]) > occMaxPooledShardEntries {
 			bufs.accountScratch[i] = nil
 		} else {
 			bufs.accountScratch[i] = bufs.accountScratch[i][:0]
 		}
-		if cap(bufs.storage[i]) > maxPooledEntries {
+		if cap(bufs.storage[i]) > occMaxPooledShardEntries {
 			bufs.storage[i] = nil
 		} else {
 			bufs.storage[i] = bufs.storage[i][:0]

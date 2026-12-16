@@ -862,11 +862,10 @@ func releaseBlockSTMState(state *blockSTMState) {
 		return
 	}
 	state.source = nil
-	const maxPooledShardEntries = 16384
 	for i := range state.shards {
 		shard := &state.shards[i]
 		if len(shard.accounts) > 0 {
-			if cap(shard.accounts) > maxPooledShardEntries {
+			if cap(shard.accounts) > occMaxPooledShardEntries {
 				shard.accounts = nil
 				shard.accountIndex = nil
 			} else {
@@ -878,7 +877,7 @@ func releaseBlockSTMState(state *blockSTMState) {
 			clear(shard.accountIndex)
 		}
 		if len(shard.storage) > 0 {
-			if cap(shard.storage) > maxPooledShardEntries {
+			if cap(shard.storage) > occMaxPooledShardEntries {
 				shard.storage = nil
 				shard.storageIndex = nil
 			} else {
@@ -1185,16 +1184,15 @@ func releaseStateAccessIndex(idx *stateAccessIndex) {
 	if idx == nil {
 		return
 	}
-	const maxPooledShardEntries = 16384
 	for i := range idx.shards {
 		shard := &idx.shards[i]
 		shard.hasAccountWrites = false
-		if len(shard.addrs) > maxPooledShardEntries {
+		if len(shard.addrs) > occMaxPooledShardEntries {
 			shard.addrs = nil
 		} else if len(shard.addrs) > 0 {
 			clear(shard.addrs)
 		}
-		if len(shard.storage) > maxPooledShardEntries {
+		if len(shard.storage) > occMaxPooledShardEntries {
 			shard.storage = nil
 		} else if len(shard.storage) > 0 {
 			clear(shard.storage)
