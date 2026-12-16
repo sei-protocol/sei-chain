@@ -22,12 +22,9 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	rpccore "github.com/sei-protocol/sei-chain/sei-tendermint/internal/rpc/core"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -35,7 +32,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-func TestEvmBlockTxHashes(t *testing.T) {
+func TestFinalizeBlockRecordsExecutedTxHashes(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t)
 	require.Zero(t, app.EvmBlockNumber().Load())
 	key := newEVMOnlyTestKey()
@@ -47,47 +44,45 @@ func TestEvmBlockTxHashes(t *testing.T) {
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
 	store := app.(*evmOnlyApplication).storage.ReceiptDB()
 	require.NoError(t, store.Flush())
-	proxy := abevm.NewProxy(app)
-	require.Equal(t, int64(3), proxy.EvmBlockNumber().Load())
-	hashes, err := proxy.EvmBlockTxHashes(1)
+	require.Equal(t, int64(3), abevm.NewProxy(app).EvmBlockNumber().Load())
+	hashes, err := store.GetBlockTxHashes(1)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{crypto.Keccak256Hash(first)}, hashes.OrPanic("executed block"))
-	hashes, err = proxy.EvmBlockTxHashes(2)
+	hashes, err = store.GetBlockTxHashes(2)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{crypto.Keccak256Hash(second), crypto.Keccak256Hash(third)}, hashes.OrPanic("executed block"))
-	hashes, err = proxy.EvmBlockTxHashes(3)
+	hashes, err = store.GetBlockTxHashes(3)
 	require.NoError(t, err)
 	require.Empty(t, hashes.OrPanic("empty block"))
-	hashes, err = proxy.EvmBlockTxHashes(4)
+	hashes, err = store.GetBlockTxHashes(4)
 	require.NoError(t, err)
 	require.False(t, hashes.IsPresent())
 	require.NoError(t, store.PruneHistory(3))
-	_, err = proxy.EvmBlockTxHashes(2)
-	require.ErrorIs(t, err, abevm.ErrPruned)
-	var pruned *abevm.PrunedError
-	require.True(t, errors.As(err, &pruned))
-	require.Equal(t, int64(2), pruned.Height)
-	require.False(t, pruned.Base.IsPresent())
+	hashes, err = store.GetBlockTxHashes(2)
+	require.NoError(t, err)
+	require.False(t, hashes.IsPresent())
 }
 
-func TestEvmBlockTxHashesDistinguishesMissingFromEmpty(t *testing.T) {
+func TestFinalizeBlockRecordsEmptyBlocks(t *testing.T) {
 	app := newUndoLogEVMOnlyTestAppAt(t, 5)
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 5))
 	store := app.storage.ReceiptDB()
 	require.NoError(t, store.Flush())
-	hashes, err := app.EvmBlockTxHashes(5)
+	hashes, err := store.GetBlockTxHashes(5)
 	require.NoError(t, err)
 	require.Empty(t, hashes.OrPanic("stored empty block"))
-	_, err = app.EvmBlockTxHashes(4)
-	require.ErrorIs(t, err, abevm.ErrPruned)
+	hashes, err = store.GetBlockTxHashes(4)
+	require.NoError(t, err)
+	require.False(t, hashes.IsPresent())
 	pinner, ok := store.(receiptdb.VersionPinner)
 	require.True(t, ok)
 	require.NoError(t, pinner.SetLatestVersion(6))
-	_, err = app.EvmBlockTxHashes(6)
-	require.ErrorIs(t, err, abevm.ErrPruned)
+	hashes, err = store.GetBlockTxHashes(6)
+	require.NoError(t, err)
+	require.False(t, hashes.IsPresent())
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 6))
 	require.NoError(t, store.Flush())
-	hashes, err = app.EvmBlockTxHashes(6)
+	hashes, err = store.GetBlockTxHashes(6)
 	require.NoError(t, err)
 	require.Empty(t, hashes.OrPanic("stored empty block"))
 }
@@ -117,7 +112,7 @@ func TestFinalizeBlockPreservesOrderedTransactions(t *testing.T) {
 				finalizeEVMOnlyTestBlock(t, app, req)
 				require.NoError(t, app.AwaitCommits())
 				require.NoError(t, app.(*evmOnlyApplication).storage.ReceiptDB().Flush())
-				hashes, err := app.EvmBlockTxHashes(1)
+				hashes, err := app.(*evmOnlyApplication).storage.ReceiptDB().GetBlockTxHashes(1)
 				require.NoError(t, err)
 				require.Equal(t, want, hashes.OrPanic("executed block"))
 			})
@@ -125,13 +120,12 @@ func TestFinalizeBlockPreservesOrderedTransactions(t *testing.T) {
 	}
 }
 
-func TestEvmBlockTxHashesWithoutReceipts(t *testing.T) {
+func TestFinalizeBlockWithoutReceipts(t *testing.T) {
 	config, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
 	config.ReceiptDBConfig.Enable = false
 	app := newEVMOnlyTestAppWithStorage(t, nil, gigaconfig.DefaultConfig.Execution, config)
-	_, err = app.EvmBlockTxHashes(1)
-	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
+	require.Nil(t, app.(*evmOnlyApplication).storage.ChainReader())
 	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
 	require.Equal(t, int64(1), app.LastBlockHeight())
@@ -183,14 +177,9 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			commitQC := atypes.NewCommitQC([]*atypes.Signed[*atypes.CommitVote]{keys[0].Sign(atypes.NewCommitVote(prepareQC))})
 			qc := atypes.NewFullCommitQC(commitQC, []*atypes.LaneBlockHeader{laneBlock.Header()})
 			require.NoError(t, qc.Verify(ep, utils.None[*atypes.CommitQC]()))
-			blockStore := blockstore.NewTestStore(t)
-			defer func() { require.NoError(t, blockStore.Close()) }()
-			state, err := data.NewState(&data.Config{App: proxy, GenesisTimestamp: time.Unix(1, 0)}, blockStore)
-			require.NoError(t, err)
-			require.NoError(t, state.PushPartialBlock(t.Context(), qc, data.TestBlockMap([]*atypes.LaneBlock{laneBlock})))
-			header := qc.Header()
-			road, err := state.RoadBlock(t.Context(), header.Height())
-			require.NoError(t, err)
+			road := atypes.NewRoadBlock(qc, []*atypes.LaneBlock{laneBlock})
+			require.NoError(t, storage.BlockStore().WriteBlock(t.Context(), road))
+			header := road.Header()
 			signer := newTestSigner(evmOnlyTestChainID, 0)
 			raw := make([]abevm.RawTx, len(road.Txs()))
 			for i, tx := range road.Txs() {
@@ -206,7 +195,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, app.AwaitCommits())
 			require.NoError(t, storage.ReceiptDB().Flush())
 			require.Equal(t, uint64(2), app.EvmNonce(crypto.PubkeyToAddress(key.PublicKey)))
-			hashes, err := proxy.EvmBlockTxHashes(1)
+			hashes, err := storage.ReceiptDB().GetBlockTxHashes(1)
 			require.NoError(t, err)
 			require.Equal(t, []common.Hash{abevm.RawTx(first).Hash(), abevm.RawTx(second).Hash()}, hashes.OrPanic("executed block"))
 			for i, raw := range []abevm.RawTx{first, second} {
@@ -218,22 +207,17 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.ErrorIs(t, err, receiptdb.ErrNotFound)
 
 			genDoc := &types.GenesisDoc{ChainID: "reordered-block-test", InitialHeight: 1}
-			router, err := p2p.NewGigaFullnodeRouter(&p2p.GigaRouterCommonConfig{
-				DialInterval:   time.Second,
-				App:            proxy,
-				AppHashBuilder: storage.AppHashBuilder(), PersistentStateDir: t.TempDir(),
-			}, atypes.NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32))), state, signer)
-			require.NoError(t, err)
-			found, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
+			chain := storage.ChainReader()
+			found, err := chain.BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
 			require.NoError(t, err)
 			byNumber := found.OrPanic("finalized block")
 			require.Equal(t, []abevm.RawTx{first, second}, byNumber.Txs)
 			require.Equal(t, common.Hash(header.Hash()), byNumber.Hash)
-			byHash, err := router.Common().BlockByHash(t.Context(), byNumber.Hash)
+			byHash, err := chain.BlockByHash(t.Context(), byNumber.Hash)
 			require.NoError(t, err)
 			require.Equal(t, byNumber, byHash.OrPanic("executed block"))
 			requireRPCBlockGasMatchesListedReceipts(t,
-				&rpccore.GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc, Receipts: storage.ReceiptDB()},
+				&rpccore.GigaEnvironment{Proxy: proxy, ChainReader: chain, GenDoc: genDoc},
 				response.GasUsed,
 				[]common.Hash{abevm.RawTx(first).Hash(), abevm.RawTx(second).Hash()},
 				[]common.Hash{abevm.RawTx(afterGap).Hash(), rejectedTx.Hash()})
@@ -242,7 +226,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, app.AwaitCommits())
 			require.NoError(t, storage.ReceiptDB().Flush())
 			require.NoError(t, storage.ReceiptDB().PruneHistory(2))
-			pruned, err := router.Common().BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
+			pruned, err := chain.BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
 			require.ErrorIs(t, err, abevm.ErrPruned)
 			require.False(t, pruned.IsPresent())
 		})

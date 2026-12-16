@@ -119,14 +119,6 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 
 func (app *MockApp) RestoreBlockTime(time.Time) {}
 
-// EvmBlockTxHashes returns an empty transaction list.
-func (app *MockApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
-	if height > app.EvmBlockNumber().Load() {
-		return utils.None[[]common.Hash](), nil
-	}
-	return utils.Some([]common.Hash{}), nil
-}
-
 // EvmBlockNumber returns the receipt head, or finalized head without storage.
 func (app *MockApp) EvmBlockNumber() utils.AtomicRecv[int64] {
 	if storage, ok := app.storage.Get(); ok {
@@ -430,7 +422,7 @@ func checkMockTx(ethTx abevm.EvmTx) (abevm.CheckTxResp, error) {
 	if gas > math.MaxInt64 {
 		return abevm.CheckTxResp{}, fmt.Errorf("EVM gas wanted exceeds int64 max")
 	}
-	return abevm.CheckTxResp{GasEstimated: gas}, nil
+	return abevm.CheckTxResp{GasEstimated: gas, SenderBalance: *new(uint256.Int).SetAllOne()}, nil
 }
 
 // EpochRegistry returns the mock application's retained epoch window.

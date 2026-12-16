@@ -3,6 +3,7 @@ package rpc
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
@@ -34,16 +35,16 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	if height > latest {
 		return nil, nil
 	}
-	records, err := storedBlockReceiptRecords(api.backend, height)
+	found, err := api.backend.GetBlockReceipts(ctx, height)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
 	}
-	// Checked after the read, so a retention floor that rose during it is caught too.
-	earliest, _, err := indexedRange(ctx, api.backend)
-	if err != nil {
-		return nil, err
-	}
-	if height < earliest {
+	records, ok := found.Get()
+	if !ok {
+		earliest, _, err := indexedRange(ctx, api.backend)
+		if err != nil {
+			return nil, err
+		}
 		return nil, prunedError(errBlockReceiptsPruned, height, earliest)
 	}
 	blockHash := block.Hash

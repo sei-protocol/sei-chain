@@ -69,7 +69,7 @@ chain binary embeds), so specs can never drift from the deployed interface.
 
 Phase 3 (PLT-372) covers the v6.7 non-wasm precompiles and the post-phase-2
 methods on bank/staking/gov/distribution (query surface).
-Wasm-gated flows (wasmd, solo CW claims) stay in a later `wasm/` spec dir
+Wasm-gated flows (wasmd) stay in a later `wasm/` spec dir
 behind a live `isWasmEnabled()` check. The ibc precompile and the
 unregistered feegrant precompile (0x…1010) are out of scope.
 

@@ -80,14 +80,15 @@ func newDebugAPI(backend Backend, limits gigaconfig.RPCConfig) *debugAPI {
 // TraceTransaction replays the finalized transaction hash with a tracer and returns its trace. A
 // transaction its block rejected never executed, and is refused.
 func (api *debugAPI) TraceTransaction(ctx context.Context, hash common.Hash, config *tracers.TraceConfig) (any, error) {
-	stored, err := receiptFor(ctx, api.txs.backend, hash)
+	found, err := transactionReceipt(ctx, api.txs.backend, hash)
 	if err != nil {
 		return nil, err
 	}
-	if stored == nil {
+	receipt, ok := found.Get()
+	if !ok {
 		return nil, rpcerr.ResourceNotFound(errTraceTxNotFound)
 	}
-	if !executed(stored) {
+	if !executed(receipt.Receipt) {
 		return nil, rpcerr.InvalidParams(errTraceTxNotExecuted)
 	}
 	// The tracer's lookup has no ctx and reports any failure as not found.
@@ -139,7 +140,7 @@ func (api *debugAPI) TraceBlockByHash(ctx context.Context, hash common.Hash, con
 }
 
 // traceBlockNumber returns number as the trace backend reads it, with earliest and 0x0 resolved to
-// the earliest block the receipt store retains. It rejects a height below the chain's first block or
+// the earliest block whose receipts are held. It rejects a height below the chain's first block or
 // above the latest committed block.
 func (api *debugAPI) traceBlockNumber(ctx context.Context, number ethrpc.BlockNumber) (ethrpc.BlockNumber, error) {
 	kind, err := classifyBlockNumber(number)
@@ -150,7 +151,7 @@ func (api *debugAPI) traceBlockNumber(ctx context.Context, number ethrpc.BlockNu
 	case headBlock:
 		return number, nil
 	case earliestBlock:
-		return ethrpc.BlockNumber(earliestRetainedHeight(api.txs.backend)), nil
+		return ethrpc.BlockNumber(earliestHeight(ctx, api.txs.backend)), nil
 	}
 	if number.Int64() < firstBlockHeight(api.txs.backend) {
 		return 0, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, number))

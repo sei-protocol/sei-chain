@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"context"
 	"fmt"
 	"math/big"
 
@@ -8,6 +9,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	genesistypes "github.com/sei-protocol/sei-chain/sei-cosmos/types/genesis"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // blockNumberKind is what a requested block number names.
@@ -53,8 +55,8 @@ func firstBlockHeight(backend Backend) int64 {
 	return max(backend.GenesisInitialHeight(), genesistypes.DefaultGenesisInitialHeight)
 }
 
-// earliestRetainedHeight returns the lowest block height store retains, never below the chain's
+// earliestHeight returns the lowest block whose receipts and logs are held, never below the chain's
 // first block.
-func earliestRetainedHeight(backend Backend) int64 {
-	return max(firstBlockHeight(backend), backend.EarliestReceiptVersion())
+func earliestHeight(ctx context.Context, backend Backend) int64 {
+	return max(firstBlockHeight(backend), utils.Clamp[int64](backend.EarliestBlock(ctx)))
 }

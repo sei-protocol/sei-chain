@@ -10,7 +10,7 @@ import (
 
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 
-	"github.com/sei-protocol/sei-chain/sei-db/archive"
+	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
@@ -32,7 +32,7 @@ func receiptRecords(block finalizedBlock) ([]receipttypes.ReceiptRecord, error) 
 // encodeReceiptRecord builds the stored receipt for transaction i of a finalized block.
 func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecord, error) {
 	ethReceipt := block.receipts[i]
-	txResult := block.results[i]
+	tx := block.txs[i]
 	transactionIndex, ok := utils.SafeCast[uint32](ethReceipt.TransactionIndex)
 	if !ok {
 		return receipttypes.ReceiptRecord{}, fmt.Errorf("receipt %d transaction index %d exceeds uint32", i, ethReceipt.TransactionIndex)
@@ -49,60 +49,26 @@ func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecor
 		BlockNumber:       block.context.Number,
 		TransactionIndex:  transactionIndex,
 		Status:            status,
-		From:              txResult.Sender.Hex(),
+		From:              tx.Sender().Hex(),
 		Logs:              evmtypes.NewLogsFromEth(ethReceipt.Logs),
 		LogsBloom:         append([]byte(nil), ethReceipt.Bloom[:]...),
 	}
 	if ethReceipt.EffectiveGasPrice != nil {
 		stored.EffectiveGasPrice = ethReceipt.EffectiveGasPrice.Uint64()
 	}
-	if txResult.To != nil {
-		stored.To = txResult.To.Hex()
+	if to := tx.To(); to != nil {
+		stored.To = to.Hex()
 	}
-	if txResult.ContractAddress != (common.Address{}) {
-		stored.ContractAddress = txResult.ContractAddress.Hex()
-	}
-	if txResult.Err != nil {
-		stored.VmError = txResult.Err.Error()
+	if ethReceipt.ContractAddress != (common.Address{}) {
+		stored.ContractAddress = ethReceipt.ContractAddress.Hex()
 	}
 	var reward *big.Int
 	if ethReceipt.EffectiveGasPrice != nil {
-		reward = PriorityFee(ethReceipt.EffectiveGasPrice, block.context.BaseFee)
+		reward = receiptmetrics.PriorityFee(ethReceipt.EffectiveGasPrice, block.context.BaseFee)
 	}
 	return receipttypes.ReceiptRecord{
 		TxHash: ethReceipt.TxHash, Receipt: stored, Reward: reward,
 	}, nil
-}
-
-// ArchivedReceipt returns the receipt of tx, as read from the archive, in the form the receipt store keeps it.
-func ArchivedReceipt(tx *archive.Tx) *evmtypes.Receipt {
-	r := tx.Receipt
-	stored := &evmtypes.Receipt{
-		TxType:            uint32(r.Type),
-		CumulativeGasUsed: r.CumulativeGasUsed,
-		TxHashHex:         r.TxHash.Hex(),
-		GasUsed:           r.GasUsed,
-		BlockNumber:       r.BlockNumber.Uint64(),
-		TransactionIndex:  utils.Clamp[uint32](r.TransactionIndex),
-		Status:            utils.Clamp[uint32](r.Status),
-		From:              tx.Sender.Hex(),
-		LogsBloom:         append([]byte(nil), r.Bloom[:]...),
-		// TODO: the archive does not keep the error a failed transaction ran into, so VmError is empty.
-	}
-	if len(r.Logs) > 0 {
-		// A stored receipt without logs reads back with nil logs.
-		stored.Logs = evmtypes.NewLogsFromEth(r.Logs)
-	}
-	if r.EffectiveGasPrice != nil {
-		stored.EffectiveGasPrice = r.EffectiveGasPrice.Uint64()
-	}
-	if to := tx.Tx.To(); to != nil {
-		stored.To = to.Hex()
-	}
-	if r.ContractAddress != (common.Address{}) {
-		stored.ContractAddress = r.ContractAddress.Hex()
-	}
-	return stored
 }
 
 // receiptRecordsParallel builds a finalized block's receipt records across the executor's worker pool.
@@ -144,17 +110,4 @@ const occParallelReceiptThreshold = 64
 
 func newReceiptContext(ctx context.Context, blockHeight int64) sdk.Context {
 	return sdk.NewContext(nil, tmproto.Header{Height: blockHeight}, false).WithContext(ctx)
-}
-
-// PriorityFee returns effectiveGasPrice less baseFee, a nil baseFee counting as zero, or nil when
-// effectiveGasPrice is below baseFee.
-func PriorityFee(effectiveGasPrice, baseFee *big.Int) *big.Int {
-	fee := new(big.Int).Set(effectiveGasPrice)
-	if baseFee != nil {
-		fee.Sub(fee, baseFee)
-	}
-	if fee.Sign() < 0 {
-		return nil
-	}
-	return fee
 }

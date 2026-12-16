@@ -18,7 +18,7 @@ interface ISolo {
      */
     function claim(bytes memory payload) external returns (bool response);
     /**
-     * @dev Claim assets from a specific contract using approver's signed Cosmos tx payload.
+     * @dev Claim specific native assets using approver's signed Cosmos tx payload.
      * @param payload Signed Cosmos tx payload as bytes.
      * @return response true indicates a successful claim.
      */

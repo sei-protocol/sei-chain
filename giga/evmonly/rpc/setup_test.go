@@ -2,6 +2,9 @@ package rpc
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"math"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -16,6 +19,7 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -97,11 +101,20 @@ func (b *testBackend) GetReceipt(ctx context.Context, txHash common.Hash) (*evmt
 	return b.store.GetReceipt(receiptContext(ctx), txHash)
 }
 
-func (b *testBackend) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+func (b *testBackend) GetBlockReceipts(_ context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
 	if b.store == nil {
 		return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrNotConfigured
 	}
 	return b.store.GetBlockReceipts(blockNumber)
+}
+
+func (b *testBackend) BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error) {
+	found, err := b.GetBlockReceipts(ctx, number)
+	return receiptmetrics.LogsBloom(found.Or(nil)), err
+}
+
+func (b *testBackend) BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error) {
+	return receiptdb.BlockStatsRange(receiptContext(ctx), b.store, from, to, percentiles, fallback)
 }
 
 func (b *testBackend) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
@@ -120,11 +133,12 @@ func (b *testBackend) LatestReceiptVersion() int64 {
 	return b.store.LatestVersion()
 }
 
-func (b *testBackend) EarliestReceiptVersion() int64 {
+// EarliestBlock answers the receipt store's floor: a testBackend has no archive.
+func (b *testBackend) EarliestBlock(context.Context) uint64 {
 	if b.store == nil {
 		return 0
 	}
-	return b.store.EarliestVersion()
+	return utils.Clamp[uint64](b.store.EarliestVersion())
 }
 
 func (b *testBackend) ReceiptHead() utils.AtomicRecv[int64] {
@@ -146,6 +160,81 @@ func (b *testBackend) FilterLogs(
 		return nil, receiptdb.ErrNotConfigured
 	}
 	return b.store.FilterLogs(receiptContext(ctx), fromBlock, toBlock, crit, budget)
+}
+
+func (b *testBackend) TransactionByHash(ctx context.Context, hash common.Hash) (utils.Option[*receipttypes.Transaction], error) {
+	return storedTransaction(ctx, b, hash)
+}
+
+func (b *testBackend) TransactionReceipt(ctx context.Context, hash common.Hash) (utils.Option[*receipttypes.Receipt], error) {
+	return storedTransactionReceipt(ctx, b, hash)
+}
+
+// receiptStoreBackend is a test backend that serves its transactions from a receipt store and its blocks.
+type receiptStoreBackend interface {
+	Backend
+	GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error)
+}
+
+// storedTransaction returns hash's transaction from backend's receipt store and blocks, as a node without an
+// archive serves it.
+func storedTransaction(ctx context.Context, backend receiptStoreBackend, hash common.Hash) (utils.Option[*receipttypes.Transaction], error) {
+	stored, block, err := lookupFinalizedTx(ctx, backend, hash)
+	if err != nil || stored == nil {
+		return utils.None[*receipttypes.Transaction](), err
+	}
+	if int(stored.TransactionIndex) >= len(block.Txs) {
+		return utils.None[*receipttypes.Transaction](), fmt.Errorf("receipt transaction index %d exceeds block %d transaction count %d",
+			stored.TransactionIndex, stored.BlockNumber, len(block.Txs))
+	}
+	tx, err := decodeBlockTx(block.Txs[stored.TransactionIndex], int64(block.Height), int(stored.TransactionIndex)) //nolint:gosec // test heights fit int64
+	if err != nil {
+		return utils.None[*receipttypes.Transaction](), err
+	}
+	return utils.Some(&receipttypes.Transaction{
+		Tx:          tx,
+		Sender:      common.HexToAddress(stored.From),
+		Index:       stored.TransactionIndex,
+		BlockNumber: stored.BlockNumber,
+		BlockHash:   block.Hash,
+		BlockTime:   block.Time,
+	}), nil
+}
+
+// storedTransactionReceipt returns hash's receipt from backend's receipt store and blocks, as a node without an
+// archive serves it.
+func storedTransactionReceipt(ctx context.Context, backend receiptStoreBackend, hash common.Hash) (utils.Option[*receipttypes.Receipt], error) {
+	stored, block, err := lookupFinalizedTx(ctx, backend, hash)
+	if err != nil || stored == nil {
+		return utils.None[*receipttypes.Receipt](), err
+	}
+	return utils.Some(&receipttypes.Receipt{Receipt: stored, BlockHash: block.Hash}), nil
+}
+
+// lookupFinalizedTx returns hash's stored receipt and the finalized block holding it, or a nil receipt when hash is
+// unknown or its block is not yet finalized.
+func lookupFinalizedTx(ctx context.Context, backend receiptStoreBackend, hash common.Hash) (*evmtypes.Receipt, *abevm.EvmBlock, error) {
+	stored, err := backend.GetReceipt(ctx, hash)
+	switch {
+	case errors.Is(err, receiptdb.ErrNotFound):
+		return nil, nil, nil
+	case err != nil:
+		return nil, nil, fmt.Errorf("read transaction receipt: %w", err)
+	case stored == nil:
+		return nil, nil, errors.New("receipt store returned a nil receipt")
+	case stored.BlockNumber > math.MaxInt64:
+		return nil, nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
+	}
+	block, err := loadBackendBlock(ctx, backend, utils.Some(int64(stored.BlockNumber)))
+	switch {
+	case errors.Is(err, errBlockAboveHead):
+		return nil, nil, nil
+	case err != nil:
+		return nil, nil, fmt.Errorf("read receipt block %d: %w", stored.BlockNumber, err)
+	case block == nil:
+		return nil, nil, nil
+	}
+	return stored, block, nil
 }
 
 func (b *testBackend) EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {

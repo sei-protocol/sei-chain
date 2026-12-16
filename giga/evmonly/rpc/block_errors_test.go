@@ -100,7 +100,7 @@ func TestLoadBackendBlockTranslatesPrunedHeight(t *testing.T) {
 	require.EqualError(t, err, "height is not available (requested height: 4)")
 
 	want := errors.New("block read failed")
-	require.Same(t, want, translateBlockError(want, utils.Some[int64](4)))
+	require.Same(t, want, TranslateBlockError(want, utils.Some[int64](4)))
 }
 
 func TestLoadBackendBlockResolvesPrunedLatestLazily(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -115,7 +116,7 @@ func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria
 	case heightBlock:
 		start = crit.FromBlock.Uint64()
 		if start < earliest {
-			return crit, 0, prunedError(errLogRangePruned, start, earliest)
+			return crit, 0, prunedError(receiptdb.ErrLogRangePruned, start, earliest)
 		}
 	}
 	switch toKind {
@@ -153,6 +154,7 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 		}
 		return logs, cursor + 1, nil
 	}
+	initial := cursor
 	earliest, latest, err := indexedRange(ctx, api.backend)
 	if err != nil {
 		return nil, cursor, err
@@ -175,7 +177,7 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 		return nil, oversized.height + 1, rpcerr.LimitExceeded(err)
 	}
 	if err != nil {
-		return nil, cursor, err
+		return nil, initial, err
 	}
 	return logs, end + 1, nil
 }
@@ -262,7 +264,7 @@ func prunedLogsError(crit filters.FilterCriteria, cursor, earliest uint64) error
 	if crit.ToBlock != nil {
 		last = min(last, crit.ToBlock.Uint64())
 	}
-	return rpcerr.ResourceUnavailable(fmt.Errorf("%w: logs of blocks %d to %d were pruned before the filter read them", errLogRangePruned, cursor, last))
+	return rpcerr.ResourceUnavailable(fmt.Errorf("%w: logs of blocks %d to %d were pruned before the filter read them", receiptdb.ErrLogRangePruned, cursor, last))
 }
 
 // exceedsLogCaps reports whether err is a query failing on the log count or byte caps.
