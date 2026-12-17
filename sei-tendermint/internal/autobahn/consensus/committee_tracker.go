@@ -5,8 +5,11 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
+// offlineRoadThreshold is the number of road heights since a validator was last
+// seen at which the tracker considers it offline.
 const offlineRoadThreshold = 10
 
+// committeeTrackerInner holds the current epoch and each member's last-seen road height.
 type committeeTrackerInner struct {
 	epoch   *types.Epoch
 	heights map[types.PublicKey]types.RoadHeight

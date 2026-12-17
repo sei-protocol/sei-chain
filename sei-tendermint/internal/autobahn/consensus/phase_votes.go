@@ -17,6 +17,7 @@ type prepareVotes = phaseVotes[spv, hpv, *types.PrepareQC]
 type commitVotes = phaseVotes[scv, hcv, *types.CommitQC]
 type timeoutVotes = phaseVotes[*types.FullTimeoutVote, types.View, *types.TimeoutQC]
 
+// phaseVote holds a vote with its signer, view, and quorum bucket.
 type phaseVote[V any, B comparable] struct {
 	vote   V
 	key    types.PublicKey
@@ -39,6 +40,7 @@ type voteSet[V any] struct {
 	votes  map[types.PublicKey]V
 }
 
+// phaseVotesInner holds the current epoch's votes and the latest QC view for a phase.
 type phaseVotesInner[V any, B comparable] struct {
 	epoch    types.EpochIndex
 	byKey    map[types.PublicKey]phaseVote[V, B]
