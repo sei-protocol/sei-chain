@@ -66,7 +66,7 @@ func timeoutPhaseVoteForTest(vote *types.FullTimeoutVote) phaseVote[*types.FullT
 
 func TestPhaseVotes_RejectsFutureEpoch(t *testing.T) {
 	e := newVoteTestEnv(utils.TestRng())
-	tv := newTimeoutVotes(newLastSeen(e.ep))
+	tv := newTimeoutVotes(newCommitteeTracker(e.ep))
 	future := types.View{EpochIndex: e.ep.EpochIndex() + 1, Height: e.ep.RoadRange().Next}
 	vote := types.NewFullTimeoutVote(e.keys[0], future, utils.None[*types.PrepareQC]())
 
@@ -76,7 +76,7 @@ func TestPhaseVotes_RejectsFutureEpoch(t *testing.T) {
 func TestPrepareVotes_QuorumFormsQC(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
-	pv := newPrepareVotes(newLastSeen(e.ep))
+	pv := newPrepareVotes(newCommitteeTracker(e.ep))
 	proposal := types.GenProposalForEpoch(rng, e.ep, e.view)
 
 	for _, k := range e.quorum[:len(e.quorum)-1] {
@@ -94,7 +94,7 @@ func TestPrepareVotes_QuorumFormsQC(t *testing.T) {
 func TestPrepareVotes_CountsAcceptedNotDuplicates(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
-	pv := newPrepareVotes(newLastSeen(e.ep))
+	pv := newPrepareVotes(newCommitteeTracker(e.ep))
 	proposal := types.GenProposalForEpoch(rng, e.ep, e.view)
 	ingested := func(k types.SecretKey) int64 {
 		return gathered(t, "tendermint_internal_autobahn_consensus_votes_ingested", map[string]string{
@@ -114,7 +114,7 @@ func TestPrepareVotes_CountsAcceptedNotDuplicates(t *testing.T) {
 func TestPrepareVotes_DoesNotReplaceQCAtSameView(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
-	pv := newPrepareVotes(newLastSeen(e.ep))
+	pv := newPrepareVotes(newCommitteeTracker(e.ep))
 	view1 := e.view.Next()
 	proposal := types.GenProposalForEpoch(rng, e.ep, view1)
 
@@ -133,7 +133,7 @@ func TestPrepareVotes_DoesNotReplaceQCAtSameView(t *testing.T) {
 func TestPrepareVotes_ReplacesQCAtNewerView(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
-	pv := newPrepareVotes(newLastSeen(e.ep))
+	pv := newPrepareVotes(newCommitteeTracker(e.ep))
 	view1 := e.view.Next()
 	c := e.ep.Committee()
 
@@ -164,7 +164,7 @@ func TestPrepareVotes_KeepsFirstVoteAtSameView(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
 	c := e.ep.Committee()
-	pv := newPrepareVotes(newLastSeen(e.ep))
+	pv := newPrepareVotes(newCommitteeTracker(e.ep))
 	proposal := types.GenProposalForEpoch(rng, e.ep, e.view)
 	conflict := types.GenProposalForEpoch(rng, e.ep, e.view)
 
@@ -183,7 +183,7 @@ func TestPrepareVotes_IgnoresStaleVoteFromSameValidator(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
 	c := e.ep.Committee()
-	pv := newPrepareVotes(newLastSeen(e.ep))
+	pv := newPrepareVotes(newCommitteeTracker(e.ep))
 	older := types.GenProposalForEpoch(rng, e.ep, e.view)
 	newer := types.GenProposalForEpoch(rng, e.ep, e.view.Next())
 
@@ -205,7 +205,7 @@ func TestPrepareVotes_IgnoresVerifiedVotesFromEarlierEpoch(t *testing.T) {
 	next := types.NewEpoch(1, e.ep.RoadRange().Next, c, e.ep.Params())
 	oldProposal := types.GenProposalForEpoch(rng, e.ep, e.view)
 	newProposal := types.GenProposalForEpoch(rng, next, types.View{Height: next.RoadRange().First})
-	pv := newPrepareVotes(newLastSeen(e.ep))
+	pv := newPrepareVotes(newCommitteeTracker(e.ep))
 
 	pv.pushVerified(c, signedPhaseVoteForTest(e.quorum[0].Sign(types.NewPrepareVote(newProposal))))
 	for _, k := range e.quorum {
@@ -226,7 +226,7 @@ func TestPrepareVotes_IgnoresVerifiedVotesFromEarlierEpoch(t *testing.T) {
 func TestPrepareVotes_ConflictingProposalsDoNotFormQC(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
-	pv := newPrepareVotes(newLastSeen(e.ep))
+	pv := newPrepareVotes(newCommitteeTracker(e.ep))
 	first, second := e.splitBelowQuorum(t)
 	a := types.GenProposalForEpoch(rng, e.ep, e.view)
 	b := types.GenProposalForEpoch(rng, e.ep, e.view)
@@ -243,7 +243,7 @@ func TestPrepareVotes_ConflictingProposalsDoNotFormQC(t *testing.T) {
 func TestCommitVotes_QuorumFormsQC(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
-	cv := newCommitVotes(newLastSeen(e.ep))
+	cv := newCommitVotes(newCommitteeTracker(e.ep))
 	proposal := types.GenProposalForEpoch(rng, e.ep, e.view)
 
 	prepareQC := types.BuildPrepareQC(e.keys, proposal)
@@ -261,7 +261,7 @@ func TestCommitVotes_QuorumFormsQC(t *testing.T) {
 func TestCommitVotes_ConflictingProposalsDoNotFormQC(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
-	cv := newCommitVotes(newLastSeen(e.ep))
+	cv := newCommitVotes(newCommitteeTracker(e.ep))
 	first, second := e.splitBelowQuorum(t)
 	a := types.GenProposalForEpoch(rng, e.ep, e.view)
 	b := types.GenProposalForEpoch(rng, e.ep, e.view)
@@ -280,7 +280,7 @@ func TestCommitVotes_ConflictingProposalsDoNotFormQC(t *testing.T) {
 func TestTimeoutVotes_QuorumFormsQC(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
-	tv := newTimeoutVotes(newLastSeen(e.ep))
+	tv := newTimeoutVotes(newCommitteeTracker(e.ep))
 	pqc := makePrepareQC(e.keys, types.GenProposalForEpoch(rng, e.ep, e.view))
 
 	for _, k := range e.quorum {
@@ -298,7 +298,7 @@ func TestTimeoutVotes_QuorumFormsQC(t *testing.T) {
 func TestTimeoutVotes_DifferingPrepareQCsFormQC(t *testing.T) {
 	rng := utils.TestRng()
 	e := newVoteTestEnv(rng)
-	tv := newTimeoutVotes(newLastSeen(e.ep))
+	tv := newTimeoutVotes(newCommitteeTracker(e.ep))
 	pqc := makePrepareQC(e.keys, types.GenProposalForEpoch(rng, e.ep, e.view))
 
 	for i, k := range e.quorum {

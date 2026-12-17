@@ -17,7 +17,6 @@ import (
 func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		const wantSkipped = 2
 		keys := utils.TestRng().GenSliceN(4, types.GenSecretKey)
 		validator0 := keys[0].Public()
 		weights := make(map[types.PublicKey]uint64, len(keys))

@@ -13,6 +13,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -462,7 +463,7 @@ type pushVoteCase struct {
 	name   string
 	quorum func(*types.Committee) uint64
 	push   func(liveEnv, types.SecretKey, *types.Proposal) error
-	badSig utils.Option[func(liveEnv, *types.Proposal) error]
+	badSig func(liveEnv, *types.Proposal) error
 	qcView func(*State) (types.View, bool)
 }
 
@@ -478,9 +479,9 @@ func pushVoteCases() []pushVoteCase {
 			push: func(e liveEnv, k types.SecretKey, p *types.Proposal) error {
 				return e.s.PushPrepareVote(e.t.Context(), k.Sign(types.NewPrepareVote(p)))
 			},
-			badSig: utils.Some(func(e liveEnv, p *types.Proposal) error {
+			badSig: func(e liveEnv, p *types.Proposal) error {
 				return e.s.PushPrepareVote(e.t.Context(), types.SignedForTesting(types.NewPrepareVote(p), fakeSig(e.keys[0].Public())))
-			}),
+			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.prepareQC().Load().Get()
 				if !ok {
@@ -495,9 +496,9 @@ func pushVoteCases() []pushVoteCase {
 			push: func(e liveEnv, k types.SecretKey, p *types.Proposal) error {
 				return e.s.PushCommitVote(e.t.Context(), k.Sign(types.NewCommitVote(types.BuildPrepareQC(e.keys, p))))
 			},
-			badSig: utils.Some(func(e liveEnv, p *types.Proposal) error {
+			badSig: func(e liveEnv, p *types.Proposal) error {
 				return e.s.PushCommitVote(e.t.Context(), types.SignedForTesting(types.NewCommitVote(types.BuildPrepareQC(e.keys, p)), fakeSig(e.keys[0].Public())))
-			}),
+			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.commitQC().Load().Get()
 				if !ok {
@@ -509,8 +510,15 @@ func pushVoteCases() []pushVoteCase {
 		{
 			name:   "timeout",
 			quorum: (*types.Committee).TimeoutQuorum,
-			push: func(e liveEnv, k types.SecretKey, _ *types.Proposal) error {
-				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(k, e.vs.View(), utils.None[*types.PrepareQC]()))
+			push: func(e liveEnv, k types.SecretKey, p *types.Proposal) error {
+				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(k, p.View(), utils.None[*types.PrepareQC]()))
+			},
+			badSig: func(e liveEnv, p *types.Proposal) error {
+				vote := types.SignedForTesting(types.NewTimeoutVote(p.View(), utils.None[types.ViewNumber]()), fakeSig(e.keys[0].Public()))
+				fullVote := utils.OrPanic1(types.FullTimeoutVoteConv.Decode(&pb.FullTimeoutVote{
+					VoteV2: types.SignedTimeoutVoteConv.Encode(vote),
+				}))
+				return e.s.PushTimeoutVote(e.t.Context(), fullVote)
 			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.timeoutQC().Load().Get()
@@ -548,19 +556,27 @@ func TestPushVote(t *testing.T) {
 			require.False(t, ok)
 		})
 
-		if badSig, ok := tc.badSig.Get(); ok {
-			t.Run(tc.name+"/rejects bad sig", func(t *testing.T) {
-				e := newLiveEnv(t, utils.TestRng())
-				require.Error(t, badSig(e, e.proposal()))
-			})
+		t.Run(tc.name+"/rejects bad sig", func(t *testing.T) {
+			e := newLiveEnv(t, utils.TestRng())
+			key := e.keys[0]
+			parent := types.BuildCommitQC(e.vs.Epoch, e.keys, e.vs.CommitQC, nil)
+			view := e.vs.View()
+			view.Height = parent.Height() + 1
+			p := types.ProposalWithParent(e.vs.Epoch, view, utils.Some(parent))
 
-			t.Run(tc.name+"/skips verification for an equal view", func(t *testing.T) {
-				e := newLiveEnv(t, utils.TestRng())
-				p := e.proposal()
-				require.NoError(t, tc.push(e, e.keys[0], p))
-				require.NoError(t, badSig(e, p))
-			})
-		}
+			require.Error(t, tc.badSig(e, p))
+			for inner := range e.s.committeeTracker.inner.Lock() {
+				require.Equal(t, utils.Some(e.vs.Epoch.RoadRange().First), utils.MapAt(inner.heights, key.Public()))
+			}
+			require.NoError(t, tc.push(e, key, p))
+		})
+
+		t.Run(tc.name+"/skips verification for an equal view", func(t *testing.T) {
+			e := newLiveEnv(t, utils.TestRng())
+			p := e.proposal()
+			require.NoError(t, tc.push(e, e.keys[0], p))
+			require.NoError(t, tc.badSig(e, p))
+		})
 	}
 
 }
@@ -735,9 +751,9 @@ func TestPushVoteEpoch(t *testing.T) {
 				return tc.wait(ctx, e.s, p.View())
 			})
 			require.NoError(t, err)
-			for seen := range e.s.prepareVotes.phase.seen.inner.Lock() {
+			for inner := range e.s.prepareVotes.phase.tracker.inner.Lock() {
 				for _, k := range keys {
-					require.Equal(t, p.View().Height, seen.heights[k.Public()])
+					require.Equal(t, p.View().Height, inner.heights[k.Public()])
 				}
 			}
 		})

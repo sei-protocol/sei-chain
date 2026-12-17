@@ -26,10 +26,10 @@ type phaseVote[V any, B comparable] struct {
 
 // phaseVotesCfg configures verification, grouping, and QC formation for a consensus phase.
 type phaseVotesCfg[V any, B comparable, QC any] struct {
-	seen   *lastSeen
-	verify func(V, *types.Epoch) error
-	quorum func(*types.Committee) uint64
-	newQC  func([]V) QC
+	tracker *committeeTracker
+	verify  func(V, *types.Epoch) error
+	quorum  func(*types.Committee) uint64
+	newQC   func([]V) QC
 	// voteType is the votes_ingested{type} label.
 	voteType metrics.VoteType
 }
@@ -64,7 +64,9 @@ func newPhaseVotes[V any, B comparable, QC any](phase phaseVotesCfg[V, B, QC]) *
 	}
 }
 
-// Push verifies and counts vote for epoch. Earlier votes are ignored and later votes return an error.
+// Push verifies and counts a new vote for the supplied epoch.
+// It ignores votes from earlier epochs and votes at or below the signer's last
+// recorded view without verification. Votes from later epochs return an error.
 func (p *phaseVotes[V, B, QC]) Push(epoch *types.Epoch, vote phaseVote[V, B]) error {
 	if got, want := vote.view.EpochIndex, epoch.EpochIndex(); got != want {
 		if got > want {
@@ -81,7 +83,7 @@ func (p *phaseVotes[V, B, QC]) Push(epoch *types.Epoch, vote phaseVote[V, B]) er
 	if err := p.phase.verify(vote.vote, epoch); err != nil {
 		return err
 	}
-	p.phase.seen.Observe(epoch, vote.key, vote.view.Height)
+	p.phase.tracker.Observe(epoch, vote.key, vote.view.Height)
 	p.pushVerified(epoch.Committee(), vote)
 	return nil
 }
@@ -165,10 +167,10 @@ func (p *phaseVotes[V, B, QC]) pushVerified(c *types.Committee, vote phaseVote[V
 	}
 }
 
-// newPrepareVotes returns an empty prepare-phase vote aggregator.
-func newPrepareVotes(seen *lastSeen) *prepareVotes {
+// newPrepareVotes returns an empty prepare vote collector.
+func newPrepareVotes(tracker *committeeTracker) *prepareVotes {
 	return newPhaseVotes(phaseVotesCfg[spv, hpv, *types.PrepareQC]{
-		seen:     seen,
+		tracker:  tracker,
 		verify:   verifySignedVote[*types.PrepareVote],
 		quorum:   (*types.Committee).PrepareQuorum,
 		newQC:    types.NewPrepareQC,
@@ -176,10 +178,10 @@ func newPrepareVotes(seen *lastSeen) *prepareVotes {
 	})
 }
 
-// newCommitVotes returns an empty commit-phase vote aggregator.
-func newCommitVotes(seen *lastSeen) *commitVotes {
+// newCommitVotes returns an empty commit vote collector.
+func newCommitVotes(tracker *committeeTracker) *commitVotes {
 	return newPhaseVotes(phaseVotesCfg[scv, hcv, *types.CommitQC]{
-		seen:     seen,
+		tracker:  tracker,
 		verify:   verifySignedVote[*types.CommitVote],
 		quorum:   (*types.Committee).CommitQuorum,
 		newQC:    types.NewCommitQC,
@@ -187,10 +189,10 @@ func newCommitVotes(seen *lastSeen) *commitVotes {
 	})
 }
 
-// newTimeoutVotes returns an empty timeout-phase vote aggregator.
-func newTimeoutVotes(seen *lastSeen) *timeoutVotes {
+// newTimeoutVotes returns an empty timeout vote collector.
+func newTimeoutVotes(tracker *committeeTracker) *timeoutVotes {
 	return newPhaseVotes(phaseVotesCfg[*types.FullTimeoutVote, types.View, *types.TimeoutQC]{
-		seen:     seen,
+		tracker:  tracker,
 		verify:   (*types.FullTimeoutVote).Verify,
 		quorum:   (*types.Committee).TimeoutQuorum,
 		newQC:    types.NewTimeoutQC,

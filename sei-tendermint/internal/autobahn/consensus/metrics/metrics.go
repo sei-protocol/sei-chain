@@ -19,15 +19,15 @@ const (
 
 //go:generate go run github.com/sei-protocol/sei-chain/sei-tendermint/scripts/metricsgen -struct=metrics
 type metrics struct {
-	// TimeoutQCs formed locally or applied from the network, labeled by leader address.
+	// TimeoutQCs formed locally or applied from the network, labeled by the leader's Ed25519 validator address.
 	timeouts prometheus.CounterIntVec `metrics_labels:"leader"`
-	// Timeout votes this replica cast, labeled by leader address and local phase.
+	// Timeout votes this replica cast, labeled by the leader's Ed25519 validator address and local phase.
 	timeoutVotes prometheus.CounterIntVec `metrics_labels:"leader,phase"`
-	// Views for which this replica skipped waiting for the leader, labeled by leader address.
+	// Views for which this replica skipped waiting for the leader, labeled by the leader's Ed25519 validator address.
 	viewsSkipped prometheus.CounterIntVec `metrics_labels:"leader"`
-	// CommitQCs admitted by avail, labeled by the committed view's leader address.
+	// CommitQCs admitted by avail, labeled by the Ed25519 validator address of the committed view's leader.
 	commits prometheus.CounterIntVec `metrics_labels:"leader"`
-	// Votes the aggregator accepted (new for that replica, or a strictly later view), labeled by vote type and signer address.
+	// Votes the phase vote collector accepted (the signer's first vote or a vote for a strictly later view), labeled by vote type and signer address.
 	votesIngested prometheus.CounterIntVec `metrics_labels:"type,validator"`
 	// View number of the current consensus view.
 	viewNumber prometheus.GaugeIntVec

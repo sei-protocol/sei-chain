@@ -20,7 +20,7 @@ import (
 
 var meters = metrics.Get()
 
-// ViewTimeoutFunc waits until a view times out under the consensus spec.
+// ViewTimeoutFunc waits for the timeout of the view described by spec.
 // It must return when ctx is canceled.
 type ViewTimeoutFunc = func(ctx context.Context, spec types.ViewSpec) error
 
@@ -73,10 +73,10 @@ type State struct {
 	// persister writes inner's persistedInner to disk when PersistentStateDir is set; None when disabled.
 	persister utils.Option[persist.Persister[*pb.PersistedInner]]
 
-	lastSeen     *lastSeen
-	timeoutVotes *timeoutVotes
-	prepareVotes *prepareVotes
-	commitVotes  *commitVotes
+	committeeTracker *committeeTracker
+	timeoutVotes     *timeoutVotes
+	prepareVotes     *prepareVotes
+	commitVotes      *commitVotes
 
 	myView        utils.AtomicSend[types.ViewSpec]
 	myProposal    utils.AtomicSend[utils.Option[*types.FullProposal]]
@@ -140,7 +140,7 @@ func newState(
 	}
 
 	innerSend := new(utils.NewAtomicSend(initialInner))
-	lastSeen := newLastSeen(initialInner.spec.Epoch)
+	committeeTracker := newCommitteeTracker(initialInner.spec.Epoch)
 	s := &State{
 		cfg: cfg,
 		// metrics: NewMetrics(),
@@ -149,10 +149,10 @@ func newState(
 		innerRecv: innerSend.Subscribe(),
 		persister: pers,
 
-		lastSeen:     lastSeen,
-		timeoutVotes: newTimeoutVotes(lastSeen),
-		prepareVotes: newPrepareVotes(lastSeen),
-		commitVotes:  newCommitVotes(lastSeen),
+		committeeTracker: committeeTracker,
+		timeoutVotes:     newTimeoutVotes(committeeTracker),
+		prepareVotes:     newPrepareVotes(committeeTracker),
+		commitVotes:      newCommitVotes(committeeTracker),
 
 		myView:        utils.NewAtomicSend(types.ViewSpec{ConsensusSpec: initialInner.spec, TimeoutQC: initialInner.TimeoutQC}),
 		myProposal:    utils.NewAtomicSend(utils.None[*types.FullProposal]()),
@@ -364,7 +364,7 @@ func (s *State) Run(ctx context.Context) error {
 		scope.SpawnNamed("voteTimeout", func() error {
 			return s.myView.Iter(ctx, func(ctx context.Context, vs types.ViewSpec) error {
 				view := vs.View()
-				if s.lastSeen.ShouldSkip(vs) {
+				if s.committeeTracker.ShouldSkip(vs) {
 					leader := vs.Epoch.Committee().Leader(view)
 					meters.ViewsSkippedInc(leader)
 				} else if err := s.cfg.ViewTimeout(ctx, vs); err != nil {
