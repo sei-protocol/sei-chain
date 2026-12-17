@@ -290,9 +290,13 @@ func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.Co
 	if err != nil {
 		return utils.None[precompiles.Registry](), err
 	}
+	skipHeights := make([]abevm.EvmHeight, len(skipUpgradeHeights))
+	for i, height := range skipUpgradeHeights {
+		skipHeights[i] = abevm.EvmHeight(height)
+	}
 	return utils.Some(evmonlyapp.NewGovRegistry(params, governance.StartingProposalID, electorate, evmonlyapp.GovUpgrades{
 		Applied:     governance.AppliedUpgrades,
-		SkipHeights: skipUpgradeHeights,
+		SkipHeights: skipHeights,
 	}, stakingGenesis, epochParams)), nil
 }
 

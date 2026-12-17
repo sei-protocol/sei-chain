@@ -33,8 +33,8 @@ func TestAValidatorOutrankedLeavesTheSetAndUnbonds(t *testing.T) {
 	require.Equal(t, statusBonded, h.validator(val3).status)
 	v2 := h.validator(val2)
 	require.Equal(t, statusUnbonding, v2.status)
-	require.Equal(t, h.time-second+testParams.UnbondingTime, v2.unbondingTime)
-	require.Equal(t, h.number-1, v2.unbondingHeight)
+	require.Equal(t, h.time-second+testParams.UnbondingTime, v2.unbondingTime.UnixNano())
+	require.Equal(t, h.number-1, uint64(v2.unbondingHeight))
 	h.requireInvariants(alice)
 
 	h.advance(testParams.UnbondingTime - 2*second)
@@ -156,8 +156,8 @@ func TestARedelegationFromAnUnbondingValidatorEndsWithIt(t *testing.T) {
 
 	require.NoError(t, h.redelegate(alice, val2, val1, sei(5)))
 	e := h.store().redelegationQueue().entry(0)
-	require.Equal(t, v2.unbondingTime, h.store().Uint64(at(e, queueCompletionTime), queueCompletionTime.offset))
-	require.Equal(t, v2.unbondingHeight, h.store().Uint64(at(e, redelegationQueueCreationHeight), redelegationQueueCreationHeight.offset))
+	require.Equal(t, v2.unbondingTime.UnixNano(), h.store().Uint64(at(e, queueCompletionTime), queueCompletionTime.offset))
+	require.Equal(t, uint64(v2.unbondingHeight), h.store().Uint64(at(e, redelegationQueueCreationHeight), redelegationQueueCreationHeight.offset))
 	h.requireInvariants(alice, bob)
 }
 
@@ -170,7 +170,7 @@ func TestAShorterUnbondingTimeQueuesBehindTheLongerOnes(t *testing.T) {
 	h.endCurrentEpoch()
 	require.NoError(t, h.undelegate(alice, val1, sei(1)))
 	entries := must(h.store().unbondingEntries(alice, val1))
-	require.Equal(t, first, entries[1].completionTime, "the new entry waits for the one ahead of it")
+	require.Equal(t, first, entries[1].completionTime.UnixNano(), "the new entry waits for the one ahead of it")
 	h.requireInvariants(alice)
 }
 

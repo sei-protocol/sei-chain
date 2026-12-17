@@ -140,7 +140,7 @@ func TestBlockReadsOpenNoLittIterator(t *testing.T) {
 	require.NoError(t, s.Flush())
 	reader := readerOver(s, iteratorRefusingTable{Table: s.receipts})
 
-	hashes, err := reader.GetBlockTxHashes(7)
+	hashes, err := reader.getBlockTxHashes(7)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{firstHash, lastHash}, hashes.OrPanic("stored block"))
 
@@ -160,7 +160,7 @@ func TestBlockReadsEmptyBlock(t *testing.T) {
 	require.NoError(t, receiptfixture.SetReceipts(s, newTestCtxAtHeight(5), nil))
 	require.NoError(t, s.Flush())
 
-	hashes, err := s.GetBlockTxHashes(5)
+	hashes, err := s.getBlockTxHashes(5)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{}, hashes.OrPanic("stored empty block"))
 
@@ -182,7 +182,7 @@ func TestBlockReadsReturnNoneOutsideTheRetainedRange(t *testing.T) {
 	require.NoError(t, s.pruneBlocksBelow(2))
 
 	for _, block := range []uint64{1, 4} {
-		hashes, err := s.GetBlockTxHashes(abevm.EvmHeight(block)) //nolint:gosec // small test heights
+		hashes, err := s.getBlockTxHashes(abevm.EvmHeight(block)) //nolint:gosec // small test heights
 		require.NoError(t, err)
 		require.False(t, hashes.IsPresent(), "block %d", block)
 		found, err := s.GetBlockReceipts(abevm.EvmHeight(block))
@@ -206,7 +206,7 @@ func TestBlockReadsReturnNoneForAnAbsentBlock(t *testing.T) {
 	require.NoError(t, s.Flush())
 	reader := readerOver(s, absentValuesTable{Table: s.receipts})
 
-	hashes, err := reader.GetBlockTxHashes(1)
+	hashes, err := reader.getBlockTxHashes(1)
 	require.NoError(t, err)
 	require.False(t, hashes.IsPresent())
 	found, err := reader.GetBlockReceipts(1)

@@ -139,6 +139,10 @@ func precompileBlockContext(evm *vm.EVM) (precompiles.BlockContext, error) {
 	if err != nil {
 		return precompiles.BlockContext{}, err
 	}
+	timestamp, err := abevm.EvmTimestampFromUnixNano(evm.Context.SeiTimeNano)
+	if err != nil {
+		return precompiles.BlockContext{}, err
+	}
 	var baseFee uint256.Int
 	if fee := evm.Context.BaseFee; fee != nil {
 		if baseFee.SetFromBig(fee) || fee.Sign() < 0 {
@@ -147,7 +151,7 @@ func precompileBlockContext(evm *vm.EVM) (precompiles.BlockContext, error) {
 	}
 	block := precompiles.BlockContext{
 		Number:      abevm.EvmHeight(evm.Context.BlockNumber.Uint64()),
-		UnixNano:    abevm.EvmTimestamp(evm.Context.SeiTimeNano),
+		Timestamp:   timestamp,
 		ChainID:     chainID,
 		BaseFee:     baseFee,
 		BlobBaseFee: cloneOptionalBig(evm.Context.BlobBaseFee),

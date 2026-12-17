@@ -11,8 +11,6 @@ import (
 
 	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -34,6 +32,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/lthash"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/statewal"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	autobahn "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -47,10 +46,10 @@ type emptyStateView struct {
 	gigatypes.StateView
 
 	// The block height the view reports.
-	height int64
+	height abevm.EvmHeight
 }
 
-func (v emptyStateView) GetBlockHeight() int64 { return v.height }
+func (v emptyStateView) GetBlockHeight() abevm.EvmHeight { return v.height }
 
 func (v emptyStateView) BatchGetRaw([][]byte) map[string][]byte { return map[string][]byte{} }
 
@@ -163,8 +162,7 @@ func liveStateDBSnapshotDir(dataDir string, version int64) string {
 // before the block.
 func writeWALOnly(t *testing.T, wal statewal.StateWAL, block uint64, changes *gigatypes.StateChangeSet) {
 	t.Helper()
-	//nolint:gosec // small test heights
-	mutations, err := flatkv.MutationsFromStateChangeSet(changes, block, emptyStateView{height: int64(block) - 1},
+	mutations, err := flatkv.MutationsFromStateChangeSet(changes, block, emptyStateView{height: abevm.EvmHeight(block - 1)},
 		flatkvconfig.DefaultConfig())
 	require.NoError(t, err)
 	require.NoError(t, wal.Write(block, mutations))
@@ -246,8 +244,8 @@ func recordStateHash(hashes *[][32]byte) func(context.Context, int64, *lthash.Bl
 }
 
 // recordBUDHash returns a BUD hasher report function that appends each block's BUD hash to hashes.
-func recordBUDHash(hashes *[][32]byte) func(context.Context, uint64, [32]byte) error {
-	return func(_ context.Context, _ uint64, budHash [32]byte) error {
+func recordBUDHash(hashes *[][32]byte) func(context.Context, abevm.EvmHeight, [32]byte) error {
+	return func(_ context.Context, _ abevm.EvmHeight, budHash [32]byte) error {
 		*hashes = append(*hashes, budHash)
 		return nil
 	}
@@ -277,7 +275,7 @@ func appendAppHashes(t *testing.T, cfg *config.GigaStorageConfig, stateHashes []
 	var previous [32]byte
 	for i, stateHash := range stateHashes {
 		height := uint64(i) + 1 //nolint:gosec // small test heights
-		record := apphash.NewAppHashData(appHashConfig.ChainID, height, testBlockHash(height), stateHash,
+		record := apphash.NewAppHashData(appHashConfig.ChainID, abevm.EvmHeight(height), testBlockHash(height), stateHash,
 			apphash.BUDHash(budHashes[i]), noReceipts, previous)
 		records = append(records, record)
 		previous = record.AppHash()

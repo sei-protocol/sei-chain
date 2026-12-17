@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math/big"
 	"testing"
-	"time"
 
 	"github.com/holiman/uint256"
 
@@ -40,7 +39,7 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 			receipts := evmonly.NewMemoryReceiptStore()
 			executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: chainConfig, OCCWorkers: workers}, evmonly.WithStore(store), evmonly.WithReceiptStore(receipts))
 			defer executor.Close()
-			blockCtx := evmonly.BlockContext{Number: 1, UnixNano: 1_700_000_000_000_000_000, GasLimit: 1_000_000, ChainID: utils.Some(utils.OrPanic1(abevm.ChainIDFromBig(chainID))), BaseFee: uint256.Int{}, BlobBaseFee: big.NewInt(1), BlockHash: common.Hash{1}}
+			blockCtx := evmonly.BlockContext{Number: 1, Timestamp: 1_700_000_000_000_000_000, GasLimit: 1_000_000, ChainID: utils.Some(utils.OrPanic1(abevm.ChainIDFromBig(chainID))), BaseFee: uint256.Int{}, BlobBaseFee: big.NewInt(1), BlockHash: common.Hash{1}}
 			result, err := executor.ExecuteBlock(t.Context(), evmonly.BlockRequest{Context: blockCtx, Txs: []abevm.RawTx{rawRejected, rawFirst, rawSecond}, TxsOrdered: true})
 			require.NoError(t, err)
 			defer result.Release()
@@ -48,13 +47,13 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 			block := &abevm.EvmBlock{
 				EvmBlockHeader: abevm.EvmBlockHeader{
 					Height:    1,
-					Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(0, int64(blockCtx.UnixNano)))),
+					Timestamp: blockCtx.Timestamp,
 				},
 			}
 			byHash := map[common.Hash]abevm.RawTx{first.Hash(): rawFirst, second.Hash(): rawSecond, rejected.Hash(): rawRejected}
-			hashes, err := receipts.GetBlockTxHashes(1)
+			summary, err := receipts.GetBlockHeaderWithTxHashes(t.Context(), 1)
 			require.NoError(t, err)
-			for _, hash := range hashes.OrPanic("stored block") {
+			for _, hash := range summary.OrPanic("stored block").TxHashes {
 				block.Txs = append(block.Txs, byHash[hash])
 			}
 			require.Equal(t, []abevm.RawTx{rawFirst, rawSecond}, block.Txs)
@@ -72,7 +71,7 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 			backend.store = receipts
 			blocks := &blockAPI{backend: backend}
 			txs := &txAPI{backend: backend}
-			traces := &traceBackend{backend: backend}
+			traces := newTraceBackend(backend)
 			for i, expected := range []*ethtypes.Transaction{first, second} {
 				got, err := txs.GetTransactionByHash(t.Context(), expected.Hash())
 				require.NoError(t, err)

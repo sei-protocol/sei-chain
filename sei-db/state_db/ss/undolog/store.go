@@ -6,6 +6,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb/undo"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var _ gigatypes.HistoricalStateStore = (*undoLogStore)(nil)
@@ -60,5 +61,5 @@ func (s *undoLogStore) OpenView(version int64) (gigatypes.RawStateView, bool) {
 	if !ok {
 		return nil, false
 	}
-	return &historicalStateView{view: view, height: version}, true
+	return &historicalStateView{view: view, height: abevm.EvmHeight(version)}, true //nolint:gosec // The undo DB rejects negative versions.
 }

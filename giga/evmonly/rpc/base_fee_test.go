@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -22,7 +21,7 @@ import (
 func TestBlockBaseFee(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockBaseFee(t, store, 1, 7)
-	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(2), nil))
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, t.Context(), 2, nil, nil))
 	backend := &testBackend{
 		blockNumber: func() uint64 { return 2 },
 		baseFee:     func() *big.Int { return big.NewInt(8) },

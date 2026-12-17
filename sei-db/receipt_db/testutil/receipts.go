@@ -38,15 +38,24 @@ func fixtureContext(ctx blockContext) context.Context {
 
 // SetReceipts writes fixture receipts without finalized header metadata.
 func SetReceipts(store receiptdb.GigaReceiptStore, ctx blockContext, records []receipttypes.ReceiptRecord) error {
+	height := ctx.BlockHeight()
+	if height < 0 {
+		return fmt.Errorf("receipt block height must not be negative: %d", height)
+	}
+	request := fixtureContext(ctx)
+	baseFee, _ := request.Value(baseFeeKey{}).(*big.Int)
+	return SetReceiptsAtHeight(store, request, abevm.EvmHeight(height), baseFee, records) //nolint:gosec // Negative heights were rejected.
+}
+
+// SetReceiptsAtHeight writes fixture receipts at height without finalized header metadata.
+func SetReceiptsAtHeight(store receiptdb.GigaReceiptStore, ctx context.Context, height abevm.EvmHeight, baseFee *big.Int, records []receipttypes.ReceiptRecord) error {
 	writer, ok := store.(interface {
-		SetReceiptsForTesting(context.Context, int64, *big.Int, []receipttypes.ReceiptRecord) error
+		SetReceiptsForTesting(context.Context, abevm.EvmHeight, *big.Int, []receipttypes.ReceiptRecord) error
 	})
 	if !ok {
 		return fmt.Errorf("receipt store %T cannot write fixtures without headers", store)
 	}
-	request := fixtureContext(ctx)
-	baseFee, _ := request.Value(baseFeeKey{}).(*big.Int)
-	return writer.SetReceiptsForTesting(request, ctx.BlockHeight(), baseFee, records)
+	return writer.SetReceiptsForTesting(ctx, height, baseFee, records)
 }
 
 // SetBlockForTesting stores receipts with a synthetic header for tests and benchmarks.

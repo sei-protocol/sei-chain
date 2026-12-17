@@ -9,6 +9,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var (
@@ -80,7 +81,7 @@ func readElectorate(state precompiles.State, electorate Electorate) (electorateS
 // one unit plus one per validator that electorate holds. It returns the
 // electorate and reports whether counting began. A tally already counting
 // keeps its electorate.
-func beginCount(s store, id, end uint64, budget *uint64) (electorateSnapshot, bool, error) {
+func beginCount(s store, id uint64, end abevm.EvmTimestamp, budget *uint64) (electorateSnapshot, bool, error) {
 	t := s.tally(id)
 	if t.counting {
 		snap, err := s.electorate(t.electorate)
@@ -104,10 +105,10 @@ func beginCount(s store, id, end uint64, budget *uint64) (electorateSnapshot, bo
 
 // electorateThrough returns the oldest held electorate that holds through
 // end, if any.
-func (s store) electorateThrough(end uint64) (uint64, bool) {
+func (s store) electorateThrough(end abevm.EvmTimestamp) (uint64, bool) {
 	first, last := s.heldElectorates()
 	for k := first; k <= last && k-first < maxHeldElectorates; k++ {
-		if until := s.electorateUntil(k); until == 0 || until >= end {
+		if until := s.electorateUntil(k); until == 0 || until.UnixNano() >= end.UnixNano() {
 			return k, true
 		}
 	}
@@ -212,7 +213,7 @@ func finishTally(s store, id uint64, prop proposal, params Params, snap electora
 // liveTally returns the tally of proposal id, whose voting ends at end, as if
 // its voting ended now, without writing state, as x/gov's TallyResult query
 // does for a proposal in voting.
-func liveTally(electorate Electorate, s store, id, end uint64) (tallyOutcome, error) {
+func liveTally(electorate Electorate, s store, id uint64, end abevm.EvmTimestamp) (tallyOutcome, error) {
 	t := s.tally(id)
 	snap, err := liveElectorate(electorate, s, t, end)
 	if err != nil {
@@ -244,7 +245,7 @@ func liveTally(electorate Electorate, s store, id, end uint64) (tallyOutcome, er
 // ends at end, is weighed against if its voting ended now: the held electorate
 // t is being counted against, else the oldest held electorate that holds
 // through end, else electorate as it stands.
-func liveElectorate(electorate Electorate, s store, t tallyState, end uint64) (electorateSnapshot, error) {
+func liveElectorate(electorate Electorate, s store, t tallyState, end abevm.EvmTimestamp) (electorateSnapshot, error) {
 	if t.counting {
 		return s.electorate(t.electorate)
 	}

@@ -89,7 +89,7 @@ type GasMeter interface {
 // BlockContext is the block data custom precompiles may read.
 type BlockContext struct {
 	Number      abevm.EvmHeight
-	UnixNano    abevm.EvmTimestamp // block time in Unix nanoseconds
+	Timestamp   abevm.EvmTimestamp // block time in Unix nanoseconds
 	ChainID     abevm.ChainID
 	BaseFee     uint256.Int
 	BlobBaseFee *big.Int

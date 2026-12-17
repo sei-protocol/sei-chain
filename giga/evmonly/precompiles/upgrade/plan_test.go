@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/stretchr/testify/require"
 )
 
@@ -92,7 +93,7 @@ func TestWriteGenesisRecordsEveryName(t *testing.T) {
 	require.NoError(t, WriteGenesis(state, []string{"1.0.2beta", "v6.7", "v6.8"}, 3))
 	require.True(t, HasGenesis(state))
 	for _, name := range []string{"1.0.2beta", "v6.7", "v6.8"} {
-		require.Equal(t, uint64(3), Applied(state, name), name)
+		require.Equal(t, abevm.EvmHeight(3), Applied(state, name), name)
 	}
 	require.Zero(t, Applied(state, "v6.9"))
 	last, err := LastApplied(state)
@@ -110,7 +111,7 @@ func TestValidateNameAllowsSemverCharacters(t *testing.T) {
 func TestWriteGenesisAcceptsNamesOutsideSemverCharacters(t *testing.T) {
 	state := newMemState()
 	require.NoError(t, WriteGenesis(state, []string{"1.0.5beta upgrade", "v6.8"}, 1))
-	require.Equal(t, uint64(1), Applied(state, "1.0.5beta upgrade"))
+	require.Equal(t, abevm.EvmHeight(1), Applied(state, "1.0.5beta upgrade"))
 }
 
 func TestWriteGenesisRejectsAndWritesNothing(t *testing.T) {

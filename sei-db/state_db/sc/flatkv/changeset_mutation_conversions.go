@@ -28,8 +28,7 @@ func MutationsFromChangeSets(
 	priorState gigatypes.RawStateView,
 ) ([]mutation.Mutation, error) {
 	priorHeight := priorState.GetBlockHeight()
-	//nolint:gosec // a non-negative height converts exactly
-	if priorHeight < 0 || uint64(priorHeight)+1 != blockHeight {
+	if blockHeight == 0 || uint64(priorHeight) != blockHeight-1 {
 		return nil, fmt.Errorf("prior state is at block %d, but block %d needs the state of the block before",
 			priorHeight, blockHeight)
 	}

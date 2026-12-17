@@ -11,6 +11,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/merkle"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // TestBUDSpecVector pins every value of the budlet, BUD tree, BUD hash, and BUD proof test vectors in bud_spec.md.
@@ -123,12 +124,12 @@ func TestBUDSpecStateProofVector(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, stateProof, deserialized)
 	require.Equal(t, uint64(chainID), deserialized.ChainID())
-	require.Equal(t, uint64(7), deserialized.StartHeight())
-	require.Equal(t, uint64(9), deserialized.EndHeight())
+	require.Equal(t, abevm.EvmHeight(7), deserialized.StartHeight())
+	require.Equal(t, abevm.EvmHeight(9), deserialized.EndHeight())
 	appHash := deserialized.AppHash()
 	require.Equal(t, appHash9, hex.EncodeToString(appHash[:]))
 
-	for _, height := range []uint64{7, 8} {
+	for _, height := range []abevm.EvmHeight{7, 8} {
 		value, covered := deserialized.ValueAt(height)
 		require.True(t, covered, "height %d", height)
 		require.Equal(t, []byte{0x00, 0xbb}, value, "height %d", height)
@@ -136,7 +137,7 @@ func TestBUDSpecStateProofVector(t *testing.T) {
 	value, covered := deserialized.ValueAt(9)
 	require.True(t, covered)
 	require.Equal(t, []byte{0x00, 0xbb, 0xcc}, value)
-	for _, height := range []uint64{6, 10} {
+	for _, height := range []abevm.EvmHeight{6, 10} {
 		_, covered := deserialized.ValueAt(height)
 		require.False(t, covered, "height %d", height)
 	}

@@ -10,6 +10,7 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var errFilterNotFound = errors.New("filter does not exist")
@@ -22,7 +23,7 @@ type pollFilter struct {
 	// mu serializes polls of the filter, so each poll resumes where the previous one stopped.
 	mu sync.Mutex
 	// cursor is the first block height the next eth_getFilterChanges scans.
-	cursor uint64
+	cursor abevm.EvmHeight
 
 	// lastPolled is when the filter was installed or last read, guarded by the registry's mutex.
 	lastPolled time.Time

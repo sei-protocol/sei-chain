@@ -91,7 +91,6 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		return nil, fmt.Errorf("finalize block %d: %w", req.Context.Number, err)
 	}
 
-	header := finalized.sealHeader()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -129,7 +128,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 			return nil, fmt.Errorf("encode receipts for block %d: %w", req.Context.Number, err)
 		}
 		e.blockPhases.SetPhase(phaseWriteReceipts)
-		if err := receiptStore.SetBlock(ctx, header, finalized.txBytes, records); err != nil {
+		if err := receiptStore.SetBlock(ctx, finalized.header, finalized.txBytes, records); err != nil {
 			return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
 		}
 	}
@@ -153,7 +152,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	}
 	// A restart replays blocks the archive may already hold.
 	if store := e.archive; store != nil && req.Context.Number > store.LatestBlock() {
-		if err := store.ArchiveBlock(ctx, archiveBlock(finalized, header)); err != nil {
+		if err := store.ArchiveBlock(ctx, archiveBlock(finalized)); err != nil {
 			return nil, fmt.Errorf("archive block %d: %w", req.Context.Number, err)
 		}
 	}

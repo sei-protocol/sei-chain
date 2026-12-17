@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var _ BUDHasher = (*noOpBUDHasher)(nil)
@@ -16,7 +17,7 @@ func NewNoOpBUDHasher() BUDHasher {
 	return &noOpBUDHasher{}
 }
 
-func (n *noOpBUDHasher) Submit(context.Context, uint64, []mutation.Mutation) error {
+func (n *noOpBUDHasher) Submit(context.Context, abevm.EvmHeight, []mutation.Mutation) error {
 	// intentional no-op
 	return nil
 }

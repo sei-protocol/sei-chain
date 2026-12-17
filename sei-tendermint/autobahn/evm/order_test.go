@@ -22,7 +22,7 @@ func referenceCanonicalOrder(o CanonicalOrder) []EvmTx {
 	slots := map[common.Address]map[uint64]orderEntry{}
 	seen := map[common.Hash]struct{}{}
 	for _, tx := range o.Txs {
-		tip, ok := tx.EffectiveGasTip(o.BaseFee)
+		tip, ok := tx.EffectiveGasTip(o.BaseFee.ToBig())
 		if !ok {
 			continue
 		}
@@ -174,12 +174,12 @@ func TestCanonicalOrder(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
 					input := slices.Clone(tc.txs)
-					baseFee := big.NewInt(10)
+					baseFee := *uint256.NewInt(10)
 					order := CanonicalOrder{BaseFee: baseFee, Txs: input, GetNonce: func(common.Address) uint64 { return tc.parent }}
 					got := algorithm.run(order)
 					require.Equal(t, orderHashes(tc.want), orderHashes(got))
 					require.Equal(t, orderHashes(tc.txs), orderHashes(input), "input order changed")
-					require.Equal(t, int64(10), baseFee.Int64(), "base fee changed")
+					require.Equal(t, uint64(10), baseFee.Uint64(), "base fee changed")
 				})
 			}
 		})
@@ -201,7 +201,7 @@ func TestCanonicalOrderPermutationInvariant(t *testing.T) {
 				address := common.BigToAddress(big.NewInt(int64(sender + 1)))
 				input = append(input, orderTestTx(address, 0, 5, 100, uint64(sender)), orderTestTx(address, 1, 50, 100, uint64(sender))) //nolint:gosec // sender is in [0,4).
 			}
-			order := CanonicalOrder{BaseFee: big.NewInt(10), GetNonce: func(common.Address) uint64 { return 0 }, Txs: input}
+			order := CanonicalOrder{BaseFee: *uint256.NewInt(10), GetNonce: func(common.Address) uint64 { return 0 }, Txs: input}
 			want := orderHashes(referenceCanonicalOrder(order))
 			for permutation := range 32 {
 				shuffled := slices.Clone(input)
@@ -245,7 +245,7 @@ func TestCanonicalOrderMatchesReference(t *testing.T) {
 					}
 				}
 				utils.Shuffle(rng, txs)
-				order := CanonicalOrder{BaseFee: big.NewInt(10), GetNonce: func(a common.Address) uint64 { return parents[a] }, Txs: txs}
+				order := CanonicalOrder{BaseFee: *uint256.NewInt(10), GetNonce: func(a common.Address) uint64 { return parents[a] }, Txs: txs}
 				got := algorithm.run(order)
 				assertCanonicalOrderProperties(t, order, got)
 				require.Equal(t, orderHashes(referenceCanonicalOrder(order)), orderHashes(got), "batch %d", batch)
@@ -257,6 +257,7 @@ func TestCanonicalOrderMatchesReference(t *testing.T) {
 func assertCanonicalOrderProperties(t *testing.T, o CanonicalOrder, ordered []EvmTx) {
 	t.Helper()
 	seen := map[common.Hash]bool{}
+	baseFee := o.BaseFee.ToBig()
 	members := map[common.Hash]bool{}
 	next := map[common.Address]uint64{}
 	exhausted := map[common.Address]bool{}
@@ -271,14 +272,14 @@ func assertCanonicalOrderProperties(t *testing.T, o CanonicalOrder, ordered []Ev
 		sender := tx.Sender()
 		require.False(t, exhausted[sender], "nonce overflow")
 		require.Equal(t, next[sender], tx.Nonce(), "sender nonces must start at the parent and be contiguous")
-		chosenTip := tx.EffectiveGasTipValue(o.BaseFee)
+		chosenTip := tx.EffectiveGasTipValue(baseFee)
 		require.GreaterOrEqual(t, chosenTip.Sign(), 0)
 		// Scan the input independently of the heap to check the best currently executable slot.
 		for _, candidate := range o.Txs {
 			if exhausted[candidate.Sender()] || candidate.Nonce() != next[candidate.Sender()] {
 				continue
 			}
-			otherTip := candidate.EffectiveGasTipValue(o.BaseFee)
+			otherTip := candidate.EffectiveGasTipValue(baseFee)
 			if otherTip.Sign() >= 0 {
 				comparison := otherTip.Cmp(chosenTip)
 				better := comparison > 0 || (comparison == 0 && candidate.Hash().Cmp(tx.Hash()) < 0)
@@ -293,7 +294,7 @@ func assertCanonicalOrderProperties(t *testing.T, o CanonicalOrder, ordered []Ev
 	}
 	for _, tx := range o.Txs {
 		if !exhausted[tx.Sender()] && tx.Nonce() == next[tx.Sender()] {
-			require.Less(t, tx.EffectiveGasTipValue(o.BaseFee).Sign(), 0, "an executable transaction was omitted")
+			require.Less(t, tx.EffectiveGasTipValue(baseFee).Sign(), 0, "an executable transaction was omitted")
 		}
 	}
 }
@@ -313,7 +314,7 @@ func BenchmarkCanonicalOrder(b *testing.B) {
 				_ = txs[i].Hash()                                                                     // Sender recovery and hash computation precede ordering in the node.
 			}
 			utils.Shuffle(rng, txs)
-			order := CanonicalOrder{BaseFee: big.NewInt(10), GetNonce: func(common.Address) uint64 { return 0 }, Txs: txs}
+			order := CanonicalOrder{BaseFee: *uint256.NewInt(10), GetNonce: func(common.Address) uint64 { return 0 }, Txs: txs}
 			for _, algorithm := range []struct {
 				name string
 				run  func(CanonicalOrder) []EvmTx

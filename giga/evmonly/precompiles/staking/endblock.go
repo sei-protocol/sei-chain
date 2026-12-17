@@ -13,6 +13,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var (
@@ -63,13 +64,13 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 		p.updateBondedSetReporting(block, s, s.params(), &failures)
 	}
 	advanceEpoch(block, s)
-	drain(s.unbondingQueue(), block.UnixNano.UnixNano(), "unbonding", &failures,
+	drain(s.unbondingQueue(), block.Timestamp, "unbonding", &failures,
 		func(e common.Hash) uint64 {
 			delegator, op := unbondingQueueEntry(s, e)
 			return 1 + s.unbondingEntryCount(delegator, op)
 		},
 		func(e common.Hash) error { return completeUnbonding(block, s, e) }, nil)
-	drain(s.redelegationQueue(), block.UnixNano.UnixNano(), "redelegation", &failures,
+	drain(s.redelegationQueue(), block.Timestamp, "redelegation", &failures,
 		func(common.Hash) uint64 { return 1 },
 		func(e common.Hash) error { return completeRedelegation(s, e) }, nil)
 	// A hook that failed leaves its precompile out of step with staking whether
@@ -104,7 +105,7 @@ func (p Precompile) closeEpoch(block precompiles.BlockContext, s store, epoch ui
 	// Validators finish unbonding after the operations due and before the
 	// projection, so the operations a projection applies meet the same validators
 	// when they take effect at the next epoch's end.
-	drain(s.validatorQueue(), block.UnixNano.UnixNano(), "validator", failures,
+	drain(s.validatorQueue(), block.Timestamp, "validator", failures,
 		func(common.Hash) uint64 { return 1 },
 		func(e common.Hash) error { return p.completeValidatorUnbonding(block, s, e) }, nil)
 	// A param change takes effect here, not in the block governance makes it in,
@@ -267,7 +268,7 @@ func snapshotEpoch(block precompiles.BlockContext, s store, params chainparams.S
 // reverted and reported, fail, when given, records the outcome, and the entry is
 // removed all the same, so it holds up no other. A queue whose head is past its
 // tail is reported and left alone.
-func drain(q queue, now uint64, name string, failures *[]error, cost func(e common.Hash) uint64, complete, fail func(e common.Hash) error) {
+func drain[T uint64 | abevm.EvmTimestamp](q queue[T], now T, name string, failures *[]error, cost func(e common.Hash) uint64, complete, fail func(e common.Hash) error) {
 	if err := q.check(); err != nil {
 		*failures = append(*failures, fmt.Errorf("%w: %s queue: %w", precompiles.ErrDegraded, name, err))
 		return
@@ -291,7 +292,7 @@ func drain(q queue, now uint64, name string, failures *[]error, cost func(e comm
 
 // failInPlace runs fail on entry e of q, whose completion failed, reverting it
 // and reporting why when it fails too.
-func failInPlace(q queue, name string, e common.Hash, fail func(e common.Hash) error, failures *[]error) {
+func failInPlace[T uint64 | abevm.EvmTimestamp](q queue[T], name string, e common.Hash, fail func(e common.Hash) error, failures *[]error) {
 	snap := q.s.State.Snapshot()
 	if err := fail(e); err != nil {
 		q.s.State.RevertToSnapshot(snap)
@@ -321,8 +322,8 @@ func (p Precompile) completeValidatorUnbonding(block precompiles.BlockContext, s
 	op := s.AddressAt(at(e, validatorQueueOperator), validatorQueueOperator.offset)
 	v, ok := s.validator(op)
 	if !ok || v.status != statusUnbonding ||
-		v.unbondingTime != s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset) ||
-		v.unbondingHeight != s.Uint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset) {
+		v.unbondingTime.UnixNano() != s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset) ||
+		v.unbondingHeight != abevm.EvmHeight(s.Uint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset)) {
 		return nil
 	}
 	v.status = statusUnbonded
@@ -341,7 +342,7 @@ func completeUnbonding(block precompiles.BlockContext, s store, e common.Hash) e
 	}
 	kept := make([]unbondingEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.completionTime > block.UnixNano.UnixNano() {
+		if entry.completionTime.UnixNano() > block.Timestamp.UnixNano() {
 			kept = append(kept, entry)
 			continue
 		}

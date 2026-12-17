@@ -3,6 +3,7 @@ package types
 import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // Address is an EVM account address.
@@ -31,7 +32,7 @@ var EmptyCodeHash = crypto.Keccak256Hash(nil)
 // read, never safe to modify in place.
 type RawStateView interface {
 	// GetBlockHeight returns the block height of this view.
-	GetBlockHeight() int64
+	GetBlockHeight() abevm.EvmHeight
 
 	// GetRaw returns the bytes the store holds under a physical key, and whether the key was found. The
 	// bytes are the stored value as is, metadata included, and are not decoded.

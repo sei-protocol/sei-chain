@@ -13,6 +13,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-db/seiwal"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -30,7 +31,7 @@ func appHashInput(block uint64, tag byte) [32]byte {
 func appHashDataOf(block uint64) *apphash.AppHashData {
 	return apphash.NewAppHashData(
 		testAppHashChainID,
-		block,
+		abevm.EvmHeight(block),
 		appHashInput(block, 1),
 		appHashInput(block, 2),
 		apphash.BUDHash(appHashInput(block, 3)),
@@ -48,7 +49,7 @@ func openTestHashVault(
 ) vault.HashVault {
 	t.Helper()
 	hashVault, err := vault.NewStandardHashVault(
-		*seiwal.DefaultConfig(t.TempDir(), "app_hash_vault"), testAppHashChainID, gigaActivationHeight)
+		*seiwal.DefaultConfig(t.TempDir(), "app_hash_vault"), testAppHashChainID, abevm.EvmHeight(gigaActivationHeight))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, hashVault.Close()) })
 	require.NoError(t, hashVault.Append(records))

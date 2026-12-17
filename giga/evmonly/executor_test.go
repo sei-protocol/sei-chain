@@ -2764,7 +2764,7 @@ func signBlobTxWithFees(
 func blockContext(chainID *big.Int) BlockContext {
 	return BlockContext{
 		Number:      1,
-		UnixNano:    1_000_000_000,
+		Timestamp:   1_000_000_000,
 		GasLimit:    30_000_000,
 		ChainID:     utils.Some(utils.OrPanic1(abevm.ChainIDFromBig(chainID))),
 		BaseFee:     uint256.Int{},

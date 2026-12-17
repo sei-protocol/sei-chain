@@ -77,7 +77,7 @@ func (api *subscribeAPI) streamLogs(
 	notifier *ethrpc.Notifier,
 	rpcSub *ethrpc.Subscription,
 	crit filters.FilterCriteria,
-	cursor uint64,
+	cursor abevm.EvmHeight,
 ) {
 	// This goroutine is outside go-ethereum's per-call recovery, so a panic ends the subscription
 	// rather than the node.
@@ -90,7 +90,7 @@ func (api *subscribeAPI) streamLogs(
 	defer cancel()
 	head := api.backend.ReceiptHead()
 	for {
-		if _, err := head.Wait(ctx, func(latest abevm.EvmHeight) bool { return uint64(latest) >= cursor }); err != nil {
+		if _, err := head.Wait(ctx, func(latest abevm.EvmHeight) bool { return latest >= cursor }); err != nil {
 			return
 		}
 		logs, next, err := api.logs.pollLogs(ctx, crit, cursor)
@@ -209,5 +209,9 @@ func (api *subscribeAPI) header(ctx context.Context, height abevm.EvmHeight) (ma
 	if err != nil {
 		return nil, err
 	}
-	return encodeHeader(ctx, api.backend, block)
+	header, err := (blockAPI{backend: api.backend}).blockResponseHeader(ctx, block)
+	if err != nil {
+		return nil, err
+	}
+	return headerFields(header, block.Hash()), nil
 }

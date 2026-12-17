@@ -90,7 +90,9 @@ func (e *Executor) SpeculateEarly(ctx context.Context, b PreparedBlock) {
 func (s *earlySpeculation) run(ctx context.Context, e *Executor, source StateReader) {
 	runner := newOCCSpeculativeRunner(e, s.block.Context, s.block.Txs, nil)
 	hashes := &parentOnlyHashes{block: s.block.Context}
-	runner.blockCtx.GetHash = hashes.get
+	runner.blockCtx.GetHash = func(number uint64) common.Hash {
+		return hashes.get(abevm.EvmHeight(number))
+	}
 	stateDB := e.acquireStateDB(nil)
 	defer e.releaseStateDB(stateDB)
 	evm := vm.NewEVMWithCustomPrecompiles(runner.blockCtx, stateDB, runner.chainConfig, vm.Config{}, e.customContracts)
@@ -135,8 +137,8 @@ type parentOnlyHashes struct {
 	missed bool
 }
 
-func (h *parentOnlyHashes) get(n uint64) common.Hash {
-	if abevm.EvmHeight(n)+1 == h.block.Number && h.block.ParentHash != (common.Hash{}) {
+func (h *parentOnlyHashes) get(n abevm.EvmHeight) common.Hash {
+	if n+1 == h.block.Number && h.block.ParentHash != (common.Hash{}) {
 		return h.block.ParentHash
 	}
 	h.missed = true
@@ -362,7 +364,7 @@ func newestAccountState(blocks []*pendingIndex, addr common.Address, prior *big.
 
 // sameBlockContext reports whether a and b give execution the same block constants.
 func sameBlockContext(a BlockContext, b BlockContext) bool {
-	return a.Number == b.Number && a.UnixNano == b.UnixNano && a.GasLimit == b.GasLimit &&
+	return a.Number == b.Number && a.Timestamp == b.Timestamp && a.GasLimit == b.GasLimit &&
 		a.Coinbase == b.Coinbase && a.ParentHash == b.ParentHash && a.BlockHash == b.BlockHash &&
 		a.PrevRandao == b.PrevRandao && a.ChainID == b.ChainID &&
 		a.BaseFee == b.BaseFee && sameOptionalBig(a.BlobBaseFee, b.BlobBaseFee)

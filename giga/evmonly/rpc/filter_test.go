@@ -18,7 +18,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -67,13 +66,13 @@ func filterFixtureStore(t *testing.T) *evmonly.MemoryReceiptStore {
 			Logs:             logs,
 		}}
 	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, receiptfixture.SetReceipts(store, ctx, []receipttypes.ReceiptRecord{
+	ctx := t.Context()
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, ctx, 0, nil, []receipttypes.ReceiptRecord{
 		stored(5, 0, log(filterContractB, 0, filterTopicY)),
 		stored(5, 1, log(filterContractA, 1, filterTopicX), log(filterContractA, 2, filterTopicY)),
 	}))
-	require.NoError(t, receiptfixture.SetReceipts(store, ctx, []receipttypes.ReceiptRecord{stored(6, 0)}))
-	require.NoError(t, receiptfixture.SetReceipts(store, ctx, []receipttypes.ReceiptRecord{stored(8, 0, log(filterContractA, 0, filterTopicX))}))
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, ctx, 0, nil, []receipttypes.ReceiptRecord{stored(6, 0)}))
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, ctx, 0, nil, []receipttypes.ReceiptRecord{stored(8, 0, log(filterContractA, 0, filterTopicX))}))
 	require.NoError(t, store.SetLatestVersion(9))
 	return store
 }
@@ -314,7 +313,7 @@ func TestGetLogsEnforcesLogBudget(t *testing.T) {
 		logs[i] = &evmtypes.Log{Address: filterContractA.Hex(), Index: uint32(i)} //nolint:gosec // small test count
 	}
 	hash := filterTxHash(1, 0)
-	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, t.Context(), 0, nil, []receipttypes.ReceiptRecord{{
 		TxHash:  hash,
 		Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 1, Logs: logs},
 	}}))

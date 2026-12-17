@@ -10,6 +10,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // maxSlashEvents is the most slash events a validator's stored list may hold:
@@ -39,14 +40,14 @@ type currentRewards struct {
 // stake in wei then.
 type startingInfo struct {
 	previousPeriod uint64
-	height         uint64
+	height         abevm.EvmHeight
 	stake          *big.Int
 }
 
 // slashEvent is a DistributionStorage.ValidatorSlashEvent: the height of a
 // slash, the validator period it ended, and the 1e18-scaled fraction slashed.
 type slashEvent struct {
-	height          uint64
+	height          abevm.EvmHeight
 	validatorPeriod uint64
 	fraction        *big.Int
 }
@@ -153,7 +154,7 @@ func (s store) startingInfo(val, delegator common.Address) startingInfo {
 	base := startingInfoBase(val, delegator)
 	return startingInfo{
 		previousPeriod: s.Uint64(at(base, startingInfoPreviousPeriod), startingInfoPreviousPeriod.offset),
-		height:         s.Uint64(at(base, startingInfoHeight), startingInfoHeight.offset),
+		height:         abevm.EvmHeight(s.Uint64(at(base, startingInfoHeight), startingInfoHeight.offset)),
 		stake:          s.Uint256(at(base, startingInfoStake)),
 	}
 }
@@ -161,7 +162,7 @@ func (s store) startingInfo(val, delegator common.Address) startingInfo {
 func (s store) setStartingInfo(val, delegator common.Address, info startingInfo) {
 	base := startingInfoBase(val, delegator)
 	s.SetUint64(at(base, startingInfoPreviousPeriod), startingInfoPreviousPeriod.offset, info.previousPeriod)
-	s.SetUint64(at(base, startingInfoHeight), startingInfoHeight.offset, info.height)
+	s.SetUint64(at(base, startingInfoHeight), startingInfoHeight.offset, uint64(info.height))
 	s.SetUint256(at(base, startingInfoStake), info.stake)
 }
 
@@ -256,7 +257,7 @@ func (s store) slashEventCount(val common.Address) (uint64, error) {
 func (s store) slashEvent(val common.Address, i uint64) slashEvent {
 	base := slashEventBase(val, i)
 	return slashEvent{
-		height:          s.Uint64(at(base, slashEventHeight), slashEventHeight.offset),
+		height:          abevm.EvmHeight(s.Uint64(at(base, slashEventHeight), slashEventHeight.offset)),
 		validatorPeriod: s.Uint64(at(base, slashEventValidatorPeriod), slashEventValidatorPeriod.offset),
 		fraction:        s.Uint256(at(base, slashEventFraction)),
 	}
@@ -272,7 +273,7 @@ func (s store) appendSlashEvent(val common.Address, e slashEvent) error {
 		return errInvalidStoredSlashEvents
 	}
 	base := slashEventBase(val, n)
-	s.SetUint64(at(base, slashEventHeight), slashEventHeight.offset, e.height)
+	s.SetUint64(at(base, slashEventHeight), slashEventHeight.offset, uint64(e.height))
 	s.SetUint64(at(base, slashEventValidatorPeriod), slashEventValidatorPeriod.offset, e.validatorPeriod)
 	s.SetUint256(at(base, slashEventFraction), e.fraction)
 	s.SetUint256(slashEventsBase(val), new(big.Int).SetUint64(n+1))

@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
@@ -19,6 +17,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // undoTestHome holds the configs a StateDB over an undo-log historical state DB reopens from.
@@ -118,9 +117,10 @@ func (m *undoModel) requireHistory(t *testing.T, db *StateDB, from, to int64, ke
 	t.Helper()
 	db.HistoricalStateDB().WaitForPendingWrites()
 	for h := from; h <= to; h++ {
-		view, ok := db.OpenViewAt(abevm.EvmHeight(h))
+		height := abevm.EvmHeight(h)
+		view, ok := db.OpenViewAt(height)
 		require.True(t, ok, "height %d", h)
-		require.Equal(t, h, view.GetBlockHeight())
+		require.Equal(t, height, view.GetBlockHeight())
 		for _, key := range keyList {
 			want, wantFound := m.at(h, key)
 			got, found := view.Get(keys.EVMStoreKey, key)

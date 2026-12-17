@@ -30,8 +30,10 @@ import (
 // the router call.
 type stubAppHashBuilder struct{ builder.AppHashBuilder }
 
-func (stubAppHashBuilder) ReportBlockHash(context.Context, uint64, [32]byte) error { return nil }
-func (stubAppHashBuilder) GetAppHash(ctx context.Context, _ uint64) (*apphash.AppHashData, error) {
+func (stubAppHashBuilder) ReportBlockHash(context.Context, abevm.EvmHeight, [32]byte) error {
+	return nil
+}
+func (stubAppHashBuilder) GetAppHash(ctx context.Context, _ abevm.EvmHeight) (*apphash.AppHashData, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -47,27 +49,27 @@ func (broadcastEVMApp) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
 // EvmNonce is the nonce the producer reports before its mempool is running.
 func (broadcastEVMApp) EvmNonce(common.Address) uint64 { return 7 }
 
-func newAutobahnBroadcastEnv(t *testing.T) *GigaEnvironment {
+func newAutobahnBroadcastBackend(t *testing.T) *GigaRPCBackend {
 	t.Helper()
-	return newAutobahnEnv(t, true)
+	return newAutobahnBackend(t, true)
 }
 
-func newAutobahnFullnodeEnv(t *testing.T) *GigaEnvironment {
+func newAutobahnFullnodeBackend(t *testing.T) *GigaRPCBackend {
 	t.Helper()
-	return newAutobahnEnv(t, false)
+	return newAutobahnBackend(t, false)
 }
 
-func newAutobahnEnv(t *testing.T, validator bool) *GigaEnvironment {
+func newAutobahnBackend(t *testing.T, validator bool) *GigaRPCBackend {
 	t.Helper()
-	return newAutobahnEnvWithApp(t, validator, abevm.NewProxy(broadcastEVMApp{}))
+	return newAutobahnBackendWithApp(t, validator, abevm.NewProxy(broadcastEVMApp{}))
 }
 
-func newAutobahnEnvWithApp(t *testing.T, validator bool, app *abevm.Proxy) *GigaEnvironment {
+func newAutobahnBackendWithApp(t *testing.T, validator bool, app *abevm.Proxy) *GigaRPCBackend {
 	t.Helper()
-	return newAutobahnEnvWithSigner(t, validator, app, newTestSigner(app.EvmChainID(), 0))
+	return newAutobahnBackendWithSigner(t, validator, app, newTestSigner(app.EvmChainID(), 0))
 }
 
-func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, signer *abevm.Signer) *GigaEnvironment {
+func newAutobahnBackendWithSigner(t *testing.T, validator bool, app *abevm.Proxy, signer *abevm.Signer) *GigaRPCBackend {
 	t.Helper()
 	rng := utils.TestRng()
 	committee, keys := atypes.GenCommittee(rng, 1)
@@ -116,7 +118,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 		require.NoError(t, err)
 		giga = router
 	}
-	return &GigaEnvironment{
+	return &GigaRPCBackend{
 		Proxy:  app,
 		GenDoc: genDoc,
 		Router: giga.Common(),

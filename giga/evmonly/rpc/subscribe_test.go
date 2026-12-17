@@ -23,7 +23,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -40,7 +39,19 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 		if waitForBlock != nil {
 			return waitForBlock(ctx, height)
 		}
-		return loadBackendBlock(ctx, backend, utils.Some(abevm.EvmHeight(height)))
+		requested := utils.Some(abevm.EvmHeight(height))
+		if err := validateBlockLookupHeight(requested); err != nil {
+			return nil, err
+		}
+		found, err := backend.BlockByNumber(ctx, requested)
+		if err != nil {
+			return nil, translateBlockError(err, requested)
+		}
+		block, ok := found.Get()
+		if !ok {
+			return nil, errBlockAboveHead
+		}
+		return block, nil
 	}
 	handler, err := newHandler(withStore(backend, store), noRPCLimits)
 	require.NoError(t, err)
@@ -72,7 +83,7 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 		return block, nil
 	})
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, t.Context(), 7, nil, records))
 	select {
 	case header := <-headers:
 		require.Equal(t, big.NewInt(7), header.Number)
@@ -106,7 +117,7 @@ func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 		return nil, fmt.Errorf("unexpected height %d", *req.Height)
 	})
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(8), append(records7, records8...)))
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, t.Context(), 8, nil, append(records7, records8...)))
 	for _, want := range []struct {
 		height int64
 		gas    uint64
@@ -144,7 +155,7 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 				}
 			}
 			headers, sub, _ := subscribeTestHeads(t, backend, store)
-			require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
+			require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, t.Context(), 7, nil, records))
 			require.Equal(t, int64(7), <-waiting)
 			if cancelWhileWaiting {
 				sub.Unsubscribe()

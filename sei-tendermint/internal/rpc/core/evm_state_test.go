@@ -25,9 +25,9 @@ func (a evmStateApp) EvmNonce(common.Address) uint64               { return 3 }
 func (a evmStateApp) EvmCommittedNonce(addr common.Address) uint64 { return a.EvmNonce(addr) }
 func (a evmStateApp) EvmBalance(common.Address) uint256.Int        { return *uint256.NewInt(99) }
 
-func TestGigaEnvironmentReadsStateWithoutABCI(t *testing.T) {
+func TestGigaRPCBackendReadsStateWithoutABCI(t *testing.T) {
 	app := abevm.NewProxy(evmStateApp{})
-	env := newAutobahnEnvWithApp(t, false, app)
+	env := newAutobahnBackendWithApp(t, false, app)
 	require.Equal(t, abevm.EvmHeight(17), env.EvmBlockNumber().Load())
 	require.Equal(t, uint64(3), env.EvmTransactionCount(common.Address{1}))
 	require.Equal(t, *uint256.NewInt(99), app.EvmBalance(common.Address{1}))

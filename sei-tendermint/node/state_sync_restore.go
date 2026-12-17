@@ -7,6 +7,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/statesyncproof"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/evmonlyapp"
@@ -88,7 +89,7 @@ func WriteRestoredAppHash(
 		return fmt.Errorf("open the app-hash vault: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, hashVault.Close()) }()
-	anchor := apphash.NewRestoreAnchorAppHashData(cfg.ChainID, uint64(height), appHash) //nolint:gosec // height is positive.
+	anchor := apphash.NewRestoreAnchorAppHashData(cfg.ChainID, abevm.EvmHeight(height), appHash) //nolint:gosec // height is positive.
 	if err := hashVault.Append([]*apphash.AppHashData{anchor}); err != nil {
 		return fmt.Errorf("store the restore anchor of height %d: %w", height, err)
 	}

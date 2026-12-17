@@ -41,7 +41,7 @@ type StandardAppHashBuilder struct {
 	chainID uint64
 
 	// The first block with an app hash. Its previous app hash is all zeros.
-	gigaActivationHeight uint64
+	gigaActivationHeight abevm.EvmHeight
 
 	// Holds the app hash data of every block built.
 	vault vault.HashVault
@@ -83,16 +83,16 @@ type StandardAppHashBuilder struct {
 	reportTrackers [hashInputCount]reportTracker
 
 	// The lowest block height the vault knows.
-	vaultLowest uint64
+	vaultLowest abevm.EvmHeight
 
 	// The highest block height the vault knows.
-	vaultHighest uint64
+	vaultHighest abevm.EvmHeight
 
 	// Whether SetupComplete() has succeeded.
 	setupDone bool
 
 	// The newest block whose app hash is known. The next block built chains from it.
-	headHeight uint64
+	headHeight abevm.EvmHeight
 
 	// The app hash of block headHeight.
 	headAppHash [32]byte
@@ -119,7 +119,7 @@ type StandardAppHashBuilder struct {
 
 	// The blocks above headHeight waiting for their inputs to be reported (i.e. passed to the Report*() methods),
 	// by block height.
-	pendingBlocks map[uint64]*pendingBlock
+	pendingBlocks map[abevm.EvmHeight]*pendingBlock
 }
 
 // What the vault says about the builder's state at startup: its bounds, and the block the next block built chains
@@ -127,13 +127,13 @@ type StandardAppHashBuilder struct {
 type startupState struct {
 
 	// The lowest block height the vault knows.
-	vaultLowest uint64
+	vaultLowest abevm.EvmHeight
 
 	// The highest block height the vault knows.
-	vaultHighest uint64
+	vaultHighest abevm.EvmHeight
 
 	// The newest block whose app hash is known. The next block built chains from it.
-	headHeight uint64
+	headHeight abevm.EvmHeight
 
 	// The app hash of block headHeight.
 	headAppHash [32]byte
@@ -178,14 +178,14 @@ func NewStandardAppHashBuilder(
 			config.RecentAppHashCacheSize),
 		recentAppHashCacheSize: config.RecentAppHashCacheSize,
 		readCursorIdleTimeout:  config.ReadCursorIdleTimeout,
-		pendingBlocks:          make(map[uint64]*pendingBlock),
+		pendingBlocks:          make(map[abevm.EvmHeight]*pendingBlock),
 	}
 	b.wg.Go(b.run)
 	logger.Info("Opened the app hash builder", "elapsed", time.Since(start))
 	return b, nil
 }
 
-func (b *StandardAppHashBuilder) ReportBlockHash(ctx context.Context, blockHeight uint64, blockHash [32]byte) error {
+func (b *StandardAppHashBuilder) ReportBlockHash(ctx context.Context, blockHeight abevm.EvmHeight, blockHash [32]byte) error {
 	request := reportRequest{input: blockHashInput, blockHeight: blockHeight, value: blockHash}
 	if err := b.submit(ctx, request); err != nil {
 		return fmt.Errorf("failed to report the block hash of block %d: %w", blockHeight, err)
@@ -195,7 +195,7 @@ func (b *StandardAppHashBuilder) ReportBlockHash(ctx context.Context, blockHeigh
 
 func (b *StandardAppHashBuilder) ReportStateHash(
 	ctx context.Context,
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 	stateHash [32]byte,
 	componentHashes map[string][]byte,
 ) error {
@@ -211,7 +211,7 @@ func (b *StandardAppHashBuilder) ReportStateHash(
 	return nil
 }
 
-func (b *StandardAppHashBuilder) ReportBUDHash(ctx context.Context, blockHeight uint64, budHash [32]byte) error {
+func (b *StandardAppHashBuilder) ReportBUDHash(ctx context.Context, blockHeight abevm.EvmHeight, budHash [32]byte) error {
 	request := reportRequest{input: budHashInput, blockHeight: blockHeight, value: budHash}
 	if err := b.submit(ctx, request); err != nil {
 		return fmt.Errorf("failed to report the BUD hash of block %d: %w", blockHeight, err)
@@ -224,14 +224,14 @@ func (b *StandardAppHashBuilder) ReportReceiptHash(
 	blockHeight abevm.EvmHeight,
 	receiptHash apphash.ReceiptHash,
 ) error {
-	request := reportRequest{input: receiptHashInput, blockHeight: uint64(blockHeight), value: receiptHash}
+	request := reportRequest{input: receiptHashInput, blockHeight: blockHeight, value: receiptHash}
 	if err := b.submit(ctx, request); err != nil {
 		return fmt.Errorf("failed to report the receipt hash of block %d: %w", blockHeight, err)
 	}
 	return nil
 }
 
-func (b *StandardAppHashBuilder) SetupComplete(ctx context.Context, blockHeight uint64) error {
+func (b *StandardAppHashBuilder) SetupComplete(ctx context.Context, blockHeight abevm.EvmHeight) error {
 	start := time.Now()
 	logger.Info("Completing the app hash builder setup", "height", blockHeight)
 	reply := make(chan callResult[struct{}], 1)
@@ -245,12 +245,12 @@ func (b *StandardAppHashBuilder) SetupComplete(ctx context.Context, blockHeight 
 	return nil
 }
 
-func (b *StandardAppHashBuilder) GetAppHash(ctx context.Context, blockHeight uint64) (*apphash.AppHashData, error) {
+func (b *StandardAppHashBuilder) GetAppHash(ctx context.Context, blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
 	if blockHeight < b.gigaActivationHeight {
 		return nil, fmt.Errorf("block %d is below the giga activation height %d, so it has no app hash",
 			blockHeight, b.gigaActivationHeight)
 	}
-	reached, _, err := b.publishedHeight.Await(ctx, blockHeight)
+	reached, _, err := b.publishedHeight.Await(ctx, uint64(blockHeight))
 	if err != nil {
 		return nil, fmt.Errorf("abandoned waiting for the app hash of block %d: %w", blockHeight, err)
 	}
@@ -276,7 +276,7 @@ func (b *StandardAppHashBuilder) Flush(ctx context.Context) error {
 	return nil
 }
 
-func (b *StandardAppHashBuilder) Bounds() (uint64, uint64, bool, error) {
+func (b *StandardAppHashBuilder) Bounds() (abevm.EvmHeight, abevm.EvmHeight, bool, error) {
 	reply := make(chan callResult[appHashBounds], 1)
 	if err := b.submit(context.Background(), boundsRequest{reply: reply}); err != nil {
 		return 0, 0, false, fmt.Errorf("failed to request the app hash bounds: %w", err)
@@ -307,7 +307,7 @@ func (b *StandardAppHashBuilder) Close() error {
 
 // GetLatestBlock returns the head of the builder configured by config without opening it: the highest block its
 // hash vault knows. It fails while the builder is open.
-func GetLatestBlock(config AppHashBuilderConfig) (uint64, error) {
+func GetLatestBlock(config AppHashBuilderConfig) (abevm.EvmHeight, error) {
 	if err := config.Validate(); err != nil {
 		return 0, fmt.Errorf("invalid app hash builder config: %w", err)
 	}
@@ -356,7 +356,7 @@ func loadStartupState(hashVault vault.HashVault, chainID uint64) (startupState, 
 }
 
 // Returns hashVault's record of blockHeight.
-func readStoredRecord(hashVault vault.HashVault, blockHeight uint64) (*apphash.AppHashData, error) {
+func readStoredRecord(hashVault vault.HashVault, blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
 	it, err := hashVault.Iterator(blockHeight, blockHeight)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the app hash of block %d: %w", blockHeight, err)
@@ -414,7 +414,7 @@ func awaitReply[T any](ctx context.Context, b *StandardAppHashBuilder, reply <-c
 }
 
 // Asks the builder goroutine for the published app hash of blockHeight, or nil if it is not published yet.
-func (b *StandardAppHashBuilder) requestAppHash(ctx context.Context, blockHeight uint64) (*apphash.AppHashData, error) {
+func (b *StandardAppHashBuilder) requestAppHash(ctx context.Context, blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
 	reply := make(chan callResult[*apphash.AppHashData], 1)
 	if err := b.submit(ctx, getAppHashRequest{blockHeight: blockHeight, reply: reply}); err != nil {
 		return nil, fmt.Errorf("failed to request the app hash: %w", err)
@@ -535,7 +535,7 @@ func (b *StandardAppHashBuilder) handleRequest(request any) error {
 // stored block is checked against the stored record.
 func (b *StandardAppHashBuilder) handleReport(
 	input hashInput,
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 	value [32]byte,
 	componentHashes map[string][]byte,
 ) error {
@@ -575,7 +575,7 @@ func (b *StandardAppHashBuilder) handleReport(
 func (b *StandardAppHashBuilder) compareStoredInput(
 	input hashInput,
 	tracker *reportTracker,
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 	value [32]byte,
 ) error {
 	if blockHeight < b.vaultLowest {
@@ -611,7 +611,7 @@ func (b *StandardAppHashBuilder) compareStoredInput(
 
 // Returns the published app hash of blockHeight, or nil if it is not published yet. Errors before setup, and if
 // blockHeight is pruned.
-func (b *StandardAppHashBuilder) readAppHash(blockHeight uint64) (*apphash.AppHashData, error) {
+func (b *StandardAppHashBuilder) readAppHash(blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
 	if !b.setupDone {
 		return nil, fmt.Errorf("cannot read app hashes before setup is complete")
 	}
@@ -653,7 +653,7 @@ func (b *StandardAppHashBuilder) readBounds() (appHashBounds, error) {
 }
 
 // Close the cursor if it can't be used to serve this read request.
-func (b *StandardAppHashBuilder) maybeRetireReadCursor(blockHeight uint64) error {
+func (b *StandardAppHashBuilder) maybeRetireReadCursor(blockHeight abevm.EvmHeight) error {
 	if b.readCursor == nil || b.readCursor.CanRead(blockHeight) {
 		return nil
 	}
@@ -662,7 +662,7 @@ func (b *StandardAppHashBuilder) maybeRetireReadCursor(blockHeight uint64) error
 
 // Returns the stored app hash of blockHeight, a published block, from the open read cursor, opening one there if none
 // is open. A cursor is closed once it is exhausted.
-func (b *StandardAppHashBuilder) readStoredAppHash(blockHeight uint64) (*apphash.AppHashData, error) {
+func (b *StandardAppHashBuilder) readStoredAppHash(blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
 	if b.readCursor == nil {
 		cursor, err := openVaultReadCursor(
 			b.vault, blockHeight, b.newestPublished.BlockHeight(), b.readCursorIdleTimeout)
@@ -698,7 +698,7 @@ func (b *StandardAppHashBuilder) closeReadCursor() error {
 }
 
 // Publishes the app hashes through blockHeight, building and storing any that are not stored yet.
-func (b *StandardAppHashBuilder) completeSetup(blockHeight uint64) error {
+func (b *StandardAppHashBuilder) completeSetup(blockHeight abevm.EvmHeight) error {
 	if b.setupDone {
 		return fmt.Errorf("setup is already complete")
 	}
@@ -714,7 +714,7 @@ func (b *StandardAppHashBuilder) completeSetup(blockHeight uint64) error {
 		return fmt.Errorf("failed to rewind to block %d: %w", blockHeight, err)
 	}
 
-	b.pendingBlocks = make(map[uint64]*pendingBlock)
+	b.pendingBlocks = make(map[abevm.EvmHeight]*pendingBlock)
 	for i := range b.reportTrackers {
 		b.reportTrackers[i].startingPointKnown = true
 		b.reportTrackers[i].nextHeight = b.headHeight + 1
@@ -732,7 +732,7 @@ func (b *StandardAppHashBuilder) completeSetup(blockHeight uint64) error {
 // input.
 func (b *StandardAppHashBuilder) storeSetupBlocks(
 	// The storage layer's height: the last block every store has applied, and the last block stored here.
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 ) error {
 	records := make([]*apphash.AppHashData, 0, blockHeight-b.headHeight)
 	for height := b.headHeight + 1; height <= blockHeight; height++ {
@@ -763,7 +763,7 @@ func (b *StandardAppHashBuilder) storeSetupBlocks(
 // checked against the app hash already stored for it.
 func (b *StandardAppHashBuilder) rewindHead(
 	// The storage layer's height: the last block every store has applied.
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 ) error {
 	b.headHeight = max(blockHeight, b.gigaActivationHeight-1)
 	b.headAppHash = [32]byte{}
@@ -862,7 +862,7 @@ func (b *StandardAppHashBuilder) advancePublishedHeight() error {
 		return nil
 	}
 	height := b.newestPublished.BlockHeight()
-	if _, err := b.publishedHeight.IncrementN(height - b.publishedHeight.Get()); err != nil {
+	if _, err := b.publishedHeight.IncrementN(uint64(height) - b.publishedHeight.Get()); err != nil {
 		return fmt.Errorf("failed to advance the published height to block %d: %w", height, err)
 	}
 	return nil
@@ -889,7 +889,7 @@ func (b *StandardAppHashBuilder) compareStoredRecord(record *apphash.AppHashData
 
 // Returns the app hash data of a block whose inputs are all reported (i.e. passed to the Report*() methods),
 // chained from the app hash of the block before it, and writes it to the hash log.
-func (b *StandardAppHashBuilder) buildRecord(blockHeight uint64, block *pendingBlock) *apphash.AppHashData {
+func (b *StandardAppHashBuilder) buildRecord(blockHeight abevm.EvmHeight, block *pendingBlock) *apphash.AppHashData {
 	record := apphash.NewAppHashData(
 		b.chainID,
 		blockHeight,
@@ -919,7 +919,7 @@ func (b *StandardAppHashBuilder) writeToHashLog(record *apphash.AppHashData, com
 	hashes[stateHashColumn] = hashBytes(record.StateHash())
 	hashes[budHashColumn] = hashBytes(record.BUDHash())
 	hashes[receiptHashColumn] = hashBytes(record.ReceiptHash())
-	if err := b.hashLog.Write(record.BlockHeight(), hashes); err != nil {
+	if err := b.hashLog.Write(uint64(record.BlockHeight()), hashes); err != nil {
 		logger.Error("failed to write to the app hash log; disabling hash logging", "err", err)
 		_ = b.hashLog.Close()
 		b.hashLog = nil
@@ -1010,7 +1010,7 @@ func (b *StandardAppHashBuilder) closeIterators() error {
 }
 
 // Advances it to its next record, which must be for blockHeight, and returns that record.
-func nextStoredRecord(it apphash.AppHashIterator, blockHeight uint64) (*apphash.AppHashData, error) {
+func nextStoredRecord(it apphash.AppHashIterator, blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
 	ok, err := it.Next()
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the stored app hash of block %d: %w", blockHeight, err)
@@ -1029,7 +1029,7 @@ func nextStoredRecord(it apphash.AppHashIterator, blockHeight uint64) (*apphash.
 // Crashes the node because a value computed for blockHeight differs from the one it stored earlier, after flushing
 // the hash log so that the rows written so far, the computed app hash among them when it is the one that changed,
 // survive the crash as evidence.
-func (b *StandardAppHashBuilder) panicOnMismatch(blockHeight uint64, what string, stored [32]byte, computed [32]byte) {
+func (b *StandardAppHashBuilder) panicOnMismatch(blockHeight abevm.EvmHeight, what string, stored [32]byte, computed [32]byte) {
 	logger.Error("App hash builder detected a changed hash; the node attempted to change its mind about a block "+
 		"it already committed to. DO NOT RESTART WITHOUT HUMAN INVESTIGATION.",
 		"blockHeight", blockHeight,

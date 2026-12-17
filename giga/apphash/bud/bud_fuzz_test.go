@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // budFuzzSeeds holds serialized objects of each kind, built from the bud_spec.md test vectors.
@@ -26,7 +27,7 @@ type budFuzzSeeds struct {
 func newBUDFuzzSeeds(f *testing.F) budFuzzSeeds {
 	f.Helper()
 
-	newBudlet := func(key string, value []byte, previousValue []byte, notModifiedSince uint64) *Budlet {
+	newBudlet := func(key string, value []byte, previousValue []byte, notModifiedSince abevm.EvmHeight) *Budlet {
 		budlet, err := NewBudlet([]byte(key), value, previousValue, notModifiedSince)
 		require.NoError(f, err)
 		return budlet
@@ -108,7 +109,7 @@ func FuzzDeserializeBUDStateProof(f *testing.F) {
 		}
 		require.Equal(t, data, mustSerializeBUDStateProof(t, stateProof))
 		_ = stateProof.AppHash()
-		for _, height := range []uint64{stateProof.StartHeight(), stateProof.EndHeight()} {
+		for _, height := range []abevm.EvmHeight{stateProof.StartHeight(), stateProof.EndHeight()} {
 			_, covered := stateProof.ValueAt(height)
 			require.True(t, covered, "height %d", height)
 		}

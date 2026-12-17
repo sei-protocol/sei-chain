@@ -69,8 +69,9 @@ func (api *txAPI) GetTransactionReceipt(ctx context.Context, hash common.Hash) (
 	if stored == nil {
 		return api.historyReceipt(ctx, hash)
 	}
-	block, err := finalizedHeader(ctx, api.backend, stored)
-	if err != nil || block == nil {
+	found, err := loadFinalized(ctx, stored, api.backend.HeaderByNumber)
+	block, ok := found.Get()
+	if err != nil || !ok {
 		return nil, err
 	}
 	return encodeReceipt(hash, stored, block.Hash()), nil
@@ -94,7 +95,7 @@ func (api *txAPI) historyReceipt(ctx context.Context, hash common.Hash) (map[str
 	default:
 		return nil, fmt.Errorf("read transaction receipt from history: %w", err)
 	}
-	if tx.Receipt.BlockNumber.Uint64() > uint64(committedHead(ctx, api.backend)) {
+	if abevm.EvmHeight(tx.Receipt.BlockNumber.Uint64()) > committedHead(ctx, api.backend) {
 		// A restarted node executes again blocks history already holds.
 		return nil, nil
 	}
@@ -114,8 +115,9 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	if stored == nil {
 		return api.historyTransactionByHash(ctx, hash)
 	}
-	block, err := finalizedBlock(ctx, api.backend, stored)
-	if err != nil || block == nil {
+	found, err := loadFinalized(ctx, stored, api.backend.BlockByNumber)
+	block, ok := found.Get()
+	if err != nil || !ok {
 		return nil, err
 	}
 	raw, err := receiptBlockTx(stored, block)
@@ -205,8 +207,9 @@ func (api *txAPI) GetRawTransactionByHash(ctx context.Context, hash common.Hash)
 	if stored == nil {
 		return api.historyRawTransactionByHash(ctx, hash)
 	}
-	block, err := finalizedBlock(ctx, api.backend, stored)
-	if err != nil || block == nil {
+	found, err := loadFinalized(ctx, stored, api.backend.BlockByNumber)
+	block, ok := found.Get()
+	if err != nil || !ok {
 		return nil, err
 	}
 	raw, err := receiptBlockTx(stored, block)
@@ -219,7 +222,7 @@ func (api *txAPI) GetRawTransactionByHash(ctx context.Context, hash common.Hash)
 // GetVMError returns the EVM error hash's transaction failed with, or "" when it
 // succeeded. It returns an error when hash has no finalized receipt.
 func (api *txAPI) GetVMError(ctx context.Context, hash common.Hash) (string, error) {
-	stored, _, err := lookupFinalized(ctx, api.backend, hash, loadBackendHeader)
+	stored, _, err := lookupFinalized(ctx, api.backend, hash, api.backend.HeaderByNumber)
 	if err != nil {
 		return "", err
 	}
@@ -232,7 +235,7 @@ func (api *txAPI) GetVMError(ctx context.Context, hash common.Hash) (string, err
 // GetTransactionErrorByHash returns the EVM error hash's transaction failed with,
 // or "" when it succeeded or has no finalized receipt.
 func (api *txAPI) GetTransactionErrorByHash(ctx context.Context, hash common.Hash) (string, error) {
-	stored, _, err := lookupFinalized(ctx, api.backend, hash, loadBackendHeader)
+	stored, _, err := lookupFinalized(ctx, api.backend, hash, api.backend.HeaderByNumber)
 	if err != nil || stored == nil {
 		return "", err
 	}
@@ -242,14 +245,14 @@ func (api *txAPI) GetTransactionErrorByHash(ctx context.Context, hash common.Has
 // lookupFinalized resolves hash's stored receipt and finalized block. It
 // returns a nil receipt with a nil error when hash is unknown or its block is
 // not yet finalized.
-func lookupFinalized[T any](ctx context.Context, backend Backend, hash common.Hash, load func(context.Context, Backend, utils.Option[abevm.EvmHeight]) (*T, error)) (*evmtypes.Receipt, *T, error) {
+func lookupFinalized[T any](ctx context.Context, backend Backend, hash common.Hash, read func(context.Context, utils.Option[abevm.EvmHeight]) (utils.Option[T], error)) (*evmtypes.Receipt, utils.Option[T], error) {
 	stored, err := lookupReceipt(ctx, backend, hash)
 	if err != nil || stored == nil {
-		return nil, nil, err
+		return nil, utils.None[T](), err
 	}
-	block, err := loadFinalized(ctx, backend, stored, load)
-	if err != nil || block == nil {
-		return nil, nil, err
+	block, err := loadFinalized(ctx, stored, read)
+	if err != nil || !block.IsPresent() {
+		return nil, block, err
 	}
 	return stored, block, nil
 }
@@ -269,36 +272,27 @@ func lookupReceipt(ctx context.Context, backend Backend, hash common.Hash) (*evm
 	return stored, nil
 }
 
-// finalizedBlock returns the block of stored's transaction, or nil when that block is not yet finalized.
-// It returns a resource unavailable error when that block is pruned.
-func finalizedBlock(ctx context.Context, backend Backend, stored *evmtypes.Receipt) (*abevm.EvmBlock, error) {
-	return loadFinalized(ctx, backend, stored, loadBackendBlock)
-}
-
-func finalizedHeader(ctx context.Context, backend Backend, stored *evmtypes.Receipt) (*abevm.EvmBlockHeader, error) {
-	return loadFinalized(ctx, backend, stored, loadBackendHeader)
-}
-
-func loadFinalized[T any](ctx context.Context, backend Backend, stored *evmtypes.Receipt, load func(context.Context, Backend, utils.Option[abevm.EvmHeight]) (*T, error)) (*T, error) {
+// loadFinalized reads the block data associated with a receipt, returning None when its block
+// is not finalized and a resource unavailable error when it is pruned.
+func loadFinalized[T any](ctx context.Context, stored *evmtypes.Receipt, read func(context.Context, utils.Option[abevm.EvmHeight]) (utils.Option[T], error)) (utils.Option[T], error) {
 	if stored.BlockNumber > math.MaxInt64 {
-		return nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
+		return utils.None[T](), fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
 	}
-	height := abevm.EvmHeight(stored.BlockNumber)
-	block, err := load(ctx, backend, utils.Some(height))
-	if errors.Is(err, errBlockAboveHead) {
-		return nil, nil
+	height := utils.Some(abevm.EvmHeight(stored.BlockNumber))
+	if err := validateBlockLookupHeight(height); err != nil {
+		return utils.None[T](), fmt.Errorf("read receipt block %d: %w", stored.BlockNumber, err)
 	}
-	if errors.Is(err, abevm.ErrPruned) {
-		// Returned unwrapped so the client receives its resource unavailable code.
-		return nil, err
+	block, err := read(ctx, height)
+	switch {
+	case errors.Is(err, errBlockAboveHead):
+		return utils.None[T](), nil
+	case errors.Is(err, abevm.ErrPruned):
+		return utils.None[T](), translateBlockError(err, height)
+	case err != nil:
+		return utils.None[T](), fmt.Errorf("read receipt block %d: %w", stored.BlockNumber, err)
+	default:
+		return block, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("read receipt block %d: %w", stored.BlockNumber, err)
-	}
-	if block == nil {
-		return nil, nil
-	}
-	return block, nil
 }
 
 // receiptBlockTx returns the raw transaction at stored's index in block.

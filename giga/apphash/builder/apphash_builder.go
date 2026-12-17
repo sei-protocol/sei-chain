@@ -19,7 +19,7 @@ type AppHashBuilder interface {
 	// may not cause it to return an error immediately, since hash data may be ingested asynchronously. Illegal
 	// input will, however, eventually cause the app hash builder to shut down and start returning errors from all
 	// methods.
-	ReportBlockHash(ctx context.Context, blockHeight uint64, blockHash [32]byte) error
+	ReportBlockHash(ctx context.Context, blockHeight abevm.EvmHeight, blockHash [32]byte) error
 
 	// Reports the state hash after executing the block, along with debugging hashes of the state's parts.
 	//
@@ -29,7 +29,7 @@ type AppHashBuilder interface {
 	// methods.
 	ReportStateHash(
 		ctx context.Context,
-		blockHeight uint64,
+		blockHeight abevm.EvmHeight,
 		stateHash [32]byte,
 		// Named hashes of the parts of the state, such as each flatKV database and module (see
 		// hashlog.FlatKVComponentHashes()). They exist for debugging only: they are written to the hash
@@ -44,7 +44,7 @@ type AppHashBuilder interface {
 	// may not cause it to return an error immediately, since hash data may be ingested asynchronously. Illegal
 	// input will, however, eventually cause the app hash builder to shut down and start returning errors from all
 	// methods.
-	ReportBUDHash(ctx context.Context, blockHeight uint64, budHash [32]byte) error
+	ReportBUDHash(ctx context.Context, blockHeight abevm.EvmHeight, budHash [32]byte) error
 
 	// Reports the hash of the transaction receipts produced by executing the block.
 	//
@@ -60,7 +60,7 @@ type AppHashBuilder interface {
 	//
 	// Errors if ctx is cancelled, if blockHeight is below the giga activation height or has been pruned, or once
 	// the builder stops.
-	GetAppHash(ctx context.Context, blockHeight uint64) (*apphash.AppHashData, error)
+	GetAppHash(ctx context.Context, blockHeight abevm.EvmHeight) (*apphash.AppHashData, error)
 
 	// Fully processes all work submitted before the call.
 	Flush(ctx context.Context) error
@@ -68,9 +68,9 @@ type AppHashBuilder interface {
 	// Returns lowest and highest blocks whose app hashes are currently available.
 	Bounds() (
 		// The lowest block whose app hash is available. Valid only if ok.
-		lowest uint64,
+		lowest abevm.EvmHeight,
 		// The highest block whose app hash is available. Valid only if ok.
-		highest uint64,
+		highest abevm.EvmHeight,
 		// False if no app hash is available yet.
 		ok bool,
 		err error,
@@ -85,7 +85,7 @@ type AppHashBuilder interface {
 	SetupComplete(
 		ctx context.Context,
 		// The height of the storage layer: the last block every store has applied.
-		blockHeight uint64,
+		blockHeight abevm.EvmHeight,
 	) error
 
 	// Stores the app hash of every block whose inputs were all reported before the call, then stops the builder and

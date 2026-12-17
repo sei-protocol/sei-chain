@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // Handler applies a named upgrade at the start of the block it runs in. Its
@@ -16,7 +17,7 @@ type Handler func(precompiles.BlockContext, precompiles.State) error
 // has no handler for it.
 type NeededError struct {
 	Plan  Plan
-	Block uint64
+	Block abevm.EvmHeight
 }
 
 func (e *NeededError) Error() string {
@@ -37,7 +38,7 @@ func (p Precompile) BeginBlock(block precompiles.BlockContext, state precompiles
 	if err != nil {
 		return clearUndecodablePlan(state, err)
 	}
-	if scheduled && plan.Height <= uint64(block.Number) {
+	if scheduled && plan.Height <= block.Number {
 		if plan.Info, err = planInfoOf(state); err != nil {
 			return clearUndecodablePlan(state, err)
 		}
@@ -80,7 +81,7 @@ func (p Precompile) checkEarlyBinary(state precompiles.State, plan Plan, failure
 // applyDue runs the due plan's handler and records it applied at this block,
 // clears the plan when this is a block the node skips, or halts.
 func (p Precompile) applyDue(block precompiles.BlockContext, state precompiles.State, plan Plan) ([]error, error) {
-	if slices.Contains(p.SkipHeights, uint64(block.Number)) {
+	if slices.Contains(p.SkipHeights, block.Number) {
 		failures, err := p.checkLastApplied(block, state)
 		if err != nil {
 			return nil, err
@@ -92,14 +93,14 @@ func (p Precompile) applyDue(block precompiles.BlockContext, state precompiles.S
 	}
 	handler, ok := p.Handlers[plan.Name]
 	if !ok {
-		return nil, &NeededError{Plan: plan, Block: uint64(block.Number)}
+		return nil, &NeededError{Plan: plan, Block: block.Number}
 	}
 	if handler != nil {
 		if err := handler(block, state); err != nil {
 			return nil, fmt.Errorf("upgrade %q handler: %w", plan.Name, err)
 		}
 	}
-	return nil, markApplied(newStore(state), plan.Name, uint64(block.Number))
+	return nil, markApplied(newStore(state), plan.Name, block.Number)
 }
 
 // checkLastApplied returns ErrWrongBinary when this binary has no handler for

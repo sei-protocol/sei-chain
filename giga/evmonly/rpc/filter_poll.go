@@ -13,6 +13,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // NewFilter installs a log filter for crit and returns its ID. Its polls start at a fromBlock
@@ -29,7 +30,7 @@ func (api *filterAPI) NewFilter(ctx context.Context, crit filters.FilterCriteria
 // NewBlockFilter installs a filter whose polls return the hashes of the blocks committed since
 // the previous poll, and returns its ID.
 func (api *filterAPI) NewBlockFilter(ctx context.Context) (ethrpc.ID, error) {
-	return api.filters.add(&pollFilter{cursor: uint64(committedHead(ctx, api.backend)) + 1})
+	return api.filters.add(&pollFilter{cursor: committedHead(ctx, api.backend) + 1})
 }
 
 // NewPendingTransactionFilter returns the regular RPC's not-supported error.
@@ -84,7 +85,7 @@ func (api *filterAPI) UninstallFilter(_ context.Context, id ethrpc.ID) bool {
 // an earliest fromBlock, a fromBlock height as given, and otherwise the block after the latest
 // indexed one. It rejects a fromBlock height below the earliest indexed block, and a toBlock
 // below the first block.
-func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria) (filters.FilterCriteria, uint64, error) {
+func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria) (filters.FilterCriteria, abevm.EvmHeight, error) {
 	fromKind, err := classifyFilterBound(crit.FromBlock)
 	if err != nil {
 		return crit, 0, err
@@ -105,7 +106,7 @@ func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria
 		crit.FromBlock = new(big.Int)
 		start = 0
 	case heightBlock:
-		start = crit.FromBlock.Uint64()
+		start = abevm.EvmHeight(crit.FromBlock.Uint64())
 		if start < earliest {
 			return crit, 0, prunedError(errLogRangePruned, start, earliest)
 		}
@@ -116,9 +117,9 @@ func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria
 		return crit, start, nil
 	case earliestBlock:
 		// Resolved once at install, so later pruning cannot move the filter's last block.
-		crit.ToBlock = new(big.Int).SetUint64(earliest)
+		crit.ToBlock = new(big.Int).SetUint64(uint64(earliest))
 	}
-	if to := crit.ToBlock.Uint64(); to < start {
+	if to := abevm.EvmHeight(crit.ToBlock.Uint64()); to < start {
 		return crit, 0, rpcerr.InvalidParams(fmt.Errorf("toBlock %d is before the filter's start block %d", to, start))
 	}
 	return crit, start, nil
@@ -131,7 +132,7 @@ func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria
 // poll naming the pruned blocks, and the returned cursor is the earliest block. A block whose
 // logs alone exceed the log caps fails the poll that reaches it, and the returned cursor is past
 // it. A blockHash filter's block is returned by the poll at cursor 0.
-func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria, cursor uint64) ([]*ethtypes.Log, uint64, error) {
+func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria, cursor abevm.EvmHeight) ([]*ethtypes.Log, abevm.EvmHeight, error) {
 	if logsExhausted(crit, cursor) {
 		return []*ethtypes.Log{}, cursor, nil
 	}
@@ -173,12 +174,12 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 // one, and the cursor the next poll starts from. It returns errFilterNotFound when that is more
 // than maxBlockFilterHashes blocks. A failed lookup returns cursor, so the next poll returns the
 // same blocks.
-func (api *filterAPI) pollBlockHashes(ctx context.Context, cursor uint64) ([]common.Hash, uint64, error) {
-	latest := uint64(committedHead(ctx, api.backend))
+func (api *filterAPI) pollBlockHashes(ctx context.Context, cursor abevm.EvmHeight) ([]common.Hash, abevm.EvmHeight, error) {
+	latest := committedHead(ctx, api.backend)
 	if cursor > latest {
 		return []common.Hash{}, cursor, nil
 	}
-	if api.maxBlockFilterHashes > 0 && latest-cursor+1 > api.maxBlockFilterHashes {
+	if api.maxBlockFilterHashes > 0 && uint64(latest-cursor+1) > api.maxBlockFilterHashes {
 		return nil, cursor, rpcerr.ResourceNotFound(fmt.Errorf("%w: it was not polled for more than %d blocks", errFilterNotFound, api.maxBlockFilterHashes))
 	}
 	hashes := make([]common.Hash, 0, latest-cursor+1)
@@ -198,7 +199,7 @@ func (api *filterAPI) pollBlockHashes(ctx context.Context, cursor uint64) ([]com
 // logsWithBackoff returns the logs crit matches in the blocks from through to, and the last block
 // they cover. When those logs exceed the log caps it halves the range until they fit, and fails
 // with an oversizedBlockError when block from alone exceeds them.
-func (api *filterAPI) logsWithBackoff(ctx context.Context, crit filters.FilterCriteria, from, to uint64) ([]*ethtypes.Log, uint64, error) {
+func (api *filterAPI) logsWithBackoff(ctx context.Context, crit filters.FilterCriteria, from, to abevm.EvmHeight) ([]*ethtypes.Log, abevm.EvmHeight, error) {
 	for {
 		logs, err := api.rangeLogs(ctx, crit, from, to)
 		if err == nil {
@@ -216,10 +217,10 @@ func (api *filterAPI) logsWithBackoff(ctx context.Context, crit filters.FilterCr
 
 // pollWindow returns the blocks a log filter's poll scans: from cursor to latest, or to a toBlock
 // below it, and at most maxBlocksForLogs blocks. ok is false when the range is empty.
-func pollWindow(toBlock *big.Int, cursor, latest uint64) (from, to uint64, ok bool) {
+func pollWindow(toBlock *big.Int, cursor, latest abevm.EvmHeight) (from, to abevm.EvmHeight, ok bool) {
 	to = latest
 	if toBlock != nil {
-		to = min(to, toBlock.Uint64())
+		to = min(to, abevm.EvmHeight(toBlock.Uint64()))
 	}
 	if cursor > to {
 		return 0, 0, false
@@ -233,19 +234,19 @@ func pollWindow(toBlock *big.Int, cursor, latest uint64) (from, to uint64, ok bo
 // logsExhausted reports whether no poll from cursor on can match a log for crit: cursor is past
 // its toBlock, or its blockHash block has been polled. A nil toBlock follows the head and is never
 // passed.
-func logsExhausted(crit filters.FilterCriteria, cursor uint64) bool {
+func logsExhausted(crit filters.FilterCriteria, cursor abevm.EvmHeight) bool {
 	if crit.BlockHash != nil {
 		return cursor > 0
 	}
-	return crit.ToBlock != nil && cursor > crit.ToBlock.Uint64()
+	return crit.ToBlock != nil && cursor > abevm.EvmHeight(crit.ToBlock.Uint64())
 }
 
 // prunedLogsError reports the blocks from cursor up to earliest, or up to crit's toBlock when it
 // is lower, whose logs were pruned before a filter polled them.
-func prunedLogsError(crit filters.FilterCriteria, cursor, earliest uint64) error {
+func prunedLogsError(crit filters.FilterCriteria, cursor, earliest abevm.EvmHeight) error {
 	last := earliest - 1
 	if crit.ToBlock != nil {
-		last = min(last, crit.ToBlock.Uint64())
+		last = min(last, abevm.EvmHeight(crit.ToBlock.Uint64()))
 	}
 	return rpcerr.ResourceUnavailable(fmt.Errorf("%w: logs of blocks %d to %d were pruned before the filter read them", errLogRangePruned, cursor, last))
 }
@@ -257,7 +258,7 @@ func exceedsLogCaps(err error) bool {
 
 // oversizedBlockError reports a block whose logs matching a filter alone exceed the log caps.
 type oversizedBlockError struct {
-	height uint64
+	height abevm.EvmHeight
 	err    error
 }
 

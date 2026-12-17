@@ -34,7 +34,7 @@ func rewardsQuery(block precompiles.BlockContext, s store, method *abi.Method, a
 	delegator := args[0].(common.Address)
 	out := Rewards{Rewards: []DelegationReward{}, Total: new(big.Int)}
 	for _, val := range staking.DelegatorValidators(s.State, delegator) {
-		owed, err := s.pendingRewards(uint64(block.Number), val, delegator)
+		owed, err := s.pendingRewards(block.Number, val, delegator)
 		if err != nil {
 			return nil, err
 		}
@@ -47,7 +47,7 @@ func rewardsQuery(block precompiles.BlockContext, s store, method *abi.Method, a
 // delegationRewardsQuery returns the rewards args' delegation is owed, as
 // x/distribution's DelegationRewards does.
 func delegationRewardsQuery(block precompiles.BlockContext, s store, method *abi.Method, args []interface{}) ([]byte, error) {
-	owed, err := s.pendingRewards(uint64(block.Number), args[1].(common.Address), args[0].(common.Address))
+	owed, err := s.pendingRewards(block.Number, args[1].(common.Address), args[0].(common.Address))
 	if err != nil {
 		return nil, err
 	}

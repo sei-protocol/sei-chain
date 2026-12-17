@@ -50,10 +50,10 @@ func requireUploaded(t *testing.T, lakeConfig cdkdatalake.DataLakeConfig, expect
 	defer func() { require.NoError(t, store.Close()) }()
 	first, ok := store.GetFirstKey()
 	require.True(t, ok)
-	require.Equal(t, expected[0].BlockHeight(), first)
-	require.Equal(t, expected[len(expected)-1].BlockHeight()+1, store.GetDurableWatermark())
+	require.Equal(t, uint64(expected[0].BlockHeight()), first)
+	require.Equal(t, uint64(expected[len(expected)-1].BlockHeight()+1), store.GetDurableWatermark())
 	for _, record := range expected {
-		stored, ok, err := store.Get(t.Context(), record.BlockHeight())
+		stored, ok, err := store.Get(t.Context(), uint64(record.BlockHeight()))
 		require.NoError(t, err)
 		require.True(t, ok, "block %d", record.BlockHeight())
 		require.Equal(t, mustSerialize(t, record), stored, "block %d", record.BlockHeight())

@@ -4,12 +4,11 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
 	"github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // executionState is the state DB as the execution phase sees it: a read view of the last committed
@@ -70,7 +69,7 @@ func newExecutionState(
 
 // height returns the block the read view was opened at, which is the newest block the state DB holds.
 func (s *executionState) height() int64 {
-	return s.view.GetBlockHeight()
+	return int64(s.view.GetBlockHeight()) //nolint:gosec // Benchmark store versions fit in int64.
 }
 
 // Put stages a write for the setup block being assembled. Setup is the only caller: during a run the

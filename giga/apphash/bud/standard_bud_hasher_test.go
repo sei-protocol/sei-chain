@@ -12,11 +12,12 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // A BUD hash reported by a BUDHasher.
 type reportedBUDHash struct {
-	blockHeight uint64
+	blockHeight abevm.EvmHeight
 	budHash     [32]byte
 }
 
@@ -24,9 +25,9 @@ type reportedBUDHash struct {
 // capacity of them.
 func recordBUDReports(
 	capacity int,
-) (func(context.Context, uint64, [32]byte) error, <-chan reportedBUDHash) {
+) (func(context.Context, abevm.EvmHeight, [32]byte) error, <-chan reportedBUDHash) {
 	reported := make(chan reportedBUDHash, capacity)
-	report := func(_ context.Context, blockHeight uint64, budHash [32]byte) error {
+	report := func(_ context.Context, blockHeight abevm.EvmHeight, budHash [32]byte) error {
 		reported <- reportedBUDHash{blockHeight: blockHeight, budHash: budHash}
 		return nil
 	}
@@ -37,7 +38,7 @@ func recordBUDReports(
 func newBUDHasher(
 	t *testing.T,
 	bufferSize int,
-	report func(context.Context, uint64, [32]byte) error,
+	report func(context.Context, abevm.EvmHeight, [32]byte) error,
 ) *StandardBUDHasher {
 	t.Helper()
 	config := DefaultBUDHasherConfig()
@@ -82,14 +83,14 @@ func TestBUDHasherReportsEveryBlockInOrderBeforeClosing(t *testing.T) {
 
 	blocks := [][]mutation.Mutation{insertsOf("a"), nil, insertsOf("c", "a", "b")}
 	for i, mutations := range blocks {
-		blockHeight := uint64(10 + i) //nolint:gosec // small test heights
+		blockHeight := abevm.EvmHeight(10 + i) //nolint:gosec // small test heights
 		require.NoError(t, hasher.Submit(t.Context(), blockHeight, mutations))
 	}
 	require.NoError(t, hasher.Close())
 
 	require.Len(t, reported, len(blocks))
 	for i, mutations := range blocks {
-		blockHeight := uint64(10 + i) //nolint:gosec // small test heights
+		blockHeight := abevm.EvmHeight(10 + i) //nolint:gosec // small test heights
 		want := reportedBUDHash{blockHeight: blockHeight, budHash: budHashOfSorted(t, mutations)}
 		require.Equal(t, want, <-reported)
 	}
@@ -124,7 +125,7 @@ func TestBUDHasherStopsOnMutationsItCannotHash(t *testing.T) {
 
 func TestBUDHasherStopsWhenAReportFails(t *testing.T) {
 	reportErr := errors.New("builder stopped")
-	hasher := newBUDHasher(t, 1, func(context.Context, uint64, [32]byte) error {
+	hasher := newBUDHasher(t, 1, func(context.Context, abevm.EvmHeight, [32]byte) error {
 		return reportErr
 	})
 
@@ -139,7 +140,7 @@ func TestBUDHasherStopsWhenAReportFails(t *testing.T) {
 func TestBUDHasherSubmitGivesUpWhenItsContextIsDone(t *testing.T) {
 	release := make(chan struct{})
 	reporting := make(chan struct{}, 1)
-	hasher := newBUDHasher(t, 1, func(context.Context, uint64, [32]byte) error {
+	hasher := newBUDHasher(t, 1, func(context.Context, abevm.EvmHeight, [32]byte) error {
 		select {
 		case reporting <- struct{}{}:
 		default:
@@ -154,7 +155,7 @@ func TestBUDHasherSubmitGivesUpWhenItsContextIsDone(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var err error
-	for blockHeight := uint64(2); err == nil; blockHeight++ {
+	for blockHeight := abevm.EvmHeight(2); err == nil; blockHeight++ {
 		err = hasher.Submit(ctx, blockHeight, nil)
 	}
 	require.ErrorIs(t, err, context.Canceled)
@@ -178,7 +179,7 @@ func TestBudletFromMutation(t *testing.T) {
 		mutation                 mutation.Mutation
 		expectedValue            []byte
 		expectedPreviousValue    []byte
-		expectedNotModifiedSince uint64
+		expectedNotModifiedSince abevm.EvmHeight
 	}{
 		{
 			name: "insert",

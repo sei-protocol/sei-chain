@@ -21,7 +21,7 @@ const (
 	// GetReceipt() of a randomly chosen recent transaction.
 	queryTransactionReceipt queryKind = 2
 
-	// GetBlockTxHashes() of each new block.
+	// GetBlockHeaderWithTxHashes() of each new block.
 	queryBlockTxHashes queryKind = 3
 
 	// The number of query kinds.
@@ -71,7 +71,7 @@ func (k queryKind) String() string {
 	case queryTransactionReceipt:
 		return "GetReceipt"
 	case queryBlockTxHashes:
-		return "GetBlockTxHashes"
+		return "GetBlockHeaderWithTxHashes"
 	}
 	return "unknown"
 }

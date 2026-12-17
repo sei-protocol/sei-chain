@@ -556,7 +556,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	slots := environmentSlots()
 	ctx := blockContext(chainID)
 	ctx.Number = 99
-	ctx.UnixNano = 12345_000_000_678
+	ctx.Timestamp = 12345_000_000_678
 	ctx.GasLimit = 9_000_000
 	ctx.BaseFee = *uint256.NewInt(11)
 	ctx.BlobBaseFee = big.NewInt(13)
@@ -586,7 +586,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	requireAddressParity(t, state, gethResult.state, contract, slots.all()...)
 	require.Equal(t, ctx.ParentHash, state.GetState(contract, slots.blockHash))
 	require.Equal(t, common.BytesToHash(ctx.Coinbase.Bytes()), state.GetState(contract, slots.coinbase))
-	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.Unix())), state.GetState(contract, slots.timestamp))
+	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.Timestamp.Unix())), state.GetState(contract, slots.timestamp))
 	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(uint64(ctx.Number))), state.GetState(contract, slots.number))
 	require.Equal(t, ctx.PrevRandao, state.GetState(contract, slots.prevRandao))
 	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.GasLimit)), state.GetState(contract, slots.gasLimit))
@@ -972,12 +972,12 @@ func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, c
 	}
 	stateDB := newGethStateFromMemory(t, initial)
 	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(ctx, stateDB), stateDB, chainConfig, vm.Config{}, nil)
-	if ctx.ParentHash != (common.Hash{}) && chainConfig.IsPrague(new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Unix()) {
+	if ctx.ParentHash != (common.Hash{}) && chainConfig.IsPrague(new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Timestamp.Unix()) {
 		core.ProcessParentBlockHash(ctx.ParentHash, evm, nil)
 	}
 	gasPool := core.NewGasPool(ctx.GasLimit)
 	baseFee := ctx.BaseFee.ToBig()
-	signer := ethtypes.MakeSigner(chainConfig, new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Unix())
+	signer := ethtypes.MakeSigner(chainConfig, new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Timestamp.Unix())
 	result := &gethReferenceResult{}
 
 	for txIndex, rawTx := range rawTxs {

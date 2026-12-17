@@ -82,7 +82,7 @@ func newDebugAPI(backend Backend, limits gigaconfig.RPCConfig) *debugAPI {
 // TraceTransaction replays the finalized transaction hash with a tracer and returns its trace. A
 // transaction its block rejected never executed, and is refused.
 func (api *debugAPI) TraceTransaction(ctx context.Context, hash common.Hash, config *tracers.TraceConfig) (any, error) {
-	stored, err := receiptFor(ctx, api.txs.backend, hash)
+	stored, err := api.txs.blocks.receiptFor(ctx, hash)
 	if err != nil {
 		return nil, err
 	}
@@ -155,12 +155,12 @@ func (api *debugAPI) traceBlockNumber(ctx context.Context, number ethrpc.BlockNu
 	case headBlock:
 		return number, true, nil
 	case earliestBlock:
-		return ethrpc.BlockNumber(earliestRetainedHeight(api.txs.backend)), false, nil
+		return ethrpc.BlockNumber(earliestRetainedHeight(api.txs.blocks.backend)), false, nil
 	}
-	if abevm.EvmHeight(number) < firstBlockHeight(api.txs.backend) {
+	if abevm.EvmHeight(number) < firstBlockHeight(api.txs.blocks.backend) {
 		return 0, false, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, number))
 	}
-	if head := committedHead(ctx, api.txs.backend); abevm.EvmHeight(number) > head {
+	if head := committedHead(ctx, api.txs.blocks.backend); abevm.EvmHeight(number) > head {
 		return 0, false, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, number, head))
 	}
 	return number, false, nil

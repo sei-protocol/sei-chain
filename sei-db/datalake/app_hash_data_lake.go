@@ -10,6 +10,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -67,7 +68,7 @@ func WriteMissingAppHashes(
 	if next > last {
 		return nil
 	}
-	iterator, err := hashVault.Iterator(next, last)
+	iterator, err := hashVault.Iterator(abevm.EvmHeight(next), abevm.EvmHeight(last))
 	if err != nil {
 		return fmt.Errorf("iterate the hash vault from block %d to %d: %w", next, last, err)
 	}
@@ -103,9 +104,9 @@ func appHashDataRange(
 	if err != nil {
 		return 0, 0, fmt.Errorf("read the hash vault's bounds: %w", err)
 	}
-	first = max(lowest, gigaActivationHeight)
-	if first > highest {
-		return first, highest, nil
+	first = max(uint64(lowest), gigaActivationHeight)
+	if first > uint64(highest) {
+		return first, uint64(highest), nil
 	}
 	record, err := readVaultRecord(hashVault, first)
 	if err != nil {
@@ -115,12 +116,12 @@ func appHashDataRange(
 		// A restore anchor can only be the lowest stored record.
 		first++
 	}
-	return first, highest, nil
+	return first, uint64(highest), nil
 }
 
 // readVaultRecord returns the hash vault's record of a block it knows.
 func readVaultRecord(hashVault vault.HashVault, block uint64) (_ *apphash.AppHashData, retErr error) {
-	iterator, err := hashVault.Iterator(block, block)
+	iterator, err := hashVault.Iterator(abevm.EvmHeight(block), abevm.EvmHeight(block))
 	if err != nil {
 		return nil, fmt.Errorf("iterate the hash vault at block %d: %w", block, err)
 	}

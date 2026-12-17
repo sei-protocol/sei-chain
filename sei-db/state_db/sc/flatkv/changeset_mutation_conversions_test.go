@@ -12,6 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var _ gigatypes.StateView = (*fakeStateView)(nil)
@@ -22,13 +23,13 @@ type fakeStateView struct {
 	gigatypes.StateView
 
 	// The block height the view reports.
-	height int64
+	height abevm.EvmHeight
 
 	// The stored rows, keyed by string(physical key).
 	rows map[string][]byte
 }
 
-func (v *fakeStateView) GetBlockHeight() int64 { return v.height }
+func (v *fakeStateView) GetBlockHeight() abevm.EvmHeight { return v.height }
 
 func (v *fakeStateView) GetRaw(key []byte) ([]byte, bool) {
 	value, ok := v.rows[string(key)]
@@ -48,7 +49,7 @@ func (v *fakeStateView) BatchGetRaw(physicalKeys [][]byte) map[string][]byte {
 func (v *fakeStateView) Close() {}
 
 // stateAt returns a view at height holding rows, keyed by physical key.
-func stateAt(height int64, rows map[string][]byte) *fakeStateView {
+func stateAt(height abevm.EvmHeight, rows map[string][]byte) *fakeStateView {
 	if rows == nil {
 		rows = map[string][]byte{}
 	}

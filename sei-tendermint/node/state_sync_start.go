@@ -18,6 +18,7 @@ import (
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
@@ -133,7 +134,7 @@ func requireStoresAtRoad(storageConfig *seidbconfig.GigaStorageConfig, road atyp
 	if err != nil {
 		return fmt.Errorf("read the app-hash vault head: %w", err)
 	}
-	if vaultHead != uint64(road) {
+	if vaultHead != abevm.EvmHeight(road) {
 		return fmt.Errorf("the app-hash vault ends at %d", vaultHead)
 	}
 	return nil
@@ -210,7 +211,7 @@ func requireSeededBlockStore(
 	if !ok {
 		return fmt.Errorf("the BlockDB holds no AppQC of road %d, and this home holds no state sync proof file to seed it from", road)
 	}
-	entry, err := appHashBuilder.GetAppHash(ctx, uint64(road))
+	entry, err := appHashBuilder.GetAppHash(ctx, abevm.EvmHeight(road))
 	if err != nil {
 		return fmt.Errorf("read the restore anchor of road %d: %w", road, err)
 	}

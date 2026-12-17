@@ -11,6 +11,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -303,7 +304,7 @@ func (c StorageConfig) GigaStorageConfig(
 		return nil, err
 	}
 	storageConfig.AppHashBuilderConfig.ChainID = evmChainID
-	storageConfig.AppHashBuilderConfig.GigaActivationHeight = activationHeight
+	storageConfig.AppHashBuilderConfig.GigaActivationHeight = abevm.EvmHeight(activationHeight)
 	storageConfig.PruningConfig.RollbackWindow = c.RollbackWindow
 	storageConfig.PruningConfig.LookbackWindow = c.LookbackWindow
 	storageConfig.PruningConfig.BlockDBLookbackWindow = optionFromPtr(c.BlockDBLookbackWindow)

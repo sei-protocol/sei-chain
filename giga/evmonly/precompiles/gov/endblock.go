@@ -3,12 +3,12 @@ package gov
 import (
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var _ precompiles.EndBlocker = Precompile{}
@@ -47,13 +47,13 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 	s := newStore(state)
 	var failures []error
 	dropBudget := uint64(endBlockBudget)
-	drain(s, s.depositQueue(), block.UnixNano.UnixNano(), &dropBudget, &failures, func(id, end uint64, budget *uint64) (bool, error) {
+	drain(s, s.depositQueue(), block.Timestamp, &dropBudget, &failures, func(id uint64, end abevm.EvmTimestamp, budget *uint64) (bool, error) {
 		return dropProposal(s, id, end, budget)
 	})
 	budget := uint64(endBlockBudget)
 	p.holdElectorate(block, s, &budget, &failures)
-	releaseElectorates(s, block.UnixNano.UnixNano(), &budget, &failures)
-	drain(s, s.votingQueue(), block.UnixNano.UnixNano(), &budget, &failures, func(id, end uint64, budget *uint64) (bool, error) {
+	releaseElectorates(s, block.Timestamp, &budget, &failures)
+	drain(s, s.votingQueue(), block.Timestamp, &budget, &failures, func(id uint64, end abevm.EvmTimestamp, budget *uint64) (bool, error) {
 		return p.endVoting(block, s, id, end, budget, &failures)
 	})
 	p.closeElectorate(block, s)
@@ -65,7 +65,7 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 // electorate still holds. It reports an electorate it cannot read, or one past
 // the most gov holds, and holds nothing.
 func (p Precompile) holdElectorate(block precompiles.BlockContext, s store, budget *uint64, failures *[]error) {
-	if _, _, due := s.votingQueue().due(block.UnixNano.UnixNano()); !due {
+	if _, _, due := s.votingQueue().due(block.Timestamp); !due {
 		return
 	}
 	first, last := s.heldElectorates()
@@ -92,7 +92,7 @@ func (p Precompile) closeElectorate(block precompiles.BlockContext, s store) {
 		return
 	}
 	if first, last := s.heldElectorates(); first <= last && s.electorateUntil(last) == 0 {
-		s.setElectorateUntil(last, block.UnixNano.UnixNano())
+		s.setElectorateUntil(last, block.Timestamp)
 	}
 }
 
@@ -100,7 +100,7 @@ func (p Precompile) closeElectorate(block precompiles.BlockContext, s store) {
 // is one no proposal in the voting queue weighs and budget covers it. An
 // electorate whose stored data does not add up is reported and released
 // without clearing it.
-func releaseElectorates(s store, now uint64, budget *uint64, failures *[]error) {
+func releaseElectorates(s store, now abevm.EvmTimestamp, budget *uint64, failures *[]error) {
 	for k, ok := s.releasableElectorate(now); ok; k, ok = s.releasableElectorate(now) {
 		snap := s.State.Snapshot()
 		released, err := releaseElectorate(s, k, budget)
@@ -121,7 +121,7 @@ func releaseElectorates(s store, now uint64, budget *uint64, failures *[]error) 
 
 // releasableElectorate returns the oldest held electorate when it ended before
 // the voting queue's head ends, an electorate still holding ending now.
-func (s store) releasableElectorate(now uint64) (uint64, bool) {
+func (s store) releasableElectorate(now abevm.EvmTimestamp) (uint64, bool) {
 	first, last := s.heldElectorates()
 	if first > last {
 		return 0, false
@@ -130,7 +130,7 @@ func (s store) releasableElectorate(now uint64) (uint64, bool) {
 	if until == 0 {
 		until = now
 	}
-	if _, end, queued := s.votingQueue().due(math.MaxUint64); queued && end <= until {
+	if _, _, queued := s.votingQueue().due(until); queued {
 		return 0, false
 	}
 	return first, true
@@ -181,7 +181,7 @@ func releaseElectorate(s store, k uint64, budget *uint64) (bool, error) {
 // and the proposal is failed in place, so it holds up no other proposal. A
 // queue longer than the proposal ids ever assigned is reported and still
 // drained.
-func drain(s store, q proposalQueue, now uint64, budget *uint64, failures *[]error, step func(id, end uint64, budget *uint64) (bool, error)) {
+func drain(s store, q proposalQueue, now abevm.EvmTimestamp, budget *uint64, failures *[]error, step func(id uint64, end abevm.EvmTimestamp, budget *uint64) (bool, error)) {
 	if q.Len() > s.proposalIDCount() {
 		*failures = append(*failures, fmt.Errorf("%w: %w: %d entries", precompiles.ErrDegraded, errQueueCorrupt, q.Len()))
 	}
@@ -276,7 +276,7 @@ func take(budget *uint64, n uint64) bool {
 // dropProposal burns proposal id's deposits, deletes it, and removes it from
 // the deposit queue, where it is keyed by end, reporting whether the budget
 // covered it.
-func dropProposal(s store, id, end uint64, budget *uint64) (bool, error) {
+func dropProposal(s store, id uint64, end abevm.EvmTimestamp, budget *uint64) (bool, error) {
 	cost, err := dropCost(s, id)
 	if err != nil {
 		return false, err
@@ -297,7 +297,7 @@ func dropProposal(s store, id, end uint64, budget *uint64) (bool, error) {
 // regular one with a fresh round of voting for the rest of the regular period.
 // A passed proposal that fails to execute is marked Failed and adds its error to
 // failures.
-func (p Precompile) endVoting(block precompiles.BlockContext, s store, id, end uint64, budget *uint64, failures *[]error) (bool, error) {
+func (p Precompile) endVoting(block precompiles.BlockContext, s store, id uint64, end abevm.EvmTimestamp, budget *uint64, failures *[]error) (bool, error) {
 	prop, ok := s.proposal(id)
 	if !ok {
 		s.votingQueue().remove(id, end)
@@ -338,7 +338,11 @@ func (p Precompile) endVoting(block precompiles.BlockContext, s store, id, end u
 		}
 	case prop.isExpedited:
 		prop.isExpedited = false
-		prop.votingEndTime = block.UnixNano.UnixNano() + params.VotingPeriod - min(params.ExpeditedVotingPeriod, params.VotingPeriod)
+		end, err := block.Timestamp.AddNanoseconds(params.VotingPeriod - min(params.ExpeditedVotingPeriod, params.VotingPeriod))
+		if err != nil {
+			return false, err
+		}
+		prop.votingEndTime = end
 		s.votingQueue().add(id, prop.votingEndTime)
 	default:
 		prop.status = StatusRejected

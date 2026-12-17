@@ -114,7 +114,7 @@ func startClients(
 	for range config.TransactionReceiptClients {
 		newTransactionReceiptClient(ctx, group, config, store, rand.Clone(true), stats[queryTransactionReceipt])
 	}
-	fmt.Printf("Started %d GetBlockReceipts(), %d FilterLogs(), %d GetReceipt() and %d GetBlockTxHashes() "+
+	fmt.Printf("Started %d GetBlockReceipts(), %d FilterLogs(), %d GetReceipt() and %d GetBlockHeaderWithTxHashes() "+
 		"clients.\n", config.BlockReceiptsClients, config.LogsClients, config.TransactionReceiptClients,
 		config.BlockTxHashesClients)
 }

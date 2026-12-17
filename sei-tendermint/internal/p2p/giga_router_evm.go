@@ -24,17 +24,6 @@ func (r *GigaRouterCommon) HighestFinalizedBlock() abevm.EvmHeight {
 	return abevm.EvmHeight(next - 1)
 }
 
-// WaitForEvmHeight waits for the receipt index to reach height.
-func (r *GigaRouterCommon) WaitForEvmHeight(ctx context.Context, height abevm.EvmHeight) error {
-	if height == 0 {
-		return abevm.ErrPruned
-	}
-	_, err := r.cfg.App.EvmBlockNumber().Wait(ctx, func(head abevm.EvmHeight) bool {
-		return head >= height
-	})
-	return err
-}
-
 // EvmTransactions returns indexed transactions from the RoadBlock in hash order.
 func (r *GigaRouterCommon) EvmTransactions(ctx context.Context, height abevm.EvmHeight, hashes []common.Hash) ([]abevm.RawTx, error) {
 	if len(hashes) == 0 {
@@ -44,10 +33,6 @@ func (r *GigaRouterCommon) EvmTransactions(ctx context.Context, height abevm.Evm
 	if err != nil {
 		return nil, fmt.Errorf("read RoadBlock %d: %w", height, err)
 	}
-	return orderedEvmTransactions(block, hashes)
-}
-
-func orderedEvmTransactions(block *atypes.RoadBlock, hashes []common.Hash) ([]abevm.RawTx, error) {
 	byHash := make(map[common.Hash]abevm.RawTx, len(hashes))
 	for _, lane := range block.LaneBlocks() {
 		for _, raw := range lane.Payload().Txs() {

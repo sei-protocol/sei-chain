@@ -5,6 +5,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb/undo"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var _ gigatypes.RawStateView = (*historicalStateView)(nil)
@@ -12,10 +13,10 @@ var _ gigatypes.RawStateView = (*historicalStateView)(nil)
 // historicalStateView reads the live state store's key-values as of a past block from the undo log.
 type historicalStateView struct {
 	view   *undo.View
-	height int64
+	height abevm.EvmHeight
 }
 
-func (v *historicalStateView) GetBlockHeight() int64 {
+func (v *historicalStateView) GetBlockHeight() abevm.EvmHeight {
 	return v.height
 }
 

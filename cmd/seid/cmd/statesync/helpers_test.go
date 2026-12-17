@@ -24,6 +24,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
 	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/node"
@@ -224,7 +225,7 @@ func requireRestored(t *testing.T, tg target, p *producer, height int64) {
 	require.NoError(t, err)
 	require.True(t, anchor.IsRestoreAnchor())
 	require.Equal(t, uint64(testEVMChainID), anchor.ChainID())
-	require.Equal(t, uint64(height), anchor.BlockHeight()) //nolint:gosec // test heights are positive.
+	require.Equal(t, abevm.EvmHeight(height), anchor.BlockHeight()) //nolint:gosec // test heights are positive.
 	require.Equal(t, fixtureAt(t, height).AppHash, anchor.AppHash())
 	require.NoDirExists(t, tg.layout.ImportStagingDir)
 

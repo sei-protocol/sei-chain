@@ -139,7 +139,7 @@ func TestBlockHashAnswersFromTheParentAndHistoryStorage(t *testing.T) {
 		name    string
 		parent  common.Hash
 		history HistoryReader
-		n       uint64
+		n       abevm.EvmHeight
 		want    common.Hash
 	}{
 		{"parent from the context", parent, history, number - 1, parent},

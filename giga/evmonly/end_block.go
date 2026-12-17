@@ -121,7 +121,7 @@ func truncateUTF8(s string, n int) string {
 func endBlockContext(block BlockContext, chainID abevm.ChainID, gasUsed uint64) precompiles.BlockContext {
 	return precompiles.BlockContext{
 		Number:       block.Number,
-		UnixNano:     block.UnixNano,
+		Timestamp:    block.Timestamp,
 		ChainID:      chainID,
 		BaseFee:      block.BaseFee,
 		BlobBaseFee:  cloneOptionalBig(block.BlobBaseFee),

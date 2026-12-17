@@ -11,6 +11,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // Proposal statuses, numbered as x/gov's ProposalStatus.
@@ -84,7 +85,7 @@ func castVote(ctx *precompiles.Context, s store, id uint64, options []weightedVo
 	if !ok {
 		return fmt.Errorf("%w: %d", errUnknownProposal, id)
 	}
-	if !votingOpen(s, id, prop, ctx.Block.UnixNano.UnixNano()) {
+	if !votingOpen(s, id, prop, ctx.Block.Timestamp) {
 		return fmt.Errorf("%w: %d", errInactiveProposal, id)
 	}
 	s.setVote(id, ctx.Caller, options)
@@ -162,11 +163,15 @@ func createProposal(ctx *precompiles.Context, s store, content govContent, conte
 	if err != nil {
 		return 0, err
 	}
+	depositEnd, err := ctx.Block.Timestamp.AddNanoseconds(params.MaxDepositPeriod)
+	if err != nil {
+		return 0, err
+	}
 	prop := proposal{
 		status:          StatusDepositPeriod,
 		isExpedited:     isExpedited,
-		submitTime:      ctx.Block.UnixNano.UnixNano(),
-		depositEndTime:  ctx.Block.UnixNano.UnixNano() + params.MaxDepositPeriod,
+		submitTime:      ctx.Block.Timestamp,
+		depositEndTime:  depositEnd,
 		totalDeposit:    new(big.Int),
 		tallyYes:        new(big.Int),
 		tallyAbstain:    new(big.Int),
@@ -193,8 +198,8 @@ func createProposal(ctx *precompiles.Context, s store, content govContent, conte
 // reporting whether it did.
 func addDeposit(ctx *precompiles.Context, s store, params Params, id uint64, prop proposal, amount *big.Int) (bool, error) {
 	switch {
-	case prop.status == StatusDepositPeriod && ctx.Block.UnixNano.UnixNano() <= prop.depositEndTime:
-	case votingOpen(s, id, prop, ctx.Block.UnixNano.UnixNano()):
+	case prop.status == StatusDepositPeriod && ctx.Block.Timestamp.UnixNano() <= prop.depositEndTime.UnixNano():
+	case votingOpen(s, id, prop, ctx.Block.Timestamp):
 	default:
 		return false, fmt.Errorf("%w: %d", errInactiveProposal, id)
 	}
@@ -215,7 +220,9 @@ func addDeposit(ctx *precompiles.Context, s store, params Params, id uint64, pro
 	prop.totalDeposit = new(big.Int).Add(prop.totalDeposit, amount)
 	votingStarted := prop.status == StatusDepositPeriod && prop.totalDeposit.Cmp(minDeposit(params, prop.isExpedited)) >= 0
 	if votingStarted {
-		activateVotingPeriod(ctx, s, params, id, &prop)
+		if err := activateVotingPeriod(ctx.Block.Timestamp, s, params, id, &prop); err != nil {
+			return false, err
+		}
 	}
 	s.setProposal(id, prop)
 
@@ -224,21 +231,26 @@ func addDeposit(ctx *precompiles.Context, s store, params Params, id uint64, pro
 	return votingStarted, emit(ctx, ProposalDepositEvent, []common.Hash{idTopic(id), addressTopic(ctx.Caller)}, amount, votingStarted)
 }
 
-func activateVotingPeriod(ctx *precompiles.Context, s store, params Params, id uint64, prop *proposal) {
+func activateVotingPeriod(now abevm.EvmTimestamp, s store, params Params, id uint64, prop *proposal) error {
 	period := params.VotingPeriod
 	if prop.isExpedited {
 		period = params.ExpeditedVotingPeriod
 	}
+	end, err := now.AddNanoseconds(period)
+	if err != nil {
+		return err
+	}
 	prop.status = StatusVotingPeriod
-	prop.votingStartTime = ctx.Block.UnixNano.UnixNano()
-	prop.votingEndTime = ctx.Block.UnixNano.UnixNano() + period
+	prop.votingStartTime = now
+	prop.votingEndTime = end
 	s.depositQueue().remove(id, prop.depositEndTime)
 	s.votingQueue().add(id, prop.votingEndTime)
+	return nil
 }
 
 // votingOpen reports whether proposal id takes votes and deposits for voting at now.
-func votingOpen(s store, id uint64, prop proposal, now uint64) bool {
-	return prop.status == StatusVotingPeriod && now <= prop.votingEndTime && !s.tallyCounting(id)
+func votingOpen(s store, id uint64, prop proposal, now abevm.EvmTimestamp) bool {
+	return prop.status == StatusVotingPeriod && now.UnixNano() <= prop.votingEndTime.UnixNano() && !s.tallyCounting(id)
 }
 
 func minDeposit(params Params, expedited bool) *big.Int {

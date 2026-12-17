@@ -216,7 +216,7 @@ func newGenesisHarness(t *testing.T, params chainparams.Staking) *harness {
 }
 
 func (h *harness) block() precompiles.BlockContext {
-	return precompiles.BlockContext{Number: abevm.EvmHeight(h.number), UnixNano: abevm.EvmTimestamp(h.time), GasLimit: testGasLimit, Epoch: utils.Some(h.epoch)}
+	return precompiles.BlockContext{Number: abevm.EvmHeight(h.number), Timestamp: abevm.EvmTimestamp(h.time), GasLimit: testGasLimit, Epoch: utils.Some(h.epoch)}
 }
 
 // endBlock runs EndBlock at the current block, which closes no epoch, then

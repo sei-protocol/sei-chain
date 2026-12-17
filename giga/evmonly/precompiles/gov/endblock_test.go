@@ -10,6 +10,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // equalElectorate gives alice, bob and carol 100 tokens each.
@@ -415,7 +416,7 @@ func TestProposalQueueOrdersByEndThenID(t *testing.T) {
 	var order []uint64
 	for id, end, ok := q.due(200); ok; id, end, ok = q.due(200) {
 		order = append(order, id)
-		require.Equal(t, map[uint64]uint64{3: 200, 4: 100, 5: 100, 9: 50}[id], end)
+		require.Equal(t, map[uint64]abevm.EvmTimestamp{3: 200, 4: 100, 5: 100, 9: 50}[id], end)
 		require.True(t, q.contains(id, end))
 		q.remove(id, end)
 	}
@@ -570,8 +571,8 @@ func TestEndBlockDrainsQueuedMissingProposals(t *testing.T) {
 	h := newElectedHarness(t, equalElectorate)
 	s := newStore(h.state)
 	s.SetUint64(at(solstorage.Slot(slotProposalIDs), lastProposalID), lastProposalID.offset, 99) // ids issued, records gone
-	s.depositQueue().add(98, startTime)
-	s.votingQueue().add(99, startTime)
+	s.depositQueue().add(98, abevm.EvmTimestamp(startTime))
+	s.votingQueue().add(99, abevm.EvmTimestamp(startTime))
 	h.endBlock(1)
 	require.Zero(t, s.depositQueue().Len())
 	require.Zero(t, s.votingQueue().Len())
@@ -591,7 +592,7 @@ func TestLiveTallyStopsOnceReadsFail(t *testing.T) {
 	}
 	end := h.proposal(id).VotingEndTime
 	h.state.failAt = h.state.reads + 21
-	_, _ = liveTally(h.gov.Electorate, newStore(h.state), id, end)
+	_, _ = liveTally(h.gov.Electorate, newStore(h.state), id, abevm.EvmTimestamp(end))
 	require.True(t, h.state.Failed())
 	require.Equal(t, 1, h.state.readsAfterFailure, "neither the voter nor the validator loop reads on for free")
 }

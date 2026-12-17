@@ -12,8 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ethereum/go-ethereum/common"
@@ -24,6 +22,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 const (
@@ -238,9 +237,13 @@ func (r *Reader) readBlockHeader(ctx context.Context, tx *archive.Transaction) e
 		},
 		OnResult: func(context.Context, proto.Block) error {
 			if !found && hash.Rows() > 0 {
+				timestamp, err := abevm.EvmTimestampFromUnixNano(blockTime[0])
+				if err != nil {
+					return err
+				}
 				found = true
 				tx.BlockHash = hash[0]
-				tx.BlockUnixNano = abevm.EvmTimestamp(blockTime[0])
+				tx.BlockUnixNano = timestamp
 				tx.BaseFee = bigFromU256(baseFee[0])
 			}
 			return nil
@@ -600,11 +603,15 @@ func (r *Reader) findBlock(ctx context.Context, query string, params map[string]
 		},
 		OnResult: func(context.Context, proto.Block) error {
 			if block == nil && number.Rows() > 0 {
+				timestamp, err := abevm.EvmTimestampFromUnixNano(blockTime[0])
+				if err != nil {
+					return err
+				}
 				block = &archive.Block{
 					Number:     abevm.EvmHeight(number[0]),
 					Hash:       hash[0],
 					ParentHash: parent[0],
-					UnixNano:   abevm.EvmTimestamp(blockTime[0]),
+					UnixNano:   timestamp,
 					GasUsed:    gasUsed[0],
 					GasLimit:   gasLimit[0],
 					BaseFee:    bigFromU256(baseFee[0]),

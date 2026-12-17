@@ -17,6 +17,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity/capture"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
 )
 
@@ -47,7 +48,7 @@ func main() {
 	if fixtureName == "" {
 		fixtureName = fmt.Sprintf("block-%d", *start)
 	}
-	fixture, err := capture.Fixture(context.Background(), src, fixtureName, *start, *count)
+	fixture, err := capture.Fixture(context.Background(), src, fixtureName, abevm.EvmHeight(*start), *count)
 	if err != nil {
 		fail(err)
 	}

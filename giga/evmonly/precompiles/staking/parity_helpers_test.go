@@ -36,6 +36,7 @@ import (
 	paramstypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/params/types"
 	stakingkeeper "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/keeper"
 	stakingtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 )
 
@@ -376,8 +377,8 @@ func (h *harness) parityState(validators, accounts []common.Address) stakingStat
 			tokens:            v.tokens.String(),
 			shares:            v.delegatorShares.String(),
 			minSelfDelegation: v.minSelfDelegation.String(),
-			unbondingHeight:   v.unbondingHeight,
-			unbondingTime:     v.unbondingTime,
+			unbondingHeight:   uint64(v.unbondingHeight),
+			unbondingTime:     v.unbondingTime.UnixNano(),
 		}
 		if delegators := addresses(s.delegators(op)); len(delegators) > 0 {
 			st.delegators[op] = delegators
@@ -395,8 +396,8 @@ func (h *harness) parityState(validators, accounts []common.Address) stakingStat
 			for _, e := range must(s.unbondingEntries(a, op)) {
 				key := delegationKey{a, op}
 				st.unbonding[key] = append(st.unbonding[key], unbondingEntryState{
-					creationHeight: e.creationHeight,
-					completionTime: e.completionTime,
+					creationHeight: uint64(e.creationHeight),
+					completionTime: e.completionTime.UnixNano(),
 					initialBalance: e.initialBalance.String(),
 					balance:        e.balance.String(),
 				})
@@ -830,7 +831,7 @@ func (pr *pair) clampsRedelegation(src common.Address) bool {
 	if !ok || !v.IsUnbonding() {
 		return false
 	}
-	t := uint64(v.UnbondingTime.UnixNano()) //nolint:gosec // a block time
+	t := abevm.EvmTimestamp(v.UnbondingTime.UnixNano())
 	return pr.p.store().redelegationQueue().clamp(t) != t
 }
 

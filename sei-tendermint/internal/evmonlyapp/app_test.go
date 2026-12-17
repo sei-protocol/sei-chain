@@ -357,7 +357,7 @@ func newUndoLogEVMOnlyTestAppAt(t *testing.T, initialHeight int64) *evmOnlyAppli
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
 	// The chain's first block is the first one with an app hash.
-	storageConfig.AppHashBuilderConfig.GigaActivationHeight = uint64(initialHeight) //nolint:gosec // G115: test heights are positive.
+	storageConfig.AppHashBuilderConfig.GigaActivationHeight = abevm.EvmHeight(initialHeight) //nolint:gosec // G115: test heights are positive.
 	storageConfig.WithFullNodeMode()
 	storage := openEVMOnlyTestStorage(t, storageConfig)
 	app, err := NewEVMOnlyApplication(
@@ -453,9 +453,9 @@ func reportMissingBlockHashes(manager *bootstrap.GigaStorageManager) error {
 	if !ok {
 		published = 0
 	}
-	for n := published + 1; n <= height; n++ {
+	for n := published + 1; n <= abevm.EvmHeight(height); n++ {
 		var blockHash [32]byte
-		binary.BigEndian.PutUint64(blockHash[:8], n)
+		binary.BigEndian.PutUint64(blockHash[:8], uint64(n))
 		if err := manager.AppHashBuilder().ReportBlockHash(context.Background(), n, blockHash); err != nil {
 			return fmt.Errorf("report the block hash of block %d: %w", n, err)
 		}
@@ -1627,10 +1627,10 @@ func TestEVMHeadersStartAtTheRoadInitialHeight(t *testing.T) {
 	require.NotEqual(t, firstHeader.Hash(), secondHeader.Hash())
 	require.NotEqual(t, first.Hash, firstHeader.Hash())
 	store := app.storage.ReceiptDB()
-	missing, err := store.GetBlockMetadata(t.Context(), initialHeight-1)
+	missing, err := store.GetBlockHeader(t.Context(), initialHeight-1)
 	require.NoError(t, err)
 	require.False(t, missing.IsPresent())
-	indexed, err := store.GetBlockMetadataByHash(t.Context(), secondHeader.Hash())
+	indexed, err := store.GetBlockHeaderByHash(t.Context(), secondHeader.Hash())
 	require.NoError(t, err)
 	require.Equal(t, secondHeader, indexed.OrPanic("second EVM header"))
 }
@@ -1639,7 +1639,7 @@ func finalizedTestHeader(t *testing.T, app abevm.Application, height abevm.EvmHe
 	t.Helper()
 	store := app.(*evmOnlyApplication).storage.ReceiptDB()
 	require.NoError(t, store.Flush())
-	header, err := store.GetBlockMetadata(t.Context(), height)
+	header, err := store.GetBlockHeader(t.Context(), height)
 	require.NoError(t, err)
 	return header.OrPanic("finalized EVM header")
 }

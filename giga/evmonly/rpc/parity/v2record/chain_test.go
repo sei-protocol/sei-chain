@@ -29,6 +29,7 @@ import (
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -290,7 +291,7 @@ func (c *v2Chain) txLogs() string {
 
 // capture records count blocks from start as paritycapture records them from
 // a live node, so the capture path is replayed alongside the recorded fixture.
-func (c *v2Chain) capture(name string, start, count uint64) *parity.Fixture {
+func (c *v2Chain) capture(name string, start abevm.EvmHeight, count uint64) *parity.Fixture {
 	src := capture.Source{EVM: c.serve(), Consensus: c.consensusBlock, Coinbase: keeper.GetCoinbaseAddress()}
 	fixture, err := capture.Fixture(c.t.Context(), src, name, start, count)
 	require.NoError(c.t, err)

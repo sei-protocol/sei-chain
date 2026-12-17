@@ -135,7 +135,7 @@ func TestGovEndBlockBackfillsAutobahnGenesisOnExistingChain(t *testing.T) {
 	require.NoError(t, gov.SetParams(state, gov.DefaultParams()))
 	require.False(t, chainparams.HasAutobahn(state))
 
-	failures, err := eb.EndBlock(precompiles.BlockContext{Number: 10, UnixNano: 100}, state)
+	failures, err := eb.EndBlock(precompiles.BlockContext{Number: 10, Timestamp: 100}, state)
 	require.NoError(t, err)
 	require.Empty(t, failures)
 	require.True(t, chainparams.HasAutobahn(state))

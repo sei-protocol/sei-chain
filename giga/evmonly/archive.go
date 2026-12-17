@@ -1,12 +1,9 @@
 package evmonly
 
-import (
-	"github.com/sei-protocol/sei-chain/sei-db/archive"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-)
+import "github.com/sei-protocol/sei-chain/sei-db/archive"
 
 // archiveBlock returns the finalized block as the archive stores it.
-func archiveBlock(block finalizedBlock, header abevm.EvmBlockHeader) *archive.ExecutedBlock {
+func archiveBlock(block finalizedBlock) *archive.ExecutedBlock {
 	txs := make([]archive.Tx, len(block.txs))
 	for i, tx := range block.txs {
 		txs[i] = archive.Tx{
@@ -15,6 +12,7 @@ func archiveBlock(block finalizedBlock, header abevm.EvmBlockHeader) *archive.Ex
 			Receipt: block.receipts[i],
 		}
 	}
+	header := block.header
 	return &archive.ExecutedBlock{
 		Number:     header.Height,
 		Hash:       block.context.BlockHash,

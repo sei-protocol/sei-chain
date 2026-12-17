@@ -68,7 +68,7 @@ type OrderedBlock struct {
 // BlockContext contains block-constant EVM execution data.
 type BlockContext struct {
 	Number      abevm.EvmHeight
-	UnixNano    abevm.EvmTimestamp
+	Timestamp   abevm.EvmTimestamp
 	GasLimit    uint64
 	ChainID     utils.Option[abevm.ChainID]
 	BaseFee     uint256.Int
@@ -84,11 +84,6 @@ type BlockContext struct {
 	// ClosingEpoch is the consensus epoch this block is the last block of, if
 	// it is one.
 	ClosingEpoch utils.Option[uint64]
-}
-
-// Unix returns the block time in whole Unix seconds, the resolution the EVM sees.
-func (c BlockContext) Unix() uint64 {
-	return c.UnixNano.Unix()
 }
 
 // BlockResult contains execution attempts and the state changes produced by a block.

@@ -19,7 +19,7 @@ import (
 
 func TestArchiveBlock(t *testing.T) {
 	block := OrderedBlock{
-		Context: BlockContext{Number: 7, UnixNano: 70_000_000_500, GasLimit: 1_000, BaseFee: *uint256.NewInt(3),
+		Context: BlockContext{Number: 7, Timestamp: 70_000_000_500, GasLimit: 1_000, BaseFee: *uint256.NewInt(3),
 			BlockHash: common.Hash{0xb7}, ParentHash: common.Hash{0xb6}},
 	}
 	result := &BlockResult{GasUsed: 42, ChangeSet: gigatypes.StateChangeSet{
@@ -35,10 +35,9 @@ func TestArchiveBlock(t *testing.T) {
 
 	finalized, err := finalizeBlock(block, result)
 	require.NoError(t, err)
-	header := finalized.sealHeader()
-	got := archiveBlock(finalized, header)
+	got := archiveBlock(finalized)
 	require.Equal(t, block.Context.Number, got.Number)
-	require.Equal(t, header.Hash(), got.Hash)
+	require.Equal(t, finalized.header.Hash(), got.Hash)
 	require.Equal(t, common.Hash{0xb6}, got.ParentHash)
 	require.Equal(t, abevm.EvmTimestamp(70_000_000_500), got.UnixNano)
 	require.Equal(t, uint64(1_000), got.GasLimit)
@@ -49,7 +48,7 @@ func TestArchiveBlock(t *testing.T) {
 	for i, tx := range got.Txs {
 		require.Same(t, block.Txs[i].Transaction(), tx.Tx)
 		require.Equal(t, block.Txs[i].Sender(), tx.Sender)
-		require.Equal(t, header.Hash(), tx.Receipt.BlockHash)
+		require.Equal(t, finalized.header.Hash(), tx.Receipt.BlockHash)
 		require.Equal(t, result.Receipts[i].TxHash, tx.Receipt.TxHash)
 	}
 

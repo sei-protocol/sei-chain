@@ -11,6 +11,7 @@ import (
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -27,7 +28,7 @@ type GovUpgrades struct {
 	Applied []string
 	// SkipHeights are the blocks at which this node clears a due plan instead
 	// of applying it or halting.
-	SkipHeights []uint64
+	SkipHeights []abevm.EvmHeight
 }
 
 // NewGovRegistry returns a registry running gov; the params precompile; the
@@ -117,13 +118,13 @@ func (g govPrecompile) Run(ctx *precompiles.Context, input []byte) ([]byte, erro
 func (g govPrecompile) EndBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
 	if !gov.HasParams(state) {
 		for _, write := range g.genesisWriters() {
-			if err := write(state, uint64(block.Number)); err != nil {
+			if err := write(state, block.Number); err != nil {
 				return nil, err
 			}
 		}
 	}
 	if !chainparams.HasAutobahn(state) {
-		if err := g.writeAutobahnGenesis(state, uint64(block.Number)); err != nil {
+		if err := g.writeAutobahnGenesis(state, block.Number); err != nil {
 			return nil, err
 		}
 	}
@@ -131,7 +132,7 @@ func (g govPrecompile) EndBlock(block precompiles.BlockContext, state precompile
 }
 
 // genesisWriter writes one precompile's genesis state, recorded at height.
-type genesisWriter func(state precompiles.State, height uint64) error
+type genesisWriter func(state precompiles.State, height abevm.EvmHeight) error
 
 // genesisWriters returns the genesis writers gov's first EndBlock runs, in
 // order.
@@ -143,7 +144,7 @@ func (g govPrecompile) genesisWriters() []genesisWriter {
 }
 
 // writeGovGenesis writes gov's params and, when set, its starting proposal ID.
-func (g govPrecompile) writeGovGenesis(state precompiles.State, _ uint64) error {
+func (g govPrecompile) writeGovGenesis(state precompiles.State, _ abevm.EvmHeight) error {
 	if err := gov.SetParams(state, g.params); err != nil {
 		return err
 	}
@@ -154,12 +155,12 @@ func (g govPrecompile) writeGovGenesis(state precompiles.State, _ uint64) error 
 }
 
 // writeEVMGenesis writes evmOnlyGenesisEVMParams as the evm params.
-func writeEVMGenesis(state precompiles.State, _ uint64) error {
+func writeEVMGenesis(state precompiles.State, _ abevm.EvmHeight) error {
 	return chainparams.WriteEVM(state, evmOnlyGenesisEVMParams)
 }
 
 // writeAutobahnGenesis writes g.autobahnGenesis as the autobahn params, when set.
-func (g govPrecompile) writeAutobahnGenesis(state precompiles.State, _ uint64) error {
+func (g govPrecompile) writeAutobahnGenesis(state precompiles.State, _ abevm.EvmHeight) error {
 	if g.autobahnGenesis == nil {
 		return nil
 	}
@@ -168,7 +169,7 @@ func (g govPrecompile) writeAutobahnGenesis(state precompiles.State, _ uint64) e
 
 // writeUpgradeGenesis records the upgrades the chain starts past as applied
 // at height.
-func (g govPrecompile) writeUpgradeGenesis(state precompiles.State, height uint64) error {
+func (g govPrecompile) writeUpgradeGenesis(state precompiles.State, height abevm.EvmHeight) error {
 	return upgrade.WriteGenesis(state, g.appliedUpgrades, height)
 }
 

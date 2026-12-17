@@ -83,7 +83,7 @@ var stringArg = abi.ArgumentMarshaling{Type: "string"}
 var contentCodecs = map[uint8]contentCodec{
 	contentText: newCodec[textContent]("TextContent",
 		named("title", stringArg), named("description", stringArg), abi.ArgumentMarshaling{Name: "isExpedited", Type: "bool"}),
-	contentSoftwareUpgrade: newCodec[softwareUpgradeContent]("SoftwareUpgradeContent",
+	contentSoftwareUpgrade: newContentCodec("SoftwareUpgradeContent", decodeSoftwareUpgradeContent,
 		named("title", stringArg), named("description", stringArg), abi.ArgumentMarshaling{
 			Name: "plan", Type: "tuple", InternalType: "struct UpgradePlan", Components: []abi.ArgumentMarshaling{
 				named("name", stringArg), {Name: "height", Type: "uint64"}, named("info", stringArg),
@@ -107,6 +107,26 @@ type contentCodec struct {
 }
 
 func newCodec[T govContent](name string, fields ...abi.ArgumentMarshaling) contentCodec {
+	return newContentCodec(name, func(value any) govContent {
+		return *abi.ConvertType(value, new(T)).(*T)
+	}, fields...)
+}
+
+func decodeSoftwareUpgradeContent(value any) govContent {
+	var decoded struct {
+		Title       string
+		Description string
+		Plan        upgradePlanTuple
+		IsExpedited bool
+	}
+	abi.ConvertType(value, &decoded)
+	return softwareUpgradeContent{
+		Title: decoded.Title, Description: decoded.Description,
+		Plan: decoded.Plan.plan(), IsExpedited: decoded.IsExpedited,
+	}
+}
+
+func newContentCodec(name string, decode func(any) govContent, fields ...abi.ArgumentMarshaling) contentCodec {
 	t, err := abi.NewType("tuple", "struct "+name, fields)
 	if err != nil {
 		panic(err)
@@ -117,7 +137,7 @@ func newCodec[T govContent](name string, fields ...abi.ArgumentMarshaling) conte
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", errInvalidContent, err)
 		}
-		return *abi.ConvertType(values[0], new(T)).(*T), nil
+		return decode(values[0]), nil
 	}}
 }
 
@@ -178,11 +198,11 @@ func (textContent) execute(precompiles.BlockContext, store, uint64) error { retu
 func (softwareUpgradeContent) contentType() uint8 { return contentSoftwareUpgrade }
 
 func (c softwareUpgradeContent) validate(block precompiles.BlockContext, s store) error {
-	return upgrade.Check(s.State, uint64(block.Number), c.Plan)
+	return upgrade.Check(s.State, block.Number, c.Plan)
 }
 
 func (c softwareUpgradeContent) execute(block precompiles.BlockContext, s store, _ uint64) error {
-	return upgrade.Schedule(s.State, uint64(block.Number), c.Plan)
+	return upgrade.Schedule(s.State, block.Number, c.Plan)
 }
 
 func (cancelSoftwareUpgradeContent) contentType() uint8 { return contentCancelSoftwareUpgrade }

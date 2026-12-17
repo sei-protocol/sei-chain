@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // randomBudlets returns count budlets with distinct random keys, sorted by key.
@@ -25,7 +27,7 @@ func randomBudlets(t *testing.T, rng *rand.Rand, count int) []*Budlet {
 		seen[string(key)] = true
 
 		notModifiedSince := rng.Uint64() >> rng.Intn(64)
-		budlet, err := NewBudlet(key, randomBudletValue(rng), randomBudletValue(rng), notModifiedSince)
+		budlet, err := NewBudlet(key, randomBudletValue(rng), randomBudletValue(rng), abevm.EvmHeight(notModifiedSince))
 		require.NoError(t, err)
 		budlets = append(budlets, budlet)
 	}
@@ -43,10 +45,10 @@ func randomBudletValue(rng *rand.Rand) []byte {
 }
 
 // newTestBudlet returns NewBudlet(), failing the test on an error.
-func newTestBudlet(t *testing.T, key string, value []byte, previousValue []byte, notModifiedSince uint64) *Budlet {
+func newTestBudlet(t *testing.T, key string, value []byte, previousValue []byte, notModifiedSince abevm.EvmHeight) *Budlet {
 	t.Helper()
 
-	budlet, err := NewBudlet([]byte(key), value, previousValue, notModifiedSince)
+	budlet, err := NewBudlet([]byte(key), value, previousValue, abevm.EvmHeight(notModifiedSince))
 	require.NoError(t, err)
 	return budlet
 }

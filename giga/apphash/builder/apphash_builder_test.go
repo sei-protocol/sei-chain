@@ -29,17 +29,17 @@ const publishTimeout = 10 * time.Second
 var allInputs = []hashInput{blockHashInput, stateHashInput, budHashInput, receiptHashInput}
 
 // inputValue returns the value tests report for input at blockHeight. A different salt gives a different value.
-func inputValue(input hashInput, blockHeight uint64, salt byte) [32]byte {
+func inputValue(input hashInput, blockHeight abevm.EvmHeight, salt byte) [32]byte {
 	var preimage [10]byte
 	preimage[0] = byte(input)
 	preimage[1] = salt
-	binary.BigEndian.PutUint64(preimage[2:], blockHeight)
+	binary.BigEndian.PutUint64(preimage[2:], uint64(blockHeight))
 	return sha256.Sum256(preimage[:])
 }
 
 // expectedChain returns the app hash data of blocks first through last, chained from a zero previous app hash at
 // gigaActivationHeight, built from the values inputValue() gives with salt 0.
-func expectedChain(gigaActivationHeight uint64, first uint64, last uint64) []*apphash.AppHashData {
+func expectedChain(gigaActivationHeight abevm.EvmHeight, first abevm.EvmHeight, last abevm.EvmHeight) []*apphash.AppHashData {
 	var previous [32]byte
 	var chain []*apphash.AppHashData
 	for height := gigaActivationHeight; height <= last; height++ {
@@ -65,7 +65,7 @@ func openTestBuilder(
 	t *testing.T,
 	dir string,
 	chainID uint64,
-	gigaActivationHeight uint64,
+	gigaActivationHeight abevm.EvmHeight,
 ) *StandardAppHashBuilder {
 	t.Helper()
 	b, err := openBuilder(t.Context(), dir, chainID, gigaActivationHeight)
@@ -79,7 +79,7 @@ func openBuilder(
 	ctx context.Context,
 	dir string,
 	chainID uint64,
-	gigaActivationHeight uint64,
+	gigaActivationHeight abevm.EvmHeight,
 ) (*StandardAppHashBuilder, error) {
 	config := testConfig(dir, gigaActivationHeight)
 	config.ChainID = chainID
@@ -113,7 +113,7 @@ func closeBuilder(b *StandardAppHashBuilder) error {
 
 // testConfig returns the default configuration for the test chain, with its hash vault in dir, its giga activation
 // at gigaActivationHeight, and no hash log.
-func testConfig(dir string, gigaActivationHeight uint64) AppHashBuilderConfig {
+func testConfig(dir string, gigaActivationHeight abevm.EvmHeight) AppHashBuilderConfig {
 	config := DefaultAppHashBuilderConfig()
 	config.ChainID = testChainID
 	config.GigaActivationHeight = gigaActivationHeight
@@ -123,7 +123,7 @@ func testConfig(dir string, gigaActivationHeight uint64) AppHashBuilderConfig {
 }
 
 // reportInput reports input's value for blockHeight.
-func reportInput(t *testing.T, b AppHashBuilder, input hashInput, blockHeight uint64, salt byte) {
+func reportInput(t *testing.T, b AppHashBuilder, input hashInput, blockHeight abevm.EvmHeight, salt byte) {
 	t.Helper()
 	ctx := context.Background()
 	value := inputValue(input, blockHeight, salt)
@@ -136,14 +136,14 @@ func reportInput(t *testing.T, b AppHashBuilder, input hashInput, blockHeight ui
 	case budHashInput:
 		err = b.ReportBUDHash(ctx, blockHeight, value)
 	case receiptHashInput:
-		err = b.ReportReceiptHash(ctx, abevm.EvmHeight(blockHeight), value)
+		err = b.ReportReceiptHash(ctx, blockHeight, value)
 	}
 	require.NoError(t, err)
 }
 
 // reportBlocks reports every input for blocks first through last, interleaving the inputs differently from block
 // to block.
-func reportBlocks(t *testing.T, b AppHashBuilder, first uint64, last uint64) {
+func reportBlocks(t *testing.T, b AppHashBuilder, first abevm.EvmHeight, last abevm.EvmHeight) {
 	t.Helper()
 	for height := first; height <= last; height++ {
 		for i := range allInputs {
@@ -153,7 +153,7 @@ func reportBlocks(t *testing.T, b AppHashBuilder, first uint64, last uint64) {
 }
 
 // reportInputBlocks reports input for blocks first through last.
-func reportInputBlocks(t *testing.T, b AppHashBuilder, input hashInput, first uint64, last uint64) {
+func reportInputBlocks(t *testing.T, b AppHashBuilder, input hashInput, first abevm.EvmHeight, last abevm.EvmHeight) {
 	t.Helper()
 	for height := first; height <= last; height++ {
 		reportInput(t, b, input, height, 0)
@@ -161,7 +161,7 @@ func reportInputBlocks(t *testing.T, b AppHashBuilder, input hashInput, first ui
 }
 
 // awaitAppHashes waits for the app hashes of blocks first through last to be published, and returns them.
-func awaitAppHashes(t *testing.T, b AppHashBuilder, first uint64, last uint64) []*apphash.AppHashData {
+func awaitAppHashes(t *testing.T, b AppHashBuilder, first abevm.EvmHeight, last abevm.EvmHeight) []*apphash.AppHashData {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()
@@ -175,7 +175,7 @@ func awaitAppHashes(t *testing.T, b AppHashBuilder, first uint64, last uint64) [
 }
 
 // readAppHashes returns the published app hashes of blocks first through last, failing if any is not published.
-func readAppHashes(t *testing.T, b AppHashBuilder, first uint64, last uint64) []*apphash.AppHashData {
+func readAppHashes(t *testing.T, b AppHashBuilder, first abevm.EvmHeight, last abevm.EvmHeight) []*apphash.AppHashData {
 	t.Helper()
 	_, highest, ok, err := b.Bounds()
 	require.NoError(t, err)
@@ -184,7 +184,7 @@ func readAppHashes(t *testing.T, b AppHashBuilder, first uint64, last uint64) []
 }
 
 // requireNotPublished fails if the app hash of blockHeight is published within a short wait.
-func requireNotPublished(t *testing.T, b AppHashBuilder, blockHeight uint64) {
+func requireNotPublished(t *testing.T, b AppHashBuilder, blockHeight abevm.EvmHeight) {
 	t.Helper()
 	time.Sleep(100 * time.Millisecond)
 	_, highest, ok, err := b.Bounds()
@@ -211,7 +211,7 @@ func mustSerialize(t *testing.T, appHash *apphash.AppHashData) []byte {
 
 // buildChain builds blocks 1 through last on a fresh vault in dir with giga activation height 1, then closes the
 // builder.
-func buildChain(t *testing.T, dir string, last uint64) {
+func buildChain(t *testing.T, dir string, last abevm.EvmHeight) {
 	t.Helper()
 	b := openTestBuilder(t, dir, testChainID, 1)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
@@ -448,7 +448,7 @@ func TestAppHashBelowGigaActivationFailsBeforeActivation(t *testing.T) {
 func TestOfflineHeadOfEmptyVaultPrecedesGigaActivation(t *testing.T) {
 	head, err := GetLatestBlock(testConfig(t.TempDir(), 5))
 	require.NoError(t, err)
-	require.Equal(t, uint64(4), head)
+	require.Equal(t, abevm.EvmHeight(4), head)
 }
 
 func TestOfflineHeadIsNewestStoredAppHash(t *testing.T) {
@@ -456,7 +456,7 @@ func TestOfflineHeadIsNewestStoredAppHash(t *testing.T) {
 	buildChain(t, dir, 3)
 	head, err := GetLatestBlock(testConfig(dir, 1))
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), head)
+	require.Equal(t, abevm.EvmHeight(3), head)
 }
 
 func TestOfflineHeadFailsWhileBuilderIsOpen(t *testing.T) {
@@ -492,7 +492,7 @@ func TestCloseStoresQueuedAppHashes(t *testing.T) {
 
 	head, err := GetLatestBlock(testConfig(dir, 1))
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), head)
+	require.Equal(t, abevm.EvmHeight(5), head)
 	reopened := openTestBuilder(t, dir, testChainID, 1)
 	require.NoError(t, reopened.SetupComplete(context.Background(), 5))
 	requireSameAppHashes(t, expectedChain(1, 1, 5), readAppHashes(t, reopened, 1, 5))
@@ -571,12 +571,12 @@ func openCachingTestBuilder(t *testing.T, dir string, cacheSize int, oneRecordPe
 
 // publishBlocks reports every input for blocks first through last and waits for their app hashes to be published,
 // without reading any, so the wait leaves the read cursor as it is.
-func publishBlocks(t *testing.T, b *StandardAppHashBuilder, first uint64, last uint64) {
+func publishBlocks(t *testing.T, b *StandardAppHashBuilder, first abevm.EvmHeight, last abevm.EvmHeight) {
 	t.Helper()
 	reportBlocks(t, b, first, last)
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()
-	reached, _, err := b.publishedHeight.Await(ctx, last)
+	reached, _, err := b.publishedHeight.Await(ctx, uint64(last))
 	require.NoError(t, err)
 	require.True(t, reached, "the builder stopped before block %d was published", last)
 }
@@ -588,7 +588,7 @@ type awaitResult struct {
 }
 
 // awaitAsync runs GetAppHash() in a goroutine and returns a channel that receives its result.
-func awaitAsync(ctx context.Context, b AppHashBuilder, blockHeight uint64) <-chan awaitResult {
+func awaitAsync(ctx context.Context, b AppHashBuilder, blockHeight abevm.EvmHeight) <-chan awaitResult {
 	result := make(chan awaitResult, 1)
 	go func() {
 		appHash, err := b.GetAppHash(ctx, blockHeight)
@@ -817,7 +817,7 @@ func TestGetAppHashFailsWhenBuilderCloses(t *testing.T) {
 }
 
 // requireBounds fails unless b reports the available app hashes as blocks lowest through highest.
-func requireBounds(t *testing.T, b AppHashBuilder, lowest uint64, highest uint64) {
+func requireBounds(t *testing.T, b AppHashBuilder, lowest abevm.EvmHeight, highest abevm.EvmHeight) {
 	t.Helper()
 	gotLowest, gotHighest, ok, err := b.Bounds()
 	require.NoError(t, err)

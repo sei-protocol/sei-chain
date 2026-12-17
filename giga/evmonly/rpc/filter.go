@@ -73,7 +73,7 @@ func (api *filterAPI) GetLogs(ctx context.Context, crit filters.FilterCriteria) 
 
 // rangeLogs returns the logs crit's addresses and topics match in the indexed blocks fromBlock
 // through toBlock, within the per-query log caps.
-func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria, fromBlock, toBlock uint64) ([]*ethtypes.Log, error) {
+func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria, fromBlock, toBlock abevm.EvmHeight) ([]*ethtypes.Log, error) {
 	budget := logfilter.NewLogBudget(maxLogsPerQuery, logfilter.DefaultMaxLogBytes)
 	logs, err := api.readLogs(ctx, crit, fromBlock, toBlock, budget)
 	if exceedsLogCaps(err) {
@@ -96,11 +96,11 @@ func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria
 func (api *filterAPI) readLogs(
 	ctx context.Context,
 	crit filters.FilterCriteria,
-	fromBlock, toBlock uint64,
+	fromBlock, toBlock abevm.EvmHeight,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
 	strict := logfilter.WithStrictTopicCount(ctx)
-	if floor := api.backend.EarliestReceiptVersion(); api.history != nil && floor > 0 && fromBlock < uint64(floor) {
+	if floor := api.backend.EarliestReceiptVersion(); api.history != nil && floor > 0 && fromBlock < floor {
 		return api.readArchivedLogs(strict, crit, fromBlock, toBlock, budget)
 	}
 	return api.readLocalLogs(strict, crit, fromBlock, toBlock, budget)
@@ -112,17 +112,17 @@ func (api *filterAPI) readLogs(
 func (api *filterAPI) readArchivedLogs(
 	ctx context.Context,
 	crit filters.FilterCriteria,
-	fromBlock, toBlock uint64,
+	fromBlock, toBlock abevm.EvmHeight,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	head := api.history.LatestBlock()
+	head := abevm.EvmHeight(api.history.LatestBlock())
 	if toBlock <= head {
 		return api.archiveLogs(ctx, crit, fromBlock, toBlock, budget)
 	}
 	// fromBlock is at or below head here: the floor is above fromBlock and at most head+1.
-	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && uint64(floor) > head+1 {
+	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && floor > head+1 {
 		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: blocks %d through %d are neither archived nor retained",
-			errLogRangeNotIndexed, head+1, uint64(floor)-1))
+			errLogRangeNotIndexed, head+1, floor-1))
 	}
 	older, err := api.archiveLogs(ctx, crit, fromBlock, head, budget)
 	if err != nil {
@@ -139,17 +139,17 @@ func (api *filterAPI) readArchivedLogs(
 func (api *filterAPI) readLocalLogs(
 	ctx context.Context,
 	crit filters.FilterCriteria,
-	fromBlock, toBlock uint64,
+	fromBlock, toBlock abevm.EvmHeight,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	logs, err := api.backend.FilterLogs(ctx, abevm.EvmHeight(fromBlock), abevm.EvmHeight(toBlock), crit, budget)
+	logs, err := api.backend.FilterLogs(ctx, fromBlock, toBlock, crit, budget)
 	if err != nil {
 		return nil, fmt.Errorf("filter logs: %w", err)
 	}
 	// The store clamps to the retention floor it sees at read time. A floor
 	// that rose since resolveLogRange means the answer covers less than asked.
-	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && fromBlock < uint64(floor) {
-		return nil, prunedError(errLogRangePruned, fromBlock, uint64(floor))
+	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && fromBlock < floor {
+		return nil, prunedError(errLogRangePruned, fromBlock, floor)
 	}
 	return logs, nil
 }
@@ -158,14 +158,14 @@ func (api *filterAPI) readLocalLogs(
 func (api *filterAPI) archiveLogs(
 	ctx context.Context,
 	crit filters.FilterCriteria,
-	fromBlock, toBlock uint64,
+	fromBlock, toBlock abevm.EvmHeight,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
 	var logs []*ethtypes.Log
 	// The budget's error is kept apart from the read's, so the caller sees the budget's message as the local
 	// store reports it.
 	var budgetErr error
-	err := api.history.FilterLogs(ctx, fromBlock, toBlock, crit, func(lg *ethtypes.Log) error {
+	err := api.history.FilterLogs(ctx, uint64(fromBlock), uint64(toBlock), crit, func(lg *ethtypes.Log) error {
 		if !logfilter.MatchLogForQuery(ctx, lg, crit) {
 			return nil
 		}
@@ -192,7 +192,7 @@ func (api *filterAPI) archiveLogs(
 // logIndexedRange returns the inclusive range eth_getLogs answers for. It starts at the archive's first block when
 // the archive holds blocks below the local retention floor, and ends at the lower of the committed head and the
 // last block the store indexed.
-func (api *filterAPI) logIndexedRange(ctx context.Context) (uint64, uint64) {
+func (api *filterAPI) logIndexedRange(ctx context.Context) (abevm.EvmHeight, abevm.EvmHeight) {
 	earliest, latest := indexedRange(ctx, api.backend)
 	if api.history == nil || api.backend.EarliestReceiptVersion() <= 0 {
 		return earliest, latest
@@ -204,7 +204,7 @@ func (api *filterAPI) logIndexedRange(ctx context.Context) (uint64, uint64) {
 }
 
 // archiveFirstBlock returns the archive's first block and whether it is known.
-func (api *filterAPI) archiveFirstBlock(ctx context.Context) (uint64, bool) {
+func (api *filterAPI) archiveFirstBlock(ctx context.Context) (abevm.EvmHeight, bool) {
 	// Not bound to ctx: a request that ends during the read must not fail it for the requests after.
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), archiveFloorTimeout)
 	defer cancel()
@@ -212,12 +212,12 @@ func (api *filterAPI) archiveFirstBlock(ctx context.Context) (uint64, bool) {
 	if err != nil || first == 0 {
 		return 0, false
 	}
-	return first, true
+	return abevm.EvmHeight(first), true
 }
 
 // resolveLogRange turns crit into an inclusive [fromBlock, toBlock] height
 // range within the heights the receipt store has indexed.
-func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCriteria) (uint64, uint64, error) {
+func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCriteria) (abevm.EvmHeight, abevm.EvmHeight, error) {
 	if crit.BlockHash != nil {
 		found, err := api.backend.HeaderByHash(ctx, *crit.BlockHash)
 		if err != nil {
@@ -227,7 +227,7 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 		if !ok {
 			return 0, 0, rpcerr.ResourceNotFound(errUnknownBlock)
 		}
-		height := uint64(block.Height)
+		height := block.Height
 		earliest, latest := api.logIndexedRange(ctx)
 		return height, height, checkIndexed(height, height, earliest, latest)
 	}
@@ -250,18 +250,17 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 // indexedRange returns the inclusive height range the receipt store can
 // answer for: from its retention floor to the lower of the committed head and
 // the last block whose receipts it has indexed.
-func indexedRange(ctx context.Context, backend Backend) (uint64, uint64) {
+func indexedRange(ctx context.Context, backend Backend) (abevm.EvmHeight, abevm.EvmHeight) {
 	latest := committedHead(ctx, backend)
 	if stored, ok := backend.LatestReceiptVersion().Get(); ok {
 		latest = min(latest, stored)
 	}
-	earliest := uint64(earliestRetainedHeight(backend))
-	return earliest, uint64(latest)
+	return earliestRetainedHeight(backend), latest
 }
 
 // checkIndexed reports whether [fromBlock, toBlock] lies within [earliest, latest]: a resource
 // unavailable error for a pruned fromBlock, and an invalid params error for a toBlock above latest.
-func checkIndexed(fromBlock, toBlock, earliest, latest uint64) error {
+func checkIndexed(fromBlock, toBlock, earliest, latest abevm.EvmHeight) error {
 	if fromBlock < earliest {
 		return prunedError(errLogRangePruned, fromBlock, earliest)
 	}
@@ -273,13 +272,13 @@ func checkIndexed(fromBlock, toBlock, earliest, latest uint64) error {
 
 // prunedError returns a resource unavailable error reporting block, below earliest, as pruned, with
 // sentinel naming what was pruned.
-func prunedError(sentinel error, block, earliest uint64) error {
+func prunedError(sentinel error, block, earliest abevm.EvmHeight) error {
 	return rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d; earliest available block is %d", sentinel, block, earliest))
 }
 
 // resolveLogBound maps a filter bound to a height: an omitted bound or a head tag is latest,
 // earliest and 0x0 are the retention floor, and a height passes through.
-func resolveLogBound(bound *big.Int, earliest, latest uint64) (uint64, error) {
+func resolveLogBound(bound *big.Int, earliest, latest abevm.EvmHeight) (abevm.EvmHeight, error) {
 	kind, err := classifyFilterBound(bound)
 	if err != nil {
 		return 0, err
@@ -290,13 +289,13 @@ func resolveLogBound(bound *big.Int, earliest, latest uint64) (uint64, error) {
 	case earliestBlock:
 		return earliest, nil
 	}
-	return bound.Uint64(), nil
+	return abevm.EvmHeight(bound.Uint64()), nil
 }
 
 // normalizeLogs fills the BlockHash the store left zero, from the finalized block, and orders logs by block and
 // index. A log that already names its block keeps it, as an archived log does.
 func (api *filterAPI) normalizeLogs(ctx context.Context, logs []*ethtypes.Log) error {
-	blockHashes := make(map[uint64]common.Hash)
+	blockHashes := make(map[abevm.EvmHeight]common.Hash)
 	for _, lg := range logs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -304,13 +303,14 @@ func (api *filterAPI) normalizeLogs(ctx context.Context, logs []*ethtypes.Log) e
 		if lg.BlockHash != (common.Hash{}) {
 			continue
 		}
-		blockHash, ok := blockHashes[lg.BlockNumber]
+		height := abevm.EvmHeight(lg.BlockNumber)
+		blockHash, ok := blockHashes[height]
 		if !ok {
 			var err error
-			if blockHash, err = api.blockHash(ctx, lg.BlockNumber); err != nil {
+			if blockHash, err = api.blockHash(ctx, height); err != nil {
 				return err
 			}
-			blockHashes[lg.BlockNumber] = blockHash
+			blockHashes[height] = blockHash
 		}
 		lg.BlockHash = blockHash
 	}
@@ -323,13 +323,21 @@ func (api *filterAPI) normalizeLogs(ctx context.Context, logs []*ethtypes.Log) e
 	return nil
 }
 
-func (api *filterAPI) blockHash(ctx context.Context, blockNumber uint64) (common.Hash, error) {
+func (api *filterAPI) blockHash(ctx context.Context, blockNumber abevm.EvmHeight) (common.Hash, error) {
 	if blockNumber > math.MaxInt64 {
 		return common.Hash{}, fmt.Errorf("log block number %d exceeds int64", blockNumber)
 	}
-	block, err := loadBackendHeader(ctx, api.backend, utils.Some(abevm.EvmHeight(blockNumber)))
-	if err != nil {
+	height := utils.Some(blockNumber)
+	if err := validateBlockLookupHeight(height); err != nil {
 		return common.Hash{}, fmt.Errorf("read log block %d: %w", blockNumber, err)
 	}
-	return block.Hash(), nil
+	found, err := api.backend.HeaderByNumber(ctx, height)
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("read log block %d: %w", blockNumber, translateBlockError(err, height))
+	}
+	header, ok := found.Get()
+	if !ok {
+		return common.Hash{}, fmt.Errorf("read log block %d: %w", blockNumber, errBlockAboveHead)
+	}
+	return header.Hash(), nil
 }

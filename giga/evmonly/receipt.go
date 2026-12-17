@@ -19,9 +19,9 @@ func receiptRecords(block finalizedBlock) ([]receipttypes.ReceiptRecord, error) 
 	if len(records) == 0 {
 		return records, nil
 	}
-	baseFee := block.context.BaseFee.ToBig()
+	baseFee := block.header.BaseFee.ToBig()
 	for i := range block.receipts {
-		record, err := encodeReceiptRecord(block, i, baseFee)
+		record, err := encodeReceiptRecord(&block, i, baseFee)
 		if err != nil {
 			return nil, err
 		}
@@ -31,7 +31,7 @@ func receiptRecords(block finalizedBlock) ([]receipttypes.ReceiptRecord, error) 
 }
 
 // encodeReceiptRecord builds the stored receipt for transaction i of a finalized block.
-func encodeReceiptRecord(block finalizedBlock, i int, baseFee *big.Int) (receipttypes.ReceiptRecord, error) {
+func encodeReceiptRecord(block *finalizedBlock, i int, baseFee *big.Int) (receipttypes.ReceiptRecord, error) {
 	ethReceipt := block.receipts[i]
 	txResult := block.results[i]
 	transactionIndex, ok := utils.SafeCast[uint32](ethReceipt.TransactionIndex)
@@ -47,7 +47,7 @@ func encodeReceiptRecord(block finalizedBlock, i int, baseFee *big.Int) (receipt
 		CumulativeGasUsed: ethReceipt.CumulativeGasUsed,
 		TxHashHex:         ethReceipt.TxHash.Hex(),
 		GasUsed:           ethReceipt.GasUsed,
-		BlockNumber:       uint64(block.context.Number),
+		BlockNumber:       uint64(block.header.Height),
 		TransactionIndex:  transactionIndex,
 		Status:            status,
 		From:              txResult.Sender.Hex(),
@@ -113,7 +113,7 @@ func (e *Executor) receiptRecordsParallel(ctx context.Context, block finalizedBl
 		return receiptRecords(block)
 	}
 	records := make([]receipttypes.ReceiptRecord, count)
-	baseFee := block.context.BaseFee.ToBig()
+	baseFee := block.header.BaseFee.ToBig()
 	chunk := occChunkSize(count, e.cfg.OCCWorkers)
 	ranges := occRanges(count, chunk)
 	err := e.occPool.Run(ctx, len(ranges), func(workerCtx context.Context, workerID int, workers int) error {
@@ -122,7 +122,7 @@ func (e *Executor) receiptRecordsParallel(ctx context.Context, block finalizedBl
 				if err := workerCtx.Err(); err != nil {
 					return err
 				}
-				record, err := encodeReceiptRecord(block, i, baseFee)
+				record, err := encodeReceiptRecord(&block, i, baseFee)
 				if err != nil {
 					return err
 				}

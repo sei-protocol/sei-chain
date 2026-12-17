@@ -138,7 +138,7 @@ func (s *occScenario) genesis() *MemoryState {
 func (s *occScenario) block(t testing.TB, number uint64) BlockRequest {
 	ctx := blockContext(s.chainID)
 	ctx.Number = abevm.EvmHeight(number)
-	ctx.UnixNano = abevm.EvmTimestamp(number) * abevm.EvmTimestamp(time.Second)
+	ctx.Timestamp = abevm.EvmTimestamp(number) * abevm.EvmTimestamp(time.Second)
 	// A long block needs more than the default limit to fit its transfers.
 	ctx.GasLimit = max(ctx.GasLimit, uint64(s.profile.blockTxs)*2*params.TxGas) //nolint:gosec // the block size is positive.
 	txs := make([]abevm.RawTx, 0, s.profile.blockTxs)
@@ -301,7 +301,7 @@ type emptyPriorState struct {
 	gigatypes.StateView
 }
 
-func (emptyPriorState) GetBlockHeight() int64 { return 0 }
+func (emptyPriorState) GetBlockHeight() abevm.EvmHeight { return 0 }
 
 func (emptyPriorState) BatchGetRaw([][]byte) map[string][]byte { return map[string][]byte{} }
 

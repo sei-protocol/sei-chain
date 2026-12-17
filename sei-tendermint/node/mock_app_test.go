@@ -253,7 +253,7 @@ func TestMockAppCommitAdvancesTheEpochRegistry(t *testing.T) {
 		for n := uint64(1); n <= length; n++ {
 			var hash [32]byte
 			binary.BigEndian.PutUint64(hash[:8], n)
-			require.NoError(t, storage.AppHashBuilder().ReportBlockHash(context.Background(), n, hash))
+			require.NoError(t, storage.AppHashBuilder().ReportBlockHash(context.Background(), abevm.EvmHeight(n), hash))
 		}
 		require.NoError(t, storage.Close())
 	})
@@ -395,7 +395,7 @@ func TestMakeEVMApplicationAutobahnMockAppKeepsMockApp(t *testing.T) {
 	require.NoError(t, err)
 	got, err := manager.AppHashBuilder().GetAppHash(t.Context(), 1)
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), got.BlockHeight())
+	require.Equal(t, abevm.EvmHeight(1), got.BlockHeight())
 }
 
 func TestMakeEVMApplicationAutobahnRequiresReadableConfig(t *testing.T) {
@@ -479,7 +479,7 @@ func TestABCINodeIgnoresMockAppSetting(t *testing.T) {
 
 	env := node.RPCEnvironment()
 	require.True(t, env.App.IsPresent())
-	require.False(t, node.gigaRPCEnv.IsPresent())
+	require.Nil(t, node.evmOnlyRPC)
 }
 
 func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {

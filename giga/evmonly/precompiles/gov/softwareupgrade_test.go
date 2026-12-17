@@ -11,6 +11,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // upgradePlan is the ABI tuple submitSoftwareUpgradeProposal takes.
@@ -69,7 +70,7 @@ func TestSoftwareUpgradeAtTheExecutingBlockIsScheduled(t *testing.T) {
 	require.Equal(t, StatusPassed, h.status(id))
 	plan, ok := h.currentPlan()
 	require.True(t, ok)
-	require.Equal(t, h.number-1, plan.Height, "the plan falls due at the next block's BeginBlock")
+	require.Equal(t, abevm.EvmHeight(h.number-1), plan.Height, "the plan falls due at the next block's BeginBlock")
 }
 
 func TestSoftwareUpgradeThatFellBehindFails(t *testing.T) {

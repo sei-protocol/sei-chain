@@ -1,7 +1,6 @@
 package receiptdb
 
 import (
-	"context"
 	"fmt"
 	"math"
 
@@ -12,7 +11,6 @@ import (
 
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 const blockHeaderVersion byte = 2
@@ -76,10 +74,4 @@ func validateBlockHeader(header abevm.EvmBlockHeader) error {
 		return fmt.Errorf("invalid gas used %d or limit %d for EVM block %d", header.GasUsed, header.GasLimit, header.Height)
 	}
 	return nil
-}
-
-// BlockHeaderReader reads retained EVM headers.
-type BlockHeaderReader interface {
-	GetBlockMetadata(context.Context, abevm.EvmHeight) (utils.Option[abevm.EvmBlockHeader], error)
-	GetBlockMetadataByHash(context.Context, common.Hash) (utils.Option[abevm.EvmBlockHeader], error)
 }

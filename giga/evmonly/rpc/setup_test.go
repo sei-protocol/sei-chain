@@ -84,8 +84,6 @@ type testBackend struct {
 	store receiptdb.GigaReceiptStore
 }
 
-// receiptContext returns ctx as the receipt store reads it.
-
 // withStore sets backend's store and returns backend, for a one-line API construction.
 func withStore(backend *testBackend, store receiptdb.GigaReceiptStore) *testBackend {
 	backend.store = store
@@ -182,12 +180,48 @@ func (b *testBackend) BlockByHash(ctx context.Context, hash common.Hash) (utils.
 	return optionalTestBlock(b.blockByHash(ctx, &coretypes.RequestBlockByHash{Hash: hash.Bytes()}))
 }
 
+func (b *testBackend) BlockTxCountByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[uint], error) {
+	return testBlockTxCount(b.BlockByNumber(ctx, height))
+}
+
+func (b *testBackend) BlockTxCountByHash(ctx context.Context, hash common.Hash) (utils.Option[uint], error) {
+	return testBlockTxCount(b.BlockByHash(ctx, hash))
+}
+
+func (b *testBackend) BlockHeaderWithTxHashesByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
+	return testBlockWithTxHashes(b.BlockByNumber(ctx, height))
+}
+
+func (b *testBackend) BlockHeaderWithTxHashesByHash(ctx context.Context, hash common.Hash) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
+	return testBlockWithTxHashes(b.BlockByHash(ctx, hash))
+}
+
 func (b *testBackend) HeaderByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[abevm.EvmBlockHeader], error) {
 	return testBlockHeader(b.BlockByNumber(ctx, height))
 }
 
 func (b *testBackend) HeaderByHash(ctx context.Context, hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
 	return testBlockHeader(b.BlockByHash(ctx, hash))
+}
+
+func testBlockTxCount(found utils.Option[*abevm.EvmBlock], err error) (utils.Option[uint], error) {
+	block, ok := found.Get()
+	if err != nil || !ok {
+		return utils.None[uint](), err
+	}
+	return utils.Some(uint(len(block.Txs))), nil
+}
+
+func testBlockWithTxHashes(found utils.Option[*abevm.EvmBlock], err error) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
+	block, ok := found.Get()
+	if err != nil || !ok {
+		return utils.None[receiptdb.EvmBlockHeaderWithTxHashes](), err
+	}
+	summary, err := receiptdb.BlockHeaderWithTxHashes(block)
+	if err != nil {
+		return utils.None[receiptdb.EvmBlockHeaderWithTxHashes](), err
+	}
+	return utils.Some(summary), nil
 }
 
 func testBlockHeader(block utils.Option[*abevm.EvmBlock], err error) (utils.Option[abevm.EvmBlockHeader], error) {

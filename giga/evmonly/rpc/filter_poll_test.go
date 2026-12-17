@@ -19,7 +19,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -64,7 +63,7 @@ func (fx *pollFixture) commit(t *testing.T) uint64 {
 func (fx *pollFixture) index(t *testing.T, height uint64) {
 	t.Helper()
 	hash := filterTxHash(height, 0)
-	require.NoError(t, receiptfixture.SetReceipts(fx.store, sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(fx.store, t.Context(), 0, nil, []receipttypes.ReceiptRecord{{
 		TxHash: hash,
 		Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: []*evmtypes.Log{
 			{Address: filterContractA.Hex(), Topics: []string{filterTopicX.Hex()}},
@@ -87,7 +86,7 @@ func TestNewFilterPollStart(t *testing.T) {
 		name        string
 		crit        filters.FilterCriteria
 		pruneTo     uint64
-		want        uint64
+		want        abevm.EvmHeight
 		wantPruned  bool
 		wantInvalid bool
 	}{
@@ -274,7 +273,7 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 					logs[i] = &evmtypes.Log{Address: filterContractA.Hex(), Index: uint32(i)} //nolint:gosec // small test count
 				}
 				hash := filterTxHash(height, 0)
-				require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+				require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, t.Context(), 0, nil, []receipttypes.ReceiptRecord{{
 					TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: logs},
 				}}))
 			}

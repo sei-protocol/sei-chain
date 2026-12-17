@@ -118,14 +118,6 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 
 func (app *MockApp) RestoreBlockTime(time.Time) {}
 
-// EvmBlockTxHashes returns an empty transaction list.
-func (app *MockApp) EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
-	if height > app.EvmBlockNumber().Load() {
-		return utils.None[[]common.Hash](), nil
-	}
-	return utils.Some([]common.Hash{}), nil
-}
-
 // EvmBlockNumber returns the receipt head, or finalized head without storage.
 func (app *MockApp) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
 	if storage, ok := app.storage.Get(); ok {

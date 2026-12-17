@@ -19,9 +19,11 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -130,7 +132,7 @@ func prestateReader(prestate map[common.Address]parity.Account) *evmonly.MemoryS
 func replayBlockContext(chainID uint64, block parity.Block) evmonly.BlockContext {
 	return evmonly.BlockContext{
 		Number:      abevm.EvmHeight(block.Header.Number),
-		UnixNano:    abevm.EvmTimestamp(block.Header.Time.UnixNano()), //nolint:gosec // fixture block times are positive.
+		Timestamp:   abevm.EvmTimestamp(block.Header.Time.UnixNano()), //nolint:gosec // fixture block times are positive.
 		GasLimit:    uint64(block.Execution.GasLimit),
 		ChainID:     utils.Some(utils.OrPanic1(abevm.ChainIDFromBig(new(big.Int).SetUint64(chainID)))),
 		BaseFee:     *uint256.MustFromBig(block.Execution.BaseFee.ToInt()),
@@ -154,7 +156,7 @@ func fixtureTransactions(block parity.Block) []abevm.RawTx {
 // fixtureHeader returns the header written when replay finalized the block.
 func fixtureHeader(t *testing.T, receipts *evmonly.MemoryReceiptStore, height abevm.EvmHeight) abevm.EvmBlockHeader {
 	t.Helper()
-	header, err := receipts.GetBlockMetadata(t.Context(), height)
+	header, err := receipts.GetBlockHeader(t.Context(), height)
 	require.NoError(t, err)
 	return header.OrPanic("replayed block header")
 }
@@ -167,7 +169,7 @@ func (b *replayBackend) BlockByNumber(ctx context.Context, height utils.Option[a
 	first, tip := b.blocks[0].Height, b.blocks[len(b.blocks)-1].Height
 	n := height.Or(tip)
 	if n == 0 || n < first {
-		return utils.None[*abevm.EvmBlock](), abevm.ErrPruned
+		return utils.None[*abevm.EvmBlock](), &abapp.PrunedError{Height: n}
 	}
 	if n > tip {
 		return utils.None[*abevm.EvmBlock](), nil
@@ -212,6 +214,22 @@ func (*replayBackend) EvmBlockContext(abevm.EvmBlockHeader, vm.StateDB) (vm.Bloc
 	return vm.BlockContext{}, errNotReplayed
 }
 
+func (b *replayBackend) BlockTxCountByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[uint], error) {
+	return testBlockTxCount(b.BlockByNumber(ctx, height))
+}
+
+func (b *replayBackend) BlockTxCountByHash(ctx context.Context, hash common.Hash) (utils.Option[uint], error) {
+	return testBlockTxCount(b.BlockByHash(ctx, hash))
+}
+
+func (b *replayBackend) BlockHeaderWithTxHashesByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
+	return testBlockWithTxHashes(b.BlockByNumber(ctx, height))
+}
+
+func (b *replayBackend) BlockHeaderWithTxHashesByHash(ctx context.Context, hash common.Hash) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
+	return testBlockWithTxHashes(b.BlockByHash(ctx, hash))
+}
+
 func (b *replayBackend) HeaderByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[abevm.EvmBlockHeader], error) {
 	return testBlockHeader(b.BlockByNumber(ctx, height))
 }
@@ -221,11 +239,19 @@ func (b *replayBackend) HeaderByHash(ctx context.Context, hash common.Hash) (uti
 }
 
 func (b *replayBackend) EvmWaitForHeader(ctx context.Context, height abevm.EvmHeight) (abevm.EvmBlockHeader, error) {
-	header, err := loadBackendHeader(ctx, b, utils.Some(height))
-	if err != nil {
+	requested := utils.Some(height)
+	if err := validateBlockLookupHeight(requested); err != nil {
 		return abevm.EvmBlockHeader{}, err
 	}
-	return *header, nil
+	found, err := b.HeaderByNumber(ctx, requested)
+	if err != nil {
+		return abevm.EvmBlockHeader{}, translateBlockError(err, requested)
+	}
+	header, ok := found.Get()
+	if !ok {
+		return abevm.EvmBlockHeader{}, errBlockAboveHead
+	}
+	return header, nil
 }
 
 func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {

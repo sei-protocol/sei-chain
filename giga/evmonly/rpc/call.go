@@ -74,7 +74,7 @@ func (api *callAPI) execute(ctx context.Context, msg *core.Message, height abevm
 	if latest {
 		return api.backend.EvmCall(ctx, msg, overrides)
 	}
-	block, err := executionBlockAt(ctx, api.backend, height)
+	block, err := (blockAPI{backend: api.backend}).executionBlockAt(ctx, height)
 	if err != nil {
 		return nil, err
 	}

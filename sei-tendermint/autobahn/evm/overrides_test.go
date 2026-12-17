@@ -32,7 +32,7 @@ func TestCallOverridesBlockContextTime(t *testing.T) {
 	})
 
 	t.Run("time override past the nanosecond range is rejected", func(t *testing.T) {
-		seconds := hexutil.Uint64(math.MaxUint64/uint64(time.Second) + 1)
+		seconds := hexutil.Uint64(math.MaxInt64/uint64(time.Second) + 1)
 		_, err := CallOverrides{Block: utils.Some(export.BlockOverrides{Time: &seconds})}.BlockContext(base)
 		require.Error(t, err)
 	})

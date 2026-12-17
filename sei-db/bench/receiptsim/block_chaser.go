@@ -154,12 +154,12 @@ func (c *blockChaser) read() (int, bool, error) {
 		retained := c.next >= c.store.EarliestVersion()
 		return len(logs), retained, nil
 	case queryBlockTxHashes:
-		found, err := c.store.GetBlockTxHashes(c.next)
+		found, err := c.store.GetBlockHeaderWithTxHashes(c.ctx, c.next)
 		if err != nil {
-			return 0, false, fmt.Errorf("get block tx hashes: %w", err)
+			return 0, false, fmt.Errorf("get block header with tx hashes: %w", err)
 		}
-		hashes, retained := found.Get()
-		return len(hashes), retained, nil
+		block, retained := found.Get()
+		return len(block.TxHashes), retained, nil
 	}
 	panic(fmt.Sprintf("query kind %s does not read a block", c.kind))
 }

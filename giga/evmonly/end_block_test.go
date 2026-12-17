@@ -60,7 +60,7 @@ func (r endBlockRecorder) EndBlock(block precompiles.BlockContext, state precomp
 	blocks := state.GetState(r.address, blocksSlot).Big()
 	state.SetState(r.address, blocksSlot, common.BigToHash(blocks.Add(blocks, big.NewInt(1))))
 	state.SetState(r.address, observedSlot, state.GetState(r.address, callsSlot))
-	state.SetState(r.address, timeSlot, common.BigToHash(new(big.Int).SetUint64(block.UnixNano.UnixNano())))
+	state.SetState(r.address, timeSlot, common.BigToHash(new(big.Int).SetUint64(block.Timestamp.UnixNano())))
 	if r.pay != nil {
 		state.AddBalance(r.payee, r.pay)
 	}
@@ -98,7 +98,7 @@ func TestEndBlockerSeesTheBlockAndCommitsItsWrites(t *testing.T) {
 		endBlockRecorder{address: firstEndBlocker, payee: payee, pay: big.NewInt(5)},
 	)}
 	block := blockContext(big.NewInt(testChainID))
-	block.UnixNano = 77_000_000_123
+	block.Timestamp = 77_000_000_123
 	result, err := NewExecutor(cfg, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: []abevm.RawTx{tx0, tx1}})
 	require.NoError(t, err)
 	for _, tx := range result.Txs {

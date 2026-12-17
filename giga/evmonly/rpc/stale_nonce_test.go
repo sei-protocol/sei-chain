@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -38,7 +37,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	const index = 99
 	memory := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, receiptfixture.SetReceipts(memory, sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(memory, t.Context(), 0, nil, []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
 			BlockNumber: 9, TransactionIndex: index, CumulativeGasUsed: 42_000,
 			Status: uint32(ethtypes.ReceiptStatusFailed), VmError: "nonce too low",
@@ -103,7 +102,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	memory := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, receiptfixture.SetReceipts(memory, sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(memory, t.Context(), 0, nil, []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
 			BlockNumber: 9, TransactionIndex: 0, GasUsed: 21_000, CumulativeGasUsed: 21_000, EffectiveGasPrice: 7,
 		},

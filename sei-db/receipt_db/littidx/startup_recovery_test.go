@@ -62,7 +62,7 @@ func reportMissingBlockHashes(manager *bootstrap.GigaStorageManager) error {
 		return nil
 	}
 	//nolint:gosec // state heights are non-negative
-	height := uint64(version)
+	height := abevm.EvmHeight(version)
 	_, published, ok, err := manager.AppHashBuilder().Bounds()
 	if err != nil {
 		return fmt.Errorf("read the published app hash bounds: %w", err)
@@ -72,7 +72,7 @@ func reportMissingBlockHashes(manager *bootstrap.GigaStorageManager) error {
 	}
 	for n := published + 1; n <= height; n++ {
 		var blockHash [32]byte
-		binary.BigEndian.PutUint64(blockHash[:8], n)
+		binary.BigEndian.PutUint64(blockHash[:8], uint64(n))
 		if err := manager.AppHashBuilder().ReportBlockHash(context.Background(), n, blockHash); err != nil {
 			return fmt.Errorf("report the block hash of block %d: %w", n, err)
 		}

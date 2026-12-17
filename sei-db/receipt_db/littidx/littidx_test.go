@@ -108,13 +108,11 @@ func TestLittIdxRefusesASecondWriteOfABlock(t *testing.T) {
 	require.ErrorContains(t, err, "receipt block 1 was already written")
 	require.Equal(t, abevm.EvmHeight(1), store.LatestVersion())
 
-	hashes, err := store.GetBlockTxHashes(1)
-	require.NoError(t, err)
-	require.Equal(t, []common.Hash{first.TxHash}, hashes.OrPanic("stored block"))
 	found, err := store.GetBlockReceipts(1)
 	require.NoError(t, err)
 	records := found.OrPanic("stored block")
 	require.Len(t, records, 1)
+	require.Equal(t, first.TxHash, records[0].TxHash)
 	require.Equal(t, first.Receipt, records[0].Receipt)
 	_, err = store.GetReceipt(ctx.Context(), litTxHash(1, 1))
 	require.ErrorIs(t, err, receiptdb.ErrNotFound)
@@ -301,7 +299,8 @@ func TestLittIdxWriteCache(t *testing.T) {
 	addr := common.HexToAddress("0xabcd")
 	topic := common.HexToHash("0x1111")
 	records := []receipttypes.ReceiptRecord{litReceipt(1, 0, addr, topic), litReceipt(1, 1, addr, topic)}
-	writeLitBlock(t, store, ctx, 1, records...)
+	require.NoError(t, receiptfixture.SetBlockForTesting(t.Context(), store, 1, records))
+	require.NoError(t, store.Flush())
 
 	for _, record := range records {
 		got, err := store.GetReceipt(ctx.Context(), record.TxHash)
@@ -309,9 +308,9 @@ func TestLittIdxWriteCache(t *testing.T) {
 		require.Equal(t, record.Receipt, got)
 	}
 
-	hashes, err := store.GetBlockTxHashes(1)
+	block, err := store.GetBlockHeaderWithTxHashes(t.Context(), 1)
 	require.NoError(t, err)
-	require.Equal(t, []common.Hash{records[0].TxHash, records[1].TxHash}, hashes.OrPanic("stored block"))
+	require.Equal(t, []common.Hash{records[0].TxHash, records[1].TxHash}, block.OrPanic("stored block").TxHashes)
 
 	found, err := store.GetBlockReceipts(1)
 	require.NoError(t, err)

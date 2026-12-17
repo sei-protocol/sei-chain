@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // The version of the record encoding written by this package for a record computed from its inputs. It is
@@ -41,7 +42,7 @@ func serializeRestoreAnchor(anchor *apphash.AppHashData) []byte {
 	data := make([]byte, restoreAnchorRecordSize)
 	data[0] = restoreAnchorRecordVersion
 	binary.BigEndian.PutUint64(data[restoreAnchorChainIDOffset:restoreAnchorBlockHeightOffset], anchor.ChainID())
-	binary.BigEndian.PutUint64(data[restoreAnchorBlockHeightOffset:restoreAnchorAppHashOffset], anchor.BlockHeight())
+	binary.BigEndian.PutUint64(data[restoreAnchorBlockHeightOffset:restoreAnchorAppHashOffset], uint64(anchor.BlockHeight()))
 	appHash := anchor.AppHash()
 	copy(data[restoreAnchorAppHashOffset:restoreAnchorRecordSize], appHash[:])
 	return data
@@ -74,7 +75,7 @@ func deserializeRestoreAnchor(data []byte) (*apphash.AppHashData, error) {
 	}
 	return apphash.NewRestoreAnchorAppHashData(
 		binary.BigEndian.Uint64(data[restoreAnchorChainIDOffset:restoreAnchorBlockHeightOffset]),
-		binary.BigEndian.Uint64(data[restoreAnchorBlockHeightOffset:restoreAnchorAppHashOffset]),
+		abevm.EvmHeight(binary.BigEndian.Uint64(data[restoreAnchorBlockHeightOffset:restoreAnchorAppHashOffset])),
 		[32]byte(data[restoreAnchorAppHashOffset:restoreAnchorRecordSize]),
 	), nil
 }

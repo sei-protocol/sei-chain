@@ -35,7 +35,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -259,7 +258,7 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 			baseFees:  state.committed.nextBaseFees(baseFeeRules, result.GasUsed, block.GasLimit),
 		}
 		state.pending = utils.Some(next)
-		state.pendingBlockUnixNano = block.UnixNano
+		state.pendingBlockUnixNano = block.Timestamp
 		state.pendingPrevRandao = block.PrevRandao
 		changes := append([]gigatypes.MiscChange{next.miscChange(), a.chainIDMiscChange()}, epochChanges...)
 		if block.Number == a.alloc.InitialHeight {
@@ -357,25 +356,6 @@ func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] 
 	}
 	head := utils.NewAtomicSend[abevm.EvmHeight](0)
 	return head.Subscribe()
-}
-
-// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-func (a *evmOnlyApplication) EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
-	store := a.storage.ReceiptDB()
-	if store == nil {
-		return utils.None[[]common.Hash](), receiptdb.ErrNotConfigured
-	}
-	if height > a.EvmBlockNumber().Load() {
-		return utils.None[[]common.Hash](), nil
-	}
-	hashes, err := store.GetBlockTxHashes(height)
-	if err != nil {
-		return utils.None[[]common.Hash](), err
-	}
-	if !hashes.IsPresent() {
-		return utils.None[[]common.Hash](), &abevm.PrunedError{Height: height}
-	}
-	return hashes, nil
 }
 
 // EvmGasLimit returns the gas limit of the most recently committed block.
@@ -479,7 +459,7 @@ func (a *evmOnlyApplication) checkGasCoversIntrinsic(tx *ethtypes.Transaction, s
 func (a *evmOnlyApplication) nextBlockRules() params.Rules {
 	next := a.nextBlockContext()
 	// Every block's context sets PrevRandao, so the executor always runs post-merge rules.
-	return a.chainConfig.Rules(new(big.Int).SetUint64(uint64(next.Number)), true, next.Unix())
+	return a.chainConfig.Rules(new(big.Int).SetUint64(uint64(next.Number)), true, next.Timestamp.Unix())
 }
 
 // nextBlockContext returns the context of the block after the committed one, at the committed
@@ -503,7 +483,7 @@ func checkSenderCanPay(sender common.Address, balance, cost uint256.Int) error {
 
 // admissionBalance returns sender's balance in view, or its alloc before the alloc's block commits.
 func (a *evmOnlyApplication) admissionBalance(view gigatypes.StateView, sender common.Address) uint256.Int {
-	if view.GetBlockHeight() < int64(a.alloc.InitialHeight) { //nolint:gosec // The genesis height is validated when the app is constructed.
+	if view.GetBlockHeight() < a.alloc.InitialHeight {
 		if account, ok := a.alloc.Accounts[sender]; ok && account.Balance != nil {
 			return *account.Balance
 		}
@@ -588,17 +568,16 @@ func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Ad
 // evmStateAt opens the committed EVM state after height: the settled view when it stands at height,
 // and the state store's history otherwise. It fails with abevm.ErrPruned when neither holds that height.
 func (a *evmOnlyApplication) evmStateAt(height abevm.EvmHeight) (gigatypes.StateView, error) {
-	number, ok := utils.SafeCast[int64](height)
-	if !ok {
+	if height > math.MaxInt64 {
 		return nil, fmt.Errorf("block height %d exceeds int64", height)
 	}
 	// The newest block is read from the settled view, since the state store applies blocks behind it.
 	view := a.openSettledView()
-	if view.GetBlockHeight() == number {
+	if view.GetBlockHeight() == height {
 		return view, nil
 	}
 	view.Close()
-	view, ok = a.storage.StateDB().OpenViewAt(height)
+	view, ok := a.storage.StateDB().OpenViewAt(height)
 	if !ok {
 		return nil, fmt.Errorf("the EVM state after block %d is not held by this node: %w", height, abevm.ErrPruned)
 	}
@@ -849,7 +828,7 @@ func (a *evmOnlyApplication) scheduledBaseFee(height abevm.EvmHeight) uint256.In
 func (a *evmOnlyApplication) blockContext(number abevm.EvmHeight, unixNano abevm.EvmTimestamp, gasLimit uint64, baseFee uint256.Int, prevRandao, parentHash, blockHash common.Hash) evmonly.BlockContext {
 	return evmonly.BlockContext{
 		Number:      number,
-		UnixNano:    unixNano,
+		Timestamp:   unixNano,
 		GasLimit:    gasLimit,
 		ChainID:     utils.Some(a.chainID),
 		Coinbase:    evmonly.FeeCollectorAddress,

@@ -2,6 +2,8 @@ package receiptdb
 
 import (
 	"context"
+	"fmt"
+	"math"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -15,17 +17,48 @@ import (
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
-// EvmBlockHeaderWithTxHashes contains the metadata for an EVM block response with transaction hashes.
+// EvmBlockHeaderWithTxHashes contains a block header, its ordered transaction hashes, and their total size in bytes.
 type EvmBlockHeaderWithTxHashes struct {
 	abevm.EvmBlockHeader
 	TxHashes []common.Hash
 	TxBytes  uint64
 }
 
+// BlockHeaderWithTxHashes returns the header, ordered transaction hashes, and total transaction size of block.
+func BlockHeaderWithTxHashes(block *abevm.EvmBlock) (EvmBlockHeaderWithTxHashes, error) {
+	if block.Height > math.MaxInt64 {
+		return EvmBlockHeaderWithTxHashes{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+	}
+	summary := EvmBlockHeaderWithTxHashes{
+		EvmBlockHeader: block.EvmBlockHeader,
+		TxHashes:       make([]common.Hash, len(block.Txs)),
+	}
+	for i, raw := range block.Txs {
+		var tx ethtypes.Transaction
+		if err := tx.UnmarshalBinary(raw); err != nil {
+			return EvmBlockHeaderWithTxHashes{}, fmt.Errorf("decode transaction at block %d index %d: %w", block.Height, i, err)
+		}
+		summary.TxHashes[i] = tx.Hash()
+		summary.TxBytes += uint64(len(raw)) //nolint:gosec // Transaction lengths are non-negative.
+	}
+	return summary, nil
+}
+
 // GigaReceiptStore stores EVM block receipts and indexes for Giga.
 type GigaReceiptStore interface {
 	controllertypes.PrunableStore
-	BlockHeaderReader
+
+	// GetBlockHeader returns the retained EVM header at height, or None when absent or pruned.
+	GetBlockHeader(ctx context.Context, height abevm.EvmHeight) (tmutils.Option[abevm.EvmBlockHeader], error)
+
+	// GetBlockHeaderByHash returns the retained EVM header with hash, or None when absent or pruned.
+	GetBlockHeaderByHash(ctx context.Context, hash common.Hash) (tmutils.Option[abevm.EvmBlockHeader], error)
+
+	// GetBlockHeaderWithTxHashes returns the retained header and transaction hashes at height.
+	GetBlockHeaderWithTxHashes(ctx context.Context, height abevm.EvmHeight) (tmutils.Option[EvmBlockHeaderWithTxHashes], error)
+
+	// GetBlockHeaderWithTxHashesByHash returns the retained header and transaction hashes of the block with hash.
+	GetBlockHeaderWithTxHashesByHash(ctx context.Context, hash common.Hash) (tmutils.Option[EvmBlockHeaderWithTxHashes], error)
 
 	// FilterLogs returns matching logs within the inclusive block range.
 	FilterLogs(ctx context.Context, fromBlock, toBlock abevm.EvmHeight, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error)
@@ -37,10 +70,6 @@ type GigaReceiptStore interface {
 	Head() tmutils.AtomicRecv[abevm.EvmHeight]
 
 	EarliestVersion() abevm.EvmHeight
-
-	// GetBlockTxHashes returns a retained block's transaction hashes in execution order.
-	// A stored empty block returns Some(empty). An absent block returns None.
-	GetBlockTxHashes(height abevm.EvmHeight) (tmutils.Option[[]common.Hash], error)
 
 	GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error)
 

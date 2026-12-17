@@ -93,13 +93,13 @@ func TestMemoryStoreSnapshotsRemainVersionedAcrossCommits(t *testing.T) {
 	_, ok = store.OpenViewAt(6)
 	require.False(t, ok)
 
-	require.Equal(t, int64(0), initial.GetBlockHeight())
+	require.Equal(t, abevm.EvmHeight(0), initial.GetBlockHeight())
 	require.Equal(t, big.NewInt(10), gigaHashToBig(initial.GetBalance(address)))
 	require.Equal(t, uint64(1), initial.GetNonce(address))
 	require.Equal(t, common.HexToHash("0xaa"), initial.GetStorage(address, baseSlot))
 
 	for _, snapshot := range []gigatypes.StateView{current, historical} {
-		require.Equal(t, int64(7), snapshot.GetBlockHeight())
+		require.Equal(t, abevm.EvmHeight(7), snapshot.GetBlockHeight())
 		require.Equal(t, big.NewInt(20), gigaHashToBig(snapshot.GetBalance(address)))
 		require.Equal(t, uint64(2), snapshot.GetNonce(address))
 		require.Equal(t, []byte{0x60, 0x01}, snapshot.GetCode(address))
@@ -213,7 +213,7 @@ func TestExecutorCommitsConsecutiveBlocksThroughMemoryStore(t *testing.T) {
 
 	snapshot := store.OpenView()
 	defer snapshot.Close()
-	require.Equal(t, int64(2), snapshot.GetBlockHeight())
+	require.Equal(t, abevm.EvmHeight(2), snapshot.GetBlockHeight())
 	require.Equal(t, uint64(2), snapshot.GetNonce(sender))
 	require.Equal(t, big.NewInt(2), gigaHashToBig(snapshot.GetBalance(recipient)))
 }

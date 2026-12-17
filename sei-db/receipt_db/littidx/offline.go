@@ -242,7 +242,7 @@ func rollBackIndex(index dbtypes.KeyValueDB, highestBlockToKeep uint64) error {
 	if err := rd.DeleteRange(statsLower, statsUpper, dbtypes.WriteOptions{}); err != nil {
 		return fmt.Errorf("failed to delete block stats entries above block %d: %w", highestBlockToKeep, err)
 	}
-	if err := deleteBlockMetadata(index, blockMetadataKey(abevm.EvmHeight(highestBlockToKeep+1)), prefixSuccessor([]byte{blockMetadataKeyPrefix})); err != nil {
+	if err := deleteBlockHeaders(index, blockHeaderKey(abevm.EvmHeight(highestBlockToKeep+1)), prefixSuccessor([]byte{blockHeaderKeyPrefix})); err != nil {
 		return err
 	}
 	newLatest := encodeBlockNumber(highestBlockToKeep)

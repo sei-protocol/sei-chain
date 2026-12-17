@@ -138,7 +138,7 @@ type recordingBuilder struct {
 	events *eventLog
 }
 
-func (b recordingBuilder) ReportBlockHash(_ context.Context, blockHeight uint64, _ [32]byte) error {
+func (b recordingBuilder) ReportBlockHash(_ context.Context, blockHeight abevm.EvmHeight, _ [32]byte) error {
 	logEvent(b.events, "report %d", blockHeight)
 	return nil
 }

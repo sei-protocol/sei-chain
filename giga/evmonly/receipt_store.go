@@ -79,20 +79,6 @@ func (s *MemoryReceiptStore) EarliestVersion() abevm.EvmHeight {
 	return s.earliestVersion
 }
 
-// GetBlockTxHashes returns the retained block's transaction hashes in execution order, or None if absent.
-func (s *MemoryReceiptStore) GetBlockTxHashes(height abevm.EvmHeight) (tutils.Option[[]common.Hash], error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if height < s.earliestVersion || height > s.latestVersion.Load() {
-		return tutils.None[[]common.Hash](), nil
-	}
-	block, stored := s.blocks[height]
-	if !stored {
-		return tutils.None[[]common.Hash](), nil
-	}
-	return tutils.Some(executionOrder(block)), nil
-}
-
 // GetBlockReceipts returns copies of the retained block's receipts in execution order, or None if absent.
 func (s *MemoryReceiptStore) GetBlockReceipts(blockNumber abevm.EvmHeight) (tutils.Option[[]receipttypes.ReceiptRecord], error) {
 	s.mu.RLock()
@@ -186,11 +172,8 @@ func (s *MemoryReceiptStore) SetBlock(ctx context.Context, header abevm.EvmBlock
 }
 
 // SetReceiptsForTesting writes synthetic receipt fixtures.
-func (s *MemoryReceiptStore) SetReceiptsForTesting(ctx context.Context, height int64, baseFee *big.Int, records []receipttypes.ReceiptRecord) error {
-	if height < 0 {
-		return fmt.Errorf("receipt block height must not be negative: %d", height)
-	}
-	return s.writeReceipts(ctx, abevm.EvmHeight(height), baseFee, 0, records, tutils.None[abevm.EvmBlockHeader]())
+func (s *MemoryReceiptStore) SetReceiptsForTesting(ctx context.Context, height abevm.EvmHeight, baseFee *big.Int, records []receipttypes.ReceiptRecord) error {
+	return s.writeReceipts(ctx, height, baseFee, 0, records, tutils.None[abevm.EvmBlockHeader]())
 }
 
 func (s *MemoryReceiptStore) writeReceipts(ctx context.Context, height abevm.EvmHeight, baseFee *big.Int, txBytes uint64, records []receipttypes.ReceiptRecord, header tutils.Option[abevm.EvmBlockHeader]) error {

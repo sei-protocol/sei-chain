@@ -51,7 +51,7 @@ func setWithdrawAddressCall(ctx *precompiles.Context, s store, method *abi.Metho
 // each of validators is owed and starts it afresh, as x/distribution's
 // WithdrawDelegationRewards does.
 func withdrawDelegationRewardsCall(ctx *precompiles.Context, s store, method *abi.Method, validators []common.Address) ([]byte, error) {
-	height := uint64(ctx.Block.Number)
+	height := ctx.Block.Number
 	for _, val := range validators {
 		paid, err := s.withdrawDelegationRewards(height, val, ctx.Caller)
 		if err != nil {

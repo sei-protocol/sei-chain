@@ -57,7 +57,7 @@ func rewardsGenesis(t *testing.T) *MemoryState {
 		}))
 	}
 	genesis := blockContext(big.NewInt(testChainID))
-	genesis.Number, genesis.UnixNano = 1, 0
+	genesis.Number, genesis.Timestamp = 1, 0
 	result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: rewardsRegistry()}, withTestState(state)).
 		ExecuteBlock(t.Context(), BlockRequest{Context: genesis})
 	require.NoError(t, err)
@@ -79,7 +79,7 @@ func executeRewardsBlock(t *testing.T, state *MemoryState, block *BlockContext, 
 	}
 	state.ApplyChangeSet(result.ChangeSet)
 	block.Number++
-	block.UnixNano += abevm.EvmTimestamp(10 * time.Second)
+	block.Timestamp += abevm.EvmTimestamp(10 * time.Second)
 	return result
 }
 

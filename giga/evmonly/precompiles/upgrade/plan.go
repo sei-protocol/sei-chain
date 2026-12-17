@@ -12,6 +12,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // Limits on a plan's fields.
@@ -23,7 +24,7 @@ const (
 // Plan is a scheduled software upgrade. Height is an EVM block number.
 type Plan struct {
 	Name   string
-	Height uint64
+	Height abevm.EvmHeight
 	Info   string
 }
 
@@ -93,7 +94,7 @@ func (p Plan) IsMinorRelease() bool {
 
 // Check returns an error if p cannot be scheduled at block: it fails
 // ValidateBasic, its height is below block, or its name was already applied.
-func Check(state precompiles.State, block uint64, p Plan) error {
+func Check(state precompiles.State, block abevm.EvmHeight, p Plan) error {
 	if err := p.ValidateBasic(); err != nil {
 		return err
 	}
@@ -108,7 +109,7 @@ func Check(state precompiles.State, block uint64, p Plan) error {
 
 // Schedule replaces the scheduled plan with p if Check allows it at block. It
 // writes nothing when it returns an error.
-func Schedule(state precompiles.State, block uint64, p Plan) error {
+func Schedule(state precompiles.State, block abevm.EvmHeight, p Plan) error {
 	if err := Check(state, block, p); err != nil {
 		return err
 	}
@@ -162,7 +163,7 @@ func scheduledPlan(state precompiles.State) (Plan, bool, error) {
 	if err != nil {
 		return Plan{}, false, fmt.Errorf("upgrade plan name: %w", err)
 	}
-	return Plan{Name: name, Height: height}, true, nil
+	return Plan{Name: name, Height: abevm.EvmHeight(height)}, true, nil
 }
 
 // planInfoOf returns the scheduled plan's Info.
@@ -176,8 +177,8 @@ func planInfoOf(state precompiles.State) (string, error) {
 
 // Applied returns the block the named upgrade was applied at, or 0 when it
 // has not been applied.
-func Applied(state precompiles.State, name string) uint64 {
-	return newStore(state).Uint64(appliedHeightSlot(name), 0)
+func Applied(state precompiles.State, name string) abevm.EvmHeight {
+	return abevm.EvmHeight(newStore(state).Uint64(appliedHeightSlot(name), 0))
 }
 
 // LastApplied returns the name of the upgrade applied last, or "" when none
@@ -211,7 +212,7 @@ func CheckGenesisNames(names []string) error {
 // LastApplied. An empty names writes nothing. It returns an error, writing
 // nothing, when CheckGenesisNames rejects names or applied upgrades are already
 // recorded.
-func WriteGenesis(state precompiles.State, names []string, height uint64) error {
+func WriteGenesis(state precompiles.State, names []string, height abevm.EvmHeight) error {
 	if HasGenesis(state) {
 		return errGenesisWritten
 	}
@@ -223,15 +224,15 @@ func WriteGenesis(state precompiles.State, names []string, height uint64) error 
 	}
 	s := newStore(state)
 	for _, name := range names {
-		s.SetUint64(appliedHeightSlot(name), 0, height)
+		s.SetUint64(appliedHeightSlot(name), 0, uint64(height))
 	}
 	return setString(s, solstorage.Slot(slotLastApplied), names[len(names)-1])
 }
 
 // markApplied records name as applied at height and as LastApplied, and
 // clears the plan.
-func markApplied(s solstorage.Store, name string, height uint64) error {
-	s.SetUint64(appliedHeightSlot(name), 0, height)
+func markApplied(s solstorage.Store, name string, height abevm.EvmHeight) error {
+	s.SetUint64(appliedHeightSlot(name), 0, uint64(height))
 	if err := setString(s, solstorage.Slot(slotLastApplied), name); err != nil {
 		return err
 	}
@@ -243,7 +244,7 @@ func writePlan(s solstorage.Store, p Plan) error {
 	if err := setString(s, planSlot(planName), p.Name); err != nil {
 		return err
 	}
-	s.SetUint64(planSlot(planHeight), 0, p.Height)
+	s.SetUint64(planSlot(planHeight), 0, uint64(p.Height))
 	return setString(s, planSlot(planInfo), p.Info)
 }
 

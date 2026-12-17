@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // readCountingView counts the reads it serves and finds nothing, which is what makes a read that was
@@ -22,7 +23,7 @@ func (v *readCountingView) Get(_ string, _ []byte) ([]byte, bool) {
 	return nil, false
 }
 
-func (v *readCountingView) GetBlockHeight() int64 { return 0 }
+func (v *readCountingView) GetBlockHeight() abevm.EvmHeight { return 0 }
 
 func (v *readCountingView) Close() {}
 

@@ -28,7 +28,7 @@ func (o CallOverrides) BlockContext(evmCtx vm.BlockContext) (vm.BlockContext, er
 		}
 		if block.Time != nil {
 			seconds := uint64(*block.Time)
-			if seconds > math.MaxUint64/uint64(time.Second) {
+			if seconds > math.MaxInt64/uint64(time.Second) {
 				return vm.BlockContext{}, fmt.Errorf("block time override %d is past the latest representable block time", seconds)
 			}
 			evmCtx.SeiTimeNano = seconds * uint64(time.Second)

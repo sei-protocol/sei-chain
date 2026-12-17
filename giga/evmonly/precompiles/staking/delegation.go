@@ -12,6 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/dec"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var (
@@ -309,10 +310,14 @@ func (p Precompile) unbond(block precompiles.BlockContext, s store, delegator, o
 // It returns the entry's balance and completion time.
 func (p Precompile) undelegate(
 	block precompiles.BlockContext, s store, params chainparams.Staking, delegator, op common.Address, shares *big.Int,
-) (*big.Int, uint64, error) {
+) (*big.Int, abevm.EvmTimestamp, error) {
 	v, ok := s.validator(op)
 	if !ok {
 		return nil, 0, fmt.Errorf("%w: %s", errNoValidatorFound, op)
+	}
+	deadline, err := block.Timestamp.AddNanoseconds(params.UnbondingTime)
+	if err != nil {
+		return nil, 0, err
 	}
 	amount, err := p.unbond(block, s, delegator, op, shares)
 	if err != nil {
@@ -325,9 +330,9 @@ func (p Precompile) undelegate(
 	}
 
 	q := s.unbondingQueue()
-	completionTime := q.clamp(block.UnixNano.UnixNano() + params.UnbondingTime)
+	completionTime := q.clamp(deadline)
 	s.appendUnbondingEntry(delegator, op, unbondingEntry{
-		creationHeight: uint64(block.Number),
+		creationHeight: block.Number,
 		completionTime: completionTime,
 		initialBalance: amount,
 		balance:        amount,
@@ -349,7 +354,7 @@ func (p Precompile) undelegate(
 // entry's completion time, or 0 for no entry.
 func (p Precompile) redelegate(
 	block precompiles.BlockContext, s store, params chainparams.Staking, bondedPower *big.Int, delegator, src, dst common.Address, shares *big.Int,
-) (*big.Int, uint64, error) {
+) (*big.Int, abevm.EvmTimestamp, error) {
 	srcValidator, dstValidator, err := checkRedelegation(s, delegator, src, dst, stagedDelegation{})
 	if err != nil {
 		return nil, 0, err
@@ -368,7 +373,10 @@ func (p Precompile) redelegate(
 
 	// Read after unbond, as x/staking does: taking the last shares out of an
 	// unbonded src removes it, and a missing src waits a full unbonding period.
-	completionTime, creationHeight, completeNow := redelegationBeginInfo(block, s, params, src)
+	completionTime, creationHeight, completeNow, err := redelegationBeginInfo(block, s, params, src)
+	if err != nil {
+		return nil, 0, err
+	}
 	if completeNow {
 		return amount, 0, nil
 	}
@@ -379,7 +387,7 @@ func (p Precompile) redelegate(
 		return nil, 0, err
 	}
 	s.SetAddressAt(at(e, redelegationQueueDelegator), redelegationQueueDelegator.offset, delegator)
-	s.SetUint64(at(e, redelegationQueueCreationHeight), redelegationQueueCreationHeight.offset, creationHeight)
+	s.SetUint64(at(e, redelegationQueueCreationHeight), redelegationQueueCreationHeight.offset, uint64(creationHeight))
 	s.SetAddressAt(at(e, redelegationQueueSrcValidator), redelegationQueueSrcValidator.offset, src)
 	s.SetAddressAt(at(e, redelegationQueueDstValidator), redelegationQueueDstValidator.offset, dst)
 	s.SetUint256(at(e, redelegationQueueInitialBalance), amount)
@@ -395,15 +403,16 @@ func (p Precompile) redelegate(
 // the height it counts from, as x/staking's getBeginInfo does: one unbonding
 // period from now when src is bonded or gone, src's own unbonding end when it
 // is unbonding, and now, with completeNow, when it is unbonded.
-func redelegationBeginInfo(block precompiles.BlockContext, s store, params chainparams.Staking, src common.Address) (completionTime, height uint64, completeNow bool) {
+func redelegationBeginInfo(block precompiles.BlockContext, s store, params chainparams.Staking, src common.Address) (completionTime abevm.EvmTimestamp, height abevm.EvmHeight, completeNow bool, err error) {
 	v, ok := s.validator(src)
 	switch {
 	case !ok || v.status == statusBonded:
-		return block.UnixNano.UnixNano() + params.UnbondingTime, uint64(block.Number), false
+		deadline, err := block.Timestamp.AddNanoseconds(params.UnbondingTime)
+		return deadline, block.Number, false, err
 	case v.status == statusUnbonding:
-		return v.unbondingTime, v.unbondingHeight, false
+		return v.unbondingTime, v.unbondingHeight, false, nil
 	default:
-		return 0, 0, true
+		return 0, 0, true, nil
 	}
 }
 

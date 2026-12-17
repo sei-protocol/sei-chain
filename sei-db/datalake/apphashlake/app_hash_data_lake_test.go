@@ -10,6 +10,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -36,7 +37,7 @@ func testHash(block uint64, tag byte) [32]byte {
 func testRecord(block uint64) *apphash.AppHashData {
 	return apphash.NewAppHashData(
 		testChainID,
-		block,
+		abevm.EvmHeight(block),
 		testHash(block, 1),
 		testHash(block, 2),
 		apphash.BUDHash(testHash(block, 3)),

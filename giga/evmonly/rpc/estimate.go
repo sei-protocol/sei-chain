@@ -106,7 +106,7 @@ func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg
 		}
 		return api.backend.EvmEstimateGasAfterCalls(ctx, calls, msg, gasCap, overrides)
 	}
-	block, err := executionBlockAt(ctx, api.backend, height)
+	block, err := (blockAPI{backend: api.backend}).executionBlockAt(ctx, height)
 	if err != nil {
 		return 0, nil, err
 	}

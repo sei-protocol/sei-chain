@@ -49,7 +49,7 @@ type harness struct {
 	t       *testing.T
 	state   *memState
 	staking staking.Precompile
-	number  uint64
+	number  abevm.EvmHeight
 	time    uint64
 	// epoch is the consensus epoch the current block is in.
 	epoch uint64
@@ -79,7 +79,7 @@ func (h *harness) store() store {
 }
 
 func (h *harness) block() precompiles.BlockContext {
-	return precompiles.BlockContext{Number: abevm.EvmHeight(h.number), UnixNano: abevm.EvmTimestamp(h.time), GasLimit: 100_000_000, Epoch: utils.Some(h.epoch)}
+	return precompiles.BlockContext{Number: h.number, Timestamp: abevm.EvmTimestamp(h.time), GasLimit: 100_000_000, Epoch: utils.Some(h.epoch)}
 }
 
 // endBlock runs staking's EndBlock at the current block, which closes no

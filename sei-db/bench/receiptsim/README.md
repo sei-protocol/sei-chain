@@ -40,7 +40,7 @@ every kind, to edit as needed.
 - **`FilterLogs()`** is called as giga's `eth_getLogs` handler calls it, with a single-block range, a 64 MiB budget
   and strict topic counting, but without the handler's cap of 10,000 logs, which a larger block exceeds. The 64 MiB
   budget fits blocks of up to about 215,000 transactions.
-- **`GetBlockTxHashes()`** has a client kind, `BlockTxHashesClients`, but no config of its own.
+- **`GetBlockHeaderWithTxHashes()`** has a client kind, `BlockTxHashesClients`, but no config of its own.
 
 A run with every client count at 0 measures the writer alone.
 

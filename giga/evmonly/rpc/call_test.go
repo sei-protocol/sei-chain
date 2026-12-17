@@ -20,6 +20,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -241,7 +242,7 @@ func TestCallRunsAtTheOldestRetainedBlock(t *testing.T) {
 	stored := backend.block
 	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		if req.Height != nil && *req.Height < 3 {
-			return nil, &abevm.PrunedError{Height: abevm.EvmHeight(*req.Height), Base: utils.Some[abevm.EvmHeight](3)}
+			return nil, &abapp.PrunedError{Height: abevm.EvmHeight(*req.Height), Base: utils.Some[abevm.EvmHeight](3)}
 		}
 		return stored(ctx, req)
 	}

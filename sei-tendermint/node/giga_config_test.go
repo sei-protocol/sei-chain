@@ -40,7 +40,7 @@ func TestBuildGigaStorageConfigStartsTheBuilderAtTheGenesisHeight(t *testing.T) 
 	got, err := buildGigaStorageConfig(
 		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(5), testEVMChainID)
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), got.AppHashBuilderConfig.GigaActivationHeight)
+	require.Equal(t, abevm.EvmHeight(5), got.AppHashBuilderConfig.GigaActivationHeight)
 	require.Equal(t, uint64(testEVMChainID), got.AppHashBuilderConfig.ChainID)
 
 	_, err = buildGigaStorageConfig(
@@ -152,15 +152,15 @@ func TestFirstAppHashFollowsTheGenesisHeight(t *testing.T) {
 
 	var blockHash [32]byte
 	binary.BigEndian.PutUint64(blockHash[:], uint64(initialHeight))
-	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), uint64(initialHeight), blockHash))
+	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), abevm.EvmHeight(initialHeight), blockHash))
 	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
 		Hash:   common.BytesToHash(blockHash[:]),
 		Height: atypes.RoadHeight(initialHeight),
 		Time:   time.Unix(1_700_000_000+initialHeight, 0)})
 	require.NoError(t, err)
-	got, err := manager.AppHashBuilder().GetAppHash(t.Context(), uint64(initialHeight))
+	got, err := manager.AppHashBuilder().GetAppHash(t.Context(), abevm.EvmHeight(initialHeight))
 	require.NoError(t, err)
-	require.Equal(t, uint64(initialHeight), got.BlockHeight())
+	require.Equal(t, abevm.EvmHeight(initialHeight), got.BlockHeight())
 }
 
 func TestStateSyncUpload(t *testing.T) {

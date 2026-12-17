@@ -6,6 +6,7 @@ import (
 	"math/big"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // maxReleasePeriods is the most periods a token release schedule may hold.
@@ -60,12 +61,13 @@ func checkSchedule(schedule []ReleasePeriod) error {
 }
 
 // mint returns the wei the token release schedule releases from the last mint
-// until t, and records them as minted. Gaps between periods release nothing.
-func (s store) mint(t uint64) (*big.Int, error) {
+// until timestamp, and records them as minted. Gaps between periods release nothing.
+func (s store) mint(timestamp abevm.EvmTimestamp) (*big.Int, error) {
 	schedule, err := s.releaseSchedule()
 	if err != nil {
 		return nil, err
 	}
+	now := timestamp.UnixNano()
 	m := s.mintState()
 	minted := new(big.Int)
 	// Each pass but the last finishes a period, so the schedule bounds them.
@@ -78,23 +80,23 @@ func (s store) mint(t uint64) (*big.Int, error) {
 			m.periodEnd, m.remaining = next.EndTime, new(big.Int).Set(next.Amount)
 			m.lastMintTime = max(m.lastMintTime, next.StartTime)
 		}
-		if t <= m.lastMintTime {
+		if now <= m.lastMintTime {
 			break
 		}
-		// A period t has passed releases all it has left, and minting goes on
+		// A period that has ended releases all it has left, and minting goes on
 		// from the next period's start.
-		if t >= m.periodEnd {
+		if now >= m.periodEnd {
 			minted.Add(minted, m.remaining)
 			m = mintState{lastMintTime: m.periodEnd, remaining: new(big.Int)}
 			continue
 		}
-		// The share of what is left that t covers of the time left, truncated;
-		// the truncation is minted later in the period.
-		share := new(big.Int).Mul(m.remaining, new(big.Int).SetUint64(t-m.lastMintTime))
+		// Mint the elapsed share of the remaining release, rounding down.
+		// The truncation is minted later in the period.
+		share := new(big.Int).Mul(m.remaining, new(big.Int).SetUint64(now-m.lastMintTime))
 		share.Quo(share, new(big.Int).SetUint64(m.periodEnd-m.lastMintTime))
 		minted.Add(minted, share)
 		m.remaining = new(big.Int).Sub(m.remaining, share)
-		m.lastMintTime = t
+		m.lastMintTime = now
 		break
 	}
 	s.setMintState(m)

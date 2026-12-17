@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 //go:embed abi.json
@@ -56,7 +57,7 @@ var retiredMethods = map[string]string{
 // applying it or halting.
 type Precompile struct {
 	Handlers    map[string]Handler
-	SkipHeights []uint64
+	SkipHeights []abevm.EvmHeight
 }
 
 var (

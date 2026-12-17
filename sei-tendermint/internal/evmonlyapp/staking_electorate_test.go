@@ -314,11 +314,11 @@ func (c *registryTestChain) block() precompiles.BlockContext {
 	length := uint64(stakingTestEpochLength)
 	epoch := (c.number - 1) / length
 	block := precompiles.BlockContext{
-		Number:   abevm.EvmHeight(c.number),
-		UnixNano: abevm.EvmTimestamp(evmOnlyTestBlockTime(int64(c.number)).UnixNano()), //nolint:gosec // G115: test heights and times are positive.
-		ChainID:  abevm.ChainID(evmOnlyTestChainID),
-		GasLimit: 30_000_000,
-		Epoch:    utils.Some(epoch),
+		Number:    abevm.EvmHeight(c.number),
+		Timestamp: abevm.EvmTimestamp(evmOnlyTestBlockTime(int64(c.number)).UnixNano()), //nolint:gosec // G115: test heights and times are positive.
+		ChainID:   abevm.ChainID(evmOnlyTestChainID),
+		GasLimit:  30_000_000,
+		Epoch:     utils.Some(epoch),
 	}
 	if c.number%length == 0 {
 		block.ClosingEpoch = utils.Some(epoch)

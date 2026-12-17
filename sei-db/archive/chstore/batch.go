@@ -134,8 +134,8 @@ func (b *batch) addHeader(block *archive.ExecutedBlock) {
 	r.number.Append(uint64(block.Number))
 	r.hash.Append(block.Hash)
 	r.parent.Append(block.ParentHash)
-	r.time.AppendRaw(proto.DateTime64(block.UnixNano)) //nolint:gosec // block times are far below 2^63
-	r.txCount.Append(uint32(len(block.Txs)))           //nolint:gosec // checked below 2^24
+	r.time.AppendRaw(proto.DateTime64(block.UnixNano))
+	r.txCount.Append(uint32(len(block.Txs))) //nolint:gosec // checked below 2^24
 	r.gasUsed.Append(block.GasUsed)
 	r.gasLimit.Append(block.GasLimit)
 	r.baseFee.Append(u256(block.BaseFee))

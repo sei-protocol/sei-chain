@@ -26,7 +26,7 @@ import (
 // running the block.
 func reportTestBlockHash(t *testing.T, manager *GigaStorageManager, height uint64) {
 	t.Helper()
-	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), height, testBlockHash(height)))
+	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), abevm.EvmHeight(height), testBlockHash(height)))
 }
 
 // commitBlocks commits blocks 1 through through, and waits until their app hashes are published.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/dec"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var (
@@ -156,7 +157,7 @@ func (s store) decrementReferenceCount(val common.Address, period uint64) error 
 // initializeDelegation starts delegator's delegation to val after val's last
 // closed period, as x/distribution's initializeDelegation does, with its stake
 // the tokens its shares are worth now, at height.
-func (s store) initializeDelegation(height uint64, val, delegator common.Address) error {
+func (s store) initializeDelegation(height abevm.EvmHeight, val, delegator common.Address) error {
 	cur, err := s.openPeriod(val)
 	if err != nil {
 		return err
@@ -178,7 +179,7 @@ func (s store) initializeDelegation(height uint64, val, delegator common.Address
 // x/distribution's calculateDelegationRewards does at height, with
 // currentStake the tokens its shares are worth now. Each slash event from the
 // delegation's start through height lowers the stake the periods after it pay.
-func (s store) delegationRewards(val common.Address, info startingInfo, endingPeriod uint64, endingRatio *big.Int, height uint64, currentStake *big.Int) (*big.Int, error) {
+func (s store) delegationRewards(val common.Address, info startingInfo, endingPeriod uint64, endingRatio *big.Int, height abevm.EvmHeight, currentStake *big.Int) (*big.Int, error) {
 	// x/distribution owes a delegation started at height nothing, since it
 	// credits rewards at the start of a block. Here they are credited at the
 	// end, after the transactions that may have started it, so the periods
@@ -227,7 +228,7 @@ func (s store) delegationRewards(val common.Address, info startingInfo, endingPe
 // owed to delegator's withdraw address and deletes its starting info, as
 // x/distribution's withdrawDelegationRewards does at height, and returns what
 // it paid. Rewards above val's outstanding rewards are not paid.
-func (s store) withdrawDelegationRewards(height uint64, val, delegator common.Address) (*big.Int, error) {
+func (s store) withdrawDelegationRewards(height abevm.EvmHeight, val, delegator common.Address) (*big.Int, error) {
 	info := s.startingInfo(val, delegator)
 	// Every starting info follows a closed period, and period 0 is never
 	// closed, so a zero previous period is no starting info.
@@ -268,7 +269,7 @@ func (s store) withdrawDelegationRewards(height uint64, val, delegator common.Ad
 
 // firstSlashEventAt returns the index of the first of val's n slash events at
 // or after height, or n when there is none.
-func (s store) firstSlashEventAt(val common.Address, n, height uint64) uint64 {
+func (s store) firstSlashEventAt(val common.Address, n uint64, height abevm.EvmHeight) uint64 {
 	// Events are stored in ascending height. The search halves the range each
 	// probe, so a list of at most maxSlashEvents takes at most 33.
 	lo, hi := uint64(0), n
@@ -286,7 +287,7 @@ func (s store) firstSlashEventAt(val common.Address, n, height uint64) uint64 {
 // pendingRewards returns the rewards delegator's delegation to val is owed at
 // height, without writing. Unlike withdrawDelegationRewards, it does not cap
 // them at val's outstanding rewards.
-func (s store) pendingRewards(height uint64, val, delegator common.Address) (*big.Int, error) {
+func (s store) pendingRewards(height abevm.EvmHeight, val, delegator common.Address) (*big.Int, error) {
 	info := s.startingInfo(val, delegator)
 	if info.previousPeriod == 0 {
 		return nil, fmt.Errorf("%w: %s to %s", errNoStartingInfo, delegator, val)

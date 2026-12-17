@@ -68,7 +68,7 @@ func RollBackAppHashDataLake(
 // data lake store takes any block; after that, the block must be Next(). Errors on a record that cannot be
 // serialized.
 func (l *AppHashDataLake) Write(ctx context.Context, record *apphash.AppHashData) error {
-	block := record.BlockHeight()
+	block := uint64(record.BlockHeight())
 	serialized, err := record.Serialize()
 	if err != nil {
 		return fmt.Errorf("serialize block %d for %q: %w", block, AppHashesStoreName, err)

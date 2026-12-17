@@ -254,7 +254,7 @@ func (e *Executor) PrepareBlock(req BlockRequest) (PreparedBlock, error) {
 	if err := validateBlockContext(e.chainConfig(req.Context), req.Context); err != nil {
 		return PreparedBlock{}, err
 	}
-	signer := ethtypes.MakeSigner(e.chainConfig(req.Context), new(big.Int).SetUint64(uint64(req.Context.Number)), req.Context.Unix())
+	signer := ethtypes.MakeSigner(e.chainConfig(req.Context), new(big.Int).SetUint64(uint64(req.Context.Number)), req.Context.Timestamp.Unix())
 	resolved, err := abevm.NewSigner(signer, 0, e.cfg.ParseWorkers).ParseTxs(req.Txs)
 	if err != nil {
 		return PreparedBlock{}, err
@@ -267,7 +267,7 @@ func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, 
 	if err := validateBlockContext(e.chainConfig(block), block); err != nil {
 		return PreparedBlock{}, err
 	}
-	signer := abevm.NewSigner(ethtypes.MakeSigner(e.chainConfig(block), new(big.Int).SetUint64(uint64(block.Number)), block.Unix()), 0, e.cfg.ParseWorkers)
+	signer := abevm.NewSigner(ethtypes.MakeSigner(e.chainConfig(block), new(big.Int).SetUint64(uint64(block.Number)), block.Timestamp.Unix()), 0, e.cfg.ParseWorkers)
 	for i, tx := range txs {
 		if err := validateSupportedTx(tx.Transaction()); err != nil {
 			return PreparedBlock{}, fmt.Errorf("parse tx %d: %w", i, err)
@@ -283,7 +283,7 @@ func (b PreparedBlock) orderTxs(source StateReader) OrderedBlock {
 	txs := b.Txs
 	if !b.TxsOrdered {
 		txs = abevm.CanonicalOrder{
-			BaseFee:  b.Context.BaseFee.ToBig(),
+			BaseFee:  b.Context.BaseFee,
 			GetNonce: source.GetNonce,
 			Txs:      txs,
 		}.Run()
@@ -617,15 +617,18 @@ func EVMBlockContext(ctx BlockContext, history HistoryReader) vm.BlockContext {
 	prevRandao := ctx.PrevRandao
 	baseFee := ctx.BaseFee.ToBig()
 	blobBaseFee := cloneOptionalBig(ctx.BlobBaseFee)
+	hashes := newBlockHashes(ctx, history)
 	return vm.BlockContext{
 		CanTransfer: core.CanTransfer,
 		Transfer:    core.Transfer,
-		GetHash:     newBlockHashes(ctx, history).get,
+		GetHash: func(number uint64) common.Hash {
+			return hashes.get(abevm.EvmHeight(number))
+		},
 		Coinbase:    ctx.Coinbase,
 		GasLimit:    ctx.GasLimit,
 		BlockNumber: new(big.Int).SetUint64(uint64(ctx.Number)),
-		Time:        ctx.Unix(),
-		SeiTimeNano: ctx.UnixNano.UnixNano(),
+		Time:        ctx.Timestamp.Unix(),
+		SeiTimeNano: ctx.Timestamp.UnixNano(),
 		Difficulty:  new(big.Int),
 		BaseFee:     baseFee,
 		BlobBaseFee: blobBaseFee,
@@ -649,8 +652,7 @@ func newBlockHashes(ctx BlockContext, history HistoryReader) *blockHashes {
 }
 
 // get returns the hash of block n: zero unless n is one of the blockHashWindow blocks before ctx's.
-func (b *blockHashes) get(number uint64) common.Hash {
-	height := abevm.EvmHeight(number)
+func (b *blockHashes) get(height abevm.EvmHeight) common.Hash {
 	if height >= b.ctx.Number || b.ctx.Number-height > blockHashWindow {
 		return common.Hash{}
 	}
@@ -742,7 +744,7 @@ func validateBlockContext(chainConfig *params.ChainConfig, ctx BlockContext) err
 	if ctx.GasLimit == 0 {
 		return errInvalidBlockGasLimit
 	}
-	if !chainConfig.IsCancun(new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Unix()) {
+	if !chainConfig.IsCancun(new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Timestamp.Unix()) {
 		return errPreCancunBlock
 	}
 	if ctx.BlobBaseFee == nil {

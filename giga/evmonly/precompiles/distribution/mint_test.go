@@ -5,9 +5,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
-const day = 24 * 3600 * second
+const day = 24 * 3600 * 1_000_000_000
 
 // minting writes schedule at now and returns the store.
 func minting(t *testing.T, now uint64, schedule ...ReleasePeriod) store {
@@ -16,8 +18,8 @@ func minting(t *testing.T, now uint64, schedule ...ReleasePeriod) store {
 	return newStore(state)
 }
 
-// requireMints requires minting up to t to release want.
-func requireMints(t *testing.T, s store, at uint64, want int64, msg string) {
+// requireMints checks the amount released by minting through the given timestamp.
+func requireMints(t *testing.T, s store, at abevm.EvmTimestamp, want int64, msg string) {
 	t.Helper()
 	got, err := s.mint(at)
 	require.NoError(t, err)

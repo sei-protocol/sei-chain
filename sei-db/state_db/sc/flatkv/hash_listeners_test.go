@@ -11,6 +11,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/lthash"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // tightHashPipelineConfig returns a config that lets only one block wait to be finalized, so that a
@@ -86,7 +87,7 @@ func TestAListenerIsHandedABlockOnlyOnceItIsReadable(t *testing.T) {
 	_, err := s.RegisterHashListener(func(_ context.Context, blockNumber int64, _ *lthash.BlockHash) error {
 		view := s.OpenView()
 		defer view.Close()
-		if view.GetBlockHeight() < blockNumber {
+		if view.GetBlockHeight() < abevm.EvmHeight(blockNumber) { //nolint:gosec // Listeners receive non-negative block heights.
 			unreadable = append(unreadable, blockNumber)
 		}
 		return nil

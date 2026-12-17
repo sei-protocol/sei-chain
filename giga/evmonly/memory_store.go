@@ -498,9 +498,9 @@ func (s *memoryStoreSnapshot) ReadAccount(address gigatypes.Address) (gigatypes.
 	}, true
 }
 
-func (s *memoryStoreSnapshot) GetBlockHeight() int64 {
+func (s *memoryStoreSnapshot) GetBlockHeight() abevm.EvmHeight {
 	s.requireOpen()
-	return int64(s.height) //nolint:gosec // Commits are capped at math.MaxInt64.
+	return s.height
 }
 
 func (s *memoryStoreSnapshot) Get(module string, key []byte) ([]byte, bool) {

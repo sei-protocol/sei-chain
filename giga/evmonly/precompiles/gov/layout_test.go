@@ -19,6 +19,7 @@ import (
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // forgeLayout is `forge inspect GovStorage storage-layout --json`.
@@ -201,7 +202,7 @@ func TestStoreReadsCompilerWrites(t *testing.T) {
 	due, end, ok := s.votingQueue().due(1_700_000_004)
 	require.True(t, ok)
 	require.Equal(t, uint64(5), due)
-	require.Equal(t, uint64(1_700_000_004), end)
+	require.Equal(t, abevm.EvmTimestamp(1_700_000_004), end)
 	require.Equal(t, uint64(1), s.depositQueue().Len())
 	require.True(t, s.depositQueue().contains(3, 1_700_000_002))
 
@@ -220,7 +221,7 @@ func TestStoreReadsCompilerWrites(t *testing.T) {
 
 	first, last := s.heldElectorates()
 	require.Equal(t, [2]uint64{9, 9}, [2]uint64{first, last})
-	require.Equal(t, uint64(1_700_000_005), s.electorateUntil(9))
+	require.Equal(t, abevm.EvmTimestamp(1_700_000_005), s.electorateUntil(9))
 	want := newElectorateSnapshot([]Validator{
 		{Operator: other, BondedTokens: big.NewInt(47), DelegatorShares: big.NewInt(48)},
 		{Operator: voter, BondedTokens: big.NewInt(49), DelegatorShares: big.NewInt(50)},

@@ -10,6 +10,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var v3 = common.HexToAddress("0x00000000000000000000000000000000000000a3")
@@ -211,7 +212,7 @@ func TestProposalsDueTogetherWeighTheSameElectorate(t *testing.T) {
 	require.True(t, s.tallyCounting(first))
 	require.False(t, s.tallyCounting(second), "counting the first proposal spent the budget")
 	held, _ := s.heldElectorates()
-	require.Equal(t, end, s.electorateUntil(held), "the electorate may change after the block")
+	require.Equal(t, abevm.EvmTimestamp(end), s.electorateUntil(held), "the electorate may change after the block")
 
 	closeEpoch(h, e, true)
 	require.Equal(t, [4]string{"80", "0", "50", "0"}, tally(h.tallyResult(second)), "the live tally weighs what the count will")
@@ -244,7 +245,7 @@ func TestTallyResultOfAProposalEndingAfterTheHeldElectorateIsLive(t *testing.T) 
 
 	require.Equal(t, [4]string{"80", "0", "50", "0"}, tally(h.tallyResult(second)), "as TestTallyResultIsLiveDuringVoting")
 	closeEpoch(h, e, true)
-	s.setElectorateUntil(held, h.time)
+	s.setElectorateUntil(held, abevm.EvmTimestamp(h.time))
 	require.Equal(t, [4]string{"180", "0", "90", "0"}, tally(h.tallyResult(second)), "a proposal ending after the electorate weighs the stake as it stands")
 }
 
@@ -258,7 +259,7 @@ func TestFreezeDelegationRecordsInEachHeldElectorateWithTheValidator(t *testing.
 	require.Zero(t, s.frozenValidators(first, alice).Len())
 
 	older := s.captureElectorate(must(readElectorate(h.state, e)))
-	s.setElectorateUntil(older, h.time)
+	s.setElectorateUntil(older, abevm.EvmTimestamp(h.time))
 	e.validators = e.validators[1:] // v1 leaves the bonded set
 	newer := s.captureElectorate(must(readElectorate(h.state, e)))
 

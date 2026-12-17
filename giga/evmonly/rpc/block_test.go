@@ -26,9 +26,9 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -119,11 +119,11 @@ func TestBlockHeightOverflow(t *testing.T) {
 		Txs: []abevm.RawTx{{}},
 	}
 	wantErr := "block height 9223372036854775808 exceeds int64 range"
-	header, err := executionHeader(t.Context(), api.backend, block.EvmBlockHeader)
+	header, err := newTraceBackend(api.backend).traceHeader(t.Context(), block.EvmBlockHeader)
 	require.Nil(t, header)
 	require.EqualError(t, err, wantErr)
 
-	encoded, err := api.encodeBlock(t.Context(), block, false)
+	encoded, err := api.encodeFullBlock(t.Context(), block)
 	require.Nil(t, encoded)
 	require.EqualError(t, err, wantErr)
 
@@ -131,7 +131,7 @@ func TestBlockHeightOverflow(t *testing.T) {
 	require.Nil(t, tx)
 	require.EqualError(t, err, wantErr)
 
-	gasUsed, logsBloom, err := blockTotals(t.Context(), api.backend, block.Height)
+	gasUsed, logsBloom, err := (blockAPI{backend: api.backend}).blockTotals(t.Context(), block.Height)
 	require.Zero(t, gasUsed)
 	require.Zero(t, logsBloom)
 	require.EqualError(t, err, wantErr)
@@ -140,9 +140,8 @@ func TestBlockHeightOverflow(t *testing.T) {
 	require.Equal(t, (*hexutil.Big)(new(big.Int).SetUint64(math.MaxInt64+1)), fields["number"])
 }
 
-func TestLoadBackendBlockRejectsZeroHeight(t *testing.T) {
-	block, err := loadBackendBlock(t.Context(), &testBackend{}, utils.Some[abevm.EvmHeight](0))
-	require.Nil(t, block)
+func TestValidateBlockLookupHeightRejectsZero(t *testing.T) {
+	err := validateBlockLookupHeight(utils.Some[abevm.EvmHeight](0))
 	require.ErrorIs(t, err, errZeroOrNegativeHeight)
 	requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 }
@@ -224,33 +223,35 @@ func TestGetBlockByHashReturnsNullForUnknownHash(t *testing.T) {
 	require.Nil(t, got)
 }
 
-type indexedTestBlockBackend struct {
+type blockSummaryBackend struct {
 	Backend
-	summary utils.Option[receiptdb.EvmBlockHeaderWithTxHashes]
+	summary receiptdb.EvmBlockHeaderWithTxHashes
+	count   uint
 }
 
-func (b indexedTestBlockBackend) IndexedBlockHeaderByNumber(context.Context, utils.Option[abevm.EvmHeight]) (utils.Option[abevm.EvmBlockHeader], error) {
-	return b.summary.Map(func(block receiptdb.EvmBlockHeaderWithTxHashes) abevm.EvmBlockHeader { return block.EvmBlockHeader }), nil
+func (b blockSummaryBackend) BlockTxCountByNumber(context.Context, utils.Option[abevm.EvmHeight]) (utils.Option[uint], error) {
+	return utils.Some(b.count), nil
 }
 
-func (b indexedTestBlockBackend) IndexedBlockHeaderByHash(context.Context, common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
-	return b.summary.Map(func(block receiptdb.EvmBlockHeaderWithTxHashes) abevm.EvmBlockHeader { return block.EvmBlockHeader }), nil
+func (b blockSummaryBackend) BlockTxCountByHash(context.Context, common.Hash) (utils.Option[uint], error) {
+	return utils.Some(b.count), nil
 }
 
-func (b indexedTestBlockBackend) BlockTxCount(context.Context, abevm.EvmBlockHeader) (utils.Option[uint32], error) {
-	return b.summary.Map(func(block receiptdb.EvmBlockHeaderWithTxHashes) uint32 { return uint32(len(block.TxHashes)) }), nil
+func (b blockSummaryBackend) BlockHeaderWithTxHashesByNumber(context.Context, utils.Option[abevm.EvmHeight]) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
+	return utils.Some(b.summary), nil
 }
 
-func (b indexedTestBlockBackend) BlockHeaderWithTxHashes(context.Context, abevm.EvmBlockHeader) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
-	return b.summary, nil
+func (b blockSummaryBackend) BlockHeaderWithTxHashesByHash(context.Context, common.Hash) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
+	return utils.Some(b.summary), nil
 }
 
-func TestBlockHashListAndCountUseTheIndex(t *testing.T) {
+func TestRPCEncodesBlockHashListAndCount(t *testing.T) {
 	header := abevm.EvmBlockHeader{Height: 5, GasLimit: 35_000_000}
 	hashes := []common.Hash{{1}, {2}}
-	// Only header and index reads are implemented by this backend.
-	api := &blockAPI{backend: indexedTestBlockBackend{
-		summary: utils.Some(receiptdb.EvmBlockHeaderWithTxHashes{EvmBlockHeader: header, TxHashes: hashes, TxBytes: 321}),
+	// This backend supplies summaries without loading the block body.
+	api := &blockAPI{backend: blockSummaryBackend{
+		summary: receiptdb.EvmBlockHeaderWithTxHashes{EvmBlockHeader: header, TxHashes: hashes, TxBytes: 321},
+		count:   2,
 	}}
 	byNumber, err := api.GetBlockByNumber(t.Context(), 5, false)
 	require.NoError(t, err)
@@ -268,7 +269,7 @@ func TestBlockHashListAndCountUseTheIndex(t *testing.T) {
 	require.Equal(t, countByNumber, countByHash)
 }
 
-func TestBlockHashListAndCountUseTheBodyWithoutALocalHeader(t *testing.T) {
+func TestRPCEncodesBlockHashListAndCountFromTheBody(t *testing.T) {
 	block, first, second, _ := multiTxBlock(t, 5, time.Unix(1_700_000_000, 0))
 	block.GasLimit = 35_000_000
 	backend := &testBackend{
@@ -279,10 +280,10 @@ func TestBlockHashListAndCountUseTheBodyWithoutALocalHeader(t *testing.T) {
 			return block, nil
 		},
 	}
-	api := &blockAPI{backend: indexedTestBlockBackend{Backend: backend}}
+	api := &blockAPI{backend: backend}
 	byNumber, err := api.GetBlockByNumber(t.Context(), 5, false)
 	require.NoError(t, err)
-	require.Equal(t, []any{first.Hash(), second.Hash()}, byNumber["transactions"])
+	require.Equal(t, []common.Hash{first.Hash(), second.Hash()}, byNumber["transactions"])
 	require.Equal(t, hexutil.Uint64(len(block.Txs[0])+len(block.Txs[1])), byNumber["size"])
 	byHash, err := api.GetBlockByHash(t.Context(), block.Hash(), false)
 	require.NoError(t, err)
@@ -332,7 +333,7 @@ func TestEncodeBlockEmptyBlockHasZeroGasUsedAndNoTransactions(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, hexutil.Uint64(0), got["gasUsed"])
-	require.Equal(t, []any{}, got["transactions"])
+	require.Equal(t, []common.Hash{}, got["transactions"])
 	require.Equal(t, hexutil.Uint64(35_000_000), got["gasLimit"])
 }
 
@@ -349,7 +350,7 @@ func multiTxBlock(t *testing.T, height int64, blockTime time.Time) (*abevm.EvmBl
 	require.NoError(t, err)
 
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, t.Context(), 0, nil, []receipttypes.ReceiptRecord{
 		{
 			TxHash: tx1.Hash(),
 			Receipt: &evmtypes.Receipt{
@@ -397,9 +398,9 @@ func TestEncodeBlockHashOnlyListMatchesGetTransactionByHash(t *testing.T) {
 
 	got, err := (&blockAPI{backend: withStore(backend, store)}).GetBlockByNumber(t.Context(), ethrpc.BlockNumber(9), false)
 	require.NoError(t, err)
-	gotTxs, ok := got["transactions"].([]any)
+	gotTxs, ok := got["transactions"].([]common.Hash)
 	require.True(t, ok)
-	require.Equal(t, []any{tx1.Hash(), tx2.Hash()}, gotTxs)
+	require.Equal(t, []common.Hash{tx1.Hash(), tx2.Hash()}, gotTxs)
 	// The last transaction's receipt already carries the block's total gas used.
 	require.Equal(t, hexutil.Uint64(43_500), got["gasUsed"])
 
@@ -728,7 +729,7 @@ func TestGetBlockTransactionCountByHash(t *testing.T) {
 		// A hash answers as its height does: null for a finalized block not yet executed, and an
 		// error for a pruned one.
 		{name: "block above the executed head"},
-		{name: "pruned block", blockErr: &abevm.PrunedError{Height: 5}, wantErr: abevm.ErrPruned},
+		{name: "pruned block", blockErr: &abapp.PrunedError{Height: 5}, wantErr: abevm.ErrPruned},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := &testBackend{
@@ -978,7 +979,7 @@ func TestGetTransactionByBlockAndIndexMatchesGetBlockFullTransactions(t *testing
 	}
 
 	replayStore := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, receiptfixture.SetReceipts(replayStore, sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(replayStore, t.Context(), 0, nil, []receipttypes.ReceiptRecord{{
 		TxHash:  tx.Hash(),
 		Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 3, TransactionIndex: 7, From: sender.Hex()},
 	}}))
@@ -1142,7 +1143,7 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	blockContext := func(ref abevm.EvmBlockHeader) evmonly.BlockContext {
 		return evmonly.BlockContext{
 			Number:      ref.Height,
-			UnixNano:    ref.Timestamp,
+			Timestamp:   ref.Timestamp,
 			GasLimit:    traceGasLimit,
 			ChainID:     utils.Some[abevm.ChainID](traceChainID),
 			BaseFee:     uint256.Int{},
@@ -1170,7 +1171,19 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 		if _, err := receipts.Head().Wait(ctx, func(latest abevm.EvmHeight) bool { return latest >= abevm.EvmHeight(height) }); err != nil {
 			return nil, err
 		}
-		return loadBackendBlock(ctx, backend, utils.Some(abevm.EvmHeight(height)))
+		requested := utils.Some(abevm.EvmHeight(height))
+		if err := validateBlockLookupHeight(requested); err != nil {
+			return nil, err
+		}
+		found, err := backend.BlockByNumber(ctx, requested)
+		if err != nil {
+			return nil, translateBlockError(err, requested)
+		}
+		block, ok := found.Get()
+		if !ok {
+			return nil, errBlockAboveHead
+		}
+		return block, nil
 	}
 	handler, err := newHandler(withStore(backend, receipts), noRPCLimits)
 	require.NoError(t, err)
@@ -1186,7 +1199,7 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	require.NoError(t, err)
 	defer sub.Unsubscribe()
 	<-subscribed
-	require.NoError(t, receiptfixture.SetReceipts(receipts, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(head), nil))
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(receipts, t.Context(), abevm.EvmHeight(head), nil, nil))
 
 	mixHashes := map[common.Hash]int64{}
 	for number := int64(1); number <= head; number++ {
@@ -1262,7 +1275,7 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetLatestVersion(8))
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, t.Context(), 9, nil, records))
 	select {
 	case header := <-headers:
 		require.Equal(t, want, header.Bloom)

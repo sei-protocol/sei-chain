@@ -10,18 +10,18 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
-// finalizedBlock contains the transactions included in an executed EVM block.
+// finalizedBlock contains an executed EVM block's header and included transactions.
 type finalizedBlock struct {
+	header   abevm.EvmBlockHeader
 	context  BlockContext
 	txs      []abevm.EvmTx
 	results  []TxResult
 	receipts ethtypes.Receipts
-	gasUsed  uint64
 	txBytes  uint64
 	changes  StateChangeSet
 }
 
-// finalizeBlock excludes rejected attempts and assigns final transaction and log indexes.
+// finalizeBlock seals the header and assigns receipt and log indexes to the included transactions.
 func finalizeBlock(block OrderedBlock, result *BlockResult) (finalizedBlock, error) {
 	if len(result.Txs) != len(block.Txs) || len(result.Receipts) != len(block.Txs) {
 		return finalizedBlock{}, fmt.Errorf("block has %d transactions but %d results and %d receipts",
@@ -32,7 +32,6 @@ func finalizeBlock(block OrderedBlock, result *BlockResult) (finalizedBlock, err
 		txs:      make([]abevm.EvmTx, 0, len(block.Txs)),
 		results:  make([]TxResult, 0, len(block.Txs)),
 		receipts: make(ethtypes.Receipts, 0, len(block.Txs)),
-		gasUsed:  result.GasUsed,
 		changes:  result.ChangeSet,
 	}
 	var logIndex uint
@@ -61,26 +60,27 @@ func finalizeBlock(block OrderedBlock, result *BlockResult) (finalizedBlock, err
 		finalized.results = append(finalized.results, txResult)
 		finalized.receipts = append(finalized.receipts, &receipt)
 	}
+	finalized.sealHeader(result.GasUsed)
 	return finalized, nil
 }
 
-// sealHeader assigns the finalized header hash to the block and its receipts and logs.
-func (b *finalizedBlock) sealHeader() abevm.EvmBlockHeader {
+// sealHeader sets the block header and assigns its hash to the execution context, receipts, and logs.
+func (b *finalizedBlock) sealHeader(gasUsed uint64) {
 	txs := make(ethtypes.Transactions, len(b.txs))
 	for i, tx := range b.txs {
 		txs[i] = tx.Transaction()
 	}
-	header := abevm.EvmBlockHeader{
+	b.header = abevm.EvmBlockHeader{
 		Height:     b.context.Number,
-		Timestamp:  b.context.UnixNano,
+		Timestamp:  b.context.Timestamp,
 		ParentHash: b.context.ParentHash,
 		BaseFee:    b.context.BaseFee,
 		GasLimit:   b.context.GasLimit,
-		GasUsed:    b.gasUsed,
+		GasUsed:    gasUsed,
 		LogsBloom:  ethtypes.MergeBloom(b.receipts),
 		TxRoot:     ethtypes.DeriveSha(txs, trie.NewStackTrie(nil)),
 	}
-	hash := header.Hash()
+	hash := b.header.Hash()
 	b.context.BlockHash = hash
 	for _, receipt := range b.receipts {
 		receipt.BlockHash = hash
@@ -88,5 +88,4 @@ func (b *finalizedBlock) sealHeader() abevm.EvmBlockHeader {
 			log.BlockHash = hash
 		}
 	}
-	return header
 }

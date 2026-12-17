@@ -14,6 +14,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/statewal"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // rollbackTestCheckpointConfig is the snapshot schedule the live state DBs in these tests commit and roll back on.
@@ -27,10 +28,10 @@ type emptyStateView struct {
 	gigatypes.StateView
 
 	// The block height the view reports.
-	height int64
+	height abevm.EvmHeight
 }
 
-func (v emptyStateView) GetBlockHeight() int64 { return v.height }
+func (v emptyStateView) GetBlockHeight() abevm.EvmHeight { return v.height }
 
 func (v emptyStateView) BatchGetRaw([][]byte) map[string][]byte { return map[string][]byte{} }
 
@@ -98,7 +99,7 @@ func writeWALOnly(t *testing.T, cfg *config.Config, from uint64, through uint64)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, wal.Close()) }()
 	for block := from; block <= through; block++ {
-		prior := emptyStateView{height: liveStateVersion(block) - 1}
+		prior := emptyStateView{height: abevm.EvmHeight(block - 1)}
 		require.NoError(t, wal.Write(block, nonceMutations(t, block, byte(block), prior)))
 	}
 	require.NoError(t, wal.Flush())

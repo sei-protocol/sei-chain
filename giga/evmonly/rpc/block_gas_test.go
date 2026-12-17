@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -55,7 +54,7 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 					TxHashHex: tx2.Hash().Hex(), BlockNumber: tc.lastHeight, TransactionIndex: 1, GasUsed: 22_500, CumulativeGasUsed: 43_500,
 				}})
 			}
-			require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
+			require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, t.Context(), 9, nil, records))
 			trailing := raw2
 			if tc.replayFirst {
 				trailing = raw1
@@ -166,7 +165,7 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			require.Zero(t, store.reads)
 			// Gas lookup also skips decoding transactions for unavailable heights.
 			block.Txs[99] = abevm.RawTx("invalid transaction")
-			gas, _, err := blockTotals(t.Context(), backend, block.Height)
+			gas, _, err := (blockAPI{backend: backend}).blockTotals(t.Context(), block.Height)
 			require.NoError(t, err)
 			require.Zero(t, gas)
 		})

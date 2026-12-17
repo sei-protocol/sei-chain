@@ -12,6 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // gigaAddr converts a test address to the Giga API's address type. Both are [20]byte.
@@ -64,7 +65,7 @@ func TestOpenViewReadsCommittedBlock(t *testing.T) {
 	stateView := openStateView(s)
 	defer stateView.Close()
 
-	require.Equal(t, int64(1), stateView.GetBlockHeight())
+	require.Equal(t, abevm.EvmHeight(1), stateView.GetBlockHeight())
 	require.Equal(t, uint64(7), stateView.GetNonce(gigaAddr(addr)))
 }
 
@@ -84,13 +85,13 @@ func TestOpenViewIsIsolatedFromLaterCommits(t *testing.T) {
 		commitNonce(t, s, version, addr, uint64(version)+10)
 	}
 
-	require.Equal(t, int64(1), stateView.GetBlockHeight(), "a view must not follow the store forward")
+	require.Equal(t, abevm.EvmHeight(1), stateView.GetBlockHeight(), "a view must not follow the store forward")
 	require.Equal(t, uint64(7), stateView.GetNonce(gigaAddr(addr)),
 		"a view must not observe writes committed after it was opened")
 
 	latest := openStateView(s)
 	defer latest.Close()
-	require.Equal(t, int64(4), latest.GetBlockHeight())
+	require.Equal(t, abevm.EvmHeight(4), latest.GetBlockHeight())
 	require.Equal(t, uint64(14), latest.GetNonce(gigaAddr(addr)))
 }
 

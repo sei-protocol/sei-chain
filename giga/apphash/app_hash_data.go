@@ -1,6 +1,10 @@
 package apphash
 
-import "crypto/sha256"
+import (
+	"crypto/sha256"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+)
 
 // appHashVersion is the version of the app hash schema produced by this package.
 const appHashVersion uint8 = 1
@@ -19,7 +23,7 @@ type AppHashData struct {
 
 	// The block height corresponding to this
 	// app hash.
-	blockHeight uint64
+	blockHeight abevm.EvmHeight
 
 	// The hash of the block.
 	blockHash [32]byte
@@ -63,7 +67,7 @@ func NewAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
 	chainID uint64,
 	// The block height corresponding to this app hash.
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 	// The hash of the block.
 	blockHash [32]byte,
 	// The hash of the state lattice hash.
@@ -96,7 +100,7 @@ func NewZeroAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
 	chainID uint64,
 	// The first block whose app hash is computed. Must be at least 1.
-	gigaActivationHeight uint64,
+	gigaActivationHeight abevm.EvmHeight,
 ) *AppHashData {
 	return &AppHashData{
 		version:     appHashVersion,
@@ -113,7 +117,7 @@ func NewRestoreAnchorAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
 	chainID uint64,
 	// The block height corresponding to this app hash.
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 	// The app hash of the block.
 	appHash [32]byte,
 ) *AppHashData {
@@ -142,7 +146,7 @@ func (ahd *AppHashData) ChainID() uint64 {
 }
 
 // BlockHeight returns the block height corresponding to this app hash.
-func (ahd *AppHashData) BlockHeight() uint64 {
+func (ahd *AppHashData) BlockHeight() abevm.EvmHeight {
 	return ahd.blockHeight
 }
 

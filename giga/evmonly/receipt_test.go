@@ -55,7 +55,7 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 		}},
 	}
 
-	records, err := receiptRecords(finalizeReceiptTestBlock(t, 11, result))
+	records, err := receiptRecords(finalizeReceiptTestBlock(t, BlockContext{Number: 11}, result))
 
 	require.NoError(t, err)
 	require.Len(t, records, 1)
@@ -101,8 +101,7 @@ func TestReceiptRecordsRewardThePriorityFee(t *testing.T) {
 				Txs:      []TxResult{{Hash: txHash, Sender: common.Address{2}}},
 			}
 
-			block := finalizeReceiptTestBlock(t, 1, result)
-			block.context.BaseFee = *uint256.MustFromBig(tc.baseFee)
+			block := finalizeReceiptTestBlock(t, BlockContext{Number: 1, BaseFee: *uint256.MustFromBig(tc.baseFee)}, result)
 			records, err := receiptRecords(block)
 
 			require.NoError(t, err)
@@ -120,14 +119,14 @@ func TestReceiptRecordsLeaveRewardNilWithoutAnEffectiveGasPrice(t *testing.T) {
 		Txs:      []TxResult{{Hash: txHash, Sender: common.Address{2}}},
 	}
 
-	records, err := receiptRecords(finalizeReceiptTestBlock(t, 1, result))
+	records, err := receiptRecords(finalizeReceiptTestBlock(t, BlockContext{Number: 1}, result))
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	require.Nil(t, records[0].Reward)
 }
 
 func TestReceiptRecordsRejectInvalidStatus(t *testing.T) {
-	block := finalizeReceiptTestBlock(t, 1, &BlockResult{
+	block := finalizeReceiptTestBlock(t, BlockContext{Number: 1}, &BlockResult{
 		Receipts: ethtypes.Receipts{{Status: uint64(math.MaxUint32) + 1}},
 		Txs:      []TxResult{{}},
 	})
@@ -162,7 +161,7 @@ func TestParallelReceiptRecordsMatchSerial(t *testing.T) {
 	executor := NewExecutor(Config{OCCWorkers: 4})
 	defer executor.Close()
 
-	block := finalizeReceiptTestBlock(t, 7, result)
+	block := finalizeReceiptTestBlock(t, BlockContext{Number: 7}, result)
 	serial, err := receiptRecords(block)
 	require.NoError(t, err)
 	parallel, err := executor.receiptRecordsParallel(t.Context(), block)
@@ -220,9 +219,9 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 	require.Equal(t, report{blockHeight: 1, receiptHash: want}, <-reported)
 }
 
-func finalizeReceiptTestBlock(t *testing.T, number uint64, result *BlockResult) finalizedBlock {
+func finalizeReceiptTestBlock(t *testing.T, blockCtx BlockContext, result *BlockResult) finalizedBlock {
 	t.Helper()
-	input := OrderedBlock{Context: BlockContext{Number: abevm.EvmHeight(number)}}
+	input := OrderedBlock{Context: blockCtx}
 	for i, tx := range result.Txs {
 		input.Txs = append(input.Txs, abevm.TestEvmTx(ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: uint64(i)}), tx.Sender))
 	}

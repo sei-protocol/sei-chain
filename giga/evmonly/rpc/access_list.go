@@ -54,7 +54,7 @@ func (api *callAPI) createAccessList(ctx context.Context, msg *core.Message, hei
 	if latest {
 		return api.backend.EvmCreateAccessList(ctx, msg)
 	}
-	block, err := executionBlockAt(ctx, api.backend, height)
+	block, err := (blockAPI{backend: api.backend}).executionBlockAt(ctx, height)
 	if err != nil {
 		return nil, nil, err
 	}

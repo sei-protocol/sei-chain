@@ -12,6 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/dec"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // Validator statuses, numbered as x/staking's BondStatus.
@@ -39,8 +40,8 @@ type validator struct {
 	ranked            bool
 	tokens            *big.Int
 	delegatorShares   *big.Int
-	unbondingHeight   uint64
-	unbondingTime     uint64
+	unbondingHeight   abevm.EvmHeight
+	unbondingTime     abevm.EvmTimestamp
 	minSelfDelegation *big.Int
 }
 
@@ -141,8 +142,8 @@ func (s store) validator(op common.Address) (validator, bool) {
 		ranked:            !s.Bool(at(base, validatorUnranked), validatorUnranked.offset),
 		tokens:            s.Uint256(at(base, validatorTokens)),
 		delegatorShares:   s.Uint256(at(base, validatorDelegatorShares)),
-		unbondingHeight:   s.Uint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset),
-		unbondingTime:     s.Uint64(at(base, validatorUnbondingTime), validatorUnbondingTime.offset),
+		unbondingHeight:   abevm.EvmHeight(s.Uint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset)),
+		unbondingTime:     abevm.EvmTimestamp(s.Uint64(at(base, validatorUnbondingTime), validatorUnbondingTime.offset)), //nolint:gosec // Preserve the stored nanosecond word.
 		minSelfDelegation: s.Uint256(at(base, validatorMinSelfDelegation)),
 	}, true
 }
@@ -155,8 +156,8 @@ func (s store) setValidator(op common.Address, v validator) {
 	s.SetBool(at(base, validatorUnranked), validatorUnranked.offset, !v.ranked)
 	s.SetUint256(at(base, validatorTokens), v.tokens)
 	s.SetUint256(at(base, validatorDelegatorShares), v.delegatorShares)
-	s.SetUint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset, v.unbondingHeight)
-	s.SetUint64(at(base, validatorUnbondingTime), validatorUnbondingTime.offset, v.unbondingTime)
+	s.SetUint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset, uint64(v.unbondingHeight))
+	s.SetUint64(at(base, validatorUnbondingTime), validatorUnbondingTime.offset, v.unbondingTime.UnixNano())
 	s.SetUint256(at(base, validatorMinSelfDelegation), v.minSelfDelegation)
 }
 
@@ -360,8 +361,8 @@ func (s store) removeDelegation(delegator, op common.Address) {
 
 // unbondingEntry is StakingStorage.UnbondingDelegationEntry.
 type unbondingEntry struct {
-	creationHeight uint64
-	completionTime uint64
+	creationHeight abevm.EvmHeight
+	completionTime abevm.EvmTimestamp
 	initialBalance *big.Int
 	balance        *big.Int
 }
@@ -389,8 +390,8 @@ func (s store) unbondingEntries(delegator, op common.Address) ([]unbondingEntry,
 	for i := uint64(0); i < n && !s.State.Failed(); i++ {
 		e := solstorage.Offset(data, i*unbondingEntrySlots)
 		out = append(out, unbondingEntry{
-			creationHeight: s.Uint64(at(e, unbondingEntryCreationHeight), unbondingEntryCreationHeight.offset),
-			completionTime: s.Uint64(at(e, unbondingEntryCompletionTime), unbondingEntryCompletionTime.offset),
+			creationHeight: abevm.EvmHeight(s.Uint64(at(e, unbondingEntryCreationHeight), unbondingEntryCreationHeight.offset)),
+			completionTime: abevm.EvmTimestamp(s.Uint64(at(e, unbondingEntryCompletionTime), unbondingEntryCompletionTime.offset)), //nolint:gosec // Preserve the stored nanosecond word.
 			initialBalance: s.Uint256(at(e, unbondingEntryInitialBalance)),
 			balance:        s.Uint256(at(e, unbondingEntryBalance)),
 		})
@@ -424,8 +425,8 @@ func (s store) appendUnbondingEntry(delegator, op common.Address, entry unbondin
 
 func (s store) setUnbondingEntry(e common.Hash, entry unbondingEntry) {
 	s.SetWord(at(e, unbondingEntryCreationHeight), common.Hash{})
-	s.SetUint64(at(e, unbondingEntryCreationHeight), unbondingEntryCreationHeight.offset, entry.creationHeight)
-	s.SetUint64(at(e, unbondingEntryCompletionTime), unbondingEntryCompletionTime.offset, entry.completionTime)
+	s.SetUint64(at(e, unbondingEntryCreationHeight), unbondingEntryCreationHeight.offset, uint64(entry.creationHeight))
+	s.SetUint64(at(e, unbondingEntryCompletionTime), unbondingEntryCompletionTime.offset, entry.completionTime.UnixNano())
 	s.SetUint256(at(e, unbondingEntryInitialBalance), entry.initialBalance)
 	s.SetUint256(at(e, unbondingEntryBalance), entry.balance)
 }
@@ -461,15 +462,15 @@ func (s store) setReceivingRedelegations(dst, delegator common.Address, n *big.I
 // queue is one of StakingStorage's first-in first-out queues: the entries at
 // indexes [head, tail) of a mapping, each width slots and each beginning with
 // its completion time, which never decreases along the queue.
-type queue struct {
+type queue[T uint64 | abevm.EvmTimestamp] struct {
 	s       store
 	bounds  common.Hash
 	entries common.Hash
 	width   uint64
 }
 
-func (s store) unbondingQueue() queue {
-	return queue{s, solstorage.Slot(slotUnbondingQueueBounds), solstorage.Slot(slotUnbondingQueue), unbondingQueueEntrySlots}
+func (s store) unbondingQueue() queue[abevm.EvmTimestamp] {
+	return queue[abevm.EvmTimestamp]{s, solstorage.Slot(slotUnbondingQueueBounds), solstorage.Slot(slotUnbondingQueue), unbondingQueueEntrySlots}
 }
 
 // unbondingQueueEntry returns the delegator and validator unbonding queue entry
@@ -479,18 +480,18 @@ func unbondingQueueEntry(s store, e common.Hash) (delegator, op common.Address) 
 		s.AddressAt(at(e, unbondingQueueValidator), unbondingQueueValidator.offset)
 }
 
-func (s store) redelegationQueue() queue {
-	return queue{s, solstorage.Slot(slotRedelegationQueueBounds), solstorage.Slot(slotRedelegationQueue), redelegationQueueEntrySlots}
+func (s store) redelegationQueue() queue[abevm.EvmTimestamp] {
+	return queue[abevm.EvmTimestamp]{s, solstorage.Slot(slotRedelegationQueueBounds), solstorage.Slot(slotRedelegationQueue), redelegationQueueEntrySlots}
 }
 
-func (s store) validatorQueue() queue {
-	return queue{s, solstorage.Slot(slotValidatorQueueBounds), solstorage.Slot(slotValidatorQueue), validatorQueueEntrySlots}
+func (s store) validatorQueue() queue[abevm.EvmTimestamp] {
+	return queue[abevm.EvmTimestamp]{s, solstorage.Slot(slotValidatorQueueBounds), solstorage.Slot(slotValidatorQueue), validatorQueueEntrySlots}
 }
 
 // stagedQueue is the staged operations, each completing at the end of its
 // epoch.
-func (s store) stagedQueue() queue {
-	return queue{s, solstorage.Slot(slotStagedQueueBounds), solstorage.Slot(slotStagedQueue), stagedQueueEntrySlots}
+func (s store) stagedQueue() queue[uint64] {
+	return queue[uint64]{s, solstorage.Slot(slotStagedQueueBounds), solstorage.Slot(slotStagedQueue), stagedQueueEntrySlots}
 }
 
 // stagedOperation is StakingStorage.StagedOperation.
@@ -566,34 +567,34 @@ func (s store) setStagedInbound(op common.Address, n uint64) {
 	s.SetUint64(solstorage.MapAddress(solstorage.Slot(slotStagedInbound), op), 0, n)
 }
 
-func (q queue) head() uint64 {
+func (q queue[T]) head() uint64 {
 	return q.s.Uint64(at(q.bounds, queueHead), queueHead.offset)
 }
 
-func (q queue) tail() uint64 {
+func (q queue[T]) tail() uint64 {
 	return q.s.Uint64(at(q.bounds, queueTail), queueTail.offset)
 }
 
 // check fails when the queue's head is past its tail.
-func (q queue) check() error {
+func (q queue[T]) check() error {
 	if head, tail := q.head(), q.tail(); head > tail {
 		return fmt.Errorf("%w: head %d, tail %d", errQueueCorrupt, head, tail)
 	}
 	return nil
 }
 
-func (q queue) entry(i uint64) common.Hash {
+func (q queue[T]) entry(i uint64) common.Hash {
 	return solstorage.MapUint64(q.entries, i)
 }
 
 // due returns the head entry's base slot if it completes at or before now.
-func (q queue) due(now uint64) (common.Hash, bool) {
+func (q queue[T]) due(now T) (common.Hash, bool) {
 	head := q.head()
 	if head >= q.tail() {
 		return common.Hash{}, false
 	}
 	e := q.entry(head)
-	if q.s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset) > now {
+	if q.s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset) > uint64(now) { //nolint:gosec // Queue keys are encoded as uint64.
 		return common.Hash{}, false
 	}
 	return e, true
@@ -601,29 +602,29 @@ func (q queue) due(now uint64) (common.Hash, bool) {
 
 // clamp returns t, or the last entry's completion time when that is later, so
 // an entry pushed at the result keeps the queue in completion order.
-func (q queue) clamp(t uint64) uint64 {
+func (q queue[T]) clamp(t T) T {
 	head, tail := q.head(), q.tail()
 	if tail <= head {
 		return t
 	}
-	return max(t, q.s.Uint64(at(q.entry(tail-1), queueCompletionTime), queueCompletionTime.offset))
+	return T(max(uint64(t), q.s.Uint64(at(q.entry(tail-1), queueCompletionTime), queueCompletionTime.offset))) //nolint:gosec // Compare encoded keys in storage order.
 }
 
 // push appends an entry completing at t, which clamp must have returned, and
 // returns its base slot for the caller to write the rest of.
-func (q queue) push(t uint64) (common.Hash, error) {
+func (q queue[T]) push(t T) (common.Hash, error) {
 	tail := q.tail()
 	if tail == math.MaxUint64 {
 		return common.Hash{}, errQueueExhausted
 	}
 	e := q.entry(tail)
-	q.s.SetUint64(at(e, queueCompletionTime), queueCompletionTime.offset, t)
+	q.s.SetUint64(at(e, queueCompletionTime), queueCompletionTime.offset, uint64(t)) //nolint:gosec // Queue keys are encoded as uint64.
 	q.s.SetUint64(at(q.bounds, queueTail), queueTail.offset, tail+1)
 	return e, nil
 }
 
 // pop zeroes the head entry and moves the head past it.
-func (q queue) pop() {
+func (q queue[T]) pop() {
 	head := q.head()
 	e := q.entry(head)
 	for i := uint64(0); i < q.width; i++ {

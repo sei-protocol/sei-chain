@@ -7,13 +7,14 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/sei-db/seiwal"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // The EVM chain ID of every test record.
 const testChainID uint64 = 7
 
 // testRecord returns a record for blockHeight whose hashes are derived from it.
-func testRecord(blockHeight uint64) *apphash.AppHashData {
+func testRecord(blockHeight abevm.EvmHeight) *apphash.AppHashData {
 	var hash [32]byte
 	hash[0] = byte(blockHeight)
 	hash[1] = byte(blockHeight >> 8)
@@ -24,7 +25,7 @@ func testRecord(blockHeight uint64) *apphash.AppHashData {
 func testRecords(first uint64, last uint64) []*apphash.AppHashData {
 	records := make([]*apphash.AppHashData, 0, last-first+1)
 	for height := first; height <= last; height++ {
-		records = append(records, testRecord(height))
+		records = append(records, testRecord(abevm.EvmHeight(height)))
 	}
 	return records
 }
@@ -42,7 +43,7 @@ func openTestVault(t *testing.T, dir string) *StandardHashVault {
 
 // openTestVaultAt opens a vault in dir with giga activation height gigaActivationHeight that is closed when the test
 // ends.
-func openTestVaultAt(t *testing.T, dir string, gigaActivationHeight uint64) *StandardHashVault {
+func openTestVaultAt(t *testing.T, dir string, gigaActivationHeight abevm.EvmHeight) *StandardHashVault {
 	t.Helper()
 	v, err := NewStandardHashVault(*testConfig(dir), testChainID, gigaActivationHeight)
 	require.NoError(t, err)
@@ -51,7 +52,7 @@ func openTestVaultAt(t *testing.T, dir string, gigaActivationHeight uint64) *Sta
 }
 
 // readAll returns every record from start through end.
-func readAll(t *testing.T, v HashVault, start uint64, end uint64) []*apphash.AppHashData {
+func readAll(t *testing.T, v HashVault, start abevm.EvmHeight, end abevm.EvmHeight) []*apphash.AppHashData {
 	t.Helper()
 	it, err := v.Iterator(start, end)
 	require.NoError(t, err)
@@ -85,7 +86,7 @@ func requireSameRecords(t *testing.T, expected []*apphash.AppHashData, actual []
 }
 
 // requireZeroHashRecord fails unless record is the record of the block before gigaActivationHeight.
-func requireZeroHashRecord(t *testing.T, record *apphash.AppHashData, gigaActivationHeight uint64) {
+func requireZeroHashRecord(t *testing.T, record *apphash.AppHashData, gigaActivationHeight abevm.EvmHeight) {
 	t.Helper()
 	require.Equal(t, testChainID, record.ChainID())
 	require.Equal(t, gigaActivationHeight-1, record.BlockHeight())
@@ -96,8 +97,8 @@ func TestEmptyVault(t *testing.T) {
 	v := openTestVault(t, t.TempDir())
 	lowest, highest, err := v.Bounds()
 	require.NoError(t, err)
-	require.Equal(t, uint64(0), lowest)
-	require.Equal(t, uint64(0), highest)
+	require.Equal(t, abevm.EvmHeight(0), lowest)
+	require.Equal(t, abevm.EvmHeight(0), highest)
 	_, err = v.Iterator(1, 1)
 	require.Error(t, err)
 }
@@ -107,8 +108,8 @@ func TestEmptyVaultKnowsBlockBeforeGigaActivation(t *testing.T) {
 	v := openTestVaultAt(t, dir, 5)
 	lowest, highest, err := v.Bounds()
 	require.NoError(t, err)
-	require.Equal(t, uint64(4), lowest)
-	require.Equal(t, uint64(4), highest)
+	require.Equal(t, abevm.EvmHeight(4), lowest)
+	require.Equal(t, abevm.EvmHeight(4), highest)
 	head, err := v.GetLatestBlock()
 	require.NoError(t, err)
 	require.Equal(t, uint64(4), head)
@@ -124,8 +125,8 @@ func TestEmptyVaultKnowsBlockBeforeGigaActivation(t *testing.T) {
 	require.NoError(t, v.Close())
 	lowest, highest, err = GetBounds(*testConfig(dir), 5)
 	require.NoError(t, err)
-	require.Equal(t, uint64(4), lowest)
-	require.Equal(t, uint64(4), highest)
+	require.Equal(t, abevm.EvmHeight(4), lowest)
+	require.Equal(t, abevm.EvmHeight(4), highest)
 }
 
 func TestBoundsStartBeforeGigaActivation(t *testing.T) {
@@ -134,8 +135,8 @@ func TestBoundsStartBeforeGigaActivation(t *testing.T) {
 
 	lowest, highest, err := v.Bounds()
 	require.NoError(t, err)
-	require.Equal(t, uint64(4), lowest)
-	require.Equal(t, uint64(9), highest)
+	require.Equal(t, abevm.EvmHeight(4), lowest)
+	require.Equal(t, abevm.EvmHeight(9), highest)
 
 	records := readAll(t, v, 4, 9)
 	require.Len(t, records, 6)
@@ -162,8 +163,8 @@ func TestAppendAndIterate(t *testing.T) {
 
 	lowest, highest, err := v.Bounds()
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), lowest)
-	require.Equal(t, uint64(12), highest)
+	require.Equal(t, abevm.EvmHeight(5), lowest)
+	require.Equal(t, abevm.EvmHeight(12), highest)
 
 	requireSameRecords(t, testRecords(5, 12), readAll(t, v, 5, 12))
 	requireSameRecords(t, testRecords(7, 10), readAll(t, v, 7, 10))
@@ -216,7 +217,7 @@ func TestIteratorUnaffectedByLaterAppends(t *testing.T) {
 	defer func() { require.NoError(t, it.Close()) }()
 	require.NoError(t, v.Append(testRecords(6, 10)))
 
-	var heights []uint64
+	var heights []abevm.EvmHeight
 	for {
 		ok, err := it.Next()
 		require.NoError(t, err)
@@ -225,7 +226,7 @@ func TestIteratorUnaffectedByLaterAppends(t *testing.T) {
 		}
 		heights = append(heights, it.Entry().BlockHeight())
 	}
-	require.Equal(t, []uint64{1, 2, 3, 4, 5}, heights)
+	require.Equal(t, []abevm.EvmHeight{1, 2, 3, 4, 5}, heights)
 }
 
 func TestPruneKeepsRecordsAtAndAboveHeight(t *testing.T) {
@@ -235,8 +236,8 @@ func TestPruneKeepsRecordsAtAndAboveHeight(t *testing.T) {
 
 	lowest, highest, err := v.Bounds()
 	require.NoError(t, err)
-	require.LessOrEqual(t, lowest, uint64(6))
-	require.Equal(t, uint64(10), highest)
+	require.LessOrEqual(t, lowest, abevm.EvmHeight(6))
+	require.Equal(t, abevm.EvmHeight(10), highest)
 	requireSameRecords(t, testRecords(6, 10), readAll(t, v, 6, 10))
 }
 
@@ -260,7 +261,7 @@ func TestIteratorFromPrunedBlockFails(t *testing.T) {
 	// Bounds() is handled after the prune, so it observes the records removed.
 	lowest, _, err := v.Bounds()
 	require.NoError(t, err)
-	require.Equal(t, uint64(6), lowest)
+	require.Equal(t, abevm.EvmHeight(6), lowest)
 
 	_, err = v.Iterator(3, 10)
 	require.Error(t, err)
@@ -272,12 +273,12 @@ func TestPruningPastGigaActivationForgetsBlockBeforeIt(t *testing.T) {
 	require.NoError(t, v.Append(testRecords(1, 10)))
 	lowest, _, err := v.Bounds()
 	require.NoError(t, err)
-	require.Equal(t, uint64(0), lowest)
+	require.Equal(t, abevm.EvmHeight(0), lowest)
 
 	require.NoError(t, v.PruneHistory(2))
 	lowest, _, err = v.Bounds()
 	require.NoError(t, err)
-	require.Equal(t, uint64(2), lowest)
+	require.Equal(t, abevm.EvmHeight(2), lowest)
 	_, err = v.Iterator(0, 10)
 	require.Error(t, err)
 	_, err = v.Iterator(0, 0)
@@ -291,8 +292,8 @@ func TestPruneAboveHeadKeepsNewestRecord(t *testing.T) {
 
 	lowest, highest, err := v.Bounds()
 	require.NoError(t, err)
-	require.Equal(t, uint64(10), lowest)
-	require.Equal(t, uint64(10), highest)
+	require.Equal(t, abevm.EvmHeight(10), lowest)
+	require.Equal(t, abevm.EvmHeight(10), highest)
 	requireSameRecords(t, testRecords(10, 10), readAll(t, v, 10, 10))
 }
 
@@ -357,7 +358,7 @@ func TestRecordCodecRejectsMalformedData(t *testing.T) {
 }
 
 // testRestoreAnchor returns a restore anchor for blockHeight whose app hash is derived from it.
-func testRestoreAnchor(blockHeight uint64) *apphash.AppHashData {
+func testRestoreAnchor(blockHeight abevm.EvmHeight) *apphash.AppHashData {
 	return apphash.NewRestoreAnchorAppHashData(testChainID, blockHeight, [32]byte{0xa5, byte(blockHeight)})
 }
 
@@ -406,8 +407,8 @@ func TestRestoreAnchorStartsAnEmptyVault(t *testing.T) {
 	reopened := openTestVault(t, dir)
 	lowest, highest, err := reopened.Bounds()
 	require.NoError(t, err)
-	require.Equal(t, uint64(10), lowest)
-	require.Equal(t, uint64(12), highest)
+	require.Equal(t, abevm.EvmHeight(10), lowest)
+	require.Equal(t, abevm.EvmHeight(12), highest)
 	records := readAll(t, reopened, 10, 12)
 	require.Len(t, records, 3)
 	requireRestoreAnchor(t, anchor, records[0])
@@ -453,7 +454,7 @@ func TestAppendRejectsRestoreAnchorLaterInABatch(t *testing.T) {
 	require.Error(t, v.Append([]*apphash.AppHashData{testRecord(4), testRestoreAnchor(5)}))
 	_, highest, err := v.Bounds()
 	require.NoError(t, err)
-	require.Equal(t, uint64(0), highest, "nothing of the refused batch is stored")
+	require.Equal(t, abevm.EvmHeight(0), highest, "nothing of the refused batch is stored")
 }
 
 func TestConfigRequiresPath(t *testing.T) {
@@ -481,8 +482,8 @@ func TestGetBoundsMatchesBounds(t *testing.T) {
 
 	lowest, highest, err := GetBounds(*testConfig(dir), 1)
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), lowest)
-	require.Equal(t, uint64(7), highest)
+	require.Equal(t, abevm.EvmHeight(3), lowest)
+	require.Equal(t, abevm.EvmHeight(7), highest)
 }
 
 func TestGetBoundsFailsWhileVaultIsOpen(t *testing.T) {

@@ -131,7 +131,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	timer.SetPhase("archive")
 	// An empty archive starts at the block the node executes next: the one after target, or on a fresh chain
 	// the giga activation height.
-	archiveStore, archiveReader, err := openArchive(ctx, cfg, max(target+1, cfg.AppHashBuilderConfig.GigaActivationHeight))
+	archiveStore, archiveReader, err := openArchive(ctx, cfg, max(target+1, uint64(cfg.AppHashBuilderConfig.GigaActivationHeight)))
 	if err != nil {
 		return nil, fmt.Errorf("open archive: %w", err)
 	}
@@ -222,7 +222,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	if err := connectLiveStateDBToAppHashBuilder(ctx, stateDB, appHashBuilder, height); err != nil {
 		return nil, fmt.Errorf("connect the live state DB to the app hash builder: %w", err)
 	}
-	if err := appHashBuilder.SetupComplete(ctx, height); err != nil {
+	if err := appHashBuilder.SetupComplete(ctx, abevm.EvmHeight(height)); err != nil {
 		return nil, fmt.Errorf("complete the app hash builder setup at block %d: %w", height, err)
 	}
 
@@ -332,7 +332,7 @@ func connectLiveStateDBToAppHashBuilder(
 		height := uint64(hash.BlockNumber) //nolint:gosec // block heights are never negative
 		stateHash := hash.Global.Checksum()
 		componentHashes := hashlog.FlatKVComponentHashes(hash)
-		if err := appHashBuilder.ReportStateHash(ctx, height, stateHash, componentHashes); err != nil {
+		if err := appHashBuilder.ReportStateHash(ctx, abevm.EvmHeight(height), stateHash, componentHashes); err != nil {
 			return fmt.Errorf("report the state hash of block %d: %w", height, err)
 		}
 		return nil

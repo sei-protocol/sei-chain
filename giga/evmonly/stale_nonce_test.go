@@ -108,7 +108,7 @@ func TestReceiptRecordsOmitRejectedAttempts(t *testing.T) {
 	for i := range result.Txs {
 		result.Receipts = append(result.Receipts, &ethtypes.Receipt{TransactionIndex: uint(i)})
 	}
-	records, err := receiptRecords(finalizeReceiptTestBlock(t, 1, result))
+	records, err := receiptRecords(finalizeReceiptTestBlock(t, BlockContext{Number: 1}, result))
 	require.NoError(t, err)
 	require.Len(t, records, 2)
 	for i, record := range records {

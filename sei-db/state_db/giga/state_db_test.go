@@ -17,6 +17,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/statewal"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // The module the test changesets are written under. Any non-EVM module routes to misc storage, where a
@@ -52,7 +53,7 @@ func (w *fakeStateWAL) Write(blockNumber uint64, mutations []mutation.Mutation) 
 func newDiscardingBUDHasher(t *testing.T) bud.BUDHasher {
 	t.Helper()
 	hasher, err := bud.NewStandardBUDHasher(t.Context(), bud.DefaultBUDHasherConfig(),
-		func(context.Context, uint64, [32]byte) error { return nil })
+		func(context.Context, abevm.EvmHeight, [32]byte) error { return nil })
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, hasher.Close()) })
 	return hasher
@@ -194,7 +195,7 @@ func TestOpenViewServesTheBlockCommittedToTheLiveStateDB(t *testing.T) {
 	view := stateDB.OpenView()
 	defer view.Close()
 
-	require.Equal(t, int64(1), view.GetBlockHeight(), "the view must be of the block that was committed")
+	require.Equal(t, abevm.EvmHeight(1), view.GetBlockHeight(), "the view must be of the block that was committed")
 	value, found := view.Get(testModule, []byte("key"))
 	require.True(t, found)
 	require.Equal(t, []byte("value"), value)

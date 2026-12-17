@@ -9,11 +9,10 @@ import (
 	"testing"
 	"time"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	autobahn "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/stretchr/testify/require"
 )
@@ -97,7 +96,7 @@ func TestEveryStoreAdvancesTogether(t *testing.T) {
 
 	view := manager.StateDB().OpenView()
 	defer view.Close()
-	require.Equal(t, highest, view.GetBlockHeight(),
+	require.Equal(t, abevm.EvmHeight(highest), view.GetBlockHeight(),
 		"the state DB should be committed to the same height as the block store")
 
 	require.NotNil(t, manager.ReceiptDB(), "receipts were enabled, so the receipt store should be open")
@@ -125,7 +124,7 @@ func TestBlocksLargerThanALedgerBlockAreStoredAndReopened(t *testing.T) {
 
 	view := manager.StateDB().OpenView()
 	defer view.Close()
-	require.Equal(t, highest, view.GetBlockHeight())
+	require.Equal(t, abevm.EvmHeight(highest), view.GetBlockHeight())
 
 	stored, err := manager.BlockStore().ReadBlock(autobahn.RoadHeight(highest)) //nolint:gosec // test heights are small
 	require.NoError(t, err)
@@ -171,7 +170,7 @@ func assertSuperblockAlignment(t *testing.T, config *GigasimConfig, highest int6
 
 	view := manager.StateDB().OpenView()
 	defer view.Close()
-	require.Equal(t, highest, view.GetBlockHeight(),
+	require.Equal(t, abevm.EvmHeight(highest), view.GetBlockHeight(),
 		"the state DB should commit once per superblock")
 	require.Equal(t, abevm.EvmHeight(highest), manager.ReceiptDB().LatestVersion(), //nolint:gosec // test heights are positive
 		"the receipt store should commit once per superblock")
@@ -228,7 +227,7 @@ func TestNativeTransfersRunThroughTheWholeStack(t *testing.T) {
 
 	view := manager.StateDB().OpenView()
 	defer view.Close()
-	require.Equal(t, highest, view.GetBlockHeight())
+	require.Equal(t, abevm.EvmHeight(highest), view.GetBlockHeight())
 	blockStoreHead, err := manager.BlockStore().GetLatestBlock()
 	require.NoError(t, err)
 	require.Equal(t, uint64(highest), blockStoreHead) //nolint:gosec // test heights are small
@@ -313,7 +312,7 @@ func TestAnInterruptedRunLeavesTheStoresConsistent(t *testing.T) {
 
 	view := manager.StateDB().OpenView()
 	defer view.Close()
-	require.Equal(t, highest, view.GetBlockHeight(),
+	require.Equal(t, abevm.EvmHeight(highest), view.GetBlockHeight(),
 		"the state DB should have drained up onto the ledger's height")
 }
 

@@ -140,7 +140,7 @@ func (e *Executor) applyCall(ctx context.Context, evmCtx vm.BlockContext, chainC
 func estimateHeader(blockCtx BlockContext, hashes *blockHashes, overrides abevm.CallOverrides) *ethtypes.Header {
 	header := buildEstimateHeader(blockCtx)
 	if blockCtx.Number > 0 {
-		header.ParentHash = hashes.get(uint64(blockCtx.Number) - 1)
+		header.ParentHash = hashes.get(blockCtx.Number - 1)
 	}
 	if block, ok := overrides.Block.Get(); ok {
 		return block.MakeHeader(header)
@@ -179,7 +179,7 @@ func buildEstimateHeader(ctx BlockContext) *ethtypes.Header {
 		Coinbase:   ctx.Coinbase,
 		Number:     new(big.Int).SetUint64(uint64(ctx.Number)),
 		GasLimit:   ctx.GasLimit,
-		Time:       ctx.Unix(),
+		Time:       ctx.Timestamp.Unix(),
 		Difficulty: new(big.Int),
 		MixDigest:  ctx.PrevRandao,
 		BaseFee:    ctx.BaseFee.ToBig(),
@@ -201,7 +201,7 @@ func (c estimateChainContext) GetHeader(_ common.Hash, number uint64) *ethtypes.
 	if number == 0 {
 		return nil
 	}
-	parent := c.hashes.get(number - 1)
+	parent := c.hashes.get(abevm.EvmHeight(number) - 1)
 	if parent == (common.Hash{}) {
 		return nil
 	}

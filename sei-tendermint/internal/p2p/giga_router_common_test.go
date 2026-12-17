@@ -11,10 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
@@ -75,12 +73,12 @@ type manualAppHashBuilder struct {
 }
 
 type manualAppHashBuilderState struct {
-	appHashes map[uint64]*apphash.AppHashData
+	appHashes map[abevm.EvmHeight]*apphash.AppHashData
 }
 
 func newManualAppHashBuilder() *manualAppHashBuilder {
 	return &manualAppHashBuilder{state: utils.NewWatch(&manualAppHashBuilderState{
-		appHashes: map[uint64]*apphash.AppHashData{},
+		appHashes: map[abevm.EvmHeight]*apphash.AppHashData{},
 	})}
 }
 
@@ -90,7 +88,7 @@ func newPublishingAppHashBuilder() *manualAppHashBuilder {
 	return builder
 }
 
-func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight uint64, blockHash [32]byte) error {
+func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight abevm.EvmHeight, blockHash [32]byte) error {
 	if b.publishOnReport {
 		b.add(apphash.NewAppHashData(
 			0, blockHeight, blockHash, [32]byte{}, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{}))
@@ -98,7 +96,7 @@ func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight ui
 	return nil
 }
 
-func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight uint64) (*apphash.AppHashData, error) {
+func (b *manualAppHashBuilder) GetAppHash(ctx context.Context, blockHeight abevm.EvmHeight) (*apphash.AppHashData, error) {
 	var appHash *apphash.AppHashData
 	for state, ctrl := range b.state.Lock() {
 		if err := ctrl.WaitUntil(ctx, func() bool { return state.appHashes[blockHeight] != nil }); err != nil {
@@ -121,7 +119,7 @@ func testAppHashData(height atypes.RoadHeight) *apphash.AppHashData {
 	var blockHash [32]byte
 	blockHash[0] = byte(height)
 	sum := [32]byte{byte(height)}
-	return apphash.NewAppHashData(0, uint64(height), blockHash, sum, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{})
+	return apphash.NewAppHashData(0, abevm.EvmHeight(height), blockHash, sum, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{})
 }
 
 // newAppHashTestRouter returns a single-validator router over an in-memory
@@ -301,22 +299,6 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 	require.Equal(t, blocks2[0].Header().Hash(), got.Header().Hash())
 }
 
-type emptyExecutedBlocksApp struct {
-	abevm.Application
-	head utils.AtomicSend[abevm.EvmHeight]
-}
-
-func (a *emptyExecutedBlocksApp) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
-	return a.head.Subscribe()
-}
-
-func (a *emptyExecutedBlocksApp) EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error) {
-	if height > a.head.Load() {
-		return utils.None[[]common.Hash](), nil
-	}
-	return utils.Some([]common.Hash{}), nil
-}
-
 // A node's highest finalized block is the last road block it holds a CommitQC for, whether or not it
 // holds that block's lane blocks yet.
 func TestGigaRouterCommon_HighestFinalizedBlockFollowsCommitQCs(t *testing.T) {
@@ -333,75 +315,6 @@ func TestGigaRouterCommon_HighestFinalizedBlockFollowsCommitQCs(t *testing.T) {
 	require.NoError(t, state.PushPartialBlock(t.Context(), second, nil))
 
 	require.Equal(t, abevm.EvmHeight(second.Height()), router.HighestFinalizedBlock())
-}
-
-func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
-	for _, cancelWhileWaiting := range []bool{false, true} {
-		t.Run(fmt.Sprint(cancelWhileWaiting), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				rng := utils.TestRng()
-				committee, keys := atypes.GenCommittee(rng, 3)
-				state, registry := testDataState(t, committee)
-				ep := registry.MustEpoch(0)
-				partial, blocks := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
-				height := int64(partial.Height())
-				app := &emptyExecutedBlocksApp{head: utils.NewAtomicSend(abevm.EvmHeight(height - 1))}
-				if cancelWhileWaiting {
-					app.head.Store(abevm.EvmHeight(height))
-				}
-				router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
-					App: abevm.NewProxy(app),
-				}}
-				require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
-					waitCtx, cancel := context.WithCancel(ctx)
-					defer cancel()
-					var finished bool
-					call := s.Spawn1(func() (*atypes.RoadBlock, error) {
-						defer func() { finished = true }()
-						err := router.WaitForEvmHeight(waitCtx, abevm.EvmHeight(height))
-						if cancelWhileWaiting && errors.Is(err, context.Canceled) {
-							return nil, nil
-						}
-						if err != nil {
-							return nil, err
-						}
-						block, err := state.RoadBlock(waitCtx, partial.Height())
-						if cancelWhileWaiting && errors.Is(err, context.Canceled) {
-							return nil, nil
-						}
-						return block, err
-					})
-					synctest.Wait()
-					if finished {
-						return fmt.Errorf("block wait finished before block data and receipts became available")
-					}
-					if cancelWhileWaiting {
-						cancel()
-						block, err := call.Join(ctx)
-						if err != nil {
-							return err
-						}
-						return utils.TestDiff((*atypes.RoadBlock)(nil), block)
-					}
-					if err := state.PushPartialBlock(ctx, partial, data.TestBlockMap(blocks)); err != nil {
-						return err
-					}
-					synctest.Wait()
-					if finished {
-						return fmt.Errorf("block wait finished before receipt publication")
-					}
-					app.head.Store(abevm.EvmHeight(height))
-					block, err := call.Join(ctx)
-					if err != nil {
-						return err
-					}
-					return utils.TestDiff(partial.Header().Hash(), block.Header().Hash())
-				}))
-				err := router.WaitForEvmHeight(t.Context(), 0)
-				require.ErrorIs(t, err, abevm.ErrPruned)
-			})
-		})
-	}
 }
 
 func testDataState(t *testing.T, committee *atypes.Committee) (*data.State, *epoch.TestRegistry) {

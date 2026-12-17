@@ -84,7 +84,7 @@ func (e *Executor) Run(ctx context.Context) error {
 				}
 				header := block.Header()
 				// Reported here, in road order: the builder requires each height to follow the last.
-				if err := e.cfg.AppHashBuilder.ReportBlockHash(ctx, uint64(header.Height()), [32]byte(header.Hash())); err != nil {
+				if err := e.cfg.AppHashBuilder.ReportBlockHash(ctx, abevm.EvmHeight(header.Height()), [32]byte(header.Hash())); err != nil {
 					return fmt.Errorf("AppHashBuilder.ReportBlockHash(%v): %w", header.Height(), err)
 				}
 				result := s.Spawn1(func() (atypes.ExecutedBlock, error) {

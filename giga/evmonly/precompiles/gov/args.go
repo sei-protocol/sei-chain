@@ -9,6 +9,7 @@ import (
 
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var (
@@ -94,10 +95,20 @@ func paramChangesArg(arg interface{}) []chainparams.Change {
 	return changes
 }
 
+type upgradePlanTuple struct {
+	Name   string
+	Height uint64
+	Info   string
+}
+
+func (p upgradePlanTuple) plan() upgrade.Plan {
+	return upgrade.Plan{Name: p.Name, Height: abevm.EvmHeight(p.Height), Info: p.Info}
+}
+
 func upgradePlanArg(arg interface{}) upgrade.Plan {
-	var plan upgrade.Plan
+	var plan upgradePlanTuple
 	abi.ConvertType(arg, &plan)
-	return plan
+	return plan.plan()
 }
 
 func weightedOptionsArg(arg interface{}) []WeightedVoteOption {

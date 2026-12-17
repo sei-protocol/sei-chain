@@ -15,6 +15,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -44,19 +45,20 @@ type Source struct {
 // Fixture captures count blocks from start into a fixture named name. It
 // refuses a block holding a Cosmos transaction, which can change EVM state the
 // fixture cannot replay, and a block that calls a custom precompile.
-func Fixture(ctx context.Context, src Source, name string, start, count uint64) (*parity.Fixture, error) {
+func Fixture(ctx context.Context, src Source, name string, start abevm.EvmHeight, count uint64) (*parity.Fixture, error) {
 	var chainID hexutil.Uint64
 	if err := result(ctx, src.EVM, &chainID, "eth_chainId"); err != nil {
 		return nil, err
 	}
+	end := start + abevm.EvmHeight(count)
 	fixture := &parity.Fixture{
 		Name:     name,
-		Source:   fmt.Sprintf("chain %d blocks %d-%d", chainID, start, start+count-1),
+		Source:   fmt.Sprintf("chain %d blocks %d-%d", chainID, start, end-1),
 		ChainID:  chainID,
 		Prestate: map[common.Address]parity.Account{},
 	}
-	for number := start; number < start+count; number++ {
-		block, err := captureBlock(ctx, src, hexutil.Uint64(number))
+	for number := start; number < end; number++ {
+		block, err := captureBlock(ctx, src, number)
 		if err != nil {
 			return nil, fmt.Errorf("block %d: %w", number, err)
 		}
@@ -102,9 +104,9 @@ type reportedBlock struct {
 }
 
 // captureBlock returns the block at number as v2 reports and executed it.
-func captureBlock(ctx context.Context, src Source, number hexutil.Uint64) (parity.Block, error) {
+func captureBlock(ctx context.Context, src Source, number abevm.EvmHeight) (parity.Block, error) {
 	var reported reportedBlock
-	if err := result(ctx, src.EVM, &reported, "eth_getBlockByNumber", number, true); err != nil {
+	if err := result(ctx, src.EVM, &reported, "eth_getBlockByNumber", hexutil.Uint64(number), true); err != nil {
 		return parity.Block{}, err
 	}
 	txs := make([]hexutil.Bytes, len(reported.Transactions))
@@ -124,7 +126,7 @@ func captureBlock(ctx context.Context, src Source, number hexutil.Uint64) (parit
 	}
 	prevRandao := evmtypes.PrevRandao(consensus.Time)
 	if err := checkReportedPrevRandao(reported.MixHash, prevRandao); err != nil {
-		return parity.Block{}, fmt.Errorf("block %d: %w", uint64(number), err)
+		return parity.Block{}, fmt.Errorf("block %d: %w", number, err)
 	}
 	header := reported.Header
 	header.Time = consensus.Time

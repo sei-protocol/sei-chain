@@ -116,7 +116,7 @@ func BuildDataState(
 // each one, so it never runs ahead of execution.
 func (r *GigaRouterCommon) runPushAppHashes(ctx context.Context) error {
 	for n := r.data.NextAppProposal(); ; n++ {
-		entry, err := r.cfg.AppHashBuilder.GetAppHash(ctx, uint64(n))
+		entry, err := r.cfg.AppHashBuilder.GetAppHash(ctx, abevm.EvmHeight(n))
 		if err != nil {
 			return fmt.Errorf("AppHashBuilder.GetAppHash(%v): %w", n, err)
 		}

@@ -25,13 +25,13 @@ func TestEvmPendingNonceFollowsMempool(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
 
 	t.Run("fullnode", func(t *testing.T) {
-		env := newAutobahnFullnodeEnv(t)
+		env := newAutobahnFullnodeBackend(t)
 		_, err := env.EvmPendingNonce(t.Context(), address)
 		require.ErrorIs(t, err, abevm.ErrPendingNonceUnavailable)
 	})
 
 	t.Run("validator", func(t *testing.T) {
-		env := newAutobahnBroadcastEnv(t)
+		env := newAutobahnBroadcastBackend(t)
 		got, err := env.EvmPendingNonce(t.Context(), address)
 		require.NoError(t, err)
 		require.Equal(t, uint64(7), got)

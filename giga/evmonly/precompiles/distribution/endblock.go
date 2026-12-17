@@ -90,7 +90,7 @@ func (s store) settle(block precompiles.BlockContext) ([]error, error) {
 	// epoch's tips.
 	tips := s.State.GetBalance(precompiles.FeeCollector)
 	var failures []error
-	minted, err := s.mint(block.UnixNano.UnixNano())
+	minted, err := s.mint(block.Timestamp)
 	if err != nil {
 		// A release schedule that does not add up holds up only the mint. The
 		// failed mint records nothing, so once the schedule is repaired the next

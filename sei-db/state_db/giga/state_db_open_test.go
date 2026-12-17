@@ -3,8 +3,6 @@ package giga
 import (
 	"testing"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -15,6 +13,7 @@ import (
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/ss/undolog"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/statewal"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // commitNonceBlocks commits blocks from through through to db, each setting a new account's nonce.
@@ -66,10 +65,10 @@ type emptyStateView struct {
 	gigatypes.StateView
 
 	// The block height the view reports.
-	height int64
+	height abevm.EvmHeight
 }
 
-func (v emptyStateView) GetBlockHeight() int64 { return v.height }
+func (v emptyStateView) GetBlockHeight() abevm.EvmHeight { return v.height }
 
 func (v emptyStateView) BatchGetRaw([][]byte) map[string][]byte { return map[string][]byte{} }
 
@@ -79,8 +78,7 @@ func (v emptyStateView) Close() {}
 // block.
 func writeWALOnly(t *testing.T, db *StateDB, block uint64, addr common.Address, nonce uint64) {
 	t.Helper()
-	//nolint:gosec // small test heights
-	prior := emptyStateView{height: int64(block) - 1}
+	prior := emptyStateView{height: abevm.EvmHeight(block - 1)}
 	mutations, err := flatkv.MutationsFromStateChangeSet(nonceChanges(addr, 0, nonce), block, prior,
 		flatkvconfig.DefaultConfig())
 	require.NoError(t, err)

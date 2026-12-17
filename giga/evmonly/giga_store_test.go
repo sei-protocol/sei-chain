@@ -49,7 +49,7 @@ func (s *recordingGigaStore) OpenViewAt(abevm.EvmHeight) (gigatypes.StateView, b
 func (s *recordingGigaStore) Close() error { return nil }
 
 type memoryGigaSnapshot struct {
-	height     int64
+	height     abevm.EvmHeight
 	balances   map[common.Address]common.Hash
 	nonces     map[common.Address]uint64
 	code       map[common.Address][]byte
@@ -62,7 +62,7 @@ type gigaStorageKey struct {
 	key     common.Hash
 }
 
-func newMemoryGigaSnapshot(height int64) *memoryGigaSnapshot {
+func newMemoryGigaSnapshot(height abevm.EvmHeight) *memoryGigaSnapshot {
 	return &memoryGigaSnapshot{
 		height:   height,
 		balances: map[common.Address]common.Hash{},
@@ -122,7 +122,7 @@ func (s *memoryGigaSnapshot) ReadAccount(address gigatypes.Address) (gigatypes.A
 	}, true
 }
 
-func (s *memoryGigaSnapshot) GetBlockHeight() int64 {
+func (s *memoryGigaSnapshot) GetBlockHeight() abevm.EvmHeight {
 	return s.height
 }
 

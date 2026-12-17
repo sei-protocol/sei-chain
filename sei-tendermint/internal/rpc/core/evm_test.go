@@ -114,11 +114,11 @@ func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, block abevm.EvmBlockH
 	return abevm.NewStateHandle(&testStateDB{}, func() {}), nil
 }
 
-func TestGigaEnvironmentServesTheApplication(t *testing.T) {
-	// Setup: an GigaEnvironment around a proxied EVMApplication, as node startup builds it.
+func TestGigaRPCBackendServesTheApplication(t *testing.T) {
+	// Setup: a GigaRPCBackend around a proxied EVMApplication, as node startup builds it.
 	app := &testEVMApp{}
 	evm := abevm.NewProxy(app)
-	env := &GigaEnvironment{Proxy: evm}
+	env := &GigaRPCBackend{Proxy: evm}
 	msg := &ethcore.Message{GasLimit: 21_000}
 
 	t.Run("call", func(t *testing.T) {
@@ -272,25 +272,25 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 }
 
-// A GigaEnvironment with no Receipts answers every receipt and log read with
+// A GigaRPCBackend with no Receipts answers every receipt and log read with
 // receiptdb.ErrNotConfigured, or the equivalent not-yet-indexed value, rather than panicking.
-func TestGigaEnvironmentReceiptMethodsWithoutAReceiptStore(t *testing.T) {
-	env := &GigaEnvironment{}
+func TestGigaRPCBackendReceiptMethodsWithoutAReceiptStore(t *testing.T) {
+	backend := GigaRPCBackend{}
 
-	_, err := env.GetReceipt(t.Context(), common.Hash{1})
+	_, err := backend.GetReceipt(t.Context(), common.Hash{1})
 	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
 
-	_, err = env.GetBlockReceipts(1)
+	_, err = backend.GetBlockReceipts(1)
 	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
 
-	_, err = env.GetBlockStats(t.Context(), 1)
+	_, err = backend.GetBlockStats(t.Context(), 1)
 	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
 
-	require.False(t, env.LatestReceiptVersion().IsPresent())
-	require.Equal(t, abevm.EvmHeight(0), env.EarliestReceiptVersion())
-	require.Equal(t, abevm.EvmHeight(0), env.ReceiptHead().Load())
+	require.False(t, backend.LatestReceiptVersion().IsPresent())
+	require.Equal(t, abevm.EvmHeight(0), backend.EarliestReceiptVersion())
+	require.Equal(t, abevm.EvmHeight(0), backend.ReceiptHead().Load())
 
-	_, err = env.FilterLogs(t.Context(), 0, 1, filters.FilterCriteria{}, nil)
+	_, err = backend.FilterLogs(t.Context(), 0, 1, filters.FilterCriteria{}, nil)
 	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
 }
 

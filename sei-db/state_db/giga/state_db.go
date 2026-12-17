@@ -298,7 +298,7 @@ func (s *StateDB) CommitStateChanges(height abevm.EvmHeight, changes *gigatypes.
 	}
 
 	s.commitPhases.SetPhase("submit_bud_hash")
-	if err := s.budHasher.Submit(context.Background(), uint64(height), mutations); err != nil {
+	if err := s.budHasher.Submit(context.Background(), abevm.EvmHeight(height), mutations); err != nil {
 		return fmt.Errorf("submit block %d to the BUD hasher: %w", blockNum, err)
 	}
 

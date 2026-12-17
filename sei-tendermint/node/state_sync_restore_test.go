@@ -9,6 +9,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -101,7 +102,7 @@ func TestWriteRestoredAppHash(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, anchor.IsRestoreAnchor())
 	require.Equal(t, uint64(testEVMChainID), anchor.ChainID())
-	require.Equal(t, uint64(9), anchor.BlockHeight())
+	require.Equal(t, abevm.EvmHeight(9), anchor.BlockHeight())
 	require.Equal(t, appHash, anchor.AppHash())
 	// The anchor is the first record of an empty vault only.
 	require.Error(t, WriteRestoredAppHash(

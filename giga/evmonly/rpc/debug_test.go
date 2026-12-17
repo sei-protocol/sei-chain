@@ -29,7 +29,6 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -91,9 +90,9 @@ func newTraceChain(t *testing.T) *traceChain {
 			GasUsed:          gasUsed,
 		}}
 	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, receiptfixture.SetReceipts(chain.store, ctx.WithBlockHeight(1), nil))
-	require.NoError(t, receiptfixture.SetReceipts(chain.store, ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{
+	ctx := t.Context()
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(chain.store, ctx, 1, nil, nil))
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(chain.store, ctx, 2, nil, []receipttypes.ReceiptRecord{
 		stored(first, 0, traceTransfer), stored(second, 1, traceTransfer), stored(stale, 2, 0),
 	}))
 
@@ -106,7 +105,7 @@ func newTraceChain(t *testing.T) *traceChain {
 	blockContext := func(ref abevm.EvmBlockHeader) evmonly.BlockContext {
 		return evmonly.BlockContext{
 			Number:      ref.Height,
-			UnixNano:    ref.Timestamp,
+			Timestamp:   ref.Timestamp,
 			GasLimit:    traceGasLimit,
 			ChainID:     utils.Some[abevm.ChainID](traceChainID),
 			BaseFee:     uint256.Int{},
@@ -185,8 +184,8 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		executed: []*ethtypes.Transaction{tx},
 		store:    evmonly.NewMemoryReceiptStore(),
 	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, receiptfixture.SetReceipts(chain.store, ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{{
+	ctx := t.Context()
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(chain.store, ctx, 1, nil, []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex: tx.Hash().Hex(), BlockNumber: 1, From: sender.Hex(), GasUsed: traceTransfer,
@@ -199,7 +198,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig}, evmonly.WithGenesisAlloc(1, alloc))
 	blockContext := func(ref abevm.EvmBlockHeader) evmonly.BlockContext {
 		return evmonly.BlockContext{
-			Number: ref.Height, UnixNano: ref.Timestamp, GasLimit: traceGasLimit, ChainID: utils.Some[abevm.ChainID](traceChainID),
+			Number: ref.Height, Timestamp: ref.Timestamp, GasLimit: traceGasLimit, ChainID: utils.Some[abevm.ChainID](traceChainID),
 			BaseFee: uint256.Int{}, BlobBaseFee: new(big.Int), ParentHash: ref.ParentHash,
 		}
 	}
@@ -795,7 +794,7 @@ func TestDebugTraceTransactionSurfacesBlockReadError(t *testing.T) {
 	errBlockDown := errors.New("block store down")
 	hash := common.HexToHash("0x01")
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipttypes.ReceiptRecord{
+	require.NoError(t, receiptfixture.SetReceiptsAtHeight(store, t.Context(), 9, nil, []receipttypes.ReceiptRecord{
 		{TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 9, GasUsed: 21_000, CumulativeGasUsed: 21_000}},
 	}))
 	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {

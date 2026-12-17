@@ -11,6 +11,7 @@ import (
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/sview"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 var _ gigatypes.RawStateView = (*liveStateView)(nil)
@@ -28,8 +29,8 @@ type liveStateView struct {
 }
 
 // GetBlockHeight returns the block height of this view.
-func (v *liveStateView) GetBlockHeight() int64 {
-	return v.dbs.BlockHeight()
+func (v *liveStateView) GetBlockHeight() abevm.EvmHeight {
+	return abevm.EvmHeight(v.dbs.BlockHeight()) //nolint:gosec // The store view holds a non-negative block height.
 }
 
 // Close releases the reservation this view holds. The view must not be read afterwards.

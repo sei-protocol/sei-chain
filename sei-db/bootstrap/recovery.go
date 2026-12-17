@@ -76,7 +76,8 @@ func readStoreHeads(cfg *config.GigaStorageConfig) (storeHeads, error) {
 		}
 	}
 	logger.Info("Reading a store head", "store", "app hash vault")
-	heads.appHashVault, err = builder.GetLatestBlock(*cfg.AppHashBuilderConfig)
+	appHashHead, err := builder.GetLatestBlock(*cfg.AppHashBuilderConfig)
+	heads.appHashVault = uint64(appHashHead)
 	if err != nil {
 		return storeHeads{}, fmt.Errorf("read app hash vault head: %w", err)
 	}
@@ -120,7 +121,7 @@ func assertInvariants(
 	if err := requireNoHistoricalStateDBWhileDisabled(cfg); err != nil {
 		return fmt.Errorf("check the disabled historical state DB: %w", err)
 	}
-	err := requireNoStoreAheadOfTheBlockStore(blockStoreHead, heads, cfg.AppHashBuilderConfig.GigaActivationHeight)
+	err := requireNoStoreAheadOfTheBlockStore(blockStoreHead, heads, uint64(cfg.AppHashBuilderConfig.GigaActivationHeight))
 	if err != nil {
 		return fmt.Errorf("check the stores against the block store: %w", err)
 	}
@@ -315,7 +316,7 @@ func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first uint6
 		return nil, nil, fmt.Errorf("the rollback window of %d blocks is shorter than the %d blocks the archive can "+
 			"trail the node by, so a node could not roll back to the archive after a crash", window, chstore.MaxLag)
 	}
-	reader, err := chstore.OpenReader(*cfg.ArchiveConfig, cfg.AppHashBuilderConfig.GigaActivationHeight)
+	reader, err := chstore.OpenReader(*cfg.ArchiveConfig, uint64(cfg.AppHashBuilderConfig.GigaActivationHeight))
 	if err != nil {
 		return nil, nil, err
 	}

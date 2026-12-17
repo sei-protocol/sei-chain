@@ -340,9 +340,9 @@ func (s *littReceiptStore) EarliestVersion() abevm.EvmHeight {
 	return abevm.EvmHeight(s.earliestVersion.Load())
 }
 
-// GetBlockTxHashes returns the retained block's transaction hashes in execution order, or None if the block is not
+// getBlockTxHashes returns the retained block's transaction hashes in execution order, or None if the block is not
 // retained.
-func (s *littReceiptStore) GetBlockTxHashes(height abevm.EvmHeight) (tmutils.Option[[]common.Hash], error) {
+func (s *littReceiptStore) getBlockTxHashes(height abevm.EvmHeight) (tmutils.Option[[]common.Hash], error) {
 	if !s.retainsBlock(height) {
 		return tmutils.None[[]common.Hash](), nil
 	}
@@ -505,17 +505,14 @@ func (s *littReceiptStore) SetBlock(ctx context.Context, header abevm.EvmBlockHe
 }
 
 // SetReceiptsForTesting writes synthetic receipt fixtures.
-func (s *littReceiptStore) SetReceiptsForTesting(_ context.Context, height int64, baseFee *big.Int, receipts []receipttypes.ReceiptRecord) error {
+func (s *littReceiptStore) SetReceiptsForTesting(_ context.Context, height abevm.EvmHeight, baseFee *big.Int, receipts []receipttypes.ReceiptRecord) error {
 	if err := checkBlockBaseFee(baseFee); err != nil {
 		return err
 	}
 	if baseFee != nil {
 		baseFee = new(big.Int).Set(baseFee)
 	}
-	if height < 0 {
-		return fmt.Errorf("receipt block height must not be negative: %d", height)
-	}
-	return s.enqueueBlock(abevm.EvmHeight(height), baseFee, 0, receipts, tmutils.None[abevm.EvmBlockHeader]()) //nolint:gosec // Non-negative above.
+	return s.enqueueBlock(height, baseFee, 0, receipts, tmutils.None[abevm.EvmBlockHeader]())
 }
 
 func (s *littReceiptStore) enqueueBlock(height abevm.EvmHeight, baseFee *big.Int, txBytes uint64, receipts []receipttypes.ReceiptRecord, header tmutils.Option[abevm.EvmBlockHeader]) error {
@@ -628,7 +625,7 @@ func (s *littReceiptStore) writeReceipts(
 	}
 
 	if block, ok := header.Get(); ok {
-		if err := stageBlockMetadata(batch, block); err != nil {
+		if err := stageBlockHeader(batch, block); err != nil {
 			return nil, err
 		}
 	}
@@ -1025,7 +1022,7 @@ func (s *littReceiptStore) pruneBlocksBelow(cutoff abevm.EvmHeight) error {
 		return nil
 	}
 
-	if err := deleteBlockMetadata(s.index, blockMetadataKey(floor), blockMetadataKey(cutoff)); err != nil {
+	if err := deleteBlockHeaders(s.index, blockHeaderKey(floor), blockHeaderKey(cutoff)); err != nil {
 		return err
 	}
 	if err := s.deleteIndexRange(littTagBlockKey(uint64(floor)), littTagBlockKey(uint64(cutoff))); err != nil {

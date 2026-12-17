@@ -16,7 +16,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -198,7 +197,7 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
-			require.NoError(t, receiptfixture.SetReceipts(memory, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), tc.records))
+			require.NoError(t, receiptfixture.SetReceiptsAtHeight(memory, t.Context(), 9, nil, tc.records))
 			backend := &testBackend{
 				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 					return block, nil

@@ -16,6 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/dec"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 func TestDelegateIssuesSharesAndBondsTheTokens(t *testing.T) {
@@ -88,7 +89,7 @@ func TestUndelegateQueuesAnUnbondingEntry(t *testing.T) {
 	require.Equal(t, dec.FromInt(sei(3)), h.shares(alice, val1))
 	require.Equal(t, sei(33), h.validator(val1).tokens)
 	completion := h.time + testParams.UnbondingTime
-	require.Equal(t, []unbondingEntry{{creationHeight: h.number, completionTime: completion, initialBalance: sei(2), balance: sei(2)}},
+	require.Equal(t, []unbondingEntry{{creationHeight: abevm.EvmHeight(h.number), completionTime: abevm.EvmTimestamp(completion), initialBalance: sei(2), balance: sei(2)}},
 		must(h.store().unbondingEntries(alice, val1)))
 	q := h.store().unbondingQueue()
 	require.Equal(t, uint64(1), q.tail()-q.head())

@@ -142,7 +142,7 @@ func passUpgrade(t *testing.T, app abevm.Application, next int64, plan upgrade.P
 			Name   string
 			Height uint64
 			Info   string
-		}{plan.Name, plan.Height, plan.Info})
+		}{plan.Name, uint64(plan.Height), plan.Info})
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, next, submit))
 	vote := signedGovTx(t, 1, nil, gov.VoteMethod, uint64(1), gov.OptionYes)
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, next+1, vote))
@@ -176,7 +176,7 @@ func TestEVMOnlyApplicationHaltsAtAnUpgradeAndResumesWithItsHandler(t *testing.T
 	_, err = node.app.FinalizeBlock(t.Context(), evmOnlyTestBlock(node.app, 9))
 	var needed *upgrade.NeededError
 	require.True(t, errors.As(err, &needed), "the block halts on the plan: %v", err)
-	require.Equal(t, uint64(9), needed.Block)
+	require.Equal(t, abevm.EvmHeight(9), needed.Block)
 	bz, err := os.ReadFile(filepath.Join(home, "data", UpgradeInfoFileName))
 	require.NoError(t, err)
 	var info upgradeInfo

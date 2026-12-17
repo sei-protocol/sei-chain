@@ -293,16 +293,20 @@ func (p Precompile) beginUnbonding(block precompiles.BlockContext, s store, op c
 	if v.status != statusBonded {
 		return fmt.Errorf("%w: unbonding %s with status %d", errInvalidTransition, op, v.status)
 	}
+	deadline, err := block.Timestamp.AddNanoseconds(unbondingTime)
+	if err != nil {
+		return err
+	}
 	q := s.validatorQueue()
 	v.status = statusUnbonding
-	v.unbondingTime = q.clamp(block.UnixNano.UnixNano() + unbondingTime)
-	v.unbondingHeight = uint64(block.Number)
+	v.unbondingTime = q.clamp(deadline)
+	v.unbondingHeight = block.Number
 	s.setValidator(op, *v)
 	e, err := q.push(v.unbondingTime)
 	if err != nil {
 		return err
 	}
-	s.SetUint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset, v.unbondingHeight)
+	s.SetUint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset, uint64(v.unbondingHeight))
 	s.SetAddressAt(at(e, validatorQueueOperator), validatorQueueOperator.offset, op)
 	return p.hooks().AfterValidatorBeginUnbonding(block, s.State, op)
 }

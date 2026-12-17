@@ -6,7 +6,7 @@ same result from the same block, so each rule below is a consensus rule.
 ## State access
 - Read and write chain state only through `ctx.State` and emit logs only through
   `ctx.Logs`; anything else is invisible to OCC conflict detection.
-- Read block data only from `ctx.Block` (`Number`, `UnixNano`, `ChainID`, fees,
+- Read block data only from `ctx.Block` (`Number`, `Timestamp`, `ChainID`, fees,
   `Coinbase`, `PrevRandao`). Keep times and periods in nanoseconds.
 - Read and write nothing off-chain: no files, network, environment, wall clock,
   or randomness.

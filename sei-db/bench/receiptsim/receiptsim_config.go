@@ -47,13 +47,13 @@ type ReceiptsimConfig struct {
 	// The number of clients reading randomly chosen receipts with GetReceipt().
 	TransactionReceiptClients int
 
-	// The number of clients reading each new block's transaction hashes with GetBlockTxHashes().
+	// The number of clients reading each new block's header and transaction hashes with GetBlockHeaderWithTxHashes().
 	BlockTxHashesClients int
 
 	// How many of the most recent blocks a GetReceipt() client chooses its transactions from.
 	TransactionReceiptLookbackBlocks uint64
 
-	// If true, a GetBlockReceipts(), FilterLogs() or GetBlockTxHashes() client reads the newest block next,
+	// If true, a GetBlockReceipts(), FilterLogs() or GetBlockHeaderWithTxHashes() client reads the newest block next,
 	// skipping the blocks written during its previous read. If false, it reads every block in order, falling behind
 	// the head when its reads are slower than the writer.
 	SkipToHead bool

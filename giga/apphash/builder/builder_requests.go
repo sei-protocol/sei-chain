@@ -1,11 +1,14 @@
 package builder
 
-import "github.com/sei-protocol/sei-chain/giga/apphash"
+import (
+	"github.com/sei-protocol/sei-chain/giga/apphash"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+)
 
 // Asks the builder goroutine to take in one report (i.e. one call to a Report*() method).
 type reportRequest struct {
 	input       hashInput
-	blockHeight uint64
+	blockHeight abevm.EvmHeight
 	value       [32]byte
 
 	// The debugging hashes passed to ReportStateHash(), written to the hash log only. Nil for every other input.
@@ -14,13 +17,13 @@ type reportRequest struct {
 
 // Asks the builder goroutine to complete setup at the storage layer height blockHeight.
 type setupCompleteRequest struct {
-	blockHeight uint64
+	blockHeight abevm.EvmHeight
 	reply       chan callResult[struct{}]
 }
 
 // Asks the builder goroutine for the published app hash of blockHeight.
 type getAppHashRequest struct {
-	blockHeight uint64
+	blockHeight abevm.EvmHeight
 	reply       chan callResult[*apphash.AppHashData]
 }
 
@@ -39,10 +42,10 @@ type boundsRequest struct {
 type appHashBounds struct {
 
 	// The lowest block whose app hash is available. Valid only if ok.
-	lowest uint64
+	lowest abevm.EvmHeight
 
 	// The highest block whose app hash is available. Valid only if ok.
-	highest uint64
+	highest abevm.EvmHeight
 
 	// False if no app hash is available yet.
 	ok bool

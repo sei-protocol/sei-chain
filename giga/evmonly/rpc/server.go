@@ -29,6 +29,7 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/ratelimiter"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -49,6 +50,7 @@ var wsAllowedOrigins = []string{"*"}
 var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 
 // Backend submits transactions and reads EVM state and finalized blocks.
+// Block lookups by number return an app.PrunedError when the resolved height has been pruned.
 type Backend interface {
 	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
 	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.
@@ -56,6 +58,17 @@ type Backend interface {
 	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
 	HeaderByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[abevm.EvmBlockHeader], error)
 	HeaderByHash(ctx context.Context, hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error)
+	// BlockTxCountByNumber returns a finalized block's transaction count, using the latest
+	// servable height when omitted.
+	BlockTxCountByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[uint], error)
+	// BlockTxCountByHash returns the transaction count for the finalized block identified by hash.
+	BlockTxCountByHash(ctx context.Context, hash common.Hash) (utils.Option[uint], error)
+	// BlockHeaderWithTxHashesByNumber returns a finalized header, its ordered transaction hashes,
+	// and total transaction size, using the latest servable height when omitted.
+	BlockHeaderWithTxHashesByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error)
+	// BlockHeaderWithTxHashesByHash returns the header and transaction data for the finalized
+	// block identified by hash.
+	BlockHeaderWithTxHashesByHash(ctx context.Context, hash common.Hash) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error)
 	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
 	EvmBalance(address common.Address) uint256.Int
 	EvmBalanceAt(address common.Address, height abevm.EvmHeight) (uint256.Int, error)

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // filledHash returns a hash whose every byte is b.
@@ -57,7 +59,7 @@ func TestConstructorAndGetters(t *testing.T) {
 
 	require.Equal(t, uint8(1), ahd.Version())
 	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
-	require.Equal(t, uint64(0x0102030405060708), ahd.BlockHeight())
+	require.Equal(t, abevm.EvmHeight(0x0102030405060708), ahd.BlockHeight())
 	require.Equal(t, filledHash(0xa1), ahd.BlockHash())
 	require.Equal(t, filledHash(0xb2), ahd.StateHash())
 	require.Equal(t, BUDHash(filledHash(0xc3)), ahd.BUDHash())
@@ -173,7 +175,7 @@ func TestZeroAppHashData(t *testing.T) {
 
 	require.Equal(t, uint8(1), ahd.Version())
 	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
-	require.Equal(t, uint64(4), ahd.BlockHeight())
+	require.Equal(t, abevm.EvmHeight(4), ahd.BlockHeight())
 	require.Equal(t, [32]byte{}, ahd.BlockHash())
 	require.Equal(t, [32]byte{}, ahd.StateHash())
 	require.Equal(t, BUDHash{}, ahd.BUDHash())
@@ -193,7 +195,7 @@ func TestRestoreAnchorAppHashData(t *testing.T) {
 	require.True(t, ahd.IsRestoreAnchor())
 	require.Equal(t, uint8(1), ahd.Version())
 	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
-	require.Equal(t, uint64(42), ahd.BlockHeight())
+	require.Equal(t, abevm.EvmHeight(42), ahd.BlockHeight())
 	require.Equal(t, appHash, ahd.AppHash())
 	require.Equal(t, [32]byte{}, ahd.BlockHash())
 	require.Equal(t, [32]byte{}, ahd.StateHash())
