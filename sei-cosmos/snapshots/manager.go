@@ -246,6 +246,16 @@ func (m *Manager) Prune(retain uint32) (uint64, error) {
 	return m.store.Prune(retain)
 }
 
+// PruneAbove removes every snapshot above the given height, if no other operations are in progress.
+func (m *Manager) PruneAbove(height uint64) (uint64, error) {
+	err := m.begin(opPrune)
+	if err != nil {
+		return 0, err
+	}
+	defer m.end()
+	return m.store.PruneAbove(height)
+}
+
 // Restore begins an async snapshot restoration, mirroring ABCI OfferSnapshot. Chunks must be fed
 // via RestoreChunk() until the restore is complete or a chunk fails.
 func (m *Manager) Restore(snapshot types.Snapshot) error {

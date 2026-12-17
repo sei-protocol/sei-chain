@@ -114,6 +114,24 @@ func TestManager_Prune(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestManager_PruneAbove(t *testing.T) {
+	store := setupStore(t)
+	manager := snapshots.NewManager(store, nil)
+
+	pruned, err := manager.PruneAbove(1)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, pruned)
+
+	list, err := manager.List()
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.EqualValues(t, 1, list[0].Height)
+
+	manager = setupBusyManager(t)
+	_, err = manager.PruneAbove(0)
+	require.Error(t, err)
+}
+
 func TestManager_Restore(t *testing.T) {
 	expectItems := [][]byte{
 		{1, 2, 3},
