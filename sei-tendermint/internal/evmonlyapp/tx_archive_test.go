@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/holiman/uint256"
 
@@ -281,4 +282,161 @@ func TestLookupsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.JSONEq(t, string(held.blockReceipts), string(archived.blockReceipts), "the block's receipts")
 	require.JSONEq(t, string(held.feeHistory), string(archived.feeHistory), "the block's fee history, with its rewards")
 	require.Equal(t, hexutil.Uint64(1), archived.earliest, "the earliest block is the archive's first")
+}
+
+// dialEVMOnlyRPC returns a test client for app's EVM-only JSON-RPC server.
+func dialEVMOnlyRPC(t *testing.T, app *evmOnlyApplication) *ethrpc.Client {
+	t.Helper()
+	env := &rpccore.GigaEnvironment{
+		Proxy:       abevm.NewProxy(app),
+		ChainReader: app.storage.ChainReader(),
+		GenDoc:      &types.GenesisDoc{ChainID: "tx-archive-test", InitialHeight: app.alloc.InitialHeight},
+	}
+	server, err := evmonlyrpc.Start(env, 0, 0, gigaconfig.DefaultConfig.RPC)
+	require.NoError(t, err)
+	served := scope.SpawnGlobal(server.Serve)
+	t.Cleanup(func() {
+		server.Stop()
+		if err := served.Terminate(); !errors.Is(err, context.Canceled) {
+			require.ErrorIs(t, err, http.ErrServerClosed)
+		}
+	})
+	client, err := ethrpc.DialHTTP(fmt.Sprintf("http://127.0.0.1:%d", server.Addr().(*net.TCPAddr).Port))
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+	return client
+}
+
+// callTrace is the part of go-ethereum's callTracer result the test reads.
+type callTrace struct {
+	GasUsed hexutil.Uint64 `json:"gasUsed"`
+	Output  hexutil.Bytes  `json:"output"`
+	Error   string         `json:"error"`
+}
+
+// A node traces, calls and estimates against a block whose transactions, receipts and state only the archive holds.
+func TestTracesAndCallsOfABlockOnlyTheArchiveHolds(t *testing.T) {
+	chain := newCounterChain(t)
+	app := newArchivedTestApp(t, chain.alloc)
+	chain.finalize(t, app)
+	awaitArchive(t, app, 4)
+	local := app.storage.ReceiptDB()
+	require.NoError(t, local.Flush())
+	require.NoError(t, local.PruneHistory(4))
+	for height := int64(1); height <= 3; height++ {
+		requireStateNotHeld(t, app, height)
+		_, err := local.GetReceipt(sdk.Context{}.WithContext(t.Context()), chain.txs[height][0].Hash())
+		require.ErrorIs(t, err, receiptdb.ErrNotFound, "the node no longer holds block %d", height)
+	}
+	client := dialEVMOnlyRPC(t, app)
+	ctx := t.Context()
+	callTracer := map[string]any{"tracer": "callTracer"}
+
+	for height := int64(1); height <= 3; height++ {
+		number := hexutil.Uint64(height) //nolint:gosec // G115: test heights are positive.
+		gasUsed := make([]hexutil.Uint64, len(chain.txs[height]))
+		for i, tx := range chain.txs[height] {
+			var receipt struct {
+				GasUsed hexutil.Uint64 `json:"gasUsed"`
+			}
+			require.NoError(t, client.CallContext(ctx, &receipt, "eth_getTransactionReceipt", tx.Hash()))
+			gasUsed[i] = receipt.GasUsed
+		}
+		count := common.BigToHash(big.NewInt(height)).Bytes()
+
+		type tracedTx struct {
+			TxHash common.Hash `json:"txHash"`
+			Result callTrace   `json:"result"`
+		}
+		var block, byHash []tracedTx
+		require.NoError(t, client.CallContext(ctx, &block, "debug_traceBlockByNumber", number, callTracer), "block %d", height)
+		require.NoError(t, client.CallContext(ctx, &byHash, "debug_traceBlockByHash", evmOnlyTestBlock(app, height).Hash, callTracer))
+		require.Equal(t, block, byHash)
+		require.Len(t, block, len(chain.txs[height]), "block %d", height)
+		for i, traced := range block {
+			require.Equal(t, chain.txs[height][i].Hash(), traced.TxHash, "transaction %d of block %d", i, height)
+			require.Empty(t, traced.Result.Error, "transaction %d of block %d", i, height)
+			require.Equal(t, gasUsed[i], traced.Result.GasUsed, "transaction %d of block %d", i, height)
+		}
+		require.Equal(t, hexutil.Bytes(count), block[0].Result.Output, "the count block %d left", height)
+
+		for i, tx := range chain.txs[height] {
+			var traced callTrace
+			require.NoError(t, client.CallContext(ctx, &traced, "debug_traceTransaction", tx.Hash(), callTracer))
+			require.Equal(t, gasUsed[i], traced.GasUsed, "transaction %d of block %d", i, height)
+		}
+		var prestate map[common.Address]struct {
+			Nonce   uint64                      `json:"nonce"`
+			Storage map[common.Hash]common.Hash `json:"storage"`
+		}
+		require.NoError(t, client.CallContext(ctx, &prestate, "debug_traceTransaction", chain.txs[height][0].Hash(),
+			map[string]any{"tracer": "prestateTracer"}))
+		require.Equal(t, common.BigToHash(big.NewInt(height-1)), prestate[chain.counter].Storage[common.Hash{}],
+			"the count before block %d", height)
+		require.Equal(t, uint64(2*(height-1)), prestate[chain.sender].Nonce, "the sender's nonce before block %d", height) //nolint:gosec // G115: test heights are positive.
+	}
+
+	for height := int64(1); height <= 3; height++ {
+		number := hexutil.Uint64(height) //nolint:gosec // G115: test heights are positive.
+		call := map[string]any{"from": chain.sender, "to": chain.counter}
+		var output hexutil.Bytes
+		require.NoError(t, client.CallContext(ctx, &output, "eth_call", call, number), "call after block %d", height)
+		require.Equal(t, hexutil.Bytes(common.BigToHash(big.NewInt(height+1)).Bytes()), output, "the count after block %d, plus one", height)
+		var gas hexutil.Uint64
+		require.NoError(t, client.CallContext(ctx, &gas, "eth_estimateGas", call, number), "gas estimate after block %d", height)
+		require.Greater(t, uint64(gas), uint64(21_000))
+		var list struct {
+			AccessList ethtypes.AccessList `json:"accessList"`
+		}
+		require.NoError(t, client.CallContext(ctx, &list, "eth_createAccessList", call, number), "access list after block %d", height)
+		require.Equal(t, ethtypes.AccessList{{Address: chain.counter, StorageKeys: []common.Hash{{}}}}, list.AccessList)
+		var traced callTrace
+		require.NoError(t, client.CallContext(ctx, &traced, "debug_traceCall", call, number, callTracer), "traced call after block %d", height)
+		require.Equal(t, output, traced.Output)
+	}
+}
+
+func TestMidChainArchiveReplaysAContractDeployedBeforeArchival(t *testing.T) {
+	key := newEVMOnlyTestKey()
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	counter := common.Address{0xc0}
+	app := openArchivedTestApp(t, midChainArchive(t), nil, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+		sender:  {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
+		counter: {Code: counterCode},
+	}})
+	var tx abevm.RawTx
+	for height := int64(1); height <= 5; height++ {
+		var txs []abevm.RawTx
+		if height == 3 || height == 4 {
+			tx = signedArchiveTestTx(t, key, uint64(height-3), &counter, nil) //nolint:gosec // G115: heights 3 and 4.
+			txs = append(txs, tx)
+		}
+		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, height, txs...))
+	}
+	awaitArchive(t, app, 5)
+	requireStateNotHeld(t, app, 3)
+	// Block 3 changed the contract balance and storage but did not deploy its code.
+	msg := callMessage(sender, &counter)
+	result, err := app.EvmCallAt(t.Context(), msg, traceTestHeader(3, evmOnlyTestBlock(app, 2).Hash), abevm.CallOverrides{})
+	require.NoError(t, err)
+	require.Equal(t, common.BigToHash(big.NewInt(2)).Bytes(), result.ReturnData)
+	parent := evmOnlyTestBlock(app, 3).Hash
+	state, err := app.EvmStateBeforeTx(t.Context(), traceTestHeader(4, parent), nil)
+	require.NoError(t, err)
+	defer state.Close()
+	require.Equal(t, parent, state.GetState(params.HistoryStorageAddress, common.BigToHash(big.NewInt(3))))
+	require.Equal(t, common.BigToHash(big.NewInt(1)), state.GetState(counter, common.Hash{}))
+	require.Equal(t, counterCode, state.GetCode(counter))
+	require.NoError(t, state.Error())
+
+	client := dialEVMOnlyRPC(t, app)
+	tracer := map[string]any{"tracer": "callTracer"}
+	var traced callTrace
+	require.NoError(t, client.CallContext(t.Context(), &traced, "debug_traceTransaction", tx.Hash(), tracer))
+	require.Empty(t, traced.Error)
+	require.Equal(t, hexutil.Bytes(result.ReturnData), traced.Output)
+	var call callTrace
+	require.NoError(t, client.CallContext(t.Context(), &call, "debug_traceCall", map[string]any{"from": sender, "to": counter}, "0x3", tracer))
+	require.Empty(t, call.Error)
+	require.Equal(t, traced.Output, call.Output)
 }

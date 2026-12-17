@@ -64,11 +64,11 @@ func (api *estimateAPI) estimateAfterCalls(
 	if block != nil {
 		selector = *block
 	}
-	height, latest, err := stateHeight(ctx, api.backend, selector)
+	ref, latest, err := simulationBlock(ctx, api.backend, selector)
 	if err != nil {
 		return 0, err
 	}
-	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
+	baseFee := overrides.BaseFee(ref.BaseFee)
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
 	gasCap := callGasCap(api.backend.EvmChainConfig())
 	callMsgs := make([]*core.Message, len(calls))
@@ -88,7 +88,7 @@ func (api *estimateAPI) estimateAfterCalls(
 	}
 	msg := args.ToMessage(baseFee, true)
 
-	estimate, revert, err := api.estimate(ctx, callMsgs, msg, gasCap, height, latest, overrides)
+	estimate, revert, err := api.estimate(ctx, callMsgs, msg, gasCap, ref, latest, overrides)
 	if err != nil {
 		if errors.Is(err, vm.ErrExecutionReverted) {
 			return 0, rpcerr.ExecutionReverted(revert)
@@ -99,17 +99,13 @@ func (api *estimateAPI) estimateAfterCalls(
 }
 
 // estimate searches msg's gas up to gasCap with overrides and then calls applied, against the
-// latest committed state, or else against the state after the block at height.
-func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, height int64, latest bool, overrides abevm.CallOverrides) (uint64, []byte, error) {
+// latest committed state, or else against the state after the selected block.
+func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, latest bool, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	if latest {
 		if len(calls) == 0 {
 			return api.backend.EvmEstimateGas(ctx, msg, gasCap, overrides)
 		}
 		return api.backend.EvmEstimateGasAfterCalls(ctx, calls, msg, gasCap, overrides)
-	}
-	block, err := executionBlockAt(ctx, api.backend, height)
-	if err != nil {
-		return 0, nil, err
 	}
 	if len(calls) == 0 {
 		return api.backend.EvmEstimateGasAt(ctx, msg, gasCap, block, overrides)

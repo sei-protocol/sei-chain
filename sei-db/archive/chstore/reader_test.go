@@ -637,3 +637,145 @@ func TestBlockStatsRange(t *testing.T) {
 	require.Empty(t, rows[7].RewardPercentiles)
 	require.Equal(t, headers[7], rows[7])
 }
+
+// blockStartFromPointReads returns the state BlockStart must return for block, which r holds: each account and slot
+// block changed and each account whose storage it changed, as AccountAt, StorageAt and Code read it after the block
+// before, leaving out those they answer with an error.
+func blockStartFromPointReads(t *testing.T, r *Reader, block archive.ExecutedBlock) *archive.State {
+	t.Helper()
+	want := &archive.State{Accounts: map[common.Address]gigatypes.Account{}, Slots: map[archive.Slot]common.Hash{}, Code: map[common.Hash][]byte{}}
+	addresses := map[common.Address]bool{}
+	for _, change := range block.Changes.Accounts {
+		addresses[change.Address] = true
+	}
+	for _, change := range block.Changes.Storage {
+		addresses[change.Address] = true
+		value, _, err := r.StorageAt(t.Context(), change.Address, change.Key, block.Number-1)
+		if err == nil {
+			want.Slots[archive.Slot{Address: change.Address, Key: change.Key}] = value
+		}
+	}
+	for addr := range addresses {
+		account, _, err := r.AccountAt(t.Context(), addr, block.Number-1)
+		if err != nil {
+			continue
+		}
+		want.Accounts[addr] = account
+		if account.CodeHash != ethtypes.EmptyCodeHash {
+			code, err := r.Code(t.Context(), account.CodeHash)
+			require.NoError(t, err)
+			want.Code[account.CodeHash] = code
+		}
+	}
+	return want
+}
+
+func TestBlockStart(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	w := testWriter(t, cfg)
+	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 3), time.Now()))
+	// Block 4 also writes block 1's slots and changes block 2's contract.
+	block := testBlock(4)
+	written, cleared := testBlock(1).Changes.Storage[0], testBlock(1).Changes.Storage[1]
+	block.Changes.Storage = append(block.Changes.Storage,
+		gigatypes.StorageChange{Address: written.Address, Key: written.Key, Value: common.Hash{0x4a}},
+		gigatypes.StorageChange{Address: cleared.Address, Key: cleared.Key, Value: common.Hash{0x4b}})
+	block.Changes.Accounts = append(block.Changes.Accounts, gigatypes.AccountChange{
+		Address: contractOf(2).Address,
+		Account: gigatypes.AccountState{Balance: big.NewInt(5), Code: contractOf(2).Account.Code},
+		Prior:   gigatypes.AccountState{Code: contractOf(2).Account.Code},
+	})
+	b := newBatch()
+	require.NoError(t, b.add(&block))
+	require.NoError(t, w.write(t.Context(), b, time.Now()))
+	r := testReader(t, cfg, 4)
+
+	got, err := r.BlockStart(t.Context(), 4)
+	require.NoError(t, err)
+	require.Equal(t, blockStartFromPointReads(t, r, block), got)
+	sender := block.Changes.Accounts[0].Address
+	require.Equal(t, uint64(8), got.Accounts[sender].Nonce, "the nonce block 3 left")
+	require.Equal(t, gigatypes.Account{CodeHash: ethtypes.EmptyCodeHash}, got.Accounts[contractOf(4).Address],
+		"an account block 4 creates")
+	require.Equal(t, crypto.Keccak256Hash(contractOf(1).Account.Code), got.Accounts[written.Address].CodeHash,
+		"an account whose storage block 4 changes")
+	require.Equal(t, contractOf(1).Account.Code, got.Code[got.Accounts[written.Address].CodeHash])
+	require.Equal(t, written.Value, got.Slots[archive.Slot{Address: written.Address, Key: written.Key}])
+	require.Contains(t, got.Slots, archive.Slot{Address: cleared.Address, Key: cleared.Key})
+	require.Zero(t, got.Slots[archive.Slot{Address: cleared.Address, Key: cleared.Key}], "a cleared slot")
+	require.Len(t, got.Slots, 4)
+
+	// An archive that starts after the chain's first block leaves out what no block it holds changed before.
+	partial := testConfig(t)
+	require.NoError(t, migrate(t.Context(), partial))
+	midWriter := testWriter(t, partial)
+	require.NoError(t, midWriter.write(t.Context(), testBatch(t, 2, 3), time.Now()))
+	require.NoError(t, midWriter.write(t.Context(), b, time.Now()))
+	midChain := testReader(t, partial, 4)
+	midChain.first = 2
+	got, err = midChain.BlockStart(t.Context(), 4)
+	require.NoError(t, err)
+	require.Equal(t, blockStartFromPointReads(t, midChain, block), got)
+	require.NotContains(t, got.Accounts, contractOf(4).Address, "an account block 4 creates")
+	require.Contains(t, got.Accounts, sender)
+	_, err = midChain.BlockStart(t.Context(), 1)
+	require.ErrorIs(t, err, archive.ErrNotFound)
+
+	got, err = r.BlockStart(t.Context(), 1)
+	require.NoError(t, err)
+	require.Empty(t, got.Accounts, "the archive does not hold the state before its first block")
+	require.Empty(t, got.Slots)
+	_, err = r.BlockStart(t.Context(), 5)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block the archive has not committed")
+}
+
+func TestBlockStartLeavesOlderChangesForPointReads(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	const number = preloadBlocks + 2
+	b := testBatch(t, 1, number-1)
+	block := testBlock(number)
+	change := testBlock(1).Changes.Storage[0]
+	block.Changes.Storage = append(block.Changes.Storage, gigatypes.StorageChange{Address: change.Address, Key: change.Key, Delete: true})
+	require.NoError(t, b.add(&block))
+	require.NoError(t, testWriter(t, cfg).write(t.Context(), b, time.Now()))
+	r := testReader(t, cfg, number)
+	state, err := r.BlockStart(t.Context(), number)
+	require.NoError(t, err)
+	require.Contains(t, state.Accounts, block.Changes.Accounts[0].Address)
+	require.NotContains(t, state.Accounts, change.Address)
+	require.NotContains(t, state.Slots, archive.Slot{Address: change.Address, Key: change.Key})
+	account, _, err := r.AccountAt(t.Context(), change.Address, number-1)
+	require.NoError(t, err)
+	require.Equal(t, crypto.Keccak256Hash(contractOf(1).Account.Code), account.CodeHash)
+	value, _, err := r.StorageAt(t.Context(), change.Address, change.Key, number-1)
+	require.NoError(t, err)
+	require.Equal(t, change.Value, value)
+}
+
+func TestBlockStartBatchesOlderAccountsAndSlots(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	const number = batchMisses + preloadBlocks + 1
+	b := testBatch(t, 1, number-1)
+	block := testBlock(number)
+	for n := uint64(1); n <= batchMisses; n++ {
+		block.Changes.Storage = append(block.Changes.Storage, testBlock(n).Changes.Storage...)
+	}
+	require.NoError(t, b.add(&block))
+	require.NoError(t, testWriter(t, cfg).write(t.Context(), b, time.Now()))
+	r := testReader(t, cfg, number)
+	state, err := r.BlockStart(t.Context(), number)
+	require.NoError(t, err)
+	require.Equal(t, gigatypes.Account{CodeHash: ethtypes.EmptyCodeHash}, state.Accounts[contractOf(number).Address])
+	require.Len(t, state.Slots, 2*(batchMisses+1))
+	for n := uint64(1); n <= batchMisses; n++ {
+		contract := contractOf(n)
+		hash := crypto.Keccak256Hash(contract.Account.Code)
+		require.Equal(t, hash, state.Accounts[contract.Address].CodeHash)
+		require.Equal(t, contract.Account.Code, state.Code[hash])
+		written := testBlock(n).Changes.Storage[0]
+		require.Equal(t, written.Value, state.Slots[archive.Slot{Address: written.Address, Key: written.Key}])
+	}
+}

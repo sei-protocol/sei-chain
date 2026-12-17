@@ -13,6 +13,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -85,50 +86,55 @@ func readState[T any](ctx context.Context, read func() (T, error)) (T, error) {
 // or else the block a number or hash names, with earliest and 0x0 naming the earliest block store
 // retains and requireCanonical ignored.
 func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberOrHash) (height int64, latest bool, err error) {
-	if hash, ok := block.Hash(); ok {
-		if height, err = blockHeightByHash(ctx, backend, hash); err != nil {
-			return 0, false, err
+	target, err := resolveStateTarget(ctx, backend, block)
+	return target.height, target.latest, err
+}
+
+// stateTarget retains the block already fetched for a hash selector.
+type stateTarget struct {
+	height int64
+	latest bool
+	block  *abevm.EvmBlock
+}
+
+func resolveStateTarget(ctx context.Context, backend Backend, selector ethrpc.BlockNumberOrHash) (stateTarget, error) {
+	var target stateTarget
+	if hash, ok := selector.Hash(); ok {
+		block, err := resolveBlockByHash(ctx, backend, hash)
+		if err != nil {
+			return stateTarget{}, err
 		}
-	} else {
-		number, ok := block.Number()
+		if block == nil {
+			return stateTarget{}, rpcerr.ResourceNotFound(fmt.Errorf("%w: %s", errBlockNotFound, hash))
+		}
+		height, ok := utils.SafeCast[int64](block.Height)
 		if !ok {
-			return 0, false, rpcerr.InvalidParams(errBlockNotSpecified)
+			return stateTarget{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+		}
+		target = stateTarget{height: height, block: block}
+	} else {
+		number, ok := selector.Number()
+		if !ok {
+			return stateTarget{}, rpcerr.InvalidParams(errBlockNotSpecified)
 		}
 		kind, err := classifyBlockNumber(number)
 		if err != nil {
-			return 0, false, err
+			return stateTarget{}, err
 		}
 		switch kind {
 		case headBlock:
-			return 0, true, nil
+			return stateTarget{latest: true}, nil
 		case earliestBlock:
-			height = earliestHeight(ctx, backend)
+			target.height = earliestHeight(ctx, backend)
 		case heightBlock:
-			height = number.Int64()
+			target.height = number.Int64()
 		}
 	}
 	head := committedHead(ctx, backend)
-	if height > head {
-		return 0, false, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, height, head))
+	if target.height > head {
+		return stateTarget{}, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, target.height, head))
 	}
-	return height, false, nil
-}
-
-// blockHeightByHash returns the height of the stored block with hash.
-func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (int64, error) {
-	block, err := backend.BlockByHash(ctx, hash)
-	if err != nil {
-		return 0, TranslateBlockError(err, utils.None[int64]())
-	}
-	value, ok := block.Get()
-	if !ok {
-		return 0, rpcerr.ResourceNotFound(fmt.Errorf("%w: %s", errBlockNotFound, hash))
-	}
-	height, ok := utils.SafeCast[int64](value.Height)
-	if !ok {
-		return 0, fmt.Errorf("block height %d exceeds int64 range", value.Height)
-	}
-	return height, nil
+	return target, nil
 }
 
 // GetStorageAt returns the 32-byte value at hexKey in address's storage in the
