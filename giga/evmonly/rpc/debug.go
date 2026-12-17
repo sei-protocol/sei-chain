@@ -188,7 +188,7 @@ func (*debugAPI) GetRawTransaction(context.Context, common.Hash) (hexutil.Bytes,
 // trace runs one trace under config, once the config is accepted and a trace slot is free, bounded
 // by the trace timeout. A nil config is the default struct logger's. A trace whose state failed a
 // read is refused.
-func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run func(context.Context, *tracers.TraceConfig) (any, error)) (result any, err error) {
+func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run func(context.Context, *tracers.TraceConfig) (any, error)) (any, error) {
 	if config == nil {
 		config = &tracers.TraceConfig{}
 	}
@@ -201,21 +201,16 @@ func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run
 	}
 	defer done()
 	ctx, states := withTracedStates(ctx)
-	// Geth may read the sender before its panic handler is installed, or convert a
-	// later read failure into a transaction result. Neither is a valid trace.
-	defer func() {
-		p := recover()
-		failed := states.failure()
-		if p != nil && failed == nil {
-			panic(p)
-		}
-		if expired := ctx.Err(); expired != nil {
-			result, err = nil, expired
-		} else if failed != nil {
-			result, err = nil, failed
-		}
-	}()
-	return run(ctx, config)
+	result, err := run(ctx, config)
+	// An interrupted trace can come back as a partial result, which must not be served.
+	if expired := ctx.Err(); expired != nil {
+		return nil, expired
+	}
+	// go-ethereum serves a read that failed mid-trace as the trace of a failed transaction.
+	if failed := states.failure(); failed != nil {
+		return nil, failed
+	}
+	return result, err
 }
 
 // beginTrace takes a trace slot and bounds the trace by the trace timeout, returning the function

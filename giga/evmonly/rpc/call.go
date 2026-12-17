@@ -35,23 +35,6 @@ type callAPI struct {
 	limits  overrideLimits
 }
 
-// simulationBlock returns the selected execution context, or just the current base fee for a head tag.
-func simulationBlock(ctx context.Context, backend Backend, selector ethrpc.BlockNumberOrHash) (abevm.BlockRef, bool, error) {
-	target, err := resolveStateTarget(ctx, backend, selector)
-	if err != nil {
-		return abevm.BlockRef{}, false, err
-	}
-	if target.latest {
-		return abevm.BlockRef{BaseFee: backend.EvmBaseFee()}, true, nil
-	}
-	if target.block != nil {
-		ref, err := executionBlockRef(ctx, backend, target.block)
-		return ref, false, err
-	}
-	ref, err := executionBlockAt(ctx, backend, target.height)
-	return ref, false, err
-}
-
 // Call executes args as a read-only EVM message call against the committed
 // state after block, in the context that block executed at, with the state and
 // block overrides applied, and returns the return data. A latest tag runs
@@ -62,18 +45,18 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 	if err != nil {
 		return nil, err
 	}
-	ref, latest, err := simulationBlock(ctx, api.backend, block)
+	height, latest, err := stateHeight(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	baseFee := overrides.BaseFee(ref.BaseFee)
+	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
 	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}
 	msg := args.ToMessage(baseFee, true)
 
-	result, err := api.execute(ctx, msg, ref, latest, overrides)
+	result, err := api.execute(ctx, msg, height, latest, overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -87,10 +70,14 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 }
 
 // execute runs msg with overrides against the latest committed state, or else
-// against the state after the selected block.
-func (api *callAPI) execute(ctx context.Context, msg *core.Message, block abevm.BlockRef, latest bool, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
+// against the state after the block at height.
+func (api *callAPI) execute(ctx context.Context, msg *core.Message, height int64, latest bool, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
 	if latest {
 		return api.backend.EvmCall(ctx, msg, overrides)
+	}
+	block, err := executionBlockAt(ctx, api.backend, height)
+	if err != nil {
+		return nil, err
 	}
 	return api.backend.EvmCallAt(ctx, msg, block, overrides)
 }

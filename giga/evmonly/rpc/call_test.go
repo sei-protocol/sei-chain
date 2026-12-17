@@ -11,7 +11,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/export"
@@ -198,40 +197,6 @@ func TestCallRunsAgainstAPastBlock(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, hexutil.Bytes{0x2a}, got)
 		})
-	}
-}
-
-func TestCallPricingUsesTheSelectedBlocksBaseFee(t *testing.T) {
-	backend := pastBlocksBackend(5)
-	backend.baseFee = func() *big.Int { return big.NewInt(100) }
-	backend.store = evmonly.NewMemoryReceiptStore()
-	setBlockBaseFee(t, backend.store, 3, 7)
-	check := func(msg *core.Message, ref abevm.BlockRef) {
-		t.Helper()
-		require.Equal(t, big.NewInt(7), ref.BaseFee)
-		require.Equal(t, uint64(8), msg.GasPrice.Uint64())
-	}
-	backend.callAt = func(_ context.Context, msg *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
-		check(msg, ref)
-		return &core.ExecutionResult{}, nil
-	}
-	backend.estimateGasAt = func(_ context.Context, msg *core.Message, _ uint64, ref abevm.BlockRef) (uint64, []byte, error) {
-		check(msg, ref)
-		return 21000, nil, nil
-	}
-	backend.createAccessListAt = func(_ context.Context, msg *core.Message, ref abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
-		check(msg, ref)
-		return nil, &core.ExecutionResult{}, nil
-	}
-	args := export.TransactionArgs{To: &common.Address{1}, MaxFeePerGas: (*hexutil.Big)(big.NewInt(200)), MaxPriorityFeePerGas: (*hexutil.Big)(big.NewInt(1))}
-	api := &callAPI{backend: backend}
-	for _, block := range []ethrpc.BlockNumberOrHash{ethrpc.BlockNumberOrHashWithNumber(3), ethrpc.BlockNumberOrHashWithHash(traceBlockHash(3), true)} {
-		_, err := api.Call(t.Context(), args, block, nil, nil)
-		require.NoError(t, err)
-		_, err = (&estimateAPI{backend: backend}).EstimateGas(t.Context(), args, &block, nil, nil)
-		require.NoError(t, err)
-		_, err = api.CreateAccessList(t.Context(), args, &block)
-		require.NoError(t, err)
 	}
 }
 

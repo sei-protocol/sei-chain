@@ -60,8 +60,8 @@ type traceChain struct {
 	rejected *ethtypes.Transaction   // block 2's rejected transaction that stored a receipt
 	backend  *testBackend
 	store    receiptdb.GigaReceiptStore
-	// failAddress makes reads of this address fail after replay.
-	failAddress *common.Address
+	// failReads makes reads of traceRecipient from a replayed state's view fail after its replay.
+	failReads bool
 }
 
 func newTraceChain(t *testing.T) *traceChain {
@@ -117,7 +117,7 @@ func newTraceChain(t *testing.T) *traceChain {
 	replay := func(ctx context.Context, ref abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error) {
 		view := &failingReadView{StateView: evmonly.NewMemoryStore(base).OpenView()}
 		stateDB, err := executor.ReplayState(ctx, view, evmonly.BlockRequest{Context: blockContext(ref), Txs: txs})
-		view.failAddress = chain.failAddress
+		view.failing = chain.failReads
 		return stateDB, view.Close, err
 	}
 	chain.backend = &testBackend{
@@ -497,22 +497,22 @@ func TestDebugTraceBlock(t *testing.T) {
 	})
 }
 
-// failingReadView is a view whose reads of failAddress panic, as a read of a
+// failingReadView is a view whose reads of traceRecipient panic once failing is set, as a read of a
 // height pruned under an open view does.
 type failingReadView struct {
 	gigatypes.StateView
-	failAddress *common.Address
+	failing bool
 }
 
 func (v *failingReadView) ReadAccount(addr gigatypes.Address) (gigatypes.Account, bool) {
-	if v.failAddress != nil && addr == *v.failAddress {
+	if v.failing && addr == traceRecipient {
 		panic("historical read failed")
 	}
 	return v.StateView.ReadAccount(addr)
 }
 
 func (v *failingReadView) GetStorage(addr gigatypes.Address, key gigatypes.Hash) gigatypes.Hash {
-	if v.failAddress != nil && addr == *v.failAddress {
+	if v.failing && addr == traceRecipient {
 		panic("historical read failed")
 	}
 	return v.StateView.GetStorage(addr, key)
@@ -523,7 +523,7 @@ func (v *failingReadView) GetStorage(addr gigatypes.Address, key gigatypes.Hash)
 // than go-ethereum's trace of a failed transaction.
 func TestDebugTraceRefusesAStateThatFailedARead(t *testing.T) {
 	chain := newTraceChain(t)
-	chain.failAddress = &traceRecipient
+	chain.failReads = true
 	client := chain.client(t, noRPCLimits)
 	transfer := map[string]any{"from": chain.sender, "to": traceRecipient, "value": "0x1"}
 
@@ -541,17 +541,6 @@ func TestDebugTraceRefusesAStateThatFailedARead(t *testing.T) {
 			require.Error(t, client.CallContext(t.Context(), &got, tc.method, tc.params...))
 		})
 	}
-}
-
-func TestDebugTraceSenderReadFailure(t *testing.T) {
-	chain := newTraceChain(t)
-	chain.failAddress = &chain.sender
-	client := chain.client(t, noRPCLimits)
-	var got json.RawMessage
-	err := client.CallContext(t.Context(), &got, "debug_traceTransaction", chain.executed[0].Hash(), tracer("callTracer"))
-	require.ErrorContains(t, err, "historical read failed")
-	err = client.CallContext(t.Context(), &got, "debug_traceBlockByNumber", ethrpc.BlockNumber(2), tracer("callTracer"))
-	require.ErrorContains(t, err, "historical read failed")
 }
 
 func TestDebugTraceCall(t *testing.T) {
