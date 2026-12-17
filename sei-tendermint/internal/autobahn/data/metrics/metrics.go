@@ -11,7 +11,7 @@ const MetricsSubsystem = "internal_autobahn_data"
 type metrics struct {
 	// latency of resource processing up from production to the given stage
 	latency prometheus.HistogramVec `metrics_labels:"resource,stage" metrics_buckets:"exp(0.001, 1.5, 30)"`
-	// latency of resource processing from the node holding the full block to its execution
+	// latency of resource processing from the block becoming executable, with it and every earlier block held in full, to its execution
 	receiveToExecuteLatency prometheus.HistogramVec `metrics_labels:"resource" metrics_buckets:"exp(0.001, 1.5, 30)"`
 	// Next block to process in the given stage.
 	nextBlock prometheus.GaugeIntVec `metrics_labels:"stage"`
@@ -58,8 +58,9 @@ type Metrics struct {
 	NextBlock    nextBlockMetrics
 	BlockLatency stageMetrics[*prometheus.Histogram]
 	TxLatency    stageMetrics[*prometheus.Histogram]
-	// BlockReceiveToExecute and TxReceiveToExecute measure from the full block being
-	// available locally to its execution, using only this node's clock.
+	// BlockReceiveToExecute and TxReceiveToExecute measure, on this node's clock, from a
+	// block becoming executable, when it and every earlier block are held in full, to its
+	// execution.
 	BlockReceiveToExecute *prometheus.Histogram
 	TxReceiveToExecute    *prometheus.Histogram
 	// TxSize has no finite buckets; it exports count and sum only.

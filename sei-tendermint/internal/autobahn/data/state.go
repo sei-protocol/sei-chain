@@ -41,8 +41,9 @@ type blockEntry struct {
 	qc     *types.FullCommitQC
 	epoch  *types.Epoch
 	blocks map[uint64]*types.LaneBlock
-	// receivedAt is when this node first held every lane block of the entry. It is
-	// absent for entries replayed from the BlockStore, which were not received in this run.
+	// receivedAt is when the entry became executable: when this node held every lane
+	// block of it and of every earlier entry. It is absent for entries replayed from
+	// the BlockStore.
 	receivedAt utils.Option[time.Time]
 }
 
