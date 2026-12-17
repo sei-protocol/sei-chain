@@ -66,7 +66,7 @@ func rewardsTestDistributionGenesis() distribution.Genesis {
 // initializes a fresh chain; a reopened one is already initialized.
 func openRewardsTestNode(t *testing.T, home string, distributionGenesis utils.Option[distribution.Genesis]) upgradeTestNode {
 	t.Helper()
-	registry := NewGovRegistry(gov.DefaultParams(), 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, utils.Some(rewardsTestStakingGenesis()), distributionGenesis)
+	registry := NewGovRegistry(gov.DefaultParams(), 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, utils.Some(rewardsTestStakingGenesis()), distributionGenesis, nil)
 	storage := openEVMOnlyTestStorageAt(t, home)
 	app, err := NewEVMOnlyApplication(
 		evmOnlyTestChainID,

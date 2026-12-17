@@ -162,18 +162,16 @@ async function evmSend(addr, fromKey, amount="10000000000000000000000000") {
 
 async function bankSend(toAddr, fromKey, amount="100000000000", denom="usei") {
     const senderAddr = await getKeySeiAddress(fromKey)
-    // Non-self-send: recipient's `denom` balance goes up by `amount`.
-    // Self-send: `denom` amount cancels; the recipient (also the sender)
-    // pays fees in usei, so usei drops. Track whichever balance is
-    // expected to change post-commit so the wait is a side-effect check.
-    const trackedDenom = senderAddr === toAddr ? "usei" : denom
-    const before = await getSeiBalanceBigInt(toAddr, trackedDenom)
+    // Wait on the sender's sequence, not a balance: another tx can move a
+    // balance first, e.g. a passed proposal refunding its deposit.
+    const seqBefore = await getAccountSequence(senderAddr)
+    if (seqBefore === null) throw new Error(`no account sequence for ${senderAddr}`)
     const result = await execute(`seid tx bank send ${fromKey} ${toAddr} ${amount}${denom} -b sync -o json --fees 20000usei -y`);
     const parsed = JSON.parse(result)
     if (parsed.code !== 0) throw new Error(`bank send rejected: ${parsed.raw_log}`)
     await waitForCondition(
-        async () => (await getSeiBalanceBigInt(toAddr, trackedDenom)) !== before,
-        `${toAddr} ${trackedDenom} balance to change from ${before}`,
+        async () => (await getAccountSequence(senderAddr)) > seqBefore,
+        `${fromKey} sequence > ${seqBefore}`,
     )
     return result
 }
@@ -824,12 +822,6 @@ async function printClaimMsgBySender(sender, claimer, senderAddr) {
     catch(e) { console.log(e); }
 }
 
-async function printClaimSpecificMsg(sender, claimer, ...assets) {
-    const command = `seid tx evm print-claim-specific ${claimer} ${assets.join(' ')} --from ${sender} -y`;
-    try { return await execute(command); }
-    catch(e) { console.log(e); }
-}
-
 async function isDocker() {
     return new Promise((resolve, reject) => {
         exec("docker ps --filter 'name=sei-node-0' --format '{{.Names}}'", (error, stdout, stderr) => {
@@ -994,7 +986,6 @@ module.exports = {
     generateWallet,
     printClaimMsg,
     printClaimMsgBySender,
-    printClaimSpecificMsg,
     addKey,
     getKeySeiAddress,
     hex2uint8,

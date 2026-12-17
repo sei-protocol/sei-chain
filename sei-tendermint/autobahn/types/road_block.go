@@ -49,7 +49,7 @@ func (m *LaneRange) LastHash() LaneBlockHeaderHash { return m.lastHash }
 // Verify verifies the LaneRange against the committee.
 func (m *LaneRange) Verify(c *Committee) error {
 	if !c.HasLane(m.lane) {
-		return fmt.Errorf("%q is not a lane", m.lane)
+		return fmt.Errorf("%q: %w", m.lane, ErrNotALane)
 	}
 	if m.first > m.next {
 		return fmt.Errorf("invalid range [%v,%v)", m.first, m.next)
@@ -79,6 +79,7 @@ func ParseRoadBlockHeaderHash(bytes []byte) (RoadBlockHeaderHash, error) {
 // RoadBlockHeader identifies a road block and contains its parent hash, timestamp and lane ranges.
 type RoadBlockHeader struct {
 	utils.ReadOnly
+	chainID    ChainID
 	epochIndex EpochIndex
 	height     RoadHeight
 	parentHash utils.Option[RoadBlockHeaderHash]
@@ -87,6 +88,7 @@ type RoadBlockHeader struct {
 }
 
 func newRoadBlockHeader(
+	chainID ChainID,
 	epochIndex EpochIndex,
 	height RoadHeight,
 	parentHash utils.Option[RoadBlockHeaderHash],
@@ -97,7 +99,7 @@ func newRoadBlockHeader(
 	for _, r := range laneRanges {
 		laneRangesM[r.Lane()] = r
 	}
-	return &RoadBlockHeader{epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesM}
+	return &RoadBlockHeader{chainID: chainID, epochIndex: epochIndex, height: height, parentHash: parentHash, timestamp: timestamp, laneRanges: laneRangesM}
 }
 
 // EpochIndex returns the epoch containing this road block.
@@ -179,12 +181,15 @@ const minTimestampDiff = time.Microsecond
 // NextTimestamp returns the lowest allowed timestamp for the next proposal.
 func (m *RoadBlockHeader) NextTimestamp() time.Time { return m.Timestamp().Add(minTimestampDiff) }
 
-// Verify checks epoch binding, road range, and lane-range validity.
+// Verify checks the chain ID, epoch binding, road range, and lane-range validity.
 func (m *RoadBlockHeader) Verify(ep *Epoch) error {
+	c := ep.Committee()
+	if err := m.chainID.Verify(c.ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
 	if err := m.view(0).Verify(ep); err != nil {
 		return fmt.Errorf("view: %w", err)
 	}
-	c := ep.Committee()
 	for _, r := range m.laneRanges {
 		if got := r.Len(); got > ep.Params().LaneRangeCap() {
 			return fmt.Errorf("laneRange[%v].Len() = %d, want <= %d", r.Lane(), got, ep.Params().LaneRangeCap())
@@ -314,6 +319,7 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 		sort.Slice(laneRanges, func(i, j int) bool { return laneRanges[i].Lane().Compare(laneRanges[j].Lane()) < 0 })
 		return &pb.RoadBlockHeader{
 			EpochIndex: new(uint64(m.epochIndex)),
+			ChainId:    new(uint64(m.chainID)),
 			Height:     new(uint64(m.height)),
 			Timestamp:  TimeConv.Encode(m.timestamp),
 			LaneRanges: LaneRangeConv.EncodeSlice(laneRanges),
@@ -323,6 +329,9 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 	Decode: func(m *pb.RoadBlockHeader) (*RoadBlockHeader, error) {
 		if m.EpochIndex == nil {
 			return nil, fmt.Errorf("epoch_index: missing")
+		}
+		if m.ChainId == nil {
+			return nil, fmt.Errorf("chain_id: missing")
 		}
 		if m.Height == nil {
 			return nil, fmt.Errorf("height: missing")
@@ -343,7 +352,7 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 			}
 			parentHash = utils.Some(h)
 		}
-		header := newRoadBlockHeader(EpochIndex(*m.EpochIndex), RoadHeight(*m.Height), parentHash, timestamp, laneRanges)
+		header := newRoadBlockHeader(ChainID(*m.ChainId), EpochIndex(*m.EpochIndex), RoadHeight(*m.Height), parentHash, timestamp, laneRanges)
 		if len(header.laneRanges) != len(laneRanges) {
 			return nil, fmt.Errorf("lane_ranges: duplicate ranges")
 		}

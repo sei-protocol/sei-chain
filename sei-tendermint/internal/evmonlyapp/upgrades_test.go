@@ -34,7 +34,7 @@ func TestEVMOnlyApplicationRecordsAppliedUpgradesAtTheFirstBlock(t *testing.T) {
 	applied := append(upgradenames.Giga(), testUpgradeName)
 	handlers := upgradeHandlers()
 	handlers[testUpgradeName] = nil
-	registry := newGovRegistry(gov.DefaultParams(), 0, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: applied}, utils.None[staking.Genesis](), utils.None[distribution.Genesis](), handlers)
+	registry := newGovRegistry(gov.DefaultParams(), 0, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: applied}, utils.None[staking.Genesis](), utils.None[distribution.Genesis](), nil, handlers)
 	app := newEVMOnlyTestAppWithRegistry(t, registry)
 
 	out, err := precompileCall(t, app, upgrade.Address, upgrade.ABI, upgrade.AppliedPlanMethod, applied[len(applied)-1])
@@ -110,7 +110,7 @@ func upgradeTestApp(t *testing.T, home string, withTestUpgrade bool) upgradeTest
 	params := gov.DefaultParams()
 	params.VotingPeriod = uint64(4 * time.Second)
 	params.ExpeditedVotingPeriod = uint64(2 * time.Second)
-	registry := newGovRegistry(params, 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, utils.None[staking.Genesis](), utils.None[distribution.Genesis](), handlers)
+	registry := newGovRegistry(params, 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, utils.None[staking.Genesis](), utils.None[distribution.Genesis](), nil, handlers)
 	storage := openEVMOnlyTestStorageAt(t, home)
 	app, err := NewEVMOnlyApplication(evmOnlyTestChainID, storage, openEVMOnlyTestEpochs(t, storage, nil, 1), gigaconfig.DefaultConfig.Execution, utils.Some(registry), evmOnlyTestAlloc(1), utils.Some(home))
 	require.NoError(t, err)

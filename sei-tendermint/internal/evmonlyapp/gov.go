@@ -12,6 +12,7 @@ import (
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -36,18 +37,18 @@ type GovUpgrades struct {
 // and distributionGenesis are both set. Gov weighs votes by electorate, or,
 // with staking, by staking's bonded set once staking has bonded one. The
 // chain's first block writes params, startingProposalID,
-// evmOnlyGenesisEVMParams, upgrades.Applied, distributionGenesis and
-// stakingGenesis, and gov and params refuse calls until it does. On a chain
-// that began without staking, the block that applies stakingStartUpgrade
-// writes stakingGenesis. Staking refuses to stage operations until
-// stakingGenesis is written, and distribution does nothing until
-// distributionGenesis is, so on a chain past its first block without it,
+// evmOnlyGenesisEVMParams, autobahnGenesis when set, upgrades.Applied,
+// distributionGenesis and stakingGenesis, and gov and params refuse calls
+// until it does. On a chain that began without staking, the block that applies
+// stakingStartUpgrade writes stakingGenesis. Staking refuses to stage
+// operations until stakingGenesis is written, and distribution does nothing
+// until distributionGenesis is, so on a chain past its first block without it,
 // distribution never starts.
-func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], distributionGenesis utils.Option[distribution.Genesis]) precompiles.Registry {
-	return newGovRegistry(params, startingProposalID, electorate, upgrades, stakingGenesis, distributionGenesis, upgradeHandlers())
+func NewGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], distributionGenesis utils.Option[distribution.Genesis], autobahnGenesis *atypes.EpochParams) precompiles.Registry {
+	return newGovRegistry(params, startingProposalID, electorate, upgrades, stakingGenesis, distributionGenesis, autobahnGenesis, upgradeHandlers())
 }
 
-func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], distributionGenesis utils.Option[distribution.Genesis], handlers map[string]upgrade.Handler) precompiles.Registry {
+func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov.GenesisElectorate, upgrades GovUpgrades, stakingGenesis utils.Option[staking.Genesis], distributionGenesis utils.Option[distribution.Genesis], autobahnGenesis *atypes.EpochParams, handlers map[string]upgrade.Handler) precompiles.Registry {
 	stakingGenesisState, staked := stakingGenesis.Get()
 	govContract := gov.Precompile{Electorate: electorate}
 	if staked {
@@ -59,6 +60,7 @@ func newGovRegistry(params gov.Params, startingProposalID uint64, electorate gov
 			params:             params,
 			startingProposalID: startingProposalID,
 			appliedUpgrades:    slices.Clone(upgrades.Applied),
+			autobahnGenesis:    autobahnGenesis,
 		},
 		chainparams.Address: paramsPrecompile{},
 	}
@@ -115,6 +117,7 @@ type govPrecompile struct {
 	params             gov.Params
 	startingProposalID uint64
 	appliedUpgrades    []string
+	autobahnGenesis    *atypes.EpochParams
 }
 
 func (g govPrecompile) Run(ctx *precompiles.Context, input []byte) ([]byte, error) {
@@ -130,6 +133,11 @@ func (g govPrecompile) EndBlock(block precompiles.BlockContext, state precompile
 			if err := write(state, block.Number); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if !chainparams.HasAutobahn(state) {
+		if err := g.writeAutobahnGenesis(state, block.Number); err != nil {
+			return nil, err
 		}
 	}
 	return g.Precompile.EndBlock(block, state)
@@ -161,6 +169,14 @@ func (g govPrecompile) writeGovGenesis(state precompiles.State, _ uint64) error 
 // writeEVMGenesis writes evmOnlyGenesisEVMParams as the evm params.
 func writeEVMGenesis(state precompiles.State, _ uint64) error {
 	return chainparams.WriteEVM(state, evmOnlyGenesisEVMParams)
+}
+
+// writeAutobahnGenesis writes g.autobahnGenesis as the autobahn params, when set.
+func (g govPrecompile) writeAutobahnGenesis(state precompiles.State, _ uint64) error {
+	if g.autobahnGenesis == nil {
+		return nil
+	}
+	return chainparams.WriteAutobahn(state, chainparams.AutobahnFromEpochParams(g.autobahnGenesis))
 }
 
 // writeUpgradeGenesis records the upgrades the chain starts past as applied
@@ -199,7 +215,41 @@ func (p stakingPrecompile) startAtUpgrade(block precompiles.BlockContext, state 
 	if staking.HasParams(state) {
 		return nil
 	}
-	return p.WriteGenesis(block, state, p.genesis)
+	genesis, skipped := fundedGenesis(state, p.genesis)
+	// Staking with no validator could never start, so writing the configured
+	// validators fails the block instead.
+	if len(genesis.Validators) == 0 {
+		return p.WriteGenesis(block, state, p.genesis)
+	}
+	if err := p.WriteGenesis(block, state, genesis); err != nil {
+		return err
+	}
+	for _, v := range skipped {
+		logger.Warn("skipping staking genesis validator; operator cannot pay self-delegation",
+			"height", block.Number,
+			"operator", v.Operator,
+			"balance", state.GetBalance(v.Operator),
+			"self_delegation", v.SelfDelegation,
+		)
+	}
+	return nil
+}
+
+// fundedGenesis returns g with only the validators whose operator holds at
+// least its self-delegation in state, and the validators it left out.
+func fundedGenesis(state precompiles.State, g staking.Genesis) (staking.Genesis, []staking.GenesisValidator) {
+	// Operators' balances move between configuration and the upgrade.
+	funded := make([]staking.GenesisValidator, 0, len(g.Validators))
+	var skipped []staking.GenesisValidator
+	for _, v := range g.Validators {
+		if state.GetBalance(v.Operator).Cmp(v.SelfDelegation) < 0 {
+			skipped = append(skipped, v)
+			continue
+		}
+		funded = append(funded, v)
+	}
+	g.Validators = funded
+	return g, skipped
 }
 
 // distributionPrecompile is distribution with the genesis it writes at the

@@ -19,7 +19,7 @@ func setContractExecutionDisabled(ctx sdk.Context, keepers TestKeepers, disabled
 }
 
 // executeThroughKeeper has owner release escrow through the permissioned keeper, the route
-// the EVM wasmd and solo precompiles take.
+// the EVM wasmd precompile takes.
 func (f executeFixture) executeThroughKeeper(t *testing.T, ctx sdk.Context, keepers TestKeepers) error {
 	t.Helper()
 	_, err := keepers.ContractKeeper.Execute(ctx, f.escrow, f.owner, hackatomRelease, nil)

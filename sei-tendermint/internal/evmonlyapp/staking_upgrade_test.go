@@ -1,7 +1,10 @@
 package evmonlyapp
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"math/big"
 	"slices"
 	"testing"
@@ -55,7 +58,7 @@ func openStakingStartTestNode(t *testing.T, home string, configured abevm.Commit
 	params.VotingPeriod = uint64(4 * time.Second)
 	params.ExpeditedVotingPeriod = uint64(2 * time.Second)
 	applied := slices.DeleteFunc(upgradenames.Giga(), func(name string) bool { return name == stakingStartUpgrade })
-	registry := newGovRegistry(params, 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: applied}, genesis, utils.None[distribution.Genesis](), handlers)
+	registry := newGovRegistry(params, 0, gov.GenesisElectorate{anvilAddress(t): big.NewInt(1)}, GovUpgrades{Applied: applied}, genesis, utils.None[distribution.Genesis](), nil, handlers)
 	storage := openEVMOnlyTestStorageAt(t, home)
 	app, err := NewEVMOnlyApplication(
 		evmOnlyTestChainID,
@@ -160,6 +163,44 @@ func TestStakingStartUpgradeLeavesStakingThatBeganAtGenesisAsItIs(t *testing.T) 
 	require.Equal(t, testSei(10), validator.Tokens, "the upgrade leaves the genesis stake as it is")
 	after := node.app.EvmBalance(operator)
 	require.Equal(t, before, after, "and takes no second self-delegation")
+}
+
+func TestStakingStartUpgradeLeavesOutAValidatorWhoseOperatorCannotPayItsSelfDelegation(t *testing.T) {
+	configuredKey := autobahnKey(ed25519.TestSecretKey([]byte("configured")).Public())
+	paying, unfunded := common.HexToAddress("0xc2"), common.HexToAddress("0xc3")
+	genesis := stakingStartTestGenesis(paying)
+	genesis.Validators = append(genesis.Validators, testGenesisValidator(unfunded, ed25519.TestSecretKey([]byte("unfunded")).Public(), 10))
+	home := t.TempDir()
+	old := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.None[staking.Genesis](), paying)
+	haltAtStakingStart(t, old)
+	old.close(t)
+
+	node := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.Some(genesis), paying)
+	t.Cleanup(func() { node.close(t) })
+	var logs bytes.Buffer
+	previousLogger := logger
+	logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	defer func() { logger = previousLogger }()
+
+	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 8))
+	require.Equal(t, uint64(8), appliedAt(t, node.app, stakingStartUpgrade))
+	validator, err := stakingValidator(t, node.app, paying)
+	require.NoError(t, err, "the upgrade starts staking with the operator that can pay")
+	require.Equal(t, testSei(10), validator.Tokens)
+	_, err = stakingValidator(t, node.app, unfunded)
+	require.Error(t, err, "and leaves out the one that cannot")
+	var entry struct {
+		Level    string         `json:"level"`
+		Height   uint64         `json:"height"`
+		Operator common.Address `json:"operator"`
+	}
+	require.NoError(t, json.Unmarshal(logs.Bytes(), &entry))
+	require.Equal(t, "WARN", entry.Level)
+	require.Equal(t, uint64(8), entry.Height)
+	require.Equal(t, unfunded, entry.Operator)
+
+	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 9))
+	require.Equal(t, map[types.PublicKey]uint64{autobahnKey(stakingStartTestKey): 10}, committeeWeights(t, node.app, 4))
 }
 
 func TestStakingStartUpgradeFailsTheBlockWhenAnOperatorCannotPayItsSelfDelegation(t *testing.T) {

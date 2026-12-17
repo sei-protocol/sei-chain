@@ -150,7 +150,7 @@ func TestTimeoutVotes_QuorumFormsQC(t *testing.T) {
 	pqc := makePrepareQC(e.keys, types.GenProposalForEpoch(rng, e.ep, e.view))
 
 	for _, k := range e.quorum {
-		tv.pushVerifiedVote(e.ep.Committee(), types.NewFullTimeoutVote(k, e.view, utils.Some(pqc)))
+		tv.pushVerifiedVote(e.ep.Committee(), types.NewFullTimeoutVote(types.TestChainID, k, e.view, utils.Some(pqc)))
 	}
 	got, ok := tv.qc.Load().Get()
 	require.True(t, ok)
@@ -172,7 +172,7 @@ func TestTimeoutVotes_DifferingPrepareQCsFormQC(t *testing.T) {
 		if i == 0 {
 			latest = utils.Some(pqc)
 		}
-		tv.pushVerifiedVote(e.ep.Committee(), types.NewFullTimeoutVote(k, e.view, latest))
+		tv.pushVerifiedVote(e.ep.Committee(), types.NewFullTimeoutVote(types.TestChainID, k, e.view, latest))
 	}
 	got, ok := tv.qc.Load().Get()
 	require.True(t, ok)

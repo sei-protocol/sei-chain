@@ -10,8 +10,8 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
@@ -19,7 +19,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -55,6 +54,10 @@ type GigaStorageManager struct {
 	// dataLake writes blocks, AppQCs and the app hashes appHashBuilder stores to their data lake stores when those
 	// are enabled, and does nothing otherwise.
 	dataLake *datalake.GigaDataLake
+
+	// dataLakePool compresses and decompresses the values of every data lake store. Nil when no data lake store
+	// is enabled.
+	dataLakePool threading.Pool
 
 	// stateDB owns the live state DB, the historical state DB and the state WAL they share, along
 	// with the checkpoint schedule those stores run on.
@@ -149,11 +152,25 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	}
 	defer closeOnFailure(&retErr, "app hash vault", hashVault.Close)
 
+	var dataLakePool threading.Pool
+	dataLakeConfig := cfg.DataLakeConfig
+	if dataLakeConfig.BlockConfig.Enabled || dataLakeConfig.AppQCConfig.Enabled ||
+		dataLakeConfig.StateChangeConfig.Enabled || dataLakeConfig.AppHashConfig.Enabled {
+		threads := dataLakeConfig.CompressionThreadCount
+		dataLakePool = threading.NewFixedPool("datalake-compression", threads, threads)
+		// Deferred before the data lake stores open, so it runs after they close.
+		defer func() {
+			if retErr != nil {
+				dataLakePool.Close()
+			}
+		}()
+	}
+
 	timer.SetPhase("data_lake")
 	// Before the app hash builder, which writes to it from its setup on, and the garbage collector, which could
 	// prune a record the data lake still lacks while it is being written.
 	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore, hashVault,
-		types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight), target)
+		types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight), target, dataLakePool)
 	if err != nil {
 		return nil, fmt.Errorf("open data lake: %w", err)
 	}
@@ -182,7 +199,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	defer closeOnFailure(&retErr, "BUD hasher", budHasher.Close)
 
 	timer.SetPhase("state_db")
-	stateDB, err := openStateDB(ctx, cfg, budHasher)
+	stateDB, err := openStateDB(ctx, cfg, budHasher, dataLakePool)
 	if err != nil {
 		return nil, fmt.Errorf("open the state DB: %w", err)
 	}
@@ -226,6 +243,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		archive:        archiveStore,
 		archiveReader:  archiveReader,
 		dataLake:       dataLake,
+		dataLakePool:   dataLakePool,
 		stateDB:        stateDB,
 		gc:             gc,
 		appHashBuilder: appHashBuilder,
@@ -242,6 +260,8 @@ func openStateDB(
 	cfg *config.GigaStorageConfig,
 	// The hasher each block the state DB commits is submitted to.
 	budHasher bud.BUDHasher,
+	// Compresses and decompresses the state changes data lake store's blocks. Nil when that store is disabled.
+	dataLakePool threading.Pool,
 ) (_ *giga.StateDB, retErr error) {
 	timer := utils.NewLoggingPhaseTimer(logger)
 	timer.SetPhase("live_state_db")
@@ -279,7 +299,7 @@ func openStateDB(
 		timer.SetPhase("state_changes_data_lake")
 		height := uint64(liveStateDB.Version()) //nolint:gosec // live state DB versions are never negative
 		stateChangesDataLake, err = datalake.OpenStateChangesDataLake(
-			ctx, cfg.DataLakeConfig.StateChangeConfig, wal, height)
+			ctx, cfg.DataLakeConfig.StateChangeConfig, wal, height, dataLakePool)
 		if err != nil {
 			return nil, fmt.Errorf("open the state changes data lake: %w", err)
 		}
@@ -379,20 +399,22 @@ func (m *GigaStorageManager) BlockStore() *blockstore.Store { return m.blockStor
 // ReceiptDB returns the receipt store, or nil when receipts are disabled.
 func (m *GigaStorageManager) ReceiptDB() receiptdb.GigaReceiptStore { return m.receiptDB }
 
-// ReceiptReader returns the receipt store to serve reads from: ReceiptDB, reading from the history archive the
-// block stats ReceiptDB no longer holds when an archive is configured.
-func (m *GigaStorageManager) ReceiptReader() receiptdb.GigaReceiptStore {
-	if m.receiptDB == nil || m.archiveReader == nil {
-		return m.receiptDB
+// ChainReader returns the reader of the blocks, transactions, receipts and logs of the blocks this node has
+// executed, or nil when receipts are disabled.
+func (m *GigaStorageManager) ChainReader() *ChainReader {
+	if m.receiptDB == nil {
+		return nil
 	}
-	return &archiveReceiptStore{GigaReceiptStore: m.receiptDB, archive: m.archiveReader}
+	return NewChainReader(m.blockStore, m.receiptDB, m.archiveReader)
+}
+
+// StateReader returns the reader of the EVM state after a committed block.
+func (m *GigaStorageManager) StateReader() *StateReader {
+	return NewStateReader(m.stateDB, m.archiveReader)
 }
 
 // Archive returns the history archive, or nil when no archive is configured.
 func (m *GigaStorageManager) Archive() archive.ArchivalStore { return m.archive }
-
-// ArchiveReader returns the history archive's reader, or nil when no archive is configured.
-func (m *GigaStorageManager) ArchiveReader() archive.ArchivalReader { return m.archiveReader }
 
 // StateDB returns the Giga state DB over the state WAL, the live state DB and the historical state DB.
 func (m *GigaStorageManager) StateDB() *giga.StateDB { return m.stateDB }
@@ -468,6 +490,11 @@ func (m *GigaStorageManager) Close() error {
 	if err := m.dataLake.Close(); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("close data lake: %w", err))
 	}
+	if m.dataLakePool != nil {
+		timer.SetPhase("data_lake_pool")
+		// After the data lake and the state DB, whose data lake stores compress on it until they close.
+		m.dataLakePool.Close()
+	}
 	timer.SetPhase("app_hash_vault")
 	// After the builder, which stores into it until it stops.
 	if err := m.appHashVault.Close(); err != nil {
@@ -480,46 +507,4 @@ func (m *GigaStorageManager) Close() error {
 		}
 	}
 	return errs
-}
-
-// archiveReceiptStore is a receipt store that reads from a history archive the block stats its local store no
-// longer holds.
-type archiveReceiptStore struct {
-	receiptdb.GigaReceiptStore
-	archive archive.ArchivalReader
-}
-
-// GetBlockStats returns blockNumber's stats from the local store, or its gas used and base fee from the archive
-// when the local store no longer holds the block. It returns receiptdb.ErrNotFound when neither does.
-func (s *archiveReceiptStore) GetBlockStats(ctx sdk.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
-	stats, err := s.GigaReceiptStore.GetBlockStats(ctx, blockNumber)
-	if !errors.Is(err, receiptdb.ErrNotFound) {
-		return stats, err
-	}
-	reqCtx := requestContext(ctx)
-	header, err := s.archive.BlockHeader(reqCtx, blockNumber)
-	if err != nil {
-		return receipttypes.BlockStats{}, archiveReadError(reqCtx, err, fmt.Sprintf("block %d", blockNumber))
-	}
-	return receipttypes.BlockStats{TotalGasUsed: header.GasUsed, BaseFee: header.BaseFee}, nil
-}
-
-// requestContext returns the request context ctx carries, or the background context when it carries none.
-func requestContext(ctx sdk.Context) context.Context {
-	if reqCtx := ctx.Context(); reqCtx != nil {
-		return reqCtx
-	}
-	return context.Background()
-}
-
-// archiveReadError returns err, the failure of the archive read of what under ctx, as a receipt store reports it.
-func archiveReadError(ctx context.Context, err error, what string) error {
-	switch {
-	case errors.Is(err, archive.ErrNotFound):
-		return receiptdb.ErrNotFound
-	case ctx.Err() != nil:
-		// A read cut short by the request can fail with a connection error rather than the request's own.
-		return ctx.Err()
-	}
-	return fmt.Errorf("read %s from the archive: %w", what, err)
 }

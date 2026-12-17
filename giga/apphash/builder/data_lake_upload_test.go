@@ -7,10 +7,12 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // openBuilderWithDataLake opens the hash vault in dir, a data lake whose app hashes store is in lakeConfig's bucket and
@@ -26,9 +28,12 @@ func openBuilderWithDataLake(
 	hashVault, err := vault.NewStandardHashVault(
 		config.HashVaultConfig, config.ChainID, config.GigaActivationHeight)
 	require.NoError(t, err)
-	lakeConfigs := datalake.GigaDataLakeConfig{AppHashConfig: lakeConfig}
+	lakeConfigs := datalake.DefaultGigaDataLakeConfig()
+	lakeConfigs.AppHashConfig = lakeConfig
+	pool := threading.NewFixedPool("test", 2, 2)
+	t.Cleanup(pool.Close)
 	dataLake, err := datalake.NewGigaDataLake(t.Context(), lakeConfigs, nil, hashVault,
-		types.RoadHeight(config.GigaActivationHeight), highestAppHashToKeep)
+		types.RoadHeight(config.GigaActivationHeight), highestAppHashToKeep, pool)
 	require.NoError(t, err)
 	b, err := NewStandardAppHashBuilder(t.Context(), config, hashVault, dataLake)
 	require.NoError(t, err)
@@ -39,7 +44,8 @@ func openBuilderWithDataLake(
 // holds consecutive blocks. The app hashes data lake store must not be open.
 func requireUploaded(t *testing.T, lakeConfig cdkdatalake.DataLakeConfig, expected []*apphash.AppHashData) {
 	t.Helper()
-	store, err := cdkdatalake.NewCDKDataLake(t.Context(), apphashlake.AppHashesStoreName, false, lakeConfig)
+	store, err := cdkdatalake.NewCDKDataLake(
+		t.Context(), apphashlake.AppHashesStoreName, false, lakeConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, store.Close()) }()
 	first, ok := store.GetFirstKey()

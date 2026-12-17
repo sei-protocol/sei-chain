@@ -74,7 +74,7 @@ func TestGenesisRegistryWithParams(committee *types.Committee, firstRoad types.R
 	for lane := range committee.Lanes().All() {
 		weights[lane.Validator] = committee.Weight(lane.Validator)
 	}
-	registry, err := types.GenesisRegistry(weights, firstRoad, params)
+	registry, err := types.GenesisRegistry(committee.ChainID(), weights, firstRoad, params)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func genRegistry(rng utils.Rng, size int, params *types.EpochParams) (*TestRegis
 		weights[sk.Public()] = 1000 + uint64(rng.Intn(1000)) //nolint:gosec
 	}
 	firstHeight := types.GenRoadHeight(rng)%1000000 + 1
-	snapshot, err := types.GenesisRegistry(weights, firstHeight, params)
+	snapshot, err := types.GenesisRegistry(types.TestChainID, weights, firstHeight, params)
 	utils.OrPanic(err)
 	registry := newTestRegistry(snapshot)
 	return registry, sks, weights
@@ -102,25 +102,15 @@ func (r *TestRegistry) TryPushEpoch(road types.RoadHeight, weights map[types.Pub
 
 func (r *TestRegistry) tryPushEpoch(road types.RoadHeight, weights map[types.PublicKey]uint64, override utils.Option[*types.EpochParams]) error {
 	for state := range r.state.Lock() {
-		next, err := state.registry.Advance(road, weights)
+		epochs := state.registry.Epochs()
+		params := override.Or(epochs[len(epochs)-1].Params())
+		next, err := state.registry.Advance(road, weights, params)
 		if err != nil {
 			return err
 		}
 		registry, ok := next.Get()
 		if !ok {
 			return nil
-		}
-		if params, ok := override.Get(); ok {
-			// Decode fixture records with different parameters to exercise epoch transitions.
-			epochs := registry.Epochs()
-			last := len(epochs) - 1
-			ep := epochs[last]
-			record := types.EpochRegistryConv.Encode(registry)
-			record.Epochs[last] = types.EpochConv.Encode(types.NewEpoch(ep.EpochIndex(), ep.RoadRange().First, ep.Committee(), params))
-			registry, err = types.EpochRegistryConv.DecodeReq(record)
-			if err != nil {
-				return err
-			}
 		}
 		state.registry = registry
 		return nil

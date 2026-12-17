@@ -45,11 +45,15 @@ func (s *cdkDataLake) run() {
 	}
 }
 
-// releaseResources stops the writer and reader and closes the bucket, recording a failure to close the bucket in
-// closeErr.
+// releaseResources stops the writer and reader, closes the pool if the store created it, and closes the bucket,
+// recording a failure to close the bucket in closeErr.
 func (s *cdkDataLake) releaseResources() {
 	s.writer.Close()
 	s.reader.Close()
+	if s.ownsPool {
+		// After the writer and reader stop, since they submit to the pool until then.
+		s.pool.Close()
+	}
 	if err := s.bucket.Close(); err != nil {
 		s.closeErr = errors.Join(s.closeErr, fmt.Errorf("close bucket: %w", err))
 	}

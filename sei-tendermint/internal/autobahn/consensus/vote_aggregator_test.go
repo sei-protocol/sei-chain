@@ -21,7 +21,7 @@ func newVoteTestEnv(rng utils.Rng) voteTestEnv {
 	for _, k := range keys {
 		weights[k.Public()] = 1
 	}
-	c := utils.OrPanic1(types.NewCommittee(weights))
+	c := utils.OrPanic1(types.NewCommittee(types.TestChainID, weights))
 	ep := types.NewEpoch(0, 0, c, types.DefaultEpochParams())
 	return voteTestEnv{
 		keys:   keys,

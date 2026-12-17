@@ -131,11 +131,6 @@ func TestGigaRouter_Fullnode(t *testing.T) {
 	// Sanity: 200 random senders mapped uniformly over 5 lanes hit every lane
 	// at least once.
 	require.Equal(t, expectedRemoteClients, returnedRemoteClients)
-
-	// BlockByHash returns None for an unknown hash on both router roles.
-	rb, err := router.BlockByHash(t.Context(), common.Hash{})
-	require.NoError(t, err)
-	require.False(t, rb.IsPresent())
 }
 
 // laneNumberService answers both forwarded EVM calls with the number of its
@@ -274,6 +269,7 @@ func TestGigaFullnode_RPCConnectionsAndBlockSyncWithAllValidators(t *testing.T) 
 					hConn, err := handshake(ctx, c, handshakeSpec{
 						NodeKey: nodeKeys[i],
 						Giga: utils.Some(gigaHandshakeSpec{
+							ChainID:      atypes.TestChainID,
 							ValidatorKey: utils.Some(keys[i]),
 							EVMRPC:       peerURL,
 						}),

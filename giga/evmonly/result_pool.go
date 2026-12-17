@@ -119,14 +119,18 @@ func (r *BlockResult) prepareIndexedResults(txCount int) {
 	if cap(r.Txs) < txCount {
 		r.Txs = make([]TxResult, txCount)
 	} else {
+		if len(r.Txs) > 0 {
+			clear(r.Txs)
+		}
 		r.Txs = r.Txs[:txCount]
-		clear(r.Txs)
 	}
 	if cap(r.Receipts) < txCount {
 		r.Receipts = make(ethtypes.Receipts, txCount)
 	} else {
+		if len(r.Receipts) > 0 {
+			clear(r.Receipts)
+		}
 		r.Receipts = r.Receipts[:txCount]
-		clear(r.Receipts)
 	}
 }
 

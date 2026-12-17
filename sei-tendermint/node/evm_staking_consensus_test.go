@@ -66,6 +66,11 @@ type stakingNetwork struct {
 // validator's storage closes when the test ends.
 func newStakingNetwork(t *testing.T) *stakingNetwork {
 	t.Helper()
+	return newStakingNetworkWithGovParams(t, gov.DefaultParams())
+}
+
+func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *stakingNetwork {
+	t.Helper()
 	net := &stakingNetwork{delegator: newTestAccount(t, "staking-network-delegator")}
 	alloc := map[common.Address]config.EVMGenesisAccount{
 		net.delegator.address: stakingTestAccount(sei(1_000)),
@@ -113,7 +118,7 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 		fc := defaultFileConfig(t, entries)
 		fc.DialInterval = jsonutil.Duration(100 * time.Millisecond)
 		fc.EnableEvmProxy = utils.Some(false)
-		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
+		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(govParams)})
 		fc.EVMStaking = utils.Some(config.EVMStaking{})
 		fc.EVMAlloc = alloc
 		cfg := config.TestConfig().SetRoot(t.TempDir())
@@ -271,7 +276,7 @@ func committeeWeights(e *atypes.Epoch) map[atypes.PublicKey]uint64 {
 
 // withWeights returns e with a committee of weights in place of its own.
 func withWeights(e *atypes.Epoch, weights map[atypes.PublicKey]uint64) (*atypes.Epoch, error) {
-	committee, err := atypes.NewCommittee(weights)
+	committee, err := atypes.NewCommittee(e.Committee().ChainID(), weights)
 	if err != nil {
 		return nil, err
 	}
@@ -365,6 +370,11 @@ func TestEVMOnlyStakingDelegationChangesTheCommitteeConsensusRunsOn(t *testing.T
 			return err
 		}
 		if _, err := a.commitQC(ctx, delegatedEpoch.RoadRange().First); err != nil {
+			return err
+		}
+		// AppQCs are applied in road order, so A cannot leave the delegated epoch until
+		// the genesis committee has certified the last road before it.
+		if _, err := a.router.TestData().AppQC(ctx, delegatedEpoch.RoadRange().First-1); err != nil {
 			return err
 		}
 
