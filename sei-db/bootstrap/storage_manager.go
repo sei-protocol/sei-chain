@@ -195,8 +195,9 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		return nil, fmt.Errorf("open the state DB: %w", err)
 	}
 	defer closeOnFailure(&retErr, "state DB", stateDB.Close)
+	height := uint64(stateDB.LiveStateDB().Version()) //nolint:gosec // live state DB versions are never negative
 	timer.SetPhase("repair_state_changes_data_lake")
-	if err := dataLake.RepairStateChanges(ctx, stateDB.WAL()); err != nil {
+	if err := dataLake.RepairStateChanges(ctx, stateDB.WAL(), height); err != nil {
 		return nil, fmt.Errorf("repair the state changes data lake: %w", err)
 	}
 
@@ -210,7 +211,6 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	}
 
 	timer.SetPhase("app_hash_builder_setup")
-	height := uint64(stateDB.LiveStateDB().Version()) //nolint:gosec // live state DB versions are never negative
 	if err := connectLiveStateDBToAppHashBuilder(ctx, stateDB, appHashBuilder, height); err != nil {
 		return nil, fmt.Errorf("connect the live state DB to the app hash builder: %w", err)
 	}

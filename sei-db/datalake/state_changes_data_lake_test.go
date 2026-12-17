@@ -84,7 +84,7 @@ func TestBackfillsAnEmptyStateChangesDataLakeFromTheStateWAL(t *testing.T) {
 	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 7)
 	require.NoError(t, err)
 
-	require.NoError(t, lake.RepairStateChanges(t.Context(), wal))
+	require.NoError(t, lake.RepairStateChanges(t.Context(), wal, 7))
 	require.Equal(t, utils.Some(uint64(8)), lake.stateChangesDataLake.Next())
 	require.NoError(t, lake.Close())
 	requireStateChanges(t, config, 3, 8)
@@ -97,7 +97,7 @@ func TestBackfillResumesAfterTheStateChangesDataLakesHighestBlock(t *testing.T) 
 	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 7)
 	require.NoError(t, err)
 
-	require.NoError(t, lake.RepairStateChanges(t.Context(), wal))
+	require.NoError(t, lake.RepairStateChanges(t.Context(), wal, 7))
 	require.NoError(t, lake.Close())
 	requireStateChanges(t, config, 3, 8)
 }
@@ -110,7 +110,7 @@ func TestBackfillRefusesAGapBelowTheStateWAL(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 
-	err = lake.RepairStateChanges(t.Context(), wal)
+	err = lake.RepairStateChanges(t.Context(), wal, 7)
 	require.ErrorContains(t, err, "heights 3 to 4 would be missing")
 	require.Equal(t, utils.Some(uint64(3)), lake.stateChangesDataLake.Next())
 }
@@ -122,7 +122,7 @@ func TestOpeningTheStateChangesDataLakeRollsItBackToTheLiveStateDB(t *testing.T)
 
 	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 5)
 	require.NoError(t, err)
-	require.NoError(t, lake.RepairStateChanges(t.Context(), wal))
+	require.NoError(t, lake.RepairStateChanges(t.Context(), wal, 5))
 	require.Equal(t, utils.Some(uint64(6)), lake.stateChangesDataLake.Next())
 	require.NoError(t, lake.Close())
 	requireStateChanges(t, config, 1, 6)
@@ -135,10 +135,22 @@ func TestOpeningTheStateChangesDataLakeBackfillsItFromTheStateWAL(t *testing.T) 
 
 	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 8)
 	require.NoError(t, err)
-	require.NoError(t, lake.RepairStateChanges(t.Context(), wal))
+	require.NoError(t, lake.RepairStateChanges(t.Context(), wal, 8))
 	require.Equal(t, utils.Some(uint64(9)), lake.stateChangesDataLake.Next())
 	require.NoError(t, lake.Close())
 	requireStateChanges(t, config, 2, 9)
+}
+
+func TestOpeningTheStateChangesDataLakeRefusesAStoreEndingBelowTheLiveStateDB(t *testing.T) {
+	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	writeStateChanges(t, config, 1, 4)
+	wal := openTestStateWAL(t, 0, 0)
+
+	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 10)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, lake.Close()) }()
+	err = lake.RepairStateChanges(t.Context(), wal, 10)
+	require.ErrorContains(t, err, "ends at block 3, but the live state DB stands at block 10")
 }
 
 func TestOpeningAnEmptyStateChangesDataLakeOverAnEmptyStateWALLeavesItEmpty(t *testing.T) {
@@ -147,7 +159,7 @@ func TestOpeningAnEmptyStateChangesDataLakeOverAnEmptyStateWALLeavesItEmpty(t *t
 
 	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 10)
 	require.NoError(t, err)
-	require.NoError(t, lake.RepairStateChanges(t.Context(), wal))
+	require.NoError(t, lake.RepairStateChanges(t.Context(), wal, 10))
 	require.False(t, lake.stateChangesDataLake.Next().IsPresent())
 	require.NoError(t, lake.Close())
 }

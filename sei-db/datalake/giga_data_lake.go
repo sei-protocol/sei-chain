@@ -190,14 +190,36 @@ func (l *GigaDataLake) RepairAppHashes(
 }
 
 // Backfills the state changes store with the state changes the state WAL holds above the store's highest block. Errors
-// if that would leave a gap in the store.
+// if that would leave a gap in the store, or if the store then holds blocks but does not end at the live state DB's
+// block.
 func (l *GigaDataLake) RepairStateChanges(
 	ctx context.Context,
 	stateWAL statewal.StateWAL,
-) (retErr error) {
+	// The block the live state DB stands at.
+	liveStateDBVersion uint64,
+) error {
 	if l.stateChangesDataLake == nil {
 		return nil
 	}
+	if err := l.writeMissingStateChanges(ctx, stateWAL); err != nil {
+		return fmt.Errorf("write the state WAL's missing blocks: %w", err)
+	}
+	next, hasBlocks := l.stateChangesDataLake.Next().Get()
+	if hasBlocks && next != liveStateDBVersion+1 {
+		// Only an empty state WAL leaves the store below the live state DB, and then the next block the live
+		// state DB commits would leave a gap in the store.
+		return fmt.Errorf("the store %q ends at block %d, but the live state DB stands at block %d",
+			statelake.StateChangesStoreName, next-1, liveStateDBVersion)
+	}
+	return nil
+}
+
+// Writes to the state changes store the blocks the state WAL holds above the store's highest block. Errors if that
+// would leave a gap in the store.
+func (l *GigaDataLake) writeMissingStateChanges(
+	ctx context.Context,
+	stateWAL statewal.StateWAL,
+) (retErr error) {
 	hasRecords, first, last, err := stateWAL.GetStoredRange()
 	if err != nil {
 		return fmt.Errorf("read the state WAL's range: %w", err)
