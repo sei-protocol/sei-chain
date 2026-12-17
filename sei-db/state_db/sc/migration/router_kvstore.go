@@ -108,8 +108,13 @@ func (r *RouterCommitKVStore) Iterator(start []byte, end []byte, ascending bool)
 	return it
 }
 
+// ProofOf returns the proof of key, or the router's error when it cannot build one.
+func (r *RouterCommitKVStore) ProofOf(key []byte) (*ics23.CommitmentProof, error) {
+	return r.routerProvider().GetProof(r.storeName, key)
+}
+
 func (r *RouterCommitKVStore) GetProof(key []byte) *ics23.CommitmentProof {
-	proof, err := r.routerProvider().GetProof(r.storeName, key)
+	proof, err := r.ProofOf(key)
 	if err != nil {
 		panic(fmt.Errorf("RouterCommitKVStore.GetProof(store=%q): %w", r.storeName, err))
 	}
