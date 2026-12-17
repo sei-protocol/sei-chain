@@ -372,6 +372,11 @@ func TestEVMOnlyStakingDelegationChangesTheCommitteeConsensusRunsOn(t *testing.T
 		if _, err := a.commitQC(ctx, delegatedEpoch.RoadRange().First); err != nil {
 			return err
 		}
+		// AppQCs are applied in road order, so A cannot leave the delegated epoch until
+		// the genesis committee has certified the last road before it.
+		if _, err := a.router.TestData().AppQC(ctx, delegatedEpoch.RoadRange().First-1); err != nil {
+			return err
+		}
 
 		// Under the delegated weights A alone holds a commit quorum, so consensus
 		// keeps committing once the others stop, until it has certified two
