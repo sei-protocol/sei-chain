@@ -416,23 +416,24 @@ func TestGetLogsEndToEnd(t *testing.T) {
 type logHistory struct {
 	archive.ArchivalReader
 	logs  []*ethtypes.Log
-	first uint64
-	head  uint64
+	first abevm.EvmHeight
+	head  abevm.EvmHeight
 }
 
-func (h logHistory) FirstBlock(context.Context) (uint64, error) { return h.first, nil }
+func (h logHistory) FirstBlock(context.Context) (abevm.EvmHeight, error) { return h.first, nil }
 
-func (h logHistory) LatestBlock() uint64 { return h.head }
+func (h logHistory) LatestBlock() abevm.EvmHeight { return h.head }
 
 func (h logHistory) FilterLogs(
 	_ context.Context,
-	from uint64,
-	to uint64,
+	from abevm.EvmHeight,
+	to abevm.EvmHeight,
 	_ filters.FilterCriteria,
 	yield func(*ethtypes.Log) error,
 ) error {
 	for _, lg := range h.logs {
-		if lg.BlockNumber < from || lg.BlockNumber > to || lg.BlockNumber > h.head {
+		height := abevm.EvmHeight(lg.BlockNumber)
+		if height < from || height > to || height > h.head {
 			continue
 		}
 		if err := yield(lg); err != nil {
@@ -531,7 +532,7 @@ type cancelSensitiveHistory struct {
 	logHistory
 }
 
-func (h cancelSensitiveHistory) FirstBlock(ctx context.Context) (uint64, error) {
+func (h cancelSensitiveHistory) FirstBlock(ctx context.Context) (abevm.EvmHeight, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -558,7 +559,7 @@ type connectionErrorHistory struct {
 	logHistory
 }
 
-func (connectionErrorHistory) FilterLogs(context.Context, uint64, uint64, filters.FilterCriteria,
+func (connectionErrorHistory) FilterLogs(context.Context, abevm.EvmHeight, abevm.EvmHeight, filters.FilterCriteria,
 	func(*ethtypes.Log) error) error {
 	return errors.New("write: connection reset by peer")
 }

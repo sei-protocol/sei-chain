@@ -13,7 +13,7 @@ import (
 type AppHashBuilderConfig struct {
 
 	// The EVM chain ID committed to by every app hash.
-	ChainID uint64
+	ChainID abevm.ChainID
 
 	// The giga activation height: the first block with an app hash, whose previous app hash is all zeros. Inputs
 	// for blocks below it are discarded. Must be the same on every node of the chain.

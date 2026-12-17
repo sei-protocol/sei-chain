@@ -38,7 +38,7 @@ var _ AppHashBuilder = (*StandardAppHashBuilder)(nil)
 type StandardAppHashBuilder struct {
 
 	// The EVM chain ID committed to by every app hash.
-	chainID uint64
+	chainID abevm.ChainID
 
 	// The first block with an app hash. Its previous app hash is all zeros.
 	gigaActivationHeight abevm.EvmHeight
@@ -334,7 +334,7 @@ func openHashLog(config AppHashBuilderConfig) *hashlog.HashLogWriter {
 
 // Reads the builder's startup state from hashVault. Its head is the highest block the vault knows. Errors if the
 // vault's records belong to a chain other than chainID.
-func loadStartupState(hashVault vault.HashVault, chainID uint64) (startupState, error) {
+func loadStartupState(hashVault vault.HashVault, chainID abevm.ChainID) (startupState, error) {
 	lowest, highest, err := hashVault.Bounds()
 	if err != nil {
 		return startupState{}, fmt.Errorf("failed to read hash vault bounds: %w", err)
@@ -343,7 +343,7 @@ func loadStartupState(hashVault vault.HashVault, chainID uint64) (startupState, 
 	if err != nil {
 		return startupState{}, fmt.Errorf("failed to read the newest app hash: %w", err)
 	}
-	if newest.ChainID() != chainID {
+	if abevm.ChainID(newest.ChainID()) != chainID {
 		return startupState{}, fmt.Errorf("hash vault holds app hashes for chain ID %d, not %d",
 			newest.ChainID(), chainID)
 	}
@@ -891,7 +891,7 @@ func (b *StandardAppHashBuilder) compareStoredRecord(record *apphash.AppHashData
 // chained from the app hash of the block before it, and writes it to the hash log.
 func (b *StandardAppHashBuilder) buildRecord(blockHeight abevm.EvmHeight, block *pendingBlock) *apphash.AppHashData {
 	record := apphash.NewAppHashData(
-		b.chainID,
+		uint64(b.chainID),
 		blockHeight,
 		block.values[blockHashInput],
 		block.values[stateHashInput],

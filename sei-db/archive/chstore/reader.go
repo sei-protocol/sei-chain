@@ -128,7 +128,7 @@ const codeQuery = `SELECT code FROM ` + tableCode + ` WHERE code_hash = unhex({h
 type Reader struct {
 	client *clickhouse.Client
 	// chainFirst is the chain's first block.
-	chainFirst uint64
+	chainFirst abevm.EvmHeight
 	// head is the newest block the archive has committed, as SetHead last recorded it.
 	head atomic.Uint64
 	// first is the archive's first block, or 0 until a read finds the archive's start.
@@ -139,7 +139,7 @@ var _ archive.ArchivalReader = (*Reader)(nil)
 
 // OpenReader returns a reader of the archive in cfg of a chain whose first block is chainFirst, which connects
 // when a read needs it. It reads no block until SetHead records one.
-func OpenReader(cfg clickhouse.Config, chainFirst uint64) (*Reader, error) {
+func OpenReader(cfg clickhouse.Config, chainFirst abevm.EvmHeight) (*Reader, error) {
 	client, err := clickhouse.Open(cfg, clickhouse.Options{Name: "sei-archive-reader", MaxConns: readerConns})
 	if err != nil {
 		return nil, err
@@ -148,10 +148,10 @@ func OpenReader(cfg clickhouse.Config, chainFirst uint64) (*Reader, error) {
 }
 
 // SetHead records block as the newest block the archive has committed. The reader reads no block above it.
-func (r *Reader) SetHead(block uint64) { r.head.Store(block) }
+func (r *Reader) SetHead(block abevm.EvmHeight) { r.head.Store(uint64(block)) }
 
 // LatestBlock returns the newest block the archive has committed, as SetHead last recorded it.
-func (r *Reader) LatestBlock() uint64 { return r.head.Load() }
+func (r *Reader) LatestBlock() abevm.EvmHeight { return abevm.EvmHeight(r.head.Load()) }
 
 // Close closes the reader's connections.
 func (r *Reader) Close() error {
@@ -237,13 +237,9 @@ func (r *Reader) readBlockHeader(ctx context.Context, tx *archive.Transaction) e
 		},
 		OnResult: func(context.Context, proto.Block) error {
 			if !found && hash.Rows() > 0 {
-				timestamp, err := abevm.EvmTimestampFromUnixNano(blockTime[0])
-				if err != nil {
-					return err
-				}
 				found = true
 				tx.BlockHash = hash[0]
-				tx.BlockUnixNano = timestamp
+				tx.BlockUnixNano = abevm.EvmTimestamp(blockTime[0])
 				tx.BaseFee = bigFromU256(baseFee[0])
 			}
 			return nil
@@ -290,7 +286,7 @@ func (r *Reader) txByHashParameters(hash common.Hash) []proto.Parameter {
 	return ch.Parameters(map[string]any{
 		"prefix": binary.BigEndian.Uint64(hash[:8]),
 		"hash":   hex.EncodeToString(hash[:]),
-		"head":   r.head.Load(),
+		"head":   uint64(r.LatestBlock()),
 	})
 }
 
@@ -428,11 +424,11 @@ WHERE block_number BETWEEN {from:UInt64} AND {to:UInt64}
 ORDER BY block_number, transaction_index, log_index`
 
 // FirstBlock returns the archive's first block, or 0 when it has recorded no start.
-func (r *Reader) FirstBlock(ctx context.Context) (uint64, error) { return r.firstBlock(ctx) }
+func (r *Reader) FirstBlock(ctx context.Context) (abevm.EvmHeight, error) { return r.firstBlock(ctx) }
 
 // FilterLogs calls yield with each committed log in blocks fromBlock through toBlock whose address and topic
 // positions crit names. It stops and returns the error yield returns.
-func (r *Reader) FilterLogs(ctx context.Context, fromBlock, toBlock uint64, crit filters.FilterCriteria, yield func(*ethtypes.Log) error) error {
+func (r *Reader) FilterLogs(ctx context.Context, fromBlock, toBlock abevm.EvmHeight, crit filters.FilterCriteria, yield func(*ethtypes.Log) error) error {
 	ctx, cancel := context.WithTimeout(ctx, filterLogsTimeout)
 	defer cancel()
 	var (
@@ -448,7 +444,7 @@ func (r *Reader) FilterLogs(ctx context.Context, fromBlock, toBlock uint64, crit
 	)
 	err := r.client.Do(ctx, ch.Query{
 		Body:       logsInRangeQuery,
-		Parameters: ch.Parameters(logFilterParameters(fromBlock, toBlock, r.head.Load(), crit)),
+		Parameters: ch.Parameters(logFilterParameters(fromBlock, toBlock, r.LatestBlock(), crit)),
 		Result: proto.Results{
 			{Name: "block_number", Data: &number},
 			{Name: "transaction_index", Data: &txIndex},
@@ -495,15 +491,15 @@ func (r *Reader) FilterLogs(ctx context.Context, fromBlock, toBlock uint64, crit
 
 // logFilterParameters returns the parameters of logsInRangeQuery for crit over blocks from through to, read at head.
 // Each address and topic position is a comma-separated list of hex values, so the values never enter the SQL text.
-func logFilterParameters(from, to, head uint64, crit filters.FilterCriteria) map[string]any {
+func logFilterParameters(from, to, head abevm.EvmHeight, crit filters.FilterCriteria) map[string]any {
 	addrs := make([]string, 0, len(crit.Addresses))
 	for _, addr := range crit.Addresses {
 		addrs = append(addrs, hex.EncodeToString(addr[:]))
 	}
 	params := map[string]any{
-		"from":    from,
-		"to":      to,
-		"head":    head,
+		"from":    uint64(from),
+		"to":      uint64(to),
+		"head":    uint64(head),
 		"ntopics": uint64(len(crit.Topics)),
 		"addrs":   strings.Join(addrs, ","),
 	}
@@ -555,7 +551,7 @@ func (r *Reader) readBlock(ctx context.Context, query string, params map[string]
 	if err != nil {
 		return nil, err
 	}
-	if block.Txs, err = r.readBlockTransactions(ctx, uint64(block.Number)); err != nil {
+	if block.Txs, err = r.readBlockTransactions(ctx, block.Number); err != nil {
 		return nil, err
 	}
 	if len(block.Txs) != int(txCount) {
@@ -569,7 +565,7 @@ func (r *Reader) readBlock(ctx context.Context, query string, params map[string]
 // selects none.
 func (r *Reader) findCommittedBlock(ctx context.Context, query string, params map[string]any) (*archive.Block, uint32, error) {
 	block, txCount, err := r.findBlock(ctx, query, params)
-	if err == nil && uint64(block.Number) > r.head.Load() {
+	if err == nil && block.Number > r.LatestBlock() {
 		// The rows above the newest committed block belong to a batch not yet committed.
 		return nil, 0, archive.ErrNotFound
 	}
@@ -603,15 +599,11 @@ func (r *Reader) findBlock(ctx context.Context, query string, params map[string]
 		},
 		OnResult: func(context.Context, proto.Block) error {
 			if block == nil && number.Rows() > 0 {
-				timestamp, err := abevm.EvmTimestampFromUnixNano(blockTime[0])
-				if err != nil {
-					return err
-				}
 				block = &archive.Block{
 					Number:     abevm.EvmHeight(number[0]),
 					Hash:       hash[0],
 					ParentHash: parent[0],
-					UnixNano:   timestamp,
+					UnixNano:   abevm.EvmTimestamp(blockTime[0]),
 					GasUsed:    gasUsed[0],
 					GasLimit:   gasLimit[0],
 					BaseFee:    bigFromU256(baseFee[0]),
@@ -632,14 +624,14 @@ func (r *Reader) findBlock(ctx context.Context, query string, params map[string]
 
 // readBlockTransactions returns the transactions of block number, which the archive has committed, in the block's
 // order.
-func (r *Reader) readBlockTransactions(ctx context.Context, number uint64) ([][]byte, error) {
+func (r *Reader) readBlockTransactions(ctx context.Context, number abevm.EvmHeight) ([][]byte, error) {
 	var (
 		payload proto.ColStr
 		txs     [][]byte
 	)
 	err := r.client.Do(ctx, ch.Query{
 		Body:       blockTransactionsQuery,
-		Parameters: ch.Parameters(map[string]any{"number": number}),
+		Parameters: ch.Parameters(map[string]any{"number": uint64(number)}),
 		Result:     proto.Results{{Name: "transaction_payload", Data: &payload}},
 		OnResult: func(context.Context, proto.Block) error {
 			for i := range payload.Rows() {
@@ -661,15 +653,15 @@ func (r *Reader) readBlockTransactions(ctx context.Context, number uint64) ([][]
 func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block abevm.EvmHeight) (gigatypes.Account, abevm.EvmHeight, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	changed, head, err := r.changeAt(ctx, accountChangeQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, uint64(block))
+	changed, head, err := r.changeAt(ctx, accountChangeQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, block)
 	if err != nil {
-		return gigatypes.Account{}, abevm.EvmHeight(head), err
+		return gigatypes.Account{}, head, err
 	}
 	if changed == 0 {
-		return gigatypes.Account{CodeHash: gigatypes.EmptyCodeHash}, abevm.EvmHeight(head), nil
+		return gigatypes.Account{CodeHash: gigatypes.EmptyCodeHash}, head, nil
 	}
 	account, err := r.readAccount(ctx, addr, changed)
-	return account, abevm.EvmHeight(head), err
+	return account, head, err
 }
 
 // StorageAt returns the value at slot in addr's storage after block, and the newest block the archive holds.
@@ -680,12 +672,12 @@ func (r *Reader) StorageAt(ctx context.Context, addr common.Address, slot common
 	changed, head, err := r.changeAt(ctx, storageChangeQuery, map[string]any{
 		"address": hex.EncodeToString(addr[:]),
 		"slot":    hex.EncodeToString(slot[:]),
-	}, uint64(block))
+	}, block)
 	if err != nil || changed == 0 {
-		return common.Hash{}, abevm.EvmHeight(head), err
+		return common.Hash{}, head, err
 	}
 	value, err := r.readStorage(ctx, addr, slot, changed)
-	return value, abevm.EvmHeight(head), err
+	return value, head, err
 }
 
 // Code returns the bytecode whose hash is codeHash, or archive.ErrNotFound when the archive holds none. It
@@ -724,8 +716,8 @@ func (r *Reader) Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
 // name changed, as the history table of query records it, and the newest block the archive holds. It returns 0
 // when the state after block is the empty one the chain started with, and archive.ErrUnchanged or
 // archive.ErrNotFound as AccountAt does.
-func (r *Reader) changeAt(ctx context.Context, query string, key map[string]any, block uint64) (uint64, uint64, error) {
-	head := r.head.Load()
+func (r *Reader) changeAt(ctx context.Context, query string, key map[string]any, block abevm.EvmHeight) (abevm.EvmHeight, abevm.EvmHeight, error) {
+	head := r.LatestBlock()
 	first, err := r.firstBlock(ctx)
 	if err != nil {
 		return 0, head, err
@@ -755,64 +747,57 @@ func (r *Reader) changeAt(ctx context.Context, query string, key map[string]any,
 
 // newestChange returns the newest block at or below block in which the account or slot that key's parameters
 // name changed, as the history table of query records it, or 0 when there is none.
-func (r *Reader) newestChange(ctx context.Context, query string, key map[string]any, block uint64) (uint64, error) {
-	params := map[string]any{"block": block}
+func (r *Reader) newestChange(ctx context.Context, query string, key map[string]any, block abevm.EvmHeight) (abevm.EvmHeight, error) {
+	params := map[string]any{"block": uint64(block)}
 	maps.Copy(params, key)
-	row, err := r.uint64Row(ctx, query, params, "changed")
+	height, err := r.queryHeight(ctx, query, params, "changed")
 	if err != nil {
 		return 0, fmt.Errorf("read the newest change up to block %d from the archive: %w", block, err)
 	}
-	return row[0], nil
+	return height, nil
 }
 
 // firstBlock returns the archive's first block, or 0 when it has recorded no start. It reads it from the
 // archive until it finds one.
-func (r *Reader) firstBlock(ctx context.Context) (uint64, error) {
-	if first := r.first.Load(); first != 0 {
+func (r *Reader) firstBlock(ctx context.Context) (abevm.EvmHeight, error) {
+	if first := abevm.EvmHeight(r.first.Load()); first != 0 {
 		return first, nil
 	}
-	row, err := r.uint64Row(ctx, firstBlockQuery, nil, "first")
+	height, err := r.queryHeight(ctx, firstBlockQuery, nil, "first")
 	if err != nil {
 		return 0, fmt.Errorf("read the archive's first block: %w", err)
 	}
-	r.first.Store(row[0])
-	return row[0], nil
+	r.first.Store(uint64(height))
+	return height, nil
 }
 
-// uint64Row returns the one row of the UInt64 columns names that body selects when run with params.
-func (r *Reader) uint64Row(ctx context.Context, body string, params map[string]any, names ...string) ([]uint64, error) {
-	columns := make([]proto.ColUInt64, len(names))
-	results := make(proto.Results, len(names))
-	for i, name := range names {
-		results[i] = proto.ResultColumn{Name: name, Data: &columns[i]}
-	}
-	var row []uint64
+// queryHeight returns the block height selected by body.
+func (r *Reader) queryHeight(ctx context.Context, body string, params map[string]any, name string) (abevm.EvmHeight, error) {
+	var column proto.ColUInt64
+	var height abevm.EvmHeight
+	var found bool
 	err := r.client.Do(ctx, ch.Query{
 		Body:       body,
 		Parameters: ch.Parameters(params),
-		Result:     results,
+		Result:     proto.Results{{Name: name, Data: &column}},
 		OnResult: func(context.Context, proto.Block) error {
-			// The row is copied out before the columns take the next block of rows.
-			if row == nil && columns[0].Rows() > 0 {
-				row = make([]uint64, len(columns))
-				for i := range columns {
-					row[i] = columns[i][0]
-				}
+			if !found && column.Rows() > 0 {
+				height, found = abevm.EvmHeight(column[0]), true
 			}
 			return nil
 		},
 	})
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	if row == nil {
-		return nil, errors.New("the query returned no row")
+	if !found {
+		return 0, errors.New("the query returned no row")
 	}
-	return row, nil
+	return height, nil
 }
 
 // readAccount returns addr's state that block left, which block must have changed.
-func (r *Reader) readAccount(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, error) {
+func (r *Reader) readAccount(ctx context.Context, addr common.Address, block abevm.EvmHeight) (gigatypes.Account, error) {
 	var (
 		nonce    proto.ColUInt64
 		balance  proto.ColUInt256
@@ -822,7 +807,7 @@ func (r *Reader) readAccount(ctx context.Context, addr common.Address, block uin
 	)
 	err := r.client.Do(ctx, ch.Query{
 		Body:       accountQuery,
-		Parameters: ch.Parameters(map[string]any{"block": block, "address": hex.EncodeToString(addr[:])}),
+		Parameters: ch.Parameters(map[string]any{"block": uint64(block), "address": hex.EncodeToString(addr[:])}),
 		Result: proto.Results{
 			{Name: "nonce", Data: &nonce},
 			{Name: "balance", Data: &balance},
@@ -847,7 +832,7 @@ func (r *Reader) readAccount(ctx context.Context, addr common.Address, block uin
 }
 
 // readStorage returns the value of slot in addr's storage that block left, which block must have changed.
-func (r *Reader) readStorage(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, error) {
+func (r *Reader) readStorage(ctx context.Context, addr common.Address, slot common.Hash, block abevm.EvmHeight) (common.Hash, error) {
 	var (
 		values proto.ColFixedStr32
 		value  common.Hash
@@ -856,7 +841,7 @@ func (r *Reader) readStorage(ctx context.Context, addr common.Address, slot comm
 	err := r.client.Do(ctx, ch.Query{
 		Body: storageQuery,
 		Parameters: ch.Parameters(map[string]any{
-			"block":   block,
+			"block":   uint64(block),
 			"address": hex.EncodeToString(addr[:]),
 			"slot":    hex.EncodeToString(slot[:]),
 		}),

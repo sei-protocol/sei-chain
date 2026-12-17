@@ -108,7 +108,7 @@ func beginCount(s store, id uint64, end abevm.EvmTimestamp, budget *uint64) (ele
 func (s store) electorateThrough(end abevm.EvmTimestamp) (uint64, bool) {
 	first, last := s.heldElectorates()
 	for k := first; k <= last && k-first < maxHeldElectorates; k++ {
-		if until := s.electorateUntil(k); until == 0 || until.UnixNano() >= end.UnixNano() {
+		if until := s.electorateUntil(k); until == 0 || until >= end {
 			return k, true
 		}
 	}

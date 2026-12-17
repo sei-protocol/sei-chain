@@ -198,7 +198,7 @@ func createProposal(ctx *precompiles.Context, s store, content govContent, conte
 // reporting whether it did.
 func addDeposit(ctx *precompiles.Context, s store, params Params, id uint64, prop proposal, amount *big.Int) (bool, error) {
 	switch {
-	case prop.status == StatusDepositPeriod && ctx.Block.Timestamp.UnixNano() <= prop.depositEndTime.UnixNano():
+	case prop.status == StatusDepositPeriod && ctx.Block.Timestamp <= prop.depositEndTime:
 	case votingOpen(s, id, prop, ctx.Block.Timestamp):
 	default:
 		return false, fmt.Errorf("%w: %d", errInactiveProposal, id)
@@ -250,7 +250,7 @@ func activateVotingPeriod(now abevm.EvmTimestamp, s store, params Params, id uin
 
 // votingOpen reports whether proposal id takes votes and deposits for voting at now.
 func votingOpen(s store, id uint64, prop proposal, now abevm.EvmTimestamp) bool {
-	return prop.status == StatusVotingPeriod && now.UnixNano() <= prop.votingEndTime.UnixNano() && !s.tallyCounting(id)
+	return prop.status == StatusVotingPeriod && now <= prop.votingEndTime && !s.tallyCounting(id)
 }
 
 func minDeposit(params Params, expedited bool) *big.Int {

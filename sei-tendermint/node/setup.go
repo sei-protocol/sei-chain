@@ -474,7 +474,7 @@ func buildGigaStorageConfig(
 	if err != nil {
 		return nil, err
 	}
-	storageConfig, err := storage.GigaStorageConfig(directory, nodeMode == config.ModeFull, activationHeight, evmChainID)
+	storageConfig, err := storage.GigaStorageConfig(directory, nodeMode == config.ModeFull, activationHeight, abevm.ChainID(evmChainID))
 	if err != nil {
 		return nil, err
 	}

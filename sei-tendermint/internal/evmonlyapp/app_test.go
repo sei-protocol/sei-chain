@@ -423,7 +423,7 @@ func newEVMOnlyTestAppWithStorage(
 // cancelled.
 func openEVMOnlyTestStorage(t *testing.T, storageConfig *seidbconfig.GigaStorageConfig) *bootstrap.GigaStorageManager {
 	t.Helper()
-	storageConfig.AppHashBuilderConfig.ChainID = evmOnlyTestChainID
+	storageConfig.AppHashBuilderConfig.ChainID = abevm.ChainID(evmOnlyTestChainID)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	storage, err := bootstrap.NewGigaStorageManager(ctx, storageConfig)

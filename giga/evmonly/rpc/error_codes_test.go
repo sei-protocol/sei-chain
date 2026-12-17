@@ -23,7 +23,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
-	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -120,7 +119,7 @@ func TestBlockAndStateErrorCodesOnTheWire(t *testing.T) {
 	block := backend.block
 	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		if req.Height != nil && *req.Height == 1 {
-			return nil, &abapp.PrunedError{Height: 1, Base: utils.Some[abevm.EvmHeight](2)}
+			return nil, &receiptdb.PrunedError{Height: 1, Base: utils.Some[abevm.EvmHeight](2)}
 		}
 		return block(ctx, req)
 	}

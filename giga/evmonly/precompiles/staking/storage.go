@@ -143,7 +143,7 @@ func (s store) validator(op common.Address) (validator, bool) {
 		tokens:            s.Uint256(at(base, validatorTokens)),
 		delegatorShares:   s.Uint256(at(base, validatorDelegatorShares)),
 		unbondingHeight:   abevm.EvmHeight(s.Uint64(at(base, validatorUnbondingHeight), validatorUnbondingHeight.offset)),
-		unbondingTime:     abevm.EvmTimestamp(s.Uint64(at(base, validatorUnbondingTime), validatorUnbondingTime.offset)), //nolint:gosec // Preserve the stored nanosecond word.
+		unbondingTime:     abevm.EvmTimestamp(s.Uint64(at(base, validatorUnbondingTime), validatorUnbondingTime.offset)),
 		minSelfDelegation: s.Uint256(at(base, validatorMinSelfDelegation)),
 	}, true
 }
@@ -391,7 +391,7 @@ func (s store) unbondingEntries(delegator, op common.Address) ([]unbondingEntry,
 		e := solstorage.Offset(data, i*unbondingEntrySlots)
 		out = append(out, unbondingEntry{
 			creationHeight: abevm.EvmHeight(s.Uint64(at(e, unbondingEntryCreationHeight), unbondingEntryCreationHeight.offset)),
-			completionTime: abevm.EvmTimestamp(s.Uint64(at(e, unbondingEntryCompletionTime), unbondingEntryCompletionTime.offset)), //nolint:gosec // Preserve the stored nanosecond word.
+			completionTime: abevm.EvmTimestamp(s.Uint64(at(e, unbondingEntryCompletionTime), unbondingEntryCompletionTime.offset)),
 			initialBalance: s.Uint256(at(e, unbondingEntryInitialBalance)),
 			balance:        s.Uint256(at(e, unbondingEntryBalance)),
 		})
@@ -462,7 +462,7 @@ func (s store) setReceivingRedelegations(dst, delegator common.Address, n *big.I
 // queue is one of StakingStorage's first-in first-out queues: the entries at
 // indexes [head, tail) of a mapping, each width slots and each beginning with
 // its completion time, which never decreases along the queue.
-type queue[T uint64 | abevm.EvmTimestamp] struct {
+type queue[T ~uint64] struct {
 	s       store
 	bounds  common.Hash
 	entries common.Hash

@@ -86,7 +86,7 @@ func rowCounts(t *testing.T, cfg clickhouse.Config) map[string]uint64 {
 	return out
 }
 
-func testBatch(t *testing.T, from, to uint64) *batch {
+func testBatch(t *testing.T, from, to abevm.EvmHeight) *batch {
 	b := newBatch()
 	for n := from; n <= to; n++ {
 		block := testBlock(n)
@@ -110,7 +110,7 @@ func TestWrite(t *testing.T) {
 
 	next, interrupted, err := w.nextBlock(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, uint64(6), next)
+	require.Equal(t, abevm.EvmHeight(6), next)
 	require.Nil(t, interrupted)
 	require.Equal(t, map[string]uint64{
 		tableBlocks:         5,
@@ -149,7 +149,7 @@ func TestTransactionLocatorAliases(t *testing.T) {
 	w := testWriter(t, cfg)
 
 	// A block number above 2^32, so a decoding that keeps only 32 bits fails.
-	number := uint64(1)<<39 | 300
+	number := abevm.EvmHeight(1)<<39 | 300
 	block := testBlock(number)
 	block.UnixNano = 1_700_000_000 * abevm.EvmTimestamp(time.Second)
 	b := newBatch()
@@ -158,7 +158,7 @@ func TestTransactionLocatorAliases(t *testing.T) {
 
 	for i, tx := range block.Txs {
 		prefix := binary.BigEndian.Uint64(tx.Receipt.TxHash[:8])
-		require.Equal(t, []uint64{number}, query(t, cfg, fmt.Sprintf(
+		require.Equal(t, []uint64{uint64(number)}, query(t, cfg, fmt.Sprintf(
 			"SELECT block_number AS a FROM transaction_hash_locator WHERE hash_prefix = %d", prefix)), "transaction %d", i)
 		require.Equal(t, []uint64{uint64(i)}, query(t, cfg, fmt.Sprintf(
 			"SELECT toUInt64(transaction_index) AS a FROM transaction_hash_locator WHERE hash_prefix = %d", prefix)), "transaction %d", i)
@@ -216,9 +216,9 @@ func TestFailedWriteLeavesItsBatchPending(t *testing.T) {
 	require.Less(t, time.Since(start), 10*time.Second, "a failed table does not stall the others")
 	next, interrupted, err := w.nextBlock(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), next)
+	require.Equal(t, abevm.EvmHeight(1), next)
 	require.NotNil(t, interrupted, "a partly written batch is not committed")
-	require.Equal(t, []uint64{1, 3}, []uint64{interrupted.first, interrupted.last})
+	require.Equal(t, []abevm.EvmHeight{1, 3}, []abevm.EvmHeight{interrupted.first, interrupted.last})
 }
 
 // writePart stores what a write of b interrupted after its pending row and the tables in only stores.
@@ -269,7 +269,7 @@ func TestStartExporterWritesAnInterruptedBatchAgain(t *testing.T) {
 	require.Equal(t, abevm.EvmHeight(2), exporter.LatestBlock())
 	block := testBlock(4)
 	require.ErrorContains(t, exporter.ArchiveBlock(t.Context(), &block), "expects block 3")
-	for n := uint64(3); n <= 4; n++ {
+	for n := abevm.EvmHeight(3); n <= 4; n++ {
 		block := testBlock(n)
 		require.NoError(t, exporter.ArchiveBlock(t.Context(), &block))
 	}
@@ -307,7 +307,7 @@ func TestCloseKeepsAPartlyResentBatchForTheNextStart(t *testing.T) {
 	exporter, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
-	for n := uint64(3); n <= 5; n++ {
+	for n := abevm.EvmHeight(3); n <= 5; n++ {
 		block := testBlock(n)
 		require.NoError(t, exporter.ArchiveBlock(t.Context(), &block))
 	}
@@ -319,11 +319,11 @@ func TestExporterWritesExecutedBlocks(t *testing.T) {
 	cfg := testConfig(t)
 	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
-	store := func(n uint64) {
+	store := func(n abevm.EvmHeight) {
 		block := testBlock(n)
 		require.NoError(t, exporter.ArchiveBlock(t.Context(), &block))
 	}
-	for n := uint64(1); n <= 3; n++ {
+	for n := abevm.EvmHeight(1); n <= 3; n++ {
 		store(n)
 	}
 	require.NoError(t, exporter.Close())
@@ -382,7 +382,7 @@ func TestExporterRetriesAFailedWriteUntilItSucceeds(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 	proxy.setMode(proxyDown)
-	for n := uint64(1); n <= 3; n++ {
+	for n := abevm.EvmHeight(1); n <= 3; n++ {
 		block := testBlock(n)
 		require.NoError(t, exporter.ArchiveBlock(t.Context(), &block))
 	}
@@ -462,7 +462,7 @@ func TestEmptyArchiveRecordsItsStartWhenOpened(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
 	require.Zero(t, exporter.LatestBlock())
-	for _, n := range []uint64{0, 50} {
+	for _, n := range []abevm.EvmHeight{0, 50} {
 		block := testBlock(n)
 		require.ErrorContains(t, exporter.ArchiveBlock(t.Context(), &block), "expects block 1")
 	}
@@ -520,7 +520,7 @@ func TestExporterSurvivesClickHouseOutages(t *testing.T) {
 	const last = 20 * maxBatchBlocks
 	archived := make(chan error, 1)
 	go func() {
-		for n := uint64(1); n <= last; n++ {
+		for n := abevm.EvmHeight(1); n <= last; n++ {
 			block := testBlock(n)
 			if err := exporter.ArchiveBlock(context.Background(), &block); err != nil {
 				archived <- err

@@ -58,7 +58,7 @@ func SetReceiptsAtHeight(store receiptdb.GigaReceiptStore, ctx context.Context, 
 	return writer.SetReceiptsForTesting(ctx, height, baseFee, records)
 }
 
-// SetBlockForTesting stores receipts with a synthetic header for tests and benchmarks.
+// SetBlockForTesting stores receipts with a synthetic header and byte count for tests and benchmarks.
 func SetBlockForTesting(ctx context.Context, store receiptdb.GigaReceiptStore, height abevm.EvmHeight, records []receipttypes.ReceiptRecord) error {
 	header := abevm.EvmBlockHeader{Height: height, GasLimit: math.MaxUint64, TxRoot: ethtypes.EmptyTxsHash}
 	for _, record := range records {
@@ -67,5 +67,5 @@ func SetBlockForTesting(ctx context.Context, store receiptdb.GigaReceiptStore, h
 			bitutil.ORBytes(header.LogsBloom[:], header.LogsBloom[:], record.Receipt.LogsBloom)
 		}
 	}
-	return store.SetBlock(ctx, header, 0, records)
+	return store.SetBlock(ctx, header, uint64(len(records)), records) //nolint:gosec // Each synthetic transaction contributes one byte.
 }

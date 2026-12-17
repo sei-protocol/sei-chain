@@ -12,10 +12,11 @@ import (
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-const testEVMChainID = 713700
+const testEVMChainID abevm.ChainID = 713700
 
 func TestStorageConfigResolveMode(t *testing.T) {
 	for _, tc := range []struct {
@@ -43,8 +44,8 @@ func TestStorageConfigDefaultsMatchAutobahnStorageConfig(t *testing.T) {
 	require.Equal(t, want.ReceiptDBConfig.Enable, got.ReceiptDBConfig.Enable)
 	require.Equal(t, want.PruningConfig, got.PruningConfig)
 	require.Equal(t, want.CheckpointConfig, got.CheckpointConfig)
-	require.Equal(t, uint64(1), got.AppHashBuilderConfig.GigaActivationHeight)
-	require.Equal(t, uint64(testEVMChainID), got.AppHashBuilderConfig.ChainID)
+	require.Equal(t, abevm.EvmHeight(1), got.AppHashBuilderConfig.GigaActivationHeight)
+	require.Equal(t, testEVMChainID, got.AppHashBuilderConfig.ChainID)
 }
 
 func TestStorageConfigAppliesSection(t *testing.T) {

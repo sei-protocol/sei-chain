@@ -2,6 +2,7 @@ package evmonly
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/ethereum/go-ethereum/common"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -56,9 +57,17 @@ func (s *MemoryReceiptStore) blockHeaderWithTxHashes(ctx context.Context, height
 	if !ok {
 		return utils.None[receiptdb.EvmBlockHeaderWithTxHashes](), nil
 	}
+	stats, ok := s.blockStats[height]
+	if !ok {
+		return utils.None[receiptdb.EvmBlockHeaderWithTxHashes](), fmt.Errorf("read stats for EVM block %d: %w", height, receiptdb.ErrBlockStatsNotSupported)
+	}
+	hashes := executionOrder(s.blocks[height])
+	if err := receiptdb.ValidateBlockTxBytes(height, len(hashes), stats.TxBytes); err != nil {
+		return utils.None[receiptdb.EvmBlockHeaderWithTxHashes](), err
+	}
 	return utils.Some(receiptdb.EvmBlockHeaderWithTxHashes{
 		EvmBlockHeader: header,
-		TxHashes:       executionOrder(s.blocks[height]),
-		TxBytes:        s.blockStats[height].TxBytes,
+		TxHashes:       hashes,
+		TxBytes:        stats.TxBytes,
 	}), nil
 }

@@ -23,7 +23,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
-	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -169,7 +168,7 @@ func (b *replayBackend) BlockByNumber(ctx context.Context, height utils.Option[a
 	first, tip := b.blocks[0].Height, b.blocks[len(b.blocks)-1].Height
 	n := height.Or(tip)
 	if n == 0 || n < first {
-		return utils.None[*abevm.EvmBlock](), &abapp.PrunedError{Height: n}
+		return utils.None[*abevm.EvmBlock](), &receiptdb.PrunedError{Height: n}
 	}
 	if n > tip {
 		return utils.None[*abevm.EvmBlock](), nil

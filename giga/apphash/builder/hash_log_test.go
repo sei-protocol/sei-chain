@@ -15,7 +15,7 @@ import (
 // hashLoggingConfig returns a config whose vault is dir/vault and whose hash log is hashLogDir(dir).
 func hashLoggingConfig(dir string) AppHashBuilderConfig {
 	config := DefaultAppHashBuilderConfig()
-	config.ChainID = testChainID
+	config.ChainID = abevm.ChainID(testChainID)
 	config.HashVaultConfig.Path = filepath.Join(dir, "vault")
 	config.HashLogEnabled = true
 	config.HashLogConfig.Path = hashLogDir(dir)

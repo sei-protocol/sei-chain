@@ -79,7 +79,7 @@ func BlockContext(cfg Config, number uint64) evmonly.BlockContext {
 	}
 	return evmonly.BlockContext{
 		Number:      abevm.EvmHeight(number),
-		Timestamp:   utils.OrPanic1(abevm.EvmTimestampFromUnixNano(blockTimestamp(number) * uint64(time.Second))),
+		Timestamp:   abevm.EvmTimestamp(blockTimestamp(number) * uint64(time.Second)),
 		GasLimit:    gasLimit,
 		ChainID:     utils.Some(utils.OrPanic1(abevm.ChainIDFromBig(new(big.Int).Set(cfg.ChainID)))),
 		BaseFee:     uint256.Int{},
@@ -92,7 +92,7 @@ func BlockContext(cfg Config, number uint64) evmonly.BlockContext {
 }
 
 // maxUnix is the latest whole second a block's Unix nanoseconds can hold.
-const maxUnix = math.MaxInt64 / uint64(time.Second)
+const maxUnix = math.MaxUint64 / uint64(time.Second)
 
 func blockTimestamp(number uint64) uint64 {
 	if number > maxUnix-DefaultGenesisTimestamp {

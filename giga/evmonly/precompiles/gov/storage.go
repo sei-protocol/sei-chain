@@ -107,10 +107,10 @@ func (s store) proposal(id uint64) (proposal, bool) {
 	return proposal{
 		status:          status,
 		isExpedited:     s.Bool(at(base, proposalIsExpedited), proposalIsExpedited.offset),
-		submitTime:      abevm.EvmTimestamp(s.Uint64(at(base, proposalSubmitTime), proposalSubmitTime.offset)),           //nolint:gosec // Preserve the stored nanosecond word.
-		depositEndTime:  abevm.EvmTimestamp(s.Uint64(at(base, proposalDepositEndTime), proposalDepositEndTime.offset)),   //nolint:gosec // Preserve the stored nanosecond word.
-		votingStartTime: abevm.EvmTimestamp(s.Uint64(at(base, proposalVotingStartTime), proposalVotingStartTime.offset)), //nolint:gosec // Preserve the stored nanosecond word.
-		votingEndTime:   abevm.EvmTimestamp(s.Uint64(at(base, proposalVotingEndTime), proposalVotingEndTime.offset)),     //nolint:gosec // Preserve the stored nanosecond word.
+		submitTime:      abevm.EvmTimestamp(s.Uint64(at(base, proposalSubmitTime), proposalSubmitTime.offset)),
+		depositEndTime:  abevm.EvmTimestamp(s.Uint64(at(base, proposalDepositEndTime), proposalDepositEndTime.offset)),
+		votingStartTime: abevm.EvmTimestamp(s.Uint64(at(base, proposalVotingStartTime), proposalVotingStartTime.offset)),
+		votingEndTime:   abevm.EvmTimestamp(s.Uint64(at(base, proposalVotingEndTime), proposalVotingEndTime.offset)),
 		totalDeposit:    s.Uint256(at(base, proposalTotalDeposit)),
 		tallyYes:        s.Uint256(at(base, proposalTallyYes)),
 		tallyAbstain:    s.Uint256(at(base, proposalTallyAbstain)),
@@ -289,11 +289,11 @@ func (q proposalQueue) due(now abevm.EvmTimestamp) (id uint64, end abevm.EvmTime
 		return 0, 0, false
 	}
 	key := q.heap.At(0)
-	nanos := binary.BigEndian.Uint64(key[16:24])
-	if nanos > now.UnixNano() {
+	end = abevm.EvmTimestamp(binary.BigEndian.Uint64(key[16:24]))
+	if end > now {
 		return 0, 0, false
 	}
-	return solstorage.MemberUint64(key), abevm.EvmTimestamp(nanos), true //nolint:gosec // A due timestamp fits in the block time range.
+	return solstorage.MemberUint64(key), end, true
 }
 
 // tallyState is a tally in progress, in 1e18-scaled voting power, and the
@@ -436,7 +436,7 @@ func (s store) inElectorate(k uint64, operator common.Address) bool {
 // electorateUntil returns the time of the last block electorate k holds
 // through, or 0 while it still holds.
 func (s store) electorateUntil(k uint64) abevm.EvmTimestamp {
-	return abevm.EvmTimestamp(s.Uint64(at(electorateBase(k), electorateUntil), electorateUntil.offset)) //nolint:gosec // This slot holds a block timestamp.
+	return abevm.EvmTimestamp(s.Uint64(at(electorateBase(k), electorateUntil), electorateUntil.offset))
 }
 
 func (s store) setElectorateUntil(k uint64, until abevm.EvmTimestamp) {

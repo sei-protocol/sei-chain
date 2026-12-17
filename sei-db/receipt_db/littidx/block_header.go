@@ -9,7 +9,6 @@ import (
 	errorutils "github.com/sei-protocol/sei-chain/sei-db/common/errors"
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -105,19 +104,20 @@ func (s *littReceiptStore) withTxHashes(ctx context.Context, found utils.Option[
 	}
 	ordered, ok := hashes.Get()
 	if !ok {
-		return none, &abapp.PrunedError{Height: header.Height}
+		return none, &receiptdb.PrunedError{Height: header.Height}
 	}
 	stats, err := s.GetBlockStats(ctx, header.Height)
-	switch {
-	case errors.Is(err, receiptdb.ErrNotFound):
-		return none, &abapp.PrunedError{Height: header.Height}
-	case errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
-	case err != nil:
+	if errors.Is(err, receiptdb.ErrNotFound) {
+		return none, &receiptdb.PrunedError{Height: header.Height}
+	}
+	if err != nil {
+		return none, fmt.Errorf("read stats for EVM block %d: %w", header.Height, err)
+	}
+	if uint64(len(ordered)) != uint64(stats.TxCount) { //nolint:gosec // Slice length is non-negative.
+		return none, fmt.Errorf("EVM block %d lists %d transactions but holds %d hashes", header.Height, stats.TxCount, len(ordered))
+	}
+	if err := receiptdb.ValidateBlockTxBytes(header.Height, len(ordered), stats.TxBytes); err != nil {
 		return none, err
-	default:
-		if uint64(len(ordered)) != uint64(stats.TxCount) { //nolint:gosec // Slice length is non-negative.
-			return none, fmt.Errorf("EVM block %d lists %d transactions but holds %d hashes", header.Height, stats.TxCount, len(ordered))
-		}
 	}
 	if err := ctx.Err(); err != nil {
 		return none, err

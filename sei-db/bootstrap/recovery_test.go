@@ -87,7 +87,7 @@ func TestRecoveryTarget(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		heads storeHeads
-		want  uint64
+		want  abevm.EvmHeight
 	}{
 		{name: "a fresh node aligns on 0"},
 		{name: "the lowest head wins",
@@ -183,8 +183,8 @@ func TestAStateWALTheLiveStateDBCannotReplayIsRefused(t *testing.T) {
 	require.ErrorContains(t, err, "blocks 3-4 are missing")
 	walFirst, walHead, err := stateWALRange(cfg)
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), walFirst, "a refused start must not have moved the state WAL")
-	require.Equal(t, uint64(7), walHead, "a refused start must not have moved the state WAL")
+	require.Equal(t, abevm.EvmHeight(5), walFirst, "a refused start must not have moved the state WAL")
+	require.Equal(t, abevm.EvmHeight(7), walHead, "a refused start must not have moved the state WAL")
 	receiptHead, err := littidx.GetLatestBlock(cfg.ReceiptDBConfig)
 	require.NoError(t, err)
 	require.Equal(t, uint64(7), receiptHead, "a refused start must not have cut receipts")
@@ -193,10 +193,10 @@ func TestAStateWALTheLiveStateDBCannotReplayIsRefused(t *testing.T) {
 func TestRequireNoStoreAheadOfTheBlockStore(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
-		blockStoreHead uint64
+		blockStoreHead abevm.EvmHeight
 		heads          storeHeads
 		// The first block whose app hash the vault stores. Zero is read as 1.
-		gigaActivationHeight uint64
+		gigaActivationHeight abevm.EvmHeight
 		// A substring of the error, or empty when the heads pass.
 		wantErr string
 	}{
@@ -246,7 +246,7 @@ func TestAStoreAheadOfTheBlockStoreIsRefused(t *testing.T) {
 	require.ErrorContains(t, err, "but the block store ends at block 3")
 	_, walHead, err := stateWALRange(cfg)
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), walHead, "a refused start must not have moved the state WAL")
+	require.Equal(t, abevm.EvmHeight(5), walHead, "a refused start must not have moved the state WAL")
 	receiptHead, err := littidx.GetLatestBlock(cfg.ReceiptDBConfig)
 	require.NoError(t, err)
 	require.Equal(t, uint64(5), receiptHead, "a refused start must not have cut receipts")

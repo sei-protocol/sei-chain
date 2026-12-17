@@ -16,7 +16,6 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -113,7 +112,7 @@ func (b GigaRPCBackend) BlockHeaderWithTxHashesByNumber(ctx context.Context, hei
 
 // BlockHeaderWithTxHashesByHash returns the header and transaction hashes of the finalized block identified by hash.
 func (b GigaRPCBackend) BlockHeaderWithTxHashesByHash(ctx context.Context, hash common.Hash) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
-	return readBlockByHash(ctx, b, hash, b.completeBlockSummary, receiptdb.BlockHeaderWithTxHashes)
+	return readBlockByHash(ctx, b, hash, returnBlockSummary, receiptdb.BlockHeaderWithTxHashes)
 }
 
 func (b GigaRPCBackend) indexedHeaderByHash(ctx context.Context, hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
@@ -226,7 +225,7 @@ func (b GigaRPCBackend) headerByHeight(ctx context.Context, height abevm.EvmHeig
 			return header, err
 		}
 	}
-	return utils.None[abevm.EvmBlockHeader](), &abapp.PrunedError{Height: height}
+	return utils.None[abevm.EvmBlockHeader](), &receiptdb.PrunedError{Height: height}
 }
 
 // EvmWaitForHeader waits for the receipt index and returns the header at height.
@@ -274,7 +273,7 @@ func (b GigaRPCBackend) blockTxCountByHeight(ctx context.Context, height abevm.E
 }
 
 func (b GigaRPCBackend) blockHeaderWithTxHashesByHeight(ctx context.Context, height abevm.EvmHeight) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
-	return readBlockByHeight(ctx, b, height, b.completeBlockSummary, receiptdb.BlockHeaderWithTxHashes)
+	return readBlockByHeight(ctx, b, height, returnBlockSummary, receiptdb.BlockHeaderWithTxHashes)
 }
 
 func readBlockByHash[T any](ctx context.Context, b GigaRPCBackend, hash common.Hash, fromIndex func(context.Context, receiptdb.EvmBlockHeaderWithTxHashes) (T, error), fromArchive func(*abevm.EvmBlock) (T, error)) (utils.Option[T], error) {
@@ -301,7 +300,7 @@ func readBlockByHeight[T any](ctx context.Context, b GigaRPCBackend, height abev
 		return b.Archive.BlockByNumber(ctx, height)
 	}, fromArchive)
 	if err == nil && !found.IsPresent() {
-		return found, &abapp.PrunedError{Height: height}
+		return found, &receiptdb.PrunedError{Height: height}
 	}
 	return found, err
 }
@@ -347,15 +346,8 @@ func (b GigaRPCBackend) indexedBlockTxCount(ctx context.Context, height abevm.Ev
 	return stats.Map(func(stats receipttypes.BlockStats) uint { return uint(stats.TxCount) }), err
 }
 
-func (b GigaRPCBackend) completeBlockSummary(ctx context.Context, summary receiptdb.EvmBlockHeaderWithTxHashes) (receiptdb.EvmBlockHeaderWithTxHashes, error) {
-	if len(summary.TxHashes) == 0 || summary.TxBytes != 0 {
-		return summary, nil
-	}
-	block, err := b.reconstructBlock(ctx, summary)
-	if err != nil {
-		return receiptdb.EvmBlockHeaderWithTxHashes{}, err
-	}
-	return receiptdb.BlockHeaderWithTxHashes(block)
+func returnBlockSummary(_ context.Context, summary receiptdb.EvmBlockHeaderWithTxHashes) (receiptdb.EvmBlockHeaderWithTxHashes, error) {
+	return summary, nil
 }
 
 func (b GigaRPCBackend) rpcBlockStats(ctx context.Context, height abevm.EvmHeight) (utils.Option[receipttypes.BlockStats], error) {
@@ -419,7 +411,7 @@ func (b GigaRPCBackend) archivedHeader(ctx context.Context, block *archive.Block
 	if len(block.Txs) == 0 {
 		return none, nil
 	}
-	height := uint64(block.Number)
+	height := block.Number
 	err = b.Archive.FilterLogs(ctx, height, height, filters.FilterCriteria{}, func(log *ethtypes.Log) error {
 		header.LogsBloom.Add(log.Address[:])
 		for _, topic := range log.Topics {

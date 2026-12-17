@@ -7,12 +7,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 func TestArchiveBlockTakesOnlyTheNextBlock(t *testing.T) {
 	e := &Exporter{cur: newBatch(), next: 5}
 
-	for _, n := range []uint64{4, 6} {
+	for _, n := range []abevm.EvmHeight{4, 6} {
 		block := testBlock(n)
 		require.ErrorContains(t, e.ArchiveBlock(t.Context(), &block), "expects block 5")
 	}
@@ -21,12 +22,12 @@ func TestArchiveBlockTakesOnlyTheNextBlock(t *testing.T) {
 	unencodable := testBlock(5)
 	unencodable.Txs[0].Receipt = nil
 	require.Error(t, e.ArchiveBlock(t.Context(), &unencodable))
-	require.Equal(t, uint64(5), e.next, "a refused block does not advance the archive")
+	require.Equal(t, abevm.EvmHeight(5), e.next, "a refused block does not advance the archive")
 	require.Zero(t, e.cur.blocks)
 
 	block := testBlock(5)
 	require.NoError(t, e.ArchiveBlock(t.Context(), &block))
-	require.Equal(t, uint64(6), e.next)
+	require.Equal(t, abevm.EvmHeight(6), e.next)
 	require.Equal(t, 1, e.cur.blocks)
 
 	e.closed = true

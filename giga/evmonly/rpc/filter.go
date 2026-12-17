@@ -115,7 +115,7 @@ func (api *filterAPI) readArchivedLogs(
 	fromBlock, toBlock abevm.EvmHeight,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	head := abevm.EvmHeight(api.history.LatestBlock())
+	head := api.history.LatestBlock()
 	if toBlock <= head {
 		return api.archiveLogs(ctx, crit, fromBlock, toBlock, budget)
 	}
@@ -165,7 +165,7 @@ func (api *filterAPI) archiveLogs(
 	// The budget's error is kept apart from the read's, so the caller sees the budget's message as the local
 	// store reports it.
 	var budgetErr error
-	err := api.history.FilterLogs(ctx, uint64(fromBlock), uint64(toBlock), crit, func(lg *ethtypes.Log) error {
+	err := api.history.FilterLogs(ctx, fromBlock, toBlock, crit, func(lg *ethtypes.Log) error {
 		if !logfilter.MatchLogForQuery(ctx, lg, crit) {
 			return nil
 		}
@@ -212,7 +212,7 @@ func (api *filterAPI) archiveFirstBlock(ctx context.Context) (abevm.EvmHeight, b
 	if err != nil || first == 0 {
 		return 0, false
 	}
-	return abevm.EvmHeight(first), true
+	return first, true
 }
 
 // resolveLogRange turns crit into an inclusive [fromBlock, toBlock] height

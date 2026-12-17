@@ -24,7 +24,7 @@ import (
 
 // testReader returns a reader of the archive in cfg of a chain whose first block is 1, with head as the newest
 // committed block, closed when the test ends.
-func testReader(t *testing.T, cfg clickhouse.Config, head uint64) *Reader {
+func testReader(t *testing.T, cfg clickhouse.Config, head abevm.EvmHeight) *Reader {
 	r, err := OpenReader(cfg, 1)
 	require.NoError(t, err)
 	r.SetHead(head)
@@ -64,7 +64,7 @@ func TestTransactionByHash(t *testing.T) {
 	require.NoError(t, testWriter(t, cfg).write(t.Context(), b, time.Now()))
 	r := testReader(t, cfg, 4)
 
-	for n := uint64(1); n <= 3; n++ {
+	for n := abevm.EvmHeight(1); n <= 3; n++ {
 		block := testBlock(n)
 		for i := range block.Txs {
 			got, err := r.TransactionByHash(t.Context(), block.Txs[i].Receipt.TxHash)
@@ -74,7 +74,7 @@ func TestTransactionByHash(t *testing.T) {
 	}
 	got, err := r.TransactionByHash(t.Context(), replayed.Tx.Hash())
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), got.BlockNumber, "a hash found twice resolves to the earliest")
+	require.Equal(t, abevm.EvmHeight(1), got.BlockNumber, "a hash found twice resolves to the earliest")
 }
 
 func TestTransactionByHashFindsOnlyCommittedTransactions(t *testing.T) {
@@ -189,7 +189,7 @@ func TestReceiptByHash(t *testing.T) {
 	require.NoError(t, testWriter(t, cfg).write(t.Context(), b, time.Now()))
 	r := testReader(t, cfg, 4)
 
-	for n := uint64(1); n <= 3; n++ {
+	for n := abevm.EvmHeight(1); n <= 3; n++ {
 		block := testBlock(n)
 		for i := range block.Txs {
 			got, err := r.ReceiptByHash(t.Context(), block.Txs[i].Receipt.TxHash)
@@ -321,7 +321,7 @@ func TestBigFromU256(t *testing.T) {
 }
 
 // contractOf returns the contract that block n deploys, changing it in no other block.
-func contractOf(n uint64) gigatypes.AccountChange {
+func contractOf(n abevm.EvmHeight) gigatypes.AccountChange {
 	return testBlock(n).Changes.Accounts[1]
 }
 
@@ -460,14 +460,14 @@ func TestCode(t *testing.T) {
 }
 
 // logOf returns the log testBlock(n) holds, as FilterLogs yields it.
-func logOf(n uint64) *ethtypes.Log {
+func logOf(n abevm.EvmHeight) *ethtypes.Log {
 	block := testBlock(n)
 	fixture := block.Txs[0].Receipt.Logs[0]
 	return &ethtypes.Log{
 		Address:     fixture.Address,
 		Topics:      fixture.Topics,
 		Data:        fixture.Data,
-		BlockNumber: n,
+		BlockNumber: uint64(n),
 		BlockHash:   block.Hash,
 		TxHash:      block.Txs[0].Receipt.TxHash,
 		Index:       fixture.Index,
@@ -475,7 +475,7 @@ func logOf(n uint64) *ethtypes.Log {
 }
 
 // collectLogs returns the logs FilterLogs yields for blocks from through to that crit matches.
-func collectLogs(t *testing.T, r *Reader, from, to uint64, crit filters.FilterCriteria) []*ethtypes.Log {
+func collectLogs(t *testing.T, r *Reader, from, to abevm.EvmHeight, crit filters.FilterCriteria) []*ethtypes.Log {
 	t.Helper()
 	var got []*ethtypes.Log
 	require.NoError(t, r.FilterLogs(t.Context(), from, to, crit, func(lg *ethtypes.Log) error {
@@ -495,7 +495,7 @@ func TestFilterLogs(t *testing.T) {
 
 	first, err := r.FirstBlock(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), first)
+	require.Equal(t, abevm.EvmHeight(1), first)
 
 	all := []*ethtypes.Log{logOf(1), logOf(2), logOf(3)}
 	require.Equal(t, all, collectLogs(t, r, 1, 3, filters.FilterCriteria{}), "every log, in block order")

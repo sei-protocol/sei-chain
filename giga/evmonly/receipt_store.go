@@ -165,7 +165,7 @@ func (s *MemoryReceiptStore) Flush() error {
 
 // SetBlock stores a finalized EVM header and its receipts.
 func (s *MemoryReceiptStore) SetBlock(ctx context.Context, header abevm.EvmBlockHeader, txBytes uint64, records []receipttypes.ReceiptRecord) error {
-	if err := receiptdb.ValidateBlockReceipts(header, records); err != nil {
+	if err := receiptdb.ValidateBlockReceipts(header, txBytes, records); err != nil {
 		return err
 	}
 	return s.writeReceipts(ctx, header.Height, header.BaseFee.ToBig(), txBytes, records, tutils.Some(header))

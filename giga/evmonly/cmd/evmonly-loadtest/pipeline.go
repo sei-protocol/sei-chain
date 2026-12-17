@@ -16,6 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -148,7 +149,7 @@ func runPrebuilt(ctx context.Context, cfg config, state *generatedState, workloa
 	if err != nil {
 		return fmt.Errorf("configure storage manager: %w", err)
 	}
-	storageConfig.AppHashBuilderConfig.ChainID = cfg.chainID.Uint64()
+	storageConfig.AppHashBuilderConfig.ChainID = abevm.ChainID(cfg.chainID.Uint64())
 	storage, err := bootstrap.NewGigaStorageManager(ctx, storageConfig)
 	if err != nil {
 		return fmt.Errorf("open storage manager: %w", err)

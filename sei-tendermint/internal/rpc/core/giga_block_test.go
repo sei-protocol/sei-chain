@@ -19,7 +19,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -239,9 +238,9 @@ func (a *testArchive) BlockHeader(ctx context.Context, height abevm.EvmHeight) (
 	return a.BlockByNumber(ctx, height)
 }
 
-func (a *testArchive) FilterLogs(_ context.Context, from, to uint64, _ filters.FilterCriteria, yield func(*ethtypes.Log) error) error {
+func (a *testArchive) FilterLogs(_ context.Context, from, to abevm.EvmHeight, _ filters.FilterCriteria, yield func(*ethtypes.Log) error) error {
 	for _, log := range a.logs {
-		if log.BlockNumber >= from && log.BlockNumber <= to {
+		if height := abevm.EvmHeight(log.BlockNumber); height >= from && height <= to {
 			if err := yield(log); err != nil {
 				return err
 			}
@@ -311,15 +310,15 @@ func TestGigaBlocksThisNodeNoLongerHoldsAreReadFromTheArchive(t *testing.T) {
 	latest := utils.None[abevm.EvmHeight]()
 	_, err = backend.BlockByNumber(t.Context(), latest)
 	require.ErrorIs(t, err, abevm.ErrPruned)
-	pruned, ok := errors.AsType[*abapp.PrunedError](err)
+	pruned, ok := errors.AsType[*receiptdb.PrunedError](err)
 	require.True(t, ok)
 	require.Equal(t, header.Height, pruned.Height)
 	_, err = backend.BlockTxCountByNumber(t.Context(), latest)
-	pruned, ok = errors.AsType[*abapp.PrunedError](err)
+	pruned, ok = errors.AsType[*receiptdb.PrunedError](err)
 	require.True(t, ok)
 	require.Equal(t, header.Height, pruned.Height)
 	_, err = backend.BlockHeaderWithTxHashesByNumber(t.Context(), latest)
-	pruned, ok = errors.AsType[*abapp.PrunedError](err)
+	pruned, ok = errors.AsType[*receiptdb.PrunedError](err)
 	require.True(t, ok)
 	require.Equal(t, header.Height, pruned.Height)
 	history.err = errors.New("archive unreachable")

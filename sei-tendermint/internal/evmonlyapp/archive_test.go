@@ -519,7 +519,7 @@ func archiveLogs(t *testing.T, r *chstore.Reader, blocks []archive.ExecutedBlock
 	for _, b := range blocks {
 		hashes[uint64(b.Number)] = b.Hash
 	}
-	err := r.FilterLogs(t.Context(), from, to, crit, func(lg *ethtypes.Log) error {
+	err := r.FilterLogs(t.Context(), abevm.EvmHeight(from), abevm.EvmHeight(to), crit, func(lg *ethtypes.Log) error {
 		require.Equal(t, hashes[lg.BlockNumber], lg.BlockHash, "block %d's hash", lg.BlockNumber)
 		logs = append(logs, lg)
 		return nil
@@ -546,7 +546,7 @@ func requireSameLogs(t *testing.T, want, got []logKey, format string, args ...an
 func openArchive(t *testing.T, cfg clickhouse.Config, head uint64) *chstore.Reader {
 	r, err := chstore.OpenReader(cfg, 1)
 	require.NoError(t, err)
-	r.SetHead(head)
+	r.SetHead(abevm.EvmHeight(head))
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	return r
 }

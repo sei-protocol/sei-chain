@@ -28,7 +28,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -729,7 +728,7 @@ func TestGetBlockTransactionCountByHash(t *testing.T) {
 		// A hash answers as its height does: null for a finalized block not yet executed, and an
 		// error for a pruned one.
 		{name: "block above the executed head"},
-		{name: "pruned block", blockErr: &abapp.PrunedError{Height: 5}, wantErr: abevm.ErrPruned},
+		{name: "pruned block", blockErr: &receiptdb.PrunedError{Height: 5}, wantErr: abevm.ErrPruned},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := &testBackend{

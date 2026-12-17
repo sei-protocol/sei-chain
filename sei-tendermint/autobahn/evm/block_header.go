@@ -3,7 +3,6 @@ package evm
 import (
 	"encoding/binary"
 	"fmt"
-	"io"
 	"math"
 	"time"
 
@@ -15,38 +14,35 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// EvmTimestamp is the number of nanoseconds since the Unix epoch, stored as a time.Duration.
-type EvmTimestamp time.Duration
+// EvmTimestamp is an unsigned count of nanoseconds since the Unix epoch.
+type EvmTimestamp uint64
 
 // EvmTimestampFromTime returns the elapsed nanoseconds since the Unix epoch.
 func EvmTimestampFromTime(t time.Time) (EvmTimestamp, error) {
-	timestamp := EvmTimestamp(t.UnixNano())
-	if timestamp < 0 || !timestamp.ToTime().Equal(t) {
+	seconds, ok := utils.SafeCast[uint64](t.Unix())
+	nanos := uint64(t.Nanosecond()) //nolint:gosec // Nanosecond returns a value in [0, 1e9).
+	if !ok || seconds > (math.MaxUint64-nanos)/uint64(time.Second) {
 		return 0, fmt.Errorf("time %s is outside the EVM timestamp range", t)
 	}
-	return timestamp, nil
-}
-
-// EvmTimestampFromUnixNano returns a timestamp from unsigned Unix nanoseconds.
-func EvmTimestampFromUnixNano(nanos uint64) (EvmTimestamp, error) {
-	timestamp, ok := utils.SafeCast[EvmTimestamp](nanos)
-	if !ok {
-		return 0, fmt.Errorf("Unix nanoseconds %d are outside the EVM timestamp range", nanos)
+	timestamp := EvmTimestamp(seconds*uint64(time.Second) + nanos)
+	if !timestamp.ToTime().Equal(t) {
+		return 0, fmt.Errorf("time %s is outside the EVM timestamp range", t)
 	}
 	return timestamp, nil
 }
 
 // AddNanoseconds returns the timestamp after nanos have elapsed, or an error if it is out of range.
 func (t EvmTimestamp) AddNanoseconds(nanos uint64) (EvmTimestamp, error) {
-	if t < 0 || nanos > math.MaxInt64-t.UnixNano() {
+	if EvmTimestamp(nanos) > math.MaxUint64-t {
 		return 0, fmt.Errorf("EVM timestamp %d plus %d nanoseconds is outside the EVM timestamp range", t, nanos)
 	}
-	return EvmTimestamp(t.UnixNano() + nanos), nil //nolint:gosec // The sum fits in a non-negative int64.
+	return t + EvmTimestamp(nanos), nil
 }
 
 // ToTime returns the timestamp as a UTC time.
 func (t EvmTimestamp) ToTime() time.Time {
-	return time.Unix(0, int64(t)).UTC()
+	seconds, nanos := t.UnixNano()/uint64(time.Second), t.UnixNano()%uint64(time.Second)
+	return time.Unix(int64(seconds), int64(nanos)).UTC() //nolint:gosec // Both components fit in int64.
 }
 
 // Unix returns the timestamp in whole Unix seconds.
@@ -56,31 +52,7 @@ func (t EvmTimestamp) Unix() uint64 { return t.UnixNano() / uint64(time.Second) 
 func (t EvmTimestamp) UnixMilli() uint64 { return t.UnixNano() / uint64(time.Millisecond) }
 
 // UnixNano returns the timestamp in Unix nanoseconds.
-func (t EvmTimestamp) UnixNano() uint64 {
-	return uint64(t) //nolint:gosec // Valid EVM timestamps are non-negative.
-}
-
-// EncodeRLP writes the timestamp as an unsigned Unix nanosecond count.
-func (t EvmTimestamp) EncodeRLP(w io.Writer) error {
-	if t < 0 {
-		return fmt.Errorf("cannot encode negative EVM timestamp %d", t)
-	}
-	return rlp.Encode(w, t.UnixNano())
-}
-
-// DecodeRLP reads an unsigned Unix nanosecond count in the EVM timestamp range.
-func (t *EvmTimestamp) DecodeRLP(s *rlp.Stream) error {
-	nanos, err := s.Uint64()
-	if err != nil {
-		return err
-	}
-	timestamp, err := EvmTimestampFromUnixNano(nanos)
-	if err != nil {
-		return err
-	}
-	*t = timestamp
-	return nil
-}
+func (t EvmTimestamp) UnixNano() uint64 { return uint64(t) }
 
 // PrevRandao returns the Keccak-256 hash of the timestamp encoded as a big-endian uint64.
 func (t EvmTimestamp) PrevRandao() common.Hash {

@@ -16,8 +16,8 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -36,7 +36,7 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 		{name: "receipt history", base: utils.Some[abevm.EvmHeight](6), want: "height is not available (requested height: 4, base height: 6)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pruned := &abapp.PrunedError{Height: 4, Base: tc.base}
+			pruned := &receiptdb.PrunedError{Height: 4, Base: tc.base}
 			backend := &testBackend{
 				blockNumber: func() uint64 { return 10 },
 				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -128,7 +128,7 @@ func TestFetchBlockUsesOnlyTheHeightKnownToTheLookup(t *testing.T) {
 	require.EqualError(t, err, abevm.ErrPruned.Error())
 
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return nil, &abapp.PrunedError{Height: 4}
+		return nil, &receiptdb.PrunedError{Height: 4}
 	}
 	_, err = (blockAPI{backend: backend}).fetchBlock(t.Context(), utils.None[abevm.EvmHeight]())
 	require.EqualError(t, err, "height is not available (requested height: 4)")

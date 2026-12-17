@@ -49,7 +49,7 @@ func openTestHashVault(
 ) vault.HashVault {
 	t.Helper()
 	hashVault, err := vault.NewStandardHashVault(
-		*seiwal.DefaultConfig(t.TempDir(), "app_hash_vault"), testAppHashChainID, abevm.EvmHeight(gigaActivationHeight))
+		*seiwal.DefaultConfig(t.TempDir(), "app_hash_vault"), abevm.ChainID(testAppHashChainID), abevm.EvmHeight(gigaActivationHeight))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, hashVault.Close()) })
 	require.NoError(t, hashVault.Append(records))

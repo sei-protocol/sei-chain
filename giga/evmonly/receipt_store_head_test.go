@@ -142,20 +142,29 @@ func TestReceiptBlockHeaderWithTxHashes(t *testing.T) {
 					}}
 				}
 				first, middle, last := record(0), record(1), record(2)
-				require.NoError(t, receiptfixture.SetBlockForTesting(ctx, store, 6, nil))
-				require.NoError(t, receiptfixture.SetBlockForTesting(ctx, store, 7, []receipttypes.ReceiptRecord{first, middle, last}))
+				records := []receipttypes.ReceiptRecord{first, middle, last}
+				emptyHeader := abevm.EvmBlockHeader{Height: 6, GasLimit: 100_000, TxRoot: common.Hash{1}}
+				header := abevm.EvmBlockHeader{Height: 7, GasLimit: 100_000, GasUsed: 63_000, TxRoot: common.Hash{2}}
+				require.ErrorContains(t, store.SetBlock(ctx, emptyHeader, 1, nil), "invalid transaction byte count")
+				require.NoError(t, store.SetBlock(ctx, emptyHeader, 0, nil))
+				require.ErrorContains(t, store.SetBlock(ctx, header, 0, records), "invalid transaction byte count")
+				require.NoError(t, store.SetBlock(ctx, header, 420, records))
 				require.NoError(t, store.Flush())
 				for range 2 {
 					block, err := store.GetBlockHeaderWithTxHashes(ctx, 7)
 					require.NoError(t, err)
-					hashes := block.OrPanic("stored block").TxHashes
+					summary := block.OrPanic("stored block")
+					require.Equal(t, uint64(420), summary.TxBytes)
+					hashes := summary.TxHashes
 					require.Equal(t, []common.Hash{first.TxHash, middle.TxHash, last.TxHash}, hashes)
 					// Mutating the result must not alter a later read.
 					hashes[0] = common.Hash{255}
 				}
 				empty, err := store.GetBlockHeaderWithTxHashes(ctx, 6)
 				require.NoError(t, err)
-				require.Empty(t, empty.OrPanic("stored empty block").TxHashes)
+				emptySummary := empty.OrPanic("stored empty block")
+				require.Empty(t, emptySummary.TxHashes)
+				require.Zero(t, emptySummary.TxBytes)
 			})
 		}
 	}

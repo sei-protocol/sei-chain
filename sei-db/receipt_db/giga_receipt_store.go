@@ -74,7 +74,7 @@ type GigaReceiptStore interface {
 	GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error)
 
 	// SetBlock stores the finalized header and receipts in one write. Head advances
-	// when both are queryable.
+	// when both are queryable. txBytes is the total encoded transaction size and is zero for an empty block.
 	SetBlock(ctx context.Context, header abevm.EvmBlockHeader, txBytes uint64, receipts []receipttypes.ReceiptRecord) error
 
 	// Flush waits for all previously accepted block writes to become queryable.

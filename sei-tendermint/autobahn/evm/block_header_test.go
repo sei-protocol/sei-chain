@@ -67,7 +67,7 @@ func testBlockHeaderRef() EvmBlockHeader {
 }
 
 func TestEvmTimestampConversions(t *testing.T) {
-	for _, want := range []EvmTimestamp{0, 1, 1_700_000_000_123_456_789, math.MaxInt64} {
+	for _, want := range []EvmTimestamp{0, 1, 1_700_000_000_123_456_789, math.MaxInt64, math.MaxInt64 + 1, math.MaxUint64} {
 		got, err := EvmTimestampFromTime(want.ToTime())
 		require.NoError(t, err)
 		require.Equal(t, want, got)
@@ -75,16 +75,16 @@ func TestEvmTimestampConversions(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, zoned)
 	}
-	for _, invalid := range []time.Time{time.Unix(-1, 999_999_999), EvmTimestamp(math.MaxInt64).ToTime().Add(time.Nanosecond)} {
+	for _, invalid := range []time.Time{time.Unix(-1, 999_999_999), EvmTimestamp(math.MaxUint64).ToTime().Add(time.Nanosecond)} {
 		_, err := EvmTimestampFromTime(invalid)
 		require.Error(t, err)
 	}
 }
 
 func TestEvmTimestampAddNanoseconds(t *testing.T) {
-	got, err := EvmTimestamp(math.MaxInt64 - 1).AddNanoseconds(1)
+	got, err := EvmTimestamp(math.MaxUint64 - 1).AddNanoseconds(1)
 	require.NoError(t, err)
-	require.Equal(t, EvmTimestamp(math.MaxInt64), got)
+	require.Equal(t, EvmTimestamp(math.MaxUint64), got)
 	_, err = got.AddNanoseconds(1)
 	require.Error(t, err)
 	_, err = EvmTimestamp(1).AddNanoseconds(math.MaxUint64)
@@ -92,9 +92,9 @@ func TestEvmTimestampAddNanoseconds(t *testing.T) {
 }
 
 func TestEvmTimestampRLP(t *testing.T) {
-	for _, nanos := range []uint64{0, 127, 128, math.MaxInt64} {
+	for _, nanos := range []uint64{0, 127, 128, math.MaxInt64, math.MaxInt64 + 1, math.MaxUint64} {
 		want := utils.OrPanic1(rlp.EncodeToBytes(nanos))
-		got, err := rlp.EncodeToBytes(EvmTimestamp(nanos)) //nolint:gosec // The test values fit in int64.
+		got, err := rlp.EncodeToBytes(EvmTimestamp(nanos))
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 		var decoded EvmTimestamp
@@ -102,10 +102,8 @@ func TestEvmTimestampRLP(t *testing.T) {
 		require.Equal(t, nanos, decoded.UnixNano())
 	}
 	var decoded EvmTimestamp
-	overflow := utils.OrPanic1(rlp.EncodeToBytes(uint64(math.MaxInt64) + 1))
+	overflow := []byte{0x89, 1, 0, 0, 0, 0, 0, 0, 0, 0}
 	require.Error(t, rlp.DecodeBytes(overflow, &decoded))
-	_, err := rlp.EncodeToBytes(EvmTimestamp(-1))
-	require.Error(t, err)
 }
 
 func TestEvmBlockHeaderHashChangeDetector(t *testing.T) {
@@ -141,7 +139,7 @@ func TestEvmBlockHeaderHashChangeDetector(t *testing.T) {
 			},
 			hash: "0x65aafe4b77ce2ec963b7119b6b5fcab2c42e53e1c44b6773ac9fa006d63fb4f0",
 		},
-		{name: "maximum", header: maximum, hash: "0xee09523081621150efc131fd2921e7128f90c19ae864c05b8423d21469ff2a15"},
+		{name: "large fields", header: maximum, hash: "0xee09523081621150efc131fd2921e7128f90c19ae864c05b8423d21469ff2a15"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, common.HexToHash(tc.hash), tc.header.Hash())

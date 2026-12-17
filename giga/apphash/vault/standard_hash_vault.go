@@ -21,7 +21,7 @@ type StandardHashVault struct {
 	wal seiwal.WAL[[]byte]
 
 	// The EVM chain ID of the record of block gigaActivationHeight-1.
-	chainID uint64
+	chainID abevm.ChainID
 
 	// The first block whose app hash is computed.
 	gigaActivationHeight abevm.EvmHeight
@@ -36,7 +36,7 @@ func NewStandardHashVault(
 	// heights.
 	config seiwal.Config,
 	// The EVM chain ID of the chain the records belong to.
-	chainID uint64,
+	chainID abevm.ChainID,
 	// The first block whose app hash is computed. The vault knows block gigaActivationHeight-1, whose hashes are
 	// all zeros, without storing it.
 	gigaActivationHeight abevm.EvmHeight,
@@ -180,7 +180,7 @@ func (v *StandardHashVault) Iterator(start abevm.EvmHeight, end abevm.EvmHeight)
 
 // Returns an iterator over the record of block gigaActivationHeight-1 followed by the stored records through end.
 func (v *StandardHashVault) zeroHashIterator(end abevm.EvmHeight) (*hashVaultIterator, error) {
-	zeroHash := apphash.NewZeroAppHashData(v.chainID, v.gigaActivationHeight)
+	zeroHash := apphash.NewZeroAppHashData(uint64(v.chainID), v.gigaActivationHeight)
 	if end == zeroHash.BlockHeight() {
 		lowest, _, err := v.Bounds()
 		if err != nil {

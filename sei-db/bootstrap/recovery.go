@@ -17,6 +17,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/ss/undolog"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/statewal"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // ErrReceiptStoreDisabledWithHistory is returned when the receipt store is disabled while its
@@ -26,23 +27,23 @@ var ErrReceiptStoreDisabledWithHistory = errors.New("receipt store is disabled b
 // storeHeads holds the newest block each store that recovery aligns holds, read from their files before they open.
 type storeHeads struct {
 	// The oldest block the state WAL holds, or 0 when it holds none.
-	stateWALFirst uint64
+	stateWALFirst abevm.EvmHeight
 
 	// The newest block the state WAL holds, or 0 when it holds none.
-	stateWAL uint64
+	stateWAL abevm.EvmHeight
 
 	// The version the live state DB opens at, 0 when it holds no state.
-	liveStateDB uint64
+	liveStateDB abevm.EvmHeight
 
 	// The newest block the historical state DB holds, or 0 when it holds none or is disabled.
-	historicalStateDB uint64
+	historicalStateDB abevm.EvmHeight
 
 	// The newest block the receipt store holds, or 0 when it holds none or is disabled.
-	receiptStore uint64
+	receiptStore abevm.EvmHeight
 
 	// The newest block whose app hash the vault holds, or the block before the giga activation height when it
 	// holds none.
-	appHashVault uint64
+	appHashVault abevm.EvmHeight
 }
 
 // readStoreHeads reads the head of every store recovery aligns. It reads their files, so it must run before they
@@ -60,27 +61,29 @@ func readStoreHeads(cfg *config.GigaStorageConfig) (storeHeads, error) {
 	if err != nil {
 		return storeHeads{}, fmt.Errorf("read live state DB version: %w", err)
 	}
-	heads.liveStateDB = uint64(liveStateVersion) //nolint:gosec // live state DB versions are never negative
+	heads.liveStateDB = abevm.EvmHeight(liveStateVersion) //nolint:gosec // live state DB versions are never negative
 	if cfg.SSConfig.Enable {
 		logger.Info("Reading a store head", "store", "historical state DB")
-		heads.historicalStateDB, err = undolog.GetLatestBlock(cfg.SSConfig.EVMDBDirectory)
+		head, err := undolog.GetLatestBlock(cfg.SSConfig.EVMDBDirectory)
 		if err != nil {
 			return storeHeads{}, fmt.Errorf("read historical state DB head: %w", err)
 		}
+		heads.historicalStateDB = abevm.EvmHeight(head)
 	}
 	if cfg.ReceiptDBConfig.Enable {
 		logger.Info("Reading a store head", "store", "receipt store")
-		heads.receiptStore, err = littidx.GetLatestBlock(cfg.ReceiptDBConfig)
+		head, err := littidx.GetLatestBlock(cfg.ReceiptDBConfig)
 		if err != nil {
 			return storeHeads{}, fmt.Errorf("read receipt store head: %w", err)
 		}
+		heads.receiptStore = abevm.EvmHeight(head)
 	}
 	logger.Info("Reading a store head", "store", "app hash vault")
 	appHashHead, err := builder.GetLatestBlock(*cfg.AppHashBuilderConfig)
-	heads.appHashVault = uint64(appHashHead)
 	if err != nil {
 		return storeHeads{}, fmt.Errorf("read app hash vault head: %w", err)
 	}
+	heads.appHashVault = appHashHead
 	logger.Info("Read the store heads",
 		"state_wal_first", heads.stateWALFirst,
 		"state_wal", heads.stateWAL,
@@ -95,7 +98,7 @@ func readStoreHeads(cfg *config.GigaStorageConfig) (storeHeads, error) {
 //
 // It reads the WAL directory rather than an open WAL, which takes that directory's exclusive lock, so
 // it must run before the StateDB opens it.
-func stateWALRange(cfg *config.GigaStorageConfig) (first uint64, last uint64, err error) {
+func stateWALRange(cfg *config.GigaStorageConfig) (abevm.EvmHeight, abevm.EvmHeight, error) {
 	stored, first, last, err := statewal.GetRange(flatkv.StateWALConfig(cfg.FlatKVConfig.DataDir))
 	if err != nil {
 		return 0, 0, fmt.Errorf("read the state WAL's stored range: %w", err)
@@ -103,7 +106,7 @@ func stateWALRange(cfg *config.GigaStorageConfig) (first uint64, last uint64, er
 	if !stored {
 		return 0, 0, nil
 	}
-	return first, last, nil
+	return abevm.EvmHeight(first), abevm.EvmHeight(last), nil
 }
 
 // assertInvariants errors when the stores on disk break an invariant startup relies on: a disabled receipt store or
@@ -112,7 +115,7 @@ func stateWALRange(cfg *config.GigaStorageConfig) (first uint64, last uint64, er
 func assertInvariants(
 	cfg *config.GigaStorageConfig,
 	// The newest block the block store holds, or 0 when it holds none.
-	blockStoreHead uint64,
+	blockStoreHead abevm.EvmHeight,
 	heads storeHeads,
 ) error {
 	if err := requireNoReceiptStoreWhileDisabled(cfg); err != nil {
@@ -121,7 +124,7 @@ func assertInvariants(
 	if err := requireNoHistoricalStateDBWhileDisabled(cfg); err != nil {
 		return fmt.Errorf("check the disabled historical state DB: %w", err)
 	}
-	err := requireNoStoreAheadOfTheBlockStore(blockStoreHead, heads, uint64(cfg.AppHashBuilderConfig.GigaActivationHeight))
+	err := requireNoStoreAheadOfTheBlockStore(blockStoreHead, heads, cfg.AppHashBuilderConfig.GigaActivationHeight)
 	if err != nil {
 		return fmt.Errorf("check the stores against the block store: %w", err)
 	}
@@ -177,15 +180,15 @@ func requireNoHistoricalStateDBWhileDisabled(cfg *config.GigaStorageConfig) erro
 // means that guarantee broke. Startup refuses rather than act on it.
 func requireNoStoreAheadOfTheBlockStore(
 	// The newest block the block store holds, or 0 when it holds none.
-	blockStoreHead uint64,
+	blockStoreHead abevm.EvmHeight,
 	heads storeHeads,
 	// The first block whose app hash the vault stores.
-	gigaActivationHeight uint64,
+	gigaActivationHeight abevm.EvmHeight,
 ) error {
 	if blockStoreHead == 0 {
 		return nil
 	}
-	ahead := func(store string, head uint64) error {
+	ahead := func(store string, head abevm.EvmHeight) error {
 		return fmt.Errorf("the %s holds block %d, but the block store ends at block %d. No store can be ahead "+
 			"of the block store, which is durable before any other store is written; investigate before "+
 			"restarting", store, head, blockStoreHead)
@@ -220,9 +223,9 @@ func requireStateWALReplayableFromTheLiveStateDB(heads storeHeads) error {
 // recoveryTarget returns the height the stores align on: the lowest of the live state's reachable height, the
 // app hash vault's head, the historical state DB's reachable height when it holds blocks, and the receipt store's
 // head when it holds blocks.
-func recoveryTarget(heads storeHeads) uint64 {
+func recoveryTarget(heads storeHeads) abevm.EvmHeight {
 
-	heights := make([]uint64, 0)
+	heights := make([]abevm.EvmHeight, 0)
 
 	// The live state and hash vault must have data for the target block number.
 	heights = append(heights, heads.liveStateReachableHeight())
@@ -241,7 +244,7 @@ func recoveryTarget(heads storeHeads) uint64 {
 
 // liveStateReachableHeight returns the highest block the live state can stand at: the state WAL's head, or the
 // live state DB's version when the WAL holds no blocks to replay.
-func (h storeHeads) liveStateReachableHeight() uint64 {
+func (h storeHeads) liveStateReachableHeight() abevm.EvmHeight {
 	if h.stateWAL > 0 {
 		// The live state DB can replay up to the WAL's head: requireStateWALReplayableFromTheLiveStateDB()
 		// already refused a WAL that starts above the block after the live state DB's version.
@@ -252,7 +255,7 @@ func (h storeHeads) liveStateReachableHeight() uint64 {
 
 // historicalStateReachableHeight returns the highest block the historical state DB can stand at: the state WAL's
 // head when the WAL holds every block after the historical state DB's head, or that head otherwise.
-func (h storeHeads) historicalStateReachableHeight() uint64 {
+func (h storeHeads) historicalStateReachableHeight() abevm.EvmHeight {
 	if h.stateWAL > h.historicalStateDB && h.stateWALFirst <= h.historicalStateDB+1 {
 		return h.stateWAL
 	}
@@ -265,27 +268,27 @@ func (h storeHeads) historicalStateReachableHeight() uint64 {
 // The block store and the app hash vault are not touched: the vault keeps its app hashes above target for
 // auditing. An empty receipt store or historical state DB stays empty. Running it again with the same target is a
 // no-op, and alignment that failed or was interrupted completes when run again.
-func alignStores(ctx context.Context, cfg *config.GigaStorageConfig, target uint64) error {
+func alignStores(ctx context.Context, cfg *config.GigaStorageConfig, target abevm.EvmHeight) error {
 	logger.Info("Aligning the stores on the recovery target", "target", target)
 	timer := dbutils.NewLoggingPhaseTimer(logger)
 
 	timer.SetPhase("live_state_db")
-	if err := flatkv.RollBackLiveStateDB(cfg.FlatKVConfig, target); err != nil {
+	if err := flatkv.RollBackLiveStateDB(cfg.FlatKVConfig, uint64(target)); err != nil {
 		return fmt.Errorf("roll back the live state DB: %w", err)
 	}
 	if cfg.SSConfig.Enable {
 		timer.SetPhase("historical_state_db")
-		if err := undolog.PruneAfter(cfg.SSConfig.EVMDBDirectory, cfg.SSConfig, target); err != nil {
+		if err := undolog.PruneAfter(cfg.SSConfig.EVMDBDirectory, cfg.SSConfig, uint64(target)); err != nil {
 			return fmt.Errorf("roll back the historical state DB: %w", err)
 		}
 	}
 	timer.SetPhase("state_wal")
-	if err := statewal.PruneAfter(flatkv.StateWALConfig(cfg.FlatKVConfig.DataDir), target); err != nil {
+	if err := statewal.PruneAfter(flatkv.StateWALConfig(cfg.FlatKVConfig.DataDir), uint64(target)); err != nil {
 		return fmt.Errorf("roll back the state WAL: %w", err)
 	}
 	if cfg.ReceiptDBConfig.Enable {
 		timer.SetPhase("receipt_store")
-		if err := littidx.PruneAfter(cfg.ReceiptDBConfig, target); err != nil {
+		if err := littidx.PruneAfter(cfg.ReceiptDBConfig, uint64(target)); err != nil {
 			return fmt.Errorf("roll back the receipt store: %w", err)
 		}
 	}
@@ -308,7 +311,7 @@ func openReceiptStore(cfg *config.GigaStorageConfig) (receiptdb.GigaReceiptStore
 
 // openArchive opens the history archive and a reader of the blocks it commits, returning nils when no archive
 // is configured. An empty archive starts at first. It refuses a rollback window shorter than chstore.MaxLag.
-func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first uint64) (archive.ArchivalStore, archive.ArchivalReader, error) {
+func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first abevm.EvmHeight) (archive.ArchivalStore, archive.ArchivalReader, error) {
 	if cfg.ArchiveConfig == nil {
 		return nil, nil, nil
 	}
@@ -316,11 +319,11 @@ func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first uint6
 		return nil, nil, fmt.Errorf("the rollback window of %d blocks is shorter than the %d blocks the archive can "+
 			"trail the node by, so a node could not roll back to the archive after a crash", window, chstore.MaxLag)
 	}
-	reader, err := chstore.OpenReader(*cfg.ArchiveConfig, uint64(cfg.AppHashBuilderConfig.GigaActivationHeight))
+	reader, err := chstore.OpenReader(*cfg.ArchiveConfig, cfg.AppHashBuilderConfig.GigaActivationHeight)
 	if err != nil {
 		return nil, nil, err
 	}
-	exporter, err := chstore.StartExporter(ctx, *cfg.ArchiveConfig, cfg.AppHashBuilderConfig.ChainID, first, reader.SetHead)
+	exporter, err := chstore.StartExporter(ctx, *cfg.ArchiveConfig, uint64(cfg.AppHashBuilderConfig.ChainID), first, reader.SetHead)
 	if err != nil {
 		return nil, nil, errors.Join(err, reader.Close())
 	}

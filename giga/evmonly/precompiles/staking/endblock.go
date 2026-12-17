@@ -268,7 +268,7 @@ func snapshotEpoch(block precompiles.BlockContext, s store, params chainparams.S
 // reverted and reported, fail, when given, records the outcome, and the entry is
 // removed all the same, so it holds up no other. A queue whose head is past its
 // tail is reported and left alone.
-func drain[T uint64 | abevm.EvmTimestamp](q queue[T], now T, name string, failures *[]error, cost func(e common.Hash) uint64, complete, fail func(e common.Hash) error) {
+func drain[T ~uint64](q queue[T], now T, name string, failures *[]error, cost func(e common.Hash) uint64, complete, fail func(e common.Hash) error) {
 	if err := q.check(); err != nil {
 		*failures = append(*failures, fmt.Errorf("%w: %s queue: %w", precompiles.ErrDegraded, name, err))
 		return
@@ -292,7 +292,7 @@ func drain[T uint64 | abevm.EvmTimestamp](q queue[T], now T, name string, failur
 
 // failInPlace runs fail on entry e of q, whose completion failed, reverting it
 // and reporting why when it fails too.
-func failInPlace[T uint64 | abevm.EvmTimestamp](q queue[T], name string, e common.Hash, fail func(e common.Hash) error, failures *[]error) {
+func failInPlace[T ~uint64](q queue[T], name string, e common.Hash, fail func(e common.Hash) error, failures *[]error) {
 	snap := q.s.State.Snapshot()
 	if err := fail(e); err != nil {
 		q.s.State.RevertToSnapshot(snap)
@@ -322,7 +322,7 @@ func (p Precompile) completeValidatorUnbonding(block precompiles.BlockContext, s
 	op := s.AddressAt(at(e, validatorQueueOperator), validatorQueueOperator.offset)
 	v, ok := s.validator(op)
 	if !ok || v.status != statusUnbonding ||
-		v.unbondingTime.UnixNano() != s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset) ||
+		v.unbondingTime != abevm.EvmTimestamp(s.Uint64(at(e, queueCompletionTime), queueCompletionTime.offset)) ||
 		v.unbondingHeight != abevm.EvmHeight(s.Uint64(at(e, validatorQueueUnbondingHeight), validatorQueueUnbondingHeight.offset)) {
 		return nil
 	}
@@ -342,7 +342,7 @@ func completeUnbonding(block precompiles.BlockContext, s store, e common.Hash) e
 	}
 	kept := make([]unbondingEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.completionTime.UnixNano() > block.Timestamp.UnixNano() {
+		if entry.completionTime > block.Timestamp {
 			kept = append(kept, entry)
 			continue
 		}

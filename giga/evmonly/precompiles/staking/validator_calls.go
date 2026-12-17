@@ -332,7 +332,7 @@ func checkCommissionRates(c commission) error {
 // or rising by more than the max change rate.
 func (c commission) checkNewRate(rate *big.Int, now abevm.EvmTimestamp) error {
 	switch {
-	case now.UnixNano() < c.updateTime.UnixNano() || now.UnixNano()-c.updateTime.UnixNano() < commissionUpdatePeriod:
+	case now < c.updateTime || uint64(now-c.updateTime) < commissionUpdatePeriod:
 		return errCommissionUpdateTime
 	case rate.Cmp(c.maxRate) > 0:
 		return fmt.Errorf("%w: %s, max %s", errCommissionGTMaxRate, rate, c.maxRate)
@@ -407,7 +407,7 @@ func (s store) commission(op common.Address) commission {
 		rate:          s.Uint256(at(base, validatorCommissionRate)),
 		maxRate:       s.Uint256(at(base, validatorCommissionMaxRate)),
 		maxChangeRate: s.Uint256(at(base, validatorCommissionMaxChange)),
-		updateTime:    abevm.EvmTimestamp(s.Uint64(at(base, validatorCommissionUpdate), validatorCommissionUpdate.offset)), //nolint:gosec // The slot holds a block timestamp.
+		updateTime:    abevm.EvmTimestamp(s.Uint64(at(base, validatorCommissionUpdate), validatorCommissionUpdate.offset)),
 	}
 }
 

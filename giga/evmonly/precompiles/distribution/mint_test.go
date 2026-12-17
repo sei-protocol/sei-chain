@@ -55,8 +55,8 @@ func TestMintSkipsGapsAndCatchesUpOverPeriods(t *testing.T) {
 	requireMints(t, s, 35, 100, "the rest of the second, and half the third")
 	requireMints(t, s, 100, 50, "the rest of the third")
 	m := s.mintState()
-	require.Equal(t, uint64(0), m.periodEnd, "no period is copied in")
-	require.Equal(t, uint64(40), m.lastMintTime)
+	require.Equal(t, abevm.EvmTimestamp(0), m.periodEnd, "no period is copied in")
+	require.Equal(t, abevm.EvmTimestamp(40), m.lastMintTime)
 	require.Zero(t, m.remaining.Sign())
 }
 

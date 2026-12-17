@@ -498,7 +498,7 @@ func (s *littReceiptStore) SetBlock(ctx context.Context, header abevm.EvmBlockHe
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := receiptdb.ValidateBlockReceipts(header, receipts); err != nil {
+	if err := receiptdb.ValidateBlockReceipts(header, txBytes, receipts); err != nil {
 		return err
 	}
 	return s.enqueueBlock(header.Height, header.BaseFee.ToBig(), txBytes, receipts, tmutils.Some(header))

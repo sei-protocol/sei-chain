@@ -73,7 +73,7 @@ func requireCrashes(t *testing.T, want string, crash func(t *testing.T)) {
 // hash, and the receipt hasher reports the receipt hash.
 func TestAppHashesBuiltFromCommittedBlocks(t *testing.T) {
 	manager, _ := openManager(t, func(cfg *config.GigaStorageConfig) {
-		cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
+		cfg.AppHashBuilderConfig.ChainID = abevm.ChainID(testAppHashChainID)
 	})
 	requireNotPublished(t, manager, 1)
 

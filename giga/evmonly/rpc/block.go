@@ -20,7 +20,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
-	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -49,7 +48,7 @@ func translateBlockError(err error, height utils.Option[abevm.EvmHeight]) error 
 		return err
 	}
 	base := utils.None[abevm.EvmHeight]()
-	var pruned *abapp.PrunedError
+	var pruned *receiptdb.PrunedError
 	if errors.As(err, &pruned) {
 		height = utils.Some(pruned.Height)
 		base = pruned.Base

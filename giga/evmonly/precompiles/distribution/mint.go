@@ -32,7 +32,7 @@ func WriteReleaseSchedule(state precompiles.State, schedule []ReleasePeriod, now
 		return err
 	}
 	s.setReleaseSchedule(schedule)
-	s.setMintState(mintState{lastMintTime: now, remaining: new(big.Int)})
+	s.setMintState(mintState{lastMintTime: abevm.EvmTimestamp(now), remaining: new(big.Int)})
 	return nil
 }
 
@@ -67,7 +67,6 @@ func (s store) mint(timestamp abevm.EvmTimestamp) (*big.Int, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := timestamp.UnixNano()
 	m := s.mintState()
 	minted := new(big.Int)
 	// Each pass but the last finishes a period, so the schedule bounds them.
@@ -77,26 +76,26 @@ func (s store) mint(timestamp abevm.EvmTimestamp) (*big.Int, error) {
 			if !ok {
 				break
 			}
-			m.periodEnd, m.remaining = next.EndTime, new(big.Int).Set(next.Amount)
-			m.lastMintTime = max(m.lastMintTime, next.StartTime)
+			m.periodEnd, m.remaining = abevm.EvmTimestamp(next.EndTime), new(big.Int).Set(next.Amount)
+			m.lastMintTime = max(m.lastMintTime, abevm.EvmTimestamp(next.StartTime))
 		}
-		if now <= m.lastMintTime {
+		if timestamp <= m.lastMintTime {
 			break
 		}
 		// A period that has ended releases all it has left, and minting goes on
 		// from the next period's start.
-		if now >= m.periodEnd {
+		if timestamp >= m.periodEnd {
 			minted.Add(minted, m.remaining)
 			m = mintState{lastMintTime: m.periodEnd, remaining: new(big.Int)}
 			continue
 		}
 		// Mint the elapsed share of the remaining release, rounding down.
 		// The truncation is minted later in the period.
-		share := new(big.Int).Mul(m.remaining, new(big.Int).SetUint64(now-m.lastMintTime))
-		share.Quo(share, new(big.Int).SetUint64(m.periodEnd-m.lastMintTime))
+		share := new(big.Int).Mul(m.remaining, new(big.Int).SetUint64(uint64(timestamp-m.lastMintTime)))
+		share.Quo(share, new(big.Int).SetUint64(uint64(m.periodEnd-m.lastMintTime)))
 		minted.Add(minted, share)
 		m.remaining = new(big.Int).Sub(m.remaining, share)
-		m.lastMintTime = now
+		m.lastMintTime = timestamp
 		break
 	}
 	s.setMintState(m)
@@ -105,9 +104,9 @@ func (s store) mint(timestamp abevm.EvmTimestamp) (*big.Int, error) {
 
 // nextReleasePeriod returns the first period of schedule that ends after
 // after.
-func nextReleasePeriod(schedule []ReleasePeriod, after uint64) (ReleasePeriod, bool) {
+func nextReleasePeriod(schedule []ReleasePeriod, after abevm.EvmTimestamp) (ReleasePeriod, bool) {
 	for _, p := range schedule {
-		if p.EndTime > after {
+		if abevm.EvmTimestamp(p.EndTime) > after {
 			return p, true
 		}
 	}

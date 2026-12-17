@@ -297,7 +297,7 @@ func (c StorageConfig) GigaStorageConfig(
 	dir string,
 	fullNode bool,
 	activationHeight uint64,
-	evmChainID uint64,
+	evmChainID abevm.ChainID,
 ) (*seidbconfig.GigaStorageConfig, error) {
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(dir)
 	if err != nil {

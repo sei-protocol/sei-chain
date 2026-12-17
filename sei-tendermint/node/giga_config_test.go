@@ -41,7 +41,7 @@ func TestBuildGigaStorageConfigStartsTheBuilderAtTheGenesisHeight(t *testing.T) 
 		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(5), testEVMChainID)
 	require.NoError(t, err)
 	require.Equal(t, abevm.EvmHeight(5), got.AppHashBuilderConfig.GigaActivationHeight)
-	require.Equal(t, uint64(testEVMChainID), got.AppHashBuilderConfig.ChainID)
+	require.Equal(t, abevm.ChainID(testEVMChainID), got.AppHashBuilderConfig.ChainID)
 
 	_, err = buildGigaStorageConfig(
 		t.TempDir(), config.ModeValidator, gigaconfig.DefaultConfig.Storage, genesisAt(0), testEVMChainID)

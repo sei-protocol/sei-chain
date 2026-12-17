@@ -235,7 +235,7 @@ func tracedBlockRef(block *ethtypes.Block) abevm.EvmBlockHeader {
 	header := block.Header()
 	return abevm.EvmBlockHeader{
 		Height:     abevm.EvmHeight(header.Number.Uint64()),
-		Timestamp:  abevm.EvmTimestamp(header.Nonce.Uint64()), //nolint:gosec // traceHeader writes a valid EVM timestamp.
+		Timestamp:  abevm.EvmTimestamp(header.Nonce.Uint64()),
 		ParentHash: header.ParentHash,
 		BaseFee:    *uint256.MustFromBig(header.BaseFee),
 		GasLimit:   header.GasLimit,

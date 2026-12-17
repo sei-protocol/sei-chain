@@ -82,7 +82,7 @@ func openBuilder(
 	gigaActivationHeight abevm.EvmHeight,
 ) (*StandardAppHashBuilder, error) {
 	config := testConfig(dir, gigaActivationHeight)
-	config.ChainID = chainID
+	config.ChainID = abevm.ChainID(chainID)
 	return openBuilderWithConfig(ctx, config)
 }
 
@@ -115,7 +115,7 @@ func closeBuilder(b *StandardAppHashBuilder) error {
 // at gigaActivationHeight, and no hash log.
 func testConfig(dir string, gigaActivationHeight abevm.EvmHeight) AppHashBuilderConfig {
 	config := DefaultAppHashBuilderConfig()
-	config.ChainID = testChainID
+	config.ChainID = abevm.ChainID(testChainID)
 	config.GigaActivationHeight = gigaActivationHeight
 	config.HashVaultConfig.Path = dir
 	config.HashLogEnabled = false

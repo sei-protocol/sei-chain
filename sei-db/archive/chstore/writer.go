@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 const (
@@ -66,14 +67,14 @@ func (w *writer) close() {
 
 // interruptedBatch is a batch whose pending row has no committed row.
 type interruptedBatch struct {
-	first, last uint64
+	first, last abevm.EvmHeight
 	// at is the time its pending row records.
 	at time.Time
 }
 
 // nextBlock returns the block the archive expects next, or 0 when archive_commits is empty. When the
 // newest batch was interrupted before its commit, it returns that batch's first block and the batch.
-func (w *writer) nextBlock(ctx context.Context) (uint64, *interruptedBatch, error) {
+func (w *writer) nextBlock(ctx context.Context) (abevm.EvmHeight, *interruptedBatch, error) {
 	var (
 		starts, ends proto.ColUInt64
 		committed    proto.ColBool
@@ -95,7 +96,7 @@ func (w *writer) nextBlock(ctx context.Context) (uint64, *interruptedBatch, erro
 		OnResult: func(context.Context, proto.Block) error {
 			if !found && ends.Rows() > 0 {
 				found, isCommitted = true, committed[0]
-				newest = interruptedBatch{first: starts[0], last: ends[0], at: written.Row(0)}
+				newest = interruptedBatch{first: abevm.EvmHeight(starts[0]), last: abevm.EvmHeight(ends[0]), at: written.Row(0)}
 			}
 			return nil
 		},
@@ -246,7 +247,7 @@ func (w *writer) insertMeta(ctx context.Context, chainID uint64) error {
 
 // recordStart records first as the start of an empty archive: a committed row that ends at the block before
 // it.
-func (w *writer) recordStart(ctx context.Context, first uint64) error {
+func (w *writer) recordStart(ctx context.Context, first abevm.EvmHeight) error {
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
 	if err := w.insertCommit(ctx, first, first-1, true, time.Now()); err != nil {
@@ -256,12 +257,12 @@ func (w *writer) recordStart(ctx context.Context, first uint64) error {
 }
 
 // insertCommit records blocks first through last in archive_commits, as committed or as pending, at at.
-func (w *writer) insertCommit(ctx context.Context, first, last uint64, committed bool, at time.Time) error {
+func (w *writer) insertCommit(ctx context.Context, first, last abevm.EvmHeight, committed bool, at time.Time) error {
 	var start, end proto.ColUInt64
 	var flag proto.ColBool
 	written := new(proto.ColDateTime64).WithPrecision(proto.PrecisionMilli)
-	start.Append(first)
-	end.Append(last)
+	start.Append(uint64(first))
+	end.Append(uint64(last))
 	flag.Append(committed)
 	written.Append(at)
 	row := proto.Input{

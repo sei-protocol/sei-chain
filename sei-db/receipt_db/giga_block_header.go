@@ -15,9 +15,12 @@ import (
 
 const blockHeaderVersion byte = 2
 
-// ValidateBlockReceipts checks the finalized header against its receipts.
-func ValidateBlockReceipts(header abevm.EvmBlockHeader, receipts []receipttypes.ReceiptRecord) error {
+// ValidateBlockReceipts checks the finalized header, transaction byte count, and receipts.
+func ValidateBlockReceipts(header abevm.EvmBlockHeader, txBytes uint64, receipts []receipttypes.ReceiptRecord) error {
 	if err := validateBlockHeader(header); err != nil {
+		return err
+	}
+	if err := ValidateBlockTxBytes(header.Height, len(receipts), txBytes); err != nil {
 		return err
 	}
 	var gasUsed uint64
@@ -38,6 +41,14 @@ func ValidateBlockReceipts(header abevm.EvmBlockHeader, receipts []receipttypes.
 	}
 	if gasUsed != header.GasUsed || bloom != header.LogsBloom {
 		return fmt.Errorf("receipts disagree with EVM block %d gas used or logs bloom", header.Height)
+	}
+	return nil
+}
+
+// ValidateBlockTxBytes checks that the transaction byte count is zero exactly when the block is empty.
+func ValidateBlockTxBytes(height abevm.EvmHeight, txCount int, txBytes uint64) error {
+	if (txBytes == 0) != (txCount == 0) {
+		return fmt.Errorf("invalid transaction byte count %d for EVM block %d with %d transactions", txBytes, height, txCount)
 	}
 	return nil
 }

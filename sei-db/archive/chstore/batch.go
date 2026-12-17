@@ -17,6 +17,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // Archive table names.
@@ -43,7 +44,7 @@ const txIndexBits = 24
 // form the ClickHouse native protocol sends them.
 type batch struct {
 	// first and last are the batch's block range, valid once blocks > 0.
-	first, last uint64
+	first, last abevm.EvmHeight
 	blocks, txs int
 	// bytes is the variable-length data the batch holds: transactions, log data and bytecode.
 	bytes int
@@ -78,7 +79,7 @@ func newBatch() *batch {
 
 // add appends the rows of block to the batch. On error the batch is unchanged.
 func (b *batch) add(block *archive.ExecutedBlock) error {
-	number := uint64(block.Number)
+	number := block.Number
 	n := len(block.Txs)
 	if number >= 1<<(64-txIndexBits) || n >= 1<<txIndexBits {
 		return fmt.Errorf("block %d with %d transactions exceeds the transaction_hash_locator encoding", number, n)
@@ -103,7 +104,7 @@ func (b *batch) add(block *archive.ExecutedBlock) error {
 // encodeTxs writes the canonical encoding of block's transactions to encoded, refusing a
 // transaction without its receipt.
 func (b *batch) encodeTxs(block *archive.ExecutedBlock) error {
-	number := uint64(block.Number)
+	number := block.Number
 	b.encoded.Reset()
 	b.payloads = b.payloads[:0]
 	for i := range block.Txs {
@@ -143,12 +144,12 @@ func (b *batch) addHeader(block *archive.ExecutedBlock) {
 }
 
 // addTx appends transaction i of block number, its receipt and its logs.
-func (b *batch) addTx(number uint64, blockHash common.Hash, i int, tx *archive.Tx) {
+func (b *batch) addTx(number abevm.EvmHeight, blockHash common.Hash, i int, tx *archive.Tx) {
 	index := uint32(i) //nolint:gosec // checked below 2^24
 	payload := b.encoded.Bytes()[b.payloads[i][0]:b.payloads[i][1]]
 	rcpt := tx.Receipt
 	r := &b.txRows
-	r.number.Append(number)
+	r.number.Append(uint64(number))
 	r.index.Append(index)
 	r.hash.Append(rcpt.TxHash)
 	r.sender.Append(tx.Sender[:])
@@ -161,10 +162,10 @@ func (b *batch) addTx(number uint64, blockHash common.Hash, i int, tx *archive.T
 	r.hasContract.Append(boolByte(rcpt.ContractAddress != common.Address{}))
 	r.contract.Append(rcpt.ContractAddress[:])
 	b.bytes += len(payload)
-	b.txLocatorRows.append(rcpt.TxHash, number<<txIndexBits|uint64(index))
+	b.txLocatorRows.append(rcpt.TxHash, uint64(number)<<txIndexBits|uint64(index))
 	for _, lg := range rcpt.Logs {
 		l := &b.logRows
-		l.number.Append(number)
+		l.number.Append(uint64(number))
 		l.txIndex.Append(index)
 		l.logIndex.Append(uint32(lg.Index)) //nolint:gosec // bounded by the block
 		l.blockHash.Append(blockHash)
@@ -182,7 +183,7 @@ func (b *batch) addTx(number uint64, blockHash common.Hash, i int, tx *archive.T
 
 // addStateChanges appends the post-block state of every account and slot the block changed, and
 // the bytecode it deployed.
-func (b *batch) addStateChanges(number uint64, cs *gigatypes.StateChangeSet) {
+func (b *batch) addStateChanges(number abevm.EvmHeight, cs *gigatypes.StateChangeSet) {
 	for i := range cs.Accounts {
 		c := &cs.Accounts[i]
 		codeHash := ethtypes.EmptyCodeHash
@@ -196,7 +197,7 @@ func (b *batch) addStateChanges(number uint64, cs *gigatypes.StateChangeSet) {
 		}
 		r := &b.accountRows
 		r.address.Append(c.Address[:])
-		r.number.Append(number)
+		r.number.Append(uint64(number))
 		r.nonce.Append(c.Account.Nonce)
 		r.balance.Append(u256(c.Account.Balance))
 		r.codeHash.Append(codeHash)
@@ -210,7 +211,7 @@ func (b *batch) addStateChanges(number uint64, cs *gigatypes.StateChangeSet) {
 		r := &b.storageRows
 		r.address.Append(s.Address[:])
 		r.slot.Append(s.Key)
-		r.number.Append(number)
+		r.number.Append(uint64(number))
 		r.value.Append(value)
 	}
 }

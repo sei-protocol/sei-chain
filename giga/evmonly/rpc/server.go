@@ -50,7 +50,7 @@ var wsAllowedOrigins = []string{"*"}
 var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 
 // Backend submits transactions and reads EVM state and finalized blocks.
-// Block lookups by number return an app.PrunedError when the resolved height has been pruned.
+// Block lookups return a receiptdb.PrunedError when the resolved height has been pruned.
 type Backend interface {
 	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
 	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.

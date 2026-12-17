@@ -29,7 +29,7 @@ func TestEncodeDecodeBlockStatsRoundTrip(t *testing.T) {
 		},
 		{
 			name:  "no reward-eligible tx",
-			stats: receipttypes.BlockStats{TotalGasUsed: 500, TxCount: 3},
+			stats: receipttypes.BlockStats{TotalGasUsed: 500, TxCount: 3, TxBytes: 120},
 		},
 		{
 			name:  "empty block",
@@ -53,7 +53,8 @@ func TestEncodeDecodeBlockStatsRoundTrip(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := decodeBlockStats(encodeBlockStats(tc.stats))
+			encoded := encodeBlockStats(tc.stats)
+			got, err := decodeBlockStats(encoded)
 			require.NoError(t, err)
 			require.Equal(t, tc.stats.TotalGasUsed, got.TotalGasUsed)
 			require.Equal(t, tc.stats.TxCount, got.TxCount)
@@ -61,6 +62,8 @@ func TestEncodeDecodeBlockStatsRoundTrip(t *testing.T) {
 			require.Equal(t, tc.stats.RewardGasUsed, got.RewardGasUsed)
 			require.Equal(t, tc.stats.RewardPercentiles, got.RewardPercentiles)
 			require.Equal(t, tc.stats.BaseFee.String(), got.BaseFee.String())
+			_, err = decodeBlockStats(encoded[:len(encoded)-8])
+			require.Error(t, err, "TxBytes is required even for empty blocks")
 		})
 	}
 }

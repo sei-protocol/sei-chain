@@ -89,7 +89,7 @@ func WriteRestoredAppHash(
 		return fmt.Errorf("open the app-hash vault: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, hashVault.Close()) }()
-	anchor := apphash.NewRestoreAnchorAppHashData(cfg.ChainID, abevm.EvmHeight(height), appHash) //nolint:gosec // height is positive.
+	anchor := apphash.NewRestoreAnchorAppHashData(uint64(cfg.ChainID), abevm.EvmHeight(height), appHash) //nolint:gosec // height is positive.
 	if err := hashVault.Append([]*apphash.AppHashData{anchor}); err != nil {
 		return fmt.Errorf("store the restore anchor of height %d: %w", height, err)
 	}

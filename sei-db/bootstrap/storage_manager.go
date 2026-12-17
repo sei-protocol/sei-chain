@@ -42,7 +42,7 @@ type GigaStorageManager struct {
 	cfg *config.GigaStorageConfig
 
 	// openHeight is the live state DB's version when the stores opened.
-	openHeight uint64
+	openHeight abevm.EvmHeight
 
 	// blockStore.Close closes the block database it was built over.
 	blockStore *blockstore.Store
@@ -124,14 +124,14 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		return nil, fmt.Errorf("read the store heads: %w", err)
 	}
 
-	if err := assertInvariants(cfg, blockStoreHead, heads); err != nil {
+	if err := assertInvariants(cfg, abevm.EvmHeight(blockStoreHead), heads); err != nil {
 		return nil, fmt.Errorf("assert storage invariants: %w", err)
 	}
 	target := recoveryTarget(heads)
 	timer.SetPhase("archive")
 	// An empty archive starts at the block the node executes next: the one after target, or on a fresh chain
 	// the giga activation height.
-	archiveStore, archiveReader, err := openArchive(ctx, cfg, max(target+1, uint64(cfg.AppHashBuilderConfig.GigaActivationHeight)))
+	archiveStore, archiveReader, err := openArchive(ctx, cfg, max(target+1, cfg.AppHashBuilderConfig.GigaActivationHeight))
 	if err != nil {
 		return nil, fmt.Errorf("open archive: %w", err)
 	}
@@ -140,7 +140,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		defer closeOnFailure(&retErr, "archive reader", archiveReader.Close)
 		// The archive is never rolled back, so the stores align at or below its head and the node executes the
 		// blocks it lacks again. Like the app hash vault's, its head counts even when it is 0.
-		target = min(target, uint64(archiveStore.LatestBlock()))
+		target = min(target, archiveStore.LatestBlock())
 	}
 	timer.SetPhase("align_stores")
 	if err := alignStores(ctx, cfg, target); err != nil {
@@ -173,7 +173,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	// Before the app hash builder, which writes to it from its setup on, and the garbage collector, which could
 	// prune a record the data lake still lacks while it is being written.
 	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore, hashVault,
-		types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight), target, dataLakePool)
+		types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight), uint64(target), dataLakePool)
 	if err != nil {
 		return nil, fmt.Errorf("open data lake: %w", err)
 	}
@@ -218,11 +218,11 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	}
 
 	timer.SetPhase("app_hash_builder_setup")
-	height := uint64(stateDB.LiveStateDB().Version()) //nolint:gosec // live state DB versions are never negative
+	height := abevm.EvmHeight(stateDB.LiveStateDB().Version()) //nolint:gosec // live state DB versions are never negative
 	if err := connectLiveStateDBToAppHashBuilder(ctx, stateDB, appHashBuilder, height); err != nil {
 		return nil, fmt.Errorf("connect the live state DB to the app hash builder: %w", err)
 	}
-	if err := appHashBuilder.SetupComplete(ctx, abevm.EvmHeight(height)); err != nil {
+	if err := appHashBuilder.SetupComplete(ctx, height); err != nil {
 		return nil, fmt.Errorf("complete the app hash builder setup at block %d: %w", height, err)
 	}
 
@@ -300,9 +300,9 @@ func openStateDB(
 	var stateChangesDataLake *statelake.StateChangesDataLake
 	if cfg.DataLakeConfig.StateChangeConfig.Enabled {
 		timer.SetPhase("state_changes_data_lake")
-		height := uint64(liveStateDB.Version()) //nolint:gosec // live state DB versions are never negative
+		height := abevm.EvmHeight(liveStateDB.Version()) //nolint:gosec // live state DB versions are never negative
 		stateChangesDataLake, err = datalake.OpenStateChangesDataLake(
-			ctx, cfg.DataLakeConfig.StateChangeConfig, wal, height, dataLakePool)
+			ctx, cfg.DataLakeConfig.StateChangeConfig, wal, uint64(height), dataLakePool)
 		if err != nil {
 			return nil, fmt.Errorf("open the state changes data lake: %w", err)
 		}
@@ -326,13 +326,13 @@ func connectLiveStateDBToAppHashBuilder(
 	stateDB *giga.StateDB,
 	appHashBuilder builder.AppHashBuilder,
 	// The block the live state DB stands at.
-	height uint64,
+	height abevm.EvmHeight,
 ) error {
 	reportStateHash := func(ctx context.Context, _ int64, hash *lthash.BlockHash) error {
-		height := uint64(hash.BlockNumber) //nolint:gosec // block heights are never negative
+		height := abevm.EvmHeight(hash.BlockNumber) //nolint:gosec // block heights are never negative
 		stateHash := hash.Global.Checksum()
 		componentHashes := hashlog.FlatKVComponentHashes(hash)
-		if err := appHashBuilder.ReportStateHash(ctx, abevm.EvmHeight(height), stateHash, componentHashes); err != nil {
+		if err := appHashBuilder.ReportStateHash(ctx, height, stateHash, componentHashes); err != nil {
 			return fmt.Errorf("report the state hash of block %d: %w", height, err)
 		}
 		return nil
@@ -347,7 +347,7 @@ func connectLiveStateDBToAppHashBuilder(
 		return fmt.Errorf("register the app hash builder for state hashes: %w", err)
 	}
 	//nolint:gosec // block heights are never negative
-	if currentHeight := uint64(current.BlockNumber); currentHeight != height {
+	if currentHeight := abevm.EvmHeight(current.BlockNumber); currentHeight != height {
 		return fmt.Errorf("the live state DB stands at block %d, but its newest state hash is of block %d",
 			height, currentHeight)
 	}

@@ -195,13 +195,13 @@ type estimateChainContext struct {
 
 func (c estimateChainContext) Engine() consensus.Engine { return estimateEngine{} }
 
-// GetHeader returns block number's number and parent hash, or nil when BLOCKHASH does not answer
-// for its parent.
+// GetHeader returns the block number and parent hash when the parent is available to BLOCKHASH.
 func (c estimateChainContext) GetHeader(_ common.Hash, number uint64) *ethtypes.Header {
-	if number == 0 {
+	height := abevm.EvmHeight(number)
+	if height == 0 {
 		return nil
 	}
-	parent := c.hashes.get(abevm.EvmHeight(number) - 1)
+	parent := c.hashes.get(height - 1)
 	if parent == (common.Hash{}) {
 		return nil
 	}

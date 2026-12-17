@@ -64,7 +64,7 @@ func MutationsFromStateChangeSet(
 	cfg *config.Config,
 ) ([]mutation.Mutation, error) {
 	priorHeight := priorState.GetBlockHeight()
-	if blockHeight == 0 || uint64(priorHeight) != blockHeight-1 {
+	if blockHeight == 0 || uint64(priorHeight)+1 != blockHeight {
 		return nil, fmt.Errorf("prior state is at block %d, but block %d needs the state of the block before",
 			priorHeight, blockHeight)
 	}

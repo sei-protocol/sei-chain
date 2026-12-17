@@ -19,19 +19,19 @@ import (
 
 // testBlock returns block number with two transactions: a contract creation that emits one log,
 // and a reverted transaction.
-func testBlock(number uint64) archive.ExecutedBlock {
+func testBlock(number abevm.EvmHeight) archive.ExecutedBlock {
 	sender := common.BytesToAddress([]byte{0x5e})
 	contract := common.BytesToAddress([]byte{0xc0, byte(number)})
 	code := []byte{0x60, 0x00, byte(number)}
-	creation := ethtypes.NewTx(&ethtypes.DynamicFeeTx{Nonce: 2 * number, Gas: 100_000, GasFeeCap: big.NewInt(10), Data: code})
-	reverted := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: 2*number + 1, Gas: 21_000, GasPrice: big.NewInt(10), To: &sender})
+	creation := ethtypes.NewTx(&ethtypes.DynamicFeeTx{Nonce: uint64(2 * number), Gas: 100_000, GasFeeCap: big.NewInt(10), Data: code})
+	reverted := ethtypes.NewTx(&ethtypes.LegacyTx{Nonce: uint64(2*number + 1), Gas: 21_000, GasPrice: big.NewInt(10), To: &sender})
 	lg := &ethtypes.Log{Address: contract, Topics: []common.Hash{{0x70}}, Data: []byte{0xd0}, Index: 0}
 	return archive.ExecutedBlock{
-		Number:     abevm.EvmHeight(number),
+		Number:     number,
 		Hash:       common.BytesToHash([]byte{0xb0, byte(number)}),
 		ParentHash: common.BytesToHash([]byte{0xb0, byte(number - 1)}),
 		// A sub-second time, so a store that keeps whole seconds fails.
-		UnixNano: abevm.EvmTimestamp((1_700_000_000+number)*uint64(time.Second) + 123_456_789),
+		UnixNano: abevm.EvmTimestamp((1_700_000_000+uint64(number))*uint64(time.Second) + 123_456_789),
 		GasLimit: 10_000_000,
 		GasUsed:  81_000,
 		BaseFee:  big.NewInt(7),
@@ -44,8 +44,8 @@ func testBlock(number uint64) archive.ExecutedBlock {
 		},
 		Changes: gigatypes.StateChangeSet{
 			Accounts: []gigatypes.AccountChange{
-				{Address: sender, Account: gigatypes.AccountState{Balance: big.NewInt(900), Nonce: 2*number + 2},
-					Prior: gigatypes.AccountState{Balance: big.NewInt(1000), Nonce: 2 * number}},
+				{Address: sender, Account: gigatypes.AccountState{Balance: big.NewInt(900), Nonce: uint64(2*number + 2)},
+					Prior: gigatypes.AccountState{Balance: big.NewInt(1000), Nonce: uint64(2 * number)}},
 				{Address: contract, Account: gigatypes.AccountState{Code: code}},
 			},
 			Storage: []gigatypes.StorageChange{
@@ -60,8 +60,8 @@ func TestBatchAdd(t *testing.T) {
 	block := testBlock(3)
 	b := newBatch()
 	require.NoError(t, b.add(&block))
-	require.Equal(t, uint64(3), b.first)
-	require.Equal(t, uint64(3), b.last)
+	require.Equal(t, abevm.EvmHeight(3), b.first)
+	require.Equal(t, abevm.EvmHeight(3), b.last)
 	require.Equal(t, 1, b.blocks)
 	require.Equal(t, 2, b.txs)
 
@@ -134,12 +134,12 @@ func TestBatchRejectsATxWithoutReceipt(t *testing.T) {
 
 func TestBatchReset(t *testing.T) {
 	b := newBatch()
-	for n := uint64(1); n <= 2; n++ {
+	for n := abevm.EvmHeight(1); n <= 2; n++ {
 		block := testBlock(n)
 		require.NoError(t, b.add(&block))
 	}
-	require.Equal(t, uint64(1), b.first)
-	require.Equal(t, uint64(2), b.last)
+	require.Equal(t, abevm.EvmHeight(1), b.first)
+	require.Equal(t, abevm.EvmHeight(2), b.last)
 	b.reset()
 	require.Zero(t, b.blocks)
 	require.Zero(t, b.bytes)

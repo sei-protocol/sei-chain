@@ -305,8 +305,8 @@ type ReleasePeriod struct {
 // minting is in, zero when none is copied in, the time minted up to, and the
 // wei of the period not yet minted.
 type mintState struct {
-	periodEnd    uint64
-	lastMintTime uint64
+	periodEnd    abevm.EvmTimestamp
+	lastMintTime abevm.EvmTimestamp
 	remaining    *big.Int
 }
 
@@ -350,15 +350,15 @@ func (s store) setReleaseSchedule(periods []ReleasePeriod) {
 func (s store) mintState() mintState {
 	base := solstorage.Slot(slotMint)
 	return mintState{
-		periodEnd:    s.Uint64(at(base, mintPeriodEnd), mintPeriodEnd.offset),
-		lastMintTime: s.Uint64(at(base, mintLastMintTime), mintLastMintTime.offset),
+		periodEnd:    abevm.EvmTimestamp(s.Uint64(at(base, mintPeriodEnd), mintPeriodEnd.offset)),
+		lastMintTime: abevm.EvmTimestamp(s.Uint64(at(base, mintLastMintTime), mintLastMintTime.offset)),
 		remaining:    s.Uint256(at(base, mintRemaining)),
 	}
 }
 
 func (s store) setMintState(m mintState) {
 	base := solstorage.Slot(slotMint)
-	s.SetUint64(at(base, mintPeriodEnd), mintPeriodEnd.offset, m.periodEnd)
-	s.SetUint64(at(base, mintLastMintTime), mintLastMintTime.offset, m.lastMintTime)
+	s.SetUint64(at(base, mintPeriodEnd), mintPeriodEnd.offset, m.periodEnd.UnixNano())
+	s.SetUint64(at(base, mintLastMintTime), mintLastMintTime.offset, m.lastMintTime.UnixNano())
 	s.SetUint256(at(base, mintRemaining), m.remaining)
 }

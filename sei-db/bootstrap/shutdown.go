@@ -14,7 +14,7 @@ import (
 // flushStores fully processes all work sent to anything the storage manager manages before the call.
 func (m *GigaStorageManager) flushStores() error {
 	ctx := context.Background()
-	height := uint64(m.stateDB.LiveStateDB().Version()) //nolint:gosec // live state DB versions are never negative
+	height := abevm.EvmHeight(m.stateDB.LiveStateDB().Version()) //nolint:gosec // live state DB versions are never negative
 	timer := utils.NewLoggingPhaseTimer(logger)
 
 	// Producers are flushed before their consumers, so each component has received all of its work by the time
@@ -62,10 +62,10 @@ func (m *GigaStorageManager) flushStores() error {
 
 // verifyStoreAlignment errors unless every open store stands at height. A state WAL, historical state DB or receipt
 // store that holds no block also passes while height is the height the stores opened at.
-func (m *GigaStorageManager) verifyStoreAlignment(height uint64) error {
+func (m *GigaStorageManager) verifyStoreAlignment(height abevm.EvmHeight) error {
 	// A home restored from a snapshot opens with these stores empty, which recovery accepts at any height, and they
 	// stay empty until the node commits a block.
-	standsAtHeight := func(head uint64) bool {
+	standsAtHeight := func(head abevm.EvmHeight) bool {
 		return head == height || (head == 0 && height == m.openHeight)
 	}
 	walPresent, _, walHead, err := m.stateDB.WAL().GetStoredRange()
@@ -75,7 +75,7 @@ func (m *GigaStorageManager) verifyStoreAlignment(height uint64) error {
 	if !walPresent {
 		walHead = 0
 	}
-	if !standsAtHeight(walHead) {
+	if !standsAtHeight(abevm.EvmHeight(walHead)) {
 		return fmt.Errorf("the state WAL stands at block %d", walHead)
 	}
 	if historicalStateDB := m.stateDB.HistoricalStateDB(); historicalStateDB != nil {
@@ -83,12 +83,12 @@ func (m *GigaStorageManager) verifyStoreAlignment(height uint64) error {
 		if err != nil {
 			return fmt.Errorf("read the historical state DB's head: %w", err)
 		}
-		if !standsAtHeight(head) {
+		if !standsAtHeight(abevm.EvmHeight(head)) {
 			return fmt.Errorf("the historical state DB stands at block %d", head)
 		}
 	}
 	if m.receiptDB != nil {
-		head := uint64(m.receiptDB.LatestVersion()) //nolint:gosec // heights are never negative
+		head := m.receiptDB.LatestVersion()
 		if !standsAtHeight(head) {
 			return fmt.Errorf("the receipt store stands at block %d", head)
 		}
@@ -97,10 +97,10 @@ func (m *GigaStorageManager) verifyStoreAlignment(height uint64) error {
 	if err != nil {
 		return fmt.Errorf("read the app hash vault's range: %w", err)
 	}
-	if vaultPresent && uint64(vaultHead) != height {
+	if vaultPresent && vaultHead != height {
 		return fmt.Errorf("the app hash vault stands at block %d", vaultHead)
 	}
-	if !vaultPresent && abevm.EvmHeight(height) >= m.cfg.AppHashBuilderConfig.GigaActivationHeight {
+	if !vaultPresent && height >= m.cfg.AppHashBuilderConfig.GigaActivationHeight {
 		return fmt.Errorf("the app hash vault holds no app hash")
 	}
 	logger.Info("Every store stands at the same block", "height", height)
